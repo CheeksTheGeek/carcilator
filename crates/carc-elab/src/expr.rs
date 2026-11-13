@@ -365,6 +365,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub captured: HashMap<sv_lang::SourceSpan, (carc_ir::VarId, TypeId)>,
     /// The label of the `cover` directive about to be lowered (a named block holding only it).
     pub cover_label: Option<String>,
+    /// The label of the assertion being lowered (`a1: assert ...`), for a scoped assertion control.
+    pub assert_label: Option<String>,
     /// Names of the enclosing named blocks, outermost first: `%m` ends with them (`top.u.B.C`).
     pub m_path: Vec<String>,
     /// `%m` of a scope no instance prefixes (package function, class method), without `m_path`.
@@ -491,6 +493,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             proc_epoch: None,
             captured: HashMap::new(),
             cover_label: None,
+            assert_label: None,
             m_path: Vec::new(),
             m_base: None,
             last_span: None,
@@ -2267,6 +2270,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.b.konst(ty, c);
         }
         let v = self.expr_inner(e, &t, ty);
+        // `$past_gclk(x)` has the type of `x` (16.9.3) though slang types it as one bit: keep the
+        // value's own width (`sampled_call`).
+        if e.kind() == EK::Call
+            && match e.call_subroutine_name().as_deref() {
+                Some("$past_gclk") => true,
+                // 20.7: `$low`/`$high` of an empty associative array is 'x (an `integer`)
+                Some("$low" | "$high") => {
+                    self.cx.mode.four_state
+                        && e.operands()
+                            .first()
+                            .and_then(|a| a.expr_type())
+                            .is_some_and(|t| t.canonical().is_associative_array())
+                }
+                _ => false,
+            }
+        {
+            return v;
+        }
         self.fit(v, ty)
     }
 

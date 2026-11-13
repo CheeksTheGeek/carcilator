@@ -1,2 +1,5 @@
 PASS 21.4.readmem-out-of-range-words-dropped
 PASS 21.4.readmemb-start-finish
+PASS 21.4.readmem-addr-outside-ends-load
+PASS 21.4.readmem-descending-range
+PASS 21.4.readmem-addr-outside-start-finish

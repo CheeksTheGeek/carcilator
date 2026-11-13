@@ -266,9 +266,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         && matches!(c.kind(), SK::ImmediateAssertion | SK::ConcurrentAssertion)
                     {
                         self.cover_label = Some(b.name().to_string());
+                        self.assert_label = Some(b.name().to_string());
                     }
                     self.stmt(c);
                     self.cover_label = None;
+                    self.assert_label = None;
                 }
                 if named.is_some() {
                     self.m_path.pop();

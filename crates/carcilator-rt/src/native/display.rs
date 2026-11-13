@@ -13,6 +13,9 @@ use crate::fmt::{Arg, FmtSpec, format};
 pub enum FmtVal<'a> {
     /// A bit vector.
     Bits(&'a BitVec),
+    /// A packed structure under IEEE 1800-2023 21.2.1.6: the vector and the `%p` shape of its members
+    /// (`k(name@lsb@width:shape,...)`, see `pat`).
+    PBits(&'a BitVec, &'static str),
     /// A real.
     Real(f64),
     /// A string.
@@ -23,7 +26,8 @@ pub enum FmtVal<'a> {
     Pat(&'a super::dynv::Value, &'static str),
 }
 
-/// The `%p` text of `v` for a shape: `h` integer, `s` string, `r` real, `a(E)` array/queue,
+/// The `%p` text of `v` for a shape: `h` integer (`d` decimal and `i` signed decimal under IEEE 1800-2023
+/// 21.2.1.6), `s` string, `r` real, `a(E)` array/queue,
 /// `m(K,E)` associative array, `t(name:S,...)` struct. Returns the text and the rest of `shape`.
 fn pat<'s>(ctx: &Context, v: &super::dynv::Value, shape: &'s str) -> Option<(String, &'s str)> {
     use super::dynv::Value as V;
@@ -36,6 +40,29 @@ fn pat<'s>(ctx: &Context, v: &super::dynv::Value, shape: &'s str) -> Option<(Str
             let t = t.trim_start_matches('0');
             Some((format!("'h{}", if t.is_empty() { "0" } else { t }), rest))
         }
+        (b'k', V::Bits(b)) => {
+            let mut cur = rest.strip_prefix('(')?;
+            let mut items = Vec::new();
+            while !cur.starts_with(')') {
+                let at = cur.find('@')?;
+                let name = &cur[..at];
+                let r = &cur[at + 1..];
+                let at2 = r.find('@')?;
+                let lsb: i64 = r[..at2].parse().ok()?;
+                let r = &r[at2 + 1..];
+                let colon = r.find(':')?;
+                let w: u32 = r[..colon].parse().ok()?;
+                let sub = V::Bits(b.sel(lsb, w));
+                let (t, r) = pat(ctx, &sub, &r[colon + 1..])?;
+                items.push(format!("{name}:{t}"));
+                cur = r.strip_prefix(',').unwrap_or(r);
+            }
+            Some((join(items), &cur[1..]))
+        }
+        (b'd' | b'i', V::Bits(b)) => Some((
+            crate::fmt::pattern_int(b.val_plane(), b.unk_plane(), b.width(), *head == b'i'),
+            rest,
+        )),
         (b's', V::Str(s)) => Some((format!("\"{}\"", String::from_utf8_lossy(s)), rest)),
         (b'r', V::Real(r)) => Some((
             String::from_utf8_lossy(&format(ctx, &FmtSpec::new(b"%g"), &[Arg::Real(*r)])).into(),
@@ -90,7 +117,16 @@ fn skip(shape: &str) -> Option<&str> {
     let head = *shape.as_bytes().first()?;
     let rest = &shape[1..];
     match head {
-        b'h' | b's' | b'r' => Some(rest),
+        b'h' | b's' | b'r' | b'd' | b'i' => Some(rest),
+        b'k' => {
+            let mut cur = rest.strip_prefix('(')?;
+            while !cur.starts_with(')') {
+                let colon = cur.find(':')?;
+                let r = skip(&cur[colon + 1..])?;
+                cur = r.strip_prefix(',').unwrap_or(r);
+            }
+            Some(&cur[1..])
+        }
         b'a' => skip(rest.strip_prefix('(')?)?.strip_prefix(')'),
         b'm' => {
             let r = skip(rest.strip_prefix('(')?)?.strip_prefix(',')?;
@@ -152,7 +188,7 @@ fn radix_string(b: &BitVec, bits_per_digit: u32) -> String {
 /// Render an argument with unknown bits for a conversion; `None` if this conversion keeps the
 /// default path.
 fn render_unknown(conv: u8, arg: &FmtArg, minimal: bool) -> Option<String> {
-    let FmtVal::Bits(b) = arg.value else {
+    let (FmtVal::Bits(b) | FmtVal::PBits(b, _)) = arg.value else {
         return None;
     };
     if !b.has_unknown() {
@@ -286,7 +322,7 @@ pub fn render(
                 }
                 let idx = subst.len();
                 match args.get(idx).and_then(|a| match &a.value {
-                    FmtVal::Bits(b) => Some(*b),
+                    FmtVal::Bits(b) | FmtVal::PBits(b, _) => Some(*b),
                     _ => None,
                 }) {
                     Some(b) => {
@@ -297,6 +333,41 @@ pub fn render(
                         new_fmt.extend_from_slice(width_digits.as_bytes());
                         new_fmt.push(b's');
                         subst.push(Some(strength_text(b)));
+                    }
+                    None => {
+                        new_fmt.extend_from_slice(&bytes[start..i]);
+                        subst.push(None);
+                    }
+                }
+            }
+            // `%p` after the LRM marker (21.2.1.6): a packed structure prints by member, an unknown scalar
+            // as `x`/`z`/`X`/`Z`
+            b'p' if start > 0 && bytes[start - 1] == 1 => {
+                if new_fmt.last() == Some(&1) {
+                    new_fmt.pop();
+                }
+                let idx = subst.len();
+                let text = args.get(idx).and_then(|a| match &a.value {
+                    FmtVal::PBits(b, shape) => {
+                        pat(ctx, &super::dynv::Value::Bits((*b).clone()), shape).map(|(t, _)| t)
+                    }
+                    FmtVal::Bits(b) if b.has_unknown() => Some(crate::fmt::pattern_int(
+                        b.val_plane(),
+                        b.unk_plane(),
+                        b.width(),
+                        a.signed,
+                    )),
+                    _ => None,
+                });
+                match text {
+                    Some(text) => {
+                        new_fmt.push(b'%');
+                        if left {
+                            new_fmt.push(b'-');
+                        }
+                        new_fmt.extend_from_slice(width_digits.as_bytes());
+                        new_fmt.push(b's');
+                        subst.push(Some(text));
                     }
                     None => {
                         new_fmt.extend_from_slice(&bytes[start..i]);
@@ -326,7 +397,7 @@ pub fn render(
             return Arg::Complex(t.as_bytes());
         }
         match &args[k].value {
-            FmtVal::Bits(b) => Arg::Int {
+            FmtVal::Bits(b) | FmtVal::PBits(b, _) => Arg::Int {
                 bits: b.width(),
                 signed: args[k].signed,
                 words: b.val_plane(),

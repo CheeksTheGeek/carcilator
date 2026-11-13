@@ -805,6 +805,7 @@ impl<'a, 'b> Em<'a, 'b> {
                             SysFn::Display { .. }
                                 | SysFn::Severity { .. }
                                 | SysFn::Finish { .. }
+                                | SysFn::FinishQuiet
                                 | SysFn::Stop { .. }
                                 | SysFn::StopIgnored
                                 | SysFn::AssertCtlGet { .. }
@@ -2324,11 +2325,33 @@ impl<'a, 'b> Em<'a, 'b> {
             let signed = self.vinfo(*v).signed;
             parts.push(match self.rtv(self.body.values[*v].ty)? {
                 Rt::Bits { .. } => {
-                    format!("FmtArg {{ value: FmtVal::Bits(&{n}), signed: {signed} }}")
+                    let packed = matches!(
+                        self.types().get(self.body.values[*v].ty),
+                        carc_ir::Type::Bits {
+                            view: Some(carc_ir::PackedView::Struct(_)),
+                            ..
+                        }
+                    );
+                    match pattern_shape(
+                        self.types(),
+                        self.body.values[*v].ty,
+                        self.cx.d.lrm_pattern,
+                    )
+                    .filter(|_| packed && self.cx.d.lrm_pattern)
+                    {
+                        Some(sh) => format!(
+                            "FmtArg {{ value: FmtVal::PBits(&{n}, {sh:?}), signed: {signed} }}"
+                        ),
+                        None => format!("FmtArg {{ value: FmtVal::Bits(&{n}), signed: {signed} }}"),
+                    }
                 }
                 Rt::Real => format!("FmtArg {{ value: FmtVal::Real({n}), signed: false }}"),
                 Rt::Str => format!("FmtArg {{ value: FmtVal::Str(&{n}), signed: false }}"),
-                Rt::Dyn => match pattern_shape(self.types(), self.body.values[*v].ty) {
+                Rt::Dyn => match pattern_shape(
+                    self.types(),
+                    self.body.values[*v].ty,
+                    self.cx.d.lrm_pattern,
+                ) {
                     Some(sh) => {
                         format!("FmtArg {{ value: FmtVal::Pat(&{n}, {sh:?}), signed: false }}")
                     }
@@ -4897,7 +4920,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
     /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into an unpacked array of vectors:
     /// the runtime scans the file (`memio::readmem`, the interpreter's `read_mem`), then each
     /// element is stored through the array place with the generated model's ordinary store.
-    fn emit_readmem(&mut self, hex: bool, args: &[Arg]) -> Res<()> {
+    fn emit_readmem(&mut self, hex: bool, lrm: bool, args: &[Arg]) -> Res<()> {
         let (Some(Arg::Val(file)), Some(Arg::Place(p))) = (args.first(), args.get(1)) else {
             return unsup("$readmem without a file and a memory");
         };
@@ -4956,7 +4979,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
         };
         let _ = writeln!(
             self.out,
-            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {rd_left}, {rd_right}, {}, {}) {{",
+            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {rd_left}, {rd_right}, {}, {}, {lrm}) {{",
             ei.width,
             assoc.is_some()
         );
@@ -5089,8 +5112,8 @@ for (ma{n}, mv{n}) in fa{n} {{",
     fn emit_sys(&mut self, vid: ValueId, vd: &ValueDef, f: &SysFn, args: &[Arg]) -> Res<()> {
         let (file, line) = self.fileline(vd.loc);
         let out_w = self.types().bits_info(vd.ty).map_or(32, |i| i.width);
-        if let SysFn::ReadMem { hex } = f {
-            return self.emit_readmem(*hex, args);
+        if let SysFn::ReadMem { hex, lrm } = f {
+            return self.emit_readmem(*hex, *lrm, args);
         }
         if let SysFn::WriteMem { hex } = f {
             return self.emit_writemem(*hex, args);
@@ -5421,6 +5444,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 );
                 self.assign(vid, &e);
             }
+            SysFn::FinishQuiet => self.out.push_str("k.ctx.finish_quiet = true;\n"),
             SysFn::Finish { .. } | SysFn::Stop { .. } => {
                 let stop = matches!(f, SysFn::Stop { .. });
                 // In a loop Verilator leaves the loop (it tests `gotFinish`), so the process
@@ -5454,29 +5478,52 @@ for (ma{n}, mv{n}) in fa{n} {{",
                         format!("({}.low_u64() as u32)", self.vn(*v))
                     })
                 };
-                let _ = writeln!(
-                    self.out,
-                    "k.ctx.assert_ctl({}, {}, {directives});",
-                    arg(0),
-                    arg(1)
-                );
+                if vals.len() > 2 {
+                    // a scope list (20.11): the levels, then the targets' hierarchical paths
+                    let targets: Vec<String> = vals[3..]
+                        .iter()
+                        .map(|v| format!("String::from_utf8_lossy(&{}).into_owned()", self.vn(*v)))
+                        .collect();
+                    let _ = writeln!(
+                        self.out,
+                        "k.ctx.assert_ctl_scoped({}, {}, {directives}, {}, vec![{}]);",
+                        arg(0),
+                        arg(1),
+                        arg(2),
+                        targets.join(", ")
+                    );
+                } else {
+                    let _ = writeln!(
+                        self.out,
+                        "k.ctx.assert_ctl({}, {}, {directives});",
+                        arg(0),
+                        arg(1)
+                    );
+                }
             }
             SysFn::AssertCtlGet {
                 query,
                 types,
                 directives,
+                label,
             } => {
+                // a design with a scoped control asks for the state of its own instance and label
+                let get = if self.cx.d.assert_scoped {
+                    format!(
+                        "k.ctx.assert_ctl_get_at(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}, {}, {label:?})",
+                        rust_str(&self.cx.scope)
+                    )
+                } else {
+                    format!(
+                        "k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})"
+                    )
+                };
                 if let Some((w, _)) = self.tv(vid) {
                     // an integer result: no `BitVec` to build and drop per query
-                    let e = format!(
-                        "(u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})) as {})",
-                        crate::fast::ty(w)
-                    );
+                    let e = format!("(u64::from({get}) as {})", crate::fast::ty(w));
                     self.assign_t(vid, &e);
                 } else {
-                    let e = format!(
-                        "BitVec::from_u64({out_w}, u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})))"
-                    );
+                    let e = format!("BitVec::from_u64({out_w}, u64::from({get}))");
                     self.assign(vid, &e);
                 }
             }
@@ -6470,26 +6517,50 @@ fn block_on_cycle(body: &carc_ir::Body, start: carc_ir::BlockId) -> bool {
 /// The shape string of an aggregate type for the runtime's `%p` printer
 /// (`carcilator_rt::native::display`): `h` integer, `s` string, `r` real, `a(E)` array or queue,
 /// `m(K,E)` associative array, `t(name:S,...)` struct. `None` for anything else.
-fn pattern_shape(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<String> {
+fn pattern_shape(t: &carc_ir::TypeTable, ty: carc_ir::TypeId, lrm: bool) -> Option<String> {
     use carc_ir::Type as T;
     Some(match t.get(ty) {
         T::Unpacked { elem, .. } | T::Dynamic { elem } | T::Queue { elem, .. } => {
-            format!("a({})", pattern_shape(t, *elem)?)
+            format!("a({})", pattern_shape(t, *elem, lrm)?)
         }
         T::Assoc { elem, key } => format!(
             "m({},{})",
-            pattern_shape(t, (*key)?)?,
-            pattern_shape(t, *elem)?
+            pattern_shape(t, (*key)?, lrm)?,
+            pattern_shape(t, *elem, lrm)?
         ),
         T::Struct { fields } => {
             let parts: Option<Vec<String>> = fields
                 .iter()
-                .map(|(n, ft)| Some(format!("{n}:{}", pattern_shape(t, *ft)?)))
+                .map(|(n, ft)| Some(format!("{n}:{}", pattern_shape(t, *ft, lrm)?)))
                 .collect();
             format!("t({})", parts?.join(","))
         }
         T::String => "s".into(),
         T::Real(_) => "r".into(),
+        T::Bits {
+            view: Some(carc_ir::PackedView::Struct(fields)),
+            ..
+        } if lrm => {
+            let parts: Option<Vec<String>> = fields
+                .iter()
+                .map(|f| {
+                    let w = t.bits_info(f.ty)?.width;
+                    Some(format!(
+                        "{}@{}@{w}:{}",
+                        f.name,
+                        f.lsb,
+                        pattern_shape(t, f.ty, lrm)?
+                    ))
+                })
+                .collect();
+            format!("k({})", parts?.join(","))
+        }
+        T::Bits { .. } | T::Enum { .. } if lrm => if t.bits_info(ty).is_some_and(|i| i.signed) {
+            "i"
+        } else {
+            "d"
+        }
+        .into(),
         T::Bits { .. } | T::Enum { .. } => "h".into(),
         _ => return None,
     })

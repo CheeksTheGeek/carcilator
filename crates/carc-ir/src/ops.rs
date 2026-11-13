@@ -604,6 +604,9 @@ pub enum SysFn {
     Finish {
         level: u8,
     },
+    /// Before a `$finish(0)` (IEEE 1800-2023 20.2, diagnostic level 0 prints nothing): the finish
+    /// line and the simulation report are left out.
+    FinishQuiet,
     /// `$stop(level)`.
     Stop {
         level: u8,
@@ -646,6 +649,10 @@ pub enum SysFn {
     /// optional start and finish address values).
     ReadMem {
         hex: bool,
+        /// IEEE 1800-2023 21.4 range rules (`Mode::lrm_sysio`): words past the end of the range are
+        /// dropped, an `@address` outside it is a (non-fatal) error that ends the load. False keeps
+        /// Verilator's fatal "address beyond bounds".
+        lrm: bool,
     },
     /// `$writememh`/`$writememb(file, mem[, start[, finish]])`, same operands as `ReadMem`.
     WriteMem {
@@ -687,6 +694,8 @@ pub enum SysFn {
         query: AssertQuery,
         types: u8,
         directives: u8,
+        /// The assertion's label ("" when it has none), for a scoped control (`Design::assert_scoped`).
+        label: String,
     },
     /// `$system(cmd)` -> int: runs `cmd` with the shell and returns its exit status
     /// (`verilated.cpp` `VL_SYSTEM_IN`, `std::system(..) >> 8`); no argument runs nothing.

@@ -6731,7 +6731,7 @@ impl<'a> Fast<'a> {
     /// are copied out in Verilator's order (every dimension from its lowest index, rightmost
     /// fastest), `Context::readmem` (a port of `VL_READMEM_N`) fills them and they are copied
     /// back, so rows the file does not mention keep their value.
-    fn emit_readmem(&mut self, hex: bool, args: &[carc_ir::Arg], cx: &str) -> Res<()> {
+    fn emit_readmem(&mut self, hex: bool, lrm: bool, args: &[carc_ir::Arg], cx: &str) -> Res<()> {
         use carc_ir::Arg;
         let (Some(Arg::Val(file)), Some(Arg::Place(mem))) = (args.first(), args.get(1)) else {
             return unsup("$readmem without a file and a memory");
@@ -6831,7 +6831,7 @@ impl<'a> Fast<'a> {
         };
         let _ = writeln!(
             self.out,
-            "{{ let mut m = vec![0u64; {n} * {nl}];\nfor r in 0..{n}usize {{ let p = {pos}; {getv} }}\n{cx}.readmem({hex}, {ew}, {n}, {lsb}, {file:?}, &mut m, {start}, {finish});\nfor r in 0..{n}usize {{ let p = {pos}; {setv} }} }}"
+            "{{ let mut m = vec![0u64; {n} * {nl}];\nfor r in 0..{n}usize {{ let p = {pos}; {getv} }}\n{cx}.readmem({hex}, {ew}, {n}, {lsb}, {file:?}, &mut m, {start}, {finish}, {lrm});\nfor r in 0..{n}usize {{ let p = {pos}; {setv} }} }}"
         );
         self.wr.push((pre.clone(), *v, *o, false, false));
         if let Some(cfg) = &self.proc {
@@ -6893,8 +6893,8 @@ impl<'a> Fast<'a> {
         } else {
             return unsup("system task in the static path");
         };
-        if let SysFn::ReadMem { hex } = f {
-            return self.emit_readmem(*hex, args, cx);
+        if let SysFn::ReadMem { hex, lrm } = f {
+            return self.emit_readmem(*hex, *lrm, args, cx);
         }
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args, cx);
@@ -6995,6 +6995,9 @@ impl<'a> Fast<'a> {
                     parts.join(", ")
                 );
             }
+            SysFn::FinishQuiet => {
+                let _ = writeln!(self.out, "{cx}.finish_quiet = true;");
+            }
             SysFn::Finish { .. } if in_unit => {
                 // The kernel learns of it from `got_finish` after the static evaluation.
                 let _ = writeln!(self.out, "c.finish(FileLine::new({file:?}, {line}));");
@@ -7013,6 +7016,9 @@ impl<'a> Fast<'a> {
                 let _ = writeln!(self.out, "k.finish({file:?}, {line}, true);");
             }
             SysFn::AssertCtl { directives } => {
+                if vals.len() > 2 {
+                    return unsup("assertion control with a scope list in the static path");
+                }
                 let arg = |i: usize| {
                     vals.get(i)
                         .map_or("0u32".to_string(), |v| format!("({} as u32)", self.vn(*v)))
@@ -7028,11 +7034,21 @@ impl<'a> Fast<'a> {
                 query,
                 types,
                 directives,
+                label,
             } => {
                 let (w, _) = self.w_res(vd.ty)?;
-                let e = format!(
-                    "u64::from({cx}.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}))"
-                );
+                let e = if self.d.assert_scoped {
+                    let Some(scope) = &scope else {
+                        return unsup("scoped assertion control below the top in the static path");
+                    };
+                    format!(
+                        "u64::from({cx}.assert_ctl_get_at(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}, {scope}, {label:?}))"
+                    )
+                } else {
+                    format!(
+                        "u64::from({cx}.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}))"
+                    )
+                };
                 self.set(vid, &conv(&e, 64, w));
             }
             SysFn::StopIgnored => {

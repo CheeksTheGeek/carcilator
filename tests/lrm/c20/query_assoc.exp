@@ -1,0 +1,9 @@
+PASS 20.7.assoc-size
+PASS 20.7.assoc-left
+PASS 20.7.assoc-right-highest-index
+PASS 20.7.assoc-increment
+PASS 20.7.assoc-low-high
+PASS 20.7.assoc-low-empty-x
+PASS 20.7.assoc-high-empty-x
+PASS 20.6.bits-string-var
+PASS 20.6.bits-string-var-empty

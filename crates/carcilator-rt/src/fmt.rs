@@ -182,6 +182,43 @@ fn decimal(w: &[u32]) -> String {
     s
 }
 
+/// The `%p` text of an integral element of an aggregate under IEEE 1800-2023 21.2.1.6 ("as they would
+/// unformatted"): decimal, signed by the type, and the single `x`/`z`/`X`/`Z` of 21.2.1.3 when a bit
+/// is unknown. `val`/`unk` are the two planes (an unknown bit with its value bit set is Z).
+pub fn pattern_int(val: &[u64], unk: &[u64], width: u32, signed: bool) -> String {
+    let width = width.max(1);
+    let nw = (width as usize).div_ceil(64);
+    let mask_of = |i: usize| -> u64 {
+        let lo = (i as u32) * 64;
+        if width - lo >= 64 {
+            !0
+        } else {
+            (1u64 << (width - lo)) - 1
+        }
+    };
+    let get = |p: &[u64], i: usize| p.get(i).copied().unwrap_or(0) & mask_of(i);
+    let any_unk = (0..nw).any(|i| get(unk, i) != 0);
+    if any_unk {
+        let all_unk = (0..nw).all(|i| get(unk, i) == mask_of(i));
+        let any_x = (0..nw).any(|i| get(unk, i) & !get(val, i) != 0);
+        let all_x = all_unk && (0..nw).all(|i| get(val, i) == 0);
+        let all_z = all_unk && (0..nw).all(|i| get(val, i) == mask_of(i));
+        return match (all_x, all_z, any_x) {
+            (true, _, _) => "x",
+            (_, true, _) => "z",
+            (_, _, true) => "X",
+            _ => "Z",
+        }
+        .to_owned();
+    }
+    let w = words32(width, &(0..nw).map(|i| get(val, i)).collect::<Vec<_>>());
+    if signed && bit_set(&w, width as i32 - 1) {
+        format!("-{}", decimal(&negate_clean(width as i32, &w)))
+    } else {
+        decimal(&w)
+    }
+}
+
 /// `VL_ITOR_D_W`.
 fn itor_d_w(lbits: i32, w: &[u32]) -> f64 {
     let mut ms = words_i(lbits).max(1) - 1;

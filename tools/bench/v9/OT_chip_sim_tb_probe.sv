@@ -189,6 +189,14 @@ module chip_sim_tb;
                u_dut.top_earlgrey.u_pwrmgr_aon.u_fsm.state_q,
                u_dut.top_earlgrey.rom_ctrl_pwrmgr_data,
                u_dut.top_earlgrey.u_rv_core_ibex.u_core.u_ibex_core.pc_if);
+    if (pr_on && pr_n % 2000 == 0)
+      $display("PROBE2 n=%0d rom_fsm=%b kmac_req_valid=%b kmac_req_last=%b kmac_rsp_ready=%b kmac_rsp_done=%b",
+               pr_n,
+               u_dut.top_earlgrey.u_rom_ctrl.gen_fsm_scramble_enabled.u_checker_fsm.state_q,
+               u_dut.top_earlgrey.u_rom_ctrl.kmac_data_o.valid,
+               u_dut.top_earlgrey.u_rom_ctrl.kmac_data_o.last,
+               u_dut.top_earlgrey.u_rom_ctrl.kmac_data_i.ready,
+               u_dut.top_earlgrey.u_rom_ctrl.kmac_data_i.done);
     if (pr_bound != 0 && pr_n == pr_bound) begin
       $display("PROBE bound reached");
       $finish;

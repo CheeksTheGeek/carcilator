@@ -685,6 +685,26 @@ impl<'a> Sched<'a> {
         a.slot
     }
 
+    /// Does the unit keep state a re-run on unchanged inputs would change, state a user can see
+    /// (`n = n + 1`, an accumulator, a static variable of a called function)? Not
+    /// [`Self::idempotent`], and what it reads before writing is not only the elaborator's own
+    /// bookkeeping (`__V*`: the epoch and pending counters of a deferred assertion in a
+    /// combinational process, whose extra activations only flush the queue earlier).
+    fn counts_its_runs(&self, i: usize) -> bool {
+        if self.idempotent(i) {
+            return false;
+        }
+        let u = self.unit(i);
+        let exposed = u.reads.subtract(&u.covered);
+        exposed
+            .iter()
+            .filter(|a| u.writes.overlaps_access(a))
+            .any(|a| {
+                let n = self.cell_name(a.slot);
+                !n.rsplit('.').next().is_some_and(|l| l.starts_with("__V"))
+            })
+    }
+
     /// Does evaluating the unit again on the inputs it last saw leave its outputs as they are?
     /// A unit whose stores are functions of what it reads (its temporaries aside) does, whether
     /// or not it keeps state on some path: a latch `if (en) q = d` stores `d` again, or nothing.
@@ -2101,10 +2121,19 @@ impl<'a> Sched<'a> {
                                 | ProcKind::AlwaysFF
                         )
                     )
-                    && !self.idempotent(i)
+                    && self.counts_its_runs(i)
                 {
                     if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
-                        eprintln!("SCHED-NONIDEM unit {i} {:?} reads what it writes", u.kind);
+                        let w: Vec<String> = u
+                            .writes
+                            .iter()
+                            .take(3)
+                            .map(|a| self.cell_name(a.slot))
+                            .collect();
+                        eprintln!(
+                            "SCHED-NONIDEM unit {i} {:?} writes {w:?} already {:?}",
+                            u.kind, self.why[i]
+                        );
                     }
                     self.add(i, DynReason::NonIdempotent);
                 }

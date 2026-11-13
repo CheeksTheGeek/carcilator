@@ -2486,6 +2486,32 @@ fn non_idempotent_comb_units_do_not_see_held_value_stores() {
     }
 }
 
+/// Lane v9-heldwk: `fh[i][j] = ..; ph[j] |= fh[i][j]` over a two-dimensional packed vector reads nothing it did not write
+/// first (`Unit::covered` follows the chain of constant extracts), so the unit stays static; `g[1][j]` read before it is
+/// written does read what it writes and is event-driven (`DynReason::NonIdempotent`). Native equals the interpreter.
+#[test]
+fn two_dimensional_packed_reads_after_writes_stay_static() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xidem2d.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, if four { "xidem2d4" } else { "xidem2d2" });
+        assert_eq!(got, want, "four {four}");
+        let dynamic = last_dynamic_units();
+        unsafe { std::env::set_var("CARC_NO_DEEP_NEEDED", "1") };
+        let _ = run_generated(&d, if four { "xidem2d4_old" } else { "xidem2d2_old" });
+        let old = last_dynamic_units();
+        unsafe { std::env::remove_var("CARC_NO_DEEP_NEEDED") };
+        assert_eq!(
+            old,
+            dynamic + 1,
+            "the single-level rule moves the `GenLdFwd`-shaped unit to the event kernel (four {four})"
+        );
+    }
+}
+
 /// Lane v9-xconst: constant-X folding (`carc_opt::seqconst`: a variable that starts at X and is only ever written X, an
 /// undriven net (z), an array whose elements are only ever written X) keeps the interpreter's result. The reducer checks
 /// which variables fold (and that the written ones do not), that native equals the interpreter with the fold on, with it

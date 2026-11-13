@@ -1265,6 +1265,73 @@ fn needed_bits(
     buf.finish()
 }
 
+/// The bit ranges of the value `v` that its users look at, following chains of constant extracts (`read f; extract
+/// f, 4*a, 4; extract that, b, 1` is how `f[a][b]` of a two-dimensional packed vector is lowered), or `None` when
+/// every bit may be looked at (a user that is not a constant extract of `v`, a terminator operand, no user).
+fn needed_ranges(
+    sc: &Scan<'_>,
+    users: &(Vec<Vec<ValueId>>, Vec<bool>),
+    v: ValueId,
+    depth: u8,
+) -> Option<Vec<(u64, u64)>> {
+    let (uses, term_used) = users;
+    let uses = &uses[v.index()];
+    if depth > 6 || term_used[v.index()] || uses.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for u in uses {
+        let Op::Extract { value, lsb, width } = &sc.body.values[*u].op else {
+            return None;
+        };
+        let c = sc.cval(*lsb, 0).filter(|c| *value == v && *c >= 0)?;
+        let (lo, hi) = (c as u64, c as u64 + u64::from(*width));
+        match needed_ranges(sc, users, *u, depth + 1) {
+            None => out.push((lo, hi)),
+            Some(rs) => {
+                for (l, h) in rs {
+                    let (l2, h2) = (lo + l, (lo + h).min(hi));
+                    if l2 < h2 {
+                        out.push((l2, h2));
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// [`needed_bits`] through chains of constant extracts (`CARC_NO_DEEP_NEEDED=1` keeps the single level). Only the
+/// idempotence question (`Unit::covered`) uses it: the read sets the native generator marks by keep the single level.
+fn needed_bits_deep(
+    sc: &Scan<'_>,
+    users: &(Vec<Vec<ValueId>>, Vec<bool>),
+    v: ValueId,
+    acc: AccessSet,
+) -> AccessSet {
+    if std::env::var_os("CARC_NO_DEEP_NEEDED").is_some() {
+        return needed_bits(sc, users, v, acc);
+    }
+    let Some(rs) = needed_ranges(sc, users, v, 0) else {
+        return acc;
+    };
+    let mut buf = AccessBuf::default();
+    for (lo, hi) in rs {
+        for a in acc.iter() {
+            buf.push(if a.exact {
+                Access {
+                    lo: a.lo + lo.min(a.hi - a.lo),
+                    hi: a.lo + hi.min(a.hi - a.lo),
+                    ..*a
+                }
+            } else {
+                *a
+            });
+        }
+    }
+    buf.finish()
+}
+
 /// `CARC_NARROW_READS=1`: record a constant field select of a variable as a read of only those
 /// bits. Off by default: the finer read sets reorder the comb schedule and cost 19 % (EL2 dhry)
 /// and 17 % (OpenTitan hello) more instructions, and the idempotence check it was added for

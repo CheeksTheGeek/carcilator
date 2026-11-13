@@ -59,6 +59,8 @@ fn input<'a>(
         max_dup: 4,
         max_single: 200,
         whole_only: false,
+        sel_arith: false,
+        cap_single: false,
         census_only: false,
     }
 }

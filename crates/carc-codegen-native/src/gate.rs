@@ -388,6 +388,9 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
             }
         }
     });
+    // v9-eh1c: a two-state design (every definition elaborated two-state, Verilator's model) keeps every one-site arithmetic wire
+    // (cap 0: EH1 hiperf 36.3 -> 27.2 G instructions, no code-size cliff there); `CARC_GATE_TS_CAP1=1` gives it the four-state cap
+    let two_state = design.defs.iter().all(|d| !d.four_state);
     let inp = carc_opt::gate::GateInput {
         def: DefId::new(0),
         reader_ok: &f.reader_ok,
@@ -428,11 +431,19 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
             "CARC_GATE_SINGLE",
             match mode() {
                 Mode::Full => 200,
-                Mode::Big => usize::MAX,
+                Mode::Big if std::env::var_os("CARC_GATE_BIGSINGLE").is_some() => usize::MAX,
+                Mode::Big if two_state && std::env::var_os("CARC_GATE_TS_CAP1").is_none() => 0,
+                Mode::Big => 1,
                 _ => 0,
             },
         ),
         whole_only: mode() == Mode::Copy,
+        sel_arith: false,
+        // v9-eh1c: a wire with one read site takes an arithmetic expression of at most one operation in big mode (the reader would
+        // wake on every input of a larger expression instead of on the wire); `CARC_GATE_BIGSINGLE=1` restores the old behaviour.
+        // Cap 0 is 7.4 % fewer EH1 asic instructions but hiperf then grows past a code-size cliff (text 18.7 -> 24.9 MB, cycles +31 %);
+        // caps 1 and 4 keep the footprint (CARC_GATE_SINGLE=n overrides the cap)
+        cap_single: mode() == Mode::Big && std::env::var_os("CARC_GATE_BIGSINGLE").is_none(),
         census_only: false,
     };
     let mut d2 = design.clone();

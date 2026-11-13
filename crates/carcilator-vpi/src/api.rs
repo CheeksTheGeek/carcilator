@@ -394,6 +394,19 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
     {
         return r;
     }
+    if ty == vpiTimeQueue && object.is_null() && lrm() {
+        // 37.81: the future times with queued events, increasing; NULL when none is left.
+        let now = time_q();
+        let items: Vec<u64> = vpi::queued_times()
+            .into_iter()
+            .filter(|&t| t > now)
+            .collect();
+        return if items.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            new_handle(Kind::TimeIter { items, pos: 0 })
+        };
+    }
     match ty {
         vpiRange if matches!(kind, Some(Kind::GenArr { .. })) => {
             let Some(Kind::GenArr { parent, base }) = kind else {
@@ -733,6 +746,10 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             scope_handle(s)
         }),
+        Kind::TimeIter { items, pos } => items.get(*pos).map(|&t| {
+            *pos += 1;
+            new_handle(Kind::TimeQ(t))
+        }),
         Kind::PortIter { scope, items, pos } => items.get(*pos).map(|&v| {
             *pos += 1;
             match v {
@@ -825,6 +842,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 }
                 Some(Kind::UserSystf(_)) => vpiUserSystf,
                 Some(Kind::Cb { .. } | Kind::ACb(_)) => vpiCallback,
+                Some(Kind::TimeQ(_)) => vpiTimeQueue,
                 Some(Kind::Range { .. }) => vpiRange,
                 Some(_) => vpiIterator,
             };
@@ -1054,14 +1072,20 @@ pub extern "C" fn vpi_get_time(object: vpiHandle, time_p: *mut SVpiTime) {
     }
     // SAFETY: caller-supplied struct.
     let tp = unsafe { &mut *time_p };
+    // A time queue object (37.81) is the time of its events.
+    // SAFETY: user handle.
+    let at = match unsafe { cast(object) }.map(|h| &h.kind) {
+        Some(Kind::TimeQ(t)) => Some(*t),
+        _ => None,
+    };
     if tp.type_ == vpiSimTime {
-        let q = time_q();
+        let q = at.unwrap_or_else(time_q);
         tp.low = q as u32;
         tp.high = (q >> 32) as u32;
         return;
     }
     if tp.type_ == vpiScaledRealTime {
-        let mut d = time_q() as f64;
+        let mut d = at.unwrap_or_else(time_q) as f64;
         if let Some(si) = scope_of(object) {
             let prec = with_ctx(|c| c.time_precision).unwrap_or(0);
             let unit = vpi::table().map_or(0, |t| i32::from(t.scopes[si].timeunit));

@@ -84,6 +84,10 @@ pub(super) const VPI_PACKED: i32 = 630;
 pub(super) const VPI_TAGGED: i32 = 632;
 pub(super) const VPI_SOFT: i32 = 639;
 pub(super) const VPI_VECTOR: i32 = 18;
+pub(super) const VPI_ATTRIBUTE: i32 = 105;
+pub(super) const VPI_DEF_ATTRIBUTE: i32 = 55;
+/// Private integer property of an attribute object: its value is a string.
+pub(super) const K_IS_STR: i32 = 0x1_0002;
 pub(super) const VPI_SCALAR: i32 = 17;
 pub(super) const VPI_PORT: i32 = 44;
 pub(super) const VPI_PORT_INDEX: i32 = 29;
@@ -641,6 +645,34 @@ impl<'d> P1<'d> {
         }
     }
 
+    /// The attributes of `m` (37.83): marker `-7`, scope `<prefix><name>`.
+    fn vpi_attrs(&mut self, di: usize, key: &str, m: SSym<'d>) {
+        for a in m.attributes() {
+            // A string literal is an integer of 8 bits per character: its width stays.
+            let (text, is_str, w) = match a.attribute_value() {
+                Some(sv_lang::ConstantValue::String(s)) => (s, true, 32),
+                Some(sv_lang::ConstantValue::Integer(i)) => (
+                    i.as_u64().map(|v| v.to_string()).unwrap_or_default(),
+                    false,
+                    i.bit_width().clamp(1, 64) as i32,
+                ),
+                _ => (String::new(), false, 32),
+            };
+            let mut ints = vec![(VPI_DEF_ATTRIBUTE, 0), (K_IS_STR, i32::from(is_str))];
+            if !is_str {
+                ints.push((VPI_SIZE, w));
+            }
+            let o = self.vpi_push(VpiObj {
+                ty: VPI_ATTRIBUTE,
+                name: Some(a.name().to_string()),
+                ints,
+                strs: vec![(K_VALUE, text)],
+                ..VpiObj::default()
+            });
+            self.vpi_item(di, key, -7, o);
+        }
+    }
+
     /// Interface port connections as `@<instance index>` entries of [`VpiMeta::conns`].
     pub(super) fn vpi_resolve_ifc(&mut self) {
         use carc_ir::Idx;
@@ -694,6 +726,12 @@ impl<'d> P1<'d> {
         let mut label: Option<String> = None;
         for (m, prefix) in members {
             let name = m.name().to_string();
+            if !name.is_empty()
+                && !prefix.ends_with('#')
+                && matches!(m.kind(), YK::Variable | YK::Net | YK::Instance | YK::Port)
+            {
+                self.vpi_attrs(di, &format!("{prefix}{name}"), *m);
+            }
             if dump {
                 eprintln!(
                     "vpi-dump def{di} {:?} {name:?} prefix={prefix:?} syntax={:?}",

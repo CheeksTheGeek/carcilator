@@ -7,6 +7,7 @@ static vpiHandle V(const char *n) { return vpi_handle_by_name((char *)n, 0); }
 static int ty(vpiHandle h) { return h ? vpi_get(vpiType, h) : -99; }
 static int nameis(vpiHandle h, const char *n) { const char *s = h ? vpi_get_str(vpiName, h) : NULL; return n ? (s && !strcmp(s, n)) : (s == NULL || *s == 0); }
 static vpiHandle port(vpiHandle inst, int k) { vpiHandle it = vpi_iterate(vpiPort, inst), c, r = NULL; int i = 0; while (it && (c = vpi_scan(it))) { if (i++ == k) r = c; else vpi_release_handle(c); } return r; }
+static vpiHandle nth(vpiHandle it, int k) { vpiHandle c, r = NULL; int i = 0; if (!it) return NULL; while ((c = vpi_scan(it))) { if (i++ == k) r = c; else vpi_release_handle(c); } return r; }
 static int cnt(vpiHandle it) { int n = 0; vpiHandle c; if (!it) return 0; while ((c = vpi_scan(it))) { n++; vpi_release_handle(c); } return n; }
 static PLI_INT32 probe(p_cb_data d) {
   vpiHandle u = V("t.u1");
@@ -29,8 +30,14 @@ static PLI_INT32 probe(p_cb_data d) {
   CHK("37.15.refobj-defname-modport", pm && vpi_handle(vpiLowConn, pm) && !strcmp(vpi_get_str(vpiDefName, vpi_handle(vpiLowConn, pm)), "mp"));
   CHK("37.15.refobj-generic-false", pi && vpi_get(vpiGeneric, vpi_handle(vpiLowConn, pi)) == 0);
   CHK("37.83.attribute-iteration", V("t.attr_v") && cnt(vpi_iterate(vpiAttribute, V("t.attr_v"))) == 1);
-  CHK("37.81.time-queue", vpi_iterate(vpiTimeQueue, NULL) != NULL);
-  CHK("37.82.active-time-format", vpi_handle(vpiActiveTimeFormat, NULL) != NULL);
+  vpiHandle tq = vpi_iterate(vpiTimeQueue, NULL), tq0 = tq ? vpi_scan(tq) : NULL;
+  s_vpi_time qt; qt.type = vpiSimTime; if (tq0) vpi_get_time(tq0, &qt);
+  vpiHandle at = nth(V("t.attr_v") ? vpi_iterate(vpiAttribute, V("t.attr_v")) : NULL, 0);
+  s_vpi_value av; av.format = vpiStringVal; if (at) vpi_get_value(at, &av);
+  CHK("37.83.attribute-name-value", at && ty(at) == vpiAttribute && nameis(at, "mark") && vpi_get(vpiDefAttribute, at) == 0 && !strcmp(av.value.str, "x"));
+  CHK("37.81.time-queue", tq0 && ty(tq0) == vpiTimeQueue && qt.low == 1 && qt.high == 0);
+  CHK("37.81.time-queue-null-when-empty", tq && vpi_scan(tq) == NULL);
+  CHK("37.82.active-time-format-null-before-timeformat", vpi_handle(vpiActiveTimeFormat, NULL) == NULL);
   vpi_control(vpiFinish, 0);
   return 0;
 }

@@ -262,10 +262,25 @@ pub struct Access {
     pub ctx: *mut Context,
 }
 
+/// Tell the VPI layer how to list the times of the delayed events of the kernel in
+/// [`Access::k`] (ascending, without repeats): the VPI time queue (37.81).
+pub fn set_times(f: fn(*const ()) -> Vec<u64>) {
+    TIMES.with(|c| c.set(Some(f)));
+}
+
+/// The times of the delayed events still queued, ascending (empty without a running kernel).
+pub fn queued_times() -> Vec<u64> {
+    match (access(), TIMES.with(Cell::get)) {
+        (Some(a), Some(f)) => f(a.k),
+        _ => Vec::new(),
+    }
+}
+
 thread_local! {
     static TABLE: RefCell<Option<Rc<Table>>> = const { RefCell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static ACCESS: Cell<Option<Access>> = const { Cell::new(None) };
+    static TIMES: Cell<Option<fn(*const ()) -> Vec<u64>>> = const { Cell::new(None) };
 }
 
 /// Register the model's scopes and variables (generated `make`).

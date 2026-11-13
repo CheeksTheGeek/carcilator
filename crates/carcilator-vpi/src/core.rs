@@ -53,6 +53,13 @@ pub enum Kind {
     },
     /// An assertion callback (`vpi_register_assertion_cb`, or an assertion system reason).
     ACb(u64),
+    /// A time queue object (`vpiTimeQueue`, 37.81): a time with queued events.
+    TimeQ(u64),
+    /// The iterator over the time queue.
+    TimeIter {
+        items: Vec<u64>,
+        pos: usize,
+    },
     Range {
         left: i32,
         right: i32,

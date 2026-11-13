@@ -9,8 +9,10 @@ PASS 37.15.refobj-actual-variable
 PASS 37.15.refobj-typespec
 PASS 37.83.attribute-iteration
 PASS 37.81.time-queue
-PASS 37.82.active-time-format
+PASS 37.82.active-time-format-null-before-timeformat
 PASS 37.15.interface-passed-through-port
 PASS 37.15.refobj-defname-interface
 PASS 37.15.refobj-defname-modport
 PASS 37.15.refobj-generic-false
+PASS 37.81.time-queue-null-when-empty
+PASS 37.83.attribute-name-value

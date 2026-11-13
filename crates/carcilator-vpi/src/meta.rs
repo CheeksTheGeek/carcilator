@@ -11,6 +11,8 @@ use carcilator_rt::native::vpi::{self, ObjInfo, VarKind};
 
 /// Private string property of an enum constant: its decimal value (see `carc-elab` `K_VALUE`).
 const K_VALUE: i32 = 0x1_0000;
+/// Private integer property of an attribute object: its value is a string (see `carc-elab`).
+const K_IS_STR: i32 = 0x1_0002;
 const K_LHS: i32 = 0x1_0001;
 const K_EXT_VAR: i32 = 0x7001;
 const EMPTY: i32 = i32::MIN;
@@ -161,6 +163,21 @@ fn port_actual(t: &vpi::Table, scope: usize, port: &str) -> vpiHandle {
     }
 }
 
+/// `vpi_iterate(vpiAttribute, ..)`: the attribute objects recorded under `key`.
+fn attributes(t: &vpi::Table, key: &str, scope: usize) -> Option<vpiHandle> {
+    let items: Vec<(u32, usize)> = t
+        .items
+        .iter()
+        .filter(|(n, i, _)| *i == -7 && n == key)
+        .map(|(_, _, o)| (*o, scope))
+        .collect();
+    Some(if items.is_empty() {
+        null()
+    } else {
+        new_handle(Kind::ObjIter { items, pos: 0 })
+    })
+}
+
 /// `vpi_iterate(vpiAssertion, NULL)`: every assertion of the design (39.3.1 a).
 pub fn all_assertions() -> vpiHandle {
     let Some(t) = vpi::table() else {
@@ -210,6 +227,12 @@ pub fn iterate(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
                 new_handle(Kind::ObjIter { items, pos: 0 })
             })
         }
+        // 37.83: the attributes of a variable, net or port (marker `-7` under its full name).
+        Kind::Var(v) if ty == vpiAttribute => {
+            let full = crate::core::var_fullname(v);
+            attributes(&t, &full, t.vars[v.var].scope)
+        }
+        Kind::Scope(s) if ty == vpiAttribute => attributes(&t, &t.scopes[*s].name, *s),
         Kind::Var(v) if ty == vpiDriver => {
             let full = crate::core::var_fullname(v);
             let items: Vec<(u32, usize)> = t
@@ -295,6 +318,10 @@ pub fn value(kind: &Kind, fmt: Format) -> Option<value::Value> {
     let t = vpi::table()?;
     let o = info(&t, kind)?;
     let txt = &o.strs.iter().find(|s| s.0 == K_VALUE)?.1;
+    // An attribute whose value is a string (37.83).
+    if o.ints.iter().any(|i| i.0 == K_IS_STR && i.1 == 1) {
+        return Some(value::Value::text(txt));
+    }
     let w = o.ints.iter().find(|i| i.0 == vpiSize).map_or(32, |i| i.1) as u32;
     let v: i128 = txt.parse().ok()?;
     let bits = BitVec::from_u64(w.max(1), v as u64);

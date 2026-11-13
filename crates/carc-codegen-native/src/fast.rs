@@ -4313,7 +4313,9 @@ impl<'a> Fast<'a> {
                                                 || xfast()
                                                 || std::env::var_os("CARC_NO_QLARR_ELEM").is_some()
                                             {
-                                                return unsup("element of a four-state local array");
+                                                return unsup(
+                                                    "element of a four-state local array",
+                                                );
                                             }
                                             let ew = types.bits_info(*elem).map_or(1, |i| i.width);
                                             l.root = Root::QLA(name, lin, ew);
@@ -6823,7 +6825,10 @@ impl<'a> Fast<'a> {
             if ret_q && self.is_q(vid) && rw > quad::QMAX {
                 return unsup("wide four-state result read as a typed value");
             } else if ret_q && self.is_wq(vid) {
-                self.setbv(vid, &format!("ops::fit({r}.clone(), {}, true)", self.binfo(vid)?.0))?;
+                self.setbv(
+                    vid,
+                    &format!("ops::fit({r}.clone(), {}, true)", self.binfo(vid)?.0),
+                )?;
             } else if ret_q && self.is_q(vid) {
                 let (w, _, _) = self.qinfo(vid)?;
                 self.setq(vid, &format!("{r}.ext{}()", quad::targs(w)))?;
@@ -8209,7 +8214,11 @@ impl<'a> Fast<'a> {
                     return unsup("a static function keeping a four-state local");
                 }
                 let w = self.d.types.bits_info(l.ty).map_or(1, |i| i.width);
-                let _ = writeln!(text, "let mut l{}: BitVec = BitVec::all_x({w});", id.index());
+                let _ = writeln!(
+                    text,
+                    "let mut l{}: BitVec = BitVec::all_x({w});",
+                    id.index()
+                );
                 continue;
             }
             if self.qloc(l.ty) {

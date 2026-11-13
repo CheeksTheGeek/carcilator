@@ -2365,7 +2365,12 @@ fn plan_with(
                     // `CARC_NATIVE_LOG_BODY=<unit name>`: the body of one failing unit (Debug of its values)
                     if std::env::var("CARC_NATIVE_LOG_BODY").is_ok_and(|v| v == name) {
                         for (i, vd) in body.values.iter_enumerated() {
-                            eprintln!("carc-native: body {name} %{}: {:?} : {:?}", i.index(), vd.op, vd.ty);
+                            eprintln!(
+                                "carc-native: body {name} %{}: {:?} : {:?}",
+                                i.index(),
+                                vd.op,
+                                vd.ty
+                            );
                         }
                     }
                 }
@@ -13599,7 +13604,11 @@ fn quad_native_set(
             eprintln!(
                 "carc-native: four-state array `{}` is not a two-plane candidate: {} kind",
                 var.name.as_str(),
-                if matches!(var.kind, VarKind::Port { .. }) { "port" } else { "other" }
+                if matches!(var.kind, VarKind::Port { .. }) {
+                    "port"
+                } else {
+                    "other"
+                }
             );
         }
         // an array of nets whose elements are driven one by one (`wire [3:0] a [8]; assign a[i] = ..`)

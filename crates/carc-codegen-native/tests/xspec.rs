@@ -330,7 +330,10 @@ fn xarr_census_with(name: &str, off: &str) -> ((usize, usize), (usize, usize)) {
     // SAFETY: as above.
     unsafe { std::env::remove_var(off) };
     // (the units that moved to the event kernel still compute the same values)
-    assert_eq!(want, got, "{name} with {off}: native differs from the interpreter");
+    assert_eq!(
+        want, got,
+        "{name} with {off}: native differs from the interpreter"
+    );
     (c2, (last_static_units(), last_dynamic_units()))
 }
 

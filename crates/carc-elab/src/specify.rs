@@ -39,8 +39,8 @@ pub(crate) struct Src<'d> {
 
 /// One module path declaration as seen by one destination.
 pub(crate) struct SpecPath<'d> {
-    /// The delay slots (1, 2, 3, 6 or 12 reals), in declaration order.
-    pub slots: Vec<VarId>,
+    /// The twelve transition delays of Table 30-2 (`Tr` order), a real array.
+    pub arr: VarId,
     pub cond: Option<Expression<'d>>,
     pub ifnone: bool,
 }
@@ -179,6 +179,20 @@ fn tr_expr(n: usize, t: Tr) -> DExpr {
     }
 }
 
+/// The twelve transition delays (in `ALL_TR` order) of a declared list of 1, 2, 3, 6 or 12 values.
+pub(crate) fn expand_delays(v: &[f64]) -> [f64; 12] {
+    let n = v.len();
+    let mut out = [0.0; 12];
+    for (i, t) in ALL_TR.iter().enumerate() {
+        out[i] = match tr_expr(n, *t) {
+            DExpr::Slot(k) => v[k],
+            DExpr::Min(a, b) => v[a].min(v[b]),
+            DExpr::Max(a, b) => v[a].max(v[b]),
+        };
+    }
+    out
+}
+
 /// Nonnegative real value of a constant delay expression, or `None`.
 pub(crate) fn const_delay(e: Expression<'_>) -> Option<f64> {
     use sv_lang::ConstantValue as CV;
@@ -272,44 +286,24 @@ fn rconst(lw: &mut Lw<'_, '_, '_, '_>, x: f64) -> ValueId {
     lw.b.konst(t, Const::Real(x))
 }
 
-/// `min`/`max` of two reals.
-fn rsel(lw: &mut Lw<'_, '_, '_, '_>, a: ValueId, b: ValueId, min: bool) -> ValueId {
-    let real = lw.b.types().real();
-    let res = lw.b.local("$sel", real);
-    lw.b.assign(Place::Local(res), a);
-    let c = rbin(lw, if min { RealBinOp::Lt } else { RealBinOp::Gt }, b, a);
-    if_then(lw, c, |lw| {
-        lw.b.assign(Place::Local(res), b);
-    });
-    lw.b.read(Place::Local(res), real)
-}
-
 /// The delay of the output transition `old -> new` under the declared slots of a path.
 fn trans_delay(
     lw: &mut Lw<'_, '_, '_, '_>,
-    slots: &[VarId],
+    arr: VarId,
     old: ValueId,
     new: ValueId,
     w: u32,
 ) -> ValueId {
     let real = lw.b.types().real();
-    let n = slots.len();
     let res = lw.b.local("$pdly", real);
     let join = lw.b.new_block();
-    let val = |lw: &mut Lw<'_, '_, '_, '_>, d: DExpr| -> ValueId {
-        match d {
-            DExpr::Slot(i) => rd(lw, slots[i], real),
-            DExpr::Min(i, j) => {
-                let (a, b) = (rd(lw, slots[i], real), rd(lw, slots[j], real));
-                rsel(lw, a, b, true)
-            }
-            DExpr::Max(i, j) => {
-                let (a, b) = (rd(lw, slots[i], real), rd(lw, slots[j], real));
-                rsel(lw, a, b, false)
-            }
-        }
+    let val = |lw: &mut Lw<'_, '_, '_, '_>, t: Tr| -> ValueId {
+        let k = ALL_TR.iter().position(|x| *x == t).unwrap_or(0) as i64;
+        let i = lw.b.sint(32, k);
+        let p = Place::Index(Box::new(Place::Var(arr)), i);
+        lw.b.read(p, real)
     };
-    let arm = |lw: &mut Lw<'_, '_, '_, '_>, c: ValueId, d: DExpr| {
+    let arm = |lw: &mut Lw<'_, '_, '_, '_>, c: ValueId, d: Tr| {
         let (then, next) = (lw.b.new_block(), lw.b.new_block());
         lw.b.branch(c, then, next);
         lw.b.switch_to(then);
@@ -318,11 +312,7 @@ fn trans_delay(
         lw.b.jump(join);
         lw.b.switch_to(next);
     };
-    if n == 1 {
-        let v = val(lw, DExpr::Slot(0));
-        lw.b.assign(Place::Local(res), v);
-        lw.b.jump(join);
-    } else if w == 1 {
+    if w == 1 {
         let class = |lw: &mut Lw<'_, '_, '_, '_>, v: ValueId| -> ValueId {
             // 0: '0', 1: '1', 2: 'z', 3: 'x'
             let c0 = lw.b.lit("1'b0");
@@ -364,9 +354,9 @@ fn trans_delay(
             };
             let k = lw.b.uint(4, o * 4 + nn);
             let c = lw.b.bin(BinOp::Eq, code, k);
-            arm(lw, c, tr_expr(n, t));
+            arm(lw, c, t);
         }
-        let v = val(lw, DExpr::Slot(0));
+        let v = val(lw, Tr::T01);
         lw.b.assign(Place::Local(res), v);
         lw.b.jump(join);
     } else {
@@ -376,9 +366,9 @@ fn trans_delay(
         let nz = lw.b.bin(BinOp::CaseEq, new, zero);
         let nzz = lw.b.bin(BinOp::CaseEq, new, allz);
         let _ = old;
-        arm(lw, nz, tr_expr(n, Tr::T10));
-        arm(lw, nzz, tr_expr(n, Tr::T0z));
-        let v = val(lw, tr_expr(n, Tr::T01));
+        arm(lw, nz, Tr::T10);
+        arm(lw, nzz, Tr::T0z);
+        let v = val(lw, Tr::T01);
         lw.b.assign(Place::Local(res), v);
         lw.b.jump(join);
     }
@@ -513,7 +503,7 @@ pub(crate) fn lower_path_sched<'d>(
             let same = rbin(lw, RealBinOp::Eq, ts, tm);
             let c = lw.b.bin(BinOp::LogAnd, condv[li], same);
             if_then(lw, c, |lw| {
-                let dl = trans_delay(lw, &p.slots, ypv, yn, d.width);
+                let dl = trans_delay(lw, p.arr, ypv, yn, d.width);
                 let cur = lw.b.read(Place::Local(dsel), real);
                 let lt = rbin(lw, RealBinOp::Lt, dl, cur);
                 if_then(lw, lt, |lw| {

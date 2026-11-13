@@ -3,7 +3,7 @@
 //! variables of the path processes.
 
 use super::*;
-use crate::specify::{Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, const_delay, edge_mask};
+use crate::specify::{expand_delays, Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, const_delay, edge_mask};
 use carc_ir::Const;
 use sv_lang::EdgeKind;
 use sv_lang_kinds::ExpressionKind as EK;
@@ -136,17 +136,36 @@ impl<'d> P1<'d> {
                 if targets.is_empty() {
                     continue;
                 }
-                let mut slots = Vec::new();
-                for (j, e) in delays.iter().enumerate() {
-                    let v = const_delay(*e).unwrap_or_else(|| {
-                        self.note(format!(
-                            "Unsupported in carcilator: module path delay that is not a constant (value {j})"
-                        ));
-                        0.0
-                    });
-                    let nm = format!("__Vspec{npath}.d{j}");
-                    slots.push(self.spec_var(di, did, nm, real, Some(Const::Real(v.max(0.0)))));
-                }
+                let vals: Vec<f64> = delays
+                    .iter()
+                    .enumerate()
+                    .map(|(j, e)| {
+                        const_delay(*e)
+                            .unwrap_or_else(|| {
+                                self.note(format!(
+                                    "Unsupported in carcilator: module path delay that is not a constant (value {j})"
+                                ));
+                                0.0
+                            })
+                            .max(0.0)
+                    })
+                    .collect();
+                let twelve = expand_delays(&vals);
+                let rt = self.out.types.real();
+                let arr_ty = self.out.types.unpacked(
+                    rt,
+                    carc_ir::Range {
+                        left: 0,
+                        right: 11,
+                    },
+                );
+                let arr = self.spec_var(
+                    di,
+                    did,
+                    format!("__Vspec{npath}.d"),
+                    arr_ty,
+                    Some(Const::Aggregate(twelve.iter().map(|x| Const::Real(*x)).collect())),
+                );
                 npath += 1;
                 let cond = p.timing_path_condition_expr();
                 let ifnone = p.timing_path_is_state_dependent() && cond.is_none();
@@ -212,7 +231,7 @@ impl<'d> P1<'d> {
                     };
                     let pi = dests[k].paths.len();
                     dests[k].paths.push(SpecPath {
-                        slots: slots.clone(),
+                        arr,
                         cond,
                         ifnone,
                     });

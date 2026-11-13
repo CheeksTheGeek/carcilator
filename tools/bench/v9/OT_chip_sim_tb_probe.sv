@@ -370,6 +370,27 @@ module chip_sim_tb;
     end
   end
 
+  // v9-otboot `+fi2`: only the entropy complex (no OTP/flash): does the chip's AST rng -> entropy_src -> csrng -> edn0 chain deliver?
+  bit fi2_on = $test$plusargs("fi2");
+  int rngv_n = 0, esack_n = 0, ednack_n = 0;
+  always @(posedge u_dut.u_ast.rng_val_o) rngv_n++;
+  always @(posedge `TOP.csrng_entropy_src_hw_if_rsp.es_ack) esack_n++;
+  always @(posedge `TOP.edn0_edn_rsp[2].edn_ack) ednack_n++;
+  initial if (fi2_on) begin
+    #30000;
+    fi_es(1, 32'h41160024, 32'h02649999);
+    fi_es(1, 32'h41160020, 32'h6);
+    fi_csrng(1, 32'h41150014, 32'h9666);
+    fi_edn0(1, 32'h41170014, 32'h9966);
+    repeat (60) begin
+      #5000;
+      $display("FI2 t=%0t rng_en=%b rng_val_n=%0d rng_b=%b es_req=%b es_ack_n=%0d edn_ast_ack_n=%0d es_sm=%b cs_sm=%b edn0_sm=%b srate=%0d lfsr=%h",
+        $time, u_dut.u_ast.rng_en_i, rngv_n, u_dut.u_ast.rng_b_o, `TOP.csrng_entropy_src_hw_if_req.es_req, esack_n, ednack_n,
+        `TOP.u_entropy_src.u_entropy_src_core.es_main_sm_state, `TOP.u_csrng.u_csrng_core.cs_main_sm_state, `TOP.u_edn0.u_edn_core.edn_main_sm_state,
+        u_dut.u_ast.u_rng.srate_value, u_dut.u_ast.u_rng.u_rng_lfsr.lfsr_q);
+    end
+  end
+
 `include "__rtlmeter_top_include.vh"
 
 endmodule // chip_sim_tb

@@ -1197,7 +1197,7 @@ impl<'d> P1<'d> {
                         vpi_packed: m
                             .declared_type()
                             .or_else(|| m.value_type())
-                            .map(|t| declared_packed_dims(&t))
+                            .map(|t| declared_packed_dims(&t, self.mode.vpi))
                             .unwrap_or_default(),
                         ..VarAttrs::default()
                     };
@@ -3755,8 +3755,11 @@ fn declared_vpi_kind(t: &sv_lang::Type) -> u8 {
 
 /// The packed array dimensions of `t` when its element is a packed struct or union
 /// (`VarAttrs::vpi_packed`), outermost first; empty otherwise.
-fn declared_packed_dims(t: &sv_lang::Type) -> Vec<(i32, i32)> {
-    if !matches!(declared_vpi_kind(t), 12 | 13) {
+fn declared_packed_dims(t: &sv_lang::Type, vpi: bool) -> Vec<(i32, i32)> {
+    // Under `--vpi` a one-dimensional vector keeps its declared bounds too: `logic [0:3]` has
+    // `vpiLeftRange` 0 (37.18), which the IR's plain bit-vector type does not remember.
+    let plain = vpi && t.is_packed_array() && t.element_type().is_some_and(|e| e.is_scalar());
+    if !plain && !matches!(declared_vpi_kind(t), 12 | 13) {
         return Vec::new();
     }
     let mut dims = Vec::new();

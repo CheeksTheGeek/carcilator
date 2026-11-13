@@ -467,6 +467,41 @@ impl<'d> P1<'d> {
         }
     }
 
+    /// The instance arrays of `scope` (generate blocks included), with their declared range
+    /// (37.11 detail: `vpiLeftRange` is the declared left bound): marker `-6`, scope `<prefix><array>`.
+    fn vpi_inst_arrays(&mut self, di: usize, scope: SSym<'d>, prefix: &str) {
+        for m in scope.members() {
+            match m.kind() {
+                YK::GenerateBlock if !m.generate_block_is_uninstantiated() => {
+                    self.vpi_inst_arrays(di, m, &format!("{prefix}{}.", m.name()));
+                }
+                YK::GenerateBlockArray => {
+                    for e in m.generate_block_array_entries() {
+                        if e.generate_block_is_uninstantiated() {
+                            continue;
+                        }
+                        let idx = e
+                            .generate_block_array_index()
+                            .and_then(|c| c.as_integer().and_then(|i| i.as_i64()))
+                            .unwrap_or(0);
+                        self.vpi_inst_arrays(di, e, &format!("{prefix}{}[{idx}].", m.name()));
+                    }
+                }
+                YK::InstanceArray => {
+                    let r = m.instance_array_range();
+                    let o = self.vpi_push(VpiObj {
+                        ty: 0,
+                        name: Some(m.name().to_string()),
+                        ranges: vec![(r.left, r.right)],
+                        ..VpiObj::default()
+                    });
+                    self.vpi_item(di, &format!("{prefix}{}", m.name()), -6, o);
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn vpi_item(&mut self, di: usize, scope: &str, iter: i32, obj: u32) {
         self.out.vpi.items.push(VpiItem {
             def: di as u32,
@@ -492,6 +527,7 @@ impl<'d> P1<'d> {
             D::InOut => 3,
             D::Ref => 6,
         };
+        self.vpi_inst_arrays(di, body, "");
         // A program is an instance of a different class (37.9): marker `-4` on its definition.
         if body
             .instance_body_definition()

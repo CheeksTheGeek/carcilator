@@ -265,12 +265,7 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
             let r = match kind {
                 Some(Kind::Var(v)) => var_range(v),
                 Some(Kind::Range { left, right }) => Some((*left, *right)),
-                Some(Kind::GenArr { parent, base }) if lrm() => {
-                    let ix = gen_array_indices(*parent, base);
-                    ix.first()
-                        .zip(ix.last())
-                        .map(|(&l, &r)| (l as i32, r as i32))
-                }
+                Some(Kind::GenArr { parent, base }) if lrm() => array_range(*parent, base),
                 _ => {
                     return warn(if ty == vpiLeftRange {
                         "vpiLeftRange"
@@ -404,12 +399,11 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             let Some(Kind::GenArr { parent, base }) = kind else {
                 return std::ptr::null_mut();
             };
-            let ix = gen_array_indices(*parent, base);
-            let (Some(&lo), Some(&hi)) = (ix.first(), ix.last()) else {
+            let Some(r) = array_range(*parent, base) else {
                 return std::ptr::null_mut();
             };
             new_handle(Kind::RangeIter {
-                dims: vec![(lo as i32, hi as i32)],
+                dims: vec![r],
                 pos: 0,
             })
         }

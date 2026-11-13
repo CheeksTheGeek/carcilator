@@ -188,6 +188,25 @@ pub fn inst_arrays(parent: usize) -> Vec<MixItem> {
     out
 }
 
+/// The declared range of the instance array `parent.base`, left bound first (37.11); the indices
+/// of its elements when the design did not record it.
+pub fn array_range(parent: usize, base: &str) -> Option<(i32, i32)> {
+    let t = vpi::table()?;
+    if arr_type(parent, base) != vpiGenScopeArray {
+        let full = format!("{}.{base}", t.scopes[parent].name);
+        if let Some(&(l, r)) = t
+            .items
+            .iter()
+            .find(|(n, i, _)| *i == -6 && *n == full)
+            .and_then(|(_, _, o)| t.objs[*o as usize].ranges.first())
+        {
+            return Some((l, r));
+        }
+    }
+    let ix = gen_array_indices(parent, base);
+    Some((*ix.first()? as i32, *ix.last()? as i32))
+}
+
 /// `vpiType` of the array `parent.base`: an instance array or a generate scope array.
 pub fn arr_type(parent: usize, base: &str) -> i32 {
     let Some(t) = vpi::table() else {

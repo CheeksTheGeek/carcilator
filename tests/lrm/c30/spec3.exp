@@ -1,0 +1,9 @@
+PASS 30.4.6.multi-first-not-yet
+PASS 30.4.6.multi-rise-4
+PASS 30.4.6.multi-both-outputs-rise-6
+PASS 30.5.1.twelve-values-t01-not-yet
+PASS 30.5.1.twelve-values-t01
+PASS 30.5.1.twelve-values-t1x-not-yet
+PASS 30.5.1.twelve-values-t1x-9
+PASS 30.4.2.reg-destination-not-yet
+PASS 30.4.2.reg-destination

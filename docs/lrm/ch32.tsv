@@ -1,11 +1,16 @@
 clause	rule_id	rule	kind	interp	native	evidence	note
 32.1	32.1.general	SDF back-annotation overview	api	n/a	n/a		general clause
 32.2	32.2.overview	SDF concepts	api	n/a	n/a		descriptive
-32.3	32.3.sdf-iopath-annotated-not-yet	$sdf_annotate annotates an IOPATH delay	sim	fail	fail	tests/lrm/c32/sdf.sv ; Verilator t_* /sdf/: 1 tests (interp pass 0, native pass 0; e.g. t_sdf_annotate_unsup)	blocked: specify blocks unsupported; [interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-32.3	32.3.sdf-iopath-annotated-6ns	annotated delay elapses	sim	fail	fail	tests/lrm/c32/sdf.sv ; Verilator t_* /sdf/: 1 tests (interp pass 0, native pass 0; e.g. t_sdf_annotate_unsup)	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-32.4	32.4.sdf-construct-mapping	mapping of SDF constructs (IOPATH, INTERCONNECT, TIMINGCHECK, PORT) to SystemVerilog	sim	untested	untested		blocked
-32.5	32.5.multiple-annotations	multiple annotations of one element	sim	untested	untested		blocked
-32.6	32.6.multiple-sdf-files	multiple SDF files	sim	untested	untested		blocked
-32.7	32.7.pulse-limit-annotation	pulse limit annotation	sim	untested	untested		blocked
-32.8	32.8.delay-value-mapping	SDF to SystemVerilog delay value mapping	sim	untested	untested		blocked
-32.9	32.9.sdf-annotate-system-task	$sdf_annotate task call syntax and arguments	sim	untested	untested		the call is rejected before it is reached when the module has a specify block
+32.3	32.3.sdf-iopath-annotated-not-yet	$sdf_annotate annotates an IOPATH delay	sim	pass	pass	tests/lrm/c32/sdf.sv	the SDF file is read at elaboration (it must exist then; the working directory and the call's source directory are tried); the annotation writes the per-instance delay variables when the task is reached
+32.3	32.3.sdf-iopath-annotated-6ns	annotated delay elapses	sim	pass	pass	tests/lrm/c32/sdf.sv	
+32.3	32.3.unannotated-warning	data that cannot be annotated gives a warning; unrelated constructs are ignored	sim	pass	pass	tests/lrm/c32/sdf2.sv	%Warning-SDFANNOT on stderr at elaboration
+32.4	32.4.sdf-construct-mapping	mapping of SDF constructs (IOPATH, COND, CONDELSE, DEVICE, timing checks) to SystemVerilog	sim	pass	pass	tests/lrm/c32/sdf2.sv	Tables 32-1 and 32-2; names, edges and conditions are matched (a condition is compared as text: a name, !name, name==const)
+32.4	32.4.1.iopath-cond	COND / CONDELSE annotate the conditional paths / ifnone	sim	pass	pass	tests/lrm/c32/sdf2.sv	
+32.4	32.4.2.timing-checks	SETUP/HOLD/SETUPHOLD/RECOVERY/REMOVAL/RECREM/SKEW/BIDIRECTSKEW/WIDTH/PERIOD/NOCHANGE annotate the matching checks	sim	pass	pass	tests/lrm/c32/sdf2.sv	SETUPHOLD annotates $setup, $hold and $setuphold
+32.4	32.4.3.label-specparam	LABEL annotates specparams	sim	fail	fail		not implemented: specparam values are folded into the delay expressions at elaboration
+32.4	32.4.4.interconnect	INTERCONNECT / PORT / NETDELAY delays between module ports (32.4.4)	sim	partial	partial	tests/lrm/c32/sdf4.sv	a module input port delay of cells that have a specify block, created only when a source calls $sdf_annotate; the delay is to the load port from all sources (INTERCONNECT sources are not distinguished); inout ports and nets are not annotated
+32.5	32.5.multiple-annotations	annotation is ordered: ABSOLUTE overwrites, INCREMENT adds	sim	pass	pass	tests/lrm/c32/sdf2.sv	
+32.6	32.6.multiple-sdf-files	several $sdf_annotate calls, scope argument	sim	pass	pass	tests/lrm/c32/sdf2.sv	
+32.7	32.7.pulse-limit-annotation	pulse limit annotation (PATHPULSE, PATHPULSEPERCENT, pulse limits in values)	sim	fail	fail		not modelled (see 30.7); the pulse limits of a delay value are skipped
+32.8	32.8.delay-value-mapping	SDF to SystemVerilog delay value mapping (Table 32-4)	sim	pass	pass	tests/lrm/c32/sdf2.sv (six values, min/max/x rules)	empty values keep the current delay
+32.9	32.9.sdf-annotate-system-task	$sdf_annotate arguments: file, scope, mtm_spec, scale_factors, scale_type	sim	partial	partial	tests/lrm/c32/sdf2.sv (MINIMUM/MAXIMUM, scale factors)	config_file and log_file are ignored; the file name must be a string literal

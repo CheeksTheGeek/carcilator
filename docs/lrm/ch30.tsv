@@ -1,25 +1,34 @@
 clause	rule_id	rule	kind	interp	native	evidence	note
 30.1	30.1.general	specify blocks overview	api	n/a	n/a		general clause
 30.2	30.2.overview	module paths and timing checks	api	n/a	n/a		descriptive
-30.3	30.3.empty-specify-accepted	a specify block (even empty) is accepted by the simulator	elab	fail	fail	Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	Unsupported in carcilator: module item SpecifyBlock
-30.3	30.3.specparam-expr-not-yet	specparam values and expressions (specparam D2 = D*2)	sim	fail	fail	tests/lrm/c30/spec.sv ; Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.3	30.3.specparam-expr-14	specparam expression used as a path delay	sim	fail	fail	tests/lrm/c30/spec.sv ; Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.3	30.3.specparam-outside-specify	specparam declared in a module body	elab	fail	fail	Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	Unsupported in carcilator: module item Specparam
-30.3	30.3.specify-parse-slang	specify syntax is parsed by the front end (lint-only)	parse	pass	pass	Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	--lint-only accepts all c31 diag designs
-30.4	30.4.full-path-not-yet	module path (b *> z) full connection	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.4	30.4.full-path-delay-2	module path delay applied	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.4	30.4.list-path-not-yet	path with source list (a, b *> w)	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.4	30.4.list-path-delay-4	path list delay applied	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.4	30.4.parallel-path-source-must-be-net	(a => y) path source must be a net/port	diag	fail	fail		front end error "specify path source 'a' must be an input net"
-30.4	30.4.state-dependent-paths	if (cond) and ifnone state-dependent paths	sim	untested	untested		blocked by the specify gap
-30.4	30.4.edge-sensitive-paths	(posedge clk => (q : d)) edge-sensitive paths	sim	untested	untested		blocked by the specify gap
-30.5	30.5.rise-delay-not-yet	rise/fall pair on a path (tRise, tFall)	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.5	30.5.rise-delay-3	rise delay applied	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.5	30.5.fall-delay-not-yet	fall delay before it elapses	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.5	30.5.fall-delay-5	fall delay applied	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.5	30.5.min-typ-max-default-typ	(2:3:4) selects typical	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.5	30.5.min-typ-max-typ-is-3	typical value 3	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.5	30.5.six-twelve-delay-forms	1, 2, 3, 6, 12 delay value forms	sim	untested	untested		blocked by the specify gap
-30.6	30.6.module-path-delay-overrides-distributed-not-yet	module path delay combined with a distributed delay	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.6	30.6.module-path-delay-overrides-distributed	the larger of path and distributed delay applies	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-30.7	30.7.pulse-filtering	PATHPULSE$ / pulsestyle_onevent / showcancelled and pulse limits	sim	untested	untested		blocked by the specify gap
+30.3	30.3.empty-specify-accepted	a specify block (even empty) is accepted	elab	pass	pass	tests/lrm/c30/spec.sv	specify blocks are elaborated (the block member is no longer an Unsupported error)
+30.3	30.3.specparam-expr-not-yet	specparam values and expressions (specparam D2 = D*2)	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.3	30.3.specparam-expr-14	specparam expression used as a path delay	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.3	30.3.specparam-outside-specify	specparam declared in a module body (6.20.5) used as a path delay	sim	pass	pass	tests/lrm/c30/spec3.sv	
+30.3	30.3.specify-parse-slang	specify syntax is parsed by the front end	parse	pass	pass	tests/lrm/c31/diag/*.sv	
+30.4	30.4.full-path-not-yet	module path (b *> z) full connection	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.4	30.4.full-path-delay-2	module path delay applied	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.4	30.4.list-path-not-yet	path with source list (a, b *> w)	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.4	30.4.list-path-delay-4	path list delay applied	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.4	30.4.parallel-path-source-must-be-net	a path source must be an input or inout port (30.4.1)	diag	pass	pass	front end error: specify path source 'r' must be an 'input' or 'inout' net or modport port	slang's diagnostic
+30.4	30.4.state-dependent-paths	if (cond) and ifnone state-dependent paths (30.4.4)	sim	pass	pass	tests/lrm/c30/spec2.sv (30.5.3 example 2, ifnone)	a condition is read when the destination changes
+30.4	30.4.edge-sensitive-paths	(posedge clk => (q : d)) edge-sensitive paths (30.4.3)	sim	pass	pass	tests/lrm/c30/spec2.sv	the path source is the clock edge; the data source terminal only gives the polarity
+30.4	30.4.multiple-paths-one-statement	several sources and destinations in one statement (30.4.6)	sim	pass	pass	tests/lrm/c30/spec3.sv	
+30.4	30.4.polarity	path polarity (+=>, -=>) does not change the delay (30.4.7)	sim	pass	pass	tests/lrm/c30/spec2.sv	
+30.4	30.4.reg-destination	a path destination that is a reg	sim	pass	pass	tests/lrm/c30/spec3.sv	
+30.4	30.4.inout-or-select-destination	a path to an inout port or to a bit/part select of a port	sim	fail	fail		precise Unsupported note at elaboration: only an output port variable of plain bit type without an initializer takes a path delay; the path is ignored
+30.5	30.5.rise-delay-not-yet	rise/fall pair on a path (tRise, tFall)	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.5	30.5.rise-delay-3	rise delay applied	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.5	30.5.fall-delay-not-yet	fall delay before it elapses	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.5	30.5.fall-delay-5	fall delay applied	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.5	30.5.min-typ-max-default-typ	(2:3:4) selects typical	sim	pass	pass	tests/lrm/c30/spec.sv	no +mindelays/+maxdelays switch
+30.5	30.5.min-typ-max-typ-is-3	typical value 3	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.5	30.5.six-twelve-delay-forms	1, 2, 3, 6, 12 delay value forms (Table 30-2)	sim	pass	pass	tests/lrm/c30/spec2.sv (six), spec3.sv (twelve)	stored as a twelve-entry real array per path
+30.5	30.5.2.x-transitions	x transition delays from the other delays (Table 30-3)	sim	pass	pass	tests/lrm/c30/spec2.sv	min for a transition to x, max for one from x
+30.5	30.5.negative-delay	a negative path delay is zero	sim	pass	pass	tests/lrm/c30/spec2.sv	
+30.5	30.5.3.delay-selection	the active path (latest source event, true condition) with the smallest delay (30.5.3)	sim	pass	pass	tests/lrm/c30/spec2.sv (examples 1 and 2)	
+30.5	30.5.vector-destination	a vector destination (rise/fall/turn-off by the new value)	sim	pass	pass	tests/lrm/c30/spec2.sv	
+30.6	30.6.module-path-delay-overrides-distributed-not-yet	module path delay combined with a distributed delay	sim	pass	pass	tests/lrm/c30/spec.sv	
+30.6	30.6.module-path-delay-overrides-distributed	the larger of path and distributed delay applies	sim	pass	pass	tests/lrm/c30/spec.sv, spec2.sv (distributed 10 > path 4)	scheduled at max(path delay from the source event, distributed delay)
+30.7	30.7.default-inertial	by default pulses narrower than the path delay are rejected (Figure 30-5)	sim	pass	pass	tests/lrm/c30/spec2.sv	one pending update per destination is cancelled by the next
+30.7	30.7.pulse-filtering	PATHPULSE$ pulse limits, error limit (filter to x), pulse style on-detect, showcancelled	sim	fail	fail		not modelled: a warning (%Warning-SPECPULSE) names the declaration and the default inertial behaviour is used; invocation options for global limits do not exist

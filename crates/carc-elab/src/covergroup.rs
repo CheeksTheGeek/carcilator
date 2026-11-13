@@ -728,11 +728,40 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         };
         let cg = t.canonical().as_symbol();
         let actuals = e.new_covergroup_arguments();
-        // A covergroup that a derived class extends (19.4.1): the object's own class constructs it.
-        if !actuals.is_empty() && self.cx.classes.cov_ext.contains(&cg.id()) {
+        // A covergroup that a derived class extends (19.4.1): the object's own class constructs it,
+        // through the hidden virtual method, which takes the constructor arguments (integral values
+        // of up to 64 bits, passed by value).
+        if !actuals.is_empty()
+            && self.cx.classes.cov_ext.contains(&cg.id())
+            && let Some(&(_, ns)) = self.cx.classes.cov_slots.get(&cg.id())
+            && let Some(this) = self.this_value(sp)
+        {
+            let formals = root_formals(cg);
+            if formals.len() == actuals.len() && formals.iter().all(|f| by_value_formal(*f)) {
+                let mut args = Vec::new();
+                for (f, a) in formals.iter().zip(actuals.iter()) {
+                    let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                        return self.poison(ty);
+                    };
+                    let Ok(lty) = self.lty(&ft) else {
+                        return self.poison(ty);
+                    };
+                    let v = self.expr(*a);
+                    args.push(carc_ir::Arg::Val(self.fit(v, lty)));
+                }
+                let i32t = self.b.types().bits(32, false, false);
+                self.set_loc(sp);
+                return self.b.emit(
+                    i32t,
+                    Op::Call {
+                        callee: carc_ir::Callee::Virtual(this, ns),
+                        args,
+                    },
+                );
+            }
             self.unsup(
                 sp,
-                "construction of a covergroup with arguments that a derived class extends (19.4.1)",
+                "construction of a covergroup with ref or wide arguments that a derived class extends (19.4.1)",
             );
             return self.poison(ty);
         }
@@ -751,7 +780,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 },
             );
         }
-        self.cov_new_core(cg, &t, sp, &actuals, ty)
+        self.cov_new_core(cg, &t, sp, &actuals, &[], ty)
     }
 
     /// Declare an instance of covergroup `cg` (type `t`) in the runtime database; its handle.
@@ -761,6 +790,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         t: &Type<'d>,
         sp: sv_lang::SourceSpan,
         actuals: &[Expression<'d>],
+        bound: &[(Symbol<'d>, carc_ir::LocalId, TypeId)],
         ty: TypeId,
     ) -> ValueId {
         let Some(body) = body_of(cg) else {
@@ -814,6 +844,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             };
             let u128t = self.cov_u128();
             let v = self.b.read(carc_ir::Place::Local(l), lty);
+            let v = self.fit(v, u128t);
+            self.cov_call_op(op::ARGSET, f.name(), &[hv, v], void_ty);
+        }
+        // The arguments the hidden constructor method of a class received (already locals).
+        for (f, l, lty) in bound {
+            let u128t = self.cov_u128();
+            let v = self.b.read(carc_ir::Place::Local(*l), *lty);
             let v = self.fit(v, u128t);
             self.cov_call_op(op::ARGSET, f.name(), &[hv, v], void_ty);
         }
@@ -2761,7 +2798,32 @@ pub(crate) fn lower_class_sample<'d>(
     )
 }
 
-/// The hidden method that constructs the embedded covergroup `cg` of a class: `(this) -> handle`.
+/// The constructor arguments of the covergroup that `cg` extends, at the root of the chain of
+/// `covergroup extends` (19.4.1): an extending covergroup takes the arguments of its base.
+fn root_formals<'d>(cg: Symbol<'d>) -> Vec<Symbol<'d>> {
+    let mut cur = cg;
+    while let Some(b) = cur
+        .as_type()
+        .and_then(|t| t.covergroup_base_group())
+        .map(|b| b.canonical().as_symbol())
+    {
+        cur = b;
+    }
+    cur.as_type()
+        .map(|t| t.canonical().covergroup_arguments().collect())
+        .unwrap_or_default()
+}
+
+/// Is the covergroup formal passed by value to the hidden constructor method (an integral value of
+/// up to 64 bits, not `ref`)?
+fn by_value_formal(f: Symbol<'_>) -> bool {
+    f.formal_argument_direction() != sv_lang::ArgumentDirection::Ref
+        && f.declared_type()
+            .or_else(|| f.value_type())
+            .is_some_and(|t| t.is_integral() && t.bit_width() <= 64)
+}
+
+/// The hidden method that constructs the embedded covergroup `cg` of a class: `(this, args) -> handle`.
 /// `cg = new` of a base class calls it through the vtable, so an object of a derived class that
 /// extends the covergroup (19.4.1) builds the extending one.
 pub(crate) fn lower_class_cov_new<'d>(
@@ -2777,8 +2839,22 @@ pub(crate) fn lower_class_cov_new<'d>(
     lw.cur_class = Some(ci.id);
     lw.cur_class_sym = Some(ci.sym);
     let i32t = lw.b.types().bits(32, false, false);
+    // the constructor arguments of the root covergroup are parameters (see `cov_new`)
+    let mut bound = Vec::new();
+    let formals = root_formals(cg);
+    if formals.iter().all(|f| by_value_formal(*f)) {
+        for f in formals {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                continue;
+            };
+            let Ok(lty) = lw.lty(&ft) else { continue };
+            let l = lw.b.param(f.name(), lty, carc_ir::ArgDir::Input);
+            lw.locals.insert(f.id(), (l, lty));
+            bound.push((f, l, lty));
+        }
+    }
     let h = match cg.as_type() {
-        Some(t) => lw.cov_new_core(cg, &t, sv_lang::SourceSpan::default(), &[], i32t),
+        Some(t) => lw.cov_new_core(cg, &t, sv_lang::SourceSpan::default(), &[], &bound, i32t),
         None => lw.poison(i32t),
     };
     lw.b.ret(Some(h));

@@ -12,6 +12,10 @@ tmpd = os.path.join(work, 'src-' + mode + '-' + os.path.basename(d)); os.makedir
 tmp = os.path.join(tmpd, base + '.sv')
 for k in ('.args', '.flags', '.check.py', '.c', '.cpp', '.rs'):
     if os.path.exists(f[:-3] + k): shutil.copy(f[:-3] + k, tmp[:-3] + k)
+# SDF files named by $sdf_annotate calls sit next to the probe
+import glob
+for sdf in glob.glob(os.path.join(d, '*.sdf')):
+    shutil.copy(sdf, tmpd)
 out = ''
 for it in range(60):
     open(tmp, 'w').write('\n'.join(src))

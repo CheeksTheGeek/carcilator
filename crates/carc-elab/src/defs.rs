@@ -1769,6 +1769,16 @@ impl<'d> P1<'d> {
                 )),
             }
         }
+        // A covergroup declared in the instance gets a sampling function (after the subroutines,
+        // `Lower::cov_sampler_callee` numbers it the same way): the coverpoint expressions must
+        // be evaluated in the declaring instance, whoever calls `sample()` (IEEE 1800-2023 19.3).
+        for (m, _) in members {
+            if crate::covergroup::inst_sampler(*m) {
+                let f: FuncId = carc_ir::id(self.infos[di].func_syms.len());
+                self.infos[di].funcs.insert(m.id(), f);
+                self.infos[di].func_syms.push(*m);
+            }
+        }
         for (v, f, net) in user_nets {
             // Every continuous assignment to the net drives a hidden variable of its own; the
             // resolution process combines them (the function sees every driver's value).
@@ -2850,7 +2860,11 @@ fn build_def<'d>(
     cx.samp.base = def.vars.len();
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
-        let (func, body) = lower_func(&mut cx, &mut types, fs, None);
+        let (func, body) = if fs.kind() == YK::CovergroupType {
+            crate::covergroup::lower_inst_sample(&mut cx, &mut types, fs)
+        } else {
+            lower_func(&mut cx, &mut types, fs, None)
+        };
         let bid = def.bodies.push(body);
         let mut func = func;
         func.body = bid;
@@ -3648,6 +3662,9 @@ pub(crate) fn lower_func_ex<'d>(
     }
     // Locals declared in the subroutine's own scope take their initialisers on each call.
     lw.block_inits(sym);
+    if mcx.is_none() && clone.is_none() {
+        lw.cov_block_events(sym, true);
+    }
     if let Some(st) = sym.body() {
         if mcx.is_none()
             && let Some(g) = lw.cx.cov.as_mut()
@@ -3665,6 +3682,9 @@ pub(crate) fn lower_func_ex<'d>(
         lw.b.jump(exit);
     }
     lw.b.switch_to(exit);
+    if mcx.is_none() && clone.is_none() {
+        lw.cov_block_events(sym, false);
+    }
     if let Some((l, t)) = lw.ret {
         let v = lw.b.read(Place::Local(l), t);
         lw.b.ret(Some(v));

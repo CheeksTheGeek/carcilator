@@ -1,0 +1,3 @@
+PASS 21.3.4.fscanf-u-two-items
+PASS 21.3.4.fscanf-z-a-and-b-planes
+PASS 21.3.4.fscanf-u-at-eof-returns-eof

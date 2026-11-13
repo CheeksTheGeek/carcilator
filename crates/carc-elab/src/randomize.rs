@@ -4785,6 +4785,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return self.poison(ty);
             }
         };
+        if sym.as_type().is_some_and(|t| t.class_is_interface()) {
+            return self.randomize_iface(e, h, cid, ty);
+        }
         let tab = self.var_table(sym);
         if !tab.unsupported.is_empty() {
             let what = tab.unsupported.join(", ");
@@ -4924,6 +4927,78 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.fit(r, ty)
     }
 
+    /// `h.randomize()` on a handle of an interface class (IEEE 1800-2023 8.26.9): the object it
+    /// refers to is randomized by its own class, so call the hidden randomize method of the first
+    /// implementing class the object is an instance of. The interface class has no random
+    /// variable, so there are no inline constraints on it to translate.
+    fn randomize_iface(
+        &mut self,
+        e: Expression<'d>,
+        h: ValueId,
+        cid: ClassId,
+        ty: TypeId,
+    ) -> ValueId {
+        let sp = e.source_range();
+        if e.randomize_inline_constraints().is_some() || e.operands().len() > 1 {
+            self.unsup(
+                sp,
+                "randomize() with arguments or inline constraints on an interface class handle",
+            );
+            return self.poison(ty);
+        }
+        let int_t = self.b.types().bits(32, true, false);
+        let st = self.str_ty();
+        let bit = self.b.types().bits(1, false, false);
+        let res_l = self.b.local("$rand_ok", int_t);
+        let zero = self.b.sint(32, 0);
+        self.b.write(Place::Local(res_l), zero, WriteKind::Blocking);
+        let join = self.b.new_block();
+        let impls = self
+            .cx
+            .classes
+            .implementors
+            .get(&cid)
+            .cloned()
+            .unwrap_or_default();
+        for c in impls {
+            let Some(slot) = self.cx.classes.rand_slot.get(&c).copied() else {
+                continue;
+            };
+            let hit = self.b.emit(bit, Op::InstanceOf(h, c));
+            let (then_blk, else_blk) = (self.b.new_block(), self.b.new_block());
+            self.b.branch(hit, then_blk, else_blk);
+            self.b.switch_to(then_blk);
+            let empty = self.b.konst(st, Const::Str(String::new()));
+            let cty = self.b.types().intern(carc_ir::Type::Class(c));
+            let hc = self.b.emit(cty, Op::DownCast(h, c));
+            let r = self.b.emit(
+                int_t,
+                Op::Call {
+                    callee: Callee::Virtual(hc, slot),
+                    args: vec![Arg::Val(empty), Arg::Val(empty)],
+                },
+            );
+            self.b.write(Place::Local(res_l), r, WriteKind::Blocking);
+            self.b.jump(join);
+            self.b.switch_to(else_blk);
+        }
+        // no implementing class randomizes anything (or a null handle): nothing to randomize,
+        // which succeeds for an object (a null handle fails)
+        let null = self.b.konst(self.b.ty(h), Const::Null);
+        let isnull = self.handle_compare(h, null, false, bit);
+        let (nb, ob) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(isnull, nb, ob);
+        self.b.switch_to(ob);
+        let one = self.b.sint(32, 1);
+        self.b.write(Place::Local(res_l), one, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(nb);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        let r = self.b.read(Place::Local(res_l), int_t);
+        self.fit(r, ty)
+    }
+
     /// The property `e` names as a whole, whether or not it is declared `rand`.
     fn rand_ref_any(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<Vec<SymbolId>> {
         self.rand_ref(pb, e).or_else(|| match e.kind() {
@@ -4950,6 +5025,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Array(Place, TypeId, u32, u32),
         }
         let mut targets: Vec<T> = Vec::new();
+        let mut assoc_targets: Vec<(Place, TypeId, u32)> = Vec::new();
         for a in ops {
             let target = if a.kind() == EK::Assignment {
                 a.left().unwrap_or(*a)
@@ -5091,6 +5167,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 );
                 continue;
             }
+            // an associative array of integral elements, with no inline constraints: every
+            // existing element gets a new random value, the keys stay (18.12)
+            if tt.canonical().is_associative_array()
+                && e.randomize_inline_constraints().is_none()
+                && let Some(el) = tt.canonical().element_type()
+                && let Some((aw, _)) = geom(&el)
+                && aw <= MAXW
+                && let Some((place, pty)) = self.place(target)
+                && self.assoc_types(pty).is_some()
+            {
+                assoc_targets.push((place, pty, aw));
+                continue;
+            }
             let Some((w, s)) = geom(&tt) else {
                 self.unsup(
                     target.source_range(),
@@ -5195,6 +5284,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.write(place, v, WriteKind::Blocking);
                 }
             }
+        }
+        for (place, pty, aw) in assoc_targets {
+            let Some((elem, key, _)) = self.assoc_types(pty) else {
+                continue;
+            };
+            self.assoc_each(&place, key, |s, k, _| {
+                let ep = BodyBuilder::index(place.clone(), k);
+                let vt = s.b.types().bits(aw, false, false);
+                let ut = s.b.types().bits(32, false, false);
+                let mut acc = s.b.uint(aw, 0);
+                for chunk in 0..aw.div_ceil(32) {
+                    let r = s.sys_emit(ut, SysFn::Urandom, vec![]);
+                    let r = s.convert(r, vt);
+                    let sh = s.b.uint(32, u64::from(32 * chunk));
+                    let r = s.b.bin(carc_ir::BinOp::Shl, r, sh);
+                    acc = s.b.bin(carc_ir::BinOp::Or, acc, r);
+                }
+                let v = s.convert(acc, elem);
+                s.b.write(ep, v, WriteKind::Blocking);
+            });
         }
         self.b.jump(done);
         self.b.switch_to(done);

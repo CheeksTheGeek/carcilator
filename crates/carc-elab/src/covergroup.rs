@@ -809,16 +809,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             else {
                 return zero;
             };
-            let var = match self.cx.samp.cov_owner {
-                Some(v) => v,
-                None => {
-                    let ty = self.b.types().bits(32, false, false);
-                    let v = self.cx.samp.alloc("__Vcovowner".to_string(), ty, None);
-                    self.cx.samp.cov_owner = Some(v);
-                    v
-                }
-            };
-            if !self.cx.samp.cov_clocks.iter().any(|c| c.0.id() == cg.id()) {
+            let var = self.cov_owner_var();
+            // A block event (`@@(begin f)`, 19.8) has no clocking process: the subroutine's
+            // own lowering samples the instances (`cov_block_events`).
+            if tc.kind() != sv_lang_kinds::TimingControlKind::BlockEventList
+                && !self.cx.samp.cov_clocks.iter().any(|c| c.0.id() == cg.id())
+            {
                 self.cx.samp.cov_clocks.push((cg, tyname.to_string(), tc));
             }
             let i32t = self.b.types().bits(32, false, false);
@@ -830,6 +826,90 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return self.cov_u128_of(tok);
         }
         zero
+    }
+
+    /// The variable holding the token of the covergroup instances this module instance built.
+    fn cov_owner_var(&mut self) -> carc_ir::VarId {
+        match self.cx.samp.cov_owner {
+            Some(v) => v,
+            None => {
+                let ty = self.b.types().bits(32, false, false);
+                let v = self.cx.samp.alloc("__Vcovowner".to_string(), ty, None);
+                self.cx.samp.cov_owner = Some(v);
+                v
+            }
+        }
+    }
+
+    /// Sample every instance of covergroup type `cg` this module instance built, here.
+    fn cov_sample_instances(&mut self, cg: Symbol<'d>, tyname: &str) {
+        let var = self.cov_owner_var();
+        let i32t = self.b.types().bits(32, false, false);
+        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
+        let tok = self.cov_u128_of(tok);
+        let hl = self.b.local("__Vcovh", i32t);
+        let zero = self.cov_konst(0);
+        let h0 = self.cov_call_op(op::NEXT, tyname, &[tok, zero], i32t);
+        self.b
+            .write(carc_ir::Place::Local(hl), h0, carc_ir::WriteKind::Blocking);
+        let (head, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(head);
+        self.b.switch_to(head);
+        let h = self.b.read(carc_ir::Place::Local(hl), i32t);
+        let z32 = self.b.uint(32, 0);
+        let none = self.b.bin(carc_ir::BinOp::Eq, h, z32);
+        self.b.branch(none, done, body);
+        self.b.switch_to(body);
+        let hv = self.cov_u128_of(h);
+        self.cov_sample_emit(cg, hv);
+        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
+        let tok = self.cov_u128_of(tok);
+        let hn = self.cov_u128_of(h);
+        let nx = self.cov_call_op(op::NEXT, tyname, &[tok, hn], i32t);
+        self.b
+            .write(carc_ir::Place::Local(hl), nx, carc_ir::WriteKind::Blocking);
+        self.b.jump(head);
+        self.b.switch_to(done);
+    }
+
+    /// The samples a covergroup block event asks for (IEEE 1800-2023 19.8: `@@(begin f)` samples
+    /// before the body of `f`, `@@(end f)` after it): called at the entry (`begin`) and at the
+    /// exit of the lowering of subroutine `sub`.
+    pub(crate) fn cov_block_events(&mut self, sub: Symbol<'d>, begin: bool) {
+        if !self.cx.samp.enabled {
+            return;
+        }
+        let cgs: Vec<Symbol<'d>> = self
+            .cx
+            .info()
+            .func_syms
+            .iter()
+            .copied()
+            .filter(|f| f.kind() == YK::CovergroupType)
+            .collect();
+        for cg in cgs {
+            let Some(tc) = cg
+                .as_type()
+                .and_then(|t| t.covergroup_coverage_event())
+                .and_then(|n| n.as_timing_control())
+            else {
+                continue;
+            };
+            if tc.kind() != sv_lang_kinds::TimingControlKind::BlockEventList {
+                continue;
+            }
+            let hit = tc.block_events().iter().any(|be| {
+                be.is_begin == begin
+                    && be
+                        .target
+                        .referenced_symbol()
+                        .is_some_and(|s| s.id() == sub.id())
+            });
+            if hit {
+                let tyname = self.cov_type_name(cg);
+                self.cov_sample_instances(cg, &tyname);
+            }
+        }
     }
 
     /// The process of a clocked covergroup type built in a module: on the clocking event, sample
@@ -862,33 +942,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if nested {
             return None;
         }
-        let var = self.cx.samp.cov_owner?;
-        let i32t = self.b.types().bits(32, false, false);
-        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
-        let tok = self.cov_u128_of(tok);
-        let hl = self.b.local("__Vcovh", i32t);
-        let zero = self.cov_konst(0);
-        let h0 = self.cov_call_op(op::NEXT, tyname, &[tok, zero], i32t);
-        self.b
-            .write(carc_ir::Place::Local(hl), h0, carc_ir::WriteKind::Blocking);
-        let (head, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
-        self.b.jump(head);
-        self.b.switch_to(head);
-        let h = self.b.read(carc_ir::Place::Local(hl), i32t);
-        let z32 = self.b.uint(32, 0);
-        let none = self.b.bin(carc_ir::BinOp::Eq, h, z32);
-        self.b.branch(none, done, body);
-        self.b.switch_to(body);
-        let hv = self.cov_u128_of(h);
-        self.cov_sample_emit(cg, hv);
-        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
-        let tok = self.cov_u128_of(tok);
-        let hn = self.cov_u128_of(h);
-        let nx = self.cov_call_op(op::NEXT, tyname, &[tok, hn], i32t);
-        self.b
-            .write(carc_ir::Place::Local(hl), nx, carc_ir::WriteKind::Blocking);
-        self.b.jump(head);
-        self.b.switch_to(done);
+        self.cx.samp.cov_owner?;
+        self.cov_sample_instances(cg, tyname);
         self.b.ret(None);
         Some(ev)
     }
@@ -2046,6 +2101,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                             args,
                         },
                     )
+                } else if let Some(callee) = self.cov_sampler_callee(cg) {
+                    // A covergroup of another instance: its own sampling function evaluates
+                    // the coverpoints there.
+                    let mut args = vec![Arg::Val(h)];
+                    let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
+                    let mut actuals = e.operands();
+                    if actuals.len() > formals.len() {
+                        actuals.remove(0);
+                    }
+                    for (f, a) in formals.iter().zip(actuals.iter()) {
+                        let v = self.expr(*a);
+                        let v = match f.declared_type().or_else(|| f.value_type()) {
+                            Some(ft) => match self.lty(&ft) {
+                                Ok(lty) => self.fit(v, lty),
+                                Err(_) => v,
+                            },
+                            None => v,
+                        };
+                        args.push(Arg::Val(v));
+                    }
+                    self.set_loc(sp);
+                    self.b.emit(void, Op::Call { callee, args })
                 } else {
                     self.cov_sample(cg, hv, e);
                     self.cov_call_op(op::NOP, "", &[], void)
@@ -2619,6 +2696,80 @@ pub(crate) fn lower_class_sample<'d>(
     (
         carc_ir::Func {
             name: carc_ir::Symbol::new("sample"),
+            kind: carc_ir::FuncKind::Function,
+            ret: void,
+            lifetime: carc_ir::Lifetime::Automatic,
+            body: carc_ir::id(0),
+            loc: carc_ir::SrcLoc::NONE,
+        },
+        body,
+    )
+}
+
+/// Whether covergroup type `cg` gets a sampling function in the instance that declares it: a
+/// covergroup of a module, interface or program (not of a class, package or checker).
+pub(crate) fn inst_sampler(cg: Symbol<'_>) -> bool {
+    if cg.kind() != YK::CovergroupType || body_of(cg).is_none() {
+        return false;
+    }
+    // A constructor argument read through the actual the constructor was given (a `ref` formal, a
+    // handle or a wide value, see `cov_bind_ctor_args`) is only known where `new` is lowered:
+    // such a covergroup is sampled in place.
+    if let Some(t) = cg.as_type() {
+        for f in t.covergroup_arguments() {
+            let stored = f
+                .declared_type()
+                .or_else(|| f.value_type())
+                .is_some_and(|t| t.is_integral() && t.bit_width() <= 64);
+            if f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref || !stored {
+                return false;
+            }
+        }
+    }
+    let mut cur = cg.parent();
+    while let Some(s) = cur {
+        match s.kind() {
+            YK::InstanceBody => return true,
+            YK::GenerateBlock => cur = s.parent(),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The sampling function of an instance's covergroup: `(handle, sample args..)`. It runs in the
+/// declaring instance, so the coverpoint expressions read that instance's variables however
+/// `sample()` was reached (`u.c.sample()` from outside, 19.3).
+pub(crate) fn lower_inst_sample<'d>(
+    cx: &mut crate::expr::Cx<'_, 'd>,
+    types: &mut carc_ir::TypeTable,
+    cg: Symbol<'d>,
+) -> (carc_ir::Func, carc_ir::Body) {
+    let void = types.void();
+    let b = carc_ir::BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let i32t = lw.b.types().bits(32, false, false);
+    let h = lw.b.param("h", i32t, carc_ir::ArgDir::Input);
+    if let Some(body) = body_of(cg)
+        && let Some(sample) = body.members().find(|m| m.name() == "sample")
+    {
+        for f in sample.subroutine_arguments() {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                continue;
+            };
+            let Ok(lty) = lw.lty(&ft) else { continue };
+            let l = lw.b.param(f.name(), lty, carc_ir::ArgDir::Input);
+            lw.cov_bind_sample_arg(cg, f, l, lty);
+        }
+    }
+    let hr = lw.b.read(carc_ir::Place::Local(h), i32t);
+    let hv = lw.cov_u128_of(hr);
+    lw.cov_sample_emit(cg, hv);
+    lw.b.ret(None);
+    let body = lw.b.finish();
+    (
+        carc_ir::Func {
+            name: carc_ir::Symbol::new(&format!("__Vcovsample_{}", cg.name())),
             kind: carc_ir::FuncKind::Function,
             ret: void,
             lifetime: carc_ir::Lifetime::Automatic,

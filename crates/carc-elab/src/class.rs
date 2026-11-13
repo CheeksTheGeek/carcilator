@@ -78,6 +78,10 @@ pub(crate) struct ClassTable {
     pub scm: HashMap<ClassId, (ClassId, u32)>,
     /// The virtual-table slot of the hidden `randomize` method of every class.
     pub rand_slot: HashMap<ClassId, u32>,
+    /// The classes (not interface classes) that implement an interface class, directly or
+    /// through a base class or another interface class (8.26.9: `randomize()` on a handle of
+    /// the interface class dispatches over them).
+    pub implementors: HashMap<ClassId, Vec<ClassId>>,
     /// Classes that declare something to randomize in their own body.
     pub own_rand: std::collections::HashSet<ClassId>,
     /// Embedded covergroup type to the synthesised `sample` method that evaluates its
@@ -511,6 +515,14 @@ impl<'d> ClassSet<'d> {
             seen.sort_by_key(|i| i.index());
             closure.insert(c, seen);
         }
+        for &(c, _) in all {
+            if is_iface(c) {
+                continue;
+            }
+            for &i in closure.get(&c).into_iter().flatten() {
+                self.table.implementors.entry(i).or_default().push(c);
+            }
+        }
         // LRM 8.26.8: the default argument values of an interface class method shall be the same
         // for every class that implements it.
         for &(c, csym) in all {
@@ -917,6 +929,7 @@ impl<'d> ClassSet<'d> {
             self.table.method.insert(m.id(), meth);
             self.table.own.insert((cid, m.name().to_string()), m.id());
         }
+        let in_iface_class = sym.as_type().is_some_and(|t| t.class_is_interface());
         let covergroups: Vec<SSym<'d>> = sym
             .members()
             .filter(|m| m.kind() == YK::CovergroupType)
@@ -928,7 +941,7 @@ impl<'d> ClassSet<'d> {
         // The hidden virtual `randomize` of a class that randomizes something of its own (and of
         // every base-most class: the slot a derived class overrides).
         let mut rand_fn = None;
-        if self.table.any_rand && !self.table.std.contains_key(&cid) {
+        if self.table.any_rand && !self.table.std.contains_key(&cid) && !in_iface_class {
             let own = crate::randomize::class_has_own_rand(sym);
             if own {
                 self.table.own_rand.insert(cid);

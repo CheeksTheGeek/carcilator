@@ -5,7 +5,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.3.1	6.3.1-logic-values	Four-state values 0, 1, x and z are kept distinct in vectors, undriven nets are z, and == on x or z bits is x	sim	pass	pass	tests/lrm/ch06/extra.sv	
 6.3.2	6.3.2-xz-to-2state	X and Z bits become 0 when a four-state value is assigned to a two-state variable	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.3.2.1	6.3.2.1-general	Charge strength	sim	untested	untested		no probe yet
-6.3.2.2	6.3.2.2-general	Drive strength	sim	untested	untested		no probe yet
+6.3.2.2	6.3.2.2-general	Drive strength	sim	pass	pass	tests/lrm/c28/highz.sv ; c28/strength.sv	highz0/highz1 accepted since v9-lrm2428 (--lrm-strength); strength levels weak..supply resolve per bit
 6.4	6.4-singular-aggregate	Assignment patterns build singular structs and unpacked arrays, assignment copies them, and aggregates of equivalent type compare with ==	sim	pass	pass	tests/lrm/ch06/cast.sv	
 6.5	6.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 4 (interp 2/4, native 2/4): ch6/6.5--variable_assignment.sv, ch6/6.5--variable_mixed_assignments.sv, ch6/6.5--variable_multiple_assignments.sv, ch6/6.5--variable_redeclare.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.5	6.5-var-cont-and-always	a variable cannot be driven by both a continuous assign and an always block	diag	pass	pass	tests/lrm/ch06/nets.sv	
@@ -20,9 +20,9 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.6.2	6.6.2-uwire-two-drivers	uwire net may not have more than one driver	diag	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.3	6.6.3-wand-wor	wand and wor nets resolve drivers by AND and OR; triand and trior ignore Z drivers	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.4	6.6.4-trireg	trireg net holds its last driven value as charge when all drivers go to Z	sim	pass	pass	tests/lrm/ch06/nets.sv	
-6.6.4	6.6.4-trireg-init	trireg net starts as X before any driver assigns it	sim	fail	fail	tests/lrm/ch06/nets.sv	trireg with no driver reads z, LRM 6.6.4 says x: the initial value of a Resolution::Trireg net is all-z in carc-interp (interp.rs VarKind::Net init), carc-codegen-native hier.rs net init and the quad static path (fast.rs qv_init); fix = start those at all-x
-6.6.4.1	6.6.4.1-general	Capacitive networks	sim	untested	untested		no probe yet
-6.6.4.2	6.6.4.2-general	Ideal capacitive state and charge decay	sim	untested	untested		no probe yet
+6.6.4	6.6.4-trireg-init	trireg net starts as X before any driver assigns it	sim	pass	pass	tests/lrm/ch06/nets.sv	fixed in v9-lrm2428: interp and native hier path start a four-state trireg at x
+6.6.4.1	6.6.4.1-general	Capacitive networks	sim	fail	fail		capacitive networks (charge sharing between trireg nets of different sizes) are not modelled
+6.6.4.2	6.6.4.2-general	Ideal capacitive state and charge decay	sim	fail	fail		charge decay (third delay of a trireg) is not modelled
 6.6.5	6.6.5-tri0-tri1	undriven tri0 nets pull to 0 and undriven tri1 nets pull to 1	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.6	6.6.6-supply	supply0 and supply1 nets are constant 0 and 1 and drive connected nets	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.7	6.6.7-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch6/6.6.7--nettype.sv, ch6/6.6.7--nettype_resolution_fn.sv	Verilator-parity verdicts, sv-tests@b4b52ab

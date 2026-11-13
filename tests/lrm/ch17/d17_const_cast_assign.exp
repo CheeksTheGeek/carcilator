@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 17.4: a const-cast actual of a checker may not be used in a continuous assignment of the checker

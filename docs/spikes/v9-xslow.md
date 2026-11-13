@@ -75,7 +75,7 @@ when a cluster is slow for another reason while no input of one run holds X and 
 | VeeR-EL2 dhry 30 it. (TRST testbench) | 2.3871 G | 2.3889 G | +0.07 % | | |
 
 **The three small designs are 0.07-0.14 % worse, and the E902 figure is not the rule's doing**: a control that emits the `_qc` copies but converts no cluster (`CARC_XCHG_NOCONV`, since removed;
-and a build with the unused copies dropped from the text) is +0.11-0.13 % too, and the run with the rule (276 converted sites) is only 3 M instructions above it; the cause is the shifted module and
+and a build with the unused copies dropped from the text) is +0.11-0.13 % too, and the run with the rule (424 `cu` lines) is only 3 M instructions above it; the cause is the shifted module and
 crate partition of the generated text (the sources differ by 387 bytes and the module boundaries). Stdout of E902, EH1 and EL2 equals the base's (md5). Cycles of E902: equal within noise.
 
 ## 4. Experiments (BlackParrot cmark 1 it., instructions)

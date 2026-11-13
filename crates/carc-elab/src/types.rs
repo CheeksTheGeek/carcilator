@@ -38,6 +38,13 @@ pub(crate) struct Mode {
     pub trace: bool,
     /// LRM 21.7 dump tasks (see `ElabOptions::dump_lrm`).
     pub dump_lrm: bool,
+    /// Negative-limit option of 31.9.4 (see `ElabOptions::neg_tchk`).
+    pub neg_tchk: bool,
+    /// Global pulse control options (see `ElabOptions::pulse_r`).
+    pub pulse_r: i64,
+    pub pulse_e: i64,
+    pub pulse_ondetect: Option<bool>,
+    pub pulse_showcancelled: Option<bool>,
     /// Clause 20/21 LRM text rules (see `ElabOptions::lrm_sysio`).
     pub lrm_sysio: bool,
     /// LRM-strict rules where Verilator departs (see `ElabOptions::lrm_strict`).

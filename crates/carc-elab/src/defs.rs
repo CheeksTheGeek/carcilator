@@ -17,6 +17,7 @@ use carc_ir::{
 mod dpi_import;
 mod specify1;
 mod vpimeta;
+mod switch;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Expression, Symbol as SSym, SymbolId};
@@ -47,6 +48,8 @@ pub(crate) enum Item<'d> {
     CheckerOut(SSym<'d>, usize, SSym<'d>),
     /// A built-in gate instance (`prim.rs`).
     Gate(SSym<'d>, &'static str),
+    /// Member `.1` of switch network `.0`: drives the member net with what the network gives it.
+    SwNet(usize, usize),
     /// A combinational UDP instance: instance, primitive.
     Udp(SSym<'d>, SSym<'d>),
     /// State process of a sequential UDP: instance, primitive, state variable, first of the
@@ -62,6 +65,10 @@ pub(crate) enum Item<'d> {
     TimingCheck(usize),
     /// Delayed signal `.1` of timing check `.0`, driven as a copy of the original.
     TcCopy(usize, usize),
+    /// The bits of a port left out of the select path destinations follow at once (`specify.rs`).
+    PathPass(usize),
+    /// Delayed signal `.0` of the negative-limit option (31.9): the delayed copy process.
+    TcDelay(usize),
 }
 
 /// A clocking block of a definition (`clocking.rs`).
@@ -226,12 +233,30 @@ pub(crate) struct DefInfo<'d> {
     pub vpi_assert: HashMap<(u32, u32), u32>,
     /// Module path destination symbol to `(port variable, hidden variable, type)` (`specify.rs`).
     pub spec_split: HashMap<SymbolId, (VarId, VarId, TypeId)>,
+    /// Bidirectional switch networks solved at run time (28.8): see [`SwGroup`].
+    pub sw_groups: Vec<SwGroup<'d>>,
+    /// Member net variable to the hidden variable its own drivers write.
+    pub net_ext: HashMap<VarId, VarId>,
+    /// Member net variable to `(group, member index)`.
+    pub sw_member: HashMap<VarId, (usize, usize)>,
     /// Destinations a path names that cannot take a delay (reported once).
     pub spec_unsupported: HashSet<SymbolId>,
     /// Module path destinations with their scheduler state.
     pub pdests: Vec<crate::specify::SpecDest<'d>>,
+    /// Ports with select path destinations: `(port, hidden variable, type, uncovered (lsb, width) runs)`.
+    pub ppass: Vec<crate::specify::PassRuns>,
+    /// Specparams that SDF `LABEL` can annotate (32.4.3), by symbol: the real variable that holds
+    /// the current value; references to them are not folded to constants.
+    pub sparams: HashMap<SymbolId, VarId>,
+    pub sparam_list: Vec<crate::specify::Sparam>,
     /// System timing checks (`specify.rs`).
     pub tchecks: Vec<crate::specify::TcCheck<'d>>,
+    /// Delayed reference/data signals of the negative-limit option (31.9), per signal.
+    pub dlys: Vec<crate::specify::DlySig<'d>>,
+    /// Setup/hold constraints between delayed signals (31.9.1).
+    pub negc: Vec<crate::specify::NegCons>,
+    /// Flag: the inconsistent-limits warning was issued.
+    pub neg_warn: Option<VarId>,
     /// Input ports with a module input port delay: `(name, port variable, delayed copy, type)`.
     pub spec_in: Vec<(String, VarId, VarId, TypeId)>,
 }
@@ -584,6 +609,133 @@ fn block_statics<'d>(scope: SSym<'d>, ret: &Option<SymbolId>, out: &mut Vec<SSym
             _ => {}
         }
     }
+}
+
+/// A bidirectional switch whose conduction is decided at run time or that reduces strength
+/// (28.8, 28.14): both terminals are whole nets of the body.
+pub(crate) struct SwPrim<'d> {
+    pub id: SymbolId,
+    pub a: SSym<'d>,
+    pub b: SSym<'d>,
+    /// 0 always on, 1 on at control 1, 2 on at control 0.
+    pub sense: u8,
+    pub resistive: bool,
+    pub ctl: Option<sv_lang::Expression<'d>>,
+    /// A unidirectional device (`rnmos`...): terminal `a` is its input and `b` its output.
+    pub directed: bool,
+}
+
+/// A bidirectional switch network: nets joined by `tran`-family switches (28.8). Each member keeps
+/// a hidden variable for its own drivers (`DefInfo::net_ext`); one process per member computes
+/// the member's value from every member's own signal and the switches' controls.
+pub(crate) struct SwGroup<'d> {
+    /// `(visible net variable, hidden driver variable, type, width, charge level)`; the charge
+    /// level is that of a `trireg` (small 1, medium 2, large 4) and 0 for any other net.
+    pub members: Vec<(VarId, VarId, TypeId, u32, u8)>,
+    /// `(a, b, sense, resistive, control index)` over member indices.
+    pub edges: Vec<(u8, u8, u8, bool, u8, bool)>,
+    /// The distinct control expressions.
+    pub ctls: Vec<sv_lang::Expression<'d>>,
+}
+
+/// The `tran`-family switches that [`net_alias_groups`] leaves alone and whose terminals are whole
+/// nets.
+fn switch_prims<'d>(
+    members: &[(SSym<'d>, String)],
+    trees: &[sv_lang::SyntaxTree],
+    alias_ok: &HashSet<SymbolId>,
+) -> Vec<SwPrim<'d>> {
+    let mut out = Vec::new();
+    for (m, _) in members {
+        if m.kind() != YK::PrimitiveInstance || alias_ok.contains(&m.id()) {
+            continue;
+        }
+        let kw = crate::prim::keyword(trees, *m).unwrap_or_default();
+        let (sense, resistive, n) = match kw.as_str() {
+            // a unidirectional resistive MOS device: input to output (28.14)
+            "rnmos" | "rpmos" | "rcmos" => {
+                let conns: Vec<_> = m
+                    .primitive_instance_port_connections()
+                    .map(|c| {
+                        if c.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+                            c.operands().first().copied().unwrap_or(c)
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                let net = |e: &sv_lang::Expression<'d>| {
+                    (e.kind() == sv_lang_kinds::ExpressionKind::NamedValue)
+                        .then(|| e.referenced_symbol())
+                        .flatten()
+                        .filter(|s| s.kind() == YK::Net)
+                };
+                let want = if kw == "rcmos" { 4 } else { 3 };
+                if conns.len() != want {
+                    continue;
+                }
+                let (Some(o), Some(i)) = (net(&conns[0]), net(&conns[1])) else {
+                    continue;
+                };
+                let ctls: Vec<(u8, sv_lang::Expression<'d>)> = match kw.as_str() {
+                    "rnmos" => vec![(1, conns[2])],
+                    "rpmos" => vec![(2, conns[2])],
+                    _ => vec![(1, conns[2]), (2, conns[3])],
+                };
+                for (sense, c) in ctls {
+                    out.push(SwPrim {
+                        id: m.id(),
+                        a: i,
+                        b: o,
+                        sense,
+                        resistive: true,
+                        ctl: Some(c),
+                        directed: true,
+                    });
+                }
+                continue;
+            }
+            "tran" => (0, false, 2),
+            "rtran" => (0, true, 2),
+            "tranif1" => (1, false, 3),
+            "tranif0" => (2, false, 3),
+            "rtranif1" => (1, true, 3),
+            "rtranif0" => (2, true, 3),
+            _ => continue,
+        };
+        let conns: Vec<_> = m
+            .primitive_instance_port_connections()
+            .map(|c| {
+                if c.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+                    c.operands().first().copied().unwrap_or(c)
+                } else {
+                    c
+                }
+            })
+            .collect();
+        if conns.len() != n {
+            continue;
+        }
+        let net = |e: &sv_lang::Expression<'d>| {
+            (e.kind() == sv_lang_kinds::ExpressionKind::NamedValue)
+                .then(|| e.referenced_symbol())
+                .flatten()
+                .filter(|s| s.kind() == YK::Net)
+        };
+        let (Some(a), Some(b)) = (net(&conns[0]), net(&conns[1])) else {
+            continue;
+        };
+        out.push(SwPrim {
+            id: m.id(),
+            a,
+            b,
+            sense,
+            resistive,
+            ctl: conns.get(2).copied(),
+            directed: false,
+        });
+    }
+    out
 }
 
 /// The nets that `alias` declarations of a body join into one: net symbol -> group (the first
@@ -984,9 +1136,18 @@ impl<'d> P1<'d> {
                     user_drv: HashMap::new(),
                     vpi_assert: HashMap::new(),
                     spec_split: HashMap::new(),
+                    sw_groups: Vec::new(),
+                    net_ext: HashMap::new(),
+                    sw_member: HashMap::new(),
                     spec_unsupported: HashSet::new(),
                     pdests: Vec::new(),
+                    ppass: Vec::new(),
+                    sparams: HashMap::new(),
+                    sparam_list: Vec::new(),
                     tchecks: Vec::new(),
+                    dlys: Vec::new(),
+                    negc: Vec::new(),
+                    neg_warn: None,
                     spec_in: Vec::new(),
                 });
                 (i, true)
@@ -1134,6 +1295,11 @@ impl<'d> P1<'d> {
             HashSet::new()
         };
         let (alias_group, alias_ok) = net_alias_groups(members, &self.trees);
+        let sw_prims = if self.mode.four_state && self.mode.z.is_none() {
+            switch_prims(members, &self.trees, &alias_ok)
+        } else {
+            Vec::new()
+        };
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
         // Nets of a user nettype with a resolution function: the variable and the function symbol
         // (the function may be declared after the net, so the id is patched in after the loop).
@@ -1406,6 +1572,26 @@ impl<'d> P1<'d> {
                         let net = is_net.then(|| net_kinds(nk));
                         self.spec_hide(di, did, *m, &name, ty, v, net);
                     }
+                    // An inout destination: the module's own drivers write a hidden net that the
+                    // path processes copy to the port with the path delay (30.4: the delay is on
+                    // the driver side, a value driven from outside arrives undelayed).
+                    if port == Some(PortDir::Inout)
+                        && spec_dests.contains(&m.id())
+                        && m.initializer().is_none()
+                        && !port_inits.contains_key(m.name())
+                        && self.out.types.bits_info(ty).is_some_and(|i| i.four_state)
+                        && ev_objs.is_none()
+                        && self.mode.z.is_none()
+                        && !members.iter().any(|(x, _)| {
+                            x.kind() == YK::Instance
+                                && x.instance_port_connections().any(|c| {
+                                    c.expression()
+                                        .is_some_and(|e| crate::prim::mentions(e, &m.id()))
+                                })
+                        })
+                    {
+                        self.spec_hide_inout(di, did, *m, &name, ty, v, net_kinds(nk));
+                    }
                     // With SDF annotation in the design, a cell's input ports carry an input
                     // port delay (32.4.4): its logic reads a delayed copy.
                     if port == Some(PortDir::Input)
@@ -1503,6 +1689,7 @@ impl<'d> P1<'d> {
                     self.infos[di].items.push(Item::Cont(*m));
                 }
                 YK::PrimitiveInstance if alias_ok.contains(&m.id()) => {}
+                YK::PrimitiveInstance if sw_prims.iter().any(|p| p.id == m.id()) => {}
                 YK::PrimitiveInstance => self.add_primitive(di, *m),
                 YK::NetAlias if alias_ok.contains(&m.id()) => {}
                 YK::ProceduralBlock => {
@@ -1624,6 +1811,8 @@ impl<'d> P1<'d> {
             let k = info.user_res.len() - 1;
             info.items.push(Item::UserRes(k));
         }
+        self.sw_build(di, did, members, sw_prims);
+        self.spec_params(di, did, body);
         self.spec_build(di, did, body);
         // The pool of event objects the dynamic events of this definition refer to.
         if self.infos[di].ev_next > 1 {
@@ -2080,48 +2269,53 @@ impl<'d> P1<'d> {
     /// The net-type keyword of a net declaration (`wire` when it is implicit or not found).
     /// slang's `Net::netType` has no safe accessor yet, so read the declaration's keyword.
     fn net_keyword(&self, m: &SSym<'_>) -> sv_lang::NetKind {
-        use sv_lang::NetKind as N;
-        for t in &self.trees {
-            let Some(n) = m.syntax(t) else { continue };
-            let Some(decl) = n.parent() else {
-                continue;
-            };
-            let Some(first) = decl.first_token() else {
-                continue;
-            };
-            // A port declaration starts with its direction; the net type follows it.
-            let mut word = first.text().to_string();
-            if matches!(word.as_str(), "input" | "output" | "inout") {
-                let mut seen = 0;
-                word.clear();
-                decl.visit_with_tokens(|c| {
-                    if let sv_lang::Child::Token(t) = c {
-                        seen += 1;
-                        if seen == 2 {
-                            word = t.text().to_string();
-                            return sv_lang::Walk::Break;
-                        }
-                    }
-                    sv_lang::Walk::Continue
-                });
-            }
-            return match word.as_str() {
-                "tri" => N::Tri,
-                "tri0" => N::Tri0,
-                "tri1" => N::Tri1,
-                "trireg" => N::TriReg,
-                "wand" => N::WAnd,
-                "triand" => N::TriAnd,
-                "wor" => N::WOr,
-                "trior" => N::TriOr,
-                "supply0" => N::Supply0,
-                "supply1" => N::Supply1,
-                "uwire" => N::UWire,
-                _ => N::Wire,
-            };
-        }
-        N::Wire
+        net_keyword_of(&self.trees, m)
     }
+}
+
+/// The net type keyword of the declaration of `m` (slang reports `Unknown` for a net symbol).
+pub(crate) fn net_keyword_of(trees: &[sv_lang::SyntaxTree], m: &SSym<'_>) -> sv_lang::NetKind {
+    use sv_lang::NetKind as N;
+    for t in trees {
+        let Some(n) = m.syntax(t) else { continue };
+        let Some(decl) = n.parent() else {
+            continue;
+        };
+        let Some(first) = decl.first_token() else {
+            continue;
+        };
+        // A port declaration starts with its direction; the net type follows it.
+        let mut word = first.text().to_string();
+        if matches!(word.as_str(), "input" | "output" | "inout") {
+            let mut seen = 0;
+            word.clear();
+            decl.visit_with_tokens(|c| {
+                if let sv_lang::Child::Token(t) = c {
+                    seen += 1;
+                    if seen == 2 {
+                        word = t.text().to_string();
+                        return sv_lang::Walk::Break;
+                    }
+                }
+                sv_lang::Walk::Continue
+            });
+        }
+        return match word.as_str() {
+            "tri" => N::Tri,
+            "tri0" => N::Tri0,
+            "tri1" => N::Tri1,
+            "trireg" => N::TriReg,
+            "wand" => N::WAnd,
+            "triand" => N::TriAnd,
+            "wor" => N::WOr,
+            "trior" => N::TriOr,
+            "supply0" => N::Supply0,
+            "supply1" => N::Supply1,
+            "uwire" => N::UWire,
+            _ => N::Wire,
+        };
+    }
+    N::Wire
 }
 
 /// Elaborate the whole design.
@@ -2140,6 +2334,11 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         dump_lrm: opts.dump_lrm && !opts.trace,
         lrm_sysio: opts.lrm_sysio,
         lrm_strict: opts.lrm_strict,
+        neg_tchk: opts.neg_tchk,
+        pulse_r: opts.pulse_r,
+        pulse_e: opts.pulse_e,
+        pulse_ondetect: opts.pulse_ondetect,
+        pulse_showcancelled: opts.pulse_showcancelled,
         lrm_assertions: opts.lrm_assertions,
         coverage: opts.coverage,
         coverage_user: opts.coverage_user || opts.coverage,
@@ -2767,6 +2966,18 @@ fn build_def<'d>(
             && star_without_callee_reads(&def, &mut body)
         {
             sens = Sensitivity::None;
+        }
+        if matches!(
+            it,
+            Item::Cont(_)
+                | Item::NetInit(..)
+                | Item::Gate(..)
+                | Item::Udp(..)
+                | Item::UdpOut(..)
+                | Item::CheckerOut(..)
+        ) && !cx.info().net_ext.is_empty()
+        {
+            switch::redirect_writes(&mut body, &cx.info().net_ext);
         }
         if cx.saw_z
             && matches!(
@@ -3554,6 +3765,12 @@ fn lower_item<'d>(
             lw.b.ret(None);
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
         }
+        Item::SwNet(gi, mi) => {
+            let mut lw = Lower::new(cx, BodyBuilder::new(types));
+            lw.lower_sw_net(gi, mi);
+            lw.b.ret(None);
+            (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+        }
         Item::Udp(i, p) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_udp_comb(i, p);
@@ -3570,6 +3787,8 @@ fn lower_item<'d>(
         Item::PathLand(k) => crate::specify::lower_path_land(cx, types, k),
         Item::TimingCheck(k) => crate::specify::lower_timing_check(cx, types, k),
         Item::TcCopy(k, j) => crate::specify::lower_tc_copy(cx, types, k, j),
+        Item::PathPass(i) => crate::specify::lower_path_pass(cx, types, i),
+        Item::TcDelay(i) => crate::specify::lower_tc_delay(cx, types, i),
         Item::UdpOut(i, q) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_udp_out(i, q);

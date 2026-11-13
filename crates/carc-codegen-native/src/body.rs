@@ -4689,6 +4689,32 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// `SysFn::NetStrength`: the strength of every bit of a net from its driver table.
+    fn emit_net_strength(&mut self, vid: ValueId, args: &[Arg], charge: u8) -> Res<()> {
+        let Some(Arg::Place(p)) = args.first() else {
+            return unsup("net strength without a place");
+        };
+        let pr = self.resolve(p)?;
+        if pr.lsb.is_some() || pr.val {
+            return unsup("net strength of a select or a composite");
+        }
+        let mut base = pr.base().to_string();
+        // a third argument is the value a `trireg` holds (a switch network's)
+        let base_owned;
+        if let Some(Arg::Val(h)) = args.get(2) {
+            base_owned = format!("{}.clone()", self.vn(*h));
+            base = base_owned;
+        }
+        let e = match &pr.net {
+            Some((df, res, _, _)) => {
+                format!("net::net_strength_bits({res}, &w.{df}, &w.strn, &{base}, {charge})")
+            }
+            None => format!("net::net_strength_bits(0, &[], &w.strn, &{base}, {charge})"),
+        };
+        self.assign(vid, &e);
+        Ok(())
+    }
+
     /// `$value$plusargs(fmt, place)`: the matching argument's text is scanned into the place
     /// (`carc-interp`: `scan_value`); the result is whether one matched.
     fn emit_value_plusargs(&mut self, vid: ValueId, fmt: &str, args: &[Arg]) -> Res<()> {
@@ -5129,6 +5155,38 @@ for (ma{n}, mv{n}) in fa{n} {{",
         }
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args);
+        }
+        if let SysFn::SwitchSolve { n, member, edges } = f {
+            let vals = Self::val_args(args)?;
+            let list: Vec<String> = vals.iter().map(|v| format!("&{}", self.vn(*v))).collect();
+            let es: Vec<String> = edges
+                .iter()
+                .map(|e| {
+                    format!(
+                        "({}u8, {}u8, {}u8, {}, {}u8, {})",
+                        e.0, e.1, e.2, e.3, e.4, e.5
+                    )
+                })
+                .collect();
+            let e = format!(
+                "net::switch_solve_bits({n}, {member}, &[{}], &[{}])",
+                es.join(", "),
+                list.join(", ")
+            );
+            self.assign(vid, &e);
+            return Ok(());
+        }
+        if let SysFn::StrValue = f {
+            let vals = Self::val_args(args)?;
+            let Some(v) = vals.first() else {
+                return unsup("strength value without an argument");
+            };
+            let e = format!("net::str_value_bits(&{})", self.vn(*v));
+            self.assign(vid, &e);
+            return Ok(());
+        }
+        if let SysFn::NetStrength { charge } = f {
+            return self.emit_net_strength(vid, args, *charge);
         }
         match f {
             SysFn::Fgets => return self.emit_fgets(vid, args),

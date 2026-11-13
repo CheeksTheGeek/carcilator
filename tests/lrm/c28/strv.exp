@@ -1,0 +1,10 @@
+PASS 28.12.1.strong1-beats-pull0
+PASS 28.12.1.pull0-beats-weak0
+PASS 28.12.1.pull1-beats-weak0
+PASS 28.12.2.equal-strengths-opposite-values-WeX
+PASS 28.12.1.like-values-same-signal
+PASS 28.12.2.figure-28-16-range-36X
+PASS 28.12.1.like-values-greater-strength
+PASS 28.12.2.unknown-with-two-strengths
+PASS 28.15.1.tri1-undriven-bit-pull1
+PASS 28.12.2.vector-per-bit

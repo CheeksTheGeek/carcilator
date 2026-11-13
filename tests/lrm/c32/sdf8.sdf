@@ -1,0 +1,12 @@
+(DELAYFILE
+ (SDFVERSION "3.0")
+ (TIMESCALE 1ns)
+ (CELL (CELLTYPE "clock") (INSTANCE u1)
+   (LABEL (ABSOLUTE (dhigh 60) (dlow 40))))
+ (CELL (CELLTYPE "pth") (INSTANCE u2)
+   (LABEL (ABSOLUTE (cap 5))))
+ (CELL (CELLTYPE "pth") (INSTANCE u3)
+   (LABEL (INCREMENT (cap 5))))
+ (CELL (CELLTYPE "chk") (INSTANCE u4)
+   (LABEL (ABSOLUTE (tsu 6))))
+)

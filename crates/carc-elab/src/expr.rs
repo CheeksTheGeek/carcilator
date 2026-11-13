@@ -2275,6 +2275,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.b.konst(ty, Const::Str(name));
         }
         if let Some(cv) = e.constant_value()
+            && !self.names_label_specparam(e)
             && !calls_stateful(e)
             && !names_class_type(e)
             && !formats_enum(e)
@@ -2319,6 +2320,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return v;
         }
         self.fit(v, ty)
+    }
+
+    /// Does `e` refer to a specparam that SDF `LABEL` can change (32.4.3)? Such an expression
+    /// is evaluated at run time, not folded.
+    fn names_label_specparam(&self, e: Expression<'d>) -> bool {
+        let info = self.cx.info();
+        if info.sparams.is_empty() {
+            return false;
+        }
+        let mut names = Vec::new();
+        crate::specify::specparams_of(e, &mut names);
+        !names.is_empty() && info.sparam_list.iter().any(|p| names.contains(&p.name))
     }
 
     /// `$` in the index of a queue select: the index of the last element (`size() - 1`).
@@ -2421,6 +2434,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(sp, "unresolved name");
                     return self.poison(ty);
                 };
+                if let Some(&v) = self.cx.info().sparams.get(&sym.id()) {
+                    let real = self.b.types().real();
+                    let rv = self.b.read(Place::Var(v), real);
+                    return self.fit(rv, ty);
+                }
                 if self.default_mode
                     && self.cx.info().var_of.contains_key(&sym.id())
                     && sym.kind() != YK::Net

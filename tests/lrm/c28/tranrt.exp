@@ -1,0 +1,15 @@
+PASS 28.8.tranif1-off-isolates
+PASS 28.8.tranif1-on-passes-a-to-b
+PASS 28.8.tranif1-on-passes-b-to-a
+PASS 28.8.tranif1-turned-off-releases
+PASS 28.8.unknown-control-gives-unknown
+PASS 28.8.tranif0-control-1-off
+PASS 28.8.tranif0-control-0-on
+PASS 28.8.chain-both-off
+PASS 28.8.chain-first-on
+PASS 28.8.chain-both-on
+PASS 28.13.supply-passes-as-strong
+PASS 28.14.rtran-supply-to-pull
+PASS 28.14.two-rtran-pull-to-weak
+PASS 28.12.strong-beats-weak-over-tran
+PASS 28.12.weak-side-reports-strong

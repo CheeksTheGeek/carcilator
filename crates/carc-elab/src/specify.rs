@@ -19,8 +19,8 @@
 use crate::expr::Cx;
 use crate::expr::Lower;
 use carc_ir::{
-    BinOp, Body, BodyBuilder, Const, Edge, EventExpr, EventTerm, Idx, Op, Place, ProcKind,
-    RealBinOp, Sensitivity, SysFn, TypeId, TypeTable, ValueId, VarId, WriteKind,
+    BinOp, Body, BodyBuilder, Const, Edge, EventExpr, EventTerm, Idx, LocalId, Op, Place, ProcKind,
+    RealBinOp, Sensitivity, SliceDir, SysFn, TypeId, TypeTable, ValueId, VarId, WriteKind,
 };
 use sv_lang::Symbol as SSym;
 use sv_lang::{EdgeKind, Expression, SymbolId};
@@ -49,6 +49,20 @@ pub(crate) struct SpecPath<'d> {
     pub lim: VarId,
     pub cond: Option<Expression<'d>>,
     pub ifnone: bool,
+    /// The declared delay expressions (they can name specparams that SDF `LABEL` changes).
+    pub dexprs: Vec<Expression<'d>>,
+}
+
+/// A port with select path destinations: the port, its hidden variable, its type and the runs
+/// `(lsb, width)` of bits no select covers.
+pub(crate) type PassRuns = (VarId, VarId, TypeId, Vec<(u32, u32)>);
+
+/// A specparam that SDF `LABEL` can annotate (32.4.3).
+pub(crate) struct Sparam {
+    pub name: String,
+    pub var: VarId,
+    /// The value it was declared with.
+    pub init: f64,
 }
 
 /// A (source, path) pair of a destination.
@@ -68,8 +82,12 @@ pub(crate) struct SpecDest<'d> {
     pub name: String,
     pub port: VarId,
     pub int: VarId,
+    /// The type of the destination (`width` bits): of the whole port unless `slice`.
     pub ty: TypeId,
     pub width: u32,
+    /// A bit- or part-select destination (30.4): the least significant bit within the port
+    /// and the type of the whole port.
+    pub slice: Option<(u32, TypeId)>,
     pub srcs: Vec<Src<'d>>,
     pub paths: Vec<SpecPath<'d>>,
     pub legs: Vec<Leg>,
@@ -100,6 +118,27 @@ pub(crate) struct TcEv<'d> {
     pub prev: VarId,
     pub pty: TypeId,
     pub ts: VarId,
+    /// The delayed version of the signal (negative-limit option, 31.9): index into `dlys`.
+    pub dly: Option<usize>,
+}
+
+/// A delayed copy of a reference or data signal of the negative-limit option (31.9.1): `q`
+/// holds the signal as it was `delay` ago; the delay is solved at run time from the limits.
+pub(crate) struct DlySig<'d> {
+    pub sym: SymbolId,
+    pub src: Expression<'d>,
+    pub ty: TypeId,
+    pub q: VarId,
+}
+
+/// A `$setuphold`/`$recrem` check as a constraint on delays (31.9.1): the delayed reference
+/// `a` and delayed data `b` must satisfy `d[a] - d[b] >= -setup` and `d[b] - d[a] >= -hold`,
+/// so that the adjusted limits are not negative.
+pub(crate) struct NegCons {
+    pub a: usize,
+    pub b: usize,
+    pub ls: VarId,
+    pub lh: VarId,
 }
 
 /// A system timing check (clause 31).
@@ -115,11 +154,15 @@ pub(crate) struct TcCheck<'d> {
     pub extra: Vec<VarId>,
     /// Delayed reference and data signals of `$setuphold`/`$recrem` (31.9): `(delayed, original)`.
     /// Without the negative-limit option they are copies of the original signals.
-    pub copies: Vec<(Expression<'d>, Expression<'d>)>,
+    pub copies: Vec<(Expression<'d>, Expression<'d>, usize)>,
     /// `$setuphold`/`$recrem` timestamp and timecheck conditions (31.9.2).
     pub tsccond: [Option<Expression<'d>>; 2],
     /// `$timeskew`/`$fullskew`: `[event_based_flag, remain_active_flag]`.
     pub flags: [bool; 2],
+    /// The limit expressions as written (they can name specparams).
+    pub lim_exprs: Vec<Option<Expression<'d>>>,
+    /// The check's constraint index among `negc` (`$setuphold`/`$recrem` with the negative-limit option).
+    pub ci: Option<usize>,
 }
 
 /// The transitions of Table 30-2, in the order of the twelve-value form.
@@ -246,6 +289,125 @@ pub(crate) fn const_delay(e: Expression<'_>) -> Option<f64> {
     one(&c)
 }
 
+/// A constant bit-select, part-select or indexed part-select of a named packed value:
+/// `(the value's symbol, lsb, width)` in bits (30.4: a path destination may be one).
+pub(crate) fn select_target<'d>(e: Expression<'d>) -> Option<(SSym<'d>, u32, u32)> {
+    use sv_lang_kinds::ExpressionKind as EK;
+    if !matches!(e.kind(), EK::ElementSelect | EK::RangeSelect) {
+        return None;
+    }
+    let base = e.select_value()?;
+    if base.kind() != EK::NamedValue {
+        return None;
+    }
+    let sym = base.referenced_symbol()?;
+    let bt = base.expr_type()?;
+    if !bt.canonical().is_integral() || bt.canonical().is_unpacked_array() {
+        return None;
+    }
+    let (l, r, ew) = Lower::packed_dim(&bt);
+    let desc = l >= r;
+    let pos = |i: i64| -> i64 {
+        (if desc {
+            i - i64::from(r)
+        } else {
+            i64::from(r) - i
+        }) * i64::from(ew)
+    };
+    let (lsb, w) = match e.kind() {
+        EK::ElementSelect => (pos(Lower::const_i64(e.selector()?)?), ew),
+        _ => {
+            let kind = e.range_selection_kind().unwrap_or(0);
+            let (a, b) = (
+                Lower::const_i64(e.range_left()?)?,
+                Lower::const_i64(e.range_right()?)?,
+            );
+            if kind == 0 {
+                (pos(a).min(pos(b)), e.expr_type()?.bit_width() as u32)
+            } else {
+                // `[base +: width]` / `[base -: width]`
+                let lo = match (kind, desc) {
+                    (1, true) | (2, false) => a,
+                    (1, false) => a + b - 1,
+                    _ => a - b + 1,
+                };
+                (pos(lo), (b as u32) * ew)
+            }
+        }
+    };
+    let whole = bt.bit_width() as i64;
+    if lsb < 0 || i64::from(w) == 0 || lsb + i64::from(w) > whole {
+        return None;
+    }
+    Some((sym, lsb as u32, w))
+}
+
+/// The names of the specparams `e` refers to.
+pub(crate) fn specparams_of(e: Expression<'_>, out: &mut Vec<String>) {
+    use sv_lang_kinds::ExpressionKind as EK;
+    if e.kind() == EK::NamedValue
+        && let Some(s) = e.referenced_symbol()
+        && s.kind() == sv_lang_kinds::SymbolKind::Specparam
+    {
+        out.push(s.name().to_string());
+    }
+    for o in e.operands() {
+        specparams_of(o, out);
+    }
+    if e.kind() == EK::Conversion
+        && let Some(o) = e.conversion_operand()
+    {
+        specparams_of(o, out);
+    }
+}
+
+/// `e` as a real number with the specparams read through `ov` (`None`: unknown, 32.4.3 re-evaluation
+/// of a delay or limit expression after a `LABEL` annotation).
+pub(crate) fn eval_with(e: Expression<'_>, ov: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
+    use sv_lang::{BinaryOp, UnaryOp};
+    use sv_lang_kinds::ExpressionKind as EK;
+    let mut names = Vec::new();
+    specparams_of(e, &mut names);
+    if names.is_empty() {
+        return const_delay(e);
+    }
+    match e.kind() {
+        EK::NamedValue => ov(e.referenced_symbol()?.name()),
+        EK::Conversion => eval_with(e.conversion_operand()?, ov),
+        EK::MinTypMax if e.operands().len() == 3 => eval_with(e.operands()[1], ov),
+        EK::UnaryOp => {
+            let a = eval_with(*e.operands().first()?, ov)?;
+            match e.unary_op()? {
+                UnaryOp::Minus => Some(-a),
+                UnaryOp::Plus => Some(a),
+                _ => None,
+            }
+        }
+        EK::BinaryOp => {
+            let ops = e.operands();
+            let (a, b) = (eval_with(*ops.first()?, ov)?, eval_with(*ops.get(1)?, ov)?);
+            match e.binary_op()? {
+                BinaryOp::Add => Some(a + b),
+                BinaryOp::Subtract => Some(a - b),
+                BinaryOp::Multiply => Some(a * b),
+                BinaryOp::Divide if b != 0.0 => Some(a / b),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The stored form of a pulse limit that is a percentage of the delay (30.7.2): `-1` is 100%,
+/// `-(2 + p)` is `p` percent, a non-negative value is an absolute limit.
+pub(crate) fn pct_marker(p: i64) -> f64 {
+    if p >= 100 {
+        -1.0
+    } else {
+        -(2.0 + p.max(0) as f64)
+    }
+}
+
 /// The terminals of every path declaration naming an output: `(path, destination symbol)`.
 pub(crate) fn path_outputs<'d>(body: SSym<'d>) -> Vec<(SSym<'d>, SSym<'d>)> {
     let mut out = Vec::new();
@@ -261,6 +423,8 @@ pub(crate) fn path_outputs<'d>(body: SSym<'d>) -> Vec<(SSym<'d>, SSym<'d>)> {
                 if o.kind() == sv_lang_kinds::ExpressionKind::NamedValue
                     && let Some(s) = o.referenced_symbol()
                 {
+                    out.push((p, s));
+                } else if let Some((s, _, _)) = select_target(o) {
                     out.push((p, s));
                 }
             }
@@ -495,7 +659,14 @@ pub(crate) fn lower_path_sched<'d>(
         iff: None,
     });
     // 2. did the module's own logic change the output?
-    let yn = rd(&mut lw, d.int, d.ty);
+    let yn = match d.slice {
+        Some((lo, full)) => {
+            let whole = rd(&mut lw, d.int, full);
+            let at = lw.b.uint(32, u64::from(lo));
+            lw.b.extract(whole, at, d.width)
+        }
+        None => rd(&mut lw, d.int, d.ty),
+    };
     let ypv = rd(&mut lw, d.yprev, d.ty);
     let neq = lw.b.bin(BinOp::CaseNe, yn, ypv);
     if_then(&mut lw, neq, |lw| {
@@ -635,19 +806,27 @@ pub(crate) fn lower_path_sched<'d>(
             let zr = rconst(lw, 0.0);
             let rr = lw.b.read(Place::Local(rejs), real);
             let ee = lw.b.read(Place::Local(errs), real);
-            // a negative limit is the delay itself
-            let rneg = rbin(lw, RealBinOp::Lt, rr, zr);
+            // a negative limit is the delay itself, or a percentage of it (`pct_marker`)
             let rej = lw.b.local("$rej", real);
-            lw.b.assign(Place::Local(rej), rr);
-            if_then(lw, rneg, |lw| {
-                lw.b.assign(Place::Local(rej), ds);
-            });
-            let eneg = rbin(lw, RealBinOp::Lt, ee, zr);
             let err = lw.b.local("$err", real);
-            lw.b.assign(Place::Local(err), ee);
-            if_then(lw, eneg, |lw| {
-                lw.b.assign(Place::Local(err), ds);
-            });
+            for (x, out) in [(rr, rej), (ee, err)] {
+                lw.b.assign(Place::Local(out), x);
+                let neg = rbin(lw, RealBinOp::Lt, x, zr);
+                if_then(lw, neg, |lw| {
+                    lw.b.assign(Place::Local(out), ds);
+                    let m15 = rconst(lw, -1.5);
+                    let pct = rbin(lw, RealBinOp::Le, x, m15);
+                    if_then(lw, pct, |lw| {
+                        let two = rconst(lw, 2.0);
+                        let hundred = rconst(lw, 100.0);
+                        let nx = rbin(lw, RealBinOp::Sub, zr, x);
+                        let p = rbin(lw, RealBinOp::Sub, nx, two);
+                        let f = rbin(lw, RealBinOp::Mul, p, ds);
+                        let v = rbin(lw, RealBinOp::Div, f, hundred);
+                        lw.b.assign(Place::Local(out), v);
+                    });
+                });
+            }
             // the error limit is at least the reject limit
             let rejv = lw.b.read(Place::Local(rej), real);
             let errv0 = lw.b.read(Place::Local(err), real);
@@ -752,9 +931,38 @@ pub(crate) fn lower_path_land<'d>(
     let live = rd(&mut lw, d.live, u32t);
     let ok = lw.b.bin(BinOp::Ge, tok, live);
     let val = lw.fit(val, d.ty);
-    if_then(&mut lw, ok, |lw| {
-        lw.b.assign(Place::Var(d.port), val);
+    if_then(&mut lw, ok, |lw| match d.slice {
+        Some((lo, _)) => {
+            let at = lw.b.uint(32, u64::from(lo));
+            let p = Place::Slice(Box::new(Place::Var(d.port)), at, d.width, SliceDir::Fixed);
+            lw.b.assign(p, val);
+        }
+        None => {
+            lw.b.assign(Place::Var(d.port), val);
+        }
     });
+    lw.b.ret(None);
+    (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+}
+
+/// The bits of a port that no bit- or part-select path covers follow the module's own value
+/// at once (`Item::PathPass`).
+pub(crate) fn lower_path_pass<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    k: usize,
+) -> (ProcKind, Sensitivity, Body) {
+    let info = cx.info();
+    let (port, int, full, runs) = &info.ppass[k];
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let whole = rd(&mut lw, *int, *full);
+    for &(lo, w) in runs {
+        let at = lw.b.uint(32, u64::from(lo));
+        let v = lw.b.extract(whole, at, w);
+        let p = Place::Slice(Box::new(Place::Var(*port)), at, w, SliceDir::Fixed);
+        lw.b.assign(p, v);
+    }
     lw.b.ret(None);
     (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
 }
@@ -963,9 +1171,26 @@ pub(crate) fn lower_timing_check<'d>(
     let mut raw_fired = Vec::new();
     let t0 = rconst(&mut lw, 0.0);
     let started = rbin(&mut lw, RealBinOp::Gt, now, t0);
+    // the negative-limit option (31.9): the check runs on the delayed signals with adjusted limits
+    let sol = if matches!(
+        c.kind,
+        K::Setup | K::Hold | K::SetupHold | K::Removal | K::Recovery | K::RecRem
+    ) && c.evs.len() >= 2
+        && c.evs[0].dly.is_some()
+        && c.evs[1].dly.is_some()
+    {
+        Some(emit_solve(&mut lw, info))
+    } else {
+        None
+    };
     // what each event of this check did
     for (i, ev) in c.evs.iter().enumerate() {
-        let Some((place, _)) = lw.place(ev.expr) else {
+        let dq = ev.dly.map(|d| &info.dlys[d]);
+        let placed = match dq {
+            Some(q) => Some((Place::Var(q.q), q.ty)),
+            None => lw.place(ev.expr),
+        };
+        let Some((place, _)) = placed else {
             lw.b.ret(None);
             return (ProcKind::Always, Sensitivity::None, lw.b.finish());
         };
@@ -976,7 +1201,10 @@ pub(crate) fn lower_timing_check<'d>(
                 iff: None,
             });
         }
-        let cur = lw.expr(ev.expr);
+        let cur = match dq {
+            Some(q) => rd(&mut lw, q.q, q.ty),
+            None => lw.expr(ev.expr),
+        };
         let cur = lw.fit(cur, ev.pty);
         let prev = rd(&mut lw, ev.prev, ev.pty);
         let f = tc_fired(&mut lw, ev, prev, cur);
@@ -1023,6 +1251,7 @@ pub(crate) fn lower_timing_check<'d>(
             // dt = (data time) - (reference time); a violation when it lies in the window
             let (r, d) = (0usize, 1usize);
             let (tr, td) = (c.evs[r].ts, c.evs[d].ts);
+            let lim = |lw: &mut Lw<'_, '_, 'd, '_>, i: usize| adj_lim(lw, c, &sol, i);
             let window = |lw: &mut Lw<'_, '_, 'd, '_>, dt: ValueId| -> ValueId {
                 let l0 = lim(lw, 0);
                 match c.kind {
@@ -1359,7 +1588,8 @@ pub(crate) fn cond_key(e: Expression<'_>) -> String {
     }
 }
 
-/// A delayed signal of a negative timing check, driven as a copy of the original (31.9.4).
+/// A delayed signal of a negative timing check, driven as a copy of the original (31.9.4), or,
+/// with the negative-limit option, as a copy of the really delayed signal (31.9.1).
 pub(crate) fn lower_tc_copy<'d>(
     cx: &mut Cx<'_, 'd>,
     types: &mut TypeTable,
@@ -1367,14 +1597,281 @@ pub(crate) fn lower_tc_copy<'d>(
     j: usize,
 ) -> (ProcKind, Sensitivity, Body) {
     let info = cx.info();
-    let (dst, src) = info.tchecks[k].copies[j];
+    let (dst, src, ei) = info.tchecks[k].copies[j];
+    let dly = info.tchecks[k].evs[ei].dly;
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
     if let Some((p, ty)) = lw.place(dst) {
-        let v = lw.expr(src);
+        let v = match dly {
+            Some(i) => {
+                let q = &info.dlys[i];
+                rd(&mut lw, q.q, q.ty)
+            }
+            None => lw.expr(src),
+        };
         let v = lw.fit(v, ty);
         lw.b.write(p, v, WriteKind::Blocking);
     }
     lw.b.ret(None);
     (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+}
+
+/// The solved state of the delays of the negative-limit option: the delay of each delayed
+/// signal and the limits in effect (31.9.1).
+pub(crate) struct Solved {
+    pub d: Vec<LocalId>,
+    pub s: Vec<LocalId>,
+    pub h: Vec<LocalId>,
+    pub bad: LocalId,
+}
+
+/// One round of the delay solver: the least non-negative delays with `d[a] >= d[b] - s` and
+/// `d[b] >= d[a] - h` for every check (longest paths by Bellman-Ford), and whether the system
+/// has no solution (a positive cycle).
+fn solve_round(lw: &mut Lw<'_, '_, '_, '_>, info: &crate::defs::DefInfo<'_>, sol: &Solved) {
+    let real = lw.b.types().real();
+    let bit = lw.b.types().bits(1, false, false);
+    let zero = rconst(lw, 0.0);
+    for &d in &sol.d {
+        lw.b.assign(Place::Local(d), zero);
+    }
+    let relax = |lw: &mut Lw<'_, '_, '_, '_>, x: LocalId, y: LocalId, l: LocalId| {
+        let dy = lw.b.read(Place::Local(y), real);
+        let lv = lw.b.read(Place::Local(l), real);
+        let t = rbin(lw, RealBinOp::Sub, dy, lv);
+        let dx = lw.b.read(Place::Local(x), real);
+        let gt = rbin(lw, RealBinOp::Gt, t, dx);
+        if_then(lw, gt, |lw| {
+            lw.b.assign(Place::Local(x), t);
+        });
+    };
+    for _ in 0..info.dlys.len().max(1) {
+        for (i, c) in info.negc.iter().enumerate() {
+            relax(lw, sol.d[c.a], sol.d[c.b], sol.s[i]);
+            relax(lw, sol.d[c.b], sol.d[c.a], sol.h[i]);
+        }
+    }
+    let f0 = lw.b.uint(1, 0);
+    lw.b.assign(Place::Local(sol.bad), f0);
+    let eps = rconst(lw, 1e-9);
+    for (i, c) in info.negc.iter().enumerate() {
+        for (x, y, l) in [(c.a, c.b, sol.s[i]), (c.b, c.a, sol.h[i])] {
+            let dy = lw.b.read(Place::Local(sol.d[y]), real);
+            let lv = lw.b.read(Place::Local(l), real);
+            let t = rbin(lw, RealBinOp::Sub, dy, lv);
+            let dx = lw.b.read(Place::Local(sol.d[x]), real);
+            let te = rbin(lw, RealBinOp::Sub, t, eps);
+            let viol = rbin(lw, RealBinOp::Gt, te, dx);
+            if_then(lw, viol, |lw| {
+                let f1 = lw.b.uint(1, 1);
+                lw.b.assign(Place::Local(sol.bad), f1);
+            });
+        }
+    }
+    let _ = bit;
+}
+
+/// 31.9.1: change the smallest negative limits to 0 (`all`: every negative limit).
+fn zero_negatives(lw: &mut Lw<'_, '_, '_, '_>, sol: &Solved, all: bool) {
+    let real = lw.b.types().real();
+    let zero = rconst(lw, 0.0);
+    let best = lw.b.local("$nbest", real);
+    let big = rconst(lw, 1e300);
+    lw.b.assign(Place::Local(best), big);
+    let lims: Vec<LocalId> = sol.s.iter().chain(sol.h.iter()).copied().collect();
+    if !all {
+        for &l in &lims {
+            let v = lw.b.read(Place::Local(l), real);
+            let neg = rbin(lw, RealBinOp::Lt, v, zero);
+            let mag = rbin(lw, RealBinOp::Sub, zero, v);
+            let b0 = lw.b.read(Place::Local(best), real);
+            let less = rbin(lw, RealBinOp::Lt, mag, b0);
+            let both = lw.b.bin(BinOp::LogAnd, neg, less);
+            if_then(lw, both, |lw| {
+                lw.b.assign(Place::Local(best), mag);
+            });
+        }
+    }
+    for &l in &lims {
+        let v = lw.b.read(Place::Local(l), real);
+        let neg = rbin(lw, RealBinOp::Lt, v, zero);
+        let hit = if all {
+            neg
+        } else {
+            let mag = rbin(lw, RealBinOp::Sub, zero, v);
+            let b0 = lw.b.read(Place::Local(best), real);
+            let le = rbin(lw, RealBinOp::Le, mag, b0);
+            lw.b.bin(BinOp::LogAnd, neg, le)
+        };
+        if_then(lw, hit, |lw| {
+            lw.b.assign(Place::Local(l), zero);
+        });
+    }
+}
+
+fn solve_retry(
+    lw: &mut Lw<'_, '_, '_, '_>,
+    info: &crate::defs::DefInfo<'_>,
+    sol: &Solved,
+    depth: u32,
+) {
+    let bit = lw.b.types().bits(1, false, false);
+    let bad = lw.b.read(Place::Local(sol.bad), bit);
+    if_then(lw, bad, |lw| {
+        if depth == 0
+            && let Some(w) = info.neg_warn
+        {
+            let u32t = lw.b.types().bits(32, false, false);
+            let wv = rd(lw, w, u32t);
+            let z = lw.b.uint(32, 0);
+            let first = lw.b.bin(BinOp::Eq, wv, z);
+            if_then(lw, first, |lw| {
+                let one = lw.b.uint(32, 1);
+                lw.b.assign(Place::Var(w), one);
+                let void = lw.b.types().void();
+                lw.sys_emit(
+                    void,
+                    SysFn::Display {
+                        kind: carc_ir::DisplayKind::Display,
+                        fmt: "Warning: inconsistent negative timing check limits in %m: the smallest negative limits are changed to 0 (IEEE 1800-2023 31.9.1)".to_string(),
+                        fd: false,
+                    },
+                    vec![],
+                );
+            });
+        }
+        zero_negatives(lw, sol, depth >= 2);
+        solve_round(lw, info, sol);
+        if depth < 2 {
+            solve_retry(lw, info, sol, depth + 1);
+        }
+    });
+}
+
+/// Emit the solver of the delays of the delayed signals (31.9.1) into the current process: the
+/// delays, and the limits in effect, are left in locals.
+pub(crate) fn emit_solve(lw: &mut Lw<'_, '_, '_, '_>, info: &crate::defs::DefInfo<'_>) -> Solved {
+    let real = lw.b.types().real();
+    let bit = lw.b.types().bits(1, false, false);
+    let mut sol = Solved {
+        d: Vec::new(),
+        s: Vec::new(),
+        h: Vec::new(),
+        bad: lw.b.local("$nbad", bit),
+    };
+    for i in 0..info.dlys.len() {
+        sol.d.push(lw.b.local(&format!("$nd{i}"), real));
+    }
+    for (i, c) in info.negc.iter().enumerate() {
+        let sl = lw.b.local(&format!("$ns{i}"), real);
+        let hl = lw.b.local(&format!("$nh{i}"), real);
+        let sv = rd(lw, c.ls, real);
+        let hv = rd(lw, c.lh, real);
+        lw.b.assign(Place::Local(sl), sv);
+        lw.b.assign(Place::Local(hl), hv);
+        sol.s.push(sl);
+        sol.h.push(hl);
+    }
+    solve_round(lw, info, &sol);
+    solve_retry(lw, info, &sol, 0);
+    sol
+}
+
+/// The delayed copy process of delayed signal `i` (`Item::TcDelay`, 31.9.1): the signal
+/// reaches `q` after its solved delay (a transport delay: every edge arrives); changes at time 0
+/// are the initial state and arrive at once.
+pub(crate) fn lower_tc_delay<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    i: usize,
+) -> (ProcKind, Sensitivity, Body) {
+    let info = cx.info();
+    let dl = &info.dlys[i];
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let real = lw.b.types().real();
+    let Some((place, _)) = lw.place(dl.src) else {
+        lw.b.ret(None);
+        return (ProcKind::Always, Sensitivity::None, lw.b.finish());
+    };
+    let terms = vec![EventTerm {
+        edge: Edge::Change,
+        place,
+        iff: None,
+    }];
+    let now = lw.sys_emit(real, SysFn::RealTime, vec![]);
+    let cur = lw.expr(dl.src);
+    let cur = lw.fit(cur, dl.ty);
+    let sol = emit_solve(&mut lw, info);
+    let dv = lw.b.read(Place::Local(sol.d[i]), real);
+    let zero = rconst(&mut lw, 0.0);
+    let pos = rbin(&mut lw, RealBinOp::Gt, dv, zero);
+    let late = rbin(&mut lw, RealBinOp::Gt, now, zero);
+    let delayed = lw.b.bin(BinOp::LogAnd, pos, late);
+    let (yes, no, join) = (lw.b.new_block(), lw.b.new_block(), lw.b.new_block());
+    lw.b.branch(delayed, yes, no);
+    lw.b.switch_to(yes);
+    lw.b.write(
+        Place::Var(dl.q),
+        cur,
+        WriteKind::NonBlocking { delay: Some(dv) },
+    );
+    lw.b.jump(join);
+    lw.b.switch_to(no);
+    lw.b.assign(Place::Var(dl.q), cur);
+    lw.b.jump(join);
+    lw.b.switch_to(join);
+    let done = lw.b.new_block();
+    lw.b.wait(EventExpr { terms }, done);
+    lw.b.switch_to(done);
+    lw.b.ret(None);
+    (ProcKind::Always, Sensitivity::None, lw.b.finish())
+}
+
+/// A limit of check `c` as adjusted for the delayed signals (31.9.1): the setup side grows by
+/// the delay of the reference less that of the data, the hold side by the reverse; below 0 it is 0.
+fn adj_lim(
+    lw: &mut Lw<'_, '_, '_, '_>,
+    c: &TcCheck<'_>,
+    sol: &Option<Solved>,
+    i: usize,
+) -> ValueId {
+    use sv_lang::SystemTimingCheckKind as K;
+    let real = lw.b.types().real();
+    let raw = rd(lw, c.lims[i], real);
+    let (Some(sol), Some(a), Some(b)) = (sol, c.evs[0].dly, c.evs.get(1).and_then(|e| e.dly))
+    else {
+        return raw;
+    };
+    let setup_side = match c.kind {
+        K::SetupHold => i == 0,
+        K::RecRem => i == 1,
+        K::Setup | K::Removal => true,
+        _ => false,
+    };
+    let base = match c.ci {
+        Some(ci) => lw.b.read(
+            Place::Local(if setup_side { sol.s[ci] } else { sol.h[ci] }),
+            real,
+        ),
+        None => raw,
+    };
+    let (da, db) = (
+        lw.b.read(Place::Local(sol.d[a]), real),
+        lw.b.read(Place::Local(sol.d[b]), real),
+    );
+    let shift = if setup_side {
+        rbin(lw, RealBinOp::Sub, da, db)
+    } else {
+        rbin(lw, RealBinOp::Sub, db, da)
+    };
+    let v = rbin(lw, RealBinOp::Add, base, shift);
+    let r = lw.b.local("$adj", real);
+    lw.b.assign(Place::Local(r), v);
+    let z = rconst(lw, 0.0);
+    let neg = rbin(lw, RealBinOp::Lt, v, z);
+    if_then(lw, neg, |lw| {
+        lw.b.assign(Place::Local(r), z);
+    });
+    lw.b.read(Place::Local(r), real)
 }

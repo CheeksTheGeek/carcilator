@@ -52,6 +52,25 @@ pub fn elaborate(
         cover_actions: opts.flag("cover-actions"),
         legacy_packed_inout: opts.flag("legacy-packed-inout"),
         lrm_strength: opts.flag("lrm-strength"),
+        neg_tchk: opts.flag("neg-tchk"),
+        pulse_r: opts.int("pulse-reject-percent"),
+        pulse_e: opts
+            .int("pulse-error-percent")
+            .max(opts.int("pulse-reject-percent")),
+        pulse_ondetect: if opts.flag("pulse-on-detect") {
+            Some(true)
+        } else if opts.flag("pulse-on-event") {
+            Some(false)
+        } else {
+            None
+        },
+        pulse_showcancelled: if opts.flag("showcancelled") {
+            Some(true)
+        } else if opts.flag("noshowcancelled") {
+            Some(false)
+        } else {
+            None
+        },
         trace: opts.trace
             || opts.trace_enabled_vcd
             || opts.trace_enabled_fst

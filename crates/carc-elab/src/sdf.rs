@@ -230,14 +230,14 @@ enum Entry {
         vals: Vec<Option<Triple>>,
         pulses: Vec<PulseLimits>,
     },
-    /// A construct that is not annotated (reported).
-    Skipped(String),
     /// `PATHPULSE`: only the pulse limits of the paths.
     PathPulse {
         src: SPort,
         dst: String,
         rej: Option<Triple>,
         err: Option<Triple>,
+        /// `PATHPULSEPERCENT`: the values are percentages of the delay.
+        percent: bool,
     },
     Device {
         port: Option<String>,
@@ -245,6 +245,8 @@ enum Entry {
     },
     /// `PORT`, `NETDELAY`, `INTERCONNECT`: the delay to a load port.
     Interconnect {
+        /// The source of an `INTERCONNECT` (empty for `PORT` and `NETDELAY`).
+        src: Vec<String>,
         dst: Vec<String>,
         vals: Vec<Option<Triple>>,
     },
@@ -253,6 +255,8 @@ enum Entry {
         ports: Vec<SPort>,
         vals: Vec<Option<Triple>>,
     },
+    /// `LABEL`: the new value of specparam `name` (32.4.3).
+    Label { name: String, val: Triple },
 }
 
 struct Cell {
@@ -337,13 +341,15 @@ fn entry_of(e: &N, div: char, cond: Option<String>, condelse: bool, out: &mut Ve
                 pulses: ds.iter().map(|x| deval_pulses(x)).collect(),
             });
         }
-        Some("PATHPULSE") if items.len() >= 4 => out.push(Entry::PathPulse {
-            src: sport(&items[1]),
-            dst: items[2].atom().map(base_name).unwrap_or_default(),
-            rej: rvalue(&items[3]),
-            err: items.get(4).and_then(rvalue),
-        }),
-        Some(k @ ("PATHPULSEPERCENT" | "LABEL")) => out.push(Entry::Skipped(k.to_string())),
+        Some(k @ ("PATHPULSE" | "PATHPULSEPERCENT")) if items.len() >= 4 => {
+            out.push(Entry::PathPulse {
+                src: sport(&items[1]),
+                dst: items[2].atom().map(base_name).unwrap_or_default(),
+                rej: rvalue(&items[3]),
+                err: items.get(4).and_then(rvalue),
+                percent: k == "PATHPULSEPERCENT",
+            })
+        }
         Some("DEVICE") => {
             let (port, rest) = match items.get(1) {
                 Some(N::A(a)) => (Some(base_name(a)), &items[2..]),
@@ -355,10 +361,12 @@ fn entry_of(e: &N, div: char, cond: Option<String>, condelse: bool, out: &mut Ve
             });
         }
         Some("PORT") | Some("NETDELAY") if items.len() >= 3 => out.push(Entry::Interconnect {
+            src: Vec::new(),
             dst: split_path(items[1].atom().unwrap_or(""), div),
             vals: items[2..].iter().map(deval).collect(),
         }),
         Some("INTERCONNECT") if items.len() >= 4 => out.push(Entry::Interconnect {
+            src: split_path(items[1].atom().unwrap_or(""), div),
             dst: split_path(items[2].atom().unwrap_or(""), div),
             vals: items[3..].iter().map(deval).collect(),
         }),
@@ -457,6 +465,31 @@ fn parse_sdf(text: &str) -> Result<Sdf, String> {
                                     }
                                 }
                                 cell.instance = comps;
+                            }
+                        }
+                        Some("LABEL") => {
+                            for b in c.items().iter().skip(1) {
+                                let inc = b.head().as_deref() == Some("INCREMENT");
+                                let mut es = Vec::new();
+                                for l in b.items().iter().skip(1) {
+                                    let (Some(name), Some(v)) = (
+                                        l.items().first().and_then(|x| x.atom()),
+                                        l.items().get(1),
+                                    ) else {
+                                        continue;
+                                    };
+                                    let val = match v.atom() {
+                                        Some(a) => rvalue(&N::L(vec![N::A(a.to_string())])),
+                                        None => rvalue(v),
+                                    };
+                                    if let Some(val) = val {
+                                        es.push(Entry::Label {
+                                            name: name.to_string(),
+                                            val,
+                                        });
+                                    }
+                                }
+                                cell.blocks.push((inc, es));
                             }
                         }
                         Some("DELAY") | Some("TIMINGCHECK") => {
@@ -619,6 +652,8 @@ pub(crate) fn sdf_annotate<'d>(
         mtm,
         exp: sdf.exp,
         warned: Vec::new(),
+        labels: std::collections::HashMap::new(),
+        ic_src: std::collections::HashMap::new(),
     };
     for cell in &sdf.cells {
         for t in resolve_instances(lw, scope, cell) {
@@ -637,6 +672,10 @@ struct Ctx {
     mtm: Mtm,
     exp: i32,
     warned: Vec<String>,
+    /// Current value of an annotated specparam, by instance and name.
+    labels: std::collections::HashMap<(usize, String), f64>,
+    /// The source of the last `INTERCONNECT` to a load port, by instance and load.
+    ic_src: std::collections::HashMap<(usize, String), String>,
 }
 
 /// The instances an SDF cell applies to.
@@ -739,13 +778,13 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
     for (inc, entries) in &cell.blocks {
         for en in entries {
             match en {
-                Entry::Skipped(k) => {
-                    ctx.warned.push(format!(
-                        "{k} in instance {} is not annotated (not supported)",
-                        lw.cx.tree.name[t]
-                    ));
-                }
-                Entry::PathPulse { src, dst, rej, err } => {
+                Entry::PathPulse {
+                    src,
+                    dst,
+                    rej,
+                    err,
+                    percent,
+                } => {
                     let r = rej.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf);
                     let e = err
                         .as_ref()
@@ -757,6 +796,7 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         err: vec![e],
                         plain: false,
                         only: true,
+                        percent: *percent,
                     };
                     let mut hit = false;
                     for d in info.pdests.iter().filter(|d| !d.mipd && d.name == *dst) {
@@ -807,6 +847,7 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                             .collect(),
                         plain: pulses.iter().all(|p| p.is_none()),
                         only: false,
+                        percent: false,
                     };
                     let mut hit = false;
                     for d in info.pdests.iter().filter(|d| !d.mipd && d.name == *dst) {
@@ -847,6 +888,7 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                             err: Vec::new(),
                             plain: true,
                             only: false,
+                            percent: false,
                         };
                         apply_paths(lw, ctx, t, d, None, None, false, &vs, &pl, *inc, &mut hit);
                     }
@@ -857,12 +899,105 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         ));
                     }
                 }
-                Entry::Interconnect { dst, vals, .. } => {
+                Entry::Interconnect { src, dst, vals } => {
+                    // One delay slot per load port: two sources of one load cannot have unique delays
+                    // (32.4.4), the later annotation replaces the earlier one for every source.
+                    if !src.is_empty() {
+                        let key = (t, dst.join("."));
+                        let from = src.join(".");
+                        match ctx.ic_src.get(&key) {
+                            Some(prev) if *prev != from => ctx.warned.push(format!(
+                                "INTERCONNECT {from} {} follows one from {prev}: a load port has one interconnect delay for all its sources (unique per-source delays are not supported)",
+                                dst.join(".")
+                            )),
+                            _ => {}
+                        }
+                        ctx.ic_src.insert(key, from);
+                    }
                     let vs: Vec<Option<f64>> = vals
                         .iter()
                         .map(|v| v.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf))
                         .collect();
                     apply_interconnect(lw, ctx, t, dst, &vs, *inc);
+                }
+                Entry::Label { name, val } => {
+                    let Some(sp) = info.sparam_list.iter().find(|p| p.name == *name) else {
+                        ctx.warned.push(format!(
+                            "LABEL {name}: no specparam of that name in instance {}",
+                            lw.cx.tree.name[t]
+                        ));
+                        continue;
+                    };
+                    let Some(v) = ctx.mtm.pick(val).map(|x| x * tf) else {
+                        continue;
+                    };
+                    let cur = ctx
+                        .labels
+                        .get(&(t, name.clone()))
+                        .copied()
+                        .unwrap_or(sp.init);
+                    let nv = if *inc { cur + v } else { v };
+                    ctx.labels.insert((t, name.clone()), nv);
+                    if let Some(pl) = place_of(lw, ctx, t, sp.var) {
+                        set_real(lw, pl, nv, false, false);
+                    }
+                    // every delay or limit expression that names it is evaluated again (32.4.3)
+                    let ov = |n: &str| -> Option<f64> {
+                        ctx.labels.get(&(t, n.to_string())).copied().or_else(|| {
+                            info.sparam_list
+                                .iter()
+                                .find(|p| p.name == n)
+                                .map(|p| p.init)
+                        })
+                    };
+                    let mut upd: Vec<(VarId, Vec<f64>)> = Vec::new();
+                    for d in info.pdests.iter().filter(|d| !d.mipd) {
+                        for p in &d.paths {
+                            let mut names = Vec::new();
+                            for e in &p.dexprs {
+                                crate::specify::specparams_of(*e, &mut names);
+                            }
+                            if !names.contains(name) || upd.iter().any(|(v, _)| *v == p.arr) {
+                                continue;
+                            }
+                            let vals: Option<Vec<f64>> = p
+                                .dexprs
+                                .iter()
+                                .map(|e| crate::specify::eval_with(*e, &ov).map(|x| x.max(0.0)))
+                                .collect();
+                            if let Some(vals) = vals {
+                                upd.push((p.arr, crate::specify::expand_delays(&vals).to_vec()));
+                            }
+                        }
+                    }
+                    let mut lupd: Vec<(VarId, f64)> = Vec::new();
+                    for c in &info.tchecks {
+                        for (i, e) in c.lim_exprs.iter().enumerate() {
+                            let Some(e) = e else { continue };
+                            let mut names = Vec::new();
+                            crate::specify::specparams_of(*e, &mut names);
+                            if names.contains(name)
+                                && let Some(x) = crate::specify::eval_with(*e, &ov)
+                            {
+                                lupd.push((c.lims[i], x));
+                            }
+                        }
+                    }
+                    for (arr, vals) in upd {
+                        let Some(base) = place_of(lw, ctx, t, arr) else {
+                            continue;
+                        };
+                        for (k, x) in vals.iter().enumerate() {
+                            let i = lw.b.sint(32, k as i64);
+                            let pp = Place::Index(Box::new(base.clone()), i);
+                            set_real(lw, pp, *x, false, false);
+                        }
+                    }
+                    for (var, x) in lupd {
+                        if let Some(pl) = place_of(lw, ctx, t, var) {
+                            set_real(lw, pl, x, false, false);
+                        }
+                    }
                 }
                 Entry::Check { kind, ports, vals } => {
                     let vs: Vec<Option<f64>> = vals
@@ -956,16 +1091,87 @@ fn apply_paths(
             let pp = Place::Index(Box::new(lbase.clone()), i);
             set_real(lw, pp, v, false, false);
         };
+        let (dr, de) = (
+            crate::specify::pct_marker(lw.cx.mode.pulse_r),
+            crate::specify::pct_marker(lw.cx.mode.pulse_e),
+        );
+        let apply = |lw: &mut Lower<'_, '_, '_, '_>, idx: usize, v: f64| {
+            let i = lw.b.sint(32, idx as i64);
+            let pp = Place::Index(Box::new(lbase.clone()), i);
+            if pl.percent {
+                set_real(
+                    lw,
+                    pp,
+                    crate::specify::pct_marker(v.clamp(0.0, 100.0) as i64),
+                    false,
+                    false,
+                );
+            } else if inc {
+                // INCREMENT mode: the limit moves by the value, never below 0 (32.7); a limit still at its
+                // default is its percentage of the delay
+                let real = lw.b.types().real();
+                let bit = lw.b.types().bits(1, false, false);
+                let cur = lw.b.read(pp.clone(), real);
+                let di = lw.b.sint(32, (idx % 12) as i64);
+                let delay = lw.b.read(Place::Index(Box::new(base.clone()), di), real);
+                let z = lw.b.konst(real, Const::Real(0.0));
+                let m15 = lw.b.konst(real, Const::Real(-1.5));
+                let l = lw.b.local("$sdfl", real);
+                lw.b.assign(Place::Local(l), cur);
+                let neg = lw.b.emit(bit, carc_ir::Op::RealBin(RealBinOp::Lt, cur, z));
+                let (t1, j1) = (lw.b.new_block(), lw.b.new_block());
+                lw.b.branch(neg, t1, j1);
+                lw.b.switch_to(t1);
+                lw.b.assign(Place::Local(l), delay);
+                let pct =
+                    lw.b.emit(bit, carc_ir::Op::RealBin(RealBinOp::Le, cur, m15));
+                let (t2, j2) = (lw.b.new_block(), lw.b.new_block());
+                lw.b.branch(pct, t2, j2);
+                lw.b.switch_to(t2);
+                let two = lw.b.konst(real, Const::Real(2.0));
+                let hundred = lw.b.konst(real, Const::Real(100.0));
+                let nc =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Sub, z, cur));
+                let p =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Sub, nc, two));
+                let f =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Mul, p, delay));
+                let dv =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Div, f, hundred));
+                lw.b.assign(Place::Local(l), dv);
+                lw.b.jump(j2);
+                lw.b.switch_to(j2);
+                lw.b.jump(j1);
+                lw.b.switch_to(j1);
+                let base_v = lw.b.read(Place::Local(l), real);
+                let add = lw.b.konst(real, Const::Real(v));
+                let sum =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Add, base_v, add));
+                let neg2 = lw.b.emit(bit, carc_ir::Op::RealBin(RealBinOp::Lt, sum, z));
+                let l2 = lw.b.local("$sdfl2", real);
+                lw.b.assign(Place::Local(l2), sum);
+                let (t3, j3) = (lw.b.new_block(), lw.b.new_block());
+                lw.b.branch(neg2, t3, j3);
+                lw.b.switch_to(t3);
+                lw.b.assign(Place::Local(l2), z);
+                lw.b.jump(j3);
+                lw.b.switch_to(j3);
+                let out = lw.b.read(Place::Local(l2), real);
+                lw.b.assign(pp, out);
+            } else {
+                set_real(lw, pp, v.max(0.0), false, false);
+            }
+        };
         for k in 0..12 {
             if pl.plain && tr[k].is_some() && !pl.only {
-                lim_set(lw, k, -1.0);
-                lim_set(lw, 12 + k, -1.0);
+                lim_set(lw, k, dr);
+                lim_set(lw, 12 + k, de);
             }
             if let Some(r) = rtr[k] {
-                lim_set(lw, k, r.max(0.0));
+                apply(lw, k, r);
             }
             if let Some(e) = etr[k] {
-                lim_set(lw, 12 + k, e.max(0.0));
+                apply(lw, 12 + k, e);
             }
         }
     }
@@ -979,6 +1185,8 @@ struct Pulses {
     plain: bool,
     /// `PATHPULSE`: no delay is annotated.
     only: bool,
+    /// `PATHPULSEPERCENT`: the limits are percentages of the delay (32.7).
+    percent: bool,
 }
 
 fn port_matches(sp: &SPort, ev: &TcEv<'_>) -> bool {

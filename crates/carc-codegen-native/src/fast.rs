@@ -6942,6 +6942,12 @@ impl<'a> Fast<'a> {
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args, cx);
         }
+        if matches!(
+            f,
+            SysFn::NetStrength { .. } | SysFn::SwitchSolve { .. } | SysFn::StrValue
+        ) {
+            return unsup("net strength in a fast unit");
+        }
         let file = self.d.files.file_name(vd.loc).to_string();
         let line = vd.loc.line as i32;
         let mut vals = Vec::new();

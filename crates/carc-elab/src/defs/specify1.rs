@@ -4,11 +4,16 @@
 
 use super::*;
 use crate::specify::{
-    Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, cond_key, const_delay, edge_mask, expand_delays,
+    DlySig, Leg, NegCons, SpecDest, SpecPath, Src, TcCheck, TcEv, cond_key, const_delay, edge_mask,
+    expand_delays,
 };
 use carc_ir::Const;
 use sv_lang::EdgeKind;
 use sv_lang_kinds::ExpressionKind as EK;
+
+/// A module path destination: its position among the declared outputs, the port symbol and the
+/// bit range of a select.
+type PathTarget<'d> = (usize, SSym<'d>, Option<(u32, u32)>);
 
 impl<'d> P1<'d> {
     /// The symbols named as module path destinations in the specify blocks of `body`.
@@ -59,6 +64,80 @@ impl<'d> P1<'d> {
         info.var_by_name.insert(hn, vi);
         info.var_of.insert(m.id(), vi);
         info.spec_split.insert(m.id(), (port, vi, ty));
+    }
+
+    /// The inout destination `m` (port variable `port`): the module's own drivers write a hidden
+    /// net (`DefInfo::net_ext`) and the path processes drive the port from it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spec_hide_inout(
+        &mut self,
+        di: usize,
+        did: DefId,
+        m: SSym<'d>,
+        name: &str,
+        ty: TypeId,
+        port: VarId,
+        net: (NetKind, Resolution),
+    ) {
+        let hn = format!("{name}.__Vpd");
+        let vi = self.out.defs[did].vars.push(Var {
+            name: Symbol::new(&hn),
+            ty,
+            kind: VarKind::Net {
+                kind: net.0,
+                resolution: net.1,
+            },
+            init: None,
+            attrs: VarAttrs {
+                no_trace: true,
+                ..VarAttrs::default()
+            },
+            loc: SrcLoc::NONE,
+        });
+        let info = &mut self.infos[di];
+        info.var_ty.push(ty);
+        info.var_syms.push(None);
+        info.var_by_name.insert(hn, vi);
+        info.net_ext.insert(port, vi);
+        info.spec_split.insert(m.id(), (port, vi, ty));
+    }
+
+    /// With `$sdf_annotate` in the design, every specparam of the module becomes a variable that
+    /// an SDF `LABEL` can annotate (32.4.3).
+    pub(super) fn spec_params(&mut self, di: usize, did: DefId, body: SSym<'d>) {
+        if self.mode.no_timing || !self.sdf_in_design() {
+            return;
+        }
+        let real = self.out.types.real();
+        let mut found: Vec<SSym<'d>> = Vec::new();
+        for m in body.members() {
+            match m.kind() {
+                YK::Specparam => found.push(m),
+                YK::SpecifyBlock => found.extend(m.members().filter(|x| x.kind() == YK::Specparam)),
+                _ => {}
+            }
+        }
+        for m in found {
+            if m.name().starts_with("PATHPULSE$") {
+                continue;
+            }
+            let Some(init) = m.initializer().and_then(const_delay) else {
+                continue;
+            };
+            let v = self.spec_var(
+                di,
+                did,
+                format!("__Vsp.{}", m.name()),
+                real,
+                Some(Const::Real(init)),
+            );
+            self.infos[di].sparams.insert(m.id(), v);
+            self.infos[di].sparam_list.push(crate::specify::Sparam {
+                name: m.name().to_string(),
+                var: v,
+                init,
+            });
+        }
     }
 
     /// Does any source file of the design call `$sdf_annotate`?
@@ -185,7 +264,7 @@ impl<'d> P1<'d> {
             }
         }
         let mut dests: Vec<SpecDest<'d>> = Vec::new();
-        let mut by_sym: HashMap<SymbolId, usize> = HashMap::new();
+        let mut by_sym: HashMap<(SymbolId, Option<(u32, u32)>), usize> = HashMap::new();
         let mut npath = 0usize;
         for blk in body.members() {
             if blk.kind() != YK::SpecifyBlock {
@@ -206,14 +285,15 @@ impl<'d> P1<'d> {
                 let outs: Vec<Expression<'d>> = p.timing_path_outputs().collect();
                 let ins: Vec<Expression<'d>> = p.timing_path_inputs().collect();
                 // the destinations this module hides; others are left without a delay
-                let mut targets: Vec<(Expression<'d>, SSym<'d>)> = Vec::new();
-                for o in &outs {
+                let mut targets: Vec<PathTarget<'d>> = Vec::new();
+                for (oidx, o) in outs.iter().enumerate() {
+                    let sel = crate::specify::select_target(*o);
                     match o.referenced_symbol() {
                         Some(s)
                             if o.kind() == EK::NamedValue
                                 && self.infos[di].spec_split.contains_key(&s.id()) =>
                         {
-                            targets.push((*o, s));
+                            targets.push((oidx, s, None));
                         }
                         Some(s) if o.kind() == EK::NamedValue => {
                             if self.infos[di].spec_unsupported.insert(s.id()) {
@@ -223,9 +303,14 @@ impl<'d> P1<'d> {
                                 );
                             }
                         }
-                        _ => eprintln!(
-                            "%Warning-SPECPATH: module path to a bit-select or part-select of a port ignored"
-                        ),
+                        _ => match sel {
+                            Some((s, lo, w)) if self.infos[di].spec_split.contains_key(&s.id()) => {
+                                targets.push((oidx, s, Some((lo, w))));
+                            }
+                            _ => eprintln!(
+                                "%Warning-SPECPATH: module path to a select of a port that cannot take a delay (or a non-constant select) ignored"
+                            ),
+                        },
                     }
                 }
                 if targets.is_empty() {
@@ -281,20 +366,31 @@ impl<'d> P1<'d> {
                 let parallel = p.timing_path_connection_kind()
                     == sv_lang::TimingPathConnectionKind::Parallel
                     && ins.len() == outs.len();
-                for (oi, (_, osym)) in targets.iter().enumerate() {
-                    // the position of this output among the declared ones
-                    let opos = outs
-                        .iter()
-                        .position(|o| o.referenced_symbol().is_some_and(|s| s.id() == osym.id()))
-                        .unwrap_or(oi);
-                    let (port, int, ty) = self.infos[di].spec_split[&osym.id()];
-                    let k = match by_sym.get(&osym.id()) {
+                for (opos, osym, sel) in targets.iter() {
+                    let opos = *opos;
+                    let (port, int, full_ty) = self.infos[di].spec_split[&osym.id()];
+                    let whole_w = self.out.types.bits_info(full_ty).map_or(1, |b| b.width);
+                    // a select of all the bits is the whole port
+                    let sel = sel.filter(|&(lo, w)| !(lo == 0 && w == whole_w));
+                    let key = (osym.id(), sel);
+                    let k = match by_sym.get(&key) {
                         Some(&k) => k,
                         None => {
-                            let bi = self.out.types.bits_info(ty);
-                            let width = bi.map_or(1, |b| b.width);
-                            let dfour = bi.is_some_and(|b| b.four_state);
-                            let nm = format!("{}.__Vpd", osym.name());
+                            let dfour = self
+                                .out
+                                .types
+                                .bits_info(full_ty)
+                                .is_some_and(|b| b.four_state);
+                            let (width, ty, slice) = match sel {
+                                Some((lo, w)) => {
+                                    (w, self.out.types.bits(w, false, dfour), Some((lo, full_ty)))
+                                }
+                                None => (whole_w, full_ty, None),
+                            };
+                            let nm = match sel {
+                                Some((lo, w)) => format!("{}[{lo}+:{w}].__Vpd", osym.name()),
+                                None => format!("{}.__Vpd", osym.name()),
+                            };
                             let yprev = self.spec_var(di, did, format!("{nm}.prev"), ty, None);
                             let yqt = self.out.types.bits(32 + width, false, dfour);
                             let yq = self.spec_var(
@@ -327,6 +423,10 @@ impl<'d> P1<'d> {
                             );
                             let (ondetect, showcancelled) =
                                 styles.get(&osym.id()).copied().unwrap_or((false, false));
+                            // the invocation options take precedence over the declarations (30.7.4)
+                            let ondetect = self.mode.pulse_ondetect.unwrap_or(ondetect);
+                            let showcancelled =
+                                self.mode.pulse_showcancelled.unwrap_or(showcancelled);
                             dests.push(SpecDest {
                                 ondetect,
                                 showcancelled,
@@ -336,6 +436,7 @@ impl<'d> P1<'d> {
                                 int,
                                 ty,
                                 width,
+                                slice,
                                 srcs: Vec::new(),
                                 paths: Vec::new(),
                                 legs: Vec::new(),
@@ -345,7 +446,7 @@ impl<'d> P1<'d> {
                                 live,
                                 pend,
                             });
-                            by_sym.insert(osym.id(), dests.len() - 1);
+                            by_sym.insert(key, dests.len() - 1);
                             dests.len() - 1
                         }
                     };
@@ -356,6 +457,7 @@ impl<'d> P1<'d> {
                         arr,
                         cond,
                         ifnone,
+                        dexprs: delays.clone(),
                     });
                     for (ii, inp) in ins.iter().enumerate() {
                         if parallel && ii != opos {
@@ -443,6 +545,7 @@ impl<'d> P1<'d> {
                 int: port,
                 ty,
                 width,
+                slice: None,
                 srcs: Vec::new(),
                 paths: vec![SpecPath {
                     cond_key: None,
@@ -450,6 +553,7 @@ impl<'d> P1<'d> {
                     arr,
                     cond: None,
                     ifnone: false,
+                    dexprs: Vec::new(),
                 }],
                 legs: vec![Leg { path: 0, src: 0 }],
                 yprev,
@@ -460,6 +564,49 @@ impl<'d> P1<'d> {
             });
         }
         self.spec_checks(di, did, body);
+        // the bits of a port that no select destination covers follow the module's value at once
+        let mut seen: Vec<VarId> = Vec::new();
+        for d in dests.iter().filter(|d| d.slice.is_some()) {
+            if seen.contains(&d.int) {
+                continue;
+            }
+            seen.push(d.int);
+            let (_, full) = d.slice.expect("slice");
+            let whole = self.out.types.bits_info(full).map_or(1, |b| b.width);
+            let mut covered = vec![false; whole as usize];
+            let mut whole_covered = false;
+            for o in dests.iter().filter(|o| o.int == d.int && !o.mipd) {
+                match o.slice {
+                    Some((lo, _)) => {
+                        for b in lo..lo + o.width {
+                            covered[b as usize] = true;
+                        }
+                    }
+                    None => whole_covered = true,
+                }
+            }
+            if whole_covered {
+                continue;
+            }
+            let mut runs = Vec::new();
+            let mut b = 0usize;
+            while b < covered.len() {
+                if covered[b] {
+                    b += 1;
+                    continue;
+                }
+                let st = b;
+                while b < covered.len() && !covered[b] {
+                    b += 1;
+                }
+                runs.push((st as u32, (b - st) as u32));
+            }
+            if !runs.is_empty() {
+                let i = self.infos[di].ppass.len();
+                self.infos[di].ppass.push((d.port, d.int, full, runs));
+                self.infos[di].items.push(Item::PathPass(i));
+            }
+        }
         for d in dests {
             let k = self.infos[di].pdests.len();
             self.infos[di].pdests.push(d);
@@ -476,6 +623,7 @@ impl<'d> P1<'d> {
         let real = self.out.types.real();
         let four = self.mode.keep4(true);
         let mut n = 0usize;
+        let mut any_neg = false;
         for blk in body.members() {
             if blk.kind() != YK::SpecifyBlock {
                 continue;
@@ -552,6 +700,7 @@ impl<'d> P1<'d> {
                         prev,
                         pty,
                         ts,
+                        dly: None,
                     });
                 }
                 if bad {
@@ -561,6 +710,10 @@ impl<'d> P1<'d> {
                     continue;
                 }
                 let mut lims = Vec::new();
+                let lim_exprs: Vec<Option<Expression<'d>>> = lim_idx
+                    .iter()
+                    .map(|&i| args.get(i).and_then(|a| a.expr))
+                    .collect();
                 for (j, &i) in lim_idx.iter().enumerate() {
                     let v = match args.get(i).and_then(|a| a.expr) {
                         Some(e) => const_delay(e).unwrap_or_else(|| {
@@ -572,6 +725,9 @@ impl<'d> P1<'d> {
                         // an absent $width threshold is zero
                         None => 0.0,
                     };
+                    if v < 0.0 && matches!(kind, K::SetupHold | K::RecRem) {
+                        any_neg = true;
+                    }
                     lims.push(self.spec_var(
                         di,
                         did,
@@ -623,7 +779,7 @@ impl<'d> P1<'d> {
                         if let Some(dst) = args.get(ai).and_then(|a| a.expr)
                             && let Some(ev) = evs.get(ei)
                         {
-                            copies.push((dst, ev.expr));
+                            copies.push((dst, ev.expr, ei));
                         }
                     }
                 }
@@ -650,6 +806,8 @@ impl<'d> P1<'d> {
                     copies: copies.clone(),
                     tsccond,
                     flags,
+                    ci: None,
+                    lim_exprs,
                 });
                 self.infos[di].items.push(Item::TimingCheck(k));
                 for j in 0..copies.len() {
@@ -657,6 +815,96 @@ impl<'d> P1<'d> {
                 }
                 n += 1;
             }
+        }
+        if self.mode.neg_tchk && (any_neg || self.sdf_in_design()) {
+            self.spec_neg(di, did);
+        }
+    }
+
+    /// The negative-limit option (31.9): delayed copies of the reference and data signals of
+    /// the `$setuphold`/`$recrem` checks, one per signal (31.9.1 examples 2 and 3), and the
+    /// constraints their delays must satisfy.
+    fn spec_neg(&mut self, di: usize, did: DefId) {
+        use sv_lang::SystemTimingCheckKind as K;
+        let nchecks = self.infos[di].tchecks.len();
+        let sym_of = |e: Expression<'d>| e.referenced_symbol().map(|s| s.id());
+        // signals that get a delayed version: those of the creating checks
+        let mut sigs: Vec<(SymbolId, String, TypeId)> = Vec::new();
+        for k in 0..nchecks {
+            let c = &self.infos[di].tchecks[k];
+            if !matches!(c.kind, K::SetupHold | K::RecRem) {
+                continue;
+            }
+            for ev in c.evs.iter().take(2) {
+                if let Some(id) = sym_of(ev.expr)
+                    && !sigs.iter().any(|(x, _, _)| *x == id)
+                {
+                    sigs.push((id, ev.name.clone(), ev.pty));
+                }
+            }
+        }
+        if sigs.is_empty() {
+            return;
+        }
+        let mut dlys = Vec::new();
+        for (id, name, ty) in &sigs {
+            let q = self.spec_var(di, did, format!("__Vdly.{name}"), *ty, None);
+            let src = (0..nchecks)
+                .flat_map(|k| self.infos[di].tchecks[k].evs.iter())
+                .find(|e| sym_of(e.expr).as_ref() == Some(id))
+                .map(|e| e.expr)
+                .expect("signal of a check");
+            dlys.push(DlySig {
+                src,
+                ty: *ty,
+                q,
+                sym: id.clone(),
+            });
+        }
+        let u32t = self.out.types.bits(32, false, false);
+        let warn = self.spec_var(
+            di,
+            did,
+            "__Vneg.warned".to_string(),
+            u32t,
+            Some(Const::uint(32, 0)),
+        );
+        let mut negc = Vec::new();
+        for k in 0..nchecks {
+            let kind = self.infos[di].tchecks[k].kind;
+            let creator = matches!(kind, K::SetupHold | K::RecRem);
+            let uses = matches!(
+                kind,
+                K::Setup | K::Hold | K::Removal | K::Recovery | K::Width | K::Period | K::NoChange
+            );
+            if !creator && !uses {
+                continue;
+            }
+            let nev = self.infos[di].tchecks[k].evs.len();
+            for e in 0..nev {
+                let id = sym_of(self.infos[di].tchecks[k].evs[e].expr);
+                self.infos[di].tchecks[k].evs[e].dly =
+                    id.and_then(|id| dlys.iter().position(|d: &DlySig<'d>| d.sym == id));
+            }
+            if creator {
+                let c = &self.infos[di].tchecks[k];
+                if let (Some(a), Some(b)) = (c.evs[0].dly, c.evs[1].dly) {
+                    let (ls, lh) = if kind == K::SetupHold {
+                        (c.lims[0], c.lims[1])
+                    } else {
+                        (c.lims[1], c.lims[0])
+                    };
+                    self.infos[di].tchecks[k].ci = Some(negc.len());
+                    negc.push(NegCons { a, b, ls, lh });
+                }
+            }
+        }
+        let n = dlys.len();
+        self.infos[di].dlys = dlys;
+        self.infos[di].negc = negc;
+        self.infos[di].neg_warn = Some(warn);
+        for i in 0..n {
+            self.infos[di].items.push(Item::TcDelay(i));
         }
     }
 }
@@ -695,7 +943,10 @@ impl<'d> P1<'d> {
             .out
             .types
             .unpacked(rt, carc_ir::Range { left: 0, right: 23 });
-        let (r, e) = lim.unwrap_or((-1.0, -1.0));
+        let (r, e) = lim.unwrap_or((
+            crate::specify::pct_marker(self.mode.pulse_r),
+            crate::specify::pct_marker(self.mode.pulse_e),
+        ));
         let mut v = vec![Const::Real(r); 12];
         v.extend(vec![Const::Real(e); 12]);
         self.spec_var(di, did, name.to_string(), ty, Some(Const::Aggregate(v)))

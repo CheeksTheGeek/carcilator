@@ -16,7 +16,8 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 30.4	30.4.multiple-paths-one-statement	several sources and destinations in one statement (30.4.6)	sim	pass	pass	tests/lrm/c30/spec3.sv	
 30.4	30.4.polarity	path polarity (+=>, -=>) does not change the delay (30.4.7)	sim	pass	pass	tests/lrm/c30/spec2.sv	
 30.4	30.4.reg-destination	a path destination that is a reg	sim	pass	pass	tests/lrm/c30/spec3.sv	
-30.4	30.4.inout-or-select-destination	a path to an inout port or to a bit/part select of a port	sim	fail	fail		%Warning-SPECPATH on stderr at elaboration: only an output port variable of plain bit type without an initializer takes a path delay; the path is ignored
+30.4	30.4.select-destination	a path to a constant bit/part select of an output port	sim	pass	pass	tests/lrm/c30/spec5.sv	the select is its own destination (own pulse state); the bits no path names follow the module logic at once; indexed part selects accepted; a non-constant select is ignored with %Warning-SPECPATH
+30.4	30.4.inout-destination	a path to an inout port	sim	pass	pass	tests/lrm/c30/spec7.sv	the module own drivers (assign, gate, declaration assignment) write a hidden net that the path processes copy to the inout port; a value driven onto the port from outside arrives undelayed; a port connected to an instance output inside the module keeps the %Warning-SPECPATH and no delay
 30.5	30.5.rise-delay-not-yet	rise/fall pair on a path (tRise, tFall)	sim	pass	pass	tests/lrm/c30/spec.sv	
 30.5	30.5.rise-delay-3	rise delay applied	sim	pass	pass	tests/lrm/c30/spec.sv	
 30.5	30.5.fall-delay-not-yet	fall delay before it elapses	sim	pass	pass	tests/lrm/c30/spec.sv	
@@ -32,7 +33,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 30.6	30.6.module-path-delay-overrides-distributed	the larger of path and distributed delay applies	sim	pass	pass	tests/lrm/c30/spec.sv, spec2.sv (distributed 10 > path 4)	scheduled at max(path delay from the source event, distributed delay)
 30.7	30.7.default-inertial	by default pulses narrower than the path delay are rejected (Figure 30-5)	sim	pass	pass	tests/lrm/c30/spec2.sv	one pending update per destination is cancelled by the next
 30.7	30.7.1.pathpulse	PATHPULSE$ and PATHPULSE$in$out pulse limits (reject, error)	sim	pass	pass	tests/lrm/c30/spec4.sv	the error limit is read from the declaration text (slang keeps only the first value of the pair); limits are absolute, in the module time unit
-30.7	30.7.2.global-limit-options	invocation options for the percentage limits and the pulse style	sim	fail	fail		no such option exists; the defaults (100 %, on-event, noshowcancelled) apply
+30.7	30.7.2.global-limit-options	invocation options for the percentage limits and the pulse style	sim	pass	pass	tests/lrm/c30/spec6.sv (spec6.flags)	--pulse-reject-percent N, --pulse-error-percent N (the error percentage is raised to the reject one), --pulse-on-detect/--pulse-on-event, --showcancelled/--noshowcancelled; the options override the specify declarations (30.7.4), PATHPULSE$ and SDF values override the percentages (30.7.2, 30.7.3)
 30.7	30.7.4.1.on-event-on-detect	pulsestyle_onevent / pulsestyle_ondetect	sim	pass	pass	tests/lrm/c30/spec4.sv	
 30.7	30.7.4.2.showcancelled	showcancelled / noshowcancelled: a negative pulse becomes an x pulse	sim	pass	pass	tests/lrm/c30/spec4.sv	for a negative pulse the x runs from the trailing edge to the leading one
 30.7	30.7.limits-multiple-pending	several updates pending at once (a pulse that passes while another is not yet due)	sim	partial	partial		one pending update per destination is tracked; the x/reject/pass decision uses it, which is exact for the default limits

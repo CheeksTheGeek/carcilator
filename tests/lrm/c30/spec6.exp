@@ -1,0 +1,7 @@
+PASS 30.7.2.pulse-below-reject-limit-rejected
+PASS 30.7.4.1.on-detect-x-at-detection
+PASS 30.7.4.1.on-event-x-not-yet
+PASS 30.7.2.pulse-between-limits-x
+PASS 30.7.2.x-pulse-ends
+PASS 30.7.2.pulse-above-error-limit-passes
+PASS 30.7.2.passed-pulse-ends

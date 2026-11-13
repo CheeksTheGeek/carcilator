@@ -13,10 +13,13 @@ use sv_lang_kinds::ExpressionKind as EK;
 /// Put the LRM marker (byte 1) before every `%v` and `%p` of `fmt`: the renderers print the strength format of
 /// 21.2.1.4 (three characters per scalar) for a marked `%v` and Verilator's for a plain one, and the
 /// assignment pattern of 21.2.1.6 (packed structures by member, an unknown scalar as `x`) for a marked `%p`.
-fn mark_strength(fmt: &str) -> String {
+/// A `%v` whose argument has a statically known strength pair gets the longer marker `\u{2}` `s0` `s1`
+/// (the levels as the characters `'0' + level`) instead: the renderers then print that strength.
+fn mark_strength(fmt: &str, st: &[Option<(u8, u8)>]) -> String {
     let b = fmt.as_bytes();
     let mut out = String::with_capacity(fmt.len());
     let mut i = 0;
+    let mut k = 0;
     while i < b.len() {
         if b[i] != b'%' {
             let n = fmt[i..].chars().next().map_or(1, char::len_utf8);
@@ -33,8 +36,21 @@ fn mark_strength(fmt: &str) -> String {
         while j < b.len() && matches!(b[j], b'0'..=b'9' | b'-' | b'.') {
             j += 1;
         }
-        if j < b.len() && matches!(b[j], b'v' | b'V' | b'p' | b'P') {
+        if j < b.len() && matches!(b[j], b'v' | b'V') {
+            match st.get(k).copied().flatten() {
+                Some((s0, s1)) => {
+                    out.push('\u{2}');
+                    out.push(char::from(b'0' + s0));
+                    out.push(char::from(b'0' + s1));
+                }
+                None => out.push('\u{1}'),
+            }
+        }
+        if j < b.len() && matches!(b[j], b'p' | b'P') {
             out.push('\u{1}');
+        }
+        if j < b.len() && !matches!(b[j], b'm' | b'M' | b'l' | b'L') {
+            k += 1;
         }
         out.push_str(&fmt[i..j.min(b.len())]);
         i = j;
@@ -198,6 +214,39 @@ fn split_radix(name: &str) -> (&str, char) {
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// The switch network and member index of the net `e` names (`defs::switch`).
+    fn sw_member_of(&self, e: Expression<'d>) -> Option<(usize, usize)> {
+        let mut n = e;
+        while n.kind() == EK::Conversion {
+            n = n.conversion_operand()?;
+        }
+        let v = *self.cx.info().var_of.get(&n.referenced_symbol()?.id())?;
+        self.cx.info().sw_member.get(&v).copied()
+    }
+
+    /// The declared charge strength of the net `e` names, if any.
+    fn net_charge(&self, e: Expression<'d>) -> Option<sv_lang::ChargeStrength> {
+        let mut n = e;
+        while n.kind() == EK::Conversion {
+            n = n.conversion_operand()?;
+        }
+        n.referenced_symbol()?.net_charge_strength()
+    }
+
+    /// Is `e` (through implicit conversions) a reference to a net?
+    fn net_symbol(&self, e: Expression<'d>) -> bool {
+        let mut n = e;
+        while n.kind() == EK::Conversion {
+            match n.conversion_operand() {
+                Some(x) => n = x,
+                None => break,
+            }
+        }
+        n.kind() == EK::NamedValue
+            && n.referenced_symbol()
+                .is_some_and(|s| s.kind() == sv_lang_kinds::SymbolKind::Net)
+    }
+
     /// `(format, arguments)` of a display-like call whose format starts at `args[first]`.
     ///
     /// Arguments beyond what the format consumes print in the default radix and string literals
@@ -220,7 +269,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             fmt = s;
             rest += 1;
         }
+        let mut strengths: Vec<Option<(u8, u8)>> = Vec::new();
         for (k, a) in args.iter().skip(rest).enumerate() {
+            // `%v`: the strength of a net with one static driver (21.2.1.5)
+            let st = if k < needed
+                && spec_of(&fmt, k) == Some('v')
+                && self.cx.mode.lrm_sysio
+                && self.sw_member_of(*a).is_none()
+            {
+                self.net_static_strength(*a)
+            } else {
+                None
+            };
+            let dyn_net = st.is_none()
+                && k < needed
+                && spec_of(&fmt, k) == Some('v')
+                && self.cx.mode.lrm_sysio
+                && self.net_symbol(*a);
+            strengths.push(st);
             if k >= needed {
                 if let Some(text) = literal_text(*a) {
                     fmt.push_str(&text.replace('%', "%%"));
@@ -251,6 +317,35 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             {
                 a = op;
             }
+            // `%v` of a net with several or unknown drivers: the runtime computes the strength of
+            // every bit from the net's drivers (28.12) and the renderer prints that vector.
+            if st.is_none()
+                && dyn_net
+                && let Some((gi, mi)) = self.sw_member_of(a)
+            {
+                let sv = self.sw_solve_value(gi, mi);
+                strengths.pop();
+                strengths.push(Some((9, 9)));
+                vals.push(Arg::Val(sv));
+                continue;
+            }
+            if st.is_none()
+                && dyn_net
+                && let Some((p, ty)) = self.place(a)
+                && let Some(w) = self.b.types().bits_info(ty).map(|i| i.width)
+            {
+                let sty = self.b.types().bits(w * 8, false, false);
+                let charge = match self.net_charge(a) {
+                    Some(sv_lang::ChargeStrength::Small) => 1,
+                    Some(sv_lang::ChargeStrength::Large) => 4,
+                    _ => 2,
+                };
+                let sv = self.sys_emit(sty, SysFn::NetStrength { charge }, vec![Arg::Place(p)]);
+                strengths.pop();
+                strengths.push(Some((9, 9)));
+                vals.push(Arg::Val(sv));
+                continue;
+            }
             let v = self.expr(a);
             let v = match (k < needed, a.expr_type()) {
                 (true, Some(t))
@@ -269,7 +364,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             vals.push(Arg::Val(v));
         }
         if self.cx.mode.lrm_sysio {
-            fmt = mark_strength(&fmt);
+            fmt = mark_strength(&fmt, &strengths);
         }
         (fmt, vals)
     }

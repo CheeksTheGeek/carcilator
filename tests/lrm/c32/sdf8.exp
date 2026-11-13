@@ -1,0 +1,11 @@
+PASS 32.4.3.procedural-delay-before-rise
+PASS 32.4.3.procedural-dhigh-60
+PASS 32.4.3.high-until-dlow
+PASS 32.4.3.procedural-dlow-40
+PASS 32.4.3.second-period-low
+PASS 32.4.3.second-period-rise
+PASS 32.4.3.path-expression-reevaluated-before
+PASS 32.4.3.path-expression-reevaluated-after
+PASS 32.4.3.increment-keeps-old-value-before
+PASS 32.4.3.increment-path-delay-10.5
+PASS 32.4.3.timing-check-limit-annotated

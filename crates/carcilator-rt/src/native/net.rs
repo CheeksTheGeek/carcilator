@@ -154,6 +154,122 @@ fn net_full() -> bool {
     *FULL.get_or_init(|| std::env::var_os("CARC_NET_FULL").is_some())
 }
 
+/// The strength of every bit of a net (`SysFn::NetStrength`): one byte per bit, packed into a
+/// `8 * width`-bit vector; `drivers` empty means the net's own value drives strong.
+pub fn net_strength_bits(
+    res: u8,
+    drivers: &[(usize, BitVec)],
+    strengths: &Strengths,
+    cur: &BitVec,
+    charge: u8,
+) -> BitVec {
+    use super::strength as st;
+    let w = cur.width();
+    let code = |b: Bit| match b {
+        Bit::Zero => st::B0,
+        Bit::One => st::B1,
+        Bit::X => st::BX,
+        Bit::Z => st::BZ,
+    };
+    let curc: Vec<u8> = (0..w).map(|i| code(cur.bit(i))).collect();
+    let sigs: Vec<u8> = if drivers.is_empty() && res & !TWO_STATE != TRIREG {
+        curc.iter().map(|c| st::driver_sig(*c, 6, 6)).collect()
+    } else {
+        let drv: Vec<(usize, Vec<u8>)> = drivers
+            .iter()
+            .map(|(id, v)| (*id, (0..w).map(|i| code(v.bit(i))).collect()))
+            .collect();
+        // the table numbers strengths as `ST_*`; the signal model uses the LRM levels (28.11)
+        let lvl = |s: u8| [0u8, 3, 5, 6, 7][usize::from(s).min(4)];
+        let lrm: Vec<(usize, u8, u8)> = strengths
+            .iter()
+            .map(|d| (d.0, lvl(d.1), lvl(d.2)))
+            .collect();
+        st::net_strengths(res, w as usize, &drv, &lrm, &curc, charge)
+    };
+    let mut out = BitVec::zero(w * 8);
+    for (i, sg) in sigs.iter().enumerate() {
+        for k in 0..8u32 {
+            if sg >> k & 1 == 1 {
+                out.set_bit(i as u32 * 8 + k, Bit::One);
+            }
+        }
+    }
+    out
+}
+
+/// The bytes of a strength vector (byte `i` is the signal of bit `i`).
+fn sig_bytes(v: &BitVec) -> Vec<u8> {
+    (0..v.width() / 8)
+        .map(|i| {
+            (0..8).fold(0u8, |a, k| {
+                a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k)
+            })
+        })
+        .collect()
+}
+
+/// `SysFn::SwitchSolve`: `args` are the strength vectors of the `n` members, then the controls.
+pub fn switch_solve_bits(
+    n: usize,
+    member: usize,
+    edges: &[(u8, u8, u8, bool, u8, bool)],
+    args: &[&BitVec],
+) -> BitVec {
+    use super::strength as st;
+    let ext: Vec<Vec<u8>> = args.iter().take(n).map(|v| sig_bytes(v)).collect();
+    let ctl: Vec<u8> = args
+        .iter()
+        .skip(n)
+        .map(|v| match v.bit(0) {
+            Bit::Zero => st::B0,
+            Bit::One => st::B1,
+            Bit::X => st::BX,
+            Bit::Z => st::BZ,
+        })
+        .collect();
+    let es: Vec<st::SwEdge> = edges
+        .iter()
+        .map(|&(a, b, sense, resistive, c, directed)| st::SwEdge {
+            a,
+            b,
+            sense,
+            resistive,
+            ctl: c,
+            directed,
+        })
+        .collect();
+    let sigs = st::switch_solve(&ext, &es, &ctl, member);
+    let mut out = BitVec::zero(sigs.len() as u32 * 8);
+    for (i, sg) in sigs.iter().enumerate() {
+        for k in 0..8u32 {
+            if sg >> k & 1 == 1 {
+                out.set_bit(i as u32 * 8 + k, Bit::One);
+            }
+        }
+    }
+    out
+}
+
+/// `SysFn::StrValue`: the four-state value of a strength vector.
+pub fn str_value_bits(v: &BitVec) -> BitVec {
+    use super::strength as st;
+    let sv = sig_bytes(v);
+    let mut out = BitVec::zero(sv.len() as u32);
+    for (i, sg) in sv.iter().enumerate() {
+        out.set_bit(
+            i as u32,
+            match st::value(*sg) {
+                st::B0 => Bit::Zero,
+                st::B1 => Bit::One,
+                st::BX => Bit::X,
+                _ => Bit::Z,
+            },
+        );
+    }
+    out
+}
+
 /// Resolve the drivers of a net bit by bit; `prev` is the net's current value (the width, and
 /// the held value of a `trireg`). `strengths` lists the drivers with a non-default strength.
 pub fn resolve_net(

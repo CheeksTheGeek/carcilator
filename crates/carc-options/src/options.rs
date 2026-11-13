@@ -189,6 +189,8 @@ const INT_DEFAULTS: &[(&str, i64)] = &[
     ("coverage-expr-max", 32),
     ("coverage-fsm-max-arcs", 4096),
     ("coverage-max-bins", 1024),
+    ("pulse-reject-percent", 100),
+    ("pulse-error-percent", 100),
     ("coverage-max-real-bins", 1024),
     ("coverage-max-width", 256),
     ("debug-runtime-timeout", 0),
@@ -1875,6 +1877,16 @@ impl Options {
                 }
                 _ => self.error(&format!("Unknown --make system specified: '{val}'")),
             },
+            "-pulse-reject-percent" | "-pulse-error-percent" => {
+                match val.trim().parse::<i64>() {
+                    Ok(v) if (0..=100).contains(&v) => {
+                        self.ints.insert(name.trim_start_matches('-').to_string(), v);
+                    }
+                    _ => self.error(&format!(
+                        "{name} requires an integer from 0 to 100 (30.7.2), but '{val}' was passed"
+                    )),
+                }
+            }
             "-coverage-max-bins" => self.set_bins_limit("coverage-max-bins", "--coverage-max-bins", val),
             "-coverage-max-real-bins" => {
                 self.set_bins_limit("coverage-max-real-bins", "--coverage-max-real-bins", val);

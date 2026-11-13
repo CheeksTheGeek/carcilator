@@ -1508,6 +1508,8 @@ fn readers_of_four_state_copies_read_the_source_and_the_copies_leave_the_schedul
     unsafe {
         std::env::set_var("CARC_XB_CHECK", "1");
         std::env::remove_var("CARC_NO_XFWD");
+        // the unit calls counted are those of the fixed-size clusters (v9-mincut merges calls of either variant)
+        std::env::set_var("CARC_NO_MINCUT", "1");
     }
     let name = "xfwd_copy";
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
@@ -1518,7 +1520,10 @@ fn readers_of_four_state_copies_read_the_source_and_the_copies_leave_the_schedul
     unsafe { std::env::set_var("CARC_NO_XFWD", "1") };
     let got_off = run_generated(&d, "xoff_fwdcopy");
     let off = unit_calls(&last_source());
-    unsafe { std::env::remove_var("CARC_NO_XFWD") };
+    unsafe {
+        std::env::remove_var("CARC_NO_XFWD");
+        std::env::remove_var("CARC_NO_MINCUT");
+    }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(
         want, got_off,
@@ -3250,11 +3255,16 @@ fn an_empty_compare_range_fails_the_wide_split_reducer() {
     unsafe {
         std::env::remove_var("CARC_XB_CHECK");
         std::env::set_var("CARC_WIDET_UNSAFE", "ranges");
+        // the cost-model cut (v9-mincut) puts the split compare in a cluster where the empty range is not observed
+        std::env::set_var("CARC_NO_MINCUT", "1");
     }
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
     let got = run_generated(&d, "xwidet_split_unsafe");
-    unsafe { std::env::remove_var("CARC_WIDET_UNSAFE") };
+    unsafe {
+        std::env::remove_var("CARC_WIDET_UNSAFE");
+        std::env::remove_var("CARC_NO_MINCUT");
+    }
     assert_ne!(want, got, "{name}: the empty range changed nothing");
 }
 

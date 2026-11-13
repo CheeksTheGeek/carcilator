@@ -1125,3 +1125,11 @@ other four-state designs fold no lanes (unit counts unchanged) and `--two-state`
 function costs 128 instructions per run against 136 in the two-state one: **the fast branch has no excess left; the rest is the persistent-X slow sequences (+27 G) and composition.** `CARC_CLUSTER=24/32` on the merged schedule: +5.7 % / +12 %.
 Account, decomposition tables and the trap (a lane word typed two-state passes BlackParrot's stdout and loses the unknown plane): `docs/spikes/v9-dcfast.md`.
 
+
+
+## Data layout of the four-state model state (lane v9-dlayout, 2026-11-13)
+
+Spike: `docs/spikes/v9-dlayout.md`. Two static rules, default on: the X-present counters `s.cx[k]` take the narrowest integer that holds their largest set (`CARC_NO_CX_NARROW=1` keeps `u32`), and
+the unknown planes `qx<i>`/`nx<i>` are ordered like the value planes (`CARC_NO_QX_ORDER=1` keeps variable order at the end of the struct). L1d fills from L2 at the LRM default: EL2 dhry -14 to -27 %,
+E902 cmark -35 %, EH2 asic dhry -30 %; instructions unchanged, cycles within noise (EH2 -3 %). No static order of the value planes beats another by more than 5 % (the hot fields are interleaved with cold
+ones at the grain of a cluster); a hot-aware layout needs a profile. `CARC_LAYOUT_STATS=1` / `CARC_LAYOUT_DUMP=<file>` are generation-time measurement aids.

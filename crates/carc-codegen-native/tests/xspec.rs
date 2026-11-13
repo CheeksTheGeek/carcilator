@@ -2168,6 +2168,65 @@ fn run_with_switches(name: &str, tag: &str, set: &[(&str, &str)]) -> String {
     src
 }
 
+/// Lane v9-dlayout: the unknown planes `qx<i>` of the split two-plane variables are laid out like the value planes `qv<i>` (a region of their
+/// own behind them: widest first, then by the cluster that writes the variable) instead of at the end of the state struct in variable
+/// order (`CARC_NO_QX_ORDER=1`). XuanTie-E902 cmark: L1d fills from L2 -22 to -37 %; VeeR-EL2 dhry: unchanged (the hot unknown planes of a
+/// four-state design are scattered over every region of the schedule; no static order packs them). Native equals the interpreter either way.
+#[test]
+fn the_unknown_planes_are_ordered_like_the_value_planes() {
+    let _env = env_lock();
+    let pos = |src: &str, what: &str| {
+        src.find(what)
+            .unwrap_or_else(|| panic!("`{what}` not in the generated source"))
+    };
+    // the rule on runs with the caller's environment: `CARC_NO_QX_ORDER=1 cargo test` is red
+    let on = run_with_switches("xpers_clusters", "qx_on", &[]);
+    assert!(
+        pos(&on, "    pub qx") < pos(&on, "    pub init_done:"),
+        "the unknown planes are not ordered with the scalars"
+    );
+    let off = run_with_switches("xpers_clusters", "qx_off", &[("CARC_NO_QX_ORDER", "1")]);
+    assert!(
+        pos(&off, "    pub qx") > pos(&off, "    pub init_done:"),
+        "CARC_NO_QX_ORDER=1 still orders the unknown planes"
+    );
+}
+
+/// Lane v9-dlayout: the counters `s.cx[k]` of the X-present bit sets that the cluster tests read (one entry per tested set, 9 KB of
+/// `u32` in VeeR-EL2, every cluster entry loads one) are the narrowest integer that holds the largest set (`CARC_NO_CX_NARROW=1`
+/// keeps `u32`). EL2 dhry: 25 % fewer L1d fills from L2 (219 M -> 169 M). Native equals the interpreter in every variant, with
+/// `CARC_XB_CHECK=1` verifying the counters against the bitmap at every cluster entry (a counter that wrapped would trip it).
+#[test]
+fn the_xpresent_counters_are_the_narrowest_integer_that_holds_their_set() {
+    let _env = env_lock();
+    let cx_type = |src: &str| -> String {
+        let l = src
+            .lines()
+            .find(|l| l.trim_start().starts_with("pub cx: ["))
+            .unwrap_or_else(|| panic!("no X-present counters in the source"));
+        let t = l
+            .trim()
+            .trim_start_matches("pub cx: [")
+            .trim_end_matches("],");
+        t.split(';').next().unwrap().to_string()
+    };
+    // sets of at most 255 bits: u8 (the rule on runs with the caller's environment: `CARC_NO_CX_NARROW=1 cargo test` is red)
+    let on = run_with_switches("xpers_clusters", "cx_on", &[]);
+    assert_eq!(cx_type(&on), "u8", "a small set does not use u8 counters");
+    // one step that reads 300 separate four-state bits: the counter of its set reaches 300 -> u16
+    let wide = run_with_switches("xcx_wide", "cx_wide", &[]);
+    assert_eq!(cx_type(&wide), "u16", "300 bits in a set need u16 counters");
+    // off: u32 everywhere
+    for name in ["xpers_clusters", "xcx_wide"] {
+        let off = run_with_switches(name, "cx_off", &[("CARC_NO_CX_NARROW", "1")]);
+        assert_eq!(
+            cx_type(&off),
+            "u32",
+            "{name}: CARC_NO_CX_NARROW=1 keeps u32"
+        );
+    }
+}
+
 /// Lane v8-xlive: the generated `main` remaps the binary's text onto huge pages before it spawns the simulation thread
 /// (`carcilator_rt::hugetext`); `CARC_NO_HUGE_TEXT=1` at generation time leaves the call out. Native equals the interpreter either way.
 #[test]
@@ -3782,4 +3841,5 @@ fn mincut_segmentation_changes_the_partition_and_keeps_the_result() {
         srcs[0], srcs[1],
         "the segmentation left the partition of bhtmask as the fixed one: the reducer does not see it"
     );
+
 }

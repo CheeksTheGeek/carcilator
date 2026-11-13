@@ -224,6 +224,10 @@ pub(crate) struct DefInfo<'d> {
     pub pdests: Vec<crate::specify::SpecDest<'d>>,
     /// Ports with select path destinations: `(port, hidden variable, type, uncovered (lsb, width) runs)`.
     pub ppass: Vec<(VarId, VarId, TypeId, Vec<(u32, u32)>)>,
+    /// Specparams that SDF `LABEL` can annotate (32.4.3), by symbol: the real variable that holds
+    /// the current value; references to them are not folded to constants.
+    pub sparams: HashMap<SymbolId, VarId>,
+    pub sparam_list: Vec<crate::specify::Sparam>,
     /// System timing checks (`specify.rs`).
     pub tchecks: Vec<crate::specify::TcCheck<'d>>,
     /// Delayed reference/data signals of the negative-limit option (31.9), per signal.
@@ -980,6 +984,8 @@ impl<'d> P1<'d> {
                     spec_unsupported: HashSet::new(),
                     pdests: Vec::new(),
                     ppass: Vec::new(),
+                    sparams: HashMap::new(),
+                    sparam_list: Vec::new(),
                     tchecks: Vec::new(),
                     dlys: Vec::new(),
                     negc: Vec::new(),
@@ -1539,6 +1545,7 @@ impl<'d> P1<'d> {
                 )),
             }
         }
+        self.spec_params(di, did, body);
         self.spec_build(di, did, body);
         // The pool of event objects the dynamic events of this definition refer to.
         if self.infos[di].ev_next > 1 {

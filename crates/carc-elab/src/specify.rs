@@ -49,6 +49,16 @@ pub(crate) struct SpecPath<'d> {
     pub lim: VarId,
     pub cond: Option<Expression<'d>>,
     pub ifnone: bool,
+    /// The declared delay expressions (they can name specparams that SDF `LABEL` changes).
+    pub dexprs: Vec<Expression<'d>>,
+}
+
+/// A specparam that SDF `LABEL` can annotate (32.4.3).
+pub(crate) struct Sparam {
+    pub name: String,
+    pub var: VarId,
+    /// The value it was declared with.
+    pub init: f64,
 }
 
 /// A (source, path) pair of a destination.
@@ -145,6 +155,8 @@ pub(crate) struct TcCheck<'d> {
     pub tsccond: [Option<Expression<'d>>; 2],
     /// `$timeskew`/`$fullskew`: `[event_based_flag, remain_active_flag]`.
     pub flags: [bool; 2],
+    /// The limit expressions as written (they can name specparams).
+    pub lim_exprs: Vec<Option<Expression<'d>>>,
     /// The check's constraint index among `negc` (`$setuphold`/`$recrem` with the negative-limit option).
     pub ci: Option<usize>,
 }
@@ -321,6 +333,62 @@ pub(crate) fn select_target<'d>(e: Expression<'d>) -> Option<(SSym<'d>, u32, u32
         return None;
     }
     Some((sym, lsb as u32, w))
+}
+
+/// The names of the specparams `e` refers to.
+pub(crate) fn specparams_of(e: Expression<'_>, out: &mut Vec<String>) {
+    use sv_lang_kinds::ExpressionKind as EK;
+    if e.kind() == EK::NamedValue
+        && let Some(s) = e.referenced_symbol()
+        && s.kind() == sv_lang_kinds::SymbolKind::Specparam
+    {
+        out.push(s.name().to_string());
+    }
+    for o in e.operands() {
+        specparams_of(o, out);
+    }
+    if e.kind() == EK::Conversion
+        && let Some(o) = e.conversion_operand()
+    {
+        specparams_of(o, out);
+    }
+}
+
+/// `e` as a real number with the specparams read through `ov` (`None`: unknown, 32.4.3 re-evaluation
+/// of a delay or limit expression after a `LABEL` annotation).
+pub(crate) fn eval_with(e: Expression<'_>, ov: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
+    use sv_lang::{BinaryOp, UnaryOp};
+    use sv_lang_kinds::ExpressionKind as EK;
+    let mut names = Vec::new();
+    specparams_of(e, &mut names);
+    if names.is_empty() {
+        return const_delay(e);
+    }
+    match e.kind() {
+        EK::NamedValue => ov(e.referenced_symbol()?.name().as_ref()),
+        EK::Conversion => eval_with(e.conversion_operand()?, ov),
+        EK::MinTypMax if e.operands().len() == 3 => eval_with(e.operands()[1], ov),
+        EK::UnaryOp => {
+            let a = eval_with(*e.operands().first()?, ov)?;
+            match e.unary_op()? {
+                UnaryOp::Minus => Some(-a),
+                UnaryOp::Plus => Some(a),
+                _ => None,
+            }
+        }
+        EK::BinaryOp => {
+            let ops = e.operands();
+            let (a, b) = (eval_with(*ops.first()?, ov)?, eval_with(*ops.get(1)?, ov)?);
+            match e.binary_op()? {
+                BinaryOp::Add => Some(a + b),
+                BinaryOp::Subtract => Some(a - b),
+                BinaryOp::Multiply => Some(a * b),
+                BinaryOp::Divide if b != 0.0 => Some(a / b),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The stored form of a pulse limit that is a percentage of the delay (30.7.2): `-1` is 100%,

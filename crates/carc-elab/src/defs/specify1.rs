@@ -61,6 +61,44 @@ impl<'d> P1<'d> {
         info.spec_split.insert(m.id(), (port, vi, ty));
     }
 
+    /// With `$sdf_annotate` in the design, every specparam of the module becomes a variable that
+    /// an SDF `LABEL` can annotate (32.4.3).
+    pub(super) fn spec_params(&mut self, di: usize, did: DefId, body: SSym<'d>) {
+        if self.mode.no_timing || !self.sdf_in_design() {
+            return;
+        }
+        let real = self.out.types.real();
+        let mut found: Vec<SSym<'d>> = Vec::new();
+        for m in body.members() {
+            match m.kind() {
+                YK::Specparam => found.push(m),
+                YK::SpecifyBlock => found.extend(m.members().filter(|x| x.kind() == YK::Specparam)),
+                _ => {}
+            }
+        }
+        for m in found {
+            if m.name().starts_with("PATHPULSE$") {
+                continue;
+            }
+            let Some(init) = m.initializer().and_then(const_delay) else {
+                continue;
+            };
+            let v = self.spec_var(
+                di,
+                did,
+                format!("__Vsp.{}", m.name()),
+                real,
+                Some(Const::Real(init)),
+            );
+            self.infos[di].sparams.insert(m.id(), v);
+            self.infos[di].sparam_list.push(crate::specify::Sparam {
+                name: m.name().to_string(),
+                var: v,
+                init,
+            });
+        }
+    }
+
     /// Does any source file of the design call `$sdf_annotate`?
     pub(super) fn sdf_in_design(&mut self) -> bool {
         if self.sdf_used.is_none() {
@@ -382,6 +420,7 @@ impl<'d> P1<'d> {
                         arr,
                         cond,
                         ifnone,
+                        dexprs: delays.clone(),
                     });
                     for (ii, inp) in ins.iter().enumerate() {
                         if parallel && ii != opos {
@@ -477,6 +516,7 @@ impl<'d> P1<'d> {
                     arr,
                     cond: None,
                     ifnone: false,
+                    dexprs: Vec::new(),
                 }],
                 legs: vec![Leg { path: 0, src: 0 }],
                 yprev,
@@ -633,6 +673,8 @@ impl<'d> P1<'d> {
                     continue;
                 }
                 let mut lims = Vec::new();
+                let lim_exprs: Vec<Option<Expression<'d>>> =
+                    lim_idx.iter().map(|&i| args.get(i).and_then(|a| a.expr)).collect();
                 for (j, &i) in lim_idx.iter().enumerate() {
                     let v = match args.get(i).and_then(|a| a.expr) {
                         Some(e) => const_delay(e).unwrap_or_else(|| {
@@ -726,6 +768,7 @@ impl<'d> P1<'d> {
                     tsccond,
                     flags,
                     ci: None,
+                    lim_exprs,
                 });
                 self.infos[di].items.push(Item::TimingCheck(k));
                 for j in 0..copies.len() {

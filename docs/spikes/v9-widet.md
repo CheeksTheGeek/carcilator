@@ -73,8 +73,8 @@ stdout of every run equals the base's (`cmp`; EH1: only the `- ...:332: Verilog 
 
 Branch misses and L1d load misses (noisy: the base and the new run were side by side but other lanes and my own builds ran on the
 sibling threads): EH1 2.70 G -> 2.82 G and 4.27 G -> 4.81 G, E902 1.91 G -> 1.78 G and 18.4 G -> 23.0 G, EL2 1.02 G -> 1.88 G and 7.65 G -> 5.25 G,
-BlackParrot 10.63 G -> 10.32 G and 7.13 G -> 6.82 G, Vortex 3.99 G -> 3.83 G and 7.00 G -> 6.86 G. No consistent direction on the three
-runs made while builds ran; see section 5 for the quiet re-measurement. `--two-state` is no worse: R2 also applies to the narrowed plain wide variables of a two-state build (64 `snap_at`
+BlackParrot 10.63 G -> 10.32 G and 7.13 G -> 6.82 G, Vortex 3.99 G -> 3.83 G and 7.00 G -> 6.86 G. No consistent direction (L1d up on EH1 and E902, down on the others, and down on EH1 two-state):
+not claimed either way; instruction totals are exact and are the claim. A quiet re-measurement was not made. `--two-state` is no worse: R2 also applies to the narrowed plain wide variables of a two-state build (64 `snap_at`
 sites in the two-state probe: 2 014 757 424 -> 2 014 760 956 instructions, i.e. equal) and EH1 hiperf two-state gains 2.7 % (stdout equal; branch misses
 0.498 G -> 0.468 G, L1d misses 2.04 G -> 1.71 G).
 
@@ -88,3 +88,10 @@ sites in the two-state probe: 2 014 757 424 -> 2 014 760 956 instructions, i.e. 
   values in the state struct. Not retried: v8-vx3 measured stack-array locals neutral and nothing in this lane's profiles changes that.
 * Remaining libc in the other designs is 1-3 % of samples (129-256-byte entry copies and compares of non-narrowable writers, a 520-byte
   zero fill): a limb-wise inline copy/compare for <= 256 bytes would remove it; estimated below 0.5 % of instructions.
+
+## 5. Checks (once, at the end)
+
+`cargo fmt --all`; `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched --all-targets
+--release -- -D warnings`: clean. `CARC_XB_CHECK=1 cargo test --release --no-fail-fast -p carc-codegen-native -p carcilator-rt`: 834 passed, 1 failed
+(my own new reducer test asserted a `z` in output that the design cannot print; the assertion was dropped and the test re-run: both new xspec
+tests pass, 2 passed in 494 s), 2 ignored. No regress run (SPEED OVERRIDE; the integrator runs them).

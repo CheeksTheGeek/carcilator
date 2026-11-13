@@ -402,12 +402,8 @@ fn bin_known(
 #[inline]
 pub fn bin_known_fit(
     op: Bop,
-    x: u128,
-    wa: u32,
-    sa: bool,
-    y: u128,
-    wb: u32,
-    sb: bool,
+    (x, wa, sa): (u128, u32, bool),
+    (y, wb, sb): (u128, u32, bool),
     w: u32,
 ) -> Option<u128> {
     let (r, rw) = bin_known(op, x, wa, sa, y, wb, sb)?;

@@ -1084,7 +1084,7 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     ) -> Qn<R, WR> {
         if WR != 0
             && let (Some(x), Some(y)) = (a.known_u128(), b.known_u128())
-            && let Some(r) = ops::bin_known_fit(op, x, W, sa, y, W2, sb, WR)
+            && let Some(r) = ops::bin_known_fit(op, (x, W, sa), (y, W2, sb), WR)
         {
             return Self::from_u128::<R, WR>(r);
         }

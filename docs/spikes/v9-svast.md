@@ -73,8 +73,29 @@ Probe `crates/carc-codegen-native/tests/sv/v9b_sva_xcheck.sv` (400 X checkers, 2
 | `--two-state` | 61.56 G | 0.261 G (= `--two-state --legacy-assertions`) |
 | `--two-state --legacy-assertions` | 0.261 G | 0.261 G |
 
-HummingbirdV2-E203 `nodelay` `cmark` at the LRM default (stdout identical to Verilator; before: killed by the 30x bound, truncated at 2.28e12):
-see section 5.
+Benches (harness builds, LRM default four-state, no flag; `perf stat -e instructions:u`, ours and the reference Verilator `Vsim` of
+`/mnt/bulk/carc-bench/rtlmeter/work` run in the same directory):
+
+| bench / test | before (v9-bench) | after | Verilator | after / Verilator |
+|---|---|---|---|---|
+| HummingbirdV2-E203 nodelay `cmark` | did not finish (killed by the 30x bound at 2.28e12; two-state 8.02e12) | **7.864e11**, stdout identical to Verilator | 5.101e11 | **1.54x** |
+| VeeR-EL2 default `dhry` (TRST-fixed testbench `v8-xlive/work2`) | 4.97796e11 | 4.97795e11 (identical: EL2's census is 4 dynamic units before and after, nothing static to gain, nothing lost) | 4.98057e11 | 1.00x, stdout identical |
+| HammerBlade 2x1 `amoadd` | 7.4746e11 (v9-bench build) | 7.3741e11 (the design has no concurrent assertion; census `Timed: 25` unchanged, the 1.3% is the other commits of the base) | 4.098e11 (v9-bench) | 1.80x |
+| Caliptra default `hmac` | did not finish (killed by the bound) | CALIPTRA_PLACEHOLDER | CALIPTRA_VER | CALIPTRA_RATIO |
+
+E203 census after: `483 of 25372 dynamic` (before: 481 `Timed` assertion units plus the clock generators and the two `Suspends`): the 481 X checkers are
+481 static clocked units each with one dormant Reactive reporting process; the profile has no `Kernel::run`/`check_waiter` left among the top
+symbols (kernel 5% of instructions against 85% in the two-state profile of v9-bench section 1.2). What remains of E203's 1.54x is the four-state
+cluster code (body, `crun`, `static_eval`), v9-bench tricks 3-5.
+
+Caliptra's census is `Timed: 549, Forces: 2425, LatchGlitch: 744` before and after: its dynamic units are not assertions (the 13 files that
+hold `assert property` contribute static units now), so the change is not what limits it.
+
+Regress (the brief's filter `t_(prop|assert|sequence|cover_seq|cover_prop|past|iff|clk_gate|sva)`, 211 tests, once, after the last elaboration
+change but one): native 123 pass (the baseline TSV's 123), no pass->fail, 8 baseline non-passes pass; interp 121 against 122: the single
+difference `t_assert_seq_event_overflow` passes when run alone with the base and the new binary (a timeout under the 3-job load). All ch16 probes
+(`tests/lrm/ch16`, 145 probes, 902 verdict lines, both engines): identical rule verdicts for the base binary, the new default and
+`CARC_NO_SVA_STATIC=1`.
 
 ## 4. Why `disable iff` is not in this change (analysis, for the next lane)
 
@@ -85,9 +106,18 @@ static form exists: run the engine unconditionally on the pre-edge values (the s
 dropped), commit the state non-blocking, and let the Reactive process re-evaluate `dis` and clear the state/suppress the report when it
 differs; it has to wake only when `dis_pre` held and the candidate state is non-zero, or a failure was found. The existing `dis_clears`
 comb process writes the state variables the unit writes blockingly, which the static scheduler's check C (blocking race) turns into two
-dynamic units, so the clear must move into the Reactive process. Not done here: every E203 X checker and almost every assertion of the
-other benches has no `disable iff` (E203: 481 of 485).
+dynamic units, so the clear must move into the Reactive process. Not done here: the 481 E203 X checkers have no `disable iff`; its few other
+assertions (the mul/div and flush checks) have one and keep the Reactive lowering.
 
-## 5. Results
+## 5. What is left
 
-(filled in below from the measured runs)
+* `disable iff` (section 4), pass actions, `cover`, multiclock, clockless procedural assertions, `.triggered`/`.matched`: still Reactive. A pass
+  action wakes the reporting process at every passing tick, so it would gain nothing without a quieter hand-off.
+* A variable written with a blocking assignment by a procedural block of the *definition* (or computed from one by a continuous assignment
+  or `always_comb` of it) keeps the shadow; a blocking write from another definition that reaches the assertion through a port is not seen
+  at elaboration time. There the static unit reads what the static schedule has at the edge (check C of the scheduler makes a clocked
+  unit that races a blocking write dynamic, so the event order decides, as it does with `--legacy-assertions` and in Verilator).
+* The order of the reports of *different* assertions in one time step: the reporting processes are woken by the NBA commit of their
+  counters, so they run in the order the kernel wakes them (the interpreter's order, now also native's: `svastatic.rs` compares both). The
+  event-kernel lowering's native order was different from the interpreter's (older tests normalise it away); the LRM leaves it open (4.4).
+

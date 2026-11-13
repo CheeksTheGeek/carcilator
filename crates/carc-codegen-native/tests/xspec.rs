@@ -2322,7 +2322,8 @@ fn wide_constant_arguments_are_bound_into_a_copy_of_the_function() {
     assert!(out.contains("addr=0000000000001000"), "{out}");
     let (stat, dynamic) = (last_static_units(), last_dynamic_units());
     unsafe { std::env::set_var("CARC_NO_CONSTARG", "1") };
-    let _ = reducer_locked("xconstarg", true);
+    let out_off = reducer_locked("xconstarg", true);
+    assert_eq!(out, out_off, "the copies change the output");
     let (stat_off, dyn_off) = (last_static_units(), last_dynamic_units());
     unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
     assert!(

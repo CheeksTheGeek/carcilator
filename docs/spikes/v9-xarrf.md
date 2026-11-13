@@ -75,3 +75,30 @@ Cause (genuine LRM behaviour of the testbench RTL, not an engine bug): `chip_ear
 good. Verilator's two-state start (zero) makes the counter count. Same class as the divider of v9-otdyn and the VeeR TRST wire: the testbench copy
 (`OT_chip_earlgrey_verilator.sv`, FILE_SUBST) declares `logic [3:0] cnt = 4'h0;`, which is Verilator's start value written down. RTLMeter sources are untouched.
 
+## 5. After the counter initialiser: the model boots in lockstep, then stalls (not solved)
+
+With `cnt` initialised (model b3/b4: both testbench copies, LRM default, `+probe +bound=N`): the AST supplies go good, `rst_por_aon_n`/`rst_lc_n` release, the power manager walks
+`OtpInit` (clock 2000-10000) -> `RomCheckDone` (12000) -> `Active` (clock ~74000), rom_ctrl reports `done = good = mubi4 True`, Ibex leaves reset at `pc = 0x8080` and the first
+SW line is printed **at tick 765 125, the tick Verilator prints it**: `765125: SW test transitioned to SwTestStatusInBootRom.` Verilator's next line is `945135 ... InTest` (18 000
+clocks later); this model never prints it (1.3 M ticks in the 52 s probe run; the b3 model run to 1 M clocks, `pc` still circling in `0x96xx..0xaexx`). Hello, aes and sha therefore do **not**
+run to the end: the brief's item 4 is not obtained.
+
+What the census of that stall shows (b4: `CARC_XCENSUS=1`, 389 644 evaluations, 52 371 variables X in every one of them):
+
+* the **register files** of the always-on and system blocks never leave X: rstmgr (`reset_info_*_qs`, `sw_rst_*`, `err_code_*`), pwrmgr (`intr_*`, `control_*`, `reset_en_*`), alert_handler
+  (5 950, nearly all `u_reg_wrap`), pinmux, plic, spi_device, flash_ctrl, entropy_src, csrng, ... ; their `qs` values are what the ROM reads, so Ibex loads X (`reset_info` decides
+  the boot path of the test ROM);
+* pwrmgr's slow FSM `u_slow_fsm.state_q` (a plain `PRIM_FLOP_A` flop under `SIMULATION`) is X for the whole run although `state_d` is known (the `case` on X takes `default`): the flop
+  never executed either its reset or its clocked assignment; the slow handshake outputs (`slow_req_pwrup`, `slow_ack_pwrdn`, ...) are X with it;
+* the fast FSM, the `rstmgr` resets and the clocks are known from clock ~2000.
+
+Hypotheses, in the order to test them (none verified; each needs a probe build, which this lane did not repeat: it had already spent its four OpenTitan builds):
+
+1. an asynchronous reset that is asserted **at time 0** (X -> 0 on a net derived from `cnt`/`vcc_supp`, which now starts at 0) is not seen as `negedge` by the flops whose process "starts" later in the
+   same time step (LRM 9.4.2: an edge before the process waits is missed; the engine's first-evaluation memo of an edge may be the post-evaluation value) and no later 1 -> 0 reaches them, so
+   `if (!rst_ni)` never runs; this would be an engine question (LRM 9.4.2 and 4.4), testable with a four-state reducer of `always_ff @(posedge clk or negedge rst_n)` with `rst_n` X -> 0 at time 0;
+2. `clk_aon` (the Verilator top's divider) toggles in the model but the slow domain's `negedge rst_slow_ni` falls before any `clk_slow` edge, same class as 1;
+3. further testbench defects of the `cnt` kind (no reset, no initial value) in the AST simulation model (`ast.sv`); a text search of `always_ff` without reset in the Verilator top finds only `cnt`.
+
+Probe to add (testbench copy, no engine change): `always @(negedge u_dut.top_earlgrey.u_pwrmgr_aon.u_slow_fsm.rst_ni)` / `posedge ...clk_i` displays with `$time`, the same on `u_rstmgr_aon.rst_ni`, and a
+`$display` of `u_dut.cnt` at 0, 50, 500 ticks.

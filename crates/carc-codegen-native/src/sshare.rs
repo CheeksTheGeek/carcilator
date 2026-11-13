@@ -38,6 +38,11 @@ pub(crate) fn enabled(src_len: usize) -> bool {
     src_len >= min && std::env::var_os("CARC_NO_SSHARE").is_none()
 }
 
+/// The fast bodies `u<d>_<u>_f` of at least this many bytes of source are shared too (`CARC_SSHARE_F_MIN=<bytes>`; unset: they are not).
+fn fast_min() -> Option<usize> {
+    std::env::var("CARC_SSHARE_F_MIN").ok().and_then(|v| v.parse().ok())
+}
+
 /// What the pass did (for `CARC_NATIVE_LOG`).
 #[derive(Default, Debug, Clone)]
 pub(crate) struct Stats {
@@ -392,7 +397,7 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
                     && prev != "'"
                     && locals.iter().any(|l| l == t)
                     && txt(k + 1) != "("
-                    && txt(k + 1) != "!"
+                    && !(txt(k + 1) == "!" && matches!(txt(k + 2), "(" | "[" | "{"))
                     && !(txt(k + 1) == ":" && txt(k + 2) == ":")
                 {
                     let n = locals.iter().position(|l| l == t).expect("found");
@@ -468,9 +473,11 @@ struct Unit {
     vis: String,
     name: String,
     ty: String,
+    /// a fast body `u<d>_<u>_f` (hot code) rather than a four-state body `_s`
+    fast: bool,
 }
 
-fn parse_head(l: &str) -> Option<(String, String, String)> {
+fn parse_head(l: &str, with_fast: bool) -> Option<(String, String, String, bool)> {
     let (vis, rest) = if let Some(r) = l.strip_prefix("pub(crate) fn ") {
         ("pub(crate) ", r)
     } else if let Some(r) = l.strip_prefix("pub fn ") {
@@ -481,7 +488,8 @@ fn parse_head(l: &str) -> Option<(String, String, String)> {
         return None;
     };
     let (name, rest) = rest.split_once('(')?;
-    let n = name.strip_prefix('u')?.strip_suffix("_s")?;
+    let fast = with_fast && name.ends_with("_f");
+    let n = name.strip_prefix('u')?.strip_suffix(if fast { "_f" } else { "_s" })?;
     let (d, u) = n.split_once('_')?;
     if d.is_empty()
         || u.is_empty()
@@ -494,7 +502,7 @@ fn parse_head(l: &str) -> Option<(String, String, String)> {
     if !ty.starts_with('D') || !ty[1..].bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    Some((vis.to_string(), name.to_string(), ty.to_string()))
+    Some((vis.to_string(), name.to_string(), ty.to_string(), fast))
 }
 
 /// Net `{` minus `}` of a line, outside comments (a body with a string or char literal is not normalised, and its braces do not matter here).
@@ -522,13 +530,14 @@ fn brace_delta_plain(s: &str) -> i64 {
 
 /// Share the four-state unit bodies of `src`; returns the new text and what was done.
 pub(crate) fn share(src: &str) -> (String, Stats) {
+    let f_min = fast_min();
     let mut st = Stats::default();
     let lines: Vec<&str> = src.lines().collect();
     let types = field_types(src);
     let mut units: Vec<Unit> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        if let Some((vis, name, ty)) = parse_head(lines[i]) {
+        if let Some((vis, name, ty, fast)) = parse_head(lines[i], f_min.is_some()) {
             // the closing brace by depth: bodies hold labelled blocks whose `}` starts a line
             let mut depth = 1i64;
             let mut j = i + 1;
@@ -553,6 +562,7 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
                 vis,
                 name,
                 ty,
+                fast,
             });
             i = j;
         }
@@ -564,8 +574,11 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
     for (ui, u) in units.iter().enumerate() {
         let Some(f) = types.get(&u.ty) else { continue };
         let body = lines[u.head + 1..u.last].join("\n");
+        if u.fast && body.len() < f_min.unwrap_or(usize::MAX) {
+            continue;
+        }
         if let Some(n) = normalise(&body, &u.ty, f) {
-            let key = format!("{}|{}|{}|{}", u.ty, n.consts.len(), n.calls.len(), n.text);
+            let key = format!("{}|{}|{}|{}|{}", u.fast, u.ty, n.consts.len(), n.calls.len(), n.text);
             classes.entry(key).or_default().push((ui, n));
         }
     }
@@ -585,7 +598,7 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
         let n0 = &members[0].1;
         let nt = n0.consts.len() + n0.places.len();
         let nc = n0.calls.len();
-        let sh = format!("shs{ci}");
+        let sh = format!("{}{ci}", if units[members[0].0].fast { "shf" } else { "shs" });
         // the shared function, with the attributes of the first unit's body
         let mut f = String::new();
         let first = &units[members[0].0];
@@ -697,6 +710,9 @@ mod tests {
         let a = "let v0: u8 = s.g1.qv5 as u8;\ns.g2.qv6 = (v0 as u16) << 3u32; /*XS6z*/ xbp(s, 41, true);\nxaa7(s);\nreturn;";
         let b = "let v3: u8 = s.qv9 as u8;\ns.g2.qv6 = (v3 as u16) << 5u32; /*XS7z*/ xbp(s, 52, true);\nxaa9(s);\nreturn;";
         let f = fields();
+        // `v3 != 0` is a comparison, not a macro call
+        let c = "let mut v3: u8 = 0;\nv3 = s.qv9 as u8;\nif v3 != 0 { return; }";
+        assert!(normalise(c, "D0", &f).unwrap().text.contains("if zz0 != 0"));
         let na = normalise(a, "D0", &f).expect("a");
         let nb = normalise(b, "D0", &f).expect("b");
         assert_eq!(na.text, nb.text);

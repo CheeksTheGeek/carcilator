@@ -228,10 +228,12 @@ module t;
       option.per_instance = 1;
     endgroup
     cg_active cg_active_1 = new();
+    // 23.6: hierarchical references into a checker are not permitted: the check is made inside it
+    final chk("17.6.covergroup-in-checker", cg_active_1.get_inst_coverage() == 100.0);
   endchecker
   my_check u(clk, active);
   always @(negedge clk) active = !active;
-  initial begin #100 chk("17.6.covergroup-in-checker", u.cg_active_1.get_inst_coverage() == 100.0); $finish; end
+  initial begin #100 $finish; end
 endmodule
 //// PROBE covergroup_sample_from_sequence
 module t;
@@ -248,9 +250,10 @@ module t;
       @(posedge clk) vld_1 ##1 (vld_2, cg_op_1.sample());
     endsequence
     cover property (op_accept);
+    final chk("17.6.covergroup-sample-from-sequence", cg_op_1.get_inst_coverage() > 0.0);
   endchecker
   op_test u(clk, vld_1, vld_2, opcode);
-  initial begin #100 chk("17.6.covergroup-sample-from-sequence", u.cg_op_1.get_inst_coverage() > 0.0); $finish; end
+  initial begin #100 $finish; end
 endmodule
 //// PROBE complex_example1
 // LOG 17.9.example1-window-open-covered window_open covered

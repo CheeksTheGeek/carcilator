@@ -1,0 +1,11 @@
+(DELAYFILE
+ (SDFVERSION "3.0")
+ (TIMESCALE 1ns)
+ (CELL (CELLTYPE "dly") (INSTANCE u1)
+   (DELAY (ABSOLUTE (PATHPULSE a y (2) (9)))))
+ (CELL (CELLTYPE "dly") (INSTANCE u2)
+   (DELAY (ABSOLUTE (IOPATH a y ((10) (3) (3)) ((10) (3) (3))))))
+ (CELL (CELLTYPE "dly") (INSTANCE u3)
+   (DELAY (ABSOLUTE (PATHPULSE a y (2) (9)))
+          (ABSOLUTE (IOPATH a y (10) (10)))))
+)

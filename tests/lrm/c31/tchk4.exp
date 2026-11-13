@@ -1,0 +1,16 @@
+PASS 31.4.2.timer-not-yet
+PASS 31.4.2.timer-violation-at-limit
+PASS 31.4.2.dormant-after-violation
+PASS 31.4.2.data-within-limit-no-violation
+PASS 31.4.2.simultaneous-no-violation
+PASS 31.4.2.event-based-late
+PASS 31.4.2.event-based-dormant-after-first
+PASS 31.4.2.event-based-within-limit
+PASS 31.4.2.remain-active-first
+PASS 31.4.2.remain-active-second-violates-too
+PASS 31.4.3.not-yet
+PASS 31.4.3.reference-first-limit-5
+PASS 31.4.3.data-first-not-yet
+PASS 31.4.3.data-first-limit-7
+PASS 31.4.3.reference-within-7-no-violation
+PASS 31.4.3.data-within-5-no-violation

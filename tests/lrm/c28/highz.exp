@@ -1,3 +1,6 @@
 PASS 28.11.highz1-drives-z
 PASS 28.11.highz0-drives-z
 PASS 28.11.highz1-strong0-zero
+PASS 28.11.highz-vector-per-bit
+PASS 28.11.highz-gate-drive
+PASS 28.11.highz-leaves-weak-driver

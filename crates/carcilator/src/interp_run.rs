@@ -51,6 +51,7 @@ pub fn elaborate(
         no_stop_fail: !opts.flag("stop-fail"),
         cover_actions: opts.flag("cover-actions"),
         legacy_packed_inout: opts.flag("legacy-packed-inout"),
+        lrm_strength: opts.flag("lrm-strength"),
         trace: opts.trace
             || opts.trace_enabled_vcd
             || opts.trace_enabled_fst

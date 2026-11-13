@@ -421,6 +421,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub net_delays: Option<Vec<ValueId>>,
     /// As `cont_delays`, for the gate instance being lowered (`prim.rs`).
     pub gate_delays: Option<Vec<ValueId>>,
+    /// The `highz0`/`highz1` side of the drive strength of the gate being lowered: the bits it
+    /// would drive with that value drive nothing instead (LRM 28.11; see `mask_highz`).
+    pub gate_highz: Option<carc_ir::DriveStrength>,
     /// Lowering the patterns of a `casez`/`casex ... matches`: constant patterns match with
     /// their x/z bits as wildcards.
     pub pattern_wild: bool,
@@ -520,6 +523,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cont_delays: None,
             net_delays: None,
             gate_delays: None,
+            gate_highz: None,
             pattern_wild: false,
             vif_dispatch: None,
             sampled: false,
@@ -1487,6 +1491,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return r;
         }
         match sym.kind() {
+            // An upward name (23.8: a nested module or program naming a variable of an enclosing
+            // module): the variable of another instance, reached like a hierarchical name.
+            YK::Variable | YK::Net if !self.cx.in_class && self.is_other_instance_var(sym) => {
+                self.hier_place(sym, span)
+            }
             YK::Variable | YK::FormalArgument | YK::Net | YK::Iterator => {
                 let Some(dt) = sym.declared_type().or_else(|| sym.value_type()) else {
                     self.unsup(span, "symbol without a type");
@@ -1525,6 +1534,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 None
             }
         }
+    }
+
+    /// Is `sym` declared in the body of an instance other than the one being lowered?
+    fn is_other_instance_var(&self, sym: Symbol<'d>) -> bool {
+        let mut cur = sym.parent();
+        while let Some(s) = cur {
+            if s.kind() == YK::InstanceBody {
+                let t = s
+                    .instance_body_parent_instance()
+                    .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied());
+                return t.is_some_and(|t| t != self.cx.info().rep_inst);
+            }
+            cur = s.parent();
+        }
+        false
     }
 
     /// A variable of module definition `d` used by a class declared in that module: the one
@@ -2664,6 +2688,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.extract(v, lsb, w)
             }
             EK::Conversion => self.conversion(e, t, ty),
+            // `min:typ:max` (LRM 11.11): the typical value unless +mindelays/+maxdelays says
+            // otherwise, which this simulator has no switch for.
+            EK::MinTypMax if e.operands().len() == 3 => {
+                let typ = e.operands()[1];
+                self.expr(typ)
+            }
             EK::NullLiteral => self.null_literal(ty),
             EK::RealLiteral if e.real_literal_value().is_some() => self
                 .b
@@ -4631,6 +4661,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.record_ptv(&p);
         }
         val = self.fit(val, pty);
+        if !self.cx.proc_item
+            && let Some(ds) = self.cx.drive
+        {
+            val = self.mask_highz(val, ds);
+        }
         self.set_loc(sp);
         let nb = e.is_nonblocking() == Some(true);
         let timing = e.assignment_timing().filter(|_| !self.cx.mode.no_timing);

@@ -1,5 +1,3 @@
 p1 initial done t=0
 p2 exit t=5
-p1 child A t=10
-p1 child B t=20
-final t=20
+final t=5

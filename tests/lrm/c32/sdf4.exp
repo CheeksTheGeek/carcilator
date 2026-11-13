@@ -1,0 +1,8 @@
+PASS 32.4.4.u1-path-delay-not-yet
+PASS 32.4.4.u1-path-delay
+PASS 32.4.4.interconnect-rise-3-not-yet
+PASS 32.4.4.interconnect-rise-3
+PASS 32.4.4.port-delay-5-not-yet
+PASS 32.4.4.port-delay-5
+PASS 32.4.4.interconnect-fall-4-not-yet
+PASS 32.4.4.interconnect-fall-4

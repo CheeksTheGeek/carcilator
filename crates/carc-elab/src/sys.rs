@@ -1025,6 +1025,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let v = self.b.read(carc_ir::Place::Local(l), t);
                 self.fit(v, ty)
             }
+            "$sdf_annotate" => crate::sdf::sdf_annotate(self, e, ty),
             _ => {
                 if let Some(v) = self.array_query(&name, e, ty) {
                     return v;

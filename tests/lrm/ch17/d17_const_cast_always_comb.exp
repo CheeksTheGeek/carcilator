@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 17.4: a const-cast actual of a checker may only be used in assertions of the checker

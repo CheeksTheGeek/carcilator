@@ -361,17 +361,50 @@ impl<W: 'static> Kernel<W> {
         }
     }
 
+    /// LRM 24.3: when every `initial` procedure of a program has reached its end, the program
+    /// terminates the descendant threads of those procedures. A thread of a program that is not
+    /// a fork branch is one of its `initial` procedures.
+    pub(crate) fn prog_reap(&mut self) {
+        let mut roots_alive: Vec<u32> = Vec::new();
+        let mut any_alive: Vec<u32> = Vec::new();
+        for t in 0..self.th.len() as u32 {
+            let p = self.th[t as usize].prog;
+            if p == u32::MAX || !self.th[t as usize].alive {
+                continue;
+            }
+            any_alive.push(p);
+            self.co.slot(t);
+            if self.co.parent[t as usize] == NONE {
+                roots_alive.push(p);
+            }
+        }
+        any_alive.sort_unstable();
+        any_alive.dedup();
+        for p in any_alive {
+            if roots_alive.contains(&p) {
+                continue;
+            }
+            for t in 0..self.th.len() as u32 {
+                if self.th[t as usize].prog == p && self.th[t as usize].alive {
+                    self.kill(t);
+                }
+            }
+        }
+    }
+
     /// `$exit` by `tid`: end every thread of its program (a thread outside programs: ignored).
-    pub fn prog_exit(&mut self, tid: u32) {
+    /// Returns whether `tid` was in a program (and so is now dead).
+    pub fn prog_exit(&mut self, tid: u32) -> bool {
         let p = self.th[tid as usize].prog;
         if p == u32::MAX {
-            return;
+            return false;
         }
         for t in 0..self.th.len() as u32 {
             if self.th[t as usize].prog == p && self.th[t as usize].alive {
                 self.kill(t);
             }
         }
+        true
     }
 
     /// `disable fork`: kill every thread `tid` forked.

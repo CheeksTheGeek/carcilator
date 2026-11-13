@@ -1,5 +1,6 @@
-// LRM 24.3/24.7: the run ends after the descendants of every program initial have ended;
-// $exit ends only the initial procedures of its own program.
+// LRM 24.3: when all initial procedures of a program have reached their end the program terminates the
+// descendant threads of those procedures (p1's join_none children never run on); the run ends once every
+// program is done. $exit (24.7) ends the initial procedures and descendants of its own program only.
 program p1;
   initial begin
     fork

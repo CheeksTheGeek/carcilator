@@ -3648,14 +3648,20 @@ impl<W> Kernel<W> {
     }
 
     /// Run the model to completion (after the generated init code created and woke the threads).
-    pub fn run(&mut self, w: &mut W) -> Exit {
+    pub fn run(&mut self, w: &mut W) -> Exit
+    where
+        W: 'static,
+    {
         self.flush_guards(w);
         let exit = self.run_inner(w);
         self.dump_close();
         exit
     }
 
-    fn run_inner(&mut self, w: &mut W) -> Exit {
+    fn run_inner(&mut self, w: &mut W) -> Exit
+    where
+        W: 'static,
+    {
         // Statically scheduled combinational units settle before the `initial` blocks run
         // (`V3Sched.cpp` `createSettle`; `carc-interp` runs the level-0 static units first).
         if self.static_dirty
@@ -3682,6 +3688,8 @@ impl<W> Kernel<W> {
             if self.prog_dirty {
                 // LRM 24.3: the run ends once every thread that originates in a program
                 // `initial` procedure has ended (an implicit `$finish`).
+                self.prog_dirty = false;
+                self.prog_reap();
                 self.prog_dirty = false;
                 if self.status.is_none() && !self.th.iter().any(|t| t.prog != u32::MAX && t.alive) {
                     self.ctx.got_finish = true;

@@ -13,7 +13,8 @@
 //!
 //! Departures from Verilator, recorded in `docs/divergences.md`: strengths other than
 //! `strong` / `pull` / `weak` / `supply` / `highz` are not modelled, `rnmos`/`rpmos`/`rcmos` only
-//! lower the drive strength by one level, and the bidirectional `tran` family is unsupported.
+//! lower the drive strength by one level, and the bidirectional `tran` family joins nets (`defs::net_alias_groups`) only
+//! when always conducting (`tran`, `tranif*` with a constant control).
 
 use crate::expr::Lower;
 use crate::types::resolve_unknown;
@@ -192,12 +193,48 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// A driver whose strength on one value is `highz` (6.3.2.2: `assign (highz1, strong0) w = d`)
+    /// drives nothing where it would drive that value (LRM 28.11): those bits become `z`, which
+    /// every net resolution already ignores. Unknown bits keep driving.
+    pub(crate) fn mask_highz(&mut self, v: ValueId, ds: DriveStrength) -> ValueId {
+        let (hz0, hz1) = (ds.zero == Strength::HighZ, ds.one == Strength::HighZ);
+        let Some(i) = self.bi(v).filter(|i| i.four_state && (hz0 || hz1)) else {
+            return v;
+        };
+        let z = self.pconst('z', true);
+        let mut parts = Vec::new();
+        for b in (0..i.width).rev() {
+            let bit = if i.width == 1 {
+                v
+            } else {
+                let lsb = self.b.uint(32, u64::from(b));
+                self.b.extract(v, lsb, 1)
+            };
+            let mut r = bit;
+            for (hz, c) in [(hz1, '1'), (hz0, '0')] {
+                if hz {
+                    let is = self.ceq(bit, c);
+                    r = self.b.mux(is, z, r);
+                }
+            }
+            parts.push(r);
+        }
+        if parts.len() == 1 {
+            parts[0]
+        } else {
+            self.b.concat(&parts)
+        }
+    }
+
     /// Drive output connection `out` with `val` (a delayed update when `delay` is set).
     fn pout(&mut self, out: Expression<'d>, val: ValueId, delay: Option<ValueId>) {
         let Some((p, pty)) = self.place(out) else {
             return;
         };
-        let v = self.fit(val, pty);
+        let mut v = self.fit(val, pty);
+        if let Some(ds) = self.gate_highz {
+            v = self.mask_highz(v, ds);
+        }
         let delay = match (delay, self.gate_delays.clone()) {
             (Some(_), Some(list)) => Some(self.select_delay(&list, &p, pty, v)),
             (d, _) => d,
@@ -217,13 +254,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
-    /// `on ? data : (off ? z : x)`
-    fn pswitch(&mut self, data: ValueId, on: ValueId, off: ValueId) -> ValueId {
+    /// `on ? data : (off ? z : x)`. A tri-state gate (Table 28-5) drives x for a `z` data input
+    /// when it conducts; a MOS switch (Table 28-6) passes `z` and, with an unknown control, drives
+    /// `z` for a `z` input (`mos`) and the L/H/x value otherwise.
+    fn pswitch(&mut self, data: ValueId, on: ValueId, off: ValueId, mos: bool) -> ValueId {
         let z = self.pconst('z', true);
         let x = self.pconst('x', true);
         let d = self.four(data);
-        let inner = self.b.mux(off, z, x);
-        self.b.mux(on, d, inner)
+        let unknown = if mos {
+            let dz = self.ceq(d, 'z');
+            self.b.mux(dz, z, x)
+        } else {
+            x
+        };
+        let inner = self.b.mux(off, z, unknown);
+        let passed = if mos {
+            d
+        } else {
+            let zero = self.pconst('0', true);
+            self.b.bin(BinOp::Or, d, zero)
+        };
+        self.b.mux(on, passed, inner)
     }
 
     fn ceq(&mut self, v: ValueId, c: char) -> ValueId {
@@ -247,6 +298,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             drive_of(&ds)
         };
+        self.gate_highz =
+            Some(cur).filter(|d| d.zero == Strength::HighZ || d.one == Strength::HighZ);
         match gate {
             "pullup" | "pulldown" => {
                 let Some(&out) = conns.first() else { return };
@@ -301,6 +354,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let mut v = self.pin(inp);
                 if gate == "not" {
                     v = self.b.un(UnOp::Not, v);
+                } else if self.bi(v).is_some_and(|i| i.four_state) {
+                    // LRM 28.5: a `z` input is an unknown value, so `buf` drives x (`not` does).
+                    let zero = self.pconst('0', true);
+                    v = self.b.bin(BinOp::Or, v, zero);
                 }
                 for &o in outs {
                     self.pout(o, v, delay);
@@ -319,7 +376,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     ('0', '1')
                 };
                 let (on, off) = (self.ceq(c, a), self.ceq(c, b));
-                let v = self.pswitch(d, on, off);
+                let v = self.pswitch(d, on, off, false);
                 self.pout(out, v, delay);
             }
             "nmos" | "pmos" | "rnmos" | "rpmos" => {
@@ -332,7 +389,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     ('0', '1')
                 };
                 let (on, off) = (self.ceq(c, a), self.ceq(c, b));
-                let v = self.pswitch(d, on, off);
+                let v = self.pswitch(d, on, off, true);
                 if gate.starts_with('r') {
                     cur = DriveStrength {
                         zero: reduce(cur.zero),
@@ -351,7 +408,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let on = self.b.bin(BinOp::Or, n1, p0);
                 let (n0, p1) = (self.ceq(n, '0'), self.ceq(p, '1'));
                 let off = self.b.bin(BinOp::And, n0, p1);
-                let v = self.pswitch(d, on, off);
+                let v = self.pswitch(d, on, off, true);
                 if gate == "rcmos" {
                     cur = DriveStrength {
                         zero: reduce(cur.zero),
@@ -361,8 +418,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.pout(out, v, delay);
             }
             _ => {
-                self.cx
-                    .unsup(span, &format!("bidirectional pass gate '{gate}'"));
+                self.cx.unsup(
+                    span,
+                    &format!(
+                        "bidirectional pass gate '{gate}' (supported: tran, and tranif0/tranif1 with a constant control, between whole nets of one module; not the resistive rtran* nor a run-time control)"
+                    ),
+                );
                 return;
             }
         }

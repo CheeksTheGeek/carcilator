@@ -5874,7 +5874,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 if !matches!(self.mode, Mode::Process) {
                     return unsup("$exit outside a process body");
                 }
-                let _ = writeln!(self.out, "k.prog_exit(tc.tid); {}", self.bail());
+                let _ = writeln!(self.out, "if k.prog_exit(tc.tid) {{ {} }}", self.bail());
             }
             SysFn::ProcSelf => {
                 let Some(a) = vals.first() else {

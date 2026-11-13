@@ -16,6 +16,7 @@ use carc_ir::{
 };
 mod dpi_import;
 mod vpimeta;
+mod specify1;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Expression, Symbol as SSym, SymbolId};
@@ -53,6 +54,14 @@ pub(crate) enum Item<'d> {
     UdpState(SSym<'d>, SSym<'d>, VarId, VarId),
     /// Output driver of a sequential UDP from its state variable.
     UdpOut(SSym<'d>, VarId),
+    /// Scheduler of module path destination `.0` (`specify.rs`).
+    PathSched(usize),
+    /// The process that lands the scheduled updates of module path destination `.0`.
+    PathLand(usize),
+    /// System timing check `.0` (`specify.rs`).
+    TimingCheck(usize),
+    /// Delayed signal `.1` of timing check `.0`, driven as a copy of the original.
+    TcCopy(usize, usize),
 }
 
 /// A clocking block of a definition (`clocking.rs`).
@@ -215,6 +224,16 @@ pub(crate) struct DefInfo<'d> {
     /// `--vpi`: the assertion object (`VpiMeta::objs` index) of the statement at `(line, column)`,
     /// so the lowering of a concurrent assertion can report to the VPI layer (39.4).
     pub vpi_assert: HashMap<(u32, u32), u32>,
+    /// Module path destination symbol to `(port variable, hidden variable, type)` (`specify.rs`).
+    pub spec_split: HashMap<SymbolId, (VarId, VarId, TypeId)>,
+    /// Destinations a path names that cannot take a delay (reported once).
+    pub spec_unsupported: HashSet<SymbolId>,
+    /// Module path destinations with their scheduler state.
+    pub pdests: Vec<crate::specify::SpecDest<'d>>,
+    /// System timing checks (`specify.rs`).
+    pub tchecks: Vec<crate::specify::TcCheck<'d>>,
+    /// Input ports with a module input port delay: `(name, port variable, delayed copy, type)`.
+    pub spec_in: Vec<(String, VarId, VarId, TypeId)>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -570,8 +589,14 @@ fn block_statics<'d>(scope: SSym<'d>, ret: &Option<SymbolId>, out: &mut Vec<SSym
 /// The nets that `alias` declarations of a body join into one: net symbol -> group (the first
 /// net named), and the alias declarations that were fully understood. Only whole nets of this
 /// body qualify (no selects, no hierarchical names); the others stay unsupported.
+///
+/// A `tran` switch (28.8) between two whole nets, and a `tranif0`/`tranif1` whose control is a
+/// constant that turns it on, join their nets the same way (an always-conducting bidirectional
+/// connection is exactly an alias); one that a constant turns off joins nothing. A switch with a
+/// run-time control, and the resistive `rtran*`, stay unsupported.
 fn net_alias_groups<'d>(
     members: &[(SSym<'d>, String)],
+    trees: &[sv_lang::SyntaxTree],
 ) -> (HashMap<SymbolId, SymbolId>, HashSet<SymbolId>) {
     let mut parent: HashMap<SymbolId, SymbolId> = HashMap::new();
     let mut ok = HashSet::new();
@@ -586,11 +611,51 @@ fn net_alias_groups<'d>(
         r
     }
     for (m, _) in members {
-        if m.kind() != YK::NetAlias {
+        let tran_conns: Option<Vec<sv_lang::Expression<'d>>> = if m.kind() == YK::PrimitiveInstance
+        {
+            let kw = crate::prim::keyword(trees, *m).unwrap_or_default();
+            // an inout terminal arrives as an assignment between the net and its port expression
+            let conns: Vec<_> = m
+                .primitive_instance_port_connections()
+                .map(|c| {
+                    if c.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+                        c.operands().first().copied().unwrap_or(c)
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let on = |c: Option<&sv_lang::Expression<'d>>, want: u64| {
+                c.and_then(|c| c.constant_value())
+                    .and_then(|v| v.as_integer().cloned())
+                    .filter(|v| !v.has_unknown())
+                    .map(|v| (v.count_ones() != 0) == (want == 1))
+            };
+            match kw.as_str() {
+                "tran" if conns.len() == 2 => Some(conns),
+                "tranif1" | "tranif0" if conns.len() == 3 => {
+                    match on(conns.get(2), u64::from(kw == "tranif1")) {
+                        Some(true) => Some(conns[..2].to_vec()),
+                        Some(false) => {
+                            ok.insert(m.id());
+                            continue;
+                        }
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            }
+        } else if m.kind() == YK::NetAlias {
+            None
+        } else {
             continue;
-        }
-        let nets: Vec<Option<SSym<'d>>> = m
-            .net_alias_net_references()
+        };
+        let refs: Vec<sv_lang::Expression<'d>> = match tran_conns {
+            Some(c) => c,
+            None => m.net_alias_net_references().collect(),
+        };
+        let nets: Vec<Option<SSym<'d>>> = refs
+            .into_iter()
             .map(|e| {
                 (e.kind() == sv_lang_kinds::ExpressionKind::NamedValue)
                     .then(|| e.referenced_symbol())
@@ -809,6 +874,8 @@ struct P1<'d> {
     vpi_memo: HashMap<String, u32>,
     /// Interface port connections `(instance, port, interface instance symbol)` still to resolve.
     vpi_ifc_pending: Vec<(carc_ir::InstId, String, sv_lang::SymbolId)>,
+    /// Does any source file call `$sdf_annotate`? (decided on first use, `specify1.rs`)
+    sdf_used: Option<bool>,
 }
 
 impl<'d> P1<'d> {
@@ -916,6 +983,11 @@ impl<'d> P1<'d> {
                     user_res: Vec::new(),
                     user_drv: HashMap::new(),
                     vpi_assert: HashMap::new(),
+                    spec_split: HashMap::new(),
+                    spec_unsupported: HashSet::new(),
+                    pdests: Vec::new(),
+                    tchecks: Vec::new(),
+                    spec_in: Vec::new(),
                 });
                 (i, true)
             }
@@ -1050,7 +1122,18 @@ impl<'d> P1<'d> {
             self.out.defs[carc_ir::id::<DefId>(di)].time_precision = TimeUnit(pr);
         }
         let did: DefId = carc_ir::id(di);
-        let (alias_group, alias_ok) = net_alias_groups(members);
+        if std::env::var_os("CARC_SPEC_DEBUG").is_some() {
+            crate::specify::debug_dump(body);
+        }
+        // `--no-timing` ignores delays: specify blocks have no effect then
+        let has_specify =
+            !self.mode.no_timing && body.members().any(|m| m.kind() == YK::SpecifyBlock);
+        let spec_dests = if has_specify {
+            Self::spec_dest_set(body)
+        } else {
+            HashSet::new()
+        };
+        let (alias_group, alias_ok) = net_alias_groups(members, &self.trees);
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
         // Nets of a user nettype with a resolution function: the variable and the function symbol
         // (the function may be declared after the net, so the id is patched in after the loop).
@@ -1311,6 +1394,31 @@ impl<'d> P1<'d> {
                             self.z_decl.push((di, name.clone()));
                         }
                     }
+                    // A module path destination: the module's logic works on a hidden variable
+                    // and the path processes drive the port variable (`specify.rs`).
+                    if port == Some(PortDir::Output)
+                        && spec_dests.contains(&m.id())
+                        && m.initializer().is_none()
+                        && !port_inits.contains_key(m.name())
+                        && self.out.types.bits_info(ty).is_some()
+                        && ev_objs.is_none()
+                    {
+                        let net = is_net.then(|| net_kinds(nk));
+                        self.spec_hide(di, did, *m, &name, ty, v, net);
+                    }
+                    // With SDF annotation in the design, a cell's input ports carry an input
+                    // port delay (32.4.4): its logic reads a delayed copy.
+                    if port == Some(PortDir::Input)
+                        && has_specify
+                        && m.initializer().is_none()
+                        && self.out.types.bits_info(ty).is_some()
+                        && ev_objs.is_none()
+                        && !matches!(nk, sv_lang::NetKind::Tri0 | sv_lang::NetKind::Tri1)
+                        && self.sdf_in_design()
+                    {
+                        let net = is_net.then(|| net_kinds(nk));
+                        self.spec_hide_in(di, did, *m, &name, ty, v, net);
+                    }
                 }
                 YK::Parameter => {
                     // A parameter of `$` (IEEE 1800-2023 6.20.7) has no storage: it only bounds
@@ -1394,6 +1502,7 @@ impl<'d> P1<'d> {
                     }
                     self.infos[di].items.push(Item::Cont(*m));
                 }
+                YK::PrimitiveInstance if alias_ok.contains(&m.id()) => {}
                 YK::PrimitiveInstance => self.add_primitive(di, *m),
                 YK::NetAlias if alias_ok.contains(&m.id()) => {}
                 YK::ProceduralBlock => {
@@ -1448,6 +1557,7 @@ impl<'d> P1<'d> {
                 | YK::TypeParameter
                 // A specparam is a constant slang folds into every use (LRM 6.20.5).
                 | YK::Specparam
+                | YK::SpecifyBlock
                 | YK::EnumValue
                 | YK::ExplicitImport
                 | YK::WildcardImport
@@ -1514,6 +1624,7 @@ impl<'d> P1<'d> {
             let k = info.user_res.len() - 1;
             info.items.push(Item::UserRes(k));
         }
+        self.spec_build(di, did, body);
         // The pool of event objects the dynamic events of this definition refer to.
         if self.infos[di].ev_next > 1 {
             let n = self.infos[di].ev_next;
@@ -2043,7 +2154,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
     };
     let (d, mut msgs, tristate, seeds) = elaborate_in(design, opts, mode);
     let _ = tristate;
-    let tri_msgs = crate::tricheck::check(design);
+    let tri_msgs = crate::tricheck::check(design, opts.lrm_strength);
     if tristate && !mode.four_state {
         // Z must survive net resolution: elaborate again with four-state types for the nets that
         // can carry Z (`zset`), found on the IR of this pass.
@@ -2090,6 +2201,7 @@ fn elaborate_in(
         hier_block_vars: hier_block_vars(design),
         vpi_memo: HashMap::new(),
         vpi_ifc_pending: Vec::new(),
+        sdf_used: None,
         design,
         out: Design {
             lrm_pattern: opts.lrm_sysio,
@@ -3454,6 +3566,10 @@ fn lower_item<'d>(
             lw.b.ret(None);
             (ProcKind::AlwaysComb, Sensitivity::Implicit, lw.b.finish())
         }
+        Item::PathSched(k) => crate::specify::lower_path_sched(cx, types, k),
+        Item::PathLand(k) => crate::specify::lower_path_land(cx, types, k),
+        Item::TimingCheck(k) => crate::specify::lower_timing_check(cx, types, k),
+        Item::TcCopy(k, j) => crate::specify::lower_tc_copy(cx, types, k, j),
         Item::UdpOut(i, q) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_udp_out(i, q);

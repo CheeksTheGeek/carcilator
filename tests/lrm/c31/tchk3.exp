@@ -1,0 +1,5 @@
+PASS 31.9.4.delayed-signals-clock-model
+PASS 31.7.hold-cond-true-violation
+PASS 31.7.hold-cond-false-no-violation
+PASS 31.3.3.timecheck-cond-true
+PASS 31.3.3.timecheck-cond-false

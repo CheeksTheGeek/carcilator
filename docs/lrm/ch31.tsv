@@ -1,21 +1,24 @@
 clause	rule_id	rule	kind	interp	native	evidence	note
 31.1	31.1.general	timing checks overview	api	n/a	n/a		general clause
 31.2	31.2.overview	timing check syntax	api	n/a	n/a		descriptive
-31.3	31.3.setup-violation-notifier-toggles	$setup violation toggles the notifier	sim	fail	fail	tests/lrm/c31/tchk.sv ; Verilator t_* /timing|tchk|setup|hold/: 123 tests (interp pass 73, native pass 77; e.g. t_assigndly_dynamic_notiming_bad,t_clocking_notiming,t_clocking_sched_timing)	blocked: specify blocks unsupported; [interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-31.3	31.3.hold-violation-notifier-toggles	$hold violation toggles the notifier	sim	fail	fail	tests/lrm/c31/tchk.sv ; Verilator t_* /timing|tchk|setup|hold/: 123 tests (interp pass 73, native pass 77; e.g. t_assigndly_dynamic_notiming_bad,t_clocking_notiming,t_clocking_sched_timing)	blocked; [interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
-31.3	31.3.setup-parse	$setup parses	parse	pass	pass	tests/lrm/c31/diag/setup_parse.sv ; Verilator t_* /timing|tchk|setup|hold/: 123 tests (interp pass 73, native pass 77; e.g. t_assigndly_dynamic_notiming_bad,t_clocking_notiming,t_clocking_sched_timing)	
-31.3	31.3.setuphold-parse	$setuphold with delayed signals parses	parse	pass	pass	tests/lrm/c31/diag/setuphold_parse.sv ; Verilator t_* /timing|tchk|setup|hold/: 123 tests (interp pass 73, native pass 77; e.g. t_assigndly_dynamic_notiming_bad,t_clocking_notiming,t_clocking_sched_timing)	
-31.3	31.3.stability-checks-run	$setup/$hold/$setuphold evaluate with a stability window	sim	untested	untested	Verilator t_* /timing|tchk|setup|hold/: 123 tests (interp pass 73, native pass 77; e.g. t_assigndly_dynamic_notiming_bad,t_clocking_notiming,t_clocking_sched_timing)	blocked
-31.3	31.3.bad-check-name	an unknown timing check name is an error	diag	pass	pass	tests/lrm/c31/diag/bad_timing_check_name.sv ; Verilator t_* /timing|tchk|setup|hold/: 123 tests (interp pass 73, native pass 77; e.g. t_assigndly_dynamic_notiming_bad,t_clocking_notiming,t_clocking_sched_timing)	
-31.3	31.3.setup-missing-arg	$setup with too few arguments is an error	diag	pass	pass	tests/lrm/c31/diag/setup_missing_arg.sv ; Verilator t_* /timing|tchk|setup|hold/: 123 tests (interp pass 73, native pass 77; e.g. t_assigndly_dynamic_notiming_bad,t_clocking_notiming,t_clocking_sched_timing)	
+31.3	31.3.setup-violation-notifier-toggles	$setup violation toggles the notifier	sim	pass	pass	tests/lrm/c31/tchk.sv, tchk2.sv	(ref - limit) < data < ref, end points excluded
+31.3	31.3.hold-violation-notifier-toggles	$hold violation toggles the notifier	sim	pass	pass	tests/lrm/c31/tchk.sv, tchk2.sv	ref <= data < ref + limit; simultaneous events violate
+31.3	31.3.setup-parse	$setup parses	parse	pass	pass	tests/lrm/c31/diag/setup_parse.sv	
+31.3	31.3.setuphold-parse	$setuphold with delayed signals parses	parse	pass	pass	tests/lrm/c31/diag/setuphold_parse.sv	
+31.3	31.3.stability-checks-run	$setup/$hold/$setuphold/$removal/$recovery/$recrem evaluate their windows	sim	pass	pass	tests/lrm/c31/tchk2.sv (limits, end points, simultaneous events)	a violation is detected at the later of the two events by looking back at the other's last time
+31.3	31.3.bad-check-name	an unknown timing check name is an error	diag	pass	pass	tests/lrm/c31/diag/bad_timing_check_name.sv	
+31.3	31.3.setup-missing-arg	$setup with too few arguments is an error	diag	pass	pass	tests/lrm/c31/diag/setup_missing_arg.sv	
 31.4	31.4.recrem-parse	$recrem parses	parse	pass	pass	tests/lrm/c31/diag/recrem_parse.sv	
 31.4	31.4.skew-parse	$fullskew/$timeskew parse	parse	pass	pass	tests/lrm/c31/diag/fullskew_parse.sv	
 31.4	31.4.nochange-parse	$nochange parses	parse	pass	pass	tests/lrm/c31/diag/nochange_parse.sv	
-31.4	31.4.clock-control-checks-run	$skew/$period/$width/$recovery/$removal evaluate	sim	untested	untested		blocked
+31.4	31.4.clock-control-checks-run	$skew/$period/$width/$nochange evaluate	sim	pass	pass	tests/lrm/c31/tchk2.sv	
+31.4	31.4.timeskew-fullskew	$timeskew and $fullskew: timer-based and event-based modes, remain_active_flag	sim	pass	pass	tests/lrm/c31/tchk4.sv	the timer is a delayed non-blocking write that carries a window token
 31.5	31.5.edge-list-parse	edge[01,10] specifiers parse	parse	pass	pass	tests/lrm/c31/diag/edge_list_parse.sv	
-31.6	31.6.notifier-toggle	notifier toggles on violation	sim	untested	untested		blocked
+31.5	31.5.edge-control-run	posedge/negedge/edge[..] select the events that count	sim	pass	pass	tests/lrm/c31/tchk2.sv	z counts as x
+31.6	31.6.notifier-toggle	notifier toggles on violation (x -> 0, 0 -> 1, 1 -> 0, z stays)	sim	pass	pass	tests/lrm/c31/tchk2.sv, dff.sv (the LRM's 31.6 flip-flop with the edge-sensitive UDP)	the message text is simulator-defined: 'Warning: timing violation in <instance> at <time>: <check>'
 31.7	31.7.cond-event-parse	&&& conditioned events parse	parse	pass	pass	tests/lrm/c31/diag/cond_event_parse.sv	
-31.7	31.7.cond-event-run	&&& condition gates the check	sim	untested	untested		blocked
-31.8	31.8.vector-signals-in-checks	vector signals in timing checks	sim	untested	untested		blocked
+31.7	31.7.cond-event-run	&&& condition gates the check; == / != let an x enable it	sim	pass	pass	tests/lrm/c31/tchk2.sv, tchk3.sv	
+31.8	31.8.vector-signals-in-checks	a transition of one or more bits of a vector is one event	sim	pass	pass	tests/lrm/c31/tchk2.sv	the option that expands vectors into one check per bit does not exist
 31.9	31.9.negative-limit-parse	negative limits with delayed signals parse	parse	pass	pass	tests/lrm/c31/diag/negative_limit_parse.sv	
-31.9	31.9.negative-checks-run	negative timing check semantics	sim	untested	untested		blocked
+31.9	31.9.negative-checks-run	negative timing check semantics	sim	partial	partial	tests/lrm/c31/tchk3.sv	the violation window follows a negative limit (checked at the later event), and the delayed reference/data signals are driven as copies of the originals (31.9.4, the behaviour without the negative-limit option); the option itself (shifted delayed signals, adjusted limits, implicit delayed signals) is not implemented
+31.9	31.9.2.timestamp-timecheck-conditions	timestamp_condition / timecheck_condition of $setuphold/$recrem	sim	partial	partial	tests/lrm/c31/tchk3.sv	both conditions are evaluated at the time of the check, not at the timestamp event

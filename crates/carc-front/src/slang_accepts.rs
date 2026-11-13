@@ -19,6 +19,46 @@ pub fn verilator_only(d: &Diagnostic) -> bool {
     ) && (d.message.contains("'chandle'") || d.message.contains("(aka 'chandle')"))
 }
 
+/// A `MixedVarAssigns`/`MultipleContAssigns` error at an actual of a checker instantiation: a
+/// checker's output formal is assigned by its assertion action blocks (LRM 17.3: "the output is
+/// assigned in the Reactive region"), and slang models the connection as a continuous driver
+/// of the actual. The statement holding the diagnostic is `<checker> [#(..)] <inst>(...)` with
+/// `<checker>` declared in the same buffer.
+pub fn checker_output_connection(d: &Diagnostic) -> bool {
+    let Some(src) = d.source.as_deref() else {
+        return false;
+    };
+    let m = mask_comments(src);
+    let off = d.byte_offset.min(m.len());
+    let stmt_start = m[..off].rfind([';', '\n']).map_or(0, |i| i + 1);
+    let first: String = m[stmt_start..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$')
+        .collect();
+    if first.is_empty() {
+        return false;
+    }
+    let mut rest = m.as_str();
+    while let Some(i) = rest.find("checker") {
+        let after = &rest[i + "checker".len()..];
+        let before_ok = rest[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+        let name: String = after
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if before_ok && after.starts_with(char::is_whitespace) && name == first {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 /// Why Verilator accepts the construct slang rejected with `d`, if it does.
 pub fn accepted(d: &Diagnostic) -> Option<&'static str> {
     // A diagnostic inside a macro expansion carries no buffer text; the rules that read the

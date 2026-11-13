@@ -615,3 +615,58 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE cg_inst_multi
+interface ifc;
+  bit [3:0] v;
+  covergroup cg; coverpoint v { bins a = {1}; bins b = {2}; } endgroup
+  cg c = new;
+endinterface
+module t;
+  ifc u1(); ifc u2();
+  initial begin
+    u1.v = 1; u2.v = 2;
+    u1.c.sample(); u2.c.sample(); u2.c.sample();
+    chk("19.3.interface-covergroup-instance-1", near(u1.c.get_inst_coverage(), 50.0));
+    chk("19.3.interface-covergroup-instance-2", near(u2.c.get_inst_coverage(), 50.0));
+    u1.v = 2; u1.c.sample();
+    chk("19.3.interface-covergroup-samples-own-variable", near(u1.c.get_inst_coverage(), 100.0));
+    chk("19.3.interface-covergroup-other-instance-unchanged", near(u2.c.get_inst_coverage(), 50.0));
+    $finish;
+  end
+endmodule
+//// PROBE cg_module_sample_args
+module m;
+  bit [3:0] w = 2;
+  covergroup cg with function sample(bit [3:0] x);
+    coverpoint x { bins a = {1}; bins b = {2}; }
+    coverpoint w { bins wa = {2}; bins wb = {3}; }
+  endgroup
+  cg c = new;
+endmodule
+module t;
+  m m1();
+  initial begin
+    m1.c.sample(1);
+    chk("19.3.module-covergroup-sample-args-from-outside", near(m1.c.get_inst_coverage(), 50.0));
+    m1.c.sample(2);
+    chk("19.3.module-covergroup-sample-args-and-own-variable", near(m1.c.get_inst_coverage(), 75.0));
+    $finish;
+  end
+endmodule
+//// PROBE cg_module_from_class
+module m;
+  bit [3:0] w = 2;
+  covergroup cg; coverpoint w { bins a = {2}; bins b = {3}; } endgroup
+  cg c = new;
+endmodule
+class K;
+  task go(); t.m1.c.sample(); endtask
+endclass
+module t;
+  m m1();
+  initial begin
+    K k = new; k.go();
+    chk("19.3.module-covergroup-sampled-from-class-method", near(m1.c.get_inst_coverage(), 50.0));
+    $finish;
+  end
+endmodule

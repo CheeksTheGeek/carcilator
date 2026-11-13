@@ -130,3 +130,13 @@ PASS 19.6.1.2.with-matches-n-ignores-tuple
 PASS 19.6.1.2.with-matches-n-ignored-tuple-not-counted
 PASS 19.6.1.2.with-matches-dollar-all-value-tuples
 PASS 19.6.1.2.with-complex-select
+# probe cg_inst_multi
+PASS 19.3.interface-covergroup-instance-1
+PASS 19.3.interface-covergroup-instance-2
+PASS 19.3.interface-covergroup-samples-own-variable
+PASS 19.3.interface-covergroup-other-instance-unchanged
+# probe cg_module_sample_args
+PASS 19.3.module-covergroup-sample-args-from-outside
+PASS 19.3.module-covergroup-sample-args-and-own-variable
+# probe cg_module_from_class
+PASS 19.3.module-covergroup-sampled-from-class-method

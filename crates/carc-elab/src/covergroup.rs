@@ -2046,6 +2046,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                             args,
                         },
                     )
+                } else if let Some(callee) = self.cov_sampler_callee(cg) {
+                    // A covergroup of another instance: its own sampling function evaluates
+                    // the coverpoints there.
+                    let mut args = vec![Arg::Val(h)];
+                    let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
+                    let mut actuals = e.operands();
+                    if actuals.len() > formals.len() {
+                        actuals.remove(0);
+                    }
+                    for (f, a) in formals.iter().zip(actuals.iter()) {
+                        let v = self.expr(*a);
+                        let v = match f.declared_type().or_else(|| f.value_type()) {
+                            Some(ft) => match self.lty(&ft) {
+                                Ok(lty) => self.fit(v, lty),
+                                Err(_) => v,
+                            },
+                            None => v,
+                        };
+                        args.push(Arg::Val(v));
+                    }
+                    self.set_loc(sp);
+                    self.b.emit(void, Op::Call { callee, args })
                 } else {
                     self.cov_sample(cg, hv, e);
                     self.cov_call_op(op::NOP, "", &[], void)
@@ -2619,6 +2641,66 @@ pub(crate) fn lower_class_sample<'d>(
     (
         carc_ir::Func {
             name: carc_ir::Symbol::new("sample"),
+            kind: carc_ir::FuncKind::Function,
+            ret: void,
+            lifetime: carc_ir::Lifetime::Automatic,
+            body: carc_ir::id(0),
+            loc: carc_ir::SrcLoc::NONE,
+        },
+        body,
+    )
+}
+
+/// Whether covergroup type `cg` gets a sampling function in the instance that declares it: a
+/// covergroup of a module, interface or program (not of a class, package or checker).
+pub(crate) fn inst_sampler(cg: Symbol<'_>) -> bool {
+    if cg.kind() != YK::CovergroupType || body_of(cg).is_none() {
+        return false;
+    }
+    let mut cur = cg.parent();
+    while let Some(s) = cur {
+        match s.kind() {
+            YK::InstanceBody => return true,
+            YK::GenerateBlock => cur = s.parent(),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The sampling function of an instance's covergroup: `(handle, sample args..)`. It runs in the
+/// declaring instance, so the coverpoint expressions read that instance's variables however
+/// `sample()` was reached (`u.c.sample()` from outside, 19.3).
+pub(crate) fn lower_inst_sample<'d>(
+    cx: &mut crate::expr::Cx<'_, 'd>,
+    types: &mut carc_ir::TypeTable,
+    cg: Symbol<'d>,
+) -> (carc_ir::Func, carc_ir::Body) {
+    let void = types.void();
+    let b = carc_ir::BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let i32t = lw.b.types().bits(32, false, false);
+    let h = lw.b.param("h", i32t, carc_ir::ArgDir::Input);
+    if let Some(body) = body_of(cg)
+        && let Some(sample) = body.members().find(|m| m.name() == "sample")
+    {
+        for f in sample.subroutine_arguments() {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                continue;
+            };
+            let Ok(lty) = lw.lty(&ft) else { continue };
+            let l = lw.b.param(f.name(), lty, carc_ir::ArgDir::Input);
+            lw.cov_bind_sample_arg(cg, f, l, lty);
+        }
+    }
+    let hr = lw.b.read(carc_ir::Place::Local(h), i32t);
+    let hv = lw.cov_u128_of(hr);
+    lw.cov_sample_emit(cg, hv);
+    lw.b.ret(None);
+    let body = lw.b.finish();
+    (
+        carc_ir::Func {
+            name: carc_ir::Symbol::new(&format!("__Vcovsample_{}", cg.name())),
             kind: carc_ir::FuncKind::Function,
             ret: void,
             lifetime: carc_ir::Lifetime::Automatic,

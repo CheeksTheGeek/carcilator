@@ -4844,6 +4844,46 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Some(Callee::Hier(self.cx.tree.rel_path(from, t)?, fid))
     }
 
+    /// The sampling function of covergroup `cg` when `sample()` is called outside the instance
+    /// that declares it (see `covergroup::lower_inst_sample`), else `None`: sampled in place.
+    pub(crate) fn cov_sampler_callee(&mut self, cg: Symbol<'d>) -> Option<Callee> {
+        if !crate::covergroup::inst_sampler(cg) {
+            return None;
+        }
+        let body = Self::sub_body_of(cg)?;
+        let t = body
+            .instance_body_parent_instance()
+            .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied())?;
+        if !self.cx.in_class && t == self.cx.info().rep_inst {
+            return None;
+        }
+        let mut ms = Vec::new();
+        crate::defs::flatten(body, "", &mut ms);
+        let nsubs = ms.iter().filter(|(m, _)| m.kind() == YK::Subroutine).count();
+        let k = ms
+            .iter()
+            .filter(|(m, _)| crate::covergroup::inst_sampler(*m))
+            .position(|(m, _)| m.id() == cg.id())?;
+        let fid: carc_ir::FuncId = carc_ir::id(nsubs + k);
+        if self.cx.in_class {
+            return Some(Callee::Hier(self.cx.tree.abs_path(t)?, fid));
+        }
+        let from = self.cx.info().rep_inst;
+        Some(Callee::Hier(self.cx.tree.rel_path(from, t)?, fid))
+    }
+
+    /// The instance body that declares `sym`.
+    fn sub_body_of(sym: Symbol<'d>) -> Option<Symbol<'d>> {
+        let mut cur = sym.parent();
+        while let Some(s) = cur {
+            if s.kind() == YK::InstanceBody {
+                return Some(s);
+            }
+            cur = s.parent();
+        }
+        None
+    }
+
     fn call(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         if e.is_system_call() == Some(true) {

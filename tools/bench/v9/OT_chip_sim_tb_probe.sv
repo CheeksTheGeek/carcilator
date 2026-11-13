@@ -170,13 +170,16 @@ module chip_sim_tb;
 
   always #5 clk_i = ~clk_i;
 
-  // v9-xarrf boot probes (RTLMeter source untouched; build with FILE_SUBST): the boot path signals every 2000 clocks,
-  // and a bound at 125000 clocks (hello ends at 102709 clocks under Verilator) so that a model that never boots still exits
-  // normally (the X census of a model built with CARC_XCENSUS dumps at exit)
+  // v9-xarrf boot probes (RTLMeter source untouched; build with FILE_SUBST): with `+probe` the boot path signals every
+  // 2000 clocks, with `+bound=N` a `$finish` after N clocks (so that a model that never boots exits normally and the
+  // X census of a model built with CARC_XCENSUS dumps at exit). Without the plusargs the testbench is the stock one.
   longint unsigned pr_n = 0;
+  bit pr_on = $test$plusargs("probe");
+  int unsigned pr_bound = 0;
+  initial void'($value$plusargs("bound=%d", pr_bound));
   always @(posedge clk_i) begin
     pr_n <= pr_n + 1;
-    if (pr_n % 2000 == 0)
+    if (pr_on && pr_n % 2000 == 0)
       $display("PROBE n=%0d t=%0t clk_aon=%b por_n=%b rst_por_aon_n=%b rst_sys_n=%b rst_lc_n=%b clk_main=%b pwr_state=%b rom_done=%b pc_if=%h",
                pr_n, $time, u_dut.clk_aon, rst_ni,
                u_dut.top_earlgrey.u_rstmgr_aon.resets_o.rst_por_aon_n,
@@ -186,7 +189,7 @@ module chip_sim_tb;
                u_dut.top_earlgrey.u_pwrmgr_aon.u_fsm.state_q,
                u_dut.top_earlgrey.rom_ctrl_pwrmgr_data,
                u_dut.top_earlgrey.u_rv_core_ibex.u_core.u_ibex_core.pc_if);
-    if (pr_n == 125000) begin
+    if (pr_bound != 0 && pr_n == pr_bound) begin
       $display("PROBE bound reached");
       $finish;
     end

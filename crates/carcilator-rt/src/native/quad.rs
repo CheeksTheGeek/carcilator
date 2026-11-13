@@ -1545,7 +1545,7 @@ pub fn xc_want() -> bool {
         (g("CARC_XC_FROM", 0), g("CARC_XC_EVERY", 1).max(1))
     });
     let n = XCW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    n >= from && (n - from) % every == 0
+    n >= from && (n - from).is_multiple_of(every)
 }
 
 /// `CARC_XCENSUS` (lane v9-xfield): the unknown plane of the variable of bit `b`, OR-ed over the samples from `CARC_XC_FROM` on.

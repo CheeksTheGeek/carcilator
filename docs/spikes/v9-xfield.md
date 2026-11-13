@@ -40,17 +40,27 @@ while a read or stored bit holds X or Z, whatever the bitmap says (nothing to ke
 
 ## 3. Measurements (instructions:u, v87 base = `CARC_NO_XFIELD=1` against the rule; Verilator 5.053 two-state)
 
-| workload | base | with the rule | change | Verilator | with the rule / Verilator | branch misses base -> rule |
+| workload | base | with the rule | change | Verilator | with the rule / Verilator | branch misses (min of the 11 interleaved runs, whole run) base -> rule |
 |---|---:|---:|---:|---:|---:|---|
-| BlackParrot cmark 1 iteration | 79.317 G | **64.304 G** | **-18.9 %** | 40.586 G | 1.58x (was 1.95x) | 632 M -> 594 M |
-| OpenPiton dhry, per iteration (slope 60 -> 120) | 71.50 M | **69.80 M** | **-2.4 %** | 54.30 M | 1.29x (was 1.32x) | 17.8 / 30.8 M -> see note |
-| Vortex mini saxpy +iterations=3 | 308.040 G | **300.482 G** | **-2.45 %** | 228.749 G | 1.31x (was 1.35x) | 3.41 G -> 3.27 G |
-| XuanTie-E902 cmark 2 iterations | 30.430 G | 30.392 G | -0.12 % | 30.209 G | 1.006x | 29.2 M -> 38.6 M |
-| VeeR-EL2 dhry 100 (TRST-fixed `work2`), `CARC_NO_XCHG=1` both | 3.995 G | 3.969 G | -0.66 % | 4.247 G | 0.93x | 8.0 M -> 6.0 M |
+| BlackParrot cmark 1 iteration | 79.317 G | **64.304 G** | **-18.9 %** | 40.586 G | 1.58x (was 1.95x) | 531 M -> 394 M |
+| OpenPiton dhry, per iteration (slope 60 -> 120) | 71.50 M | **69.80 M** | **-2.4 %** | 54.30 M | 1.29x (was 1.32x) | 16.7 M -> 16.9 M (dhry 60) |
+| Vortex mini saxpy +iterations=3 | 308.040 G | **300.482 G** | **-2.45 %** | 228.749 G | 1.31x (was 1.35x) | 3.124 G -> 3.140 G |
+| XuanTie-E902 cmark 2 iterations | 30.430 G | 30.392 G | -0.12 % | 30.209 G | 1.006x | 21.3 M -> 20.7 M |
+| VeeR-EL2 dhry 100 (TRST-fixed `work2`), `CARC_NO_XCHG=1` both | 3.995 G | 3.969 G | -0.66 % | 4.247 G | 0.93x | 4.0 M -> 4.2 M |
 
-CYCLES_PLACEHOLDER
+Cycles (`cycles:u`, min / median of 11 interleaved runs on CPU 0, rule / base; noisy, the host was loaded by other lanes):
 
-stdout of every pair identical (md5 of the whole stdout). The branch-miss counts of OpenPiton are not comparable: the rule builds ran while other builds shared the SMT sibling (`CPU 16`); read the cycle table.
+| workload | base min / median | rule min / median | min ratio | median ratio |
+|---|---:|---:|---:|---:|
+| BlackParrot cmark 1 | 58.076 / 58.383 G | 45.368 / 46.920 G | **0.781** | 0.804 |
+| OpenPiton dhry 60 iterations (whole run) | 3.249 / 3.319 G | 3.202 / 3.292 G | 0.986 | 0.992 |
+| Vortex mini saxpy 3 | 292.450 / 295.264 G | 288.831 / 292.415 G | 0.988 | 0.990 |
+| XuanTie-E902 cmark 2 | 11.627 / 11.832 G | 11.487 / 11.702 G | 0.988 | 0.989 |
+| VeeR-EL2 dhry 100 (`CARC_NO_XCHG=1` both) | 1.574 / 1.600 G | 1.583 / 1.616 G | 1.006 | 1.010 |
+
+Only BlackParrot is far outside the noise; EL2 is the one design whose cycles are not below the base (+0.6 % min, +1.0 % median, with 0.66 % fewer instructions: a layout effect of the added guard text, as in v9-xslow).
+
+stdout of every pair identical (md5 of the whole stdout). (The single count runs of the first measurements ran beside builds on the SMT sibling and are not the branch-miss figures; the table gives the clean interleaved ones.)
 
 ### Finding: EL2 at the LRM default does not converge in the base (not caused by this lane)
 

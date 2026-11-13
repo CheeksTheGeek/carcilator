@@ -2492,12 +2492,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     // Sampled reads (assertions, IEEE 1800-2023 16.5.1) of another instance's
                     // variable go through a Preponed shadow, as those of a local one do.
                     Some((Place::Hier(path, v), pty))
-                        if self.sampled && !self.live_sampled && self.cx.samp.enabled => {
+                        if self.sampled && !self.live_sampled && self.cx.samp.enabled =>
+                    {
                         let sh = self.cx.hier_shadow_of(&path, v, pty);
                         self.b.read(Place::Var(sh), pty)
                     }
                     Some((Place::Var(v), pty))
-                        if self.sampled && !self.live_sampled && self.cx.samp.enabled => {
+                        if self.sampled && !self.live_sampled && self.cx.samp.enabled =>
+                    {
                         let sh = self.cx.shadow_of(v);
                         self.b.read(Place::Var(sh), pty)
                     }

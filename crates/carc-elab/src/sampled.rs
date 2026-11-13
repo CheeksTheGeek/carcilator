@@ -438,7 +438,14 @@ pub(crate) fn finish_samples<'d>(
     while done < cx.samp.pasts.len() {
         let (expr, clock, vars, ty, gate, live) = {
             let r = &cx.samp.pasts[done];
-            (r.expr, r.clock.clone(), r.vars.clone(), r.ty, r.gate, r.live)
+            (
+                r.expr,
+                r.clock.clone(),
+                r.vars.clone(),
+                r.ty,
+                r.gate,
+                r.live,
+            )
         };
         done += 1;
         let b = BodyBuilder::new(types);

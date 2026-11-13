@@ -1314,7 +1314,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let bads = out.bads;
         let _ = bt;
         if use_static {
-            self.sva_handoff(sp, dir, fail, implication, &bads, fail_vec, &extra, &replay, reject);
+            self.sva_handoff(
+                sp,
+                dir,
+                fail,
+                implication,
+                &bads,
+                fail_vec,
+                &extra,
+                &replay,
+                reject,
+            );
             self.b.jump(join);
             self.b.switch_to(join);
             return;
@@ -1451,7 +1461,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 /// The symbols that a procedural block of the definition assigns with a blocking assignment (or an
 /// increment/decrement): the left-hand side's base names and its index expressions, an
 /// over-approximation.
-fn blocking_written(info: &crate::defs::DefInfo<'_>) -> std::collections::HashSet<sv_lang::SymbolId> {
+fn blocking_written(
+    info: &crate::defs::DefInfo<'_>,
+) -> std::collections::HashSet<sv_lang::SymbolId> {
     use sv_lang_kinds::ExpressionKind as EK;
     let mut out = std::collections::HashSet::new();
     for it in &info.items {
@@ -1463,7 +1475,9 @@ fn blocking_written(info: &crate::defs::DefInfo<'_>) -> std::collections::HashSe
         while let Some(n) = stack.pop() {
             if let Some(e) = n.as_expression() {
                 let lhs = match e.kind() {
-                    EK::Assignment if e.is_nonblocking() != Some(true) => e.operands().first().copied(),
+                    EK::Assignment if e.is_nonblocking() != Some(true) => {
+                        e.operands().first().copied()
+                    }
                     EK::UnaryOp
                         if matches!(
                             e.unary_op(),

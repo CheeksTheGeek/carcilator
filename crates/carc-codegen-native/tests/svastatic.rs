@@ -13,6 +13,23 @@ use std::sync::Mutex;
 
 static ENV: Mutex<()> = Mutex::new(());
 
+fn interp_x(d: &carc_ir::Design) -> (i32, String) {
+    use carc_interp::{ExitStatus, Interp, RtOptions, XInitial};
+    use carcilator_rt::context::Context;
+    let opts = RtOptions {
+        x_initial: XInitial::X,
+        wake_verilator_order: true,
+        max_activations: 200_000,
+        ..RtOptions::default()
+    };
+    let mut i = Interp::new(d, opts, Context::for_test());
+    let code = match i.run() {
+        ExitStatus::Finish | ExitStatus::Quiescent => 0,
+        _ => 1,
+    };
+    (code, String::from_utf8_lossy(i.ctx.captured()).into_owned())
+}
+
 fn elaborate_src(name: &str, src: &str, off: bool) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -24,9 +41,7 @@ fn elaborate_src(name: &str, src: &str, off: bool) -> carc_ir::Design {
     std::fs::write(&path, src).unwrap();
     let opts = carc_options::options::Options::parse(&[
         "--binary".to_string(),
-        "--four-state".to_string(),
         "-Wno-fatal".to_string(),
-        "--no-stop-fail".to_string(),
         "--timing".to_string(),
         path.display().to_string(),
     ])
@@ -42,7 +57,14 @@ fn elaborate_src(name: &str, src: &str, off: bool) -> carc_ir::Design {
             std::env::remove_var("CARC_NO_SVA_STATIC");
         }
     }
-    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    // The LRM default: four-state, initial X, assertions of 16.14.1 (the library default is Verilator's).
+    let eo = carc_elab::ElabOptions {
+        four_state: true,
+        no_stop_fail: true,
+        ..carc_elab::ElabOptions::default()
+    };
+    let mut d = carc_elab::elaborate_with(&sd, &mut diag, eo);
+    d.x_initial = true;
     unsafe { std::env::remove_var("CARC_NO_SVA_STATIC") };
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     carc_opt::optimize(&mut d, &carc_opt::Options::default());
@@ -91,7 +113,7 @@ endmodule
 
 fn run(name: &str, off: bool) -> ((i32, String), (i32, String), usize, usize) {
     let d = elaborate_src(name, SRC, off);
-    let want = interp(&d);
+    let want = interp_x(&d);
     let got = run_generated(&d, name);
     (want, got, last_static_units(), last_dynamic_units())
 }
@@ -102,7 +124,11 @@ fn static_assertions_report_like_the_event_kernel_lowering() {
     let (iw, nw, sw, dw) = run("svast_on", false);
     let (ioff, noff, soff, doff) = run("svast_off", true);
     assert_eq!(iw, nw, "native differs from the interpreter\n{}", iw.1);
-    assert_eq!(iw, ioff, "the interpreter differs with CARC_NO_SVA_STATIC\n{}", ioff.1);
+    assert_eq!(
+        iw, ioff,
+        "the interpreter differs with CARC_NO_SVA_STATIC\n{}",
+        ioff.1
+    );
     // The event-kernel lowering orders the reports of different assertions in one time step as the
     // kernel woke them (the LRM leaves the order of Reactive events open, 4.4.2.5); the reports
     // themselves are the same.
@@ -137,6 +163,62 @@ fn static_assertions_report_like_the_event_kernel_lowering() {
     // off run keeps a Reactive process and a Preponed shadow process per assertion (the K shapes
     // are the same in both runs).
     eprintln!("static {sw} dynamic {dw} | off: static {soff} dynamic {doff}");
-    assert!(sw > soff, "the assertions did not move to the static schedule ({sw} vs {soff})");
-    assert!(dw < doff, "the event kernel keeps as many units ({dw} vs {doff})");
+    assert!(
+        sw > soff,
+        "the assertions did not move to the static schedule ({sw} vs {soff})"
+    );
+    assert!(
+        dw < doff,
+        "the event kernel keeps as many units ({dw} vs {doff})"
+    );
+}
+
+/// The census reducer: sixteen four-state X checkers (the E203 `sirv_gnrl_xchecker` shape) are sixteen
+/// static clocked units plus sixteen dormant Reactive reporting processes; the event-kernel lowering
+/// has a Reactive process and a Preponed shadow process for each. Native equals the interpreter.
+#[test]
+fn x_checkers_leave_only_dormant_waiters() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    const X: &str = r#"
+module xchecker #(parameter DW = 8) (input logic [DW-1:0] i_dat, input logic clk);
+  CHECK_THE_X_VALUE: assert property (@(posedge clk) ((^(i_dat)) !== 1'bx))
+    else $display("%0t X detected in %m", $time);
+endmodule
+module top;
+  logic clk = 0; always #1 clk = ~clk;
+  logic [15:0] cnt = 0; always @(posedge clk) cnt <= cnt + 1;
+  logic [7:0] d [16];
+  generate for (genvar i = 0; i < 16; i++) begin : g
+    assign d[i] = (i == 5 && cnt > 100 && cnt < 104) ? 8'bxxxx_0000 : cnt[7:0] ^ 8'(i);
+    xchecker #(.DW(8)) u (.i_dat(d[i]), .clk(clk));
+  end endgenerate
+  initial begin #400 $finish; end
+endmodule
+"#;
+    let mut out = Vec::new();
+    for off in [false, true] {
+        let d = elaborate_src("xchk", X, off);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "xchk");
+        assert_eq!(want, got, "native differs from the interpreter (off={off})");
+        out.push((got, last_static_units(), last_dynamic_units()));
+    }
+    let ((on, _, dyn_on), (off, _, dyn_off)) = (&out[0], &out[1]);
+    assert_eq!(
+        on.1.matches("X detected in top.g[5].u.CHECK_THE_X_VALUE")
+            .count(),
+        3,
+        "{}",
+        on.1
+    );
+    assert_eq!(
+        on.1.lines().filter(|l| l.contains("X detected")).count(),
+        off.1.lines().filter(|l| l.contains("X detected")).count()
+    );
+    eprintln!("dynamic units: static {dyn_on}, event-kernel {dyn_off}");
+    assert!(*dyn_on <= 16 + 2, "{dyn_on} dynamic units");
+    assert!(
+        *dyn_off >= 2 * 16,
+        "{dyn_off} dynamic units with CARC_NO_SVA_STATIC"
+    );
 }

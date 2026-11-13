@@ -3767,6 +3767,13 @@ fn lower_proc<'d>(
         lw2.cx.sva_phase2 = Some(p);
         lw2.start_epoch(st);
         lw2.stmt(st);
+        if lw2.cx.sva_phase2.is_some() {
+            // Never silently: the unit would run and no failure would be reported.
+            lw2.unsup(
+                st.source_range(),
+                "internal: the reporting process of a static assertion was not built",
+            );
+        }
         if !lw2.terminated {
             lw2.b.ret(None);
         }

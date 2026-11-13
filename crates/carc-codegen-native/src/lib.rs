@@ -437,7 +437,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     memlog("state split done");
     // the four-state unit bodies of the instances of one module are one function (`sshare.rs`)
     if sshare::enabled(main_rs.len()) {
-        let (t, st) = sshare::share(&main_rs);
+        let (t, st) = sshare::share(&main_rs, &sshare::Cfg::from_env());
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!(
                 "carc-native: shared four-state bodies: {} of {} units in {} functions ({} -> {} source bytes)",

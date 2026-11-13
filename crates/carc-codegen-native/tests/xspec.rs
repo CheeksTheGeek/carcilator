@@ -3957,6 +3957,7 @@ fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
     unsafe {
         std::env::set_var("CARC_XB_CHECK", "1");
         std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
     }
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
@@ -3973,6 +3974,7 @@ fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
     unsafe {
         std::env::remove_var("CARC_SSHARE_UNSAFE");
         std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");

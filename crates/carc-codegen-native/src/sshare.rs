@@ -17,10 +17,12 @@
 //! * renames the locals declared by `let` that end in digits (`v12`) by order of declaration.
 //!
 //! Bodies that are the same text after that are one function `shs<K>(s, &T, &C)`; each unit keeps its name as a one-statement
-//! `#[inline(always)]` function holding its two tables (`static T: [u64; N]`, `static C: [fn(&mut D<k>); M]`) that calls it, so
-//! no caller changes. Nothing else in the text moves. Bodies with a string, a char, a literal pattern or a `const`/`static`
-//! item keep their literals; a body alone in its class is left as it was. `CARC_NO_SSHARE=1` (generation time) turns the pass
-//! off; `CARC_SSHARE_MIN=<bytes>` is the size of generated source from which it applies (default [`MIN_BYTES`]);
+//! `#[inline(always)]` function holding its tables (`static T: [u32; N]` offsets and bits, `static K: [u64; L]` literals, `static C:
+//! [fn(&mut D<k>); M]` callees) that calls it, so no caller changes. Nothing else in the text moves. Bodies with a string, a char, a
+//! literal pattern or a `const`/`static` item keep their literals; a body alone in its class is left as it was, and so is a body shorter
+//! than [`S_MIN_BYTES`]. The pass applies to designs of at least [`MIN_BYTES`] of generated source (C906 113 MB, EH2 98 MB: executed
+//! `_s` footprint 250 KB of 64-byte lines -> 137 KB; E902 31 MB and EL2 47 MB fit the L2 and pay the call instead, +1.8 % cycles).
+//! `CARC_NO_SSHARE=1` (generation time) turns the pass off; `CARC_SSHARE_MIN=<bytes>` is the size of generated source from which it applies (default [`MIN_BYTES`]);
 //! `CARC_SSHARE_ARGS=1` passes the values as arguments of a tail call instead of tables (measured not better);
 //! `CARC_SSHARE_S_MIN=<bytes>` leaves the bodies shorter than this alone; `CARC_SSHARE_UNSAFE=1` (test only) makes every unit of a class pass the table of the first one, which breaks the result.
 
@@ -28,7 +30,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 /// Generated source size from which the pass applies (small designs have no instance replication worth the table loads).
-pub(crate) const MIN_BYTES: usize = 4 << 20;
+pub(crate) const MIN_BYTES: usize = 64 << 20;
+
+/// Bodies of fewer bytes of source than this stay as they are: the call, the table loads and the pointer arithmetic cost more than a short body
+/// (C906 memcpy: all bodies -0.0 % cycles, bodies of 400 bytes or more -6.1 %; E902 +1.8 % either way, which the size rule leaves alone).
+pub(crate) const S_MIN_BYTES: usize = 400;
 
 /// Is the pass on for a design of `src_len` bytes of generated source?
 pub(crate) fn enabled(src_len: usize) -> bool {
@@ -42,6 +48,27 @@ pub(crate) fn enabled(src_len: usize) -> bool {
 /// The fast bodies `u<d>_<u>_f` of at least this many bytes of source are shared too (`CARC_SSHARE_F_MIN=<bytes>`; unset: they are not).
 fn fast_min() -> Option<usize> {
     std::env::var("CARC_SSHARE_F_MIN").ok().and_then(|v| v.parse().ok())
+}
+
+/// The switches of one run (read from the environment once, so a test can pass its own).
+#[derive(Clone, Debug)]
+pub(crate) struct Cfg {
+    pub table: bool,
+    pub s_min: usize,
+    pub f_min: Option<usize>,
+}
+
+impl Cfg {
+    pub(crate) fn from_env() -> Cfg {
+        Cfg {
+            table: std::env::var_os("CARC_SSHARE_ARGS").is_none(),
+            s_min: std::env::var("CARC_SSHARE_S_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(S_MIN_BYTES),
+            f_min: fast_min(),
+        }
+    }
 }
 
 /// What the pass did (for `CARC_NATIVE_LOG`).
@@ -534,10 +561,8 @@ fn brace_delta_plain(s: &str) -> i64 {
 }
 
 /// Share the four-state unit bodies of `src`; returns the new text and what was done.
-pub(crate) fn share(src: &str) -> (String, Stats) {
-    let f_min = fast_min();
-    let table = std::env::var_os("CARC_SSHARE_ARGS").is_none();
-    let s_min: usize = std::env::var("CARC_SSHARE_S_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
+    let (f_min, table, s_min) = (cfg.f_min, cfg.table, cfg.s_min);
     let mut st = Stats::default();
     let lines: Vec<&str> = src.lines().collect();
     let types = field_types(src);
@@ -744,6 +769,12 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
 mod tests {
     use super::*;
 
+    const T0: Cfg = Cfg {
+        table: true,
+        s_min: 0,
+        f_min: None,
+    };
+
     fn fields() -> HashMap<String, String> {
         [
             ("g1.qv5", "u8"),
@@ -797,7 +828,7 @@ mod tests {
         let src = "pub struct D0 {\n    pub qv1: u8,\n    pub qv2: u16,\n    pub qv3: u8,\n    pub qv4: u16,\n}\n\
 pub(crate) fn u0_1_s(s: &mut D0) {\nlet v0 = s.qv1;\nreturn;\n}\n\
 pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
-        let (_, st) = share(src);
+        let (_, st) = share(src, &T0);
         assert_eq!(st.classes, 0);
         // a literal pattern keeps its literals
         let m = "match x { 1u8 => {}, _ => {} }";
@@ -814,7 +845,7 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         let src = "pub struct D0 {\n    pub qv1: u8,\n    pub qv2: u8,\n}\n\
 pub(crate) fn u0_1_s(s: &mut D0) {\n'l1: {\ns.qv1 = 1u8;\n}\ns.qv2 = 2u8;\nreturn;\n}\n\
 pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nreturn;\n}\npub fn after() {}\n";
-        let (out, st) = share(src);
+        let (out, st) = share(src, &T0);
         assert_eq!(st.shared_units, 2, "{out}");
         assert!(out.contains("pub fn after() {}"));
         assert_eq!(out.matches("s.qv2 =").count(), 0, "{out}");
@@ -826,16 +857,14 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
         let src = "pub struct D0 {\n    pub g0: D0g0,\n    pub xb: [u8; 4],\n}\npub struct D0g0 {\n    pub qv1: u8,\n    pub qv2: u8,\n    pub qv3: u8,\n}\n\
 #[inline(never)]\npub(crate) fn u0_1_s(s: &mut D0) {\nlet v0: u8 = s.g0.qv1 as u8;\ns.g0.qv2 = (v0) as u8;\nreturn;\n}\n\
 #[inline(never)]\npub(crate) fn u0_2_s(s: &mut D0) {\nlet v5: u8 = s.g0.qv3 as u8;\ns.g0.qv2 = (v5) as u8;\nreturn;\n}\n";
-        let (out, st) = share(src);
+        let (out, st) = share(src, &T0);
         assert_eq!(st.classes, 1, "{out}");
         assert_eq!(st.shared_units, 2);
         assert_eq!(out.matches("pub fn shs0(").count(), 1, "{out}");
         assert_eq!(out.matches("shs0(s, &T);").count(), 2, "{out}");
         assert!(out.contains("offset_of!(D0, g0.qv1)") && out.contains("offset_of!(D0, g0.qv3)"));
         // the same text with the values passed as arguments
-        unsafe { std::env::set_var("CARC_SSHARE_ARGS", "1") };
-        let (args, _) = share(src);
-        unsafe { std::env::remove_var("CARC_SSHARE_ARGS") };
+        let (args, _) = share(src, &Cfg { table: false, ..T0 });
         assert_eq!(args.matches("shs0(core::ptr::addr_of_mut!(s.g0.q").count(), 2, "{args}");
         assert!(args.contains("addr_of_mut!(s.g0.qv1)") && args.contains("addr_of_mut!(s.g0.qv3)"));
     }

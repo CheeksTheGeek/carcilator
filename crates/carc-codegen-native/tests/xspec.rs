@@ -311,6 +311,50 @@ fn xarr_wide_element_arrays_in_static_units() {
     reducer("xarr_wide", true);
 }
 
+/// The four-state build of an `xarr_*` reducer with the generation-time switch `off` set: (static, dynamic) units of the
+/// two-state and the four-state build. A reducer is red without its rule when the four-state build keeps fewer units
+/// static, or more dynamic, than the two-state one.
+fn xarr_census_with(name: &str, off: &str) -> ((usize, usize), (usize, usize)) {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let two = elaborate_with(&path, false, false);
+    let _ = run_generated(&two, &format!("{name}_2s_off"));
+    let c2 = (last_static_units(), last_dynamic_units());
+    // SAFETY: as above.
+    unsafe { std::env::set_var(off, "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_off"));
+    // SAFETY: as above.
+    unsafe { std::env::remove_var(off) };
+    // (the units that moved to the event kernel still compute the same values)
+    assert_eq!(want, got, "{name} with {off}: native differs from the interpreter");
+    (c2, (last_static_units(), last_dynamic_units()))
+}
+
+#[test]
+fn xarr_rules_are_red_with_their_off_switches() {
+    for (name, off) in [
+        ("xarr_local", "CARC_NO_QLARR_ELEM"),
+        ("xarr_funcarg", "CARC_NO_QLARR_ARG"),
+        ("xarr_param", "CARC_NO_QPARAM_ARR"),
+        ("xarr_widelocal", "CARC_NO_WQ_ARG"),
+        ("xarr_widelocal", "CARC_NO_WIDE_ARR_SEL"),
+        ("xarr_widelocal", "CARC_NO_WIDE_QL"),
+    ] {
+        let ((u2, d2), (u4, d4)) = xarr_census_with(name, off);
+        eprintln!(
+            "CENSUS {name} with {off}: two-state {u2} static / {d2} dynamic; four-state {u4} / {d4}"
+        );
+        assert!(
+            u4 < u2 || d4 > d2,
+            "{name}: the reducer does not need {off} (four-state {u4} static / {d4} dynamic, two-state {u2} / {d2})"
+        );
+    }
+}
+
 #[test]
 fn four_state_locals_of_static_bodies() {
     reducer("xspec_locals", true);

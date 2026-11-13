@@ -1137,7 +1137,11 @@ impl Fast<'_> {
                 ),
             });
         }
-        // wide elements `[u64; 2K]`: the select reads the limbs of the element in place
+        // wide elements `[u64; 2K]`: the select reads the limbs of the element in place (an element wider than the
+        // typed limit too; `CARC_NO_WIDE_ARR_SEL=1` refuses it as before)
+        if qw > QMAX && std::env::var_os("CARC_NO_WIDE_ARR_SEL").is_some() {
+            return unsup("element of an array wider than the typed limit");
+        }
         Ok(match lin {
             Off::Never => format!("{}::all_x()", qpath(l.w)),
             Off::Const(p) => self.field_sel(&format!("{arr}[{p}usize]"), qw, &l.off, l.w),

@@ -2512,6 +2512,53 @@ fn two_dimensional_packed_reads_after_writes_stay_static() {
     }
 }
 
+/// Lane v9-heldwk: the sequential constant pass is per instance wherever it runs. Every hierarchy the planner cannot take
+/// per Definition (all the benchmark designs: aliased ports) is flattened first and the pass runs on the flat design, where
+/// each instance has variables of its own: `a.q` (enable tied off) folds, `b.q` (same Definition, live enable) does not.
+/// v9-xconst's note that multi-instance designs get no fold was about the hierarchical design (`insts.len() != 1`), which
+/// the pass still refuses; the flattened one it is given is a single instance.
+#[test]
+fn constants_are_proved_per_instance_on_the_flattened_design() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xinstconst.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        assert!(d.insts.len() > 1, "the design keeps its instances");
+        assert!(
+            carc_opt::seqconst::run(&d, &carc_opt::seqconst::Options::default()).is_none(),
+            "the hierarchical design is not folded"
+        );
+        let f = carc_schedule::flatten::flatten(&d).expect("flattens");
+        let names: Vec<String> = carc_opt::seqconst::run(
+            &f.design,
+            &carc_opt::seqconst::Options {
+                log: std::env::var_os("CARC_SEQCONST_LOG").is_some(),
+                ..Default::default()
+            },
+        )
+        .map(|o| o.report.names.into_iter().map(|n| n.0).collect())
+        .unwrap_or_default();
+        // A tie-off reaches the child through a port connection, a settled value that a four-state variable (X until the
+        // settle) only reaches as a K fact (`CARC_XCONST_K`: measured slower), so the fold is checked in the two-state model.
+        if !four {
+            assert!(
+                names.iter().any(|n| n.ends_with("a.q") || n == "qa"),
+                "a.q must fold: {names:?}"
+            );
+            assert!(
+                !names.iter().any(|n| n.ends_with("b.q") || n == "qb"),
+                "b.q follows the data: {names:?}"
+            );
+        }
+        // the route the benchmark designs take (`CARCILATOR_FORCE_FLATTEN=1` flattens a design the per-Definition plan takes)
+        unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+        let got = run_generated(&d, if four { "xinstconst4" } else { "xinstconst2" });
+        unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+        assert_eq!(got, interp_x(&d), "four {four}");
+    }
+}
+
 /// Lane v9-xconst: constant-X folding (`carc_opt::seqconst`: a variable that starts at X and is only ever written X, an
 /// undriven net (z), an array whose elements are only ever written X) keeps the interpreter's result. The reducer checks
 /// which variables fold (and that the written ones do not), that native equals the interpreter with the fold on, with it

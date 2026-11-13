@@ -4785,6 +4785,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return self.poison(ty);
             }
         };
+        if sym.as_type().is_some_and(|t| t.class_is_interface()) {
+            return self.randomize_iface(e, h, cid, ty);
+        }
         let tab = self.var_table(sym);
         if !tab.unsupported.is_empty() {
             let what = tab.unsupported.join(", ");
@@ -4918,6 +4921,72 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         };
         self.b.write(Place::Local(res_l), r, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        let r = self.b.read(Place::Local(res_l), int_t);
+        self.fit(r, ty)
+    }
+
+    /// `h.randomize()` on a handle of an interface class (IEEE 1800-2023 8.26.9): the object it
+    /// refers to is randomized by its own class, so call the hidden randomize method of the first
+    /// implementing class the object is an instance of. The interface class has no random
+    /// variable, so there are no inline constraints on it to translate.
+    fn randomize_iface(
+        &mut self,
+        e: Expression<'d>,
+        h: ValueId,
+        cid: ClassId,
+        ty: TypeId,
+    ) -> ValueId {
+        let sp = e.source_range();
+        if e.randomize_inline_constraints().is_some() || e.operands().len() > 1 {
+            self.unsup(
+                sp,
+                "randomize() with arguments or inline constraints on an interface class handle",
+            );
+            return self.poison(ty);
+        }
+        let int_t = self.b.types().bits(32, true, false);
+        let st = self.str_ty();
+        let bit = self.b.types().bits(1, false, false);
+        let res_l = self.b.local("$rand_ok", int_t);
+        let zero = self.b.sint(32, 0);
+        self.b.write(Place::Local(res_l), zero, WriteKind::Blocking);
+        let join = self.b.new_block();
+        let impls = self.cx.classes.implementors.get(&cid).cloned().unwrap_or_default();
+        for c in impls {
+            let Some(slot) = self.cx.classes.rand_slot.get(&c).copied() else {
+                continue;
+            };
+            let hit = self.b.emit(bit, Op::InstanceOf(h, c));
+            let (then_blk, else_blk) = (self.b.new_block(), self.b.new_block());
+            self.b.branch(hit, then_blk, else_blk);
+            self.b.switch_to(then_blk);
+            let empty = self.b.konst(st, Const::Str(String::new()));
+            let cty = self.b.types().intern(carc_ir::Type::Class(c));
+            let hc = self.b.emit(cty, Op::DownCast(h, c));
+            let r = self.b.emit(
+                int_t,
+                Op::Call {
+                    callee: Callee::Virtual(hc, slot),
+                    args: vec![Arg::Val(empty), Arg::Val(empty)],
+                },
+            );
+            self.b.write(Place::Local(res_l), r, WriteKind::Blocking);
+            self.b.jump(join);
+            self.b.switch_to(else_blk);
+        }
+        // no implementing class randomizes anything (or a null handle): nothing to randomize,
+        // which succeeds for an object (a null handle fails)
+        let null = self.b.konst(self.b.ty(h), Const::Null);
+        let isnull = self.handle_compare(h, null, false, bit);
+        let (nb, ob) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(isnull, nb, ob);
+        self.b.switch_to(ob);
+        let one = self.b.sint(32, 1);
+        self.b.write(Place::Local(res_l), one, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(nb);
         self.b.jump(join);
         self.b.switch_to(join);
         let r = self.b.read(Place::Local(res_l), int_t);

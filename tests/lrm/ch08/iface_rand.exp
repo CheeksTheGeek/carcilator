@@ -1,0 +1,5 @@
+# probe iface_randomize
+PASS 8.26.9-randomize-implementing-class
+PASS 8.26.9-randomize-other-implementing-class
+PASS 8.26.9-randomize-derived-implementing-class
+PASS 8.26.9-randomize-null-handle-fails

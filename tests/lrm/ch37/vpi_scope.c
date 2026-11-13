@@ -59,6 +59,8 @@ static PLI_INT32 probe(p_cb_data d) {
   CHK("37.28.local-param-property", P && LP && vpi_get(vpiLocalParam, P) == 0 && vpi_get(vpiLocalParam, LP) == 1);
   CHK("37.28.param-typespec", ty(P ? vpi_handle(vpiTypespec, P) : NULL) == vpiIntTypespec && ty(LP ? vpi_handle(vpiTypespec, LP) : NULL) == vpiLogicTypespec);
   CHK("37.28.param-range", lrv(LP, vpiLeftRange) == 3 && lrv(LP, vpiRightRange) == 0 && lrv(P, vpiLeftRange) == -999 && lrv(P, vpiRightRange) == -999);
+  vpiHandle pa = nth(vpi_iterate(vpiParamAssign, V("t")), 0);
+  CHK("37.28.param-assign", cnt(vpi_iterate(vpiParamAssign, V("t"))) == 2 && ty(pa) == vpiParamAssign && nameis(vpi_handle(vpiLhs, pa), "P") && lrv(pa, vpiRhs) == 7);
   // 37.6/37.7/37.8 interface: modport, interface tf decl
   vpiHandle bi = V("t.bi");
   CHK("37.6.interface-type", ty(bi) == vpiInterface);

@@ -107,6 +107,21 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
                     },
                 );
             }
+            // 37.28: the right side of a parameter assignment is the parameter's value.
+            if ty == vpiRhs && o.ty == vpiParamAssign {
+                return Some(
+                    match o
+                        .strs
+                        .iter()
+                        .find(|s| s.0 == K_VALUE)
+                        .and_then(|s| s.1.parse::<i128>().ok())
+                        .and_then(|v| i32::try_from(v as u32 as i32).ok().filter(|_| v < 1 << 31))
+                    {
+                        Some(c) => new_handle(Kind::Const(c)),
+                        None => null(),
+                    },
+                );
+            }
             if ty == vpiLeftRange || ty == vpiRightRange {
                 return Some(match o.ranges.first() {
                     Some(&(l, r)) if l != EMPTY => {

@@ -24,6 +24,7 @@ pub(super) const VPI_LET_DECL: i32 = 903;
 pub(super) const VPI_NETTYPE_DECL: i32 = 523;
 pub(super) const VPI_CLASS_DEFN: i32 = 652;
 pub(super) const VPI_CONT_ASSIGN: i32 = 8;
+pub(super) const VPI_PARAM_ASSIGN: i32 = 40;
 pub(super) const VPI_GATE: i32 = 21;
 pub(super) const VPI_ARRAY_VAR: i32 = 116;
 pub(super) const VPI_FILE: i32 = 5;
@@ -935,6 +936,19 @@ impl<'d> P1<'d> {
                         ..VpiObj::default()
                     });
                     self.vpi_item(di, prefix, ty, o);
+                }
+                // 37.28: each parameter has a `vpiParamAssign` (the parameter and its value).
+                YK::Parameter if !name.is_empty() => {
+                    let mut strs = vec![(K_LHS, format!("{prefix}{name}"))];
+                    if let Some(v) = m.parameter_value().and_then(|v| sv_literal(&v)) {
+                        strs.push((K_VALUE, v.to_string()));
+                    }
+                    let o = self.vpi_push(VpiObj {
+                        ty: VPI_PARAM_ASSIGN,
+                        strs,
+                        ..VpiObj::default()
+                    });
+                    self.vpi_item(di, prefix, VPI_PARAM_ASSIGN, o);
                 }
                 YK::ContinuousAssign => {
                     // The assigned variable, when the left side is a whole variable or net.

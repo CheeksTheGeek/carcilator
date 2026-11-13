@@ -35,3 +35,4 @@ PASS 37.7.modport-io-decls
 PASS 37.7.modport-directions
 PASS 37.8.interface-tf-decl
 PASS 37.8.access-type
+PASS 37.28.param-assign

@@ -24,8 +24,8 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 19.4	19.4.ctor-arg-per-instance-1-second	ctor arg per instance 1 second	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ctor_arg_two_instances	
 19.4	19.4.ctor-arg-per-instance-2	ctor arg per instance 2	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ctor_arg_two_instances	
 19.4.1	19.4.1.untested	Embedded covergroup inheritance: no probe written	sim	partial	partial	tests/lrm/ch19/c19_cov2.sv::cg_class_extends | tests/lrm/ch19/c19_cov2.sv::cg_class_inherit_embedded	no observable rule probed
-19.4.1	19.4.1.base-method-samples-derived-covergroup	base method samples derived covergroup	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cg_class_extends	covergroup extends base_cg (19.4.1) not implemented
-19.4.1	19.4.1.derived-covergroup-adds-coverpoint	derived covergroup adds coverpoint	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cg_class_extends	covergroup extends base_cg (19.4.1) not implemented
+19.4.1	19.4.1.base-method-samples-derived-covergroup	base method samples derived covergroup	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cg_class_extends	covergroup extends base_cg (19.4.1) not implemented | 2026-11-13 analysis (v9-lrmmisc): needs (1) the derived class property `cg` to alias the base class field, (2) the base constructor `cg = new` to dispatch on the runtime class to the extending declaration (a virtual hidden constructor method), (3) the synthesised sample method virtual; slang already exposes Type::covergroup_base_group
+19.4.1	19.4.1.derived-covergroup-adds-coverpoint	derived covergroup adds coverpoint	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cg_class_extends	covergroup extends base_cg (19.4.1) not implemented | see 19.4.1.base-method-samples-derived-covergroup
 19.4.1	19.4.1.embedded-covergroup-inherited	embedded covergroup inherited	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cg_class_inherit_embedded	
 19.5	19.5.auto-bins-4bit-16-bins	auto bins 4bit 16 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bins	
 19.5	19.5.auto-bins-full	auto bins full	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bins	

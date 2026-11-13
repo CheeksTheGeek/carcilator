@@ -1458,54 +1458,111 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     }
 }
 
+/// Every symbol named below `n` (the base names and the index expressions of an lvalue, the
+/// operands of an expression: an over-approximation of what it reads or writes).
+fn named_symbols(n: sv_lang::SemNode<'_>, out: &mut Vec<sv_lang::SymbolId>) {
+    let mut st = vec![n];
+    while let Some(x) = st.pop() {
+        if let Some(xe) = x.as_expression()
+            && let Some(sym) = xe.referenced_symbol()
+        {
+            out.push(sym.id());
+        }
+        st.extend(x.children());
+    }
+}
+
 /// The symbols that a procedural block of the definition assigns with a blocking assignment (or an
-/// increment/decrement): the left-hand side's base names and its index expressions, an
-/// over-approximation.
+/// increment/decrement), and, transitively, the symbols that continuous assignments and
+/// `always_comb` blocks of the definition compute from them: such a value can change in the Active
+/// region of a time step, ahead of an assertion that samples it at the clock edge (16.5.1).
 fn blocking_written(
     info: &crate::defs::DefInfo<'_>,
 ) -> std::collections::HashSet<sv_lang::SymbolId> {
+    use crate::defs::Item;
     use sv_lang_kinds::ExpressionKind as EK;
     let mut out = std::collections::HashSet::new();
+    // (symbols written, symbols read) of the continuous parts
+    let mut deps: Vec<(Vec<sv_lang::SymbolId>, Vec<sv_lang::SymbolId>)> = Vec::new();
     for it in &info.items {
-        let crate::defs::Item::Proc(p) = it else {
-            continue;
-        };
-        let Some(body) = p.body() else { continue };
-        let mut stack = vec![body.as_sem_node()];
-        while let Some(n) = stack.pop() {
-            if let Some(e) = n.as_expression() {
-                let lhs = match e.kind() {
-                    EK::Assignment if e.is_nonblocking() != Some(true) => {
-                        e.operands().first().copied()
+        match it {
+            Item::Cont(c) => {
+                if let Some(a) = c.continuous_assign_assignment() {
+                    let ops = a.operands();
+                    let (mut w, mut r) = (Vec::new(), Vec::new());
+                    if let Some(l) = ops.first() {
+                        named_symbols(l.as_sem_node(), &mut w);
                     }
-                    EK::UnaryOp
-                        if matches!(
-                            e.unary_op(),
-                            Some(
-                                sv_lang::UnaryOp::Preincrement
-                                    | sv_lang::UnaryOp::Predecrement
-                                    | sv_lang::UnaryOp::Postincrement
-                                    | sv_lang::UnaryOp::Postdecrement
-                            )
-                        ) =>
-                    {
-                        e.operands().first().copied()
+                    if let Some(x) = ops.get(1) {
+                        named_symbols(x.as_sem_node(), &mut r);
                     }
-                    _ => None,
-                };
-                if let Some(l) = lhs {
-                    let mut st = vec![l.as_sem_node()];
-                    while let Some(x) = st.pop() {
-                        if let Some(xe) = x.as_expression()
-                            && let Some(sym) = xe.referenced_symbol()
-                        {
-                            out.insert(sym.id());
-                        }
-                        st.extend(x.children());
-                    }
+                    deps.push((w, r));
                 }
             }
-            stack.extend(n.children());
+            Item::NetInit(net, _) => {
+                if let Some(x) = net.initializer() {
+                    let mut r = Vec::new();
+                    named_symbols(x.as_sem_node(), &mut r);
+                    deps.push((vec![net.id()], r));
+                }
+            }
+            Item::Proc(p) => {
+                let Some(body) = p.body() else { continue };
+                let comb = matches!(
+                    p.procedural_block_procedure_kind(),
+                    sv_lang::ProceduralBlockKind::AlwaysComb
+                );
+                let mut assigned = Vec::new();
+                let mut stack = vec![body.as_sem_node()];
+                while let Some(n) = stack.pop() {
+                    if let Some(e) = n.as_expression() {
+                        let lhs = match e.kind() {
+                            EK::Assignment if e.is_nonblocking() != Some(true) || comb => {
+                                e.operands().first().copied()
+                            }
+                            EK::UnaryOp
+                                if matches!(
+                                    e.unary_op(),
+                                    Some(
+                                        sv_lang::UnaryOp::Preincrement
+                                            | sv_lang::UnaryOp::Predecrement
+                                            | sv_lang::UnaryOp::Postincrement
+                                            | sv_lang::UnaryOp::Postdecrement
+                                    )
+                                ) =>
+                            {
+                                e.operands().first().copied()
+                            }
+                            _ => None,
+                        };
+                        if let Some(l) = lhs {
+                            named_symbols(l.as_sem_node(), &mut assigned);
+                        }
+                    }
+                    stack.extend(n.children());
+                }
+                if comb {
+                    let mut read = Vec::new();
+                    named_symbols(body.as_sem_node(), &mut read);
+                    deps.push((assigned, read));
+                } else {
+                    out.extend(assigned);
+                }
+            }
+            _ => {}
+        }
+    }
+    loop {
+        let mut changed = false;
+        for (w, r) in &deps {
+            if r.iter().any(|s| out.contains(s)) {
+                for s in w {
+                    changed |= out.insert(s.clone());
+                }
+            }
+        }
+        if !changed {
+            break;
         }
     }
     out

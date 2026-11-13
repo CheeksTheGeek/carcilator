@@ -107,6 +107,9 @@ module top;
   K2: assert property (@(posedge clk) disable iff (cnt < 8'd3) a != 8'd30) else $display("%0t K2", $time);
   K3: assert property (@(posedge clk) a != 8'd40) $display("%0t K3 pass", $time); else $display("%0t K3 fail", $time);
   K4: assert property (@(posedge clk) blk != 8'd50) else $display("%0t K4 blk=%0d", $time, blk);
+  // reads a continuous function of a blocking-written variable: the same race
+  wire [7:0] bw = blk + 8'd1;
+  K5: assert property (@(posedge clk) bw != 8'd60) else $display("%0t K5 bw=%0d", $time, bw);
   initial begin #700 $finish; end
 endmodule
 "#;
@@ -156,6 +159,7 @@ fn static_assertions_report_like_the_event_kernel_lowering() {
         "K2",
         "K3 fail",
         "K4 blk=51",
+        "K5 bw=",
     ] {
         assert!(nw.1.contains(want), "missing {want:?} in\n{}", nw.1);
     }

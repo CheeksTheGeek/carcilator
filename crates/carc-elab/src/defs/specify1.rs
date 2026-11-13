@@ -3,7 +3,9 @@
 //! variables of the path processes.
 
 use super::*;
-use crate::specify::{cond_key, expand_delays, Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, const_delay, edge_mask};
+use crate::specify::{
+    Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, cond_key, const_delay, edge_mask, expand_delays,
+};
 use carc_ir::Const;
 use sv_lang::EdgeKind;
 use sv_lang_kinds::ExpressionKind as EK;
@@ -19,6 +21,7 @@ impl<'d> P1<'d> {
 
     /// The destination `m` (whose port variable is `port`) keeps the port variable for the world
     /// outside, and its own logic works on a hidden variable instead.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn spec_hide(
         &mut self,
         di: usize,
@@ -67,6 +70,7 @@ impl<'d> P1<'d> {
 
     /// An input port of a cell (`m`, port variable `port`): the module's logic reads a delayed
     /// copy (`specify.rs`, `SpecDest::mipd`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn spec_hide_in(
         &mut self,
         di: usize,
@@ -217,19 +221,18 @@ impl<'d> P1<'d> {
                     .collect();
                 let twelve = expand_delays(&vals);
                 let rt = self.out.types.real();
-                let arr_ty = self.out.types.unpacked(
-                    rt,
-                    carc_ir::Range {
-                        left: 0,
-                        right: 11,
-                    },
-                );
+                let arr_ty = self
+                    .out
+                    .types
+                    .unpacked(rt, carc_ir::Range { left: 0, right: 11 });
                 let arr = self.spec_var(
                     di,
                     did,
                     format!("__Vspec{npath}.d"),
                     arr_ty,
-                    Some(Const::Aggregate(twelve.iter().map(|x| Const::Real(*x)).collect())),
+                    Some(Const::Aggregate(
+                        twelve.iter().map(|x| Const::Real(*x)).collect(),
+                    )),
                 );
                 npath += 1;
                 let cond = p.timing_path_condition_expr();
@@ -357,13 +360,10 @@ impl<'d> P1<'d> {
             let width = bi.map_or(1, |b| b.width);
             let dfour = bi.is_some_and(|b| b.four_state);
             let nm = format!("{name}.__Vmipd");
-            let arr_ty = self.out.types.unpacked(
-                real,
-                carc_ir::Range {
-                    left: 0,
-                    right: 11,
-                },
-            );
+            let arr_ty = self
+                .out
+                .types
+                .unpacked(real, carc_ir::Range { left: 0, right: 11 });
             let arr = self.spec_var(
                 di,
                 did,
@@ -375,7 +375,13 @@ impl<'d> P1<'d> {
             let yqt = self.out.types.bits(32 + width, false, dfour);
             let yq = self.spec_var(di, did, format!("{nm}.q"), yqt, None);
             let ctr = self.spec_var(di, did, format!("{nm}.ctr"), u32t, Some(Const::uint(32, 0)));
-            let live = self.spec_var(di, did, format!("{nm}.live"), u32t, Some(Const::uint(32, 0)));
+            let live = self.spec_var(
+                di,
+                did,
+                format!("{nm}.live"),
+                u32t,
+                Some(Const::uint(32, 0)),
+            );
             let pend = self.spec_var(di, did, format!("{nm}.pend"), real, Some(Const::Real(-1.0)));
             dests.push(SpecDest {
                 mipd: true,
@@ -428,7 +434,8 @@ impl<'d> P1<'d> {
                 let args: Vec<sv_lang::SystemTimingCheckArg<'d>> =
                     c.system_timing_check_arguments().collect();
                 // positions of (reference, data, limits, notifier) per kind
-                let (ev_idx, lim_idx, ntf_idx, name): (&[usize], &[usize], usize, &str) = match kind {
+                let (ev_idx, lim_idx, ntf_idx, name): (&[usize], &[usize], usize, &str) = match kind
+                {
                     K::Setup => (&[1, 0], &[2], 3, "$setup"),
                     K::Hold => (&[0, 1], &[2], 3, "$hold"),
                     K::SetupHold => (&[0, 1], &[2, 3], 4, "$setuphold"),
@@ -459,13 +466,8 @@ impl<'d> P1<'d> {
                     let pty = self.out.types.bits(w, false, four);
                     let tag = format!("__Vtc{n}.e{j}");
                     let prev = self.spec_var(di, did, format!("{tag}.prev"), pty, None);
-                    let ts = self.spec_var(
-                        di,
-                        did,
-                        format!("{tag}.ts"),
-                        real,
-                        Some(Const::Real(-1.0)),
-                    );
+                    let ts =
+                        self.spec_var(di, did, format!("{tag}.ts"), real, Some(Const::Real(-1.0)));
                     let (mask, any) = edge_mask(a.edge, &a.edge_descriptors);
                     let nm = e
                         .referenced_symbol()

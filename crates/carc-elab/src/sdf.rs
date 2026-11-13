@@ -146,24 +146,29 @@ fn sport(n: &N) -> SPort {
             ..Default::default()
         },
         N::L(items) => match n.head().as_deref() {
-            Some("POSEDGE") | Some("NEGEDGE") | Some("01") | Some("10") | Some("0Z") | Some("Z1")
-            | Some("1Z") | Some("Z0") | Some("0X") | Some("X1") | Some("1X") | Some("X0") => {
+            Some("POSEDGE") | Some("NEGEDGE") | Some("01") | Some("10") | Some("0Z")
+            | Some("Z1") | Some("1Z") | Some("Z0") | Some("0X") | Some("X1") | Some("1X")
+            | Some("X0") => {
                 let e = n.head().unwrap_or_default().to_ascii_lowercase();
                 let mut p = items.get(1).map(sport).unwrap_or_default();
                 p.edge = Some(e);
                 p
             }
             Some("COND") | Some("SCOND") | Some("CCOND") => {
-                let cond = items.get(1).and_then(|c| c.atom()).map(canon_cond).or_else(|| {
-                    // an expression with spaces arrives as several atoms
-                    let parts: Vec<&str> = items
-                        .iter()
-                        .skip(1)
-                        .take_while(|x| x.atom().is_some())
-                        .filter_map(|x| x.atom())
-                        .collect();
-                    (!parts.is_empty()).then(|| canon_cond(&parts.join("")))
-                });
+                let cond = items
+                    .get(1)
+                    .and_then(|c| c.atom())
+                    .map(canon_cond)
+                    .or_else(|| {
+                        // an expression with spaces arrives as several atoms
+                        let parts: Vec<&str> = items
+                            .iter()
+                            .skip(1)
+                            .take_while(|x| x.atom().is_some())
+                            .filter_map(|x| x.atom())
+                            .collect();
+                        (!parts.is_empty()).then(|| canon_cond(&parts.join("")))
+                    });
                 let mut p = items.last().map(sport).unwrap_or_default();
                 p.cond = cond;
                 p
@@ -181,7 +186,10 @@ fn base_name(a: &str) -> String {
 /// Reduce an SDF condition to the form `specify::cond_key` gives the design's.
 pub(crate) fn canon_cond(t: &str) -> String {
     let mut s: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-    s = s.replace("===", "==").replace("!==", "!=").replace('~', "!");
+    s = s
+        .replace("===", "==")
+        .replace("!==", "!=")
+        .replace('~', "!");
     for (from, to) in [
         ("1'b1", "1"),
         ("1'B1", "1"),
@@ -213,7 +221,6 @@ enum Entry {
     },
     /// `PORT`, `NETDELAY`, `INTERCONNECT`: the delay to a load port.
     Interconnect {
-        src: Option<Vec<String>>,
         dst: Vec<String>,
         vals: Vec<Option<Triple>>,
     },
@@ -239,7 +246,10 @@ struct Sdf {
 }
 
 fn split_path(p: &str, div: char) -> Vec<String> {
-    p.split(div).filter(|x| !x.is_empty()).map(str::to_string).collect()
+    p.split(div)
+        .filter(|x| !x.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn parse_timescale(n: &N) -> i32 {
@@ -314,12 +324,10 @@ fn entry_of(e: &N, div: char, cond: Option<String>, condelse: bool, out: &mut Ve
             });
         }
         Some("PORT") | Some("NETDELAY") if items.len() >= 3 => out.push(Entry::Interconnect {
-            src: None,
             dst: split_path(items[1].atom().unwrap_or(""), div),
             vals: items[2..].iter().map(deval).collect(),
         }),
         Some("INTERCONNECT") if items.len() >= 4 => out.push(Entry::Interconnect {
-            src: items[1].atom().map(|a| split_path(a, div)),
             dst: split_path(items[2].atom().unwrap_or(""), div),
             vals: items[3..].iter().map(deval).collect(),
         }),
@@ -339,7 +347,11 @@ fn entry_of(e: &N, div: char, cond: Option<String>, condelse: bool, out: &mut Ve
                     | "NOCHANGE"
             ) =>
         {
-            let np = if matches!(k, "WIDTH" | "PERIOD") { 1 } else { 2 };
+            let np = if matches!(k, "WIDTH" | "PERIOD") {
+                1
+            } else {
+                2
+            };
             let ports: Vec<SPort> = items.iter().skip(1).take(np).map(sport).collect();
             let vals = items
                 .iter()
@@ -374,7 +386,11 @@ fn parse_sdf(text: &str) -> Result<Sdf, String> {
         match n.head().as_deref() {
             Some("TIMESCALE") => exp = parse_timescale(n),
             Some("DIVIDER") => {
-                if let Some(c) = n.items().get(1).and_then(|x| x.atom()).and_then(|a| a.chars().next())
+                if let Some(c) = n
+                    .items()
+                    .get(1)
+                    .and_then(|x| x.atom())
+                    .and_then(|a| a.chars().next())
                 {
                     div = c;
                 }
@@ -389,7 +405,12 @@ fn parse_sdf(text: &str) -> Result<Sdf, String> {
                 for c in n.items().iter().skip(1) {
                     match c.head().as_deref() {
                         Some("CELLTYPE") => {
-                            cell.celltype = c.items().get(1).and_then(|x| x.atom()).unwrap_or("").to_string();
+                            cell.celltype = c
+                                .items()
+                                .get(1)
+                                .and_then(|x| x.atom())
+                                .unwrap_or("")
+                                .to_string();
                         }
                         Some("INSTANCE") => {
                             let p = c.items().get(1).and_then(|x| x.atom()).unwrap_or("");
@@ -411,7 +432,10 @@ fn parse_sdf(text: &str) -> Result<Sdf, String> {
                             for b in c.items().iter().skip(1) {
                                 let inc = b.head().as_deref() == Some("INCREMENT");
                                 let mut es = Vec::new();
-                                if matches!(b.head().as_deref(), Some("ABSOLUTE") | Some("INCREMENT")) {
+                                if matches!(
+                                    b.head().as_deref(),
+                                    Some("ABSOLUTE") | Some("INCREMENT")
+                                ) {
                                     entries_of(b, div, &mut es);
                                 } else {
                                     entry_of(b, div, None, false, &mut es);
@@ -485,7 +509,10 @@ pub(crate) fn sdf_annotate<'d>(
     let sp = e.source_range();
     let args = e.operands();
     let Some(file) = num_args(lw, e, 0) else {
-        lw.unsup(sp, "$sdf_annotate with a file name that is not a string literal");
+        lw.unsup(
+            sp,
+            "$sdf_annotate with a file name that is not a string literal",
+        );
         return lw.poison(ty);
     };
     // where to read the file from
@@ -536,7 +563,9 @@ pub(crate) fn sdf_annotate<'d>(
     }
     // the scope: the module instance argument, or the module that makes the call
     let from = lw.cx.info().rep_inst;
-    let scope = match args.get(1).filter(|a| a.kind() != sv_lang_kinds::ExpressionKind::EmptyArgument)
+    let scope = match args
+        .get(1)
+        .filter(|a| a.kind() != sv_lang_kinds::ExpressionKind::EmptyArgument)
     {
         Some(a) => match a
             .referenced_symbol()
@@ -638,13 +667,7 @@ fn time_factor(lw: &Lower<'_, '_, '_, '_>, ctx: &Ctx, t: usize) -> f64 {
 }
 
 /// `place = value` (absolute) or `place += value` (increment), the result not below `floor`.
-fn set_real(
-    lw: &mut Lower<'_, '_, '_, '_>,
-    place: Place,
-    value: f64,
-    inc: bool,
-    clamp: bool,
-) {
+fn set_real(lw: &mut Lower<'_, '_, '_, '_>, place: Place, value: f64, inc: bool, clamp: bool) {
     let real = lw.b.types().real();
     let v = lw.b.konst(real, Const::Real(value));
     let v = if inc {
@@ -694,7 +717,18 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         .collect();
                     let mut hit = false;
                     for d in info.pdests.iter().filter(|d| !d.mipd && d.name == *dst) {
-                        apply_paths(lw, ctx, t, d, Some(src), cond.as_deref(), *condelse, &vs, *inc, &mut hit);
+                        apply_paths(
+                            lw,
+                            ctx,
+                            t,
+                            d,
+                            Some(src),
+                            cond.as_deref(),
+                            *condelse,
+                            &vs,
+                            *inc,
+                            &mut hit,
+                        );
                     }
                     if !hit {
                         ctx.warned.push(format!(
@@ -922,7 +956,8 @@ fn apply_interconnect(
         match found {
             Some(n) => cur = n,
             None => {
-                ctx.warned.push(format!("interconnect load {} not found", dst.join(".")));
+                ctx.warned
+                    .push(format!("interconnect load {} not found", dst.join(".")));
                 return;
             }
         }

@@ -16,13 +16,13 @@
 //! The delays live in per-instance real variables so that an SDF annotation (clause 32) can
 //! change them.
 
-use sv_lang::Symbol as SSym;
-use crate::expr::Lower;
 use crate::expr::Cx;
+use crate::expr::Lower;
 use carc_ir::{
-    Idx, BinOp, Body, BodyBuilder, Const, Edge, EventExpr, EventTerm, Op, Place, ProcKind, RealBinOp,
-    Sensitivity, SysFn, TypeId, TypeTable, ValueId, VarId, WriteKind,
+    BinOp, Body, BodyBuilder, Const, Edge, EventExpr, EventTerm, Idx, Op, Place, ProcKind,
+    RealBinOp, Sensitivity, SysFn, TypeId, TypeTable, ValueId, VarId, WriteKind,
 };
+use sv_lang::Symbol as SSym;
 use sv_lang::{EdgeKind, Expression, SymbolId};
 
 /// One distinct path source: an input terminal and the edge its paths are sensitive to.
@@ -239,7 +239,6 @@ pub(crate) fn const_delay(e: Expression<'_>) -> Option<f64> {
     let c = e.constant_value()?;
     one(&c)
 }
-
 
 /// The terminals of every path declaration naming an output: `(path, destination symbol)`.
 pub(crate) fn path_outputs<'d>(body: SSym<'d>) -> Vec<(SSym<'d>, SSym<'d>)> {
@@ -789,8 +788,26 @@ fn in_window(
     hi: ValueId,
     hi_incl: bool,
 ) -> ValueId {
-    let a = rbin(lw, if lo_incl { RealBinOp::Ge } else { RealBinOp::Gt }, dt, lo);
-    let b = rbin(lw, if hi_incl { RealBinOp::Le } else { RealBinOp::Lt }, dt, hi);
+    let a = rbin(
+        lw,
+        if lo_incl {
+            RealBinOp::Ge
+        } else {
+            RealBinOp::Gt
+        },
+        dt,
+        lo,
+    );
+    let b = rbin(
+        lw,
+        if hi_incl {
+            RealBinOp::Le
+        } else {
+            RealBinOp::Lt
+        },
+        dt,
+        hi,
+    );
     lw.b.bin(BinOp::LogAnd, a, b)
 }
 
@@ -978,11 +995,11 @@ pub(crate) fn lower_timing_check<'d>(
                 lw.b.assign(Place::Var(act), zero32);
             });
             let _ = ts;
-            for e in 0..2usize {
+            for (e, raw_l) in raw_fired.iter().copied().enumerate() {
                 // timeskew: the reference starts windows, the data event checks them
                 let can_start = full || e == 0;
                 let can_check = full || e == 1;
-                let raw = lw.b.read(Place::Local(raw_fired[e]), bit);
+                let raw = lw.b.read(Place::Local(raw_l), bit);
                 let f = fl(&mut lw, e);
                 let ev_idx = lw.b.uint(32, e as u64);
                 if_then(&mut lw, raw, |lw| {
@@ -1100,7 +1117,8 @@ pub(crate) fn lower_timing_check<'d>(
             if_then(&mut lw, f, |lw| {
                 lw.b.assign(Place::Var(tr), now);
             });
-            let fo = lw.b.read(Place::Local(opp_fired.expect("opposite edge")), bit);
+            let fo =
+                lw.b.read(Place::Local(opp_fired.expect("opposite edge")), bit);
             if_then(&mut lw, fo, |lw| {
                 let t = rd(lw, tr, real);
                 let seen = rbin(lw, RealBinOp::Ge, t, zero);
@@ -1130,7 +1148,8 @@ pub(crate) fn lower_timing_check<'d>(
                 });
                 lw.b.assign(Place::Var(tl), now);
             });
-            let fo = lw.b.read(Place::Local(opp_fired.expect("trailing edge")), bit);
+            let fo =
+                lw.b.read(Place::Local(opp_fired.expect("trailing edge")), bit);
             if_then(&mut lw, fo, |lw| {
                 lw.b.assign(Place::Var(tt), now);
             });
@@ -1187,7 +1206,10 @@ pub(crate) fn cond_key(e: Expression<'_>) -> String {
             .referenced_symbol()
             .map_or("?".to_string(), |s| s.name().to_string()),
         EK::UnaryOp => {
-            let inner = e.operands().first().map_or("?".to_string(), |x| cond_key(*x));
+            let inner = e
+                .operands()
+                .first()
+                .map_or("?".to_string(), |x| cond_key(*x));
             match e.unary_op() {
                 Some(UnaryOp::LogicalNot | UnaryOp::BitwiseNot) => format!("!{inner}"),
                 _ => format!("?{inner}"),

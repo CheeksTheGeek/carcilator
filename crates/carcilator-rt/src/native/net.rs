@@ -161,6 +161,7 @@ pub fn net_strength_bits(
     drivers: &[(usize, BitVec)],
     strengths: &Strengths,
     cur: &BitVec,
+    charge: u8,
 ) -> BitVec {
     use super::strength as st;
     let w = cur.width();
@@ -171,7 +172,7 @@ pub fn net_strength_bits(
         Bit::Z => st::BZ,
     };
     let curc: Vec<u8> = (0..w).map(|i| code(cur.bit(i))).collect();
-    let sigs: Vec<u8> = if drivers.is_empty() {
+    let sigs: Vec<u8> = if drivers.is_empty() && res & !TWO_STATE != TRIREG {
         curc.iter().map(|c| st::driver_sig(*c, 6, 6)).collect()
     } else {
         let drv: Vec<(usize, Vec<u8>)> = drivers
@@ -181,7 +182,7 @@ pub fn net_strength_bits(
         // the table numbers strengths as `ST_*`; the signal model uses the LRM levels (28.11)
         let lvl = |s: u8| [0u8, 3, 5, 6, 7][usize::from(s).min(4)];
         let lrm: Vec<(usize, u8, u8)> = strengths.iter().map(|d| (d.0, lvl(d.1), lvl(d.2))).collect();
-        st::net_strengths(res, w as usize, &drv, &lrm, &curc, 2)
+        st::net_strengths(res, w as usize, &drv, &lrm, &curc, charge)
     };
     let mut out = BitVec::zero(w * 8);
     for (i, sg) in sigs.iter().enumerate() {

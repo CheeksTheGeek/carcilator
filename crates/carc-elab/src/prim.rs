@@ -243,7 +243,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         match drivers.as_slice() {
             // a `tri0`/`tri1` pulls its `z` bits: the driver alone does not fix the strength
-            [_] if matches!(nkind, NK::Tri0 | NK::Tri1) => None,
+            [_] if matches!(nkind, NK::Tri0 | NK::Tri1 | NK::TriReg) => None,
             [d] => Some((strength_level(d.zero), strength_level(d.one))),
             [] => match nkind {
                 NK::Tri0 | NK::Tri1 => Some((5, 5)),

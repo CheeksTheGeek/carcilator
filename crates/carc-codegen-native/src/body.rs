@@ -4657,7 +4657,7 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     /// `SysFn::NetStrength`: the strength of every bit of a net from its driver table.
-    fn emit_net_strength(&mut self, vid: ValueId, args: &[Arg]) -> Res<()> {
+    fn emit_net_strength(&mut self, vid: ValueId, args: &[Arg], charge: u8) -> Res<()> {
         let Some(Arg::Place(p)) = args.first() else {
             return unsup("net strength without a place");
         };
@@ -4668,9 +4668,9 @@ impl<'a, 'b> Em<'a, 'b> {
         let base = pr.base();
         let e = match &pr.net {
             Some((df, res, _, _)) => {
-                format!("net::net_strength_bits({res}, &w.{df}, &w.strn, &{base})")
+                format!("net::net_strength_bits({res}, &w.{df}, &w.strn, &{base}, {charge})")
             }
-            None => format!("net::net_strength_bits(0, &[], &w.strn, &{base})"),
+            None => format!("net::net_strength_bits(0, &[], &w.strn, &{base}, {charge})"),
         };
         self.assign(vid, &e);
         Ok(())
@@ -5117,8 +5117,8 @@ for (ma{n}, mv{n}) in fa{n} {{",
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args);
         }
-        if let SysFn::NetStrength = f {
-            return self.emit_net_strength(vid, args);
+        if let SysFn::NetStrength { charge } = f {
+            return self.emit_net_strength(vid, args, *charge);
         }
         match f {
             SysFn::Fgets => return self.emit_fgets(vid, args),

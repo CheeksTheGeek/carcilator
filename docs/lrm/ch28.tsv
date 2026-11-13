@@ -35,7 +35,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 28.11	28.11.highz1-drives-z	(highz1, strong0) with a 1 drives z	sim	pass	pass	tests/lrm/c28/highz.sv	fixed in v9-lrm2428 (--lrm-strength, default on; --verilator-compat restores Verilator's rejection)
 28.11	28.11.highz0-drives-z	(strong1, highz0) with a 0 drives z	sim	pass	pass	tests/lrm/c28/highz.sv	
 28.11	28.11.highz1-strong0-zero	(highz1, strong0) with a 0 drives strong0	sim	pass	pass	tests/lrm/c28/highz.sv	
-28.11	28.11.charge-strengths	small/medium/large charge storage strengths	sim	fail	fail	tests/lrm/ch06/nets.sv	trireg sizes (small/medium/large) are parsed but only the stored value is modelled; capacitive networks (6.6.4.1) and charge decay (28.16.2) are not
+28.11	28.11.charge-strengths	small/medium/large charge storage strengths	sim	partial	partial	tests/lrm/c28/trireg.sv	trireg charge size (small/medium default/large) is the strength of the held value and prints in %v (Sm/Me/La); capacitive networks (6.6.4.1) and charge decay (28.16.2) are not modelled
 28.12	28.12.equal-strength-conflict-x	equal-strength 0/1 conflict gives x	sim	pass	pass	tests/lrm/c28/strength.sv	
 28.12	28.12.pull0-beats-weak1	stronger drive wins	sim	pass	pass	tests/lrm/c28/strength.sv	
 28.12	28.12.z-resolves-to-other	z loses to any driver	sim	pass	pass	tests/lrm/c28/strength.sv	

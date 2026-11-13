@@ -149,7 +149,7 @@ impl<'d> Interp<'d> {
         let (file, line) = self.fileline(vd.loc);
         let out_w = types.bits_info(vd.ty).map_or(32, |i| i.width);
         Ok(match f {
-            SysFn::NetStrength => {
+            SysFn::NetStrength { charge } => {
                 let level = |s: Strength| match s {
                     Strength::HighZ => 0u8,
                     Strength::Weak => 3,
@@ -177,7 +177,7 @@ impl<'d> Interp<'d> {
                         _ => vec![strength::BZ; w as usize],
                     };
                     let sigs: Vec<u8> = match &cell.net {
-                        Some(n) if !n.drivers.is_empty() => {
+                        Some(n) if !n.drivers.is_empty() || n.resolution == Resolution::Trireg => {
                             let drv: Vec<(usize, Vec<u8>)> = n
                                 .drivers
                                 .iter()
@@ -194,7 +194,7 @@ impl<'d> Interp<'d> {
                                 &drv,
                                 &st,
                                 &cur,
-                                2,
+                                *charge,
                             )
                         }
                         _ => cur

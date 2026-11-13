@@ -616,7 +616,10 @@ pub enum SysFn {
     /// The strength of every bit of the net named by the place argument, from its drivers (LRM
     /// 28.12; `carcilator_rt::native::strength`): one byte per bit, bit `i` at bits `8i+7:8i`.
     /// Only `%v` of a net with several or unknown drivers emits it.
-    NetStrength,
+    NetStrength {
+        /// Strength level of the charge a `trireg` holds (28.15.2): small 1, medium 2, large 4.
+        charge: u8,
+    },
     /// `$countones`, `$onehot`, `$onehot0`, `$isunknown`.
     CountOnes,
     OneHot,

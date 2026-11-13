@@ -210,6 +210,15 @@ fn split_radix(name: &str) -> (&str, char) {
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// The declared charge strength of the net `e` names, if any.
+    fn net_charge(&self, e: Expression<'d>) -> Option<sv_lang::ChargeStrength> {
+        let mut n = e;
+        while n.kind() == EK::Conversion {
+            n = n.conversion_operand()?;
+        }
+        n.referenced_symbol()?.net_charge_strength()
+    }
+
     /// Is `e` (through implicit conversions) a reference to a net?
     fn net_symbol(&self, e: Expression<'d>) -> bool {
         let mut n = e;
@@ -298,7 +307,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 && let Some(w) = self.b.types().bits_info(ty).map(|i| i.width)
             {
                 let sty = self.b.types().bits(w * 8, false, false);
-                let sv = self.sys_emit(sty, SysFn::NetStrength, vec![Arg::Place(p)]);
+                let charge = match self.net_charge(a) {
+                    Some(sv_lang::ChargeStrength::Small) => 1,
+                    Some(sv_lang::ChargeStrength::Large) => 4,
+                    _ => 2,
+                };
+                let sv = self.sys_emit(sty, SysFn::NetStrength { charge }, vec![Arg::Place(p)]);
                 strengths.pop();
                 strengths.push(Some((9, 9)));
                 vals.push(Arg::Val(sv));

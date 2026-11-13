@@ -1,0 +1,5 @@
+B reactive a=0
+A after #0 a=0
+C re-inactive a=0
+A second #0 a=0
+D later a=1

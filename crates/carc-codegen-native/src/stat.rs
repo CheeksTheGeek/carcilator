@@ -8956,15 +8956,60 @@ fn plan_with(
                 // a wide output that the cluster writes in small parts: only those bytes are compared
                 // a split two-plane variable is compared on its planes (`plane_pair`)
                 let split = crate::fast::plane_pair(*v) != format!("s.v{v}");
+                // v9-widet R1: the value plane of a wide split variable is narrowed like a plain wide value (the fast
+                // branch leaves the unknown plane alone and the slow compare of `xouts` takes it whole), `CARC_NO_WIDET_SPLIT=1` off
+                let split_narrow = split && widet_on("split");
                 let narrowed: Option<Vec<(usize, usize)>> =
-                    if narrow_cmp && nat_top[v] > 128 && !split {
+                    if narrow_cmp && nat_top[v] > 128 && (!split || split_narrow) {
                         let size = crate::fast::tbits(nat_top[v]) as usize / 8;
                         write_ranges(*v, lo, hi, 8, size)
                             .filter(|w| w.iter().map(|(a, b)| b - a).sum::<usize>() * 2 <= size)
+                            .map(|w| {
+                                if widet_unsafe("ranges") {
+                                    w.into_iter().map(|(a, _)| (a, a)).collect()
+                                } else {
+                                    w
+                                }
+                            })
                     } else {
                         None
                     };
+                // v9-widet R2: a narrowed output saves only the bytes it compares (a whole `[u64; K]` entry copy above
+                // 128 bytes is a libc `memcpy`), `CARC_NO_WIDET_SNAP=1` off. Needs the pre/post form (or `late`): the
+                // unfused paths below compare the whole entry copy `o{j}`.
+                let snap_rs: Option<&Vec<(usize, usize)>> = narrowed
+                    .as_ref()
+                    .filter(|w| widet_on("snap") && w.iter().all(|(a, b)| b - a <= 128))
+                    .filter(|_| late);
+                let snap_decl = |cur: &str| -> String {
+                    let mut t = String::new();
+                    for (r, (a, b)) in snap_rs.into_iter().flatten().enumerate() {
+                        let _ = write!(
+                            t,
+                            "let o{j}_{r}: [u8; {n}] = carcilator_rt::native::track::snap_at(&{cur}, {a}); ",
+                            n = b - a
+                        );
+                    }
+                    t
+                };
                 let (cmp_kind, cmp_extra, cmp_e) = match &narrowed {
+                    Some(w) if snap_rs.is_some() => (
+                        "narrow",
+                        w.iter()
+                            .map(|(a, b)| format!("{a}-{b}"))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                        w.iter()
+                            .enumerate()
+                            .map(|(r, (a, _))| {
+                                format!(
+                                    "carcilator_rt::native::track::ne_at(&{}, {a}, &o{j}_{r})",
+                                    crate::fast::plane_pair(*v)
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" | "),
+                    ),
                     Some(w) => (
                         "narrow",
                         w.iter()
@@ -8974,7 +9019,8 @@ fn plan_with(
                         w.iter()
                             .map(|(a, b)| {
                                 format!(
-                                    "carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {a}, {b})"
+                                    "carcilator_rt::native::track::ne_range(&{}, &o{j}, {a}, {b})",
+                                    crate::fast::plane_pair(*v)
                                 )
                             })
                             .collect::<Vec<_>>()
@@ -9020,12 +9066,20 @@ fn plan_with(
                             rd,
                             cmp_e,
                         );
-                        let _ = write!(pre.entry(f).or_default(), "let o{j} = {cur}; ");
+                        if snap_rs.is_some() {
+                            let _ = write!(pre.entry(f).or_default(), "{}", snap_decl(&cur));
+                        } else {
+                            let _ = write!(pre.entry(f).or_default(), "let o{j} = {cur}; ");
+                        }
                         let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
                     }
                     _ => {
                         let cur = crate::fast::plane_pair(*v);
-                        let _ = write!(a, "let o{j} = {cur}; ");
+                        if snap_rs.is_some() {
+                            a.push_str(&snap_decl(&cur));
+                        } else {
+                            let _ = write!(a, "let o{j} = {cur}; ");
+                        }
                         if late {
                             let gi = group_of[&j];
                             let rd = rdinfo(&groups[gi].0, c);
@@ -12940,6 +12994,19 @@ fn xf_on() -> bool {
 /// cluster whose only change is an unknown plane (X to known with equal value planes) does not mark its readers.
 fn xf_unsafe() -> bool {
     std::env::var_os("CARC_XF_UNSAFE").is_some()
+}
+
+/// v9-widet rules, default on; `CARC_NO_WIDET_<RULE>=1` (generation time) turns one off. Rules: `split` (narrowed change
+/// detection of the value plane of a wide split variable), `snap` (the entry copy of a narrowed output keeps only the compared
+/// ranges).
+pub(crate) fn widet_on(rule: &str) -> bool {
+    std::env::var_os(format!("CARC_NO_WIDET_{}", rule.to_uppercase())).is_none()
+}
+
+/// `CARC_WIDET_UNSAFE=<rule>` (generation time, UNSOUND, for the proof tests): `ranges` compares an empty range instead of
+/// the written ones of a narrowed output, so a cluster that changes it does not mark its readers.
+pub(crate) fn widet_unsafe(rule: &str) -> bool {
+    std::env::var("CARC_WIDET_UNSAFE").is_ok_and(|v| v.split(',').any(|r| r == rule))
 }
 
 fn trigger_expr(

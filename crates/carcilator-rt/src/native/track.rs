@@ -14,6 +14,33 @@ pub fn snap<T, const N: usize>(first: &T) -> [u8; N] {
     unsafe { std::ptr::read_unaligned(std::ptr::from_ref(first).cast::<[u8; N]>()) }
 }
 
+/// The `N` bytes at byte offset `off` of `p` (a wide value the cluster writes in one small range: only
+/// that range is saved at the entry, not the whole `[u64; K]`, whose by-value copy is a libc `memcpy`
+/// above 128 bytes). `N` is at most 128 (the caller decides), so the copy is inline loads and stores.
+/// v9-widet.
+#[inline(always)]
+pub fn snap_at<T, const N: usize>(p: &T, off: usize) -> [u8; N] {
+    debug_assert!(off + N <= std::mem::size_of::<T>());
+    // SAFETY: the generator emits `off + N <= size_of::<T>()` (a range of the value's own bytes), read
+    // unaligned as plain bytes.
+    unsafe {
+        std::ptr::read_unaligned(
+            std::ptr::from_ref(p)
+                .cast::<u8>()
+                .add(off)
+                .cast::<[u8; N]>(),
+        )
+    }
+}
+
+/// Do the `N` bytes at byte offset `off` of `p` differ from the saved `o` ([`snap_at`])?
+#[inline(always)]
+pub fn ne_at<T, const N: usize>(p: &T, off: usize, o: &[u8; N]) -> bool {
+    debug_assert!(off + N <= std::mem::size_of::<T>());
+    // SAFETY: as for `snap_at`; `o` is `N` bytes.
+    unsafe { ne_bytes(std::ptr::from_ref(p).cast::<u8>().add(off), o.as_ptr(), N) }
+}
+
 /// Do the bytes `lo..hi` of `a` and `b` (two values of one type) differ? (The pieces of a wide
 /// output whose readers are woken by byte range.) Branch-free for a constant range: 16-byte vector
 /// loads xor-ed and or-ed (the last one overlapping the previous when the length is not a multiple of
@@ -224,6 +251,26 @@ mod tests {
         s.e = 9;
         let m = diff(&before, &snap(&s.a));
         assert_ne!(m & (1 << 30), 0);
+    }
+
+    #[test]
+    fn snap_at_and_ne_at_see_exactly_the_saved_bytes() {
+        let mut v: [u64; 64] = std::array::from_fn(|i| (i as u64) * 0x0101_0101_0101_0101);
+        let (o3, o40): ([u8; 3], [u8; 40]) = (snap_at(&v, 261), snap_at(&v, 100));
+        assert!(!ne_at(&v, 261, &o3) && !ne_at(&v, 100, &o40));
+        // a byte outside both ranges changes: neither compare sees it
+        v[0] ^= 1;
+        v[63] ^= 1 << 56;
+        assert!(!ne_at(&v, 261, &o3) && !ne_at(&v, 100, &o40));
+        // every byte inside a range changes the compare of that range only
+        for k in 0..64 * 8 {
+            let mut w = v;
+            w[k / 8] ^= 0x10 << (8 * (k % 8));
+            assert_eq!(ne_at(&w, 261, &o3), (261..264).contains(&k), "byte {k}");
+            assert_eq!(ne_at(&w, 100, &o40), (100..140).contains(&k), "byte {k}");
+        }
+        // an empty range never differs
+        assert!(!ne_at(&v, 7, &snap_at::<_, 0>(&v, 7)));
     }
 
     #[test]

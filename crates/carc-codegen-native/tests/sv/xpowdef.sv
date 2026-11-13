@@ -11,7 +11,8 @@ module tb;
   integer e = 0;           // signed exponent, -2 .. 3
   logic [3:0] eu = 0;      // unsigned exponent
   integer zb = 0;          // base, 0 in a third of the cycles
-  integer ra, rb, rc, rd;
+  logic [4:0] eu2 = 0;     // unsigned exponent 0 .. 31: 4 ** 16 wraps to 0 at 32 bits, 2 ** 31 is the most negative integer
+  integer ra, rb, rc, rd, rf, rg;
   always_comb ra = (2 ** e) + ((n % 5 == 3) ? xs[0] : 0);
   always_comb rb = (zb ** e) + ((n % 5 == 3) ? xs[0] : 0);
   always_comb rc = (zb ** eu) + ((n % 5 == 3) ? xs[0] : 0);
@@ -19,15 +20,18 @@ module tb;
     rd = 0;
     for (int unsigned lvl = 0; lvl < 4; lvl++) rd = rd + ((2 ** lvl) - 1) * (n % 3) + ((n % 5 == 3) ? xs[lvl] : 0);
   end
+  always_comb rf = 4 ** eu2;
+  always_comb rg = (2 ** eu2) + ((n % 5 == 3) ? xs[1] : 0);
   always @(posedge clk) begin
     n <= n + 1;
+    eu2 <= n % 32;
     e <= (n % 6) - 2;
     eu <= n % 5;
     zb <= (n % 3 == 0) ? 0 : 3;
   end
   integer k = 0;
   always @(negedge clk) begin
-    $display("%0d e=%0d eu=%0d zb=%0d ra=%0d rb=%0d rc=%0d rd=%0d", n, e, eu, zb, ra, rb, rc, rd);
+    $display("%0d e=%0d eu=%0d zb=%0d ra=%0d rb=%0d rc=%0d rd=%0d rf=%0d rg=%0d", n, e, eu, zb, ra, rb, rc, rd, rf, rg);
     k = k + 1;
     if (k == 60) $finish;
   end

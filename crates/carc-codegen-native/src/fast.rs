@@ -9491,6 +9491,15 @@ fn poff(idx: Off, left: i32, right: i32, ew: i64) -> Off {
 }
 
 /// Helpers every generated crate includes.
+/// The pure prelude of the generated code; `CARC_NO_POW2=1` (generation time) compiles `powu` with the multiply loop for every base.
+pub(crate) fn prelude_pure() -> String {
+    if std::env::var_os("CARC_NO_POW2").is_some() {
+        PRELUDE_PURE.replace("const POW2: bool = true;", "const POW2: bool = false;")
+    } else {
+        PRELUDE_PURE.to_string()
+    }
+}
+
 pub(crate) const PRELUDE_PURE: &str = r#"
 #[inline(always)]
 pub fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
@@ -9590,6 +9599,7 @@ pub fn setb64_slow(v: u64, wv: u32, l: i64, w: u32, val: u64) -> u64 {
     }
     r
 }
+const POW2: bool = true;
 #[inline(always)]
 pub fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {
     // `a ** b` at the width of `a` (LRM 11.4.3, two-state: an X result is 0).
@@ -9609,6 +9619,19 @@ pub fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {
             return if b & 1 == 1 { m } else { 1 };
         }
         return 0;
+    }
+    // a power of two (`2 ** lvl`, the commonest base): one shift, no multiply loop (lane v9-opdhry; the TLB's `2 ** lvl` of cva6 spent
+    // 25 instructions per power). `a ** b = 2 ** (k * b)` wraps to 0 once `k * b >= wa` (`CARC_NO_POW2=1` at generation time keeps the loop: `prelude_pure`)
+    if POW2 && a != 0 && a & (a - 1) == 0 {
+        let k = a.trailing_zeros();
+        if k == 0 {
+            return 1 & m;
+        }
+        return if b < u128::from(wa) && u128::from(k) * b < u128::from(wa) {
+            (1u128 << (u128::from(k) * b)) & m
+        } else {
+            0
+        };
     }
     let (mut out, mut p, mut e) = (1u128, a, b);
     while e != 0 {

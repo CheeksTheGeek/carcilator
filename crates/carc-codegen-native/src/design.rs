@@ -1112,7 +1112,7 @@ pub(crate) fn push_static(
         }
         pre_rs = Some(format!(
             "{HEADER}{}{}",
-            crate::fast::PRELUDE_PURE,
+            crate::fast::prelude_pure(),
             crate::fast::prelude_wide()
         ));
         let _ = writeln!(s, "use {}_pre::*;", lay.prefix);
@@ -1120,7 +1120,7 @@ pub(crate) fn push_static(
             let _ = writeln!(s, "use {}_g{g}::*;", lay.prefix);
         }
     } else {
-        s.push_str(crate::fast::PRELUDE_PURE);
+        s.push_str(&crate::fast::prelude_pure());
         s.push_str(&crate::fast::prelude_wide());
         for c in p.def_code.values() {
             s.push_str(c);
@@ -1876,7 +1876,7 @@ fn emit_with(
         None => {
             if cx.typed {
                 // the integer helpers of the typed thread bodies (`bv`, `ub`, `selb`, `setb`)
-                s.push_str(crate::fast::PRELUDE_PURE);
+                s.push_str(&crate::fast::prelude_pure());
                 s.push_str(crate::fast::PRELUDE_TOP);
             }
             (Vec::new(), None)

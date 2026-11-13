@@ -2436,6 +2436,63 @@ fn array_reports_compare_eight_elements_at_a_time() {
     }
 }
 
+/// lane v9-xsched: a trigger on a bit that is a copy of a four-state bit (a gate output copied through a bus, a port) samples the
+/// source, so the clocked groups of the copies merge with the source's and the copy units leave the schedule when nothing else reads
+/// them (`carc_schedule::bitfwd` followed two-state chains only). A two-state copy of the clock (X and Z become 0) is not a copy: it keeps
+/// its own edges, and the data reader of the copies keeps its copy units. `CARC_NO_BITFWD_X=1` (generation time) keeps one trigger per copy.
+#[test]
+fn triggers_on_copies_of_four_state_bits_sample_the_source() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_BITFWD_X");
+    }
+    let name = "xbitfwd";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source().matches("let xg = ").count();
+    unsafe { std::env::set_var("CARC_NO_BITFWD_X", "1") };
+    let got_off = run_generated(&d, "xoff_bitfwd");
+    let off = last_source().matches("let xg = ").count();
+    unsafe { std::env::remove_var("CARC_NO_BITFWD_X") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on > 0 && on + 3 <= off,
+        "four-state copies still sampled: {on} samples with the rule, {off} without"
+    );
+}
+
+/// Without the readers of the copy tested (`CARC_BITFWD_X_UNSAFE=dropall`, unsound: the copy units of four-state bits leave the schedule
+/// although the data reader still reads them) the reader sees a stale copy: the reducer must see it.
+#[test]
+fn dropping_four_state_bit_copies_that_are_read_fails_the_bit_copy_reducer() {
+    let _env = env_lock();
+    let name = "xbitfwd";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_BITFWD_X_UNSAFE", "dropall");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdrop_bitfwd");
+    unsafe { std::env::remove_var("CARC_BITFWD_X_UNSAFE") };
+    assert_ne!(want, got, "{name}: dropping the copies changed nothing");
+}
+
 /// A dense round samples the triggers by the bare edge terms (`s.tpN = c` with no `dfr`/`xie` terms) and keeps the
 /// general text, with the deferred time-0 and initial-edge terms, behind one `xl(dfr || xie)` test; the dispatch words
 /// are raised by the trigger flags (`fw[w] |= (tN as u64)...`), not by a flag per group. `CARC_NO_TRIGSPLIT=1` and

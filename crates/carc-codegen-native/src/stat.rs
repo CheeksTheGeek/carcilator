@@ -3130,6 +3130,7 @@ fn plan_with(
     // clock network, `carc_schedule::bitfwd`) sample the source: same value at every sampling
     // point, so the same edges, and the clocked groups they start merge with the source's.
     let mut bit_alias_n = 0usize;
+    let mut xalias_n = 0usize;
     let mut bit_units: HashMap<UnitRef, usize> = HashMap::new();
     if insts.len() == 1
         && carc_schedule::bitfwd::enabled()
@@ -3195,15 +3196,37 @@ fn plan_with(
                         r.units.len()
                     );
                 }
-                if bcs.var_bits(r.var) != Some(1)
-                    || r.vars
-                        .iter()
-                        .any(|x| quad_w(d, top_def, carc_ir::VarId::new(*x)).is_some())
-                {
+                // The chain is all two-state variables, or (`CARC_NO_BITFWD_X=1` refuses) all native
+                // two-plane fields: a copy of a four-state bit moves both planes, so the sample of
+                // the source is the sample of the copy, unknown bit included (LRM 9.4.2 edges on X/Z
+                // are those of the source's).
+                let nq = r
+                    .vars
+                    .iter()
+                    .filter(|x| quad_w(d, top_def, carc_ir::VarId::new(**x)).is_some())
+                    .count();
+                // (an element type of an unpacked array counts: `wire [3:0] gc [1:0]` is a link of a chain)
+                let all_two = r.vars.iter().all(|x| {
+                    let mut ty = tdef.vars[carc_ir::VarId::new(*x)].ty;
+                    while let carc_ir::Type::Unpacked { elem, .. } = d.types.get(ty) {
+                        ty = *elem;
+                    }
+                    d.types.bits_info(ty).is_some_and(|i| !i.four_state)
+                });
+                let chain_ok = (nq == 0 && all_two)
+                    || (nq == r.vars.len() && carc_schedule::bitfwd::four_state_enabled());
+                if bcs.var_bits(r.var) != Some(1) || !chain_ok {
                     continue;
+                }
+                if nq > 0 && trig_q4[ti].is_some() {
+                    // the sample of a one-bit two-plane variable
+                    trig_q4[ti] = Some(1);
                 }
                 let new = canon(&format!("s.v{}", r.var));
                 if new != trig_cur[ti] {
+                    if nq > 0 {
+                        xalias_n += 1;
+                    }
                     if log && bit_alias_n < 8 {
                         eprintln!("BITALIAS t{ti} {} -> {new}", trig_cur[ti]);
                     }
@@ -3216,6 +3239,7 @@ fn plan_with(
             eprintln!("BITCOPY triggers aliased {bit_alias_n}");
         }
     }
+    crate::gate::note_xclock_aliased(xalias_n);
     if std::env::var_os("CARC_TRIG_LOG").is_some() {
         for (ti, t) in sch.triggers.iter().enumerate() {
             let inst = &insts[&t.unit.inst];
@@ -3779,6 +3803,15 @@ fn plan_with(
     // VPI planners keep every unit: `OBSERVE_ALL`).
     if !bit_units.is_empty() && !OBSERVE_ALL.with(|c| c.get()) && bit_alias_n > 0 {
         let key = |u: &UnitRef| (u.inst.index(), u.unit.index());
+        // `CARC_BITFWD_X_UNSAFE=dropall` (generation time, unsound, for the proof test): the copy units of
+        // four-state bits leave the schedule whether or not a unit still reads their destination.
+        if std::env::var("CARC_BITFWD_X_UNSAFE").is_ok_and(|v| v == "dropall") {
+            for (u, v) in &bit_units {
+                if quad_w(d, top_def, carc_ir::VarId::new(*v)).is_some() {
+                    dead.insert(key(u));
+                }
+            }
+        }
         let mut by_dst: BTreeMap<usize, Vec<UnitRef>> = BTreeMap::new();
         for (u, v) in &bit_units {
             by_dst.entry(*v).or_default().push(*u);

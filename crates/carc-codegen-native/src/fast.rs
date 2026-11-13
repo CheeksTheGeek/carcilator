@@ -8695,6 +8695,18 @@ impl<'a> Fast<'a> {
             }
             return Ok((format!("{pre}.v{v}"), qf_phys(l.root_w)));
         }
+        // An element of a four-state array held as two planes is stored packed (value below, unknown above, `qf_phys`
+        // bits): a change of either plane is a change of the element (LRM 9.4.2), so the sample is the packed element
+        // and has the physical width, not the logical one. A part of an element is not sampled.
+        if let Root::Arr(_, v, owner, _) = &l.root
+            && !self.whole_array(&l)
+            && let Some(qw) = quad_arr(self.d, *owner, VarId::new(*v))
+        {
+            if matches!(l.off, Off::Const(0)) && l.w == l.root_w {
+                return Ok((self.root_expr(&l.root, false), qf_phys(qw)));
+            }
+            return unsup("trigger on a part of a four-state array element");
+        }
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),
             Root::Arr(pre, v, owner, Off::Const(0)) if self.whole_array(&l) => {

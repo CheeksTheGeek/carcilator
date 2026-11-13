@@ -1,8 +1,8 @@
 // Waiters on elements of a native array that a clocked unit writes (lane v9-opx): the array is compared with the copy the
 // waiters were last told eight elements at a time; an element in a chunk, in the tail past the last full chunk, a change
 // that writes the old value back, and two elements of one chunk changing in one evaluation must each wake exactly the
-// waiters of that element. 37 elements: four full chunks and a tail of five. (Known, not pinned here: with an event-driven reader of
-// the array, both engines wake `@(mem[k])` on every store to the array, not only on a store to `mem[k]`.)
+// waiters of that element. 37 elements: four full chunks and a tail of five.
+// `always @(mem[k])` runs once per change of mem[k] (LRM 9.4.2): wakes 5 6 3 4 2 2 (lane v9-arrwk; it was 101 each).
 module tb;
   reg clk = 0;
   always #5 clk = ~clk;

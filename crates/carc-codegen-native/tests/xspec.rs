@@ -2363,7 +2363,14 @@ fn array_reports_compare_eight_elements_at_a_time() {
     // every store to the array (100 clock edges, elements in every chunk and in the tail) is reported: a store the scan
     // missed would lower a count; the element-wise scan is the reference
     assert_eq!(chunked, plain);
-    assert!(chunked.contains("wakes "), "{chunked}");
+    // lane v9-arrwk: `always @(mem[k])` waits for a change of the value of `mem[k]` (LRM 9.4.2), not for a store to the
+    // array: 5 to 6 wakes in 100 clocks (the base woke every one of them on every clock: 101), as the interpreter
+    assert_eq!(
+        chunked,
+        interp_x(&d).1,
+        "native differs from the interpreter"
+    );
+    assert!(chunked.contains("wakes 5 6 3 4 2 2\n"), "{chunked}");
     for line in [
         "mem[32] >= 2",
         "mem[36] >= 37",
@@ -2371,5 +2378,56 @@ fn array_reports_compare_eight_elements_at_a_time() {
         "mem[7]  >= 9",
     ] {
         assert!(chunked.contains(line), "no resume of `{line}`: {chunked}");
+    }
+}
+
+/// Lane v9-arrwk: a level-sensitive unit (`always @(mem[k])`) runs once per change of the value of its event expression
+/// (LRM 9.4.2). Its wrapper compares the terms with the values of the last run; a cluster of dual (fast and four-state)
+/// units used to call the `_f` body without that wrapper, so the unit ran every time its cluster did (101 runs where
+/// the LRM and the interpreter give 5). `CARC_NO_LEVEL_GUARD=1` (generation time) restores the old cluster.
+#[test]
+fn level_events_on_array_elements_run_once_per_change() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrsync.sv");
+    let d = elaborate_with(&path, true, false);
+    unsafe { std::env::set_var("CARC_NO_LEVEL_GUARD", "1") };
+    let old = run_generated(&d, "xarrsync_noguard").1;
+    unsafe { std::env::remove_var("CARC_NO_LEVEL_GUARD") };
+    assert!(
+        old.contains("wakes 101 101 101 101 101 101"),
+        "the switch no longer restores the unguarded cluster: {old}"
+    );
+    let new = run_generated(&d, "xarrsync_guard").1;
+    assert!(new.contains("wakes 5 6 3 4 2 2\n"), "{new}");
+    // the same design in the two-state model (`--two-state`)
+    let two = elaborate_with(&path, false, false);
+    let got = run_generated(&two, "xarrsync_2s");
+    assert_eq!(got, interp_x(&two));
+    assert!(got.1.contains("wakes 5 6 3 4 2 2\n"), "{}", got.1);
+}
+
+/// Lane v9-arrwk: `always @(mem[k])` over unpacked arrays of 8, 32, 64, 100 and 200-bit elements, two- and four-state,
+/// with constant and run-time indexes, and over an element of a packed array. A four-state element is stored as two
+/// planes in one packed word (`qf_phys` bits wide): the level term's sample used to be typed with the logical width, so
+/// 32-bit and 64-bit four-state elements failed `rustc` (E0308, `lp<N>_0 = c0` with `u32`/`u64`/`u128`).
+#[test]
+fn level_events_on_array_elements_of_every_width() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrlevel.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, if four { "xarrlevel4" } else { "xarrlevel2" });
+        assert_eq!(want, got, "four_state {four}: native differs from the interpreter");
+        // four-state: X to 0 by the `initial` loop is one more change of each `logic` element
+        let lines = if four {
+            ["m 17 17 17 17\n", "l 1 18 18 18 18\n", "pk 18 "]
+        } else {
+            ["m 17 17 17 17\n", "l 0 17 17 17 17\n", "pk 17 "]
+        };
+        for line in lines {
+            assert!(got.1.contains(line), "four_state {four}: no `{line}` in {}", got.1);
+        }
     }
 }

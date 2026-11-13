@@ -7094,6 +7094,19 @@ fn plan_with(
                     }
                     return None;
                 }
+                // A level-sensitive unit (`always @(mem[k])`) runs once per change of its event terms (LRM 9.4.2): its
+                // wrapper compares the terms with the values of the last run, and the inlined fast body would not.
+                // `CARC_NO_LEVEL_GUARD=1` (generation time) restores the unguarded fast branch for an A/B run.
+                if level_info.contains_key(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
+                {
+                    if log {
+                        eprintln!(
+                            "carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} is level-sensitive",
+                            key.0, key.1
+                        );
+                    }
+                    return None;
+                }
                 match dual_info.get(&key) {
                     Some(r) if !r.bail || r.fbody.is_some() => {
                         any_bail |= r.bail;
@@ -9511,6 +9524,13 @@ fn plan_with(
                     };
                     let key = (insts[&u.inst].def.index(), u.unit.index());
                     if u.inst != top {
+                        eligible = false;
+                        break;
+                    }
+                    // a level-sensitive unit's wrapper holds the compare of its event terms (see `dual_plan`)
+                    if level_info.contains_key(&key)
+                        && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
+                    {
                         eligible = false;
                         break;
                     }

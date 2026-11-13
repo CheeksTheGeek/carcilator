@@ -2689,3 +2689,60 @@ fn an_empty_compare_range_fails_the_wide_split_reducer() {
     unsafe { std::env::remove_var("CARC_WIDET_UNSAFE") };
     assert_ne!(want, got, "{name}: the empty range changed nothing");
 }
+
+/// Lane v9-c906: a part-select store of a typed value into one element of a four-state array by an event-driven process (the
+/// testbench loader `mem[i][7:0] = x`) writes the selected bits of the element's planes in place instead of reading the element
+/// into a `BitVec`, merging and converting it back (`CARC_NO_DYNQ_ELEMBITS=1` is the `BitVec` store). Native equals the
+/// interpreter; the two stores give the same output (whole-element, nibble, bit, run-time offset, X/Z values, index out of
+/// range or unknown, a select reaching outside the element).
+#[test]
+fn part_select_stores_into_array_elements_write_the_planes_in_place() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_DYNQ_ELEMBITS");
+        std::env::remove_var("CARC_DYNQ_ELEMBITS_UNSAFE");
+        std::env::set_var("CARC_XB_CHECK", "1");
+    }
+    let name = "xelembits";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: no X or Z in the output:\n{}",
+        got.1
+    );
+    let fast = last_source().matches(".set_slice(lb, &nv)").count();
+    unsafe { std::env::set_var("CARC_NO_DYNQ_ELEMBITS", "1") };
+    let d = elaborate_with(&path, true, false);
+    let off = run_generated(&d, "xelembits_off");
+    let old = last_source().matches(".set_slice(lb, &nv)").count();
+    unsafe { std::env::remove_var("CARC_NO_DYNQ_ELEMBITS") };
+    assert_eq!(got, off, "{name}: the BitVec store gives another output");
+    assert!(
+        fast < old,
+        "{fast} BitVec element stores with the rule, {old} without it: the rule changed nothing"
+    );
+}
+
+/// With the selected bits always landing at bit 0 (`CARC_DYNQ_ELEMBITS_UNSAFE=1`, unsound) the store of a nibble or a bit into
+/// an element is wrong: the reducer must see it.
+#[test]
+fn a_part_select_store_that_ignores_the_offset_fails_the_element_reducer() {
+    let _env = env_lock();
+    let name = "xelembits";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_DYNQ_ELEMBITS_UNSAFE", "1");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xelembits_unsafe");
+    unsafe { std::env::remove_var("CARC_DYNQ_ELEMBITS_UNSAFE") };
+    assert_ne!(want, got, "{name}: ignoring the offset changed nothing");
+}

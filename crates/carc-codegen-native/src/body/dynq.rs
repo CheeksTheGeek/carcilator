@@ -433,7 +433,13 @@ impl<'a, 'b> Em<'a, 'b> {
         let def = self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
             .def
             .index();
-        if pr.narr && (pr.elems.len() != 1 || pr.lsb.is_some()) {
+        // one element of an array: a blocking store may select bits of it (the testbench loader `mem[i][7:0] = x`, lane
+        // v9-c906: the element is read, merged and written back as two planes in place, no `BitVec`); a bit of an element
+        // queued for the NBA region takes the generic store (`CARC_NO_DYNQ_ELEMBITS=1`: the generic store for both)
+        if pr.narr
+            && (pr.elems.len() != 1
+                || (pr.lsb.is_some() && (nba || std::env::var_os("CARC_NO_DYNQ_ELEMBITS").is_some())))
+        {
             return Ok(false);
         }
         // a forced variable takes the generic store, which puts the forced bits back; a variable the
@@ -462,6 +468,12 @@ impl<'a, 'b> Em<'a, 'b> {
         // a scalar of the top struct the plan splits is two fields (`qv<N>`, `qx<N>`, lane v8-xsplit): both planes are
         // written in place and the X-present bitmap follows
         let split = !pr.narr && crate::fast::qsplit_w(i).is_some();
+        // reducer instrument (`tests/xspec.rs`): the selected bits land at bit 0 whatever the select says
+        let lbn = if pr.narr && std::env::var_os("CARC_DYNQ_ELEMBITS_UNSAFE").is_some() {
+            "0i64"
+        } else {
+            "lb"
+        };
         let store = match (&pr.lsb, packed) {
             (None, true) if split => qfield::write_split("w.sd", i, "q"),
             (None, false) if split => qfield::write_planes("w.sd", i, "q"),
@@ -469,8 +481,8 @@ impl<'a, 'b> Em<'a, 'b> {
             (Some(_), false) if split => qfield::write_planes_bits("w.sd", i, qw, "lb", "q"),
             (None, true) => qfield::write_packed(&cell, qw, "q"),
             (None, false) => qfield::write_limbs(&cell, "q"),
-            (Some(_), true) => qfield::write_packed_bits(&cell, qw, "lb", "q"),
-            (Some(_), false) => qfield::write_limbs_bits(&cell, qw, "lb", "q"),
+            (Some(_), true) => qfield::write_packed_bits(&cell, qw, lbn, "q"),
+            (Some(_), false) => qfield::write_limbs_bits(&cell, qw, lbn, "q"),
         };
         let dirty = if self.cx.dirty.contains(&(c as usize)) {
             format!(" k.dirty_in({c});")

@@ -11891,18 +11891,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let chunk = std::env::var_os("CARC_NO_ARRSYNC_CHUNK").is_none() && a.len >= 16;
         if chunk {
             let full = a.len / 8 * 8;
-            // integer elements: the OR of the eight differences (it vectorises); wide elements are arrays: a slice compare
-            let cmp = if a.ew <= 128 || a.qw.is_some() {
-                format!(
-                    "({}) != 0",
-                    (0..8)
-                        .map(|j| format!("(s.v{v}[b + {j}] ^ s.np{v}[b + {j}])"))
-                        .collect::<Vec<_>>()
-                        .join(" | ")
-                )
-            } else {
-                format!("s.v{v}[b..b + 8] != s.np{v}[b..b + 8]")
-            };
+            let cmp = format!("s.v{v}[b..b + 8] != s.np{v}[b..b + 8]");
             let _ = write!(
                 code,
                 "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for c in 0..{nc}usize {{\n        let b = c * 8;\n        if {cmp} {{\n            for e in b..b + 8 {{\n                let x = s.v{v}[e];\n                if x != s.np{v}[e] {{\n                    s.np{v}[e] = x;\n                    if k.watched({v}) {{ {notify} }}\n                }}\n            }}\n        }}\n    }}\n    for e in {full}usize..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",

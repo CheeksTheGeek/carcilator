@@ -1,0 +1,6 @@
+# probe std_randomize_assoc
+PASS 18.12.assoc-randomize-succeeds
+PASS 18.12.assoc-keys-unchanged
+PASS 18.12.assoc-string-keys
+PASS 18.12.assoc-values-are-random
+PASS 18.12.assoc-wide-element-uses-all-bits

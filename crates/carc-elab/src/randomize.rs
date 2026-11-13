@@ -5019,6 +5019,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Array(Place, TypeId, u32, u32),
         }
         let mut targets: Vec<T> = Vec::new();
+        let mut assoc_targets: Vec<(Place, TypeId, u32)> = Vec::new();
         for a in ops {
             let target = if a.kind() == EK::Assignment {
                 a.left().unwrap_or(*a)
@@ -5160,6 +5161,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 );
                 continue;
             }
+            // an associative array of integral elements, with no inline constraints: every
+            // existing element gets a new random value, the keys stay (18.12)
+            if tt.canonical().is_associative_array()
+                && e.randomize_inline_constraints().is_none()
+                && let Some(el) = tt.canonical().element_type()
+                && let Some((aw, _)) = geom(&el)
+                && aw <= MAXW
+                && let Some((place, pty)) = self.place(target)
+                && self.assoc_types(pty).is_some()
+            {
+                assoc_targets.push((place, pty, aw));
+                continue;
+            }
             let Some((w, s)) = geom(&tt) else {
                 self.unsup(
                     target.source_range(),
@@ -5264,6 +5278,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.write(place, v, WriteKind::Blocking);
                 }
             }
+        }
+        for (place, pty, aw) in assoc_targets {
+            let Some((elem, key, _)) = self.assoc_types(pty) else {
+                continue;
+            };
+            self.assoc_each(&place, key, |s, k, _| {
+                let ep = BodyBuilder::index(place.clone(), k);
+                let vt = s.b.types().bits(aw, false, false);
+                let ut = s.b.types().bits(32, false, false);
+                let mut acc = s.b.uint(aw, 0);
+                for chunk in 0..aw.div_ceil(32) {
+                    let r = s.sys_emit(ut, SysFn::Urandom, vec![]);
+                    let r = s.convert(r, vt);
+                    let sh = s.b.uint(32, u64::from(32 * chunk));
+                    let r = s.b.bin(carc_ir::BinOp::Shl, r, sh);
+                    acc = s.b.bin(carc_ir::BinOp::Or, acc, r);
+                }
+                let v = s.convert(acc, elem);
+                s.b.write(ep, v, WriteKind::Blocking);
+            });
         }
         self.b.jump(done);
         self.b.switch_to(done);

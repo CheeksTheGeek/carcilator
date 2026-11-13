@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 module chip_sim_tb;
+  `define TOP u_dut.top_earlgrey
   // Clock and Reset
   logic clk_i = 0;
   logic rst_ni = 1;
@@ -136,7 +137,18 @@ module chip_sim_tb;
   `undef RV_CORE_IBEX
   `undef SIM_SRAM_IF
 
+  // v9-otboot testbench fix (RTLMeter source untouched): the flash macro model's memories (`prim_ram_1p` -> `logic [W-1:0] mem [D]`)
+  // are never written for the info pages (flash lcmgr's seed pages) or past the program image, so a four-state simulator starts them at X
+  // (LRM 6.8: variables of 4-state types, array elements included, default to X) where Verilator's two-state start gives 0.
+  // flash_ctrl's init reads the seed info pages (StReadSeeds) and never finishes on X data. Zero them (Verilator's start value) before the
+  // image is loaded.
+  `define FZ(bk, ty) for (int i = 0; i < $size(`TOP.u_flash_ctrl.u_eflash.u_flash.gen_generic.u_impl_generic.gen_prim_flash_banks[bk].u_prim_flash_bank.gen_info_types[ty].u_info_mem.gen_generic.u_impl_generic.mem); i++) \
+    `TOP.u_flash_ctrl.u_eflash.u_flash.gen_generic.u_impl_generic.gen_prim_flash_banks[bk].u_prim_flash_bank.gen_info_types[ty].u_info_mem.gen_generic.u_impl_generic.mem[i] = '0;
+  `define FD(bk) for (int i = 0; i < $size(`TOP.u_flash_ctrl.u_eflash.u_flash.gen_generic.u_impl_generic.gen_prim_flash_banks[bk].u_prim_flash_bank.u_mem.gen_generic.u_impl_generic.mem); i++) \
+    `TOP.u_flash_ctrl.u_eflash.u_flash.gen_generic.u_impl_generic.gen_prim_flash_banks[bk].u_prim_flash_bank.u_mem.gen_generic.u_impl_generic.mem[i] = '0;
   initial begin
+    `FZ(0, 0) `FZ(0, 1) `FZ(0, 2) `FZ(1, 0) `FZ(1, 1) `FZ(1, 2)
+    `FD(0) `FD(1)
     $readmemh(
       "rom.vmem",
       u_dut.top_earlgrey.u_rom_ctrl.gen_rom_scramble_enabled.u_rom.u_rom
@@ -207,7 +219,6 @@ module chip_sim_tb;
   // v9-otboot probes (`+probe2`): value-change monitors (X included, first 30 changes each) of the reset/clock tree of the
   // X register files and of pwrmgr's slow FSM, plus snapshots of `u_dut.cnt` and the FSMs at fixed times.
   bit p2 = $test$plusargs("probe2");
-  `define TOP u_dut.top_earlgrey
   `define RM `TOP.u_rstmgr_aon
   `define PM `TOP.u_pwrmgr_aon
   `define MON(name, sig, lim = 30) \
@@ -269,6 +280,17 @@ module chip_sim_tb;
   `MON(scr_cmd,    `SCR.cmd_i, 80)
   `MON(scr_vin,    `SCR.valid_i, 80)
   `MON(scr_ready,  `SCR.ready_o, 80)
+
+  `MON(pc_cnt,     `SCR.u_prim_count.cnt_o, 80)
+  `MON(pc_err,     `SCR.u_prim_count.err_o, 80)
+  `MON(pc_clr,     `SCR.u_prim_count.clr_i, 80)
+  `MON(pc_incr,    `SCR.u_prim_count.incr_en_i, 80)
+  `MON(scr_clk,    `SCR.clk_i, 6)
+  `MON(scr_rst,    `SCR.rst_ni, 40)
+  `MON(scr_cnt_clr, `SCR.cnt_clr, 80)
+  `MON(scr_cnt_en, `SCR.cnt_en, 80)
+  `MON(scr_cnt_err, `SCR.cnt_err, 80)
+  `MON(scr_idx,    `SCR.idx_state_q, 80)
   initial if (p2) begin
     $display("SNAP0 t=%0t cnt=%b clk_aon=%b", $time, u_dut.cnt, u_dut.clk_aon);
     #50  $display("SNAP50 t=%0t cnt=%b clk_aon=%b", $time, u_dut.cnt, u_dut.clk_aon);

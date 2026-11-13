@@ -90,3 +90,26 @@ fn fatal_level_zero_prints_only_the_message() {
         assert!(one.contains("Verilog $stop"), "native={native}: {one}");
     }
 }
+
+/// 20.2: level 1 prints the location and the simulation time, level 2 adds the statistics
+/// (wall time, speed, cpu time, memory); the same for `$fatal(1|2)`.
+#[test]
+fn finish_levels_one_and_two_differ_in_statistics() {
+    for native in [false, true] {
+        let one = run_sv(native, &[], "finish_level1.sv");
+        assert!(one.contains("Verilog $finish"), "native={native}: {one}");
+        assert!(one.contains("$finish at"), "native={native}: {one}");
+        assert!(!one.contains("walltime"), "native={native}: {one}");
+        assert!(!one.contains("allocated"), "native={native}: {one}");
+        let two = run_sv(native, &[], "finish_level2.sv");
+        assert!(two.contains("Verilog $finish"), "native={native}: {two}");
+        assert!(two.contains("walltime"), "native={native}: {two}");
+        assert!(two.contains("allocated"), "native={native}: {two}");
+        let f1 = run_sv(native, &[], "fatal_level1.sv");
+        assert!(f1.contains("Verilog $stop"), "native={native}: {f1}");
+        assert!(!f1.contains("walltime"), "native={native}: {f1}");
+        let f2 = run_sv(native, &[], "fatal_level2.sv");
+        assert!(f2.contains("Verilog $stop"), "native={native}: {f2}");
+        assert!(f2.contains("walltime"), "native={native}: {f2}");
+    }
+}

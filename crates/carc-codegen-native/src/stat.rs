@@ -4840,7 +4840,7 @@ fn plan_with(
                 let ws: Vec<String> = words.iter().map(|w| format!("{w:#x}")).collect();
                 // (the counters of set bits per tested set: `XCX_F`/`XCX_I` are replaced when the sets are known)
                 let cx = if crate::fast::xcount_on() {
-                    "    pub cx: [u32; /*XCX_N*/],\n"
+                    "    pub cx: [/*XCX_T*/; /*XCX_N*/],\n"
                 } else {
                     ""
                 };
@@ -8363,6 +8363,54 @@ fn plan_with(
     {
         *src = n;
     }
+    if let Some(path) = std::env::var_os("CARC_LAYOUT_DUMP")
+        && !ios.is_empty()
+    {
+        // measurement: rank/hot of every variable and the reads/writes of every cluster, for offline layout studies
+        let mut t = String::new();
+        let mut vs: Vec<_> = layout_rank.iter().collect();
+        vs.sort();
+        for (v, r) in vs {
+            let _ = writeln!(t, "R {v} {r} {}", u8::from(layout_hot.contains(v)));
+        }
+        for (c, ch) in ios.chunks(cs.max(1)).enumerate() {
+            let rd: BTreeSet<usize> = ch
+                .iter()
+                .flat_map(|io| io.0.iter())
+                .filter_map(|x| var_of(x))
+                .collect();
+            let wr: BTreeSet<usize> = ch
+                .iter()
+                .flat_map(|io| io.1.iter())
+                .filter_map(|x| var_of(x))
+                .collect();
+            let j = |s: &BTreeSet<usize>| {
+                s.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let _ = writeln!(t, "C {c} {} ; {}", j(&rd), j(&wr));
+        }
+        let _ = std::fs::write(path, t);
+    }
+    if std::env::var_os("CARC_LAYOUT_STATS").is_some()
+        && !ios.is_empty()
+        && let Some(src) = def_code.get(&tdi)
+    {
+        let clusters: Vec<Vec<usize>> = ios
+            .chunks(cs.max(1))
+            .map(|c| {
+                c.iter()
+                    .flat_map(|io| io.0.iter().chain(io.1.iter()))
+                    .filter_map(|x| var_of(x))
+                    .collect()
+            })
+            .collect();
+        if let Some(t) = crate::fieldorder::layout_stats(src, tdi, &clusters) {
+            eprintln!("{t}");
+        }
+    }
     if let Some(src) = def_code.get_mut(&tdi) {
         if dirty_readers.is_some() {
             *src = src.replacen(
@@ -10811,6 +10859,26 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let nbits = crate::fast::xb_words() * 8;
         let xs_sets = xs.sets();
         let n = xs_sets.len();
+        // a counter never exceeds the number of bits of its set: the narrowest integer that holds the largest set
+        // (`CARC_NO_CX_NARROW=1` keeps `u32`; the counters are touched by every cluster entry, so their lines are hot)
+        let max_bits: usize = xs_sets
+            .iter()
+            .map(|set| {
+                set.iter()
+                    .map(|(_, m)| m.count_ones() as usize)
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(0);
+        let cxt = if std::env::var_os("CARC_NO_CX_NARROW").is_some()
+            || max_bits > usize::from(u16::MAX)
+        {
+            "u32"
+        } else if max_bits > usize::from(u8::MAX) {
+            "u16"
+        } else {
+            "u8"
+        };
         let init = if crate::ty::x_init() {
             // every variable starts unknown: each counter starts at the number of bits of its set that name a variable
             let live: BTreeSet<usize> = crate::fast::qsplit_vars()
@@ -10836,10 +10904,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 .collect();
             format!("[{}]", cs.join(", "))
         } else {
-            format!("[0u32; {n}]")
+            format!("[0{cxt}; {n}]")
         };
         if let Some(t) = def_code.get_mut(&tdi) {
             *t = t
+                .replacen("/*XCX_T*/", cxt, 1)
                 .replacen("/*XCX_N*/", &n.to_string(), 1)
                 .replacen("/*XCX_I*/", &init, 1);
         }
@@ -10894,7 +10963,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     .collect();
                 let _ = writeln!(
                     body,
-                    "    carcilator_rt::native::quad::xb_verify_set(&s.xb, &[{}], s.cx[{}], what);",
+                    "    carcilator_rt::native::quad::xb_verify_set(&s.xb, &[{}], s.cx[{}] as u32, what);",
                     bits.join(", "),
                     c * 128 + j
                 );

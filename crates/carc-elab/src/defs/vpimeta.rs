@@ -131,7 +131,15 @@ impl<'d> P1<'d> {
         let c = t.canonical();
         // A class typespec is named by its class (37.32); other built-in types have no name.
         let name = if t.is_alias() || c.is_class() {
-            Some(if t.is_alias() { t.as_symbol() } else { c.as_symbol() }.name().to_string())
+            Some(
+                if t.is_alias() {
+                    t.as_symbol()
+                } else {
+                    c.as_symbol()
+                }
+                .name()
+                .to_string(),
+            )
         } else {
             None
         };
@@ -278,15 +286,17 @@ impl<'d> P1<'d> {
             // of the 4 x 3 array of `unparrtype` has both; `vpiElemTypespec` unwinds one level.
             let mut leaf = c;
             while leaf.is_unpacked_array() {
-                o.ranges.push(if leaf.is_associative_array()
-                    || leaf.is_queue()
-                    || leaf.is_dynamically_sized_array()
-                {
-                    EMPTY
-                } else {
-                    let r = leaf.fixed_unpacked_array_range();
-                    (r.left, r.right)
-                });
+                o.ranges.push(
+                    if leaf.is_associative_array()
+                        || leaf.is_queue()
+                        || leaf.is_dynamically_sized_array()
+                    {
+                        EMPTY
+                    } else {
+                        let r = leaf.fixed_unpacked_array_range();
+                        (r.left, r.right)
+                    },
+                );
                 match leaf.element_type() {
                     Some(e) => leaf = e,
                     None => break,
@@ -335,7 +345,13 @@ impl<'d> P1<'d> {
     }
 
     /// An assertion object (37.49): `assert`/`assume`/`cover`/`restrict` property or the immediate forms.
-    fn vpi_assertion(&mut self, di: usize, prefix: &str, name: Option<String>, st: &sv_lang::Statement<'d>) {
+    fn vpi_assertion(
+        &mut self,
+        di: usize,
+        prefix: &str,
+        name: Option<String>,
+        st: &sv_lang::Statement<'d>,
+    ) {
         use sv_lang::AssertionKind as A;
         let concurrent = st.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion;
         let Some(kind) = st.assertion_kind() else {
@@ -359,8 +375,13 @@ impl<'d> P1<'d> {
             o.ints.push((VPI_IS_COVER_SEQUENCE, 1));
         }
         // The static source location (39.3.2): file, line and column of the statement.
-        if let Some(l) = self.design.session().resolve_location(st.source_range().start) {
-            o.strs.push((VPI_FILE, carc_front::compile::display_name(&l.file)));
+        if let Some(l) = self
+            .design
+            .session()
+            .resolve_location(st.source_range().start)
+        {
+            o.strs
+                .push((VPI_FILE, carc_front::compile::display_name(&l.file)));
             o.ints.push((VPI_LINE_NO, l.line as i32));
             o.ints.push((VPI_START_LINE, l.line as i32));
             o.ints.push((VPI_COLUMN, l.column as i32));
@@ -371,13 +392,23 @@ impl<'d> P1<'d> {
 
     /// Is the statement block `m` the label of an assertion statement (`name: assert property ...`)?
     fn vpi_label_of_assertion(&self, m: &SSym<'d>) -> bool {
-        self.trees.iter().find_map(|t| m.syntax(t)).is_some_and(|n| {
-            let k = format!("{:?}", n.kind());
-            k.ends_with("Statement")
-                && ["Assert", "Assume", "Cover", "Restrict", "Expect", "Immediate"]
+        self.trees
+            .iter()
+            .find_map(|t| m.syntax(t))
+            .is_some_and(|n| {
+                let k = format!("{:?}", n.kind());
+                k.ends_with("Statement")
+                    && [
+                        "Assert",
+                        "Assume",
+                        "Cover",
+                        "Restrict",
+                        "Expect",
+                        "Immediate",
+                    ]
                     .iter()
                     .any(|p| k.starts_with(p))
-        })
+            })
     }
 
     /// The ports of instance `inst` (now `child`) that connect to a whole variable or net of `body`:
@@ -448,7 +479,12 @@ impl<'d> P1<'d> {
     /// The typedefs (37.25, `vpiTypedef` iteration) and the other scope items of definition `di`:
     /// scope markers (named blocks, tasks, functions, clocking blocks: 37.12), named events (37.27),
     /// modports (37.7), property, sequence and let declarations, nettypes and class definitions.
-    pub(super) fn vpi_collect(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
+    pub(super) fn vpi_collect(
+        &mut self,
+        di: usize,
+        body: SSym<'d>,
+        members: &[(SSym<'d>, String)],
+    ) {
         use sv_lang::ArgumentDirection as D;
         let dir_of = |d: D| match d {
             D::In => 1,
@@ -472,7 +508,10 @@ impl<'d> P1<'d> {
                 eprintln!(
                     "vpi-dump def{di} {:?} {name:?} prefix={prefix:?} syntax={:?}",
                     m.kind(),
-                    self.trees.iter().find_map(|t| m.syntax(t)).map(|n| n.kind())
+                    self.trees
+                        .iter()
+                        .find_map(|t| m.syntax(t))
+                        .map(|n| n.kind())
                 );
             }
             match m.kind() {
@@ -522,7 +561,12 @@ impl<'d> P1<'d> {
                         continue;
                     };
                     let task = m.subroutine_kind() == Some(sv_lang::SubroutineKind::Task);
-                    self.vpi_item(di, &key, -1, if task { VPI_TASK } else { VPI_FUNCTION } as u32);
+                    self.vpi_item(
+                        di,
+                        &key,
+                        -1,
+                        if task { VPI_TASK } else { VPI_FUNCTION } as u32,
+                    );
                     // The formal arguments are the `io decl`s of the task or function (37.13).
                     let mut decls = Vec::new();
                     for a in m.subroutine_arguments() {
@@ -543,7 +587,9 @@ impl<'d> P1<'d> {
                         self.vpi_item(di, &key, VPI_IODECL, d);
                     }
                     // A task or function of an interface is also an `interface tf decl` (37.8).
-                    if self.out.defs[carc_ir::id::<carc_ir::DefId>(di)].kind == carc_ir::DefKind::Interface {
+                    if self.out.defs[carc_ir::id::<carc_ir::DefId>(di)].kind
+                        == carc_ir::DefKind::Interface
+                    {
                         let o = self.vpi_push(VpiObj {
                             ty: VPI_INTERFACE_TF_DECL,
                             name: Some(name),
@@ -567,7 +613,11 @@ impl<'d> P1<'d> {
                     }
                     let canon = leaf.canonical();
                     if dims.is_empty() && (canon.is_class() || canon.is_virtual_interface()) {
-                        let ty = if canon.is_class() { VPI_CLASS_VAR } else { VPI_VIRTUAL_INTERFACE_VAR };
+                        let ty = if canon.is_class() {
+                            VPI_CLASS_VAR
+                        } else {
+                            VPI_VIRTUAL_INTERFACE_VAR
+                        };
                         let ts = self.vpi_ts(t);
                         let o = self.vpi_push(VpiObj {
                             ty,
@@ -594,7 +644,11 @@ impl<'d> P1<'d> {
                     } else if canon.is_event() {
                         let ts = self.vpi_ts(t);
                         let o = self.vpi_push(VpiObj {
-                            ty: if dims.is_empty() { VPI_NAMED_EVENT } else { VPI_NAMED_EVENT_ARRAY },
+                            ty: if dims.is_empty() {
+                                VPI_NAMED_EVENT
+                            } else {
+                                VPI_NAMED_EVENT_ARRAY
+                            },
                             name: Some(name),
                             rels: vec![(VPI_TYPESPEC, ts)],
                             ranges: dims.clone(),
@@ -603,7 +657,11 @@ impl<'d> P1<'d> {
                         self.vpi_item(
                             di,
                             prefix,
-                            if dims.is_empty() { VPI_NAMED_EVENT } else { VPI_NAMED_EVENT_ARRAY },
+                            if dims.is_empty() {
+                                VPI_NAMED_EVENT
+                            } else {
+                                VPI_NAMED_EVENT_ARRAY
+                            },
                             o,
                         );
                     }
@@ -628,7 +686,12 @@ impl<'d> P1<'d> {
                     });
                     self.vpi_item(di, prefix, VPI_MODPORT, o);
                 }
-                YK::Property | YK::Sequence | YK::LetDecl | YK::NetType | YK::ClassType | YK::GenericClassDef
+                YK::Property
+                | YK::Sequence
+                | YK::LetDecl
+                | YK::NetType
+                | YK::ClassType
+                | YK::GenericClassDef
                     if !name.is_empty() =>
                 {
                     let ty = match m.kind() {
@@ -668,10 +731,10 @@ impl<'d> P1<'d> {
                     // A gate (`vpiGate`) or a user-defined primitive (`vpiUdp`), told by the keyword.
                     let kw = crate::prim::keyword(&self.trees, *m).unwrap_or_default();
                     const PRIMS: [&str; 26] = [
-                        "and", "nand", "nor", "or", "xor", "xnor", "buf", "not", "bufif0", "bufif1",
-                        "notif0", "notif1", "nmos", "pmos", "cmos", "rnmos", "rpmos", "rcmos",
-                        "rtran", "rtranif0", "rtranif1", "tran", "tranif0", "tranif1", "pullup",
-                        "pulldown",
+                        "and", "nand", "nor", "or", "xor", "xnor", "buf", "not", "bufif0",
+                        "bufif1", "notif0", "notif1", "nmos", "pmos", "cmos", "rnmos", "rpmos",
+                        "rcmos", "rtran", "rtranif0", "rtranif1", "tran", "tranif0", "tranif1",
+                        "pullup", "pulldown",
                     ];
                     let mut o = VpiObj {
                         name: (!name.is_empty()).then_some(name),
@@ -715,7 +778,8 @@ impl<'d> P1<'d> {
 fn find_assertion<'d>(st: &sv_lang::Statement<'d>) -> Option<sv_lang::Statement<'d>> {
     if matches!(
         st.kind(),
-        sv_lang_kinds::StatementKind::ImmediateAssertion | sv_lang_kinds::StatementKind::ConcurrentAssertion
+        sv_lang_kinds::StatementKind::ImmediateAssertion
+            | sv_lang_kinds::StatementKind::ConcurrentAssertion
     ) {
         return Some(*st);
     }

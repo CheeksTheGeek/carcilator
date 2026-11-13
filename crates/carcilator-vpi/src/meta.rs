@@ -40,7 +40,11 @@ fn var_typespec(t: &vpi::Table, v: &VarH) -> vpiHandle {
     };
     let scope = t.vars[v.var].scope;
     for _ in 0..v.n_idx {
-        match t.objs[o as usize].rels.iter().find(|r| r.0 == vpiElemTypespec) {
+        match t.objs[o as usize]
+            .rels
+            .iter()
+            .find(|r| r.0 == vpiElemTypespec)
+        {
             Some(r) => o = r.1,
             None => return null(),
         }
@@ -55,7 +59,9 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
         Kind::Var(v) if ty == vpiTypespec => Some(var_typespec(&t, v)),
         // 37.28 detail 5: a value parameter without an explicit range has no vpiLeftRange/vpiRightRange.
         Kind::Var(v)
-            if matches!(ty, vpiLeftRange | vpiRightRange) && v.n_idx == 0 && t.vars[v.var].param =>
+            if matches!(ty, vpiLeftRange | vpiRightRange)
+                && v.n_idx == 0
+                && t.vars[v.var].param =>
         {
             let ts = t.var_ts.iter().find(|(vi, _)| *vi == v.var).map(|x| x.1)?;
             Some(match t.objs[ts as usize].ranges.first() {
@@ -66,7 +72,9 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
             })
         }
         // 37.13 detail 4: an io decl's typespec and ranges are those of its type.
-        Kind::Port(vi) | Kind::IoDecl(vi) if matches!(ty, vpiTypespec | vpiLeftRange | vpiRightRange) => {
+        Kind::Port(vi) | Kind::IoDecl(vi)
+            if matches!(ty, vpiTypespec | vpiLeftRange | vpiRightRange) =>
+        {
             let vh = crate::core::var_h(*vi)?;
             let ts = var_typespec(&t, &vh);
             if ty == vpiTypespec || ts.is_null() {
@@ -86,10 +94,12 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
                 && let Some(key) = o.strs.iter().find(|s| s.0 == K_LHS).map(|s| &s.1)
             {
                 let full = format!("{}.{}", t.scopes.get(*scope)?.name, key);
-                return Some(match crate::core::lookup(&full, crate::core::Within::Root) {
-                    Some(Found::Var(vh)) => new_handle(Kind::Var(Box::new(vh))),
-                    _ => null(),
-                });
+                return Some(
+                    match crate::core::lookup(&full, crate::core::Within::Root) {
+                        Some(Found::Var(vh)) => new_handle(Kind::Var(Box::new(vh))),
+                        _ => null(),
+                    },
+                );
             }
             if ty == vpiLeftRange || ty == vpiRightRange {
                 return Some(match o.ranges.first() {
@@ -99,12 +109,12 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
                     _ => null(),
                 });
             }
-            Some(
-                o.rels
-                    .iter()
-                    .find(|r| r.0 == ty)
-                    .map_or_else(null, |r| new_handle(Kind::Obj { obj: r.1, scope: *scope })),
-            )
+            Some(o.rels.iter().find(|r| r.0 == ty).map_or_else(null, |r| {
+                new_handle(Kind::Obj {
+                    obj: r.1,
+                    scope: *scope,
+                })
+            }))
         }
         _ => None,
     }
@@ -141,7 +151,10 @@ pub fn iterate(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
                 return Some(if o.ranges.is_empty() {
                     null()
                 } else {
-                    new_handle(Kind::RangeIter { dims: o.ranges.clone(), pos: 0 })
+                    new_handle(Kind::RangeIter {
+                        dims: o.ranges.clone(),
+                        pos: 0,
+                    })
                 });
             }
             let items: Vec<(u32, usize)> = o
@@ -212,11 +225,21 @@ pub fn get_str(prop: i32, kind: &Kind) -> Option<Option<String>> {
     match prop {
         vpiName => Some(o.name.clone()),
         vpiFullName if !is_typespec(o.ty) && o.name.is_some() => {
-            let Kind::Obj { scope, .. } = kind else { return None };
+            let Kind::Obj { scope, .. } = kind else {
+                return None;
+            };
             let sc = t.scopes.get(*scope)?;
-            Some(Some(format!("{}.{}", crate::core::scope_fullname(&sc.name), o.name.as_deref()?)))
+            Some(Some(format!(
+                "{}.{}",
+                crate::core::scope_fullname(&sc.name),
+                o.name.as_deref()?
+            )))
         }
-        _ => o.strs.iter().find(|s| s.0 == prop).map(|s| Some(s.1.clone())),
+        _ => o
+            .strs
+            .iter()
+            .find(|s| s.0 == prop)
+            .map(|s| Some(s.1.clone())),
     }
 }
 
@@ -241,7 +264,12 @@ pub fn by_name(t: &vpi::Table, scope: usize, name: &str) -> Option<u32> {
             n == sname
                 && matches!(
                     *i,
-                    K_EXT_VAR | vpiClassVar | vpiVirtualInterfaceVar | vpiNamedEvent | vpiNamedEventArray | vpiAssertion
+                    K_EXT_VAR
+                        | vpiClassVar
+                        | vpiVirtualInterfaceVar
+                        | vpiNamedEvent
+                        | vpiNamedEventArray
+                        | vpiAssertion
                 )
         })
         .map(|(_, _, o)| *o)

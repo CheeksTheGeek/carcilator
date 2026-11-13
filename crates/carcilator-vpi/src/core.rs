@@ -193,7 +193,10 @@ pub fn arr_type(parent: usize, base: &str) -> i32 {
     let Some(t) = vpi::table() else {
         return vpiGenScopeArray;
     };
-    match gen_array_scopes(parent, base).first().map(|&c| t.scopes[c].kind) {
+    match gen_array_scopes(parent, base)
+        .first()
+        .map(|&c| t.scopes[c].kind)
+    {
         Some(ScopeKind::Module) => vpiModuleArray,
         Some(ScopeKind::Interface) => vpiInterfaceArray,
         _ => vpiGenScopeArray,
@@ -510,7 +513,9 @@ pub fn scope_vpi_type(k: ScopeKind) -> i32 {
 pub fn scope_type(t: &vpi::Table, s: usize) -> i32 {
     let sc = &t.scopes[s];
     if sc.kind == ScopeKind::Module
-        && t.scope_ty.iter().any(|(n, ty)| *n == sc.name && *ty == vpiProgram)
+        && t.scope_ty
+            .iter()
+            .any(|(n, ty)| *n == sc.name && *ty == vpiProgram)
     {
         return vpiProgram;
     }
@@ -1436,7 +1441,7 @@ pub fn scope_vars(s: usize) -> Vec<usize> {
         return Vec::new();
     };
     let mut items: Vec<usize> = (0..t.vars.len())
-                .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.') && !internal(&t, i))
+        .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.') && !internal(&t, i))
         .collect();
     items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
     items

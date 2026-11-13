@@ -309,7 +309,13 @@ const MEMBER_HELPERS: &str = "unsafe fn vpi_get_none(_w: *const (), _e: usize) -
 /// instance that the emitted `World` can reach.
 /// Full name of every instance, by instance index (the names `walk` gives the table scopes).
 fn scope_full_names(d: &Design, top_scope: &str) -> Vec<(usize, String)> {
-    fn go(d: &Design, i: carc_ir::InstId, prefix: Option<&str>, top: &str, out: &mut Vec<(usize, String)>) {
+    fn go(
+        d: &Design,
+        i: carc_ir::InstId,
+        prefix: Option<&str>,
+        top: &str,
+        out: &mut Vec<(usize, String)>,
+    ) {
         let inst = &d.insts[i];
         let name = match prefix {
             None => top.to_string(),
@@ -332,8 +338,16 @@ fn meta_code(d: &Design, scope_names: &[(usize, String)], s: &mut String) {
             Some(n) => format!("Some({n:?}.to_string())"),
             None => "None".to_string(),
         };
-        let strs: Vec<String> = o.strs.iter().map(|(k, v)| format!("({k}, {v:?}.to_string())")).collect();
-        let iters: Vec<String> = o.iters.iter().map(|(k, v)| format!("({k}, vec!{v:?})")).collect();
+        let strs: Vec<String> = o
+            .strs
+            .iter()
+            .map(|(k, v)| format!("({k}, {v:?}.to_string())"))
+            .collect();
+        let iters: Vec<String> = o
+            .iters
+            .iter()
+            .map(|(k, v)| format!("({k}, vec!{v:?})"))
+            .collect();
         let _ = writeln!(
             s,
             "    t.objs.push(carcilator_rt::native::vpi::ObjInfo {{ ty: {}, name: {name}, ints: vec!{:?}, strs: vec![{}], rels: vec!{:?}, iters: vec![{}], ranges: vec!{:?} }});",
@@ -347,7 +361,11 @@ fn meta_code(d: &Design, scope_names: &[(usize, String)], s: &mut String) {
     }
     for c in &d.vpi.conns {
         if let Some((_, name)) = scope_names.iter().find(|(ii, _)| *ii == c.inst as usize) {
-            let _ = writeln!(s, "    t.conns.push(({name:?}.to_string(), {:?}.to_string(), {:?}.to_string()));", c.port, c.var);
+            let _ = writeln!(
+                s,
+                "    t.conns.push(({name:?}.to_string(), {:?}.to_string(), {:?}.to_string()));",
+                c.port, c.var
+            );
         }
     }
     for it in &d.vpi.items {
@@ -360,11 +378,24 @@ fn meta_code(d: &Design, scope_names: &[(usize, String)], s: &mut String) {
                 p => format!("{name}.{p}"),
             };
             if it.iter == -5 {
-                let _ = writeln!(s, "    t.drivers.push(({:?}.to_string(), {}));", format!("{name}.{}", it.scope), it.obj);
+                let _ = writeln!(
+                    s,
+                    "    t.drivers.push(({:?}.to_string(), {}));",
+                    format!("{name}.{}", it.scope),
+                    it.obj
+                );
             } else if it.iter == -1 || it.iter == -4 {
-                let _ = writeln!(s, "    t.scope_ty.push(({full:?}.to_string(), {}));", it.obj);
+                let _ = writeln!(
+                    s,
+                    "    t.scope_ty.push(({full:?}.to_string(), {}));",
+                    it.obj
+                );
             } else {
-                let _ = writeln!(s, "    t.items.push(({full:?}.to_string(), {}, {}));", it.iter, it.obj);
+                let _ = writeln!(
+                    s,
+                    "    t.items.push(({full:?}.to_string(), {}, {}));",
+                    it.iter, it.obj
+                );
             }
         }
     }
@@ -517,8 +548,15 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                 if let Some(ts) = var.attrs.vpi_ts
                     && let Some(at) = s[first..].find("t.vars.push(")
                 {
-                    let end = first + at + s[first + at..].find('\n').map_or(s.len() - first - at, |e| e + 1);
-                    s.insert_str(end, &format!("    t.var_ts.push((t.vars.len() - 1, {ts}));\n"));
+                    let end = first
+                        + at
+                        + s[first + at..]
+                            .find('\n')
+                            .map_or(s.len() - first - at, |e| e + 1);
+                    s.insert_str(
+                        end,
+                        &format!("    t.var_ts.push((t.vars.len() - 1, {ts}));\n"),
+                    );
                 }
                 continue;
             }

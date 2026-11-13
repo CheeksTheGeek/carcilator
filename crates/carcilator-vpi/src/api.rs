@@ -267,7 +267,9 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 Some(Kind::Range { left, right }) => Some((*left, *right)),
                 Some(Kind::GenArr { parent, base }) if lrm() => {
                     let ix = gen_array_indices(*parent, base);
-                    ix.first().zip(ix.last()).map(|(&l, &r)| (l as i32, r as i32))
+                    ix.first()
+                        .zip(ix.last())
+                        .map(|(&l, &r)| (l as i32, r as i32))
                 }
                 _ => {
                     return warn(if ty == vpiLeftRange {
@@ -310,7 +312,11 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 .and_then(|t| {
                     let v = &t.vars[*vi];
                     let child = &t.scopes[v.scope].name;
-                    let key = &t.conns.iter().find(|(n, p, _)| n == child && *p == v.name)?.2;
+                    let key = &t
+                        .conns
+                        .iter()
+                        .find(|(n, p, _)| n == child && *p == v.name)?
+                        .2;
                     if let Some(c) = key.strip_prefix('=') {
                         return Some(new_handle(Kind::Const(c.parse().ok()?)));
                     }
@@ -550,7 +556,9 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             new_handle(Kind::MixIter { items, pos: 0 })
         }
-        vpiModule | vpiInterface | vpiInstance if lrm() && matches!(kind, Some(Kind::GenArr { .. })) => {
+        vpiModule | vpiInterface | vpiInstance
+            if lrm() && matches!(kind, Some(Kind::GenArr { .. })) =>
+        {
             let Some(Kind::GenArr { parent, base }) = kind else {
                 return std::ptr::null_mut();
             };
@@ -791,9 +799,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
         vpiType => {
             return match &kind {
                 None => vpiUndefined,
-                Some(Kind::Scope(s)) => {
-                    vpi::table().map_or(vpiUndefined, |t| scope_type(&t, *s))
-                }
+                Some(Kind::Scope(s)) => vpi::table().map_or(vpiUndefined, |t| scope_type(&t, *s)),
                 Some(Kind::Var(v)) => var_type(v),
                 Some(Kind::GenArr { parent, base }) => arr_type(*parent, base),
                 Some(Kind::Port(_)) => vpiPort,

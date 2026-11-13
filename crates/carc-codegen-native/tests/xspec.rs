@@ -2419,7 +2419,10 @@ fn level_events_on_array_elements_of_every_width() {
         let d = elaborate_with(&path, four, false);
         let want = interp_x(&d);
         let got = run_generated(&d, if four { "xarrlevel4" } else { "xarrlevel2" });
-        assert_eq!(want, got, "four_state {four}: native differs from the interpreter");
+        assert_eq!(
+            want, got,
+            "four_state {four}: native differs from the interpreter"
+        );
         // four-state: X to 0 by the `initial` loop is one more change of each `logic` element
         let lines = if four {
             ["m 17 17 17 17\n", "l 1 18 18 18 18\n", "pk 18 "]
@@ -2427,7 +2430,11 @@ fn level_events_on_array_elements_of_every_width() {
             ["m 17 17 17 17\n", "l 0 17 17 17 17\n", "pk 17 "]
         };
         for line in lines {
-            assert!(got.1.contains(line), "four_state {four}: no `{line}` in {}", got.1);
+            assert!(
+                got.1.contains(line),
+                "four_state {four}: no `{line}` in {}",
+                got.1
+            );
         }
     }
 }
@@ -2447,7 +2454,8 @@ fn stores_of_the_held_value_do_not_notify() {
     let got = run_generated(&d, "xnotify");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(
-        got.1.contains("changes a 49 b 49 posb 29 w 25 v 84 a3 49\n"),
+        got.1
+            .contains("changes a 49 b 49 posb 29 w 25 v 84 a3 49\n"),
         "{}",
         got.1
     );
@@ -2476,9 +2484,16 @@ fn event_driven_element_stores_report_their_element() {
         let d = elaborate_with(&path, four, false);
         let want = interp_x(&d);
         let got = run_generated(&d, "xarrelem");
-        assert_eq!(want, got, "four_state {four}: native differs from the interpreter");
+        assert_eq!(
+            want, got,
+            "four_state {four}: native differs from the interpreter"
+        );
         // an X store is a change in the four-state model and a store of 0 in the two-state one
-        let head = if four { "c 3 1 d 2 wh " } else { "c 2 0 d 2 wh " };
+        let head = if four {
+            "c 3 1 d 2 wh "
+        } else {
+            "c 2 0 d 2 wh "
+        };
         assert!(got.1.contains(head), "{}", got.1);
         assert!(
             last_source().contains("fn arr_sync_e"),

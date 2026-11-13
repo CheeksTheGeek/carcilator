@@ -478,7 +478,10 @@ impl<'a, 'b> Em<'a, 'b> {
             String::new()
         };
         let sync = if pr.narr && crate::fast::arr_synced(def, i) {
-            format!(" {}", crate::fast::arr_sync_call(def, i, "w.sd", Some("e0 as usize")))
+            format!(
+                " {}",
+                crate::fast::arr_sync_call(def, i, "w.sd", Some("e0 as usize"))
+            )
         } else {
             String::new()
         };
@@ -502,7 +505,8 @@ impl<'a, 'b> Em<'a, 'b> {
                 qfield::read_limbs(&cell, qw, &Off::Const(0), qw)
             };
             if skip {
-                pre_old = format!("let ob = if k.watched({c}) {{ Some({back}) }} else {{ None }}; ");
+                pre_old =
+                    format!("let ob = if k.watched({c}) {{ Some({back}) }} else {{ None }}; ");
                 format!(
                     "if let Some(ob) = ob {{ let nb = {back}; if ob != nb {{ k.notify({c}, &nb.to_bv()); }} }}{dirty}"
                 )
@@ -511,7 +515,10 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         };
         if !nba {
-            let _ = writeln!(self.out, "'{l}: {{ {lines} let q = {q}; {pre_old}{store} {tail} }}");
+            let _ = writeln!(
+                self.out,
+                "'{l}: {{ {lines} let q = {q}; {pre_old}{store} {tail} }}"
+            );
         } else if packed && !pr.narr {
             // a typed queue entry (no box): the planes packed into one `u128`
             let t = tyn(2 * sw);

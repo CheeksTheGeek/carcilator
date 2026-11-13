@@ -2088,6 +2088,8 @@ fn plan_with(
     // the event terms of every Level unit: (expression, width, root variable)
     #[allow(clippy::type_complexity)]
     let mut level_info: BTreeMap<(usize, usize), Vec<(String, u32, usize)>> = BTreeMap::new();
+    // the level-sensitive units whose body is not a function of their event terms alone (it reads something else, stores with `<=`, prints...): they must run once per change, not on every pass of their cluster
+    let mut level_guard: BTreeSet<(usize, usize)> = BTreeSet::new();
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
     let mut failed_units = false;
@@ -2491,6 +2493,9 @@ fn plan_with(
                     _ => true,
                 })
             });
+            if !comb0 {
+                level_guard.insert((di, ui));
+            }
             let cond = if diff.is_empty() {
                 "false".to_string()
             } else {
@@ -7114,17 +7119,16 @@ fn plan_with(
                     return None;
                 }
                 // A level-sensitive unit (`always @(mem[k])`) runs once per change of its event terms (LRM 9.4.2): its
-                // wrapper compares the terms with the values of the last run, and the inlined fast body would not.
+                // wrapper compares the terms with the values of the last run and then runs its own dual body, so in the
+                // fast branch it stays a call of the wrapper (the inlined `_f` body would run on every pass of the
+                // cluster). It adds no test and defines nothing the later tests may skip. A unit whose body is a function
+                // of its event terms alone (`carc_ir::runs_at_time0`: Verilator makes it combinational) gives the same
+                // result on every pass, so it is inlined as before.
                 // `CARC_NO_LEVEL_GUARD=1` (generation time) restores the unguarded fast branch for an A/B run.
-                if level_info.contains_key(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
+                if level_guard.contains(&key)
+                    && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
                 {
-                    if log {
-                        eprintln!(
-                            "carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} is level-sensitive",
-                            key.0, key.1
-                        );
-                    }
-                    return None;
+                    continue;
                 }
                 match dual_info.get(&key) {
                     Some(r) if !r.bail || r.fbody.is_some() => {
@@ -7423,6 +7427,12 @@ fn plan_with(
                     continue;
                 };
                 let key = (insts[&u.inst].def.index(), u.unit.index());
+                // a level-sensitive unit is called through its guarded wrapper (see `dual_plan`)
+                if level_guard.contains(&key)
+                    && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
+                {
+                    continue;
+                }
                 let Some(b) = dual_info.get(&key).and_then(|r| r.fbody.as_ref()) else {
                     continue;
                 };
@@ -9546,12 +9556,11 @@ fn plan_with(
                         eligible = false;
                         break;
                     }
-                    // a level-sensitive unit's wrapper holds the compare of its event terms (see `dual_plan`)
-                    if level_info.contains_key(&key)
+                    // a level-sensitive unit stays a call of its guarded wrapper (see `dual_plan`)
+                    if level_guard.contains(&key)
                         && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
                     {
-                        eligible = false;
-                        break;
+                        continue;
                     }
                     match dual_info.get(&key) {
                         Some(r) if !r.bail => {

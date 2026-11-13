@@ -1766,6 +1766,8 @@ fn four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters() {
         // SAFETY: the tests of this binary hold `env_lock`.
         unsafe {
             std::env::set_var("CARC_XB_CHECK", "1");
+            // the sizes asserted below are those of the fixed-size clusters
+            std::env::set_var("CARC_NO_MINCUT", "1");
             std::env::set_var("CARC_PROF_CL", &prefix);
             match cl {
                 Some(n) => std::env::set_var("CARC_CLUSTER", n),
@@ -1778,6 +1780,7 @@ fn four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters() {
         unsafe {
             std::env::remove_var("CARC_PROF_CL");
             std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_NO_MINCUT");
         }
         assert_eq!(
             want, got,
@@ -2461,7 +2464,9 @@ fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
 #[test]
 fn non_idempotent_comb_units_do_not_see_held_value_stores() {
     let _env = env_lock();
+    // (the expected run counts are those of the fixed-size clusters)
     unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    unsafe { std::env::set_var("CARC_NO_MINCUT", "1") };
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xheldwk.sv");
     for four in [true, false] {
         let d = elaborate_with(&path, four, false);
@@ -2484,6 +2489,7 @@ fn non_idempotent_comb_units_do_not_see_held_value_stores() {
             old.1
         );
     }
+    unsafe { std::env::remove_var("CARC_NO_MINCUT") };
 }
 
 /// Lane v9-heldwk: `fh[i][j] = ..; ph[j] |= fh[i][j]` over a two-dimensional packed vector reads nothing it did not write
@@ -2831,6 +2837,7 @@ fn mincut_segmentation_changes_the_partition_and_keeps_the_result() {
         unsafe {
             std::env::set_var("CARC_XB_CHECK", "1");
             std::env::set_var("CARC_CLUSTER", "3");
+            std::env::set_var("CARC_MINCUT", "1");
             if off {
                 std::env::set_var("CARC_NO_MINCUT", "1");
             } else {
@@ -2854,6 +2861,7 @@ fn mincut_segmentation_changes_the_partition_and_keeps_the_result() {
         }
         unsafe {
             std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_MINCUT");
             std::env::remove_var("CARC_NO_MINCUT");
         }
     }

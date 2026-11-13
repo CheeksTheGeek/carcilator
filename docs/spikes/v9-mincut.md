@@ -20,7 +20,7 @@ row. Scratch: `/mnt/ssd/carc-lanes/v9-mincut` (deleted at hand-back).
 | OpenPiton 1x1 dhry 60 it., `CARC_NO_XCONST=1` | 6.185 G | 6.257 G | +1.2 % | 22.3 -> 18.9 M |
 
 "Base" already has the cluster affinity order of v9-bp2s (it was not in v9-xfold's tip; its two commits are cherry-picked, 2f2aed0a and 336220b3),
-so the table is the effect of the segmentation alone. Everything wins except OpenPiton, section 5. Cycles (min of 11 interleaved, noisy): section 4.
+so the table is the effect of the segmentation alone. Everything wins in instructions except OpenPiton (+1.1 %, section 5); cycles (min of 11 interleaved, noisy) win on every design including OpenPiton, EH1 excepted (+3.7 % and -2.0 % in two sets, i.e. noise): section 4.
 
 ## 1. What was built (`crates/carc-codegen-native/src/mincut.rs`, hooks in `stat.rs`, `fuse.rs`)
 
@@ -100,10 +100,27 @@ Instructions (G), base (fixed) / DP without blocks / blocks 384 / blocks 128:
 | C906 | 10.858 | 10.511 | | 10.545 |
 | EH1 asic | 15.989 | 15.647 | | 15.585 |
 
+Against the real v9-xfold tip (no affinity: `CARC_NO_CL_AFF=1 CARC_NO_MINCUT=1`, the old generator output): EL2 2.4679 G, EL2 `--two-state` 7.9118 G, E902 34.080 G, so affinity plus
+segmentation together are -6.5 % / -14.4 % / -4.9 % on those three.
+
 Model constants on EL2 / E902 (no blocks, instructions): defaults 2.381 / 31.92; `F 20` 2.391 / 32.24; `X 12` 2.332 / 33.16; `L 1` 2.324 / 32.25. No setting
 wins on both; the defaults were kept (no tuning on two designs).
 
-Cycles, min of 11 interleaved runs, shared host, noisy: see the cycles block at the end of section 5.
+Cycles, `cycles:u`, min of 11 interleaved runs of base and default on one CPU, shared host (load 12-40), noisy (two sets of the same EH1 pair gave +3.7 % and
+-2.0 %): the instruction wins do not cost cycles, and OpenPiton's +1 % instructions is -4 to -6 % cycles.
+
+| | base | default | change |
+|---|---:|---:|---:|
+| EL2 four-state | 0.9759 G | 0.9111 G | -6.7 % |
+| EL2 `--two-state` | 2.2215 G | 2.1554 G | -3.0 % |
+| E902 | 12.316 G | 12.083 G | -1.9 % |
+| BlackParrot | 132.49 G | 121.06 G | -8.6 % |
+| C906 | 9.601 G | 8.878 G | -7.5 % |
+| EH1 asic | 6.194 / 6.293 G | 6.421 / 6.168 G | +3.7 % / -2.0 % (two sets) |
+| OpenPiton fold on | 3.505 G | 3.307 G | -5.7 % |
+| OpenPiton `CARC_NO_XCONST=1` | 3.624 G | 3.481 G | -3.9 % |
+
+(BlackParrot two-state cycles not measured.)
 
 ## 5. What is not solved
 
@@ -122,3 +139,8 @@ Cycles, min of 11 interleaved runs, shared host, noisy: see the cycles block at 
 * `tests/xspec.rs::mincut_segmentation_changes_the_partition_and_keeps_the_result`: `bhtmask.sv` at `CARC_CLUSTER=3` with the segmentation on and off
   (`CARC_NO_MINCUT=1`), four-state and `--two-state`, `CARC_XB_CHECK=1`: native equals the interpreter every time and the generated source of the two
   partitions differs.
+
+Existing tests that assert the shape of fixed-size clusters (`cluster_outputs_are_compared_as_blocks`, `four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters`,
+`non_idempotent_comb_units_do_not_see_held_value_stores`) now run with `CARC_NO_MINCUT=1`; an explicit `CARC_CLUSTER=<n>` keeps fixed clusters unless `CARC_MINCUT=1`
+(that is how the new reducer asks for the model at a size of 3). Full `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native -p carc-schedule`: all pass after those
+edits (the three above were the only failures; 144 + the three re-run green).

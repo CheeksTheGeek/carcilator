@@ -30,9 +30,13 @@ pub(crate) const FLOP: u8 = 1;
 pub(crate) const CLOCK: u8 = 2;
 pub(crate) const ROOT: u8 = 3;
 
-/// Default on (`CARC_NO_MINCUT=1` keeps the fixed-size clusters).
+/// Default on (`CARC_NO_MINCUT=1` keeps the fixed-size clusters). An explicit `CARC_CLUSTER=<n>` asks for clusters of
+/// `n` steps, so it keeps them too unless `CARC_MINCUT=1` says to cut by the model with `n` as the nominal size.
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("CARC_NO_MINCUT").is_none()
+    if std::env::var_os("CARC_NO_MINCUT").is_some() {
+        return false;
+    }
+    std::env::var_os("CARC_CLUSTER").is_none() || std::env::var_os("CARC_MINCUT").is_some()
 }
 
 /// `CARC_MC_ORDER=orig` (generation time): the schedule's own step order is cut, not the activity order.

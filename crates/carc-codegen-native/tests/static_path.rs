@@ -2547,9 +2547,13 @@ fn a_wire_read_by_display_stays_stored() {
 fn cluster_outputs_are_compared_as_blocks() {
     let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/region_blocks.sv");
+    // the design must be cut into several clusters: the cost-model segmentation (v9-mincut) keeps it in one
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_MINCUT", "1") };
     let d = elaborate_file(&path);
     let want = interp(&d);
     let got = run_generated(&d, "region_blocks");
+    unsafe { std::env::remove_var("CARC_NO_MINCUT") };
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("h="), "{}", got.1);
     let src = last_source();

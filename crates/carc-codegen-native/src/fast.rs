@@ -1744,7 +1744,6 @@ pub(crate) fn np_synced(def: usize, v: usize) -> bool {
         && NP_SYNC.with(|c| c.borrow().contains(&(def, v)))
 }
 
-/// Replace the set of waited-on native arrays; returns the previous set.
 thread_local! {
     /// The waited-on native arrays no static unit writes (`stat.rs`): an element store of event-driven code is the only
     /// way an element differs from the copy the waiters were told, so the store reports that element (`arr_sync_e<var>`)
@@ -1768,6 +1767,7 @@ pub(crate) fn arr_sync_call(def: usize, v: usize, st: &str, elem: Option<&str>) 
     }
 }
 
+/// Replace the set of waited-on native arrays; returns the previous set.
 pub(crate) fn set_sync_arrays(
     s: std::collections::HashSet<(usize, usize)>,
 ) -> std::collections::HashSet<(usize, usize)> {

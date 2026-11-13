@@ -7125,9 +7125,7 @@ fn plan_with(
                 // of its event terms alone (`carc_ir::runs_at_time0`: Verilator makes it combinational) gives the same
                 // result on every pass, so it is inlined as before.
                 // `CARC_NO_LEVEL_GUARD=1` (generation time) restores the unguarded fast branch for an A/B run.
-                if level_guard.contains(&key)
-                    && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
-                {
+                if level_guard.contains(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none() {
                     continue;
                 }
                 match dual_info.get(&key) {
@@ -7428,9 +7426,7 @@ fn plan_with(
                 };
                 let key = (insts[&u.inst].def.index(), u.unit.index());
                 // a level-sensitive unit is called through its guarded wrapper (see `dual_plan`)
-                if level_guard.contains(&key)
-                    && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
-                {
+                if level_guard.contains(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none() {
                     continue;
                 }
                 let Some(b) = dual_info.get(&key).and_then(|r| r.fbody.as_ref()) else {

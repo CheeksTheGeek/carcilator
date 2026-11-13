@@ -298,6 +298,24 @@ pub(crate) fn activity_order(
     activity_order_with(rw, nvars, class, cs, cluster_affinity())
 }
 
+/// [`activity_order`] inside blocks of the original order (`starts[b]..starts[b + 1]`): every step of a block comes
+/// before every step of the next, so a difference in the step set cannot change the order beyond its block.
+pub(crate) fn blocked_activity_order(
+    rw: &[(Vec<usize>, Vec<usize>)],
+    nvars: usize,
+    class: &[u32],
+    cs: usize,
+    starts: &[usize],
+) -> Vec<usize> {
+    let mut out = Vec::with_capacity(rw.len());
+    for w in starts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let sub = activity_order(&rw[a..b], nvars, &class[a..b], cs);
+        out.extend(sub.into_iter().map(|i| i + a));
+    }
+    out
+}
+
 /// [`activity_order`] with the affinity given (see [`cluster_affinity`]).
 pub(crate) fn activity_order_with(
     rw: &[(Vec<usize>, Vec<usize>)],

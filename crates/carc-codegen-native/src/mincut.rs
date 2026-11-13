@@ -40,6 +40,39 @@ pub(crate) fn order_orig() -> bool {
     std::env::var("CARC_MC_ORDER").is_ok_and(|v| v == "orig")
 }
 
+/// `CARC_MC_BLOCK=<n>` (generation time, 0 = off): the activity order reorders inside blocks of about `n` steps only
+/// ([`block_starts`]): the greedy fill cannot carry a difference of the step set further than its block.
+pub(crate) fn block_size() -> usize {
+    std::env::var("CARC_MC_BLOCK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Starts of the blocks (`starts[b]..starts[b + 1]`, last entry `keys.len()`) at the steps whose key hash is
+/// `0 mod block`, at least `block / 2` steps after the previous start: the cut points depend on the unit
+/// identities, not on the positions, so removing or adding steps elsewhere does not move them.
+pub(crate) fn block_starts(keys: &[u64], block: usize) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (i, k) in keys.iter().enumerate().skip(1) {
+        if i - starts[starts.len() - 1] >= block / 2 && k % block as u64 == 0 {
+            starts.push(i);
+        }
+    }
+    starts.push(keys.len());
+    starts
+}
+
+/// FNV-1a of a unit key.
+pub(crate) fn key_hash(key: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+    }
+    // the low bits of FNV are weak on short keys
+    h ^ (h >> 29)
+}
+
 /// The knobs of the model; every one has an environment variable (generation time).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Params {

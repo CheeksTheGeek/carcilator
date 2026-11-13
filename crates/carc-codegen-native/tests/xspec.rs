@@ -2815,3 +2815,50 @@ fn cluster_affinity_leaves_fewer_values_at_cluster_boundaries() {
         flags[1]
     );
 }
+
+/// lane v9-mincut: the step sequence is cut into clusters by a cost model (`mincut.rs`: dynamic programming over the
+/// activity order, sizes between bounds) instead of every `CARC_CLUSTER` steps. At a cluster size of 3 (bounds 1..6)
+/// the partition of `bhtmask.sv` changes (the generated source differs from the fixed one), and native equals the
+/// interpreter in the four-state default and with `--two-state` values, X-present bitmap checked (`CARC_XB_CHECK`),
+/// with the segmentation on and off (`CARC_NO_MINCUT=1`, generation time).
+#[test]
+fn mincut_segmentation_changes_the_partition_and_keeps_the_result() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bhtmask.sv");
+    let mut srcs = Vec::new();
+    for off in [false, true] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_CLUSTER", "3");
+            if off {
+                std::env::set_var("CARC_NO_MINCUT", "1");
+            } else {
+                std::env::remove_var("CARC_NO_MINCUT");
+            }
+        }
+        for four in [true, false] {
+            let d = elaborate_with(&path, four, false);
+            let want = interp_x(&d);
+            let got = run_generated(
+                &d,
+                &format!("mincut_{}_{}", if off { "off" } else { "on" }, four),
+            );
+            assert_eq!(
+                want, got,
+                "bhtmask (segmentation off: {off}, four-state: {four}): native differs from the interpreter"
+            );
+            if four {
+                srcs.push(last_source());
+            }
+        }
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_NO_MINCUT");
+        }
+    }
+    assert_ne!(
+        srcs[0], srcs[1],
+        "the segmentation left the partition of bhtmask as the fixed one: the reducer does not see it"
+    );
+}

@@ -5386,6 +5386,12 @@ fn plan_with(
                 // `CARC_MC_ORDER=orig`: cut the schedule's own order instead of the activity order
                 let order = if crate::mincut::enabled() && crate::mincut::order_orig() {
                     (0..rw.len()).collect()
+                } else if crate::mincut::enabled() && crate::mincut::block_size() > 0 {
+                    let keys: Vec<u64> = (0..rw.len())
+                        .map(|i| crate::mincut::key_hash(&step_key(i)))
+                        .collect();
+                    let bs = crate::mincut::block_starts(&keys, crate::mincut::block_size());
+                    crate::fuse::blocked_activity_order(&rw, ids.len(), &class, cs, &bs)
                 } else {
                     crate::fuse::activity_order(&rw, ids.len(), &class, cs)
                 };

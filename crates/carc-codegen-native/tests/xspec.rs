@@ -2406,6 +2406,31 @@ fn level_events_on_array_elements_run_once_per_change() {
     assert!(got.1.contains("wakes 5 6 3 4 2 2\n"), "{}", got.1);
 }
 
+/// Lane v9-xconst: event-driven `always @*` blocks over unpacked arrays (run-time index, constant index, element of a
+/// packed array, a store of the held value). LRM 9.4.2.2 adds the identifiers read to the event list, so a run-time index
+/// wakes on any element change (native == interpreter: 102), a store of the held value is no event (27), and a constant
+/// element is watched alone natively (16; the interpreter watches the whole variable and counts 102, both within the LRM
+/// text). v9-arrwk had reported 1002 native runs against 501: not reproducible on this base (the notify skip and the
+/// element report landed since). Static comb units still run on a held-value store (only a non-idempotent body can see it).
+#[test]
+fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrstar.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, if four { "xarrstar4" } else { "xarrstar2" });
+        let line = |o: &str, k: &str| o.lines().find(|l| l.starts_with(k)).unwrap_or("").to_string();
+        assert_eq!(line(&want.1, "vals"), line(&got.1, "vals"), "four {four}");
+        let dn = line(&got.1, "dyn");
+        let (a, c, e) = if four { (102, 16, 27) } else { (101, 15, 26) };
+        assert_eq!(dn, format!("dyn {a} {a} {c} {a} {e}"), "four {four}");
+        let dw = line(&want.1, "dyn");
+        assert_eq!(dw, format!("dyn {a} {a} {a} {a} {e}"), "four {four}");
+    }
+}
+
 /// Lane v9-arrwk: `always @(mem[k])` over unpacked arrays of 8, 32, 64, 100 and 200-bit elements, two- and four-state,
 /// with constant and run-time indexes, and over an element of a packed array. A four-state element is stored as two
 /// planes in one packed word (`qf_phys` bits wide): the level term's sample used to be typed with the logical width, so

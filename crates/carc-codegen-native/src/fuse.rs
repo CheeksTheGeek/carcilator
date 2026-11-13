@@ -298,6 +298,24 @@ pub(crate) fn activity_order(
     activity_order_with(rw, nvars, class, cs, cluster_affinity())
 }
 
+/// [`activity_order`] inside blocks of the original order (`starts[b]..starts[b + 1]`): every step of a block comes
+/// before every step of the next, so a difference in the step set cannot change the order beyond its block.
+pub(crate) fn blocked_activity_order(
+    rw: &[(Vec<usize>, Vec<usize>)],
+    nvars: usize,
+    class: &[u32],
+    cs: usize,
+    starts: &[usize],
+) -> Vec<usize> {
+    let mut out = Vec::with_capacity(rw.len());
+    for w in starts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let sub = activity_order(&rw[a..b], nvars, &class[a..b], cs);
+        out.extend(sub.into_iter().map(|i| i + a));
+    }
+    out
+}
+
 /// [`activity_order`] with the affinity given (see [`cluster_affinity`]).
 pub(crate) fn activity_order_with(
     rw: &[(Vec<usize>, Vec<usize>)],
@@ -1354,6 +1372,22 @@ mod tests {
         // the original order interleaves them
         let o0 = cone_order(&rw, 8);
         assert!(!o0[..4].iter().all(|i| class[*i] == class[o0[0]]));
+    }
+
+    #[test]
+    fn blocked_activity_order_keeps_blocks_contiguous_and_dependences() {
+        // a chain 0 -> 1 -> ... -> 11 (var k written by step k, read by step k + 1), blocks of 4
+        let rw: Vec<(Vec<usize>, Vec<usize>)> = (0..12)
+            .map(|k| (if k == 0 { vec![] } else { vec![k] }, vec![k + 1]))
+            .collect();
+        let class = vec![0u32; 12];
+        let order = blocked_activity_order(&rw, 14, &class, 2, &[0, 4, 8, 12]);
+        assert_eq!(order, (0..12).collect::<Vec<_>>());
+        // independent steps stay inside their block even when a later one would be a better fill
+        let rw: Vec<(Vec<usize>, Vec<usize>)> = (0..8).map(|k| (vec![], vec![k])).collect();
+        let class: Vec<u32> = (0..8).map(|k| u32::from(k % 2 == 0)).collect();
+        let order = blocked_activity_order(&rw, 8, &class, 2, &[0, 4, 8]);
+        assert!(order[..4].iter().all(|i| *i < 4) && order[4..].iter().all(|i| *i >= 4));
     }
 
     #[test]

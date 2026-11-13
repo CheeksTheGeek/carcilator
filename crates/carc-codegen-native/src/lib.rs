@@ -52,6 +52,7 @@ pub use bitlane::{
 pub use nbalatch::fold_nba_latches;
 pub use parity::fold_parity;
 pub use traceunroll::{Config as TraceUnrollConfig, unroll_const_loops};
+mod mincut;
 mod model;
 mod modsplit;
 mod region;

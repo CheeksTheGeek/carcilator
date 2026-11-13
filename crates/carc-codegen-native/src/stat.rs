@@ -5404,6 +5404,29 @@ fn plan_with(
                 format!("u{}_{}", insts[&u.inst].def.index(), u.unit.index())
             })
         };
+        // kind and width of every variable id for the cluster cost model (`mincut.rs`)
+        let mc_vars = |rw: &[(Vec<usize>, Vec<usize>)]| -> (Vec<u8>, Vec<u32>) {
+            let mut var_of_id: Vec<Option<usize>> = vec![None; ids.len()];
+            let mut name_of_id: Vec<&str> = vec![""; ids.len()];
+            for (k, id) in &ids {
+                var_of_id[*id] = k.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok());
+                name_of_id[*id] = k.as_str();
+            }
+            let kind = crate::mincut::var_kinds(
+                rw,
+                ids.len(),
+                &|id| clocked_w.contains(name_of_id[id]),
+                &|id| var_of_id[id].is_some_and(|v| trig_top.contains(&v)),
+            );
+            let bits = (0..ids.len())
+                .map(|id| {
+                    var_of_id[id]
+                        .and_then(|v| nat_top.get(&v).copied())
+                        .unwrap_or(0)
+                })
+                .collect();
+            (kind, bits)
+        };
         let dmode = std::env::var("CARC_DOMAIN").unwrap_or_default();
         let dom: Vec<crate::fuse::Domain> = match dmode.as_str() {
             "3" => {
@@ -5608,10 +5631,49 @@ fn plan_with(
             {
                 ((0..rw.len()).collect(), None)
             } else {
-                (
-                    crate::fuse::activity_order(&rw, ids.len(), &class, cs),
-                    None,
-                )
+                // `CARC_MC_ORDER=orig`: cut the schedule's own order instead of the activity order
+                let order = if crate::mincut::enabled() && crate::mincut::order_orig() {
+                    (0..rw.len()).collect()
+                } else if crate::mincut::enabled() && crate::mincut::block_size() > 0 {
+                    let keys: Vec<u64> = (0..rw.len())
+                        .map(|i| crate::mincut::key_hash(&step_key(i)))
+                        .collect();
+                    let bs = crate::mincut::block_starts(&keys, crate::mincut::block_size());
+                    crate::fuse::blocked_activity_order(&rw, ids.len(), &class, cs, &bs)
+                } else {
+                    crate::fuse::activity_order(&rw, ids.len(), &class, cs)
+                };
+                // lane v9-mincut: the sequence is cut by the cost model (`mincut.rs`), not every `cs` steps
+                let starts = (crate::mincut::enabled() && !order.is_empty()).then(|| {
+                    let mp = crate::mincut::Params::from_env(cs);
+                    let (kind, bits) = mc_vars(&rw);
+                    let orw: Vec<(Vec<usize>, Vec<usize>)> =
+                        order.iter().map(|&i| rw[i].clone()).collect();
+                    let dv = crate::mincut::activity(&orw, &kind, &bits, &mp);
+                    let xv = crate::mincut::crossing_costs(&kind, &bits, &mp);
+                    let g = crate::mincut::Graph {
+                        rw: &orw,
+                        d: &dv,
+                        x: &xv,
+                    };
+                    let starts = crate::mincut::segment(&g, &mp);
+                    if std::env::var_os("CARC_MINCUT_LOG").is_some() {
+                        let fixed: Vec<usize> = (0..order.len())
+                            .step_by(cs.max(1))
+                            .chain(std::iter::once(order.len()))
+                            .collect();
+                        eprintln!(
+                            "MINCUT steps {} clusters {} (fixed {}) model cost {:.0} (fixed {:.0})",
+                            order.len(),
+                            starts.len() - 1,
+                            fixed.len() - 1,
+                            crate::mincut::partition_cost(&g, &starts, &mp),
+                            crate::mincut::partition_cost(&g, &fixed, &mp)
+                        );
+                    }
+                    starts
+                });
+                (order, starts)
             }
         } else if crate::fuse::order_mode() == 0 {
             // only the measurement dump asked for the block: the schedule's own order
@@ -5660,6 +5722,59 @@ fn plan_with(
                 starts.as_ref().map_or(0, |s| s.len() - 1),
                 hist
             );
+        }
+        if let Some(path) = std::env::var_os("CARC_MINCUT_GRAPH") {
+            // measurement (lane v9-mincut): the graph the cluster model sees, in the final step order:
+            // `V <id> <kind> <bits> <var>` (kind 0 comb-written, 1 clocked-written, 2 trigger source, 3 other
+            // root), `S <position> <unit key> <reads> | <writes>`, `C <cluster start>`
+            let mut written = vec![false; ids.len()];
+            for (_, w) in &rw {
+                for &v in w {
+                    written[v] = true;
+                }
+            }
+            let mut text = String::new();
+            let mut names: Vec<(usize, &String)> = ids.iter().map(|(k, v)| (*v, k)).collect();
+            names.sort();
+            for (id, k) in names {
+                let var = k.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok());
+                let kind = if var.is_some_and(|v| trig_top.contains(&v)) {
+                    2
+                } else if clocked_w.contains(k) {
+                    1
+                } else if written[id] {
+                    0
+                } else {
+                    3
+                };
+                let bits = var.and_then(|v| nat_top.get(&v).copied()).unwrap_or(0);
+                let _ = writeln!(text, "V {id} {kind} {bits} {k}");
+            }
+            for (p, &i) in order.iter().enumerate() {
+                let (r, w) = &rw[i];
+                let j = |x: &Vec<usize>| {
+                    x.iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                };
+                let _ = writeln!(text, "S {p} {} {} | {}", step_key(i), j(r), j(w));
+            }
+            let cs_dump = cluster_steps();
+            match &starts {
+                Some(s) => {
+                    for x in s {
+                        let _ = writeln!(text, "C {x}");
+                    }
+                }
+                None => {
+                    for x in (0..order.len()).step_by(cs_dump.max(1)) {
+                        let _ = writeln!(text, "C {x}");
+                    }
+                    let _ = writeln!(text, "C {}", order.len());
+                }
+            }
+            let _ = std::fs::write(path, text);
         }
         domain_starts = starts;
         order.into_iter().map(|i| dsteps_owned[i].clone()).collect()
@@ -8284,10 +8399,14 @@ fn plan_with(
             let mut rd_at: HashMap<usize, usize> = HashMap::new();
             for (i, io) in ios.iter().enumerate() {
                 for v in io.1.iter().filter_map(|x| var_of(x)) {
-                    wr_at.entry(v).or_insert(i / cs);
+                    wr_at
+                        .entry(v)
+                        .or_insert(cl_of.get(i).copied().unwrap_or(i / cs));
                 }
                 for v in io.0.iter().filter_map(|x| var_of(x)) {
-                    rd_at.entry(v).or_insert(i / cs);
+                    rd_at
+                        .entry(v)
+                        .or_insert(cl_of.get(i).copied().unwrap_or(i / cs));
                 }
             }
             let mut other: HashMap<usize, usize> = HashMap::new();

@@ -1849,6 +1849,8 @@ fn four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters() {
         // SAFETY: the tests of this binary hold `env_lock`.
         unsafe {
             std::env::set_var("CARC_XB_CHECK", "1");
+            // the sizes asserted below are those of the fixed-size clusters
+            std::env::set_var("CARC_NO_MINCUT", "1");
             std::env::set_var("CARC_PROF_CL", &prefix);
             match cl {
                 Some(n) => std::env::set_var("CARC_CLUSTER", n),
@@ -1861,6 +1863,7 @@ fn four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters() {
         unsafe {
             std::env::remove_var("CARC_PROF_CL");
             std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_NO_MINCUT");
         }
         assert_eq!(
             want, got,
@@ -2749,7 +2752,9 @@ fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
 #[test]
 fn non_idempotent_comb_units_do_not_see_held_value_stores() {
     let _env = env_lock();
+    // (the expected run counts are those of the fixed-size clusters)
     unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    unsafe { std::env::set_var("CARC_NO_MINCUT", "1") };
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xheldwk.sv");
     for four in [true, false] {
         let d = elaborate_with(&path, four, false);
@@ -2779,6 +2784,7 @@ fn non_idempotent_comb_units_do_not_see_held_value_stores() {
             old.1
         );
     }
+    unsafe { std::env::remove_var("CARC_NO_MINCUT") };
 }
 
 /// Lane v9-heldwk: `fh[i][j] = ..; ph[j] |= fh[i][j]` over a two-dimensional packed vector reads nothing it did not write
@@ -3278,7 +3284,6 @@ fn structural_x_freedom_needs_a_known_first_value_and_x_free_stores() {
     assert_eq!(ok, want, "proven X-free cells");
 }
 
-
 /// Lane v9-c906: a part-select store of a typed value into one element of a four-state array by an event-driven process (the
 /// testbench loader `mem[i][7:0] = x`) writes the selected bits of the element's planes in place instead of reading the element
 /// into a `BitVec`, merging and converting it back (`CARC_NO_DYNQ_ELEMBITS=1` is the `BitVec` store). Native equals the
@@ -3619,5 +3624,53 @@ fn the_unsound_variants_fail_the_bit_lane_reducer() {
         }
         assert!(r.is_err(), "{what}: the reducer did not notice");
     }
+}
 
+/// lane v9-mincut: the step sequence is cut into clusters by a cost model (`mincut.rs`: dynamic programming over the
+/// activity order, sizes between bounds) instead of every `CARC_CLUSTER` steps. At a cluster size of 3 (bounds 1..6)
+/// the partition of `bhtmask.sv` changes (the generated source differs from the fixed one), and native equals the
+/// interpreter in the four-state default and with `--two-state` values, X-present bitmap checked (`CARC_XB_CHECK`),
+/// with the segmentation on and off (`CARC_NO_MINCUT=1`, generation time).
+#[test]
+fn mincut_segmentation_changes_the_partition_and_keeps_the_result() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bhtmask.sv");
+    let mut srcs = Vec::new();
+    for off in [false, true] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_CLUSTER", "3");
+            std::env::set_var("CARC_MINCUT", "1");
+            if off {
+                std::env::set_var("CARC_NO_MINCUT", "1");
+            } else {
+                std::env::remove_var("CARC_NO_MINCUT");
+            }
+        }
+        for four in [true, false] {
+            let d = elaborate_with(&path, four, false);
+            let want = interp_x(&d);
+            let got = run_generated(
+                &d,
+                &format!("mincut_{}_{}", if off { "off" } else { "on" }, four),
+            );
+            assert_eq!(
+                want, got,
+                "bhtmask (segmentation off: {off}, four-state: {four}): native differs from the interpreter"
+            );
+            if four {
+                srcs.push(last_source());
+            }
+        }
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_MINCUT");
+            std::env::remove_var("CARC_NO_MINCUT");
+        }
+    }
+    assert_ne!(
+        srcs[0], srcs[1],
+        "the segmentation left the partition of bhtmask as the fixed one: the reducer does not see it"
+    );
 }

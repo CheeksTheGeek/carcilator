@@ -18,7 +18,9 @@
 //! destination variable is plain storage that nothing observes or forces. As for `fwd`, a
 //! statically scheduled `U` has run on the settled `A` before any sampling point, so `b == a`
 //! whenever a trigger samples it: sampling `a` instead gives the same value and the same edge.
-//! Only chains whose every cell is a two-state variable of the top instance are followed.
+//! Only chains whose every cell is a variable of the top instance are followed, all two-state or all
+//! four-state (a four-state copy of equal type moves both planes: the planes of the destination are the
+//! source's at every sampling point, unknown bits included).
 
 use crate::{CombStep, Schedule, UnitRef};
 use carc_analyze::Analysis;
@@ -112,14 +114,22 @@ impl BitCopies {
     }
 }
 
-/// Is every leaf of type `t` a two-state bit vector (arrays of them included)?
-fn two_state(d: &Design, t: TypeId) -> bool {
+/// `CARC_NO_BITFWD_X=1` (read when the pass runs): bit copies of four-state variables are not followed
+/// (as before lane v9-xsched), only those of two-state ones.
+pub fn four_state_enabled() -> bool {
+    std::env::var_os("CARC_NO_BITFWD_X").is_none()
+}
+
+/// The state kind of type `t` when every leaf is a plain bit vector of one kind (arrays of them
+/// included): `Some(false)` two-state, `Some(true)` four-state, `None` for any other shape (a view,
+/// a mix, a real).
+fn leaf_state(d: &Design, t: TypeId) -> Option<bool> {
     match d.types.get(t) {
         Type::Bits {
             four_state, view, ..
-        } => !*four_state && view.is_none(),
-        Type::Unpacked { elem, .. } => two_state(d, *elem),
-        _ => false,
+        } if view.is_none() => Some(*four_state),
+        Type::Unpacked { elem, .. } => leaf_state(d, *elem),
+        _ => None,
     }
 }
 
@@ -397,8 +407,14 @@ pub fn bit_copies(sch: &Schedule, d: &Design, a: &Analysis) -> BitCopies {
         if !plain_dst(bv, bi) {
             return Err("destination not plain");
         }
-        if !bi.ty.is_some_and(|t| two_state(d, t)) || !ai.ty.is_some_and(|t| two_state(d, t)) {
-            return Err("type");
+        // both ends of a link have the same state kind (a four-state copy of a four-state bit moves
+        // both planes, so it is as exact as a two-state one; a copy between kinds converts)
+        match (
+            bi.ty.and_then(|t| leaf_state(d, t)),
+            ai.ty.and_then(|t| leaf_state(d, t)),
+        ) {
+            (Some(x), Some(y)) if x == y && (!x || four_state_enabled()) => {}
+            _ => return Err("type"),
         }
         // nobody else writes any bit of the range
         if wr_iv[&bc]

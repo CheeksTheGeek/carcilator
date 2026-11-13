@@ -42,6 +42,28 @@ pub(crate) fn last_dynamic() -> Vec<usize> {
     PLAN_DYN.with(|c| c.borrow().clone())
 }
 
+thread_local! {
+    /// Triggers of the last plan that sample a four-state source through a bit-copy chain
+    /// (`carc_schedule::bitfwd`, the planner's `bit_alias_n`): its clock network is shared, which folding the wires of
+    /// the network into their readers takes apart.
+    static XCLOCK_ALIASED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Called by the planner: the number of triggers of the plan that follow a four-state bit-copy chain.
+pub(crate) fn note_xclock_aliased(n: usize) {
+    XCLOCK_ALIASED.with(|c| c.set(n));
+}
+
+/// Does the default wire folding stay off for this design? A four-state design whose clock network the planner shares
+/// (EH1: 484 of its 879 clock triggers are copies of another) loses it when the pass folds the gate outputs into the bank
+/// copies: the plan after the pass samples 879 triggers again, instructions +12 % and cycles +5 % against the plan
+/// without the pass (v9-xsched). `CARC_GATE` set (any value) decides by itself, `CARC_GATE_XCLOCK=1` keeps the pass.
+pub(crate) fn off_for_shared_xclock() -> bool {
+    requested().is_none()
+        && std::env::var_os("CARC_GATE_XCLOCK").is_none()
+        && XCLOCK_ALIASED.with(|c| c.get()) > 0
+}
+
 static CONFL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// How much of a single-driver wire the pass may fold into its readers.

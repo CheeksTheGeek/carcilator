@@ -47,7 +47,9 @@ pub(crate) fn enabled(src_len: usize) -> bool {
 
 /// The fast bodies `u<d>_<u>_f` of at least this many bytes of source are shared too (`CARC_SSHARE_F_MIN=<bytes>`; unset: they are not).
 fn fast_min() -> Option<usize> {
-    std::env::var("CARC_SSHARE_F_MIN").ok().and_then(|v| v.parse().ok())
+    std::env::var("CARC_SSHARE_F_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
 }
 
 /// The switches of one run (read from the environment once, so a test can pass its own).
@@ -115,9 +117,8 @@ fn lex(src: &str) -> Option<Vec<Tok<'_>>> {
             let end = src[i + 2..].find("*/")?;
             i += 2 + end + 2;
             kind = Kind::Comment;
-        } else if c == b'/' && b.get(i + 1) == Some(&b'/') {
-            return None;
-        } else if c == b'"' {
+        } else if (c == b'/' && b.get(i + 1) == Some(&b'/')) || c == b'"' {
+            // a line comment or a string: not handled
             return None;
         } else if c == b'\'' {
             // `'l3` is a label (or a lifetime); `'x'` is a char literal
@@ -245,10 +246,10 @@ fn suffixed(t: &str) -> Option<(&str, &'static str)> {
             // `0xabu8` is `ab` + `u8`; a hex digit run never ends in a suffix letter sequence here because the suffix starts with u/i
             let ok = if hex {
                 d.len() > 2 && d[2..].bytes().all(|c| c.is_ascii_hexdigit() || c == b'_')
-            } else if d.starts_with("0b") {
-                d.len() > 2 && d[2..].bytes().all(|c| matches!(c, b'0' | b'1' | b'_'))
-            } else if d.starts_with("0o") {
-                d.len() > 2 && d[2..].bytes().all(|c| matches!(c, b'0'..=b'7' | b'_'))
+            } else if let Some(b) = d.strip_prefix("0b") {
+                !b.is_empty() && b.bytes().all(|c| matches!(c, b'0' | b'1' | b'_'))
+            } else if let Some(o) = d.strip_prefix("0o") {
+                !o.is_empty() && o.bytes().all(|c| matches!(c, b'0'..=b'7' | b'_'))
             } else {
                 d.bytes().all(|c| c.is_ascii_digit() || c == b'_')
             };
@@ -287,7 +288,12 @@ fn is_digit_end(s: &str) -> bool {
 }
 
 /// Normalise the body of a `_s` function over the state struct whose field types are `fields`.
-fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>, table: bool) -> Option<Norm> {
+fn normalise(
+    body: &str,
+    tyname: &str,
+    fields: &HashMap<String, String>,
+    table: bool,
+) -> Option<Norm> {
     let toks = lex(body)?;
     let sig: Vec<usize> = toks
         .iter()
@@ -305,7 +311,9 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>, table: 
             no_lits = true;
         }
         if kind(k) == Some(Kind::Num)
-            && (txt(k + 1) == "|" || txt(k + 1) == "=" && txt(k + 2) == ">" || txt(k + 1) == "." && txt(k + 2) == "." && txt(k + 3) == "=")
+            && (txt(k + 1) == "|"
+                || txt(k + 1) == "=" && txt(k + 2) == ">"
+                || txt(k + 1) == "." && txt(k + 2) == "." && txt(k + 3) == "=")
         {
             no_lits = true;
         }
@@ -321,7 +329,10 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>, table: 
             if txt(j) == "mut" {
                 j += 1;
             }
-            if kind(j) == Some(Kind::Ident) && is_digit_end(txt(j)) && !locals.iter().any(|l| l == txt(j)) {
+            if kind(j) == Some(Kind::Ident)
+                && is_digit_end(txt(j))
+                && !locals.iter().any(|l| l == txt(j))
+            {
                 locals.push(txt(j).to_string());
             }
         }
@@ -375,8 +386,16 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>, table: 
                         idx.push(txt(k + 4).to_string());
                         let i2 = idx.len();
                         idx.push(txt(k + 7).to_string());
-                        repl[sig[k + 4]] = Some(if table { format!("(sh_t[{i1}] as usize)") } else { format!("sh_i{i1}") });
-                        repl[sig[k + 7]] = Some(if table { format!("(sh_t[{i2}] as u8)") } else { format!("(sh_i{i2} as u8)") });
+                        repl[sig[k + 4]] = Some(if table {
+                            format!("(sh_t[{i1}] as usize)")
+                        } else {
+                            format!("sh_i{i1}")
+                        });
+                        repl[sig[k + 7]] = Some(if table {
+                            format!("(sh_t[{i2}] as u8)")
+                        } else {
+                            format!("(sh_i{i2} as u8)")
+                        });
                         k += 8;
                         continue;
                     }
@@ -405,7 +424,11 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>, table: 
                 {
                     let i1 = idx.len();
                     idx.push(txt(k + 4).to_string());
-                    repl[sig[k + 4]] = Some(if table { format!("(sh_t[{i1}] as usize)") } else { format!("sh_i{i1}") });
+                    repl[sig[k + 4]] = Some(if table {
+                        format!("(sh_t[{i1}] as usize)")
+                    } else {
+                        format!("sh_i{i1}")
+                    });
                     k += 5;
                     continue;
                 }
@@ -420,7 +443,11 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>, table: 
                 {
                     let i1 = calls.len();
                     calls.push(t.to_string());
-                    repl[ti] = Some(if table { format!("(sh_c[{i1}])") } else { format!("sh_c{i1}") });
+                    repl[ti] = Some(if table {
+                        format!("(sh_c[{i1}])")
+                    } else {
+                        format!("sh_c{i1}")
+                    });
                     k += 1;
                     continue;
                 }
@@ -459,7 +486,11 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>, table: 
                 {
                     let i1 = lits.len();
                     lits.push(d.to_string());
-                    repl[ti] = Some(if table { format!("(sh_k[{i1}] as {sfx})") } else { format!("(sh_k{i1} as {sfx})") });
+                    repl[ti] = Some(if table {
+                        format!("(sh_k[{i1}] as {sfx})")
+                    } else {
+                        format!("(sh_k{i1} as {sfx})")
+                    });
                 }
             }
             _ => {}
@@ -509,19 +540,22 @@ struct Unit {
     fast: bool,
 }
 
+/// A class of two or more units: the index of the first unit, the key and the members.
+type SharedClass<'a> = (usize, &'a str, &'a Vec<(usize, Norm)>);
+
 fn parse_head(l: &str, with_fast: bool) -> Option<(String, String, String, bool)> {
-    let (vis, rest) = if let Some(r) = l.strip_prefix("pub(crate) fn ") {
-        ("pub(crate) ", r)
-    } else if let Some(r) = l.strip_prefix("pub fn ") {
-        ("pub ", r)
-    } else if let Some(r) = l.strip_prefix("fn ") {
-        ("", r)
-    } else {
-        return None;
-    };
+    let (vis, rest) = [
+        ("pub(crate) fn ", "pub(crate) "),
+        ("pub fn ", "pub "),
+        ("fn ", ""),
+    ]
+    .iter()
+    .find_map(|(p, v)| l.strip_prefix(p).map(|r| (*v, r)))?;
     let (name, rest) = rest.split_once('(')?;
     let fast = with_fast && name.ends_with("_f");
-    let n = name.strip_prefix('u')?.strip_suffix(if fast { "_f" } else { "_s" })?;
+    let n = name
+        .strip_prefix('u')?
+        .strip_suffix(if fast { "_f" } else { "_s" })?;
     let (d, u) = n.split_once('_')?;
     if d.is_empty()
         || u.is_empty()
@@ -557,7 +591,9 @@ fn brace_delta(l: &str) -> i64 {
 }
 
 fn brace_delta_plain(s: &str) -> i64 {
-    s.bytes().map(|c| i64::from(c == b'{') - i64::from(c == b'}')).sum()
+    s.bytes()
+        .map(|c| i64::from(c == b'{') - i64::from(c == b'}'))
+        .sum()
 }
 
 /// Share the four-state unit bodies of `src`; returns the new text and what was done.
@@ -611,14 +647,27 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         }
         if let Some(n) = normalise(&body, &u.ty, f, table) {
             // the types of the fields are part of the class: the shared function takes typed pointers
-            let tys = n.places.iter().map(|p| p.1.as_str()).collect::<Vec<_>>().join(",");
-            let key = format!("{}|{}|{}|{}|{}|{tys}|{}", u.fast, u.ty, n.idx.len(), n.lits.len(), n.calls.len(), n.text);
+            let tys = n
+                .places
+                .iter()
+                .map(|p| p.1.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            let key = format!(
+                "{}|{}|{}|{}|{}|{tys}|{}",
+                u.fast,
+                u.ty,
+                n.idx.len(),
+                n.lits.len(),
+                n.calls.len(),
+                n.text
+            );
             classes.entry(key).or_default().push((ui, n));
         }
     }
     let unsafe_mode = std::env::var_os("CARC_SSHARE_UNSAFE").is_some();
     // the shared functions, in order of the first unit of each class
-    let mut shared: Vec<(usize, &str, &Vec<(usize, Norm)>)> = Vec::new();
+    let mut shared: Vec<SharedClass> = Vec::new();
     for (k, v) in &classes {
         if v.len() >= 2 {
             shared.push((v[0].0, k.as_str(), v));
@@ -633,7 +682,14 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         let nt = n0.idx.len() + n0.places.len();
         let nk = n0.lits.len();
         let nc = n0.calls.len();
-        let sh = format!("{}{ci}", if units[members[0].0].fast { "shf" } else { "shs" });
+        let sh = format!(
+            "{}{ci}",
+            if units[members[0].0].fast {
+                "shf"
+            } else {
+                "shs"
+            }
+        );
         // the shared function, with the attributes of the first unit's body
         let mut f = String::new();
         let first = &units[members[0].0];
@@ -676,10 +732,19 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         let text = &n0.text;
         let _ = write!(f, "pub fn {sh}({params}) {{\n{text}\n}}\n");
         // unsafe-wrapped body when there is no place: `unsafe` is unused then; the lint is allowed on the function
-        f = f.replacen("pub fn ", "#[allow(unused_unsafe, unused_variables, dangerous_implicit_autorefs)]\npub fn ", 1);
+        f = f.replacen(
+            "pub fn ",
+            "#[allow(unused_unsafe, unused_variables, dangerous_implicit_autorefs)]\npub fn ",
+            1,
+        );
         st.bytes_before += members
             .iter()
-            .map(|(ui, _)| lines[units[*ui].first..=units[*ui].last].iter().map(|l| l.len() + 1).sum::<usize>())
+            .map(|(ui, _)| {
+                lines[units[*ui].first..=units[*ui].last]
+                    .iter()
+                    .map(|l| l.len() + 1)
+                    .sum::<usize>()
+            })
             .sum::<usize>();
         for (mi, (ui, n)) in members.iter().enumerate() {
             let u = &units[*ui];
@@ -699,7 +764,8 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
             let mut vargs = String::new();
             if table {
                 if nt > 0 {
-                    let mut vals: Vec<String> = src_n.idx.iter().map(|c| c.replace('_', "")).collect();
+                    let mut vals: Vec<String> =
+                        src_n.idx.iter().map(|c| c.replace('_', "")).collect();
                     for (p, _) in &src_n.places {
                         vals.push(format!("core::mem::offset_of!({}, {p}) as u32", u.ty));
                     }
@@ -712,7 +778,12 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                     args.push_str(", &K");
                 }
                 if nc > 0 {
-                    let _ = writeln!(w, "static C: [fn(&mut {}); {nc}] = [{}];", u.ty, src_n.calls.join(", "));
+                    let _ = writeln!(
+                        w,
+                        "static C: [fn(&mut {}); {nc}] = [{}];",
+                        u.ty,
+                        src_n.calls.join(", ")
+                    );
                     args.push_str(", &C");
                 }
             } else {
@@ -795,7 +866,12 @@ mod tests {
         let f = fields();
         // `v3 != 0` is a comparison, not a macro call
         let c = "let mut v3: u8 = 0;\nv3 = s.qv9 as u8;\nif v3 != 0 { return; }";
-        assert!(normalise(c, "D0", &f, true).unwrap().text.contains("if zz0 != 0"));
+        assert!(
+            normalise(c, "D0", &f, true)
+                .unwrap()
+                .text
+                .contains("if zz0 != 0")
+        );
         let na = normalise(a, "D0", &f, true).expect("a");
         let nb = normalise(b, "D0", &f, true).expect("b");
         assert_eq!(na.text, nb.text);
@@ -865,7 +941,11 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
         assert!(out.contains("offset_of!(D0, g0.qv1)") && out.contains("offset_of!(D0, g0.qv3)"));
         // the same text with the values passed as arguments
         let (args, _) = share(src, &Cfg { table: false, ..T0 });
-        assert_eq!(args.matches("shs0(core::ptr::addr_of_mut!(s.g0.q").count(), 2, "{args}");
+        assert_eq!(
+            args.matches("shs0(core::ptr::addr_of_mut!(s.g0.q").count(),
+            2,
+            "{args}"
+        );
         assert!(args.contains("addr_of_mut!(s.g0.qv1)") && args.contains("addr_of_mut!(s.g0.qv3)"));
     }
 }

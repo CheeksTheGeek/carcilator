@@ -3989,7 +3989,11 @@ fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
         shared >= 1 && units >= 2 * shared,
         "{shared} shared functions for {units} unit wrappers"
     );
-    assert_eq!(off.matches("pub fn shs").count(), 0, "switch off keeps one body per unit");
+    assert_eq!(
+        off.matches("pub fn shs").count(),
+        0,
+        "switch off keeps one body per unit"
+    );
     assert_ne!(
         want, got_bad,
         "units that pass the wrong instance's offsets must change the result"

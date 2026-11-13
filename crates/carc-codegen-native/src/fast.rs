@@ -5100,6 +5100,44 @@ impl<'a> Fast<'a> {
 
     /// Is the constant `v` used only as one arm of `?:` operations whose condition and other arm
     /// are not that constant?
+    fn xconst_in_arm(&self, v: ValueId) -> bool {
+        if std::env::var_os("CARC_NO_XARM_BAIL").is_some() {
+            return false;
+        }
+        let Some(mut b) = self
+            .body
+            .blocks
+            .iter_enumerated()
+            .find(|(_, blk)| blk.ops.contains(&v))
+            .map(|(b, _)| b)
+        else {
+            return false;
+        };
+        // the block is reached through a branch or case arm only: it has one predecessor, which is a two-way or multi-way
+        // block or itself such an arm (a chain of jumps); the entry block and a join of several paths are not
+        for _ in 0..16 {
+            if b == self.body.entry {
+                return false;
+            }
+            let mut preds = Vec::new();
+            for (pb, blk) in self.body.blocks.iter_enumerated() {
+                let n = blk.term.successors().iter().filter(|s| **s == b).count();
+                for _ in 0..n {
+                    preds.push(pb);
+                }
+            }
+            let [pb] = preds[..] else {
+                return false;
+            };
+            match &self.body.blocks[pb].term {
+                Terminator::Branch { .. } | Terminator::Switch { .. } => return true,
+                Terminator::Jump(_) => b = pb,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     fn xconst_mux_only(&self, v: ValueId) -> bool {
         let mut users = 0;
         for vd in self.body.values.iter() {
@@ -6339,6 +6377,14 @@ impl<'a> Fast<'a> {
                 } else if xfast() && self.bail.is_some() && self.xconst_mux_only(vid) {
                     // the select that picks this arm hands over to the four-state body (`Op::Mux`)
                     self.xarm.insert(vid);
+                } else if xfast() && self.bail.is_some() && self.xconst_in_arm(vid) {
+                    // an X constant created inside an arm of a branch or case (a `default: q = 'x`): reaching the arm hands the
+                    // unit over to the four-state body, as the select of an X arm of a `?:` does; the arm is not taken in a
+                    // run that has known inputs and takes the other arms (lane v9-opdhry, `CARC_NO_XARM_BAIL=1` refuses it)
+                    // (`CARC_XARM_BAIL_UNSAFE=nobail`, unsound, for the reducer: the arm stores the known value 0 instead)
+                    if !std::env::var("CARC_XARM_BAIL_UNSAFE").is_ok_and(|x| x == "nobail") {
+                        self.xguard(Some("false".into()), || "constant with X or Z bits".into());
+                    }
                 } else if xfast() && self.xconst_label_only(vid) {
                     // a `casez`/`casex` pattern or an unmatchable item: against a known selector (the fast body's inputs are
                     // known) `case_cond` decides the match from the planes of the item and no X is created

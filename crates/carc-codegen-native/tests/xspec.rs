@@ -2803,3 +2803,64 @@ fn an_array_that_starts_as_zero_fails_the_x_initialisation_reducer() {
         "{name}: zero-initialised elements changed nothing"
     );
 }
+
+/// lane v9-crun: the arm of a clocked unit has an X-free branch behind one test of the X-present bits of what the unit reads and every
+/// variable it stores (and the `nb`/`xb` bits of the shadows it copies in and stores into); the branch is the two-state arm (the fast
+/// body inlined with no store check, the value planes compared, no unknown plane read), and the commit of the non-blocking targets of
+/// an arm whose targets are all X-free copies the value planes alone. Native equals the interpreter with the X-present bitmap verified
+/// after every evaluation (`CARC_XB_CHECK`), with X in the unit's inputs and in its outputs; `CARC_NO_XARM=1` (generation time) removes
+/// the branches (no `'ux` block in the source) and the output stays the same.
+#[test]
+fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_XARM");
+        std::env::remove_var("CARC_XARM_UNSAFE");
+    }
+    let name = "xarm";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source().matches("'ux").count();
+    unsafe { std::env::set_var("CARC_NO_XARM", "1") };
+    let got_off = run_generated(&d, "xoff_arm");
+    let off = last_source().matches("'ux").count();
+    unsafe {
+        std::env::remove_var("CARC_NO_XARM");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains("q=00000101"),
+        "{name}: the output has no X, or `q` never gets its known value:\n{}",
+        got.1
+    );
+    assert!(on >= 3 && off == 0, "no X-free branch: {on} with the rule, {off} without");
+}
+
+/// Cutting the store checks of the X-free branch without putting the stored variables in its guard (`CARC_XARM_UNSAFE=noguard`,
+/// unsound) leaves the unknown plane of `q` set when its unit stores the known value: the reducer must see it.
+#[test]
+fn an_x_free_branch_that_ignores_its_outputs_fails_the_arm_reducer() {
+    let _env = env_lock();
+    let name = "xarm";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::remove_var("CARC_NO_XARM");
+        std::env::set_var("CARC_XARM_UNSAFE", "noguard");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdrop_arm");
+    unsafe { std::env::remove_var("CARC_XARM_UNSAFE") };
+    assert_ne!(want, got, "{name}: the unsafe branch changed nothing");
+}

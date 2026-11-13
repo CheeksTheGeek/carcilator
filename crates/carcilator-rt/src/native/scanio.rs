@@ -111,8 +111,35 @@ pub fn bits_from_text(w: u32, conv: u8, text: &[u8]) -> BitVec {
             }
             b
         }
+        b'u' | b'z' => binary_to_bits(w, conv, text),
         c => digits_to_bits(w, c, text),
     }
+}
+
+/// The value of the raw bytes `%u` / `%z` read: little-endian 32-bit words; for `%z` each word is
+/// 4 bytes of the a plane then 4 of the b plane (a=1,b=0 is 1; a=0,b=1 is z; a=1,b=1 is x).
+fn binary_to_bits(w: u32, conv: u8, text: &[u8]) -> BitVec {
+    let mut b = BitVec::zero(w);
+    let stride = if conv == b'u' { 4 } else { 8 };
+    for i in 0..w {
+        let (word, bit) = ((i / 32) as usize, i % 32);
+        let at = |plane: usize| -> bool {
+            text.get(word * stride + plane * 4 + (bit / 8) as usize)
+                .is_some_and(|byte| (byte >> (bit % 8)) & 1 == 1)
+        };
+        let a = at(0);
+        let unk = conv == b'z' && at(1);
+        b.set_bit(
+            i,
+            match (a, unk) {
+                (false, false) => Bit::Zero,
+                (true, false) => Bit::One,
+                (false, true) => Bit::Z,
+                (true, true) => Bit::X,
+            },
+        );
+    }
+    b
 }
 
 /// One conversion of a `$sscanf`/`$fscanf` format: the conversion letter and the matched text.
@@ -124,6 +151,13 @@ pub struct Scanned {
 /// `$sscanf` core (LRM 21.3.4.3): returns the converted items and the bytes consumed. Matching
 /// stops at the first mismatch or when the input runs out.
 pub fn scan(fmt: &[u8], inp: &[u8]) -> (Vec<Scanned>, usize) {
+    scan_w(fmt, inp, &[])
+}
+
+/// [`scan`] with the bit width of each destination (one per converted item, in order): the
+/// unformatted conversions `%u` and `%z` (21.3.4.3) read as many bytes as their destination holds,
+/// so they need it. A width of 0 (or none) leaves the conversion unsupported (the scan stops).
+pub fn scan_w(fmt: &[u8], inp: &[u8], widths: &[u32]) -> (Vec<Scanned>, usize) {
     let mut out = Vec::new();
     let (mut f, mut i) = (0usize, 0usize);
     let skip_ws = |i: &mut usize| {
@@ -162,6 +196,23 @@ pub fn scan(fmt: &[u8], inp: &[u8]) -> (Vec<Scanned>, usize) {
                 break;
             }
             i += 1;
+            continue;
+        }
+        if matches!(conv, b'u' | b'z') {
+            // binary data: no white space is skipped; the destination's words, 4 bytes each
+            // (`%z`: 4 bytes of the a plane, then 4 of the b plane)
+            let w = widths.get(out.len()).copied().unwrap_or(0) as usize;
+            let need = w.div_ceil(32) * if conv == b'u' { 4 } else { 8 };
+            if w == 0 || inp.len() - i < need {
+                break;
+            }
+            if !suppress {
+                out.push(Scanned {
+                    conv,
+                    text: inp[i..i + need].to_vec(),
+                });
+            }
+            i += need;
             continue;
         }
         if conv != b'c' {

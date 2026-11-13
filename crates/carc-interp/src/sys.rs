@@ -840,7 +840,21 @@ impl<'d> Interp<'d> {
                 } else {
                     (src, 0)
                 };
-                let (items, used) = carcilator_rt::native::scanio::scan(fmt.as_bytes(), &input);
+                let widths: Vec<u32> = args
+                    .iter()
+                    .filter_map(|a| match a {
+                        Arg::Place(p) => Some(p),
+                        Arg::Val(_) => None,
+                    })
+                    .map(|p| {
+                        self.resolve(&fr.env(), p)
+                            .ok()
+                            .flatten()
+                            .map_or(0, |(_, pty)| self.pty_width(pty))
+                    })
+                    .collect();
+                let (items, used) =
+                    carcilator_rt::native::scanio::scan_w(fmt.as_bytes(), &input, &widths);
                 if from_file && let Some(fh) = self.files.get_mut(&fd) {
                     let _ = fh.seek(std::io::SeekFrom::Start(origin + used as u64));
                     if used >= input.len() {
@@ -1546,6 +1560,9 @@ impl<'d> Interp<'d> {
                 }
                 Value::Bits(b)
             }
+            (_, c @ (b'u' | b'z')) => {
+                Value::Bits(binary_to_bits(self.pty_width(pty).max(1), c, text))
+            }
             (_, c) => Value::Bits(digits_to_bits(self.pty_width(pty).max(1), c, text)),
         }
     }
@@ -1673,6 +1690,30 @@ fn scale_str(e: i32) -> String {
 
 /// Digits of a scanned integer (conversion `d`, `h`/`x`, `o`, `b`) as a vector of `w` bits.
 /// `x`/`z`/`?` digits give unknown bits (LRM 21.3.4.3).
+/// The value of the raw bytes `%u` / `%z` read (see `scanio::binary_to_bits`).
+fn binary_to_bits(w: u32, conv: u8, text: &[u8]) -> BitVec {
+    let mut b = BitVec::zero(w);
+    let stride = if conv == b'u' { 4 } else { 8 };
+    for i in 0..w {
+        let (word, bit) = ((i / 32) as usize, i % 32);
+        let at = |plane: usize| -> bool {
+            text.get(word * stride + plane * 4 + (bit / 8) as usize)
+                .is_some_and(|byte| (byte >> (bit % 8)) & 1 == 1)
+        };
+        let (a, unk) = (at(0), conv == b'z' && at(1));
+        b.set_bit(
+            i,
+            match (a, unk) {
+                (false, false) => Bit::Zero,
+                (true, false) => Bit::One,
+                (false, true) => Bit::Z,
+                (true, true) => Bit::X,
+            },
+        );
+    }
+    b
+}
+
 fn digits_to_bits(w: u32, conv: u8, text: &[u8]) -> BitVec {
     let (neg, text) = match text.first() {
         Some(b'-') => (true, &text[1..]),

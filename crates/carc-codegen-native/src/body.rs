@@ -4898,9 +4898,19 @@ for (ma{n}, mv{n}) in fa{n} {{",
             ""
         };
         let r = format!("sc{}", vid.index());
+        // the destination widths: `%u` and `%z` read as many bytes as the destination holds
+        let mut widths = Vec::new();
+        for p in &places {
+            let w = match self.resolve(p) {
+                Ok(pr) => self.pty_bits(pr.pty).map_or(0, |i| i.width),
+                Err(_) => 0,
+            };
+            widths.push(w.to_string());
+        }
+        let widths = widths.join(", ");
         let _ = writeln!(
             self.out,
-            "let {r} = {{ {head} let (items, used) = carcilator_rt::native::scanio::scan({fmt:?}.as_bytes(), &inp); {tail} let mut got = 0i64;"
+            "let {r} = {{ {head} let (items, used) = carcilator_rt::native::scanio::scan_w({fmt:?}.as_bytes(), &inp, &[{widths}]); {tail} let mut got = 0i64;"
         );
         for (j, p) in places.iter().enumerate() {
             let e = self.scan_value_expr(p, "$fscanf/$sscanf", "it.conv", "&it.text")?;

@@ -854,12 +854,16 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             }
             Prop::Temporal { op, min, max, p } => self.temporal(*op, *min, *max, p, start),
             Prop::Until { kind, l, r } => {
-                let (Some(pe), Some(qe)) = (bool_of(l), bool_of(r)) else {
-                    self.fail("until over non-boolean operands");
-                    return None;
-                };
-                let pb = self.lw.sampled_bit(pe);
-                let qb = self.lw.sampled_bit(qe);
+                // 16.12.12: an operand that is a sequence is evaluated from every tick (a thread
+                // per tick); the verdict for the evaluation that started at tick `u` is known at
+                // `u + latency`, so the booleans, the sequence matches and the attempt starts are
+                // all brought to the latest of those ticks and decided there.
+                let (pb, lp) = self.until_operand(l)?;
+                let (qb, lq) = self.until_operand(r)?;
+                let lm = lp.max(lq);
+                let pb = self.delayed(pb, lm - lp);
+                let qb = self.delayed(qb, lm - lq);
+                let start = self.delayed(start, lm);
                 // The live attempts are counted (one starts at every enabled tick): they all
                 // resolve at the same tick, and each is reported separately (16.14.1).
                 let (av, ar) = self.state_var("until", CNT_W);
@@ -986,6 +990,36 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 Some(inner)
             }
         }
+    }
+
+    /// An operand of `until`: its truth for the evaluation that starts at this tick, as a bit that
+    /// is valid `latency` ticks later, with that latency (a boolean has none).
+    fn until_operand(&mut self, p: &Prop<'d>) -> Option<(ValueId, u32)> {
+        if let Some(e) = bool_of(p) {
+            return Some((self.lw.sampled_bit(e), 0));
+        }
+        let (Prop::Seq(s) | Prop::Strength(s)) = p else {
+            self.fail("until over a property operand that is not a sequence (16.12.12)");
+            return None;
+        };
+        let s = crate::sva_ast::unwrap_first(s);
+        let l = match latency(s) {
+            Some(l) if l <= 64 && !has_range(s) => l,
+            _ => {
+                self.fail("until over a sequence operand of variable length (16.12.12)");
+                return None;
+            }
+        };
+        let one = self.lw.b.uint(1, 1);
+        let o = self.seq_out_raw(s, one)?;
+        let bit = match o.matched_vec {
+            Some((v, _)) => {
+                let lsb = self.lw.b.uint(32, u64::from(l));
+                self.lw.b.extract(v, lsb, 1)
+            }
+            None => o.matched,
+        };
+        Some((bit, l))
     }
 
     fn any_bad(&mut self, bads: &[ValueId]) -> Option<ValueId> {

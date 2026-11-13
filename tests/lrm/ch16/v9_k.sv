@@ -69,3 +69,45 @@ module t;
     chk("16.14.hand-off-windows-pass-count", p1 == 9);   // 2 non-vacuous + 7 vacuous
     $finish; end
 endmodule
+//// PROBE until_seq
+// 16.12.12: p until q over sequence operands; the evaluation of an operand that starts at tick u is decided at its end.
+// Signals are loaded at the negedge so the sample at posedge i is bit i of each vector.
+module cs #(parameter bit [0:11] AV = 0, XV = 0, YV = 0, parameter int KIND = 0) (input bit clk, output int f);
+  bit a, x, y; int k = 0;
+  initial begin a = AV[0]; x = XV[0]; y = YV[0]; f = 0; end
+  always @(negedge clk) if (k < 11) begin k++; a = AV[k]; x = XV[k]; y = YV[k]; end
+  if (KIND == 0) begin : g
+    assert property (@(posedge clk) a |-> ((x ##1 x) until y)) else f++;
+  end else if (KIND == 1) begin : g
+    assert property (@(posedge clk) a |-> ((x ##1 x) until_with (y ##1 y))) else f++;
+  end else begin : g
+    assert property (@(posedge clk) a |-> ((x ##1 x) until (y ##1 y))) else f++;
+  end
+endmodule
+module t;
+  bit clk = 0; always #5 clk = ~clk;
+  int fa, fb, fc, fd, fe, ff, fg;
+  // a: x holds for two ticks at every evaluation up to tick 3 and y comes at tick 3: no failure
+  cs #(12'b100000000000, 12'b111110000000, 12'b000100000000, 0) ua (clk, fa);
+  // b: x ##1 x fails at the evaluation that starts at tick 1 (x is low at tick 2), y never
+  cs #(12'b100000000000, 12'b110000000000, 12'b000000000000, 0) ub (clk, fb);
+  // c: two attempts (ticks 0, 1) are alive and fail together, each reported, at the evaluation of tick 4
+  cs #(12'b110000000000, 12'b111110000000, 12'b000000000000, 0) uc (clk, fc);
+  // d: until_with: q (y ##1 y) at tick 2 together with p (x ##1 x) at tick 2
+  cs #(12'b100000000000, 12'b111100000000, 12'b001100000000, 1) ud (clk, fd);
+  // e: until_with: p fails at the evaluation of tick 1 before q
+  cs #(12'b100000000000, 12'b110000000000, 12'b001100000000, 1) ue (clk, ff);
+  // f: until_with: q holds at tick 2 but p (x ##1 x) does not there, so the property fails
+  cs #(12'b100000000000, 12'b111000000000, 12'b001100000000, 1) uf (clk, fe);
+  // g: the same signals with plain until: q at tick 2 ends it, p is not required there
+  cs #(12'b100000000000, 12'b111000000000, 12'b001100000000, 2) ug (clk, fg);
+  initial begin #200;
+    chk("16.12.12.until-seq-lhs-q-ends-it", fa == 0);
+    chk("16.12.12.until-seq-lhs-fails-before-q", fb == 1);
+    chk("16.12.12.until-seq-two-attempts-each-reported", fc == 2);
+    chk("16.12.12.until_with-seq-overlap-passes", fd == 0);
+    chk("16.12.12.until_with-seq-lhs-fails-first", ff == 1);
+    chk("16.12.12.until_with-seq-lhs-must-hold-with-q", fe == 1);
+    chk("16.12.12.until-seq-lhs-not-required-with-q", fg == 0);
+    $finish; end
+endmodule

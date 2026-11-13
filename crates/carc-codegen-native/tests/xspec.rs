@@ -2686,3 +2686,97 @@ fn wide_four_state_arrays_touched_by_an_initial_loop_stay_native() {
         "with the rule {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"
     );
 }
+
+/// lane v9-xsched2: an identity copy of a variable that can never be z (`a | 0`, `a ^ 0`, `a & 1..1`) is a copy that readers can
+/// bypass in four-state too (`carc_schedule::zfree` proves the source z-free; the copies of a source that can hold z keep their
+/// z -> x conversion). Opt-in (`CARC_ZFREE=1`). Native equals the interpreter with and without it; the rule leaves fewer unit calls.
+#[test]
+fn identity_copies_of_z_free_sources_are_forwarded() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_ZFREE", "1");
+    }
+    let name = "xzfree";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, true);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = unit_calls(&last_source());
+    unsafe { std::env::remove_var("CARC_ZFREE") };
+    let got_off = run_generated(&d, "xoff_zfree");
+    let off = unit_calls(&last_source());
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on + 3 <= off,
+        "identity copies not forwarded: {on} unit calls with the rule, {off} without"
+    );
+}
+
+/// Declaring every variable z-free (`CARC_ZFREE_UNSAFE=1`, unsound) forwards the identity copies of the sources that hold z: the
+/// readers see z where the copy would give x, and the reducer must see it.
+#[test]
+fn declaring_a_z_source_free_fails_the_z_free_reducer() {
+    let _env = env_lock();
+    let name = "xzfree";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_ZFREE", "1");
+        std::env::set_var("CARC_ZFREE_UNSAFE", "1");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, true);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdrop_zfree");
+    unsafe { std::env::remove_var("CARC_ZFREE_UNSAFE") };
+    unsafe { std::env::remove_var("CARC_ZFREE") };
+    assert_ne!(want, got, "{name}: the unsafe proof changed nothing");
+}
+
+/// lane v9-xsched2: wire folding (`gate.rs`) on a design whose four-state clock network the planner shares keeps the variables of
+/// the network (the gate output and its bus and port copies), so the triggers still sample the source: with the exemption the plan
+/// has fewer `let xg =` samples than with the network folded too (`CARC_GATE_XCLOCK=1`). Native equals the interpreter in both.
+/// (Keeping variables is always sound: there is no unsafe variant to fail; the switch is what the reducer is red with.)
+#[test]
+fn wire_folding_keeps_the_shared_four_state_clock_network() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_GATE", "big");
+        std::env::remove_var("CARC_GATE_XCLOCK");
+    }
+    let name = "xclknet";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xgate_keep");
+    let keep = last_source().matches("let xg = ").count();
+    unsafe { std::env::set_var("CARC_GATE_XCLOCK", "1") };
+    let got_all = run_generated(&d, "xgate_all");
+    let all = last_source().matches("let xg = ").count();
+    unsafe {
+        std::env::remove_var("CARC_GATE_XCLOCK");
+        std::env::remove_var("CARC_GATE");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_all,
+        "{name}: native (network folded) differs from the interpreter"
+    );
+    assert!(
+        keep > 0 && keep + 2 <= all,
+        "the network is not kept: {keep} samples with the exemption, {all} with the network folded"
+    );
+}

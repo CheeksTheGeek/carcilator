@@ -65,6 +65,40 @@ pub fn wide_enabled() -> bool {
     std::env::var_os("CARC_FWD_WIDE").is_some()
 }
 
+/// Is value `op` of `body` a bitwise identity of the read `rid`: `rid | 0`, `rid ^ 0` or
+/// `rid & 1...1` with a constant of the full width of the result, which has the type of `rid`?
+fn identity_of(d: &Design, body: &Body, op: ValueId, rid: ValueId) -> bool {
+    let Op::Bin(bop, x, y) = &body.values[op].op else {
+        return false;
+    };
+    let other = if *x == rid {
+        *y
+    } else if *y == rid {
+        *x
+    } else {
+        return false;
+    };
+    if body.values[op].ty != body.values[rid].ty {
+        return false;
+    }
+    let Op::Const(Const::Bits(c)) = &body.values[other].op else {
+        return false;
+    };
+    let Some(info) = d.types.bits_info(body.values[op].ty) else {
+        return false;
+    };
+    if c.width != info.width || c.unknown.iter().any(|u| *u != 0) {
+        return false;
+    }
+    let w = c.width as usize;
+    let bit = |i: usize| (c.value[i / 64] >> (i % 64)) & 1;
+    match bop {
+        BinOp::Or | BinOp::Xor => (0..w).all(|i| bit(i) == 0),
+        BinOp::And => (0..w).all(|i| bit(i) == 1),
+        _ => false,
+    }
+}
+
 /// Decide the copy forwarding of a single-instance design (a plain top or a flattened hierarchy).
 pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
     let mut out = CopyFwd::default();
@@ -127,6 +161,7 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
     };
     let log = std::env::var_os("CARC_FWD_LOG").is_some();
     let mut cand: HashMap<usize, (usize, UnitRef)> = HashMap::new();
+    let mut zf: Option<crate::zfree::ZFree> = None;
     let steps = sch.ico.iter().chain(sch.comb.iter());
     for st in steps {
         let CombStep::Unit(ur) = st else { continue };
@@ -202,6 +237,9 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 })
             );
         if !plain_net(bi) || !src_ok {
+            if log {
+                eprintln!("fwd: reject kind {} <- {}", cell_name(bc), cell_name(ac));
+            }
             continue;
         }
         // the body is exactly `b = a` (constants aside)
@@ -213,21 +251,45 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
         let body = &d.defs[def].bodies[bid];
         let mut read_id = None;
         let mut ok = true;
-        let mut wrote = false;
+        let mut wrote = None;
+        let mut ident = None;
         for (vid, vd) in body.values.iter_enumerated() {
             match &vd.op {
                 Op::Const(_) => {}
                 Op::Read(Place::Var(x)) if *x == av && read_id.is_none() => read_id = Some(vid),
+                Op::Bin(BinOp::Or | BinOp::Xor | BinOp::And, ..) if ident.is_none() => {
+                    ident = Some(vid)
+                }
                 Op::Write {
                     place: Place::Var(x),
                     value,
                     kind: WriteKind::Blocking,
-                } if *x == bv && Some(*value) == read_id && !wrote => wrote = true,
+                } if *x == bv && wrote.is_none() => wrote = Some(*value),
                 _ => ok = false,
             }
         }
-        if !ok || !wrote {
+        let (Some(rid), true, Some(wv)) = (read_id, ok, wrote) else {
             continue;
+        };
+        match ident {
+            None => {
+                if wv != rid {
+                    continue;
+                }
+            }
+            Some(op) => {
+                // `a | 0`, `a ^ 0`, `a & 1..1`: a copy exactly when `a` is never `z` (X and
+                // the numbers pass through unchanged), see `zfree`
+                if wv != op
+                    || !crate::zfree::enabled()
+                    || !identity_of(d, body, op, rid)
+                    || !zf
+                        .get_or_insert_with(|| crate::zfree::z_free(d, a))
+                        .cell(ac)
+                {
+                    continue;
+                }
+            }
         }
         cand.insert(bc, (ac, *ur));
     }
@@ -252,6 +314,13 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 continue 'cand;
             }
             if ru.writes.iter().any(|w| w.slot.index() == *ac) {
+                if log {
+                    eprintln!(
+                        "fwd: reject reader-writes {} <- {} (unit {r})",
+                        cell_name(*bc),
+                        cell_name(*ac)
+                    );
+                }
                 continue 'cand;
             }
         }

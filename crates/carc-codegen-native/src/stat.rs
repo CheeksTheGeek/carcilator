@@ -8149,10 +8149,14 @@ fn plan_with(
             let mut rd_at: HashMap<usize, usize> = HashMap::new();
             for (i, io) in ios.iter().enumerate() {
                 for v in io.1.iter().filter_map(|x| var_of(x)) {
-                    wr_at.entry(v).or_insert(cl_of.get(i).copied().unwrap_or(i / cs));
+                    wr_at
+                        .entry(v)
+                        .or_insert(cl_of.get(i).copied().unwrap_or(i / cs));
                 }
                 for v in io.0.iter().filter_map(|x| var_of(x)) {
-                    rd_at.entry(v).or_insert(cl_of.get(i).copied().unwrap_or(i / cs));
+                    rd_at
+                        .entry(v)
+                        .or_insert(cl_of.get(i).copied().unwrap_or(i / cs));
                 }
             }
             let mut other: HashMap<usize, usize> = HashMap::new();

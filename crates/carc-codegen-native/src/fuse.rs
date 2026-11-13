@@ -1360,6 +1360,22 @@ mod tests {
     }
 
     #[test]
+    fn blocked_activity_order_keeps_blocks_contiguous_and_dependences() {
+        // a chain 0 -> 1 -> ... -> 11 (var k written by step k, read by step k + 1), blocks of 4
+        let rw: Vec<(Vec<usize>, Vec<usize>)> = (0..12)
+            .map(|k| (if k == 0 { vec![] } else { vec![k] }, vec![k + 1]))
+            .collect();
+        let class = vec![0u32; 12];
+        let order = blocked_activity_order(&rw, 14, &class, 2, &[0, 4, 8, 12]);
+        assert_eq!(order, (0..12).collect::<Vec<_>>());
+        // independent steps stay inside their block even when a later one would be a better fill
+        let rw: Vec<(Vec<usize>, Vec<usize>)> = (0..8).map(|k| (vec![], vec![k])).collect();
+        let class: Vec<u32> = (0..8).map(|k| u32::from(k % 2 == 0)).collect();
+        let order = blocked_activity_order(&rw, 8, &class, 2, &[0, 4, 8]);
+        assert!(order[..4].iter().all(|i| *i < 4) && order[4..].iter().all(|i| *i >= 4));
+    }
+
+    #[test]
     fn xlive_clusters_never_mix_liveness_and_respect_the_caps() {
         let live = [
             false, false, false, true, true, true, false, false, false, false, true,

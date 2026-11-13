@@ -40,13 +40,15 @@ pub(crate) fn order_orig() -> bool {
     std::env::var("CARC_MC_ORDER").is_ok_and(|v| v == "orig")
 }
 
-/// `CARC_MC_BLOCK=<n>` (generation time, 0 = off): the activity order reorders inside blocks of about `n` steps only
-/// ([`block_starts`]): the greedy fill cannot carry a difference of the step set further than its block.
+/// `CARC_MC_BLOCK=<n>` (generation time, default 128, 0 = off): the activity order reorders inside blocks of about
+/// `n` steps only ([`block_starts`]): the greedy fill cannot carry a difference of the step set further than its
+/// block (OpenPiton with and without the constant-X fold: 57 % of the fixed-size clusters identical, 66 % with the
+/// segmentation alone, 76 % with blocks of 128).
 pub(crate) fn block_size() -> usize {
     std::env::var("CARC_MC_BLOCK")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+        .unwrap_or(128)
 }
 
 /// Starts of the blocks (`starts[b]..starts[b + 1]`, last entry `keys.len()`) at the steps whose key hash is
@@ -327,11 +329,7 @@ pub(crate) fn segment(g: &Graph, p: &Params) -> Vec<usize> {
             if len < p.min && hi != n {
                 continue;
             }
-            let cross: f64 = outs
-                .iter()
-                .filter(|o| o.1 || o.0 >= hi)
-                .map(|o| o.2)
-                .sum();
+            let cross: f64 = outs.iter().filter(|o| o.1 || o.0 >= hi).map(|o| o.2).sum();
             let pr = 1.0 - sumlog.exp();
             let c = best[i] + pr * (p.f_run + p.b_step * len as f64 + cross) + p.l_cl;
             if c < best[hi] {
@@ -386,7 +384,11 @@ mod tests {
         let p = params(2, 6);
         let d = activity(&rw, &kind, &bits, &p);
         let x = crossing_costs(&kind, &bits, &p);
-        let g = Graph { rw: &rw, d: &d, x: &x };
+        let g = Graph {
+            rw: &rw,
+            d: &d,
+            x: &x,
+        };
         let s = segment(&g, &p);
         assert!(s.contains(&4), "no cut between the chains: {s:?}");
         assert_eq!(*s.first().unwrap(), 0);
@@ -395,15 +397,18 @@ mod tests {
 
     #[test]
     fn respects_the_size_bounds_and_covers_the_sequence() {
-        let rw: Vec<(Vec<usize>, Vec<usize>)> =
-            (0..50).map(|k| (vec![k], vec![k + 1])).collect();
+        let rw: Vec<(Vec<usize>, Vec<usize>)> = (0..50).map(|k| (vec![k], vec![k + 1])).collect();
         let mut kind = vec![COMB; 51];
         kind[0] = ROOT;
         let p = params(3, 7);
         let bits = vec![1u32; 51];
         let d = activity(&rw, &kind, &bits, &p);
         let x = crossing_costs(&kind, &bits, &p);
-        let g = Graph { rw: &rw, d: &d, x: &x };
+        let g = Graph {
+            rw: &rw,
+            d: &d,
+            x: &x,
+        };
         let s = segment(&g, &p);
         assert_eq!(s[0], 0);
         assert_eq!(*s.last().unwrap(), 50);
@@ -411,6 +416,31 @@ mod tests {
             let len = w[1] - w[0];
             assert!(len <= 7 && (len >= 3 || w[1] == 50), "{s:?}");
         }
+    }
+
+    #[test]
+    fn block_starts_follow_the_keys_not_the_positions() {
+        let keys: Vec<u64> = (0..2000u64)
+            .map(|k| k.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 7)
+            .collect();
+        let a = block_starts(&keys, 64);
+        assert_eq!(a[0], 0);
+        assert_eq!(*a.last().unwrap(), keys.len());
+        assert!(
+            a.windows(2)
+                .all(|w| w[1] - w[0] >= 32 || w[1] == keys.len())
+        );
+        // one key removed near the front: every later block start is the same key
+        let mut k2 = keys.clone();
+        k2.remove(10);
+        let b = block_starts(&k2, 64);
+        let late = |v: &Vec<usize>, k: &Vec<u64>| -> Vec<u64> {
+            v.iter()
+                .filter(|s| **s > 400 && **s < k.len())
+                .map(|s| k[*s])
+                .collect()
+        };
+        assert_eq!(late(&a, &keys), late(&b, &k2));
     }
 
     #[test]
@@ -435,13 +465,21 @@ mod tests {
             let bits = vec![1u32; 260];
             let d = activity(&rw, &kind, &bits, &p);
             let x = crossing_costs(&kind, &bits, &p);
-            let g = Graph { rw: &rw, d: &d, x: &x };
+            let g = Graph {
+                rw: &rw,
+                d: &d,
+                x: &x,
+            };
             segment(&g, &p)
         };
         let a = run(false);
         assert_eq!(a, run(false));
         let b: Vec<usize> = run(true).into_iter().map(|s| s.saturating_sub(1)).collect();
         let tail = |v: &Vec<usize>| v.iter().copied().filter(|s| *s > 60).collect::<Vec<_>>();
-        assert_eq!(tail(&a), tail(&b), "an extra step at the front moved the late cuts");
+        assert_eq!(
+            tail(&a),
+            tail(&b),
+            "an extra step at the front moved the late cuts"
+        );
     }
 }

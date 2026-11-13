@@ -61,6 +61,8 @@ fn input<'a>(
         whole_only: false,
         sel_arith: false,
         cap_single: false,
+        keep_cap: 0,
+        keep_budget: usize::MAX,
         census_only: false,
     }
 }

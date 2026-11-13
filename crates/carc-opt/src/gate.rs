@@ -74,6 +74,11 @@ pub struct GateInput<'a> {
     pub sel_arith: bool,
     /// A wire with one read site also pays `max_single` (without it a single site takes any expression).
     pub cap_single: bool,
+    /// Budget of kept wires (v9-gatebud): a one-site wire the cap keeps (`max_single < ops <= keep_cap`) stays a wire only
+    /// while fewer than `keep_budget` such wires have been kept; the rest fold as under `keep_cap`. Each kept wire is one more
+    /// comb unit. `keep_budget = usize::MAX`: no budget.
+    pub keep_cap: usize,
+    pub keep_budget: usize,
     /// Only count, change nothing.
     pub census_only: bool,
 }
@@ -425,6 +430,7 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
     let mut removed = vec![false; nprocs];
     // bodies patched (value ids are recorded in `sites` until the sweep ends)
     let mut touched: HashSet<ProcId> = HashSet::new();
+    let mut kept = 0usize;
     // ---- substitute -------------------------------------------------------------------------
     for (_, _, w, p, wv) in cands {
         let i = w.index();
@@ -450,6 +456,7 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
             v
         };
         let mut why = None;
+        let mut pending_keep = false;
         if nsites > 0 {
             let dup = expr.arith * (nsites - 1);
             // a single read site always passed `dup > max_dup` (dup is 0): `whole_only` makes every
@@ -460,7 +467,14 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
                 dup > inp.max_dup || (nsites == 1 && inp.cap_single)
             };
             if expr.arith > 0 && over && !(nsites == 1 && expr.arith <= inp.max_single) {
-                why = Some("cost: expression too large to duplicate");
+                if nsites == 1 && expr.arith <= inp.keep_cap && kept >= inp.keep_budget {
+                    // over budget: the wire folds
+                } else {
+                    why = Some("cost: expression too large to duplicate");
+                    if nsites == 1 && expr.arith <= inp.keep_cap {
+                        pending_keep = true;
+                    }
+                }
             }
             for &r in &procs {
                 let ri = r.index();
@@ -488,6 +502,9 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
             }
         }
         if let Some(why) = why {
+            if pending_keep && why == "cost: expression too large to duplicate" {
+                kept += 1;
+            }
             sites[i] = rs;
             reject(&mut st, why);
             continue;

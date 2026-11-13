@@ -3152,6 +3152,47 @@ fn big_mode_wire_folding_keeps_one_site_arithmetic_wires() {
     );
 }
 
+/// lane v9-gatebud: big mode keeps one-site one-operation wires (cap 0) only while the comb units fit the budget the dirty-walk bit tests
+/// allow (`gate::unit_limit`, `CARC_GATE_UNIT_LIMIT=<n>` overrides); the rest fold as under cap 1 (`CARC_NO_GATE_BUDGET=1` is cap 1 for
+/// all). Four-state, `CARC_XB_CHECK=1`: native equals the interpreter with the budget, with a limit of 0 and without the budget; the
+/// default leaves more units than the limit of 0 (red when the rule is off: equal), and a limit of 0 equals the cap-1 plan.
+#[test]
+fn big_mode_wire_folding_keeps_wires_only_under_the_unit_budget() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_GATE", "big");
+    }
+    let name = "gate_wires";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xgate_budget_default");
+    let full = last_static_units();
+    unsafe { std::env::set_var("CARC_GATE_UNIT_LIMIT", "0") };
+    let got0 = run_generated(&d, "xgate_budget_zero");
+    let zero = last_static_units();
+    unsafe {
+        std::env::remove_var("CARC_GATE_UNIT_LIMIT");
+        std::env::set_var("CARC_NO_GATE_BUDGET", "1");
+    }
+    let got_off = run_generated(&d, "xgate_budget_off");
+    let off = last_static_units();
+    unsafe {
+        std::env::remove_var("CARC_NO_GATE_BUDGET");
+        std::env::remove_var("CARC_GATE");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got0, "{name}: native (limit 0) differs");
+    assert_eq!(want, got_off, "{name}: native (no budget) differs");
+    assert!(
+        full > zero,
+        "{name}: the default keeps more wires than a limit of 0: {full} against {zero} units"
+    );
+    assert_eq!(zero, off, "{name}: a limit of 0 is the cap-1 plan");
+}
+
 /// lane v9-eh1c: in a two-state design big mode keeps every one-site arithmetic wire (cap 0; EH1 hiperf two-state 36.3 -> 27.2 G
 /// instructions); `CARC_GATE_TS_CAP1=1` gives it the four-state cap (a one-operation wire folds). Native equals the interpreter in both;
 /// the default leaves more static units (red with the switch: equal). Keeping a wire is always sound, so there is no unsafe variant.

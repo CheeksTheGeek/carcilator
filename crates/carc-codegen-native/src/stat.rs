@@ -1305,15 +1305,11 @@ const CRUN_ARM_OUTLINE: usize = 4096;
 /// had 25 M of its 28 M branch misses on indirect branches, Vortex 91 M of 142 M, BlackParrot 40 M of
 /// 55 M; the tests leave 10 M, 107 M and 38 M, for 3 % more instructions.
 ///
-/// Only up to [`DW_SEQ_MAX`] clusters (`CARC_DW_SEQ_MAX`): OpenTitan (4 436 clusters) with the tests
+/// Only up to [`DW_SEQ_MAX`] clusters (`CARC_DW_SEQ_MAX`; 3 072 since v9-gatebud, was 2 048: EH1 hiperf with cap-0 wire folding has 2 743 and lost 31 % cycles to the table): OpenTitan (4 436 clusters) with the tests
 /// was 7 % slower than with the table (the branches of thousands of static tests are too many for
 /// the predictor to learn). `CARC_DISPATCH_TABLE=1` (or `=dw`) keeps the table for an A/B run.
 fn dispatch_seq_dw(clusters: usize) -> bool {
-    let max = std::env::var("CARC_DW_SEQ_MAX")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DW_SEQ_MAX);
-    clusters <= max && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
+    clusters <= dw_seq_max() && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
 }
 
 /// The same for the clocked arms (`crun`) and their commits (`ccm`), opt in with
@@ -1323,8 +1319,15 @@ fn dispatch_seq() -> bool {
     std::env::var_os("CARC_DISPATCH_SEQ").is_some()
 }
 
+pub(crate) fn dw_seq_max() -> usize {
+    std::env::var("CARC_DW_SEQ_MAX")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DW_SEQ_MAX)
+}
+
 /// The most clusters whose dirty words use bit tests.
-const DW_SEQ_MAX: usize = 2048;
+const DW_SEQ_MAX: usize = 3072;
 
 /// Bits per group test in a dirty word of bit tests (lane v8-front): the tests of 8 clusters sit
 /// behind one test of the 8 bits. The BlackParrot census (LBR, entry rates of the 1 655 clusters)

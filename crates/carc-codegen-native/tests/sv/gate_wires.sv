@@ -16,7 +16,8 @@ module gate_wires;
   wire [3:0] hi = sel[7:4];
   wire [7:0] ev = d + 8'd9;            // read by an event-driven block: keeps its driver
   wire [7:0] ini = d + 8'd11;          // read by an initial block: keeps its driver
-  logic [7:0] q, r, u, v;
+  logic [7:0] q, r, u, v, r2;
+  wire [7:0] w1 = d + 8'd7;            // one reader, one operation
   wire [7:0] fb = q ^ 8'h0f;           // input of a reader that writes q
   wire [7:0] lf;
   assign lf = fb + 8'd1;
@@ -25,6 +26,7 @@ module gate_wires;
     q <= t ^ c1;
     r <= s + big;
     u <= {4'd0, hi} + k;
+    r2 <= w1;
   end
   always_comb v = c2 + {3'd0, hi[3:0], 1'b0};
   always @(ev) $display("ev %0d at %0t", ev, $time);
@@ -33,7 +35,7 @@ module gate_wires;
   initial begin
     repeat (12) begin
       @(posedge clk);
-      #1 $display("t=%0t cnt=%0d q=%0d r=%0d u=%0d v=%0d lf=%0d ini=%0d", $time, cnt, q, r, u, v, lf, ini);
+      #1 $display("t=%0t cnt=%0d q=%0d r=%0d u=%0d v=%0d lf=%0d ini=%0d r2=%0d", $time, cnt, q, r, u, v, lf, ini, r2);
       d = d + 8'd29;
     end
     $finish;

@@ -35,3 +35,18 @@ Disassembled with `llvm-objdump-19 -d --mattr=+c,+m,+zicsr,+zba,+zbb` (`rom.dis`
 `init_wip = flash_phy_busy | ctrl_init_busy`. After INIT the flash lcmgr requests the OTP flash keys (`flash_otp_key_i`), the OTP KDI needs
 `kdi_en_i = pwr_otp_o.otp_done` and then entropy from EDN (`FetchEntropySt`), EDN needs csrng and entropy_src (enabled by the ROM at 0x8120).
 The flash macro model itself initialises correctly at t = 9015 (both interpreter runs: default and `--x-initial 0`).
+
+## 4. Where it stands (hand-back state; not solved)
+
+Decision: **neither (a) nor (b) is proven yet.** What is proven:
+
+* The stall is the boot ROM polling flash_ctrl STATUS.init_wip (section 2). Flash macro init itself works (interpreter, default and `--x-initial 0`, both finish at t=9015/14095 before the CPU runs).
+* flash init after INIT needs: OTP KDI enabled (`kdi_en_i = pwr_otp_o.otp_done`, OTP init is slow: pwrmgr leaves OtpInit at ~n=10 000-12 000), then EDN entropy (`FetchEntropySt`), which needs the ROM-enabled entropy_src -> csrng -> edn0 chain.
+* That chain delivers in an isolated reducer, **interpreter and native identically** (`tools/bench/v9/otboot/ent_tb.sv`: AST `rng` + entropy_src + csrng + edn0; rng_val every 33 cycles, EDN ack at cycle 3537; native run 0.02 s). In the chip the AST `rng` runs on clk_io_div4 so the same chain takes ~4x longer (~14 000 clk_i cycles, ~1.4e5 ticks).
+* Chip-level interpreter with the ROM's entropy writes replayed by the testbench (`+fi2`, forced TL writes at tick 30 000), default and `--x-initial 0` give identical lines up to t=75 070 (AST rng_val count 34, no es ack yet: expected, the ack is due ~t=170 000). Neither run reached the ack: interpreter speed is ~2 500 ticks/min.
+* Native census at 130 000 clocks: entropy_src `esfinal` FIFO and `csrng_entropy_src_hw_if_rsp` still X, i.e. 50 000 clocks after the ROM enabled the chain (expected ack ~17 000 clocks) nothing was delivered natively. This is the only native/expected mismatch found.
+* Not an OTP-read, ROM, pwrmgr slow-FSM or regulator-FSM issue (all checked above). A `srate_value = dv_srate_value` (assign from an initial-written variable) shape reproduces correctly in both engines (`red2/t1.sv` equivalent), so the census "always X" of `u_rng.srate_value` is a stale census entry, not evidence.
+
+Next step (needs one native chip build with the committed probe file, which already has `+fi2` MONs): run `+fi2` natively (minutes) and compare with the interpreter's t=170 000 ack; if native never acks, bisect with `rng_val_o`/es_sm/cs_sm/edn0_sm lines (all printed by `FI2`). Expected culprit class: a clock/reset-domain edge in the AST rng pulse sync or the csrng/edn0 FSMs in the chip topology.
+
+Builds: b1 (census+probes), b1b (ROM probes), b1c (fi2 probes) = 3 harness builds against a budget of 2; b1c TIMED OUT at T_BUILD=3000 s because four interpreter runs shared the 4 CPUs, so its model does not exist. No engine code changed (no fmt/clippy/xspec run needed). OpenTitan hello/aes/sha results: not obtained.

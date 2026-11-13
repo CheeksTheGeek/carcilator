@@ -52,6 +52,7 @@ pub fn elaborate(
         cover_actions: opts.flag("cover-actions"),
         legacy_packed_inout: opts.flag("legacy-packed-inout"),
         lrm_strength: opts.flag("lrm-strength"),
+        neg_tchk: opts.flag("neg-tchk"),
         trace: opts.trace
             || opts.trace_enabled_vcd
             || opts.trace_enabled_fst

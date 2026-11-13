@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::specify::{
-    Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, cond_key, const_delay, edge_mask, expand_delays,
+    DlySig, Leg, NegCons, SpecDest, SpecPath, Src, TcCheck, TcEv, cond_key, const_delay, edge_mask, expand_delays,
 };
 use carc_ir::Const;
 use sv_lang::EdgeKind;
@@ -476,6 +476,7 @@ impl<'d> P1<'d> {
         let real = self.out.types.real();
         let four = self.mode.keep4(true);
         let mut n = 0usize;
+        let mut any_neg = false;
         for blk in body.members() {
             if blk.kind() != YK::SpecifyBlock {
                 continue;
@@ -552,6 +553,7 @@ impl<'d> P1<'d> {
                         prev,
                         pty,
                         ts,
+                        dly: None,
                     });
                 }
                 if bad {
@@ -572,6 +574,9 @@ impl<'d> P1<'d> {
                         // an absent $width threshold is zero
                         None => 0.0,
                     };
+                    if v < 0.0 && matches!(kind, K::SetupHold | K::RecRem) {
+                        any_neg = true;
+                    }
                     lims.push(self.spec_var(
                         di,
                         did,
@@ -623,7 +628,7 @@ impl<'d> P1<'d> {
                         if let Some(dst) = args.get(ai).and_then(|a| a.expr)
                             && let Some(ev) = evs.get(ei)
                         {
-                            copies.push((dst, ev.expr));
+                            copies.push((dst, ev.expr, ei));
                         }
                     }
                 }
@@ -650,6 +655,7 @@ impl<'d> P1<'d> {
                     copies: copies.clone(),
                     tsccond,
                     flags,
+                    ci: None,
                 });
                 self.infos[di].items.push(Item::TimingCheck(k));
                 for j in 0..copies.len() {
@@ -657,6 +663,102 @@ impl<'d> P1<'d> {
                 }
                 n += 1;
             }
+        }
+        if self.mode.neg_tchk && (any_neg || self.sdf_in_design()) {
+            self.spec_neg(di, did);
+        }
+    }
+
+    /// The negative-limit option (31.9): delayed copies of the reference and data signals of
+    /// the `$setuphold`/`$recrem` checks, one per signal (31.9.1 examples 2 and 3), and the
+    /// constraints their delays must satisfy.
+    fn spec_neg(&mut self, di: usize, did: DefId) {
+        use sv_lang::SystemTimingCheckKind as K;
+        let nchecks = self.infos[di].tchecks.len();
+        let sym_of = |e: Expression<'d>| e.referenced_symbol().map(|s| s.id());
+        // signals that get a delayed version: those of the creating checks
+        let mut sigs: Vec<(SymbolId, String, TypeId)> = Vec::new();
+        for k in 0..nchecks {
+            let c = &self.infos[di].tchecks[k];
+            if !matches!(c.kind, K::SetupHold | K::RecRem) {
+                continue;
+            }
+            for ev in c.evs.iter().take(2) {
+                if let Some(id) = sym_of(ev.expr)
+                    && !sigs.iter().any(|(x, _, _)| *x == id)
+                {
+                    sigs.push((id, ev.name.clone(), ev.pty));
+                }
+            }
+        }
+        if sigs.is_empty() {
+            return;
+        }
+        let mut dlys = Vec::new();
+        for (id, name, ty) in &sigs {
+            let q = self.spec_var(di, did, format!("__Vdly.{name}"), *ty, None);
+            let src = (0..nchecks)
+                .flat_map(|k| self.infos[di].tchecks[k].evs.iter())
+                .find(|e| sym_of(e.expr).as_ref() == Some(id))
+                .map(|e| e.expr)
+                .expect("signal of a check");
+            dlys.push(DlySig {
+                src,
+                ty: *ty,
+                q,
+                sym: id.clone(),
+            });
+        }
+        let u32t = self.out.types.bits(32, false, false);
+        let warn = self.spec_var(
+            di,
+            did,
+            "__Vneg.warned".to_string(),
+            u32t,
+            Some(Const::uint(32, 0)),
+        );
+        let mut negc = Vec::new();
+        for k in 0..nchecks {
+            let kind = self.infos[di].tchecks[k].kind;
+            let creator = matches!(kind, K::SetupHold | K::RecRem);
+            let uses = matches!(
+                kind,
+                K::Setup
+                    | K::Hold
+                    | K::Removal
+                    | K::Recovery
+                    | K::Width
+                    | K::Period
+                    | K::NoChange
+            );
+            if !creator && !uses {
+                continue;
+            }
+            let nev = self.infos[di].tchecks[k].evs.len();
+            for e in 0..nev {
+                let id = sym_of(self.infos[di].tchecks[k].evs[e].expr);
+                self.infos[di].tchecks[k].evs[e].dly =
+                    id.and_then(|id| dlys.iter().position(|d: &DlySig<'d>| d.sym == id));
+            }
+            if creator {
+                let c = &self.infos[di].tchecks[k];
+                if let (Some(a), Some(b)) = (c.evs[0].dly, c.evs[1].dly) {
+                    let (ls, lh) = if kind == K::SetupHold {
+                        (c.lims[0], c.lims[1])
+                    } else {
+                        (c.lims[1], c.lims[0])
+                    };
+                    self.infos[di].tchecks[k].ci = Some(negc.len());
+                    negc.push(NegCons { a, b, ls, lh });
+                }
+            }
+        }
+        let n = dlys.len();
+        self.infos[di].dlys = dlys;
+        self.infos[di].negc = negc;
+        self.infos[di].neg_warn = Some(warn);
+        for i in 0..n {
+            self.infos[di].items.push(Item::TcDelay(i));
         }
     }
 }

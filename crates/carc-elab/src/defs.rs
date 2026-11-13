@@ -58,6 +58,8 @@ pub(crate) enum Item<'d> {
     TimingCheck(usize),
     /// Delayed signal `.1` of timing check `.0`, driven as a copy of the original.
     TcCopy(usize, usize),
+    /// Delayed signal `.0` of the negative-limit option (31.9): the delayed copy process.
+    TcDelay(usize),
 }
 
 /// A clocking block of a definition (`clocking.rs`).
@@ -220,6 +222,12 @@ pub(crate) struct DefInfo<'d> {
     pub pdests: Vec<crate::specify::SpecDest<'d>>,
     /// System timing checks (`specify.rs`).
     pub tchecks: Vec<crate::specify::TcCheck<'d>>,
+    /// Delayed reference/data signals of the negative-limit option (31.9), per signal.
+    pub dlys: Vec<crate::specify::DlySig<'d>>,
+    /// Setup/hold constraints between delayed signals (31.9.1).
+    pub negc: Vec<crate::specify::NegCons>,
+    /// Flag: the inconsistent-limits warning was issued.
+    pub neg_warn: Option<VarId>,
     /// Input ports with a module input port delay: `(name, port variable, delayed copy, type)`.
     pub spec_in: Vec<(String, VarId, VarId, TypeId)>,
 }
@@ -968,6 +976,9 @@ impl<'d> P1<'d> {
                     spec_unsupported: HashSet::new(),
                     pdests: Vec::new(),
                     tchecks: Vec::new(),
+                    dlys: Vec::new(),
+                    negc: Vec::new(),
+                    neg_warn: None,
                     spec_in: Vec::new(),
                 });
                 (i, true)
@@ -2013,6 +2024,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         trace: opts.trace,
         dump_lrm: opts.dump_lrm && !opts.trace,
         lrm_sysio: opts.lrm_sysio,
+        neg_tchk: opts.neg_tchk,
         lrm_assertions: opts.lrm_assertions,
         coverage: opts.coverage,
         coverage_user: opts.coverage_user || opts.coverage,
@@ -3400,6 +3412,7 @@ fn lower_item<'d>(
         Item::PathLand(k) => crate::specify::lower_path_land(cx, types, k),
         Item::TimingCheck(k) => crate::specify::lower_timing_check(cx, types, k),
         Item::TcCopy(k, j) => crate::specify::lower_tc_copy(cx, types, k, j),
+        Item::TcDelay(i) => crate::specify::lower_tc_delay(cx, types, i),
         Item::UdpOut(i, q) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_udp_out(i, q);

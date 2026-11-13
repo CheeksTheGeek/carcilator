@@ -1,0 +1,4 @@
+PASS 32.4.2.annotated-negative-setup-delays-clock
+PASS 32.4.2.positive-limits-no-delay
+PASS 32.4.2.annotated-latches-new-value
+PASS 32.4.2.positive-limits-latch-old-value

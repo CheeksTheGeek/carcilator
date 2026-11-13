@@ -38,6 +38,8 @@ pub(crate) struct Mode {
     pub trace: bool,
     /// LRM 21.7 dump tasks (see `ElabOptions::dump_lrm`).
     pub dump_lrm: bool,
+    /// Negative-limit option of 31.9.4 (see `ElabOptions::neg_tchk`).
+    pub neg_tchk: bool,
     /// Clause 20/21 LRM text rules (see `ElabOptions::lrm_sysio`).
     pub lrm_sysio: bool,
     /// IEEE 1800-2023 16.14.1 assertion semantics (see `ElabOptions::lrm_assertions`).

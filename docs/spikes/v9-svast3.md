@@ -116,6 +116,19 @@ lowering (its comb process ran between), and the Reactive region of a static ass
   unit outside it is "unproven" (refuse when the clock can edge at time 0).
 * An E203 assertion with `disable iff` whose condition is written after the first round (5 of 6 sites) keeps the Reactive lowering.
 
-## 5. Measurements
+## 5. Measurements (instructions:u, taskset 24-27, count based; the host runs an integration gate on the sibling threads)
 
-(see the table at the end of the lane hand-back)
+| bench | v9-svast2 | v9-svast3 | Verilator | after / Verilator |
+|---|---|---|---|---|
+| HummingbirdV2-E203 nodelay `cmark` (45 iterations) | 7.86398e11 | 7.88246e11 (+0.23 %) | 5.10088e11 | 1.545x; program output identical to Verilator |
+
+* E203: the whole-design check refuses **0 of 472** instances of the `sirv_gnrl_xchecker` definition (`CARC_SVA_DEBUG=1`), so all 472
+  stay static; the census is unchanged (22064 static units, 483 of 25372 dynamic). Before the latch proof and the time-0 evaluator
+  the exact rule refused 463 (454: the gated clock of the `gfcm` glitch-free mux looked as if it could rise late, 10 the time-0 rule
+  seeing a possible edge): the two proofs of sections 1 (latch: readers masked by `clk`; time 0: abstract evaluation of the clock cone
+  to a fall only, the data cone equal to its initial values) are what keep them static, not a loosening.
+* E203's other assertions with `disable iff` (6 definitions): one is static now, five keep the Reactive lowering because their
+  condition is written after the first round (a reset derived through event-driven code).
+* Caliptra (gen only, 133 s, 3.6 GB): 466 static assertions, all refused because the design has DPI imports (unchanged from v9-svast).
+* Verification: `ch16` probes (23 files, 902 verdict lines, both engines, `tests/lrm/lrmB/run.sh`): the v9-svast2 base binary, the new
+  default and the new binary with `CARC_NO_SVA_STATIC=1` print the same 902 lines.

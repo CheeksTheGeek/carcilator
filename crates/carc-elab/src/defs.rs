@@ -2087,7 +2087,22 @@ fn sva_whole_design_check(
         ..Default::default()
     };
     let a = carc_analyze::analyze_design(&d, ao);
-    let bad = carc_analyze::svastatic::unsound_sites(&d, &a, &sites);
+    // Never silently wrong: if the analysis itself fails, every static assertion keeps the shadows.
+    let bad = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        carc_analyze::svastatic::unsound_sites(&d, &a, &sites)
+    }))
+    .unwrap_or_else(|_| {
+        eprintln!("sva: the whole-design check failed internally; every static assertion keeps the Preponed shadows");
+        let mut all = Vec::new();
+        for s in &sites {
+            for (iid, inst) in d.insts.iter_enumerated() {
+                if inst.def == s.def {
+                    all.push((iid, s.item));
+                }
+            }
+        }
+        all
+    });
     drop(a);
     if std::env::var_os("CARC_SVA_DEBUG").is_some() {
         eprintln!(

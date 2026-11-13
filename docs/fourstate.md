@@ -1031,3 +1031,14 @@ Full account: `docs/spikes/v9-xfoot.md`. The target (default below Verilator two
 (`-z max-page-size=0x200000`, `hugetext::plan`: L1 iTLB misses 9.8 M -> 0.0005 M, and the explanation of the `if2m` variance) and the cold functions (`dc<N>_x`, `u<d>_<u>_s`) in a section of their own
 (`.carc_cold`: `ic_cache_fill_sys` median -22 % to -33 %, median cycles -1 % to -2 %, minimum cycles inside the noise). Measured and dropped: `opt-level = "s"` for the four-state crates (instructions +36 %), software prefetch of
 the next dirty cluster (no fewer fills), data on huge pages. Left: layout by line hotness (29-33 % of the L2 sets hold more than 8 executed lines; needs a profile), shared code across identical instances, a compact slow path.
+
+## OpenPiton 1x1 at the LRM default: not X cost (lane v9-opx)
+
+Full account: `docs/spikes/v9-opx.md`. v9-xbfix's OpenPiton 1x1 default was 4.3-7.0x Verilator two-state (dhry 7.0x); the profile showed that most of it was not the persistent X (3 702 variables never leave X, the X work is
+`dc_x` + `_s` = 17 % of the steady state) but two generator gaps: **46 % of the instructions were `BitVec` code** of four-state bodies computing powers (`(2 ** l1) - 1` with a known loop counter, 20 %) and case ranges
+(`case (x) inside [lo:hi]` of cva6's decoder, 17 %) whose operands were all known, and **8 units were refused** ("four-state parameter or result wider than the typed limit": cva6's 6 434-bit `ariane_cfg_t` constant passed to
+`is_inside_execute_regions`) which made 71 instead of 22 units event-kernel processes (29 % of the instructions plus the static/dynamic boundary). Three default-on changes (off switches `CARC_NO_QKNOWN`, `CARC_NO_CONSTARG`,
+`CARC_NO_ARRSYNC_CHUNK`): known operands of power/range/unary `BitVec` operators computed in machine words (`qp::Qn::bin_bv/un_bv/case_range`), wide literal arguments of `automatic` functions bound into a copy of the
+function (`carc_opt::cargs`), `arr_sync` comparing eight elements per step. dhry per iteration 272 M -> 73.5 M instructions (two-state 48 M, Verilator 54 M); full tests, CPU seconds against Verilator in the same run:
+hello 2.3x -> 1.4x, dhry 7.0x -> 2.5x, token 4.3x -> 1.54x, fib 4.8x -> 1.51x, stdout identical; `--two-state` 4.26 -> 4.17 G, x0 11.89 -> 5.96 G (dhry 60). E902 and EL2 generate byte-identical crates. The target (below 1.0x) is
+not met: IPC (1.6 against Verilator's 2.7: 163 M L1d and 25 M L1i misses, 47 M branch misses) and the X slow path remain.

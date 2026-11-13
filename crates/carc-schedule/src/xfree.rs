@@ -127,9 +127,8 @@ impl Ctx<'_> {
             memo[v.index()] = Some(true);
             return true;
         }
-        let rec = |x: ValueId, memo: &mut Vec<Option<bool>>| {
-            self.value_xfree(ui, x, ok, memo, depth + 1)
-        };
+        let rec =
+            |x: ValueId, memo: &mut Vec<Option<bool>>| self.value_xfree(ui, x, ok, memo, depth + 1);
         let r = match &body.values[v].op {
             Op::Const(c) => const_known(c),
             Op::Read(p) => match whole_var(p) {
@@ -213,9 +212,16 @@ fn solve(d: &Design, a: &Analysis, with_init: bool) -> Option<(XFree, Vec<UnitCe
             continue;
         }
         let var = &d.defs[def].vars[v];
-        let four = ci
-            .ty
-            .is_some_and(|t| matches!(d.types.get(t), Type::Bits { view: None, four_state: true, .. }));
+        let four = ci.ty.is_some_and(|t| {
+            matches!(
+                d.types.get(t),
+                Type::Bits {
+                    view: None,
+                    four_state: true,
+                    ..
+                }
+            )
+        });
         if !four || !matches!(var.kind, VarKind::Variable { .. }) {
             continue;
         }
@@ -308,6 +314,17 @@ fn solve(d: &Design, a: &Analysis, with_init: bool) -> Option<(XFree, Vec<UnitCe
         });
     }
     let cx = Ctx { d, g };
+    if std::env::var_os("CARC_XFREE_DEBUG").is_some() {
+        for (i, ui) in units.iter().enumerate() {
+            eprintln!(
+                "xfree unit {i}: plain {} writes {:?} reads {:?} ops {}",
+                ui.plain,
+                ui.writes,
+                ui.reads,
+                ui.body.values.len()
+            );
+        }
+    }
     loop {
         let mut changed = false;
         for ui in &units {
@@ -319,9 +336,7 @@ fn solve(d: &Design, a: &Analysis, with_init: bool) -> Option<(XFree, Vec<UnitCe
             }
         }
         for (c, ui, r) in &inits {
-            if ok[*c]
-                && !cx.value_xfree(ui, *r, &ok, &mut vec![None; ui.body.values.len()], 0)
-            {
+            if ok[*c] && !cx.value_xfree(ui, *r, &ok, &mut vec![None; ui.body.values.len()], 0) {
                 ok[*c] = false;
                 changed = true;
             }
@@ -330,7 +345,14 @@ fn solve(d: &Design, a: &Analysis, with_init: bool) -> Option<(XFree, Vec<UnitCe
             break;
         }
     }
-    // a cell that nobody stores to keeps its first value: fine when known
+    // unsafe variant for the reducer that must fail: every candidate that has a known first value is declared free
+    if std::env::var_os("CARC_XFREE_UNSAFE").is_some() {
+        for (c, ci) in g.cells.iter_enumerated() {
+            if matches!(ci.kind, CellKind::Var(i, _) if i == inst) && !ci.constant {
+                ok[c.index()] = true;
+            }
+        }
+    }
     let uc: Vec<UnitCensus> = units
         .iter()
         .map(|ui| UnitCensus {
@@ -380,9 +402,15 @@ pub fn census(d: &Design, a: &Analysis) {
         if i != inst || ci.constant {
             continue;
         }
-        let four_ty = ci
-            .ty
-            .is_some_and(|t| matches!(d.types.get(t), Type::Bits { four_state: true, .. }));
+        let four_ty = ci.ty.is_some_and(|t| {
+            matches!(
+                d.types.get(t),
+                Type::Bits {
+                    four_state: true,
+                    ..
+                }
+            )
+        });
         if !four_ty {
             continue;
         }

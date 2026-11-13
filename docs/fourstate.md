@@ -1031,3 +1031,9 @@ Full account: `docs/spikes/v9-xfoot.md`. The target (default below Verilator two
 (`-z max-page-size=0x200000`, `hugetext::plan`: L1 iTLB misses 9.8 M -> 0.0005 M, and the explanation of the `if2m` variance) and the cold functions (`dc<N>_x`, `u<d>_<u>_s`) in a section of their own
 (`.carc_cold`: `ic_cache_fill_sys` median -22 % to -33 %, median cycles -1 % to -2 %, minimum cycles inside the noise). Measured and dropped: `opt-level = "s"` for the four-state crates (instructions +36 %), software prefetch of
 the next dirty cluster (no fewer fills), data on huge pages. Left: layout by line hotness (29-33 % of the L2 sets hold more than 8 executed lines; needs a profile), shared code across identical instances, a compact slow path.
+
+## Structural X-freedom census, trigger sampling (lane v9-xfree)
+
+Full account: `docs/spikes/v9-xfree.md`. `carc_schedule::xfree` proves a four-state variable X-free by structure (known declaration initialiser, X-free stores to the whole variable; `CARC_XFREE_CENSUS=1` prints the
+tiers). On E902, C906, EH1, EL2 and BlackParrot it proves 4, 4, 0, 0 and 137 cells of 7 744-30 723 and no clocked unit, so the per-unit two-state wrapper has nothing to apply to; the item stops. Plane-direct trigger
+sampling is closed too: after v9-xsched `static_eval` is 11.7 % of EH1 asic (1.52 G of 13.03 G; two-state 1.09 G) and 2.84 % of C906 (24 % before), the probe's remaining gap is `crun`. No generator change.

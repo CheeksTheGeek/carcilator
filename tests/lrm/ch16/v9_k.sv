@@ -162,3 +162,30 @@ module t;
     chk("16.13.7.overlap-hand-off-carries-the-value", m5 == 1);
     $finish; end
 endmodule
+//// PROBE and_locals
+// 16.10: a local variable assigned in both operands of `and` / `intersect` keeps its own value in each operand; the value flows
+// out of the composite only if exactly one operand assigns it. clk edges at 10, 20, ...
+module t;
+  bit clk = 0; initial begin #5; forever #5 clk = ~clk; end
+  bit a = 0, b = 0, d1 = 0, d2 = 0;
+  initial begin #12 a = 1; d1 = 1; d2 = 0; #10 b = 1; a = 0; d1 = 0; d2 = 1; #10 b = 0; d2 = 0; end   // at 20: a, d1; at 30: b, d2
+  int m1 = 0, m2 = 0;
+  // each operand has its own x: the left x = d1 (1 at 20), the right x = d1 (also read at 20, 1); both match at 30 together
+  sequence s1; int x, y; (a, x = d1) ##1 (b && x) and (a, y = d1) ##1 (b && y); endsequence
+  // the operands read their own copies: left reads x (= d1 = 1), right reads y (= d2 = 0 at 20): right never matches
+  sequence s2; int x, y; (a, x = d1) ##1 (b && x) and (a, y = d2) ##1 (b && y); endsequence
+  // the same variable assigned differently in the two operands: each operand reads its own value (16.10)
+  sequence s3; int x; (a, x = d1) ##1 (b && x) and (a, x = d2) ##1 (b && !x); endsequence
+  sequence s4; int x; (a, x = d1) ##1 (b && x) intersect (a, x = d2) ##1 (b && !x); endsequence
+  int m3 = 0, m4 = 0;
+  cover sequence (@(posedge clk) s1) m1++;
+  cover sequence (@(posedge clk) s2) m2++;
+  cover sequence (@(posedge clk) s3) m3++;
+  cover sequence (@(posedge clk) s4) m4++;
+  initial begin #80;
+    chk("16.10.and-same-variable-each-operand-reads-its-own", m3 == 1);
+    chk("16.10.intersect-same-variable-each-operand-reads-its-own", m4 == 1);
+    chk("16.10.and-operands-keep-their-own-locals", m1 == 1);
+    chk("16.10.and-operand-with-false-local-does-not-match", m2 == 0);
+    $finish; end
+endmodule

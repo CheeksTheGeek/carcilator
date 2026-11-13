@@ -105,7 +105,9 @@ pub(crate) struct MOut {
 }
 
 enum BoxKind<'q, 'd> {
-    Composite(&'q Seq<'d>),
+    /// The sequence and the age every thread has where it is entered, if fixed (the operands read
+    /// local variables at ages counted from there).
+    Composite(&'q Seq<'d>, Option<u32>),
     /// `b[->lo:hi]` / `b[=lo:hi]` over many levels: a matrix of `hi` levels of `w` ages, so the
     /// graph does not grow with the count.
     Goto {
@@ -1101,7 +1103,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             | Seq::FirstMatch(..)
             | Seq::Within(..) => {
                 let (e, x) = (g.node(), g.node());
-                g.boxes.push((e, x, BoxKind::Composite(s)));
+                g.boxes.push((e, x, BoxKind::Composite(s, ea)));
                 Some(Frag { entry: e, exit: x })
             }
         }
@@ -1314,7 +1316,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             act[v as usize] = Some(a);
             if let Some(bi) = box_at[v as usize] {
                 let out = match &g.boxes[bi].2 {
-                    BoxKind::Composite(sq) => self.composite(sq, w, a, guard)?,
+                    BoxKind::Composite(sq, ea) => self.composite(sq, *ea, w, a, guard)?,
                     BoxKind::Goto {
                         expr,
                         nonconsec,
@@ -1512,12 +1514,16 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     fn composite(
         &mut self,
         s: &Seq<'d>,
+        ea: Option<u32>,
         w: u32,
         seed: ValueId,
         outer_guard: Option<ValueId>,
     ) -> Option<MOut> {
         match s {
-            Seq::FirstMatch(inner) => self.matcher(inner, w, seed, true, outer_guard),
+            Seq::FirstMatch(inner) => {
+                self.entry_age_next = ea;
+                self.matcher(inner, w, seed, true, outer_guard)
+            }
             Seq::Throughout(g, inner) => {
                 let gb = self.lw.sampled_bit(*g);
                 let gg = match outer_guard {
@@ -1526,10 +1532,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 // The guard also holds at the first tick, before any thread exists: the matcher
                 // masks the seed, and an attempt it kills there fails at once.
+                self.entry_age_next = ea;
                 self.matcher(inner, w, seed, false, Some(gg))
             }
             Seq::Intersect(a, b) => {
+                self.entry_age_next = ea;
                 let oa = self.matcher(a, w, seed, false, outer_guard)?;
+                self.entry_age_next = ea;
                 let ob = self.matcher(b, w, seed, false, outer_guard)?;
                 let m = self.and(oa.m, ob.m);
                 let alive = self.or(oa.alive, ob.alive);
@@ -1537,7 +1546,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 Some(MOut { m, alive, cont })
             }
             Seq::And(a, b) => {
+                self.entry_age_next = ea;
                 let oa = self.matcher(a, w, seed, false, outer_guard)?;
+                self.entry_age_next = ea;
                 let ob = self.matcher(b, w, seed, false, outer_guard)?;
                 let (ma, mb) = (oa.m, ob.m);
                 let (lv, lr) = self.state_var("andL", w);

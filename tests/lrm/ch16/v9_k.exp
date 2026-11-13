@@ -28,3 +28,8 @@ PASS 16.12.17.always-recursion-attempts-fail-together
 PASS 16.13.7.carried-value-not-the-current-signal
 PASS 16.13.7.carried-value-read-at-a-later-age-of-the-stage
 PASS 16.13.7.overlap-hand-off-carries-the-value
+# probe and_locals
+PASS 16.10.and-same-variable-each-operand-reads-its-own
+PASS 16.10.intersect-same-variable-each-operand-reads-its-own
+PASS 16.10.and-operands-keep-their-own-locals
+PASS 16.10.and-operand-with-false-local-does-not-match

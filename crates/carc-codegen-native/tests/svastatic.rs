@@ -30,6 +30,12 @@ fn interp_x(d: &carc_ir::Design) -> (i32, String) {
     (code, String::from_utf8_lossy(i.ctx.captured()).into_owned())
 }
 
+fn sorted_lines(s: &str) -> String {
+    let mut v: Vec<&str> = s.lines().collect();
+    v.sort();
+    v.join("\n")
+}
+
 fn elaborate_src(name: &str, src: &str, off: bool) -> carc_ir::Design {
     elaborate_env(name, src, if off { &["CARC_NO_SVA_STATIC"] } else { &[] })
 }
@@ -64,6 +70,7 @@ fn elaborate_env(name: &str, src: &str, switches: &[&str]) -> carc_ir::Design {
     let eo = carc_elab::ElabOptions {
         four_state: true,
         no_stop_fail: true,
+        cover_actions: true,
         ..carc_elab::ElabOptions::default()
     };
     let mut d = carc_elab::elaborate_with(&sd, &mut diag, eo);
@@ -133,20 +140,27 @@ fn static_assertions_report_like_the_event_kernel_lowering() {
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let (iw, nw, sw, dw) = run("svast_on", false);
     let (ioff, noff, soff, doff) = run("svast_off", true);
-    assert_eq!(iw, nw, "native differs from the interpreter\n{}", iw.1);
+    // (The order of the Reactive reporting processes of different assertions in one time step is
+    // open, 4.4.2.5: the interpreter wakes them in Verilator's order, the native code in the order of
+    // the design; the reports are compared as a set.)
+    assert_eq!(iw.0, nw.0);
     assert_eq!(
-        iw, ioff,
+        sorted_lines(&iw.1),
+        sorted_lines(&nw.1),
+        "native differs from the interpreter\n{}",
+        iw.1
+    );
+    assert_eq!(iw.0, ioff.0);
+    assert_eq!(
+        sorted_lines(&iw.1),
+        sorted_lines(&ioff.1),
         "the interpreter differs with CARC_NO_SVA_STATIC\n{}",
         ioff.1
     );
     // The event-kernel lowering orders the reports of different assertions in one time step as the
     // kernel woke them (the LRM leaves the order of Reactive events open, 4.4.2.5); the reports
     // themselves are the same.
-    let sorted = |s: &str| {
-        let mut v: Vec<&str> = s.lines().collect();
-        v.sort();
-        v.join("\n")
-    };
+    let sorted = sorted_lines;
     assert_eq!(nw.0, noff.0);
     assert_eq!(
         sorted(&nw.1),
@@ -472,4 +486,70 @@ endmodule
         on.0.1
     );
     assert!(on.1 > off.1, "the gated assertion did not stay static ({} vs {})", on.1, off.1);
+}
+
+/// Pass actions and `cover` directives are static units too (lane v9-svast2 part 3): the clocked
+/// unit hands the outcome of a tick to the Reactive reporting process, which runs the pass and fail
+/// actions per attempt exactly as the event-kernel lowering does.
+#[test]
+fn pass_actions_and_covers_report_like_the_event_kernel_lowering() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    const SRC: &str = r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] cnt = 0; logic [7:0] a = 0;
+  always @(posedge clk) begin cnt <= cnt + 1; a <= cnt; end
+  P1: assert property (@(posedge clk) a != 8'd4) $display("%0t P1 pass a=%0d", $time, a); else $display("%0t P1 fail a=%0d", $time, a);
+  P2: assert property (@(posedge clk) a < 8'd9) $display("%0t P2 pass a=%0d", $time, a);
+  P3: assert property (@(posedge clk) (a == 8'd6) |-> ##1 (a == 8'd7)) $display("%0t P3 pass", $time); else $display("%0t P3 fail", $time);
+  P4: assert property (@(posedge clk) (a == 8'd8) |-> ##1 (a == 8'd5)) $display("%0t P4 pass", $time); else $display("%0t P4 fail", $time);
+  C1: cover property (@(posedge clk) a == 8'd9) $display("%0t C1 a=%0d", $time, a);
+  C2: cover property (@(posedge clk) (a == 8'd10) ##2 (a == 8'd12)) $display("%0t C2", $time);
+  C3: cover sequence (@(posedge clk) a[1:0] == 2'd3 ##1 a[1:0] == 2'd0) $display("%0t C3 a=%0d", $time, a);
+  C4: cover property (@(posedge clk) a[0] ##1 a[0]) $display("%0t C4 never", $time);
+  initial #200 $finish;
+endmodule
+"#;
+    let sorted = |s: &str| {
+        let mut v: Vec<&str> = s.lines().filter(|l| !l.starts_with("- ")).collect();
+        v.sort();
+        v.join("\n")
+    };
+    let mut res = Vec::new();
+    for off in [false, true] {
+        let d = elaborate_src("svpass", SRC, off);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "svpass");
+        if !off {
+            assert_eq!(want.0, got.0);
+            assert_eq!(
+                sorted(&want.1),
+                sorted(&got.1),
+                "native differs from the interpreter\n{}",
+                want.1
+            );
+        }
+        res.push((want, last_static_units(), last_dynamic_units()));
+    }
+    let (on, off) = (&res[0], &res[1]);
+    assert_eq!(
+        sorted(&on.0.1),
+        sorted(&off.0.1),
+        "the static lowering reports differently from the event-kernel lowering"
+    );
+    for want in [
+        "P1 pass a=3",
+        "P1 fail a=5",
+        "P2 pass a=8",
+        "P3 pass",
+        "P4 fail",
+        "C1 a=10",
+        "C2",
+        "C3 a=5",
+    ] {
+        assert!(on.0.1.contains(want), "missing {want:?} in\n{}", on.0.1);
+    }
+    assert!(!on.0.1.contains("C4 never"));
+    eprintln!("static {} dynamic {} | off: static {} dynamic {}", on.1, on.2, off.1, off.2);
+    assert!(on.2 < off.2, "{} dynamic units, {} with the event-kernel lowering", on.2, off.2);
 }

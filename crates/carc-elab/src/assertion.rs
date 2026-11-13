@@ -758,6 +758,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// variable of the property with a blocking assignment in the same time step: those assertions,
     /// `.triggered` / `.matched`, the global clock and clocked sampled-value functions on another clock
     /// keep the event-kernel lowering.
+    fn static_no(&self, which: u32) -> bool {
+        if std::env::var_os("CARC_SVA_DEBUG").is_some() {
+            eprintln!("sva-dbg: not static, reason #{which} (see static_sva_ok)");
+        }
+        false
+    }
+
     fn static_sva_ok(&mut self, s: Statement<'d>, top: sv_lang::SemNode<'d>) -> bool {
         use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
         if std::env::var_os("CARC_NO_SVA_STATIC").is_some()
@@ -769,11 +776,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             || self.cx.checker_inst.is_some()
             || self.cx.in_class
         {
-            return false;
+            return self.static_no(1);
         }
         let _ = s;
         if self.cx.mode.sva_off || self.cx.info().sva_deny.contains(&self.cx.item_idx) {
-            return false;
+            return self.static_no(2);
         }
         if self.cx.blk_written.is_none() {
             let set = blocking_written(self.cx.info());
@@ -801,7 +808,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                                             == Some("$global_clock"))
                             })
                         {
-                            return false;
+                            return self.static_no(3);
                         }
                         if (name.starts_with('$')
                             && !sampled
@@ -810,41 +817,60 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                                 || name.starts_with("$future")))
                             || matches!(name.as_str(), "triggered" | "matched")
                         {
-                            return false;
+                            return self.static_no(4);
                         }
                     }
                     EK::NamedValue | EK::HierarchicalValue => {
                         if let Some(sym) = e.referenced_symbol()
                             && (sym.kind() == YK::ClockVar || blk.contains(&sym.id()))
                         {
-                            return false;
+                            if std::env::var_os("CARC_SVA_DEBUG").is_some() {
+                                eprintln!("sva-dbg: blocking-written or clocking variable {}", sym.name());
+                            }
+                            return self.static_no(5);
                         }
                     }
                     _ => {}
                 }
+            }
+            // The signal of a clocking event is the clock, not data the property samples: a clock
+            // that a process of this definition writes with a blocking assignment (`always #5 clk =
+            // ~clk`) is the common case. A guard (`iff`) and a clock expression that is not a plain
+            // signal are scanned.
+            if n.as_timing_control().is_some() {
+                let mut ch = n.children().into_iter();
+                if let Some(first) = ch.next() {
+                    let plain = first.as_expression().is_some_and(|e| {
+                        matches!(e.kind(), EK::NamedValue | EK::HierarchicalValue)
+                    });
+                    if !plain {
+                        stack.push(first);
+                    }
+                }
+                stack.extend(ch);
+                continue;
             }
             stack.extend(n.children());
         }
         true
     }
 
-    /// The clocked unit of a static assertion hands the failures of this tick to the Reactive
+    /// The clocked unit of a static assertion hands the outcome of this tick to the Reactive
     /// reporting process: the pending values are stored non-blocking (the process reads them after
-    /// the NBA region) and `wake` counts the ticks that reported.
-    #[allow(clippy::too_many_arguments)]
-    fn sva_handoff(
-        &mut self,
-        sp: sv_lang::SourceSpan,
-        dir: u8,
-        fail: Option<Statement<'d>>,
-        implication: bool,
-        bads: &[ValueId],
-        fail_vec: Option<(ValueId, u32)>,
-        extra: &crate::sva_prop::Extra,
-        replay: &Option<Vec<ValueId>>,
-        reject: Option<ValueId>,
-    ) {
-        let Some(r) = reject else { return };
+    /// the NBA region) and `wake` counts the ticks that need a report: a failing attempt, and with a
+    /// pass action (or a cover directive) a passing one.
+    fn sva_handoff(&mut self, a: &Actions<'d>) {
+        let passes = a.pass.is_some() || (a.is_cover && self.cx.mode.cover_actions && a.user.is_some());
+        let mut trig = a.reject;
+        if passes {
+            for v in std::iter::once(a.matched).chain(a.vacuous) {
+                trig = Some(match trig {
+                    Some(t) => self.b.bin(BinOp::LogOr, t, v),
+                    None => v,
+                });
+            }
+        }
+        let Some(r) = trig else { return };
         let n = self.cx.samp.vars.len();
         let mut stores: Vec<(carc_ir::VarId, ValueId)> = Vec::new();
         let mut pv = |lw: &mut Self, tag: &str, v: ValueId| -> crate::expr::PendVar {
@@ -853,16 +879,29 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             stores.push((var, v));
             (var, ty)
         };
-        let p_bads: Vec<_> = bads.iter().map(|&b| pv(self, "bad", b)).collect();
-        let p_fv = fail_vec.map(|(v, w)| (pv(self, "fv", v), w));
-        let p_bn = extra.bad_n.map(|v| pv(self, "bn", v));
-        let p_bm = extra
+        let p_bads: Vec<_> = a.bads.iter().map(|&b| pv(self, "bad", b)).collect();
+        let p_fv = a.fail_vec.map(|(v, w)| (pv(self, "fv", v), w));
+        let p_bn = a.extra.bad_n.map(|v| pv(self, "bn", v));
+        let p_bm = a
+            .extra
             .bad_mult
             .as_ref()
             .map(|vs| vs.iter().map(|&v| pv(self, "bm", v)).collect::<Vec<_>>());
-        let p_rp = replay
+        let p_rp = a
+            .replay
             .as_ref()
             .map(|vs| vs.iter().map(|&v| pv(self, "rp", v)).collect::<Vec<_>>());
+        let (p_m, p_v, p_mv, p_mn, p_pn) = if passes {
+            (
+                Some(pv(self, "m", a.matched)),
+                a.vacuous.map(|v| pv(self, "vac", v)),
+                a.matched_vec.map(|(v, w)| (pv(self, "mv", v), w)),
+                a.extra.matched_n.map(|v| pv(self, "mn", v)),
+                a.extra.pass_n.map(|v| pv(self, "pn", v)),
+            )
+        } else {
+            (None, None, None, None, None)
+        };
         let u32t: TypeId = self.b.types().bits(32, false, false);
         let wake = self.cx.samp.alloc(format!("__Vsva{n}_wake"), u32t, None);
         let (wr, done) = (self.b.new_block(), self.b.new_block());
@@ -879,26 +918,37 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(done);
         self.cx.sva_pend = Some(crate::expr::SvaPend {
             wake,
-            implication,
-            attempt_bads: extra.attempt_bads,
+            implication: a.implication,
+            attempt_bads: a.extra.attempt_bads,
             bads: p_bads,
             fail_vec: p_fv,
             bad_n: p_bn,
             bad_mult: p_bm,
             replay: p_rp,
-            fail,
-            sp,
-            dir,
+            fail: a.fail,
+            sp: a.sp,
+            dir: a.dir,
+            pass: a.pass,
+            kind: a.kind,
+            is_cover: a.is_cover,
+            user: a.user,
+            matched: p_m,
+            vacuous: p_v,
+            matched_vec: p_mv,
+            matched_n: p_mn,
+            pass_n: p_pn,
         });
     }
 
-    /// The Reactive reporting process of a static assertion: the fail action per failing attempt of
-    /// the tick that woke it (16.14.1), with the values of the Reactive region.
+    /// The Reactive reporting process of a static assertion: the actions of the tick that woke it
+    /// (16.14.1), with the values of the Reactive region and the outcome the clocked unit handed over.
     fn sva_report(&mut self, p: &crate::expr::SvaPend<'d>) {
-        use crate::assertctl::CONCURRENT;
-        use carc_ir::AssertQuery;
         let rd = |lw: &mut Self, v: &crate::expr::PendVar| lw.b.read(Place::Var(v.0), v.1);
         let bads: Vec<ValueId> = p.bads.iter().map(|v| rd(self, v)).collect();
+        let reject = bads
+            .iter()
+            .copied()
+            .reduce(|a, b| self.b.bin(BinOp::LogOr, a, b));
         let fail_vec = p.fail_vec.as_ref().map(|(v, w)| (rd(self, v), *w));
         let extra = crate::sva_prop::Extra {
             attempt_bads: p.attempt_bads,
@@ -907,33 +957,41 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 .bad_mult
                 .as_ref()
                 .map(|vs| vs.iter().map(|v| rd(self, v)).collect()),
-            ..Default::default()
+            matched_n: p.matched_n.as_ref().map(|v| rd(self, v)),
+            pass_n: p.pass_n.as_ref().map(|v| rd(self, v)),
         };
         let replay: Option<Vec<ValueId>> = p
             .replay
             .as_ref()
             .map(|vs| vs.iter().map(|v| rd(self, v)).collect());
-        let (act, done) = (self.b.new_block(), self.b.new_block());
-        let on_now = self.assert_ctl_get(AssertQuery::On, CONCURRENT, p.dir);
-        self.b.branch(on_now, act, done);
-        self.b.switch_to(act);
-        let fail_on = self.assert_ctl_get(AssertQuery::FailOn, CONCURRENT, p.dir);
         let zero = self.b.uint(1, 0);
-        self.report_failures(
-            p.sp,
-            None,
-            p.fail,
-            false,
-            zero,
-            p.implication,
-            fail_on,
+        let matched = match &p.matched {
+            Some(v) => rd(self, v),
+            None => zero,
+        };
+        let vacuous = p.vacuous.as_ref().map(|v| rd(self, v));
+        let matched_vec = p.matched_vec.as_ref().map(|(v, w)| (rd(self, v), *w));
+        let acts = Actions {
+            sp: p.sp,
+            dir: p.dir,
+            kind: p.kind,
+            is_cover: p.is_cover,
+            user: p.user,
+            pass: p.pass,
+            fail: p.fail,
+            implication: p.implication,
+            reject,
+            matched,
+            matched_vec,
             fail_vec,
-            &bads,
-            &extra,
-            &replay,
-        );
-        self.b.jump(done);
-        self.b.switch_to(done);
+            extra,
+            replay,
+            vacuous,
+            bads,
+        };
+        let join = self.b.new_block();
+        self.emit_actions(acts, join);
+        self.b.switch_to(join);
     }
 
     /// The fail action of an assertion (16.14.1): one run per failing attempt, or one per tick
@@ -1132,17 +1190,21 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         let bt: TypeId = self.b.types().bits(1, false, false);
         let n = self.cx.samp.pasts.len() + self.cx.samp.vars.len();
-        let zero = self.b.uint(1, 0);
         // A multiclocked assertion: one tick bit per clock (docs/sva-multiclock.md).
         let mc = root.clocks.len() > 1;
         // Static clocked unit (docs/spikes/v9-svast.md): the attempts advance in the clocked group
         // of the clock with the pre-edge values; only a failure wakes the Reactive reporting process.
         let use_static = !mc
-            && !is_cover
-            && pass.is_none()
             && root.disable.is_empty()
             && self.default_disable(s).is_none()
             && self.static_sva_ok(s, top);
+        if std::env::var_os("CARC_SVA_DEBUG").is_some() {
+            eprintln!(
+                "sva-dbg: assertion at {sp:?}: static={use_static} mc={mc} disable={} default_disable={}",
+                !root.disable.is_empty(),
+                self.default_disable(s).is_some()
+            );
+        }
         if use_static {
             self.live_sampled = true;
             self.cx.sva_cur_static = true;
@@ -1303,36 +1365,65 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(cur);
 
         // The actions.
-        let implication = out.implication;
         let reject = out
             .bads
             .iter()
             .copied()
             .reduce(|a, b| self.b.bin(BinOp::LogOr, a, b));
-        let matched = out.matched;
-        let matched_vec = out.matched_vec;
-        let fail_vec = out.fail_vec;
-        let extra = out.extra;
-        let replay = out.replay;
-        let vacuous = out.vacuous;
-        let bads = out.bads;
+        let acts = Actions {
+            sp,
+            dir,
+            kind,
+            is_cover,
+            user,
+            pass,
+            fail,
+            implication: out.implication,
+            reject,
+            matched: out.matched,
+            matched_vec: out.matched_vec,
+            fail_vec: out.fail_vec,
+            extra: out.extra,
+            replay: out.replay,
+            vacuous: out.vacuous,
+            bads: out.bads,
+        };
         let _ = bt;
         if use_static {
-            self.sva_handoff(
-                sp,
-                dir,
-                fail,
-                implication,
-                &bads,
-                fail_vec,
-                &extra,
-                &replay,
-                reject,
-            );
+            self.sva_handoff(&acts);
             self.b.jump(join);
             self.b.switch_to(join);
             return;
         }
+        self.emit_actions(acts, join);
+    }
+
+    /// The pass and fail actions of an assertion or cover directive at one tick, from the outcome
+    /// of the attempt engine: inline in the assertion's process (the Reactive lowering) or in the
+    /// reporting process of a static assertion, which reads the outcome back from the hand-off
+    /// variables. Continues in `join`.
+    fn emit_actions(&mut self, a: Actions<'d>, join: carc_ir::BlockId) {
+        let Actions {
+            sp,
+            dir,
+            kind,
+            is_cover,
+            user,
+            pass,
+            fail,
+            implication,
+            reject,
+            matched,
+            matched_vec,
+            fail_vec,
+            extra,
+            replay,
+            vacuous,
+            bads,
+        } = a;
+        use crate::assertctl::CONCURRENT;
+        use carc_ir::AssertQuery;
+        let zero = self.b.uint(1, 0);
         let (rj, ok, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         let act = self.b.new_block();
         let on_now = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
@@ -1458,8 +1549,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(done);
         self.b.jump(join);
         self.b.switch_to(join);
-        let _ = (UnOp::Not, zero);
+        let _ = UnOp::Not;
     }
+}
+
+/// What the engine decided at one tick, for the actions (`emit_actions`).
+pub(crate) struct Actions<'d> {
+    sp: sv_lang::SourceSpan,
+    dir: u8,
+    kind: Option<sv_lang::AssertionKind>,
+    is_cover: bool,
+    user: Option<u64>,
+    pass: Option<Statement<'d>>,
+    fail: Option<Statement<'d>>,
+    implication: bool,
+    reject: Option<ValueId>,
+    matched: ValueId,
+    matched_vec: Option<(ValueId, u32)>,
+    fail_vec: Option<(ValueId, u32)>,
+    extra: crate::sva_prop::Extra,
+    replay: Option<Vec<ValueId>>,
+    vacuous: Option<ValueId>,
+    bads: Vec<ValueId>,
 }
 
 /// Every symbol named below `n` (the base names and the index expressions of an lvalue, the

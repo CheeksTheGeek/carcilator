@@ -274,6 +274,17 @@ pub(crate) struct SvaPend<'d> {
     pub fail: Option<sv_lang::Statement<'d>>,
     pub sp: SourceSpan,
     pub dir: u8,
+    /// The pass action and what decides it (the outcome of the engine at the tick): only when the
+    /// assertion has a pass action or is a cover directive.
+    pub pass: Option<sv_lang::Statement<'d>>,
+    pub kind: Option<sv_lang::AssertionKind>,
+    pub is_cover: bool,
+    pub user: Option<u64>,
+    pub matched: Option<PendVar>,
+    pub vacuous: Option<PendVar>,
+    pub matched_vec: Option<(PendVar, u32)>,
+    pub matched_n: Option<PendVar>,
+    pub pass_n: Option<PendVar>,
 }
 
 /// A procedural concurrent assertion run by a clocked process of its own.

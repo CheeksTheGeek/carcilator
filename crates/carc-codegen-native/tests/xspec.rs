@@ -2841,7 +2841,10 @@ fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
         want, got_nobit,
         "{name}: native (per-unit guards only) differs from the interpreter"
     );
-    assert!(on > nobit, "no guard over a whole bit: {on} branches with it, {nobit} without");
+    assert!(
+        on > nobit,
+        "no guard over a whole bit: {on} branches with it, {nobit} without"
+    );
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(
         want, got_off,
@@ -2852,7 +2855,10 @@ fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
         "{name}: the output has no X, or `q` never gets its known value:\n{}",
         got.1
     );
-    assert!(on >= 3 && off == 0, "no X-free branch: {on} with the rule, {off} without");
+    assert!(
+        on >= 3 && off == 0,
+        "no X-free branch: {on} with the rule, {off} without"
+    );
 }
 
 /// Cutting the store checks of the X-free branch without putting the stored variables in its guard (`CARC_XARM_UNSAFE=noguard`,

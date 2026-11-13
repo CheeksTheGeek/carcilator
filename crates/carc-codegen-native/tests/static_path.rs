@@ -1474,14 +1474,10 @@ fn clock_copies_by_continuous_assignment_share_one_trigger() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
     // a trigger on the same source and edge as an earlier one is sampled once: one sampling
-    // statement (a marked source's, or the inline `let t0; { let c = ..`) for the five triggers
+    // statement (a marked source's, or the general text `t0 = (.. && !dfr) || xie;` of the inline
+    // sample, whose bare-edge twin sits beside it) for the five triggers
     let src = last_source();
-    let sampled = src.matches("u64::from(t) <<").count()
-        + src
-            .lines()
-            .map(str::trim)
-            .filter(|l| l.starts_with("let t") && l.contains("{ let c = "))
-            .count();
+    let sampled = src.matches("u64::from(t) <<").count() + src.matches("&& !dfr) || xie;").count();
     assert_eq!(
         sampled, 1,
         "{sampled} sampling statements for the five triggers (expected 1: the other four share it)"
@@ -3718,17 +3714,15 @@ fn initial_written_registers_are_skippable_units() {
         let got = run_generated(&d, &format!("initskip_{off}"));
         unsafe { std::env::remove_var("CARC_NO_INIT_SKIP") };
         assert_eq!(w, got, "native (no_init_skip {off}) differs");
-        forced.push(last_source().matches("fw[0] |= (g0 as u64)").count());
+        forced.push(last_source().matches("fw[0] |= (").count());
     }
     unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
     assert!(want.unwrap().1.contains("acc="), "the design must print");
-    assert_eq!(
-        forced[0], 0,
-        "with the switch the unit always runs: {forced:?}"
-    );
+    // (the dispatch words are raised by the trigger flags: the other dispatched units of the design
+    // keep one `fw[0] |= (tN as u64)..` statement in both builds, the skippable one adds a second)
     assert!(
-        forced[1] >= 1,
-        "the unit must be dispatched through cm with the pass: {forced:?}"
+        forced[1] > forced[0],
+        "the unit must be dispatched through cm with the pass only: {forced:?}"
     );
 }
 

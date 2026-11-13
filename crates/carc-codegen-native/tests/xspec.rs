@@ -2485,7 +2485,10 @@ fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
     let want = interp_x(&d);
     let got = run_generated(&d, name);
     let src = last_source();
-    let (snaps, cmps) = (src.matches("track::snap_at").count(), src.matches("track::ne_at").count());
+    let (snaps, cmps) = (
+        src.matches("track::snap_at").count(),
+        src.matches("track::ne_at").count(),
+    );
     unsafe {
         std::env::set_var("CARC_NO_WIDET_SPLIT", "1");
         std::env::set_var("CARC_NO_WIDET_SNAP", "1");
@@ -2498,13 +2501,19 @@ fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(want, got_off, "{name}: native (switches off) differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switches off) differs from the interpreter"
+    );
     assert!(
         got.1.contains('x') && got.1.contains('z'),
         "{name}: the output has no X and Z:\n{}",
         got.1
     );
-    assert!(snaps > 0 && cmps > 0, "no ranged snapshot/compare in the source: {snaps} {cmps}");
+    assert!(
+        snaps > 0 && cmps > 0,
+        "no ranged snapshot/compare in the source: {snaps} {cmps}"
+    );
     assert!(
         !off.contains("track::snap_at") && !off.contains("track::ne_at"),
         "the switches did not restore the whole copy"

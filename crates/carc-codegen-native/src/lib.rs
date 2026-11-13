@@ -44,6 +44,7 @@ mod parity;
 mod qacc;
 mod qsplit;
 mod sparse;
+mod sshare;
 mod traceunroll;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};
 pub use bitlane::{
@@ -434,6 +435,18 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     let mut main_rs =
         tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP).unwrap_or(main_rs);
     memlog("state split done");
+    // the four-state unit bodies of the instances of one module are one function (`sshare.rs`)
+    if sshare::enabled(main_rs.len()) {
+        let (t, st) = sshare::share(&main_rs);
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: shared four-state bodies: {} of {} units in {} functions ({} -> {} source bytes)",
+                st.shared_units, st.units, st.classes, st.bytes_before, st.bytes_after
+            );
+        }
+        main_rs = t;
+        memlog("shared bodies");
+    }
     let mut lib_names: Vec<String> = Vec::new();
     // A design that calls DPI imports is cut like any other: the glue (the `#[no_mangle]` exports,
     // `main`, the `build.rs` that links the user's archive) stays in the binary crate, and the

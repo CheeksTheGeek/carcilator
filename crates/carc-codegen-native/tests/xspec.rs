@@ -3942,3 +3942,54 @@ fn mincut_segmentation_changes_the_partition_and_keeps_the_result() {
         "the segmentation left the partition of bhtmask as the fixed one: the reducer does not see it"
     );
 }
+
+/// lane v9-sshare: the four-state bodies `u<d>_<u>_s` of the instances of one module are one function `shs<K>` that takes the byte offsets of
+/// the fields, the literals and the bit of the X-present bitmap of its instance in a table (XuanTie-C906: 43 120 bodies, 4 500 distinct). The
+/// source of the default holds fewer shared functions than units; `CARC_NO_SSHARE=1` (generation time) holds none; native equals the interpreter
+/// with `CARC_XB_CHECK=1` both ways. `CARC_SSHARE_UNSAFE=1` hands every unit of a class the table of the first one (the wrong instance's
+/// offsets): the output then differs from the interpreter, so the reducer is red against a shared body that addresses the wrong fields.
+#[test]
+fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
+    let _env = env_lock();
+    let name = "xspec_sshare";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_SSHARE", "1") };
+    let got_off = run_generated(&d, "xspec_sshare_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_SSHARE");
+        std::env::set_var("CARC_SSHARE_UNSAFE", "1");
+    }
+    let got_bad = run_generated(&d, "xspec_sshare_bad");
+    unsafe {
+        std::env::remove_var("CARC_SSHARE_UNSAFE");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains('x') && got.1.contains("n=5"), "{}", got.1);
+    let shared = on.matches("pub fn shs").count();
+    let units = on.matches("_s(s: &mut D").count();
+    assert!(
+        shared >= 1 && units >= 2 * shared,
+        "{shared} shared functions for {units} unit wrappers"
+    );
+    assert_eq!(off.matches("pub fn shs").count(), 0, "switch off keeps one body per unit");
+    assert_ne!(
+        want, got_bad,
+        "units that pass the wrong instance's offsets must change the result"
+    );
+}

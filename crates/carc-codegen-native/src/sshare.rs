@@ -1,0 +1,760 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Shared four-state unit bodies (lane v9-sshare).
+//!
+//! A flattened design holds the same RTL in many instances: XuanTie-C906 emits 43 120 four-state unit bodies `u<d>_<u>_s`, and
+//! once the names of the state fields they address, the numbers of their local values, the bit of the X-present bitmap they
+//! set and their integer constants are set aside, only 4 500 of them differ. Verilator emits one function per module and
+//! passes the instance; the flattened text carries a copy per instance, and the slow path (which runs wherever an unknown bit
+//! is present, 19 % of the cycles of C906) executes 200 KB of copies against a 1 MB L2.
+//!
+//! This pass runs on the whole text after the state is split (`s.g<N>.qv<V>` fields are known with their types) and before the
+//! crates are cut. Per `_s` function of the form `fn u<d>_<u>_s(s: &mut D<k>)` it
+//!
+//! * replaces every state field of the body (`s.g<N>.<f>`, `s.<f>`) by `(*sh_p<i>)`, a pointer the shared function computes
+//!   from the byte offset of the field (`offset_of!`), the same offset for every field at the same position of the key;
+//! * replaces the integer literals that carry a type suffix, the bit of the bitmap (`xbp(s, N, ..)`, `xbc(s, N)`,
+//!   `s.xb[N] & M`) and the callee of a call `xaa<N>(s)` / `xat<N>(s)` by entries of two tables;
+//! * renames the locals declared by `let` that end in digits (`v12`) by order of declaration.
+//!
+//! Bodies that are the same text after that are one function `shs<K>(s, &T, &C)`; each unit keeps its name as a one-statement
+//! `#[inline(always)]` function holding its two tables (`static T: [u64; N]`, `static C: [fn(&mut D<k>); M]`) that calls it, so
+//! no caller changes. Nothing else in the text moves. Bodies with a string, a char, a literal pattern or a `const`/`static`
+//! item keep their literals; a body alone in its class is left as it was. `CARC_NO_SSHARE=1` (generation time) turns the pass
+//! off; `CARC_SSHARE_MIN=<bytes>` is the size of generated source from which it applies (default [`MIN_BYTES`]);
+//! `CARC_SSHARE_UNSAFE=1` (test only) makes every unit of a class pass the table of the first one, which breaks the result.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+
+/// Generated source size from which the pass applies (small designs have no instance replication worth the table loads).
+pub(crate) const MIN_BYTES: usize = 4 << 20;
+
+/// Is the pass on for a design of `src_len` bytes of generated source?
+pub(crate) fn enabled(src_len: usize) -> bool {
+    let min: usize = std::env::var("CARC_SSHARE_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MIN_BYTES);
+    src_len >= min && std::env::var_os("CARC_NO_SSHARE").is_none()
+}
+
+/// What the pass did (for `CARC_NATIVE_LOG`).
+#[derive(Default, Debug, Clone)]
+pub(crate) struct Stats {
+    pub units: usize,
+    pub shared_units: usize,
+    pub classes: usize,
+    pub bytes_before: usize,
+    pub bytes_after: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Ws,
+    Comment,
+    Ident,
+    Num,
+    Label,
+    Punct,
+}
+
+#[derive(Clone, Debug)]
+struct Tok<'a> {
+    kind: Kind,
+    text: &'a str,
+}
+
+/// Cut `src` into tokens; `None` when it holds a string or a char literal (not handled: the function is left alone).
+fn lex(src: &str) -> Option<Vec<Tok<'_>>> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let st = i;
+        let kind;
+        if c.is_ascii_whitespace() {
+            while i < b.len() && b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            kind = Kind::Ws;
+        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
+            let end = src[i + 2..].find("*/")?;
+            i += 2 + end + 2;
+            kind = Kind::Comment;
+        } else if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            return None;
+        } else if c == b'"' {
+            return None;
+        } else if c == b'\'' {
+            // `'l3` is a label (or a lifetime); `'x'` is a char literal
+            let mut j = i + 1;
+            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                j += 1;
+            }
+            if j == i + 1 || b.get(j) == Some(&b'\'') {
+                return None;
+            }
+            i = j;
+            kind = Kind::Label;
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            kind = Kind::Ident;
+        } else if c.is_ascii_digit() {
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            // a fraction (`1.5`), never a range (`0..4`) or a method call (`1.max(2)`)
+            if b.get(i) == Some(&b'.')
+                && b.get(i + 1).is_some_and(u8::is_ascii_digit)
+                && !src[st..i].starts_with("0x")
+            {
+                i += 1;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+            }
+            kind = Kind::Num;
+        } else {
+            i += src[i..].chars().next()?.len_utf8();
+            kind = Kind::Punct;
+        }
+        out.push(Tok {
+            kind,
+            text: &src[st..i],
+        });
+    }
+    Some(out)
+}
+
+/// The state fields of the struct `D<k>` with their types, by path (`g5.qv18` through a group, `qv18` directly).
+fn field_types(src: &str) -> HashMap<String, HashMap<String, String>> {
+    // struct name -> field name -> type
+    let mut structs: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut cur: Option<String> = None;
+    for l in src.lines() {
+        if let Some(rest) = l.strip_prefix("pub struct ")
+            && let Some(name) = rest.strip_suffix(" {")
+            && name.starts_with('D')
+            && name.len() > 1
+        {
+            cur = Some(name.to_string());
+            structs.entry(name.to_string()).or_default();
+            continue;
+        }
+        if l == "}" {
+            cur = None;
+            continue;
+        }
+        if let Some(c) = &cur
+            && let Some(f) = l.strip_prefix("    pub ")
+            && let Some((n, t)) = f.split_once(": ")
+            && let Some(t) = t.strip_suffix(',')
+        {
+            structs
+                .get_mut(c)
+                .expect("opened")
+                .push((n.to_string(), t.to_string()));
+        }
+    }
+    let mut out: HashMap<String, HashMap<String, String>> = HashMap::new();
+    for (name, fs) in &structs {
+        // only the top structs `D<k>` (digits only)
+        if !name[1..].bytes().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let mut m: HashMap<String, String> = HashMap::new();
+        for (f, t) in fs {
+            if let Some(g) = structs.get(t.as_str())
+                && f.starts_with('g')
+                && t.starts_with(name.as_str())
+            {
+                for (gf, gt) in g {
+                    m.insert(format!("{f}.{gf}"), gt.clone());
+                }
+            } else {
+                m.insert(f.clone(), t.clone());
+            }
+        }
+        out.insert(name.clone(), m);
+    }
+    out
+}
+
+/// A body after the renaming: the text of the shared function and what the unit supplies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Norm {
+    /// Shared function text (without its head), starting with the pointer prologue.
+    text: String,
+    /// The state fields, by path, in order of first use; their types.
+    places: Vec<(String, String)>,
+    /// The table values (literals as written, offsets are added by the caller).
+    consts: Vec<String>,
+    /// The callees `xaa<N>` / `xat<N>`.
+    calls: Vec<String>,
+}
+
+const NUM_TYPES: [&str; 10] = [
+    "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
+];
+
+/// Split a number token into (digits, suffix) when it is an integer literal with one of [`NUM_TYPES`]; else `None`.
+fn suffixed(t: &str) -> Option<(&str, &'static str)> {
+    for sfx in NUM_TYPES {
+        if let Some(d) = t.strip_suffix(sfx)
+            && !d.is_empty()
+        {
+            let hex = d.starts_with("0x");
+            // `0xabu8` is `ab` + `u8`; a hex digit run never ends in a suffix letter sequence here because the suffix starts with u/i
+            let ok = if hex {
+                d.len() > 2 && d[2..].bytes().all(|c| c.is_ascii_hexdigit() || c == b'_')
+            } else if d.starts_with("0b") {
+                d.len() > 2 && d[2..].bytes().all(|c| matches!(c, b'0' | b'1' | b'_'))
+            } else if d.starts_with("0o") {
+                d.len() > 2 && d[2..].bytes().all(|c| matches!(c, b'0'..=b'7' | b'_'))
+            } else {
+                d.bytes().all(|c| c.is_ascii_digit() || c == b'_')
+            };
+            if ok {
+                return Some((d, sfx));
+            }
+        }
+    }
+    None
+}
+
+fn plain_int(t: &str) -> bool {
+    !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit() || c == b'_')
+        || t.strip_prefix("0x")
+            .is_some_and(|h| !h.is_empty() && h.bytes().all(|c| c.is_ascii_hexdigit() || c == b'_'))
+}
+
+fn last_name(path: &str) -> &str {
+    path.rsplit('.').next().unwrap_or(path)
+}
+
+/// The per-variable fields the pass abstracts: `v<N>`, `n<N>`, `qv<N>`, `qx<N>`, `nv<N>`, `nx<N>`.
+fn place_name(f: &str) -> bool {
+    let d = f
+        .strip_prefix("qv")
+        .or_else(|| f.strip_prefix("qx"))
+        .or_else(|| f.strip_prefix("nv"))
+        .or_else(|| f.strip_prefix("nx"))
+        .or_else(|| f.strip_prefix('v'))
+        .or_else(|| f.strip_prefix('n'));
+    d.is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+}
+
+fn is_digit_end(s: &str) -> bool {
+    s.as_bytes().last().is_some_and(u8::is_ascii_digit)
+}
+
+/// Normalise the body of a `_s` function over the state struct whose field types are `fields`.
+fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Option<Norm> {
+    let toks = lex(body)?;
+    let sig: Vec<usize> = toks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !matches!(t.kind, Kind::Ws | Kind::Comment))
+        .map(|(i, _)| i)
+        .collect();
+    let txt = |k: usize| -> &str { sig.get(k).map_or("", |&i| toks[i].text) };
+    let kind = |k: usize| -> Option<Kind> { sig.get(k).map(|&i| toks[i].kind) };
+    // literals stay when a pattern or an item could hold them
+    let mut no_lits = false;
+    for k in 0..sig.len() {
+        let t = txt(k);
+        if t == "const" || t == "static" {
+            no_lits = true;
+        }
+        if kind(k) == Some(Kind::Num)
+            && (txt(k + 1) == "|" || txt(k + 1) == "=" && txt(k + 2) == ">" || txt(k + 1) == "." && txt(k + 2) == "." && txt(k + 3) == "=")
+        {
+            no_lits = true;
+        }
+        if t == "=" && txt(k + 1) == ">" && k > 0 && kind(k - 1) == Some(Kind::Num) {
+            no_lits = true;
+        }
+    }
+    // locals declared by `let`: only the ones that end in a digit are renamed
+    let mut locals: Vec<String> = Vec::new();
+    for k in 0..sig.len() {
+        if txt(k) == "let" && kind(k) == Some(Kind::Ident) {
+            let mut j = k + 1;
+            if txt(j) == "mut" {
+                j += 1;
+            }
+            if kind(j) == Some(Kind::Ident) && is_digit_end(txt(j)) && !locals.iter().any(|l| l == txt(j)) {
+                locals.push(txt(j).to_string());
+            }
+        }
+    }
+    let mut repl: Vec<Option<String>> = vec![None; toks.len()];
+    let mut places: Vec<(String, String)> = Vec::new();
+    let mut place_ix: HashMap<String, usize> = HashMap::new();
+    let mut consts: Vec<String> = Vec::new();
+    let mut calls: Vec<String> = Vec::new();
+    let mut generics = 0usize;
+    let mut k = 0;
+    let blank = |repl: &mut Vec<Option<String>>, from: usize, to: usize| {
+        for r in repl.iter_mut().take(to + 1).skip(from) {
+            *r = Some(String::new());
+        }
+    };
+    while k < sig.len() {
+        let t = txt(k);
+        let ti = sig[k];
+        let prev = if k == 0 { "" } else { txt(k - 1) };
+        let prev_dot = prev == "." || (prev == ":" && k >= 2 && txt(k - 2) == ":");
+        match kind(k) {
+            Some(Kind::Ident) => {
+                // a state field `s.g5.qv7` / `s.qv7`
+                if t == "s" && !prev_dot && txt(k + 1) == "." && kind(k + 2) == Some(Kind::Ident) {
+                    let a = txt(k + 2);
+                    let (path, last) = if a.len() > 1
+                        && a.starts_with('g')
+                        && a[1..].bytes().all(|c| c.is_ascii_digit())
+                        && txt(k + 3) == "."
+                        && kind(k + 4) == Some(Kind::Ident)
+                    {
+                        (format!("{a}.{}", txt(k + 4)), k + 4)
+                    } else {
+                        (a.to_string(), k + 2)
+                    };
+                    // the bitmap word test `s.xb[N] & 0xM`
+                    if a == "xb"
+                        && txt(k + 3) == "["
+                        && kind(k + 4) == Some(Kind::Num)
+                        && plain_int(txt(k + 4))
+                        && txt(k + 5) == "]"
+                        && txt(k + 6) == "&"
+                        && kind(k + 7) == Some(Kind::Num)
+                        && txt(k + 7).starts_with("0x")
+                        && plain_int(txt(k + 7))
+                        && fields.get("xb").is_some_and(|t| t.starts_with("[u8;"))
+                    {
+                        let i1 = consts.len();
+                        consts.push(txt(k + 4).to_string());
+                        let i2 = consts.len();
+                        consts.push(txt(k + 7).to_string());
+                        repl[sig[k + 4]] = Some(format!("(sh_t[{i1}] as usize)"));
+                        repl[sig[k + 7]] = Some(format!("(sh_t[{i2}] as u8)"));
+                        k += 8;
+                        continue;
+                    }
+                    if txt(last + 1) != "("
+                        && let Some(ty) = fields.get(&path)
+                        && place_name(last_name(&path))
+                    {
+                        let n = *place_ix.entry(path.clone()).or_insert_with(|| {
+                            places.push((path.clone(), ty.clone()));
+                            places.len() - 1
+                        });
+                        blank(&mut repl, ti, sig[last]);
+                        repl[ti] = Some(format!("(*sh_p{n})"));
+                        k = last + 1;
+                        continue;
+                    }
+                }
+                // the bit of a bitmap helper `xbp(s, N, ..)` / `xbc(s, N)`
+                if (t == "xbp" || t == "xbc")
+                    && !prev_dot
+                    && txt(k + 1) == "("
+                    && txt(k + 2) == "s"
+                    && txt(k + 3) == ","
+                    && kind(k + 4) == Some(Kind::Num)
+                    && plain_int(txt(k + 4))
+                {
+                    let i1 = consts.len();
+                    consts.push(txt(k + 4).to_string());
+                    repl[sig[k + 4]] = Some(format!("(sh_t[{i1}] as usize)"));
+                    k += 5;
+                    continue;
+                }
+                // a call of a bit-setter / tick function of one instance
+                if (t.starts_with("xaa") || t.starts_with("xat"))
+                    && t.len() > 3
+                    && t[3..].bytes().all(|c| c.is_ascii_digit())
+                    && !prev_dot
+                    && txt(k + 1) == "("
+                    && txt(k + 2) == "s"
+                    && txt(k + 3) == ")"
+                {
+                    let i1 = calls.len();
+                    calls.push(t.to_string());
+                    repl[ti] = Some(format!("(sh_c[{i1}])"));
+                    k += 1;
+                    continue;
+                }
+                if !prev_dot
+                    && prev != "'"
+                    && locals.iter().any(|l| l == t)
+                    && txt(k + 1) != "("
+                    && txt(k + 1) != "!"
+                    && !(txt(k + 1) == ":" && txt(k + 2) == ":")
+                {
+                    let n = locals.iter().position(|l| l == t).expect("found");
+                    repl[ti] = Some(format!("zz{n}"));
+                }
+            }
+            Some(Kind::Punct) => {
+                if t == ":" && txt(k + 1) == ":" && txt(k + 2) == "<" {
+                    generics = 1;
+                    k += 3;
+                    continue;
+                }
+                if generics > 0 {
+                    if t == "<" {
+                        generics += 1;
+                    } else if t == ">" {
+                        generics -= 1;
+                    }
+                }
+            }
+            Some(Kind::Num) => {
+                if generics == 0
+                    && !no_lits
+                    && prev != "-"
+                    && prev != ";"
+                    && txt(k + 1) != "]"
+                    && let Some((d, sfx)) = suffixed(t)
+                {
+                    let i1 = consts.len();
+                    consts.push(d.to_string());
+                    repl[ti] = Some(format!("(sh_t[{i1}] as {sfx})"));
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    let mut text = String::with_capacity(body.len() + 64);
+    for (i, t) in toks.iter().enumerate() {
+        match (&repl[i], t.kind) {
+            (Some(r), _) => text.push_str(r),
+            (None, Kind::Comment) => text.push(' '),
+            (None, _) => text.push_str(t.text),
+        }
+    }
+    // the prologue: the pointers of the fields (`tyname` is the state struct the body works on)
+    let mut pro = String::new();
+    if !places.is_empty() {
+        pro.push_str("let sh_b = s as *mut ");
+        pro.push_str(tyname);
+        pro.push_str(" as *mut u8;\n");
+    }
+    for (i, (_, ty)) in places.iter().enumerate() {
+        let _ = writeln!(
+            pro,
+            "let sh_p{i} = unsafe {{ sh_b.add(sh_t[{}] as usize) }} as *mut {ty};",
+            i + consts.len()
+        );
+    }
+    Some(Norm {
+        text: format!("{pro}unsafe {{\n{text}\n}}"),
+        places,
+        consts,
+        calls,
+    })
+}
+
+/// A `_s` function found in the text: lines `[first, last]` (attributes through the closing brace), the head line `head`.
+struct Unit {
+    first: usize,
+    head: usize,
+    last: usize,
+    vis: String,
+    name: String,
+    ty: String,
+}
+
+fn parse_head(l: &str) -> Option<(String, String, String)> {
+    let (vis, rest) = if let Some(r) = l.strip_prefix("pub(crate) fn ") {
+        ("pub(crate) ", r)
+    } else if let Some(r) = l.strip_prefix("pub fn ") {
+        ("pub ", r)
+    } else if let Some(r) = l.strip_prefix("fn ") {
+        ("", r)
+    } else {
+        return None;
+    };
+    let (name, rest) = rest.split_once('(')?;
+    let n = name.strip_prefix('u')?.strip_suffix("_s")?;
+    let (d, u) = n.split_once('_')?;
+    if d.is_empty()
+        || u.is_empty()
+        || !d.bytes().all(|c| c.is_ascii_digit())
+        || !u.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let ty = rest.strip_prefix("s: &mut ")?.strip_suffix(") {")?;
+    if !ty.starts_with('D') || !ty[1..].bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((vis.to_string(), name.to_string(), ty.to_string()))
+}
+
+/// Net `{` minus `}` of a line, outside comments (a body with a string or char literal is not normalised, and its braces do not matter here).
+fn brace_delta(l: &str) -> i64 {
+    let mut d = 0;
+    let mut rest = l;
+    while !rest.is_empty() {
+        if let Some(p) = rest.find("/*") {
+            d += brace_delta_plain(&rest[..p]);
+            rest = match rest[p + 2..].find("*/") {
+                Some(e) => &rest[p + 2 + e + 2..],
+                None => "",
+            };
+        } else {
+            d += brace_delta_plain(rest);
+            break;
+        }
+    }
+    d
+}
+
+fn brace_delta_plain(s: &str) -> i64 {
+    s.bytes().map(|c| i64::from(c == b'{') - i64::from(c == b'}')).sum()
+}
+
+/// Share the four-state unit bodies of `src`; returns the new text and what was done.
+pub(crate) fn share(src: &str) -> (String, Stats) {
+    let mut st = Stats::default();
+    let lines: Vec<&str> = src.lines().collect();
+    let types = field_types(src);
+    let mut units: Vec<Unit> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if let Some((vis, name, ty)) = parse_head(lines[i]) {
+            // the closing brace by depth: bodies hold labelled blocks whose `}` starts a line
+            let mut depth = 1i64;
+            let mut j = i + 1;
+            while j < lines.len() {
+                depth += brace_delta(lines[j]);
+                if depth <= 0 {
+                    break;
+                }
+                j += 1;
+            }
+            if j >= lines.len() {
+                break;
+            }
+            let mut first = i;
+            while first > 0 && lines[first - 1].starts_with("#[") {
+                first -= 1;
+            }
+            units.push(Unit {
+                first,
+                head: i,
+                last: j,
+                vis,
+                name,
+                ty,
+            });
+            i = j;
+        }
+        i += 1;
+    }
+    st.units = units.len();
+    // classes by the text of the shared function
+    let mut classes: BTreeMap<String, Vec<(usize, Norm)>> = BTreeMap::new();
+    for (ui, u) in units.iter().enumerate() {
+        let Some(f) = types.get(&u.ty) else { continue };
+        let body = lines[u.head + 1..u.last].join("\n");
+        if let Some(n) = normalise(&body, &u.ty, f) {
+            let key = format!("{}|{}|{}|{}", u.ty, n.consts.len(), n.calls.len(), n.text);
+            classes.entry(key).or_default().push((ui, n));
+        }
+    }
+    let unsafe_mode = std::env::var_os("CARC_SSHARE_UNSAFE").is_some();
+    // the shared functions, in order of the first unit of each class
+    let mut shared: Vec<(usize, &str, &Vec<(usize, Norm)>)> = Vec::new();
+    for (k, v) in &classes {
+        if v.len() >= 2 {
+            shared.push((v[0].0, k.as_str(), v));
+        }
+    }
+    shared.sort_by_key(|x| x.0);
+    let mut replace_with: HashMap<usize, String> = HashMap::new();
+    let mut drop_unit: HashMap<usize, ()> = HashMap::new();
+    for (ci, (_, _key, members)) in shared.iter().enumerate() {
+        let ty = &units[members[0].0].ty;
+        let n0 = &members[0].1;
+        let nt = n0.consts.len() + n0.places.len();
+        let nc = n0.calls.len();
+        let sh = format!("shs{ci}");
+        // the shared function, with the attributes of the first unit's body
+        let mut f = String::new();
+        let first = &units[members[0].0];
+        for l in &lines[first.first..first.head] {
+            if l.contains("inline") {
+                continue;
+            }
+            f.push_str(l);
+            f.push('\n');
+        }
+        f.push_str("#[inline(never)]\n");
+        let mut params = format!("s: &mut {ty}");
+        if nt > 0 {
+            let _ = write!(params, ", sh_t: &[u64; {nt}]");
+        }
+        if nc > 0 {
+            let _ = write!(params, ", sh_c: &[fn(&mut {ty}); {nc}]");
+        }
+        let text = &n0.text;
+        let _ = write!(f, "pub fn {sh}({params}) {{\n{text}\n}}\n");
+        // unsafe-wrapped body when there is no place: `unsafe` is unused then; the lint is allowed on the function
+        f = f.replacen("pub fn ", "#[allow(unused_unsafe, unused_variables)]\npub fn ", 1);
+        st.bytes_before += members
+            .iter()
+            .map(|(ui, _)| lines[units[*ui].first..=units[*ui].last].iter().map(|l| l.len() + 1).sum::<usize>())
+            .sum::<usize>();
+        for (mi, (ui, n)) in members.iter().enumerate() {
+            let u = &units[*ui];
+            let src_n = if unsafe_mode { &members[0].1 } else { n };
+            let mut w = String::new();
+            w.push_str("#[allow(unused_variables)]\n#[inline(always)]\n");
+            let _ = writeln!(w, "{}fn {}(s: &mut {}) {{", u.vis, u.name, u.ty);
+            let mut args = String::from("s");
+            if nt > 0 {
+                let mut vals: Vec<String> = src_n
+                    .consts
+                    .iter()
+                    .map(|c| format!("{}", c.replace('_', "")))
+                    .collect();
+                for (p, _) in &src_n.places {
+                    vals.push(format!("core::mem::offset_of!({}, {p}) as u64", u.ty));
+                }
+                let _ = writeln!(w, "static T: [u64; {nt}] = [{}];", vals.join(", "));
+                args.push_str(", &T");
+            }
+            if nc > 0 {
+                let _ = writeln!(
+                    w,
+                    "static C: [fn(&mut {}); {nc}] = [{}];",
+                    u.ty,
+                    src_n.calls.join(", ")
+                );
+                args.push_str(", &C");
+            }
+            let _ = writeln!(w, "{sh}({args});\n}}");
+            if mi == 0 {
+                w = format!("{f}\n{w}");
+            }
+            replace_with.insert(*ui, w);
+            drop_unit.insert(*ui, ());
+            st.shared_units += 1;
+        }
+        st.classes += 1;
+    }
+    // assemble
+    let mut out = String::with_capacity(src.len());
+    let mut pos = 0usize; // next line to copy
+    let mut order: Vec<usize> = drop_unit.keys().copied().collect();
+    order.sort_unstable();
+    for ui in order {
+        let u = &units[ui];
+        for l in &lines[pos..u.first] {
+            out.push_str(l);
+            out.push('\n');
+        }
+        out.push_str(&replace_with[&ui]);
+        pos = u.last + 1;
+    }
+    for l in &lines[pos..] {
+        out.push_str(l);
+        out.push('\n');
+    }
+    if !src.ends_with('\n') && out.ends_with('\n') {
+        out.pop();
+    }
+    st.bytes_after = replace_with.values().map(String::len).sum();
+    (out, st)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields() -> HashMap<String, String> {
+        [
+            ("g1.qv5", "u8"),
+            ("g1.qx5", "u8"),
+            ("g2.qv6", "u16"),
+            ("qv9", "u8"),
+            ("xb", "[u8; 16]"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+    }
+
+    #[test]
+    fn two_instances_with_other_fields_locals_and_constants_have_one_text() {
+        let a = "let v0: u8 = s.g1.qv5 as u8;\ns.g2.qv6 = (v0 as u16) << 3u32; /*XS6z*/ xbp(s, 41, true);\nxaa7(s);\nreturn;";
+        let b = "let v3: u8 = s.qv9 as u8;\ns.g2.qv6 = (v3 as u16) << 5u32; /*XS7z*/ xbp(s, 52, true);\nxaa9(s);\nreturn;";
+        let f = fields();
+        let na = normalise(a, "D0", &f).expect("a");
+        let nb = normalise(b, "D0", &f).expect("b");
+        assert_eq!(na.text, nb.text);
+        assert_eq!(na.consts, ["3", "41"]);
+        assert_eq!(nb.consts, ["5", "52"]);
+        assert_eq!(na.places[0].0, "g1.qv5");
+        assert_eq!(nb.places[0].0, "qv9");
+        assert_eq!(na.calls, ["xaa7"]);
+    }
+
+    #[test]
+    fn a_different_type_a_different_shape_or_a_literal_pattern_is_not_shared() {
+        let f = fields();
+        let a = "s.g2.qv6 = s.g1.qv5 as u16;";
+        let b = "s.g2.qv6 = s.g2.qv6 as u16;";
+        assert_ne!(
+            normalise(a, "D0", &f).unwrap().text,
+            normalise(b, "D0", &f).unwrap().text
+        );
+        // the field type is part of the text
+        let c = "let v0 = s.g1.qv5;";
+        let d = "let v0 = s.g2.qv6;";
+        assert_ne!(
+            normalise(c, "D0", &f).unwrap().text,
+            normalise(d, "D0", &f).unwrap().text
+        );
+        // a literal pattern keeps its literals
+        let m = "match x { 1u8 => {}, _ => {} }";
+        assert!(normalise(m, "D0", &f).unwrap().consts.is_empty());
+        // a negative literal and a generic argument keep theirs
+        let g = "let a = -5i64; let b = Qn::<u8, 6>::raw(1u8, 2u8);";
+        assert_eq!(normalise(g, "D0", &f).unwrap().consts, ["1", "2"]);
+        // a string is not handled
+        assert!(normalise("let a = \"x\";", "D0", &f).is_none());
+    }
+
+    #[test]
+    fn a_body_with_labelled_blocks_is_cut_at_its_own_closing_brace() {
+        let src = "pub struct D0 {\n    pub qv1: u8,\n    pub qv2: u8,\n}\n\
+pub(crate) fn u0_1_s(s: &mut D0) {\n'l1: {\ns.qv1 = 1u8;\n}\ns.qv2 = 2u8;\nreturn;\n}\n\
+pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nreturn;\n}\npub fn after() {}\n";
+        let (out, st) = share(src);
+        assert_eq!(st.shared_units, 2, "{out}");
+        assert!(out.contains("pub fn after() {}"));
+        assert_eq!(out.matches("s.qv2 =").count(), 0, "{out}");
+        assert_eq!(out.matches("(*sh_p1) =").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn sharing_replaces_the_units_by_wrappers_of_one_function() {
+        let src = "pub struct D0 {\n    pub g0: D0g0,\n    pub xb: [u8; 4],\n}\npub struct D0g0 {\n    pub qv1: u8,\n    pub qv2: u8,\n    pub qv3: u8,\n}\n\
+#[inline(never)]\npub(crate) fn u0_1_s(s: &mut D0) {\nlet v0: u8 = s.g0.qv1 as u8;\ns.g0.qv2 = (v0) as u8;\nreturn;\n}\n\
+#[inline(never)]\npub(crate) fn u0_2_s(s: &mut D0) {\nlet v5: u8 = s.g0.qv3 as u8;\ns.g0.qv2 = (v5) as u8;\nreturn;\n}\n";
+        let (out, st) = share(src);
+        assert_eq!(st.classes, 1, "{out}");
+        assert_eq!(st.shared_units, 2);
+        assert_eq!(out.matches("pub fn shs0(").count(), 1, "{out}");
+        assert_eq!(out.matches("shs0(s, &T);").count(), 2, "{out}");
+        assert!(out.contains("offset_of!(D0, g0.qv1)") && out.contains("offset_of!(D0, g0.qv3)"));
+    }
+}

@@ -186,6 +186,12 @@ module chip_sim_tb;
       `FC3.u_flash_hw_if.req_o, `FC3.u_flash_hw_if.done_i, `FC3.u_flash_hw_if.rvalid_i);
   end
 
+  `define IC `TOP3.u_rv_core_ibex.u_core.u_ibex_core
+  initial if (p3) forever begin
+    #2000;
+    $display("P4 t=%0t pc_if=%h pc_id=%h idv=%b ireq=%b ignt=%b irv=%b dreq=%b dgnt=%b drv=%b", $time, `IC.pc_if, `IC.pc_id,
+      `IC.instr_valid_id, `IC.instr_req_o, `IC.instr_gnt_i, `IC.instr_rvalid_i, `IC.data_req_o, `IC.data_gnt_i, `IC.data_rvalid_i);
+  end
 `include "__rtlmeter_top_include.vh"
 
 endmodule // chip_sim_tb

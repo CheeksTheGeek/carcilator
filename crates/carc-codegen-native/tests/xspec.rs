@@ -2874,9 +2874,8 @@ fn wide_four_state_variables_are_sliced_by_reader() {
         std::env::remove_var("CARC_SLICE_QUAD_UNSAFE");
         std::env::set_var("CARC_CLUSTER", "1");
     }
-    let sliced = |src: &str| {
-        src.matches("ne_range(&s.").count() + src.matches("diff_t(&s.").count()
-    };
+    let sliced =
+        |src: &str| src.matches("ne_range(&s.").count() + src.matches("diff_t(&s.").count();
     let out = reducer_locked("slice_quad", true);
     assert!(out.contains("ra=") && out.contains("rc="), "{out}");
     let with = sliced(&last_source());

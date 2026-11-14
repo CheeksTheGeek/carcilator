@@ -9499,7 +9499,8 @@ fn plan_with(
                         sliced.push((j, items));
                         // (`CARC_SLICE_QUAD_UNSAFE=noxgroup`, UNSOUND, for the reducer that proves the unknown plane matters)
                         if crate::fast::plane_x(*v).is_some()
-                            && !std::env::var("CARC_SLICE_QUAD_UNSAFE").is_ok_and(|x| x == "noxgroup")
+                            && !std::env::var("CARC_SLICE_QUAD_UNSAFE")
+                                .is_ok_and(|x| x == "noxgroup")
                         {
                             // the unknown plane is compared whole (`xouts`): its flag marks every reader of the variable
                             let (parts, gdm) = if gd_comb {
@@ -9758,10 +9759,7 @@ fn plan_with(
                                     wv,
                                     format!("{b0}-{b1}"),
                                     rd,
-                                    format!(
-                                        "({cur} ^ o{j}) & {} != 0",
-                                        crate::fast::lit(mask, wv)
-                                    ),
+                                    format!("({cur} ^ o{j}) & {} != 0", crate::fast::lit(mask, wv)),
                                 );
                                 let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
                             } else {

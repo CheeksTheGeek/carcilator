@@ -273,6 +273,17 @@ module chip_sim_tb;
   `MON(otp_pwr_i,  `TOP.u_otp_ctrl.pwr_otp_i, 60)
   `MON(otp_clk,    `TOP.u_otp_ctrl.clk_i, 8)
 
+  `define FC `TOP.u_flash_ctrl
+  `MON(lcmgr_st,   `FC.u_flash_ctrl_lcmgr.state_q, 60)
+  `MON(fc_busy,    `FC.flash_phy_busy, 60)
+  `MON(fc_ibusy,   `FC.ctrl_init_busy, 60)
+  `MON(fc_init,    `FC.u_flash_ctrl_lcmgr.initialized_o, 60)
+  `MON(fc_seedcnt, `FC.u_flash_ctrl_lcmgr.seed_cnt_q, 60)
+  `MON(lc_req, `FC.u_flash_ctrl_lcmgr.req_o, 40)
+  `MON(lc_done, `FC.u_flash_ctrl_lcmgr.done_i, 40)
+  `MON(lc_rvalid, `FC.u_flash_ctrl_lcmgr.rvalid_i, 40)
+  `MON(lc_rdata, `FC.u_flash_ctrl_lcmgr.rdata_i, 40)
+  `MON(lc_err, `FC.u_flash_ctrl_lcmgr.err_i, 40)
   `define SCR `TOP.u_otp_ctrl.u_otp_ctrl_scrmbl
   `MON(scr_state,  `SCR.state_q, 80)
   `MON(scr_cnt,    `SCR.cnt, 80)

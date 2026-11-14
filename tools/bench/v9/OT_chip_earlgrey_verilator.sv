@@ -602,4 +602,21 @@ module chip_earlgrey_verilator (
     .scanmode_i                   ( scanmode                   )
   );
 
+  // v9-otrun testbench fix (RTLMeter source untouched): the flash macro model keeps its contents in `prim_ram_1p`
+  // (`logic [Width-1:0] mem [Depth]`, no initialiser). LRM 6.8: "variables of 4-state types ... default to X",
+  // array elements included, so a four-state simulator starts the info pages (flash lcmgr's seed pages, read in
+  // StReadSeeds) and the data bank the testbench never loads at X; X data never completes the read handshake and
+  // flash_ctrl's INIT (STATUS.init_wip) never ends, so the boot ROM polls for ever. Verilator starts every variable
+  // at 0 (two-state), which is why RTLMeter's testbench needs nothing. Zero them (Verilator's start value) at time 0.
+  // Bank 0's data memory is not zeroed here: chip_sim_tb's `$readmemh("flash0.vmem")` loads it in its own time-0
+  // initial block (unordered against this one) and the ROM never reads past the image.
+`define FLASH_BANK(bk) top_earlgrey.u_flash_ctrl.u_eflash.u_flash.gen_generic.u_impl_generic.gen_prim_flash_banks[bk].u_prim_flash_bank
+`define FZ(bk, ty) for (int i = 0; i < $size(`FLASH_BANK(bk).gen_info_types[ty].u_info_mem.gen_generic.u_impl_generic.mem); i++) \
+    `FLASH_BANK(bk).gen_info_types[ty].u_info_mem.gen_generic.u_impl_generic.mem[i] = '0;
+  initial begin
+    `FZ(0, 0) `FZ(0, 1) `FZ(0, 2) `FZ(1, 0) `FZ(1, 1) `FZ(1, 2)
+    for (int i = 0; i < $size(`FLASH_BANK(1).u_mem.gen_generic.u_impl_generic.mem); i++)
+      `FLASH_BANK(1).u_mem.gen_generic.u_impl_generic.mem[i] = '0;
+  end
+
 endmodule : chip_earlgrey_verilator

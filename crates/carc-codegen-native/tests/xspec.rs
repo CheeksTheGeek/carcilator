@@ -3695,6 +3695,14 @@ fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
     unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
+    // (lane v9-bpx: with the slice marks of wide four-state nets, the default, the net is compared in pieces by reader)
+    assert_eq!(
+        want,
+        run_generated(&d, "xwidet_split_sliced"),
+        "{name}: native (sliced by reader) differs from the interpreter"
+    );
+    // the narrowed whole-plane compare this test is about is the one of a net that is not sliced
+    unsafe { std::env::set_var("CARC_NO_SLICE_QUAD", "1") };
     let got = run_generated(&d, name);
     let src = last_source();
     let (snaps, cmps) = (
@@ -3710,6 +3718,7 @@ fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
     unsafe {
         std::env::remove_var("CARC_NO_WIDET_SPLIT");
         std::env::remove_var("CARC_NO_WIDET_SNAP");
+        std::env::remove_var("CARC_NO_SLICE_QUAD");
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
@@ -3782,6 +3791,9 @@ fn an_empty_compare_range_fails_the_wide_split_reducer() {
         std::env::set_var("CARC_WIDET_UNSAFE", "ranges");
         // the cost-model cut (v9-mincut) puts the split compare in a cluster where the empty range is not observed
         std::env::set_var("CARC_NO_MINCUT", "1");
+        // (lane v9-bpx: a net whose readers read it in parts is sliced by reader now: its pieces are compared with their own
+        // ranges, not through the narrowed whole compare this variant breaks)
+        std::env::set_var("CARC_NO_SLICE_QUAD", "1");
     }
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
@@ -3789,6 +3801,7 @@ fn an_empty_compare_range_fails_the_wide_split_reducer() {
     unsafe {
         std::env::remove_var("CARC_WIDET_UNSAFE");
         std::env::remove_var("CARC_NO_MINCUT");
+        std::env::remove_var("CARC_NO_SLICE_QUAD");
     }
     assert_ne!(want, got, "{name}: the empty range changed nothing");
 }

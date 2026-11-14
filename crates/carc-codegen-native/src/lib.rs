@@ -436,6 +436,12 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP).unwrap_or(main_rs);
     memlog("state split done");
     // the four-state unit bodies of the instances of one module are one function (`sshare.rs`)
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: generated source {} bytes before the shared bodies",
+            main_rs.len()
+        );
+    }
     if sshare::enabled(main_rs.len()) {
         let (t, st) = sshare::share(&main_rs, &sshare::Cfg::from_env());
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {

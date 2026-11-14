@@ -20,8 +20,8 @@
 //! `#[inline(always)]` function holding its tables (`static T: [u32; N]` offsets and bits, `static K: [u64; L]` literals, `static C:
 //! [fn(&mut D<k>); M]` callees) that calls it, so no caller changes. Nothing else in the text moves. Bodies with a string, a char, a
 //! literal pattern or a `const`/`static` item keep their literals; a body alone in its class is left as it was, and so is a body shorter
-//! than [`S_MIN_BYTES`]. The pass applies to designs of at least [`MIN_BYTES`] of generated source (C906 113 MB, EH2 98 MB: executed
-//! `_s` footprint 250 KB of 64-byte lines -> 137 KB; E902 31 MB and EL2 47 MB fit the L2 and pay the call instead, +1.8 % cycles).
+//! than [`S_MIN_BYTES`]. The pass applies to designs of at least [`MIN_BYTES`] of generated source (C906 113 MB, EH2 98 MB, BlackParrot 63 MB: executed
+//! `_s` footprint 250 KB of 64-byte lines -> 137 KB; E902 31 MB, EH1 asic 38 MB and EL2 48 MB fit the L2 and pay the call instead, +1.9 / +5.1 / +6.9 % cycles).
 //! `CARC_NO_SSHARE=1` (generation time) turns the pass off; `CARC_SSHARE_MIN=<bytes>` is the size of generated source from which it applies (default [`MIN_BYTES`]);
 //! `CARC_SSHARE_ARGS=1` passes the values as arguments of a tail call instead of tables (measured not better);
 //! `CARC_SSHARE_S_MIN=<bytes>` leaves the bodies shorter than this alone; `CARC_SSHARE_UNSAFE=1` (test only) makes every unit of a class pass the table of the first one, which breaks the result.
@@ -30,7 +30,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 /// Generated source size from which the pass applies (small designs have no instance replication worth the table loads).
-pub(crate) const MIN_BYTES: usize = 64 << 20;
+///
+/// The size stands for the executed footprint, which decides whether the pass pays: the call and the table loads cost 15 % more
+/// instructions, and only a footprint over the 1 MB L2 gets them back (cyclic sweeps of code larger than the cache get no LRU hits).
+/// Measured with the pass forced (`CARC_SSHARE_MIN=0`, min of 11 interleaved runs, instructions up 5-15 % each): E902 (32 MB of
+/// source) +1.9 % cycles, EH1 asic (37.6 MB) +5.1 %, EL2 (48.1 MB) +6.9 %, **BlackParrot 1x1 (62.9 MB) -3.5 %**, EH2 asic (98 MB)
+/// and C906 (114 MB) -3 to -31 % (v9-c906hot). The crossover is between 48 and 63 MB; this is the middle of the gap
+/// (`docs/spikes/v9-bphot.md`). It was 64 MB, which left BlackParrot (executed footprint 971 KB of 64-byte lines) out by 2 MB.
+pub(crate) const MIN_BYTES: usize = 56 << 20;
 
 /// Bodies of fewer bytes of source than this stay as they are: the call, the table loads and the pointer arithmetic cost more than a short body
 /// (C906 memcpy: all bodies -0.0 % cycles, bodies of 400 bytes or more -6.1 %; E902 +1.8 % either way, which the size rule leaves alone).
@@ -42,7 +49,12 @@ pub(crate) fn enabled(src_len: usize) -> bool {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(MIN_BYTES);
-    src_len >= min && std::env::var_os("CARC_NO_SSHARE").is_none()
+    size_takes_pass(src_len, min) && std::env::var_os("CARC_NO_SSHARE").is_none()
+}
+
+/// The size rule as a pure function (the measured designs are the cases of the unit test).
+pub(crate) fn size_takes_pass(src_len: usize, min: usize) -> bool {
+    src_len >= min
 }
 
 /// The fast bodies `u<d>_<u>_f` of at least this many bytes of source are shared too (`CARC_SSHARE_F_MIN=<bytes>`; unset: they are not).
@@ -1062,6 +1074,23 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         );
         // a string is not handled
         assert!(normalise("let a = \"x\";", "D0", &f, true, true, false).is_none());
+    }
+
+    /// The sizes of the generated source of the measured designs (`CARC_NATIVE_LOG=1`, "generated source N bytes"): the pass pays from
+    /// BlackParrot up and loses below it.
+    #[test]
+    fn the_size_rule_follows_the_measured_designs() {
+        for (name, bytes, on) in [
+            ("E902", 32_102_165, false),
+            ("EH1 asic", 37_592_277, false),
+            ("EL2", 48_089_375, false),
+            ("BlackParrot 1x1", 62_857_990, true),
+            ("EH1 hiperf", 97_161_488, true),
+            ("EH2 asic", 104_657_318, true),
+            ("C906", 114_108_297, true),
+        ] {
+            assert_eq!(size_takes_pass(bytes, MIN_BYTES), on, "{name}");
+        }
     }
 
     #[test]

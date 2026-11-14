@@ -209,7 +209,11 @@ pub(crate) fn state_bytes(src: &str) -> usize {
             match t.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
                 Some(a) => {
                     let (e, n) = a.split_once("; ")?;
-                    Some(unit(e)? * n.parse::<usize>().ok()?)
+                    // the X-present counters (`cx`) count as `u32` however narrow they are (lane v9-hpreg): the thresholds were
+                    // measured with them wide, and the narrowing (v9-dlayout) took EH1 hiperf from 75.9 KB to 61.6 KB, below
+                    // [`BIG_STATE_BYTES`], so the pass switched off (+17 % cycles)
+                    let w = if name == "cx" { 4 } else { unit(e)? };
+                    Some(w * n.parse::<usize>().ok()?)
                 }
                 None => unit(t),
             }
@@ -571,5 +575,10 @@ mod tests {
         let src = "pub struct D0 {\n    pub v1: u8,\n    pub v2: [u64; 3],\n    pub v3: u128,\n    pub q: Vec<u8>,\n}\n";
         assert_eq!(state_bytes(src), 1 + 24 + 16);
         assert_eq!(state_bytes("fn main() {}"), 0);
+        // the narrowed X-present counters count as u32: the size must not move with `CARC_NO_CX_NARROW`
+        let cx8 = "pub struct D0 {\n    pub v1: u8,\n    pub cx: [u8; 10],\n}\n";
+        let cx32 = cx8.replace("[u8; 10]", "[u32; 10]");
+        assert_eq!(state_bytes(cx8), 41);
+        assert_eq!(state_bytes(cx8), state_bytes(&cx32));
     }
 }

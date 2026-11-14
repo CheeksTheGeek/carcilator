@@ -2987,6 +2987,41 @@ fn dense_round_samples_the_one_bit_triggers_as_vectors() {
     );
 }
 
+/// Lane v9-piton: a design with many change terms (`always @(a or b)`, 963 of OpenPiton's 1 013 triggers) is sampled by the
+/// sparse round (only the marked sources are compared) instead of the dense one (every change term in every round, 11-14
+/// instructions each). The rule counts the distinct change terms (`CARC_SPARSE_CHANGE_MIN`, 600 by default: 16 here brings
+/// the small reducer to the shape), `CARC_NO_SPARSE_CHANGE=1` (generation time) keeps the dense round. Native equals the
+/// interpreter in both forms, with the marks checked against the sampled values (`CARC_TG_CHECK=1` panics when an
+/// unmarked source disagrees with its sample); the sparse sampler is in the source with the rule and not without it.
+/// The rule skips no check, so there is no unsafe variant.
+#[test]
+fn designs_with_many_change_terms_sample_them_sparsely() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_SPARSE_CHANGE_MIN", "16");
+        std::env::set_var("CARC_TG_CHECK", "1");
+    }
+    let _ = reducer_locked("xchgterms", false);
+    let new = last_source();
+    unsafe { std::env::set_var("CARC_NO_SPARSE_CHANGE", "1") };
+    let _ = reducer_locked("xchgterms", false);
+    unsafe {
+        std::env::remove_var("CARC_NO_SPARSE_CHANGE");
+        std::env::remove_var("CARC_SPARSE_CHANGE_MIN");
+        std::env::remove_var("CARC_TG_CHECK");
+    }
+    let old = last_source();
+    let (n, o) = (
+        new.matches("fn trig_sample_sp(").count(),
+        old.matches("fn trig_sample_sp(").count(),
+    );
+    assert!(
+        n > 0 && o == 0,
+        "sparse sampler: {n} with the rule, {o} without"
+    );
+}
+
 /// Lane v9-arrwk: a level-sensitive unit (`always @(mem[k])`) runs once per change of the value of its event expression
 /// (LRM 9.4.2). Its wrapper compares the terms with the values of the last run; a cluster of dual (fast and four-state)
 /// units used to call the `_f` body without that wrapper, so the unit ran every time its cluster did (101 runs where

@@ -4409,10 +4409,29 @@ fn plan_with(
     // `CARC_NO_SPARSE_TRIG=1` at generation time turns it off, the same variable at run time
     // selects the dense passes of the one binary): the marks drive the sample and a bitset of fired
     // groups drives the copy, run and commit passes (`sparse.rs`).
+    // lane v9-piton: also a design with many distinct change terms (`sparse::min_change`), whatever its size
+    let n_change_terms = {
+        let mut seen: HashSet<&str> = HashSet::new();
+        sch.triggers
+            .iter()
+            .zip(&trig_cur)
+            .filter(|(t, cur)| t.edge == Edge::Change && seen.insert(cur.as_str()))
+            .count()
+    };
     let sparse_on = dirty_ok
         && std::env::var_os("CARC_NO_SPARSE_TRIG").is_none()
         && std::env::var_os("CARC_OLD_STATEVAL").is_none()
-        && sch.triggers.len() + mgroups.len() >= crate::sparse::min_groups();
+        && (sch.triggers.len() + mgroups.len() >= crate::sparse::min_groups()
+            || n_change_terms >= crate::sparse::min_change());
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: trigger census: {} triggers ({} distinct change terms), {} groups, sparse round {}",
+            sch.triggers.len(),
+            n_change_terms,
+            mgroups.len(),
+            if sparse_on { "on" } else { "off" }
+        );
+    }
     let tg_dense = std::env::var_os("CARC_TG").is_some() && !sparse_on;
     // Dense round only (not the sparse or marked-source samplers, not the split `static_eval` of a
     // design with thousands of groups): `trigsplit` samples a round with neither a deferred time-0

@@ -30,6 +30,26 @@ pub(crate) fn min_groups() -> usize {
         .unwrap_or(MIN_GROUPS)
 }
 
+/// Distinct change terms (`always @(a or b)`, `@(x)`: a full-value compare, no edge) from which the sparse round is generated whatever the
+/// design's size (`CARC_SPARSE_CHANGE_MIN` overrides it at generation time, `CARC_NO_SPARSE_CHANGE=1` turns the rule off).
+///
+/// The dense round compares every change term of the design in every round (11-14 instructions each, `docs/spikes/v9-piton.md`):
+/// a design with a thousand of them (OpenPiton: 963 of 1 013 leader triggers) pays 7-8 k instructions per round, one in five
+/// of all instructions, for the few that changed. The sparse round compares only the marked sources. Edge terms are not counted:
+/// they are mostly clocks and gated clocks that move in every round (the sparse round measured flat or worse on EH1 asic, v9-eh1,
+/// whose 456 leaders are 448 one-bit edges that `trigvec` samples sixteen at a time).
+pub(crate) const MIN_CHANGE: usize = 600;
+
+pub(crate) fn min_change() -> usize {
+    if std::env::var_os("CARC_NO_SPARSE_CHANGE").is_some() {
+        return usize::MAX;
+    }
+    std::env::var("CARC_SPARSE_CHANGE_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MIN_CHANGE)
+}
+
 /// Arms per generated function.
 const SPAN: usize = 256;
 

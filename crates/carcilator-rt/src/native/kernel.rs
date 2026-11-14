@@ -2070,7 +2070,8 @@ impl<W> Kernel<W> {
                     e.nw = t.nw as u8;
                     e.a = t.lv as u64;
                     e.b = t.lu;
-                    if t.width == 0 && t.guard.is_none() && !t.ev && t.lsb == 0 && edge_filter_on() {
+                    if t.width == 0 && t.guard.is_none() && !t.ev && t.lsb == 0 && edge_filter_on()
+                    {
                         e.edge = match t.edge {
                             Edge::Pos => 1,
                             Edge::Neg => 2,
@@ -2450,9 +2451,11 @@ impl<W> Kernel<W> {
                         if e.edge != 0 {
                             let (o, n) = (plane_bit0(e.a, e.b), plane_bit0(nv, nu));
                             let hit = if e.edge == 1 {
-                                (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One)
+                                (o == Bit::Zero && n != Bit::Zero)
+                                    || (n == Bit::One && o != Bit::One)
                             } else {
-                                (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero)
+                                (o == Bit::One && n != Bit::One)
+                                    || (n == Bit::Zero && o != Bit::Zero)
                             };
                             if !hit {
                                 // not its edge: the entry takes the value, the waiter is not looked at

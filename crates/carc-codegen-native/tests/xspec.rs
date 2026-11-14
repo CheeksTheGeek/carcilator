@@ -1203,7 +1203,10 @@ fn without_the_term_sync_the_edge_filter_reducer_fails() {
     let want = interp_x(&d);
     let got = run_generated(&d, "xtbkern_nosync");
     unsafe { std::env::remove_var("CARC_EDGE_UNSAFE") };
-    assert_ne!(want, got, "skipping the term sync changed nothing: the filter is not exercised");
+    assert_ne!(
+        want, got,
+        "skipping the term sync changed nothing: the filter is not exercised"
+    );
 }
 
 #[test]

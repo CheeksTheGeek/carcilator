@@ -103,7 +103,7 @@ module chip_sim_tb;
   );
 
   // Connect the sim SRAM directly inside rv_core_ibex.
-  assign `RV_CORE_IBEX.tl_win_d2h = u_sim_sram.tl_in_o;
+  assign u_dut.top_earlgrey.u_rv_core_ibex.tl_win_d2h = u_sim_sram.tl_in_o;
 
   // Instantiate the SW test status interface & connect signals from sim_sram_if instance
   // instantiated inside sim_sram. Bind would have worked nicely here, but Verilator segfaults
@@ -210,7 +210,7 @@ module chip_sim_tb;
       $time, u_sim_sram.tl_in_i.a_valid, u_sim_sram.tl_in_i.a_opcode, u_sim_sram.tl_in_i.a_address, u_sim_sram.tl_in_i.a_mask, u_sim_sram.tl_in_i.a_user,
       u_sim_sram.tl_in_o.a_ready, u_sim_sram.tl_in_o.d_valid, u_sim_sram.tl_in_o.d_opcode, u_sim_sram.tl_in_o.d_error, u_sim_sram.tl_in_o.d_data, u_sim_sram.tl_in_o.d_user,
       `SNK.pending, `SNK.d_error_q, `SNK.tl_err, `SNK.addr_align_err, `SNK.wr_mask_err, `SNK.malformed_meta_err,
-      `RV_CORE_IBEX.tl_win_d2h.d_error, `RV_CORE_IBEX.tl_win_d2h.d_data);
+      u_dut.top_earlgrey.u_rv_core_ibex.tl_win_d2h.d_error, u_dut.top_earlgrey.u_rv_core_ibex.tl_win_d2h.d_data);
 `include "__rtlmeter_top_include.vh"
 
 endmodule // chip_sim_tb

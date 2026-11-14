@@ -22,3 +22,27 @@ VeeR-EH1	default	hello	pass	60608527	62030356	31486150	23555711	0.01	0	stdout id
 VeeR-EH1	default	dhry	pass	901517421887	654843304466	352417252298	226636303368	98.48	61.27	stdout identical vs Verilator (perf run); load 10.14/10.16/10.02
 VeeR-EH1	default	cmark	pass	554628571680	624443957788	204061849658	218287695184	54.910000000000004	73.32	stdout identical vs Verilator (perf run); load 10.14/10.16/10.02
 VeeR-EH1	default	cmark_iccm	timeout		649518453790		227055262984	0	61.48	timeout; load 10.14/10.16/10.02
+VeeR-EL2	default	hello	pass	196176577	189831842	89365424	71416638	0.02	0.01	stdout identical vs Verilator (perf run); load 9.45/11.63/11.47
+VeeR-EL2	default	cmark	pass	326323469594	440819975942	121553869795	169318848611	33.46	47.11	stdout identical vs Verilator (perf run); load 9.45/11.63/11.47
+VeeR-EL2	default	dhry	pass	442043155282	498057498016	178161958412	183619473600	48.68	50.01	stdout identical vs Verilator (perf run); load 9.45/11.63/11.47
+VeeR-EL2	default	cmark_iccm	pass	368803040119	500853761835	137898436510	185905794527	38.61	50.77	stdout identical vs Verilator (perf run); load 9.45/11.63/11.47
+VeeR-EH1	asic	hello	pass	96849937	88141612	52811085	28366750	0.01	0	stdout identical vs Verilator (perf run); load 5.23/6.62/9.04
+VeeR-EH1	asic	cmark	pass	545141394239	541869981192	196148523042	161711447940	53.04	44.36	stdout identical vs Verilator (perf run); load 5.23/6.62/9.04
+VeeR-EH1	asic	cmark_iccm	timeout		549315816138		163627849151	0	44.5	timeout; load 5.23/6.62/9.04
+VeeR-EH1	asic	dhry	pass	701333617264	555162936610	279947449431	162516606347	77.86	44.82	stdout identical vs Verilator (perf run); load 5.23/6.62/9.04
+HammerBlade	2x1	hello	pass	236648497	69496253	236364009	47796648	0.18	0.04	stdout DIFFERS vs Verilator (perf run); load 11.77/11.29/10.31
+HammerBlade	2x1	amoadd	pass	532596397295	409782932877	285710341296	154793874874	80.92	41.36	stdout DIFFERS vs Verilator (perf run); load 11.77/11.29/10.31
+VeeR-EL2	hiperf	hello	pass	240275365	234218307	112504657	101520777	0.03	0.02	stdout identical vs Verilator (perf run); load 11.64/12.07/11.06
+VeeR-EL2	hiperf	dhry	pass	406284047255	481300203936	166878752578	200594633906	45.73	56.76	stdout identical vs Verilator (perf run); load 11.64/12.07/11.06
+VeeR-EL2	hiperf	cmark	pass	294408375866	430194631826	112476282438	189319783515	30.48	51.23	stdout identical vs Verilator (perf run); load 11.64/12.07/11.06
+VeeR-EL2	hiperf	cmark_iccm	pass	309014765045	452763696030	119866286963	190025648652	32.35	53.32	stdout identical vs Verilator (perf run); load 11.64/12.07/11.06
+XuanTie-E906	default	hello	pass	837496572	717137341	394268282	278082128	0.12	0.07	stdout identical vs Verilator (perf run); load 8.07/8.73/9.57
+XuanTie-E906	default	cmark	pass	1132490933029	932584927253	680799456051	369532427903	194.83	99.44	stdout identical vs Verilator (perf run); load 8.07/8.73/9.57
+XuanTie-E906	default	memcpy	pass	1279538600832	976925774090	1045259591999	378285402797	281.34	104.15	stdout identical vs Verilator (perf run); load 8.07/8.73/9.57
+VeeR-EL2	asic	hello	pass	375721459	408498122	152345692	140838638	0.04	0.03	stdout identical vs Verilator (perf run); load 10.71/11.77/11.72
+VeeR-EL2	asic	cmark	pass	322093036179	396909761124	114499279911	136068022609	32.17	37.44	stdout identical vs Verilator (perf run); load 10.71/11.77/11.72
+VeeR-EL2	asic	cmark_iccm	pass	348175661762	407828260339	122158906003	138904431887	34.09	38.45	stdout identical vs Verilator (perf run); load 10.71/11.77/11.72
+VeeR-EL2	asic	dhry	pass	359419691997	395919142390	132540547421	134260519233	37.11	37.47	stdout identical vs Verilator (perf run); load 10.71/11.77/11.72
+Vortex	mini	hello	pass	2117087686	2412509520	1587460635	830988530	0.43	0.22	stdout DIFFERS vs Verilator (perf run); load 12.00/12.24/12.20
+Vortex	mini	saxpy	pass	299653683999	228749579053	300792394946	80299578564	83.97	21.59	stdout DIFFERS vs Verilator (perf run); load 12.00/12.24/12.20
+Vortex	mini	sgemm	pass	325506321523	250402150771	295075787350	87586800790	82.25999999999999	23.84	stdout DIFFERS vs Verilator (perf run); load 12.00/12.24/12.20

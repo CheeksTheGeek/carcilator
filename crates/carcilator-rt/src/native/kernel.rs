@@ -542,6 +542,75 @@ pub struct Thread<W> {
     pub susp_pending: bool,
 }
 
+/// A first-in first-out queue of items kept in one `Vec` with a read position: pushing is the inlined
+/// `Vec::push`, which writes the item straight into the buffer. (`VecDeque::push_back` was an out-of-line call
+/// that took the 48-byte item through a stack copy, a store-forwarding stall per push: v9-tbkern.) The buffer
+/// is kept across drains; it is reset when the last item is taken.
+struct Fifo<W> {
+    v: Vec<Item<W>>,
+    head: usize,
+}
+
+impl<W> Default for Fifo<W> {
+    fn default() -> Self {
+        Fifo::new()
+    }
+}
+
+impl<W> Fifo<W> {
+    const fn new() -> Self {
+        Fifo {
+            v: Vec::new(),
+            head: 0,
+        }
+    }
+    #[inline(always)]
+    fn push_back(&mut self, it: Item<W>) {
+        self.v.push(it);
+    }
+    #[inline]
+    fn push_front(&mut self, it: Item<W>) {
+        if self.head > 0 {
+            self.head -= 1;
+            self.v[self.head] = it;
+        } else {
+            self.v.insert(0, it);
+        }
+    }
+    #[inline(always)]
+    fn pop_front(&mut self) -> Option<Item<W>> {
+        if self.head == self.v.len() {
+            return None;
+        }
+        // the taken slot keeps a placeholder that owns nothing
+        let it = std::mem::replace(&mut self.v[self.head], Item::Tick(0));
+        self.head += 1;
+        if self.head == self.v.len() {
+            self.v.clear();
+            self.head = 0;
+        }
+        Some(it)
+    }
+    #[inline(always)]
+    fn is_empty(&self) -> bool {
+        self.head == self.v.len()
+    }
+    fn len(&self) -> usize {
+        self.v.len() - self.head
+    }
+    #[allow(dead_code)]
+    fn clear(&mut self) {
+        self.v.clear();
+        self.head = 0;
+    }
+    /// Moves every item of `other` to the back of this queue, in order.
+    fn append(&mut self, other: &mut Fifo<W>) {
+        while let Some(it) = other.pop_front() {
+            self.v.push(it);
+        }
+    }
+}
+
 /// The comb regions' queue: woken threads by level, first in first out within a level. A thread
 /// whose inputs are computed by other woken threads then runs after them (once, on the settled
 /// inputs) instead of in wake-up order, where it ran once per input that arrived late.
@@ -804,14 +873,16 @@ pub struct Kernel<W> {
     pub(crate) cur: u32,
     /// `1 +` the thread whose body is running, 0 between runs.
     running: u32,
-    active: VecDeque<Item<W>>,
+    active: Fifo<W>,
     comb: LevelQ<W>,
     comb_late: LevelQ<W>,
-    inactive: VecDeque<Item<W>>,
-    nba: VecDeque<Item<W>>,
+    inactive: Fifo<W>,
+    nba: Fifo<W>,
+    /// The drained NBA queue's buffer, taken back after each drain (no allocation per time step).
+    nba_spare: Fifo<W>,
     /// Observed and Reactive regions (`carc-interp` `regions.observed`/`regions.reactive`).
-    observed: VecDeque<Item<W>>,
-    reactive: VecDeque<Item<W>>,
+    observed: Fifo<W>,
+    reactive: Fifo<W>,
     /// Some program `initial` procedure was started (LRM 24.3: the run ends with them).
     prog_started: bool,
     /// A thread of a program ended since the last check.
@@ -1257,13 +1328,14 @@ impl<W> Kernel<W> {
             // One more cell than the model has: the heap cell (`Kernel::heap_cell`).
             cell_waiters: (0..=ncells).map(|_| Vec::new()).collect(),
             heap: ncells as u32,
-            active: VecDeque::new(),
+            active: Fifo::new(),
             comb: LevelQ::new(),
             comb_late: LevelQ::new(),
-            inactive: VecDeque::new(),
-            nba: VecDeque::new(),
-            observed: VecDeque::new(),
-            reactive: VecDeque::new(),
+            inactive: Fifo::new(),
+            nba: Fifo::new(),
+            nba_spare: Fifo::new(),
+            observed: Fifo::new(),
+            reactive: Fifo::new(),
             prog_started: false,
             prog_dirty: false,
             preponed: Vec::new(),
@@ -3118,6 +3190,15 @@ impl<W> Kernel<W> {
             .or_else(|| self.active.pop_front())
     }
 
+    /// Runs the NBA region's items; the ones they queue go to a fresh (recycled) queue, for the next round.
+    fn drain_nba(&mut self, w: &mut W) {
+        let mut q = std::mem::replace(&mut self.nba, std::mem::take(&mut self.nba_spare));
+        while let Some(it) = q.pop_front() {
+            self.exec_item(w, it);
+        }
+        self.nba_spare = q;
+    }
+
     fn exec_item(&mut self, w: &mut W, it: Item<W>) {
         match it {
             // A run queued before the thread was redirected (`Kernel::redirect`) is stale.
@@ -3365,8 +3446,8 @@ impl<W> Kernel<W> {
             if let Some(it) = self.pop_active() {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
-                let q = std::mem::take(&mut self.inactive);
-                self.active.extend(q);
+                let mut q = std::mem::take(&mut self.inactive);
+                self.active.append(&mut q);
             } else {
                 return;
             }
@@ -3387,8 +3468,8 @@ impl<W> Kernel<W> {
             if let Some(it) = self.pop_active() {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
-                let q = std::mem::take(&mut self.inactive);
-                self.active.extend(q);
+                let mut q = std::mem::take(&mut self.inactive);
+                self.active.append(&mut q);
             } else if self.static_dirty && self.static_eval.is_some() {
                 self.static_dirty = false;
                 self.comb_dirty = false;
@@ -3419,10 +3500,7 @@ impl<W> Kernel<W> {
                 // the NBA region holds the static commit and the event-driven writes together:
                 // threads woken by the commit run after both
                 if std::mem::take(&mut self.static_nba) && !self.nba.is_empty() {
-                    let q = std::mem::take(&mut self.nba);
-                    for it in q {
-                        self.exec_item(w, it);
-                    }
+                    self.drain_nba(w);
                 }
             } else if !self.nba.is_empty() {
                 if let Some(d) = self.diag.as_mut() {
@@ -3431,18 +3509,15 @@ impl<W> Kernel<W> {
                         d.seq.push(DEv::Nba(self.nba.len()));
                     }
                 }
-                let q = std::mem::take(&mut self.nba);
-                for it in q {
-                    self.exec_item(w, it);
-                }
+                self.drain_nba(w);
             } else if let Some(it) = self.observed.pop_front() {
                 self.exec_item(w, it);
             } else if !self.reactive.is_empty() {
                 // The Reactive region runs every process it holds before the next NBA commit
                 // (IEEE 1800-2023 4.4.2.7), so assertions of one tick read the `$past` chains
                 // before the chains advance.
-                let q = std::mem::take(&mut self.reactive);
-                for it in q {
+                let mut q = std::mem::take(&mut self.reactive);
+                while let Some(it) = q.pop_front() {
                     self.exec_item(w, it);
                 }
             } else {

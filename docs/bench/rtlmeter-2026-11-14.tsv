@@ -1,0 +1,10 @@
+design	cfg	test	status	ours_instr	ver_instr	ours_cycles	ver_cycles	ours_cpu_s	ver_cpu_s	notes
+Example	kind	hello	pass	3062688252	2375230079	688248549	783033903	0.18	0.21	stdout identical vs Verilator (perf run); load 9.12/8.33/6.08
+Example	kind	user	pass	3062690620	2375231566	688542759	780864526	0.18	0.2	stdout identical vs Verilator (perf run); load 9.12/8.33/6.08
+Example	kind	friend	pass	3062691396	2375231482	686803852	779677858	0.18	0.21	stdout identical vs Verilator (perf run); load 9.12/8.33/6.08
+Example	loud	user	pass	3064364030	2375235360	661267421	792714095	0.18	0.27	stdout identical vs Verilator (perf run); load 9.11/8.34/6.10
+Example	loud	hello	pass	3064361435	2375234069	661716757	813784555	0.18	0.22	stdout identical vs Verilator (perf run); load 9.11/8.34/6.10
+Servant	serv	hello	pass	437348497	261725841	136328821	77786200	0.03	0.02	stdout identical vs Verilator (perf run); load 9.11/8.34/6.10
+Servant	serv	dhry	pass	885172463805	554984233000	273693628503	159774890088	75.78	43.27	stdout identical vs Verilator (perf run); load 9.11/8.34/6.10
+Servant	serv	phil	timeout		588004453820		171556306792	0	49.01	timeout; load 9.11/8.34/6.10
+Servant	serv	cmark	pass	771315003257	502488257559	237112009381	144935779911	64.1	39.43	stdout identical vs Verilator (perf run); load 9.11/8.34/6.10

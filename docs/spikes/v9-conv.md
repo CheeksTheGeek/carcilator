@@ -1,0 +1,9 @@
+# v9-conv: EL2 and EH2 asic did not converge at time 0 on integ/v87
+
+Bisect by the generation-time switches on EL2 dhry (harness build, one generated tree each): `CARC_NO_CX_NARROW`, `CARC_NO_QX_ORDER`, `CARC_NO_POW_*`, `CARC_GATE_BIGSINGLE`, `CARC_NO_ALIGN_FN` all still stop with `DIDNOTCONVERGE ... ifc.dma_stall`; `CARC_NO_XCHG=1` (v9-xslow, 95d019e6) runs, and so does the unsound `CARC_XCHG_UNSAFE=nof` (the flag of the fast arm of a run).
+
+Root cause: in a run of the slow sequence whose guard is false (inputs known) the fast arm flagged a variable as changed when its X-present bit was set at the start ("the fast body clears the plane"). That holds for a whole store; the units with a change flag are part stores of a wide plane (`w_put(qx, lsb, w, 0)`), which clear only their part and leave the bit set while other bits of the variable stay X for good. The arm therefore flagged a change in every pass; clusters that wake each other through such variables never settle. The fix compares the plane read at the arm's start with the plane after the fast units (only when the bit is set; a clear bit costs the test as before).
+
+Why `CARC_XB_CHECK` missed it: it checks that each X-present bit equals "plane is non-zero". Every bit was right; only the change flag was a spurious superset, which no state check sees, and a superset is harmless unless a loop of clusters feeds it back to itself. The reducer is therefore a text guard (`the_fast_arm_of_a_run_compares_the_plane_it_flags_instead_of_the_set_bit`, red on the parent of the fix); a small design with the closing loop through flagged variables was not found (the cluster shape needed is too specific), so EL2/EH2 dhry are the end-to-end proof.
+
+Results (fix): EL2 dhry +iterations=1000 and EH2 asic dhry +iterations=300 run to completion; stdout md5 equals the `CARC_NO_XCHG=1` build (EL2 023ab137, EH2 83f49b07), i.e. the pre-v87 behaviour. OpenTitan was not run here.

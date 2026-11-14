@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Vector sampling of the edge triggers of a dense round (lane v9-trig).
+//!
+//! The sources of the one-bit two-plane triggers (their value planes `qv`, unknown planes `qx`) and the previous
+//! samples `tp` are laid out as three contiguous byte runs in the generated state struct. A round with no unknown
+//! bit in any source samples 16 triggers at a time: a trigger with edge value `v` (1 posedge, 0 negedge) fires when
+//! its value bit is `v` and its previous sample is not `v` (the four-state edge terms of LRM 9.4.2 table 9-2 for a
+//! known sample), and its previous sample becomes the value bit.
+
+/// Is bit 0 of any of the 16 bytes at `qx` set (an unknown plane with an unknown bit 0)?
+///
+/// # Safety
+/// `qx` is valid for reads of 16 bytes.
+#[inline(always)]
+pub unsafe fn x16(qx: *const u8) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::{__m128i, _mm_loadu_si128, _mm_movemask_epi8, _mm_slli_epi16};
+        // SAFETY: as documented; SSE2 is the x86_64 baseline.
+        unsafe {
+            // bit 0 of every byte, moved to bit 7 of its byte
+            _mm_movemask_epi8(_mm_slli_epi16(_mm_loadu_si128(qx.cast::<__m128i>()), 7)) != 0
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        (0..16).any(|j| unsafe { *qx.add(j) } & 1 != 0)
+    }
+}
+
+/// Sample 16 triggers: `qv` their value planes, `tp` their previous samples (updated to the value bit), `pol` their edge
+/// values (1 posedge, 0 negedge). Bit `j` of the result is set when trigger `j` fires.
+///
+/// # Safety
+/// `qv`, `tp` and `pol` are valid for 16 bytes (`tp` for writes) and no source byte has an unknown bit 0 (`x16` was
+/// false).
+#[inline(always)]
+pub unsafe fn sample16(qv: *const u8, tp: *mut u8, pol: *const u8) -> u16 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::{
+            __m128i, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8, _mm_loadu_si128,
+            _mm_movemask_epi8, _mm_set1_epi8, _mm_storeu_si128,
+        };
+        // SAFETY: as documented.
+        unsafe {
+            let c = _mm_and_si128(_mm_loadu_si128(qv.cast::<__m128i>()), _mm_set1_epi8(1));
+            let p = _mm_loadu_si128(tp.cast::<__m128i>());
+            let v = _mm_loadu_si128(pol.cast::<__m128i>());
+            let fire = _mm_andnot_si128(_mm_cmpeq_epi8(p, v), _mm_cmpeq_epi8(c, v));
+            _mm_storeu_si128(tp.cast::<__m128i>(), c);
+            _mm_movemask_epi8(fire) as u16
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let mut m = 0u16;
+        for j in 0..16 {
+            // SAFETY: `j < 16`.
+            let (c, p, v) = unsafe { (*qv.add(j) & 1, *tp.add(j), *pol.add(j)) };
+            unsafe { *tp.add(j) = c };
+            m |= u16::from(c == v && p != v) << j;
+        }
+        m
+    }
+}

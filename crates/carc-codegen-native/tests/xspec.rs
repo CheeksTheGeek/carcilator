@@ -4360,7 +4360,7 @@ fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
 }
 
 /// lane v9-otfast: wide fixed-width values (OpenTitan's 1600-bit keccak box) are held and addressed as stack planes (`Qn<L<25>, 1600>`,
-/// word-shift selects and slice writes) instead of heap `BitVec`s cloned per bit select; `CARC_NO_QWIDE=1` (generation time) keeps the
+/// word-shift selects and slice writes) instead of heap `BitVec`s cloned per bit select; `CARC_NO_QBOX=1` (generation time) keeps the
 /// `BitVec`s. Native equals the interpreter (`CARC_XB_CHECK=1`) both ways; the source differs structurally.
 #[test]
 fn a_1600_bit_box_read_and_written_bit_by_bit() {
@@ -4373,11 +4373,11 @@ fn a_1600_bit_box_read_and_written_bit_by_bit() {
     let want = interp_x(&d);
     let got = run_generated(&d, name);
     let on = last_source();
-    unsafe { std::env::set_var("CARC_NO_QWIDE", "1") };
+    unsafe { std::env::set_var("CARC_NO_QBOX", "1") };
     let got_off = run_generated(&d, "xspec_wide_box_off");
     let off = last_source();
     unsafe {
-        std::env::remove_var("CARC_NO_QWIDE");
+        std::env::remove_var("CARC_NO_QBOX");
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");

@@ -26,12 +26,12 @@ use carc_opt::util::{op_places, place_locals};
 pub(crate) const QMAX: u32 = 1024;
 
 /// Widest four-state value held as a `Qn` in this generation: [`QMAX`], or `QMAX_WIDE` (2048: OpenTitan's 1600-bit keccak state
-/// is a stack value, not a heap `BitVec` cloned per bit select) unless `CARC_NO_QWIDE=1`.
+/// is a stack value, not a heap `BitVec` cloned per bit select) unless `CARC_NO_QBOX=1`.
 pub(crate) const QMAX_WIDE: u32 = 2048;
 
 /// See [`QMAX_WIDE`].
 pub(crate) fn qmax() -> u32 {
-    if std::env::var_os("CARC_NO_QWIDE").is_some() {
+    if std::env::var_os("CARC_NO_QBOX").is_some() {
         QMAX
     } else {
         QMAX_WIDE
@@ -1126,7 +1126,7 @@ impl Fast<'_> {
         let (w, _, four) = self.qinfo(vid)?;
         let l = self.resolve_rd(p)?;
         // a whole wide local that the body never writes: the value is the local itself, not a 400-byte copy of it (a keccak
-        // state read once per bit select; `CARC_NO_QWIDE=1` copies as before; lane v9-otfast)
+        // state read once per bit select; `CARC_NO_QBOX=1` copies as before; lane v9-otfast)
         if four
             && w > 128
             && let Place::Local(id) = p
@@ -1134,7 +1134,7 @@ impl Fast<'_> {
             && matches!(l.off, Off::Const(0))
             && l.w == l.root_w
             && l.w == w
-            && std::env::var_os("CARC_NO_QWIDE").is_none()
+            && std::env::var_os("CARC_NO_QBOX").is_none()
             && !self.local_written(*id)
         {
             self.alias.insert(vid, n.clone());

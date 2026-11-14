@@ -7068,6 +7068,8 @@ fn plan_with(
             .unwrap_or(1024);
         // variables wider than 128 bit; with `CARC_SLICE_WIDE` also those of 65..128 bit (a `u128`)
         let slice_min: u32 = crate::fuse::slice_min_bits();
+        let slice_quad_log = std::env::var_os("CARC_SLICE_QUAD_LOG").is_some();
+        let slice_quad = std::env::var_os("CARC_NO_SLICE_QUAD").is_none();
         let slice_wide_min: usize = std::env::var("CARC_SLICE_WIDE_MIN")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -7080,9 +7082,14 @@ fn plan_with(
         for v in cand {
             let vid = carc_ir::VarId::new(v);
             let Some(&w) = nat_top.get(&v) else { continue };
+            // lane v9-bpx: a wide split two-plane variable (four-state default) is sliced like a two-state one: its value plane
+            // in byte pieces, its unknown plane compared whole (any change of it marks every reader). `CARC_NO_SLICE_QUAD=1` off.
+            let is_quad = crate::fast::quad_w(d, top_def, vid).is_some();
+            let qsw = crate::fast::qsplit_w(v);
+            let quad_ok = slice_quad && qsw.is_some_and(|q| q > 128);
             if w <= slice_min
                 || nat_array(d, top_def, vid).is_some()
-                || crate::fast::quad_w(d, top_def, vid).is_some()
+                || (is_quad && !quad_ok && !slice_quad_log)
             {
                 continue;
             }
@@ -7091,6 +7098,8 @@ fn plan_with(
             let unit: u64 = if bit_pieces && w <= 128 { 1 } else { 8 };
             let size = if unit == 1 {
                 w as usize
+            } else if let (true, Some(pb)) = (quad_ok, crate::fast::plane_bytes(v)) {
+                pb
             } else {
                 crate::fast::tbits(w) as usize / 8
             };
@@ -7170,6 +7179,15 @@ fn plan_with(
             // its writer: only worth it when many reader clusters hang on it (`CARC_SLICE_WIDE_MIN`)
             let readers: usize = pieces.iter().map(|p| p.readers.len()).sum();
             if w <= 128 && readers < slice_wide_min {
+                continue;
+            }
+            if is_quad && !quad_ok {
+                // `CARC_SLICE_QUAD_LOG=1` (measurement, lane v9-bpx): the wide four-state variables a slice mark could serve
+                let rd: Vec<String> = pieces
+                    .iter()
+                    .map(|p| format!("{}-{}:{:?}", p.b0, p.b1, p.readers))
+                    .collect();
+                eprintln!("SLQ v{v} w{w} pieces {} {}", pieces.len(), rd.join(" "));
                 continue;
             }
             if pieces.len() > 1 && pieces.len() <= max_pieces {
@@ -7751,6 +7769,47 @@ fn plan_with(
             }
             m
         };
+        // `CARC_XCDEP=<file>` (generation time, measurement only; lane v9-bpx): the variable-level dependence graph of the top
+        // definition, one line per unit: `U <unit> <nba> W <var>:<lo>-<hi>,.. R <var>,..` (reads: the narrowed set when known),
+        // plus `V <var> <width> <name>` for every variable with an X-present bit.
+        if let Some(path) = std::env::var_os("CARC_XCDEP") {
+            use std::fmt::Write as _;
+            let mut o = String::new();
+            let da = &an.defs[top_def];
+            let vname = |s: &carc_analyze::AccessSet| -> Vec<(usize, u64, u64)> {
+                s.iter()
+                    .filter_map(|a| match &da.slots.slots[a.slot].kind {
+                        carc_analyze::slots::SlotKind::Var(vv) => Some((vv.index(), a.lo, a.hi)),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            for (i, un) in da.units.iter().enumerate() {
+                let w = vname(&un.writes);
+                if w.is_empty() {
+                    continue;
+                }
+                let nba = u8::from(!un.writes_nba.iter().next().is_none());
+                let r = vname(un.reads_narrow.as_ref().unwrap_or(&un.reads));
+                let _ = write!(o, "U {i} {nba} W ");
+                for (v, a, b) in &w {
+                    let _ = write!(o, "{v}:{a}-{b},");
+                }
+                let _ = write!(o, " R ");
+                let mut seen = BTreeSet::new();
+                for (v, _, _) in &r {
+                    if seen.insert(*v) {
+                        let _ = write!(o, "{v},");
+                    }
+                }
+                o.push('\n');
+            }
+            for (i, vr) in d.defs[top_def].vars.iter().enumerate() {
+                let qw = crate::fast::qsplit_w(i).unwrap_or(0);
+                let _ = writeln!(o, "V {i} {qw} {}", vr.name);
+            }
+            let _ = std::fs::write(path, o);
+        }
         let xf_all = std::env::var_os("CARC_XFIELD_ALL").is_some();
         // Does some bit of `v` outside `ivs` stay unwritten by every unit (so its X never goes away)?
         let xf_pays = |v: usize, ivs: &[(u64, u64)]| -> bool {
@@ -9385,7 +9444,14 @@ fn plan_with(
                         } else {
                             8
                         };
-                        let wr = write_ranges(*v, lo, hi, unit, size, true);
+                        let wr = write_ranges(
+                            *v,
+                            lo,
+                            hi,
+                            unit,
+                            size,
+                            crate::fast::qsplit_w(*v).is_none(),
+                        );
                         sliced_wr.insert(j, (unit, wr.clone()));
                         #[allow(clippy::type_complexity)]
                         let mut items: Vec<(
@@ -9414,6 +9480,18 @@ fn plan_with(
                             }
                         }
                         sliced.push((j, items));
+                        // (`CARC_SLICE_QUAD_UNSAFE=noxgroup`, UNSOUND, for the reducer that proves the unknown plane matters)
+                        if crate::fast::plane_x(*v).is_some()
+                            && !std::env::var("CARC_SLICE_QUAD_UNSAFE").is_ok_and(|x| x == "noxgroup")
+                        {
+                            // the unknown plane is compared whole (`xouts`): its flag marks every reader of the variable
+                            let (parts, gdm) = if gd_comb {
+                                split_gd(marks_parts(*v, Some(c)), *v)
+                            } else {
+                                (marks_parts(*v, Some(c)), BTreeMap::new())
+                            };
+                            by_marks.entry((parts, gdm)).or_default().push(j);
+                        }
                         continue;
                     }
                     if !is_arr(*v) && self_remark(*v) {
@@ -9598,7 +9676,7 @@ fn plan_with(
                 if is_arr(*v) {
                     continue;
                 }
-                if late && !sliced_chk.contains_key(&j) && crate::fast::plane_x(*v).is_some() {
+                if late && crate::fast::plane_x(*v).is_some() && group_of.contains_key(&j) {
                     xouts.push((j, group_of[&j], *v));
                 }
                 if in_region(*v) || wtrack.contains_key(v) {
@@ -9610,8 +9688,10 @@ fn plan_with(
                 if let Some(chk) = sliced_chk.get(&j) {
                     // a sliced wide output: the entry copy, the pieces compared after the last writer
                     if let (Some(f), Some(l)) = (first, last) {
-                        let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
-                        let wv = nat_top[v];
+                        let cur = crate::fast::plane_pair(*v);
+                        let _ = write!(pre.entry(f).or_default(), "let o{j} = {cur}; ");
+                        // (a split variable: the width of its value plane)
+                        let wv = crate::fast::qsplit_w(*v).unwrap_or(nat_top[v]);
                         // several pieces of a value of at most 64 bytes: one vector compare gives a byte
                         // mask and each piece tests its bits (`CARC_NO_NARROW_CMP=1` keeps a compare per piece)
                         let by_mask = narrow_cmp
@@ -9622,7 +9702,7 @@ fn plan_with(
                         if by_mask {
                             let _ = write!(
                                 post.entry(l).or_default(),
-                                "let dm{j} = carcilator_rt::native::track::diff_t(&s.v{v}, &o{j}); "
+                                "let dm{j} = carcilator_rt::native::track::diff_t(&{cur}, &o{j}); "
                             );
                         }
                         for (b0, b1, gi) in chk {
@@ -9662,7 +9742,7 @@ fn plan_with(
                                     format!("{b0}-{b1}"),
                                     rd,
                                     format!(
-                                        "(s.v{v} ^ o{j}) & {} != 0",
+                                        "({cur} ^ o{j}) & {} != 0",
                                         crate::fast::lit(mask, wv)
                                     ),
                                 );
@@ -9677,7 +9757,7 @@ fn plan_with(
                                     format!("{b0}-{b1}"),
                                     rd,
                                     format!(
-                                        "carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {b0}, {b1})"
+                                        "carcilator_rt::native::track::ne_range(&{cur}, &o{j}, {b0}, {b1})"
                                     ),
                                 );
                                 let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");

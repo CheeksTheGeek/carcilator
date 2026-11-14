@@ -2860,6 +2860,51 @@ fn field_grain_guards_are_emitted_only_where_a_bit_is_never_written() {
     );
 }
 
+/// Lane v9-bpx: a wide split four-state variable gets slice marks like a two-state one (`CARC_NO_SLICE_QUAD=1` off): the value
+/// plane of the writer is compared in byte pieces, one flag per distinct reader set, and the unknown plane whole (an X change
+/// marks every reader). `slice_quad.sv`: `wv` (256 bit) written in three fields, read in three fields and one bit range nobody
+/// writes. Native equals the interpreter with `CARC_XB_CHECK=1`; the source compares plane pieces by default and none with the
+/// switch (same output); `CARC_SLICE_QUAD_UNSAFE=noxgroup` (the unknown plane marks nobody) loses the X-only changes of `sa`.
+#[test]
+fn wide_four_state_variables_are_sliced_by_reader() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_SLICE_QUAD");
+        std::env::remove_var("CARC_SLICE_QUAD_UNSAFE");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    let sliced = |src: &str| {
+        src.matches("ne_range(&s.").count() + src.matches("diff_t(&s.").count()
+    };
+    let out = reducer_locked("slice_quad", true);
+    assert!(out.contains("ra=") && out.contains("rc="), "{out}");
+    let with = sliced(&last_source());
+    unsafe { std::env::set_var("CARC_NO_SLICE_QUAD", "1") };
+    let out_off = reducer_locked("slice_quad", true);
+    let without = sliced(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_SLICE_QUAD") };
+    assert_eq!(out, out_off, "the rule changes the output");
+    assert!(
+        with > without,
+        "{with} piece compares with the rule, {without} without it"
+    );
+    unsafe { std::env::set_var("CARC_SLICE_QUAD_UNSAFE", "noxgroup") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slice_quad.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "slice_quad_unsafe")
+    }));
+    unsafe {
+        std::env::remove_var("CARC_SLICE_QUAD_UNSAFE");
+        std::env::remove_var("CARC_CLUSTER");
+    }
+    if let Ok(got) = got {
+        assert_ne!(want, got, "the unsound slice marks changed nothing");
+    }
+}
+
 /// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
 /// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
 /// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.

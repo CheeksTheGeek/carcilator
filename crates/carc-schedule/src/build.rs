@@ -115,7 +115,12 @@ fn def_facts<'d>(
     for (uid, u) in da.units.iter_enumerated() {
         let i = uid.index();
         match u.class {
-            UnitClass::Timed => add(i, DynReason::Timed),
+            UnitClass::Timed => {
+                if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                    eprintln!("SCHED-TIMED unit {i} kind={:?} origin={:?} nwrites={}", u.kind, u.origin, !u.writes.is_empty());
+                }
+                add(i, DynReason::Timed)
+            }
             UnitClass::Hybrid => add(i, DynReason::Hybrid),
             UnitClass::Clocked | UnitClass::Level => {
                 // the entry wait is the only suspension a clocked or level unit may have

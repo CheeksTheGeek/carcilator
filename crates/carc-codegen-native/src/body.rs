@@ -2279,6 +2279,8 @@ impl<'a, 'b> Em<'a, 'b> {
                 // built (or cloned) at every re-arm of the thread
                 if let Some(v) = native_term_value(&pr.root) {
                     let _ = writeln!(s, "terms.push(term_nu({c}, {edge}, {v} as u128));");
+                } else if let Some((w, p)) = packed_q_root(&pr.root) {
+                    let _ = writeln!(s, "terms.push(term_q({c}, {edge}, {w}, {p}));");
                 } else {
                     let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
                 }
@@ -6712,6 +6714,33 @@ fn pattern_shape(t: &carc_ir::TypeTable, ty: carc_ir::TypeId, lrm: bool) -> Opti
 
 /// `bv(W, E as u128)` with `W <= 128`: the value expression `E` of a native two-state field read as a
 /// `BitVec`, or `None` when `root` has another shape (`CARC_NO_TERM_U=1` refuses).
+/// `bvq(w, <packed> as u128)` of a narrow (1 to 64 bit) two-plane field: `(w, "<packed> as u128")`, so a
+/// term can be built from the planes (`term_q`) without a `BitVec` (`CARC_NO_TBQ=1` keeps the `BitVec`).
+fn packed_q_root(root: &str) -> Option<(u32, &str)> {
+    if !crate::fast::tbq_on() {
+        return None;
+    }
+    let rest = root.strip_prefix("bvq(")?.strip_suffix(')')?;
+    let (w, e) = rest.split_once(", ")?;
+    let w: u32 = w.parse().ok()?;
+    if w == 0 || w > 64 || !e.ends_with(" as u128") {
+        return None;
+    }
+    // the parentheses of `e` close among themselves: the whole text is one `bvq(..)` call
+    let mut depth = 0i32;
+    for ch in e.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+    }
+    (depth == 0).then_some((w, e))
+}
+
 fn native_term_value(root: &str) -> Option<&str> {
     if std::env::var_os("CARC_NO_TERM_U").is_some() {
         return None;

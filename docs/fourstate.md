@@ -1148,6 +1148,5 @@ bits its steps read or write (`s.qx<v> & MASK`, limbs of a wide plane; the range
 bitmap bits of every variable the guard names (`FastCl::xf`): a struct whose `address_tag` is X for ever no longer sends the readers of its `data_req` to the slow sequence, and a wide wire that a cluster stores 3 bits of no longer
 sends that cluster there for the X in the other bits. Exact by construction (the planes themselves are tested; the bitmap and its counters are untouched, so `CARC_XB_CHECK=1` has nothing refined to check); reducer
 `xspec.rs field_grain_guards_test_the_read_bits_of_the_unknown_plane` (red with the switch off in a structural count, red with `CARC_XFIELD_UNSAFE=lowbit`). Bound from the census (slow runs whose every fired variable is X only outside the
-bits the cluster reads): OpenPiton dhry 29.6 %, BlackParrot cmark 58.7 %, Vortex 0 %. Instructions: BlackParrot cmark -18.9 % (cycles -21.9 %), OpenPiton dhry -2.4 % per iteration, Vortex saxpy -2.45 %, E902 cmark -0.12 %, EL2 dhry -0.66 %.
-Generation-time instruments: `CARC_XFIELD_LOG=1|2`, `XCLRD` / `XCLSET` / `XCMASK` lines with `CARC_XCL_STATS=1` / `CARC_XCENSUS=1` (`CARC_XC_FROM`, `CARC_XC_EVERY`). Found on the way: EL2 at the LRM default does not converge in the
-base unless `CARC_NO_XCHG=1` (v9-xslow's change flags), see the spike.
+bits the cluster reads): OpenPiton dhry 29.6 %, BlackParrot cmark 58.7 %, Vortex 0 %. Instructions: BlackParrot cmark -18.9 % (cycles -21.9 %), OpenPiton dhry -2.4 % per iteration, Vortex saxpy -2.45 %, E902 cmark -0.12 %, EL2 dhry -0.57 %.
+Generation-time instruments: `CARC_XFIELD_LOG=1|2`, `XCLRD` / `XCLSET` / `XCMASK` lines with `CARC_XCL_STATS=1` / `CARC_XCENSUS=1` (`CARC_XC_FROM`, `CARC_XC_EVERY`).

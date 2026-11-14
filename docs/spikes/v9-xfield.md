@@ -46,7 +46,7 @@ while a read or stored bit holds X or Z, whatever the bitmap says (nothing to ke
 | OpenPiton dhry, per iteration (slope 60 -> 120) | 71.50 M | **69.80 M** | **-2.4 %** | 54.30 M | 1.29x (was 1.32x) | 16.7 M -> 16.9 M (dhry 60) |
 | Vortex mini saxpy +iterations=3 | 308.040 G | **300.482 G** | **-2.45 %** | 228.749 G | 1.31x (was 1.35x) | 3.124 G -> 3.140 G |
 | XuanTie-E902 cmark 2 iterations | 30.430 G | 30.392 G | -0.12 % | 30.209 G | 1.006x | 21.3 M -> 20.7 M |
-| VeeR-EL2 dhry 100 (TRST-fixed `work2`), `CARC_NO_XCHG=1` both | 3.995 G | 3.969 G | -0.66 % | 4.247 G | 0.93x | 4.0 M -> 4.2 M |
+| VeeR-EL2 dhry 100 (TRST-fixed `work2`, with fix 4755e99c) | 3.9997 G | 3.9768 G | -0.57 % | 4.247 G | 0.94x | 4.06 M -> 4.05 M |
 
 Cycles (`cycles:u`, min / median of 11 interleaved runs on CPU 0, rule / base; noisy, the host was loaded by other lanes):
 
@@ -56,18 +56,17 @@ Cycles (`cycles:u`, min / median of 11 interleaved runs on CPU 0, rule / base; n
 | OpenPiton dhry 60 iterations (whole run) | 3.249 / 3.319 G | 3.202 / 3.292 G | 0.986 | 0.992 |
 | Vortex mini saxpy 3 | 292.450 / 295.264 G | 288.831 / 292.415 G | 0.988 | 0.990 |
 | XuanTie-E902 cmark 2 | 11.627 / 11.832 G | 11.487 / 11.702 G | 0.988 | 0.989 |
-| VeeR-EL2 dhry 100 (`CARC_NO_XCHG=1` both) | 1.574 / 1.600 G | 1.583 / 1.616 G | 1.006 | 1.010 |
+| VeeR-EL2 dhry 100 (with 4755e99c) | 1.587 / 1.596 G | 1.597 / 1.607 G | 1.006 | 1.007 |
 
-Only BlackParrot is far outside the noise; EL2 is the one design whose cycles are not below the base (+0.6 % min, +1.0 % median, with 0.66 % fewer instructions: a layout effect of the added guard text, as in v9-xslow).
+Only BlackParrot is far outside the noise; EL2 is the one design whose cycles are not below the base (+0.6 % min, +0.7 % median, with 0.66 % fewer instructions: a layout effect of the added guard text, as in v9-xslow).
 
 stdout of every pair identical (md5 of the whole stdout). (The single count runs of the first measurements ran beside builds on the SMT sibling and are not the branch-miss figures; the table gives the clean interleaved ones.)
 
-### Finding: EL2 at the LRM default does not converge in the base (not caused by this lane)
+### EL2 and the base's non-convergence
 
-The base (`integ/v87`, EL2 `default`, TRST-fixed `work2`, LRM default) stops after the DCCM pre-load with `%Error-CARC-INTERP: DIDNOTCONVERGE: ... (213 units settled at rvtop_wrapper.rvtop.veer.ifu.ifc.dma_stall) did not
-converge after '--converge-limit' of 10000 tries`. With `CARC_NO_XCHG=1` (v9-xslow's change flags of the planes-only bodies) the base runs Dhrystone to the end (3.995 G); with the field-grain guard and the change flags on it also runs
-(3.977 G, same output), because the settle loop no longer goes through the slow sequence. So the flags of `xq.rs` `_qc` (a superset of the change) are the probable cause: a loop whose units re-flag an unchanged plane never settles. The EL2 pair
-above uses `CARC_NO_XCHG=1` on both sides for that reason.
+The base integ/v87 (EL2 `default`, TRST-fixed `work2`, LRM default) stopped with `DIDNOTCONVERGE` at `ifc.dma_stall`: v9-xslow's fast-arm change flag (`xq.rs`). The coordinator's fix 4755e99c (lane v9-conv) is cherry-pointed into this branch (17a12bac) and the EL2 numbers above were re-measured with it, change flags on both sides:
+dhry 100 3.9997 G -> 3.9768 G (-0.57 %), cycles min 1.5874 -> 1.5971 G (+0.6 %, median +0.7 %: layout noise), branch misses 4.06 M -> 4.05 M, stdout identical (and equal to the `CARC_NO_XCHG=1` runs earlier). Before the cherry-pick only the
+rule's build converged (3.977 G), because its settle loop no longer went through the slow sequence.
 
 ## 4. Gates
 

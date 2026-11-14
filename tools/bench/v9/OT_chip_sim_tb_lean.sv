@@ -192,6 +192,13 @@ module chip_sim_tb;
     $display("P4 t=%0t pc_if=%h pc_id=%h idv=%b ireq=%b ignt=%b irv=%b dreq=%b dgnt=%b drv=%b", $time, `IC.pc_if, `IC.pc_id,
       `IC.instr_valid_id, `IC.instr_req_o, `IC.instr_gnt_i, `IC.instr_rvalid_i, `IC.data_req_o, `IC.data_gnt_i, `IC.data_rvalid_i);
   end
+  initial if (p3) forever begin
+    #2000;
+    $display("P5 t=%0t ctrl=%b wfi=%b irqp=%b instr=%h pcset=%b iferr=%b halt=%b", $time, `IC.id_stage_i.controller_i.ctrl_fsm_cs,
+      `IC.id_stage_i.controller_i.wfi_insn_i, `IC.id_stage_i.controller_i.irq_pending_i, 
+      `IC.id_stage_i.instr_rdata_i, `IC.id_stage_i.controller_i.pc_set_o, `IC.id_stage_i.controller_i.instr_fetch_err_i,
+      `IC.id_stage_i.controller_i.halt_if);
+  end
 `include "__rtlmeter_top_include.vh"
 
 endmodule // chip_sim_tb

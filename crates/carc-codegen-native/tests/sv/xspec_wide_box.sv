@@ -23,7 +23,16 @@ module top;
     for (int i = 0; i < 40; i++) r[off+i*3 +: 5] = s_in[i*7+off +: 5];
     return r;
   endfunction
+  // the argument is read, then written, then read again: its read must stay a copy (the unsafe variant aliases it)
+  function automatic logic [1599:0] rot(logic [1599:0] s);
+    automatic logic [1599:0] t;
+    t = s;
+    s = s << 1;
+    return t ^ s;
+  endfunction
   logic [1599:0] a, b, c, d;
+  logic [1599:0] r4;
+  assign r4 = rot(c);
   box_t bx;
   logic [1599:0] r1, r2, r3;
   assign bx = to_box(a);
@@ -39,6 +48,7 @@ module top;
     $display("n=%0d r1=%h", n, r1);
     $display("n=%0d r2=%h", n, r2);
     $display("n=%0d r3=%h eq=%b", n, r3, r1 === a);
+    $display("n=%0d r4=%h", n, r4);
   endtask
   initial begin
     #1;

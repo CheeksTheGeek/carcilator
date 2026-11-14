@@ -2494,6 +2494,8 @@ pub(crate) struct Fast<'a> {
     aggq: HashMap<ValueId, Vec<String>>,
     /// Variables (prefix, variable) the body writes, any part of them (`plan_written`).
     written: Option<std::collections::HashSet<(String, usize)>>,
+    /// The body-local variables some operation writes or passes (see `local_written`).
+    locals_written: Option<std::collections::HashSet<carc_ir::LocalId>>,
     /// Guarded scans of the unit (`scan.rs`) and the block being emitted.
     scans: Vec<scan::ScanPlan>,
     cur_blk: usize,
@@ -2948,6 +2950,7 @@ impl<'a> Fast<'a> {
             aggc: HashMap::new(),
             aggq: HashMap::new(),
             written: None,
+            locals_written: None,
             cur_blk: 0,
             loopr: std::cell::OnceCell::new(),
             gfacts: HashMap::new(),

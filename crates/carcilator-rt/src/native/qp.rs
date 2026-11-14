@@ -28,7 +28,7 @@ pub trait Pl: Copy + PartialEq + Eq + core::fmt::Debug {
     const BITS: u32;
     fn zero() -> Self;
     /// Limb `i` (0 beyond the storage).
-    fn limb(self, i: usize) -> u64;
+    fn limb(&self, i: usize) -> u64;
     /// Set limb `i` to `x` (a limb beyond the storage is dropped).
     fn set_limb(&mut self, i: usize, x: u64);
     /// The plane whose limb `i` is `f(i)` (limbs beyond the storage are dropped).
@@ -100,11 +100,11 @@ macro_rules! pl_int {
                 0
             }
             #[inline(always)]
-            fn limb(self, i: usize) -> u64 {
+            fn limb(&self, i: usize) -> u64 {
                 if i == 0 {
-                    self as u64
+                    *self as u64
                 } else if i == 1 && <$t>::BITS > 64 {
-                    ((self as u128) >> 64) as u64
+                    ((*self as u128) >> 64) as u64
                 } else {
                     0
                 }
@@ -221,7 +221,7 @@ impl<const K: usize> Pl for L<K> {
         L([0; K])
     }
     #[inline(always)]
-    fn limb(self, i: usize) -> u64 {
+    fn limb(&self, i: usize) -> u64 {
         if i < K { self.0[i] } else { 0 }
     }
     #[inline(always)]
@@ -911,7 +911,7 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     }
     /// `BitVec::sel`: bits `[lsb +: W2]`; the bits outside the source read X.
     #[inline(always)]
-    pub fn sel<U: Pl, const W2: u32>(self, lsb: i64) -> Qn<U, W2> {
+    pub fn sel<U: Pl, const W2: u32>(&self, lsb: i64) -> Qn<U, W2> {
         if W2 == 0 {
             return Qn::<U, W2>::zero();
         }
@@ -921,13 +921,13 @@ impl<T: Pl, const W: u32> Qn<T, W> {
                 // a wide source: the limbs of the result by word shifts, not a shift of every limb of the source
                 // (the 25 limbs of OpenTitan's keccak state for a one-bit select; lane v9-otfast)
                 let (q, sh) = ((l / 64) as usize, l % 64);
-                let g = |p: T, i: usize| -> u64 {
+                let g = |p: &T, i: usize| -> u64 {
                     let lo = p.limb(q + i) >> sh;
                     if sh == 0 { lo } else { lo | (p.limb(q + i + 1) << (64 - sh)) }
                 };
                 return Qn::<U, W2>::new(
-                    U::from_limbs(|i| g(self.v, i)),
-                    U::from_limbs(|i| g(self.u, i)),
+                    U::from_limbs(|i| g(&self.v, i)),
+                    U::from_limbs(|i| g(&self.u, i)),
                 );
             }
             Qn::<U, W2>::new(self.v.shr(l).cvt::<U>(), self.u.shr(l).cvt::<U>())
@@ -937,7 +937,7 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     }
     #[cold]
     #[inline(never)]
-    fn sel_slow<U: Pl, const W2: u32>(self, lsb: i64) -> Qn<U, W2> {
+    fn sel_slow<U: Pl, const W2: u32>(&self, lsb: i64) -> Qn<U, W2> {
         let (mut v, mut u) = (U::zero(), U::zero());
         for i in 0..W2 {
             let src = lsb.saturating_add(i64::from(i));
@@ -963,7 +963,7 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     }
     /// `ops::extract` before the fit: `lsb` is the index of the select (`None`: unknown).
     #[inline(always)]
-    pub fn extract<U: Pl, const W2: u32>(self, lsb: Option<i64>) -> Qn<U, W2> {
+    pub fn extract<U: Pl, const W2: u32>(&self, lsb: Option<i64>) -> Qn<U, W2> {
         match lsb {
             Some(l) => self.sel::<U, W2>(l),
             None => Qn::<U, W2>::all_x(),
@@ -978,22 +978,8 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         if lsb >= 0 && (lsb as u64) + u64::from(WP) <= u64::from(W) {
             let l = lsb as u32;
             if T::LIMBS > 2 {
-                // a wide destination: the limbs the source covers are merged, the others are not touched (lane v9-otfast)
                 let mut r = self;
-                let (q, sh) = ((l / 64) as usize, l % 64);
-                for j in 0..WP.div_ceil(64) as usize {
-                    let bits = (WP as usize - 64 * j).min(64);
-                    let m = if bits == 64 { !0u64 } else { (1u64 << bits) - 1 };
-                    let (sv, su) = (src.v.limb(j) & m, src.u.limb(j) & m);
-                    let (a, b) = (q + j, q + j + 1);
-                    r.v.set_limb(a, (r.v.limb(a) & !(m << sh)) | (sv << sh));
-                    r.u.set_limb(a, (r.u.limb(a) & !(m << sh)) | (su << sh));
-                    if sh > 0 && sh as usize + bits > 64 {
-                        let (mh, vh, uh) = (m >> (64 - sh), sv >> (64 - sh), su >> (64 - sh));
-                        r.v.set_limb(b, (r.v.limb(b) & !mh) | vh);
-                        r.u.set_limb(b, (r.u.limb(b) & !mh) | uh);
-                    }
-                }
+                r.set_slice_in(lsb, src);
                 return r;
             }
             let m = P::mask(WP).cvt::<T>().shl(l);
@@ -1003,6 +989,30 @@ impl<T: Pl, const W: u32> Qn<T, W> {
             }
         } else {
             self.set_slice_slow(lsb, src)
+        }
+    }
+    /// [`Qn::set_slice`] in place: a wide destination (limbs above 2) merges the limbs the source covers and copies nothing (a 1600-bit
+    /// local written one bit at a time was two 400-byte copies per bit; lane v9-otfast).
+    #[inline(always)]
+    pub fn set_slice_in<P: Pl, const WP: u32>(&mut self, lsb: i64, src: Qn<P, WP>) {
+        if T::LIMBS > 2 && WP != 0 && lsb >= 0 && (lsb as u64) + u64::from(WP) <= u64::from(W) {
+            let l = lsb as u32;
+            let (q, sh) = ((l / 64) as usize, l % 64);
+            for j in 0..WP.div_ceil(64) as usize {
+                let bits = (WP as usize - 64 * j).min(64);
+                let m = if bits == 64 { !0u64 } else { (1u64 << bits) - 1 };
+                let (sv, su) = (src.v.limb(j) & m, src.u.limb(j) & m);
+                let (a, b) = (q + j, q + j + 1);
+                self.v.set_limb(a, (self.v.limb(a) & !(m << sh)) | (sv << sh));
+                self.u.set_limb(a, (self.u.limb(a) & !(m << sh)) | (su << sh));
+                if sh > 0 && sh as usize + bits > 64 {
+                    let (mh, vh, uh) = (m >> (64 - sh), sv >> (64 - sh), su >> (64 - sh));
+                    self.v.set_limb(b, (self.v.limb(b) & !mh) | vh);
+                    self.u.set_limb(b, (self.u.limb(b) & !mh) | uh);
+                }
+            }
+        } else {
+            *self = self.set_slice(lsb, src);
         }
     }
     #[cold]

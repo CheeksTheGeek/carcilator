@@ -20,6 +20,7 @@
 use super::qfield;
 use super::*;
 use carc_ir::XBranch;
+use carc_opt::util::{op_places, place_locals};
 
 /// Widest four-state value held as a typed `Qn` (limb planes above 128 bits); wider values are `BitVec`s.
 pub(crate) const QMAX: u32 = 1024;
@@ -1124,8 +1125,40 @@ impl Fast<'_> {
     pub(super) fn read_q(&mut self, vid: ValueId, p: &Place) -> Res<()> {
         let (w, _, four) = self.qinfo(vid)?;
         let l = self.resolve_rd(p)?;
+        // a whole wide local that the body never writes: the value is the local itself, not a 400-byte copy of it (a keccak
+        // state read once per bit select; `CARC_NO_QWIDE=1` copies as before; lane v9-otfast)
+        if four
+            && w > 128
+            && let Place::Local(id) = p
+            && let Root::QL(n) = &l.root
+            && matches!(l.off, Off::Const(0))
+            && l.w == l.root_w
+            && l.w == w
+            && std::env::var_os("CARC_NO_QWIDE").is_none()
+            && !self.local_written(*id)
+        {
+            self.alias.insert(vid, n.clone());
+            return Ok(());
+        }
         let e = self.place_q(&l, w, four)?;
         self.setq(vid, &e)
+    }
+
+    /// Does any operation of the body write (or pass as an argument) the local `l`? Computed once for all locals.
+    fn local_written(&mut self, l: carc_ir::LocalId) -> bool {
+        if self.locals_written.is_none() {
+            let mut set: std::collections::HashSet<carc_ir::LocalId> = Default::default();
+            for vd in self.body.values.iter() {
+                if matches!(vd.op, Op::Read(_)) {
+                    continue;
+                }
+                op_places(&vd.op, &mut |p| place_locals(p, &mut |x| {
+                    set.insert(x);
+                }));
+            }
+            self.locals_written = Some(set);
+        }
+        self.locals_written.as_ref().is_some_and(|s| s.contains(&l))
     }
 
     /// `Qn` expression of the `lw` bits `[off +: lw]` of the two-plane field `f` (a place expression: `s.v5`,
@@ -1255,6 +1288,9 @@ impl Fast<'_> {
         let q = self.sq(value, lw)?;
         Ok(match &l.off {
             Off::Never => String::new(),
+            // a wide local is written in place: `set_slice` by value copies both planes (lane v9-otfast)
+            Off::Const(c) if w > 128 => format!("{n}.set_slice_in({c}i64, {q});\n"),
+            Off::Dyn(e) if w > 128 => format!("if let Some(lb) = {e} {{ {n}.set_slice_in(lb, {q}); }}\n"),
             Off::Const(c) => format!("{n} = {n}.set_slice({c}i64, {q});\n"),
             Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {n} = {n}.set_slice(lb, {q}); }}\n"),
         })

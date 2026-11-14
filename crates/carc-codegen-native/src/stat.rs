@@ -8764,7 +8764,13 @@ fn plan_with(
         };
     if !layout_rank.is_empty()
         && let Some(src) = def_code.get_mut(&tdi)
-        && let Some(n) = crate::fieldorder::sort_fields(src, tdi, &layout_rank, &layout_hot, &trig_vec.iter().map(|(_, n)| *n).collect::<Vec<_>>())
+        && let Some(n) = crate::fieldorder::sort_fields(
+            src,
+            tdi,
+            &layout_rank,
+            &layout_hot,
+            &trig_vec.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+        )
     {
         *src = n;
     }
@@ -12041,7 +12047,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let (ti, _) = trig_vec[c * 16 + k];
                 slow.push_str(&vec_slow[&ti]);
                 fast.push_str(&vec_fast[&ti]);
-                let _ = write!(join, "{}(t{ti} as u64) << {k}", if k == 0 { "" } else { " | " });
+                let _ = write!(
+                    join,
+                    "{}(t{ti} as u64) << {k}",
+                    if k == 0 { "" } else { " | " }
+                );
                 let _ = writeln!(ext, "                t{ti} = (m >> {k}) & 1 != 0;");
             }
             let _ = write!(
@@ -12971,8 +12981,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 .iter()
                 .map(|(ti, _)| u8::from(sch.triggers[*ti].edge == Edge::Pos).to_string())
                 .collect();
-            let tvw: Vec<String> = tv_w.iter().map(|e| format!("[{}, {}]", e[0], e[1])).collect();
-            let tvm: Vec<String> = tv_m.iter().map(|e| format!("[{:#x}, {:#x}]", e[0], e[1])).collect();
+            let tvw: Vec<String> = tv_w
+                .iter()
+                .map(|e| format!("[{}, {}]", e[0], e[1]))
+                .collect();
+            let tvm: Vec<String> = tv_m
+                .iter()
+                .map(|e| format!("[{:#x}, {:#x}]", e[0], e[1]))
+                .collect();
             let _ = writeln!(
                 code,
                 "static TVPOL: [u8; {nv}] = [{pol}];\nstatic TVW: [[u16; 2]; {nv}] = [{tvw}];\nstatic TVM: [[u64; 2]; {nv}] = [{tvm}];",
@@ -13835,7 +13851,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     } else {
         "        if !s.dq.is_empty() {\n            k.nba_dly(&mut s.dq, dly_dispatch);\n        }\n"
     };
-    let tvinit = if vec_active { "        trigv_init(s);\n" } else { "" };
+    let tvinit = if vec_active {
+        "        trigv_init(s);\n"
+    } else {
+        ""
+    };
     let dense_round = format!(
         "{p7}{sample}{gflags}{fwfuse_s}        if !({any_expr}) {{ break; }}\n        k.static_nba = true;\n{c3}{p8}{copyin}{run}{p9}{commit}{fin}"
     );

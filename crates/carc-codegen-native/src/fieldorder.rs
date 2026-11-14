@@ -131,7 +131,15 @@ fn sort_fields_with(
                     && (name.starts_with("qv") || name.starts_with("qx"))
                     && let Some(k) = pin_at.get(&v)
                 {
-                    key = (plane_of(name), false, false, Reverse(u32::MAX), *k, false, idx);
+                    key = (
+                        plane_of(name),
+                        false,
+                        false,
+                        Reverse(u32::MAX),
+                        *k,
+                        false,
+                        idx,
+                    );
                 }
                 scalars.push((key, l));
                 if first.is_none() {

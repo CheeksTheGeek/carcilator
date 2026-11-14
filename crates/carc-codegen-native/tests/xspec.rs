@@ -2854,7 +2854,10 @@ fn dense_round_samples_the_one_bit_triggers_as_vectors() {
         new.matches("trigv::sample16(").count(),
         old.matches("trigv::sample16(").count(),
     );
-    assert!(n > 0 && o == 0, "vector sampler: {n} with the rule, {o} without");
+    assert!(
+        n > 0 && o == 0,
+        "vector sampler: {n} with the rule, {o} without"
+    );
     // the unsafe variant must be caught by the equality
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xtrigvec.sv");
     let d = elaborate_with(&path, true, false);
@@ -2862,7 +2865,10 @@ fn dense_round_samples_the_one_bit_triggers_as_vectors() {
     unsafe { std::env::set_var("CARC_TRIGVEC_UNSAFE", "1") };
     let got = run_generated(&d, "xtrigvec_unsafe");
     unsafe { std::env::remove_var("CARC_TRIGVEC_UNSAFE") };
-    assert_ne!(want, got, "the unsafe variant (dropped dispatch words) went unnoticed");
+    assert_ne!(
+        want, got,
+        "the unsafe variant (dropped dispatch words) went unnoticed"
+    );
 }
 
 /// Lane v9-arrwk: a level-sensitive unit (`always @(mem[k])`) runs once per change of the value of its event expression

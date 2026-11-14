@@ -102,7 +102,9 @@ mod tests {
     use super::*;
 
     fn next(s: &mut u64) -> u8 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (*s >> 33) as u8
     }
 
@@ -120,7 +122,11 @@ mod tests {
             for j in 0..16 {
                 qv[j] = next(&mut seed);
                 // mostly known, sometimes an unknown bit 0 or junk above it
-                qx[j] = if round % 3 == 0 { next(&mut seed) & 0xfe } else { next(&mut seed) & u8::from(next(&mut seed) & 15 == 0) };
+                qx[j] = if round % 3 == 0 {
+                    next(&mut seed) & 0xfe
+                } else {
+                    next(&mut seed) & u8::from(next(&mut seed) & 15 == 0)
+                };
                 tp[j] = next(&mut seed) & 3;
                 pol[j] = next(&mut seed) & 1;
                 mask[j] = if next(&mut seed) & 1 == 0 { 0xff } else { 0 };
@@ -138,7 +144,8 @@ mod tests {
             let got = unsafe { sample16(qv.as_ptr(), got_tp.as_mut_ptr(), pol.as_ptr()) };
             assert_eq!(got, want);
             assert_eq!(got_tp, want_tp);
-            let moved = (0..16).any(|j| mask[j] != 0 && ((qv[j] & 1) | ((qx[j] & 1) << 1)) != tp[j]);
+            let moved =
+                (0..16).any(|j| mask[j] != 0 && ((qv[j] & 1) | ((qx[j] & 1) << 1)) != tp[j]);
             assert_eq!(
                 unsafe { moved16(qv.as_ptr(), qx.as_ptr(), tp.as_ptr(), mask.as_ptr()) },
                 moved

@@ -8,3 +8,17 @@ Servant	serv	hello	pass	437348497	261725841	136328821	77786200	0.03	0.02	stdout 
 Servant	serv	dhry	pass	885172463805	554984233000	273693628503	159774890088	75.78	43.27	stdout identical vs Verilator (perf run); load 9.11/8.34/6.10
 Servant	serv	phil	timeout		588004453820		171556306792	0	49.01	timeout; load 9.11/8.34/6.10
 Servant	serv	cmark	pass	771315003257	502488257559	237112009381	144935779911	64.1	39.43	stdout identical vs Verilator (perf run); load 9.11/8.34/6.10
+Servant	qerv	hello	pass	157723894	82562012	51617306	26238767	0.01	0	stdout identical vs Verilator (perf run); load 7.74/7.06/6.59
+Servant	qerv	phil	timeout		577637015964		171531526044	0	46.14	timeout; load 7.74/7.06/6.59
+Servant	qerv	dhry	pass	970927430571	521955845066	318064013318	154035648939	86.65	41.66	stdout identical vs Verilator (perf run); load 7.74/7.06/6.59
+Servant	qerv	cmark	pass	976369839570	516853714923	313637875760	153627969187	85.41	42.32	stdout identical vs Verilator (perf run); load 7.74/7.06/6.59
+HummingbirdV2-E203	nodelay	hello	pass	65387388	54485680	31677804	19355616	0	0	stdout identical vs Verilator (perf run); load 10.71/11.22/9.31
+HummingbirdV2-E203	nodelay	cmark	pass	726051792098	510088659186	275029846312	174815465450	74.82	47.55	stdout identical vs Verilator (perf run); load 10.71/11.22/9.31
+HummingbirdV2-E203	nodelay	dhry	pass	801782265278	507427109756	308976978473	174908381343	83.55	47.47	stdout identical vs Verilator (perf run); load 10.71/11.22/9.31
+XuanTie-E902	default	hello	pass	417111900	270995171	129547871	95055762	0.04	0.02	stdout identical vs Verilator (perf run); load 10.50/11.48/10.47
+XuanTie-E902	default	cmark	pass	1714791770162	1713260025778	653375107355	619589405594	176.76999999999998	166.88	stdout identical vs Verilator (perf run); load 10.50/11.48/10.47
+XuanTie-E902	default	memcpy	pass	1901102263488	1808196578146	697547717390	634300086650	186.06	173.4	stdout identical vs Verilator (perf run); load 10.50/11.48/10.47
+VeeR-EH1	default	hello	pass	60608527	62030356	31486150	23555711	0.01	0	stdout identical vs Verilator (perf run); load 10.14/10.16/10.02
+VeeR-EH1	default	dhry	pass	901517421887	654843304466	352417252298	226636303368	98.48	61.27	stdout identical vs Verilator (perf run); load 10.14/10.16/10.02
+VeeR-EH1	default	cmark	pass	554628571680	624443957788	204061849658	218287695184	54.910000000000004	73.32	stdout identical vs Verilator (perf run); load 10.14/10.16/10.02
+VeeR-EH1	default	cmark_iccm	timeout		649518453790		227055262984	0	61.48	timeout; load 10.14/10.16/10.02

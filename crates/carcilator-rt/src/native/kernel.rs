@@ -918,8 +918,6 @@ pub struct Kernel<W> {
     comb_late: LevelQ<W>,
     inactive: Fifo<W>,
     nba: Fifo<W>,
-    /// The drained NBA queue's buffer, taken back after each drain (no allocation per time step).
-    nba_spare: Fifo<W>,
     /// Observed and Reactive regions (`carc-interp` `regions.observed`/`regions.reactive`).
     observed: Fifo<W>,
     reactive: Fifo<W>,
@@ -1373,7 +1371,6 @@ impl<W> Kernel<W> {
             comb_late: LevelQ::new(),
             inactive: Fifo::new(),
             nba: Fifo::new(),
-            nba_spare: Fifo::new(),
             observed: Fifo::new(),
             reactive: Fifo::new(),
             prog_started: false,
@@ -3270,13 +3267,14 @@ impl<W> Kernel<W> {
             .or_else(|| self.active.pop_front())
     }
 
-    /// Runs the NBA region's items; the ones they queue go to a fresh (recycled) queue, for the next round.
+    /// Runs the NBA region's items queued so far; the ones they queue stay behind them for the next round.
     fn drain_nba(&mut self, w: &mut W) {
-        let mut q = std::mem::replace(&mut self.nba, std::mem::take(&mut self.nba_spare));
-        while let Some(it) = q.pop_front() {
+        for _ in 0..self.nba.len() {
+            let Some(it) = self.nba.pop_front() else {
+                break;
+            };
             self.exec_item(w, it);
         }
-        self.nba_spare = q;
     }
 
     fn exec_item(&mut self, w: &mut W, it: Item<W>) {

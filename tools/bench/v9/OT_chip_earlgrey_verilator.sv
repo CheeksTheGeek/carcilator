@@ -588,6 +588,14 @@ module chip_earlgrey_verilator (
 
     // Memory attributes
     // This is different between verilator and the rest of the platforms right now
+    // v9-otrun testbench fix (RTLMeter source untouched): top_earlgrey's inputs below are left unconnected in the Verilator top.
+    // LRM 23.3.3.3 (nets with built-in net types: "If left unconnected, it shall have the value z"; an `input logic` port is a net, 23.2.2.3), so a
+    // four-state simulator reads z where Verilator's two-state model reads 0. `fpga_info_i` is the one the boot ROM reads
+    // (rv_core_ibex FPGA_INFO at 0x411f0060): it returned z, the load faulted and the ROM shut down at 945k ticks.
+    .fpga_info_i                  ('0),
+    .obs_ctrl_i                   ('0),
+    .sram_ctrl_main_cfg_i         ('0),
+    .sram_ctrl_ret_aon_cfg_i      ('0),
     .ram_1p_cfg_i                 ('0),
     .spi_ram_2p_cfg_i             ('0),
     .usb_ram_1p_cfg_i             ('0),

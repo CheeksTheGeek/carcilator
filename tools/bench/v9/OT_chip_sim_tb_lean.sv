@@ -199,6 +199,11 @@ module chip_sim_tb;
       `IC.id_stage_i.instr_rdata_i, `IC.id_stage_i.controller_i.pc_set_o, `IC.id_stage_i.controller_i.instr_fetch_err_i,
       `IC.id_stage_i.controller_i.halt_if);
   end
+  // retired-instruction trace of a window (`+trace3=<from>:<to>`, ticks): pc, insn, memory address/read data, rd write
+  longint tr_from = 0, tr_to = 0;
+  initial if ($value$plusargs("tr_from=%d", tr_from)) void'($value$plusargs("tr_to=%d", tr_to));
+  always @(posedge clk_i) if (tr_to != 0 && $time >= tr_from && $time <= tr_to && `IC.rvfi_valid)
+    $display("R t=%0t pc=%h insn=%h rd=%0d wd=%h ma=%h mr=%h", $time, `IC.rvfi_pc_rdata, `IC.rvfi_insn, `IC.rvfi_rd_addr, `IC.rvfi_rd_wdata, `IC.rvfi_mem_addr, `IC.rvfi_mem_rdata);
 `include "__rtlmeter_top_include.vh"
 
 endmodule // chip_sim_tb

@@ -13,6 +13,15 @@ module xtbkern;
 
   always #5 clk = ~clk;
 
+  // static units read the clock, the reset, the flag and the nibble (their planes are fields of the static state)
+  reg [3:0] sh;
+  reg [3:0] mix;
+  always @(posedge clk or negedge rst_b) begin
+    if (!rst_b) sh <= 4'b0;
+    else sh <= {sh[2:0], fl};
+  end
+  always @(*) mix = v ^ sh;
+
   initial begin
     #100 rst_b = 0;
     #100 rst_b = 1;
@@ -77,7 +86,7 @@ module xtbkern;
     #5 fl = 0;
     #5 fl = 1;
     #400;
-    $display("pe=%0d ne=%0d ch=%0d ck=%0d cn=%0d cyc=%0d sig=%0d sigv=%0d fl=%b v=%b", pe, ne, ch, ck, cn, cyc, sig, sigv, fl, v);
+    $display("pe=%0d ne=%0d ch=%0d ck=%0d cn=%0d cyc=%0d sig=%0d sigv=%0d fl=%b v=%b sh=%b mix=%b", pe, ne, ch, ck, cn, cyc, sig, sigv, fl, v, sh, mix);
     $finish;
   end
 endmodule

@@ -1156,9 +1156,15 @@ fn testbench_waiters_and_notifications_of_narrow_four_state_variables_use_the_pl
         src.contains("term_q(") && src.contains("k.notify_q("),
         "no plane-built term or notification"
     );
+    let left: Vec<String> = src
+        .lines()
+        // (a variable held as a `BitVec` of the world, like the flag `w.s2` here, keeps its `BitVec` terms)
+        .filter(|l| l.contains("bvq(") && (l.contains("term_cell(") || l.contains("k.notify(")))
+        .map(|l| l.chars().take(160).collect())
+        .collect();
     assert!(
-        !src.contains("term_cell(") && !src.contains("k.notify(") ,
-        "a BitVec-built term or notification of a narrow four-state variable remains"
+        left.is_empty(),
+        "a BitVec-built term or notification of a narrow four-state variable remains: {left:#?}"
     );
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe { std::env::set_var("CARC_NO_TBQ", "1") };
@@ -1166,7 +1172,7 @@ fn testbench_waiters_and_notifications_of_narrow_four_state_variables_use_the_pl
     unsafe { std::env::remove_var("CARC_NO_TBQ") };
     let old = last_source();
     assert!(
-        old.contains("term_cell(") && !old.contains("term_q(") && !old.contains("k.notify_q("),
+        old.contains("bvq(") && !old.contains("term_q(") && !old.contains("k.notify_q("),
         "the off switch left plane-built constructors"
     );
 }

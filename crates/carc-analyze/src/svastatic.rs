@@ -1329,6 +1329,51 @@ struct Ctx<'a> {
     old_dis: bool,
 }
 
+/// Debug only: follow the cap of `c` back to the unit that raised it.
+fn cap_chain(cx: &Ctx<'_>, c: CellId) -> String {
+    let g = cx.g;
+    let mut why = String::new();
+    if cx.debug {
+        // follow the cap back to what raised it
+        let mut cur = c;
+        for hop in 0..80 {
+            let mut found = None;
+            for (gi, u) in g.units.iter_enumerated() {
+                if u.writes.touches(cur) {
+                    let ins: Vec<(String, u16, u16)> = cells(&u.reads)
+                        .chain(cells(&u.trigger))
+                        .chain(u.watches.iter().flat_map(|w| cells(&w.acc)))
+                        .map(|x| ((cx.name)(x), cx.lo[x.index()], cx.hi[x.index()]))
+                        .collect();
+                    let capped = ins.iter().position(|(_, _, h)| *h >= CAP);
+                    why += &format!(
+                        " <-[{hop}] {} unit {} {:?} (inputs {})",
+                        (cx.name)(cur),
+                        gi.index(),
+                        u.class,
+                        ins.len()
+                    );
+                    if let Some(i) = capped {
+                        let name = ins[i].0.clone();
+                        found = cells(&u.reads)
+                            .chain(cells(&u.trigger))
+                            .chain(u.watches.iter().flat_map(|w| cells(&w.acc)))
+                            .find(|x| (cx.name)(*x) == name);
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+            }
+            match found {
+                Some(n) if n != cur => cur = n,
+                _ => break,
+            }
+        }
+    }
+    why
+}
+
 /// Why the family of `s` in `inst` is not sound, if it is not.
 fn why_unsound(cx: &Ctx<'_>, s: &StaticSite, inst: InstId) -> Option<String> {
     let g = cx.g;
@@ -1359,7 +1404,8 @@ fn why_unsound(cx: &Ctx<'_>, s: &StaticSite, inst: InstId) -> Option<String> {
             eprintln!("sva-dbg: disable condition {} lo {l} hi {h}", (cx.name)(c));
         }
         if h >= CAP {
-            return Some("the disable condition is written after the first round".to_string());
+            let why = if cx.debug { cap_chain(cx, c) } else { String::new() };
+            return Some(format!("the disable condition is written after the first round{why}"));
         }
         if l != INF && l != h {
             return Some(format!(
@@ -1383,45 +1429,7 @@ fn why_unsound(cx: &Ctx<'_>, s: &StaticSite, inst: InstId) -> Option<String> {
         let kr = ks.iter().map(|c| cx.hi[c.index()]).max().unwrap_or(0);
         if kr >= CAP {
             let c = ks.iter().find(|c| cx.hi[c.index()] >= CAP).copied()?;
-            let mut why = String::new();
-            if cx.debug {
-                // follow the cap back to what raised it
-                let mut cur = c;
-                for hop in 0..12 {
-                    let mut found = None;
-                    for (gi, u) in g.units.iter_enumerated() {
-                        if u.writes.touches(cur) {
-                            let ins: Vec<(String, u16, u16)> = cells(&u.reads)
-                                .chain(cells(&u.trigger))
-                                .chain(u.watches.iter().flat_map(|w| cells(&w.acc)))
-                                .map(|x| ((cx.name)(x), cx.lo[x.index()], cx.hi[x.index()]))
-                                .collect();
-                            let capped = ins.iter().position(|(_, _, h)| *h >= CAP);
-                            why += &format!(
-                                " <-[{hop}] {} unit {} {:?} (inputs {})",
-                                (cx.name)(cur),
-                                gi.index(),
-                                u.class,
-                                ins.len()
-                            );
-                            if let Some(i) = capped {
-                                let name = ins[i].0.clone();
-                                found = cells(&u.reads)
-                                    .chain(cells(&u.trigger))
-                                    .chain(u.watches.iter().flat_map(|w| cells(&w.acc)))
-                                    .find(|x| (cx.name)(*x) == name);
-                            }
-                            if found.is_some() {
-                                break;
-                            }
-                        }
-                    }
-                    match found {
-                        Some(n) if n != cur => cur = n,
-                        _ => break,
-                    }
-                }
-            }
+            let why = if cx.debug { cap_chain(cx, c) } else { String::new() };
             return Some(format!("clock {} is written after the first round{why}", (cx.name)(c)));
         }
         let round = kr + 1;

@@ -1009,3 +1009,80 @@ endmodule
         "without the rounds rule the pulse is still seen: the reducer proves nothing"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// v9-e203: `disable iff` on an assertion that keeps no attempt across ticks.
+//
+// A boolean property has nothing for the condition to abort between ticks: the reporting process
+// reads the condition once, in the Reactive region at the end of the step, which is where the
+// event-kernel lowering evaluates it too, so the round rule on the condition (it must change in
+// one round of a step) is not needed. E203's `disable iff (~rst_n)` checkers read a reset that is
+// part of a watchdog feedback loop (the cell the rule cannot bound), and end the simulation from
+// the action. `CARC_NO_SVA_DIS_STATELESS=1` restores the v9-svast3 refusal.
+// ---------------------------------------------------------------------------------------------
+
+/// `rst` rises after edge 4 (both flops load 1) and the asynchronous reset of the same flops
+/// clears it again in the same time step: a pulse in round 2/3, in a feedback loop (the watch of
+/// the flops is the cell they write). `hold` is high after edges 5 and 6.
+///
+/// Edge k is at 5 + 10 (k - 1); `d` before it is k - 2, after it k - 1 (the action block sees the
+/// value after the NBA region).
+///
+/// * A (`d != 2`, `disable iff (rst)`) fails at edge 4 (35), the edge at which `rst` pulses: the
+///   condition is low again in the Reactive region, so the failure is reported (`d` = 3).
+/// * H (`d != 3`, `disable iff (hold)`) fails at edge 5 (45), `hold` is high after the edge (it is
+///   set by edge 5 itself): dropped. H2 (`d != 5`) fails at edge 7 (65): `hold` falls at that edge, so it is low in the Reactive region: reported.
+/// * F (`d != 7`, `disable iff (rst)`, action ends the simulation) fails at edge 9 (85): reported,
+///   then `$finish`.
+const DIS_BOOL_SRC: &str = r#"
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] cnt = 0; logic [7:0] d = 0;
+  logic a = 0, b = 0, hold = 0;
+  wire rst = a & b;
+  always @(posedge clk) begin cnt <= cnt + 8'd1; d <= cnt; hold <= (cnt == 8'd4 || cnt == 8'd5); end
+  always @(posedge clk or posedge rst) if (rst) a <= 0; else a <= (cnt == 8'd3);
+  always @(posedge clk or posedge rst) if (rst) b <= 0; else b <= (cnt == 8'd3);
+  A: assert property (@(posedge clk) disable iff (rst) d != 8'd2) else $display("%0t A d=%0d", $time, d);
+  H1: assert property (@(posedge clk) disable iff (hold) d != 8'd3) else $display("%0t H1 d=%0d", $time, d);
+  H2: assert property (@(posedge clk) disable iff (hold) d != 8'd5) else $display("%0t H2 d=%0d", $time, d);
+  F: assert property (@(posedge clk) disable iff (rst) d != 8'd7) else begin $display("%0t F d=%0d", $time, d); $finish; end
+  initial #200 $finish;
+endmodule
+"#;
+
+#[test]
+fn a_stateless_disable_iff_assertion_stays_static_whatever_its_condition_does() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let golden: Vec<String> = ["35 A d=3", "65 H2 d=6", "85 F d=8"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let mut counts = Vec::new();
+    for sw in [
+        &[][..],
+        &["CARC_NO_SVA_STATIC"][..],
+        &["CARC_NO_SVA_DIS_STATELESS"][..],
+    ] {
+        let d = elaborate_env("svdisbool", DIS_BOOL_SRC, sw);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "svdisbool");
+        assert_eq!(want, got, "native differs from the interpreter ({sw:?})");
+        assert_eq!(reports(&want), golden, "golden ({sw:?})");
+        counts.push((last_static_units(), last_dynamic_units()));
+    }
+    assert!(
+        counts[0].0 > counts[1].0 && counts[0].1 < counts[1].1,
+        "the assertions did not stay static: {:?} vs {:?} (event-kernel lowering)",
+        counts[0],
+        counts[1]
+    );
+    // the old rule keeps A (its condition sits in a feedback loop) and F (the action ends the
+    // simulation) on the event kernel; the flop-driven `hold` assertions were static already
+    assert!(
+        counts[2].0 < counts[0].0 && counts[2].1 > counts[0].1,
+        "CARC_NO_SVA_DIS_STATELESS must give back the event-kernel lowering of A and F: {:?} vs {:?}",
+        counts[2],
+        counts[0]
+    );
+}

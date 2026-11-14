@@ -928,9 +928,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         // The order in which the reporting processes of different assertions run in one time step is
         // open (4.4.2.5); an action that ends the simulation makes it observable. With `disable iff`
-        // (static since v9-svast3) such an assertion keeps the event-kernel lowering, whose order is
-        // the interpreter's (`tests/assertbatch.rs`).
-        if has_dis {
+        // (static since v9-svast3) such an assertion kept the event-kernel lowering, whose order is
+        // the interpreter's (`tests/assertbatch.rs`). The order is open, as it already is for the
+        // assertions without `disable iff` that end the simulation from a static reporting process;
+        // the whole-design check (`svastatic.rs`) decides now. `CARC_NO_SVA_DIS_STATELESS=1` restores
+        // the refusal (and the round rule below).
+        if has_dis && no_dis_stateless() {
             let mut stack: Vec<sv_lang::SemNode<'d>> =
                 [s.assertion_if_true(), s.assertion_if_false()]
                     .into_iter()
@@ -1594,6 +1597,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             // `disable iff`: the attempts live after this tick (`live`) are what the reporting
             // process may have to clear
             let dis = dis_var.map(|v| (v, state.clone()));
+            // An assertion that keeps no attempt across ticks (a boolean property, `a |-> b` with
+            // zero delays: `state` is empty) has nothing for the condition to abort between ticks:
+            // the reporting process reads the condition once, in the Reactive region at the end of
+            // the step, which is exactly where the event-kernel lowering evaluates it. The
+            // whole-design rule on the rounds in which the condition changes (a pulse that rises and
+            // falls within one step, or a change after the tick, aborts live attempts or moves the
+            // report) is then moot (`StaticSite::dis` is `None`).
+            if static_dis && state.is_empty() && !no_dis_stateless() {
+                self.cx.sva_cur_dis = None;
+            }
             let live = if static_dis {
                 let mut live: Option<ValueId> = None;
                 for &(p, w) in &state {
@@ -1910,4 +1923,11 @@ fn blocking_written(
         }
     }
     out
+}
+
+/// `CARC_NO_SVA_DIS_STATELESS=1`: a `disable iff` assertion without attempt state keeps the
+/// whole-design round rule on its condition, and one whose action ends the simulation keeps the
+/// event-kernel lowering (v9-svast3 behaviour).
+fn no_dis_stateless() -> bool {
+    std::env::var_os("CARC_NO_SVA_DIS_STATELESS").is_some()
 }

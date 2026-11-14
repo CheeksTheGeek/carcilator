@@ -46,6 +46,8 @@ fn check(
     src: &str,
     four_state: bool,
 ) -> (carc_codegen_native::BitLaneStats, usize, usize) {
+    // `CARC_NO_BITLANE_X` is read by the pass, also inside `run_generated`: the whole check holds the lock
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut d = elaborate_src(name, src, four_state);
     let want = interp(&d);
     assert!(
@@ -59,15 +61,11 @@ fn check(
         d = carc_schedule::flatten::flatten(&d).expect("flatten").design;
     }
     let before = procs(&d);
-    let st = {
-        // `CARC_NO_BITLANE_X` is read by the pass: tests that set it hold the lock for their whole check
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        carc_codegen_native::fold_bit_lanes_with(
-            &mut d,
-            false,
-            carc_codegen_native::BitLaneWires::On,
-        )
-    };
+    let st = carc_codegen_native::fold_bit_lanes_with(
+        &mut d,
+        false,
+        carc_codegen_native::BitLaneWires::On,
+    );
     carc_ir::verify(&d).expect("rewritten design verifies");
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
@@ -212,10 +210,10 @@ fn four_state_designs_fold_their_lanes() {
 #[test]
 fn the_four_state_switch_returns_to_two_state_values_only() {
     // generation-time knob: read when the pass runs; this test owns the process environment for its duration
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut d = elaborate_src("mux4off", MUX, true);
     let before = procs(&d);
     let st = {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe { std::env::set_var("CARC_NO_BITLANE_X", "1") };
         let st = carc_codegen_native::fold_bit_lanes_with(
             &mut d,

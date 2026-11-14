@@ -33,6 +33,7 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
 }
 
 fn same(name: &str, src: &str) {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let d = elaborate_src(name, src);
     let want = interp(&d);
     let got = run_generated_hier(&d, name);
@@ -47,6 +48,7 @@ fn same(name: &str, src: &str) {
 /// As [`same`], for designs whose clocked logic is static beside event-driven comb blocks (the
 /// static/dynamic boundary): the output must equal the interpreter's whichever path was taken.
 fn same_mixed(name: &str, src: &str) {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let d = elaborate_src(name, src);
     let want = interp(&d);
     let got = run_generated_hier(&d, name);
@@ -307,6 +309,7 @@ fn random_hier(seed: u64) -> String {
 
 #[test]
 fn random_hierarchies_native_equals_interp() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let n: u64 = std::env::var("CARC_HIER_RANDOM")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -405,6 +408,7 @@ endmodule
 
 #[test]
 fn concatenation_assignment_targets() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module top;
   logic [7:0] a, b;
@@ -460,6 +464,7 @@ endmodule
 
 #[test]
 fn string_operations() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module top;
   string a = "Hello", b = "hello", c;
@@ -498,6 +503,7 @@ endmodule
 
 #[test]
 fn files_sformatf_and_timeformat() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
     let src = format!(
         r#"
@@ -538,6 +544,7 @@ endmodule
 
 #[test]
 fn readmem_into_unpacked_arrays() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
     std::fs::write(
         format!("{dir}/carc_rm.hex"),
@@ -584,6 +591,7 @@ endmodule
 
 #[test]
 fn readmem_into_associative_arrays() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
     std::fs::write(format!("{dir}/carc_ra.hex"), "@10\nAB cd\n@ffff0000\n01\n").unwrap();
     let src = format!(
@@ -611,6 +619,7 @@ endmodule
 
 #[test]
 fn event_list_with_computed_constant_indices() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // The index values live in the body, outside the event list: the optimiser must keep them
     // and the arming function must evaluate constant arithmetic (`prefill_consts`).
     let src = r#"
@@ -640,6 +649,7 @@ endmodule
 
 #[test]
 fn wait_condition() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module top;
   logic [3:0] a = 0;
@@ -669,6 +679,7 @@ endmodule
 
 #[test]
 fn unpacked_array_port_and_aggregate_parameter() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module sub #(parameter int P[3] = '{1, 2, 3}) (input logic [3:0] a [2], output logic [3:0] y [2]);
   assign y[0] = a[1] + P[0];
@@ -694,6 +705,7 @@ endmodule
 
 #[test]
 fn two_tops() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module t1; initial #2 $display("t1 %m"); endmodule
 module t2; initial #1 $display("t2 %m"); endmodule
@@ -707,6 +719,7 @@ module t2; initial #1 $display("t2 %m"); endmodule
 
 #[test]
 fn concatenation_targets_in_composite_storage() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module top;
   logic [7:0] m [4];
@@ -1018,6 +1031,7 @@ endmodule
 /// the result must still equal the interpreter's, and a struct under the threshold keeps its glue.
 #[test]
 fn huge_instance_storage_is_not_dropped() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module child(input logic go);
   logic [7:0] a = 1, b = 2, c = 3, e = 4, f = 5, g = 6;
@@ -1082,6 +1096,7 @@ endmodule
 /// on the event kernel (C906 has them).
 #[test]
 fn triggers_on_wide_values_are_static() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module tb;
   logic clk = 0;
@@ -1117,6 +1132,7 @@ endmodule
 /// module has `always @(... or progbuf[4] or progbuf[5] ...)`).
 #[test]
 fn level_triggers_on_an_unpacked_array_are_static() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module tb;
   bit clk = 0;
@@ -1193,6 +1209,7 @@ endmodule
 /// `logic [7:0] mem [int]` (BlackParrot's DRAM) clone its image every cycle.
 #[test]
 fn read_only_assoc_methods_do_not_copy_the_array() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let name = "hier_assoc_peek";
     let src = r#"
 module top;

@@ -839,6 +839,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     ) -> bool {
         use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
         if std::env::var_os("CARC_NO_SVA_STATIC").is_some()
+            || self.cx.mode.no_static_sva
             || !self.cx.lrm_assertions()
             || self.no_static_sva
             || !self.sva_site

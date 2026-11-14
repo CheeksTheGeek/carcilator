@@ -2706,6 +2706,52 @@ fn powers_of_known_operands_have_fast_bodies() {
     }
 }
 
+/// Lane v9-xfield: a cluster that only reads known bits of a variable whose other bits are X tests the unknown plane over the
+/// bits it reads (`xf_ranges` / `xf_test` in `stat.rs`), not the one X-present bit of the whole variable. `xfield.sv`: a packed
+/// struct with a never-written field, a vector whose upper half is never written and whose written half turns X in some cycles,
+/// a 96-bit variable (limbs). Native equals the interpreter with `CARC_XB_CHECK=1`; the source holds the plane-masked tests, and
+/// `CARC_NO_XFIELD=1` gives the same output with none; `CARC_XFIELD_UNSAFE=lowbit` (only the lowest read bit is tested) loses
+/// the X of `m[5]`, so the output differs from the interpreter's.
+#[test]
+fn field_grain_guards_test_the_read_bits_of_the_unknown_plane() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_XFIELD");
+        std::env::remove_var("CARC_XFIELD_UNSAFE");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    let out = reducer_locked("xfield", true);
+    // the fields and bits that are known stay known, the others are x
+    assert!(out.contains("ra=") && out.contains("rb=00xx"), "{out}");
+    assert!(out.contains("rw1="), "{out}");
+    let masked = |src: &str| src.matches(" as u64) & 0x").count() + src.matches("] & 0x").count();
+    let with = masked(&last_source());
+    unsafe { std::env::set_var("CARC_NO_XFIELD", "1") };
+    let out_off = reducer_locked("xfield", true);
+    let without = masked(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_XFIELD") };
+    assert_eq!(out, out_off, "the rule changes the output");
+    assert!(
+        with > without,
+        "{with} plane-masked guard tests with the rule, {without} without it"
+    );
+    unsafe { std::env::set_var("CARC_XFIELD_UNSAFE", "lowbit") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xfield.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "xfield_unsafe")
+    }));
+    unsafe {
+        std::env::remove_var("CARC_XFIELD_UNSAFE");
+        std::env::remove_var("CARC_CLUSTER");
+    }
+    if let Ok(got) = got {
+        assert_ne!(want, got, "the unsound field guard changed nothing");
+    }
+}
+
 /// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
 /// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
 /// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.
@@ -3266,6 +3312,90 @@ fn big_mode_wire_folding_keeps_one_site_arithmetic_wires() {
     );
 }
 
+/// lane v9-gatebud: big mode keeps one-site one-operation wires (cap 0) only while the comb units fit the budget the dirty-walk bit tests
+/// allow (`gate::unit_limit`, `CARC_GATE_UNIT_LIMIT=<n>` overrides); the rest fold as under cap 1 (`CARC_NO_GATE_BUDGET=1` is cap 1 for
+/// all). Four-state, `CARC_XB_CHECK=1`: native equals the interpreter with the budget, with a limit of 0 and without the budget; the
+/// default leaves more units than the limit of 0 (red when the rule is off: equal), and a limit of 0 equals the cap-1 plan.
+#[test]
+fn big_mode_wire_folding_keeps_wires_only_under_the_unit_budget() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_GATE", "big");
+    }
+    let name = "gate_wires";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xgate_budget_default");
+    let full = last_static_units();
+    unsafe { std::env::set_var("CARC_GATE_UNIT_LIMIT", "0") };
+    let got0 = run_generated(&d, "xgate_budget_zero");
+    let zero = last_static_units();
+    unsafe {
+        std::env::remove_var("CARC_GATE_UNIT_LIMIT");
+        std::env::set_var("CARC_NO_GATE_BUDGET", "1");
+    }
+    let got_off = run_generated(&d, "xgate_budget_off");
+    let off = last_static_units();
+    unsafe {
+        std::env::remove_var("CARC_NO_GATE_BUDGET");
+        std::env::remove_var("CARC_GATE");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got0, "{name}: native (limit 0) differs");
+    assert_eq!(want, got_off, "{name}: native (no budget) differs");
+    assert!(
+        full > zero,
+        "{name}: the default keeps more wires than a limit of 0: {full} against {zero} units"
+    );
+    assert_eq!(zero, off, "{name}: a limit of 0 is the cap-1 plan");
+}
+
+/// lane v9-bigdw: the dirty-walk words test their bits at every design size. Before, a design with more than 3 072 comb clusters called
+/// through a table indexed by the first set bit (EH1 hiperf: 189 M indirect mispredicts, +39 % cycles). `dw_big.sv` (`CARC_CLUSTER=1`) has more clusters
+/// than that old limit: native equals the interpreter (`CARC_XB_CHECK=1`) and the source has bit tests in its last word and no table (red against the old
+/// source: a table; `CARC_DW_SEQ_MAX=3072` gives it back, see `dirty_bit_dispatchers_test_each_bit_in_turn`). With
+/// `CARC_DW_UNSAFE=skipword` (generation time, unsound: the last word is never walked) the output differs from the interpreter's, so the
+/// reducer sees a design whose last word is not dispatched.
+#[test]
+fn dirty_words_test_their_bits_at_every_design_size() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    let name = "dw_big";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "dwbig_default");
+    let src = last_source();
+    let nclusters = (0..)
+        .take_while(|c| src.contains(&format!("fn dc{c}(")))
+        .count();
+    let last_word = (nclusters - 1) / 64;
+    unsafe { std::env::set_var("CARC_DW_UNSAFE", "skipword") };
+    let got_skip = run_generated(&d, "dwbig_skip");
+    unsafe {
+        std::env::remove_var("CARC_DW_UNSAFE");
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::remove_var("CARC_CLUSTER");
+    }
+    assert!(
+        nclusters > 3072,
+        "{name}: {nclusters} clusters, not more than the old limit"
+    );
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        src.contains(&format!("fn dw{last_word}(")) && !src.contains("static DT"),
+        "{name}: the default has a table"
+    );
+    assert_ne!(want, got_skip, "{name}: a skipped word is not seen");
+}
+
 /// lane v9-eh1c: in a two-state design big mode keeps every one-site arithmetic wire (cap 0; EH1 hiperf two-state 36.3 -> 27.2 G
 /// instructions); `CARC_GATE_TS_CAP1=1` gives it the four-state cap (a one-operation wire folds). Native equals the interpreter in both;
 /// the default leaves more static units (red with the switch: equal). Keeping a wire is always sound, so there is no unsafe variant.
@@ -3654,6 +3784,67 @@ fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
     );
 }
 
+/// lane v9-c906c: the X-free copies of the arms of whole dispatch bits (`arm_bit_guard`) share a code budget (`CARC_XARM_BIT_BUDGET`
+/// source bytes, 0 = no limit): a design that carries more of them than the budget drops the arms of least benefit per byte back to
+/// the per-unit guards, so that the executed code of a large design stays under the L2. Native equals the interpreter with the X-present
+/// bitmap verified after every evaluation (`CARC_XB_CHECK`) whether every copy is kept (`0`), none is (`1`) or the default decides (the
+/// reducer is far under it); the source has fewer X-free branches (`'ux` blocks) with the tiny budget than without any limit.
+#[test]
+fn the_x_free_arm_copies_share_a_code_budget() {
+    let _env = env_lock();
+    let name = "xarm";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_XARM_BIT_UNSAFE");
+        std::env::remove_var("CARC_NO_XARM_BIT");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    unsafe { std::env::set_var("CARC_XARM_BIT_BUDGET", "0") };
+    let got_all = run_generated(&d, "xbud_all");
+    let all = last_source().matches("'ux").count();
+    unsafe { std::env::set_var("CARC_XARM_BIT_BUDGET", "1") };
+    let got_none = run_generated(&d, "xbud_none");
+    let none = last_source().matches("'ux").count();
+    unsafe { std::env::remove_var("CARC_XARM_BIT_BUDGET") };
+    let got_def = run_generated(&d, "xbud_def");
+    let def = last_source().matches("'ux").count();
+    unsafe { std::env::remove_var("CARC_XB_CHECK") };
+    assert_eq!(want, got_all, "{name}: native (no limit) differs");
+    assert_eq!(want, got_none, "{name}: native (budget 1) differs");
+    assert_eq!(want, got_def, "{name}: native (default budget) differs");
+    assert!(
+        none < all,
+        "the budget left every copy in: {none} X-free branches with it, {all} without"
+    );
+    assert_eq!(def, all, "a reducer is far under the default budget");
+}
+
+/// An arm that falls out of the budget but runs its X-free copy with no test (`CARC_XARM_BIT_UNSAFE=1`, unsound) computes with the
+/// value planes alone while its inputs are X: the reducer must see it.
+#[test]
+fn an_arm_out_of_the_budget_that_skips_its_guard_fails_the_arm_reducer() {
+    let _env = env_lock();
+    let name = "xarm";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XARM_BIT_BUDGET", "1");
+        std::env::set_var("CARC_XARM_BIT_UNSAFE", "1");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xbud_unsafe");
+    unsafe {
+        std::env::remove_var("CARC_XARM_BIT_BUDGET");
+        std::env::remove_var("CARC_XARM_BIT_UNSAFE");
+    }
+    assert_ne!(want, got, "{name}: the unguarded copy changed nothing");
+}
+
 /// Cutting the store checks of the X-free branch without putting the stored variables in its guard (`CARC_XARM_UNSAFE=noguard`,
 /// unsound) leaves the unknown plane of `q` set when its unit stores the known value: the reducer must see it.
 #[test]
@@ -3940,5 +4131,62 @@ fn mincut_segmentation_changes_the_partition_and_keeps_the_result() {
     assert_ne!(
         srcs[0], srcs[1],
         "the segmentation left the partition of bhtmask as the fixed one: the reducer does not see it"
+    );
+}
+
+/// lane v9-sshare: the four-state bodies `u<d>_<u>_s` of the instances of one module are one function `shs<K>` that takes the byte offsets of
+/// the fields, the literals and the bit of the X-present bitmap of its instance in a table (XuanTie-C906: 43 120 bodies, 4 500 distinct). The
+/// source of the default holds fewer shared functions than units; `CARC_NO_SSHARE=1` (generation time) holds none; native equals the interpreter
+/// with `CARC_XB_CHECK=1` both ways. `CARC_SSHARE_UNSAFE=1` hands every unit of a class the table of the first one (the wrong instance's
+/// offsets): the output then differs from the interpreter, so the reducer is red against a shared body that addresses the wrong fields.
+#[test]
+fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
+    let _env = env_lock();
+    let name = "xspec_sshare";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_SSHARE", "1") };
+    let got_off = run_generated(&d, "xspec_sshare_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_SSHARE");
+        std::env::set_var("CARC_SSHARE_UNSAFE", "1");
+    }
+    let got_bad = run_generated(&d, "xspec_sshare_bad");
+    unsafe {
+        std::env::remove_var("CARC_SSHARE_UNSAFE");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains('x') && got.1.contains("n=5"), "{}", got.1);
+    let shared = on.matches("pub fn shs").count();
+    let units = on.matches("_s(s: &mut D").count();
+    assert!(
+        shared >= 1 && units >= 2 * shared,
+        "{shared} shared functions for {units} unit wrappers"
+    );
+    assert_eq!(
+        off.matches("pub fn shs").count(),
+        0,
+        "switch off keeps one body per unit"
+    );
+    assert_ne!(
+        want, got_bad,
+        "units that pass the wrong instance's offsets must change the result"
     );
 }

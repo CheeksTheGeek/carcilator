@@ -334,6 +334,7 @@ pub(crate) fn rewrite_seq(
     info: &dyn Fn(usize) -> Option<Info>,
     guard: &dyn Fn(&[usize]) -> String,
     cvt: &dyn Fn(usize) -> bool,
+    plane: &dyn Fn(usize) -> Option<(String, String, String)>,
 ) -> String {
     let b = seq.as_bytes();
     let prefix = format!("u{tdef}_");
@@ -443,23 +444,41 @@ pub(crate) fn rewrite_seq(
             if g.is_empty() {
                 out.push_str(&q);
             } else {
-                let fpre: String = if xchg_unsafe("nof") {
-                    String::new()
-                } else {
-                    cflags
-                        .iter()
-                        .map(|(v, id)| {
-                            format!(
-                                "cu{v} |= (s.xb[{}] & {}u8) != 0; ",
-                                id >> 3,
-                                1u32 << (id & 7)
-                            )
-                        })
-                        .collect()
-                };
+                // The fast arm of the run: a variable whose bit is set when it starts may hold X in bits the run does not store
+                // (a part store of a wide plane), so the set bit is no change: the plane is read before and compared after
+                // (only on this path: a clear bit, the common case, costs the test)
+                let (mut fpre, mut fpost) = (String::new(), String::new());
+                if !xchg_unsafe("nof") {
+                    for (v, id) in &cflags {
+                        let bit = format!("(s.xb[{}] & {}u8) != 0", id >> 3, 1u32 << (id & 7));
+                        match plane(*v) {
+                            Some((px, t, z)) => {
+                                let _ = std::fmt::Write::write_fmt(
+                                    &mut fpre,
+                                    format_args!(
+                                        "let cb{v} = {bit}; let mut oc{v}: {t} = {z}; if carcilator_rt::native::quad::xl(cb{v}) {{ oc{v} = carcilator_rt::native::quad::xld(&{px}); }} "
+                                    ),
+                                );
+                                let _ = std::fmt::Write::write_fmt(
+                                    &mut fpost,
+                                    format_args!(
+                                        "if carcilator_rt::native::quad::xl(cb{v}) {{ cu{v} |= carcilator_rt::native::quad::xne(&{px}, &oc{v}); }} "
+                                    ),
+                                );
+                            }
+                            // no plane to read: the set bit is the change (the unit stores the whole plane)
+                            None => {
+                                let _ = std::fmt::Write::write_fmt(
+                                    &mut fpre,
+                                    format_args!("cu{v} |= {bit}; "),
+                                );
+                            }
+                        }
+                    }
+                }
                 let _ = std::fmt::Write::write_fmt(
                     &mut out,
-                    format_args!("if {g} {{ {q}}} else {{ {fpre}{fast}}} "),
+                    format_args!("if {g} {{ {q}}} else {{ {fpre}{fast}{fpost}}} "),
                 );
             }
         }
@@ -514,7 +533,7 @@ mod tests {
             })
         };
         let g = |u: &[usize]| format!("T{}", u.len());
-        let out = rewrite_seq("u0_5(s); u0_6(s);", 0, &info, &g, &|v| v == 70);
+        let out = rewrite_seq("u0_5(s); u0_6(s);", 0, &info, &g, &|v| v == 70, &|_| None);
         // only the converted variable: its unit returns the flag, the arm of known inputs reads the bit it will clear
         assert_eq!(
             out,
@@ -548,6 +567,7 @@ mod tests {
             &info,
             &g,
             &|_| false,
+            &|_| None,
         );
         assert_eq!(
             out,
@@ -555,7 +575,7 @@ mod tests {
         );
         // a boundary: `xu0_5(s);` is not a call of unit 5
         assert_eq!(
-            rewrite_seq("xu0_5(s);", 0, &info, &g, &|_| false),
+            rewrite_seq("xu0_5(s);", 0, &info, &g, &|_| false, &|_| None),
             "xu0_5(s);"
         );
     }

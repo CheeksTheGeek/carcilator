@@ -27,7 +27,7 @@ use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
 use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
 use carc_schedule::{CombStep, DynReason, Placement, Schedule, UnitRef};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 /// What the static partition contributes to the generated crate.
@@ -389,6 +389,10 @@ struct FastCl {
     /// Some inlined body can leave for its four-state body (`Fast::bail`): the branch is abandoned there (`bail`)
     /// and the cluster's guarded slow sequence runs from its start (every output marked changed).
     bail: bool,
+    /// Field-grain tests (lane v9-xfield): the bitmap bits of the variables whose bit tests became plane tests, and the `u64`
+    /// plane tests or-ed. The guard tests the bitmap bits of every variable it names first (one counter load), and only when one is
+    /// set the plane tests and the remaining tests.
+    xf: Option<(BTreeMap<usize, u8>, String)>,
 }
 
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
@@ -805,6 +809,54 @@ fn xcommit_guard(t: &str, fast: &HashMap<String, (String, usize)>) -> String {
     format!("    if {g} {{\n{t}    }} else {{\n{ft}    }}\n")
 }
 
+/// Source bytes of X-free arm copies a design may carry (lane v9-c906c). Every dispatch bit whose units all have an X-free branch repeats those
+/// branches behind one guard (`arm_bit_guard`); the repetition is straight-line code that runs only while its inputs hold no unknown bit.
+/// On a design whose executed code already exceeds the L2 (XuanTie-C906: 1.2 MB of executed lines against 1 MB, 77 L1i fills from beyond
+/// the L2 per 1 000 instructions against 11 for Verilator) the copies are what pushes it over: without them the beyond-L2 fills fall by a
+/// tenth for 1 % more instructions. `CARC_XARM_BIT_BUDGET=<bytes>` sets it (0 = no limit, the rule of v9-crun as it was).
+fn arm_bit_budget() -> usize {
+    std::env::var("CARC_XARM_BIT_BUDGET")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .map_or(ARM_BIT_BUDGET, |v| if v == 0 { usize::MAX } else { v })
+}
+
+/// Default of [`arm_bit_budget`].
+const ARM_BIT_BUDGET: usize = 1 << 20;
+
+/// The dispatch bits whose X-free arm copy is left out so that the copies kept total at most [`arm_bit_budget`] bytes: least benefit
+/// first, the benefit of a copy being the guards it saves (one per unit) per byte it costs. Deterministic (ties by bit).
+#[allow(clippy::type_complexity)]
+fn arm_bit_drops(
+    fast: &HashMap<usize, (bool, usize, Vec<(Option<usize>, String, bool)>, String)>,
+    on: bool,
+) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    if !on {
+        return out;
+    }
+    let mut cand: Vec<(usize, usize, usize)> = fast
+        .iter()
+        .filter(|(_, e)| e.0 && e.1 >= 2)
+        .map(|(b, e)| (*b, e.1, e.3.len().max(1)))
+        .collect();
+    let mut total: usize = cand.iter().map(|c| c.2).sum();
+    let budget = arm_bit_budget();
+    if total <= budget {
+        return out;
+    }
+    // ascending n/len: compare n1*len2 < n2*len1
+    cand.sort_by(|a, b| (a.1 * b.2).cmp(&(b.1 * a.2)).then(a.0.cmp(&b.0)));
+    for (b, _, len) in cand {
+        if total <= budget {
+            break;
+        }
+        total -= len;
+        out.insert(b);
+    }
+    out
+}
+
 /// The arm of dispatch bit `gb` behind one guard over everything its units test, when every one of its (two or more) units has an
 /// X-free branch: the X-free branches run in order when it passes, else the per-unit arms (each with its own guard).
 #[allow(clippy::type_complexity)]
@@ -813,10 +865,18 @@ fn arm_bit_guard(
     on: bool,
     gb: usize,
     t: String,
+    dropped: bool,
 ) -> String {
     match fast.get(&gb) {
         Some((true, n, tests, ft)) if on && *n >= 2 => {
             format!("if {} {{ {t} }} else {{ {ft} }}", merged_guard(tests))
+        }
+        // `CARC_XARM_BIT_UNSAFE=1` (generation time, UNSOUND, for the reducer that proves the guard load-bearing): an arm left out of
+        // the budget runs its X-free copy with no test at all
+        Some((true, n, _, ft))
+            if *n >= 2 && std::env::var_os("CARC_XARM_BIT_UNSAFE").is_some() && dropped =>
+        {
+            ft.clone()
         }
         _ => t,
     }
@@ -1305,15 +1365,16 @@ const CRUN_ARM_OUTLINE: usize = 4096;
 /// had 25 M of its 28 M branch misses on indirect branches, Vortex 91 M of 142 M, BlackParrot 40 M of
 /// 55 M; the tests leave 10 M, 107 M and 38 M, for 3 % more instructions.
 ///
-/// Only up to [`DW_SEQ_MAX`] clusters (`CARC_DW_SEQ_MAX`): OpenTitan (4 436 clusters) with the tests
-/// was 7 % slower than with the table (the branches of thousands of static tests are too many for
-/// the predictor to learn). `CARC_DISPATCH_TABLE=1` (or `=dw`) keeps the table for an A/B run.
+/// At every size (lane v9-bigdw; before it only up to 3 072 clusters, `CARC_DW_SEQ_MAX=<n>` still sets a limit, above which a
+/// word calls through a table). The limit came from OpenTitan (4 436 clusters then, tests 7 % slower than the table), but the
+/// table's one indirect call per set bit is data dependent and goes wrong half the time wherever words are dense: EH1 hiperf
+/// (2 743 clusters, 32 of 64 bits set per word pass) 36.0 G cycles with the table against 26.0 G with the tests (189 M against 5 M
+/// indirect misses). On a sparse design the dispatch is a small part of the run: OpenTitan at the LRM default (11 564 clusters,
+/// 3.5 bits per word pass) has the tests 1.2 % faster than the table (64.0 G against 64.7 G cycles for 2e5 ticks). So no size
+/// moves a design to the table by itself. `CARC_DISPATCH_TABLE=1` (or `=dw`) keeps the table for an A/B run.
 fn dispatch_seq_dw(clusters: usize) -> bool {
-    let max = std::env::var("CARC_DW_SEQ_MAX")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DW_SEQ_MAX);
-    clusters <= max && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
+    clusters <= dw_seq_max()
+        && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
 }
 
 /// The same for the clocked arms (`crun`) and their commits (`ccm`), opt in with
@@ -1323,8 +1384,27 @@ fn dispatch_seq() -> bool {
     std::env::var_os("CARC_DISPATCH_SEQ").is_some()
 }
 
-/// The most clusters whose dirty words use bit tests.
-const DW_SEQ_MAX: usize = 2048;
+pub(crate) fn dw_seq_max() -> usize {
+    std::env::var("CARC_DW_SEQ_MAX")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DW_SEQ_MAX)
+}
+
+/// The most clusters whose dirty words use bit tests: no limit.
+const DW_SEQ_MAX: usize = usize::MAX;
+
+/// The cluster count that the wire-folding unit budget ([`crate::gate::unit_limit`]) aims at (lane v9-gatebud: the budget kept
+/// EH1 hiperf at 2 362 clusters, 24.5 G cycles against 26.0 G for the unbudgeted 2 743, with the old 3 072 limit; the dispatch no
+/// longer has one, the budget stays because the smaller plan is faster by itself). `CARC_DW_SEQ_MAX=<n>` sets it too.
+pub(crate) fn gate_cluster_budget() -> usize {
+    std::env::var("CARC_DW_SEQ_MAX")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(GATE_CLUSTER_BUDGET)
+}
+
+const GATE_CLUSTER_BUDGET: usize = 3072;
 
 /// Bits per group test in a dirty word of bit tests (lane v8-front): the tests of 8 clusters sit
 /// behind one test of the 8 bits. The BlackParrot census (LBR, entry rates of the 1 655 clusters)
@@ -7551,6 +7631,84 @@ fn plan_with(
             }
             (!duals.is_empty()).then_some((duals, tests, any_bail))
         };
+        // ---- field-grain X guard (lane v9-xfield, default on, `CARC_NO_XFIELD=1` off): the guard of a cluster tests, for a
+        // variable it only reads, the unknown plane over the bits its units read (constant part selects and struct fields of
+        // the footprint's narrowed read sets) instead of the one X-present bit of the whole variable. LRM 6.8 / 11.4.12:
+        // a result is X only when an operand bit it depends on is X or Z, so a reader of known bits of a variable whose
+        // other bits are X has a known result. The test reads the plane itself, so it cannot say "known" when a read bit holds X
+        // or Z, whatever the bitmap says; it says "maybe X" for the bits of every read range, never fewer.
+        // The bits the units of steps `lo..hi` read or write of variable `v` (the narrowed read sets of the analysis, the
+        // write intervals; a dynamic select gives the interval of its static prefix, a superset); `Err(why)` when a unit
+        // reads it whole or the sets do not say, or a step is not a unit of the top instance.
+        let xf_ranges = |lo: usize, hi: usize, v: usize| -> Result<Vec<(u64, u64)>, &'static str> {
+            let mut ivs: Vec<(u64, u64)> = Vec::new();
+            for st in dsteps.iter().take(hi).skip(lo) {
+                let CombStep::Unit(u) = st else {
+                    return Err("step is not a unit");
+                };
+                let inst = &insts[&u.inst];
+                if inst.def != top_def {
+                    return Err("child instance");
+                }
+                let da = &an.defs[inst.def];
+                let un = &da.units[u.unit];
+                let of_var = |set: &carc_analyze::AccessSet| -> Vec<(u64, u64)> {
+                    set.iter()
+                        .filter(|a| {
+                            matches!(&da.slots.slots[a.slot].kind,
+                                carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
+                        })
+                        .map(|a| (a.lo, a.hi))
+                        .collect()
+                };
+                ivs.extend(of_var(&un.writes));
+                if of_var(&un.reads).is_empty() {
+                    continue;
+                }
+                let narrow = un.reads_narrow.as_ref().map(of_var).unwrap_or_default();
+                if narrow.is_empty() {
+                    return Err("reads the whole variable");
+                }
+                ivs.extend(narrow);
+            }
+            if ivs.is_empty() {
+                Err("no access")
+            } else {
+                Ok(ivs)
+            }
+        };
+        // The `u64` test of the unknown plane of `v` over `ivs`; `None` when the ranges cover the whole variable.
+        let xf_test = |v: usize, ivs: &[(u64, u64)]| -> Option<String> {
+            let qw = u64::from(crate::fast::qsplit_w(v)?);
+            let mut limbs = vec![0u64; qw.div_ceil(64) as usize];
+            for &(a, b) in ivs {
+                for bit in a..b.min(qw) {
+                    limbs[(bit / 64) as usize] |= 1u64 << (bit % 64);
+                }
+            }
+            let covered: u64 = limbs.iter().map(|l| u64::from(l.count_ones())).sum();
+            if covered >= qw || covered == 0 {
+                return None;
+            }
+            // (`CARC_XFIELD_UNSAFE=lowbit`, UNSOUND, for the reducer that proves the test matters: only the lowest read bit is tested)
+            if std::env::var("CARC_XFIELD_UNSAFE").is_ok_and(|x| x == "lowbit") {
+                let first = limbs.iter().position(|l| *l != 0)?;
+                let low = limbs[first] & limbs[first].wrapping_neg();
+                limbs.iter_mut().for_each(|l| *l = 0);
+                limbs[first] = low;
+            }
+            Some(if qw <= u64::from(crate::fast::MAX_QUAD) {
+                format!("((s.qx{v} as u64) & {:#x}u64)", limbs[0])
+            } else {
+                let terms: Vec<String> = limbs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| **m != 0)
+                    .map(|(i, m)| format!("(s.qx{v}[{i}] & {m:#x}u64)"))
+                    .collect();
+                format!("({})", terms.join(" | "))
+            })
+        };
         let mut stats = [0usize; 12];
         let mut part_ios: HashMap<(usize, usize), Option<crate::fuse::PartIo>> = HashMap::new();
         let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
@@ -7904,6 +8062,75 @@ fn plan_with(
                     }
                 }
             }
+            let mut xf: Option<(BTreeMap<usize, u8>, String)> = None;
+            // field-grain guard (see `xf_ranges`): an input of the cluster, or a clean output it stores in part: the plane is
+            // tested over the bits the steps read or write. A store of known bits into a plane that is zero over the stored bits
+            // leaves the whole plane as it was, so a clean output needs no more than that (the bits it does not touch may stay X).
+            // The narrowed tests run only when a bitmap bit of a variable the guard names is set (`FastCl::xf`): while none is
+            // (the common case) the guard costs the one counter load, as before, and not a plane load per variable.
+            if std::env::var_os("CARC_NO_XFIELD").is_none() {
+                let mut refined: Vec<usize> = Vec::new();
+                let mut gate: BTreeMap<usize, u8> = BTreeMap::new();
+                let mut planes: Vec<String> = Vec::new();
+                for (n, t) in tests.iter().enumerate() {
+                    let xlog = std::env::var("CARC_XFIELD_LOG").is_ok_and(|x| x == "2");
+                    let (Some(v), isb) = (t.0, t.2) else {
+                        continue;
+                    };
+                    if !isb {
+                        if xlog {
+                            eprintln!(
+                                "XFWHY {c} {v} not a bit test: {}",
+                                t.1.chars().take(60).collect::<String>()
+                            );
+                        }
+                        continue;
+                    }
+                    if (marks.contains(&v) && !clean.contains(&v))
+                        || dset_all.contains(&v)
+                        || locals.contains(&v)
+                        || crate::fast::xb_test("s", v).as_ref() != Some(&t.1)
+                    {
+                        if xlog {
+                            eprintln!(
+                                "XFWHY {c} {v} excluded clean={} marks={} dset={} locals={} nobit={}",
+                                clean.contains(&v),
+                                marks.contains(&v),
+                                dset_all.contains(&v),
+                                locals.contains(&v),
+                                crate::fast::xb_test("s", v).as_ref() != Some(&t.1)
+                            );
+                        }
+                        continue;
+                    }
+                    let Some((byte, mask)) = crate::fast::xb_byte_mask(v) else {
+                        continue;
+                    };
+                    let rg = xf_ranges(lo, hi, v);
+                    if xlog && let Err(why) = &rg {
+                        eprintln!("XFWHY {c} {v} ranges: {why}");
+                    }
+                    if let Some(new) = rg.ok().and_then(|ivs| xf_test(v, &ivs)) {
+                        *gate.entry(byte).or_default() |= mask;
+                        planes.push(new);
+                        refined.push(n);
+                    }
+                }
+                if !refined.is_empty() {
+                    for &n in &refined {
+                        tests[n].1 = "0u64".to_string();
+                        tests[n].2 = false;
+                    }
+                    if std::env::var_os("CARC_XFIELD_LOG").is_some() {
+                        eprintln!(
+                            "XFIELD cluster {c}: {} of {} bit tests narrowed",
+                            refined.len(),
+                            tests.iter().filter(|t| t.2).count() + refined.len()
+                        );
+                    }
+                    xf = Some((gate, planes.join(" | ")));
+                }
+            }
             let mut strip_set = dset.clone();
             strip_set.extend(clean.iter().copied());
             // a body that leaves for its four-state body abandons the whole branch instead (`bail`)
@@ -7958,6 +8185,7 @@ fn plan_with(
                     clean
                 },
                 bail: any_bail,
+                xf,
             });
         }
         // ---- writer-set unit marks (`UmPlan`): OFF unless `CARC_UMARK=1` (measured: no profile-free choice of the clusters
@@ -9758,6 +9986,7 @@ fn plan_with(
                             &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
                             &|us| xq_guard(&dual_info, tdef, us),
                             &|v| xchg.contains(&v),
+                            &crate::fast::plane_x,
                         )
                     )
                 } else {
@@ -9907,10 +10136,30 @@ fn plan_with(
                         _ => other.push(t.clone()),
                     }
                 }
-                if !bits.is_empty() {
-                    guard.push(xs.any(&bits));
+                if let Some((gate, planes)) = &plan.xf {
+                    // field-grain tests (`xf_ranges`): one counter load of the bitmap bits of every variable the guard names; when
+                    // it is zero the cluster is fast, as before; when not, the plane tests over the read bits decide
+                    let mut all = bits.clone();
+                    for (b, m) in gate {
+                        *all.entry(*b).or_default() |= *m;
+                    }
+                    let mut inner: Vec<String> = Vec::new();
+                    if !bits.is_empty() {
+                        inner.push(crate::fast::xb_any("s", &bits));
+                    }
+                    inner.extend(other);
+                    inner.push(planes.clone());
+                    guard.push(format!(
+                        "(if {} != 0 {{ {} }} else {{ 0u64 }})",
+                        xs.any(&all),
+                        inner.join(" | ")
+                    ));
+                } else {
+                    if !bits.is_empty() {
+                        guard.push(xs.any(&bits));
+                    }
+                    guard.extend(other);
                 }
-                guard.extend(other);
                 if probe_floor("noguard") {
                     guard.clear();
                 }
@@ -9922,6 +10171,54 @@ fn plan_with(
                             eprintln!(
                                 "XCLVAR {v} {}",
                                 d.defs[top_def].vars[carc_ir::VarId::new(*v)].name
+                            );
+                            // `XCLRD <cluster> <var> <lo-hi,..|W>`: the bits of the variable the cluster's units read
+                            // (constant selects narrowed, `W` = the whole variable or not known), lane v9-xfield
+                            let mut ivs: Vec<(u64, u64)> = Vec::new();
+                            let mut whole = false;
+                            for st in dsteps.iter().take(hi).skip(lo) {
+                                for u in st.units() {
+                                    let inst = &insts[&u.inst];
+                                    if inst.def != top_def {
+                                        whole = true;
+                                        break;
+                                    }
+                                    let da = &an.defs[inst.def];
+                                    let un = &da.units[u.unit];
+                                    let of_var =
+                                        |set: &carc_analyze::AccessSet| -> Vec<(u64, u64)> {
+                                            set.iter()
+                                            .filter(|a| {
+                                                matches!(&da.slots.slots[a.slot].kind,
+                                                    carc_analyze::slots::SlotKind::Var(vv) if vv.index() == *v)
+                                            })
+                                            .map(|a| (a.lo, a.hi))
+                                            .collect()
+                                        };
+                                    if of_var(&un.reads).is_empty() {
+                                        continue;
+                                    }
+                                    let narrow =
+                                        un.reads_narrow.as_ref().map(of_var).unwrap_or_default();
+                                    if narrow.is_empty() {
+                                        whole = true;
+                                        break;
+                                    }
+                                    ivs.extend(narrow);
+                                }
+                            }
+                            ivs.sort_unstable();
+                            ivs.dedup();
+                            eprintln!(
+                                "XCLRD {c} {v} {}",
+                                if whole || ivs.is_empty() {
+                                    "W".to_string()
+                                } else {
+                                    ivs.iter()
+                                        .map(|(a, b)| format!("{a}-{b}"))
+                                        .collect::<Vec<_>>()
+                                        .join(",")
+                                }
                             );
                         }
                     }
@@ -10149,6 +10446,7 @@ fn plan_with(
                             &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
                             &|us| xq_guard(&dual_info, tdef, us),
                             &|_| false,
+                            &|_| None,
                         )
                     } else {
                         seq
@@ -10982,7 +11280,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         };
         let ccreg = if prof_cl { "    cc_reg();\n" } else { "" };
         let mut pass = String::new();
+        // `CARC_DW_UNSAFE=skipword` (generation time, UNSOUND, for the reducer that proves the dispatch visits every word):
+        // the last word of dirty bits is never walked.
+        let skip_w = std::env::var("CARC_DW_UNSAFE")
+            .is_ok_and(|v| v == "skipword")
+            .then(|| dirty_nw.saturating_sub(1));
         for w in 0..dirty_nw {
+            if skip_w == Some(w) {
+                continue;
+            }
             let _ = writeln!(
                 pass,
                 "        if s.dm[{w}] != 0 {{ any = true; dw{w}(s, k); }}"
@@ -11255,6 +11561,35 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             tab.join(", ")
         );
         xcm.push_str("    xcensus(s);\n");
+        // lane v9-xfield: the unknown planes of the variables whose bit is set, OR-ed over the samples (`XCMASK` at exit)
+        let ents: Vec<String> = crate::fast::qsplit_vars()
+            .iter()
+            .filter_map(|(v, qw)| {
+                let b = crate::fast::xbit(*v)?;
+                let limbs = if *qw > crate::fast::MAX_QUAD {
+                    format!("&s.qx{v}[..]")
+                } else {
+                    format!("&[s.qx{v} as u64, ((s.qx{v} as u128) >> 64) as u64]")
+                };
+                Some(format!(
+                    "    if s.xb[{}] >> {} & 1 != 0 {{ carcilator_rt::native::quad::xc_mask({b}, {limbs}); }}\n",
+                    b >> 3,
+                    b & 7
+                ))
+            })
+            .collect();
+        let mut calls = String::new();
+        for (k, c) in ents.chunks(256).enumerate() {
+            let _ = writeln!(
+                code,
+                "#[inline(never)]\nfn xcm{k}(s: &D{tdi}) {{\n{}}}",
+                c.concat()
+            );
+            let _ = writeln!(calls, "    xcm{k}(s);");
+        }
+        xcm.push_str(&format!(
+            "    if carcilator_rt::native::quad::xc_want() {{\n{calls}    }}\n"
+        ));
     }
     // The comb/ico functions that contain settle loops take the kernel; keep one signature.
     let comb_fn = format!(
@@ -12472,6 +12807,21 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             any.push(format!("(({}) != 0)", e.join(" | ")));
         }
     }
+    // lane v9-c906c: the X-free copies of the arms (`arm_bit_guard`) share a code budget; the ones of least benefit per byte go first
+    let xarm_bit_drop = arm_bit_drops(&arm_fast, xarm_bit);
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() && xarm_bit {
+        let all: usize = arm_fast
+            .values()
+            .filter(|e| e.0 && e.1 >= 2)
+            .map(|e| e.3.len())
+            .sum();
+        eprintln!(
+            "carc-native: X-free arm copies {all} bytes of source, {} of {} arms dropped (budget {})",
+            xarm_bit_drop.len(),
+            arm_fast.values().filter(|e| e.0 && e.1 >= 2).count(),
+            arm_bit_budget()
+        );
+    }
     let outline_arms = std::env::var_os("CARC_NO_CRUN_OUTLINE").is_none();
     let outline_bytes: usize = std::env::var("CARC_CRUN_OUTLINE_BYTES")
         .ok()
@@ -12495,7 +12845,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             // the instructions, at -O0). `CARC_NO_CRUN_OUTLINE=1` keeps the arms in the dispatch.
             let mut arms = String::new();
             for (b, t) in merge_arms(&arm_run[w]) {
-                let t = arm_bit_guard(&arm_fast, xarm_bit, w * 64 + b, t);
+                let t = arm_bit_guard(
+                    &arm_fast,
+                    xarm_bit && !xarm_bit_drop.contains(&(w * 64 + b)),
+                    w * 64 + b,
+                    t,
+                    xarm_bit_drop.contains(&(w * 64 + b)),
+                );
                 if outline_arms && t.len() > outline_bytes {
                     let _ = write!(
                         code,
@@ -12528,7 +12884,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let mut merged = merge_arms(&arm_run[w]);
                 merged.sort_by_key(|(b, _)| *b);
                 for (b, t) in merged {
-                    let t = arm_bit_guard(&arm_fast, xarm_bit, w * 64 + b, t);
+                    let t = arm_bit_guard(
+                        &arm_fast,
+                        xarm_bit && !xarm_bit_drop.contains(&(w * 64 + b)),
+                        w * 64 + b,
+                        t,
+                        xarm_bit_drop.contains(&(w * 64 + b)),
+                    );
                     let bit = 1u64 << b;
                     armed |= bit;
                     let rn = if rn_mask & bit != 0 {

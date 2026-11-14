@@ -242,6 +242,8 @@ pub(crate) struct Facts {
     /// non-blocking write lands after every read of the unit, so it cannot change what a
     /// substituted expression reads. `None`: use every write.
     pub blocking: Vec<Option<Vec<carc_analyze::SlotId>>>,
+    /// Statically scheduled combinational units (the units of the comb and ico steps).
+    pub comb_units: usize,
 }
 
 pub(crate) fn facts(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> Facts {
@@ -276,6 +278,7 @@ pub(crate) fn facts(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> F
         reads_set: Vec::with_capacity(n),
         writes_set: Vec::with_capacity(n),
         blocking: Vec::with_capacity(n),
+        comb_units: 0,
     };
     let mut in_loop = vec![false; n];
     let mut next = 0u32;
@@ -291,6 +294,7 @@ pub(crate) fn facts(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> F
             }
         }
     }
+    f.comb_units = next as usize;
     #[allow(clippy::needless_range_loop)]
     for i in 0..n {
         let uid = UnitId::new(i);
@@ -391,7 +395,11 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
     // v9-eh1c: a two-state design (every definition elaborated two-state, Verilator's model) keeps every one-site arithmetic wire
     // (cap 0: EH1 hiperf 36.3 -> 27.2 G instructions, no code-size cliff there); `CARC_GATE_TS_CAP1=1` gives it the four-state cap
     let two_state = design.defs.iter().all(|d| !d.four_state);
-    let inp = carc_opt::gate::GateInput {
+    let budgeted = mode() == Mode::Big
+        && std::env::var_os("CARC_NO_GATE_BUDGET").is_none()
+        && std::env::var_os("CARC_GATE_BIGSINGLE").is_none()
+        && !(two_state && std::env::var_os("CARC_GATE_TS_CAP1").is_some());
+    let mut inp = carc_opt::gate::GateInput {
         def: DefId::new(0),
         reader_ok: &f.reader_ok,
         driver_ok: &f.driver_ok,
@@ -432,6 +440,7 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
             match mode() {
                 Mode::Full => 200,
                 Mode::Big if std::env::var_os("CARC_GATE_BIGSINGLE").is_some() => usize::MAX,
+                Mode::Big if budgeted => 0,
                 Mode::Big if two_state && std::env::var_os("CARC_GATE_TS_CAP1").is_none() => 0,
                 Mode::Big => 1,
                 _ => 0,
@@ -445,7 +454,32 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
         // caps 1 and 4 keep the footprint (CARC_GATE_SINGLE=n overrides the cap)
         cap_single: mode() == Mode::Big && std::env::var_os("CARC_GATE_BIGSINGLE").is_none(),
         census_only: false,
+        keep_cap: 1,
+        keep_budget: usize::MAX,
     };
+    if budgeted && std::env::var_os("CARC_GATE_SINGLE").is_none() {
+        // v9-gatebud: a probe run at cap 1 says how many comb units the design has after the cheap folding; the wires cap 0 keeps
+        // on top of that must fit the unit budget
+        let mut probe = design.clone();
+        let mut pi = carc_opt::gate::GateInput {
+            max_single: 1,
+            ..inp_clone(&inp)
+        };
+        pi.keep_budget = usize::MAX;
+        let r1 = carc_opt::gate::run(&mut probe, &pi);
+        let units1 = f
+            .comb_units
+            .saturating_sub(r1.stats.removed_procs + r1.stats.dead_units);
+        inp.keep_budget = keep_budget(units1, unit_limit());
+        if census {
+            eprintln!(
+                "carc-gate: units {} -> {units1} at cap 1, limit {}, keep budget {}",
+                f.comb_units,
+                unit_limit(),
+                inp.keep_budget
+            );
+        }
+    }
     let mut d2 = design.clone();
     let res = carc_opt::gate::run(&mut d2, &inp);
     if census {
@@ -483,9 +517,54 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
     })
 }
 
+/// Comb units a design may have after the pass (v9-gatebud): the budget aims at `stat::gate_cluster_budget()` clusters (3 072; the dirty
+/// walk left its bit tests above that count before v9-bigdw, and the smaller plan stays faster); a cluster holds about three quarters of
+/// `cluster_steps()` units after the cut.
+pub(crate) fn unit_limit() -> usize {
+    if let Some(n) = std::env::var("CARC_GATE_UNIT_LIMIT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return n;
+    }
+    crate::stat::gate_cluster_budget() * crate::stat::cluster_steps() * 3 / 4
+}
+
+/// How many more wires than the cap-1 plan keeps may stay: the units that fit under `limit`.
+pub(crate) fn keep_budget(units_at_cap1: usize, limit: usize) -> usize {
+    limit.saturating_sub(units_at_cap1)
+}
+
+fn inp_clone<'a>(i: &carc_opt::gate::GateInput<'a>) -> carc_opt::gate::GateInput<'a> {
+    carc_opt::gate::GateInput {
+        def: i.def,
+        reader_ok: i.reader_ok,
+        driver_ok: i.driver_ok,
+        rank: i.rank,
+        writes: i.writes,
+        conflict: i.conflict,
+        observed: i.observed,
+        max_dup: i.max_dup,
+        max_single: i.max_single,
+        whole_only: i.whole_only,
+        sel_arith: i.sel_arith,
+        cap_single: i.cap_single,
+        census_only: i.census_only,
+        keep_cap: i.keep_cap,
+        keep_budget: i.keep_budget,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keep_budget_is_the_room_under_the_unit_limit() {
+        assert_eq!(keep_budget(14_000, 27_000), 13_000);
+        assert_eq!(keep_budget(30_000, 27_000), 0);
+        assert_eq!(keep_budget(0, 0), 0);
+    }
 
     #[test]
     fn the_state_size_counts_scalars_and_arrays() {

@@ -1749,6 +1749,7 @@ mod tests {
 
     #[test]
     fn splits_by_reference_graph() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let sp = split(&sample(), "t", 60, 100).expect("split");
         assert!(sp.libs.len() >= 2, "{}", sp.libs.len());
         // the type and its impl are in one crate, ahead of every function using it
@@ -1814,6 +1815,7 @@ mod tests {
 
     #[test]
     fn a_callee_with_one_caller_travels_with_it() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         // components 0..4 (dependencies first): 0 and 1 are units, 2 calls 0 and 1 (a chunk), 3 calls 1
         // and 2, 4 calls 3. Unit 0 has one caller (2), unit 1 has two (2 and 3).
         let deps: Vec<Vec<u32>> = vec![vec![], vec![], vec![0, 1], vec![1, 2], vec![3]];
@@ -1923,12 +1925,14 @@ mod tests {
 
     #[test]
     fn refuses_when_a_library_item_needs_the_binary() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let s = "struct W { a: u8 }\n#[no_mangle]\npub extern \"C\" fn ex() {}\nfn f(w: W) { ex(); }\nfn main() {}\n";
         assert!(split(s, "t", 1, 100).is_none());
     }
 
     #[test]
     fn identical_instance_structs_share_one_type() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let mk = |n: usize, init: u8| {
             format!(
                 "\npub struct WI{n} {{\n    pub s0: u8,\n}}\nimpl WI{n} {{\n    pub fn new() -> Self {{\n        WI{n} {{ s0: {init} }}\n    }}\n}}\n"
@@ -1950,6 +1954,7 @@ mod tests {
 
     #[test]
     fn thread_local_statics_are_named_items() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let s = "struct W;\nthread_local! {\n    static WARNS: std::cell::RefCell<&'static str> = const { std::cell::RefCell::new(\"\") };\n}\nfn f() { WARNS.with(|w| {}); }\nfn g() { f(); }\nfn main() {}\n";
         let sp = split(s, "t", 10, 100).expect("split");
         let all: String = sp.libs.iter().map(|l| l.src.as_str()).collect();
@@ -1962,6 +1967,7 @@ mod tests {
 
     #[test]
     fn a_crate_with_a_huge_function_is_marked() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = String::from(
             "pub struct W { pub a: u8 }\nfn small(w: &mut W) { w.a = 1; }\nfn big(w: &mut W) {\n",
         );
@@ -1989,6 +1995,7 @@ mod tests {
     /// Red first: with `CARC_NO_ISOLATE_HUGE=1` they share the crate.
     #[test]
     fn a_huge_function_does_not_drag_its_neighbours() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = String::from("pub struct W { pub a: u8 }\n");
         for i in 0..8 {
             s.push_str(&format!("pub fn small{i}(w: &mut W) {{ w.a = {i}; }}\n"));
@@ -2022,6 +2029,7 @@ mod tests {
     /// huge crate was at 0.
     #[test]
     fn a_moderately_huge_unit_is_not_built_at_opt_level_0() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         for (name, mib, at0) in [
             ("u0_5", 1.5, false),
             ("u0_6", 4.2, false),
@@ -2044,6 +2052,7 @@ mod tests {
 
     #[test]
     fn start_up_code_and_the_model_class_are_cold() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = String::from(
             "pub struct W { pub a: u8 }\nstruct Vtop { w: W }\nimpl VerilatedModel for Vtop { fn name(&self) -> u8 { start(&mut W { a: 0 }); 1 } }\n",
         );
@@ -2079,6 +2088,7 @@ mod tests {
 
     #[test]
     fn words_in_strings_are_not_references() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let s = "struct W { a: u8 }\nfn start(w: &mut W) { p0(w); }\nfn p0(w: &mut W) { println!(\"start {}\", w.a); }\nfn main() { start(&mut W { a: 0 }); }\n";
         let sp = split(s, "t", 10, 100).expect("split");
         let hot = sp
@@ -2099,6 +2109,7 @@ mod tests {
 
     #[test]
     fn peels_modsplit_modules() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let s = "use a::b;\nstruct S;\nuse m0::*;\n#[allow(unused_imports)]\nmod m0 {\nuse super::*;\npub(crate) fn p(s: &S) {}\n}\nfn main() {}\n";
         let c = flatten_mods(s);
         assert!(c.iter().any(|x| x.contains("fn p(")));

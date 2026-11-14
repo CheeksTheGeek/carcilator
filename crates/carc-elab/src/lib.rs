@@ -94,6 +94,10 @@ pub struct ElabOptions {
     /// LRM 16.14.3: the pass action of a `cover property`/`cover sequence`/immediate `cover` runs
     /// (default). Off (Verilator, without `--coverage-user`): the directive is removed.
     pub cover_actions: bool,
+    /// Lower every assertion through the event kernel (as `CARC_NO_SVA_STATIC=1` does) instead of a
+    /// static unit. A per-elaboration switch: tests must not toggle the process environment, which
+    /// races with every other test elaborating at the same time.
+    pub no_static_sva: bool,
     /// `--legacy-packed-inout` (Verilator issue #4925): the connection of an `inout` port of packed
     /// struct type is dropped. Off: the port is connected (LRM 23.3.3).
     pub legacy_packed_inout: bool,
@@ -177,6 +181,7 @@ impl Default for ElabOptions {
             coverage: false,
             coverage_user: false,
             cover_actions: false,
+            no_static_sva: false,
             legacy_packed_inout: true,
             lrm_strength: false,
             neg_tchk: false,

@@ -30,9 +30,11 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     // assertion (`disable iff` included since v9-svast3) reports from a process of its own that
     // the clocked unit wakes, which the LRM orders freely against the batch (4.4.2.5). This test is
     // about the batch.
-    unsafe { std::env::set_var("CARC_NO_SVA_STATIC", "1") };
-    let mut d = carc_elab::elaborate(&sd, &mut diag);
-    unsafe { std::env::remove_var("CARC_NO_SVA_STATIC") };
+    let eo = carc_elab::ElabOptions {
+        no_static_sva: true,
+        ..carc_elab::ElabOptions::default()
+    };
+    let mut d = carc_elab::elaborate_with(&sd, &mut diag, eo);
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     carc_opt::optimize(&mut d, &carc_opt::Options::default());
     carc_ir::verify(&d).expect("verifies");

@@ -204,6 +204,13 @@ module chip_sim_tb;
   initial if ($value$plusargs("tr_from=%d", tr_from)) void'($value$plusargs("tr_to=%d", tr_to));
   always @(posedge clk_i) if (tr_to != 0 && $time >= tr_from && $time <= tr_to && `IC.rvfi_valid)
     $display("R t=%0t pc=%h insn=%h rd=%0d wd=%h ma=%h mr=%h", $time, `IC.rvfi_pc_rdata, `IC.rvfi_insn, `IC.rvfi_rd_addr, `IC.rvfi_rd_wdata, `IC.rvfi_mem_addr, `IC.rvfi_mem_rdata);
+  `define SNK u_sim_sram.gen_no_sram.u_tlul_sink
+  always @(posedge clk_i) if (tr_to != 0 && $time >= tr_from && $time <= tr_to && (u_sim_sram.tl_in_i.a_valid || u_sim_sram.tl_in_o.d_valid))
+    $display("S t=%0t av=%b aop=%b aaddr=%h amask=%h auser=%h | aready=%b dv=%b dop=%b derr=%b ddata=%h duser=%h | pend=%b derrq=%b tlerr=%b ae=%b wm=%b mm=%b | win_err=%b win_data=%h",
+      $time, u_sim_sram.tl_in_i.a_valid, u_sim_sram.tl_in_i.a_opcode, u_sim_sram.tl_in_i.a_address, u_sim_sram.tl_in_i.a_mask, u_sim_sram.tl_in_i.a_user,
+      u_sim_sram.tl_in_o.a_ready, u_sim_sram.tl_in_o.d_valid, u_sim_sram.tl_in_o.d_opcode, u_sim_sram.tl_in_o.d_error, u_sim_sram.tl_in_o.d_data, u_sim_sram.tl_in_o.d_user,
+      `SNK.pending, `SNK.d_error_q, `SNK.tl_err, `SNK.addr_align_err, `SNK.wr_mask_err, `SNK.malformed_meta_err,
+      `RV_CORE_IBEX.tl_win_d2h.d_error, `RV_CORE_IBEX.tl_win_d2h.d_data);
 `include "__rtlmeter_top_include.vh"
 
 endmodule // chip_sim_tb

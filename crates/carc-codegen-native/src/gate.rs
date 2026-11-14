@@ -616,7 +616,14 @@ mod tests {
             .collect();
         assert_eq!(
             modes,
-            [Mode::Off, Mode::Off, Mode::Big, Mode::Big, Mode::Big, Mode::Off]
+            [
+                Mode::Off,
+                Mode::Off,
+                Mode::Big,
+                Mode::Big,
+                Mode::Big,
+                Mode::Off
+            ]
         );
     }
 }

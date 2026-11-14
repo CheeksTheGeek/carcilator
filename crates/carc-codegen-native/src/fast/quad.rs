@@ -741,7 +741,9 @@ impl Fast<'_> {
                 };
                 l.off = l.off.add(idx);
                 l.w = *width;
-                if self.is_q(vid) && *width <= qmax() && std::env::var_os("CARC_NO_QPLANES").is_none()
+                if self.is_q(vid)
+                    && *width <= qmax()
+                    && std::env::var_os("CARC_NO_QPLANES").is_none()
                 {
                     // a Qn of at most 1024 bits: the limbs the select covers are read from the planes in place,
                     // no `BitVec` (a heap allocation and a conversion back)
@@ -1152,9 +1154,11 @@ impl Fast<'_> {
                 if matches!(vd.op, Op::Read(_)) {
                     continue;
                 }
-                op_places(&vd.op, &mut |p| place_locals(p, &mut |x| {
-                    set.insert(x);
-                }));
+                op_places(&vd.op, &mut |p| {
+                    place_locals(p, &mut |x| {
+                        set.insert(x);
+                    })
+                });
             }
             self.locals_written = Some(set);
         }
@@ -1290,7 +1294,9 @@ impl Fast<'_> {
             Off::Never => String::new(),
             // a wide local is written in place: `set_slice` by value copies both planes (lane v9-otfast)
             Off::Const(c) if w > 128 => format!("{n}.set_slice_in({c}i64, {q});\n"),
-            Off::Dyn(e) if w > 128 => format!("if let Some(lb) = {e} {{ {n}.set_slice_in(lb, {q}); }}\n"),
+            Off::Dyn(e) if w > 128 => {
+                format!("if let Some(lb) = {e} {{ {n}.set_slice_in(lb, {q}); }}\n")
+            }
             Off::Const(c) => format!("{n} = {n}.set_slice({c}i64, {q});\n"),
             Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {n} = {n}.set_slice(lb, {q}); }}\n"),
         })
@@ -1634,7 +1640,8 @@ impl Fast<'_> {
             return self.store_qf_wide_on(x, l, value, whole);
         };
         let (qw, lw) = (l.root_w, l.w);
-        if lw <= qmax() && (qw <= qmax() || !whole) && std::env::var_os("CARC_NO_QPLANES").is_none() {
+        if lw <= qmax() && (qw <= qmax() || !whole) && std::env::var_os("CARC_NO_QPLANES").is_none()
+        {
             // the planes are written in place (no packed copy of the variable, only the limbs the store covers)
             if whole {
                 return Ok(qfield::write_planes(&pre, v, &self.sq(value, qw)?));

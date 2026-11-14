@@ -15,7 +15,7 @@
 //! (`from_bv`). `CARC_NO_DYNQ=1` (generation time) turns the typing off.
 
 use super::*;
-use crate::fast::quad::{qmax, plane_ty, qlit, qpath, targs};
+use crate::fast::quad::{plane_ty, qlit, qmax, qpath, targs};
 use crate::fast::{MAX_QUAD, Off, qfield, ty as tyn};
 
 /// `CARC_NO_DYNQ=1`: four-state dynamic values stay `BitVec`s.

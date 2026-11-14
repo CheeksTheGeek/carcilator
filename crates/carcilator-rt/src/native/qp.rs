@@ -923,7 +923,11 @@ impl<T: Pl, const W: u32> Qn<T, W> {
                 let (q, sh) = ((l / 64) as usize, l % 64);
                 let g = |p: &T, i: usize| -> u64 {
                     let lo = p.limb(q + i) >> sh;
-                    if sh == 0 { lo } else { lo | (p.limb(q + i + 1) << (64 - sh)) }
+                    if sh == 0 {
+                        lo
+                    } else {
+                        lo | (p.limb(q + i + 1) << (64 - sh))
+                    }
                 };
                 return Qn::<U, W2>::new(
                     U::from_limbs(|i| g(&self.v, i)),
@@ -1000,11 +1004,17 @@ impl<T: Pl, const W: u32> Qn<T, W> {
             let (q, sh) = ((l / 64) as usize, l % 64);
             for j in 0..WP.div_ceil(64) as usize {
                 let bits = (WP as usize - 64 * j).min(64);
-                let m = if bits == 64 { !0u64 } else { (1u64 << bits) - 1 };
+                let m = if bits == 64 {
+                    !0u64
+                } else {
+                    (1u64 << bits) - 1
+                };
                 let (sv, su) = (src.v.limb(j) & m, src.u.limb(j) & m);
                 let (a, b) = (q + j, q + j + 1);
-                self.v.set_limb(a, (self.v.limb(a) & !(m << sh)) | (sv << sh));
-                self.u.set_limb(a, (self.u.limb(a) & !(m << sh)) | (su << sh));
+                self.v
+                    .set_limb(a, (self.v.limb(a) & !(m << sh)) | (sv << sh));
+                self.u
+                    .set_limb(a, (self.u.limb(a) & !(m << sh)) | (su << sh));
                 if sh > 0 && sh as usize + bits > 64 {
                     let (mh, vh, uh) = (m >> (64 - sh), sv >> (64 - sh), su >> (64 - sh));
                     self.v.set_limb(b, (self.v.limb(b) & !mh) | vh);

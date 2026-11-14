@@ -444,6 +444,14 @@ fn term_hit(old: &Term, cur: &Term) -> bool {
     }
 }
 
+/// `CARC_NO_EDGE_FILTER=1` (read when the kernel is built): every change of a watched narrow variable looks at the
+/// waiter, as before v9-tbkern.
+fn edge_filter_on() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CARC_NO_EDGE_FILTER").is_none())
+}
+
 /// Identity of the running thread, passed to its function.
 #[derive(Clone, Copy, Debug)]
 pub struct Tc {
@@ -723,6 +731,10 @@ struct Ent {
     /// Select (kind 2): offset and width.
     lsb: u8,
     nw: u8,
+    /// Kind 2, a whole variable watched for one edge by a waiter with no guard: 1 `posedge`, 2 `negedge`
+    /// (0: none). A change that is not that edge is dismissed from the list alone, the term keeping the older
+    /// value (written back from the entry before the term is next looked at: [`Kernel::sync_term`]).
+    edge: u8,
 }
 
 impl Ent {
@@ -737,6 +749,7 @@ impl Ent {
             kind: 0,
             lsb: 0,
             nw: 0,
+            edge: 0,
         }
     }
     fn lv(&self) -> u128 {
@@ -2033,6 +2046,13 @@ impl<W> Kernel<W> {
                     e.nw = t.nw as u8;
                     e.a = t.lv as u64;
                     e.b = t.lu;
+                    if t.width == 0 && t.guard.is_none() && !t.ev && t.lsb == 0 && edge_filter_on() {
+                        e.edge = match t.edge {
+                            Edge::Pos => 1,
+                            Edge::Neg => 2,
+                            Edge::Change => 0,
+                        };
+                    }
                 }
             }
             // one element of an array variable (`always @*` reading `a[3]`)
@@ -2403,6 +2423,21 @@ impl<W> Kernel<W> {
                         if (nv, nu) == (e.a, e.b) {
                             continue;
                         }
+                        if e.edge != 0 {
+                            let (o, n) = (plane_bit0(e.a, e.b), plane_bit0(nv, nu));
+                            let hit = if e.edge == 1 {
+                                (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One)
+                            } else {
+                                (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero)
+                            };
+                            if !hit {
+                                // not its edge: the entry takes the value, the waiter is not looked at
+                                let ent = &mut self.cell_waiters[cell as usize][i];
+                                ent.a = nv;
+                                ent.b = nu;
+                                continue;
+                            }
+                        }
                         refresh = Some((nv, nu));
                     }
                 }
@@ -2431,6 +2466,9 @@ impl<W> Kernel<W> {
                 },
                 _ => {}
             }
+            if e.edge != 0 {
+                self.sync_term(e.wid, cell, e.a, e.b);
+            }
             if self.check_waiter(e.wid, cell, now) {
                 stale += 1;
             } else if let Some((a, b)) = refresh {
@@ -2444,6 +2482,18 @@ impl<W> Kernel<W> {
         // a list of nothing else is emptied at once, so that the cell reads as unwatched.
         if stale * 2 >= n && stale > 0 {
             self.sweep(cell);
+        }
+    }
+
+    /// The terms of the waiter in slot `wid` on `cell` take the value `(a, b)` the list entry holds (see [`Ent::edge`]).
+    fn sync_term(&mut self, wid: u32, cell: u32, a: u64, b: u64) {
+        if let Some(w) = self.waiters[wid as usize].as_mut() {
+            for t in &mut w.terms {
+                if t.cell == cell && t.n4 {
+                    t.lv = u128::from(a);
+                    t.lu = b;
+                }
+            }
         }
     }
 

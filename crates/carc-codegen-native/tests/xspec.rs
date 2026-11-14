@@ -2868,6 +2868,68 @@ fn field_grain_guards_are_emitted_only_where_a_bit_is_never_written() {
     );
 }
 
+/// Lane v9-bpx: a wide split four-state variable gets slice marks like a two-state one (`CARC_NO_SLICE_QUAD=1` off): the value
+/// plane of the writer is compared in byte pieces, one flag per distinct reader set, and the unknown plane whole (an X change
+/// marks every reader). `slice_quad.sv`: `wv` (256 bit) written in three fields, read in three fields and one bit range nobody
+/// writes. Native equals the interpreter with `CARC_XB_CHECK=1`; the source compares plane pieces by default and none with the
+/// switch (same output); `CARC_SLICE_QUAD_UNSAFE=noxgroup` (the unknown plane marks nobody) loses the X-only changes of `sa`.
+#[test]
+fn wide_four_state_variables_are_sliced_by_reader() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_SLICE_QUAD");
+        std::env::remove_var("CARC_SLICE_QUAD_UNSAFE");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    let sliced =
+        |src: &str| src.matches("ne_range(&s.").count() + src.matches("diff_t(&s.").count();
+    let out = reducer_locked("slice_quad", true);
+    assert!(out.contains("ra=") && out.contains("rc="), "{out}");
+    let with = sliced(&last_source());
+    unsafe { std::env::set_var("CARC_NO_SLICE_QUAD", "1") };
+    let out_off = reducer_locked("slice_quad", true);
+    let without = sliced(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_SLICE_QUAD") };
+    assert_eq!(out, out_off, "the rule changes the output");
+    assert!(
+        with > without,
+        "{with} piece compares with the rule, {without} without it"
+    );
+    // clusters of eight steps: `ra` and `rb` read `wv` before a later writer of it in the same cluster (self marks): the pieces
+    // the cluster itself reads stay marks of the cluster (`CARC_NO_SLICE_SELF=1` keeps the whole-variable self mark)
+    unsafe { std::env::set_var("CARC_CLUSTER", "8") };
+    let out8 = reducer_locked("slice_quad", true);
+    let with8 = sliced(&last_source());
+    unsafe { std::env::set_var("CARC_NO_SLICE_SELF", "1") };
+    let out8_off = reducer_locked("slice_quad", true);
+    let without8 = sliced(&last_source());
+    unsafe {
+        std::env::remove_var("CARC_NO_SLICE_SELF");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    assert_eq!(out8, out8_off, "the self rule changes the output");
+    assert_eq!(out, out8, "the clustering changes the output");
+    assert!(
+        with8 > without8,
+        "{with8} piece compares with the self rule, {without8} without it"
+    );
+    unsafe { std::env::set_var("CARC_SLICE_QUAD_UNSAFE", "noxgroup") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slice_quad.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "slice_quad_unsafe")
+    }));
+    unsafe {
+        std::env::remove_var("CARC_SLICE_QUAD_UNSAFE");
+        std::env::remove_var("CARC_CLUSTER");
+    }
+    if let Ok(got) = got {
+        assert_ne!(want, got, "the unsound slice marks changed nothing");
+    }
+}
+
 /// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
 /// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
 /// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.
@@ -3676,6 +3738,14 @@ fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
     unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
+    // (lane v9-bpx: with the slice marks of wide four-state nets, the default, the net is compared in pieces by reader)
+    assert_eq!(
+        want,
+        run_generated(&d, "xwidet_split_sliced"),
+        "{name}: native (sliced by reader) differs from the interpreter"
+    );
+    // the narrowed whole-plane compare this test is about is the one of a net that is not sliced
+    unsafe { std::env::set_var("CARC_NO_SLICE_QUAD", "1") };
     let got = run_generated(&d, name);
     let src = last_source();
     let (snaps, cmps) = (
@@ -3691,6 +3761,7 @@ fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
     unsafe {
         std::env::remove_var("CARC_NO_WIDET_SPLIT");
         std::env::remove_var("CARC_NO_WIDET_SNAP");
+        std::env::remove_var("CARC_NO_SLICE_QUAD");
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
@@ -3763,6 +3834,9 @@ fn an_empty_compare_range_fails_the_wide_split_reducer() {
         std::env::set_var("CARC_WIDET_UNSAFE", "ranges");
         // the cost-model cut (v9-mincut) puts the split compare in a cluster where the empty range is not observed
         std::env::set_var("CARC_NO_MINCUT", "1");
+        // (lane v9-bpx: a net whose readers read it in parts is sliced by reader now: its pieces are compared with their own
+        // ranges, not through the narrowed whole compare this variant breaks)
+        std::env::set_var("CARC_NO_SLICE_QUAD", "1");
     }
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
@@ -3770,6 +3844,7 @@ fn an_empty_compare_range_fails_the_wide_split_reducer() {
     unsafe {
         std::env::remove_var("CARC_WIDET_UNSAFE");
         std::env::remove_var("CARC_NO_MINCUT");
+        std::env::remove_var("CARC_NO_SLICE_QUAD");
     }
     assert_ne!(want, got, "{name}: the empty range changed nothing");
 }

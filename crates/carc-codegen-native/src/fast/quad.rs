@@ -20,9 +20,23 @@
 use super::qfield;
 use super::*;
 use carc_ir::XBranch;
+use carc_opt::util::{op_places, place_locals};
 
 /// Widest four-state value held as a typed `Qn` (limb planes above 128 bits); wider values are `BitVec`s.
 pub(crate) const QMAX: u32 = 1024;
+
+/// Widest four-state value held as a `Qn` in this generation: [`QMAX`], or `QMAX_WIDE` (2048: OpenTitan's 1600-bit keccak state
+/// is a stack value, not a heap `BitVec` cloned per bit select) unless `CARC_NO_QBOX=1`.
+pub(crate) const QMAX_WIDE: u32 = 2048;
+
+/// See [`QMAX_WIDE`].
+pub(crate) fn qmax() -> u32 {
+    if std::env::var_os("CARC_NO_QBOX").is_some() {
+        QMAX
+    } else {
+        QMAX_WIDE
+    }
+}
 
 /// The storage type of one plane of a `w`-bit four-state value.
 pub(crate) fn plane_ty(w: u32) -> String {
@@ -134,7 +148,7 @@ impl Fast<'_> {
                 .d
                 .types
                 .bits_info(t)
-                .is_some_and(|i| i.four_state && (1..=QMAX).contains(&i.width))
+                .is_some_and(|i| i.four_state && (1..=qmax()).contains(&i.width))
     }
 
     /// Is a local of type `t` held as a `BitVec` (a four-state local wider than [`QMAX`] bits in the four-state body)?
@@ -146,7 +160,7 @@ impl Fast<'_> {
                 .d
                 .types
                 .bits_info(t)
-                .is_some_and(|i| i.four_state && i.width > QMAX && i.width <= max_wide())
+                .is_some_and(|i| i.four_state && i.width > qmax() && i.width <= max_wide())
     }
 
     /// Is `v` held as a `Qn` (a four-state value of 1..=[`QMAX`] bits in quad mode)?
@@ -156,7 +170,7 @@ impl Fast<'_> {
                 .d
                 .types
                 .bits_info(self.body.values[v].ty)
-                .is_some_and(|i| i.four_state && (1..=QMAX).contains(&i.width))
+                .is_some_and(|i| i.four_state && (1..=qmax()).contains(&i.width))
     }
 
     /// Is `v` a four-state value wider than [`QMAX`] bits in the four-state body? It is a `BitVec`
@@ -167,7 +181,7 @@ impl Fast<'_> {
                 .d
                 .types
                 .bits_info(self.body.values[v].ty)
-                .is_some_and(|i| i.four_state && i.width > QMAX && i.width <= max_wide())
+                .is_some_and(|i| i.four_state && i.width > qmax() && i.width <= max_wide())
     }
 
     /// Does the value have more than [`QMAX`] bits (two- or four-state)?
@@ -175,7 +189,7 @@ impl Fast<'_> {
         self.d
             .types
             .bits_info(self.body.values[v].ty)
-            .is_some_and(|i| i.width > QMAX)
+            .is_some_and(|i| i.width > qmax())
     }
 
     /// Width, signedness and four-stateness of a bit-vector value of 1..=max_wide bits.
@@ -225,9 +239,10 @@ impl Fast<'_> {
     /// Width, signedness and four-stateness of a bit-vector value of 1..=[`QMAX`] bits.
     pub(super) fn qinfo(&self, v: ValueId) -> Res<(u32, bool, bool)> {
         match self.d.types.bits_info(self.body.values[v].ty) {
-            Some(i) if (1..=QMAX).contains(&i.width) => Ok((i.width, i.signed, i.four_state)),
+            Some(i) if (1..=qmax()).contains(&i.width) => Ok((i.width, i.signed, i.four_state)),
             other => unsup(format!(
-                "value that is not a bit vector of 1..={QMAX} bits in a four-state body ({:?}: {})",
+                "value that is not a bit vector of 1..={} bits in a four-state body ({:?}: {})",
+                qmax(),
                 other.map(|i| i.width),
                 format!("{:?}", self.body.values[v].op)
                     .chars()
@@ -280,14 +295,14 @@ impl Fast<'_> {
         }
         let vd = &self.body.values[v];
         let i = self.d.types.bits_info(vd.ty)?;
-        if !i.four_state || i.width <= QMAX || i.width > max_wide() {
+        if !i.four_state || i.width <= qmax() || i.width > max_wide() {
             return None;
         }
         let (Op::Cast(a) | Op::ZExt(a)) = &vd.op else {
             return None;
         };
         let ia = self.d.types.bits_info(self.body.values[*a].ty)?;
-        (!ia.four_state && ia.width > QMAX && ia.width <= i.width).then_some(*a)
+        (!ia.four_state && ia.width > qmax() && ia.width <= i.width).then_some(*a)
     }
 
     /// Does the operation take or give a `Qn`? (Reads and writes decide for themselves.)
@@ -363,7 +378,7 @@ impl Fast<'_> {
         if let Op::Extract { value, lsb, width } = &vd.op
             && self.wsel.contains_key(value)
             && self.is_q(vid)
-            && *width <= QMAX
+            && *width <= qmax()
             && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()
             && let Some(e) = self.wsel_in_place(*value, *lsb, *width)?
         {
@@ -492,7 +507,7 @@ impl Fast<'_> {
                 for v in vs {
                     tot += self.qinfo(*v)?.0;
                 }
-                if tot == 0 || tot > QMAX {
+                if tot == 0 || tot > qmax() {
                     return unsup("concatenation wider than the typed limit");
                 }
                 // the first part is the most significant
@@ -506,7 +521,7 @@ impl Fast<'_> {
             }
             Op::Replicate(a, n) => {
                 let wa = self.qinfo(*a)?.0;
-                if wa * *n > QMAX {
+                if wa * *n > qmax() {
                     return unsup("replication wider than the typed limit");
                 }
                 let tot = wa * *n;
@@ -726,7 +741,9 @@ impl Fast<'_> {
                 };
                 l.off = l.off.add(idx);
                 l.w = *width;
-                if self.is_q(vid) && *width <= QMAX && std::env::var_os("CARC_NO_QPLANES").is_none()
+                if self.is_q(vid)
+                    && *width <= qmax()
+                    && std::env::var_os("CARC_NO_QPLANES").is_none()
                 {
                     // a Qn of at most 1024 bits: the limbs the select covers are read from the planes in place,
                     // no `BitVec` (a heap allocation and a conversion back)
@@ -941,18 +958,18 @@ impl Fast<'_> {
         let typed_root = match &l.root {
             Root::QF(..) => true,
             Root::Arr(_, v, o, _) => {
-                quad_arr(self.d, *o, VarId::new(*v)).is_some_and(|qw| qw <= QMAX)
+                quad_arr(self.d, *o, VarId::new(*v)).is_some_and(|qw| qw <= qmax())
             }
-            Root::QLElem(_, _, qw) => *qw <= QMAX,
+            Root::QLElem(_, _, qw) => *qw <= qmax(),
             _ => false,
         };
-        if typed_root && w <= QMAX && l.w <= QMAX {
+        if typed_root && w <= qmax() && l.w <= qmax() {
             // the planes are read from the field in place (`from_field`, `qsel`), no `BitVec`
             let e = self.place_q(&l, w, four)?;
             return self.setq(vid, &e);
         }
         if let Root::QF(pre, v, o) = &l.root
-            && l.root_w > QMAX
+            && l.root_w > qmax()
             && matches!(l.off, Off::Const(0))
             && l.w == l.root_w
             && !xfast()
@@ -1029,7 +1046,7 @@ impl Fast<'_> {
             any_use = true;
             match &vd.op {
                 Op::Extract { value, lsb, width } if *value == vid && *lsb != vid => {
-                    if *width == 0 || *width > QMAX || !self.is_q(id) {
+                    if *width == 0 || *width > qmax() || !self.is_q(id) {
                         return Ok(false);
                     }
                     match self.index_of(*lsb) {
@@ -1110,8 +1127,42 @@ impl Fast<'_> {
     pub(super) fn read_q(&mut self, vid: ValueId, p: &Place) -> Res<()> {
         let (w, _, four) = self.qinfo(vid)?;
         let l = self.resolve_rd(p)?;
+        // a whole wide local that the body never writes: the value is the local itself, not a 400-byte copy of it (a keccak
+        // state read once per bit select; `CARC_NO_QBOX=1` copies as before; lane v9-otfast)
+        if four
+            && w > 128
+            && let Place::Local(id) = p
+            && let Root::QL(n) = &l.root
+            && matches!(l.off, Off::Const(0))
+            && l.w == l.root_w
+            && l.w == w
+            && std::env::var_os("CARC_NO_QBOX").is_none()
+            && !self.local_written(*id)
+        {
+            self.alias.insert(vid, n.clone());
+            return Ok(());
+        }
         let e = self.place_q(&l, w, four)?;
         self.setq(vid, &e)
+    }
+
+    /// Does any operation of the body write (or pass as an argument) the local `l`? Computed once for all locals.
+    fn local_written(&mut self, l: carc_ir::LocalId) -> bool {
+        if self.locals_written.is_none() {
+            let mut set: std::collections::HashSet<carc_ir::LocalId> = Default::default();
+            for vd in self.body.values.iter() {
+                if matches!(vd.op, Op::Read(_)) {
+                    continue;
+                }
+                op_places(&vd.op, &mut |p| {
+                    place_locals(p, &mut |x| {
+                        set.insert(x);
+                    })
+                });
+            }
+            self.locals_written = Some(set);
+        }
+        self.locals_written.as_ref().is_some_and(|s| s.contains(&l))
     }
 
     /// `Qn` expression of the `lw` bits `[off +: lw]` of the two-plane field `f` (a place expression: `s.v5`,
@@ -1139,7 +1190,7 @@ impl Fast<'_> {
         }
         // wide elements `[u64; 2K]`: the select reads the limbs of the element in place (an element wider than the
         // typed limit too; `CARC_NO_WIDE_ARR_SEL=1` refuses it as before)
-        if qw > QMAX && std::env::var_os("CARC_NO_WIDE_ARR_SEL").is_some() {
+        if qw > qmax() && std::env::var_os("CARC_NO_WIDE_ARR_SEL").is_some() {
             return unsup("element of an array wider than the typed limit");
         }
         Ok(match lin {
@@ -1156,7 +1207,7 @@ impl Fast<'_> {
     /// `Qn` expression of the bits a place of a kernel cell, a four-state local or a native two-plane variable
     /// selects, of `w` bits (see [`Fast::cell_q`]; a variable read is recorded).
     pub(super) fn place_q(&mut self, l: &Loc, w: u32, four: bool) -> Res<String> {
-        if l.w > QMAX || w > QMAX {
+        if l.w > qmax() || w > qmax() {
             return unsup("four-state read wider than the typed limit");
         }
         let rooted = |me: &Self, base: String, rw: u32| -> Res<String> {
@@ -1241,6 +1292,11 @@ impl Fast<'_> {
         let q = self.sq(value, lw)?;
         Ok(match &l.off {
             Off::Never => String::new(),
+            // a wide local is written in place: `set_slice` by value copies both planes (lane v9-otfast)
+            Off::Const(c) if w > 128 => format!("{n}.set_slice_in({c}i64, {q});\n"),
+            Off::Dyn(e) if w > 128 => {
+                format!("if let Some(lb) = {e} {{ {n}.set_slice_in(lb, {q}); }}\n")
+            }
             Off::Const(c) => format!("{n} = {n}.set_slice({c}i64, {q});\n"),
             Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {n} = {n}.set_slice(lb, {q}); }}\n"),
         })
@@ -1327,7 +1383,7 @@ impl Fast<'_> {
                 return unsup("non-blocking write to a local");
             }
             let piece = match &vq {
-                Some(q) if l.w <= QMAX => QSrc::Q(format!("{q}.sel{}({sh}i64)", targs(l.w))),
+                Some(q) if l.w <= qmax() => QSrc::Q(format!("{q}.sel{}({sh}i64)", targs(l.w))),
                 _ => QSrc::Bv(format!(
                     "ops::extract(&{}, Some({sh}i64), {lw}, {lw}, true)",
                     self.bvx(value)?,
@@ -1584,7 +1640,8 @@ impl Fast<'_> {
             return self.store_qf_wide_on(x, l, value, whole);
         };
         let (qw, lw) = (l.root_w, l.w);
-        if lw <= QMAX && (qw <= QMAX || !whole) && std::env::var_os("CARC_NO_QPLANES").is_none() {
+        if lw <= qmax() && (qw <= qmax() || !whole) && std::env::var_os("CARC_NO_QPLANES").is_none()
+        {
             // the planes are written in place (no packed copy of the variable, only the limbs the store covers)
             if whole {
                 return Ok(qfield::write_planes(&pre, v, &self.sq(value, qw)?));
@@ -1636,8 +1693,8 @@ impl Fast<'_> {
         let (qw, lw) = (l.root_w, l.w);
         // a part of at most `QMAX` bits of a field of any width is written limb by limb (`qput`); only a store of the
         // whole field needs a value of its width (`CARC_NO_WIDE_INPLACE=1` keeps the `BitVec` route above `QMAX`)
-        let in_place = lw <= QMAX
-            && (qw <= QMAX || (!whole && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()));
+        let in_place = lw <= qmax()
+            && (qw <= qmax() || (!whole && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()));
         if in_place {
             // the planes are written into the field in place, no `BitVec`
             if whole {
@@ -1693,7 +1750,7 @@ impl Fast<'_> {
         if set.is_empty() {
             return self.store_qa_inner(l, value, nba);
         }
-        if l.w <= QMAX && !matches!(value, QSrc::Bv(_)) {
+        if l.w <= qmax() && !matches!(value, QSrc::Bv(_)) {
             let q = self.sq(value, l.w)?;
             let st = self.store_qa_inner(l, &QSrc::Q("xq".to_string()), nba)?;
             return Ok(format!(
@@ -1745,7 +1802,7 @@ impl Fast<'_> {
         let qpe = self.qpend(&pre, v);
         let (w, n) = (l.w, 2 * kw(qw) as usize);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
-        let typed = qw <= QMAX && w <= QMAX;
+        let typed = qw <= qmax() && w <= qmax();
         // the value: a `Qn` of `w` bits, or (an element wider than the typed limit) a `BitVec`
         let val = if typed {
             self.sq(value, w)?
@@ -1864,7 +1921,7 @@ impl Fast<'_> {
         };
         let (name, qw, w) = (name.clone(), *qw, l.w);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
-        let typed = qw <= QMAX && w <= QMAX;
+        let typed = qw <= qmax() && w <= qmax();
         // the value: a `Qn` of `w` bits, or (an element wider than the typed limit) a `BitVec`
         let val = if typed {
             self.sq(value, w)?

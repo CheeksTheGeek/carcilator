@@ -326,12 +326,20 @@ fn xarr_census_with(name: &str, off: &str) -> ((usize, usize), (usize, usize)) {
     let _ = run_generated(&two, &format!("{name}_2s_off"));
     let c2 = (last_static_units(), last_dynamic_units());
     // SAFETY: as above.
-    unsafe { std::env::set_var(off, "1") };
+    // (`CARC_NO_QBOX=1`: the 1600-bit state of `xarr_widelocal` is a typed `Qn` by default since v9-otfast, so the rules these switches
+    // guard, the `BitVec` locals wider than the typed limit, only run with the limit at 1024)
+    unsafe {
+        std::env::set_var(off, "1");
+        std::env::set_var("CARC_NO_QBOX", "1");
+    }
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
     let got = run_generated(&d, &format!("{name}_off"));
     // SAFETY: as above.
-    unsafe { std::env::remove_var(off) };
+    unsafe {
+        std::env::remove_var(off);
+        std::env::remove_var("CARC_NO_QBOX");
+    }
     // (the units that moved to the event kernel still compute the same values)
     assert_eq!(
         want, got,
@@ -4486,5 +4494,50 @@ fn the_queues_of_indexed_writes_are_places_of_the_shared_four_state_bodies() {
     assert_ne!(
         want, got_bad,
         "units that pass the wrong instance's queue must change the result"
+    );
+}
+
+/// lane v9-otfast: wide fixed-width values (OpenTitan's 1600-bit keccak box) are held and addressed as stack planes (`Qn<L<25>, 1600>`,
+/// word-shift selects and slice writes) instead of heap `BitVec`s cloned per bit select; `CARC_NO_QBOX=1` (generation time) keeps the
+/// `BitVec`s. Native equals the interpreter (`CARC_XB_CHECK=1`) both ways; the source differs structurally.
+#[test]
+fn a_1600_bit_box_read_and_written_bit_by_bit() {
+    let _env = env_lock();
+    let name = "xspec_wide_box";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_QBOX", "1") };
+    let got_off = run_generated(&d, "xspec_wide_box_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_QBOX");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains("n=2 r1=") && got.1.contains('x'),
+        "{}",
+        got.1
+    );
+    assert!(
+        on.contains("Qn<L<25>, 1600>"),
+        "the 1600-bit values are not stack planes"
+    );
+    assert!(
+        !off.contains("Qn<L<25>, 1600>"),
+        "the switch left stack planes of 1600 bits"
+    );
+    assert!(
+        off.contains("BitVec::all_x(1600)"),
+        "the switch off has no BitVec locals"
     );
 }

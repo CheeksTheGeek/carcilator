@@ -731,3 +731,38 @@ fn known_operands_of_the_bitvec_operators_take_the_machine_word_path() {
     // wider than 128 bits: the vector path
     one::<L<3>, 129, u8, 8, L<3>, 130, L<3>, 129>(&mut r);
 }
+
+/// Lane v9-otfast: `Qn::sel` of a wide source (limbs above 2: word shifts) and `Qn::set_slice` into a wide destination (the limbs the
+/// source covers) equal `BitVec::sel` / `BitVec::set_slice` for every offset, in and out of range, at 1600 bits (OpenTitan's keccak state).
+#[test]
+fn wide_selects_and_slice_writes_equal_the_bitvec_ones() {
+    fn one<U: Pl, const W2: u32, const W: u32>(r: &mut Rng, all: bool) {
+        let n = if all { 2 * W } else { 400 };
+        for t in 0..n {
+            let ba = rand_bv(r, W);
+            let lsb = if all {
+                i64::from(t) - i64::from(W2) - 3
+            } else {
+                (r.next() % u64::from(W + 2 * W2 + 8)) as i64 - i64::from(W2) - 4
+            };
+            let q = Qn::<L<25>, W>::from_bv(&ba);
+            assert_eq!(
+                q.extract::<U, W2>(Some(lsb)).to_bv(),
+                ba.sel(lsb, W2),
+                "sel W={W} W2={W2} lsb={lsb}"
+            );
+            let bs = rand_bv(r, W2);
+            let mut want = ba.clone();
+            want.set_slice(lsb, &bs);
+            let got = q.set_slice(lsb, Qn::<U, W2>::from_bv(&bs)).to_bv();
+            assert_eq!(got, want, "set_slice W={W} W2={W2} lsb={lsb}");
+        }
+    }
+    let mut r = Rng(0x51ce_d00d_cafe_f00d);
+    one::<u8, 1, 1600>(&mut r, true);
+    one::<u64, 64, 1600>(&mut r, true);
+    one::<L<5>, 320, 1600>(&mut r, false);
+    one::<u128, 100, 1600>(&mut r, false);
+    one::<u64, 33, 1600>(&mut r, false);
+    one::<L<25>, 1600, 1600>(&mut r, false);
+}

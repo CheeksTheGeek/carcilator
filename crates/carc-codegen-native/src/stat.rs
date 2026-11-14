@@ -7729,6 +7729,53 @@ fn plan_with(
                 Ok(ivs)
             }
         };
+        // Where a refinement pays (lane v9-xfgate): the bits of each variable some unit of the design ever writes. A bit nobody
+        // writes keeps its initial X for ever, so a variable with such a bit outside the ranges of a cluster has its bitmap bit
+        // set for the whole run while the cluster's own bits are known: the narrowed test then sends the cluster down the
+        // fast branch every time and the whole variable's bit would send it down the slow one every time. A variable whose bits
+        // are all written is X only where a writer's result is, and then the narrowed test only turns the one data-dependent
+        // branch of the guard into two (EH1 hiperf: 2 435 guarded clusters, branch misses 37 -> 73 M, cycles +6 %).
+        // `CARC_XFIELD_ALL=1` (generation time) refines every variable as v9-xfield did.
+        let xf_written: HashMap<usize, Vec<(u64, u64)>> = {
+            let mut m: HashMap<usize, Vec<(u64, u64)>> = HashMap::new();
+            let da = &an.defs[top_def];
+            for un in da.units.iter() {
+                for set in [&un.writes, &un.writes_nba] {
+                    for a in set.iter() {
+                        if let carc_analyze::slots::SlotKind::Var(vv) = &da.slots.slots[a.slot].kind
+                        {
+                            m.entry(vv.index()).or_default().push((a.lo, a.hi));
+                        }
+                    }
+                }
+            }
+            m
+        };
+        let xf_all = std::env::var_os("CARC_XFIELD_ALL").is_some();
+        // Does some bit of `v` outside `ivs` stay unwritten by every unit (so its X never goes away)?
+        let xf_pays = |v: usize, ivs: &[(u64, u64)]| -> bool {
+            if xf_all {
+                return true;
+            }
+            let Some(qw) = crate::fast::qsplit_w(v).map(u64::from) else {
+                return true;
+            };
+            let words = qw.div_ceil(64) as usize;
+            let mut seen = vec![0u64; words];
+            let mut mark = |a: u64, b: u64| {
+                for bit in a..b.min(qw) {
+                    seen[(bit / 64) as usize] |= 1u64 << (bit % 64);
+                }
+            };
+            for &(a, b) in ivs {
+                mark(a, b);
+            }
+            for &(a, b) in xf_written.get(&v).map(Vec::as_slice).unwrap_or(&[]) {
+                mark(a, b);
+            }
+            let covered: u64 = seen.iter().map(|l| u64::from(l.count_ones())).sum();
+            covered < qw
+        };
         // The `u64` test of the unknown plane of `v` over `ivs`; `None` when the ranges cover the whole variable.
         let xf_test = |v: usize, ivs: &[(u64, u64)]| -> Option<String> {
             let qw = u64::from(crate::fast::qsplit_w(v)?);
@@ -8162,7 +8209,17 @@ fn plan_with(
                     if xlog && let Err(why) = &rg {
                         eprintln!("XFWHY {c} {v} ranges: {why}");
                     }
-                    if let Some(new) = rg.ok().and_then(|ivs| xf_test(v, &ivs)) {
+                    if let Some(new) = rg
+                        .ok()
+                        .filter(|ivs| xf_pays(v, ivs))
+                        .and_then(|ivs| xf_test(v, &ivs))
+                    {
+                        if xlog {
+                            eprintln!(
+                                "XFREF {c} {v} w={} {new}",
+                                crate::fast::qsplit_w(v).unwrap_or(0)
+                            );
+                        }
                         *gate.entry(byte).or_default() |= mask;
                         planes.push(new);
                         refined.push(n);

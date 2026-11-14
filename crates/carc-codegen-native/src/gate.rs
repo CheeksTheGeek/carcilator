@@ -135,9 +135,11 @@ pub(crate) enum Mode {
 }
 
 /// A design whose state is smaller than this many bytes (twice the 32 KB L1d: the stack, the arrays and the
-/// state's own sparse lines share it) gains nothing from folding wires, it only moves work: VeeR-EL2 (33.9 KB) is
-/// +3 % instructions with copies, +29 % with one-site expressions, so the default pass stays off there. Vortex
-/// mini is 96 KB, BlackParrot 1x1 192 KB (both gain).
+/// state's own sparse lines share it) gains little from folding wires, it mostly moves work (v8: VeeR-EL2 +3 % instructions
+/// with copies, +29 % with one-site expressions; v9-xfgate re-measured it at -0.1 % instructions, -2 % cycles, see
+/// [`mode_for_state_bytes`]). Vortex mini is 96 KB, BlackParrot 1x1 192 KB (both gain). `bitlane::fold_bit_lanes` reads this
+/// constant and [`HUGE_STATE_BYTES`] as well, but on [`crate::bitlane::state_estimate`] (the design's value bytes, a different
+/// measure); no other decision of the generator is keyed on the emitted state struct.
 pub(crate) const BIG_STATE_BYTES: usize = 64 * 1024;
 
 /// Above this (chosen between BlackParrot 1x1, 192 KB, which gains, and OpenTitan, 397 KB, which loses; two points)
@@ -162,16 +164,25 @@ thread_local! {
     static MODE: std::cell::Cell<Mode> = const { std::cell::Cell::new(Mode::Off) };
 }
 
+/// The default mode of a design whose state struct has `n` bytes (as [`state_bytes`] counts them).
+///
+/// Measured in lane v9-xfgate (LRM default four-state unless marked `2s`; cycles min of 11 interleaved runs, Big against Off, same
+/// generator): E902 21.7 KB +1.7 % (+0.55 % instructions); EL2 47.6 KB -2.1 % (2s, 32.3 KB: -2.7 %); EH1 asic 2s 55.6 KB +3.2 %
+/// (-0.6 % instructions); EH1 hiperf 75.9 KB and EH2 asic 96.8 KB win clearly (EH2 asic 17.19 -> 13.76 G). Below 64 KB the sign
+/// of the cycles is not monotone in the size (a +-3 % layout lottery on instruction counts that differ by under 1 %), so the
+/// threshold stays where the clear wins start.
+pub(crate) fn mode_for_state_bytes(n: usize) -> Mode {
+    if (BIG_STATE_BYTES..=HUGE_STATE_BYTES).contains(&n) {
+        Mode::Big
+    } else {
+        Mode::Off
+    }
+}
+
 /// Choose the mode of this design: the environment wins, else [`Mode::Big`] when `state_bytes` (the state struct of
 /// the design as first emitted) exceeds [`BIG_STATE_BYTES`].
 pub(crate) fn decide(state_bytes: usize) -> Mode {
-    let m = requested().unwrap_or(
-        if (BIG_STATE_BYTES..=HUGE_STATE_BYTES).contains(&state_bytes) {
-            Mode::Big
-        } else {
-            Mode::Off
-        },
-    );
+    let m = requested().unwrap_or(mode_for_state_bytes(state_bytes));
     if std::env::var_os("CARC_GATE_CENSUS").is_some() {
         eprintln!("carc-gate: state {state_bytes} bytes, mode {m:?}");
     }
@@ -580,5 +591,32 @@ mod tests {
         let cx32 = cx8.replace("[u8; 10]", "[u32; 10]");
         assert_eq!(state_bytes(cx8), 41);
         assert_eq!(state_bytes(cx8), state_bytes(&cx32));
+    }
+
+    /// The state size is the logical state: the value planes, the wide variables and the X-present bookkeeping, not the cold
+    /// unknown planes and not the encoding of a counter. v9-dlayout narrowed `cx` and EH1 hiperf (75.9 KB) fell under the
+    /// threshold; the pass went off and the design lost 17 % (v9-hpreg).
+    #[test]
+    fn the_mode_follows_the_logical_state_not_the_field_encoding() {
+        let body = |cx: &str, qx: &str| {
+            format!(
+                "pub struct D0 {{\n    pub qv0: u64,\n    pub qv1: [u32; 4000],\n    pub xb: [u8; 4096],\n    pub cx: [{cx}; 9000],\n    pub qx0: {qx},\n    pub nx1: [u64; 1000],\n}}\n"
+            )
+        };
+        let wide = body("u32", "u64");
+        for s in [body("u8", "u64"), body("u16", "u64"), body("u32", "u8")] {
+            assert_eq!(state_bytes(&s), state_bytes(&wide));
+        }
+        // 8 + 16 000 + 4 096 + 36 000
+        assert_eq!(state_bytes(&wide), 56_104);
+        // the sizes of the measured designs (E902, EL2 four-state, EH1 hiperf, EH2 asic, BlackParrot, OpenTitan)
+        let modes: Vec<Mode> = [21_669, 47_594, 75_878, 96_803, 192_000, 397_000]
+            .into_iter()
+            .map(mode_for_state_bytes)
+            .collect();
+        assert_eq!(
+            modes,
+            [Mode::Off, Mode::Off, Mode::Big, Mode::Big, Mode::Big, Mode::Off]
+        );
     }
 }

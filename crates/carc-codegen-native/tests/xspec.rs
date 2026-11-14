@@ -2818,6 +2818,48 @@ fn field_grain_guards_test_the_read_bits_of_the_unknown_plane() {
     }
 }
 
+/// Lane v9-xfgate: the narrowed guard is only emitted for a variable with a bit that no unit writes (`xf_pays`): X in such a bit
+/// stays for the whole run, so the whole-variable test is wrong every time and the narrowed one right every time. A variable
+/// whose bits are all written keeps the single bitmap test (EH1 hiperf: the narrowed test of 2 435 such clusters took the branch
+/// misses from 37 to 73 M). `xfield_wr.sv`: `fw` fully written, `pw` with bits nobody writes. `CARC_XFIELD_ALL=1` refines both.
+#[test]
+fn field_grain_guards_are_emitted_only_where_a_bit_is_never_written() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_XFIELD");
+        std::env::remove_var("CARC_XFIELD_ALL");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    let masked = |src: &str| src.matches(" as u64) & 0x").count() + src.matches("] & 0x").count();
+    let out = reducer_locked("xfield_wr", true);
+    let by_default = last_source();
+    unsafe { std::env::set_var("CARC_XFIELD_ALL", "1") };
+    let out_all = reducer_locked("xfield_wr", true);
+    let all = last_source();
+    unsafe { std::env::set_var("CARC_NO_XFIELD", "1") };
+    let _ = reducer_locked("xfield_wr", true);
+    let none = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_XFIELD");
+        std::env::remove_var("CARC_XFIELD_ALL");
+        std::env::remove_var("CARC_CLUSTER");
+    }
+    assert_eq!(out, out_all, "the criterion changes the output");
+    assert!(
+        masked(&by_default) > masked(&none),
+        "no narrowed test for the variable with unwritten bits: {} against {}",
+        masked(&by_default),
+        masked(&none)
+    );
+    assert!(
+        masked(&by_default) < masked(&all),
+        "the fully written variable is narrowed too: {} default, {} refining every variable",
+        masked(&by_default),
+        masked(&all)
+    );
+}
+
 /// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
 /// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
 /// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.

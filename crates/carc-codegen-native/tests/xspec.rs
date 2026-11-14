@@ -2889,6 +2889,24 @@ fn wide_four_state_variables_are_sliced_by_reader() {
         with > without,
         "{with} piece compares with the rule, {without} without it"
     );
+    // clusters of eight steps: `ra` and `rb` read `wv` before a later writer of it in the same cluster (self marks): the pieces
+    // the cluster itself reads stay marks of the cluster (`CARC_NO_SLICE_SELF=1` keeps the whole-variable self mark)
+    unsafe { std::env::set_var("CARC_CLUSTER", "8") };
+    let out8 = reducer_locked("slice_quad", true);
+    let with8 = sliced(&last_source());
+    unsafe { std::env::set_var("CARC_NO_SLICE_SELF", "1") };
+    let out8_off = reducer_locked("slice_quad", true);
+    let without8 = sliced(&last_source());
+    unsafe {
+        std::env::remove_var("CARC_NO_SLICE_SELF");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    assert_eq!(out8, out8_off, "the self rule changes the output");
+    assert_eq!(out, out8, "the clustering changes the output");
+    assert!(
+        with8 > without8,
+        "{with8} piece compares with the self rule, {without8} without it"
+    );
     unsafe { std::env::set_var("CARC_SLICE_QUAD_UNSAFE", "noxgroup") };
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slice_quad.sv");
     let d = elaborate_with(&path, true, false);

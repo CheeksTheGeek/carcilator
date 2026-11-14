@@ -9260,6 +9260,7 @@ fn plan_with(
             Some(out)
         };
         let narrow_cmp = std::env::var_os("CARC_NO_NARROW_CMP").is_none();
+        let slice_self = std::env::var_os("CARC_NO_SLICE_SELF").is_none();
         // (number of reader bits, whether every reader cluster comes after `c`) of a mark set
         let rdinfo = |parts: &BTreeMap<(&str, usize), u64>, c: usize| -> (u32, bool) {
             let n = parts.values().map(|m| m.count_ones()).sum();
@@ -9433,10 +9434,13 @@ fn plan_with(
                 > = BTreeMap::new();
                 for (j, v) in outs.iter().enumerate() {
                     let mut parts = marks_parts(*v, Some(c));
+                    // (lane v9-bpx, `CARC_NO_SLICE_SELF=1` off: a variable the cluster reads before a later writer of it is sliced
+                    // too; the cluster is then a reader of the pieces it reads itself, so it runs again only when one of those changed)
                     if let Some(pcs) = slice_info.get(v)
                         && late
-                        && !self_remark(*v)
+                        && (!self_remark(*v) || slice_self)
                     {
+                        let selfr = self_remark(*v);
                         // the bytes this cluster can write (None: all of them)
                         let size = pcs.last().map_or(0, |p| p.b1);
                         let unit: u64 = if bit_pieces && nat_top[v] <= 128 {
@@ -9471,7 +9475,7 @@ fn plan_with(
                                 .map(|(k, m)| (*k, *m))
                                 .collect();
                             for &r in &p.readers {
-                                if r != c {
+                                if r != c || selfr {
                                     *pp.entry(("dm", r / 64)).or_default() |= 1u64 << (r % 64);
                                 }
                             }

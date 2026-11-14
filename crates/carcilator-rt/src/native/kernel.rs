@@ -128,6 +128,35 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
     }
 }
 
+/// A watched whole four-state variable of `width` (1 to 64) bits held as one packed two-plane field
+/// (value plane below, unknown plane above): [`term_cell`] without building a `BitVec`. The term is
+/// a narrow (`n4`) one, whose remembered value lives in `lv` and `lu`; `last` is a placeholder.
+#[inline]
+pub fn term_q(cell: u32, edge: Edge, width: u32, packed: u128) -> Term {
+    let m = if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    };
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge,
+        last: BitVec::placeholder(),
+        fast: false,
+        lv: u128::from((packed as u64) & m),
+        n4: true,
+        lu: ((packed >> width) as u64) & m,
+        nw: width,
+        lval: None,
+        steps: None,
+        get: None,
+        guard: None,
+        ev: false,
+    }
+}
+
 /// A watched whole two-state variable of at most 128 bits, currently `now`.
 pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
     Term {
@@ -394,6 +423,16 @@ fn term_hit(old: &Term, cur: &Term) -> bool {
             Edge::Change => n != o,
             Edge::Pos => (o & 1) == 0 && (n & 1) == 1,
             Edge::Neg => (o & 1) == 1 && (n & 1) == 0,
+        };
+    }
+    // two whole narrow four-state terms: their values are the planes (`term_q` keeps no `last`)
+    if old.n4 && cur.n4 && old.width == 0 && cur.width == 0 && old.nw == cur.nw {
+        let (ov, ou, nv, nu) = (old.lv as u64, old.lu, cur.lv as u64, cur.lu);
+        let (o, n) = (plane_bit0(ov, ou), plane_bit0(nv, nu));
+        return match cur.edge {
+            Edge::Change => (ov, ou) != (nv, nu),
+            Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
+            Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
         };
     }
     let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
@@ -2070,6 +2109,20 @@ impl<W> Kernel<W> {
     /// A store changed `cell` (now `now`): wake the threads whose terms fire.
     pub fn notify(&mut self, cell: u32, now: &BitVec) {
         self.notify_now(cell, Now::Big(now));
+    }
+
+    /// [`Kernel::notify`] for a four-state variable of `width` (1 to 64) bits held as one packed
+    /// two-plane field (value plane below, unknown plane above): no `BitVec` is built unless the
+    /// value has an unknown bit (a value without one is told as the two-state value it is).
+    #[inline]
+    pub fn notify_q(&mut self, cell: u32, width: u32, packed: u128) {
+        if (packed >> width) == 0 {
+            self.notify_now(cell, Now::Small(width, packed));
+        } else {
+            let m = (1u128 << width) - 1;
+            let b = super::quad::Q::new(width, packed & m, packed >> width).to_bv();
+            self.notify_now(cell, Now::Big(&b));
+        }
     }
 
     /// [`Kernel::notify`] for a variable that is not a bit vector (the whole new value).

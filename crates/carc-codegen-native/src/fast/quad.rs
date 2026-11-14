@@ -1524,8 +1524,8 @@ impl Fast<'_> {
         let mut after = String::new();
         let _ = writeln!(
             after,
-            "if k.watched({v}) {{ k.notify({v}, &{}); }}",
-            qf_bv(w, &x)
+            "if k.watched({v}) {{ {} }}",
+            qf_notify(v as u32, w, &x)
         );
         if np_synced(o.index(), v) {
             let _ = writeln!(after, "{pre}.np{v} = {pre}.v{v};");

@@ -348,6 +348,21 @@ pub(crate) fn bv_of(w: u32, place: &str) -> String {
 }
 
 /// The `BitVec` of the two-plane field `place` of logical width `qw` (see [`qf_phys`]).
+/// Testbench kernel path (v9-tbkern): the waiters and notifications of a narrow four-state variable are told
+/// from the packed planes, with no `BitVec` built per clock edge. `CARC_NO_TBQ=1` restores the `BitVec`s.
+pub(crate) fn tbq_on() -> bool {
+    std::env::var_os("CARC_NO_TBQ").is_none()
+}
+
+/// The notification statement of a four-state variable of logical width `qw` held as the packed field `place`.
+pub(crate) fn qf_notify(cell: u32, qw: u32, place: &str) -> String {
+    if tbq_on() && qw <= MAX_QUAD {
+        format!("k.notify_q({cell}, {qw}, {place} as u128);")
+    } else {
+        format!("k.notify({cell}, &{});", qf_bv(qw, place))
+    }
+}
+
 pub(crate) fn qf_bv(qw: u32, place: &str) -> String {
     if qw > MAX_QUAD {
         format!("carcilator_rt::native::quad::bvq_wide({qw}, &{place})")
@@ -8726,10 +8741,19 @@ impl<'a> Fast<'a> {
                 if *pre != self.st {
                     return unsup("event control on a child-instance variable");
                 }
-                let cell = qf_bv(l.root_w, &self.root_expr(&l.root, false));
+                let place = self.root_expr(&l.root, false);
+                let cell = qf_bv(l.root_w, &place);
                 match l.off {
                     Off::Const(0) if l.w == l.root_w => {
-                        let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
+                        if tbq_on() && l.root_w <= MAX_QUAD {
+                            let _ = writeln!(
+                                s,
+                                "terms.push(term_q({v}, {edge}, {}, {place} as u128));",
+                                l.root_w
+                            );
+                        } else {
+                            let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
+                        }
                     }
                     Off::Const(o) => {
                         let _ = writeln!(

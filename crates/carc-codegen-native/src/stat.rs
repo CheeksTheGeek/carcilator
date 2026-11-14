@@ -389,6 +389,10 @@ struct FastCl {
     /// Some inlined body can leave for its four-state body (`Fast::bail`): the branch is abandoned there (`bail`)
     /// and the cluster's guarded slow sequence runs from its start (every output marked changed).
     bail: bool,
+    /// Field-grain tests (lane v9-xfield): the bitmap bits of the variables whose bit tests became plane tests, and the `u64`
+    /// plane tests or-ed. The guard tests the bitmap bits of every variable it names first (one counter load), and only when one is
+    /// set the plane tests and the remaining tests.
+    xf: Option<(BTreeMap<usize, u8>, String)>,
 }
 
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
@@ -7627,6 +7631,84 @@ fn plan_with(
             }
             (!duals.is_empty()).then_some((duals, tests, any_bail))
         };
+        // ---- field-grain X guard (lane v9-xfield, default on, `CARC_NO_XFIELD=1` off): the guard of a cluster tests, for a
+        // variable it only reads, the unknown plane over the bits its units read (constant part selects and struct fields of
+        // the footprint's narrowed read sets) instead of the one X-present bit of the whole variable. LRM 6.8 / 11.4.12:
+        // a result is X only when an operand bit it depends on is X or Z, so a reader of known bits of a variable whose
+        // other bits are X has a known result. The test reads the plane itself, so it cannot say "known" when a read bit holds X
+        // or Z, whatever the bitmap says; it says "maybe X" for the bits of every read range, never fewer.
+        // The bits the units of steps `lo..hi` read or write of variable `v` (the narrowed read sets of the analysis, the
+        // write intervals; a dynamic select gives the interval of its static prefix, a superset); `Err(why)` when a unit
+        // reads it whole or the sets do not say, or a step is not a unit of the top instance.
+        let xf_ranges = |lo: usize, hi: usize, v: usize| -> Result<Vec<(u64, u64)>, &'static str> {
+            let mut ivs: Vec<(u64, u64)> = Vec::new();
+            for st in dsteps.iter().take(hi).skip(lo) {
+                let CombStep::Unit(u) = st else {
+                    return Err("step is not a unit");
+                };
+                let inst = &insts[&u.inst];
+                if inst.def != top_def {
+                    return Err("child instance");
+                }
+                let da = &an.defs[inst.def];
+                let un = &da.units[u.unit];
+                let of_var = |set: &carc_analyze::AccessSet| -> Vec<(u64, u64)> {
+                    set.iter()
+                        .filter(|a| {
+                            matches!(&da.slots.slots[a.slot].kind,
+                                carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
+                        })
+                        .map(|a| (a.lo, a.hi))
+                        .collect()
+                };
+                ivs.extend(of_var(&un.writes));
+                if of_var(&un.reads).is_empty() {
+                    continue;
+                }
+                let narrow = un.reads_narrow.as_ref().map(of_var).unwrap_or_default();
+                if narrow.is_empty() {
+                    return Err("reads the whole variable");
+                }
+                ivs.extend(narrow);
+            }
+            if ivs.is_empty() {
+                Err("no access")
+            } else {
+                Ok(ivs)
+            }
+        };
+        // The `u64` test of the unknown plane of `v` over `ivs`; `None` when the ranges cover the whole variable.
+        let xf_test = |v: usize, ivs: &[(u64, u64)]| -> Option<String> {
+            let qw = u64::from(crate::fast::qsplit_w(v)?);
+            let mut limbs = vec![0u64; qw.div_ceil(64) as usize];
+            for &(a, b) in ivs {
+                for bit in a..b.min(qw) {
+                    limbs[(bit / 64) as usize] |= 1u64 << (bit % 64);
+                }
+            }
+            let covered: u64 = limbs.iter().map(|l| u64::from(l.count_ones())).sum();
+            if covered >= qw || covered == 0 {
+                return None;
+            }
+            // (`CARC_XFIELD_UNSAFE=lowbit`, UNSOUND, for the reducer that proves the test matters: only the lowest read bit is tested)
+            if std::env::var("CARC_XFIELD_UNSAFE").is_ok_and(|x| x == "lowbit") {
+                let first = limbs.iter().position(|l| *l != 0)?;
+                let low = limbs[first] & limbs[first].wrapping_neg();
+                limbs.iter_mut().for_each(|l| *l = 0);
+                limbs[first] = low;
+            }
+            Some(if qw <= u64::from(crate::fast::MAX_QUAD) {
+                format!("((s.qx{v} as u64) & {:#x}u64)", limbs[0])
+            } else {
+                let terms: Vec<String> = limbs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| **m != 0)
+                    .map(|(i, m)| format!("(s.qx{v}[{i}] & {m:#x}u64)"))
+                    .collect();
+                format!("({})", terms.join(" | "))
+            })
+        };
         let mut stats = [0usize; 12];
         let mut part_ios: HashMap<(usize, usize), Option<crate::fuse::PartIo>> = HashMap::new();
         let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
@@ -7980,6 +8062,75 @@ fn plan_with(
                     }
                 }
             }
+            let mut xf: Option<(BTreeMap<usize, u8>, String)> = None;
+            // field-grain guard (see `xf_ranges`): an input of the cluster, or a clean output it stores in part: the plane is
+            // tested over the bits the steps read or write. A store of known bits into a plane that is zero over the stored bits
+            // leaves the whole plane as it was, so a clean output needs no more than that (the bits it does not touch may stay X).
+            // The narrowed tests run only when a bitmap bit of a variable the guard names is set (`FastCl::xf`): while none is
+            // (the common case) the guard costs the one counter load, as before, and not a plane load per variable.
+            if std::env::var_os("CARC_NO_XFIELD").is_none() {
+                let mut refined: Vec<usize> = Vec::new();
+                let mut gate: BTreeMap<usize, u8> = BTreeMap::new();
+                let mut planes: Vec<String> = Vec::new();
+                for (n, t) in tests.iter().enumerate() {
+                    let xlog = std::env::var("CARC_XFIELD_LOG").is_ok_and(|x| x == "2");
+                    let (Some(v), isb) = (t.0, t.2) else {
+                        continue;
+                    };
+                    if !isb {
+                        if xlog {
+                            eprintln!(
+                                "XFWHY {c} {v} not a bit test: {}",
+                                t.1.chars().take(60).collect::<String>()
+                            );
+                        }
+                        continue;
+                    }
+                    if (marks.contains(&v) && !clean.contains(&v))
+                        || dset_all.contains(&v)
+                        || locals.contains(&v)
+                        || crate::fast::xb_test("s", v).as_ref() != Some(&t.1)
+                    {
+                        if xlog {
+                            eprintln!(
+                                "XFWHY {c} {v} excluded clean={} marks={} dset={} locals={} nobit={}",
+                                clean.contains(&v),
+                                marks.contains(&v),
+                                dset_all.contains(&v),
+                                locals.contains(&v),
+                                crate::fast::xb_test("s", v).as_ref() != Some(&t.1)
+                            );
+                        }
+                        continue;
+                    }
+                    let Some((byte, mask)) = crate::fast::xb_byte_mask(v) else {
+                        continue;
+                    };
+                    let rg = xf_ranges(lo, hi, v);
+                    if xlog && let Err(why) = &rg {
+                        eprintln!("XFWHY {c} {v} ranges: {why}");
+                    }
+                    if let Some(new) = rg.ok().and_then(|ivs| xf_test(v, &ivs)) {
+                        *gate.entry(byte).or_default() |= mask;
+                        planes.push(new);
+                        refined.push(n);
+                    }
+                }
+                if !refined.is_empty() {
+                    for &n in &refined {
+                        tests[n].1 = "0u64".to_string();
+                        tests[n].2 = false;
+                    }
+                    if std::env::var_os("CARC_XFIELD_LOG").is_some() {
+                        eprintln!(
+                            "XFIELD cluster {c}: {} of {} bit tests narrowed",
+                            refined.len(),
+                            tests.iter().filter(|t| t.2).count() + refined.len()
+                        );
+                    }
+                    xf = Some((gate, planes.join(" | ")));
+                }
+            }
             let mut strip_set = dset.clone();
             strip_set.extend(clean.iter().copied());
             // a body that leaves for its four-state body abandons the whole branch instead (`bail`)
@@ -8034,6 +8185,7 @@ fn plan_with(
                     clean
                 },
                 bail: any_bail,
+                xf,
             });
         }
         // ---- writer-set unit marks (`UmPlan`): OFF unless `CARC_UMARK=1` (measured: no profile-free choice of the clusters
@@ -9834,6 +9986,7 @@ fn plan_with(
                             &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
                             &|us| xq_guard(&dual_info, tdef, us),
                             &|v| xchg.contains(&v),
+                            &crate::fast::plane_x,
                         )
                     )
                 } else {
@@ -9983,10 +10136,30 @@ fn plan_with(
                         _ => other.push(t.clone()),
                     }
                 }
-                if !bits.is_empty() {
-                    guard.push(xs.any(&bits));
+                if let Some((gate, planes)) = &plan.xf {
+                    // field-grain tests (`xf_ranges`): one counter load of the bitmap bits of every variable the guard names; when
+                    // it is zero the cluster is fast, as before; when not, the plane tests over the read bits decide
+                    let mut all = bits.clone();
+                    for (b, m) in gate {
+                        *all.entry(*b).or_default() |= *m;
+                    }
+                    let mut inner: Vec<String> = Vec::new();
+                    if !bits.is_empty() {
+                        inner.push(crate::fast::xb_any("s", &bits));
+                    }
+                    inner.extend(other);
+                    inner.push(planes.clone());
+                    guard.push(format!(
+                        "(if {} != 0 {{ {} }} else {{ 0u64 }})",
+                        xs.any(&all),
+                        inner.join(" | ")
+                    ));
+                } else {
+                    if !bits.is_empty() {
+                        guard.push(xs.any(&bits));
+                    }
+                    guard.extend(other);
                 }
-                guard.extend(other);
                 if probe_floor("noguard") {
                     guard.clear();
                 }
@@ -9998,6 +10171,54 @@ fn plan_with(
                             eprintln!(
                                 "XCLVAR {v} {}",
                                 d.defs[top_def].vars[carc_ir::VarId::new(*v)].name
+                            );
+                            // `XCLRD <cluster> <var> <lo-hi,..|W>`: the bits of the variable the cluster's units read
+                            // (constant selects narrowed, `W` = the whole variable or not known), lane v9-xfield
+                            let mut ivs: Vec<(u64, u64)> = Vec::new();
+                            let mut whole = false;
+                            for st in dsteps.iter().take(hi).skip(lo) {
+                                for u in st.units() {
+                                    let inst = &insts[&u.inst];
+                                    if inst.def != top_def {
+                                        whole = true;
+                                        break;
+                                    }
+                                    let da = &an.defs[inst.def];
+                                    let un = &da.units[u.unit];
+                                    let of_var =
+                                        |set: &carc_analyze::AccessSet| -> Vec<(u64, u64)> {
+                                            set.iter()
+                                            .filter(|a| {
+                                                matches!(&da.slots.slots[a.slot].kind,
+                                                    carc_analyze::slots::SlotKind::Var(vv) if vv.index() == *v)
+                                            })
+                                            .map(|a| (a.lo, a.hi))
+                                            .collect()
+                                        };
+                                    if of_var(&un.reads).is_empty() {
+                                        continue;
+                                    }
+                                    let narrow =
+                                        un.reads_narrow.as_ref().map(of_var).unwrap_or_default();
+                                    if narrow.is_empty() {
+                                        whole = true;
+                                        break;
+                                    }
+                                    ivs.extend(narrow);
+                                }
+                            }
+                            ivs.sort_unstable();
+                            ivs.dedup();
+                            eprintln!(
+                                "XCLRD {c} {v} {}",
+                                if whole || ivs.is_empty() {
+                                    "W".to_string()
+                                } else {
+                                    ivs.iter()
+                                        .map(|(a, b)| format!("{a}-{b}"))
+                                        .collect::<Vec<_>>()
+                                        .join(",")
+                                }
                             );
                         }
                     }
@@ -10225,6 +10446,7 @@ fn plan_with(
                             &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
                             &|us| xq_guard(&dual_info, tdef, us),
                             &|_| false,
+                            &|_| None,
                         )
                     } else {
                         seq
@@ -11339,6 +11561,35 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             tab.join(", ")
         );
         xcm.push_str("    xcensus(s);\n");
+        // lane v9-xfield: the unknown planes of the variables whose bit is set, OR-ed over the samples (`XCMASK` at exit)
+        let ents: Vec<String> = crate::fast::qsplit_vars()
+            .iter()
+            .filter_map(|(v, qw)| {
+                let b = crate::fast::xbit(*v)?;
+                let limbs = if *qw > crate::fast::MAX_QUAD {
+                    format!("&s.qx{v}[..]")
+                } else {
+                    format!("&[s.qx{v} as u64, ((s.qx{v} as u128) >> 64) as u64]")
+                };
+                Some(format!(
+                    "    if s.xb[{}] >> {} & 1 != 0 {{ carcilator_rt::native::quad::xc_mask({b}, {limbs}); }}\n",
+                    b >> 3,
+                    b & 7
+                ))
+            })
+            .collect();
+        let mut calls = String::new();
+        for (k, c) in ents.chunks(256).enumerate() {
+            let _ = writeln!(
+                code,
+                "#[inline(never)]\nfn xcm{k}(s: &D{tdi}) {{\n{}}}",
+                c.concat()
+            );
+            let _ = writeln!(calls, "    xcm{k}(s);");
+        }
+        xcm.push_str(&format!(
+            "    if carcilator_rt::native::quad::xc_want() {{\n{calls}    }}\n"
+        ));
     }
     // The comb/ico functions that contain settle loops take the kernel; keep one signature.
     let comb_fn = format!(

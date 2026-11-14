@@ -2706,6 +2706,52 @@ fn powers_of_known_operands_have_fast_bodies() {
     }
 }
 
+/// Lane v9-xfield: a cluster that only reads known bits of a variable whose other bits are X tests the unknown plane over the
+/// bits it reads (`xf_ranges` / `xf_test` in `stat.rs`), not the one X-present bit of the whole variable. `xfield.sv`: a packed
+/// struct with a never-written field, a vector whose upper half is never written and whose written half turns X in some cycles,
+/// a 96-bit variable (limbs). Native equals the interpreter with `CARC_XB_CHECK=1`; the source holds the plane-masked tests, and
+/// `CARC_NO_XFIELD=1` gives the same output with none; `CARC_XFIELD_UNSAFE=lowbit` (only the lowest read bit is tested) loses
+/// the X of `m[5]`, so the output differs from the interpreter's.
+#[test]
+fn field_grain_guards_test_the_read_bits_of_the_unknown_plane() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_XFIELD");
+        std::env::remove_var("CARC_XFIELD_UNSAFE");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    let out = reducer_locked("xfield", true);
+    // the fields and bits that are known stay known, the others are x
+    assert!(out.contains("ra=") && out.contains("rb=00xx"), "{out}");
+    assert!(out.contains("rw1="), "{out}");
+    let masked = |src: &str| src.matches(" as u64) & 0x").count() + src.matches("] & 0x").count();
+    let with = masked(&last_source());
+    unsafe { std::env::set_var("CARC_NO_XFIELD", "1") };
+    let out_off = reducer_locked("xfield", true);
+    let without = masked(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_XFIELD") };
+    assert_eq!(out, out_off, "the rule changes the output");
+    assert!(
+        with > without,
+        "{with} plane-masked guard tests with the rule, {without} without it"
+    );
+    unsafe { std::env::set_var("CARC_XFIELD_UNSAFE", "lowbit") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xfield.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "xfield_unsafe")
+    }));
+    unsafe {
+        std::env::remove_var("CARC_XFIELD_UNSAFE");
+        std::env::remove_var("CARC_CLUSTER");
+    }
+    if let Ok(got) = got {
+        assert_ne!(want, got, "the unsound field guard changed nothing");
+    }
+}
+
 /// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
 /// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
 /// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.

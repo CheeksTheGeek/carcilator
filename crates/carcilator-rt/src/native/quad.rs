@@ -1157,6 +1157,8 @@ static XS_CL: [std::sync::atomic::AtomicU64; 2 * XS_NCL] =
 const XS_NCL: usize = 1 << 15;
 static XS_CLV: std::sync::Mutex<Option<std::collections::HashMap<(usize, u64), u64>>> =
     std::sync::Mutex::new(None);
+type ClSets = std::collections::HashMap<(usize, Vec<u64>), u64>;
+static XS_CLSET: std::sync::Mutex<Option<ClSets>> = std::sync::Mutex::new(None);
 
 /// `CARC_XCL_STATS` (generation time): cluster `c` took its fast branch.
 pub fn xs_cl_fast(c: usize) {
@@ -1175,6 +1177,14 @@ pub fn xs_cl_bail(c: usize) {
 /// variable or test, whether it fired): every one that fired is counted against the cluster.
 pub fn xs_cl_slow(c: usize, items: &[(u64, bool)]) {
     XS_CL[(c & (XS_NCL - 1)) * 2 + 1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    {
+        // lane v9-xfield: the joint set of variables that fired in this slow run (`XCLSET` at exit)
+        let key: Vec<u64> = items.iter().filter(|x| x.1).map(|x| x.0).collect();
+        let mut g = XS_CLSET.lock().unwrap();
+        *g.get_or_insert_with(Default::default)
+            .entry((c, key))
+            .or_insert(0) += 1;
+    }
     let mut g = XS_CLV.lock().unwrap();
     let m = g.get_or_insert_with(Default::default);
     for (k, on) in items {
@@ -1233,6 +1243,12 @@ fn xs_cl_dump() {
         let b = b.load(Relaxed);
         if b > 0 {
             eprintln!("CARC_XCL bail cluster={c} bails={b}");
+        }
+    }
+    if let Some(m) = XS_CLSET.lock().unwrap().as_ref() {
+        for ((c, k), n) in m {
+            let ks: Vec<String> = k.iter().map(|x| x.to_string()).collect();
+            eprintln!("XCLSET {c} {n} {}", ks.join(","));
         }
     }
     let g = XS_CLV.lock().unwrap();
@@ -1510,7 +1526,48 @@ pub fn xc_sample(xb: &[u8], names: &'static [&'static str]) {
     }
 }
 
+static XCM: std::sync::Mutex<Option<std::collections::HashMap<usize, Vec<u64>>>> =
+    std::sync::Mutex::new(None);
+
+static XCW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `CARC_XCENSUS` (lane v9-xfield): is this sample one whose unknown planes are OR-ed (from `CARC_XC_FROM` on, every
+/// `CARC_XC_EVERY`-th sample)?
+pub fn xc_want() -> bool {
+    static CFG: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
+    let (from, every) = *CFG.get_or_init(|| {
+        let g = |k: &str, d: u64| {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d)
+        };
+        (g("CARC_XC_FROM", 0), g("CARC_XC_EVERY", 1).max(1))
+    });
+    let n = XCW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    n >= from && (n - from).is_multiple_of(every)
+}
+
+/// `CARC_XCENSUS` (lane v9-xfield): the unknown plane of the variable of bit `b`, OR-ed over the samples from `CARC_XC_FROM` on.
+pub fn xc_mask(b: usize, limbs: &[u64]) {
+    let mut g = XCM.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(Default::default);
+    let e = m.entry(b).or_insert_with(|| vec![0; limbs.len()]);
+    for (a, l) in e.iter_mut().zip(limbs) {
+        *a |= *l;
+    }
+}
+
 fn xc_dump() {
+    if let Some(m) = XCM.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let g = XC.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = g.as_ref() {
+            for (b, l) in m {
+                let hex: Vec<String> = l.iter().map(|x| format!("{x:x}")).collect();
+                eprintln!("XCMASK {} {}", c.names[*b], hex.join(","));
+            }
+        }
+    }
     let g = XC.lock().unwrap_or_else(|e| e.into_inner());
     let Some(c) = g.as_ref() else { return };
     eprintln!(

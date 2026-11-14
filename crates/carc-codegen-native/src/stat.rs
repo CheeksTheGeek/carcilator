@@ -11708,6 +11708,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let mut alias_s = String::new();
     // lane v9-trig: trigger -> its position in the vector sampler's run
     let mut vec_slow: HashMap<usize, String> = HashMap::new();
+    let mut vec_moved: Vec<(usize, String)> = Vec::new();
     let vec_pos: HashMap<usize, usize> = if vec_active {
         trig_vec[..trig_nv]
             .iter()
@@ -11805,7 +11806,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         if mentions_any(&cur, &moved_by_static, moved_by_static_keyed) {
             match tgb_d {
                 Some(b) => tg_moved.entry(b).or_default().push(ne.clone()),
-                None => round_checks.push(ne.clone()),
+                None => {
+                    if let Some(j) = vec_pos.get(&ti) {
+                        // (checked by `rmvv`, sixteen at a time)
+                        vec_moved.push((*j, ne.clone()));
+                    } else {
+                        round_checks.push(ne.clone());
+                    }
+                }
             }
             if sparse_on {
                 match tgb {
@@ -13494,6 +13502,34 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     // Can the static units themselves move a trigger source (derived clocks)?
     // `CARC_OLD_ROUNDS=1`: sample again after every round that can move a trigger source, whether
     // or not one moved (the behaviour before the precise check), for an A/B run of one binary.
+    if !vec_moved.is_empty() {
+        let mut mask = vec![0u8; trig_nv];
+        for (j, _) in &vec_moved {
+            mask[*j] = 0xff;
+        }
+        let mut chunks = String::new();
+        for c in 0..trig_nv / 16 {
+            if mask[c * 16..c * 16 + 16].iter().any(|m| *m != 0) {
+                let o = c * 16;
+                let _ = write!(
+                    chunks,
+                    "{}carcilator_rt::native::trigv::moved16(b.add(oqv + {o}), b.add(oqx + {o}), b.add(otp + {o}), TVMOV.as_ptr().add({o}))",
+                    if chunks.is_empty() { "" } else { " || " }
+                );
+            }
+        }
+        let scalar: Vec<&str> = vec_moved.iter().map(|(_, ne)| ne.as_str()).collect();
+        let ms: Vec<String> = mask.iter().map(u8::to_string).collect();
+        let _ = write!(
+            code,
+            "static TVMOV: [u8; {nv}] = [{ms}];\n#[inline(never)]\nfn rmvv(s: &D{tdi}) -> bool {{\n    if s.tvk == 1 {{\n        let (oqv, oqx, otp) = (s.tvq as usize, s.tvx as usize, s.tvt as usize);\n        let b = (s as *const D{tdi}).cast::<u8>();\n        unsafe {{ {chunks} }}\n    }} else {{\n        {sc}\n    }}\n}}\n\n",
+            nv = trig_nv,
+            ms = ms.join(", "),
+            sc = scalar.join(" || ")
+        );
+        functions += 1;
+        round_checks.push("rmvv(s)".to_string());
+    }
     let round_check = if round_checks.is_empty() {
         "false".to_string()
     } else if std::env::var_os("CARC_OLD_ROUNDS").is_some() {

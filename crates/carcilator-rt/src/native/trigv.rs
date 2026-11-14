@@ -64,3 +64,35 @@ pub unsafe fn sample16(qv: *const u8, tp: *mut u8, pol: *const u8) -> u16 {
         m
     }
 }
+
+/// Has any of the 16 triggers selected by `mask` (0xFF bytes) moved since its sample: is the four-state code of its source
+/// (`qv` bit 0, `qx` bit 0 above it) different from the previous sample `tp`?
+///
+/// # Safety
+/// `qv`, `qx`, `tp` and `mask` are valid for 16 bytes.
+#[inline(always)]
+pub unsafe fn moved16(qv: *const u8, qx: *const u8, tp: *const u8, mask: *const u8) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::{
+            __m128i, _mm_and_si128, _mm_andnot_si128, _mm_cmpeq_epi8, _mm_loadu_si128,
+            _mm_movemask_epi8, _mm_or_si128, _mm_set1_epi8, _mm_slli_epi16,
+        };
+        // SAFETY: as documented.
+        unsafe {
+            let one = _mm_set1_epi8(1);
+            let v = _mm_and_si128(_mm_loadu_si128(qv.cast::<__m128i>()), one);
+            let x = _mm_and_si128(_mm_loadu_si128(qx.cast::<__m128i>()), one);
+            let c = _mm_or_si128(v, _mm_slli_epi16(x, 1));
+            let p = _mm_loadu_si128(tp.cast::<__m128i>());
+            let m = _mm_loadu_si128(mask.cast::<__m128i>());
+            _mm_movemask_epi8(_mm_andnot_si128(_mm_cmpeq_epi8(c, p), m)) != 0
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        (0..16).any(|j| unsafe {
+            *mask.add(j) != 0 && ((*qv.add(j) & 1) | ((*qx.add(j) & 1) << 1)) != *tp.add(j)
+        })
+    }
+}

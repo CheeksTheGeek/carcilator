@@ -517,9 +517,9 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
     })
 }
 
-/// Comb units a design may have after the pass before the dirty-walk words leave bit tests (v9-gatebud): the walk uses bit tests up to
-/// `stat::dw_seq_max()` clusters and a table of function pointers (one indirect call per run, mispredicted) above it; a cluster holds
-/// about three quarters of `cluster_steps()` units after the cut.
+/// Comb units a design may have after the pass (v9-gatebud): the budget aims at `stat::gate_cluster_budget()` clusters (3 072; the dirty
+/// walk left its bit tests above that count before v9-bigdw, and the smaller plan stays faster); a cluster holds about three quarters of
+/// `cluster_steps()` units after the cut.
 pub(crate) fn unit_limit() -> usize {
     if let Some(n) = std::env::var("CARC_GATE_UNIT_LIMIT")
         .ok()
@@ -527,7 +527,7 @@ pub(crate) fn unit_limit() -> usize {
     {
         return n;
     }
-    crate::stat::dw_seq_max() * crate::stat::cluster_steps() * 3 / 4
+    crate::stat::gate_cluster_budget() * crate::stat::cluster_steps() * 3 / 4
 }
 
 /// How many more wires than the cap-1 plan keeps may stay: the units that fit under `limit`.

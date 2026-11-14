@@ -1361,9 +1361,13 @@ const CRUN_ARM_OUTLINE: usize = 4096;
 /// had 25 M of its 28 M branch misses on indirect branches, Vortex 91 M of 142 M, BlackParrot 40 M of
 /// 55 M; the tests leave 10 M, 107 M and 38 M, for 3 % more instructions.
 ///
-/// Only up to [`DW_SEQ_MAX`] clusters (`CARC_DW_SEQ_MAX`; 3 072 since v9-gatebud, was 2 048: EH1 hiperf with cap-0 wire folding has 2 743 and lost 31 % cycles to the table): OpenTitan (4 436 clusters) with the tests
-/// was 7 % slower than with the table (the branches of thousands of static tests are too many for
-/// the predictor to learn). `CARC_DISPATCH_TABLE=1` (or `=dw`) keeps the table for an A/B run.
+/// At every size (lane v9-bigdw; before it only up to 3 072 clusters, `CARC_DW_SEQ_MAX=<n>` still sets a limit, above which a
+/// word calls through a table). The limit came from OpenTitan (4 436 clusters then, tests 7 % slower than the table), but the
+/// table's one indirect call per set bit is data dependent and goes wrong half the time wherever words are dense: EH1 hiperf
+/// (2 743 clusters, 32 of 64 bits set per word pass) 36.0 G cycles with the table against 26.0 G with the tests (189 M against 5 M
+/// indirect misses). On a sparse design the dispatch is a small part of the run: OpenTitan at the LRM default (11 564 clusters,
+/// 3.5 bits per word pass) has the tests 1.2 % faster than the table (64.0 G against 64.7 G cycles for 2e5 ticks). So no size
+/// moves a design to the table by itself. `CARC_DISPATCH_TABLE=1` (or `=dw`) keeps the table for an A/B run.
 fn dispatch_seq_dw(clusters: usize) -> bool {
     clusters <= dw_seq_max()
         && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
@@ -1383,8 +1387,20 @@ pub(crate) fn dw_seq_max() -> usize {
         .unwrap_or(DW_SEQ_MAX)
 }
 
-/// The most clusters whose dirty words use bit tests.
-const DW_SEQ_MAX: usize = 3072;
+/// The most clusters whose dirty words use bit tests: no limit.
+const DW_SEQ_MAX: usize = usize::MAX;
+
+/// The cluster count that the wire-folding unit budget ([`crate::gate::unit_limit`]) aims at (lane v9-gatebud: the budget kept
+/// EH1 hiperf at 2 362 clusters, 24.5 G cycles against 26.0 G for the unbudgeted 2 743, with the old 3 072 limit; the dispatch no
+/// longer has one, the budget stays because the smaller plan is faster by itself). `CARC_DW_SEQ_MAX=<n>` sets it too.
+pub(crate) fn gate_cluster_budget() -> usize {
+    std::env::var("CARC_DW_SEQ_MAX")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(GATE_CLUSTER_BUDGET)
+}
+
+const GATE_CLUSTER_BUDGET: usize = 3072;
 
 /// Bits per group test in a dirty word of bit tests (lane v8-front): the tests of 8 clusters sit
 /// behind one test of the 8 bits. The BlackParrot census (LBR, entry rates of the 1 655 clusters)
@@ -11042,7 +11058,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         };
         let ccreg = if prof_cl { "    cc_reg();\n" } else { "" };
         let mut pass = String::new();
+        // `CARC_DW_UNSAFE=skipword` (generation time, UNSOUND, for the reducer that proves the dispatch visits every word):
+        // the last word of dirty bits is never walked.
+        let skip_w = std::env::var("CARC_DW_UNSAFE")
+            .is_ok_and(|v| v == "skipword")
+            .then(|| dirty_nw.saturating_sub(1));
         for w in 0..dirty_nw {
+            if skip_w == Some(w) {
+                continue;
+            }
             let _ = writeln!(
                 pass,
                 "        if s.dm[{w}] != 0 {{ any = true; dw{w}(s, k); }}"

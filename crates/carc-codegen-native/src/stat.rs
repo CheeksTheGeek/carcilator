@@ -10454,9 +10454,18 @@ fn plan_with(
                                 .collect::<Vec<_>>()
                                 .join(" | ")
                         };
+                        // `CARC_PROF_CL`: the entries of the out-of-line slow sequence are counted at index `2 * ncl + c`
+                        let slow_cnt = if prof_cl {
+                            let i = 2 * ncl + c;
+                            format!(
+                                "CCNT[{i}].store(CCNT[{i}].load(Ordering::Relaxed) + 1, Ordering::Relaxed); "
+                            )
+                        } else {
+                            String::new()
+                        };
                         let _ = writeln!(
                             code,
-                            "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}_x(s: &mut D{tdi}, k: &mut Kernel<World>) -> {rt} {{ {decl}{slow_full} {ret} }}\n"
+                            "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}_x(s: &mut D{tdi}, k: &mut Kernel<World>) -> {rt} {{ {slow_cnt}{decl}{slow_full} {ret} }}\n"
                         );
                         functions += 1;
                         slow_call = if flags.is_empty() {
@@ -11164,11 +11173,12 @@ fn plan_with(
             let _ = std::fs::write(p, &cl_map);
             let out = format!("{}.counts", p.to_string_lossy());
             let outw = format!("{}.words", p.to_string_lossy());
+            let ncl2 = 2 * ncl;
             let _ = writeln!(
                 code,
-                "static CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic WCNT: [AtomicU64; {dirty_nw}] = [const {{ AtomicU64::new(0) }}; {dirty_nw}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n    let mut o = String::from(\"clusters {ncl}\\n\");\n    for w in 0..{dirty_nw} {{ o.push_str(&format!(\"{{w}} {{}}\\n\", WCNT[w].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({outw:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
-                2 * ncl,
-                2 * ncl
+                "static CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic WCNT: [AtomicU64; {dirty_nw}] = [const {{ AtomicU64::new(0) }}; {dirty_nw}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed), CCNT[{ncl2} + c].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n    let mut o = String::from(\"clusters {ncl}\\n\");\n    for w in 0..{dirty_nw} {{ o.push_str(&format!(\"{{w}} {{}}\\n\", WCNT[w].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({outw:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
+                3 * ncl,
+                3 * ncl
             );
         }
         if let (true, Some(p)) = (prof_wc, prof_wc_path.as_ref()) {

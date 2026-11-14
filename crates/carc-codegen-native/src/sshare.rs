@@ -55,6 +55,8 @@ fn fast_min() -> Option<usize> {
 /// The switches of one run (read from the environment once, so a test can pass its own).
 #[derive(Clone, Debug)]
 pub(crate) struct Cfg {
+    /// The queues `s.q<N>` of the indexed writes are places too (`CARC_NO_SSHARE_Q=1`: they stay in the text, one class per queue).
+    pub queues: bool,
     pub table: bool,
     pub s_min: usize,
     pub f_min: Option<usize>,
@@ -63,6 +65,7 @@ pub(crate) struct Cfg {
 impl Cfg {
     pub(crate) fn from_env() -> Cfg {
         Cfg {
+            queues: std::env::var_os("CARC_NO_SSHARE_Q").is_none(),
             table: std::env::var_os("CARC_SSHARE_ARGS").is_none(),
             s_min: std::env::var("CARC_SSHARE_S_MIN")
                 .ok()
@@ -271,15 +274,17 @@ fn last_name(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or(path)
 }
 
-/// The per-variable fields the pass abstracts: `v<N>`, `n<N>`, `qv<N>`, `qx<N>`, `nv<N>`, `nx<N>`.
-fn place_name(f: &str) -> bool {
+/// The per-variable fields the pass abstracts: `v<N>`, `n<N>`, `qv<N>`, `qx<N>`, `nv<N>`, `nx<N>`, and the queues `q<N>` of the
+/// indexed writes (lane v9-c906hot: 272 of the 373 four-state bodies C906 executes per iteration were left unshared by `s.q<N>.push(..)`).
+fn place_name(f: &str, queues: bool) -> bool {
     let d = f
         .strip_prefix("qv")
         .or_else(|| f.strip_prefix("qx"))
         .or_else(|| f.strip_prefix("nv"))
         .or_else(|| f.strip_prefix("nx"))
         .or_else(|| f.strip_prefix('v'))
-        .or_else(|| f.strip_prefix('n'));
+        .or_else(|| f.strip_prefix('n'))
+        .or_else(|| f.strip_prefix('q').filter(|_| queues));
     d.is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
 }
 
@@ -293,6 +298,7 @@ fn normalise(
     tyname: &str,
     fields: &HashMap<String, String>,
     table: bool,
+    queues: bool,
 ) -> Option<Norm> {
     let toks = lex(body)?;
     let sig: Vec<usize> = toks
@@ -401,7 +407,7 @@ fn normalise(
                     }
                     if txt(last + 1) != "("
                         && let Some(ty) = fields.get(&path)
-                        && place_name(last_name(&path))
+                        && place_name(last_name(&path), queues)
                     {
                         let n = *place_ix.entry(path.clone()).or_insert_with(|| {
                             places.push((path.clone(), ty.clone()));
@@ -645,7 +651,7 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         if u.fast && body.len() < f_min.unwrap_or(usize::MAX) || !u.fast && body.len() < s_min {
             continue;
         }
-        if let Some(n) = normalise(&body, &u.ty, f, table) {
+        if let Some(n) = normalise(&body, &u.ty, f, table, cfg.queues) {
             // the types of the fields are part of the class: the shared function takes typed pointers
             let tys = n
                 .places
@@ -841,6 +847,7 @@ mod tests {
     use super::*;
 
     const T0: Cfg = Cfg {
+        queues: true,
         table: true,
         s_min: 0,
         f_min: None,
@@ -867,13 +874,13 @@ mod tests {
         // `v3 != 0` is a comparison, not a macro call
         let c = "let mut v3: u8 = 0;\nv3 = s.qv9 as u8;\nif v3 != 0 { return; }";
         assert!(
-            normalise(c, "D0", &f, true)
+            normalise(c, "D0", &f, true, true)
                 .unwrap()
                 .text
                 .contains("if zz0 != 0")
         );
-        let na = normalise(a, "D0", &f, true).expect("a");
-        let nb = normalise(b, "D0", &f, true).expect("b");
+        let na = normalise(a, "D0", &f, true, true).expect("a");
+        let nb = normalise(b, "D0", &f, true, true).expect("b");
         assert_eq!(na.text, nb.text);
         assert_eq!(na.lits, ["3"]);
         assert_eq!(na.idx, ["41"]);
@@ -890,15 +897,15 @@ mod tests {
         let a = "s.g2.qv6 = s.g1.qv5 as u16;";
         let b = "s.g2.qv6 = s.g2.qv6 as u16;";
         assert_ne!(
-            normalise(a, "D0", &f, true).unwrap().text,
-            normalise(b, "D0", &f, true).unwrap().text
+            normalise(a, "D0", &f, true, true).unwrap().text,
+            normalise(b, "D0", &f, true, true).unwrap().text
         );
         // the field type is part of the class (the key), whichever way the values are passed
         let c = "let v0 = s.g1.qv5;";
         let d = "let v0 = s.g2.qv6;";
         assert_ne!(
-            normalise(c, "D0", &f, false).unwrap().places,
-            normalise(d, "D0", &f, false).unwrap().places
+            normalise(c, "D0", &f, false, true).unwrap().places,
+            normalise(d, "D0", &f, false, true).unwrap().places
         );
         // two units of the same text over fields of other types are two classes
         let src = "pub struct D0 {\n    pub qv1: u8,\n    pub qv2: u16,\n    pub qv3: u8,\n    pub qv4: u16,\n}\n\
@@ -908,12 +915,12 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         assert_eq!(st.classes, 0);
         // a literal pattern keeps its literals
         let m = "match x { 1u8 => {}, _ => {} }";
-        assert!(normalise(m, "D0", &f, true).unwrap().lits.is_empty());
+        assert!(normalise(m, "D0", &f, true, true).unwrap().lits.is_empty());
         // a negative literal and a generic argument keep theirs
         let g = "let a = -5i64; let b = Qn::<u8, 6>::raw(1u8, 2u8);";
-        assert_eq!(normalise(g, "D0", &f, true).unwrap().lits, ["1", "2"]);
+        assert_eq!(normalise(g, "D0", &f, true, true).unwrap().lits, ["1", "2"]);
         // a string is not handled
-        assert!(normalise("let a = \"x\";", "D0", &f, true).is_none());
+        assert!(normalise("let a = \"x\";", "D0", &f, true, true).is_none());
     }
 
     #[test]
@@ -947,5 +954,41 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
             "{args}"
         );
         assert!(args.contains("addr_of_mut!(s.g0.qv1)") && args.contains("addr_of_mut!(s.g0.qv3)"));
+    }
+
+    /// Debug aid (not run by default): `SSHARE_REAL=<concatenated generated crates>` and `SSHARE_NAME=u0_523_s,u0_522_s`: the first difference of the normalised texts.
+    #[test]
+    #[ignore]
+    fn debug_real_unit() {
+        let (Ok(p), Ok(names)) = (std::env::var("SSHARE_REAL"), std::env::var("SSHARE_NAME")) else { return };
+        let src = std::fs::read_to_string(p).unwrap();
+        let types = field_types(&src);
+        let lines: Vec<&str> = src.lines().collect();
+        let mut texts = Vec::new();
+        for name in names.split(',') {
+            let i = lines.iter().position(|l| l.contains(&format!("fn {name}(s: &mut D"))).unwrap();
+            let mut j = i + 1;
+            let mut depth = 1i64;
+            while j < lines.len() { depth += brace_delta(lines[j]); if depth <= 0 { break; } j += 1; }
+            let body = lines[i + 1..j].join("\n");
+            let n = normalise(&body, "D0", &types["D0"], true, true).expect("normalises");
+            let tys: Vec<&str> = n.places.iter().map(|p| p.1.as_str()).collect();
+            eprintln!("{name}: places {} idx {} lits {} calls {} len {}", n.places.len(), n.idx.len(), n.lits.len(), n.calls.len(), n.text.len());
+            texts.push((n.text.clone(), tys.join(",")));
+        }
+        for w in texts.windows(2) {
+            let (a, b) = (&w[0].0, &w[1].0);
+            let k = a.bytes().zip(b.bytes()).position(|(x, y)| x != y);
+            eprintln!("types equal {} text equal {} first diff at {:?}", w[0].1 == w[1].1, a == b, k);
+            if let Some(k) = k { eprintln!("A: {}\nB: {}", &a[k.saturating_sub(60)..(k + 80).min(a.len())], &b[k.saturating_sub(60)..(k + 80).min(b.len())]); }
+        }
+    }
+    #[test]
+    #[ignore]
+    fn debug_real_all() {
+        let Ok(p) = std::env::var("SSHARE_REAL") else { return };
+        let src = std::fs::read_to_string(p).unwrap();
+        let (_, st) = share(&src, &Cfg::from_env());
+        eprintln!("units {} shared {} classes {} bytes {} -> {}", st.units, st.shared_units, st.classes, st.bytes_before, st.bytes_after);
     }
 }

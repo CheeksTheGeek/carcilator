@@ -4280,3 +4280,66 @@ fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
         "units that pass the wrong instance's offsets must change the result"
     );
 }
+
+/// Number of `(*sh_p<N>).push(` in the source: a queue pushed through the shared function's pointer.
+fn queue_pushes_through_places(src: &str) -> usize {
+    src.match_indices(").push(")
+        .filter(|(at, _)| {
+            let head = &src[..*at];
+            head.rfind("(*sh_p")
+                .is_some_and(|p| head[p + 6..].bytes().all(|c| c.is_ascii_digit()))
+        })
+        .count()
+}
+
+/// Lane v9-c906hot: the queue of an indexed non-blocking write (`s.q<N>.push(..)`) is a field of its instance like any
+/// variable, so the four-state bodies of the instances of a module that writes an array element are one function (C906: 272 of
+/// the 373 four-state bodies executed per iteration were left as copies by the queues). `CARC_NO_SSHARE_Q=1` (generation time)
+/// leaves the queues in the text: no shared body then holds a push, and the reducer is red (the count is 0). Native equals
+/// the interpreter with `CARC_XB_CHECK=1` both ways; the unsafe variant (the first unit's offsets for every unit) differs.
+#[test]
+fn the_queues_of_indexed_writes_are_places_of_the_shared_four_state_bodies() {
+    let _env = env_lock();
+    let name = "xspec_sshare_q";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_SSHARE_Q", "1") };
+    let got_off = run_generated(&d, "xspec_sshare_q_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_SSHARE_Q");
+        std::env::set_var("CARC_SSHARE_UNSAFE", "1");
+    }
+    let got_bad = run_generated(&d, "xspec_sshare_q_bad");
+    unsafe {
+        std::env::remove_var("CARC_SSHARE_UNSAFE");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (switch off) differs from the interpreter");
+    assert!(
+        queue_pushes_through_places(&on) >= 1,
+        "no queue push reaches a shared body: {} shared functions",
+        on.matches("pub fn shs").count()
+    );
+    assert_eq!(
+        queue_pushes_through_places(&off),
+        0,
+        "switch off keeps the queues in the text"
+    );
+    assert_ne!(
+        want, got_bad,
+        "units that pass the wrong instance's queue must change the result"
+    );
+}

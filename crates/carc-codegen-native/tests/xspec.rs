@@ -1143,6 +1143,72 @@ fn case_wildcard_items_do_not_cost_the_unit_its_fast_body() {
     );
 }
 
+/// Lane v9-tbkern: the waiters and notifications of narrow four-state variables are built from the packed planes
+/// (`term_q`, `notify_q`: no `BitVec` per clock edge); `CARC_NO_TBQ=1` restores the `BitVec` constructors. The result is
+/// the interpreter's either way (X and Z edges of a flag, a four-state clock, change waiters on a nibble with X bits).
+#[test]
+fn testbench_waiters_and_notifications_of_narrow_four_state_variables_use_the_planes() {
+    let _env = env_lock();
+    let out = reducer_locked("xtbkern", true);
+    assert!(out.contains("pe="), "{out}");
+    let src = last_source();
+    assert!(
+        src.contains("term_q(") && src.contains("k.notify_q("),
+        "no plane-built term or notification"
+    );
+    let left: Vec<String> = src
+        .lines()
+        // (a variable held as a `BitVec` of the world, like the flag `w.s2` here, keeps its `BitVec` terms)
+        .filter(|l| l.contains("bvq(") && (l.contains("term_cell(") || l.contains("k.notify(")))
+        .map(|l| l.chars().take(160).collect())
+        .collect();
+    assert!(
+        left.is_empty(),
+        "a BitVec-built term or notification of a narrow four-state variable remains: {left:#?}"
+    );
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_TBQ", "1") };
+    let _ = reducer_locked("xtbkern", true);
+    unsafe { std::env::remove_var("CARC_NO_TBQ") };
+    let old = last_source();
+    assert!(
+        old.contains("bvq(") && !old.contains("term_q(") && !old.contains("k.notify_q("),
+        "the off switch left plane-built constructors"
+    );
+}
+
+/// The same reducer with the edge filter off (`CARC_NO_EDGE_FILTER=1`) gives the interpreter's output too.
+#[test]
+fn the_edge_filter_off_switch_gives_the_same_output() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_EDGE_FILTER", "1") };
+    let out = reducer_locked("xtbkern", true);
+    unsafe { std::env::remove_var("CARC_NO_EDGE_FILTER") };
+    assert!(out.contains("pe="), "{out}");
+}
+
+/// Without writing the entry's value back to the term the filter skipped (`CARC_EDGE_UNSAFE=nosync`, unsound), a waiter
+/// that slept through its opposite edge misses the next one: the reducer must see it (and so that the filter runs at all).
+#[test]
+fn without_the_term_sync_the_edge_filter_reducer_fails() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_EDGE_UNSAFE", "nosync");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xtbkern.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xtbkern_nosync");
+    unsafe { std::env::remove_var("CARC_EDGE_UNSAFE") };
+    assert_ne!(
+        want, got,
+        "skipping the term sync changed nothing: the filter is not exercised"
+    );
+}
+
 #[test]
 fn counters_of_set_bitmap_bits_follow_x_arriving_leaving_and_hiding_in_the_unknown_plane() {
     let out = reducer("xfloor_cx", true);

@@ -128,6 +128,35 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
     }
 }
 
+/// A watched whole four-state variable of `width` (1 to 64) bits held as one packed two-plane field
+/// (value plane below, unknown plane above): [`term_cell`] without building a `BitVec`. The term is
+/// a narrow (`n4`) one, whose remembered value lives in `lv` and `lu`; `last` is a placeholder.
+#[inline]
+pub fn term_q(cell: u32, edge: Edge, width: u32, packed: u128) -> Term {
+    let m = if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    };
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge,
+        last: BitVec::placeholder(),
+        fast: false,
+        lv: u128::from((packed as u64) & m),
+        n4: true,
+        lu: ((packed >> width) as u64) & m,
+        nw: width,
+        lval: None,
+        steps: None,
+        get: None,
+        guard: None,
+        ev: false,
+    }
+}
+
 /// A watched whole two-state variable of at most 128 bits, currently `now`.
 pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
     Term {
@@ -396,6 +425,16 @@ fn term_hit(old: &Term, cur: &Term) -> bool {
             Edge::Neg => (o & 1) == 1 && (n & 1) == 0,
         };
     }
+    // two whole narrow four-state terms: their values are the planes (`term_q` keeps no `last`)
+    if old.n4 && cur.n4 && old.width == 0 && cur.width == 0 && old.nw == cur.nw {
+        let (ov, ou, nv, nu) = (old.lv as u64, old.lu, cur.lv as u64, cur.lu);
+        let (o, n) = (plane_bit0(ov, ou), plane_bit0(nv, nu));
+        return match cur.edge {
+            Edge::Change => (ov, ou) != (nv, nu),
+            Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
+            Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
+        };
+    }
     let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
     let (o, n) = (bit0(&old.last), bit0(&cur.last));
     match cur.edge {
@@ -403,6 +442,22 @@ fn term_hit(old: &Term, cur: &Term) -> bool {
         Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
         Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
     }
+}
+
+/// `CARC_NO_EDGE_FILTER=1` (read when the kernel is built): every change of a watched narrow variable looks at the
+/// waiter, as before v9-tbkern.
+fn edge_filter_on() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CARC_NO_EDGE_FILTER").is_none())
+}
+
+/// `CARC_EDGE_UNSAFE=nosync` (unsound, for the reducer): the edge filter does not write the entry's value back to the
+/// term it skipped, so a waiter that slept through its opposite edge misses the next one.
+fn edge_nosync() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CARC_EDGE_UNSAFE").is_ok_and(|v| v == "nosync"))
 }
 
 /// Identity of the running thread, passed to its function.
@@ -501,6 +556,94 @@ pub struct Thread<W> {
     pub suspended: bool,
     /// A run of the suspended thread was held back; `resume` queues it again.
     pub susp_pending: bool,
+}
+
+/// A first-in first-out queue of items kept in one `Vec` with a read position: pushing is the inlined
+/// `Vec::push`, which writes the item straight into the buffer. (`VecDeque::push_back` was an out-of-line call
+/// that took the 48-byte item through a stack copy, a store-forwarding stall per push: v9-tbkern.) The buffer
+/// is kept across drains; it is reset when the last item is taken.
+///
+/// Invariant: the slots `head..v.len()` hold the queued items; the slots below `head` were moved out (they are
+/// not dropped again: `v.len()` is set to 0 before the vector is dropped or cleared).
+struct Fifo<W> {
+    v: Vec<Item<W>>,
+    head: usize,
+}
+
+impl<W> Default for Fifo<W> {
+    fn default() -> Self {
+        Fifo::new()
+    }
+}
+
+impl<W> Drop for Fifo<W> {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+impl<W> Fifo<W> {
+    const fn new() -> Self {
+        Fifo {
+            v: Vec::new(),
+            head: 0,
+        }
+    }
+    #[inline(always)]
+    fn push_back(&mut self, it: Item<W>) {
+        self.v.push(it);
+    }
+    #[inline]
+    fn push_front(&mut self, it: Item<W>) {
+        if self.head > 0 {
+            self.head -= 1;
+            // SAFETY: the slot below `head` was moved out; `head - 1 < v.len()`.
+            unsafe { std::ptr::write(self.v.as_mut_ptr().add(self.head), it) };
+        } else {
+            self.v.insert(0, it);
+        }
+    }
+    #[inline(always)]
+    fn pop_front(&mut self) -> Option<Item<W>> {
+        let len = self.v.len();
+        if self.head == len {
+            return None;
+        }
+        // SAFETY: `head < len`, so the slot holds a queued item; it is moved out and `head` passes it.
+        let it = unsafe { std::ptr::read(self.v.as_ptr().add(self.head)) };
+        self.head += 1;
+        if self.head == len {
+            // SAFETY: every slot has been moved out
+            unsafe { self.v.set_len(0) };
+            self.head = 0;
+        }
+        Some(it)
+    }
+    #[inline(always)]
+    fn is_empty(&self) -> bool {
+        self.head == self.v.len()
+    }
+    fn len(&self) -> usize {
+        self.v.len() - self.head
+    }
+    /// Drops the queued items; the buffer stays.
+    fn clear(&mut self) {
+        let (head, len) = (self.head, self.v.len());
+        self.head = 0;
+        // SAFETY: the slots below `head` are moved out: the length is zeroed first (a panic in a drop then leaks
+        // the rest instead of dropping twice), then the queued ones are dropped in place.
+        unsafe {
+            self.v.set_len(0);
+            let p = self.v.as_mut_ptr();
+            std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(p.add(head), len - head));
+        }
+    }
+    /// Moves every item of `other` to the back of this queue, in order.
+    fn append(&mut self, other: &mut Fifo<W>) {
+        while let Some(it) = other.pop_front() {
+            self.v.push(it);
+        }
+    }
 }
 
 /// The comb regions' queue: woken threads by level, first in first out within a level. A thread
@@ -615,6 +758,10 @@ struct Ent {
     /// Select (kind 2): offset and width.
     lsb: u8,
     nw: u8,
+    /// Kind 2, a whole variable watched for one edge by a waiter with no guard: 1 `posedge`, 2 `negedge`
+    /// (0: none). A change that is not that edge is dismissed from the list alone, the term keeping the older
+    /// value (written back from the entry before the term is next looked at: [`Kernel::sync_term`]).
+    edge: u8,
 }
 
 impl Ent {
@@ -629,6 +776,7 @@ impl Ent {
             kind: 0,
             lsb: 0,
             nw: 0,
+            edge: 0,
         }
     }
     fn lv(&self) -> u128 {
@@ -765,14 +913,14 @@ pub struct Kernel<W> {
     pub(crate) cur: u32,
     /// `1 +` the thread whose body is running, 0 between runs.
     running: u32,
-    active: VecDeque<Item<W>>,
+    active: Fifo<W>,
     comb: LevelQ<W>,
     comb_late: LevelQ<W>,
-    inactive: VecDeque<Item<W>>,
-    nba: VecDeque<Item<W>>,
+    inactive: Fifo<W>,
+    nba: Fifo<W>,
     /// Observed and Reactive regions (`carc-interp` `regions.observed`/`regions.reactive`).
-    observed: VecDeque<Item<W>>,
-    reactive: VecDeque<Item<W>>,
+    observed: Fifo<W>,
+    reactive: Fifo<W>,
     /// Some program `initial` procedure was started (LRM 24.3: the run ends with them).
     prog_started: bool,
     /// A thread of a program ended since the last check.
@@ -1218,13 +1366,13 @@ impl<W> Kernel<W> {
             // One more cell than the model has: the heap cell (`Kernel::heap_cell`).
             cell_waiters: (0..=ncells).map(|_| Vec::new()).collect(),
             heap: ncells as u32,
-            active: VecDeque::new(),
+            active: Fifo::new(),
             comb: LevelQ::new(),
             comb_late: LevelQ::new(),
-            inactive: VecDeque::new(),
-            nba: VecDeque::new(),
-            observed: VecDeque::new(),
-            reactive: VecDeque::new(),
+            inactive: Fifo::new(),
+            nba: Fifo::new(),
+            observed: Fifo::new(),
+            reactive: Fifo::new(),
             prog_started: false,
             prog_dirty: false,
             preponed: Vec::new(),
@@ -1922,6 +2070,14 @@ impl<W> Kernel<W> {
                     e.nw = t.nw as u8;
                     e.a = t.lv as u64;
                     e.b = t.lu;
+                    if t.width == 0 && t.guard.is_none() && !t.ev && t.lsb == 0 && edge_filter_on()
+                    {
+                        e.edge = match t.edge {
+                            Edge::Pos => 1,
+                            Edge::Neg => 2,
+                            Edge::Change => 0,
+                        };
+                    }
                 }
             }
             // one element of an array variable (`always @*` reading `a[3]`)
@@ -2070,6 +2226,20 @@ impl<W> Kernel<W> {
     /// A store changed `cell` (now `now`): wake the threads whose terms fire.
     pub fn notify(&mut self, cell: u32, now: &BitVec) {
         self.notify_now(cell, Now::Big(now));
+    }
+
+    /// [`Kernel::notify`] for a four-state variable of `width` (1 to 64) bits held as one packed
+    /// two-plane field (value plane below, unknown plane above): no `BitVec` is built unless the
+    /// value has an unknown bit (a value without one is told as the two-state value it is).
+    #[inline]
+    pub fn notify_q(&mut self, cell: u32, width: u32, packed: u128) {
+        if (packed >> width) == 0 {
+            self.notify_now(cell, Now::Small(width, packed));
+        } else {
+            let m = (1u128 << width) - 1;
+            let b = super::quad::Q::new(width, packed & m, packed >> width).to_bv();
+            self.notify_now(cell, Now::Big(&b));
+        }
     }
 
     /// [`Kernel::notify`] for a variable that is not a bit vector (the whole new value).
@@ -2278,6 +2448,23 @@ impl<W> Kernel<W> {
                         if (nv, nu) == (e.a, e.b) {
                             continue;
                         }
+                        if e.edge != 0 {
+                            let (o, n) = (plane_bit0(e.a, e.b), plane_bit0(nv, nu));
+                            let hit = if e.edge == 1 {
+                                (o == Bit::Zero && n != Bit::Zero)
+                                    || (n == Bit::One && o != Bit::One)
+                            } else {
+                                (o == Bit::One && n != Bit::One)
+                                    || (n == Bit::Zero && o != Bit::Zero)
+                            };
+                            if !hit {
+                                // not its edge: the entry takes the value, the waiter is not looked at
+                                let ent = &mut self.cell_waiters[cell as usize][i];
+                                ent.a = nv;
+                                ent.b = nu;
+                                continue;
+                            }
+                        }
                         refresh = Some((nv, nu));
                     }
                 }
@@ -2306,6 +2493,9 @@ impl<W> Kernel<W> {
                 },
                 _ => {}
             }
+            if e.edge != 0 {
+                self.sync_term(e.wid, cell, e.a, e.b);
+            }
             if self.check_waiter(e.wid, cell, now) {
                 stale += 1;
             } else if let Some((a, b)) = refresh {
@@ -2319,6 +2509,21 @@ impl<W> Kernel<W> {
         // a list of nothing else is emptied at once, so that the cell reads as unwatched.
         if stale * 2 >= n && stale > 0 {
             self.sweep(cell);
+        }
+    }
+
+    /// The terms of the waiter in slot `wid` on `cell` take the value `(a, b)` the list entry holds (see [`Ent::edge`]).
+    fn sync_term(&mut self, wid: u32, cell: u32, a: u64, b: u64) {
+        if edge_nosync() {
+            return;
+        }
+        if let Some(w) = self.waiters[wid as usize].as_mut() {
+            for t in &mut w.terms {
+                if t.cell == cell && t.n4 {
+                    t.lv = u128::from(a);
+                    t.lu = b;
+                }
+            }
         }
     }
 
@@ -3065,6 +3270,16 @@ impl<W> Kernel<W> {
             .or_else(|| self.active.pop_front())
     }
 
+    /// Runs the NBA region's items queued so far; the ones they queue stay behind them for the next round.
+    fn drain_nba(&mut self, w: &mut W) {
+        for _ in 0..self.nba.len() {
+            let Some(it) = self.nba.pop_front() else {
+                break;
+            };
+            self.exec_item(w, it);
+        }
+    }
+
     fn exec_item(&mut self, w: &mut W, it: Item<W>) {
         match it {
             // A run queued before the thread was redirected (`Kernel::redirect`) is stale.
@@ -3312,8 +3527,8 @@ impl<W> Kernel<W> {
             if let Some(it) = self.pop_active() {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
-                let q = std::mem::take(&mut self.inactive);
-                self.active.extend(q);
+                let mut q = std::mem::take(&mut self.inactive);
+                self.active.append(&mut q);
             } else {
                 return;
             }
@@ -3334,8 +3549,8 @@ impl<W> Kernel<W> {
             if let Some(it) = self.pop_active() {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
-                let q = std::mem::take(&mut self.inactive);
-                self.active.extend(q);
+                let mut q = std::mem::take(&mut self.inactive);
+                self.active.append(&mut q);
             } else if self.static_dirty && self.static_eval.is_some() {
                 self.static_dirty = false;
                 self.comb_dirty = false;
@@ -3366,10 +3581,7 @@ impl<W> Kernel<W> {
                 // the NBA region holds the static commit and the event-driven writes together:
                 // threads woken by the commit run after both
                 if std::mem::take(&mut self.static_nba) && !self.nba.is_empty() {
-                    let q = std::mem::take(&mut self.nba);
-                    for it in q {
-                        self.exec_item(w, it);
-                    }
+                    self.drain_nba(w);
                 }
             } else if !self.nba.is_empty() {
                 if let Some(d) = self.diag.as_mut() {
@@ -3378,18 +3590,15 @@ impl<W> Kernel<W> {
                         d.seq.push(DEv::Nba(self.nba.len()));
                     }
                 }
-                let q = std::mem::take(&mut self.nba);
-                for it in q {
-                    self.exec_item(w, it);
-                }
+                self.drain_nba(w);
             } else if let Some(it) = self.observed.pop_front() {
                 self.exec_item(w, it);
             } else if !self.reactive.is_empty() {
                 // The Reactive region runs every process it holds before the next NBA commit
                 // (IEEE 1800-2023 4.4.2.7), so assertions of one tick read the `$past` chains
                 // before the chains advance.
-                let q = std::mem::take(&mut self.reactive);
-                for it in q {
+                let mut q = std::mem::take(&mut self.reactive);
+                while let Some(it) = q.pop_front() {
                     self.exec_item(w, it);
                 }
             } else {

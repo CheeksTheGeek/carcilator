@@ -517,14 +517,28 @@ impl<'a, 'b> Em<'a, 'b> {
             } else {
                 qfield::read_limbs(&cell, qw, &Off::Const(0), qw)
             };
+            // a narrow variable is told from its planes, no `BitVec` built (`CARC_NO_TBQ=1` builds it)
+            let tell = |nb: &str| {
+                if crate::fast::tbq_on() && qw <= crate::fast::MAX_QUAD {
+                    format!(
+                        "k.notify_q({c}, {qw}, (({nb}).v as u128) | ((({nb}).u as u128) << {qw}));"
+                    )
+                } else {
+                    format!("k.notify({c}, &({nb}).to_bv());")
+                }
+            };
             if skip {
                 pre_old =
                     format!("let ob = if k.watched({c}) {{ Some({back}) }} else {{ None }}; ");
                 format!(
-                    "if let Some(ob) = ob {{ let nb = {back}; if ob != nb {{ k.notify({c}, &nb.to_bv()); }} }}{dirty}"
+                    "if let Some(ob) = ob {{ let nb = {back}; if ob != nb {{ {} }} }}{dirty}",
+                    tell("nb")
                 )
             } else {
-                format!("if k.watched({c}) {{ k.notify({c}, &{back}.to_bv()); }}{dirty}")
+                format!(
+                    "if k.watched({c}) {{ let nb = {back}; {} }}{dirty}",
+                    tell("nb")
+                )
             }
         };
         if !nba {

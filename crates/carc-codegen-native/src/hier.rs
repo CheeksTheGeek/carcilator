@@ -113,6 +113,7 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
     let mut v = Vec::new();
     for pat in [
         "term_cell(",
+        "term_q(",
         "term_nu(",
         "term_val(",
         "term_event(",

@@ -14969,10 +14969,7 @@ fn quad_native_set(
 fn notify_call(d: &Design, top_def: carc_ir::DefId, v: usize, w: &u32, cur: &str) -> String {
     // a two-plane field: the waiters get the four-state value, not the packed integer
     if let Some(qw) = quad_w(d, top_def, carc_ir::VarId::new(v)) {
-        return format!(
-            "k.notify({v}, &{});",
-            crate::fast::qf_bv(qw, &format!("{cur}{v}"))
-        );
+        return crate::fast::qf_notify(v as u32, qw, &format!("{cur}{v}"));
     }
     if *w > 128 {
         format!("k.notify({v}, &bvw({w}, &{cur}{v}));")

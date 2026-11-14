@@ -82,8 +82,9 @@ pub(crate) fn sort_fields(
     di: usize,
     rank: &HashMap<usize, usize>,
     hot: &HashSet<usize>,
+    pins: &[usize],
 ) -> Option<String> {
-    sort_fields_with(src, di, rank, hot, xplane_order())
+    sort_fields_with(src, di, rank, hot, xplane_order(), pins)
 }
 
 /// [`sort_fields`] with the unknown planes ordered like the value planes (`planes`) or left at the end in variable order.
@@ -93,6 +94,7 @@ fn sort_fields_with(
     rank: &HashMap<usize, usize>,
     hot: &HashSet<usize>,
     planes: bool,
+    pins: &[usize],
 ) -> Option<String> {
     let head = format!("pub struct D{di} {{\n");
     let h = src.find(&head)?;
@@ -101,6 +103,9 @@ fn sort_fields_with(
     let body = &src[body_start..body_end];
     // (region: value planes, `nv<i>`, unknown planes; not a scalar, cold, widest first, rank, shadow, position)
     type Key = (u8, bool, bool, Reverse<u32>, usize, bool, usize);
+    // lane v9-trig: the pinned variables' planes (`qv<i>`, `qx<i>`) come first of their region, in pin order, so the trigger
+    // sources of the vector sampler form one run per plane
+    let pin_at: HashMap<usize, usize> = pins.iter().enumerate().map(|(k, v)| (*v, k)).collect();
     let mut scalars: Vec<(Key, &str)> = Vec::new();
     let mut first: Option<usize> = None;
     let mut out_lines: Vec<Option<&str>> = Vec::new();
@@ -112,7 +117,7 @@ fn sort_fields_with(
                 let ty = ty.trim_end_matches(',');
                 // the shadow planes of the four-state variables come after every value plane (they are touched at the
                 // commit of a clocked unit only): the value planes keep the two-state layout
-                let key: Key = (
+                let mut key: Key = (
                     plane_of(name),
                     align_of(ty).is_none(),
                     !hot.contains(&v),
@@ -121,6 +126,21 @@ fn sort_fields_with(
                     shadow,
                     idx,
                 );
+                if !shadow
+                    && matches!(plane_of(name), 0 | 2)
+                    && (name.starts_with("qv") || name.starts_with("qx"))
+                    && let Some(k) = pin_at.get(&v)
+                {
+                    key = (
+                        plane_of(name),
+                        false,
+                        false,
+                        Reverse(u32::MAX),
+                        *k,
+                        false,
+                        idx,
+                    );
+                }
                 scalars.push((key, l));
                 if first.is_none() {
                     first = Some(idx);
@@ -257,7 +277,7 @@ mod tests {
     fn widest_first_then_by_cluster_rank_cold_last() {
         // v6 is written by cluster 0, v2 by cluster 3, v1/v3/v5 by 1/2/9, v4 an array
         let rank: HashMap<usize, usize> = [(6, 0), (1, 1), (3, 2), (2, 3), (5, 9)].into();
-        let out = sort_fields(SRC, 0, &rank, &HashSet::new()).expect("sorted");
+        let out = sort_fields(SRC, 0, &rank, &HashSet::new(), &[]).expect("sorted");
         assert_eq!(
             names(&out),
             ["v6", "v2", "v5", "v1", "v3", "n3", "v4", "tp0", "init_done"],
@@ -271,7 +291,7 @@ mod tests {
         // v1 (u8) is touched every cycle, v6 (u64) is not: the u8 goes first, each class by size
         let rank: HashMap<usize, usize> = [(6, 0), (1, 1), (3, 2), (2, 3), (5, 9)].into();
         let hot: HashSet<usize> = [1, 3].into();
-        let out = sort_fields(SRC, 0, &rank, &hot).expect("sorted");
+        let out = sort_fields(SRC, 0, &rank, &hot, &[]).expect("sorted");
         assert_eq!(
             names(&out),
             ["v1", "v3", "n3", "v6", "v2", "v5", "v4", "tp0", "init_done"],
@@ -282,7 +302,7 @@ mod tests {
     #[test]
     fn a_cold_variable_goes_behind_the_ranked_ones_of_its_size() {
         let rank: HashMap<usize, usize> = [(6, 7)].into();
-        let out = sort_fields(SRC, 0, &rank, &HashSet::new()).expect("sorted");
+        let out = sort_fields(SRC, 0, &rank, &HashSet::new(), &[]).expect("sorted");
         assert_eq!(&names(&out)[..2], ["v6", "v2"], "{out}");
     }
 
@@ -292,7 +312,7 @@ mod tests {
     fn unknown_planes_follow_the_order_of_the_value_planes_in_a_region_of_their_own() {
         // cluster ranks: v3 (0), v4 (1), v2 (2), v1 (3); in variable order the unknown planes would read 1 2 3 4
         let rank: HashMap<usize, usize> = [(3, 0), (4, 1), (2, 2), (1, 3)].into();
-        let out = sort_fields(SPLIT, 0, &rank, &HashSet::new()).expect("sorted");
+        let out = sort_fields(SPLIT, 0, &rank, &HashSet::new(), &[]).expect("sorted");
         assert_eq!(
             names(&out),
             [
@@ -303,7 +323,7 @@ mod tests {
             "{out}"
         );
         // `CARC_NO_QX_ORDER=1`: the unknown planes stay where the emitter put them
-        let kept = sort_fields_with(SPLIT, 0, &rank, &HashSet::new(), false).expect("sorted");
+        let kept = sort_fields_with(SPLIT, 0, &rank, &HashSet::new(), false, &[]).expect("sorted");
         let n = names(&kept);
         assert_eq!(
             &n[n.len() - 5..],
@@ -319,7 +339,8 @@ mod tests {
                 "pub struct D1 {\n    pub v1: u8,\n}\n",
                 0,
                 &HashMap::new(),
-                &HashSet::new()
+                &HashSet::new(),
+                &[]
             )
             .is_none()
         );

@@ -2901,6 +2901,42 @@ fn dense_round_splits_the_general_sample_and_fuses_the_dispatch_words() {
     );
 }
 
+/// Lane v9-trig: the dense round samples the one-bit two-plane edge triggers 16 at a time over three contiguous byte runs
+/// (value planes, unknown planes, previous samples), raising the dispatch words of the fired ones from a table
+/// (`carcilator_rt::native::trigv`). A round with an unknown source (the clock walks through X and Z) or a deferred time-0
+/// round takes the general text. `CARC_NO_TRIGVEC=1` keeps the per-trigger samples. Native equals the interpreter in both
+/// forms; the UNSAFE variant drops the first trigger's dispatch words and must differ.
+#[test]
+fn dense_round_samples_the_one_bit_triggers_as_vectors() {
+    let _env = env_lock();
+    let _ = reducer_locked("xtrigvec", false);
+    let new = last_source();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_TRIGVEC", "1") };
+    let _ = reducer_locked("xtrigvec", false);
+    unsafe { std::env::remove_var("CARC_NO_TRIGVEC") };
+    let old = last_source();
+    let (n, o) = (
+        new.matches("trigv::sample16(").count(),
+        old.matches("trigv::sample16(").count(),
+    );
+    assert!(
+        n > 0 && o == 0,
+        "vector sampler: {n} with the rule, {o} without"
+    );
+    // the unsafe variant must be caught by the equality
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xtrigvec.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    unsafe { std::env::set_var("CARC_TRIGVEC_UNSAFE", "1") };
+    let got = run_generated(&d, "xtrigvec_unsafe");
+    unsafe { std::env::remove_var("CARC_TRIGVEC_UNSAFE") };
+    assert_ne!(
+        want, got,
+        "the unsafe variant (dropped dispatch words) went unnoticed"
+    );
+}
+
 /// Lane v9-arrwk: a level-sensitive unit (`always @(mem[k])`) runs once per change of the value of its event expression
 /// (LRM 9.4.2). Its wrapper compares the terms with the values of the last run; a cluster of dual (fast and four-state)
 /// units used to call the `_f` body without that wrapper, so the unit ran every time its cluster did (101 runs where

@@ -4581,6 +4581,10 @@ fn plan_with(
     for i in insts.values() {
         defs_seen.insert(i.def.index());
     }
+    // lane v9-trig: `(trigger, source variable)` of the vectorisable leader triggers, in trigger order (filled with the
+    // top struct's fields)
+    let trigvec_on = dense_plain && trigsplit && trigvec_enabled();
+    let mut trig_vec: Vec<(usize, usize)> = Vec::new();
     // Triggers: previous-value fields live in the top struct.
     let mut tfields = String::new();
     for (ti, t) in sch.triggers.iter().enumerate() {
@@ -4812,6 +4816,42 @@ fn plan_with(
             let _ = writeln!(inits, "            c{k}: D{}::new(),", cd.index());
         }
         if def == top_def {
+            // lane v9-trig: the leader triggers whose source is a one-bit-wide two-plane variable (`trigvec`): the
+            // previous samples `tp<ti>` of those come first, in trigger order, one contiguous run (the sources' value
+            // and unknown planes get the same order in `fieldorder`)
+            if trigvec_on {
+                let mut seen: HashSet<(Edge, String)> = HashSet::new();
+                let mut seen_var: HashSet<usize> = HashSet::new();
+                for (ti, t) in sch.triggers.iter().enumerate() {
+                    if !seen.insert((t.edge, trig_cur[ti].clone())) {
+                        continue;
+                    }
+                    // (a source two leaders share, a posedge and a negedge of one variable, is the run's once)
+                    if let Some(n) = trigvec_source(t, &trig_cur[ti], trig_q4[ti])
+                        && seen_var.insert(n)
+                    {
+                        trig_vec.push((ti, n));
+                    }
+                }
+                if trig_vec.len() >= trigvec_min() {
+                    let mut head = String::new();
+                    for (ti, _) in &trig_vec {
+                        let _ = writeln!(head, "    pub tp{ti}: u8,");
+                    }
+                    let rest: String = tfields
+                        .lines()
+                        .filter(|l| {
+                            !trig_vec
+                                .iter()
+                                .any(|(ti, _)| *l == format!("    pub tp{ti}: u8,"))
+                        })
+                        .map(|l| format!("{l}\n"))
+                        .collect();
+                    tfields = head + &rest;
+                } else {
+                    trig_vec.clear();
+                }
+            }
             fields.push_str(&tfields);
             for (key, su) in &split_units {
                 let n = su.n;
@@ -7254,6 +7294,15 @@ fn plan_with(
         };
         Some(crate::fast::tbits(w) / 8)
     };
+    // lane v9-trig: the sources of the vector sampler stay out of the contiguous output blocks (their own run)
+    let trig_vec_vars: HashSet<usize> = trig_vec.iter().map(|(_, n)| *n).collect();
+    // the first `trig_nv` of them (a multiple of 16) are sampled by the vector sampler; the dispatch words must be the fused ones
+    let trig_nv = trig_vec.len() / 16 * 16;
+    let vec_active = trigvec_on
+        && trig_nv >= trigvec_min()
+        && use_disp
+        && dense_plain
+        && std::env::var_os("CARC_NO_FWFUSE").is_none();
     let mut blocks: Vec<crate::region::Block> = Vec::new();
     let mut cl_blocks: Vec<Vec<usize>> = vec![Vec::new(); ncl];
     // variable -> (block, byte offset in it)
@@ -7272,7 +7321,10 @@ fn plan_with(
             let cand: Vec<(usize, u32)> = cluster_outs(c)
                 .into_iter()
                 .filter(|v| {
-                    !is_arr(*v) && !var_block.contains_key(v) && !slice_info.contains_key(v)
+                    !is_arr(*v)
+                        && !var_block.contains_key(v)
+                        && !slice_info.contains_key(v)
+                        && !trig_vec_vars.contains(v)
                 })
                 .filter_map(|v| Some((v, plane_bytes(v, nat_top.get(&v).copied())?)))
                 .collect();
@@ -8712,7 +8764,13 @@ fn plan_with(
         };
     if !layout_rank.is_empty()
         && let Some(src) = def_code.get_mut(&tdi)
-        && let Some(n) = crate::fieldorder::sort_fields(src, tdi, &layout_rank, &layout_hot)
+        && let Some(n) = crate::fieldorder::sort_fields(
+            src,
+            tdi,
+            &layout_rank,
+            &layout_hot,
+            &trig_vec.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+        )
     {
         *src = n;
     }
@@ -8836,6 +8894,25 @@ fn plan_with(
                     unit_blocks.clear();
                 }
             }
+        }
+        if vec_active {
+            // the three runs are read as bytes: the declared order is the layout
+            let head = format!("pub struct D{tdi} {{\n");
+            if let Some(h) = src.find(&head)
+                && src[..h].ends_with("#[derive(Clone)]\n")
+            {
+                src.insert_str(h, "#[repr(C)]\n");
+            }
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                "    pub tvk: u8,\n    pub tvq: u32,\n    pub tvx: u32,\n    pub tvt: u32,\n    pub init_done: bool,",
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                "            tvk: 0,\n            tvq: 0,\n            tvx: 0,\n            tvt: 0,\n            init_done: false,",
+                1,
+            );
         }
         if lm_words > 0 {
             *src = src.replacen(
@@ -11635,6 +11712,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let mut fast_s = String::new();
     let mut slow_s = String::new();
     let mut alias_s = String::new();
+    // lane v9-trig: trigger -> its position in the vector sampler's run
+    let mut vec_slow: HashMap<usize, String> = HashMap::new();
+    let mut vec_fast: HashMap<usize, String> = HashMap::new();
+    let mut vec_moved: Vec<(usize, String)> = Vec::new();
+    let vec_pos: HashMap<usize, usize> = if vec_active {
+        trig_vec[..trig_nv]
+            .iter()
+            .enumerate()
+            .map(|(j, (ti, _))| (*ti, j))
+            .collect()
+    } else {
+        HashMap::new()
+    };
     // trigger -> the leader whose flag it copies (`let tN = tLead;`)
     let mut alias_of: HashMap<usize, usize> = HashMap::new();
     let mut sp_check: Vec<(usize, String)> = Vec::new();
@@ -11723,7 +11813,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         if mentions_any(&cur, &moved_by_static, moved_by_static_keyed) {
             match tgb_d {
                 Some(b) => tg_moved.entry(b).or_default().push(ne.clone()),
-                None => round_checks.push(ne.clone()),
+                None => {
+                    if let Some(j) = vec_pos.get(&ti) {
+                        // (checked by `rmvv`, sixteen at a time)
+                        vec_moved.push((*j, ne.clone()));
+                    } else {
+                        round_checks.push(ne.clone());
+                    }
+                }
             }
             if sparse_on {
                 match tgb {
@@ -11818,14 +11915,25 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             Edge::Pos | Edge::Neg if trigsplit => {
                 let e = if t.edge == Edge::Pos { &pos_e } else { &neg_e };
                 let _ = writeln!(sample, "        let t{ti};");
-                let _ = writeln!(
-                    slow_s,
-                    "            {{ {c_init} t{ti} = ({e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
+                let slow_line = format!(
+                    "            {{ {c_init} t{ti} = ({e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}\n"
                 );
-                let _ = writeln!(
-                    fast_s,
-                    "            {{ {c_init} t{ti} = {e}; s.tp{ti} = c; }}"
-                );
+                if vec_pos.contains_key(&ti) {
+                    vec_slow.insert(ti, slow_line);
+                } else {
+                    slow_s.push_str(&slow_line);
+                }
+                if vec_pos.contains_key(&ti) {
+                    vec_fast.insert(
+                        ti,
+                        format!("            {{ {c_init} t{ti} = {e}; s.tp{ti} = c; }}\n"),
+                    );
+                } else {
+                    let _ = writeln!(
+                        fast_s,
+                        "            {{ {c_init} t{ti} = {e}; s.tp{ti} = c; }}"
+                    );
+                }
             }
             Edge::Pos => {
                 let _ = writeln!(
@@ -11916,7 +12024,46 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             round_checks.push("trig_moved(s)".to_string());
         }
     }
-    if !fast_s.is_empty() {
+    if vec_active {
+        // the leaders the vector sampler does not take (and, in a general round, none) keep the two texts
+        if !fast_s.is_empty() {
+            let _ = write!(
+                sample,
+                "        if carcilator_rt::native::quad::xl(dfr || xie) {{\n{slow_s}        }} else {{\n{fast_s}        }}\n"
+            );
+        }
+        let nv = trig_nv;
+        let tw = nv.div_ceil(64);
+        let _ = write!(
+            sample,
+            "        let mut fw = [0u64; {clk_words}];\n        let mut tw = [0u64; {tw}];\n        let slow_round = carcilator_rt::native::quad::xl(dfr || xie);\n        let (oqv, oqx, otp) = (s.tvq as usize, s.tvx as usize, s.tvt as usize);\n"
+        );
+        for c in 0..nv / 16 {
+            let mut slow = String::new();
+            let mut fast = String::new();
+            let mut join = String::new();
+            let mut ext = String::new();
+            for k in 0..16 {
+                let (ti, _) = trig_vec[c * 16 + k];
+                slow.push_str(&vec_slow[&ti]);
+                fast.push_str(&vec_fast[&ti]);
+                let _ = write!(
+                    join,
+                    "{}(t{ti} as u64) << {k}",
+                    if k == 0 { "" } else { " | " }
+                );
+                let _ = writeln!(ext, "                t{ti} = (m >> {k}) & 1 != 0;");
+            }
+            let _ = write!(
+                sample,
+                "        {{\n            let m: u64 = if slow_round {{\n{slow}                {join}\n            }} else if carcilator_rt::native::quad::xl(s.tvk != 1 || unsafe {{ carcilator_rt::native::trigv::x16((s as *const D{tdi}).cast::<u8>().add(oqx + {o})) }}) {{\n{fast}                {join}\n            }} else {{\n                let m = unsafe {{ carcilator_rt::native::trigv::sample16((s as *const D{tdi}).cast::<u8>().add(oqv + {o}), (s as *mut D{tdi}).cast::<u8>().add(otp + {o}), TVPOL.as_ptr().add({o})) }} as u64;\n{ext}                m\n            }};\n            tw[{wi}] |= m << {sh};\n        }}\n",
+                o = c * 16,
+                wi = (c * 16) / 64,
+                sh = (c * 16) % 64
+            );
+        }
+        sample.push_str("        //@FWVEC@\n");
+    } else if !fast_s.is_empty() {
         let _ = write!(
             sample,
             "        if carcilator_rt::native::quad::xl(dfr || xie) {{\n{slow_s}        }} else {{\n{fast_s}        }}\n"
@@ -12792,15 +12939,88 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     }
     if fwfuse {
         let mut words: BTreeSet<usize> = BTreeSet::new();
-        let _ = writeln!(fwfuse_s, "        let mut fw = [0u64; {clk_words}];");
+        if !vec_active {
+            let _ = writeln!(fwfuse_s, "        let mut fw = [0u64; {clk_words}];");
+        }
+        // lane v9-trig: the vector sampler's triggers with at most two dispatch words raise them from a table, one fired bit
+        // at a time; the others keep the mask statements
+        let mut tv_w: Vec<[usize; 2]> = vec![[0; 2]; trig_nv];
+        let mut tv_m: Vec<[u64; 2]> = vec![[0; 2]; trig_nv];
+        let mut tv_light: HashSet<String> = HashSet::new();
+        if vec_active {
+            for (ti, j) in &vec_pos {
+                let tok = format!("t{ti}");
+                if let Some(ws) = tok_fw.get(&tok)
+                    && ws.len() <= 2
+                {
+                    if !(trigvec_unsafe() && *j == 0) {
+                        for (k, (w, m)) in ws.iter().enumerate() {
+                            tv_w[*j][k] = *w;
+                            tv_m[*j][k] = *m;
+                        }
+                    }
+                    tv_light.insert(tok);
+                }
+            }
+        }
         for (tok, ws) in &tok_fw {
             for (w, m) in ws {
                 words.insert(*w);
+                if vec_active && tv_light.contains(tok) {
+                    continue;
+                }
                 let _ = writeln!(
                     fwfuse_s,
                     "        fw[{w}] |= ({tok} as u64).wrapping_neg() & {m:#x}u64;"
                 );
             }
+        }
+        if vec_active {
+            let tw = trig_nv.div_ceil(64);
+            let pol: Vec<String> = trig_vec[..trig_nv]
+                .iter()
+                .map(|(ti, _)| u8::from(sch.triggers[*ti].edge == Edge::Pos).to_string())
+                .collect();
+            let tvw: Vec<String> = tv_w
+                .iter()
+                .map(|e| format!("[{}, {}]", e[0], e[1]))
+                .collect();
+            let tvm: Vec<String> = tv_m
+                .iter()
+                .map(|e| format!("[{:#x}, {:#x}]", e[0], e[1]))
+                .collect();
+            let _ = writeln!(
+                code,
+                "static TVPOL: [u8; {nv}] = [{pol}];\nstatic TVW: [[u16; 2]; {nv}] = [{tvw}];\nstatic TVM: [[u64; 2]; {nv}] = [{tvm}];",
+                nv = trig_nv,
+                pol = pol.join(", "),
+                tvw = tvw.join(", "),
+                tvm = tvm.join(", ")
+            );
+            let mut fw_fast = String::new();
+            let _ = writeln!(
+                fw_fast,
+                "        for wi in 0..{tw}usize {{\n                let mut m = tw[wi];\n                while m != 0 {{\n                    let j = wi * 64 + m.trailing_zeros() as usize;\n                    m &= m - 1;\n                    fw[TVW[j][0] as usize] |= TVM[j][0];\n                    fw[TVW[j][1] as usize] |= TVM[j][1];\n                }}\n            }}"
+            );
+            sample = sample.replacen("        //@FWVEC@\n", &fw_fast, 1);
+            // the run of the sources is verified once: the three runs (value planes, unknown planes, previous samples) must be
+            // contiguous bytes, else every round takes the general text
+            let addr = |f: &dyn Fn(usize, usize) -> String| -> String {
+                trig_vec[..trig_nv]
+                    .iter()
+                    .map(|(ti, n)| format!("std::ptr::addr_of!(s.{}) as usize", f(*ti, *n)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let qv = addr(&|_, n| format!("qv{n}"));
+            let qx = addr(&|_, n| format!("qx{n}"));
+            let tp = addr(&|ti, _| format!("tp{ti}"));
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn trigv_init(s: &mut D{tdi}) {{\n    let b = (s as *const D{tdi}) as usize;\n    let qv: [usize; {nv}] = [{qv}];\n    let qx: [usize; {nv}] = [{qx}];\n    let tp: [usize; {nv}] = [{tp}];\n    let run = |a: &[usize; {nv}]| a[0] >= b && a.windows(2).all(|w| w[1] == w[0] + 1);\n    if run(&qv) && run(&qx) && run(&tp) {{\n        s.tvq = (qv[0] - b) as u32;\n        s.tvx = (qx[0] - b) as u32;\n        s.tvt = (tp[0] - b) as u32;\n        s.tvk = 1;\n    }} else {{\n        s.tvk = 2;\n    }}\n    if std::env::var_os(\"CARC_TRIGV_LOG\").is_some() {{\n        eprintln!(\"carc-trigv: {nv} triggers, runs {{}} {{}} {{}}, state {{}}\", run(&qv), run(&qx), run(&tp), s.tvk);\n    }}\n}}\n\n",
+                nv = trig_nv
+            );
+            functions += 1;
         }
         if !words.is_empty() {
             let e: Vec<String> = words.iter().map(|w| format!("fw[{w}]")).collect();
@@ -13306,6 +13526,34 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     // Can the static units themselves move a trigger source (derived clocks)?
     // `CARC_OLD_ROUNDS=1`: sample again after every round that can move a trigger source, whether
     // or not one moved (the behaviour before the precise check), for an A/B run of one binary.
+    if !vec_moved.is_empty() {
+        let mut mask = vec![0u8; trig_nv];
+        for (j, _) in &vec_moved {
+            mask[*j] = 0xff;
+        }
+        let mut chunks = String::new();
+        for c in 0..trig_nv / 16 {
+            if mask[c * 16..c * 16 + 16].iter().any(|m| *m != 0) {
+                let o = c * 16;
+                let _ = write!(
+                    chunks,
+                    "{}carcilator_rt::native::trigv::moved16(b.add(oqv + {o}), b.add(oqx + {o}), b.add(otp + {o}), TVMOV.as_ptr().add({o}))",
+                    if chunks.is_empty() { "" } else { " || " }
+                );
+            }
+        }
+        let scalar: Vec<&str> = vec_moved.iter().map(|(_, ne)| ne.as_str()).collect();
+        let ms: Vec<String> = mask.iter().map(u8::to_string).collect();
+        let _ = write!(
+            code,
+            "static TVMOV: [u8; {nv}] = [{ms}];\n#[inline(never)]\nfn rmvv(s: &D{tdi}) -> bool {{\n    if s.tvk == 1 {{\n        let (oqv, oqx, otp) = (s.tvq as usize, s.tvx as usize, s.tvt as usize);\n        let b = (s as *const D{tdi}).cast::<u8>();\n        unsafe {{ {chunks} }}\n    }} else {{\n        {sc}\n    }}\n}}\n\n",
+            nv = trig_nv,
+            ms = ms.join(", "),
+            sc = scalar.join(" || ")
+        );
+        functions += 1;
+        round_checks.push("rmvv(s)".to_string());
+    }
     let round_check = if round_checks.is_empty() {
         "false".to_string()
     } else if std::env::var_os("CARC_OLD_ROUNDS").is_some() {
@@ -13603,6 +13851,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     } else {
         "        if !s.dq.is_empty() {\n            k.nba_dly(&mut s.dq, dly_dispatch);\n        }\n"
     };
+    let tvinit = if vec_active {
+        "        trigv_init(s);\n"
+    } else {
+        ""
+    };
     let dense_round = format!(
         "{p7}{sample}{gflags}{fwfuse_s}        if !({any_expr}) {{ break; }}\n        k.static_nba = true;\n{c3}{p8}{copyin}{run}{p9}{commit}{fin}"
     );
@@ -13623,7 +13876,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             trig_pre(s);
         }}
         trig_post(s);
-{ufire_reg}    }}
+{tvinit}{ufire_reg}    }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = false;
@@ -13952,6 +14205,38 @@ fn level_terms(
 }
 
 /// Width of the value a trigger samples.
+/// lane v9-trig: the vector sampler of the dense round (default on; `CARC_NO_TRIGVEC=1` at generation time keeps the
+/// per-trigger samples).
+fn trigvec_enabled() -> bool {
+    std::env::var_os("CARC_NO_TRIGVEC").is_none()
+}
+
+/// `CARC_TRIGVEC_UNSAFE=1` (generation time, UNSOUND, for the proof test): the table drops the dispatch words of the first
+/// vectorised trigger, so its edge never raises its group.
+fn trigvec_unsafe() -> bool {
+    std::env::var_os("CARC_TRIGVEC_UNSAFE").is_some()
+}
+
+/// Fewest vectorisable leader triggers for which the sources get a contiguous run.
+fn trigvec_min() -> usize {
+    std::env::var("CARC_TRIGVEC_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(32usize)
+        .max(16)
+}
+
+/// The variable of a vectorisable trigger: an edge on bit 0 of a whole one-byte two-plane variable (`s.v<N>` with both
+/// planes a `u8`), sampled with the packed four-state code (`q4`).
+fn trigvec_source(t: &carc_schedule::Trigger, cur: &str, q4: Option<u32>) -> Option<usize> {
+    if t.iff.is_some() || !matches!(t.edge, Edge::Pos | Edge::Neg) || q4.is_none() {
+        return None;
+    }
+    let n: usize = cur.strip_prefix("s.v")?.parse().ok()?;
+    let w = crate::fast::qsplit_w(n)?;
+    (w <= 8 && trig_known_parts(cur).is_some()).then_some(n)
+}
+
 fn trigger_width(
     d: &Design,
     an: &carc_analyze::Analysis,

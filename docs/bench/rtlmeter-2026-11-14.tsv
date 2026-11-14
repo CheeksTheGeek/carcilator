@@ -70,3 +70,28 @@ VeeR-EH2	default	cmark_mt	pass	420681307643	370306362882	229755038013	1532269227
 VeeR-EH2	default	cmark_iccm	pass	306094023186	324991241083	121928772013	143115479638	33.510000000000005	35.3	stdout identical vs Verilator (perf run); load 10.57/10.80/13.60
 VeeR-EH2	default	dhry	pass	387581892632	327660260951	187734366400	138948975421	52.589999999999996	35.66	stdout identical vs Verilator (perf run); load 10.57/10.80/13.60
 VeeR-EH2	default	dhry_mt	pass	451740218606	316136140640	240029622358	127168819647	63.07	34.85	stdout identical vs Verilator (perf run); load 10.57/10.80/13.60
+VeeR-EH2	asic	hello	pass	671128375	1192013441	439795260	469661689	0.12	0.13	stdout identical vs Verilator (perf run); load 7.53/6.54/8.92
+VeeR-EH2	asic	cmark_iccm	pass	144110981397	329618409659	77973511850	148697565609	20.79	33.95	stdout identical vs Verilator (perf run); load 7.53/6.54/8.92
+VeeR-EH2	asic	dhry	pass	167999077070	338583462496	111242770117	131697429564	28.310000000000002	40.8	stdout identical vs Verilator (perf run); load 7.53/6.54/8.92
+VeeR-EH2	asic	dhry_mt	pass	188041949780	324056376446	119830866333	130129962935	32.96	36.04	stdout identical vs Verilator (perf run); load 7.53/6.54/8.92
+VeeR-EH2	asic	cmark	pass	189064771128	503112142661	109394354448	214488649667	30.23	61.5	stdout identical vs Verilator (perf run); load 7.53/6.54/8.92
+VeeR-EH2	asic	cmark_iccm_mt	pass	242769641315	479622677306	147927495176	221962895787	37.6	55.1	stdout identical vs Verilator (perf run); load 7.53/6.54/8.92
+VeeR-EH2	asic	cmark_mt	pass	296442604416	568169019903	192074438726	224872415986	53.46	62.91	stdout identical vs Verilator (perf run); load 7.53/6.54/8.92
+VeeR-EH2	hiperf	hello	pass	1045149769	643025053	750657119	515851330	0.21000000000000002	0.13	stdout identical vs Verilator (perf run); load 6.49/8.08/8.70
+VeeR-EH2	hiperf	dhry	pass	283815575734	262861302736	180406488750	200957969433	50.98	52.86	stdout identical vs Verilator (perf run); load 6.49/8.08/8.70
+VeeR-EH2	hiperf	dhry_mt	pass	426116613459	258135020531	313916166811	203344545183	84.96	56.18	stdout identical vs Verilator (perf run); load 6.49/8.08/8.70
+VeeR-EH2	hiperf	cmark_mt	pass	296558934130	300843348241	196030777328	241116479350	52.769999999999996	62.05	stdout identical vs Verilator (perf run); load 6.49/8.08/8.70
+VeeR-EH2	hiperf	cmark_iccm	pass	253279606420	288878644383	151190251103	219157501737	39.08	63.17	stdout identical vs Verilator (perf run); load 6.49/8.08/8.70
+VeeR-EH2	hiperf	cmark_iccm_mt	pass	359327014767	337500273192	223032978247	266300770173	61.58	73.46	stdout identical vs Verilator (perf run); load 6.49/8.08/8.70
+VeeR-EH2	hiperf	cmark	pass	170671493164	268602070732	94540681288	205352392215	27.3	55.42	stdout identical vs Verilator (perf run); load 6.49/8.08/8.70
+BlackParrot	2x2	hello	pass	4501716244	2677818358	5600379267	2805817495	1.67	0.75	stdout identical vs Verilator (perf run); load 6.11/5.72/6.53
+BlackParrot	2x2	dhry	pass	149419016797	182322254596	171263582170	195151354078	46.190000000000005	51.4	stdout identical vs Verilator (perf run); load 6.11/5.72/6.53
+BlackParrot	2x2	cmark	pass	357430180173	183461421474	418354655809	199060111597	113.53999999999999	53.44	stdout identical vs Verilator (perf run); load 6.11/5.72/6.53
+OpenPiton	2x2	hello	pass	2150483895	3522809066	1788101231	2577850197	0.55	0.7	stdout identical vs Verilator (perf run); load 8.32/7.72/7.24
+OpenPiton	2x2	dhry	pass	377806305960	235029757048	370352917016	188130119162	99.2	51.46	stdout identical vs Verilator (perf run); load 8.32/7.72/7.24
+OpenPiton	2x2	token	pass	293626229676	252804200288	273517781200	203454419948	74.67	53.31	stdout identical vs Verilator (perf run); load 8.32/7.72/7.24
+OpenPiton	2x2	fib	pass	232632130932	259365765603	217877720785	204980499606	59.96	54.57	stdout identical vs Verilator (perf run); load 8.32/7.72/7.24
+OpenTitan	default	hello	timeout		78234187889		41301280021	0	11.42	timeout; load 4.86/4.94/5.79
+XuanTie-C910	default	hello	output-mismatch	10910740187	3880150911	5729907099	4976315808	1.69	1.37	stdout DIFFERS vs Verilator (perf run); post-hook failed; load 5.15/5.50/6.20
+XuanTie-C910	default	cmark	output-mismatch	105606147981	176080348075	173909744892	224990988546	47.3	61.31	stdout DIFFERS vs Verilator (perf run); post-hook failed; load 5.15/5.50/6.20
+XuanTie-C910	default	memcpy	output-mismatch	11645785089	205058925465	7826140621	262479681503	2.2	71.25	stdout DIFFERS vs Verilator (perf run); post-hook failed; load 5.15/5.50/6.20

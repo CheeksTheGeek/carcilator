@@ -2,8 +2,8 @@
 //! Vector sampling of the edge triggers of a dense round (lane v9-trig).
 //!
 //! The sources of the one-bit two-plane triggers (their value planes `qv`, unknown planes `qx`) and the previous
-//! samples `tp` are laid out as three contiguous byte runs in the generated state struct. A round with no unknown
-//! bit in any source samples 16 triggers at a time: a trigger with edge value `v` (1 posedge, 0 negedge) fires when
+//! samples `tp` are laid out as three contiguous byte runs in the generated state struct. A chunk with no unknown
+//! bit in any of its sources samples 16 triggers at a time: a trigger with edge value `v` (1 posedge, 0 negedge) fires when
 //! its value bit is `v` and its previous sample is not `v` (the four-state edge terms of LRM 9.4.2 table 9-2 for a
 //! known sample), and its previous sample becomes the value bit.
 
@@ -94,5 +94,55 @@ pub unsafe fn moved16(qv: *const u8, qx: *const u8, tp: *const u8, mask: *const 
         (0..16).any(|j| unsafe {
             *mask.add(j) != 0 && ((*qv.add(j) & 1) | ((*qx.add(j) & 1) << 1)) != *tp.add(j)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn next(s: &mut u64) -> u8 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*s >> 33) as u8
+    }
+
+    /// The vector bodies equal the byte-at-a-time definitions on random inputs (value planes with junk above bit 0,
+    /// previous samples 0..=3, edge values 0 and 1).
+    #[test]
+    fn the_vector_bodies_equal_the_scalar_definitions() {
+        let mut seed = 7u64;
+        for round in 0..2000 {
+            let mut qv = [0u8; 16];
+            let mut qx = [0u8; 16];
+            let mut tp = [0u8; 16];
+            let mut pol = [0u8; 16];
+            let mut mask = [0u8; 16];
+            for j in 0..16 {
+                qv[j] = next(&mut seed);
+                // mostly known, sometimes an unknown bit 0 or junk above it
+                qx[j] = if round % 3 == 0 { next(&mut seed) & 0xfe } else { next(&mut seed) & u8::from(next(&mut seed) & 15 == 0) };
+                tp[j] = next(&mut seed) & 3;
+                pol[j] = next(&mut seed) & 1;
+                mask[j] = if next(&mut seed) & 1 == 0 { 0xff } else { 0 };
+            }
+            let any_x = qx.iter().any(|x| x & 1 != 0);
+            assert_eq!(unsafe { x16(qx.as_ptr()) }, any_x);
+            let mut want = 0u16;
+            let mut want_tp = tp;
+            for j in 0..16 {
+                let c = qv[j] & 1;
+                want |= u16::from(c == pol[j] && tp[j] != pol[j]) << j;
+                want_tp[j] = c;
+            }
+            let mut got_tp = tp;
+            let got = unsafe { sample16(qv.as_ptr(), got_tp.as_mut_ptr(), pol.as_ptr()) };
+            assert_eq!(got, want);
+            assert_eq!(got_tp, want_tp);
+            let moved = (0..16).any(|j| mask[j] != 0 && ((qv[j] & 1) | ((qx[j] & 1) << 1)) != tp[j]);
+            assert_eq!(
+                unsafe { moved16(qv.as_ptr(), qx.as_ptr(), tp.as_ptr(), mask.as_ptr()) },
+                moved
+            );
+        }
     }
 }

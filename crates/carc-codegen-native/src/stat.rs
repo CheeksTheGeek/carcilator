@@ -11708,6 +11708,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let mut alias_s = String::new();
     // lane v9-trig: trigger -> its position in the vector sampler's run
     let mut vec_slow: HashMap<usize, String> = HashMap::new();
+    let mut vec_fast: HashMap<usize, String> = HashMap::new();
     let mut vec_moved: Vec<(usize, String)> = Vec::new();
     let vec_pos: HashMap<usize, usize> = if vec_active {
         trig_vec[..trig_nv]
@@ -11916,7 +11917,12 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 } else {
                     slow_s.push_str(&slow_line);
                 }
-                if !vec_pos.contains_key(&ti) {
+                if vec_pos.contains_key(&ti) {
+                    vec_fast.insert(
+                        ti,
+                        format!("            {{ {c_init} t{ti} = {e}; s.tp{ti} = c; }}\n"),
+                    );
+                } else {
                     let _ = writeln!(
                         fast_s,
                         "            {{ {c_init} t{ti} = {e}; s.tp{ti} = c; }}"
@@ -12024,21 +12030,23 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let tw = nv.div_ceil(64);
         let _ = write!(
             sample,
-            "        let mut fw = [0u64; {clk_words}];\n        let mut tw = [0u64; {tw}];\n        let slow_round = carcilator_rt::native::quad::xl(dfr || xie || s.tvk != 1);\n        let (oqv, oqx, otp) = (s.tvq as usize, s.tvx as usize, s.tvt as usize);\n"
+            "        let mut fw = [0u64; {clk_words}];\n        let mut tw = [0u64; {tw}];\n        let slow_round = carcilator_rt::native::quad::xl(dfr || xie);\n        let (oqv, oqx, otp) = (s.tvq as usize, s.tvx as usize, s.tvt as usize);\n"
         );
         for c in 0..nv / 16 {
             let mut slow = String::new();
+            let mut fast = String::new();
             let mut join = String::new();
             let mut ext = String::new();
             for k in 0..16 {
                 let (ti, _) = trig_vec[c * 16 + k];
                 slow.push_str(&vec_slow[&ti]);
+                fast.push_str(&vec_fast[&ti]);
                 let _ = write!(join, "{}(t{ti} as u64) << {k}", if k == 0 { "" } else { " | " });
                 let _ = writeln!(ext, "                t{ti} = (m >> {k}) & 1 != 0;");
             }
             let _ = write!(
                 sample,
-                "        {{\n            let m: u64 = if slow_round || carcilator_rt::native::quad::xl(unsafe {{ carcilator_rt::native::trigv::x16((s as *const D{tdi}).cast::<u8>().add(oqx + {o})) }}) {{\n{slow}                {join}\n            }} else {{\n                let m = unsafe {{ carcilator_rt::native::trigv::sample16((s as *const D{tdi}).cast::<u8>().add(oqv + {o}), (s as *mut D{tdi}).cast::<u8>().add(otp + {o}), TVPOL.as_ptr().add({o})) }} as u64;\n{ext}                m\n            }};\n            tw[{wi}] |= m << {sh};\n        }}\n",
+                "        {{\n            let m: u64 = if slow_round {{\n{slow}                {join}\n            }} else if carcilator_rt::native::quad::xl(s.tvk != 1 || unsafe {{ carcilator_rt::native::trigv::x16((s as *const D{tdi}).cast::<u8>().add(oqx + {o})) }}) {{\n{fast}                {join}\n            }} else {{\n                let m = unsafe {{ carcilator_rt::native::trigv::sample16((s as *const D{tdi}).cast::<u8>().add(oqv + {o}), (s as *mut D{tdi}).cast::<u8>().add(otp + {o}), TVPOL.as_ptr().add({o})) }} as u64;\n{ext}                m\n            }};\n            tw[{wi}] |= m << {sh};\n        }}\n",
                 o = c * 16,
                 wi = (c * 16) / 64,
                 sh = (c * 16) % 64

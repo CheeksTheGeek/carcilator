@@ -293,11 +293,19 @@ fn place_name(f: &str, queues: bool) -> bool {
 
 /// `u<d>_<u>` or `u<d>_<u>_s` / `_f` / `_q..`: a unit function of one instance.
 fn unit_callee(t: &str) -> bool {
-    let Some(n) = t.strip_prefix('u') else { return false };
+    let Some(n) = t.strip_prefix('u') else {
+        return false;
+    };
     let mut it = n.splitn(3, '_');
-    let (Some(d), Some(u)) = (it.next(), it.next()) else { return false };
+    let (Some(d), Some(u)) = (it.next(), it.next()) else {
+        return false;
+    };
     let ok = |x: &str| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit());
-    ok(d) && ok(u) && it.next().is_none_or(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_lowercase()))
+    ok(d)
+        && ok(u)
+        && it
+            .next()
+            .is_none_or(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_lowercase()))
 }
 
 fn is_digit_end(s: &str) -> bool {
@@ -622,7 +630,11 @@ struct Unit {
 /// A class of two or more units: the index of the first unit, the key and the members.
 type SharedClass<'a> = (usize, &'a str, &'a Vec<(usize, Norm)>);
 
-fn parse_head(l: &str, with_fast: bool, with_arms: bool) -> Option<(String, String, String, bool, bool)> {
+fn parse_head(
+    l: &str,
+    with_fast: bool,
+    with_arms: bool,
+) -> Option<(String, String, String, bool, bool)> {
     let (vis, rest) = [
         ("pub(crate) fn ", "pub(crate) "),
         ("pub fn ", "pub "),
@@ -646,7 +658,13 @@ fn parse_head(l: &str, with_fast: bool, with_arms: bool) -> Option<(String, Stri
         if !ty.starts_with('D') || !ty[1..].bytes().all(|c| c.is_ascii_digit()) {
             return None;
         }
-        return Some((vis.to_string(), name.to_string(), ty.to_string(), false, true));
+        return Some((
+            vis.to_string(),
+            name.to_string(),
+            ty.to_string(),
+            false,
+            true,
+        ));
     }
     let fast = with_fast && name.ends_with("_f");
     let n = name
@@ -664,7 +682,13 @@ fn parse_head(l: &str, with_fast: bool, with_arms: bool) -> Option<(String, Stri
     if !ty.starts_with('D') || !ty[1..].bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    Some((vis.to_string(), name.to_string(), ty.to_string(), fast, false))
+    Some((
+        vis.to_string(),
+        name.to_string(),
+        ty.to_string(),
+        fast,
+        false,
+    ))
 }
 
 /// Net `{` minus `}` of a line, outside comments (a body with a string or char literal is not normalised, and its braces do not matter here).
@@ -701,7 +725,9 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
     let mut units: Vec<Unit> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        if let Some((vis, name, ty, fast, arm)) = parse_head(lines[i], f_min.is_some(), cfg.arms && table) {
+        if let Some((vis, name, ty, fast, arm)) =
+            parse_head(lines[i], f_min.is_some(), cfg.arms && table)
+        {
             // the closing brace by depth: bodies hold labelled blocks whose `}` starts a line
             let mut depth = 1i64;
             let mut j = i + 1;
@@ -1022,10 +1048,18 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         assert_eq!(st.classes, 0);
         // a literal pattern keeps its literals
         let m = "match x { 1u8 => {}, _ => {} }";
-        assert!(normalise(m, "D0", &f, true, true, false).unwrap().lits.is_empty());
+        assert!(
+            normalise(m, "D0", &f, true, true, false)
+                .unwrap()
+                .lits
+                .is_empty()
+        );
         // a negative literal and a generic argument keep theirs
         let g = "let a = -5i64; let b = Qn::<u8, 6>::raw(1u8, 2u8);";
-        assert_eq!(normalise(g, "D0", &f, true, true, false).unwrap().lits, ["1", "2"]);
+        assert_eq!(
+            normalise(g, "D0", &f, true, true, false).unwrap().lits,
+            ["1", "2"]
+        );
         // a string is not handled
         assert!(normalise("let a = \"x\";", "D0", &f, true, true, false).is_none());
     }
@@ -1067,35 +1101,79 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
     #[test]
     #[ignore]
     fn debug_real_unit() {
-        let (Ok(p), Ok(names)) = (std::env::var("SSHARE_REAL"), std::env::var("SSHARE_NAME")) else { return };
+        let (Ok(p), Ok(names)) = (std::env::var("SSHARE_REAL"), std::env::var("SSHARE_NAME"))
+        else {
+            return;
+        };
         let src = std::fs::read_to_string(p).unwrap();
         let types = field_types(&src);
         let lines: Vec<&str> = src.lines().collect();
         let mut texts = Vec::new();
         for name in names.split(',') {
-            let i = lines.iter().position(|l| l.contains(&format!("fn {name}(s: &mut D"))).unwrap();
+            let i = lines
+                .iter()
+                .position(|l| l.contains(&format!("fn {name}(s: &mut D")))
+                .unwrap();
             let mut j = i + 1;
             let mut depth = 1i64;
-            while j < lines.len() { depth += brace_delta(lines[j]); if depth <= 0 { break; } j += 1; }
+            while j < lines.len() {
+                depth += brace_delta(lines[j]);
+                if depth <= 0 {
+                    break;
+                }
+                j += 1;
+            }
             let body = lines[i + 1..j].join("\n");
-            let n = normalise(&body, "D0", &types["D0"], true, true, name.starts_with("cra")).expect("normalises");
+            let n = normalise(
+                &body,
+                "D0",
+                &types["D0"],
+                true,
+                true,
+                name.starts_with("cra"),
+            )
+            .expect("normalises");
             let tys: Vec<&str> = n.places.iter().map(|p| p.1.as_str()).collect();
-            eprintln!("{name}: places {} idx {} lits {} calls {} len {}", n.places.len(), n.idx.len(), n.lits.len(), n.calls.len(), n.text.len());
+            eprintln!(
+                "{name}: places {} idx {} lits {} calls {} len {}",
+                n.places.len(),
+                n.idx.len(),
+                n.lits.len(),
+                n.calls.len(),
+                n.text.len()
+            );
             texts.push((n.text.clone(), tys.join(",")));
         }
-        for w in texts.windows(2) {
+        let pairs = std::env::var_os("SSHARE_PAIRS").is_some();
+        for w in texts.windows(2).step_by(if pairs { 2 } else { 1 }) {
             let (a, b) = (&w[0].0, &w[1].0);
             let k = a.bytes().zip(b.bytes()).position(|(x, y)| x != y);
-            eprintln!("types equal {} text equal {} first diff at {:?}", w[0].1 == w[1].1, a == b, k);
-            if let Some(k) = k { eprintln!("A: {}\nB: {}", &a[k.saturating_sub(60)..(k + 80).min(a.len())], &b[k.saturating_sub(60)..(k + 80).min(b.len())]); }
+            eprintln!(
+                "types equal {} text equal {} first diff at {:?}",
+                w[0].1 == w[1].1,
+                a == b,
+                k
+            );
+            if let Some(k) = k {
+                eprintln!(
+                    "A: {}\nB: {}",
+                    &a[k.saturating_sub(60)..(k + 80).min(a.len())],
+                    &b[k.saturating_sub(60)..(k + 80).min(b.len())]
+                );
+            }
         }
     }
     #[test]
     #[ignore]
     fn debug_real_all() {
-        let Ok(p) = std::env::var("SSHARE_REAL") else { return };
+        let Ok(p) = std::env::var("SSHARE_REAL") else {
+            return;
+        };
         let src = std::fs::read_to_string(p).unwrap();
         let (_, st) = share(&src, &Cfg::from_env());
-        eprintln!("units {} shared {} classes {} bytes {} -> {}", st.units, st.shared_units, st.classes, st.bytes_before, st.bytes_after);
+        eprintln!(
+            "units {} shared {} classes {} bytes {} -> {}",
+            st.units, st.shared_units, st.classes, st.bytes_before, st.bytes_after
+        );
     }
 }

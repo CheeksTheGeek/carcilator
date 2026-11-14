@@ -4319,7 +4319,10 @@ fn the_clocked_arms_of_instances_of_one_module_are_one_function() {
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(want, got_off, "{name}: native (switch off) differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
     assert!(
         on.matches("pub fn shc").count() >= 1,
         "no shared arm in the source ({} arms, {} crun, {} shs)",
@@ -4331,7 +4334,11 @@ fn the_clocked_arms_of_instances_of_one_module_are_one_function() {
         on.matches("fn cra").count() >= 2 * on.matches("pub fn shc").count(),
         "fewer arms than twice the shared functions"
     );
-    assert_eq!(off.matches("pub fn shc").count(), 0, "switch off keeps one body per arm");
+    assert_eq!(
+        off.matches("pub fn shc").count(),
+        0,
+        "switch off keeps one body per arm"
+    );
     assert_ne!(
         want, got_bad,
         "arms that pass the wrong instance's tables must change the result"
@@ -4384,7 +4391,10 @@ fn the_queues_of_indexed_writes_are_places_of_the_shared_four_state_bodies() {
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(want, got_off, "{name}: native (switch off) differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
     assert!(
         queue_pushes_through_places(&on) >= 1,
         "no queue push reaches a shared body: {} shared functions",

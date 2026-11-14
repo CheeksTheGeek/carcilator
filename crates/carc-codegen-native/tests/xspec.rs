@@ -4281,6 +4281,63 @@ fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
     );
 }
 
+/// Lane v9-c906hot: the clocked arms `cra<w>_<b>` of the instances of one module are one function `shc<K>(s, k, &T, &K, &C)` too: the
+/// fields, the words of the bitmaps (`s.xb[N]`, `s.dm[N]`, `s.cm[N]`, `s.qp[N]`, `xbw(&s.xb, N)`), the constants and the unit called of
+/// each instance sit in tables (XuanTie-C906: 908 arms, 484 of them shared in 67 functions; the executed footprint of the arms
+/// 232 KB -> about 150 KB). The source of the default holds `shc` functions; `CARC_NO_SSHARE_ARMS=1` (generation time) holds
+/// none; native equals the interpreter with `CARC_XB_CHECK=1` both ways; the unsafe variant (the first arm's tables for every arm)
+/// differs from the interpreter.
+#[test]
+fn the_clocked_arms_of_instances_of_one_module_are_one_function() {
+    let _env = env_lock();
+    let name = "xspec_sshare_arms";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+        std::env::set_var("CARC_CRUN_OUTLINE_BYTES", "0");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_SSHARE_ARMS", "1") };
+    let got_off = run_generated(&d, "xspec_sshare_arms_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_SSHARE_ARMS");
+        std::env::set_var("CARC_SSHARE_UNSAFE", "1");
+    }
+    let got_bad = run_generated(&d, "xspec_sshare_arms_bad");
+    unsafe {
+        std::env::remove_var("CARC_SSHARE_UNSAFE");
+        std::env::remove_var("CARC_CRUN_OUTLINE_BYTES");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (switch off) differs from the interpreter");
+    assert!(
+        on.matches("pub fn shc").count() >= 1,
+        "no shared arm in the source ({} arms, {} crun, {} shs)",
+        on.matches("fn cra").count(),
+        on.matches("fn crun").count(),
+        on.matches("pub fn shs").count()
+    );
+    assert!(
+        on.matches("fn cra").count() >= 2 * on.matches("pub fn shc").count(),
+        "fewer arms than twice the shared functions"
+    );
+    assert_eq!(off.matches("pub fn shc").count(), 0, "switch off keeps one body per arm");
+    assert_ne!(
+        want, got_bad,
+        "arms that pass the wrong instance's tables must change the result"
+    );
+}
+
 /// Number of `(*sh_p<N>).push(` in the source: a queue pushed through the shared function's pointer.
 fn queue_pushes_through_places(src: &str) -> usize {
     src.match_indices(").push(")

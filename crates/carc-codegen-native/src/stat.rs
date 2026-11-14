@@ -7082,6 +7082,19 @@ fn plan_with(
         for v in cand {
             let vid = carc_ir::VarId::new(v);
             let Some(&w) = nat_top.get(&v) else { continue };
+            if std::env::var_os("CARC_SLICE_WHY").is_some() {
+                // measurement (lane v9-bpx): `SLW v <nat width> <array> <quad> <reader clusters>` before any rule decides
+                let rs: BTreeSet<usize> = dirty_readers.as_ref().expect("readers")[&v]
+                    .iter()
+                    .map(|r| cl_of[*r])
+                    .collect();
+                eprintln!(
+                    "SLW {v} {w} arr={} quad={} {:?}",
+                    nat_array(d, top_def, vid).is_some(),
+                    crate::fast::quad_w(d, top_def, vid).is_some(),
+                    rs
+                );
+            }
             // lane v9-bpx: a wide split two-plane variable (four-state default) is sliced like a two-state one: its value plane
             // in byte pieces, its unknown plane compared whole (any change of it marks every reader). `CARC_NO_SLICE_QUAD=1` off.
             let is_quad = crate::fast::quad_w(d, top_def, vid).is_some();

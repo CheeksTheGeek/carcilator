@@ -1404,8 +1404,14 @@ fn why_unsound(cx: &Ctx<'_>, s: &StaticSite, inst: InstId) -> Option<String> {
             eprintln!("sva-dbg: disable condition {} lo {l} hi {h}", (cx.name)(c));
         }
         if h >= CAP {
-            let why = if cx.debug { cap_chain(cx, c) } else { String::new() };
-            return Some(format!("the disable condition is written after the first round{why}"));
+            let why = if cx.debug {
+                cap_chain(cx, c)
+            } else {
+                String::new()
+            };
+            return Some(format!(
+                "the disable condition is written after the first round{why}"
+            ));
         }
         if l != INF && l != h {
             return Some(format!(

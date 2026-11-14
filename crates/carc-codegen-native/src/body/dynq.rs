@@ -15,7 +15,7 @@
 //! (`from_bv`). `CARC_NO_DYNQ=1` (generation time) turns the typing off.
 
 use super::*;
-use crate::fast::quad::{QMAX, plane_ty, qlit, qpath, targs};
+use crate::fast::quad::{qmax, plane_ty, qlit, qpath, targs};
 use crate::fast::{MAX_QUAD, Off, qfield, ty as tyn};
 
 /// `CARC_NO_DYNQ=1`: four-state dynamic values stay `BitVec`s.
@@ -59,7 +59,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 w,
                 signed,
                 four: true,
-            }) if (1..=QMAX).contains(&w) => Some((w, signed)),
+            }) if (1..=qmax()).contains(&w) => Some((w, signed)),
             _ => None,
         }
     }
@@ -247,7 +247,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     };
                     tot += x;
                 }
-                if tot == 0 || tot > QMAX {
+                if tot == 0 || tot > qmax() {
                     return Ok(false);
                 }
                 // the first part is the most significant
@@ -267,7 +267,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     return Ok(false);
                 };
                 let tot = wa * *n;
-                if tot == 0 || tot > QMAX {
+                if tot == 0 || tot > qmax() {
                     return Ok(false);
                 }
                 Self::to_w(format!("{}::rep({x}, {n})", qpath(tot)), tot, w)

@@ -29,6 +29,8 @@ pub trait Pl: Copy + PartialEq + Eq + core::fmt::Debug {
     fn zero() -> Self;
     /// Limb `i` (0 beyond the storage).
     fn limb(self, i: usize) -> u64;
+    /// Set limb `i` to `x` (a limb beyond the storage is dropped).
+    fn set_limb(&mut self, i: usize, x: u64);
     /// The plane whose limb `i` is `f(i)` (limbs beyond the storage are dropped).
     fn from_limbs(f: impl Fn(usize) -> u64) -> Self;
     /// The plane whose limbs 0 and 1 are `a` and `b` (the rest zero, limbs beyond the storage dropped): [`Pl::from_limbs`] for a
@@ -105,6 +107,18 @@ macro_rules! pl_int {
                     ((self as u128) >> 64) as u64
                 } else {
                     0
+                }
+            }
+            #[inline(always)]
+            fn set_limb(&mut self, i: usize, x: u64) {
+                if i == 0 {
+                    *self = if <$t>::BITS > 64 {
+                        (*self & !(u64::MAX as $t)) | (x as $t)
+                    } else {
+                        x as $t
+                    };
+                } else if i == 1 && <$t>::BITS > 64 {
+                    *self = (*self & (u64::MAX as $t)) | (((x as u128) << 64) as $t);
                 }
             }
             #[inline(always)]
@@ -209,6 +223,12 @@ impl<const K: usize> Pl for L<K> {
     #[inline(always)]
     fn limb(self, i: usize) -> u64 {
         if i < K { self.0[i] } else { 0 }
+    }
+    #[inline(always)]
+    fn set_limb(&mut self, i: usize, x: u64) {
+        if i < K {
+            self.0[i] = x;
+        }
     }
     #[inline(always)]
     fn from_limbs(f: impl Fn(usize) -> u64) -> Self {
@@ -897,6 +917,19 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         }
         if lsb >= 0 && (lsb as u64) + u64::from(W2) <= u64::from(W) {
             let l = lsb as u32;
+            if T::LIMBS > 2 {
+                // a wide source: the limbs of the result by word shifts, not a shift of every limb of the source
+                // (the 25 limbs of OpenTitan's keccak state for a one-bit select; lane v9-otfast)
+                let (q, sh) = ((l / 64) as usize, l % 64);
+                let g = |p: T, i: usize| -> u64 {
+                    let lo = p.limb(q + i) >> sh;
+                    if sh == 0 { lo } else { lo | (p.limb(q + i + 1) << (64 - sh)) }
+                };
+                return Qn::<U, W2>::new(
+                    U::from_limbs(|i| g(self.v, i)),
+                    U::from_limbs(|i| g(self.u, i)),
+                );
+            }
             Qn::<U, W2>::new(self.v.shr(l).cvt::<U>(), self.u.shr(l).cvt::<U>())
         } else {
             self.sel_slow::<U, W2>(lsb)
@@ -944,6 +977,25 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         }
         if lsb >= 0 && (lsb as u64) + u64::from(WP) <= u64::from(W) {
             let l = lsb as u32;
+            if T::LIMBS > 2 {
+                // a wide destination: the limbs the source covers are merged, the others are not touched (lane v9-otfast)
+                let mut r = self;
+                let (q, sh) = ((l / 64) as usize, l % 64);
+                for j in 0..WP.div_ceil(64) as usize {
+                    let bits = (WP as usize - 64 * j).min(64);
+                    let m = if bits == 64 { !0u64 } else { (1u64 << bits) - 1 };
+                    let (sv, su) = (src.v.limb(j) & m, src.u.limb(j) & m);
+                    let (a, b) = (q + j, q + j + 1);
+                    r.v.set_limb(a, (r.v.limb(a) & !(m << sh)) | (sv << sh));
+                    r.u.set_limb(a, (r.u.limb(a) & !(m << sh)) | (su << sh));
+                    if sh > 0 && sh as usize + bits > 64 {
+                        let (mh, vh, uh) = (m >> (64 - sh), sv >> (64 - sh), su >> (64 - sh));
+                        r.v.set_limb(b, (r.v.limb(b) & !mh) | vh);
+                        r.u.set_limb(b, (r.u.limb(b) & !mh) | uh);
+                    }
+                }
+                return r;
+            }
             let m = P::mask(WP).cvt::<T>().shl(l);
             Qn {
                 v: self.v.andn(m).or(src.v.cvt::<T>().shl(l)),

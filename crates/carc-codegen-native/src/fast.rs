@@ -4999,9 +4999,9 @@ impl<'a> Fast<'a> {
         }
         if let Root::QF(..) = &l.root
             && l.root_w > MAX_QUAD
-            && l.root_w <= quad::QMAX
-            && vw <= quad::QMAX
-            && l.w <= quad::QMAX
+            && l.root_w <= quad::qmax()
+            && vw <= quad::qmax()
+            && l.w <= quad::qmax()
             && self.quad
         {
             // typed: the limbs are read in place, X and Z read 0
@@ -5636,7 +5636,7 @@ impl<'a> Fast<'a> {
                 root: Root::QL(..),
                 root_w,
                 ..
-            }) => root_w > 128 && root_w <= quad::QMAX,
+            }) => root_w > 128 && root_w <= quad::qmax(),
             Ok(Loc {
                 root: Root::QLElem(..) | Root::WLocal(..),
                 ..
@@ -6583,7 +6583,7 @@ impl<'a> Fast<'a> {
         let is4 = |t: carc_ir::TypeId| qm && d.types.bits_info(t).is_some_and(|i| i.four_state);
         let q_w = |t: carc_ir::TypeId| -> Res<u32> {
             match d.types.bits_info(t) {
-                Some(i) if (1..=quad::QMAX).contains(&i.width) => Ok(i.width),
+                Some(i) if (1..=quad::qmax()).contains(&i.width) => Ok(i.width),
                 // wider than the typed limit: a `BitVec` (`CARC_NO_WQ_ARG=1` refuses it)
                 Some(i)
                     if i.width <= max_wide() && std::env::var_os("CARC_NO_WQ_ARG").is_none() =>
@@ -6831,7 +6831,7 @@ impl<'a> Fast<'a> {
                     );
                     call_args.push(format!("&{t}"));
                 }
-                (Arg::Val(v), ArgDir::Input) if pq[k] && pw > quad::QMAX => {
+                (Arg::Val(v), ArgDir::Input) if pq[k] && pw > quad::qmax() => {
                     call_args.push(format!("ops::fit({}.clone(), {pw}, true)", self.bvx(*v)?))
                 }
                 (Arg::Val(v), ArgDir::Input) if pq[k] => call_args.push(self.qx_fit(*v, pw)?),
@@ -6850,7 +6850,7 @@ impl<'a> Fast<'a> {
                     let (wv, _) = self.vwd(*v)?;
                     call_args.push(conv(&self.vn(*v), wv, pw));
                 }
-                (Arg::Place(p), ArgDir::Output | ArgDir::Inout) if pq[k] && pw > quad::QMAX => {
+                (Arg::Place(p), ArgDir::Output | ArgDir::Inout) if pq[k] && pw > quad::qmax() => {
                     let t = format!("ct{}_{k}", vid.index());
                     let init = if dir == ArgDir::Inout {
                         let l = self.resolve(p)?;
@@ -6905,7 +6905,7 @@ impl<'a> Fast<'a> {
         );
         for (p, t, pw, is_q) in copy_out {
             let stmt = if is_q {
-                self.store_q_place(&p, &t, pw > quad::QMAX)?
+                self.store_q_place(&p, &t, pw > quad::qmax())?
             } else if pw > 128 || self.place_wide(&p) {
                 self.store_w(&p, &t, pw, false)?
             } else {
@@ -6914,7 +6914,7 @@ impl<'a> Fast<'a> {
             self.out.push_str(&stmt);
         }
         if let Some(rw) = ret_w {
-            if ret_q && self.is_q(vid) && rw > quad::QMAX {
+            if ret_q && self.is_q(vid) && rw > quad::qmax() {
                 return unsup("wide four-state result read as a typed value");
             } else if ret_q && self.is_wq(vid) {
                 self.setbv(
@@ -8119,7 +8119,7 @@ impl<'a> Fast<'a> {
                     }
                     let ret_q = sig_ret_q;
                     match (ret, v) {
-                        (Some(rw), Some(v)) if ret_q && rw > quad::QMAX => {
+                        (Some(rw), Some(v)) if ret_q && rw > quad::qmax() => {
                             let e = format!("ops::fit({}.clone(), {rw}, true)", self.bvx(*v)?);
                             let _ = writeln!(self.out, "return {e};");
                         }
@@ -8127,7 +8127,7 @@ impl<'a> Fast<'a> {
                             let e = self.qx_fit(*v, rw)?;
                             let _ = writeln!(self.out, "return {e};");
                         }
-                        (Some(rw), None) if ret_q && rw > quad::QMAX => {
+                        (Some(rw), None) if ret_q && rw > quad::qmax() => {
                             let _ = writeln!(self.out, "return BitVec::all_x({rw});");
                         }
                         (Some(rw), Some(v)) if self.is_q(*v) => {
@@ -8265,7 +8265,7 @@ impl<'a> Fast<'a> {
         let mut text = String::new();
         let ret_q = self.fsig.as_ref().is_some_and(|f| f.ret_q);
         let rty = ret_w.map_or(String::new(), |w| {
-            if ret_q && w > quad::QMAX {
+            if ret_q && w > quad::qmax() {
                 " -> BitVec".to_string()
             } else if ret_q {
                 format!(" -> {}", quad::qty(w))

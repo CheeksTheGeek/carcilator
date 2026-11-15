@@ -1226,8 +1226,17 @@ pub(crate) enum XSpan {
     Bits(u64, u64),
     /// One element (constant position) of a two-plane array.
     Elem(usize),
+    /// One element of a two-plane array at a run-time index, which the fast body checks itself (it leaves for the four-state
+    /// body when the element has an unknown bit or the index is outside the array; lane v9-xcen).
+    Dyn,
     /// Anything else (a run-time offset or index): the whole variable.
     All,
+}
+
+/// `CARC_NO_XARR_ELEM=1` (generation time): the fast body does not check the element of a four-state array it reads at a
+/// run-time index; the entry of the unit tests the array's bit, as before lane v9-xcen.
+fn xarr_elem_on() -> bool {
+    std::env::var_os("CARC_NO_XARR_ELEM").is_none()
 }
 
 thread_local! {
@@ -5125,12 +5134,33 @@ impl<'a> Fast<'a> {
             self.rd.push((pre.clone(), *v, *o));
             self.note_rd();
             self.xq_select_ok(&l, p);
+            // lane v9-xcen: a read at a run-time index of an array with a bit in the bitmap, in a body that can leave for the
+            // four-state body: the element is tested here, not the whole array at the entry. While the array's bit is clear no
+            // element has an unknown bit; otherwise the element selected must be known and inside the array.
+            let elem_chk = match (&self.bail, lin) {
+                (Some(slow), Off::Dyn(e)) if has_bit && xarr_elem_on() => {
+                    let k = kw(qw);
+                    let known = if qw > MAX_QUAD {
+                        format!("{pre}.v{v}[p as usize][{k}..].iter().all(|x| *x == 0)")
+                    } else {
+                        format!("(({pre}.v{v}[p as usize] >> {qw}) as u64) == 0")
+                    };
+                    let bit = xb_test(pre, *v).unwrap_or_else(|| "1u64".to_string());
+                    let _ = writeln!(
+                        self.out,
+                        "if {bit} != 0 && !matches!({e}, Some(p) if p >= 0 && (p as usize) < {len} && {known}) {{ {slow}(s); return; }}"
+                    );
+                    true
+                }
+                _ => false,
+            };
             xread(
                 pre,
                 *v,
                 *o,
                 match lin {
                     Off::Const(i) if *i >= 0 => XSpan::Elem(*i as usize),
+                    _ if elem_chk => XSpan::Dyn,
                     _ => XSpan::All,
                 },
             );

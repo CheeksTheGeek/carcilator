@@ -1665,7 +1665,11 @@ pub fn xs_run(unit: &'static str, tests: &[(usize, &'static str, bool)]) -> bool
     let mut g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
     let a = g.get_or_insert_with(XsAttr::default);
     let mut set: Vec<usize> = Vec::new();
-    for &(addr, name, nz) in tests {
+    for &(_addr, name, nz) in tests {
+        // keyed by the name (lane v9-xcen): the address of a split variable's test is that of a temporary, shared by many variables
+        let addr = name
+            .bytes()
+            .fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3)) as usize;
         let e = a.vars.entry(addr).or_insert((name, 0, 0, 0, None));
         if nz {
             e.2 += 1;

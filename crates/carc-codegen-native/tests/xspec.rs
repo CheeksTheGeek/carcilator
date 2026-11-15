@@ -5329,3 +5329,25 @@ fn the_units_of_an_arm_that_store_a_wide_variable_equal_the_interpreter() {
     run_with_switches("xspec_wsnap", "wsnap_on", &[]);
     run_with_switches("xspec_wsnap", "wsnap_off", &[("CARC_NO_WSNAP_HOIST", "1")]);
 }
+
+/// Lane v9-xcen: a unit that reads a four-state array at a run-time index tests the element it selects (the fast body leaves for the
+/// four-state body when that element has an unknown bit or the index is outside the array), not the array's bit at its entry: a
+/// reader of a known word takes its fast body although another word is X for ever (a register file, a cache's tag store). Native
+/// equals the interpreter with `CARC_XB_CHECK=1` through known, X-bit, unwritten and out-of-range elements; red with
+/// `CARC_NO_XARR_ELEM=1`.
+#[test]
+fn readers_of_a_dynamic_array_element_test_the_element_not_the_array() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_array_elem", "ae_on", &[]);
+    let chk = |s: &str| {
+        s.lines()
+            .filter(|l| l.contains("_s(s); return;") && l.contains(">> 32) as u64) == 0"))
+            .count()
+    };
+    assert!(
+        chk(&on) >= 2,
+        "no element test in the fast bodies of the readers"
+    );
+    let off = run_with_switches("xspec_array_elem", "ae_off", &[("CARC_NO_XARR_ELEM", "1")]);
+    assert_eq!(chk(&off), 0, "CARC_NO_XARR_ELEM=1 still tests the element");
+}

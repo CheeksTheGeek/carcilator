@@ -1261,6 +1261,37 @@ fn a_nonblocking_clock_generator_queues_a_typed_entry() {
     );
 }
 
+/// Lane v9-tick: a time step whose only event is one clock generator's toggle skips the Active queue, the repeated
+/// generator scans and the NBA queue round trip (`Kernel::next_step`, `CARC_NO_TICKSTEP=1` restores the general loop).
+/// Native equals the interpreter in every shape (generator alone, with `$monitor`/`$strobe`, with a `#0` process in the
+/// step, with an event-driven process and two generators due together); the runtime counter (`CARC_RT_STATS=1`) proves the
+/// path ran with the rule on, and is zero with the switch (the structural check is red with the off switch).
+#[test]
+fn a_lone_clock_toggle_step_takes_the_fast_path_and_equals_the_interpreter() {
+    let _env = env_lock();
+    fn steps() -> u64 {
+        last_stderr()
+            .lines()
+            .find_map(|l| l.strip_prefix("CARC_RT_STATS tick_steps="))
+            .map_or(0, |n| n.trim().parse().unwrap())
+    }
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_RT_STATS", "1") };
+    for name in ["xtickalone", "xtickmon", "xtick0", "xtickdyn"] {
+        let out = reducer_locked(name, false);
+        assert!(out.contains("t=") || out.contains("pe="), "{name}: {out}");
+        let on = steps();
+        assert!(on > 0, "{name}: no step took the fast path ({on})");
+        unsafe { std::env::set_var("CARC_NO_TICKSTEP", "1") };
+        let off_out = reducer_locked(name, false);
+        let off = steps();
+        unsafe { std::env::remove_var("CARC_NO_TICKSTEP") };
+        assert_eq!(off, 0, "{name}: the off switch left {off} fast steps");
+        assert_eq!(out, off_out, "{name}: output differs with the rule off");
+    }
+    unsafe { std::env::remove_var("CARC_RT_STATS") };
+}
+
 /// The same reducer with the edge filter off (`CARC_NO_EDGE_FILTER=1`) gives the interpreter's output too.
 #[test]
 fn the_edge_filter_off_switch_gives_the_same_output() {

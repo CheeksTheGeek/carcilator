@@ -452,6 +452,14 @@ fn edge_filter_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("CARC_NO_EDGE_FILTER").is_none())
 }
 
+/// `CARC_NO_TICKSTEP=1` (read when the kernel is built): a time step whose only event is a clock generator's toggle takes the
+/// general loop (queue the toggle in the Active region, pop it, scan the generators again), as before v9-tick.
+fn tick_step_on() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CARC_NO_TICKSTEP").is_none())
+}
+
 /// `CARC_EDGE_UNSAFE=nosync` (unsound, for the reducer): the edge filter does not write the entry's value back to the
 /// term it skipped, so a waiter that slept through its opposite edge misses the next one.
 fn edge_nosync() -> bool {
@@ -1030,6 +1038,13 @@ pub struct Kernel<W> {
     pub immediate_unique: bool,
     /// `CARC_NO_ELEM_NOTIFY=1`: whole-array notifications for dynamic array stores.
     pub no_elem_notify: bool,
+    /// The lone-toggle step rule is on (`CARC_NO_TICKSTEP` unset), see [`Kernel::lone_tick`].
+    tick_step: bool,
+    /// Steps that took the lone-toggle path (`CARC_RT_STATS`).
+    pub tick_steps: u64,
+    /// While a lone toggle runs: its typed non-blocking write, if it is the first of the NBA region.
+    in_tick: bool,
+    tick_slot: Option<(WriteT<W>, u128, i64)>,
     initial_edges_done: bool,
     initial_changes_done: bool,
     /// Persistent threads a real change woke before [`Kernel::fire_initial_changes`] ran: they
@@ -1285,6 +1300,7 @@ impl<W> Drop for Kernel<W> {
                 s[3],
                 s[4]
             );
+            eprintln!("CARC_RT_STATS tick_steps={}", self.tick_steps);
             super::quad::xs_dump();
             super::quad::xs_attr_dump();
             if !self.cell_stats.is_empty() {
@@ -1416,6 +1432,10 @@ impl<W> Kernel<W> {
             mature_viol: None,
             immediate_unique: std::env::var_os("CARC_IMMEDIATE_UNIQUE").is_some(),
             no_elem_notify: std::env::var_os("CARC_NO_ELEM_NOTIFY").is_some(),
+            tick_step: tick_step_on(),
+            tick_steps: 0,
+            in_tick: false,
+            tick_slot: None,
             initial_edges_done: false,
             initial_changes_done: false,
             woke_before_init: Vec::new(),
@@ -2919,6 +2939,17 @@ impl<W> Kernel<W> {
     /// issue order together with the boxed writes.
     #[inline]
     pub fn nba_t(&mut self, f: WriteT<W>, v: u128, lsb: i64) {
+        if self.in_tick {
+            // the toggle of a lone clock generator: the first write of an empty NBA region waits in a slot of its own
+            // (`Kernel::tick_step`), not in the queue
+            if self.tick_slot.is_none() && self.nba.is_empty() {
+                self.tick_slot = Some((f, v, lsb));
+                return;
+            }
+            if let Some((f0, v0, l0)) = self.tick_slot.take() {
+                self.nba.push_back(Item::WriteT(f0, v0, l0));
+            }
+        }
         self.nba.push_back(Item::WriteT(f, v, lsb));
     }
 
@@ -3012,6 +3043,56 @@ impl<W> Kernel<W> {
             }
         }
         best
+    }
+
+    /// The time of the earliest timed entry, and the clock generator that is first among the only entries due at that
+    /// time (one pass over the generators, one look at the heap); `true`: other generators are due then too.
+    #[inline]
+    fn next_step(&self) -> (Option<u64>, Option<usize>, bool) {
+        let h = self.timeq.peek().map(|e| e.t);
+        if !self.tick_step {
+            return (self.peek_time(), None, false);
+        }
+        let mut best = (u64::MAX, u64::MAX, usize::MAX);
+        let mut tie = false;
+        for (i, t) in self.ticks.iter().enumerate() {
+            if t.at == u64::MAX {
+                continue;
+            }
+            if t.at < best.0 {
+                best = (t.at, t.seq, i);
+                tie = false;
+            } else if t.at == best.0 {
+                tie = true;
+                if t.seq < best.1 {
+                    best = (t.at, t.seq, i);
+                }
+            }
+        }
+        if best.2 == usize::MAX {
+            return (h, None, false);
+        }
+        match h {
+            Some(h) if h <= best.0 => (Some(h), None, false),
+            _ => (Some(best.0), Some(best.2), tie),
+        }
+    }
+
+    /// Nothing but the toggle can run in this step: the regions are empty and no Preponed process, diagnostic or
+    /// pending `iff` guard exists (the checks the general path's pop chain and `run_preponed` make).
+    #[inline]
+    fn tick_quiet(&self) -> bool {
+        self.comb.is_empty()
+            && self.comb_late.is_empty()
+            && self.active.is_empty()
+            && self.inactive.is_empty()
+            && self.nba.is_empty()
+            && self.observed.is_empty()
+            && self.reactive.is_empty()
+            && self.preponed.is_empty()
+            && self.gq.is_empty()
+            && self.diag.is_none()
+            && self.status.is_none()
     }
 
     /// Time of the earliest timed entry (heap or clock generator).
@@ -3317,36 +3398,40 @@ impl<W> Kernel<W> {
                 self.flush_guards(w);
                 prof::set(0);
             }
-            Item::Tick(i) => {
-                if self.comb_dirty
-                    && let Some(f) = self.static_comb
-                {
-                    self.comb_dirty = false;
-                    if self.diag.is_some() {
-                        self.diag_static(false);
-                    }
-                    f(w, self);
-                    self.flush_guards(w);
-                }
-                self.activations += 1;
-                self.stats[0] += 1;
-                let t = &mut self.ticks[i as usize];
-                let (toggle, period, armed) = (t.toggle, t.period, t.armed);
-                t.armed = true;
-                if armed {
-                    toggle(w, self);
-                    self.flush_guards(w);
-                }
-                // as the thread's `if k.finishing() { end } else { #d again }`
-                if !self.finishing() {
-                    // kept beside the heap, not in it: same (time, insertion) order, no heap work
-                    self.timeq_seq += 1;
-                    let (at, seq) = (self.ctx.time + period, self.timeq_seq);
-                    let t = &mut self.ticks[i as usize];
-                    t.at = at;
-                    t.seq = seq;
-                }
+            Item::Tick(i) => self.exec_tick(w, i),
+        }
+    }
+
+    /// A clock generator's toggle (the body of `always #d c = ~c;`) and its next arming.
+    #[inline]
+    fn exec_tick(&mut self, w: &mut W, i: u32) {
+        if self.comb_dirty
+            && let Some(f) = self.static_comb
+        {
+            self.comb_dirty = false;
+            if self.diag.is_some() {
+                self.diag_static(false);
             }
+            f(w, self);
+            self.flush_guards(w);
+        }
+        self.activations += 1;
+        self.stats[0] += 1;
+        let t = &mut self.ticks[i as usize];
+        let (toggle, period, armed) = (t.toggle, t.period, t.armed);
+        t.armed = true;
+        if armed {
+            toggle(w, self);
+            self.flush_guards(w);
+        }
+        // as the thread's `if k.finishing() { end } else { #d again }`
+        if !self.finishing() {
+            // kept beside the heap, not in it: same (time, insertion) order, no heap work
+            self.timeq_seq += 1;
+            let (at, seq) = (self.ctx.time + period, self.timeq_seq);
+            let t = &mut self.ticks[i as usize];
+            t.at = at;
+            t.seq = seq;
         }
     }
 
@@ -3949,11 +4034,61 @@ impl<W> Kernel<W> {
             if self.status.is_some() {
                 break;
             }
-            let Some(t) = self.peek_time() else {
+            // A step whose only event is one clock generator's toggle (nothing else is due, every
+            // region is empty, no Preponed process, no pending guard): the toggle runs at once,
+            // as the first item popped from the empty Active region would (LRM 4.4, 4.5).
+            let (next, lone, tie) = self.next_step();
+            let Some(t) = next else {
                 break;
             };
             self.ctx.time = t;
             self.activations = 0;
+            if let Some(i) = lone
+                && self.tick_quiet()
+            {
+                self.preponed_for = Some(t);
+                self.ticks[i].at = u64::MAX;
+                if tie {
+                    // the other generators due now run next, ahead of anything the first toggle woke, in their
+                    // insertion order (the Active region would hold them in that order behind it)
+                    let mut rest: smallvec::SmallVec<[(u64, u32); 4]> = smallvec::SmallVec::new();
+                    for (j, tk) in self.ticks.iter_mut().enumerate() {
+                        if tk.at == t {
+                            tk.at = u64::MAX;
+                            rest.push((tk.seq, j as u32));
+                        }
+                    }
+                    rest.sort_unstable();
+                    for &(_, j) in rest.iter().rev() {
+                        self.active.push_front(Item::Tick(j));
+                    }
+                }
+                self.tick_steps += 1;
+                self.in_tick = true;
+                self.exec_tick(w, i as u32);
+                self.in_tick = false;
+                if let Some((f, v, l)) = self.tick_slot.take() {
+                    if !self.nba.is_empty() {
+                        // a boxed write was queued after it: the slot's write is the first
+                        self.nba.push_front(Item::WriteT(f, v, l));
+                    } else if self.comb.is_empty()
+                        && self.comb_late.is_empty()
+                        && self.active.is_empty()
+                        && self.inactive.is_empty()
+                        && !self.static_dirty
+                        && !matches!(self.status, Some(Exit::Error(_)))
+                    {
+                        // nothing runs before the NBA region now: apply the write as `settle` would pop it
+                        prof::set(3);
+                        f(w, self, v, l);
+                        self.flush_guards(w);
+                        prof::set(0);
+                    } else {
+                        self.nba.push_back(Item::WriteT(f, v, l));
+                    }
+                }
+                continue;
+            }
             self.run_preponed(w);
             while self.peek_time().is_some_and(|x| x == t) {
                 let Some(e) = self.pop_timed() else { break };

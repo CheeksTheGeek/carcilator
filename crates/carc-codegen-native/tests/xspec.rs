@@ -3233,11 +3233,15 @@ fn non_idempotent_comb_units_do_not_see_held_value_stores() {
         unsafe {
             std::env::set_var("CARC_NO_NONIDEM", "1");
             std::env::set_var("CARC_NO_XCONST", "1");
+            // (v9-winl: the third counter reads a select wire; forwarded to its source it no longer sees the copy unit's marks
+            // of a held value, which is what the old rule over-ran on: keep the wire stored to show the old rule)
+            std::env::set_var("CARC_NO_SELFWD", "1");
         }
         let old = run_generated(&d, if four { "xheldwk4_old" } else { "xheldwk2_old" });
         unsafe {
             std::env::remove_var("CARC_NO_NONIDEM");
             std::env::remove_var("CARC_NO_XCONST");
+            std::env::remove_var("CARC_NO_SELFWD");
         }
         assert!(
             old.1.contains("runs 102 102 10") && old.1.contains("seen 0"),

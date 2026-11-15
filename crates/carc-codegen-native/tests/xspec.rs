@@ -892,6 +892,17 @@ fn struct_member_copy_follows_x_to_zero() {
     assert!(got.1.contains("t=20 req=0 wr=0 ack=0"), "{}", got.1);
 }
 
+/// XiangShan mini (lane v9-xsx): valid bits without reset whose enables are computed from each other stay X
+/// for good under the LRM (12.4: an `if` on an X condition does not execute), and a hierarchical write of 0 at time 0
+/// drains them; native equals the interpreter in both.
+#[test]
+fn xiangshan_unreset_valid_loop_stays_x_until_seeded() {
+    let out = reducer("xsx_valid_loop", true);
+    assert!(out.contains("a=x b=0"), "{out}");
+    assert!(out.contains("a=x b=1"), "{out}");
+    assert!(!out.contains("a=0") && !out.contains("a=1"), "the X loop resolved: {out}");
+}
+
 /// A four-state variable above 5632 bits (Caliptra's register-block `field_storage`) that the testbench
 /// writes is a native two-plane field the schedule can cross, as in `--two-state`: the logic that reads it
 /// stays static. `reducer` checks the static/dynamic counts against the two-state model.

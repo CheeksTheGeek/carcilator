@@ -41,15 +41,17 @@ pub(crate) use wide::prelude_wide;
 /// Children (Definition per child position) of every Definition that has instances.
 pub(crate) type ChildMap = HashMap<DefId, Vec<DefId>>;
 
-/// Largest width of a wide native value (`[u64; K]`): 262 144 bits, the buses of the HammerBlade
-/// pods (107 520 bits). `CARC_MAX_WIDE=16384` = the old limit of every wide value.
+/// Largest width of a wide native value (`[u64; K]`): 16 777 216 bits, which is past the widest SystemVerilog vector
+/// (16 777 215 bits), so no variable is refused by width (lane v9-calip; Caliptra's FIFO storage is 524 288 bits).
+/// `CARC_MAX_WIDE=262144` = the limit before that (the buses of the HammerBlade pods are 107 520 bits),
+/// `CARC_MAX_WIDE=16384` = the old limit of every wide value.
 pub(crate) fn max_wide() -> u32 {
     static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
         std::env::var("CARC_MAX_WIDE")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(262_144)
+            .unwrap_or(16_777_216)
     })
 }
 
@@ -1353,12 +1355,17 @@ pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     (i.four_state && (1..=quad_max()).contains(&i.width)).then_some(i.width)
 }
 
-/// Widest element of a two-plane array: 5632 bits (`CARC_NO_QWIDE_ARR=1`, generation time: [`MAX_QUAD`]).
+/// Widest element of a two-plane array: [`quad_max`] (`CARC_NO_QWIDE_ARR=1`, generation time: [`MAX_QUAD`]).
 pub(crate) fn quad_max_arr() -> u32 {
     if std::env::var_os("CARC_NO_QWIDE_ARR").is_some() {
         MAX_QUAD
     } else {
-        quad_max().min(MAX_QWIDE_LEGACY)
+        // as wide as a four-state variable (lane v9-calip; `CARC_QWIDE_ARR_LEGACY=1`: the old 5632)
+        if std::env::var_os("CARC_QWIDE_ARR_LEGACY").is_some() {
+            quad_max().min(MAX_QWIDE_LEGACY)
+        } else {
+            quad_max()
+        }
     }
 }
 
@@ -1369,7 +1376,13 @@ pub(crate) fn quad_max() -> u32 {
     } else if std::env::var_os("CARC_QWIDE_LEGACY").is_some() {
         MAX_QWIDE_LEGACY
     } else {
-        MAX_QWIDE
+        // lane v9-calip: a four-state variable is a two-plane field up to the widest wide value
+        // (Caliptra's `mldsa_test_vector` is a 98 464-bit packed struct); `CARC_QWIDE_PLAIN=1`: the old 20 480
+        if std::env::var_os("CARC_QWIDE_PLAIN").is_some() {
+            MAX_QWIDE
+        } else {
+            max_wide().max(MAX_QWIDE)
+        }
     }
 }
 

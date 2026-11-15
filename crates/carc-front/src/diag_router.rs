@@ -102,12 +102,14 @@ impl DiagRouter {
         }
         // LRM 6.5 / 10.3.2: a variable has one continuous driver and no procedural one. Verilator
         // does not check this; the default follows the LRM (`--verilator-compat` drops it).
+        // The code test comes first: `checker_output_connection` masks the whole source buffer, so
+        // running it for every diagnostic of a 40 MB design (XiangShan) took tens of minutes.
         if policy.lrm_strict
-            && !crate::slang_accepts::checker_output_connection(d)
             && (d.code == diag::MultipleContAssigns
                 || d.code == diag::MixedVarAssigns
                 // LRM 7.4.6, 11.5.1: a part-select runs in the declared direction
                 || d.code.name() == "RangeSelectReversed")
+            && !crate::slang_accepts::checker_output_connection(d)
         {
             return Some(Routed {
                 severity: Severity::Error,

@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use std::path::PathBuf;
 
-fn elab(name: &str, src: &str) -> carc_ir::Design {
+fn elab(name: &str, src: &str, optimise: bool) -> carc_ir::Design {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spine");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.sv"));
@@ -20,8 +20,12 @@ fn elab(name: &str, src: &str) -> carc_ir::Design {
     let mut diag = carc_util::Diag::new_buffered();
     let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
-    let d = carc_elab::elaborate(&sd, &mut diag);
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    if optimise {
+        carc_opt::optimize(&mut d, &carc_opt::Options::default());
+        carc_ir::verify(&d).expect("optimised design verifies");
+    }
     d
 }
 
@@ -42,6 +46,7 @@ fn a_three_thousand_link_chain_elaborates() {
             "module top;\n  reg [15:0] v = 16'h1234;\n  wire [15:0] w = {};\n  initial begin #1 $display(\"%h\", w); $finish; end\nendmodule\n",
             chain(3_000, &["^"])
         ),
+        false,
     );
     drop(d);
 }
@@ -76,6 +81,27 @@ endmodule
             s
         },
     );
-    let d = elab("mixed", &src);
+    let d = elab("mixed", &src, true);
     rust_equals_interp(&d, "spine_mixed");
+}
+
+/// The passes after elaboration (optimiser, analysis, the native generator) walk the same chain:
+/// 3 000 links through the whole pipeline on a 2 MiB test thread, native == interpreter.
+#[test]
+fn a_deep_chain_runs_through_every_pass() {
+    let src = format!(
+        r#"module top;
+  reg [15:0] v = 16'h1234;
+  wire [15:0] w = {a};
+  initial begin
+    #1 $display("%h", w);
+    v = 16'hbeef; #1 $display("%h", w);
+    $finish;
+  end
+endmodule
+"#,
+        a = chain(3_000, &["^", "+", "|"]),
+    );
+    let d = elab("deep_run", &src, true);
+    rust_equals_interp(&d, "spine_deep_run");
 }

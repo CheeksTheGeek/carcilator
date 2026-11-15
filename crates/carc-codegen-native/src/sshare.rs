@@ -47,12 +47,19 @@ pub(crate) const S_MIN_BYTES: usize = 400;
 /// The same for the bodies replicated per instance of [`Cfg::insts`].
 pub(crate) const I_MIN_BYTES: usize = 200;
 
-/// Generated source size from which the units and clusters of replicated instances are shared too (`CARC_SSHARE_INST_MIN=<bytes>`).
+/// Generated source size from which the units and clusters of replicated instances are shared too (`CARC_SSHARE_INST_MIN=<bytes>`), when
+/// they are asked for ([`inst_opt_in`]).
 ///
 /// Sharing them costs 14 % instructions and, below the point where the executed code outgrows the L2 *per instance*, cycles: **BlackParrot 1x1
 /// (62.6 MB) 37.9 -> 46.2 G cycles (+22 %)**; BlackParrot 2x2 has 557 MB of source and 4x4 2.0 GB, 16 tiles of one module that execute the same
 /// code at the same time (`docs/spikes/v9-bp16.md`). 256 MiB is between the 1x1 and the 2x2.
 pub(crate) const INST_MIN_BYTES: usize = 268_435_456;
+
+/// The sharing of the bodies of replicated instances is **off unless `CARC_SSHARE_INST=1`**: measured on BlackParrot 2x2 it saves 13-16 % of the
+/// instruction fetches that miss the L2 and costs 3-5 % instructions, which is no gain in cycles (`docs/spikes/v9-bp16.md`, section 4).
+pub(crate) fn inst_opt_in() -> bool {
+    std::env::var("CARC_SSHARE_INST").is_ok_and(|v| v != "0" && !v.is_empty())
+}
 
 /// Is the pass on for a design of `src_len` bytes of generated source?
 pub(crate) fn enabled(src_len: usize) -> bool {
@@ -86,7 +93,7 @@ pub(crate) struct Cfg {
     pub s_min: usize,
     pub f_min: Option<usize>,
     /// The bodies replicated per instance are shared too: the fast, dual and plane-closed units `u<d>_<u>[_f|_qn|_qx|_q|_qc]` and the
-    /// clusters `dc<N>` / `dc<N>_x` (lane v9-bp16; `CARC_NO_SSHARE_INST=1` leaves them in the text).
+    /// clusters `dc<N>` / `dc<N>_x` (lane v9-bp16; opt in with `CARC_SSHARE_INST=1`, [`inst_opt_in`]).
     pub insts: bool,
     /// ... and the units among them (`CARC_NO_SSHARE_INST_UNITS=1`: the clusters only).
     pub inst_units: bool,
@@ -110,8 +117,7 @@ impl Cfg {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(S_MIN_BYTES),
             f_min: fast_min(),
-            insts: size_takes_pass(src_len, inst_min)
-                && std::env::var_os("CARC_NO_SSHARE_INST").is_none(),
+            insts: size_takes_pass(src_len, inst_min) && inst_opt_in(),
             inst_units: std::env::var_os("CARC_NO_SSHARE_INST_UNITS").is_none(),
             i_min: std::env::var("CARC_SSHARE_I_MIN")
                 .ok()

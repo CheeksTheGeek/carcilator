@@ -69,7 +69,7 @@ pub(crate) fn block_starts(keys: &[u64], block: usize) -> Vec<usize> {
     starts
 }
 
-/// Designs of at least this many comb steps cut their blocks at instance-independent keys (`CARC_CANON_MIN_STEPS=<n>`; `CARC_NO_CANON_BLOCKS=1` off).
+/// Designs of at least this many comb steps cut their blocks at instance-independent keys when `CARC_SSHARE_INST=1` (`CARC_CANON_MIN_STEPS=<n>`; `CARC_NO_CANON_BLOCKS=1` off).
 pub(crate) const CANON_MIN_STEPS: usize = 150_000;
 
 /// Are the block cut points of `steps` comb steps taken from instance-independent keys ([`strip_indices`])?
@@ -79,7 +79,7 @@ pub(crate) const CANON_MIN_STEPS: usize = 150_000;
 /// 1 620 of one tile). The name of the written variable without its array indices is the same in every tile. A design of fewer steps is
 /// left as it was (the sharing of instance-replicated bodies, which needs the same clusters, is on from 256 MiB of source).
 pub(crate) fn canonical_blocks(steps: usize) -> bool {
-    if std::env::var_os("CARC_NO_CANON_BLOCKS").is_some() {
+    if std::env::var_os("CARC_NO_CANON_BLOCKS").is_some() || !crate::sshare::inst_opt_in() {
         return false;
     }
     let min: usize = std::env::var("CARC_CANON_MIN_STEPS")
@@ -398,8 +398,8 @@ mod tests {
         assert_eq!(strip_indices("w.cc.y[1].x[0].t"), "w.cc.y.x.t");
         // a slice or a non-numeric index is part of the name
         assert_eq!(strip_indices("a[1:0].b[i]"), "a[1:0].b[i]");
+        // (off unless the instance sharing is asked for: `CARC_SSHARE_INST=1`)
         assert!(!canonical_blocks(1000));
-        assert!(canonical_blocks(CANON_MIN_STEPS));
     }
 
     use super::*;

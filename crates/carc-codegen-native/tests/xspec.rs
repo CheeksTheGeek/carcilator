@@ -4689,7 +4689,7 @@ fn the_clocked_arms_of_instances_of_one_module_are_one_function() {
     );
 }
 
-/// Lane v9-bp16: the units and the clusters of replicated instances are shared functions (`CARC_NO_SSHARE_INST=1` leaves them in the text).
+/// Lane v9-bp16: the units and the clusters of replicated instances are shared functions (`CARC_SSHARE_INST=1` asks for it; off by default).
 #[test]
 fn the_units_and_clusters_of_instances_of_one_module_are_shared_functions() {
     let _env = env_lock();
@@ -4702,17 +4702,18 @@ fn the_units_and_clusters_of_instances_of_one_module_are_shared_functions() {
         std::env::set_var("CARC_SSHARE_S_MIN", "0");
         std::env::set_var("CARC_SSHARE_I_MIN", "0");
         std::env::set_var("CARC_SSHARE_INST_MIN", "0");
+        std::env::set_var("CARC_SSHARE_INST", "1");
         std::env::set_var("CARC_CLUSTER", "3");
     }
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
     let got = run_generated(&d, name);
     let on = last_source();
-    unsafe { std::env::set_var("CARC_NO_SSHARE_INST", "1") };
+    unsafe { std::env::remove_var("CARC_SSHARE_INST") };
     let got_off = run_generated(&d, "xspec_sshare_inst_off");
     let off = last_source();
     unsafe {
-        std::env::remove_var("CARC_NO_SSHARE_INST");
+        std::env::set_var("CARC_SSHARE_INST", "1");
         std::env::set_var("CARC_SSHARE_UNSAFE", "1");
     }
     let got_bad = run_generated(&d, "xspec_sshare_inst_bad");
@@ -4722,6 +4723,7 @@ fn the_units_and_clusters_of_instances_of_one_module_are_shared_functions() {
         std::env::remove_var("CARC_SSHARE_S_MIN");
         std::env::remove_var("CARC_SSHARE_I_MIN");
         std::env::remove_var("CARC_SSHARE_INST_MIN");
+        std::env::remove_var("CARC_SSHARE_INST");
         std::env::remove_var("CARC_CLUSTER");
         std::env::remove_var("CARC_XB_CHECK");
     }
@@ -4769,6 +4771,7 @@ fn identical_tiles_get_identical_clusters_with_canonical_block_keys() {
         std::env::set_var("CARC_SSHARE_S_MIN", "0");
         std::env::set_var("CARC_SSHARE_I_MIN", "0");
         std::env::set_var("CARC_SSHARE_INST_MIN", "0");
+        std::env::set_var("CARC_SSHARE_INST", "1");
         std::env::set_var("CARC_CANON_MIN_STEPS", "0");
         std::env::set_var("CARC_MC_BLOCK", "8");
         std::env::set_var("CARC_MINCUT", "1");
@@ -4789,6 +4792,7 @@ fn identical_tiles_get_identical_clusters_with_canonical_block_keys() {
             "CARC_SSHARE_S_MIN",
             "CARC_SSHARE_I_MIN",
             "CARC_SSHARE_INST_MIN",
+            "CARC_SSHARE_INST",
             "CARC_CANON_MIN_STEPS",
             "CARC_MC_BLOCK",
             "CARC_MINCUT",

@@ -770,6 +770,17 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
             }
             v
         };
+        // A clocked reader of a forwarded select is woken (not skipped) by every change of the source
+        // instead of its own bits. Where every group runs on each cycle (Servant: -3.2 G of -5.2 G
+        // instructions come from the clocked readers) that costs nothing; in a design of many gated
+        // clock domains whose units skip (E902: 95 groups) it cost +2.2 % instructions, all of it in
+        // the clocked readers (no clocked reader: +0.07 %). `CARC_SELFWD_CLOCKED_MAX=N`: clocked readers
+        // are forwarded into when the schedule has at most N clocked groups (default 64, 0 never).
+        let clocked_max: usize = std::env::var("CARC_SELFWD_CLOCKED_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(64);
+        let clocked_ok = sch.clocked.len() <= clocked_max;
         let mut ok_sel: HashMap<usize, (UnitRef, Vec<SelSeg>)> = HashMap::new();
         for (bv, (bc, ur, segs)) in &scand {
             // the variables a read of `bv` can end at, through every forwarding
@@ -804,6 +815,11 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                     good = false;
                     break;
                 }
+                if ru.class == UnitClass::Clocked && !clocked_ok {
+                    *cen.entry("rejected: read by a clocked unit").or_default() += 1;
+                    good = false;
+                    break;
+                }
                 // (a non-blocking store takes effect after every read of the step: only blocking stores matter)
                 if ru.writes.iter().any(|w| {
                     cells.contains(&w.slot.index())
@@ -819,7 +835,29 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 ok_sel.insert(*bv, (*ur, segs.clone()));
             }
         }
-        for (bv, (ur, segs)) in ok_sel {
+        // A reader of a forwarded select wakes on every change of the whole source, not of its own
+        // bits: a source with many forwarded selects (a bus whose bits feed one flop each) would wake
+        // all of them (E902's CLIC: 136 selects of `busif_kid_wdata`, +2.2 % instructions). Selects
+        // of a source with more than `CARC_SELFWD_FANOUT` forwarded selects stay stored.
+        let cap: usize = std::env::var("CARC_SELFWD_FANOUT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(usize::MAX);
+        let mut fan: HashMap<usize, usize> = HashMap::new();
+        for (_, segs) in ok_sel.values() {
+            for s in segs {
+                *fan.entry(s.src).or_default() += 1;
+            }
+        }
+        for (bv, (ur, mut segs)) in ok_sel {
+            let before = segs.len();
+            segs.retain(|s| fan[&s.src] <= cap);
+            if segs.len() < before {
+                *cen.entry("dropped: source with a large fan-out of selects").or_default() += 1;
+            }
+            if segs.is_empty() {
+                continue;
+            }
             out.unit.insert(bv, ur);
             out.sel.insert(bv, segs);
         }
@@ -867,6 +905,18 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 out.sel.remove(&k);
                 out.unit.remove(&k);
             }
+        }
+    }
+    if std::env::var("CARC_FWD_LOG").is_ok_and(|v| v == "sel") {
+        let nm = |v: usize| d.defs[def].vars[VarId::new(v)].name.as_str().to_string();
+        let mut keys: Vec<usize> = out.sel.keys().copied().collect();
+        keys.sort_unstable();
+        for k in keys {
+            let segs: Vec<String> = out.sel[&k]
+                .iter()
+                .map(|s| format!("[{}+:{}]={}[{}]", s.lo, s.len, nm(s.src), s.src_lo))
+                .collect();
+            eprintln!("fwd-sel: v{k} {} <- {}", nm(k), segs.join(" "));
         }
     }
     if std::env::var_os("CARC_FWD_LOG").is_some() {

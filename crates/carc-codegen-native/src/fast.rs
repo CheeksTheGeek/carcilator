@@ -1229,8 +1229,17 @@ pub(crate) enum XSpan {
     /// One element of a two-plane array at a run-time index, which the fast body checks itself (it leaves for the four-state
     /// body when the element has an unknown bit or the index is outside the array; lane v9-xcen).
     Dyn,
+    /// A read that only a `?:` arm uses: the fast body tests its unknown plane when the select picks that arm, so the entry of
+    /// the unit does not (lane v9-xcen).
+    Lazy,
     /// Anything else (a run-time offset or index): the whole variable.
     All,
+}
+
+/// `CARC_NO_XMUX_LAZY=1` (generation time): the entry of a unit tests the variables its `?:` arms read, whichever arm is
+/// selected, as before lane v9-xcen.
+fn xmux_lazy_on() -> bool {
+    std::env::var_os("CARC_NO_XMUX_LAZY").is_none()
 }
 
 /// `CARC_NO_XARR_ELEM=1` (generation time): the fast body does not check the element of a four-state array it reads at a
@@ -1247,6 +1256,23 @@ thread_local! {
 
 fn xread(pre: &str, v: usize, o: DefId, span: XSpan) {
     XREADS.with(|c| c.borrow_mut().push((pre.to_string(), v, o, span)));
+}
+
+fn xreads_len() -> usize {
+    XREADS.with(|c| c.borrow().len())
+}
+
+/// The reads recorded in `lo..hi` (indices of [`xreads_len`]).
+fn xreads_range(lo: usize, hi: usize) -> Vec<(String, usize, DefId, XSpan)> {
+    XREADS.with(|c| c.borrow()[lo..hi].to_vec())
+}
+
+fn xreads_mark_lazy(lo: usize, hi: usize) {
+    XREADS.with(|c| {
+        for e in &mut c.borrow_mut()[lo..hi] {
+            e.3 = XSpan::Lazy;
+        }
+    });
 }
 
 /// The reads recorded since the fast body started ([`set_xfast`]).
@@ -2499,6 +2525,8 @@ pub(crate) struct Fast<'a> {
     lazy_wq: std::collections::HashMap<ValueId, (String, u32)>,
     /// Constants with X or Z bits that only a `?:` arm uses (the fast body guards the select).
     xarm: std::collections::HashSet<ValueId>,
+    /// The range of the thread's recorded reads (`XREADS`) each value's emission pushed (lane v9-xcen).
+    xr_of: std::collections::HashMap<ValueId, (usize, usize)>,
     multi: bool,
     /// The body is a clock generator (`always #d c <= !c;`, [`Fast::clock_gen`]): its queued whole-variable write is a
     /// typed queue entry (`CARC_NO_NBAQ_T=1` keeps the boxed closure).
@@ -2971,6 +2999,7 @@ impl<'a> Fast<'a> {
             skip_k: std::collections::HashSet::new(),
             lazy_wq: std::collections::HashMap::new(),
             xarm: std::collections::HashSet::new(),
+            xr_of: std::collections::HashMap::new(),
             multi: body.blocks.len() > 1,
             tick_gen: false,
             lbl: None,
@@ -5317,6 +5346,110 @@ impl<'a> Fast<'a> {
         labels > 0
     }
 
+    /// The plane test of the read `(pre, v, o, span)` of a variable of the top struct that the fast body reads through its
+    /// value plane: the unknown bits of the part read (a `u64`, non-zero when one is set), behind the variable's bitmap bit.
+    fn xmux_test(&self, e: &(String, usize, DefId, XSpan)) -> Option<String> {
+        let (pre, v, o, span) = e;
+        if pre != "s" || *o != self.def || xbit(*v).is_none() {
+            return None;
+        }
+        let qw = quad_w(self.d, *o, VarId::new(*v))?;
+        let (lo, hi) = match span {
+            XSpan::Bits(lo, hi) if hi > lo && *hi <= u64::from(qw) => (*lo, *hi),
+            XSpan::All => (0, u64::from(qw)),
+            _ => return None,
+        };
+        let bit = xb_test(pre, *v)?;
+        let t = if qw <= MAX_QUAD {
+            let m = mask_u128(!0, (hi - lo) as u32) << lo;
+            format!("(({pre}.qx{v} as u64) & {m:#x}u64)")
+        } else {
+            let mut parts: Vec<String> = Vec::new();
+            for l in lo / 64..=(hi - 1) / 64 {
+                let (a, b) = (l * 64, l * 64 + 64);
+                let (x, y) = (lo.max(a) - a, hi.min(b) - a);
+                let m = mask_u128(!0, (y - x) as u32) << x;
+                parts.push(format!("({pre}.qx{v}[{l}] & {m:#x}u64)"));
+            }
+            format!("({})", parts.join(" | "))
+        };
+        Some(format!("({bit} != 0 && {t} != 0)"))
+    }
+
+    /// The arms of a `?:` that only it uses and that are plain reads of two-plane variables get their unknown-plane test at
+    /// the select, for the arm it picks (lane v9-xcen): the entry of the unit then does not test them (`XSpan::Lazy`). In
+    /// `(fill ? fill_data : write_data)` a known select makes the other arm's X irrelevant (LRM 11.4.11: the result is the
+    /// selected arm when the condition is known), where the entry test sent the unit to its four-state body for it.
+    fn lazy_mux_arms(&mut self, c: ValueId, a: ValueId, b: ValueId) {
+        if a == b || c == a || c == b {
+            return;
+        }
+        let Some(slow) = self.bail.clone() else {
+            return;
+        };
+        if !self
+            .d
+            .types
+            .bits_info(self.body.values[c].ty)
+            .is_some_and(|i| i.width <= 128)
+        {
+            return;
+        }
+        let mut arms: Vec<(ValueId, (usize, usize), String)> = Vec::new();
+        for arm in [a, b] {
+            let Some(&(lo, hi)) = self.xr_of.get(&arm) else {
+                continue;
+            };
+            // only this select uses the arm, and what the arm read is a plain read of the arm's own emission
+            let mut users = 0;
+            let mut only = true;
+            for vd in self.body.values.iter() {
+                let mut uses = false;
+                vd.op.operands(&mut |u| uses |= u == arm);
+                if !uses {
+                    continue;
+                }
+                users += 1;
+                if !matches!(&vd.op, Op::Mux(cc, x, y) if *cc != arm && (*x == arm) != (*y == arm))
+                {
+                    only = false;
+                }
+            }
+            if users != 1 || !only || !matches!(self.body.values[arm].op, Op::Read(_)) {
+                continue;
+            }
+            let es = xreads_range(lo, hi);
+            if es.iter().any(|e| e.3 == XSpan::Lazy) {
+                continue;
+            }
+            let tests: Option<Vec<String>> = es.iter().map(|e| self.xmux_test(e)).collect();
+            if let Some(t) = tests
+                && !t.is_empty()
+            {
+                arms.push((arm, (lo, hi), t.join(" || ")));
+            }
+        }
+        if arms.is_empty() {
+            return;
+        }
+        let cn = self.vn(c);
+        let side = |arm: ValueId| {
+            arms.iter()
+                .find(|x| x.0 == arm)
+                .map(|x| format!("if {} {{ {slow}(s); return; }}", x.2))
+        };
+        let (ta, tb) = (side(a), side(b));
+        for x in &arms {
+            xreads_mark_lazy(x.1.0, x.1.1);
+        }
+        let _ = writeln!(
+            self.out,
+            "if {cn} != 0 {{ {} }} else {{ {} }}",
+            ta.unwrap_or_default(),
+            tb.unwrap_or_default()
+        );
+    }
+
     /// Is the constant `v` used only as one arm of `?:` operations whose condition and other arm
     /// are not that constant?
     fn xconst_mux_only(&self, v: ValueId) -> bool {
@@ -6499,6 +6632,18 @@ impl<'a> Fast<'a> {
     }
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        let x0 = if xfast() { xreads_len() } else { 0 };
+        let r = self.emit_op_inner(vid, vd);
+        if xfast() {
+            let x1 = xreads_len();
+            if x1 > x0 {
+                self.xr_of.insert(vid, (x0, x1));
+            }
+        }
+        r
+    }
+
+    fn emit_op_inner(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         if self.emit_agg(vid, vd)? {
             return Ok(());
         }
@@ -6699,6 +6844,9 @@ impl<'a> Fast<'a> {
             Op::Mux(c, a, b) => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let (wc, _) = self.vw(*c)?;
+                if xfast() && self.bail.is_some() && xmux_lazy_on() {
+                    self.lazy_mux_arms(*c, *a, *b);
+                }
                 if xfast() && (self.xarm.contains(a) || self.xarm.contains(b)) {
                     let cn = self.vn(*c);
                     // the arm that is an X constant must not be selected

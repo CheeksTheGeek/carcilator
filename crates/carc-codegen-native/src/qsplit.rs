@@ -424,6 +424,26 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 pos = end;
                 continue;
             }
+            // `bvq_wide(W, &R.v<N>)` of a wide variable (the `BitVec` of it): built from the planes, the packed copy between them is
+            // not made (`bvq_wide_pl`)
+            if qw > MAX_QUAD
+                && !sh
+                && wcommit_on()
+                && src[end..].starts_with(')')
+                && src[..r0].ends_with(", &")
+                && let Some(t0) = src[..r0].rfind("quad::bvq_wide(")
+                && t0 >= last
+                && src[t0 + 15..r0 - 3].bytes().all(|c| c.is_ascii_digit())
+                && r0 - t0 < 40
+            {
+                out.push_str(&src[last..t0]);
+                out.push_str("quad::bvq_wide_pl(");
+                out.push_str(&src[t0 + 15..r0]);
+                out.push_str(&format!("{recv}.qv{n}, &{recv}.qx{n}"));
+                last = end;
+                pos = end;
+                continue;
+            }
             // `P = R.v<N>;` of a wide variable (the told copy `np` of a store): the planes are copied to `P`, no temporary
             if qw > MAX_QUAD
                 && !sh
@@ -602,6 +622,15 @@ mod tests {
         assert!(
             out.contains("quad::qpack_into(&mut w.sd.np5, &w.sd.qv5, &w.sd.qx5);"),
             "{out}"
+        );
+        let w = rewrite(
+            "let c = carcilator_rt::native::quad::bvq_wide(300, &s.v6).clone();",
+            &v,
+        )
+        .unwrap();
+        assert!(
+            w.contains("quad::bvq_wide_pl(300, &s.qv6, &s.qx6).clone()"),
+            "{w}"
         );
         // a binding keeps the packed value
         assert!(

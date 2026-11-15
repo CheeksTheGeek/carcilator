@@ -404,6 +404,26 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                     continue;
                 }
             }
+            // `qsel::<U, W>(&R.v<N>, QW, OFF)` of a wide variable: the select reads the planes in place (`qsel_pl`), the packed copy
+            // of the whole variable is not built (the shared slow sequences read one bit of a 7 000-bit field through it)
+            if qw > MAX_QUAD
+                && !sh
+                && wcommit_on()
+                && src[end..].starts_with(", ")
+                && src[..r0].ends_with("(&")
+                && let Some(t0) = src[..r0].rfind("::qsel::<")
+                && t0 >= last
+                && r0 - t0 < 40
+                && !src[t0..r0].contains([';', '{', '}'])
+            {
+                out.push_str(&src[last..t0 + 2]);
+                out.push_str("qsel_pl");
+                out.push_str(&src[t0 + 2 + 4..r0]);
+                out.push_str(&format!("{recv}.qv{n}, &{recv}.qx{n}"));
+                last = end;
+                pos = end;
+                continue;
+            }
             // `P = R.v<N>;` of a wide variable (the told copy `np` of a store): the planes are copied to `P`, no temporary
             if qw > MAX_QUAD
                 && !sh
@@ -561,5 +581,32 @@ mod tests {
         );
         // a wide shadow stays one packed field
         assert!(out.contains("s.n3[0]"), "{out}");
+    }
+
+    /// A select, a compare and a copy of a wide split variable read the planes in place (lane v9-calperf2): no packed temporary of the whole
+    /// field is built for them.
+    #[test]
+    fn wide_selects_compares_and_copies_read_the_planes_in_place() {
+        let v = [(5usize, 7176u32), (6, 300)];
+        let src = "let a = carcilator_rt::native::qp::qsel::<u8, 1>(&s.v5, 7176, 3i64); { let ch = ((carcilator_rt::native::track::ne_all(&s.v5, &s.n5)) as u64).wrapping_neg(); if ch != 0 { s.v5 = s.n5; } } w.sd.np5 = w.sd.v5; let b = s.v6;";
+        let out = rewrite(src, &v).unwrap();
+        assert!(
+            out.contains("qp::qsel_pl::<u8, 1>(&s.qv5, &s.qx5, 7176, 3i64)"),
+            "{out}"
+        );
+        assert!(out.contains("quad::ne_pl(&s.qv5, &s.qx5, &s.n5)"), "{out}");
+        assert!(
+            out.contains("qunpack(&s.n5, &mut s.qv5, &mut s.qx5)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("quad::qpack_into(&mut w.sd.np5, &w.sd.qv5, &w.sd.qx5);"),
+            "{out}"
+        );
+        // a binding keeps the packed value
+        assert!(
+            out.contains("let b = carcilator_rt::native::quad::qpack::<"),
+            "{out}"
+        );
     }
 }

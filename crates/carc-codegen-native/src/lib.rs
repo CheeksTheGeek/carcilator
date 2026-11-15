@@ -64,6 +64,7 @@ mod ty;
 mod vpi;
 mod widechg;
 mod xq;
+mod xslow;
 
 pub use trace::{TraceFormat, TraceOpts};
 
@@ -442,7 +443,15 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             main_rs.len()
         );
     }
-    if sshare::enabled(main_rs.len()) {
+    let src_len = main_rs.len();
+    if xslow::enabled(src_len) {
+        let (t, n) = xslow::slow_calls_to_four_state(&main_rs);
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!("carc-native: {n} unit calls of the slow sequences call the four-state body");
+        }
+        main_rs = t;
+    }
+    if sshare::enabled(src_len) {
         let (t, st) = sshare::share(&main_rs, &sshare::Cfg::from_env());
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!(

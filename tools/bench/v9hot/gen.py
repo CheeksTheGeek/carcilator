@@ -3,7 +3,7 @@
 import os, re, shlex, subprocess, sys, time
 out, des = sys.argv[1], sys.argv[2]
 W = os.environ["W"]; carc = os.environ.get("CARC") or os.environ["CARGO_TARGET_DIR"] + "/release/carcilator"
-d, sub = {"C906": ("XuanTie-C906/default", None), "EL2": ("VeeR-EL2/default", W + "/tools/bench/v9/EL2_tb_top.sv"), "E902": ("XuanTie-E902/default", None), "E906": ("XuanTie-E906/default", None), "EH2": ("VeeR-EH2/asic", W + "/tools/bench/v9/EH2_tb_top.sv"), "BP": ("BlackParrot/1x1", None), "VX": ("Vortex/mini", None), "EH1": ("VeeR-EH1/hiperf", W + "/tools/bench/v9/EH1_tb_top.sv"), "EH1A": ("VeeR-EH1/asic", W + "/tools/bench/v9/EH1_tb_top.sv")}[des]
+d, sub = {"C906": ("XuanTie-C906/default", None), "EL2": ("VeeR-EL2/default", W + "/tools/bench/v9/EL2_tb_top.sv"), "E902": ("XuanTie-E902/default", None), "E906": ("XuanTie-E906/default", None), "EH2": ("VeeR-EH2/asic", W + "/tools/bench/v9/EH2_tb_top.sv"), "BP": ("BlackParrot/1x1", None), "VX": ("Vortex/mini", None), "HB": ("HammerBlade/2x1", None), "EH1": ("VeeR-EH1/hiperf", W + "/tools/bench/v9/EH1_tb_top.sv"), "EH1A": ("VeeR-EH1/asic", W + "/tools/bench/v9/EH1_tb_top.sv")}[des]
 comp = "/mnt/bulk/carc-bench/rtlmeter/work/" + d + "/compile-0"
 toks = [x for x in shlex.split(open(f"{comp}/_verilate/cmd").read().splitlines()[-1])[1:] if x != "$@"]
 HAS_MAIN = re.compile(r"\bint\s+main\s*\(")

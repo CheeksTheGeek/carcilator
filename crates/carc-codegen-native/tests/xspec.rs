@@ -4842,3 +4842,56 @@ fn selfwd_reads(src: &str) -> usize {
     }
     n
 }
+
+/// Lane v9-fwdwake: the interval computations of `stat.rs` (slice marks, the field-grain X guard) read the analysis' reads, which
+/// still name a forwarded wire `b = a[7:4]` instead of the source bits the emitted code reads. A reader of `a[23:20]` and of
+/// `b` was woken by the bits of `a[23:20]` alone (comb reader, two-state slice marks) or tested the unknown plane of
+/// `a[23:20]` alone (four-state guard), so a change of only `a[7:4]` was missed. Native equals the interpreter with one step per
+/// cluster, slice marks forced low and wide forwarding on; `CARC_NO_SELFWD=1` gives the same output.
+fn fwdwake(name: &str) -> String {
+    let _env = env_lock();
+    let keys = [
+        ("CARC_CLUSTER", "1"),
+        ("CARC_SLICE_WIDE_MIN", "1"),
+        ("CARC_FWD_WIDE", "1"),
+        ("CARC_XB_CHECK", "1"),
+    ];
+    // SAFETY: the tests of this binary hold `env_lock`.
+    for (k, v) in keys {
+        unsafe { std::env::set_var(k, v) };
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    unsafe { std::env::set_var("CARC_NO_SELFWD", "1") };
+    let off = run_generated(&d, &format!("{name}_nofwd"));
+    unsafe { std::env::remove_var("CARC_NO_SELFWD") };
+    for (k, _) in keys {
+        unsafe { std::env::remove_var(k) };
+    }
+    assert_eq!(got, off, "{name}: the off switch changed the output");
+    got.1
+}
+
+#[test]
+fn forwarded_select_wakes_the_slice_marked_comb_reader() {
+    let out = fwdwake("xfwdwake_s");
+    assert!(out.contains("r=f "), "{out}");
+}
+
+#[test]
+fn forwarded_select_x_reaches_the_field_grain_guard() {
+    // two cycles of the reader see an X (the bits injected into the forwarded bits and the narrow bits)
+    let out = fwdwake("xfwdwake_x");
+    assert!(out.contains("unk=2 "), "{out}");
+}
+
+#[test]
+fn forwarded_selects_of_a_wide_source_keep_the_slice_marks_exact() {
+    let out = fwdwake("xfwdwake_w");
+    assert!(out.contains("r=xx0x"), "{out}");
+    let out = fwdwake("xfwdwake_w2");
+    assert!(out.contains("r=1001"), "{out}");
+}

@@ -45,6 +45,11 @@ pub fn last_crates() -> usize {
     native_run::LAST_CRATES.with(|c| c.get())
 }
 
+/// The stderr of the most recent `run_generated` on this thread (runtime statistics such as `CARC_RT_STATS=1`).
+pub fn last_stderr() -> String {
+    native_run::LAST_ERR.with(|c| c.borrow().clone())
+}
+
 /// The generated Rust source (every `.rs` file of the workspace except the runtime's) of the most
 /// recent `run_generated` on this thread.
 pub fn last_source() -> String {
@@ -116,6 +121,7 @@ mod native_run {
         pub static TRACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub static NO_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub static CHANGE_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub static LAST_ERR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
         pub static LAST_SRC: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     }
 
@@ -265,6 +271,7 @@ mod native_run {
         let out = std::process::Command::new(&exe)
             .output()
             .unwrap_or_else(|e| panic!("{name}: run {}: {e}", exe.display()));
+        LAST_ERR.with(|c| *c.borrow_mut() = String::from_utf8_lossy(&out.stderr).into_owned());
         let text: String = String::from_utf8_lossy(&out.stdout)
             .split_inclusive('\n')
             .filter(|l| !(l.starts_with("- S i m u l a t i o n") || l.starts_with("- Verilator: ")))

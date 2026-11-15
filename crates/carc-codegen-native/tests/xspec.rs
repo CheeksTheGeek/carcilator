@@ -677,6 +677,30 @@ fn a_cluster_fast_branch_clears_unknown_planes_in_its_epilogue() {
     assert!(src.contains("xbc(s, "), "no epilogue clears");
 }
 
+/// Lane v9-foot: the unknown-plane bits of the epilogue's variables are tested with the guard of the cluster, not by an epilogue of
+/// the fast branch (`CARC_NO_XEPI_GUARD=1` keeps the epilogue). A run that starts with one of them set takes the slow sequence, which clears
+/// every unknown plane itself; a run that starts with all of them clear cannot set one. Native equals the interpreter with
+/// `CARC_XB_CHECK=1` both ways on an input that walks through known, X and Z values; the number of epilogues (`if xbc(s, N)` clears in the
+/// cluster functions) falls with the rule, so the check is red with the off switch.
+#[test]
+fn the_epilogue_bits_join_the_guard_of_the_cluster() {
+    let _env = env_lock();
+    let epis = |src: &str| src.matches("{ if xbc(s, ").count();
+    let on = run_with_switches("xspec_cluster_epi", "eg_on", &[]);
+    let off = run_with_switches(
+        "xspec_cluster_epi",
+        "eg_off",
+        &[("CARC_NO_XEPI_GUARD", "1")],
+    );
+    assert!(epis(&off) > 0, "the reducer has no epilogue to merge");
+    assert!(
+        epis(&on) < epis(&off),
+        "the epilogue bits did not join the guard: {} epilogues with the rule, {} without",
+        epis(&on),
+        epis(&off)
+    );
+}
+
 /// A cluster with a unit that can create X from known inputs (an out-of-range select or index): its fast branch is
 /// abandoned there and the cluster runs again from its start through the entries of its units (lane v8-xsplitC).
 #[test]
@@ -1872,6 +1896,9 @@ fn a_bailing_cluster_wakes_only_the_readers_of_what_changed() {
         unsafe {
             std::env::set_var("CARC_XB_CHECK", "1");
             std::env::set_var("CARC_CLUSTER", "2");
+            // (the epilogue's bits in the guard would send the first runs, which start with X, down the slow sequence
+            // whose flags are exact: this reducer is about the flags of the fast branch's bail)
+            std::env::set_var("CARC_NO_XEPI_GUARD", "1");
             std::env::set_var("CARC_PROF_CL", &prefix);
             if off {
                 std::env::set_var("CARC_NO_BAILFLAGS", "1");
@@ -1884,6 +1911,7 @@ fn a_bailing_cluster_wakes_only_the_readers_of_what_changed() {
         let got = run_generated(&d, &format!("{name}_{}", if off { "off" } else { "on" }));
         unsafe {
             std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_NO_XEPI_GUARD");
             std::env::remove_var("CARC_PROF_CL");
             std::env::remove_var("CARC_NO_BAILFLAGS");
         }

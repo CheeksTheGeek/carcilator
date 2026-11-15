@@ -10291,7 +10291,34 @@ fn plan_with(
                 }
                 // `CARC_XEPI_OFF=1` (generation time; UNSOUND, for the test that proves the reducers see the defect):
                 // the checks are cut but the epilogue is not emitted, so an unknown plane never clears
-                if !plan.epi.is_empty() && std::env::var_os("CARC_XEPI_OFF").is_none() {
+                // lane v9-foot: when the cluster has a guard of its own and no field-grain gate, the unknown-plane bits of the
+                // epilogue's variables join the guard's set instead (one test at the entry, no epilogue in the fast branch): a
+                // run that starts with one of them set takes the slow sequence, which compares and clears every unknown plane
+                // itself; a run that starts with all clear cannot set one (the fast bodies store known values only).
+                // `CARC_NO_XEPI_GUARD=1` (generation time) keeps the epilogue.
+                let mut epi_guard: Option<BTreeMap<usize, u8>> = None;
+                let merge_epi = std::env::var_os("CARC_NO_XEPI_GUARD").is_none()
+                    && std::env::var_os("CARC_XEPI_OFF").is_none()
+                    && plan.xf.is_none()
+                    && !plan.tests.is_empty()
+                    && !probe_floor("noguard");
+                if !plan.epi.is_empty() && merge_epi {
+                    let mut eb: BTreeMap<usize, u8> = BTreeMap::new();
+                    for v in &plan.epi {
+                        if let (Some(_), Some((byte, mask))) =
+                            (crate::fast::xbit(*v), crate::fast::xb_byte_mask(*v))
+                        {
+                            *eb.entry(byte).or_default() |= mask;
+                        }
+                    }
+                    if !eb.is_empty() {
+                        epi_guard = Some(eb);
+                    }
+                }
+                if !plan.epi.is_empty()
+                    && epi_guard.is_none()
+                    && std::env::var_os("CARC_XEPI_OFF").is_none()
+                {
                     let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
                     let mut body = String::new();
                     for v in &plan.epi {
@@ -10403,6 +10430,11 @@ fn plan_with(
                         inner.join(" | ")
                     ));
                 } else {
+                    if let Some(eb) = &epi_guard {
+                        for (b, m) in eb {
+                            *bits.entry(*b).or_default() |= *m;
+                        }
+                    }
                     if !bits.is_empty() {
                         guard.push(xs.any(&bits));
                     }

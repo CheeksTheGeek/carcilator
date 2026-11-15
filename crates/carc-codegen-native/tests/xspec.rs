@@ -4853,9 +4853,20 @@ fn one_bit_logical_operators_are_the_bitwise_plane_forms() {
     let _env = env_lock();
     let on = run_with_switches("xspec_q1bit", "q1_on", &[]);
     let off = run_with_switches("xspec_q1bit", "q1_off", &[("CARC_NO_Q1BIT", "1")]);
-    let logical = |s: &str| s.matches(".log_and(").count() + s.matches(".log_or(").count() + s.matches(".log_not(").count();
-    assert_eq!(logical(&on), 0, "a one-bit logical operator still calls the logical method");
+    let logical = |s: &str| {
+        s.matches(".log_and(").count()
+            + s.matches(".log_or(").count()
+            + s.matches(".log_not(").count()
+    };
+    assert_eq!(
+        logical(&on),
+        0,
+        "a one-bit logical operator still calls the logical method"
+    );
     assert!(on.contains(".xnor("), "no one-bit == became xnor");
-    assert!(logical(&off) > 0, "CARC_NO_Q1BIT=1 does not return to the logical methods");
+    assert!(
+        logical(&off) > 0,
+        "CARC_NO_Q1BIT=1 does not return to the logical methods"
+    );
     assert!(!off.contains(".xnor("), "CARC_NO_Q1BIT=1 still emits xnor");
 }

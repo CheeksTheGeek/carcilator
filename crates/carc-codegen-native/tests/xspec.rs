@@ -1195,7 +1195,10 @@ fn a_nonblocking_clock_generator_queues_a_typed_entry() {
     assert!(out.contains("pe="), "{out}");
     let src = last_source();
     let typed = src.matches("nvq: u128, _lb: i64").count();
-    assert!(typed >= 2, "{typed} typed toggles: no typed queue entry for the generators");
+    assert!(
+        typed >= 2,
+        "{typed} typed toggles: no typed queue entry for the generators"
+    );
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe { std::env::set_var("CARC_NO_NBAQ_T", "1") };
     let _ = reducer_locked("xnbatick", true);

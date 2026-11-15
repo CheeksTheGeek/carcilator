@@ -2607,13 +2607,26 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
     // the run-once functions (v9-text): the settle of the static network, the storage and variable initialisers
     let startup_fn = |l: &str| {
         let l = head(l);
-        let n = l.strip_prefix("fn ").and_then(|r| r.split('(').next()).unwrap_or("");
-        let num = |p: &str| n.strip_prefix(p).is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+        let n = l
+            .strip_prefix("fn ")
+            .and_then(|r| r.split('(').next())
+            .unwrap_or("");
+        let num = |p: &str| {
+            n.strip_prefix(p)
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+        };
         n == "static_settle"
             || n == "start"
-            || ["setchunk_", "setcchunk_", "setloop", "setsnap", "winit_", "init"]
-                .iter()
-                .any(|p| num(p))
+            || [
+                "setchunk_",
+                "setcchunk_",
+                "setloop",
+                "setsnap",
+                "winit_",
+                "init",
+            ]
+            .iter()
+            .any(|p| num(p))
             || (n.starts_with("wi") && n.contains("_init_"))
     };
     let cold = heads(&on, &cold_fn);

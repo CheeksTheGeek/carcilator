@@ -135,8 +135,22 @@ mod tests {
                    fn setchunk_x() {}\nfn initial_blocks() {}\nfn startle() {}\nfn icochunk_0() {}\nfn dc5() {}\n";
         let out = mark(src);
         assert_eq!(out.matches(ATTR).count(), 6, "{out}");
-        for f in ["fn setchunk_3(", "unsafe fn winit_0(", "fn wi2_init_17(", "fn static_settle(", "fn init5(", "fn start("] {
-            assert!(out.contains(&format!("{ATTR}\n")) && out.lines().zip(out.lines().skip(1)).any(|(a, b)| a == ATTR && b.contains(f)), "{f}");
+        for f in [
+            "fn setchunk_3(",
+            "unsafe fn winit_0(",
+            "fn wi2_init_17(",
+            "fn static_settle(",
+            "fn init5(",
+            "fn start(",
+        ] {
+            assert!(
+                out.contains(&format!("{ATTR}\n"))
+                    && out
+                        .lines()
+                        .zip(out.lines().skip(1))
+                        .any(|(a, b)| a == ATTR && b.contains(f)),
+                "{f}"
+            );
         }
     }
 }

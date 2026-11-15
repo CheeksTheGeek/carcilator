@@ -1185,6 +1185,28 @@ fn testbench_waiters_and_notifications_of_narrow_four_state_variables_use_the_pl
     );
 }
 
+/// Lane v9-serv: a clock generator `always #d c <= !c;` of a narrow four-state variable queues its toggle as a typed entry
+/// (`Kernel::nba_t`, the two planes packed in one `u128`: no `Box` per edge); `CARC_NO_NBAQ_T=1` restores the boxed closure.
+/// The output is the interpreter's either way (a known clock, a generator that stays unknown, static units on its edges).
+#[test]
+fn a_nonblocking_clock_generator_queues_a_typed_entry() {
+    let _env = env_lock();
+    let out = reducer_locked("xnbatick", true);
+    assert!(out.contains("pe="), "{out}");
+    let src = last_source();
+    let typed = src.matches("nvq: u128, _lb: i64").count();
+    assert!(typed >= 2, "{typed} typed toggles: no typed queue entry for the generators");
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_NBAQ_T", "1") };
+    let _ = reducer_locked("xnbatick", true);
+    unsafe { std::env::remove_var("CARC_NO_NBAQ_T") };
+    let old = last_source();
+    assert!(
+        !old.contains("nvq: u128, _lb: i64") && old.contains("k.nba(Box::new("),
+        "the off switch left typed entries"
+    );
+}
+
 /// The same reducer with the edge filter off (`CARC_NO_EDGE_FILTER=1`) gives the interpreter's output too.
 #[test]
 fn the_edge_filter_off_switch_gives_the_same_output() {

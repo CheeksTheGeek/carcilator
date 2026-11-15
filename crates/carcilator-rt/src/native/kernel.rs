@@ -2959,7 +2959,8 @@ impl<W> Kernel<W> {
             return;
         }
         // several delays in one round: a batch per delay, first-seen order
-        let mut groups: Vec<(u64, Vec<(u32, u128, u128)>)> = Vec::new();
+        type Batch = Vec<(u32, u128, u128)>;
+        let mut groups: Vec<(u64, Batch)> = Vec::new();
         for (site, t, v, x) in q.drain(..) {
             match groups.iter_mut().find(|g| g.0 == t) {
                 Some(g) => g.1.push((site, v, x)),

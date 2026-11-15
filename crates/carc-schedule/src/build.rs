@@ -117,7 +117,12 @@ fn def_facts<'d>(
         match u.class {
             UnitClass::Timed => {
                 if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
-                    eprintln!("SCHED-TIMED unit {i} kind={:?} origin={:?} nwrites={}", u.kind, u.origin, !u.writes.is_empty());
+                    eprintln!(
+                        "SCHED-TIMED unit {i} kind={:?} origin={:?} nwrites={}",
+                        u.kind,
+                        u.origin,
+                        !u.writes.is_empty()
+                    );
                 }
                 add(i, DynReason::Timed)
             }

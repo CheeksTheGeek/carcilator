@@ -441,8 +441,11 @@ in issue order. In the NBA region of `now + ticks` the entry calls `dly_dispatch
    commit, no `written` entry; the planner counts the landing as a stimulus-like dynamic writer (`dyn_writes`, not
    `dyn_writes_excl`), so the variable is notified, not rejected.
 4. *Other writers.* A second static unit that writes the variable (any kind) is sent back to the event kernel (replan);
-   a blocking write of the variable in the same unit, a dynamic part select, a wider-than-128-bit or four-state target, a
-   write in a called function or to a child instance's variable keep the unit event-driven as before.
+   a blocking write of the variable in the same unit, a dynamic part select, a wider-than-128-bit target, a
+   write in a called function or to a child instance's variable keep the unit event-driven as before. A whole narrow
+   (<= 64 bit) two-plane (four-state) variable is queued with both planes (`dq` entries `(site, ticks, value, unknown)`; the
+   landing stores the packed field, `qsplit` rewrites it to the planes) since v9-e203d: every flop of an X-live cone
+   (HummingbirdV2-E203 `default`). `CARC_NO_DLY_QUAD=1` (generation time) keeps them event-driven.
 5. *Skipping.* A unit whose inputs did not change may be skipped by the dirty dispatch. For a delayed flop that is
    unobservable: the last run's request has landed (one period later) and q already holds the value a re-run would queue;
    a reset changes `rst_n`, which dirties the unit (fixture: `h`, a load-enabled delayed flop held for several edges).

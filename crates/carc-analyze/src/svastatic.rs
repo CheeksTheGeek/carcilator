@@ -37,8 +37,9 @@
 //!   changes exactly when that event fires, in the round of the event.
 //! * **unstable**: the cell can change in the Active/Inactive region before a clocked group of the
 //!   time step runs: written blockingly by an `initial`, delay-timed or edge-triggered process (not
-//!   by a Preponed/Reactive/Observed/Postponed/final process, which run outside that window), by a
-//!   delayed non-blocking assignment, forced, or by a unit that waits on a named event; and,
+//!   by a Preponed/Reactive/Observed/Postponed/final process, which run outside that window), forced,
+//!   or by a unit that waits on a named event (a delayed non-blocking assignment is not: its update
+//!   lands in the NBA region, `lo` 1 and `hi` at the cap; `CARC_NO_SVA_DLY_LO=1` restores the old rule); and,
 //!   transitively, every cell of a combinational unit that reads an unstable cell.
 //!
 //! # The rule

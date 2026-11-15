@@ -3469,7 +3469,10 @@ impl<'a> Fast<'a> {
             });
             c.len() - 1
         });
-        let _ = writeln!(self.out, "s.dq.push(({site}u32, {ticks}, ({nv}) as u128, 0u128));");
+        let _ = writeln!(
+            self.out,
+            "s.dq.push(({site}u32, {ticks}, ({nv}) as u128, 0u128));"
+        );
         Ok(())
     }
 

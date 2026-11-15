@@ -1168,11 +1168,18 @@ module t;
   initial #130 $finish;
 endmodule
 "#;
+    let mut counts = Vec::new();
     for sw in [&[][..], &["CARC_NO_SVA_STATIC"][..]] {
         let d = elaborate_env("svdlydiv", src, sw);
         let want = interp_x(&d);
         let got = run_generated(&d, "svdlydiv");
         assert_eq!(want, got, "native differs from the interpreter ({sw:?})");
         assert_eq!(reports(&want), ["65 E d=5"], "golden ({sw:?})");
+        counts.push((last_static_units(), last_dynamic_units()));
     }
+    // the round-2 reader is refused: the default keeps the event-kernel lowering (`lo` 1 < 2)
+    assert_eq!(
+        counts[0], counts[1],
+        "the assertion of a derived clock must stay on the event kernel"
+    );
 }

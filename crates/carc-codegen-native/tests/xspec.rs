@@ -3253,6 +3253,32 @@ fn level_events_on_array_elements_run_once_per_change() {
     assert!(got.1.contains("wakes 5 6 3 4 2 2\n"), "{}", got.1);
 }
 
+/// Lane v9-c910b: a complete-sensitivity `always @(m[3:0])` that Verilator makes combinational is inlined into the guarded fast branch of
+/// its cluster without the memo of its event terms (`lvi`/`lp`), which the four-state path of the same unit compares. The fast
+/// branch never refreshed the memo, so a pass that returned to the four-state path with the event value of the last four-state pass
+/// found "no change" and left the output of the fast pass in place (XuanTie-C910 `ct_idu_id_split_short`, docs/spikes/v9-c910.md).
+/// The fast branch now invalidates the memo (`s.lvi<N> = false`); `CARC_NO_LEVEL_MEMO_INVAL=1` (generation time) is the old branch,
+/// and the reducer must see the stale value with it.
+#[test]
+fn level_memo_survives_a_pass_of_the_unguarded_fast_branch() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xlevfast.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    assert!(!want.1.contains("STALE"), "the interpreter: {}", want.1);
+    unsafe { std::env::set_var("CARC_NO_LEVEL_MEMO_INVAL", "1") };
+    let old = run_generated(&d, "xlevfast_old");
+    unsafe { std::env::remove_var("CARC_NO_LEVEL_MEMO_INVAL") };
+    assert!(
+        old.1.contains("STALE"),
+        "the switch no longer restores the stale memo: {}",
+        old.1
+    );
+    let new = run_generated(&d, "xlevfast_new");
+    assert_eq!(want, new, "native differs from the interpreter");
+}
+
 /// Lane v9-xconst: event-driven `always @*` blocks over unpacked arrays (run-time index, constant index, element of a
 /// packed array, a store of the held value). LRM 9.4.2.2 adds the identifiers read to the event list, so a run-time index
 /// wakes on any element change (native == interpreter: 102), a store of the held value is no event (27), and a constant

@@ -35,9 +35,10 @@ use std::fmt::Write as _;
 /// instructions, and only a footprint over the 1 MB L2 gets them back (cyclic sweeps of code larger than the cache get no LRU hits).
 /// Measured with the pass forced (`CARC_SSHARE_MIN=0`, min of 11 interleaved runs, instructions up 5-15 % each): E902 (32 MB of
 /// source) +1.9 % cycles, EH1 asic (37.6 MB) +5.1 %, EL2 (48.1 MB) +6.9 %, **BlackParrot 1x1 (62.9 MB) -3.5 %**, EH2 asic (98 MB)
-/// and C906 (114 MB) -3 to -31 % (v9-c906hot). The crossover is between 48 and 63 MB; this is the middle of the gap
-/// (`docs/spikes/v9-bphot.md`). It was 64 MB, which left BlackParrot (executed footprint 971 KB of 64-byte lines) out by 2 MB.
-pub(crate) const MIN_BYTES: usize = 56 << 20;
+/// and C906 (114 MB) -3 to -31 % (v9-c906hot), **Vortex mini (50.1 MB) -10.4 % (v9-vtx: 3.77x -> 3.38x Verilator's cycles on saxpy)**. The crossover is
+/// between EL2 (48.09 MB) and Vortex (50.15 MB); this is the middle of that gap (`docs/spikes/v9-vtx.md`). It was 64 MB, then 56 MB
+/// (`docs/spikes/v9-bphot.md`), which left Vortex out by 6 MB.
+pub(crate) const MIN_BYTES: usize = 49_000_000;
 
 /// Bodies of fewer bytes of source than this stay as they are: the call, the table loads and the pointer arithmetic cost more than a short body
 /// (C906 memcpy: all bodies -0.0 % cycles, bodies of 400 bytes or more -6.1 %; E902 +1.8 % either way, which the size rule leaves alone).
@@ -1077,13 +1078,14 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
     }
 
     /// The sizes of the generated source of the measured designs (`CARC_NATIVE_LOG=1`, "generated source N bytes"): the pass pays from
-    /// BlackParrot up and loses below it.
+    /// Vortex mini up and loses below it (EL2).
     #[test]
     fn the_size_rule_follows_the_measured_designs() {
         for (name, bytes, on) in [
             ("E902", 32_102_165, false),
             ("EH1 asic", 37_592_277, false),
             ("EL2", 48_089_375, false),
+            ("Vortex mini", 50_149_569, true),
             ("BlackParrot 1x1", 62_857_990, true),
             ("EH1 hiperf", 97_161_488, true),
             ("EH2 asic", 104_657_318, true),

@@ -4896,6 +4896,49 @@ fn forwarded_selects_of_a_wide_source_keep_the_slice_marks_exact() {
     assert!(out.contains("r=1001"), "{out}");
 }
 
+/// Lane v9-fwdredo: every analysis consumer of the pre-forwarding read sets (`docs/spikes/v9-fwdredo.md`). The redo analysis of a multi-step
+/// cluster (`redoable`) and the loop-array element marks read `Unit::reads`; the reducers put a later step that writes other bits of the
+/// source of a forwarded wire in the same cluster, and X only in the forwarded bits. Native equals the interpreter (`CARC_XB_CHECK=1`,
+/// several cluster sizes) and `CARC_NO_SELFWD=1` gives the same output.
+fn fwdredo(name: &str, cluster: &str) -> String {
+    let _env = env_lock();
+    let keys = [
+        ("CARC_CLUSTER", cluster),
+        ("CARC_FWD_WIDE", "1"),
+        ("CARC_XB_CHECK", "1"),
+    ];
+    // SAFETY: the tests of this binary hold `env_lock`.
+    for (k, v) in keys {
+        unsafe { std::env::set_var(k, v) };
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_c{cluster}"));
+    assert_eq!(
+        want, got,
+        "{name} (cluster {cluster}): native differs from the interpreter"
+    );
+    unsafe { std::env::set_var("CARC_NO_SELFWD", "1") };
+    let off = run_generated(&d, &format!("{name}_c{cluster}_nofwd"));
+    unsafe { std::env::remove_var("CARC_NO_SELFWD") };
+    for (k, _) in keys {
+        unsafe { std::env::remove_var(k) };
+    }
+    assert_eq!(got, off, "{name}: the off switch changed the output");
+    got.1
+}
+
+#[test]
+fn redo_analysis_of_a_cluster_with_a_forwarded_select_is_exact() {
+    for cluster in ["12", "4", "32"] {
+        let out = fwdredo("xfwdredo", cluster);
+        assert!(out.contains("unk=") && !out.contains("unk=0 "), "{out}");
+        let out = fwdredo("xfwdredo_loop", cluster);
+        assert!(out.contains("unk="), "{out}");
+    }
+}
+
 /// Lane v9-sbody: `&&`, `||`, `!`, `==` and `!=` of one-bit four-state operands are emitted as `and`, `or`, `not`, `xnor`, `xor` of the
 /// plane forms (the tables agree for 0, 1, X and Z, LRM 11.4.5 / 11.4.7 / 11.4.8; the logical methods branch on the X-ness of each operand
 /// and the bodies that use them were never plane-closed, so they were called out of line). Native equals the interpreter on every 0/1/X/Z

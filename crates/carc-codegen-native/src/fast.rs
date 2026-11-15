@@ -2478,6 +2478,9 @@ pub(crate) struct Fast<'a> {
     /// Constants with X or Z bits that only a `?:` arm uses (the fast body guards the select).
     xarm: std::collections::HashSet<ValueId>,
     multi: bool,
+    /// The body is a clock generator (`always #d c <= !c;`, [`Fast::clock_gen`]): its queued whole-variable write is a
+    /// typed queue entry (`CARC_NO_NBAQ_T=1` keeps the boxed closure).
+    tick_gen: bool,
     /// Structured control flow of a unit (labelled blocks, `loop`s): the layout of its blocks.
     lbl: Option<layout::Layout>,
     /// Position (in `lbl`) of the block being emitted.
@@ -2945,6 +2948,7 @@ impl<'a> Fast<'a> {
             lazy_wq: std::collections::HashMap::new(),
             xarm: std::collections::HashSet::new(),
             multi: body.blocks.len() > 1,
+            tick_gen: false,
             lbl: None,
             cur_pos: 0,
             alias: HashMap::new(),
@@ -8951,6 +8955,7 @@ impl<'a> Fast<'a> {
             }
         }
         self.multi = true;
+        self.tick_gen = true;
         self.proc = Some(cfg);
         let mut decl = String::new();
         let b0_ops: &[ValueId] = if real.is_some() { &[] } else { &b0.ops };

@@ -585,7 +585,18 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
     }
     // selection forwarding (lane v9-winl): a single-driver wire that is a select / extension /
     // truncation / concatenation of other variables; reads inside one segment read the source
-    if sel_enabled() {
+    // Only in designs with at most `CARC_SELFWD_MAX_GROUPS` (default 64) clocked groups. A reader of a
+    // forwarded select is woken (a clocked reader is not skipped) by every change of the whole source
+    // instead of its own bits. Where the few clock domains run every cycle (Servant 2 groups, EL2 44)
+    // that costs nothing and the dropped copy units win (-8.5 % instructions on serv); E902 (95 gated
+    // clock domains) lost +2.2 % instructions with all forwards, all in clocked readers, and with the
+    // comb readers alone (148 of 394) equal instructions but +1.8 % cycles (branch mispredicts of the
+    // dirty-word walk), so it is left as it was.
+    let max_groups: usize = std::env::var("CARC_SELFWD_MAX_GROUPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(64);
+    if sel_enabled() && sch.clocked.len() <= max_groups {
         let census = std::env::var_os("CARC_FWD_CENSUS").is_some();
         let mut cell_of_var: HashMap<usize, usize> = HashMap::new();
         for c in 0..n {
@@ -770,17 +781,6 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
             }
             v
         };
-        // A clocked reader of a forwarded select is woken (not skipped) by every change of the source
-        // instead of its own bits. Where every group runs on each cycle (Servant: -3.2 G of -5.2 G
-        // instructions come from the clocked readers) that costs nothing; in a design of many gated
-        // clock domains whose units skip (E902: 95 groups) it cost +2.2 % instructions, all of it in
-        // the clocked readers (no clocked reader: +0.07 %). `CARC_SELFWD_CLOCKED_MAX=N`: clocked readers
-        // are forwarded into when the schedule has at most N clocked groups (default 64, 0 never).
-        let clocked_max: usize = std::env::var("CARC_SELFWD_CLOCKED_MAX")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(64);
-        let clocked_ok = sch.clocked.len() <= clocked_max;
         let mut ok_sel: HashMap<usize, (UnitRef, Vec<SelSeg>)> = HashMap::new();
         for (bv, (bc, ur, segs)) in &scand {
             // the variables a read of `bv` can end at, through every forwarding
@@ -812,11 +812,6 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 }
                 if !class_ok(ru) || ru.flags.suspends || ru.flags.forks {
                     *cen.entry("rejected: read by a dynamic / level / suspending unit").or_default() += 1;
-                    good = false;
-                    break;
-                }
-                if ru.class == UnitClass::Clocked && !clocked_ok {
-                    *cen.entry("rejected: read by a clocked unit").or_default() += 1;
                     good = false;
                     break;
                 }

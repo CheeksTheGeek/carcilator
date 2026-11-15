@@ -3266,11 +3266,15 @@ fn non_idempotent_comb_units_do_not_see_held_value_stores() {
         unsafe {
             std::env::set_var("CARC_NO_NONIDEM", "1");
             std::env::set_var("CARC_NO_XCONST", "1");
+            // (v9-winl: the third counter reads a select wire; forwarded to its source it no longer sees the copy unit's marks
+            // of a held value, which is what the old rule over-ran on: keep the wire stored to show the old rule)
+            std::env::set_var("CARC_NO_SELFWD", "1");
         }
         let old = run_generated(&d, if four { "xheldwk4_old" } else { "xheldwk2_old" });
         unsafe {
             std::env::remove_var("CARC_NO_NONIDEM");
             std::env::remove_var("CARC_NO_XCONST");
+            std::env::remove_var("CARC_NO_SELFWD");
         }
         assert!(
             old.1.contains("runs 102 102 10") && old.1.contains("seen 0"),
@@ -4735,4 +4739,47 @@ fn a_1600_bit_box_read_and_written_bit_by_bit() {
         off.contains("BitVec::all_x(1600)"),
         "the switch off has no BitVec locals"
     );
+}
+
+/// Lane v9-winl: selection forwarding. A wire that is a part select, bit select, truncation, zero extension or
+/// concatenation of four-state variables (with X in the source) is read at its sources by static units; the output is the
+/// interpreter's with `CARC_XB_CHECK=1`; `CARC_NO_SELFWD=1` keeps the reads of the wires (the structural assertion fails
+/// without the rule).
+#[test]
+fn selection_forwarding_reads_the_source_bits_and_keeps_the_x() {
+    let _env = env_lock();
+    let out = reducer_locked("xselfwd", true);
+    assert!(out.contains("acc="), "{out}");
+    let src = last_source();
+    let on = selfwd_reads(&src);
+    eprintln!("SELFWD calls on {on}");
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_SELFWD", "1") };
+    let off_out = reducer_locked("xselfwd", true);
+    unsafe { std::env::remove_var("CARC_NO_SELFWD") };
+    let off = selfwd_reads(&last_source());
+    assert_eq!(out, off_out, "the off switch changed the output");
+    assert!(
+        on < off,
+        "selection forwarding left {on} reads of the wires ({off} with the off switch)"
+    );
+}
+
+/// Call sites of the static unit functions in the generated source (a dropped copy keeps its function but is never called).
+fn selfwd_reads(src: &str) -> usize {
+    let b = src.as_bytes();
+    let mut n = 0;
+    let mut from = 0;
+    while let Some(i) = src[from..].find("u0_") {
+        let s = from + i + 3;
+        let mut e = s;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+        if e > s && src[e..].starts_with("(s)") && !src[..from + i].ends_with("fn ") {
+            n += 1;
+        }
+        from = s;
+    }
+    n
 }

@@ -2559,6 +2559,8 @@ pub(crate) struct Fast<'a> {
     lazy: HashMap<usize, String>,
     /// Copy forwarding (`carc_schedule::fwd`): a static unit reads top variable `.0` from `.1`.
     fwd: HashMap<usize, usize>,
+    /// Selection forwarding (`carc_schedule::fwd`, lane v9-winl): variables whose bits are bits of other variables.
+    selfwd: Rc<HashMap<usize, Vec<carc_schedule::fwd::SelSeg>>>,
     /// A static (clocked) unit may print and finish: ticks per time unit, time unit exponent and
     /// the `%m` scope (`None` below the top: `%m` is refused). Such a unit takes `c: &mut Context`.
     sys: Option<(u64, i32, Option<String>)>,
@@ -2985,6 +2987,7 @@ impl<'a> Fast<'a> {
             sink_at: HashMap::new(),
             lazy: HashMap::new(),
             fwd: HashMap::new(),
+            selfwd: Rc::default(),
             sys: None,
             funcs: None,
             strs: HashMap::new(),
@@ -3049,6 +3052,12 @@ impl<'a> Fast<'a> {
     /// Static units read these top variables (copy targets) from their sources.
     pub fn with_fwd(mut self, f: HashMap<usize, usize>) -> Self {
         self.fwd = f;
+        self
+    }
+
+    /// Static units read the bits of these top variables (selects, extensions, concatenations) from their sources.
+    pub fn with_selfwd(mut self, f: Rc<HashMap<usize, Vec<carc_schedule::fwd::SelSeg>>>) -> Self {
+        self.selfwd = f;
         self
     }
 
@@ -4925,7 +4934,61 @@ impl<'a> Fast<'a> {
     /// stores both planes whole), so the same substitution holds: `CARC_NO_XFWD=1` (generation time)
     /// keeps the four-state reads of the copy.
     fn fwd_loc(&self, l: &mut Loc) {
-        if self.proc.is_some() || self.fwd.is_empty() {
+        if self.proc.is_some() || (self.fwd.is_empty() && self.selfwd.is_empty()) {
+            return;
+        }
+        self.fwd_loc_whole(l);
+        // a read inside one segment of a select / extension / concatenation wire reads the source
+        // (through every forwarding the source has)
+        for _ in 0..8 {
+            let v = match &l.root {
+                Root::Field(pre, v, _) | Root::QF(pre, v, _) if *pre == self.st => *v,
+                _ => break,
+            };
+            let Some(segs) = self.selfwd.get(&v) else {
+                break;
+            };
+            let Off::Const(o) = l.off else { break };
+            let (Ok(o), w) = (u32::try_from(o), l.w) else {
+                break;
+            };
+            let Some(sg) = segs
+                .iter()
+                .find(|s| s.lo <= o && o.saturating_add(w) <= s.lo + s.len)
+            else {
+                break;
+            };
+            let src = VarId::new(sg.src);
+            let Some(sw) = self
+                .d
+                .types
+                .bits_info(self.d.defs[self.def].vars[src].ty)
+                .map(|i| i.width)
+            else {
+                break;
+            };
+            let ok = match &l.root {
+                Root::Field(..) => nat_width(self.d, self.def, src) == Some(sw),
+                Root::QF(_, _, d) => {
+                    quad_w(self.d, *d, src) == Some(sw) && xfwd_on() && !xfwd_unsafe()
+                }
+                _ => false,
+            };
+            if !ok {
+                break;
+            }
+            match &mut l.root {
+                Root::Field(_, x, _) | Root::QF(_, x, _) => *x = sg.src,
+                _ => {}
+            }
+            l.root_w = sw;
+            l.off = Off::Const(i64::from(o - sg.lo + sg.src_lo));
+            self.fwd_loc_whole(l);
+        }
+    }
+
+    fn fwd_loc_whole(&self, l: &mut Loc) {
+        if self.fwd.is_empty() {
             return;
         }
         match &mut l.root {
@@ -8600,6 +8663,7 @@ impl<'a> Fast<'a> {
             if mode == FMode::Unit
                 && self.proc.is_none()
                 && self.split.is_none()
+                && self.selfwd.is_empty()
                 && crate::guard::guard_wake()
             {
                 let nofwd = HashMap::new();

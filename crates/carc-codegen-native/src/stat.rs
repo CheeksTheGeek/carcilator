@@ -2306,8 +2306,13 @@ fn plan_with(
     if std::env::var_os("CARC_NATIVE_LOG").is_some()
         || std::env::var_os("CARC_SCHED_DEBUG").is_some()
     {
-        eprintln!("carc-native: copy forwarding: {} variables", cfwd.map.len());
+        eprintln!(
+            "carc-native: copy forwarding: {} variables, selection forwarding: {} variables",
+            cfwd.map.len(),
+            cfwd.sel.len()
+        );
     }
+    let selfwd = std::rc::Rc::new(cfwd.sel.clone());
     let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
     let mut level_fields: BTreeMap<usize, (String, String)> = BTreeMap::new();
     // the event terms of every Level unit: (expression, width, root variable)
@@ -2350,6 +2355,9 @@ fn plan_with(
             }
             if def == top_def && !cfwd.map.is_empty() {
                 f = f.with_fwd(cfwd.map.clone());
+            }
+            if def == top_def && !cfwd.sel.is_empty() {
+                f = f.with_selfwd(selfwd.clone());
             }
             // delayed non-blocking writes (`q <= #1 d`) of the top Definition's clocked units are
             // queued to the kernel through `s.dq` (`docs/static-coverage.md` section 5)
@@ -3865,6 +3873,9 @@ fn plan_with(
                 // (the same forwarding as the first emission: the copy may be gone)
                 if def == top_def && !cfwd.map.is_empty() {
                     f = f.with_fwd(cfwd.map.clone());
+                }
+                if def == top_def && !cfwd.sel.is_empty() {
+                    f = f.with_selfwd(selfwd.clone());
                 }
                 if def == top_def
                     && clocked_units.contains(&(di, ui))

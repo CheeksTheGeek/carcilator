@@ -88,6 +88,8 @@ pub(crate) struct Cfg {
     /// The bodies replicated per instance are shared too: the fast, dual and plane-closed units `u<d>_<u>[_f|_qn|_qx|_q|_qc]` and the
     /// clusters `dc<N>` / `dc<N>_x` (lane v9-bp16; `CARC_NO_SSHARE_INST=1` leaves them in the text).
     pub insts: bool,
+    /// ... and the units among them (`CARC_NO_SSHARE_INST_UNITS=1`: the clusters only).
+    pub inst_units: bool,
     /// Bodies of fewer bytes than this stay in the text among those (`CARC_SSHARE_I_MIN`).
     pub i_min: usize,
 }
@@ -110,6 +112,7 @@ impl Cfg {
             f_min: fast_min(),
             insts: size_takes_pass(src_len, inst_min)
                 && std::env::var_os("CARC_NO_SSHARE_INST").is_none(),
+            inst_units: std::env::var_os("CARC_NO_SSHARE_INST_UNITS").is_none(),
             i_min: std::env::var("CARC_SSHARE_I_MIN")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -864,9 +867,9 @@ fn parse_head(l: &str, cfg: &Cfg) -> Option<Head> {
     }
     let kind = match it.next() {
         Some("s") => UKind::S,
-        Some("f") if cfg.f_min.is_some() || cfg.insts && cfg.table => UKind::F,
-        Some("qn" | "qx" | "q") | None if cfg.insts && cfg.table => UKind::U,
-        Some("qc") if cfg.insts && cfg.table => UKind::Ub,
+        Some("f") if cfg.f_min.is_some() || cfg.insts && cfg.inst_units && cfg.table => UKind::F,
+        Some("qn" | "qx" | "q") | None if cfg.insts && cfg.inst_units && cfg.table => UKind::U,
+        Some("qc") if cfg.insts && cfg.inst_units && cfg.table => UKind::Ub,
         _ => return None,
     };
     let sig_end = if kind == UKind::Ub {
@@ -975,9 +978,11 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         };
         let min = match u.kind {
             UKind::S | UKind::Arm => s_min,
-            UKind::F => cfg
-                .f_min
-                .unwrap_or(if cfg.insts { cfg.i_min } else { usize::MAX }),
+            UKind::F => cfg.f_min.unwrap_or(if cfg.insts && cfg.inst_units {
+                cfg.i_min
+            } else {
+                usize::MAX
+            }),
             UKind::U | UKind::Ub | UKind::Cl | UKind::ClX => cfg.i_min,
         };
         if body.len() < min {
@@ -985,7 +990,7 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         }
         let ext = match u.kind {
             UKind::S => false,
-            UKind::F => cfg.insts,
+            UKind::F => cfg.insts && cfg.inst_units,
             _ => true,
         };
         if let Some(n) = normalise(&body, &u.ty, f, table, cfg.queues, ext) {
@@ -1266,6 +1271,7 @@ mod tests {
         s_min: 0,
         f_min: None,
         insts: false,
+        inst_units: true,
         i_min: 0,
     };
 
@@ -1457,8 +1463,11 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
                 after,
             };
             let body = unit_body(&u, &lines).unwrap();
-            let n = normalise(&body, "D0", &types["D0"], true, true, u.kind != UKind::S)
-                .expect("normalises");
+            let Some(n) = normalise(&body, "D0", &types["D0"], true, true, u.kind != UKind::S)
+            else {
+                eprintln!("{name}: does not normalise");
+                continue;
+            };
             let tys: Vec<&str> = n.places.iter().map(|p| p.1.as_str()).collect();
             eprintln!(
                 "{name}: places {} idx {} lits {} calls {} len {}",

@@ -453,23 +453,10 @@ fn dual_unit(
             .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
             .map(|x| &x.3)
             .collect();
-        let mut nfast = frd
+        let nfast = frd
             .iter()
             .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
             .count();
-        // the reads that a `?:` arm tests when the select picks it (lane v9-xcen) are not tested at the entry
-        let nlazy = mine
-            .iter()
-            .filter(|x| matches!(x, crate::fast::XSpan::Lazy))
-            .count();
-        let mine: Vec<&crate::fast::XSpan> = mine
-            .into_iter()
-            .filter(|x| !matches!(x, crate::fast::XSpan::Lazy))
-            .collect();
-        nfast -= nlazy.min(nfast);
-        if mine.is_empty() && nlazy > 0 {
-            continue;
-        }
         let precise = !mine.is_empty()
             && mine.len() == nfast
             && !mine.contains(&&crate::fast::XSpan::All)

@@ -5351,21 +5351,3 @@ fn readers_of_a_dynamic_array_element_test_the_element_not_the_array() {
     let off = run_with_switches("xspec_array_elem", "ae_off", &[("CARC_NO_XARR_ELEM", "1")]);
     assert_eq!(chk(&off), 0, "CARC_NO_XARR_ELEM=1 still tests the element");
 }
-
-/// Lane v9-xcen: the arms of a `?:` that are plain reads of four-state variables are tested at the select, for the arm it picks
-/// (the fast body leaves for the four-state body only when the selected arm has an unknown bit), not at the unit's entry. Native
-/// equals the interpreter with `CARC_XB_CHECK=1` through known, unknown and half-known selects and arms; red with
-/// `CARC_NO_XMUX_LAZY=1`.
-#[test]
-fn readers_of_a_mux_arm_test_the_selected_arm_only() {
-    let _env = env_lock();
-    let on = run_with_switches("xspec_mux_lazy", "ml_on", &[]);
-    let chk = |s: &str| {
-        s.lines()
-            .filter(|l| l.starts_with("if v") && l.contains(" else { ") && l.contains(".qx") && l.contains("_s(s); return;"))
-            .count()
-    };
-    assert!(chk(&on) >= 3, "no test of the selected arm in the fast bodies");
-    let off = run_with_switches("xspec_mux_lazy", "ml_off", &[("CARC_NO_XMUX_LAZY", "1")]);
-    assert_eq!(chk(&off), 0, "CARC_NO_XMUX_LAZY=1 still tests the arms at the select");
-}

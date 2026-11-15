@@ -1504,6 +1504,49 @@ fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
     out
 }
 
+/// Lane v9-calperf2: the units of one dispatch arm that store the same wide variable each wrap their call in a snapshot of it
+/// (`let b<N> = s.v<N>;`, a copy of the whole variable: a 3.5 KB `memcpy` per unit for Caliptra's key-vault bus, 4 units per arm) and a
+/// compare with it afterwards. The marks of a variable do not depend on the unit, and the units of an arm run one after the other with
+/// nothing between them that reads a mark, so one snapshot before the first unit serves every compare: a change by an earlier unit
+/// sets the same marks again (they are or-ed), a change a later unit reverts sets nothing more than the marks already set.
+/// The snapshots of such a variable are taken out of the units and made once at the start of the arm. `CARC_NO_WSNAP_HOIST=1` keeps them.
+fn hoist_wide_snaps(t: String, wide: &dyn Fn(usize) -> bool) -> String {
+    if std::env::var_os("CARC_NO_WSNAP_HOIST").is_some() || !t.contains("let b") {
+        return t;
+    }
+    let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut from = 0;
+    while let Some(i) = t[from..].find("let b") {
+        let at = from + i + 5;
+        from = at;
+        let d = t[at..].bytes().take_while(u8::is_ascii_digit).count();
+        if d == 0 {
+            continue;
+        }
+        let n = &t[at..at + d];
+        if t[at + d..].starts_with(&format!(" = s.v{n}; "))
+            && let Ok(v) = n.parse::<usize>()
+        {
+            *counts.entry(v).or_default() += 1;
+        }
+    }
+    let mut pre = String::new();
+    let mut t = t;
+    for (v, n) in counts {
+        let snap = format!("let b{v} = s.v{v}; ");
+        if n < 2 || !wide(v) || t.matches(&format!("&b{v})")).count() != n {
+            continue;
+        }
+        t = t.replace(&snap, "");
+        pre.push_str(&snap);
+    }
+    if pre.is_empty() {
+        t
+    } else {
+        format!("{{ {pre}{t} }}")
+    }
+}
+
 /// [`merge_arms`] for the commit arms (`ccm`): the units of one arm that write the slices of one variable each commit
 /// it, and a second copy of a commit line finds `v == n` and changes nothing, so it is left out
 /// (`CARC_NO_ARM_DEDUP=1` keeps it). Only whole commit lines are compared ([`is_commit_line`]).
@@ -1542,7 +1585,7 @@ fn is_commit_line(l: &str) -> bool {
         return field(lhs, 'v').is_some_and(|a| field(rhs, 'n') == Some(a));
     }
     (t.starts_with("{ let ch = ((") || t.starts_with("if "))
-        && t.contains(" != ")
+        && (t.contains(" != ") || t.contains("ne_all("))
         && t.contains(" = ")
         && t.ends_with('}')
         && !t.contains("pcnt")
@@ -12944,12 +12987,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 );
                             } else if cl_bf {
                                 let line = format!(
-                                    "            {{ let ch = (({}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}\n",
+                                    "            {{ let ch = (({}) as u64).wrapping_neg(); {}{}{} }}\n",
                                     ne_txt(
                                         wide_v,
                                         &format!("{full}.v{v}"),
                                         &format!("{full}.n{v}")
                                     ),
+                                    // a wide target is copied only when it changed (`v == n` otherwise: the copy and the
+                                    // bitmap sync it brings are no-ops; lane v9-calperf2, `CARC_NO_WCOMMIT=1`)
+                                    if wide_v && crate::qsplit::wcommit_on() {
+                                        format!("if ch != 0 {{ {full}.v{v} = {full}.n{v}; }}")
+                                    } else {
+                                        format!("{full}.v{v} = {full}.n{v};")
+                                    },
                                     bf_marks_g(&marks_parts(*v, None), *v),
                                     uchg_stmt(ukey, "ch != 0")
                                 );
@@ -13316,6 +13366,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     t,
                     xarm_bit_drop.contains(&(w * 64 + b)),
                 );
+                let t = hoist_wide_snaps(t, &is_wide_top);
                 if outline_arms && t.len() > outline_bytes {
                     let _ = write!(
                         code,
@@ -13355,6 +13406,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         t,
                         xarm_bit_drop.contains(&(w * 64 + b)),
                     );
+                    let t = hoist_wide_snaps(t, &is_wide_top);
                     let bit = 1u64 << b;
                     armed |= bit;
                     let rn = if rn_mask & bit != 0 {
@@ -16023,5 +16075,38 @@ mod mentions_tests {
         // a closure or a `for` binding is not followed
         assert!(free_locals("x.iter().fold(0u64, |a, e| a | *e);").is_none());
         assert!(free_locals("for i in 0..3 { s.a = i; }").is_none());
+    }
+}
+
+#[cfg(test)]
+mod hoist_tests {
+    use super::*;
+
+    const UNIT: &str = "{ let b7 = s.v7; let b9 = s.v9; u0_1(s); { let ch = ((carcilator_rt::native::track::ne_all(&s.v7, &b7)) as u64).wrapping_neg(); s.dm[0] |= ch & 0x1u64; } }";
+
+    /// The snapshots of a wide variable that every unit of an arm takes are made once, at the start of the arm; a variable of one
+    /// unit, a narrow one and a variable whose compare count differs stay where they are.
+    #[test]
+    fn the_snapshots_of_a_wide_variable_shared_by_the_units_of_an_arm_are_taken_once() {
+        let arm = format!(
+            "{UNIT}{}{}",
+            UNIT.replace("u0_1", "u0_2"),
+            UNIT.replace("u0_1", "u0_3")
+        );
+        let wide = |v: usize| v == 7;
+        let out = hoist_wide_snaps(arm.clone(), &wide);
+        assert_eq!(out.matches("let b7 = s.v7; ").count(), 1, "{out}");
+        assert!(out.starts_with("{ let b7 = s.v7; { "), "{out}");
+        // the compares are still there, one per unit
+        assert_eq!(out.matches("&b7)").count(), 3, "{out}");
+        // the narrow variable 9 (and only-once variables) are untouched
+        assert_eq!(out.matches("let b9 = s.v9; ").count(), 3, "{out}");
+        // one unit: nothing to share
+        assert_eq!(hoist_wide_snaps(UNIT.to_string(), &wide), UNIT);
+        // not wide: untouched
+        assert_eq!(hoist_wide_snaps(arm.clone(), &|_| false), arm);
+        // a compare that is not matched by a snapshot (a different shape) keeps the units as they are
+        let odd = format!("{arm}{{ if ne_all(&s.v7, &b7) {{}} }}");
+        assert_eq!(hoist_wide_snaps(odd.clone(), &wide), odd);
     }
 }

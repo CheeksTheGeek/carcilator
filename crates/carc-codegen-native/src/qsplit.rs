@@ -22,6 +22,12 @@ fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+/// Lane v9-calperf2: the wide commit rules (the commit of a wide split variable compares and unpacks in place, a second copy of
+/// a commit line is dropped, the store is behind the change test). `CARC_NO_WCOMMIT=1` (generation time) turns them off.
+pub(crate) fn wcommit_on() -> bool {
+    std::env::var_os("CARC_NO_WCOMMIT").is_none()
+}
+
 /// The packed type of a two-plane field of logical width `qw <= MAX_QUAD`.
 fn packed_ty(qw: u32) -> &'static str {
     ty(2 * qw)
@@ -58,6 +64,13 @@ pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str, sh: bool) -> Str
     };
     if qw > MAX_QUAD {
         let k = kw(qw);
+        // a stored value that is a place (the shadow of a commit) is unpacked from where it is: the temporary
+        // copied all `2K` limbs first (lane v9-calperf2; `CARC_NO_WCOMMIT=1` keeps it)
+        if wcommit_on() && !e.is_empty() && e.bytes().all(|c| is_ident(c) || c == b'.') {
+            return format!(
+                "{{ carcilator_rt::native::quad::qunpack(&{e}, &mut {r}.{pv}{n}, &mut {r}.{px}{n});{sync} }}"
+            );
+        }
         format!(
             "{{ let t: [u64; {}] = {e}; carcilator_rt::native::quad::qunpack(&t, &mut {r}.{pv}{n}, &mut {r}.{px}{n});{sync} }}",
             2 * k
@@ -113,6 +126,21 @@ fn stmt_end(b: &[u8], from: usize) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// The start of the path (`w.sd.g97.np5`) that ends `src` (a statement's left side), when a statement starts right before it
+/// (after `;`, `{` or `}`), and the path is not a `let` binding.
+fn simple_lhs(src: &str) -> Option<usize> {
+    let b = src.as_bytes();
+    let mut i = b.len();
+    while i > 0 && (is_ident(b[i - 1]) || b[i - 1] == b'.') {
+        i -= 1;
+    }
+    if i == b.len() {
+        return None;
+    }
+    let before = src[..i].trim_end();
+    (before.is_empty() || before.ends_with([';', '{', '}'])).then_some(i)
 }
 
 /// Where a split variable is named in `src`: the byte range of the receiver (`s`, `w.sd`) and the variable.
@@ -348,6 +376,93 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 pos = pend;
                 continue;
             }
+            // `ne_all(&R.v<N>, &P)` of a wide variable: compare the planes with the packed `P` in place
+            const NE: &str = "carcilator_rt::native::track::ne_all(&";
+            if qw > MAX_QUAD
+                && !sh
+                && wcommit_on()
+                && src[..r0].ends_with(NE)
+                && let Some(rest) = src[end..].strip_prefix(", &")
+            {
+                let len = rest
+                    .bytes()
+                    .take_while(|c| is_ident(*c) || *c == b'.')
+                    .count();
+                let p = &rest[..len];
+                if len > 0
+                    && rest[len..].starts_with(')')
+                    && find_access(p.as_bytes(), 0, &vm).is_none()
+                {
+                    out.push_str(&src[last..r0 - NE.len()]);
+                    out.push_str(&format!(
+                        "carcilator_rt::native::quad::ne_pl(&{recv}.{pv}{n}, &{recv}.{px}{n}, &{p}",
+                        pv = "qv",
+                        px = "qx"
+                    ));
+                    last = end + 3 + len;
+                    pos = last;
+                    continue;
+                }
+            }
+            // `qsel::<U, W>(&R.v<N>, QW, OFF)` of a wide variable: the select reads the planes in place (`qsel_pl`), the packed copy
+            // of the whole variable is not built (the shared slow sequences read one bit of a 7 000-bit field through it)
+            if qw > MAX_QUAD
+                && !sh
+                && wcommit_on()
+                && src[end..].starts_with(", ")
+                && src[..r0].ends_with("(&")
+                && let Some(t0) = src[..r0].rfind("::qsel::<")
+                && t0 >= last
+                && r0 - t0 < 40
+                && !src[t0..r0].contains([';', '{', '}'])
+            {
+                out.push_str(&src[last..t0 + 2]);
+                out.push_str("qsel_pl");
+                out.push_str(&src[t0 + 2 + 4..r0]);
+                out.push_str(&format!("{recv}.qv{n}, &{recv}.qx{n}"));
+                last = end;
+                pos = end;
+                continue;
+            }
+            // `bvq_wide(W, &R.v<N>)` of a wide variable (the `BitVec` of it): built from the planes, the packed copy between them is
+            // not made (`bvq_wide_pl`)
+            if qw > MAX_QUAD
+                && !sh
+                && wcommit_on()
+                && src[end..].starts_with(')')
+                && src[..r0].ends_with(", &")
+                && let Some(t0) = src[..r0].rfind("quad::bvq_wide(")
+                && t0 >= last
+                && src[t0 + 15..r0 - 3].bytes().all(|c| c.is_ascii_digit())
+                && r0 - t0 < 40
+            {
+                out.push_str(&src[last..t0]);
+                out.push_str("quad::bvq_wide_pl(");
+                out.push_str(&src[t0 + 15..r0]);
+                out.push_str(&format!("{recv}.qv{n}, &{recv}.qx{n}"));
+                last = end;
+                pos = end;
+                continue;
+            }
+            // `P = R.v<N>;` of a wide variable (the told copy `np` of a store): the planes are copied to `P`, no temporary
+            if qw > MAX_QUAD
+                && !sh
+                && wcommit_on()
+                && src[end..].starts_with(';')
+                && src[..r0].ends_with(" = ")
+                && let Some(l0) = simple_lhs(&src[..r0 - 3])
+                && l0 >= last
+                && let Some(lhs) = src.get(l0..r0 - 3)
+                && find_access(lhs.as_bytes(), 0, &vm).is_none()
+            {
+                out.push_str(&src[last..l0]);
+                out.push_str(&format!(
+                    "carcilator_rt::native::quad::qpack_into(&mut {lhs}, &{recv}.qv{n}, &{recv}.qx{n})"
+                ));
+                last = end;
+                pos = end;
+                continue;
+            }
             out.push_str(&src[last..r0]);
             out.push_str(&packed_read(recv, n, qw, sh));
             last = end;
@@ -486,5 +601,41 @@ mod tests {
         );
         // a wide shadow stays one packed field
         assert!(out.contains("s.n3[0]"), "{out}");
+    }
+
+    /// A select, a compare and a copy of a wide split variable read the planes in place (lane v9-calperf2): no packed temporary of the whole
+    /// field is built for them.
+    #[test]
+    fn wide_selects_compares_and_copies_read_the_planes_in_place() {
+        let v = [(5usize, 7176u32), (6, 300)];
+        let src = "let a = carcilator_rt::native::qp::qsel::<u8, 1>(&s.v5, 7176, 3i64); { let ch = ((carcilator_rt::native::track::ne_all(&s.v5, &s.n5)) as u64).wrapping_neg(); if ch != 0 { s.v5 = s.n5; } } w.sd.np5 = w.sd.v5; let b = s.v6;";
+        let out = rewrite(src, &v).unwrap();
+        assert!(
+            out.contains("qp::qsel_pl::<u8, 1>(&s.qv5, &s.qx5, 7176, 3i64)"),
+            "{out}"
+        );
+        assert!(out.contains("quad::ne_pl(&s.qv5, &s.qx5, &s.n5)"), "{out}");
+        assert!(
+            out.contains("qunpack(&s.n5, &mut s.qv5, &mut s.qx5)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("quad::qpack_into(&mut w.sd.np5, &w.sd.qv5, &w.sd.qx5);"),
+            "{out}"
+        );
+        let w = rewrite(
+            "let c = carcilator_rt::native::quad::bvq_wide(300, &s.v6).clone();",
+            &v,
+        )
+        .unwrap();
+        assert!(
+            w.contains("quad::bvq_wide_pl(300, &s.qv6, &s.qx6).clone()"),
+            "{w}"
+        );
+        // a binding keeps the packed value
+        assert!(
+            out.contains("let b = carcilator_rt::native::quad::qpack::<"),
+            "{out}"
+        );
     }
 }

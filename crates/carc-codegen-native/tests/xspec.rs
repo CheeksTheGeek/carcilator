@@ -5242,3 +5242,90 @@ fn selects_of_a_wide_four_state_variable_read_the_planes_in_place() {
         "CARC_NO_LAZY_QWIN=1 still emits the windows"
     );
 }
+
+/// Lane v9-calperf2: the commit of a wide four-state non-blocking target (a 2 000-bit register written through four slices by four
+/// `always_ff` blocks of one clock) compares the planes with the shadow in place (`ne_pl`), unpacks the shadow without a temporary
+/// copy and stores only a changed target, and a commit line that several units of one dispatch arm share is emitted once.
+/// `CARC_NO_WCOMMIT=1` keeps the packed compare and the copies. Native equals the interpreter with X and Z in the register.
+#[test]
+fn the_commit_of_a_wide_four_state_target_runs_in_place() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_wcommit", "wcommit_on", &[]);
+    assert!(
+        on.contains("quad::ne_pl("),
+        "no commit compares the planes in place"
+    );
+    // the copy of the register into its shadow (before a unit that writes a slice of it) is made from the planes, with no temporary
+    assert!(
+        on.contains("quad::qpack_into(&mut s.n"),
+        "the shadow copy still builds a packed temporary"
+    );
+    let off = run_with_switches("xspec_wcommit", "wcommit_off", &[("CARC_NO_WCOMMIT", "1")]);
+    assert!(
+        !off.contains("quad::ne_pl(") && !off.contains("qpack_into("),
+        "CARC_NO_WCOMMIT=1 still compares the planes in place"
+    );
+}
+
+/// Lane v9-calperf2: a slice stored by an event-kernel process into a split wide four-state register through the generic store (the
+/// store of a variable with a told copy `np`, or of a value that is not typed; here `CARC_NO_DYNQ=1` takes the typed stores away, a
+/// switch the generator reads once per process, so the check runs in a child process) is put into the two planes in place
+/// (`qput_wide_pl`: constant and variable offset, a member past the end, X and Z), not through a `BitVec` of the whole register.
+/// `CARC_NO_WQPUT=1` keeps the `BitVec` store (the source check is red). Native equals the interpreter in every run.
+#[test]
+fn a_slice_stored_into_a_wide_four_state_register_by_a_process_is_put_in_place() {
+    if std::env::var_os("CARC_NO_DYNQ").is_some() {
+        return; // the child below
+    }
+    let _env = env_lock();
+    let typed = run_with_switches("xspec_wqput", "wqput_typed", &[]);
+    assert!(
+        typed.contains("qput_pl(&mut w.sd."),
+        "the typed store no longer puts in place"
+    );
+    let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "a_slice_stored_into_a_wide_four_state_register_generic_store",
+            "--nocapture",
+        ])
+        .env("CARC_NO_DYNQ", "1")
+        .output()
+        .expect("child test");
+    assert!(
+        out.status.success(),
+        "the generic store of a slice into a wide register: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The child of the test above (only runs with `CARC_NO_DYNQ=1`).
+#[test]
+fn a_slice_stored_into_a_wide_four_state_register_generic_store() {
+    if std::env::var_os("CARC_NO_DYNQ").is_none() {
+        return;
+    }
+    let _env = env_lock();
+    let on = run_with_switches("xspec_wqput", "wqput_on", &[]);
+    assert!(
+        on.contains("qput_wide_pl(&mut w.sd.g") || on.contains("qput_wide_pl(&mut w.sd.qv"),
+        "no generic store puts its slice into the planes in place"
+    );
+    let off = run_with_switches("xspec_wqput", "wqput_off", &[("CARC_NO_WQPUT", "1")]);
+    assert!(
+        !off.contains("qput_wide_pl(&mut w.sd."),
+        "CARC_NO_WQPUT=1 still puts in place"
+    );
+}
+
+/// Lane v9-calperf2: four clocked units of one clock store slices of one wide four-state variable (read by combinational logic) by
+/// blocking assignments, with X and Z in the variable, an unchanged slice and a slice restored by the next unit: native equals the
+/// interpreter with the snapshots of the units of an arm hoisted (`stat.rs` `hoist_wide_snaps`, unit-tested on its text) and without
+/// (`CARC_NO_WSNAP_HOIST=1`). The reducer is small: its units take no snapshot, the text of the rule is checked by the unit test.
+#[test]
+fn the_units_of_an_arm_that_store_a_wide_variable_equal_the_interpreter() {
+    let _env = env_lock();
+    run_with_switches("xspec_wsnap", "wsnap_on", &[]);
+    run_with_switches("xspec_wsnap", "wsnap_off", &[("CARC_NO_WSNAP_HOIST", "1")]);
+}

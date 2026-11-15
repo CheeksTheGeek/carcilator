@@ -1992,6 +1992,57 @@ impl<'a, 'b> Em<'a, 'b> {
             fast.push_str(self.gflush());
             return format!("{{ {fast} }}\n");
         }
+        // A slice stored into a split wide four-state field (Caliptra's key-vault and register-file buses written
+        // member by member): put the bits into the two planes in place (`qput_wide_pl`). The generic store
+        // built the `BitVec` of the whole field, merged the slice, converted it back and copied it again for
+        // the `np` shadow. `CARC_NO_WQPUT=1` = old.
+        if mode == CoreMode::Plain
+            && let Some((i, _)) = pr.native
+            && let Some(qw) = self.nq(i)
+            && qw > crate::fast::MAX_QUAD
+            && crate::fast::qsplit_w(i) == Some(qw)
+            && !pr.narr
+            && pr.net.is_none()
+            && !pr.val
+            && !pr.nonbit
+            && pr.elems.is_empty()
+            && pr.dsteps.is_empty()
+            && pr.lsb.is_some()
+            && nv == "nv"
+            && let Some(c) = pr.notify
+            && !crate::fast::is_forced_native(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                i,
+            )
+            && std::env::var_os("CARC_NO_WQPUT").is_none()
+        {
+            let mut fast = format!(
+                "let nzq = carcilator_rt::native::quad::qput_wide_pl(&mut w.sd.qv{i}, &mut w.sd.qx{i}, {qw}, lb, &nv);\n"
+            );
+            if let Some(b) = crate::fast::xbit(i) {
+                let _ = writeln!(fast, "{};", crate::fast::xb_put_txt("w.sd", b, "nzq"));
+            }
+            let _ = writeln!(
+                fast,
+                "if k.watched({c}) {{ k.notify({c}, &{}); }}",
+                crate::fast::qf_bv(qw, &format!("w.sd.v{i}"))
+            );
+            if crate::fast::np_synced(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                i,
+            ) {
+                let _ = writeln!(fast, "w.sd.np{i} = w.sd.v{i};");
+            }
+            if self.cx.dirty.contains(&(c as usize)) {
+                let _ = writeln!(fast, "k.dirty_in({c});");
+            }
+            fast.push_str(self.gflush());
+            return format!("{{ {fast} }}\n");
+        }
         slow
     }
 

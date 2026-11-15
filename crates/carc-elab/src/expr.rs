@@ -203,6 +203,31 @@ pub(crate) const WAIT_BODY_BASE: usize = 0x4000_0000;
 /// lowered to a fill loop.
 const FILL_LOOP_MIN: usize = 16;
 
+/// A left-deep chain of binary operators (`a | b | c | ...`) at least this long is lowered by
+/// `expr_spine` with a loop instead of one native stack frame group per link (a 850-link
+/// `assign` overflowed the 2 MiB stack of a rayon worker in NVDLA).
+const SPINE_MIN: usize = 32;
+
+/// State of `expr_spine` for the link being lowered: the span and lowered value of its left
+/// operand.
+#[derive(Clone, Copy)]
+struct Spine {
+    left: Option<SourceSpan>,
+    val: Option<ValueId>,
+}
+
+/// Case/wildcard equality lowers its operands as wildcards (`expr_wild`), so such a link cannot
+/// be fed a value lowered in the ambient context.
+fn spine_op_ok(op: BinaryOp) -> bool {
+    !matches!(
+        op,
+        BinaryOp::CaseEquality
+            | BinaryOp::CaseInequality
+            | BinaryOp::WildcardEquality
+            | BinaryOp::WildcardInequality
+    )
+}
+
 impl<'a, 'd> Cx<'a, 'd> {
     pub(crate) fn info(&self) -> &'a DefInfo<'d> {
         &self.all[self.me]
@@ -465,6 +490,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// The `wild` request that the expression being lowered was entered with, for the arms of
     /// `?:` and the selects below it.
     cur_wild: bool,
+    /// The left-spine driver (`expr_spine`): the span and the already lowered value of the left
+    /// operand of the link being lowered, handed back when `expr` is asked for that operand.
+    spine: Option<Spine>,
     /// Lowering the right-hand side of a net driver in a design with tri-state nets
     /// (`Mode::nets4`): expression types stay four-state so a `z` reaches the net resolution.
     pub expr4: bool,
@@ -601,6 +629,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             terminated: false,
             wild: false,
             cur_wild: false,
+            spine: None,
             expr4: false,
             net_delay: None,
             this: None,
@@ -2341,6 +2370,66 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Lower `e`; the result has exactly the CIR type of `e.expr_type()`.
     pub(crate) fn expr(&mut self, e: Expression<'d>) -> ValueId {
+        if let Some(sp) = self.spine
+            && sp.left == Some(e.source_range())
+            && let Some(v) = sp.val
+        {
+            self.spine = None;
+            return v;
+        }
+        if e.kind() == EK::BinaryOp
+            && let Some(v) = self.expr_spine(e)
+        {
+            return v;
+        }
+        self.expr_node(e)
+    }
+
+    /// The binary links `e`, `e.left()`, ... while each is a plain binary operator, when there are
+    /// at least `SPINE_MIN` of them (else `None`, and the caller recurses as usual).
+    fn left_spine(e: Expression<'d>) -> Option<Vec<Expression<'d>>> {
+        let mut links = Vec::new();
+        let mut cur = e;
+        loop {
+            links.push(cur);
+            let Some(op) = cur.binary_op() else { break };
+            if !spine_op_ok(op) {
+                break;
+            }
+            match cur.left() {
+                Some(l) if l.kind() == EK::BinaryOp => cur = l,
+                _ => break,
+            }
+        }
+        (links.len() >= SPINE_MIN).then_some(links)
+    }
+
+    /// Lower a long left-deep chain of binary operators with a loop: the bottom link first, then
+    /// each link up with its left operand's value handed to `expr` (`Spine`), so the native stack
+    /// does not grow with the chain. The order in which operands are lowered and their code is
+    /// emitted is the recursive one (left operand, then right operand, per link).
+    fn expr_spine(&mut self, e: Expression<'d>) -> Option<ValueId> {
+        let links = Self::left_spine(e)?;
+        let wild = std::mem::take(&mut self.wild);
+        let n = links.len();
+        let mut val = None;
+        for i in (0..n).rev() {
+            let node = links[i];
+            let left = links.get(i + 1).map(|l| l.source_range());
+            self.spine = Some(Spine {
+                left,
+                val: if left.is_some() { val } else { None },
+            });
+            // only the outermost link keeps the caller's wildcard request
+            self.wild = i == 0 && wild;
+            val = Some(self.expr_node(node));
+            self.spine = None;
+        }
+        self.wild = false;
+        val
+    }
+
+    fn expr_node(&mut self, e: Expression<'d>) -> ValueId {
         if !self.captured.is_empty()
             && let Some(&(v, ty)) = self.captured.get(&e.source_range())
         {

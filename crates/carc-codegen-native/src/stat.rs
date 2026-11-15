@@ -5105,6 +5105,21 @@ fn plan_with(
             c
         }
     };
+    // A Level unit that Verilator makes combinational (`carc_ir::runs_at_time0`: not in `level_guard`) is inlined into the guarded
+    // fast branch of its cluster as the unguarded `_f` body, while its four-state path calls the wrapper that compares the event
+    // terms with the memo of the last run (`lvi`/`lp`). The fast branch does not refresh the memo, so the first four-state pass
+    // after fast passes could find the terms equal to the last four-state pass's and skip a body whose output the fast passes
+    // had overwritten (XuanTie-C910 `ct_idu_id_split_short`, docs/spikes/v9-c910.md). The fast branch drops the memo instead:
+    // the next wrapper call runs the body (`first`). `CARC_NO_LEVEL_MEMO_INVAL=1` (generation time) keeps the old branch.
+    let level_memo_inval = |n: usize| -> String {
+        if level_info.contains_key(&(top_def.index(), n))
+            && std::env::var_os("CARC_NO_LEVEL_MEMO_INVAL").is_none()
+        {
+            format!("s.lvi{n} = false; ")
+        } else {
+            String::new()
+        }
+    };
     let steps = |list: &[&CombStep], tag: &str, code: &mut String, fns: &mut usize| -> String {
         let startup = matches!(tag, "ico" | "set" | "setc");
         let call = |u: &UnitRef| if startup { cold_s(u) } else { call(u) };
@@ -10278,6 +10293,9 @@ fn plan_with(
                             "'u{i}: {{\n{}}}",
                             crate::fuse::rewrite(t, &flocals, &format!("u{i}"))
                         );
+                        if let CombStep::Unit(u) = dsteps[i] {
+                            fast.push_str(&level_memo_inval(u.unit.index()));
+                        }
                     } else if let Some(ub) = fuse_unit.get(&i) {
                         let _ = writeln!(
                             fast,
@@ -10289,7 +10307,7 @@ fn plan_with(
                         for n in &plan.duals {
                             t = t.replace(
                                 &format!("u{tdef}_{n}(s);"),
-                                &format!("u{tdef}_{n}_f(s);"),
+                                &format!("u{tdef}_{n}_f(s); {}", level_memo_inval(*n)),
                             );
                         }
                         fast.push_str(&t);
@@ -10752,7 +10770,11 @@ fn plan_with(
                     for n in &duals {
                         fast = fast.replace(
                             &format!("u{tdef}_{n}(s);", tdef = top_def.index()),
-                            &format!("u{tdef}_{n}_f(s);", tdef = top_def.index()),
+                            &format!(
+                                "u{tdef}_{n}_f(s); {}",
+                                level_memo_inval(*n),
+                                tdef = top_def.index()
+                            ),
                         );
                     }
                     a.truncate(seq_start);

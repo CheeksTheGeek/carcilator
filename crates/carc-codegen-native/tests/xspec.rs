@@ -4729,6 +4729,134 @@ fn the_clocked_arms_of_instances_of_one_module_are_one_function() {
     );
 }
 
+/// Lane v9-bp16: the units and the clusters of replicated instances are shared functions (`CARC_SSHARE_INST=1` asks for it; off by default).
+#[test]
+fn the_units_and_clusters_of_instances_of_one_module_are_shared_functions() {
+    let _env = env_lock();
+    let name = "xspec_sshare_inst";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+        std::env::set_var("CARC_SSHARE_I_MIN", "0");
+        std::env::set_var("CARC_SSHARE_INST_MIN", "0");
+        std::env::set_var("CARC_SSHARE_INST", "1");
+        std::env::set_var("CARC_CLUSTER", "3");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::remove_var("CARC_SSHARE_INST") };
+    let got_off = run_generated(&d, "xspec_sshare_inst_off");
+    let off = last_source();
+    unsafe {
+        std::env::set_var("CARC_SSHARE_INST", "1");
+        std::env::set_var("CARC_SSHARE_UNSAFE", "1");
+    }
+    let got_bad = run_generated(&d, "xspec_sshare_inst_bad");
+    unsafe {
+        std::env::remove_var("CARC_SSHARE_UNSAFE");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
+        std::env::remove_var("CARC_SSHARE_I_MIN");
+        std::env::remove_var("CARC_SSHARE_INST_MIN");
+        std::env::remove_var("CARC_SSHARE_INST");
+        std::env::remove_var("CARC_CLUSTER");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains('x') && got.1.contains("n=6"), "{}", got.1);
+    let n = |src: &str, p: &str| src.matches(p).count();
+    eprintln!(
+        "shared: shf {} shu {} shd {} shx {} shs {}",
+        n(&on, "pub fn shf"),
+        n(&on, "pub fn shu"),
+        n(&on, "pub fn shd"),
+        n(&on, "pub fn shx"),
+        n(&on, "pub fn shs")
+    );
+    assert!(
+        n(&on, "pub fn shf") + n(&on, "pub fn shu") >= 1,
+        "no shared unit body in the source ({} fast bodies, {} dual units)",
+        n(&on, "_f(s: &mut D"),
+        n(&on, "fn u0_")
+    );
+    for p in ["pub fn shf", "pub fn shu", "pub fn shd", "pub fn shx"] {
+        assert_eq!(n(&off, p), 0, "switch off keeps one body per unit ({p})");
+    }
+    assert_ne!(
+        want, got_bad,
+        "units that pass the wrong instance's tables must change the result"
+    );
+}
+
+/// Lane v9-bp16: the blocks the clusters are cut in take instance-independent keys, so the clusters of identical tiles are the same
+/// text (a generated-code check: the result is the interpreter's either way; `CARC_NO_CANON_BLOCKS=1` is the old keys).
+#[test]
+fn identical_tiles_get_identical_clusters_with_canonical_block_keys() {
+    let _env = env_lock();
+    let name = "xspec_sshare_inst";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+        std::env::set_var("CARC_SSHARE_I_MIN", "0");
+        std::env::set_var("CARC_SSHARE_INST_MIN", "0");
+        std::env::set_var("CARC_SSHARE_INST", "1");
+        std::env::set_var("CARC_CANON_MIN_STEPS", "0");
+        std::env::set_var("CARC_MC_BLOCK", "8");
+        std::env::set_var("CARC_MINCUT", "1");
+        std::env::set_var("CARC_CLUSTER", "3");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xspec_canon");
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_CANON_BLOCKS", "1") };
+    let got_off = run_generated(&d, "xspec_canon_off");
+    let off = last_source();
+    unsafe {
+        for k in [
+            "CARC_NO_CANON_BLOCKS",
+            "CARC_XB_CHECK",
+            "CARC_SSHARE_MIN",
+            "CARC_SSHARE_S_MIN",
+            "CARC_SSHARE_I_MIN",
+            "CARC_SSHARE_INST_MIN",
+            "CARC_SSHARE_INST",
+            "CARC_CANON_MIN_STEPS",
+            "CARC_MC_BLOCK",
+            "CARC_MINCUT",
+            "CARC_CLUSTER",
+        ] {
+            std::env::remove_var(k);
+        }
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (old keys) differs");
+    let clusters = |src: &str| src.matches("pub fn shd").count();
+    eprintln!(
+        "clusters shared: canonical {} old keys {}; cluster functions {} / {}",
+        clusters(&on),
+        clusters(&off),
+        on.matches("fn dc").count(),
+        off.matches("fn dc").count()
+    );
+    assert!(
+        clusters(&on) >= clusters(&off),
+        "the canonical keys must not share fewer clusters"
+    );
+}
+
 /// Number of `(*sh_p<N>).push(` in the source: a queue pushed through the shared function's pointer.
 fn queue_pushes_through_places(src: &str) -> usize {
     src.match_indices(").push(")

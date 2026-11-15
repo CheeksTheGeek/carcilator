@@ -44,6 +44,23 @@ pub(crate) const MIN_BYTES: usize = 49_000_000;
 /// (C906 memcpy: all bodies -0.0 % cycles, bodies of 400 bytes or more -6.1 %; E902 +1.8 % either way, which the size rule leaves alone).
 pub(crate) const S_MIN_BYTES: usize = 400;
 
+/// The same for the bodies replicated per instance of [`Cfg::insts`].
+pub(crate) const I_MIN_BYTES: usize = 200;
+
+/// Generated source size from which the units and clusters of replicated instances are shared too (`CARC_SSHARE_INST_MIN=<bytes>`), when
+/// they are asked for ([`inst_opt_in`]).
+///
+/// Sharing them costs 14 % instructions and, below the point where the executed code outgrows the L2 *per instance*, cycles: **BlackParrot 1x1
+/// (62.6 MB) 37.9 -> 46.2 G cycles (+22 %)**; BlackParrot 2x2 has 557 MB of source and 4x4 2.0 GB, 16 tiles of one module that execute the same
+/// code at the same time (`docs/spikes/v9-bp16.md`). 256 MiB is between the 1x1 and the 2x2.
+pub(crate) const INST_MIN_BYTES: usize = 268_435_456;
+
+/// The sharing of the bodies of replicated instances is **off unless `CARC_SSHARE_INST=1`**: measured on BlackParrot 2x2 it saves 13-16 % of the
+/// instruction fetches that miss the L2 and costs 3-5 % instructions, which is no gain in cycles (`docs/spikes/v9-bp16.md`, section 4).
+pub(crate) fn inst_opt_in() -> bool {
+    std::env::var("CARC_SSHARE_INST").is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
 /// Is the pass on for a design of `src_len` bytes of generated source?
 pub(crate) fn enabled(src_len: usize) -> bool {
     let min: usize = std::env::var("CARC_SSHARE_MIN")
@@ -75,10 +92,22 @@ pub(crate) struct Cfg {
     pub table: bool,
     pub s_min: usize,
     pub f_min: Option<usize>,
+    /// The bodies replicated per instance are shared too: the fast, dual and plane-closed units `u<d>_<u>[_f|_qn|_qx|_q|_qc]` and the
+    /// clusters `dc<N>` / `dc<N>_x` (lane v9-bp16; opt in with `CARC_SSHARE_INST=1`, [`inst_opt_in`]).
+    pub insts: bool,
+    /// ... and the units among them (`CARC_NO_SSHARE_INST_UNITS=1`: the clusters only).
+    pub inst_units: bool,
+    /// Bodies of fewer bytes than this stay in the text among those (`CARC_SSHARE_I_MIN`).
+    pub i_min: usize,
 }
 
 impl Cfg {
-    pub(crate) fn from_env() -> Cfg {
+    /// The switches of a run over `src_len` bytes of generated source.
+    pub(crate) fn from_env(src_len: usize) -> Cfg {
+        let inst_min: usize = std::env::var("CARC_SSHARE_INST_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(INST_MIN_BYTES);
         Cfg {
             queues: std::env::var_os("CARC_NO_SSHARE_Q").is_none(),
             arms: std::env::var_os("CARC_NO_SSHARE_ARMS").is_none(),
@@ -88,6 +117,12 @@ impl Cfg {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(S_MIN_BYTES),
             f_min: fast_min(),
+            insts: size_takes_pass(src_len, inst_min) && inst_opt_in(),
+            inst_units: std::env::var_os("CARC_NO_SSHARE_INST_UNITS").is_none(),
+            i_min: std::env::var("CARC_SSHARE_I_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(I_MIN_BYTES),
         }
     }
 }
@@ -247,8 +282,12 @@ struct Norm {
     idx: Vec<String>,
     /// The typed literals (the `u64` table).
     lits: Vec<String>,
-    /// The callees `xaa<N>` / `xat<N>`.
+    /// The callees `xaa<N>` / `xat<N>` and the units `u<d>_<u>..` of the instance.
     calls: Vec<String>,
+    /// The guarded slow sequences `dc<N>_x(s, k)` a cluster calls.
+    callx: Vec<String>,
+    /// The units `u<d>_<u>_qc(s) -> bool` of the instance.
+    callb: Vec<String>,
 }
 
 const NUM_TYPES: [&str; 10] = [
@@ -304,8 +343,17 @@ fn place_name(f: &str, queues: bool) -> bool {
     d.is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
 }
 
-/// `u<d>_<u>` or `u<d>_<u>_s` / `_f` / `_q..`: a unit function of one instance.
+/// `u<d>_<u>` or `u<d>_<u>_s` / `_f` / `_qn` / `_qx` / `_q`: a unit function of one instance (`_qc` returns a `bool`: [`unit_callee_b`]).
 fn unit_callee(t: &str) -> bool {
+    unit_callee_sfx(t, false)
+}
+
+/// `u<d>_<u>_qc`: a unit function of one instance that returns a `bool`.
+fn unit_callee_b(t: &str) -> bool {
+    unit_callee_sfx(t, true)
+}
+
+fn unit_callee_sfx(t: &str, b: bool) -> bool {
     let Some(n) = t.strip_prefix('u') else {
         return false;
     };
@@ -316,9 +364,9 @@ fn unit_callee(t: &str) -> bool {
     let ok = |x: &str| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit());
     ok(d)
         && ok(u)
-        && it
-            .next()
-            .is_none_or(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_lowercase()))
+        && it.next().is_none_or(|x| {
+            !x.is_empty() && x.bytes().all(|c| c.is_ascii_lowercase()) && (x == "qc") == b
+        })
 }
 
 fn is_digit_end(s: &str) -> bool {
@@ -345,17 +393,31 @@ fn normalise(
     let kind = |k: usize| -> Option<Kind> { sig.get(k).map(|&i| toks[i].kind) };
     // literals stay when a pattern or an item could hold them
     let mut no_lits = false;
+    // (`x | 1u8 | y` is an expression: a literal followed by `|` is a pattern only where a `match` or `matches!` could hold one)
+    let has_match = (0..sig.len()).any(|k| matches!(txt(k), "match" | "matches"));
     for k in 0..sig.len() {
         let t = txt(k);
         if t == "const" || t == "static" {
             no_lits = true;
+            if std::env::var_os("CARC_SSHARE_DBG").is_some() {
+                eprintln!("no_lits: {t}");
+            }
         }
         if kind(k) == Some(Kind::Num)
-            && (txt(k + 1) == "|"
+            && (txt(k + 1) == "|" && txt(k + 2) != "|" && has_match
                 || txt(k + 1) == "=" && txt(k + 2) == ">"
                 || txt(k + 1) == "." && txt(k + 2) == "." && txt(k + 3) == "=")
         {
             no_lits = true;
+            if std::env::var_os("CARC_SSHARE_DBG").is_some() {
+                eprintln!(
+                    "no_lits: num {} then {} {} {}",
+                    t,
+                    txt(k + 1),
+                    txt(k + 2),
+                    txt(k + 3)
+                );
+            }
         }
         if t == "=" && txt(k + 1) == ">" && k > 0 && kind(k - 1) == Some(Kind::Num) {
             no_lits = true;
@@ -383,6 +445,8 @@ fn normalise(
     let mut idx: Vec<String> = Vec::new();
     let mut lits: Vec<String> = Vec::new();
     let mut calls: Vec<String> = Vec::new();
+    let mut callx: Vec<String> = Vec::new();
+    let mut callb: Vec<String> = Vec::new();
     let mut labels: Vec<String> = Vec::new();
     let mut generics = 0usize;
     let mut k = 0;
@@ -504,6 +568,39 @@ fn normalise(
                     k += 1;
                     continue;
                 }
+                // a call of a unit that returns a `bool`
+                if ext
+                    && !prev_dot
+                    && prev != "::"
+                    && unit_callee_b(t)
+                    && txt(k + 1) == "("
+                    && txt(k + 2) == "s"
+                    && txt(k + 3) == ")"
+                {
+                    let i1 = callb.len();
+                    callb.push(t.to_string());
+                    repl[ti] = Some(format!("(sh_q[{i1}])"));
+                    k += 1;
+                    continue;
+                }
+                // a call of the slow sequence of the cluster `dc<N>_x(s, k)`
+                if ext
+                    && !prev_dot
+                    && prev != "::"
+                    && let Some(d) = t.strip_prefix("dc").and_then(|n| n.strip_suffix("_x"))
+                    && all_digits(d)
+                    && txt(k + 1) == "("
+                    && txt(k + 2) == "s"
+                    && txt(k + 3) == ","
+                    && txt(k + 4) == "k"
+                    && txt(k + 5) == ")"
+                {
+                    let i1 = callx.len();
+                    callx.push(t.to_string());
+                    repl[ti] = Some(format!("(sh_x[{i1}])"));
+                    k += 1;
+                    continue;
+                }
                 // the bit of a bitmap helper `xbp(s, N, ..)` / `xbc(s, N)`
                 if (t == "xbp" || t == "xbc")
                     && prev != "."
@@ -575,10 +672,27 @@ fn normalise(
                 repl[ti] = Some(format!("'zl{n}"));
             }
             Some(Kind::Num) => {
+                // the bit of a dirty mark `s.dm[w] |= (flag as u64) << N`: the number of a cluster, different in every instance
+                if ext
+                    && k >= 5
+                    && txt(k - 1) == "<"
+                    && txt(k - 2) == "<"
+                    && txt(k - 3) == ")"
+                    && txt(k - 4) == "u64"
+                    && txt(k - 5) == "as"
+                    && plain_int(t)
+                {
+                    let i1 = idx.len();
+                    idx.push(t.to_string());
+                    repl[ti] = Some(format!("(sh_t[{i1}] as u32)"));
+                    k += 1;
+                    continue;
+                }
                 if generics == 0
                     && !no_lits
                     && prev != "-"
                     && prev != ";"
+                    && !(prev == "[" && txt(k + 1) == ";")
                     && txt(k + 1) != "]"
                     && let Some((d, sfx)) = suffixed(t)
                 {
@@ -623,10 +737,56 @@ fn normalise(
         idx,
         lits,
         calls,
+        callx,
+        callb,
     })
 }
 
-/// A `_s` function found in the text: lines `[first, last]` (attributes through the closing brace), the head line `head`.
+/// What a shareable function is (the kind decides its signature, its thresholds and the name of the shared function).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum UKind {
+    /// a four-state body `u<d>_<u>_s`
+    S,
+    /// a fast body `u<d>_<u>_f` (hot code)
+    F,
+    /// a clocked arm `cra<w>_<b>(s, k)` (lane v9-c906hot)
+    Arm,
+    /// another unit function of one instance: `u<d>_<u>`, `_qn`, `_qx`, `_q` (lane v9-bp16)
+    U,
+    /// a plane-closed unit that tells whether it changed a value: `u<d>_<u>_qc(s) -> bool` (lane v9-bp16)
+    Ub,
+    /// a cluster `dc<N>(s, k)` (lane v9-bp16)
+    Cl,
+    /// the guarded slow sequence of a cluster `dc<N>_x(s, k) -> u64` (lane v9-bp16)
+    ClX,
+}
+
+impl UKind {
+    fn has_k(self) -> bool {
+        matches!(self, UKind::Arm | UKind::Cl | UKind::ClX)
+    }
+    /// The type a function of this kind returns (`" -> T"`, empty for none).
+    fn ret(self) -> &'static str {
+        match self {
+            UKind::ClX => " -> u64",
+            UKind::Ub => " -> bool",
+            _ => "",
+        }
+    }
+    fn tag(self) -> &'static str {
+        match self {
+            UKind::S => "shs",
+            UKind::F => "shf",
+            UKind::Arm => "shc",
+            UKind::U => "shu",
+            UKind::Ub => "shb",
+            UKind::Cl => "shd",
+            UKind::ClX => "shx",
+        }
+    }
+}
+
+/// A function found in the text: lines `[first, last]` (attributes through the closing brace), the head line `head`.
 struct Unit {
     first: usize,
     head: usize,
@@ -634,20 +794,22 @@ struct Unit {
     vis: String,
     name: String,
     ty: String,
-    /// a fast body `u<d>_<u>_f` (hot code) rather than a four-state body `_s`
-    fast: bool,
-    /// a clocked arm `cra<w>_<b>(s, k)` (lane v9-c906hot)
-    arm: bool,
+    kind: UKind,
+    /// a cluster's body starts on the head's line: the text after the `{`
+    after: String,
 }
 
 /// A class of two or more units: the index of the first unit, the key and the members.
 type SharedClass<'a> = (usize, &'a str, &'a Vec<(usize, Norm)>);
 
-fn parse_head(
-    l: &str,
-    with_fast: bool,
-    with_arms: bool,
-) -> Option<(String, String, String, bool, bool)> {
+fn all_digits(x: &str) -> bool {
+    !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// The head of a function: visibility, name, state type, kind and, for a cluster (whose body starts on the head's line), the text after the `{`.
+type Head = (String, String, String, UKind, String);
+
+fn parse_head(l: &str, cfg: &Cfg) -> Option<Head> {
     let (vis, rest) = [
         ("pub(crate) fn ", "pub(crate) "),
         ("pub fn ", "pub "),
@@ -656,52 +818,90 @@ fn parse_head(
     .iter()
     .find_map(|(p, v)| l.strip_prefix(p).map(|r| (*v, r)))?;
     let (name, rest) = rest.split_once('(')?;
-    if with_arms && let Some(n) = name.strip_prefix("cra") {
+    let state_ty = |t: &str| (t.starts_with('D') && all_digits(&t[1..])).then(|| t.to_string());
+    if cfg.arms
+        && cfg.table
+        && let Some(n) = name.strip_prefix("cra")
+    {
         let (w, b) = n.split_once('_')?;
-        if w.is_empty()
-            || b.is_empty()
-            || !w.bytes().all(|c| c.is_ascii_digit())
-            || !b.bytes().all(|c| c.is_ascii_digit())
-        {
+        if !all_digits(w) || !all_digits(b) {
             return None;
         }
-        let ty = rest
-            .strip_prefix("s: &mut ")?
-            .strip_suffix(", k: &mut Kernel<World>) {")?;
-        if !ty.starts_with('D') || !ty[1..].bytes().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
+        let ty = state_ty(
+            rest.strip_prefix("s: &mut ")?
+                .strip_suffix(", k: &mut Kernel<World>) {")?,
+        )?;
         return Some((
             vis.to_string(),
             name.to_string(),
-            ty.to_string(),
-            false,
-            true,
+            ty,
+            UKind::Arm,
+            String::new(),
         ));
     }
-    let fast = with_fast && name.ends_with("_f");
-    let n = name
-        .strip_prefix('u')?
-        .strip_suffix(if fast { "_f" } else { "_s" })?;
-    let (d, u) = n.split_once('_')?;
-    if d.is_empty()
-        || u.is_empty()
-        || !d.bytes().all(|c| c.is_ascii_digit())
-        || !u.bytes().all(|c| c.is_ascii_digit())
+    if cfg.insts
+        && cfg.table
+        && let Some(n) = name.strip_prefix("dc")
     {
+        let (d, x) = match n.strip_suffix("_x") {
+            Some(d) => (d, true),
+            None => (n, false),
+        };
+        if !all_digits(d) {
+            return None;
+        }
+        let r = rest.strip_prefix("s: &mut ")?;
+        let (sig, after) = if x {
+            r.split_once(", k: &mut Kernel<World>) -> u64 {")?
+        } else {
+            r.split_once(", k: &mut Kernel<World>) {")?
+        };
+        let kind = if x { UKind::ClX } else { UKind::Cl };
+        return Some((
+            vis.to_string(),
+            name.to_string(),
+            state_ty(sig)?,
+            kind,
+            after.to_string(),
+        ));
+    }
+    let n = name.strip_prefix('u')?;
+    let mut it = n.splitn(3, '_');
+    let (d, u) = (it.next()?, it.next()?);
+    if !all_digits(d) || !all_digits(u) {
         return None;
     }
-    let ty = rest.strip_prefix("s: &mut ")?.strip_suffix(") {")?;
-    if !ty.starts_with('D') || !ty[1..].bytes().all(|c| c.is_ascii_digit()) {
-        return None;
+    let kind = match it.next() {
+        Some("s") => UKind::S,
+        Some("f") if cfg.f_min.is_some() || cfg.insts && cfg.inst_units && cfg.table => UKind::F,
+        Some("qn" | "qx" | "q") | None if cfg.insts && cfg.inst_units && cfg.table => UKind::U,
+        Some("qc") if cfg.insts && cfg.inst_units && cfg.table => UKind::Ub,
+        _ => return None,
+    };
+    let sig_end = if kind == UKind::Ub {
+        ") -> bool {"
+    } else {
+        ") {"
+    };
+    let ty = state_ty(rest.strip_prefix("s: &mut ")?.strip_suffix(sig_end)?)?;
+    Some((vis.to_string(), name.to_string(), ty, kind, String::new()))
+}
+
+/// The text of a function between its braces.
+fn unit_body(u: &Unit, lines: &[&str]) -> Option<String> {
+    if !matches!(u.kind, UKind::Cl | UKind::ClX) {
+        return Some(lines[u.head + 1..u.last].join("\n"));
     }
-    Some((
-        vis.to_string(),
-        name.to_string(),
-        ty.to_string(),
-        fast,
-        false,
-    ))
+    // a cluster: the body starts on the head's line and the closing brace ends the last line
+    let mut b = u.after.clone();
+    if u.last > u.head {
+        for l in &lines[u.head + 1..=u.last] {
+            b.push('\n');
+            b.push_str(l);
+        }
+    }
+    let t = b.trim_end();
+    Some(t.strip_suffix('}')?.to_string())
 }
 
 /// Net `{` minus `}` of a line, outside comments (a body with a string or char literal is not normalised, and its braces do not matter here).
@@ -731,25 +931,26 @@ fn brace_delta_plain(s: &str) -> i64 {
 
 /// Share the four-state unit bodies of `src`; returns the new text and what was done.
 pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
-    let (f_min, table, s_min) = (cfg.f_min, cfg.table, cfg.s_min);
+    let (table, s_min) = (cfg.table, cfg.s_min);
     let mut st = Stats::default();
     let lines: Vec<&str> = src.lines().collect();
     let types = field_types(src);
     let mut units: Vec<Unit> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        if let Some((vis, name, ty, fast, arm)) =
-            parse_head(lines[i], f_min.is_some(), cfg.arms && table)
-        {
-            // the closing brace by depth: bodies hold labelled blocks whose `}` starts a line
-            let mut depth = 1i64;
-            let mut j = i + 1;
-            while j < lines.len() {
-                depth += brace_delta(lines[j]);
-                if depth <= 0 {
-                    break;
-                }
+        if let Some((vis, name, ty, kind, after)) = parse_head(lines[i], cfg) {
+            // the closing brace by depth: bodies hold labelled blocks whose `}` starts a line (a cluster may be one line)
+            let mut depth = brace_delta(lines[i]);
+            let mut j = i;
+            if depth > 0 {
                 j += 1;
+                while j < lines.len() {
+                    depth += brace_delta(lines[j]);
+                    if depth <= 0 {
+                        break;
+                    }
+                    j += 1;
+                }
             }
             if j >= lines.len() {
                 break;
@@ -765,8 +966,8 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                 vis,
                 name,
                 ty,
-                fast,
-                arm,
+                kind,
+                after,
             });
             i = j;
         }
@@ -777,11 +978,28 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
     let mut classes: BTreeMap<String, Vec<(usize, Norm)>> = BTreeMap::new();
     for (ui, u) in units.iter().enumerate() {
         let Some(f) = types.get(&u.ty) else { continue };
-        let body = lines[u.head + 1..u.last].join("\n");
-        if u.fast && body.len() < f_min.unwrap_or(usize::MAX) || !u.fast && body.len() < s_min {
+        let body = match unit_body(u, &lines) {
+            Some(b) => b,
+            None => continue,
+        };
+        let min = match u.kind {
+            UKind::S | UKind::Arm => s_min,
+            UKind::F => cfg.f_min.unwrap_or(if cfg.insts && cfg.inst_units {
+                cfg.i_min
+            } else {
+                usize::MAX
+            }),
+            UKind::U | UKind::Ub | UKind::Cl | UKind::ClX => cfg.i_min,
+        };
+        if body.len() < min {
             continue;
         }
-        if let Some(n) = normalise(&body, &u.ty, f, table, cfg.queues, u.arm) {
+        let ext = match u.kind {
+            UKind::S => false,
+            UKind::F => cfg.insts && cfg.inst_units,
+            _ => true,
+        };
+        if let Some(n) = normalise(&body, &u.ty, f, table, cfg.queues, ext) {
             // the types of the fields are part of the class: the shared function takes typed pointers
             let tys = n
                 .places
@@ -790,16 +1008,51 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                 .collect::<Vec<_>>()
                 .join(",");
             let key = format!(
-                "{}{}|{}|{}|{}|{}|{tys}|{}",
-                u.fast,
-                if u.arm { "A" } else { "" },
+                "{}|{}|{}|{}|{}|{}|{}|{tys}|{}",
+                u.kind.tag(),
                 u.ty,
                 n.idx.len(),
                 n.lits.len(),
                 n.calls.len(),
+                n.callx.len(),
+                n.callb.len(),
                 n.text
             );
             classes.entry(key).or_default().push((ui, n));
+        }
+    }
+    if std::env::var_os("CARC_SSHARE_STATS").is_some() {
+        let mut by: BTreeMap<&str, [usize; 6]> = BTreeMap::new();
+        for u in &units {
+            by.entry(u.kind.tag()).or_default()[0] += 1;
+        }
+        for v in classes.values() {
+            let k = units[v[0].0].kind.tag();
+            let e = by.entry(k).or_default();
+            e[1] += v.len();
+            e[2] += 1;
+            if v.len() >= 2 {
+                e[3] += v.len();
+                e[4] += 1;
+            } else {
+                e[5] += 1;
+            }
+        }
+        if std::env::var_os("CARC_SSHARE_HIST").is_some() {
+            let mut h: BTreeMap<(&str, usize), usize> = BTreeMap::new();
+            for v in classes.values() {
+                *h.entry((units[v[0].0].kind.tag(), v.len().min(20)))
+                    .or_default() += 1;
+            }
+            for ((k, n), c) in &h {
+                eprintln!("sshare hist {k} members {n}: {c} classes");
+            }
+        }
+        for (k, e) in &by {
+            eprintln!(
+                "sshare {k}: units {} normalised {} classes {} | shared units {} in {} classes | singleton classes {}",
+                e[0], e[1], e[2], e[3], e[4], e[5]
+            );
         }
     }
     let unsafe_mode = std::env::var_os("CARC_SSHARE_UNSAFE").is_some();
@@ -819,17 +1072,11 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         let nt = n0.idx.len() + n0.places.len();
         let nk = n0.lits.len();
         let nc = n0.calls.len();
-        let arm = units[members[0].0].arm;
-        let sh = format!(
-            "{}{ci}",
-            if arm {
-                "shc"
-            } else if units[members[0].0].fast {
-                "shf"
-            } else {
-                "shs"
-            }
-        );
+        let kind = units[members[0].0].kind;
+        let (arm, ret) = (kind.has_k(), kind.ret());
+        let nx = n0.callx.len();
+        let nb = n0.callb.len();
+        let sh = format!("{}{ci}", kind.tag());
         // the shared function, with the attributes of the first unit's body
         let mut f = String::new();
         let first = &units[members[0].0];
@@ -856,6 +1103,15 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
             if nc > 0 {
                 let _ = write!(params, ", sh_c: &[fn(&mut {ty}); {nc}]");
             }
+            if nx > 0 {
+                let _ = write!(
+                    params,
+                    ", sh_x: &[fn(&mut {ty}, &mut Kernel<World>) -> u64; {nx}]"
+                );
+            }
+            if nb > 0 {
+                let _ = write!(params, ", sh_q: &[fn(&mut {ty}) -> bool; {nb}]");
+            }
         } else {
             // the values first and the state last: the call evaluates `addr_of_mut!(s.f)` before `s` is reborrowed
             for (i, (_, pty)) in n0.places.iter().enumerate() {
@@ -873,7 +1129,8 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
             params = format!("{vparams}s: &mut {ty}");
         }
         let text = &n0.text;
-        let _ = write!(f, "pub fn {sh}({params}) {{\n{text}\n}}\n");
+        let rty = ret;
+        let _ = write!(f, "pub fn {sh}({params}){rty} {{\n{text}\n}}\n");
         // unsafe-wrapped body when there is no place: `unsafe` is unused then; the lint is allowed on the function
         f = f.replacen(
             "pub fn ",
@@ -905,11 +1162,11 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
             if arm {
                 let _ = writeln!(
                     w,
-                    "{}fn {}(s: &mut {}, k: &mut Kernel<World>) {{",
+                    "{}fn {}(s: &mut {}, k: &mut Kernel<World>){rty} {{",
                     u.vis, u.name, u.ty
                 );
             } else {
-                let _ = writeln!(w, "{}fn {}(s: &mut {}) {{", u.vis, u.name, u.ty);
+                let _ = writeln!(w, "{}fn {}(s: &mut {}){rty} {{", u.vis, u.name, u.ty);
             }
             let mut args = String::from(if arm { "s, k" } else { "s" });
             let mut vargs = String::new();
@@ -937,6 +1194,24 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                     );
                     args.push_str(", &C");
                 }
+                if nx > 0 {
+                    let _ = writeln!(
+                        w,
+                        "static X: [fn(&mut {}, &mut Kernel<World>) -> u64; {nx}] = [{}];",
+                        u.ty,
+                        src_n.callx.join(", ")
+                    );
+                    args.push_str(", &X");
+                }
+                if nb > 0 {
+                    let _ = writeln!(
+                        w,
+                        "static B: [fn(&mut {}) -> bool; {nb}] = [{}];",
+                        u.ty,
+                        src_n.callb.join(", ")
+                    );
+                    args.push_str(", &B");
+                }
             } else {
                 for (p, _) in &src_n.places {
                     let _ = write!(vargs, "core::ptr::addr_of_mut!(s.{p}), ");
@@ -952,7 +1227,11 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                 }
                 args = format!("{vargs}s");
             }
-            let _ = writeln!(w, "{sh}({args});\n}}");
+            if !ret.is_empty() {
+                let _ = writeln!(w, "{sh}({args})\n}}");
+            } else {
+                let _ = writeln!(w, "{sh}({args});\n}}");
+            }
             if mi == 0 {
                 w = format!("{f}\n{w}");
             }
@@ -997,6 +1276,9 @@ mod tests {
         table: true,
         s_min: 0,
         f_min: None,
+        insts: false,
+        inst_units: true,
+        i_min: 0,
     };
 
     fn fields() -> HashMap<String, String> {
@@ -1095,6 +1377,21 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         }
     }
 
+    /// The units and clusters of replicated instances are shared from 256 MiB of source: BlackParrot 1x1 loses 22 % cycles with them,
+    /// 2x2 (557 MB) and 4x4 (2.0 GB) are the designs of sixteen tiles that run the same code.
+    #[test]
+    fn the_instance_rule_leaves_the_single_tile_designs_alone() {
+        for (name, bytes, on) in [
+            ("EL2", 48_089_375, false),
+            ("BlackParrot 1x1", 62_857_990, false),
+            ("C906", 114_108_297, false),
+            ("BlackParrot 2x2", 556_959_827, true),
+            ("BlackParrot 4x4", 2_045_847_889, true),
+        ] {
+            assert_eq!(size_takes_pass(bytes, INST_MIN_BYTES), on, "{name}");
+        }
+    }
+
     #[test]
     fn a_body_with_labelled_blocks_is_cut_at_its_own_closing_brace() {
         let src = "pub struct D0 {\n    pub qv1: u8,\n    pub qv2: u8,\n}\n\
@@ -1140,30 +1437,43 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
         let types = field_types(&src);
         let lines: Vec<&str> = src.lines().collect();
         let mut texts = Vec::new();
+        let cfg = Cfg::from_env(usize::MAX);
         for name in names.split(',') {
             let i = lines
                 .iter()
-                .position(|l| l.contains(&format!("fn {name}(s: &mut D")))
+                .position(|l| {
+                    l.contains(&format!("fn {name}(s: &mut D")) && parse_head(l, &cfg).is_some()
+                })
                 .unwrap();
-            let mut j = i + 1;
-            let mut depth = 1i64;
-            while j < lines.len() {
-                depth += brace_delta(lines[j]);
-                if depth <= 0 {
-                    break;
-                }
+            let (vis, nm, ty, kind, after) = parse_head(lines[i], &cfg).unwrap();
+            let mut depth = brace_delta(lines[i]);
+            let mut j = i;
+            if depth > 0 {
                 j += 1;
+                while j < lines.len() {
+                    depth += brace_delta(lines[j]);
+                    if depth <= 0 {
+                        break;
+                    }
+                    j += 1;
+                }
             }
-            let body = lines[i + 1..j].join("\n");
-            let n = normalise(
-                &body,
-                "D0",
-                &types["D0"],
-                true,
-                true,
-                name.starts_with("cra"),
-            )
-            .expect("normalises");
+            let u = Unit {
+                first: i,
+                head: i,
+                last: j,
+                vis,
+                name: nm,
+                ty,
+                kind,
+                after,
+            };
+            let body = unit_body(&u, &lines).unwrap();
+            let Some(n) = normalise(&body, "D0", &types["D0"], true, true, u.kind != UKind::S)
+            else {
+                eprintln!("{name}: does not normalise");
+                continue;
+            };
             let tys: Vec<&str> = n.places.iter().map(|p| p.1.as_str()).collect();
             eprintln!(
                 "{name}: places {} idx {} lits {} calls {} len {}",
@@ -1173,12 +1483,13 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
                 n.calls.len(),
                 n.text.len()
             );
-            texts.push((n.text.clone(), tys.join(",")));
+            texts.push((n.text.clone(), tys.join(","), name.to_string()));
         }
         let pairs = std::env::var_os("SSHARE_PAIRS").is_some();
         for w in texts.windows(2).step_by(if pairs { 2 } else { 1 }) {
             let (a, b) = (&w[0].0, &w[1].0);
             let k = a.bytes().zip(b.bytes()).position(|(x, y)| x != y);
+            eprintln!("pair {} {}", w[0].2, w[1].2);
             eprintln!(
                 "types equal {} text equal {} first diff at {:?}",
                 w[0].1 == w[1].1,
@@ -1188,8 +1499,8 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
             if let Some(k) = k {
                 eprintln!(
                     "A: {}\nB: {}",
-                    &a[k.saturating_sub(60)..(k + 80).min(a.len())],
-                    &b[k.saturating_sub(60)..(k + 80).min(b.len())]
+                    &a[k.saturating_sub(20)..(k + 70).min(a.len())],
+                    &b[k.saturating_sub(20)..(k + 70).min(b.len())]
                 );
             }
         }
@@ -1201,7 +1512,7 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
             return;
         };
         let src = std::fs::read_to_string(p).unwrap();
-        let (_, st) = share(&src, &Cfg::from_env());
+        let (_, st) = share(&src, &Cfg::from_env(usize::MAX));
         eprintln!(
             "units {} shared {} classes {} bytes {} -> {}",
             st.units, st.shared_units, st.classes, st.bytes_before, st.bytes_after

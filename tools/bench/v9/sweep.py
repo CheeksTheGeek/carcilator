@@ -36,6 +36,9 @@ def _rm():
     try: return float(open(f"{L}/run_mult").read().split()[0])
     except (OSError, ValueError, IndexError): return float(os.environ.get("RUN_MULT", "10"))
 RUN_MULT = _rm()
+def _tb():
+    try: return open(f"{L}/build_t").read().split()[0]
+    except (OSError, IndexError): return os.environ.get("T_BUILD", "5400")
 
 def do(cfg):
     d, c = cfg.split(":")
@@ -43,7 +46,7 @@ def do(cfg):
     if os.path.exists(hj): os.unlink(hj)
     env = dict(os.environ, NATIVE_ONLY="1", RTLMETER_COMPAT="0", CARC=CARC, CPUS="0-3,16-19", SCOPE="carc-lanes.slice",
                SCOPE_MEM="40G", OD_ROOT=f"{B}/run", OUT=hj, CARCILATOR_TARGET_DIR=f"{B}/gt", COMB_NBA_BLOCKING="blackparrot",
-               CARGO_BUILD_JOBS="4", T_BUILD=os.environ.get("T_BUILD", "5400"), RUN_MULT=str(RUN_MULT))
+               CARGO_BUILD_JOBS="4", T_BUILD=_tb(), RUN_MULT=str(RUN_MULT))
     if d in TB: env["FILE_SUBST"] = f"tb_top.sv={W}/tools/bench/v9/{TB[d]}"
     load = open("/proc/loadavg").read().split()[:3]
     t0 = time.time()

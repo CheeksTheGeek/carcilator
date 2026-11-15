@@ -1369,7 +1369,13 @@ pub(crate) fn quad_max() -> u32 {
     } else if std::env::var_os("CARC_QWIDE_LEGACY").is_some() {
         MAX_QWIDE_LEGACY
     } else {
-        MAX_QWIDE
+        // lane v9-calip: a four-state variable is a two-plane field up to the widest wide value
+        // (Caliptra's `mldsa_test_vector` is a 98 464-bit packed struct); `CARC_QWIDE_PLAIN=1`: the old 20 480
+        if std::env::var_os("CARC_QWIDE_PLAIN").is_some() {
+            MAX_QWIDE
+        } else {
+            max_wide().max(MAX_QWIDE)
+        }
     }
 }
 

@@ -4842,3 +4842,34 @@ fn selfwd_reads(src: &str) -> usize {
     }
     n
 }
+
+/// Lane v9-calip: a four-state packed variable of 98 464 bits (Caliptra's `mldsa_test_vector`) is a native two-plane field,
+/// so the `always_comb` blocks that read it are static units; `CARC_QWIDE_PLAIN=1` (the old 20 480-bit limit) kept it a kernel
+/// value and sent them to the event kernel. Native equals the interpreter both ways, with X and Z in the high bits and
+/// variable-offset selects that straddle limbs.
+#[test]
+fn a_98464_bit_packed_struct_is_a_native_two_plane_field() {
+    let _env = env_lock();
+    let name = "xspec_very_wide";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let (st_on, dy_on) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::set_var("CARC_QWIDE_PLAIN", "1") };
+    let got_off = run_generated(&d, "xspec_very_wide_off");
+    let (st_off, dy_off) = (last_static_units(), last_dynamic_units());
+    unsafe {
+        std::env::remove_var("CARC_QWIDE_PLAIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (old limit) differs from the interpreter");
+    assert!(got.1.contains("pair 299 5500xx") && got.1.contains("zzzzzzz1"), "{}", got.1);
+    assert!(
+        st_on > st_off && dy_on < dy_off,
+        "the wide variable is not a native field: {st_on} static / {dy_on} dynamic against {st_off} / {dy_off} at the old limit"
+    );
+}

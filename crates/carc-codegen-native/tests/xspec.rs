@@ -5145,3 +5145,14 @@ fn a_slice_stored_into_a_wide_four_state_register_generic_store() {
         "CARC_NO_WQPUT=1 still puts in place"
     );
 }
+
+/// Lane v9-calperf2: four clocked units of one clock store slices of one wide four-state variable (read by combinational logic) by
+/// blocking assignments, with X and Z in the variable, an unchanged slice and a slice restored by the next unit: native equals the
+/// interpreter with the snapshots of the units of an arm hoisted (`stat.rs` `hoist_wide_snaps`, unit-tested on its text) and without
+/// (`CARC_NO_WSNAP_HOIST=1`). The reducer is small: its units take no snapshot, the text of the rule is checked by the unit test.
+#[test]
+fn the_units_of_an_arm_that_store_a_wide_variable_equal_the_interpreter() {
+    let _env = env_lock();
+    run_with_switches("xspec_wsnap", "wsnap_on", &[]);
+    run_with_switches("xspec_wsnap", "wsnap_off", &[("CARC_NO_WSNAP_HOIST", "1")]);
+}

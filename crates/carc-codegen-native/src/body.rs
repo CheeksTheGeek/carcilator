@@ -717,6 +717,13 @@ pub(crate) struct Em<'a, 'b> {
     /// A select inside a lazy wide read that is itself only selected from: value -> window. Never
     /// built as a value (`CARC_NO_LAZY_CHAIN=1` = off).
     lazy_win: std::collections::BTreeMap<ValueId, LazyWin>,
+    /// Block-local lazy reads of a split wide four-state variable (`qlazy_reads`, lane v9-calperf): the read, and the
+    /// selects of it that are only selected from in turn, are windows on the planes; nothing is built for them.
+    qlazy: std::cell::OnceCell<(
+        std::collections::BTreeSet<ValueId>,
+        std::collections::BTreeSet<ValueId>,
+    )>,
+    qwin: std::collections::BTreeMap<ValueId, QWin>,
     /// The part select being stored one bit at a time (address of its `Place`): the loop variable `kk` is the bit
     /// (`Em::emit_write`, LRM 11.5.1 for a select partly outside its window).
     clip_at: Option<usize>,
@@ -734,6 +741,21 @@ struct LazyWin {
     /// Width of the window.
     win: u32,
     /// The window as a built `BitVec`, exactly as the select would have computed it.
+    mat: String,
+}
+
+/// A window on the planes of a split wide four-state variable (`Em::qwin`, lane v9-calperf).
+#[derive(Clone)]
+struct QWin {
+    /// The variable (`w.sd.qv<var>`, `w.sd.qx<var>`) and its logical width.
+    var: usize,
+    qw: u32,
+    /// `Option<i64>` expression: the first bit of the window in the variable, `None` when the select that made the
+    /// window is not entirely inside its parent (then `mat` has the exact value).
+    base: String,
+    /// Width of the window.
+    win: u32,
+    /// The window as a built `BitVec`, exactly as the selects would have computed it.
     mat: String,
 }
 
@@ -777,6 +799,8 @@ impl<'a, 'b> Em<'a, 'b> {
             lazy_expr: std::collections::BTreeMap::new(),
             lazy_wide: std::collections::BTreeMap::new(),
             lazy_win: std::collections::BTreeMap::new(),
+            qlazy: std::cell::OnceCell::new(),
+            qwin: std::collections::BTreeMap::new(),
             clip_at: None,
         }
     }
@@ -871,6 +895,110 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
             }
             out
+        })
+    }
+
+    /// Reads of a whole split wide four-state variable that only selects of the same block use, with no write, call or
+    /// suspension between the read and the last select (lane v9-calperf). Returns (reads, windows): the reads, and the
+    /// selects of them (or of such selects) that only selects of the same block use in turn. A testbench assertion of
+    /// Caliptra reads a 12 818-bit bus into a `BitVec` (two copies), selects 12 288 bits of it into a second `BitVec` and
+    /// 512 bits of that at a variable offset, per clock edge per assertion: 35 % of the instructions of the design.
+    /// `CARC_NO_LAZY_QWIN=1` keeps the copies.
+    fn qlazy_reads(
+        &self,
+    ) -> &(
+        std::collections::BTreeSet<ValueId>,
+        std::collections::BTreeSet<ValueId>,
+    ) {
+        self.qlazy.get_or_init(|| {
+            use std::collections::{BTreeMap, BTreeSet};
+            let (mut reads, mut wins) = (BTreeSet::new(), BTreeSet::new());
+            if std::env::var_os("CARC_NO_LAZY_QWIN").is_some() || self.frame.is_some() || self.asyn
+            {
+                return (reads, wins);
+            }
+            let body = self.body;
+            // value -> the selects that take it as their operand; values used in any other way
+            let mut ext: BTreeMap<ValueId, Vec<ValueId>> = BTreeMap::new();
+            let mut other: BTreeSet<ValueId> = BTreeSet::new();
+            for (id, vd) in body.values.iter_enumerated() {
+                match &vd.op {
+                    Op::Extract { value, lsb, .. } => {
+                        ext.entry(*value).or_default().push(id);
+                        other.insert(*lsb);
+                    }
+                    op => op.operands(&mut |x| {
+                        other.insert(x);
+                    }),
+                }
+            }
+            for b in body.blocks.iter() {
+                b.term.operands(&mut |x| {
+                    other.insert(x);
+                });
+            }
+            // position of every op in its block; the positions of the ops that may change a variable
+            let mut pos: BTreeMap<ValueId, (usize, usize)> = BTreeMap::new();
+            let mut barrier: Vec<Vec<usize>> = Vec::new();
+            for (bi, b) in body.blocks.iter().enumerate() {
+                let mut bar = Vec::new();
+                for (k, v) in b.ops.iter().enumerate() {
+                    pos.insert(*v, (bi, k));
+                    if !matches!(
+                        body.values[*v].op,
+                        Op::Read(_)
+                            | Op::Const(_)
+                            | Op::Un(..)
+                            | Op::Bin(..)
+                            | Op::Inside(..)
+                            | Op::Concat(_)
+                            | Op::Replicate(..)
+                            | Op::Extract { .. }
+                            | Op::ZExt(_)
+                            | Op::SExt(_)
+                            | Op::Trunc(_)
+                            | Op::Cast(_)
+                            | Op::Mux(..)
+                    ) {
+                        bar.push(k);
+                    }
+                }
+                barrier.push(bar);
+            }
+            for (id, vd) in body.values.iter_enumerated() {
+                if !matches!(vd.op, Op::Read(Place::Var(_)))
+                    || other.contains(&id)
+                    || !ext.contains_key(&id)
+                {
+                    continue;
+                }
+                let Some(&(bi, p0)) = pos.get(&id) else {
+                    continue;
+                };
+                let (mut last, mut ok) = (p0, true);
+                let mut win_nodes = Vec::new();
+                let mut stack = vec![id];
+                while let Some(x) = stack.pop() {
+                    for e in ext.get(&x).map(Vec::as_slice).unwrap_or(&[]) {
+                        match pos.get(e) {
+                            Some(&(b2, p2)) if b2 == bi && p2 > pos[&x].1 => {
+                                last = last.max(p2);
+                                // a select only selects of the block use is a window, not a value
+                                if !other.contains(e) && ext.contains_key(e) {
+                                    win_nodes.push(*e);
+                                    stack.push(*e);
+                                }
+                            }
+                            _ => ok = false,
+                        }
+                    }
+                }
+                if ok && !barrier[bi].iter().any(|k| *k > p0 && *k < last) {
+                    reads.insert(id);
+                    wins.extend(win_nodes);
+                }
+            }
+            (reads, wins)
         })
     }
 
@@ -2726,6 +2854,32 @@ impl<'a, 'b> Em<'a, 'b> {
         match &vd.op {
             Op::Read(p) => {
                 let e = self.read_expr(p, ty)?;
+                // a whole split wide four-state variable that only selects of this block use: a window on its planes
+                if self.qlazy_reads().0.contains(&vid)
+                    && self.tv(vid).is_none()
+                    && self.tq(vid).is_none()
+                    && let Some(bare) = e.strip_suffix(".clone()")
+                    && let Some(inner) = bare
+                        .strip_prefix("carcilator_rt::native::quad::bvq_wide(")
+                        .and_then(|b| b.strip_suffix(')'))
+                    && let Some((qw, place)) = inner.split_once(", &w.sd.v")
+                    && let Ok(qw) = qw.parse::<u32>()
+                    && let Ok(var) = place.parse::<usize>()
+                    && qw > crate::fast::MAX_QUAD
+                    && crate::fast::qsplit_w(var) == Some(qw)
+                {
+                    self.qwin.insert(
+                        vid,
+                        QWin {
+                            var,
+                            qw,
+                            base: "Some(0i64)".to_string(),
+                            win: qw,
+                            mat: bare.to_string(),
+                        },
+                    );
+                    return Ok(());
+                }
                 // an integer-typed read (`tv`) is the operand of a typed extract (`(v2 >> 1) & 1`)
                 // that names its local: the read has to assign it
                 if self.lazy_reads().contains(&vid)
@@ -2823,6 +2977,55 @@ impl<'a, 'b> Em<'a, 'b> {
                 let Rt::Bits { w, four, .. } = self.rtv(ty)? else {
                     return unsup("extract of a non-bit result");
                 };
+                if let Some(qwn) = self.qwin.get(value).cloned() {
+                    let lo = self.idx_expr(*lsb);
+                    let mat = format!("ops::extract(&{}, {lo}, {width}, {w}, {four})", qwn.mat);
+                    if self.qlazy_reads().1.contains(&vid) {
+                        // only selected from in turn: a window on the same variable, nothing is built
+                        let konst = lo
+                            .strip_prefix("Some(")
+                            .and_then(|o| o.strip_suffix("i64)"))
+                            .and_then(|o| o.parse::<i64>().ok());
+                        let base = match (
+                            konst,
+                            qwn.base
+                                .strip_prefix("Some(")
+                                .and_then(|b| b.strip_suffix("i64)"))
+                                .and_then(|b| b.parse::<i64>().ok()),
+                        ) {
+                            (Some(a), Some(b))
+                                if a >= 0 && a + i64::from(*width) <= i64::from(qwn.win) =>
+                            {
+                                format!("Some({}i64)", b + a)
+                            }
+                            _ => format!(
+                                "match ({}, {lo}) {{ (Some(b), Some(l)) if l >= 0 && l + {width}i64 <= {}i64 => Some(b + l), _ => None }}",
+                                qwn.base, qwn.win
+                            ),
+                        };
+                        self.qwin.insert(
+                            vid,
+                            QWin {
+                                base,
+                                win: *width,
+                                mat,
+                                ..qwn
+                            },
+                        );
+                        return Ok(());
+                    }
+                    let QWin {
+                        var, qw, base, win, ..
+                    } = &qwn;
+                    let fast = format!(
+                        "ops::fit(carcilator_rt::native::quad::qsel_wide_pl(&w.sd.qv{var}, &w.sd.qx{var}, {qw}, b + l, {width}), {w}, {four})"
+                    );
+                    let e = format!(
+                        "{{ let lo = {lo}; match ({base}, lo) {{ (Some(b), Some(l)) if l >= 0 && l + {width}i64 <= {win}i64 => {fast}, _ => {mat} }} }}"
+                    );
+                    self.assign(vid, &e);
+                    return Ok(());
+                }
                 // a window on a lazy wide read (`kv.e[slot].data[dw]` selects twice from the field)
                 let window = self
                     .lazy_wide

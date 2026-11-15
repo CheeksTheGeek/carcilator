@@ -131,6 +131,7 @@ impl<'a, 'b> Em<'a, 'b> {
             self.lazy_expr.contains_key(v)
                 || self.lazy_wide.contains_key(v)
                 || self.lazy_win.contains_key(v)
+                || self.qwin.contains_key(v)
         };
         let e: String = match &vd.op {
             Op::Const(Const::Bits(b)) => qlit(w, &b.value, &b.unknown),

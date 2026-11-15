@@ -400,20 +400,29 @@ impl BitVec {
     pub fn sel(&self, lsb: i64, width: u32) -> BitVec {
         let mut r = BitVec::zero(width);
         if width > 0 && lsb >= 0 && lsb as u64 + width as u64 <= self.w as u64 {
-            // In range: limb-wise shifted copy (an extract of a wide vector cost a loop per bit).
+            // In range: limb-wise shifted copy (an extract of a wide vector cost a loop per bit). Over the
+            // limb slices: the `SmallVec` index of the old loop stayed a call per limb access in a build of
+            // 100k-bit assertion windows (v9-calperf: 26 % of Caliptra's instructions were this loop).
             let lsb = lsb as usize;
-            let n = self.val.len();
-            for i in 0..r.val.len() {
-                let o = lsb + 64 * i;
-                let (l, sh) = (o / 64, (o % 64) as u32);
-                let mut v = self.val[l] >> sh;
-                let mut u = self.unk[l] >> sh;
-                if sh > 0 && l + 1 < n {
-                    v |= self.val[l + 1] << (64 - sh);
-                    u |= self.unk[l + 1] << (64 - sh);
+            let (sv, su) = (self.val.as_slice(), self.unk.as_slice());
+            let n = sv.len();
+            let (q, sh) = (lsb / 64, (lsb % 64) as u32);
+            let (rv, ru) = (r.val.as_mut_slice(), r.unk.as_mut_slice());
+            if sh == 0 {
+                let m = rv.len();
+                rv.copy_from_slice(&sv[q..q + m]);
+                ru.copy_from_slice(&su[q..q + m]);
+            } else {
+                for i in 0..rv.len() {
+                    let l = q + i;
+                    let (mut v, mut u) = (sv[l] >> sh, su[l] >> sh);
+                    if l + 1 < n {
+                        v |= sv[l + 1] << (64 - sh);
+                        u |= su[l + 1] << (64 - sh);
+                    }
+                    rv[i] = v;
+                    ru[i] = u;
                 }
-                r.val[i] = v;
-                r.unk[i] = u;
             }
             r.mask();
             return r;

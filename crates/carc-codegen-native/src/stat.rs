@@ -5791,8 +5791,18 @@ fn plan_with(
                 let order = if crate::mincut::enabled() && crate::mincut::order_orig() {
                     (0..rw.len()).collect()
                 } else if crate::mincut::enabled() && crate::mincut::block_size() > 0 {
+                    // (lane v9-bp16: the cut points of identical instances must be the same steps, so the key is the written
+                    // variable's hierarchical name without the instance indices, not the unit number of the flattened design)
+                    let canon = crate::mincut::canonical_blocks(rw.len());
                     let keys: Vec<u64> = (0..rw.len())
-                        .map(|i| crate::mincut::key_hash(&step_key(i)))
+                        .map(|i| {
+                            let name = if canon { step_name(i) } else { String::new() };
+                            if name.is_empty() {
+                                crate::mincut::key_hash(&step_key(i))
+                            } else {
+                                crate::mincut::key_hash(&crate::mincut::strip_indices(&name))
+                            }
+                        })
                         .collect();
                     let bs = crate::mincut::block_starts(&keys, crate::mincut::block_size());
                     crate::fuse::blocked_activity_order(&rw, ids.len(), &class, cs, &bs)

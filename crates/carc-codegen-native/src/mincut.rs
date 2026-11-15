@@ -69,6 +69,46 @@ pub(crate) fn block_starts(keys: &[u64], block: usize) -> Vec<usize> {
     starts
 }
 
+/// Designs of at least this many comb steps cut their blocks at instance-independent keys when `CARC_SSHARE_INST=1` (`CARC_CANON_MIN_STEPS=<n>`; `CARC_NO_CANON_BLOCKS=1` off).
+pub(crate) const CANON_MIN_STEPS: usize = 150_000;
+
+/// Are the block cut points of `steps` comb steps taken from instance-independent keys ([`strip_indices`])?
+///
+/// The flattened design numbers the units of every instance differently, so the hash of `u<def>_<unit>` cuts the blocks of two identical
+/// tiles at different steps and their clusters differ (BlackParrot 2x2: 3 791 distinct cluster bodies for 12 070 clusters, from the same
+/// 1 620 of one tile). The name of the written variable without its array indices is the same in every tile. A design of fewer steps is
+/// left as it was (the sharing of instance-replicated bodies, which needs the same clusters, is on from 256 MiB of source).
+pub(crate) fn canonical_blocks(steps: usize) -> bool {
+    if std::env::var_os("CARC_NO_CANON_BLOCKS").is_some() || !crate::sshare::inst_opt_in() {
+        return false;
+    }
+    let min: usize = std::env::var("CARC_CANON_MIN_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(CANON_MIN_STEPS);
+    steps >= min
+}
+
+/// A hierarchical name without the instance indices: `a.y[1].x[0].t.r[3]` -> `a.y.x.t.r`.
+pub(crate) fn strip_indices(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(p) = rest.find('[') {
+        match rest[p + 1..].find(']') {
+            Some(q) if rest[p + 1..p + 1 + q].bytes().all(|c| c.is_ascii_digit()) => {
+                out.push_str(&rest[..p]);
+                rest = &rest[p + 1 + q + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=p]);
+                rest = &rest[p + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// FNV-1a of a unit key.
 pub(crate) fn key_hash(key: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -349,6 +389,19 @@ pub(crate) fn segment(g: &Graph, p: &Params) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_instance_indices_are_not_part_of_the_block_key() {
+        assert_eq!(
+            strip_indices("w.cc.y[1].x[0].tile.r[3].d"),
+            strip_indices("w.cc.y[0].x[1].tile.r[0].d")
+        );
+        assert_eq!(strip_indices("w.cc.y[1].x[0].t"), "w.cc.y.x.t");
+        // a slice or a non-numeric index is part of the name
+        assert_eq!(strip_indices("a[1:0].b[i]"), "a[1:0].b[i]");
+        // (off unless the instance sharing is asked for: `CARC_SSHARE_INST=1`)
+        assert!(!canonical_blocks(1000));
+    }
+
     use super::*;
 
     fn params(min: usize, max: usize) -> Params {

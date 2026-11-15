@@ -47,6 +47,13 @@ pub(crate) const S_MIN_BYTES: usize = 400;
 /// The same for the bodies replicated per instance of [`Cfg::insts`].
 pub(crate) const I_MIN_BYTES: usize = 200;
 
+/// Generated source size from which the units and clusters of replicated instances are shared too (`CARC_SSHARE_INST_MIN=<bytes>`).
+///
+/// Sharing them costs 14 % instructions and, below the point where the executed code outgrows the L2 *per instance*, cycles: **BlackParrot 1x1
+/// (62.6 MB) 37.9 -> 46.2 G cycles (+22 %)**; BlackParrot 2x2 has 557 MB of source and 4x4 2.0 GB, 16 tiles of one module that execute the same
+/// code at the same time (`docs/spikes/v9-bp16.md`). 256 MiB is between the 1x1 and the 2x2.
+pub(crate) const INST_MIN_BYTES: usize = 268_435_456;
+
 /// Is the pass on for a design of `src_len` bytes of generated source?
 pub(crate) fn enabled(src_len: usize) -> bool {
     let min: usize = std::env::var("CARC_SSHARE_MIN")
@@ -86,7 +93,12 @@ pub(crate) struct Cfg {
 }
 
 impl Cfg {
-    pub(crate) fn from_env() -> Cfg {
+    /// The switches of a run over `src_len` bytes of generated source.
+    pub(crate) fn from_env(src_len: usize) -> Cfg {
+        let inst_min: usize = std::env::var("CARC_SSHARE_INST_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(INST_MIN_BYTES);
         Cfg {
             queues: std::env::var_os("CARC_NO_SSHARE_Q").is_none(),
             arms: std::env::var_os("CARC_NO_SSHARE_ARMS").is_none(),
@@ -96,7 +108,8 @@ impl Cfg {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(S_MIN_BYTES),
             f_min: fast_min(),
-            insts: std::env::var_os("CARC_NO_SSHARE_INST").is_none(),
+            insts: size_takes_pass(src_len, inst_min)
+                && std::env::var_os("CARC_NO_SSHARE_INST").is_none(),
             i_min: std::env::var("CARC_SSHARE_I_MIN")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -264,6 +277,8 @@ struct Norm {
     calls: Vec<String>,
     /// The guarded slow sequences `dc<N>_x(s, k)` a cluster calls.
     callx: Vec<String>,
+    /// The units `u<d>_<u>_qc(s) -> bool` of the instance.
+    callb: Vec<String>,
 }
 
 const NUM_TYPES: [&str; 10] = [
@@ -319,8 +334,17 @@ fn place_name(f: &str, queues: bool) -> bool {
     d.is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
 }
 
-/// `u<d>_<u>` or `u<d>_<u>_s` / `_f` / `_q..`: a unit function of one instance.
+/// `u<d>_<u>` or `u<d>_<u>_s` / `_f` / `_qn` / `_qx` / `_q`: a unit function of one instance (`_qc` returns a `bool`: [`unit_callee_b`]).
 fn unit_callee(t: &str) -> bool {
+    unit_callee_sfx(t, false)
+}
+
+/// `u<d>_<u>_qc`: a unit function of one instance that returns a `bool`.
+fn unit_callee_b(t: &str) -> bool {
+    unit_callee_sfx(t, true)
+}
+
+fn unit_callee_sfx(t: &str, b: bool) -> bool {
     let Some(n) = t.strip_prefix('u') else {
         return false;
     };
@@ -331,9 +355,9 @@ fn unit_callee(t: &str) -> bool {
     let ok = |x: &str| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit());
     ok(d)
         && ok(u)
-        && it
-            .next()
-            .is_none_or(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_lowercase()))
+        && it.next().is_none_or(|x| {
+            !x.is_empty() && x.bytes().all(|c| c.is_ascii_lowercase()) && (x == "qc") == b
+        })
 }
 
 fn is_digit_end(s: &str) -> bool {
@@ -413,6 +437,7 @@ fn normalise(
     let mut lits: Vec<String> = Vec::new();
     let mut calls: Vec<String> = Vec::new();
     let mut callx: Vec<String> = Vec::new();
+    let mut callb: Vec<String> = Vec::new();
     let mut labels: Vec<String> = Vec::new();
     let mut generics = 0usize;
     let mut k = 0;
@@ -534,6 +559,21 @@ fn normalise(
                     k += 1;
                     continue;
                 }
+                // a call of a unit that returns a `bool`
+                if ext
+                    && !prev_dot
+                    && prev != "::"
+                    && unit_callee_b(t)
+                    && txt(k + 1) == "("
+                    && txt(k + 2) == "s"
+                    && txt(k + 3) == ")"
+                {
+                    let i1 = callb.len();
+                    callb.push(t.to_string());
+                    repl[ti] = Some(format!("(sh_q[{i1}])"));
+                    k += 1;
+                    continue;
+                }
                 // a call of the slow sequence of the cluster `dc<N>_x(s, k)`
                 if ext
                     && !prev_dot
@@ -643,6 +683,7 @@ fn normalise(
                     && !no_lits
                     && prev != "-"
                     && prev != ";"
+                    && !(prev == "[" && txt(k + 1) == ";")
                     && txt(k + 1) != "]"
                     && let Some((d, sfx)) = suffixed(t)
                 {
@@ -688,6 +729,7 @@ fn normalise(
         lits,
         calls,
         callx,
+        callb,
     })
 }
 
@@ -700,8 +742,10 @@ enum UKind {
     F,
     /// a clocked arm `cra<w>_<b>(s, k)` (lane v9-c906hot)
     Arm,
-    /// another unit function of one instance: `u<d>_<u>`, `_qn`, `_qx`, `_q`, `_qc` (lane v9-bp16)
+    /// another unit function of one instance: `u<d>_<u>`, `_qn`, `_qx`, `_q` (lane v9-bp16)
     U,
+    /// a plane-closed unit that tells whether it changed a value: `u<d>_<u>_qc(s) -> bool` (lane v9-bp16)
+    Ub,
     /// a cluster `dc<N>(s, k)` (lane v9-bp16)
     Cl,
     /// the guarded slow sequence of a cluster `dc<N>_x(s, k) -> u64` (lane v9-bp16)
@@ -712,12 +756,21 @@ impl UKind {
     fn has_k(self) -> bool {
         matches!(self, UKind::Arm | UKind::Cl | UKind::ClX)
     }
+    /// The type a function of this kind returns (`" -> T"`, empty for none).
+    fn ret(self) -> &'static str {
+        match self {
+            UKind::ClX => " -> u64",
+            UKind::Ub => " -> bool",
+            _ => "",
+        }
+    }
     fn tag(self) -> &'static str {
         match self {
             UKind::S => "shs",
             UKind::F => "shf",
             UKind::Arm => "shc",
             UKind::U => "shu",
+            UKind::Ub => "shb",
             UKind::Cl => "shd",
             UKind::ClX => "shx",
         }
@@ -812,10 +865,16 @@ fn parse_head(l: &str, cfg: &Cfg) -> Option<Head> {
     let kind = match it.next() {
         Some("s") => UKind::S,
         Some("f") if cfg.f_min.is_some() || cfg.insts && cfg.table => UKind::F,
-        Some("qn" | "qx" | "q" | "qc") | None if cfg.insts && cfg.table => UKind::U,
+        Some("qn" | "qx" | "q") | None if cfg.insts && cfg.table => UKind::U,
+        Some("qc") if cfg.insts && cfg.table => UKind::Ub,
         _ => return None,
     };
-    let ty = state_ty(rest.strip_prefix("s: &mut ")?.strip_suffix(") {")?)?;
+    let sig_end = if kind == UKind::Ub {
+        ") -> bool {"
+    } else {
+        ") {"
+    };
+    let ty = state_ty(rest.strip_prefix("s: &mut ")?.strip_suffix(sig_end)?)?;
     Some((vis.to_string(), name.to_string(), ty, kind, String::new()))
 }
 
@@ -919,7 +978,7 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
             UKind::F => cfg
                 .f_min
                 .unwrap_or(if cfg.insts { cfg.i_min } else { usize::MAX }),
-            UKind::U | UKind::Cl | UKind::ClX => cfg.i_min,
+            UKind::U | UKind::Ub | UKind::Cl | UKind::ClX => cfg.i_min,
         };
         if body.len() < min {
             continue;
@@ -938,13 +997,14 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                 .collect::<Vec<_>>()
                 .join(",");
             let key = format!(
-                "{}|{}|{}|{}|{}|{}|{tys}|{}",
+                "{}|{}|{}|{}|{}|{}|{}|{tys}|{}",
                 u.kind.tag(),
                 u.ty,
                 n.idx.len(),
                 n.lits.len(),
                 n.calls.len(),
                 n.callx.len(),
+                n.callb.len(),
                 n.text
             );
             classes.entry(key).or_default().push((ui, n));
@@ -1002,8 +1062,9 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         let nk = n0.lits.len();
         let nc = n0.calls.len();
         let kind = units[members[0].0].kind;
-        let (arm, ret) = (kind.has_k(), kind == UKind::ClX);
+        let (arm, ret) = (kind.has_k(), kind.ret());
         let nx = n0.callx.len();
+        let nb = n0.callb.len();
         let sh = format!("{}{ci}", kind.tag());
         // the shared function, with the attributes of the first unit's body
         let mut f = String::new();
@@ -1037,6 +1098,9 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                     ", sh_x: &[fn(&mut {ty}, &mut Kernel<World>) -> u64; {nx}]"
                 );
             }
+            if nb > 0 {
+                let _ = write!(params, ", sh_q: &[fn(&mut {ty}) -> bool; {nb}]");
+            }
         } else {
             // the values first and the state last: the call evaluates `addr_of_mut!(s.f)` before `s` is reborrowed
             for (i, (_, pty)) in n0.places.iter().enumerate() {
@@ -1054,7 +1118,7 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
             params = format!("{vparams}s: &mut {ty}");
         }
         let text = &n0.text;
-        let rty = if ret { " -> u64" } else { "" };
+        let rty = ret;
         let _ = write!(f, "pub fn {sh}({params}){rty} {{\n{text}\n}}\n");
         // unsafe-wrapped body when there is no place: `unsafe` is unused then; the lint is allowed on the function
         f = f.replacen(
@@ -1091,7 +1155,7 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                     u.vis, u.name, u.ty
                 );
             } else {
-                let _ = writeln!(w, "{}fn {}(s: &mut {}) {{", u.vis, u.name, u.ty);
+                let _ = writeln!(w, "{}fn {}(s: &mut {}){rty} {{", u.vis, u.name, u.ty);
             }
             let mut args = String::from(if arm { "s, k" } else { "s" });
             let mut vargs = String::new();
@@ -1128,6 +1192,15 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                     );
                     args.push_str(", &X");
                 }
+                if nb > 0 {
+                    let _ = writeln!(
+                        w,
+                        "static B: [fn(&mut {}) -> bool; {nb}] = [{}];",
+                        u.ty,
+                        src_n.callb.join(", ")
+                    );
+                    args.push_str(", &B");
+                }
             } else {
                 for (p, _) in &src_n.places {
                     let _ = write!(vargs, "core::ptr::addr_of_mut!(s.{p}), ");
@@ -1143,7 +1216,7 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                 }
                 args = format!("{vargs}s");
             }
-            if ret {
+            if !ret.is_empty() {
                 let _ = writeln!(w, "{sh}({args})\n}}");
             } else {
                 let _ = writeln!(w, "{sh}({args});\n}}");
@@ -1292,6 +1365,21 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         }
     }
 
+    /// The units and clusters of replicated instances are shared from 256 MiB of source: BlackParrot 1x1 loses 22 % cycles with them,
+    /// 2x2 (557 MB) and 4x4 (2.0 GB) are the designs of sixteen tiles that run the same code.
+    #[test]
+    fn the_instance_rule_leaves_the_single_tile_designs_alone() {
+        for (name, bytes, on) in [
+            ("EL2", 48_089_375, false),
+            ("BlackParrot 1x1", 62_857_990, false),
+            ("C906", 114_108_297, false),
+            ("BlackParrot 2x2", 556_959_827, true),
+            ("BlackParrot 4x4", 2_045_847_889, true),
+        ] {
+            assert_eq!(size_takes_pass(bytes, INST_MIN_BYTES), on, "{name}");
+        }
+    }
+
     #[test]
     fn a_body_with_labelled_blocks_is_cut_at_its_own_closing_brace() {
         let src = "pub struct D0 {\n    pub qv1: u8,\n    pub qv2: u8,\n}\n\
@@ -1337,7 +1425,7 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
         let types = field_types(&src);
         let lines: Vec<&str> = src.lines().collect();
         let mut texts = Vec::new();
-        let cfg = Cfg::from_env();
+        let cfg = Cfg::from_env(usize::MAX);
         for name in names.split(',') {
             let i = lines
                 .iter()
@@ -1409,7 +1497,7 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
             return;
         };
         let src = std::fs::read_to_string(p).unwrap();
-        let (_, st) = share(&src, &Cfg::from_env());
+        let (_, st) = share(&src, &Cfg::from_env(usize::MAX));
         eprintln!(
             "units {} shared {} classes {} bytes {} -> {}",
             st.units, st.shared_units, st.classes, st.bytes_before, st.bytes_after

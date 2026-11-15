@@ -4701,6 +4701,7 @@ fn the_units_and_clusters_of_instances_of_one_module_are_shared_functions() {
         std::env::set_var("CARC_SSHARE_MIN", "0");
         std::env::set_var("CARC_SSHARE_S_MIN", "0");
         std::env::set_var("CARC_SSHARE_I_MIN", "0");
+        std::env::set_var("CARC_SSHARE_INST_MIN", "0");
         std::env::set_var("CARC_CLUSTER", "3");
     }
     let d = elaborate_with(&path, true, false);
@@ -4720,6 +4721,7 @@ fn the_units_and_clusters_of_instances_of_one_module_are_shared_functions() {
         std::env::remove_var("CARC_SSHARE_MIN");
         std::env::remove_var("CARC_SSHARE_S_MIN");
         std::env::remove_var("CARC_SSHARE_I_MIN");
+        std::env::remove_var("CARC_SSHARE_INST_MIN");
         std::env::remove_var("CARC_CLUSTER");
         std::env::remove_var("CARC_XB_CHECK");
     }

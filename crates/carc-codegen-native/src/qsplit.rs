@@ -128,6 +128,21 @@ fn stmt_end(b: &[u8], from: usize) -> Option<usize> {
     None
 }
 
+/// The start of the path (`w.sd.g97.np5`) that ends `src` (a statement's left side), when a statement starts right before it
+/// (after `;`, `{` or `}`), and the path is not a `let` binding.
+fn simple_lhs(src: &str) -> Option<usize> {
+    let b = src.as_bytes();
+    let mut i = b.len();
+    while i > 0 && (is_ident(b[i - 1]) || b[i - 1] == b'.') {
+        i -= 1;
+    }
+    if i == b.len() {
+        return None;
+    }
+    let before = src[..i].trim_end();
+    (before.is_empty() || before.ends_with([';', '{', '}'])).then_some(i)
+}
+
 /// Where a split variable is named in `src`: the byte range of the receiver (`s`, `w.sd`) and the variable.
 fn find_access(
     b: &[u8],
@@ -388,6 +403,25 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                     pos = last;
                     continue;
                 }
+            }
+            // `P = R.v<N>;` of a wide variable (the told copy `np` of a store): the planes are copied to `P`, no temporary
+            if qw > MAX_QUAD
+                && !sh
+                && wcommit_on()
+                && src[end..].starts_with(';')
+                && src[..r0].ends_with(" = ")
+                && let Some(l0) = simple_lhs(&src[..r0 - 3])
+                && l0 >= last
+                && let Some(lhs) = src.get(l0..r0 - 3)
+                && find_access(lhs.as_bytes(), 0, &vm).is_none()
+            {
+                out.push_str(&src[last..l0]);
+                out.push_str(&format!(
+                    "carcilator_rt::native::quad::qpack_into(&mut {lhs}, &{recv}.qv{n}, &{recv}.qx{n})"
+                ));
+                last = end;
+                pos = end;
+                continue;
             }
             out.push_str(&src[last..r0]);
             out.push_str(&packed_read(recv, n, qw, sh));

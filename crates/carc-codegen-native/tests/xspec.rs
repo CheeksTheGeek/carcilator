@@ -5087,9 +5087,14 @@ fn the_commit_of_a_wide_four_state_target_runs_in_place() {
         on.contains("quad::ne_pl("),
         "no commit compares the planes in place"
     );
+    // the copy of the register into its shadow (before a unit that writes a slice of it) is made from the planes, with no temporary
+    assert!(
+        on.contains("quad::qpack_into(&mut s.n"),
+        "the shadow copy still builds a packed temporary"
+    );
     let off = run_with_switches("xspec_wcommit", "wcommit_off", &[("CARC_NO_WCOMMIT", "1")]);
     assert!(
-        !off.contains("quad::ne_pl("),
+        !off.contains("quad::ne_pl(") && !off.contains("qpack_into("),
         "CARC_NO_WCOMMIT=1 still compares the planes in place"
     );
 }

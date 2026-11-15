@@ -16056,7 +16056,11 @@ mod hoist_tests {
     /// unit, a narrow one and a variable whose compare count differs stay where they are.
     #[test]
     fn the_snapshots_of_a_wide_variable_shared_by_the_units_of_an_arm_are_taken_once() {
-        let arm = format!("{UNIT}{}{}", UNIT.replace("u0_1", "u0_2"), UNIT.replace("u0_1", "u0_3"));
+        let arm = format!(
+            "{UNIT}{}{}",
+            UNIT.replace("u0_1", "u0_2"),
+            UNIT.replace("u0_1", "u0_3")
+        );
         let wide = |v: usize| v == 7;
         let out = hoist_wide_snaps(arm.clone(), &wide);
         assert_eq!(out.matches("let b7 = s.v7; ").count(), 1, "{out}");

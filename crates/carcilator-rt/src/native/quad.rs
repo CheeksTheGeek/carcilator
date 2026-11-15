@@ -646,15 +646,35 @@ pub fn w_head<const K: usize>(a: &[u64]) -> [u64; K] {
 pub fn qpack<const N: usize>(v: &[u64], u: &[u64]) -> [u64; N] {
     let k = N / 2;
     assert!(v.len() >= k && u.len() >= k);
-    let mut r = [0u64; N];
-    // SAFETY: both sources hold at least `k` limbs (asserted) and `r` holds `2k` (or `2k + 1`); the buffers are distinct.
+    // not zeroed first (lane v9-calperf2: the `[0; N]` was a libc `memset` of the whole field before the two copies); the
+    // one limb past the planes of an odd `N` is written
+    let mut r = core::mem::MaybeUninit::<[u64; N]>::uninit();
+    let p = r.as_mut_ptr().cast::<u64>();
+    // SAFETY: both sources hold at least `k` limbs (asserted) and `r` holds `2k` (or `2k + 1`); the buffers are distinct; every
+    // limb of `r` is written before `assume_init`.
     // A direct constant-size copy: `copy_from_slice` stays an out-of-line call (and a libc `memcpy`) in the big
     // generated cluster functions (Vortex: ~100 G of 404 G instructions).
     unsafe {
-        core::ptr::copy_nonoverlapping(v.as_ptr(), r.as_mut_ptr(), k);
-        core::ptr::copy_nonoverlapping(u.as_ptr(), r.as_mut_ptr().add(k), k);
+        core::ptr::copy_nonoverlapping(v.as_ptr(), p, k);
+        core::ptr::copy_nonoverlapping(u.as_ptr(), p.add(k), k);
+        if N > 2 * k {
+            p.add(2 * k).write(0);
+        }
+        r.assume_init()
     }
-    r
+}
+
+/// [`qpack`] into `dst` (`2K` limbs, or `2K + 1`): the planes copied straight to where the packed field lives, no temporary.
+#[inline(always)]
+pub fn qpack_into(dst: &mut [u64], v: &[u64], u: &[u64]) {
+    let k = v.len();
+    assert!(u.len() == k && dst.len() >= 2 * k);
+    // SAFETY: `dst` holds `2k` limbs, `v` and `u` hold `k` each (asserted); the buffers are distinct (`&mut`).
+    unsafe {
+        core::ptr::copy_nonoverlapping(v.as_ptr(), dst.as_mut_ptr(), k);
+        core::ptr::copy_nonoverlapping(u.as_ptr(), dst.as_mut_ptr().add(k), k);
+    }
+    dst[2 * k..].fill(0);
 }
 
 /// Split the packed wide field `t` (`2K` limbs) into the planes `v` and `u` (`K` limbs each): the inverse of

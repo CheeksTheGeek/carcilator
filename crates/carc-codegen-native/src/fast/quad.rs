@@ -1613,11 +1613,11 @@ impl Fast<'_> {
                 inner
             }
         };
-        // A whole-variable queued write of a narrow value is a typed queue entry (`Kernel::nba_t`): a capture-free
+        // A clock generator's whole-variable queued write of a narrow value is a typed queue entry (`Kernel::nba_t`): a capture-free
         // function and the two planes packed into one `u128`, no allocation (a clock generator's `c <= !c` took a
         // `Box` per toggle). `CARC_NO_NBAQ_T=1` (generation time) keeps the boxed closure.
         let wrap_whole = |inner: String| {
-            if nba && w <= 64 && std::env::var_os("CARC_NO_NBAQ_T").is_none() {
+            if nba && self.tick_gen && w <= 64 && std::env::var_os("CARC_NO_NBAQ_T").is_none() {
                 format!(
                     "k.nba_t(|w: &mut World, k: &mut Kernel<World>, nvq: u128, _lb: i64| {{ let qq = {}::from_packed(nvq); {inner} }}, (qq.v as u128) | ((qq.u as u128) << {w}), 0i64);\n",
                     qpath(w)

@@ -7160,23 +7160,14 @@ fn plan_with(
                     }
                     let da = &an.defs[inst.def];
                     let un = &da.units[u.unit];
-                    let of_var = |set: &carc_analyze::AccessSet| -> Vec<(u64, u64, bool)> {
-                        set.iter()
-                            .filter(|a| {
-                                matches!(&da.slots.slots[a.slot].kind,
-                                    carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
-                            })
-                            .map(|a| (a.lo, a.hi, a.exact))
-                            .collect()
+                    // (the reads of forwarded wires count as reads of their sources: `unit_reads_of`)
+                    let narrow = match unit_reads_of(da, un, v, &cfwd) {
+                        UnitReads::Ranges(r) => r,
+                        UnitReads::None | UnitReads::Whole => {
+                            whole = true;
+                            break;
+                        }
                     };
-                    let (full, narrow) = (
-                        of_var(&un.reads),
-                        un.reads_narrow.as_ref().map(of_var).unwrap_or_default(),
-                    );
-                    if full.is_empty() || narrow.is_empty() {
-                        whole = true;
-                        break;
-                    }
                     for (lo, hi, _) in narrow {
                         ivs.push(((lo / unit) as usize, (hi.div_ceil(unit) as usize).min(size)));
                     }
@@ -7775,14 +7766,11 @@ fn plan_with(
                         .collect()
                 };
                 ivs.extend(of_var(&un.writes));
-                if of_var(&un.reads).is_empty() {
-                    continue;
+                match unit_reads_of(da, un, v, &cfwd) {
+                    UnitReads::None => continue,
+                    UnitReads::Whole => return Err("reads the whole variable"),
+                    UnitReads::Ranges(r) => ivs.extend(r.into_iter().map(|(a, b, _)| (a, b))),
                 }
-                let narrow = un.reads_narrow.as_ref().map(of_var).unwrap_or_default();
-                if narrow.is_empty() {
-                    return Err("reads the whole variable");
-                }
-                ivs.extend(narrow);
             }
             if ivs.is_empty() {
                 Err("no access")
@@ -15556,6 +15544,83 @@ fn wide_candidates(
         out.remove(&(top_def.index(), v));
     }
     out
+}
+
+/// What a unit reads of variable `v`, for the interval computations that look at the analysis (slice marks, the field-grain X
+/// guard). The analysis sees the reads the source text has, before copy and selection forwarding (`carc_schedule::fwd`); the
+/// emitted code reads the source of a forwarded wire instead, so a read of the wire `b` is also a read of the re-rooted bits
+/// of its source (every forwarding the source has, transitively; a read that spans several segments or reaches a bit that is no
+/// bit of another variable stays a read of `b` as well, which is a superset). Without this a reader of `a[23:20]` and of the
+/// forwarded `b = a[7:4]` would be woken by the bits of `a[23:20]` only (lane v9-fwdwake).
+pub(crate) enum UnitReads {
+    /// The unit does not read the variable.
+    None,
+    /// The unit reads it whole, or the narrowed sets do not say.
+    Whole,
+    /// The bit ranges `(lo, hi, exact)` it reads.
+    Ranges(Vec<(u64, u64, bool)>),
+}
+
+pub(crate) fn unit_reads_of(
+    da: &carc_analyze::design::DefAnalysis,
+    un: &carc_analyze::units::Unit,
+    v: usize,
+    fwd: &carc_schedule::fwd::CopyFwd,
+) -> UnitReads {
+    // (variable, lo, hi) the read of `b[lo..hi]` is a read of, `b` itself included
+    fn reroot(
+        fwd: &carc_schedule::fwd::CopyFwd,
+        b: usize,
+        lo: u64,
+        hi: u64,
+        depth: u32,
+        out: &mut Vec<(usize, u64, u64)>,
+    ) {
+        out.push((b, lo, hi));
+        if depth >= 8 {
+            return;
+        }
+        if let Some(&src) = fwd.map.get(&b) {
+            reroot(fwd, src, lo, hi, depth + 1, out);
+        }
+        if let Some(segs) = fwd.sel.get(&b) {
+            for sg in segs {
+                let (slo, shi) = (lo.max(u64::from(sg.lo)), hi.min(u64::from(sg.lo + sg.len)));
+                if slo < shi {
+                    let off = u64::from(sg.src_lo) - u64::from(sg.lo);
+                    reroot(fwd, sg.src, slo + off, shi + off, depth + 1, out);
+                }
+            }
+        }
+    }
+    let collect = |set: &carc_analyze::AccessSet| -> (Vec<(u64, u64, bool)>, BTreeSet<usize>) {
+        let mut ivs = Vec::new();
+        let mut slots = BTreeSet::new();
+        for a in set.iter() {
+            let carc_analyze::slots::SlotKind::Var(b) = &da.slots.slots[a.slot].kind else {
+                continue;
+            };
+            let mut roots = Vec::new();
+            reroot(fwd, b.index(), a.lo, a.hi, 0, &mut roots);
+            for (x, lo, hi) in roots {
+                if x == v {
+                    ivs.push((lo, hi, a.exact));
+                    slots.insert(a.slot.index());
+                }
+            }
+        }
+        (ivs, slots)
+    };
+    let (full, full_slots) = collect(&un.reads);
+    if full.is_empty() {
+        return UnitReads::None;
+    }
+    let (narrow, narrow_slots) = un.reads_narrow.as_ref().map(collect).unwrap_or_default();
+    // every slot that reads the variable (itself or through a forwarding) must have its narrowed ranges
+    if narrow.is_empty() || !full_slots.is_subset(&narrow_slots) {
+        return UnitReads::Whole;
+    }
+    UnitReads::Ranges(narrow)
 }
 
 /// Steps per cluster: `CARC_CLUSTER`, else 32, or `XCLUSTER_STEPS` for a design with two-plane variables and X initial values (the LRM

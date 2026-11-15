@@ -4873,3 +4873,39 @@ fn a_98464_bit_packed_struct_is_a_native_two_plane_field() {
         "the wide variable is not a native field: {st_on} static / {dy_on} dynamic against {st_off} / {dy_off} at the old limit"
     );
 }
+
+/// Lane v9-calip: no width limit short of the vector maximum. A 524 288-bit variable was past `max_wide` (262 144) and an array of
+/// 8192-bit four-state elements past the array limit (5632), so the `always_comb` blocks that read them ran on the event kernel
+/// (`CARC_MAX_WIDE=262144`, read once per process, and `CARC_QWIDE_ARR_LEGACY=1` restore the limits). Native equals the interpreter both ways.
+#[test]
+fn four_state_variables_and_array_elements_past_the_old_width_limits_are_native() {
+    let _env = env_lock();
+    let name = "xspec_very_wide2";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let (st_on, dy_on) = (last_static_units(), last_dynamic_units());
+    let on_src = last_source();
+    unsafe { std::env::set_var("CARC_QWIDE_ARR_LEGACY", "1") };
+    let got_off = run_generated(&d, "xspec_very_wide2_off");
+    let (st_off, dy_off) = (last_static_units(), last_dynamic_units());
+    unsafe {
+        std::env::remove_var("CARC_QWIDE_ARR_LEGACY");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (old limits) differs from the interpreter");
+    assert!(got.1.contains("xzffffff") && got.1.contains("xefdfcf8"), "{}", got.1);
+    assert!(
+        st_on > st_off && dy_on < dy_off,
+        "the 8192-bit array is not native: {st_on} static / {dy_on} dynamic against {st_off} / {dy_off} at the old limit"
+    );
+    // `max_wide` is read once per process, so the 524 288-bit variable is checked on the source: a two-plane field, not a `BitVec`
+    assert!(
+        on_src.contains("[u64; 8192]") && on_src.contains("w.sd.qv"),
+        "no native 524288-bit field in the source"
+    );
+}

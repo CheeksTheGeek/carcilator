@@ -2579,28 +2579,58 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
             ("CARC_NO_COLD_SECTION", "1"),
         ],
     );
+    let nostart = run_with_switches(
+        "xpers_clusters",
+        "cs_nostart",
+        &[
+            ("CARC_COLD_SECTION_MIN", "1"),
+            ("CARC_NO_COLD_STARTUP", "1"),
+        ],
+    );
     let small = run_with_switches("xpers_clusters", "cs_small", &[]);
     // every slow sequence and four-state body of the design is marked, and nothing else
     let heads = |s: &str, f: &dyn Fn(&str) -> bool| s.lines().filter(|l| f(l)).count();
+    let head = |l: &str| {
+        l.trim_start_matches("pub(crate) ")
+            .trim_start_matches("pub ")
+            .trim_start_matches("unsafe ")
+            .to_string()
+    };
     let cold_fn = |l: &str| {
-        let l = l
-            .trim_start_matches("pub(crate) ")
-            .trim_start_matches("pub ");
+        let l = head(l);
         l.starts_with("fn ")
             && (l.contains("_x(s: &mut") && l[3..].starts_with("dc") || {
                 let n = l[3..].split('(').next().unwrap_or("");
                 n.starts_with('u') && n.ends_with("_s")
             })
     };
+    // the run-once functions (v9-text): the settle of the static network, the storage and variable initialisers
+    let startup_fn = |l: &str| {
+        let l = head(l);
+        let n = l.strip_prefix("fn ").and_then(|r| r.split('(').next()).unwrap_or("");
+        let num = |p: &str| n.strip_prefix(p).is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+        n == "static_settle"
+            || n == "start"
+            || ["setchunk_", "setcchunk_", "setloop", "setsnap", "winit_", "init"]
+                .iter()
+                .any(|p| num(p))
+            || (n.starts_with("wi") && n.contains("_init_"))
+    };
     let cold = heads(&on, &cold_fn);
+    let startup = heads(&on, &startup_fn);
     assert!(
         cold > 0,
         "the reducer has no slow sequence or four-state body"
     );
+    assert!(startup > 0, "the reducer has no run-once function");
     assert_eq!(
-        on.matches(attr).count(),
+        nostart.matches(attr).count(),
         cold,
-        "not every cold function is marked"
+        "CARC_NO_COLD_STARTUP=1 must mark the slow sequences and four-state bodies only"
+    );
+    assert!(
+        on.matches(attr).count() >= cold + startup,
+        "not every cold or run-once function is marked"
     );
     assert!(!off.contains(attr), "CARC_NO_COLD_SECTION=1 still marks");
     assert!(!small.contains(attr), "a small design is marked");

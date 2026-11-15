@@ -31,12 +31,45 @@ pub(crate) fn enabled(src_len: usize) -> bool {
         && std::env::var_os("CARC_NO_COLD_SECTION").is_none()
 }
 
+/// `CARC_NO_COLD_STARTUP=1` keeps the run-once functions where the compiler put them.
+fn startup_off() -> bool {
+    std::env::var_os("CARC_NO_COLD_STARTUP").is_some()
+}
+
+/// A function that runs once at time 0 and never again: the settle of the static network (`static_settle`, `setchunk_<n>`,
+/// `setcchunk_<n>`, `setloop<n>`, `setsnap<n>`), the constant storage initialisers (`winit_<n>`, `wi<i>_init_<j>`), the
+/// variable initialisers (`init<n>`) and `start`. v8-cold sizes them at 15-25 % of the generated source of a big design.
+fn is_startup_fn(name: &str, digits: impl Fn(&str) -> bool) -> bool {
+    if name == "static_settle" || name == "start" {
+        return true;
+    }
+    for p in [
+        "setchunk_",
+        "setcchunk_",
+        "setloop",
+        "setsnap",
+        "winit_",
+        "init",
+    ] {
+        if let Some(n) = name.strip_prefix(p) {
+            return digits(n);
+        }
+    }
+    if let Some(n) = name.strip_prefix("wi")
+        && let Some((i, j)) = n.split_once("_init_")
+    {
+        return digits(i) && digits(j);
+    }
+    false
+}
+
 /// Is `line` the head of a function that is cold by name: `dc<N>_x` (guarded slow sequence) or `u<d>_<u>_s` (four-state body)?
 fn is_cold_fn(line: &str) -> bool {
     let l = line
         .strip_prefix("pub(crate) ")
         .or_else(|| line.strip_prefix("pub "))
         .unwrap_or(line);
+    let l = l.strip_prefix("unsafe ").unwrap_or(l);
     let Some(rest) = l.strip_prefix("fn ") else {
         return false;
     };
@@ -44,6 +77,9 @@ fn is_cold_fn(line: &str) -> bool {
         return false;
     };
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !startup_off() && is_startup_fn(name, digits) {
+        return true;
+    }
     if let Some(n) = name.strip_prefix("dc").and_then(|n| n.strip_suffix("_x")) {
         return digits(n);
     }
@@ -88,5 +124,19 @@ mod tests {
         );
         // every other line is untouched
         assert_eq!(out.replace(&format!("{ATTR}\n"), ""), src);
+    }
+
+    #[test]
+    fn the_run_once_functions_are_marked() {
+        let src = "#[inline(never)]\npub(crate) fn setchunk_3(s: &mut D0, k: &mut Kernel<World>) {\n}\n\
+                   #[inline(never)]\npub(crate) unsafe fn winit_0(p: *mut World) {\n}\n\
+                   pub(crate) fn wi2_init_17(p: *mut WI2) {\n}\npub(crate) fn static_settle(w: &mut World) {\n}\n\
+                   pub(crate) fn init5(w: &mut World) {\n}\npub(crate) fn start(w: &mut World) {\n}\n\
+                   fn setchunk_x() {}\nfn initial_blocks() {}\nfn startle() {}\nfn icochunk_0() {}\nfn dc5() {}\n";
+        let out = mark(src);
+        assert_eq!(out.matches(ATTR).count(), 6, "{out}");
+        for f in ["fn setchunk_3(", "unsafe fn winit_0(", "fn wi2_init_17(", "fn static_settle(", "fn init5(", "fn start("] {
+            assert!(out.contains(&format!("{ATTR}\n")) && out.lines().zip(out.lines().skip(1)).any(|(a, b)| a == ATTR && b.contains(f)), "{f}");
+        }
     }
 }

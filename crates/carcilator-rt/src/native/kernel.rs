@@ -2938,40 +2938,41 @@ impl<W> Kernel<W> {
     /// issued them, as the per-write entries of an event-driven `q <= #d v` would.
     pub fn nba_dly(
         &mut self,
-        q: &mut Vec<(u32, u64, u128)>,
-        land: fn(u32, &mut W, &mut Kernel<W>, u128),
+        q: &mut Vec<(u32, u64, u128, u128)>,
+        land: fn(u32, &mut W, &mut Kernel<W>, u128, u128),
     ) where
         W: 'static,
     {
-        let Some(&(_, t0, _)) = q.first() else {
+        let Some(&(_, t0, _, _)) = q.first() else {
             return;
         };
         if q.iter().all(|e| e.1 == t0) {
-            let batch: Vec<(u32, u128)> = q.drain(..).map(|e| (e.0, e.2)).collect();
+            let batch: Vec<(u32, u128, u128)> = q.drain(..).map(|e| (e.0, e.2, e.3)).collect();
             self.nba_after(
                 t0,
                 Box::new(move |w: &mut W, k: &mut Kernel<W>| {
-                    for (site, v) in batch {
-                        land(site, w, k, v);
+                    for (site, v, x) in batch {
+                        land(site, w, k, v, x);
                     }
                 }),
             );
             return;
         }
         // several delays in one round: a batch per delay, first-seen order
-        let mut groups: Vec<(u64, Vec<(u32, u128)>)> = Vec::new();
-        for (site, t, v) in q.drain(..) {
+        type Batch = Vec<(u32, u128, u128)>;
+        let mut groups: Vec<(u64, Batch)> = Vec::new();
+        for (site, t, v, x) in q.drain(..) {
             match groups.iter_mut().find(|g| g.0 == t) {
-                Some(g) => g.1.push((site, v)),
-                None => groups.push((t, vec![(site, v)])),
+                Some(g) => g.1.push((site, v, x)),
+                None => groups.push((t, vec![(site, v, x)])),
             }
         }
         for (t, batch) in groups {
             self.nba_after(
                 t,
                 Box::new(move |w: &mut W, k: &mut Kernel<W>| {
-                    for (site, v) in batch {
-                        land(site, w, k, v);
+                    for (site, v, x) in batch {
+                        land(site, w, k, v, x);
                     }
                 }),
             );

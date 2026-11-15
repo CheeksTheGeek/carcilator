@@ -1086,3 +1086,100 @@ fn a_stateless_disable_iff_assertion_stays_static_whatever_its_condition_does() 
         counts[0]
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Delayed non-blocking data (lane v9-e203d): `q <= #10 d` lands in the NBA region of its time step
+// (the kernel's timed queue moves matured writes to the NBA queue after the Active items), at the
+// end of round 1 at the earliest: it is no unstable cell and its `lo` is 1, not the cap. A group
+// that fires in round 1 (clock written in the Active region only) reads the Preponed value; a group
+// of a clock that toggles by non-blocking assignment fires in round 2 and sees the landing.
+// ---------------------------------------------------------------------------------------------
+
+const DLY_DATA_SRC: &str = r#"
+module chk(input logic clk, input logic [7:0] d);
+  E: assert property (@(posedge clk) d != 8'd4) else $display("%0t E d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] d = 0, q = 0;
+  always @(posedge clk) d <= d + 8'd1;
+  always @(posedge clk) q <= #10 d;
+  chk c (.clk(clk), .d(q));
+  initial #100 $finish;
+endmodule
+"#;
+
+/// The data lands at the very time of the next clock edge (delay = period): the assertion samples
+/// the value before the landing (`q` at edge k is k-2: edge k writes the value k, which lands at edge
+/// k+1), so `q != 4` fails at the seventh edge (65) and the action block reports the value after the
+/// landing (5). It stays a static unit.
+#[test]
+fn delayed_data_landing_at_the_clock_edge_stays_static() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let golden: Vec<String> = vec!["65 E d=5".to_string()];
+    let mut counts = Vec::new();
+    for sw in [
+        &[][..],
+        &["CARC_NO_SVA_STATIC"][..],
+        &["CARC_NO_SVA_DLY_LO"][..],
+    ] {
+        let d = elaborate_env("svdlydata", DLY_DATA_SRC, sw);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "svdlydata");
+        assert_eq!(want, got, "native differs from the interpreter ({sw:?})");
+        assert_eq!(reports(&want), golden, "golden ({sw:?})");
+        counts.push((last_static_units(), last_dynamic_units()));
+    }
+    assert!(
+        counts[0].0 > counts[1].0 && counts[0].1 < counts[1].1,
+        "the assertion did not stay static: {:?} vs {:?} (event-kernel lowering)",
+        counts[0],
+        counts[1]
+    );
+    // red structurally: the old rule (delayed cells at the cap and unstable) refuses it
+    assert!(
+        counts[2].0 < counts[0].0 && counts[2].1 > counts[0].1,
+        "CARC_NO_SVA_DLY_LO must give back the event-kernel lowering: {:?} vs {:?}",
+        counts[2],
+        counts[0]
+    );
+}
+
+/// A divided clock (toggled by non-blocking assignment) fires the group in round 2 of the step in
+/// which the delayed write lands (the landing is round 1 at the earliest, so `lo` is 1, not the cap
+/// that would let the group read after it): the assertion is refused (event-kernel lowering) and
+/// every engine reports what the Preponed value says. The Preponed `q` at the `div` edges (the clk
+/// edges k = 0, 2, 4, 6, ... at 5, 25, 45, 65) is k-2 = 0, 0, 2, 4 so `q != 4` fails at 65 (the
+/// action block reports the value after the landing, 5); a read after the landing (q = k-1 = 1, 3,
+/// 5, 7) would never fail.
+#[test]
+fn delayed_data_with_a_derived_clock_reports_the_preponed_value() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let src = r#"
+module chk(input logic clk, input logic [7:0] d);
+  E: assert property (@(posedge clk) d != 8'd4) else $display("%0t E d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic div = 0; logic [7:0] d = 0, q = 0;
+  always @(posedge clk) begin div <= ~div; d <= d + 8'd1; end
+  always @(posedge clk) q <= #10 d;
+  chk c (.clk(div), .d(q));
+  initial #130 $finish;
+endmodule
+"#;
+    let mut counts = Vec::new();
+    for sw in [&[][..], &["CARC_NO_SVA_STATIC"][..]] {
+        let d = elaborate_env("svdlydiv", src, sw);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "svdlydiv");
+        assert_eq!(want, got, "native differs from the interpreter ({sw:?})");
+        assert_eq!(reports(&want), ["65 E d=5"], "golden ({sw:?})");
+        counts.push((last_static_units(), last_dynamic_units()));
+    }
+    // the round-2 reader is refused: the default keeps the event-kernel lowering (`lo` 1 < 2)
+    assert_eq!(
+        counts[0], counts[1],
+        "the assertion of a derived clock must stay on the event kernel"
+    );
+}

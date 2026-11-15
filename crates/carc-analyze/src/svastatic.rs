@@ -37,8 +37,9 @@
 //!   changes exactly when that event fires, in the round of the event.
 //! * **unstable**: the cell can change in the Active/Inactive region before a clocked group of the
 //!   time step runs: written blockingly by an `initial`, delay-timed or edge-triggered process (not
-//!   by a Preponed/Reactive/Observed/Postponed/final process, which run outside that window), by a
-//!   delayed non-blocking assignment, forced, or by a unit that waits on a named event; and,
+//!   by a Preponed/Reactive/Observed/Postponed/final process, which run outside that window), forced,
+//!   or by a unit that waits on a named event (a delayed non-blocking assignment is not: its update
+//!   lands in the NBA region, `lo` 1 and `hi` at the cap; `CARC_NO_SVA_DLY_LO=1` restores the old rule); and,
 //!   transitively, every cell of a combinational unit that reads an unstable cell.
 //!
 //! # The rule
@@ -348,6 +349,9 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
     let mut time0 = vec![false; nu];
     // seeds of the cap, per cell
     let mut capped = vec![false; nc];
+    // cells written non-blockingly with a delay (and not otherwise at the cap): hi at the cap, lo 1
+    let mut dly_cell = vec![false; nc];
+    let no_dly_lo_off = std::env::var_os("CARC_NO_SVA_DLY_LO").is_none();
     let mut read_count = vec![0u32; nc + 1];
     let all_inputs = |u: &crate::units::Unit| -> Vec<CellId> {
         let mut v: Vec<CellId> = cells(&u.reads).chain(cells(&u.trigger)).collect();
@@ -397,9 +401,19 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
         if late_kind || ev_wait {
             fixed[gi] = true;
         }
-        if late_kind || ev_wait || delayed {
+        // A delayed non-blocking write matures into the NBA queue at the start of its time step
+        // (`Kernel` timed queue: Active items first, writes to the NBA region), so it lands at the
+        // end of round 1 at the earliest and never in the Active region: it is no `unstable` cell
+        // and its `lo` is 1, not the cap. Only its `hi` stays at the cap (a clock written that way
+        // still refuses). `CARC_NO_SVA_DLY_LO=1` restores the old rule (cap and unstable).
+        let dly_lo = delayed && !late_kind && !ev_wait && no_dly_lo_off;
+        if late_kind || ev_wait || (delayed && !dly_lo) {
             for c in cells(&u.writes_nba) {
                 capped[c.index()] = true;
+            }
+        } else if dly_lo {
+            for c in cells(&u.writes_nba) {
+                dly_cell[c.index()] = true;
             }
         }
         for c in cells(&u.forced) {
@@ -418,7 +432,7 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                 mark_unst(&mut unstable, &mut unst_q, &mut unst_by, c, gi);
             }
         }
-        if ev_wait || delayed {
+        if ev_wait || (delayed && !dly_lo) {
             for c in cells(&u.writes_nba) {
                 mark_unst(&mut unstable, &mut unst_q, &mut unst_by, c, gi);
             }
@@ -493,6 +507,10 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
             if capped[c] {
                 hi[c] = CAP;
                 lo[c] = CAP;
+                dom[c] = DOM_MIXED;
+            } else if dly_cell[c] {
+                hi[c] = CAP;
+                lo[c] = 1;
                 dom[c] = DOM_MIXED;
             }
         }

@@ -7345,7 +7345,12 @@ fn plan_with(
     let back_edge_on = std::env::var_os("CARC_NO_BACKEDGE").is_none();
     let back_cache: std::cell::RefCell<HashMap<(usize, usize, usize), bool>> =
         std::cell::RefCell::new(HashMap::new());
+    // (`CARC_BACKEDGE_UNSAFE=1`, UNSOUND, for the reducer that proves a true backward edge matters: no edge is ever found)
+    let back_unsafe = std::env::var_os("CARC_BACKEDGE_UNSAFE").is_some();
     let bit_back = |v: usize, lo: usize, hi: usize| -> bool {
+        if back_unsafe {
+            return false;
+        }
         if !back_edge_on {
             return true;
         }
@@ -7368,6 +7373,12 @@ fn plan_with(
                 continue;
             }
             let mut found_r = false;
+            // a loop step iterates its members to a fixed point inside the step: whole
+            if matches!(dsteps[i], CombStep::Loop { .. }) {
+                reads.push(None);
+                writes.push(None);
+                continue;
+            }
             for u in dsteps[i].units() {
                 let inst = &insts[&u.inst];
                 if inst.def != top_def {

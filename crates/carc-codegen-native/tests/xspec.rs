@@ -3192,6 +3192,22 @@ fn a_backward_edge_is_decided_by_bits_not_by_variable() {
     // second pass changes anything: it must run to the end with the interpreter's output
     unsafe { std::env::set_var("CARC_BACKEDGE_CHECK", "1") };
     let checked = run_generated(&d, "backedge_check");
+    // the unsound rule (no backward edge is ever found) leaves the reverse chain `u` after one pass: the output differs
+    unsafe { std::env::set_var("CARC_BACKEDGE_UNSAFE", "1") };
+    let unsafe_run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "backedge_unsafe")
+    }));
+    unsafe { std::env::remove_var("CARC_BACKEDGE_UNSAFE") };
+    match unsafe_run {
+        Ok(got) => {
+            assert_ne!(
+                want, got,
+                "dropping every backward edge changed nothing: the reverse chain does not test the rule"
+            );
+            eprintln!("BACKEDGE unsound rule: output differs from the interpreter, as it must");
+        }
+        Err(_) => eprintln!("BACKEDGE unsound rule: the generated model failed, as it may"),
+    }
     unsafe {
         std::env::remove_var("CARC_BACKEDGE_CHECK");
         std::env::remove_var("CARC_CLUSTER");

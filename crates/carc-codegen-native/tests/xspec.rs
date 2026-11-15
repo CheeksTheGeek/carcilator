@@ -5093,3 +5093,55 @@ fn the_commit_of_a_wide_four_state_target_runs_in_place() {
         "CARC_NO_WCOMMIT=1 still compares the planes in place"
     );
 }
+
+/// Lane v9-calperf2: a slice stored by an event-kernel process into a split wide four-state register through the generic store (the
+/// store of a variable with a told copy `np`, or of a value that is not typed; here `CARC_NO_DYNQ=1` takes the typed stores away, a
+/// switch the generator reads once per process, so the check runs in a child process) is put into the two planes in place
+/// (`qput_wide_pl`: constant and variable offset, a member past the end, X and Z), not through a `BitVec` of the whole register.
+/// `CARC_NO_WQPUT=1` keeps the `BitVec` store (the source check is red). Native equals the interpreter in every run.
+#[test]
+fn a_slice_stored_into_a_wide_four_state_register_by_a_process_is_put_in_place() {
+    if std::env::var_os("CARC_NO_DYNQ").is_some() {
+        return; // the child below
+    }
+    let _env = env_lock();
+    let typed = run_with_switches("xspec_wqput", "wqput_typed", &[]);
+    assert!(
+        typed.contains("qput_pl(&mut w.sd."),
+        "the typed store no longer puts in place"
+    );
+    let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "a_slice_stored_into_a_wide_four_state_register_generic_store",
+            "--nocapture",
+        ])
+        .env("CARC_NO_DYNQ", "1")
+        .output()
+        .expect("child test");
+    assert!(
+        out.status.success(),
+        "the generic store of a slice into a wide register: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The child of the test above (only runs with `CARC_NO_DYNQ=1`).
+#[test]
+fn a_slice_stored_into_a_wide_four_state_register_generic_store() {
+    if std::env::var_os("CARC_NO_DYNQ").is_none() {
+        return;
+    }
+    let _env = env_lock();
+    let on = run_with_switches("xspec_wqput", "wqput_on", &[]);
+    assert!(
+        on.contains("qput_wide_pl(&mut w.sd.g") || on.contains("qput_wide_pl(&mut w.sd.qv"),
+        "no generic store puts its slice into the planes in place"
+    );
+    let off = run_with_switches("xspec_wqput", "wqput_off", &[("CARC_NO_WQPUT", "1")]);
+    assert!(
+        !off.contains("qput_wide_pl(&mut w.sd."),
+        "CARC_NO_WQPUT=1 still puts in place"
+    );
+}

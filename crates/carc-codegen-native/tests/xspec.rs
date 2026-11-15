@@ -2495,6 +2495,37 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
     assert!(!small.contains(attr), "a small design is marked");
 }
 
+/// Lane v9-vtx2: in a design that takes the shared four-state bodies the guarded slow sequences `dc<N>_x` call `u<d>_<u>_s(s);` of the units
+/// that have a four-state body, not the wrapper that inlines the fast body next to it (Vortex mini: 264 KB of inlined copies executed per
+/// 8 M instructions, -10 % cycles with the call). `CARC_SSHARE_MIN=0` stands for the size rule (the reducer is small); `CARC_NO_XSLOW_S=1`
+/// keeps the wrapper. Native equals the interpreter with `CARC_XB_CHECK=1` both ways (the four-state body is correct for known inputs too).
+#[test]
+fn the_slow_sequences_of_a_big_design_call_the_four_state_bodies() {
+    let _env = env_lock();
+    let calls = |src: &str| {
+        src.lines()
+            .filter(|l| {
+                let l = l.trim_start_matches("pub(crate) ").trim_start_matches("pub ");
+                l.starts_with("fn dc") && l.contains("_x(s: &mut")
+            })
+            .map(|l| l.matches("_s(s);").count())
+            .sum::<usize>()
+    };
+    let on = run_with_switches("xpers_clusters", "xs_on", &[("CARC_SSHARE_MIN", "0")]);
+    let off = run_with_switches(
+        "xpers_clusters",
+        "xs_off",
+        &[("CARC_SSHARE_MIN", "0"), ("CARC_NO_XSLOW_S", "1")],
+    );
+    let small = run_with_switches("xpers_clusters", "xs_small", &[]);
+    assert!(
+        calls(&on) > 0,
+        "the reducer has no slow sequence that calls a four-state body"
+    );
+    assert_eq!(calls(&off), 0, "CARC_NO_XSLOW_S=1 still calls them");
+    assert_eq!(calls(&small), 0, "a small design calls them");
+}
+
 /// Lane v9-xbfix: native equals the interpreter (with the X-present bitmap check) on a design that holds X/Z, without the
 /// census comparison of [`reducer`] (a unit count is not what these reducers prove).
 fn equal_to_interp(name: &str) -> String {

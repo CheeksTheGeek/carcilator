@@ -2593,28 +2593,71 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
             ("CARC_NO_COLD_SECTION", "1"),
         ],
     );
+    let nostart = run_with_switches(
+        "xpers_clusters",
+        "cs_nostart",
+        &[
+            ("CARC_COLD_SECTION_MIN", "1"),
+            ("CARC_NO_COLD_STARTUP", "1"),
+        ],
+    );
     let small = run_with_switches("xpers_clusters", "cs_small", &[]);
     // every slow sequence and four-state body of the design is marked, and nothing else
     let heads = |s: &str, f: &dyn Fn(&str) -> bool| s.lines().filter(|l| f(l)).count();
+    let head = |l: &str| {
+        l.trim_start_matches("pub(crate) ")
+            .trim_start_matches("pub ")
+            .trim_start_matches("unsafe ")
+            .to_string()
+    };
     let cold_fn = |l: &str| {
-        let l = l
-            .trim_start_matches("pub(crate) ")
-            .trim_start_matches("pub ");
+        let l = head(l);
         l.starts_with("fn ")
             && (l.contains("_x(s: &mut") && l[3..].starts_with("dc") || {
                 let n = l[3..].split('(').next().unwrap_or("");
                 n.starts_with('u') && n.ends_with("_s")
             })
     };
+    // the run-once functions (v9-text): the settle of the static network, the storage and variable initialisers
+    let startup_fn = |l: &str| {
+        let l = head(l);
+        let n = l
+            .strip_prefix("fn ")
+            .and_then(|r| r.split('(').next())
+            .unwrap_or("");
+        let num = |p: &str| {
+            n.strip_prefix(p)
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+        };
+        n == "static_settle"
+            || n == "start"
+            || [
+                "setchunk_",
+                "setcchunk_",
+                "setloop",
+                "setsnap",
+                "winit_",
+                "init",
+            ]
+            .iter()
+            .any(|p| num(p))
+            || (n.starts_with("wi") && n.contains("_init_"))
+    };
     let cold = heads(&on, &cold_fn);
+    let startup = heads(&on, &startup_fn);
     assert!(
         cold > 0,
         "the reducer has no slow sequence or four-state body"
     );
+    assert!(startup > 0, "the reducer has no run-once function");
     assert_eq!(
-        on.matches(attr).count(),
+        nostart.matches(attr).count(),
         cold,
-        "not every cold function is marked"
+        "CARC_NO_COLD_STARTUP=1 must mark the slow sequences and four-state bodies only"
+    );
+    assert!(
+        on.matches(attr).count() >= cold + startup,
+        "not every cold or run-once function is marked"
     );
     assert!(!off.contains(attr), "CARC_NO_COLD_SECTION=1 still marks");
     assert!(!small.contains(attr), "a small design is marked");
@@ -3055,8 +3098,12 @@ fn wide_four_state_variables_are_sliced_by_reader() {
         "{with} piece compares with the rule, {without} without it"
     );
     // clusters of eight steps: `ra` and `rb` read `wv` before a later writer of it in the same cluster (self marks): the pieces
-    // the cluster itself reads stay marks of the cluster (`CARC_NO_SLICE_SELF=1` keeps the whole-variable self mark)
-    unsafe { std::env::set_var("CARC_CLUSTER", "8") };
+    // the cluster itself reads stay marks of the cluster (`CARC_NO_SLICE_SELF=1` keeps the whole-variable self mark). Pinned to the
+    // variable-level backward edge (`CARC_NO_BACKEDGE=1`): the bit-level rule finds no edge here (disjoint fields) and no self mark.
+    unsafe {
+        std::env::set_var("CARC_CLUSTER", "8");
+        std::env::set_var("CARC_NO_BACKEDGE", "1");
+    }
     let out8 = reducer_locked("slice_quad", true);
     let with8 = sliced(&last_source());
     unsafe { std::env::set_var("CARC_NO_SLICE_SELF", "1") };
@@ -3064,6 +3111,7 @@ fn wide_four_state_variables_are_sliced_by_reader() {
     let without8 = sliced(&last_source());
     unsafe {
         std::env::remove_var("CARC_NO_SLICE_SELF");
+        std::env::remove_var("CARC_NO_BACKEDGE");
         std::env::set_var("CARC_CLUSTER", "1");
     }
     assert_eq!(out8, out8_off, "the self rule changes the output");
@@ -3086,6 +3134,97 @@ fn wide_four_state_variables_are_sliced_by_reader() {
     if let Ok(got) = got {
         assert_ne!(want, got, "the unsound slice marks changed nothing");
     }
+}
+
+/// Cluster runs of a `CARC_PROF_CL` build (the sum of the counts file the model writes at exit).
+fn cluster_runs_of(counts: &std::path::Path) -> u64 {
+    std::fs::read_to_string(counts)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .sum()
+}
+
+/// Lane v9-noop: a backward edge inside a cluster is decided at the grain of bits (`CARC_NO_BACKEDGE=1` keeps the variable-level
+/// rule). `t` is a prefix chain written one bit per step, so the steps read `t` before a later writer of `t` but of other bits:
+/// no pass over the cluster is needed, and the cluster must not mark itself. `l` is a latch across the two bits of one variable
+/// (a true edge): its set / reset pulses must still settle to the interpreter's values (a missed self mark is a missed wake). Native
+/// equals the interpreter with `CARC_XB_CHECK=1` in both modes (eight-step clusters), the rule runs fewer clusters.
+#[test]
+fn a_backward_edge_is_decided_by_bits_not_by_variable() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_CLUSTER", "8");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/backedge.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    assert!(
+        want.1.contains("l=10") && want.1.contains("l=01"),
+        "the latch never settled: {}",
+        want.1
+    );
+    let dir = std::env::temp_dir().join(format!("backedge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for bits in [true, false] {
+        let prof = dir.join(format!("prof_{bits}"));
+        unsafe {
+            std::env::set_var("CARC_PROF_CL", &prof);
+            if !bits {
+                std::env::set_var("CARC_NO_BACKEDGE", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("backedge_{bits}"));
+        unsafe {
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_BACKEDGE");
+        }
+        assert_eq!(
+            want, got,
+            "native (bit-level backward edges {bits}) differs from the interpreter"
+        );
+        runs.push(cluster_runs_of(&dir.join(format!("prof_{bits}.counts"))));
+    }
+    // the checking build (`CARC_BACKEDGE_CHECK=1`) runs the clusters that lost their variable-level edge twice and aborts when the
+    // second pass changes anything: it must run to the end with the interpreter's output
+    unsafe { std::env::set_var("CARC_BACKEDGE_CHECK", "1") };
+    let checked = run_generated(&d, "backedge_check");
+    // the unsound rule (no backward edge is ever found) leaves the reverse chain `u` after one pass: the output differs
+    unsafe { std::env::set_var("CARC_BACKEDGE_UNSAFE", "1") };
+    let unsafe_run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "backedge_unsafe")
+    }));
+    unsafe { std::env::remove_var("CARC_BACKEDGE_UNSAFE") };
+    match unsafe_run {
+        Ok(got) => {
+            assert_ne!(
+                want, got,
+                "dropping every backward edge changed nothing: the reverse chain does not test the rule"
+            );
+            eprintln!("BACKEDGE unsound rule: output differs from the interpreter, as it must");
+        }
+        Err(_) => eprintln!("BACKEDGE unsound rule: the generated model failed, as it may"),
+    }
+    unsafe {
+        std::env::remove_var("CARC_BACKEDGE_CHECK");
+        std::env::remove_var("CARC_CLUSTER");
+    }
+    assert_eq!(want, checked, "the checking build differs");
+    assert!(
+        last_source().contains("BACKEDGE-CHECK"),
+        "no cluster lost its variable-level edge: the check has nothing to test"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[1] > 0, "the profile build counted nothing: {runs:?}");
+    assert!(
+        runs[0] < runs[1],
+        "the prefix chain must not rerun its cluster: cluster runs with the bit rule {} without it {}",
+        runs[0],
+        runs[1]
+    );
 }
 
 /// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time

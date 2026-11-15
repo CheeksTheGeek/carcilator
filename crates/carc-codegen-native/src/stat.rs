@@ -7377,6 +7377,135 @@ fn plan_with(
         && d.exports.is_empty()
         && !d.imports.iter().any(|i| i.context)
         && std::env::var_os("CARC_NO_REGION").is_none();
+    // Lane v9-noop (`CARC_NO_BACKEDGE=1` off): is there a backward edge on variable `v` in the steps `lo..hi` at the grain of
+    // bits? A step `i` that reads bits of `v` before a later step `j > i` that writes (some of) those bits needs another pass over
+    // the cluster when they changed (`self_remark`). A reader and a later writer of disjoint bits (a prefix scan `t[k] = f(t[k-1])`
+    // written one bit per step, a one-hot encoder tree) have none, and the pass the variable-level rule orders is a run that finds
+    // nothing changed (BlackParrot cmark: 8.8 M of the 9.0 M cluster runs whose inputs did not change, 5.4 % of all runs). The read
+    // ranges are those of the slice marks (`unit_reads_of`: narrowed sets, copy and selection forwardings re-rooted), the write
+    // ranges those of `Unit::writes`; a unit of another definition, a write or a read the analysis gives no range for, and a
+    // non-blocking write are the whole variable.
+    let back_edge_on = std::env::var_os("CARC_NO_BACKEDGE").is_none();
+    let back_cache: std::cell::RefCell<HashMap<(usize, usize, usize), bool>> =
+        std::cell::RefCell::new(HashMap::new());
+    // (`CARC_BACKEDGE_UNSAFE=1`, UNSOUND, for the reducer that proves a true backward edge matters: no edge is ever found)
+    let back_unsafe = std::env::var_os("CARC_BACKEDGE_UNSAFE").is_some();
+    let bit_back = |v: usize, lo: usize, hi: usize| -> bool {
+        if back_unsafe {
+            return false;
+        }
+        if !back_edge_on {
+            return true;
+        }
+        if let Some(r) = back_cache.borrow().get(&(v, lo, hi)) {
+            return *r;
+        }
+        let cf = &cfwd;
+        // per step: the bit ranges read (None: the whole variable) and written (None: the whole variable)
+        let mut reads: Vec<Option<Vec<(u64, u64)>>> = Vec::new();
+        let mut writes: Vec<Option<Vec<(u64, u64)>>> = Vec::new();
+        let key = format!("s.v{v}");
+        for i in lo..hi {
+            let mut rd: Option<Vec<(u64, u64)>> = Some(Vec::new());
+            let mut wr: Option<Vec<(u64, u64)>> = Some(Vec::new());
+            let reads_v = ios[i].0.contains(&key);
+            let writes_v = ios[i].1.contains(&key);
+            if !reads_v && !writes_v {
+                reads.push(rd);
+                writes.push(wr);
+                continue;
+            }
+            let mut found_r = false;
+            // a loop step iterates its members to a fixed point inside the step: whole
+            if matches!(dsteps[i], CombStep::Loop { .. }) {
+                reads.push(None);
+                writes.push(None);
+                continue;
+            }
+            for u in dsteps[i].units() {
+                let inst = &insts[&u.inst];
+                if inst.def != top_def {
+                    rd = None;
+                    wr = None;
+                    break;
+                }
+                let da = &an.defs[inst.def];
+                let un = &da.units[u.unit];
+                match unit_reads_of(da, un, v, cf) {
+                    UnitReads::None => {}
+                    UnitReads::Whole => {
+                        found_r = true;
+                        rd = None;
+                    }
+                    UnitReads::Ranges(r) => {
+                        found_r = true;
+                        if let Some(x) = rd.as_mut() {
+                            x.extend(r.into_iter().map(|(a, b, _)| (a, b)));
+                        }
+                    }
+                }
+                let mut found_w = false;
+                for a in un.writes.iter().chain(un.writes_nba.iter()) {
+                    if matches!(&da.slots.slots[a.slot].kind,
+                        carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
+                    {
+                        found_w = true;
+                        if let Some(x) = wr.as_mut() {
+                            x.push((a.lo, a.hi));
+                        }
+                    }
+                }
+                if !un.writes_nba.is_empty() && found_w {
+                    wr = None;
+                }
+                // a step the variable-level sets say writes it, with no range from the analysis: the whole variable
+                let _ = found_w;
+            }
+            if reads_v && !found_r {
+                rd = None;
+            }
+            if writes_v && wr.as_ref().is_some_and(Vec::is_empty) {
+                wr = None;
+            }
+            reads.push(rd);
+            writes.push(wr);
+        }
+        let overlap = |a: &Option<Vec<(u64, u64)>>, b: &Option<Vec<(u64, u64)>>| -> bool {
+            match (a, b) {
+                (Some(x), Some(y)) => x
+                    .iter()
+                    .any(|(l1, h1)| y.iter().any(|(l2, h2)| l1 < h2 && l2 < h1)),
+                (Some(x), None) | (None, Some(x)) => !x.is_empty(),
+                (None, None) => true,
+            }
+        };
+        if std::env::var_os("CARC_BACKEDGE_LOG").is_some() {
+            for i in 0..reads.len() {
+                eprintln!(
+                    "BACKEDGE {lo}-{hi} v{v} step {}: reads {:?} writes {:?} (var sets: r {} w {})",
+                    lo + i,
+                    reads[i],
+                    writes[i],
+                    ios[lo + i].0.contains(&key),
+                    ios[lo + i].1.contains(&key)
+                );
+            }
+        }
+        let mut res = false;
+        'o: for i in 0..reads.len() {
+            if !ios[lo + i].0.contains(&key) {
+                continue;
+            }
+            for j in i + 1..writes.len() {
+                if ios[lo + j].1.contains(&key) && overlap(&reads[i], &writes[j]) {
+                    res = true;
+                    break 'o;
+                }
+            }
+        }
+        back_cache.borrow_mut().insert((v, lo, hi), res);
+        res
+    };
     // outputs of a cluster: the variables it writes that something reads elsewhere (or itself
     // earlier: `self_remark`, a backward edge)
     let cluster_outs = |c: usize| -> Vec<usize> {
@@ -7398,6 +7527,7 @@ fn plan_with(
                 .as_ref()
                 .and_then(|r| r.get(&v))
                 .is_some_and(|rs| rs.iter().any(|r| (lo..hi).contains(r) && *r < lw))
+                && bit_back(v, lo, hi)
         };
         written
             .iter()
@@ -9395,7 +9525,8 @@ fn plan_with(
             // A reader of the variable before its last writer inside the cluster needs another
             // pass over the cluster when the variable changed (a backward edge, which only a
             // loop whose members run as separate steps has).
-            let self_remark = |v: usize| -> bool {
+            // the variable-level backward edge: a reader before the last writer of `v`
+            let self_vl = |v: usize| -> bool {
                 if is_arr(v) {
                     return false;
                 }
@@ -9408,6 +9539,7 @@ fn plan_with(
                     .and_then(|r| r.get(&v))
                     .is_some_and(|rs| rs.iter().any(|r| (lo..hi).contains(r) && *r < lw))
             };
+            let self_remark = |v: usize| -> bool { self_vl(v) && bit_back(v, lo, hi) };
             let outs: Vec<usize> = written
                 .iter()
                 .copied()
@@ -11109,7 +11241,7 @@ fn plan_with(
                 let mut ivs: Vec<String> = Vec::new();
                 for &v in &rvars {
                     let four = crate::fast::quad_w(d, top_def, carc_ir::VarId::new(v)).is_some();
-                    let mut all = four || is_arr(v);
+                    let mut all = (four && crate::fast::plane_x(v).is_none()) || is_arr(v);
                     let mut list: Vec<(u64, u64)> = Vec::new();
                     let key = format!("s.v{v}");
                     if !all {
@@ -11121,7 +11253,9 @@ fn plan_with(
                             for u in dsteps[i].units() {
                                 let da = &an.defs[insts[&u.inst].def];
                                 let un = &da.units[u.unit];
-                                for acc in un.reads.iter().chain(un.trigger.iter()) {
+                                // the narrowed read set (what the slice marks use) when the analysis has it
+                                let rset = un.reads_narrow.as_ref().unwrap_or(&un.reads);
+                                for acc in rset.iter().chain(un.trigger.iter()) {
                                     if let carc_analyze::slots::SlotKind::Var(vv) =
                                         &da.slots.slots[acc.slot].kind
                                         && vv.index() == v
@@ -11150,16 +11284,37 @@ fn plan_with(
                     .copied()
                     .filter(|v| !is_arr(*v) && !fuse_locals[c].contains(v))
                     .collect();
-                let base = wk.total;
-                wk.total += 13 + 6 * rvars.len();
-                let mut line = format!("c {c} base {base} steps {lo}-{hi} r");
+                let wk_ext = |t: &str, v: usize| -> String {
+                    match crate::fast::plane_x(v) {
+                        Some((x, _, _)) => format!(
+                            "{t}.extend_from_slice(wk_raw(&s.qv{v})); {t}.extend_from_slice(wk_raw(&{x})); "
+                        ),
+                        None => format!("{t}.extend_from_slice(wk_raw(&s.v{v})); "),
+                    }
+                };
+                // one source per plane: a split two-plane variable is two (value plane, unknown plane)
+                let mut rsrc: Vec<(usize, String, usize, &str)> = Vec::new();
                 for (k, v) in rvars.iter().enumerate() {
+                    if let Some((x, _, _)) = crate::fast::plane_x(*v) {
+                        rsrc.push((*v, format!("wk_raw(&s.qv{v})"), k, "#v"));
+                        rsrc.push((*v, format!("wk_raw(&{x})"), k, "#x"));
+                    } else if is_arr(*v) {
+                        rsrc.push((*v, format!("wk_raw_s(&s.v{v}[..])"), k, ""));
+                    } else {
+                        rsrc.push((*v, format!("wk_raw(&s.v{v})"), k, ""));
+                    }
+                }
+                let base = wk.total;
+                wk.total += 13 + 6 * rsrc.len();
+                let sr = outs.iter().any(|v| self_remark(*v));
+                let mut line = format!("c {c} base {base} steps {lo}-{hi} sr {} r", u8::from(sr));
+                for (v, _, k, sfx) in &rsrc {
                     let _ = write!(
                         line,
-                        " {v}|{}|{}|{}",
+                        " {v}|{}{sfx}|{}|{}",
                         d.defs[top_def].vars[carc_ir::VarId::new(*v)].name,
                         nat_top.get(v).copied().unwrap_or(0),
-                        ivs[k].trim_start_matches("&[").trim_end_matches(']')
+                        ivs[*k].trim_start_matches("&[").trim_end_matches(']')
                     );
                 }
                 wk.map.push_str(&line);
@@ -11191,35 +11346,30 @@ fn plan_with(
                 let _ = write!(
                     w,
                     "let wb = unsafe {{ &mut *std::ptr::addr_of_mut!(WKB{c}) }}; let wfirst = wb.is_empty(); let mut wofs = 0usize; let mut vr = [0u8; {}]; ",
-                    rvars.len()
+                    rsrc.len()
                 );
                 let _ = write!(
                     w,
                     "let wo = unsafe {{ &mut *std::ptr::addr_of_mut!(WKO{c}) }}; wo.clear(); "
                 );
                 for v in &outv {
-                    let _ = write!(w, "wo.extend_from_slice(wk_raw(&s.v{v})); ");
+                    w.push_str(&wk_ext("wo", *v));
                 }
                 let _ = write!(
                     w,
                     "let wo0 = wo.clone(); let wp = unsafe {{ &mut *std::ptr::addr_of_mut!(WKP{c}) }}; wp.clear(); "
                 );
                 for v in &allw {
-                    let _ = write!(w, "wp.extend_from_slice(wk_raw(&s.v{v})); ");
+                    w.push_str(&wk_ext("wp", *v));
                 }
                 let _ = write!(w, "let wp0 = wp.clone(); ");
                 let mut cmp = String::new();
                 let mut cpy = String::new();
-                for (k, v) in rvars.iter().enumerate() {
-                    let src = if is_arr(*v) {
-                        format!("wk_raw_s(&s.v{v}[..])")
-                    } else {
-                        format!("wk_raw(&s.v{v})")
-                    };
+                for (k, (_, src, ik, _)) in rsrc.iter().enumerate() {
                     let _ = write!(
                         cmp,
                         "{{ let r = {src}; if wfirst {{ wb.extend_from_slice(r); }} else {{ vr[{k}] = wk_cmp(r, &wb[wofs..wofs + r.len()], {}); }} wofs += r.len(); }} ",
-                        ivs[k]
+                        ivs[*ik]
                     );
                     let _ = write!(
                         cpy,
@@ -11233,11 +11383,11 @@ fn plan_with(
                     "wo.clear(); wofs = 0; let wo = unsafe {{ &mut *std::ptr::addr_of_mut!(WKO{c}) }}; "
                 );
                 for v in &outv {
-                    let _ = write!(w, "wo.extend_from_slice(wk_raw(&s.v{v})); ");
+                    w.push_str(&wk_ext("wo", *v));
                 }
                 let _ = write!(w, "wp.clear(); ");
                 for v in &allw {
-                    let _ = write!(w, "wp.extend_from_slice(wk_raw(&s.v{v})); ");
+                    w.push_str(&wk_ext("wp", *v));
                 }
                 let _ = write!(
                     w,
@@ -11300,6 +11450,43 @@ fn plan_with(
                 let _ = writeln!(
                     code,
                     "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ const NM: &[&str] = &[{names}]; carcilator_rt::native::quad::xw_enter({c}, NM, &[{ins}]); let pre = {{ let mut o: Vec<u8> = Vec::new(); {snap}o }}; dc{c}b(s, k); let post = {{ let mut o: Vec<u8> = Vec::new(); {snap}o }}; carcilator_rt::native::quad::xw_leave({c}, pre != post); }}\n"
+                );
+                functions += 1;
+                fname = format!("dc{c}b");
+            }
+            // `CARC_BACKEDGE_CHECK=1` (generation time, a checking build): a cluster whose variable-level backward edges the
+            // bit-level rule all dropped (`bit_back`; a cluster that keeps one reruns when it changed, and then a second pass
+            // may legitimately change the others) runs its body twice, and the second run must change none of the variables the
+            // cluster writes (a pass that finds something to change is a wake the rule lost).
+            if prof_wake.is_none()
+                && fname == format!("dc{c}")
+                && std::env::var_os("CARC_BACKEDGE_CHECK").is_some()
+                && written.iter().any(|v| self_vl(*v) && !self_remark(*v))
+                && !written.iter().any(|v| self_remark(*v))
+            {
+                let wv: Vec<usize> = written
+                    .iter()
+                    .copied()
+                    .filter(|v| !is_arr(*v) && !fuse_locals[c].contains(v))
+                    .collect();
+                let snap: String = wv
+                    .iter()
+                    .map(|v| match crate::fast::plane_x(*v) {
+                        Some((x, _, _)) => format!(
+                            "o.push((carcilator_rt::native::quad::xw_raw(&s.qv{v}).to_vec(), carcilator_rt::native::quad::xw_raw(&{x}).to_vec())); "
+                        ),
+                        None => format!(
+                            "o.push((carcilator_rt::native::quad::xw_raw(&s.v{v}).to_vec(), Vec::new())); "
+                        ),
+                    })
+                    .collect();
+                let names: String = wv
+                    .iter()
+                    .map(|v| format!("{:?},", d.defs[top_def].vars[carc_ir::VarId::new(*v)].name))
+                    .collect();
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ const NM: &[&str] = &[{names}]; dc{c}b(s, k); let pre = {{ let mut o: Vec<(Vec<u8>, Vec<u8>)> = Vec::new(); {snap}o }}; dc{c}b(s, k); let post = {{ let mut o: Vec<(Vec<u8>, Vec<u8>)> = Vec::new(); {snap}o }}; if pre != post {{ for (i, (a, b)) in pre.iter().zip(post.iter()).enumerate() {{ if a != b {{ eprintln!(\"BACKEDGE-CHECK: cluster {c} changed {{}} on a second pass: value plane {{:x?}} -> {{:x?}}, unknown plane {{:x?}} -> {{:x?}}\", NM[i], a.0, b.0, a.1, b.1); }} }} std::process::abort(); }} }}\n"
                 );
                 functions += 1;
                 fname = format!("dc{c}b");

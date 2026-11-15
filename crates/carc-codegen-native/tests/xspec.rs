@@ -5074,3 +5074,22 @@ fn selects_of_a_wide_four_state_variable_read_the_planes_in_place() {
         "CARC_NO_LAZY_QWIN=1 still emits the windows"
     );
 }
+
+/// Lane v9-calperf2: the commit of a wide four-state non-blocking target (a 2 000-bit register written through four slices by four
+/// `always_ff` blocks of one clock) compares the planes with the shadow in place (`ne_pl`), unpacks the shadow without a temporary
+/// copy and stores only a changed target, and a commit line that several units of one dispatch arm share is emitted once.
+/// `CARC_NO_WCOMMIT=1` keeps the packed compare and the copies. Native equals the interpreter with X and Z in the register.
+#[test]
+fn the_commit_of_a_wide_four_state_target_runs_in_place() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_wcommit", "wcommit_on", &[]);
+    assert!(
+        on.contains("quad::ne_pl("),
+        "no commit compares the planes in place"
+    );
+    let off = run_with_switches("xspec_wcommit", "wcommit_off", &[("CARC_NO_WCOMMIT", "1")]);
+    assert!(
+        !off.contains("quad::ne_pl("),
+        "CARC_NO_WCOMMIT=1 still compares the planes in place"
+    );
+}

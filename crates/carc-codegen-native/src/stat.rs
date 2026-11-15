@@ -1542,7 +1542,7 @@ fn is_commit_line(l: &str) -> bool {
         return field(lhs, 'v').is_some_and(|a| field(rhs, 'n') == Some(a));
     }
     (t.starts_with("{ let ch = ((") || t.starts_with("if "))
-        && t.contains(" != ")
+        && (t.contains(" != ") || t.contains("ne_all("))
         && t.contains(" = ")
         && t.ends_with('}')
         && !t.contains("pcnt")
@@ -12912,12 +12912,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 );
                             } else if cl_bf {
                                 let line = format!(
-                                    "            {{ let ch = (({}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}\n",
+                                    "            {{ let ch = (({}) as u64).wrapping_neg(); {}{}{} }}\n",
                                     ne_txt(
                                         wide_v,
                                         &format!("{full}.v{v}"),
                                         &format!("{full}.n{v}")
                                     ),
+                                    // a wide target is copied only when it changed (`v == n` otherwise: the copy and the
+                                    // bitmap sync it brings are no-ops; lane v9-calperf2, `CARC_NO_WCOMMIT=1`)
+                                    if wide_v && crate::qsplit::wcommit_on() {
+                                        format!("if ch != 0 {{ {full}.v{v} = {full}.n{v}; }}")
+                                    } else {
+                                        format!("{full}.v{v} = {full}.n{v};")
+                                    },
                                     bf_marks_g(&marks_parts(*v, None), *v),
                                     uchg_stmt(ukey, "ch != 0")
                                 );

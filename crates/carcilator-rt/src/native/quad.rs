@@ -670,6 +670,15 @@ pub fn qunpack(t: &[u64], v: &mut [u64], u: &mut [u64]) {
     }
 }
 
+/// Do the planes `v`, `u` (`K` limbs each) differ from the packed field `n` (`2K` limbs: value limbs, then unknown limbs)?
+/// The compare of `ne_all(&qpack(v, u), &n)` without building the packed copy (lane v9-calperf2).
+#[inline]
+pub fn ne_pl(v: &[u64], u: &[u64], n: &[u64]) -> bool {
+    let k = v.len();
+    assert!(u.len() == k && n.len() == 2 * k);
+    v != &n[..k] || u != &n[k..]
+}
+
 /// Set (`on`) or clear bit `b` of the X-present bitmap `xb` and keep the count `xn` of set bits (lane
 /// v8-xsplitB): the bit of a two-plane variable is set exactly when its unknown plane is non-zero.
 #[inline(always)]

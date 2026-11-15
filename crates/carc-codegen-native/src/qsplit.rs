@@ -22,6 +22,12 @@ fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+/// Lane v9-calperf2: the wide commit rules (the commit of a wide split variable compares and unpacks in place, a second copy of
+/// a commit line is dropped, the store is behind the change test). `CARC_NO_WCOMMIT=1` (generation time) turns them off.
+pub(crate) fn wcommit_on() -> bool {
+    std::env::var_os("CARC_NO_WCOMMIT").is_none()
+}
+
 /// The packed type of a two-plane field of logical width `qw <= MAX_QUAD`.
 fn packed_ty(qw: u32) -> &'static str {
     ty(2 * qw)
@@ -58,6 +64,13 @@ pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str, sh: bool) -> Str
     };
     if qw > MAX_QUAD {
         let k = kw(qw);
+        // a stored value that is a place (the shadow of a commit) is unpacked from where it is: the temporary
+        // copied all `2K` limbs first (lane v9-calperf2; `CARC_NO_WCOMMIT=1` keeps it)
+        if wcommit_on() && !e.is_empty() && e.bytes().all(|c| is_ident(c) || c == b'.') {
+            return format!(
+                "{{ carcilator_rt::native::quad::qunpack(&{e}, &mut {r}.{pv}{n}, &mut {r}.{px}{n});{sync} }}"
+            );
+        }
         format!(
             "{{ let t: [u64; {}] = {e}; carcilator_rt::native::quad::qunpack(&t, &mut {r}.{pv}{n}, &mut {r}.{px}{n});{sync} }}",
             2 * k
@@ -347,6 +360,34 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 last = pend;
                 pos = pend;
                 continue;
+            }
+            // `ne_all(&R.v<N>, &P)` of a wide variable: compare the planes with the packed `P` in place
+            const NE: &str = "carcilator_rt::native::track::ne_all(&";
+            if qw > MAX_QUAD
+                && !sh
+                && wcommit_on()
+                && src[..r0].ends_with(NE)
+                && let Some(rest) = src[end..].strip_prefix(", &")
+            {
+                let len = rest
+                    .bytes()
+                    .take_while(|c| is_ident(*c) || *c == b'.')
+                    .count();
+                let p = &rest[..len];
+                if len > 0
+                    && rest[len..].starts_with(')')
+                    && find_access(p.as_bytes(), 0, &vm).is_none()
+                {
+                    out.push_str(&src[last..r0 - NE.len()]);
+                    out.push_str(&format!(
+                        "carcilator_rt::native::quad::ne_pl(&{recv}.{pv}{n}, &{recv}.{px}{n}, &{p}",
+                        pv = "qv",
+                        px = "qx"
+                    ));
+                    last = end + 3 + len;
+                    pos = last;
+                    continue;
+                }
             }
             out.push_str(&src[last..r0]);
             out.push_str(&packed_read(recv, n, qw, sh));

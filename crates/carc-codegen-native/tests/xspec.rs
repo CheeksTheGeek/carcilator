@@ -4866,8 +4866,15 @@ fn a_98464_bit_packed_struct_is_a_native_two_plane_field() {
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(want, got_off, "{name}: native (old limit) differs from the interpreter");
-    assert!(got.1.contains("pair 299 5500xx") && got.1.contains("zzzzzzz1"), "{}", got.1);
+    assert_eq!(
+        want, got_off,
+        "{name}: native (old limit) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains("pair 299 5500xx") && got.1.contains("zzzzzzz1"),
+        "{}",
+        got.1
+    );
     assert!(
         st_on > st_off && dy_on < dy_off,
         "the wide variable is not a native field: {st_on} static / {dy_on} dynamic against {st_off} / {dy_off} at the old limit"
@@ -4897,8 +4904,15 @@ fn four_state_variables_and_array_elements_past_the_old_width_limits_are_native(
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(want, got_off, "{name}: native (old limits) differs from the interpreter");
-    assert!(got.1.contains("xzffffff") && got.1.contains("xefdfcf8"), "{}", got.1);
+    assert_eq!(
+        want, got_off,
+        "{name}: native (old limits) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains("xzffffff") && got.1.contains("xefdfcf8"),
+        "{}",
+        got.1
+    );
     assert!(
         st_on > st_off && dy_on < dy_off,
         "the 8192-bit array is not native: {st_on} static / {dy_on} dynamic against {st_off} / {dy_off} at the old limit"

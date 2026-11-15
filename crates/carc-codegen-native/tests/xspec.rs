@@ -2505,7 +2505,9 @@ fn the_slow_sequences_of_a_big_design_call_the_four_state_bodies() {
     let calls = |src: &str| {
         src.lines()
             .filter(|l| {
-                let l = l.trim_start_matches("pub(crate) ").trim_start_matches("pub ");
+                let l = l
+                    .trim_start_matches("pub(crate) ")
+                    .trim_start_matches("pub ");
                 l.starts_with("fn dc") && l.contains("_x(s: &mut")
             })
             .map(|l| l.matches("_s(s);").count())

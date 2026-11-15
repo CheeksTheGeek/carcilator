@@ -15,13 +15,34 @@
 //!
 //! A unit without a four-state body (a plain unit) keeps its call; the plane-closed forms (`_qn`/`_qx`/`_qc`/`_f` branches of
 //! `xq.rs`, which are not a `u<d>_<u>(s);` statement) stay as they are. `CARC_NO_XSLOW_S=1` (generation time) turns the pass
-//! off. It runs where the shared bodies run ([`crate::sshare::enabled`]), before them.
+//! off. It runs where the shared bodies run ([`crate::sshare::enabled`]), before them, and below [`MAX_BYTES`] of generated source
+//! (BlackParrot and XuanTie-E906 are slower with it).
 
 use std::collections::HashSet;
 
+/// Generated source size from which the pass stops (`CARC_XSLOW_MAX=<bytes>`).
+///
+/// The pass trades instructions for footprint (the four-state body runs where the fast body did; +1.5 % instructions) and pays only where the slow
+/// sequences are a large part of what runs. Measured (saxpy / cmark, min of 11-21 interleaved runs, `docs/spikes/v9-vtx2.md`): **Vortex mini (50.15 MB)
+/// -9.6 % cycles (sgemm -5.0 %)**, BlackParrot 1x1 (62.97 MB) **+2.6 %**, XuanTie-E906 (84.3 MB) **+3.1 %**. No static measure of the slow sequences separates
+/// them (3.2 / 3.8 / 3.4 % of the source), so the size stands in, the middle of the gap between Vortex and BlackParrot: this rule is measured on one design.
+/// EL2 (48.1 MB) and E902 (32.1 MB) are under the shared bodies' own limit ([`crate::sshare::MIN_BYTES`]) and never take it.
+pub(crate) const MAX_BYTES: usize = 56_000_000;
+
 /// Is the pass on for a design of `src_len` bytes of generated source?
 pub(crate) fn enabled(src_len: usize) -> bool {
-    crate::sshare::enabled(src_len) && std::env::var_os("CARC_NO_XSLOW_S").is_none()
+    let max: usize = std::env::var("CARC_XSLOW_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MAX_BYTES);
+    crate::sshare::enabled(src_len)
+        && size_takes_pass(src_len, max)
+        && std::env::var_os("CARC_NO_XSLOW_S").is_none()
+}
+
+/// The size rule as a pure function (the measured designs are the cases of the unit test).
+pub(crate) fn size_takes_pass(src_len: usize, max: usize) -> bool {
+    src_len < max
 }
 
 /// The name `u<d>_<n>` of a four-state body head `... fn u<d>_<n>_s(s: &mut D..`.
@@ -87,6 +108,13 @@ fn rewrite_seq(seq: &str, has_s: &HashSet<&str>, out: &mut String) -> usize {
     changed
 }
 
+/// The count and the bytes of the slow sequences of `src`.
+pub(crate) fn slow_seq_census(src: &str) -> (usize, usize) {
+    src.lines()
+        .filter(|l| is_slow_seq(l))
+        .fold((0, 0), |(n, b), l| (n + 1, b + l.len()))
+}
+
 /// Rewrite the slow sequences of `src`; the new text and the number of calls changed.
 pub(crate) fn slow_calls_to_four_state(src: &str) -> (String, usize) {
     let has_s: HashSet<&str> = src.lines().filter_map(s_body_name).collect();
@@ -121,5 +149,17 @@ pub(crate) fn dc3(s: &mut D0, k: &mut Kernel<World>) { u0_1(s); }\n";
             out.contains("fn dc3(s: &mut D0, k: &mut Kernel<World>) { u0_1(s); }"),
             "only the slow sequence changes: {out}"
         );
+    }
+
+    /// The generated-source sizes of the measured designs (`CARC_NATIVE_LOG=1`): Vortex mini takes the pass, BlackParrot and E906 do not.
+    #[test]
+    fn the_size_rule_follows_the_measured_designs() {
+        for (name, bytes, on) in [
+            ("Vortex mini", 50_149_569, true),
+            ("BlackParrot 1x1", 62_969_777, false),
+            ("XuanTie-E906", 84_308_121, false),
+        ] {
+            assert_eq!(size_takes_pass(bytes, MAX_BYTES), on, "{name}");
+        }
     }
 }

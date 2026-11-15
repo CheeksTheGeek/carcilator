@@ -32,13 +32,18 @@ def lines(path):
     try: return [x for x in (TS.sub("", l) for l in open(path, errors="replace").read().splitlines()) if not x.startswith("- ")]
     except OSError: return None
 
+def _rm():
+    try: return float(open(f"{L}/run_mult").read().split()[0])
+    except (OSError, ValueError, IndexError): return float(os.environ.get("RUN_MULT", "10"))
+RUN_MULT = _rm()
+
 def do(cfg):
     d, c = cfg.split(":")
     hj = f"{L}/h/{d}_{c}.jsonl"; os.makedirs(f"{L}/h", exist_ok=True)
     if os.path.exists(hj): os.unlink(hj)
     env = dict(os.environ, NATIVE_ONLY="1", RTLMETER_COMPAT="0", CARC=CARC, CPUS="0-3,16-19", SCOPE="carc-lanes.slice",
                SCOPE_MEM="40G", OD_ROOT=f"{B}/run", OUT=hj, CARCILATOR_TARGET_DIR=f"{B}/gt", COMB_NBA_BLOCKING="blackparrot",
-               CARGO_BUILD_JOBS="4", T_BUILD=os.environ.get("T_BUILD", "5400"), RUN_MULT=os.environ.get("RUN_MULT", "10"))
+               CARGO_BUILD_JOBS="4", T_BUILD=os.environ.get("T_BUILD", "5400"), RUN_MULT=str(RUN_MULT))
     if d in TB: env["FILE_SUBST"] = f"tb_top.sv={W}/tools/bench/v9/{TB[d]}"
     load = open("/proc/loadavg").read().split()[:3]
     t0 = time.time()
@@ -58,7 +63,7 @@ def do(cfg):
         src = f"{WORK}/{d}/{c}/execute-0/{t}"; cdir = f"{od}/{t}"
         plus = [a for a in shlex.split(open(f"{src}/_execute/cmd").read().splitlines()[-1])[2:] if a.startswith("+")]
         el = r.get("ver_exec") or 0
-        trun = max(120, 10 * el)
+        trun = max(120, RUN_MULT * el)
         row = dict(design=d, cfg=c, test=t, status=r["status"], detail=r.get("detail", ""), build=bld.get("status"), first_error=ferr, build_wall=bld.get("wall"),
                    ours_cpu_s=r.get("cpu"), ver_cpu_s=r.get("ver_cpu"), ver_elapsed=el, load=load)
         pd = f"{L}/pf/{d}_{c}"; os.makedirs(pd, exist_ok=True)

@@ -95,3 +95,10 @@ OpenTitan	default	hello	timeout		78234187889		41301280021	0	11.42	timeout; load 
 XuanTie-C910	default	hello	output-mismatch	10910740187	3880150911	5729907099	4976315808	1.69	1.37	stdout DIFFERS vs Verilator (perf run); post-hook failed; load 5.15/5.50/6.20
 XuanTie-C910	default	cmark	output-mismatch	105606147981	176080348075	173909744892	224990988546	47.3	61.31	stdout DIFFERS vs Verilator (perf run); post-hook failed; load 5.15/5.50/6.20
 XuanTie-C910	default	memcpy	output-mismatch	11645785089	205058925465	7826140621	262479681503	2.2	71.25	stdout DIFFERS vs Verilator (perf run); post-hook failed; load 5.15/5.50/6.20
+XiangShan	mini-chisel6	hello	timeout		3657442333		5845982998	0	1.6	timeout; load 6.14/7.97/8.98
+XiangShan	mini-chisel6	cmark	timeout		226093089878		358003579839	0	98.30000000000001	timeout; load 6.14/7.97/8.98
+XiangShan	mini-chisel6	microbench	timeout		270950624266		430805923009	0	119.04	timeout; load 6.14/7.97/8.98
+XiangShan	mini-chisel6	dhry	timeout		263579729955		416411858653	0	113.76	timeout; load 6.14/7.97/8.98
+BlackParrot	4x4	hello	pass	25214366825	28243479834	59400413194	29083806812	17.060000000000002	8.01	stdout identical vs Verilator (perf run); load 7.06/6.02/6.45
+BlackParrot	4x4	dhry	pass	157993287134	279267474662	355985381844	286458248401	98.35000000000001	78.43	stdout identical vs Verilator (perf run); load 7.06/6.02/6.45
+BlackParrot	4x4	cmark	pass	2224543440965	1088994829344	6851950109867	1120857833461	1883.38	310.68	stdout identical vs Verilator (perf run); load 7.06/6.02/6.45

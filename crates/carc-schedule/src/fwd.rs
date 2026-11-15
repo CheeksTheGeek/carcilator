@@ -104,7 +104,9 @@ fn sel_place(d: &Design, def: DefId, body: &Body, p: &Place) -> Option<(VarId, u
         Place::Var(x) => {
             let ty = d.defs[def].vars[*x].ty;
             match d.types.get(ty) {
-                Type::Bits { view: None, width, .. } => Some((*x, 0, *width)),
+                Type::Bits {
+                    view: None, width, ..
+                } => Some((*x, 0, *width)),
                 _ => None,
             }
         }
@@ -254,7 +256,11 @@ fn pure_body(body: &Body) -> bool {
         matches!(
             vd.op,
             Op::Read(Place::Var(_) | Place::Slice(..) | Place::Index(..))
-                | Op::Write { place: Place::Var(_), kind: WriteKind::Blocking, .. }
+                | Op::Write {
+                    place: Place::Var(_),
+                    kind: WriteKind::Blocking,
+                    ..
+                }
                 | Op::Const(_)
                 | Op::Un(..)
                 | Op::Bin(..)
@@ -652,11 +658,13 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 continue;
             }
             if observable(bv) {
-                *cen.entry("observable (port/public/forceable/init)").or_default() += 1;
+                *cen.entry("observable (port/public/forceable/init)")
+                    .or_default() += 1;
                 continue;
             }
             if bi.bits > 64 || !bits_ty(bi) || !plain_net(bi) {
-                *cen.entry("target wide / not a plain bit vector").or_default() += 1;
+                *cen.entry("target wide / not a plain bit vector")
+                    .or_default() += 1;
                 continue;
             }
             let unit = &a.defs[d.insts[ur.inst].def].units[ur.unit];
@@ -671,7 +679,11 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
             }
             let mut wrote = None;
             for vd in body.values.iter() {
-                if let Op::Write { place: Place::Var(x), value, .. } = &vd.op
+                if let Op::Write {
+                    place: Place::Var(x),
+                    value,
+                    ..
+                } = &vd.op
                     && *x == bv
                     && wrote.is_none()
                 {
@@ -689,7 +701,8 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 continue;
             };
             if winfo.width != binfo.width || winfo.four_state != binfo.four_state {
-                *cen.entry("four-state / width mismatch of the stored value").or_default() += 1;
+                *cen.entry("four-state / width mismatch of the stored value")
+                    .or_default() += 1;
                 continue;
             }
             let mut ps = Vec::new();
@@ -717,7 +730,9 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                                     && (plain_net(ci)
                                         || matches!(
                                             ci.var_kind,
-                                            Some(VarKind::Port { dir: PortDir::Input })
+                                            Some(VarKind::Port {
+                                                dir: PortDir::Input
+                                            })
                                         ))
                             });
                         if !ok {
@@ -726,7 +741,12 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                         }
                         nsrc += 1;
                         srcs.insert(var.index());
-                        segs.push(SelSeg { lo: pos, len, src: var.index(), src_lo: lo });
+                        segs.push(SelSeg {
+                            lo: pos,
+                            len,
+                            src: var.index(),
+                            src_lo: lo,
+                        });
                     }
                 }
             }
@@ -762,7 +782,11 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
             };
             *cen.entry(kind).or_default() += 1;
             if census && nsrc == 0 && std::env::var("CARC_FWD_CENSUS").is_ok_and(|v| v == "2") {
-                let ops: Vec<String> = body.values.iter().map(|vd| format!("{:?}", vd.op)).collect();
+                let ops: Vec<String> = body
+                    .values
+                    .iter()
+                    .map(|vd| format!("{:?}", vd.op))
+                    .collect();
                 eprintln!("fwd-body: {} <- {}", cell_name(bc), ops.join(" ; "));
             }
             if whole || merged.is_empty() {
@@ -811,7 +835,8 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                     continue;
                 }
                 if !class_ok(ru) || ru.flags.suspends || ru.flags.forks {
-                    *cen.entry("rejected: read by a dynamic / level / suspending unit").or_default() += 1;
+                    *cen.entry("rejected: read by a dynamic / level / suspending unit")
+                        .or_default() += 1;
                     good = false;
                     break;
                 }
@@ -848,7 +873,8 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
             let before = segs.len();
             segs.retain(|s| fan[&s.src] <= cap);
             if segs.len() < before {
-                *cen.entry("dropped: source with a large fan-out of selects").or_default() += 1;
+                *cen.entry("dropped: source with a large fan-out of selects")
+                    .or_default() += 1;
             }
             if segs.is_empty() {
                 continue;

@@ -4959,12 +4959,19 @@ impl<'a> Fast<'a> {
                 break;
             };
             let src = VarId::new(sg.src);
-            let Some(sw) = self.d.types.bits_info(self.d.defs[self.def].vars[src].ty).map(|i| i.width) else {
+            let Some(sw) = self
+                .d
+                .types
+                .bits_info(self.d.defs[self.def].vars[src].ty)
+                .map(|i| i.width)
+            else {
                 break;
             };
             let ok = match &l.root {
                 Root::Field(..) => nat_width(self.d, self.def, src) == Some(sw),
-                Root::QF(_, _, d) => quad_w(self.d, *d, src) == Some(sw) && xfwd_on() && !xfwd_unsafe(),
+                Root::QF(_, _, d) => {
+                    quad_w(self.d, *d, src) == Some(sw) && xfwd_on() && !xfwd_unsafe()
+                }
                 _ => false,
             };
             if !ok {

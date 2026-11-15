@@ -416,7 +416,10 @@ impl Fast<'_> {
                 let (wa, _, _) = self.qinfo(*a)?;
                 let x = self.qx(*a)?;
                 use carc_ir::UnOp::*;
+                let one_bit = wa == 1 && q1_bitwise();
                 let (e, from) = match op {
+                    // `!a` of one bit is `~a` (LRM 11.4.7: the same table; a Z reads X in both): the plane-closed form
+                    LogNot if one_bit => (format!("{x}.not()"), 1),
                     Neg => (format!("{x}.neg()"), wa),
                     Not => (format!("{x}.not()"), wa),
                     RedAnd => (format!("{x}.red_and()"), 1),
@@ -436,6 +439,19 @@ impl Fast<'_> {
                 let name = format!("{op:?}");
                 let m = wa.max(wb);
                 let e = match name.as_str() {
+                    // `a && b`, `a || b` of two one-bit operands are `a & b`, `a | b` (11.4.7, 11.4.8: operand truth is the bit,
+                    // the tables agree for 0, 1, X and Z read as X); `a == b` / `a != b` of two bits are `~^` / `^` (11.4.5: X when
+                    // either bit is unknown). The bitwise forms are the plane-closed ones: branch-free, no call.
+                    "LogAnd" | "LogOr" | "Eq" | "Ne" if wa == 1 && wb == 1 && q1_bitwise() => {
+                        let (x, y) = (self.qx(*a)?, self.qx(*b)?);
+                        let f = match name.as_str() {
+                            "LogAnd" => "and",
+                            "LogOr" => "or",
+                            "Eq" => "xnor",
+                            _ => "xor",
+                        };
+                        to_w(format!("{x}.{f}({y})"), 1)
+                    }
                     "Add" | "Sub" | "Mul" | "Div" | "Mod" | "And" | "Or" | "Xor" | "Xnor"
                     | "Eq" | "Ne" | "CaseEq" | "CaseNe" | "WildEq" | "WildNe" | "Lt" | "Le"
                     | "Gt" | "Ge" => {
@@ -2052,6 +2068,23 @@ impl Fast<'_> {
             XBranch::Else => else_,
             XBranch::Then => then_,
         };
+        // an X or Z condition goes to one of the two sides: one test of the value, not the three-way `truth()` (lane v9-sbody)
+        if q1_bitwise() {
+            return self.jstmt(&match x_is {
+                XBranch::Else => format!(
+                    "if {}.is_one() {{ {} }} else {{ {} }}",
+                    self.vn(cond),
+                    self.jleaf(then_),
+                    self.jleaf(else_)
+                ),
+                XBranch::Then => format!(
+                    "if {}.is_zero_known() {{ {} }} else {{ {} }}",
+                    self.vn(cond),
+                    self.jleaf(else_),
+                    self.jleaf(then_)
+                ),
+            });
+        }
         self.jstmt(&format!(
             "match {}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}",
             self.vn(cond),
@@ -2139,4 +2172,10 @@ fn quad_cells_build(cx: &crate::body::Cx<'_>, inst: usize) -> HashMap<usize, Cel
 /// `CARC_NO_QUAD` is set.
 pub(crate) fn no_quad() -> bool {
     std::env::var_os("CARC_NO_QUAD").is_some()
+}
+
+/// Are `&&`, `||`, `!`, `==` and `!=` of one-bit four-state operands emitted as the bitwise plane forms (lane v9-sbody)?
+/// `CARC_NO_Q1BIT=1` (generation time) keeps the logical methods.
+pub(crate) fn q1_bitwise() -> bool {
+    std::env::var_os("CARC_NO_Q1BIT").is_none()
 }

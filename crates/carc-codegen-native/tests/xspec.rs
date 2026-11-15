@@ -4895,3 +4895,31 @@ fn forwarded_selects_of_a_wide_source_keep_the_slice_marks_exact() {
     let out = fwdwake("xfwdwake_w2");
     assert!(out.contains("r=1001"), "{out}");
 }
+
+/// Lane v9-sbody: `&&`, `||`, `!`, `==` and `!=` of one-bit four-state operands are emitted as `and`, `or`, `not`, `xnor`, `xor` of the
+/// plane forms (the tables agree for 0, 1, X and Z, LRM 11.4.5 / 11.4.7 / 11.4.8; the logical methods branch on the X-ness of each operand
+/// and the bodies that use them were never plane-closed, so they were called out of line). Native equals the interpreter on every 0/1/X/Z
+/// combination of three inputs; the structural check (no `log_and(` / `log_or(` / `log_not(` and an `xnor(` in the generated source) is red
+/// with `CARC_NO_Q1BIT=1`.
+#[test]
+fn one_bit_logical_operators_are_the_bitwise_plane_forms() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_q1bit", "q1_on", &[]);
+    let off = run_with_switches("xspec_q1bit", "q1_off", &[("CARC_NO_Q1BIT", "1")]);
+    let logical = |s: &str| {
+        s.matches(".log_and(").count()
+            + s.matches(".log_or(").count()
+            + s.matches(".log_not(").count()
+    };
+    assert_eq!(
+        logical(&on),
+        0,
+        "a one-bit logical operator still calls the logical method"
+    );
+    assert!(on.contains(".xnor("), "no one-bit == became xnor");
+    assert!(
+        logical(&off) > 0,
+        "CARC_NO_Q1BIT=1 does not return to the logical methods"
+    );
+    assert!(!off.contains(".xnor("), "CARC_NO_Q1BIT=1 still emits xnor");
+}

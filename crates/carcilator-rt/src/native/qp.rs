@@ -532,6 +532,11 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     pub fn is_one(self) -> bool {
         !self.v.andn(self.u).is_zero()
     }
+    /// Is every bit a known 0 (the value `truth()` calls `Bit::Zero`)?
+    #[inline(always)]
+    pub fn is_zero_known(self) -> bool {
+        self.v.or(self.u).is_zero()
+    }
     /// The vector (for the operations and the formatting that stay on `BitVec`).
     pub fn to_bv(self) -> BitVec {
         let k = W.div_ceil(64).max(1) as usize;
@@ -620,13 +625,13 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     pub fn red_and(self) -> B1 {
         let any_zero = W > 0 && !self.v.not().andn(self.u).and(Self::m()).is_zero();
         let unk = !self.u.is_zero();
-        bit1(!any_zero && !unk, !any_zero && unk)
+        bit1(!any_zero & !unk, !any_zero & unk)
     }
     #[inline(always)]
     pub fn red_or(self) -> B1 {
         let one = self.is_one();
         let unk = !self.u.is_zero();
-        bit1(one, !one && unk)
+        bit1(one, !one & unk)
     }
     #[inline(always)]
     pub fn red_xor(self) -> B1 {
@@ -637,7 +642,7 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     pub fn log_not(self) -> B1 {
         let one = self.is_one();
         let unk = !self.u.is_zero();
-        bit1(!one && !unk, !one && unk)
+        bit1(!one & !unk, !one & unk)
     }
 
     // ---- binary (both operands of the type) -------------------------------------------------
@@ -812,20 +817,22 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     #[inline(always)]
     fn tv(self) -> (bool, bool) {
         let one = self.is_one();
-        (one, !one && !self.u.is_zero())
+        (one, !one & !self.u.is_zero())
     }
     /// `a && b` (the operands need not have the same type: use [`Qn::tr`]).
     #[inline(always)]
     pub fn log_and<U: Pl, const W2: u32>(self, b: Qn<U, W2>) -> B1 {
         let ((ao, au), (bo, bu)) = (self.tv(), b.tv());
-        let zero = (!ao && !au) || (!bo && !bu);
-        bit1(ao && bo, !zero && !(ao && bo))
+        // (non-short-circuit `&` / `|` on the flags: the operands are data-dependent X/known mixes, a branch per test mispredicts)
+        let zero = (!ao & !au) | (!bo & !bu);
+        let one = ao & bo;
+        bit1(one, !zero & !one)
     }
     #[inline(always)]
     pub fn log_or<U: Pl, const W2: u32>(self, b: Qn<U, W2>) -> B1 {
         let ((ao, au), (bo, bu)) = (self.tv(), b.tv());
-        let one = ao || bo;
-        bit1(one, !one && (au || bu))
+        let one = ao | bo;
+        bit1(one, !one & (au | bu))
     }
     /// `a -> b`.
     #[inline(always)]
@@ -1094,10 +1101,16 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     /// `c ? a : b` (the arms have the result type); an unknown condition merges per bit (11.4.11).
     #[inline(always)]
     pub fn mux<C: Pl, const WC: u32>(c: Qn<C, WC>, a: Self, b: Self) -> Self {
-        if c.is_one() {
+        // a known select (the common case) picks an arm by a conditional move per plane, not a data-dependent branch; an unknown one
+        // takes the branches of the merge (a persistent X goes the same way every time)
+        let one = c.is_one();
+        if c.u.is_zero() {
+            Qn {
+                v: if one { a.v } else { b.v },
+                u: if one { a.u } else { b.u },
+            }
+        } else if one {
             a
-        } else if c.u.is_zero() {
-            b
         } else {
             let u = a.v.xor(b.v).or(a.u.xor(b.u)).or(a.u).and(Self::m());
             Qn { v: a.v.andn(u), u }

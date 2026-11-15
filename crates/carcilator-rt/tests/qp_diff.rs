@@ -191,6 +191,16 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
         );
         assert_eq!(a.truth(), ba.truth(), "truth {ba}");
         assert_eq!(a.is_one(), ba.truth() == Bit::One);
+        assert_eq!(a.is_zero_known(), ba.truth() == Bit::Zero);
+        if W == 1 {
+            // lane v9-sbody: the one-bit logical operators are the bitwise plane forms (Z reads as X in both)
+            let (la, lb) = (a.ext::<u8, 1>(), b.ext::<u8, 1>());
+            assert_eq!(la.log_and(lb), la.and(lb), "&& of bits {ba} {bb}");
+            assert_eq!(la.log_or(lb), la.or(lb), "|| of bits {ba} {bb}");
+            assert_eq!(la.log_not(), la.not(), "! of a bit {ba}");
+            assert_eq!(la.eq(lb), la.xnor(lb), "== of bits {ba} {bb}");
+            assert_eq!(la.ne(lb), la.xor(lb), "!= of bits {ba} {bb}");
+        }
         // select (in range, partly outside, negative), extract at an unknown offset
         let lsb = (r.next() % (u64::from(W) + 40)) as i64 - 20;
         let cases: [(i64, u32); 4] = [(lsb, 1), (lsb, 5), (lsb, 33), (lsb, 130)];

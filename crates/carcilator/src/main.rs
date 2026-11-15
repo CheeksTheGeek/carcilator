@@ -37,6 +37,12 @@ fn finish(opts: &Options, args: &[String], code: i32) -> ! {
 
 fn main() {
     stats::init();
+    // The elaboration, analysis and scheduling passes run per definition on rayon workers, whose
+    // default 2 MiB stack is far smaller than the main thread's: a deep (but iteratively
+    // lowered) shape must not depend on which thread a definition lands on. Virtual memory only.
+    let _ = rayon::ThreadPoolBuilder::new()
+        .stack_size(256 << 20)
+        .build_global();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--carc-lib-build") {
         std::process::exit(carcilator::libcreate::lib_build_main(&args));

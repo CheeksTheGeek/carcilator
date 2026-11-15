@@ -26,6 +26,7 @@ carc-opt.workspace = true
 carc-codegen-rust.workspace = true
 carc-codegen-native.workspace = true
 carc-ir.workspace = true
+rayon = "1.12"
 carcilator-rt.workspace = true
 test-regress-rs.workspace = true
 carcilator-dpi.workspace = true

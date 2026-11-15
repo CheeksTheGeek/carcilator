@@ -1101,17 +1101,19 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     /// `c ? a : b` (the arms have the result type); an unknown condition merges per bit (11.4.11).
     #[inline(always)]
     pub fn mux<C: Pl, const WC: u32>(c: Qn<C, WC>, a: Self, b: Self) -> Self {
-        // one test for the unknown select (a branch that goes the same way for a persistent X), the known choice of an arm is a
-        // conditional move per plane (a data-dependent select was two branches)
+        // a known select (the common case) picks an arm by a conditional move per plane, not a data-dependent branch; an unknown one
+        // takes the branches of the merge (a persistent X goes the same way every time)
         let one = c.is_one();
-        if !one & !c.u.is_zero() {
-            let u = a.v.xor(b.v).or(a.u.xor(b.u)).or(a.u).and(Self::m());
-            Qn { v: a.v.andn(u), u }
-        } else {
+        if c.u.is_zero() {
             Qn {
                 v: if one { a.v } else { b.v },
                 u: if one { a.u } else { b.u },
             }
+        } else if one {
+            a
+        } else {
+            let u = a.v.xor(b.v).or(a.u.xor(b.u)).or(a.u).and(Self::m());
+            Qn { v: a.v.andn(u), u }
         }
     }
     /// `ops::index`: the value as an index, `None` when it has unknown bits or does not fit.

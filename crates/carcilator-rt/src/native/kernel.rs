@@ -3045,13 +3045,13 @@ impl<W> Kernel<W> {
         best
     }
 
-    /// The time of the earliest timed entry, and the clock generator that is the only entry due at that time
-    /// (one pass over the generators, one look at the heap).
+    /// The time of the earliest timed entry, and the clock generator that is first among the only entries due at that
+    /// time (one pass over the generators, one look at the heap); `true`: other generators are due then too.
     #[inline]
-    fn next_step(&self) -> (Option<u64>, Option<usize>) {
+    fn next_step(&self) -> (Option<u64>, Option<usize>, bool) {
         let h = self.timeq.peek().map(|e| e.t);
         if !self.tick_step {
-            return (self.peek_time(), None);
+            return (self.peek_time(), None, false);
         }
         let mut best = (u64::MAX, u64::MAX, usize::MAX);
         let mut tie = false;
@@ -3064,14 +3064,17 @@ impl<W> Kernel<W> {
                 tie = false;
             } else if t.at == best.0 {
                 tie = true;
+                if t.seq < best.1 {
+                    best = (t.at, t.seq, i);
+                }
             }
         }
         if best.2 == usize::MAX {
-            return (h, None);
+            return (h, None, false);
         }
         match h {
-            Some(h) if h <= best.0 => (Some(h), None),
-            _ => (Some(best.0), if tie { None } else { Some(best.2) }),
+            Some(h) if h <= best.0 => (Some(h), None, false),
+            _ => (Some(best.0), Some(best.2), tie),
         }
     }
 
@@ -4034,7 +4037,7 @@ impl<W> Kernel<W> {
             // A step whose only event is one clock generator's toggle (nothing else is due, every
             // region is empty, no Preponed process, no pending guard): the toggle runs at once,
             // as the first item popped from the empty Active region would (LRM 4.4, 4.5).
-            let (next, lone) = self.next_step();
+            let (next, lone, tie) = self.next_step();
             let Some(t) = next else {
                 break;
             };
@@ -4045,6 +4048,21 @@ impl<W> Kernel<W> {
             {
                 self.preponed_for = Some(t);
                 self.ticks[i].at = u64::MAX;
+                if tie {
+                    // the other generators due now run next, ahead of anything the first toggle woke, in their
+                    // insertion order (the Active region would hold them in that order behind it)
+                    let mut rest: smallvec::SmallVec<[(u64, u32); 4]> = smallvec::SmallVec::new();
+                    for (j, tk) in self.ticks.iter_mut().enumerate() {
+                        if tk.at == t {
+                            tk.at = u64::MAX;
+                            rest.push((tk.seq, j as u32));
+                        }
+                    }
+                    rest.sort_unstable();
+                    for &(_, j) in rest.iter().rev() {
+                        self.active.push_front(Item::Tick(j));
+                    }
+                }
                 self.tick_steps += 1;
                 self.in_tick = true;
                 self.exec_tick(w, i as u32);

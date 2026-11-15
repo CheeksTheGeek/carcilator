@@ -75,3 +75,6 @@ needed. (E902, qerv, C906 and the other designs were not generated.)
 * The analysis' reads also feed `exposed` (the redo analysis, `var_set(&unit.reads)`) at the variable level, which still names `b`, not `a`.
   It was not part of this brief and no reducer was built for it; forwarding already requires that the reader write none of the cells the reads
   end at (`fwd.rs`), which is the condition that analysis needs.
+* Verification scope (speed override): fmt, clippy `-D warnings` on carc-codegen-native, and the 12 xspec tests about forwarding, slices, field-grain
+  guards and guard reducers with `CARC_XB_CHECK=1` (all pass, with the 3 new ones). The full 210-test xspec run was started and cut at 55 passed / 0 failed
+  because it needs over an hour on 8 CPUs.

@@ -1001,19 +1001,19 @@ pub fn qsel_wide_pl(v: &[u64], u: &[u64], w: u32, lsb: i64, width: u32) -> BitVe
     let k = v.len();
     if width > 0 && lsb >= 0 && lsb as u64 + u64::from(width) <= u64::from(w) {
         let n = (width as usize).div_ceil(64);
-        let (mut rv, mut ru) = (vec![0u64; n], vec![0u64; n]);
+        // the result is built in place (`set_limb` clears the bits past the width): no limb `Vec` between
+        let mut r = BitVec::zero(width);
+        let (q, sh) = (lsb as usize / 64, (lsb as usize % 64) as u32);
         for i in 0..n {
-            let o = lsb as usize + 64 * i;
-            let (l, sh) = (o / 64, (o % 64) as u32);
+            let l = q + i;
             let (mut a, mut b) = (v[l] >> sh, u[l] >> sh);
             if sh > 0 && l + 1 < k {
                 a |= v[l + 1] << (64 - sh);
                 b |= u[l + 1] << (64 - sh);
             }
-            rv[i] = a;
-            ru[i] = b;
+            r.set_limb(i, a, b);
         }
-        return BitVec::from_planes(width, &rv, &ru);
+        return r;
     }
     bvq_wide_pl(w, v, u).sel(lsb, width)
 }

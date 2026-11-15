@@ -5215,3 +5215,30 @@ fn four_state_variables_and_array_elements_past_the_old_width_limits_are_native(
         "no native 524288-bit field in the source"
     );
 }
+
+/// Lane v9-calperf: a process that suspends reads a split wide four-state variable only to select from it (a 12 818-bit bus,
+/// Caliptra's assertion processes: 35 % of its instructions were the copies of the bus and of the 12 288-bit window): the selects read the
+/// planes in place (`qsel_wide_pl`), a select of a select is one window, a select past its window reads X. `CARC_NO_LAZY_QWIN=1` keeps the
+/// copies (the source check is red). Native equals the interpreter with X and Z in the bus.
+#[test]
+fn selects_of_a_wide_four_state_variable_read_the_planes_in_place() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_qwin", "qwin_on", &[]);
+    assert!(
+        on.contains("qsel_wide_pl(&w.sd.g") || on.contains("qsel_wide_pl(&w.sd.qv"),
+        "no select reads the planes of the bus in place: {}",
+        {
+            let ls: Vec<&str> = on.lines().collect();
+            let at = ls
+                .iter()
+                .position(|l| l.contains("assert_ctl_get"))
+                .unwrap_or(0);
+            ls[at.saturating_sub(45)..at].join("\n")
+        }
+    );
+    let off = run_with_switches("xspec_qwin", "qwin_off", &[("CARC_NO_LAZY_QWIN", "1")]);
+    assert!(
+        !off.contains("qsel_wide_pl(&w.sd."),
+        "CARC_NO_LAZY_QWIN=1 still emits the windows"
+    );
+}

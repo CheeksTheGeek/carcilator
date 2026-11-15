@@ -4894,7 +4894,7 @@ fn plan_with(
                     }
                 }
             }
-            fields.push_str("    pub dq: Vec<(u32, u64, u128)>,\n");
+            fields.push_str("    pub dq: Vec<(u32, u64, u128, u128)>,\n");
             inits.push_str("            dq: Vec::new(),\n");
             fields.push_str(
                 "    pub init_done: bool,\n    pub rp0: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n    pub cfire: bool,\n",
@@ -14018,10 +14018,35 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // bits and tells the readers as an event-driven store of a native variable does (waiters
         // of the kernel, the static part's dirty list), only when the value changed.
         let mut disp = String::from(
-            "pub(crate) fn dly_dispatch(site: u32, w: &mut World, k: &mut Kernel<World>, v: u128) {\n    match site {\n",
+            "pub(crate) fn dly_dispatch(site: u32, w: &mut World, k: &mut Kernel<World>, v: u128, x: u128) {\n    match site {\n",
         );
         let mut fns = String::new();
         for (i, st) in dly_sites.iter().enumerate() {
+            if st.quad {
+                // a whole narrow two-plane variable: the packed field (the split-plane rewrite of
+                // `qsplit.rs` turns the accesses into the planes), the waiters told with both planes
+                let _ = writeln!(disp, "        {i} => dly_{i}(w, k, v, x),");
+                let t = crate::fast::ty(2 * st.rw);
+                let dirty = if inputs.contains(&st.v) {
+                    format!("        k.dirty_in({});\n", st.v)
+                } else {
+                    String::new()
+                };
+                let np = if st.np {
+                    format!("        s.np{v} = s.v{v};\n", v = st.v)
+                } else {
+                    String::new()
+                };
+                let _ = write!(
+                    fns,
+                    "#[inline(never)]\nfn dly_{i}(w: &mut World, k: &mut Kernel<World>, nvu: u128, nxu: u128) {{\n    let s = &mut w.sd;\n    let old = {x};\n    {x} = (nvu as {t}) | ((nxu as {t}) << {rw});\n    if {x} != old {{\n        if k.watched({v}) {{ {notify} }}\n{np}{dirty}    }}\n}}\n\n",
+                    x = st.x,
+                    rw = st.rw,
+                    v = st.v,
+                    notify = crate::fast::qf_notify(st.v as u32, st.rw, &st.x),
+                );
+                continue;
+            }
             let _ = writeln!(disp, "        {i} => dly_{i}(w, k, v),");
             let stmt = crate::fast::bits_stmt(
                 &st.x,

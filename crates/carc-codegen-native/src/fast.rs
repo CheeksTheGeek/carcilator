@@ -1699,6 +1699,11 @@ pub(crate) struct DlySite {
     pub off: i64,
     pub w: u32,
     pub rw: u32,
+    /// A whole narrow two-plane variable (`rw` bits, packed field `s.v<N>`): the queue carries the
+    /// value plane and the unknown plane (lane v9-e203d).
+    pub quad: bool,
+    /// The variable is told to the kernel's told-copy (`s.np<N>`) as a store of a process would.
+    pub np: bool,
 }
 
 thread_local! {
@@ -3393,6 +3398,13 @@ impl<'a> Fast<'a> {
                 .dly_vars
                 .as_ref()
                 .is_some_and(|s| s.contains(&(pre, v))),
+            Ok(Loc {
+                root: Root::QF(pre, v, _),
+                ..
+            }) if std::env::var_os("CARC_NO_DLY_QUAD").is_none() => self
+                .dly_vars
+                .as_ref()
+                .is_some_and(|s| s.contains(&(pre, v))),
             _ => false,
         }
     }
@@ -3413,10 +3425,16 @@ impl<'a> Fast<'a> {
         if self.proc.is_some() || self.fsig.is_some() || self.st != "s" || self.pure_state {
             return unsup("delayed non-blocking write outside a static unit");
         }
-        if matches!(place, Place::Concat(_)) || self.is_q(value) {
+        if matches!(place, Place::Concat(_)) {
             return unsup("delayed non-blocking write of a concatenation or four-state value");
         }
         let l = self.resolve(place)?;
+        if matches!(l.root, Root::QF(..)) && std::env::var_os("CARC_NO_DLY_QUAD").is_none() {
+            return self.emit_delayed_nba_q(&l, value, delay, tf);
+        }
+        if self.is_q(value) {
+            return unsup("delayed non-blocking write of a concatenation or four-state value");
+        }
         let Root::Field(pre, v, o) = l.root.clone() else {
             return unsup("delayed non-blocking write to something other than a native scalar");
         };
@@ -3437,7 +3455,27 @@ impl<'a> Fast<'a> {
         };
         let (vw, val) = (self.vw(value)?.0, self.vn(value));
         let nv = conv(&val, vw, l.w);
-        let ticks = match delay {
+        let ticks = self.dly_ticks(delay, tf)?;
+        let site = DLY_SITES.with(|c| {
+            let mut c = c.borrow_mut();
+            c.push(DlySite {
+                v,
+                x: self.root_expr(&l.root, false),
+                off,
+                w: l.w,
+                rw: l.root_w,
+                quad: false,
+                np: false,
+            });
+            c.len() - 1
+        });
+        let _ = writeln!(self.out, "s.dq.push(({site}u32, {ticks}, ({nv}) as u128, 0u128));");
+        Ok(())
+    }
+
+    /// The delay of a delayed non-blocking write in kernel ticks, as an expression.
+    fn dly_ticks(&mut self, delay: Option<ValueId>, tf: u64) -> Res<String> {
+        Ok(match delay {
             None => "0u64".to_string(),
             Some(dv) => {
                 if self
@@ -3459,19 +3497,69 @@ impl<'a> Fast<'a> {
                     format!("u64::try_from({n}).unwrap_or(0).saturating_mul({tf}u64)")
                 }
             }
+        })
+    }
+
+    /// `place <= #delay value` of a whole narrow two-plane variable (the flops of an X-live cone,
+    /// RTLMeter E203 `default`): the queue carries the value plane and the unknown plane, and the
+    /// landing stores the packed field and tells the readers as the continuation of a split unit
+    /// does (`store_qf_proc`). `CARC_NO_DLY_QUAD=1` (generation time) refuses it again.
+    fn emit_delayed_nba_q(
+        &mut self,
+        l: &Loc,
+        value: ValueId,
+        delay: Option<ValueId>,
+        tf: u64,
+    ) -> Res<()> {
+        let Root::QF(pre, v, o) = l.root.clone() else {
+            return unsup("not a two-plane variable");
         };
+        if pre != "s" || is_forced_native(o.index(), v) || l.root_w > MAX_QUAD {
+            return unsup("delayed non-blocking write to a forced, child or wide variable");
+        }
+        if !(matches!(l.off, Off::Const(0)) && l.w == l.root_w) {
+            return unsup("delayed non-blocking write to part of a four-state variable");
+        }
+        if self.direct.iter().any(|(p, i, _)| *p == pre && *i == v)
+            || self.sunk.contains(&(pre.clone(), v))
+            || self.inplace.contains(&(pre.clone(), v))
+            || self.qin.contains(&(pre.clone(), v))
+        {
+            return unsup("delayed non-blocking write to a direct target");
+        }
+        self.plan_dly();
+        if self.dly_bad.contains(&(pre.clone(), v)) {
+            return unsup("variable written with a delay and in another way by one unit");
+        }
+        let qw = l.root_w;
+        // the value and unknown planes of the written value, as the bits of the variable
+        let planes = if xfast() || !self.quad {
+            // a fast body: every input is known
+            let vw = self.vw(value)?.0;
+            let nv = conv(&self.vn(value), vw, qw);
+            format!("(({nv}) as u128, 0u128)")
+        } else {
+            let q = self.sq(&quad::QSrc::Val(value), qw)?;
+            format!("{{ let qq = {q}; (qq.v as u128, qq.u as u128) }}")
+        };
+        let ticks = self.dly_ticks(delay, tf)?;
         let site = DLY_SITES.with(|c| {
             let mut c = c.borrow_mut();
             c.push(DlySite {
                 v,
                 x: self.root_expr(&l.root, false),
-                off,
-                w: l.w,
-                rw: l.root_w,
+                off: 0,
+                w: qw,
+                rw: qw,
+                quad: true,
+                np: np_synced(o.index(), v),
             });
             c.len() - 1
         });
-        let _ = writeln!(self.out, "s.dq.push(({site}u32, {ticks}, ({nv}) as u128));");
+        let _ = writeln!(
+            self.out,
+            "{{ let (pv, px) = {planes}; s.dq.push(({site}u32, {ticks}, pv, px)); }}"
+        );
         Ok(())
     }
 
@@ -6397,7 +6485,9 @@ impl<'a> Fast<'a> {
                 if self.quad
                     && !xfast()
                     && let Some((src, qw)) = self.lazy_wq.get(value).cloned()
+                    && !matches!(kind, WriteKind::NonBlocking { delay: Some(_) })
                     && !matches!(place, Place::Concat(_))
+                    && !self.dly_target(place)
                     && let Ok(l) = self.resolve(place)
                     && matches!(l.root, Root::QF(..))
                     && l.root_w == qw

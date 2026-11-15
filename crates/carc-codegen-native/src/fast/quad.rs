@@ -1331,7 +1331,7 @@ impl Fast<'_> {
     }
 
     /// The `Qn` of a store source fitted to `w <= QMAX` bits.
-    fn sq(&self, s: &QSrc, w: u32) -> Res<String> {
+    pub(super) fn sq(&self, s: &QSrc, w: u32) -> Res<String> {
         match s {
             QSrc::Val(v) => self.qx_fit(*v, w),
             QSrc::Bv(e) => Ok(format!("{}::from_bv(&ops::fit({e}, {w}, true))", qpath(w))),

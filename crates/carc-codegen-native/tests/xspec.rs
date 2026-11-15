@@ -144,6 +144,33 @@ fn four_state_clock_generator_is_a_tick() {
     );
 }
 
+/// Delayed non-blocking writes (`q <= #d v`) of two-plane variables are queued with both planes
+/// (`s.dq`, lane v9-e203d): native equals the interpreter (X-present bitmap checked), the flops stay
+/// static units, and with `CARC_NO_DLY_QUAD=1` (the old refusal) they go back to the event kernel.
+#[test]
+fn delayed_flops_of_two_plane_variables_are_static() {
+    let _env = env_lock();
+    let got = reducer_locked("xspec_dly_flops", true);
+    assert!(got.contains("q5=") && got.contains('z'), "{got}");
+    let (on_static, on_dyn) = (last_static_units(), last_dynamic_units());
+    assert!(
+        last_source().contains("s.dq.push"),
+        "no delayed write was queued by a static unit"
+    );
+    unsafe { std::env::set_var("CARC_NO_DLY_QUAD", "1") };
+    let off = reducer_locked("xspec_dly_flops", true);
+    unsafe { std::env::remove_var("CARC_NO_DLY_QUAD") };
+    assert_eq!(got, off, "the off switch changes the output");
+    assert!(
+        last_dynamic_units() > on_dyn && last_static_units() < on_static,
+        "CARC_NO_DLY_QUAD=1 must give back the event-driven flops: {}/{} vs {}/{}",
+        last_static_units(),
+        last_dynamic_units(),
+        on_static,
+        on_dyn
+    );
+}
+
 #[test]
 fn x_before_reset() {
     reducer("xspec_x_before_reset", true);

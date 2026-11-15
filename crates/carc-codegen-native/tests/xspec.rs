@@ -3161,7 +3161,11 @@ fn a_backward_edge_is_decided_by_bits_not_by_variable() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/backedge.sv");
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
-    assert!(want.1.contains("l=10") && want.1.contains("l=01"), "the latch never settled: {}", want.1);
+    assert!(
+        want.1.contains("l=10") && want.1.contains("l=01"),
+        "the latch never settled: {}",
+        want.1
+    );
     let dir = std::env::temp_dir().join(format!("backedge-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let mut runs = Vec::new();
@@ -3178,7 +3182,10 @@ fn a_backward_edge_is_decided_by_bits_not_by_variable() {
             std::env::remove_var("CARC_PROF_CL");
             std::env::remove_var("CARC_NO_BACKEDGE");
         }
-        assert_eq!(want, got, "native (bit-level backward edges {bits}) differs from the interpreter");
+        assert_eq!(
+            want, got,
+            "native (bit-level backward edges {bits}) differs from the interpreter"
+        );
         runs.push(cluster_runs_of(&dir.join(format!("prof_{bits}.counts"))));
     }
     // the checking build (`CARC_BACKEDGE_CHECK=1`) runs the clusters that lost their variable-level edge twice and aborts when the

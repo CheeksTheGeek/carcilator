@@ -256,6 +256,7 @@ dependencies = [
  "carcilator-rt",
  "carcilator-trace",
  "getrandom",
+ "rayon",
  "sha2",
  "sv-lang",
  "test-regress-rs",

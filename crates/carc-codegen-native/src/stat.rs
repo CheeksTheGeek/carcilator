@@ -4928,7 +4928,9 @@ fn plan_with(
                         let _ = writeln!(inits, "            v{i}: vec![{einit}; {}],", a.len);
                     }
                 }
-                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) || (def == top_def && crate::fast::qloc_has(i)) {
+                if nba_vars.get(&di).is_some_and(|s| s.contains(&i))
+                    || (def == top_def && crate::fast::qloc_has(i))
+                {
                     // wide elements queue (position, value, mask) as limb arrays
                     let t = tyd(a.ew);
                     let _ = writeln!(fields, "    pub q{i}: Vec<(usize, {t}, {t})>,");
@@ -5015,7 +5017,9 @@ fn plan_with(
                 } else {
                     let _ = writeln!(inits, "            v{i}: {init},");
                 }
-                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) || (def == top_def && crate::fast::qloc_has(i)) {
+                if nba_vars.get(&di).is_some_and(|s| s.contains(&i))
+                    || (def == top_def && crate::fast::qloc_has(i))
+                {
                     match qwi.filter(|qw| crate::fast::nshadow_split(*qw)) {
                         // the shadow of a narrow two-plane variable is two fields like the variable: the value
                         // plane `nv<i>` and the unknown plane `nx<i>` (last in the struct)

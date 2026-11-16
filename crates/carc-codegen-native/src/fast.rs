@@ -3501,7 +3501,8 @@ impl<'a> Fast<'a> {
                         }
                         _ => {
                             if let Some(k) = key(self, place) {
-                                if !matches!(self.resolve(place), Ok(Loc { off: Off::Const(0), w, root_w, .. }) if w == root_w) {
+                                if !matches!(self.resolve(place), Ok(Loc { off: Off::Const(0), w, root_w, .. }) if w == root_w)
+                                {
                                     hard.insert(k.clone());
                                     ok.remove(&k);
                                 }
@@ -3586,9 +3587,6 @@ impl<'a> Fast<'a> {
                     qloc_note(k.1);
                 }
             }
-        }
-        if std::env::var_os("CARC_DQ_DEBUG").is_some() {
-            eprintln!("DQDBG ok {} hard {} qloc {:?} cand {}", ok.len(), hard.len(), self.qloc.len(), self.direct_q.len());
         }
         self.qin = ok;
     }
@@ -5878,7 +5876,10 @@ impl<'a> Fast<'a> {
         if nba && !wnba && whole && !self.quad {
             // a target the unit reads and stores in place at its returns: the value goes to a local, the reads see the old value
             let t = ty(qw);
-            return Ok(format!("lv{v} = ({}) as {t}; lw{v} = true;\n", conv(val, vw, w)));
+            return Ok(format!(
+                "lv{v} = ({}) as {t}; lw{v} = true;\n",
+                conv(val, vw, w)
+            ));
         }
         let x = self.root_expr(&l.root, nba);
         if !nba {
@@ -9065,7 +9066,11 @@ impl<'a> Fast<'a> {
             if self.quad {
                 let _ = writeln!(text, "{pre}.n{v} = {pre}.v{v};");
             } else if let Some(qw) = quad_w(self.d, self.def, carc_ir::VarId::new(*v)) {
-                let _ = writeln!(text, "let mut lv{v}: {} = 0; let mut lw{v} = false;", ty(qw));
+                let _ = writeln!(
+                    text,
+                    "let mut lv{v}: {} = 0; let mut lw{v} = false;",
+                    ty(qw)
+                );
             }
         }
         for (pre, v, w) in &self.direct {

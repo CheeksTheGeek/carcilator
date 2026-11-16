@@ -6190,12 +6190,19 @@ fn self_reading_nba_targets_are_stored_in_place_through_a_local() {
     let got = run_generated(&d, name);
     let on = last_source().matches("lw").count();
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    for (k, v) in [("CARC_NO_DQ_LOCAL", "1"), ("CARC_NO_XARM_CX", "1"), ("CARC_XARM_OPS", "1")] {
+    for (k, v) in [
+        ("CARC_NO_DQ_LOCAL", "1"),
+        ("CARC_NO_XARM_CX", "1"),
+        ("CARC_XARM_OPS", "1"),
+    ] {
         unsafe { std::env::set_var(k, v) };
         let g = run_generated(&d, &format!("{name}_{k}"));
         let src = last_source();
         unsafe { std::env::remove_var(k) };
-        assert_eq!(want, g, "{name}: native with {k}=1 differs from the interpreter");
+        assert_eq!(
+            want, g,
+            "{name}: native with {k}=1 differs from the interpreter"
+        );
         if k == "CARC_NO_DQ_LOCAL" {
             assert!(
                 on > src.matches("lw").count(),
@@ -6204,5 +6211,9 @@ fn self_reading_nba_targets_are_stored_in_place_through_a_local() {
         }
     }
     unsafe { std::env::remove_var("CARC_XB_CHECK") };
-    assert!(got.1.contains('x'), "{name}: no X in the output:\n{}", got.1);
+    assert!(
+        got.1.contains('x'),
+        "{name}: no X in the output:\n{}",
+        got.1
+    );
 }

@@ -7113,9 +7113,7 @@ fn plan_with(
             && fast_marks.borrow().contains(&v)
     };
     let wrap_snap = |v: usize| -> String {
-        if wrap_w(v) {
-            format!("let bq{v} = s.qv{v}; ")
-        } else if wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get()) {
+        if wrap_w(v) || (wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get())) {
             format!("let bq{v} = s.qv{v}; ")
         } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();

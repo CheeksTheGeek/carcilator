@@ -4431,7 +4431,10 @@ fn the_x_free_arm_of_a_wide_output_compares_the_value_plane_alone() {
         "{name}: no unknown value in the output:\n{}",
         got.1
     );
-    assert!(on > off, "no value-plane compare of a wide output: {on} with the rule, {off} without");
+    assert!(
+        on > off,
+        "no value-plane compare of a wide output: {on} with the rule, {off} without"
+    );
 }
 
 /// lane v9-c906c: the X-free copies of the arms of whole dispatch bits (`arm_bit_guard`) share a code budget (`CARC_XARM_BIT_BUDGET`

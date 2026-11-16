@@ -405,6 +405,11 @@ fn asynchronous_reset_from_x_at_time_zero() {
         out.contains("t=15 a=0111 b=0111 c=0111 d=xxxx"),
         "unexpected reset states:\n{out}"
     );
+    // (a) is a net that settles to a known 0: the z -> 0 edge of time 0 (lane v9-t0e) resets it before the first clock
+    assert!(
+        out.contains("t=1 a=0111 b=0111 c=xxxx d=xxxx"),
+        "(a) must reset at time 0:\n{out}"
+    );
 }
 
 #[test]

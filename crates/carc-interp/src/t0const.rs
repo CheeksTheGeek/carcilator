@@ -58,6 +58,7 @@ pub struct SettledConst<'a> {
     excluded: HashSet<usize>,
     memo: HashMap<usize, Option<BitVec>>,
     busy: HashSet<usize>,
+    forced: Option<HashSet<usize>>,
 }
 
 impl<'a> SettledConst<'a> {
@@ -81,11 +82,15 @@ impl<'a> SettledConst<'a> {
             excluded,
             memo: HashMap::new(),
             busy: HashSet::new(),
+            forced: None,
         }
     }
 
     /// Bit 0 of the constant the cell settles to, or `None` when it is not a settled constant.
     pub fn bit0(&mut self, cell: usize) -> Option<u8> {
+        if !self.starts_unknown(cell) {
+            return None;
+        }
         let v = self.value(cell)?;
         Some(u8::from(v.bit(0) == crate::bitvec::Bit::One))
     }
@@ -104,38 +109,87 @@ impl<'a> SettledConst<'a> {
         r
     }
 
-    fn compute(&mut self, cell: usize) -> Option<BitVec> {
-        let (d, an) = (self.d, self.an);
-        let g = &an.global;
-        if self.excluded.contains(&cell) || cell >= g.cells.len() {
+    /// The variable of a cell, when it is one of an instance.
+    fn var_of(&self, cell: usize) -> Option<(&'a carc_ir::Var, carc_ir::InstId)> {
+        if cell >= self.an.global.cells.len() {
             return None;
         }
-        let cid = carc_analyze::global::CellId::new(cell);
-        let info = &g.cells[cid];
-        let carc_analyze::global::CellKind::Var(inst, var) = info.kind else {
+        let carc_analyze::global::CellKind::Var(inst, var) =
+            self.an.global.cells[carc_analyze::global::CellId::new(cell)].kind
+        else {
             return None;
         };
-        let v = &d.defs[d.insts[inst].def].vars[var];
-        let ok_kind = match &v.kind {
+        Some((&self.d.defs[self.d.insts[inst].def].vars[var], inst))
+    }
+
+    /// Does the cell start at z or x, so that the constant arrives as an edge? A net or port does; a variable only
+    /// without an initialiser (6.8: an initialised variable already holds its value when the processes start).
+    fn starts_unknown(&self, cell: usize) -> bool {
+        let Some((v, _)) = self.var_of(cell) else {
+            return false;
+        };
+        let ok = match &v.kind {
             VarKind::Net { kind, resolution } => {
                 matches!(kind, NetKind::Wire | NetKind::Tri) && *resolution == Resolution::Wire
             }
             VarKind::Port { .. } => true,
-            // a variable that a continuous assignment drives starts at x (an initialiser would
-            // initialise it before any process starts: no edge, 6.8)
             VarKind::Variable { .. } => v.init.is_none(),
             _ => false,
         };
-        if !ok_kind || v.attrs.public || v.attrs.proc_tri {
+        ok && !v.attrs.public
+            && !v.attrs.proc_tri
+            && !self.excluded.contains(&cell)
+            && self.d.types.bits_info(v.ty).is_some_and(|i| i.four_state)
+    }
+
+    /// Cells some unit forces, releases or assigns procedurally.
+    fn forced_cells(&mut self) -> &HashSet<usize> {
+        let g = &self.an.global;
+        self.forced.get_or_insert_with(|| {
+            let mut set = HashSet::new();
+            for u in g.units.iter() {
+                for a in u.forced.iter() {
+                    set.insert(a.slot.index());
+                }
+            }
+            set
+        })
+    }
+
+    fn compute(&mut self, cell: usize) -> Option<BitVec> {
+        let (d, an) = (self.d, self.an);
+        let g = &an.global;
+        if self.excluded.contains(&cell) {
             return None;
         }
+        let (v, vinst) = self.var_of(cell)?;
         let bi = d.types.bits_info(v.ty)?;
-        if !bi.four_state {
-            return None;
-        }
         let slot = SlotId::new(cell);
         let drivers = g.drivers.of_slot(slot);
         if drivers.is_empty() {
+            // a variable with a constant initialiser that nothing ever writes holds it for the whole run (the net
+            // `wire rst = zero_v;` of a testbench); as a source only: it starts with that value, no edge
+            if matches!(v.kind, VarKind::Variable { .. })
+                && !v.attrs.public
+                && !v.attrs.public_rd
+                && !v.attrs.forceable
+                && !v.attrs.proc_tri
+                && !self.forced_cells().contains(&cell)
+                && let Some(ib) = v.init
+            {
+                let b = &d.defs[d.insts[vinst].def].bodies[ib];
+                if b.blocks.len() == 1
+                    && let Terminator::Return(Some(r)) = b.blocks[b.entry].term
+                    && let Op::Const(Const::Bits(cb)) = &b.values[r].op
+                    && cb.width == bi.width
+                    && cb.unknown.iter().all(|u| *u == 0)
+                {
+                    return Some(BitVec::from_const(cb));
+                }
+            }
+            return None;
+        }
+        if !self.starts_unknown(cell) {
             return None;
         }
         let mut result: Option<BitVec> = None;

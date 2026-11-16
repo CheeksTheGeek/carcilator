@@ -667,7 +667,7 @@ fn plane_selects_and_stores_equal_the_bitvec_ones() {
 
 /// Lane v9-xplane: the run-time-offset selects and stores (`qsel_pr`, `qput_pr`, `qput_prc`: one 8-byte window per
 /// plane) equal the limb ones (`qsel_pl`, `qput_pl`, `qput_plc`) at EVERY offset from before the variable to past its end,
-/// for fields of 1 to 64 bits (57 is the largest window, 58 and 64 take the limb path), planes of 1 to 8 limbs, and
+/// for fields of 1 to 64 bits (64 is the largest window), planes of 1 to 8 limbs, and
 /// stores that leave the other bits and the other plane exactly as they were.
 #[test]
 fn runtime_offset_plane_selects_and_stores_equal_the_limb_ones() {
@@ -691,7 +691,11 @@ fn runtime_offset_plane_selects_and_stores_equal_the_limb_ones() {
                 let a = qsel_pr::<P, W2>(&v0, &u0, W, lsb);
                 let b = qsel_pl::<P, W2>(&v0, &u0, W, lsb);
                 assert_eq!(a.to_bv(), b.to_bv(), "qsel_pr W={W} W2={W2} lsb={lsb}");
-                assert_eq!((a.v, a.u), (b.v, b.u), "qsel_pr planes W={W} W2={W2} lsb={lsb}");
+                assert_eq!(
+                    (a.v, a.u),
+                    (b.v, b.u),
+                    "qsel_pr planes W={W} W2={W2} lsb={lsb}"
+                );
                 let q = Qn::<P, W2>::from_bv(&rand_bv(r, W2));
                 let (mut v1, mut u1) = (v0.clone(), u0.clone());
                 let (mut v2, mut u2) = (v0.clone(), u0.clone());
@@ -699,10 +703,18 @@ fn runtime_offset_plane_selects_and_stores_equal_the_limb_ones() {
                 let (mut v4, mut u4) = (v0.clone(), u0.clone());
                 let f1 = qput_pr::<P, W2>(&mut v1, &mut u1, W, lsb, q);
                 let f2 = qput_pl::<P, W2>(&mut v2, &mut u2, W, lsb, q);
-                assert_eq!((f1, &v1, &u1), (f2, &v2, &u2), "qput_pr W={W} W2={W2} lsb={lsb}");
+                assert_eq!(
+                    (f1, &v1, &u1),
+                    (f2, &v2, &u2),
+                    "qput_pr W={W} W2={W2} lsb={lsb}"
+                );
                 let c1 = qput_prc::<P, W2>(&mut v3, &mut u3, W, lsb, q);
                 let c2 = qput_plc::<P, W2>(&mut v4, &mut u4, W, lsb, q);
-                assert_eq!((c1, &v3, &u3), (c2, &v4, &u4), "qput_prc W={W} W2={W2} lsb={lsb}");
+                assert_eq!(
+                    (c1, &v3, &u3),
+                    (c2, &v4, &u4),
+                    "qput_prc W={W} W2={W2} lsb={lsb}"
+                );
             }
         }
     }
@@ -720,6 +732,7 @@ fn runtime_offset_plane_selects_and_stores_equal_the_limb_ones() {
         one::<u64, 57, 193>(&mut r);
         one::<u64, 57, 448>(&mut r);
         one::<u64, 58, 130>(&mut r);
+        one::<u64, 64, 64>(&mut r);
         one::<u64, 64, 130>(&mut r);
         one::<u128, 71, 284>(&mut r);
         one::<u128, 1, 1024>(&mut r);

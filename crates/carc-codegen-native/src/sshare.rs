@@ -1184,7 +1184,7 @@ pub(crate) fn footprint(src: &str, cfg: &Cfg) -> Footprint {
 /// Share the four-state unit bodies of `src`; returns the new text and what was done.
 /// Lane v9-xplane (`CARC_NO_XPLANE=1` leaves the text alone): the parts selects and stores of a split wide variable in a
 /// shared body have a run-time offset (`(sh_k[i] as i64)`), so they call the window forms of the runtime (`qsel_pr`,
-/// `qput_pr`, `qput_prc`: one 8-byte load or load-modify-store per plane, no straddle branch) instead of the limb forms.
+/// `qput_pr`, `qput_prc`: a two-limb window per plane, no straddle branch) instead of the limb forms.
 /// Same values; the unshared bodies keep the limb forms, whose constant offsets the compiler folds.
 pub(crate) fn xplane_text(text: &str) -> String {
     if std::env::var_os("CARC_NO_XPLANE").is_some() {

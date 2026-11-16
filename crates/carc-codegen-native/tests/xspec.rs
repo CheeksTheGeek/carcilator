@@ -4897,9 +4897,9 @@ fn the_entry_tick_of_an_array_reader_is_inline_and_made_by_the_wrapper_of_a_shar
 }
 
 /// Lane v9-xplane: a part select or store of a split wide variable in a shared body has a run-time offset, and calls the window
-/// forms of the runtime (`qsel_pr`, `qput_pr`: one 8-byte load or load-modify-store per plane); `CARC_NO_XPLANE=1` (generation
+/// forms of the runtime (`qsel_pr`, `qput_pr`: two limb loads and a funnel shift, or a two-limb load-modify-store, per plane); `CARC_NO_XPLANE=1` (generation
 /// time) leaves the limb forms. Five instances of one module store 5 bits and 2 bits of a 192-bit variable at offsets that are
-/// aligned, straddle a limb, sit at the very end of the variable (the window is clamped) and select from bits that stay X: native
+/// aligned, straddle a limb, sit in the last limb of the variable (the window's second limb is clamped) and select from bits that stay X: native
 /// equals the interpreter with `CARC_XB_CHECK=1` with the change and without it, the source holds `qput_pr` / `qsel_pr` only with it.
 #[test]
 fn part_selects_and_stores_of_a_wide_variable_in_a_shared_body_take_the_window_forms() {

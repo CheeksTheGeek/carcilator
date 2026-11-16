@@ -3955,7 +3955,8 @@ fn big_mode_wire_folding_keeps_wires_only_under_the_unit_budget() {
 
 /// lane v9-bigdw: the dirty-walk words test their bits at every design size. Before, a design with more than 3 072 comb clusters called
 /// through a table indexed by the first set bit (EH1 hiperf: 189 M indirect mispredicts, +39 % cycles). `dw_big.sv` (`CARC_CLUSTER=1`) has more clusters
-/// than that old limit: native equals the interpreter (`CARC_XB_CHECK=1`) and the source has bit tests in its last word and no table (red against the old
+/// than that old limit: native equals the interpreter (`CARC_XB_CHECK=1`) in the default (the find-first-set table walk of lane v9-dwffs) and with
+/// `CARC_NO_DW_FFS=1`, whose source has bit tests in its last word and no table (red against the old
 /// source: a table; `CARC_DW_SEQ_MAX=3072` gives it back, see `dirty_bit_dispatchers_test_each_bit_in_turn`). With
 /// `CARC_DW_UNSAFE=skipword` (generation time, unsound: the last word is never walked) the output differs from the interpreter's, so the
 /// reducer sees a design whose last word is not dispatched.
@@ -3977,6 +3978,11 @@ fn dirty_words_test_their_bits_at_every_design_size() {
         .take_while(|c| src.contains(&format!("fn dc{c}(")))
         .count();
     let last_word = (nclusters - 1) / 64;
+    // the bit tests that a design of more than 3 072 clusters had before lane v9-dwffs (`CARC_NO_DW_FFS=1`)
+    unsafe { std::env::set_var("CARC_NO_DW_FFS", "1") };
+    let got_bt = run_generated(&d, "dwbig_bit_tests");
+    let src_bt = last_source();
+    unsafe { std::env::remove_var("CARC_NO_DW_FFS") };
     unsafe { std::env::set_var("CARC_DW_UNSAFE", "skipword") };
     let got_skip = run_generated(&d, "dwbig_skip");
     unsafe {
@@ -3989,9 +3995,17 @@ fn dirty_words_test_their_bits_at_every_design_size() {
         "{name}: {nclusters} clusters, not more than the old limit"
     );
     assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_bt,
+        "{name}: bit tests differ from the interpreter"
+    );
     assert!(
-        src.contains(&format!("fn dw{last_word}(")) && !src.contains("static DT"),
-        "{name}: the default has a table"
+        src_bt.contains(&format!("fn dw{last_word}(")) && !src_bt.contains("static DT"),
+        "{name}: CARC_NO_DW_FFS=1 has a table"
+    );
+    assert!(
+        src.contains(&format!("static DT{last_word}:")),
+        "{name}: above 3 072 clusters the default walks each word through a table (find-first-set)"
     );
     assert_ne!(want, got_skip, "{name}: a skipped word is not seen");
 }

@@ -2378,9 +2378,15 @@ fn dirty_word_table_dispatch_keeps_the_result() {
         (true, 1),
         (false, 2),
         (true, 2),
+        (false, 3),
+        (true, 3),
     ] {
         unsafe {
-            if form >= 1 {
+            // 3 = the table walk that a design of more than `CARC_DW_FFS_MIN` clusters gets (lane v9-dwffs)
+            if form == 3 {
+                std::env::set_var("CARC_DW_FFS_MIN", "0");
+            }
+            if form == 1 || form == 2 {
                 std::env::set_var("CARC_DISPATCH_TABLE", "1");
             }
             if form == 2 {
@@ -2396,6 +2402,7 @@ fn dirty_word_table_dispatch_keeps_the_result() {
         let src = last_source();
         unsafe {
             std::env::remove_var("CARC_DISPATCH_TABLE");
+            std::env::remove_var("CARC_DW_FFS_MIN");
             std::env::remove_var("CARC_DW_MATCH");
             std::env::remove_var("CARC_DOMAIN");
             std::env::remove_var("CARC_DOM_MIN");
@@ -2404,13 +2411,13 @@ fn dirty_word_table_dispatch_keeps_the_result() {
         assert_eq!(want, got, "native (domain {dom}, form {form}) differs");
         assert_eq!(
             src.contains("static DT0:"),
-            form == 1,
+            form == 1 || form == 3,
             "the dispatch table is emitted only with CARC_DISPATCH_TABLE=1 and no CARC_DW_MATCH"
         );
         assert_eq!(
             src.contains("if s.dm[0] & 0x1u64 != 0 {"),
             form == 0,
-            "the bit tests are the default dispatch"
+            "the bit tests are the default dispatch below `CARC_DW_FFS_MIN` clusters"
         );
     }
 }

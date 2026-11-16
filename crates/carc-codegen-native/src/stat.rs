@@ -11747,13 +11747,19 @@ fn plan_with(
                 1u64 << (c % 64)
             ));
         }
-        let dw_ffs = dw_ffs_on()
-            && dispatch_seq_dw(cl_calls.len())
-            && cl_calls.len() > dw_ffs_min();
+        let dw_ffs =
+            dw_ffs_on() && dispatch_seq_dw(cl_calls.len()) && cl_calls.len() > dw_ffs_min();
         if std::env::var_os("CARC_DW_FFS_LOG").is_some() {
             eprintln!("dw_ffs: {} clusters, table walk {dw_ffs}", cl_calls.len());
         }
-        code = code.replace("#[inline(DCI)]", if dw_ffs { "#[inline(never)]" } else { "#[inline(always)]" });
+        code = code.replace(
+            "#[inline(DCI)]",
+            if dw_ffs {
+                "#[inline(never)]"
+            } else {
+                "#[inline(always)]"
+            },
+        );
         if prof_cl || prof_step || prof_wake.is_some() || prof_wc {
             // one import for the three measurement dumps (`CARC_PROF_CL`, `_STEP`, `_WAKE`)
             code.push_str("use std::sync::atomic::{AtomicU64, Ordering};\n");

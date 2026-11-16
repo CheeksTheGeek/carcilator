@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 carc-ir = { workspace = true }
+carc-analyze = { workspace = true }
 carc-schedule = { workspace = true }
 carcilator-rt = { workspace = true }
 

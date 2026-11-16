@@ -580,6 +580,15 @@ fn edge_fires(edge: Edge, from: &Cv, to: &Cv) -> bool {
     }
 }
 
+/// The all-z constant of a four-state net.
+fn z_of(width: u32) -> Cv {
+    let mut z = Cv::zero(width);
+    z.value.iter_mut().for_each(|x| *x = u64::MAX);
+    z.unknown.iter_mut().for_each(|x| *x = u64::MAX);
+    z.normalize();
+    z
+}
+
 /// A four-state `wire` with no initialiser and no write at all.
 fn undriven_net(d: &Design, v: &Var, nwrites: u32, nwriters: usize) -> bool {
     nwrites == 0
@@ -846,6 +855,27 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
         };
         if c.is_none() {
             rep.skipped_init += 1;
+        }
+        // Lane v9-t0e (LRM 6.6, 4.9.1): `wire w = 1'b0;` is a continuous assignment, the net is z until the time-0 settle, and an edge
+        // control armed on it sees z -> 0 (Table 9-2) once. Folding the net to its initial value would drop that edge.
+        if let Some(k) = &c
+            && v.init.is_some()
+            && matches!(
+                v.kind,
+                VarKind::Net {
+                    resolution: Resolution::Wire,
+                    ..
+                }
+            )
+            && bi.four_state
+            && d.x_initial
+            && !k.has_unknown()
+            && !carc_interp::t0const::disabled()
+            && sc.watched[i]
+                .iter()
+                .any(|e| matches!(e, Edge::Pos | Edge::Neg) && edge_fires(*e, &z_of(bi.width), k))
+        {
+            continue;
         }
         if let Some(c) = c {
             if c.has_unknown() {

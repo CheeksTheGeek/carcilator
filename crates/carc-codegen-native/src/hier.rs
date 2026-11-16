@@ -1793,8 +1793,24 @@ pub(crate) fn emit_planned(
 
     // ---- assemble ------------------------------------------------------------------------------
     let tp = i32::from(design.timescale.precision.0);
+    let t0c = {
+        let own;
+        let list: &Vec<(usize, usize, u8)> = match plan {
+            Some(p) => &p.t0_const,
+            None => {
+                own = crate::stat::t0_const_unplanned(design);
+                &own
+            }
+        };
+        let cb = &cx
+            .hier
+            .as_ref()
+            .map(|h| h.cellbase.clone())
+            .unwrap_or_default();
+        crate::stat::t0_const_stmt(list.iter().map(|(i, v, b)| (cb[*i] + *v, *b)))
+    };
     let xie = format!(
-        "{}{}{}",
+        "{t0c}{}{}{}",
         if lay.x_initial_edge {
             "    k.x_initial_edge = true;\n"
         } else {

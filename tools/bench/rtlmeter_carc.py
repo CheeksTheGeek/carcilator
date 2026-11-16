@@ -49,6 +49,16 @@ NATIVE_ONLY = os.environ.get("NATIVE_ONLY") == "1"
 LEGACY_MODE = os.environ.get("LEGACY_CHANGE_INIT", "openpiton")
 
 
+# `--x-initial-edge` fires EVERY sensitivity once at time 0; the default build no longer needs it for NVDLA: an edge control armed
+# on a net that settles to a constant sees its z/x -> constant edge (lane v9-t0e, docs/spikes/v9-t0e.md, docs/divergences.md).
+# X_INITIAL_EDGE=all stays as a manual override, default none for every design.
+X_EDGE_MODE = os.environ.get("X_INITIAL_EDGE", "none")
+
+
+def x_initial_edge(cfg):
+    return ["--x-initial-edge"] if X_EDGE_MODE == "all" else []
+
+
 def legacy_init(cfg):
     on = LEGACY_MODE == "all" or (LEGACY_MODE == "openpiton" and cfg.startswith("OpenPiton:"))
     return ["--legacy-change-init"] if on else ["--no-legacy-change-init"]
@@ -376,7 +386,7 @@ def run_tests(fp, cfg, d, c, od, args):
                 env["CARC_NO_SILENT_SKIP"] = "1"
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
-            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + COMPAT + lrm_strict(cfg) + legacy_init(cfg) + legacy_random(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + COMPAT + lrm_strict(cfg) + legacy_init(cfg) + legacy_random(cfg) + comb_nba(cfg) + x_initial_edge(cfg) + args, od, T_BUILD, env=env,
                    outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)
             exe = f"{od}/nat/Vsim"

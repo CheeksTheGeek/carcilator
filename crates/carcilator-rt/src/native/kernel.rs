@@ -1051,6 +1051,12 @@ pub struct Kernel<W> {
     /// already ran at time 0, so the initialisation fire is merged into that run (one trigger,
     /// as Verilator's first act iteration).
     woke_before_init: Vec<u32>,
+    /// Lane v9-t0e: `(cell, bit 0)` of the nets that settle to a known constant at time 0 (set by the generated start-up code): an
+    /// edge control armed on one sees the z/x -> constant edge once, see [`Kernel::fire_t0_const_edges`].
+    pub t0_const: Vec<(u32, u8)>,
+    t0_const_done: bool,
+    /// Threads a real change woke before [`Kernel::fire_t0_const_edges`] ran: they ran already.
+    woke_before_t0: Vec<u32>,
 }
 
 /// Runs `f` when the process exits (measurement dumps of generated code: `CARC_PROF_CL`,
@@ -1439,6 +1445,9 @@ impl<W> Kernel<W> {
             initial_edges_done: false,
             initial_changes_done: false,
             woke_before_init: Vec::new(),
+            t0_const: Vec::new(),
+            t0_const_done: false,
+            woke_before_t0: Vec::new(),
             static_eval: None,
             static_dirty: false,
             late_static: false,
@@ -2870,6 +2879,9 @@ impl<W> Kernel<W> {
         if !self.cell_stats.is_empty() {
             self.cell_stats[cell as usize][2] += 1;
         }
+        if !self.t0_const.is_empty() && !self.t0_const_done {
+            self.woke_before_t0.push(thread);
+        }
         if self.th[thread as usize].persist {
             if self.running != thread + 1 {
                 if self.change_init && !self.initial_changes_done {
@@ -3725,6 +3737,45 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// Lane v9-t0e (IEEE 1800-2023 6.6, 4.9.1, 4.7, 9.4.2 Table 9-2): an edge control armed at time 0 on a net that settles to a
+    /// known constant sees the z/x -> constant edge once, as if the block had been armed before the continuous assignment ran.
+    /// After the first settle has subscribed every waiter, wake the ones that wait on such a cell with the matching edge, unless a
+    /// real change woke the thread already (one trigger, one run). `--x-initial-edge` fires every waiter anyway.
+    fn fire_t0_const_edges(&mut self, w: &mut W) {
+        self.flush_guards(w);
+        if self.t0_const.is_empty() || self.x_initial_edge || self.t0_const_done {
+            return;
+        }
+        self.t0_const_done = true;
+        self.settle(w);
+        let woke = std::mem::take(&mut self.woke_before_t0);
+        let mut due: Vec<(u32, u32)> = Vec::new();
+        for (wid, wt) in self.waiters.iter().enumerate() {
+            let Some(wt) = wt else { continue };
+            let m = &self.th[wt.thread as usize];
+            if !m.alive || m.epoch != wt.epoch || woke.contains(&wt.thread) {
+                continue;
+            }
+            for t in wt.terms.iter() {
+                if t.guard.is_none()
+                    && t.width == 0
+                    && t.steps.is_none()
+                    && self.t0_const.iter().any(|(c, b)| {
+                        *c == t.cell
+                            && ((t.edge == Edge::Pos && *b == 1)
+                                || (t.edge == Edge::Neg && *b == 0))
+                    })
+                {
+                    due.push((wid as u32, t.cell));
+                    break;
+                }
+            }
+        }
+        for (wid, cell) in due {
+            self.fire_waiter(wid, cell);
+        }
+    }
+
     /// The change terms of an `always @(a or b)` fire once at initialisation (Verilator
     /// V3SenExprBuilder: a change or hybrid term is true in the first act iteration), so the block
     /// runs once at time zero without any change. Only the persistent `always` threads: a wait in
@@ -3832,6 +3883,7 @@ impl<W> Kernel<W> {
             }
         }
         self.fire_initial_edges(w);
+        self.fire_t0_const_edges(w);
         self.fire_initial_changes(w);
         loop {
             self.run_preponed(w);
@@ -4008,6 +4060,7 @@ impl<W> Kernel<W> {
             }
         }
         self.fire_initial_edges(w);
+        self.fire_t0_const_edges(w);
         self.fire_initial_changes(w);
         if std::mem::take(&mut self.late_static) {
             self.static_dirty = true;

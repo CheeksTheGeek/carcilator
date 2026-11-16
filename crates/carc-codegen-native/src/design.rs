@@ -1813,8 +1813,23 @@ fn emit_with(
     // ---- assemble -------------------------------------------------------------------------
     let ncells = def.vars.len();
     let tp = i32::from(design.timescale.precision.0);
+    let t0c = {
+        let own;
+        let list: &Vec<(usize, usize, u8)> = match &plan {
+            Some(p) => &p.t0_const,
+            None => {
+                own = crate::stat::t0_const_unplanned(design);
+                &own
+            }
+        };
+        crate::stat::t0_const_stmt(
+            list.iter()
+                .filter(|(i, _, _)| *i == inst.index())
+                .map(|(_, v, b)| (*v, *b)),
+        )
+    };
     let xie = format!(
-        "{}{}{}",
+        "{t0c}{}{}{}",
         if lay.x_initial_edge {
             "    k.x_initial_edge = true;\n"
         } else {

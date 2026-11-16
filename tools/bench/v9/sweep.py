@@ -9,7 +9,7 @@ L = os.environ["L"]; B = os.environ["B"]; W = os.environ["W"]
 CARC = os.environ["CARC"]; CPU = os.environ.get("CPU", "0")
 WORK = "/mnt/bulk/carc-bench/rtlmeter/work"
 EV = "instructions:u,cycles:u,branch-misses:u,task-clock"
-TB = {"VeeR-EL2": "EL2_tb_top.sv", "VeeR-EH1": "EH1_tb_top.sv", "VeeR-EH2": "EH2_tb_top.sv"}
+TB = {"VeeR-EL2": "EL2_tb_top.sv", "VeeR-EH1": "EH1_tb_top.sv", "VeeR-EH2": "EH2_tb_top.sv", "NVDLA": "axi_memory.v=NVDLA_axi_memory.v"}
 
 def perf(exe, plus, cdir, outf, tmo):
     pf = outf + ".perf"
@@ -47,7 +47,7 @@ def do(cfg):
     env = dict(os.environ, NATIVE_ONLY="1", RTLMETER_COMPAT="0", CARC=CARC, CPUS="0-3,16-19", SCOPE="carc-lanes.slice",
                SCOPE_MEM="40G", OD_ROOT=f"{B}/run", OUT=hj, CARCILATOR_TARGET_DIR=f"{B}/gt", COMB_NBA_BLOCKING="blackparrot",
                CARGO_BUILD_JOBS="4", T_BUILD=_tb(), RUN_MULT=str(RUN_MULT))
-    if d in TB: env["FILE_SUBST"] = f"tb_top.sv={W}/tools/bench/v9/{TB[d]}"
+    if d in TB: env["FILE_SUBST"] = (lambda t: f"{t.split('=')[0]}={W}/tools/bench/v9/{t.split('=')[1]}" if "=" in t else f"tb_top.sv={W}/tools/bench/v9/{t}")(TB[d])
     load = open("/proc/loadavg").read().split()[:3]
     t0 = time.time()
     subprocess.run(["python3", "-I", f"{W}/tools/bench/rtlmeter_carc.py", cfg], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -405,6 +405,11 @@ fn asynchronous_reset_from_x_at_time_zero() {
         out.contains("t=15 a=0111 b=0111 c=0111 d=xxxx"),
         "unexpected reset states:\n{out}"
     );
+    // (a) is a net that settles to a known 0: the z -> 0 edge of time 0 (lane v9-t0e) resets it before the first clock
+    assert!(
+        out.contains("t=1 a=0111 b=0111 c=xxxx d=xxxx"),
+        "(a) must reset at time 0:\n{out}"
+    );
 }
 
 #[test]
@@ -5615,5 +5620,66 @@ fn an_array_that_hits_unknown_elements_often_switches_to_the_array_guard() {
     assert!(
         !off.contains("xdh(s, "),
         "the arrays report hits without CARC_XARR_ADAPT=1"
+    );
+}
+
+// ---- lane v9-t0e: the time-0 edge of a net that settles to a constant (LRM 6.6, 4.9.1, 4.7, 9.4.2 Table 9-2) ----
+
+/// Interpreter == native (static partition and event-kernel hierarchy) with `CARC_XB_CHECK=1`, in the value model `four` selects; the
+/// output is the one the interpreter prints.
+fn t0e(name: &str, four: bool) -> String {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, four, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    let hier = run_generated_hier(&d, &format!("{name}_h"));
+    assert_eq!(
+        want, hier,
+        "{name}: hierarchy emitter differs from the interpreter"
+    );
+    want.1
+        .lines()
+        .filter(|l| !l.starts_with("- "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+#[test]
+fn time0_edge_of_constant_nets() {
+    let out = t0e("t0e_const_net", true);
+    let line = "qa=1 qd=1 qg=1 qc=1 pa=1 pg=1 pn=x nq=x";
+    assert_eq!(out, format!("t=1 {line}\nt=11 {line}\n"), "{out}");
+}
+
+#[test]
+fn time0_edge_of_the_nvdla_tie_off_shape() {
+    let out = t0e("tied_async_reset_time0_edge", true);
+    assert_eq!(out, "t=1 q=0 q2=0\nt=11 q=0 q2=0\n", "{out}");
+}
+
+#[test]
+fn no_time0_edge_without_a_constant_net() {
+    let out = t0e("t0e_no_edge", true);
+    assert_eq!(out, "t=1 qn=x qv=x qp=x\nt=11 qn=x qv=x qp=x\n", "{out}");
+}
+
+#[test]
+fn no_time0_edge_in_two_state() {
+    let out = t0e("t0e_const_net", false);
+    let line = "qa=0 qd=0 qg=0 qc=0 pa=0 pg=0 pn=0 nq=0";
+    assert_eq!(out, format!("t=1 {line}\nt=11 {line}\n"), "{out}");
+}
+
+#[test]
+fn time0_edge_of_constant_nets_for_event_kernel_threads() {
+    let out = t0e("t0e_kernel", true);
+    // each block ran once at time 0 (the z -> constant edge), again never: `posedge clk` ends the wait, the body is not re-armed by it
+    assert_eq!(
+        out, "t=1 qn=1 qp=1 runs_n=1 runs_p=1\nt=7 qn=1 qp=1 runs_n=1 runs_p=1\n",
+        "{out}"
     );
 }

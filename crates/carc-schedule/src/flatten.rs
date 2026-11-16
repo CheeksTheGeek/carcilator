@@ -94,6 +94,8 @@ struct Flattener<'a> {
     /// Nets a folded copy connection (`merge_copies`) fills from a variable or an output port variable: the merged
     /// storage is that variable, which starts at X (LRM 6.8, 23.3.3), not an undriven net (Z).
     var_nets: Vec<usize>,
+    /// Nodes something writes (set by `merge_copies`).
+    written: Vec<usize>,
 }
 
 impl<'a> Flattener<'a> {
@@ -182,6 +184,7 @@ impl<'a> Flattener<'a> {
             scope_off: off,
             drop_exports,
             var_nets: Vec::new(),
+            written: Vec::new(),
         })
     }
 
@@ -266,7 +269,15 @@ impl<'a> Flattener<'a> {
         // the roots of the merged classes that are a variable behind a net (lane v9-nvz)
         let var_roots: std::collections::HashSet<usize> = {
             let nets = std::mem::take(&mut self.var_nets);
-            nets.into_iter().map(|n| self.find(n)).collect()
+            let wr = std::mem::take(&mut self.written);
+            // only a class nothing writes: it is a constant x. A written one keeps the net (its procedural writers
+            // keep the static partition, and the codegen starts it as the variable, `fast.rs PROC_NETS`).
+            let written: std::collections::HashSet<usize> =
+                wr.into_iter().map(|n| self.find(n)).collect();
+            nets.into_iter()
+                .map(|n| self.find(n))
+                .filter(|r| !written.contains(r))
+                .collect()
         };
         let as_var = |kind: &mut VarKind| {
             if matches!(
@@ -586,18 +597,31 @@ impl<'a> Flattener<'a> {
                 {
                     continue;
                 }
-                if matches!(dvar.kind, VarKind::Net { resolution: Resolution::Wire, .. })
-                    && matches!(
-                        self.def(si).vars[sv].kind,
-                        VarKind::Port { dir: PortDir::Output } | VarKind::Variable { .. }
-                    )
-                {
+                if matches!(
+                    dvar.kind,
+                    VarKind::Net {
+                        resolution: Resolution::Wire,
+                        ..
+                    }
+                ) && matches!(
+                    self.def(si).vars[sv].kind,
+                    VarKind::Port {
+                        dir: PortDir::Output
+                    } | VarKind::Variable { .. }
+                ) {
                     self.var_nets.push(dn);
                 }
                 self.union(sn, dn);
+                // the folded connection no longer writes it
+                writes.insert(dn, 0);
                 out.insert((p, *conn));
             }
         }
+        self.written = writes
+            .iter()
+            .filter(|(_, c)| **c > 0)
+            .map(|(n, _)| *n)
+            .collect();
         Ok(out)
     }
 

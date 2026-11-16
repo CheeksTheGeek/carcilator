@@ -5481,14 +5481,30 @@ fn xz_check(hier: bool) {
         let _ = std::fs::write(f, carc_ir::print::print(&d));
     }
     let want = interp_x(&d);
-    let name = if hier { "xz_unwritten_out_h" } else { "xz_unwritten_out" };
-    let got = if hier { run_generated_hier(&d, name) } else { run_generated(&d, name) };
+    let name = if hier {
+        "xz_unwritten_out_h"
+    } else {
+        "xz_unwritten_out"
+    };
+    let got = if hier {
+        run_generated_hier(&d, name)
+    } else {
+        run_generated(&d, name)
+    };
     if let Some(f) = std::env::var_os("CARC_XZ_DUMP") {
         let _ = std::fs::write(f, last_source());
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    let expect = format!("rv=x pend=x rid={} wide={}", "x".repeat(8), "x".repeat(100));
-    assert!(got.1.contains(&expect), "{name}: the unwritten outputs are not x:\n{}", got.1);
+    let expect = format!(
+        "rv=x pend=x rid={} wide={} late=x",
+        "x".repeat(8),
+        "x".repeat(100)
+    );
+    assert!(
+        got.1.contains(&expect),
+        "{name}: the unwritten outputs are not x:\n{}",
+        got.1
+    );
 }
 
 #[test]

@@ -49,6 +49,18 @@ NATIVE_ONLY = os.environ.get("NATIVE_ONLY") == "1"
 LEGACY_MODE = os.environ.get("LEGACY_CHANGE_INIT", "openpiton")
 
 
+# NVDLA's RAM wrappers (`nv_ram_*_logic.v`) tie their async clear `mbist_ramaccess_rst_` to a constant through gate
+# instances and rely on the time-0 z->0 update being a negedge (LRM 9.4.2 Table 9-2, 4.9.1) to clear `mbist_en_r` and
+# `debug_mode_sync`; without the edge the gated RAM clocks stay x, no RAM ever writes and the DLA never finishes
+# (docs/spikes/v9-nvp.md). iverilog delivers the edge, Verilator is two-state. X_INITIAL_EDGE=none switches it off.
+X_EDGE_MODE = os.environ.get("X_INITIAL_EDGE", "nvdla")
+
+
+def x_initial_edge(cfg):
+    on = X_EDGE_MODE == "all" or (X_EDGE_MODE == "nvdla" and cfg.startswith("NVDLA:"))
+    return ["--x-initial-edge"] if on else []
+
+
 def legacy_init(cfg):
     on = LEGACY_MODE == "all" or (LEGACY_MODE == "openpiton" and cfg.startswith("OpenPiton:"))
     return ["--legacy-change-init"] if on else ["--no-legacy-change-init"]
@@ -376,7 +388,7 @@ def run_tests(fp, cfg, d, c, od, args):
                 env["CARC_NO_SILENT_SKIP"] = "1"
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
-            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + COMPAT + lrm_strict(cfg) + legacy_init(cfg) + legacy_random(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + COMPAT + lrm_strict(cfg) + legacy_init(cfg) + legacy_random(cfg) + comb_nba(cfg) + x_initial_edge(cfg) + args, od, T_BUILD, env=env,
                    outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)
             exe = f"{od}/nat/Vsim"

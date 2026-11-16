@@ -121,3 +121,39 @@ Harness wall (3 iterations): saxpy 56.2 s against 21.8 s (2.58x), sgemm 62.8 s a
 | sgemm instructions | 83.47 G | 126.50 G | 126.07 G | -0.3 % | 1.51x |
 
 An earlier 5-run set measured -1.1 % / -1.6 % on saxpy; the honest figure is about -1 %, inside the run-to-run spread of the neighbouring lanes. Other designs: EL2 dhry 300 (16 `ne_pl` sites; 7 runs): instructions identical (8.693 G), cycles 3.028 / 3.074 G base against 3.028 / 3.058 G new, Verilator 3.733 / 3.815 G (0.81x), stdout md5 equal; E902 cmark: 0 `ne_pl` sites, generator output unchanged. One experiment landed (`ne_pl`), one negative (`max-loads-per-memcmp`); stopped there: nothing left that a generator-local change can reach without the structural `dc_x`/`dw` footprint work of section 4.
+
+
+---
+
+# Round 3 (2026-11-16, base 85e270ee): lane v9-vfoot, executed footprint of the arms and dc_x
+
+Branch `lane/v9-vfoot` from 85e270ee. CPUs 0-3,16-19, measurements on CPU 3 (19 idle, other lanes on the neighbouring cores), `perf stat` cycles:u / instructions:u, min / median of interleaved runs, Verilator 5.053 (`Vsim`) in the Vortex sets, LRM default (four-state), harness commands of `tools/bench/v9hot/gen.py`. stdout md5 of base and new is equal in every set. Scratch `/mnt/ssd/carc-lanes/v9-vfoot` (deleted at hand-back).
+
+## 1. Landed: the X-free branch of a clocked arm snapshots and compares the value plane of a wide output alone (`CARC_NO_WSNAP_X=1` off)
+
+At the top of the arms that store wide split outputs (`cra2_38..42`: 512-bit blocking outputs read by comb steps) the generator emitted `let b<v> = qpack::<16>(qv, qx)` (128 bytes: both planes) for every such output, hoisted over BOTH branches of the arm by `hoist_wide_snaps` (it needs two copies of a snapshot per variable: the four-state and the X-free branch), and compared with `ne_pl` (128 bytes) after the unit. In the X-free branch (one test of the X-present bits of everything the unit reads and every variable it stores) the narrow outputs were already value-plane snapshots (`bq<v>`, v9-crun); the wide ones were not, because the narrow rule is `wrap_q` (<= 64 bits).
+`wrap_w` (stat.rs, next to `wrap_q`): a non-array wide split output (> 64 bits) with a bit in the X-present bitmap that is in the `marks` of the unit's fast body (so in the guard: `xarm_fast` records them in `fast_marks`) has a zero unknown plane before and after the X-free branch, so its snapshot there is `let bq<v> = s.qv<v>;` (64 bytes for 512 bits) and its compare `track::ne_all(&s.qv<v>, &bq<v>)`. The four-state branch keeps its `qpack` + `ne_pl`; with the X-free branch no longer holding a copy, the hoist does not fire and the snapshot is taken inside the four-state branch only, i.e. not at all on the X-free path. Vortex mini: 433 value-plane compares, `qpack` snapshot sites 88 -> 89 (all in the four-state branches). Reducer `tests/sv/xarm_wide.sv` + `xspec::the_x_free_arm_of_a_wide_output_compares_the_value_plane_alone` (130- and 200-bit blocking outputs of clocked units read by comb steps through a static consumer, narrow inputs carrying X and Z at a different bit every cycle; native == interpreter with `CARC_XB_CHECK=1`, same output with the switch on and off, more value-plane compares in the source with the rule than without). The 20 `xspec` tests of the family (`the_x_free*`, `clocked_unit_arms*`, `wide_*`) pass. (Wide NBA targets and wide arithmetic units have no X-free arm: the reducer had to be built from narrow NBA inputs and bitwise/concat units to reach the rule.)
+
+| min / median cycles:u (5 interleaved runs, instr = min) | Verilator | base 85e270ee | new | change | new / Verilator |
+|---|---:|---:|---:|---:|---|
+| Vortex saxpy cycles | 26.32 / 26.64 G | 62.60 / 63.26 G | **62.04 / 62.36 G** | **-0.9 % / -1.4 %** | 2.357x (base 2.379x) |
+| Vortex saxpy instructions | 76.25 G | 108.80 G | 108.22 G | -0.5 % | 1.419x |
+| Vortex sgemm cycles | 29.05 / 29.08 G | 72.31 / 73.88 G | 72.51 / 72.84 G | +0.3 % / -1.4 % | 2.496x (base 2.489x) |
+| Vortex sgemm instructions | 83.47 G | 112.92 G | 112.61 G | -0.3 % | 1.349x |
+| EL2 dhry 300 (7 runs; 6 sites change) | 3.710 / 3.739 G | 3.019 / 3.050 G | 3.010 / 3.039 G | -0.3 % / -0.4 % | 0.811x |
+| BlackParrot 1x1 cmark (5 + 7 runs; 113 sites change) | 13.82 / 14.02 G | 31.66 / 31.83 G; 31.69 / 31.98 G | 32.14 / 32.54 G; 31.71 / 31.82 G | +1.5 % / +2.2 % (5 runs, loaded neighbours); **+0.06 % / -0.5 %** (7 runs) | 2.32x |
+| E902 | | generator output byte-identical to base (md5 of every crate source equal) | | 0 | |
+
+The first BlackParrot set was +1.5 %; the repeat of 7 interleaved runs is neutral (the instruction count is -0.08 % in both), so that set was neighbour load, not the change. The gain is the size one expects (-0.5 % instructions, about -1 % cycles on saxpy), not the "tens of percent" of the front-end gap.
+
+## 2. dc_x: where the bytes and the cycles are, and why no change was landed
+
+Vortex mini at 85e270ee (`perf record -e cycles:u`, 25 s of saxpy, classes by symbol): `dw` 23.9 %, `u*_s` 15.6 %, **`dc*_x` 12.5 % (159 executed functions of 1 186, 1.54 MB of text: no function above 0.4 %)**, `shs*` 11.4 %, `crun*` 9.1 %, `cra*_*` 8.6 %, `ccm` 2.7 %. Flat: the largest `cra` is 0.38 % and the largest `dc_x` 0.39 %.
+* A `dc<N>_x` is `if cx != 0 { ... }` of the cluster entry (`dc`: `if xl(cx[k] != 0) { dc_x } else { the fused fast body }`), so it runs while an OUTPUT of the cluster holds an X. In it the units' `_f`, `_qn` and `_qx` bodies are all `#[inline(always)]` copies (`dc442_x`: 23 units, 6.7 KB, of which the entry snapshot `xld` x 23 and the exit `xne` x 23 are about 1 KB); the guard-false path runs the `_f` copies, which exist nowhere else (each `u*_f` has exactly one call site, the one in its `dc_x`), so out-of-lining them shares nothing and saves no executed bytes. The only machinery that is pure overhead on the X-free path is the zero-initialisation of the `ox<k>` locals (23 stores at entry: the exit compare reads them behind `xo1 | cx`), about 1 % of a `dc_x` call; not measurable, not attempted.
+* The `crun`/`ccm` hot spot is the arm dispatch: `match b` over the set bits of the runnable word is a jump table (`tzcnt; mov; add; jmp rcx`), 26 M indirect jumps per saxpy iteration; the top samples of `crun0` are the `movsxd`/`add` after the table load, i.e. the indirect-jump latency and mispredict, not the arms' bodies. A direct-branch dispatch (the dw form) is the lever there; it needs the arm bodies to stay out of line and was not tried.
+* The `[u64; 5]` / `[u64; 9]` compares are `track::ne_all` inline already (v8-bpperf2); 141 `bcmp` call sites remain in the binary and v9-vtx round 2 measured that removing them (`-max-loads-per-memcmp`) moves no cycles.
+
+## 3. Not done
+
+* No shared out-of-line helper for the `dc_x` snapshot/compare machinery: the machinery is 15 % of the bytes of a `dc_x` here (the inlined unit bodies are the rest), the shape differs per cluster (plane types u8..u64 and wide, region fields at fixed offsets), and a table-driven loop adds instructions on the path that runs; with a flat 159-function profile it cannot be measured against the 1 % noise of the neighbouring cores. v9-xplane measured the same for BlackParrot (instruction count of the slow bodies is not what limits them).
+* Direct-branch arm dispatch instead of the `crun` jump table, and sharing the `_f` bodies between `dc` (fused) and `dc_x` (per unit): the next structural steps; both change more than the emitted snapshots and need a per-design code-size rule like `sshare`'s.

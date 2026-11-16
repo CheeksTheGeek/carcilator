@@ -398,6 +398,11 @@ struct FastCl {
     xf: Option<(BTreeMap<usize, u8>, String)>,
 }
 
+thread_local! {
+    /// `CARC_XSPEC_STATS=3` (lane v9-xdom, measurement only): the bitmap-bit tests of the top variables the unit being wrapped writes.
+    static XS_OUT_TESTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
 /// `<name>_s`) and `ftext` (the same unit as integer code, `<name>_f`), chosen by one test of the
 /// unknown planes of the two-plane variables the unit reads. On known inputs every operation equals
@@ -416,6 +421,7 @@ fn dual_unit(
     class: &carc_analyze::UnitClass,
     body: &carc_ir::Body,
     recs: &mut Vec<(Option<usize>, String, bool)>,
+    lazy: Option<(&str, &str, &str)>,
 ) -> String {
     let head = format!("pub fn {name}(");
     let Some(i) = slow.find(&head) else {
@@ -724,8 +730,17 @@ fn dual_unit(
             String::new()
         }
     };
-    let attribute = std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2");
-    let fast_call = format!("{name}_f({call})");
+    let attribute = std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2" || v == "3");
+    let out_ct = std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "3");
+    let out_test = XS_OUT_TESTS.with(|c| c.borrow().join(" | "));
+    // lane v9-xdom: a run that no entry test sends to the four-state body takes the lazy fast body `{name}_fl` only while a variable
+    // whose unknown bits it tests there may hold one (`lz`); otherwise the plain fast body
+    let fast_call = match lazy {
+        Some((_, lz, ox)) => format!(
+            "if {lz} {{ if {ox} {{ {name}_s({call}) }} else {{ {name}_fl({call}) }} }} else {{ {name}_f({call}) }}"
+        ),
+        None => format!("{name}_f({call})"),
+    };
     // `CARC_XUNIT=1` (generation time, measurement only; lane v8-xlive): per unit, how often it ran with an input changed since its
     // previous run and how often with none (`quad::xu_enter`), for the fast and the four-state body separately.
     let xunit = std::env::var_os("CARC_XUNIT").is_some();
@@ -764,8 +779,18 @@ fn dual_unit(
         )
     } else if attribute && !tests.is_empty() {
         format!(
-            "if carcilator_rt::native::quad::xs_run(\"{name}\", &[{}]) {{ {name}_s({call}) }} else {{ {fast_call} }}",
-            attr.join(", ")
+            "if carcilator_rt::native::quad::xs_run(\"{name}\", &[{}]) {{ {name}_s({call}); {} }} else {{ {fast_call} }}",
+            attr.join(", "),
+            if out_ct {
+                let t = if out_test.is_empty() {
+                    "0u64".to_string()
+                } else {
+                    out_test.clone()
+                };
+                format!("carcilator_rt::native::quad::xs_out(\"{name}\", ({t}) != 0);")
+            } else {
+                String::new()
+            }
         )
     } else if tests.is_empty() {
         format!("{}{fast_call}", hit(false))
@@ -788,7 +813,10 @@ fn dual_unit(
     } else {
         q_text.unwrap_or_default()
     };
-    format!("{slow}\n{qcopy}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
+    let lazy_text = lazy.map_or("", |l| l.0);
+    format!(
+        "{slow}\n{qcopy}\n{ftext}\n{lazy_text}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n"
+    )
 }
 
 /// The test that sends a run of plane-closed units (`xq.rs`) of a slow sequence to their inline four-state bodies: the unknown-plane tests of
@@ -2639,7 +2667,81 @@ fn plan_with(
                 crate::fast::set_xfast(false);
                 let birth = crate::fast::take_xbirth();
                 let xreads = crate::fast::take_xreads();
-                if std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2") {
+                // lane v9-xdom: the same fast body with the lazy tests of the dominated operands (`fast::lazy_dom_operand`): the
+                // entry that runs outside a cluster's guarded branch (the slow sequences) uses it, so an operand that a known
+                // deciding operand makes irrelevant does not send the unit to its four-state body. The clusters' guards and
+                // their inlined bodies keep the full tests (a lazy test leaving a cluster's fast branch costs a redo).
+                let lazy = if crate::fast::xdom_env()
+                    && fast.is_ok()
+                    && birth.is_none()
+                    && unit.class == carc_analyze::UnitClass::Comb
+                    && !sys_units.contains(&(di, ui))
+                    && split_pid.is_none()
+                    && body.blocks.len() == 1
+                    && crate::fast::unit_redo_why(d, def, body).is_none()
+                {
+                    let mut fl = mk(false);
+                    for c in &cfgs {
+                        fl = c(fl);
+                    }
+                    fl = fl.with_bail(format!("{name}_s"));
+                    crate::fast::set_xfast(true);
+                    crate::fast::set_xdom_lazy(true);
+                    let r = fl.function_io_g(&format!("{name}_fl"), FMode::Unit, None);
+                    crate::fast::set_xdom_lazy(false);
+                    crate::fast::set_xfast(false);
+                    let b = crate::fast::take_xbirth();
+                    let xr = crate::fast::take_xreads();
+                    // the bitmap bits of the variables the lazy body tests, merged: the plain fast body runs while none is set
+                    let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+                    let mut ok = true;
+                    for x in &xr {
+                        if matches!(x.3, crate::fast::XSpan::Lazy(_)) {
+                            match crate::fast::xb_byte_mask(x.1) {
+                                Some((byte, mask)) if x.0 == "s" && x.2 == def => {
+                                    *bits.entry(byte).or_default() |= mask;
+                                }
+                                _ => ok = false,
+                            }
+                        }
+                    }
+                    // the bitmap bits of the variables the unit writes: a unit whose output held an unknown bit at its last run is
+                    // sent to its four-state body at once (the lazy tests would most likely leave it for it anyway)
+                    let mut obits: BTreeMap<usize, u8> = BTreeMap::new();
+                    for w in wr.iter().filter(|w| w.0 == "s" && w.2 == def) {
+                        match crate::fast::xb_byte_mask(w.1) {
+                            Some((byte, mask)) => *obits.entry(byte).or_default() |= mask,
+                            None => ok = false,
+                        }
+                    }
+                    match (r, b) {
+                        (Ok((ft, _, lfrd, ..)), None)
+                            if ok
+                                && !bits.is_empty()
+                                && !obits.is_empty()
+                                && !ft.contains("pend_warn(") =>
+                        {
+                            Some((
+                                crate::fast::dedup_xmarks(&ft),
+                                format!("(({}) != 0)", crate::fast::xb_any("s", &bits)),
+                                format!("(({}) != 0)", crate::fast::xb_any("s", &obits)),
+                                lfrd,
+                                xr,
+                            ))
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                XS_OUT_TESTS.with(|c| {
+                    *c.borrow_mut() = wr
+                        .iter()
+                        .filter(|w| w.0 == "s" && w.2 == def)
+                        .filter_map(|w| crate::fast::xb_test("s", w.1))
+                        .collect();
+                });
+                if std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2" || v == "3") {
                     // why the unit has no fast body (lane v9-opdhry): the X-creating operation, or the refusal of the fast emitter
                     match (&fast, &birth) {
                         (_, Some(b)) => eprintln!("XBIRTH {name} {b}"),
@@ -2663,6 +2765,7 @@ fn plan_with(
                         let ftext = crate::fast::dedup_xmarks(&ftext);
                         let mut recs = Vec::new();
                         let slen = slow.len();
+                        let slow_for_lazy = lazy.as_ref().map(|_| slow.clone());
                         let text = dual_unit(
                             d,
                             def,
@@ -2676,12 +2779,31 @@ fn plan_with(
                             &an.defs[def].units[uid].class,
                             body,
                             &mut recs,
+                            None,
                         );
+                        // the standalone text carries the lazy fast body and its entry (the recorded tests above stay the full ones)
+                        let final_text = match (&lazy, slow_for_lazy) {
+                            (Some((lt, lz, ox, lfrd, lxr)), Some(sl)) => dual_unit(
+                                d,
+                                def,
+                                &name,
+                                sl,
+                                &ftext,
+                                &rd.iter().chain(lfrd.iter()).cloned().collect::<Vec<_>>(),
+                                lfrd,
+                                lxr,
+                                &an.defs[def].units[uid].class,
+                                body,
+                                &mut Vec::new(),
+                                Some((lt, lz, ox)),
+                            ),
+                            _ => text,
+                        };
                         dual_info.insert(
                             (di, ui),
                             DualRec {
                                 slen,
-                                xq: crate::xq::info_of(&text, &name),
+                                xq: crate::xq::info_of(&final_text, &name),
                                 // the fast body leaves for the four-state body (`Fast::bail`): it can write
                                 // an unknown value although every input is known
                                 bail: ftext.contains(&format!("{name}_s(s); return;")),
@@ -2720,7 +2842,7 @@ fn plan_with(
                                 ),
                             },
                         );
-                        text
+                        final_text
                     }
                     (fast, birth) => {
                         let why = birth.unwrap_or_else(|| format!("{:?}", fast.err()));
@@ -4142,6 +4264,7 @@ fn plan_with(
                         &an.defs[def].units[uid].class,
                         body,
                         &mut recs,
+                        None,
                     );
                     let bail = ftext.contains(&format!("{uname}_s(s); return;"));
                     dual_info.insert(

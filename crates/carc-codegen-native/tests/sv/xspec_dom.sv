@@ -26,6 +26,15 @@ module tb;
   wire l_or = en2 || xdata[1];
   wire both = xe && xdata[0];
   wire both_or = xe || xdata[0];
+  // a mux whose known select makes the unselected arm's unknown bits irrelevant (lane v9-xdom), an X select (LRM 11.4.11 merges the
+  // arms bit by bit), and the replicated enable that masks an X operand (the Servant shape)
+  wire [7:0] m_sel = en ? xdata : mask;
+  wire [7:0] m_sel2 = en2 ? mask : xdata;
+  wire [7:0] m_xsel = xe ? mask : xdata;
+  wire [7:0] m_xsel2 = xe ? mask : mask;
+  wire [7:0] m_rep = xdata & {8{en}};
+  wire [7:0] m_rep2 = (xdata & {8{en}}) | (mask & {8{en2}});
+  reg [7:0] q_ms, q_ms2, q_mx, q_mx2, q_mr, q_mr2;
   reg [3:0] q_and, q_bit, q_or;
   reg [7:0] q_ba, q_bo, q_bm;
   reg [3:0] q_l;
@@ -46,10 +55,16 @@ module tb;
     q_bo <= b_or;
     q_bm <= b_mix;
     q_l <= {l_and, l_or, both, both_or};
+    q_ms <= m_sel;
+    q_ms2 <= m_sel2;
+    q_mx <= m_xsel;
+    q_mx2 <= m_xsel2;
+    q_mr <= m_rep;
+    q_mr2 <= m_rep2;
   end
   initial begin
     repeat (64) begin
-      #10 $display("t=%0t cnt=%0d v=%b and=%b bit=%b or=%b ba=%b bo=%b bm=%b l=%b", $time, cnt, valid, q_and, q_bit, q_or, q_ba, q_bo, q_bm, q_l);
+      #10 $display("t=%0t cnt=%0d v=%b and=%b bit=%b or=%b ba=%b bo=%b bm=%b l=%b ms=%b ms2=%b mx=%b mx2=%b mr=%b mr2=%b", $time, cnt, valid, q_and, q_bit, q_or, q_ba, q_bo, q_bm, q_l, q_ms, q_ms2, q_mx, q_mx2, q_mr, q_mr2);
     end
     $finish;
   end

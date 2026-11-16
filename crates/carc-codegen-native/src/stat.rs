@@ -9983,12 +9983,16 @@ fn plan_with(
                 if late {
                     let b = &blocks[k];
                     let first = b.vars[0].0;
-                    let _ = write!(
-                        a,
-                        "let rb{k}: [u8; {}] = carcilator_rt::native::track::snap(&{}); ",
-                        b.size(),
-                        crate::fast::plane_val(first)
-                    );
+                    if b.scalar() {
+                        a.push_str(&b.snap_scalar(k, "rb"));
+                    } else {
+                        let _ = write!(
+                            a,
+                            "let rb{k}: [u8; {}] = carcilator_rt::native::track::snap(&{}); ",
+                            b.size(),
+                            crate::fast::plane_val(first)
+                        );
+                    }
                 }
             }
             // Write-time change detection (`widechg.rs`): the wide outputs whose every writer is a fused
@@ -11130,6 +11134,15 @@ fn plan_with(
                 for &k in &cl_blocks[c] {
                     let b = &blocks[k];
                     let first = b.vars[0].0;
+                    let cmp = if b.scalar() {
+                        b.mask_scalar(k, "rb")
+                    } else {
+                        format!(
+                            "carcilator_rt::native::track::diff(&rb{k}, &carcilator_rt::native::track::snap::<_, {}>(&{}))",
+                            b.size(),
+                            crate::fast::plane_val(first)
+                        )
+                    };
                     let e = wc_wrap(
                         "block",
                         c,
@@ -11137,11 +11150,7 @@ fn plan_with(
                         b.size() * 8,
                         format!("{}vars", b.vars.len()),
                         (0, false),
-                        format!(
-                            "carcilator_rt::native::track::diff(&rb{k}, &carcilator_rt::native::track::snap::<_, {}>(&{}))",
-                            b.size(),
-                            crate::fast::plane_val(first)
-                        ),
+                        cmp,
                     );
                     let _ = write!(a, "let rm{k} = {e}; ");
                 }
@@ -13049,14 +13058,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                             let b = &blocks[k];
                             let first = b.vars[0].0;
                             let n = b.size();
-                            let _ = write!(
-                                wrap_pre,
-                                "let ub{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); "
-                            );
-                            let _ = write!(
-                                flags,
-                                "let ua{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); let um{k} = carcilator_rt::native::track::diff(&ub{k}, &ua{k}); "
-                            );
+                            if b.scalar() {
+                                wrap_pre.push_str(&b.snap_scalar(k, "ub"));
+                                let _ = write!(flags, "let um{k} = {}; ", b.mask_scalar(k, "ub"));
+                            } else {
+                                let _ = write!(
+                                    wrap_pre,
+                                    "let ub{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); "
+                                );
+                                let _ = write!(
+                                    flags,
+                                    "let ua{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); let um{k} = carcilator_rt::native::track::diff(&ub{k}, &ua{k}); "
+                                );
+                            }
                         }
                         for (gi, (parts, vs)) in grp.iter().enumerate() {
                             let mut cmp: Vec<String> = Vec::new();

@@ -36,6 +36,60 @@ impl Block {
     }
 }
 
+/// Lane v9-dwsf: store-to-load forwarding. A cluster (or a clocked unit) stores each output of a block with a
+/// store of the variable's own width and the snapshot / compare then loaded 16 bytes spanning several of those
+/// stores: the load cannot be forwarded from the store buffer (`ls_bad_status2.stli_other`, 61 % of 811 M events
+/// per BlackParrot cmark run in the dirty walk) and waits for the stores to commit. With this on, a block is
+/// snapshotted and compared variable by variable with loads of the variable's own width, which the stores forward
+/// to. The byte mask `rm` keeps its meaning at the granularity every consumer tests (whole variables).
+/// `CARC_NO_BLKSCALAR=1` (generation time) restores the 16-byte vector snapshot and compare.
+pub(crate) fn scalar_on() -> bool {
+    std::env::var_os("CARC_NO_BLKSCALAR").is_none()
+}
+
+/// Largest block (in variables) given the scalar form: above it the extra instructions cost more than the
+/// forwarding failures (E902 cmark: 3 / 4 / 6 / 16 variables = -2.9 / -5.2 / -2.9 / +5 % cycles, EL2 dhry -6.0 / -4.8 / -4.6 / +2 %).
+fn scalar_max() -> usize {
+    std::env::var("CARC_BLKSCALAR_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4)
+}
+
+impl Block {
+    /// Is this block snapshotted and compared per variable?
+    pub fn scalar(&self) -> bool {
+        scalar_on() && self.vars.len() <= scalar_max()
+    }
+    /// The entry snapshot: one local `<pre><k>_<v>` per variable, read with the variable's own width.
+    pub fn snap_scalar(&self, k: usize, pre: &str) -> String {
+        let mut t = String::new();
+        for (v, _, _) in self.offsets() {
+            t.push_str(&format!(
+                "let {pre}{k}_{v} = {}; ",
+                crate::fast::plane_val(v)
+            ));
+        }
+        t
+    }
+    /// The byte mask (a `u64`) of the variables that differ from the snapshot `<pre><k>_<v>`: all the bytes of a
+    /// variable when it changed.
+    pub fn mask_scalar(&self, k: usize, pre: &str) -> String {
+        let terms: Vec<String> = self
+            .offsets()
+            .into_iter()
+            .map(|(v, off, n)| {
+                let m = ((1u64 << n) - 1) << off;
+                format!(
+                    "(((({pre}{k}_{v}) != ({})) as u64) * {m:#x}u64)",
+                    crate::fast::plane_val(v)
+                )
+            })
+            .collect();
+        format!("({})", terms.join(" | "))
+    }
+}
+
 /// Alignment of a variable of `bytes` bytes in the generated struct: a scalar of 1, 2, 4, 8 or 16
 /// bytes aligns to its size, the `[u64; N]` words of wide values to 8, everything else (`[u8; N]`)
 /// to 1.

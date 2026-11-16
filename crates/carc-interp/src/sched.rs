@@ -335,6 +335,86 @@ impl<'d> Interp<'d> {
         }
     }
 
+    /// Lane v9-t0e (IEEE 1800-2023 6.6, 4.9.1, 4.7, 9.4.2 Table 9-2): the edge controls armed at
+    /// time 0 on a net that settles to a known constant. The net starts at z (x for a variable a
+    /// continuous assignment drives), the constant arrives with the time-0 settle, and z/x -> 0 is a
+    /// negedge, z/x -> 1 a posedge: the block is taken to have been armed before the assignment ran.
+    /// Returns `(waiter, thread, epoch, term)` of every such term; call before the first settle.
+    /// `CARC_NO_T0_CONST_EDGE=1` and `--x-initial 0` turn it off.
+    pub(crate) fn t0_const_edges(&mut self) -> Vec<(usize, usize, u64, usize)> {
+        if !matches!(self.opts.x_initial, XInitial::X) || crate::t0const::disabled() {
+            return Vec::new();
+        }
+        let mut cand: Vec<(usize, usize, u64, usize, usize, Edge)> = Vec::new();
+        for (wid, w) in self.waiters.iter().enumerate() {
+            let Some(w) = w else { continue };
+            for (ti, t) in w.terms.iter().enumerate() {
+                if matches!(t.edge, Edge::Pos | Edge::Neg)
+                    && t.loc.steps.is_empty()
+                    && matches!(t.loc.root, Root::Cell(c) if c == t.cell)
+                {
+                    cand.push((wid, w.thread, w.epoch, ti, t.cell, t.edge));
+                }
+            }
+        }
+        if cand.is_empty() {
+            return Vec::new();
+        }
+        let an = carc_analyze::analyze_design(self.d, carc_analyze::AnalysisOptions::lean());
+        // the analysis names cells like this interpreter (packages, then every instance's variables)
+        let same = self.d.insts.iter_enumerated().all(|(iid, inst)| {
+            (0..self.d.defs[inst.def].vars.len()).all(|v| {
+                an.global.inst_cells[iid.index()][v].index() == self.inst_cells[iid.index()][v]
+            })
+        });
+        if !same {
+            return Vec::new();
+        }
+        let mut sc = crate::t0const::SettledConst::new(self.d, &an);
+        let mut out = Vec::new();
+        for (wid, thread, epoch, ti, cell, edge) in cand {
+            let Some(b) = sc.bit0(cell) else { continue };
+            if (edge == Edge::Pos && b == 1) || (edge == Edge::Neg && b == 0) {
+                out.push((wid, thread, epoch, ti));
+            }
+        }
+        out
+    }
+
+    /// Wake the waiters [`Interp::t0_const_edges`] found, after the first settle, unless something
+    /// woke them already (their epoch moved) or their `iff` guard is false.
+    pub(crate) fn fire_t0_const_edges(&mut self, due: Vec<(usize, usize, u64, usize)>) {
+        for (wid, thread, epoch, ti) in due {
+            let Some(w) = self.waiters.get(wid).and_then(|w| w.as_ref()) else {
+                continue;
+            };
+            if w.thread != thread || w.epoch != epoch {
+                continue;
+            }
+            let m = &self.meta[thread];
+            if !m.alive || m.epoch != epoch {
+                continue;
+            }
+            if let Some((body, inst, owner)) = w.terms[ti].iff {
+                let b = self.body_of(owner, body);
+                let hit = match self.run_sync(owner, inst, b) {
+                    Ok(Value::Bits(v)) => v.truth() == Bit::One,
+                    _ => false,
+                };
+                if !hit {
+                    continue;
+                }
+            }
+            let Some(w) = self.waiters[wid].take() else {
+                continue;
+            };
+            self.meta[w.thread].snap = Some(w.terms.iter().map(|t| t.last.clone()).collect());
+            self.meta[w.thread].snap_locs = Some(w.terms.iter().map(|t| t.loc.clone()).collect());
+            self.meta[w.thread].epoch += 1;
+            self.wake(w.thread);
+        }
+    }
+
     fn check_waiter(&mut self, wid: usize, c: usize) {
         let Some(mut w) = self.waiters[wid].take() else {
             return;
@@ -2077,6 +2157,12 @@ impl<'d> Interp<'d> {
         if self.opts.x_initial_edge {
             self.settle()?;
             self.fire_initial_edges();
+        } else {
+            let due = self.t0_const_edges();
+            if !due.is_empty() {
+                self.settle()?;
+                self.fire_t0_const_edges(due);
+            }
         }
         loop {
             self.settle()?;

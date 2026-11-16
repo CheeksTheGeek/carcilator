@@ -63,6 +63,12 @@ impl Interp<'_> {
         if self.opts.x_initial_edge {
             self.settle()?;
             self.fire_initial_edges();
+        } else {
+            let due = self.t0_const_edges();
+            if !due.is_empty() {
+                self.settle()?;
+                self.fire_t0_const_edges(due);
+            }
         }
         Ok(())
     }

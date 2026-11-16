@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Nets that settle to a known constant at time 0 and stay there (lane v9-t0e).
+//!
+//! IEEE 1800-2023 6.6 gives a net the value z until a driver says otherwise, 4.9.1 evaluates
+//! every continuous assignment once at time 0 to propagate constant values, and 9.4.2 Table 9-2
+//! makes z -> 0 and x -> 0 a negedge, z -> 1 and x -> 1 a posedge. 4.7 does not order that update
+//! against the start of the `always` blocks that wait on the net, so both outcomes are legal; the
+//! rule of this lane picks "the block was armed first": an edge control armed at time 0 on such a
+//! net sees the edge once.
+//!
+//! This module only finds the nets. A net is *settled constant* when it is a four-state net (or a
+//! port, or a variable without initialiser: x -> const is an edge too) whose every driver is a
+//! continuous assignment or port connection that evaluates, with the operator evaluator of the
+//! interpreter, to the same known constant once the nets it reads are settled constants
+//! themselves (gate primitives and gate-cell instances reduce to this after elaboration). The
+//! analysis is demand driven and only follows the cone of the nets asked for.
+//!
+//! Excluded: variables with a declaration initialiser (6.8: initialised before any process
+//! starts, so no edge), nets of other kinds (`wand`, `supply0`, `trireg`, user nettypes, ...),
+//! `public` / `proc_tri` storage, anything force or release touches, port aliases (`inout`,
+//! `ref`, interfaces), partial drivers, and bodies with control flow or any effect but the store.
+
+use crate::{BitVec, Value, coerce, from_const};
+use carc_analyze::{Analysis, SlotId, UnitOrigin, slots::Ctx};
+use carc_ir::{Const, Design, NetKind, Op, PortBinding, Resolution, Terminator, VarKind, WriteKind};
+use carc_ir::{Idx, Place};
+use std::collections::{HashMap, HashSet};
+
+/// `CARC_NO_T0_CONST_EDGE=1` turns the rule off (interpreter and generator).
+pub fn disabled() -> bool {
+    std::env::var_os("CARC_NO_T0_CONST_EDGE").is_some()
+}
+
+fn foldable(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::Un(..)
+            | Op::Bin(..)
+            | Op::Inside(..)
+            | Op::Concat(_)
+            | Op::Replicate(..)
+            | Op::Extract { .. }
+            | Op::ZExt(_)
+            | Op::SExt(_)
+            | Op::Trunc(_)
+            | Op::Cast(_)
+            | Op::Mux(..)
+    )
+}
+
+/// The settled-constant nets of a design, asked for by cell.
+pub struct SettledConst<'a> {
+    d: &'a Design,
+    an: &'a Analysis,
+    /// Cells that may not be treated as constants (aliases and what they alias).
+    excluded: HashSet<usize>,
+    memo: HashMap<usize, Option<BitVec>>,
+    busy: HashSet<usize>,
+}
+
+impl<'a> SettledConst<'a> {
+    pub fn new(d: &'a Design, an: &'a Analysis) -> Self {
+        let g = &an.global;
+        let mut excluded = HashSet::new();
+        for (iid, inst) in d.insts.iter_enumerated() {
+            for pb in &inst.ports {
+                if let PortBinding::Alias { port, target } = pb {
+                    excluded.insert(g.var_cell(iid, *port).index());
+                    let parent = inst.parent.unwrap_or(iid);
+                    if let Some(ti) = carc_analyze::slots::resolve_path(d, parent, &target.path) {
+                        excluded.insert(g.var_cell(ti, target.var).index());
+                    }
+                }
+            }
+        }
+        SettledConst {
+            d,
+            an,
+            excluded,
+            memo: HashMap::new(),
+            busy: HashSet::new(),
+        }
+    }
+
+    /// Bit 0 of the constant the cell settles to, or `None` when it is not a settled constant.
+    pub fn bit0(&mut self, cell: usize) -> Option<u8> {
+        let v = self.value(cell)?;
+        Some(u8::from(v.bit(0) == crate::bitvec::Bit::One))
+    }
+
+    /// The constant a cell settles to.
+    pub fn value(&mut self, cell: usize) -> Option<BitVec> {
+        if let Some(m) = self.memo.get(&cell) {
+            return m.clone();
+        }
+        if !self.busy.insert(cell) {
+            return None;
+        }
+        let r = self.compute(cell);
+        self.busy.remove(&cell);
+        self.memo.insert(cell, r.clone());
+        r
+    }
+
+    fn compute(&mut self, cell: usize) -> Option<BitVec> {
+        let (d, an) = (self.d, self.an);
+        let g = &an.global;
+        if self.excluded.contains(&cell) || cell >= g.cells.len() {
+            return None;
+        }
+        let cid = carc_analyze::global::CellId::new(cell);
+        let info = &g.cells[cid];
+        let carc_analyze::global::CellKind::Var(inst, var) = info.kind else {
+            return None;
+        };
+        let v = &d.defs[d.insts[inst].def].vars[var];
+        let ok_kind = match &v.kind {
+            VarKind::Net { kind, resolution } => {
+                matches!(kind, NetKind::Wire | NetKind::Tri) && *resolution == Resolution::Wire
+            }
+            VarKind::Port { .. } => true,
+            // a variable that a continuous assignment drives starts at x (an initialiser would
+            // initialise it before any process starts: no edge, 6.8)
+            VarKind::Variable { .. } => v.init.is_none(),
+            _ => false,
+        };
+        if !ok_kind || v.attrs.public || v.attrs.proc_tri {
+            return None;
+        }
+        let bi = d.types.bits_info(v.ty)?;
+        if !bi.four_state {
+            return None;
+        }
+        let slot = SlotId::new(cell);
+        let drivers = g.drivers.of_slot(slot);
+        if drivers.is_empty() {
+            return None;
+        }
+        let mut result: Option<BitVec> = None;
+        for e in drivers {
+            if e.nba || e.acc.lo != 0 || e.acc.hi != u64::from(bi.width) || !e.acc.exact {
+                return None;
+            }
+            let u = &g.units[e.unit];
+            if u.incomplete || u.forced.touches(slot) {
+                return None;
+            }
+            let r = g.unit_ref(e.unit);
+            let def = d.insts[r.inst].def;
+            let dd = &d.defs[def];
+            let body = match u.origin {
+                UnitOrigin::Proc(p) => {
+                    if dd.procs[p].kind != carc_ir::ProcKind::ContAssign {
+                        return None;
+                    }
+                    dd.procs[p].body
+                }
+                UnitOrigin::Conn { body, .. } => body,
+            };
+            let val = self.eval_write(r.inst, def, body, cell)?;
+            if val.width() != bi.width {
+                return None;
+            }
+            match &result {
+                None => result = Some(val),
+                Some(prev) if *prev == val => {}
+                Some(_) => return None,
+            }
+        }
+        result
+    }
+
+    /// Run a straight-line driver body on constants and return the whole-variable value it
+    /// stores into `target`.
+    fn eval_write(
+        &mut self,
+        inst: carc_ir::InstId,
+        def: carc_ir::DefId,
+        body: carc_ir::BodyId,
+        target: usize,
+    ) -> Option<BitVec> {
+        let (d, an) = (self.d, self.an);
+        let b = &d.defs[def].bodies[body];
+        if b.blocks.len() != 1 || !matches!(b.blocks[b.entry].term, Terminator::Return(None)) {
+            return None;
+        }
+        let slots = &an.defs[def].slots;
+        let cell_of = |p: &Place| -> Option<usize> {
+            if !matches!(p, Place::Var(_) | Place::Hier(..)) {
+                return None;
+            }
+            let s = slots.root_slot(Ctx::Def, p)?;
+            if an.global.is_variant(inst, s) {
+                return None;
+            }
+            Some(an.global.cell(inst, s).index())
+        };
+        let mut vals: Vec<Value> = vec![Value::Void; b.values.len()];
+        let mut out: Option<BitVec> = None;
+        for &vid in &b.blocks[b.entry].ops {
+            let vd = &b.values[vid];
+            match &vd.op {
+                Op::Const(c @ Const::Bits(_)) => {
+                    vals[vid.index()] = coerce(&d.types, vd.ty, from_const(c));
+                }
+                Op::Read(p) => {
+                    let c = cell_of(p)?;
+                    let v = self.value(c)?;
+                    vals[vid.index()] = coerce(&d.types, vd.ty, Value::Bits(v));
+                }
+                Op::Write {
+                    place,
+                    value,
+                    kind: WriteKind::Blocking,
+                } => {
+                    let c = cell_of(place)?;
+                    let Value::Bits(v) = &vals[value.index()] else {
+                        return None;
+                    };
+                    if c == target {
+                        out = Some(v.clone());
+                    }
+                }
+                op if foldable(op) => {
+                    let mut all = true;
+                    op.operands(&mut |o| all &= !matches!(vals[o.index()], Value::Void));
+                    if !all {
+                        return None;
+                    }
+                    let r = crate::pure::eval_pure_op(&d.types, b, &vals, vd).ok()?;
+                    vals[vid.index()] = coerce(&d.types, vd.ty, r);
+                }
+                _ => return None,
+            }
+        }
+        let v = out?;
+        // known bits only, whole width of the target
+        if v.has_unknown() {
+            return None;
+        }
+        Some(v)
+    }
+}

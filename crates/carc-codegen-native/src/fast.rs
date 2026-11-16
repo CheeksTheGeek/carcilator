@@ -495,6 +495,22 @@ thread_local! {
     static NSHADOW: RefCell<BTreeSet<usize>> = const { RefCell::new(BTreeSet::new()) };
 }
 
+thread_local! {
+    /// The two-plane variables some unit works on through a private shadow (`Fast::qloc`): their shadow fields exist though no unit stores
+    /// them non-blockingly as far as the schedule is concerned.
+    static QLOC_VARS: RefCell<BTreeSet<usize>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// Record that variable `v` of the top Definition has a private shadow in some unit.
+pub(crate) fn qloc_note(v: usize) {
+    QLOC_VARS.with(|c| c.borrow_mut().insert(v));
+}
+
+/// Does a unit work on variable `v` through a private shadow?
+pub(crate) fn qloc_has(v: usize) -> bool {
+    QLOC_VARS.with(|c| c.borrow().contains(&v))
+}
+
 /// Record that variable `v` has a split shadow.
 pub(crate) fn nshadow_note(v: usize) {
     NSHADOW.with(|c| c.borrow_mut().insert(v));
@@ -2784,6 +2800,10 @@ pub(crate) struct Fast<'a> {
     /// stores of the planes: no shadow `nv`/`nx`, no copy-in, no commit.
     direct_q: Vec<(String, usize)>,
     qin: std::collections::HashSet<(String, usize)>,
+    /// Two-plane direct candidates the unit reads (lane v9-xarm): stored in place like `qin` (no round-level shadow, no commit pass), but the
+    /// unit works on the shadow fields as private temporaries: it copies the live planes in at its entry and commits them at every return,
+    /// so every read in the unit sees the old value. `CARC_NO_DQ_LOCAL=1` (generation time) keeps the round-level shadow.
+    qloc: std::collections::BTreeSet<(String, usize)>,
     /// Direct targets of a straight-line unit written once, whole and unconditionally: the value
     /// is stored into the field right after the last operation that reads the variable, so no
     /// local (and no register pressure from hundreds of pending values) is needed.
@@ -3224,6 +3244,7 @@ impl<'a> Fast<'a> {
             direct: Vec::new(),
             direct_q: Vec::new(),
             qin: std::collections::HashSet::new(),
+            qloc: Default::default(),
             sunk: std::collections::HashSet::new(),
             inplace: std::collections::HashSet::new(),
             sink_at: HashMap::new(),
@@ -3425,6 +3446,8 @@ impl<'a> Fast<'a> {
         }
         let mut ok: std::collections::HashSet<(String, usize)> =
             self.direct_q.iter().cloned().collect();
+        // removals that no copy of the old value repairs (a delayed or partial-lvalue write)
+        let mut hard: std::collections::HashSet<(String, usize)> = Default::default();
         let key = |me: &mut Self, p: &Place| -> Option<(String, usize)> {
             match me.resolve(p) {
                 Ok(Loc {
@@ -3494,13 +3517,20 @@ impl<'a> Fast<'a> {
                         Place::Concat(ps) => {
                             for q in ps {
                                 if let Some(k) = key(self, q) {
+                                    hard.insert(k.clone());
                                     ok.remove(&k);
                                 }
                             }
                         }
                         _ => {
                             if let Some(k) = key(self, place) {
+                                if !matches!(self.resolve(place), Ok(Loc { off: Off::Const(0), w, root_w, .. }) if w == root_w)
+                                {
+                                    hard.insert(k.clone());
+                                    ok.remove(&k);
+                                }
                                 if !plain {
+                                    hard.insert(k.clone());
                                     ok.remove(&k);
                                 } else if let Some(j) = at.get(&id) {
                                     let e = first_write.entry(k).or_insert(*j);
@@ -3508,6 +3538,7 @@ impl<'a> Fast<'a> {
                                 } else if let Some(st) = site.get(&id) {
                                     write_sites.entry(k).or_default().push(*st);
                                 } else if cfg_mode {
+                                    hard.insert(k.clone());
                                     ok.remove(&k);
                                 }
                             }
@@ -3574,6 +3605,20 @@ impl<'a> Fast<'a> {
                         eprintln!("DQWHY cfg read-after-store {:?}", k);
                     }
                     ok.remove(k);
+                }
+            }
+        }
+        // the candidates only a read kept from the in-place store keep a private copy of the shadow (`qloc`)
+        if std::env::var_os("CARC_NO_DQ_LOCAL").is_none() {
+            for k in &self.direct_q {
+                if !ok.contains(k)
+                    && !hard.contains(k)
+                    && k.0 == "s"
+                    && xbit(k.1).is_some()
+                    && quad_w(self.d, self.def, carc_ir::VarId::new(k.1)).is_some_and(nshadow_split)
+                {
+                    self.qloc.insert(k.clone());
+                    qloc_note(k.1);
                 }
             }
         }
@@ -3858,6 +3903,17 @@ impl<'a> Fast<'a> {
 
     /// Store the direct non-blocking locals back (before every return of a unit).
     fn write_back(&mut self) {
+        for (pre, v) in self.qloc.clone() {
+            if self.quad {
+                let _ = writeln!(self.out, "{pre}.v{v} = {pre}.n{v};");
+            } else if let Some(qw) = quad_w(self.d, self.def, carc_ir::VarId::new(v)) {
+                let _ = writeln!(
+                    self.out,
+                    "if lw{v} {{ {pre}.qv{v} = lv{v}; {} }}",
+                    xb_known_store(&pre, v, qw, true, &format!("{pre}.qx{v} = 0;"))
+                );
+            }
+        }
         for (pre, v, _) in &self.direct {
             if self.sunk.contains(&(pre.clone(), *v)) || self.inplace.contains(&(pre.clone(), *v)) {
                 continue;
@@ -5848,8 +5904,17 @@ impl<'a> Fast<'a> {
         let phys = qf_phys(qw);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
         let loff = clip_off(&l.off, w, qw);
+        let wnba = nba && !self.qloc.contains(&(pre.to_string(), v));
         self.wr
-            .push((pre.to_string(), v, o, nba, self.multi || !whole));
+            .push((pre.to_string(), v, o, wnba, self.multi || !whole));
+        if nba && !wnba && whole && !self.quad {
+            // a target the unit reads and stores in place at its returns: the value goes to a local, the reads see the old value
+            let t = ty(qw);
+            return Ok(format!(
+                "lv{v} = ({}) as {t}; lw{v} = true;\n",
+                conv(val, vw, w)
+            ));
+        }
         let x = self.root_expr(&l.root, nba);
         if !nba {
             // the planes of the variable: the value plane takes the value, the unknown bits written clear
@@ -9078,6 +9143,18 @@ impl<'a> Fast<'a> {
                     }
                     _ => {}
                 }
+            }
+        }
+        // (the private shadows of the in-place targets the unit reads: the live planes are copied in, `write_back` commits them)
+        for (pre, v) in &self.qloc.clone() {
+            if self.quad {
+                let _ = writeln!(text, "{pre}.n{v} = {pre}.v{v};");
+            } else if let Some(qw) = quad_w(self.d, self.def, carc_ir::VarId::new(*v)) {
+                let _ = writeln!(
+                    text,
+                    "let mut lv{v}: {} = 0; let mut lw{v} = false;",
+                    ty(qw)
+                );
             }
         }
         for (pre, v, w) in &self.direct {

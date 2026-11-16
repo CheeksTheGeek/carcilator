@@ -874,6 +874,16 @@ fn guard_text(tests: &[String], bit_tests: &BTreeSet<String>) -> String {
     format!("carcilator_rt::native::quad::xl({c})")
 }
 
+/// The `u64` expression that is non-zero when a bit of `bits` of the X-present bitmap is set, for a guard of a clocked arm or one of its
+/// units (lane v9-xarm): the counter `s.cx[k]` of the set when the counters are on (`xflip` keeps it), else the masked loads of the
+/// bitmap. `CARC_NO_XARM_CX=1` (generation time) keeps the loads for these guards.
+fn arm_xany(bits: &BTreeMap<usize, u8>) -> String {
+    if std::env::var_os("CARC_NO_XARM_CX").is_some() {
+        return crate::fast::xb_any("s", bits);
+    }
+    XSets.any(bits)
+}
+
 /// The commits of one bit of `ccm` behind one test of the bitmap bits of their targets and shadows (lane v9-crun): when none of the
 /// variables or their shadows may hold an unknown bit every commit copies the value plane alone. `t` is the merged text (one commit
 /// per line); a line that is not a commit of a split target leaves it as it is.
@@ -903,7 +913,7 @@ fn xcommit_guard(t: &str, fast: &HashMap<String, (String, usize)>) -> String {
     let g = format!(
         "carcilator_rt::native::quad::xl((({}) | ({})) != 0)",
         crate::fast::bm_any("s", "nb", &bits),
-        crate::fast::xb_any("s", &bits)
+        arm_xany(&bits)
     );
     format!("    if {g} {{\n{t}    }} else {{\n{ft}    }}\n")
 }
@@ -1003,7 +1013,9 @@ fn merged_guard(tests: &[(Option<usize>, String, bool)]) -> String {
         }
     }
     if !bits.is_empty() {
-        let merged = crate::fast::xb_any("s", &bits);
+        // (lane v9-xarm: the counter of the set, one load, where the bitmap test is a masked load per word; `CARC_NO_XARM_CX=1`
+        // keeps the bitmap test)
+        let merged = arm_xany(&bits);
         bit_tests.insert(merged.clone());
         rest.insert(0, merged);
     }
@@ -5039,7 +5051,9 @@ fn plan_with(
                         let _ = writeln!(inits, "            v{i}: vec![{einit}; {}],", a.len);
                     }
                 }
-                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
+                if nba_vars.get(&di).is_some_and(|s| s.contains(&i))
+                    || (def == top_def && crate::fast::qloc_has(i))
+                {
                     // wide elements queue (position, value, mask) as limb arrays
                     let t = tyd(a.ew);
                     let _ = writeln!(fields, "    pub q{i}: Vec<(usize, {t}, {t})>,");
@@ -5126,7 +5140,9 @@ fn plan_with(
                 } else {
                     let _ = writeln!(inits, "            v{i}: {init},");
                 }
-                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
+                if nba_vars.get(&di).is_some_and(|s| s.contains(&i))
+                    || (def == top_def && crate::fast::qloc_has(i))
+                {
                     match qwi.filter(|qw| crate::fast::nshadow_split(*qw)) {
                         // the shadow of a narrow two-plane variable is two fields like the variable: the value
                         // plane `nv<i>` and the unknown plane `nx<i>` (last in the struct)
@@ -12229,198 +12245,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         ));
         functions += 1;
     }
-    // The counters of the bit sets the clusters test (`xs`): their number, their start values, the tables of which
-    // sets a bit belongs to and the functions that flip a bit and keep the counters (lane v8-xfloor).
-    let mut cx_chk = String::new();
-    if crate::fast::xb_present() && crate::fast::xcount_on() {
-        let nbits = crate::fast::xb_words() * 8;
-        let xs_sets = xs.sets();
-        let n = xs_sets.len();
-        // a counter never exceeds the number of bits of its set: the narrowest integer that holds the largest set
-        // (`CARC_NO_CX_NARROW=1` keeps `u32`; the counters are touched by every cluster entry, so their lines are hot)
-        let max_bits: usize = xs_sets
-            .iter()
-            .map(|set| {
-                set.iter()
-                    .map(|(_, m)| m.count_ones() as usize)
-                    .sum::<usize>()
-            })
-            .max()
-            .unwrap_or(0);
-        let cxt = if std::env::var_os("CARC_NO_CX_NARROW").is_some()
-            || max_bits > usize::from(u16::MAX)
-        {
-            "u32"
-        } else if max_bits > usize::from(u8::MAX) {
-            "u16"
-        } else {
-            "u8"
-        };
-        let init = if crate::ty::x_init() {
-            // every variable starts unknown: each counter starts at the number of bits of its set that name a variable
-            let live: BTreeSet<usize> = crate::fast::qsplit_vars()
-                .iter()
-                .map(|(v, _)| *v)
-                .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
-                .filter_map(crate::fast::xbit)
-                .collect();
-            let cs: Vec<String> = xs_sets
-                .iter()
-                .map(|set| {
-                    set.iter()
-                        .map(|(byte, mask)| {
-                            (0..8)
-                                .filter(|i| {
-                                    mask & (1u8 << i) != 0 && live.contains(&(byte * 8 + i))
-                                })
-                                .count()
-                        })
-                        .sum::<usize>()
-                        .to_string()
-                })
-                .collect();
-            format!("[{}]", cs.join(", "))
-        } else {
-            format!("[0{cxt}; {n}]")
-        };
-        if let Some(t) = def_code.get_mut(&tdi) {
-            *t = t
-                .replacen("/*XCX_T*/", cxt, 1)
-                .replacen("/*XCX_N*/", &n.to_string(), 1)
-                .replacen("/*XCX_I*/", &init, 1);
-        }
-        let mut of_bit: Vec<Vec<usize>> = vec![Vec::new(); nbits];
-        for (k, set) in xs_sets.iter().enumerate() {
-            for (byte, mask) in set {
-                for i in 0..8 {
-                    if mask & (1u8 << i) != 0 {
-                        of_bit[byte * 8 + i].push(k);
-                    }
-                }
-            }
-        }
-        let mut offs: Vec<String> = Vec::with_capacity(nbits + 1);
-        let mut list: Vec<String> = Vec::new();
-        for ks in &of_bit {
-            offs.push(list.len().to_string());
-            list.extend(ks.iter().map(|k| k.to_string()));
-        }
-        offs.push(list.len().to_string());
-        let _ = writeln!(
-            code,
-            "static XFO: [u32; {}] = [{}];\nstatic XFL: [u32; {}] = [{}];\n",
-            offs.len(),
-            offs.join(", "),
-            list.len().max(1),
-            if list.is_empty() {
-                "0".to_string()
-            } else {
-                list.join(", ")
-            }
-        );
-        // `CARC_XCOUNT_UNSAFE=noinc` (generation time; UNSOUND, for the reducer that proves the counters load-bearing):
-        // a bit that turns on does not raise the counters of its sets
-        let inc = if std::env::var("CARC_XCOUNT_UNSAFE").is_ok_and(|v| v == "noinc") {
-            ""
-        } else {
-            "for &k in &XFL[lo..hi] { s.cx[k as usize] += 1; }"
-        };
-        let _ = writeln!(
-            code,
-            "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n    s.xb[b >> 3] ^= 1u8 << (b & 7);\n    let (lo, hi) = (XFO[b] as usize, XFO[b + 1] as usize);\n    if on {{\n        s.xn += 1;\n        {inc}\n    }} else {{\n        s.xn -= 1;\n        for &k in &XFL[lo..hi] {{ s.cx[k as usize] -= 1; }}\n    }}\n}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"
-        );
-        functions += 3;
-        // the counters against the bitmap, in chunks (`CARC_XB_CHECK`)
-        for (c, chunk) in xs_sets.chunks(128).enumerate() {
-            let mut body = String::new();
-            for (j, set) in chunk.iter().enumerate() {
-                let bits: Vec<String> = set
-                    .iter()
-                    .map(|(b, m)| format!("({b}, {m:#x}u8)"))
-                    .collect();
-                let _ = writeln!(
-                    body,
-                    "    carcilator_rt::native::quad::xb_verify_set(&s.xb, &[{}], s.cx[{}] as u32, what);",
-                    bits.join(", "),
-                    c * 128 + j
-                );
-            }
-            let _ = writeln!(
-                cx_chk,
-                "#[inline(never)]\nfn cx_chk{c}(s: &D{tdi}, what: &str) {{\n{body}}}"
-            );
-        }
-    }
-    // the functions of the per-array X-present bits (lane v8-xarr)
-    let xa_fns = crate::fast::xarr_helpers(tdi);
-    if !xa_fns.is_empty() {
-        code.push_str(&xa_fns);
-        functions += crate::fast::qarr_vars().len() * 4;
-    }
-    // `CARC_XB_CHECK=1` (generation time): the X-present bitmap is verified against the unknown planes at the end of
-    // every evaluation function (a writer of a plane that forgot the bitmap panics there)
-    let (xchk, xchk_fn) = if std::env::var_os("CARC_XB_CHECK").is_some()
-        && crate::fast::xb_present()
-    {
-        let ents: Vec<String> = crate::fast::qsplit_vars()
-            .iter()
-            .filter_map(|(v, qw)| {
-                let b = crate::fast::xbit(*v)?;
-                Some(if *qw > crate::fast::MAX_QUAD {
-                    format!("({b}, carcilator_rt::native::quad::plane_nz(&s.qx{v}))")
-                } else {
-                    format!("({b}, s.qx{v} != 0)")
-                })
-            })
-            .collect();
-        // an array's bit may be set while no element has an unknown bit (the rescan is lazy), never the other way round
-        let aents: Vec<String> = crate::fast::qarr_vars()
-            .iter()
-            .filter_map(|(v, ..)| Some(format!("({}, xau{v}(s))", crate::fast::xbit(*v)?)))
-            .collect();
-        let nents: Vec<String> = crate::fast::nshadow_vars()
-            .iter()
-            .filter_map(|v| Some(format!("({}, s.nx{v} != 0)", crate::fast::xbit(*v)?)))
-            .collect();
-        // chunks of 256 entries: one function over every variable of a big design takes rustc minutes
-        let mut fns = String::new();
-        let mut calls = String::new();
-        for (k, c) in ents.chunks(256).enumerate() {
-            let _ = writeln!(
-                fns,
-                "#[inline(never)]\nfn xb_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify_bits(&s.xb, &[{}], what);\n}}",
-                c.join(", ")
-            );
-            let _ = writeln!(calls, "    xb_chk{k}(s, what);");
-        }
-        for (k, c) in aents.chunks(256).enumerate() {
-            let _ = writeln!(
-                fns,
-                "#[inline(never)]\nfn xa_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify_sup(&s.xb, &[{}], what);\n}}",
-                c.join(", ")
-            );
-            let _ = writeln!(calls, "    xa_chk{k}(s, what);");
-        }
-        for (k, c) in nents.chunks(256).enumerate() {
-            let _ = writeln!(
-                fns,
-                "#[inline(never)]\nfn nb_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::nb_verify(&s.nb, &[{}], what);\n}}",
-                c.join(", ")
-            );
-            let _ = writeln!(calls, "    nb_chk{k}(s, what);");
-        }
-        for c in 0..xs.sets().len().div_ceil(128) {
-            let _ = writeln!(calls, "    cx_chk{c}(s, what);");
-        }
-        (
-            true,
-            format!(
-                "{fns}{cx_chk}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
-            ),
-        )
-    } else {
-        (false, String::new())
-    };
+    // (the table block of the counters of the bit sets moved after the clocked arms: their guards register sets too)
+    let xchk = std::env::var_os("CARC_XB_CHECK").is_some() && crate::fast::xb_present();
     let xc = |w: &str| {
         if xchk {
             format!("xb_check(s, \"{w}\");\n")
@@ -12428,7 +12254,6 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             String::new()
         }
     };
-    code.push_str(&xchk_fn);
     let mut xcm = xc("eval");
     // `CARC_XCENSUS=1` (generation time, measurement only; lane v8-xlive): at the end of every evaluation the X-present bitmap is
     // sampled: per variable how many samples had its bit set and how many times it turned on / off between samples.
@@ -13058,7 +12883,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let xarm_ops: usize = std::env::var("CARC_XARM_OPS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(150);
+        .unwrap_or(400);
     // `CARC_XARM_UNSAFE=noguard` (generation time, UNSOUND, for the reducer that proves it sees the defect): the store checks are
     // cut but the stored variables do not join the guard
     let xarm_noguard = std::env::var("CARC_XARM_UNSAFE").is_ok_and(|x| x == "noguard");
@@ -14048,6 +13873,194 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             format!("        let mut fw = [0u64; {clk_words}];\n{ctl}{run}")
         };
     }
+    // The counters of the bit sets the clusters test (`xs`): their number, their start values, the tables of which
+    // sets a bit belongs to and the functions that flip a bit and keep the counters (lane v8-xfloor).
+    let mut cx_chk = String::new();
+    if crate::fast::xb_present() && crate::fast::xcount_on() {
+        let nbits = crate::fast::xb_words() * 8;
+        let xs_sets = xs.sets();
+        let n = xs_sets.len();
+        // a counter never exceeds the number of bits of its set: the narrowest integer that holds the largest set
+        // (`CARC_NO_CX_NARROW=1` keeps `u32`; the counters are touched by every cluster entry, so their lines are hot)
+        let max_bits: usize = xs_sets
+            .iter()
+            .map(|set| {
+                set.iter()
+                    .map(|(_, m)| m.count_ones() as usize)
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(0);
+        let cxt = if std::env::var_os("CARC_NO_CX_NARROW").is_some()
+            || max_bits > usize::from(u16::MAX)
+        {
+            "u32"
+        } else if max_bits > usize::from(u8::MAX) {
+            "u16"
+        } else {
+            "u8"
+        };
+        let init = if crate::ty::x_init() {
+            // every variable starts unknown: each counter starts at the number of bits of its set that name a variable
+            let live: BTreeSet<usize> = crate::fast::qsplit_vars()
+                .iter()
+                .map(|(v, _)| *v)
+                .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+                .filter_map(crate::fast::xbit)
+                .collect();
+            let cs: Vec<String> = xs_sets
+                .iter()
+                .map(|set| {
+                    set.iter()
+                        .map(|(byte, mask)| {
+                            (0..8)
+                                .filter(|i| {
+                                    mask & (1u8 << i) != 0 && live.contains(&(byte * 8 + i))
+                                })
+                                .count()
+                        })
+                        .sum::<usize>()
+                        .to_string()
+                })
+                .collect();
+            format!("[{}]", cs.join(", "))
+        } else {
+            format!("[0{cxt}; {n}]")
+        };
+        if let Some(t) = def_code.get_mut(&tdi) {
+            *t = t
+                .replacen("/*XCX_T*/", cxt, 1)
+                .replacen("/*XCX_N*/", &n.to_string(), 1)
+                .replacen("/*XCX_I*/", &init, 1);
+        }
+        let mut of_bit: Vec<Vec<usize>> = vec![Vec::new(); nbits];
+        for (k, set) in xs_sets.iter().enumerate() {
+            for (byte, mask) in set {
+                for i in 0..8 {
+                    if mask & (1u8 << i) != 0 {
+                        of_bit[byte * 8 + i].push(k);
+                    }
+                }
+            }
+        }
+        let mut offs: Vec<String> = Vec::with_capacity(nbits + 1);
+        let mut list: Vec<String> = Vec::new();
+        for ks in &of_bit {
+            offs.push(list.len().to_string());
+            list.extend(ks.iter().map(|k| k.to_string()));
+        }
+        offs.push(list.len().to_string());
+        let _ = writeln!(
+            code,
+            "static XFO: [u32; {}] = [{}];\nstatic XFL: [u32; {}] = [{}];\n",
+            offs.len(),
+            offs.join(", "),
+            list.len().max(1),
+            if list.is_empty() {
+                "0".to_string()
+            } else {
+                list.join(", ")
+            }
+        );
+        // `CARC_XCOUNT_UNSAFE=noinc` (generation time; UNSOUND, for the reducer that proves the counters load-bearing):
+        // a bit that turns on does not raise the counters of its sets
+        let inc = if std::env::var("CARC_XCOUNT_UNSAFE").is_ok_and(|v| v == "noinc") {
+            ""
+        } else {
+            "for &k in &XFL[lo..hi] { s.cx[k as usize] += 1; }"
+        };
+        let _ = writeln!(
+            code,
+            "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n    s.xb[b >> 3] ^= 1u8 << (b & 7);\n    let (lo, hi) = (XFO[b] as usize, XFO[b + 1] as usize);\n    if on {{\n        s.xn += 1;\n        {inc}\n    }} else {{\n        s.xn -= 1;\n        for &k in &XFL[lo..hi] {{ s.cx[k as usize] -= 1; }}\n    }}\n}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"
+        );
+        functions += 3;
+        // the counters against the bitmap, in chunks (`CARC_XB_CHECK`)
+        for (c, chunk) in xs_sets.chunks(128).enumerate() {
+            let mut body = String::new();
+            for (j, set) in chunk.iter().enumerate() {
+                let bits: Vec<String> = set
+                    .iter()
+                    .map(|(b, m)| format!("({b}, {m:#x}u8)"))
+                    .collect();
+                let _ = writeln!(
+                    body,
+                    "    carcilator_rt::native::quad::xb_verify_set(&s.xb, &[{}], s.cx[{}] as u32, what);",
+                    bits.join(", "),
+                    c * 128 + j
+                );
+            }
+            let _ = writeln!(
+                cx_chk,
+                "#[inline(never)]\nfn cx_chk{c}(s: &D{tdi}, what: &str) {{\n{body}}}"
+            );
+        }
+    }
+    // the functions of the per-array X-present bits (lane v8-xarr)
+    let xa_fns = crate::fast::xarr_helpers(tdi);
+    if !xa_fns.is_empty() {
+        code.push_str(&xa_fns);
+        functions += crate::fast::qarr_vars().len() * 4;
+    }
+    // `CARC_XB_CHECK=1` (generation time): the X-present bitmap is verified against the unknown planes at the end of
+    // every evaluation function (a writer of a plane that forgot the bitmap panics there)
+    let xchk_fn = if xchk {
+        let ents: Vec<String> = crate::fast::qsplit_vars()
+            .iter()
+            .filter_map(|(v, qw)| {
+                let b = crate::fast::xbit(*v)?;
+                Some(if *qw > crate::fast::MAX_QUAD {
+                    format!("({b}, carcilator_rt::native::quad::plane_nz(&s.qx{v}))")
+                } else {
+                    format!("({b}, s.qx{v} != 0)")
+                })
+            })
+            .collect();
+        // an array's bit may be set while no element has an unknown bit (the rescan is lazy), never the other way round
+        let aents: Vec<String> = crate::fast::qarr_vars()
+            .iter()
+            .filter_map(|(v, ..)| Some(format!("({}, xau{v}(s))", crate::fast::xbit(*v)?)))
+            .collect();
+        let nents: Vec<String> = crate::fast::nshadow_vars()
+            .iter()
+            .filter_map(|v| Some(format!("({}, s.nx{v} != 0)", crate::fast::xbit(*v)?)))
+            .collect();
+        // chunks of 256 entries: one function over every variable of a big design takes rustc minutes
+        let mut fns = String::new();
+        let mut calls = String::new();
+        for (k, c) in ents.chunks(256).enumerate() {
+            let _ = writeln!(
+                fns,
+                "#[inline(never)]\nfn xb_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify_bits(&s.xb, &[{}], what);\n}}",
+                c.join(", ")
+            );
+            let _ = writeln!(calls, "    xb_chk{k}(s, what);");
+        }
+        for (k, c) in aents.chunks(256).enumerate() {
+            let _ = writeln!(
+                fns,
+                "#[inline(never)]\nfn xa_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify_sup(&s.xb, &[{}], what);\n}}",
+                c.join(", ")
+            );
+            let _ = writeln!(calls, "    xa_chk{k}(s, what);");
+        }
+        for (k, c) in nents.chunks(256).enumerate() {
+            let _ = writeln!(
+                fns,
+                "#[inline(never)]\nfn nb_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::nb_verify(&s.nb, &[{}], what);\n}}",
+                c.join(", ")
+            );
+            let _ = writeln!(calls, "    nb_chk{k}(s, what);");
+        }
+        for c in 0..xs.sets().len().div_ceil(128) {
+            let _ = writeln!(calls, "    cx_chk{c}(s, what);");
+        }
+        format!(
+            "{fns}{cx_chk}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
+        )
+    } else {
+        String::new()
+    };
+    code.push_str(&xchk_fn);
     let any_expr = if any.is_empty() {
         "false".to_string()
     } else if any.len() > 96 {

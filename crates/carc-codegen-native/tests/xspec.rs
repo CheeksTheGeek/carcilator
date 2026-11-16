@@ -6164,3 +6164,51 @@ fn element_stores_are_forwarded_and_dead_element_stores_dropped() {
         src_ne.len()
     );
 }
+
+/// lane v9-xarm: a two-plane non-blocking target that its own unit reads is stored in place through a local (no round-level shadow, no
+/// commit): native equals the interpreter with the X-present bitmap verified, with the rule on and with `CARC_NO_DQ_LOCAL=1`,
+/// `CARC_NO_XARM_CX=1` and `CARC_XARM_OPS=1` off, whose sources differ.
+#[test]
+fn self_reading_nba_targets_are_stored_in_place_through_a_local() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        for k in ["CARC_NO_DQ_LOCAL", "CARC_NO_XARM_CX", "CARC_XARM_OPS"] {
+            std::env::remove_var(k);
+        }
+    }
+    let name = "xarm_self";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source().matches("lw").count();
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    for (k, v) in [
+        ("CARC_NO_DQ_LOCAL", "1"),
+        ("CARC_NO_XARM_CX", "1"),
+        ("CARC_XARM_OPS", "1"),
+    ] {
+        unsafe { std::env::set_var(k, v) };
+        let g = run_generated(&d, &format!("{name}_{k}"));
+        let src = last_source();
+        unsafe { std::env::remove_var(k) };
+        assert_eq!(
+            want, g,
+            "{name}: native with {k}=1 differs from the interpreter"
+        );
+        if k == "CARC_NO_DQ_LOCAL" {
+            assert!(
+                on > src.matches("lw").count(),
+                "no private-shadow target with the rule on"
+            );
+        }
+    }
+    unsafe { std::env::remove_var("CARC_XB_CHECK") };
+    assert!(
+        got.1.contains('x'),
+        "{name}: no X in the output:\n{}",
+        got.1
+    );
+}

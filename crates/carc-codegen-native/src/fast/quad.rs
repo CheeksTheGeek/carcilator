@@ -1107,7 +1107,9 @@ impl Fast<'_> {
             return unsup("four-state variable stored by a process, function or direct unit");
         }
         let nba = nba && !self.qin.contains(&(pre.clone(), *v));
-        self.wr.push((pre.clone(), *v, *o, nba, self.multi));
+        // (a target with a private shadow, `qloc`, is stored in place as far as the schedule is concerned)
+        let wnba = nba && !self.qloc.contains(&(pre.clone(), *v));
+        self.wr.push((pre.clone(), *v, *o, wnba, self.multi));
         if !nba {
             // the planes of the variable: the packed source is split
             let sync = crate::fast::xb_sync(pre, *v, l.root_w);
@@ -1536,8 +1538,9 @@ impl Fast<'_> {
         {
             return unsup("four-state variable stored by a process, function or direct unit");
         }
+        let wnba = nba && !self.qloc.contains(&(pre.clone(), *v));
         self.wr
-            .push((pre.clone(), *v, *o, nba, self.multi || !whole));
+            .push((pre.clone(), *v, *o, wnba, self.multi || !whole));
         let w = l.root_w;
         // a blocking store writes the planes of the variable; the non-blocking shadow is one packed field
         let split = !nba;

@@ -61,6 +61,13 @@ pub(crate) const MIN_BYTES: usize = 49_000_000;
 /// (C906 memcpy: all bodies -0.0 % cycles, bodies of 400 bytes or more -6.1 %; E902 +1.8 % either way, which the size rule leaves alone).
 pub(crate) const S_MIN_BYTES: usize = 400;
 
+/// Bytes of source a class of four-state unit bodies may save by being shared, per table entry its shared body loads, before it is left
+/// unshared (lane v9-shs1). Every call of a shared body pays its table loads and pointer setup (about one instruction per entry, taken
+/// at the head of the function); the text that sharing saves is `(members - 1) * body bytes`. A class of two members with a 29 KB body and
+/// 563 table entries saves one copy for 563 loads per call. Measured on BlackParrot 1x1 cmark (`docs/spikes/v9-shs1.md`): K = 100 leaves 217 of
+/// 906 classes unshared (instructions -1.3 %), 400 leaves 566 (-4.4 %), 1600 leaves 794 (-7.0 %); the cycles stop improving between 400 and 1600.
+pub(crate) const UNSHARE_K: usize = 400;
+
 /// The same for the bodies replicated per instance of [`Cfg::insts`].
 pub(crate) const I_MIN_BYTES: usize = 200;
 
@@ -164,6 +171,9 @@ pub(crate) struct Cfg {
     pub inst_units: bool,
     /// Bodies of fewer bytes than this stay in the text among those (`CARC_SSHARE_I_MIN`).
     pub i_min: usize,
+    /// A class of four-state unit bodies stays unshared when the text its sharing saves, `(members - 1) * body bytes`, is at most
+    /// this many bytes per table entry the shared body loads (lane v9-shs1; `CARC_NO_SHS_UNSHARE=1` or `CARC_SHS_UNSHARE_K=0`: none).
+    pub unshare_k: usize,
 }
 
 impl Cfg {
@@ -188,6 +198,19 @@ impl Cfg {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(I_MIN_BYTES),
+            unshare_k: if std::env::var_os("CARC_NO_SHS_UNSHARE").is_some() {
+                0
+            } else {
+                std::env::var("CARC_SHS_UNSHARE_K")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    // `CARC_SSHARE_MIN` forces the pass on a small design (tests, experiments): every class is shared then
+                    .unwrap_or(if std::env::var_os("CARC_SSHARE_MIN").is_some() {
+                        0
+                    } else {
+                        UNSHARE_K
+                    })
+            },
         }
     }
 }
@@ -200,6 +223,8 @@ pub(crate) struct Stats {
     pub classes: usize,
     pub bytes_before: usize,
     pub bytes_after: usize,
+    /// Classes left unshared by [`UNSHARE_K`].
+    pub unshared_classes: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1190,9 +1215,51 @@ pub(crate) fn xplane_text(text: &str) -> String {
     if std::env::var_os("CARC_NO_XPLANE").is_some() {
         return text.to_string();
     }
+    let text = if std::env::var_os("CARC_NO_XEPI").is_some() {
+        text.to_string()
+    } else {
+        xepi_text(text)
+    };
     text.replace("qp::qsel_pl::<", "qp::qsel_pr::<")
         .replace("qp::qput_pl(", "qp::qput_pr(")
         .replace("qp::qput_plc(", "qp::qput_prc(")
+}
+
+/// Lane v9-shs1 (`CARC_NO_XEPI=1` leaves the text alone): the X-present epilogue of a part store of a split wide variable,
+/// `let unk = qput_pl(..); if unk { xbp(.., true) } else if <bit set> { let nz = plane_nz(&X); xbp(.., nz) }`, rescans the whole
+/// unknown plane (7 limbs for a 448-bit variable) every time the stored bits are known and the variable has X somewhere. The
+/// scan can only change the answer when the store changed the unknown plane (known bits over known bits leave the bit as it is:
+/// the bit is exact, set iff the plane is non-zero), and `qput_plc` / `qput_prc` report that as their second result.
+fn xepi_text(text: &str) -> String {
+    const HEAD: &str = "let unk = carcilator_rt::native::qp::qput_pl(";
+    const ELSE: &str = " else if ";
+    const NZ: &str = " { let nz = carcilator_rt::native::quad::plane_nz(";
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut rest = text;
+    while let Some(i) = rest.find(HEAD) {
+        let line_end = rest[i..].find('\n').map_or(rest.len(), |n| i + n);
+        let line = &rest[i..line_end];
+        // the `else if` of this statement, followed by the scan
+        let hit = line
+            .find(ELSE)
+            .filter(|e| line[*e..].contains(NZ) && !line[..*e].contains("plane_nz("));
+        match hit {
+            Some(e) => {
+                out.push_str(&rest[..i]);
+                out.push_str("let (unk, chg) = carcilator_rt::native::qp::qput_plc(");
+                out.push_str(&line[HEAD.len()..e]);
+                out.push_str(" else if chg && ");
+                out.push_str(&line[e + ELSE.len()..]);
+                rest = &rest[line_end..];
+            }
+            None => {
+                out.push_str(&rest[..i + HEAD.len()]);
+                rest = &rest[i + HEAD.len()..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
@@ -1241,6 +1308,22 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
     let mut shared: Vec<SharedClass> = Vec::new();
     for (k, v) in &classes {
         if v.len() >= 2 {
+            let n0 = &v[0].1;
+            let entries = n0.idx.len()
+                + n0.places.len()
+                + n0.lits.len()
+                + n0.calls.len()
+                + n0.callx.len()
+                + n0.callb.len();
+            let saved = (v.len() - 1) * n0.text.len();
+            if cfg.unshare_k > 0
+                && cfg.table
+                && units[v[0].0].kind == UKind::S
+                && saved <= cfg.unshare_k * entries
+            {
+                st.unshared_classes += 1;
+                continue;
+            }
             shared.push((v[0].0, k.as_str(), v));
         }
     }
@@ -1465,6 +1548,7 @@ mod tests {
         insts: false,
         inst_units: true,
         i_min: 0,
+        unshare_k: 0,
     };
 
     fn fields() -> HashMap<String, String> {

@@ -4932,12 +4932,94 @@ fn part_selects_and_stores_of_a_wide_variable_in_a_shared_body_take_the_window_f
     );
     assert!(got.1.contains('x') && got.1.contains("n=67"), "{}", got.1);
     assert!(
-        on.contains("qp::qput_pr(") && on.contains("qp::qsel_pr::<"),
+        on.contains("qp::qput_pr") && on.contains("qp::qsel_pr::<"),
         "the shared body takes the window forms"
     );
     assert!(
-        !off.contains("qput_pr(") && !off.contains("qsel_pr::<"),
+        !off.contains("qput_pr") && !off.contains("qsel_pr::<"),
         "the switch leaves the limb forms"
+    );
+}
+
+/// Lane v9-shs1: the X-present epilogue of a part store of a split wide variable in a shared body scans the whole unknown plane only when
+/// the store changed it (`qput_prc` reports that), not whenever the stored bits are known and the variable has an unknown bit somewhere.
+/// Five instances of one module fill a 192-bit variable with three 64-bit stores at offsets that differ per instance; native equals
+/// the interpreter with `CARC_XB_CHECK=1` (the check verifies the bit against the plane after every body) with the change and with
+/// `CARC_NO_XEPI=1`; the source holds `else if chg && ` only with the change.
+#[test]
+fn the_x_present_epilogue_of_a_part_store_in_a_shared_body_scans_only_when_the_plane_changed() {
+    let _env = env_lock();
+    let name = "xspec_shs1";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_XEPI", "1") };
+    let got_off = run_generated(&d, "xspec_shs1_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_XEPI");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains('x') && got.1.contains("n=402"), "{}", got.1);
+    assert!(
+        on.contains("else if chg && ") && on.contains("qput_prc("),
+        "the shared body scans only when the plane changed"
+    );
+    assert!(
+        !off.contains("else if chg && "),
+        "the switch leaves the unconditional scan"
+    );
+}
+
+/// Lane v9-shs1: a class of shared four-state bodies whose sharing saves little text per table entry it loads stays unshared
+/// (`CARC_SHS_UNSHARE_K=<bytes per entry>`, default 400 unless `CARC_SSHARE_MIN` forces the pass; `CARC_NO_SHS_UNSHARE=1` leaves every class
+/// shared). The reducer of v9-xplane (five instances of one module, 13 entries, 1.2 KB bodies) is shared with K = 0 and unshared
+/// with a large K; native equals the interpreter with `CARC_XB_CHECK=1` both ways.
+#[test]
+fn a_small_class_of_four_state_bodies_is_left_unshared_by_the_size_rule() {
+    let _env = env_lock();
+    let name = "xspec_xplane";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let shared = run_generated(&d, "xspec_shs1_k0");
+    let shared_src = last_source();
+    unsafe { std::env::set_var("CARC_SHS_UNSHARE_K", "1000000") };
+    let un = run_generated(&d, "xspec_shs1_k1m");
+    let un_src = last_source();
+    unsafe {
+        std::env::remove_var("CARC_SHS_UNSHARE_K");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, shared, "native (shared) differs from the interpreter");
+    assert_eq!(want, un, "native (unshared) differs from the interpreter");
+    assert!(shared_src.contains("pub fn shs"), "K = 0 shares the class");
+    assert!(
+        !un_src.contains("pub fn shs"),
+        "a large K leaves the class unshared"
     );
 }
 

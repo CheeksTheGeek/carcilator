@@ -5882,9 +5882,18 @@ fn small_output_blocks_are_compared_per_variable_and_equal_the_interpreter() {
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(want, got_off, "{name}: native (switch off) differs");
     assert!(
-        on.contains("let rb0_") && !on.contains("track::snap(&s.qv") && off.contains("track::snap("),
+        on.contains("let rb0_")
+            && !on.contains("track::snap(&s.qv")
+            && off.contains("track::snap("),
         "scalar snapshot missing with the default or present with the switch:\n{}",
-        on.lines().filter(|l| l.contains("rb0")).take(3).collect::<Vec<_>>().join("\n")
+        on.lines()
+            .filter(|l| l.contains("rb0"))
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("\n")
     );
-    assert!(!off.contains("let rb0_"), "the switch left a scalar snapshot");
+    assert!(
+        !off.contains("let rb0_"),
+        "the switch left a scalar snapshot"
+    );
 }

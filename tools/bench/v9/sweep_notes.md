@@ -14,7 +14,7 @@
 
 ## Findings on failures (one look each; none debugged)
 
-* **XiangShan mini-chisel3/6 (all tests timeout, even `hello`)**: at the LRM default the core never leaves the X-reset loop; known (v8-xthru: needs `--x-initial 0`).
+* **XiangShan mini-chisel3/6 (all tests timeout, even `hello`)**: at the LRM default the core never leaves the X-reset loop; known (v8-xthru: needs `--x-initial 0`). Fixed on the harness side by v9-xsr (`design_defines()` in `rtlmeter_carc.py`: the design's own `RANDOMIZE_*_INIT` macros with `RANDOM=32'h0`): chisel6 hello/cmark/dhry/microbench and chisel3 hello/cmark then pass at the LRM default (docs/spikes/v9-xsr.md).
 * **XuanTie-C910 (3/3 output-mismatch, run stage)**: one rebuild + rerun of `memcpy` shows the testbench watchdog firing (`Error: There is no instructions retired in the last 50000 cycles!`, `TEST FAILED` at 1 ms; Verilator prints `TEST PASSED` at 2 ms): the core stalls at the LRM default. Suspected cause: X on the retire/fetch path (undriven or never-reset state that Verilator's two-state init hides); not investigated.
 * **Servant serv/qerv `phil`, VeeR-EH1 default/asic `cmark_iccm`** (timeout at 10x Verilator): same pattern as v9-bench section 3 item 7 (pathological at the LRM default, cause not investigated). Other tests of those configs pass.
 * **OpenTitan `hello`**: timeout; v9-bench section 3 item 5 (383 units with no four-state body).

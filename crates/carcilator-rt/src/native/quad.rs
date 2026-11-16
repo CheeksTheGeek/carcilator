@@ -1674,6 +1674,8 @@ struct XsAttr {
     vars: std::collections::HashMap<usize, (&'static str, u64, u64, u64, Option<bool>)>,
     /// Per (unit, set of variable instances with a non-zero unknown plane): runs. Empty set = fast body.
     runs: std::collections::HashMap<(&'static str, Vec<usize>), u64>,
+    /// Per unit: four-state runs, and those that left an unknown bit in a written variable (`xs_out`).
+    outs: std::collections::HashMap<&'static str, (u64, u64)>,
 }
 
 static XS_ATTR: std::sync::Mutex<Option<XsAttr>> = std::sync::Mutex::new(None);
@@ -1707,6 +1709,34 @@ pub fn xs_run(unit: &'static str, tests: &[(usize, &'static str, bool)]) -> bool
     slow
 }
 
+static XDL: std::sync::Mutex<Option<std::collections::HashMap<&'static str, (u64, u64)>>> =
+    std::sync::Mutex::new(None);
+
+/// `CARC_XDOM_STATS=1` (lane v9-xdom, measurement only): a lazy dominance test of the fast body of `unit` ran / sent it to its four-state body.
+pub fn xdl(unit: &'static str, c: bool) -> bool {
+    let mut g = XDL.lock().unwrap_or_else(|e| e.into_inner());
+    let e = g
+        .get_or_insert_with(Default::default)
+        .entry(unit)
+        .or_insert((0, 0));
+    e.0 += 1;
+    if c {
+        e.1 += 1;
+    }
+    c
+}
+
+/// `CARC_XSPEC_STATS=3` (lane v9-xdom): after a four-state run of `unit`, did it leave an unknown bit in a variable it writes?
+pub fn xs_out(unit: &'static str, unknown: bool) {
+    let mut g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
+    let a = g.get_or_insert_with(XsAttr::default);
+    let e = a.outs.entry(unit).or_insert((0, 0));
+    e.0 += 1;
+    if unknown {
+        e.1 += 1;
+    }
+}
+
 /// Entry of a unit that has only a four-state body (`CARC_XSPEC_STATS=2`).
 pub fn xs_nofast(unit: &'static str, _id: usize) {
     let mut g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
@@ -1716,6 +1746,11 @@ pub fn xs_nofast(unit: &'static str, _id: usize) {
 
 /// Print the attribution of [`xs_run`]: `XSVAR` per variable instance, `XSRUN` per unit and variable set.
 pub fn xs_attr_dump() {
+    if let Some(m) = XDL.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        for (u, (n, b)) in m {
+            eprintln!("CARC_XDL unit={u} runs={n} bails={b}");
+        }
+    }
     let g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
     let Some(a) = g.as_ref() else { return };
     for (addr, (name, z, nz, z2nz, last)) in &a.vars {
@@ -1723,6 +1758,9 @@ pub fn xs_attr_dump() {
             "XSVAR addr={addr:x} name={name} zero={z} unknown={nz} zero_to_unknown={z2nz} last_unknown={}",
             last.unwrap_or(false)
         );
+    }
+    for (unit, (n, x)) in &a.outs {
+        eprintln!("XSOUT unit={unit} slow={n} out_unknown={x}");
     }
     for ((unit, set), n) in &a.runs {
         if set.first() == Some(&usize::MAX) {

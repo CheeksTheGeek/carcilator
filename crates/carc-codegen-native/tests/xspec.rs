@@ -5823,30 +5823,25 @@ fn a_deciding_operand_makes_the_other_operands_unknown_bits_irrelevant() {
     let on = run_with_switches("xspec_dom", "dom_on", &[("CARC_XDOM", "1")]);
     run_with_switches(
         "xspec_dom",
-        "dom_vars",
-        &[("CARC_XDOM", "1"), ("CARC_XDOM_VARS", "1")],
+        "dom_adapt",
+        &[("CARC_XDOM", "1"), ("CARC_XDOM_ADAPT", "1")],
     );
     run_with_switches(
         "xspec_dom",
-        "dom_static",
-        &[
-            ("CARC_XDOM", "1"),
-            ("CARC_XDOM_STATIC", "1"),
-            ("CARC_XDOM_VARS", "1"),
-        ],
+        "dom_novars",
+        &[("CARC_XDOM", "1"), ("CARC_XDOM_NOVARS", "1")],
     );
+    // lane v9-xdom: the lazy fast body `_fl` (tests of the dominated operands, one branch before the first store) exists with the
+    // switch only, and the entry chooses it only while a variable it tests may hold an unknown bit
     let chk = |s: &str| {
         s.lines()
-            .filter(|l| {
-                l.contains(" != 0 { let dm = ")
-                    && l.contains("xdh(s, ")
-                    && l.contains("_s(s); return;")
-            })
+            .filter(|l| l.starts_with("fn ") && l.contains("_fl("))
             .count()
+            + s.matches("_fl(s)").count()
     };
     assert!(
         chk(&on) >= 4,
-        "no operand test behind a deciding operand in the fast bodies"
+        "no lazy fast body (a test of a dominated operand) with CARC_XDOM=1"
     );
     let off = run_with_switches("xspec_dom", "dom_off", &[]);
     assert_eq!(

@@ -1267,7 +1267,22 @@ pub(crate) enum XSpan {
 /// test at its entry pays the test and the counters in its body on every run, and only a design whose slow runs are mostly such
 /// dominated reads gets it back.
 pub(crate) fn xdom_on() -> bool {
-    std::env::var_os("CARC_XDOM").is_some()
+    xdom_env() && XDOM_LAZY.with(std::cell::Cell::get)
+}
+
+thread_local! {
+    /// The lazy tests are emitted only into the second fast body of a unit (`set_xdom_lazy`, lane v9-xdom).
+    static XDOM_LAZY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Emit (or not) the lazy tests of the dominated operands into the fast bodies emitted from now on.
+pub(crate) fn set_xdom_lazy(on: bool) {
+    XDOM_LAZY.with(|c| c.set(on));
+}
+
+/// Lane v9-xdom: `CARC_XDOM=1` (generation time, **off by default**: `docs/spikes/v9-xdom.md`) turns the dominance guards on.
+pub(crate) fn xdom_env() -> bool {
+    std::env::var_os("CARC_NO_XDOM").is_none() && std::env::var_os("CARC_XDOM").is_some()
 }
 
 /// The test of the read `e` of a variable of the top struct `def` that the fast body reads through its value plane: the unknown
@@ -1339,12 +1354,12 @@ const XD_PROBE: u32 = 1 << 16;
 /// `CARC_XDOM_STATIC=1` (generation time): the variables only a non-deciding operand reads are tested in the fast body for good,
 /// as before the run-time decision (lane v9-dom).
 pub(crate) fn xdom_adapt_on() -> bool {
-    std::env::var_os("CARC_XDOM_STATIC").is_none()
+    std::env::var_os("CARC_XDOM_ADAPT").is_some()
 }
 
 /// Does the state carry the counters of the run-time decision (`s.xm`, `s.xd`)? Only with one of the opt-in rules on.
 pub(crate) fn xd_state_on() -> bool {
-    xdom_on() || xarr_adapt_on()
+    (xdom_env() && xdom_adapt_on()) || xarr_adapt_on()
 }
 
 /// The functions of the run-time decision of the guards (lane v9-dom). A fast body that tests the unknown plane of what it reads
@@ -2684,6 +2699,8 @@ pub(crate) struct Fast<'a> {
     def: DefId,
     kids: &'a ChildMap,
     body: &'a Body,
+    /// The tests of dominated operands waiting for the first store of the body (`flush_lazy`).
+    lazy_pending: Vec<String>,
     /// Rust path of the instance state (`s`).
     st: String,
     pub out: String,
@@ -3161,6 +3178,7 @@ impl<'a> Fast<'a> {
         st: impl Into<String>,
     ) -> Self {
         Fast {
+            lazy_pending: Vec::new(),
             d,
             def,
             kids,
@@ -6821,6 +6839,7 @@ impl<'a> Fast<'a> {
                 self.set(vid, &e);
             }
             Op::Write { place, value, kind } => {
+                self.flush_lazy();
                 if self.quad
                     && !xfast()
                     && let Some((src, qw)) = self.lazy_wq.get(value).cloned()
@@ -6938,6 +6957,9 @@ impl<'a> Fast<'a> {
                 let (wa, _) = self.vw(*a)?;
                 let (wb, _) = self.vw(*b)?;
                 let _ = wc;
+                if xfast() && self.bail.is_some() && xdom_on() && a != b && wc <= 128 {
+                    self.lazy_dom_mux(vid, *c, *a, *b);
+                }
                 self.set(
                     vid,
                     &format!(
@@ -8105,9 +8127,56 @@ impl<'a> Fast<'a> {
                 _ if wd == w => format!("{} == {}", self.vn(d), lit(mask_u128(!0, w), w)),
                 _ => continue,
             };
+            if self.lazy_dom_side(owner, l, Some(d), &decides, &slow, &written) {
+                return;
+            }
+        }
+    }
+
+    /// The pending tests of the dominated operands as one branch to the four-state body.
+    fn flush_lazy(&mut self) {
+        if self.lazy_pending.is_empty() {
+            return;
+        }
+        let Some(slow) = self.bail.clone() else {
+            return;
+        };
+        let mut c = std::mem::take(&mut self.lazy_pending).join(" | ");
+        if std::env::var_os("CARC_XDOM_STATS").is_some() {
+            c = format!("carcilator_rt::native::quad::xdl(\"{slow}\", {c})");
+        }
+        let _ = writeln!(self.out, "if {c} {{ {slow}(s); return; }}");
+    }
+
+    /// `owner = c ? a : b`: the reads only the arm `a` computes are irrelevant when `c` is known zero, those of `b` when `c` is known
+    /// non-zero (the select's own reads stay on the entry guard, so `c` is known here; lane v9-xdom).
+    fn lazy_dom_mux(&mut self, owner: ValueId, c: ValueId, a: ValueId, b: ValueId) {
+        let Some(slow) = self.bail.clone() else {
+            return;
+        };
+        let Some(written) = self.written_blocking() else {
+            return;
+        };
+        let cn = self.vn(c);
+        self.lazy_dom_side(owner, a, Some(c), &format!("{cn} == 0"), &slow, &written);
+        self.lazy_dom_side(owner, b, Some(c), &format!("{cn} != 0"), &slow, &written);
+    }
+
+    /// The lazy test of the reads only `l` (an operand of `owner`) computes: `decides` is the condition under which the other
+    /// operand `d` (when it is one) makes `l`'s unknown bits irrelevant. True when some read became lazy.
+    fn lazy_dom_side(
+        &mut self,
+        owner: ValueId,
+        l: ValueId,
+        d: Option<ValueId>,
+        decides: &str,
+        slow: &str,
+        written: &std::collections::HashSet<(String, usize)>,
+    ) -> bool {
+        {
             let cone = self.dom_cone(l, owner);
-            if cone.contains(&d) {
-                continue;
+            if d.is_some_and(|d| cone.contains(&d)) {
+                return false;
             }
             let mut idx: Vec<usize> = Vec::new();
             let mut tests: Vec<(String, usize)> = Vec::new();
@@ -8122,7 +8191,7 @@ impl<'a> Fast<'a> {
                     // (the variables that are not arrays stay on the entry guard unless `CARC_XDOM_VARS=1`: measured on Vortex
                     // mini hello, the fast prefix of the units whose scalar reads are X as often as not costs more than it spares)
                     if !matches!(e.3, XSpan::Elem(_))
-                        && std::env::var_os("CARC_XDOM_VARS").is_none()
+                        && std::env::var_os("CARC_XDOM_NOVARS").is_some()
                     {
                         continue;
                     }
@@ -8133,7 +8202,7 @@ impl<'a> Fast<'a> {
                 }
             }
             if tests.is_empty() {
-                continue;
+                return false;
             }
             xreads_mark_lazy(&idx);
             if xdom_adapt_on() {
@@ -8166,14 +8235,13 @@ impl<'a> Fast<'a> {
                     any.join(" | ")
                 );
             } else {
+                // one branch before the first store, the tests combined without short circuits (lane v9-xdom: a branch per
+                // dominated operand mispredicted as often as the data changes)
                 let ts: Vec<&str> = tests.iter().map(|t| t.0.as_str()).collect();
-                let _ = writeln!(
-                    self.out,
-                    "if !({decides}) && ({}) {{ {slow}(s); return; }}",
-                    ts.join(" || ")
-                );
+                self.lazy_pending
+                    .push(format!("(!({decides}) & (({})))", ts.join(") | (")));
             }
-            return;
+            true
         }
     }
 

@@ -976,6 +976,17 @@ endtask
 task preload_dccm;
 bit[31:0] data;
 bit[31:0] addr, saddr, eaddr;
+// v9-eh1x2: two-state initialisation of the DCCM SRAM model (ram_core has no reset: X until written, LRM 6.8);
+// RTLMeter's two-state Verilator top gives it 0. Every bank word 0 = data 0 / ECC 0 (valid).
+for (int fb = 0; fb < 2048; fb++) begin
+  rvtop.mem.Gen_dccm_enable.dccm.mem_bank[0].dccm_bank.ram_core[fb] = '0; rvtop.mem.Gen_dccm_enable.dccm.mem_bank[1].dccm_bank.ram_core[fb] = '0;
+`ifdef RV_DCCM_NUM_BANKS_4
+  rvtop.mem.Gen_dccm_enable.dccm.mem_bank[2].dccm_bank.ram_core[fb] = '0; rvtop.mem.Gen_dccm_enable.dccm.mem_bank[3].dccm_bank.ram_core[fb] = '0;
+`endif
+`ifdef RV_DCCM_NUM_BANKS_8
+  rvtop.mem.Gen_dccm_enable.dccm.mem_bank[2].dccm_bank.ram_core[fb] = '0; rvtop.mem.Gen_dccm_enable.dccm.mem_bank[3].dccm_bank.ram_core[fb] = '0; rvtop.mem.Gen_dccm_enable.dccm.mem_bank[4].dccm_bank.ram_core[fb] = '0; rvtop.mem.Gen_dccm_enable.dccm.mem_bank[5].dccm_bank.ram_core[fb] = '0; rvtop.mem.Gen_dccm_enable.dccm.mem_bank[6].dccm_bank.ram_core[fb] = '0; rvtop.mem.Gen_dccm_enable.dccm.mem_bank[7].dccm_bank.ram_core[fb] = '0;
+`endif
+end
 
 /*
 addresses:

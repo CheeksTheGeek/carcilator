@@ -72,6 +72,16 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
     for def in defs.iter_mut() {
         let comb = comb_env && def.four_state;
         let var_ty: Vec<TypeId> = def.vars.iter().map(|v| v.ty).collect();
+        // a variable of this module that no port connection can alias and nothing outside the model drives or observes
+        let plain: Vec<bool> = def
+            .vars
+            .iter()
+            .map(|v| {
+                matches!(v.kind, carc_ir::VarKind::Variable { .. })
+                    && !v.attrs.public
+                    && !v.attrs.proc_tri
+            })
+            .collect();
         // bodies of `always @(events)` processes whose event list does not index with body values
         let mut cand: Vec<carc_ir::BodyId> = Vec::new();
         let mut users: HashMap<carc_ir::BodyId, usize> = HashMap::new();
@@ -138,7 +148,7 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
             if !has_cycle(body) {
                 continue;
             }
-            if let Some(nb) = unroll_body(types, &var_ty, body, cfg) {
+            if let Some(nb) = unroll_body(types, &var_ty, &plain, body, cfg) {
                 def.bodies[b] = nb;
                 n += 1;
             }
@@ -227,6 +237,8 @@ struct Tracer<'a> {
     /// the last whole-scalar write of a key that nothing has read since
     pending: HashMap<Key, ValueId>,
     dead: HashSet<ValueId>,
+    /// four-state scalars written with a known constant are tracked (`CARC_NO_UNROLL_4S=1` clears it)
+    four_state_ok: bool,
 }
 
 impl Tracer<'_> {
@@ -392,8 +404,12 @@ impl Tracer<'_> {
                             Key::Var(x) => self.var_ty[x.index()],
                             Key::Local(l) => self.old.locals[l].ty,
                         };
+                        // a four-state scalar too, when the constant has no unknown bit (`integer i` loop counters of
+                        // NVDLA's `NV_DW02_tree`: lane v9-gnet; `CARC_NO_UNROLL_4S=1` keeps the two-state rule)
+                        let known_4s = self.four_state_ok
+                            && matches!(self.konst(nv), Some(Value::Bits(b)) if !b.has_unknown());
                         match self.konst(nv).cloned() {
-                            Some(val) if self.two_state(kt) => {
+                            Some(val) if self.two_state(kt) || known_4s => {
                                 let val = coerce(self.types, kt, val);
                                 self.mem.insert(k, val);
                             }
@@ -425,7 +441,13 @@ impl Tracer<'_> {
     }
 }
 
-fn unroll_body(types: &TypeTable, var_ty: &[TypeId], old: &Body, cfg: &Config) -> Option<Body> {
+fn unroll_body(
+    types: &mut TypeTable,
+    var_ty: &[TypeId],
+    plain: &[bool],
+    old: &Body,
+    cfg: &Config,
+) -> Option<Body> {
     let nb = Body {
         blocks: carc_ir::IndexVec::new(),
         values: carc_ir::IndexVec::new(),
@@ -435,7 +457,7 @@ fn unroll_body(types: &TypeTable, var_ty: &[TypeId], old: &Body, cfg: &Config) -
         time_unit: old.time_unit,
     };
     let mut t = Tracer {
-        types,
+        types: &*types,
         var_ty,
         old,
         nb,
@@ -445,6 +467,7 @@ fn unroll_body(types: &TypeTable, var_ty: &[TypeId], old: &Body, cfg: &Config) -
         ops: Vec::new(),
         pending: HashMap::new(),
         dead: HashSet::new(),
+        four_state_ok: std::env::var_os("CARC_NO_UNROLL_4S").is_none(),
     };
     let mut cur = old.entry;
     let mut steps = 0u64;
@@ -496,25 +519,17 @@ fn unroll_body(types: &TypeTable, var_ty: &[TypeId], old: &Body, cfg: &Config) -
         .copied()
         .filter(|v| !t.dead.contains(v))
         .collect();
-    let mut live: HashSet<ValueId> = HashSet::new();
-    let mut work: Vec<ValueId> = Vec::new();
-    term.0.operands(&mut |x| work.push(x));
-    for &v in &ops {
-        if t.nb.values[v].op.has_effect() {
-            work.push(v);
-        }
+    let Tracer { mut nb, .. } = t;
+    retain_live(&nb, &mut ops, &term.0);
+    // runs of single-bit copies `d[k] = s[c + k]` (the bit loops of `NV_DW02_tree`, left as loops by `bitfold` in a four-state
+    // design) become one word copy (`CARC_NO_UNROLL_MERGE=1` keeps the bits)
+    if std::env::var_os("CARC_NO_UNROLL_MERGE").is_none() {
+        merge_bit_copies(types, var_ty, plain, &mut nb, &mut ops, &term.0);
     }
-    while let Some(v) = work.pop() {
-        if !live.insert(v) {
-            continue;
-        }
-        t.nb.values[v].op.operands(&mut |x| work.push(x));
-    }
-    ops.retain(|v| live.contains(v));
+    retain_live(&nb, &mut ops, &term.0);
     if ops.len() > cfg.max_ops {
         return None;
     }
-    let mut nb = t.nb;
     nb.blocks.push(Block {
         ops,
         term: term.0,
@@ -522,4 +537,249 @@ fn unroll_body(types: &TypeTable, var_ty: &[TypeId], old: &Body, cfg: &Config) -
     });
     carc_opt::util::compact_values(&mut nb);
     Some(nb)
+}
+
+/// One single-bit copy `dst[d] = src[c]` of the straight-line body.
+struct BitCopy {
+    /// the write, the extract, the read of the source, and the two constant positions
+    w: ValueId,
+    e: ValueId,
+    r: ValueId,
+    cw: ValueId,
+    ce: ValueId,
+    src: Place,
+    dst: Place,
+    dir: carc_ir::SliceDir,
+    c: u64,
+    d: u64,
+}
+
+/// Merge runs of adjacent single-bit copies of the straight-line body `ops` into word copies (Verilator: `V3Const`
+/// `ifAdjacentSel`). The unrolled `for (j = 0; j < W; j = j + 1) slice[j] = INPUT[i * W + j];` of a four-state design (`bitfold` only
+/// takes two-state loops) is `W` times `read; extract c+j, 1; write slice[j +: 1]`; with constant positions that is one
+/// `extract c, W` and one `slice[0 +: W]` (a `[W-1:0]`) write. The two places must have different roots, the destination a plain variable (or
+/// local) so that no write of the run can change what a later bit of the run reads, every position must lie inside its value, and
+/// nothing else may run between two bits of the run. Bit by bit equals word at a time in four-state too (the planes move together).
+fn merge_bit_copies(
+    types: &mut TypeTable,
+    var_ty: &[TypeId],
+    plain: &[bool],
+    nb: &mut Body,
+    ops: &mut Vec<ValueId>,
+    term: &Terminator,
+) {
+    let uses = {
+        let mut u: HashMap<ValueId, usize> = HashMap::new();
+        for &o in ops.iter() {
+            nb.values[o]
+                .op
+                .operands(&mut |x| *u.entry(x).or_default() += 1);
+        }
+        term.operands(&mut |x| *u.entry(x).or_default() += 1);
+        u
+    };
+    let used_once = |v: ValueId| uses.get(&v).copied().unwrap_or(0) == 1;
+    // the candidates, in op order
+    let mut cands: Vec<(usize, BitCopy)> = Vec::new();
+    for (pi, &v) in ops.iter().enumerate() {
+        let Op::Write {
+            place: Place::Slice(base, lsb, 1, dir),
+            value,
+            kind: WriteKind::Blocking,
+        } = &nb.values[v].op
+        else {
+            continue;
+        };
+        if matches!(dir, carc_ir::SliceDir::Down) {
+            continue;
+        }
+        let Op::Extract {
+            value: rv,
+            lsb: ce,
+            width: 1,
+        } = &nb.values[*value].op
+        else {
+            continue;
+        };
+        let Op::Read(src) = &nb.values[*rv].op else {
+            continue;
+        };
+        let (Some(d), Some(c)) = (nb.const_value(*lsb), nb.const_value(*ce)) else {
+            continue;
+        };
+        if d >= 1 << 30 || c >= 1 << 30 || !used_once(*value) {
+            continue;
+        }
+        // roots: distinct, and the destination one this body alone can see
+        let ok_dst = match &**base {
+            Place::Var(x) => plain.get(x.index()).copied().unwrap_or(false),
+            Place::Local(_) => true,
+            _ => false,
+        };
+        let src_root = match src {
+            Place::Var(x) => Some(Key::Var(*x)),
+            Place::Local(x) => Some(Key::Local(*x)),
+            _ => None,
+        };
+        if !ok_dst || src_root.is_none() || src_root == key_of(base) {
+            continue;
+        }
+        cands.push((
+            pi,
+            BitCopy {
+                w: v,
+                e: *value,
+                r: *rv,
+                cw: *lsb,
+                ce: *ce,
+                src: src.clone(),
+                dst: (**base).clone(),
+                dir: *dir,
+                c,
+                d,
+            },
+        ));
+    }
+    if cands.len() < 2 {
+        return;
+    }
+    let dst_w = |types: &TypeTable, nb: &Body, p: &Place| -> Option<u32> {
+        let ty = match p {
+            Place::Var(x) => *var_ty.get(x.index())?,
+            Place::Local(l) => nb.locals[*l].ty,
+            _ => return None,
+        };
+        types.bits_info(ty).map(|i| i.width)
+    };
+    let mut remove: HashSet<ValueId> = HashSet::new();
+    // position of the last write of a run -> the new ops that replace it
+    let mut insert: HashMap<usize, Vec<ValueId>> = HashMap::new();
+    let mut i = 0;
+    while i < cands.len() {
+        // extend the run while the next candidate is the next bit and nothing else sits between
+        let mut j = i + 1;
+        while j < cands.len() {
+            let (pp, prev) = (cands[j - 1].0, &cands[j - 1].1);
+            let (cp, cur) = (cands[j].0, &cands[j].1);
+            let adjacent = cur.src == prev.src
+                && cur.dst == prev.dst
+                && cur.dir == prev.dir
+                && cur.c == prev.c + 1
+                && cur.d == prev.d + 1
+                && nb.values[cur.e].ty == nb.values[prev.e].ty
+                && ((pp + 1)..cp).all(|q| {
+                    let o = ops[q];
+                    o == cur.e || o == cur.r || o == cur.cw || o == cur.ce
+                });
+            if !adjacent {
+                break;
+            }
+            j += 1;
+        }
+        let n = j - i;
+        if n >= 2 {
+            let (fi, la) = (&cands[i].1, &cands[j - 1].1);
+            let ety = nb.values[fi.e].ty;
+            let (Some(ei), Some(sw), Some(dw)) = (
+                types.bits_info(ety),
+                types.bits_info(nb.values[fi.r].ty).map(|b| b.width),
+                dst_w(types, nb, &fi.dst),
+            ) else {
+                i = j;
+                continue;
+            };
+            let nn = n as u32;
+            let inside = fi.c + n as u64 <= u64::from(sw) && fi.d + n as u64 <= u64::from(dw);
+            let cty = nb.values[fi.ce].ty;
+            let dty = nb.values[fi.cw].ty;
+            let (Some(ci), Some(di)) = (types.bits_info(cty), types.bits_info(dty)) else {
+                i = j;
+                continue;
+            };
+            if ei.width != 1 || ei.signed || !inside {
+                i = j;
+                continue;
+            }
+            let wty = types.bits(nn, false, ei.four_state);
+            let (loc_e, loc_w, wt) = (nb.values[fi.e].loc, nb.values[la.w].loc, nb.values[la.w].ty);
+            let (fr, fc, fd, fdst, fdir) = (fi.r, fi.c, fi.d, fi.dst.clone(), fi.dir);
+            let mk = |nb: &mut Body, ty: TypeId, op: Op, loc: carc_ir::SrcLoc| -> ValueId {
+                nb.values.push(ValueDef { ty, op, loc })
+            };
+            let c1 = mk(
+                nb,
+                cty,
+                Op::Const(Const::Bits(carc_ir::ConstBits::from_u64(ci.width, fc))),
+                loc_e,
+            );
+            let e1 = mk(
+                nb,
+                wty,
+                Op::Extract {
+                    value: fr,
+                    lsb: c1,
+                    width: nn,
+                },
+                loc_e,
+            );
+            let d1 = mk(
+                nb,
+                dty,
+                Op::Const(Const::Bits(carc_ir::ConstBits::from_u64(di.width, fd))),
+                loc_w,
+            );
+            let w1 = mk(
+                nb,
+                wt,
+                Op::Write {
+                    place: Place::Slice(Box::new(fdst), d1, nn, fdir),
+                    value: e1,
+                    kind: WriteKind::Blocking,
+                },
+                loc_w,
+            );
+            for (k, (_, b)) in cands.iter().enumerate().take(j).skip(i) {
+                remove.insert(b.w);
+                remove.insert(b.e);
+                // a later copy's own read of the source goes with it; the first one feeds the new extract
+                if k > i && used_once(b.r) {
+                    remove.insert(b.r);
+                }
+            }
+            insert.insert(cands[j - 1].0, vec![c1, e1, d1, w1]);
+        }
+        i = j;
+    }
+    if remove.is_empty() {
+        return;
+    }
+    let mut out: Vec<ValueId> = Vec::with_capacity(ops.len());
+    for (q, &o) in ops.iter().enumerate() {
+        if !remove.contains(&o) {
+            out.push(o);
+        }
+        if let Some(v) = insert.get(&q) {
+            out.extend(v.iter().copied());
+        }
+    }
+    *ops = out;
+}
+
+/// Keep the ops of `ops` that a side effect or the terminator needs.
+fn retain_live(nb: &Body, ops: &mut Vec<ValueId>, term: &Terminator) {
+    let mut live: HashSet<ValueId> = HashSet::new();
+    let mut work: Vec<ValueId> = Vec::new();
+    term.operands(&mut |x| work.push(x));
+    for &v in ops.iter() {
+        if nb.values[v].op.has_effect() {
+            work.push(v);
+        }
+    }
+    while let Some(v) = work.pop() {
+        if !live.insert(v) {
+            continue;
+        }
+        nb.values[v].op.operands(&mut |x| work.push(x));
+    }
+    ops.retain(|v| live.contains(v));
 }

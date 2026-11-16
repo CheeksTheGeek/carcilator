@@ -55,11 +55,21 @@ fn check(name: &str, src: &str, want: &[&str]) {
     let d = elaborate_src(name, src);
     let i = interp(&d);
     let got: Vec<String> = tagged(&i.1);
-    assert_eq!(got, want, "{name}: interpreter differs from the LRM\n{}", i.1);
+    assert_eq!(
+        got, want,
+        "{name}: interpreter differs from the LRM\n{}",
+        i.1
+    );
     let n = run_generated_hier(&d, name);
-    assert_eq!(i, n, "{name}: native (event kernel) differs from the interpreter");
+    assert_eq!(
+        i, n,
+        "{name}: native (event kernel) differs from the interpreter"
+    );
     let s = run_generated(&d, &format!("{name}_s"));
-    assert_eq!(i, s, "{name}: native (static partition) differs from the interpreter");
+    assert_eq!(
+        i, s,
+        "{name}: native (static partition) differs from the interpreter"
+    );
 }
 
 /// The reducer of `docs/spikes/v9-tmo.md` (3): the child's flop is cleared before the force; the

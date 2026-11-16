@@ -22,11 +22,11 @@
 //! `always_comb`/`always_ff` writes are not continuous assignments: such a variable keeps the
 //! forced value until the next procedural write (10.6.2), which is also what the engines do.
 
-use carc_ir::{
-    Arg, BodyId, Callee, DefId, Design, FuncId, HierPath, HierRoot, InstId, Lifetime, Op, PortBinding,
-    Place, ProcKind, VarId, VarKind, WriteKind,
-};
 use carc_ir::index::Idx;
+use carc_ir::{
+    Arg, BodyId, Callee, DefId, Design, FuncId, HierPath, HierRoot, InstId, Lifetime, Op, Place,
+    PortBinding, ProcKind, VarId, VarKind, WriteKind,
+};
 use std::collections::HashMap;
 
 /// A driver to call after a release: the instance (`path` from the releasing instance), the
@@ -210,7 +210,9 @@ pub(crate) fn run(d: &mut Design) {
         }
     }
     // Insert the calls; later positions of a block first so earlier ones stay valid.
-    plan.sort_by_key(|(did, bid, bi, oi, _)| (did.index(), bid.index(), *bi, std::cmp::Reverse(*oi)));
+    plan.sort_by_key(|(did, bid, bi, oi, _)| {
+        (did.index(), bid.index(), *bi, std::cmp::Reverse(*oi))
+    });
     for (did, bid, bi, oi, acts) in plan {
         let mut ids = Vec::new();
         for a in &acts {

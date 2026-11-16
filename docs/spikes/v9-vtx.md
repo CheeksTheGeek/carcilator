@@ -69,3 +69,55 @@ EL2 (48.13 M bytes) and E902 (32.10 M) are under the limit: their generator outp
   (sharing needs identical call sequences; they differ in every callee) or the 59 % front-end latency by layout (v9-front's 128-byte alignment is already default) is the next lever; not tried here (budget).
 * The size rule is a proxy for the executed footprint: the Vortex point sits 2 M bytes above EL2 and the measured gain is 10 %, but a design in 49-58.7 M bytes that fits the L2 would lose 5-7 %. None is known; an executed-footprint measure at generation time does not exist.
 * Cycles were measured with other lanes running on the neighbouring cores (spread inside a set under 1.5 % here); instruction counts are exact.
+
+
+---
+
+# Round 2 (2026-11-16, base fa330212)
+
+## Vortex mini at fa330212 is 2.55x Verilator's cycles: stdout is X-assertion text only; the wide plane compare goes inline (-1 %); the rest is front-end footprint
+
+Lane v9-vtx (2026-11-16), branch `lane/v9-vtx` from fa330212 (the 2026-11-14 branch of the same name was already merged, so the branch was reset to the new base). CPUs 0-3,16-19, measurements on CPU 3 (19 idle), min / median of interleaved runs, Verilator 5.053 (RTLMeter `Vsim`) in every set, LRM default (four-state). Vortex mini `+verilator+quiet +iterations=1`. Scratch `/mnt/ssd/carc-lanes/v9-vtx`.
+
+### 1. "stdout differs from Verilator" is assertion text, not a value difference
+
+`hello` (ours 658 lines, Verilator 24): after `grep -v '%Error'` the two outputs are identical except the `$finish` source path (`../../../../../../../bulk/.../tb.sv:134` against `verilogSourceFiles/tb.sv:134`, a harness path difference). The 634 `%Error` lines are all `VX_*.sv` `RUNTIME_ASSERT`s (`VX_fifo_queue.sv:94/95`, `VX_dp_ram.sv:61/226`, `VX_cache_mshr.sv:220/223/226`, `VX_cache_bank.sv:397`, `VX_pending_size.sv:82`, `VX_scoreboard.sv:265/270`, `VX_lsu_slice.sv:190`, `VX_ipdom_stack.sv:53`) at times 5..65 (reset: X in registers and RAM that Verilator's two-state model reads as 0; an assertion on an X condition fails at the LRM default), plus one `VX_dp_ram.sv:226` "read after write hazard" at t=83565 (`rdata_w == ram[raddr]` against a RAM line written in part: the compare of a partly-X line is X). Same class as v9-bench section 3 item 3 / v9-vtx (2026-11-14). The post-hook passes and the program output is Verilator's. No correctness bug; nothing to fix.
+
+### 2. Where the cycles go (saxpy, base fa330212, CPU 3)
+
+| | Verilator | base | base / Verilator |
+|---|---:|---:|---:|
+| cycles:u | 26.77 G | 68.01 G | **2.54x** |
+| instructions:u | 76.25 G | 124.00 G | 1.63x |
+| IPC | 2.85 | 1.82 | |
+| branch misses | 42 M | 512 M | 12x |
+| slots retiring / bad-spec / backend / frontend (`PipelineL1`) | 50.5 / 1.6 / 6.1 / 41.7 % | 30.5 / 5.4 / 8.3 / **55.7** % | |
+| frontend latency (`cmask=6` slots) | 10.4 % | **37.9 %** | |
+| L1 iTLB misses (`bp_l1_tlb_miss_l2_tlb_miss`) | | 0.1 M | text is on huge pages (v9-xfoot) |
+
+Harness wall (3 iterations): saxpy 56.2 s against 21.8 s (2.58x), sgemm 62.8 s against 23.8 s (2.64x). The gap is 1.63x instructions times 1.57x IPC, and the IPC is the front end (latency 38 % of the slots, ex-bandwidth). `perf record -e cycles:u` (18 735 samples) is flat: top symbol 5.3 % (`shs103`, a shared variable-select body), `dw` dirty walks 21.9 %, shared bodies `shs*` ~25 %, `crun/ccm` 10.6 %, `dc_x` 10.5 %, libc 6.1 % (of which `bcmp` 3.7 %), event kernel 2.4 %, `static_eval` 2.3 %, `xflip` 1.8 %, BitVec/alloc 1.5 %. The census of v9-vtx2 (836 KB executed per window against a 1 MB L2 shared with the data) still describes it.
+
+### 3. The libc compares: 133 M `bcmp` calls per saxpy iteration, 53 % from one helper
+
+`LD_PRELOAD` shim counting return addresses (`bc.c`; 132.8 M calls, 99 % from `n_top`): `quad::ne_pl` (the change compare of a wide split variable's planes with its packed shadow: two `[u64]` slice compares = two `bcmp` of 64 bytes) **70.5 M**, `ccm0`/`cra*`/`crun*` `[u64; 5]`/`[u64; 9]` `!=` of locals (40, 72 bytes) ~50 M, `AssertState::eq` (96 bytes) 5.1 M.
+
+* **Landed (`quad::ne_pl`)**: an XOR-OR fold over the limbs (`k` is a constant after inlining: unrolled, vectorised) up to 16 limbs, the old slice compare above; `ne_pl_bcmp` is the old form, selected at generation time by `CARC_NO_NE_PL_INLINE=1`. Saxpy cycles -1.1 % (see section 5), instructions -0.4 %. Test: `ne_pl_tests::ne_pl_matches_the_slice_compare_at_every_limb` (every limb count 1..=20, a bit flipped in each limb of each plane, both forms agree); xspec `wide_*` (32 reducers, native == interpreter with `CARC_XB_CHECK=1`) pass.
+* **Negative (not landed)**: `-C llvm-args=-max-loads-per-memcmp=16` for the generated crates (x86's default of 2 loads leaves every constant compare of 40 bytes or more a libc call). It removes the other 62 M calls too (`bcmp` calls 132.8 M -> 131 k, 28 call sites left in the binary) and the cycles do not move (67.38 G against 67.68 G min, 5 runs; instructions -0.04 G): the 19 cycles a call costs are the first load of the cold `n`/`b` line, and the inline compare waits for the same line. The flag is not kept (it would grow the text of every design for no measured gain).
+* The same holds for the library calls in general: instruction count and call count are not the cost here; the data and code lines are.
+
+### 4. Not done, and why
+
+* Dominant cost (front-end latency from a 12.3 MB text whose executed 0.84-1.0 MB cycles through a 1 MB L2): every cheap lever has a measured result in v9-front, v9-xfoot (huge text), v9-sshare/v9-vtx (shared bodies: 56 -> 49 MB rule), v9-vtx2 (slow sequences call `_s`), v9-dwshape (dw), v9-bp2s and v8-front (`target-cpu` -2 % instructions, refused as non-portable). What is left needs the next structural step named in v9-vtx2 section 6: the unknown-plane snapshots of the `dc_x` sequences as a table-driven loop, or sharing the plane-closed `_qn/_qx` bodies; and `sshare.rs` (v9-shs1) is another lane's file.
+* The unconditional `qpack::<16>` snapshots at the top of the clocked arms (`cra2_38..42`: four 128-byte copies per arm per edge, 26 M arm runs per iteration) could be the value plane only on the X-free path (~1 % of the instructions); not tried (budget; three more emission sites).
+* `AssertState::eq` is called 5 M times per iteration (96 bytes, derived `PartialEq`); a per-cycle compare of assertion control state is only a symptom of the assert-control poll, not measured as a cost of its own.
+
+### 5. Numbers (7 interleaved runs, CPU 3; cycles:u min / median; stdout md5 equal to base)
+
+| Vortex mini | Verilator | base fa330212 | new (`ne_pl` inline) | change | new / Verilator |
+|---|---:|---:|---:|---:|---|
+| saxpy cycles | 26.50 / 26.79 G | 68.23 / 69.78 G | 67.73 / 68.14 G | -0.7 % / -2.4 % | 2.56x / 2.54x (base 2.58x / 2.60x) |
+| saxpy instructions | 76.25 G | 124.00 G | 123.55 G | -0.4 % | 1.62x |
+| sgemm cycles | 29.23 / 29.37 G | 76.93 / 77.53 G | 76.32 / 77.11 G | -0.8 % / -0.5 % | 2.61x / 2.63x (base 2.63x / 2.64x) |
+| sgemm instructions | 83.47 G | 126.50 G | 126.07 G | -0.3 % | 1.51x |
+
+An earlier 5-run set measured -1.1 % / -1.6 % on saxpy; the honest figure is about -1 %, inside the run-to-run spread of the neighbouring lanes. Other designs: EL2 dhry 300 (16 `ne_pl` sites; 7 runs): instructions identical (8.693 G), cycles 3.028 / 3.074 G base against 3.028 / 3.058 G new, Verilator 3.733 / 3.815 G (0.81x), stdout md5 equal; E902 cmark: 0 `ne_pl` sites, generator output unchanged. One experiment landed (`ne_pl`), one negative (`max-loads-per-memcmp`); stopped there: nothing left that a generator-local change can reach without the structural `dc_x`/`dw` footprint work of section 4.

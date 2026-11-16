@@ -395,7 +395,12 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 {
                     out.push_str(&src[last..r0 - NE.len()]);
                     out.push_str(&format!(
-                        "carcilator_rt::native::quad::ne_pl(&{recv}.{pv}{n}, &{recv}.{px}{n}, &{p}",
+                        "carcilator_rt::native::quad::{f}(&{recv}.{pv}{n}, &{recv}.{px}{n}, &{p}",
+                        f = if std::env::var_os("CARC_NO_NE_PL_INLINE").is_some() {
+                            "ne_pl_bcmp"
+                        } else {
+                            "ne_pl"
+                        },
                         pv = "qv",
                         px = "qx"
                     ));

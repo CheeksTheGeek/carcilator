@@ -5683,3 +5683,44 @@ fn time0_edge_of_constant_nets_for_event_kernel_threads() {
         "{out}"
     );
 }
+
+/// lane v9-gnet: constant-control loops over module-scope four-state `integer` counters (NVDLA's `NV_DW02_tree`, 3 700 instances in the CMAC
+/// arrays) are fully unrolled: a counter written with a constant that has no unknown bit is a known constant to the tracer, so the loop
+/// bounds, the select positions and the array indices become constants and the unit gets a fast (two-state) body instead of running
+/// the generic four-state loop at every change of the 288-bit input (gnet: 49 % of the run). Native equals the interpreter with X and
+/// Z in the data, and a loop whose trip count depends on data stays a loop. `CARC_NO_UNROLL_4S=1` (generation time) keeps the old
+/// two-state rule: fewer loops are rewritten and this test fails.
+#[test]
+fn constant_control_loops_over_four_state_integer_counters_unroll() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let name = "gnet_tree4s";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let cfg = carc_codegen_native::TraceUnrollConfig::default();
+    let mut d_off = elaborate_with(&path, true, false);
+    let restore = std::env::var_os("CARC_NO_UNROLL_4S");
+    unsafe { std::env::set_var("CARC_NO_UNROLL_4S", "1") };
+    let n_off = carc_codegen_native::unroll_const_loops(&mut d_off, &cfg);
+    unsafe {
+        match &restore {
+            Some(v) => std::env::set_var("CARC_NO_UNROLL_4S", v),
+            None => std::env::remove_var("CARC_NO_UNROLL_4S"),
+        }
+    }
+    let mut d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let n = carc_codegen_native::unroll_const_loops(&mut d, &cfg);
+    carc_ir::verify(&d).expect("rewritten design verifies");
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        got.1.contains('x') || got.1.contains('z'),
+        "{name}: the output has no unknown value:\n{}",
+        got.1
+    );
+    assert!(
+        n >= n_off + 1,
+        "the tree loops are not unrolled ({n} bodies, {n_off} with the switch)"
+    );
+}

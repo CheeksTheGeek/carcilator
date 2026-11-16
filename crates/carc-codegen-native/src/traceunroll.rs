@@ -227,6 +227,8 @@ struct Tracer<'a> {
     /// the last whole-scalar write of a key that nothing has read since
     pending: HashMap<Key, ValueId>,
     dead: HashSet<ValueId>,
+    /// four-state scalars written with a known constant are tracked (`CARC_NO_UNROLL_4S=1` clears it)
+    four_state_ok: bool,
 }
 
 impl Tracer<'_> {
@@ -392,8 +394,12 @@ impl Tracer<'_> {
                             Key::Var(x) => self.var_ty[x.index()],
                             Key::Local(l) => self.old.locals[l].ty,
                         };
+                        // a four-state scalar too, when the constant has no unknown bit (`integer i` loop counters of
+                        // NVDLA's `NV_DW02_tree`: lane v9-gnet; `CARC_NO_UNROLL_4S=1` keeps the two-state rule)
+                        let known_4s = self.four_state_ok
+                            && matches!(self.konst(nv), Some(Value::Bits(b)) if !b.has_unknown());
                         match self.konst(nv).cloned() {
-                            Some(val) if self.two_state(kt) => {
+                            Some(val) if self.two_state(kt) || known_4s => {
                                 let val = coerce(self.types, kt, val);
                                 self.mem.insert(k, val);
                             }
@@ -445,6 +451,7 @@ fn unroll_body(types: &TypeTable, var_ty: &[TypeId], old: &Body, cfg: &Config) -
         ops: Vec::new(),
         pending: HashMap::new(),
         dead: HashSet::new(),
+        four_state_ok: std::env::var_os("CARC_NO_UNROLL_4S").is_none(),
     };
     let mut cur = old.entry;
     let mut steps = 0u64;

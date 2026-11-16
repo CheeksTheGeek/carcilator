@@ -3463,7 +3463,12 @@ impl<'a> Fast<'a> {
                             }
                         }
                     }
-                    Err(_) => return,
+                    Err(_) => {
+                        if std::env::var_os("CARC_DQ_WHY").is_some() {
+                            eprintln!("DQWHY give-up unresolved read targets {:?}", self.direct_q.iter().map(|x| x.1).collect::<Vec<_>>());
+                        }
+                        return;
+                    }
                 },
                 Op::Write { place, kind, .. } => {
                     let plain = matches!(kind, WriteKind::NonBlocking { delay: None });
@@ -3504,12 +3509,20 @@ impl<'a> Fast<'a> {
                 | Op::Cast(_)
                 | Op::Mux(..) => {}
                 Op::SysCall(_, args) if args.iter().all(|a| matches!(a, carc_ir::Arg::Val(_))) => {}
-                _ => return,
+                other => {
+                    if std::env::var_os("CARC_DQ_WHY").is_some() {
+                        eprintln!("DQWHY give-up op {:?} targets {:?}", std::mem::discriminant(other), self.direct_q.iter().map(|x| x.1).collect::<Vec<_>>());
+                    }
+                    return;
+                }
             }
         }
         // (a target read in a straight-line unit: every read before the first store)
         for (k, r) in &last_read {
             if first_write.get(k).is_none_or(|w| r >= w) {
+                if std::env::var_os("CARC_DQ_WHY").is_some() {
+                    eprintln!("DQWHY straight read-not-before-write {:?}", k);
+                }
                 ok.remove(k);
             }
         }
@@ -3539,6 +3552,9 @@ impl<'a> Fast<'a> {
                         })
                     });
                 if bad {
+                    if std::env::var_os("CARC_DQ_WHY").is_some() {
+                        eprintln!("DQWHY cfg read-after-store {:?}", k);
+                    }
                     ok.remove(k);
                 }
             }

@@ -245,7 +245,12 @@ fn hier_referenced_vars(d: &Design) -> HashSet<usize> {
 
 /// The element `(array, position)` that the place names when it is one whole element at a constant in-range index of a one-dimensional
 /// unpacked array of vectors.
-fn static_elem(types: &TypeTable, def: &carc_ir::Definition, body: &Body, p: &Place) -> Option<(VarId, u32)> {
+fn static_elem(
+    types: &TypeTable,
+    def: &carc_ir::Definition,
+    body: &Body,
+    p: &Place,
+) -> Option<(VarId, u32)> {
     let Place::Index(b, i) = p else {
         return None;
     };
@@ -323,7 +328,10 @@ fn drop_dead_element_stores(
                 }
             }
             if let Terminator::Wait { event, .. } = &blk.term {
-                event.terms.iter().for_each(|t| esc_places(&t.place, &mut cand));
+                event
+                    .terms
+                    .iter()
+                    .for_each(|t| esc_places(&t.place, &mut cand));
             }
         }
     }

@@ -5882,7 +5882,10 @@ fn unrolled_run(
     let got = run_generated(&d, &format!("{name}_{tag}"));
     let src = last_source();
     let _ = set;
-    assert_eq!(want, got, "{name} ({tag}): native differs from the interpreter");
+    assert_eq!(
+        want, got,
+        "{name} ({tag}): native differs from the interpreter"
+    );
     assert!(
         got.1.contains('x') && got.1.contains('z') || got.1.contains('x'),
         "{name} ({tag}): no unknown value in the output"
@@ -5947,9 +5950,19 @@ fn element_stores_are_forwarded_and_dead_element_stores_dropped() {
     }
     let (out_on, n_on, src_on) = unrolled_run(name, "on", &[], cfg_with(&[]));
     let runs_on = unit_runs(1);
-    let (out_ne, _, src_ne) = unrolled_run(name, "noelem", &[], cfg_with(&[("CARC_NO_UNROLL_ELEM", "1")]));
+    let (out_ne, _, src_ne) = unrolled_run(
+        name,
+        "noelem",
+        &[],
+        cfg_with(&[("CARC_NO_UNROLL_ELEM", "1")]),
+    );
     let runs_ne = unit_runs(1);
-    let (out_nd, _, src_nd) = unrolled_run(name, "nodead", &[], cfg_with(&[("CARC_NO_UNROLL_DEADELEM", "1")]));
+    let (out_nd, _, src_nd) = unrolled_run(
+        name,
+        "nodead",
+        &[],
+        cfg_with(&[("CARC_NO_UNROLL_DEADELEM", "1")]),
+    );
     let runs_nd = unit_runs(1);
     unsafe {
         std::env::remove_var("CARC_XSPEC_STATS");
@@ -5965,8 +5978,14 @@ fn element_stores_are_forwarded_and_dead_element_stores_dropped() {
         runs_on.0 >= 30 && runs_on.1 <= 16,
         "the tree does not run its fast body: fast/four-state runs {runs_on:?}"
     );
-    assert_eq!(runs_ne.0, 0, "no forwarding: the tree still has a fast body {runs_ne:?}");
-    assert_eq!(runs_nd.0, 0, "no dropping: the tree still has a fast body {runs_nd:?}");
+    assert_eq!(
+        runs_ne.0, 0,
+        "no forwarding: the tree still has a fast body {runs_ne:?}"
+    );
+    assert_eq!(
+        runs_nd.0, 0,
+        "no dropping: the tree still has a fast body {runs_nd:?}"
+    );
     assert!(
         src_on.len() + 10_000 < src_nd.len() && src_nd.len() < src_ne.len(),
         "the generated source does not shrink ({} / {} / {} bytes)",

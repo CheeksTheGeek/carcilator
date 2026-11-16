@@ -5858,3 +5858,42 @@ fn constant_control_loops_over_four_state_integer_counters_unroll() {
         "the bit copies are not merged ({merged_len} bytes of source merged, {unmerged_len} unmerged)"
     );
 }
+
+/// Lane v9-dwsf: a small contiguous output block is snapshotted and compared per variable, with loads of the
+/// width of the stores that wrote it (store-to-load forwarding); the larger ones keep the 16-byte vector compare.
+#[test]
+fn small_output_blocks_are_compared_per_variable_and_equal_the_interpreter() {
+    let _env = env_lock();
+    let name = "xspec_region_x";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_BLKSCALAR", "1") };
+    let got_off = run_generated(&d, "xspec_region_x_nobs");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_BLKSCALAR");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (switch off) differs");
+    assert!(
+        on.contains("let rb0_")
+            && !on.contains("track::snap(&s.qv")
+            && off.contains("track::snap("),
+        "scalar snapshot missing with the default or present with the switch:\n{}",
+        on.lines()
+            .filter(|l| l.contains("rb0"))
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(
+        !off.contains("let rb0_"),
+        "the switch left a scalar snapshot"
+    );
+}

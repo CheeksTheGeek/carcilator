@@ -87,6 +87,18 @@ COMPAT = {"0": [], "two-state": ["--two-state"], "x0": ["--x-initial", "0"]}.get
 # Caliptra's testbench drives `axi_sram_if` variables with `assign` while `axi_if`'s tasks (`rst_mgr`, `axi_*`) write the
 # same variables procedurally: illegal under LRM 6.5, so the LRM default (`--lrm-strict`) rejects it. Caliptra's
 # references come from Verilator, which accepts it; outside `--verilator-compat` its builds name `--no-lrm-strict`.
+# TESTBENCH/DEFINE FIX, not a simulator option (lane v9-xsr): XiangShan's registers have no reset and RTLMeter compiles out
+# Chisel's own initialisation (RANDOMIZE_REG_INIT / RANDOMIZE_MEM_INIT undefined), so at the LRM default (6.8: X) the core
+# never leaves reset (docs/spikes/v9-xsx.md). SimTop.v's own mechanism for four-state simulators: with these defined every
+# register/memory gets `RANDOM in its initial block. RANDOM=32'h0 (not the default $random) gives exactly the all-zero start
+# Verilator's top relies on (--x-initial unique without +verilator+rand+reset = 0), so the run is comparable. XS_INIT=off
+# drops it (the v9-xsx LRM-default rows).
+def design_defines(cfg):
+    if cfg.startswith("XiangShan:") and os.environ.get("XS_INIT", "on") != "off":
+        return ["+define+RANDOMIZE_REG_INIT", "+define+RANDOMIZE_MEM_INIT", "+define+RANDOM=32'h0"]
+    return []
+
+
 def lrm_strict(cfg):
     return ["--no-lrm-strict"] if "--verilator-compat" not in COMPAT and cfg.startswith("Caliptra:") else []
 
@@ -262,6 +274,7 @@ def do_config(cfg, fp):
         else:
             args.append(t)
             i += 1
+    args += design_defines(cfg)
     rec(fp, cfg=cfg, stage="setup", status="ok", cpp_skipped=skipped_cpp)
 
     # --- front end: carcilator --lint-only vs reference verilator --lint-only

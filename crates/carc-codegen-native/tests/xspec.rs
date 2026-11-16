@@ -4864,7 +4864,10 @@ fn the_entry_tick_of_an_array_reader_is_inline_and_made_by_the_wrapper_of_a_shar
         std::env::remove_var("CARC_XB_CHECK");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(want, got_off, "{name}: native (switch off) differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
     assert!(got.1.contains('x') && got.1.contains("n=22"), "{}", got.1);
     // a tick line that is followed by the call of the shared function: the wrapper counts, the shared body does not
     let lines: Vec<&str> = on.lines().collect();
@@ -4883,7 +4886,10 @@ fn the_entry_tick_of_an_array_reader_is_inline_and_made_by_the_wrapper_of_a_shar
         "switch off keeps the tick in the body"
     );
     assert!(on.contains("pub fn xar"), "the rescan is its own function");
-    assert!(!off.contains("pub fn xar"), "switch off has one out-of-line tick");
+    assert!(
+        !off.contains("pub fn xar"),
+        "switch off has one out-of-line tick"
+    );
     assert_ne!(
         want, got_bad,
         "a rescan that clears the bit without looking must change the result"

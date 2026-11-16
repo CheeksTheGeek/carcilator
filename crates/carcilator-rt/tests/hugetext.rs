@@ -122,8 +122,9 @@ fn the_window_is_widened_over_holes_and_not_over_neighbours() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn the_state_of_a_big_model_asks_for_huge_pages_on_the_simulation_thread() {
-    use carcilator_rt::hugetext::{advise_state, STATE_MIN};
-    let thp = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+    use carcilator_rt::hugetext::{STATE_MIN, advise_state};
+    let thp =
+        std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
     let allowed = thp.contains("[madvise]") || thp.contains("[always]");
     let r = std::thread::Builder::new()
         .stack_size(1 << 30)
@@ -150,11 +151,17 @@ fn the_state_of_a_big_model_asks_for_huge_pages_on_the_simulation_thread() {
         .unwrap();
     assert!(!r.0, "a state under STATE_MIN is left alone");
     if allowed {
-        assert!(r.1, "the kernel allows MADV_HUGEPAGE but the request failed");
+        assert!(
+            r.1,
+            "the kernel allows MADV_HUGEPAGE but the request failed"
+        );
     }
     assert!(r.2 > 0);
     // SAFETY: nothing else of this binary reads the variable while it is set.
     unsafe { std::env::set_var("CARC_NO_HUGE_STATE", "1") };
-    assert!(!advise_state(64 << 20), "the run-time switch leaves the state alone");
+    assert!(
+        !advise_state(64 << 20),
+        "the run-time switch leaves the state alone"
+    );
     unsafe { std::env::remove_var("CARC_NO_HUGE_STATE") };
 }

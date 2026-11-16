@@ -1211,14 +1211,20 @@ pub(crate) fn state_vars(text: &str) -> Option<BTreeSet<usize>> {
             }
             // the X-present bitmap and its count (the checks of a four-state store) name no variable
             if b.get(i + 1) == Some(&b'.')
-                && matches!(b.get(i + 2..i + 4), Some(b"xb") | Some(b"xn"))
+                && matches!(
+                    b.get(i + 2..i + 4),
+                    Some(b"xb") | Some(b"xn") | Some(b"xd") | Some(b"xm")
+                )
                 && b.get(i + 4).is_none_or(|c| !is_ident(*c))
             {
                 i += 4;
                 continue;
             }
-            // the bitmap functions of the counters (`xbp(s, bit, on)`, `xbc(s, bit)`) name no variable either
-            if (text[..i].ends_with("xbp(") || text[..i].ends_with("xbc("))
+            // the bitmap functions of the counters (`xbp(s, bit, on)`, `xbc(s, bit)`) name no variable either; nor do the counters
+            // of the fast bodies' own tests (`s.xd`, `s.xm`, `xdh(s, bit)`, lane v9-dom)
+            if (text[..i].ends_with("xbp(")
+                || text[..i].ends_with("xbc(")
+                || text[..i].ends_with("xdh("))
                 && b.get(i + 1) == Some(&b',')
             {
                 i += 1;

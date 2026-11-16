@@ -453,10 +453,48 @@ fn dual_unit(
             .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
             .map(|x| &x.3)
             .collect();
-        let nfast = frd
+        let mut nfast = frd
             .iter()
             .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
             .count();
+        // the reads that the fast body tests itself when the other operand of an `&&`, `||`, `&` or `|` does not decide the
+        // result (lane v9-dom) are not tested at the entry
+        let nlazy = mine
+            .iter()
+            .filter(|x| matches!(x, crate::fast::XSpan::Lazy(_)))
+            .count();
+        let mine: Vec<&crate::fast::XSpan> = mine
+            .into_iter()
+            .filter(|x| !matches!(x, crate::fast::XSpan::Lazy(_)))
+            .collect();
+        nfast -= nlazy.min(nfast);
+        // the variables of the lazy reads are guarded at the entry once their fast-body tests lose (`fast::xd_helpers`)
+        let mut lazy_ts: Vec<String> = Vec::new();
+        if nlazy > 0 && crate::fast::xdom_adapt_on() {
+            for x in xreads
+                .iter()
+                .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
+            {
+                if let crate::fast::XSpan::Lazy(inner) = &x.3
+                    && let Some((t, b)) =
+                        crate::fast::dom_test(d, def, &(x.0.clone(), x.1, x.2, (**inner).clone()))
+                {
+                    let t = crate::fast::xd_entry(pre, b, &t, None);
+                    if !lazy_ts.contains(&t) {
+                        lazy_ts.push(t);
+                    }
+                }
+            }
+        }
+        if mine.is_empty() && nlazy > 0 {
+            for t in lazy_ts {
+                if !tests.contains(&t) {
+                    recs.push(((pre == "s").then_some(*v), t.clone(), false));
+                    tests.push(t);
+                }
+            }
+            continue;
+        }
         let precise = !mine.is_empty()
             && mine.len() == nfast
             && !mine.contains(&&crate::fast::XSpan::All)
@@ -485,6 +523,21 @@ fn dual_unit(
                     );
                     dyn_only = es.is_empty() && mine.contains(&&crate::fast::XSpan::Dyn);
                 }
+            }
+            if dyn_only
+                && pre == "s"
+                && *o == def
+                && crate::fast::xarr_adapt_on()
+                && let (Some(bt), Some(b)) = (crate::fast::xb_test(pre, *v), crate::fast::xbit(*v))
+            {
+                // lane v9-dom: an array whose reads hit an unknown element too often (`fast::xd_helpers`) sends its readers to the
+                // four-state body at the entry again, which then counts and rescans
+                ts.push(crate::fast::xd_entry(
+                    pre,
+                    b,
+                    &format!("{bt} != 0"),
+                    Some(*v),
+                ));
             }
             if ts.is_empty() && !dyn_only {
                 // one bit of the X-present bitmap for the whole array (lane v8-xarr); the entry of the four-state body
@@ -554,6 +607,7 @@ fn dual_unit(
         } else {
             continue;
         }
+        ts.extend(lazy_ts);
         for t in ts {
             if !tests.contains(&t) {
                 attr.push(format!(
@@ -5128,6 +5182,21 @@ fn plan_with(
                     )
                 } else {
                     (String::new(), String::new())
+                };
+                // the run-time decision of the guards of the fast bodies' own tests (`fast::xd_helpers`; the opt-in rules only)
+                let (xa, xai) = if crate::fast::xd_state_on() {
+                    (
+                        format!(
+                            "{xa}    pub xm: [u8; {nw}],\n    pub xd: [[u32; 2]; {}],\n",
+                            nw * 8
+                        ),
+                        format!(
+                            "{xai}            xm: [0u8; {nw}],\n            xd: [[0u32; 2]; {}],\n",
+                            nw * 8
+                        ),
+                    )
+                } else {
+                    (xa, xai)
                 };
                 fields = format!(
                     "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{xa}{fields}"

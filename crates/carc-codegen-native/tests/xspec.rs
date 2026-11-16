@@ -5557,3 +5557,63 @@ fn a_net_behind_a_never_written_output_variable_reads_x_not_z() {
 fn a_net_behind_a_never_written_output_variable_reads_x_hierarchical() {
     xz_check(true);
 }
+
+/// Lane v9-dom: the variables only the non-deciding operand of an `&&`, `||`, `&` or `|` reads are tested in the fast body, when the
+/// other operand does not decide the result, not at the entry of the unit (LRM 11.4.7, 11.4.8). Native equals the interpreter with
+/// `CARC_XB_CHECK=1` for X on the non-deciding side, X on both sides and a known value that does not decide; the structural check
+/// (an operand test in the fast body, behind the deciding operand) exists only with `CARC_XDOM=1` (opt-in, see `docs/spikes/v9-dom.md`); the
+/// scalar variables of the scalar operands join with `CARC_XDOM_VARS=1`, the counters of the decision are off with `CARC_XDOM_STATIC=1`.
+#[test]
+fn a_deciding_operand_makes_the_other_operands_unknown_bits_irrelevant() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_dom", "dom_on", &[("CARC_XDOM", "1")]);
+    run_with_switches(
+        "xspec_dom",
+        "dom_vars",
+        &[("CARC_XDOM", "1"), ("CARC_XDOM_VARS", "1")],
+    );
+    run_with_switches(
+        "xspec_dom",
+        "dom_static",
+        &[
+            ("CARC_XDOM", "1"),
+            ("CARC_XDOM_STATIC", "1"),
+            ("CARC_XDOM_VARS", "1"),
+        ],
+    );
+    let chk = |s: &str| {
+        s.lines()
+            .filter(|l| {
+                l.contains(" != 0 { let dm = ")
+                    && l.contains("xdh(s, ")
+                    && l.contains("_s(s); return;")
+            })
+            .count()
+    };
+    assert!(
+        chk(&on) >= 4,
+        "no operand test behind a deciding operand in the fast bodies"
+    );
+    let off = run_with_switches("xspec_dom", "dom_off", &[]);
+    assert_eq!(
+        chk(&off),
+        0,
+        "a deciding operand is tested behind without CARC_XDOM=1"
+    );
+}
+
+/// Lane v9-dom (opt-in `CARC_XARR_ADAPT=1`, a negative experiment): an array decides at run time whether its element tests pay (`xdh` counts the reads that hit an unknown element
+/// and switches the array to the array-grain guard when too many do), instead of a threshold on the size of the design. Native equals
+/// the interpreter through the switch (`CARC_XB_CHECK=1`); the helper and the counters exist only without `CARC_NO_XARR_ADAPT=1`.
+#[test]
+fn an_array_that_hits_unknown_elements_often_switches_to_the_array_guard() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_array_adapt", "ad_on", &[("CARC_XARR_ADAPT", "1")]);
+    assert!(on.contains("pub fn xdh"), "no run-time decision helper");
+    assert!(on.contains("xdh(s, "), "the readers do not report hits");
+    let off = run_with_switches("xspec_array_adapt", "ad_off", &[]);
+    assert!(
+        !off.contains("xdh(s, "),
+        "the arrays report hits without CARC_XARR_ADAPT=1"
+    );
+}

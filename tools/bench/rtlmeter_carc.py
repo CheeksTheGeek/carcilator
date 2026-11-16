@@ -95,8 +95,18 @@ COMPAT = {"0": [], "two-state": ["--two-state"], "x0": ["--x-initial", "0"]}.get
 # drops it (the v9-xsx LRM-default rows).
 def design_defines(cfg):
     if cfg.startswith("XiangShan:") and os.environ.get("XS_INIT", "on") != "off":
-        return ["+define+RANDOMIZE_REG_INIT", "+define+RANDOMIZE_MEM_INIT", "+define+RANDOM=32'h0"]
+        # RANDOMIZE_DELAY: arrays.v (the SRAM models) uses it, but it is only defined in SimTop.v, which comes later in the filelist
+        return ["+define+RANDOMIZE_REG_INIT", "+define+RANDOMIZE_MEM_INIT", "+define+RANDOM=32'h0", "+define+RANDOMIZE_DELAY=0"]
     return []
+
+
+def xs_arrays_copy(path, od):
+    """arrays.v (the SRAM models) seeds its memories with a literal `$random`, not the `RANDOM macro, so the zero start needs a
+    copy with `$random` -> `RANDOM` (testbench copy of the same kind as FILE_SUBST; the original is untouched)."""
+    out = f"{od}/arrays.v"
+    with open(path) as f, open(out, "w") as g:
+        g.write(f.read().replace("$random", "`RANDOM"))
+    return out
 
 
 def lrm_strict(cfg):
@@ -255,6 +265,7 @@ def do_config(cfg, fp):
             # FILE_SUBST=base=path,...: build a patched copy of a source file (a testbench fix) instead
             sub = dict(x.split("=", 1) for x in os.environ.get("FILE_SUBST", "").split(",") if x)
             keep = [sub.get(os.path.basename(k), k) for k in keep]
+            keep = [xs_arrays_copy(k, od) if design_defines(cfg) and os.path.basename(k) == "arrays.v" else k for k in keep]
             skipped_cpp = [os.path.basename(l) for l in lines if harness(l)]
             with open(f"{od}/filelist.abs", "w") as f:
                 f.write("\n".join(keep) + "\n")

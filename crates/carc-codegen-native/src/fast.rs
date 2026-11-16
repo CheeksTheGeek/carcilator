@@ -1229,8 +1229,18 @@ pub(crate) enum XSpan {
     /// One element of a two-plane array at a run-time index, which the fast body checks itself (it leaves for the four-state
     /// body when the element has an unknown bit or the index is outside the array; lane v9-xcen).
     Dyn,
+    /// A read that only the non-dominating operand of an `&&`, `||`, `&` or `|` uses: the fast body tests its unknown
+    /// plane when the other operand does not decide the result, so the entry of the unit does not (lane v9-dom).
+    Lazy,
     /// Anything else (a run-time offset or index): the whole variable.
     All,
+}
+
+/// `CARC_NO_XDOM=1` (generation time): the entry of a unit tests every variable both operands of an `&&`, `||`, `&` or `|`
+/// read, although a known operand that decides the result (LRM 11.4.7, 11.4.8: `0 && x` is 0, `1 || x` is 1, `0 & x` is 0,
+/// `all-ones | x` is all ones) makes the other one's unknown bits irrelevant (as before lane v9-dom).
+fn xdom_on() -> bool {
+    std::env::var_os("CARC_NO_XDOM").is_none()
 }
 
 /// `CARC_NO_XARR_ELEM=1` (generation time): the fast body does not check the element of a four-state array it reads at a
@@ -1270,6 +1280,25 @@ thread_local! {
 
 fn xread(pre: &str, v: usize, o: DefId, span: XSpan) {
     XREADS.with(|c| c.borrow_mut().push((pre.to_string(), v, o, span)));
+}
+
+fn xreads_len() -> usize {
+    XREADS.with(|c| c.borrow().len())
+}
+
+/// The reads recorded in `lo..hi` (indices of [`xreads_len`]).
+fn xreads_range(lo: usize, hi: usize) -> Vec<(String, usize, DefId, XSpan)> {
+    XREADS.with(|c| c.borrow()[lo..hi].to_vec())
+}
+
+/// Mark the reads at `idx` (indices of [`xreads_len`]) lazy.
+fn xreads_mark_lazy(idx: &[usize]) {
+    XREADS.with(|c| {
+        let mut c = c.borrow_mut();
+        for &i in idx {
+            c[i].3 = XSpan::Lazy;
+        }
+    });
 }
 
 /// The reads recorded since the fast body started ([`set_xfast`]).
@@ -2522,6 +2551,13 @@ pub(crate) struct Fast<'a> {
     lazy_wq: std::collections::HashMap<ValueId, (String, u32)>,
     /// Constants with X or Z bits that only a `?:` arm uses (the fast body guards the select).
     xarm: std::collections::HashSet<ValueId>,
+    /// The range of the thread's recorded reads (`XREADS`) each value's emission pushed (lane v9-dom).
+    xr_of: std::collections::HashMap<ValueId, (usize, usize)>,
+    /// The users and the block of each value (lane v9-dom), computed on first use.
+    dom_maps: Option<(
+        std::collections::HashMap<ValueId, Vec<ValueId>>,
+        std::collections::HashMap<ValueId, BlockId>,
+    )>,
     multi: bool,
     /// The body is a clock generator (`always #d c <= !c;`, [`Fast::clock_gen`]): its queued whole-variable write is a
     /// typed queue entry (`CARC_NO_NBAQ_T=1` keeps the boxed closure).
@@ -2994,6 +3030,8 @@ impl<'a> Fast<'a> {
             skip_k: std::collections::HashSet::new(),
             lazy_wq: std::collections::HashMap::new(),
             xarm: std::collections::HashSet::new(),
+            xr_of: std::collections::HashMap::new(),
+            dom_maps: None,
             multi: body.blocks.len() > 1,
             tick_gen: false,
             lbl: None,
@@ -6522,6 +6560,18 @@ impl<'a> Fast<'a> {
     }
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        let x0 = if xfast() { xreads_len() } else { 0 };
+        let r = self.emit_op_inner(vid, vd);
+        if xfast() {
+            let x1 = xreads_len();
+            if x1 > x0 {
+                self.xr_of.insert(vid, (x0, x1));
+            }
+        }
+        r
+    }
+
+    fn emit_op_inner(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         if self.emit_agg(vid, vd)? {
             return Ok(());
         }
@@ -7806,9 +7856,158 @@ impl<'a> Fast<'a> {
         let (w, _) = w_of(self.d, vd.ty)?;
         let (wa, sa) = self.vw(a)?;
         let (wb, sb) = self.vw(b)?;
+        if xfast() && self.bail.is_some() && xdom_on() {
+            self.lazy_dom_operand(vid, op, a, b, w);
+        }
         let e = bin_expr(op, &self.vn(a), wa, sa, &self.vn(b), wb, sb, w)?;
         self.set(vid, &e);
         Ok(())
+    }
+
+    /// The plane test of the read `e` of a variable of the top struct that the fast body reads through its value plane: the
+    /// unknown bits of the part read (a `bool`), behind the variable's bitmap bit.
+    fn dom_test(&self, e: &(String, usize, DefId, XSpan)) -> Option<String> {
+        let (pre, v, o, span) = e;
+        if pre != "s" || *o != self.def {
+            return None;
+        }
+        if let XSpan::Elem(i) = span {
+            let qw = quad_arr(self.d, *o, VarId::new(*v))?;
+            return Some(format!("{} != 0", xarr_elem_test(pre, *v, *i, qw)));
+        }
+        xbit(*v)?;
+        let qw = quad_w(self.d, *o, VarId::new(*v))?;
+        let (lo, hi) = match span {
+            XSpan::Bits(lo, hi) if hi > lo && *hi <= u64::from(qw) => (*lo, *hi),
+            _ => return None,
+        };
+        let bit = xb_test(pre, *v)?;
+        let t = if qw <= MAX_QUAD {
+            let m = mask_u128(!0, (hi - lo) as u32) << lo;
+            format!("(({pre}.qx{v} as u64) & {m:#x}u64)")
+        } else {
+            let mut parts: Vec<String> = Vec::new();
+            for l in lo / 64..=(hi - 1) / 64 {
+                let (a, b) = (l * 64, l * 64 + 64);
+                let (x, y) = (lo.max(a) - a, hi.min(b) - a);
+                let m = mask_u128(!0, (y - x) as u32) << x;
+                parts.push(format!("({pre}.qx{v}[{l}] & {m:#x}u64)"));
+            }
+            format!("({})", parts.join(" | "))
+        };
+        Some(format!("({bit} != 0 && {t} != 0)"))
+    }
+
+    /// The values only `root` (an operand of `owner`) computes, transitively, in the block of `owner`: nothing else uses them.
+    fn dom_cone(&mut self, root: ValueId, owner: ValueId) -> Vec<ValueId> {
+        let body = self.body;
+        let (users, blk) = self.dom_maps.get_or_insert_with(|| {
+            let mut users: std::collections::HashMap<ValueId, Vec<ValueId>> = Default::default();
+            let mut blk: std::collections::HashMap<ValueId, BlockId> = Default::default();
+            for (bid, b) in body.blocks.iter_enumerated() {
+                for &v in &b.ops {
+                    blk.insert(v, bid);
+                }
+            }
+            for (id, vd) in body.values.iter_enumerated() {
+                vd.op.operands(&mut |u| users.entry(u).or_default().push(id));
+            }
+            // a terminator's operands count as users outside any cone
+            let outside = ValueId::new(body.values.len());
+            for b in body.blocks.iter() {
+                b.term.operands(&mut |u| users.entry(u).or_default().push(outside));
+            }
+            (users, blk)
+        });
+        let Some(&ob) = blk.get(&owner) else {
+            return Vec::new();
+        };
+        let mut cone: std::collections::HashSet<ValueId> = Default::default();
+        let mut stack = vec![root];
+        while let Some(c) = stack.pop() {
+            if blk.get(&c) != Some(&ob) || !cone.insert(c) {
+                continue;
+            }
+            body.values[c].op.operands(&mut |u| stack.push(u));
+        }
+        loop {
+            let bad: Vec<ValueId> = cone
+                .iter()
+                .copied()
+                .filter(|c| {
+                    users
+                        .get(c)
+                        .is_none_or(|us| us.iter().any(|u| *u != owner && !cone.contains(u)))
+                })
+                .collect();
+            if bad.is_empty() {
+                break;
+            }
+            for c in bad {
+                cone.remove(&c);
+            }
+        }
+        cone.into_iter().collect()
+    }
+
+    /// `owner = a OP b` for `&&`, `||`, `&`, `|`: when the operand `d` is a known value that decides the result (`0 && x`,
+    /// `1 || x`, `0 & x`, `1..1 | x`; LRM 11.4.7, 11.4.8) the unknown bits of the other operand `l` do not matter. The reads
+    /// that only `l`'s computation makes get their unknown-plane test here, when `d` does not decide (lane v9-dom): the entry
+    /// of the unit then does not test them (`XSpan::Lazy`). Writes `if !(d decides) && (tests) { four-state body }`.
+    fn lazy_dom_operand(&mut self, owner: ValueId, op: carc_ir::BinOp, a: ValueId, b: ValueId, w: u32) {
+        use carc_ir::BinOp as B;
+        let Some(slow) = self.bail.clone() else {
+            return;
+        };
+        if a == b || !matches!(op, B::LogAnd | B::LogOr | B::And | B::Or) {
+            return;
+        }
+        let Ok((wd_a, _)) = self.vw(a) else { return };
+        let Ok((wd_b, _)) = self.vw(b) else { return };
+        if wd_a > 128 || wd_b > 128 || w > 128 {
+            return;
+        }
+        let Some(written) = self.written_blocking() else {
+            return;
+        };
+        for (d, l, wd) in [(a, b, wd_a), (b, a, wd_b)] {
+            let decides = match op {
+                B::LogAnd | B::And => format!("{} == 0", self.vn(d)),
+                B::LogOr => format!("{} != 0", self.vn(d)),
+                _ if wd == w => format!("{} == {}", self.vn(d), lit(mask_u128(!0, w), w)),
+                _ => continue,
+            };
+            let cone = self.dom_cone(l, owner);
+            if cone.contains(&d) {
+                continue;
+            }
+            let mut idx: Vec<usize> = Vec::new();
+            let mut tests: Vec<String> = Vec::new();
+            for c in &cone {
+                let Some(&(lo, hi)) = self.xr_of.get(c) else {
+                    continue;
+                };
+                for (k, e) in xreads_range(lo, hi).iter().enumerate() {
+                    if e.3 == XSpan::Lazy || written.contains(&(e.0.clone(), e.1)) {
+                        continue;
+                    }
+                    if let Some(t) = self.dom_test(e) {
+                        idx.push(lo + k);
+                        tests.push(t);
+                    }
+                }
+            }
+            if tests.is_empty() {
+                continue;
+            }
+            xreads_mark_lazy(&idx);
+            let _ = writeln!(
+                self.out,
+                "if !({decides}) && ({}) {{ {slow}(s); return; }}",
+                tests.join(" || ")
+            );
+            return;
+        }
     }
 
     /// `a ** b` of known operands never creates X (`CARC_NO_POW_DEFINED=1` restores the refusal): LRM 11.4.3 Table 11-4

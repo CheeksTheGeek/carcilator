@@ -5509,3 +5509,21 @@ fn readers_of_a_dynamic_array_element_test_the_element_not_the_array() {
     let off = run_with_switches("xspec_array_elem", "ae_off", &[("CARC_NO_XARR_ELEM", "1")]);
     assert_eq!(chk(&off), 0, "CARC_NO_XARR_ELEM=1 still tests the element");
 }
+
+/// Lane v9-dom: the variables only the non-deciding operand of an `&&`, `||`, `&` or `|` reads are tested in the fast body, when the
+/// other operand does not decide the result, not at the entry of the unit (LRM 11.4.7, 11.4.8). Native equals the interpreter with
+/// `CARC_XB_CHECK=1` for X on the non-deciding side, X on both sides and a known value that does not decide; the structural check
+/// (an operand test in the fast body, behind the deciding operand) fails with `CARC_NO_XDOM=1`.
+#[test]
+fn a_deciding_operand_makes_the_other_operands_unknown_bits_irrelevant() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_dom", "dom_on", &[]);
+    let chk = |s: &str| {
+        s.lines()
+            .filter(|l| l.starts_with("if !(") && l.contains("_s(s); return;"))
+            .count()
+    };
+    assert!(chk(&on) >= 4, "no operand test behind a deciding operand in the fast bodies");
+    let off = run_with_switches("xspec_dom", "dom_off", &[("CARC_NO_XDOM", "1")]);
+    assert_eq!(chk(&off), 0, "CARC_NO_XDOM=1 still tests behind a deciding operand");
+}

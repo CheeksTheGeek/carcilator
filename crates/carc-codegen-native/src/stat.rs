@@ -453,10 +453,24 @@ fn dual_unit(
             .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
             .map(|x| &x.3)
             .collect();
-        let nfast = frd
+        let mut nfast = frd
             .iter()
             .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
             .count();
+        // the reads that the fast body tests itself when the other operand of an `&&`, `||`, `&` or `|` does not decide the
+        // result (lane v9-dom) are not tested at the entry
+        let nlazy = mine
+            .iter()
+            .filter(|x| matches!(x, crate::fast::XSpan::Lazy))
+            .count();
+        let mine: Vec<&crate::fast::XSpan> = mine
+            .into_iter()
+            .filter(|x| !matches!(x, crate::fast::XSpan::Lazy))
+            .collect();
+        nfast -= nlazy.min(nfast);
+        if mine.is_empty() && nlazy > 0 {
+            continue;
+        }
         let precise = !mine.is_empty()
             && mine.len() == nfast
             && !mine.contains(&&crate::fast::XSpan::All)

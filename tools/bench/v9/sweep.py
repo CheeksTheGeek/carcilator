@@ -9,7 +9,7 @@ L = os.environ["L"]; B = os.environ["B"]; W = os.environ["W"]
 CARC = os.environ["CARC"]; CPU = os.environ.get("CPU", "0")
 WORK = "/mnt/bulk/carc-bench/rtlmeter/work"
 EV = "instructions:u,cycles:u,branch-misses:u,task-clock"
-TB = {"VeeR-EL2": "EL2_tb_top.sv", "VeeR-EH1": "EH1_tb_top.sv", "VeeR-EH2": "EH2_tb_top.sv", "NVDLA": "axi_memory.v=NVDLA_axi_memory.v"}
+TB = {"VeeR-EL2": "EL2_tb_top.sv", "VeeR-EH1": "EH1_tb_top.sv", "VeeR-EH2": "EH2_tb_top.sv", "NVDLA": "axi_memory.v=NVDLA_axi_memory.v", "Servant": "servant_sim.v=Servant_servant_sim.v"}
 
 def perf(exe, plus, cdir, outf, tmo):
     pf = outf + ".perf"

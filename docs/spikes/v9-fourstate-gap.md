@@ -64,3 +64,18 @@ known operand (mux select, `& ~{regzero}`): the same pattern lane v9-gnet2 found
 
 Fixture: Servant qerv builds in ~13 s (`tools/bench/rtlmeter_carc.py Servant:qerv`, FILE_SUBST as in
 `tools/bench/v9/sweep.py`; the no-X variant adds `serv_rf_ram.v=<copy with 1'b0>`), so a lane can iterate freely.
+
+## 4. Code-generation defects found by reading the generated source (not costs of four-state itself)
+
+1. **NBA shadows for self-reading flops (four-state only).** Servant no-X: 34 `nv` shadow fields, 180 shadow writes,
+   64 `qv = nv` commit copies; `--two-state`: 0 / 0 / 0. `ccm` 4.3 G vs 0.24 G instructions (18x). Cause:
+   `stat.rs` ~3985-4060 stores a two-state NBA target in place (a unit that reads it uses a local copy), but a
+   two-plane target goes to `direct_q`, which `Fast::plan_dq` (fast.rs ~3392) admits only if the unit never reads it --
+   counters, shift registers and `q <= f(q)` all keep the shadow and the commit pass. (EL2: 11 shadows of 12 919
+   two-plane values, EH1: 3 -- Servant-heavy, not universal.) -> v9-xarm item 1.
+2. **Units with an X/Z constant have no fast body at all** (`has no fast body: constant with X or Z bits`): BlackParrot
+   1x1 **1267** units, plus 278 "system function with a four-state result"; EH1 85. They run the four-state body on
+   every evaluation whether or not anything is X (BaseJump `'X` defaults). Also BP 1118 "cannot leave its fast body:
+   may read" and 356 / EH1 260 "writes a place that is not a variable or a local". -> v9-xconst.
+3. Every fast-body store carries an X-clear test (`if xbc(s, N) { s.qxN = 0 }`): Servant 319 sites, EH1 10 389.
+   -> v9-xclus.

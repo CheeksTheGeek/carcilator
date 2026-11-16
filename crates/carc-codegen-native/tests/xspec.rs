@@ -4397,6 +4397,46 @@ fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
     );
 }
 
+/// lane v9-vfoot: the X-free branch of the arm of a unit that stores a wide (> 64 bit) split output snapshots and compares its value
+/// plane alone (the unknown plane is zero before and after: the guard holds the bit of the variable), and the four-state branch
+/// keeps the `qpack` snapshot to itself. Native equals the interpreter with the X-present bitmap verified (`CARC_XB_CHECK`) with X and
+/// Z at a different bit of the inputs on every cycle; `CARC_NO_WSNAP_X=1` (generation time) gives the same output and a source with no
+/// value-plane snapshot of a wide output.
+#[test]
+fn the_x_free_arm_of_a_wide_output_compares_the_value_plane_alone() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_WSNAP_X");
+        std::env::remove_var("CARC_NO_XARM");
+    }
+    let name = "xarm_wide";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source().matches("track::ne_all(&s.").count();
+    unsafe { std::env::set_var("CARC_NO_WSNAP_X", "1") };
+    let got_off = run_generated(&d, "xwsnap_off");
+    let off = last_source().matches("track::ne_all(&s.").count();
+    unsafe {
+        std::env::remove_var("CARC_NO_WSNAP_X");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (switch off) differs");
+    assert!(
+        got.1.contains('x'),
+        "{name}: no unknown value in the output:\n{}",
+        got.1
+    );
+    assert!(
+        on > off,
+        "no value-plane compare of a wide output: {on} with the rule, {off} without"
+    );
+}
+
 /// lane v9-c906c: the X-free copies of the arms of whole dispatch bits (`arm_bit_guard`) share a code budget (`CARC_XARM_BIT_BUDGET`
 /// source bytes, 0 = no limit): a design that carries more of them than the budget drops the arms of least benefit per byte back to
 /// the per-unit guards, so that the executed code of a large design stays under the L2. Native equals the interpreter with the X-present

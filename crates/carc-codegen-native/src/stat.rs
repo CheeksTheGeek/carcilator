@@ -7097,8 +7097,23 @@ fn plan_with(
     };
     // (set while the arm's X-free text is built: the outputs are known to be X-free, so the two-state snapshot and compare)
     let wrap_fast = std::cell::Cell::new(false);
+    // v9-vfoot: the stores of the X-free branch of an arm known to be X-free also hold for a wide split output (more than
+    // 64 bits, a bit in the X-present bitmap, in the marks of the unit's fast body, so in the guard): its unknown plane is zero
+    // before and after the branch, so the snapshot is the value plane (half of `qpack`'s) and so is the compare. The snapshot of
+    // the four-state branch is then the only `qpack` left, and it is no longer hoisted over both branches (`CARC_NO_WSNAP_X=1`).
+    let wsnap_x = std::env::var_os("CARC_NO_WSNAP_X").is_none();
+    let fast_marks: std::cell::RefCell<BTreeSet<usize>> = std::cell::RefCell::new(BTreeSet::new());
+    let wrap_w = |v: usize| -> bool {
+        wsnap_x
+            && wrap_fast.get()
+            && !is_arr(v)
+            && is_wide_top(v)
+            && crate::fast::qsplit_w(v).is_some_and(|w| w > crate::fast::MAX_QUAD)
+            && crate::fast::xb_byte_mask(v).is_some()
+            && fast_marks.borrow().contains(&v)
+    };
     let wrap_snap = |v: usize| -> String {
-        if wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get()) {
+        if wrap_w(v) || (wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get())) {
             format!("let bq{v} = s.qv{v}; ")
         } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();
@@ -7110,7 +7125,9 @@ fn plan_with(
         }
     };
     let wrap_ne = |v: usize| -> String {
-        if wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get()) {
+        if wrap_w(v) {
+            format!("carcilator_rt::native::track::ne_all(&s.qv{v}, &bq{v})")
+        } else if wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get()) {
             format!("(s.qv{v} != bq{v})")
         } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();
@@ -12904,6 +12921,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         {
             return None;
         }
+        *fast_marks.borrow_mut() = marks.clone();
         let nbv: BTreeSet<usize> = crate::fast::nbmarked(fb)
             .into_iter()
             .filter(|v| crate::fast::xb_byte_mask(*v).is_some())

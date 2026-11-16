@@ -87,3 +87,18 @@ Fixture: Servant qerv builds in ~13 s (`tools/bench/rtlmeter_carc.py Servant:qer
    64 % slow runs vs 32 % at 12). Remaining ~12 G is spread 1-2 % items. Lever: put the units that read statically
    X-prone variables (RAM read data of never-written RAM, undriven nets, X/Z constants) in their own small clusters and
    the rest in large ones -- a static form of the `CARC_XLIVE` profile split.
+
+## 5. VeeR-EH1 default dhry (integrator, main 3bfb7f3c, CPU 7)
+
+`+iterations=38000`: Verilator 654.8 G instr / 224.8 G cycles / 0.07 G misses; ours `--two-state` 758.1 / 232.4 / 0.23;
+ours LRM 888.7 / 321.6 / 1.25 (stdout identical). So on EH1 our two-state is only level with Verilator (the shared
+engine needs work too: lane v9-core), and four-state adds 38 %.
+
+EH1 four-state is **not** X-bound: `CARC_PROF_CL` (2000 it) LRM 1083 clusters / 237 M runs / only 5.3 M (2 %) slow;
+two-state 553 clusters / 128 M runs. The `XCLUSTER_STEPS=12` cap doubles the clusters; 112 M of 168 M branch misses
+are cluster dirty tests in `dw`. `CARC_CLUSTER=32 CARC_MINCUT=1`: cycles 42.9 -> 39.5 G (-8 %), misses 0.17 -> 0.04 G,
+instructions +9 % (5000 it). Servant wants 12, EH1 wants 32 -> lane v9-xpart2 (a profile-free rule).
+
+Negative so far: v9-xpart (XLIVE oracle split on Servant +6-9 %), v9-xdom (dominance guards +2.6 %, opt-in
+`CARC_XDOM`: the cost of legitimate X is the cluster slow sequence, not unit bodies), `CARC_NO_XSPEC` (two-plane only:
+Servant 100 iterations did not finish in 300 s vs 3 s).

@@ -92,3 +92,23 @@ bodies of the constant-X cones: the v9-xconst lane's), `dc_x` 89 KB. None of tho
 * The slow branch of a unit that shares a bit with an X-live unit still pays one extra guard (probe 2: +2.8 %); a per-bit guard that adapts at run time (a sticky "this bit is X-live" flag) would
   avoid it and was not tried.
 * Cycles stay 2.4x Verilator on C906: the remaining executed text (`dc` and `_s`) is not arm code.
+
+
+---
+
+# Round 2 (2026-11-16, base e5bea6b0): direct-branch dispatch instead of the `match b` jump table: three negatives, nothing landed
+
+Lane v9-crun, branch `lane/v9-crun` reset to e5bea6b0. CPUs 0-3,16-19, measured on CPU 3 (19 idle, neighbours busy: base saxpy spread 62.5-65.4 G between sets), `perf stat` cycles:u / instructions:u / branch-misses:u, Vortex mini saxpy `+iterations=1`, base built with the same binary family; stdout md5 equal in every variant.
+
+Where the misses are (`perf record -e branch-misses:u`, base): `dw` walks ~35 %, `crun1` 4.9 %, `crun2` 3.4 %, `crun0` 2.0 %, `ccm0` 1.8 %, `ccm2` 0.9 %: the arm dispatch is ~13 % of 518 M misses (~65 M, ~1.3 G cycles, ~2 % of the run at most). The hot samples of `crun1` sit on the `movslq (table,%r12,4); add; jmp *%rcx` after `tzcnt`. Of crun0's 65 arms 53 are already out-of-line `cra0_k` calls, so the table hop is `jmp` then `call`.
+
+| variant (saxpy, 1 iteration) | cycles min | instructions | branch misses | vs base |
+|---|---:|---:|---:|---|
+| base (`match b` table) | 62.5-63.1 G (65.4 G in one loaded set) | 108.22 G | 513-519 M | |
+| `CARC_DISPATCH_SEQ=1` (existing opt-in: an `if bit` per arm, in bit order) | 65.22 G | 108.47 G | 572.6 M | +3.6 % (single run) |
+| binary tree of direct compares on `b` after the `tzcnt` loop (`b < k` ranges, `b == k` leaves, arms in bit order; crun and ccm) | 65.53 G | 109.04 G | 610.7 M | **+3.9 %** (single run, base 63.08 G in the same set) |
+| bit tests behind a test of their group of 8 bits (the `dw` form) | 63.81 G min / 65.19 G med | 107.14 G (-1.0 %) | 556.9 M | **+1.7 % min / +3.8 % med** (6 interleaved runs, base 62.72 / 62.81 G) |
+
+All three variants cut instructions or leave them within +0.8 %, and all three add 40-95 M branch misses: the conditional branches that replace the indirect jump are predicted worse than the jump (the Zen 4 indirect predictor with its history picks the arm of a stable sequence better than the 2-6 data-dependent conditional branches per arm run, whose outcomes depend on which clock groups fired). This agrees with v8-bpperf3, v9-bp2s and v9-chgst, which measured the bit-test `crun` negative on BlackParrot, E902/C906-class designs and OpenTitan; Vortex is no exception. The code for the tree and group variants was not kept (reverted; the existing `CARC_DISPATCH_SEQ=1` stays opt-in). Stopped after three negatives as the brief says: the upside was bounded at ~2 % of the cycles by the miss census above, and every direct-branch shape measured is slower.
+
+Not tried: always-run arms (`clk_always` bits, 5 of crun1's) as unconditional straight-line calls between the table picks; gated by `fw` they are tests again, and their share of the misses is below 1 % of the total.

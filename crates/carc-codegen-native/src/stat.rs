@@ -471,15 +471,15 @@ fn dual_unit(
         // the variables of the lazy reads are guarded at the entry once their fast-body tests lose (`fast::xd_helpers`)
         let mut lazy_ts: Vec<String> = Vec::new();
         if nlazy > 0 && crate::fast::xdom_adapt_on() {
-            for x in xreads.iter().filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o) {
+            for x in xreads
+                .iter()
+                .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
+            {
                 if let crate::fast::XSpan::Lazy(inner) = &x.3
-                    && let Some((t, b)) = crate::fast::dom_test(
-                        d,
-                        def,
-                        &(x.0.clone(), x.1, x.2, (**inner).clone()),
-                    )
+                    && let Some((t, b)) =
+                        crate::fast::dom_test(d, def, &(x.0.clone(), x.1, x.2, (**inner).clone()))
                 {
-                    let t = crate::fast::xd_entry(pre, b, &t);
+                    let t = crate::fast::xd_entry(pre, b, &t, None);
                     if !lazy_ts.contains(&t) {
                         lazy_ts.push(t);
                     }
@@ -532,8 +532,12 @@ fn dual_unit(
             {
                 // lane v9-dom: an array whose reads hit an unknown element too often (`fast::xd_helpers`) sends its readers to the
                 // four-state body at the entry again, which then counts and rescans
-                ts.push(crate::fast::xd_entry(pre, b, &format!("{bt} != 0")));
-                ticks.push(*v);
+                ts.push(crate::fast::xd_entry(
+                    pre,
+                    b,
+                    &format!("{bt} != 0"),
+                    Some(*v),
+                ));
             }
             if ts.is_empty() && !dyn_only {
                 // one bit of the X-present bitmap for the whole array (lane v8-xarr); the entry of the four-state body

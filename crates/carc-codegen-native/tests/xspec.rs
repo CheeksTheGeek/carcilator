@@ -5520,10 +5520,23 @@ fn a_deciding_operand_makes_the_other_operands_unknown_bits_irrelevant() {
     let on = run_with_switches("xspec_dom", "dom_on", &[]);
     let chk = |s: &str| {
         s.lines()
-            .filter(|l| l.starts_with("if !(") && l.contains("_s(s); return;"))
+            .filter(|l| l.starts_with("if ") && l.contains(" else if ") && l.contains("xdh(s, ") && l.contains("_s(s); return;"))
             .count()
     };
     assert!(chk(&on) >= 4, "no operand test behind a deciding operand in the fast bodies");
     let off = run_with_switches("xspec_dom", "dom_off", &[("CARC_NO_XDOM", "1")]);
     assert_eq!(chk(&off), 0, "CARC_NO_XDOM=1 still tests behind a deciding operand");
+}
+
+/// Lane v9-dom: an array decides at run time whether its element tests pay (`xdh` counts the reads that hit an unknown element
+/// and switches the array to the array-grain guard when too many do), instead of a threshold on the size of the design. Native equals
+/// the interpreter through the switch (`CARC_XB_CHECK=1`); the helper and the counters exist only without `CARC_NO_XARR_ADAPT=1`.
+#[test]
+fn an_array_that_hits_unknown_elements_often_switches_to_the_array_guard() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_array_adapt", "ad_on", &[]);
+    assert!(on.contains("pub fn xdh"), "no run-time decision helper");
+    assert!(on.contains("xdh(s, "), "the readers do not report hits");
+    let off = run_with_switches("xspec_array_adapt", "ad_off", &[("CARC_NO_XARR_ADAPT", "1")]);
+    assert!(!off.contains("xdh(s, "), "CARC_NO_XARR_ADAPT=1 still reports hits");
 }

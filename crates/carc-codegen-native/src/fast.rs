@@ -1062,7 +1062,7 @@ pub(crate) fn xarr_tick(st: &str, v: usize) -> String {
 /// known data never clears (it would have to know the rest of the array is known); the scan is the only way down, so
 /// the bit can only be wrong on the safe side (set while no element has an unknown bit).
 pub(crate) fn xarr_helpers(tdi: usize) -> String {
-    let mut out = String::new();
+    let mut out = xd_helpers(tdi);
     for (v, qw, len) in qarr_vars() {
         let (Some(b), Some(rank)) = (xbit(v), xarr_rank(v)) else {
             continue;
@@ -1231,7 +1231,7 @@ pub(crate) enum XSpan {
     Dyn,
     /// A read that only the non-dominating operand of an `&&`, `||`, `&` or `|` uses: the fast body tests its unknown
     /// plane when the other operand does not decide the result, so the entry of the unit does not (lane v9-dom).
-    Lazy,
+    Lazy(Box<XSpan>),
     /// Anything else (a run-time offset or index): the whole variable.
     All,
 }
@@ -1243,11 +1243,93 @@ fn xdom_on() -> bool {
     std::env::var_os("CARC_NO_XDOM").is_none()
 }
 
+/// The test of the read `e` of a variable of the top struct `def` that the fast body reads through its value plane: the unknown
+/// bits of the part read (a `bool`) and the bit of the variable in the X-present bitmap (lane v9-dom).
+pub(crate) fn dom_test(d: &Design, def: DefId, e: &(String, usize, DefId, XSpan)) -> Option<(String, usize)> {
+    let (pre, v, o, span) = e;
+    if pre != "s" || *o != def {
+        return None;
+    }
+    let b = xbit(*v)?;
+    if let XSpan::Elem(i) = span {
+        let qw = quad_arr(d, *o, VarId::new(*v))?;
+        return Some((format!("{} != 0", xarr_elem_test(pre, *v, *i, qw)), b));
+    }
+    let qw = quad_w(d, *o, VarId::new(*v))?;
+    let (lo, hi) = match span {
+        XSpan::Bits(lo, hi) if hi > lo && *hi <= u64::from(qw) => (*lo, *hi),
+        _ => return None,
+    };
+    let bit = xb_test(pre, *v)?;
+    let t = if qw <= MAX_QUAD {
+        let m = mask_u128(!0, (hi - lo) as u32) << lo;
+        format!("(({pre}.qx{v} as u64) & {m:#x}u64)")
+    } else {
+        let mut parts: Vec<String> = Vec::new();
+        for l in lo / 64..=(hi - 1) / 64 {
+            let (a, b) = (l * 64, l * 64 + 64);
+            let (x, y) = (lo.max(a) - a, hi.min(b) - a);
+            let m = mask_u128(!0, (y - x) as u32) << x;
+            parts.push(format!("({pre}.qx{v}[{l}] & {m:#x}u64)"));
+        }
+        format!("({})", parts.join(" | "))
+    };
+    Some((format!("({bit} != 0 && {t} != 0)"), b))
+}
+
 /// `CARC_NO_XARR_ELEM=1` (generation time): the fast body does not check the element of a four-state array it reads at a
 /// run-time index; the entry of the unit tests the array's bit, as before lane v9-xcen.
 fn xarr_elem_on() -> bool {
     std::env::var_os("CARC_NO_XARR_ELEM").is_none()
-        && XARR_ELEM_OK.load(std::sync::atomic::Ordering::Relaxed)
+        && (xarr_adapt_on() || XARR_ELEM_OK.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `CARC_NO_XARR_ADAPT=1` (generation time): the element tests apply to designs of at most `CARC_XARR_ELEM_MAX` units (lane
+/// v9-xcen), instead of every array deciding for itself at run time (lane v9-dom, [`xd_helpers`]).
+pub(crate) fn xarr_adapt_on() -> bool {
+    std::env::var_os("CARC_NO_XARR_ADAPT").is_none()
+}
+
+/// A window of the run-time decision of a guard: it ends after this many tests of the fast bodies that found an unknown bit
+/// where the entry test would have sent the unit to its four-state body anyway.
+const XD_WINDOW: u32 = 256;
+
+/// The entry guard of a variable takes over when `hits * XD_DEN >= saves` over a window (a `saves` count is a run in which the
+/// fast body's own test spared the four-state body).
+const XD_DEN: u64 = 1;
+
+/// `CARC_XDOM_STATIC=1` (generation time): the variables only a non-deciding operand reads are tested in the fast body for good,
+/// as before the run-time decision (lane v9-dom).
+pub(crate) fn xdom_adapt_on() -> bool {
+    std::env::var_os("CARC_XDOM_STATIC").is_none()
+}
+
+/// The functions of the run-time decision of the guards (lane v9-dom). A fast body that tests the unknown plane of what it reads
+/// itself (an element of an array at a run-time index, an operand of an `&&`, `||`, `&`, `|` that the other one does not decide)
+/// counts per variable (index `b` of its bit of the X-present bitmap) the runs in which that test spared the four-state body
+/// (`s.xd[b][0]`) and calls `xdh(s, b)` when it found the unknown bit that sends the unit to the four-state body from the middle
+/// of its work (`s.xd[b][1]`: the work done is lost, and the branch follows the data). After `XD_WINDOW` such hits a variable
+/// whose hits are not outnumbered by its saves is guarded at the entry of the units that read it (`s.xm`: a bit parallel to the
+/// bitmap): that is the guard of the units before lane v9-dom, a predictable branch, and the unit does not start its fast work.
+pub(crate) fn xd_helpers(tdi: usize) -> String {
+    if !xb_present() {
+        return String::new();
+    }
+    format!(
+        "#[inline(never)]\npub fn xdh(s: &mut D{tdi}, b: usize) {{\n    let e = &mut s.xd[b];\n    e[1] = e[1].wrapping_add(1);\n    if e[1] < {XD_WINDOW} {{ return; }}\n    if std::env::var_os(\"CARC_XD_LOG\").is_some() {{ eprintln!(\"xd {{b}}: {{}} hits, {{}} saves\", e[1], e[0]); }}\n    if (e[1] as u64) * {XD_DEN} >= e[0] as u64 {{ s.xm[b >> 3] |= 1u8 << (b & 7); }}\n    s.xd[b] = [0, 0];\n}}\n\n"
+    )
+}
+
+/// The statement that counts a run in which the fast body's test of the variable with bit `b` of the bitmap spared the four-state body
+/// (`cond`: a `bool` expression that says the variable may be unknown).
+pub(crate) fn xd_save(b: usize, cond: &str) -> String {
+    format!("s.xd[{b}][0] = s.xd[{b}][0].wrapping_add(({cond}) as u32);")
+}
+
+/// The test of the entry of a unit for a variable (bit `b`) whose own fast-body test went over to the entry guard: `t` (a `bool`
+/// expression) only once `xdh` has set the variable's bit of `s.xm`.
+pub(crate) fn xd_entry(pre: &str, b: usize, t: &str) -> String {
+    format!("(if ({pre}.xm[{}] & {:#x}) != 0 {{ ({t}) as u64 }} else {{ 0u64 }})", b >> 3, 1u32 << (b & 7))
 }
 
 static XARR_ELEM_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -1296,7 +1378,8 @@ fn xreads_mark_lazy(idx: &[usize]) {
     XREADS.with(|c| {
         let mut c = c.borrow_mut();
         for &i in idx {
-            c[i].3 = XSpan::Lazy;
+            let old = std::mem::replace(&mut c[i].3, XSpan::All);
+            c[i].3 = XSpan::Lazy(Box::new(old));
         }
     });
 }
@@ -5207,10 +5290,20 @@ impl<'a> Fast<'a> {
                         format!("(({pre}.v{v}[p as usize] >> {qw}) as u64) == 0")
                     };
                     let bit = xb_test(pre, *v).unwrap_or_else(|| "1u64".to_string());
-                    let _ = writeln!(
-                        self.out,
-                        "if {bit} != 0 && !matches!({e}, Some(p) if p >= 0 && (p as usize) < {len} && {known}) {{ {slow}(s); return; }}"
-                    );
+                    if xarr_adapt_on() && let Some(b) = xbit(*v) {
+                        // lane v9-dom: the reads that find a known element are counted, the ones that find an unknown one report
+                        // (`xdh`): an array whose reads hit too often is guarded at the entry again
+                        let _ = writeln!(
+                            self.out,
+                            "if {bit} != 0 {{ if matches!({e}, Some(p) if p >= 0 && (p as usize) < {len} && {known}) {{ {} }} else {{ xdh(s, {b}usize); {slow}(s); return; }} }}",
+                            xd_save(b, "true")
+                        );
+                    } else {
+                        let _ = writeln!(
+                            self.out,
+                            "if {bit} != 0 && !matches!({e}, Some(p) if p >= 0 && (p as usize) < {len} && {known}) {{ {slow}(s); return; }}"
+                        );
+                    }
                     true
                 }
                 _ => false,
@@ -7864,40 +7957,6 @@ impl<'a> Fast<'a> {
         Ok(())
     }
 
-    /// The plane test of the read `e` of a variable of the top struct that the fast body reads through its value plane: the
-    /// unknown bits of the part read (a `bool`), behind the variable's bitmap bit.
-    fn dom_test(&self, e: &(String, usize, DefId, XSpan)) -> Option<String> {
-        let (pre, v, o, span) = e;
-        if pre != "s" || *o != self.def {
-            return None;
-        }
-        if let XSpan::Elem(i) = span {
-            let qw = quad_arr(self.d, *o, VarId::new(*v))?;
-            return Some(format!("{} != 0", xarr_elem_test(pre, *v, *i, qw)));
-        }
-        xbit(*v)?;
-        let qw = quad_w(self.d, *o, VarId::new(*v))?;
-        let (lo, hi) = match span {
-            XSpan::Bits(lo, hi) if hi > lo && *hi <= u64::from(qw) => (*lo, *hi),
-            _ => return None,
-        };
-        let bit = xb_test(pre, *v)?;
-        let t = if qw <= MAX_QUAD {
-            let m = mask_u128(!0, (hi - lo) as u32) << lo;
-            format!("(({pre}.qx{v} as u64) & {m:#x}u64)")
-        } else {
-            let mut parts: Vec<String> = Vec::new();
-            for l in lo / 64..=(hi - 1) / 64 {
-                let (a, b) = (l * 64, l * 64 + 64);
-                let (x, y) = (lo.max(a) - a, hi.min(b) - a);
-                let m = mask_u128(!0, (y - x) as u32) << x;
-                parts.push(format!("({pre}.qx{v}[{l}] & {m:#x}u64)"));
-            }
-            format!("({})", parts.join(" | "))
-        };
-        Some(format!("({bit} != 0 && {t} != 0)"))
-    }
-
     /// The values only `root` (an operand of `owner`) computes, transitively, in the block of `owner`: nothing else uses them.
     fn dom_cone(&mut self, root: ValueId, owner: ValueId) -> Vec<ValueId> {
         let body = self.body;
@@ -7982,16 +8041,16 @@ impl<'a> Fast<'a> {
                 continue;
             }
             let mut idx: Vec<usize> = Vec::new();
-            let mut tests: Vec<String> = Vec::new();
+            let mut tests: Vec<(String, usize)> = Vec::new();
             for c in &cone {
                 let Some(&(lo, hi)) = self.xr_of.get(c) else {
                     continue;
                 };
                 for (k, e) in xreads_range(lo, hi).iter().enumerate() {
-                    if e.3 == XSpan::Lazy || written.contains(&(e.0.clone(), e.1)) {
+                    if matches!(e.3, XSpan::Lazy(_)) || written.contains(&(e.0.clone(), e.1)) {
                         continue;
                     }
-                    if let Some(t) = self.dom_test(e) {
+                    if let Some(t) = dom_test(self.d, self.def, e) {
                         idx.push(lo + k);
                         tests.push(t);
                     }
@@ -8001,11 +8060,28 @@ impl<'a> Fast<'a> {
                 continue;
             }
             xreads_mark_lazy(&idx);
-            let _ = writeln!(
-                self.out,
-                "if !({decides}) && ({}) {{ {slow}(s); return; }}",
-                tests.join(" || ")
-            );
+            if xdom_adapt_on() {
+                // the runs a deciding operand spares are counted per variable; a test that finds an unknown bit reports it
+                let mut save = String::new();
+                let mut chain = String::new();
+                let mut seen: Vec<usize> = Vec::new();
+                for (t, b) in &tests {
+                    if !seen.contains(b) {
+                        seen.push(*b);
+                        save.push_str(&xd_save(*b, &format!("s.xb[{}] & {:#x} != 0", b >> 3, 1u32 << (b & 7))));
+                        save.push(' ');
+                    }
+                    let _ = write!(chain, " else if {t} {{ xdh(s, {b}usize); {slow}(s); return; }}");
+                }
+                let _ = writeln!(self.out, "if {decides} {{ {save}}}{chain}");
+            } else {
+                let ts: Vec<&str> = tests.iter().map(|t| t.0.as_str()).collect();
+                let _ = writeln!(
+                    self.out,
+                    "if !({decides}) && ({}) {{ {slow}(s); return; }}",
+                    ts.join(" || ")
+                );
+            }
             return;
         }
     }

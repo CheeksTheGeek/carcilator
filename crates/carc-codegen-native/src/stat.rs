@@ -4928,7 +4928,7 @@ fn plan_with(
                         let _ = writeln!(inits, "            v{i}: vec![{einit}; {}],", a.len);
                     }
                 }
-                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
+                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) || (def == top_def && crate::fast::qloc_has(i)) {
                     // wide elements queue (position, value, mask) as limb arrays
                     let t = tyd(a.ew);
                     let _ = writeln!(fields, "    pub q{i}: Vec<(usize, {t}, {t})>,");
@@ -5015,7 +5015,7 @@ fn plan_with(
                 } else {
                     let _ = writeln!(inits, "            v{i}: {init},");
                 }
-                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
+                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) || (def == top_def && crate::fast::qloc_has(i)) {
                     match qwi.filter(|qw| crate::fast::nshadow_split(*qw)) {
                         // the shadow of a narrow two-plane variable is two fields like the variable: the value
                         // plane `nv<i>` and the unknown plane `nx<i>` (last in the struct)
@@ -12756,7 +12756,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let xarm_ops: usize = std::env::var("CARC_XARM_OPS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(150);
+        .unwrap_or(400);
     // `CARC_XARM_UNSAFE=noguard` (generation time, UNSOUND, for the reducer that proves it sees the defect): the store checks are
     // cut but the stored variables do not join the guard
     let xarm_noguard = std::env::var("CARC_XARM_UNSAFE").is_ok_and(|x| x == "noguard");

@@ -6033,3 +6033,139 @@ fn small_output_blocks_are_compared_per_variable_and_equal_the_interpreter() {
         "the switch left a scalar snapshot"
     );
 }
+
+/// lane v9-gnet2: the unroller forwards the constant-index element stores of an unpacked array to the later loads of the same element and
+/// drops the stores to elements nothing reads (the `temp_array` / `input_array` of NVDLA's carry-save tree: the loads of elements the
+/// body never stores to were X for the whole run and kept the unit off its fast body). Native equals the interpreter with `CARC_XB_CHECK=1`
+/// in every combination of the switches (X and Z data, an unknown index, a partial write, a load before the first store, an element read
+/// by another process or through an event control, a hierarchical name).
+/// Elaborate `name` (four-state), run the interpreter, unroll with `cfg` under the switches `set` (generation time), generate and run
+/// native with `CARC_XB_CHECK=1`: `(interpreter output, bodies unrolled, generated source)`; the two outputs must be equal.
+fn unrolled_run(
+    name: &str,
+    tag: &str,
+    set: &[(&str, &str)],
+    cfg: carc_codegen_native::TraceUnrollConfig,
+) -> (String, usize, String) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let mut d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let n = carc_codegen_native::unroll_const_loops(&mut d, &cfg);
+    carc_ir::verify(&d).expect("rewritten design verifies");
+    let got = run_generated(&d, &format!("{name}_{tag}"));
+    let src = last_source();
+    let _ = set;
+    assert_eq!(
+        want, got,
+        "{name} ({tag}): native differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z') || got.1.contains('x'),
+        "{name} ({tag}): no unknown value in the output"
+    );
+    (got.1, n, src)
+}
+
+/// `Config::default()` read under the switches `set`.
+fn cfg_with(set: &[(&str, &str)]) -> carc_codegen_native::TraceUnrollConfig {
+    let saved: Vec<(String, Option<std::ffi::OsString>)> = set
+        .iter()
+        .map(|(k, _)| (k.to_string(), std::env::var_os(k)))
+        .collect();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        for (k, v) in set {
+            std::env::set_var(k, v);
+        }
+    }
+    let cfg = carc_codegen_native::TraceUnrollConfig::default();
+    unsafe {
+        for (k, v) in saved {
+            match v {
+                Some(v) => std::env::set_var(&k, v),
+                None => std::env::remove_var(&k),
+            }
+        }
+    }
+    cfg
+}
+
+/// `(fast, four_state)` run counts of unit `unit` in the runtime statistics of the last `run_generated` (generation with
+/// `CARC_XSPEC_STATS=1`, run with `CARC_RT_STATS=1 CARC_XSPEC_ALL=1`).
+fn unit_runs(unit: usize) -> (u64, u64) {
+    let err = last_stderr();
+    let pre = format!("CARC_XSPEC unit={unit} ");
+    let line = err
+        .lines()
+        .find(|l| l.starts_with(&pre))
+        .unwrap_or_else(|| panic!("no run counts for unit {unit}:\n{err}"));
+    let num = |k: &str| -> u64 {
+        let at = line.find(k).unwrap() + k.len();
+        line[at..]
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    (num("fast="), num("four_state="))
+}
+
+#[test]
+fn element_stores_are_forwarded_and_dead_element_stores_dropped() {
+    let _env = env_lock();
+    let name = "gnet_tree_elem";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XSPEC_STATS", "1");
+        std::env::set_var("CARC_RT_STATS", "1");
+        std::env::set_var("CARC_XSPEC_ALL", "1");
+    }
+    let (out_on, n_on, src_on) = unrolled_run(name, "on", &[], cfg_with(&[]));
+    let runs_on = unit_runs(1);
+    let (out_ne, _, src_ne) = unrolled_run(
+        name,
+        "noelem",
+        &[],
+        cfg_with(&[("CARC_NO_UNROLL_ELEM", "1")]),
+    );
+    let runs_ne = unit_runs(1);
+    let (out_nd, _, src_nd) = unrolled_run(
+        name,
+        "nodead",
+        &[],
+        cfg_with(&[("CARC_NO_UNROLL_DEADELEM", "1")]),
+    );
+    let runs_nd = unit_runs(1);
+    unsafe {
+        std::env::remove_var("CARC_XSPEC_STATS");
+        std::env::remove_var("CARC_RT_STATS");
+        std::env::remove_var("CARC_XSPEC_ALL");
+    }
+    assert_eq!(out_on, out_ne, "{name}: forwarding changes the output");
+    assert_eq!(out_on, out_nd, "{name}: dropping stores changes the output");
+    assert!(n_on >= 7, "the loops are not unrolled ({n_on} bodies)");
+    // the tree's unit: with the loads of never-stored elements gone it runs its fast body whenever the data is known (the X and Z data
+    // of the test bench are what the four-state body is left for); without either half it never does
+    assert!(
+        runs_on.0 >= 30 && runs_on.1 <= 16,
+        "the tree does not run its fast body: fast/four-state runs {runs_on:?}"
+    );
+    assert_eq!(
+        runs_ne.0, 0,
+        "no forwarding: the tree still has a fast body {runs_ne:?}"
+    );
+    assert_eq!(
+        runs_nd.0, 0,
+        "no dropping: the tree still has a fast body {runs_nd:?}"
+    );
+    assert!(
+        src_on.len() + 10_000 < src_nd.len() && src_nd.len() < src_ne.len(),
+        "the generated source does not shrink ({} / {} / {} bytes)",
+        src_on.len(),
+        src_nd.len(),
+        src_ne.len()
+    );
+}

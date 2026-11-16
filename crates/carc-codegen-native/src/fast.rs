@@ -2695,6 +2695,10 @@ pub(crate) struct Fast<'a> {
     lazy_wq: std::collections::HashMap<ValueId, (String, u32)>,
     /// Constants with X or Z bits that only a `?:` arm uses (the fast body guards the select).
     xarm: std::collections::HashSet<ValueId>,
+    /// Constants with X or Z bits that the fast body of a unit that can leave (`bail`) leaves for the four-state body at every
+    /// use (lane v9-xconst): the operations that use one and have not been emitted yet (each emits the leave first).
+    xk: std::collections::HashSet<ValueId>,
+    xk_pending: std::collections::HashSet<ValueId>,
     /// The range of the thread's recorded reads (`XREADS`) each value's emission pushed (lane v9-dom).
     xr_of: std::collections::HashMap<ValueId, (usize, usize)>,
     /// The users and the block of each value (lane v9-dom), computed on first use.
@@ -2844,19 +2848,31 @@ fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
 /// values, no call or system task, and no variable that it both stores to and reads unless the unit
 /// stores it as a whole before anything reads it: a second run then sees the same inputs and writes the
 /// same values over the first run's.
-pub(crate) fn unit_redo_why(d: &Design, def: DefId, body: &Body) -> Option<String> {
+///
+/// A clocked unit (`clocked`, lane v9-xconst) may also hold non-blocking stores without a delay: they go to a shadow (or a queue
+/// that keeps the order of the stores) that the commit pass applies, no read of the run sees them, and the second run stores the
+/// same values in the same order over the first run's.
+pub(crate) fn unit_redo_why(
+    d: &Design,
+    def: DefId,
+    body: &Body,
+    clocked: bool,
+) -> Option<String> {
     if std::env::var_os("CARC_NO_XBAIL").is_some() || body.may_suspend() {
         return Some("suspends".into());
     }
+    let clocked = clocked && std::env::var_os("CARC_NO_XCLOCKED_BAIL").is_none();
     let mut written: BTreeSet<usize> = BTreeSet::new();
     let mut read: BTreeSet<usize> = BTreeSet::new();
     for vd in body.values.iter() {
         match &vd.op {
             Op::Write {
                 place,
-                kind: WriteKind::Blocking,
+                kind:
+                    WriteKind::Blocking
+                    | WriteKind::NonBlocking { delay: None },
                 ..
-            } => match place.root() {
+            } if clocked || matches!(&vd.op, Op::Write { kind: WriteKind::Blocking, .. }) => match place.root() {
                 Some(Place::Var(x)) => {
                     written.insert(x.index());
                 }
@@ -2866,7 +2882,6 @@ pub(crate) fn unit_redo_why(d: &Design, def: DefId, body: &Body) -> Option<Strin
             },
             Op::Write { .. }
             | Op::Call { .. }
-            | Op::SysCall(..)
             | Op::DpiCall { .. }
             | Op::Dpi(..)
             | Op::Trigger(_)
@@ -2874,6 +2889,9 @@ pub(crate) fn unit_redo_why(d: &Design, def: DefId, body: &Body) -> Option<Strin
             | Op::Triggered(_)
             | Op::Agg { .. }
             | Op::Disable(_) => return Some(format!("op {:?}", vd.op).chars().take(60).collect()),
+            // (a system function with no side effect and no context)
+            Op::SysCall(f, _) if is_pure_sys(f) => {}
+            Op::SysCall(..) => return Some(format!("op {:?}", vd.op).chars().take(60).collect()),
             Op::Read(p) => match p.root() {
                 Some(Place::Var(x)) => {
                     read.insert(x.index());
@@ -3171,6 +3189,8 @@ impl<'a> Fast<'a> {
             skip_k: std::collections::HashSet::new(),
             lazy_wq: std::collections::HashMap::new(),
             xarm: std::collections::HashSet::new(),
+            xk: std::collections::HashSet::new(),
+            xk_pending: std::collections::HashSet::new(),
             xr_of: std::collections::HashMap::new(),
             dom_maps: None,
             multi: body.blocks.len() > 1,
@@ -5531,6 +5551,152 @@ impl<'a> Fast<'a> {
         labels > 0
     }
 
+    /// Can the fast body leave for the four-state body at every operation that uses the X/Z constant `v`? Only operations (no
+    /// terminator reads it) and not when `CARC_NO_XCONST_FAST=1` (lane v9-xconst, generation time). Registers the users.
+    fn xconst_leave_at_use(&mut self, v: ValueId) -> bool {
+        if std::env::var_os("CARC_NO_XCONST_FAST").is_some() {
+            return false;
+        }
+        // a switch may use it as a label item (a wildcard pattern: `case_cond` decides the match from the planes of the item) and
+        // in no other way
+        for blk in self.body.blocks.iter() {
+            match &blk.term {
+                Terminator::Switch { value, cases, .. } => {
+                    if *value == v {
+                        return false;
+                    }
+                    for (l, _) in cases {
+                        for it in &l.items {
+                            if matches!(it, carc_ir::CaseItem::Range(a, b) if *a == v || *b == v) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                t => {
+                    let mut uses = false;
+                    t.operands(&mut |u| uses |= u == v);
+                    if uses {
+                        return false;
+                    }
+                }
+            }
+        }
+        let mut users = Vec::new();
+        for (id, vd) in self.body.values.iter_enumerated() {
+            let mut uses = false;
+            vd.op.operands(&mut |u| uses |= u == v);
+            if uses {
+                users.push(id);
+            }
+        }
+        // a body that cannot leave needs a use that is exact
+        if self.bail.is_none() {
+            for id in &users {
+                let vd = self.body.values[*id].clone();
+                if !self.xconst_exact(*id, &vd, false).unwrap_or(false) {
+                    return false;
+                }
+            }
+        }
+        self.xk.insert(v);
+        self.xk_pending.extend(users);
+        true
+    }
+
+    /// Is `v` a constant with X or Z bits (of at most 128 bits)? The value of the body, not the emission state.
+    fn is_xconst(&self, v: ValueId) -> bool {
+        let vd = &self.body.values[v];
+        matches!(&vd.op, Op::Const(Const::Bits(b)) if b.unknown.iter().any(|u| *u != 0))
+            && self
+                .d
+                .types
+                .bits_info(vd.ty)
+                .is_some_and(|i| i.four_state && (1..=128).contains(&i.width))
+    }
+
+    /// The `(value, unknown, width)` of the constant `v` with X or Z bits.
+    fn xconst_bits(&self, v: ValueId) -> Option<(u128, u128, u32)> {
+        let vd = &self.body.values[v];
+        let (Op::Const(Const::Bits(b)), Some(i)) = (&vd.op, self.d.types.bits_info(vd.ty)) else {
+            return None;
+        };
+        Some((
+            mask_u128(const_u128(&b.value), i.width),
+            mask_u128(const_u128(&b.unknown), i.width),
+            i.width,
+        ))
+    }
+
+    /// The operation `vd` uses a constant with X or Z bits and the fast body knows its result without leaving: `a === c` is 0 and
+    /// `a !== c` is 1 for a known `a` (LRM 11.4.6), `a ==? c` takes the X and Z bits of `c` as wildcards, `a inside {.., c, ..}`
+    /// the same (`case_cond`). With `emit` the result of a comparison is set (`Ok(true)`: emitted); an `inside` is emitted as
+    /// any other. `Ok(false)`: the use leaves.
+    fn xconst_exact(&mut self, vid: ValueId, vd: &ValueDef, emit: bool) -> Res<bool> {
+        use carc_ir::BinOp as B;
+        match &vd.op {
+            Op::Inside(v, items) => Ok(!self.is_xconst(*v)
+                && items.iter().all(|it| match it {
+                    carc_ir::InsideItem::Value(_) => true,
+                    carc_ir::InsideItem::Range(a, b) => !self.is_xconst(*a) && !self.is_xconst(*b),
+                })),
+            Op::Bin(op @ (B::CaseEq | B::CaseNe), a, b) if self.is_xconst(*a) != self.is_xconst(*b) => {
+                if emit {
+                    let (w, _) = w_of(self.d, vd.ty)?;
+                    self.set(vid, &lit(u128::from(*op == B::CaseNe), w));
+                }
+                Ok(true)
+            }
+            Op::Bin(op @ (B::WildEq | B::WildNe), a, b)
+                if !self.is_xconst(*a) && self.is_xconst(*b) =>
+            {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let (wa, _) = self.vw(*a)?;
+                let Some((cv, cu, cw)) = self.xconst_bits(*b) else {
+                    return Ok(false);
+                };
+                if wa != cw {
+                    return Ok(false);
+                }
+                if emit {
+                    let cmp = if *op == B::WildEq { "==" } else { "!=" };
+                    let e = format!(
+                        "((({} ^ {}) & {}) {cmp} 0)",
+                        self.vn(*a),
+                        lit(cv & !cu, cw),
+                        lit(mask_u128(!0, cw) & !cu, cw)
+                    );
+                    self.set(vid, &conv(&format!("({e} as u8)"), 1, w));
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// The kinds of operation (and terminator) that use the value `v`, for the generation log.
+    fn xconst_users(&self, v: ValueId) -> String {
+        let mut k: Vec<String> = Vec::new();
+        let head = |s: String| s.split(['(', ' ', '{']).next().unwrap_or("").to_string();
+        for vd in self.body.values.iter() {
+            let mut uses = false;
+            vd.op.operands(&mut |u| uses |= u == v);
+            if uses {
+                k.push(head(format!("{:?}", vd.op)));
+            }
+        }
+        for blk in self.body.blocks.iter() {
+            let mut uses = false;
+            blk.term.operands(&mut |u| uses |= u == v);
+            if uses {
+                k.push(head(format!("{:?}", blk.term)));
+            }
+        }
+        k.sort();
+        k.dedup();
+        k.join(",")
+    }
+
     /// Is the constant `v` used only as one arm of `?:` operations whose condition and other arm
     /// are not that constant?
     fn xconst_mux_only(&self, v: ValueId) -> bool {
@@ -6743,6 +6909,18 @@ impl<'a> Fast<'a> {
             return self.emit_op_q(vid, vd);
         }
         if xfast() {
+            if self.xk_pending.remove(&vid) {
+                // an operation that uses a constant with X or Z bits: exact in the fast body (a comparison sets its result, an
+                // `inside` is emitted as usual), else reaching it leaves for the four-state body, which evaluates it (LRM 11.4);
+                // the code after it is the fast body's value of the operation, never run with X
+                if self.xconst_exact(vid, vd, true)? {
+                    if matches!(vd.op, Op::Bin(..)) {
+                        return Ok(());
+                    }
+                } else {
+                    self.xguard(Some("false".into()), || "constant with X or Z bits".into());
+                }
+            }
             self.xfast_check(vd);
         }
         if self.wide_op(vd) {
@@ -6787,8 +6965,10 @@ impl<'a> Fast<'a> {
                 } else if xfast() && self.xconst_label_only(vid) {
                     // a `casez`/`casex` pattern or an unmatchable item: against a known selector (the fast body's inputs are
                     // known) `case_cond` decides the match from the planes of the item and no X is created
+                } else if xfast() && self.xconst_leave_at_use(vid) {
+                    // every operation that uses it leaves for the four-state body (`emit_op_inner`)
                 } else {
-                    xbirth(|| "constant with X or Z bits".into());
+                    xbirth(|| format!("constant with X or Z bits (used by {})", self.xconst_users(vid)));
                 }
                 self.set(vid, &lit(val & !unk, w));
             }
@@ -8253,8 +8433,11 @@ impl<'a> Fast<'a> {
             Op::DpiCall { .. } | Op::Dpi(..) => {
                 xbirth(|| "call".into());
             }
-            Op::SysCall(_, _) if four(vd.ty) => {
-                xbirth(|| "system function with a four-state result".into());
+            // (`$time`/`$stime` are four-state typed but always known: their value planes are the simulation time)
+            Op::SysCall(f, _)
+                if four(vd.ty) && !matches!(f, carc_ir::SysFn::Time | carc_ir::SysFn::STime) =>
+            {
+                xbirth(|| format!("system function with a four-state result ({f:?})"));
             }
             _ => {}
         }
@@ -9214,6 +9397,9 @@ impl<'a> Fast<'a> {
             return unsup(format!("wide value reached an integer-only path: {at}"));
         }
         text.push_str("}\n\n");
+        if xfast() && !self.xk_pending.is_empty() {
+            xbirth(|| "an operation on a constant with X or Z bits was not emitted".into());
+        }
         // Small units are inlined into their callers (the per-call overhead dominates them);
         // large ones stay separate functions so no single function grows past a few thousand ops.
         let inline_ops = std::env::var("CARC_INLINE_OPS")

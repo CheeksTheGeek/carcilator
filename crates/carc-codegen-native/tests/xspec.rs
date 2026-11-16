@@ -6169,3 +6169,11 @@ fn element_stores_are_forwarded_and_dead_element_stores_dropped() {
         src_ne.len()
     );
 }
+
+#[test]
+fn constants_with_x_and_z_leave_the_fast_body_at_their_use() {
+    let out = reducer("xspec_xconst", true);
+    // the `case` default `'x` is reached at sel 3 (cnt 12..15), `en` is 0 at cnt 5 and 6 (LRM 11.4.11: `0 ? a : 'x` is `a`, the
+    // unselected arm never shows)
+    assert!(out.contains("xxxx"), "{out}");
+}

@@ -426,7 +426,10 @@ pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Op
     let mut read: BTreeSet<carc_ir::VarId> = BTreeSet::new();
     for vd in body.values.iter() {
         match &vd.op {
-            Op::Write { place, .. } => written.extend(root_of(place)),
+            // (a non-blocking store changes no read of the run: the commit pass applies it later)
+            Op::Write { place, kind, .. } if !matches!(kind, WriteKind::NonBlocking { .. }) => {
+                written.extend(root_of(place))
+            }
             Op::Read(p) => read.extend(root_of(p)),
             _ => {}
         }
@@ -450,9 +453,12 @@ pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Op
     let mut stored: BTreeMap<carc_ir::VarId, BitSet> =
         width.iter().map(|(v, w)| (*v, BitSet::new(*w))).collect();
     for vd in body.values.iter() {
-        let Op::Write { place, .. } = &vd.op else {
+        let Op::Write { place, kind, .. } = &vd.op else {
             continue;
         };
+        if matches!(kind, WriteKind::NonBlocking { .. }) {
+            continue;
+        }
         match vbits(d, def, body, place) {
             Ok(bi) => {
                 if let Some(s) = stored.get_mut(&bi.v) {

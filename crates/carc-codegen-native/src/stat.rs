@@ -2622,11 +2622,18 @@ fn plan_with(
                 }
                 // a combinational unit the four-state body can redo from the start: an operation that
                 // would create X leaves the fast body for it (`Fast::bail`)
-                if unit.class == carc_analyze::UnitClass::Comb
-                    && !sys_units.contains(&(di, ui))
+                if matches!(
+                    unit.class,
+                    carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Clocked
+                ) && !sys_units.contains(&(di, ui))
                     && split_pid.is_none()
                 {
-                    match crate::fast::unit_redo_why(d, def, body) {
+                    match crate::fast::unit_redo_why(
+                        d,
+                        def,
+                        body,
+                        unit.class == carc_analyze::UnitClass::Clocked,
+                    ) {
                         None => ff = ff.with_bail(format!("{name}_s")),
                         Some(why) if std::env::var_os("CARC_NATIVE_LOG").is_some() => {
                             eprintln!("carc-native: unit {name} cannot leave its fast body: {why}");
@@ -8009,7 +8016,7 @@ fn plan_with(
                 writes.push(var_set(&unit.writes, top_def));
                 own_ok.push(
                     unit.class == carc_analyze::UnitClass::Comb
-                        && crate::fast::unit_redo_why(d, top_def, body).is_none(),
+                        && crate::fast::unit_redo_why(d, top_def, body, false).is_none(),
                 );
             }
             let mut later: BTreeSet<usize> = BTreeSet::new();

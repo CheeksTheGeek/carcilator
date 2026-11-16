@@ -474,8 +474,8 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         let (t, st) = sshare::share(&main_rs, &sh_cfg);
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!(
-                "carc-native: shared four-state bodies: {} of {} units in {} functions ({} -> {} source bytes)",
-                st.shared_units, st.units, st.classes, st.bytes_before, st.bytes_after
+                "carc-native: shared four-state bodies: {} of {} units in {} functions ({} -> {} source bytes), {} small classes left unshared",
+                st.shared_units, st.units, st.classes, st.bytes_before, st.bytes_after, st.unshared_classes
             );
         }
         main_rs = t;

@@ -12355,6 +12355,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             .map(|g| crate::sparse::fire_stmts(g, "t"))
             .collect()
     };
+    // lane v9-t0e: the edge terms on a net that settles to a known constant see its time-0 edge
+    // (z/x -> constant, Table 9-2) once: their previous value is the opposite known bit, kept from
+    // before the settle like that of a net with several terms (`dfr`, then the second evaluation).
+    let t0_const: HashMap<usize, u8> = t0_const_triggers(d, &an, &sch);
     for (ti, t) in sch.triggers.iter().enumerate() {
         if t.iff.is_some() {
             // the units that wait on it stay on the event kernel (replanned)
@@ -12384,26 +12388,33 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let lsb = if tw > 128 { "c[0]" } else { "c" };
         // Only a variable with several consumers keeps its previous value from before the
         // settle; a lone trigger term samples the settled value (see `readers`).
-        let lone = match cur
-            .strip_prefix("s.v")
-            .and_then(|n| n.parse::<usize>().ok())
-        {
-            Some(c) => readers.get(&c).copied().unwrap_or(0) < 2,
-            None => is_plain(&cur) && trig_terms.get(&cur).copied().unwrap_or(0) < 2,
-        };
-        let _ = writeln!(
-            if lone { &mut first_post } else { &mut first },
-            "    {{ let c = {cur}; s.tp{ti} = {}; }}",
+        let t0c = t0_const.get(&ti).copied();
+        let lone = t0c.is_none()
+            && match cur
+                .strip_prefix("s.v")
+                .and_then(|n| n.parse::<usize>().ok())
             {
-                if t.edge == Edge::Change {
-                    "c".to_string()
-                } else if let Some(qw) = q4 {
-                    format!("((c & 1) | (((c >> {qw}) & 1) << 1)) as u8")
-                } else {
-                    format!("({lsb} & 1) as u8")
+                Some(c) => readers.get(&c).copied().unwrap_or(0) < 2,
+                None => is_plain(&cur) && trig_terms.get(&cur).copied().unwrap_or(0) < 2,
+            };
+        if let Some(b) = t0c {
+            // the opposite known bit: 1 -> 0 is the negedge, 0 -> 1 the posedge, of z -> constant
+            let _ = writeln!(first, "    s.tp{ti} = {};", 1 - b);
+        } else {
+            let _ = writeln!(
+                if lone { &mut first_post } else { &mut first },
+                "    {{ let c = {cur}; s.tp{ti} = {}; }}",
+                {
+                    if t.edge == Edge::Change {
+                        "c".to_string()
+                    } else if let Some(qw) = q4 {
+                        format!("((c & 1) | (((c >> {qw}) & 1) << 1)) as u8")
+                    } else {
+                        format!("({lsb} & 1) as u8")
+                    }
                 }
-            }
-        );
+            );
+        }
         let lsb_cur = if let Some(qw) = q4 {
             format!("((({cur} & 1) | ((({cur} >> {qw}) & 1) << 1)) as u8)")
         } else if tw > 128 {
@@ -14893,6 +14904,38 @@ fn trigger_width(
     t: &carc_schedule::Trigger,
 ) -> Res<u32> {
     Ok(trigger_expr(d, an, insts, kids, t)?.1)
+}
+
+/// Lane v9-t0e: the triggers (index -> bit 0 of the constant) whose net settles to a known constant at time 0 and whose
+/// edge z/x -> constant is one of Table 9-2 (`negedge` of a net that settles to 0, `posedge` of one that settles to 1).
+/// Four-state default only (`Design::x_initial`); `CARC_NO_T0_CONST_EDGE=1` turns it off.
+fn t0_const_triggers(
+    d: &Design,
+    an: &carc_analyze::Analysis,
+    sch: &Schedule,
+) -> HashMap<usize, u8> {
+    let mut out = HashMap::new();
+    if !d.x_initial || carc_interp::t0const::disabled() {
+        return out;
+    }
+    let mut sc: Option<carc_interp::t0const::SettledConst> = None;
+    for (ti, t) in sch.triggers.iter().enumerate() {
+        if !matches!(t.edge, Edge::Pos | Edge::Neg)
+            || t.iff.is_some()
+            || !matches!(t.place, Place::Var(_) | Place::Hier(..))
+            || t.slots.len() != 1
+        {
+            continue;
+        }
+        let sc = sc.get_or_insert_with(|| carc_interp::t0const::SettledConst::new(d, an));
+        let Some(b) = sc.bit0(t.slots[0].index()) else {
+            continue;
+        };
+        if (t.edge == Edge::Pos && b == 1) || (t.edge == Edge::Neg && b == 0) {
+            out.insert(ti, b);
+        }
+    }
+    out
 }
 
 /// Logical width of the packed two-plane sample of an edge trigger (`posedge x` of a whole

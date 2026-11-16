@@ -91,6 +91,11 @@ struct Flattener<'a> {
     scope_off: HashMap<InstId, u32>,
     /// Exports outside the top definition are dropped (no caller can reach them).
     drop_exports: bool,
+    /// Nets a folded copy connection (`merge_copies`) fills from a variable or an output port variable: the merged
+    /// storage is that variable, which starts at X (LRM 6.8, 23.3.3), not an undriven net (Z).
+    var_nets: Vec<usize>,
+    /// Nodes something writes (set by `merge_copies`).
+    written: Vec<usize>,
 }
 
 impl<'a> Flattener<'a> {
@@ -178,6 +183,8 @@ impl<'a> Flattener<'a> {
             queue: Vec::new(),
             scope_off: off,
             drop_exports,
+            var_nets: Vec::new(),
+            written: Vec::new(),
         })
     }
 
@@ -259,6 +266,32 @@ impl<'a> Flattener<'a> {
         // ---- copy-only connections ----------------------------------------------------------
         let merged = self.merge_copies()?;
         let merged_copies = merged.len();
+        // the roots of the merged classes that are a variable behind a net (lane v9-nvz)
+        let var_roots: std::collections::HashSet<usize> = {
+            let nets = std::mem::take(&mut self.var_nets);
+            let wr = std::mem::take(&mut self.written);
+            // only a class nothing writes: it is a constant x. A written one keeps the net (its procedural writers
+            // keep the static partition, and the codegen starts it as the variable, `fast.rs PROC_NETS`).
+            let written: std::collections::HashSet<usize> =
+                wr.into_iter().map(|n| self.find(n)).collect();
+            nets.into_iter()
+                .map(|n| self.find(n))
+                .filter(|r| !written.contains(r))
+                .collect()
+        };
+        let as_var = |kind: &mut VarKind| {
+            if matches!(
+                kind,
+                VarKind::Net {
+                    resolution: Resolution::Wire,
+                    ..
+                }
+            ) {
+                *kind = VarKind::Variable {
+                    lifetime: Lifetime::Static,
+                };
+            }
+        };
         // ---- flat variables ---------------------------------------------------------------
         let mut inits: HashMap<usize, usize> = HashMap::new();
         for &i in &self.order.clone() {
@@ -279,9 +312,12 @@ impl<'a> Flattener<'a> {
         for (v, var) in tdef.vars.iter_enumerated() {
             let mut nv = var.clone();
             nv.init = None;
+            let n = self.node(self.top, v);
+            if var_roots.contains(&self.find(n)) {
+                as_var(&mut nv.kind);
+            }
             let id = self.fd.vars.push(nv);
             debug_assert_eq!(id, v);
-            let n = self.node(self.top, v);
             if self.find(n) == n {
                 self.vmap[n] = Some(id);
             }
@@ -297,6 +333,9 @@ impl<'a> Flattener<'a> {
                     // the representative is not a top slot: a variable of a lower instance
                     let mut nv = var.clone();
                     nv.init = None;
+                    if var_roots.contains(&r) {
+                        as_var(&mut nv.kind);
+                    }
                     if !nm.is_empty() {
                         nv.name = Symbol::new(&format!("{nm}.{}", var.name.as_str()));
                         if let VarKind::Port { .. } = nv.kind {
@@ -558,10 +597,31 @@ impl<'a> Flattener<'a> {
                 {
                     continue;
                 }
+                if matches!(
+                    dvar.kind,
+                    VarKind::Net {
+                        resolution: Resolution::Wire,
+                        ..
+                    }
+                ) && matches!(
+                    self.def(si).vars[sv].kind,
+                    VarKind::Port {
+                        dir: PortDir::Output
+                    } | VarKind::Variable { .. }
+                ) {
+                    self.var_nets.push(dn);
+                }
                 self.union(sn, dn);
+                // the folded connection no longer writes it
+                writes.insert(dn, 0);
                 out.insert((p, *conn));
             }
         }
+        self.written = writes
+            .iter()
+            .filter(|(_, c)| **c > 0)
+            .map(|(n, _)| *n)
+            .collect();
         Ok(out)
     }
 

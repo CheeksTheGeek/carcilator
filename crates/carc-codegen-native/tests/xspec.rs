@@ -5509,3 +5509,51 @@ fn readers_of_a_dynamic_array_element_test_the_element_not_the_array() {
     let off = run_with_switches("xspec_array_elem", "ae_off", &[("CARC_NO_XARR_ELEM", "1")]);
     assert_eq!(chk(&off), 0, "CARC_NO_XARR_ELEM=1 still tests the element");
 }
+
+/// LRM 6.8 / 23.3.3 (lane v9-nvz): the net behind a never-written `output reg` / `output logic` port reads x (the variable's
+/// value), not z (an undriven net).
+fn xz_check(hier: bool) {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xz_unwritten_out.sv");
+    let d = elaborate_with(&path, true, false);
+    if let Some(f) = std::env::var_os("CARC_XZ_DUMP2") {
+        let _ = std::fs::write(f, carc_ir::print::print(&d));
+    }
+    let want = interp_x(&d);
+    let name = if hier {
+        "xz_unwritten_out_h"
+    } else {
+        "xz_unwritten_out"
+    };
+    let got = if hier {
+        run_generated_hier(&d, name)
+    } else {
+        run_generated(&d, name)
+    };
+    if let Some(f) = std::env::var_os("CARC_XZ_DUMP") {
+        let _ = std::fs::write(f, last_source());
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    let expect = format!(
+        "rv=x pend=x rid={} wide={} late=x",
+        "x".repeat(8),
+        "x".repeat(100)
+    );
+    assert!(
+        got.1.contains(&expect),
+        "{name}: the unwritten outputs are not x:\n{}",
+        got.1
+    );
+}
+
+#[test]
+fn a_net_behind_a_never_written_output_variable_reads_x_not_z() {
+    xz_check(false);
+}
+
+#[test]
+fn a_net_behind_a_never_written_output_variable_reads_x_hierarchical() {
+    xz_check(true);
+}

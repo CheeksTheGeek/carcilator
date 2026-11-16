@@ -666,10 +666,29 @@ output until it suspends.
   terms are two or more (`bsg_nonsynth_reset_gen`'s `async_reset_o`: BlackParrot prints the "0->1"
   banner), samples the settled value for a net with a lone term (Verilator inlines it into the
   trigger: measured with 5.053, `@(posedge w)` alone prints no time-0 edge, with `@(negedge w)`
-  next to it it does), and treats a net only constants drive as its initial value (no edge). The
+  next to it it does), and (before lane v9-t0e) treated a net only constants drive as its initial value (no edge; see the next bullet for the
+  four-state default). The
   heuristic counts terms, not Verilator's gate-inlining decisions, so a net it keeps as a
   variable for another reason (several readers) can still differ. The CIR interpreter fires none
   of these edges.
+
+* **Time-0 edge of a net that settles to a constant (lane v9-t0e, four-state default)**: IEEE 1800-2023 6.6 gives a net the
+  value z, 4.9.1 evaluates every continuous assignment once at time 0 to propagate constant values, and 9.4.2 Table 9-2 makes
+  z -> 0 and x -> 0 a negedge, z -> 1 and x -> 1 a posedge; 4.7 does not order that update against the start of the `always`
+  blocks waiting on the net, so both outcomes are legal. Carcilator picks "the block was armed first": in the four-state default
+  (not `--two-state`, not `--x-initial 0`; `--verilator-compat` selects the two-state model) every `posedge`/`negedge` term of an
+  `always @(...)` armed at time 0 that watches a whole net which is *proven* to settle to a known constant (continuous
+  assignments, gate primitives, gate-cell and port connections, evaluated with the operator evaluator through nets that are
+  themselves proven; `carc_interp::t0const`) sees that edge once, after the `initial` blocks of time 0 (the `dfr` second
+  evaluation in native static units, one wake after the first settle in the interpreter and the event kernel): `negedge` of a
+  net that settles to 0, `posedge` of one that settles to 1. NVDLA's RAM wrappers tie an async clear to 0 through
+  `NV_BLKBOX_SRC0_X` + `AN2D4PO4` and need exactly this (`docs/spikes/v9-nvp.md`, `docs/spikes/v9-t0e.md`). Not changed: change
+  terms (`@(x)`), variables with an initialiser (6.8: initialised before any process starts), nets with a non-constant driver, a
+  net seen through a part select, `iff`-guarded terms in the event kernel, `inout`/`ref`/interface aliases, `wand`/`supply`/
+  `trireg`/user nettypes, `public` storage. Verilator is two-state (the net starts at its value, no edge); iverilog delivers
+  the edge for the gate-instance shape but not for a plain `assign`; VCS-style flows rely on it. **`CARC_NO_T0_CONST_EDGE=1`**
+  (interpreter and generator) turns it off; `--x-initial-edge` (every sensitivity fires once) still exists and subsumes it.
+  Tests: `xspec` `time0_edge_*`, `no_time0_edge_*`.
 
 ## Random stability, array ordering and coverage routines (lane v8-svt)
 

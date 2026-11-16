@@ -49,16 +49,14 @@ NATIVE_ONLY = os.environ.get("NATIVE_ONLY") == "1"
 LEGACY_MODE = os.environ.get("LEGACY_CHANGE_INIT", "openpiton")
 
 
-# NVDLA's RAM wrappers (`nv_ram_*_logic.v`) tie their async clear `mbist_ramaccess_rst_` to a constant through gate
-# instances and rely on the time-0 z->0 update being a negedge (LRM 9.4.2 Table 9-2, 4.9.1) to clear `mbist_en_r` and
-# `debug_mode_sync`; without the edge the gated RAM clocks stay x, no RAM ever writes and the DLA never finishes
-# (docs/spikes/v9-nvp.md). iverilog delivers the edge, Verilator is two-state. X_INITIAL_EDGE=none switches it off.
-X_EDGE_MODE = os.environ.get("X_INITIAL_EDGE", "nvdla")
+# `--x-initial-edge` fires EVERY sensitivity once at time 0; the default build no longer needs it for NVDLA: an edge control armed
+# on a net that settles to a constant sees its z/x -> constant edge (lane v9-t0e, docs/spikes/v9-t0e.md, docs/divergences.md).
+# X_INITIAL_EDGE=all stays as a manual override, default none for every design.
+X_EDGE_MODE = os.environ.get("X_INITIAL_EDGE", "none")
 
 
 def x_initial_edge(cfg):
-    on = X_EDGE_MODE == "all" or (X_EDGE_MODE == "nvdla" and cfg.startswith("NVDLA:"))
-    return ["--x-initial-edge"] if on else []
+    return ["--x-initial-edge"] if X_EDGE_MODE == "all" else []
 
 
 def legacy_init(cfg):

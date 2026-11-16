@@ -134,6 +134,7 @@ dependencies = [
 name = "carc-interp"
 version = "0.1.0"
 dependencies = [
+ "carc-analyze",
  "carc-ir",
  "carc-number",
  "carc-schedule",

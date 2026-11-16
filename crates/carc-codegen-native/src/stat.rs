@@ -648,8 +648,17 @@ fn dual_unit(
         {
             Some(at) => {
                 let st = args.first().copied().unwrap_or("s");
+                // one tick per array: a unit that reads an array twice enters its four-state body once
+                let mut seen: Vec<usize> = Vec::new();
                 let t: String = ticks
                     .iter()
+                    .filter(|v| {
+                        !crate::fast::xat_cheap() || {
+                            let fresh = !seen.contains(v);
+                            seen.push(**v);
+                            fresh
+                        }
+                    })
                     .map(|v| format!("{}\n", crate::fast::xarr_tick(st, *v)))
                     .collect();
                 let mut slow = slow;

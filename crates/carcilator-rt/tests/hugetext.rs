@@ -114,3 +114,47 @@ fn the_window_is_widened_over_holes_and_not_over_neighbours() {
         Some((base, base + 2 * MB))
     );
 }
+
+/// Lane v9-bp1: the simulation thread asks for huge pages for the stack range its state will occupy. A state under `STATE_MIN` is left
+/// alone, the run-time switch skips it, and on a thread with a big stack and a kernel that allows `MADV_HUGEPAGE` (`enabled` is
+/// `madvise` or `always`) the request is accepted and a frame of the size of the state, touched afterwards, is backed by huge pages
+/// when the kernel has them to give (reported, not asserted: a busy host may have none free).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn the_state_of_a_big_model_asks_for_huge_pages_on_the_simulation_thread() {
+    use carcilator_rt::hugetext::{advise_state, STATE_MIN};
+    let thp = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+    let allowed = thp.contains("[madvise]") || thp.contains("[always]");
+    let r = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || {
+            let small = advise_state(STATE_MIN - 1);
+            // a callee frame of the size of the "state" (touched, then read back)
+            let big = advise_state((13 << 20) + 12345);
+            fn touch() -> u64 {
+                let mut frame = [0u8; 24 << 20];
+                for i in (0..frame.len()).step_by(4096) {
+                    frame[i] = (i >> 12) as u8;
+                }
+                let mut sum = 0u64;
+                for i in (0..frame.len()).step_by(4096) {
+                    sum += u64::from(std::hint::black_box(&frame)[i]);
+                }
+                sum
+            }
+            let sum = touch();
+            (small, big, sum)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(!r.0, "a state under STATE_MIN is left alone");
+    if allowed {
+        assert!(r.1, "the kernel allows MADV_HUGEPAGE but the request failed");
+    }
+    assert!(r.2 > 0);
+    // SAFETY: nothing else of this binary reads the variable while it is set.
+    unsafe { std::env::set_var("CARC_NO_HUGE_STATE", "1") };
+    assert!(!advise_state(64 << 20), "the run-time switch leaves the state alone");
+    unsafe { std::env::remove_var("CARC_NO_HUGE_STATE") };
+}

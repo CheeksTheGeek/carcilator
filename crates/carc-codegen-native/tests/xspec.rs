@@ -4828,6 +4828,68 @@ fn the_four_state_bodies_of_instances_of_one_module_are_one_function() {
     );
 }
 
+/// Lane v9-bp1: the entry tick of an array reader's four-state body (`xat<N>(s)`, which counts the entries and rescans the array
+/// every `len` of them) is the counter inline, with the rescan out of line (`xar<N>`), one tick per array and unit, and for a body
+/// shared by the instances of one module (`shs<K>`) the tick of the unit's own array is made by the unit's wrapper, before the call
+/// (the shared function holds no callee for it, so it is one class for the instances of every array, and the call is direct).
+/// Native equals the interpreter with `CARC_XB_CHECK=1` on, off (`CARC_NO_XAT_INLINE=1`: the out-of-line tick, the callee table
+/// in the shared body) and with the blind rescan (`CARC_XARR_UNSAFE=blind`: the bit is cleared without looking) differing.
+#[test]
+fn the_entry_tick_of_an_array_reader_is_inline_and_made_by_the_wrapper_of_a_shared_body() {
+    let _env = env_lock();
+    let name = "xspec_xat_hoist";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_XAT_INLINE", "1") };
+    let got_off = run_generated(&d, "xspec_xat_hoist_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_XAT_INLINE");
+        std::env::set_var("CARC_XARR_UNSAFE", "blind");
+    }
+    let got_bad = run_generated(&d, "xspec_xat_hoist_bad");
+    unsafe {
+        std::env::remove_var("CARC_XARR_UNSAFE");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (switch off) differs from the interpreter");
+    assert!(got.1.contains('x') && got.1.contains("n=22"), "{}", got.1);
+    // a tick line that is followed by the call of the shared function: the wrapper counts, the shared body does not
+    let lines: Vec<&str> = on.lines().collect();
+    let hoisted = lines
+        .windows(2)
+        .filter(|w| w[0].starts_with("xat") && w[0].ends_with("(s);") && w[1].starts_with("shs"))
+        .count();
+    assert!(hoisted >= 2, "{hoisted} ticks made by a wrapper");
+    let lines_off: Vec<&str> = off.lines().collect();
+    assert_eq!(
+        lines_off
+            .windows(2)
+            .filter(|w| w[0].starts_with("xat") && w[1].starts_with("shs"))
+            .count(),
+        0,
+        "switch off keeps the tick in the body"
+    );
+    assert!(on.contains("pub fn xar"), "the rescan is its own function");
+    assert!(!off.contains("pub fn xar"), "switch off has one out-of-line tick");
+    assert_ne!(
+        want, got_bad,
+        "a rescan that clears the bit without looking must change the result"
+    );
+}
+
 /// Lane v9-c906hot: the clocked arms `cra<w>_<b>` of the instances of one module are one function `shc<K>(s, k, &T, &K, &C)` too: the
 /// fields, the words of the bitmaps (`s.xb[N]`, `s.dm[N]`, `s.cm[N]`, `s.qp[N]`, `xbw(&s.xb, N)`), the constants and the unit called of
 /// each instance sit in tables (XuanTie-C906: 908 arms, 484 of them shared in 67 functions; the executed footprint of the arms

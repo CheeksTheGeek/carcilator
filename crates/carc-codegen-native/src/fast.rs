@@ -1043,6 +1043,13 @@ pub(crate) fn xarr_set_all(pre: &str, v: usize) -> String {
     format!("xaa{v}({});\n", st_arg(pre))
 }
 
+/// The cheap tick of the array bits (lane v9-bp1; `CARC_NO_XAT_INLINE=1` at generation time keeps the out-of-line `xat<v>`, one call
+/// per entry, and one tick per read of the array in a body): the counter inline, the rescan out of line, one tick per array and
+/// unit, and the ticks of a shared body made by the unit wrapper (`sshare`).
+pub(crate) fn xat_cheap() -> bool {
+    std::env::var_os("CARC_NO_XAT_INLINE").is_none()
+}
+
 /// The statement of the entry of a four-state body that reads array `v`: it counts the entry and rescans the array
 /// now and then, clearing the bit when no unknown bit is left (see [`xarr_helpers`]).
 pub(crate) fn xarr_tick(st: &str, v: usize) -> String {
@@ -1088,6 +1095,17 @@ pub(crate) fn xarr_helpers(tdi: usize) -> String {
         } else {
             format!("xau{v}(s)")
         };
+        if xat_cheap() {
+            // the tick is the counter only (inline: a call and a return cost more than the three instructions they carry); the
+            // rescan, every `th` entries, is the function (lane v9-bp1)
+            out.push_str(&format!(
+                "#[inline(never)]\npub fn xau{v}(s: &D{tdi}) -> bool {{ {unk} }}\n\n#[inline(always)]\npub fn xas{v}(s: &mut D{tdi}, p: usize) {{ if {el} {{ {}; }} }}\n\n#[inline(always)]\npub fn xaa{v}(s: &mut D{tdi}) {{ {}; }}\n\n#[inline(never)]\npub fn xar{v}(s: &mut D{tdi}) {{\n    s.xa[{rank}] = 0;\n    let nz = {nz};\n    {};\n}}\n\n#[inline(always)]\npub fn xat{v}(s: &mut D{tdi}) {{\n    if s.xb[{wd}] & {mk:#x} == 0 {{ return; }}\n    s.xa[{rank}] += 1;\n    if (s.xa[{rank}] as usize) >= {th} {{ xar{v}(s); }}\n}}\n\n",
+                xb_put_txt("s", b, "true"),
+                xb_put_txt("s", b, "true"),
+                xb_put_txt("s", b, "nz"),
+            ));
+            continue;
+        }
         out.push_str(&format!(
             "#[inline(never)]\npub fn xau{v}(s: &D{tdi}) -> bool {{ {unk} }}\n\n#[inline(always)]\npub fn xas{v}(s: &mut D{tdi}, p: usize) {{ if {el} {{ {}; }} }}\n\n#[inline(always)]\npub fn xaa{v}(s: &mut D{tdi}) {{ {}; }}\n\n#[inline(never)]\npub fn xat{v}(s: &mut D{tdi}) {{\n    if s.xb[{wd}] & {mk:#x} == 0 {{ return; }}\n    s.xa[{rank}] += 1;\n    if (s.xa[{rank}] as usize) < {th} {{ return; }}\n    s.xa[{rank}] = 0;\n    let nz = {nz};\n    {};\n}}\n\n",
             xb_put_txt("s", b, "true"),

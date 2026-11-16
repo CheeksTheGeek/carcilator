@@ -1226,8 +1226,40 @@ pub(crate) enum XSpan {
     Bits(u64, u64),
     /// One element (constant position) of a two-plane array.
     Elem(usize),
+    /// One element of a two-plane array at a run-time index, which the fast body checks itself (it leaves for the four-state
+    /// body when the element has an unknown bit or the index is outside the array; lane v9-xcen).
+    Dyn,
     /// Anything else (a run-time offset or index): the whole variable.
     All,
+}
+
+/// `CARC_NO_XARR_ELEM=1` (generation time): the fast body does not check the element of a four-state array it reads at a
+/// run-time index; the entry of the unit tests the array's bit, as before lane v9-xcen.
+fn xarr_elem_on() -> bool {
+    std::env::var_os("CARC_NO_XARR_ELEM").is_none()
+        && XARR_ELEM_OK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static XARR_ELEM_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The rule of [`xarr_elem_on`] applies to a design of at most `CARC_XARR_ELEM_MAX` units (default 19 500; the last schedule of the
+/// design sets it). The element test swaps the predictable "the array has an unknown element: take the four-state body" for a
+/// branch that follows the data: Vortex mini (17 061 units, register files and cache RAMs whose reads mostly select known
+/// words) gains 13 %, BlackParrot 1x1 (21 736 units, 1 177 such readers of 64-word RAMs) loses 1.6-2.6 % of its cycles to 7 %
+/// more branch misses although it runs 0.8 % fewer instructions. The limit is the middle of that gap; it stands for a measure
+/// of the readers' hit rate that a generator has not.
+pub(crate) fn set_xarr_elem_units(total: usize) {
+    let max = std::env::var("CARC_XARR_ELEM_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(19_500usize);
+    XARR_ELEM_OK.store(total <= max, std::sync::atomic::Ordering::Relaxed);
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: element tests of dynamic array reads: {} ({total} units, limit {max})",
+            total <= max
+        );
+    }
 }
 
 thread_local! {
@@ -5125,12 +5157,33 @@ impl<'a> Fast<'a> {
             self.rd.push((pre.clone(), *v, *o));
             self.note_rd();
             self.xq_select_ok(&l, p);
+            // lane v9-xcen: a read at a run-time index of an array with a bit in the bitmap, in a body that can leave for the
+            // four-state body: the element is tested here, not the whole array at the entry. While the array's bit is clear no
+            // element has an unknown bit; otherwise the element selected must be known and inside the array.
+            let elem_chk = match (&self.bail, lin) {
+                (Some(slow), Off::Dyn(e)) if has_bit && xarr_elem_on() => {
+                    let k = kw(qw);
+                    let known = if qw > MAX_QUAD {
+                        format!("{pre}.v{v}[p as usize][{k}..].iter().all(|x| *x == 0)")
+                    } else {
+                        format!("(({pre}.v{v}[p as usize] >> {qw}) as u64) == 0")
+                    };
+                    let bit = xb_test(pre, *v).unwrap_or_else(|| "1u64".to_string());
+                    let _ = writeln!(
+                        self.out,
+                        "if {bit} != 0 && !matches!({e}, Some(p) if p >= 0 && (p as usize) < {len} && {known}) {{ {slow}(s); return; }}"
+                    );
+                    true
+                }
+                _ => false,
+            };
             xread(
                 pre,
                 *v,
                 *o,
                 match lin {
                     Off::Const(i) if *i >= 0 => XSpan::Elem(*i as usize),
+                    _ if elem_chk => XSpan::Dyn,
                     _ => XSpan::All,
                 },
             );

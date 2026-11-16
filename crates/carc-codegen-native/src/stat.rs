@@ -464,6 +464,10 @@ fn dual_unit(
         let mut ts: Vec<String> = Vec::new();
         let mut ts_bit = false;
         if let Some(qw) = crate::fast::quad_arr(d, *o, vid) {
+            // lane v9-xcen: reads at a run-time index that the fast body checks itself (`XSpan::Dyn`: it leaves for the four-state
+            // body when the element it selects has an unknown bit) need no entry test of the array's bit: the entry tests the
+            // elements read at constant positions only
+            let mut dyn_only = false;
             if precise {
                 let mut es: Vec<usize> = mine
                     .iter()
@@ -479,9 +483,10 @@ fn dual_unit(
                         es.iter()
                             .map(|i| crate::fast::xarr_elem_test(pre, *v, *i, qw)),
                     );
+                    dyn_only = es.is_empty() && mine.contains(&&crate::fast::XSpan::Dyn);
                 }
             }
-            if ts.is_empty() {
+            if ts.is_empty() && !dyn_only {
                 // one bit of the X-present bitmap for the whole array (lane v8-xarr); the entry of the four-state body
                 // counts and rescans (`fast::xarr_helpers`)
                 match crate::fast::xb_test(pre, *v) {
@@ -2180,6 +2185,7 @@ fn plan_with(
         statics.extend_from_slice(&g.units);
     }
     crate::LAST_DYNAMIC.with(|c| c.set(sch.counts().0));
+    crate::fast::set_xarr_elem_units(sch.counts().1);
     if std::env::var_os("CARC_NATIVE_LOG").is_some()
         || std::env::var_os("CARC_SCHED_DEBUG").is_some()
     {

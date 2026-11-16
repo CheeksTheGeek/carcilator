@@ -1511,17 +1511,29 @@ fn testbench_stores_into_four_state_arrays_set_their_bit() {
 /// The design `name` run natively with a rule of the per-array X bit broken (`CARC_XARR_UNSAFE`, generation time,
 /// unsound): it must differ from the interpreter, else the reducer cannot see the rule.
 fn broken_xarr_rule(name: &str, rule: &str, x0: bool) {
+    broken_xarr_rule_with(name, rule, x0, &[]);
+}
+
+fn broken_xarr_rule_with(name: &str, rule: &str, x0: bool, set: &[(&str, &str)]) {
     let _env = env_lock();
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe {
         std::env::remove_var("CARC_XB_CHECK");
         std::env::set_var("CARC_XARR_UNSAFE", rule);
+        for (k, v) in set {
+            std::env::set_var(k, v);
+        }
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let d = elaborate_with(&path, true, x0);
     let want = interp_x(&d);
     let got = run_generated(&d, &format!("{name}_no_{rule}"));
-    unsafe { std::env::remove_var("CARC_XARR_UNSAFE") };
+    unsafe {
+        std::env::remove_var("CARC_XARR_UNSAFE");
+        for (k, _) in set {
+            std::env::remove_var(k);
+        }
+    }
     assert_ne!(
         want, got,
         "breaking the `{rule}` rule changed nothing: the reducer cannot see it"
@@ -1540,7 +1552,14 @@ fn without_setting_the_bit_on_a_testbench_store_the_event_reducer_fails() {
 
 #[test]
 fn a_rescan_that_clears_without_looking_fails_the_wide_ram_reducer() {
-    broken_xarr_rule("xarr_wide_ram", "blind", false);
+    // the rescan runs from the four-state bodies the array's bit sends readers to; with the element tests of lane v9-xcen the readers of
+    // a known element no longer enter them, so the rule is seen with the entry test of the bit (`CARC_NO_XARR_ELEM=1`)
+    broken_xarr_rule_with(
+        "xarr_wide_ram",
+        "blind",
+        false,
+        &[("CARC_NO_XARR_ELEM", "1")],
+    );
 }
 
 /// lane v8-xtwin: the fast body of a four-state unit reads a wide variable in place, as the two-state emitter does, instead of
@@ -5467,4 +5486,26 @@ fn the_units_of_an_arm_that_store_a_wide_variable_equal_the_interpreter() {
     let _env = env_lock();
     run_with_switches("xspec_wsnap", "wsnap_on", &[]);
     run_with_switches("xspec_wsnap", "wsnap_off", &[("CARC_NO_WSNAP_HOIST", "1")]);
+}
+
+/// Lane v9-xcen: a unit that reads a four-state array at a run-time index tests the element it selects (the fast body leaves for the
+/// four-state body when that element has an unknown bit or the index is outside the array), not the array's bit at its entry: a
+/// reader of a known word takes its fast body although another word is X for ever (a register file, a cache's tag store). Native
+/// equals the interpreter with `CARC_XB_CHECK=1` through known, X-bit, unwritten and out-of-range elements; red with
+/// `CARC_NO_XARR_ELEM=1`.
+#[test]
+fn readers_of_a_dynamic_array_element_test_the_element_not_the_array() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_array_elem", "ae_on", &[]);
+    let chk = |s: &str| {
+        s.lines()
+            .filter(|l| l.contains("_s(s); return;") && l.contains(">> 32) as u64) == 0"))
+            .count()
+    };
+    assert!(
+        chk(&on) >= 2,
+        "no element test in the fast bodies of the readers"
+    );
+    let off = run_with_switches("xspec_array_elem", "ae_off", &[("CARC_NO_XARR_ELEM", "1")]);
+    assert_eq!(chk(&off), 0, "CARC_NO_XARR_ELEM=1 still tests the element");
 }

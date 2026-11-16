@@ -1491,6 +1491,32 @@ fn dw_group_bits() -> usize {
         .min(64)
 }
 
+/// Find-first-set dirty walk for a design whose cluster code does not fit the L2 (lane v9-dwffs; `CARC_NO_DW_FFS=1` at generation time
+/// keeps the bit-test sweep). The sweep runs the test of every cluster of a word, so one pass strides through the text of every
+/// cluster with the bodies between the tests: C906's `dw` is 1.9 MB of code, 44 % of its beyond-L2 instruction fills
+/// (41 per 1000 instructions against 7 for Verilator). The table walk (`trailing_zeros`, one indirect call through a table of the
+/// out-of-line cluster functions) touches only the dirty clusters' code: C906 memcpy -10 to -11 % cycles, BlackParrot 1x1 cmark -2 %.
+/// Where the code fits the L2 the sweep's direct calls predict and the table's indirect call does not, so it stays: EL2 dhry +9 %,
+/// E902 cmark +3 %, E906 memcpy +2 % with the table (a run-time check of the word's population does not help: EH1 hiperf and C906
+/// both have dense words, only the code footprint tells them apart, and the density test with the inlined bodies kept for the sweep
+/// still cost EL2 +4 %, E906 +5 % in cycles). The choice is made from the cluster count (above [`DW_FFS_MIN_CLUSTERS`], 3 072, the
+/// size that [`gate_cluster_budget`] aims at; C906 has about 3 200, E906 2 400, BlackParrot 1x1 1 650, EL2 1 300, E902 960; the
+/// generated source is no guide: BlackParrot's 1.3 MB of `dw` text is 7 MB of source, E906's 1.1 MB is 11 MB). `CARC_DW_FFS_MIN=<n>`
+/// sets the count. The cluster bodies are out of line (not inlined into the walk) with the table.
+fn dw_ffs_on() -> bool {
+    std::env::var_os("CARC_NO_DW_FFS").is_none()
+}
+
+/// Clusters from which the dirty walk uses the table.
+const DW_FFS_MIN_CLUSTERS: usize = 3072;
+
+fn dw_ffs_min() -> usize {
+    std::env::var("CARC_DW_FFS_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DW_FFS_MIN_CLUSTERS)
+}
+
 /// The clusters that run without the test of their dirty bit (lane v8-bpperf4, `hot.rs` has the
 /// cost model). `CARC_UNCOND=off|static|profile` picks where the dirty rates come from: `static`
 /// estimates them from the cluster graph, `profile` reads `CARC_HOT_PROFILE=<prefix>` (the
@@ -11675,6 +11701,7 @@ fn plan_with(
                 functions += 1;
                 fname = format!("dc{c}b");
             }
+            // `#[inline(DCI)]` is resolved after the loop, when the total size is known (`dw_ffs_on`)
             let inl = if fname == format!("dc{c}")
                 && dc_inline_on()
                 && cluster_steps() <= DC_INLINE_STEPS
@@ -11682,7 +11709,7 @@ fn plan_with(
                 && *dw_inl.entry(c / 64).or_default() + a.len() <= dw_inline_budget()
             {
                 *dw_inl.entry(c / 64).or_default() += a.len();
-                "always"
+                "DCI"
             } else {
                 "never"
             };
@@ -11737,6 +11764,19 @@ fn plan_with(
                 1u64 << (c % 64)
             ));
         }
+        let dw_ffs =
+            dw_ffs_on() && dispatch_seq_dw(cl_calls.len()) && cl_calls.len() > dw_ffs_min();
+        if std::env::var_os("CARC_DW_FFS_LOG").is_some() {
+            eprintln!("dw_ffs: {} clusters, table walk {dw_ffs}", cl_calls.len());
+        }
+        code = code.replace(
+            "#[inline(DCI)]",
+            if dw_ffs {
+                "#[inline(never)]"
+            } else {
+                "#[inline(always)]"
+            },
+        );
         if prof_cl || prof_step || prof_wake.is_some() || prof_wc {
             // one import for the three measurement dumps (`CARC_PROF_CL`, `_STEP`, `_WAKE`)
             code.push_str("use std::sync::atomic::{AtomicU64, Ordering};\n");
@@ -11909,7 +11949,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
                     chunk.join("\n")
                 );
-            } else if dispatch_seq_dw(cl_calls.len()) {
+            } else if dispatch_seq_dw(cl_calls.len()) && !dw_ffs {
                 // the clusters of the word in bit order, each behind its own
                 // test of the dirty bit (a direct call behind a conditional branch) instead of an
                 // indirect call through a table that is indexed by the first dirty bit

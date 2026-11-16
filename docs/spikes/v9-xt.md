@@ -68,3 +68,25 @@ plusargs). A fully static form would have to know which clusters are dirty in th
 
 No generator, runtime or test change is committed (experiment switches reverted), so fmt/clippy/xspec/`CARC_XB_CHECK` were not run (nothing to gate). Builds: 2 carcilator binaries, 15 harness builds of C906 / E906 /
 E902 / EL2 (1-2.3 min each), 0 regressions run.
+
+## 6. v9-dwffs: find-first-set (table) dirty walk, landed for designs above 3 072 clusters (C906 -9 % cycles, no profile)
+
+Base 76582e98, C906/E906/E902/EL2/BP1x1 harness builds (`tools/bench/v9hot/gen.py`), CPU 11 (27 idle), min of 5 interleaved runs, stdout md5 identical to the base build in every row.
+`CARC_NO_DW_FFS=1` (generation time) keeps the bit-test sweep; `CARC_DW_FFS_MIN=<n>` sets the cluster count above which the walk is the table (default 3 072, the `gate_cluster_budget` size).
+
+| cycles G (min) | base | table walk everywhere (`CARC_DISPATCH_TABLE=1`) | table, density-gated sweep (popcount >= 16, bodies out of line) |
+|---|---:|---:|---:|
+| C906 memcpy 300 | 10.85-11.00 | **9.74-9.76 (-10 %)** | 10.20 (-6 %) |
+| C906 cmark 1 (landed default) | 19.74 | 18.48 (-6.4 %) | |
+| E906 memcpy 300 | 9.21-9.27 | 9.36-9.46 (+2 %) | 9.67 (+5 %) |
+| E902 cmark 2 | 9.82-9.91 | 10.14-10.20 (+3 %) | 9.96 (+1 %) |
+| EL2 dhry 1500 | 12.95-13.03 | 14.10-14.17 (+9 %) | 13.56 (+4.7 %) |
+| BP 1x1 cmark 1 | 32.58 | 31.82 (-2.3 %) | 32.66 |
+
+* Experiment 1, the table walk (`trailing_zeros`, one indirect call through a table of out-of-line cluster functions, `s.dm[w]` re-read after each cluster so a mark into a later bit is still seen in order): C906 `ic_cache_fill_sys` 38 -> 23.4 per 1000 instructions, branch misses 0.030 -> 0.023 G (N=100), instructions +1.4 %. The `match` form (jump table into inlined arms) is not better than the base (C906 11.18 G): the win is the out-of-line, separately aligned cluster functions plus never touching a clean cluster's code.
+* The run-time density check (the brief's first choice) is **negative**: C906 has dense words as well (the table is better there than the sweep, 9.74 against 10.20 with the check), EH1 hiperf and EL2 too (table 14.1 against 13.0), so the population of a word does not tell them apart; the footprint does. The check also needs a software popcount (no `popcnt` in the generic x86-64 target: +2 % instructions on E902), and keeping the inlined bodies for the sweep (a second copy of the text, `dc<N>i`) still left EL2 +4.7 %, E906 +5 %, E902 +1 %. Dropped.
+* The rule that stays is by size: more than 3 072 clusters (C906 3 255; E906 2 326, BP1x1 1 781, Vortex mini 1 340, EL2 1 223, E902 900 keep the sweep, their generated source is byte-identical to the base: md5 of all crate sources equal for E902 and EL2). Cluster *source* bytes are no guide (BP's 1.3 MB of `dw` text is 7 MB of source, E906's 1.1 MB is 11 MB). `dw` text against the 1 MB L2: C906 1.87 MB, BP 1.30, E906 1.14, EL2 0.59, E902 0.46.
+* Not covered: designs above 3 072 clusters that were not measured here (OpenTitan 11 564 clusters was neutral with the table in v9-bigdw: tests 1.2 % faster; Vortex, BP 4x4, NVDLA unmeasured). `CARC_NO_DW_FFS=1` restores them.
+* After the table, C906's remaining beyond-L2 fills are 42 % cluster bodies (`dc<N>`), 6 % `shc`, 6 % `crun`, 5.5 % `shs`, 3 % `dw`: the executed lines inside the clusters are scattered, the PGO gain (-43 %) is the block layout inside every function, which the walk shape cannot give. E906 is not helped (words dense, code 1.14 MB).
+* Gates: `static_path` dirty_word tests (new form 3 = the table walk by size) pass; xspec with `CARC_XB_CHECK=1`: 237 pass, the one that asserted "no table above 3 072 clusters" (`dirty_words_test_their_bits_at_every_design_size`) updated to assert the table by default and the bit tests with `CARC_NO_DW_FFS=1` (native == interpreter in both), passes; fmt + clippy -D warnings clean.
+* Not tried (stopped after the negative density result): branch-free marks (the clusters already use `wrapping_neg` masks for scalar outputs, `xl` hints on the unknown path), a contiguous-section emission of the cluster functions.

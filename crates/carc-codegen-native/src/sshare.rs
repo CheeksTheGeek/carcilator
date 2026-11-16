@@ -1182,6 +1182,19 @@ pub(crate) fn footprint(src: &str, cfg: &Cfg) -> Footprint {
 }
 
 /// Share the four-state unit bodies of `src`; returns the new text and what was done.
+/// Lane v9-xplane (`CARC_NO_XPLANE=1` leaves the text alone): the parts selects and stores of a split wide variable in a
+/// shared body have a run-time offset (`(sh_k[i] as i64)`), so they call the window forms of the runtime (`qsel_pr`,
+/// `qput_pr`, `qput_prc`: a two-limb window per plane, no straddle branch) instead of the limb forms.
+/// Same values; the unshared bodies keep the limb forms, whose constant offsets the compiler folds.
+pub(crate) fn xplane_text(text: &str) -> String {
+    if std::env::var_os("CARC_NO_XPLANE").is_some() {
+        return text.to_string();
+    }
+    text.replace("qp::qsel_pl::<", "qp::qsel_pr::<")
+        .replace("qp::qput_pl(", "qp::qput_pr(")
+        .replace("qp::qput_plc(", "qp::qput_prc(")
+}
+
 pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
     let (table, _) = (cfg.table, cfg.s_min);
     let mut st = Stats::default();
@@ -1296,7 +1309,8 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
             }
             params = format!("{vparams}s: &mut {ty}");
         }
-        let text = &n0.text;
+        let xplane_text = xplane_text(&n0.text);
+        let text = &xplane_text;
         let rty = ret;
         let _ = write!(f, "pub fn {sh}({params}){rty} {{\n{text}\n}}\n");
         // unsafe-wrapped body when there is no place: `unsafe` is unused then; the lint is allowed on the function

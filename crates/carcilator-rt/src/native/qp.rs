@@ -649,22 +649,31 @@ impl<T: Pl, const W: u32> Qn<T, W> {
 
     #[inline(always)]
     pub fn and(self, b: Self) -> Self {
-        let a0 = self.v.not().andn(self.u);
-        let b0 = b.v.not().andn(b.u);
-        let one = self.v.andn(self.u).and(b.v.andn(b.u));
-        let zero = a0.or(b0);
-        Self::new(one, one.or(zero).not())
+        // lane v9-xplane: plane-closed, no complement and no mask (both operands hold zero planes at and above `W`): the result is 1
+        // where both bits are known 1, X where an operand bit is unknown and neither is a known 0 (`v | u` clear), else 0 or
+        // 1 as known (an X is `(0, 1)` in the result whatever the operand was: a Z reads as X)
+        let u = self.u.or(b.u);
+        Qn {
+            v: self.v.and(b.v).andn(u),
+            u: u.and(self.v.or(self.u)).and(b.v.or(b.u)),
+        }
     }
     #[inline(always)]
     pub fn or(self, b: Self) -> Self {
+        // lane v9-xplane: 1 where an operand bit is a known 1, X where an operand bit is unknown and none is a known 1, else 0
         let one = self.v.andn(self.u).or(b.v.andn(b.u));
-        let zero = self.v.not().andn(self.u).andn(b.v).andn(b.u);
-        Self::new(one, one.or(zero).not())
+        Qn {
+            v: one,
+            u: self.u.or(b.u).andn(one),
+        }
     }
     #[inline(always)]
     pub fn xor(self, b: Self) -> Self {
         let u = self.u.or(b.u);
-        Self::new(self.v.xor(b.v).andn(u), u)
+        Qn {
+            v: self.v.xor(b.v).andn(u),
+            u,
+        }
     }
     #[inline(always)]
     pub fn xnor(self, b: Self) -> Self {
@@ -1609,6 +1618,118 @@ fn qput_pl_slow<P: Pl, const WP: u32>(
         }
     }
     unk
+}
+
+// ---- runtime-offset selects and stores on the planes of a split wide variable (lane v9-xplane) -----------------------
+//
+// The bodies shared between units (`shs<K>`, `sshare`) read their offsets from a table, so the offset of a part select
+// or store is a run-time value: the "does the field straddle two limbs" branches, the second limb and the shifts of
+// `qsel_pl` / `qput_pl` are real instructions (about 35 and 55 per access, 61 % of the one-hot encoder bodies that are 8 %
+// of BlackParrot 1x1's instructions) and the straddle branch is data dependent. A field of at most 64 bits always lies in
+// the 128-bit window of two limbs (the one that holds its first bit and the next, or the last limb twice at the end of the
+// variable): two aligned limb loads and one funnel shift per plane for a select; for a store the two limbs are
+// read-modified-written, no branch. The accesses stay limb sized and limb aligned: a first form with one unaligned 8-byte
+// load at the byte of the first bit failed 7 % more store-to-load forwards (`ls_bad_status2.stli_other`, +61 M of 811 M on
+// BlackParrot 1x1 cmark) and gained no cycles at 2.1 % fewer instructions.
+
+/// Largest field (bits) that the two-limb window holds from any starting bit.
+const WIN_MAX: u32 = 64;
+
+/// The limb indices of the window of a field that starts at bit `lsb` of a plane of `k >= 1` limbs, and the shift: `lsb < 64 * k`.
+#[inline(always)]
+fn win(k: usize, lsb: usize) -> (usize, usize, u32) {
+    let l = lsb >> 6;
+    (l, (l + 1).min(k - 1), (lsb & 63) as u32)
+}
+
+/// The `W` bits at bit `sh` of limb `l` (the next limb `l1` continues it).
+#[inline(always)]
+fn win_rd(p: &[u64], l: usize, l1: usize, sh: u32) -> u64 {
+    debug_assert!(l < p.len() && l1 < p.len());
+    // SAFETY: `win` gives `l, l1 <= p.len() - 1` for a select inside the plane (the callers assert `p.len() * 64 >= qw` and test
+    // `lsb + W <= qw` with `W >= 1`).
+    let (lo, hi) = unsafe { (*p.get_unchecked(l), *p.get_unchecked(l1)) };
+    (((u128::from(hi) << 64) | u128::from(lo)) >> sh) as u64
+}
+
+/// Replace the bits of the window (`m`: their positions, `x`: the new bits at those positions, both over the two limbs).
+#[inline(always)]
+fn win_wr(p: &mut [u64], l: usize, l1: usize, m: u128, x: u128) -> (u64, u64) {
+    debug_assert!(l < p.len() && l1 < p.len());
+    // SAFETY: as in `win_rd`. The second limb first: with `l1 == l` (the last limb) its mask and bits are zero, the write leaves
+    // the limb as it was, and the write of `l` after it is the one that counts.
+    unsafe {
+        let e = p.get_unchecked_mut(l1);
+        let hi = (*e & !((m >> 64) as u64)) | ((x >> 64) as u64);
+        let c1 = hi ^ *e;
+        *e = hi;
+        let e = p.get_unchecked_mut(l);
+        let lo = (*e & !(m as u64)) | (x as u64);
+        let c0 = lo ^ *e;
+        *e = lo;
+        (c0, c1)
+    }
+}
+
+/// [`qsel_pl`] for an offset that is a run-time value: the same result (a field of at most 64 bits is two limb loads and a
+/// funnel shift per plane; anything else is `qsel_pl`).
+#[inline(always)]
+pub fn qsel_pr<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
+    if W2 > 0 && W2 <= WIN_MAX && lsb >= 0 && lsb as u64 + u64::from(W2) <= u64::from(qw) {
+        assert!(u.len() == v.len() && v.len() * 64 >= qw as usize);
+        let (l, l1, sh) = win(v.len(), lsb as usize);
+        let m = if W2 == 64 { !0u64 } else { (1u64 << W2) - 1 };
+        Qn::<U, W2>::raw(
+            U::from_two(win_rd(v, l, l1, sh) & m, 0),
+            U::from_two(win_rd(u, l, l1, sh) & m, 0),
+        )
+    } else {
+        qsel_pl::<U, W2>(v, u, qw, lsb)
+    }
+}
+
+/// [`qput_pl`] for an offset that is a run-time value (see [`qsel_pr`]).
+#[inline(always)]
+pub fn qput_pr<P: Pl, const WP: u32>(
+    v: &mut [u64],
+    u: &mut [u64],
+    qw: u32,
+    lsb: i64,
+    q: Qn<P, WP>,
+) -> bool {
+    if WP > 0 && WP <= WIN_MAX && lsb >= 0 && lsb as u64 + u64::from(WP) <= u64::from(qw) {
+        assert!(v.len() == u.len() && v.len() * 64 >= qw as usize);
+        let (l, l1, sh) = win(v.len(), lsb as usize);
+        let low = if WP == 64 { !0u64 } else { (1u64 << WP) - 1 };
+        let m = u128::from(low) << sh;
+        win_wr(v, l, l1, m, u128::from(q.v.limb(0) & low) << sh);
+        win_wr(u, l, l1, m, u128::from(q.u.limb(0) & low) << sh);
+        !q.u.is_zero()
+    } else {
+        qput_pl::<P, WP>(v, u, qw, lsb, q)
+    }
+}
+
+/// [`qput_plc`] for an offset that is a run-time value (see [`qsel_pr`]).
+#[inline(always)]
+pub fn qput_prc<P: Pl, const WP: u32>(
+    v: &mut [u64],
+    u: &mut [u64],
+    qw: u32,
+    lsb: i64,
+    q: Qn<P, WP>,
+) -> (bool, bool) {
+    if WP > 0 && WP <= WIN_MAX && lsb >= 0 && lsb as u64 + u64::from(WP) <= u64::from(qw) {
+        assert!(v.len() == u.len() && v.len() * 64 >= qw as usize);
+        let (l, l1, sh) = win(v.len(), lsb as usize);
+        let low = if WP == 64 { !0u64 } else { (1u64 << WP) - 1 };
+        let m = u128::from(low) << sh;
+        win_wr(v, l, l1, m, u128::from(q.v.limb(0) & low) << sh);
+        let (c0, c1) = win_wr(u, l, l1, m, u128::from(q.u.limb(0) & low) << sh);
+        (!q.u.is_zero(), (c0 | c1) != 0)
+    } else {
+        qput_plc::<P, WP>(v, u, qw, lsb, q)
+    }
 }
 
 /// The element of a wide two-plane array (`N = 2K` limbs, logical width `qw`) that holds `q` at bit `lb` and zero in every

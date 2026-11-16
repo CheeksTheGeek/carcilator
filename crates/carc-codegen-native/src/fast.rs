@@ -3458,6 +3458,7 @@ impl<'a> Fast<'a> {
                                     read_sites.entry((pre, v)).or_default().push(*st);
                                 }
                                 (None, None) => {
+                                    if std::env::var_os("CARC_DQ_DEBUG").is_some() { eprintln!("DQDBG read nosite {:?}", (&pre, v)); }
                                     ok.remove(&(pre, v));
                                 }
                             }
@@ -3478,6 +3479,7 @@ impl<'a> Fast<'a> {
                         _ => {
                             if let Some(k) = key(self, place) {
                                 if !plain {
+                                    if std::env::var_os("CARC_DQ_DEBUG").is_some() { eprintln!("DQDBG nonplain write {:?}", k); }
                                     ok.remove(&k);
                                 } else if let Some(j) = at.get(&id) {
                                     let e = first_write.entry(k).or_insert(*j);
@@ -3504,12 +3506,18 @@ impl<'a> Fast<'a> {
                 | Op::Cast(_)
                 | Op::Mux(..) => {}
                 Op::SysCall(_, args) if args.iter().all(|a| matches!(a, carc_ir::Arg::Val(_))) => {}
-                _ => return,
+                other => {
+                    if std::env::var_os("CARC_DQ_DEBUG").is_some() {
+                        eprintln!("DQDBG plan_dq op bail {}", format!("{other:?}").chars().take(60).collect::<String>());
+                    }
+                    return;
+                }
             }
         }
         // (a target read in a straight-line unit: every read before the first store)
         for (k, r) in &last_read {
             if first_write.get(k).is_none_or(|w| r >= w) {
+                if std::env::var_os("CARC_DQ_DEBUG").is_some() { eprintln!("DQDBG straight read {:?} r {} fw {:?}", k, r, first_write.get(k)); }
                 ok.remove(k);
             }
         }
@@ -3539,9 +3547,14 @@ impl<'a> Fast<'a> {
                         })
                     });
                 if bad {
+                    if std::env::var_os("CARC_DQ_DEBUG").is_some() { eprintln!("DQDBG bad cfg {:?} reads {:?} ws {:?}", k, reads, ws); }
                     ok.remove(k);
                 }
             }
+        }
+        if std::env::var_os("CARC_DQ_DEBUG").is_some() {
+            let lost: Vec<_> = self.direct_q.iter().filter(|k| !ok.contains(*k)).collect();
+            eprintln!("DQDBG plan_dq cand {:?} lost {:?}", self.direct_q, lost);
         }
         self.qin = ok;
     }

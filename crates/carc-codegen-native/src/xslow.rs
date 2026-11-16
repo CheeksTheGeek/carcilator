@@ -15,7 +15,7 @@
 //!
 //! A unit without a four-state body (a plain unit) keeps its call; the plane-closed forms (`_qn`/`_qx`/`_qc`/`_f` branches of
 //! `xq.rs`, which are not a `u<d>_<u>(s);` statement) stay as they are. `CARC_NO_XSLOW_S=1` (generation time) turns the pass
-//! off. It runs where the shared bodies run ([`crate::sshare::enabled`]), before them, and below [`MAX_BYTES`] of generated source
+//! off. It runs where the shared bodies run ([`crate::sshare::decide`]), before them, and below [`MAX_BYTES`] of generated source
 //! (BlackParrot and XuanTie-E906 are slower with it).
 
 use std::collections::HashSet;
@@ -26,18 +26,16 @@ use std::collections::HashSet;
 /// sequences are a large part of what runs. Measured (saxpy / cmark, min of 11-21 interleaved runs, `docs/spikes/v9-vtx2.md`): **Vortex mini (50.15 MB)
 /// -9.6 % cycles (sgemm -5.0 %)**, BlackParrot 1x1 (62.97 MB) **+2.6 %**, XuanTie-E906 (84.3 MB) **+3.1 %**. No static measure of the slow sequences separates
 /// them (3.2 / 3.8 / 3.4 % of the source), so the size stands in, the middle of the gap between Vortex and BlackParrot: this rule is measured on one design.
-/// EL2 (48.1 MB) and E902 (32.1 MB) are under the shared bodies' own limit ([`crate::sshare::MIN_BYTES`]) and never take it.
+/// EL2 (48.1 MB) and E902 (32.1 MB) are under the shared bodies' own limit ([`crate::sshare::MIN_UNIQUE_BYTES`]) and never take it.
 pub(crate) const MAX_BYTES: usize = 56_000_000;
 
 /// Is the pass on for a design of `src_len` bytes of generated source?
-pub(crate) fn enabled(src_len: usize) -> bool {
+pub(crate) fn enabled(src_len: usize, sshare_on: bool) -> bool {
     let max: usize = std::env::var("CARC_XSLOW_MAX")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(MAX_BYTES);
-    crate::sshare::enabled(src_len)
-        && size_takes_pass(src_len, max)
-        && std::env::var_os("CARC_NO_XSLOW_S").is_none()
+    sshare_on && size_takes_pass(src_len, max) && std::env::var_os("CARC_NO_XSLOW_S").is_none()
 }
 
 /// The size rule as a pure function (the measured designs are the cases of the unit test).

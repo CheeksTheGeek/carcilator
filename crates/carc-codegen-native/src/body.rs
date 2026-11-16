@@ -4364,7 +4364,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let ew = self.nq(i).unwrap_or(w);
                 let _ = writeln!(
                     self.out,
-                    "'{l}: {{ {lines} if !w.sd.fa{i} {{ break '{l}; }} let m = {}; let en = {}.and_not_mask(&m); w.sd.fa{i} = !en.is_zero(); w.sd.fe{i} = {}; }}",
+                    "'{l}: {{ {lines} if !w.sd.fa{i} {{ break '{l}; }} let m = {}; let en = {}.and_not_mask(&m); w.sd.fa{i} = !en.is_zero(); w.sd.rl{i} = true; w.sd.fe{i} = {}; }}",
                     self.native_force_region(pr, ew),
                     crate::fast::bv_of(ew, &format!("w.sd.fe{i}")),
                     crate::fast::ub_to(ew, "&en"),

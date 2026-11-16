@@ -12,6 +12,10 @@ use common::*;
 use std::path::PathBuf;
 
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
+    elaborate_src4(name, src, true)
+}
+
+fn elaborate_src4(name: &str, src: &str, four_state: bool) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -34,7 +38,7 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
         &sd,
         &mut diag,
         carc_elab::ElabOptions {
-            four_state: true,
+            four_state,
             ..Default::default()
         },
     );
@@ -52,7 +56,11 @@ fn tagged(out: &str) -> Vec<String> {
 
 /// The `r:` lines of the interpreter equal `want`; native (both layouts) equals the interpreter.
 fn check(name: &str, src: &str, want: &[&str]) {
-    let d = elaborate_src(name, src);
+    check4(name, src, want, true)
+}
+
+fn check4(name: &str, src: &str, want: &[&str], four_state: bool) {
+    let d = elaborate_src4(name, src, four_state);
     let i = interp(&d);
     let got: Vec<String> = tagged(&i.1);
     assert_eq!(
@@ -387,5 +395,16 @@ module top;
 endmodule
 "#,
         &["a k=aa c=01", "b k=06"],
+    );
+}
+
+/// The same on a two-state elaboration (plain native fields, the `_f` form of the unit).
+#[test]
+fn released_always_comb_holds_across_clock_two_state() {
+    check4(
+        "acrel_2s",
+        &ACREL_CHILD.replace("TAIL", "#1 m = 8'd9; #1 $display(\"r: d k=%h\", k);"),
+        &["a k=aa", "b k=aa q=02", "c k=aa", "d k=0a"],
+        false,
     );
 }

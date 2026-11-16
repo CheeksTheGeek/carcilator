@@ -79,3 +79,44 @@ computed value), while the interpreter and the event-kernel layout keep the forc
 the comb's inputs change (10.6.2). Independent of this change (no port driver involved). A
 two-line reducer is in the git history of this lane's scratch only; reproduce with
 `always_comb k = m + 1; force k = 8'hAA; ... release k;` plus any child flop and a clock tick.
+
+## v9-acrel: released always_comb recomputed at the next clock edge (fixed)
+
+LRM 10.6.2: a variable written by a procedure keeps its released value until the procedure next
+runs, i.e. until one of its inputs changes. Native static partition returned to `m + 1` at the next
+clock edge although `m` never changed.
+
+Mechanism (generated code of the reducer, `always_comb k = m + 1` plus a child `c <= c + 1; assign q = c`):
+the child's flop (`crun0`, arm 0) sets `s.dm[0]` because `qv8` (c) changed; `dw0` runs the whole comb
+cluster `dc0`, which calls `u0_3(s); u0_0(s);`, i.e. the unit of `q = c` and the unit of
+`k = m + 1` together. The cluster is the dirty-propagation granule, so `u0_0` ran with none of its own
+inputs changed. In `u0_0` the store `s.qv2 = ...` is followed by `if s.fa2 { ...forced bits back... }`;
+after `release`, `fa2` is false, so the recomputed value stuck. (No unconditional settle, no dirty marking
+by the release, nothing in `dw`: only the cluster rerun.)
+
+Fix (`stat.rs` unit emission, `body.rs` release): for a Comb unit that writes a force-target native
+variable (`is_forced_native`) and reads only plain variables of its own definition, the unit is wrapped:
+
+```rust
+fn u0_0_b(s: &mut D0) { /* original body, force tail included */ }
+#[inline]
+pub fn u0_0(s: &mut D0) {
+    if s.rl2 {                                   // released, procedure has not run since
+        let c0 = (s.qv1 as u16) | ((s.qx1 as u16) << 8);
+        if !(s.fa2) && !(c0 != s.rq0_0) { return; }   // inputs unchanged: keep the released value
+        s.rl2 = false;
+    }
+    u0_0_b(s);
+    s.rq0_0 = (s.qv1 as u16) | ((s.qx1 as u16) << 8);  // input snapshot after every run
+}
+```
+
+`s.rl<v>` is a new field next to `fa<v>`; the `release` statement sets it
+(`w.sd.fa2 = !en.is_zero(); w.sd.rl2 = true;`). Designs without force/release get no wrapper, no field,
+no cost; a force target's unit pays one flag test per run plus the snapshot store. Units that read
+children/arrays/other definitions, or whose reads `trigger_read` cannot sample, keep the old behaviour.
+
+Tests (`forcerel.rs`, interpreter against LRM values, then native event kernel and static partition):
+`released_always_comb_holds_across_clock_with_child_flop` and `..._recomputes_when_input_changes`
+(red before: native `k=04` instead of `aa`), `..._without_child`, `..._with_flop_in_same_module` (green
+before), `..._two_state` (two-state `_f` form). The interpreter was already right.

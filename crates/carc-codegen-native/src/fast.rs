@@ -1248,7 +1248,7 @@ pub(crate) enum XSpan {
 /// -0.4 to -0.7 % cycles (-1.4 % instructions), VeeR-EL2 dhry +1.4 % (+1.5 % instructions, no hit at all): the unit that does not
 /// test at its entry pays the test and the counters in its body on every run, and only a design whose slow runs are mostly such
 /// dominated reads gets it back.
-fn xdom_on() -> bool {
+pub(crate) fn xdom_on() -> bool {
     std::env::var_os("CARC_XDOM").is_some()
 }
 
@@ -1324,6 +1324,11 @@ pub(crate) fn xdom_adapt_on() -> bool {
     std::env::var_os("CARC_XDOM_STATIC").is_none()
 }
 
+/// Does the state carry the counters of the run-time decision (`s.xm`, `s.xd`)? Only with one of the opt-in rules on.
+pub(crate) fn xd_state_on() -> bool {
+    xdom_on() || xarr_adapt_on()
+}
+
 /// The functions of the run-time decision of the guards (lane v9-dom). A fast body that tests the unknown plane of what it reads
 /// itself (an element of an array at a run-time index, an operand of an `&&`, `||`, `&`, `|` that the other one does not decide)
 /// counts per variable (index `b` of its bit of the X-present bitmap) the runs in which that test spared the four-state body
@@ -1332,7 +1337,7 @@ pub(crate) fn xdom_adapt_on() -> bool {
 /// whose hits are not outnumbered by its saves is guarded at the entry of the units that read it (`s.xm`: a bit parallel to the
 /// bitmap): that is the guard of the units before lane v9-dom, a predictable branch, and the unit does not start its fast work.
 pub(crate) fn xd_helpers(tdi: usize) -> String {
-    if !xb_present() {
+    if !xb_present() || !xd_state_on() {
         return String::new();
     }
     // (`CARC_XD_NOSAVE=1`, generation time, measuring only: the fast bodies do not count their saves and no variable switches)

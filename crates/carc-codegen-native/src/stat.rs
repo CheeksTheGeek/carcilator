@@ -5118,17 +5118,21 @@ fn plan_with(
                 } else {
                     (String::new(), String::new())
                 };
-                // the run-time decision of the guards of the fast bodies' own tests (`fast::xd_helpers`)
-                let (xa, xai) = (
-                    format!(
-                        "{xa}    pub xm: [u8; {nw}],\n    pub xd: [[u32; 2]; {}],\n",
-                        nw * 8
-                    ),
-                    format!(
-                        "{xai}            xm: [0u8; {nw}],\n            xd: [[0u32; 2]; {}],\n",
-                        nw * 8
-                    ),
-                );
+                // the run-time decision of the guards of the fast bodies' own tests (`fast::xd_helpers`; the opt-in rules only)
+                let (xa, xai) = if crate::fast::xd_state_on() {
+                    (
+                        format!(
+                            "{xa}    pub xm: [u8; {nw}],\n    pub xd: [[u32; 2]; {}],\n",
+                            nw * 8
+                        ),
+                        format!(
+                            "{xai}            xm: [0u8; {nw}],\n            xd: [[0u32; 2]; {}],\n",
+                            nw * 8
+                        ),
+                    )
+                } else {
+                    (xa, xai)
+                };
                 fields = format!(
                     "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{xa}{fields}"
                 );

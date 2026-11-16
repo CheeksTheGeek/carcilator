@@ -32,8 +32,8 @@
 
 use carc_interp::{Value, coerce, from_const};
 use carc_ir::{
-    Block, BlockId, Body, Const, Design, Idx, LocalId, Op, Place, ProcKind, Sensitivity,
-    Terminator, TypeId, TypeTable, ValueDef, ValueId, VarId, WriteKind,
+    Arg, Block, BlockId, Body, Const, Design, Idx, LocalId, Op, Place, ProcKind, Sensitivity,
+    Terminator, Type, TypeId, TypeTable, ValueDef, ValueId, VarId, WriteKind,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -46,6 +46,13 @@ pub struct Config {
     pub max_ops: usize,
     /// Off with `CARC_NO_TRACEUNROLL=1`.
     pub on: bool,
+    /// Forward the constant-index element stores of an unpacked array to the later loads of the same element in the unrolled body
+    /// (off with `CARC_NO_UNROLL_ELEM=1`).
+    pub elem_fwd: bool,
+    /// Drop the stores to array elements nothing reads (off with `CARC_NO_UNROLL_DEADELEM=1`; needs `elem_fwd`).
+    pub drop_dead_elems: bool,
+    /// Variables are observable from outside the model (trace, VPI, a C++ main): no store is dropped.
+    pub observable: bool,
 }
 
 impl Default for Config {
@@ -54,6 +61,9 @@ impl Default for Config {
             stmts: 30000,
             max_ops: 2000,
             on: std::env::var_os("CARC_NO_TRACEUNROLL").is_none(),
+            elem_fwd: std::env::var_os("CARC_NO_UNROLL_ELEM").is_none(),
+            drop_dead_elems: std::env::var_os("CARC_NO_UNROLL_DEADELEM").is_none(),
+            observable: false,
         }
     }
 }
@@ -67,9 +77,17 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
     // four-state body of a rolled loop selects and stores at run-time positions (generic limb code per iteration), where the
     // unrolled one has constant positions; the two-state emitter leaves this to LLVM, whose output stays as it was
     let comb_env = std::env::var_os("CARC_NO_UNROLL_COMB").is_none();
+    // arrays that a hierarchical reference may name (by variable index, any definition: conservative)
+    let hier_vars = if cfg.elem_fwd && cfg.drop_dead_elems && !cfg.observable {
+        hier_referenced_vars(d)
+    } else {
+        HashSet::new()
+    };
+    let drop_ok = cfg.elem_fwd && cfg.drop_dead_elems && !cfg.observable;
     let Design { types, defs, .. } = d;
     let mut n = 0;
     for def in defs.iter_mut() {
+        let mut rewritten: Vec<carc_ir::BodyId> = Vec::new();
         let comb = comb_env && def.four_state;
         let var_ty: Vec<TypeId> = def.vars.iter().map(|v| v.ty).collect();
         // a variable of this module that no port connection can alias and nothing outside the model drives or observes
@@ -150,11 +168,225 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
             }
             if let Some(nb) = unroll_body(types, &var_ty, &plain, body, cfg) {
                 def.bodies[b] = nb;
+                rewritten.push(b);
                 n += 1;
             }
         }
+        if drop_ok && !rewritten.is_empty() {
+            drop_dead_element_stores(types, def, &hier_vars, &rewritten);
+        }
     }
     n
+}
+
+/// Every place an op names (reads, writes, addresses of arguments and targets).
+fn op_places(op: &Op, f: &mut impl FnMut(&Place, bool)) {
+    // the flag is true for a plain `Read` / `Write`, whose use of the place the caller classifies exactly
+    let args = |a: &[Arg], f: &mut dyn FnMut(&Place, bool)| {
+        for x in a {
+            if let Arg::Place(p) = x {
+                f(p, false);
+            }
+        }
+    };
+    match op {
+        Op::Read(p) | Op::Write { place: p, .. } => f(p, true),
+        Op::Agg { target, .. } => f(target, false),
+        Op::Trigger(p) | Op::NbTrigger(p) | Op::Triggered(p) => f(p, false),
+        Op::Call { args: a, .. } | Op::SysCall(_, a) | Op::DpiCall { args: a, .. } => {
+            args(a, &mut |p, x| f(p, x))
+        }
+        _ => {}
+    }
+}
+
+fn place_roots<'a>(p: &'a Place, out: &mut Vec<&'a Place>) {
+    match p {
+        Place::Concat(ps) => ps.iter().for_each(|q| place_roots(q, out)),
+        _ => {
+            if let Some(r) = p.root() {
+                out.push(r);
+            }
+        }
+    }
+}
+
+/// Indices of the variables that some hierarchical place of the design names.
+fn hier_referenced_vars(d: &Design) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    let mut note = |p: &Place| {
+        let mut roots = Vec::new();
+        place_roots(p, &mut roots);
+        for r in roots {
+            if let Place::Hier(_, v) = r {
+                out.insert(v.index());
+            }
+        }
+    };
+    for def in d.defs.iter() {
+        for body in def.bodies.iter() {
+            for blk in body.blocks.iter() {
+                for &v in &blk.ops {
+                    op_places(&body.values[v].op, &mut |p, _| note(p));
+                }
+                if let Terminator::Wait { event, .. } = &blk.term {
+                    event.terms.iter().for_each(|t| note(&t.place));
+                }
+            }
+        }
+        for p in def.procs.iter() {
+            if let Sensitivity::Explicit(e) = &p.sens {
+                e.terms.iter().for_each(|t| note(&t.place));
+            }
+        }
+    }
+    out
+}
+
+/// The element `(array, position)` that the place names when it is one whole element at a constant in-range index of a one-dimensional
+/// unpacked array of vectors.
+fn static_elem(types: &TypeTable, def: &carc_ir::Definition, body: &Body, p: &Place) -> Option<(VarId, u32)> {
+    let Place::Index(b, i) = p else {
+        return None;
+    };
+    let Place::Var(v) = &**b else {
+        return None;
+    };
+    let Type::Unpacked { elem, range } = types.get(def.vars[*v].ty) else {
+        return None;
+    };
+    types.bits_info(*elem)?;
+    if range.left < 0 || range.right < 0 {
+        return None;
+    }
+    let c = body.const_value(*i)?;
+    let pos = range.position(i64::try_from(c).ok()?)?;
+    Some((*v, pos))
+}
+
+/// Drop the stores of the rewritten bodies to array elements that nothing in the definition reads (`CARC_NO_UNROLL_DEADELEM=1` keeps
+/// them). An array qualifies when it is a plain variable (not public, forceable, driven by procedures as a net), no hierarchical place
+/// of the design names it, and every use of it in every body of the definition is a whole-element access at a constant index, or a
+/// whole-element store; an element qualifies when none of those accesses is a read of it. The values the dropped stores fed, and
+/// the reads feeding them, go with them: reads of elements the body never stored to (the `temp_array[6]` of NVDLA's carry-save
+/// tree, X for the whole run) no longer keep the unit off its fast body.
+fn drop_dead_element_stores(
+    types: &mut TypeTable,
+    def: &mut carc_ir::Definition,
+    hier_vars: &HashSet<usize>,
+    rewritten: &[carc_ir::BodyId],
+) {
+    let nv = def.vars.len();
+    let mut cand: Vec<bool> = def
+        .vars
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            matches!(v.kind, carc_ir::VarKind::Variable { .. })
+                && !v.attrs.public
+                && !v.attrs.public_rd
+                && !v.attrs.forceable
+                && !v.attrs.proc_tri
+                && !hier_vars.contains(&i)
+                && matches!(types.get(v.ty), Type::Unpacked { .. })
+        })
+        .collect();
+    // a variable used in a way this pass does not classify (whole-array access, indexed access, partial element access, an event
+    // term or argument place) keeps every element
+    let mut read: Vec<HashSet<u32>> = vec![HashSet::new(); nv];
+    let esc_places = |p: &Place, cand: &mut Vec<bool>| {
+        let mut roots = Vec::new();
+        place_roots(p, &mut roots);
+        for r in roots {
+            if let Place::Var(v) = r {
+                cand[v.index()] = false;
+            }
+        }
+    };
+    for body in def.bodies.iter() {
+        for blk in body.blocks.iter() {
+            for &v in &blk.ops {
+                let vd = &body.values[v];
+                match &vd.op {
+                    Op::Read(p) => match static_elem(types, def, body, p) {
+                        Some((a, pos)) => {
+                            read[a.index()].insert(pos);
+                        }
+                        None => esc_places(p, &mut cand),
+                    },
+                    Op::Write {
+                        place,
+                        kind: WriteKind::Blocking,
+                        ..
+                    } if static_elem(types, def, body, place).is_some() => {}
+                    op => op_places(op, &mut |p, _| esc_places(p, &mut cand)),
+                }
+            }
+            if let Terminator::Wait { event, .. } = &blk.term {
+                event.terms.iter().for_each(|t| esc_places(&t.place, &mut cand));
+            }
+        }
+    }
+    for p in def.procs.iter() {
+        if let Sensitivity::Explicit(e) = &p.sens {
+            e.terms.iter().for_each(|t| esc_places(&t.place, &mut cand));
+        }
+    }
+    if !cand.iter().any(|c| *c) {
+        return;
+    }
+    // reads that only fed a dropped store go away with it, which can free the stores to the elements they read: repeat
+    for _ in 0..8 {
+        let mut changed = false;
+        for &b in rewritten {
+            let body = &def.bodies[b];
+            let mut drop_ops: HashSet<ValueId> = HashSet::new();
+            for blk in body.blocks.iter() {
+                for &v in &blk.ops {
+                    if let Op::Write {
+                        place,
+                        kind: WriteKind::Blocking,
+                        ..
+                    } = &body.values[v].op
+                        && let Some((a, pos)) = static_elem(types, def, body, place)
+                        && cand[a.index()]
+                        && !read[a.index()].contains(&pos)
+                    {
+                        drop_ops.insert(v);
+                    }
+                }
+            }
+            if drop_ops.is_empty() {
+                continue;
+            }
+            changed = true;
+            let body = &mut def.bodies[b];
+            let term = body.blocks[body.entry].term.clone();
+            let mut ops = std::mem::take(&mut body.blocks[body.entry].ops);
+            ops.retain(|v| !drop_ops.contains(v));
+            retain_live(body, &mut ops, &term);
+            body.blocks[body.entry].ops = ops;
+            carc_opt::util::compact_values(body);
+        }
+        if !changed {
+            break;
+        }
+        // recompute the read sets of the whole definition after the drops
+        for r in read.iter_mut() {
+            r.clear();
+        }
+        for body in def.bodies.iter() {
+            for blk in body.blocks.iter() {
+                for &v in &blk.ops {
+                    if let Op::Read(p) = &body.values[v].op
+                        && let Some((a, pos)) = static_elem(types, def, body, p)
+                    {
+                        read[a.index()].insert(pos);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Does the control-flow graph of `body` have a back edge?
@@ -239,6 +471,10 @@ struct Tracer<'a> {
     dead: HashSet<ValueId>,
     /// four-state scalars written with a known constant are tracked (`CARC_NO_UNROLL_4S=1` clears it)
     four_state_ok: bool,
+    /// the value last stored to a constant-index element of an unpacked array in this evaluation (lane v9-gnet2)
+    elems: HashMap<(VarId, u32), ValueId>,
+    /// element forwarding is on
+    elem_fwd: bool,
 }
 
 impl Tracer<'_> {
@@ -292,9 +528,45 @@ impl Tracer<'_> {
                 } else {
                     self.mem.clear();
                 }
+                self.forget_elems(r);
             }
-            None => self.mem.clear(),
+            None => {
+                self.mem.clear();
+                self.elems.clear();
+            }
         }
+    }
+
+    /// What is known of the elements of the array `root` names is gone (all of them when it is not a variable of this module).
+    fn forget_elems(&mut self, root: &Place) {
+        match root {
+            Place::Var(v) => self.elems.retain(|k, _| k.0 != *v),
+            _ => self.elems.clear(),
+        }
+    }
+
+    /// The element of a one-dimensional unpacked array of vectors that the (already remapped) place `p` names with a known in-range
+    /// index, and the element type.
+    fn elem_key(&self, p: &Place) -> Option<((VarId, u32), TypeId)> {
+        let Place::Index(b, i) = p else {
+            return None;
+        };
+        let Place::Var(v) = &**b else {
+            return None;
+        };
+        let Type::Unpacked { elem, range } = self.types.get(*self.var_ty.get(v.index())?) else {
+            return None;
+        };
+        self.types.bits_info(*elem)?;
+        let Some(Value::Bits(ib)) = self.konst(*i) else {
+            return None;
+        };
+        let signed = self
+            .types
+            .bits_info(self.nb.values[*i].ty)
+            .is_some_and(|x| x.signed);
+        let pos = range.position(ib.to_i64(signed)?)?;
+        Some(((*v, pos), *elem))
     }
 
     /// The pending write to `k` is read (or partly overwritten): it must stay.
@@ -378,8 +650,21 @@ impl Tracer<'_> {
                     self.map.insert(v, id);
                     return Some(());
                 }
-                self.touch(p);
+                let p = p.clone();
                 self.remap_op(&mut op)?;
+                // an element of an array the body stored to: the stored value (lane v9-gnet2); an element the body has not
+                // stored to is read from the array, where the previous state is
+                if self.elem_fwd
+                    && let Op::Read(np) = &op
+                    && let Some((ek, ety)) = self.elem_key(np)
+                    && ety == ty
+                    && let Some(&s) = self.elems.get(&ek)
+                    && self.nb.values[s].ty == ty
+                {
+                    self.map.insert(v, s);
+                    return Some(());
+                }
+                self.touch(&p);
                 let id = self.push(ty, op, loc, Value::Void);
                 self.map.insert(v, id);
             }
@@ -395,8 +680,22 @@ impl Tracer<'_> {
                     return None;
                 };
                 let nv = *nv;
-                let _ = np;
                 let blocking = matches!(kind, WriteKind::Blocking);
+                // a whole element of an unpacked array at a known index (lane v9-gnet2)
+                if self.elem_fwd
+                    && blocking
+                    && let Some((ek, ety)) = self.elem_key(np)
+                {
+                    if self.nb.values[nv].ty == ety {
+                        self.elems.insert(ek, nv);
+                    } else {
+                        self.elems.remove(&ek);
+                    }
+                    self.mem.remove(&Key::Var(ek.0));
+                    let id = self.push(ty, op, loc, Value::Void);
+                    self.map.insert(v, id);
+                    return Some(());
+                }
                 match (key_of(&place), blocking) {
                     (Some(k), true) => {
                         // a whole scalar written by a blocking store
@@ -416,6 +715,9 @@ impl Tracer<'_> {
                             _ => {
                                 self.mem.remove(&k);
                             }
+                        }
+                        if let Key::Var(x) = k {
+                            self.elems.retain(|e, _| e.0 != x);
                         }
                         // the previous write of this scalar is dead if nothing read it since
                         if let Some(prev) = self.pending.remove(&k) {
@@ -468,6 +770,8 @@ fn unroll_body(
         pending: HashMap::new(),
         dead: HashSet::new(),
         four_state_ok: std::env::var_os("CARC_NO_UNROLL_4S").is_none(),
+        elems: HashMap::new(),
+        elem_fwd: cfg.elem_fwd,
     };
     let mut cur = old.entry;
     let mut steps = 0u64;

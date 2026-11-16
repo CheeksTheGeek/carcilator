@@ -689,9 +689,13 @@ fn main_rust_inner(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> 
     if codegen_env().is_some() {
         let n = carc_codegen_native::fold_bit_loops(&mut d, &bitfold_config(opts));
         crate::stats::count("Codegen, bit loops folded to words", n as u64);
+        // stores to array elements nothing reads are dropped only when nothing outside the model can look at them
         let n = carc_codegen_native::unroll_const_loops(
             &mut d,
-            &carc_codegen_native::TraceUnrollConfig::default(),
+            &carc_codegen_native::TraceUnrollConfig {
+                observable: traced || opts.flag("vpi") || !opts.cpp_files.is_empty(),
+                ..Default::default()
+            },
         );
         crate::stats::count("Codegen, constant-control loops fully unrolled", n as u64);
         let n = carc_codegen_native::fold_parity(&mut d);

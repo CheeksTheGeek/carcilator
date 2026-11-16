@@ -253,6 +253,7 @@ pub fn time0_edge_cells(d: &Design, an: &Analysis) -> Vec<(usize, usize, u8)> {
         return out;
     }
     let mut sc: Option<SettledConst> = None;
+    let (mut terms, mut edge_terms) = (0usize, 0usize);
     for (iid, inst) in d.insts.iter_enumerated() {
         let def = &d.defs[inst.def];
         for p in def.procs.iter() {
@@ -278,7 +279,9 @@ pub fn time0_edge_cells(d: &Design, an: &Analysis) -> Vec<(usize, usize, u8)> {
                 let Some(b) = sc.bit0(cell.index()) else {
                     continue;
                 };
+                edge_terms += 1;
                 if (t.edge == Edge::Pos && b == 1) || (t.edge == Edge::Neg && b == 0) {
+                    terms += 1;
                     out.push((ci.index(), cv.index(), b));
                 }
             }
@@ -286,5 +289,11 @@ pub fn time0_edge_cells(d: &Design, an: &Analysis) -> Vec<(usize, usize, u8)> {
     }
     out.sort_unstable();
     out.dedup();
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: time-0 constant-net edges (v9-t0e): {terms} edge controls fire ({} distinct nets); {edge_terms} edge terms on settled-constant nets",
+            out.len()
+        );
+    }
     out
 }

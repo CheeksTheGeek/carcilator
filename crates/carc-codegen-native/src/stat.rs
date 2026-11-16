@@ -14958,6 +14958,13 @@ fn t0_const_triggers(
             out.insert(ti, b);
         }
     }
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: time-0 constant-net edges (v9-t0e): {} of {} static triggers",
+            out.len(),
+            sch.triggers.len()
+        );
+    }
     out
 }
 

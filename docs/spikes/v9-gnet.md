@@ -103,3 +103,88 @@ all within 2-4x of conv per cycle, no single dominant item).
 * `traceunroll` still only touches `always @(events)` bodies (and four-state `always_comb`) with explicit/constant control; a loop whose
   trip count depends on data stays as written (tested).
 * No regress run (lane rule); `cargo test --release -p carc-codegen-native` and fmt/clippy at the end, see the hand-back.
+
+## 7. Follow-up (lane v9-gnet2): element forwarding and dead element stores
+
+Branch `lane/v9-gnet2` (from integ/v125 bca689c1), scratch `/mnt/ssd/carc-lanes/v9-gnet2`. NVDLA harness builds used: **1 of 1** (8915 s,
+18.8 GB).
+
+### 7.1 What was built (default on, `traceunroll.rs`)
+
+1. **Element forwarding** (`CARC_NO_UNROLL_ELEM=1` off): the tracer keeps, per unpacked array of vectors, the value last stored to each
+   constant-index element (`elems: (var, position) -> value`). A later load of the same element in the unrolled body is that value (the
+   types must be equal). Anything that can change an element in a way the tracer does not follow forgets the array: a store with a
+   run-time or unknown index, a partial store (`m[1][3:0] = ...`), a whole-array store, a non-blocking store, a hierarchical or other
+   non-variable root. A load of an element the body has not stored to is kept: it reads the stored state (read-before-write).
+2. **Dead element stores** (`CARC_NO_UNROLL_DEADELEM=1` off; needs 1): after all bodies of a definition are unrolled, the stores to
+   element `e` of array `a` are dropped when `a` is a plain variable (not public / `public_rd` / forceable / `proc_tri`), no hierarchical
+   place or inout alias of the design resolves to it (each hierarchical place is resolved from every instance of the definition that owns
+   the body), nothing outside the model can see it (`Config::observable`: trace, `$dump`, VPI, a C++ main; `--lib-create` always), every
+   use of `a` in every body of the definition is a whole-element access at a constant index (no whole-array, indexed, partial, event-term,
+   argument or target use), and no body reads `e`. Dropping a store frees the reads that fed it (the `temp_array[6..7]` stale loads of the
+   tree), which can free further stores: iterated to a fixpoint.
+3. `Config` gained `elem_fwd`, `drop_dead_elems`, `observable`; `rust_run.rs` sets `observable` from the trace/VPI/C++ options, `libcreate.rs`
+   sets it always.
+
+### 7.2 Tests (`xspec.rs::element_stores_are_forwarded_and_dead_element_stores_dropped`, `tests/sv/gnet_tree_elem.sv`)
+
+The NVDLA tree plus a load before the first store, a partial write, a run-time and an unknown index (store and load), an element read by
+a continuous assignment (only that element keeps its stores), an element named in an event control (nothing dropped), an array named
+hierarchically by the test bench (its module has the variables the tree's arrays have the indices of), X and Z in the data and a data-
+dependent loop. Native == interpreter with `CARC_XB_CHECK=1` in the three switch combinations, and the same output in all three. The
+tree unit runs its fast body 37 times and the four-state body 12 (the evaluations with X or Z in the data) against 0 and 49 with either
+half switched off, and the generated source is smaller (122 / 137 / 157 KB). Red-verified by mutation: no `forget_elems` on a partial
+write (native differs from the interpreter), no hierarchical-name guard, the by-index hierarchical rule (the tree stays on the
+four-state body: 0 / 49).
+
+Gen-only census (`CARC_NATIVE_LOG`, with against `CARC_NO_UNROLL_ELEM=1`): BlackParrot 1x1 identical (20966 static units / 15966 comb /
+320 clocked groups, 1555 no-fast-body units, 1474 cannot-leave); VeeR-EL2 17160 / 14202 / 44, 20 and 151, unchanged from section 3.
+
+### 7.3 What the NVDLA build showed
+
+| test | v9-gnet (225.2 baseline) | this build | Verilator | stdout |
+|---|---|---|---|---|
+| hello | 4.3 s | 3.5 s | 3.1 s | identical |
+| gnet | 225.2 s | **213.6 s** (-5 %) | 64.6 s | identical |
+| conv | 41.5 s | 40.0 s | 73.3 s | known `$readmem` warnings only |
+| relu | 47.4 s | 46.4 s | 81.8 s | identical |
+| pool | 54.5 s | 53.6 s | 82.0 s | identical |
+
+Only -5 % in gnet, not -33 %: **the dead-store half did not fire in this build**. The first version of the hierarchical-name rule keyed
+a hierarchical reference by *variable index alone, over every definition*: the port connections of `NV_NVDLA_CMAC_CORE_mac` name its
+ports 0..26 hierarchically, which are also the indices of `input_array` and `temp_array` (5 and 6) of `NV_DW02_tree`, so both arrays
+counted as named from outside and every store was kept. A small reducer cannot show this (its children are inlined or have few ports);
+the CMAC `mac` reducer below does (the small reducer's modules have too few ports to reach the indices 5 and 6). Fixed in the last commit (each hierarchical place is resolved to its definition from every instance;
+the test module `hr` is built to collide); the NVDLA numbers above are therefore element forwarding only (-11.6 s in gnet) and the harness build has **not** been repeated (budget: 1 build).
+
+### 7.4 The real-RTL reducer that does show it (`NV_NVDLA_CMAC_CORE_mac` alone, 100 s to build)
+
+`/mnt/ssd/carc-lanes/v9-gnet2/red` (`tb_mac.v` drives known random int8 data for 400 cycles; build with `CARC_XSPEC_STATS=1`, run with
+`CARC_RT_STATS=1 CARC_XSPEC_ALL=1`; per-unit fast / four-state run counts, units named by the variables they write):
+
+| | trees (232 units) fast / four-state runs | all units fast / four-state |
+|---|---|---|
+| `CARC_NO_UNROLL_ELEM=1` (v9-gnet) | 0 / 64 159 | 960 627 / 152 127 |
+| fixed (this lane) | 8 564 / 289 | 330 313 / 83 907 |
+
+The trees now take their fast body (the 289 four-state runs are the first evaluation of each unit and the evaluations with X inputs);
+the four-state runs fall by 45 %, and 92 % of those that remain are two other unit families (below).
+
+### 7.5 What is left, ranked
+
+NVDLA gnet, `perf record -F 999` on the v9-gnet2 build (118 468 samples, first 120 s, pre-fix model), share of samples by symbol family:
+`shs` (shared four-state bodies) 20.9 %, `dw` 8.6 %, `_x` 7.9 %, `crun` 7.4 %, `tsp_r` 6.5 %, `static_eval` 6.4 %, `dc` 5.0 %, `n_c` 3.0 %,
+`rmvs` 2.5 %, `xaa` 1.8 %. The `shs` family is where the fix lands (it was 24 % before); the rest is conv-like machinery.
+
+After the fix, in the CMAC reducer the four-state runs left are:
+
+1. **`u_mul_N.pp_fp16_{0,1}_sft` and `u_mul_N.pp_sign_tag`** (3072 units in the full CMAC; 77 k of the 84 k remaining four-state runs in
+   the reducer, no fast run at all): `(~cfg_is_fp16_d1[2] | exp_sft[3]) ? 0 : (x >> {exp_sft[2:0], 2'b0})`. They have both bodies
+   (no X birth, no emitter error), but the guard of the fast body fails at every evaluation: the exponent-path inputs are X in the reducer
+   (its output `acc` is X). The result is a known 0 whenever the known `~cfg_is_fp16_d1[2]` operand decides the OR, so a guard that tests
+   only the deciding operand (the `CARC_XDOM` idea of v9-dom) is the next step. Not confirmed on the real gnet run (no profile of the fixed
+   model).
+2. `res_tag_bN` (8 units, 3168 runs, a few fast): the consumers of `pp_sign_tag`; they follow item 1.
+3. The rest (under 2 %): `ps_nNbN`, `wt_cur_exp`, `exp_sum_N` (the X exponent chain), about one run per cycle each.
+
+Not measured: gnet after the fixed build (needs one more NVDLA build, about 2.5 h at 4 jobs).

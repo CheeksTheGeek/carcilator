@@ -353,6 +353,9 @@ struct Norm {
     callx: Vec<String>,
     /// The units `u<d>_<u>_qc(s) -> bool` of the instance.
     callb: Vec<String>,
+    /// The array ticks `xat<N>(s);` that began the body: made by the unit's own wrapper before the call (lane v9-bp1), so that the shared
+    /// function holds no callee for them, and is one class for every array the instances tick. Not part of the class.
+    pre: Vec<String>,
 }
 
 const NUM_TYPES: [&str; 10] = [
@@ -804,6 +807,7 @@ fn normalise(
         calls,
         callx,
         callb,
+        pre: Vec::new(),
     })
 }
 
@@ -955,6 +959,26 @@ fn parse_head(l: &str, cfg: &Cfg) -> Option<Head> {
     Some((vis.to_string(), name.to_string(), ty, kind, String::new()))
 }
 
+/// The array ticks `xat<N>(s);` that begin `body` (one per line) and the rest of it: the entry of a four-state body counts its entries
+/// before it reads anything, so the unit's wrapper can count them instead (`Norm::pre`).
+fn split_ticks(body: &str) -> (String, Vec<String>) {
+    let mut pre = Vec::new();
+    let mut rest = body;
+    while let Some((line, tail)) = rest.split_once('\n') {
+        let t = line.trim();
+        let tick = t
+            .strip_prefix("xat")
+            .and_then(|r| r.strip_suffix("(s);"))
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()));
+        if !tick {
+            break;
+        }
+        pre.push(t.trim_end_matches(';').to_string());
+        rest = tail;
+    }
+    (rest.to_string(), pre)
+}
+
 /// The text of a function between its braces.
 fn unit_body(u: &Unit, lines: &[&str]) -> Option<String> {
     if !matches!(u.kind, UKind::Cl | UKind::ClX) {
@@ -1044,6 +1068,7 @@ fn collect(
     }
     // classes by the text of the shared function
     let mut classes: BTreeMap<String, Vec<(usize, Norm)>> = BTreeMap::new();
+    let cheap_ticks = crate::fast::xat_cheap();
     for (ui, u) in units.iter().enumerate() {
         let Some(f) = types.get(&u.ty) else { continue };
         let body = match unit_body(u, lines) {
@@ -1067,7 +1092,14 @@ fn collect(
             UKind::F => cfg.insts && cfg.inst_units,
             _ => true,
         };
-        if let Some(n) = normalise(&body, &u.ty, f, table, cfg.queues, ext) {
+        // the ticks that begin a four-state body are the wrapper's (lane v9-bp1)
+        let (body, pre) = if u.kind == UKind::S && table && cheap_ticks {
+            split_ticks(&body)
+        } else {
+            (body, Vec::new())
+        };
+        if let Some(mut n) = normalise(&body, &u.ty, f, table, cfg.queues, ext) {
+            n.pre = pre;
             // the types of the fields are part of the class: the shared function takes typed pointers
             let tys = n
                 .places
@@ -1362,6 +1394,10 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
                     let _ = write!(vargs, "{c}, ");
                 }
                 args = format!("{vargs}s");
+            }
+            // the entry ticks of the unit's arrays, counted here (a direct call or inline code) and not through a table of the shared body
+            for c in &n.pre {
+                let _ = writeln!(w, "{c};");
             }
             if !ret.is_empty() {
                 let _ = writeln!(w, "{sh}({args})\n}}");

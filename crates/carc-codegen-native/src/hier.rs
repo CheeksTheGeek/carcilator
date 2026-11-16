@@ -2181,11 +2181,26 @@ fn vl_initials(design: &Design, spawns: &mut [SpawnStmt]) {
 /// The generated `main` first remaps the binary's text onto huge pages (`carcilator_rt::hugetext`, lane v8-xlive: best effort,
 /// no privilege; `CARC_NO_HUGE_TEXT=1` at generation time leaves the call out, at run time makes it return at once).
 pub(crate) fn huge_text_main(s: String) -> String {
-    if std::env::var_os("CARC_NO_HUGE_TEXT").is_some() {
+    let s = if std::env::var_os("CARC_NO_HUGE_TEXT").is_some() {
+        s
+    } else {
+        s.replace(
+            "fn main() {\n    let h = std::thread::Builder::new()",
+            "fn main() {\n    carcilator_rt::hugetext::remap();\n    let h = std::thread::Builder::new()",
+        )
+    };
+    huge_state_main(s)
+}
+
+/// The simulation thread asks for huge pages for the stack range its state (`World`, tens of megabytes for a big design) will occupy,
+/// before it enters `real_main` (`carcilator_rt::hugetext::advise_state`, lane v9-bp1; `CARC_NO_HUGE_STATE=1` at generation time leaves
+/// the call out, at run time makes it return at once). The text is not changed when the model has no `World`.
+pub(crate) fn huge_state_main(s: String) -> String {
+    if std::env::var_os("CARC_NO_HUGE_STATE").is_some() || !s.contains("pub struct World") {
         return s;
     }
     s.replace(
-        "fn main() {\n    let h = std::thread::Builder::new()",
-        "fn main() {\n    carcilator_rt::hugetext::remap();\n    let h = std::thread::Builder::new()",
+        ".spawn(real_main)",
+        ".spawn(|| {\n            carcilator_rt::hugetext::advise_state(std::mem::size_of::<World>());\n            real_main()\n        })",
     )
 }

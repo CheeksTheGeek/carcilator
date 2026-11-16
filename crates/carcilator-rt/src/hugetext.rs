@@ -30,6 +30,73 @@ pub fn remap() -> bool {
     r.is_ok()
 }
 
+/// The state a model keeps on its simulation thread's stack (`World`, moved there by value) is touched by every cluster: a design
+/// whose state is tens of megabytes on 4 KB pages misses the first-level data TLB 75 M times in a BlackParrot 1x1 run (1.4 % of its
+/// cycles), and its lines are spread over the second-level cache's sets by the allocation of its pages (lane v9-bp1). The generated
+/// `main` asks for huge pages for the range of the thread's stack where the state will be, before it runs the model (`real_main`
+/// puts it there at entry): `madvise(MADV_HUGEPAGE)` on the part of the stack mapping below the caller. Best effort, no privilege;
+/// states under [`STATE_MIN`] bytes are left as they are. `CARC_NO_HUGE_STATE=1` (run time) skips it, at generation time leaves
+/// the call out. `CARC_HUGE_TEXT_LOG=1` says what happened.
+pub fn advise_state(state_bytes: usize) -> bool {
+    if state_bytes < STATE_MIN || std::env::var_os("CARC_NO_HUGE_STATE").is_some() {
+        return false;
+    }
+    let r = imp_state(state_bytes);
+    if std::env::var_os("CARC_HUGE_TEXT_LOG").is_some() {
+        eprintln!("carc huge state: {r:?}");
+    }
+    r.is_ok()
+}
+
+/// The smallest state (bytes) that is worth huge pages: under it the pages are a few dozen and the TLB holds them.
+pub const STATE_MIN: usize = 8 << 20;
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn imp_state(state_bytes: usize) -> Result<usize, &'static str> {
+    const PAGE: usize = 4096;
+    // the state moves through `World::new`, `make` and into `real_main`'s frame: three copies at most, one per frame
+    let span = state_bytes.saturating_mul(3).saturating_add(16 << 20);
+    // SAFETY: the attribute object is initialised by `pthread_getattr_np` before it is read and destroyed after; `madvise` of
+    // `MADV_HUGEPAGE` changes how the kernel backs the pages of the range, never their content, and fails on an unmapped one.
+    unsafe {
+        let mut attr: libc::pthread_attr_t = std::mem::zeroed();
+        if libc::pthread_getattr_np(libc::pthread_self(), &mut attr) != 0 {
+            return Err("pthread_getattr_np failed");
+        }
+        let mut base: *mut libc::c_void = std::ptr::null_mut();
+        let mut size = 0usize;
+        let ok = libc::pthread_attr_getstack(&attr, &mut base, &mut size) == 0;
+        libc::pthread_attr_destroy(&mut attr);
+        if !ok {
+            return Err("pthread_attr_getstack failed");
+        }
+        let probe = 0u8;
+        let sp = std::ptr::addr_of!(probe) as usize;
+        let lo_stack = (base as usize).div_ceil(PAGE) * PAGE;
+        let hi = sp / PAGE * PAGE;
+        if hi <= lo_stack {
+            return Err("no stack below");
+        }
+        let lo = (hi.saturating_sub(span).div_ceil(PAGE) * PAGE).max(lo_stack);
+        if libc::madvise(lo as *mut libc::c_void, hi - lo, libc::MADV_HUGEPAGE) != 0 {
+            if std::env::var_os("CARC_HUGE_TEXT_LOG").is_some() {
+                eprintln!(
+                    "carc huge state: madvise({lo:#x}, {}) {}",
+                    hi - lo,
+                    std::io::Error::last_os_error()
+                );
+            }
+            return Err("madvise(MADV_HUGEPAGE) failed");
+        }
+        Ok(hi - lo)
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn imp_state(_state_bytes: usize) -> Result<usize, &'static str> {
+    Err("not Linux x86-64")
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn imp() -> Result<usize, &'static str> {
     let me = imp as *const () as usize;

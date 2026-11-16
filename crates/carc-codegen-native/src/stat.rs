@@ -2874,6 +2874,71 @@ fn plan_with(
         {
             add_entry_count(&mut text, &name, ui);
         }
+        // LRM 10.6.2: a released variable that a procedure writes keeps its value until the procedure next
+        // runs, i.e. until one of its inputs changes. A cluster re-runs every unit it holds when any of
+        // them is dirty, so a comb unit that writes a forced variable is gated while the variable is in
+        // the released state (`rl<v>`, set by `release`): it runs only when an input differs from the
+        // snapshot taken after its last run. Only units that write a force target pay for it.
+        if unit.class == carc_analyze::UnitClass::Comb && def == top_def {
+            let forced: Vec<usize> = wr
+                .iter()
+                .filter(|(pre, v, o, nba, _)| {
+                    pre == "s" && *o == def && !*nba && crate::fast::is_forced_native(o.index(), *v)
+                })
+                .map(|w| w.1)
+                .collect();
+            let plain_rd = rd.iter().all(|(pre, _, o)| pre == "s" && *o == def);
+            if !forced.is_empty() && plain_rd && !rd.is_empty() {
+                let mut terms: Vec<(String, u32)> = Vec::new();
+                let mut ok = true;
+                for (_, v, _) in &rd {
+                    let mut f = Fast::new(d, def, &kids, body, "s").with_quad(Default::default());
+                    f.seed_consts();
+                    match f.trigger_read(&Place::Var(carc_ir::VarId::new(*v))) {
+                        Ok(t) => terms.push(t),
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    let inner = format!("{name}_b");
+                    text = text.replacen(&format!("pub fn {name}("), &format!("fn {inner}("), 1);
+                    let (fl, il) = level_fields.entry(di).or_default();
+                    let mut cur = String::new();
+                    let mut diff = Vec::new();
+                    let mut upd = String::new();
+                    for (k, (e, w)) in terms.iter().enumerate() {
+                        let _ = writeln!(fl, "    pub rq{ui}_{k}: {},", ttyd(*w));
+                        let _ = writeln!(il, "            rq{ui}_{k}: {},", tzero(*w));
+                        let _ = writeln!(cur, "        let c{k} = {e};");
+                        diff.push(format!("c{k} != s.rq{ui}_{k}"));
+                        let _ = write!(upd, " s.rq{ui}_{k} = {e};");
+                    }
+                    let join = |pfx: &str, sep: &str| {
+                        forced
+                            .iter()
+                            .map(|v| format!("{pfx}{v}"))
+                            .collect::<Vec<_>>()
+                            .join(sep)
+                    };
+                    let rl_any = join("s.rl", " || ");
+                    let fa_any = join("s.fa", " || ");
+                    let rl_clr = forced
+                        .iter()
+                        .map(|v| format!("s.rl{v} = false;"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let _ = write!(
+                        text,
+                        "#[inline]\npub fn {name}(s: &mut D{di}) {{\n    if {rl_any} {{\n{cur}        if !({fa_any}) && !({}) {{ return; }}\n        {rl_clr}\n    }}\n    {inner}(s);\n    {upd}\n}}\n",
+                        diff.join(" || ")
+                    );
+                }
+            }
+        }
+
         unit_text.insert((di, ui), (text, n));
         // A port connection that only copies one variable to an equally wide one is an alias; so is
         // a continuous assignment that does (`assign clk_out = clk_in;`, the gate cells of the
@@ -4983,13 +5048,13 @@ fn plan_with(
                 let ew = quad_w(d, top_def, carc_ir::VarId::new(*v)).unwrap_or(*w);
                 let _ = writeln!(
                     fields,
-                    "    pub fa{v}: bool,\n    pub fe{v}: {},\n    pub fv{v}: {},",
+                    "    pub fa{v}: bool,\n    pub rl{v}: bool,\n    pub fe{v}: {},\n    pub fv{v}: {},",
                     tyd(ew),
                     tyd(*w)
                 );
                 let _ = writeln!(
                     inits,
-                    "            fa{v}: false,\n            fe{v}: {},\n            fv{v}: {},",
+                    "            fa{v}: false,\n            rl{v}: false,\n            fe{v}: {},\n            fv{v}: {},",
                     zero(ew),
                     zero(*w)
                 );

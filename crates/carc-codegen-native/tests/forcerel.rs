@@ -533,7 +533,10 @@ module top;
   end
 endmodule
 "#,
-        &["a k=00000000000000000000000aa c=01", "b k=000000000000000000000000a"],
+        &[
+            "a k=00000000000000000000000aa c=01",
+            "b k=000000000000000000000000a",
+        ],
     );
 }
 
@@ -633,7 +636,15 @@ endmodule
     );
 }
 
-fn hold_case(name: &str, decls: &str, comb: &str, init: &str, change: &str, kshow: &str, a: &str, b: &str) {
+fn hold_case(
+    name: &str,
+    decls: &str,
+    comb: &str,
+    init: &str,
+    change: &str,
+    kshow: &str,
+    ab: (&str, &str),
+) {
     let src = format!(
         r#"
 module ch(input clk, output logic [7:0] q);
@@ -660,12 +671,21 @@ module top;
 endmodule
 "#
     );
+    let (a, b) = ab;
     check(name, &src, &[&format!("a k={a}"), &format!("b k={b}")]);
 }
 
 #[test]
 fn released_always_comb_reading_real_holds() {
-    hold_case("acrel_real", "real r = 2.5; real k;", "always_comb k = r * 2.0;", "", "r = 4.0;", "1.0", "1", "8");
+    hold_case(
+        "acrel_real",
+        "real r = 2.5; real k;",
+        "always_comb k = r * 2.0;",
+        "",
+        "r = 4.0;",
+        "1.0",
+        ("1", "8"),
+    );
 }
 
 #[test]
@@ -677,8 +697,7 @@ fn released_always_comb_reading_struct_holds() {
         "",
         "r = 8'h34;",
         "8'd99",
-        "99",
-        "7",
+        ("99", "7"),
     );
 }
 
@@ -691,14 +710,21 @@ fn released_always_comb_reading_signed_and_narrow_holds() {
         "",
         "r = -3;",
         "8'd99",
-        "99",
-        "253",
+        ("99", "253"),
     );
 }
 
 #[test]
 fn released_always_comb_reading_string_holds() {
-    hold_case("acrel_str", "string r = \"ab\"; logic [7:0] k;", "always_comb k = r.len();", "", "r = \"abcde\";", "8'd99", "99", "5");
+    hold_case(
+        "acrel_str",
+        "string r = \"ab\"; logic [7:0] k;",
+        "always_comb k = r.len();",
+        "",
+        "r = \"abcde\";",
+        "8'd99",
+        ("99", "5"),
+    );
 }
 
 #[test]
@@ -710,8 +736,7 @@ fn released_always_comb_reading_unpacked_struct_holds() {
         "",
         "r.b = 8'd10;",
         "8'd99",
-        "99",
-        "13",
+        ("99", "13"),
     );
 }
 
@@ -724,8 +749,7 @@ fn released_always_comb_reading_fourstate_array_holds() {
         "ar[0] = 8'd1; ar[1] = 8'd2;",
         "ar[1] = 8'd7;",
         "8'd99",
-        "99",
-        "8",
+        ("99", "8"),
     );
 }
 

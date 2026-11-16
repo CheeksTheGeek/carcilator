@@ -571,7 +571,9 @@ fn merge_bit_copies(
     let uses = {
         let mut u: HashMap<ValueId, usize> = HashMap::new();
         for &o in ops.iter() {
-            nb.values[o].op.operands(&mut |x| *u.entry(x).or_default() += 1);
+            nb.values[o]
+                .op
+                .operands(&mut |x| *u.entry(x).or_default() += 1);
         }
         term.operands(&mut |x| *u.entry(x).or_default() += 1);
         u
@@ -669,13 +671,13 @@ fn merge_bit_copies(
                     let o = ops[q];
                     o == cur.e || o == cur.r || o == cur.cw || o == cur.ce
                 });
-                    if !adjacent {
+            if !adjacent {
                 break;
             }
             j += 1;
         }
         let n = j - i;
-            if n >= 2 {
+        if n >= 2 {
             let (fi, la) = (&cands[i].1, &cands[j - 1].1);
             let ety = nb.values[fi.e].ty;
             let (Some(ei), Some(sw), Some(dw)) = (
@@ -736,8 +738,7 @@ fn merge_bit_copies(
                 },
                 loc_w,
             );
-            for k in i..j {
-                let b = &cands[k].1;
+            for (k, (_, b)) in cands.iter().enumerate().take(j).skip(i) {
                 remove.insert(b.w);
                 remove.insert(b.e);
                 // a later copy's own read of the source goes with it; the first one feeds the new extract

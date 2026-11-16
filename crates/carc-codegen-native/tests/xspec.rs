@@ -4987,7 +4987,7 @@ fn the_x_present_epilogue_of_a_part_store_in_a_shared_body_scans_only_when_the_p
 }
 
 /// Lane v9-shs1: a class of shared four-state bodies whose sharing saves little text per table entry it loads stays unshared
-/// (`CARC_SHS_UNSHARE_K=<bytes per entry>`, default 100 unless `CARC_SSHARE_MIN` forces the pass; `CARC_NO_SHS_UNSHARE=1` leaves every class
+/// (`CARC_SHS_UNSHARE_K=<bytes per entry>`, default 400 unless `CARC_SSHARE_MIN` forces the pass; `CARC_NO_SHS_UNSHARE=1` leaves every class
 /// shared). The reducer of v9-xplane (five instances of one module, 13 entries, 1.2 KB bodies) is shared with K = 0 and unshared
 /// with a large K; native equals the interpreter with `CARC_XB_CHECK=1` both ways.
 #[test]

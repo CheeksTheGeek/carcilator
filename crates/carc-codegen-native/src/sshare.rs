@@ -64,8 +64,9 @@ pub(crate) const S_MIN_BYTES: usize = 400;
 /// Bytes of source a class of four-state unit bodies may save by being shared, per table entry its shared body loads, before it is left
 /// unshared (lane v9-shs1). Every call of a shared body pays its table loads and pointer setup (about one instruction per entry, taken
 /// at the head of the function); the text that sharing saves is `(members - 1) * body bytes`. A class of two members with a 29 KB body and
-/// 563 table entries (BlackParrot 1x1 `shs600`, 2.1 % of all instructions) saves one copy for 563 instructions per call.
-pub(crate) const UNSHARE_K: usize = 100;
+/// 563 table entries saves one copy for 563 loads per call. Measured on BlackParrot 1x1 cmark (`docs/spikes/v9-shs1.md`): K = 100 leaves 217 of
+/// 906 classes unshared (instructions -1.3 %), 400 leaves 566 (-4.4 %), 1600 leaves 794 (-7.0 %); the cycles stop improving between 400 and 1600.
+pub(crate) const UNSHARE_K: usize = 400;
 
 /// The same for the bodies replicated per instance of [`Cfg::insts`].
 pub(crate) const I_MIN_BYTES: usize = 200;
@@ -1239,9 +1240,9 @@ fn xepi_text(text: &str) -> String {
         let line_end = rest[i..].find('\n').map_or(rest.len(), |n| i + n);
         let line = &rest[i..line_end];
         // the `else if` of this statement, followed by the scan
-        let hit = line.find(ELSE).filter(|e| {
-            line[*e..].contains(NZ) && !line[..*e].contains("plane_nz(")
-        });
+        let hit = line
+            .find(ELSE)
+            .filter(|e| line[*e..].contains(NZ) && !line[..*e].contains("plane_nz("));
         match hit {
             Some(e) => {
                 out.push_str(&rest[..i]);

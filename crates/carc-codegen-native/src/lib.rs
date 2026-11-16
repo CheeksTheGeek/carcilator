@@ -475,7 +475,12 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!(
                 "carc-native: shared four-state bodies: {} of {} units in {} functions ({} -> {} source bytes), {} small classes left unshared",
-                st.shared_units, st.units, st.classes, st.bytes_before, st.bytes_after, st.unshared_classes
+                st.shared_units,
+                st.units,
+                st.classes,
+                st.bytes_before,
+                st.bytes_after,
+                st.unshared_classes
             );
         }
         main_rs = t;

@@ -97,6 +97,28 @@ COMPAT = {"0": [], "two-state": ["--two-state"], "x0": ["--x-initial", "0"]}.get
 # Caliptra's testbench drives `axi_sram_if` variables with `assign` while `axi_if`'s tasks (`rst_mgr`, `axi_*`) write the
 # same variables procedurally: illegal under LRM 6.5, so the LRM default (`--lrm-strict`) rejects it. Caliptra's
 # references come from Verilator, which accepts it; outside `--verilator-compat` its builds name `--no-lrm-strict`.
+# TESTBENCH/DEFINE FIX, not a simulator option (lane v9-xsr): XiangShan's registers have no reset and RTLMeter compiles out
+# Chisel's own initialisation (RANDOMIZE_REG_INIT / RANDOMIZE_MEM_INIT undefined), so at the LRM default (6.8: X) the core
+# never leaves reset (docs/spikes/v9-xsx.md). SimTop.v's own mechanism for four-state simulators: with these defined every
+# register/memory gets `RANDOM in its initial block. RANDOM=32'h0 (not the default $random) gives exactly the all-zero start
+# Verilator's top relies on (--x-initial unique without +verilator+rand+reset = 0), so the run is comparable. XS_INIT=off
+# drops it (the v9-xsx LRM-default rows).
+def design_defines(cfg):
+    if cfg.startswith("XiangShan:") and os.environ.get("XS_INIT", "on") != "off":
+        # RANDOMIZE_DELAY: arrays.v (the SRAM models) uses it, but it is only defined in SimTop.v, which comes later in the filelist
+        return ["+define+RANDOMIZE_REG_INIT", "+define+RANDOMIZE_MEM_INIT", "+define+RANDOM=32'h0", "+define+RANDOMIZE_DELAY=0"]
+    return []
+
+
+def xs_arrays_copy(path, od):
+    """arrays.v (the SRAM models) seeds its memories with a literal `$random`, not the `RANDOM macro, so the zero start needs a
+    copy with `$random` -> `RANDOM` (testbench copy of the same kind as FILE_SUBST; the original is untouched)."""
+    out = f"{od}/arrays.v"
+    with open(path) as f, open(out, "w") as g:
+        g.write(f.read().replace("$random", "`RANDOM"))
+    return out
+
+
 def lrm_strict(cfg):
     return ["--no-lrm-strict"] if "--verilator-compat" not in COMPAT and cfg.startswith("Caliptra:") else []
 
@@ -253,6 +275,7 @@ def do_config(cfg, fp):
             # FILE_SUBST=base=path,...: build a patched copy of a source file (a testbench fix) instead
             sub = dict(x.split("=", 1) for x in os.environ.get("FILE_SUBST", "").split(",") if x)
             keep = [sub.get(os.path.basename(k), k) for k in keep]
+            keep = [xs_arrays_copy(k, od) if design_defines(cfg) and os.path.basename(k) == "arrays.v" else k for k in keep]
             skipped_cpp = [os.path.basename(l) for l in lines if harness(l)]
             with open(f"{od}/filelist.abs", "w") as f:
                 f.write("\n".join(keep) + "\n")
@@ -272,6 +295,7 @@ def do_config(cfg, fp):
         else:
             args.append(t)
             i += 1
+    args += design_defines(cfg)
     rec(fp, cfg=cfg, stage="setup", status="ok", cpp_skipped=skipped_cpp)
 
     # --- front end: carcilator --lint-only vs reference verilator --lint-only

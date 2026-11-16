@@ -29,15 +29,32 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-/// Generated source size from which the pass applies (small designs have no instance replication worth the table loads).
+/// Distinct bytes of four-state body source ([`Footprint::s_unique`]) from which the pass applies (`CARC_SSHARE_FP_MIN=<bytes>`).
 ///
-/// The size stands for the executed footprint, which decides whether the pass pays: the call and the table loads cost 15 % more
-/// instructions, and only a footprint over the 1 MB L2 gets them back (cyclic sweeps of code larger than the cache get no LRU hits).
-/// Measured with the pass forced (`CARC_SSHARE_MIN=0`, min of 11 interleaved runs, instructions up 5-15 % each): E902 (32 MB of
-/// source) +1.9 % cycles, EH1 asic (37.6 MB) +5.1 %, EL2 (48.1 MB) +6.9 %, **BlackParrot 1x1 (62.9 MB) -3.5 %**, EH2 asic (98 MB)
-/// and C906 (114 MB) -3 to -31 % (v9-c906hot), **Vortex mini (50.1 MB) -10.4 % (v9-vtx: 3.77x -> 3.38x Verilator's cycles on saxpy)**. The crossover is
-/// between EL2 (48.09 MB) and Vortex (50.15 MB); this is the middle of that gap (`docs/spikes/v9-vtx.md`). It was 64 MB, then 56 MB
-/// (`docs/spikes/v9-bphot.md`), which left Vortex out by 6 MB.
+/// The pass pays when the executed `_s` code outgrows the 1 MB L2 and sharing brings it back under; the call and the table loads cost 15 %
+/// more instructions and only a footprint over the L2 gets them back (cyclic sweeps of code larger than the cache get no LRU hits). The
+/// size of the whole generated source stood for that footprint (49 MB, lane v9-vtx), a cliff 1.9 % from EL2 and 2.8 % from Vortex that two
+/// unrelated generator changes crossed (v9-dom). The quantity read from the text itself, `s_unique` = bytes of all four-state bodies minus
+/// what sharing removes (a class of n identical bodies keeps one), separates the measured designs with a 12.6 % gap:
+///
+/// | design (gen-only, `CARC_NATIVE_LOG`)  | source MB | `_s` bytes MB | in classes MB | kept by classes MB | `s_unique` MB | pass |
+/// |---------------------------------------|----------:|--------------:|--------------:|-------------------:|--------------:|------|
+/// | E902 (+1.9 % cycles)                  | 33.83 | 10.68 |  7.95 | 0.26 | 2.99 | off |
+/// | EH1 asic (+5.1 %)                     | 37.46 |  9.91 |  6.22 | 0.69 | 4.37 | off |
+/// | EL2 (+6.9 %)                          | 47.40 | 13.34 |  9.37 | 0.59 | **4.56** | off |
+/// | **Vortex mini (-10.4 %)**             | 50.37 | 15.37 | 11.31 | 1.11 | **5.17** | on |
+/// | BlackParrot 1x1 (-3.5 %)              | 62.85 | 14.65 |  9.19 | 1.06 | 6.52 | on |
+/// | EH2 asic (-3 to -31 %)                | 104.1 | 29.75 | 23.04 | 2.07 | 8.78 | on |
+/// | C906 (-3 to -31 %)                    | 117.2 | 33.34 | 22.18 | 1.10 | 12.26 | on |
+///
+/// The threshold is the middle of the gap (4.56 .. 5.17 MB). EL2 would have to grow 6.6 % and Vortex shrink 6.0 % to flip (the size rule: 1.9 % and
+/// 2.8 %). The other candidates (`docs/spikes/v9-shsz.md`): all `_s` bytes has a 9.8 % gap, bytes in classes, bytes saved and the replicated
+/// ratio overlap, the bytes kept by classes has a 53 % gap on the seven but puts EH1 hiperf (0.80 MB) and E906 (0.69 MB) among the designs
+/// that must stay on, with the same value as EH1 asic (0.69 MB, off).
+pub(crate) const MIN_UNIQUE_BYTES: usize = 4_860_000;
+
+/// Generated source size from which the pass applies when the old size rule is asked for (`CARC_SSHARE_MIN=<bytes>`, e.g. `0` forces the pass).
+#[cfg(test)]
 pub(crate) const MIN_BYTES: usize = 49_000_000;
 
 /// Bodies of fewer bytes of source than this stay as they are: the call, the table loads and the pointer arithmetic cost more than a short body
@@ -61,13 +78,61 @@ pub(crate) fn inst_opt_in() -> bool {
     std::env::var("CARC_SSHARE_INST").is_ok_and(|v| v != "0" && !v.is_empty())
 }
 
-/// Is the pass on for a design of `src_len` bytes of generated source?
-pub(crate) fn enabled(src_len: usize) -> bool {
-    let min: usize = std::env::var("CARC_SSHARE_MIN")
+/// What decided whether the pass applies.
+#[derive(Debug, Clone)]
+pub(crate) struct Decision {
+    pub on: bool,
+    /// The quantity that was compared, its name and the threshold.
+    pub quantity: usize,
+    pub name: &'static str,
+    pub threshold: usize,
+}
+
+/// Is the pass on for `src` (the generated source before the shared bodies)? Reads the four-state bodies of the text: [`MIN_UNIQUE_BYTES`].
+///
+/// `CARC_NO_SSHARE=1` turns it off; `CARC_SSHARE_MIN=<bytes>` applies the old rule (generated source of at least this many bytes) instead;
+/// `CARC_SSHARE_FP_MIN=<bytes>` is the threshold of `s_unique`.
+pub(crate) fn decide(src: &str, cfg: &Cfg) -> Decision {
+    let src_len = src.len();
+    if std::env::var_os("CARC_NO_SSHARE").is_some() {
+        return Decision {
+            on: false,
+            quantity: 0,
+            name: "CARC_NO_SSHARE",
+            threshold: 0,
+        };
+    }
+    if let Some(min) = std::env::var("CARC_SSHARE_MIN")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        return Decision {
+            on: size_takes_pass(src_len, min),
+            quantity: src_len,
+            name: "source bytes (CARC_SSHARE_MIN)",
+            threshold: min,
+        };
+    }
+    let min: usize = std::env::var("CARC_SSHARE_FP_MIN")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(MIN_BYTES);
-    size_takes_pass(src_len, min) && std::env::var_os("CARC_NO_SSHARE").is_none()
+        .unwrap_or(MIN_UNIQUE_BYTES);
+    // `s_unique` is at most the size of the text: a smaller one never needs the measurement
+    if src_len < min {
+        return Decision {
+            on: false,
+            quantity: src_len,
+            name: "source bytes (an upper bound of s_unique)",
+            threshold: min,
+        };
+    }
+    let fp = footprint(src, cfg);
+    Decision {
+        on: fp.s_unique() >= min,
+        quantity: fp.s_unique(),
+        name: "distinct four-state body bytes",
+        threshold: min,
+    }
 }
 
 /// The size rule as a pure function (the measured designs are the cases of the unit test).
@@ -800,6 +865,9 @@ struct Unit {
 }
 
 /// A class of two or more units: the index of the first unit, the key and the members.
+/// The classes of units by the text of their shared function.
+type Classes = BTreeMap<String, Vec<(usize, Norm)>>;
+
 type SharedClass<'a> = (usize, &'a str, &'a Vec<(usize, Norm)>);
 
 fn all_digits(x: &str) -> bool {
@@ -929,12 +997,13 @@ fn brace_delta_plain(s: &str) -> i64 {
         .sum()
 }
 
-/// Share the four-state unit bodies of `src`; returns the new text and what was done.
-pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
+/// The units found in `lines` and their classes (by the text of the shared function).
+fn collect(
+    lines: &[&str],
+    types: &HashMap<String, HashMap<String, String>>,
+    cfg: &Cfg,
+) -> (Vec<Unit>, Classes) {
     let (table, s_min) = (cfg.table, cfg.s_min);
-    let mut st = Stats::default();
-    let lines: Vec<&str> = src.lines().collect();
-    let types = field_types(src);
     let mut units: Vec<Unit> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -973,12 +1042,11 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
         }
         i += 1;
     }
-    st.units = units.len();
     // classes by the text of the shared function
     let mut classes: BTreeMap<String, Vec<(usize, Norm)>> = BTreeMap::new();
     for (ui, u) in units.iter().enumerate() {
         let Some(f) = types.get(&u.ty) else { continue };
-        let body = match unit_body(u, &lines) {
+        let body = match unit_body(u, lines) {
             Some(b) => b,
             None => continue,
         };
@@ -1021,6 +1089,74 @@ pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
             classes.entry(key).or_default().push((ui, n));
         }
     }
+    (units, classes)
+}
+
+/// What the text says about the four-state bodies `u<d>_<u>_s` (the candidate decision quantities of lane v9-shsz).
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Footprint {
+    /// Bytes of all four-state bodies (attributes through the closing brace).
+    pub s_total: usize,
+    /// Bytes of the bodies that are members of a class of two or more (what sharing replaces).
+    pub s_shared_in: usize,
+    /// Bytes of one representative per such class (what sharing keeps).
+    pub s_class_reps: usize,
+    /// Classes of two or more members, and the units in them.
+    pub classes: usize,
+    pub members: usize,
+    /// Bytes of the whole generated source.
+    pub src_len: usize,
+}
+
+impl Footprint {
+    /// Bytes of source the sharing removes.
+    pub fn saved(&self) -> usize {
+        self.s_shared_in - self.s_class_reps
+    }
+    /// The bytes the four-state bodies would hold once shared: what is left of `s_total`.
+    pub fn s_unique(&self) -> usize {
+        self.s_total - self.saved()
+    }
+}
+
+/// Measure the four-state bodies of `src` (units and classes only: nothing is rewritten).
+pub(crate) fn footprint(src: &str, cfg: &Cfg) -> Footprint {
+    let lines: Vec<&str> = src.lines().collect();
+    let types = field_types(src);
+    let (units, classes) = collect(&lines, &types, cfg);
+    let bytes = |u: &Unit| {
+        lines[u.first..=u.last]
+            .iter()
+            .map(|l| l.len() + 1)
+            .sum::<usize>()
+    };
+    let mut fp = Footprint {
+        src_len: src.len(),
+        ..Footprint::default()
+    };
+    for u in units.iter().filter(|u| u.kind == UKind::S) {
+        fp.s_total += bytes(u);
+    }
+    for v in classes.values() {
+        if v.len() < 2 || units[v[0].0].kind != UKind::S {
+            continue;
+        }
+        fp.classes += 1;
+        fp.members += v.len();
+        fp.s_shared_in += v.iter().map(|(ui, _)| bytes(&units[*ui])).sum::<usize>();
+        fp.s_class_reps += bytes(&units[v[0].0]);
+    }
+    fp
+}
+
+/// Share the four-state unit bodies of `src`; returns the new text and what was done.
+pub(crate) fn share(src: &str, cfg: &Cfg) -> (String, Stats) {
+    let (table, _) = (cfg.table, cfg.s_min);
+    let mut st = Stats::default();
+    let lines: Vec<&str> = src.lines().collect();
+    let types = field_types(src);
+    let (units, classes) = collect(&lines, &types, cfg);
+    st.units = units.len();
     if std::env::var_os("CARC_SSHARE_STATS").is_some() {
         let mut by: BTreeMap<&str, [usize; 6]> = BTreeMap::new();
         for u in &units {
@@ -1359,22 +1495,57 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         assert!(normalise("let a = \"x\";", "D0", &f, true, true, false).is_none());
     }
 
-    /// The sizes of the generated source of the measured designs (`CARC_NATIVE_LOG=1`, "generated source N bytes"): the pass pays from
-    /// Vortex mini up and loses below it (EL2).
+    /// The `s_unique` of the measured designs (`CARC_NATIVE_LOG=1` of a gen-only run, table in [`MIN_UNIQUE_BYTES`]): the pass pays from Vortex mini up
+    /// and loses below it (EL2), whatever the size of the whole text.
     #[test]
-    fn the_size_rule_follows_the_measured_designs() {
-        for (name, bytes, on) in [
-            ("E902", 32_102_165, false),
-            ("EH1 asic", 37_592_277, false),
-            ("EL2", 48_089_375, false),
-            ("Vortex mini", 50_149_569, true),
-            ("BlackParrot 1x1", 62_857_990, true),
-            ("EH1 hiperf", 97_161_488, true),
-            ("EH2 asic", 104_657_318, true),
-            ("C906", 114_108_297, true),
+    fn the_footprint_rule_follows_the_measured_designs() {
+        let fp = |total, shared_in, reps| Footprint {
+            s_total: total,
+            s_shared_in: shared_in,
+            s_class_reps: reps,
+            ..Footprint::default()
+        };
+        for (name, f, on) in [
+            ("E902", fp(10_681_011, 7_950_084, 263_998), false),
+            ("EH1 asic", fp(9_906_378, 6_222_005, 688_928), false),
+            ("EL2", fp(13_342_377, 9_370_696, 585_915), false),
+            ("Vortex mini", fp(15_368_500, 11_309_763, 1_113_212), true),
+            (
+                "BlackParrot 1x1",
+                fp(14_648_984, 9_191_376, 1_057_270),
+                true,
+            ),
+            ("EH2 asic", fp(29_751_705, 23_038_394, 2_069_782), true),
+            ("C906", fp(33_340_988, 22_180_895, 1_102_491), true),
+            ("E906", fp(27_520_647, 19_799_716, 689_217), true),
+            ("EH1 hiperf", fp(28_158_235, 21_921_630, 798_053), true),
+            ("HammerBlade 2x1", fp(9_797_749, 6_322_633, 885_927), false),
         ] {
-            assert_eq!(size_takes_pass(bytes, MIN_BYTES), on, "{name}");
+            assert_eq!(f.s_unique() >= MIN_UNIQUE_BYTES, on, "{name}");
         }
+        // the old size rule, still the meaning of `CARC_SSHARE_MIN`
+        assert!(size_takes_pass(50_149_569, MIN_BYTES) && !size_takes_pass(48_089_375, MIN_BYTES));
+    }
+
+    /// `s_unique` is read from the text: three identical bodies of one class keep one, a body alone keeps itself.
+    #[test]
+    fn the_footprint_counts_the_bodies_a_class_keeps() {
+        let body = |n: usize, k: usize| {
+            format!(
+                "pub(crate) fn u0_{n}_s(s: &mut D0) {{\n{}s.qv1 = 1u8;\nreturn;\n}}\n",
+                "    let v1 = 1u8;\n".repeat(k)
+            )
+        };
+        let src = format!(
+            "pub struct D0 {{\n    pub qv1: u8,\n    pub qv2: u8,\n}}\n{}{}{}",
+            body(1, 30),
+            body(2, 30),
+            body(3, 31)
+        );
+        let fp = footprint(&src, &T0);
+        assert_eq!((fp.classes, fp.members), (1, 2), "{fp:?}");
+        assert_eq!(fp.s_total, body(1, 30).len() * 2 + body(3, 31).len());
+        assert_eq!(fp.s_unique(), body(1, 30).len() + body(3, 31).len());
     }
 
     /// The units and clusters of replicated instances are shared from 256 MiB of source: BlackParrot 1x1 loses 22 % cycles with them,

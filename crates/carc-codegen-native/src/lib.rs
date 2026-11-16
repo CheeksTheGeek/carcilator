@@ -444,7 +444,23 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         );
     }
     let src_len = main_rs.len();
-    if xslow::enabled(src_len) {
+    let sh_cfg = sshare::Cfg::from_env(src_len);
+    let sh = sshare::decide(&main_rs, &sh_cfg);
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: shared four-state bodies: {} = {} {} (threshold {}) -> {}",
+            sh.name,
+            sh.quantity,
+            if sh.quantity >= sh.threshold {
+                ">="
+            } else {
+                "<"
+            },
+            sh.threshold,
+            if sh.on { "on" } else { "off" }
+        );
+    }
+    if xslow::enabled(src_len, sh.on) {
         let (t, n) = xslow::slow_calls_to_four_state(&main_rs);
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             let (seqs, bytes) = xslow::slow_seq_census(&main_rs);
@@ -454,8 +470,8 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         }
         main_rs = t;
     }
-    if sshare::enabled(src_len) {
-        let (t, st) = sshare::share(&main_rs, &sshare::Cfg::from_env(src_len));
+    if sh.on {
+        let (t, st) = sshare::share(&main_rs, &sh_cfg);
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!(
                 "carc-native: shared four-state bodies: {} of {} units in {} functions ({} -> {} source bytes)",

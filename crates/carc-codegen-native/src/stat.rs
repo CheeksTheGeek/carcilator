@@ -76,6 +76,9 @@ pub(crate) struct Plan {
     pub assoc_vars: Vec<(String, usize, usize)>,
     /// Units the emitter could not express, kept on the event kernel (`DynReason::Incomplete`).
     pub forced: usize,
+    /// Lane v9-t0e: `(instance, variable, bit 0)` of the nets the event-kernel threads' time-0 edge controls see an edge on
+    /// (`carc_interp::t0const::time0_edge_cells`).
+    pub t0_const: Vec<(usize, usize, u8)>,
 }
 
 /// A static unit whose body suspends (`always @(negedge clk) begin A; #d; B end`): the prefix runs
@@ -14646,7 +14649,27 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         splits,
         assoc_vars,
         forced: dynamic.len(),
+        t0_const: carc_interp::t0const::time0_edge_cells(d, &an),
     }))
+}
+
+/// Lane v9-t0e: [`Plan::t0_const`] of a design that has no plan (the event-kernel emitters alone).
+pub(crate) fn t0_const_unplanned(d: &Design) -> Vec<(usize, usize, u8)> {
+    if !d.x_initial || carc_interp::t0const::disabled() {
+        return Vec::new();
+    }
+    let an = carc_analyze::analyze_design(d, carc_analyze::AnalysisOptions::lean());
+    carc_interp::t0const::time0_edge_cells(d, &an)
+}
+
+/// The generated statement that hands the kernel the cells of `list` (kernel cell id, bit 0).
+pub(crate) fn t0_const_stmt(list: impl Iterator<Item = (usize, u8)>) -> String {
+    let items: Vec<String> = list.map(|(c, b)| format!("({c}u32, {b}u8)")).collect();
+    if items.is_empty() {
+        String::new()
+    } else {
+        format!("    k.t0_const = vec![{}];\n", items.join(", "))
+    }
 }
 
 /// Does any code outside the static units of the top Definition call a `context` (or task)

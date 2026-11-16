@@ -241,3 +241,50 @@ impl<'a> SettledConst<'a> {
         Some(v)
     }
 }
+
+/// Every `(instance, variable, bit 0)` that an edge control armed at time 0 (`always @(posedge a or negedge b)`, an explicit
+/// sensitivity list) watches whole, that settles to a known constant, and whose edge z/x -> constant is one of Table 9-2: the
+/// `negedge` of a net that settles to 0, the `posedge` of one that settles to 1. Empty when the design is not four-state with X
+/// initial values or `CARC_NO_T0_CONST_EDGE` is set. Ports that alias another variable never appear.
+pub fn time0_edge_cells(d: &Design, an: &Analysis) -> Vec<(usize, usize, u8)> {
+    use carc_ir::{Edge, Sensitivity};
+    let mut out: Vec<(usize, usize, u8)> = Vec::new();
+    if !d.x_initial || disabled() {
+        return out;
+    }
+    let mut sc: Option<SettledConst> = None;
+    for (iid, inst) in d.insts.iter_enumerated() {
+        let def = &d.defs[inst.def];
+        for p in def.procs.iter() {
+            let Sensitivity::Explicit(e) = &p.sens else {
+                continue;
+            };
+            for t in &e.terms {
+                if !matches!(t.edge, Edge::Pos | Edge::Neg) {
+                    continue;
+                }
+                let slots = &an.defs[inst.def].slots;
+                let Some(s) = (match &t.place {
+                    Place::Var(_) | Place::Hier(..) => slots.root_slot(Ctx::Def, &t.place),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let cell = an.global.cell(iid, s);
+                let carc_analyze::global::CellKind::Var(ci, cv) = an.global.cells[cell].kind else {
+                    continue;
+                };
+                let sc = sc.get_or_insert_with(|| SettledConst::new(d, an));
+                let Some(b) = sc.bit0(cell.index()) else {
+                    continue;
+                };
+                if (t.edge == Edge::Pos && b == 1) || (t.edge == Edge::Neg && b == 0) {
+                    out.push((ci.index(), cv.index(), b));
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}

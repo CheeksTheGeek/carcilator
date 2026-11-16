@@ -5665,3 +5665,14 @@ fn no_time0_edge_in_two_state() {
     let line = "qa=0 qd=0 qg=0 qc=0 pa=0 pg=0 pn=0 nq=0";
     assert_eq!(out, format!("t=1 {line}\nt=11 {line}\n"), "{out}");
 }
+
+#[test]
+fn time0_edge_of_constant_nets_for_event_kernel_threads() {
+    let out = t0e("t0e_kernel", true);
+    // each block ran once at time 0 (the z -> constant edge), again never: `posedge clk` ends the wait, the body is not re-armed by it
+    assert_eq!(
+        out,
+        "t=1 qn=1 qp=1 runs_n=1 runs_p=1\nt=7 qn=1 qp=1 runs_n=1 runs_p=1\n",
+        "{out}"
+    );
+}

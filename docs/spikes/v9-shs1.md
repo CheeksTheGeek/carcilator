@@ -79,4 +79,4 @@ modulo that name. No harness build was spent on them.
 
 ## 6. Gates
 
-`cargo fmt --all` clean; `cargo clippy --release -p carc-codegen-native -p carcilator-rt --all-targets -- -D warnings` clean; `CARC_XB_CHECK=1 cargo test --release --no-fail-fast -p carc-codegen-native`: see the hand-back. Not run (speed override): regressions, the scheduling filter.
+`cargo fmt --all` clean; `cargo clippy --release -p carc-codegen-native -p carcilator-rt --all-targets -- -D warnings` clean; `CARC_XB_CHECK=1 cargo test --release --no-fail-fast -p carc-codegen-native`: every test binary ran, 0 failed (xspec 238 passed incl. the two new tests). Not run (speed override): regressions, the scheduling filter.

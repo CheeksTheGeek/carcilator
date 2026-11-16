@@ -536,3 +536,223 @@ endmodule
         &["a k=00000000000000000000000aa c=01", "b k=000000000000000000000000a"],
     );
 }
+
+/// Gap 3: the `always_comb` is in a child instance (the force and release are hierarchical).
+#[test]
+fn released_always_comb_in_child_holds() {
+    check(
+        "acrel_inchild",
+        r#"
+module ch(input clk, input [7:0] m, output logic [7:0] q);
+  logic [7:0] c = 8'd1, k;
+  always_ff @(posedge clk) c <= c + 1;
+  always_comb k = m + 1;
+  assign q = c;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] m = 8'd3, q;
+  ch u(clk, m, q);
+  initial begin
+    #1 force u.k = 8'hAA;
+    #1 release u.k;
+    #1 $display("r: a k=%h", u.k);
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: b k=%h q=%h", u.k, q);
+    #1 m = 8'd9; #1 $display("r: c k=%h", u.k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa", "b k=aa q=02", "c k=0a"],
+    );
+}
+
+/// Gap 3: two instances of one child, only one is forced and released.
+#[test]
+fn released_always_comb_in_one_of_two_children_holds() {
+    check(
+        "acrel_two_inst",
+        r#"
+module ch(input clk, input [7:0] m, output logic [7:0] q);
+  logic [7:0] c = 8'd1, k;
+  always_ff @(posedge clk) c <= c + 1;
+  always_comb k = m + 1;
+  assign q = c + k;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] m = 8'd3, q1, q2;
+  ch u1(clk, m, q1);
+  ch u2(clk, m, q2);
+  initial begin
+    #1 force u1.k = 8'hAA;
+    #1 release u1.k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a %h %h q=%h %h", u1.k, u2.k, q1, q2);
+    #1 m = 8'd9; #1 $display("r: b %h %h", u1.k, u2.k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a aa 04 q=ac 06", "b 0a 0a"],
+    );
+}
+
+/// Gap 3: the `always_comb` reads a child's output through a port connection and a function.
+#[test]
+fn released_always_comb_reading_port_output_holds() {
+    check(
+        "acrel_portrd",
+        r#"
+module ch(input clk, output logic [7:0] q);
+  logic [7:0] c = 8'd1;
+  always_ff @(posedge clk) c <= c + 1;
+  assign q = c;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] q, k;
+  logic [3:0] sel = 0;
+  ch u(clk, q);
+  always_comb k = q + sel;
+  initial begin
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 $display("r: a k=%h", k);
+    #1 sel = 4'd1; #1 $display("r: b k=%h", k);
+    #1 force k = 8'hBB;
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: c k=%h", k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa", "b k=02", "c k=03"],
+    );
+}
+
+fn hold_case(name: &str, decls: &str, comb: &str, init: &str, change: &str, kshow: &str, a: &str, b: &str) {
+    let src = format!(
+        r#"
+module ch(input clk, output logic [7:0] q);
+  logic [7:0] c = 8'd1;
+  always_ff @(posedge clk) c <= c + 1;
+  assign q = c;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] q;
+  {decls}
+  ch u(clk, q);
+  {comb}
+  initial begin
+    {init}
+    #1 force k = {kshow};
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a k=%0d", k);
+    #1 {change}
+    #1 $display("r: b k=%0d", k);
+    $finish;
+  end
+endmodule
+"#
+    );
+    check(name, &src, &[&format!("a k={a}"), &format!("b k={b}")]);
+}
+
+#[test]
+fn released_always_comb_reading_real_holds() {
+    hold_case("acrel_real", "real r = 2.5; real k;", "always_comb k = r * 2.0;", "", "r = 4.0;", "1.0", "1", "8");
+}
+
+#[test]
+fn released_always_comb_reading_struct_holds() {
+    hold_case(
+        "acrel_struct",
+        "typedef struct packed { logic [3:0] a; logic [3:0] b; } st_t; st_t r = 8'h12; logic [7:0] k;",
+        "always_comb k = r.a + r.b;",
+        "",
+        "r = 8'h34;",
+        "8'd99",
+        "99",
+        "7",
+    );
+}
+
+#[test]
+fn released_always_comb_reading_signed_and_narrow_holds() {
+    hold_case(
+        "acrel_sgn",
+        "logic signed [3:0] r = -2; logic [0:0] e = 1; logic [7:0] k;",
+        "always_comb k = e ? r : 8'sd7;",
+        "",
+        "r = -3;",
+        "8'd99",
+        "99",
+        "253",
+    );
+}
+
+#[test]
+fn released_always_comb_reading_string_holds() {
+    hold_case("acrel_str", "string r = \"ab\"; logic [7:0] k;", "always_comb k = r.len();", "", "r = \"abcde\";", "8'd99", "99", "5");
+}
+
+#[test]
+fn released_always_comb_reading_unpacked_struct_holds() {
+    hold_case(
+        "acrel_ustruct",
+        "typedef struct { int a; logic [7:0] b; } st_t; st_t r = '{3, 8'd4}; logic [7:0] k;",
+        "always_comb k = r.a + r.b;",
+        "",
+        "r.b = 8'd10;",
+        "8'd99",
+        "99",
+        "13",
+    );
+}
+
+#[test]
+fn released_always_comb_reading_fourstate_array_holds() {
+    hold_case(
+        "acrel_arr4",
+        "logic [7:0] ar [0:1]; logic [7:0] k; int i = 1;",
+        "always_comb k = ar[i] + 8'd1;",
+        "ar[0] = 8'd1; ar[1] = 8'd2;",
+        "ar[1] = 8'd7;",
+        "8'd99",
+        "99",
+        "8",
+    );
+}
+
+/// Gap 3: an input read only inside a function the `always_comb` calls (LRM 9.2.2.2.1) is an input.
+#[test]
+fn released_always_comb_input_read_in_function_recomputes() {
+    check(
+        "acrel_func",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] m = 8'd3, k, c = 8'd0;
+  function automatic logic [7:0] f(input logic [7:0] x);
+    return m + x;
+  endfunction
+  always_comb k = f(8'd1);
+  always_ff @(posedge clk) c <= c + 1;
+  initial begin
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a k=%h", k);
+    #1 m = 8'd5; #1 $display("r: b k=%h", k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa", "b k=06"],
+    );
+}

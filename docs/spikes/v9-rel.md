@@ -120,3 +120,33 @@ Tests (`forcerel.rs`, interpreter against LRM values, then native event kernel a
 `released_always_comb_holds_across_clock_with_child_flop` and `..._recomputes_when_input_changes`
 (red before: native `k=04` instead of `aa`), `..._without_child`, `..._with_flop_in_same_module` (green
 before), `..._two_state` (two-state `_f` form). The interpreter was already right.
+
+## v9-acrel2: gaps of the released-always_comb hold (LRM 10.6.2)
+
+1. **Dual-form path** (`stat.rs`, the re-emission with direct in-place targets): not reachable for a
+   Comb unit. The direct-target pass is built from `clocked_count` (units in clocked groups only) and the
+   `_f`/`_s` dual form is additionally guarded by `class != Comb`. A comb unit that writes a forced and
+   an unforced variable (`always_comb begin k = ..; j = ..; end`, four-state and two-state) keeps its
+   wrapper; tests `..._two_targets_holds{,_four_state}` were green from the start. Nothing to wrap.
+2. **VPI release**: `--vpi` plans `all_dynamic` (docs/vpi.md), so there is no static partition and no
+   `fa/rl` field; `vpi_put_value(vpiForceFlag/vpiReleaseFlag)` goes through the kernel's
+   `force_mark/force_release`, and the event kernel never reruns the `always_comb` without an input
+   change. Probed (force `t.k` at 5, release at 12 through a PLI library, child flop clocked after):
+   `k` holds `aa` across the clock and recomputes when `m` changes, as in the interpreter. Not committed
+   as a test (needs a PLI build); no code change.
+3. **Units that read arrays, children, wide vectors, real, structs, signed, other definitions, or
+   through a function**: the static partition inlines the hierarchy into one definition, so every
+   read is `s.<var>` of the unit's own definition. The only real defect found was a *compile error*
+   of the v9-acrel wrapper for a unit reading a whole unpacked array (the sample is a `Vec`, the
+   snapshot was `.clone()` of an inline array: `[u16; 4]` vs `Vec<u16>`); fixed in `stat.rs` (`.to_vec()`
+   for `TRIG_ARR` samples). All other shapes were green; no snapshot extension was needed. A queue
+   `size()` read is not tracked as an input by either engine (the interpreter holds too), so it is not
+   asserted.
+4. **Event kernel / two-state**: every test runs the interpreter, the hierarchical event kernel and the
+   static partition; `..._two_state` and `..._two_targets_holds` use a two-state elaboration.
+
+Tests (`forcerel.rs`): two targets (two/four-state), array read (red before: compile error), wide, real,
+packed and unpacked struct, signed, four-state array element, in a child instance, one of two instances,
+child port output, hierarchical child read, input read inside a function.
+Gen-only EL2 (default) and BlackParrot 1x1 against main c761ee93: every generated `.rs` identical
+(only the hash in the crate name of `Cargo.toml` differs).

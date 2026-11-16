@@ -11,10 +11,6 @@ mod common;
 use common::*;
 use std::path::PathBuf;
 
-fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
-    elaborate_src4(name, src, true)
-}
-
 fn elaborate_src4(name: &str, src: &str, four_state: bool) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)

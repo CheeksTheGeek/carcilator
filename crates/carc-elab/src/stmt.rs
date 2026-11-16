@@ -528,9 +528,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             WriteKind::ProcDeassign
         };
         self.b.write(p, z, kind);
-        if is_release {
-            self.release_redrive(t);
-        }
     }
 
     /// `wait_order (e0, e1, ...) [then] [else fail]` (LRM 15.5.4): wait for the events to trigger

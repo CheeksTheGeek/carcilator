@@ -692,8 +692,27 @@ pub fn qunpack(t: &[u64], v: &mut [u64], u: &mut [u64]) {
 
 /// Do the planes `v`, `u` (`K` limbs each) differ from the packed field `n` (`2K` limbs: value limbs, then unknown limbs)?
 /// The compare of `ne_all(&qpack(v, u), &n)` without building the packed copy (lane v9-calperf2).
-#[inline]
+///
+/// Up to 1024 bits per plane it is the XOR-OR fold over the limbs (a constant `k` after inlining: unrolled and
+/// vectorised), not two libc `bcmp` calls (v9-vtx: Vortex saxpy made 70 M `bcmp` calls of 64 bytes from here, 53 % of
+/// its libc compares at ~19 cycles each). `ne_pl_bcmp` is the old form (`CARC_NO_NE_PL_INLINE=1` at generation).
+#[inline(always)]
 pub fn ne_pl(v: &[u64], u: &[u64], n: &[u64]) -> bool {
+    let k = v.len();
+    assert!(u.len() == k && n.len() == 2 * k);
+    if k > 16 {
+        return v != &n[..k] || u != &n[k..];
+    }
+    let mut d = 0u64;
+    for i in 0..k {
+        d |= (v[i] ^ n[i]) | (u[i] ^ n[k + i]);
+    }
+    d != 0
+}
+
+/// The slice-compare form of [`ne_pl`] (two `bcmp` calls).
+#[inline]
+pub fn ne_pl_bcmp(v: &[u64], u: &[u64], n: &[u64]) -> bool {
     let k = v.len();
     assert!(u.len() == k && n.len() == 2 * k);
     v != &n[..k] || u != &n[k..]
@@ -1842,4 +1861,35 @@ pub fn xb_verify_set<const N: usize>(xb: &[u8; N], bits: &[(usize, u8)], cx: u32
         cnt == cx,
         "xb counter invariant ({what}): counter {cx} but {cnt} bits set in the set {bits:?}"
     );
+}
+
+#[cfg(test)]
+mod ne_pl_tests {
+    use super::*;
+
+    /// The inline XOR-OR fold of `ne_pl` agrees with the slice compare (`ne_pl_bcmp`) for every limb count up to the
+    /// inline limit and past it, with a difference planted in each limb of each plane (and none).
+    #[test]
+    fn ne_pl_matches_the_slice_compare_at_every_limb() {
+        for k in 1..=20usize {
+            let v: Vec<u64> = (0..k)
+                .map(|i| 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(i as u64 + 1))
+                .collect();
+            let u: Vec<u64> = (0..k)
+                .map(|i| 0xc2b2_ae3d_27d4_eb4fu64.wrapping_mul(i as u64 + 3))
+                .collect();
+            let mut n: Vec<u64> = v.iter().chain(u.iter()).copied().collect();
+            assert!(!ne_pl(&v, &u, &n) && !ne_pl_bcmp(&v, &u, &n), "k={k} equal");
+            for pos in 0..2 * k {
+                for bit in [0, 31, 63] {
+                    n[pos] ^= 1u64 << bit;
+                    assert!(
+                        ne_pl(&v, &u, &n) && ne_pl_bcmp(&v, &u, &n),
+                        "k={k} pos={pos} bit={bit}"
+                    );
+                    n[pos] ^= 1u64 << bit;
+                }
+            }
+        }
+    }
 }

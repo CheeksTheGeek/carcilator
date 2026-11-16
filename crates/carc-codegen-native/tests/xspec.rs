@@ -5713,6 +5713,7 @@ fn constant_control_loops_over_four_state_integer_counters_unroll() {
     let n = carc_codegen_native::unroll_const_loops(&mut d, &cfg);
     carc_ir::verify(&d).expect("rewritten design verifies");
     let got = run_generated(&d, name);
+    let merged_len = last_source().len();
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert!(
         got.1.contains('x') || got.1.contains('z'),
@@ -5722,5 +5723,19 @@ fn constant_control_loops_over_four_state_integer_counters_unroll() {
     assert!(
         n >= n_off + 1,
         "the tree loops are not unrolled ({n} bodies, {n_off} with the switch)"
+    );
+    // the unrolled bit copies `slice[j] = INPUT[i * W + j]` are merged into word copies: the same output from a much smaller body
+    // (`CARC_NO_UNROLL_MERGE=1` keeps the 288 single-bit copies)
+    let mut d_nm = elaborate_with(&path, true, false);
+    unsafe { std::env::set_var("CARC_NO_UNROLL_MERGE", "1") };
+    let n_nm = carc_codegen_native::unroll_const_loops(&mut d_nm, &cfg);
+    let got_nm = run_generated(&d_nm, "gnet_tree4s_nomerge");
+    let unmerged_len = last_source().len();
+    unsafe { std::env::remove_var("CARC_NO_UNROLL_MERGE") };
+    assert_eq!(n, n_nm, "the merge must not change which bodies unroll here");
+    assert_eq!(want, got_nm, "{name}: unmerged native differs from the interpreter");
+    assert!(
+        merged_len + 2000 < unmerged_len,
+        "the bit copies are not merged ({merged_len} bytes of source merged, {unmerged_len} unmerged)"
     );
 }

@@ -15,7 +15,7 @@ instruction count (1.1-1.6x) times lower IPC (front end: the executed footprint)
 | build | instr G | cycles G | vs our 2s |
 |---|---:|---:|---:|
 | ours `--two-state` | 81.9 | 20.4 | 1.00 |
-| ours LRM, RF RAM `'x` replaced by 0 (no X anywhere; measurement only) | 116.1 | 32.7 | 1.60 |
+| ours LRM, RF RAM `'x` replaced by 0 ("no-X"; measurement only -- **correction (v9-xclus): ~171 X-present bits still persist** from never-written `ram.mem` / `rf_ram.memory`, undriven wb nets and `pc_adr`; clusters 0/6/8/11 stay slow) | 116.1 | 32.7 | 1.60 |
 | **Verilator** | 107.9 | 32.0 | 1.56 |
 | ours LRM default | 156.3 | 48.1 | 2.36 |
 | ours LRM `--x-initial 0` | 158.6 | 48.4 | same as LRM: the X is not initial-value X |
@@ -77,5 +77,13 @@ Fixture: Servant qerv builds in ~13 s (`tools/bench/rtlmeter_carc.py Servant:qer
    1x1 **1267** units, plus 278 "system function with a four-state result"; EH1 85. They run the four-state body on
    every evaluation whether or not anything is X (BaseJump `'X` defaults). Also BP 1118 "cannot leave its fast body:
    may read" and 356 / EH1 260 "writes a place that is not a variable or a local". -> v9-xconst.
-3. Every fast-body store carries an X-clear test (`if xbc(s, N) { s.qxN = 0 }`): Servant 319 sites, EH1 10 389.
-   -> v9-xclus.
+3. ~~Every fast-body store carries an X-clear test~~ **Correction (v9-xclus):** the 319 `xbc` sites are in `u0_N_f` bodies
+   that run only inside the slow `dc<N>_x` paths; the cluster fast path already has them stripped (`strip_xmarks`). < 0.3 G.
+4. `static_eval` +2.1 G on no-X Servant is the NBA shadow group copy (`s.nv = s.qv` for 28 variables + two multi-word
+   guards per edge) -- the same defect as 1 (v9-xclus, `CARC_DQ_WHY=1` prints why `plan_dq` drops each target: "cfg
+   read-after-store" for 20+). Fixing 1 should remove ~6 G (ccm + crun nv writes + static_eval copy).
+5. Comb clusters: the X-free fast path is already two-state-like (~45 instr/run vs ~70 for 2s, but 1.7x more runs from
+   `XCLUSTER_STEPS=12`); larger clusters lose because more of them contain a reader of a persistent X bit (32 steps:
+   64 % slow runs vs 32 % at 12). Remaining ~12 G is spread 1-2 % items. Lever: put the units that read statically
+   X-prone variables (RAM read data of never-written RAM, undriven nets, X/Z constants) in their own small clusters and
+   the rest in large ones -- a static form of the `CARC_XLIVE` profile split.

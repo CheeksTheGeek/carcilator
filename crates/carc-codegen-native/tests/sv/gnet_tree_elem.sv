@@ -86,10 +86,14 @@ module obe(input [7:0] d, output reg [7:0] o);
 endmodule
 
 // the array is named hierarchically by the test bench: its stores stay
+// (`m` and `a6` are the variables 5 and 6 of this module, like `input_array` and `temp_array` of the tree: a hierarchical name must keep
+// only its own module's variable)
 module hr(input [7:0] d);
+  reg [7:0] a1, a2, a3, a4;
   reg [7:0] m [3:0];
+  reg [7:0] a6;
   integer i;
-  always @(d) for (i = 0; i < 4; i = i + 1) m[i] = d - i[7:0];
+  always @(d) begin a1 = d; a2 = ~d; a3 = d; a4 = d; a6 = d + 8'd9; for (i = 0; i < 4; i = i + 1) m[i] = d - i[7:0]; end
 endmodule
 
 // a loop whose trip count depends on data stays a loop
@@ -138,7 +142,7 @@ module tb;
       if (t == 17) d = {d[7:1], 1'bx};
       if (t == 21) s = 2'bx1;
       if (t == 30) s = 2'b1z;
-      #1 $display("%0d %h %h %h | %h %h %h %h %h | %h %h %h | %h %h %h", t, o0, o1, a, d, r_o, p_o, d_o, d_p, d_q, ob_o, oe_o, u_hr.m[0], u_hr.m[1], u_hr.m[3]);
+      #1 $display("%0d %h %h %h | %h %h %h %h %h | %h %h %h | %h %h %h %h", t, o0, o1, a, d, r_o, p_o, d_o, d_p, d_q, ob_o, oe_o, u_hr.m[0], u_hr.m[1], u_hr.m[3], u_hr.a6);
     end
     $finish;
   end

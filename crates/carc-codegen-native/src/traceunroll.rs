@@ -86,7 +86,7 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
     let drop_ok = cfg.elem_fwd && cfg.drop_dead_elems && !cfg.observable;
     let Design { types, defs, .. } = d;
     let mut n = 0;
-    for def in defs.iter_mut() {
+    for (di, def) in defs.iter_mut().enumerate() {
         let mut rewritten: Vec<carc_ir::BodyId> = Vec::new();
         let comb = comb_env && def.four_state;
         let var_ty: Vec<TypeId> = def.vars.iter().map(|v| v.ty).collect();
@@ -173,7 +173,7 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
             }
         }
         if drop_ok && !rewritten.is_empty() {
-            drop_dead_element_stores(types, def, &hier_vars, &rewritten);
+            drop_dead_element_stores(types, def, di, &hier_vars, &rewritten);
         }
     }
     n
@@ -211,19 +211,41 @@ fn place_roots<'a>(p: &'a Place, out: &mut Vec<&'a Place>) {
     }
 }
 
-/// Indices of the variables that some hierarchical place of the design names.
-fn hier_referenced_vars(d: &Design) -> HashSet<usize> {
-    let mut out = HashSet::new();
-    let mut note = |p: &Place| {
-        let mut roots = Vec::new();
-        place_roots(p, &mut roots);
-        for r in roots {
-            if let Place::Hier(_, v) = r {
-                out.insert(v.index());
+/// The instance a hierarchical path names, from instance `at`.
+fn resolve_hier(d: &Design, at: carc_ir::InstId, p: &carc_ir::HierPath) -> Option<carc_ir::InstId> {
+    let mut cur = match p.root {
+        carc_ir::HierRoot::Up(n) => {
+            let mut c = at;
+            for _ in 0..n {
+                c = d.insts[c].parent?;
             }
+            c
         }
+        carc_ir::HierRoot::Top(k) => *d.tops.get(k as usize)?,
     };
-    for def in d.defs.iter() {
+    for &s in &p.steps {
+        cur = *d.insts[cur].children.get(s as usize)?;
+    }
+    Some(cur)
+}
+
+/// `(definition index, variable index)` of every variable that some hierarchical place of the design names: each hierarchical place of
+/// a body is resolved from every instance of the definition that owns the body (a hierarchical name in one module must not keep
+/// the arrays of every other module that happens to have a variable with the same index), and an inout/ref port binding names its
+/// target.
+fn hier_referenced_vars(d: &Design) -> HashSet<(usize, usize)> {
+    let mut out = HashSet::new();
+    let mut by_def: Vec<Vec<(carc_ir::HierPath, VarId)>> = vec![Vec::new(); d.defs.len()];
+    for (di, def) in d.defs.iter_enumerated() {
+        let mut note = |p: &Place| {
+            let mut roots = Vec::new();
+            place_roots(p, &mut roots);
+            for r in roots {
+                if let Place::Hier(path, v) = r {
+                    by_def[di.index()].push((path.clone(), *v));
+                }
+            }
+        };
         for body in def.bodies.iter() {
             for blk in body.blocks.iter() {
                 for &v in &blk.ops {
@@ -237,6 +259,23 @@ fn hier_referenced_vars(d: &Design) -> HashSet<usize> {
         for p in def.procs.iter() {
             if let Sensitivity::Explicit(e) = &p.sens {
                 e.terms.iter().for_each(|t| note(&t.place));
+            }
+        }
+        by_def[di.index()]
+            .sort_by(|a, b| (a.1.index(), &a.0.steps).cmp(&(b.1.index(), &b.0.steps)));
+        by_def[di.index()].dedup();
+    }
+    for (ii, inst) in d.insts.iter_enumerated() {
+        for (path, v) in &by_def[inst.def.index()] {
+            if let Some(t) = resolve_hier(d, ii, path) {
+                out.insert((d.insts[t].def.index(), v.index()));
+            }
+        }
+        for pb in inst.ports.iter() {
+            if let carc_ir::PortBinding::Alias { target, .. } = pb
+                && let Some(t) = resolve_hier(d, ii, &target.path)
+            {
+                out.insert((d.insts[t].def.index(), target.var.index()));
             }
         }
     }
@@ -278,7 +317,8 @@ fn static_elem(
 fn drop_dead_element_stores(
     types: &mut TypeTable,
     def: &mut carc_ir::Definition,
-    hier_vars: &HashSet<usize>,
+    def_index: usize,
+    hier_vars: &HashSet<(usize, usize)>,
     rewritten: &[carc_ir::BodyId],
 ) {
     let nv = def.vars.len();
@@ -292,7 +332,7 @@ fn drop_dead_element_stores(
                 && !v.attrs.public_rd
                 && !v.attrs.forceable
                 && !v.attrs.proc_tri
-                && !hier_vars.contains(&i)
+                && !hier_vars.contains(&(def_index, i))
                 && matches!(types.get(v.ty), Type::Unpacked { .. })
         })
         .collect();

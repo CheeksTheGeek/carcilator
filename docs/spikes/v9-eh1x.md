@@ -42,5 +42,18 @@ Candidate origins in the LSU (not yet probed, RTL):
 * `stbuf_data_vld` (`rvdffsc`, line 222) and `buf_state` flops.
 Neither "unreset flop (LRM 6.8, consumed first here)" nor "our operator bug" is decided yet: the origin flop/operator is below `lsu_store_stall_any`.
 
-## Next step (needs a build, budget exhausted here)
-One build with probes on `lsu` (`rvtop.veer.lsu`): `lsu_stbuf_full_any, lsu_bus_buffer_full_any, stbuf_specvld_any, stbuf_numvld_any, stbuf_specvld_dc1/2/3, stbuf_data_vld, ldst_dual_dc1..3, lsu_pkt_dc1..5 (whole), lsu_addr_dc1..3, buf_numvld_any, buf_state, ibuf_valid, obuf_valid, ldst_dual_dc1`, plus `rvtop.veer.dec.gpr` x3 (the `sw x0,0(x3)`: gp is read by the next instruction, an unreset register file entry would be X in four-state and 0 in RTLMeter's two-state top) and a start window. Reuse the p6 Vsim layout recipe: no `$dumpvars`/`$test$plusargs` per-cycle blocks in the tb (they switch the build to the slow trace layout).
+## Step 3 (v9-eh1x2, continued): origin found, LRM decision (a)
+Builds ~65 s each (p7 lsu/gpr/bus probes, p8 stbuf probes, p9 DCCM probes, fix = testbench fix). Probes: `L`/`M`/`N` lines of `tools/bench/v9/EH1x_probe_tb_top.sv`.
+
+Full X chain, origin first (cycle = tb cycleCnt):
+1. **Origin: a DCCM load of an unwritten SRAM word.** At 6541134 a load (`lsu_pkt_dc2.load`) at address `f00415dc` (bank 7, row 0xae) reads `rvtop.mem.Gen_dccm_enable.dccm.mem_bank[7].dccm_bank.ram_core[0xae]` = all X. The DCCM pre-load (`DCCM pre-load from f0040000 to f00415c0`) stops 28 bytes earlier, and nothing ever wrote that word. RTL: `mem_lib.sv` `ram_2048x39`: `reg [38:0] ram_core [2047:0]` has no initialiser (4-state variable, X until written, LRM 6.8) and `Q <= ram_core[ADR]`. RTLMeter's two-state Verilator top gives it 0 (data 0 / ECC 0 is a valid codeword, and the tb's own `preload_dccm` writes `data == 0 ? 0 : {ecc,data}`).
+2. 6541135-36: `dccm_bank_dout`/`dccm_rd_data_lo` X -> `dccm_data_lo_dc3`/`dccm_data_ecc_lo_dc3` X (`lsu_dccm_ctl.sv` 164-191) -> `single_ecc_error_lo_dc3` X (`lsu_ecc.sv` 147-151) at 6541136 -> `load_stbuf_reqvld_dc3` X (`lsu.sv` 309: `... & lsu_single_ecc_error_dc3 ...`) -> `ldst_stbuf_reqvld_dc3` X (`lsu_stbuf.sv` 201-202), `stbuf_wr_en[5]` X (207), `WrPtr`/`WrPtrPlus1` X (262-263).
+3. 6541137: `stbuf_data_vld[5]` X (`rvdffsc`, `lsu_stbuf.sv` 222; `beh_lib.sv` 70) -> `stbuf_numvld_any`/`stbuf_specvld_any` X (269-279) -> `lsu_stbuf_full_any`/`lsu_stbuf_empty_any` X (281-282) -> `lsu_store_stall_any` X (`lsu.sv` 277), `lsu_idle` X at 6541139 (293). (`stbuf_reset`, `RdPtr`, `lsu_commit_any` follow at 6541139-40.)
+4. 6541142-43: `i0_store_stall_d` -> `i0_block_d` -> `dec_i0_decode_d`/`dec_i1_decode_d` X (`dec_decode_ctl.sv` 1285/1328/1399/1405), `dec_ib*_valid_eff_d` X (1408-09).
+5. 6541143-49: aligner / `ifu_fb_consume` / `ifu_ifc_ctl` X (step 1 above), `ifc_fetch_req_f2` X; the mailbox 0xff store never completes, sim hangs.
+(`rvtop.veer.dec.arf.gpr_out[1][*]` is X only because GPR_BANKS=1 makes index 1 out of range; gp x3 in bank 0 is known, so the earlier gp guess was wrong.)
+
+Decision (a): unreset state (`ram_core`) holding X since time 0, first consumed here -> LRM-correct (6.8), not our bug (the probes show the same value in the DCCM array; no operator produced X from known inputs). Testbench-copy fix `tools/bench/v9/EH1_tb_top_dccminit.sv` = `EH1_tb_top.sv` + a zero fill of the 8 DCCM `ram_core` banks at the start of `preload_dccm` (what the two-state Verilator top does implicitly).
+
+Result with the fix (native, LRM default, nothing else changed): cmark_iccm `+iterations=29` (asic) PASS, minstret 8089033, mcycle 6541151, 47 s = Verilator exactly. `+iterations=50` (default config) PASS, minstret 13934771, mcycle 11267515, 81 s = Verilator exactly (Verilator: 95.7 s).
+Lesson: the other sweep hangs of the same pattern (Servant `phil`, EH1 asic) should be re-checked for an unwritten memory read the same way (probe the first X backwards; RTLMeter two-state makes it invisible). Lesson for probes: a `$dumpvars`/per-cycle `$test$plusargs` in the tb switches the build to the slow trace layout.

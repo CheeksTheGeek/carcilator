@@ -1237,6 +1237,29 @@ pub(crate) enum XSpan {
 /// run-time index; the entry of the unit tests the array's bit, as before lane v9-xcen.
 fn xarr_elem_on() -> bool {
     std::env::var_os("CARC_NO_XARR_ELEM").is_none()
+        && XARR_ELEM_OK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static XARR_ELEM_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The rule of [`xarr_elem_on`] applies to a design of at most `CARC_XARR_ELEM_MAX` units (default 19 500; the last schedule of the
+/// design sets it). The element test swaps the predictable "the array has an unknown element: take the four-state body" for a
+/// branch that follows the data: Vortex mini (17 061 units, register files and cache RAMs whose reads mostly select known
+/// words) gains 13 %, BlackParrot 1x1 (21 736 units, 1 177 such readers of 64-word RAMs) loses 1.6-2.6 % of its cycles to 7 %
+/// more branch misses although it runs 0.8 % fewer instructions. The limit is the middle of that gap; it stands for a measure
+/// of the readers' hit rate that a generator has not.
+pub(crate) fn set_xarr_elem_units(total: usize) {
+    let max = std::env::var("CARC_XARR_ELEM_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(19_500usize);
+    XARR_ELEM_OK.store(total <= max, std::sync::atomic::Ordering::Relaxed);
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: element tests of dynamic array reads: {} ({total} units, limit {max})",
+            total <= max
+        );
+    }
 }
 
 thread_local! {

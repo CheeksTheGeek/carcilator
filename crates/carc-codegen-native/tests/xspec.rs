@@ -1511,17 +1511,29 @@ fn testbench_stores_into_four_state_arrays_set_their_bit() {
 /// The design `name` run natively with a rule of the per-array X bit broken (`CARC_XARR_UNSAFE`, generation time,
 /// unsound): it must differ from the interpreter, else the reducer cannot see the rule.
 fn broken_xarr_rule(name: &str, rule: &str, x0: bool) {
+    broken_xarr_rule_with(name, rule, x0, &[]);
+}
+
+fn broken_xarr_rule_with(name: &str, rule: &str, x0: bool, set: &[(&str, &str)]) {
     let _env = env_lock();
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe {
         std::env::remove_var("CARC_XB_CHECK");
         std::env::set_var("CARC_XARR_UNSAFE", rule);
+        for (k, v) in set {
+            std::env::set_var(k, v);
+        }
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let d = elaborate_with(&path, true, x0);
     let want = interp_x(&d);
     let got = run_generated(&d, &format!("{name}_no_{rule}"));
-    unsafe { std::env::remove_var("CARC_XARR_UNSAFE") };
+    unsafe {
+        std::env::remove_var("CARC_XARR_UNSAFE");
+        for (k, _) in set {
+            std::env::remove_var(k);
+        }
+    }
     assert_ne!(
         want, got,
         "breaking the `{rule}` rule changed nothing: the reducer cannot see it"
@@ -1540,7 +1552,14 @@ fn without_setting_the_bit_on_a_testbench_store_the_event_reducer_fails() {
 
 #[test]
 fn a_rescan_that_clears_without_looking_fails_the_wide_ram_reducer() {
-    broken_xarr_rule("xarr_wide_ram", "blind", false);
+    // the rescan runs from the four-state bodies the array's bit sends readers to; with the element tests of lane v9-xcen the readers of
+    // a known element no longer enter them, so the rule is seen with the entry test of the bit (`CARC_NO_XARR_ELEM=1`)
+    broken_xarr_rule_with(
+        "xarr_wide_ram",
+        "blind",
+        false,
+        &[("CARC_NO_XARR_ELEM", "1")],
+    );
 }
 
 /// lane v8-xtwin: the fast body of a four-state unit reads a wide variable in place, as the two-state emitter does, instead of

@@ -2185,6 +2185,7 @@ fn plan_with(
         statics.extend_from_slice(&g.units);
     }
     crate::LAST_DYNAMIC.with(|c| c.set(sch.counts().0));
+    crate::fast::set_xarr_elem_units(sch.counts().1);
     if std::env::var_os("CARC_NATIVE_LOG").is_some()
         || std::env::var_os("CARC_SCHED_DEBUG").is_some()
     {

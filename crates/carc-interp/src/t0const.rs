@@ -290,6 +290,14 @@ pub fn time0_edge_cells(d: &Design, an: &Analysis) -> Vec<(usize, usize, u8)> {
     out.sort_unstable();
     out.dedup();
     if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        for (i, v, b) in out.iter().take(12) {
+            let inst = &d.insts[carc_ir::InstId::new(*i)];
+            eprintln!(
+                "carc-native:   t0 const net {}.{} = {b}",
+                inst.name.as_str(),
+                d.defs[inst.def].vars[carc_ir::VarId::new(*v)].name.as_str()
+            );
+        }
         eprintln!(
             "carc-native: time-0 constant-net edges (v9-t0e): {terms} edge controls fire ({} distinct nets); {edge_terms} edge terms on settled-constant nets",
             out.len()

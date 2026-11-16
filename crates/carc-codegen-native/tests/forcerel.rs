@@ -296,3 +296,96 @@ endmodule
         &["a f0", "b 06"],
     );
 }
+
+/// LRM 10.6.2 (lane v9-acrel): a variable written by an `always_comb` keeps the released value
+/// until the always_comb next runs, i.e. until one of its inputs changes; a clock edge that
+/// changes none of them must not recompute it.
+const ACREL_CHILD: &str = r#"
+module ch(input clk, output logic [7:0] q);
+  logic [7:0] c = 8'd1;
+  always_ff @(posedge clk) c <= c + 1;
+  assign q = c;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] m = 8'd3, k, q;
+  always_comb k = m + 1;
+  ch u(clk, q);
+  initial begin
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 $display("r: a k=%h", k);
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: b k=%h q=%h", k, q);
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: c k=%h", k);
+    TAIL
+    $finish;
+  end
+endmodule
+"#;
+
+#[test]
+fn released_always_comb_holds_across_clock_with_child_flop() {
+    check(
+        "acrel_child",
+        &ACREL_CHILD.replace("TAIL", ""),
+        &["a k=aa", "b k=aa q=02", "c k=aa"],
+    );
+}
+
+#[test]
+fn released_always_comb_recomputes_when_input_changes() {
+    check(
+        "acrel_child_m",
+        &ACREL_CHILD.replace("TAIL", "#1 m = 8'd9; #1 $display(\"r: d k=%h\", k);"),
+        &["a k=aa", "b k=aa q=02", "c k=aa", "d k=0a"],
+    );
+}
+
+#[test]
+fn released_always_comb_holds_across_clock_without_child() {
+    check(
+        "acrel_nochild",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] m = 8'd3, k;
+  always_comb k = m + 1;
+  initial begin
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a k=%h", k);
+    #1 m = 8'd5; #1 $display("r: b k=%h", k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa", "b k=06"],
+    );
+}
+
+#[test]
+fn released_always_comb_holds_across_clock_with_flop_in_same_module() {
+    check(
+        "acrel_same",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] m = 8'd3, k, c = 8'd0;
+  always_comb k = m + 1;
+  always_ff @(posedge clk) c <= c + 1;
+  initial begin
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a k=%h c=%h", k, c);
+    #1 m = 8'd5; #1 $display("r: b k=%h", k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa c=01", "b k=06"],
+    );
+}

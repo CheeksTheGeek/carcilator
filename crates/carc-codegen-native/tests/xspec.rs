@@ -4932,11 +4932,11 @@ fn part_selects_and_stores_of_a_wide_variable_in_a_shared_body_take_the_window_f
     );
     assert!(got.1.contains('x') && got.1.contains("n=67"), "{}", got.1);
     assert!(
-        on.contains("qp::qput_pr(") && on.contains("qp::qsel_pr::<"),
+        on.contains("qp::qput_pr") && on.contains("qp::qsel_pr::<"),
         "the shared body takes the window forms"
     );
     assert!(
-        !off.contains("qput_pr(") && !off.contains("qsel_pr::<"),
+        !off.contains("qput_pr") && !off.contains("qsel_pr::<"),
         "the switch leaves the limb forms"
     );
 }

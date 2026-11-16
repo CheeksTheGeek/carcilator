@@ -4896,6 +4896,51 @@ fn the_entry_tick_of_an_array_reader_is_inline_and_made_by_the_wrapper_of_a_shar
     );
 }
 
+/// Lane v9-xplane: a part select or store of a split wide variable in a shared body has a run-time offset, and calls the window
+/// forms of the runtime (`qsel_pr`, `qput_pr`: one 8-byte load or load-modify-store per plane); `CARC_NO_XPLANE=1` (generation
+/// time) leaves the limb forms. Five instances of one module store 5 bits and 2 bits of a 192-bit variable at offsets that are
+/// aligned, straddle a limb, sit at the very end of the variable (the window is clamped) and select from bits that stay X: native
+/// equals the interpreter with `CARC_XB_CHECK=1` with the change and without it, the source holds `qput_pr` / `qsel_pr` only with it.
+#[test]
+fn part_selects_and_stores_of_a_wide_variable_in_a_shared_body_take_the_window_forms() {
+    let _env = env_lock();
+    let name = "xspec_xplane";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
+        std::env::set_var("CARC_SSHARE_S_MIN", "0");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_XPLANE", "1") };
+    let got_off = run_generated(&d, "xspec_xplane_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_XPLANE");
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::remove_var("CARC_SSHARE_S_MIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains('x') && got.1.contains("n=67"), "{}", got.1);
+    assert!(
+        on.contains("qp::qput_pr(") && on.contains("qp::qsel_pr::<"),
+        "the shared body takes the window forms"
+    );
+    assert!(
+        !off.contains("qput_pr(") && !off.contains("qsel_pr::<"),
+        "the switch leaves the limb forms"
+    );
+}
+
 /// Lane v9-c906hot: the clocked arms `cra<w>_<b>` of the instances of one module are one function `shc<K>(s, k, &T, &K, &C)` too: the
 /// fields, the words of the bitmaps (`s.xb[N]`, `s.dm[N]`, `s.cm[N]`, `s.qp[N]`, `xbw(&s.xb, N)`), the constants and the unit called of
 /// each instance sit in tables (XuanTie-C906: 908 arms, 484 of them shared in 67 functions; the executed footprint of the arms

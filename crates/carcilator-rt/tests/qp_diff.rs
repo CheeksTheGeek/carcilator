@@ -665,6 +665,67 @@ fn plane_selects_and_stores_equal_the_bitvec_ones() {
     nested::<L<3>, u64, 130, 64, 200>(&mut r);
 }
 
+/// Lane v9-xplane: the run-time-offset selects and stores (`qsel_pr`, `qput_pr`, `qput_prc`: one 8-byte window per
+/// plane) equal the limb ones (`qsel_pl`, `qput_pl`, `qput_plc`) at EVERY offset from before the variable to past its end,
+/// for fields of 1 to 64 bits (57 is the largest window, 58 and 64 take the limb path), planes of 1 to 8 limbs, and
+/// stores that leave the other bits and the other plane exactly as they were.
+#[test]
+fn runtime_offset_plane_selects_and_stores_equal_the_limb_ones() {
+    use carcilator_rt::native::qp::{qput_pl, qput_plc, qput_pr, qput_prc, qsel_pl, qsel_pr};
+    fn planes(b: &BitVec) -> (Vec<u64>, Vec<u64>) {
+        let k = b.width().div_ceil(64) as usize;
+        let (mut v, mut u) = (vec![0u64; k], vec![0u64; k]);
+        for (i, x) in b.val_plane().iter().enumerate().take(k) {
+            v[i] = *x;
+        }
+        for (i, x) in b.unk_plane().iter().enumerate().take(k) {
+            u[i] = *x;
+        }
+        (v, u)
+    }
+    fn one<P: Pl, const W2: u32, const W: u32>(r: &mut Rng) {
+        for _ in 0..3 {
+            let ba = rand_bv(r, W);
+            let (v0, u0) = planes(&ba);
+            for lsb in -i64::from(W2) - 3..i64::from(W) + 3 {
+                let a = qsel_pr::<P, W2>(&v0, &u0, W, lsb);
+                let b = qsel_pl::<P, W2>(&v0, &u0, W, lsb);
+                assert_eq!(a.to_bv(), b.to_bv(), "qsel_pr W={W} W2={W2} lsb={lsb}");
+                assert_eq!((a.v, a.u), (b.v, b.u), "qsel_pr planes W={W} W2={W2} lsb={lsb}");
+                let q = Qn::<P, W2>::from_bv(&rand_bv(r, W2));
+                let (mut v1, mut u1) = (v0.clone(), u0.clone());
+                let (mut v2, mut u2) = (v0.clone(), u0.clone());
+                let (mut v3, mut u3) = (v0.clone(), u0.clone());
+                let (mut v4, mut u4) = (v0.clone(), u0.clone());
+                let f1 = qput_pr::<P, W2>(&mut v1, &mut u1, W, lsb, q);
+                let f2 = qput_pl::<P, W2>(&mut v2, &mut u2, W, lsb, q);
+                assert_eq!((f1, &v1, &u1), (f2, &v2, &u2), "qput_pr W={W} W2={W2} lsb={lsb}");
+                let c1 = qput_prc::<P, W2>(&mut v3, &mut u3, W, lsb, q);
+                let c2 = qput_plc::<P, W2>(&mut v4, &mut u4, W, lsb, q);
+                assert_eq!((c1, &v3, &u3), (c2, &v4, &u4), "qput_prc W={W} W2={W2} lsb={lsb}");
+            }
+        }
+    }
+    let mut r = Rng(0x51ed_270b_a1b3_f00d);
+    for _ in 0..4 {
+        one::<u8, 1, 64>(&mut r);
+        one::<u8, 1, 65>(&mut r);
+        one::<u8, 2, 448>(&mut r);
+        one::<u8, 5, 73>(&mut r);
+        one::<u8, 8, 128>(&mut r);
+        one::<u16, 12, 200>(&mut r);
+        one::<u32, 32, 96>(&mut r);
+        one::<u64, 33, 64>(&mut r);
+        one::<u64, 57, 64>(&mut r);
+        one::<u64, 57, 193>(&mut r);
+        one::<u64, 57, 448>(&mut r);
+        one::<u64, 58, 130>(&mut r);
+        one::<u64, 64, 130>(&mut r);
+        one::<u128, 71, 284>(&mut r);
+        one::<u128, 1, 1024>(&mut r);
+    }
+}
+
 /// Lane v9-opx: `bin_bv` (power), `un_bv` and `case_range` compute known operands of at most 128 bits in machine words;
 /// the result is what `ops::bin` / `ops::un` / `ops::case_range` give on the vectors, over operands of different
 /// widths and result widths (all of 0, 1, X, Z in every position, signed and unsigned, negative exponents, a zero base).

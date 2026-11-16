@@ -1611,6 +1611,124 @@ fn qput_pl_slow<P: Pl, const WP: u32>(
     unk
 }
 
+// ---- runtime-offset selects and stores on the planes of a split wide variable (lane v9-xplane) -----------------------
+//
+// The bodies shared between units (`shs<K>`, `sshare`) read their offsets from a table, so the offset of a part select
+// or store is a run-time value: the limb index, the shift, the "does the field straddle two limbs" branch and the second
+// limb of `qsel_pl` / `qput_pl` are real instructions (about 35 and 55 per access, 61 % of the one-hot encoder bodies
+// that are 8 % of BlackParrot 1x1's instructions). A field of at most 57 bits always lies in one 8-byte window that starts
+// at the byte of its first bit (`lsb >> 3`, at most 7 bits of shift) or, near the end of the variable, at its last 8
+// bytes: one unaligned load and one shift per plane, one load-modify-store per plane for a store, no branch.
+
+/// Largest field (bits) that one 8-byte window holds from any starting bit.
+const WIN_MAX: u32 = 57;
+
+/// Byte index and bit shift of the 8-byte window of the plane `p` (`>= 1` limbs) that holds the bit `lsb` and the bits above
+/// it up to the end of the field: `shift + width <= 64` whenever `lsb + width` is inside the plane.
+#[inline(always)]
+fn win(p: &[u64], lsb: usize) -> (usize, u32) {
+    let i = (lsb >> 3).min(p.len() * 8 - 8);
+    (i, (lsb - 8 * i) as u32)
+}
+
+#[inline(always)]
+fn win_rd(p: &[u64], i: usize) -> u64 {
+    debug_assert!(i + 8 <= p.len() * 8);
+    // SAFETY: `win` gives `i <= p.len() * 8 - 8`, so the 8 bytes at `i` are inside the plane; the read may be unaligned.
+    unsafe { u64::from_le(p.as_ptr().cast::<u8>().add(i).cast::<u64>().read_unaligned()) }
+}
+
+#[inline(always)]
+fn win_wr(p: &mut [u64], i: usize, x: u64) {
+    debug_assert!(i + 8 <= p.len() * 8);
+    // SAFETY: as in `win_rd`.
+    unsafe {
+        p.as_mut_ptr()
+            .cast::<u8>()
+            .add(i)
+            .cast::<u64>()
+            .write_unaligned(x.to_le());
+    }
+}
+
+/// [`qsel_pl`] for an offset that is a run-time value: the same result (a field of at most 57 bits on a little-endian host
+/// is one window load and shift per plane; anything else is `qsel_pl`).
+#[inline(always)]
+pub fn qsel_pr<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
+    if cfg!(target_endian = "little")
+        && W2 > 0
+        && W2 <= WIN_MAX
+        && lsb >= 0
+        && lsb as u64 + u64::from(W2) <= u64::from(qw)
+    {
+        assert!(u.len() == v.len() && v.len() * 64 >= qw as usize);
+        let (i, sh) = win(v, lsb as usize);
+        let m = (1u64 << W2) - 1;
+        Qn::<U, W2>::raw(
+            U::from_two((win_rd(v, i) >> sh) & m, 0),
+            U::from_two((win_rd(u, i) >> sh) & m, 0),
+        )
+    } else {
+        qsel_pl::<U, W2>(v, u, qw, lsb)
+    }
+}
+
+/// [`qput_pl`] for an offset that is a run-time value (see [`qsel_pr`]).
+#[inline(always)]
+pub fn qput_pr<P: Pl, const WP: u32>(
+    v: &mut [u64],
+    u: &mut [u64],
+    qw: u32,
+    lsb: i64,
+    q: Qn<P, WP>,
+) -> bool {
+    if cfg!(target_endian = "little")
+        && WP > 0
+        && WP <= WIN_MAX
+        && lsb >= 0
+        && lsb as u64 + u64::from(WP) <= u64::from(qw)
+    {
+        assert!(v.len() == u.len() && v.len() * 64 >= qw as usize);
+        let (i, sh) = win(v, lsb as usize);
+        let low = (1u64 << WP) - 1;
+        let m = low << sh;
+        win_wr(v, i, (win_rd(v, i) & !m) | ((q.v.limb(0) & low) << sh));
+        win_wr(u, i, (win_rd(u, i) & !m) | ((q.u.limb(0) & low) << sh));
+        !q.u.is_zero()
+    } else {
+        qput_pl::<P, WP>(v, u, qw, lsb, q)
+    }
+}
+
+/// [`qput_plc`] for an offset that is a run-time value (see [`qsel_pr`]).
+#[inline(always)]
+pub fn qput_prc<P: Pl, const WP: u32>(
+    v: &mut [u64],
+    u: &mut [u64],
+    qw: u32,
+    lsb: i64,
+    q: Qn<P, WP>,
+) -> (bool, bool) {
+    if cfg!(target_endian = "little")
+        && WP > 0
+        && WP <= WIN_MAX
+        && lsb >= 0
+        && lsb as u64 + u64::from(WP) <= u64::from(qw)
+    {
+        assert!(v.len() == u.len() && v.len() * 64 >= qw as usize);
+        let (i, sh) = win(v, lsb as usize);
+        let low = (1u64 << WP) - 1;
+        let m = low << sh;
+        win_wr(v, i, (win_rd(v, i) & !m) | ((q.v.limb(0) & low) << sh));
+        let old = win_rd(u, i);
+        let new = (old & !m) | ((q.u.limb(0) & low) << sh);
+        win_wr(u, i, new);
+        (!q.u.is_zero(), new != old)
+    } else {
+        qput_plc::<P, WP>(v, u, qw, lsb, q)
+    }
+}
+
 /// The element of a wide two-plane array (`N = 2K` limbs, logical width `qw`) that holds `q` at bit `lb` and zero in every
 /// other bit: the value of a queued non-blocking store (`qa_mask_w` is its mask). `lb` is inside the element.
 #[inline(always)]

@@ -47,6 +47,7 @@ mod prim;
 pub mod randinit;
 mod randomize;
 mod randseq;
+mod release_drive;
 mod sampled;
 mod sdf;
 mod specify;
@@ -299,6 +300,7 @@ pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptio
     let (mut d, msgs) = defs::elaborate(design, opts);
     sys::resolve_inline_c(&mut d, inline_rust);
     sys::resolve_systf(&mut d);
+    release_drive::run(&mut d);
     let mut located = false;
     for m in msgs {
         if let Some(i) = &m.diag {

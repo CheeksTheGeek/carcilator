@@ -1511,17 +1511,29 @@ fn testbench_stores_into_four_state_arrays_set_their_bit() {
 /// The design `name` run natively with a rule of the per-array X bit broken (`CARC_XARR_UNSAFE`, generation time,
 /// unsound): it must differ from the interpreter, else the reducer cannot see the rule.
 fn broken_xarr_rule(name: &str, rule: &str, x0: bool) {
+    broken_xarr_rule_with(name, rule, x0, &[]);
+}
+
+fn broken_xarr_rule_with(name: &str, rule: &str, x0: bool, set: &[(&str, &str)]) {
     let _env = env_lock();
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe {
         std::env::remove_var("CARC_XB_CHECK");
         std::env::set_var("CARC_XARR_UNSAFE", rule);
+        for (k, v) in set {
+            std::env::set_var(k, v);
+        }
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let d = elaborate_with(&path, true, x0);
     let want = interp_x(&d);
     let got = run_generated(&d, &format!("{name}_no_{rule}"));
-    unsafe { std::env::remove_var("CARC_XARR_UNSAFE") };
+    unsafe {
+        std::env::remove_var("CARC_XARR_UNSAFE");
+        for (k, _) in set {
+            std::env::remove_var(k);
+        }
+    }
     assert_ne!(
         want, got,
         "breaking the `{rule}` rule changed nothing: the reducer cannot see it"
@@ -1540,7 +1552,14 @@ fn without_setting_the_bit_on_a_testbench_store_the_event_reducer_fails() {
 
 #[test]
 fn a_rescan_that_clears_without_looking_fails_the_wide_ram_reducer() {
-    broken_xarr_rule("xarr_wide_ram", "blind", false);
+    // the rescan runs from the four-state bodies the array's bit sends readers to; with the element tests of lane v9-xcen the readers of
+    // a known element no longer enter them, so the rule is seen with the entry test of the bit (`CARC_NO_XARR_ELEM=1`)
+    broken_xarr_rule_with(
+        "xarr_wide_ram",
+        "blind",
+        false,
+        &[("CARC_NO_XARR_ELEM", "1")],
+    );
 }
 
 /// lane v8-xtwin: the fast body of a four-state unit reads a wide variable in place, as the two-state emitter does, instead of
@@ -5469,6 +5488,28 @@ fn the_units_of_an_arm_that_store_a_wide_variable_equal_the_interpreter() {
     run_with_switches("xspec_wsnap", "wsnap_off", &[("CARC_NO_WSNAP_HOIST", "1")]);
 }
 
+/// Lane v9-xcen: a unit that reads a four-state array at a run-time index tests the element it selects (the fast body leaves for the
+/// four-state body when that element has an unknown bit or the index is outside the array), not the array's bit at its entry: a
+/// reader of a known word takes its fast body although another word is X for ever (a register file, a cache's tag store). Native
+/// equals the interpreter with `CARC_XB_CHECK=1` through known, X-bit, unwritten and out-of-range elements; red with
+/// `CARC_NO_XARR_ELEM=1`.
+#[test]
+fn readers_of_a_dynamic_array_element_test_the_element_not_the_array() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_array_elem", "ae_on", &[]);
+    let chk = |s: &str| {
+        s.lines()
+            .filter(|l| l.contains("_s(s); return;") && l.contains(">> 32) as u64) == 0"))
+            .count()
+    };
+    assert!(
+        chk(&on) >= 2,
+        "no element test in the fast bodies of the readers"
+    );
+    let off = run_with_switches("xspec_array_elem", "ae_off", &[("CARC_NO_XARR_ELEM", "1")]);
+    assert_eq!(chk(&off), 0, "CARC_NO_XARR_ELEM=1 still tests the element");
+}
+
 /// LRM 6.8 / 23.3.3 (lane v9-nvz): the net behind a never-written `output reg` / `output logic` port reads x (the variable's
 /// value), not z (an undriven net).
 fn xz_check(hier: bool) {
@@ -5515,4 +5556,64 @@ fn a_net_behind_a_never_written_output_variable_reads_x_not_z() {
 #[test]
 fn a_net_behind_a_never_written_output_variable_reads_x_hierarchical() {
     xz_check(true);
+}
+
+/// Lane v9-dom: the variables only the non-deciding operand of an `&&`, `||`, `&` or `|` reads are tested in the fast body, when the
+/// other operand does not decide the result, not at the entry of the unit (LRM 11.4.7, 11.4.8). Native equals the interpreter with
+/// `CARC_XB_CHECK=1` for X on the non-deciding side, X on both sides and a known value that does not decide; the structural check
+/// (an operand test in the fast body, behind the deciding operand) exists only with `CARC_XDOM=1` (opt-in, see `docs/spikes/v9-dom.md`); the
+/// scalar variables of the scalar operands join with `CARC_XDOM_VARS=1`, the counters of the decision are off with `CARC_XDOM_STATIC=1`.
+#[test]
+fn a_deciding_operand_makes_the_other_operands_unknown_bits_irrelevant() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_dom", "dom_on", &[("CARC_XDOM", "1")]);
+    run_with_switches(
+        "xspec_dom",
+        "dom_vars",
+        &[("CARC_XDOM", "1"), ("CARC_XDOM_VARS", "1")],
+    );
+    run_with_switches(
+        "xspec_dom",
+        "dom_static",
+        &[
+            ("CARC_XDOM", "1"),
+            ("CARC_XDOM_STATIC", "1"),
+            ("CARC_XDOM_VARS", "1"),
+        ],
+    );
+    let chk = |s: &str| {
+        s.lines()
+            .filter(|l| {
+                l.contains(" != 0 { let dm = ")
+                    && l.contains("xdh(s, ")
+                    && l.contains("_s(s); return;")
+            })
+            .count()
+    };
+    assert!(
+        chk(&on) >= 4,
+        "no operand test behind a deciding operand in the fast bodies"
+    );
+    let off = run_with_switches("xspec_dom", "dom_off", &[]);
+    assert_eq!(
+        chk(&off),
+        0,
+        "a deciding operand is tested behind without CARC_XDOM=1"
+    );
+}
+
+/// Lane v9-dom (opt-in `CARC_XARR_ADAPT=1`, a negative experiment): an array decides at run time whether its element tests pay (`xdh` counts the reads that hit an unknown element
+/// and switches the array to the array-grain guard when too many do), instead of a threshold on the size of the design. Native equals
+/// the interpreter through the switch (`CARC_XB_CHECK=1`); the helper and the counters exist only without `CARC_NO_XARR_ADAPT=1`.
+#[test]
+fn an_array_that_hits_unknown_elements_often_switches_to_the_array_guard() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_array_adapt", "ad_on", &[("CARC_XARR_ADAPT", "1")]);
+    assert!(on.contains("pub fn xdh"), "no run-time decision helper");
+    assert!(on.contains("xdh(s, "), "the readers do not report hits");
+    let off = run_with_switches("xspec_array_adapt", "ad_off", &[]);
+    assert!(
+        !off.contains("xdh(s, "),
+        "the arrays report hits without CARC_XARR_ADAPT=1"
+    );
 }

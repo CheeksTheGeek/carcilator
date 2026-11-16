@@ -453,10 +453,48 @@ fn dual_unit(
             .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
             .map(|x| &x.3)
             .collect();
-        let nfast = frd
+        let mut nfast = frd
             .iter()
             .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
             .count();
+        // the reads that the fast body tests itself when the other operand of an `&&`, `||`, `&` or `|` does not decide the
+        // result (lane v9-dom) are not tested at the entry
+        let nlazy = mine
+            .iter()
+            .filter(|x| matches!(x, crate::fast::XSpan::Lazy(_)))
+            .count();
+        let mine: Vec<&crate::fast::XSpan> = mine
+            .into_iter()
+            .filter(|x| !matches!(x, crate::fast::XSpan::Lazy(_)))
+            .collect();
+        nfast -= nlazy.min(nfast);
+        // the variables of the lazy reads are guarded at the entry once their fast-body tests lose (`fast::xd_helpers`)
+        let mut lazy_ts: Vec<String> = Vec::new();
+        if nlazy > 0 && crate::fast::xdom_adapt_on() {
+            for x in xreads
+                .iter()
+                .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
+            {
+                if let crate::fast::XSpan::Lazy(inner) = &x.3
+                    && let Some((t, b)) =
+                        crate::fast::dom_test(d, def, &(x.0.clone(), x.1, x.2, (**inner).clone()))
+                {
+                    let t = crate::fast::xd_entry(pre, b, &t, None);
+                    if !lazy_ts.contains(&t) {
+                        lazy_ts.push(t);
+                    }
+                }
+            }
+        }
+        if mine.is_empty() && nlazy > 0 {
+            for t in lazy_ts {
+                if !tests.contains(&t) {
+                    recs.push(((pre == "s").then_some(*v), t.clone(), false));
+                    tests.push(t);
+                }
+            }
+            continue;
+        }
         let precise = !mine.is_empty()
             && mine.len() == nfast
             && !mine.contains(&&crate::fast::XSpan::All)
@@ -464,6 +502,10 @@ fn dual_unit(
         let mut ts: Vec<String> = Vec::new();
         let mut ts_bit = false;
         if let Some(qw) = crate::fast::quad_arr(d, *o, vid) {
+            // lane v9-xcen: reads at a run-time index that the fast body checks itself (`XSpan::Dyn`: it leaves for the four-state
+            // body when the element it selects has an unknown bit) need no entry test of the array's bit: the entry tests the
+            // elements read at constant positions only
+            let mut dyn_only = false;
             if precise {
                 let mut es: Vec<usize> = mine
                     .iter()
@@ -479,9 +521,25 @@ fn dual_unit(
                         es.iter()
                             .map(|i| crate::fast::xarr_elem_test(pre, *v, *i, qw)),
                     );
+                    dyn_only = es.is_empty() && mine.contains(&&crate::fast::XSpan::Dyn);
                 }
             }
-            if ts.is_empty() {
+            if dyn_only
+                && pre == "s"
+                && *o == def
+                && crate::fast::xarr_adapt_on()
+                && let (Some(bt), Some(b)) = (crate::fast::xb_test(pre, *v), crate::fast::xbit(*v))
+            {
+                // lane v9-dom: an array whose reads hit an unknown element too often (`fast::xd_helpers`) sends its readers to the
+                // four-state body at the entry again, which then counts and rescans
+                ts.push(crate::fast::xd_entry(
+                    pre,
+                    b,
+                    &format!("{bt} != 0"),
+                    Some(*v),
+                ));
+            }
+            if ts.is_empty() && !dyn_only {
                 // one bit of the X-present bitmap for the whole array (lane v8-xarr); the entry of the four-state body
                 // counts and rescans (`fast::xarr_helpers`)
                 match crate::fast::xb_test(pre, *v) {
@@ -549,6 +607,7 @@ fn dual_unit(
         } else {
             continue;
         }
+        ts.extend(lazy_ts);
         for t in ts {
             if !tests.contains(&t) {
                 attr.push(format!(
@@ -2180,6 +2239,7 @@ fn plan_with(
         statics.extend_from_slice(&g.units);
     }
     crate::LAST_DYNAMIC.with(|c| c.set(sch.counts().0));
+    crate::fast::set_xarr_elem_units(sch.counts().1);
     if std::env::var_os("CARC_NATIVE_LOG").is_some()
         || std::env::var_os("CARC_SCHED_DEBUG").is_some()
     {
@@ -2868,6 +2928,71 @@ fn plan_with(
         {
             add_entry_count(&mut text, &name, ui);
         }
+        // LRM 10.6.2: a released variable that a procedure writes keeps its value until the procedure next
+        // runs, i.e. until one of its inputs changes. A cluster re-runs every unit it holds when any of
+        // them is dirty, so a comb unit that writes a forced variable is gated while the variable is in
+        // the released state (`rl<v>`, set by `release`): it runs only when an input differs from the
+        // snapshot taken after its last run. Only units that write a force target pay for it.
+        if unit.class == carc_analyze::UnitClass::Comb && def == top_def {
+            let forced: Vec<usize> = wr
+                .iter()
+                .filter(|(pre, v, o, nba, _)| {
+                    pre == "s" && *o == def && !*nba && crate::fast::is_forced_native(o.index(), *v)
+                })
+                .map(|w| w.1)
+                .collect();
+            let plain_rd = rd.iter().all(|(pre, _, o)| pre == "s" && *o == def);
+            if !forced.is_empty() && plain_rd && !rd.is_empty() {
+                let mut terms: Vec<(String, u32)> = Vec::new();
+                let mut ok = true;
+                for (_, v, _) in &rd {
+                    let mut f = Fast::new(d, def, &kids, body, "s").with_quad(Default::default());
+                    f.seed_consts();
+                    match f.trigger_read(&Place::Var(carc_ir::VarId::new(*v))) {
+                        Ok(t) => terms.push(t),
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    let inner = format!("{name}_b");
+                    text = text.replacen(&format!("pub fn {name}("), &format!("fn {inner}("), 1);
+                    let (fl, il) = level_fields.entry(di).or_default();
+                    let mut cur = String::new();
+                    let mut diff = Vec::new();
+                    let mut upd = String::new();
+                    for (k, (e, w)) in terms.iter().enumerate() {
+                        let _ = writeln!(fl, "    pub rq{ui}_{k}: {},", ttyd(*w));
+                        let _ = writeln!(il, "            rq{ui}_{k}: {},", tzero(*w));
+                        let _ = writeln!(cur, "        let c{k} = {e};");
+                        diff.push(format!("c{k} != s.rq{ui}_{k}"));
+                        let _ = write!(upd, " s.rq{ui}_{k} = {e};");
+                    }
+                    let join = |pfx: &str, sep: &str| {
+                        forced
+                            .iter()
+                            .map(|v| format!("{pfx}{v}"))
+                            .collect::<Vec<_>>()
+                            .join(sep)
+                    };
+                    let rl_any = join("s.rl", " || ");
+                    let fa_any = join("s.fa", " || ");
+                    let rl_clr = forced
+                        .iter()
+                        .map(|v| format!("s.rl{v} = false;"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let _ = write!(
+                        text,
+                        "#[inline]\npub fn {name}(s: &mut D{di}) {{\n    if {rl_any} {{\n{cur}        if !({fa_any}) && !({}) {{ return; }}\n        {rl_clr}\n    }}\n    {inner}(s);\n    {upd}\n}}\n",
+                        diff.join(" || ")
+                    );
+                }
+            }
+        }
+
         unit_text.insert((di, ui), (text, n));
         // A port connection that only copies one variable to an equally wide one is an alias; so is
         // a continuous assignment that does (`assign clk_out = clk_in;`, the gate cells of the
@@ -4977,13 +5102,13 @@ fn plan_with(
                 let ew = quad_w(d, top_def, carc_ir::VarId::new(*v)).unwrap_or(*w);
                 let _ = writeln!(
                     fields,
-                    "    pub fa{v}: bool,\n    pub fe{v}: {},\n    pub fv{v}: {},",
+                    "    pub fa{v}: bool,\n    pub rl{v}: bool,\n    pub fe{v}: {},\n    pub fv{v}: {},",
                     tyd(ew),
                     tyd(*w)
                 );
                 let _ = writeln!(
                     inits,
-                    "            fa{v}: false,\n            fe{v}: {},\n            fv{v}: {},",
+                    "            fa{v}: false,\n            rl{v}: false,\n            fe{v}: {},\n            fv{v}: {},",
                     zero(ew),
                     zero(*w)
                 );
@@ -5057,6 +5182,21 @@ fn plan_with(
                     )
                 } else {
                     (String::new(), String::new())
+                };
+                // the run-time decision of the guards of the fast bodies' own tests (`fast::xd_helpers`; the opt-in rules only)
+                let (xa, xai) = if crate::fast::xd_state_on() {
+                    (
+                        format!(
+                            "{xa}    pub xm: [u8; {nw}],\n    pub xd: [[u32; 2]; {}],\n",
+                            nw * 8
+                        ),
+                        format!(
+                            "{xai}            xm: [0u8; {nw}],\n            xd: [[0u32; 2]; {}],\n",
+                            nw * 8
+                        ),
+                    )
+                } else {
+                    (xa, xai)
                 };
                 fields = format!(
                     "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{xa}{fields}"

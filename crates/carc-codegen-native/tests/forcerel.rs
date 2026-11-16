@@ -404,3 +404,135 @@ fn released_always_comb_holds_across_clock_two_state() {
         false,
     );
 }
+
+/// Gap 1 (lane v9-acrel2): the `always_comb` writes a forced and an unforced variable; the unit is
+/// emitted again with direct in-place targets for the unforced one, which must keep the hold.
+#[test]
+fn released_always_comb_two_targets_holds() {
+    check4(
+        "acrel_two",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] m = 8'd3, k, j, c = 8'd0;
+  always_comb begin k = m + 1; j = m + 2; end
+  always_ff @(posedge clk) c <= c + 1;
+  initial begin
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a k=%h j=%h c=%h", k, j, c);
+    #1 m = 8'd5; #1 $display("r: b k=%h j=%h", k, j);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa j=05 c=01", "b k=06 j=07"],
+        false,
+    );
+}
+
+/// Gap 3: the `always_comb` reads an array element.
+#[test]
+fn released_always_comb_reading_array_holds() {
+    check(
+        "acrel_arr",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] m [0:3], k, c = 8'd0;
+  always_comb k = m[1] + 1;
+  always_ff @(posedge clk) c <= c + 1;
+  initial begin
+    m[0] = 3; m[1] = 4; m[2] = 5; m[3] = 6;
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a k=%h c=%h", k, c);
+    #1 m[1] = 8'd9; #1 $display("r: b k=%h", k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa c=01", "b k=0a"],
+    );
+}
+
+/// Gap 3: the `always_comb` reads a variable of a child instance by hierarchical reference.
+#[test]
+fn released_always_comb_reading_child_holds() {
+    check(
+        "acrel_hier",
+        r#"
+module ch(input clk);
+  logic [7:0] c = 8'd1;
+  always_ff @(posedge clk) c <= c + 1;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] k;
+  ch u(clk);
+  always_comb k = u.c + 1;
+  initial begin
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 $display("r: a k=%h", k);
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: b k=%h", k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa", "b k=03"],
+    );
+}
+
+#[test]
+fn released_always_comb_two_targets_holds_four_state() {
+    check(
+        "acrel_two4",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] m = 8'd3, k, j, c = 8'd0;
+  always_comb begin k = m + 1; j = m + 2; end
+  always_ff @(posedge clk) c <= c + 1;
+  initial begin
+    #1 force k = 8'hAA;
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a k=%h j=%h c=%h", k, j, c);
+    #1 m = 8'd5; #1 $display("r: b k=%h j=%h", k, j);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=aa j=05 c=01", "b k=06 j=07"],
+    );
+}
+
+/// Gap 3: the `always_comb` reads the output of a child through a port connection and a wide vector.
+#[test]
+fn released_always_comb_reading_wide_holds() {
+    check(
+        "acrel_wide",
+        r#"
+module top;
+  logic clk = 0;
+  logic [99:0] m = 100'd3, k;
+  logic [7:0] c = 8'd0;
+  always_comb k = m + 1;
+  always_ff @(posedge clk) c <= c + 1;
+  initial begin
+    #1 force k = 100'hAA;
+    #1 release k;
+    #1 clk = 1; #1 clk = 0;
+    #1 $display("r: a k=%h c=%h", k, c);
+    #1 m = 100'd9; #1 $display("r: b k=%h", k);
+    $finish;
+  end
+endmodule
+"#,
+        &["a k=00000000000000000000000aa c=01", "b k=000000000000000000000000a"],
+    );
+}

@@ -2967,6 +2967,12 @@ fn plan_with(
                     let mut diff = Vec::new();
                     let mut upd = String::new();
                     for (k, (e, w)) in terms.iter().enumerate() {
+                        // (a whole array is sampled as a `Vec` of its elements)
+                        let e = if *w & TRIG_ARR != 0 {
+                            e.replace(".clone()", ".to_vec()")
+                        } else {
+                            e.clone()
+                        };
                         let _ = writeln!(fl, "    pub rq{ui}_{k}: {},", ttyd(*w));
                         let _ = writeln!(il, "            rq{ui}_{k}: {},", tzero(*w));
                         let _ = writeln!(cur, "        let c{k} = {e};");

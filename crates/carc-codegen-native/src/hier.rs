@@ -1802,7 +1802,11 @@ pub(crate) fn emit_planned(
                 &own
             }
         };
-        let cb = &cx.hier.as_ref().map(|h| h.cellbase.clone()).unwrap_or_default();
+        let cb = &cx
+            .hier
+            .as_ref()
+            .map(|h| h.cellbase.clone())
+            .unwrap_or_default();
         crate::stat::t0_const_stmt(list.iter().map(|(i, v, b)| (cb[*i] + *v, *b)))
     };
     let xie = format!(

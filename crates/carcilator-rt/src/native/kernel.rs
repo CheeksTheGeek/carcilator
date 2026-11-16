@@ -3762,7 +3762,8 @@ impl<W> Kernel<W> {
                     && t.steps.is_none()
                     && self.t0_const.iter().any(|(c, b)| {
                         *c == t.cell
-                            && ((t.edge == Edge::Pos && *b == 1) || (t.edge == Edge::Neg && *b == 0))
+                            && ((t.edge == Edge::Pos && *b == 1)
+                                || (t.edge == Edge::Neg && *b == 0))
                     })
                 {
                     due.push((wid as u32, t.cell));

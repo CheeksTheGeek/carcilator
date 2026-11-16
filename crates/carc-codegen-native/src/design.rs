@@ -1822,7 +1822,11 @@ fn emit_with(
                 &own
             }
         };
-        crate::stat::t0_const_stmt(list.iter().filter(|(i, _, _)| *i == inst.index()).map(|(_, v, b)| (*v, *b)))
+        crate::stat::t0_const_stmt(
+            list.iter()
+                .filter(|(i, _, _)| *i == inst.index())
+                .map(|(_, v, b)| (*v, *b)),
+        )
     };
     let xie = format!(
         "{t0c}{}{}{}",

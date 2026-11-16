@@ -22,7 +22,9 @@
 
 use crate::{BitVec, Value, coerce, from_const};
 use carc_analyze::{Analysis, SlotId, UnitOrigin, slots::Ctx};
-use carc_ir::{Const, Design, NetKind, Op, PortBinding, Resolution, Terminator, VarKind, WriteKind};
+use carc_ir::{
+    Const, Design, NetKind, Op, PortBinding, Resolution, Terminator, VarKind, WriteKind,
+};
 use carc_ir::{Idx, Place};
 use std::collections::{HashMap, HashSet};
 

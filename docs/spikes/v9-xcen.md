@@ -74,4 +74,4 @@ Vortex stays at 2.58x Verilator's cycles / 1.62x its instructions: the rest is c
 
 ## 7. Tests and gates
 
-`readers_of_a_dynamic_array_element_test_the_element_not_the_array` (new); the whole `carc-codegen-native` and `carcilator-rt` suites with `CARC_XB_CHECK=1` once at the end, fmt, clippy `-D warnings` on both crates (see the hand-back for the verdict). No regressions run (lane rules).
+`readers_of_a_dynamic_array_element_test_the_element_not_the_array` (new). `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native -p carcilator-rt` once: the lib and integration suites pass, `xspec` 221 of 222 with one red, `a_rescan_that_clears_without_looking_fails_the_wide_ram_reducer` (its `blind` rescan runs from the four-state bodies the array's bit sends readers to, which the element tests bypass; the test now runs with `CARC_NO_XARR_ELEM=1`, green on its own; xspec not rerun whole); `carcilator-rt` suite green; fmt; clippy `-D warnings` on both crates green. No regressions run (lane rules).

@@ -96,4 +96,4 @@ change, which is how the second template was found).
 ## 4. Gates
 
 `cargo fmt --all --check` clean; `cargo clippy --release -p carc-codegen-native --all-targets -- -D warnings` clean; `cargo test --release -p carc-codegen-native --lib crates::tests`,
-`--test codesz`, `--test driver_main`, `cargo test --release -p carcilator --test rust_vpi_ports` green; `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: see the hand-back.
+`--test codesz`, `--test driver_main`, `cargo test --release -p carcilator --test rust_vpi_ports` green; `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: 249 passed, 0 failed, 2 ignored (2067 s).

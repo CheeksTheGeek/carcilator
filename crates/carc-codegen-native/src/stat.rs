@@ -12819,7 +12819,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let _ = writeln!(
             code,
             "#[inline(always)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if {} {{\n        run_dirty_go(s, k);\n    }}\n}}\n",
-            if prof_gen || prof_cl || dirty_nw == 0 || dirty_nw > 4 {
+            if prof_gen || prof_cl || dirty_nw == 0 || dirty_nw > 4 || std::env::var_os("CARC_NO_EMPTY_GUARD").is_some() {
                 "true".to_string()
             } else {
                 format!("({any_dirty}) != 0")
@@ -14954,7 +14954,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     dispatch_tree("i", &arms)
                 )
             };
-            let om_any = if om_words <= 4 {
+            let om_any = if om_words <= 4 && std::env::var_os("CARC_NO_EMPTY_GUARD").is_none() {
                 format!("({}) != 0", (0..om_words).map(|w| format!("s.om[{w}]")).collect::<Vec<_>>().join(" | "))
             } else {
                 "true".to_string()
@@ -15141,11 +15141,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let all_arms: Vec<(usize, String)> = incr_comb.iter().chain(arr_arms.iter()).cloned().collect();
     let dsp_all = dispatch_tree("vs", &all_arms);
     let dsp_arr = dispatch_tree("vs", &arr_arms);
+    // An arm that calls into the kernel (`ein0(s, k)`: the input event of a hierarchy) cannot sit in a closure that `drain_dirty`
+    // runs while it holds `k`: those arms take `k` from `drain_dirty_k`.
+    let (dm_arr, dp_arr) = drain_form(&dsp_arr);
+    let (dm_all, dp_all) = drain_form(&dsp_all);
     let arr_in = if arr_arms.is_empty() {
         String::new()
     } else {
         format!(
-            "        k.drain_dirty(|v| {{\n            let vs = v as usize;\n{dsp_arr}\n        }});\n"
+            "        k.{dm_arr}(|{dp_arr}| {{\n            let vs = v as usize;\n{dsp_arr}\n        }});\n"
         )
     };
     let entry = if new_entry {
@@ -15203,10 +15207,24 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         t
     };
     if new_entry {
-        let _ = write!(
-            code,
-            "#[inline(always)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if !k.dirty_vars.is_empty() {{\n        dirty_scan_go(s, k);\n    }}\n}}\n#[inline(always)]\nfn dirty_scan_go(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    k.drain_dirty(|v| dirty_one(s, v as usize));\n}}\n// One input per call: the match arms stay out of the drain loop, where LLVM hoisted every arm's loads and stores of the\n// previous-value fields into the loop prologue (about 55 instructions for the one clock input a toggle stores).\n#[inline(never)]\nfn dirty_one(s: &mut D{tdi}, vs: usize) {{\n{dsp_all}\n}}\n\n"
-        );
+        // A few inputs (a testbench's clock, a reset): the match leaves the drain loop, where LLVM hoists every arm's previous-value
+        // loads and stores into the loop prologue (about 55 instructions for the one clock input a toggle stores). Designs with
+        // many inputs keep the match in the loop (v9-step: no gain measured on E902, VeeR-EL2, BlackParrot).
+        // `CARC_NO_DIRTY_ONE=1` (generation time) keeps the loop form everywhere, `CARC_DIRTY_ONE=1` splits everywhere.
+        let few_arms = all_arms.len() <= DIRTY_ONE_ARMS && dm_all == "drain_dirty";
+        if std::env::var_os("CARC_NO_DIRTY_ONE").is_some()
+            || (!few_arms && std::env::var_os("CARC_DIRTY_ONE").is_none())
+        {
+            let _ = write!(
+                code,
+                "#[inline(always)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if !k.dirty_vars.is_empty() {{\n        dirty_scan_go(s, k);\n    }}\n}}\n#[inline(never)]\nfn dirty_scan_go(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    k.{dm_all}(|{dp_all}| {{\n        let vs = v as usize;\n{dsp_all}\n    }});\n}}\n\n"
+            );
+        } else {
+            let _ = write!(
+                code,
+                "#[inline(always)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if !k.dirty_vars.is_empty() {{\n        dirty_scan_go(s, k);\n    }}\n}}\n#[inline(always)]\nfn dirty_scan_go(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    k.drain_dirty(|v| dirty_one(s, v as usize));\n}}\n// One input per call: the match arms stay out of the drain loop, where LLVM hoisted every arm's loads and stores of the\n// previous-value fields into the loop prologue (about 55 instructions for the one clock input a toggle stores).\n#[inline(never)]\nfn dirty_one(s: &mut D{tdi}, vs: usize) {{\n{dsp_all}\n}}\n\n"
+            );
+        }
         let _ = write!(
             code,
             "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    dirty_scan(s, k);\n{rd_call}{resync}{notify_c}}}\n\n"
@@ -15215,7 +15233,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     } else {
         let _ = write!(
             code,
-            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    k.drain_dirty(|v| {{\n        let vs = v as usize;\n{dsp_all}\n    }});\n{rd_call}{resync}{notify_c}}}\n\n"
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    k.{dm_all}(|{dp_all}| {{\n        let vs = v as usize;\n{dsp_all}\n    }});\n{rd_call}{resync}{notify_c}}}\n\n"
         );
     }
     functions += 1;
@@ -17229,6 +17247,18 @@ fn ne_txt(wide: bool, a: &str, b: &str) -> String {
         format!("{a} != {b}")
     }
 }
+
+/// The `Kernel` method and closure parameters that run the dirty-input arms `dsp`: [`Kernel::drain_dirty`] when no arm names `k`,
+/// else [`Kernel::drain_dirty_k`], which hands the kernel to the closure.
+fn drain_form(dsp: &str) -> (&'static str, &'static str) {
+    let b = dsp.as_bytes();
+    let id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let uses_k = (0..b.len()).any(|i| b[i] == b'k' && (i == 0 || !id(b[i - 1])) && (i + 1 == b.len() || !id(b[i + 1])));
+    if uses_k { ("drain_dirty_k", "k, v") } else { ("drain_dirty", "v") }
+}
+
+/// Most dirty-input arms for which `dirty_scan_go` calls one out-of-line `dirty_one` per input.
+const DIRTY_ONE_ARMS: usize = 8;
 
 /// `match scrut { k => body, .. _ => {} }` over `arms` as a balanced decision tree of `if`s with at
 /// most [`TREE_LEAF`] arms per `match`. The generated crates beyond the size budget are compiled

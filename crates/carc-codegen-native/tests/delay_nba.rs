@@ -74,3 +74,23 @@ fn delayed_nba_shapes_equal_the_interpreter() {
         "no delayed write was queued by a static unit"
     );
 }
+
+/// A lone `always #d clk <= !clk;` applies its toggle in place (`Kernel::nba_t_tick`) when nothing else runs in the
+/// step and queues it as before otherwise: the output equals the interpreter's across steps with a timed `initial`
+/// at the toggle's instant, an event thread and a combinational reader of the clock.
+#[test]
+fn lone_nba_clock_generator_applies_in_place_and_equals_the_interpreter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/nba_clkgen_lone.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "nba_clkgen_lone");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("neg a="), "{}", got.1);
+    assert!(
+        last_source().contains("k.nba_t_tick(w, "),
+        "the toggle does not take the in-place path:\n{}",
+        last_source()
+    );
+    // few dirty inputs: one out-of-line arm function per input, not the match in the drain loop
+    assert!(last_source().contains("fn dirty_one("), "no dirty_one:\n{}", last_source());
+}

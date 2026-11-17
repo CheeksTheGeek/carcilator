@@ -3371,6 +3371,19 @@ impl<W> Kernel<W> {
         self.dirty_vars.clear();
     }
 
+    /// [`Kernel::drain_dirty`] for arms that call into the kernel (`f` gets it): the inputs stored before the call run, in store
+    /// order; one an arm stores waits for the next call, as it did when the list was taken out.
+    #[inline(always)]
+    pub fn drain_dirty_k(&mut self, mut f: impl FnMut(&mut Self, u32)) {
+        let n = self.dirty_vars.len();
+        for i in 0..n {
+            let x = self.dirty_vars[i];
+            self.dirty_seen[x as usize] = false;
+            f(self, x);
+        }
+        self.dirty_vars.drain(..n);
+    }
+
     /// Is an active-region item (a woken thread, a comb process) queued?
     pub fn has_active(&self) -> bool {
         !self.comb.is_empty() || !self.comb_late.is_empty() || !self.active.is_empty()

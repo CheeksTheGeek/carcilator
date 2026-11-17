@@ -1857,10 +1857,10 @@ fn dirty_scan_dispatch_is_a_decision_tree() {
     assert!(last_static_units() > 0, "static path not taken");
     let src = last_source();
     let body = src
-        .split("fn dirty_scan(")
+        .split("fn dirty_scan_go(")
         .nth(1)
         .and_then(|t| t.split("\n}\n").next())
-        .expect("dirty_scan");
+        .expect("dirty_scan_go");
     assert!(body.contains("if vs <"), "dirty_scan is one match:\n{body}");
 }
 

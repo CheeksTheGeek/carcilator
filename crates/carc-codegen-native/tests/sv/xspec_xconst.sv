@@ -33,6 +33,8 @@ module tb;
   wire [3:0] mk = a & 4'bx0x1;
   wire [3:0] orx = b | 4'b1xx0;
   wire [5:0] cat = {a, 2'bx1};
+  // every run reaches the X constant: no fast body
+  wire [3:0] ux = a | 4'bx;
   wire we = (a ==? 4'b1x01);
   wire wn = (b !=? 4'bx0x1);
   wire cn = (b !== 4'bxx01);
@@ -67,13 +69,14 @@ module tb;
   always_ff @(posedge clk) tr <= $time;
   // flops of the combinational values
   reg [3:0] q1, q2, q3, qz, qp1, qp2;
+  reg [3:0] qux;
   reg qe, qc, qi1, qi2, qwe, qwn, qcn;
   reg [3:0] qm, qo;
   reg [5:0] qcat;
   reg [7:0] qt;
   always_ff @(posedge clk) begin
     q1 <= c1; q2 <= m1; q3 <= m2; qz <= z1; qe <= eq1; qc <= ceq; qm <= mk; qo <= orx; qcat <= cat;
-    qwe <= we; qwn <= wn; qcn <= cn; qi1 <= in1; qi2 <= in2; qp1 <= p1; qp2 <= p2; qt <= tm;
+    qux <= ux; qwe <= we; qwn <= wn; qcn <= cn; qi1 <= in1; qi2 <= in2; qp1 <= p1; qp2 <= p2; qt <= tm;
   end
   // a unit with a system task whose condition compares with an X constant (the assertion pattern of BaseJump STL)
   always_ff @(posedge clk) if (!(a === 4'bx) && !(b !== 4'bx01x) || (cnt == 4'd2 && a !== 4'bx)) $display("chk cnt=%0d", cnt);
@@ -90,7 +93,7 @@ module tb;
     repeat (80) begin
       #10 $display("t=%0t cnt=%0d sel=%0d en=%b a=%b b=%b | %b %b %b %b | %b %b %b %b %b %b %b | %b %b %b | %b %b %b %b", $time, cnt, sel, en, a, b,
         c1, m1, m2, z1, eq1, ceq, mk, orx, cat, in1, in2, p1, p2, tm, rd, r2, r3, tr);
-      #0 $display("   q=%b %b %b %b %b %b %b %b %b %b %b %b %b %b %b %b %b", q1, q2, q3, qz, qe, qc, qm, qo, qcat, qi1, qi2, qp1, qp2, qt, qwe, qwn, qcn);
+      #0 $display("   q=%b %b %b %b %b %b %b %b %b %b %b %b %b %b %b %b %b %b", q1, q2, q3, qz, qe, qc, qm, qo, qcat, qi1, qi2, qp1, qp2, qt, qwe, qwn, qcn, qux);
     end
     $finish;
   end

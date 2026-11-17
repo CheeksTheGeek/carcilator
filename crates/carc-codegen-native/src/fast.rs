@@ -2698,6 +2698,7 @@ pub(crate) struct Fast<'a> {
     /// Constants with X or Z bits that the fast body of a unit that can leave (`bail`) leaves for the four-state body at every
     /// use (lane v9-xconst): the operations that use one and have not been emitted yet (each emits the leave first).
     xk: std::collections::HashSet<ValueId>,
+    xk_users: std::collections::HashSet<ValueId>,
     xk_pending: std::collections::HashSet<ValueId>,
     /// The range of the thread's recorded reads (`XREADS`) each value's emission pushed (lane v9-dom).
     xr_of: std::collections::HashMap<ValueId, (usize, usize)>,
@@ -2861,7 +2862,8 @@ pub(crate) fn unit_redo_why(
     if std::env::var_os("CARC_NO_XBAIL").is_some() || body.may_suspend() {
         return Some("suspends".into());
     }
-    let clocked = clocked && std::env::var_os("CARC_NO_XCLOCKED_BAIL").is_none();
+    // (opt in, `CARC_XCLOCKED_BAIL=1`: a clocked unit that can leave measured neutral on BlackParrot, Servant, E902, EL2 and EH1)
+    let clocked = clocked && std::env::var_os("CARC_XCLOCKED_BAIL").is_some();
     let mut written: BTreeSet<usize> = BTreeSet::new();
     let mut read: BTreeSet<usize> = BTreeSet::new();
     for vd in body.values.iter() {
@@ -3190,6 +3192,7 @@ impl<'a> Fast<'a> {
             lazy_wq: std::collections::HashMap::new(),
             xarm: std::collections::HashSet::new(),
             xk: std::collections::HashSet::new(),
+            xk_users: std::collections::HashSet::new(),
             xk_pending: std::collections::HashSet::new(),
             xr_of: std::collections::HashMap::new(),
             dom_maps: None,
@@ -5554,7 +5557,12 @@ impl<'a> Fast<'a> {
     /// Can the fast body leave for the four-state body at every operation that uses the X/Z constant `v`? Only operations (no
     /// terminator reads it) and not when `CARC_NO_XCONST_FAST=1` (lane v9-xconst, generation time). Registers the users.
     fn xconst_leave_at_use(&mut self, v: ValueId) -> bool {
-        if std::env::var_os("CARC_NO_XCONST_FAST").is_some() {
+        if std::env::var_os("CARC_NO_XCONST_FAST").is_some()
+            || (self.bail.is_none() && std::env::var_os("CARC_XCONST_SYS").is_none())
+        {
+            // (a body that cannot leave, a unit that needs the context, gets a fast body for exact uses only with
+            // `CARC_XCONST_SYS=1`: lane v9-xconst measured 276 assertion units of BlackParrot, whose X-present inputs
+            // mispredict the guard, at +0.9 % instructions with it)
             return false;
         }
         // a switch may use it as a label item (a wildcard pattern: `case_cond` decides the match from the planes of the item) and
@@ -5568,6 +5576,12 @@ impl<'a> Fast<'a> {
                     for (l, _) in cases {
                         for it in &l.items {
                             if matches!(it, carc_ir::CaseItem::Range(a, b) if *a == v || *b == v) {
+                                return false;
+                            }
+                            // (`CARC_NO_XLABEL=1` keeps a constant that labels a switch an X-birth, for the A/B test)
+                            if matches!(it, carc_ir::CaseItem::Value(i) if *i == v)
+                                && std::env::var_os("CARC_NO_XLABEL").is_some()
+                            {
                                 return false;
                             }
                         }
@@ -5598,9 +5612,50 @@ impl<'a> Fast<'a> {
                     return false;
                 }
             }
+        } else {
+            // a use that leaves on every run (every path from the entry to a return passes through its block) makes the fast
+            // body a wasted prefix of the four-state body: no fast body then
+            for id in &users {
+                let vd = self.body.values[*id].clone();
+                if !self.xconst_exact(*id, &vd, false).unwrap_or(false) && self.block_always_reached(*id) {
+                    return false;
+                }
+            }
         }
         self.xk.insert(v);
+        self.xk_users.extend(users.iter().copied());
         self.xk_pending.extend(users);
+        true
+    }
+
+    /// Does every run of the body reach the block of the operation `op`? (Every path from the entry to a terminator that
+    /// leaves the body passes through it; conservative: false for a very large body.)
+    fn block_always_reached(&self, op: ValueId) -> bool {
+        let body = self.body;
+        let Some(target) = body.blocks.iter_enumerated().find_map(|(b, blk)| blk.ops.contains(&op).then_some(b)) else {
+            return false;
+        };
+        if body.blocks.len() > 600 {
+            return false;
+        }
+        if target == body.entry {
+            return true;
+        }
+        // reachable exits without passing through `target`
+        let mut seen = vec![false; body.blocks.len()];
+        let mut stack = vec![body.entry];
+        while let Some(b) = stack.pop() {
+            if b == target || std::mem::replace(&mut seen[b.index()], true) {
+                continue;
+            }
+            let t = &body.blocks[b].term;
+            let succ = t.successors();
+            // (a jump back to the entry is the end of a process iteration)
+            if succ.is_empty() || (b != body.entry && succ.contains(&body.entry)) {
+                return false;
+            }
+            stack.extend(succ);
+        }
         true
     }
 
@@ -6909,7 +6964,8 @@ impl<'a> Fast<'a> {
             return self.emit_op_q(vid, vd);
         }
         if xfast() {
-            if self.xk_pending.remove(&vid) {
+            if self.xk_users.contains(&vid) {
+                self.xk_pending.remove(&vid);
                 // an operation that uses a constant with X or Z bits: exact in the fast body (a comparison sets its result, an
                 // `inside` is emitted as usual), else reaching it leaves for the four-state body, which evaluates it (LRM 11.4);
                 // the code after it is the fast body's value of the operation, never run with X
@@ -8435,7 +8491,10 @@ impl<'a> Fast<'a> {
             }
             // (`$time`/`$stime` are four-state typed but always known: their value planes are the simulation time)
             Op::SysCall(f, _)
-                if four(vd.ty) && !matches!(f, carc_ir::SysFn::Time | carc_ir::SysFn::STime) =>
+                if four(vd.ty)
+                    && (std::env::var_os("CARC_NO_XCONST_FAST").is_some()
+                        || (self.bail.is_none() && std::env::var_os("CARC_XCONST_SYS").is_none())
+                        || !matches!(f, carc_ir::SysFn::Time | carc_ir::SysFn::STime)) =>
             {
                 xbirth(|| format!("system function with a four-state result ({f:?})"));
             }

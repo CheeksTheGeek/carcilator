@@ -2640,6 +2640,13 @@ fn plan_with(
                         }
                         Some(_) => {}
                     }
+                } else if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                    eprintln!(
+                        "carc-native: unit {name} cannot leave its fast body: class {:?}, sys {}, split {}",
+                        unit.class,
+                        sys_units.contains(&(di, ui)),
+                        split_pid.is_some()
+                    );
                 }
                 crate::fast::set_xfast(true);
                 let fast = ff.function_io_g(&format!("{name}_f"), FMode::Unit, None);

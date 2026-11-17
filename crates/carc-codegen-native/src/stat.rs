@@ -706,7 +706,7 @@ fn dual_unit(
             }
         }
         if nb >= 2 {
-            let merged = crate::fast::xb_any("s", &bits);
+            let merged = unit_xany(&bits);
             let mut bt: BTreeSet<String> = bit_tests
                 .iter()
                 .filter(|t| rest.contains(*t))
@@ -850,7 +850,7 @@ fn xq_guard(dual_info: &BTreeMap<(usize, usize), DualRec>, tdef: usize, units: &
     }
     let mut g: Vec<String> = Vec::new();
     if !bits.is_empty() {
-        g.push(crate::fast::xb_any("s", &bits));
+        g.push(unit_xany(&bits));
     }
     g.extend(other);
     if g.is_empty() {
@@ -879,6 +879,21 @@ fn guard_text(tests: &[String], bit_tests: &BTreeSet<String>) -> String {
 /// bitmap. `CARC_NO_XARM_CX=1` (generation time) keeps the loads for these guards.
 fn arm_xany(bits: &BTreeMap<usize, u8>) -> String {
     if std::env::var_os("CARC_NO_XARM_CX").is_some() {
+        return crate::fast::xb_any("s", bits);
+    }
+    XSets.any(bits)
+}
+
+/// The guard of a unit entry or of a run of units of a slow sequence over the bitmap bits `bits` (lane v9-xseq): when the bits span
+/// two or more 8-byte words of the bitmap (`CARC_XUNIT_CX_WORDS=<n>` sets the minimum, default 2) the maintained counter `s.cx[k]` of the
+/// set (one load and a compare; `xflip` keeps it), else the masked load. `CARC_NO_XUNIT_CX=1` (generation time) keeps the loads.
+fn unit_xany(bits: &BTreeMap<usize, u8>) -> String {
+    let min: usize = std::env::var("CARC_XUNIT_CX_WORDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
+    let words: BTreeSet<usize> = bits.keys().map(|b| b / 8).collect();
+    if std::env::var_os("CARC_NO_XUNIT_CX").is_some() || words.len() < min {
         return crate::fast::xb_any("s", bits);
     }
     XSets.any(bits)

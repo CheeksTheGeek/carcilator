@@ -230,7 +230,7 @@ fn plusarg_name(
     arg: Option<&carc_ir::Arg>,
     train: &[String],
 ) -> bool {
-    use carc_ir::{Arg, Op, Place, PortBinding, StrOp, SysFn, VarKind};
+    use carc_ir::{Arg, Idx, Op, Place, PortBinding, StrOp, SysFn, VarKind};
     let (Some(di), Some(Arg::Val(mut v))) = (di, arg.cloned()) else {
         return false;
     };
@@ -258,28 +258,69 @@ fn plusarg_name(
     }) {
         return false;
     }
+    // Can the hierarchical `path`, used by a body of definition `from` (`None`: a package or class), reach an instance
+    // of definition `di`? Every instance of `from` is tried; a package or class body is answered conservatively.
+    let reaches = |from: Option<usize>, path: &carc_ir::HierPath| -> bool {
+        let Some(from) = from else { return true };
+        d.insts.iter().enumerate().any(|(ii, inst)| {
+            if inst.def.index() != from {
+                return false;
+            }
+            let mut cur = carc_ir::id::<carc_ir::InstId>(ii);
+            match path.root {
+                carc_ir::HierRoot::Up(n) => {
+                    for _ in 0..n {
+                        match d.insts[cur].parent {
+                            Some(p) => cur = p,
+                            None => return false,
+                        }
+                    }
+                }
+                carc_ir::HierRoot::Top(t) => match d.tops.get(t as usize) {
+                    Some(t) => cur = *t,
+                    None => return false,
+                },
+            }
+            for st in &path.steps {
+                match d.insts[cur].children.get(*st as usize) {
+                    Some(c) => cur = *c,
+                    None => return false,
+                }
+            }
+            d.insts[cur].def.index() == di
+        })
+    };
     // does `p` write (part of) the variable, here or through a hierarchical path?
-    fn hits(p: &Place, here: bool, var: carc_ir::VarId) -> bool {
+    fn hits(
+        p: &Place,
+        here: bool,
+        var: carc_ir::VarId,
+        reaches: &dyn Fn(&carc_ir::HierPath) -> bool,
+    ) -> bool {
         match p {
             Place::Var(x) => here && *x == var,
-            Place::Hier(_, x) => *x == var,
-            Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => hits(b, here, var),
-            Place::Concat(ps) => ps.iter().any(|p| hits(p, here, var)),
+            Place::Hier(path, x) => *x == var && reaches(path),
+            Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => {
+                hits(b, here, var, reaches)
+            }
+            Place::Concat(ps) => ps.iter().any(|p| hits(p, here, var, reaches)),
             _ => false,
         }
     }
     let mut fmts: Vec<String> = vec![];
     let mut other = false;
-    let mut scan = |here: bool, b: &carc_ir::Body| {
+    let mut scan = |from: Option<usize>, b: &carc_ir::Body| {
+        let here = from == Some(di);
+        let rc = |p: &carc_ir::HierPath| reaches(from, p);
         for val in b.values.iter() {
             match &val.op {
                 Op::Write { place, .. } | Op::Agg { target: place, .. } => {
-                    other |= hits(place, here, var)
+                    other |= hits(place, here, var, &rc)
                 }
                 Op::Call { args, .. } | Op::DpiCall { args, .. } => {
                     for a in args {
                         if let Arg::Place(p) = a {
-                            other |= hits(p, here, var);
+                            other |= hits(p, here, var, &rc);
                         }
                     }
                 }
@@ -290,7 +331,7 @@ fn plusarg_name(
                             SysFn::ValuePlusargs { fmt } if here && *p == Place::Var(var) => {
                                 fmts.push(fmt.clone())
                             }
-                            _ => other |= hits(p, here, var),
+                            _ => other |= hits(p, here, var, &rc),
                         }
                     }
                 }
@@ -299,29 +340,38 @@ fn plusarg_name(
         }
     };
     for (i, def) in d.defs.iter().enumerate() {
-        def.bodies.iter().for_each(|b| scan(i == di, b));
+        def.bodies.iter().for_each(|b| scan(Some(i), b));
     }
     d.packages
         .iter()
         .flat_map(|x| x.bodies.iter())
         .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
-        .for_each(|b| scan(false, b));
+        .for_each(|b| scan(None, b));
     if other || fmts.is_empty() {
         return false;
     }
+    // How many bytes the variable keeps: a `string` all of them, a packed vector its rightmost width/8 bytes (a longer value is
+    // truncated at the left, which could turn a relative name into an absolute or `..` one, so it is rejected instead).
+    let max_len = match d.types.get(vd.ty) {
+        carc_ir::Type::String => usize::MAX,
+        _ => match d.types.bits_info(vd.ty) {
+            Some(bi) => (bi.width / 8) as usize,
+            None => return false,
+        },
+    };
     fmts.iter().all(|fmt| {
-        // `+<text before the first conversion><value>`; a `%%` before any conversion is not handled
-        let Some(pre) = fmt.split_once('%').map(|(p, rest)| (p, rest)) else {
+        // Only `<text without %>%s` is understood: the runtimes differ on `%0s`, `%%` and a second conversion (the native
+        // kernel does not skip zero flags), so any other format is rejected.
+        let Some(prefix) = fmt.strip_suffix("%s").filter(|p| !p.contains('%')) else {
             return false;
         };
-        if pre.1.starts_with('%') {
-            return false;
-        }
-        let key = format!("+{}", pre.0);
-        train
-            .iter()
-            .filter_map(|a| a.strip_prefix(&key))
-            .all(|val| safe_path(val.as_bytes()))
+        // an argument matches `+<prefix>...`; the native kernel also strips repeated `+`, so try both readings
+        train.iter().filter(|a| a.starts_with('+')).all(|a| {
+            [&a[1..], a.trim_start_matches('+')]
+                .into_iter()
+                .filter_map(|t| t.strip_prefix(prefix))
+                .all(|val| val.len() <= max_len && safe_path(val.as_bytes()))
+        })
     })
 }
 

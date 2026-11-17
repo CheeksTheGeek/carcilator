@@ -295,3 +295,35 @@ fn a_plusarg_file_name_trains_only_when_the_training_args_keep_it_in_the_scratch
     let (log, _) = build_and_run("pa-none", PLUSARG_NAME, None, &[pd]);
     assert!(!log.contains("instrumented build"), "{log}");
 }
+
+#[test]
+fn a_plusarg_name_with_another_conversion_or_that_truncates_into_an_unsafe_path_skips() {
+    let Some(pd) = have_profdata() else { return };
+    let pd = ("CARC_LLVM_PROFDATA", pd);
+    let skipped = |tag: &str, sv: &str, args: &str| {
+        let (log, out) = build_and_run(tag, sv, None, &[pd, ("CARC_SELF_PROFILE_ARGS", args)]);
+        assert!(
+            log.contains("self-profile skipped") && log.contains("$fopen"),
+            "{tag}: {log}"
+        );
+        assert!(!log.contains("instrumented build"), "{tag}: {log}");
+        assert!(out.contains("plusarg-name"), "{tag}: {out}");
+    };
+    // `%d` and `%0s` are not the string the runtime stores for `%s`
+    skipped(
+        "pa-d",
+        &PLUSARG_NAME.replace("sig=%s", "sig=%d"),
+        "+other=1",
+    );
+    skipped(
+        "pa-0s",
+        &PLUSARG_NAME.replace("sig=%s", "sig=%0s"),
+        "+other=1",
+    );
+    // a 32-bit variable keeps the rightmost 4 bytes: "xx/abc" -> "/abc", "a/../b" -> "../b"
+    let narrow = PLUSARG_NAME.replace("[1023:0]", "[31:0]");
+    skipped("pa-trunc-abs", &narrow, "+sig=xx/abc");
+    skipped("pa-trunc-dd", &narrow, "+sig=a/../b");
+    // `++` is read as `+` by the native kernel
+    skipped("pa-plusplus", PLUSARG_NAME, "++sig=/abs");
+}

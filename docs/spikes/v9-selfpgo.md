@@ -95,6 +95,13 @@ the lane's scratch (the `<target>-selfpgo` side directory, including its `run/` 
 **Servant qerv does not benefit from this rule.** `servile_mux.v` opens `$fopen(signature_file, "w")` where `signature_file` is filled by
 `$value$plusargs("signature=%s", ...)`: a runtime string, so it keeps the skip (measured, base = normal build: 42.42 G cycles, new binary with
 `hello` training args: still skipped, 41.91 G, within noise, md5 identical to Verilator's). The -12 % of section 2 needs the plusarg-derived case.
-Proposal (not done, outside the brief): a runtime name is acceptable when it is only ever filled by `$value$plusargs` and no plusarg value in the
-training argument list (`--self-profile-args`, known at build time) is absolute, starts with `~` or contains `..`; for qerv `hello` passes no
-`+signature`, so the `$fopen` never executes during training.
+Implemented afterwards (`selfpgo::plusarg_name`). A runtime name is accepted only when (1) the operand is a plain read of a variable of the
+definition, a `Variable` with no initializer, whose ONLY write anywhere in the design is `$value$plusargs` into the whole variable (no other `Write`,
+`Agg`, call or system-call output argument, no alias port; `Place::Hier` references are resolved through the instance tree to the definition, so
+an unrelated variable with the same index does not count: that coincidence was what first kept qerv skipped); (2) the format is exactly
+`<text without %>%s` (the two runtimes disagree on `%0s`, `%%`, a second conversion, so everything else is rejected); (3) training arguments are
+known (`--self-profile-args`) and every plusarg matching the prefix (read as `+x` and, like the native kernel, with all leading `+` stripped)
+has a value that is non-empty, relative, without `..`, and no longer than width/8 bytes of the variable (a packed variable keeps the rightmost
+bytes, so a longer value could truncate into `/..` or `..`; a `string` variable keeps all). An absent plusarg leaves the variable unwritten, so the
+`$fopen` never runs. Tests: absent / relative train; `+sig=/abs`, `../x`, empty, `++sig=/abs`, `%d`, `%0s`, truncation to `/abc` and `../b`,
+a variable also assigned elsewhere, and no training args all skip.

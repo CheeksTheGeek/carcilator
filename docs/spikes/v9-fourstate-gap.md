@@ -189,3 +189,11 @@ BP1x1 dhry 3.05 -> 2.56, Vortex mini sgemm 2.70 -> 2.45, saxpy 2.63 -> 2.20, BP1
 E906 memcpy 1.76 -> 1.49, HB 2x1 amoadd 1.60 -> 1.47, E906 cmark 1.52 -> 1.42, EH1 dhry 1.54 -> 1.40, E203 nodelay dhry
 1.50 -> 1.40, C906 memcpy 1.94 -> 1.38, Servant qerv dhry 1.52 -> 1.32, OP1x1 dhry 1.46 -> 1.27; now winning: C906 cmark
 1.24 -> 0.97, OP1x1 token 1.03 -> 0.81. Rows: /mnt/ssd/carc-lanes/v9-sweep3/rows.jsonl.
+
+## 13. HummingbirdV2-E203 nodelay (integrator, main 451e44dc binary, dhry `+iterations=34000`)
+
+Verilator 507.4 G instr / 177.1 G cycles; ours `--two-state` **422.2 / 134.0 (0.76x)**; ours LRM 670.2 / 243.7 (1.38x).
+Profile (5000 it): `crun` 22.8 vs 5.3 G, kernel 8.6 vs 2.6, comb 48.3 vs 41.0, X slow ~5 G. Cause: 480 `sirv_gnrl_xchecker`
+concurrent assertions (`assert property (@(posedge clk) ((^(i_dat)) !== 1'bx)) else $fatal`) -- folded away in two-state,
+required in four-state (LRM ch. 16) but run as dynamic kernel threads (481 dynamic units, 2.54 M notifies / 2000 it vs 41 K).
+-> lane v9-sva1 (single-cycle concurrent assertions as static clocked units). Verilator's RTLMeter build does not check them.

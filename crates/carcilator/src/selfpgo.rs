@@ -581,10 +581,13 @@ pub(crate) fn run(plan: &Plan, target: &Path, build: &BuildFn, verbose: bool) ->
         None
     };
     let Some(profdata) = find_profdata() else {
-        return skip(
-            "no llvm-profdata: install the rustup `llvm-tools` component or set CARC_LLVM_PROFDATA"
-                .into(),
+        // a missing tool costs the whole speedup without anything failing: say so as a warning, naming the toolchain
+        // the model is built with (rustup's choice in the build directory, not necessarily carcilator's own)
+        eprintln!(
+            "%Warning: carcilator: self-profile skipped: no llvm-profdata for the toolchain that builds the model; \
+             run `rustup component add llvm-tools` (or set CARC_LLVM_PROFDATA) for a faster model; using the normal build"
         );
+        return None;
     };
     let side = side_dir(target);
     let _ = std::fs::remove_dir_all(&side);

@@ -236,3 +236,6 @@ runs are slow, so the "cold" slow path is executed; `dc_x` re-inlines the units'
 Also measured: `CARC_XDOM=1` on Vortex saxpy: no change (105.1 vs 104.9 G instr, cycles noise); v9-xfgate2: read-bit guards on Vortex
 cap at -2.5 % and cost others 1-5 % (code footprint) -> opt-in `CARC_XFEXTRA=1`; Vortex's remaining unnecessary slow runs are X
 dominance inside clusters and unpacked arrays.
+Vortex mini saxpy 1 it (same method): LRM 58.67 G cycles / 104.93 G instr / frontend no-op slots 203.8 G / **ic_fill_miss 2.25 G**;
+two-state 21.48 / 43.96 / 59.5 / 0.01; Verilator 26.67 / 76.25 / 66.9 / 0.00 -- 225x the L2-missing instruction fills, about the whole gap.
+**The two worst designs are fetch-bound: their executed four-state code does not fit the cache.**

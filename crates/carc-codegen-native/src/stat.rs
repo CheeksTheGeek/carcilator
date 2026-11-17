@@ -411,6 +411,7 @@ struct FastCl {
 
 thread_local! {
     /// Lane v9-xfield2: the entry tests of the unit `dual_unit` wrapped last (see `DualRec::wtests`).
+    #[allow(clippy::type_complexity)]
     static XF_WT: std::cell::RefCell<Option<Vec<(Option<usize>, String, bool)>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -422,6 +423,7 @@ thread_local! {
 thread_local! {
     /// Lane v9-xfield2: the top definition and the bits of each of its variables some unit writes (the same set as `xf_written`), for the
     /// entry guards of the unit wrappers (`dual_unit`).
+    #[allow(clippy::type_complexity)]
     static XF_WRITTEN: std::cell::RefCell<(Option<carc_ir::DefId>, HashMap<usize, Vec<(u64, u64)>>)> =
         std::cell::RefCell::new((None, HashMap::new()));
 }
@@ -451,7 +453,10 @@ fn set_xf_unit(
 }
 
 /// The bits of each top variable some unit of the top definition writes (blocking or nonblocking).
-fn written_bits(an: &carc_analyze::Analysis, top_def: carc_ir::DefId) -> HashMap<usize, Vec<(u64, u64)>> {
+fn written_bits(
+    an: &carc_analyze::Analysis,
+    top_def: carc_ir::DefId,
+) -> HashMap<usize, Vec<(u64, u64)>> {
     let mut m: HashMap<usize, Vec<(u64, u64)>> = HashMap::new();
     let da = &an.defs[top_def];
     for un in da.units.iter() {
@@ -714,12 +719,16 @@ fn dual_unit(
                 continue;
             }
             if std::env::var_os("CARC_XF2_LOG").is_some() {
-                eprintln!("XF2 {name} v{v} pre={pre} precise={precise} mine={mine:?} nfast={nfast}");
+                eprintln!(
+                    "XF2 {name} v{v} pre={pre} precise={precise} mine={mine:?} nfast={nfast}"
+                );
             }
             if precise
                 && pre == "s"
                 && nat_width(d, *o, vid).is_some()
-                && mine.iter().all(|x| matches!(x, crate::fast::XSpan::Bits(..)))
+                && mine
+                    .iter()
+                    .all(|x| matches!(x, crate::fast::XSpan::Bits(..)))
                 && let Some(t) = xf2_entry_test(*o, *v, qw)
             {
                 if let Some(b) = crate::fast::xb_test(pre, *v) {

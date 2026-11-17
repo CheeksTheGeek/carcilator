@@ -71,3 +71,18 @@ rule's build converged (3.977 G), because its settle loop no longer went through
 ## 4. Gates
 
 fmt; clippy -D warnings; `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native`: see the hand-back.
+
+## 5. Lane v9-xfield2: field-grain entry tests of the unit wrappers (2026-11-16, from 511c078a)
+
+Rule (default on, `CARC_NO_XF2=1` or `CARC_NO_XFIELD=1` off at generation time): the entry guard of a dual unit wrapper `u<N>` tests, for a top variable with a never-written bit outside the unit's
+narrowed read ranges (`unit_reads_of`, same gate `xf_pays` as the cluster rule), `if <bitmap bit> != 0 { qx & MASK } else { 0 }` instead of the whole-variable bit. Exact by LRM 6.8 / 11.4 as for clusters; the plane
+is read, so it cannot say "known" while a read bit is X. The recorded `DualRec::tests` stay bit tests (cluster fast branches refine over their own union); `DualRec::wtests` carry the wrapper's tests and are used by the
+slow-sequence `xq_guard`, plain cluster guards and clocked-arm guards (the guards that stand for the unit's own entry). Reducer: `unit_wrappers_test_the_read_bits_of_the_unknown_plane` (`xfield.sv`, `CARC_NO_XCLUSTER=1`,
+native == interpreter with `CARC_XB_CHECK=1`; `CARC_XF2_UNSAFE=lowbit` loses the X of bit 5).
+
+BlackParrot 1x1 cmark 1 it (`CARC_XSPEC_STATS=3` + `CARC_RT_STATS=1 CARC_XSPEC_ALL=1`): slow wrapper runs 90.73 M -> 51.57 M; with a known output 27.00 M -> 21.70 M. Instructions 55.014 G -> 50.309 G (-8.55 %), cycles min 29.17 -> 27.34 G (-6.3 %),
+stdout identical. What is left (top: `ptw.count_r`, `l1_lrsc.load_reserved_*_r`, `command.dirty_*`, `clints.data_li`, `frf_rs1/3`) are whole-variable reads of registers that are X outright: X dominance (v9-xdom), not read-bit.
+
+Not better: Vortex mini saxpy 3 it: instructions -0.01 %, cycles +1.8 % (layout; slow runs 237.82 M -> 237.83 M, the gate admits nothing useful there: the X sits in bits that some unit writes). `CARC_XFIELD_ALL=1` (no write gate)
+drops Vortex slow runs to 180 M and instructions -1.56 % / cycles -2.0 %, but v9-xfgate measured the ungated rule +6 % cycles on EH1 hiperf, so it stays off. EL2 dhry 100: instr +0.09 %, cycles +1.2 % (3 runs), E902 cmark: 0.0 % / -0.4 %,
+EH1 dhry 3000: -0.12 % / +0.2 %, Servant qerv dhry: identical instructions. All stdout identical (md5) to the rule off.

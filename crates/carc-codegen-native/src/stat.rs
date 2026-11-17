@@ -2956,7 +2956,10 @@ fn plan_with(
                 if tq.is_ok() {
                     trial = tq;
                 } else if std::env::var_os("CARC_NATIVE_LOG").is_some() {
-                    eprintln!("carc-native: split unit {name} quad trial: {:?}", tq.as_ref().err());
+                    eprintln!(
+                        "carc-native: split unit {name} quad trial: {:?}",
+                        tq.as_ref().err()
+                    );
                 }
             }
             let mut epi = Fast::new(d, def, &kids, body, "s").split_epilogue(split_n);

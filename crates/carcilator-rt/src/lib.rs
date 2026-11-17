@@ -34,6 +34,7 @@ pub mod randomize;
 pub mod readmem;
 pub mod sat;
 pub mod scanf;
+pub mod selfprofile;
 pub mod solve;
 pub mod stream;
 pub mod timing;

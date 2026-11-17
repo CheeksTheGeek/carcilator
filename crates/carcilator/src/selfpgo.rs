@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Build-time self-profile of `--binary` (lane v9-selfpgo, `docs/spikes/v9-selfpgo.md`).
+//!
+//! A four-state model's executed code is bigger than the instruction caches (BlackParrot executes ~1.9 MB per
+//! iteration against a 1 MB L2); no static layout rule closes that, a profile-guided block layout does
+//! (docs/spikes/v9-xt.md: C906 -43 % cycles). So the native `--binary` flow, after code generation, builds the model
+//! once with `-C profile-generate`, runs it for a few seconds (the design's own testbench, no plusargs unless
+//! `--self-profile-args` names some), merges the raw profile with `llvm-profdata` and builds the model again with
+//! `-C profile-use`. The generated source is the same both times, so the simulation output is the same; only the
+//! layout, inlining and hot/cold placement change.
+//!
+//! A model is run at build time, so a design that can have effects outside the simulation (`$system`, DPI, VPI, file or
+//! waveform output: [`side_effect`]) is never trained. The run happens in a private scratch directory with a minimal
+//! environment (see [`train`]).
+//!
+//! Default on for designs whose generated source is at least [`MIN_SOURCE_BYTES`] (a smaller model fits the caches and
+//! the second build is pure cost). `--no-self-profile` / `CARC_NO_SELF_PROFILE=1` switch it off. Every failure (no
+//! `llvm-profdata`, a training run that crashes or leaves no profile, a failing profile build) falls back to the
+//! normal build and says why on stderr; a missing tool is never an error. An own `CARC_RUSTC_PGO_GEN` /
+//! `CARC_RUSTC_PGO_USE` or `profile-` flag in `RUSTFLAGS` wins and turns the self-profile off.
+//!
+//! The training run is bounded by wall time: the instrumented model's `carcilator_rt::selfprofile::arm` watchdog calls
+//! `exit(0)` after `CARC_SELF_PROFILE_SECS` seconds so that the profile writer runs; the build also kills the child 30 s after the budget. The same profile with the same generated code gives the same binary.
+
+use crate::options::Options;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Smallest generated source (bytes of `.rs` under the workspace) that gets the self-profile. `CARC_SELF_PROFILE_MIN_BYTES` overrides.
+pub(crate) const MIN_SOURCE_BYTES: u64 = 512 << 10;
+/// Default wall-time budget (seconds) of the training run. `--self-profile-secs` / `CARC_SELF_PROFILE_SECS` override.
+pub(crate) const DEFAULT_SECS: f64 = 10.0;
+
+/// One profile-guided build step.
+pub(crate) enum Step {
+    /// `-C profile-generate=<raw profile dir>`
+    Generate(PathBuf),
+    /// `-C profile-use=<merged profile>`
+    Use(PathBuf),
+}
+
+impl Step {
+    /// The rustc flags of the step.
+    pub(crate) fn flags(&self) -> String {
+        match self {
+            Step::Generate(d) => format!("-C profile-generate={}", d.display()),
+            Step::Use(f) => format!(
+                "-C profile-use={} -C llvm-args=-pgo-warn-missing-function=false",
+                f.display()
+            ),
+        }
+    }
+}
+
+/// What the user asked for and what the environment says.
+pub(crate) struct Plan {
+    /// plusargs of the training run (`--self-profile-args`, split on whitespace)
+    pub args: Vec<String>,
+    /// wall-time budget of the training run
+    pub secs: f64,
+}
+
+/// Why the self-profile does not run, or the plan when it does. `Err(None)` is the silent "off" (switch, own PGO flags,
+/// small design); `Err(Some(why))` is worth a line on stderr.
+pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Plan, Option<String>> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    if opts.flag_set("self-profile") == Some(false) || env("CARC_NO_SELF_PROFILE").is_some() {
+        return Err(None);
+    }
+    let rustflags = std::env::var("RUSTFLAGS").unwrap_or_default();
+    if env("CARC_RUSTC_PGO_GEN").is_some()
+        || env("CARC_RUSTC_PGO_USE").is_some()
+        || rustflags.contains("profile-generate")
+        || rustflags.contains("profile-use")
+    {
+        return Err(None);
+    }
+    if let Some(why) = side_effect(opts, d) {
+        return Err(Some(format!(
+            "{why}, so the training simulation is not run at build time"
+        )));
+    }
+    let given =
+        !opts.string("self-profile-args").is_empty() || env("CARC_SELF_PROFILE_ARGS").is_some();
+    if !given && reads_inputs(d) {
+        return Err(Some(
+            "the testbench reads plusargs or memory files and no --self-profile-args was given: a run without inputs would profile an idle design; pass the plusargs of a short workload (input files in the current directory)"
+                .to_string(),
+        ));
+    }
+    let min = env("CARC_SELF_PROFILE_MIN_BYTES")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(MIN_SOURCE_BYTES);
+    if min > 0 && source_bytes(ws) < min {
+        return Err(None);
+    }
+    let secs = [
+        env("CARC_SELF_PROFILE_SECS"),
+        Some(opts.string("self-profile-secs").to_owned()).filter(|v| !v.is_empty()),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|v| v.parse::<f64>().ok())
+    .filter(|s| s.is_finite() && *s > 0.0)
+    .unwrap_or(DEFAULT_SECS);
+    let args = Some(opts.string("self-profile-args").to_owned())
+        .filter(|v| !v.is_empty())
+        .or_else(|| env("CARC_SELF_PROFILE_ARGS"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    Ok(Plan { args, secs })
+}
+
+/// Why the training run of `d` could have a side effect outside the simulation (or `None`): a `$system`, DPI imports or
+/// exports, inline C, VPI/PLI (`--vpi`, user system tasks), or a file-opening / file-writing / memory-writing / dump
+/// system task (`$fopen`, `$fwrite`/`$fdisplay` to a handle, `$writemem*`, `$dumpfile`/`$dumpvars`/`$fdumpvars`). Decided
+/// on the elaborated design, conservatively: any `$fopen` counts, whatever its mode.
+pub(crate) fn side_effect(opts: &Options, d: &carc_ir::Design) -> Option<&'static str> {
+    use carc_ir::{Op, SysFn};
+    if !d.imports.is_empty() || !d.exports.is_empty() {
+        return Some("the design uses DPI");
+    }
+    if !d.inline_c.is_empty() {
+        return Some("the design uses inline C");
+    }
+    if opts.flag("vpi") || !d.systf.is_empty() {
+        return Some("the design uses VPI/PLI");
+    }
+    let find = |b: &carc_ir::Body| -> Option<&'static str> {
+        b.values.iter().find_map(|v| match &v.op {
+            Op::Dpi(..) | Op::DpiCall { .. } => Some("the design uses DPI"),
+            Op::SysCall(f, _) => match f {
+                SysFn::System => Some("the design runs $system"),
+                SysFn::Fopen => Some("the design opens files ($fopen)"),
+                SysFn::Display { fd: true, .. } => Some("the design writes to file handles"),
+                SysFn::WriteMem { .. } => Some("the design writes memory files ($writemem)"),
+                SysFn::DumpFile
+                | SysFn::DumpVars { .. }
+                | SysFn::DumpCtl(_)
+                | SysFn::DumpPorts { .. }
+                | SysFn::DumpPortsCtl { .. } => Some("the design dumps waveforms"),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    d.defs
+        .iter()
+        .flat_map(|x| x.bodies.iter())
+        .chain(d.packages.iter().flat_map(|x| x.bodies.iter()))
+        .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
+        .find_map(find)
+}
+
+/// True when the design reads plusargs or memory files (`$value$plusargs`, `$test$plusargs`, `$readmemh/b`): its testbench needs
+/// inputs, and a bare run without them shows the design idle (see [`run`]).
+pub(crate) fn reads_inputs(d: &carc_ir::Design) -> bool {
+    use carc_ir::{Op, SysFn};
+    let find = |b: &carc_ir::Body| {
+        b.values.iter().any(|v| {
+            matches!(
+                &v.op,
+                Op::SysCall(
+                    SysFn::ValuePlusargs { .. } | SysFn::TestPlusargs | SysFn::ReadMem { .. },
+                    _
+                )
+            )
+        })
+    };
+    d.defs
+        .iter()
+        .flat_map(|x| x.bodies.iter())
+        .chain(d.packages.iter().flat_map(|x| x.bodies.iter()))
+        .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
+        .any(find)
+}
+
+/// Bytes of Rust source of the generated workspace.
+pub(crate) fn source_bytes(ws: &Path) -> u64 {
+    fn walk(dir: &Path, total: &mut u64) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if e.file_name() != "target" {
+                    walk(&p, total);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && let Ok(m) = e.metadata()
+            {
+                *total += m.len();
+            }
+        }
+    }
+    let mut t = 0;
+    walk(&ws.join("c"), &mut t);
+    t
+}
+
+/// `llvm-profdata`: `$CARC_LLVM_PROFDATA`, the `llvm-tools` component of the active toolchain, then `PATH`.
+pub(crate) fn find_profdata() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("CARC_LLVM_PROFDATA").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(p);
+        return p.is_file().then_some(p);
+    }
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let sysroot = Command::new(&rustc)
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+    let host = Command::new(&rustc).arg("-vV").output().ok().and_then(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .find_map(|l| l.strip_prefix("host: ").map(str::to_owned))
+    });
+    if let (Some(root), Some(host)) = (sysroot, host) {
+        let p = root
+            .join("lib/rustlib")
+            .join(host)
+            .join("bin/llvm-profdata");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let p = dir.join("llvm-profdata");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// The directory beside `target` that holds the instrumented build and the profile (`<target>-selfpgo`).
+fn side_dir(target: &Path) -> PathBuf {
+    let mut n = target.file_name().unwrap_or_default().to_os_string();
+    n.push("-selfpgo");
+    target.with_file_name(n)
+}
+
+/// Largest file and total size copied into the training directory.
+const COPY_FILE_MAX: u64 = 64 << 20;
+const COPY_TOTAL_MAX: u64 = 256 << 20;
+
+/// A fresh private working directory for the training run. The regular files of the current directory (a program image
+/// or memory file the testbench reads by a relative name) are COPIED into it, so nothing the model does reaches the
+/// user's files; sub-directories, the output directory and anything over the size caps are not copied.
+fn scratch_cwd(dir: &Path, skip: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let cwd = dir.join("run");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&cwd)?;
+    let mut total = 0;
+    if let Ok(here) = std::env::current_dir()
+        && let Ok(rd) = std::fs::read_dir(&here)
+    {
+        for e in rd.flatten() {
+            let p = e.path();
+            // `metadata` follows links: a link to a regular file is copied as that file
+            let Ok(m) = std::fs::metadata(&p) else {
+                continue;
+            };
+            if !m.is_file()
+                || m.len() > COPY_FILE_MAX
+                || total + m.len() > COPY_TOTAL_MAX
+                || std::fs::canonicalize(&p).is_ok_and(|c| c.starts_with(skip))
+            {
+                continue;
+            }
+            if std::fs::copy(&p, cwd.join(e.file_name())).is_ok() {
+                total += m.len();
+            }
+        }
+    }
+    Ok(cwd)
+}
+
+/// `carcilator_rt::selfprofile::CUT_EXIT`: the exit status of a run that the watchdog stopped.
+const CUT_EXIT: i32 = 91;
+
+/// Run the instrumented model `exe` for the plan's budget in the private directory `cwd`, with the raw profiles going to
+/// `raw`. The child gets a minimal environment (`PATH`, `HOME` = `cwd`, the profile file and the budget), no stdin, its
+/// output discarded, a cap on the size of any file it writes (`ulimit -f`, 4 GB) and a hard wall-time limit.
+fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, bool), String> {
+    let mut child = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("ulimit -f 4194304 2>/dev/null; exec \"$0\" \"$@\"")
+        .arg(exe)
+        .args(&plan.args)
+        .current_dir(cwd)
+        .env_clear()
+        .env(
+            "PATH",
+            std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+        )
+        .env("HOME", cwd)
+        .env("CARC_SELF_PROFILE_SECS", plan.secs.to_string())
+        .env("LLVM_PROFILE_FILE", raw.join("p-%p.profraw"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot run the instrumented model: {e}"))?;
+    let t0 = Instant::now();
+    let hard = Duration::from_secs_f64(plan.secs + 30.0);
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                // any exit status that left a profile is fine (`$fatal` and non-zero `$finish` codes still run the profile writer)
+                return if st.code().is_some() {
+                    Ok((t0.elapsed(), st.code() == Some(CUT_EXIT)))
+                } else {
+                    Err(format!("the training run died on a signal ({st})"))
+                };
+            }
+            Ok(None) if t0.elapsed() > hard => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("the training run did not stop".to_string());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => return Err(format!("waiting for the training run: {e}")),
+        }
+    }
+}
+
+/// The raw profiles of `raw`, sorted (the merge order is fixed).
+fn raw_files(raw: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(raw)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "profraw"))
+                .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// `cargo build` of the generated workspace into a target directory with an optional profile step.
+pub(crate) type BuildFn<'a> = dyn Fn(&Path, Option<&Step>) -> Result<PathBuf, String> + 'a;
+
+/// The whole self-profile: instrumented build, training run, merge, profile build. `build` runs `cargo build` of the
+/// generated workspace into the given target directory with the given step (`None` = the normal build).
+/// `Ok(Some(exe))` is the profile-guided executable, `Ok(None)` a fallback after the message printed here.
+pub(crate) fn run(plan: &Plan, target: &Path, build: &BuildFn, verbose: bool) -> Option<PathBuf> {
+    let skip = |why: String| {
+        eprintln!("%Info: carcilator: self-profile skipped ({why}); using the normal build");
+        None
+    };
+    let Some(profdata) = find_profdata() else {
+        return skip(
+            "no llvm-profdata: install the rustup `llvm-tools` component or set CARC_LLVM_PROFDATA"
+                .into(),
+        );
+    };
+    let side = side_dir(target);
+    let _ = std::fs::remove_dir_all(&side);
+    let raw = side.join("raw");
+    if let Err(e) = std::fs::create_dir_all(&raw) {
+        return skip(format!("cannot create {}: {e}", raw.display()));
+    }
+    let done = |r: Option<PathBuf>| {
+        let _ = std::fs::remove_dir_all(&side);
+        r
+    };
+    let t0 = Instant::now();
+    let gen_target = side.join("target");
+    let exe = match build(&gen_target, Some(&Step::Generate(raw.clone()))) {
+        Ok(p) => p,
+        Err(e) => {
+            let first = e.lines().next().unwrap_or("").to_owned();
+            let r = skip(format!("the instrumented build failed: {first}"));
+            return done(r);
+        }
+    };
+    let t_gen = t0.elapsed();
+    let cwd = match scratch_cwd(&side, target) {
+        Ok(c) => c,
+        Err(e) => return done(skip(format!("cannot create the training directory: {e}"))),
+    };
+    let (ran, cut) = match train(&exe, plan, &cwd, &raw) {
+        Ok(t) => t,
+        Err(e) => return done(skip(e)),
+    };
+    // A bare run (no `--self-profile-args`) that is still going when the budget ends is a testbench that waits for inputs
+    // it was not given or runs a workload of its own choosing: its profile marks the code of the real workloads cold
+    // (VeeR-EH2: +74 % cycles, C906 +2 %), so it is not used. A testbench that finishes by itself is a complete run.
+    if cut && plan.args.is_empty() {
+        return done(skip(format!(
+            "the training run without --self-profile-args was still running after {:.0} s, so its profile would not say what the design does; pass --self-profile-args with a short workload (its plusargs, its input files in the current directory)",
+            plan.secs
+        )));
+    }
+    let files = raw_files(&raw);
+    if files.is_empty() {
+        return done(skip(
+            "the training run left no profile (the model did not exit normally)".into(),
+        ));
+    }
+    let merged = side.join("model.profdata");
+    let out = Command::new(&profdata)
+        .arg("merge")
+        .arg("-o")
+        .arg(&merged)
+        .args(&files)
+        .output();
+    match out {
+        Ok(o) if o.status.success() && merged.is_file() => {}
+        Ok(o) => {
+            let msg = String::from_utf8_lossy(&o.stderr);
+            let first = msg.lines().next().unwrap_or("").to_owned();
+            return done(skip(format!("llvm-profdata merge failed: {first}")));
+        }
+        Err(e) => return done(skip(format!("cannot run {}: {e}", profdata.display()))),
+    }
+    let t_merge = t0.elapsed();
+    let built = match build(target, Some(&Step::Use(merged.clone()))) {
+        Ok(p) => p,
+        Err(e) => {
+            let first = e.lines().next().unwrap_or("").to_owned();
+            return done(skip(format!("the profile-guided build failed: {first}")));
+        }
+    };
+    if verbose {
+        eprintln!(
+            "%Info: carcilator: self-profile: instrumented build {:.1}s, training {:.1}s ({} profile file(s)), merge+profile build {:.1}s",
+            t_gen.as_secs_f64(),
+            ran.as_secs_f64(),
+            files.len(),
+            (t0.elapsed() - t_merge).as_secs_f64()
+        );
+    }
+    // the executable lives in the real target directory, which is not removed
+    done(Some(built))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn step_flags_are_rustc_profile_flags() {
+        assert_eq!(
+            Step::Generate("/r".into()).flags(),
+            "-C profile-generate=/r"
+        );
+        assert_eq!(
+            Step::Use("/m.profdata".into()).flags(),
+            "-C profile-use=/m.profdata -C llvm-args=-pgo-warn-missing-function=false"
+        );
+    }
+
+    #[test]
+    fn the_side_directory_is_a_sibling_of_the_target() {
+        assert_eq!(
+            side_dir(Path::new("/t/slot3")),
+            PathBuf::from("/t/slot3-selfpgo")
+        );
+    }
+}

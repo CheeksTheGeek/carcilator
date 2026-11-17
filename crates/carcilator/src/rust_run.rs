@@ -174,6 +174,19 @@ pub(crate) fn cargo_build(
     exe: &str,
     target: &Path,
 ) -> Result<PathBuf, String> {
+    cargo_build_pgo(jobs, workspace, package, exe, target, None)
+}
+
+/// [`cargo_build`] with the rustc profile-guided-optimisation flags of one step of the build-time self-profile
+/// (`selfpgo`): `Some(step)` adds `-C profile-generate=<dir>` or `-C profile-use=<file>` to the flags of the build.
+pub(crate) fn cargo_build_pgo(
+    jobs: Option<i32>,
+    workspace: &Path,
+    package: &str,
+    exe: &str,
+    target: &Path,
+    pgo: Option<&crate::selfpgo::Step>,
+) -> Result<PathBuf, String> {
     let mut cmd = std::process::Command::new("cargo");
     cmd.args(["build", "--offline", "--release", "-p", package])
         .arg("--manifest-path")
@@ -193,6 +206,12 @@ pub(crate) fn cargo_build(
         cmd.arg("--timings");
     }
     let user_flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+    // the caller's flags plus the self-profile step's: the pool key (`seed`) stays the plain caller's value
+    let build_flags = match pgo.map(crate::selfpgo::Step::flags) {
+        Some(f) if user_flags.is_empty() => f,
+        Some(f) => format!("{user_flags} {f}"),
+        None => user_flags.clone(),
+    };
     let threads = rustc_threads(workspace);
     // rustc's parallel front end (type check and borrow check of the bodies run on `n` threads)
     // needs the nightly flag; `RUSTC_BOOTSTRAP` allows it on the pinned stable.
@@ -209,11 +228,11 @@ pub(crate) fn cargo_build(
             .map(|n| format!("-Zthreads={n}"))
             .into_iter()
             .collect();
-        let base = carc_codegen_native::rustflags(&user_flags);
+        let base = carc_codegen_native::rustflags(&build_flags);
         member.extend(carc_codegen_native::unroll_flag(workspace, &base));
         member.extend(carc_codegen_native::align_flag(workspace, &base));
         cmd.env("RUSTC_BOOTSTRAP", "1")
-            .env("RUSTFLAGS", carc_codegen_native::rustflags(&user_flags))
+            .env("RUSTFLAGS", carc_codegen_native::rustflags(&build_flags))
             .args(["-Z", "profile-rustflags"])
             .arg("--config")
             .arg(format!(
@@ -226,7 +245,7 @@ pub(crate) fn cargo_build(
                 crate::rtpool::toml_array(&pre.rt_flags)
             ));
     } else {
-        let mut flags = user_flags;
+        let mut flags = build_flags;
         if let Some(n) = threads {
             if !flags.is_empty() {
                 flags.push(' ');
@@ -1298,12 +1317,45 @@ fn native_flow(
     rss_log("generated");
     release_free_memory();
     rss_log("before cargo");
-    let built = match cargo_build(
-        opts.build_jobs_given.then_some(opts.build_jobs),
-        &report.workspace,
-        &report.binary,
-        &report.exe,
-        &target,
+    let jobs = opts.build_jobs_given.then_some(opts.build_jobs);
+    // build-time self-profile (`selfpgo`): instrumented build, short training run, profile-guided build; any failure falls
+    // back to the normal build below
+    let profiled =
+        match crate::selfpgo::plan(opts, renamed.as_ref().unwrap_or(d), &report.workspace) {
+            Ok(plan) => crate::selfpgo::run(
+                &plan,
+                &target,
+                &|t, step| {
+                    cargo_build_pgo(
+                        jobs,
+                        &report.workspace,
+                        &report.binary,
+                        &report.exe,
+                        t,
+                        step,
+                    )
+                },
+                true,
+            ),
+            Err(Some(why)) => {
+                eprintln!(
+                    "%Info: carcilator: self-profile skipped ({why}); using the normal build"
+                );
+                None
+            }
+            Err(None) => None,
+        };
+    let built = match profiled.map_or_else(
+        || {
+            cargo_build(
+                jobs,
+                &report.workspace,
+                &report.binary,
+                &report.exe,
+                &target,
+            )
+        },
+        Ok,
     ) {
         Ok(p) => p,
         Err(e) => {

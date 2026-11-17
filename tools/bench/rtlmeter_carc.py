@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -304,6 +305,24 @@ def do_config(cfg, fp):
     run_tests(fp, cfg, d, c, od, args)
 
 
+# `carcilator --binary` trains a profile-guided rebuild on a short run of the design (docs/spikes/v9-selfpgo.md). A bare run without
+# inputs shows the design idle, so the benchmark trains on a SHORT DIFFERENT test of the same design (SELF_PROFILE_TRAIN, default
+# `hello`; `none` = no training argument, the model then decides alone): its input files are copied into the build directory (the
+# training run starts there) and its plusargs go to CARC_SELF_PROFILE_ARGS. The measured tests are never the training test unless
+# they are the `hello` smoke test itself.
+def self_profile_training(d, c, od):
+    t = os.environ.get("SELF_PROFILE_TRAIN", "hello")
+    ex = f"{WORK}/{d}/{c}/execute-0/{t}"
+    if t in ("", "none") or not os.path.exists(f"{ex}/_execute/cmd"):
+        return {}
+    for f in os.listdir(ex):
+        src = os.path.realpath(f"{ex}/{f}")
+        if not f.startswith("_") and os.path.isfile(src):
+            shutil.copy(src, f"{od}/{f}")
+    last = open(f"{ex}/_execute/cmd").read().splitlines()[-1]
+    return {"CARC_SELF_PROFILE_ARGS": " ".join(x for x in shlex.split(last)[1:] if x != "$@")}
+
+
 def do_lint(fp, cfg, args, od):
     cl = sh([CARC, "--lint-only"] + args, od, T_LINT, outfile=f"{od}/lint.carc.log")
     vl = sh([VERILATOR, "--lint-only"] + args, od, T_LINT, outfile=f"{od}/lint.verilator.log")
@@ -410,6 +429,7 @@ def run_tests(fp, cfg, d, c, od, args):
                 env["CARC_NO_SILENT_SKIP"] = "1"
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
+            env.update(self_profile_training(d, c, od))
             b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + COMPAT + lrm_strict(cfg) + legacy_init(cfg) + legacy_random(cfg) + comb_nba(cfg) + x_initial_edge(cfg) + args, od, T_BUILD, env=env,
                    outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)

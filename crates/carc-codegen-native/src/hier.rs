@@ -2190,6 +2190,12 @@ pub(crate) fn huge_text_main(s: String) -> String {
             "fn main() {\n    carcilator_rt::hugetext::remap();\n    let h = std::thread::Builder::new()",
         )
     };
+    // the build-time self-profile's training-run watchdog (`carcilator_rt::selfprofile`; a no-op without `CARC_SELF_PROFILE_SECS`)
+    let s = s.replacen(
+        "    let h = std::thread::Builder::new()",
+        "    carcilator_rt::selfprofile::arm();\n    let h = std::thread::Builder::new()",
+        1,
+    );
     huge_state_main(s)
 }
 

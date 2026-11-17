@@ -90,6 +90,9 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-lrm-vpi", Kind::OnOff, false),  // carcilator-only: VPI follows clauses 37-38 (variable classes, class iteration, the routines Verilator leaves unimplemented); default on, off with --verilator-compat
     ("-lrm-strict", Kind::OnOff, false),  // carcilator-only: errors for code the LRM makes illegal and Verilator accepts (6.5 mixed/multiple variable drivers, 7.4.6 reversed part-select, 6.14 chandle as integer); default on, off with --verilator-compat
     ("-legacy-assertions", Kind::OnOff, false),  // carcilator-only: concurrent assertions as Verilator evaluates them (attempts merged per tick, Active region) instead of IEEE 1800-2023 16.14.1
+    ("-self-profile", Kind::OnOff, false),  // carcilator-only: `--binary` builds the model twice, the second time with a profile of a short training run (default on for big designs; `--no-self-profile` or CARC_NO_SELF_PROFILE=1 off; docs/spikes/v9-selfpgo.md)
+    ("-self-profile-args", Kind::Val, false),  // carcilator-only: plusargs of the self-profile training run (default none)
+    ("-self-profile-secs", Kind::Val, false),  // carcilator-only: wall-time budget of the self-profile training run in seconds (default 10)
     ("-inline-rust", Kind::OnOff, false),  // carcilator-only: `$c`/`$cpure` bodies are Rust, not C++ (docs/rust-api.md)
     ("-build-dep-bin", Kind::Val, false),  // V3Options.cpp:1327
     ("-build-jobs", Kind::Val, false),  // V3Options.cpp:1328
@@ -360,6 +363,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-unroll-limit", Kind::Val, false),  // V3Options.cpp:1931
     ("-unroll-stmts", Kind::Val, true),  // V3Options.cpp:1932
     ("-unused-regexp", Kind::Val, false),  // V3Options.cpp:1933
+    ("-help", Kind::Call, false),  // carcilator-only: a short usage text (the Verilator manual covers the rest)
     ("-V", Kind::Call, false),  // V3Options.cpp:1935
     ("-v", Kind::Val, false),  // V3Options.cpp:1939
     ("-valgrind", Kind::Call, false),  // V3Options.cpp:1942

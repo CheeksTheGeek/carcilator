@@ -12815,11 +12815,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         );
         // The empty call is the common one (a clock edge stores an input that marks no cluster: the first pass of a static
         // evaluation): the test is inline, the pass loop out of line. Not with the profiling counters, which count calls.
-        let any_dirty = (0..dirty_nw).map(|w| format!("s.dm[{w}]")).collect::<Vec<_>>().join(" | ");
+        let any_dirty = (0..dirty_nw)
+            .map(|w| format!("s.dm[{w}]"))
+            .collect::<Vec<_>>()
+            .join(" | ");
         let _ = writeln!(
             code,
             "#[inline(always)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if {} {{\n        run_dirty_go(s, k);\n    }}\n}}\n",
-            if prof_gen || prof_cl || dirty_nw == 0 || dirty_nw > 4 || std::env::var_os("CARC_NO_EMPTY_GUARD").is_some() {
+            if prof_gen
+                || prof_cl
+                || dirty_nw == 0
+                || dirty_nw > 4
+                || std::env::var_os("CARC_NO_EMPTY_GUARD").is_some()
+            {
                 "true".to_string()
             } else {
                 format!("({any_dirty}) != 0")
@@ -14955,7 +14963,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 )
             };
             let om_any = if om_words <= 4 && std::env::var_os("CARC_NO_EMPTY_GUARD").is_none() {
-                format!("({}) != 0", (0..om_words).map(|w| format!("s.om[{w}]")).collect::<Vec<_>>().join(" | "))
+                format!(
+                    "({}) != 0",
+                    (0..om_words)
+                        .map(|w| format!("s.om[{w}]"))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                )
             } else {
                 "true".to_string()
             };
@@ -17253,8 +17267,13 @@ fn ne_txt(wide: bool, a: &str, b: &str) -> String {
 fn drain_form(dsp: &str) -> (&'static str, &'static str) {
     let b = dsp.as_bytes();
     let id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    let uses_k = (0..b.len()).any(|i| b[i] == b'k' && (i == 0 || !id(b[i - 1])) && (i + 1 == b.len() || !id(b[i + 1])));
-    if uses_k { ("drain_dirty_k", "k, v") } else { ("drain_dirty", "v") }
+    let uses_k = (0..b.len())
+        .any(|i| b[i] == b'k' && (i == 0 || !id(b[i - 1])) && (i + 1 == b.len() || !id(b[i + 1])));
+    if uses_k {
+        ("drain_dirty_k", "k, v")
+    } else {
+        ("drain_dirty", "v")
+    }
 }
 
 /// Most dirty-input arms for which `dirty_scan_go` calls one out-of-line `dirty_one` per input.

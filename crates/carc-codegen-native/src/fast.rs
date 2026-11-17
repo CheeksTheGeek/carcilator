@@ -9916,7 +9916,9 @@ impl<'a> Fast<'a> {
         }
         let mut toggle = std::mem::take(&mut self.out);
         // the toggle's one write (checked above) applies in place when the kernel would apply it at once (`Kernel::nba_t_tick`)
-        if toggle.matches("k.nba_t(").count() == 1 && std::env::var_os("CARC_NO_TICK_INPLACE").is_none() {
+        if toggle.matches("k.nba_t(").count() == 1
+            && std::env::var_os("CARC_NO_TICK_INPLACE").is_none()
+        {
             toggle = toggle.replace("k.nba_t(", "k.nba_t_tick(w, ");
         }
         if let Some(r) = real {

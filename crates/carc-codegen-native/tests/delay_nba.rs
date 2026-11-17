@@ -92,5 +92,9 @@ fn lone_nba_clock_generator_applies_in_place_and_equals_the_interpreter() {
         last_source()
     );
     // few dirty inputs: one out-of-line arm function per input, not the match in the drain loop
-    assert!(last_source().contains("fn dirty_one("), "no dirty_one:\n{}", last_source());
+    assert!(
+        last_source().contains("fn dirty_one("),
+        "no dirty_one:\n{}",
+        last_source()
+    );
 }

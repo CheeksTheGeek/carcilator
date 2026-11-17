@@ -3534,7 +3534,10 @@ impl<'a> Fast<'a> {
                     }
                     Err(_) => {
                         if std::env::var_os("CARC_DQ_WHY").is_some() {
-                            eprintln!("DQWHY give-up unresolved read targets {:?}", self.direct_q.iter().map(|x| x.1).collect::<Vec<_>>());
+                            eprintln!(
+                                "DQWHY give-up unresolved read targets {:?}",
+                                self.direct_q.iter().map(|x| x.1).collect::<Vec<_>>()
+                            );
                         }
                         return;
                     }
@@ -3555,7 +3558,6 @@ impl<'a> Fast<'a> {
                                 if !matches!(self.resolve(place), Ok(Loc { off: Off::Const(0), w, root_w, .. }) if w == root_w)
                                 {
                                     hard.insert(k.clone());
-                                    ok.remove(&k);
                                 }
                                 if !plain {
                                     hard.insert(k.clone());
@@ -3588,7 +3590,11 @@ impl<'a> Fast<'a> {
                 Op::SysCall(_, args) if args.iter().all(|a| matches!(a, carc_ir::Arg::Val(_))) => {}
                 other => {
                     if std::env::var_os("CARC_DQ_WHY").is_some() {
-                        eprintln!("DQWHY give-up op {:?} targets {:?}", std::mem::discriminant(other), self.direct_q.iter().map(|x| x.1).collect::<Vec<_>>());
+                        eprintln!(
+                            "DQWHY give-up op {:?} targets {:?}",
+                            std::mem::discriminant(other),
+                            self.direct_q.iter().map(|x| x.1).collect::<Vec<_>>()
+                        );
                     }
                     return;
                 }

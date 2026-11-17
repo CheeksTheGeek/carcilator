@@ -146,15 +146,43 @@ before and the skip message ends `and the training sandbox is not available here
 `CARC_SELF_PROFILE_KEEP=1` keeps `<target>-selfpgo` (instrumented build, `run/` scratch, raw profiles) for inspection.
 The scratch-directory, minimal-environment, closed-stdin, `ulimit -f`, time limit and hard kill layers are unchanged.
 
-**Limits** (it stops accidental side effects, not hostile code): files stay readable; a process of the same uid can still be signalled (no pid
-namespace); a filesystem unix socket (not an abstract one, not TCP/UDP) can still be connected to, because `connect` on a read-only mount is allowed.
+**Hardening (lane v9-sandbox2)** after a security review of the above:
+
+4. `unshare` also takes `CLONE_NEWIPC` (private SysV IPC and POSIX message queues) and `CLONE_NEWPID`. `CLONE_NEWPID` only affects CHILDREN of the caller,
+   so the hook forks once more (a re-exec helper was rejected for the same reason as before: no helper subcommand, the environment/stdio/`ulimit` wrapper
+   stay as they are). The original child stays outside the namespace as a **waiter** (it closes every fd above 2, so `Command::spawn`'s close-on-exec
+   error pipe still ends at the `exec`; then it `waitpid`s and exits with the model's status, or dies of the same signal). The grandchild is **PID 1**
+   of the namespace: it does the mounts, drops the capabilities and `exec`s the `sh -c "ulimit ...; exec model"` wrapper. Exit codes therefore pass
+   through unchanged (the watchdog's `exit(91)` included), and the parent's `child.kill()` hits the waiter (the `Command`'s pid): both processes
+   have `PR_SET_PDEATHSIG` = SIGKILL, so the waiter's death kills PID 1 and PID 1's death makes the kernel kill every other process of the namespace
+   (a killed waiter is also covered if carcilator itself dies). A signal sent to PID 1 from inside the namespace is ignored by the kernel unless it has a
+   handler, so the model cannot kill itself with `kill(getpid())`; real faults (SIGSEGV) and `exit` still end it.
+5. A fresh `proc` is mounted over `/proc` by PID 1 (the pid namespace of a procfs mount is the mounter's), before the tree turns read-only: only the
+   namespace's own processes are listed, so no host pid can be addressed, `kill(<host pid>)` fails with ESRCH and `ptrace` has nothing to attach to.
+6. An empty tmpfs (`size=1m,nr_inodes=1024`, nosuid, nodev; read-only after the recursive step) is mounted over `/run`, `/var/run` (only if it is not a
+   symlink: here it is, into `/run`), `/tmp`, `/var/tmp`, `/dev/shm` and `$XDG_RUNTIME_DIR` (if set, a directory and not already inside one of those).
+   Host unix sockets there (`/run/docker.sock`, D-Bus, `/tmp/.X11-unix`, `$XDG_RUNTIME_DIR/bus`) no longer exist for the model. The scratch and
+   raw-profile directories are cloned with `open_tree` BEFORE the tmpfs hides them; their parent directories are recreated on the tmpfs and the clones
+   are `move_mount`ed back, so a scratch directory under `/tmp` (e.g. `TMPDIR=/tmp`) stays writable. The directory of the instrumented executable is
+   re-attached the same way, read-only (a build under `/tmp` would otherwise hide its own model: found by running the test with `TMPDIR=/tmp/...`).
+   Anything else the model reads by an absolute path under those places (a `$readmemh` file in `/tmp`) is gone during training.
+7. `available()` runs `/bin/true` through the whole hook (all of 1-6), so a host that cannot do any of it (no pid namespace, no procfs mount, no tmpfs)
+   reports it and the old skip rules apply: there is no partial sandbox.
+
+**What is confined and what is not.** Confined: all writes outside the scratch and raw-profile directories (EROFS); TCP/UDP and abstract unix sockets
+(no network); host processes (invisible and unsignalable, no ptrace); SysV IPC / mqueues; filesystem unix sockets under `/run`, `/var/run`, `/tmp`,
+`/var/tmp`, `/dev/shm`, `$XDG_RUNTIME_DIR`; privileges (no capabilities, `no_new_privs`, nothing remountable). NOT confined: **files stay readable**
+(`$HOME`, ssh keys, source trees); a **filesystem unix socket in any other directory** can still be connected to (`connect` on a read-only mount is
+allowed); CPU and memory use (only `ulimit -f` and the wall-time limit apply); anything the kernel lets an unprivileged user namespace do. It stops
+accidental side effects of a testbench; it is not a security boundary against hostile code.
 
 **Test** (`tests/selfprofile.rs::a_dpi_and_system_design_trains_in_a_sandbox_that_blocks_writes_and_the_network`): a design whose DPI C function and
 `$system` each try to write a file in the build directory and in `-Mdir`, in `$HOME`, and next to the build directory, and to connect to a TCP listener on
 127.0.0.1. During training every write fails (EROFS) and the connect fails (ENETUNREACH); no file exists and the listener saw no connection after the build; the
 scratch directory's `attempts.txt` / `sys_attempts.txt` (kept with `CARC_SELF_PROFILE_KEEP`) prove the attempts were made. The model built from the profile then
 runs normally outside the sandbox, where the same writes and the connection succeed. Unit tests in `sandbox.rs`: writes reach only the writable directory;
-`remount,rw` and a nested user namespace cannot undo it. `with_a_sandbox_the_designs_that_used_to_be_skipped_are_trained` covers `$system`, DPI, absolute /
+`remount,rw` and a nested user namespace cannot undo it; a unix socket under `/tmp` is refused and its listener sees nothing, `kill` of a host `sleep` fails and the sleep survives, `/proc` does not list it, `/tmp` is empty, the shell is PID 1; exit status passes through; killing the waiter kills PID 1; a scratch directory under `/tmp` stays writable; SysV IPC is private.
+The selfprofile test additionally has the DPI function and `$system` connect to unix sockets (one under `/tmp`, one beside the build directory: asserted when the build directory is itself under a hidden place, e.g. `TMPDIR=/tmp/x`), `kill` a host process and list `/proc`. `with_a_sandbox_the_designs_that_used_to_be_skipped_are_trained` covers `$system`, DPI, absolute /
 `..` / runtime `$fopen`; the `CARC_NO_SANDBOX=1` test keeps the old skip rules and message.
 
 **Vortex mini with the sandbox** (`SELF_PROFILE_TRAIN=hello`, `+iterations=3`, cycles G by `perf stat` on CPU 7, interleaved, min of 3; base = the new binary with `CARC_NO_SANDBOX=1`, which takes exactly df97fb9e's skip decision: "self-profile skipped (the design uses DPI ...)"; new = "self-profile: instrumented build 27 s, training 0.2 s (5 profile files)"):

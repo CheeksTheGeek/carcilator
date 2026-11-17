@@ -453,15 +453,22 @@ carcilator-only options:
   --no-self-profile       `--binary` is profile-guided by default for big designs: after generating the code it builds
                           the model instrumented, RUNS A SHORT TRAINING SIMULATION of the design's own testbench
                           (about 10 s, in a private scratch directory, no stdin, minimal environment) and rebuilds with
-                          the profile. The run is CONFINED where Linux allows it (user + mount + network namespaces:
-                          the whole filesystem read-only except the scratch directory, no network, no privileges), so
-                          DPI, $c, VPI, $system and any file or waveform output are trained too. Where the namespaces
-                          are denied (or CARC_NO_SANDBOX=1), a design that uses $system, DPI, VPI, $fopen/$writemem/
-                          $dumpfile to a file name that could leave the scratch directory, or other waveform dumps is
-                          never run at build time. The files of the current directory are copied there: a testbench
-                          that loads a program ($readmemh) trains on the program present at build time; without it,
-                          it needs --self-profile-args. This switch, or CARC_NO_SELF_PROFILE=1, turns it off.
-  --self-profile-args. This switch, or CARC_NO_SELF_PROFILE=1, turns it off.
+                          the profile. Where Linux allows it, the run is CONFINED to stop accidental side effects of
+                          the testbench (user, mount, network, IPC and PID namespaces): the whole filesystem is
+                          read-only except the scratch directory, there is no network (no TCP/UDP, no abstract unix
+                          sockets), /run, /var/run, /tmp, /var/tmp, /dev/shm and $XDG_RUNTIME_DIR are empty (so no
+                          host unix socket there is reachable), SysV IPC is private, the model is PID 1 of its own
+                          pid namespace with its own /proc (it cannot see or signal your other processes), and
+                          no privileges remain. DPI, $c, VPI, $system and any file or waveform output are therefore
+                          trained too. NOT confined: files stay READABLE (including anything under $HOME), and a
+                          unix socket outside those emptied directories can still be connected to. It is a guard
+                          against careless side effects, NOT a security boundary against hostile code. Where the
+                          namespaces are denied (or CARC_NO_SANDBOX=1), a design that uses $system, DPI, VPI,
+                          $fopen/$writemem/$dumpfile to a file name that could leave the scratch directory, or other
+                          waveform dumps is never run at build time. The files of the current directory are copied
+                          there: a testbench that loads a program ($readmemh) trains on the program present at build
+                          time; without it, it needs --self-profile-args. This switch, or CARC_NO_SELF_PROFILE=1,
+                          turns it off.
   --self-profile-args <plusargs>   plusargs of the training run (default none)
   --self-profile-secs <n>          wall-time budget of the training run (default 10; CARC_SELF_PROFILE_SECS)
   CARC_LLVM_PROFDATA=<path>        llvm-profdata to use (else the rustup llvm-tools component, then PATH; none: normal build)

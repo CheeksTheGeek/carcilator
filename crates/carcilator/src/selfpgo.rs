@@ -559,7 +559,10 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
         // the scratch (also the working directory) and raw-profile directories are the only writable places (absolute: the hook runs after `fork`)
         let abs = |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
         let (cwd, raw) = (abs(cwd)?, abs(raw)?);
-        crate::sandbox::confine(&mut cmd, &[&cwd, &raw])
+        // the executable's directory stays visible (read-only) even when the build lives under /tmp, which is hidden
+        let exe_dir = exe.parent().map(abs).transpose()?;
+        let ro: Vec<&Path> = exe_dir.iter().map(|p| p.as_path()).collect();
+        crate::sandbox::confine(&mut cmd, &[&cwd, &raw], &ro)
             .map_err(|e| format!("cannot set up the training sandbox: {e}"))?;
     }
     let mut child = cmd

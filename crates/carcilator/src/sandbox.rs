@@ -10,16 +10,20 @@
 //! * a **mount namespace** in which the whole mount tree is made read-only (`mount_setattr(AT_RECURSIVE,
 //!   MOUNT_ATTR_RDONLY)`, Linux >= 5.12) and only the training scratch directory and the raw-profile directory are bind
 //!   mounted back read-write (cloned with `open_tree` BEFORE the recursive step, attached with `move_mount` after it);
-//! * a **network namespace** with nothing in it (not even `lo` is up): no TCP/UDP connection can be made.
+//! * a **network namespace** with nothing in it (not even `lo` is up): no TCP/UDP connection, no abstract unix socket;
+//! * an **IPC namespace** (private SysV IPC) and a **pid namespace**: the model is PID 1 of its own namespace with a fresh
+//!   `/proc`, so it cannot see, signal or ptrace the caller's other processes (see [`confine`] for the extra fork);
+//! * an empty size-limited **tmpfs** over `/run`, `/var/run`, `/tmp`, `/var/tmp`, `/dev/shm` and `$XDG_RUNTIME_DIR`, so no
+//!   host unix socket there (docker, D-Bus, X11) can be reached; the writable directories are re-attached on top.
 //!
-//! It is done in a `pre_exec` hook rather than by re-executing the carcilator binary: the hook is a dozen raw
+//! It is done in a `pre_exec` hook rather than by re-executing the carcilator binary: the hook is a few dozen raw
 //! syscalls on data prepared before the fork (nothing allocates after it), the child's environment, stdio and `ulimit`
 //! wrapper stay exactly the ones [`crate::selfpgo`] already sets up, and no helper subcommand has to exist.
 //!
 //! What it does NOT do (it guards against a testbench's accidental or careless side effects, not against hostile code):
-//! files are still readable, a process of the same uid can still be signalled, and a filesystem unix socket (not an
-//! abstract one, not a network one) can still be connected to. [`available`] probes the real thing once per process and
-//! says why when it is not; the caller then keeps the old skip rules.
+//! files are still readable, and a filesystem unix socket in a directory other than the emptied ones can still be
+//! connected to. [`available`] probes the real thing once per process and says why when it is not; the caller then keeps
+//! the old skip rules.
 
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
@@ -35,6 +39,8 @@ struct Cfg {
     gid_map: CString,
     /// the writable directories (absolute)
     rw: Vec<CString>,
+    /// directories that stay visible, read-only, although they may sit under a hidden place (the model's executable)
+    ro: Vec<CString>,
     /// directories that get a fresh empty tmpfs over them (`/run`, `/tmp`, ...), in mount order
     tmpfs: Vec<CString>,
     /// directories to create on the new tmpfs so a writable directory that lived under one can be re-attached
@@ -71,7 +77,8 @@ fn tmpfs_targets() -> Vec<std::path::PathBuf> {
     v
 }
 
-/// Prepare `cmd` so that the child runs confined, with `rw` (absolute directories, at least one) the only writable places.
+/// Prepare `cmd` so that the child runs confined, with `rw` (absolute directories, at least one) the only writable places
+/// and `ro` (absolute) kept visible read-only even under a hidden place such as `/tmp`.
 /// The child's working directory becomes `rw[0]` (re-entered after the mounts: a `chdir` before them would leave it inside
 /// the old read-only mount). `Err` when a path cannot be turned into a C string.
 ///
@@ -81,7 +88,7 @@ fn tmpfs_targets() -> Vec<std::path::PathBuf> {
 /// the caller's `kill` reaches the waiter, whose death delivers `PR_SET_PDEATHSIG` SIGKILL to PID 1, whose death makes the
 /// kernel kill every other process of the namespace.
 #[cfg(target_os = "linux")]
-pub(crate) fn confine(cmd: &mut Command, rw: &[&Path]) -> Result<(), String> {
+pub(crate) fn confine(cmd: &mut Command, rw: &[&Path], ro: &[&Path]) -> Result<(), String> {
     let cstr = |p: &Path| {
         CString::new(p.as_os_str().as_bytes())
             .map_err(|_| format!("{} has a NUL in its name", p.display()))
@@ -92,18 +99,29 @@ pub(crate) fn confine(cmd: &mut Command, rw: &[&Path]) -> Result<(), String> {
         uid_map: CString::new(format!("{uid} {uid} 1\n")).unwrap(),
         gid_map: CString::new(format!("{gid} {gid} 1\n")).unwrap(),
         rw: Vec::new(),
+        ro: Vec::new(),
         tmpfs: Vec::new(),
         mkdirs: Vec::new(),
     };
-    if rw.is_empty() || rw.len() > MAX_RW {
-        return Err("between 1 and 8 writable directories are needed".into());
+    if rw.is_empty() || rw.len() > MAX_RW || ro.len() > MAX_RW {
+        return Err(
+            "between 1 and 8 writable and at most 8 read-only directories are needed".into(),
+        );
     }
     let targets = tmpfs_targets();
     for t in &targets {
         cfg.tmpfs.push(cstr(t)?);
     }
-    for p in rw {
-        cfg.rw.push(cstr(p)?);
+    for (p, is_rw) in rw
+        .iter()
+        .map(|p| (p, true))
+        .chain(ro.iter().map(|p| (p, false)))
+    {
+        if is_rw {
+            cfg.rw.push(cstr(p)?);
+        } else {
+            cfg.ro.push(cstr(p)?);
+        }
         // below a directory that becomes an empty tmpfs the path must be recreated there to be re-attached
         if let Some(t) = targets.iter().find(|t| p.starts_with(t)) {
             let mut cur = t.clone();
@@ -121,7 +139,7 @@ pub(crate) fn confine(cmd: &mut Command, rw: &[&Path]) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn confine(_cmd: &mut Command, _rw: &[&Path]) -> Result<(), String> {
+pub(crate) fn confine(_cmd: &mut Command, _rw: &[&Path], _ro: &[&Path]) -> Result<(), String> {
     Err("not Linux".into())
 }
 
@@ -253,6 +271,7 @@ fn enter(cfg: &Cfg) -> std::io::Result<()> {
         }
         // detached read-write clones of the writable directories, taken before anything is hidden or turns read-only
         let mut fds = [-1i32; MAX_RW];
+        let mut rfds = [-1i32; MAX_RW];
         for (i, p) in rw.iter().enumerate() {
             let fd = libc::syscall(
                 SYS_OPEN_TREE,
@@ -264,6 +283,18 @@ fn enter(cfg: &Cfg) -> std::io::Result<()> {
                 return Err(last_err());
             }
             fds[i] = fd as i32;
+        }
+        for (i, p) in cfg.ro.iter().enumerate() {
+            let fd = libc::syscall(
+                SYS_OPEN_TREE,
+                libc::AT_FDCWD,
+                p.as_ptr(),
+                OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_RECURSIVE,
+            );
+            if fd < 0 {
+                return Err(last_err());
+            }
+            rfds[i] = fd as i32;
         }
         // empty size-limited tmpfs over the places where host sockets / shared memory live
         for t in &cfg.tmpfs {
@@ -279,7 +310,9 @@ fn enter(cfg: &Cfg) -> std::io::Result<()> {
             }
         }
         for d in &cfg.mkdirs {
-            if libc::mkdir(d.as_ptr(), 0o700) != 0 && last_err().raw_os_error() != Some(libc::EEXIST) {
+            if libc::mkdir(d.as_ptr(), 0o700) != 0
+                && last_err().raw_os_error() != Some(libc::EEXIST)
+            {
                 return Err(last_err());
             }
         }
@@ -293,6 +326,21 @@ fn enter(cfg: &Cfg) -> std::io::Result<()> {
         ) != 0
         {
             return Err(last_err());
+        }
+        // the read-only directories go back first: the recursive step below makes them read-only
+        for (i, p) in cfg.ro.iter().enumerate() {
+            if libc::syscall(
+                SYS_MOVE_MOUNT,
+                rfds[i],
+                c"".as_ptr(),
+                libc::AT_FDCWD,
+                p.as_ptr(),
+                MOVE_MOUNT_F_EMPTY_PATH,
+            ) != 0
+            {
+                return Err(last_err());
+            }
+            libc::close(rfds[i]);
         }
         let attr = MountAttr {
             attr_set: MOUNT_ATTR_RDONLY,
@@ -380,7 +428,7 @@ pub fn available() -> Result<(), String> {
             let probe = std::env::temp_dir();
             let probe = probe.canonicalize().unwrap_or(probe);
             let mut cmd = Command::new("/bin/true");
-            confine(&mut cmd, &[&probe])?;
+            confine(&mut cmd, &[&probe], &[])?;
             match cmd.status() {
                 Ok(st) if st.success() => Ok(()),
                 Ok(st) => Err(format!("the probe exited with {st}")),
@@ -403,7 +451,7 @@ mod tests {
         }
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c").arg(script);
-        confine(&mut cmd, &[dir]).unwrap();
+        confine(&mut cmd, &[dir], &[]).unwrap();
         Some(cmd.output().unwrap())
     }
 
@@ -465,7 +513,12 @@ mod tests {
         std::fs::create_dir_all(base.join("rw")).unwrap();
         let rw = base.join("rw").canonicalize().unwrap();
         let s_tmp = format!("/tmp/carc-sandbox-sock-{}", std::process::id());
-        let s_base = base.canonicalize().unwrap().join("sock").display().to_string();
+        let s_base = base
+            .canonicalize()
+            .unwrap()
+            .join("sock")
+            .display()
+            .to_string();
         let _ = std::fs::remove_file(&s_tmp);
         let l1 = UnixListener::bind(&s_tmp).unwrap();
         let l2 = UnixListener::bind(&s_base).unwrap();
@@ -489,7 +542,9 @@ mod tests {
         let _ = victim.wait();
         let _ = std::fs::remove_file(&s_tmp);
         let ran = out.is_some();
-        let hidden = tmpfs_targets().iter().any(|t| s_base.starts_with(&*t.to_string_lossy()));
+        let hidden = tmpfs_targets()
+            .iter()
+            .any(|t| s_base.starts_with(&*t.to_string_lossy()));
         let had_python = py.contains("procs");
         let _ = std::fs::remove_dir_all(&base);
         if !ran {
@@ -498,7 +553,10 @@ mod tests {
         assert!(had_python, "the probe script did not run: {py}");
         // the /tmp socket is always out of reach; the one under TMPDIR only when TMPDIR is one of the hidden places
         // (a socket elsewhere on a read-only mount can still be connected to: a documented limit)
-        assert!(py.lines().next().unwrap_or("").starts_with("refused"), "{py}");
+        assert!(
+            py.lines().next().unwrap_or("").starts_with("refused"),
+            "{py}"
+        );
         assert!(!a1, "the /tmp listener saw a connection");
         if hidden {
             assert_eq!(py.matches("refused").count(), 2, "{py}");
@@ -522,10 +580,13 @@ mod tests {
         let run = |rw: &Path, script: &str| {
             let mut cmd = Command::new("/bin/sh");
             cmd.arg("-c").arg(script);
-            confine(&mut cmd, &[rw]).unwrap();
+            confine(&mut cmd, &[rw], &[]).unwrap();
             cmd.output().unwrap().status
         };
-        let dir = std::path::PathBuf::from(format!("/tmp/carc-sandbox-tmpscratch-{}/a/b", std::process::id()));
+        let dir = std::path::PathBuf::from(format!(
+            "/tmp/carc-sandbox-tmpscratch-{}/a/b",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let rw = dir.canonicalize().unwrap();
         assert_eq!(run(&rw, "exit 91").code(), Some(91));
@@ -535,12 +596,17 @@ mod tests {
             rw.display()
         );
         assert!(run(&rw, &ipc).success());
-        assert_eq!(std::fs::read_to_string(rw.join("w")).unwrap(), "ok\n", "scratch under /tmp must stay writable");
+        assert_eq!(
+            std::fs::read_to_string(rw.join("w")).unwrap(),
+            "ok\n",
+            "scratch under /tmp must stay writable"
+        );
         assert!(rw.join("ipc").exists(), "SysV IPC of the host is visible");
         // kill the waiter: the sleeping PID 1 (a `sleep` of a unique length) must die with it
         let mut cmd = Command::new("/bin/sh");
-        cmd.arg("-c").arg(format!("echo $$ > {}/pid1; exec sleep 3601", rw.display()));
-        confine(&mut cmd, &[&rw]).unwrap();
+        cmd.arg("-c")
+            .arg(format!("echo $$ > {}/pid1; exec sleep 3601", rw.display()));
+        confine(&mut cmd, &[&rw], &[]).unwrap();
         let mut child = cmd.spawn().unwrap();
         for _ in 0..100 {
             if rw.join("pid1").exists() {
@@ -571,6 +637,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(gone, "PID 1 of the namespace outlived the waiter");
-        let _ = std::fs::remove_dir_all(format!("/tmp/carc-sandbox-tmpscratch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(format!(
+            "/tmp/carc-sandbox-tmpscratch-{}",
+            std::process::id()
+        ));
     }
 }

@@ -418,10 +418,29 @@ fn a_dpi_and_system_design_trains_in_a_sandbox_that_blocks_writes_and_the_networ
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
+    // host-side services a confined run must not reach: unix sockets (one under /tmp, one beside the build directory) and
+    // another process of the same uid
+    let sock_tmp = format!("/tmp/carc-sandbox-sock-{pid}");
+    let sock_dir = tmp.join("host.sock").display().to_string();
+    let _ = std::fs::remove_file(&sock_tmp);
+    let ul_tmp = std::os::unix::net::UnixListener::bind(&sock_tmp).unwrap();
+    let ul_dir = std::os::unix::net::UnixListener::bind(&sock_dir).unwrap();
+    ul_tmp.set_nonblocking(true).unwrap();
+    ul_dir.set_nonblocking(true).unwrap();
+    // a socket outside the hidden places (/tmp, /var/tmp, /run, /dev/shm, $XDG_RUNTIME_DIR) can still be connected to
+    // (documented limit); only the hidden case is asserted
+    let hidden = ["/tmp/", "/var/tmp/", "/run/", "/var/run/", "/dev/shm/"]
+        .iter()
+        .any(|d| sock_dir.starts_with(d))
+        || std::env::var("XDG_RUNTIME_DIR").is_ok_and(|x| {
+            !x.is_empty() && sock_dir.starts_with(&format!("{}/", x.trim_end_matches('/')))
+        });
+    let mut victim = Command::new("sleep").arg("120").spawn().unwrap();
+    let vpid = victim.id();
     let paths = [&p_build, &p_obj, &p_home, &p_sibling];
     let list = paths.map(|p| p.display().to_string());
     let sys_script = format!(
-        "rc=0; for f in {}; do echo x > $f 2>/dev/null || rc=$((rc+1)); done; bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}' 2>/dev/null || rc=$((rc+100)); echo $rc > sys_attempts.txt",
+        "rc=0; for f in {}; do echo x > $f 2>/dev/null || rc=$((rc+1)); done; bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}' 2>/dev/null || rc=$((rc+100)); python3 -c \\\"import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect('{sock_tmp}')\\\" 2>/dev/null || rc=$((rc+1000)); python3 -c \\\"import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect('{sock_dir}')\\\" 2>/dev/null || rc=$((rc+2000)); kill -TERM {vpid} 2>/dev/null || rc=$((rc+10000)); ls /proc | grep -c '^{vpid}$' > sys_proc.txt; echo $rc > sys_attempts.txt",
         list.join(" ")
     );
     let sv = format!(
@@ -444,6 +463,9 @@ endmodule
 #include <string.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/un.h>
+#include <signal.h>
+#include <dirent.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 static int try_write(const char *p) {{ FILE *f = fopen(p, "w"); if (!f) return errno; fputs("x\n", f); fclose(f); return 0; }}
@@ -457,11 +479,33 @@ int attempt(void) {{
   if (s < 0 || connect(s, (struct sockaddr *)&a, sizeof a) != 0) e = errno ? errno : -1;
   if (out) fprintf(out, "tcp=%d\n", e);
   fails += e != 0;
+  const char *socks[2] = {{ "{sock_tmp}", "{sock_dir}" }};
+  for (int i = 0; i < 2; i++) {{
+    int u = socket(AF_UNIX, SOCK_STREAM, 0), ue = 0;
+    struct sockaddr_un ua; memset(&ua, 0, sizeof ua); ua.sun_family = AF_UNIX; strncpy(ua.sun_path, socks[i], sizeof ua.sun_path - 1);
+    if (u < 0 || connect(u, (struct sockaddr *)&ua, sizeof ua) != 0) ue = errno ? errno : -1;
+    if (out) fprintf(out, "unix%d=%d\n", i, ue);
+    if (u >= 0) close(u);
+  }}
+  int ke = kill({vpid}, SIGTERM) != 0 ? (errno ? errno : -1) : 0;
+  if (out) fprintf(out, "kill=%d\n", ke);
+  fails += ke != 0;
+  int procs = 0, seen = 0; char vp[16]; snprintf(vp, sizeof vp, "%d", {vpid});
+  DIR *d = opendir("/proc"); struct dirent *de;
+  while (d && (de = readdir(d))) {{ if (de->d_name[0] >= '1' && de->d_name[0] <= '9') {{ procs++; if (!strcmp(de->d_name, vp)) seen++; }} }}
+  if (d) closedir(d);
+  if (out) fprintf(out, "procs=%d\nseen_victim=%d\n", procs, seen);
   if (out) fclose(out);
   return fails;
 }}
 "#,
-        list[0], list[1], list[2], list[3]
+        list[0],
+        list[1],
+        list[2],
+        list[3],
+        sock_tmp = sock_tmp,
+        sock_dir = sock_dir,
+        vpid = vpid
     );
     std::fs::write(tmp.join("t.sv"), sv).unwrap();
     std::fs::write(tmp.join("d.c"), c).unwrap();
@@ -512,9 +556,20 @@ int attempt(void) {{
             .into_iter()
             .chain([tmp.join("obj")])
             .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
-            .map(|e| e.path().join("run"))
+            .flat_map(|e| {
+                let p = e.path();
+                let sub = std::fs::read_dir(&p).into_iter().flatten().flatten().map(|s| s.path());
+                std::iter::once(p.clone()).chain(sub.collect::<Vec<_>>())
+            })
+            .map(|d| d.join("run"))
             .find(|r| r.join("attempts.txt").is_file())
-            .expect("the kept training scratch directory (<target>-selfpgo/run) with attempts.txt");
+            .unwrap_or_else(|| {
+                let ls = Command::new("find").arg(&tmp).args(["-maxdepth", "4"]).output().unwrap();
+                panic!(
+                    "the kept training scratch directory (<target>-selfpgo/run) with attempts.txt: {}\n{log}",
+                    String::from_utf8_lossy(&ls.stdout)
+                )
+            });
         kept = Some(run.parent().unwrap().to_path_buf());
         let att = std::fs::read_to_string(run.join("attempts.txt")).unwrap();
         for i in 0..4 {
@@ -525,15 +580,61 @@ int attempt(void) {{
             assert!(!l.ends_with("=0"), "DPI write {i} succeeded: {att}");
         }
         assert!(att.contains("tcp=") && !att.contains("tcp=0"), "{att}");
+        // the host's unix sockets, other processes and /proc
+        assert!(
+            att.contains("unix0=") && !att.contains("unix0=0"),
+            "unix socket under /tmp: {att}"
+        );
+        if hidden {
+            assert!(
+                !att.contains("unix1=0"),
+                "unix socket beside the build dir: {att}"
+            );
+        }
+        assert!(
+            att.contains("kill=") && !att.contains("kill=0"),
+            "the DPI function signalled a host process: {att}"
+        );
+        assert!(
+            att.contains("seen_victim=0"),
+            "the host process is listed in /proc: {att}"
+        );
+        let procs: u32 = att
+            .lines()
+            .find_map(|l| l.strip_prefix("procs="))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            procs < 10,
+            "/proc lists {procs} processes (the host's?): {att}"
+        );
+        assert_eq!(
+            victim.try_wait().unwrap(),
+            None,
+            "the host process was signalled"
+        );
+        assert!(
+            ul_tmp.accept().is_err(),
+            "the training run reached the /tmp unix socket"
+        );
+        if hidden {
+            assert!(
+                ul_dir.accept().is_err(),
+                "the training run reached the unix socket"
+            );
+        }
+        let seen: String = std::fs::read_to_string(run.join("sys_proc.txt")).unwrap_or_default();
+        assert_eq!(seen.trim(), "0", "$system saw the host process in /proc");
         let sys: u32 = std::fs::read_to_string(run.join("sys_attempts.txt"))
             .unwrap()
             .trim()
             .parse()
             .unwrap();
+        let want = 4 + 100 + 1000 + 10000 + if hidden { 2000 } else { 0 };
         assert_eq!(
-            sys,
-            4 + 100,
-            "$system: every write and the connection must fail"
+            sys, want,
+            "$system: every write, connection, unix socket and the kill must fail"
         );
         // the model built from the profile works, and outside the sandbox the same attempts succeed
         let r = Command::new("timeout")
@@ -558,6 +659,9 @@ int attempt(void) {{
     };
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ok));
     cleanup();
+    let _ = victim.kill();
+    let _ = victim.wait();
+    let _ = std::fs::remove_file(&sock_tmp);
     if let Some(k) = &kept {
         let _ = std::fs::remove_dir_all(k);
     }

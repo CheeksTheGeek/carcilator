@@ -14,6 +14,7 @@ pub mod makejson;
 pub mod pipeline;
 pub mod rtpool;
 pub mod rust_run;
+pub mod selfpgo;
 pub mod stats;
 
 /// `V3Options::parseOptsList` tail: the default `--prefix` is `V<top-module>` or, without one,

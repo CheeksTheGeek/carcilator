@@ -63,7 +63,7 @@ with a blocking write to a source keeps the wire, same output).
 | **Vortex saxpy cycles** (3 runs) | 136.19 / 135.71 / 136.97 G | 119.37 / 119.48 / 119.13 G | **-12.2 %** (min) | 79.6 G (**1.70x -> 1.50x**) |
 | Vortex saxpy instructions | 299.87 G | 250.40 G | **-16.5 %** | 228.75 G (1.31x -> 1.09x) |
 | Vortex saxpy ic_fill_miss / no-op slots | 3.17 G / 395 G | 2.34 G / 357 G | -26 % / -10 % | |
-| **Vortex sgemm cycles** (3 runs) | 166.21 / 166.53 / 165.54 G | 151.54 / 152.29 / 151.09 G | **-8.7 %** | |
+| **Vortex sgemm cycles** (3 runs) | 166.21 / 166.53 / 165.54 G | 151.54 / 152.29 / 151.09 G | **-8.7 %** | 87.9 G (**1.88x -> 1.72x**) |
 | Vortex sgemm instructions | 315.18 G | 288.44 G | -8.5 % | |
 | BlackParrot 1x1 cmark `+iterations=2` (3 runs) | 32.14 / 32.34 / 32.20 G | 31.95 / 32.55 / 32.25 G | -0.6 % (min), noise | |
 | BlackParrot instructions / ic_fill | 81.50 G / 0.314 G | 79.95 G / 0.262 G | -1.9 % / -17 % | |

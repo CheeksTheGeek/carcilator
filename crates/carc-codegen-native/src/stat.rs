@@ -14009,7 +14009,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
         );
         if fan > 0 {
-            let _ = writeln!(code, "static XF4: [[u32; {fan}]; {nbits}] = [{}];\n", rows.join(", "));
+            let _ = writeln!(
+                code,
+                "static XF4: [[u32; {fan}]; {nbits}] = [{}];\n",
+                rows.join(", ")
+            );
         }
         // `CARC_XCOUNT_UNSAFE=noinc` (generation time; UNSOUND, for the reducer that proves the counters load-bearing):
         // a bit that turns on does not raise the counters of its sets
@@ -14017,9 +14021,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let up = if noinc { "0" } else { "1" };
         let row_adds: String = (0..fan)
             .map(|i| {
-                format!(
-                    "    {{ let k = e[{i}] as usize; s.cx[k] = s.cx[k].wrapping_add(d); }}\n"
-                )
+                format!("    {{ let k = e[{i}] as usize; s.cx[k] = s.cx[k].wrapping_add(d); }}\n")
             })
             .collect();
         // the bit is flipped by one 8-byte read-modify-write of its word: the guards read the bitmap as `u64` words, and a word load

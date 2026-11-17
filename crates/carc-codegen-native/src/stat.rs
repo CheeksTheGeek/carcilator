@@ -12811,7 +12811,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         };
         let _ = writeln!(
             code,
-            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}{rd}{ccreg}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n{rc}    }}\n}}\n"
+            "#[inline(never)]\nfn run_dirty_go(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}{rd}{ccreg}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n{rc}    }}\n}}\n"
+        );
+        // The empty call is the common one (a clock edge stores an input that marks no cluster: the first pass of a static
+        // evaluation): the test is inline, the pass loop out of line. Not with the profiling counters, which count calls.
+        let any_dirty = (0..dirty_nw).map(|w| format!("s.dm[{w}]")).collect::<Vec<_>>().join(" | ");
+        let _ = writeln!(
+            code,
+            "#[inline(always)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if {} {{\n        run_dirty_go(s, k);\n    }}\n}}\n",
+            if prof_gen || prof_cl || dirty_nw == 0 || dirty_nw > 4 {
+                "true".to_string()
+            } else {
+                format!("({any_dirty}) != 0")
+            }
         );
         functions += 1;
         let _ = writeln!(
@@ -14942,9 +14954,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     dispatch_tree("i", &arms)
                 )
             };
+            let om_any = if om_words <= 4 {
+                format!("({}) != 0", (0..om_words).map(|w| format!("s.om[{w}]")).collect::<Vec<_>>().join(" | "))
+            } else {
+                "true".to_string()
+            };
             let _ = write!(
                 code,
-                "#[inline(never)]\nfn sync_out(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for w in 0..{om_words}usize {{\n        let mut m = s.om[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.om[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n{dispatch}        }}\n    }}\n}}\n\n"
+                "#[inline(always)]\nfn sync_out(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if {om_any} {{\n        sync_out_go(s, k);\n    }}\n}}\n#[inline(never)]\nfn sync_out_go(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for w in 0..{om_words}usize {{\n        let mut m = s.om[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.om[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n{dispatch}        }}\n    }}\n}}\n\n"
             );
             functions += 1;
             sync_out.push_str("    sync_out(s, k);\n");
@@ -15188,7 +15205,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     if new_entry {
         let _ = write!(
             code,
-            "#[inline(always)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if !k.dirty_vars.is_empty() {{\n        dirty_scan_go(s, k);\n    }}\n}}\n#[inline(never)]\nfn dirty_scan_go(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    k.drain_dirty(|v| {{\n        let vs = v as usize;\n{dsp_all}\n    }});\n}}\n\n"
+            "#[inline(always)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if !k.dirty_vars.is_empty() {{\n        dirty_scan_go(s, k);\n    }}\n}}\n#[inline(always)]\nfn dirty_scan_go(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    k.drain_dirty(|v| dirty_one(s, v as usize));\n}}\n// One input per call: the match arms stay out of the drain loop, where LLVM hoisted every arm's loads and stores of the\n// previous-value fields into the loop prologue (about 55 instructions for the one clock input a toggle stores).\n#[inline(never)]\nfn dirty_one(s: &mut D{tdi}, vs: usize) {{\n{dsp_all}\n}}\n\n"
         );
         let _ = write!(
             code,

@@ -10697,11 +10697,14 @@ pub fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {
 }
 thread_local! {
     static WARNS: std::cell::RefCell<Vec<(u32, &'static str, i32, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
-    static WARN_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+/// The "list is not empty" mirror: a process-wide flag (one model, one simulation thread per generated binary), so the
+/// per-evaluation test is one plain load and never a thread-local `LocalKey::with` call (v9-step: that call was not inlined
+/// and cost about 1 % of Servant's instructions).
+static WARN_ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn pend_warn(id: u32, f: &'static str, l: i32, m: &'static str) {
     WARNS.with(|w| w.borrow_mut().push((id, f, l, m)));
-    WARN_ANY.set(true);
+    WARN_ANY.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 /// A unit re-evaluates: its pending `unique` reports are flushed (LRM 12.5.3.1). The call sites are
 /// the starts of 100+ hot units and nothing is pending almost always: the test is inline, the flush
@@ -10720,19 +10723,18 @@ pub fn flush_warn_slow(id: u32) {
         if !w.is_empty() {
             w.retain(|e| e.0 != id);
         }
-        WARN_ANY.set(!w.is_empty());
+        WARN_ANY.store(!w.is_empty(), std::sync::atomic::Ordering::Relaxed);
     });
 }
 /// Is a `unique` report pending? (`drain_warns` runs at every evaluation; the common answer is no.)
-/// Read from a `Cell<bool>` mirror of "the list is not empty": the list itself owns a `Vec`, so its
-/// thread-local access registers a destructor lazily and is a call (`LocalKey::with`, 34 k calls in a
-/// 900 k-call sample of BlackParrot 1x1); a const-initialised `Cell` is one TLS load.
+/// Read from a flag mirror of "the list is not empty": the list itself owns a `Vec`, so its thread-local access registers
+/// a destructor lazily and is a call (`LocalKey::with`, 34 k calls in a 900 k-call sample of BlackParrot 1x1).
 #[inline(always)]
 pub fn warns_pending() -> bool {
-    WARN_ANY.get()
+    WARN_ANY.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn take_warns() -> Vec<(&'static str, i32, &'static str)> {
-    WARN_ANY.set(false);
+    WARN_ANY.store(false, std::sync::atomic::Ordering::Relaxed);
     WARNS.with(|w| std::mem::take(&mut *w.borrow_mut()).into_iter().map(|e| (e.1, e.2, e.3)).collect())
 }
 "#;

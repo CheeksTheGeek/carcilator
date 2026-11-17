@@ -274,3 +274,12 @@ executes ~1013 KB (vs 1 MB L2; two-state 756 KB), so even a zero-byte slow path 
 **State after the footprint work:** the remaining four-state gap on BP and Vortex is the executed code size of the dual-path design (fast path
 ~1.34x two-state executed bytes plus the slow path). No static single-thread rule tried (sharing, outlining, layout, form selection, cluster
 size, compact slow shape) closes it. A profile-guided layout does (C906 -43 %, v9-xt) but profiles are excluded from the default build.
+
+## 21. MAKE IT FIT (user directive 2026-11-17): the code is duplicated per instance
+
+BlackParrot generated source with every digit stripped (upper bound of "same code modulo instance"): `u_f` 10.46 -> 2.28 MB unique (4.6x),
+`u_s` 13.96 -> 5.35 MB (2.6x), `u`/`u_qn`/`u_qc`/`u_qx` 11.1 -> 0.65 MB; clusters `dc` 6.76 -> 5.26 (1.3x), `dc_x` 2.52 -> 1.88, `crun` 1.22 -> 1.22.
+We flatten the hierarchy and emit each instance's unit logic separately (Verilator emits per module and passes `this`); clusters mix units
+of different instances. Table-indexed sharing (sshare) failed because each field goes through an offset table; v9-pinst's per-instance
+layout was never combined with code sharing. -> lane v9-perdef: per-instance contiguous state + one copy of each unit per definition
+called with the instance base pointer. Target: BP executed ~1.9 MB -> toward 1 MB together with v9-selfpgo's layout.

@@ -2853,12 +2853,7 @@ fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
 /// A clocked unit (`clocked`, lane v9-xconst) may also hold non-blocking stores without a delay: they go to a shadow (or a queue
 /// that keeps the order of the stores) that the commit pass applies, no read of the run sees them, and the second run stores the
 /// same values in the same order over the first run's.
-pub(crate) fn unit_redo_why(
-    d: &Design,
-    def: DefId,
-    body: &Body,
-    clocked: bool,
-) -> Option<String> {
+pub(crate) fn unit_redo_why(d: &Design, def: DefId, body: &Body, clocked: bool) -> Option<String> {
     if std::env::var_os("CARC_NO_XBAIL").is_some() || body.may_suspend() {
         return Some("suspends".into());
     }
@@ -2870,18 +2865,26 @@ pub(crate) fn unit_redo_why(
         match &vd.op {
             Op::Write {
                 place,
-                kind:
-                    WriteKind::Blocking
-                    | WriteKind::NonBlocking { delay: None },
+                kind: WriteKind::Blocking | WriteKind::NonBlocking { delay: None },
                 ..
-            } if clocked || matches!(&vd.op, Op::Write { kind: WriteKind::Blocking, .. }) => match place.root() {
-                Some(Place::Var(x)) => {
-                    written.insert(x.index());
+            } if clocked
+                || matches!(
+                    &vd.op,
+                    Op::Write {
+                        kind: WriteKind::Blocking,
+                        ..
+                    }
+                ) =>
+            {
+                match place.root() {
+                    Some(Place::Var(x)) => {
+                        written.insert(x.index());
+                    }
+                    // a body local is not state: a second run starts it afresh
+                    Some(Place::Local(_)) => {}
+                    _ => return Some("writes a place that is not a variable or a local".into()),
                 }
-                // a body local is not state: a second run starts it afresh
-                Some(Place::Local(_)) => {}
-                _ => return Some("writes a place that is not a variable or a local".into()),
-            },
+            }
             Op::Write { .. }
             | Op::Call { .. }
             | Op::DpiCall { .. }
@@ -5617,7 +5620,9 @@ impl<'a> Fast<'a> {
             // body a wasted prefix of the four-state body: no fast body then
             for id in &users {
                 let vd = self.body.values[*id].clone();
-                if !self.xconst_exact(*id, &vd, false).unwrap_or(false) && self.block_always_reached(*id) {
+                if !self.xconst_exact(*id, &vd, false).unwrap_or(false)
+                    && self.block_always_reached(*id)
+                {
                     return false;
                 }
             }
@@ -5632,7 +5637,11 @@ impl<'a> Fast<'a> {
     /// leaves the body passes through it; conservative: false for a very large body.)
     fn block_always_reached(&self, op: ValueId) -> bool {
         let body = self.body;
-        let Some(target) = body.blocks.iter_enumerated().find_map(|(b, blk)| blk.ops.contains(&op).then_some(b)) else {
+        let Some(target) = body
+            .blocks
+            .iter_enumerated()
+            .find_map(|(b, blk)| blk.ops.contains(&op).then_some(b))
+        else {
             return false;
         };
         if body.blocks.len() > 600 {
@@ -5695,7 +5704,9 @@ impl<'a> Fast<'a> {
                     carc_ir::InsideItem::Value(_) => true,
                     carc_ir::InsideItem::Range(a, b) => !self.is_xconst(*a) && !self.is_xconst(*b),
                 })),
-            Op::Bin(op @ (B::CaseEq | B::CaseNe), a, b) if self.is_xconst(*a) != self.is_xconst(*b) => {
+            Op::Bin(op @ (B::CaseEq | B::CaseNe), a, b)
+                if self.is_xconst(*a) != self.is_xconst(*b) =>
+            {
                 if emit {
                     let (w, _) = w_of(self.d, vd.ty)?;
                     self.set(vid, &lit(u128::from(*op == B::CaseNe), w));
@@ -7024,7 +7035,12 @@ impl<'a> Fast<'a> {
                 } else if xfast() && self.xconst_leave_at_use(vid) {
                     // every operation that uses it leaves for the four-state body (`emit_op_inner`)
                 } else {
-                    xbirth(|| format!("constant with X or Z bits (used by {})", self.xconst_users(vid)));
+                    xbirth(|| {
+                        format!(
+                            "constant with X or Z bits (used by {})",
+                            self.xconst_users(vid)
+                        )
+                    });
                 }
                 self.set(vid, &lit(val & !unk, w));
             }
@@ -8493,7 +8509,8 @@ impl<'a> Fast<'a> {
             Op::SysCall(f, _)
                 if four(vd.ty)
                     && (std::env::var_os("CARC_NO_XCONST_FAST").is_some()
-                        || (self.bail.is_none() && std::env::var_os("CARC_XCONST_SYS").is_none())
+                        || (self.bail.is_none()
+                            && std::env::var_os("CARC_XCONST_SYS").is_none())
                         || !matches!(f, carc_ir::SysFn::Time | carc_ir::SysFn::STime)) =>
             {
                 xbirth(|| format!("system function with a four-state result ({f:?})"));

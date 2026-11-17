@@ -64,6 +64,8 @@ pub(crate) struct Plan {
     pub inputs: bool,
     /// the training run is confined by [`crate::sandbox`] (always when the host can, required for a design with side effects)
     pub sandbox: bool,
+    /// the generated workspace (its `.rs` files are rewritten between the training run and the profile-guided build)
+    pub workspace: PathBuf,
 }
 
 /// Why the self-profile does not run, or the plan when it does. `Err(None)` is the silent "off" (switch, own PGO flags,
@@ -127,6 +129,7 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
         secs,
         inputs,
         sandbox: sandbox.is_ok(),
+        workspace: ws.to_path_buf(),
     })
 }
 
@@ -714,9 +717,13 @@ pub(crate) fn run(plan: &Plan, target: &Path, build: &BuildFn, verbose: bool) ->
         Err(e) => return done(skip(format!("cannot run {}: {e}", profdata.display()))),
     }
     let t_merge = t0.elapsed();
+    // The by-name `.carc_cold` section is a guess the profile replaces: the slow functions that run (BlackParrot: 10-12 % of the
+    // instructions) sat among the ones that never do, outside the call-graph order of `.text` (docs/spikes/v9-bp5.md).
+    let unmarked = carc_codegen_native::drop_cold_section_for_pgo(&plan.workspace);
     let built = match build(target, Some(&Step::Use(merged.clone()))) {
         Ok(p) => p,
         Err(e) => {
+            carc_codegen_native::restore_cold_section(&unmarked);
             let first = e.lines().next().unwrap_or("").to_owned();
             return done(skip(format!("the profile-guided build failed: {first}")));
         }

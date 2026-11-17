@@ -63,32 +63,43 @@ fn is_startup_fn(name: &str, digits: impl Fn(&str) -> bool) -> bool {
     false
 }
 
-/// Is `line` the head of a function that is cold by name: `dc<N>_x` (guarded slow sequence) or `u<d>_<u>_s` (four-state body)?
-fn is_cold_fn(line: &str) -> bool {
+/// The name of the function whose head is `line` (`fn <name>(`, after `pub`/`pub(crate)`/`unsafe`), if it is one.
+fn fn_name(line: &str) -> Option<&str> {
     let l = line
         .strip_prefix("pub(crate) ")
         .or_else(|| line.strip_prefix("pub "))
         .unwrap_or(line);
     let l = l.strip_prefix("unsafe ").unwrap_or(l);
-    let Some(rest) = l.strip_prefix("fn ") else {
-        return false;
-    };
-    let Some(name) = rest.split('(').next() else {
-        return false;
-    };
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if !startup_off() && is_startup_fn(name, digits) {
-        return true;
-    }
+    l.strip_prefix("fn ")?.split('(').next()
+}
+
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Is `name` a guarded slow sequence `dc<N>_x` or a four-state body `u<d>_<u>_s`? These are the functions that run only where
+/// an unknown bit is present; whether that is "rarely" is a property of the run, which a profile knows ([`unmark_workspace`]).
+fn is_slow_name(name: &str) -> bool {
     if let Some(n) = name.strip_prefix("dc").and_then(|n| n.strip_suffix("_x")) {
-        return digits(n);
+        return all_digits(n);
     }
     if let Some(n) = name.strip_prefix('u').and_then(|n| n.strip_suffix("_s"))
         && let Some((d, u)) = n.split_once('_')
     {
-        return digits(d) && digits(u);
+        return all_digits(d) && all_digits(u);
     }
     false
+}
+
+/// Is `line` the head of a function that is cold by name: `dc<N>_x` (guarded slow sequence) or `u<d>_<u>_s` (four-state body)?
+fn is_cold_fn(line: &str) -> bool {
+    let Some(name) = fn_name(line) else {
+        return false;
+    };
+    if !startup_off() && is_startup_fn(name, all_digits) {
+        return true;
+    }
+    is_slow_name(name)
 }
 
 /// `src` with the section attribute before every cold function (after the function's other attributes, on the line of its head).
@@ -102,6 +113,58 @@ pub(crate) fn mark(src: &str) -> String {
         out.push_str(line);
     }
     out
+}
+
+/// `src` without any section attribute of this module. `None` when it has none.
+pub(crate) fn unmark(src: &str) -> Option<String> {
+    if !src.contains(ATTR) {
+        return None;
+    }
+    let mut out = String::with_capacity(src.len());
+    for line in src.split_inclusive('\n') {
+        if line.trim_end() != ATTR {
+            out.push_str(line);
+        }
+    }
+    Some(out)
+}
+
+/// Profile-guided builds: take the cold functions of the generated `.rs` files under `root` out of the `.carc_cold` section, so that
+/// the profile (hot or cold, call-graph order) places every function: the by-name rule of this module puts the slow functions that do
+/// run (10-12 % of the instructions of BlackParrot) among the code that never does, in no particular order. Returns the files that
+/// changed, for [`remark_files`].
+pub(crate) fn unmark_workspace(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if e.file_name() != "target" {
+                    walk(&p, out);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && let Ok(src) = std::fs::read_to_string(&p)
+                && let Some(new) = unmark(&src)
+                && std::fs::write(&p, new).is_ok()
+            {
+                out.push(p);
+            }
+        }
+    }
+    let mut changed = Vec::new();
+    walk(root, &mut changed);
+    changed
+}
+
+/// Put the attribute back into the files [`unmark_workspace`] changed.
+pub(crate) fn remark_files(files: &[std::path::PathBuf]) {
+    for p in files {
+        if let Ok(src) = std::fs::read_to_string(p) {
+            let _ = std::fs::write(p, mark(&src));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -152,5 +215,40 @@ mod tests {
                 "{f}"
             );
         }
+    }
+
+    #[test]
+    fn unmarking_removes_every_attribute_and_marking_restores_it() {
+        let src = "#[inline(never)]\nfn dc5_x(s: &mut D0) -> u8 { 1 }\nfn dc5(s: &mut D0) {}\n\
+                   pub fn u0_12_s(s: &mut D0) {\n}\npub(crate) fn setchunk_3(s: &mut D0) {\n}\nfn u0_12(s: &mut D0) {}\n";
+        let marked = mark(src);
+        assert_eq!(marked.matches(ATTR).count(), 3, "{marked}");
+        assert_eq!(unmark(&marked).as_deref(), Some(src));
+        assert!(unmark(src).is_none());
+        assert_eq!(mark(&unmark(&marked).unwrap()), marked);
+    }
+
+    #[test]
+    fn a_workspace_is_unmarked_in_place_and_restored() {
+        let root = std::env::temp_dir().join(format!("carc-coldsec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("c/n_top/src")).unwrap();
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        let src = mark("fn dc1_x() {}\nfn setchunk_1() {}\nfn dc1() {}\n");
+        let f = root.join("c/n_top/src/lib.rs");
+        std::fs::write(&f, &src).unwrap();
+        let ignored = root.join("target/x.rs");
+        std::fs::write(&ignored, &src).unwrap();
+        std::fs::write(root.join("c/n_top/src/other.rs"), "fn dc2() {}\n").unwrap();
+        let changed = unmark_workspace(&root);
+        assert_eq!(changed, vec![f.clone()]);
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap().matches(ATTR).count(),
+            0
+        );
+        assert_eq!(std::fs::read_to_string(&ignored).unwrap(), src);
+        remark_files(&changed);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), src);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

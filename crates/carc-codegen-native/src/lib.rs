@@ -946,6 +946,22 @@ pub fn rustflags(existing: &str) -> String {
     }
 }
 
+/// Profile-guided build of a workspace generated with the cold-section rule: drop the section attribute of the cold functions in the
+/// `.rs` files under `root` (the profile places them; lane v9-bp5). Returns the changed files, for [`restore_cold_section`].
+/// `CARC_PGO_KEEP_COLD_SECTION=1` leaves the files alone.
+#[must_use]
+pub fn drop_cold_section_for_pgo(root: &Path) -> Vec<PathBuf> {
+    if std::env::var_os("CARC_PGO_KEEP_COLD_SECTION").is_some() {
+        return Vec::new();
+    }
+    coldsec::unmark_workspace(root)
+}
+
+/// Undo [`drop_cold_section_for_pgo`] (the profile-guided build failed and the normal build follows).
+pub fn restore_cold_section(files: &[PathBuf]) {
+    coldsec::remark_files(files);
+}
+
 /// The rustc profile-guided-optimisation flags of the opt-in two-pass build (lane v8-xbody; `tools/bench/pgo_rustc.sh`):
 /// `CARC_RUSTC_PGO_GEN=<dir>` builds an instrumented model (it writes `*.profraw` into `<dir>` or `$LLVM_PROFILE_FILE`),
 /// `CARC_RUSTC_PGO_USE=<file.profdata>` builds with the merged profile. The profile decides block layout, inlining and

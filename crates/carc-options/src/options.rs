@@ -444,6 +444,22 @@ impl Default for Options {
 }
 
 // ---------------------------------------------------------------------------
+/// `--help`: the carcilator-only behaviour that surprises (the options are Verilator's, see its manual).
+const HELP_TEXT: &str = "Usage: carcilator [options] <files>  (Verilator's options; manual: https://verilator.org/verilator_doc.html)
+
+carcilator-only options:
+  --binary --build        build the model into an executable
+  --two-state             Verilator's two-state values instead of the LRM's four-state default
+  --no-self-profile       `--binary` is profile-guided by default for big designs: after generating the code it builds
+                          the model instrumented, RUNS A SHORT TRAINING SIMULATION of the design's own testbench
+                          (about 10 s, in a private scratch directory, no stdin, minimal environment) and rebuilds with
+                          the profile. A design that uses $system, DPI, VPI, $fopen, $writemem or waveform dumps is
+                          never run at build time. This switch, or CARC_NO_SELF_PROFILE=1, turns it off.
+  --self-profile-args <plusargs>   plusargs of the training run (default none)
+  --self-profile-secs <n>          wall-time budget of the training run (default 10; CARC_SELF_PROFILE_SECS)
+  CARC_LLVM_PROFDATA=<path>        llvm-profdata to use (else the rustup llvm-tools component, then PATH; none: normal build)
+";
+
 // Small helpers
 
 /// C `atoi`: optional blanks and sign, then digits, junk ignored.
@@ -1615,6 +1631,7 @@ impl Options {
                     "Option '--trace-fst-thread' is deprecated and has no effect.",
                 );
             }
+            "-help" => self.early_exit = Some(HELP_TEXT.to_string()),
             "-V" => self.early_exit = Some(version_text(true)),
             "-version" => self.early_exit = Some(version_text(false)),
             "-Wall" => {

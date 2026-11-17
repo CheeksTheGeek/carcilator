@@ -363,6 +363,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-unroll-limit", Kind::Val, false),  // V3Options.cpp:1931
     ("-unroll-stmts", Kind::Val, true),  // V3Options.cpp:1932
     ("-unused-regexp", Kind::Val, false),  // V3Options.cpp:1933
+    ("-help", Kind::Call, false),  // carcilator-only: a short usage text (the Verilator manual covers the rest)
     ("-V", Kind::Call, false),  // V3Options.cpp:1935
     ("-v", Kind::Val, false),  // V3Options.cpp:1939
     ("-valgrind", Kind::Call, false),  // V3Options.cpp:1942

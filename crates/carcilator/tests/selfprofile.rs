@@ -67,7 +67,13 @@ fn build_and_run(tag: &str, sv: &str, c: Option<&str>, env: &[(&str, &str)]) -> 
     let b = cmd.args(args).output().unwrap();
     let log = String::from_utf8_lossy(&b.stdout).into_owned() + &String::from_utf8_lossy(&b.stderr);
     assert!(b.status.success(), "{log}");
-    let r = Command::new(tmp.join("obj/Vt")).current_dir(&tmp).output().unwrap();
+    // a model without a `$finish` runs until it is stopped
+    let r = Command::new("timeout")
+        .arg("5")
+        .arg(tmp.join("obj/Vt"))
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
     let out = String::from_utf8_lossy(&r.stdout).into_owned();
     let _ = std::fs::remove_dir_all(&tmp);
     (log, out)
@@ -109,4 +115,53 @@ fn a_design_with_side_effects_is_built_without_the_training_run() {
         assert!(!log.contains("instrumented build"), "{tag}: {log}");
         assert!(!out.is_empty(), "{tag}");
     }
+}
+
+const WITH_PLUSARGS: &str = r#"
+module top;
+  integer n;
+  initial begin
+    if (!$value$plusargs("n=%d", n)) n = 5;
+    #100; $display("n=%0d", n); $finish;
+  end
+endmodule
+"#;
+
+const FOREVER: &str = r#"
+module top;
+  logic clk = 0;
+  logic [15:0] a = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) a <= a + 1;
+endmodule
+"#;
+
+fn have_profdata() -> Option<&'static str> {
+    const P: &str = "/mnt/bulk/toolchains/llvm-22/bin/llvm-profdata";
+    std::path::Path::new(P).is_file().then_some(P)
+}
+
+#[test]
+fn a_testbench_that_reads_plusargs_needs_the_training_args() {
+    let (log, out) = build_and_run("plusargs", WITH_PLUSARGS, None, &[]);
+    assert!(
+        log.contains("self-profile skipped") && log.contains("--self-profile-args"),
+        "{log}"
+    );
+    assert!(!log.contains("instrumented build"), "{log}");
+    assert!(out.contains("n=5"), "{out}");
+}
+
+#[test]
+fn a_bare_run_that_has_to_be_cut_is_not_used_but_one_with_args_is() {
+    let Some(pd) = have_profdata() else { return };
+    let (log, _) = build_and_run("forever", FOREVER, None, &[("CARC_LLVM_PROFDATA", pd)]);
+    assert!(log.contains("still running"), "{log}");
+    let (log, _) = build_and_run(
+        "forever-args",
+        FOREVER,
+        None,
+        &[("CARC_LLVM_PROFDATA", pd), ("CARC_SELF_PROFILE_ARGS", "+x=1")],
+    );
+    assert!(log.contains("self-profile: instrumented build"), "{log}");
 }

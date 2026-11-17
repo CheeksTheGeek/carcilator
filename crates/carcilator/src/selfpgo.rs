@@ -85,6 +85,13 @@ pub(crate) fn plan(
             "{why}, so the training simulation is not run at build time"
         )));
     }
+    let given = !opts.string("self-profile-args").is_empty() || env("CARC_SELF_PROFILE_ARGS").is_some();
+    if !given && reads_inputs(d) {
+        return Err(Some(
+            "the testbench reads plusargs or memory files and no --self-profile-args was given: a run without inputs would profile an idle design; pass the plusargs of a short workload (input files in the current directory)"
+                .to_string(),
+        ));
+    }
     let min = env("CARC_SELF_PROFILE_MIN_BYTES")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(MIN_SOURCE_BYTES);
@@ -149,6 +156,29 @@ pub(crate) fn side_effect(opts: &Options, d: &carc_ir::Design) -> Option<&'stati
         .chain(d.packages.iter().flat_map(|x| x.bodies.iter()))
         .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
         .find_map(find)
+}
+
+/// True when the design reads plusargs or memory files (`$value$plusargs`, `$test$plusargs`, `$readmemh/b`): its testbench needs
+/// inputs, and a bare run without them shows the design idle (see [`run`]).
+pub(crate) fn reads_inputs(d: &carc_ir::Design) -> bool {
+    use carc_ir::{Op, SysFn};
+    let find = |b: &carc_ir::Body| {
+        b.values.iter().any(|v| {
+            matches!(
+                &v.op,
+                Op::SysCall(
+                    SysFn::ValuePlusargs { .. } | SysFn::TestPlusargs | SysFn::ReadMem { .. },
+                    _
+                )
+            )
+        })
+    };
+    d.defs
+        .iter()
+        .flat_map(|x| x.bodies.iter())
+        .chain(d.packages.iter().flat_map(|x| x.bodies.iter()))
+        .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
+        .any(find)
 }
 
 /// Bytes of Rust source of the generated workspace.
@@ -262,10 +292,13 @@ fn scratch_cwd(dir: &Path, skip: &Path) -> std::io::Result<PathBuf> {
     Ok(cwd)
 }
 
+/// `carcilator_rt::selfprofile::CUT_EXIT`: the exit status of a run that the watchdog stopped.
+const CUT_EXIT: i32 = 91;
+
 /// Run the instrumented model `exe` for the plan's budget in the private directory `cwd`, with the raw profiles going to
 /// `raw`. The child gets a minimal environment (`PATH`, `HOME` = `cwd`, the profile file and the budget), no stdin, its
 /// output discarded, a cap on the size of any file it writes (`ulimit -f`, 4 GB) and a hard wall-time limit.
-fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<Duration, String> {
+fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, bool), String> {
     let mut child = Command::new("/bin/sh")
         .arg("-c")
         .arg("ulimit -f 4194304 2>/dev/null; exec \"$0\" \"$@\"")
@@ -292,7 +325,7 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<Duration, St
             Ok(Some(st)) => {
                 // any exit status that left a profile is fine (`$fatal` and non-zero `$finish` codes still run the profile writer)
                 return if st.code().is_some() {
-                    Ok(t0.elapsed())
+                    Ok((t0.elapsed(), st.code() == Some(CUT_EXIT)))
                 } else {
                     Err(format!("the training run died on a signal ({st})"))
                 };
@@ -367,10 +400,19 @@ pub(crate) fn run(
         Ok(c) => c,
         Err(e) => return done(skip(format!("cannot create the training directory: {e}"))),
     };
-    let ran = match train(&exe, plan, &cwd, &raw) {
+    let (ran, cut) = match train(&exe, plan, &cwd, &raw) {
         Ok(t) => t,
         Err(e) => return done(skip(e)),
     };
+    // A bare run (no `--self-profile-args`) that is still going when the budget ends is a testbench that waits for inputs
+    // it was not given or runs a workload of its own choosing: its profile marks the code of the real workloads cold
+    // (VeeR-EH2: +74 % cycles, C906 +2 %), so it is not used. A testbench that finishes by itself is a complete run.
+    if cut && plan.args.is_empty() {
+        return done(skip(format!(
+            "the training run without --self-profile-args was still running after {:.0} s, so its profile would not say what the design does; pass --self-profile-args with a short workload (its plusargs, its input files in the current directory)",
+            plan.secs
+        )));
+    }
     let files = raw_files(&raw);
     if files.is_empty() {
         return done(skip(

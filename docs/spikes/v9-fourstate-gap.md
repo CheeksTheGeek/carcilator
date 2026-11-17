@@ -128,3 +128,23 @@ both planes, with no `xb`/`cx`/`xflip`/guards/`dc_x`/dual bodies at all: branch-
 Estimate on Servant: design work ~2x two-state's 54 G = ~108 G + engine ~25 G => ~133 G instructions but far fewer
 branches and a smaller footprint; whether it beats the dual path (148.5 G, 52 % slow) and Verilator (107.9 G /
 32.0 G cycles) is the experiment. -> lane v9-plane (opt-in `CARC_PLANE=1` first, measured on Servant, EH1, BP1x1, EL2).
+
+## 8. BlackParrot 1x1 (integrator, cmark `+iterations=8`, compiler at 19:40 = pre-xarm/xconst/qbody)
+
+| build | instr | cycles | branch misses |
+|---|---:|---:|---:|
+| Verilator | 238.1 G | 82.5 G | 0.13 G |
+| ours `--two-state` | **210.0 G** | **78.2 G (0.95x)** | 0.23 G |
+| ours LRM | 333.6 G | 180.8 G (2.19x) | 1.18 G |
+
+Our two-state already beats Verilator; the whole loss is four-state. Profile (2 iterations): fast comb (`dw` 37.9 +
+`dc` 6.2 + `u_f` 3.6 G) is about two-state's whole comb (`dc` 40.8 + `u` 2.6 G); the X slow path is ~28 G (shared slow
+bodies `shs*` ~15 G, `dc_x` 8.6 G, `u_s`/`xflip` ~3 G); misses 373 M vs 83 M (`dw` 115, `crun` 78 vs 34, `shs` 67, `dc_x` 33).
+
+`CARC_XSPEC_STATS=3` (main 511c078a, 1 iteration): 90.7 M slow unit runs, **27.0 M (30 %) with a fully known output**:
+standalone dual units whose entry guard tests the whole-variable X bit of a wide bus with X fields (`u0_11363` 925 K of
+927 K known: `lce_cmd_fill_xbar.msg_data_i`; `ptw.walk_done`, `dcache.v_tv_reg.data_r`, `clints.data_li`). Persistent X
+source by design: `bsg_encode_one_hot` row 0 of `addr` is `` `BSG_UNDEFINED_IN_SIM('0) `` = `'X` (bsg_defines.sv:70) and
+unused positions are never assigned -> 448-1024-bit variables partly X forever while every reader's bits are known;
+also `addr_o` is `'x` whenever the input is not one-hot (LRM-exact, kept). v9-xfield's plane-masked guards cover cluster
+guards only -> lane v9-xfield2 extends them to unit-entry, in-sequence, shared-body and arm guards.

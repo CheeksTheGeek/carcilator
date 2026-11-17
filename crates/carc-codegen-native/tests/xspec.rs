@@ -1729,6 +1729,9 @@ fn readers_of_four_state_copies_read_the_source_and_the_copies_leave_the_schedul
         std::env::remove_var("CARC_NO_XFWD");
         // the unit calls counted are those of the fixed-size clusters (v9-mincut merges calls of either variant)
         std::env::set_var("CARC_NO_MINCUT", "1");
+        // the call count measures the forwarding only while the unit of `c4` (`=== 1'bx`) has no fast body: with the X-constant rule
+        // (lane v9-xconst) it has one and the clusters absorb the unit calls of both builds (8 / 13 become 3 / 3)
+        std::env::set_var("CARC_NO_XCONST_FAST", "1");
     }
     let name = "xfwd_copy";
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
@@ -1742,7 +1745,20 @@ fn readers_of_four_state_copies_read_the_source_and_the_copies_leave_the_schedul
     unsafe {
         std::env::remove_var("CARC_NO_XFWD");
         std::env::remove_var("CARC_NO_MINCUT");
+        std::env::remove_var("CARC_NO_XCONST_FAST");
     }
+    // with the rule on (the default) native still equals the interpreter, forwarding on and off
+    let got_rule = run_generated(&d, "xrule_fwdcopy");
+    unsafe { std::env::set_var("CARC_NO_XFWD", "1") };
+    let got_rule_off = run_generated(&d, "xrule_fwdcopy_off");
+    unsafe {
+        std::env::remove_var("CARC_NO_XFWD");
+    }
+    assert_eq!(want, got_rule, "{name}: native (X-constant rule) differs");
+    assert_eq!(
+        want, got_rule_off,
+        "{name}: native (X-constant rule, no forwarding) differs"
+    );
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(
         want, got_off,

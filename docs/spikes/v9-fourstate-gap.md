@@ -182,3 +182,10 @@ Verilator 316.1 G instr / 127.2 G cycles / 0.12 G misses; ours `--two-state` **3
 12.1 vs 3.7 (3.3x). Misses: `dw` 85 M (v9-chgreg merged after this binary), clocked 43 M vs 14 M. Code: four-state 11.8 MB
 (`dc_x` 7.0 MB cold) vs 1.5 MB; hot path ~2.2 MB vs ~1.5 MB (L2 1 MB). -> lane v9-armeh. Also: v9-plane (single path)
 measured negative (+23 % instr Servant, EL2 2.3x cycles): the dual path stays.
+
+## 12. Progress check: sweep3 (main 451e44dc binary, pre-chgreg) vs sweep2 (integ-v122), cycles / Verilator
+
+BP1x1 dhry 3.05 -> 2.56, Vortex mini sgemm 2.70 -> 2.45, saxpy 2.63 -> 2.20, BP1x1 cmark 2.55 -> 2.08, EH2 dhry_mt 1.80 -> 1.66,
+E906 memcpy 1.76 -> 1.49, HB 2x1 amoadd 1.60 -> 1.47, E906 cmark 1.52 -> 1.42, EH1 dhry 1.54 -> 1.40, E203 nodelay dhry
+1.50 -> 1.40, C906 memcpy 1.94 -> 1.38, Servant qerv dhry 1.52 -> 1.32, OP1x1 dhry 1.46 -> 1.27; now winning: C906 cmark
+1.24 -> 0.97, OP1x1 token 1.03 -> 0.81. Rows: /mnt/ssd/carc-lanes/v9-sweep3/rows.jsonl.

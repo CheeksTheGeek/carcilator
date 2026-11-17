@@ -2086,6 +2086,35 @@ mod tests {
         }
     }
 
+    /// `real_main` is start-up code (a cold crate, opt-level 0); the scheduler loop it starts is run-time code, so
+    /// `run_kernel` (the one function that names the generic `Kernel<World>::run`, which is instantiated in the crate
+    /// of its caller) has to land in a hot crate.
+    #[test]
+    fn the_scheduler_entry_is_hot_although_real_main_is_cold() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = String::from(
+            "pub struct W { pub a: u8 }\nstruct Vtop { w: W }\nimpl VerilatedModel for Vtop { fn name(&self) -> u8 { start(&mut W { a: 0 }); 1 } }\n",
+        );
+        for i in 0..4 {
+            s.push_str(&format!("fn p{i}(w: &mut W) {{ w.a = {i}; }}\n"));
+        }
+        s.push_str("#[inline(never)]\nfn run_kernel(w: &mut W) -> u8 { p0(w); p1(w); w.a }\n");
+        s.push_str("fn start(w: &mut W) { p0(w); p1(w); p2(w); p3(w); }\nfn real_main() { start(&mut W { a: 0 }); let _ = run_kernel(&mut W { a: 0 }); }\nfn main() { real_main(); }\n");
+        let sp = split(&s, "t", 40, 100).expect("split");
+        let rk = sp
+            .libs
+            .iter()
+            .find(|l| l.src.contains("pub fn run_kernel"))
+            .expect("run_kernel is in a library");
+        assert!(!rk.cold, "the scheduler entry is hot code");
+        let rm = sp
+            .libs
+            .iter()
+            .find(|l| l.src.contains("pub fn real_main"))
+            .expect("real_main");
+        assert!(rm.cold, "real_main stays cold");
+    }
+
     #[test]
     fn words_in_strings_are_not_references() {
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());

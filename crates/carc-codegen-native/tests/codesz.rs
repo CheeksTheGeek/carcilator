@@ -99,3 +99,28 @@ fn wide_variable_offset_writes_are_word_operations() {
         "setb has no in-range fast path"
     );
 }
+
+/// The scheduler loop is one `#[inline(never)]` function (`run_kernel`) that `real_main` calls: a split design puts
+/// `real_main` in an opt-level-0 crate, and the generic `Kernel<World>` functions are instantiated where they are named
+/// (lane v9-eh2b: EH2 `dhry_mt` -5 % cycles from moving them to the optimised crates). The model still runs.
+#[test]
+fn the_scheduler_loop_is_named_by_one_hot_function() {
+    let d = elaborate_src("codesz_rk", SRC);
+    let want = interp(&d);
+    let got = run_generated(&d, "codesz_rk");
+    assert_eq!(want, got, "native differs from the interpreter");
+    let src = last_source();
+    assert!(
+        src.contains("#[inline(never)]\nfn run_kernel(k: &mut Kernel<World>, w: &mut World) -> Exit {")
+            || src.contains("#[inline(never)]\npub fn run_kernel(k: &mut Kernel<World>, w: &mut World) -> Exit {"),
+        "no out-of-line run_kernel"
+    );
+    assert!(
+        src.contains("run_kernel(&mut k, &mut w)"),
+        "real_main does not call it"
+    );
+    assert!(
+        !src.contains("= k.run(&mut w);"),
+        "real_main still names Kernel::run"
+    );
+}

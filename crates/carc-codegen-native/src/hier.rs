@@ -793,11 +793,6 @@ fn emit_proc<'a>(
         };
         let fa = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd");
         let mut res = fa.proc_function(cfg.clone());
-        if split.is_some()
-            && let Err(e) = &res
-        {
-            return unsup(format!("split continuation cannot be emitted: {e}"));
-        }
         if let Err(e) = &res
             && !crate::fast::no_quad()
         {
@@ -814,6 +809,12 @@ fn emit_proc<'a>(
                 }
                 Err(_) => {}
             }
+        }
+        // a split continuation over four-state values is taken by the two-plane emitter above (lane v9-split4)
+        if split.is_some()
+            && let Err(e) = &res
+        {
+            return unsup(format!("split continuation cannot be emitted: {e}"));
         }
         if let Ok((fs, text, _ops)) = res {
             out.frames.push_str(&fs);

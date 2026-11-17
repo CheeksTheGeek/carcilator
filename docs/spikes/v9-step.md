@@ -90,4 +90,4 @@ none of 1 and 2's loop changes apply to it beyond the inline empty tests, whose 
   NBA clock with a flop, an event thread, a combinational reader and a timed `initial` waking at the toggle's instants; native
   equals the interpreter, the source uses `nba_t_tick` and `dirty_one`.
 * `static_path`: 127 pass (8 were red before the `drain_dirty_k` fix), `typed` 7, `delay_nba` 4.
-* xspec with `CARC_XB_CHECK=1`: see the hand-back.
+* `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: 247 passed, 2 ignored (1849 s). fmt and `clippy -D warnings` on carc-codegen-native and carcilator-rt clean.

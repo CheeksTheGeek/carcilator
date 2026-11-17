@@ -6676,6 +6676,11 @@ fn plan_with(
         .unwrap_or(4);
     // the cluster size of units with guarded reads (`CARC_GDCL`): a bit wakes for the facts of any
     // member, so a small cluster wakes less
+    let svcl: usize = std::env::var("CARC_SVA_CL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &usize| *v >= 1)
+        .unwrap_or(64);
     let gdcl: usize = std::env::var("CARC_GDCL")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -6699,6 +6704,21 @@ fn plan_with(
                 UnitOrigin::Conn { body, .. } => body,
             };
             &d.defs[dfn].bodies[bid]
+        };
+        // the body of a static concurrent-assertion unit asks for the `Pristine` state of the assertion control (`elab/assertion.rs`)
+        let sva_unit = |def: usize, unit: usize| -> bool {
+            unit_body(def, unit).values.iter().any(|vd| {
+                matches!(
+                    &vd.op,
+                    Op::SysCall(
+                        carc_ir::SysFn::AssertCtlGet {
+                            query: carc_ir::AssertQuery::Pristine,
+                            ..
+                        },
+                        _
+                    )
+                )
+            })
         };
         // On by default since v8-bp3 (`CARC_NO_SILENT_SKIP=1` refuses): -3.1 % instructions / -7.3 %
         // cycles on BlackParrot, -0.4 % on Vortex, exactly 0 on E902/EH1/EL2 with the counter rule
@@ -6969,7 +6989,7 @@ fn plan_with(
         // Measured (docs/skipping.md 5b): C906 memcpy 10.2 -> 6.2 G cycles (the dispatch `match` is
         // the mispredicted indirect jump; one arm per cluster halves the branch misses), E906 -10%,
         // E902 -5%, EL2 -1%; 8 and 16 are within noise of 4 except on E906, where 16 loses.
-        let mut open: Option<(usize, bool, usize, usize, bool)> = None;
+        let mut open: Option<(usize, bool, usize, usize, bool, bool)> = None;
         // The variables the first member of the open cluster reads, and the least overlap (percent of
         // the union) another unit needs to join it (`CARC_CLJ`, default 0: any): members that wake
         // for different reasons make the cluster run all of them for each reason (mini-chisel6, 100
@@ -7035,7 +7055,7 @@ fn plan_with(
             if census_on && let Some(r) = rd {
                 census_sz.push(unit_body(key.0, key.1).values.len());
                 census_rd += r.len();
-                if let Some((g, a, _, n, gf)) = open
+                if let Some((g, a, _, n, gf, _)) = open
                     && !splitu
                     && !barrier
                     && g == gi
@@ -7046,28 +7066,38 @@ fn plan_with(
                     census_ov[overlap(&open_rd, r) / 10] += 1;
                 }
             }
+            // a static assertion unit: it does nothing while its operands are known and no assertion control has run, so a
+            // long cluster of them is one dispatch with one test (lane v9-sva2; `CARC_SVA_CL=<n>`, default 64, 1 = off)
+            let sv = svcl > 1 && always && sva_unit(key.0, key.1);
             let idx = match open {
-                Some((g, a, b, n, gf))
+                Some((g, a, b, n, gf, osv))
                     if use_disp
                         && !splitu
                         && !barrier
                         && g == gi
                         && gf == gfl
                         && a == always
-                        && n < if gfl { gdcl } else { clcl }
+                        && osv == sv
+                        && n < if sv {
+                            svcl
+                        } else if gfl {
+                            gdcl
+                        } else {
+                            clcl
+                        }
                         && clcl > 1
                         && rd.is_none_or(|r| {
                             similar(&open_rd, r) || (my_sz <= cls && open_sz <= cls)
                         })
                         && dbg_ok(gi, n) =>
                 {
-                    open = Some((g, a, b, n + 1, gf));
+                    open = Some((g, a, b, n + 1, gf, osv));
                     b
                 }
                 _ => {
                     let b = clk_nbits;
                     clk_nbits += 1;
-                    open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1, gfl));
+                    open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1, gfl, sv));
                     open_sz = my_sz;
                     open_rd = rd.map_or_else(Vec::new, |r| {
                         let mut r = r.clone();

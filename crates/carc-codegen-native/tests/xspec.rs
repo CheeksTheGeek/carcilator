@@ -1801,10 +1801,13 @@ fn dropping_the_copies_without_forwarding_the_reads_fails_the_copy_reducer() {
 /// lane v8-xfwd: the any-changed condition of a cluster tests one flag `xf` for the groups whose value planes sit in region blocks
 /// (an unknown-plane compare, an epilogue clear or the guarded slow sequence set it), not one test per group. Without anything
 /// setting `xf` (`CARC_XF_UNSAFE=1`, unsound) a cluster whose only change is an unknown plane does not mark its readers: the
-/// reducers of that change must see it.
+/// reducers of that change must see it. (The test runs with the branch kept for every cluster, `CARC_NO_ANYSKIP_FREE=1`: v9-chgreg runs
+/// the marks of cheap clusters without the any-changed test, where the flag is not read.)
 #[test]
 fn without_the_unknown_plane_flag_the_cluster_change_reducers_fail() {
     let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_ANYSKIP_FREE", "1") };
     let mut differing = Vec::new();
     for name in [
         "xspec_region_x",
@@ -1826,6 +1829,7 @@ fn without_the_unknown_plane_flag_the_cluster_change_reducers_fail() {
             differing.push(name);
         }
     }
+    unsafe { std::env::remove_var("CARC_NO_ANYSKIP_FREE") };
     assert!(
         !differing.is_empty(),
         "no cluster reducer saw the unknown-plane flag missing"

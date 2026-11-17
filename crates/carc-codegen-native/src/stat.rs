@@ -11539,9 +11539,8 @@ fn plan_with(
                     // (EH1: 59 %), and a mispredict costs more than the mark arithmetic. `CARC_ANYSKIP_FREE=<n>`: the
                     // largest mark cost (words + groups + group parts) without the branch (default 16: EH1 dhry -6 %, EL2 -2 %,
                     // BlackParrot cmark -4 %; unbounded costs E902 +3.5 %), 0 keeps the branch always.
-                    let mark_cost = keys.len()
-                        + groups.len()
-                        + groups.iter().map(|g| g.0.len()).sum::<usize>();
+                    let mark_cost =
+                        keys.len() + groups.len() + groups.iter().map(|g| g.0.len()).sum::<usize>();
                     if fixed.is_empty() && groups.len() > 1 && mark_cost > anyskip_free {
                         let tail = a.split_off(marks_at);
                         let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));

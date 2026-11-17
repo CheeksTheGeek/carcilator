@@ -13953,7 +13953,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 })
                 .collect();
             // (the last counter is the sink of the padded fan-out lists of `xflip`)
-            format!("[{}, 0]", cs.join(", "))
+            if cs.is_empty() {
+                "[0]".to_string()
+            } else {
+                format!("[{}, 0]", cs.join(", "))
+            }
         } else {
             format!("[0{cxt}; {}]", n + 1)
         };

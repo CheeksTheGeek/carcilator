@@ -745,6 +745,20 @@ pub fn xbw<const N: usize>(xb: &[u8; N], k: usize) -> u64 {
     u64::from_le(unsafe { core::ptr::read_unaligned(xb.as_ptr().add(8 * k) as *const u64) })
 }
 
+/// Flip bit `b` of the X-present bitmap with one 8-byte read-modify-write (`N` is a multiple of 8): the next `u64` load of the word
+/// ([`xbw`]) then forwards from the store buffer.
+#[inline(always)]
+pub fn xb_flip_word<const N: usize>(xb: &mut [u8; N], b: usize) {
+    let k = b >> 6;
+    assert!(8 * k + 8 <= N);
+    // SAFETY: the 8 bytes are inside the array (checked above); the access is unaligned-safe.
+    unsafe {
+        let p = xb.as_mut_ptr().add(8 * k) as *mut u64;
+        let w = u64::from_le(core::ptr::read_unaligned(p)) ^ (1u64 << (b & 63));
+        core::ptr::write_unaligned(p, w.to_le());
+    }
+}
+
 /// Set or clear bit `b` of the shadow-X bitmap `nb` (the unknown plane of a non-blocking shadow is non-zero).
 #[inline(always)]
 pub fn nb_put<const N: usize>(nb: &mut [u8; N], b: usize, on: bool) {

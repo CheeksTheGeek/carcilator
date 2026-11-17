@@ -264,3 +264,13 @@ Oracle (`CARC_XHOT`, profile of slow rates, >= 50 % / >= 20 % slow): BP -2.2 % /
 **Conclusion of the footprint work (v9-bpfoot, v9-fastfoot, v9-xhot): no static sharing, outlining, layout or form-selection rule crosses the
 fetch cliff on BP/Vortex.** Remaining structural options: a much smaller slow-path code shape (fewer bytes per four-state unit: loops over
 plane limbs / a compact table-driven evaluator for slow runs), or fewer executed bytes per cluster run in the fast path.
+
+## 20. v9-xcompact: compact slow-path shape -- negative, and bounded
+
+All 42 `Qn` ops out of line: Vortex +105 % cycles / +94 % instr / ic_fill 2.17 -> 5.63 G; BP +55 % / +41 % / 1.02 -> 2.31 G (kernels are per
+op x plane type x width x crate, constants no longer fold). Six ops only: Vortex +75 %. A table evaluator is bounded out: BP's FAST path alone
+executes ~1013 KB (vs 1 MB L2; two-state 756 KB), so even a zero-byte slow path leaves BP at the cliff; the slow path is only 30 % (BP) / 51 %
+(Vortex) of the beyond-L2 fills (ceiling ~-13 % / ~-30 %) and an evaluator's instruction cost eats most of it.
+**State after the footprint work:** the remaining four-state gap on BP and Vortex is the executed code size of the dual-path design (fast path
+~1.34x two-state executed bytes plus the slow path). No static single-thread rule tried (sharing, outlining, layout, form selection, cluster
+size, compact slow shape) closes it. A profile-guided layout does (C906 -43 %, v9-xt) but profiles are excluded from the default build.

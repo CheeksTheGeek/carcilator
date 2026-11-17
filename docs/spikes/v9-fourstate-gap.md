@@ -283,3 +283,10 @@ We flatten the hierarchy and emit each instance's unit logic separately (Verilat
 of different instances. Table-indexed sharing (sshare) failed because each field goes through an offset table; v9-pinst's per-instance
 layout was never combined with code sharing. -> lane v9-perdef: per-instance contiguous state + one copy of each unit per definition
 called with the instance base pointer. Target: BP executed ~1.9 MB -> toward 1 MB together with v9-selfpgo's layout.
+**Correction (v9-perdef):** the 4.6x applied to the standalone `u_f`/`u_s` functions, not to the code that runs: the fast path executes
+units as inline blocks inside the cluster bodies (`dc`/`dw`), fused with change compares and marks. Over the 17 549 such blocks (4.84 MB
+source) erasing what a per-instance layout makes equal removes only 4 %; erasing every variable id 30 % (~200 KB executed at best). Measured:
+pinst + per-definition sharing of 20 424 units: executed footprint unchanged (1886 vs 1880 KB of lines), +3 % cycles, +5-8 % ic fills.
+Per-definition code does not make it fit. Executed BP footprint ~1.45 MB of bytes (fast ~1.0 MB, `dw` 556 KB alone) vs two-state 756 KB.
+The open bet is v9-selfpgo: layout packs the HOT working set, which is smaller than the bytes executed once per iteration (C906 PGO cut
+beyond-L2 fills 41 -> 8 per 1000 instructions).

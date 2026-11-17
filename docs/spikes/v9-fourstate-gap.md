@@ -148,3 +148,18 @@ source by design: `bsg_encode_one_hot` row 0 of `addr` is `` `BSG_UNDEFINED_IN_S
 unused positions are never assigned -> 448-1024-bit variables partly X forever while every reader's bits are known;
 also `addr_o` is `'x` whenever the input is not one-hot (LRM-exact, kept). v9-xfield's plane-masked guards cover cluster
 guards only -> lane v9-xfield2 extends them to unit-entry, in-sequence, shared-body and arm guards.
+
+## 9. Vortex mini (integrator, main 451e44dc, saxpy)
+
+`+iterations=3`: Verilator 228.8 G instr / 79.7 G cycles; ours `--two-state` **131.9 G / 64.2 G (0.81x)**; ours LRM
+317.3 G / 183.9 G (2.31x). 1-iteration profile: X slow path `shs` 22.0 + `u_s` 14.0 + `dc_x` 13.0 + `xflip` 1.7 = 50.7
+of 106.4 G (48 %); fast comb `dw`+`dc` 25 G vs two-state `dc` 21.5 G. `CARC_XSPEC_STATS=3`: 237.8 M slow unit runs, **135.0 M
+(57 %) with a fully known output** -- readers of clean fields of wide buses/tables with permanently-X fields: dcache
+`cache_data.line_wdata` x4 banks, icache/dcache `cache_mshr.write_table`/`addr_table`, `decode_if.data`,
+`operands_if.data`, `lsu_unit.per_block_execute_if[0].data`, `csr_execute_if.data`, `mem_bus_cache_if.req_data`.
+-> v9-xfield2 (read-bit guards everywhere), with Vortex as second target.
+
+Pattern across BP, Vortex, Servant, EH1: **our two-state beats Verilator on BP (0.95x), Vortex (0.81x), Servant (0.64x)
+and ties on EH1 (1.03x)**; the four-state loss is (a) slow runs triggered by whole-variable X bits on wide variables
+with permanently-X fields (BP 30 %, Vortex 57 % of slow runs are unnecessary), (b) the cost of the slow path when X is
+real, (c) on X-light designs (EH1) cluster-run overhead and change-detect branches.

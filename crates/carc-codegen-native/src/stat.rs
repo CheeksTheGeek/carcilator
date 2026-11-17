@@ -114,8 +114,24 @@ pub(crate) fn silent_skip_enabled() -> bool {
     std::env::var_os("CARC_NO_SILENT_SKIP").is_none()
 }
 
-/// A clocked unit that makes system calls or stores two-state targets in place keeps the fast body of its first emission when it
-/// is emitted again with its direct targets (lane v9-sva2). `CARC_NO_SVA_DUAL=1` restores the old rule.
+/// The body of a static concurrent-assertion unit: it asks for the `Pristine` state of the assertion control (`elab/assertion.rs`).
+fn is_sva_body(body: &carc_ir::Body) -> bool {
+    body.values.iter().any(|vd| {
+        matches!(
+            &vd.op,
+            Op::SysCall(
+                carc_ir::SysFn::AssertCtlGet {
+                    query: carc_ir::AssertQuery::Pristine,
+                    ..
+                },
+                _
+            )
+        )
+    })
+}
+
+/// A static assertion unit (it makes system calls and stores two-state targets in place) keeps the fast body of its first emission
+/// when it is emitted again with its direct targets (lane v9-sva2). `CARC_NO_SVA_DUAL=1` restores the old rule.
 fn sva_keep_dual() -> bool {
     std::env::var_os("CARC_NO_SVA_DUAL").is_none()
 }
@@ -4480,7 +4496,8 @@ fn plan_with(
             // (lane v9-sva2: a clocked unit with a system call or only two-state direct targets keeps its fast body too: the
             // static assertion units hold both, and the four-state body of each ran at every clock edge)
             let keep_dual = sva_keep_dual()
-                && an.defs[def].units[uid].class == carc_analyze::UnitClass::Clocked;
+                && an.defs[def].units[uid].class == carc_analyze::UnitClass::Clocked
+                && is_sva_body(body);
             if quad_unit
                 && crate::fast::xspec_on()
                 && dual_info.contains_key(&(di, ui))
@@ -6705,21 +6722,7 @@ fn plan_with(
             };
             &d.defs[dfn].bodies[bid]
         };
-        // the body of a static concurrent-assertion unit asks for the `Pristine` state of the assertion control (`elab/assertion.rs`)
-        let sva_unit = |def: usize, unit: usize| -> bool {
-            unit_body(def, unit).values.iter().any(|vd| {
-                matches!(
-                    &vd.op,
-                    Op::SysCall(
-                        carc_ir::SysFn::AssertCtlGet {
-                            query: carc_ir::AssertQuery::Pristine,
-                            ..
-                        },
-                        _
-                    )
-                )
-            })
-        };
+        let sva_unit = |def: usize, unit: usize| -> bool { is_sva_body(unit_body(def, unit)) };
         // On by default since v8-bp3 (`CARC_NO_SILENT_SKIP=1` refuses): -3.1 % instructions / -7.3 %
         // cycles on BlackParrot, -0.4 % on Vortex, exactly 0 on E902/EH1/EL2 with the counter rule
         // (docs/spikes/v8-compat.md), +0.17 % on OpenTitan.

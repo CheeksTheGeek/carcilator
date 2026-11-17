@@ -28,7 +28,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Smallest generated source (bytes of `.rs` under the workspace) that gets the self-profile. `CARC_SELF_PROFILE_MIN_BYTES` overrides.
-pub(crate) const MIN_SOURCE_BYTES: u64 = 0;
+pub(crate) const MIN_SOURCE_BYTES: u64 = 512 << 10;
 /// Default wall-time budget (seconds) of the training run. `--self-profile-secs` / `CARC_SELF_PROFILE_SECS` override.
 pub(crate) const DEFAULT_SECS: f64 = 10.0;
 

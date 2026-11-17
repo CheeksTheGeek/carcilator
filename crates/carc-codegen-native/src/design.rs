@@ -1983,7 +1983,11 @@ fn main() {{
     );
     // `CARC_NO_RUN_KERNEL=1`: the scheduler loop is instantiated in the start-up crate again (measurement switch).
     if std::env::var_os("CARC_NO_RUN_KERNEL").is_some() {
-        s = s.replacen("#[inline(never)]\nfn run_kernel(", "#[inline(always)]\nfn run_kernel(", 1);
+        s = s.replacen(
+            "#[inline(never)]\nfn run_kernel(",
+            "#[inline(always)]\nfn run_kernel(",
+            1,
+        );
     }
     let _ = Type::Void;
     if let Some(pl) = &plan {

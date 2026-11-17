@@ -111,8 +111,11 @@ fn the_scheduler_loop_is_named_by_one_hot_function() {
     assert_eq!(want, got, "native differs from the interpreter");
     let src = last_source();
     assert!(
-        src.contains("#[inline(never)]\nfn run_kernel(k: &mut Kernel<World>, w: &mut World) -> Exit {")
-            || src.contains("#[inline(never)]\npub fn run_kernel(k: &mut Kernel<World>, w: &mut World) -> Exit {"),
+        src.contains(
+            "#[inline(never)]\nfn run_kernel(k: &mut Kernel<World>, w: &mut World) -> Exit {"
+        ) || src.contains(
+            "#[inline(never)]\npub fn run_kernel(k: &mut Kernel<World>, w: &mut World) -> Exit {"
+        ),
         "no out-of-line run_kernel"
     );
     assert!(

@@ -454,7 +454,10 @@ fn set_xf_unit(
 
 /// The cap of [`xf_extra_ok`]: the most units that may read a variable in part (`CARC_XF_CAP`, default 32).
 fn xf_cap() -> usize {
-    std::env::var("CARC_XF_CAP").ok().and_then(|x| x.parse().ok()).unwrap_or(32)
+    std::env::var("CARC_XF_CAP")
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(32)
 }
 
 /// May the field-grain test of the `qw`-bit variable `v` be emitted although every bit of it is written by some unit (lane
@@ -467,10 +470,12 @@ fn xf_extra_ok(v: usize, qw: u64) -> bool {
     if std::env::var_os("CARC_NO_XFCAP").is_some() {
         return false;
     }
-    let wmax = std::env::var("CARC_XF_QW").ok().and_then(|x| x.parse().ok()).unwrap_or(256u64);
+    let wmax = std::env::var("CARC_XF_QW")
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(256u64);
     qw <= wmax && xf_partial_readers(v, qw) <= xf_cap()
 }
-
 
 thread_local! {
     /// Lane v9-xfgate2: per top variable, the (unit, lo, hi) writes of the top definition's units (the gate's writer structure).
@@ -526,7 +531,9 @@ fn written_units(
         for set in [&un.writes, &un.writes_nba] {
             for a in set.iter() {
                 if let carc_analyze::slots::SlotKind::Var(vv) = &da.slots.slots[a.slot].kind {
-                    m.entry(vv.index()).or_default().push((ui, a.lo, a.hi, a.exact));
+                    m.entry(vv.index())
+                        .or_default()
+                        .push((ui, a.lo, a.hi, a.exact));
                 }
             }
         }
@@ -649,7 +656,15 @@ fn xf2_entry_test(def: carc_ir::DefId, v: usize, qw: u32) -> Option<String> {
         let f = xf_features(v, u64::from(qw), ivs);
         eprintln!(
             "XFG UE v{v} qw={qw} rb={} nr={} unw={} nw={} whole={} touch={} unex={} inex={} indep={} nrd={}",
-            f.rb, ivs.len(), f.unw, f.nw, f.whole_ex, f.touch, f.unex, f.inex, f.indep,
+            f.rb,
+            ivs.len(),
+            f.unw,
+            f.nw,
+            f.whole_ex,
+            f.touch,
+            f.unex,
+            f.inex,
+            f.indep,
             xf_partial_readers(v, u64::from(qw))
         );
     }
@@ -9256,7 +9271,15 @@ fn plan_with(
                         eprintln!(
                             "XFG CL c{c} v{v} {} qw={qw} rb={} nr={} unw={} nw={} whole={} touch={} unex={} inex={} indep={} nrd={} pays={}",
                             d.defs[top_def].vars[carc_ir::VarId::new(v)].name,
-                            f.rb, ivs.len(), f.unw, f.nw, f.whole_ex, f.touch, f.unex, f.inex, f.indep,
+                            f.rb,
+                            ivs.len(),
+                            f.unw,
+                            f.nw,
+                            f.whole_ex,
+                            f.touch,
+                            f.unex,
+                            f.inex,
+                            f.indep,
                             xf_partial_readers(v, u64::from(qw)),
                             xf_pays(v, ivs)
                         );

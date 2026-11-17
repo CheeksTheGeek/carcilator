@@ -1697,6 +1697,40 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         assert!(normalise("let a = \"x\";", "D0", &f, true, true, false).is_none());
     }
 
+    /// Lane v9-armeh: the clocked arms are shared from the footprint of C906 (12.3 MB), not of EH2 (8.1 MB default, 8.8 MB asic); the old size
+    /// rule keeps them.
+    #[test]
+    fn the_arms_rule_follows_the_measured_designs() {
+        let d = |q| Decision {
+            on: true,
+            quantity: q,
+            name: "distinct four-state body bytes",
+            threshold: MIN_UNIQUE_BYTES,
+        };
+        assert!(!arms_take_pass(&d(8_057_277)), "EH2 default");
+        assert!(!arms_take_pass(&d(8_780_000)), "EH2 asic");
+        assert!(arms_take_pass(&d(12_285_287)), "C906");
+        let size = Decision {
+            name: "source bytes (CARC_SSHARE_MIN)",
+            ..d(1)
+        };
+        assert!(arms_take_pass(&size));
+    }
+
+    /// The tables of a shared arm: a bound-known index and a conditional-move mask.
+    #[test]
+    fn a_shared_arm_has_unchecked_indices_and_cmov_masks() {
+        let t = msel_text("s.dm[1] |= ch & (sh_k[5] as u64); x = ch & (sh_k[x] as u64); y = ch & (sh_k[12] as u64);");
+        assert_eq!(
+            t,
+            "s.dm[1] |= carcilator_rt::native::quad::msel(ch, (sh_k[5] as u64)); x = ch & (sh_k[x] as u64); y = carcilator_rt::native::quad::msel(ch, (sh_k[12] as u64));"
+        );
+        assert_eq!(
+            arm_ix("dm", 3),
+            "carcilator_rt::native::quad::ix(s.dm.len(), sh_t[3])"
+        );
+    }
+
     /// The `s_unique` of the measured designs (`CARC_NATIVE_LOG=1` of a gen-only run, table in [`MIN_UNIQUE_BYTES`]): the pass pays from Vortex mini up
     /// and loses below it (EL2), whatever the size of the whole text.
     #[test]

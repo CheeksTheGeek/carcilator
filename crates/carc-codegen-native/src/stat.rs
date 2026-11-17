@@ -474,6 +474,253 @@ fn set_xf_unit(
     });
 }
 
+/// The cap of [`xf_extra_ok`]: the most units that may read a variable in part (`CARC_XF_CAP`, default 32).
+fn xf_cap() -> usize {
+    std::env::var("CARC_XF_CAP")
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(32)
+}
+
+/// May the field-grain test of the `qw`-bit variable `v` be emitted although every bit of it is written by some unit (lane
+/// v9-xfgate2, OPT-IN: `CARC_XFEXTRA=1` at generation time; default off because it is a net loss, see docs/spikes/v9-xfield.md
+/// section 6)? Yes for a bus of at most `CARC_XF_QW` (256) bits that at most `CARC_XF_CAP` (32) units read in part and that
+/// [`xf_taint`] says an X can reach (`CARC_XF_NOTAINT=1` skips that test). Vortex mini wins (struct buses `*_if.data`, `req_data`
+/// with a known header and an X payload: instructions -1.4 %), BlackParrot, Servant, EL2 and E902 pay +0.8..1.3 % instructions.
+fn xf_extra_ok(v: usize, qw: u64) -> bool {
+    if std::env::var_os("CARC_XFEXTRA").is_none() {
+        return false;
+    }
+    let wmax = std::env::var("CARC_XF_QW")
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(256u64);
+    qw <= wmax
+        && xf_partial_readers(v, qw) <= xf_cap()
+        && (std::env::var_os("CARC_XF_NOTAINT").is_some()
+            || XF_TAINT.with(|c| c.borrow().as_ref().is_none_or(|t| t.contains(&v))))
+}
+
+thread_local! {
+    /// Lane v9-xfgate2: per top variable, the (unit, lo, hi) writes of the top definition's units (the gate's writer structure).
+    #[allow(clippy::type_complexity)]
+    static XF_WU: std::cell::RefCell<HashMap<usize, Vec<(usize, u64, u64, bool)>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+thread_local! {
+    /// Lane v9-xfgate2: per top variable, the (unit, lo, hi) reads of the top definition's units (narrowed where known).
+    #[allow(clippy::type_complexity)]
+    static XF_RU: std::cell::RefCell<HashMap<usize, Vec<(usize, u64, u64)>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+fn read_units(
+    an: &carc_analyze::Analysis,
+    top_def: carc_ir::DefId,
+) -> HashMap<usize, Vec<(usize, u64, u64)>> {
+    let mut m: HashMap<usize, Vec<(usize, u64, u64)>> = HashMap::new();
+    let da = &an.defs[top_def];
+    for (ui, un) in da.units.iter().enumerate() {
+        for a in un.reads_narrow.as_ref().unwrap_or(&un.reads).iter() {
+            if let carc_analyze::slots::SlotKind::Var(vv) = &da.slots.slots[a.slot].kind {
+                m.entry(vv.index()).or_default().push((ui, a.lo, a.hi));
+            }
+        }
+    }
+    m
+}
+
+thread_local! {
+    /// Lane v9-xfgate2: the top variables an X can reach within a few hops of units from a source of X that no reset removes (see
+    /// [`xf_taint`]); `None` until the plan sets it.
+    static XF_TAINT: std::cell::RefCell<Option<HashSet<usize>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The variables a literal X / Z or an unwritten storage reaches within `CARC_XF_HOPS` (default 4) hops of units (a unit that reads a
+/// reached variable reaches everything it writes): sources are the variables a unit with a literal that has X or Z bits writes, the
+/// variables only written through dynamic selects (storage that keeps its X until an entry is written) and the variables no unit
+/// writes. A profile-free stand-in for "X persists in this bus": the ungated rule costs code size where X is transient.
+fn xf_taint(d: &Design, an: &carc_analyze::Analysis, top_def: carc_ir::DefId) -> HashSet<usize> {
+    let dd = &d.defs[top_def];
+    let da = &an.defs[top_def];
+    let var_of = |a: &carc_analyze::Access| match &da.slots.slots[a.slot].kind {
+        carc_analyze::slots::SlotKind::Var(vv) => Some(vv.index()),
+        _ => None,
+    };
+    let mut unit_w: Vec<Vec<usize>> = vec![Vec::new(); da.units.len()];
+    let mut writers: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut seeds: HashSet<usize> = HashSet::new();
+    for (ui, un) in da.units.iter().enumerate() {
+        let bid = match un.origin {
+            UnitOrigin::Proc(p) => dd.procs[p].body,
+            UnitOrigin::Conn { body, .. } => body,
+        };
+        let has_x = dd.bodies[bid].values.iter().any(|vd| {
+            matches!(&vd.op, carc_ir::Op::Const(carc_ir::Const::Bits(b)) if b.unknown.iter().any(|u| *u != 0))
+        });
+        for set in [&un.writes, &un.writes_nba] {
+            for a in set.iter() {
+                if let Some(v) = var_of(a) {
+                    unit_w[ui].push(v);
+                    let e = writers.entry(v).or_default();
+                    e.0 += 1;
+                    if a.exact {
+                        e.1 += 1;
+                    }
+                    if has_x {
+                        seeds.insert(v);
+                    }
+                }
+            }
+        }
+    }
+    for (v, (_, exact)) in &writers {
+        if *exact == 0 {
+            seeds.insert(*v);
+        }
+    }
+    let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (ui, un) in da.units.iter().enumerate() {
+        for a in un.reads_narrow.as_ref().unwrap_or(&un.reads).iter() {
+            if let Some(v) = var_of(a) {
+                if !writers.contains_key(&v) {
+                    seeds.insert(v);
+                }
+                readers.entry(v).or_default().push(ui);
+            }
+        }
+    }
+    let hops: usize = std::env::var("CARC_XF_HOPS")
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(4);
+    let mut taint = seeds.clone();
+    let mut frontier: Vec<usize> = seeds.into_iter().collect();
+    for _ in 0..hops {
+        let mut next = Vec::new();
+        for v in &frontier {
+            for &u in readers.get(v).map(Vec::as_slice).unwrap_or(&[]) {
+                for &w in &unit_w[u] {
+                    if taint.insert(w) {
+                        next.push(w);
+                    }
+                }
+            }
+        }
+        frontier = next;
+    }
+    taint
+}
+
+/// The number of units of the top definition that read only part of the `qw`-bit variable `v`.
+fn xf_partial_readers(v: usize, qw: u64) -> usize {
+    XF_RU.with(|c| {
+        c.borrow()
+            .get(&v)
+            .map(|rs| {
+                rs.iter()
+                    .filter(|(_, a, b)| *a > 0 || *b < qw)
+                    .map(|(u, _, _)| *u)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+            })
+            .unwrap_or(0)
+    })
+}
+
+fn written_units(
+    an: &carc_analyze::Analysis,
+    top_def: carc_ir::DefId,
+) -> HashMap<usize, Vec<(usize, u64, u64, bool)>> {
+    let mut m: HashMap<usize, Vec<(usize, u64, u64, bool)>> = HashMap::new();
+    let da = &an.defs[top_def];
+    for (ui, un) in da.units.iter().enumerate() {
+        for set in [&un.writes, &un.writes_nba] {
+            for a in set.iter() {
+                if let carc_analyze::slots::SlotKind::Var(vv) = &da.slots.slots[a.slot].kind {
+                    m.entry(vv.index())
+                        .or_default()
+                        .push((ui, a.lo, a.hi, a.exact));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Features of the writers of top variable `v` (`qw` bits) against the read ranges `ivs` (lane v9-xfgate2).
+#[derive(Default, Debug, Clone, Copy)]
+struct XfFeat {
+    /// Bits no unit writes.
+    unw: u64,
+    /// Bits written by no unit exactly (only dynamic-select writers, or none).
+    unex: u64,
+    /// Distinct writer units.
+    nw: usize,
+    /// Writers that write the whole variable exactly.
+    whole_ex: usize,
+    /// Writers with an inexact (dynamic select) write.
+    inex: usize,
+    /// Writers touching the read bits.
+    touch: usize,
+    /// Read bits.
+    rb: u64,
+    /// Bits outside the read bits that no writer touching the read bits writes.
+    indep: u64,
+}
+
+fn xf_features(v: usize, qw: u64, ivs: &[(u64, u64)]) -> XfFeat {
+    let rbit = |m: &mut Vec<bool>, a: u64, b: u64| {
+        for x in a..b.min(qw) {
+            m[x as usize] = true;
+        }
+    };
+    let mut read = vec![false; qw as usize];
+    for &(a, b) in ivs {
+        rbit(&mut read, a, b);
+    }
+    let mut wrt = vec![false; qw as usize];
+    let mut wex = vec![false; qw as usize];
+    let mut tw = vec![false; qw as usize];
+    let mut units: BTreeSet<usize> = BTreeSet::new();
+    let mut whole: BTreeSet<usize> = BTreeSet::new();
+    let mut inex: BTreeSet<usize> = BTreeSet::new();
+    let mut touch: BTreeSet<usize> = BTreeSet::new();
+    XF_WU.with(|c| {
+        let c = c.borrow();
+        let ws = c.get(&v).map(Vec::as_slice).unwrap_or(&[]);
+        for &(u, a, b, ex) in ws {
+            units.insert(u);
+            rbit(&mut wrt, a, b);
+            if ex {
+                rbit(&mut wex, a, b);
+                if a == 0 && b >= qw {
+                    whole.insert(u);
+                }
+            } else {
+                inex.insert(u);
+            }
+            if (a..b.min(qw)).any(|x| read[x as usize]) {
+                touch.insert(u);
+            }
+        }
+        for &(u, a, b, _) in ws {
+            if touch.contains(&u) {
+                rbit(&mut tw, a, b);
+            }
+        }
+    });
+    XfFeat {
+        unw: wrt.iter().filter(|x| !**x).count() as u64,
+        unex: wex.iter().filter(|x| !**x).count() as u64,
+        nw: units.len(),
+        whole_ex: whole.len(),
+        inex: inex.len(),
+        touch: touch.len(),
+        rb: read.iter().filter(|x| **x).count() as u64,
+        indep: (0..qw as usize).filter(|&i| !tw[i] && !read[i]).count() as u64,
+    }
+}
+
 /// The bits of each top variable some unit of the top definition writes (blocking or nonblocking).
 fn written_bits(
     an: &carc_analyze::Analysis,
@@ -511,6 +758,22 @@ fn xf2_entry_test(def: carc_ir::DefId, v: usize, qw: u32) -> Option<String> {
     if ivs.is_empty() {
         return None;
     }
+    if std::env::var_os("CARC_XFG_LOG").is_some() {
+        let f = xf_features(v, u64::from(qw), ivs);
+        eprintln!(
+            "XFG UE v{v} qw={qw} rb={} nr={} unw={} nw={} whole={} touch={} unex={} inex={} indep={} nrd={}",
+            f.rb,
+            ivs.len(),
+            f.unw,
+            f.nw,
+            f.whole_ex,
+            f.touch,
+            f.unex,
+            f.inex,
+            f.indep,
+            xf_partial_readers(v, u64::from(qw))
+        );
+    }
     // (the split fields `s.qx<v>` exist for the two-plane variables of the top definition that have a native field; the struct is
     // emitted after the units, so `qsplit_w` does not know them yet)
     let qw = u64::from(qw);
@@ -540,14 +803,16 @@ fn xf2_entry_test(def: carc_ir::DefId, v: usize, qw: u32) -> Option<String> {
     if std::env::var_os("CARC_XF2_LOG").is_some() {
         eprintln!("XF2V v{v} all={all}");
     }
-    if !all && std::env::var_os("CARC_XFIELD_ALL").is_none() {
+    let ue_all = std::env::var_os("CARC_XFIELD_ALL").is_some()
+        || std::env::var_os("CARC_XFALL_UE").is_some();
+    if !all && !ue_all {
         return None;
     }
     let covered = |m: &[u64]| m.iter().map(|l| u64::from(l.count_ones())).sum::<u64>();
     if covered(&limbs) == 0 || covered(&limbs) >= qw {
         return None;
     }
-    if std::env::var_os("CARC_XFIELD_ALL").is_none() && covered(&seen) >= qw {
+    if !ue_all && covered(&seen) >= qw {
         return None;
     }
     // (`CARC_XF2_UNSAFE=lowbit`, UNSOUND, for the reducer that proves the test matters: only the lowest read bit is tested)
@@ -2502,6 +2767,14 @@ fn plan_with(
     walk(d, top, "s".into(), &mut insts, &mut kids)?;
     let top_def = d.insts[top].def;
     XF_WRITTEN.with(|c| *c.borrow_mut() = (Some(top_def), written_bits(&an, top_def)));
+    XF_WU.with(|c| *c.borrow_mut() = written_units(&an, top_def));
+    XF_RU.with(|c| *c.borrow_mut() = read_units(&an, top_def));
+    XF_TAINT.with(|c| {
+        *c.borrow_mut() = Some(xf_taint(d, &an, top_def));
+    });
+    if std::env::var_os("CARC_XFG_LOG").is_some() {
+        XF_TAINT.with(|c| eprintln!("XFG TAINT {}", c.borrow().as_ref().map_or(0, |t| t.len())));
+    }
     // The pointers of the static state to the `Value` cells of associative arrays (kernel storage,
     // see `fast::AssocMode::Static`), set on entry to every static evaluation: the `World` may
     // have moved since it was built.
@@ -8668,7 +8941,8 @@ fn plan_with(
             }
             let _ = std::fs::write(path, o);
         }
-        let xf_all = std::env::var_os("CARC_XFIELD_ALL").is_some();
+        let xf_all = std::env::var_os("CARC_XFIELD_ALL").is_some()
+            || std::env::var_os("CARC_XFALL_CL").is_some();
         // Does some bit of `v` outside `ivs` stay unwritten by every unit (so its X never goes away)?
         let xf_pays = |v: usize, ivs: &[(u64, u64)]| -> bool {
             if xf_all {
@@ -8691,7 +8965,9 @@ fn plan_with(
                 mark(a, b);
             }
             let covered: u64 = seen.iter().map(|l| u64::from(l.count_ones())).sum();
-            covered < qw
+            // a variable few units read in part (the cap): the refinement costs a few guards and X in the unread bits is likely
+            // to be a field of a bus assembled from separately driven parts (lane v9-xfgate2)
+            covered < qw || xf_extra_ok(v, qw)
         };
         // The `u64` test of the unknown plane of `v` over `ivs`; `None` when the ranges cover the whole variable.
         let xf_test = |v: usize, ivs: &[(u64, u64)]| -> Option<String> {
@@ -9125,6 +9401,27 @@ fn plan_with(
                     let rg = xf_ranges(lo, hi, v);
                     if xlog && let Err(why) = &rg {
                         eprintln!("XFWHY {c} {v} ranges: {why}");
+                    }
+                    if std::env::var_os("CARC_XFG_LOG").is_some()
+                        && let Ok(ivs) = &rg
+                        && let Some(qw) = crate::fast::qsplit_w(v)
+                    {
+                        let f = xf_features(v, u64::from(qw), ivs);
+                        eprintln!(
+                            "XFG CL c{c} v{v} {} qw={qw} rb={} nr={} unw={} nw={} whole={} touch={} unex={} inex={} indep={} nrd={} pays={}",
+                            d.defs[top_def].vars[carc_ir::VarId::new(v)].name,
+                            f.rb,
+                            ivs.len(),
+                            f.unw,
+                            f.nw,
+                            f.whole_ex,
+                            f.touch,
+                            f.unex,
+                            f.inex,
+                            f.indep,
+                            xf_partial_readers(v, u64::from(qw)),
+                            xf_pays(v, ivs)
+                        );
                     }
                     if let Some(new) = rg
                         .ok()

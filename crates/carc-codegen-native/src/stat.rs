@@ -2760,7 +2760,6 @@ fn plan_with(
                             .collect::<Vec<_>>()
                     );
                 }
-                xsize_count(!matches!((&fast, &birth), (Ok(_), None)));
                 let slow = match (fast, birth) {
                     (Ok((ftext, _, frd, ..)), None) => {
                         let ftext = crate::fast::dedup_xmarks(&ftext);
@@ -16330,11 +16329,7 @@ pub(crate) fn cluster_steps() -> usize {
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
         .unwrap_or(if crate::fast::quad_native_any() && crate::ty::x_init() {
-            if xsize_small() {
-                XCLUSTER_SMALL
-            } else {
-                XCLUSTER_STEPS
-            }
+            XCLUSTER_STEPS
         } else {
             32
         })
@@ -16342,37 +16337,6 @@ pub(crate) fn cluster_steps() -> usize {
 
 /// Steps per cluster of a design with two-plane variables and X initial values (see [`cluster_steps`]).
 const XCLUSTER_STEPS: usize = 12;
-
-/// Steps per cluster of such a design when [`xsize_small`] says many of its units can never take their fast body.
-const XCLUSTER_SMALL: usize = 8;
-
-/// A design in which at least this share (1/`XSIZE_SHARE`) of the units has no fast body (an X/Z constant, a four-state-result
-/// system function: BlackParrot 1x1 1555 of ~24 k, 6 %; EH1 0.3 %, E902 0.4 %, EL2 0.1 %) takes smaller clusters.
-const XSIZE_SHARE: usize = 50;
-
-thread_local! {
-    /// (units without a fast body, units) emitted so far (lane v9-xpart2).
-    static XSIZE_UNITS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
-}
-
-/// Count one emitted unit; `nofast` when it has no fast body.
-fn xsize_count(nofast: bool) {
-    XSIZE_UNITS.with(|c| {
-        let (a, b) = c.get();
-        c.set((a + usize::from(nofast), b + 1));
-    });
-}
-
-/// Does the design hold so many units that run their four-state body on every evaluation (no fast body, so the whole cluster that
-/// holds one takes its slow sequence) that clusters of [`XCLUSTER_SMALL`] steps pay (BlackParrot 1x1 cmark cycles -8 %, instructions
-/// -6 % against 12 steps)? Static, a function of the unit texts only. `CARC_NO_XSIZE=1` keeps 12.
-fn xsize_small() -> bool {
-    if std::env::var_os("CARC_NO_XSIZE").is_some() {
-        return false;
-    }
-    let (n, t) = XSIZE_UNITS.with(|c| c.get());
-    t >= 1000 && n * XSIZE_SHARE >= t
-}
 
 /// Steps of a cluster of X-live steps and of the others when a `CARC_XLIVE` profile is given (see [`crate::fuse::xlive_profile`]).
 const XLIVE_STEPS: usize = 4;
@@ -16395,7 +16359,6 @@ thread_local! {
 /// Forget the registered sets (the bit numbers of the bitmap are about to change).
 pub(crate) fn xsets_reset() {
     XCXSETS.with(|c| *c.borrow_mut() = Default::default());
-    XSIZE_UNITS.with(|c| c.set((0, 0)));
 }
 
 /// The counter of the set `bits` (byte -> mask).

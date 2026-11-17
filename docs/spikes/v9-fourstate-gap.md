@@ -218,3 +218,11 @@ SideEffectsInComb 20; ~3.6 M notifies / 3000 it in both).
 **Summary of the per-design analysis (sections 2-14):** ours `--two-state` vs Verilator: Servant 0.64x, E906 0.66x,
 HammerBlade 0.70x, E203 0.76x, Vortex 0.81x, EH2 0.83x, BP 0.95x, EH1 1.03x. The engine wins; every remaining loss is
 four-state overhead.
+
+## 15. OpenPiton 1x1 dhry (integrator, main 451e44dc binary, `+iterations=6200`)
+
+Verilator 337.2 G instr / 127.4 G cycles; ours `--two-state` **272.2 / 89.3 (0.70x)**; ours LRM 340.7 / 166.0 (1.30x).
+Profile (1500 it): X slow `dc_x` 11.1 + `u_s` 7.5 + `shs` 4.8 = 23.4 G (28 %); comb fast `dw` 26.7 + `dc` 8.7 + `u_f` 3.9 =
+39.3 vs two-state `dc` 47.1 + `u` 4.1; kernel 4.8 vs 3.4 (Conflict-dynamic 13 vs 9). The loss is the X slow path (v9-xfield: OP
+slow runs are mostly real reads of X, e.g. `address_tag`). v9-armsf (wide arm compare stalls) negative: arms hold 3.8 % of
+EH2 store-forwarding failures, bound ~1 %.

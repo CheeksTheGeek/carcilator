@@ -76,7 +76,14 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
     {
         return Err(None);
     }
-    if let Some(why) = side_effect(opts, d) {
+    let args: Vec<String> = Some(opts.string("self-profile-args").to_owned())
+        .filter(|v| !v.is_empty())
+        .or_else(|| env("CARC_SELF_PROFILE_ARGS"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    if let Some(why) = side_effect(opts, d, &args) {
         return Err(Some(format!(
             "{why}, so the training simulation is not run at build time"
         )));
@@ -104,13 +111,6 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
     .find_map(|v| v.parse::<f64>().ok())
     .filter(|s| s.is_finite() && *s > 0.0)
     .unwrap_or(DEFAULT_SECS);
-    let args = Some(opts.string("self-profile-args").to_owned())
-        .filter(|v| !v.is_empty())
-        .or_else(|| env("CARC_SELF_PROFILE_ARGS"))
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
     Ok(Plan { args, secs })
 }
 
@@ -118,7 +118,11 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
 /// exports, inline C, VPI/PLI (`--vpi`, user system tasks), or a file-opening / file-writing / memory-writing / dump
 /// system task (`$fopen`, `$fwrite`/`$fdisplay` to a handle, `$writemem*`, `$dumpfile`/`$dumpvars`/`$fdumpvars`). Decided
 /// on the elaborated design, conservatively: any `$fopen` counts, whatever its mode.
-pub(crate) fn side_effect(opts: &Options, d: &carc_ir::Design) -> Option<&'static str> {
+pub(crate) fn side_effect(
+    opts: &Options,
+    d: &carc_ir::Design,
+    train: &[String],
+) -> Option<&'static str> {
     use carc_ir::{Op, SysFn};
     if !d.imports.is_empty() || !d.exports.is_empty() {
         return Some("the design uses DPI");
@@ -129,19 +133,22 @@ pub(crate) fn side_effect(opts: &Options, d: &carc_ir::Design) -> Option<&'stati
     if opts.flag("vpi") || !d.systf.is_empty() {
         return Some("the design uses VPI/PLI");
     }
-    let find = |b: &carc_ir::Body| -> Option<&'static str> {
+    let find = |di: Option<usize>, b: &carc_ir::Body| -> Option<&'static str> {
+        let ok = |arg: Option<&carc_ir::Arg>| {
+            confined_name(b, arg) || plusarg_name(d, di, b, arg, train)
+        };
         b.values.iter().find_map(|v| match &v.op {
             Op::Dpi(..) | Op::DpiCall { .. } => Some("the design uses DPI"),
             Op::SysCall(f, args) => match f {
                 SysFn::System => Some("the design runs $system"),
-                // a write through a handle only reaches what some `$fopen` opened, and every `$fopen` is checked
-                SysFn::Fopen if !confined_name(b, args.first()) => {
+                // a write through a handle only reaches what a `$fopen` opened, and every `$fopen` is checked
+                SysFn::Fopen if !ok(args.first()) => {
                     Some("the design opens files ($fopen) outside the training directory")
                 }
-                SysFn::WriteMem { .. } if !confined_name(b, args.first()) => Some(
+                SysFn::WriteMem { .. } if !ok(args.first()) => Some(
                     "the design writes memory files ($writemem) outside the training directory",
                 ),
-                SysFn::DumpFile if !args.is_empty() && !confined_name(b, args.first()) => {
+                SysFn::DumpFile if !args.is_empty() && !ok(args.first()) => {
                     Some("the design dumps waveforms to a file outside the training directory")
                 }
                 SysFn::DumpVars { .. }
@@ -155,33 +162,44 @@ pub(crate) fn side_effect(opts: &Options, d: &carc_ir::Design) -> Option<&'stati
     };
     d.defs
         .iter()
-        .flat_map(|x| x.bodies.iter())
-        .chain(d.packages.iter().flat_map(|x| x.bodies.iter()))
-        .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
-        .find_map(find)
+        .enumerate()
+        .find_map(|(i, x)| x.bodies.iter().find_map(|b| find(Some(i), b)))
+        .or_else(|| {
+            d.packages
+                .iter()
+                .flat_map(|x| x.bodies.iter())
+                .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
+                .find_map(|b| find(None, b))
+        })
 }
 
-/// True when the file-name operand `arg` of a system call is a compile-time constant string that names a file inside the
-/// current directory: relative (no leading `/` or `~`), no `..` component, not empty. The training run's current directory
-/// is its private scratch directory, so such a name cannot reach anything of the user's. A runtime string (plusarg,
-/// `$sformatf`, a variable) is not provable and does not qualify.
-fn confined_name(b: &carc_ir::Body, arg: Option<&carc_ir::Arg>) -> bool {
+/// A relative path that stays inside the current directory: non-empty, no leading `/` or `~`, no `..` component.
+fn safe_path(name: &[u8]) -> bool {
+    !name.is_empty()
+        && !name.contains(&0)
+        && name[0] != b'/'
+        && name[0] != b'~'
+        && !name.split(|c| *c == b'/').any(|c| c == b"..")
+}
+
+/// The value of a file-name operand that is a compile-time constant string (a literal, possibly under `FromBits`).
+fn const_name(b: &carc_ir::Body, arg: Option<&carc_ir::Arg>) -> Option<Vec<u8>> {
     use carc_ir::{Arg, Const, Op, StrOp};
     let Some(Arg::Val(mut v)) = arg.cloned() else {
-        return false;
+        return None;
     };
     // a string literal is a packed constant converted to `string`
     while let Op::Str(StrOp::FromBits, xs) = &b.values[v].op {
         match xs.as_slice() {
             [x] => v = *x,
-            _ => return false,
+            _ => return None,
         }
     }
-    let name: Vec<u8> = match &b.values[v].op {
+    Some(match &b.values[v].op {
         Op::Const(Const::Str(s)) => s.as_bytes().to_vec(),
         Op::Const(Const::Bits(c)) => {
             if c.unknown.iter().any(|w| *w != 0) {
-                return false;
+                return None;
             }
             // most significant byte first; leading NULs are padding
             let nbytes = (c.width as usize).div_ceil(8);
@@ -190,13 +208,121 @@ fn confined_name(b: &carc_ir::Body, arg: Option<&carc_ir::Arg>) -> bool {
             let first = v.iter().position(|x| *x != 0).unwrap_or(v.len());
             v[first..].to_vec()
         }
-        _ => return false,
+        _ => return None,
+    })
+}
+
+/// True when the file-name operand `arg` of a system call is a compile-time constant string that names a file inside the
+/// current directory ([`safe_path`]). The training run's current directory is its private scratch directory, so such a
+/// name cannot reach anything of the user's. A runtime string is not provable here ([`plusarg_name`] handles one case).
+fn confined_name(b: &carc_ir::Body, arg: Option<&carc_ir::Arg>) -> bool {
+    const_name(b, arg).is_some_and(|n| safe_path(&n))
+}
+
+/// True when the file-name operand is a variable of definition `di` that is written ONLY by `$value$plusargs` (no other
+/// write, alias or hierarchical reference, no initializer) and, for every plusarg the training arguments `train` offer to
+/// it, the value is a [`safe_path`]. An absent plusarg leaves the variable unwritten, so nothing is ever opened with it.
+/// Without training arguments (`train` empty) nothing is known and this is false.
+fn plusarg_name(
+    d: &carc_ir::Design,
+    di: Option<usize>,
+    b: &carc_ir::Body,
+    arg: Option<&carc_ir::Arg>,
+    train: &[String],
+) -> bool {
+    use carc_ir::{Arg, Op, Place, PortBinding, StrOp, SysFn, VarKind};
+    let (Some(di), Some(Arg::Val(mut v))) = (di, arg.cloned()) else {
+        return false;
     };
-    !name.is_empty()
-        && !name.contains(&0)
-        && name[0] != b'/'
-        && name[0] != b'~'
-        && !name.split(|c| *c == b'/').any(|c| c == b"..")
+    if train.is_empty() {
+        return false;
+    }
+    while let Op::Str(StrOp::FromBits, xs) = &b.values[v].op {
+        match xs.as_slice() {
+            [x] => v = *x,
+            _ => return false,
+        }
+    }
+    let Op::Read(Place::Var(var)) = &b.values[v].op else {
+        return false;
+    };
+    let var = *var;
+    let vd = &d.defs[carc_ir::id::<carc_ir::DefId>(di)].vars[var];
+    if vd.init.is_some() || !matches!(vd.kind, VarKind::Variable { .. }) {
+        return false;
+    }
+    if d.insts.iter().any(|i| {
+        i.ports
+            .iter()
+            .any(|p| matches!(p, PortBinding::Alias { target, .. } if target.var == var))
+    }) {
+        return false;
+    }
+    // does `p` write (part of) the variable, here or through a hierarchical path?
+    fn hits(p: &Place, here: bool, var: carc_ir::VarId) -> bool {
+        match p {
+            Place::Var(x) => here && *x == var,
+            Place::Hier(_, x) => *x == var,
+            Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => hits(b, here, var),
+            Place::Concat(ps) => ps.iter().any(|p| hits(p, here, var)),
+            _ => false,
+        }
+    }
+    let mut fmts: Vec<String> = vec![];
+    let mut other = false;
+    let mut scan = |here: bool, b: &carc_ir::Body| {
+        for val in b.values.iter() {
+            match &val.op {
+                Op::Write { place, .. } | Op::Agg { target: place, .. } => {
+                    other |= hits(place, here, var)
+                }
+                Op::Call { args, .. } | Op::DpiCall { args, .. } => {
+                    for a in args {
+                        if let Arg::Place(p) = a {
+                            other |= hits(p, here, var);
+                        }
+                    }
+                }
+                Op::SysCall(f, args) => {
+                    for a in args {
+                        let Arg::Place(p) = a else { continue };
+                        match f {
+                            SysFn::ValuePlusargs { fmt } if here && *p == Place::Var(var) => {
+                                fmts.push(fmt.clone())
+                            }
+                            _ => other |= hits(p, here, var),
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    for (i, def) in d.defs.iter().enumerate() {
+        def.bodies.iter().for_each(|b| scan(i == di, b));
+    }
+    d.packages
+        .iter()
+        .flat_map(|x| x.bodies.iter())
+        .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
+        .for_each(|b| scan(false, b));
+    if other || fmts.is_empty() {
+        return false;
+    }
+    fmts.iter().all(|fmt| {
+        // `+<text before the first conversion><value>`; a `%%` before any conversion is not handled
+        let Some(pre) = fmt.split_once('%').map(|(p, rest)| (p, rest)) else {
+            return false;
+        };
+        if pre.1.starts_with('%') {
+            return false;
+        }
+        let key = format!("+{}", pre.0);
+        train
+            .iter()
+            .filter_map(|a| a.strip_prefix(&key))
+            .all(|val| safe_path(val.as_bytes()))
+    })
 }
 
 /// True when the design reads plusargs or memory files (`$value$plusargs`, `$test$plusargs`, `$readmemh/b`): its testbench needs

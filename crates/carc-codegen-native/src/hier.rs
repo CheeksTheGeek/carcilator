@@ -1922,12 +1922,19 @@ fn start(w: &mut World, k: &mut Kernel<World>) {{
     }}
 }}
 
+/// The scheduler loop, instantiated in the crate of the hot code (`real_main` is start-up code, so a split design builds
+/// its crate at opt-level 0, and the generic `Kernel<World>` functions it names would be instantiated there).
+#[inline(never)]
+fn run_kernel(k: &mut Kernel<World>, w: &mut World) -> Exit {{
+    k.run(w)
+}}
+
 fn real_main() -> i32 {{
     let mut ctx = Context::new();
     ctx.command_args(&std::env::args().skip(1).collect::<Vec<_>>());
     let (mut k, mut w) = make(ctx);
     start(&mut w, &mut k);
-    let exit = k.run(&mut w);
+    let exit = run_kernel(&mut k, &mut w);
     k.ctx.write_coverage();
     k.ctx.stats_print_summary();
     k.ctx.flush();
@@ -1956,6 +1963,10 @@ fn main() {{
 }}
 "#
     );
+    // `CARC_NO_RUN_KERNEL=1`: the scheduler loop is instantiated in the start-up crate again (measurement switch).
+    if std::env::var_os("CARC_NO_RUN_KERNEL").is_some() {
+        s = s.replacen("#[inline(never)]\nfn run_kernel(", "#[inline(always)]\nfn run_kernel(", 1);
+    }
     if let Some(o) = lay.trace {
         s.push_str(&crate::trace::table_code(
             design,

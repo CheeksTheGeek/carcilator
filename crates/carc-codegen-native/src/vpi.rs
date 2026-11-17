@@ -936,8 +936,8 @@ pub(crate) fn apply(
         1,
     );
     s = s.replacen(
-        "let exit = k.run(&mut w);",
-        "let exit = match carcilator_rt::native::vpi::hooks() {\n        Some(h) => k.run_vpi(&mut w, h),\n        None => k.run(&mut w),\n    };",
+        "let exit = run_kernel(&mut k, &mut w);",
+        "let exit = match carcilator_rt::native::vpi::hooks() {\n        Some(h) => k.run_vpi(&mut w, h),\n        None => run_kernel(&mut k, &mut w),\n    };",
         1,
     );
     // A driver main (`sim_main` + testbench `real_main`): DPI/VPI calls reach the shared

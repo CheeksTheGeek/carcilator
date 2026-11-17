@@ -780,7 +780,15 @@ const UNROLL_MARK: &str = "# carc: unroll\n";
 /// The workspace manifest of a design of `bytes` of source that stays one crate: `WORKSPACE_TOML` plus the unroll
 /// marker. A split design (`SPLIT_MIN_BYTES`) writes its own manifest later, without it.
 fn workspace_toml(bytes: usize) -> String {
-    workspace_toml_with(bytes, std::env::var_os("CARC_NO_UNROLL").is_some())
+    let t = workspace_toml_with(bytes, std::env::var_os("CARC_NO_UNROLL").is_some());
+    // `CARCILATOR_SPLIT_OPT` is the level of the hot crates of a split design; a design that stays one crate has only
+    // hot code, so it takes the same switch (A/B of the level across designs, lane v9-o0hot).
+    match std::env::var("CARCILATOR_SPLIT_OPT") {
+        Ok(o) if matches!(o.as_str(), "0" | "1" | "2" | "3" | "s" | "z") => {
+            t.replacen("opt-level = 2", &format!("opt-level = \"{o}\""), 1)
+        }
+        _ => t,
+    }
 }
 
 /// [`workspace_toml`] with the switch given.

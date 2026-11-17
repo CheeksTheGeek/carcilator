@@ -53,9 +53,55 @@ fn ident(n: &str) -> String {
     s
 }
 
+/// The kernel entry points of the model class. `Kernel<World>` is generic, so rustc instantiates each method the model
+/// class names in the crate of the class, and a split design builds that crate (start-up code) at opt-level 0: every
+/// `eval()` of a Rust testbench ran the scheduler unoptimised. These are not start-up names, so the packer puts them in a
+/// hot crate and the generic code is instantiated there (lane v9-o0hot; the cut `run_kernel` makes for `real_main`).
+const KERNEL_ENTRIES: &str = r#"#[inline(never)]
+fn eval_kernel(k: &mut Kernel<World>, w: &mut World) {
+    k.eval_timed(w);
+    // `eval_end_step`: a `$dumpvars` opened a model-internal dumper.
+    k.end_step(w);
+}
+
+#[inline(never)]
+fn preponed_kernel(k: &mut Kernel<World>, w: &mut World) {
+    k.run_preponed(w);
+}
+
+#[inline(never)]
+fn notify_input(k: &mut Kernel<World>, cell: u32, width: u32, now: u128) {
+    if k.watched(cell) {
+        k.notify_u(cell, width, now);
+    }
+}
+
+#[inline(never)]
+fn finals_kernel(k: &mut Kernel<World>, w: &mut World) {
+    k.run_finals(w);
+    k.dump_close();
+}
+
+#[inline(never)]
+fn next_time_kernel(k: &Kernel<World>) -> Option<u64> {
+    k.next_time()
+}
+"#;
+
+/// [`KERNEL_ENTRIES`]; `CARC_NO_MODEL_KERNEL_FNS=1` makes them `inline(always)`, which instantiates the generic kernel code in
+/// the crate of the model class again (measurement switch).
+fn kernel_entries() -> String {
+    if std::env::var_os("CARC_NO_MODEL_KERNEL_FNS").is_some() {
+        KERNEL_ENTRIES.replace("#[inline(never)]", "#[inline(always)]")
+    } else {
+        KERNEL_ENTRIES.to_string()
+    }
+}
+
 /// The `V<top>` class for a design whose top has only natively typed ports, else `None`.
 pub(crate) fn model_code(design: &Design, plan: &Plan, model: &str) -> Option<String> {
     let def = &design.defs[design.insts[design.tops[0]].def];
+    let kernel_entries = kernel_entries();
     let mut ports = Vec::new();
     for (vid, var) in def.vars.iter_enumerated() {
         let VarKind::Port { dir } = &var.kind else {
@@ -129,7 +175,7 @@ pub(crate) fn model_code(design: &Design, plan: &Plan, model: &str) -> Option<St
             // Dynamic code waiting on the input (an edge or change term) is told of the change.
             let _ = writeln!(
                 push_in,
-                "        if self.w.sd.v{i} != self.{n} {{\n            self.w.sd.v{i} = self.{n};\n            if self.k.watched({i}) {{ self.k.notify_u({i}, {}, self.{n} as u128); }}\n        }}",
+                "        if self.w.sd.v{i} != self.{n} {{\n            self.w.sd.v{i} = self.{n};\n            notify_input(&mut self.k, {i}, {}, self.{n} as u128);\n        }}",
                 p.width
             );
         }
@@ -144,6 +190,7 @@ pub(crate) fn model_code(design: &Design, plan: &Plan, model: &str) -> Option<St
 // ---- the model class -------------------------------------------------------------------
 use carcilator_rt::model::{{ContextRef, PortAccess, PortDir, PortInfo, VerilatedModel}};
 
+{kernel_entries}
 static PORTS: [PortInfo; {np}] = [
 {pinfo}];
 
@@ -196,20 +243,17 @@ impl VerilatedModel for {model} {{
     fn eval_step(&mut self) {{
 {from_limbs}{push_in}        // The kernel owns a `Context`; lend it the shared one for the step.
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
-        self.k.eval_timed(&mut self.w);
-        // `eval_end_step`: a `$dumpvars` opened a model-internal dumper.
-        self.k.end_step(&self.w);
+        eval_kernel(&mut self.k, &mut self.w);
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.pull_ports();
     }}
     fn final_(&mut self) {{
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
-        self.k.run_finals(&mut self.w);
-        self.k.dump_close();
+        finals_kernel(&mut self.k, &mut self.w);
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
     }}
-    fn events_pending(&self) -> bool {{ self.k.next_time().is_some() }}
-    fn next_time_slot(&self) -> u64 {{ self.k.next_time().unwrap_or(0) }}
+    fn events_pending(&self) -> bool {{ next_time_kernel(&self.k).is_some() }}
+    fn next_time_slot(&self) -> u64 {{ next_time_kernel(&self.k).unwrap_or(0) }}
 }}
 
 impl {model} {{
@@ -254,6 +298,7 @@ pub(crate) fn model_name(design: &Design) -> String {
 /// `Interp::set_input`; the design starts (`start`) on the first `eval`, like `Interp::start`.
 pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
     let d = cx.d;
+    let kernel_entries = kernel_entries();
     let model = model_name(d);
     // Every top module's ports. With several tops a port name that more than one of them has is
     // prefixed `<top>.` (Verilator: `<top>__02E<port>`), as `Interp::top_port_list`.
@@ -366,6 +411,7 @@ pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
 // ---- the model class -------------------------------------------------------------------
 use carcilator_rt::model::{{ContextRef, PortAccess, PortDir, PortInfo, VerilatedModel, mask_to_width}};
 
+{kernel_entries}
 static PORTS: [PortInfo; {np}] = [
 {infos}];
 
@@ -439,21 +485,18 @@ impl VerilatedModel for {model} {{
         }}
         // The Preponed region of this time step runs before the inputs change
         // (`Interp::set_input` -> `ensure_preponed`).
-        self.k.run_preponed(&mut self.w);
-{push_in}        self.k.eval_timed(&mut self.w);
-        // `eval_end_step`: a `$dumpvars` opened a model-internal dumper.
-        self.k.end_step(&self.w);
+        preponed_kernel(&mut self.k, &mut self.w);
+{push_in}        eval_kernel(&mut self.k, &mut self.w);
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.pull_ports();
     }}
     fn final_(&mut self) {{
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
-        self.k.run_finals(&mut self.w);
-        self.k.dump_close();
+        finals_kernel(&mut self.k, &mut self.w);
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
     }}
-    fn events_pending(&self) -> bool {{ self.k.next_time().is_some() }}
-    fn next_time_slot(&self) -> u64 {{ self.k.next_time().unwrap_or(0) }}
+    fn events_pending(&self) -> bool {{ next_time_kernel(&self.k).is_some() }}
+    fn next_time_slot(&self) -> u64 {{ next_time_kernel(&self.k).unwrap_or(0) }}
 }}
 
 impl {model} {{

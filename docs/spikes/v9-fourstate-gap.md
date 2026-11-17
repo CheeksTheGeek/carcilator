@@ -197,6 +197,11 @@ Profile (5000 it): `crun` 22.8 vs 5.3 G, kernel 8.6 vs 2.6, comb 48.3 vs 41.0, X
 concurrent assertions (`assert property (@(posedge clk) ((^(i_dat)) !== 1'bx)) else $fatal`) -- folded away in two-state,
 required in four-state (LRM ch. 16) but run as dynamic kernel threads (481 dynamic units, 2.54 M notifies / 2000 it vs 41 K).
 -> lane v9-sva1 (single-cycle concurrent assertions as static clocked units). Verilator's RTLMeter build does not check them.
+**Correction (v9-sva1):** the premise was wrong -- static lowering of single-cycle concurrent assertions already exists
+(v9-svast*, v9-e203): all 472 xcheckers are static; the 481 "dynamic units" are mostly idle reporting threads (0 activations).
+Only one assertion (`e203_exu_alu_muldiv`, `@(negedge clk) disable iff (~rst_n | flush_pulse)`, refused by the time-0 rule)
+is a hot thread (982 K activations, ~2 M notifies / 2 cmark it); bound -9.6 % instr / -5.6 % cycles, not landed exactly.
+Judge dynamic cost by activations/notifies (`CARC_RT_THDUMP`), not the census. The `crun` 4.3x needs its own analysis.
 
 ## 14. HammerBlade 2x1 amoadd (integrator, main 451e44dc binary, `+iterations=60000`)
 

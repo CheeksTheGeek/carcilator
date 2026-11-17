@@ -28,29 +28,94 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
 
+/// Everything the hook needs, built in the parent (the hook itself must not allocate).
+#[cfg(target_os = "linux")]
+struct Cfg {
+    uid_map: CString,
+    gid_map: CString,
+    /// the writable directories (absolute)
+    rw: Vec<CString>,
+    /// directories that get a fresh empty tmpfs over them (`/run`, `/tmp`, ...), in mount order
+    tmpfs: Vec<CString>,
+    /// directories to create on the new tmpfs so a writable directory that lived under one can be re-attached
+    mkdirs: Vec<CString>,
+}
+
+/// The existing real directories (not symlinks) of the places a host unix socket or shared memory usually lives, plus
+/// `$XDG_RUNTIME_DIR` when it is outside all of them.
+#[cfg(target_os = "linux")]
+fn tmpfs_targets() -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let mut v: Vec<PathBuf> = Vec::new();
+    let mut cands: Vec<PathBuf> = ["/run", "/var/run", "/tmp", "/var/tmp", "/dev/shm"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    if let Some(x) = std::env::var_os("XDG_RUNTIME_DIR").filter(|x| !x.is_empty()) {
+        cands.push(PathBuf::from(x));
+    }
+    for c in cands {
+        // a symlink (`/var/run -> /run`) is covered by its target; a missing path has nothing to hide
+        let Ok(m) = std::fs::symlink_metadata(&c) else {
+            continue;
+        };
+        if !m.is_dir() || !c.is_absolute() {
+            continue;
+        }
+        let real = c.canonicalize().unwrap_or(c);
+        if !v.iter().any(|d| real.starts_with(d)) {
+            v.retain(|d| !d.starts_with(&real));
+            v.push(real);
+        }
+    }
+    v
+}
+
 /// Prepare `cmd` so that the child runs confined, with `rw` (absolute directories, at least one) the only writable places.
 /// The child's working directory becomes `rw[0]` (re-entered after the mounts: a `chdir` before them would leave it inside
 /// the old read-only mount). `Err` when a path cannot be turned into a C string.
+///
+/// The hook forks once more after `unshare(CLONE_NEWPID)` (only a CHILD of the caller enters the new pid namespace): the
+/// original child stays outside as a waiter that exits with the model's status (or dies of the same signal), the
+/// grandchild is PID 1 of the namespace, does the mounts and `exec`s. The `Command`'s pid is therefore the waiter's, so
+/// the caller's `kill` reaches the waiter, whose death delivers `PR_SET_PDEATHSIG` SIGKILL to PID 1, whose death makes the
+/// kernel kill every other process of the namespace.
 #[cfg(target_os = "linux")]
 pub(crate) fn confine(cmd: &mut Command, rw: &[&Path]) -> Result<(), String> {
-    // everything the hook needs is built here, in the parent: the hook itself must not allocate
+    let cstr = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|_| format!("{} has a NUL in its name", p.display()))
+    };
     let uid = unsafe { libc::getuid() };
     let gid = unsafe { libc::getgid() };
-    let uid_map = CString::new(format!("{uid} {uid} 1\n")).unwrap();
-    let gid_map = CString::new(format!("{gid} {gid} 1\n")).unwrap();
-    let mut paths = Vec::new();
-    for p in rw {
-        paths.push(
-            CString::new(p.as_os_str().as_bytes())
-                .map_err(|_| format!("{} has a NUL in its name", p.display()))?,
-        );
-    }
-    if paths.is_empty() || paths.len() > MAX_RW {
+    let mut cfg = Cfg {
+        uid_map: CString::new(format!("{uid} {uid} 1\n")).unwrap(),
+        gid_map: CString::new(format!("{gid} {gid} 1\n")).unwrap(),
+        rw: Vec::new(),
+        tmpfs: Vec::new(),
+        mkdirs: Vec::new(),
+    };
+    if rw.is_empty() || rw.len() > MAX_RW {
         return Err("between 1 and 8 writable directories are needed".into());
+    }
+    let targets = tmpfs_targets();
+    for t in &targets {
+        cfg.tmpfs.push(cstr(t)?);
+    }
+    for p in rw {
+        cfg.rw.push(cstr(p)?);
+        // below a directory that becomes an empty tmpfs the path must be recreated there to be re-attached
+        if let Some(t) = targets.iter().find(|t| p.starts_with(t)) {
+            let mut cur = t.clone();
+            for comp in p.strip_prefix(t).unwrap().components() {
+                cur.push(comp);
+                cfg.mkdirs.push(cstr(&cur)?);
+            }
+        }
     }
     // SAFETY: the closure only makes raw system calls on the prepared buffers (async-signal-safe, no allocation).
     unsafe {
-        cmd.pre_exec(move || enter(&uid_map, &gid_map, &paths));
+        cmd.pre_exec(move || enter(&cfg));
     }
     Ok(())
 }
@@ -112,19 +177,69 @@ struct MountAttr {
     userns_fd: u64,
 }
 
+/// The waiter half of the hook: never returns. Exits with the status of `pid` (PID 1 of the new namespace), or dies of the
+/// same signal, so the caller's `wait` sees what the model did.
+#[cfg(target_os = "linux")]
+unsafe fn wait_for(pid: libc::pid_t) -> ! {
+    unsafe {
+        // the std error pipe (close-on-exec) must only stay open in the process that execs, or `spawn` would block until the
+        // model ends; stdio (0-2) stays
+        libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
+        let mut st = 0;
+        loop {
+            let r = libc::waitpid(pid, &mut st, 0);
+            if r == pid {
+                break;
+            }
+            if r < 0 && last_err().raw_os_error() != Some(libc::EINTR) {
+                libc::_exit(127);
+            }
+        }
+        if libc::WIFSIGNALED(st) {
+            let sig = libc::WTERMSIG(st);
+            libc::signal(sig, libc::SIG_DFL);
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
+            libc::kill(libc::getpid(), sig);
+            libc::_exit(128 + sig);
+        }
+        libc::_exit(libc::WEXITSTATUS(st))
+    }
+}
+
 /// The hook: runs in the forked child, single-threaded, before `exec`.
 #[cfg(target_os = "linux")]
-fn enter(uid_map: &CString, gid_map: &CString, rw: &[CString]) -> std::io::Result<()> {
+fn enter(cfg: &Cfg) -> std::io::Result<()> {
+    let rw = &cfg.rw;
     unsafe {
         if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
             return Err(last_err());
         }
-        if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWNET) != 0 {
+        if libc::unshare(
+            libc::CLONE_NEWUSER
+                | libc::CLONE_NEWNS
+                | libc::CLONE_NEWNET
+                | libc::CLONE_NEWIPC
+                | libc::CLONE_NEWPID,
+        ) != 0
+        {
             return Err(last_err());
         }
         put(b"/proc/self/setgroups\0", b"deny")?;
-        put(b"/proc/self/gid_map\0", gid_map.as_bytes())?;
-        put(b"/proc/self/uid_map\0", uid_map.as_bytes())?;
+        put(b"/proc/self/gid_map\0", cfg.gid_map.as_bytes())?;
+        put(b"/proc/self/uid_map\0", cfg.uid_map.as_bytes())?;
+        // the waiter dies with the caller (the flag is cleared by `fork`: the child sets its own)
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
+        let pid = libc::fork();
+        if pid < 0 {
+            return Err(last_err());
+        }
+        if pid > 0 {
+            wait_for(pid);
+        }
+        // PID 1 of the new pid namespace from here on
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
         // nothing of this namespace's mount tree may propagate out (or in)
         if libc::mount(
             std::ptr::null(),
@@ -136,7 +251,7 @@ fn enter(uid_map: &CString, gid_map: &CString, rw: &[CString]) -> std::io::Resul
         {
             return Err(last_err());
         }
-        // detached read-write clones of the writable directories, taken before the tree turns read-only
+        // detached read-write clones of the writable directories, taken before anything is hidden or turns read-only
         let mut fds = [-1i32; MAX_RW];
         for (i, p) in rw.iter().enumerate() {
             let fd = libc::syscall(
@@ -149,6 +264,35 @@ fn enter(uid_map: &CString, gid_map: &CString, rw: &[CString]) -> std::io::Resul
                 return Err(last_err());
             }
             fds[i] = fd as i32;
+        }
+        // empty size-limited tmpfs over the places where host sockets / shared memory live
+        for t in &cfg.tmpfs {
+            if libc::mount(
+                c"tmpfs".as_ptr(),
+                t.as_ptr(),
+                c"tmpfs".as_ptr(),
+                libc::MS_NOSUID | libc::MS_NODEV,
+                c"size=1m,nr_inodes=1024,mode=1777".as_ptr().cast(),
+            ) != 0
+            {
+                return Err(last_err());
+            }
+        }
+        for d in &cfg.mkdirs {
+            if libc::mkdir(d.as_ptr(), 0o700) != 0 && last_err().raw_os_error() != Some(libc::EEXIST) {
+                return Err(last_err());
+            }
+        }
+        // a /proc of this pid namespace (only its own processes), mounted before the tree turns read-only
+        if libc::mount(
+            c"proc".as_ptr(),
+            c"/proc".as_ptr(),
+            c"proc".as_ptr(),
+            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+            std::ptr::null(),
+        ) != 0
+        {
+            return Err(last_err());
         }
         let attr = MountAttr {
             attr_set: MOUNT_ATTR_RDONLY,
@@ -307,5 +451,126 @@ mod tests {
         assert!(rw.join("done").exists());
         assert!(!Path::new("/root/.sandbox-undo").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A host unix socket (under `/tmp` and under the TMPDIR), another process of the same uid, `/proc` and SysV IPC.
+    #[test]
+    fn host_sockets_processes_and_ipc_are_out_of_reach() {
+        use std::os::unix::net::UnixListener;
+        let base = std::env::var_os("TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("carc-sandbox-ns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("rw")).unwrap();
+        let rw = base.join("rw").canonicalize().unwrap();
+        let s_tmp = format!("/tmp/carc-sandbox-sock-{}", std::process::id());
+        let s_base = base.canonicalize().unwrap().join("sock").display().to_string();
+        let _ = std::fs::remove_file(&s_tmp);
+        let l1 = UnixListener::bind(&s_tmp).unwrap();
+        let l2 = UnixListener::bind(&s_base).unwrap();
+        l1.set_nonblocking(true).unwrap();
+        l2.set_nonblocking(true).unwrap();
+        let mut victim = Command::new("sleep").arg("60").spawn().unwrap();
+        let script = format!(
+            "python3 - <<'EOF' > {rw}/py.txt 2>&1\nimport socket, os, signal\nfor p in ('{s_tmp}', '{s_base}'):\n  s = socket.socket(socket.AF_UNIX)\n  try:\n    s.connect(p); print('connected', p)\n  except OSError as e:\n    print('refused', e.errno)\ntry:\n  os.kill({victim}, signal.SIGTERM); print('killed')\nexcept OSError as e:\n  print('nokill', e.errno)\nprint('procs', len([d for d in os.listdir('/proc') if d.isdigit()]))\nEOF\n\
+             echo $$ > {rw}/shpid; ls /proc | grep -c '^{victim}$' > {rw}/seen_victim; ls /tmp | wc -l > {rw}/tmp_entries; echo ok > {rw}/alive",
+            rw = rw.display(),
+            victim = victim.id()
+        );
+        let out = sh(&rw, &script);
+        let alive = victim.try_wait().unwrap().is_none();
+        let (a1, a2) = (l1.accept().is_ok(), l2.accept().is_ok());
+        let py = std::fs::read_to_string(rw.join("py.txt")).unwrap_or_default();
+        let seen = std::fs::read_to_string(rw.join("seen_victim")).unwrap_or_default();
+        let shpid = std::fs::read_to_string(rw.join("shpid")).unwrap_or_default();
+        let tmp_entries = std::fs::read_to_string(rw.join("tmp_entries")).unwrap_or_default();
+        let _ = victim.kill();
+        let _ = victim.wait();
+        let _ = std::fs::remove_file(&s_tmp);
+        let ran = out.is_some();
+        let hidden = tmpfs_targets().iter().any(|t| s_base.starts_with(&*t.to_string_lossy()));
+        let had_python = py.contains("procs");
+        let _ = std::fs::remove_dir_all(&base);
+        if !ran {
+            return;
+        }
+        assert!(had_python, "the probe script did not run: {py}");
+        // the /tmp socket is always out of reach; the one under TMPDIR only when TMPDIR is one of the hidden places
+        // (a socket elsewhere on a read-only mount can still be connected to: a documented limit)
+        assert!(py.lines().next().unwrap_or("").starts_with("refused"), "{py}");
+        assert!(!a1, "the /tmp listener saw a connection");
+        if hidden {
+            assert_eq!(py.matches("refused").count(), 2, "{py}");
+            assert!(!a2, "the TMPDIR listener saw a connection");
+        }
+        assert!(py.contains("nokill"), "{py}");
+        assert_eq!(shpid.trim(), "1", "the model must be PID 1");
+        assert!(alive, "the other process was signalled");
+        assert_eq!(seen.trim(), "0", "the host process is listed in /proc");
+        assert_eq!(tmp_entries.trim(), "0", "/tmp is not empty");
+    }
+
+    /// The model's exit status and a death by signal reach the caller; killing the waiter (the `Command`'s pid) takes the
+    /// whole namespace with it; a writable directory under `/tmp` survives the tmpfs over `/tmp`; SysV IPC is the new
+    /// namespace's own.
+    #[test]
+    fn status_kill_scratch_under_tmp_and_ipc() {
+        if available().is_err() {
+            return sh(Path::new("/"), "true").map(|_| ()).unwrap_or(());
+        }
+        let run = |rw: &Path, script: &str| {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.arg("-c").arg(script);
+            confine(&mut cmd, &[rw]).unwrap();
+            cmd.output().unwrap().status
+        };
+        let dir = std::path::PathBuf::from(format!("/tmp/carc-sandbox-tmpscratch-{}/a/b", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rw = dir.canonicalize().unwrap();
+        assert_eq!(run(&rw, "exit 91").code(), Some(91));
+        // (PID 1 cannot be signalled from inside its namespace, so a death by signal can only be a fault: not testable here)
+        let ipc = format!(
+            "echo ok > {0}/w; test $(wc -l < /proc/sysvipc/shm) -le 1 && test $(wc -l < /proc/sysvipc/msg) -le 1 && echo ipc > {0}/ipc; exec sleep 0",
+            rw.display()
+        );
+        assert!(run(&rw, &ipc).success());
+        assert_eq!(std::fs::read_to_string(rw.join("w")).unwrap(), "ok\n", "scratch under /tmp must stay writable");
+        assert!(rw.join("ipc").exists(), "SysV IPC of the host is visible");
+        // kill the waiter: the sleeping PID 1 (a `sleep` of a unique length) must die with it
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(format!("echo $$ > {}/pid1; exec sleep 3601", rw.display()));
+        confine(&mut cmd, &[&rw]).unwrap();
+        let mut child = cmd.spawn().unwrap();
+        for _ in 0..100 {
+            if rw.join("pid1").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let host_pid = |ppid: u32| {
+            // the process whose parent is the waiter, as the host sees it
+            std::fs::read_dir("/proc").unwrap().flatten().find_map(|e| {
+                let n: u32 = e.file_name().to_str()?.parse().ok()?;
+                let st = std::fs::read_to_string(e.path().join("stat")).ok()?;
+                let after = st.rsplit_once(") ")?.1;
+                let pp: u32 = after.split(' ').nth(1)?.parse().ok()?;
+                (pp == ppid).then_some(n)
+            })
+        };
+        let model = host_pid(child.id()).expect("the namespace's PID 1 is a child of the waiter");
+        child.kill().unwrap();
+        let _ = child.wait();
+        let mut gone = false;
+        for _ in 0..100 {
+            if !Path::new(&format!("/proc/{model}")).exists() {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(gone, "PID 1 of the namespace outlived the waiter");
+        let _ = std::fs::remove_dir_all(format!("/tmp/carc-sandbox-tmpscratch-{}", std::process::id()));
     }
 }

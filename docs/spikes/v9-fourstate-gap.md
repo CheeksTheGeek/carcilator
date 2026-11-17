@@ -110,3 +110,21 @@ compare reloads 16 bytes over them (`movdqu`/`pcmpeqb` -> store-forwarding stall
 skipping the dirty marks when nothing changed (59 % of EH1 LRM cluster runs change something). -> lane v9-chgreg:
 compare in registers at the last store + branchless marks. Lanes v9-xpart2 (cluster size by design) negative: EH1 wants
 32-step clusters (-6.5 %) but BP (+39 %), EL2 (+6 %), E902 (+13 %), Servant (+7 %) want 12; no static feature separates them.
+
+## 7. The untried architecture: single-path two-plane code (no dual path)
+
+Today four-state = a two-state fast body + a four-state slow body per unit (`_f`/`_s`/`_qn`/`_qx`), X-present bitmaps
+(`xb`), per-cluster counters (`cx`), `xflip` fan-out, entry guards, `dc_x` slow sequences with X-plane snapshots and
+compares -- the source is 3x the two-state source (Servant 851 KB vs 279 KB). On LRM Servant a slow cluster run costs about
+the same as a fast one (fast path 39.6 G over ~48 % of runs, slow sequence 43.1 G over ~52 %): the X cost is the
+machinery and the extra runs, not plane arithmetic.
+
+`CARC_NO_XSPEC=1` is NOT a test of single-path planes: it falls back to the generic `BitVec` emitter (Servant: 7616
+`BitVec` uses; 100 iterations did not finish in 300 s vs 3 s).
+
+Untried: every unit always runs typed two-plane code (`Qn<uN, W>` for <= 64 bits, limb pairs above; and/or/xor 3-4
+instructions, add/compare: value op + one `x != 0` smear, mux with X select per LRM 11.4.11 via masks), change detection on
+both planes, with no `xb`/`cx`/`xflip`/guards/`dc_x`/dual bodies at all: branch-free, one body per unit, smaller text.
+Estimate on Servant: design work ~2x two-state's 54 G = ~108 G + engine ~25 G => ~133 G instructions but far fewer
+branches and a smaller footprint; whether it beats the dual path (148.5 G, 52 % slow) and Verilator (107.9 G /
+32.0 G cycles) is the experiment. -> lane v9-plane (opt-in `CARC_PLANE=1` first, measured on Servant, EH1, BP1x1, EL2).

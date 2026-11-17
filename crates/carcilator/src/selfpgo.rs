@@ -132,13 +132,19 @@ pub(crate) fn side_effect(opts: &Options, d: &carc_ir::Design) -> Option<&'stati
     let find = |b: &carc_ir::Body| -> Option<&'static str> {
         b.values.iter().find_map(|v| match &v.op {
             Op::Dpi(..) | Op::DpiCall { .. } => Some("the design uses DPI"),
-            Op::SysCall(f, _) => match f {
+            Op::SysCall(f, args) => match f {
                 SysFn::System => Some("the design runs $system"),
-                SysFn::Fopen => Some("the design opens files ($fopen)"),
-                SysFn::Display { fd: true, .. } => Some("the design writes to file handles"),
-                SysFn::WriteMem { .. } => Some("the design writes memory files ($writemem)"),
-                SysFn::DumpFile
-                | SysFn::DumpVars { .. }
+                // a write through a handle only reaches what some `$fopen` opened, and every `$fopen` is checked
+                SysFn::Fopen if !confined_name(b, args.first()) => {
+                    Some("the design opens files ($fopen) outside the training directory")
+                }
+                SysFn::WriteMem { .. } if !confined_name(b, args.first()) => Some(
+                    "the design writes memory files ($writemem) outside the training directory",
+                ),
+                SysFn::DumpFile if !args.is_empty() && !confined_name(b, args.first()) => {
+                    Some("the design dumps waveforms to a file outside the training directory")
+                }
+                SysFn::DumpVars { .. }
                 | SysFn::DumpCtl(_)
                 | SysFn::DumpPorts { .. }
                 | SysFn::DumpPortsCtl { .. } => Some("the design dumps waveforms"),
@@ -153,6 +159,44 @@ pub(crate) fn side_effect(opts: &Options, d: &carc_ir::Design) -> Option<&'stati
         .chain(d.packages.iter().flat_map(|x| x.bodies.iter()))
         .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
         .find_map(find)
+}
+
+/// True when the file-name operand `arg` of a system call is a compile-time constant string that names a file inside the
+/// current directory: relative (no leading `/` or `~`), no `..` component, not empty. The training run's current directory
+/// is its private scratch directory, so such a name cannot reach anything of the user's. A runtime string (plusarg,
+/// `$sformatf`, a variable) is not provable and does not qualify.
+fn confined_name(b: &carc_ir::Body, arg: Option<&carc_ir::Arg>) -> bool {
+    use carc_ir::{Arg, Const, Op, StrOp};
+    let Some(Arg::Val(mut v)) = arg.cloned() else {
+        return false;
+    };
+    // a string literal is a packed constant converted to `string`
+    while let Op::Str(StrOp::FromBits, xs) = &b.values[v].op {
+        match xs.as_slice() {
+            [x] => v = *x,
+            _ => return false,
+        }
+    }
+    let name: Vec<u8> = match &b.values[v].op {
+        Op::Const(Const::Str(s)) => s.as_bytes().to_vec(),
+        Op::Const(Const::Bits(c)) => {
+            if c.unknown.iter().any(|w| *w != 0) {
+                return false;
+            }
+            // most significant byte first; leading NULs are padding
+            let nbytes = (c.width as usize).div_ceil(8);
+            let byte = |i: usize| (c.value.get(i / 8).copied().unwrap_or(0) >> (8 * (i % 8))) as u8;
+            let v: Vec<u8> = (0..nbytes).rev().map(byte).collect();
+            let first = v.iter().position(|x| *x != 0).unwrap_or(v.len());
+            v[first..].to_vec()
+        }
+        _ => return false,
+    };
+    !name.is_empty()
+        && !name.contains(&0)
+        && name[0] != b'/'
+        && name[0] != b'~'
+        && !name.split(|c| *c == b'/').any(|c| c == b"..")
 }
 
 /// True when the design reads plusargs or memory files (`$value$plusargs`, `$test$plusargs`, `$readmemh/b`): its testbench needs

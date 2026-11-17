@@ -877,7 +877,11 @@ fn normalise(
             (None, _) => text.push_str(t.text),
         }
     }
-    let text = if ext && table && !no_armeh() { msel_text(&text) } else { text };
+    let text = if ext && table && !no_armeh() {
+        msel_text(&text)
+    } else {
+        text
+    };
     // the prologue: the pointers of the fields (`tyname` is the state struct the body works on)
     let mut pro = String::new();
     if table && !places.is_empty() {
@@ -1720,7 +1724,9 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
     /// The tables of a shared arm: a bound-known index and a conditional-move mask.
     #[test]
     fn a_shared_arm_has_unchecked_indices_and_cmov_masks() {
-        let t = msel_text("s.dm[1] |= ch & (sh_k[5] as u64); x = ch & (sh_k[x] as u64); y = ch & (sh_k[12] as u64);");
+        let t = msel_text(
+            "s.dm[1] |= ch & (sh_k[5] as u64); x = ch & (sh_k[x] as u64); y = ch & (sh_k[12] as u64);",
+        );
         assert_eq!(
             t,
             "s.dm[1] |= carcilator_rt::native::quad::msel(ch, (sh_k[5] as u64)); x = ch & (sh_k[x] as u64); y = carcilator_rt::native::quad::msel(ch, (sh_k[12] as u64));"

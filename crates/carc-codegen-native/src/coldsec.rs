@@ -144,13 +144,12 @@ pub(crate) fn unmark_workspace(root: &std::path::Path) -> Vec<std::path::PathBuf
                 if e.file_name() != "target" {
                     walk(&p, out);
                 }
-            } else if p.extension().is_some_and(|x| x == "rs") {
-                if let Ok(src) = std::fs::read_to_string(&p)
-                    && let Some(new) = unmark(&src)
-                    && std::fs::write(&p, new).is_ok()
-                {
-                    out.push(p);
-                }
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && let Ok(src) = std::fs::read_to_string(&p)
+                && let Some(new) = unmark(&src)
+                && std::fs::write(&p, new).is_ok()
+            {
+                out.push(p);
             }
         }
     }
@@ -243,7 +242,10 @@ mod tests {
         std::fs::write(root.join("c/n_top/src/other.rs"), "fn dc2() {}\n").unwrap();
         let changed = unmark_workspace(&root);
         assert_eq!(changed, vec![f.clone()]);
-        assert_eq!(std::fs::read_to_string(&f).unwrap().matches(ATTR).count(), 0);
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap().matches(ATTR).count(),
+            0
+        );
         assert_eq!(std::fs::read_to_string(&ignored).unwrap(), src);
         remark_files(&changed);
         assert_eq!(std::fs::read_to_string(&f).unwrap(), src);

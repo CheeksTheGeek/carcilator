@@ -226,3 +226,13 @@ Profile (1500 it): X slow `dc_x` 11.1 + `u_s` 7.5 + `shs` 4.8 = 23.4 G (28 %); c
 39.3 vs two-state `dc` 47.1 + `u` 4.1; kernel 4.8 vs 3.4 (Conflict-dynamic 13 vs 9). The loss is the X slow path (v9-xfield: OP
 slow runs are mostly real reads of X, e.g. `address_tag`). v9-armsf (wide arm compare stalls) negative: arms hold 3.8 % of
 EH2 store-forwarding failures, bound ~1 %.
+
+## 16. BlackParrot is fetch-bound (integrator, ~c2489ccd binary, cmark 2 it)
+
+LRM 44.2 G cycles / 85.2 G instr; two-state 22.7 / 60.2; Verilator 23.7 / 68.9. `l2_cache_req_stat.ic_fill_miss`: LRM 1.18 G vs 0.02 G
+(two-state and Verilator) -- 59x; no-ops-from-frontend slots 150 G vs 61 G. The ~1.16 G extra beyond-L2 instruction fills are about the
+whole cycle gap. Code: LRM `.text` 4.4 MB + `.carc_cold` 7.9 MB (`dc_x` 4.4 MB, `u_s` 1.9 MB) vs two-state 3.0 + 1.0 MB; ~30 % of BP
+runs are slow, so the "cold" slow path is executed; `dc_x` re-inlines the units' fast bodies (duplicate of `dw`). -> lane v9-bpfoot.
+Also measured: `CARC_XDOM=1` on Vortex saxpy: no change (105.1 vs 104.9 G instr, cycles noise); v9-xfgate2: read-bit guards on Vortex
+cap at -2.5 % and cost others 1-5 % (code footprint) -> opt-in `CARC_XFEXTRA=1`; Vortex's remaining unnecessary slow runs are X
+dominance inside clusters and unpacked arrays.

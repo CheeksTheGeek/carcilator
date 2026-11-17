@@ -53,7 +53,7 @@ disappear; it needs no workload profile.
 ## 3. Test and gates
 
 `tests/xspec.rs::slow_branch_repeats_the_cluster_tail_and_equals_the_interpreter` (`xspec_region_x.sv`, `CARC_XB_CHECK=1`): native equals the interpreter with the
-repeat and with `CARC_NO_XTAIL=1`, and the default source holds more copies of the compare. Gates: fmt, clippy `-D warnings`, `CARC_XB_CHECK=1` xspec (results in the hand-back).
+repeat and with `CARC_NO_XTAIL=1`, and the default source holds more copies of the compare. Gates: `cargo fmt --all --check` clean; `cargo clippy --release -p carc-codegen-native --all-targets -- -D warnings` clean; `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: 248 passed, 0 failed, 2 ignored.
 
 ## 4. What is left (not done)
 

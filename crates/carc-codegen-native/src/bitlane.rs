@@ -950,7 +950,6 @@ fn fold_wires(
     done
 }
 
-
 /// Fewest parts of a wire that pass C moves into its clocked reader (`CARC_SEQWIRE_MIN`).
 const MIN_SEQ_PARTS: usize = 8;
 
@@ -988,7 +987,8 @@ fn fold_seq_wires(
     }
     let mut blocked: HashSet<usize> = HashSet::new();
     for (bi, body) in def.bodies.iter().enumerate() {
-        let comb = !shared[bi] && owner[bi].is_some_and(|p| comb_like(&def.procs[carc_ir::ProcId::new(p)]));
+        let comb = !shared[bi]
+            && owner[bi].is_some_and(|p| comb_like(&def.procs[carc_ir::ProcId::new(p)]));
         if comb {
             continue;
         }
@@ -1042,8 +1042,10 @@ fn fold_seq_wires(
             continue;
         }
         let rp = &def.procs[carc_ir::ProcId::new(reader)];
-        let clocked = matches!(rp.kind, carc_ir::ProcKind::Always | carc_ir::ProcKind::AlwaysFF)
-            && matches!(&rp.sens, Sensitivity::Explicit(e) if e.terms.iter().any(|t| t.edge != carc_ir::Edge::Change));
+        let clocked = matches!(
+            rp.kind,
+            carc_ir::ProcKind::Always | carc_ir::ProcKind::AlwaysFF
+        ) && matches!(&rp.sens, Sensitivity::Explicit(e) if e.terms.iter().any(|t| t.edge != carc_ir::Edge::Change));
         let rb = &def.bodies[rp.body];
         if !clocked || shared[rp.body.index()] || rb.may_suspend() || rb.params.len() > 0 {
             continue;
@@ -1067,8 +1069,16 @@ fn fold_seq_wires(
             };
             debug_assert_eq!(x, g);
             let blk = &body.blocks[body.entry];
-            if !matches!(&body.values[w].op, Op::Write { place: Place::Slice(..), .. })
-                || !blk.ops.iter().all(|&v| v == w || pure_ok(&body.values[v].op))
+            if !matches!(
+                &body.values[w].op,
+                Op::Write {
+                    place: Place::Slice(..),
+                    ..
+                }
+            ) || !blk
+                .ops
+                .iter()
+                .all(|&v| v == w || pure_ok(&body.values[v].op))
                 || types
                     .bits_info(body.values[val].ty)
                     .map(|b| (b.width, b.four_state))
@@ -1142,9 +1152,11 @@ fn fold_seq_wires(
             },
         );
         // where the read sits
-        let Some((bk, pos)) = rbody.blocks.iter_enumerated().find_map(|(b, blk)| {
-            blk.ops.iter().position(|&v| v == c.read).map(|p| (b, p))
-        }) else {
+        let Some((bk, pos)) = rbody
+            .blocks
+            .iter_enumerated()
+            .find_map(|(b, blk)| blk.ops.iter().position(|&v| v == c.read).map(|p| (b, p)))
+        else {
             def.bodies[rbid] = rbody;
             continue;
         };

@@ -255,3 +255,12 @@ Fast path LRM 1013 KB (comb `dw` 601 + `dc` 129 + `u0_f` 48, `crun` 204, `ccm` 3
 (change marks 70 KB, `xl` guards 30, flags 28, doubled cluster count). v9-bpfoot (more sharing/outlining: fills up, +4-7 % cycles) and
 v9-fastfoot (crun prologue LICM, pq push, outline/inline knobs: +1-3 %) negative. Remaining structural lever: one form for X-hot
 clusters (v9-xhot, running) to remove the duplicated executed copy.
+
+## 19. v9-xhot: one form for X-hot clusters -- even the profile oracle wins only 2-5 %
+
+Oracle (`CARC_XHOT`, profile of slow rates, >= 50 % / >= 20 % slow): BP -2.2 % / -1.9 % cycles, Vortex -4.4 % / -4.9 %; ic_fill_miss Vortex
+2.18 -> 1.81 G, BP 1.10 -> 1.04 G (two-state ~0.01-0.02). Static selector (X-source hop depth <= 1 / 0): BP +59 % / +62 %, Vortex +3.8 % / +1.4 %
+(only 28 % / 38 % of selected clusters are actually slow >= 20 %). Code not merged (archive/lane/v9-xhot; it refactors `xf_taint`).
+**Conclusion of the footprint work (v9-bpfoot, v9-fastfoot, v9-xhot): no static sharing, outlining, layout or form-selection rule crosses the
+fetch cliff on BP/Vortex.** Remaining structural options: a much smaller slow-path code shape (fewer bytes per four-state unit: loops over
+plane limbs / a compact table-driven evaluator for slow runs), or fewer executed bytes per cluster run in the fast path.

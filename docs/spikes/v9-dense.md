@@ -71,3 +71,9 @@ the spurious runs cascade through chains of writers that all mark unconditionall
   is the part not tried here (a table of flag bytes from the compare vector, SSE2 baseline only: `ptest` needs SSE4.1).
 * `run_dirty` is entered four times per clock on EH1 and three calls run almost nothing: a cheap test that skips the sweep of 17 words when only the clock-derived clusters are dirty would save little (the sweep is 3 % of the
   instructions) and is not tried.
+
+## 5. Gates
+
+`cargo fmt --all` clean; `cargo clippy --release -p carc-codegen-native --all-targets -- -D warnings` clean; `cargo test --release -p carc-codegen-native --lib dense` 3 tests;
+`CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: 248 passed, 0 failed, 2 ignored (1 959 s), including the new
+`dense_readers_are_marked_without_a_compare_and_equal_the_interpreter`. EH1 default `main.rs` of this branch is byte-identical to a215f5cf's.

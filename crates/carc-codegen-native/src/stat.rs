@@ -2955,6 +2955,8 @@ fn plan_with(
                     .proc_function(cfg);
                 if tq.is_ok() {
                     trial = tq;
+                } else if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                    eprintln!("carc-native: split unit {name} quad trial: {:?}", tq.as_ref().err());
                 }
             }
             let mut epi = Fast::new(d, def, &kids, body, "s").split_epilogue(split_n);
@@ -2981,8 +2983,9 @@ fn plan_with(
                 (t, e) => {
                     if std::env::var_os("CARC_NATIVE_LOG").is_some() {
                         eprintln!(
-                            "carc-native: split unit {name} stays event-driven: {:?}",
-                            t.err().or(e.err())
+                            "carc-native: split unit {name} stays event-driven: trial {:?} epilogue {:?}",
+                            t.err(),
+                            e.err()
                         );
                     }
                     unit_failed((di, ui), "split unit stays event-driven");

@@ -6327,3 +6327,13 @@ fn four_state_arms_compare_both_planes_of_narrow_outputs_unconditionally() {
     }
     unsafe { std::env::remove_var("CARC_XB_CHECK") };
 }
+
+/// Lane v9-split4: a split unit (a clocked block with a `#delay` in one branch) over 32-bit four-state state stays static
+/// in the four-state default: its continuation re-creates the two-plane constants it uses after the delay. Native equals
+/// the interpreter with the bitmap verified (`CARC_XB_CHECK`) while X arrives in the state, and `reducer` asserts that the
+/// four-state model keeps as many static units as the two-state one.
+#[test]
+fn split_unit_over_four_state_state_stays_static_and_equals_the_interpreter() {
+    let out = reducer("xspec_split4", true);
+    assert!(out.contains("TEST FAILED"), "{out}");
+}

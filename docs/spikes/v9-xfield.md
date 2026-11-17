@@ -86,3 +86,48 @@ stdout identical. What is left (top: `ptw.count_r`, `l1_lrsc.load_reserved_*_r`,
 Not better: Vortex mini saxpy 3 it: instructions -0.01 %, cycles +1.8 % (layout; slow runs 237.82 M -> 237.83 M, the gate admits nothing useful there: the X sits in bits that some unit writes). `CARC_XFIELD_ALL=1` (no write gate)
 drops Vortex slow runs to 180 M and instructions -1.56 % / cycles -2.0 %, but v9-xfgate measured the ungated rule +6 % cycles on EH1 hiperf, so it stays off. EL2 dhry 100: instr +0.09 %, cycles +1.2 % (3 runs), E902 cmark: 0.0 % / -0.4 %,
 EH1 dhry 3000: -0.12 % / +0.2 %, Servant qerv dhry: identical instructions. All stdout identical (md5) to the rule off.
+
+## 6. Lane v9-xfgate2: a static gate for read-bit guards that unlocks Vortex without costing EH1 (2026-11-17, from 453573ff) -- NEGATIVE, opt-in only
+
+Measured on a quiet host (CPUs 12-14,28-30; `perf stat` on CPU 14, interleaved, min/median of 3-7), harness builds (`rtlmeter_carc.py`, LRM default, TRST testbench copies), one binary per variant; stdout md5 identical in every pair.
+Scratch `/mnt/ssd/carc-lanes/v9-xfgate2`.
+
+### 6.1 Where the ungated rule (`CARC_XFIELD_ALL=1`) costs on EH1 hiperf (dhry 1500 it; base 50.114 G instr / 17.35-17.55 G cycles)
+
+| variant | instr | cycles min | text (MB, base 19.98) | misses |
+|---|---:|---:|---:|---:|
+| all (cluster + unit entry) | +1.20 % | +4.3 % | 21.04 (+5.3 %) | +2.6 % |
+| cluster guards only (`CARC_XFALL_CL=1`) | +0.75 % | +3.8 % | 20.70 (+3.6 %) | -12 % |
+| unit entry only (`CARC_XFALL_UE=1`) | +0.45 % | +1.8 % | 20.32 (+1.7 %) | +18 % |
+
+The cost is code footprint, not branch misses: 6 633 guarded (cluster, variable) pairs vs 54 with the gate (4 490 clusters), 2 903 of them on variables that more than 64 clusters read in part (EH1: `bp.bht_bank_sel` 2048 bit,
+`bht_bank_rd_data_out` 4096, `ic_tag_valid_out`, `btb_bank*_rd_data_*_out` 1408; Vortex has none: at most 12 clusters per variable). Both per-kind switches are measurement-only env vars (`CARC_XFALL_CL`, `CARC_XFALL_UE`).
+
+### 6.2 What Vortex mini saxpy (1 it; base 106.074 G instr / 58.6-59.3 G cycles) gets from it
+
+| variant | instr | cycles (min / median) |
+|---|---:|---:|
+| all | -1.60 % | -2.5 % / -1.5 % |
+| cluster guards only | -1.82 % | -1.9 % / -1.6 % |
+| unit entry only | +0.05 % | -1.3 % / -0.6 % |
+
+`CARC_XSPEC_STATS=3` with `CARC_XFIELD_ALL=1`: slow wrapper runs 237.8 M -> 180.4 M, fully-known-output slow runs 135.0 M -> **82.4 M**. The 82 M that remain are NOT read-bit cases: e.g. `line_wdata[80:88]` is read by `u0_999` and
+really is X, but the unit's result is `sel ? line_wdata_slice : table_entry` with a known select (X dominance, lane v9-xdom's), and `addr_table` is an unpacked array ("not a bit test", never refined). So the read-bit rule's ceiling on Vortex is -1.6 % instructions.
+What it fixes: the narrow struct buses `*_if.data`, `req_data`, `dispatch_data` (decode/operands/execute/csr/lsu `_if.data`: 3.7 + 3.7 + 2.6 + 2.5 + ... M runs gone) whose payload (`op_type = 'x`, `op_args = 'x` defaults of VX_decode) is X while the header is read.
+
+### 6.3 Gates tried
+
+1. **Cold hint** (`core::hint::cold_path()` in front of the plane tests, so the plane arms leave the hot path): EH1 cycles back to base (17.31-17.51 vs 17.35-17.55 min) but Vortex loses the whole win (59.19 vs base 59.31): that arm is taken every time there. No static signal says which guards are hot.
+2. **Fan-out cap + width cap** (`xf_extra_ok`: bus <= 256 bits and <= 32 units read it in part, cluster guards only): Vortex -1.3 % instr / -1.1 % cycles (min), but EH1 default +0.8 % instr / +3.2 % cycles (23.30 -> 24.05 G), EL2 +1.1 % / +2.9 %, E902 +1.1 % / +0.9 %, Servant qerv dhry +1.2 % / +2.8 %,
+   BlackParrot 1x1 cmark +1.3 % / +5.2 % (25.87 -> 27.20 G min), EH1 hiperf +0.6 % / -1.3 % (layout). No feature of the writer structure separates them (checked per pair: unwritten-bit count, inexact-writer count, whole-variable writers, writers touching the read bits, read width / variable width): Vortex's useful pairs and EH1's useless ones
+   have the same shapes (multiple exact partial writers 77 vs 4 535 pairs, single whole writer 61 vs 1 942, inexact-only storage 15 vs 6).
+3. **X-taint gate** (`xf_taint`, adds "an X reaches the variable within 4 hops of units from a literal X/Z, a dynamic-select-only storage or an undriven variable"): keeps the Vortex win (-1.37 % instr, -1.6 % cycles; text +0.6 %), EH1 default +0.07 % instr / -0.9 % cycles, EH1 hiperf +0.03 % instr, but EL2 +0.9 % / +1.7 % and E902 +0.8 % / +0.9 %
+   (taint sizes: EH1 default 16 variables, E902 1 607, EL2 5 635, Vortex 2 578; BP and Servant not re-measured: BP's `'X` defaults taint almost everything).
+
+Cycle differences of +-1-3 % between builds are inside the code-layout lottery (EH1 hiperf base vs taint: +0.03 % instructions, +6.7 % cycles), so the instruction deltas are the reliable column, and EL2, E902, BP, Servant all pay +0.8..1.3 % instructions for a guard that changes nothing at run time there.
+
+Result: no static (profile-free) gate keeps Vortex's -1.4..-1.6 % without a +0.8..1.3 % instruction cost on EL2/E902/BP/Servant. The rule stays **off by default**: `CARC_XFEXTRA=1` (generation time) enables the extra cluster-guard pairs (`xf_extra_ok`, `CARC_XF_CAP` 32, `CARC_XF_QW` 256, `CARC_XF_HOPS` 4,
+`CARC_XF_NOTAINT=1`); default builds are byte-identical to 453573ff (the unit-entry rule `xf2` and the cluster `xf_pays` gate are unchanged). Measurement instruments kept: `CARC_XFG_LOG=1` (per candidate pair: variable width, read bits, writers, whole-variable
+writers, inexact writers, partial readers, `pays`), `CARC_XFALL_CL`, `CARC_XFALL_UE`. Reducer: `xfield_bus.sv` (struct bus, header read, payload X in some cycles; native == interpreter with `CARC_XB_CHECK=1`, the X reaches the payload reader, more plane-masked tests with `CARC_XFEXTRA=1`).
+
+What would be needed instead: the guard cost is footprint and fixed per admitted pair, the win is per run where the bit is set. Only run-time information separates them (a profile, or an adaptive scheme that retargets a cluster's guard once its slow-run counter shows the bitmap bit is persistently set), or making the guard itself free (one shared out-of-line plane-test function per variable, so an admitted pair costs a call-site, not an inline mask sequence).

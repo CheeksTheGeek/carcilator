@@ -3126,7 +3126,7 @@ fn field_grain_guards_are_emitted_only_where_a_bit_is_never_written() {
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe {
         std::env::remove_var("CARC_NO_XFIELD");
-        std::env::set_var("CARC_NO_XFCAP", "1");
+        std::env::remove_var("CARC_XFEXTRA");
         std::env::remove_var("CARC_XFIELD_ALL");
         std::env::set_var("CARC_CLUSTER", "1");
     }
@@ -3142,7 +3142,6 @@ fn field_grain_guards_are_emitted_only_where_a_bit_is_never_written() {
     unsafe {
         std::env::remove_var("CARC_NO_XFIELD");
         std::env::remove_var("CARC_XFIELD_ALL");
-        std::env::remove_var("CARC_NO_XFCAP");
         std::env::remove_var("CARC_CLUSTER");
     }
     assert_eq!(out, out_all, "the criterion changes the output");
@@ -3160,10 +3159,10 @@ fn field_grain_guards_are_emitted_only_where_a_bit_is_never_written() {
     );
 }
 
-/// Lane v9-xfgate2: a field-grain test is also emitted for a variable whose every bit is written when few units read it in part
-/// (`xf_extra_ok`, `CARC_XF_CAP` default 32, `CARC_XF_QW` default 256; `CARC_NO_XFCAP=1` = only a variable with a bit nobody writes). `xfield_bus.sv`: a struct bus whose
+/// Lane v9-xfgate2 (opt-in, `CARC_XFEXTRA=1`): a field-grain test is also emitted for a variable whose every bit is written when few units read it in part
+/// (`xf_extra_ok`, `CARC_XF_CAP` default 32, `CARC_XF_QW` default 256; opt-in `CARC_XFEXTRA=1`; by default only a variable with a bit nobody writes). `xfield_bus.sv`: a struct bus whose
 /// payload turns X in some cycles while its header is read. Native equals the interpreter with `CARC_XB_CHECK=1` with the cap on and off;
-/// the source holds plane-masked tests with the default cap and none (for this variable) with `CARC_NO_XFCAP=1`; the X of the payload
+/// the source holds more plane-masked tests with the opt-in than by default; the X of the payload
 /// still reaches its reader.
 #[test]
 fn field_grain_guards_cover_a_struct_bus_with_few_partial_readers() {
@@ -3171,25 +3170,25 @@ fn field_grain_guards_cover_a_struct_bus_with_few_partial_readers() {
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe {
         std::env::remove_var("CARC_NO_XFIELD");
-        std::env::remove_var("CARC_NO_XFCAP");
+        std::env::remove_var("CARC_XFEXTRA");
         std::env::set_var("CARC_CLUSTER", "1");
     }
     let masked = |src: &str| src.matches(" as u64) & 0x").count() + src.matches("] & 0x").count();
+    let out_def = reducer_locked("xfield_bus", true);
+    let without = masked(&last_source());
+    unsafe { std::env::set_var("CARC_XFEXTRA", "1") };
     let out = reducer_locked("xfield_bus", true);
     assert!(out.contains("rh=") && out.contains("rp="), "{out}");
     assert!(out.contains("0000xxxx"), "the payload X is lost:\n{out}");
     let with = masked(&last_source());
-    unsafe { std::env::set_var("CARC_NO_XFCAP", "1") };
-    let out_off = reducer_locked("xfield_bus", true);
-    let without = masked(&last_source());
     unsafe {
-        std::env::remove_var("CARC_NO_XFCAP");
+        std::env::remove_var("CARC_XFEXTRA");
         std::env::remove_var("CARC_CLUSTER");
     }
-    assert_eq!(out, out_off, "the cap changes the output");
+    assert_eq!(out, out_def, "the opt-in rule changes the output");
     assert!(
         with > without,
-        "{with} plane-masked guard tests with the cap, {without} without it"
+        "{with} plane-masked guard tests with CARC_XFEXTRA=1, {without} without it"
     );
 }
 

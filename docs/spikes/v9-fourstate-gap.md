@@ -102,3 +102,11 @@ instructions +9 % (5000 it). Servant wants 12, EH1 wants 32 -> lane v9-xpart2 (a
 Negative so far: v9-xpart (XLIVE oracle split on Servant +6-9 %), v9-xdom (dominance guards +2.6 %, opt-in
 `CARC_XDOM`: the cost of legitimate X is the cluster slow sequence, not unit bodies), `CARC_NO_XSPEC` (two-plane only:
 Servant 100 iterations did not finish in 300 s vs 3 s).
+
+## 6. EH1 dirty-walk branch misses (integrator, `perf record -e branch-misses:u`, 3000 it)
+
+Flat over thousands of sites (worst 0.6 %). Every hot site: outputs stored as bytes/words, then the end-of-cluster block
+compare reloads 16 bytes over them (`movdqu`/`pcmpeqb` -> store-forwarding stall), `pmovmskb`, then a data-dependent `jne`
+skipping the dirty marks when nothing changed (59 % of EH1 LRM cluster runs change something). -> lane v9-chgreg:
+compare in registers at the last store + branchless marks. Lanes v9-xpart2 (cluster size by design) negative: EH1 wants
+32-step clusters (-6.5 %) but BP (+39 %), EL2 (+6 %), E902 (+13 %), Servant (+7 %) want 12; no static feature separates them.

@@ -173,3 +173,12 @@ static_eval 8.1 vs 4.1**. Cause of the kernel gap: the testbench watchdog (`tb.v
 unit) is `forced dynamic` in four-state only: `split unit u0_8 stays event-driven: Unsupported("four-state value in the
 static path (32 bits)")` -> 1.53 M notifies / 765 K extra activations per 1000 iterations vs 0 in two-state. Same in
 C906 and E902 (not C910). -> lane v9-split4.
+
+## 11. VeeR-EH2 (integrator, main 451e44dc binary, dhry_mt `+iterations=6300`)
+
+Verilator 316.1 G instr / 127.2 G cycles / 0.12 G misses; ours `--two-state` **313.6 / 105.9 (0.83x) / 0.19**; ours LRM 434.4 /
+208.9 (1.64x) / 0.77. Instructions only 1.39x two-state but cycles 1.97x (IPC 2.08 vs 2.96). Profile (1500 it): comb fast
+`dw` 42.4 + `dc` 26.7 + `u_f` 11.0 vs two-state `dc` 56.7 + `u` 12.0 (1.17x); X slow ~9.5 G (9 %); clocked `crun`+`cra`+`shc`
+12.1 vs 3.7 (3.3x). Misses: `dw` 85 M (v9-chgreg merged after this binary), clocked 43 M vs 14 M. Code: four-state 11.8 MB
+(`dc_x` 7.0 MB cold) vs 1.5 MB; hot path ~2.2 MB vs ~1.5 MB (L2 1 MB). -> lane v9-armeh. Also: v9-plane (single path)
+measured negative (+23 % instr Servant, EL2 2.3x cycles): the dual path stays.

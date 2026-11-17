@@ -63,11 +63,7 @@ pub(crate) struct Plan {
 
 /// Why the self-profile does not run, or the plan when it does. `Err(None)` is the silent "off" (switch, own PGO flags,
 /// small design); `Err(Some(why))` is worth a line on stderr.
-pub(crate) fn plan(
-    opts: &Options,
-    d: &carc_ir::Design,
-    ws: &Path,
-) -> Result<Plan, Option<String>> {
+pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Plan, Option<String>> {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     if opts.flag_set("self-profile") == Some(false) || env("CARC_NO_SELF_PROFILE").is_some() {
         return Err(None);
@@ -85,7 +81,8 @@ pub(crate) fn plan(
             "{why}, so the training simulation is not run at build time"
         )));
     }
-    let given = !opts.string("self-profile-args").is_empty() || env("CARC_SELF_PROFILE_ARGS").is_some();
+    let given =
+        !opts.string("self-profile-args").is_empty() || env("CARC_SELF_PROFILE_ARGS").is_some();
     if !given && reads_inputs(d) {
         return Err(Some(
             "the testbench reads plusargs or memory files and no --self-profile-args was given: a run without inputs would profile an idle design; pass the plusargs of a short workload (input files in the current directory)"
@@ -218,15 +215,11 @@ pub(crate) fn find_profdata() -> Option<PathBuf> {
         .ok()
         .filter(|o| o.status.success())
         .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
-    let host = Command::new(&rustc)
-        .arg("-vV")
-        .output()
-        .ok()
-        .and_then(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .find_map(|l| l.strip_prefix("host: ").map(str::to_owned))
-        });
+    let host = Command::new(&rustc).arg("-vV").output().ok().and_then(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .find_map(|l| l.strip_prefix("host: ").map(str::to_owned))
+    });
     if let (Some(root), Some(host)) = (sysroot, host) {
         let p = root
             .join("lib/rustlib")
@@ -356,15 +349,13 @@ fn raw_files(raw: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// `cargo build` of the generated workspace into a target directory with an optional profile step.
+pub(crate) type BuildFn<'a> = dyn Fn(&Path, Option<&Step>) -> Result<PathBuf, String> + 'a;
+
 /// The whole self-profile: instrumented build, training run, merge, profile build. `build` runs `cargo build` of the
 /// generated workspace into the given target directory with the given step (`None` = the normal build).
 /// `Ok(Some(exe))` is the profile-guided executable, `Ok(None)` a fallback after the message printed here.
-pub(crate) fn run(
-    plan: &Plan,
-    target: &Path,
-    build: &dyn Fn(&Path, Option<&Step>) -> Result<PathBuf, String>,
-    verbose: bool,
-) -> Option<PathBuf> {
+pub(crate) fn run(plan: &Plan, target: &Path, build: &BuildFn, verbose: bool) -> Option<PathBuf> {
     let skip = |why: String| {
         eprintln!("%Info: carcilator: self-profile skipped ({why}); using the normal build");
         None

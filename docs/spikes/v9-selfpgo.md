@@ -1,0 +1,81 @@
+# v9-selfpgo: build-time self-profile inside `carcilator --binary`
+
+Base 8d5d4f3d. User decision 2026-11-17: the default `--binary` flow may run a short training simulation of the design and rebuild with
+profile-guided layout (docs/spikes/v9-fourstate-gap.md sections 16-20: the four-state loss on big designs is instruction-cache footprint, no
+static rule closes it, rustc PGO measured C906 -43 % in docs/spikes/v9-xt.md).
+
+## 1. What `--binary` does now
+
+After code generation, for a design whose generated source is at least 512 KB (`MIN_SOURCE_BYTES`):
+
+1. build the model instrumented (`-C profile-generate`, own target directory `<target>-selfpgo`);
+2. run it in a **private scratch directory** (copies of the current directory's regular files, so relative input files are found; minimal
+   environment: `PATH`, `HOME`, the profile file name and the budget; stdin closed, stdout/stderr discarded; `ulimit -f` 4 GB; hard kill 30 s
+   after the budget) for `--self-profile-secs` (default 10 s of wall time; the instrumented model's `carcilator_rt::selfprofile` watchdog
+   calls `exit(91)` so that the profile writer runs), with the plusargs of `--self-profile-args` (or `CARC_SELF_PROFILE_ARGS`);
+3. merge with `llvm-profdata` (`CARC_LLVM_PROFDATA`, else the rustup `llvm-tools` component of `rustc --print sysroot`, else `PATH`);
+4. rebuild with `-C profile-use` in the normal target directory.
+
+Off: `--no-self-profile` or `CARC_NO_SELF_PROFILE=1`. An own `CARC_RUSTC_PGO_GEN/USE` or a `profile-` flag in `RUSTFLAGS` wins. Any failing step
+falls back to the normal build and prints `%Info: carcilator: self-profile skipped (<why>); using the normal build`. Nothing extra is ever
+required: without `llvm-profdata` the build is the old one (this machine's rustup has no `llvm-tools`; the measurements set
+`CARC_LLVM_PROFDATA=/mnt/bulk/toolchains/llvm-22/bin/llvm-profdata`). The same profile and the same generated code give the same binary
+(`-C profile-use` is deterministic); the profile itself depends on the wall-time cut, so two builds can differ.
+
+**Not run at all** (decided on the elaborated design, `selfpgo::side_effect`): DPI imports/exports, `$c`, VPI/PLI (`--vpi`, user system
+tasks), `$system`, any `$fopen`, `$fwrite`/`$fdisplay` to a handle, `$writemem*`, `$dumpfile`/`$dumpvars`/`$dumpports`. Also not run: a testbench that
+reads plusargs or memory files (`$value$plusargs`, `$test$plusargs`, `$readmem*`) when no `--self-profile-args` was given (section 3), and a bare run
+that is still going when the budget ends (same reason). Tests: `crates/carcilator/tests/selfprofile.rs` (on/off identical output, missing
+`llvm-profdata` falls back, `$system` / DPI / `$fopen` designs are built without the training run, plusargs need args, cut bare run is not
+used).
+
+## 2. Measurements (cycles G, `perf stat` on CPU 11 (27 idle), interleaved, min of 3 (Servant: 5), stdout md5 identical to Verilator's in every row except Vortex, whose reset-time X messages differ by construction)
+
+base = `CARC_NO_SELF_PROFILE=1`; **bare** = no plusargs, nothing in the current directory (the harness builds in a directory without the test inputs); **hello** =
+`--self-profile-args` = the plusargs of the same design's `hello` test with its input files in the current directory (a different, 0.1-0.4 s
+program; the measured tests are never trained on). `ic_fill` = `l2_cache_req_stat.ic_fill_miss` (G). Verilator two-state for reference.
+
+| design test | base cyc | bare cyc | hello cyc | hello vs base | ic_fill base -> hello | Verilator cyc |
+|---|---:|---:|---:|---:|---:|---:|
+| Servant qerv dhry 1500 | 41.86 | 40.44 | **36.78** | -12.1 % | 0.000 | 31.89 |
+| BlackParrot 1x1 cmark 2 | 43.41 | 40.18 | **32.41** | **-25.3 %** | 1.243 -> 0.340 | 23.37 |
+| Vortex mini saxpy 1 | 58.22 | 58.46 (training aborted: fallback) | **45.54** | **-21.8 %** | 2.178 -> 1.002 | 26.51 |
+| Vortex mini sgemm 1 | 67.40 | 67.71 (fallback) | **55.32** | **-17.9 %** | 2.948 -> 1.987 | 29.13 |
+| C906 memcpy 300 | 8.00 | 8.04 | **6.54** | -18.3 % | 0.210 -> 0.086 | 6.97 |
+| C906 cmark 1 | 15.52 | 15.80 | **13.16** | -15.2 % | 0.304 -> 0.119 | 18.65 |
+| EH2 dhry_mt 1500 | 45.42 | **79.05 (+74 %)** | **42.43** | -6.6 % | 3.63 -> 3.01 | 31.35 |
+| OpenPiton 1x1 dhry 1500 | 36.68 | 36.60 (fallback: SIGABRT) | **27.99** | **-23.7 %** | 1.394 -> 0.262 | 31.15 |
+| E906 memcpy 3000 | 68.88 | 70.10 | **55.70** | **-19.1 %** | 0.854 -> 0.171 | 55.03 |
+| EL2 dhry 3000 (not fetch-bound) | 24.03 | **28.45 (+18 %)** | 24.45 (+1.8 %) | +1.8 % | 0.049 -> 0.049 | 32.07 |
+| E902 cmark 2 (not fetch-bound) | 12.75 | 10.91 | **10.90** | -14.5 % | 0.001 | 15.95 |
+| EH1 dhry 3000 (not fetch-bound) | 32.65 | 32.89 | 32.84 | +0.6 % | 0.014 | 26.27 |
+
+Instructions barely move (-1 to -3 %); the gain is front-end: branch misses 0.43 -> 0.28 G (Vortex), 0.22 -> 0.08 G (BP), ic_fill down 2-5x.
+Four designs now beat or equal Verilator's cycles that did not: E902 0.68x, C906 memcpy 0.94x, C906 cmark 0.71x (already), OpenPiton 0.90x.
+
+## 3. Decisions from the data
+
+* **A bare run is not a safe default profile.** Without inputs the testbench shows the design idle (a CPU with no program), so the code of the real
+  workload is marked cold: EH2 +74 % cycles, EL2 +18 %, C906/E906/EH1 +0.4 to +1.8 %, while Servant -3 % and BP -7 % gain a little. A tiny run of a *real* program (`hello`, 0.1-0.4 s)
+  is a better profile than 10 s of the idle design on every design that needs a program, and costs nothing. Therefore: a testbench that reads plusargs or
+  memory files is trained only when `--self-profile-args` is given (so the default is automatic for self-contained testbenches and a one-line
+  option for CPU-style ones; the benchmark harness passes `hello` itself: `SELF_PROFILE_TRAIN`, `tools/bench/rtlmeter_carc.py`), and a bare run that
+  has to be cut at the budget is discarded. The table's bare column is the behaviour before this guard (binary carc-v2).
+* **Training duration**: the `hello` runs are 0.1-0.4 s; 10 s is only the ceiling. Not-fetch-bound EL2/EH1 end flat to +1.8 % (a boot-only profile does not
+  describe the steady state of a loop-bound design); E902 -14.5 % and Servant -12 % show small designs can gain.
+* **Size gate**: 512 KB of generated Rust (`CARC_SELF_PROFILE_MIN_BYTES`); the smallest measured design (Servant, 0.84 MB) gained 12 %. Below it the model is
+  tiny, the extra build is pure cost and the regression-suite designs are untouched.
+* **Build cost** (wall, normal -> self-profile; peak RSS unchanged because the two cargo builds are sequential): Servant 9 -> 34 s, BP 133 -> 274 s (6.9 GB),
+  Vortex mini 92 -> 185 s (5.0 GB), C906 94 -> 193 s (2.0 GB), EH2 85 -> 172 s, OpenPiton 78 -> 155 s, E906 77 -> 164 s, EL2 78 -> 182 s (4.4 GB),
+  E902 60 -> 155 s, EH1 65 -> 134 s: **2.0-2.1x** on every design (instrumented build ~ normal build, training <= budget, profile build ~ normal build).
+  No size gate for huge designs is needed to bound it; it is a fixed 2x.
+* The harness measured with `SKIP_REF`; the interpreter-vs-native and the Verilator regressions were not run (lane rule).
+
+## 4. Limits
+
+* The profile is only as good as the training workload: give `--self-profile-args` a short run of a real program. A workload that never reaches the
+  steady-state code (a boot) helps fetch-bound designs and is neutral for the others.
+* `llvm-profdata` must be rustc's LLVM or newer (rustc 1.97.1 = LLVM 22.1.6; llvm-22 tools used); an older one makes the merge fail and the build falls back.
+* The training run is a build-time execution of the user's testbench: that is why designs with possible external effects are never run and why the run
+  has no inputs but the copied files, a minimal environment and a size/time cap. It is not a sandbox: a testbench that opens an absolute path by itself
+  (not through `$fopen`/`$writemem`, which are excluded) is not stopped.

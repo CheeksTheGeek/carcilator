@@ -1320,28 +1320,31 @@ fn native_flow(
     let jobs = opts.build_jobs_given.then_some(opts.build_jobs);
     // build-time self-profile (`selfpgo`): instrumented build, short training run, profile-guided build; any failure falls
     // back to the normal build below
-    let profiled = match crate::selfpgo::plan(opts, renamed.as_ref().unwrap_or(d), &report.workspace) {
-        Ok(plan) => crate::selfpgo::run(
-            &plan,
-            &target,
-            &|t, step| {
-                cargo_build_pgo(
-                    jobs,
-                    &report.workspace,
-                    &report.binary,
-                    &report.exe,
-                    t,
-                    step,
-                )
-            },
-            true,
-        ),
-        Err(Some(why)) => {
-            eprintln!("%Info: carcilator: self-profile skipped ({why}); using the normal build");
-            None
-        }
-        Err(None) => None,
-    };
+    let profiled =
+        match crate::selfpgo::plan(opts, renamed.as_ref().unwrap_or(d), &report.workspace) {
+            Ok(plan) => crate::selfpgo::run(
+                &plan,
+                &target,
+                &|t, step| {
+                    cargo_build_pgo(
+                        jobs,
+                        &report.workspace,
+                        &report.binary,
+                        &report.exe,
+                        t,
+                        step,
+                    )
+                },
+                true,
+            ),
+            Err(Some(why)) => {
+                eprintln!(
+                    "%Info: carcilator: self-profile skipped ({why}); using the normal build"
+                );
+                None
+            }
+            Err(None) => None,
+        };
     let built = match profiled.map_or_else(
         || {
             cargo_build(

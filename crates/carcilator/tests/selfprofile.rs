@@ -58,7 +58,15 @@ fn build_and_run(tag: &str, sv: &str, c: Option<&str>, env: &[(&str, &str)]) -> 
         cmd.env(k, v);
     }
     let mut args = vec![
-        "--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "t.sv", "--top-module", "top",
+        "--binary",
+        "--build",
+        "--prefix",
+        "Vt",
+        "-Mdir",
+        "obj",
+        "t.sv",
+        "--top-module",
+        "top",
     ];
     if let Some(c) = c {
         std::fs::write(tmp.join("d.c"), c).unwrap();
@@ -87,7 +95,8 @@ fn self_profile_on_off_and_a_missing_profdata_give_the_same_model_output() {
     assert_eq!(on, off, "{log_on}");
     // with llvm-profdata present the profile build ran, without it the fallback says why
     assert!(
-        log_on.contains("self-profile: instrumented build") || log_on.contains("self-profile skipped"),
+        log_on.contains("self-profile: instrumented build")
+            || log_on.contains("self-profile skipped"),
         "{log_on}"
     );
     let (log_missing, miss) = build_and_run(
@@ -161,7 +170,10 @@ fn a_bare_run_that_has_to_be_cut_is_not_used_but_one_with_args_is() {
         "forever-args",
         FOREVER,
         None,
-        &[("CARC_LLVM_PROFDATA", pd), ("CARC_SELF_PROFILE_ARGS", "+x=1")],
+        &[
+            ("CARC_LLVM_PROFDATA", pd),
+            ("CARC_SELF_PROFILE_ARGS", "+x=1"),
+        ],
     );
     assert!(log.contains("self-profile: instrumented build"), "{log}");
 }

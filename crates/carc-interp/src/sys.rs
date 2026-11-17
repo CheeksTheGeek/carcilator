@@ -1057,6 +1057,7 @@ impl<'d> Interp<'d> {
                     carc_ir::AssertQuery::PassOnNonvacuous => Q::PassOnNonvacuous,
                     carc_ir::AssertQuery::FailOn => Q::FailOn,
                     carc_ir::AssertQuery::AnyOn => Q::AnyOn,
+                    carc_ir::AssertQuery::Pristine => Q::Pristine,
                 };
                 let v = if self.d.assert_scoped {
                     self.ctx.assert_ctl_get_at(

@@ -29,6 +29,9 @@ pub enum AssertQuery {
     PassOnNonvacuous,
     FailOn,
     AnyOn,
+    /// No control has run (the state is the initial one): every assertion is on and no kill counter has moved. A unit that sees
+    /// it skips the per-assertion bookkeeping of the kill counter and the on-state.
+    Pristine,
 }
 
 /// `m_assertOn`, `m_assertLock`, the pass/fail masks, the kill counters and
@@ -43,6 +46,8 @@ pub struct AssertState {
     kill: [u32; SLOTS],
     /// `+verilator+assert+lock`: every later control is ignored.
     pub locked: bool,
+    /// Some control (or `+verilator+noassert`, or the model API's `set_all`) has run: the state may differ from the initial one.
+    touched: bool,
     /// The state when the first control with a scope list ran (`$assertoff(0, t.dut)`, IEEE 1800-2023
     /// 20.11): every later control is in `rules`, and an assertion's state is this one with the rules
     /// that select it applied in order. `None` while every control has been global.
@@ -103,6 +108,7 @@ impl Default for AssertState {
             fail_on: u32::MAX,
             kill: [0; SLOTS],
             locked: false,
+            touched: false,
             base: None,
             rules: Vec::new(),
         }
@@ -124,6 +130,7 @@ impl AssertState {
     /// `VerilatedContext::assertOn(flag)` (`verilated.cpp:3200`): every type and directive on
     /// or off; ignored once the controls are locked.
     pub fn set_all(&mut self, flag: bool) {
+        self.touched = true;
         if !self.locked {
             self.on = if flag { ALL } else { 0 };
         }
@@ -136,6 +143,7 @@ impl AssertState {
 
     /// `+verilator+noassert`: everything off, set directly so a lock does not stop it.
     pub fn no_assert(&mut self) {
+        self.touched = true;
         self.on = 0;
     }
 
@@ -145,6 +153,9 @@ impl AssertState {
         let mask = assert_mask(types, directives);
         if query == AssertQuery::AnyOn {
             return u32::from(self.on != 0);
+        }
+        if query == AssertQuery::Pristine {
+            return u32::from(!self.touched);
         }
         if mask == 0 {
             return 0;
@@ -156,13 +167,14 @@ impl AssertState {
             AssertQuery::PassOnVacuous => u32::from(self.pass_vacuous & mask != 0),
             AssertQuery::PassOnNonvacuous => u32::from(self.pass_nonvacuous & mask != 0),
             AssertQuery::FailOn => u32::from(self.fail_on & mask != 0),
-            AssertQuery::AnyOn => unreachable!(),
+            AssertQuery::AnyOn | AssertQuery::Pristine => unreachable!(),
         }
     }
 
     /// `assertCtl(control_type, types, directives)`; `false` for a control type outside
     /// Table 20-5.
     pub fn control(&mut self, ctl: u32, types: u32, directives: u32) -> bool {
+        self.touched = true;
         if self.base.is_some() {
             // a control without a scope list reaches every assertion, after the scoped ones before it
             self.rules.push(ScopedRule {
@@ -186,6 +198,7 @@ impl AssertState {
         levels: u32,
         targets: Vec<String>,
     ) -> bool {
+        self.touched = true;
         if !(1..=11).contains(&ctl) {
             return false;
         }
@@ -297,7 +310,7 @@ impl Context {
         inst: &str,
         label: &str,
     ) -> u32 {
-        if self.assert.base.is_none() {
+        if self.assert.base.is_none() || query == AssertQuery::Pristine {
             return self.assert.get(query, types, directives);
         }
         if self.assert_cache_n != self.assert.rules.len() {

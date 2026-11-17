@@ -435,6 +435,9 @@ pub enum AssertQuery {
     PassOnNonvacuous,
     FailOn,
     AnyOn,
+    /// No assertion control has run and the initial state holds: every assertion is on, no attempt is killed
+    /// (a static assertion unit then skips the kill-counter acknowledgement, lane v9-sva2).
+    Pristine,
 }
 
 /// System functions and tasks (a closed set; unknown names are an elaboration diagnostic).

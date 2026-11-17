@@ -239,3 +239,11 @@ dominance inside clusters and unpacked arrays.
 Vortex mini saxpy 1 it (same method): LRM 58.67 G cycles / 104.93 G instr / frontend no-op slots 203.8 G / **ic_fill_miss 2.25 G**;
 two-state 21.48 / 43.96 / 59.5 / 0.01; Verilator 26.67 / 76.25 / 66.9 / 0.00 -- 225x the L2-missing instruction fills, about the whole gap.
 **The two worst designs are fetch-bound: their executed four-state code does not fit the cache.**
+
+## 17. Fetch-bound across designs (ic_fill_miss LRM vs two-state; 5 runs in parallel, so absolute counts include L3 sharing)
+
+EH2 dhry_mt 2.83 G vs 0.39 G, OpenPiton dhry 1.82 vs 0.07, HammerBlade amoadd 0.91 vs 0.01, E906 memcpy 0.86 vs 0.01 (plus BP 1.18 vs 0.02,
+Vortex 2.25 vs 0.01 above); EH1 0.02 vs 0.00 (not fetch-bound). -> v9-bpfoot (slow-path footprint) + v9-fastfoot (fast-path footprint).
+sweep4 (c2489ccd, pre-sva2) vs start of day: BP dhry 3.05 -> 2.31, cmark 2.55 -> 1.87; Vortex 2.6-2.7 -> 2.2-2.3; EH2 dhry_mt 1.80 -> 1.47;
+HB 1.60 -> 1.46; E203 1.50 -> 1.38 (sva2 -17 % not included); C906 memcpy 1.94 -> 1.36; Servant 1.52 -> 1.31; OP 1.46 -> 1.29; EH1 1.54 -> 1.28;
+E906 1.76 -> 1.26; wins: C906 cmark 0.94, OP fib/token 0.80-0.81, EH2 cmark_iccm_mt 1.00.

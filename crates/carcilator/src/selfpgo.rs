@@ -59,6 +59,9 @@ pub(crate) struct Plan {
     pub args: Vec<String>,
     /// wall-time budget of the training run
     pub secs: f64,
+    /// a bare run (no `args`) that reads the input files present in the current directory: a real workload, so a run
+    /// cut at the budget is still a good profile ([`inputs_present`])
+    pub inputs: bool,
 }
 
 /// Why the self-profile does not run, or the plan when it does. `Err(None)` is the silent "off" (switch, own PGO flags,
@@ -90,9 +93,10 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
     }
     let given =
         !opts.string("self-profile-args").is_empty() || env("CARC_SELF_PROFILE_ARGS").is_some();
-    if !given && reads_inputs(d) {
+    let inputs = !given && reads_inputs(d) && inputs_present(d, Path::new("."));
+    if !given && !inputs && reads_inputs(d) {
         return Err(Some(
-            "the testbench reads plusargs or memory files and no --self-profile-args was given: a run without inputs would profile an idle design; pass the plusargs of a short workload (input files in the current directory)"
+            "the testbench reads plusargs or memory files that are not all in the current directory and no --self-profile-args was given: a run without inputs would profile an idle design; build where its input files are, or pass the plusargs of a short workload"
                 .to_string(),
         ));
     }
@@ -111,7 +115,7 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
     .find_map(|v| v.parse::<f64>().ok())
     .filter(|s| s.is_finite() && *s > 0.0)
     .unwrap_or(DEFAULT_SECS);
-    Ok(Plan { args, secs })
+    Ok(Plan { args, secs, inputs })
 }
 
 /// Why the training run of `d` could have a side effect outside the simulation (or `None`): a `$system`, DPI imports or
@@ -398,6 +402,32 @@ pub(crate) fn reads_inputs(d: &carc_ir::Design) -> bool {
         .any(find)
 }
 
+/// True when the design loads at least one memory file and every `$readmemh/b` names a constant relative file ([`safe_path`])
+/// that exists in `dir`: a bare run of the testbench then executes whatever program those files hold (the workload the
+/// user is about to run), not an idle design.
+pub(crate) fn inputs_present(d: &carc_ir::Design, dir: &Path) -> bool {
+    use carc_ir::{Op, SysFn};
+    let mut any = false;
+    let mut ok = true;
+    let mut scan = |b: &carc_ir::Body| {
+        for v in &b.values {
+            if let Op::SysCall(SysFn::ReadMem { .. }, args) = &v.op {
+                any = true;
+                ok &= const_name(b, args.first()).is_some_and(|n| {
+                    safe_path(&n) && std::str::from_utf8(&n).is_ok_and(|n| dir.join(n).is_file())
+                });
+            }
+        }
+    };
+    d.defs
+        .iter()
+        .flat_map(|x| x.bodies.iter())
+        .chain(d.packages.iter().flat_map(|x| x.bodies.iter()))
+        .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
+        .for_each(&mut scan);
+    any && ok
+}
+
 /// Bytes of Rust source of the generated workspace.
 pub(crate) fn source_bytes(ws: &Path) -> u64 {
     fn walk(dir: &Path, total: &mut u64) {
@@ -618,10 +648,10 @@ pub(crate) fn run(plan: &Plan, target: &Path, build: &BuildFn, verbose: bool) ->
         Ok(t) => t,
         Err(e) => return done(skip(e)),
     };
-    // A bare run (no `--self-profile-args`) that is still going when the budget ends is a testbench that waits for inputs
+    // A bare run (no `--self-profile-args`, input files absent) that is still going when the budget ends is a testbench that waits for inputs
     // it was not given or runs a workload of its own choosing: its profile marks the code of the real workloads cold
     // (VeeR-EH2: +74 % cycles, C906 +2 %), so it is not used. A testbench that finishes by itself is a complete run.
-    if cut && plan.args.is_empty() {
+    if cut && plan.args.is_empty() && !plan.inputs {
         return done(skip(format!(
             "the training run without --self-profile-args was still running after {:.0} s, so its profile would not say what the design does; pass --self-profile-args with a short workload (its plusargs, its input files in the current directory)",
             plan.secs

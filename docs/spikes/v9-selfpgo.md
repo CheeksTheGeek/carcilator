@@ -105,3 +105,12 @@ has a value that is non-empty, relative, without `..`, and no longer than width/
 bytes, so a longer value could truncate into `/..` or `..`; a `string` variable keeps all). An absent plusarg leaves the variable unwritten, so the
 `$fopen` never runs. Tests: absent / relative train; `+sig=/abs`, `../x`, empty, `++sig=/abs`, `%d`, `%0s`, truncation to `/abc` and `../b`,
 a variable also assigned elsewhere, and no training args all skip.
+
+## 6. Hand-run builds of designs that load a program (integrator, user directive 2026-11-17 "do it all yourself")
+
+A testbench that reads plusargs or memory files used to need `--self-profile-args`, because a bare run without inputs profiles an
+idle design (EH2 +74 %). Now a bare run is used when every `$readmemh/b` names a constant relative file that is present in the
+current directory at build time (`inputs_present`): the training run then executes that program, the workload the user is about to
+run, and a run cut at the budget is kept (it was running the program, not waiting). Without the files the skip stays, with a message
+that says how to train. The benchmark harness is unchanged: it still copies the `hello` test's files and passes its plusargs, so
+the measured tests are never the training test.

@@ -453,8 +453,11 @@ carcilator-only options:
   --no-self-profile       `--binary` is profile-guided by default for big designs: after generating the code it builds
                           the model instrumented, RUNS A SHORT TRAINING SIMULATION of the design's own testbench
                           (about 10 s, in a private scratch directory, no stdin, minimal environment) and rebuilds with
-                          the profile. A design that uses $system, DPI, VPI, $fopen, $writemem or waveform dumps is
-                          never run at build time. This switch, or CARC_NO_SELF_PROFILE=1, turns it off.
+                          the profile. A design that uses $system, DPI, VPI, $fopen/$writemem/$dumpfile to a file name
+                          that could leave that directory, or other waveform dumps is never run at build time. The
+                          files of the current directory are copied there: a testbench that loads a program
+                          ($readmemh) trains on the program present at build time; without it, it needs
+                          --self-profile-args. This switch, or CARC_NO_SELF_PROFILE=1, turns it off.
   --self-profile-args <plusargs>   plusargs of the training run (default none)
   --self-profile-secs <n>          wall-time budget of the training run (default 10; CARC_SELF_PROFILE_SECS)
   CARC_LLVM_PROFDATA=<path>        llvm-profdata to use (else the rustup llvm-tools component, then PATH; none: normal build)

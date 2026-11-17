@@ -63,6 +63,17 @@ endmodule
 
 /// Build `sv` (plus `c`) with `--binary` under `env`; returns (stderr+stdout of the build, output of the model).
 fn build_and_run(tag: &str, sv: &str, c: Option<&str>, env: &[(&str, &str)]) -> (String, String) {
+    build_and_run_with(tag, sv, c, env, &[])
+}
+
+/// [`build_and_run`] with input `files` (name, contents) in the build and run directory.
+fn build_and_run_with(
+    tag: &str,
+    sv: &str,
+    c: Option<&str>,
+    env: &[(&str, &str)],
+    files: &[(&str, &str)],
+) -> (String, String) {
     let tmp = std::env::var_os("TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -70,6 +81,9 @@ fn build_and_run(tag: &str, sv: &str, c: Option<&str>, env: &[(&str, &str)]) -> 
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     std::fs::write(tmp.join("t.sv"), sv).unwrap();
+    for (n, t) in files {
+        std::fs::write(tmp.join(n), t).unwrap();
+    }
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_carcilator"));
     cmd.current_dir(&tmp)
         .env("CARCILATOR_CODEGEN", "native")
@@ -326,4 +340,43 @@ fn a_plusarg_name_with_another_conversion_or_that_truncates_into_an_unsafe_path_
     skipped("pa-trunc-dd", &narrow, "+sig=a/../b");
     // `++` is read as `+` by the native kernel
     skipped("pa-plusplus", PLUSARG_NAME, "++sig=/abs");
+}
+
+const WITH_PROGRAM: &str = r#"
+module top;
+  logic clk = 0;
+  logic [7:0] mem [0:3];
+  logic [15:0] acc = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    acc <= acc + mem[acc[1:0]];
+    if (acc == 16'hffff && $test$plusargs("stop")) $finish;
+  end
+  initial $readmemh("prog.hex", mem);
+endmodule
+"#;
+
+#[test]
+fn a_bare_run_trains_when_the_input_files_the_testbench_loads_are_present() {
+    // no input file: the bare run would show an idle design, so it is skipped
+    let (log, _) = build_and_run(
+        "noprog",
+        WITH_PROGRAM,
+        None,
+        &[("CARC_SELF_PROFILE_SECS", "1")],
+    );
+    assert!(
+        log.contains("self-profile skipped") && log.contains("--self-profile-args"),
+        "{log}"
+    );
+    let Some(pd) = have_profdata() else { return };
+    // the file is there: the bare run executes that program, and a run cut at the budget is still used
+    let (log, _) = build_and_run_with(
+        "prog",
+        WITH_PROGRAM,
+        None,
+        &[("CARC_LLVM_PROFDATA", pd), ("CARC_SELF_PROFILE_SECS", "1")],
+        &[("prog.hex", "1 2 3 4\n")],
+    );
+    assert!(log.contains("self-profile: instrumented build"), "{log}");
 }

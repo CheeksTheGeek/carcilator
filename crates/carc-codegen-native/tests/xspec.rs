@@ -3067,6 +3067,51 @@ fn field_grain_guards_test_the_read_bits_of_the_unknown_plane() {
     }
 }
 
+/// Lane v9-xfield2: the entry guard of a standalone unit wrapper (`u<N>`, what a cluster without a guarded fast branch and the slow
+/// sequence call per unit) tests the unknown plane over the bits its fast body reads when a bit of the variable that nobody writes stays
+/// X for ever (`CARC_NO_XF2=1` off). `xfield.sv` with one step per cluster and no guarded fast branch (`CARC_NO_XCLUSTER=1`):
+/// native equals the interpreter with the rule on and off; the source holds more plane-masked entry tests with it;
+/// `CARC_XF2_UNSAFE=lowbit` (only the lowest read bit is tested) loses the X of bit 5 of `m`.
+#[test]
+fn unit_wrappers_test_the_read_bits_of_the_unknown_plane() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_XF2");
+        std::env::remove_var("CARC_XF2_UNSAFE");
+        std::env::set_var("CARC_CLUSTER", "1");
+        std::env::set_var("CARC_NO_XCLUSTER", "1");
+    }
+    let out = reducer_locked("xfield", true);
+    assert!(out.contains("ra=") && out.contains("rb=00xx"), "{out}");
+    let masked = |src: &str| src.matches("{ ((s.qx").count() + src.matches("{ (s.qx").count();
+    let with = masked(&last_source());
+    unsafe { std::env::set_var("CARC_NO_XF2", "1") };
+    let out_off = reducer_locked("xfield", true);
+    let without = masked(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_XF2") };
+    assert_eq!(out, out_off, "the rule changes the output");
+    assert!(
+        with > without,
+        "{with} plane-masked wrapper tests with the rule, {without} without it"
+    );
+    unsafe { std::env::set_var("CARC_XF2_UNSAFE", "lowbit") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xfield.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "xfield2_unsafe")
+    }));
+    unsafe {
+        std::env::remove_var("CARC_XF2_UNSAFE");
+        std::env::remove_var("CARC_CLUSTER");
+        std::env::remove_var("CARC_NO_XCLUSTER");
+    }
+    if let Ok(got) = got {
+        assert_ne!(want, got, "the unsound wrapper test changed nothing");
+    }
+}
+
 /// Lane v9-xfgate: the narrowed guard is only emitted for a variable with a bit that no unit writes (`xf_pays`): X in such a bit
 /// stays for the whole run, so the whole-variable test is wrong every time and the narrowed one right every time. A variable
 /// whose bits are all written keeps the single bitmap test (EH1 hiperf: the narrowed test of 2 435 such clusters took the branch

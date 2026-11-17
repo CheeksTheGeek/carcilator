@@ -399,6 +399,112 @@ struct FastCl {
 }
 
 thread_local! {
+    /// Lane v9-xfield2: the narrowed read ranges (`unit_reads_of`) of each top variable the unit being wrapped reads; absent: whole or unknown.
+    static XF_UNIT: std::cell::RefCell<HashMap<usize, Vec<(u64, u64)>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+thread_local! {
+    /// Lane v9-xfield2: the top definition and the bits of each of its variables some unit writes (the same set as `xf_written`), for the
+    /// entry guards of the unit wrappers (`dual_unit`).
+    static XF_WRITTEN: std::cell::RefCell<(Option<carc_ir::DefId>, HashMap<usize, Vec<(u64, u64)>>)> =
+        std::cell::RefCell::new((None, HashMap::new()));
+}
+
+/// The bits of each top variable some unit of the top definition writes (blocking or nonblocking).
+fn written_bits(an: &carc_analyze::Analysis, top_def: carc_ir::DefId) -> HashMap<usize, Vec<(u64, u64)>> {
+    let mut m: HashMap<usize, Vec<(u64, u64)>> = HashMap::new();
+    let da = &an.defs[top_def];
+    for un in da.units.iter() {
+        for set in [&un.writes, &un.writes_nba] {
+            for a in set.iter() {
+                if let carc_analyze::slots::SlotKind::Var(vv) = &da.slots.slots[a.slot].kind {
+                    m.entry(vv.index()).or_default().push((a.lo, a.hi));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// The entry test of a unit wrapper over the unknown plane of `v` (lane v9-xfield2, default on, `CARC_NO_XF2=1` off at generation time):
+/// the unit's fast body reads only the constant parts `ivs` of `v` (`XSpan::Bits`, exact: the fast body leaves nothing of `v` unread),
+/// and some bit of `v` outside them is never written, so the whole-variable bitmap bit is set for the whole run while those parts
+/// are known. LRM 6.8 / 11.4: a result is X only where an operand bit it depends on is X or Z. The test is `if <bit> != 0 { planes & mask }`:
+/// while the variable is clean (the common case) it is the one bitmap load, as before. `None`: keep the whole-variable test.
+fn xf2_entry_test(def: carc_ir::DefId, v: usize, qw: u32) -> Option<String> {
+    if std::env::var_os("CARC_NO_XF2").is_some() {
+        return None;
+    }
+    let ivs = XF_UNIT.with(|c| c.borrow().get(&v).cloned());
+    if std::env::var_os("CARC_XF2_LOG").is_some() {
+        eprintln!("XF2T v{v} ranges={ivs:?}");
+    }
+    let ivs = ivs?;
+    let ivs = &ivs[..];
+    if ivs.is_empty() {
+        return None;
+    }
+    // (the split fields `s.qx<v>` exist for the two-plane variables of the top definition that have a native field; the struct is
+    // emitted after the units, so `qsplit_w` does not know them yet)
+    let qw = u64::from(qw);
+    let bit = crate::fast::xb_test("s", v)?;
+    let words = qw.div_ceil(64) as usize;
+    let mut seen = vec![0u64; words];
+    let mut limbs = vec![0u64; words];
+    let mark = |m: &mut Vec<u64>, a: u64, b: u64| {
+        for x in a..b.min(qw) {
+            m[(x / 64) as usize] |= 1u64 << (x % 64);
+        }
+    };
+    for &(a, b) in ivs {
+        mark(&mut limbs, a, b);
+    }
+    seen.clone_from(&limbs);
+    let all = XF_WRITTEN.with(|c| {
+        let c = c.borrow();
+        if c.0 != Some(def) {
+            return false;
+        }
+        for &(a, b) in c.1.get(&v).map(Vec::as_slice).unwrap_or(&[]) {
+            mark(&mut seen, a, b);
+        }
+        true
+    });
+    if std::env::var_os("CARC_XF2_LOG").is_some() {
+        eprintln!("XF2V v{v} all={all}");
+    }
+    if !all && std::env::var_os("CARC_XFIELD_ALL").is_none() {
+        return None;
+    }
+    let covered = |m: &[u64]| m.iter().map(|l| u64::from(l.count_ones())).sum::<u64>();
+    if covered(&limbs) == 0 || covered(&limbs) >= qw {
+        return None;
+    }
+    if std::env::var_os("CARC_XFIELD_ALL").is_none() && covered(&seen) >= qw {
+        return None;
+    }
+    // (`CARC_XF2_UNSAFE=lowbit`, UNSOUND, for the reducer that proves the test matters: only the lowest read bit is tested)
+    if std::env::var("CARC_XF2_UNSAFE").is_ok_and(|x| x == "lowbit") {
+        let first = limbs.iter().position(|l| *l != 0)?;
+        let low = limbs[first] & limbs[first].wrapping_neg();
+        limbs.iter_mut().for_each(|l| *l = 0);
+        limbs[first] = low;
+    }
+    let plane = if qw <= u64::from(crate::fast::MAX_QUAD) {
+        format!("((s.qx{v} as u64) & {:#x}u64)", limbs[0])
+    } else {
+        let terms: Vec<String> = limbs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| **m != 0)
+            .map(|(i, m)| format!("(s.qx{v}[{i}] & {m:#x}u64)"))
+            .collect();
+        format!("({})", terms.join(" | "))
+    };
+    Some(format!("(if {bit} != 0 {{ {plane} }} else {{ 0u64 }})"))
+}
+
+thread_local! {
     /// `CARC_XSPEC_STATS=3` (lane v9-xdom, measurement only): the bitmap-bit tests of the top variables the unit being wrapped writes.
     static XS_OUT_TESTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -451,6 +557,8 @@ fn dual_unit(
     let mut ticks: Vec<usize> = Vec::new();
     // which of `tests` read the X-present bitmap (the guard `xn != 0 && ..` covers those); the others scan planes
     let mut bit_tests: BTreeSet<String> = BTreeSet::new();
+    // lane v9-xfield2: whole-variable bitmap test -> the field-grain test this wrapper uses instead (the recorded test stays the bit)
+    let mut xf2: HashMap<String, String> = HashMap::new();
     // `CARC_XSPEC_STATS=2`: per test the attribution tuple (field address, variable name, test)
     let mut attr: Vec<String> = Vec::new();
     for (pre, v, o) in rd {
@@ -564,7 +672,21 @@ fn dual_unit(
             if *o == def && pre == "s" && first.iter().any(|x| x.index() == *v) {
                 continue;
             }
-            if precise && qw > crate::fast::MAX_QUAD {
+            if std::env::var_os("CARC_XF2_LOG").is_some() {
+                eprintln!("XF2 {name} v{v} pre={pre} precise={precise} mine={mine:?} nfast={nfast}");
+            }
+            if precise
+                && pre == "s"
+                && nat_width(d, *o, vid).is_some()
+                && mine.iter().all(|x| matches!(x, crate::fast::XSpan::Bits(..)))
+                && let Some(t) = xf2_entry_test(*o, *v, qw)
+            {
+                if let Some(b) = crate::fast::xb_test(pre, *v) {
+                    xf2.insert(b, t.clone());
+                }
+                ts.push(t);
+            }
+            if ts.is_empty() && precise && qw > crate::fast::MAX_QUAD {
                 // the unknown limbs that cover the bits read
                 let k = qw.div_ceil(64) as u64;
                 let mut ranges: Vec<(u64, u64)> = mine
@@ -623,9 +745,18 @@ fn dual_unit(
                     "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t} != 0)",
                     d.defs[*o].name, d.defs[*o].vars[vid].name
                 ));
-                recs.push(((pre == "s").then_some(*v), t.clone(), ts_bit));
-                if ts_bit {
-                    bit_tests.insert(t.clone());
+                // a field-grain wrapper test is recorded as the whole-variable bit it refines (the clusters refine it themselves)
+                match xf2.iter().find(|(_, r)| **r == t) {
+                    Some((b, _)) => {
+                        recs.push((Some(*v), b.clone(), true));
+                        bit_tests.insert(b.clone());
+                    }
+                    None => {
+                        recs.push(((pre == "s").then_some(*v), t.clone(), ts_bit));
+                        if ts_bit {
+                            bit_tests.insert(t.clone());
+                        }
+                    }
                 }
                 tests.push(t);
             }
@@ -694,7 +825,9 @@ fn dual_unit(
         let mut rest: Vec<String> = Vec::new();
         let mut nb = 0usize;
         for (v, t, isbit) in recs.iter() {
-            if let Some(v) = v
+            if let Some(r) = xf2.get(t) {
+                rest.push(r.clone());
+            } else if let Some(v) = v
                 && *isbit
                 && crate::fast::xb_test("s", *v).as_ref() == Some(t)
                 && let Some((byte, mask)) = crate::fast::xb_byte_mask(*v)
@@ -2276,6 +2409,7 @@ fn plan_with(
     let mut kids: ChildMap = HashMap::new();
     walk(d, top, "s".into(), &mut insts, &mut kids)?;
     let top_def = d.insts[top].def;
+    XF_WRITTEN.with(|c| *c.borrow_mut() = (Some(top_def), written_bits(&an, top_def)));
     // The pointers of the static state to the `Value` cells of associative arrays (kernel storage,
     // see `fast::AssocMode::Static`), set on entry to every static evaluation: the `World` may
     // have moved since it was built.
@@ -2792,6 +2926,21 @@ fn plan_with(
                         let mut recs = Vec::new();
                         let slen = slow.len();
                         let slow_for_lazy = lazy.as_ref().map(|_| slow.clone());
+                        // lane v9-xfield2: the narrowed read ranges of each top variable the unit reads (`xf2_entry_test`)
+                        XF_UNIT.with(|c| {
+                            let mut m = c.borrow_mut();
+                            m.clear();
+                            if def == top_def {
+                                let da = &an.defs[def];
+                                for v in rd.iter().filter(|r| r.0 == "s").map(|r| r.1) {
+                                    if let UnitReads::Ranges(r) =
+                                        unit_reads_of(da, &da.units[uid], v, &cfwd)
+                                    {
+                                        m.insert(v, r.into_iter().map(|(a, b, _)| (a, b)).collect());
+                                    }
+                                }
+                            }
+                        });
                         let text = dual_unit(
                             d,
                             def,
@@ -2825,6 +2974,7 @@ fn plan_with(
                             ),
                             _ => text,
                         };
+                        XF_UNIT.with(|c| c.borrow_mut().clear());
                         dual_info.insert(
                             (di, ui),
                             DualRec {

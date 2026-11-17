@@ -7744,6 +7744,14 @@ fn plan_with(
         }
     }
     let any_skip = std::env::var_os("CARC_NO_ANY_SKIP").is_none();
+    let anyskip_free: usize = if std::env::var_os("CARC_NO_ANYSKIP_FREE").is_some() {
+        0
+    } else {
+        std::env::var("CARC_ANYSKIP_FREE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16)
+    };
     // `CARC_NO_UNIT_ANY=1` (generation time): one compare-and-mark per output of a unit's wrapper
     let wrap_any = std::env::var_os("CARC_NO_UNIT_ANY").is_none();
     let region_on = dirty_readers.is_some()
@@ -11548,7 +11556,14 @@ fn plan_with(
                     if need_xf {
                         conds.push("xf".to_string());
                     }
-                    if fixed.is_empty() && groups.len() > 1 {
+                    // v9-chgreg: a cluster whose marks are cheap (few words and groups) runs them every time: the
+                    // "nothing changed" branch is a coin flip on designs where about half the runs change something
+                    // (EH1: 59 %), and a mispredict costs more than the mark arithmetic. `CARC_ANYSKIP_FREE=<n>`: the
+                    // largest mark cost (words + groups + group parts) without the branch (default 16: EH1 dhry -6 %, EL2 -2 %,
+                    // BlackParrot cmark -4 %; unbounded costs E902 +3.5 %), 0 keeps the branch always.
+                    let mark_cost =
+                        keys.len() + groups.len() + groups.iter().map(|g| g.0.len()).sum::<usize>();
+                    if fixed.is_empty() && groups.len() > 1 && mark_cost > anyskip_free {
                         let tail = a.split_off(marks_at);
                         let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));
                     }

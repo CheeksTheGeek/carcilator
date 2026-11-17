@@ -202,6 +202,9 @@ required in four-state (LRM ch. 16) but run as dynamic kernel threads (481 dynam
 Only one assertion (`e203_exu_alu_muldiv`, `@(negedge clk) disable iff (~rst_n | flush_pulse)`, refused by the time-0 rule)
 is a hot thread (982 K activations, ~2 M notifies / 2 cmark it); bound -9.6 % instr / -5.6 % cycles, not landed exactly.
 Judge dynamic cost by activations/notifies (`CARC_RT_THDUMP`), not the census. The `crun` 4.3x needs its own analysis.
+**Integrator follow-up:** `--no-assert` (measurement only) E203 dhry 5000 it: 99.33 -> 79.32 G instr, 36.30 -> 26.71 G cycles: the
+472 static xchecker units cost 26 % of cycles (~30-40 instr each per clock: two `assert_ctl_get` queries, kill-counter compare
+and store, `Qn` red_xor/case_ne, attempt counter store; minimal = `qx != 0`). Without them E203 LRM ~1.03x Verilator. -> v9-sva2.
 
 ## 14. HammerBlade 2x1 amoadd (integrator, main 451e44dc binary, `+iterations=60000`)
 

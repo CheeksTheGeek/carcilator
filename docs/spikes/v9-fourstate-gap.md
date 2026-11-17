@@ -163,3 +163,13 @@ Pattern across BP, Vortex, Servant, EH1: **our two-state beats Verilator on BP (
 and ties on EH1 (1.03x)**; the four-state loss is (a) slow runs triggered by whole-variable X bits on wide variables
 with permanently-X fields (BP 30 %, Vortex 57 % of slow runs are unnecessary), (b) the cost of the slow path when X is
 real, (c) on X-light designs (EH1) cluster-run overhead and change-detect branches.
+
+## 10. XuanTie E906 (integrator, main 451e44dc, memcpy `+iterations=21000`)
+
+Verilator 976.9 G instr / 378.8 G cycles; ours `--two-state` **661.4 / 250.5 (0.66x)**; ours LRM 1208.9 / 552.7 (1.46x).
+LRM profile (3000 it): comb `dw` 61.3 + `dc` 6.5 + `u` 3.4 vs two-state `dc` 56.0 + `u` 1.8; clocked `shc` 16.7 + `cra` 11.6 +
+`crun` 11.1 vs `crun` 24.4 + `ccm` 1.4; X slow `shs` 15.9 + `u_s` 12.1 + `dc_x` 2.2 + `xflip` 1.9; **kernel 9.4 vs 1.6,
+static_eval 8.1 vs 4.1**. Cause of the kernel gap: the testbench watchdog (`tb.v` ~153, `#10; $finish` in a branch -> split
+unit) is `forced dynamic` in four-state only: `split unit u0_8 stays event-driven: Unsupported("four-state value in the
+static path (32 bits)")` -> 1.53 M notifies / 765 K extra activations per 1000 iterations vs 0 in two-state. Same in
+C906 and E902 (not C910). -> lane v9-split4.

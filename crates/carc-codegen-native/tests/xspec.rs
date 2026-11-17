@@ -5895,6 +5895,30 @@ fn readers_of_a_dynamic_array_element_test_the_element_not_the_array() {
     assert_eq!(chk(&off), 0, "CARC_NO_XARR_ELEM=1 still tests the element");
 }
 
+/// LRM 7.4.6 / 11.5.1 (lane v9-vx3): a part select of one element of a wide four-state array reads only the limbs the select covers,
+/// not a copy of the whole element. Native equals the interpreter with `CARC_XB_CHECK=1` through known, X-bit, unwritten and out-of-range
+/// elements and offsets (constant, straddling a limb, partly outside the element, run-time); the structural check is that the
+/// four-state bodies select from the element in place (`qsel::<..>(&..[p as usize], ..)`) with the rule and copy it (`from_field`) with
+/// `CARC_NO_QASEL=1`.
+#[test]
+fn a_part_select_of_a_wide_array_element_reads_only_its_limbs() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_array_slice", "as_on", &[]);
+    let off = run_with_switches("xspec_array_slice", "as_off", &[("CARC_NO_QASEL", "1")]);
+    let inplace = |s: &str| s.matches("qsel::<").filter(|_| true).count();
+    let copies = |s: &str| s.matches("::from_field(&").count();
+    assert!(
+        copies(&on) < copies(&off),
+        "the rule did not remove any whole-element copy ({} vs {})",
+        copies(&on),
+        copies(&off)
+    );
+    assert!(
+        inplace(&on) > inplace(&off),
+        "the rule did not add any in-place element select"
+    );
+}
+
 /// LRM 6.8 / 23.3.3 (lane v9-nvz): the net behind a never-written `output reg` / `output logic` port reads x (the variable's
 /// value), not z (an undriven net).
 fn xz_check(hier: bool) {

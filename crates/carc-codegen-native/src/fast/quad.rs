@@ -353,6 +353,17 @@ impl Fast<'_> {
     /// The operations of a body with four-state values (see the module doc).
     pub(super) fn emit_op_q(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         if let Op::Extract { value, lsb, width } = &vd.op
+            && let Some(p) = self.qasel.get(value).cloned()
+        {
+            // the select of an element of a wide two-plane array: only the limbs it covers are read (lane v9-vx3)
+            let mut l = self.resolve_rd(&p)?;
+            let (w, _, four) = self.qinfo(vid)?;
+            l.off = self.index_of(*lsb)?;
+            l.w = *width;
+            let e = self.place_q(&l, w, four)?;
+            return self.setq(vid, &e);
+        }
+        if let Op::Extract { value, lsb, width } = &vd.op
             && (self.qsel.contains_key(value) || self.qsel1.contains_key(value))
         {
             return self.emit_qsel(vid, *value, *lsb, *width);

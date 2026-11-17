@@ -1877,6 +1877,10 @@ impl<W> Kernel<W> {
         if let Some(f) = self.mature_viol {
             f(self);
         }
+        // runs at every time step and almost never has anything to report
+        if self.viol.is_empty() {
+            return;
+        }
         // reported in source order (stable), whatever order the processes ran in
         let mut v = std::mem::take(&mut self.viol);
         v.sort_by(|a, b| (&a.1, a.2).cmp(&(&b.1, b.2)));

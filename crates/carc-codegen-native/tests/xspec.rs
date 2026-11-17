@@ -6191,6 +6191,38 @@ fn cheap_cluster_marks_skip_the_nothing_changed_branch_and_equal_the_interpreter
     );
 }
 
+/// Lane v9-cmp: the compare and marks of a cluster are repeated inside its slow (X) branch, so the fast path has no join with the
+/// slow call's flags; native equals the interpreter with the repeat and with `CARC_NO_XTAIL=1`, and the default source holds more copies
+/// of the compare.
+#[test]
+fn slow_branch_repeats_the_cluster_tail_and_equals_the_interpreter() {
+    let _env = env_lock();
+    let name = "xspec_region_x";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_XTAIL", "1") };
+    let got_off = run_generated(&d, "xspec_region_x_noxt");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_XTAIL");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (switch off) differs");
+    let copies = |t: &str| t.matches("let rm0 =").count();
+    assert!(
+        copies(&on) > copies(&off),
+        "the default repeated no compare in a slow branch ({} vs {} with the switch)",
+        copies(&on),
+        copies(&off)
+    );
+}
+
 /// lane v9-gnet2: the unroller forwards the constant-index element stores of an unpacked array to the later loads of the same element and
 /// drops the stores to elements nothing reads (the `temp_array` / `input_array` of NVDLA's carry-save tree: the loads of elements the
 /// body never stores to were X for the whole run and kept the unit off its fast body). Native equals the interpreter with `CARC_XB_CHECK=1`

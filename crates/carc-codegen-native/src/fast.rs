@@ -9914,7 +9914,11 @@ impl<'a> Fast<'a> {
         for v in &b1.ops {
             self.emit_op(*v, &body.values[*v])?;
         }
-        let toggle = std::mem::take(&mut self.out);
+        let mut toggle = std::mem::take(&mut self.out);
+        // the toggle's one write (checked above) applies in place when the kernel would apply it at once (`Kernel::nba_t_tick`)
+        if toggle.matches("k.nba_t(").count() == 1 {
+            toggle = toggle.replace("k.nba_t(", "k.nba_t_tick(w, ");
+        }
         if let Some(r) = real {
             return Ok(Some(format!(
                 "fn tkp{pid}() -> u64 {{\n(f64::from_bits({:#x}u64) * {tf}u64 as f64).round().max(0.0) as u64\n}}\n\nfn tk{pid}(w: &mut World, k: &mut Kernel<World>) {{\n{decl}{toggle}}}\n\n",

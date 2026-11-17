@@ -2967,6 +2967,28 @@ impl<W> Kernel<W> {
         self.nba.push_back(Item::WriteT(f, v, lsb));
     }
 
+    /// [`Kernel::nba_t`] for the one write of a lone clock generator's toggle (`tk<pid>` has no other store): when the
+    /// slot path of [`Kernel::run_inner`] would apply it at once (nothing runs before the NBA region, nothing queued
+    /// before it) the write is applied here, in the toggle, without the slot round trip and the indirect call. Every
+    /// other case is `nba_t` unchanged.
+    #[inline(always)]
+    pub fn nba_t_tick(&mut self, w: &mut W, f: WriteT<W>, v: u128, lsb: i64) {
+        if self.in_tick
+            && self.tick_slot.is_none()
+            && self.nba.is_empty()
+            && self.comb.is_empty()
+            && self.comb_late.is_empty()
+            && self.active.is_empty()
+            && self.inactive.is_empty()
+            && !self.static_dirty
+            && !matches!(self.status, Some(Exit::Error(_)))
+        {
+            f(w, self, v, lsb);
+            return;
+        }
+        self.nba_t(f, v, lsb);
+    }
+
     /// A non-blocking write with a delay.
     pub fn nba_after(&mut self, ticks: u64, f: WriteFn<W>) {
         if ticks == 0 {
@@ -3347,6 +3369,19 @@ impl<W> Kernel<W> {
             f(x);
         }
         self.dirty_vars.clear();
+    }
+
+    /// [`Kernel::drain_dirty`] for arms that call into the kernel (`f` gets it): the inputs stored before the call run, in store
+    /// order; one an arm stores waits for the next call, as it did when the list was taken out.
+    #[inline(always)]
+    pub fn drain_dirty_k(&mut self, mut f: impl FnMut(&mut Self, u32)) {
+        let n = self.dirty_vars.len();
+        for i in 0..n {
+            let x = self.dirty_vars[i];
+            self.dirty_seen[x as usize] = false;
+            f(self, x);
+        }
+        self.dirty_vars.drain(..n);
     }
 
     /// Is an active-region item (a woken thread, a comb process) queued?

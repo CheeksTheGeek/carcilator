@@ -9992,8 +9992,8 @@ impl<'a> Fast<'a> {
             .map(|(n, _, _)| format!("w.f{pid}.{n} = {n}; "))
             .collect();
         // A split process starts where the kernel resumes it. What the static part had in scope
-        // is re-created: only constants are (anything live across the suspension keeps the unit
-        // event-driven).
+        // is re-created: only constants are, two-plane ones too (`emit_op` assigns the spilled `Qn`; anything else live
+        // across the suspension keeps the unit event-driven).
         let mut cont_pre = String::new();
         if cfg.split {
             if !body.locals.is_empty() {
@@ -10002,7 +10002,7 @@ impl<'a> Fast<'a> {
             for i in &spilled {
                 let id = ValueId::new(*i);
                 let vd = &body.values[id];
-                if !matches!(vd.op, Op::Const(_)) || self.is_q(id) {
+                if !matches!(vd.op, Op::Const(_)) {
                     return unsup("split unit with a value live across a suspension");
                 }
                 let saved = std::mem::take(&mut self.out);

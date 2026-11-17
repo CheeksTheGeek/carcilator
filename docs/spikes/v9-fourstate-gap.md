@@ -247,3 +247,11 @@ Vortex 2.25 vs 0.01 above); EH1 0.02 vs 0.00 (not fetch-bound). -> v9-bpfoot (sl
 sweep4 (c2489ccd, pre-sva2) vs start of day: BP dhry 3.05 -> 2.31, cmark 2.55 -> 1.87; Vortex 2.6-2.7 -> 2.2-2.3; EH2 dhry_mt 1.80 -> 1.47;
 HB 1.60 -> 1.46; E203 1.50 -> 1.38 (sva2 -17 % not included); C906 memcpy 1.94 -> 1.36; Servant 1.52 -> 1.31; OP 1.46 -> 1.29; EH1 1.54 -> 1.28;
 E906 1.76 -> 1.26; wins: C906 cmark 0.94, OP fib/token 0.80-0.81, EH2 cmark_iccm_mt 1.00.
+
+## 18. Executed footprint of BlackParrot (v9-fastfoot LBR, 1 iteration) and the two footprint negatives
+
+Fast path LRM 1013 KB (comb `dw` 601 + `dc` 129 + `u0_f` 48, `crun` 204, `ccm` 31) vs two-state 756 KB; slow path ~480 KB (`dc_x` 315, `u_s`
+116); ~1.9 MB executed per iteration vs 1 MB L2 (two-state fits). Fast-path unit logic is identical (639 vs 648 KB); the +257 KB is spread
+(change marks 70 KB, `xl` guards 30, flags 28, doubled cluster count). v9-bpfoot (more sharing/outlining: fills up, +4-7 % cycles) and
+v9-fastfoot (crun prologue LICM, pq push, outline/inline knobs: +1-3 %) negative. Remaining structural lever: one form for X-hot
+clusters (v9-xhot, running) to remove the duplicated executed copy.

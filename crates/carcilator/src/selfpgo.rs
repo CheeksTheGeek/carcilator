@@ -9,6 +9,10 @@
 //! `-C profile-use`. The generated source is the same both times, so the simulation output is the same; only the
 //! layout, inlining and hot/cold placement change.
 //!
+//! A model is run at build time, so a design that can have effects outside the simulation (`$system`, DPI, VPI, file or
+//! waveform output: [`side_effect`]) is never trained. The run happens in a private scratch directory with a minimal
+//! environment (see [`train`]).
+//!
 //! Default on for designs whose generated source is at least [`MIN_SOURCE_BYTES`] (a smaller model fits the caches and
 //! the second build is pure cost). `--no-self-profile` / `CARC_NO_SELF_PROFILE=1` switch it off. Every failure (no
 //! `llvm-profdata`, a training run that crashes or leaves no profile, a failing profile build) falls back to the
@@ -16,8 +20,7 @@
 //! `CARC_RUSTC_PGO_USE` or `profile-` flag in `RUSTFLAGS` wins and turns the self-profile off.
 //!
 //! The training run is bounded by wall time: the instrumented model's `carcilator_rt::selfprofile::arm` watchdog calls
-//! `exit(0)` after `CARC_SELF_PROFILE_SECS` seconds so that the profile writer runs; the build also kills the child at
-//! twice the budget plus a grace period. The same profile with the same generated code gives the same binary.
+//! `exit(0)` after `CARC_SELF_PROFILE_SECS` seconds so that the profile writer runs; the build also kills the child 30 s after the budget. The same profile with the same generated code gives the same binary.
 
 use crate::options::Options;
 use std::path::{Path, PathBuf};
@@ -60,7 +63,11 @@ pub(crate) struct Plan {
 
 /// Why the self-profile does not run, or the plan when it does. `Err(None)` is the silent "off" (switch, own PGO flags,
 /// small design); `Err(Some(why))` is worth a line on stderr.
-pub(crate) fn plan(opts: &Options, ws: &Path) -> Result<Plan, Option<String>> {
+pub(crate) fn plan(
+    opts: &Options,
+    d: &carc_ir::Design,
+    ws: &Path,
+) -> Result<Plan, Option<String>> {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     if opts.flag_set("self-profile") == Some(false) || env("CARC_NO_SELF_PROFILE").is_some() {
         return Err(None);
@@ -72,6 +79,11 @@ pub(crate) fn plan(opts: &Options, ws: &Path) -> Result<Plan, Option<String>> {
         || rustflags.contains("profile-use")
     {
         return Err(None);
+    }
+    if let Some(why) = side_effect(opts, d) {
+        return Err(Some(format!(
+            "{why}, so the training simulation is not run at build time"
+        )));
     }
     let min = env("CARC_SELF_PROFILE_MIN_BYTES")
         .and_then(|v| v.parse::<u64>().ok())
@@ -88,12 +100,55 @@ pub(crate) fn plan(opts: &Options, ws: &Path) -> Result<Plan, Option<String>> {
     .find_map(|v| v.parse::<f64>().ok())
     .filter(|s| s.is_finite() && *s > 0.0)
     .unwrap_or(DEFAULT_SECS);
-    let args = opts
-        .string("self-profile-args")
+    let args = Some(opts.string("self-profile-args").to_owned())
+        .filter(|v| !v.is_empty())
+        .or_else(|| env("CARC_SELF_PROFILE_ARGS"))
+        .unwrap_or_default()
         .split_whitespace()
         .map(str::to_owned)
         .collect();
     Ok(Plan { args, secs })
+}
+
+/// Why the training run of `d` could have a side effect outside the simulation (or `None`): a `$system`, DPI imports or
+/// exports, inline C, VPI/PLI (`--vpi`, user system tasks), or a file-opening / file-writing / memory-writing / dump
+/// system task (`$fopen`, `$fwrite`/`$fdisplay` to a handle, `$writemem*`, `$dumpfile`/`$dumpvars`/`$fdumpvars`). Decided
+/// on the elaborated design, conservatively: any `$fopen` counts, whatever its mode.
+pub(crate) fn side_effect(opts: &Options, d: &carc_ir::Design) -> Option<&'static str> {
+    use carc_ir::{Op, SysFn};
+    if !d.imports.is_empty() || !d.exports.is_empty() {
+        return Some("the design uses DPI");
+    }
+    if !d.inline_c.is_empty() {
+        return Some("the design uses inline C");
+    }
+    if opts.flag("vpi") || !d.systf.is_empty() {
+        return Some("the design uses VPI/PLI");
+    }
+    let find = |b: &carc_ir::Body| -> Option<&'static str> {
+        b.values.iter().find_map(|v| match &v.op {
+            Op::Dpi(..) | Op::DpiCall { .. } => Some("the design uses DPI"),
+            Op::SysCall(f, _) => match f {
+                SysFn::System => Some("the design runs $system"),
+                SysFn::Fopen => Some("the design opens files ($fopen)"),
+                SysFn::Display { fd: true, .. } => Some("the design writes to file handles"),
+                SysFn::WriteMem { .. } => Some("the design writes memory files ($writemem)"),
+                SysFn::DumpFile
+                | SysFn::DumpVars { .. }
+                | SysFn::DumpCtl(_)
+                | SysFn::DumpPorts { .. }
+                | SysFn::DumpPortsCtl { .. } => Some("the design dumps waveforms"),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    d.defs
+        .iter()
+        .flat_map(|x| x.bodies.iter())
+        .chain(d.packages.iter().flat_map(|x| x.bodies.iter()))
+        .chain(d.classes.iter().flat_map(|x| x.bodies.iter()))
+        .find_map(find)
 }
 
 /// Bytes of Rust source of the generated workspace.
@@ -168,30 +223,61 @@ fn side_dir(target: &Path) -> PathBuf {
     target.with_file_name(n)
 }
 
-/// A scratch working directory for the training run: the current directory's entries as symlinks, so that the testbench
-/// finds its relative input files (`$readmemh`, a program image) while the files it creates land in the scratch.
+/// Largest file and total size copied into the training directory.
+const COPY_FILE_MAX: u64 = 64 << 20;
+const COPY_TOTAL_MAX: u64 = 256 << 20;
+
+/// A fresh private working directory for the training run. The regular files of the current directory (a program image
+/// or memory file the testbench reads by a relative name) are COPIED into it, so nothing the model does reaches the
+/// user's files; sub-directories, the output directory and anything over the size caps are not copied.
 fn scratch_cwd(dir: &Path, skip: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
     let cwd = dir.join("run");
-    std::fs::create_dir_all(&cwd)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&cwd)?;
+    let mut total = 0;
     if let Ok(here) = std::env::current_dir()
         && let Ok(rd) = std::fs::read_dir(&here)
     {
         for e in rd.flatten() {
             let p = e.path();
-            if std::fs::canonicalize(&p).is_ok_and(|c| c.starts_with(skip) || c.starts_with(dir)) {
+            // `metadata` follows links: a link to a regular file is copied as that file
+            let Ok(m) = std::fs::metadata(&p) else {
+                continue;
+            };
+            if !m.is_file()
+                || m.len() > COPY_FILE_MAX
+                || total + m.len() > COPY_TOTAL_MAX
+                || std::fs::canonicalize(&p).is_ok_and(|c| c.starts_with(skip))
+            {
                 continue;
             }
-            let _ = std::os::unix::fs::symlink(&p, cwd.join(e.file_name()));
+            if std::fs::copy(&p, cwd.join(e.file_name())).is_ok() {
+                total += m.len();
+            }
         }
     }
     Ok(cwd)
 }
 
-/// Run the instrumented model `exe` for the plan's budget in `cwd` with the raw profiles going to `raw`.
+/// Run the instrumented model `exe` for the plan's budget in the private directory `cwd`, with the raw profiles going to
+/// `raw`. The child gets a minimal environment (`PATH`, `HOME` = `cwd`, the profile file and the budget), no stdin, its
+/// output discarded, a cap on the size of any file it writes (`ulimit -f`, 4 GB) and a hard wall-time limit.
 fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<Duration, String> {
-    let mut child = Command::new(exe)
+    let mut child = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("ulimit -f 4194304 2>/dev/null; exec \"$0\" \"$@\"")
+        .arg(exe)
         .args(&plan.args)
         .current_dir(cwd)
+        .env_clear()
+        .env(
+            "PATH",
+            std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+        )
+        .env("HOME", cwd)
         .env("CARC_SELF_PROFILE_SECS", plan.secs.to_string())
         .env("LLVM_PROFILE_FILE", raw.join("p-%p.profraw"))
         .stdin(Stdio::null())
@@ -200,7 +286,7 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<Duration, St
         .spawn()
         .map_err(|e| format!("cannot run the instrumented model: {e}"))?;
     let t0 = Instant::now();
-    let hard = Duration::from_secs_f64(plan.secs * 2.0 + 60.0);
+    let hard = Duration::from_secs_f64(plan.secs + 30.0);
     loop {
         match child.try_wait() {
             Ok(Some(st)) => {

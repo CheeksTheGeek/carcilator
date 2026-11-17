@@ -1320,7 +1320,7 @@ fn native_flow(
     let jobs = opts.build_jobs_given.then_some(opts.build_jobs);
     // build-time self-profile (`selfpgo`): instrumented build, short training run, profile-guided build; any failure falls
     // back to the normal build below
-    let profiled = match crate::selfpgo::plan(opts, &report.workspace) {
+    let profiled = match crate::selfpgo::plan(opts, renamed.as_ref().unwrap_or(d), &report.workspace) {
         Ok(plan) => crate::selfpgo::run(
             &plan,
             &target,

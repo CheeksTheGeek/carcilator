@@ -5169,6 +5169,25 @@ fn the_clocked_arms_of_instances_of_one_module_are_one_function() {
     let off = last_source();
     unsafe {
         std::env::remove_var("CARC_NO_SSHARE_ARMS");
+        std::env::set_var("CARC_NO_ARMEH_SSHARE", "1");
+    }
+    let got_armeh_off = run_generated(&d, "xspec_sshare_arms_armeh_off");
+    let arms_off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_ARMEH_SSHARE");
+        // the distinct-bytes rule instead of the size rule, forced on by a tiny threshold
+        std::env::remove_var("CARC_SSHARE_MIN");
+        std::env::set_var("CARC_SSHARE_FP_MIN", "1");
+    }
+    let _ = run_generated(&d, "xspec_sshare_arms_gated");
+    let gated = last_source();
+    unsafe { std::env::set_var("CARC_SSHARE_ARMS_MIN", "0") };
+    let _ = run_generated(&d, "xspec_sshare_arms_ungated");
+    let ungated = last_source();
+    unsafe {
+        std::env::remove_var("CARC_SSHARE_ARMS_MIN");
+        std::env::remove_var("CARC_SSHARE_FP_MIN");
+        std::env::set_var("CARC_SSHARE_MIN", "0");
         std::env::set_var("CARC_SSHARE_UNSAFE", "1");
     }
     let got_bad = run_generated(&d, "xspec_sshare_arms_bad");
@@ -5200,6 +5219,19 @@ fn the_clocked_arms_of_instances_of_one_module_are_one_function() {
         0,
         "switch off keeps one body per arm"
     );
+    // lane v9-armeh: the tables' indices carry their bound (the cmov masks are `sshare::tests::a_shared_arm_has_unchecked_indices_and_cmov_masks`)
+    assert!(
+        on.contains("native::quad::ix(s."),
+        "shared arms without the bound-known indices"
+    );
+    assert!(
+        !arms_off.contains("native::quad::ix(s.") && !arms_off.contains("native::quad::msel(ch"),
+        "CARC_NO_ARMEH_SSHARE keeps the checked indices and the branching masks"
+    );
+    assert_eq!(want, got_armeh_off, "{name}: native (armeh off) differs");
+    // lane v9-armeh: by the distinct-bytes rule an X-light design keeps its arms unshared unless CARC_SSHARE_ARMS_MIN=0
+    assert_eq!(gated.matches("pub fn shc").count(), 0, "arms gate");
+    assert!(ungated.matches("pub fn shc").count() >= 1, "arms gate off");
     assert_ne!(
         want, got_bad,
         "arms that pass the wrong instance's tables must change the result"

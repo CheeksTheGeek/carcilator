@@ -53,6 +53,29 @@ use std::fmt::Write as _;
 /// that must stay on, with the same value as EH1 asic (0.69 MB, off).
 pub(crate) const MIN_UNIQUE_BYTES: usize = 4_860_000;
 
+/// Distinct bytes of four-state body source ([`Footprint::s_unique`]) from which the clocked arms `cra<w>_<b>` are shared too
+/// (`CARC_SSHARE_ARMS_MIN=<bytes>`, `0` = whenever the pass is on; lane v9-armeh).
+///
+/// A shared arm pays the table loads, an indirect call per slow-path unit and bounds-checked table indices on every run, and its branches
+/// (reset tests, change tests) are one set for every instance, so their outcomes alias in the predictor. It pays back when the executed code
+/// outgrows the L2: XuanTie-C906 memcpy (`s_unique` 12.3 MB) 8.50 -> 8.86 G cycles without it (+4 %, instructions -8 %); VeeR-EH2 default dhry
+/// (8.06 MB, X-light, hot arms of a few units) goes the other way: 32.67 G cycles shared -> 29.78 G unshared (-8.8 %, instructions -2.0 %,
+/// branch misses -23 %). `s_unique` of EH2 asic is 8.78 MB, so the threshold sits in the gap to C906 (`docs/spikes/v9-armeh.md`).
+pub(crate) const ARMS_MIN_UNIQUE_BYTES: usize = 10_500_000;
+
+/// Are the clocked arms shared for this decision? Only when the pass is on by the distinct-bytes rule and that quantity reaches
+/// [`ARMS_MIN_UNIQUE_BYTES`]; the old size rule (`CARC_SSHARE_MIN`) keeps them.
+pub(crate) fn arms_take_pass(d: &Decision) -> bool {
+    if d.name != "distinct four-state body bytes" {
+        return true;
+    }
+    let min: usize = std::env::var("CARC_SSHARE_ARMS_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(ARMS_MIN_UNIQUE_BYTES);
+    d.quantity >= min
+}
+
 /// Generated source size from which the pass applies when the old size rule is asked for (`CARC_SSHARE_MIN=<bytes>`, e.g. `0` forces the pass).
 #[cfg(test)]
 pub(crate) const MIN_BYTES: usize = 49_000_000;
@@ -361,6 +384,50 @@ fn field_types(src: &str) -> HashMap<String, HashMap<String, String>> {
     out
 }
 
+/// `CARC_NO_ARMEH_SSHARE=1` (generation time): the shared clocked arms keep the checked table indices and the branching mask test.
+fn no_armeh() -> bool {
+    std::env::var_os("CARC_NO_ARMEH_SSHARE").is_some()
+}
+
+/// The index `sh_t[i]` into the array `s.<a>` of a shared clocked arm, with the bound the generator knows (the table is built from the
+/// same arrays, so an entry is always inside) handed to LLVM: no bounds check and no panic path per dirty/clock/bitmap word
+/// (lane v9-armeh; `CARC_NO_ARMEH_SSHARE=1` restores `sh_t[i] as usize`).
+fn arm_ix(a: &str, i: usize) -> String {
+    if no_armeh() {
+        format!("(sh_t[{i}] as usize)")
+    } else {
+        format!("carcilator_rt::native::quad::ix(s.{a}.len(), sh_t[{i}])")
+    }
+}
+
+/// `ch & (sh_k[N] as u64)` -> `msel(ch, (sh_k[N] as u64))`: the dirty-mark mask of a changed target as a conditional move. LLVM turns
+/// the `and` with a loaded mask into a branch around the load (a data-dependent branch per output in the shared arm; the unshared arm
+/// with an immediate mask is branchless).
+fn msel_text(text: &str) -> String {
+    const PAT: &str = "ch & (sh_k[";
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut rest = text;
+    while let Some(p) = rest.find(PAT) {
+        let after = &rest[p + PAT.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let tail = &after[digits..];
+        if digits > 0 && tail.starts_with("] as u64)") {
+            out.push_str(&rest[..p]);
+            let _ = write!(
+                out,
+                "carcilator_rt::native::quad::msel(ch, (sh_k[{}] as u64))",
+                &after[..digits]
+            );
+            rest = &tail["] as u64)".len()..];
+        } else {
+            out.push_str(&rest[..p + PAT.len()]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A body after the renaming: the text of the shared function and what the unit supplies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Norm {
@@ -609,7 +676,7 @@ fn normalise(
                     {
                         let i1 = idx.len();
                         idx.push(txt(k + 4).to_string());
-                        repl[sig[k + 4]] = Some(format!("(sh_t[{i1}] as usize)"));
+                        repl[sig[k + 4]] = Some(arm_ix(a, i1));
                         k += 6;
                         continue;
                     }
@@ -642,7 +709,7 @@ fn normalise(
                 {
                     let i1 = idx.len();
                     idx.push(txt(k + 7).to_string());
-                    repl[sig[k + 7]] = Some(format!("(sh_t[{i1}] as usize)"));
+                    repl[sig[k + 7]] = Some(arm_ix("xb", i1));
                     k += 8;
                     continue;
                 }
@@ -810,6 +877,11 @@ fn normalise(
             (None, _) => text.push_str(t.text),
         }
     }
+    let text = if ext && table && !no_armeh() {
+        msel_text(&text)
+    } else {
+        text
+    };
     // the prologue: the pointers of the fields (`tyname` is the state struct the body works on)
     let mut pro = String::new();
     if table && !places.is_empty() {
@@ -1627,6 +1699,42 @@ pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
         );
         // a string is not handled
         assert!(normalise("let a = \"x\";", "D0", &f, true, true, false).is_none());
+    }
+
+    /// Lane v9-armeh: the clocked arms are shared from the footprint of C906 (12.3 MB), not of EH2 (8.1 MB default, 8.8 MB asic); the old size
+    /// rule keeps them.
+    #[test]
+    fn the_arms_rule_follows_the_measured_designs() {
+        let d = |q| Decision {
+            on: true,
+            quantity: q,
+            name: "distinct four-state body bytes",
+            threshold: MIN_UNIQUE_BYTES,
+        };
+        assert!(!arms_take_pass(&d(8_057_277)), "EH2 default");
+        assert!(!arms_take_pass(&d(8_780_000)), "EH2 asic");
+        assert!(arms_take_pass(&d(12_285_287)), "C906");
+        let size = Decision {
+            name: "source bytes (CARC_SSHARE_MIN)",
+            ..d(1)
+        };
+        assert!(arms_take_pass(&size));
+    }
+
+    /// The tables of a shared arm: a bound-known index and a conditional-move mask.
+    #[test]
+    fn a_shared_arm_has_unchecked_indices_and_cmov_masks() {
+        let t = msel_text(
+            "s.dm[1] |= ch & (sh_k[5] as u64); x = ch & (sh_k[x] as u64); y = ch & (sh_k[12] as u64);",
+        );
+        assert_eq!(
+            t,
+            "s.dm[1] |= carcilator_rt::native::quad::msel(ch, (sh_k[5] as u64)); x = ch & (sh_k[x] as u64); y = carcilator_rt::native::quad::msel(ch, (sh_k[12] as u64));"
+        );
+        assert_eq!(
+            arm_ix("dm", 3),
+            "carcilator_rt::native::quad::ix(s.dm.len(), sh_t[3])"
+        );
     }
 
     /// The `s_unique` of the measured designs (`CARC_NATIVE_LOG=1` of a gen-only run, table in [`MIN_UNIQUE_BYTES`]): the pass pays from Vortex mini up

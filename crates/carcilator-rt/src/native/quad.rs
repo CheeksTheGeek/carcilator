@@ -829,6 +829,22 @@ pub fn xh(b: bool) -> bool {
     }
 }
 
+/// The index `i` of an array of `len` words, known to be inside it (the generator's tables are built from the arrays): the bounds check
+/// and its panic path fold away (the shared clocked arms, lane v9-armeh).
+#[inline(always)]
+pub fn ix(len: usize, i: u32) -> usize {
+    let i = i as usize;
+    // SAFETY: the tables of the shared arms hold the indices of the unshared text, which the bounds check of the generated source accepts.
+    unsafe { core::hint::assert_unchecked(i < len) };
+    i
+}
+
+/// `mask` when `ch` is not zero, else 0, as a conditional move (an unpredictable change test).
+#[inline(always)]
+pub fn msel(ch: u64, mask: u64) -> u64 {
+    core::hint::select_unpredictable(ch != 0, mask, 0)
+}
+
 /// `b`, hinted as the rare outcome: the code of the `true` side is laid out away from the hot path, so the
 /// common outcome of an X-present test is a fall-through (a taken branch per test site breaks instruction
 /// prefetch and overflowed the branch predictor on EL2).

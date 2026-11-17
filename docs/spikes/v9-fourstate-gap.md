@@ -197,3 +197,16 @@ Profile (5000 it): `crun` 22.8 vs 5.3 G, kernel 8.6 vs 2.6, comb 48.3 vs 41.0, X
 concurrent assertions (`assert property (@(posedge clk) ((^(i_dat)) !== 1'bx)) else $fatal`) -- folded away in two-state,
 required in four-state (LRM ch. 16) but run as dynamic kernel threads (481 dynamic units, 2.54 M notifies / 2000 it vs 41 K).
 -> lane v9-sva1 (single-cycle concurrent assertions as static clocked units). Verilator's RTLMeter build does not check them.
+
+## 14. HammerBlade 2x1 amoadd (integrator, main 451e44dc binary, `+iterations=60000`)
+
+Verilator 409.8 G instr / 152.4 G cycles; ours `--two-state` **292.3 / 107.1 (0.70x)**; ours LRM 459.0 / 225.6 (1.48x).
+LRM stdout differs from Verilator only by `bsg_tag_master` entering its error state on X after reset (its own message:
+"run gate-level netlist to avoid sim/synth mismatch") and so not printing the header lines -- LRM four-state behaviour;
+post-hook passes. Profile (10000 it): X slow `dc_x` 9.0 + `u_s` 5.7 = 14.7 G (19 %); comb fast 23.2 vs 20.0; `static_eval`
+4.1 vs 0.8; clocked 10.5 vs 5.9; kernel 10.0 vs 11.8 (same dynamic units both modes: LatchGlitch 79, Timed 25,
+SideEffectsInComb 20; ~3.6 M notifies / 3000 it in both).
+
+**Summary of the per-design analysis (sections 2-14):** ours `--two-state` vs Verilator: Servant 0.64x, E906 0.66x,
+HammerBlade 0.70x, E203 0.76x, Vortex 0.81x, EH2 0.83x, BP 0.95x, EH1 1.03x. The engine wins; every remaining loss is
+four-state overhead.

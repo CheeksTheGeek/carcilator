@@ -56,6 +56,9 @@ def do(cfg):
     tests = {r["test"]: r for r in recs if r.get("stage") == "native" and "test" in r}
     od = f"{B}/run/{d}/{c}"; comp = f"{WORK}/{d}/{c}/compile-0"
     ferr = None
+    try:  # how the build trained (or why it did not): the self-profile line of the build log, kept in every row
+        train = next((x.strip()[:200] for x in open(f"{od}/native.build.log", errors="replace") if "self-profile" in x), "no self-profile line")
+    except OSError: train = "no build log"
     if bld.get("status") != "pass":
         try:
             lg = open(f"{od}/native.build.log", errors="replace").read().splitlines()
@@ -68,7 +71,7 @@ def do(cfg):
         el = r.get("ver_exec") or 0
         trun = max(120, RUN_MULT * el)
         row = dict(design=d, cfg=c, test=t, status=r["status"], detail=r.get("detail", ""), build=bld.get("status"), first_error=ferr, build_wall=bld.get("wall"),
-                   ours_cpu_s=r.get("cpu"), ver_cpu_s=r.get("ver_cpu"), ver_elapsed=el, load=load)
+                   ours_cpu_s=r.get("cpu"), ver_cpu_s=r.get("ver_cpu"), ver_elapsed=el, load=load, train=train)
         pd = f"{L}/pf/{d}_{c}"; os.makedirs(pd, exist_ok=True)
         if r["status"] != "skipped" and os.path.isdir(cdir):
             vexe = f"{comp}/obj_dir/Vsim"

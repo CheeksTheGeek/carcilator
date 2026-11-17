@@ -6256,3 +6256,39 @@ fn constants_with_x_and_z_leave_the_fast_body_at_their_use() {
         }
     }
 }
+
+/// Lane v9-qbody: the four-state branch of a clocked arm snapshots and compares both planes of a narrow two-plane output unconditionally
+/// (no X-present bitmap test around the unknown plane). Native equals the interpreter with the bitmap verified (`CARC_XB_CHECK`) on the
+/// reducers whose arm outputs gain, lose and move X bits (`xarm`, `xarm_self`), with and without `CARC_NO_QWRAP2=1` (generation time),
+/// whose sources differ: the gated `bg<N>` snapshot is gone with the rule on.
+#[test]
+fn four_state_arms_compare_both_planes_of_narrow_outputs_unconditionally() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_QWRAP2");
+    }
+    for name in ["xarm", "xarm_self"] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_qw2"));
+        let src_on = last_source();
+        assert_eq!(want, got, "{name}: native differs from the interpreter");
+        unsafe { std::env::set_var("CARC_NO_QWRAP2", "1") };
+        let off = run_generated(&d, &format!("{name}_qw2_off"));
+        let src_off = last_source();
+        unsafe { std::env::remove_var("CARC_NO_QWRAP2") };
+        assert_eq!(
+            want, off,
+            "{name}: native with CARC_NO_QWRAP2=1 differs from the interpreter"
+        );
+        assert!(
+            src_on.matches("let bg").count() < src_off.matches("let bg").count(),
+            "{name}: the gated snapshots are still there with the rule on"
+        );
+        assert!(got.1.contains('x'), "{name}: no X in the output");
+    }
+    unsafe { std::env::remove_var("CARC_XB_CHECK") };
+}

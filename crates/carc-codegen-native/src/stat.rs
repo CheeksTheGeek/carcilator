@@ -7291,9 +7291,14 @@ fn plan_with(
             && crate::fast::xb_byte_mask(v).is_some()
             && fast_marks.borrow().contains(&v)
     };
+    // (lane v9-qbody, `CARC_NO_QWRAP2=1` off) narrow two-plane outputs: snapshot and compare both planes unconditionally
+    let qwrap2 = std::env::var_os("CARC_NO_QWRAP2").is_none();
     let wrap_snap = |v: usize| -> String {
         if wrap_w(v) || (wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get())) {
             format!("let bq{v} = s.qv{v}; ")
+        } else if wrap_q(v) && qwrap2 {
+            // v9-qbody: a narrow plane is read whole (a zero plane when the bit is clear, so no test of the bitmap)
+            format!("let bq{v} = s.qv{v}; let bx{v} = s.qx{v}; ")
         } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();
             format!(
@@ -7308,6 +7313,8 @@ fn plan_with(
             format!("carcilator_rt::native::track::ne_all(&s.qv{v}, &bq{v})")
         } else if wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get()) {
             format!("(s.qv{v} != bq{v})")
+        } else if wrap_q(v) && qwrap2 {
+            format!("((s.qv{v} != bq{v}) | (s.qx{v} != bx{v}))")
         } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();
             format!(

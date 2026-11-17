@@ -11792,9 +11792,16 @@ fn plan_with(
                     } else {
                         "xl"
                     };
+                    // v9-cmp: the compare and marks that follow are repeated inside the slow branch (`/*XTAIL*/`, filled in
+                    // after the tail is built), so the fast path has no join with the slow call's flags
+                    let xt = if late && std::env::var_os("CARC_NO_XTAIL").is_none() {
+                        "/*XTAIL*/"
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         a,
-                        "if carcilator_rt::native::quad::{hint}(({}) != 0) {{ {slow_call} }} else {{ {stat_fast}{fast} }} ",
+                        "if carcilator_rt::native::quad::{hint}(({}) != 0) {{ {slow_call}{xt} }} else {{ {stat_fast}{fast} }} ",
                         guard.join(" | ")
                     );
                 }
@@ -11897,6 +11904,7 @@ fn plan_with(
             if a.contains("/*UM") {
                 a = um_strip(&a);
             }
+            let tail_start = a.len();
             a.push_str(&end_cmp);
             if late {
                 for &k in &cl_blocks[c] {
@@ -12130,6 +12138,20 @@ fn plan_with(
                         let _ = write!(a, " {m}");
                     } else {
                         let _ = write!(a, "if s.v{v} != o{j} {{ {m} }} ");
+                    }
+                }
+            }
+            if a.contains("/*XTAIL*/") {
+                let tail = a.split_off(tail_start);
+                let body = a.trim_end().strip_suffix('}').map(str::to_string);
+                match body {
+                    Some(b) if xtail_ok(&tail) && b.matches("/*XTAIL*/").count() == 1 => {
+                        // the tail goes after the slow call (in place of the marker) and after the fast branch
+                        a = format!("{}{tail}}} ", b.replace("/*XTAIL*/", &format!(" {tail}")));
+                    }
+                    _ => {
+                        a.push_str(&tail);
+                        a = a.replace("/*XTAIL*/", "");
                     }
                 }
             }
@@ -17438,4 +17460,32 @@ mod hoist_tests {
         let odd = format!("{arm}{{ if ne_all(&s.v7, &b7) {{}} }}");
         assert_eq!(hoist_wide_snaps(odd.clone(), &wide), odd);
     }
+}
+
+/// May the compare-and-mark tail of a cluster be repeated inside the slow branch? Only when it names no variable
+/// that is declared inside one branch (`o<j>` entry copies of the non-late compare, `fv<N>` cluster locals).
+fn xtail_ok(tail: &str) -> bool {
+    let b = tail.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut i = 0;
+    while i < b.len() {
+        if ident(b[i]) && (i == 0 || !ident(b[i - 1])) {
+            let mut j = i;
+            while j < b.len() && ident(b[j]) {
+                j += 1;
+            }
+            let w = &tail[i..j];
+            let num = |p: &str| {
+                w.strip_prefix(p)
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_digit()))
+            };
+            if num("o") || num("fv") {
+                return false;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    true
 }

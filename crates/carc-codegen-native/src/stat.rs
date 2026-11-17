@@ -706,7 +706,7 @@ fn dual_unit(
             }
         }
         if nb >= 2 {
-            let merged = crate::fast::xb_any("s", &bits);
+            let merged = unit_xany(&bits);
             let mut bt: BTreeSet<String> = bit_tests
                 .iter()
                 .filter(|t| rest.contains(*t))
@@ -850,7 +850,7 @@ fn xq_guard(dual_info: &BTreeMap<(usize, usize), DualRec>, tdef: usize, units: &
     }
     let mut g: Vec<String> = Vec::new();
     if !bits.is_empty() {
-        g.push(crate::fast::xb_any("s", &bits));
+        g.push(unit_xany(&bits));
     }
     g.extend(other);
     if g.is_empty() {
@@ -879,6 +879,21 @@ fn guard_text(tests: &[String], bit_tests: &BTreeSet<String>) -> String {
 /// bitmap. `CARC_NO_XARM_CX=1` (generation time) keeps the loads for these guards.
 fn arm_xany(bits: &BTreeMap<usize, u8>) -> String {
     if std::env::var_os("CARC_NO_XARM_CX").is_some() {
+        return crate::fast::xb_any("s", bits);
+    }
+    XSets.any(bits)
+}
+
+/// The guard of a unit entry or of a run of units of a slow sequence over the bitmap bits `bits` (lane v9-xseq): when the bits span
+/// two or more 8-byte words of the bitmap (`CARC_XUNIT_CX_WORDS=<n>` sets the minimum, default 2) the maintained counter `s.cx[k]` of the
+/// set (one load and a compare; `xflip` keeps it), else the masked load. `CARC_NO_XUNIT_CX=1` (generation time) keeps the loads.
+fn unit_xany(bits: &BTreeMap<usize, u8>) -> String {
+    let min: usize = std::env::var("CARC_XUNIT_CX_WORDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
+    let words: BTreeSet<usize> = bits.keys().map(|b| b / 8).collect();
+    if std::env::var_os("CARC_NO_XUNIT_CX").is_some() || words.len() < min {
         return crate::fast::xb_any("s", bits);
     }
     XSets.any(bits)
@@ -13944,14 +13959,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         .to_string()
                 })
                 .collect();
-            format!("[{}]", cs.join(", "))
+            // (the last counter is the sink of the padded fan-out lists of `xflip`)
+            if cs.is_empty() {
+                "[0]".to_string()
+            } else {
+                format!("[{}, 0]", cs.join(", "))
+            }
         } else {
-            format!("[0{cxt}; {n}]")
+            format!("[0{cxt}; {}]", n + 1)
         };
         if let Some(t) = def_code.get_mut(&tdi) {
             *t = t
                 .replacen("/*XCX_T*/", cxt, 1)
-                .replacen("/*XCX_N*/", &n.to_string(), 1)
+                .replacen("/*XCX_N*/", &(n + 1).to_string(), 1)
                 .replacen("/*XCX_I*/", &init, 1);
         }
         let mut of_bit: Vec<Vec<usize>> = vec![Vec::new(); nbits];
@@ -13964,11 +13984,23 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 }
             }
         }
+        // The fan-out lists: the first `FAN` counters of each bit sit in a padded row (`XF4`, the sink counter `n` fills it up), so a
+        // flip adds to `FAN` counters without a loop; only a longer list goes through `XFL` (lane v9-xseq; `CARC_XFLIP_FAN=<k>`,
+        // 0 keeps the loop over the whole list).
+        let fan: usize = std::env::var("CARC_XFLIP_FAN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
         let mut offs: Vec<String> = Vec::with_capacity(nbits + 1);
         let mut list: Vec<String> = Vec::new();
+        let mut rows: Vec<String> = Vec::with_capacity(nbits);
         for ks in &of_bit {
             offs.push(list.len().to_string());
-            list.extend(ks.iter().map(|k| k.to_string()));
+            let (a, b) = ks.split_at(ks.len().min(fan));
+            let mut row: Vec<String> = a.iter().map(|k| k.to_string()).collect();
+            row.resize(fan, n.to_string());
+            rows.push(format!("[{}]", row.join(", ")));
+            list.extend(b.iter().map(|k| k.to_string()));
         }
         offs.push(list.len().to_string());
         let _ = writeln!(
@@ -13983,16 +14015,46 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 list.join(", ")
             }
         );
+        if fan > 0 {
+            let _ = writeln!(
+                code,
+                "static XF4: [[u32; {fan}]; {nbits}] = [{}];\n",
+                rows.join(", ")
+            );
+        }
         // `CARC_XCOUNT_UNSAFE=noinc` (generation time; UNSOUND, for the reducer that proves the counters load-bearing):
         // a bit that turns on does not raise the counters of its sets
-        let inc = if std::env::var("CARC_XCOUNT_UNSAFE").is_ok_and(|v| v == "noinc") {
-            ""
+        let noinc = std::env::var("CARC_XCOUNT_UNSAFE").is_ok_and(|v| v == "noinc");
+        let up = if noinc { "0" } else { "1" };
+        let row_adds: String = (0..fan)
+            .map(|i| {
+                format!("    {{ let k = e[{i}] as usize; s.cx[k] = s.cx[k].wrapping_add(d); }}\n")
+            })
+            .collect();
+        // the bit is flipped by one 8-byte read-modify-write of its word: the guards read the bitmap as `u64` words, and a word load
+        // that covers a byte that was just stored cannot be forwarded from the store buffer (lane v9-xseq; `CARC_NO_XFLIP_WORD=1`)
+        let flipx = if std::env::var_os("CARC_NO_XFLIP_WORD").is_some() {
+            "    s.xb[b >> 3] ^= 1u8 << (b & 7);\n"
         } else {
-            "for &k in &XFL[lo..hi] { s.cx[k as usize] += 1; }"
+            "    carcilator_rt::native::quad::xb_flip_word(&mut s.xb, b);\n"
+        };
+        let body = if fan > 0 {
+            format!(
+                "{flipx}    let d: {cxt} = if on {{ {up} }} else {{ {cxt}::MAX }};\n    if on {{ s.xn += 1; }} else {{ s.xn -= 1; }}\n    let e = &XF4[b];\n{row_adds}    let (lo, hi) = (XFO[b] as usize, XFO[b + 1] as usize);\n    for &k in &XFL[lo..hi] {{ let k = k as usize; s.cx[k] = s.cx[k].wrapping_add(d); }}\n"
+            )
+        } else {
+            let inc = if noinc {
+                ""
+            } else {
+                "for &k in &XFL[lo..hi] { s.cx[k as usize] += 1; }"
+            };
+            format!(
+                "{flipx}    let (lo, hi) = (XFO[b] as usize, XFO[b + 1] as usize);\n    if on {{\n        s.xn += 1;\n        {inc}\n    }} else {{\n        s.xn -= 1;\n        for &k in &XFL[lo..hi] {{ s.cx[k as usize] -= 1; }}\n    }}\n"
+            )
         };
         let _ = writeln!(
             code,
-            "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n    s.xb[b >> 3] ^= 1u8 << (b & 7);\n    let (lo, hi) = (XFO[b] as usize, XFO[b + 1] as usize);\n    if on {{\n        s.xn += 1;\n        {inc}\n    }} else {{\n        s.xn -= 1;\n        for &k in &XFL[lo..hi] {{ s.cx[k as usize] -= 1; }}\n    }}\n}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"
+            "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n{body}}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"
         );
         functions += 3;
         // the counters against the bitmap, in chunks (`CARC_XB_CHECK`)

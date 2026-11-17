@@ -2871,6 +2871,10 @@ pub(crate) struct Fast<'a> {
     /// read as one nested select.
     qsel_mid: std::collections::HashSet<ValueId>,
     qsel1: HashMap<ValueId, (String, usize, u32, u32, Off)>,
+    /// Reads of one element of a wide two-plane array (`ram[waddr]`, 129..=QMAX bits) that only selects of the same block
+    /// use, with no store between (`plan_qsel`, lane v9-vx3): value -> its place. The select reads the limbs it covers
+    /// from the element in place (`qsel`), so the whole element (up to 128 bytes of both planes) is never copied.
+    qasel: HashMap<ValueId, Place>,
 }
 
 use carc_analyze::footprint::static_locals_fresh_in;
@@ -3297,6 +3301,7 @@ impl<'a> Fast<'a> {
             qsel: HashMap::new(),
             qsel_mid: std::collections::HashSet::new(),
             qsel1: HashMap::new(),
+            qasel: HashMap::new(),
         }
     }
 
@@ -4605,6 +4610,85 @@ impl<'a> Fast<'a> {
                 if only_selects(self, u, bi, uj) {
                     self.qsel_mid.insert(u);
                 }
+            }
+        }
+    }
+
+    /// The reads of one element of a wide two-plane array whose every use is a select of the same block (lane v9-vx3).
+    fn plan_qasel(&mut self) {
+        if !self.quad
+            || xfast()
+            || self.proc.is_some()
+            || std::env::var_os("CARC_NO_QASEL").is_some()
+        {
+            return;
+        }
+        let body = self.body;
+        let mut uses: HashMap<ValueId, Vec<(usize, usize)>> = HashMap::new();
+        let mut at: HashMap<ValueId, (usize, usize)> = HashMap::new();
+        for (bi, blk) in body.blocks.iter().enumerate() {
+            for (j, v) in blk.ops.iter().enumerate() {
+                at.insert(*v, (bi, j));
+                body.values[*v]
+                    .op
+                    .operands(&mut |u| uses.entry(u).or_default().push((bi, j)));
+            }
+            blk.term
+                .operands(&mut |u| uses.entry(u).or_default().push((bi, usize::MAX)));
+        }
+        for (r, vd) in body.values.iter_enumerated() {
+            let Op::Read(p) = &vd.op else {
+                continue;
+            };
+            if matches!(p, Place::Var(_)) || !self.is_q(r) {
+                continue;
+            }
+            let (Some(&(bi, i)), Some(us)) = (at.get(&r), uses.get(&r)) else {
+                continue;
+            };
+            let Ok(l) = self.resolve(p) else {
+                continue;
+            };
+            let Root::Arr(_, v, o, _) = &l.root else {
+                continue;
+            };
+            let Some(qw) = quad_arr(self.d, *o, VarId::new(*v)) else {
+                continue;
+            };
+            if qw <= MAX_QUAD
+                || qw > quad::qmax()
+                || l.root_w != qw
+                || l.w != qw
+                || !matches!(l.off, Off::Const(0))
+            {
+                continue;
+            }
+            let ops = &body.blocks[carc_ir::BlockId::new(bi)].ops;
+            let ok = us.iter().all(|&(ub, uj)| {
+                if ub != bi || uj == usize::MAX || uj <= i {
+                    return false;
+                }
+                let u = ops[uj];
+                let Op::Extract { value, lsb, width } = &body.values[u].op else {
+                    return false;
+                };
+                *value == r
+                    && *lsb != r
+                    && *width <= quad::qmax()
+                    && self.is_q(u)
+                    && !ops[i + 1..uj].iter().any(|y| {
+                        matches!(
+                            body.values[*y].op,
+                            Op::Write { .. }
+                                | Op::Call { .. }
+                                | Op::SysCall(..)
+                                | Op::DpiCall { .. }
+                                | Op::Dpi(..)
+                        )
+                    })
+            });
+            if ok {
+                self.qasel.insert(r, p.clone());
             }
         }
     }
@@ -7170,6 +7254,8 @@ impl<'a> Fast<'a> {
                 let (pre, v, o, _) = self.qsel[&vid].clone();
                 self.rd.push((pre, v, o));
             }
+            // an element of a wide two-plane array only selects next to it use: they read the limbs in place (`plan_qsel`)
+            Op::Read(_) if self.qasel.contains_key(&vid) => {}
             Op::Read(p) if self.is_wq(vid) || (self.quad && self.wide_qf_place(p)) => {
                 self.read_wq(vid, p)?
             }
@@ -9328,6 +9414,7 @@ impl<'a> Fast<'a> {
         self.plan_alias();
         self.plan_wsel();
         self.plan_qsel();
+        self.plan_qasel();
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
         } else {

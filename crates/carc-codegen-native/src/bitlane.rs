@@ -36,6 +36,25 @@
 //! settled value of the wire is a function of the settled sources whenever `R` evaluates. A
 //! reduction (`|`, `&`, `^`) of the read distributes over the slices (`|{a,b,c} = a | b | c`).
 //!
+//! # Pass C: a wire read once by a clocked process is computed there (lane v9-vx3)
+//!
+//! A wire `G` built from at least [`MIN_SEQ_PARTS`] constant slices, each driven by a continuous assignment of a pure
+//! expression (selects, bitwise and arithmetic operators, `?:`, reads of unpacked arrays at a run-time index), and read
+//! by exactly one process, a clocked one that never suspends, at one whole-variable read: the drivers' expressions are
+//! cloned in front of the read, in the block that holds it, and the drivers leave the design. Vortex's `VX_dp_ram`
+//! writes `ram[waddr] <= ram_n` under `if (write)` with `ram_n[i*8 +: 8] = wren[i] ? wdata[..] : ram[waddr][..]` (64 byte
+//! drivers per bank): as a wire they ran in every cycle in which any input changed (15 % of the instructions of Vortex mini
+//! saxpy), computed in the process they run only when a word is written, which is what Verilator's `V3Gate` makes of it.
+//!
+//! Exactness: at the read the clone evaluates the same expressions on the same values the wire's drivers saw. Every
+//! variable the drivers read is written only by continuous assignments, combinational processes and non-blocking writes
+//! (a blocking write by a clocked or initial process, a call or a system task could change a source between the
+//! wire's last evaluation and the read), is not the wire itself, and the reader never suspends before the read. A clocked
+//! process reads a combinational wire only after the static schedule has settled the combinational logic, so the wire holds
+//! the function of the sources' current values; the clone computes that function at the same instant. Pure expressions
+//! cannot differ in four-state values because the clone is the same IR. `CARC_NO_BITLANE_C=1` (generation time) turns the
+//! pass off, `CARC_SEQWIRE_MIN=<n>` changes the least number of parts.
+//!
 //! # Pass B: lanes
 //!
 //! Continuous assignments `D[a + i*w +: w] = f(S1[b1 + i*w +: w], .., invariant parts)` for
@@ -89,6 +108,10 @@ pub struct Stats {
     pub groups: usize,
     /// Processes removed by pass B.
     pub lane_procs: usize,
+    /// Wires read once by a clocked process and computed in it (pass C).
+    pub seq_wires: usize,
+    /// Processes removed by pass C.
+    pub seq_procs: usize,
 }
 
 /// Whether pass A (wire substitution) runs.
@@ -161,6 +184,13 @@ pub fn fold_bit_lanes_with(d: &mut Design, traced: bool, wires: Wires) -> Stats 
             Wires::Off => false,
             Wires::Auto => auto,
         };
+    let pass_c = std::env::var_os("CARC_NO_BITLANE_C").is_none()
+        && !traced
+        && match wires {
+            Wires::On => true,
+            Wires::Off => false,
+            Wires::Auto => auto,
+        };
     let pins = hier_pins(d);
     let Design { types, defs, .. } = d;
     for (di, def) in defs.iter_mut().enumerate() {
@@ -176,6 +206,9 @@ pub fn fold_bit_lanes_with(d: &mut Design, traced: bool, wires: Wires) -> Stats 
                     break;
                 }
             }
+        }
+        if pass_c {
+            fold_seq_wires(types, def, hier, &mut removed, &mut st);
         }
         lanes(types, def, hier, &mut removed, &mut st);
         if removed.iter().any(|r| *r) {
@@ -913,6 +946,263 @@ fn fold_wires(
         st.wires += 1;
         done += 1;
         let _ = c.g;
+    }
+    done
+}
+
+/// Fewest parts of a wire that pass C moves into its clocked reader (`CARC_SEQWIRE_MIN`).
+const MIN_SEQ_PARTS: usize = 8;
+
+/// Does the process run combinationally (a continuous assignment, `always_comb`/`always_latch`, `always @*`)?
+fn comb_like(p: &Process) -> bool {
+    match p.kind {
+        carc_ir::ProcKind::ContAssign
+        | carc_ir::ProcKind::AlwaysComb
+        | carc_ir::ProcKind::AlwaysLatch => true,
+        carc_ir::ProcKind::Always => matches!(p.sens, Sensitivity::Implicit),
+        _ => false,
+    }
+}
+
+/// Pass C (see the module doc). Returns the number of wires moved.
+fn fold_seq_wires(
+    types: &mut TypeTable,
+    def: &mut carc_ir::Definition,
+    hier: &HashSet<usize>,
+    removed: &mut [bool],
+    st: &mut Stats,
+) -> usize {
+    let min_parts: usize = std::env::var("CARC_SEQWIRE_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MIN_SEQ_PARTS);
+    let driven: HashSet<usize> = def.drives.iter().map(|(p, _)| p.index()).collect();
+    let shared = shared_bodies(def);
+    let u = index_uses(types, def, hier, &driven, &shared);
+    // the variables something other than a continuous assignment, a combinational process or a non-blocking write may change:
+    // a blocking write (or a call, a task) of a clocked, initial or shared body
+    let mut owner: Vec<Option<usize>> = vec![None; def.bodies.len()];
+    for (pid, p) in def.procs.iter_enumerated() {
+        owner[p.body.index()] = Some(pid.index());
+    }
+    let mut blocked: HashSet<usize> = HashSet::new();
+    for (bi, body) in def.bodies.iter().enumerate() {
+        let comb = !shared[bi]
+            && owner[bi].is_some_and(|p| comb_like(&def.procs[carc_ir::ProcId::new(p)]));
+        if comb {
+            continue;
+        }
+        for blk in body.blocks.iter() {
+            for &v in &blk.ops {
+                let op = &body.values[v].op;
+                match op {
+                    Op::Read(_) => {}
+                    Op::Write {
+                        kind: WriteKind::NonBlocking { delay: None },
+                        ..
+                    } => {}
+                    _ => carc_opt::util::op_places(op, &mut |p| {
+                        carc_opt::util::place_vars(p, &mut |x| {
+                            blocked.insert(x.index());
+                        })
+                    }),
+                }
+            }
+        }
+    }
+    struct Cand {
+        g: VarId,
+        reader: usize,
+        read: ValueId,
+        drivers: Vec<(usize, ValueId, u64, u32, ValueId)>,
+    }
+    let mut cands: Vec<Cand> = Vec::new();
+    for (g, var) in def.vars.iter_enumerated() {
+        let i = g.index();
+        if u.writes[i].len() < min_parts
+            || u.writes[i].len() > MAX_PARTS
+            || u.pinned[i]
+            || u.reads[i].len() != 1
+            || !matches!(var.kind, VarKind::Net { .. } | VarKind::Variable { .. })
+            || var.attrs.public
+            || var.attrs.forceable
+            || var.attrs.proc_tri
+            || var.attrs.public_rd
+        {
+            continue;
+        }
+        let Some((gw, gfour)) = plain_bits(types, var.ty) else {
+            continue;
+        };
+        if gfour && (!four_state_ok() || !plain_kind(&var.kind)) {
+            continue;
+        }
+        let (reader, read) = u.reads[i][0];
+        if reader == usize::MAX || removed[reader] {
+            continue;
+        }
+        let rp = &def.procs[carc_ir::ProcId::new(reader)];
+        let clocked = matches!(
+            rp.kind,
+            carc_ir::ProcKind::Always | carc_ir::ProcKind::AlwaysFF
+        ) && matches!(&rp.sens, Sensitivity::Explicit(e) if e.terms.iter().any(|t| t.edge != carc_ir::Edge::Change));
+        let rb = &def.bodies[rp.body];
+        if !clocked || shared[rp.body.index()] || rb.may_suspend() || !rb.params.is_empty() {
+            continue;
+        }
+        if !matches!(&rb.values[read].op, Op::Read(Place::Var(x)) if *x == g) {
+            continue;
+        }
+        // the drivers: disjoint constant slices that cover the wire, each a pure expression
+        let mut ds: Vec<(usize, ValueId, u64, u32, ValueId)> = Vec::new();
+        let mut ok = true;
+        let mut srcs: HashSet<usize> = HashSet::new();
+        for &(p, w) in &u.writes[i] {
+            if removed[p] || p == reader {
+                ok = false;
+                break;
+            }
+            let body = &def.bodies[def.procs[carc_ir::ProcId::new(p)].body];
+            let Some((x, lsb, w_, val)) = slice_store(types, def, body, w) else {
+                ok = false;
+                break;
+            };
+            debug_assert_eq!(x, g);
+            let blk = &body.blocks[body.entry];
+            if !matches!(
+                &body.values[w].op,
+                Op::Write {
+                    place: Place::Slice(..),
+                    ..
+                }
+            ) || !blk
+                .ops
+                .iter()
+                .all(|&v| v == w || pure_ok(&body.values[v].op))
+                || types
+                    .bits_info(body.values[val].ty)
+                    .map(|b| (b.width, b.four_state))
+                    != Some((w_, gfour))
+            {
+                ok = false;
+                break;
+            }
+            for &v in &blk.ops {
+                if let Op::Read(pl) = &body.values[v].op {
+                    carc_opt::util::place_vars(pl, &mut |y| {
+                        srcs.insert(y.index());
+                    });
+                }
+            }
+            ds.push((p, w, lsb, w_, val));
+        }
+        if !ok {
+            continue;
+        }
+        ds.sort_by_key(|d| d.2);
+        let mut at = 0u64;
+        for d in &ds {
+            if d.2 != at {
+                ok = false;
+                break;
+            }
+            at += u64::from(d.3);
+        }
+        if !ok || at != u64::from(gw) {
+            continue;
+        }
+        // the sources: not the wire, nothing a clocked / initial process or a call may change
+        if srcs.contains(&i) || srcs.iter().any(|x| blocked.contains(x) || hier.contains(x)) {
+            continue;
+        }
+        cands.push(Cand {
+            g,
+            reader,
+            read,
+            drivers: ds,
+        });
+    }
+    let mut touched: HashSet<usize> = HashSet::new();
+    let mut done = 0usize;
+    for c in cands {
+        if touched.contains(&c.reader) || c.drivers.iter().any(|d| touched.contains(&d.0)) {
+            continue;
+        }
+        touched.insert(c.reader);
+        for d in &c.drivers {
+            touched.insert(d.0);
+        }
+        if std::env::var_os("CARC_BITLANE_NAMES").is_some() {
+            eprintln!(
+                "bitlane C: wire {} ({} parts) computed in its clocked reader",
+                def.vars[c.g].name.as_str(),
+                c.drivers.len()
+            );
+        }
+        let rbid = def.procs[carc_ir::ProcId::new(c.reader)].body;
+        let mut rbody = std::mem::replace(
+            &mut def.bodies[rbid],
+            Body {
+                blocks: Default::default(),
+                values: Default::default(),
+                locals: Default::default(),
+                entry: carc_ir::BlockId::new(0),
+                params: Vec::new(),
+                time_unit: None,
+            },
+        );
+        // where the read sits
+        let Some((bk, pos)) = rbody
+            .blocks
+            .iter_enumerated()
+            .find_map(|(b, blk)| blk.ops.iter().position(|&v| v == c.read).map(|p| (b, p)))
+        else {
+            def.bodies[rbid] = rbody;
+            continue;
+        };
+        let mut parts: Vec<ValueId> = Vec::new();
+        let mut new_ops: Vec<ValueId> = Vec::new();
+        for d in c.drivers.iter().rev() {
+            let wb = &def.bodies[def.procs[carc_ir::ProcId::new(d.0)].body];
+            let mut map: HashMap<ValueId, ValueId> = HashMap::new();
+            let blk = &wb.blocks[wb.entry];
+            let (_, init) = blk.ops.split_last().expect("store");
+            for &v in init {
+                let vd = &wb.values[v];
+                let mut op = vd.op.clone();
+                op.operands_mut(&mut |o| *o = map[o]);
+                let nv = rbody.values.push(ValueDef {
+                    ty: vd.ty,
+                    op,
+                    loc: vd.loc,
+                });
+                new_ops.push(nv);
+                map.insert(v, nv);
+            }
+            parts.push(map[&d.4]);
+        }
+        rbody.values[c.read].op = if parts.len() == 1 {
+            Op::Cast(parts[0])
+        } else {
+            Op::Concat(parts)
+        };
+        let ops = std::mem::take(&mut rbody.blocks[bk].ops);
+        let mut out: Vec<ValueId> = Vec::with_capacity(ops.len() + new_ops.len());
+        for (i, &v) in ops.iter().enumerate() {
+            if i == pos {
+                out.extend(new_ops.iter().copied());
+            }
+            out.push(v);
+        }
+        rbody.blocks[bk].ops = out;
+        carc_opt::util::compact_values(&mut rbody);
+        def.bodies[rbid] = rbody;
+        for d in &c.drivers {
+            removed[d.0] = true;
+            st.seq_procs += 1;
+        }
+        st.seq_wires += 1;
+        done += 1;
     }
     done
 }

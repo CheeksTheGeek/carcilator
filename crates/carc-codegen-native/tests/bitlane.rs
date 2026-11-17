@@ -276,3 +276,77 @@ fn a_variable_on_a_cycle_is_not_merged() {
     assert_eq!(st.groups, 0, "a tree in one vector was merged: {st:?}");
     assert_eq!(before, after);
 }
+
+/// Vortex's `VX_dp_ram` write path (lane v9-vx3): `ram[waddr] <= ram_n` under `if (write)` with
+/// `ram_n[i*8 +: 8] = wren[i] ? wdata[..] : ram[waddr][..]` as 16 byte drivers of one wire.
+/// The wire is read by this one clocked process only; its drivers run there, on a write.
+/// X write data, an X byte enable and an X write address (the word and the select merge as LRM 11.4.11 / 7.4.6 say) are driven.
+const RAMN: &str = r#"
+module dpram #(parameter WRENW = 16, SIZE = 8)
+  (input clk, input write, input [WRENW-1:0] wren, input [2:0] waddr, input [WRENW*8-1:0] wdata, input [2:0] raddr, output [WRENW*8-1:0] rdata);
+  reg [WRENW*8-1:0] ram [0:SIZE-1];
+  wire [WRENW*8-1:0] ram_n;
+  for (genvar i = 0; i < WRENW; ++i) begin : g
+    assign ram_n[i * 8 +: 8] = wren[i] ? wdata[i * 8 +: 8] : ram[waddr][i * 8 +: 8];
+  end
+  always @(posedge clk) begin
+    if (write) ram[waddr] <= ram_n;
+  end
+  assign rdata = ram[raddr];
+endmodule
+
+module top;
+  reg clk = 0;
+  reg write = 0;
+  reg [15:0] wren = 16'h0;
+  reg [2:0] waddr = 0;
+  reg [2:0] raddr = 0;
+  reg [127:0] wdata = 128'h0123456789abcdef_fedcba9876543210;
+  wire [127:0] rd;
+  dpram #(.WRENW(16), .SIZE(8)) m(.clk(clk), .write(write), .wren(wren), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rd));
+  reg [127:0] sum = 0;
+  integer k;
+  always @(posedge clk) begin
+    wdata <= {wdata[126:0], wdata[127] ^ wdata[5]};
+    wren <= {wren[14:0], ~wren[15] ^ wren[3]} ^ {15'd0, (k == 9)};
+    write <= (k % 3) != 1;
+    waddr <= waddr + 3'd1 + {2'd0, k[2]};
+    raddr <= raddr + 3'd3;
+    sum <= {sum[126:0], sum[127]} ^ rd;
+  end
+  always @(posedge clk) begin
+    if (k == 20) wdata[39:32] <= 8'bx1x0z1x0;
+    if (k == 31) wren[2] <= 1'bx;
+    if (k == 40) waddr <= 3'bx1x;
+  end
+  initial begin
+    for (k = 0; k < 90; k = k + 1) begin #1 clk = 1; #1 clk = 0; end
+    $display("sum=%h rd=%h", sum, rd);
+    $finish;
+  end
+endmodule
+"#;
+
+#[test]
+fn a_wire_read_once_by_a_clocked_process_is_computed_there() {
+    for four in [false, true] {
+        let (st, before, after) = check(if four { "ramn4" } else { "ramn2" }, RAMN, four);
+        assert!(
+            st.seq_wires >= 1 && st.seq_procs >= 16,
+            "the byte drivers of ram_n stayed continuous assignments ({four}): {st:?}"
+        );
+        assert!(after + 16 <= before, "{before} -> {after}");
+    }
+}
+
+/// The same design with a blocking write to a source of the wire by a clocked process: the wire stays.
+#[test]
+fn a_wire_whose_source_a_clocked_process_writes_blocking_stays_a_wire() {
+    let src = RAMN.replace(
+        "    sum <= {sum[126:0], sum[127]} ^ rd;",
+        "    sum <= {sum[126:0], sum[127]} ^ rd;\n    wdata[7:0] = wdata[15:8];",
+    );
+    let (st, before, after) = check("ramn_blk", &src, true);
+    assert_eq!(st.seq_wires, 0, "{st:?}");
+    assert_eq!(before, after);
+}

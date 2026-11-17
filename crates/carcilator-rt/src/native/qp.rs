@@ -1304,6 +1304,10 @@ impl<T: Pl, const W: u32> Qn<T, W> {
 pub fn qsel<U: Pl, const W2: u32>(f: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
     if W2 > 0 && lsb >= 0 && lsb as u64 + u64::from(W2) <= u64::from(qw) {
         let k = f.len() / 2;
+        if W2 <= WIN_MAX && k * 64 >= qw as usize && f.len() == 2 * k {
+            // a field of at most 64 bits: the two-limb window of `qsel_pr` (no per-limb bounds branches; lane v9-vx3)
+            return qsel_pr::<U, W2>(&f[..k], &f[k..], qw, lsb);
+        }
         let (l, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
         let get = |base: usize, i: usize| -> u64 {
             let lo = f

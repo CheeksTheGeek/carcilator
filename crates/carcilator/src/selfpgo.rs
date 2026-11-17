@@ -62,6 +62,8 @@ pub(crate) struct Plan {
     /// a bare run (no `args`) that reads the input files present in the current directory: a real workload, so a run
     /// cut at the budget is still a good profile ([`inputs_present`])
     pub inputs: bool,
+    /// the training run is confined by [`crate::sandbox`] (always when the host can, required for a design with side effects)
+    pub sandbox: bool,
 }
 
 /// Why the self-profile does not run, or the plan when it does. `Err(None)` is the silent "off" (switch, own PGO flags,
@@ -86,9 +88,14 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
         .split_whitespace()
         .map(str::to_owned)
         .collect();
-    if let Some(why) = side_effect(opts, d, &args) {
+    // A confined run (read-only mount tree, no network, `crate::sandbox`) is safe whatever the design does; where the host
+    // cannot confine, the design is only run when nothing in it can reach outside the scratch directory.
+    let sandbox = crate::sandbox::available();
+    if let Some(why) = side_effect(opts, d, &args)
+        && let Err(no) = &sandbox
+    {
         return Err(Some(format!(
-            "{why}, so the training simulation is not run at build time"
+            "{why}, and the training sandbox is not available here ({no}), so the training simulation is not run at build time"
         )));
     }
     let given =
@@ -115,7 +122,12 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
     .find_map(|v| v.parse::<f64>().ok())
     .filter(|s| s.is_finite() && *s > 0.0)
     .unwrap_or(DEFAULT_SECS);
-    Ok(Plan { args, secs, inputs })
+    Ok(Plan {
+        args,
+        secs,
+        inputs,
+        sandbox: sandbox.is_ok(),
+    })
 }
 
 /// Why the training run of `d` could have a side effect outside the simulation (or `None`): a `$system`, DPI imports or
@@ -542,7 +554,15 @@ const CUT_EXIT: i32 = 91;
 /// `raw`. The child gets a minimal environment (`PATH`, `HOME` = `cwd`, the profile file and the budget), no stdin, its
 /// output discarded, a cap on the size of any file it writes (`ulimit -f`, 4 GB) and a hard wall-time limit.
 fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, bool), String> {
-    let mut child = Command::new("/bin/sh")
+    let mut cmd = Command::new("/bin/sh");
+    if plan.sandbox {
+        // the scratch (also the working directory) and raw-profile directories are the only writable places (absolute: the hook runs after `fork`)
+        let abs = |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
+        let (cwd, raw) = (abs(cwd)?, abs(raw)?);
+        crate::sandbox::confine(&mut cmd, &[&cwd, &raw])
+            .map_err(|e| format!("cannot set up the training sandbox: {e}"))?;
+    }
+    let mut child = cmd
         .arg("-c")
         .arg("ulimit -f 4194304 2>/dev/null; exec \"$0\" \"$@\"")
         .arg(exe)
@@ -560,7 +580,10 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("cannot run the instrumented model: {e}"))?;
+        .map_err(|e| {
+            let how = if plan.sandbox { " inside the sandbox" } else { "" };
+            format!("cannot run the instrumented model{how}: {e}")
+        })?;
     let t0 = Instant::now();
     let hard = Duration::from_secs_f64(plan.secs + 30.0);
     loop {
@@ -625,8 +648,12 @@ pub(crate) fn run(plan: &Plan, target: &Path, build: &BuildFn, verbose: bool) ->
     if let Err(e) = std::fs::create_dir_all(&raw) {
         return skip(format!("cannot create {}: {e}", raw.display()));
     }
+    // `CARC_SELF_PROFILE_KEEP=1` leaves the side directory (instrumented build, `run/` scratch, raw profiles) for inspection
+    let keep = std::env::var_os("CARC_SELF_PROFILE_KEEP").is_some_and(|v| !v.is_empty());
     let done = |r: Option<PathBuf>| {
-        let _ = std::fs::remove_dir_all(&side);
+        if !keep {
+            let _ = std::fs::remove_dir_all(&side);
+        }
         r
     };
     let t0 = Instant::now();

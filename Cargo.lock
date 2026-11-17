@@ -257,6 +257,7 @@ dependencies = [
  "carcilator-rt",
  "carcilator-trace",
  "getrandom",
+ "libc",
  "rayon",
  "sha2",
  "sv-lang",

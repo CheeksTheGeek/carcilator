@@ -15128,7 +15128,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         String::new()
     } else {
         format!(
-            "        for v in k.take_dirty() {{\n            let vs = v as usize;\n{dsp_arr}\n        }}\n"
+            "        k.drain_dirty(|v| {{\n            let vs = v as usize;\n{dsp_arr}\n        }});\n"
         )
     };
     let entry = if new_entry {
@@ -15188,7 +15188,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     if new_entry {
         let _ = write!(
             code,
-            "#[inline(never)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if k.dirty_vars.is_empty() {{\n        return;\n    }}\n    let dv = k.take_dirty();\n    for &v in &dv {{\n        let vs = v as usize;\n{dsp_all}\n    }}\n    k.recycle_dirty(dv);\n}}\n\n"
+            "#[inline(always)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if !k.dirty_vars.is_empty() {{\n        dirty_scan_go(s, k);\n    }}\n}}\n#[inline(never)]\nfn dirty_scan_go(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    k.drain_dirty(|v| {{\n        let vs = v as usize;\n{dsp_all}\n    }});\n}}\n\n"
         );
         let _ = write!(
             code,
@@ -15198,7 +15198,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     } else {
         let _ = write!(
             code,
-            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        let vs = v as usize;\n{dsp_all}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    k.drain_dirty(|v| {{\n        let vs = v as usize;\n{dsp_all}\n    }});\n{rd_call}{resync}{notify_c}}}\n\n"
         );
     }
     functions += 1;

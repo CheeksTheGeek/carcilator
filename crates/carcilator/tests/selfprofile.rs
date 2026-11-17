@@ -217,3 +217,113 @@ fn a_constant_relative_file_name_is_trained_in_the_scratch_directory() {
     assert!(log.contains("self-profile: instrumented build"), "{log}");
     assert!(out.contains("file"), "{out}");
 }
+
+const PLUSARG_NAME: &str = r#"
+module top;
+  reg [1023:0] sig;
+  integer fd = 0;
+  initial begin
+    if ($value$plusargs("sig=%s", sig)) fd = $fopen(sig, "w");
+    #10; $display("plusarg-name"); $finish;
+  end
+endmodule
+"#;
+
+const PLUSARG_NAME_ALSO_ASSIGNED: &str = r#"
+module top;
+  reg [1023:0] sig;
+  integer fd = 0;
+  initial begin
+    sig = "other.txt";
+    if ($value$plusargs("sig=%s", sig)) fd = $fopen(sig, "w");
+    #10; $display("plusarg-name"); $finish;
+  end
+endmodule
+"#;
+
+#[test]
+fn a_plusarg_file_name_trains_only_when_the_training_args_keep_it_in_the_scratch_directory() {
+    let Some(pd) = have_profdata() else { return };
+    let pd = ("CARC_LLVM_PROFDATA", pd);
+    // the plusarg is absent from the training arguments: the `$fopen` never runs
+    let (log, out) = build_and_run(
+        "pa-absent",
+        PLUSARG_NAME,
+        None,
+        &[pd, ("CARC_SELF_PROFILE_ARGS", "+other=1")],
+    );
+    assert!(log.contains("self-profile: instrumented build"), "{log}");
+    assert!(out.contains("plusarg-name"), "{out}");
+    // present with a relative name: fine
+    let (log, _) = build_and_run(
+        "pa-rel",
+        PLUSARG_NAME,
+        None,
+        &[pd, ("CARC_SELF_PROFILE_ARGS", "+sig=sub_out.txt")],
+    );
+    assert!(log.contains("self-profile: instrumented build"), "{log}");
+    for (tag, a) in [
+        ("pa-abs", "+sig=/abs"),
+        ("pa-dd", "+sig=../x"),
+        ("pa-empty", "+sig="),
+    ] {
+        let (log, out) = build_and_run(
+            tag,
+            PLUSARG_NAME,
+            None,
+            &[pd, ("CARC_SELF_PROFILE_ARGS", a)],
+        );
+        assert!(
+            log.contains("self-profile skipped") && log.contains("$fopen"),
+            "{tag}: {log}"
+        );
+        assert!(!log.contains("instrumented build"), "{tag}: {log}");
+        assert!(out.contains("plusarg-name"), "{tag}: {out}");
+    }
+    // a variable that is also assigned elsewhere is not provable
+    let (log, _) = build_and_run(
+        "pa-twice",
+        PLUSARG_NAME_ALSO_ASSIGNED,
+        None,
+        &[pd, ("CARC_SELF_PROFILE_ARGS", "+other=1")],
+    );
+    assert!(
+        log.contains("self-profile skipped") && log.contains("$fopen"),
+        "{log}"
+    );
+    // no training arguments at all: unknown, keep the skip
+    let (log, _) = build_and_run("pa-none", PLUSARG_NAME, None, &[pd]);
+    assert!(!log.contains("instrumented build"), "{log}");
+}
+
+#[test]
+fn a_plusarg_name_with_another_conversion_or_that_truncates_into_an_unsafe_path_skips() {
+    let Some(pd) = have_profdata() else { return };
+    let pd = ("CARC_LLVM_PROFDATA", pd);
+    let skipped = |tag: &str, sv: &str, args: &str| {
+        let (log, out) = build_and_run(tag, sv, None, &[pd, ("CARC_SELF_PROFILE_ARGS", args)]);
+        assert!(
+            log.contains("self-profile skipped") && log.contains("$fopen"),
+            "{tag}: {log}"
+        );
+        assert!(!log.contains("instrumented build"), "{tag}: {log}");
+        assert!(out.contains("plusarg-name"), "{tag}: {out}");
+    };
+    // `%d` and `%0s` are not the string the runtime stores for `%s`
+    skipped(
+        "pa-d",
+        &PLUSARG_NAME.replace("sig=%s", "sig=%d"),
+        "+other=1",
+    );
+    skipped(
+        "pa-0s",
+        &PLUSARG_NAME.replace("sig=%s", "sig=%0s"),
+        "+other=1",
+    );
+    // a 32-bit variable keeps the rightmost 4 bytes: "xx/abc" -> "/abc", "a/../b" -> "../b"
+    let narrow = PLUSARG_NAME.replace("[1023:0]", "[31:0]");
+    skipped("pa-trunc-abs", &narrow, "+sig=xx/abc");
+    skipped("pa-trunc-dd", &narrow, "+sig=a/../b");
+    // `++` is read as `+` by the native kernel
+    skipped("pa-plusplus", PLUSARG_NAME, "++sig=/abs");
+}

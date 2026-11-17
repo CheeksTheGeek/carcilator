@@ -32,6 +32,28 @@ endmodule
 "#;
 const DPI_C: &str = "int hello_dpi(int x) { return x + 1; }\n";
 
+const WITH_FILE_ABS: &str = r#"
+module top;
+  integer fd;
+  initial begin fd = $fopen("/tmp/selfprofile_abs_out.txt", "w"); $fwrite(fd, "x\n"); $fclose(fd); $display("file"); $finish; end
+endmodule
+"#;
+
+const WITH_FILE_DOTDOT: &str = r#"
+module top;
+  integer fd;
+  initial begin fd = $fopen("../selfprofile_dd_out.txt", "w"); $fwrite(fd, "x\n"); $fclose(fd); $display("file"); $finish; end
+endmodule
+"#;
+
+const WITH_FILE_RUNTIME: &str = r#"
+module top;
+  integer fd;
+  string n;
+  initial begin n = "selfprofile_rt_out.txt"; fd = $sformatf("%s", n) == "" ? 0 : $fopen($sformatf("%s", n), "w"); $fwrite(fd, "x\n"); $fclose(fd); $display("file"); $finish; end
+endmodule
+"#;
+
 const WITH_FILE: &str = r#"
 module top;
   integer fd;
@@ -114,7 +136,9 @@ fn a_design_with_side_effects_is_built_without_the_training_run() {
     for (tag, sv, c, why) in [
         ("system", WITH_SYSTEM, None, "$system"),
         ("dpi", WITH_DPI, Some(DPI_C), "DPI"),
-        ("file", WITH_FILE, None, "$fopen"),
+        ("file", WITH_FILE_ABS, None, "$fopen"),
+        ("dotdot", WITH_FILE_DOTDOT, None, "$fopen"),
+        ("runtime", WITH_FILE_RUNTIME, None, "$fopen"),
     ] {
         let (log, out) = build_and_run(tag, sv, c, &[]);
         assert!(
@@ -176,4 +200,17 @@ fn a_bare_run_that_has_to_be_cut_is_not_used_but_one_with_args_is() {
         ],
     );
     assert!(log.contains("self-profile: instrumented build"), "{log}");
+}
+
+#[test]
+fn a_constant_relative_file_name_is_trained_in_the_scratch_directory() {
+    let Some(pd) = have_profdata() else { return };
+    let (log, out) = build_and_run(
+        "relfile",
+        WITH_FILE,
+        None,
+        &[("CARC_LLVM_PROFDATA", pd), ("CARC_SELF_PROFILE_ARGS", "+x=1")],
+    );
+    assert!(log.contains("self-profile: instrumented build"), "{log}");
+    assert!(out.contains("file"), "{out}");
 }

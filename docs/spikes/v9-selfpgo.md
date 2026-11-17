@@ -114,3 +114,11 @@ current directory at build time (`inputs_present`): the training run then execut
 run, and a run cut at the budget is kept (it was running the program, not waiting). Without the files the skip stays, with a message
 that says how to train. The benchmark harness is unchanged: it still copies the `hello` test's files and passes its plusargs, so
 the measured tests are never the training test.
+
+## 7. v9-pgcl: cluster size chosen from the training run -- negative (code archived: tag archive/lane/v9-pgcl, opt-in `CARC_PGCL=1` there)
+
+A stats run of the training workload (`CARC_PROF_CL` model at opt-level 0, +36 s build on EH1) measures the slow share of cluster runs and
+chooses 32-step clusters below 5 %. `hello` orders the designs like the measured tests (EH1 hello 2.6 % / dhry 2.2 %, Servant 58.6 / 52.4,
+BP 23.5 / 13.0), so the choice is right, but with the profile-guided build it gains nothing: EH1 dhry 24.76 -> 24.94 G cycles (+0.7 %),
+forced 32 on E902 +15.8 %, EL2 +9.3 %. EH1's old 32-step gain was dirty-test branch misses, which the profile layout already removes in the
+12-step code (24.76 G with PGO vs 25.91 G without); 32 steps still execute ~10 % more instructions. Default stays 12.

@@ -1407,9 +1407,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             kill_now = self.b.bin(BinOp::Add, kill_now, k);
         }
         let kill_seen = self.b.read(Place::Var(kill_ack), u32t);
-        let killed = self.b.bin(BinOp::Ne, kill_now, kill_seen);
-        self.b
-            .write(Place::Var(kill_ack), kill_now, WriteKind::Blocking);
+        let mut killed = self.b.bin(BinOp::Ne, kill_now, kill_seen);
+        // While no control has ever run (`Pristine`: every assertion on, every kill counter 0) the acknowledgement stays 0 = the
+        // counter, so a static unit skips the comparison and the store, and `on` is true. The first control makes every later
+        // tick take the full path, which finds the counter and the acknowledgement as they were (lane v9-sva2;
+        // `CARC_NO_ASSERT_PRISTINE=1` keeps the full path always). VPI-controlled assertions keep it too: their counter moves
+        // without a control.
+        let pristine =
+            (use_static && vobj.is_none() && std::env::var_os("CARC_NO_ASSERT_PRISTINE").is_none())
+                .then(|| self.assert_ctl_get(AssertQuery::Pristine, CONCURRENT, dir));
+        match pristine {
+            Some(p) => {
+                let np = self.b.un(UnOp::LogNot, p);
+                killed = self.b.bin(BinOp::LogAnd, np, killed);
+                self.when(np, |lw| {
+                    lw.b.write(Place::Var(kill_ack), kill_now, WriteKind::Blocking);
+                });
+            }
+            None => {
+                self.b
+                    .write(Place::Var(kill_ack), kill_now, WriteKind::Blocking);
+            }
+        }
         // IEEE 1800-2023 16.12: the `disable iff` condition reads current (unsampled) values.
         let mut dis: Option<ValueId> = None;
         if !static_dis {
@@ -1447,6 +1466,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             None => killed,
         });
         let mut start_on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
+        if let Some(p) = pristine {
+            start_on = self.b.bin(BinOp::LogOr, p, start_on);
+        }
         if let Some(o) = vobj {
             // An assertion disabled through VPI starts no new attempts (39.5.2).
             let en = self.vpi_query(o, VQ_START_ON, 1);

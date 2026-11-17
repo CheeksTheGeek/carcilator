@@ -4155,7 +4155,56 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             (a, b)
         };
+        if matches!(bop, BinOp::CaseEq | BinOp::CaseNe)
+            && let Some(v) = self.xor_x_compare(bop == BinOp::CaseNe, a, b)
+        {
+            return v;
+        }
         self.b.bin(bop, a, b)
+    }
+
+    /// `(^x) === 1'bx` is `$isunknown(x)` and `(^x) !== 1'bx` its negation: a reduction XOR (XNOR) is `x` exactly
+    /// when an operand bit is `x` or `z` (IEEE 1800-2023 11.4.9), and the result is never `z`. The unknown-bit test
+    /// holds no X constant, so a unit with the check keeps a fast body (lane v9-sva2: the `sirv_gnrl_xchecker` of
+    /// E203). `CARC_NO_ISUNKNOWN_FOLD=1` keeps the comparison.
+    fn xor_x_compare(&mut self, ne: bool, a: ValueId, b: ValueId) -> Option<ValueId> {
+        if std::env::var_os("CARC_NO_ISUNKNOWN_FOLD").is_some() {
+            return None;
+        }
+        let (ai, bi) = (self.b.info(a), self.b.info(b));
+        if ai.width != 1 || bi.width != 1 {
+            return None;
+        }
+        let body = self.b.body();
+        let is_x = matches!(
+            &body.values[b].op,
+            carc_ir::Op::Const(Const::Bits(c))
+                if c.width == 1 && c.unknown.first() == Some(&1) && c.value.first() == Some(&0)
+        );
+        if !is_x {
+            return None;
+        }
+        let mut r = a;
+        while let carc_ir::Op::Cast(x) | carc_ir::Op::ZExt(x) = body.values[r].op {
+            if self.b.info(x).width != 1 {
+                return None;
+            }
+            r = x;
+        }
+        let carc_ir::Op::Un(carc_ir::UnOp::RedXor | carc_ir::UnOp::RedXnor, x) = body.values[r].op
+        else {
+            return None;
+        };
+        if !self.b.info(x).four_state {
+            return None;
+        }
+        let bt = self.b.types().bits(1, false, false);
+        let u = self.sys_emit(bt, carc_ir::SysFn::IsUnknown, vec![carc_ir::Arg::Val(x)]);
+        Some(if ne {
+            self.b.un(carc_ir::UnOp::LogNot, u)
+        } else {
+            u
+        })
     }
 
     /// How the value range `it` (`ops` its two bounds) is written: 0 `[a:b]`, 1 `[a +/- b]`,

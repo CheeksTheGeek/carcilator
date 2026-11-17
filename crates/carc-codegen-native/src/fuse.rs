@@ -1268,7 +1268,12 @@ pub(crate) fn unit_body(text: &str, name: &str, def: usize) -> Option<UnitBody> 
 /// clocked unit's arm inlines it whole, so it may name any field of the state: shadows, bitmaps, queues).
 pub(crate) fn unit_body_text(text: &str, name: &str, def: usize) -> Option<String> {
     let head = format!("pub fn {name}(s: &mut D{def}) {{\n");
-    let at = text.find(&head)?;
+    // (a unit with system calls also takes the context `c`: the arm that inlines the body declares it, lane v9-sva2)
+    let head_c = format!("pub fn {name}(s: &mut D{def}, c: &mut Context) {{\n");
+    let (head, at) = match text.find(&head) {
+        Some(at) => (head, at),
+        None => (head_c.clone(), text.find(&head_c)?),
+    };
     if text.matches("fn ").count() != 1 || !text.ends_with("}\n\n") {
         return None;
     }

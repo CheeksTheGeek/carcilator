@@ -114,6 +114,12 @@ pub(crate) fn silent_skip_enabled() -> bool {
     std::env::var_os("CARC_NO_SILENT_SKIP").is_none()
 }
 
+/// A clocked unit that makes system calls or stores two-state targets in place keeps the fast body of its first emission when it
+/// is emitted again with its direct targets (lane v9-sva2). `CARC_NO_SVA_DUAL=1` restores the old rule.
+fn sva_keep_dual() -> bool {
+    std::env::var_os("CARC_NO_SVA_DUAL").is_none()
+}
+
 fn walk(
     d: &Design,
     inst: InstId,
@@ -4471,11 +4477,15 @@ fn plan_with(
             let (mut text, n, rd, wr, rd_facts) = emitted;
             // a unit that had a fast body keeps it: the same unit as integer code with the same direct targets
             let mut dual_text = None;
+            // (lane v9-sva2: a clocked unit with a system call or only two-state direct targets keeps its fast body too: the
+            // static assertion units hold both, and the four-state body of each ran at every clock edge)
+            let keep_dual = sva_keep_dual()
+                && an.defs[def].units[uid].class == carc_analyze::UnitClass::Clocked;
             if quad_unit
                 && crate::fast::xspec_on()
                 && dual_info.contains_key(&(di, ui))
-                && !direct_q.is_empty()
-                && !sys_units.contains(&(di, ui))
+                && (!direct_q.is_empty() || keep_dual)
+                && (!sys_units.contains(&(di, ui)) || keep_dual)
                 && an.defs[def].units[uid].class != carc_analyze::UnitClass::Comb
             {
                 let ff = build(false, &direct_q);

@@ -5905,7 +5905,7 @@ fn a_part_select_of_a_wide_array_element_reads_only_its_limbs() {
     let _env = env_lock();
     let on = run_with_switches("xspec_array_slice", "as_on", &[]);
     let off = run_with_switches("xspec_array_slice", "as_off", &[("CARC_NO_QASEL", "1")]);
-    let inplace = |s: &str| s.matches("qsel::<").filter(|_| true).count();
+    let inplace = |s: &str| s.matches("qsel::<").count();
     let copies = |s: &str| s.matches("::from_field(&").count();
     assert!(
         copies(&on) < copies(&off),

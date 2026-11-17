@@ -1047,7 +1047,7 @@ fn fold_seq_wires(
             carc_ir::ProcKind::Always | carc_ir::ProcKind::AlwaysFF
         ) && matches!(&rp.sens, Sensitivity::Explicit(e) if e.terms.iter().any(|t| t.edge != carc_ir::Edge::Change));
         let rb = &def.bodies[rp.body];
-        if !clocked || shared[rp.body.index()] || rb.may_suspend() || rb.params.len() > 0 {
+        if !clocked || shared[rp.body.index()] || rb.may_suspend() || !rb.params.is_empty() {
             continue;
         }
         if !matches!(&rb.values[read].op, Op::Read(Place::Var(x)) if *x == g) {

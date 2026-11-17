@@ -90,3 +90,65 @@ All `instructions:u` / `branch-misses:u`, one pinned CPU, same binary, A/B by `C
 ### Switches
 `CARC_NO_XCONST=1` (the previous rule), `CARC_XCONST_K=1`, `CARC_XCONST_KEEP_READS=1`, `CARC_XCONST_UNSAFE=1` (reducer only: folds a variable that is written; must go red), `CARC_SEQCONST_LOG=1`,
 `CARC_SEQCONST_WHY=<name substring>` (+ `CARC_SEQCONST_WHY_BODY=1`: why a candidate was refuted, with its writer body).
+
+## Part 3 (lane v9-xconst, round v9 four-state gap, 2026-11-16): units with X/Z constants keep a fast body
+
+Base 89328291. Counts are `perf stat` `instructions:u` / `cycles:u` / `branch-misses:u` on one pinned CPU (14, sibling 30 idle), interleaved base/new, min and median of >= 6 runs. Base = `CARC_NO_XCONST_FAST=1` at
+generation time (same binary). stdout (lines not starting `- `) is identical in every pair and equals the reference Verilator's on BlackParrot.
+
+### 3.1 Where the units are (BlackParrot 1x1 cmark, `CARC_XSPEC_STATS=2`, `+iterations=2`, generation log of the base)
+
+| | units | what |
+|---|---:|---|
+| "constant with X or Z bits" | 1267 | 580 used by a `Write` (`x <= 'x`), 552 by a `Bin` (`===`/`!==` against `'x`), 124 by `Inside`, 9 other |
+| "system function with a four-state result" | 278 | all `$time` (the render of an assertion message), known by construction |
+
+Run counts of the units that had **no** fast body: 625 units, **172 M runs** (of them 276 clocked units with a `Bin` on an X constant: 120.9 M runs, all the `bsg_mem_1rw_sync_synth` assertion
+units, 785 142 runs each, no state written; 63 comb `Inside` units 19.8 M; 136 comb `Write` units 10.8 M; 139 clocked `$time` units 20 M). Dual units that did have a fast body ran 345 M fast and
+153 M four-state (X present in an input) in the same run: the "persistent-X" cost is mostly *those* 153 M runs (lane v9-xdom), not the units without a fast body.
+
+The "cannot leave" counts (1118 "may read ...", 356 "writes a place that is not a variable or a local") are units whose fast body has no X-birth; they have a fast body already and only lack the leave.
+After this lane the BlackParrot generation has **19** units without a fast body (wide X constants, 130/220-bit values, two dynamic indexes), 11 of which run (0.78 M runs).
+
+### 3.2 What changed (`fast.rs`, `stat.rs`, `fast/defn.rs`)
+
+* **Leave at the use** (`xconst_leave_at_use`, `emit_op_inner`): an X/Z constant that is not only a `?:` arm (`xarm`) or a case label no longer makes the unit have no fast body when the unit can leave
+  (`bail`). Every operation that uses it emits `if !(false) { <unit>_s(s); return; }` first, so reaching it hands the unit to the four-state body (restart from the inputs, as the other `xguard`s do);
+  a run that does not reach it never sees X. A use that every run reaches (its block post-dominates the entry, `block_always_reached`) gives no fast body: the fast prefix would be wasted.
+* **Exact uses, no leave** (`xconst_exact`): with all operands known (the fast body's inputs are) `a === c` is 0 and `a !== c` is 1 for a constant `c` with X/Z bits (LRM 11.4.6); `a ==? c`/`a !=? c` take the
+  X/Z bits of `c` as wildcards; `a inside {.., c, ..}` is the same (`case_cond` already did that). A constant that is the label of a `switch` next to other uses is handled the same way.
+* **Four-state-result system functions**: `$time`/`$stime` have a four-state type but are always known: no X-birth.
+* **Clocked units** (`unit_redo_why(.., clocked)`, opt in): a non-blocking store (no delay) does not change what the run reads (the commit pass applies it), so a clocked unit with such stores can be
+  redone by its four-state body; `vars_stored_before_read` no longer counts non-blocking stores as stores. Pure two-state system functions (`$countones` ...) no longer block the redo.
+* Unit log: `CARC_NATIVE_LOG` prints why a unit cannot leave also for the class/sys/split exclusions; the X-birth reason names the kinds of operation that use the constant.
+
+Switches (generation time): `CARC_NO_XCONST_FAST=1` (everything off: the base), `CARC_XCLOCKED_BAIL=1` (clocked units can leave, **off by default**), `CARC_XCONST_SYS=1` (units that need the system context,
+which cannot leave, get a fast body when every use of the constant is exact, **off by default**). `CARC_NO_XLABEL=1` keeps its meaning.
+
+### 3.3 Measurements (default build, LRM four-state, new = this lane's default)
+
+| fixture | base | new | change | stdout |
+|---|---:|---:|---:|---|
+| BlackParrot 1x1 cmark `+iterations=2` (6 pairs) | 97.855 G instr, 67.75 G cycles (min), 0.350 G br-miss | **95.967 G**, **66.58 G**, 0.355 G | **-1.93 % instr, -1.7 % cycles**, br-miss +1.4 % | = base = Verilator |
+| E902 cmark `+iterations=3` | 40.922 G | 40.922 G | identical (same code) | = base |
+| EL2 dhry (TRST-fixed tb) `+iterations=30` | 2.128 G | 2.128 G | identical | = base |
+| EH1 dhry (TRST-fixed tb) `+iterations=30` | 2.026 G | 2.024 G | -0.1 % | = base |
+| Servant qerv dhry `+iterations=300` | 45.488 G | 45.488 G | identical | = base |
+
+#### Negative experiments (kept as switches, default off)
+
+1. **Units that need the system context (no leave), `CARC_XCONST_SYS=1`**: with the exact `===`/`!==` and the `$time` rule the 276 BlackParrot assertion units get a fast body. They are tiny
+   and their X-present inputs toggle, so the dual guard is the cost: instructions 95.967 G -> 96.889 G (**+0.96 %**), branch misses 0.364 G -> 0.391 G. The 120 M slow runs they had were cheaper than the
+   guarded pair. Off by default.
+2. **Clocked units can leave (`CARC_XCLOCKED_BAIL=1`)**: sound (reducer with `CARC_XB_CHECK=1`, equal to the interpreter), but BlackParrot (identical instructions with and without it: the clocked
+   X-constant units that are not assertions never run in cmark), Servant (the RF RAM unit gets a fast body, instructions identical: its `memory` array has X elements, so its guard always says
+   "four-state"), E902, EL2, EH1 do not change. Off by default; there is no unit in the fixtures it pays for.
+3. Servant qerv: nothing in this lane's area. Its X comes from the RF RAM read (`i_ren ? memory[..] : 'x`), a *legitimate* X that every reader sees: the cost is the four-state runs of the readers
+   (lane v9-xdom / v9-xclus), not a unit without a fast body.
+
+### 3.4 Tests
+
+`tests/sv/xspec_xconst.sv` + `xspec.rs::constants_with_x_and_z_leave_the_fast_body_at_their_use`: case default `'x`, `? :` with an `'x` / `'z` arm (taken and not taken), an `if` storing `z`, `==`, `===`, `&`,
+`|`, a concatenation, `inside`, `==?`, `!=?`, `!==` with X constants, an always-reached X use (no fast body), a unit with a system task whose condition compares with an X constant, `$time`, a RAM read port
+with an X default, X and Z inputs at every position; native == interpreter with `CARC_XB_CHECK=1` by default and with `CARC_XCLOCKED_BAIL=1`, `CARC_XCONST_SYS=1`, `CARC_NO_XCONST_FAST=1`, and the
+default has more fast bodies than `CARC_NO_XCONST_FAST=1`. `case_wildcard_items_do_not_cost_the_unit_its_fast_body` keeps its meaning (`CARC_NO_XLABEL=1`).

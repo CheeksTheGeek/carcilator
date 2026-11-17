@@ -6212,3 +6212,31 @@ fn self_reading_nba_targets_are_stored_in_place_through_a_local() {
         got.1
     );
 }
+
+/// Lane v9-xconst: a unit with a constant that has X or Z bits keeps its fast body (`xspec_xconst.sv`): reaching an operation that
+/// uses the constant leaves for the four-state body, which redoes the unit (LRM 11.4); `===`, `!==`, `==?`, `!=?` and `inside`
+/// against it are exact in the fast body. The output is the interpreter's with each of the switches (`CARC_XB_CHECK=1`).
+#[test]
+fn constants_with_x_and_z_leave_the_fast_body_at_their_use() {
+    let _env = env_lock();
+    let out = reducer_locked("xspec_xconst", true);
+    // the `case` default `'x` is reached at sel 3 (cnt 12..15); `en` is 0 at cnt 5 and 6, where `0 ? a : 'x` is `a` (LRM 11.4.11)
+    assert!(out.contains("xxxx"), "{out}");
+    assert!(out.contains("chk cnt="), "{out}");
+    let fast = last_source().matches("_f(s: &mut D0").count();
+    for (var, val) in [
+        ("CARC_XCLOCKED_BAIL", "1"),
+        ("CARC_XCONST_SYS", "1"),
+        ("CARC_NO_XCONST_FAST", "1"),
+    ] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe { std::env::set_var(var, val) };
+        let o = reducer_locked("xspec_xconst", true);
+        let n = last_source().matches("_f(s: &mut D0").count();
+        unsafe { std::env::remove_var(var) };
+        assert_eq!(o, out, "{var}: the output changes");
+        if var == "CARC_NO_XCONST_FAST" {
+            assert!(fast > n, "{fast} fast bodies with the rule, {n} without it");
+        }
+    }
+}

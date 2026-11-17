@@ -23,7 +23,7 @@ required: without `llvm-profdata` the build is the old one (this machine's rustu
 (`-C profile-use` is deterministic); the profile itself depends on the wall-time cut, so two builds can differ.
 
 **Not run at all** (decided on the elaborated design, `selfpgo::side_effect`): DPI imports/exports, `$c`, VPI/PLI (`--vpi`, user system
-tasks), `$system`, any `$fopen`, `$fwrite`/`$fdisplay` to a handle, `$writemem*`, `$dumpfile`/`$dumpvars`/`$dumpports`. Also not run: a testbench that
+tasks), `$system`, `$fopen` / `$writemem*` / `$dumpfile` whose file name is not a constant relative path (section 5), `$dumpvars`/`$dumpports`. Also not run: a testbench that
 reads plusargs or memory files (`$value$plusargs`, `$test$plusargs`, `$readmem*`) when no `--self-profile-args` was given (section 3), and a bare run
 that is still going when the budget ends (same reason). Tests: `crates/carcilator/tests/selfprofile.rs` (on/off identical output, missing
 `llvm-profdata` falls back, `$system` / DPI / `$fopen` designs are built without the training run, plusargs need args, cut bare run is not
@@ -79,3 +79,22 @@ Four designs now beat or equal Verilator's cycles that did not: E902 0.68x, C906
 * The training run is a build-time execution of the user's testbench: that is why designs with possible external effects are never run and why the run
   has no inputs but the copied files, a minimal environment and a size/time cap. It is not a sandbox: a testbench that opens an absolute path by itself
   (not through `$fopen`/`$writemem`, which are excluded) is not stopped.
+
+## 5. Narrowed `$fopen` skip (lane v9-selfpgo2)
+
+The training run starts in a fresh private scratch directory, so a write to a relative path stays there. `side_effect` therefore no longer skips
+every `$fopen`: a `$fopen`, `$writemem*` or `$dumpfile(name)` is accepted when its name operand is a compile-time constant string (a string literal,
+read from the IR `Const::Str` or a `Const::Bits` literal, possibly under `StrOp::FromBits`) that is relative (no leading `/` or `~`), has no `..`
+component and is non-empty (`selfpgo::confined_name`). Anything else keeps the skip and the message names the first offending call: an absolute
+path, a `..` path, a runtime string (variable, plusarg, `$sformatf`). `$fwrite`/`$fdisplay` to a handle only reach what a checked `$fopen` opened
+(or fd 1/2), so they are no longer a reason by themselves. Unchanged: `$system`, DPI, `$c`, VPI/PLI, `$dumpvars`/`$dumpctl`/`$dumpports*`
+(waveform output is also slow and would skew the profile). Tests (`tests/selfprofile.rs`): constant relative `$fopen(.., "w")` trains; absolute,
+`..` and `$sformatf`-name designs skip. A manual check after a training run found the written file neither in the build directory nor anywhere under
+the lane's scratch (the `<target>-selfpgo` side directory, including its `run/` working directory, is removed at the end).
+
+**Servant qerv does not benefit from this rule.** `servile_mux.v` opens `$fopen(signature_file, "w")` where `signature_file` is filled by
+`$value$plusargs("signature=%s", ...)`: a runtime string, so it keeps the skip (measured, base = normal build: 42.42 G cycles, new binary with
+`hello` training args: still skipped, 41.91 G, within noise, md5 identical to Verilator's). The -12 % of section 2 needs the plusarg-derived case.
+Proposal (not done, outside the brief): a runtime name is acceptable when it is only ever filled by `$value$plusargs` and no plusarg value in the
+training argument list (`--self-profile-args`, known at build time) is absolute, starts with `~` or contains `..`; for qerv `hello` passes no
+`+signature`, so the `$fopen` never executes during training.

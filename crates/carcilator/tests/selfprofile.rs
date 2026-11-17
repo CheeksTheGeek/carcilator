@@ -209,7 +209,10 @@ fn a_constant_relative_file_name_is_trained_in_the_scratch_directory() {
         "relfile",
         WITH_FILE,
         None,
-        &[("CARC_LLVM_PROFDATA", pd), ("CARC_SELF_PROFILE_ARGS", "+x=1")],
+        &[
+            ("CARC_LLVM_PROFDATA", pd),
+            ("CARC_SELF_PROFILE_ARGS", "+x=1"),
+        ],
     );
     assert!(log.contains("self-profile: instrumented build"), "{log}");
     assert!(out.contains("file"), "{out}");

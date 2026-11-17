@@ -581,7 +581,11 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| {
-            let how = if plan.sandbox { " inside the sandbox" } else { "" };
+            let how = if plan.sandbox {
+                " inside the sandbox"
+            } else {
+                ""
+            };
             format!("cannot run the instrumented model{how}: {e}")
         })?;
     let t0 = Instant::now();

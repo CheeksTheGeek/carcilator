@@ -262,12 +262,14 @@ endmodule
 fn a_plusarg_file_name_trains_only_when_the_training_args_keep_it_in_the_scratch_directory() {
     let Some(pd) = have_profdata() else { return };
     let pd = ("CARC_LLVM_PROFDATA", pd);
+    // these cases are the skip rules, which only apply where no sandbox can confine the run
+    let nosb = ("CARC_NO_SANDBOX", "1");
     // the plusarg is absent from the training arguments: the `$fopen` never runs
     let (log, out) = build_and_run(
         "pa-absent",
         PLUSARG_NAME,
         None,
-        &[pd, ("CARC_SELF_PROFILE_ARGS", "+other=1")],
+        &[pd, nosb, ("CARC_SELF_PROFILE_ARGS", "+other=1")],
     );
     assert!(log.contains("self-profile: instrumented build"), "{log}");
     assert!(out.contains("plusarg-name"), "{out}");
@@ -276,7 +278,7 @@ fn a_plusarg_file_name_trains_only_when_the_training_args_keep_it_in_the_scratch
         "pa-rel",
         PLUSARG_NAME,
         None,
-        &[pd, ("CARC_SELF_PROFILE_ARGS", "+sig=sub_out.txt")],
+        &[pd, nosb, ("CARC_SELF_PROFILE_ARGS", "+sig=sub_out.txt")],
     );
     assert!(log.contains("self-profile: instrumented build"), "{log}");
     for (tag, a) in [
@@ -288,7 +290,7 @@ fn a_plusarg_file_name_trains_only_when_the_training_args_keep_it_in_the_scratch
             tag,
             PLUSARG_NAME,
             None,
-            &[pd, ("CARC_SELF_PROFILE_ARGS", a)],
+            &[pd, nosb, ("CARC_SELF_PROFILE_ARGS", a)],
         );
         assert!(
             log.contains("self-profile skipped") && log.contains("$fopen"),
@@ -302,14 +304,14 @@ fn a_plusarg_file_name_trains_only_when_the_training_args_keep_it_in_the_scratch
         "pa-twice",
         PLUSARG_NAME_ALSO_ASSIGNED,
         None,
-        &[pd, ("CARC_SELF_PROFILE_ARGS", "+other=1")],
+        &[pd, nosb, ("CARC_SELF_PROFILE_ARGS", "+other=1")],
     );
     assert!(
         log.contains("self-profile skipped") && log.contains("$fopen"),
         "{log}"
     );
     // no training arguments at all: unknown, keep the skip
-    let (log, _) = build_and_run("pa-none", PLUSARG_NAME, None, &[pd]);
+    let (log, _) = build_and_run("pa-none", PLUSARG_NAME, None, &[pd, nosb]);
     assert!(!log.contains("instrumented build"), "{log}");
 }
 
@@ -317,8 +319,11 @@ fn a_plusarg_file_name_trains_only_when_the_training_args_keep_it_in_the_scratch
 fn a_plusarg_name_with_another_conversion_or_that_truncates_into_an_unsafe_path_skips() {
     let Some(pd) = have_profdata() else { return };
     let pd = ("CARC_LLVM_PROFDATA", pd);
+    // these cases are the skip rules, which only apply where no sandbox can confine the run
+    let nosb = ("CARC_NO_SANDBOX", "1");
     let skipped = |tag: &str, sv: &str, args: &str| {
-        let (log, out) = build_and_run(tag, sv, None, &[pd, ("CARC_SELF_PROFILE_ARGS", args)]);
+        let (log, out) =
+            build_and_run(tag, sv, None, &[pd, nosb, ("CARC_SELF_PROFILE_ARGS", args)]);
         assert!(
             log.contains("self-profile skipped") && log.contains("$fopen"),
             "{tag}: {log}"
@@ -406,7 +411,10 @@ fn a_dpi_and_system_design_trains_in_a_sandbox_that_blocks_writes_and_the_networ
     let p_build = tmp.join("from_build_dir.txt");
     let p_obj = tmp.join("obj/from_obj_dir.txt");
     let p_home = std::path::PathBuf::from(&home).join(format!(".carc-sandbox-test-{pid}"));
-    let p_sibling = tmp.parent().unwrap().join(format!("carc-sandbox-sibling-{pid}.txt"));
+    let p_sibling = tmp
+        .parent()
+        .unwrap()
+        .join(format!("carc-sandbox-sibling-{pid}.txt"));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -464,7 +472,18 @@ int attempt(void) {{
         .env("CARC_SELF_PROFILE_SECS", "5")
         .env("CARC_SELF_PROFILE_KEEP", "1")
         .env("CARC_LLVM_PROFDATA", pd)
-        .args(["--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "t.sv", "d.c", "--top-module", "top"])
+        .args([
+            "--binary",
+            "--build",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "t.sv",
+            "d.c",
+            "--top-module",
+            "top",
+        ])
         .output()
         .unwrap();
     let log = String::from_utf8_lossy(&b.stdout).into_owned() + &String::from_utf8_lossy(&b.stderr);
@@ -483,7 +502,10 @@ int attempt(void) {{
         for p in paths {
             assert!(!p.exists(), "the training run wrote {}", p.display());
         }
-        assert!(listener.accept().is_err(), "the training run connected to the listener");
+        assert!(
+            listener.accept().is_err(),
+            "the training run connected to the listener"
+        );
         // the scratch directory of the training run: both the DPI function and `$system` ran and saw failures
         let run = std::env::var_os("CARCILATOR_TARGET_DIR")
             .map(std::path::PathBuf::from)
@@ -496,20 +518,43 @@ int attempt(void) {{
         kept = Some(run.parent().unwrap().to_path_buf());
         let att = std::fs::read_to_string(run.join("attempts.txt")).unwrap();
         for i in 0..4 {
-            let l = att.lines().find(|l| l.starts_with(&format!("write{i}="))).unwrap();
+            let l = att
+                .lines()
+                .find(|l| l.starts_with(&format!("write{i}=")))
+                .unwrap();
             assert!(!l.ends_with("=0"), "DPI write {i} succeeded: {att}");
         }
         assert!(att.contains("tcp=") && !att.contains("tcp=0"), "{att}");
-        let sys: u32 = std::fs::read_to_string(run.join("sys_attempts.txt")).unwrap().trim().parse().unwrap();
-        assert_eq!(sys, 4 + 100, "$system: every write and the connection must fail");
+        let sys: u32 = std::fs::read_to_string(run.join("sys_attempts.txt"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            sys,
+            4 + 100,
+            "$system: every write and the connection must fail"
+        );
         // the model built from the profile works, and outside the sandbox the same attempts succeed
-        let r = Command::new("timeout").arg("10").arg(tmp.join("obj/Vt")).current_dir(&tmp).output().unwrap();
+        let r = Command::new("timeout")
+            .arg("10")
+            .arg(tmp.join("obj/Vt"))
+            .current_dir(&tmp)
+            .output()
+            .unwrap();
         let out = String::from_utf8_lossy(&r.stdout).into_owned();
         assert!(out.contains("attempts=0"), "{out}");
         for p in paths {
-            assert!(p.exists(), "outside the sandbox {} must be writable", p.display());
+            assert!(
+                p.exists(),
+                "outside the sandbox {} must be writable",
+                p.display()
+            );
         }
-        assert!(listener.accept().is_ok(), "outside the sandbox the connection must go through");
+        assert!(
+            listener.accept().is_ok(),
+            "outside the sandbox the connection must go through"
+        );
     };
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ok));
     cleanup();
@@ -537,7 +582,10 @@ fn with_a_sandbox_the_designs_that_used_to_be_skipped_are_trained() {
         ("sb-runtime", WITH_FILE_RUNTIME, None),
     ] {
         let (log, out) = build_and_run(tag, sv, c, &[("CARC_LLVM_PROFDATA", pd)]);
-        assert!(log.contains("self-profile: instrumented build"), "{tag}: {log}");
+        assert!(
+            log.contains("self-profile: instrumented build"),
+            "{tag}: {log}"
+        );
         assert!(!out.is_empty(), "{tag}");
     }
     let _ = std::fs::remove_file("/tmp/selfprofile_abs_out.txt");

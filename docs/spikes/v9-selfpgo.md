@@ -156,3 +156,14 @@ scratch directory's `attempts.txt` / `sys_attempts.txt` (kept with `CARC_SELF_PR
 runs normally outside the sandbox, where the same writes and the connection succeed. Unit tests in `sandbox.rs`: writes reach only the writable directory;
 `remount,rw` and a nested user namespace cannot undo it. `with_a_sandbox_the_designs_that_used_to_be_skipped_are_trained` covers `$system`, DPI, absolute /
 `..` / runtime `$fopen`; the `CARC_NO_SANDBOX=1` test keeps the old skip rules and message.
+
+**Vortex mini with the sandbox** (`SELF_PROFILE_TRAIN=hello`, `+iterations=3`, cycles G by `perf stat` on CPU 7, interleaved, min of 3; base = the new binary with `CARC_NO_SANDBOX=1`, which takes exactly df97fb9e's skip decision: "self-profile skipped (the design uses DPI ...)"; new = "self-profile: instrumented build 27 s, training 0.2 s (5 profile files)"):
+
+| test | base (skipped) | new (trained in the sandbox) | change | stdout vs Verilator |
+|---|---:|---:|---:|---|
+| saxpy | 62.32 | 57.11 | -8.4 % | identical (non-`- ` lines) |
+| sgemm | 71.43 | 67.23 | -5.9 % | identical |
+
+Training WITHOUT the sandbox (a diagnostic binary that ignored the DPI skip) gave the same 57.1 G on saxpy, so the sandbox does not change the profile. The gain is smaller than
+section 2's -21.8 % / -17.9 % (that table's new column was 45.5 / 55.3 G): the difference is in what the profile-guided build gains on today's main, not in the sandbox (that table was
+measured on an older base; the base column here is ~7 % slower than there, the trained one ~25 % slower). Not investigated further in this lane.

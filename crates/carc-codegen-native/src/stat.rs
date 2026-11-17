@@ -1485,6 +1485,9 @@ type MarkParts = BTreeMap<(&'static str, usize), u64>;
 /// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
 const CRUN_ARM_OUTLINE: usize = 4096;
 
+/// A `crun<w>` whose arms total at most this many source bytes keeps every arm inline (lane v9-armeh).
+const CRUN_WORD_INLINE: usize = 256 * 1024;
+
 /// Dirty-bit dispatch by bit tests (lane v8-bpperf3): the words of the comb clusters (`dw`) test each
 /// bit in turn, in bit order, with a direct call behind each, instead of calling through a table on
 /// the first set bit. Which bit is first is data, so the indirect call mispredicted: VeeR-EL2 dhry
@@ -13785,6 +13788,29 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             // and with up to 64 arms of 30 KB each `crun` was one (XiangShan mini-chisel6: 35.9 % of
             // the instructions, at -O0). `CARC_NO_CRUN_OUTLINE=1` keeps the arms in the dispatch.
             let mut arms = String::new();
+            // Lane v9-armeh: a word whose arms total at most `CARC_CRUN_INLINE_BYTES` (default 256 KB) keeps them all in `crun<w>`: the
+            // outlined arm's prologue/epilogue (six pushes and pops) and call are paid on every run of a four-state arm, which the inlined
+            // two-state arm does not pay. `CARC_NO_CRUN_INLINE=1` keeps the per-arm outline rule alone.
+            let inline_word = outline_arms
+                && std::env::var_os("CARC_NO_CRUN_INLINE").is_none()
+                && merge_arms(&arm_run[w])
+                    .into_iter()
+                    .map(|(b, t)| {
+                        arm_bit_guard(
+                            &arm_fast,
+                            xarm_bit && !xarm_bit_drop.contains(&(w * 64 + b)),
+                            w * 64 + b,
+                            t,
+                            xarm_bit_drop.contains(&(w * 64 + b)),
+                        )
+                        .len()
+                    })
+                    .sum::<usize>()
+                    <= std::env::var("CARC_CRUN_INLINE_BYTES")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(CRUN_WORD_INLINE);
+            let outline_arms = outline_arms && !inline_word;
             for (b, t) in merge_arms(&arm_run[w]) {
                 let t = arm_bit_guard(
                     &arm_fast,

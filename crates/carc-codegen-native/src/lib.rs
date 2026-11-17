@@ -444,8 +444,12 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         );
     }
     let src_len = main_rs.len();
-    let sh_cfg = sshare::Cfg::from_env(src_len);
+    let mut sh_cfg = sshare::Cfg::from_env(src_len);
     let sh = sshare::decide(&main_rs, &sh_cfg);
+    // the clocked arms are shared only where the four-state footprint is that of C906 (lane v9-armeh, `sshare::ARMS_MIN_UNIQUE_BYTES`)
+    if sh.on && sh_cfg.arms && !sshare::arms_take_pass(&sh) {
+        sh_cfg.arms = false;
+    }
     if std::env::var_os("CARC_NATIVE_LOG").is_some() {
         eprintln!(
             "carc-native: shared four-state bodies: {} = {} {} (threshold {}) -> {}",

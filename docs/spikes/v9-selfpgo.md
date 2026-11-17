@@ -22,7 +22,7 @@ required: without `llvm-profdata` the build is the old one (this machine's rustu
 `CARC_LLVM_PROFDATA=/mnt/bulk/toolchains/llvm-22/bin/llvm-profdata`). The same profile and the same generated code give the same binary
 (`-C profile-use` is deterministic); the profile itself depends on the wall-time cut, so two builds can differ.
 
-**Not run at all** (decided on the elaborated design, `selfpgo::side_effect`): DPI imports/exports, `$c`, VPI/PLI (`--vpi`, user system
+**Not run at all when the sandbox of section 8 is unavailable** (decided on the elaborated design, `selfpgo::side_effect`): DPI imports/exports, `$c`, VPI/PLI (`--vpi`, user system
 tasks), `$system`, `$fopen` / `$writemem*` / `$dumpfile` whose file name is not a constant relative path (section 5), `$dumpvars`/`$dumpports`. Also not run: a testbench that
 reads plusargs or memory files (`$value$plusargs`, `$test$plusargs`, `$readmem*`) when no `--self-profile-args` was given (section 3), and a bare run
 that is still going when the budget ends (same reason). Tests: `crates/carcilator/tests/selfprofile.rs` (on/off identical output, missing
@@ -122,3 +122,48 @@ chooses 32-step clusters below 5 %. `hello` orders the designs like the measured
 BP 23.5 / 13.0), so the choice is right, but with the profile-guided build it gains nothing: EH1 dhry 24.76 -> 24.94 G cycles (+0.7 %),
 forced 32 on E902 +15.8 %, EL2 +9.3 %. EH1's old 32-step gain was dirty-test branch misses, which the profile layout already removes in the
 12-step code (24.76 G with PGO vs 25.91 G without); 32 steps still execute ~10 % more instructions. Default stays 12.
+
+## 8. v9-sandbox: confined training instead of skipping (`crates/carcilator/src/sandbox.rs`)
+
+Section 1's skip list (DPI, `$c`, VPI, `$system`, escaping `$fopen`/`$writemem`/`$dumpfile`, dumps) existed because the training run executes the
+user's model. Vortex (DPI helpers) therefore lost its measured -22 %. The run is now confined instead, where the kernel allows it.
+
+**What the child gets** (a `CommandExt::pre_exec` hook, between `fork` and `exec`; chosen over a re-exec of the carcilator binary because it is a
+dozen raw syscalls on buffers prepared before the fork, so nothing allocates, and the environment / stdio / `ulimit` wrapper / hard kill stay exactly
+the ones `selfpgo::train` already builds; no helper subcommand to keep in sync):
+
+1. `PR_SET_NO_NEW_PRIVS`; `unshare(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET)`; `setgroups` denied, uid/gid mapped to themselves (not to root).
+2. `mount(/, MS_REC|MS_PRIVATE)`; `open_tree(OPEN_TREE_CLONE)` of the scratch directory and of the raw-profile directory (detached read-write clones);
+   `mount_setattr(/, AT_RECURSIVE, MOUNT_ATTR_RDONLY)` makes the whole tree read-only (no bind of `/` is needed: the namespace's copy of every mount
+   is changed, /mnt/* included); the clones are attached back with `move_mount`; `chdir` into the scratch directory (a `chdir` before the mounts
+   would stay inside the old read-only mount: found by the first run of the test, which saw `attempts.txt` missing).
+3. Every capability is dropped (bounding set + `capset`) so the exec'd model cannot remount; the new network namespace has no interface up, not even `lo`.
+
+`sandbox::available()` probes it once per process by running `/bin/true` through the same hook, so a denied namespace, an old kernel or a non-Linux host is
+detected for real. `CARC_NO_SANDBOX=1` forces "unavailable". When it is available, EVERY training run is confined (also the designs that were
+trained before: defence in depth) and `side_effect` no longer vetoes training; when it is not, `side_effect` and every rule of sections 1-6 apply exactly as
+before and the skip message ends `and the training sandbox is not available here (<why>), so the training simulation is not run at build time`.
+`CARC_SELF_PROFILE_KEEP=1` keeps `<target>-selfpgo` (instrumented build, `run/` scratch, raw profiles) for inspection.
+The scratch-directory, minimal-environment, closed-stdin, `ulimit -f`, time limit and hard kill layers are unchanged.
+
+**Limits** (it stops accidental side effects, not hostile code): files stay readable; a process of the same uid can still be signalled (no pid
+namespace); a filesystem unix socket (not an abstract one, not TCP/UDP) can still be connected to, because `connect` on a read-only mount is allowed.
+
+**Test** (`tests/selfprofile.rs::a_dpi_and_system_design_trains_in_a_sandbox_that_blocks_writes_and_the_network`): a design whose DPI C function and
+`$system` each try to write a file in the build directory and in `-Mdir`, in `$HOME`, and next to the build directory, and to connect to a TCP listener on
+127.0.0.1. During training every write fails (EROFS) and the connect fails (ENETUNREACH); no file exists and the listener saw no connection after the build; the
+scratch directory's `attempts.txt` / `sys_attempts.txt` (kept with `CARC_SELF_PROFILE_KEEP`) prove the attempts were made. The model built from the profile then
+runs normally outside the sandbox, where the same writes and the connection succeed. Unit tests in `sandbox.rs`: writes reach only the writable directory;
+`remount,rw` and a nested user namespace cannot undo it. `with_a_sandbox_the_designs_that_used_to_be_skipped_are_trained` covers `$system`, DPI, absolute /
+`..` / runtime `$fopen`; the `CARC_NO_SANDBOX=1` test keeps the old skip rules and message.
+
+**Vortex mini with the sandbox** (`SELF_PROFILE_TRAIN=hello`, `+iterations=3`, cycles G by `perf stat` on CPU 7, interleaved, min of 3; base = the new binary with `CARC_NO_SANDBOX=1`, which takes exactly df97fb9e's skip decision: "self-profile skipped (the design uses DPI ...)"; new = "self-profile: instrumented build 27 s, training 0.2 s (5 profile files)"):
+
+| test | base (skipped) | new (trained in the sandbox) | change | stdout vs Verilator |
+|---|---:|---:|---:|---|
+| saxpy | 62.32 | 57.11 | -8.4 % | identical (non-`- ` lines) |
+| sgemm | 71.43 | 67.23 | -5.9 % | identical |
+
+Training WITHOUT the sandbox (a diagnostic binary that ignored the DPI skip) gave the same 57.1 G on saxpy, so the sandbox does not change the profile. The gain is smaller than
+section 2's -21.8 % / -17.9 % (that table's new column was 45.5 / 55.3 G): the difference is in what the profile-guided build gains on today's main, not in the sandbox (that table was
+measured on an older base; the base column here is ~7 % slower than there, the trained one ~25 % slower). Not investigated further in this lane.

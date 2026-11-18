@@ -887,6 +887,28 @@ enum Out {
     Drop,
 }
 
+/// The statements `s.lvi<N> = false;` of `t`, once each.
+fn lvi_invalidations(t: &str) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut from = 0;
+    while let Some(i) = t[from..].find("s.lvi") {
+        let at = from + i;
+        let r = &t[at + 5..];
+        let d = r.bytes().take_while(u8::is_ascii_digit).count();
+        from = at + 5;
+        if d > 0
+            && r[d..].starts_with(" = false;")
+            && (at == 0 || !crate::tiers::is_ident(t.as_bytes()[at - 1]))
+        {
+            let stmt = &t[at..at + 5 + d + " = false;".len()];
+            if !seen.contains(&stmt) {
+                seen.push(stmt);
+            }
+        }
+    }
+    seen.join(" ")
+}
+
 /// The twin of hot cluster `dc<c>` (guarded dual path with a slow sequence function `dc<c>_x`): the slow branch only, calling the
 /// straight sequence `dc<c>_xt`. Returns the texts of the new functions (the cluster twin is named `dc<c>_t`).
 pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<String>> {
@@ -906,7 +928,15 @@ pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<
         st.gave_up += 1;
         return no("cluster form");
     }
-    let cl = slow.replace(&format!("{xn}(s, k)"), &format!("{xn}t(s, k)"));
+    let mut cl = slow.replace(&format!("{xn}(s, k)"), &format!("{xn}t(s, k)"));
+    // the fast branch invalidates the level memos of its `always @(m)` terms (`s.lvi<N> = false;`); the straight sequence replaces
+    // the fast branch, so it must do the same (a forced re-run of the four-state path is always safe)
+    let inval = lvi_invalidations(orig);
+    if !inval.is_empty()
+        && let Some(close) = cl.rfind('}')
+    {
+        cl.insert_str(close, &format!(" {inval}"));
+    }
     out.push(rename_head(&cl, &nm, &format!("{nm}_t")));
     out.push(seq);
     st.twins += 1;

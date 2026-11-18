@@ -47,6 +47,7 @@ pub(crate) struct HotStats {
     pub(crate) why_arr: usize,
     pub(crate) plane_writes_hot: usize,
     pub(crate) direct_twins: usize,
+    pub(crate) word_twins: usize,
 }
 
 thread_local! {
@@ -968,6 +969,10 @@ fn lvi_invalidations(t: &str) -> String {
 
 /// The twin of a hot cluster that is one function of per-unit dual wrappers (no `dc<c>_x`; lane v10-comb): the same straight
 /// sequence as [`xseq`], but the function is the whole cluster (its own marks), named `dc<c>_t`.
+fn wordslow_off() -> bool {
+    std::env::var("CARC_TIER_WORDSLOW").is_ok_and(|v| v == "0")
+}
+
 fn direct_twin(cx: &Ctx, c: usize, orig: &str, st: &mut HotStats) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     let Some(seq) = xseq(cx, c, orig, true, &mut out, st) else {
@@ -998,8 +1003,20 @@ pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<
     let mut n = 0usize;
     let slow = crate::tiers::slow_only_forced(orig, &mut n);
     if n == 0 || !slow.contains(&format!("{xn}(s, k)")) {
-        st.gave_up += 1;
-        return no("cluster form");
+        // a guard that is not a counter (the X-present word of one array element: `if xl(word >> 58 != 0) { dc_x } else { fast }`): the
+        // dual path stays, its slow branch is the straight sequence (run-time guard, so the cheap fast branch of an X-free run is kept;
+        // tier S runs tier G's fast text unchanged, as before). `CARC_TIER_WORDSLOW=0` leaves these clusters alone.
+        let call = format!("{xn}(s, k)");
+        if wordslow_off() || orig.matches(&call).count() != 1 {
+            st.gave_up += 1;
+            return no("cluster form");
+        }
+        let cl = orig.replace(&call, &format!("{xn}t(s, k)"));
+        out.push(rename_head(&cl, &nm, &format!("{nm}_t")));
+        out.push(seq);
+        st.twins += 1;
+        st.word_twins += 1;
+        return Some(out);
     }
     let mut cl = slow.replace(&format!("{xn}(s, k)"), &format!("{xn}t(s, k)"));
     // the fast branch invalidates the level memos of its `always @(m)` terms (`s.lvi<N> = false;`); the straight sequence replaces

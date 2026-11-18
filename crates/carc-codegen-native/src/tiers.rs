@@ -586,9 +586,10 @@ pub(crate) fn describe(st: &Stats) -> String {
         st.arm_twins,
         st.guards_folded
     ) + &format!(
-        "; hot twins {} ({} direct, {} gave up): {} plane units, {} fast units, {} cold vars real, {} checked stores, {} xbp dropped",
+        "; hot twins {} ({} direct, {} word-guard, {} gave up): {} plane units, {} fast units, {} cold vars real, {} checked stores, {} xbp dropped",
         st.hot.twins,
         st.hot.direct_twins,
+        st.hot.word_twins,
         st.hot.gave_up,
         st.hot.plane_units,
         st.hot.fast_units,

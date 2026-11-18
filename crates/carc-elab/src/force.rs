@@ -58,9 +58,15 @@ fn lval_key(e: Expression<'_>) -> Option<(SymbolId, String)> {
 }
 
 /// The write that applies a site: the engines' force, after which the target ignores other
-/// writes (10.6.1, 10.6.2).
-fn apply_kind(_assign: bool) -> WriteKind {
-    WriteKind::Force
+/// writes (10.6.1, 10.6.2). With `--verilator-compat` (`lrm_strict` off) an `assign` is a plain
+/// store instead: later procedural writes are not ignored, which keeps the race of t_assign_dff in
+/// Verilator's order.
+fn apply_kind(assign: bool, lrm: bool) -> WriteKind {
+    if assign && !lrm {
+        WriteKind::ProcAssign
+    } else {
+        WriteKind::Force
+    }
 }
 
 impl<'d> Lower<'_, '_, 'd, '_> {
@@ -169,7 +175,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 assign,
             });
         }
-        self.b.write(p, v, apply_kind(assign));
+        self.b.write(p, v, apply_kind(assign, self.cx.mode.lrm_strict));
         Some(())
     }
 
@@ -228,7 +234,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             if let Some((p, pty)) = lw.place(site.lhs) {
                 let v = lw.expr(site.rhs);
                 let v = lw.fit(v, pty);
-                lw.b.write(p, v, apply_kind(site.assign));
+                let k = apply_kind(site.assign, lw.cx.mode.lrm_strict);
+                lw.b.write(p, v, k);
             }
         });
         self.b.ret(None);

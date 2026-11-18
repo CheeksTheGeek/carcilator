@@ -489,7 +489,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return;
         }
-        self.b.write(p, v, WriteKind::Force);
+        let kind = if is_force || self.cx.mode.lrm_strict {
+            WriteKind::Force
+        } else {
+            WriteKind::ProcAssign
+        };
+        self.b.write(p, v, kind);
     }
 
     /// `deassign v;` / `release v;`
@@ -518,7 +523,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let is_release = s.procedural_deassign_is_release();
         self.follow_release(t, !is_release);
         // `deassign` ends the force-write of the `assign`, unless a `force` is still in effect.
-        let fon = if is_release {
+        let lrm = self.cx.mode.lrm_strict;
+        let fon = if is_release || !lrm {
             None
         } else {
             self.force_fon_of(t)
@@ -531,8 +537,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.when(off, |lw| {
                 lw.b.write(p, z, WriteKind::Release);
             });
-        } else {
+        } else if is_release || lrm {
             self.b.write(p, z, WriteKind::Release);
+        } else {
+            self.b.write(p, z, WriteKind::ProcDeassign);
         }
     }
 

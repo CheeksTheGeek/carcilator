@@ -371,7 +371,10 @@ fn static_ref_argument_and_nonlocal_constant_function_are_errors_by_default() {
         .join(format!("carc-lrmdef-diag-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let cases = [
-        ("ref.sv", "module t; function void f(ref int a); endfunction endmodule\n"),
+        (
+            "ref.sv",
+            "module t; function void f(ref int a); endfunction endmodule\n",
+        ),
         (
             "cf.sv",
             "module t; int v = 1; function automatic int g(); return v; endfunction localparam int P = g(); endmodule\n",

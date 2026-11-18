@@ -31,7 +31,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 13.4.2	13.4.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch13/13.4.2--function-automatic.sv, ch13/13.4.2--function-recursive.sv, ch13/13.4.2--function-static.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 13.4.2	13.4.2-static-function	A static function keeps its static locals between calls, while an automatic function's locals reset	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.4.3	13.4.3-constant-function	Constant functions evaluate at elaboration, and their results size declared constants and widths	elab	pass	pass	tests/lrm/ch13/subr.sv	
-13.4.3	13.4.3-constant-function-calls-nonconst	A constant expression may not call a function that reads a non-constant variable	diag	fail	fail	tests/lrm/ch13/subr.sv	accepted illegal code
+13.4.3	13.4.3-constant-function-calls-nonconst	A constant expression may not call a function that reads a non-constant variable	diag	pass	pass	tests/lrm/ch13/subr.sv	v10-lrma: error by default, accepted under --verilator-compat
 13.4.3	13.4.3-constant-function-forward-local	A constant function with local loop variables computes a constant used by a localparam	elab	pass	pass	tests/lrm/ch13/subr.sv	
 13.4.3	13.4.3-constant-function-with-params	A constant function may use module parameters while it is evaluated at elaboration	elab	pass	pass	tests/lrm/ch13/subr.sv	
 13.4.3	13.4.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch13/13.4.3--const-function.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -48,11 +48,11 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 13.5.1	13.5.1-pass-by-value	Input arguments are passed by value, so changes inside the subroutine do not reach the caller	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.5.2	13.5.2-const-ref	const ref arguments pass by reference without copying and are read-only inside the subroutine	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.5.2	13.5.2-const-ref-write	Writing to a const ref argument is illegal	diag	pass	pass	tests/lrm/ch13/subr.sv	
-13.5.2	13.5.2-pass-by-ref	Ref arguments alias the actual variable, so changes inside the subroutine are visible to the caller	sim	fail	fail	tests/lrm/ch13/subr.sv	
+13.5.2	13.5.2-pass-by-ref	Ref arguments alias the actual variable, so changes inside the subroutine are visible to the caller	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.5.2	13.5.2-ref-class-prop-and-elem	Ref arguments can bind to class properties, array elements and queue elements	sim	pass	pass	tests/lrm/ch13/subr.sv	
-13.5.2	13.5.2-ref-in-static	A ref argument is illegal in a non-automatic subroutine	diag	fail	fail	tests/lrm/ch13/subr.sv	accepted illegal code
+13.5.2	13.5.2-ref-in-static	A ref argument is illegal in a non-automatic subroutine	diag	pass	pass	tests/lrm/ch13/subr.sv	v10-lrma: error by default, accepted under --verilator-compat
 13.5.2	13.5.2-ref-nonvariable-actual	A ref formal cannot bind to a net, since only variables may be passed by reference	diag	pass	pass	tests/lrm/ch13/subr.sv	
-13.5.2	13.5.2-ref-sees-changes	A ref argument sees writes made to the actual variable while the task is suspended	sim	fail	fail	tests/lrm/ch13/subr.sv	
+13.5.2	13.5.2-ref-sees-changes	A ref argument sees writes made to the actual variable while the task is suspended	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.5.3	13.5.3-default-values	Omitted arguments take their declared defaults	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.5.3	13.5.3-default-values-eval-per-call	A default argument expression is evaluated at each call that omits the argument	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.5.3	13.5.3-default-values-missing-arg	A missing argument with no default value is an error	diag	pass	pass	tests/lrm/ch13/subr.sv	

@@ -10,10 +10,10 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 10.3.2	10.3.2-assign-var-lhs	A continuous assign to a variable updates it whenever its right side changes	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.3.2	10.3.2-assign-width-extend	A continuous assign zero-extends an unsigned RHS and sign-extends a signed one, truncating if wider	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.3.2	10.3.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch10/10.3.2--cont-assignment.sv	Verilator-parity verdicts, sv-tests@b4b52ab
-10.3.3	10.3.3-assign-delay	A delayed continuous assign propagates a change to its net only after the specified delay	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.3.3	10.3.3-assign-delay	A delayed continuous assign propagates a change to its net only after the specified delay	sim	pass	pass	tests/lrm/ch10/assign.sv	probe corrected (v10-lrma): the fall check was before the transport delay elapsed
 10.3.3	10.3.3-assign-delay-inertial	A continuous assign delay is inertial, so a pulse shorter than the delay is filtered out	sim	pass	pass	tests/lrm/ch10/assign.sv	
-10.3.3	10.3.3-assign-delay-pulse-swallowed	A pulse narrower than the inertial delay produces no output transition	sim	fail	fail	tests/lrm/ch10/assign.sv	
-10.3.3	10.3.3-assign-delay-rise-fall	Rise and fall delays of a continuous assign apply separately to 0-to-1 and 1-to-0 transitions	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.3.3	10.3.3-assign-delay-pulse-swallowed	A pulse narrower than the inertial delay produces no output transition	sim	pass	pass	tests/lrm/ch10/assign.sv	probe corrected (v10-lrma): the initial z-to-0 change is not a pulse
+10.3.3	10.3.3-assign-delay-rise-fall	Rise and fall delays of a continuous assign apply separately to 0-to-1 and 1-to-0 transitions	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.3.3	10.3.3-assign-delay-three	A three-value delay selects the turn-off delay when the output goes to z	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.3.3	10.3.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch10/10.3.3--cont-assignment-delay.sv, ch10/10.3.3--cont-assignment-net-delay.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 10.3.4	10.3.4-assign-strength	A stronger continuous drive beats a weaker one; equal strong opposing drives resolve to x	sim	pass	pass	tests/lrm/ch10/assign.sv	
@@ -35,14 +35,14 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 10.5	10.5-variable-decl-assign-in-block	An automatic variable declared with an initializer in a loop body is initialized afresh on each iteration	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.5	10.5-variable-decl-assign-runs-once	A declaration initializer that calls a function runs that call once, not per time step	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.6	10.6-general	Procedural continuous assignments	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (10.6.1 ...)
-10.6.1	10.6.1-assign-deassign	A procedural continuous assign drives a variable until deassign, which keeps its last value	sim	fail	fail	tests/lrm/ch10/assign.sv	
-10.6.1	10.6.1-assign-overrides-proc	A procedural continuous assign overrides a later procedural assignment to the same variable	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.6.1	10.6.1-assign-deassign	A procedural continuous assign drives a variable until deassign, which keeps its last value	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.6.1	10.6.1-assign-overrides-proc	A procedural continuous assign overrides a later procedural assignment to the same variable	sim	pass	pass	tests/lrm/ch10/assign.sv	v10-lrma: assign is an engine force until deassign (--verilator-compat keeps the plain store)
 10.6.1	10.6.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch10/10.6.1--assign-deassign.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 10.6.2	10.6.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 1 (interp 1/1, native 1/1): ch10/10.6.2--force-release.sv; Verilator t_* 69 (interp 24, native 34 pass): t_force, t_force_array_element_index, t_force_assign, t_force_assign_comb...	Verilator-parity verdicts, sv-tests@b4b52ab
 10.6.2	10.6.2-force	A force overrides a variable's value until release, and release leaves the value unchanged	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.6.2	10.6.2-force-always-comb-var	A forced variable driven by always_comb keeps the forced value until it is released	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.6.2	10.6.2-force-bitselect-net	A force on one bit of a net overrides only that bit	sim	pass	pass	tests/lrm/ch10/assign.sv	
-10.6.2	10.6.2-force-expression-reevaluated	A force with an expression RHS re-evaluates that expression while the force is active	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.6.2	10.6.2-force-expression-reevaluated	A force with an expression RHS re-evaluates that expression while the force is active	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.6.2	10.6.2-force-net-release	A forced net keeps the forced value until release, then resumes following its continuous driver	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.6.2	10.6.2-force-release-reg-keeps	Releasing a forced variable keeps the forced value until the next assignment	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.6.2	10.6.2-force-var-bitselect	A force on one bit of a variable overrides only that bit	sim	pass	pass	tests/lrm/ch10/assign.sv	
@@ -69,12 +69,12 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 10.9.2	10.9.2-struct-pattern-nested	Nested struct patterns initialize inner struct members recursively	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.9.2	10.9.2-struct-pattern-type-keys	A struct pattern type key assigns the value to all members of that type	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.9.2	10.9.2-struct-pattern-type-prefix	A struct pattern with a type prefix builds a value of that struct type	sim	pass	pass	tests/lrm/ch10/assign.sv	
-10.10	10.10-unpacked-concat	Unpacked array concatenation builds an array from elements and arrays, including queues and dynamic arrays	sim	fail	fail	tests/lrm/ch10/assign.sv	compile/run error: %Error-UNSUPPORTED: w_g2/assign/interp_10_10_unpacked_concat/p.sv:5:10: Unsupported in carcilator: concatenation building a fixed-size array |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 |
+10.10	10.10-unpacked-concat	Unpacked array concatenation builds an array from elements and arrays, including queues and dynamic arrays	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.10	10.10-unpacked-concat-string	Unpacked concatenation accepts string elements to build a string queue	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.10.1	10.10.1-unpacked-concat-elements	Unpacked concatenation accepts queue and array operands, and string elements	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.10.1	10.10.1-unpacked-concat-empty	An empty unpacked concatenation assigns an empty queue or dynamic array	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.10.2	10.10.2-unpacked-concat-vs-packed	Braces form a packed vector when assigned to a packed target and an unpacked queue otherwise	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.10.3	10.10.3-unpacked-concat-nesting	A braced string or vector concatenation is a single item of an unpacked array concatenation (the LRM 10.10.3 example)	sim	pass	pass	tests/lrm/ch10/assign.sv	
-10.11	10.11-net-alias	A net alias joins two nets so both carry the same value	sim	fail	fail	tests/lrm/ch10/assign.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item NetAlias '' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
+10.11	10.11-net-alias	A net alias joins two nets so both carry the same value	sim	pass	pass	tests/lrm/ch10/assign.sv	
 10.11	10.11-net-alias-partial	A net alias may join a whole net to a concatenation of other nets	sim	fail	fail	tests/lrm/ch10/assign.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item NetAlias '' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
-10.11	10.11-net-alias-three	A net alias can join three nets so all of them carry the same value	sim	fail	fail	tests/lrm/ch10/assign.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item NetAlias '' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
+10.11	10.11-net-alias-three	A net alias can join three nets so all of them carry the same value	sim	pass	pass	tests/lrm/ch10/assign.sv	

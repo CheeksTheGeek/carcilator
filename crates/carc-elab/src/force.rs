@@ -175,7 +175,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 assign,
             });
         }
-        self.b.write(p, v, apply_kind(assign, self.cx.mode.lrm_strict));
+        self.b
+            .write(p, v, apply_kind(assign, self.cx.mode.lrm_strict));
         Some(())
     }
 

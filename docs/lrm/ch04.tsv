@@ -5,7 +5,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 4.4	4.4-blocking-order	blocking assignments in one block run in statement order so each later statement sees earlier results	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.4.1	4.4.1-general	Active region sets and reactive region sets	sim	n/a	n/a		descriptive grouping of regions into active and reactive sets; exercised by the 4.4.2.x rows
 4.4.2	4.4.2-general	Simulation regions	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (4.4.2.1 ...)
-4.4.2.1	4.4.2.1-preponed-sample	clocking block input samples in the preponed region so it sees values from before the clock edge	sim	fail	fail	tests/lrm/ch04/sched.sv	
+4.4.2.1	4.4.2.1-preponed-sample	clocking block input samples in the preponed region so it sees values from before the clock edge	sim	pass	pass	tests/lrm/ch04/sched.sv	v10-lrma: clockvar #1step samples run before user processes of the same event
 4.4.2.2	4.4.2.2-active-order-blocking-vs-nba-event	blocking read in one always block on a clock edge sees the old value of a nonblocking-updated variable	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.4.2.3	4.4.2.3-inactive-before-nba	after a zero delay the nonblocking update has not yet been applied so the old value is read	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.4.2.3	4.4.2.3-inactive-hash0	zero-delay wait moves a process to the inactive region after other active processes in the time slot	sim	pass	pass	tests/lrm/ch04/sched.sv	
@@ -21,7 +21,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 4.4.2.4	4.4.2.4-nba-swap	two nonblocking assignments swap values because all right-hand sides are sampled before updates	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.4.2.4	4.4.2.4-nba-triggers-active	a nonblocking update to a watched variable triggers its sensitive process once per change	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.4.2.5	4.4.2.5-general	Observed events region	sim	untested	untested		no probe yet
-4.4.2.6	4.4.2.6-reactive-program	program code resumes in the reactive region after module nonblocking updates on the same clock edge	sim	fail	fail	tests/lrm/ch04/sched.sv	
+4.4.2.6	4.4.2.6-reactive-program	program code resumes in the reactive region after module nonblocking updates on the same clock edge	sim	pass	pass	tests/lrm/ch04/sched.sv	probe corrected (v10-lrma): the program ends the simulation, so it checks itself
 4.4.2.7	4.4.2.7-general	Re-Inactive events region	sim	untested	untested		no probe yet
 4.4.2.8	4.4.2.8-general	Re-NBA events region	sim	untested	untested		no probe yet
 4.4.2.9	4.4.2.9-display-vs-strobe	display prints immediately so it shows the pre-nonblocking value while strobe shows the later value	sim	pass	pass	tests/lrm/ch04/sched.sv	
@@ -55,14 +55,14 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 4.9.2	4.9.2-force-net	force on a net overrides its driver and after release the net returns to the driver value	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.9.2	4.9.2-force-release	force overrides a variable's procedural assignments until a release statement	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.9.2	4.9.2-force-release-var-value	releasing a forced variable keeps the forced value until the next assignment	sim	pass	pass	tests/lrm/ch04/sched.sv	
-4.9.2	4.9.2-proc-continuous	procedural continuous assign drives a variable until deassign, after which it keeps its last value	sim	fail	fail	tests/lrm/ch04/sched.sv	
+4.9.2	4.9.2-proc-continuous	procedural continuous assign drives a variable until deassign, after which it keeps its last value	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.9.3	4.9.3-blocking-intra-delay	blocking assignment with intra-assignment delay samples the right side first and assigns after the delay	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.9.4	4.9.4-nba-intra-delay	nonblocking intra-assignment delay samples the right side now and updates the target after the delay	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.9.4	4.9.4-nba-intra-delay-time	nonblocking intra-assignment delay leaves the target unchanged until the delay has elapsed	sim	pass	pass	tests/lrm/ch04/sched.sv	
-4.9.4	4.9.4-nba-intra-event	nonblocking intra-assignment event control samples RHS at statement time, updates on the event	sim	fail	fail	tests/lrm/ch04/sched.sv	compile/run error: %Error-UNSUPPORTED: w_e/sched/interp_4_9_4_nba_intra_event/p.sv:4:17: Unsupported in carcilator: event control in an assignment |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: comp
-4.9.4	4.9.4-nba-repeat-intra	nonblocking repeat event control samples RHS at statement time and updates after the event count	sim	fail	fail	tests/lrm/ch04/sched.sv	compile/run error: %Error-UNSUPPORTED: w_e/sched/interp_4_9_4_nba_repeat_intra/p.sv:4:17: Unsupported in carcilator: event control in an assignment |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: com
+4.9.4	4.9.4-nba-intra-event	nonblocking intra-assignment event control samples RHS at statement time, updates on the event	sim	pass	pass	tests/lrm/ch04/sched.sv	
+4.9.4	4.9.4-nba-repeat-intra	nonblocking repeat event control samples RHS at statement time and updates after the event count	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.9.5	4.9.5-nmos-pmos	nmos and pmos switches pass the input when enabled and drive high impedance when disabled	sim	pass	pass	tests/lrm/ch04/sched.sv	
-4.9.5	4.9.5-switch-processing	tranif1 switch passes its input to its output while enabled	sim	fail	fail	tests/lrm/ch04/sched.sv	compile/run error: %Error-UNSUPPORTED: w_e/sched/interp_4_9_5_switch_processing/p.sv:4:13: Unsupported in carcilator: bidirectional pass gate 'tranif1' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native:
+4.9.5	4.9.5-switch-processing	tranif1 switch passes its input to its output while enabled	sim	pass	pass	tests/lrm/ch04/sched.sv	probe corrected (v10-lrma): tran terminals must be nets
 4.9.6	4.9.6-port-connection	continuous assignment through a child module port wakes a parent always block on each change	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.9.7	4.9.7-subroutine-active	automatic function call runs its body in the active region and its side effects are immediate	sim	pass	pass	tests/lrm/ch04/sched.sv	
 4.10	4.10-general	PLI callback control points	sim	n/a	n/a		PLI callback control points (VPI); out of scope of the language core

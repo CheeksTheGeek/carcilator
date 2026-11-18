@@ -154,7 +154,7 @@ module r_13_5_call_args_eval;
 endmodule
 //@rule 13.5-arg-direction-kinds
 module r_13_5_arg_direction_kinds;
-  task t(input int i, output int o, inout int io, ref int r); o = i + 1; io = io + 1; r = r + 1; endtask
+  task automatic t(input int i, output int o, inout int io, ref int r); o = i + 1; io = io + 1; r = r + 1; endtask
   int a, b = 5, c = 7;
   initial begin t(1, a, b, c); `CHK("13.5-arg-direction-kinds", a == 2 && b == 6 && c == 8) end
 endmodule

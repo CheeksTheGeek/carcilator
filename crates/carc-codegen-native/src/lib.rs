@@ -26,6 +26,7 @@ mod ceil;
 mod ceil_arm;
 mod coldsec;
 mod crates;
+mod deadfn;
 mod design;
 mod dpi;
 mod dpi_stat;
@@ -524,6 +525,18 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         let (t, st) = tiers::rewrite(&main_rs);
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!("carc-native: CARC_TIERS: {}", tiers::describe(&st));
+        }
+        main_rs = t;
+    }
+    // lane v10-build2: the unit functions no call site names are not compiled (`deadfn.rs`)
+    if em.pre_rs.is_none() && em.groups.is_empty() && opts.main_tail.is_empty() {
+        let (t, n) = deadfn::drop_dead_fns(&main_rs);
+        if n > 0 && std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: {n} unit functions nothing calls were dropped ({} -> {} source bytes)",
+                main_rs.len(),
+                t.len()
+            );
         }
         main_rs = t;
     }

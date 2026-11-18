@@ -166,3 +166,13 @@ That was estimated at about 20-21 G (0.8x); **withdrawn, see the correction at t
 - **M3, exact implementation** behind `CARC_TIERS=1`: tier S codegen, the deopt store check, the G → S test, the `xb`/`cx` rebuild, external-writer checks, and the X-introducing-op classification.
 - **M4, tests:** differential tier fuzz, the section 4 list, xspec under `CARC_XB_CHECK`. Then measure every RTLMeter design and make it default if nothing is slower.
 - **M5, EH1-class event overhead** (section 6), and the build-time lane (section 5).
+
+## 9. Integrator analysis 2026-11-18 (exact twin build, Vortex saxpy `+iterations=1`)
+
+- Top-down (dispatch slots): twin retiring 24.6 %, frontend latency 39.8 %, frontend bandwidth 17.0 %, backend memory 4.7 %, bad speculation 3.5 %; our two-state 26.3 / 33.3 / 14.6 / 7.2; Verilator 32.4 / 31.2 / 18.4 / 4.8. Every build is frontend-bound; **data-cache misses are not the gap** (backend-memory ~5 % everywhere).
+- Not the gap either: taken branches (twin 1.94 G vs Verilator 5.14 G), L1i misses (6.5 G vs 8.1 G), op-cache misses (similar).
+- The gap: instruction fetches that miss L2 (`ic_fill_miss` 0.49 G vs Verilator ~0.001 G) and mispredicts (0.20 G vs 0.04 G).
+- L2 code misses by class: `dw*_t` 52 %, `cra*_t` 10 %, `crun*_t` 9.5 %, `u*_s` 7.1 % + `dc*_x` 5.1 % (tier-G code still executed inside tier S: 12 %), `static_eval` 3.3 %.
+- Hot executed code (LBR, >= 50 visits): twin 644 KB (`dw*_t` 385 KB) vs our two-state 304 KB (`dc` 177 KB) vs Verilator ~260 KB total.
+- Per-step counts: four-state 716 M step runs vs two-state 593 M; 195 M four-state runs (27 %) are in steps that change < 5 % of the time, dominated by wide variables written field by field (every field write wakes every field reader) -> lane v10-rwake.
+- Consequence: the remaining lever is tier-S CODE FOOTPRINT (fit hot code + hot data in the 1 MB L2): remove tier-G code from S, make the twins as dense as two-state, fewer clusters/wake-ups.

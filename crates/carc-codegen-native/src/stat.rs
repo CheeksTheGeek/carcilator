@@ -6410,11 +6410,16 @@ fn plan_with(
     // the steps are put in another topological order, one that keeps every pair that shares a
     // variable in the order it had (so the evaluation is the same) and places the cone of
     // producers of a step right before it (`fuse::cone_order`).
-    let pgo = if dirty_ok {
+    let prof = if dirty_ok {
         crate::fuse::pgo_profile()
     } else {
         None
     };
+    // the old whole-order replacement (`CARC_PGO_REPLACE=1`, and the cone oracle): the profile's classes order every
+    // step with fixed clusters; by default the profile only gives the class of each step inside the default pipeline
+    let pgo = prof
+        .as_ref()
+        .filter(|_| crate::fuse::cone_enabled() || std::env::var_os("CARC_PGO_REPLACE").is_some());
     // `CARC_DOMAIN`: clusters by wake domain (no profile) with variable size, see `fuse::domain_order`.
     let domain_on = dirty_ok && pgo.is_none() && crate::fuse::domain_clusters();
     // `CARC_CONE=1`: groups of consecutive busy clusters become one straight-line cluster (`fuse::cone_groups`).
@@ -6425,7 +6430,7 @@ fn plan_with(
     let wakes_eval = crate::fuse::pgo_profile_env("CARC_WAKES").is_some();
     let mut domain_starts: Option<Vec<usize>> = None;
     let dsteps_owned = if dirty_ok
-        && (pgo.is_some()
+        && (prof.is_some()
             || domain_on
             || cone_on
             || clksep_on
@@ -6550,7 +6555,7 @@ fn plan_with(
             let (o, starts) =
                 crate::fuse::domain_order(&rw, ids.len(), &dom, min, max, dmode == "2");
             (o, Some(starts))
-        } else if let Some(pgo) = &pgo {
+        } else if let Some(pgo) = pgo {
             // activity classes from the profile (`CARC_PGO`), cluster size as below
             let cs: usize = cluster_steps();
             let class: Vec<u32> = (0..rw.len())
@@ -6592,7 +6597,12 @@ fn plan_with(
             (order, starts)
         } else if clksep_on && crate::fuse::order_mode() == 0 {
             let cs: usize = cluster_steps();
-            let class: Vec<u32> = if crate::fuse::rdsep_mode() != 0 {
+            let class: Vec<u32> = if let Some(p) = &prof {
+                // measured activity classes (`CARC_PGO`)
+                (0..rw.len())
+                    .map(|i| crate::fuse::activity_class(profile_wakes(p, i)))
+                    .collect()
+            } else if crate::fuse::rdsep_mode() != 0 {
                 // `CARC_RDSEP`: a class per dominant read (`fuse::read_classes`)
                 let mut clock = vec![false; ids.len()];
                 for (k, id) in &ids {

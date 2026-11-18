@@ -10,7 +10,7 @@ import sys
 m = sys.argv[1]
 counts = {}
 for l in open(m + ".counts"):
-    c, r, _ = l.split()
+    c, r = l.split()[:2]
     counts[int(c)] = int(r)
 for l in open(m):
     p = l.split()

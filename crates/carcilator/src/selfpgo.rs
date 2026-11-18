@@ -665,6 +665,55 @@ fn read_xres(raw: &Path, verbose: bool) -> Option<carc_codegen_native::XRegion> 
     Some(x)
 }
 
+/// `CARC_BUILD_PHASES=1`: one `%Info: carcilator: phase <name>: wall .. s, cpu .. s` line per step of the build (the CPU is the
+/// children's user+sys from `getrusage`, plus this process's own for the steps it runs itself; builds are sequential, so a
+/// delta is the step's).
+struct Phases {
+    on: bool,
+    wall: Instant,
+    cpu: f64,
+}
+
+impl Phases {
+    fn new() -> Self {
+        let on = std::env::var_os("CARC_BUILD_PHASES").is_some_and(|v| !v.is_empty());
+        let cpu = Self::cpu_now();
+        if on {
+            eprintln!("%Info: carcilator: phase front-end+generation: cpu {cpu:.1} s (this process, before any build)");
+        }
+        Phases {
+            on,
+            wall: Instant::now(),
+            cpu,
+        }
+    }
+
+    fn cpu_now() -> f64 {
+        let mut total = 0.0;
+        for who in [libc::RUSAGE_SELF, libc::RUSAGE_CHILDREN] {
+            // SAFETY: `getrusage` fills the zeroed struct it is given.
+            let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+            if unsafe { libc::getrusage(who, &mut ru) } == 0 {
+                let tv = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 * 1e-6;
+                total += tv(ru.ru_utime) + tv(ru.ru_stime);
+            }
+        }
+        total
+    }
+
+    fn lap(&mut self, name: &str) {
+        let (w, c) = (self.wall.elapsed().as_secs_f64(), Self::cpu_now());
+        if self.on {
+            eprintln!(
+                "%Info: carcilator: phase {name}: wall {w:.1} s, cpu {:.1} s",
+                c - self.cpu
+            );
+        }
+        self.wall = Instant::now();
+        self.cpu = c;
+    }
+}
+
 /// The whole self-profile: instrumented build, training run, merge, profile build. `build` runs `cargo build` of the
 /// generated workspace into the given target directory with the given step (`None` = the normal build).
 /// `Ok(Some(exe))` is the profile-guided executable, `Ok(None)` a fallback after the message printed here.
@@ -703,6 +752,7 @@ pub(crate) fn run(
         r
     };
     let t0 = Instant::now();
+    let mut ph = Phases::new();
     let gen_target = side.join("target");
     let exe = match build(&gen_target, Some(&Step::Generate(raw.clone()))) {
         Ok(p) => p,
@@ -713,6 +763,7 @@ pub(crate) fn run(
         }
     };
     let t_gen = t0.elapsed();
+    ph.lap("instrumented-build");
     let cwd = match scratch_cwd(&side, target) {
         Ok(c) => c,
         Err(e) => return done(skip(format!("cannot create the training directory: {e}"))),
@@ -730,6 +781,7 @@ pub(crate) fn run(
             plan.secs
         )));
     }
+    ph.lap("training-run");
     let files = raw_files(&raw);
     if files.is_empty() {
         return done(skip(
@@ -753,6 +805,7 @@ pub(crate) fn run(
         Err(e) => return done(skip(format!("cannot run {}: {e}", profdata.display()))),
     }
     let t_merge = t0.elapsed();
+    ph.lap("profile-merge");
     // the X region of the training run: the generator can take it (`CARC_XRES_REGEN=1` regenerates the source from it
     // before the profile build; off by default until the generator has a consumer, the source is the same without one)
     if let Some(x) = read_xres(&raw, verbose)
@@ -765,6 +818,7 @@ pub(crate) fn run(
             return done(skip(format!("regenerating from the X region failed: {e}")));
         }
     }
+    ph.lap("regenerate");
     let unmarked = carc_codegen_native::drop_cold_section_for_pgo(&plan.workspace);
     let built = match build(target, Some(&Step::Use(merged.clone()))) {
         Ok(p) => p,
@@ -774,6 +828,7 @@ pub(crate) fn run(
             return done(skip(format!("the profile-guided build failed: {first}")));
         }
     };
+    ph.lap("profile-use-build");
     if verbose {
         eprintln!(
             "%Info: carcilator: self-profile: instrumented build {:.1}s, training {:.1}s ({} profile file(s)), merge+profile build {:.1}s",

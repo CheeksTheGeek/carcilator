@@ -953,8 +953,8 @@ fn xseq(
     } else {
         format!("{name}t")
     };
-    let attrs_head = rename_head(head, &name, &new_name)
-        .replace("#[inline(never)]", "#[inline(always)]");
+    let attrs_head =
+        rename_head(head, &name, &new_name).replace("#[inline(never)]", "#[inline(always)]");
     let attrs_head = attrs_head
         .lines()
         .filter(|l| !l.contains("link_section"))
@@ -1234,9 +1234,15 @@ pub(crate) fn dc5(s: &mut D0, _k: &mut Kernel<World>) { let mut f0 = false; let 
         // the unit is a plane unit (it reads the hot wire 10): its inlined body is called, no wrapper
         assert!(all.contains("fn u0_1_p5("), "{all}");
         let twin = out.iter().find(|t| t.contains("fn dc5_t(")).expect("dc5_t");
-        assert!(twin.contains("u0_1_p5(s);") && !twin.contains("u0_1(s);"), "{twin}");
+        assert!(
+            twin.contains("u0_1_p5(s);") && !twin.contains("u0_1(s);"),
+            "{twin}"
+        );
         // cold wire 12 is stored by the plane unit: a narrow `Watch` output, compared as `qx != 0`; the snapshot is dropped
-        assert!(twin.contains("let xc = s.g10.qx12 != 0; f0 |= xc; xf |= xc;"), "{twin}");
+        assert!(
+            twin.contains("let xc = s.g10.qx12 != 0; f0 |= xc; xf |= xc;"),
+            "{twin}"
+        );
         assert!(!twin.contains("xld("), "{twin}");
         // the marks of the cluster itself stay
         assert!(twin.contains("s.dm[0] |= (f0 as u64) << 3;"), "{twin}");

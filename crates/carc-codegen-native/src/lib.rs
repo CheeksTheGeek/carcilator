@@ -22,6 +22,7 @@ mod asyn;
 mod bitfold;
 mod bitlane;
 mod body;
+mod ceil;
 mod coldsec;
 mod crates;
 mod design;
@@ -436,6 +437,14 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     let mut main_rs =
         tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP).unwrap_or(main_rs);
     memlog("state split done");
+    // lane v10-ceil (`CARC_CEIL=<hot-unit file>`): the tier-S ceiling build, see `ceil.rs`
+    if let Some(hot) = ceil::hot_units_from_env() {
+        let (t, st) = ceil::rewrite(&main_rs, &hot);
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!("carc-native: CARC_CEIL: {}", ceil::describe(&st));
+        }
+        main_rs = t;
+    }
     // the four-state unit bodies of the instances of one module are one function (`sshare.rs`)
     if std::env::var_os("CARC_NATIVE_LOG").is_some() {
         eprintln!(

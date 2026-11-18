@@ -853,9 +853,11 @@ fn can_x(t: &str) -> bool {
 
 /// A cluster whose guard is still live after the substitution reads or writes a hot variable: it keeps its slow sequence
 /// only (the four-state path runs for every input, known or not, exactly: it tests per unit what it needs). This is the one
-/// function per hot cluster that a lighter plane body replaces (`CARC_TIER_HOT=dual` keeps the guarded dual form).
+/// function per hot cluster that a lighter plane body replaces (`CARC_TIER_HOT=slow`; the default keeps the guarded dual form).
 fn slow_only(t: &str, n: &mut usize) -> String {
-    if std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "dual") {
+    // measured: the slow-only form is 14 % slower than the dual form on Vortex saxpy while the plane bodies keep `xb` exact
+    // (`docs/spikes/v10-tiers.md`): opt-in with `CARC_TIER_HOT=slow`
+    if !std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "slow") {
         return t.to_string();
     }
     const PS: [&str; 2] = [

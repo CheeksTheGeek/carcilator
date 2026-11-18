@@ -86,11 +86,15 @@ fn reducer_locked(name: &str, expect_x: bool) -> String {
     );
     // lane v10-tiers (`CARC_TIERS=1`): the same design with known initial values starts in tier S as soon as it may, and every
     // X it makes later (division by zero, a constant X, an out-of-range read, a testbench write) is a deopt
-    if std::env::var_os("CARC_TIERS").is_some() {
+    if let Some(tiers) = std::env::var_os("CARC_TIERS") {
         let d0 = elaborate_with(&path, true, true);
-        let want0 = interp_x(&d0);
+        // (the design the driver builds under `--x-initial 0` is the reference: tiers must not change its output)
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe { std::env::remove_var("CARC_TIERS") };
+        let base0 = run_generated(&d0, &format!("{name}_x0_g"));
+        unsafe { std::env::set_var("CARC_TIERS", tiers) };
         let got0 = run_generated(&d0, &format!("{name}_x0"));
-        assert_eq!(want0, got0, "{name}: tiers x-initial 0: native differs from the interpreter");
+        assert_eq!(base0, got0, "{name}: tiers x-initial 0: differs from tier G");
     }
     // the constant-X fold (lane v9-xconst) removes the units that only touch never-written X variables, which the two-state
     // design (zero there) keeps: the partition then differs by construction, and the equality above is the check

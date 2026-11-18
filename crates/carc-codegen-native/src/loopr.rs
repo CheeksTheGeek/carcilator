@@ -172,10 +172,14 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
         .iter()
         .map(|l| {
             l.dir.is_none()
-                && types
-                    .bits_info(l.ty)
-                    .is_some_and(|b| !b.four_state && b.width <= 63)
+                && types.bits_info(l.ty).is_some_and(|b| b.width <= 63)
         })
+        .collect();
+    // (a four-state local -- `integer i` -- qualifies below when every read is dominated by a write)
+    let four: Vec<bool> = body
+        .locals
+        .iter()
+        .map(|l| types.bits_info(l.ty).is_some_and(|b| b.four_state))
         .collect();
     for p in &body.params {
         ok[p.index()] = false;
@@ -223,6 +227,20 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
         idom: idom.clone(),
         ..LoopRanges::default()
     };
+    // A four-state counter (`for (integer i = 0; ..)`) starts as X: it holds only the known values that are written to it
+    // when no read can run before a write, i.e. a write block dominates every read (and precedes it in the same block).
+    for l in 0..nl {
+        if ok[l] && four[l] {
+            ok[l] = reads[l].iter().all(|r| {
+                let (Some(&b), Some(&rp)) = (def_blk.get(r), pos.get(r)) else {
+                    return false;
+                };
+                writes[l]
+                    .iter()
+                    .any(|&(w, _, wp)| dom.dominates(w, b) && (w != b || wp < rp))
+            });
+        }
+    }
     // a constant as a signed integer of its own width
     let konst = |v: ValueId| -> Option<i128> {
         let c = body.const_value(v)?;

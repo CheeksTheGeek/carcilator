@@ -1149,7 +1149,7 @@ pub(crate) fn xarr_unsafe(rule: &str) -> bool {
 }
 
 /// The rank of array `v` among the two-plane arrays of the top struct (the index of its rescan counter `s.xa[..]`).
-fn xarr_rank(v: usize) -> Option<usize> {
+pub(crate) fn xarr_rank(v: usize) -> Option<usize> {
     QARR.with(|c| c.borrow().keys().position(|k| *k == v))
 }
 

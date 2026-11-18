@@ -24,6 +24,7 @@ mod bitlane;
 mod body;
 mod ceil;
 mod ceil_arm;
+mod tiers;
 mod coldsec;
 mod crates;
 mod design;
@@ -517,6 +518,14 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         }
         main_rs = t;
         memlog("shared bodies");
+    }
+    // lane v10-tiers (`CARC_TIERS=1`): tier S next to tier G, see `tiers.rs`
+    if tiers::on() {
+        let (t, st) = tiers::rewrite(&main_rs);
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!("carc-native: CARC_TIERS: {}", tiers::describe(&st));
+        }
+        main_rs = t;
     }
     let mut lib_names: Vec<String> = Vec::new();
     // A design that calls DPI imports is cut like any other: the glue (the `#[no_mangle]` exports,

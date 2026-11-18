@@ -5912,11 +5912,12 @@ fn plan_with(
                 } else {
                     (xa, xai)
                 };
+                let (tf, ti) = crate::tiers::state_fields();
                 fields = format!(
-                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{xa}{fields}"
+                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{xa}{tf}{fields}"
                 );
                 inits = format!(
-                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{cxi}{xai}{inits}",
+                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{cxi}{xai}{ti}{inits}",
                     ws.join(", ")
                 );
             }
@@ -14613,6 +14614,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let nbits = crate::fast::xb_words() * 8;
         let xs_sets = xs.sets();
         let n = xs_sets.len();
+        // lane v10-tiers (`CARC_TIERS=1`): the cold mask, the tier runtime and the hook of `xflip`
+        let tier_rt = crate::tiers::prepare(tdi, &xs_sets, xchk);
+        code.push_str(&tier_rt);
         // a counter never exceeds the number of bits of its set: the narrowest integer that holds the largest set
         // (`CARC_NO_CX_NARROW=1` keeps `u32`; the counters are touched by every cluster entry, so their lines are hot)
         let max_bits: usize = xs_sets
@@ -14749,6 +14753,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 "{flipx}    let (lo, hi) = (XFO[b] as usize, XFO[b + 1] as usize);\n    if on {{\n        s.xn += 1;\n        {inc}\n    }} else {{\n        s.xn -= 1;\n        for &k in &XFL[lo..hi] {{ s.cx[k as usize] -= 1; }}\n    }}\n"
             )
         };
+        let body = format!("{}{body}", crate::tiers::xflip_hook());
         let _ = writeln!(
             code,
             "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n{body}}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"

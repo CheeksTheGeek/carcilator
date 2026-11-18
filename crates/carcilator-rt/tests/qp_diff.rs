@@ -874,13 +874,21 @@ fn branch_free_windows_equal_the_bitvec_ones_at_every_offset() {
             let (v0, u0) = planes(&ba);
             for lsb in -i64::from(W2) - 3..i64::from(w) + 3 {
                 let got = qsel_pl::<P, W2>(&v0, &u0, w, lsb);
-                assert_eq!(got.to_bv(), ba.sel(lsb, W2), "qsel_pl w={w} W2={W2} lsb={lsb}");
+                assert_eq!(
+                    got.to_bv(),
+                    ba.sel(lsb, W2),
+                    "qsel_pl w={w} W2={W2} lsb={lsb}"
+                );
                 let bs = rand_bv(r, W2);
                 let (mut v, mut u) = (v0.clone(), u0.clone());
                 let unk = qput_pl::<P, W2>(&mut v, &mut u, w, lsb, Qn::<P, W2>::from_bv(&bs));
                 let mut want = ba.clone();
                 want.set_slice(lsb, &bs);
-                assert_eq!(BitVec::from_planes(w, &v, &u), want, "qput_pl w={w} W2={W2} lsb={lsb}");
+                assert_eq!(
+                    BitVec::from_planes(w, &v, &u),
+                    want,
+                    "qput_pl w={w} W2={W2} lsb={lsb}"
+                );
                 let want_unk = (0..W2).any(|i| {
                     let d = lsb + i64::from(i);
                     d >= 0 && d < i64::from(w) && matches!(bs.bit(i), Bit::X | Bit::Z)
@@ -900,7 +908,10 @@ fn branch_free_windows_equal_the_bitvec_ones_at_every_offset() {
         }
     }
     let mut r = Rng(0x7a11_0b5_c0de_f00d);
-    for w in [1u32, 2, 7, 8, 63, 64, 65, 100, 127, 128, 129, 130, 191, 192, 193, 200, 256, 257, 320, 448, 511, 512] {
+    for w in [
+        1u32, 2, 7, 8, 63, 64, 65, 100, 127, 128, 129, 130, 191, 192, 193, 200, 256, 257, 320, 448,
+        511, 512,
+    ] {
         macro_rules! go { ($(($p:ty, $w2:literal)),*) => { $( if $w2 <= w + 5 { one::<$p, $w2>(&mut r, w); } )* }; }
         go!(
             (u8, 1), (u8, 2), (u8, 3), (u8, 7), (u8, 8), (u16, 9), (u16, 16), (u32, 17), (u32, 31), (u32, 32),

@@ -950,16 +950,14 @@ impl<T: Pl, const W: u32> Qn<T, W> {
             if T::LIMBS > 2 {
                 // a wide source: the limbs of the result by word shifts, not a shift of every limb of the source
                 // (the 25 limbs of OpenTitan's keccak state for a one-bit select; lane v9-otfast)
-                // lane v10-qops: two limb reads (the second clamped to the last limb) and a funnel shift per result limb, no `sh == 0` branch
-                // and no per-limb range test (`q + i` is inside the source for the limbs the select covers, `i < nl`)
                 let (q, sh) = ((l / 64) as usize, l % 64);
-                let nl = (W2 as usize).div_ceil(64);
                 let g = |p: &T, i: usize| -> u64 {
-                    if i >= nl {
-                        return 0;
+                    let lo = p.limb(q + i) >> sh;
+                    if sh == 0 {
+                        lo
+                    } else {
+                        lo | (p.limb(q + i + 1) << (64 - sh))
                     }
-                    let (lo, hi) = (p.limb(q + i), p.limb((q + i + 1).min(T::LIMBS - 1)));
-                    (((u128::from(hi) << 64) | u128::from(lo)) >> sh) as u64
                 };
                 return Qn::<U, W2>::new(
                     U::from_limbs(|i| g(&self.v, i)),
@@ -1414,24 +1412,25 @@ fn qput_slow<P: Pl, const WP: u32>(f: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP
     }
 }
 
-/// Limb `i` of the select that starts at bit `sh` of limb `l` of the plane `p` (`k` limbs): two limb loads, the second clamped to the last
-/// limb (bits taken from past the end are above the field, so above the select too), and a funnel shift.
+/// Limb `i` of the select that starts at bit `sh` of limb `l` of the plane `p` (`k` limbs; limbs past the end read zero).
 #[inline(always)]
 fn qsel_limb(p: &[u64], l: usize, sh: u32, k: usize, i: usize) -> u64 {
-    debug_assert!(l + i < k);
-    let (a, b) = (l + i, (l + i + 1).min(k - 1));
-    // SAFETY: the caller guarantees `l + i < k` (the first bit of the limb lies inside the field) and `p.len() == k`; `b <= k - 1`.
-    let (lo, hi) = unsafe { (*p.get_unchecked(a), *p.get_unchecked(b)) };
-    (((u128::from(hi) << 64) | u128::from(lo)) >> sh) as u64
+    // SAFETY: `l + i < k` and `l + i + 1 < k` are tested before each read, and `p.len() == k` (the caller asserts it).
+    let lo = if l + i < k {
+        (unsafe { *p.get_unchecked(l + i) }) >> sh
+    } else {
+        0
+    };
+    let hi = if sh > 0 && l + i + 1 < k {
+        (unsafe { *p.get_unchecked(l + i + 1) }) << (64 - sh)
+    } else {
+        0
+    };
+    lo | hi
 }
 
 /// [`qsel`] on the two planes of a split wide variable (`v`: the value limbs, `u`: the unknown limbs, `K` each): no
 /// packed copy of the variable is made, only the limbs the select covers are read (lane v8-xslow).
-///
-/// Lane v10-qops: every limb of the result is two limb loads (the second clamped to the last limb) and one 128-bit funnel shift,
-/// no per-limb range branches (the first form tested `l + i < k` and `l + i + 1 < k` per limb and plane, and branched on `sh > 0`: with a
-/// run-time offset, which is every select whose index is a value, that was 4 data-dependent branches per limb). With a constant offset
-/// LLVM folds the window to the same one or two loads and the shift as before.
 #[inline(always)]
 pub fn qsel_pl<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
     if W2 > 0 && lsb >= 0 && lsb as u64 + u64::from(W2) <= u64::from(qw) {
@@ -1439,25 +1438,24 @@ pub fn qsel_pl<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) ->
         // (the planes hold the `qw` bits: every limb index below is `< k`, checked here once instead of per limb)
         assert!(u.len() == k && k * 64 >= qw as usize);
         let (l, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
-        // the limbs of the result that hold bits of the select: its first bit of limb `i` is `lsb + 64 i < qw`, so `l + i < k`
-        let nl = (W2 as usize).div_ceil(64);
         if U::LIMBS <= 2 {
             // one or two limbs: no closure (an out-of-line closure was 26 % of BlackParrot's instructions once a slow sequence
             // held two copies of its units)
+            let b = if U::LIMBS > 1 { 1 } else { 0 };
             return Qn::<U, W2>::new(
                 U::from_two(
                     qsel_limb(v, l, sh, k, 0),
-                    if nl > 1 { qsel_limb(v, l, sh, k, 1) } else { 0 },
+                    if b == 1 { qsel_limb(v, l, sh, k, 1) } else { 0 },
                 ),
                 U::from_two(
                     qsel_limb(u, l, sh, k, 0),
-                    if nl > 1 { qsel_limb(u, l, sh, k, 1) } else { 0 },
+                    if b == 1 { qsel_limb(u, l, sh, k, 1) } else { 0 },
                 ),
             );
         }
         Qn::<U, W2>::new(
-            U::from_limbs(|i| if i < nl { qsel_limb(v, l, sh, k, i) } else { 0 }),
-            U::from_limbs(|i| if i < nl { qsel_limb(u, l, sh, k, i) } else { 0 }),
+            U::from_limbs(|i| qsel_limb(v, l, sh, k, i)),
+            U::from_limbs(|i| qsel_limb(u, l, sh, k, i)),
         )
     } else {
         qsel_pl_slow::<U, W2>(v, u, qw, lsb)
@@ -1510,9 +1508,6 @@ pub fn qsel2_pl<P1: Pl, U: Pl, const W1: u32, const W2: u32>(
 /// Replace the bits `[lsb +: WP]` of both planes of a split wide variable (`v`, `u`: `K` limbs each, logical width
 /// `qw`) by `q`, in place; a select that is not inside the variable drops the write (LRM 11.5.1). Returns whether `q`
 /// has an unknown bit among the bits stored (then the unknown plane of the variable is not zero).
-///
-/// Lane v10-qops: each limb of `q` is merged into two aligned limbs by [`win_wr`] (the second clamped to the last limb, its mask is then
-/// zero), not by a branch on "does this limb straddle" per limb and plane; a constant offset folds to the same single-limb merge.
 #[inline(always)]
 pub fn qput_pl<P: Pl, const WP: u32>(
     v: &mut [u64],
@@ -1522,17 +1517,32 @@ pub fn qput_pl<P: Pl, const WP: u32>(
     q: Qn<P, WP>,
 ) -> bool {
     if WP > 0 && lsb >= 0 && lsb as u64 + u64::from(WP) <= u64::from(qw) {
+        let (l0, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        // the planes hold the `qw` bits and the store lies inside them, so every limb index below is `< k`
         assert!(v.len() == u.len() && v.len() * 64 >= qw as usize);
-        let k = v.len();
-        let (l0, sh) = ((lsb as usize) >> 6, (lsb & 63) as u32);
-        for i in 0..(WP as usize).div_ceil(64) {
-            let width = (WP - 64 * i as u32).min(64);
-            let low = if width == 64 { !0u64 } else { (1u64 << width) - 1 };
-            let l = l0 + i;
-            let l1 = (l + 1).min(k - 1);
-            let m = u128::from(low) << sh;
-            win_wr(v, l, l1, m, u128::from(q.v.limb(i) & low) << sh);
-            win_wr(u, l, l1, m, u128::from(q.u.limb(i) & low) << sh);
+        for plane in 0..2 {
+            let f = if plane == 0 { &mut *v } else { &mut *u };
+            let src = if plane == 0 { q.v } else { q.u };
+            for i in 0..(WP as usize).div_ceil(64) {
+                let width = (WP - 64 * i as u32).min(64);
+                let m = if width == 64 {
+                    !0u64
+                } else {
+                    (1u64 << width) - 1
+                };
+                let x = src.limb(i) & m;
+                let l = l0 + i;
+                // SAFETY: the stored bits are `lsb..lsb + WP <= qw`, so the limb of the last of them, which is
+                // `l` or `l + 1` (the straddling case), is below `f.len() * 64 >= qw` / 64.
+                unsafe {
+                    let e = f.get_unchecked_mut(l);
+                    *e = (*e & !(m << sh)) | (x << sh);
+                    if sh > 0 && width + sh > 64 {
+                        let e = f.get_unchecked_mut(l + 1);
+                        *e = (*e & !(m >> (64 - sh))) | (x >> (64 - sh));
+                    }
+                }
+            }
         }
         !q.u.is_zero()
     } else {

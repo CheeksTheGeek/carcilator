@@ -360,3 +360,35 @@ fn v67_merge_regressions() {
         );
     }
 }
+
+/// Lane v10-lrma: a `ref` argument of a static subroutine (13.5.2) and a constant function that
+/// reads a non-local variable (13.4.3) are errors by default and accepted in compat.
+#[test]
+fn static_ref_argument_and_nonlocal_constant_function_are_errors_by_default() {
+    let dir = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("carc-lrmdef-diag-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases = [
+        ("ref.sv", "module t; function void f(ref int a); endfunction endmodule\n"),
+        (
+            "cf.sv",
+            "module t; int v = 1; function automatic int g(); return v; endfunction localparam int P = g(); endmodule\n",
+        ),
+    ];
+    for (name, src) in cases {
+        let f = dir.join(name);
+        std::fs::write(&f, src).unwrap();
+        for (flags, ok) in [(&[][..], false), (&["--verilator-compat"][..], true)] {
+            let r = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+                .args(["--lint-only", "--top-module", "t"])
+                .args(flags)
+                .arg(&f)
+                .output()
+                .unwrap();
+            assert_eq!(r.status.success(), ok, "{name} {flags:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

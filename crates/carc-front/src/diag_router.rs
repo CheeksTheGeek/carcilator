@@ -97,6 +97,19 @@ impl DiagRouter {
         if d.severity == DiagSeverity::Ignored {
             return None;
         }
+        // LRM 13.5.2: a `ref` argument is illegal in a static subroutine; LRM 13.4.3: a constant
+        // function references only parameters and what it declares itself. Verilator accepts both
+        // (V3LinkParse.cpp:407-413, t_foreach_const); the default follows the LRM.
+        if policy.lrm_strict
+            && (d.code == diag::RefArgAutomaticFunc
+                || d.code == diag::ConstEvalFunctionIdentifiersMustBeLocal)
+        {
+            return Some(Routed {
+                severity: Severity::Error,
+                code: None,
+                message: d.message.clone(),
+            });
+        }
         if let Some(routed) = crate::slang_reword::route(d) {
             return routed;
         }

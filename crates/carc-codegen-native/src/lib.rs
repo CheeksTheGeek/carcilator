@@ -65,7 +65,9 @@ mod ty;
 mod vpi;
 mod widechg;
 mod xq;
+mod xres;
 mod xslow;
+pub use xres::{Window as XWindow, XMapStats, XPlanMap, XRegion, set_xregion, xmap_stats};
 
 pub use trace::{TraceFormat, TraceOpts};
 

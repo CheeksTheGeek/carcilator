@@ -32,6 +32,9 @@ pub(crate) const MIN_SOURCE_BYTES: u64 = 512 << 10;
 /// Default wall-time budget (seconds) of the training run. `--self-profile-secs` / `CARC_SELF_PROFILE_SECS` override.
 pub(crate) const DEFAULT_SECS: f64 = 10.0;
 
+/// File name of the X-residency recording the training run writes into the raw-profile directory.
+pub(crate) const XRES_FILE: &str = "xres.txt";
+
 /// One profile-guided build step.
 pub(crate) enum Step {
     /// `-C profile-generate=<raw profile dir>`
@@ -44,7 +47,9 @@ impl Step {
     /// The rustc flags of the step.
     pub(crate) fn flags(&self) -> String {
         match self {
-            Step::Generate(d) => format!("-C profile-generate={}", d.display()),
+            // `--cfg carc_xres` compiles the X-residency recorder into the instrumented model (`carcilator_rt::native::xres`);
+            // the normal and the profile-use builds contain none of it
+            Step::Generate(d) => format!("-C profile-generate={} --cfg carc_xres", d.display()),
             Step::Use(f) => format!(
                 "-C profile-use={} -C llvm-args=-pgo-warn-missing-function=false",
                 f.display()
@@ -582,6 +587,8 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
         .env("HOME", cwd)
         .env("CARC_SELF_PROFILE_SECS", plan.secs.to_string())
         .env("LLVM_PROFILE_FILE", raw.join("p-%p.profraw"))
+        // the X-residency recording of the run (`docs/spikes/v10-xres.md`), next to the raw profiles (writable in the sandbox)
+        .env("CARC_XRES_OUT", raw.join(XRES_FILE))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -635,10 +642,39 @@ fn raw_files(raw: &Path) -> Vec<PathBuf> {
 /// `cargo build` of the generated workspace into a target directory with an optional profile step.
 pub(crate) type BuildFn<'a> = dyn Fn(&Path, Option<&Step>) -> Result<PathBuf, String> + 'a;
 
+/// Generates the workspace again (the generator already holds the X region: `carc_codegen_native::set_xregion`).
+pub(crate) type RegenFn<'a> = dyn Fn() -> Result<(), String> + 'a;
+
+/// The X-residency recording of the training run (`docs/spikes/v10-xres.md`): read it, say how big the region is, keep a
+/// copy for `CARC_XRES_SAVE=<file>`. `None` when the run wrote none (an old runtime, a design with no four-state variable).
+fn read_xres(raw: &Path, verbose: bool) -> Option<carc_codegen_native::XRegion> {
+    let f = raw.join(XRES_FILE);
+    let x = carc_codegen_native::XRegion::load(&f).ok()?;
+    if let Some(to) = std::env::var_os("CARC_XRES_SAVE").filter(|v| !v.is_empty()) {
+        let _ = std::fs::copy(&f, to);
+    }
+    if verbose {
+        let n = x.vars.values().filter(|e| e.flags & 1 != 0).count();
+        eprintln!(
+            "%Info: carcilator: self-profile: x region {} of {} four-state variable(s) ({} samples)",
+            n,
+            x.vars.len(),
+            x.header.samples
+        );
+    }
+    Some(x)
+}
+
 /// The whole self-profile: instrumented build, training run, merge, profile build. `build` runs `cargo build` of the
 /// generated workspace into the given target directory with the given step (`None` = the normal build).
 /// `Ok(Some(exe))` is the profile-guided executable, `Ok(None)` a fallback after the message printed here.
-pub(crate) fn run(plan: &Plan, target: &Path, build: &BuildFn, verbose: bool) -> Option<PathBuf> {
+pub(crate) fn run(
+    plan: &Plan,
+    target: &Path,
+    build: &BuildFn,
+    regen: &RegenFn,
+    verbose: bool,
+) -> Option<PathBuf> {
     let skip = |why: String| {
         eprintln!("%Info: carcilator: self-profile skipped ({why}); using the normal build");
         None
@@ -717,8 +753,18 @@ pub(crate) fn run(plan: &Plan, target: &Path, build: &BuildFn, verbose: bool) ->
         Err(e) => return done(skip(format!("cannot run {}: {e}", profdata.display()))),
     }
     let t_merge = t0.elapsed();
-    // The by-name `.carc_cold` section is a guess the profile replaces: the slow functions that run (BlackParrot: 10-12 % of the
-    // instructions) sat among the ones that never do, outside the call-graph order of `.text` (docs/spikes/v9-bp5.md).
+    // the X region of the training run: the generator can take it (`CARC_XRES_REGEN=1` regenerates the source from it
+    // before the profile build; off by default until the generator has a consumer, the source is the same without one)
+    if let Some(x) = read_xres(&raw, verbose)
+        && std::env::var_os("CARC_XRES_REGEN").is_some_and(|v| !v.is_empty())
+    {
+        carc_codegen_native::set_xregion(Some(x));
+        let r = regen();
+        carc_codegen_native::set_xregion(None);
+        if let Err(e) = r {
+            return done(skip(format!("regenerating from the X region failed: {e}")));
+        }
+    }
     let unmarked = carc_codegen_native::drop_cold_section_for_pgo(&plan.workspace);
     let built = match build(target, Some(&Step::Use(merged.clone()))) {
         Ok(p) => p,
@@ -749,7 +795,7 @@ mod tests {
     fn step_flags_are_rustc_profile_flags() {
         assert_eq!(
             Step::Generate("/r".into()).flags(),
-            "-C profile-generate=/r"
+            "-C profile-generate=/r --cfg carc_xres"
         );
         assert_eq!(
             Step::Use("/m.profdata".into()).flags(),

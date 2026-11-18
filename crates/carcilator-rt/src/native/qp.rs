@@ -394,6 +394,10 @@ impl<const K: usize> Pl for L<K> {
     }
 }
 
+/// An all-zero plane for the folded unknown-plane reads of the tier-S ceiling build (`carc-codegen-native::ceil`, lane v10-light): a
+/// load from it is the constant zero, so the operators of a hot unit fold to their value forms.
+pub static ZEROS: [u64; 1024] = [0; 1024];
+
 /// A one-bit value.
 pub type B1 = Qn<u8, 1>;
 

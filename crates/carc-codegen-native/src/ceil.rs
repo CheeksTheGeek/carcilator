@@ -44,6 +44,37 @@ pub(crate) struct Stats {
     pub(crate) hot_unit_names_found: usize,
     pub(crate) bodies_inlined: usize,
     pub(crate) mixed_cold_units: usize,
+    /// v10-light: hot variables (written by a hot unit body), cold units run as `_f` in hot clusters, flattened guard groups,
+    /// dropped unknown-plane snapshot/compares, and unknown-plane loads folded to zero.
+    pub(crate) hot_vars: usize,
+    pub(crate) demixed_units: usize,
+    pub(crate) flattened_groups: usize,
+    pub(crate) dropped_compares: usize,
+    pub(crate) folded_reads: usize,
+}
+
+/// The v10-light knobs (generation time, both off by default; they refine the ceiling build, they do not make it exact).
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Light {
+    /// `CARC_CEIL_DEMIX=1`: inside a hot cluster, a cold unit whose outputs no hot unit writes runs its two-state `_f` body
+    /// and the cluster does not snapshot or compare the unknown plane of those outputs.
+    pub(crate) demix: bool,
+    /// `CARC_CEIL_FOLD=1`: in the bodies of hot units, a read of the unknown plane of a variable no hot unit writes is the
+    /// constant zero (tier S invariant: a cold variable is X-free), so the operators fold to their value forms.
+    pub(crate) fold: bool,
+}
+
+impl Light {
+    pub(crate) fn from_env() -> Light {
+        let on = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty() && v != "0");
+        Light {
+            demix: on("CARC_CEIL_DEMIX"),
+            fold: on("CARC_CEIL_FOLD"),
+        }
+    }
+    fn any(self) -> bool {
+        self.demix || self.fold
+    }
 }
 
 /// One-line summary for the log.
@@ -51,13 +82,18 @@ pub(crate) fn describe(st: &Stats) -> String {
     let mut s = String::new();
     let _ = write!(
         s,
-        "{} of {} clusters hot, {} hot clocked arms, {} hot unit names seen in the source, {} four-state bodies inlined, {} cold units inside hot clusters",
+        "{} of {} clusters hot, {} hot clocked arms, {} hot unit names seen in the source, {} four-state bodies inlined, {} cold units inside hot clusters; light: {} hot vars, {} cold units demixed, {} guard groups flattened, {} unknown-plane compares dropped, {} unknown-plane reads folded",
         st.hot_clusters,
         st.clusters,
         st.hot_arms,
         st.hot_unit_names_found,
         st.bodies_inlined,
-        st.mixed_cold_units
+        st.mixed_cold_units,
+        st.hot_vars,
+        st.demixed_units,
+        st.flattened_groups,
+        st.dropped_compares,
+        st.folded_reads
     );
     s
 }
@@ -139,6 +175,7 @@ fn close_of(b: &[u8], open: usize) -> Option<usize> {
     let (o, c) = match b[open] {
         b'(' => (b'(', b')'),
         b'{' => (b'{', b'}'),
+        b'[' => (b'[', b']'),
         _ => return None,
     };
     let mut depth = 0usize;
@@ -276,8 +313,297 @@ fn inline_always(attrs: &[&str]) -> String {
     out
 }
 
+
+/// The position of the delimiter opening the `}` at `close`.
+fn open_of(b: &[u8], close: usize) -> Option<usize> {
+    if b.get(close) != Some(&b'}') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for k in (0..=close).rev() {
+        if b[k] == b'}' {
+            depth += 1;
+        } else if b[k] == b'{' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(k);
+            }
+        }
+    }
+    None
+}
+
+/// `s.g<d>.` / `s.` chain ending just before byte `pos` (the `.` of `.qx<N>`): the start of the expression `s.g<d>.qx<N>`.
+fn expr_start(text: &str, pos: usize) -> usize {
+    let strip = |s: &str| s.len() - s.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len();
+    let mut e = pos;
+    e -= strip(&text[..e]);
+    if text[..e].ends_with('.') {
+        e -= 1;
+        e -= strip(&text[..e]);
+    }
+    e
+}
+
+/// Is the reference `.qx<N>` / `.nx<N>` at `pos..end` of `text` a store (`= `, `[..] = `, or `&mut` argument)?
+fn is_write_ref(text: &str, pos: usize, end: usize) -> bool {
+    let b = text.as_bytes();
+    let mut k = end;
+    while k < b.len() && b[k] == b' ' {
+        k += 1;
+    }
+    if k < b.len()
+        && b[k] == b'['
+        && let Some(c) = close_of(b, k)
+    {
+        k = c;
+        while k < b.len() && b[k] == b' ' {
+            k += 1;
+        }
+    }
+    if k < b.len() && b[k] == b'=' && b.get(k + 1) != Some(&b'=') {
+        return true;
+    }
+    text[..expr_start(text, pos)].ends_with("&mut ")
+}
+
+/// Every `.<tag><digits>` of `text` (`tag` is `qx` or `nx`): `(id, position of the dot, end, is a store)`.
+fn plane_refs(text: &str, tag: &str) -> Vec<(u32, usize, usize, bool)> {
+    let pat = format!(".{tag}");
+    let b = text.as_bytes();
+    let mut v = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find(&pat) {
+        let pos = from + i;
+        let d0 = pos + pat.len();
+        let mut e = d0;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+        from = e.max(d0);
+        if e == d0 || (e < b.len() && is_ident(b[e])) {
+            continue;
+        }
+        if let Ok(id) = text[d0..e].parse::<u32>() {
+            v.push((id, pos, e, is_write_ref(text, pos, e)));
+        }
+    }
+    v
+}
+
+/// The variables a function body stores the unknown plane (or the NBA shadow of it) of.
+fn written_vars(body: &str) -> HashSet<u32> {
+    let mut w = HashSet::new();
+    for tag in ["qx", "nx"] {
+        for (id, _, _, wr) in plane_refs(body, tag) {
+            if wr {
+                w.insert(id);
+            }
+        }
+    }
+    w
+}
+
+/// `u<d>_<n>_<suffix>(s)` calls of a `;`-separated block and nothing else: `(unit, suffix)` pairs.
+fn unit_calls(block: &str) -> Option<Vec<(&str, &str)>> {
+    let mut v = Vec::new();
+    for piece in block.split(';') {
+        let p = piece.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let r = p.strip_suffix("(s)")?;
+        let u = *unit_tokens(r).first()?;
+        if !r.starts_with(u) {
+            return None;
+        }
+        let suf = r[u.len()..].strip_prefix('_')?;
+        if suf.is_empty() || !suf.bytes().all(|c| c.is_ascii_lowercase()) {
+            return None;
+        }
+        v.push((u, suf));
+    }
+    Some(v)
+}
+
+/// A cold unit of a hot cluster that no hot unit shares an output variable with: it can run its two-state body.
+type ColdOk<'a> = &'a dyn Fn(&str) -> bool;
+
+/// `if <const> { a_qn(s); a_qx(s); b_qn(s); } else { a_f(s); b_f(s); }` of a hot cluster (the guards are constants there):
+/// the straight sequence, with `x_f(s);` for each unit `cold_ok` allows.
+fn flatten_groups(text: &str, cold_ok: ColdOk, st: &mut Stats) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    let mut search = 0usize;
+    while let Some(i) = text[search..].find("else {") {
+        let else_pos = search + i;
+        search = else_pos + 6;
+        let pre = text[..else_pos].trim_end();
+        if !pre.ends_with('}') {
+            continue;
+        }
+        let a1 = pre.len();
+        let Some(a0) = open_of(b, a1 - 1) else {
+            continue;
+        };
+        let bopen = else_pos + 5;
+        let Some(b1) = close_of(b, bopen) else {
+            continue;
+        };
+        let (Some(ta), Some(tb)) = (
+            unit_calls(&text[a0 + 1..a1 - 1]),
+            unit_calls(&text[bopen + 1..b1 - 1]),
+        ) else {
+            continue;
+        };
+        let Some(ifp) = text[..a0].rfind("if ") else {
+            continue;
+        };
+        let cond = &text[ifp + 3..a0];
+        if ifp < last
+            || ["s.", "{", ";", "cb", "xb", "cx"]
+                .iter()
+                .any(|p| cond.contains(p))
+            || (ifp > 0 && !matches!(b[ifp - 1], b' ' | b';' | b'{' | b'}'))
+            || ta.is_empty()
+        {
+            continue;
+        }
+        out.push_str(&text[last..ifp]);
+        let mut done: HashSet<&str> = HashSet::new();
+        for (u, suf) in &ta {
+            if cold_ok(u) && tb.contains(&(*u, "f")) {
+                if done.insert(u) {
+                    let _ = write!(out, "{u}_f(s); ");
+                    st.demixed_units += 1;
+                }
+            } else {
+                let _ = write!(out, "{u}_{suf}(s); ");
+            }
+        }
+        last = b1;
+        st.flattened_groups += 1;
+        search = b1;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// `uD_U_s(s);` of a unit `cold_ok` allows becomes its two-state body `uD_U_f(s);`.
+fn calls_to_f(seq: &str, cold_ok: ColdOk, st: &mut Stats) -> String {
+    let mut out = String::with_capacity(seq.len());
+    let mut last = 0;
+    let b = seq.as_bytes();
+    for u in unit_tokens(seq) {
+        let start = u.as_ptr() as usize - seq.as_ptr() as usize;
+        let end = start + u.len();
+        if start >= last
+            && seq[end..].starts_with("_s(s);")
+            && (start == 0 || !is_ident(b[start - 1]))
+            && cold_ok(u)
+        {
+            out.push_str(&seq[last..end]);
+            out.push_str("_f(s);");
+            last = end + "_s(s);".len();
+            st.demixed_units += 1;
+        }
+    }
+    out.push_str(&seq[last..]);
+    out
+}
+
+/// Remove the statements `ox<i> = ..xld(&s.<g>.qx<N>);` and `f<k> |= ..xne(&s.<g>.qx<N>, &ox<i>);` of the variables
+/// outside `hot_vars` (their unknown plane never changes).
+fn drop_unknown_compares(text: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for pat in ["quad::xld(&s.", "quad::xne(&s."] {
+        let mut from = 0;
+        while let Some(i) = text[from..].find(pat) {
+            let pos = from + i;
+            from = pos + pat.len();
+            let Some(q) = text[from..].find(".qx").map(|q| from + q + 3) else {
+                continue;
+            };
+            let d = text[q..].bytes().take_while(u8::is_ascii_digit).count();
+            // `&s.<g>.qx<N>` directly: the text between is the group and a dot only
+            if d == 0 || text[from..q - 3].bytes().any(|c| !(c.is_ascii_alphanumeric() || c == b'.')) {
+                continue;
+            }
+            let Ok(id) = text[q..q + d].parse::<u32>() else {
+                continue;
+            };
+            if hot_vars.contains(&id) {
+                continue;
+            }
+            let s0 = text[..pos]
+                .rfind([';', '{', '}'])
+                .map_or(0, |k| k + 1);
+            let Some(e) = text[pos..].find(';').map(|k| pos + k + 1) else {
+                continue;
+            };
+            cuts.push((s0, e));
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (s0, e) in cuts {
+        if s0 < last {
+            continue;
+        }
+        out.push_str(&text[last..s0]);
+        out.push(' ');
+        last = e;
+        st.dropped_compares += 1;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// In a hot unit body: the unknown plane of a variable outside `hot_vars` is zero (`raw(s.qv<N>, s.qx<N>)` -> `raw(.., 0)`,
+/// `&s.qx<N>` as a plane argument -> `&ZEROS`).
+fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
+    let mut cuts: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (id, pos, end, wr) in plane_refs(body, "qx") {
+        if wr || hot_vars.contains(&id) {
+            continue;
+        }
+        let s0 = expr_start(body, pos);
+        let before = &body[..s0];
+        if before.ends_with('&') && !before.ends_with("&&") {
+            cuts.push((s0 - 1, end, "&carcilator_rt::native::qp::ZEROS"));
+        } else if before.ends_with(", ")
+            && body[end..].starts_with(')')
+            && body[..before.len() - 2].ends_with(&format!(".qv{id}"))
+        {
+            cuts.push((s0, end, "0"));
+        }
+    }
+    cuts.sort_unstable();
+    let mut out = String::with_capacity(body.len());
+    let mut last = 0;
+    for (a, e, with) in cuts {
+        if a < last {
+            continue;
+        }
+        out.push_str(&body[last..a]);
+        out.push_str(with);
+        last = e;
+        st.folded_reads += 1;
+    }
+    out.push_str(&body[last..]);
+    out
+}
+
 /// The tier-S ceiling form of the finished source `src` for the units of `hot` (see the module doc).
 pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
+    rewrite_with(src, hot, Light::from_env())
+}
+
+/// [`rewrite`] with explicit v10-light knobs.
+pub(crate) fn rewrite_with(src: &str, hot: &HashSet<String>, light: Light) -> (String, Stats) {
     let mut st = Stats::default();
     let lines: Vec<&str> = src.split('\n').collect();
     // items: [attribute lines] + head line + body, up to the next item start
@@ -385,6 +711,53 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
     }
     st.hot_unit_names_found = seen_hot.len();
 
+    // v10-light: the variables a hot unit body writes (the tier's X region, as far as the unit list tells), and which cold
+    // units can run their two-state body inside a hot cluster
+    let mut hot_vars: HashSet<u32> = HashSet::new();
+    let mut unit_writes: std::collections::HashMap<&str, HashSet<u32>> = Default::default();
+    let mut has_f: HashSet<&str> = HashSet::new();
+    if light.any() {
+        for k in 0..n_items {
+            let nm = name_of(k);
+            if nm.starts_with("crun") {
+                hot_vars.extend(written_vars(&lines[head_of[k]..item_end(k)].join("\n")));
+                continue;
+            }
+            let Some(u) = unit_of_fn(nm) else { continue };
+            match &nm[u.len()..] {
+                "_f" => {
+                    has_f.insert(u);
+                }
+                "_s" | "_qn" | "_q" | "_qc" => {
+                    let w = written_vars(&lines[head_of[k]..item_end(k)].join("\n"));
+                    if hot.contains(u) {
+                        hot_vars.extend(w.iter().copied());
+                    }
+                    unit_writes.entry(u).or_default().extend(w);
+                }
+                _ => {}
+            }
+        }
+        st.hot_vars = hot_vars.len();
+    }
+    let cold_ok = |u: &str| {
+        light.demix
+            && !hot.contains(u)
+            && has_f.contains(u)
+            && unit_writes
+                .get(u)
+                .is_some_and(|w| w.is_disjoint(&hot_vars))
+    };
+    // the hot-cluster text of v10-light on top of the ceiling transforms
+    let cluster_light = |text: String, st: &mut Stats| -> String {
+        if !light.demix {
+            return text;
+        }
+        let t = flatten_groups(&text, &cold_ok, st);
+        let t = calls_to_f(&t, &cold_ok, st);
+        drop_unknown_compares(&t, &hot_vars, st)
+    };
+
     let mut out = String::with_capacity(src.len());
     let mut cursor = 0usize; // next line not yet written
     for k in 0..n_items {
@@ -413,7 +786,8 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
         } else if let Some(c) = num_between(nm, "dc", "_x") {
             if hot_cl.contains(&c) {
                 out.push_str(&inline_always(attrs));
-                out.push_str(&subst(&wrappers_to_four_state(&body, &has_s), HOT));
+                let hb = subst(&wrappers_to_four_state(&body, &has_s), HOT);
+                out.push_str(&cluster_light(hb, &mut st));
                 out.push('\n');
             } else {
                 plain(&mut out, COLD, &body);
@@ -432,10 +806,27 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
                 None if hot_c => wrappers_to_four_state(&body, &has_s),
                 None => body.clone(),
             };
-            plain(&mut out, if hot_c { HOT } else { COLD }, &nb);
+            if hot_c && light.demix {
+                for a in attrs {
+                    out.push_str(a);
+                    out.push('\n');
+                }
+                out.push_str(&cluster_light(subst(&nb, HOT), &mut st));
+                out.push('\n');
+            } else {
+                plain(&mut out, if hot_c { HOT } else { COLD }, &nb);
+            }
         } else if let Some(u) = unit_of_fn(nm) {
             let suffix = &nm[u.len()..];
             let in_cluster = inline_units.contains(u);
+            let plane_body = (in_cluster || hot.contains(u))
+                && matches!(suffix, "_s" | "_qn" | "_q" | "_qc" | "_qx")
+                && light.fold;
+            let body = if plane_body {
+                fold_reads(&body, &hot_vars, &mut st)
+            } else {
+                body
+            };
             if suffix == "_s" && in_cluster {
                 st.bodies_inlined += 1;
                 out.push_str(&inline_always(attrs));
@@ -628,6 +1019,88 @@ fn after() {}
             t,
             "                qx24479: [0x0u64, 0x0u64],\n                qv1: 0xffu8,\n                qx7: 0x0u8,\n"
         );
+    }
+
+    // ---- v10-light ----------------------------------------------------------------------------------------------
+
+    const LSRC: &str = "\
+#[inline(never)]
+pub(crate) fn dc5(s: &mut D0, k: &mut Kernel<World>) { if carcilator_rt::native::quad::xl(((s.cx[1] as u64)) != 0) { let fx = dc5_x(s, k); } else { fast5(s); } }
+#[inline(never)]
+pub(crate) fn dc5_x(s: &mut D0, k: &mut Kernel<World>) -> u64 { let mut f0 = false; let mut f1 = false; let mut ox0: u8 = 0; let mut ox1: u8 = 0; if xl(xo1) { ox0 = carcilator_rt::native::quad::xld(&s.g7.qx100); ox1 = carcilator_rt::native::quad::xld(&s.g7.qx200); } u0_1(s); u0_2(s); if (((s.xb[3] & 0x1) as u64)) != 0 { u0_3_qn(s); u0_3_qx(s); u0_4_qn(s); u0_4_qx(s); } else { u0_3_f(s); u0_4_f(s); } if xl(xo1) { f0 |= carcilator_rt::native::quad::xne(&s.g7.qx100, &ox0); f1 |= carcilator_rt::native::quad::xne(&s.g7.qx200, &ox1); } 0 }
+#[inline(always)]
+pub fn u0_1_s(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv100, s.g7.qx100); s.g0.qv100 = a.v; s.g7.qx100 = a.u; }
+#[inline(always)]
+pub(crate) fn u0_1_f(s: &mut D0) { }
+pub(crate) fn u0_1(s: &mut D0) { if xl(0u64 != 0) { u0_1_s(s) } else { u0_1_f(s) } }
+#[inline(always)]
+pub fn u0_2_s(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv100, s.g7.qx100); s.g0.qv200 = a.v; s.g7.qx200 = a.u; }
+#[inline(always)]
+pub(crate) fn u0_2_f(s: &mut D0) { }
+pub(crate) fn u0_2(s: &mut D0) { if xl(0u64 != 0) { u0_2_s(s) } else { u0_2_f(s) } }
+pub(crate) fn u0_3_qn(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv300, s.g7.qx300); let w = Qn::<u8, 4>::from_planes(&s.g0.qv50, &s.g7.qx50); s.g0.qv400 = a.v; s.g7.qx400 = a.u; }
+pub(crate) fn u0_3_qx(s: &mut D0) { }
+pub(crate) fn u0_3_f(s: &mut D0) { }
+pub(crate) fn u0_4_qn(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv400, s.g7.qx400); s.g0.qv100 = a.v; s.g7.qx100 = a.u; }
+pub(crate) fn u0_4_qx(s: &mut D0) { }
+pub(crate) fn u0_4_f(s: &mut D0) { }
+";
+
+    fn light(demix: bool, fold: bool) -> Light {
+        Light { demix, fold }
+    }
+
+    #[test]
+    fn light_off_is_the_ceiling_build() {
+        let (a, sa) = rewrite_with(LSRC, &hot(&["u0_1"]), light(false, false));
+        assert_eq!(sa.demixed_units + sa.dropped_compares + sa.folded_reads + sa.hot_vars, 0);
+        assert!(a.contains("u0_3_qn(s); u0_3_qx(s)"), "{a}");
+        assert!(a.contains("xne(&s.g7.qx200"), "{a}");
+    }
+
+    #[test]
+    fn cold_units_of_a_hot_cluster_run_two_state_unless_they_share_an_output_with_a_hot_unit() {
+        // u0_1 is hot: it writes variable 100 (and reads it); u0_4 writes 100 too (shared with the hot unit): stays plane;
+        // u0_2 writes 200 and u0_3 writes 400: nobody hot writes those: two-state (u0_2 through its wrapper, u0_3 in the guard group)
+        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1"]), light(true, false));
+        let dc = t.lines().find(|l| l.contains("fn dc5_x(")).unwrap();
+        assert!(dc.contains("u0_1_s(s);"), "{dc}");
+        assert!(dc.contains("u0_2_f(s);"), "{dc}");
+        assert!(dc.contains("u0_3_f(s);") && !dc.contains("u0_3_qn"), "{dc}");
+        assert!(dc.contains("u0_4_qn(s);"), "{dc}");
+        assert!(!dc.contains("else"), "the guard group is flat: {dc}");
+        assert_eq!((st.demixed_units, st.flattened_groups), (2, 1), "{st:?}");
+    }
+
+    #[test]
+    fn unknown_plane_snapshots_of_cold_outputs_are_dropped() {
+        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1"]), light(true, false));
+        let dc = t.lines().find(|l| l.contains("fn dc5_x(")).unwrap();
+        // 100 is hot (u0_1 writes it), 200 is not
+        assert!(dc.contains("xld(&s.g7.qx100)") && dc.contains("xne(&s.g7.qx100, &ox0)"), "{dc}");
+        assert!(!dc.contains("qx200"), "{dc}");
+        assert_eq!(st.dropped_compares, 2);
+    }
+
+    #[test]
+    fn unknown_plane_reads_of_cold_variables_fold_to_zero() {
+        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1", "u0_3"]), light(false, true));
+        // u0_3 is hot here: it writes 400 and reads 300 (cold) and a plane argument `qx50` (cold)
+        assert!(t.contains("Qn::<u8, 1>::raw(s.g0.qv300, 0)"), "{t}");
+        assert!(t.contains("from_planes(&s.g0.qv50, &carcilator_rt::native::qp::ZEROS)"), "{t}");
+        // 100 is written by a hot unit: both planes stay
+        assert!(t.contains("Qn::<u8, 1>::raw(s.g0.qv100, s.g7.qx100)"), "{t}");
+        assert_eq!(st.folded_reads, 2, "{st:?}");
+    }
+
+    #[test]
+    fn write_detection() {
+        let w = written_vars(
+            "s.g7.qx5 = q.u; let a = s.g7.qx6 == 0; f(&mut s.g7.qx7, 1); let b = f(&s.g7.qx8); s.g1.nx9 = 3; s.g1.qx10[i] = 2; let c = s.g1.qx11[i];",
+        );
+        let mut v: Vec<_> = w.into_iter().collect();
+        v.sort_unstable();
+        assert_eq!(v, vec![5, 7, 9, 10]);
     }
 
     #[test]

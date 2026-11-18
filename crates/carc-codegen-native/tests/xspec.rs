@@ -6278,7 +6278,10 @@ fn loop_stores_after_a_dominating_whole_store_equal_the_interpreter() {
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(want, got_off, "{name}: native (switch off) differs");
     let checks = |t: &str| t.matches("xbc(").count() + t.matches("xl((s.xb[").count();
-    assert!(checks(&off) > 0, "the switch-off source holds no X-present check: the control does not test");
+    assert!(
+        checks(&off) > 0,
+        "the switch-off source holds no X-present check: the control does not test"
+    );
     assert!(
         checks(&on) < checks(&off),
         "the default dropped no check ({} vs {} with the switch off)",

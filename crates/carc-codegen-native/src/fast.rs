@@ -728,14 +728,15 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
         /// a bare `{ .. }` statement block (always entered, left only at its end or by a `break` to an outer label)
         plain: bool,
     }
-    let new_frame = |set: std::collections::HashSet<usize>, is_match: bool, label: Option<String>| Frame {
-        set,
-        is_match,
-        label,
-        acc: None,
-        dead: false,
-        plain: false,
-    };
+    let new_frame =
+        |set: std::collections::HashSet<usize>, is_match: bool, label: Option<String>| Frame {
+            set,
+            is_match,
+            label,
+            acc: None,
+            dead: false,
+            plain: false,
+        };
     let mut out = String::with_capacity(text.len());
     let mut frames: Vec<Frame> = vec![new_frame(std::collections::HashSet::new(), false, None)];
     let mut pending_match = false;
@@ -762,7 +763,9 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
             let c = b[i];
             match c {
                 b'{' => {
-                    let top = frames.last().map_or_else(Default::default, |f| f.set.clone());
+                    let top = frames
+                        .last()
+                        .map_or_else(Default::default, |f| f.set.clone());
                     let lab = pending_label.take();
                     let lab_none = lab.is_none();
                     let name = match lab {
@@ -779,12 +782,12 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
                 b'}' => {
                     if frames.len() > 1 {
                         let f = frames.pop().expect("a frame");
-                        if f.plain && !f.dead {
-                            if let Some(parent) = frames.last_mut() {
-                                if !parent.is_match {
-                                    parent.set.extend(f.set.iter().copied());
-                                }
-                            }
+                        if f.plain
+                            && !f.dead
+                            && let Some(parent) = frames.last_mut()
+                            && !parent.is_match
+                        {
+                            parent.set.extend(f.set.iter().copied());
                         }
                         if f.label.is_some() {
                             // the set after the block: what holds at every way out of it
@@ -795,10 +798,10 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
                                     None => f.set.clone(),
                                 });
                             }
-                            if let (Some(e), Some(parent)) = (exit, frames.last_mut()) {
-                                if !parent.is_match {
-                                    parent.set.extend(e);
-                                }
+                            if let (Some(e), Some(parent)) = (exit, frames.last_mut())
+                                && !parent.is_match
+                            {
+                                parent.set.extend(e);
                             }
                         }
                     }
@@ -806,7 +809,10 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
                 }
                 b';' => stmt = true,
                 b'\'' => {
-                    let n: String = seg[i + 1..].chars().take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_').collect();
+                    let n: String = seg[i + 1..]
+                        .chars()
+                        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                        .collect();
                     let after = seg[i + 1 + n.len()..].trim_start();
                     if !n.is_empty() && after.starts_with(':') && !after.starts_with("::") {
                         *pending_label = Some((n.clone(), false));
@@ -815,7 +821,10 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
                     stmt = false;
                 }
                 _ if (c.is_ascii_alphabetic() || c == b'_') && (i == 0 || !word(b[i - 1])) => {
-                    let w: String = seg[i..].chars().take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_').collect();
+                    let w: String = seg[i..]
+                        .chars()
+                        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                        .collect();
                     let next = i + w.len();
                     match w.as_str() {
                         "match" => *pending_match = true,
@@ -829,29 +838,34 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
                             if w != "return" {
                                 let t = seg[next..].trim_start();
                                 if let Some(r) = t.strip_prefix('\'') {
-                                    let n: String = r.chars().take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_').collect();
+                                    let n: String = r
+                                        .chars()
+                                        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                                        .collect();
                                     if !n.is_empty() {
                                         tgt = Some(n);
                                     }
                                 }
                             }
-                            if w == "break" {
-                                if let Some(t) = &tgt {
-                                    let cur = frames.last().map(|f| f.set.clone());
-                                    if let (Some(cur), Some(fr)) =
-                                        (cur, frames.iter_mut().rev().find(|f| f.label.as_deref() == Some(t)))
-                                    {
-                                        fr.acc = Some(match fr.acc.take() {
-                                            Some(a) => a.intersection(&cur).copied().collect(),
-                                            None => cur,
-                                        });
-                                    }
+                            if w == "break"
+                                && let Some(t) = &tgt
+                            {
+                                let cur = frames.last().map(|f| f.set.clone());
+                                if let (Some(cur), Some(fr)) = (
+                                    cur,
+                                    frames
+                                        .iter_mut()
+                                        .rev()
+                                        .find(|f| f.label.as_deref() == Some(t)),
+                                ) {
+                                    fr.acc = Some(match fr.acc.take() {
+                                        Some(a) => a.intersection(&cur).copied().collect(),
+                                        None => cur,
+                                    });
                                 }
                             }
-                            if stmt {
-                                if let Some(f) = frames.last_mut() {
-                                    f.dead = true;
-                                }
+                            if stmt && let Some(f) = frames.last_mut() {
+                                f.dead = true;
                             }
                         }
                         _ => {}
@@ -867,7 +881,12 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
     };
     let mut rest = text;
     while let Some(p) = rest.find(XMARK) {
-        scan(&rest[..p], &mut frames, &mut pending_match, &mut pending_label);
+        scan(
+            &rest[..p],
+            &mut frames,
+            &mut pending_match,
+            &mut pending_label,
+        );
         out.push_str(&rest[..p]);
         let tail = &rest[p + XMARK.len()..];
         let n: String = tail.chars().take_while(char::is_ascii_digit).collect();
@@ -11120,11 +11139,19 @@ mod xcluster_tests {
         assert_eq!(d.matches("c1 {").count(), 1, "{d}");
         assert_eq!(d.matches("m2 {").count(), 0, "{d}");
         // negative control: a conditional `break 'l1` before the check leaves a way out that skips it
-        let t = format!("'l1: {{ if p {{ break 'l1; }} {} a; }} {} b;", chk(1), chk(1));
+        let t = format!(
+            "'l1: {{ if p {{ break 'l1; }} {} a; }} {} b;",
+            chk(1),
+            chk(1)
+        );
         let d = dedup_xmarks(&t);
         assert_eq!(d.matches("c1 {").count(), 2, "{d}");
         // a way out after the check does not hurt, and a fall-through end counts too
-        let t = format!("'l1: {{ {} if p {{ break 'l1; }} a; }} {} b;", chk(1), chk(1));
+        let t = format!(
+            "'l1: {{ {} if p {{ break 'l1; }} a; }} {} b;",
+            chk(1),
+            chk(1)
+        );
         let d = dedup_xmarks(&t);
         assert_eq!(d.matches("c1 {").count(), 1, "{d}");
         // negative control: a check on only one of two ways out
@@ -11150,11 +11177,20 @@ mod xcluster_tests {
         let d = dedup_xmarks(&t);
         assert_eq!(d.matches("c1 {").count(), 2, "{d}");
         // a bare block that always breaks out passes nothing on to the code after it in its parent (unreachable anyway)
-        let t = format!("'l1: {{ {{ {} break 'l1; }} {} c; }} {} d;", chk(1), chk(1), chk(1));
+        let t = format!(
+            "'l1: {{ {{ {} break 'l1; }} {} c; }} {} d;",
+            chk(1),
+            chk(1),
+            chk(1)
+        );
         let d = dedup_xmarks(&t);
         assert_eq!(d.matches("c1 {").count(), 2, "{d}");
         // a labelled block in an arm without braces passes nothing on to the next arm
-        let t = format!("match m {{ A => 'l1: {{ {} break 'l1; }}, B => 0 }} {} z;", chk(3), chk(3));
+        let t = format!(
+            "match m {{ A => 'l1: {{ {} break 'l1; }}, B => 0 }} {} z;",
+            chk(3),
+            chk(3)
+        );
         let d = dedup_xmarks(&t);
         assert_eq!(d.matches("c3 {").count(), 2, "{d}");
     }

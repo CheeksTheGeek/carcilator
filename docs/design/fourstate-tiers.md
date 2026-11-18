@@ -56,6 +56,12 @@ Census build (`CARC_XSPEC_STATS=3`, untrained) of Vortex mini, run on `hello` an
 - With a 10 % slow-rate cut on `hello`, 2076 units are selected. In saxpy they hold 172.6 M slow runs and 39.2 M clean runs. The units outside the set have 137.9 M clean runs and **0.24 M slow runs** over the whole run, including start-up. The steady-state figure (`+iterations=2` minus `=1`) is pending.
 - Variables X at the end of the run: 475 after `hello`, 409 after saxpy, 5 X only in saxpy (`data_in`, `shift_reg`, `dispatch_data`, `data_out`, `data`).
 - In Vortex, X is structural: unreset pipeline data registers of idle slots, and never-allocated MSHR/table entries. It is the same in every program. This is why a short different program trains it.
+- Steady state (saxpy `+iterations=2` minus `=1`): there are 178.3 M clean and 171.1 M slow unit runs per iteration.
+  - The 2076 `hello`-hot units hold 170.9 M of the slow runs and 40.4 M clean runs.
+  - **Outside the set, 213 K slow runs per iteration fall in 13-25 units.** All of them read the FPU dispatch path (`fpu_unit.dispatch_unit.dispatch_data`, `fpu_unit.per_block_execute_if[0].data`, `issue_slices[0].per_issue_dispatch_if[3].data`, `buffer.data_out`).
+  - `hello` never uses the FPU, so those units never ran during training and the run census cannot see them. Their variables are X during all of `hello` (unreset, never written).
+  - **So the X region must be chosen per VARIABLE, not per unit run.** A variable holding an unknown bit at the end of training (a full scan of the state planes, not entry-test observations) is in the region, and its readers are hot, whether or not they ran.
+  - Unit runs alone would deopt on every FPU instruction.
 - The BlackParrot census is pending (it may differ: its `hello` may not exercise what cmark/dhry do).
 
 ## 3. The scheme: two compiled tiers, a profile-chosen X region, exact switching

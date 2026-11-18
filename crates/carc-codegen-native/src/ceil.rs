@@ -542,6 +542,15 @@ fn drop_unknown_compares(text: &str, hot_vars: &HashSet<u32>, st: &mut Stats) ->
             let Some(e) = text[pos..].find(';').map(|k| pos + k + 1) else {
                 continue;
             };
+            // `{ let xc = xne(..); f2 |= xc; xf |= xc; }`: the whole block
+            if text[s0..pos].trim_start().starts_with("let xc")
+                && s0 > 0
+                && text.as_bytes()[s0 - 1] == b'{'
+                && let Some(be) = close_of(text.as_bytes(), s0 - 1)
+            {
+                cuts.push((s0 - 1, be));
+                continue;
+            }
             cuts.push((s0, e));
         }
     }
@@ -572,7 +581,13 @@ fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
         }
         let s0 = expr_start(body, pos);
         let before = &body[..s0];
-        if before.ends_with('&') && !before.ends_with("&&") {
+        // only `from_planes` takes a plane of any length (`qsel_pl` and friends assert it equals the variable's)
+        let in_from_planes = before.len() > 1
+            && before[..before.len() - 1].trim_end().ends_with(',')
+            && before[..before.len() - 1]
+                .rfind('(')
+                .is_some_and(|o| before[..o].ends_with("from_planes"));
+        if before.ends_with('&') && !before.ends_with("&&") && in_from_planes {
             cuts.push((s0 - 1, end, "&carcilator_rt::native::qp::ZEROS"));
         } else if before.ends_with(", ")
             && body[end..].starts_with(')')
@@ -1027,7 +1042,7 @@ fn after() {}
 #[inline(never)]
 pub(crate) fn dc5(s: &mut D0, k: &mut Kernel<World>) { if carcilator_rt::native::quad::xl(((s.cx[1] as u64)) != 0) { let fx = dc5_x(s, k); } else { fast5(s); } }
 #[inline(never)]
-pub(crate) fn dc5_x(s: &mut D0, k: &mut Kernel<World>) -> u64 { let mut f0 = false; let mut f1 = false; let mut ox0: u8 = 0; let mut ox1: u8 = 0; if xl(xo1) { ox0 = carcilator_rt::native::quad::xld(&s.g7.qx100); ox1 = carcilator_rt::native::quad::xld(&s.g7.qx200); } u0_1(s); u0_2(s); if (((s.xb[3] & 0x1) as u64)) != 0 { u0_3_qn(s); u0_3_qx(s); u0_4_qn(s); u0_4_qx(s); } else { u0_3_f(s); u0_4_f(s); } if xl(xo1) { f0 |= carcilator_rt::native::quad::xne(&s.g7.qx100, &ox0); f1 |= carcilator_rt::native::quad::xne(&s.g7.qx200, &ox1); } 0 }
+pub(crate) fn dc5_x(s: &mut D0, k: &mut Kernel<World>) -> u64 { let mut f0 = false; let mut f1 = false; let mut ox0: u8 = 0; let mut ox1: u8 = 0; if xl(xo1) { ox0 = carcilator_rt::native::quad::xld(&s.g7.qx100); ox1 = carcilator_rt::native::quad::xld(&s.g7.qx200); } u0_1(s); u0_2(s); { let xc = carcilator_rt::native::quad::xne(&s.g7.qx200, &ox1); f1 |= xc; xf |= xc; } if (((s.xb[3] & 0x1) as u64)) != 0 { u0_3_qn(s); u0_3_qx(s); u0_4_qn(s); u0_4_qx(s); } else { u0_3_f(s); u0_4_f(s); } if xl(xo1) { f0 |= carcilator_rt::native::quad::xne(&s.g7.qx100, &ox0); f1 |= carcilator_rt::native::quad::xne(&s.g7.qx200, &ox1); } 0 }
 #[inline(always)]
 pub fn u0_1_s(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv100, s.g7.qx100); s.g0.qv100 = a.v; s.g7.qx100 = a.u; }
 #[inline(always)]
@@ -1078,8 +1093,8 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
         let dc = t.lines().find(|l| l.contains("fn dc5_x(")).unwrap();
         // 100 is hot (u0_1 writes it), 200 is not
         assert!(dc.contains("xld(&s.g7.qx100)") && dc.contains("xne(&s.g7.qx100, &ox0)"), "{dc}");
-        assert!(!dc.contains("qx200"), "{dc}");
-        assert_eq!(st.dropped_compares, 2);
+        assert!(!dc.contains("qx200") && !dc.contains("xc"), "{dc}");
+        assert_eq!(st.dropped_compares, 3);
     }
 
     #[test]

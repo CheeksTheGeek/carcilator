@@ -88,3 +88,56 @@ fn only_the_register_that_stays_x_is_in_the_region() {
     assert_eq!(y.is_x(&find("u"), XWindow::SecondHalf), Some(true));
     assert_eq!(y.is_x(&find("t"), XWindow::SecondHalf), Some(false));
 }
+
+/// The self-profile of `--binary` trains an instrumented model that carries the recorder, and the recording reaches the
+/// build (`CARC_XRES_SAVE` copies it); the final model contains no recorder.
+#[test]
+fn the_self_profile_training_run_produces_the_recording() {
+    let prof = std::path::Path::new("/mnt/bulk/toolchains/llvm-22/bin/llvm-profdata");
+    if !prof.exists() {
+        eprintln!("skipped: no llvm-profdata");
+        return;
+    }
+    let tmp = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("carc-xres-{}-sp", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(tmp.join("t.sv"), DESIGN).unwrap();
+    let saved = tmp.join("saved.txt");
+    let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+        .current_dir(&tmp)
+        .env("CARCILATOR_CODEGEN", "native")
+        .env("CARC_SELF_PROFILE_MIN_BYTES", "1")
+        .env("CARC_SELF_PROFILE_SECS", "5")
+        .env("CARC_LLVM_PROFDATA", prof)
+        .env("CARC_XRES_SAVE", &saved)
+        .args([
+            "--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "t.sv", "--top-module", "top",
+        ])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&b.stdout).into_owned() + &String::from_utf8_lossy(&b.stderr);
+    assert!(b.status.success(), "{log}");
+    assert!(log.contains("x region"), "{log}");
+    let x = XRegion::load(&saved).unwrap();
+    assert!(
+        x.vars.iter().any(|(k, e)| k.rsplit('.').next() == Some("u") && e.flags & 1 != 0),
+        "{:?}",
+        x.vars.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        x.vars.iter().all(|(k, e)| !(matches!(k.rsplit('.').next(), Some("t" | "r"))) || e.flags & 1 == 0),
+        "t and r must not be in the region"
+    );
+    // the model that was built does not record, even when asked to
+    let r = Command::new(tmp.join("obj/Vt"))
+        .current_dir(&tmp)
+        .env("CARC_XRES_OUT", tmp.join("after.txt"))
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&r.stdout).contains("r="));
+    assert!(!tmp.join("after.txt").exists(), "the final model has a recorder");
+    let _ = std::fs::remove_dir_all(&tmp);
+}

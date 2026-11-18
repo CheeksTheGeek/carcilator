@@ -1305,7 +1305,7 @@ fn native_flow(
     if !opts.build || std::env::var_os("CARC_GEN_ONLY").is_some() {
         return Some(0);
     }
-    let ws_abs = std::fs::canonicalize(&nws).unwrap_or(nws);
+    let ws_abs = std::fs::canonicalize(&nws).unwrap_or_else(|_| nws.clone());
     let report = carc_codegen_native::GenReport {
         workspace: ws_abs.clone(),
         ..report
@@ -1334,6 +1334,11 @@ fn native_flow(
                         t,
                         step,
                     )
+                },
+                &|| {
+                    carc_codegen_native::generate(renamed.as_ref().unwrap_or(d), &gopts, &nws)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
                 },
                 true,
             ),

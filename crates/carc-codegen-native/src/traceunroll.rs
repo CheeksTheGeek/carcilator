@@ -53,6 +53,8 @@ pub struct Config {
     pub drop_dead_elems: bool,
     /// Variables are observable from outside the model (trace, VPI, a C++ main): no store is dropped.
     pub observable: bool,
+    /// Unroll `always_comb` bodies of a two-state design too (off with `CARC_NO_UNROLL_COMB2S=1`).
+    pub comb_two_state: bool,
 }
 
 impl Default for Config {
@@ -64,6 +66,7 @@ impl Default for Config {
             elem_fwd: std::env::var_os("CARC_NO_UNROLL_ELEM").is_none(),
             drop_dead_elems: std::env::var_os("CARC_NO_UNROLL_DEADELEM").is_none(),
             observable: false,
+            comb_two_state: std::env::var_os("CARC_NO_UNROLL_COMB2S").is_none(),
         }
     }
 }
@@ -89,7 +92,7 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
     let mut n = 0;
     for (di, def) in defs.iter_mut().enumerate() {
         let mut rewritten: Vec<carc_ir::BodyId> = Vec::new();
-        let comb = comb_env && (def.four_state || std::env::var_os("CARC_NO_UNROLL_COMB2S").is_none());
+        let comb = comb_env && (def.four_state || cfg.comb_two_state);
         let var_ty: Vec<TypeId> = def.vars.iter().map(|v| v.ty).collect();
         // a variable of this module that no port connection can alias and nothing outside the model drives or observes
         let plain: Vec<bool> = def

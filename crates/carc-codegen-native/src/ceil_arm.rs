@@ -29,6 +29,96 @@ pub(crate) fn enabled() -> bool {
     std::env::var_os("CARC_CEIL_ARM").is_some_and(|v| !v.is_empty())
 }
 
+/// Is the NBA unknown-commit counter on (`CARC_ARM_CNT=1`, generation time)? A measurement instrument for the deopt rate of
+/// the exact tier-S commit check: every `ccm*` commit of a value with a non-zero unknown plane bumps a counter per X-present
+/// bit, and the process writes `bit count` lines to `$CARC_ARM_CNT_OUT` at exit (`docs/spikes/v10-arm.md`).
+pub(crate) fn count_enabled() -> bool {
+    std::env::var_os("CARC_ARM_CNT").is_some_and(|v| !v.is_empty())
+}
+
+const CNT_RT: &str = "
+pub static mut ARMCNT: [u64; 1 << 17] = [0; 1 << 17];
+static mut ARMCNT_REG: bool = false;
+unsafe extern \"C\" {
+    fn atexit(f: extern \"C\" fn()) -> i32;
+}
+extern \"C\" fn armcnt_dump() {
+    use std::io::Write as _;
+    let Some(p) = std::env::var_os(\"CARC_ARM_CNT_OUT\") else { return };
+    let mut o = String::new();
+    // SAFETY: single-threaded read at exit.
+    let a = unsafe { &*core::ptr::addr_of!(ARMCNT) };
+    for (b, n) in a.iter().enumerate() {
+        if *n != 0 {
+            o.push_str(&format!(\"{b} {n}\\n\"));
+        }
+    }
+    let _ = std::fs::File::create(p).and_then(|mut f| f.write_all(o.as_bytes()));
+}
+#[inline(never)]
+pub fn armcnt(b: usize) {
+    // SAFETY: the simulation is single-threaded; counters are only bumped here.
+    unsafe {
+        let r = core::ptr::addr_of_mut!(ARMCNT_REG);
+        if !*r {
+            *r = true;
+            atexit(armcnt_dump);
+        }
+        (*core::ptr::addr_of_mut!(ARMCNT))[b & ((1 << 17) - 1)] += 1;
+    }
+}
+";
+
+/// `src` with every `xbp(s, <bit>, nz|on);` of a `ccm*` function preceded by a count when the committed value's unknown
+/// plane is non-zero (`nz`/`on`), and the counter runtime appended.
+pub(crate) fn instrument(src: &str) -> (String, usize) {
+    let mut out = String::with_capacity(src.len() + src.len() / 50);
+    let mut n = 0usize;
+    let mut in_ccm = false;
+    for l in src.split_inclusive('\n') {
+        let t = l.trim_start_matches("pub(crate) ").trim_start_matches("pub ");
+        if t.starts_with("fn ") {
+            in_ccm = fn_name(l).is_some_and(|nm| {
+                nm.strip_prefix("ccm")
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_digit()))
+            });
+        }
+        if !in_ccm || !l.contains("xbp(s, ") {
+            out.push_str(l);
+            continue;
+        }
+        let mut rest = l;
+        while let Some(i) = rest.find("xbp(s, ") {
+            let after = &rest[i + 7..];
+            let d = after.bytes().take_while(u8::is_ascii_digit).count();
+            let flag = if after[d..].starts_with(", nz);") {
+                Some("nz")
+            } else if after[d..].starts_with(", on);") {
+                Some("on")
+            } else {
+                None
+            };
+            match (d > 0, flag) {
+                (true, Some(f)) => {
+                    let bit = &after[..d];
+                    out.push_str(&rest[..i]);
+                    let _ = write!(out, "if {f} {{ armcnt({bit}); }} ");
+                    n += 1;
+                    out.push_str(&rest[i..i + 7]);
+                    rest = after;
+                }
+                _ => {
+                    out.push_str(&rest[..i + 7]);
+                    rest = after;
+                }
+            }
+        }
+        out.push_str(rest);
+    }
+    out.push_str(CNT_RT);
+    (out, n)
+}
+
 /// What [`rewrite`] did.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stats {
@@ -401,6 +491,19 @@ pub(crate) fn ccm0(s: &mut D0) {{
         let r = hot_crun_arms(t, &hot(&["u1_2"]));
         assert_eq!(r.len(), 1);
         assert!(t[r[0].0..r[0].1].starts_with("{ { if a"));
+    }
+
+
+    #[test]
+    fn commit_counter_precedes_each_xbp_of_a_ccm_only() {
+        let src = "pub(crate) fn ccm0(s: &mut D0) {\n a; { let nz = p(&s.x); xbp(s, 10348, nz); } b; xbp(s, 7, on); c; xbp(s, 9, true);\n}\nfn cra0_0() { xbp(s, 5, nz); }\n";
+        let (t, n) = instrument(src);
+        assert_eq!(n, 2);
+        assert!(t.contains("if nz { armcnt(10348); } xbp(s, 10348, nz);"), "{t}");
+        assert!(t.contains("if on { armcnt(7); } xbp(s, 7, on);"), "{t}");
+        assert!(t.contains(" xbp(s, 9, true);"));
+        assert!(t.contains("fn cra0_0() { xbp(s, 5, nz); }"), "arms are not counted");
+        assert!(t.contains("pub fn armcnt(b: usize)"));
     }
 
     #[test]

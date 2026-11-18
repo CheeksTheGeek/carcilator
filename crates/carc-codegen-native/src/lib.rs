@@ -659,7 +659,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(HUGE_FN_OPT_LEVEL);
                 let mut t = format!(
-                    "{}\n[profile.release.package.carcilator-rt]\nopt-level = 2\n",
+                    "{}\n{NON_MEMBER_PROFILE}",
                     workspace_base().replace(
                         "opt-level = 2",
                         &if opt.chars().all(|c| c.is_ascii_digit()) {
@@ -863,12 +863,17 @@ fn workspace_toml(bytes: usize) -> String {
         .filter(|v| matches!(v.as_str(), "0" | "1" | "2" | "3" | "s" | "z"))
         .unwrap_or_else(|| hot_opt_level(bytes).to_string());
     if o == "2" {
-        t
-    } else if o.chars().all(|c| c.is_ascii_digit()) {
+        return t;
+    }
+    let t = if o.chars().all(|c| c.is_ascii_digit()) {
         t.replacen("opt-level = 2", &format!("opt-level = {o}"), 1)
     } else {
         t.replacen("opt-level = 2", &format!("opt-level = \"{o}\""), 1)
-    }
+    };
+    // The runtime and its dependencies stay at the level the pool builds them at ([`NON_MEMBER_PROFILE`]), as in a split design's
+    // manifest: at the design's level (3 since v9-o0hot) cargo would hash them differently from the pooled build and compile them
+    // again in the design's target directory (17-20 CPU-seconds, a second `libcarcilator_rt`).
+    format!("{t}\n{NON_MEMBER_PROFILE}")
 }
 
 /// [`workspace_toml`] with the switch given.
@@ -966,8 +971,17 @@ pub fn align_flag(workspace: &Path, existing: &str) -> Option<String> {
 /// (opt-level 2, 16 codegen units, ...) and cargo reuses the build in the design's target directory.
 #[must_use]
 pub fn rt_pool_manifest() -> String {
-    workspace_base().replace("members = [\"c/*\"]", "members = [\"anchor\"]")
+    format!(
+        "{}\n{NON_MEMBER_PROFILE}",
+        workspace_base().replace("members = [\"c/*\"]", "members = [\"anchor\"]")
+    )
 }
+
+/// The profile of every package that is not a workspace member (the runtime, its dependencies and their build scripts), at the
+/// pool's level whatever the design's own `opt-level` is. Cargo mixes the resolved profile of a crate and of its dependencies into the
+/// `-C metadata` of the crate, so the pool's manifest ([`rt_pool_manifest`]) and every design's manifest must resolve them the same way
+/// -- including the build scripts, which the `"*"` override reaches too (`tests/rt_prebuilt.rs`).
+const NON_MEMBER_PROFILE: &str = "[profile.release.package.\"*\"]\nopt-level = 2\n";
 
 /// [`WORKSPACE_TOML`] with `panic = "abort"` unless `CARC_PANIC_UNWIND=1`.
 ///
@@ -1306,6 +1320,16 @@ mod unroll_tests {
         assert_eq!(hot_opt_level(HOT_O3_MAX_BYTES), 3);
         assert_eq!(hot_opt_level(HOT_O3_MAX_BYTES + 1), 2);
         assert!(workspace_toml(1 << 20).contains("opt-level = 3"));
+    }
+
+    /// The runtime and its dependencies are built at the pool's level (opt-level 2) whatever the design's level is, so that the pooled build is the one
+    /// the design links (`tests/rt_prebuilt.rs`).
+    #[test]
+    fn the_one_crate_manifest_keeps_the_runtime_at_the_pool_level() {
+        let t = workspace_toml(1 << 20);
+        assert!(t.contains("opt-level = 3"));
+        assert!(t.contains(NON_MEMBER_PROFILE), "{t}");
+        assert!(rt_pool_manifest().contains(NON_MEMBER_PROFILE));
     }
 
     #[test]

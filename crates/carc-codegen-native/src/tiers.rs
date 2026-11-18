@@ -585,6 +585,8 @@ pub(crate) struct Stats {
     pub(crate) nba_ccm_twins: usize,
     pub(crate) nba_init: bool,
     pub(crate) nbp_sites: usize,
+    /// Lane v10-carm: unit blocks of the clocked arm twins moved into functions.
+    pub(crate) carm_blocks: usize,
 }
 
 /// The exact straight-sequence hot-cluster twins of `tiers_hot.rs` are on (`CARC_TIER_HOT=twin`; off by default: measured on
@@ -632,7 +634,8 @@ pub(crate) fn describe(st: &Stats) -> String {
     ) + &format!(
         "; NBA: {} commit twins, shadow init folded {}, {} checked nb_put sites",
         st.nba_ccm_twins, st.nba_init, st.nbp_sites
-    ) + &format!("; {}", crate::tiers_arm::describe())
+    ) + &format!("; {} arm unit blocks outlined", st.carm_blocks)
+        + &format!("; {}", crate::tiers_arm::describe())
         + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
 
@@ -952,6 +955,75 @@ fn check_nb_put(src: &str, p: &Plan, count: &mut usize) -> String {
     out
 }
 
+/// `CARC_TIER_NBX=0` keeps the unknown-plane copies of cold targets in the folded shadow initialisation (A/B; lane v10-carm).
+fn nbx_off() -> bool {
+    std::env::var("CARC_TIER_NBX").is_ok_and(|v| v == "0")
+}
+
+/// Lane v10-carm: in the shadow initialisation of tier S the statement pair `nx<N> = qx<N>; { let nz = nx<N> != 0; nb_put(B, nz); }`
+/// of a COLD target is dropped. Exact under the invariants of tier S: `qx<N>` is zero (the variable is X-free), and `nx<N>` is zero
+/// whenever its `nb` bit is clear (every store of `nx` is followed by `nb_put(.., nz)`, and `tier_try` requires the cold `nb` bits clear
+/// on entry), so the pair stores 0 over 0 and clears a clear bit. A store that breaks it is a checked `nbp` (deopt) and the section is
+/// only run by `tier_on`. The flag blocks that held many cold targets next to one hot one (21 of them on Vortex, 158 cold targets) ran
+/// the pair for every target at every clock edge.
+fn drop_cold_nx(t: &str, p: &Plan, n: &mut usize) -> String {
+    if nba_off() || nbx_off() {
+        return t.to_string();
+    }
+    const OPEN: &str = "{ let nz = ";
+    const PUT: &str = "carcilator_rt::native::quad::nb_put(&mut s.nb, ";
+    let mut out = String::with_capacity(t.len());
+    let mut pos = 0usize;
+    let mut from = 0usize;
+    while let Some(i) = t[from..].find(OPEN).map(|x| from + x) {
+        from = i + OPEN.len();
+        let rest = &t[from..];
+        // `<X> != 0; nb_put(&mut s.nb, <B>, nz); }`
+        let Some(xe) = rest.find(" != 0; ") else {
+            continue;
+        };
+        let x = &rest[..xe];
+        if x.is_empty() || !x.contains(".nx") || x.contains(' ') || x.contains(';') {
+            continue;
+        }
+        let after = &rest[xe + " != 0; ".len()..];
+        let Some(a2) = after.strip_prefix(PUT) else {
+            continue;
+        };
+        let d = a2.bytes().take_while(u8::is_ascii_digit).count();
+        let Ok(b) = a2[..d].parse::<usize>() else {
+            continue;
+        };
+        if !a2[d..].starts_with(", nz); }") || !p.bit_cold(b) {
+            continue;
+        }
+        let end = from + xe + " != 0; ".len() + PUT.len() + d + ", nz); }".len();
+        // the copy just before: `<X> = s.<..>.qx<N>; `
+        let head = &t[pos..i];
+        let Some(cs) = head.rfind(&format!("{x} = ")) else {
+            continue;
+        };
+        let copy = &head[cs + x.len() + 3..];
+        if !copy.starts_with("s.")
+            || !copy.ends_with("; ")
+            || copy[..copy.len() - 2].contains(';')
+            || !copy.contains(".qx")
+        {
+            continue;
+        }
+        out.push_str(&t[pos..pos + cs]);
+        pos = end;
+        // swallow one separating space
+        if t[pos..].starts_with(' ') {
+            pos += 1;
+        }
+        from = pos;
+        *n += 1;
+    }
+    out.push_str(&t[pos..]);
+    out
+}
+
 /// The shadow initialisation of `static_eval` (`if g<k> { nv = qv; if xl(flags) { nx = qx; .. } .. }` per clock group): tier S
 /// runs the section with the flags of cold targets folded away.
 fn nba_init_twin(src: &str, p: &Plan, folded: &mut usize) -> Option<String> {
@@ -963,6 +1035,7 @@ fn nba_init_twin(src: &str, p: &Plan, folded: &mut usize) -> Option<String> {
     let t = subst(sec, p);
     let t = fold(&t, folded);
     let t = nb_fold(&t, p, true, folded);
+    let t = drop_cold_nx(&t, p, folded);
     if t == sec {
         return None;
     }
@@ -1919,6 +1992,19 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         "    tier_report(&mut w.sd);",
     );
     out.push('\n');
+    // lane v10-carm: the unit blocks of the clocked arm twins become functions (the two-state arm's shape)
+    let mut carm_fns: Vec<String> = Vec::new();
+    let mut carm_known: HashMap<String, String> = HashMap::new();
+    for t in &mut twin_text {
+        let head_end = t.find('{').unwrap_or(0);
+        let head = &t[..head_end];
+        if head.contains("fn cra") || head.contains("fn crun") {
+            let (nt, n) = crate::tiers_carm::outline(t, &mut carm_fns, &mut carm_known);
+            st.carm_blocks += n;
+            *t = nt;
+        }
+    }
+    twin_text.extend(carm_fns);
     for t in twin_text {
         out.push_str(&t);
         out.push_str("\n\n");
@@ -2015,6 +2101,29 @@ mod tests {
             r.contains("s.nv3 = s.qv3;") && !r.contains("nb_put") && !r.contains("nx3"),
             "{r}"
         );
+    }
+
+    #[test]
+    fn the_unknown_copies_of_cold_targets_leave_a_mixed_flag_block() {
+        // bits 0..8 cold, bit 9 hot
+        let p = plan(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 10], &[]);
+        let blk = "{ s.g6.nv3 = s.g3.qv3; s.g6.nv9 = s.g3.qv9; if carcilator_rt::native::quad::xl((s.nb[1] | s.xb[1]) & 0x2 != 0) { s.g8.nx3 = s.g8.qx3; { let nz = s.g8.nx3 != 0; carcilator_rt::native::quad::nb_put(&mut s.nb, 3, nz); } s.g8.nx9 = s.g8.qx9; { let nz = s.g8.nx9 != 0; carcilator_rt::native::quad::nb_put(&mut s.nb, 9, nz); } } }";
+        let mut n = 0;
+        let r = drop_cold_nx(blk, &p, &mut n);
+        assert_eq!(n, 1, "{r}");
+        assert!(
+            !r.contains("nx3")
+                && r.contains("nx9 = s.g8.qx9")
+                && r.contains("nb_put(&mut s.nb, 9, nz)"),
+            "{r}"
+        );
+        assert!(
+            r.contains("s.g6.nv3 = s.g3.qv3;") && r.contains("s.g6.nv9 = s.g3.qv9;"),
+            "{r}"
+        );
+        // nothing but a hot target: unchanged
+        let hot = "if A { s.g8.nx9 = s.g8.qx9; { let nz = s.g8.nx9 != 0; carcilator_rt::native::quad::nb_put(&mut s.nb, 9, nz); } }";
+        assert_eq!(drop_cold_nx(hot, &p, &mut n), hot);
     }
 
     #[test]

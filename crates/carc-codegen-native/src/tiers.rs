@@ -436,7 +436,7 @@ fn nbp<const N: usize>(nb: &mut [u8; N], td: &mut bool, ts: bool, b: usize, nz: 
 fn nbp_note(b: usize) {{
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     if std::env::var_os("CARC_TIER_STATS").is_some() && N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 40 {{
-        eprintln!("carc-tier: nbp deopt on bit {{b}}");
+        eprintln!("carc-nbp: deopt on bit {{b}}");
     }}
 }}
 

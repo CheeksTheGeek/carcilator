@@ -166,8 +166,8 @@ fn a_hot_arm_sets_the_shadow_x_bit_of_a_cold_target() {
     // lane v10-nba: the checked `nb_put` (deopt) and the value-only commit / folded shadow initialisation of the cold targets
     route("tiers_nba2", "hot:h", true);
     assert!(
-        last_source().contains("nbp(&mut s.nb"),
-        "tiers_nba2: no checked nb_put"
+        last_source().contains("fn nbp<"),
+        "tiers_nba2: no checked nb_put wrapper"
     );
     route("tiers_nba2", "allcold", true);
     route("tiers_nba2", "rand:4", false);

@@ -78,7 +78,7 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn text(&self, name: &str) -> Option<&str> {
+    pub(crate) fn text(&self, name: &str) -> Option<&str> {
         self.by_name.get(name).map(|i| &self.src[i.start..i.end])
     }
     fn has(&self, name: &str) -> bool {
@@ -103,11 +103,11 @@ pub(crate) fn is_unit_fn(name: &str) -> bool {
 }
 
 /// Is bit `b` hot / is variable `v` hot (`Some`) or never unknown (`None`)?
-fn bit_hot(p: &Plan, b: usize) -> bool {
+pub(crate) fn bit_hot(p: &Plan, b: usize) -> bool {
     b < p.nbits && (p.cold[b >> 6] >> (b & 63)) & 1 == 0
 }
 
-fn var_class(p: &Plan, v: u32) -> VarClass {
+pub(crate) fn var_class(p: &Plan, v: u32) -> VarClass {
     match p.var_bit.get(&v) {
         Some(&b) => {
             if bit_hot(p, b) {
@@ -121,7 +121,7 @@ fn var_class(p: &Plan, v: u32) -> VarClass {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum VarClass {
+pub(crate) enum VarClass {
     Hot(usize),
     Cold(usize),
     NoBit,
@@ -165,7 +165,7 @@ fn subst_dyn(src: &str, prefix: &str, close: &str, f: &dyn Fn(usize) -> Option<S
 /// The bitmap tests of tier S in the context of one cluster: `real` = the bits of the cold variables that plane units of the
 /// cluster store (their bits are maintained exactly). A byte / word with no real bit is the constant mask of its hot bits (hot
 /// bits are always set); `xbc` of a hot bit is true, of a cold bit not in `real` false.
-fn subst_ctx(t: &str, p: &Plan, real: &HashSet<usize>) -> String {
+pub(crate) fn subst_ctx(t: &str, p: &Plan, real: &HashSet<usize>) -> String {
     let word_real = |w: usize, bits: usize| (0..bits).any(|i| real.contains(&(w * bits + i)));
     let mask = |w: usize, bits: usize| -> u64 {
         (0..bits).fold(0u64, |m, i| {
@@ -194,7 +194,7 @@ fn subst_ctx(t: &str, p: &Plan, real: &HashSet<usize>) -> String {
 }
 
 /// Remove the blocks `{ let nz = <expr>; xbp(s, B, nz); }` whose bit `keep(B)` says no (the expression has no side effect).
-fn strip_xbp(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> String {
+pub(crate) fn strip_xbp(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> String {
     const LET: &str = "{ let nz = ";
     let mut cuts: Vec<(usize, usize, usize)> = Vec::new();
     let mut from = 0;
@@ -250,7 +250,7 @@ fn strip_xbp(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> String 
 
 /// The checked store: `s.g.qx<N> = <expr>;` of a cold variable `N` (bit `B`) of a plane body becomes the checked form. Returns
 /// the text and the set of bits whose store was rewritten.
-fn checked_stores(
+pub(crate) fn checked_stores(
     body: &str,
     p: &Plan,
     wc: &HashSet<u32>,
@@ -308,16 +308,16 @@ fn checked_stores(
 
 // ---- units -----------------------------------------------------------------------------------------------------
 
-struct Unit {
-    name: String,
+pub(crate) struct Unit {
+    pub(crate) name: String,
     /// The two-state body `<name>_f` exists and cannot leave for a four-state one.
-    fast_ok: bool,
+    pub(crate) fast_ok: bool,
     /// The function whose text is the four-state body (`<name>_s`, or `<name>` for a unit with only a four-state body).
-    plane_fn: String,
-    mono: bool,
-    reads: HashSet<u32>,
-    writes: HashSet<u32>,
-    arrs: HashSet<u32>,
+    pub(crate) plane_fn: String,
+    pub(crate) mono: bool,
+    pub(crate) reads: HashSet<u32>,
+    pub(crate) writes: HashSet<u32>,
+    pub(crate) arrs: HashSet<u32>,
 }
 
 fn arrays_in(text: &str, p: &Plan) -> HashSet<u32> {
@@ -340,7 +340,7 @@ fn arrays_in(text: &str, p: &Plan) -> HashSet<u32> {
     out
 }
 
-fn unit_info(cx: &Ctx, name: &str) -> Option<Unit> {
+pub(crate) fn unit_info(cx: &Ctx, name: &str) -> Option<Unit> {
     let f = format!("{name}_f");
     let s = format!("{name}_s");
     let (plane_fn, mono) = if cx.has(&s) {
@@ -394,7 +394,7 @@ fn dual_off() -> bool {
 }
 
 /// The plane units and `WC` (cold variables and arrays that plane units of the cluster store) of a unit list.
-fn classify(units: &[Unit], p: &Plan) -> (Vec<bool>, HashSet<u32>) {
+pub(crate) fn classify(units: &[Unit], p: &Plan) -> (Vec<bool>, HashSet<u32>) {
     let mut wc: HashSet<u32> = HashSet::new();
     let mut plane = vec![false; units.len()];
     loop {

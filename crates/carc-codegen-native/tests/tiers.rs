@@ -180,6 +180,19 @@ fn a_plane_unit_stores_x_in_the_middle_of_a_hot_cluster() {
 }
 
 #[test]
+fn a_plane_unit_stores_x_in_the_middle_of_a_hot_clocked_arm() {
+    // the arm twin of `tiers_arm.rs`: the same units in a clocked block
+    route("tiers_arm", "hot:h", true);
+    assert!(
+        last_source().contains("_p100"),
+        "tiers_arm: no hot arm twin was generated"
+    );
+    route("tiers_arm", "allcold", true);
+    route("tiers_arm", "rand:4", false);
+    route("tiers_arm", "hot:h,r", true);
+}
+
+#[test]
 fn tier_s_is_left_and_entered_again_many_times() {
     route("tiers_reenter", "hot:h", true);
     route("tiers_reenter", "rand:9", false);

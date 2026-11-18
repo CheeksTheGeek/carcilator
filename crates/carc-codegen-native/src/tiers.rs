@@ -569,6 +569,11 @@ fn hot_on() -> bool {
     std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "twin")
 }
 
+/// `CARC_TIER_ARM=0` turns the hot clocked-arm twins off (A/B measurements).
+fn arm_off() -> bool {
+    std::env::var("CARC_TIER_ARM").is_ok_and(|v| v == "0")
+}
+
 /// One-line summary for the log.
 pub(crate) fn describe(st: &Stats) -> String {
     format!(
@@ -592,7 +597,8 @@ pub(crate) fn describe(st: &Stats) -> String {
     ) + &format!(
         "; plane because: no fast body {}, reads hot {}, array {}, reads WC only {}; plane units writing a hot var {}",
         st.hot.why_nofast, st.hot.why_hot, st.hot.why_arr, st.hot.why_wc, st.hot.plane_writes_hot
-    ) + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
+    ) + &format!("; {}", crate::tiers_arm::describe())
+        + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
 
 pub(crate) fn is_ident(b: u8) -> bool {
@@ -1254,6 +1260,25 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     let body = rewire(&body, by_name, src, plan, memo, out, folded, depth + 1);
                     let body = fold(&body, folded);
                     if body == *orig || can_x(&body) {
+                        // a hot clocked arm: the per-unit exact twin of `tiers_arm.rs` (from the ORIGINAL text: the cold constants
+                        // above are not valid for an arm that can make X)
+                        if hot_on()
+                            && !arm_off()
+                            && nm.starts_with("cra")
+                            && can_x(orig)
+                        {
+                            let hcx = crate::tiers_hot::Ctx {
+                                plan,
+                                src,
+                                by_name,
+                            };
+                            if let Some((text, units)) = crate::tiers_arm::twin(&hcx, orig) {
+                                let tn = format!("{nm}_t");
+                                out.extend(units);
+                                out.push(rename_head(&text, nm, &tn));
+                                return Some(tn);
+                            }
+                        }
                         return None;
                     }
                     let tn = format!("{nm}_t");
@@ -1444,6 +1469,20 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 let t = fold(&t, &mut folded);
                 if !can_x(&t) && t != arm {
                     arms_out.push_str(&t);
+                    changed_arms += 1;
+                } else if hot_on()
+                    && !arm_off()
+                    && let Some((text, units)) = crate::tiers_arm::twin(
+                        &crate::tiers_hot::Ctx {
+                            plan: &plan,
+                            src,
+                            by_name: &by_name,
+                        },
+                        arm,
+                    )
+                {
+                    twin_text.extend(units);
+                    arms_out.push_str(&text);
                     changed_arms += 1;
                 } else {
                     arms_out.push_str(arm);

@@ -779,3 +779,79 @@ fn the_recorder_is_compiled_into_the_instrumented_model_only_on_request() {
         }
     }
 }
+
+/// A design with X in it (an unreset register, an X written during reset, a never-written memory word, a select that reads them
+/// once the counter is past 20): the tiered model must print what the interpreter prints.
+const WITH_X: &str = r#"
+module top;
+  logic clk = 0;
+  logic rst = 1;
+  logic [7:0] u, r, t, d, e;
+  logic [7:0] m [0:3];
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    if (rst) begin r <= 0; t <= 8'bx; end else begin r <= r + 1; t <= 8'd5; end
+    u <= u + 1;
+    if (rst) begin m[0] <= 0; m[1] <= 0; m[3] <= 0; end
+  end
+  assign d = (r > 8'd20) ? (u ^ t) : 8'd7;
+  assign e = m[r[1:0]] + r;
+  initial begin #33 rst = 0; end
+  initial begin
+    #1500;
+    $display("r=%0d u=%b t=%0d d=%b e=%b m2=%b", r, u, t, d, e, m[2]);
+    $finish;
+  end
+endmodule
+"#;
+
+/// Lane v10-m4: `CARC_TIERS=auto` (one instrumented build of the normal source records the region and the profile, the source is
+/// regenerated with tier S) and `auto2` (a second instrumented build of the tiered source) both train, build the tiered model, and
+/// print what the interpreter prints for a design with X.
+#[test]
+fn a_tiered_build_trains_and_runs_and_prints_what_the_interpreter_prints() {
+    let Some(pd) = have_profdata() else { return };
+    let (_, want) = build_and_run(
+        "tier-oracle",
+        WITH_X,
+        None,
+        &[
+            ("CARCILATOR_CODEGEN", "interp"),
+            ("CARC_NO_SELF_PROFILE", "1"),
+        ],
+    );
+    assert!(want.contains("r="), "{want}");
+    assert!(want.contains('x'), "the design must show an X: {want}");
+    for mode in ["auto", "auto2"] {
+        let (log, got) = build_and_run(
+            &format!("tier-{mode}"),
+            WITH_X,
+            None,
+            &[
+                ("CARC_LLVM_PROFDATA", pd),
+                ("CARC_TIERS", mode),
+                ("CARC_NATIVE_LOG", "1"),
+            ],
+        );
+        assert!(log.contains("self-profile: x region"), "{mode}: {log}");
+        assert!(
+            log.contains("CARC_TIERS: ") && log.contains("four-state variables cold"),
+            "{mode}: tier S was not generated after the training run: {log}"
+        );
+        assert!(log.contains("self-profile: instrumented build"), "{mode}: {log}");
+        assert_eq!(got, want, "{mode}: {log}");
+    }
+    // without the training (no profdata) nothing is tiered and the model still runs
+    let (log, got) = build_and_run(
+        "tier-noprof",
+        WITH_X,
+        None,
+        &[
+            ("CARC_LLVM_PROFDATA", "/nonexistent/llvm-profdata"),
+            ("CARC_TIERS", "auto"),
+            ("CARC_NATIVE_LOG", "1"),
+        ],
+    );
+    assert!(!log.contains("four-state variables cold"), "{log}");
+    assert_eq!(got, want, "{log}");
+}

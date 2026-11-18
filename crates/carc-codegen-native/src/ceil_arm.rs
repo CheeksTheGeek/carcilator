@@ -76,7 +76,9 @@ pub(crate) fn instrument(src: &str) -> (String, usize) {
     let mut n = 0usize;
     let mut in_ccm = false;
     for l in src.split_inclusive('\n') {
-        let t = l.trim_start_matches("pub(crate) ").trim_start_matches("pub ");
+        let t = l
+            .trim_start_matches("pub(crate) ")
+            .trim_start_matches("pub ");
         if t.starts_with("fn ") {
             in_ccm = fn_name(l).is_some_and(|nm| {
                 nm.strip_prefix("ccm")
@@ -117,6 +119,11 @@ pub(crate) fn instrument(src: &str) -> (String, usize) {
     }
     out.push_str(CNT_RT);
     (out, n)
+}
+
+/// `CARC_CEIL_ARM=nb`: only the NBA unknown-bit flags; the hot match arms of `crun` stay as `ceil.rs` leaves them (cold form).
+fn nb_only() -> bool {
+    std::env::var_os("CARC_CEIL_ARM").is_some_and(|v| v == "nb")
 }
 
 /// What [`rewrite`] did.
@@ -380,7 +387,9 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
             out.push('\n');
         }
         let mut body = lines[h..e].join("\n");
-        if let Some((_, regs)) = crun_regions.iter().find(|(kk, _)| *kk == k) {
+        if !nb_only()
+            && let Some((_, regs)) = crun_regions.iter().find(|(kk, _)| *kk == k)
+        {
             for &(a, z) in regs.iter().rev() {
                 let hotted = subst(&body[a..z], HOT);
                 body.replace_range(a..z, &hotted);
@@ -474,7 +483,9 @@ pub(crate) fn ccm0(s: &mut D0) {{
         // byte 2 holds hot bit 20 (bit 4 of byte 2)
         assert!(t.contains("let u = (s.nb[2] & 0x10u8) & 0x1;"), "{t}");
         // the word form: bits 9 and 20 of word 0
-        assert!(t.contains("(carcilator_rt::native::quad::xbw(&s.nb, 0) & 0x100200u64) & 0x303u64"));
+        assert!(
+            t.contains("(carcilator_rt::native::quad::xbw(&s.nb, 0) & 0x100200u64) & 0x303u64")
+        );
     }
 
     #[test]
@@ -482,7 +493,10 @@ pub(crate) fn ccm0(s: &mut D0) {{
         let (t, _) = rewrite(&src(), &hot(&["u0_9"]));
         assert!(t.contains("1 => { if 0xffu8 != 0 { u0_9_s(s); }"), "{t}");
         // the cold arm keeps its guard for `ceil::rewrite`
-        assert!(t.contains("2 => { if s.xb[4] != 0 { u0_10_s(s); } }"), "{t}");
+        assert!(
+            t.contains("2 => { if s.xb[4] != 0 { u0_10_s(s); } }"),
+            "{t}"
+        );
     }
 
     #[test]
@@ -493,16 +507,21 @@ pub(crate) fn ccm0(s: &mut D0) {{
         assert!(t[r[0].0..r[0].1].starts_with("{ { if a"));
     }
 
-
     #[test]
     fn commit_counter_precedes_each_xbp_of_a_ccm_only() {
         let src = "pub(crate) fn ccm0(s: &mut D0) {\n a; { let nz = p(&s.x); xbp(s, 10348, nz); } b; xbp(s, 7, on); c; xbp(s, 9, true);\n}\nfn cra0_0() { xbp(s, 5, nz); }\n";
         let (t, n) = instrument(src);
         assert_eq!(n, 2);
-        assert!(t.contains("if nz { armcnt(10348); } xbp(s, 10348, nz);"), "{t}");
+        assert!(
+            t.contains("if nz { armcnt(10348); } xbp(s, 10348, nz);"),
+            "{t}"
+        );
         assert!(t.contains("if on { armcnt(7); } xbp(s, 7, on);"), "{t}");
         assert!(t.contains(" xbp(s, 9, true);"));
-        assert!(t.contains("fn cra0_0() { xbp(s, 5, nz); }"), "arms are not counted");
+        assert!(
+            t.contains("fn cra0_0() { xbp(s, 5, nz); }"),
+            "arms are not counted"
+        );
         assert!(t.contains("pub fn armcnt(b: usize)"));
     }
 

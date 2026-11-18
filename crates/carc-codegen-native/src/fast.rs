@@ -725,6 +725,8 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
         label: Option<String>,
         acc: Option<std::collections::HashSet<usize>>,
         dead: bool,
+        /// a bare `{ .. }` statement block (always entered, left only at its end or by a `break` to an outer label)
+        plain: bool,
     }
     let new_frame = |set: std::collections::HashSet<usize>, is_match: bool, label: Option<String>| Frame {
         set,
@@ -732,6 +734,7 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
         label,
         acc: None,
         dead: false,
+        plain: false,
     };
     let mut out = String::with_capacity(text.len());
     let mut frames: Vec<Frame> = vec![new_frame(std::collections::HashSet::new(), false, None)];
@@ -761,17 +764,28 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
                 b'{' => {
                     let top = frames.last().map_or_else(Default::default, |f| f.set.clone());
                     let lab = pending_label.take();
+                    let lab_none = lab.is_none();
                     let name = match lab {
                         Some((n, false)) if merge => Some(n),
                         _ => None,
                     };
-                    frames.push(new_frame(top, *pending_match, name));
+                    let bare = stmt && !*pending_match && lab_none;
+                    let mut fr = new_frame(top, *pending_match, name);
+                    fr.plain = bare && merge;
+                    frames.push(fr);
                     *pending_match = false;
                     stmt = true;
                 }
                 b'}' => {
                     if frames.len() > 1 {
                         let f = frames.pop().expect("a frame");
+                        if f.plain && !f.dead {
+                            if let Some(parent) = frames.last_mut() {
+                                if !parent.is_match {
+                                    parent.set.extend(f.set.iter().copied());
+                                }
+                            }
+                        }
                         if f.label.is_some() {
                             // the set after the block: what holds at every way out of it
                             let mut exit = f.acc.clone();
@@ -11123,6 +11137,20 @@ mod xcluster_tests {
         assert_eq!(d.matches("c1 {").count(), 2, "{d}");
         // a loop's checks count for nothing after it
         let t = format!("'L1: loop {{ {} break 'L1; }} {} b;", chk(1), chk(1));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 2, "{d}");
+        // a bare statement block passes its checks on (the emitter wraps a wide store in one); a branch body or a `match` arm does not
+        let t = format!("{{ a; {} b; }} {} c;", chk(1), chk(1));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 1, "{d}");
+        let t = format!("if p {{ {} b; }} {} c;", chk(1), chk(1));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 2, "{d}");
+        let t = format!("if p {{ a; }} else {{ {} b; }} {} c;", chk(1), chk(1));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 2, "{d}");
+        // a bare block that always breaks out passes nothing on to the code after it in its parent (unreachable anyway)
+        let t = format!("'l1: {{ {{ {} break 'l1; }} {} c; }} {} d;", chk(1), chk(1), chk(1));
         let d = dedup_xmarks(&t);
         assert_eq!(d.matches("c1 {").count(), 2, "{d}");
         // a labelled block in an arm without braces passes nothing on to the next arm

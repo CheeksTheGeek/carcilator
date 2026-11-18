@@ -53,9 +53,19 @@ fn on(k: &str) -> bool {
     std::env::var(k).is_ok_and(|v| v == "1")
 }
 
-/// `CARC_FINE=1`.
+/// The mode: 0 off; `CARC_FINE=1` range guards on every plane unit with a two-state body, `2` only on units whose ranges the
+/// recording leaves clear (a well predicted guard), `3` no guards (only the read-back is dropped from the classification).
+pub(crate) fn mode() -> u8 {
+    match std::env::var("CARC_FINE").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        Ok("3") => 3,
+        _ => 0,
+    }
+}
+
 pub(crate) fn enabled() -> bool {
-    on("CARC_FINE")
+    mode() != 0
 }
 
 /// `CARC_FINE_CENSUS=1`.
@@ -345,7 +355,7 @@ pub(crate) fn term(r: &VarRead, wide: bool, width: u32, whole: bool) -> Option<S
 
 /// Does the recording leave every bit of the ranges outside the unknown mask (the static, region form of the decision)?
 /// `None` = no recording / not a scalar.
-fn static_clear(id: u32, ranges: &Option<Vec<(u32, u32)>>, width: u32) -> Option<bool> {
+pub(crate) fn static_clear(id: u32, ranges: &Option<Vec<(u32, u32)>>, width: u32) -> Option<bool> {
     let (_, e) = crate::xres::var_entry(id as usize)?;
     if e.len != 0 {
         return None;

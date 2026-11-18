@@ -825,7 +825,15 @@ fn xseq(
                 && (fine || !dual_off())
                 && !arrs_hit
                 && u.reads.iter().any(hot_or_wc);
-            let call = if dual && fine {
+            let static_ok = crate::tiers_fine::mode() != 2
+                || fine_reads.iter().filter(|r| hot_or_wc(&r.id)).all(|r| {
+                    crate::tiers_fine::static_clear(
+                        r.id,
+                        &r.ranges,
+                        crate::tiers_fine::width_of(r.id),
+                    ) == Some(true)
+                });
+            let call = if dual && fine && crate::tiers_fine::mode() != 3 && static_ok {
                 match (guard_of(false), make_fast(u_name, out, st)) {
                     (Some(terms), Some(fnm)) if !terms.is_empty() => format!(
                         "if {} {{ {tn}(s); }} else {{ {fnm}(s); }}",
@@ -833,7 +841,7 @@ fn xseq(
                     ),
                     _ => format!("{tn}(s);"),
                 }
-            } else if dual {
+            } else if dual && !fine {
                 let mut seen: HashSet<u32> = HashSet::new();
                 let mut terms: Vec<String> = Vec::new();
                 for (id, pos, end, wr) in ceil::plane_refs(ptext, "qx") {

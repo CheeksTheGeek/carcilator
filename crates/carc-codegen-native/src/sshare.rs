@@ -124,7 +124,8 @@ pub(crate) struct Decision {
 /// `CARC_SSHARE_FP_MIN=<bytes>` is the threshold of `s_unique`.
 pub(crate) fn decide(src: &str, cfg: &Cfg) -> Decision {
     let src_len = src.len();
-    if std::env::var_os("CARC_NO_SSHARE").is_some() {
+    // lane v10-tiers2: the tier-S twins need each unit's own four-state body (no table-indirected `shs`)
+    if std::env::var_os("CARC_NO_SSHARE").is_some() || crate::tiers::active() {
         return Decision {
             on: false,
             quantity: 0,

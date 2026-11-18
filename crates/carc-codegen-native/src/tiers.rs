@@ -47,21 +47,62 @@ pub(crate) fn fuzz_seed() -> Option<u64> {
 }
 
 /// The plan of the design being generated (set by [`prepare`], read by [`rewrite`]).
-struct Plan {
+pub(crate) struct Plan {
     /// Number of bits of the X-present bitmap (a multiple of 64).
-    nbits: usize,
+    pub(crate) nbits: usize,
     /// Cold bits, one bit each, in 64-bit words.
-    cold: Vec<u64>,
+    pub(crate) cold: Vec<u64>,
     /// Counter `k` of `s.cx` counts a set of bits none of which is hot.
-    cx_cold: Vec<bool>,
+    pub(crate) cx_cold: Vec<bool>,
+    /// The bitmap bit of every four-state scalar/wide variable (`qx<v>` fields) and of every array (`arr`).
+    pub(crate) var_bit: HashMap<u32, usize>,
+    pub(crate) arr_vars: HashSet<u32>,
+    /// Variables that have a plane but no bitmap bit (never unknown).
+    pub(crate) nobit: HashSet<u32>,
+    /// The bits that name a variable.
+    pub(crate) bit_names: HashSet<usize>,
+    /// Variables wider than a quad (their planes are limb arrays).
+    pub(crate) wide: HashSet<u32>,
 }
 
 thread_local! {
     static PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// Variables written by a unit with no fast body (it can create X from known inputs: `'x`, an out-of-range select, ..).
+    static BIRTH: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+}
+
+/// Lane v10-tiers2 (step 1): the variables a unit with no fast body writes (called by the unit emitter).
+pub(crate) fn note_birth(vars: impl Iterator<Item = usize>) {
+    if active() {
+        BIRTH.with(|b| b.borrow_mut().extend(vars));
+    }
+}
+
 /// The region the tiers use: `Some(is_hot)` per variable, `None` = no tier S (no recording loaded, or `allhot`).
+///
+/// A recording of the training run misses the variables that go unknown only in some programs (`decode.op_type` of Vortex is
+/// `'x` for an opcode `hello` never decodes: 88 000 deopts in saxpy). The static rule: a variable written by a unit that can
+/// CREATE X (no fast body: the X-introducing operations of design section 4) is hot (`CARC_TIER_BIRTH=0` turns the rule off).
 fn hot_fn(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
+    let base = hot_fn1(name_of)?;
+    if std::env::var("CARC_TIER_BIRTH").is_ok_and(|v| v == "0") {
+        return Some(base);
+    }
+    let birth: HashSet<usize> = BIRTH.with(|b| b.borrow().clone());
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        let extra = birth.iter().filter(|v| !base(**v)).count();
+        eprintln!(
+            "carc-native: CARC_TIERS: {} variables written by X-creating units, {extra} of them widen the region",
+            birth.len()
+        );
+    }
+    Some(Box::new(move |v| base(v) || birth.contains(&v)))
+}
+
+fn hot_fn1(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
     let base = hot_fn0(name_of)?;
     // `CARC_TIER_HOT_EXTRA=a,b`: these variables (name suffixes) are hot besides the region (a profile miss found by a run)
     let Some(extra) = std::env::var("CARC_TIER_HOT_EXTRA")
@@ -163,6 +204,43 @@ pub(crate) fn prepare(
     let mut arrays: Vec<(usize, usize, usize)> = Vec::new(); // (var, bit, rank)
     let mut n_cold = 0usize;
     let mut n_all = 0usize;
+    let mut var_bit: HashMap<u32, usize> = HashMap::new();
+    let mut arr_vars: HashSet<u32> = HashSet::new();
+    let mut nobit: HashSet<u32> = HashSet::new();
+    let mut bit_names: HashSet<usize> = HashSet::new();
+    let mut wide: HashSet<u32> = HashSet::new();
+    // the hot scalar variables of the rebuild at a switch back to tier G: (bit, the unknown plane is not zero)
+    let mut rb_ents: Vec<String> = Vec::new();
+    let mut hot_bits: Vec<usize> = Vec::new();
+    for (v, qw) in crate::fast::qsplit_vars() {
+        if let Some(b) = crate::fast::xbit(v) {
+            var_bit.insert(v as u32, b);
+            bit_names.insert(b);
+            if qw > crate::fast::MAX_QUAD {
+                wide.insert(v as u32);
+            }
+            if hot(v) {
+                hot_bits.push(b);
+                rb_ents.push(if qw > crate::fast::MAX_QUAD {
+                    format!("({b}, carcilator_rt::native::quad::plane_nz(&s.qx{v}))")
+                } else {
+                    format!("({b}, s.qx{v} != 0)")
+                });
+            }
+        } else {
+            nobit.insert(v as u32);
+        }
+    }
+    for (v, _, _) in crate::fast::qarr_vars() {
+        if let Some(b) = crate::fast::xbit(v) {
+            var_bit.insert(v as u32, b);
+            bit_names.insert(b);
+            arr_vars.insert(v as u32);
+            if hot(v) {
+                hot_bits.push(b);
+            }
+        }
+    }
     for (v, _) in crate::fast::qsplit_vars() {
         if let Some(b) = crate::fast::xbit(v) {
             n_all += 1;
@@ -233,6 +311,43 @@ pub(crate) fn prepare(
         .join(", ");
     let mut t = String::new();
     let _ = writeln!(t, "static TXC: [u64; {nw}] = [{words}];");
+    if !hot_on() {
+        hot_bits.clear();
+        rb_ents.clear();
+    }
+    // tier S keeps every HOT bit of the bitmap set (hot variables are always planes there, `xbp` of a hot bit is not run by the
+    // twins): the entry sets them, the exit rebuilds them from the planes
+    hot_bits.sort_unstable();
+    let _ = writeln!(
+        t,
+        "static THB: [u32; {}] = [{}];",
+        hot_bits.len(),
+        hot_bits
+            .iter()
+            .map(|b| b.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    for (k, c) in rb_ents.chunks(256).enumerate() {
+        let body: String = c
+            .iter()
+            .map(|e| {
+                let (b, nz) = e[1..e.len() - 1].split_once(", ").unwrap_or(("0", "false"));
+                format!("    xbp(s, {b}, {nz});\n")
+            })
+            .collect();
+        let _ = writeln!(
+            t,
+            "#[inline(never)]\nfn tier_rb{k}(s: &mut D{tdi}) {{\n{body}}}"
+        );
+    }
+    let rb_calls: String = (0..rb_ents.len().div_ceil(256))
+        .map(|k| format!("    tier_rb{k}(s);\n"))
+        .collect();
+    let _ = writeln!(
+        t,
+        "#[inline(never)]\nfn tier_rebuild(s: &mut D{tdi}) {{\n{rb_calls}}}"
+    );
     let _ = writeln!(t, "static TXN: [&str; {nbits}] = [{names}];");
     // the rescan of a cold array whose (lazy) bit is still set: the G -> S test needs the bit to be exact
     let mut rescan = String::new();
@@ -250,7 +365,7 @@ pub(crate) fn prepare(
         ""
     };
     let fz = if fuzz {
-        "#[inline(never)]\nfn tier_fuzz(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if s.tier_s {\n        if x & 3 == 0 {\n            tier_clock(s);\n            s.tier_s = false;\n            s.tdeopt = false;\n            s.tsw[2] += 1;\n        }\n    } else if (x >> 8) & 3 != 3 {\n        tier_try(s);\n    }\n}\n\n#[inline(always)]\nfn tier_fz_mid(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if x & 31 == 0 {\n        s.tdeopt = true;\n    }\n}\n"
+        "#[inline(never)]\nfn tier_fuzz(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if s.tier_s {\n        if x & 3 == 0 {\n            tier_clock(s);\n            s.tier_s = false;\n            tier_rebuild(s);\n            s.tdeopt = false;\n            s.tsw[2] += 1;\n        }\n    } else if (x >> 8) & 3 != 3 {\n        tier_try(s);\n    }\n}\n\n#[inline(always)]\nfn tier_fz_mid(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if x & 31 == 0 {\n        s.tdeopt = true;\n    }\n}\n"
             .replace("{tdi}", &tdi.to_string())
     } else {
         String::new()
@@ -290,6 +405,7 @@ fn tier_deopt(s: &mut D{tdi}) {{
     tier_clock(s);
     s.tdeopt = false;
     s.tier_s = false;
+    tier_rebuild(s);
     s.tsw[1] += 1;
     s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
     s.tcnt = 0;
@@ -315,6 +431,9 @@ fn tier_try(s: &mut D{tdi}) -> bool {{
         return false;
     }}
     tier_clock(s);
+    for &b in THB.iter() {{
+        xbp(s, b as usize, true);
+    }}
     s.tier_s = true;
     s.tdeopt = false;
     s.tsw[0] += 1;
@@ -377,14 +496,37 @@ fn tier_report(s: &mut D{tdi}) {{
             nbits,
             cold,
             cx_cold,
+            var_bit,
+            arr_vars,
+            nobit,
+            bit_names,
+            wide,
         })
     });
     t
 }
 
+/// Are the hot-cluster twins on (the hot bits of `xb` are then only a superset in tier S)?
+pub(crate) fn hot_twins() -> bool {
+    hot_on()
+}
+
+/// Is tier S generated and is variable `v` cold there? (`CARC_XB_CHECK` verifies only the cold bits exactly while tier S runs.)
+pub(crate) fn var_is_cold(v: usize) -> bool {
+    PLAN.with(|p| {
+        p.borrow().as_ref().is_some_and(|pl| {
+            pl.var_bit
+                .get(&(v as u32))
+                .is_some_and(|b| (pl.cold[b >> 6] >> (b & 63)) & 1 != 0)
+        })
+    })
+}
+
 /// The first line of `xflip`'s body: a cold bit that turns on in tier S asks for the switch to tier G.
 pub(crate) fn xflip_hook() -> &'static str {
-    if on() {
+    if on() && hot_on() {
+        "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdeopt = true;\n                s.tdb[b & 0x1ffff] += 1;\n            }\n        } else if !on {\n            // a hot bit stays set while tier S runs\n            return;\n        }\n    }\n"
+    } else if on() {
         "    if on && s.tier_s && (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n        s.tdeopt = true;\n        s.tdb[b & 0x1ffff] += 1;\n    }\n"
     } else {
         ""
@@ -417,6 +559,14 @@ pub(crate) struct Stats {
     pub(crate) walk_twins: usize,
     pub(crate) arm_twins: usize,
     pub(crate) guards_folded: usize,
+    pub(crate) hot: crate::tiers_hot::HotStats,
+}
+
+/// The exact straight-sequence hot-cluster twins of `tiers_hot.rs` are on (`CARC_TIER_HOT=twin`; off by default: measured on
+/// Vortex saxpy -6.6 % instructions and no cycle gain, BlackParrot cmark +9 % instructions, `docs/spikes/v10-tiers2.md`).
+/// Off, tier S is the model of v10-tiers (hot clusters run tier G's dual path, the hot bits of `xb` stay exact).
+fn hot_on() -> bool {
+    std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "twin")
 }
 
 /// One-line summary for the log.
@@ -430,15 +580,27 @@ pub(crate) fn describe(st: &Stats) -> String {
         st.walk_twins,
         st.arm_twins,
         st.guards_folded
-    )
+    ) + &format!(
+        "; hot twins {} ({} gave up): {} plane units, {} fast units, {} cold vars real, {} checked stores, {} xbp dropped",
+        st.hot.twins,
+        st.hot.gave_up,
+        st.hot.plane_units,
+        st.hot.fast_units,
+        st.hot.wc_vars,
+        st.hot.checked_stores,
+        st.hot.dropped_xbp
+    ) + &format!(
+        "; plane because: no fast body {}, reads hot {}, array {}, reads WC only {}; plane units writing a hot var {}",
+        st.hot.why_nofast, st.hot.why_hot, st.hot.why_arr, st.hot.why_wc, st.hot.plane_writes_hot
+    ) + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
 
-fn is_ident(b: u8) -> bool {
+pub(crate) fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
 /// The position just after the delimiter closing the one at `open` (`(`, `{`, `[`).
-fn close_of(b: &[u8], open: usize) -> Option<usize> {
+pub(crate) fn close_of(b: &[u8], open: usize) -> Option<usize> {
     let (o, c) = match b[open] {
         b'(' => (b'(', b')'),
         b'{' => (b'{', b'}'),
@@ -883,6 +1045,11 @@ fn slow_only(t: &str, n: &mut usize) -> String {
     if !std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "slow") {
         return t.to_string();
     }
+    slow_only_forced(t, n)
+}
+
+/// [`slow_only`] without the knob.
+pub(crate) fn slow_only_forced(t: &str, n: &mut usize) -> String {
     const PS: [&str; 2] = [
         "if carcilator_rt::native::quad::xl(",
         "if carcilator_rt::native::quad::xh(",
@@ -929,12 +1096,12 @@ fn slow_only(t: &str, n: &mut usize) -> String {
 }
 
 /// One function item of the source: attribute lines + head + body.
-struct Item {
+pub(crate) struct Item {
     /// Byte offset of the first attribute line (or of the head).
-    start: usize,
+    pub(crate) start: usize,
     /// Byte offset just after the closing brace of the body.
-    end: usize,
-    name: String,
+    pub(crate) end: usize,
+    pub(crate) name: String,
 }
 
 fn fn_name(line: &str) -> Option<&str> {
@@ -1022,7 +1189,7 @@ fn calls(t: &str) -> Vec<(usize, usize)> {
     v
 }
 
-fn rename_head(item: &str, from: &str, to: &str) -> String {
+pub(crate) fn rename_head(item: &str, from: &str, to: &str) -> String {
     // the first occurrence of `fn <from>(`
     let pat = format!("fn {from}(");
     match item.find(&pat) {
@@ -1044,6 +1211,9 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             || num_of(nm, "dw").is_some()
             || num_of(nm, "crun").is_some()
             || is_callee(nm)
+            || (hot_on()
+                && (crate::tiers_hot::is_unit_fn(nm)
+                    || (nm.starts_with("dc") && nm.ends_with("_x"))))
     });
     let by_name: HashMap<&str, &Item> = its.iter().map(|i| (i.name.as_str(), i)).collect();
     let text = |it: &Item| &src[it.start..it.end];
@@ -1124,7 +1294,22 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         );
         let body = fold(&body, &mut folded);
         let body = if can_x(&body) {
-            // a hot cluster: tier G's own text, its slow sequence only (no constants: it makes X)
+            // a hot cluster: the exact straight-sequence twin of `tiers_hot.rs`, else tier G's own text (slow sequence only
+            // with `CARC_TIER_HOT=slow`)
+            if hot_on() {
+                let hcx = crate::tiers_hot::Ctx {
+                    plan: &plan,
+                    src,
+                    by_name: &by_name,
+                };
+                if let Some(texts) = crate::tiers_hot::cluster_twin(&hcx, c, &mut st.hot) {
+                    twin_text.extend(texts);
+                    cl_twin.insert(c, format!("{}_t", it.name));
+                    st.cluster_twins += 1;
+                    st.hot_clusters += 1;
+                    continue;
+                }
+            }
             slow_only(orig, &mut st.hot_clusters)
         } else {
             body
@@ -1434,6 +1619,11 @@ mod tests {
             nbits: 64,
             cold: w,
             cx_cold: cx_cold.to_vec(),
+            var_bit: HashMap::new(),
+            arr_vars: HashSet::new(),
+            nobit: HashSet::new(),
+            bit_names: (0..64).collect(),
+            wide: HashSet::new(),
         }
     }
 
@@ -1477,12 +1667,12 @@ mod tests {
     fn a_live_cluster_guard_keeps_its_slow_sequence_only() {
         let mut n = 0;
         let t = "{ let a = 1; if carcilator_rt::native::quad::xl(((s.cx[3] as u64)) != 0) { SLOW { x } } else { FAST } tail }";
-        let r = slow_only(t, &mut n);
+        let r = slow_only_forced(t, &mut n);
         assert_eq!(n, 1);
         assert_eq!(r, "{ let a = 1; {  SLOW { x }  } tail }");
         // a guard that is not a counter test stays
         let u = "if carcilator_rt::native::quad::xl(xo1) { A } else { B }";
-        assert_eq!(slow_only(u, &mut n), u);
+        assert_eq!(slow_only_forced(u, &mut n), u);
     }
 
     #[test]

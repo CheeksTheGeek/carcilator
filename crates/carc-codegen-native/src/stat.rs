@@ -3192,6 +3192,13 @@ fn plan_with(
                 crate::fast::set_xfast(false);
                 let birth = crate::fast::take_xbirth();
                 let xreads = crate::fast::take_xreads();
+                // lane v10-tiers2: a variable written by a unit with no fast body (a constant with X/Z bits, an out-of-range select, ..)
+                // can hold X whatever the training run saw: tier S treats it as hot (`tiers::note_birth`)
+                if birth.is_some() || fast.is_err() {
+                    crate::tiers::note_birth(
+                        wr.iter().filter(|w| w.0 == "s" && w.2 == def).map(|w| w.1),
+                    );
+                }
                 // lane v9-xdom: the same fast body with the lazy tests of the dominated operands (`fast::lazy_dom_operand`): the
                 // entry that runs outside a cluster's guarded branch (the slow sequences) uses it, so an operand that a known
                 // deciding operand makes irrelevant does not send the unit to its four-state body. The clusters' guards and
@@ -14828,6 +14835,29 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // chunks of 256 entries: one function over every variable of a big design takes rustc minutes
         let mut fns = String::new();
         let mut calls = String::new();
+        // lane v10-tiers2: while tier S runs the hot bits are only a superset (always set): that check covers the cold bits
+        let mut calls_s = String::new();
+        let mut calls_rest = String::new();
+        let ents_cold: Vec<String> = crate::fast::qsplit_vars()
+            .iter()
+            .filter(|(v, _)| crate::tiers::var_is_cold(*v))
+            .filter_map(|(v, qw)| {
+                let b = crate::fast::xbit(*v)?;
+                Some(if *qw > crate::fast::MAX_QUAD {
+                    format!("({b}, carcilator_rt::native::quad::plane_nz(&s.qx{v}))")
+                } else {
+                    format!("({b}, s.qx{v} != 0)")
+                })
+            })
+            .collect();
+        for (k, c) in ents_cold.chunks(256).enumerate() {
+            let _ = writeln!(
+                fns,
+                "#[inline(never)]\nfn xb_chkc{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify_bits(&s.xb, &[{}], what);\n}}",
+                c.join(", ")
+            );
+            let _ = writeln!(calls_s, "    xb_chkc{k}(s, what);");
+        }
         for (k, c) in ents.chunks(256).enumerate() {
             let _ = writeln!(
                 fns,
@@ -14842,7 +14872,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 "#[inline(never)]\nfn xa_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify_sup(&s.xb, &[{}], what);\n}}",
                 c.join(", ")
             );
-            let _ = writeln!(calls, "    xa_chk{k}(s, what);");
+            let _ = writeln!(calls_rest, "    xa_chk{k}(s, what);");
         }
         for (k, c) in nents.chunks(256).enumerate() {
             let _ = writeln!(
@@ -14850,11 +14880,18 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 "#[inline(never)]\nfn nb_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::nb_verify(&s.nb, &[{}], what);\n}}",
                 c.join(", ")
             );
-            let _ = writeln!(calls, "    nb_chk{k}(s, what);");
+            let _ = writeln!(calls_rest, "    nb_chk{k}(s, what);");
         }
         for c in 0..xs.sets().len().div_ceil(128) {
-            let _ = writeln!(calls, "    cx_chk{c}(s, what);");
+            let _ = writeln!(calls_rest, "    cx_chk{c}(s, what);");
         }
+        let calls = if crate::tiers::on() && crate::tiers::hot_twins() {
+            format!(
+                "    if s.tier_s {{\n{calls_s}{calls_rest}    }} else {{\n{calls}{calls_rest}    }}\n"
+            )
+        } else {
+            format!("{calls}{calls_rest}")
+        };
         format!(
             "{fns}{cx_chk}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
         )

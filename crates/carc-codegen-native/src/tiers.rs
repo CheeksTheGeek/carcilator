@@ -425,8 +425,19 @@ fn tier_on(s: &mut D{tdi}) -> bool {{
 fn nbp<const N: usize>(nb: &mut [u8; N], td: &mut bool, ts: bool, b: usize, nz: bool) {{
     if nz & ts {{
         *td = true;
+        nbp_note(b);
     }}
     carcilator_rt::native::quad::nb_put(nb, b, nz);
+}}
+
+/// `CARC_TIER_STATS=1`: the first few `nb` bits that made the shadow unknown in tier S.
+#[cold]
+#[inline(never)]
+fn nbp_note(b: usize) {{
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if std::env::var_os("CARC_TIER_STATS").is_some() && N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 40 {{
+        eprintln!("carc-tier: nbp deopt on bit {{b}}");
+    }}
 }}
 
 #[inline(never)]

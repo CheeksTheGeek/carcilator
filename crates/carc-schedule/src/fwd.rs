@@ -650,6 +650,29 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 continue;
             }
             if !(w.lo == 0 && w.hi == bi.bits && w.exact) {
+                if census && std::env::var("CARC_FWD_CENSUS").is_ok_and(|v| v == "3") {
+                    let unit = &a.defs[d.insts[ur.inst].def].units[ur.unit];
+                    let bid = match unit.origin {
+                        UnitOrigin::Proc(p) => d.defs[def].procs[p].body,
+                        UnitOrigin::Conn { body, .. } => body,
+                    };
+                    let body = &d.defs[def].bodies[bid];
+                    let ops: Vec<String> = body
+                        .values
+                        .iter()
+                        .map(|vd| format!("{:?}", vd.op))
+                        .collect();
+                    eprintln!(
+                        "fwd-partial: {} [{}..{}) of {} pure={} writers={} <- {}",
+                        cell_name(bc),
+                        w.lo,
+                        w.hi,
+                        bi.bits,
+                        pure_body(body),
+                        writers[bc],
+                        ops.join(" ; ")
+                    );
+                }
                 *cen.entry("partial write of the target").or_default() += 1;
                 continue;
             }

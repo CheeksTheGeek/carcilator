@@ -54,8 +54,13 @@ impl Step {
             // spent on it (VeeR-EH1: -7 % of the instrumented build's CPU time, profile counts identical).
             // `CARC_PGO_FULL_INSTR=1` builds it with the full pipeline.
             Step::Generate(d) => format!(
-                "-C profile-generate={} --cfg carc_xres{}",
+                "-C profile-generate={}{}{}",
                 d.display(),
+                if carc_codegen_native::recorder_wanted() {
+                    " --cfg carc_xres"
+                } else {
+                    ""
+                },
                 if std::env::var_os("CARC_PGO_FULL_INSTR").is_some() {
                     ""
                 } else {
@@ -880,7 +885,7 @@ mod tests {
     fn step_flags_are_rustc_profile_flags() {
         assert_eq!(
             Step::Generate("/r".into()).flags(),
-            "-C profile-generate=/r --cfg carc_xres -C no-vectorize-slp -C no-vectorize-loops -C llvm-args=-inline-threshold=0"
+            "-C profile-generate=/r -C no-vectorize-slp -C no-vectorize-loops -C llvm-args=-inline-threshold=0"
         );
         assert_eq!(
             Step::Use("/m.profdata".into()).flags(),

@@ -40,7 +40,9 @@ fn family_len(b: &[u8]) -> usize {
         }
     }
     // `u0_1` followed by an identifier character is another name
-    if b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+    if b.get(i)
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    {
         return 0;
     }
     i
@@ -277,7 +279,8 @@ pub(crate) fn dc0(s: &mut D0) { u0_2_s(s); }
 
     #[test]
     fn a_called_function_stays() {
-        let src = "pub(crate) fn u0_1_f(s: &mut D0) {\n}\npub(crate) fn dc0(s: &mut D0) { u0_1_f(s); }\n";
+        let src =
+            "pub(crate) fn u0_1_f(s: &mut D0) {\n}\npub(crate) fn dc0(s: &mut D0) { u0_1_f(s); }\n";
         let (t, n) = drop_dead_fns(src);
         assert_eq!(n, 0);
         assert_eq!(t, src);

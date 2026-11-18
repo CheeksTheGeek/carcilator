@@ -907,7 +907,7 @@ fn branch_free_windows_equal_the_bitvec_ones_at_every_offset() {
             }
         }
     }
-    let mut r = Rng(0x7a11_0b5_c0de_f00d);
+    let mut r = Rng(0x07a1_10b5_c0de_f00d);
     for w in [
         1u32, 2, 7, 8, 63, 64, 65, 100, 127, 128, 129, 130, 191, 192, 193, 200, 256, 257, 320, 448,
         511, 512,

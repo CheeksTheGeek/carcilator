@@ -61,7 +61,16 @@ pub(crate) fn outline(
     fns: &mut Vec<String>,
     known: &mut HashMap<String, String>,
 ) -> (String, usize) {
-    let md = mode();
+    outline_in(t, fns, known, mode())
+}
+
+/// [`outline`] in mode `md` (the unit test sets it without the environment).
+fn outline_in(
+    t: &str,
+    fns: &mut Vec<String>,
+    known: &mut HashMap<String, String>,
+    md: u8,
+) -> (String, usize) {
     if md == 0 {
         return (t.to_string(), 0);
     }
@@ -149,7 +158,7 @@ mod tests {
         let t = "pub(crate) fn cra0_1_t(s: &mut D0, _k: &mut Kernel<World>) {\n{ let bq1 = s.g3.qv1; 'ux0_7: {\nlet v0: u8 = 1;\ns.g3.qv1 = v0;\nbreak 'ux0_7;\n}  { let ch = (s.g3.qv1 != bq1) as u64; s.dm[0] |= ch; } }\n{ 'ux0_8: {\nk.x = 1;\n} }\n}";
         let mut fns = Vec::new();
         let mut known = HashMap::new();
-        let (o, n) = outline(t, &mut fns, &mut known);
+        let (o, n) = outline_in(t, &mut fns, &mut known, 1);
         assert_eq!(n, 1);
         assert!(o.contains("ux0_7_c(s);"));
         assert!(o.contains("'ux0_8: {"), "a block naming the kernel stays");

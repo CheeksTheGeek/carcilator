@@ -850,3 +850,73 @@ fn wide_selects_and_slice_writes_equal_the_bitvec_ones() {
     one::<u64, 33, 1600>(&mut r, false);
     one::<L<25>, 1600, 1600>(&mut r, false);
 }
+
+/// Lane v10-qops: `qsel_pl`, `qput_pl` and `Qn::sel` of a wide source (branch-free funnel windows) equal the `BitVec` select / store at EVERY offset from
+/// before the variable to past its end, for fields of 1 to 200 bits (all types: `u8` .. `L<4>`) on planes of 1 to 8 limbs, over random mixes of 0, 1, X, Z,
+/// and the stores report an unknown bit exactly and leave every other bit and both planes alone.
+#[test]
+fn branch_free_windows_equal_the_bitvec_ones_at_every_offset() {
+    use carcilator_rt::native::qp::{qput_pl, qsel_pl};
+    fn planes(b: &BitVec) -> (Vec<u64>, Vec<u64>) {
+        let k = b.width().div_ceil(64) as usize;
+        let (mut v, mut u) = (vec![0u64; k], vec![0u64; k]);
+        for (i, x) in b.val_plane().iter().enumerate().take(k) {
+            v[i] = *x;
+        }
+        for (i, x) in b.unk_plane().iter().enumerate().take(k) {
+            u[i] = *x;
+        }
+        (v, u)
+    }
+    fn one<P: Pl, const W2: u32>(r: &mut Rng, w: u32) {
+        for _ in 0..2 {
+            let ba = rand_bv(r, w);
+            let (v0, u0) = planes(&ba);
+            for lsb in -i64::from(W2) - 3..i64::from(w) + 3 {
+                let got = qsel_pl::<P, W2>(&v0, &u0, w, lsb);
+                assert_eq!(
+                    got.to_bv(),
+                    ba.sel(lsb, W2),
+                    "qsel_pl w={w} W2={W2} lsb={lsb}"
+                );
+                let bs = rand_bv(r, W2);
+                let (mut v, mut u) = (v0.clone(), u0.clone());
+                let unk = qput_pl::<P, W2>(&mut v, &mut u, w, lsb, Qn::<P, W2>::from_bv(&bs));
+                let mut want = ba.clone();
+                want.set_slice(lsb, &bs);
+                assert_eq!(
+                    BitVec::from_planes(w, &v, &u),
+                    want,
+                    "qput_pl w={w} W2={W2} lsb={lsb}"
+                );
+                let want_unk = (0..W2).any(|i| {
+                    let d = lsb + i64::from(i);
+                    d >= 0 && d < i64::from(w) && matches!(bs.bit(i), Bit::X | Bit::Z)
+                });
+                assert_eq!(unk, want_unk, "qput_pl flag w={w} W2={W2} lsb={lsb}");
+                // `Qn::sel` of a source wider than 128 bits
+                if w > 128 {
+                    let src = Qn::<L<8>, 512>::from_bv(&rand_bv(r, 512));
+                    let sw = src.to_bv();
+                    assert_eq!(
+                        src.sel::<P, W2>(lsb).to_bv(),
+                        sw.sel(lsb, W2),
+                        "sel W2={W2} lsb={lsb}"
+                    );
+                }
+            }
+        }
+    }
+    let mut r = Rng(0x7a11_0b5_c0de_f00d);
+    for w in [
+        1u32, 2, 7, 8, 63, 64, 65, 100, 127, 128, 129, 130, 191, 192, 193, 200, 256, 257, 320, 448,
+        511, 512,
+    ] {
+        macro_rules! go { ($(($p:ty, $w2:literal)),*) => { $( if $w2 <= w + 5 { one::<$p, $w2>(&mut r, w); } )* }; }
+        go!(
+            (u8, 1), (u8, 2), (u8, 3), (u8, 7), (u8, 8), (u16, 9), (u16, 16), (u32, 17), (u32, 31), (u32, 32),
+            (u64, 33), (u64, 57), (u64, 63), (u64, 64), (u128, 65), (u128, 71), (u128, 100), (u128, 127), (u128, 128),
+            (L<3>, 129), (L<3>, 142), (L<3>, 191), (L<3>, 192), (L<4>, 193), (L<4>, 200), (L<4>, 256), (L<5>, 257), (L<8>, 512)
+        );
+    }
+}

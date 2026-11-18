@@ -752,6 +752,118 @@ fn subst_nb(t: &str, p: &Plan) -> String {
     )
 }
 
+impl Plan {
+    /// The hot bits of byte `w` of the bitmap (a bit that names a variable and is not cold).
+    fn hot_mask8(&self, w: usize) -> u64 {
+        (0..8).fold(0u64, |m, i| m | (u64::from(!self.bit_cold(w * 8 + i)) << i))
+    }
+    fn hot_mask64(&self, k: usize) -> u64 {
+        (0..64).fold(0u64, |m, i| m | (u64::from(!self.bit_cold(k * 64 + i)) << i))
+    }
+}
+
+/// The literal `0x<hex>[u8|u64..]` at the start of `s` (after blanks): (value, bytes consumed).
+fn hex_lit(s: &str) -> Option<(u64, usize)> {
+    let t = s.trim_start();
+    let lead = s.len() - t.len();
+    let r = t.strip_prefix("0x")?;
+    let d = r.bytes().take_while(u8::is_ascii_hexdigit).count();
+    if d == 0 {
+        return None;
+    }
+    let v = u64::from_str_radix(&r[..d], 16).ok()?;
+    let suf = r[d..]
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .count();
+    Some((v, lead + 2 + d + suf))
+}
+
+/// Reads of the bitmaps masked by bits that are all cold (`(s.nb[W] | s.xb[W]) & M`, `s.xb[W] & M`, `xbw(&s.nb, K) & M`) are
+/// zero in tier S whatever else the byte holds: the shadow-X and X-present bits of cold variables are clear.
+fn mask_fold(t: &str, p: &Plan) -> String {
+    const XBW: &str = "carcilator_rt::native::quad::xbw(&s.";
+    let b = t.as_bytes();
+    let mut out = String::with_capacity(t.len());
+    let mut pos = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        // candidate starts: `(s.nb[`, `(s.xb[`, `s.nb[`, `s.xb[`, `xbw(&s.nb, `, `xbw(&s.xb, `
+        let rest = &t[i..];
+        let at = i == 0 || !is_ident(b[i - 1]);
+        let mut hit: Option<(usize, u64, bool)> = None; // (end of the read, hot mask, wide)
+        if at && (rest.starts_with("(s.nb[") || rest.starts_with("(s.xb[")) {
+            let d = rest[6..].bytes().take_while(u8::is_ascii_digit).count();
+            if d > 0
+                && let Ok(w) = rest[6..6 + d].parse::<usize>()
+            {
+                let g = format!("(s.nb[{w}] | s.xb[{w}])");
+                let g2 = format!("(s.xb[{w}] | s.nb[{w}])");
+                if rest.starts_with(&g) || rest.starts_with(&g2) {
+                    hit = Some((i + g.len(), p.hot_mask8(w), false));
+                }
+            }
+        }
+        if hit.is_none() && at && (rest.starts_with("s.nb[") || rest.starts_with("s.xb[")) {
+            let d = rest[5..].bytes().take_while(u8::is_ascii_digit).count();
+            if d > 0
+                && rest[5 + d..].starts_with(']')
+                && let Ok(w) = rest[5..5 + d].parse::<usize>()
+            {
+                hit = Some((i + 5 + d + 1, p.hot_mask8(w), false));
+            }
+        }
+        if hit.is_none()
+            && at
+            && rest.starts_with(XBW)
+            && (rest[XBW.len()..].starts_with("nb, ") || rest[XBW.len()..].starts_with("xb, "))
+        {
+            let o = XBW.len() + 4;
+            let d = rest[o..].bytes().take_while(u8::is_ascii_digit).count();
+            if d > 0
+                && rest[o + d..].starts_with(')')
+                && let Ok(k) = rest[o..o + d].parse::<usize>()
+            {
+                hit = Some((i + o + d + 1, p.hot_mask64(k), true));
+            }
+        }
+        let Some((end, hot, wide)) = hit else {
+            i += 1;
+            continue;
+        };
+        // ` & <hex>` follows, and nothing that binds tighter or is left-associative with `&` / `^` comes after
+        let tail = &t[end..];
+        let tt = tail.trim_start();
+        let folded = (|| {
+            let m = tt.strip_prefix('&')?;
+            if m.starts_with('&') || m.starts_with('=') {
+                return None;
+            }
+            let (v, used) = hex_lit(m)?;
+            let after = m[used..].trim_start();
+            if after.starts_with('&') || after.starts_with('^') || after.starts_with('.') {
+                return None;
+            }
+            let prev = t[..i].trim_end().chars().next_back();
+            if !matches!(prev, Some('(' | '|' | ',' | '{' | ';') | None) {
+                return None;
+            }
+            (v & hot == 0).then_some(end + (tail.len() - tt.len()) + 1 + used)
+        })();
+        match folded {
+            Some(e) => {
+                out.push_str(&t[pos..i]);
+                out.push_str(if wide { "0u64" } else { "0u8" });
+                pos = e;
+                i = e;
+            }
+            None => i = end,
+        }
+    }
+    out.push_str(&t[pos..]);
+    out
+}
+
 /// `| (xl(<constant false>) && ..)` removed (the unknown-plane compare of an NBA commit whose flags folded to clear).
 fn drop_false_and(t: &str) -> String {
     const PAT: &str = "| (carcilator_rt::native::quad::xl(";
@@ -793,7 +905,7 @@ fn nb_fold(t: &str, p: &Plan, force: bool, n: &mut usize) -> String {
     if nba_off() || (!force && t.contains("nb_put(")) {
         return t.to_string();
     }
-    let u = subst_nb(t, p);
+    let u = subst_nb(&mask_fold(t, p), p);
     if u == t {
         return u;
     }
@@ -1858,6 +1970,10 @@ mod tests {
         let hot = cold.replace("[0]", "[1]").replace("s.xb[1]", "s.xb[1]");
         let r = nb_fold(&subst(&hot, &p), &p, true, &mut n);
         assert!(r.contains("xbp(s, 3, on)") && r.contains("xld"), "{r}");
+        // mixed bytes: a guard whose mask holds cold bits only folds too
+        let mixed = "if carcilator_rt::native::quad::xl((s.nb[1] | s.xb[1]) & 0x1 != 0) { A } if carcilator_rt::native::quad::xl((s.nb[1] | s.xb[1]) & 0x6 != 0) { B } if carcilator_rt::native::quad::xl(((carcilator_rt::native::quad::xbw(&s.xb, 0) & 0x7u64) | (carcilator_rt::native::quad::xbw(&s.nb, 0) & 0x7u64)) != 0) { C }";
+        let r = nb_fold(&mixed, &p, true, &mut n);
+        assert!(!r.contains(" A ") && r.contains(" B ") && !r.contains(" C "), "{r}");
         // a text that sets an nb bit keeps its tests unless forced
         let sets = "if xl(s.nb[0] & 1 != 0) { A } nb_put(&mut s.nb, 3, nz);";
         assert_eq!(nb_fold(sets, &p, false, &mut n), sets);

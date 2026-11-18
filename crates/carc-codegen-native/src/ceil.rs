@@ -50,6 +50,10 @@ pub(crate) struct Stats {
     pub(crate) flattened_groups: usize,
     pub(crate) dropped_compares: usize,
     pub(crate) folded_reads: usize,
+    /// v10-light2: hot variables made cold because the recording never saw them unknown (`CARC_CEIL_HOTX`).
+    pub(crate) hotx_dropped: usize,
+    /// v10-light2: stores of the unknown plane of a cold variable dropped (`CARC_CEIL_STORE`).
+    pub(crate) folded_stores: usize,
 }
 
 /// The v10-light knobs (generation time, both off by default; they refine the ceiling build, they do not make it exact).
@@ -61,6 +65,9 @@ pub(crate) struct Light {
     /// `CARC_CEIL_FOLD=1`: in the bodies of hot units, a read of the unknown plane of a variable no hot unit writes is the
     /// constant zero (tier S invariant: a cold variable is X-free), so the operators fold to their value forms.
     pub(crate) fold: bool,
+    /// `CARC_CEIL_STORE=1` (lane v10-light2): in the same bodies, the store of the unknown plane of a variable no hot unit writes
+    /// is dropped (value-only stores: `to_planes_v`, `qput_v`).
+    pub(crate) store: bool,
 }
 
 impl Light {
@@ -69,10 +76,11 @@ impl Light {
         Light {
             demix: on("CARC_CEIL_DEMIX"),
             fold: on("CARC_CEIL_FOLD"),
+            store: on("CARC_CEIL_STORE"),
         }
     }
     fn any(self) -> bool {
-        self.demix || self.fold
+        self.demix || self.fold || self.store
     }
 }
 
@@ -81,7 +89,7 @@ pub(crate) fn describe(st: &Stats) -> String {
     let mut s = String::new();
     let _ = write!(
         s,
-        "{} of {} clusters hot, {} hot clocked arms, {} hot unit names seen in the source, {} four-state bodies inlined, {} cold units inside hot clusters; light: {} hot vars, {} cold units demixed, {} guard groups flattened, {} unknown-plane compares dropped, {} unknown-plane reads folded",
+        "{} of {} clusters hot, {} hot clocked arms, {} hot unit names seen in the source, {} four-state bodies inlined, {} cold units inside hot clusters; light: {} hot vars, {} cold units demixed, {} guard groups flattened, {} unknown-plane compares dropped, {} unknown-plane reads folded, {} hot vars dropped (HOTX), {} unknown-plane stores dropped",
         st.hot_clusters,
         st.clusters,
         st.hot_arms,
@@ -92,7 +100,9 @@ pub(crate) fn describe(st: &Stats) -> String {
         st.demixed_units,
         st.flattened_groups,
         st.dropped_compares,
-        st.folded_reads
+        st.folded_reads,
+        st.hotx_dropped,
+        st.folded_stores
     );
     s
 }
@@ -635,6 +645,81 @@ fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
     out
 }
 
+/// The end (exclusive, past the `;`) of the statement that starts at `from`, when it ends at nesting depth 0 of `()[]{}`.
+fn stmt_end(text: &str, from: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    let mut depth = 0i32;
+    let mut k = from;
+    while k < b.len() {
+        match b[k] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            b';' if depth == 0 => return Some(k + 1),
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// In a plane body: the store of the unknown plane of a variable outside `hot_vars` is dropped (v10-light2, `CARC_CEIL_STORE`;
+/// the plane of a cold variable is zero and stays zero, the tier S invariant): `s.g.qx<N> = q.u;` goes away, `to_planes(&mut qv, &mut qx)`
+/// becomes `to_planes_v(&mut qv)` and `qput_pl(&mut qv, &mut qx, ..)` becomes `qput_v(&mut qv, ..)`.
+fn fold_stores(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
+    let mut cuts: Vec<(usize, usize, String)> = Vec::new();
+    for (id, pos, end, wr) in plane_refs(body, "qx") {
+        if !wr || hot_vars.contains(&id) {
+            continue;
+        }
+        let s0 = expr_start(body, pos);
+        let before = &body[..s0];
+        if body[end..].starts_with(" = ")
+            && (before.trim_end().ends_with(';') || before.trim_end().ends_with('{'))
+        {
+            if let Some(e) = stmt_end(body, end) {
+                cuts.push((s0, e, String::new()));
+            }
+        } else if before.ends_with("&mut ") && body[end..].starts_with(',') | body[end..].starts_with(')') {
+            let head = before[..before.len() - 5].strip_suffix(", ");
+            let Some(head) = head else { continue };
+            if !head.ends_with(&format!(".qv{id}")) {
+                continue;
+            }
+            let Some(p) = head.rfind("&mut ") else { continue };
+            let (callee, with, ret) = if head[..p].ends_with("to_planes(") {
+                ("to_planes(", "to_planes_v(", true)
+            } else if head[..p].ends_with("qput_pl(") {
+                ("qput_pl(", "qput_v(", true)
+            } else {
+                continue;
+            };
+            let _ = ret;
+            // the call's name, then the `, &mut qx<N>` argument
+            cuts.push((p - callee.len(), p, with.to_string()));
+            cuts.push((head.len(), end, String::new()));
+        }
+    }
+    cuts.sort_unstable();
+    let mut out = String::with_capacity(body.len());
+    let mut last = 0;
+    for (a, e, with) in cuts {
+        if a < last {
+            continue;
+        }
+        out.push_str(&body[last..a]);
+        out.push_str(&with);
+        last = e;
+        st.folded_stores += 1;
+    }
+    out.push_str(&body[last..]);
+    out
+}
+
 /// The tier-S ceiling form of the finished source `src` for the units of `hot` (see the module doc).
 pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
     rewrite_with(
@@ -643,6 +728,11 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
         Light::from_env(),
         crate::xres::region_ids_if(region_knob()).as_ref(),
     )
+}
+
+/// `CARC_CEIL_HOTX=1` (with `CARC_XRES_IN`): the hot variables of a unit-list build are limited to the recorded X region.
+fn hotx_knob() -> bool {
+    std::env::var_os("CARC_CEIL_HOTX").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// `CARC_CEIL_REGION=1`: the hot units are those reading a variable of the recorded X region (`CARC_XRES_IN`, lane v10-xres), and
@@ -818,6 +908,14 @@ pub(crate) fn rewrite_with(
         }
         if let Some(r) = region {
             hot_vars.extend(r.iter().copied());
+        } else if hotx_knob()
+            && let Some(r) = crate::xres::region_ids_if(true)
+        {
+            // `CARC_CEIL_HOTX=1` (lane v10-light2): a variable the training run never saw unknown stays cold even when a hot unit
+            // writes it (tier S: the store into a cold variable is the checked hot -> cold store of the design)
+            let before = hot_vars.len();
+            hot_vars.retain(|v| r.contains(v));
+            st.hotx_dropped = before - hot_vars.len();
         }
         st.hot_vars = hot_vars.len();
     }
@@ -903,6 +1001,11 @@ pub(crate) fn rewrite_with(
                 && light.fold;
             let body = if plane_body {
                 fold_reads(&body, &hot_vars, &mut st)
+            } else {
+                body
+            };
+            let body = if plane_body && light.store {
+                fold_stores(&body, &hot_vars, &mut st)
             } else {
                 body
             };
@@ -1126,7 +1229,7 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
 ";
 
     fn light(demix: bool, fold: bool) -> Light {
-        Light { demix, fold }
+        Light { demix, fold, store: false }
     }
 
     #[test]

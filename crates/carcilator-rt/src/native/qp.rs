@@ -596,6 +596,16 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         }
         !self.u.is_zero()
     }
+    /// [`Qn::to_planes`] of the value plane only: the unknown plane of the variable is known to be zero and stays so (the folded
+    /// stores of the tier-S ceiling build, `carc-codegen-native::ceil`, lane v10-light2). Returns `false`.
+    #[inline(always)]
+    pub fn to_planes_v(self, v: &mut [u64]) -> bool {
+        let k = W.div_ceil(64) as usize;
+        for i in 0..k {
+            v[i] = self.v.limb(i);
+        }
+        false
+    }
     /// Store into a wide two-plane field (see [`Qn::from_field`]).
     #[inline(always)]
     pub fn to_field(self, f: &mut [u64]) {
@@ -1538,6 +1548,44 @@ pub fn qput_pl<P: Pl, const WP: u32>(
     } else {
         qput_pl_slow::<P, WP>(v, u, qw, lsb, q)
     }
+}
+
+/// [`qput_pl`] on the value plane only (the unknown plane of the variable is known to be zero and stays so; lane v10-light2). A
+/// select that is not inside the variable drops the write, as in `qput_pl`. Returns `false`.
+#[inline(always)]
+pub fn qput_v<P: Pl, const WP: u32>(v: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP>) -> bool {
+    if WP > 0 && lsb >= 0 && lsb as u64 + u64::from(WP) <= u64::from(qw) {
+        let (l0, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        assert!(v.len() * 64 >= qw as usize);
+        for i in 0..(WP as usize).div_ceil(64) {
+            let width = (WP - 64 * i as u32).min(64);
+            let m = if width == 64 {
+                !0u64
+            } else {
+                (1u64 << width) - 1
+            };
+            let x = q.v.limb(i) & m;
+            let l = l0 + i;
+            // SAFETY: as in `qput_pl`.
+            unsafe {
+                let e = v.get_unchecked_mut(l);
+                *e = (*e & !(m << sh)) | (x << sh);
+                if sh > 0 && width + sh > 64 {
+                    let e = v.get_unchecked_mut(l + 1);
+                    *e = (*e & !(m >> (64 - sh))) | (x >> (64 - sh));
+                }
+            }
+        }
+    } else {
+        for i in 0..WP {
+            let d = lsb.saturating_add(i64::from(i));
+            if d >= 0 && d < i64::from(qw) {
+                let (l, s) = ((d as usize) / 64, (d as usize % 64) as u32);
+                v[l] = (v[l] & !(1u64 << s)) | (u64::from(q.v.bit(i)) << s);
+            }
+        }
+    }
+    false
 }
 
 /// [`qput_pl`] that also returns whether the store changed the unknown plane `u` (a limb of it differs from what it held before): the

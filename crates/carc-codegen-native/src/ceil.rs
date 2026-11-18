@@ -64,12 +64,12 @@ pub(crate) fn describe(st: &Stats) -> String {
 
 /// `s.xb[<n>]` style constants for one kind of function.
 #[derive(Clone, Copy)]
-struct Consts {
+pub(crate) struct Consts {
     xb: &'static str,
     xbw: &'static str,
     cx: &'static str,
 }
-const HOT: Consts = Consts {
+pub(crate) const HOT: Consts = Consts {
     xb: "0xffu8",
     xbw: "0xffff_ffff_ffff_ffffu64",
     cx: "1u8",
@@ -80,7 +80,7 @@ const COLD: Consts = Consts {
     cx: "0u8",
 };
 
-fn is_ident(b: u8) -> bool {
+pub(crate) fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
@@ -127,7 +127,7 @@ fn subst_xbw(src: &str, with: &str) -> String {
 }
 
 /// The guards of `t` as the constants `c`.
-fn subst(t: &str, c: Consts) -> String {
+pub(crate) fn subst(t: &str, c: Consts) -> String {
     let t = subst_xbw(t, c.xbw);
     let t = subst_index(&t, "s.xb[", c.xb);
     subst_index(&t, "s.cx[", c.cx)
@@ -135,7 +135,7 @@ fn subst(t: &str, c: Consts) -> String {
 
 /// The position just after the delimiter closing the one at `open` (`(` or `{`); strings and chars of generated code
 /// hold no unbalanced delimiter, so a plain depth count is enough.
-fn close_of(b: &[u8], open: usize) -> Option<usize> {
+pub(crate) fn close_of(b: &[u8], open: usize) -> Option<usize> {
     let (o, c) = match b[open] {
         b'(' => (b'(', b')'),
         b'{' => (b'{', b'}'),
@@ -186,7 +186,7 @@ fn cluster_if(line: &str) -> Option<(usize, usize, &str, &str)> {
 }
 
 /// The function name of a head line `[pub(crate)|pub] fn name(`.
-fn fn_name(line: &str) -> Option<&str> {
+pub(crate) fn fn_name(line: &str) -> Option<&str> {
     let l = line
         .strip_prefix("pub(crate) ")
         .or_else(|| line.strip_prefix("pub "))
@@ -197,7 +197,7 @@ fn fn_name(line: &str) -> Option<&str> {
 }
 
 /// `u<d>_<n>` units named in `text` (a unit name is not followed by another identifier character but `_`+suffix is allowed).
-fn unit_tokens(text: &str) -> Vec<&str> {
+pub(crate) fn unit_tokens(text: &str) -> Vec<&str> {
     let b = text.as_bytes();
     let mut v = Vec::new();
     let mut i = 0;

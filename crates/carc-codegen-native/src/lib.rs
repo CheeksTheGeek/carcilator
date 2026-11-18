@@ -23,6 +23,7 @@ mod bitfold;
 mod bitlane;
 mod body;
 mod ceil;
+mod ceil_arm;
 mod coldsec;
 mod crates;
 mod design;
@@ -439,6 +440,14 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     memlog("state split done");
     // lane v10-ceil (`CARC_CEIL=<hot-unit file>`): the tier-S ceiling build, see `ceil.rs`
     if let Some(hot) = ceil::hot_units_from_env() {
+        // lane v10-arm (`CARC_CEIL_ARM=1`): the clocked side (NBA flags, crun arms), before the guards become constants
+        if ceil_arm::enabled() {
+            let (t, st) = ceil_arm::rewrite(&main_rs, &hot);
+            if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                eprintln!("carc-native: CARC_CEIL_ARM: {}", ceil_arm::describe(&st));
+            }
+            main_rs = t;
+        }
         let (t, st) = ceil::rewrite(&main_rs, &hot);
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!("carc-native: CARC_CEIL: {}", ceil::describe(&st));

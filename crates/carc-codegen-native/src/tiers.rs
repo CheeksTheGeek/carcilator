@@ -1161,9 +1161,22 @@ fn num_of(name: &str, prefix: &str) -> Option<usize> {
     (!r.is_empty() && r.bytes().all(|c| c.is_ascii_digit())).then(|| r.parse().ok())?
 }
 
+/// `cra<w>_<b>`: the out-of-line clocked arm of bit `b` of word `w` (the generator's name; `cra<n>` alone was never emitted).
+fn is_cra(name: &str) -> bool {
+    name.strip_prefix("cra")
+        .and_then(|r| r.split_once('_'))
+        .is_some_and(|(a, b)| {
+            !a.is_empty()
+                && !b.is_empty()
+                && a.bytes().all(|c| c.is_ascii_digit())
+                && b.bytes().all(|c| c.is_ascii_digit())
+        })
+}
+
 /// Names a cluster/arm twin may call whose twins are cold too (the fast bodies and the out-of-line arms).
 fn is_callee(name: &str) -> bool {
     num_of(name, "cra").is_some()
+        || is_cra(name)
         || num_of(name, "fast").is_some()
         || name
             .strip_prefix('u')

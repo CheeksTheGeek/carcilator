@@ -27,6 +27,19 @@ fn interp_x(d: &carc_ir::Design) -> (i32, String) {
     (code, String::from_utf8_lossy(i.ctx.captured()).into_owned())
 }
 
+/// These tests read the generated source for the fast and four-state bodies of the units (`_f(s: &mut D0)`, `_s(s)`): the dead-function
+/// pass (`deadfn.rs`, lane v10-build2) removes the ones no call site names, which is right for a build and wrong for a test of what the
+/// generator emitted. The pass is switched off before `main`, while the process has one thread (`tests/deadfn.rs` runs it on).
+#[used]
+#[unsafe(link_section = ".init_array")]
+static KEEP_DEAD_FNS: extern "C" fn() = {
+    extern "C" fn init() {
+        // SAFETY: runs before `main`, single-threaded.
+        unsafe { std::env::set_var("CARC_KEEP_DEAD_FNS", "1") };
+    }
+    init
+};
+
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())

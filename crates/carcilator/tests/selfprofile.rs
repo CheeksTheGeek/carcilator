@@ -734,3 +734,33 @@ fn the_instrumented_and_the_profile_build_give_the_generated_crate_the_same_hash
         );
     }
 }
+
+/// The X-residency recorder is compile time for nothing unless something reads the recording (lane v10-build2: -6.8 % of the whole
+/// build on VeeR-EH1): the instrumented step takes `--cfg carc_xres` only when `CARC_XRES_REC` (or REGEN/SAVE) asks for it.
+#[test]
+fn the_recorder_is_compiled_into_the_instrumented_model_only_on_request() {
+    let Some(pd) = have_profdata() else { return };
+    for (tag, extra, want) in [("xr-off", None, false), ("xr-on", Some("1"), true)] {
+        let log = std::env::temp_dir().join(format!("carc-xrlog-{}-{tag}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        let mut env = vec![
+            ("CARC_LLVM_PROFDATA", pd),
+            ("CARC_STEP_LOG", log.to_str().unwrap()),
+        ];
+        if let Some(v) = extra {
+            env.push(("CARC_XRES_REC", v));
+        }
+        let (out, _) = build_and_run(tag, PLAIN, None, &env);
+        assert!(out.contains("self-profile: instrumented build"), "{out}");
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(&log);
+        let gen_lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("profile-generate="))
+            .collect();
+        assert!(!gen_lines.is_empty(), "{text}");
+        for l in gen_lines {
+            assert_eq!(l.contains("--cfg carc_xres"), want, "{tag}: {l}");
+        }
+    }
+}

@@ -12997,73 +12997,77 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             .map(|(e, n)| (e.1, n.as_str(), e.2, e.3 as u32))
             .collect();
         crate::xres::map_plan(&plan);
-        let rows: Vec<String> = ents
+        if crate::xres::recorder_wanted() {
+            let rows: Vec<String> = ents
             .iter()
             .zip(&names)
             .map(|((b, _, qw, n), name)| {
                 format!("carcilator_rt::native::xres::XVar {{ name: {name:?}, bit: {b}, qw: {qw}, len: {n} }}")
             })
             .collect();
-        let _ = writeln!(
-            code,
-            "#[cfg(carc_xres)]\nstatic XR_VARS: [carcilator_rt::native::xres::XVar; {}] = [{}];",
-            rows.len(),
-            rows.join(",\n")
-        );
-        let (mut pl, mut ar): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-        for (i, (_, v, qw, n)) in ents.iter().enumerate() {
-            if *n == 0 {
-                let limbs = if *qw > crate::fast::MAX_QUAD {
-                    format!("out.extend_from_slice(&s.qx{v}[..]);")
+            let _ = writeln!(
+                code,
+                "#[cfg(carc_xres)]\nstatic XR_VARS: [carcilator_rt::native::xres::XVar; {}] = [{}];",
+                rows.len(),
+                rows.join(",\n")
+            );
+            let (mut pl, mut ar): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+            for (i, (_, v, qw, n)) in ents.iter().enumerate() {
+                if *n == 0 {
+                    let limbs = if *qw > crate::fast::MAX_QUAD {
+                        format!("out.extend_from_slice(&s.qx{v}[..]);")
+                    } else {
+                        format!("out.push(s.qx{v} as u64);")
+                    };
+                    pl.push(format!("        {i} => {{ {limbs} }}\n"));
                 } else {
-                    format!("out.push(s.qx{v} as u64);")
-                };
-                pl.push(format!("        {i} => {{ {limbs} }}\n"));
-            } else {
-                let body = if *qw > crate::fast::MAX_QUAD {
-                    let k = crate::fast::kw(*qw);
-                    format!("let u = &e[{k}..]; if u.iter().any(|x| *x != 0) {{ acc.add(j, u); }}")
-                } else {
-                    format!("let u = (*e >> {qw}) as u64; if u != 0 {{ acc.add(j, &[u]); }}")
-                };
-                ar.push(format!(
-                    "        {i} => for (j, e) in s.v{v}.iter().enumerate() {{ {body} }}\n"
-                ));
+                    let body = if *qw > crate::fast::MAX_QUAD {
+                        let k = crate::fast::kw(*qw);
+                        format!(
+                            "let u = &e[{k}..]; if u.iter().any(|x| *x != 0) {{ acc.add(j, u); }}"
+                        )
+                    } else {
+                        format!("let u = (*e >> {qw}) as u64; if u != 0 {{ acc.add(j, &[u]); }}")
+                    };
+                    ar.push(format!(
+                        "        {i} => for (j, e) in s.v{v}.iter().enumerate() {{ {body} }}\n"
+                    ));
+                }
             }
-        }
-        for (what, arms, sig, args) in [
-            ("xr_plane", &pl, "out: &mut Vec<u64>", "out"),
-            (
-                "xr_arr",
-                &ar,
-                "acc: &mut carcilator_rt::native::xres::ArrAcc<'_>",
-                "acc",
-            ),
-        ] {
-            let body = |a: &[String]| a.concat();
-            let mut disp = String::new();
-            for (k, c) in arms.chunks(128).enumerate() {
+            for (what, arms, sig, args) in [
+                ("xr_plane", &pl, "out: &mut Vec<u64>", "out"),
+                (
+                    "xr_arr",
+                    &ar,
+                    "acc: &mut carcilator_rt::native::xres::ArrAcc<'_>",
+                    "acc",
+                ),
+            ] {
+                let body = |a: &[String]| a.concat();
+                let mut disp = String::new();
+                for (k, c) in arms.chunks(128).enumerate() {
+                    let _ = writeln!(
+                        code,
+                        "#[cfg(carc_xres)]\n#[inline(never)]\nfn {what}_{k}(s: &D{tdi}, i: usize, {sig}) {{\n    match i {{\n{}        _ => {{}}\n    }}\n}}",
+                        body(c)
+                    );
+                    let _ = writeln!(disp, "        {k} => {what}_{k}(s, i, {args}),");
+                }
                 let _ = writeln!(
                     code,
-                    "#[cfg(carc_xres)]\n#[inline(never)]\nfn {what}_{k}(s: &D{tdi}, i: usize, {sig}) {{\n    match i {{\n{}        _ => {{}}\n    }}\n}}",
-                    body(c)
+                    "#[cfg(carc_xres)]\n#[inline(never)]\nfn {what}(s: &D{tdi}, i: usize, {sig}) {{\n    match i / 128 {{\n{disp}        _ => {{}}\n    }}\n}}"
                 );
-                let _ = writeln!(disp, "        {k} => {what}_{k}(s, i, {args}),");
             }
             let _ = writeln!(
                 code,
-                "#[cfg(carc_xres)]\n#[inline(never)]\nfn {what}(s: &D{tdi}, i: usize, {sig}) {{\n    match i / 128 {{\n{disp}        _ => {{}}\n    }}\n}}"
+                "#[cfg(carc_xres)]\n#[inline(never)]\nfn xres_tick(s: &D{tdi}) {{ carcilator_rt::native::xres::tick(&s.xb, &XR_VARS, &|i, o| xr_plane(s, i, o), &|i, a| xr_arr(s, i, a)); }}\n"
+            );
+            xcm.push_str("    #[cfg(carc_xres)]\n    xres_tick(s);\n");
+            let _ = writeln!(
+                code,
+                "#[cfg(carc_xres)]\n#[inline(never)]\nfn xres_mid(s: &D{tdi}) {{ carcilator_rt::native::xres::mid(&s.xb, &s.nb, &XR_VARS); }}\n"
             );
         }
-        let _ = writeln!(
-            code,
-            "#[cfg(carc_xres)]\n#[inline(never)]\nfn xres_tick(s: &D{tdi}) {{ carcilator_rt::native::xres::tick(&s.xb, &XR_VARS, &|i, o| xr_plane(s, i, o), &|i, a| xr_arr(s, i, a)); }}\n"
-        );
-        xcm.push_str("    #[cfg(carc_xres)]\n    xres_tick(s);\n");
-        let _ = writeln!(
-            code,
-            "#[cfg(carc_xres)]\n#[inline(never)]\nfn xres_mid(s: &D{tdi}) {{ carcilator_rt::native::xres::mid(&s.xb, &s.nb, &XR_VARS); }}\n"
-        );
     }
     // The comb/ico functions that contain settle loops take the kernel; keep one signature.
     let comb_fn = format!(
@@ -15594,7 +15598,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     };
     // `xres_mid` exists only when the design has two-plane variables (above): a call without its definition does not compile
     // (the instrumented self-profile build of a two-state design failed with "cannot find function `xres_mid`")
-    let xres_mid_call = if crate::fast::xb_present() {
+    let xres_mid_call = if crate::fast::xb_present() && crate::xres::recorder_wanted() {
         "        #[cfg(carc_xres)]\n        xres_mid(s);\n"
     } else {
         ""

@@ -46,6 +46,8 @@ pub(crate) struct HotStats {
     pub(crate) why_wc: usize,
     pub(crate) why_arr: usize,
     pub(crate) plane_writes_hot: usize,
+    pub(crate) direct_twins: usize,
+    pub(crate) word_twins: usize,
 }
 
 thread_local! {
@@ -506,6 +508,52 @@ fn mentions_unit_call(t: &str) -> bool {
     false
 }
 
+/// Is `t` the text of `fn <u>(s)` made only of the run-time choice between its two bodies (`if <guard> { <u>_s(s) } else { <u>_f(s) }`)?
+pub(crate) fn is_dual_wrapper(t: &str, u: &str) -> bool {
+    let Some(o) = t.find(&format!("fn {u}(")) else {
+        return false;
+    };
+    let Some(b0) = t[o..].find('{').map(|i| o + i) else {
+        return false;
+    };
+    let Some(b1) = close_of(t.as_bytes(), b0) else {
+        return false;
+    };
+    let body = t[b0 + 1..b1 - 1].trim();
+    body.starts_with("if ")
+        && body.contains(&format!("{u}_s(s)"))
+        && body.contains(&format!("{u}_f(s)"))
+        && body.matches("(s)").count() == 2
+        && !body.contains("lvi")
+        && !body.contains(';')
+}
+
+/// Does `t` call a unit's dual wrapper (`u<d>_<n>(s)`, no suffix)? After the cold twins are made, a cluster function that
+/// still does is hot (its wrapper keeps the run-time guard of a counter with a hot bit).
+pub(crate) fn has_plain_unit_call(t: &str) -> bool {
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'u' && (i == 0 || !is_ident(b[i - 1])) {
+            let mut j = i;
+            while j < b.len() && is_ident(b[j]) {
+                j += 1;
+            }
+            let id = &t[i..j];
+            if t[j..].starts_with("(s)")
+                && is_unit_fn(id)
+                && id[1..].bytes().all(|c| c.is_ascii_digit() || c == b'_')
+            {
+                return true;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
 /// A block `if <guard> { <unit calls> } else { <unit calls> }` of unit calls only: the units of its first branch, in order.
 fn group_units(t: &str) -> Option<Vec<&str>> {
     let t = t.trim();
@@ -583,12 +631,23 @@ fn xseq(
     cx: &Ctx,
     c: usize,
     orig: &str,
+    direct: bool,
     out: &mut Vec<String>,
     st: &mut HotStats,
 ) -> Option<String> {
     let p = cx.plan;
-    let name = format!("dc{c}_x");
-    let Some(hb) = orig.find("-> u64 {").map(|i| i + "-> u64 {".len()) else {
+    // `direct`: the cluster `dc<c>` itself (a function of per-unit dual wrappers, no `dc<c>_x`): its twin is `dc<c>_t`
+    let name = if direct {
+        format!("dc{c}")
+    } else {
+        format!("dc{c}_x")
+    };
+    let head_at = if direct {
+        orig.find(") {").map(|i| i + ") {".len())
+    } else {
+        orig.find("-> u64 {").map(|i| i + "-> u64 {".len())
+    };
+    let Some(hb) = head_at else {
         return no("head");
     };
     let body_open = hb - 1;
@@ -633,6 +692,15 @@ fn xseq(
     }
     if unit_names.is_empty() {
         return no("no units");
+    }
+    // a direct cluster calls the units through their wrappers: each must be the plain dual `if guard { _s } else { _f }` (a level-memo
+    // wrapper of an `always @(m)` term, `if !s.lvi.. { .. } else if .. { u_b(s) }`, does more than choose a body)
+    if direct
+        && unit_names
+            .iter()
+            .any(|u| !cx.text(u).is_some_and(|t| is_dual_wrapper(t, u)))
+    {
+        return no("unit wrapper form");
     }
     // 2. units, classes, WC
     let mut units: Vec<Unit> = Vec::new();
@@ -837,6 +905,8 @@ fn xseq(
                     let Some((id, path)) = qx_target(e, at) else {
                         return no("cmp target");
                     };
+                    // the direct form: `{ let xc = xne(&s.g.qxN, &ox0); f1 |= xc; xf |= xc; }`
+                    let xc_form = e.starts_with("{ let xc = ");
                     // `f1 |= xne(&s.g.qxN, &ox0);`
                     let ox = e[at..].split("&ox").nth(1).and_then(|r| {
                         let d = r.bytes().take_while(u8::is_ascii_digit).count();
@@ -852,6 +922,18 @@ fn xseq(
                             kept.push_str(e);
                             kept.push(' ');
                         }
+                        Out::Watch if xc_form => {
+                            // `{ let xc = <xne>; f1 |= xc; xf |= xc; }`: the expression becomes the test of the plane
+                            let a = e.find("let xc = ")? + "let xc = ".len();
+                            let z = a + e[a..].find(';')?;
+                            let _ = write!(
+                                kept,
+                                "{}s.{} != 0{} ",
+                                &e[..a],
+                                path.trim_start_matches("s."),
+                                &e[z..]
+                            );
+                        }
                         Out::Watch => {
                             let lhs = e.split(" |= ").next()?.trim();
                             let _ =
@@ -866,8 +948,13 @@ fn xseq(
     }
     // the head of the original with the new name and the new body
     let head = &orig[..hb];
-    let attrs_head = rename_head(head, &name, &format!("{name}t"))
-        .replace("#[inline(never)]", "#[inline(always)]");
+    let new_name = if direct {
+        format!("{name}_t")
+    } else {
+        format!("{name}t")
+    };
+    let attrs_head =
+        rename_head(head, &name, &new_name).replace("#[inline(never)]", "#[inline(always)]");
     let attrs_head = attrs_head
         .lines()
         .filter(|l| !l.contains("link_section"))
@@ -909,15 +996,39 @@ fn lvi_invalidations(t: &str) -> String {
     seen.join(" ")
 }
 
+/// The twin of a hot cluster that is one function of per-unit dual wrappers (no `dc<c>_x`; lane v10-comb): the same straight
+/// sequence as [`xseq`], but the function is the whole cluster (its own marks), named `dc<c>_t`.
+fn wordslow_off() -> bool {
+    std::env::var("CARC_TIER_WORDSLOW").is_ok_and(|v| v == "0")
+}
+
+fn direct_twin(cx: &Ctx, c: usize, orig: &str, st: &mut HotStats) -> Option<Vec<String>> {
+    if std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "0") {
+        st.gave_up += 1;
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    let Some(seq) = xseq(cx, c, orig, true, &mut out, st) else {
+        st.gave_up += 1;
+        return None;
+    };
+    out.push(seq);
+    st.twins += 1;
+    st.direct_twins += 1;
+    Some(out)
+}
+
 /// The twin of hot cluster `dc<c>` (guarded dual path with a slow sequence function `dc<c>_x`): the slow branch only, calling the
 /// straight sequence `dc<c>_xt`. Returns the texts of the new functions (the cluster twin is named `dc<c>_t`).
 pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<String>> {
     let nm = format!("dc{c}");
     let xn = format!("dc{c}_x");
     let orig = cx.text(&nm)?;
-    let xtext = cx.text(&xn)?;
+    let Some(xtext) = cx.text(&xn) else {
+        return direct_twin(cx, c, orig, st);
+    };
     let mut out: Vec<String> = Vec::new();
-    let Some(seq) = xseq(cx, c, xtext, &mut out, st) else {
+    let Some(seq) = xseq(cx, c, xtext, false, &mut out, st) else {
         st.gave_up += 1;
         return None;
     };
@@ -925,8 +1036,20 @@ pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<
     let mut n = 0usize;
     let slow = crate::tiers::slow_only_forced(orig, &mut n);
     if n == 0 || !slow.contains(&format!("{xn}(s, k)")) {
-        st.gave_up += 1;
-        return no("cluster form");
+        // a guard that is not a counter (the X-present word of one array element: `if xl(word >> 58 != 0) { dc_x } else { fast }`): the
+        // dual path stays, its slow branch is the straight sequence (run-time guard, so the cheap fast branch of an X-free run is kept;
+        // tier S runs tier G's fast text unchanged, as before). `CARC_TIER_WORDSLOW=0` leaves these clusters alone.
+        let call = format!("{xn}(s, k)");
+        if wordslow_off() || orig.matches(&call).count() != 1 {
+            st.gave_up += 1;
+            return no("cluster form");
+        }
+        let cl = orig.replace(&call, &format!("{xn}t(s, k)"));
+        out.push(rename_head(&cl, &nm, &format!("{nm}_t")));
+        out.push(seq);
+        st.twins += 1;
+        st.word_twins += 1;
+        return Some(out);
     }
     let mut cl = slow.replace(&format!("{xn}(s, k)"), &format!("{xn}t(s, k)"));
     // the fast branch invalidates the level memos of its `always @(m)` terms (`s.lvi<N> = false;`); the straight sequence replaces
@@ -1067,5 +1190,70 @@ mod tests {
         let units = vec![u("u0_1", &[10], &[12], true), u("u0_3", &[13], &[], true)];
         let (pl, _) = classify(&units, &p);
         assert_eq!(pl, vec![true, false]);
+    }
+
+    /// A cluster that is one function of per-unit dual wrappers (no `dc<c>_x`): `dc<c>_t` is the straight sequence of the whole
+    /// function (lane v10-comb), its compare entries in the `{ let xc = xne(..); f |= xc; xf |= xc; }` form.
+    #[test]
+    fn a_cluster_of_unit_wrappers_gets_a_straight_twin() {
+        let src = "\
+fn u0_1_f(s: &mut D0) { s.g0.qv12 = s.g0.qv11; }
+fn u0_1_s(s: &mut D0) { let v0 = Qn::<u8, 8>::raw(s.g0.qv10, s.g10.qx10); s.g0.qv12 = v0.v; s.g10.qx12 = v0.u; { let nz = s.g10.qx12 != 0; xbp(s, 2, nz); } }
+fn u0_1(s: &mut D0) { if carcilator_rt::native::quad::xl(((s.cx[3] as u64)) != 0) { u0_1_s(s) } else { u0_1_f(s) } }
+pub(crate) fn dc5(s: &mut D0, _k: &mut Kernel<World>) { let mut f0 = false; let mut xf = false; let xo0 = ((s.cx[3] as u64)) != 0; let mut ox0: u8 = 0; if carcilator_rt::native::quad::xl(xo0) { ox0 = carcilator_rt::native::quad::xld(&s.g10.qx12); } u0_1(s); if carcilator_rt::native::quad::xl(xo0 | (((s.cx[3] as u64)) != 0)) { { let xc = carcilator_rt::native::quad::xne(&s.g10.qx12, &ox0); f0 |= xc; xf |= xc; } } s.dm[0] |= (f0 as u64) << 3; }
+";
+        let mut items: Vec<Item> = Vec::new();
+        for name in ["u0_1_f", "u0_1_s", "u0_1", "dc5"] {
+            let at = src.find(&format!("fn {name}(")).unwrap();
+            let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+            let end = start + src[start..].find(";\n").map_or(src.len() - start, |_| 0);
+            let end = if end == start {
+                start + src[start..].find('\n').unwrap()
+            } else {
+                end
+            };
+            items.push(Item {
+                start,
+                end,
+                name: name.to_string(),
+            });
+        }
+        let by_name: HashMap<&str, &Item> = items.iter().map(|i| (i.name.as_str(), i)).collect();
+        let p = plan();
+        let cx = Ctx {
+            plan: &p,
+            src,
+            by_name: &by_name,
+        };
+        assert!(has_plain_unit_call(cx.text("dc5").unwrap()));
+        assert!(!has_plain_unit_call("u0_1_s(s); u0_2_f(s);"));
+        let mut st = HotStats::default();
+        let out = cluster_twin(&cx, 5, &mut st).expect("a twin");
+        let all = out.join("\n");
+        assert_eq!(st.direct_twins, 1);
+        // the unit is a plane unit (it reads the hot wire 10): its inlined body is called, no wrapper
+        assert!(all.contains("fn u0_1_p5("), "{all}");
+        let twin = out.iter().find(|t| t.contains("fn dc5_t(")).expect("dc5_t");
+        assert!(
+            twin.contains("u0_1_p5(s);") && !twin.contains("u0_1(s);"),
+            "{twin}"
+        );
+        // cold wire 12 is stored by the plane unit: a narrow `Watch` output, compared as `qx != 0`; the snapshot is dropped
+        assert!(
+            twin.contains("let xc = s.g10.qx12 != 0; f0 |= xc; xf |= xc;"),
+            "{twin}"
+        );
+        assert!(!twin.contains("xld("), "{twin}");
+        // the marks of the cluster itself stay
+        assert!(twin.contains("s.dm[0] |= (f0 as u64) << 3;"), "{twin}");
+    }
+
+    #[test]
+    fn only_the_plain_dual_wrapper_is_replaced() {
+        let dual = "fn u0_9(s: &mut D0) { if carcilator_rt::native::quad::xl(((s.cx[195] as u64)) != 0) { u0_9_s(s) } else { u0_9_f(s) } }\n";
+        assert!(is_dual_wrapper(dual, "u0_9"));
+        // the level-memo wrapper of an `always @(m)` term
+        let lvi = "fn u0_2(s: &mut D0) {\n    let c0 = (s.qv0 as u8) | ((s.qx0 as u8) << 1);\n    if !s.lvi2 {\n        s.lvi2 = true; s.lp2_0 = c0;\n    } else if c0 != s.lp2_0 {\n         s.lp2_0 = c0;\n        u0_2_b(s);\n    }\n}\n";
+        assert!(!is_dual_wrapper(lvi, "u0_2"));
     }
 }

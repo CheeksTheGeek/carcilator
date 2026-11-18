@@ -757,12 +757,9 @@ fn subst(t: &str, p: &Plan) -> String {
 /// `nbp`, which raises the deopt flag), so the walkers that test it run tier G's text for the rest of the pass.
 fn subst_nb(t: &str, p: &Plan) -> String {
     let t = subst_numbered(t, "s.nb[", "]", &|w| p.word8_cold(w).then_some("0u8"));
-    subst_numbered(
-        &t,
-        "carcilator_rt::native::quad::xbw(&s.nb, ",
-        ")",
-        &|w| p.word64_cold(w).then_some("0u64"),
-    )
+    subst_numbered(&t, "carcilator_rt::native::quad::xbw(&s.nb, ", ")", &|w| {
+        p.word64_cold(w).then_some("0u64")
+    })
 }
 
 impl Plan {
@@ -771,7 +768,9 @@ impl Plan {
         (0..8).fold(0u64, |m, i| m | (u64::from(!self.bit_cold(w * 8 + i)) << i))
     }
     fn hot_mask64(&self, k: usize) -> u64 {
-        (0..64).fold(0u64, |m, i| m | (u64::from(!self.bit_cold(k * 64 + i)) << i))
+        (0..64).fold(0u64, |m, i| {
+            m | (u64::from(!self.bit_cold(k * 64 + i)) << i)
+        })
     }
 }
 
@@ -1859,7 +1858,10 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         out.push_str(&src[last..s]);
         if is_ccm {
             let tn = &ccm_names[nm];
-            let _ = write!(out, "{{ if tier_on(s) {{ {tn}{args}; }} else {{ {nm}{args}; }} }}");
+            let _ = write!(
+                out,
+                "{{ if tier_on(s) {{ {tn}{args}; }} else {{ {nm}{args}; }} }}"
+            );
         } else if is_dw {
             let tn = &walk_names[nm];
             let _ = write!(
@@ -1977,23 +1979,35 @@ mod tests {
         let cold = "{ let ch = ((((s.qv3 != s.nv3) | (carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x8 != 0) && carcilator_rt::native::quad::xld(&s.qx3) != carcilator_rt::native::quad::xld(&s.nx3)))) as u64).wrapping_neg(); { s.qv3 = s.nv3; if carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x8 != 0) { s.qx3 = s.nx3; let on = s.nx3 != 0; xbp(s, 3, on); } } s.dm[6] |= ch & 0x2u64; }";
         let mut n = 0;
         let r = nb_fold(&subst(cold, &p), &p, true, &mut n);
-        assert!(!r.contains("xbp") && !r.contains("xld") && !r.contains("nx3"), "{r}");
-        assert!(r.contains("s.qv3 != s.nv3") && r.contains("s.qv3 = s.nv3;"), "{r}");
+        assert!(
+            !r.contains("xbp") && !r.contains("xld") && !r.contains("nx3"),
+            "{r}"
+        );
+        assert!(
+            r.contains("s.qv3 != s.nv3") && r.contains("s.qv3 = s.nv3;"),
+            "{r}"
+        );
         // the hot byte keeps its tests
-        let hot = cold.replace("[0]", "[1]").replace("s.xb[1]", "s.xb[1]");
+        let hot = cold.replace("[0]", "[1]");
         let r = nb_fold(&subst(&hot, &p), &p, true, &mut n);
         assert!(r.contains("xbp(s, 3, on)") && r.contains("xld"), "{r}");
         // mixed bytes: a guard whose mask holds cold bits only folds too
         let mixed = "if carcilator_rt::native::quad::xl((s.nb[1] | s.xb[1]) & 0x1 != 0) { A } if carcilator_rt::native::quad::xl((s.nb[1] | s.xb[1]) & 0x6 != 0) { B } if carcilator_rt::native::quad::xl(((carcilator_rt::native::quad::xbw(&s.xb, 0) & 0x7u64) | (carcilator_rt::native::quad::xbw(&s.nb, 0) & 0x7u64)) != 0) { C }";
-        let r = nb_fold(&mixed, &p, true, &mut n);
-        assert!(!r.contains(" A ") && r.contains(" B ") && !r.contains(" C "), "{r}");
+        let r = nb_fold(mixed, &p, true, &mut n);
+        assert!(
+            !r.contains(" A ") && r.contains(" B ") && !r.contains(" C "),
+            "{r}"
+        );
         // a text that sets an nb bit keeps its tests unless forced
         let sets = "if xl(s.nb[0] & 1 != 0) { A } nb_put(&mut s.nb, 3, nz);";
         assert_eq!(nb_fold(sets, &p, false, &mut n), sets);
         // the initialisation: the flag block of a cold target is gone, the value copy stays
         let init = "{ s.nv3 = s.qv3; if carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x8 != 0) { s.nx3 = s.qx3; { let nz = s.nx3 != 0; carcilator_rt::native::quad::nb_put(&mut s.nb, 3, nz); } } }";
         let r = nb_fold(&subst(init, &p), &p, true, &mut n);
-        assert!(r.contains("s.nv3 = s.qv3;") && !r.contains("nb_put") && !r.contains("nx3"), "{r}");
+        assert!(
+            r.contains("s.nv3 = s.qv3;") && !r.contains("nb_put") && !r.contains("nx3"),
+            "{r}"
+        );
     }
 
     #[test]
@@ -2006,8 +2020,14 @@ mod tests {
             &mut c,
         );
         assert_eq!(c, 1);
-        assert!(r.starts_with("nbp(&mut s.nb, &mut s.tdeopt, s.tier_s, 3, nz);"), "{r}");
-        assert!(r.contains("carcilator_rt::native::quad::nb_put(&mut s.nb, 9, nz);"), "{r}");
+        assert!(
+            r.starts_with("nbp(&mut s.nb, &mut s.tdeopt, s.tier_s, 3, nz);"),
+            "{r}"
+        );
+        assert!(
+            r.contains("carcilator_rt::native::quad::nb_put(&mut s.nb, 9, nz);"),
+            "{r}"
+        );
     }
 
     #[test]

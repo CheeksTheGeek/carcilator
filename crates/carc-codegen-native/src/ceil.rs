@@ -54,6 +54,8 @@ pub(crate) struct Stats {
     pub(crate) hotx_dropped: usize,
     /// v10-light2: stores of the unknown plane of a cold variable dropped (`CARC_CEIL_STORE`).
     pub(crate) folded_stores: usize,
+    /// v10-light2: hot-list units that touch no hot variable and run as cold units (`CARC_CEIL_DEMOTE`).
+    pub(crate) demoted_hot: usize,
 }
 
 /// The v10-light knobs (generation time, both off by default; they refine the ceiling build, they do not make it exact).
@@ -89,7 +91,7 @@ pub(crate) fn describe(st: &Stats) -> String {
     let mut s = String::new();
     let _ = write!(
         s,
-        "{} of {} clusters hot, {} hot clocked arms, {} hot unit names seen in the source, {} four-state bodies inlined, {} cold units inside hot clusters; light: {} hot vars, {} cold units demixed, {} guard groups flattened, {} unknown-plane compares dropped, {} unknown-plane reads folded, {} hot vars dropped (HOTX), {} unknown-plane stores dropped",
+        "{} of {} clusters hot, {} hot clocked arms, {} hot unit names seen in the source, {} four-state bodies inlined, {} cold units inside hot clusters; light: {} hot vars, {} cold units demixed, {} guard groups flattened, {} unknown-plane compares dropped, {} unknown-plane reads folded, {} hot vars dropped (HOTX), {} unknown-plane stores dropped, {} hot units demoted",
         st.hot_clusters,
         st.clusters,
         st.hot_arms,
@@ -102,7 +104,8 @@ pub(crate) fn describe(st: &Stats) -> String {
         st.dropped_compares,
         st.folded_reads,
         st.hotx_dropped,
-        st.folded_stores
+        st.folded_stores,
+        st.demoted_hot
     );
     s
 }
@@ -730,6 +733,46 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
     )
 }
 
+/// The hot-list units that stay hot: those without a two-state body, and those that write or read the unknown plane of a hot variable,
+/// the hot variables being what the remaining hot units and the clocked arms store, within the recorded X region `region`.
+fn demote_fixpoint(
+    hot: &HashSet<String>,
+    unit_w: &std::collections::HashMap<&str, HashSet<u32>>,
+    unit_r: &std::collections::HashMap<&str, HashSet<u32>>,
+    has_f: &HashSet<&str>,
+    crun_w: &HashSet<u32>,
+    region: &HashSet<u32>,
+) -> HashSet<String> {
+    let mut cur: HashSet<String> = hot.clone();
+    loop {
+        let mut hv: HashSet<u32> = crun_w.clone();
+        for u in &cur {
+            if let Some(w) = unit_w.get(u.as_str()) {
+                hv.extend(w.iter().copied());
+            }
+        }
+        hv.retain(|v| region.contains(v));
+        let next: HashSet<String> = cur
+            .iter()
+            .filter(|u| {
+                !has_f.contains(u.as_str())
+                    || unit_w.get(u.as_str()).is_some_and(|w| !w.is_disjoint(&hv))
+                    || unit_r.get(u.as_str()).is_some_and(|w| !w.is_disjoint(&hv))
+            })
+            .cloned()
+            .collect();
+        if next.len() == cur.len() {
+            return cur;
+        }
+        cur = next;
+    }
+}
+
+/// `CARC_CEIL_DEMOTE=1`: hot-list units that touch no hot variable run as cold units.
+fn demote_knob() -> bool {
+    std::env::var_os("CARC_CEIL_DEMOTE").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// `CARC_CEIL_HOTX=1` (with `CARC_XRES_IN`): the hot variables of a unit-list build are limited to the recorded X region.
 fn hotx_knob() -> bool {
     std::env::var_os("CARC_CEIL_HOTX").is_some_and(|v| !v.is_empty() && v != "0")
@@ -797,6 +840,50 @@ pub(crate) fn rewrite_with(
         }
         region_hot = h;
         &region_hot
+    } else {
+        hot
+    };
+
+    // `CARC_CEIL_DEMOTE=1` (lane v10-light2, with `CARC_CEIL_HOTX`): a unit of the hot list whose four-state bodies neither read the
+    // unknown plane of nor write a hot variable computes on known inputs only (tier S): it runs as a cold unit
+    let demoted_hot: HashSet<String>;
+    let hot = if demote_knob()
+        && light.any()
+        && region.is_none()
+        && let Some(r) = crate::xres::region_ids_if(true)
+    {
+        let mut unit_w: std::collections::HashMap<&str, HashSet<u32>> = Default::default();
+        let mut unit_r: std::collections::HashMap<&str, HashSet<u32>> = Default::default();
+        let mut crun_w: HashSet<u32> = HashSet::new();
+        let mut has_f_here: HashSet<&str> = HashSet::new();
+        for k in 0..n_items {
+            let nm = name_of(k);
+            if nm.starts_with("crun") {
+                crun_w.extend(written_vars(&lines[head_of[k]..item_end(k)].join("\n")));
+                continue;
+            }
+            let Some(u) = unit_of_fn(nm) else { continue };
+            match &nm[u.len()..] {
+                "_f" => {
+                    has_f_here.insert(u);
+                }
+                "_s" | "_qn" | "_q" | "_qc" | "_qx" => {
+                    let body = lines[head_of[k]..item_end(k)].join("\n");
+                    unit_w.entry(u).or_default().extend(written_vars(&body));
+                    unit_r.entry(u).or_default().extend(
+                        plane_refs(&body, "qx")
+                            .into_iter()
+                            .filter(|x| !x.3)
+                            .map(|x| x.0),
+                    );
+                }
+                _ => {}
+            }
+        }
+        let cur = demote_fixpoint(hot, &unit_w, &unit_r, &has_f_here, &crun_w, &r);
+        st.demoted_hot = hot.len() - cur.len();
+        demoted_hot = cur;
+        &demoted_hot
     } else {
         hot
     };
@@ -1334,6 +1421,31 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
         assert!(t.contains("v9.to_planes_v(&mut s.g4.qv7)") && !t.contains("qx7"), "{t}");
         assert!(t.contains("qput_v(&mut s.g3.qv8, 204, lb, v40)") && !t.contains("qx8"), "{t}");
         assert_eq!(st.folded_stores, 5);
+    }
+
+    #[test]
+    fn hot_units_that_touch_no_hot_variable_are_demoted() {
+        let hot_set: HashSet<String> = ["a", "b", "c", "d"].iter().map(|x| x.to_string()).collect();
+        let set = |v: &[u32]| v.iter().copied().collect::<HashSet<u32>>();
+        let mut w: std::collections::HashMap<&str, HashSet<u32>> = Default::default();
+        let mut r: std::collections::HashMap<&str, HashSet<u32>> = Default::default();
+        // a writes 1 (in the region); b reads 1; c writes 2 (outside the region) and reads 3 (outside); d has no two-state body
+        w.insert("a", set(&[1]));
+        r.insert("b", set(&[1]));
+        w.insert("c", set(&[2]));
+        r.insert("c", set(&[3]));
+        let f: HashSet<&str> = ["a", "b", "c"].into_iter().collect();
+        let out = demote_fixpoint(&hot_set, &w, &r, &f, &HashSet::new(), &set(&[1]));
+        let mut v: Vec<_> = out.into_iter().collect();
+        v.sort();
+        assert_eq!(v, ["a", "b", "d"], "c touches no hot variable; d cannot run two-state");
+        // the only writer of a variable is demoted: its reader loses the variable and follows
+        let mut w2 = w.clone();
+        w2.insert("a", set(&[9]));
+        let out = demote_fixpoint(&hot_set, &w2, &r, &f, &HashSet::new(), &set(&[1]));
+        let mut v: Vec<_> = out.into_iter().collect();
+        v.sort();
+        assert_eq!(v, ["d"]);
     }
 
     #[test]

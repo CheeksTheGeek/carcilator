@@ -73,10 +73,13 @@ stdout is byte-identical to the base build's on every row (md5 of the whole stdo
 
 ## 4. Corpus
 
-See the hand-back message for the final counts (the run takes hours; logs `xs.B.log`, `xs.C.log` in the scratch dir).
+Full `xspec` (252 tests, 2 ignored), each reducer also run with `--x-initial 0`, `CARC_TIER_EVERY=2`:
+* run B: `CARC_TIER_REGION=rand:5 CARC_TIER_FUZZ=2 CARC_TIER_HOT=slow` (hot cluster twins + cold twins): **249 passed, 1 failed** (source-count test, below);
+* run C: `CARC_TIER_REGION=allcold CARC_TIER_FUZZ=1` (maximal deopt stress): **247 passed, 3 failed** (all source-count/budget tests, below);
+* default off, `CARC_XB_CHECK=1`: **250 passed, 0 failed** (default output unchanged).
 Failures found and fixed on the way: the restart-from-bit-0 order bug (`xspec_cluster_epi`); constants applied to clusters that can make X (Vortex `Final state of memory is incorrect`).
 Failures that are not divergences (they count source text): `clocked_unit_arms_have_an_x_free_branch_behind_one_guard` ("16 branches with it, 16 without": the twins duplicate and fold guards) and
-`selection_forwarding_reads_the_source_bits_and_keeps_the_x` ("2 reads of the wires").
+`selection_forwarding_reads_the_source_bits_and_keeps_the_x` ("2 reads of the wires") and `the_x_free_arm_copies_share_a_code_budget` (a code-size budget over the generated source: the twins add arm copies). No output divergence remained in either run.
 
 ## 5. Other things found
 
@@ -84,3 +87,7 @@ Failures that are not divergences (they count source text): `clocked_unit_arms_h
 * Units with a four-state-only body (v10-light: `u0_3476`, 1.1 G on Vortex) are plane code in every tier and are hot by construction here (they name no `_f`).
 
 Reproduce: build 1 with `CARC_XRES_SAVE=<file>` (or take `x.vortex.hello.e8.txt`), build 2 with `CARC_XRES_IN=<file> CARC_TIERS=1 [CARC_TIER_HOT_EXTRA=<names>]` in the environment of the harness; run with `CARC_TIER_STATS=1`.
+
+## 6. Merged-main levers (v10-light, v10-light2: HOTX, STORE, DEMOTE, FOLD, DEMIX)
+
+Not applied (main was not merged into this branch). In the exact model each is justified by the invariant: STORE is the deopt check (`x == 0`, then a value-only store) in the hot-unit twin; FOLD/DEMOTE need the "no hot twin of the closure stores this variable" condition of section 3; the cold clocked arms' two-state shape (+1.4 G on Vortex) is the largest remaining lever and is where this lane's cold arm twins stop (they keep the LRM arm text with constants).

@@ -13004,9 +13004,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             } else {
                 let body = if *qw > crate::fast::MAX_QUAD {
                     let k = crate::fast::kw(*qw);
-                    format!(
-                        "let u = &e[{k}..]; if u.iter().any(|x| *x != 0) {{ acc.add(j, u); }}"
-                    )
+                    format!("let u = &e[{k}..]; if u.iter().any(|x| *x != 0) {{ acc.add(j, u); }}")
                 } else {
                     format!("let u = (*e >> {qw}) as u64; if u != 0 {{ acc.add(j, &[u]); }}")
                 };
@@ -13016,12 +13014,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
         }
         for (what, arms, sig, args) in [
-            (
-                "xr_plane",
-                &pl,
-                "out: &mut Vec<u64>",
-                "out",
-            ),
+            ("xr_plane", &pl, "out: &mut Vec<u64>", "out"),
             (
                 "xr_arr",
                 &ar,

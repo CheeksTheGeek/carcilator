@@ -755,18 +755,16 @@ pub(crate) fn run(
     let t_merge = t0.elapsed();
     // the X region of the training run: the generator can take it (`CARC_XRES_REGEN=1` regenerates the source from it
     // before the profile build; off by default until the generator has a consumer, the source is the same without one)
-    if let Some(x) = read_xres(&raw, verbose) {
-        if std::env::var_os("CARC_XRES_REGEN").is_some_and(|v| !v.is_empty()) {
-            carc_codegen_native::set_xregion(Some(x));
-            let r = regen();
-            carc_codegen_native::set_xregion(None);
-            if let Err(e) = r {
-                return done(skip(format!("regenerating from the X region failed: {e}")));
-            }
+    if let Some(x) = read_xres(&raw, verbose)
+        && std::env::var_os("CARC_XRES_REGEN").is_some_and(|v| !v.is_empty())
+    {
+        carc_codegen_native::set_xregion(Some(x));
+        let r = regen();
+        carc_codegen_native::set_xregion(None);
+        if let Err(e) = r {
+            return done(skip(format!("regenerating from the X region failed: {e}")));
         }
     }
-    // The by-name `.carc_cold` section is a guess the profile replaces: the slow functions that run (BlackParrot: 10-12 % of the
-    // instructions) sat among the ones that never do, outside the call-graph order of `.text` (docs/spikes/v9-bp5.md).
     let unmarked = carc_codegen_native::drop_cold_section_for_pgo(&plan.workspace);
     let built = match build(target, Some(&Step::Use(merged.clone()))) {
         Ok(p) => p,

@@ -39,7 +39,15 @@ fn record(tag: &str, every: &str) -> XRegion {
         .env("CARC_NO_SELF_PROFILE", "1")
         .env("RUSTFLAGS", "--cfg carc_xres")
         .args([
-            "--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "t.sv", "--top-module", "top",
+            "--binary",
+            "--build",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "t.sv",
+            "--top-module",
+            "top",
         ])
         .output()
         .unwrap();
@@ -113,8 +121,18 @@ fn the_self_profile_training_run_produces_the_recording() {
         .env("CARC_SELF_PROFILE_SECS", "5")
         .env("CARC_LLVM_PROFDATA", prof)
         .env("CARC_XRES_SAVE", &saved)
+        // regenerate the source from the recording before the profile build (the path a tiered generator uses)
+        .env("CARC_XRES_REGEN", "1")
         .args([
-            "--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "t.sv", "--top-module", "top",
+            "--binary",
+            "--build",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "t.sv",
+            "--top-module",
+            "top",
         ])
         .output()
         .unwrap();
@@ -123,12 +141,16 @@ fn the_self_profile_training_run_produces_the_recording() {
     assert!(log.contains("x region"), "{log}");
     let x = XRegion::load(&saved).unwrap();
     assert!(
-        x.vars.iter().any(|(k, e)| k.rsplit('.').next() == Some("u") && e.flags & 1 != 0),
+        x.vars
+            .iter()
+            .any(|(k, e)| k.rsplit('.').next() == Some("u") && e.flags & 1 != 0),
         "{:?}",
         x.vars.keys().collect::<Vec<_>>()
     );
     assert!(
-        x.vars.iter().all(|(k, e)| !(matches!(k.rsplit('.').next(), Some("t" | "r"))) || e.flags & 1 == 0),
+        x.vars
+            .iter()
+            .all(|(k, e)| !(matches!(k.rsplit('.').next(), Some("t" | "r"))) || e.flags & 1 == 0),
         "t and r must not be in the region"
     );
     // the model that was built does not record, even when asked to
@@ -138,6 +160,9 @@ fn the_self_profile_training_run_produces_the_recording() {
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&r.stdout).contains("r="));
-    assert!(!tmp.join("after.txt").exists(), "the final model has a recorder");
+    assert!(
+        !tmp.join("after.txt").exists(),
+        "the final model has a recorder"
+    );
     let _ = std::fs::remove_dir_all(&tmp);
 }

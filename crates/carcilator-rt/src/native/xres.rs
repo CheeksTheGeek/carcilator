@@ -336,7 +336,10 @@ fn render(st: &State, every: u64) -> String {
             format!("V\t{flags:x}\t{}\t{}\t{mask}", v.qw, v.name)
         } else {
             let (mut el, mut mk) = (Vec::new(), Vec::new());
-            for s in [st.arr_cur.get(&i), st.arr_prev.get(&i)].into_iter().flatten() {
+            for s in [st.arr_cur.get(&i), st.arr_prev.get(&i)]
+                .into_iter()
+                .flatten()
+            {
                 or_into(&mut el, &s.elems);
                 or_into(&mut mk, &s.mask);
             }
@@ -354,7 +357,10 @@ fn render(st: &State, every: u64) -> String {
             } else {
                 ("*".to_string(), "*".to_string())
             };
-            format!("A\t{flags:x}\t{}\t{}\t{}\t{mask}\t{rs}", v.qw, v.len, v.name)
+            format!(
+                "A\t{flags:x}\t{}\t{}\t{}\t{mask}\t{rs}",
+                v.qw, v.len, v.name
+            )
         };
         lines.insert((v.name, i), line);
     }
@@ -390,7 +396,11 @@ pub fn render_test_file(
     flags_bits: &[(u32, bool, bool, bool)],
     samples: u64,
 ) -> String {
-    let n = names.iter().map(|v| v.bit).max().map_or(0, |b| b as usize / 64 + 1);
+    let n = names
+        .iter()
+        .map(|v| v.bit)
+        .max()
+        .map_or(0, |b| b as usize / 64 + 1);
     let mut st = State {
         samples,
         vars: Some(names),

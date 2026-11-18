@@ -22,8 +22,8 @@ pub mod strops;
 pub mod trace;
 pub mod track;
 pub mod trigv;
-pub mod xres;
 pub mod vpi;
+pub mod xres;
 
 pub use bitvec::{Bit, BitVec};
 

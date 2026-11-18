@@ -131,7 +131,9 @@ impl XRegion {
         let mut r = XRegion::default();
         let head = lines.next().ok_or("missing header line")?;
         for kv in head.split(' ') {
-            let (k, v) = kv.split_once('=').ok_or_else(|| format!("bad header field {kv:?}"))?;
+            let (k, v) = kv
+                .split_once('=')
+                .ok_or_else(|| format!("bad header field {kv:?}"))?;
             let n = |r: u32| u64::from_str_radix(v, r).map_err(|e| format!("header {k}: {e}"));
             match k {
                 "samples" => r.header.samples = n(10)?,
@@ -165,7 +167,9 @@ impl XRegion {
                     } else {
                         let mut v = Vec::new();
                         for r in ranges.split(',').filter(|r| !r.is_empty()) {
-                            let (a, b) = r.split_once('-').ok_or_else(|| format!("{l:?}: bad range"))?;
+                            let (a, b) = r
+                                .split_once('-')
+                                .ok_or_else(|| format!("{l:?}: bad range"))?;
                             v.push((num(a)?, num(b)?));
                         }
                         Some(v)
@@ -226,15 +230,26 @@ impl XRegion {
         names.sort();
         for n in names {
             let e = &self.vars[n];
-            let mask = if e.mask.is_empty() { "*".to_string() } else { limbs_hex(&e.mask) };
+            let mask = if e.mask.is_empty() {
+                "*".to_string()
+            } else {
+                limbs_hex(&e.mask)
+            };
             if e.len == 0 {
                 out.push_str(&format!("V\t{:x}\t{}\t{n}\t{mask}\n", e.flags, e.width));
             } else {
                 let rs = match &e.elems {
                     None => "*".to_string(),
-                    Some(v) => v.iter().map(|(a, b)| format!("{a}-{b}")).collect::<Vec<_>>().join(","),
+                    Some(v) => v
+                        .iter()
+                        .map(|(a, b)| format!("{a}-{b}"))
+                        .collect::<Vec<_>>()
+                        .join(","),
                 };
-                out.push_str(&format!("A\t{:x}\t{}\t{}\t{n}\t{mask}\t{rs}\n", e.flags, e.width, e.len));
+                out.push_str(&format!(
+                    "A\t{:x}\t{}\t{}\t{n}\t{mask}\t{rs}\n",
+                    e.flags, e.width, e.len
+                ));
             }
         }
         out
@@ -343,7 +358,12 @@ pub(crate) fn map_plan(vars: &[(usize, &str, u32, u32)]) {
     if let (Some(m), true) = (&m, std::env::var_os("CARC_NATIVE_LOG").is_some()) {
         eprintln!(
             "carc-native: x region ({:?}): {} of {} variables ({} unrecorded, counted as X), {} of {} bits",
-            m.window, m.stats.region, m.stats.total, m.stats.unknown, m.stats.bits_region, m.stats.bits_total
+            m.window,
+            m.stats.region,
+            m.stats.total,
+            m.stats.unknown,
+            m.stats.bits_region,
+            m.stats.bits_total
         );
     }
     XMAP.with(|c| *c.borrow_mut() = m);
@@ -367,9 +387,9 @@ mod tests {
 
     const FILE: &str = "carc-xres 1\nsamples=100 every=8 last_clear=3 quiet=97 window_start=32 vars=4 names=abc\n\
 A\t7\t8\t4\tmem\tf0\t0-1,3-3\n\
-V\t0\t1\t1\ttb.clean\t0\n\
-V\t4\t70\t1\ttb.wide\t20000000000000000\n\
-V\t3\t4\t1\ttb.half\t*\n";
+V\t0\t1\ttb.clean\t0\n\
+V\t4\t70\ttb.wide\t20000000000000000\n\
+V\t3\t4\ttb.half\t*\n";
 
     #[test]
     fn a_recording_round_trips() {

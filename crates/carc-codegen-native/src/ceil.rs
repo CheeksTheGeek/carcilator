@@ -297,6 +297,9 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
             has_s.insert(u);
         }
     }
+    let with_x: HashSet<usize> = (0..n_items)
+        .filter_map(|k| num_between(name_of(k), "dc", "_x"))
+        .collect();
     let mut hot_cl: HashSet<usize> = HashSet::new();
     let mut inline_units: HashSet<String> = HashSet::new();
     let mut seen_hot: HashSet<String> = HashSet::new();
@@ -322,6 +325,27 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
                     if !hot.contains(u) {
                         st.mixed_cold_units += 1;
                     }
+                }
+            }
+        } else if let Some(c) = num_between(nm, "dc", "").filter(|c| !with_x.contains(c)) {
+            // the slow sequence is inline in the guarded branch
+            st.clusters += 1;
+            let text = lines[head_of[k]..item_end(k)].join("\n");
+            // (a cluster without a guard is one body: all its units count)
+            let us = match cluster_if(&text) {
+                Some((_, _, a, _)) => unit_tokens(a),
+                None => unit_tokens(&text),
+            };
+            if us.iter().any(|u| hot.contains(*u)) {
+                hot_cl.insert(c);
+                st.hot_clusters += 1;
+                for u in us {
+                    if hot.contains(u) {
+                        seen_hot.insert(u.to_string());
+                    } else {
+                        st.mixed_cold_units += 1;
+                    }
+                    inline_units.insert(u.to_string());
                 }
             }
         } else if nm.starts_with("cra") {
@@ -376,17 +400,17 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
             }
         } else if let Some(c) = num_between(nm, "dc", "") {
             let hot_c = hot_cl.contains(&c);
-            let line = lines[h];
-            let nb = if e - h == 1 {
-                match cluster_if(line) {
-                    Some((i0, i1, a, b)) => {
-                        let keep = if hot_c { a } else { b };
-                        format!("{}{{ {} }}{}", &line[..i0], keep, &line[i1..])
-                    }
-                    None => line.to_string(),
+            let nb = match cluster_if(&body) {
+                Some((i0, i1, a, b)) => {
+                    let keep = if hot_c {
+                        wrappers_to_four_state(a, &has_s)
+                    } else {
+                        b.to_string()
+                    };
+                    format!("{}{{ {} }}{}", &body[..i0], keep, &body[i1..])
                 }
-            } else {
-                body.clone()
+                None if hot_c => wrappers_to_four_state(&body, &has_s),
+                None => body.clone(),
             };
             plain(&mut out, if hot_c { HOT } else { COLD }, &nb);
         } else if let Some(u) = unit_of_fn(nm) {
@@ -410,7 +434,37 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
         out.push_str(l);
         out.push('\n');
     }
-    (out, st)
+    (zero_x_init(&out), st)
+}
+
+/// The initial value of every unknown plane field (`qx<N>: 0xffff..u64,` in the state constructor) made zero: the start of
+/// tier S, where every variable the tier treats as cold is known (`CARC_CEIL_KEEP_XINIT=1` keeps the X start).
+fn zero_x_init(src: &str) -> String {
+    if std::env::var_os("CARC_CEIL_KEEP_XINIT").is_some() {
+        return src.to_string();
+    }
+    let mut out = String::with_capacity(src.len());
+    for l in src.split_inclusive('\n') {
+        let t = l.trim_start();
+        let is_init = t.starts_with("qx")
+            && t[2..].bytes().take_while(u8::is_ascii_digit).count() > 0
+            && t[2..].trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(": ")
+            && t.trim_end().ends_with(',');
+        if !is_init {
+            out.push_str(l);
+            continue;
+        }
+        let mut rest = l;
+        while let Some(i) = rest.find("0x") {
+            out.push_str(&rest[..i + 2]);
+            rest = &rest[i + 2..];
+            let d = rest.bytes().take_while(|c| c.is_ascii_hexdigit() || *c == b'_').count();
+            out.push('0');
+            rest = &rest[d..];
+        }
+        out.push_str(rest);
+    }
+    out
 }
 
 /// Write the item with its body (between the first `{` of the head and its matching `}`) replaced by `new`.
@@ -510,6 +564,16 @@ fn after() {}
         assert!(t.contains("pub fn xbp(s: &mut D0, b: usize, on: bool) {}"), "{t}");
         assert!(t.contains("fn after() {}"));
         assert!(!t.contains("s.xb[3]"), "the dropped fast branch took its guard with it");
+    }
+
+    #[test]
+    fn x_planes_start_known() {
+        let l = "                qx24479: [0xffffffffffffffffu64, 0xffu64],\n                qv1: 0xffu8,\n                qx7: 0x3fu8,\n";
+        let t = zero_x_init(l);
+        assert_eq!(
+            t,
+            "                qx24479: [0x0u64, 0x0u64],\n                qv1: 0xffu8,\n                qx7: 0x0u8,\n"
+        );
     }
 
     #[test]

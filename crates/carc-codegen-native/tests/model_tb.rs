@@ -64,3 +64,56 @@ fn rust_testbench_drives_static_model() {
     assert!(out.contains("TB DONE bad=0"), "testbench output: {out}");
     assert_eq!(code, 0);
 }
+
+/// A split design builds the crate that holds the model class at opt-level 0 (start-up code), and the generic `Kernel<World>`
+/// methods the class names are instantiated there, so every `eval()` of a Rust testbench ran the scheduler unoptimised
+/// (lane v9-o0hot). The class has to reach the kernel only through out-of-line free functions, which the packer puts in a
+/// hot crate: no method of the kernel is named inside `impl VerilatedModel`.
+#[test]
+fn the_model_class_reaches_the_kernel_through_hot_functions() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/model_dut.sv");
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    let (code, out) = common::run_generated_tb(&d, "model_tb_hot", TB);
+    assert!(out.contains("TB DONE bad=0"), "testbench output: {out}");
+    assert_eq!(code, 0);
+    let src = common::last_source();
+    assert!(
+        src.contains("#[inline(never)]\nfn eval_kernel(k: &mut Kernel<World>, w: &mut World) {")
+            || src.contains(
+                "#[inline(never)]\npub fn eval_kernel(k: &mut Kernel<World>, w: &mut World) {"
+            ),
+        "no out-of-line eval_kernel"
+    );
+    let at = src
+        .find("impl VerilatedModel for")
+        .expect("the model class");
+    let class = &src[at..];
+    let end = class.find("\nimpl ").map_or(class.len(), |e| e + 1);
+    let class = &class[..end.max(1)];
+    assert!(
+        class.contains("eval_kernel(&mut self.k, &mut self.w)"),
+        "{class}"
+    );
+    for banned in [
+        ".eval_timed(",
+        ".run_preponed(",
+        ".run_finals(",
+        ".end_step(",
+        ".next_time(",
+        ".notify_u(",
+    ] {
+        assert!(
+            !class.contains(banned),
+            "the model class names the generic kernel method {banned}"
+        );
+    }
+}

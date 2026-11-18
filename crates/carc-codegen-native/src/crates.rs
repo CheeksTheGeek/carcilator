@@ -2115,6 +2115,36 @@ mod tests {
         assert!(rm.cold, "real_main stays cold");
     }
 
+    /// The model class (`impl VerilatedModel`) is start-up code too (a cold crate, opt-level 0) and its `eval_step` runs
+    /// at every `eval()` of a Rust testbench: the kernel entry points it calls (`eval_kernel`, ...) have to be hot.
+    #[test]
+    fn the_model_class_eval_entries_are_hot_although_the_class_is_cold() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = String::from(
+            "pub struct W { pub a: u8 }\npub struct Vtop { w: W }\nimpl VerilatedModel for Vtop { fn eval_step(&mut self) { eval_kernel(&mut self.w); preponed_kernel(&mut self.w); } fn name(&self) -> u8 { start(&mut W { a: 0 }); 1 } }\n",
+        );
+        for i in 0..4 {
+            s.push_str(&format!("fn p{i}(w: &mut W) {{ w.a = {i}; }}\n"));
+        }
+        s.push_str("#[inline(never)]\nfn eval_kernel(w: &mut W) { p0(w); p1(w); }\n#[inline(never)]\nfn preponed_kernel(w: &mut W) { p1(w); p2(w); }\n");
+        s.push_str("fn start(w: &mut W) { p0(w); p1(w); p2(w); p3(w); }\nfn real_main() { start(&mut W { a: 0 }); let _ = Vtop { w: W { a: 0 } }; }\nfn main() { real_main(); }\n");
+        let sp = split(&s, "t", 40, 100).expect("split");
+        for f in ["eval_kernel", "preponed_kernel"] {
+            let l = sp
+                .libs
+                .iter()
+                .find(|l| l.src.contains(&format!("pub fn {f}")))
+                .unwrap_or_else(|| panic!("{f} is in a library"));
+            assert!(!l.cold, "{f} is hot code");
+        }
+        let m = sp
+            .libs
+            .iter()
+            .find(|l| l.src.contains("impl VerilatedModel for"))
+            .expect("the model class");
+        assert!(m.cold, "the model class stays cold");
+    }
+
     #[test]
     fn words_in_strings_are_not_references() {
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());

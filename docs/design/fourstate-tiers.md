@@ -62,7 +62,10 @@ Census build (`CARC_XSPEC_STATS=3`, untrained) of Vortex mini, run on `hello` an
   - `hello` never uses the FPU, so those units never ran during training and the run census cannot see them. Their variables are X during all of `hello` (unreset, never written).
   - **So the X region must be chosen per VARIABLE, not per unit run.** A variable holding an unknown bit at the end of training (a full scan of the state planes, not entry-test observations) is in the region, and its readers are hot, whether or not they ran.
   - Unit runs alone would deopt on every FPU instruction.
-- The BlackParrot census is pending (it may differ: its `hello` may not exercise what cmark/dhry do).
+- BlackParrot 1x1 census (`hello` vs cmark, steady state = `+iterations=2` minus `=1`): there are 101.9 M clean and 35.9 M slow unit runs per iteration.
+  - Every unit slow in `hello` (4828) covers **100 % of cmark's steady slow runs** (0 outside). Those units have 56.8 M clean runs.
+  - With a 10 % slow-rate cut (4156 units), they cover all but 54 K slow runs (in 3 units), with 11.6 M clean runs.
+  - `hello` trains BlackParrot's X region as well as it trains Vortex's.
 
 ## 3. The scheme: two compiled tiers, a profile-chosen X region, exact switching
 

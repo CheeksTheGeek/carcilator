@@ -117,3 +117,41 @@ with the final binary: nothing in its generated code changed.
   process is runnable in that step is the hard part.
 * The persistent-X clusters (4 of 18 never leave the X branch) are the four-state price of uninitialised RTL registers; nothing in the LRM lets us drop
   them.
+
+## 6. Round 2 (lane v9-serv, base adb9cc9a): Servant qerv, store-forwarding stall in the lone-toggle path
+
+Fixture: `Servant:qerv` (RTLMeter, `servant_sim.v` substitution), LRM default, self-profile trained on `hello`
+(`self-profile: instrumented build 22.9s, training 0.1s (3 profile file(s)), merge+profile build 21.0s`), CPU 7 with 23 idle, min of
+5 (Servant) / 3 (others), interleaved Verilator / base / new, stdout md5 identical in every row. Harness (`dhry,cmark`): ours 44.7 s / 44.0 s
+against Verilator 47.4 s / 52.7 s, both `stdout identical from Verilator`.
+
+Base per clock (dhry +iterations=1500, 20.3 M wb_clk cycles): Verilator 107.9 G instructions / 32.2 G cycles / 5.2 M branch
+misses; ours 125.0 G / 33.8 G / 46.9 M: 1.16x instructions, 1.05x cycles, 9x branch misses (our IPC is 3.7 against 3.35: the
+cycle gap is smaller than the instruction gap). Cycle profile of the base (`perf record -e cycles:u`): `dw0` 33.7 %, `crun0` 19.2 %,
+kernel `run_inner` 11.6 % (the settle / tick / step loop inlined), `dc12_x` 5.2 %, `xflip` 4.3 %, `tk0` 4.0 %, `dc6_x` 3.2 %. The
+instruction-level histogram has one outlier: 9 % of all samples on a single instruction of `run_inner`, a `movdqu 0xca8(%r15)` /
+`psubq` / `movdqu` store, which is `self.activations += 1; self.stats[0] += 1;` in `exec_tick` compiled into one 16-byte
+read-modify-write of two adjacent `u64` fields. The scalar `activations = 0` that opens every time step leaves a pending 8-byte store
+inside that 16-byte load: a store-to-load forwarding failure on every clock edge.
+
+Change (kernel only, generic: every design with a clock generator): `Kernel::stats_on` (`CARC_RT_STATS` is set); the lone tick bumps
+`stats[0]` only then, so the two increments no longer merge. Test
+`the_lone_clock_toggle_counts_activations_only_when_statistics_are_on` (xspec; native equals interpreter on `xtickalone`, the activation
+counter still counts toggles with the variable set, prints nothing without; it cannot be red against the old code, which differs only in
+cost, so it pins the observable contract). Result: `run_inner` 11.6 % -> 5.3 % of the cycles, but `static_eval` 0.3 % -> 6.1 %: the wait
+moved to the next load of the toggled variable, and the total moved little.
+
+| design / test (CPU 7, cycles min) | Verilator | base | new | change |
+|---|---|---|---|---|
+| Servant qerv dhry +iterations=1500 | 32.157 G | 33.818 G (instr 125.035 G) | 33.539 G (124.987 G) | -0.8 % (noise spread 9-16 %) |
+| Servant qerv cmark +iterations=1 | 23.044 G | 24.237 G (92.045 G) | 24.035 G (92.010 G) | -0.8 % |
+| Servant qerv phil +iterations=6 | 27.733 G | 27.089 G (101.819 G) | 26.996 G (101.777 G) | -0.3 % |
+| E902 cmark +iterations=15 | 78.248 G | 53.113 G (159.209 G) | 53.699 G (159.209 G) | +1.1 % (new spread 7 %) |
+| EL2 dhry +iterations=3000 | 31.507 G | 22.190 G (65.451 G) | 22.128 G (65.451 G) | -0.3 % |
+| EH1 dhry +iterations=6000 | 36.353 G | 42.541 G (128.270 G) | 42.739 G (128.270 G) | +0.5 % |
+
+Verdict: **neutral within noise** (instructions unchanged; Servant dhry/cmark/phil -0.3 to -0.8 %, the three others within their
+own spread). A single sampled instruction is a skid-biased cycle attribution: removing the stall site moved the stall to the consumer
+rather than removing it. Kept because it is free and correct; it is not a lever. The remaining Servant gap (1.16x instructions) is the
+5 440 instructions per cycle of logic (`dw0` + `crun0` + `dcN_x`) against Verilator's 1 838, i.e. the width-changing wire forwarding
+of section 5; not started in this round.

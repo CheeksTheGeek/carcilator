@@ -9,6 +9,7 @@ use std::path::PathBuf;
 thread_local! {
     /// This test thread runs the default model (no hot twins).
     static HOT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OUTLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -85,6 +86,11 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         } else {
             std::env::set_var("CARC_TIER_HOT", "twin");
         }
+        if OUTLINE.with(|h| h.get()) {
+            std::env::set_var("CARC_TIER_OUTLINE", "1");
+        } else {
+            std::env::remove_var("CARC_TIER_OUTLINE");
+        }
         if fuzz != 0 {
             std::env::set_var("CARC_TIER_FUZZ", fuzz.to_string());
         } else {
@@ -106,6 +112,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_REGION",
             "CARC_TIER_HOT",
             "CARC_TIER_FUZZ",
+            "CARC_TIER_OUTLINE",
             "CARC_XB_CHECK",
         ] {
             std::env::remove_var(k);
@@ -172,6 +179,23 @@ fn a_hot_arm_sets_the_shadow_x_bit_of_a_cold_target() {
     route("tiers_nba2", "allcold", true);
     route("tiers_nba2", "rand:4", false);
     route("tiers_nba2", "hot:h,a", true);
+}
+
+#[test]
+fn a_cold_arm_next_to_a_hot_arm_writing_the_same_wide_variable() {
+    // lane v10-carm: the cold half of `w` and the hot half share one shadow; the cold targets' unknown-plane copies are dropped from the shadow initialisation
+    for region in ["hot:h", "allcold", "hot:h,x"] {
+        route("tiers_carm", region, true);
+    }
+    route("tiers_carm", "rand:4", false);
+}
+
+#[test]
+fn the_arm_unit_blocks_as_functions_stay_exact() {
+    // lane v10-carm, opt-in `CARC_TIER_OUTLINE=1`: the unit blocks of the cold arm twins are `#[inline]` functions of their own
+    OUTLINE.with(|h| h.set(true));
+    route("tiers_carm", "hot:h", true);
+    route("tiers_carm", "allcold", true);
 }
 
 #[test]

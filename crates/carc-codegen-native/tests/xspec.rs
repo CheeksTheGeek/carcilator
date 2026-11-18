@@ -6247,6 +6247,49 @@ fn slow_branch_repeats_the_cluster_tail_and_equals_the_interpreter() {
     );
 }
 
+/// lane v9-xloop: a whole-store check of a variable dominates the later checks of the same variable across labelled blocks, bare
+/// blocks and into loops (the register-file decode loops of VeeR-EH1, `xspec_loop_regfile.sv`: X enters the table through the write data,
+/// a read address and a read enable). Native equals the interpreter with `CARC_XB_CHECK=1`, with and without the switch
+/// (`CARC_NO_XLABEL=1`, generation time), and the default source holds fewer X-present checks (the negative control: the checks
+/// must be there with the switch on, so the equality is not a program that never tests).
+#[test]
+fn loop_stores_after_a_dominating_whole_store_equal_the_interpreter() {
+    let _env = env_lock();
+    let name = "xspec_loop_regfile";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    assert!(
+        want.1.contains('x') && want.1.matches("n=").count() == 40,
+        "the fixture must run to its end and show X: {}",
+        want.1
+    );
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_XLABEL", "1") };
+    let got_off = run_generated(&d, "xspec_loop_regfile_noxl");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_XLABEL");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (switch off) differs");
+    let checks = |t: &str| t.matches("xbc(").count() + t.matches("xl((s.xb[").count();
+    assert!(
+        checks(&off) > 0,
+        "the switch-off source holds no X-present check: the control does not test"
+    );
+    assert!(
+        checks(&on) < checks(&off),
+        "the default dropped no check ({} vs {} with the switch off)",
+        checks(&on),
+        checks(&off)
+    );
+}
+
 /// lane v9-gnet2: the unroller forwards the constant-index element stores of an unpacked array to the later loads of the same element and
 /// drops the stores to elements nothing reads (the `temp_array` / `input_array` of NVDLA's carry-save tree: the loads of elements the
 /// body never stores to were X for the whole run and kept the unit off its fast body). Native equals the interpreter with `CARC_XB_CHECK=1`

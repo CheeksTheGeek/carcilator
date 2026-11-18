@@ -1158,4 +1158,54 @@ mod tests {
         let (pl, _) = classify(&units, &p);
         assert_eq!(pl, vec![true, false]);
     }
+
+    /// A cluster that is one function of per-unit dual wrappers (no `dc<c>_x`): `dc<c>_t` is the straight sequence of the whole
+    /// function (lane v10-comb), its compare entries in the `{ let xc = xne(..); f |= xc; xf |= xc; }` form.
+    #[test]
+    fn a_cluster_of_unit_wrappers_gets_a_straight_twin() {
+        let src = "\
+fn u0_1_f(s: &mut D0) { s.g0.qv12 = s.g0.qv11; }
+fn u0_1_s(s: &mut D0) { let v0 = Qn::<u8, 8>::raw(s.g0.qv10, s.g10.qx10); s.g0.qv12 = v0.v; s.g10.qx12 = v0.u; { let nz = s.g10.qx12 != 0; xbp(s, 2, nz); } }
+fn u0_1(s: &mut D0) { if carcilator_rt::native::quad::xl(((s.cx[3] as u64)) != 0) { u0_1_s(s) } else { u0_1_f(s) } }
+pub(crate) fn dc5(s: &mut D0, _k: &mut Kernel<World>) { let mut f0 = false; let mut xf = false; let xo0 = ((s.cx[3] as u64)) != 0; let mut ox0: u8 = 0; if carcilator_rt::native::quad::xl(xo0) { ox0 = carcilator_rt::native::quad::xld(&s.g10.qx12); } u0_1(s); if carcilator_rt::native::quad::xl(xo0 | (((s.cx[3] as u64)) != 0)) { { let xc = carcilator_rt::native::quad::xne(&s.g10.qx12, &ox0); f0 |= xc; xf |= xc; } } s.dm[0] |= (f0 as u64) << 3; }
+";
+        let mut items: Vec<Item> = Vec::new();
+        for name in ["u0_1_f", "u0_1_s", "u0_1", "dc5"] {
+            let at = src.find(&format!("fn {name}(")).unwrap();
+            let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+            let end = start + src[start..].find(";\n").map_or(src.len() - start, |_| 0);
+            let end = if end == start {
+                start + src[start..].find('\n').unwrap()
+            } else {
+                end
+            };
+            items.push(Item {
+                start,
+                end,
+                name: name.to_string(),
+            });
+        }
+        let by_name: HashMap<&str, &Item> = items.iter().map(|i| (i.name.as_str(), i)).collect();
+        let p = plan();
+        let cx = Ctx {
+            plan: &p,
+            src,
+            by_name: &by_name,
+        };
+        assert!(has_plain_unit_call(cx.text("dc5").unwrap()));
+        assert!(!has_plain_unit_call("u0_1_s(s); u0_2_f(s);"));
+        let mut st = HotStats::default();
+        let out = cluster_twin(&cx, 5, &mut st).expect("a twin");
+        let all = out.join("\n");
+        assert_eq!(st.direct_twins, 1);
+        // the unit is a plane unit (it reads the hot wire 10): its inlined body is called, no wrapper
+        assert!(all.contains("fn u0_1_p5("), "{all}");
+        let twin = out.iter().find(|t| t.contains("fn dc5_t(")).expect("dc5_t");
+        assert!(twin.contains("u0_1_p5(s);") && !twin.contains("u0_1(s);"), "{twin}");
+        // cold wire 12 is stored by the plane unit: a narrow `Watch` output, compared as `qx != 0`; the snapshot is dropped
+        assert!(twin.contains("let xc = s.g10.qx12 != 0; f0 |= xc; xf |= xc;"), "{twin}");
+        assert!(!twin.contains("xld("), "{twin}");
+        // the marks of the cluster itself stay
+        assert!(twin.contains("s.dm[0] |= (f0 as u64) << 3;"), "{twin}");
+    }
 }

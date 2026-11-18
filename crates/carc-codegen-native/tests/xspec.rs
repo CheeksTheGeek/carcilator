@@ -3305,14 +3305,36 @@ fn wide_four_state_variables_are_sliced_by_reader() {
 #[test]
 fn narrow_four_state_variables_are_sliced_by_reader() {
     let _env = env_lock();
+    // the switches this test sets are restored even when an assertion fails (the tests share one process)
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            // SAFETY: the tests of this binary hold `env_lock`, which the test keeps until it returns.
+            unsafe {
+                for k in [
+                    "CARC_NO_SLICE_NQUAD",
+                    "CARC_SLICE_QUAD_UNSAFE",
+                    "CARC_CLUSTER",
+                    "CARC_SLICE_MAX",
+                    "CARC_SLICE_WIDE_MIN",
+                    "CARC_SLICE_NQ_FAN",
+                ] {
+                    std::env::remove_var(k);
+                }
+            }
+        }
+    }
+    let _restore = Restore;
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe {
         std::env::remove_var("CARC_NO_SLICE_NQUAD");
         std::env::remove_var("CARC_SLICE_QUAD_UNSAFE");
         std::env::set_var("CARC_CLUSTER", "1");
         std::env::set_var("CARC_SLICE_MAX", "1024");
-        // (a narrow variable needs `CARC_SLICE_WIDE_MIN` reader clusters in all to be sliced; the reducer has four)
+        // (a narrow variable is sliced only with `CARC_SLICE_WIDE_MIN` reader entries and `CARC_SLICE_NQ_FAN` distinct reader
+        // clusters; the reducer has four of them)
         std::env::set_var("CARC_SLICE_WIDE_MIN", "2");
+        std::env::set_var("CARC_SLICE_NQ_FAN", "2");
     }
     // (a bit-piece compare of an integer plane is a masked xor, one of a `[u64; 2]` plane is `track::ne_bits`)
     let sliced =
@@ -3329,23 +3351,31 @@ fn narrow_four_state_variables_are_sliced_by_reader() {
         with > without,
         "{with} piece compares with the rule, {without} without it"
     );
-    unsafe { std::env::set_var("CARC_CLUSTER", "8") };
+    // the default fan-out bound (16 reader clusters) leaves this small design alone
+    unsafe { std::env::remove_var("CARC_SLICE_NQ_FAN") };
+    let out_fan = reducer_locked("slice_nquad", true);
+    assert_eq!(out, out_fan, "the fan-out bound changes the output");
+    assert_eq!(
+        sliced(&last_source()),
+        without,
+        "the default fan-out bound slices a 4-reader variable"
+    );
+    unsafe {
+        std::env::set_var("CARC_SLICE_NQ_FAN", "2");
+        std::env::set_var("CARC_CLUSTER", "8");
+    }
     let out8 = reducer_locked("slice_nquad", true);
-    unsafe { std::env::set_var("CARC_SLICE_QUAD_UNSAFE", "noxgroup") };
-    unsafe { std::env::set_var("CARC_CLUSTER", "1") };
+    assert_eq!(out, out8, "the clustering changes the output");
+    unsafe {
+        std::env::set_var("CARC_SLICE_QUAD_UNSAFE", "noxgroup");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slice_nquad.sv");
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
     let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_generated(&d, "slice_nquad_unsafe")
     }));
-    unsafe {
-        std::env::remove_var("CARC_SLICE_QUAD_UNSAFE");
-        std::env::remove_var("CARC_CLUSTER");
-        std::env::remove_var("CARC_SLICE_MAX");
-        std::env::remove_var("CARC_SLICE_WIDE_MIN");
-    }
-    assert_eq!(out, out8, "the clustering changes the output");
     if let Ok(got) = got {
         assert_ne!(want, got, "the unsound slice marks changed nothing");
     }

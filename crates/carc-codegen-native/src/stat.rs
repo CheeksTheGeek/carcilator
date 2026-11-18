@@ -8081,6 +8081,14 @@ fn plan_with(
         let slice_quad_log = std::env::var_os("CARC_SLICE_QUAD_LOG").is_some();
         let slice_quad = std::env::var_os("CARC_NO_SLICE_QUAD").is_none();
         let slice_nquad = std::env::var_os("CARC_NO_SLICE_NQUAD").is_none();
+        let slice_nq_fan: usize = std::env::var("CARC_SLICE_NQ_FAN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16);
+        let slice_nq_min: u32 = std::env::var("CARC_SLICE_NQ_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(9);
         let slice_wide_min: usize = std::env::var("CARC_SLICE_WIDE_MIN")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -8114,8 +8122,16 @@ fn plan_with(
             // lane v10-rwake (`CARC_NO_SLICE_NQUAD=1` off): a narrow four-state variable (logical width of at most 128 bit, a
             // plane of one integer or of two limbs) is sliced in bits like a narrow two-state one: its value plane by bit pieces
             // (a masked xor), its unknown plane whole (any X change wakes every reader), exactly as for a wide one.
-            let nq = is_quad && !quad_ok && slice_nquad && bit_pieces && qsw.is_some_and(|q| q <= 128);
-            if w <= slice_min
+            let nq =
+                is_quad && !quad_ok && slice_nquad && bit_pieces && qsw.is_some_and(|q| q <= 128);
+            // (`CARC_SLICE_NQ_MIN=<bits>`: the smallest logical width of a narrow four-state variable that is sliced, default 9 =
+            // the physical width above `slice_min`)
+            let too_small = if nq {
+                qsw.unwrap_or(0) < slice_nq_min
+            } else {
+                w <= slice_min
+            };
+            if too_small
                 || nat_array(d, top_def, vid).is_some()
                 || (is_quad && !quad_ok && !nq && !slice_quad_log)
             {
@@ -8201,6 +8217,17 @@ fn plan_with(
             let readers: usize = pieces.iter().map(|p| p.readers.len()).sum();
             if (w <= 128 || nq) && readers < slice_wide_min {
                 continue;
+            }
+            // (a narrow four-state variable pays a snapshot, a masked compare and a mark group per piece at every run of
+            // its writers, so it is sliced only when many clusters hang on it: `CARC_SLICE_NQ_FAN` distinct reader clusters)
+            if nq {
+                let fan: BTreeSet<usize> = pieces
+                    .iter()
+                    .flat_map(|p| p.readers.iter().copied())
+                    .collect();
+                if fan.len() < slice_nq_fan {
+                    continue;
+                }
             }
             if is_quad && !quad_ok && !nq {
                 // `CARC_SLICE_QUAD_LOG=1` (measurement, lane v9-bpx): the wide four-state variables a slice mark could serve
@@ -10626,7 +10653,8 @@ fn plan_with(
                         // the bytes this cluster can write (None: all of them)
                         let size = pcs.last().map_or(0, |p| p.b1);
                         let unit: u64 = if bit_pieces
-                            && (nat_top[v] <= 128 || crate::fast::qsplit_w(*v).is_some_and(|q| q <= 128))
+                            && (nat_top[v] <= 128
+                                || crate::fast::qsplit_w(*v).is_some_and(|q| q <= 128))
                         {
                             1
                         } else {
@@ -10940,7 +10968,10 @@ fn plan_with(
                                             "carcilator_rt::native::track::ne_bits(&{cur}, &o{j}, {mask:#x}u128)"
                                         )
                                     } else {
-                                        format!("({cur} ^ o{j}) & {} != 0", crate::fast::lit(mask, wv))
+                                        format!(
+                                            "({cur} ^ o{j}) & {} != 0",
+                                            crate::fast::lit(mask, wv)
+                                        )
                                     },
                                 );
                                 let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");

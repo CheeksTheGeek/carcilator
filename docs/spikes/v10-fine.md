@@ -80,7 +80,7 @@ an exact form that needs none of that:
   `CARC_XB_CHECK=1`; the source must contain the range guard (`0xc00u16) != 0`); mode 3 (no guards) the same.
 * xspec corpus under `CARC_FINE=1 CARC_TIERS=1 CARC_TIER_HOT=twin CARC_TIER_REGION=rand:5 CARC_TIER_FUZZ=2 CARC_TIER_EVERY=2`: see the hand-back (source-shape tests that count guards or shared bodies
   fail under tiers as in v10-tiers2 section 4).
-* Not run: `CARC_XB_CHECK=1` on Vortex saxpy (the guards read the planes only; the three modes produce byte-identical stdout on Vortex and BlackParrot).
+* `CARC_XB_CHECK=1` Vortex saxpy build with `CARC_FINE=1`: stdout md5 `8066e12a` (633 `%Error`, `TEST PASSED`), G->S 1 / deopt 0, no check failure (3 m 51 s run). The three modes give byte-identical stdout on Vortex and BlackParrot.
 
 ## 6. What would be needed for a win
 

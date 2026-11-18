@@ -312,7 +312,6 @@ fn inline_always(attrs: &[&str]) -> String {
     out
 }
 
-
 /// The position of the delimiter opening the `}` at `close`.
 fn open_of(b: &[u8], close: usize) -> Option<usize> {
     if b.get(close) != Some(&b'}') {
@@ -334,7 +333,11 @@ fn open_of(b: &[u8], close: usize) -> Option<usize> {
 
 /// `s.g<d>.` / `s.` chain ending just before byte `pos` (the `.` of `.qx<N>`): the start of the expression `s.g<d>.qx<N>`.
 fn expr_start(text: &str, pos: usize) -> usize {
-    let strip = |s: &str| s.len() - s.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len();
+    let strip = |s: &str| {
+        s.len()
+            - s.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                .len()
+    };
     let mut e = pos;
     e -= strip(&text[..e]);
     if text[..e].ends_with('.') {
@@ -526,7 +529,11 @@ fn drop_unknown_compares(text: &str, hot_vars: &HashSet<u32>, st: &mut Stats) ->
             };
             let d = text[q..].bytes().take_while(u8::is_ascii_digit).count();
             // `&s.<g>.qx<N>` directly: the text between is the group and a dot only
-            if d == 0 || text[from..q - 3].bytes().any(|c| !(c.is_ascii_alphanumeric() || c == b'.')) {
+            if d == 0
+                || text[from..q - 3]
+                    .bytes()
+                    .any(|c| !(c.is_ascii_alphanumeric() || c == b'.'))
+            {
                 continue;
             }
             let Ok(id) = text[q..q + d].parse::<u32>() else {
@@ -535,9 +542,7 @@ fn drop_unknown_compares(text: &str, hot_vars: &HashSet<u32>, st: &mut Stats) ->
             if hot_vars.contains(&id) {
                 continue;
             }
-            let s0 = text[..pos]
-                .rfind([';', '{', '}'])
-                .map_or(0, |k| k + 1);
+            let s0 = text[..pos].rfind([';', '{', '}']).map_or(0, |k| k + 1);
             let Some(e) = text[pos..].find(';').map(|k| pos + k + 1) else {
                 continue;
             };
@@ -586,13 +591,18 @@ fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
             .strip_suffix(',')
             .and_then(|h| h.rfind('(').map(|o| &h[..o]));
         let zeros = match callee {
-            Some(c) if c.ends_with("from_planes") => Some("&carcilator_rt::native::qp::ZEROS".to_string()),
+            Some(c) if c.ends_with("from_planes") => {
+                Some("&carcilator_rt::native::qp::ZEROS".to_string())
+            }
             Some(c) if c.contains("qsel") => {
                 let r = body[end..].strip_prefix(", ");
                 r.and_then(|r| {
                     let n = r.bytes().take_while(u8::is_ascii_digit).count();
                     (n > 0 && r[n..].starts_with(',')).then(|| {
-                        format!("&carcilator_rt::native::qp::ZEROS[..{}usize.div_ceil(64)]", &r[..n])
+                        format!(
+                            "&carcilator_rt::native::qp::ZEROS[..{}usize.div_ceil(64)]",
+                            &r[..n]
+                        )
                     })
                 })
             }
@@ -627,7 +637,12 @@ fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
 
 /// The tier-S ceiling form of the finished source `src` for the units of `hot` (see the module doc).
 pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
-    rewrite_with(src, hot, Light::from_env(), crate::xres::region_ids_if(region_knob()).as_ref())
+    rewrite_with(
+        src,
+        hot,
+        Light::from_env(),
+        crate::xres::region_ids_if(region_knob()).as_ref(),
+    )
 }
 
 /// `CARC_CEIL_REGION=1`: the hot units are those reading a variable of the recorded X region (`CARC_XRES_IN`, lane v10-xres), and
@@ -757,7 +772,7 @@ pub(crate) fn rewrite_with(
                     inline_units.insert(u.to_string());
                 }
             }
-        } else if nm.starts_with("cra") {
+        } else if nm.starts_with("cra") && std::env::var_os("CARC_CEIL_NOARMS").is_none() {
             let text = lines[head_of[k]..item_end(k)].join("\n");
             let us = unit_tokens(&text);
             if us.iter().any(|u| hot.contains(*u)) {
@@ -793,7 +808,7 @@ pub(crate) fn rewrite_with(
                 }
                 "_s" | "_qn" | "_q" | "_qc" => {
                     let w = written_vars(&lines[head_of[k]..item_end(k)].join("\n"));
-                    if hot.contains(u) && region.is_none() {
+                    if hot.contains(u) {
                         hot_vars.extend(w.iter().copied());
                     }
                     unit_writes.entry(u).or_default().extend(w);
@@ -810,9 +825,7 @@ pub(crate) fn rewrite_with(
         light.demix
             && !hot.contains(u)
             && has_f.contains(u)
-            && unit_writes
-                .get(u)
-                .is_some_and(|w| w.is_disjoint(&hot_vars))
+            && unit_writes.get(u).is_some_and(|w| w.is_disjoint(&hot_vars))
     };
     // the hot-cluster text of v10-light on top of the ceiling transforms
     let cluster_light = |text: String, st: &mut Stats| -> String {
@@ -1119,7 +1132,10 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
     #[test]
     fn light_off_is_the_ceiling_build() {
         let (a, sa) = rewrite_with(LSRC, &hot(&["u0_1"]), light(false, false), None);
-        assert_eq!(sa.demixed_units + sa.dropped_compares + sa.folded_reads + sa.hot_vars, 0);
+        assert_eq!(
+            sa.demixed_units + sa.dropped_compares + sa.folded_reads + sa.hot_vars,
+            0
+        );
         assert!(a.contains("u0_3_qn(s); u0_3_qx(s)"), "{a}");
         assert!(a.contains("xne(&s.g7.qx200"), "{a}");
     }
@@ -1143,7 +1159,10 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
         let (t, st) = rewrite_with(LSRC, &hot(&["u0_1"]), light(true, false), None);
         let dc = t.lines().find(|l| l.contains("fn dc5_x(")).unwrap();
         // 100 is hot (u0_1 writes it), 200 is not
-        assert!(dc.contains("xld(&s.g7.qx100)") && dc.contains("xne(&s.g7.qx100, &ox0)"), "{dc}");
+        assert!(
+            dc.contains("xld(&s.g7.qx100)") && dc.contains("xne(&s.g7.qx100, &ox0)"),
+            "{dc}"
+        );
         assert!(!dc.contains("qx200") && !dc.contains("xc"), "{dc}");
         assert_eq!(st.dropped_compares, 3);
     }
@@ -1153,9 +1172,15 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
         let (t, st) = rewrite_with(LSRC, &hot(&["u0_1", "u0_3"]), light(false, true), None);
         // u0_3 is hot here: it writes 400 and reads 300 (cold) and a plane argument `qx50` (cold)
         assert!(t.contains("Qn::<u8, 1>::raw(s.g0.qv300, 0)"), "{t}");
-        assert!(t.contains("from_planes(&s.g0.qv50, &carcilator_rt::native::qp::ZEROS)"), "{t}");
+        assert!(
+            t.contains("from_planes(&s.g0.qv50, &carcilator_rt::native::qp::ZEROS)"),
+            "{t}"
+        );
         // 100 is written by a hot unit: both planes stay
-        assert!(t.contains("Qn::<u8, 1>::raw(s.g0.qv100, s.g7.qx100)"), "{t}");
+        assert!(
+            t.contains("Qn::<u8, 1>::raw(s.g0.qv100, s.g7.qx100)"),
+            "{t}"
+        );
         assert!(t.contains("qsel_pl::<u8, 2>(&s.g0.qv60, &carcilator_rt::native::qp::ZEROS[..204usize.div_ceil(64)], 204"), "{t}");
         assert_eq!(st.folded_reads, 3, "{st:?}");
     }
@@ -1167,10 +1192,16 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
         // u0_1 and u0_2 read variable 100 (in the region): hot, plane form; u0_3/u0_4 read 300/50/400: u0_4 reads 400 and
         // writes 100 -- a writer of a region variable is not made hot by writing, but keeps its plane form
         let dc = t.lines().find(|l| l.contains("fn dc5_x(")).unwrap();
-        assert!(dc.contains("u0_1_s(s);") && dc.contains("u0_2_s(s);"), "{dc}");
+        assert!(
+            dc.contains("u0_1_s(s);") && dc.contains("u0_2_s(s);"),
+            "{dc}"
+        );
         assert!(dc.contains("u0_3_f(s);"), "{dc}");
         assert!(dc.contains("u0_4_qn(s);"), "{dc}");
-        assert_eq!(st.hot_vars, 1);
+        assert_eq!(
+            st.hot_vars, 2,
+            "the region variable and what the hot units write"
+        );
     }
 
     #[test]

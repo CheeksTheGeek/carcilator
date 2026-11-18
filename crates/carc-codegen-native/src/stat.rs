@@ -15534,6 +15534,12 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         }
         None => dense_round,
     };
+    // `xres_mid` exists only when some variable has an X-present bit (the recorder block above)
+    let xmid = if crate::fast::xb_present() {
+        "        #[cfg(carc_xres)]\n        xres_mid(s);\n"
+    } else {
+        ""
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -15549,9 +15555,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = false;
-{round}        #[cfg(carc_xres)]
-        xres_mid(s);
-{p10}{dly_drain}        eval_post(s, k);
+{round}{xmid}{p10}{dly_drain}        eval_post(s, k);
         moved = {round_check};
         iter += 1;
         if iter >= {lim} {{

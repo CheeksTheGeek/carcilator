@@ -40,6 +40,12 @@ pub(crate) struct HotStats {
     pub(crate) checked_stores: usize,
     pub(crate) dropped_xbp: usize,
     pub(crate) folded_reads: usize,
+    /// plane units by reason: no fast body, reads hot, reads WC (only), arrays
+    pub(crate) why_nofast: usize,
+    pub(crate) why_hot: usize,
+    pub(crate) why_wc: usize,
+    pub(crate) why_arr: usize,
+    pub(crate) plane_writes_hot: usize,
 }
 
 thread_local! {
@@ -381,6 +387,12 @@ fn unit_info(cx: &Ctx, name: &str) -> Option<Unit> {
     })
 }
 
+/// A plane unit with a two-state body tests its hot inputs at run time and runs the two-state body when they are known
+/// (`CARC_TIER_DUAL=1`). Off by default: measured on Vortex saxpy +2.2 % instructions (the hot inputs are unknown most of the time).
+fn dual_off() -> bool {
+    !std::env::var("CARC_TIER_DUAL").is_ok_and(|v| v == "1")
+}
+
 /// The plane units and `WC` (cold variables and arrays that plane units of the cluster store) of a unit list.
 fn classify(units: &[Unit], p: &Plan) -> (Vec<bool>, HashSet<u32>) {
     let mut wc: HashSet<u32> = HashSet::new();
@@ -647,11 +659,38 @@ fn xseq(
         .chain(p.nobit.iter().copied())
         .collect();
     // 3. the unit twins
-    let mut calls: HashMap<&str, String> = HashMap::new();
+    let mut calls: HashMap<&str, String> = HashMap::new(); // the statement that runs the unit
+    let make_fast = |u_name: &str, out: &mut Vec<String>, st: &mut HotStats| -> Option<String> {
+        let f = format!("{u_name}_f");
+        let ftext = cx.text(&f)?;
+        let tn = format!("{u_name}_f{c}");
+        let mut t = strip_xbp(
+            ftext,
+            &|b| !(bit_hot(p, b) && p.bit_names.contains(&b)),
+            &mut st.dropped_xbp,
+        );
+        t = subst_ctx(&t, p, &real);
+        t = rename_head(&t, &f, &tn);
+        out.push(t.replace("#[inline(never)]", "#[inline(always)]"));
+        Some(tn)
+    };
     for (k, u) in units.iter().enumerate() {
         let u_name = u.name.as_str();
         if plane[k] {
             st.plane_units += 1;
+            let hit_hot = |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_));
+            if !u.fast_ok {
+                st.why_nofast += 1;
+            } else if u.reads.iter().any(hit_hot) {
+                st.why_hot += 1;
+            } else if u.arrs.iter().any(|v| matches!(var_class(p, *v), VarClass::Hot(_))) {
+                st.why_arr += 1;
+            } else {
+                st.why_wc += 1;
+            }
+            if u.writes.iter().any(hit_hot) {
+                st.plane_writes_hot += 1;
+            }
             let ptext = cx.text(&u.plane_fn)?;
             let tn = format!("{u_name}_p{c}");
             let mut t = ceil::fold_reads(ptext, &nofold, &mut ceil::Stats::default());
@@ -679,22 +718,40 @@ fn xseq(
                 .collect::<Vec<_>>()
                 .join("\n");
             out.push(t);
-            calls.insert(u_name, tn);
+            // a unit with a two-state body whose unknown-plane inputs are scalars: test them at run time (exact: no bitmap),
+            // and run the two-state body when they are all known
+            let hot_or_wc = |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
+            let dual = !u.mono
+                && u.fast_ok
+                && !dual_off()
+                && !u.arrs.iter().any(|v| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v))
+                && u.reads.iter().any(hot_or_wc);
+            let call = if dual {
+                let mut seen: HashSet<u32> = HashSet::new();
+                let mut terms: Vec<String> = Vec::new();
+                for (id, pos, end, wr) in ceil::plane_refs(ptext, "qx") {
+                    if wr || !hot_or_wc(&id) || !seen.insert(id) {
+                        continue;
+                    }
+                    let path = &ptext[ceil::expr_start(ptext, pos)..end];
+                    terms.push(if p.wide.contains(&id) {
+                        format!("carcilator_rt::native::quad::plane_nz(&{path})")
+                    } else {
+                        format!("({path} != 0)")
+                    });
+                }
+                match (terms.is_empty(), make_fast(u_name, out, st)) {
+                    (false, Some(fnm)) => format!("if {} {{ {tn}(s); }} else {{ {fnm}(s); }}", terms.join(" || ")),
+                    _ => format!("{tn}(s);"),
+                }
+            } else {
+                format!("{tn}(s);")
+            };
+            calls.insert(u_name, call);
         } else {
             st.fast_units += 1;
-            let f = format!("{u_name}_f");
-            let ftext = cx.text(&f)?;
-            let tn = format!("{u_name}_f{c}");
-            let mut t = strip_xbp(
-                ftext,
-                &|b| !(bit_hot(p, b) && p.bit_names.contains(&b)),
-                &mut st.dropped_xbp,
-            );
-            t = subst_ctx(&t, p, &real);
-            t = rename_head(&t, &f, &tn);
-            let t = t.replace("#[inline(never)]", "#[inline(always)]");
-            out.push(t);
-            calls.insert(u_name, tn);
+            let tn = make_fast(u_name, out, st)?;
+            calls.insert(u_name, format!("{tn}(s);"));
         }
     }
     // 4. the output compare: classes of the unknown planes
@@ -729,7 +786,7 @@ fn xseq(
             }
             Piece::Unit(u) => {
                 if emitted.insert(u) {
-                    let _ = write!(body, "{}(s); ", calls[u]);
+                    let _ = write!(body, "{} ", calls[u]);
                 }
             }
             Piece::Snap(t) => {
@@ -863,6 +920,7 @@ mod tests {
             arr_vars: HashSet::new(),
             nobit: HashSet::new(),
             bit_names: (0..4).collect(),
+            wide: HashSet::new(),
         };
         p
     }

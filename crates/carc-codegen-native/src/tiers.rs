@@ -61,6 +61,8 @@ pub(crate) struct Plan {
     pub(crate) nobit: HashSet<u32>,
     /// The bits that name a variable.
     pub(crate) bit_names: HashSet<usize>,
+    /// Variables wider than a quad (their planes are limb arrays).
+    pub(crate) wide: HashSet<u32>,
 }
 
 thread_local! {
@@ -206,6 +208,7 @@ pub(crate) fn prepare(
     let mut arr_vars: HashSet<u32> = HashSet::new();
     let mut nobit: HashSet<u32> = HashSet::new();
     let mut bit_names: HashSet<usize> = HashSet::new();
+    let mut wide: HashSet<u32> = HashSet::new();
     // the hot scalar variables of the rebuild at a switch back to tier G: (bit, the unknown plane is not zero)
     let mut rb_ents: Vec<String> = Vec::new();
     let mut hot_bits: Vec<usize> = Vec::new();
@@ -213,6 +216,9 @@ pub(crate) fn prepare(
         if let Some(b) = crate::fast::xbit(v) {
             var_bit.insert(v as u32, b);
             bit_names.insert(b);
+            if qw > crate::fast::MAX_QUAD {
+                wide.insert(v as u32);
+            }
             if hot(v) {
                 hot_bits.push(b);
                 rb_ents.push(if qw > crate::fast::MAX_QUAD {
@@ -483,6 +489,7 @@ fn tier_report(s: &mut D{tdi}) {{
             arr_vars,
             nobit,
             bit_names,
+            wide,
         })
     });
     t
@@ -562,6 +569,9 @@ pub(crate) fn describe(st: &Stats) -> String {
         st.hot.wc_vars,
         st.hot.checked_stores,
         st.hot.dropped_xbp
+    ) + &format!(
+        "; plane because: no fast body {}, reads hot {}, array {}, reads WC only {}; plane units writing a hot var {}",
+        st.hot.why_nofast, st.hot.why_hot, st.hot.why_arr, st.hot.why_wc, st.hot.plane_writes_hot
     ) + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
 
@@ -1591,6 +1601,7 @@ mod tests {
             arr_vars: HashSet::new(),
             nobit: HashSet::new(),
             bit_names: (0..64).collect(),
+            wide: HashSet::new(),
         }
     }
 

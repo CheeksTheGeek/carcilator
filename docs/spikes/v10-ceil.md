@@ -95,3 +95,6 @@ known operand: `0 & x`, `1 | x`), compare-on-both-planes only for outputs that c
 tiers inside a hot cluster (mixing); (3) the NBA arm shape. Each is checkable with this knob (`CARC_CEIL=<file>`, the unit list is the `hello` set plus the steady-state saxpy units).
 
 Reproduce: `CARC_CEIL=hot.units CARC_NO_SSHARE=1` in the environment of the harness build (`tools/bench/rtlmeter_carc.py Vortex:mini`, `SELF_PROFILE_TRAIN=hello`); `CARC_CEIL_KEEP_XINIT=1` keeps the X start (fails). Scratch `/mnt/ssd/carc-lanes/v10-ceil`.
+
+
+**Correction (integrator, 2026-11-18):** this build is not faithful four-state (unknown planes start at 0 / FOLD zeroes the planes of genuinely-X region variables; the base's X-assertion lines are missing), so its cycles do not bound the exact model. The exact tier model measures ~38 G on Vortex saxpy (docs/spikes/v10-tiers2.md).

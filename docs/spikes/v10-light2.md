@@ -82,3 +82,6 @@ Executed bytes (LBR `-b`, `codeden.py`): **728 KB (c0) -> 645 KB (c9)** (v10-cei
 * Not done: per-unit tier flag inside the remaining 257 hot clusters beyond demotion; value-only `qsel`/`from_planes` forms (LLVM folds the `ZEROS` loads already: instructions did not move when
   the profile was read); `ceil_arm` NBA shadows as value limbs (v10-arm's residual, ~0.3 G).
 * Checks: `cargo test --release -p carc-codegen-native --test xspec` (every reducer sets `CARC_XB_CHECK=1`): 252 passed, 0 failed, 2 ignored; `--lib` of carc-codegen-native 155 and carcilator-rt 81 passed; fmt, `clippy -D warnings` (carc-codegen-native, carcilator-rt, all targets) clean. The only default-on change is the loop-counter range (`loopr.rs`).
+
+
+**Correction (integrator, 2026-11-18):** this build is not faithful four-state (unknown planes start at 0 / FOLD zeroes the planes of genuinely-X region variables; the base's X-assertion lines are missing), so its cycles do not bound the exact model. The exact tier model measures ~38 G on Vortex saxpy (docs/spikes/v10-tiers2.md).

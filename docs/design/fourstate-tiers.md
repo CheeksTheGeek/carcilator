@@ -2,6 +2,13 @@
 
 Status: design, 2026-11-17 (integrator). Supersedes the per-construct footprint lanes, whose conclusions are summarised in section 1.
 
+> **Correction (2026-11-18).** The ceiling builds that reached 29.8 / 26.1 / 23.7 G on Vortex saxpy (v10-ceil, v10-light, v10-light2)
+> were NOT faithful four-state: v10-ceil started every unknown plane at 0 and printed none of the base's X-assertion lines, and FOLD
+> zeroed the unknown plane of region variables that are genuinely X (written only by clocked arms). They measure a two-state-leaning
+> design, not this one. The exact model (v10-tiers, v10-tiers2) is ~38 G on Vortex saxpy (unchanged from the default) and -7 % on
+> BlackParrot cmark. The section 3 projection (20-21 G) is withdrawn. From now on a ceiling build is valid only if its stdout is
+> byte-identical to the base INCLUDING every X-assertion line.
+
 ## 0. Goal and acceptance
 
 The default build must beat Verilator two-state on every RTLMeter test in cycles, measured on one core and trained on `hello` only. It must also stay exactly four-state per IEEE 1800-2023: native equals the interpreter, and `CARC_XB_CHECK` passes.
@@ -103,7 +110,7 @@ Expected Vortex saxpy:
 - hot part: 171 M runs at ≤ 15 cycles, about 2.6 G;
 - tier-check overhead: ≈ 0.
 
-That is about 20-21 G against Verilator's 26.5 G, **about 0.8x**. Executed bytes: two-state's set plus about 2000 small inline hot bodies, predicted ≤ 700 KB (two-state fits L2 today).
+That was estimated at about 20-21 G (0.8x); **withdrawn, see the correction at the top**. Executed bytes: two-state's set plus about 2000 small inline hot bodies, predicted ≤ 700 KB (two-state fits L2 today).
 
 ## 4. Exactness inventory (each needs a test)
 

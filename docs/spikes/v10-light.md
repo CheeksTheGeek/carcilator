@@ -82,3 +82,6 @@ body would have written. With FOLD the readers see the zero the tier-S invariant
 * Exactness: all knobs are inexact by design (unknown planes start at zero, an X reaching a cold variable is not noticed, folded reads); no xspec run (no default-on code changed).
 
 Reproduce: `CARC_CEIL_DEMIX=1 CARC_CEIL_FOLD=1` on top of the v10-ceil recipe; region: `CARC_CEIL_REGION=1 CARC_XRES_IN=x.vortex.hello.e8.txt CARC_CEIL_NOARMS=1` and no `CARC_CEIL`. Scratch `/mnt/ssd/carc-lanes/v10-light`.
+
+
+**Correction (integrator, 2026-11-18):** this build is not faithful four-state (unknown planes start at 0 / FOLD zeroes the planes of genuinely-X region variables; the base's X-assertion lines are missing), so its cycles do not bound the exact model. The exact tier model measures ~38 G on Vortex saxpy (docs/spikes/v10-tiers2.md).

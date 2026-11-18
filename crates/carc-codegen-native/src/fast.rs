@@ -716,44 +716,144 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
     if std::env::var_os("CARC_NO_XDEDUP").is_some() || text.contains('"') || !text.contains(XMARK) {
         return text.to_string();
     }
+    /// One open `{ .. }`: the variables whose whole-store check dominates the current point of it, whether it is a `match`
+    /// block, and for a labelled block (`'l: {`): the sets at its `break 'l` statements (their intersection) and whether
+    /// its end is unreachable (a `break`/`continue`/`return` statement ended its own level).
+    struct Frame {
+        set: std::collections::HashSet<usize>,
+        is_match: bool,
+        label: Option<String>,
+        acc: Option<std::collections::HashSet<usize>>,
+        dead: bool,
+    }
+    let new_frame = |set: std::collections::HashSet<usize>, is_match: bool, label: Option<String>| Frame {
+        set,
+        is_match,
+        label,
+        acc: None,
+        dead: false,
+    };
     let mut out = String::with_capacity(text.len());
-    // (variables whose whole-store check dominates this point, a `match` block)
-    let mut frames: Vec<(std::collections::HashSet<usize>, bool)> =
-        vec![(std::collections::HashSet::new(), false)];
+    let mut frames: Vec<Frame> = vec![new_frame(std::collections::HashSet::new(), false, None)];
     let mut pending_match = false;
+    // a `'l:` (or `'l: loop`) seen, waiting for its `{`; `true`: a loop (its exit is not merged: after it, only what held before it)
+    let mut pending_label: Option<(String, bool)> = None;
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     // `CARC_XDEDUP_UNSAFE=1` (unsound, for the proof test): a check counts after the block that holds it closes
     let flat = std::env::var_os("CARC_XDEDUP_UNSAFE").is_some();
-    let mut scan = |seg: &str, frames: &mut Vec<(std::collections::HashSet<usize>, bool)>| {
+    // lane v9-xloop: a labelled block that is left only by `break 'l` statements and its fall-through end passes on the
+    // intersection of the sets at those exits (`CARC_NO_XLABEL=1`: a block's checks count for nothing after it)
+    let merge = std::env::var_os("CARC_NO_XLABEL").is_none();
+    let scan = |seg: &str,
+                frames: &mut Vec<Frame>,
+                pending_match: &mut bool,
+                pending_label: &mut Option<(String, bool)>| {
         if flat {
             return;
         }
         let b = seg.as_bytes();
-        for (i, &c) in b.iter().enumerate() {
+        // at the start of a statement (a check ends one)
+        let mut stmt = true;
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
             match c {
                 b'{' => {
-                    let top = frames.last().map_or_else(Default::default, |f| f.0.clone());
-                    frames.push((top, pending_match));
-                    pending_match = false;
+                    let top = frames.last().map_or_else(Default::default, |f| f.set.clone());
+                    let lab = pending_label.take();
+                    let name = match lab {
+                        Some((n, false)) if merge => Some(n),
+                        _ => None,
+                    };
+                    frames.push(new_frame(top, *pending_match, name));
+                    *pending_match = false;
+                    stmt = true;
                 }
                 b'}' => {
                     if frames.len() > 1 {
-                        frames.pop();
+                        let f = frames.pop().expect("a frame");
+                        if f.label.is_some() {
+                            // the set after the block: what holds at every way out of it
+                            let mut exit = f.acc.clone();
+                            if !f.dead {
+                                exit = Some(match exit {
+                                    Some(e) => e.intersection(&f.set).copied().collect(),
+                                    None => f.set.clone(),
+                                });
+                            }
+                            if let (Some(e), Some(parent)) = (exit, frames.last_mut()) {
+                                if !parent.is_match {
+                                    parent.set.extend(e);
+                                }
+                            }
+                        }
                     }
+                    stmt = true;
                 }
-                b'm' if seg[i..].starts_with("match")
-                    && (i == 0 || !word(b[i - 1]))
-                    && b.get(i + 5).is_some_and(|n| !word(*n)) =>
-                {
-                    pending_match = true;
+                b';' => stmt = true,
+                b'\'' => {
+                    let n: String = seg[i + 1..].chars().take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_').collect();
+                    let after = seg[i + 1 + n.len()..].trim_start();
+                    if !n.is_empty() && after.starts_with(':') && !after.starts_with("::") {
+                        *pending_label = Some((n.clone(), false));
+                    }
+                    i += n.len();
+                    stmt = false;
                 }
-                _ => {}
+                _ if (c.is_ascii_alphabetic() || c == b'_') && (i == 0 || !word(b[i - 1])) => {
+                    let w: String = seg[i..].chars().take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_').collect();
+                    let next = i + w.len();
+                    match w.as_str() {
+                        "match" => *pending_match = true,
+                        "loop" => {
+                            if let Some(l) = pending_label.as_mut() {
+                                l.1 = true;
+                            }
+                        }
+                        "break" | "continue" | "return" => {
+                            let mut tgt: Option<String> = None;
+                            if w != "return" {
+                                let t = seg[next..].trim_start();
+                                if let Some(r) = t.strip_prefix('\'') {
+                                    let n: String = r.chars().take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_').collect();
+                                    if !n.is_empty() {
+                                        tgt = Some(n);
+                                    }
+                                }
+                            }
+                            if w == "break" {
+                                if let Some(t) = &tgt {
+                                    let cur = frames.last().map(|f| f.set.clone());
+                                    if let (Some(cur), Some(fr)) =
+                                        (cur, frames.iter_mut().rev().find(|f| f.label.as_deref() == Some(t)))
+                                    {
+                                        fr.acc = Some(match fr.acc.take() {
+                                            Some(a) => a.intersection(&cur).copied().collect(),
+                                            None => cur,
+                                        });
+                                    }
+                                }
+                            }
+                            if stmt {
+                                if let Some(f) = frames.last_mut() {
+                                    f.dead = true;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    i = next - 1;
+                    stmt = false;
+                }
+                _ if c.is_ascii_whitespace() => {}
+                _ => stmt = false,
             }
+            i += 1;
         }
     };
     let mut rest = text;
     while let Some(p) = rest.find(XMARK) {
-        scan(&rest[..p], &mut frames);
+        scan(&rest[..p], &mut frames, &mut pending_match, &mut pending_label);
         out.push_str(&rest[..p]);
         let tail = &rest[p + XMARK.len()..];
         let n: String = tail.chars().take_while(char::is_ascii_digit).collect();
@@ -769,12 +869,14 @@ pub(crate) fn dedup_xmarks(text: &str) -> String {
         };
         let end = p + XMARK.len() + close + 2 + e + XEND.len();
         let top = frames.last_mut().expect("a frame");
-        if whole && top.0.contains(&v) {
-            // dominated by an earlier check of the same variable
+        // a fast body stores known bits only: once a whole store of `v` has run, its bit is clear and its unknown plane zero, so
+        // every later check of `v` (whole or partial) on the same path finds nothing to do
+        if top.set.contains(&v) {
+            // dominated by an earlier whole-store check of the same variable
         } else {
             out.push_str(&rest[p..end]);
-            if whole && !top.1 {
-                top.0.insert(v);
+            if whole && !top.is_match {
+                top.set.insert(v);
             }
         }
         rest = &rest[end..];
@@ -10986,6 +11088,47 @@ mod xcluster_tests {
         let part = format!("{XMARK}4*/if m4 {{ s.qx4 &= !1; }}{XEND}");
         let t = format!("{part} {part}");
         assert_eq!(dedup_xmarks(&t).matches("m4 {").count(), 2);
+    }
+
+    #[test]
+    fn checks_before_a_labelled_block_and_a_loop_dominate_the_checks_in_them() {
+        let chk = |v: usize| format!("{XMARK}{v}z*/if c{v} {{ s.qx{v} = 0; }}{XEND}");
+        let part = |v: usize| format!("{XMARK}{v}*/if m{v} {{ s.qx{v} &= !1; }}{XEND}");
+        // the preamble block ends with `break 'l1;`: its checks hold in the loop after it, whole and partial ones alike
+        let t = format!(
+            "'l1: {{ {} {} a; break 'l1; }} 'L1: loop {{ {} {} b; continue 'L1; }}",
+            chk(1),
+            chk(2),
+            chk(1),
+            part(2)
+        );
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 1, "{d}");
+        assert_eq!(d.matches("m2 {").count(), 0, "{d}");
+        // negative control: a conditional `break 'l1` before the check leaves a way out that skips it
+        let t = format!("'l1: {{ if p {{ break 'l1; }} {} a; }} {} b;", chk(1), chk(1));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 2, "{d}");
+        // a way out after the check does not hurt, and a fall-through end counts too
+        let t = format!("'l1: {{ {} if p {{ break 'l1; }} a; }} {} b;", chk(1), chk(1));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 1, "{d}");
+        // negative control: a check on only one of two ways out
+        let t = format!(
+            "'l1: {{ if p {{ {} break 'l1; }} else {{ break 'l1; }} }} {} b;",
+            chk(1),
+            chk(1)
+        );
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 2, "{d}");
+        // a loop's checks count for nothing after it
+        let t = format!("'L1: loop {{ {} break 'L1; }} {} b;", chk(1), chk(1));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 2, "{d}");
+        // a labelled block in an arm without braces passes nothing on to the next arm
+        let t = format!("match m {{ A => 'l1: {{ {} break 'l1; }}, B => 0 }} {} z;", chk(3), chk(3));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c3 {").count(), 2, "{d}");
     }
 
     #[test]

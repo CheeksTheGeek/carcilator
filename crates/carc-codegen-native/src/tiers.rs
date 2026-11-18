@@ -586,8 +586,9 @@ pub(crate) fn describe(st: &Stats) -> String {
         st.arm_twins,
         st.guards_folded
     ) + &format!(
-        "; hot twins {} ({} gave up): {} plane units, {} fast units, {} cold vars real, {} checked stores, {} xbp dropped",
+        "; hot twins {} ({} direct, {} gave up): {} plane units, {} fast units, {} cold vars real, {} checked stores, {} xbp dropped",
         st.hot.twins,
+        st.hot.direct_twins,
         st.hot.gave_up,
         st.hot.plane_units,
         st.hot.fast_units,
@@ -1323,7 +1324,11 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             0,
         );
         let body = fold(&body, &mut folded);
-        let body = if can_x(&body) {
+        // a cluster that is one function of per-unit dual wrappers (no `dc<N>_x`) is hot while a wrapper keeps its guard
+        let direct_hot = hot_on()
+            && !by_name.contains_key(format!("dc{c}_x").as_str())
+            && crate::tiers_hot::has_plain_unit_call(&body);
+        let body = if can_x(&body) || direct_hot {
             // a hot cluster: the exact straight-sequence twin of `tiers_hot.rs`, else tier G's own text (slow sequence only
             // with `CARC_TIER_HOT=slow`)
             if hot_on() {

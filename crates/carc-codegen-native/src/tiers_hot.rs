@@ -46,6 +46,7 @@ pub(crate) struct HotStats {
     pub(crate) why_wc: usize,
     pub(crate) why_arr: usize,
     pub(crate) plane_writes_hot: usize,
+    pub(crate) direct_twins: usize,
 }
 
 thread_local! {
@@ -506,6 +507,32 @@ fn mentions_unit_call(t: &str) -> bool {
     false
 }
 
+/// Does `t` call a unit's dual wrapper (`u<d>_<n>(s)`, no suffix)? After the cold twins are made, a cluster function that
+/// still does is hot (its wrapper keeps the run-time guard of a counter with a hot bit).
+pub(crate) fn has_plain_unit_call(t: &str) -> bool {
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'u' && (i == 0 || !is_ident(b[i - 1])) {
+            let mut j = i;
+            while j < b.len() && is_ident(b[j]) {
+                j += 1;
+            }
+            let id = &t[i..j];
+            if t[j..].starts_with("(s)")
+                && is_unit_fn(id)
+                && id[1..].bytes().all(|c| c.is_ascii_digit() || c == b'_')
+            {
+                return true;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
 /// A block `if <guard> { <unit calls> } else { <unit calls> }` of unit calls only: the units of its first branch, in order.
 fn group_units(t: &str) -> Option<Vec<&str>> {
     let t = t.trim();
@@ -583,12 +610,23 @@ fn xseq(
     cx: &Ctx,
     c: usize,
     orig: &str,
+    direct: bool,
     out: &mut Vec<String>,
     st: &mut HotStats,
 ) -> Option<String> {
     let p = cx.plan;
-    let name = format!("dc{c}_x");
-    let Some(hb) = orig.find("-> u64 {").map(|i| i + "-> u64 {".len()) else {
+    // `direct`: the cluster `dc<c>` itself (a function of per-unit dual wrappers, no `dc<c>_x`): its twin is `dc<c>_t`
+    let name = if direct {
+        format!("dc{c}")
+    } else {
+        format!("dc{c}_x")
+    };
+    let head_at = if direct {
+        orig.find(") {").map(|i| i + ") {".len())
+    } else {
+        orig.find("-> u64 {").map(|i| i + "-> u64 {".len())
+    };
+    let Some(hb) = head_at else {
         return no("head");
     };
     let body_open = hb - 1;
@@ -837,6 +875,8 @@ fn xseq(
                     let Some((id, path)) = qx_target(e, at) else {
                         return no("cmp target");
                     };
+                    // the direct form: `{ let xc = xne(&s.g.qxN, &ox0); f1 |= xc; xf |= xc; }`
+                    let xc_form = e.starts_with("{ let xc = ");
                     // `f1 |= xne(&s.g.qxN, &ox0);`
                     let ox = e[at..].split("&ox").nth(1).and_then(|r| {
                         let d = r.bytes().take_while(u8::is_ascii_digit).count();
@@ -852,6 +892,18 @@ fn xseq(
                             kept.push_str(e);
                             kept.push(' ');
                         }
+                        Out::Watch if xc_form => {
+                            // `{ let xc = <xne>; f1 |= xc; xf |= xc; }`: the expression becomes the test of the plane
+                            let a = e.find("let xc = ")? + "let xc = ".len();
+                            let z = a + e[a..].find(';')?;
+                            let _ = write!(
+                                kept,
+                                "{}s.{} != 0{} ",
+                                &e[..a],
+                                path.trim_start_matches("s."),
+                                &e[z..]
+                            );
+                        }
                         Out::Watch => {
                             let lhs = e.split(" |= ").next()?.trim();
                             let _ =
@@ -866,7 +918,12 @@ fn xseq(
     }
     // the head of the original with the new name and the new body
     let head = &orig[..hb];
-    let attrs_head = rename_head(head, &name, &format!("{name}t"))
+    let new_name = if direct {
+        format!("{name}_t")
+    } else {
+        format!("{name}t")
+    };
+    let attrs_head = rename_head(head, &name, &new_name)
         .replace("#[inline(never)]", "#[inline(always)]");
     let attrs_head = attrs_head
         .lines()
@@ -909,15 +966,31 @@ fn lvi_invalidations(t: &str) -> String {
     seen.join(" ")
 }
 
+/// The twin of a hot cluster that is one function of per-unit dual wrappers (no `dc<c>_x`; lane v10-comb): the same straight
+/// sequence as [`xseq`], but the function is the whole cluster (its own marks), named `dc<c>_t`.
+fn direct_twin(cx: &Ctx, c: usize, orig: &str, st: &mut HotStats) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(seq) = xseq(cx, c, orig, true, &mut out, st) else {
+        st.gave_up += 1;
+        return None;
+    };
+    out.push(seq);
+    st.twins += 1;
+    st.direct_twins += 1;
+    Some(out)
+}
+
 /// The twin of hot cluster `dc<c>` (guarded dual path with a slow sequence function `dc<c>_x`): the slow branch only, calling the
 /// straight sequence `dc<c>_xt`. Returns the texts of the new functions (the cluster twin is named `dc<c>_t`).
 pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<String>> {
     let nm = format!("dc{c}");
     let xn = format!("dc{c}_x");
     let orig = cx.text(&nm)?;
-    let xtext = cx.text(&xn)?;
+    let Some(xtext) = cx.text(&xn) else {
+        return direct_twin(cx, c, orig, st);
+    };
     let mut out: Vec<String> = Vec::new();
-    let Some(seq) = xseq(cx, c, xtext, &mut out, st) else {
+    let Some(seq) = xseq(cx, c, xtext, false, &mut out, st) else {
         st.gave_up += 1;
         return None;
     };

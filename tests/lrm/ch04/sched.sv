@@ -93,13 +93,13 @@ module lrmA_reactive_dut(input logic clk, output int q);
   always @(posedge clk) q <= d;
 endmodule
 program lrmA_reactive_prg(input logic clk, input int q, output int r);
-  initial begin r = -1; @(posedge clk); r = q; end
+  initial begin r = -1; @(posedge clk); r = q; #1 `CHK("4.4.2.6-reactive-program", r == 5) ; end
 endprogram
 module r_4_4_2_6_reactive_program;
-  logic clk = 0; int q = 0; int r;
+  logic clk = 0; int q; int r;
   lrmA_reactive_dut d(clk, q);
   lrmA_reactive_prg p(clk, q, r);
-  initial begin #1 clk = 1; #1 `CHK("4.4.2.6-reactive-program", r == 5) end
+  initial #1 clk = 1;
 endmodule
 //@rule 4.4.2.9-postponed-strobe
 module r_4_4_2_9_postponed_strobe;
@@ -236,7 +236,7 @@ module r_4_9_7_subroutine_active;
 endmodule
 //@rule 4.9.5-switch-processing
 module r_4_9_5_switch_processing;
-  logic a = 1, en = 1; wire w;
+  wire a = 1'b1; logic en = 1; wire w;
   tranif1 t(w, a, en);
   initial begin #1 `CHK("4.9.5-switch-processing", w === 1'b1) end
 endmodule

@@ -1015,6 +1015,11 @@ struct P1<'d> {
     /// Items (definition index, item index = process index) that are Z sources: gates and UDPs with
     /// Z outputs or pulls, items with a drive strength.
     z_items: Vec<(usize, usize)>,
+    /// Clockvar sampling items of the definition being built, appended after the member loop so
+    /// that they are the last-defined processes: the wake order (last-defined first) then runs the
+    /// `#1step` sample of a clocking event before any user process woken by the same event (the
+    /// sampled value is the Preponed one, 14.13 / 4.4.2.1).
+    clock_late: Vec<Item<'d>>,
     /// Every net or `inout` port: the variables that may be four-state (`zset`).
     z_cand: std::collections::HashSet<(usize, String)>,
     /// Plain variables (`logic` ports and locals): four-state only when Z reaches them through a
@@ -1786,6 +1791,8 @@ impl<'d> P1<'d> {
                 )),
             }
         }
+        let late = std::mem::take(&mut self.clock_late);
+        self.infos[di].items.extend(late);
         // A covergroup declared in the instance gets a sampling function (after the subroutines,
         // `Lower::cov_sampler_callee` numbers it the same way): the coverpoint expressions must
         // be evaluated in the declaring instance, whoever calls `sample()` (IEEE 1800-2023 19.3).
@@ -2026,9 +2033,9 @@ impl<'d> P1<'d> {
             let dir = self.infos[di].clocking[ci].items[k].dir;
             if !matches!(dir, sv_lang::ArgumentDirection::Out) {
                 if self.infos[di].clocking[ci].items[k].delayed.is_some() {
-                    self.infos[di].items.push(Item::ClockDelay(ci, k));
+                    self.clock_late.push(Item::ClockDelay(ci, k));
                 }
-                self.infos[di].items.push(Item::ClockItem(ci, k));
+                self.clock_late.push(Item::ClockItem(ci, k));
             }
             if !matches!(dir, sv_lang::ArgumentDirection::In) {
                 self.infos[di].items.push(Item::ClockDrive(ci, k));
@@ -2508,6 +2515,7 @@ fn elaborate_in(
         tristate: false,
         z_decl: Vec::new(),
         z_items: Vec::new(),
+        clock_late: Vec::new(),
         z_cand: Default::default(),
         z_var_cand: Default::default(),
         pull_ports: Vec::new(),

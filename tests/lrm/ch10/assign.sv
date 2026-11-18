@@ -41,8 +41,9 @@ module r_10_3_3_assign_delay;
   initial begin
     #2 a = 1; #1 `CHK("10.3.3-assign-delay/early", w !== 1 && w2 !== 1) ;
     #3 `CHK("10.3.3-assign-delay/rise", w === 1 && w2 === 1) ;
-    #4 a = 0; #2 `CHK("10.3.3-assign-delay/fall-w", w === 0 && w2 === 1) ;
-    #4 `CHK("10.3.3-assign-delay/fall-w2", w2 === 0)
+    #4 a = 0; #1 `CHK("10.3.3-assign-delay/fall-w-pending", w === 1 && w2 === 1) ;
+    #3 `CHK("10.3.3-assign-delay/fall-w", w === 0 && w2 === 1) ;
+    #2 `CHK("10.3.3-assign-delay/fall-w2", w2 === 0)
   end
 endmodule
 //@rule 10.3.3-assign-delay-rise-fall
@@ -58,18 +59,18 @@ endmodule
 module r_10_3_3_assign_delay_inertial;
   logic a = 0; wire w; assign #5 w = a; int changes = 0;
   always @(w) changes++;
-  initial begin #1 a = 1; #2 a = 0; #20 `CHK("10.3.3-assign-delay-inertial", changes == 1 || changes == 0) end
+  initial begin #10 changes = 0; a = 1; #2 a = 0; #20 `CHK("10.3.3-assign-delay-inertial", changes == 0) end
 endmodule
 //@rule 10.3.3-assign-delay-pulse-swallowed
 module r_10_3_3_assign_delay_pulse_swallowed;
   logic a = 0; wire w; assign #5 w = a; int ch = 0;
-  always @(w) if ($time > 0) ch++;
-  initial begin #1 a = 1; #2 a = 0; #20 `CHK("10.3.3-assign-delay-pulse-swallowed", ch == 0) end
+  always @(w) ch++;
+  initial begin #10 ch = 0; a = 1; #2 a = 0; #20 `CHK("10.3.3-assign-delay-pulse-swallowed", ch == 0) end
 endmodule
 //@rule 10.3.3-assign-delay-three
 module r_10_3_3_assign_delay_three;
   logic en = 1, a = 1; wire w; assign #(1, 2, 3) w = en ? a : 1'bz; realtime tz;
-  initial begin #5 en = 0; #2 tz = $realtime; `CHK("10.3.3-assign-delay-three", w === 1'bz) end
+  initial begin #5 en = 0; #2 `CHK("10.3.3-assign-delay-three/pending", w === 1'b1) ; #2 `CHK("10.3.3-assign-delay-three", w === 1'bz) end
 endmodule
 //@rule 10.3.4-assign-strength
 module r_10_3_4_assign_strength;

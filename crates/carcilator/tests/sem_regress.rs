@@ -230,3 +230,13 @@ fn class_constructs_uvm_needs() {
 fn covergroup_handle_and_wide_arguments_are_read_at_sample_time() {
     check("covergroup_handle_arg.sv");
 }
+
+#[test]
+fn procedural_assign_overrides_procedural_writes_until_deassign() {
+    check("assign_overrides_proc.sv");
+}
+
+#[test]
+fn clocking_input_sample_precedes_users_of_the_same_event() {
+    check("clocking_sample_order.sv");
+}

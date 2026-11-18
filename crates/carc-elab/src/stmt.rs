@@ -489,12 +489,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return;
         }
-        let kind = if is_force {
-            WriteKind::Force
-        } else {
-            WriteKind::ProcAssign
-        };
-        self.b.write(p, v, kind);
+        self.b.write(p, v, WriteKind::Force);
     }
 
     /// `deassign v;` / `release v;`
@@ -522,12 +517,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let is_release = s.procedural_deassign_is_release();
         self.follow_release(t, !is_release);
-        let kind = if is_release {
-            WriteKind::Release
+        // `deassign` ends the force-write of the `assign`, unless a `force` is still in effect.
+        let fon = if is_release {
+            None
         } else {
-            WriteKind::ProcDeassign
+            self.force_fon_of(t)
         };
-        self.b.write(p, z, kind);
+        if let Some(fon) = fon {
+            let i32t = self.b.types().bits(32, true, false);
+            let f = self.b.read(carc_ir::Place::Var(fon), i32t);
+            let zero = self.b.sint(32, 0);
+            let off = self.b.bin(carc_ir::BinOp::Eq, f, zero);
+            self.when(off, |lw| {
+                lw.b.write(p, z, WriteKind::Release);
+            });
+        } else {
+            self.b.write(p, z, WriteKind::Release);
+        }
     }
 
     /// `wait_order (e0, e1, ...) [then] [else fail]` (LRM 15.5.4): wait for the events to trigger

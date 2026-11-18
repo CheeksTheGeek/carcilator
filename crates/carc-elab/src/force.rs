@@ -15,9 +15,11 @@
 //! - `fon` per root variable: 1 while a `force` is in effect. An `assign` is overridden by it and is
 //!   re-applied when it ends (10.6.2: release of a forced variable restores the `assign`).
 //!
-//! Departures: an `assign` is applied as a plain store, so later procedural writes to the variable
-//! are not ignored (the race in t_assign_dff then keeps its Verilator order); a lvalue with a non-constant select, a class member or a local keeps the one-shot
-//! force; a partial `release` of a variable forced in several parts ends only the part it names.
+//! An `assign` is applied with the engines' force write too (10.6.1: it overrides every
+//! procedural assignment to the variable until `deassign`), and `deassign` releases it, unless a
+//! `force` of the same variable is still in effect (`fon`). Departures: a lvalue with a
+//! non-constant select, a class member or a local keeps the one-shot force; a partial `release`
+//! of a variable forced in several parts ends only the part it names.
 
 use crate::expr::{ForceSite, Lower};
 use carc_ir::{BinOp, Place, TypeId, VarId, WriteKind};
@@ -55,15 +57,10 @@ fn lval_key(e: Expression<'_>) -> Option<(SymbolId, String)> {
     }
 }
 
-/// The write that applies a site: `force` uses the engines' force (the target then ignores other
-/// writes); a procedural `assign` is a plain store (departure from 10.6.1: later procedural writes
-/// are not ignored, which keeps the race in t_assign_dff Verilator-ordered).
-fn apply_kind(assign: bool) -> WriteKind {
-    if assign {
-        WriteKind::ProcAssign
-    } else {
-        WriteKind::Force
-    }
+/// The write that applies a site: the engines' force, after which the target ignores other
+/// writes (10.6.1, 10.6.2).
+fn apply_kind(_assign: bool) -> WriteKind {
+    WriteKind::Force
 }
 
 impl<'d> Lower<'_, '_, 'd, '_> {
@@ -198,6 +195,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.set_int(fon, 0);
         }
         true
+    }
+
+    /// The `fon` variable (1 while a `force` of the root variable is in effect) of the lvalue of a
+    /// `deassign`, when its state is followed.
+    pub(crate) fn force_fon_of(&mut self, lhs: Expression<'d>) -> Option<VarId> {
+        if !self.followable() {
+            return None;
+        }
+        let (root, _) = lval_key(lhs)?;
+        Some(self.force_root_vars(root)[2])
     }
 
     /// The process of one site: while it is in force, apply the expression again.

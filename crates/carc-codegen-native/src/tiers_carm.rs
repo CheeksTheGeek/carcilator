@@ -38,11 +38,13 @@ fn foreign(body: &str) -> bool {
             if s > 0 && b[s - 1] == b'\'' {
                 continue;
             }
-            if matches!(w, "k" | "_k" | "c" | "fw" | "pos" | "bit" | "m" | "b" | "ch" | "hit")
-                || ["bq", "bx", "uf", "uc", "um", "ub", "ua"]
-                    .iter()
-                    .any(|p| w.strip_prefix(p).is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_digit())))
-            {
+            if matches!(
+                w,
+                "k" | "_k" | "c" | "fw" | "pos" | "bit" | "m" | "b" | "ch" | "hit"
+            ) || ["bq", "bx", "uf", "uc", "um", "ub", "ua"].iter().any(|p| {
+                w.strip_prefix(p)
+                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_digit()))
+            }) {
                 return true;
             }
             continue;
@@ -54,7 +56,11 @@ fn foreign(body: &str) -> bool {
 
 /// `t` (a twin function item whose parameter is `s: &mut <state>`) with the unit blocks outlined; the new functions are added to
 /// `fns` (`known` maps a function name to its body so that a block seen twice is one function).
-pub(crate) fn outline(t: &str, fns: &mut Vec<String>, known: &mut HashMap<String, String>) -> (String, usize) {
+pub(crate) fn outline(
+    t: &str,
+    fns: &mut Vec<String>,
+    known: &mut HashMap<String, String>,
+) -> (String, usize) {
     let md = mode();
     if md == 0 {
         return (t.to_string(), 0);
@@ -85,7 +91,10 @@ pub(crate) fn outline(t: &str, fns: &mut Vec<String>, known: &mut HashMap<String
             continue;
         };
         if num.split_once('_').is_none_or(|(a, c)| {
-            a.is_empty() || c.is_empty() || !a.bytes().all(|x| x.is_ascii_digit()) || !c.bytes().all(|x| x.is_ascii_digit())
+            a.is_empty()
+                || c.is_empty()
+                || !a.bytes().all(|x| x.is_ascii_digit())
+                || !c.bytes().all(|x| x.is_ascii_digit())
         }) {
             continue;
         }
@@ -93,7 +102,9 @@ pub(crate) fn outline(t: &str, fns: &mut Vec<String>, known: &mut HashMap<String
             continue;
         }
         let open = lab_end + 2;
-        let Some(end) = close_of(b, open) else { continue };
+        let Some(end) = close_of(b, open) else {
+            continue;
+        };
         let block = &t[at..end];
         // a `break 'ux..` of another label, or the arm's own variables: leave it
         if foreign(&t[open..end]) {
@@ -109,7 +120,11 @@ pub(crate) fn outline(t: &str, fns: &mut Vec<String>, known: &mut HashMap<String
             Some(_) => {}
             None => {
                 known.insert(fname.clone(), block.to_string());
-                let attr = if md == 2 { "#[inline(never)]" } else { "#[inline]" };
+                let attr = if md == 2 {
+                    "#[inline(never)]"
+                } else {
+                    "#[inline]"
+                };
                 fns.push(format!(
                     "#[allow(unused_variables, unused_mut)]\n{attr}\nfn {fname}(s: &mut {st_ty}) {{\n{block}\n}}"
                 ));

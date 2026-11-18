@@ -977,24 +977,36 @@ fn drop_cold_nx(t: &str, p: &Plan, n: &mut usize) -> String {
         from = i + OPEN.len();
         let rest = &t[from..];
         // `<X> != 0; nb_put(&mut s.nb, <B>, nz); }`
-        let Some(xe) = rest.find(" != 0; ") else { continue };
+        let Some(xe) = rest.find(" != 0; ") else {
+            continue;
+        };
         let x = &rest[..xe];
         if x.is_empty() || !x.contains(".nx") || x.contains(' ') || x.contains(';') {
             continue;
         }
         let after = &rest[xe + " != 0; ".len()..];
-        let Some(a2) = after.strip_prefix(PUT) else { continue };
+        let Some(a2) = after.strip_prefix(PUT) else {
+            continue;
+        };
         let d = a2.bytes().take_while(u8::is_ascii_digit).count();
-        let Ok(b) = a2[..d].parse::<usize>() else { continue };
+        let Ok(b) = a2[..d].parse::<usize>() else {
+            continue;
+        };
         if !a2[d..].starts_with(", nz); }") || !p.bit_cold(b) {
             continue;
         }
         let end = from + xe + " != 0; ".len() + PUT.len() + d + ", nz); }".len();
         // the copy just before: `<X> = s.<..>.qx<N>; `
         let head = &t[pos..i];
-        let Some(cs) = head.rfind(&format!("{x} = ")) else { continue };
+        let Some(cs) = head.rfind(&format!("{x} = ")) else {
+            continue;
+        };
         let copy = &head[cs + x.len() + 3..];
-        if !copy.starts_with("s.") || !copy.ends_with("; ") || copy[..copy.len() - 2].contains(';') || !copy.contains(".qx") {
+        if !copy.starts_with("s.")
+            || !copy.ends_with("; ")
+            || copy[..copy.len() - 2].contains(';')
+            || !copy.contains(".qx")
+        {
             continue;
         }
         out.push_str(&t[pos..pos + cs]);
@@ -2092,8 +2104,16 @@ mod tests {
         let mut n = 0;
         let r = drop_cold_nx(blk, &p, &mut n);
         assert_eq!(n, 1, "{r}");
-        assert!(!r.contains("nx3") && r.contains("nx9 = s.g8.qx9") && r.contains("nb_put(&mut s.nb, 9, nz)"), "{r}");
-        assert!(r.contains("s.g6.nv3 = s.g3.qv3;") && r.contains("s.g6.nv9 = s.g3.qv9;"), "{r}");
+        assert!(
+            !r.contains("nx3")
+                && r.contains("nx9 = s.g8.qx9")
+                && r.contains("nb_put(&mut s.nb, 9, nz)"),
+            "{r}"
+        );
+        assert!(
+            r.contains("s.g6.nv3 = s.g3.qv3;") && r.contains("s.g6.nv9 = s.g3.qv9;"),
+            "{r}"
+        );
         // nothing but a hot target: unchanged
         let hot = "if A { s.g8.nx9 = s.g8.qx9; { let nz = s.g8.nx9 != 0; carcilator_rt::native::quad::nb_put(&mut s.nb, 9, nz); } }";
         assert_eq!(drop_cold_nx(hot, &p, &mut n), hot);

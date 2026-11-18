@@ -38,7 +38,7 @@ pub(crate) fn active() -> bool {
     std::env::var("CARC_TIERS").is_ok_and(|v| match v.as_str() {
         "" | "0" => false,
         // the self-profile flow (`selfpgo`) decides: off for the first generation, on after the training run
-        "auto" | "auto2" => AUTO_ON.load(std::sync::atomic::Ordering::Relaxed),
+        "auto" | "auto1" | "auto2" | "auto3" => AUTO_ON.load(std::sync::atomic::Ordering::Relaxed),
         _ => true,
     })
 }
@@ -51,12 +51,14 @@ pub fn set_tiers_auto(on: bool) {
     AUTO_ON.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// `CARC_TIERS` value: `Some(1)` = `auto` (one instrumented build of the normal source records region and profile),
+/// `CARC_TIERS` value: `Some(1)` = `auto1` (one instrumented build of the normal source records region and profile),
 /// `Some(2)` = `auto2` (a second instrumented build of the tiered source records the profile), `None` otherwise.
 pub fn tiers_auto_mode() -> Option<u8> {
     match std::env::var("CARC_TIERS").ok().as_deref() {
-        Some("auto") => Some(1),
+        Some("auto1") => Some(1),
         Some("auto2") => Some(2),
+        // `auto3`: as `auto2`, but the first pass is only a recorder build at opt-level 0 (no profile counters)
+        Some("auto3" | "auto") => Some(3),
         _ => None,
     }
 }
@@ -616,7 +618,11 @@ pub(crate) struct Stats {
 /// Vortex saxpy -6.6 % instructions and no cycle gain, BlackParrot cmark +9 % instructions, `docs/spikes/v10-tiers2.md`).
 /// Off, tier S is the model of v10-tiers (hot clusters run tier G's dual path, the hot bits of `xb` stay exact).
 fn hot_on() -> bool {
-    std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "twin")
+    match std::env::var("CARC_TIER_HOT").ok().as_deref() {
+        Some(v) => v == "twin",
+        // `CARC_TIERS=auto|auto2|auto3` default to the hot twins (v10-m4: the form that wins once the profile covers it)
+        None => tiers_auto_mode().is_some_and(|m| m >= 2),
+    }
 }
 
 /// `CARC_TIER_ARM=0` turns the hot clocked-arm twins off (A/B measurements).

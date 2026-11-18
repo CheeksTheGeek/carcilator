@@ -822,7 +822,7 @@ fn a_tiered_build_trains_and_runs_and_prints_what_the_interpreter_prints() {
     );
     assert!(want.contains("r="), "{want}");
     assert!(want.contains('x'), "the design must show an X: {want}");
-    for mode in ["auto", "auto2"] {
+    for mode in ["auto1", "auto", "auto2"] {
         let (log, got) = build_and_run(
             &format!("tier-{mode}"),
             WITH_X,

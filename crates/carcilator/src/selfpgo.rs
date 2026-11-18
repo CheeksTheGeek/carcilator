@@ -41,6 +41,8 @@ pub(crate) enum Step {
     Generate(PathBuf),
     /// `-C profile-use=<merged profile>`
     Use(PathBuf),
+    /// only the X-region recorder, at opt-level 0 (`CARC_TIERS=auto3`: the profile comes from a later instrumented build)
+    Record,
 }
 
 impl Step {
@@ -67,6 +69,7 @@ impl Step {
                     " -C no-vectorize-slp -C no-vectorize-loops -C llvm-args=-inline-threshold=0"
                 }
             ),
+            Step::Record => "--cfg carc_xres -C opt-level=0".to_string(),
             Step::Use(f) => format!(
                 "-C profile-use={} -C llvm-args=-pgo-warn-missing-function=false",
                 f.display()
@@ -810,7 +813,13 @@ pub(crate) fn run(
     let mut raw = raw;
     let mut pass = 0;
     loop {
-        let exe = match build(&gen_target, Some(&Step::Generate(raw.clone()))) {
+        let record_only = auto == Some(3) && pass == 0;
+        let step = if record_only {
+            Step::Record
+        } else {
+            Step::Generate(raw.clone())
+        };
+        let exe = match build(&gen_target, Some(&step)) {
             Ok(p) => p,
             Err(e) => {
                 let first = first_error_line(&e);
@@ -848,7 +857,7 @@ pub(crate) fn run(
         }
         ph.lap("training-run");
         files = raw_files(&raw);
-        if files.is_empty() {
+        if files.is_empty() && !record_only {
             untier(tiered);
             return done(skip(
                 "the training run left no profile (the model did not exit normally)".into(),
@@ -881,7 +890,7 @@ pub(crate) fn run(
                 None => {}
             }
             ph.lap("regenerate");
-            if auto == Some(2) {
+            if auto >= Some(2) {
                 // second instrumented build + training run of the tiered source, profile in a fresh directory
                 let raw2 = side.join("raw2");
                 if let Err(e) = std::fs::create_dir_all(&raw2) {

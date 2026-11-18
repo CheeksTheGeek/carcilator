@@ -719,7 +719,9 @@ impl Plan {
     }
     /// Does bit `b` name a variable? (a bit that does not never turns on)
     fn named(&self, b: usize) -> bool {
-        NAMED.with(|n| n.borrow().contains(&b))
+        // (the NAMED set is built from the generator's lists at rewrite time and misses variables of some crates: 10838 of Vortex, a hot
+        // bit that the constants then took for cold; `bit_names` is the plan's own, `CARC_TIER_NBA=0` keeps the old set for A/B)
+        NAMED.with(|n| n.borrow().contains(&b)) || (!nba_off() && self.bit_names.contains(&b))
     }
 }
 

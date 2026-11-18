@@ -816,7 +816,12 @@ fn xseq(
                 let mut terms = Vec::new();
                 for r in fine_reads.iter().filter(|r| hot_or_wc(&r.id)) {
                     let w = crate::tiers_fine::width_of(r.id);
-                    terms.push(crate::tiers_fine::term(r, p.wide.contains(&r.id), w, whole)?);
+                    terms.push(crate::tiers_fine::term(
+                        r,
+                        p.wide.contains(&r.id),
+                        w,
+                        whole,
+                    )?);
                 }
                 Some(terms)
             };
@@ -884,21 +889,26 @@ fn xseq(
                 let rs: Vec<(crate::tiers_fine::VarRead, bool)> = fine_reads
                     .iter()
                     .filter(|r| hot_or_wc(&r.id))
-                    .map(|r| {
-                        (
-                            r.clone(),
-                            matches!(var_class(p, r.id), VarClass::Hot(_)),
-                        )
-                    })
+                    .map(|r| (r.clone(), matches!(var_class(p, r.id), VarClass::Hot(_))))
                     .collect();
                 let id = crate::tiers_fine::census_note(u_name, c, &class, &rs);
                 let mut pre = format!("fc_hit({});", 4 * id);
                 if !u.mono && u.fast_ok && !arrs_hit {
                     if let Some(t) = guard_of(true).filter(|t| !t.is_empty()) {
-                        let _ = write!(pre, " if !({}) {{ fc_hit({}); }}", t.join(" || "), 4 * id + 1);
+                        let _ = write!(
+                            pre,
+                            " if !({}) {{ fc_hit({}); }}",
+                            t.join(" || "),
+                            4 * id + 1
+                        );
                     }
                     if let Some(t) = guard_of(false).filter(|t| !t.is_empty()) {
-                        let _ = write!(pre, " if !({}) {{ fc_hit({}); }}", t.join(" || "), 4 * id + 2);
+                        let _ = write!(
+                            pre,
+                            " if !({}) {{ fc_hit({}); }}",
+                            t.join(" || "),
+                            4 * id + 2
+                        );
                     }
                 }
                 format!("{{ {pre} {call} }}")
@@ -912,9 +922,7 @@ fn xseq(
             let mut call = format!("{tn}(s);");
             if crate::tiers_fine::census() && u.fast_ok {
                 // a unit that is fast only because the read-back of its own store is not a read (`CARC_FINE=1`): count its runs
-                let hit = |v: &u32| {
-                    matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v)
-                };
+                let hit = |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
                 let old = cx
                     .text(&u.plane_fn)
                     .map(|t| {

@@ -11,7 +11,7 @@ thread_local! {
     static HOT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static OUTLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// This test thread runs the bit-range guards (`CARC_FINE=1`).
-    static FINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FINE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -93,8 +93,8 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         } else {
             std::env::remove_var("CARC_TIER_OUTLINE");
         }
-        if FINE.with(|h| h.get()) {
-            std::env::set_var("CARC_FINE", "1");
+        if FINE.with(|h| h.get()) != 0 {
+            std::env::set_var("CARC_FINE", FINE.with(|h| h.get()).to_string());
         } else {
             std::env::remove_var("CARC_FINE");
         }
@@ -284,7 +284,7 @@ fn the_default_model_without_hot_twins_is_exact_too() {
 fn a_unit_reading_only_known_bits_of_a_hot_bus_runs_its_two_state_body() {
     // lane v10-fine: the guard tests the bits the unit reads (a valid field next to an X data field; a bit in the middle; a
     // variable written in two halves), exact at every cycle under every region, with forced switches
-    FINE.with(|h| h.set(true));
+    FINE.with(|h| h.set(1));
     route("tiers_fine", "hot:bus", true);
     let src = last_source();
     assert!(
@@ -295,4 +295,8 @@ fn a_unit_reading_only_known_bits_of_a_hot_bus_runs_its_two_state_body() {
     route("tiers_fine", "allcold", true);
     route("tiers_fine", "rand:4", false);
     route("tiers_fine", "rand:9", false);
+    // mode 3: only the read-back of a unit's own store is not a read (no guards)
+    FINE.with(|h| h.set(3));
+    route("tiers_fine", "hot:bus", true);
+    route("tiers_fine", "hot:bus,w,d", true);
 }

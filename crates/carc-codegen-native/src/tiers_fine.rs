@@ -74,7 +74,9 @@ pub(crate) fn census() -> bool {
 }
 
 fn log_path() -> Option<String> {
-    std::env::var("CARC_FINE_LOG").ok().filter(|v| !v.is_empty())
+    std::env::var("CARC_FINE_LOG")
+        .ok()
+        .filter(|v| !v.is_empty())
 }
 
 /// The runtime text of the census (counters and the dump the tier report calls), when it is on.
@@ -131,7 +133,7 @@ fn qn_type(b: &str) -> Option<(String, u32)> {
 }
 
 /// Strip the chain `s.g<d>.qv<id>` (and a leading `&`) that ends `b`; the rest.
-fn strip_qv<'a>(b: &'a str, id: u32, amp: bool) -> Option<&'a str> {
+fn strip_qv(b: &str, id: u32, amp: bool) -> Option<&str> {
     let b = b.strip_suffix(&format!(".qv{id}"))?;
     let k = b
         .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
@@ -232,7 +234,9 @@ fn classify_ref(text: &str, ps: usize, end: usize, id: u32) -> (Option<String>, 
         && let Some(i) = b.rfind("qsel_pl::<")
     {
         let args = &b[i + "qsel_pl::<".len()..];
-        let w2 = args.rsplit_once(", ").and_then(|(_, w)| w.parse::<u32>().ok());
+        let w2 = args
+            .rsplit_once(", ")
+            .and_then(|(_, w)| w.parse::<u32>().ok());
         let rest = text[end..].strip_prefix(", ");
         let lsb = rest.and_then(|r| {
             let (_, a) = r.split_once(", ")?;
@@ -314,11 +318,17 @@ pub(crate) fn term(r: &VarRead, wide: bool, width: u32, whole: bool) -> Option<S
     let full = whole || r.ranges.is_none();
     if wide {
         if full {
-            return Some(format!("carcilator_rt::native::quad::plane_nz(&{})", r.path));
+            return Some(format!(
+                "carcilator_rt::native::quad::plane_nz(&{})",
+                r.path
+            ));
         }
         let m = mask_limbs(r.ranges.as_ref()?, width);
         let Some(m) = m else {
-            return Some(format!("carcilator_rt::native::quad::plane_nz(&{})", r.path));
+            return Some(format!(
+                "carcilator_rt::native::quad::plane_nz(&{})",
+                r.path
+            ));
         };
         let mut t: Vec<String> = Vec::new();
         for (l, x) in m.iter().enumerate() {
@@ -346,7 +356,11 @@ pub(crate) fn term(r: &VarRead, wide: bool, width: u32, whole: bool) -> Option<S
         return Some(format!("({} != 0)", r.path));
     };
     let v: u128 = u128::from(m[0]) | m.get(1).map_or(0, |x| u128::from(*x) << 64);
-    let all: u128 = if width >= 128 { !0 } else { (1u128 << width) - 1 };
+    let all: u128 = if width >= 128 {
+        !0
+    } else {
+        (1u128 << width) - 1
+    };
     if v == all {
         return Some(format!("({} != 0)", r.path));
     }
@@ -373,11 +387,7 @@ pub(crate) fn static_clear(id: u32, ranges: &Option<Vec<(u32, u32)>>, width: u32
         None => vec![!0u64; (width as usize).div_ceil(64).max(1)],
         Some(r) => mask_limbs(r, width)?,
     };
-    Some(
-        m.iter()
-            .zip(rm.iter())
-            .all(|(a, b)| a & b == 0),
-    )
+    Some(m.iter().zip(rm.iter()).all(|(a, b)| a & b == 0))
 }
 
 /// The per-unit census record: (id of the counters, the static class) and the log line. Returns the id.
@@ -486,7 +496,10 @@ mod tests {
         let t = "let v0: Qn<u8, 4> = Qn::<u8, 4>::raw(s.g5.qv24556, s.g10.qx24556);\nlet v1: Qn<u8, 1> = v0.red_or();\nlet v2: Qn<u8, 1> = v0.sel::<u8, 1>(1i64);\n";
         let r = rd(t);
         assert_eq!(r[0].ranges, None);
-        assert_eq!(term(&r[0], false, 4, false).unwrap(), "(s.g10.qx24556 != 0)");
+        assert_eq!(
+            term(&r[0], false, 4, false).unwrap(),
+            "(s.g10.qx24556 != 0)"
+        );
     }
 
     #[test]

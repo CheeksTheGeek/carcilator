@@ -60,8 +60,40 @@ thread_local! {
     static PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// Variables written by a unit with no fast body (it can create X from known inputs: `'x`, an out-of-range select, ..).
+    static BIRTH: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+}
+
+/// Lane v10-tiers2 (step 1): the variables a unit with no fast body writes (called by the unit emitter).
+pub(crate) fn note_birth(vars: impl Iterator<Item = usize>) {
+    if active() {
+        BIRTH.with(|b| b.borrow_mut().extend(vars));
+    }
+}
+
 /// The region the tiers use: `Some(is_hot)` per variable, `None` = no tier S (no recording loaded, or `allhot`).
+///
+/// A recording of the training run misses the variables that go unknown only in some programs (`decode.op_type` of Vortex is
+/// `'x` for an opcode `hello` never decodes: 88 000 deopts in saxpy). The static rule: a variable written by a unit that can
+/// CREATE X (no fast body: the X-introducing operations of design section 4) is hot (`CARC_TIER_BIRTH=0` turns the rule off).
 fn hot_fn(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
+    let base = hot_fn1(name_of)?;
+    if std::env::var("CARC_TIER_BIRTH").is_ok_and(|v| v == "0") {
+        return Some(base);
+    }
+    let birth: HashSet<usize> = BIRTH.with(|b| b.borrow().clone());
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        let extra = birth.iter().filter(|v| !base(**v)).count();
+        eprintln!(
+            "carc-native: CARC_TIERS: {} variables written by X-creating units, {extra} of them widen the region",
+            birth.len()
+        );
+    }
+    Some(Box::new(move |v| base(v) || birth.contains(&v)))
+}
+
+fn hot_fn1(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
     let base = hot_fn0(name_of)?;
     // `CARC_TIER_HOT_EXTRA=a,b`: these variables (name suffixes) are hot besides the region (a profile miss found by a run)
     let Some(extra) = std::env::var("CARC_TIER_HOT_EXTRA")

@@ -3192,6 +3192,11 @@ fn plan_with(
                 crate::fast::set_xfast(false);
                 let birth = crate::fast::take_xbirth();
                 let xreads = crate::fast::take_xreads();
+                // lane v10-tiers2: a variable written by a unit with no fast body (a constant with X/Z bits, an out-of-range select, ..)
+                // can hold X whatever the training run saw: tier S treats it as hot (`tiers::note_birth`)
+                if birth.is_some() || fast.is_err() {
+                    crate::tiers::note_birth(wr.iter().filter(|w| w.0 == "s" && w.2 == def).map(|w| w.1 as usize));
+                }
                 // lane v9-xdom: the same fast body with the lazy tests of the dominated operands (`fast::lazy_dom_operand`): the
                 // entry that runs outside a cluster's guarded branch (the slow sequences) uses it, so an operand that a known
                 // deciding operand makes irrelevant does not send the unit to its four-state body. The clusters' guards and

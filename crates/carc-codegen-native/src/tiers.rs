@@ -356,6 +356,7 @@ pub(crate) fn state_fields() -> (String, String) {
 pub(crate) struct Stats {
     pub(crate) clusters: usize,
     pub(crate) cluster_twins: usize,
+    pub(crate) hot_clusters: usize,
     pub(crate) callee_twins: usize,
     pub(crate) walk_twins: usize,
     pub(crate) arm_twins: usize,
@@ -365,8 +366,8 @@ pub(crate) struct Stats {
 /// One-line summary for the log.
 pub(crate) fn describe(st: &Stats) -> String {
     format!(
-        "{} cluster twins of {} clusters, {} callee twins, {} dirty-walk twins, {} clocked-run twins, {} guards folded",
-        st.cluster_twins, st.clusters, st.callee_twins, st.walk_twins, st.arm_twins, st.guards_folded
+        "{} cluster twins of {} clusters ({} hot: slow sequence only), {} callee twins, {} dirty-walk twins, {} clocked-run twins, {} guards folded",
+        st.cluster_twins, st.clusters, st.hot_clusters, st.callee_twins, st.walk_twins, st.arm_twins, st.guards_folded
     )
 }
 
@@ -774,6 +775,58 @@ fn fold(t: &str, n: &mut usize) -> String {
     out
 }
 
+/// A cluster whose guard is still live after the substitution reads or writes a hot variable: it keeps its slow sequence
+/// only (the four-state path runs for every input, known or not, exactly: it tests per unit what it needs). This is the one
+/// function per hot cluster that a lighter plane body replaces (`CARC_TIER_HOT=dual` keeps the guarded dual form).
+fn slow_only(t: &str, n: &mut usize) -> String {
+    if std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "dual") {
+        return t.to_string();
+    }
+    const PS: [&str; 2] = [
+        "if carcilator_rt::native::quad::xl(",
+        "if carcilator_rt::native::quad::xh(",
+    ];
+    let b = t.as_bytes();
+    let Some((i, plen)) = PS
+        .iter()
+        .filter_map(|p| t.find(p).map(|i| (i, p.len())))
+        .min()
+    else {
+        return t.to_string();
+    };
+    let gopen = i + plen - 1;
+    let Some(gend) = close_of(b, gopen) else {
+        return t.to_string();
+    };
+    let g = &t[gopen + 1..gend - 1];
+    // the cluster guard tests its counters of set bitmap bits
+    if !g.contains("s.cx[") {
+        return t.to_string();
+    }
+    let ok = (|| {
+        let a0 = gend + t[gend..].find('{')?;
+        if !t[gend..a0].trim().is_empty() {
+            return None;
+        }
+        let a1 = close_of(b, a0)?;
+        let tail = &t[a1..];
+        let tt = tail.trim_start();
+        let e = tt.strip_prefix("else")?;
+        let off = a1 + (tail.len() - tt.len()) + 4;
+        let b0 = off + t[off..].find('{')?;
+        if !e.trim_start().starts_with('{') || !t[off..b0].trim().is_empty() {
+            return None;
+        }
+        let b1 = close_of(b, b0)?;
+        Some((a0, a1, b1))
+    })();
+    let Some((a0, a1, b1)) = ok else {
+        return t.to_string();
+    };
+    *n += 1;
+    format!("{}{{ {} }}{}", &t[..i], &t[a0 + 1..a1 - 1], &t[b1..])
+}
+
 /// One function item of the source: attribute lines + head + body.
 struct Item {
     /// Byte offset of the first attribute line (or of the head).
@@ -968,6 +1021,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             0,
         );
         let body = fold(&body, &mut folded);
+        let body = slow_only(&body, &mut st.hot_clusters);
         if body == orig {
             continue;
         }
@@ -1226,6 +1280,18 @@ mod tests {
         assert!(r.contains("{  T  }"), "{r}");
         let r = fold("if carcilator_rt::native::quad::xl(xo1 | (((0u8 as u64)) != 0)) { T } else { E }", &mut n);
         assert!(r.contains("xl(xo1"), "variables do not fold: {r}");
+    }
+
+    #[test]
+    fn a_live_cluster_guard_keeps_its_slow_sequence_only() {
+        let mut n = 0;
+        let t = "{ let a = 1; if carcilator_rt::native::quad::xl(((s.cx[3] as u64)) != 0) { SLOW { x } } else { FAST } tail }";
+        let r = slow_only(t, &mut n);
+        assert_eq!(n, 1);
+        assert_eq!(r, "{ let a = 1; {  SLOW { x }  } tail }");
+        // a guard that is not a counter test stays
+        let u = "if carcilator_rt::native::quad::xl(xo1) { A } else { B }";
+        assert_eq!(slow_only(u, &mut n), u);
     }
 
     #[test]

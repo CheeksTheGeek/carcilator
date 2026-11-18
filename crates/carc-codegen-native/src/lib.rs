@@ -24,7 +24,6 @@ mod bitlane;
 mod body;
 mod ceil;
 mod ceil_arm;
-mod tiers;
 mod coldsec;
 mod crates;
 mod design;
@@ -48,6 +47,7 @@ mod qacc;
 mod qsplit;
 mod sparse;
 mod sshare;
+mod tiers;
 mod traceunroll;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};
 pub use bitlane::{

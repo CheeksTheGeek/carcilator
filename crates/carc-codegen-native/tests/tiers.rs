@@ -83,7 +83,10 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let d = elaborate(&path, x0);
     let want = interp_x(&d);
-    let got = run_generated(&d, &format!("{name}_{}_{fuzz}_{x0}", region.replace([':', ','], "_")));
+    let got = run_generated(
+        &d,
+        &format!("{name}_{}_{fuzz}_{x0}", region.replace([':', ','], "_")),
+    );
     unsafe {
         for k in [
             "CARC_TIERS",
@@ -96,8 +99,15 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             std::env::remove_var(k);
         }
     }
-    assert_eq!(want, got, "{name} ({region}, fuzz {fuzz}, x0 {x0}): native differs from the interpreter");
-    assert!(got.1.contains('x'), "{name}: the output holds no X:\n{}", got.1);
+    assert_eq!(
+        want, got,
+        "{name} ({region}, fuzz {fuzz}, x0 {x0}): native differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x'),
+        "{name}: the output holds no X:\n{}",
+        got.1
+    );
     counts()
 }
 
@@ -112,8 +122,14 @@ fn route(name: &str, region: &str, must_enter: bool) {
         }
         return;
     }
-    assert!(gs >= 2, "{name} ({region}): entered tier S {gs} time(s), the re-entry never happened");
-    assert!(deopt >= 1, "{name} ({region}): X in a cold variable did not leave tier S");
+    assert!(
+        gs >= 2,
+        "{name} ({region}): entered tier S {gs} time(s), the re-entry never happened"
+    );
+    assert!(
+        deopt >= 1,
+        "{name} ({region}): X in a cold variable did not leave tier S"
+    );
     // the same with forced switches at random places, several seeds
     for seed in [1u64, 2, 3] {
         let _ = run_tier(name, region, seed, true);

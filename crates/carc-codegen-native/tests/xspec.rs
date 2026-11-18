@@ -94,7 +94,10 @@ fn reducer_locked(name: &str, expect_x: bool) -> String {
         let base0 = run_generated(&d0, &format!("{name}_x0_g"));
         unsafe { std::env::set_var("CARC_TIERS", tiers) };
         let got0 = run_generated(&d0, &format!("{name}_x0"));
-        assert_eq!(base0, got0, "{name}: tiers x-initial 0: differs from tier G");
+        assert_eq!(
+            base0, got0,
+            "{name}: tiers x-initial 0: differs from tier G"
+        );
     }
     // the constant-X fold (lane v9-xconst) removes the units that only touch never-written X variables, which the two-state
     // design (zero there) keeps: the partition then differs by construction, and the equality above is the check

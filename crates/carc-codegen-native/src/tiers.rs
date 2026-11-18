@@ -64,7 +64,10 @@ thread_local! {
 fn hot_fn(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
     let base = hot_fn0(name_of)?;
     // `CARC_TIER_HOT_EXTRA=a,b`: these variables (name suffixes) are hot besides the region (a profile miss found by a run)
-    let Some(extra) = std::env::var("CARC_TIER_HOT_EXTRA").ok().filter(|v| !v.is_empty()) else {
+    let Some(extra) = std::env::var("CARC_TIER_HOT_EXTRA")
+        .ok()
+        .filter(|v| !v.is_empty())
+    else {
         return Some(base);
     };
     let names: Vec<String> = extra.split(',').map(str::to_string).collect();
@@ -74,7 +77,10 @@ fn hot_fn(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool
         .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
         .filter(|v| {
             let n = name_of(*v);
-            !n.is_empty() && names.iter().any(|x| n == *x || n.ends_with(&format!(".{x}")) || n.ends_with(x.as_str()))
+            !n.is_empty()
+                && names
+                    .iter()
+                    .any(|x| n == *x || n.ends_with(&format!(".{x}")) || n.ends_with(x.as_str()))
         })
         .collect();
     Some(Box::new(move |v| base(v) || hot.contains(&v)))
@@ -91,7 +97,10 @@ fn hot_fn0(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> boo
                 .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
                 .filter(|v| {
                     let n = name_of(*v);
-                    !n.is_empty() && names.iter().any(|x| n == *x || n.ends_with(&format!(".{x}")))
+                    !n.is_empty()
+                        && names
+                            .iter()
+                            .any(|x| n == *x || n.ends_with(&format!(".{x}")))
                 })
                 .collect();
             return Some(Box::new(move |v| hot.contains(&v)));
@@ -101,7 +110,8 @@ fn hot_fn0(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> boo
         Some(r) if r.starts_with("rand:") => {
             let seed: u64 = r[5..].parse().unwrap_or(1);
             return Some(Box::new(move |v| {
-                let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
                 x ^= x >> 31;
                 x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
                 x ^= x >> 29;
@@ -116,7 +126,8 @@ fn hot_fn0(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> boo
     // the fuzzer without a recording: a random region (every region is exact, a wrong one only deopts)
     if let Some(seed) = fuzz_seed() {
         return Some(Box::new(move |v| {
-            let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
             x ^= x >> 31;
             x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
             x ^= x >> 29;
@@ -233,7 +244,11 @@ pub(crate) fn prepare(
             1u32 << (b & 7)
         );
     }
-    let check = if xchk { "    xb_check(s, \"tier\");\n" } else { "" };
+    let check = if xchk {
+        "    xb_check(s, \"tier\");\n"
+    } else {
+        ""
+    };
     let fz = if fuzz {
         "#[inline(never)]\nfn tier_fuzz(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if s.tier_s {\n        if x & 3 == 0 {\n            tier_clock(s);\n            s.tier_s = false;\n            s.tdeopt = false;\n            s.tsw[2] += 1;\n        }\n    } else if (x >> 8) & 3 != 3 {\n        tier_try(s);\n    }\n}\n\n#[inline(always)]\nfn tier_fz_mid(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if x & 31 == 0 {\n        s.tdeopt = true;\n    }\n}\n"
             .replace("{tdi}", &tdi.to_string())
@@ -408,7 +423,13 @@ pub(crate) struct Stats {
 pub(crate) fn describe(st: &Stats) -> String {
     format!(
         "{} cluster twins of {} clusters ({} hot: slow sequence only), {} callee twins, {} dirty-walk twins, {} clocked-run twins, {} guards folded",
-        st.cluster_twins, st.clusters, st.hot_clusters, st.callee_twins, st.walk_twins, st.arm_twins, st.guards_folded
+        st.cluster_twins,
+        st.clusters,
+        st.hot_clusters,
+        st.callee_twins,
+        st.walk_twins,
+        st.arm_twins,
+        st.guards_folded
     )
 }
 
@@ -518,12 +539,9 @@ fn set_named() {
 /// The guards of cold bits as constants (see the module doc).
 fn subst(t: &str, p: &Plan) -> String {
     let t = subst_numbered(t, "s.xb[", "]", &|w| p.word8_cold(w).then_some("0u8"));
-    let t = subst_numbered(
-        &t,
-        "carcilator_rt::native::quad::xbw(&s.xb, ",
-        ")",
-        &|w| p.word64_cold(w).then_some("0u64"),
-    );
+    let t = subst_numbered(&t, "carcilator_rt::native::quad::xbw(&s.xb, ", ")", &|w| {
+        p.word64_cold(w).then_some("0u64")
+    });
     let t = subst_numbered(&t, "s.cx[", "]", &|k| {
         p.cx_cold.get(k).copied().unwrap_or(false).then_some("0u8")
     });
@@ -681,7 +699,9 @@ impl Ev<'_> {
                     self.i += 1;
                 }
             } else {
-                while self.i < self.b.len() && (self.b[self.i].is_ascii_digit() || self.b[self.i] == b'_') {
+                while self.i < self.b.len()
+                    && (self.b[self.i].is_ascii_digit() || self.b[self.i] == b'_')
+                {
                     self.i += 1;
                 }
             }
@@ -709,7 +729,10 @@ impl Ev<'_> {
                 _ => None,
             };
         }
-        for w in ["carcilator_rt::native::quad::xl(", "carcilator_rt::native::quad::xh("] {
+        for w in [
+            "carcilator_rt::native::quad::xl(",
+            "carcilator_rt::native::quad::xh(",
+        ] {
             if self.b[self.i..].starts_with(w.as_bytes()) {
                 self.i += w.len();
                 let v = self.or()?;
@@ -1144,14 +1167,19 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 {
                     if let Some(tw) = cl_twin.get(&c) {
                         out.push_str(&t[last..s]);
-                        let _ = write!(out, "{{ {}if s.tdeopt {{ {nm}(s, k); }} else {{ {tw}(s, k); }} }}", fz_mid(fuzz));
+                        let _ = write!(
+                            out,
+                            "{{ {}if s.tdeopt {{ {nm}(s, k); }} else {{ {tw}(s, k); }} }}",
+                            fz_mid(fuzz)
+                        );
                         last = i + "(s, k)".len();
                     }
                     i += "(s, k)".len();
                     continue;
                 }
                 // `DT<W>[b](s, k)`: the table of this word, twinned below
-                if nm == tab_re(w) && t[i..].starts_with('[')
+                if nm == tab_re(w)
+                    && t[i..].starts_with('[')
                     && let Some(e) = close_of(b, i)
                     && t[e..].starts_with("(s, k)")
                 {
@@ -1217,7 +1245,16 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 arms_out.push_str(&orig[p..bo]);
                 let arm = &orig[bo..be];
                 let t = subst(arm, &plan);
-                let t = rewire(&t, &by_name, src, &plan, &mut callee_twin, &mut twin_text, &mut folded, 0);
+                let t = rewire(
+                    &t,
+                    &by_name,
+                    src,
+                    &plan,
+                    &mut callee_twin,
+                    &mut twin_text,
+                    &mut folded,
+                    0,
+                );
                 let t = fold(&t, &mut folded);
                 if !can_x(&t) && t != arm {
                     arms_out.push_str(&t);
@@ -1260,9 +1297,21 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         .map(|i| (i.start, i.end))
         .collect();
     skip.sort_unstable();
-    let in_skip = |p: usize| skip.binary_search_by(|(s, e)| if p < *s { std::cmp::Ordering::Greater } else if p >= *e { std::cmp::Ordering::Less } else { std::cmp::Ordering::Equal }).is_ok();
+    let in_skip = |p: usize| {
+        skip.binary_search_by(|(s, e)| {
+            if p < *s {
+                std::cmp::Ordering::Greater
+            } else if p >= *e {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+    };
     let b = src.as_bytes();
-    let mut out = String::with_capacity(src.len() + twin_text.iter().map(String::len).sum::<usize>() + 4096);
+    let mut out =
+        String::with_capacity(src.len() + twin_text.iter().map(String::len).sum::<usize>() + 4096);
     let mut last = 0usize;
     let mut i = 0usize;
     while i < b.len() {
@@ -1316,13 +1365,31 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             && let Some(p) = out[h..].find("let mut pos = 0u32;")
             && p < 2000
         {
-            out.replace_range(h + p..h + p + "let mut pos = 0u32;".len(), "let mut pos = std::mem::take(&mut s.tpos);");
+            out.replace_range(
+                h + p..h + p + "let mut pos = 0u32;".len(),
+                "let mut pos = std::mem::take(&mut s.tpos);",
+            );
         }
     }
     // 4. entry points: the tier decision at the start of every static evaluation, the state at construction, the report
-    out = insert_after_line(&out, "pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {", "    let s = &mut w.sd;", "    tier_pick(s);");
-    out = insert_after_line(&out, "fn make(mut ctx: Context) -> (Kernel<World>, World) {", "    let mut w = World::new();", "    tier_init(&mut w.sd);");
-    out = insert_after_line(&out, "fn real_main() -> i32 {", "    let exit = run_kernel(&mut k, &mut w);", "    tier_report(&mut w.sd);");
+    out = insert_after_line(
+        &out,
+        "pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {",
+        "    let s = &mut w.sd;",
+        "    tier_pick(s);",
+    );
+    out = insert_after_line(
+        &out,
+        "fn make(mut ctx: Context) -> (Kernel<World>, World) {",
+        "    let mut w = World::new();",
+        "    tier_init(&mut w.sd);",
+    );
+    out = insert_after_line(
+        &out,
+        "fn real_main() -> i32 {",
+        "    let exit = run_kernel(&mut k, &mut w);",
+        "    tier_report(&mut w.sd);",
+    );
     out.push('\n');
     for t in twin_text {
         out.push_str(&t);
@@ -1374,8 +1441,14 @@ mod tests {
     fn guards_of_cold_bits_are_constants() {
         // bits 0..8 cold, bit 9 hot
         let p = plan(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 10], &[true, false]);
-        let t = subst("a s.xb[0] b s.xb[1] c s.cx[0] d s.cx[1] e xbc(s, 3) f xbc(s, 9) g s.xb[0] ^= 1;", &p);
-        assert!(t.contains("a 0u8 b s.xb[1] c 0u8 d s.cx[1] e false f xbc(s, 9) g s.xb[0] ^= 1;"), "{t}");
+        let t = subst(
+            "a s.xb[0] b s.xb[1] c s.cx[0] d s.cx[1] e xbc(s, 3) f xbc(s, 9) g s.xb[0] ^= 1;",
+            &p,
+        );
+        assert!(
+            t.contains("a 0u8 b s.xb[1] c 0u8 d s.cx[1] e false f xbc(s, 9) g s.xb[0] ^= 1;"),
+            "{t}"
+        );
         let t = subst("x carcilator_rt::native::quad::xbw(&s.xb, 0) y", &p);
         assert!(t.contains("s.xb, 0"), "{t}"); // word 0 holds the hot bit 9
     }
@@ -1388,9 +1461,15 @@ mod tests {
         assert_eq!(n, 1);
         assert!(r.contains("{  FAST  }") && !r.contains("SLOW"), "{r}");
         assert!(r.contains("A } else { B"), "{r}");
-        let r = fold("if carcilator_rt::native::quad::xl((0u64 | 0x8) != 0) { T }", &mut n);
+        let r = fold(
+            "if carcilator_rt::native::quad::xl((0u64 | 0x8) != 0) { T }",
+            &mut n,
+        );
         assert!(r.contains("{  T  }"), "{r}");
-        let r = fold("if carcilator_rt::native::quad::xl(xo1 | (((0u8 as u64)) != 0)) { T } else { E }", &mut n);
+        let r = fold(
+            "if carcilator_rt::native::quad::xl(xo1 | (((0u8 as u64)) != 0)) { T } else { E }",
+            &mut n,
+        );
         assert!(r.contains("xl(xo1"), "variables do not fold: {r}");
     }
 
@@ -1433,13 +1512,25 @@ pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {
 }
 ";
         let (t, st) = rewrite(src);
-        assert_eq!((st.clusters, st.cluster_twins, st.walk_twins), (2, 1, 1), "{t}");
+        assert_eq!(
+            (st.clusters, st.cluster_twins, st.walk_twins),
+            (2, 1, 1),
+            "{t}"
+        );
         assert!(t.contains("fn dc0_t("), "{t}");
         let dc0t = t.lines().find(|l| l.contains("fn dc0_t(")).unwrap();
         assert!(dc0t.contains("FAST") && !dc0t.contains("SLOW"), "{dc0t}");
-        assert!(t.contains("{ if s.tdeopt { dc0(s, k); } else { dc0_t(s, k); } }"), "{t}");
+        assert!(
+            t.contains("{ if s.tdeopt { dc0(s, k); } else { dc0_t(s, k); } }"),
+            "{t}"
+        );
         assert!(t.contains("dc1(s, k); }"), "{t}");
-        assert!(t.contains("if tier_on(s) { dw0_t(s, k); if s.tdeopt { tier_deopt(s); } } else { dw0(s, k); }"), "{t}");
+        assert!(
+            t.contains(
+                "if tier_on(s) { dw0_t(s, k); if s.tdeopt { tier_deopt(s); } } else { dw0(s, k); }"
+            ),
+            "{t}"
+        );
         assert!(t.contains("let s = &mut w.sd;\n    tier_pick(s);"), "{t}");
     }
 }

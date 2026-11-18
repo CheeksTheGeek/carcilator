@@ -1252,7 +1252,10 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 }
                 s.push_str("\n};");
                 for g in gated {
-                    s.push_str(&format!("\n#[cfg(carc_xres)]\nuse {}::{g};", crate_name(*d)));
+                    s.push_str(&format!(
+                        "\n#[cfg(carc_xres)]\nuse {}::{g};",
+                        crate_name(*d)
+                    ));
                 }
             }
         }
@@ -1652,7 +1655,10 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
                 }
                 s.push_str("\n};");
                 for g in gated {
-                    s.push_str(&format!("\n#[cfg(carc_xres)]\nuse {}::{g};", crate_name(*d)));
+                    s.push_str(&format!(
+                        "\n#[cfg(carc_xres)]\nuse {}::{g};",
+                        crate_name(*d)
+                    ));
                 }
             }
             s.push('\n');

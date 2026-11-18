@@ -1055,6 +1055,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     let mut folded = 0usize;
 
     // `t` with every callee that has a changed twin renamed
+    #[allow(clippy::too_many_arguments)]
     fn rewire(
         t: &str,
         by_name: &HashMap<&str, &Item>,
@@ -1358,7 +1359,6 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     }
     out.push_str(&src[last..]);
     // the G run of the clocked arms resumes where the twin stopped (`s.tpos`)
-    let mut out = out;
     for w in run_names.keys() {
         let head = format!("fn {w}(s: &mut");
         if let Some(h) = out.find(&head)

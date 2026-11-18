@@ -113,6 +113,20 @@ pub fn diff_t<T>(a: &T, b: &T) -> u64 {
     }
 }
 
+/// Do the bits of `mask` differ between `a` and `b` (two values of one 16-byte type, the value plane `[u64; 2]` of a
+/// narrow four-state variable)? A masked xor of the two 128-bit values. v10-rwake.
+#[inline(always)]
+pub fn ne_bits<T>(a: &T, b: &T, mask: u128) -> bool {
+    debug_assert_eq!(std::mem::size_of::<T>(), 16);
+    // SAFETY: `a` and `b` are valid for 16 bytes (the generator emits it for a `[u64; 2]` plane only), read unaligned
+    // as plain integers.
+    let x = unsafe {
+        std::ptr::read_unaligned(std::ptr::from_ref(a).cast::<u128>())
+            ^ std::ptr::read_unaligned(std::ptr::from_ref(b).cast::<u128>())
+    };
+    x & mask != 0
+}
+
 /// Do `a` and `b` differ (all their bytes, `ne_range` over the whole value)?
 #[inline(always)]
 pub fn ne_all<T>(a: &T, b: &T) -> bool {

@@ -374,6 +374,19 @@ pub fn xmap_stats() -> Option<XMapStats> {
     XMAP.with(|c| c.borrow().as_ref().map(|m| m.stats.clone()))
 }
 
+/// The X-region variable indices of the plan being generated (lane v10-light, `CARC_CEIL_REGION`): `None` when `want` is off or no
+/// recording is loaded.
+pub(crate) fn region_ids_if(want: bool) -> Option<std::collections::HashSet<u32>> {
+    if !want {
+        return None;
+    }
+    XMAP.with(|c| {
+        c.borrow()
+            .as_ref()
+            .map(|m| m.region.iter().map(|&v| v as u32).collect())
+    })
+}
+
 /// Is variable `v` (an index into the top definition's variables) in the X region? With no recording loaded every
 /// variable is (the generator then has nothing to specialise: tier G everywhere).
 #[allow(dead_code)]

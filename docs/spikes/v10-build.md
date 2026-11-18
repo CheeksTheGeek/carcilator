@@ -157,6 +157,6 @@ Proposal, in the order I would try:
 
 `cargo fmt --all --check` clean; `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched --all-targets --release -- -D warnings` clean;
 `cargo test --release -p carc-codegen-native --lib` 145 pass (the new `crates`, `tidy`, `pgo_crate_tests` among them), `-p carcilator --lib` and `--test selfprofile` (11 tests) pass,
-`CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec` see the hand-back. Not run (lane rule): the regressions.
+`CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec` 250 pass, 0 fail (2 ignored). Not run (lane rule): the regressions.
 
 Files: `crates/carcilator/src/{rust_run,selfpgo}.rs`, `crates/carc-codegen-native/src/{crates,tidy,lib,coldsec,stat}.rs`, `crates/carcilator/tests/selfprofile.rs`. Scratch (not committed): `/mnt/ssd/carc-lanes/v10-build/`.

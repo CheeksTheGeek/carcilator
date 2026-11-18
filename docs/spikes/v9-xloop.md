@@ -70,8 +70,8 @@ decode is the one big instance; BlackParrot has the most cut checks (2 057) and 
 * `tests/xspec.rs::loop_stores_after_a_dominating_whole_store_equal_the_interpreter` (`tests/sv/xspec_loop_regfile.sv`: a 31-entry register-file decode written like VeeR's, X entering through the write data on two cycles, a
   read address once and a read enable once): native equals the interpreter with `CARC_XB_CHECK=1` with the change and with `CARC_NO_XLABEL=1`; the default source holds fewer `xbc(`/`xl((s.xb[` checks
   than the switch-off one, and the switch-off one holds some (so the equality is not a program that never tests).
-* `cargo fmt --all --check` clean; `cargo clippy --release -p carc-codegen-native --all-targets -- -D warnings` clean; `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: see the hand-back
-  (result recorded at the end of this file).
+* `cargo fmt --all --check` clean; `cargo clippy --release -p carc-codegen-native --all-targets -- -D warnings` clean; `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: see below
+  : 250 passed, 0 failed, 2 ignored.
 
 ## 5. Not done
 

@@ -536,3 +536,100 @@ endmodule
     let (_t, n) = check_unroll("ul_data", src, true);
     assert_eq!(n, 0, "a trip count that depends on data stays a loop");
 }
+
+/// VeeR's `dec_gpr_ctl` read ports in miniature: an `always_comb` whose constant-trip loop ORs masked registers of a packed table
+/// into two outputs, in a `--two-state` design (lane v10-eh1two).
+const TWO_STATE_REGFILE: &str = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [31:0][15:0] tab;
+  logic [4:0] ra0, ra1;
+  logic [15:0] r0, r1;
+  int n = 0;
+  initial #205 $finish;
+  always_comb begin
+    r0 = '0;
+    r1 = '0;
+    for (int j = 1; j < 32; j++) begin
+      r0 |= {16{ra0 == 5'(j)}} & tab[j];
+      r1 |= {16{ra1 == 5'(j)}} & tab[j];
+    end
+  end
+  always @(posedge clk) begin
+    n <= n + 1;
+    tab[n % 32] <= 16'(n * 16'h9e37) ^ 16'(n);
+    ra0 <= 5'(n * 3);
+    ra1 <= 5'(n * 7 + 1);
+  end
+  always @(posedge clk) if (n > 0) $display("%0d %h %h %h %h", n, ra0, ra1, r0, r1);
+endmodule
+"#;
+
+fn two_state_regfile(cfg: &carc_codegen_native::TraceUnrollConfig, name: &str) -> (String, usize) {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-unroll");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.sv"));
+    std::fs::write(&path, TWO_STATE_REGFILE).unwrap();
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        "--two-state".to_string(),
+        "-Wno-fatal".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("verifies");
+    let want = interp(&d);
+    assert!(
+        want.1.contains("20"),
+        "{name}: interpreter output: {}",
+        want.1
+    );
+    let n = carc_codegen_native::unroll_const_loops(&mut d, cfg);
+    carc_ir::verify(&d).expect("unrolled design verifies");
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    (last_source(), n)
+}
+
+fn user_loops(text: &str) -> usize {
+    text.match_indices(": loop {")
+        .filter(|(i, _)| {
+            text[..*i]
+                .rsplit('\'')
+                .next()
+                .is_some_and(|l| l.starts_with('L') && l[1..].chars().all(|c| c.is_ascii_digit()))
+        })
+        .count()
+}
+
+#[test]
+fn a_two_state_always_comb_loop_unrolls_and_equals_the_interpreter() {
+    let on = carc_codegen_native::TraceUnrollConfig {
+        comb_two_state: true,
+        ..Default::default()
+    };
+    let off = carc_codegen_native::TraceUnrollConfig {
+        comb_two_state: false,
+        ..Default::default()
+    };
+    let (text, n) = two_state_regfile(&on, "ul_ts_regfile_on");
+    assert!(n >= 1, "the two-state always_comb loop was not unrolled");
+    assert_eq!(user_loops(&text), 0, "a loop is left in the unrolled tree");
+    // negative control: with the switch off the same design keeps its loop (and still equals the interpreter)
+    let (text_off, n_off) = two_state_regfile(&off, "ul_ts_regfile_off");
+    assert_eq!(n_off, 0, "the switch did not turn the pass off");
+    assert!(
+        user_loops(&text_off) >= 1,
+        "the control has no loop to unroll"
+    );
+}

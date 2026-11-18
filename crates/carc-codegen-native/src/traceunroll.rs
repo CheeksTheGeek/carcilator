@@ -53,17 +53,23 @@ pub struct Config {
     pub drop_dead_elems: bool,
     /// Variables are observable from outside the model (trace, VPI, a C++ main): no store is dropped.
     pub observable: bool,
+    /// Unroll `always_comb` bodies of a two-state design too (off with `CARC_NO_UNROLL_COMB2S=1`).
+    pub comb_two_state: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
             stmts: 30000,
-            max_ops: 2000,
+            max_ops: std::env::var("CARC_UNROLL_MAXOPS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8000),
             on: std::env::var_os("CARC_NO_TRACEUNROLL").is_none(),
             elem_fwd: std::env::var_os("CARC_NO_UNROLL_ELEM").is_none(),
             drop_dead_elems: std::env::var_os("CARC_NO_UNROLL_DEADELEM").is_none(),
             observable: false,
+            comb_two_state: std::env::var_os("CARC_NO_UNROLL_COMB2S").is_none(),
         }
     }
 }
@@ -75,7 +81,8 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
     }
     // `always_comb` bodies with constant-control loops too, in a four-state design (`CARC_NO_UNROLL_COMB=1` keeps them rolled): the
     // four-state body of a rolled loop selects and stores at run-time positions (generic limb code per iteration), where the
-    // unrolled one has constant positions; the two-state emitter leaves this to LLVM, whose output stays as it was
+    // unrolled one has constant positions. A two-state design too (lane v10-eh1two; `CARC_NO_UNROLL_COMB2S=1` keeps its loops
+    // rolled): LLVM leaves a 31-iteration loop over a 992-bit table (VeeR's `dec_gpr_ctl`) as a loop of `w_sel` calls on the state
     let comb_env = std::env::var_os("CARC_NO_UNROLL_COMB").is_none();
     // arrays that a hierarchical reference may name (by variable index, any definition: conservative)
     let hier_vars = if cfg.elem_fwd && cfg.drop_dead_elems && !cfg.observable {
@@ -88,7 +95,7 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
     let mut n = 0;
     for (di, def) in defs.iter_mut().enumerate() {
         let mut rewritten: Vec<carc_ir::BodyId> = Vec::new();
-        let comb = comb_env && def.four_state;
+        let comb = comb_env && (def.four_state || cfg.comb_two_state);
         let var_ty: Vec<TypeId> = def.vars.iter().map(|v| v.ty).collect();
         // a variable of this module that no port connection can alias and nothing outside the model drives or observes
         let plain: Vec<bool> = def
@@ -879,6 +886,13 @@ fn unroll_body(
         merge_bit_copies(types, var_ty, plain, &mut nb, &mut ops, &term.0);
     }
     retain_live(&nb, &mut ops, &term.0);
+    if std::env::var_os("CARC_UNROLL_LOG").is_some() {
+        eprintln!(
+            "unroll: {} ops (steps {steps}, limit {})",
+            ops.len(),
+            cfg.max_ops
+        );
+    }
     if ops.len() > cfg.max_ops {
         return None;
     }

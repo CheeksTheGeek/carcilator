@@ -728,6 +728,16 @@ impl Phases {
     }
 }
 
+/// The line of cargo's failure text worth showing in the one-line skip message: the first `error` line (the first line of the text is
+/// only "cargo build of generated crate .. failed:").
+fn first_error_line(e: &str) -> String {
+    e.lines()
+        .find(|l| l.starts_with("error"))
+        .or_else(|| e.lines().next())
+        .unwrap_or("")
+        .to_owned()
+}
+
 /// The whole self-profile: instrumented build, training run, merge, profile build. `build` runs `cargo build` of the
 /// generated workspace into the given target directory with the given step (`None` = the normal build).
 /// `Ok(Some(exe))` is the profile-guided executable, `Ok(None)` a fallback after the message printed here.
@@ -777,7 +787,7 @@ pub(crate) fn run(
     let exe = match build(&gen_target, Some(&Step::Generate(raw.clone()))) {
         Ok(p) => p,
         Err(e) => {
-            let first = e.lines().next().unwrap_or("").to_owned();
+            let first = first_error_line(&e);
             let r = skip(format!("the instrumented build failed: {first}"));
             return done(r);
         }
@@ -844,7 +854,7 @@ pub(crate) fn run(
         Ok(p) => p,
         Err(e) => {
             carc_codegen_native::restore_cold_section(&unmarked);
-            let first = e.lines().next().unwrap_or("").to_owned();
+            let first = first_error_line(&e);
             return done(skip(format!("the profile-guided build failed: {first}")));
         }
     };

@@ -165,7 +165,7 @@ const MANY_CRATES_THREADS: usize = 3;
 
 /// The `RUSTC_WORKSPACE_WRAPPER` of a self-profile step: runs rustc and, for a compilation (`--crate-name`) of a crate that takes the
 /// profile, appends `$CARC_STEP_FLAGS`. The crates named in `$CARC_STEP_SKIP` are compiled as they are. `$CARC_STEP_LOG` names a file that gets one line per compilation that takes the flags (a diagnostic).
-const STEP_WRAPPER: &str = "#!/bin/sh\nrustc=\"$1\"; shift\nname=; prev=\nfor a in \"$@\"; do\n  [ \"$prev\" = --crate-name ] && name=$a\n  prev=$a\ndone\n[ -z \"$name\" ] && exec \"$rustc\" \"$@\"\ncase \" ${CARC_STEP_SKIP-} \" in *\" $name \"*) exec \"$rustc\" \"$@\";; esac\n[ -n \"${CARC_STEP_LOG-}\" ] && echo \"$name $CARC_STEP_FLAGS :: $*\" >> \"$CARC_STEP_LOG\"\nexec \"$rustc\" \"$@\" ${CARC_STEP_FLAGS-}\n";
+const STEP_WRAPPER: &str = "#!/bin/sh\nrustc=\"$1\"; shift\nname=; prev=\nfor a in \"$@\"; do\n  [ \"$prev\" = --crate-name ] && name=$a\n  prev=$a\ndone\ncase \"$name\" in \"\"|___) exec \"$rustc\" \"$@\";; esac\ncase \" ${CARC_STEP_SKIP-} \" in *\" $name \"*) exec \"$rustc\" \"$@\";; esac\n[ -n \"${CARC_STEP_LOG-}\" ] && echo \"$name $CARC_STEP_FLAGS :: $*\" >> \"$CARC_STEP_LOG\"\nexec \"$rustc\" \"$@\" ${CARC_STEP_FLAGS-}\n";
 
 /// The script lives in the generated workspace, not the target directory: cargo mixes the wrapper's path into the `-C metadata` of
 /// every crate (hence into its symbol names), and the instrumented and the profile build use different target directories.
@@ -1548,6 +1548,11 @@ mod tests {
             "--crate-name n_c1 -C metadata=2"
         );
         assert_eq!(run(&["-vV"]), "-vV");
+        // cargo's probe of the target (`--crate-name ___`) is not a compilation
+        assert_eq!(
+            run(&["-", "--crate-name", "___", "--print=file-names"]),
+            "- --crate-name ___ --print=file-names"
+        );
         let log = std::fs::read_to_string(d.join("log")).unwrap();
         assert_eq!(log.lines().count(), 1, "{log}");
         assert!(log.starts_with("n_top "), "{log}");

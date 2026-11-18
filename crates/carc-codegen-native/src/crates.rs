@@ -27,6 +27,11 @@
 //! caller uses the split only for designs that do not build as one crate.
 
 use crate::modsplit::{items, strip_prefix_attrs};
+
+/// The items of the X-residency recorder exist only under `--cfg carc_xres` (`docs/spikes/v10-xres.md`): their imports too.
+fn is_xres_gated(name: &str) -> bool {
+    name == "XR_VARS" || name.starts_with("xr_") || name.starts_with("xres_")
+}
 use std::collections::HashMap;
 
 /// A function this big (an 8 MB `static_eval`, a 2.4 MB ROM `case`) takes tens of minutes and
@@ -1234,11 +1239,24 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 s.push_str(&format!("\nuse {}::*;", crate_name(*d)));
             } else {
                 s.push_str(&format!("\nuse {}::{{", crate_name(*d)));
-                for (n, name) in used[d].iter().enumerate() {
+                let mut gated: Vec<&str> = Vec::new();
+                let mut n = 0;
+                for name in used[d].iter() {
+                    if is_xres_gated(name) {
+                        gated.push(name);
+                        continue;
+                    }
                     s.push_str(if n == 0 { "\n" } else { ",\n" });
+                    n += 1;
                     s.push_str(name);
                 }
                 s.push_str("\n};");
+                for g in gated {
+                    s.push_str(&format!(
+                        "\n#[cfg(carc_xres)]\nuse {}::{g};",
+                        crate_name(*d)
+                    ));
+                }
             }
         }
         s.push('\n');
@@ -1624,11 +1642,24 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
             let mut s = String::from(globals.as_str());
             for (d, ns) in &used {
                 s.push_str(&format!("\nuse {}::{{", crate_name(*d)));
-                for (n, name) in ns.iter().enumerate() {
+                let mut gated: Vec<&str> = Vec::new();
+                let mut n = 0;
+                for name in ns.iter() {
+                    if is_xres_gated(name) {
+                        gated.push(name);
+                        continue;
+                    }
                     s.push_str(if n == 0 { "\n" } else { ",\n" });
+                    n += 1;
                     s.push_str(name);
                 }
                 s.push_str("\n};");
+                for g in gated {
+                    s.push_str(&format!(
+                        "\n#[cfg(carc_xres)]\nuse {}::{g};",
+                        crate_name(*d)
+                    ));
+                }
             }
             s.push('\n');
             (s, used.keys().copied().collect())

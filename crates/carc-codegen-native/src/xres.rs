@@ -387,9 +387,13 @@ pub(crate) fn region_ids_if(want: bool) -> Option<std::collections::HashSet<u32>
     })
 }
 
+/// Is a recording mapped onto the plan being generated?
+pub(crate) fn has_map() -> bool {
+    XMAP.with(|c| c.borrow().is_some())
+}
+
 /// Is variable `v` (an index into the top definition's variables) in the X region? With no recording loaded every
 /// variable is (the generator then has nothing to specialise: tier G everywhere).
-#[allow(dead_code)]
 pub(crate) fn is_x_region(v: usize) -> bool {
     XMAP.with(|c| c.borrow().as_ref().is_none_or(|m| m.region.contains(&v)))
 }

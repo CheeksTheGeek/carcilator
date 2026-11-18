@@ -1,0 +1,1536 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The exact two-tier four-state model (lane v10-tiers, `CARC_TIERS=1`, generation time, default off;
+//! `docs/design/fourstate-tiers.md` section 3-4, `docs/spikes/v10-tiers.md`).
+//!
+//! **Tier G** is the code the generator always emitted (dual path, `xb` bitmap and `cx` counters maintained, exact).
+//! **Tier S** is a second set of the clock/comb walkers (`dw<W>_t`, `crun<W>_t`, cluster twins `dc<N>_t`, callee twins)
+//! that exists next to tier G and shares its state, dirty marks and NBA machinery.
+//!
+//! The X region (`xres::is_x_region`, or `CARC_TIER_REGION=allcold|allhot|rand:<seed>` for the tests) splits the
+//! variables into *hot* (may hold an unknown bit in steady state) and *cold*. The one invariant of tier S: **every cold
+//! variable is X-free while S code runs**. The bitmap `xb` stays exact in BOTH tiers (every store of an unknown plane
+//! goes through `xbp`/`xflip`), so:
+//!
+//! * the G -> S test is `xb | nb` AND the cold mask == 0 (`tier_try`);
+//! * a cold variable gaining an unknown bit is the one `xflip(.., on = true)` of a cold bit: `xflip` (cold code, no cost
+//!   to anybody) sets `s.tdeopt` when it happens in tier S. This is the design's "store check" for every route in
+//!   section 4 (hot cluster store, NBA commit through `ccm`, external writers: testbench port writes, dynamic processes,
+//!   DPI, `$deposit`, force): they all end in `xbp`;
+//! * every S walker tests `s.tdeopt` after each cluster / arm and returns; its caller (the dispatch inserted at every
+//!   call site) switches to tier G and continues the same walk with the SAME dirty marks, so the storing cluster
+//!   completes (exact plane code) and its readers, marked dirty by the store, run in tier G.
+//!
+//! A cold twin is the tier G function with the guards of cold bits made constants (`s.xb[W]` of a word with no hot bit
+//! is `0u8`, `s.cx[K]` of a counter whose set has no hot bit is `0u8`, `xbc(s, B)` of a cold bit is `false`: all
+//! exact while the invariant holds) and the guarded branches whose guard folds to a constant taken. A function that
+//! does not change stays tier G's. No classification of clusters is needed for exactness: a cluster that reads a hot
+//! variable keeps its (non-constant) guard; the classification only shows in what folds away.
+//!
+//! The twins are made by a text pass over the finished source (like `ceil.rs`), the state fields, the runtime
+//! (`tier_pick`, `tier_try`, `tier_on`, `tier_deopt`, the fuzzer `CARC_TIER_FUZZ`) and the `xflip` hook by the generator.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
+
+/// Generation-time switch.
+pub(crate) fn active() -> bool {
+    std::env::var("CARC_TIERS").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+/// `CARC_TIER_FUZZ=<seed>` is set (generation and run time): forced switches and forced mid-step deopts.
+pub(crate) fn fuzz_seed() -> Option<u64> {
+    std::env::var("CARC_TIER_FUZZ")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|s| *s != 0)
+}
+
+/// The plan of the design being generated (set by [`prepare`], read by [`rewrite`]).
+struct Plan {
+    /// Number of bits of the X-present bitmap (a multiple of 64).
+    nbits: usize,
+    /// Cold bits, one bit each, in 64-bit words.
+    cold: Vec<u64>,
+    /// Counter `k` of `s.cx` counts a set of bits none of which is hot.
+    cx_cold: Vec<bool>,
+}
+
+thread_local! {
+    static PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
+}
+
+/// The region the tiers use: `Some(is_hot)` per variable, `None` = no tier S (no recording loaded, or `allhot`).
+fn hot_fn(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
+    let base = hot_fn0(name_of)?;
+    // `CARC_TIER_HOT_EXTRA=a,b`: these variables (name suffixes) are hot besides the region (a profile miss found by a run)
+    let Some(extra) = std::env::var("CARC_TIER_HOT_EXTRA")
+        .ok()
+        .filter(|v| !v.is_empty())
+    else {
+        return Some(base);
+    };
+    let names: Vec<String> = extra.split(',').map(str::to_string).collect();
+    let hot: HashSet<usize> = crate::fast::qsplit_vars()
+        .iter()
+        .map(|(v, _)| *v)
+        .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+        .filter(|v| {
+            let n = name_of(*v);
+            !n.is_empty()
+                && names
+                    .iter()
+                    .any(|x| n == *x || n.ends_with(&format!(".{x}")) || n.ends_with(x.as_str()))
+        })
+        .collect();
+    Some(Box::new(move |v| base(v) || hot.contains(&v)))
+}
+
+fn hot_fn0(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
+    match std::env::var("CARC_TIER_REGION").ok().as_deref() {
+        // `hot:a,b`: exactly the variables of these names (suffix of the hierarchical name) are hot (hand tests)
+        Some(r) if r.starts_with("hot:") => {
+            let names: Vec<String> = r[4..].split(',').map(str::to_string).collect();
+            let hot: HashSet<usize> = crate::fast::qsplit_vars()
+                .iter()
+                .map(|(v, _)| *v)
+                .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+                .filter(|v| {
+                    let n = name_of(*v);
+                    !n.is_empty()
+                        && names
+                            .iter()
+                            .any(|x| n == *x || n.ends_with(&format!(".{x}")))
+                })
+                .collect();
+            return Some(Box::new(move |v| hot.contains(&v)));
+        }
+        Some("allhot") => return None,
+        Some("allcold") => return Some(Box::new(|_| false)),
+        Some(r) if r.starts_with("rand:") => {
+            let seed: u64 = r[5..].parse().unwrap_or(1);
+            return Some(Box::new(move |v| {
+                let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                x ^= x >> 31;
+                x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+                x ^= x >> 29;
+                x % 100 < 35
+            }));
+        }
+        _ => {}
+    }
+    if crate::xres::has_map() {
+        return Some(Box::new(crate::xres::is_x_region));
+    }
+    // the fuzzer without a recording: a random region (every region is exact, a wrong one only deopts)
+    if let Some(seed) = fuzz_seed() {
+        return Some(Box::new(move |v| {
+            let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            x ^= x >> 31;
+            x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+            x ^= x >> 29;
+            x % 100 < 35
+        }));
+    }
+    None
+}
+
+/// Is tier S generated for this design? (`CARC_TIERS`, the design has the X-present bitmap and its counters, a region.)
+pub(crate) fn on() -> bool {
+    PLAN.with(|p| p.borrow().is_some())
+}
+
+/// The counters (`xs` sets) are known and the variables of the plan are mapped: decide the cold mask and return the runtime text.
+/// `xs_sets`: for each counter of `cx` its (byte, mask) sets of bitmap bits; `xchk`: `CARC_XB_CHECK` is on.
+pub(crate) fn prepare(
+    tdi: usize,
+    xs_sets: &[Vec<(usize, u8)>],
+    xchk: bool,
+    name_of: &dyn Fn(usize) -> String,
+) -> String {
+    PLAN.with(|p| *p.borrow_mut() = None);
+    if !active() || !crate::fast::xb_present() || !crate::fast::xcount_on() {
+        return String::new();
+    }
+    let Some(hot) = hot_fn(name_of) else {
+        return String::new();
+    };
+    let nbits = crate::fast::xb_words() * 8;
+    let nw = nbits / 64;
+    let mut cold = vec![0u64; nw];
+    let mut arrays: Vec<(usize, usize, usize)> = Vec::new(); // (var, bit, rank)
+    let mut n_cold = 0usize;
+    let mut n_all = 0usize;
+    for (v, _) in crate::fast::qsplit_vars() {
+        if let Some(b) = crate::fast::xbit(v) {
+            n_all += 1;
+            if !hot(v) {
+                cold[b >> 6] |= 1u64 << (b & 63);
+                n_cold += 1;
+            }
+        }
+    }
+    for (v, _, _) in crate::fast::qarr_vars() {
+        if let Some(b) = crate::fast::xbit(v) {
+            n_all += 1;
+            if !hot(v) {
+                cold[b >> 6] |= 1u64 << (b & 63);
+                n_cold += 1;
+                if let Some(rank) = crate::fast::xarr_rank(v) {
+                    arrays.push((v, b, rank));
+                }
+            }
+        }
+    }
+    if n_cold == 0 {
+        return String::new();
+    }
+    // a bit that names no variable never turns on: it counts as cold
+    let known: BTreeSet<usize> = crate::fast::qsplit_vars()
+        .iter()
+        .map(|(v, _)| *v)
+        .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+        .filter_map(crate::fast::xbit)
+        .collect();
+    let is_hot_bit = |b: usize| known.contains(&b) && cold[b >> 6] >> (b & 63) & 1 == 0;
+    let cx_cold: Vec<bool> = xs_sets
+        .iter()
+        .map(|set| {
+            !set.iter()
+                .any(|(byte, m)| (0..8).any(|i| m & (1u8 << i) != 0 && is_hot_bit(byte * 8 + i)))
+        })
+        .collect();
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: CARC_TIERS: {n_cold} of {n_all} four-state variables cold, {} of {} cx counters cold",
+            cx_cold.iter().filter(|c| **c).count(),
+            cx_cold.len()
+        );
+    }
+    let fuzz = fuzz_seed().is_some();
+    let mut names = vec![String::new(); nbits];
+    for (v, _) in crate::fast::qsplit_vars() {
+        if let Some(b) = crate::fast::xbit(v) {
+            names[b] = name_of(v);
+        }
+    }
+    for (v, _, _) in crate::fast::qarr_vars() {
+        if let Some(b) = crate::fast::xbit(v) {
+            names[b] = name_of(v);
+        }
+    }
+    let names = names
+        .iter()
+        .map(|n| format!("{n:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let words = cold
+        .iter()
+        .map(|w| format!("{w:#x}u64"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut t = String::new();
+    let _ = writeln!(t, "static TXC: [u64; {nw}] = [{words}];");
+    let _ = writeln!(t, "static TXN: [&str; {nbits}] = [{names}];");
+    // the rescan of a cold array whose (lazy) bit is still set: the G -> S test needs the bit to be exact
+    let mut rescan = String::new();
+    for (v, b, _) in &arrays {
+        let _ = writeln!(
+            rescan,
+            "    if s.xb[{}] & {:#x}u8 != 0 {{ let nz = xau{v}(s); xbp(s, {b}, nz); }}",
+            b >> 3,
+            1u32 << (b & 7)
+        );
+    }
+    let check = if xchk {
+        "    xb_check(s, \"tier\");\n"
+    } else {
+        ""
+    };
+    let fz = if fuzz {
+        "#[inline(never)]\nfn tier_fuzz(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if s.tier_s {\n        if x & 3 == 0 {\n            tier_clock(s);\n            s.tier_s = false;\n            s.tdeopt = false;\n            s.tsw[2] += 1;\n        }\n    } else if (x >> 8) & 3 != 3 {\n        tier_try(s);\n    }\n}\n\n#[inline(always)]\nfn tier_fz_mid(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if x & 31 == 0 {\n        s.tdeopt = true;\n    }\n}\n"
+            .replace("{tdi}", &tdi.to_string())
+    } else {
+        String::new()
+    };
+    let fz_call = if fuzz {
+        "    if s.tfz != 0 { tier_fuzz(s); }\n"
+    } else {
+        ""
+    };
+    let _ = write!(
+        t,
+        r#"#[inline(always)]
+fn tier_tsc() -> u64 {{
+    #[cfg(target_arch = "x86_64")]
+    {{
+        // SAFETY: `rdtsc` has no preconditions.
+        unsafe {{ core::arch::x86_64::_rdtsc() }}
+    }}
+    #[cfg(not(target_arch = "x86_64"))]
+    {{
+        0
+    }}
+}}
+
+#[inline(never)]
+fn tier_clock(s: &mut D{tdi}) {{
+    let t = tier_tsc();
+    if s.tlast != 0 {{
+        s.tts[s.tier_s as usize] += t.wrapping_sub(s.tlast);
+    }}
+    s.tlast = t;
+}}
+
+#[cold]
+#[inline(never)]
+fn tier_deopt(s: &mut D{tdi}) {{
+    tier_clock(s);
+    s.tdeopt = false;
+    s.tier_s = false;
+    s.tsw[1] += 1;
+    s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
+    s.tcnt = 0;
+}}
+
+#[inline(always)]
+fn tier_on(s: &mut D{tdi}) -> bool {{
+    if s.tdeopt {{
+        tier_deopt(s);
+    }}
+    s.tier_s
+}}
+
+#[inline(never)]
+fn tier_try(s: &mut D{tdi}) -> bool {{
+    s.tcnt = 0;
+{rescan}    let mut bad = 0u64;
+    for k in 0..{nw}usize {{
+        bad |= (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
+    }}
+    if bad != 0 {{
+        s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
+        return false;
+    }}
+    tier_clock(s);
+    s.tier_s = true;
+    s.tdeopt = false;
+    s.tsw[0] += 1;
+    s.tnext = s.tbase;
+{check}    true
+}}
+
+{fz}#[inline(always)]
+fn tier_pick(s: &mut D{tdi}) {{
+    if s.tdeopt {{
+        tier_deopt(s);
+    }}
+    s.tst[s.tier_s as usize] += 1;
+    if !s.tier_s {{
+        s.tcnt += 1;
+        if s.tcnt >= s.tnext {{
+            tier_try(s);
+        }}
+    }}
+{fz_call}}}
+
+fn tier_init(s: &mut D{tdi}) {{
+    // `CARC_TIER_EVERY=<n>`: try tier S every n static evaluations, no back-off (the tests)
+    if let Some(n) = std::env::var("CARC_TIER_EVERY").ok().and_then(|v| v.parse::<u32>().ok()) {{
+        s.tbase = n.max(1);
+        s.tmax = s.tbase;
+    }}
+    s.tnext = s.tbase;
+    s.tlast = tier_tsc();
+    if let Some(v) = std::env::var("CARC_TIER_FUZZ").ok().and_then(|v| v.parse::<u64>().ok()) {{
+        s.tfz = v.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    }}
+}}
+
+fn tier_report(s: &mut D{tdi}) {{
+    if std::env::var_os("CARC_TIER_STATS").is_none() {{
+        return;
+    }}
+    tier_clock(s);
+    eprintln!(
+        "carc-tier: G->S {{}} S->G deopt {{}} forced {{}}; static evals in G {{}} in S {{}}; tsc in G {{}} in S {{}}",
+        s.tsw[0], s.tsw[1], s.tsw[2], s.tst[0], s.tst[1], s.tts[0], s.tts[1]
+    );
+    let mut v: Vec<(u32, usize)> = s.tdb.iter().enumerate().filter(|(_, c)| **c != 0).map(|(b, c)| (*c, b)).collect();
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    for (c, b) in v.iter().take(12) {{
+        eprintln!("carc-tier: deopt by bit {{b}} {{}}: {{c}}", TXN.get(*b).copied().unwrap_or(""));
+    }}
+}}
+"#,
+        tdi = tdi,
+        nw = nw,
+        rescan = rescan,
+        check = check,
+        fz = fz,
+        fz_call = fz_call,
+    );
+    PLAN.with(|p| {
+        *p.borrow_mut() = Some(Plan {
+            nbits,
+            cold,
+            cx_cold,
+        })
+    });
+    t
+}
+
+/// The first line of `xflip`'s body: a cold bit that turns on in tier S asks for the switch to tier G.
+pub(crate) fn xflip_hook() -> &'static str {
+    if on() {
+        "    if on && s.tier_s && (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n        s.tdeopt = true;\n        s.tdb[b & 0x1ffff] += 1;\n    }\n"
+    } else {
+        ""
+    }
+}
+
+/// `(field lines, init lines)` of the state struct for the tier state.
+pub(crate) fn state_fields() -> (String, String) {
+    if !active() || !crate::fast::xb_present() || !crate::fast::xcount_on() {
+        return (String::new(), String::new());
+    }
+    (
+        "    pub tier_s: bool,\n    pub tdeopt: bool,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tpos: u32,\n    pub tdb: Vec<u32>,\n    pub tbase: u32,\n    pub tmax: u32,\n"
+            .to_string(),
+        "            tier_s: false,\n            tdeopt: false,\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tpos: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n"
+            .to_string(),
+    )
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the text pass
+
+/// What [`rewrite`] did.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stats {
+    pub(crate) clusters: usize,
+    pub(crate) cluster_twins: usize,
+    pub(crate) hot_clusters: usize,
+    pub(crate) callee_twins: usize,
+    pub(crate) walk_twins: usize,
+    pub(crate) arm_twins: usize,
+    pub(crate) guards_folded: usize,
+}
+
+/// One-line summary for the log.
+pub(crate) fn describe(st: &Stats) -> String {
+    format!(
+        "{} cluster twins of {} clusters ({} hot: slow sequence only), {} callee twins, {} dirty-walk twins, {} clocked-run twins, {} guards folded",
+        st.cluster_twins,
+        st.clusters,
+        st.hot_clusters,
+        st.callee_twins,
+        st.walk_twins,
+        st.arm_twins,
+        st.guards_folded
+    )
+}
+
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// The position just after the delimiter closing the one at `open` (`(`, `{`, `[`).
+fn close_of(b: &[u8], open: usize) -> Option<usize> {
+    let (o, c) = match b[open] {
+        b'(' => (b'(', b')'),
+        b'{' => (b'{', b'}'),
+        b'[' => (b'[', b']'),
+        _ => return None,
+    };
+    let mut depth = 0usize;
+    for (k, &x) in b.iter().enumerate().skip(open) {
+        if x == o {
+            depth += 1;
+        } else if x == c {
+            depth -= 1;
+            if depth == 0 {
+                return Some(k + 1);
+            }
+        }
+    }
+    None
+}
+
+/// Replace every `<prefix><digits><close>` of `src` by `f(digits)` when it returns `Some`.
+fn subst_numbered(
+    src: &str,
+    prefix: &str,
+    close: &str,
+    f: &dyn Fn(usize) -> Option<&'static str>,
+) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find(prefix) {
+        let after = &rest[i + prefix.len()..];
+        let d = after.bytes().take_while(u8::is_ascii_digit).count();
+        let boundary = i == 0 || !is_ident(rest.as_bytes()[i - 1]);
+        let n: Option<usize> = after[..d].parse().ok();
+        if d > 0 && after[d..].starts_with(close) && boundary {
+            let tail = &after[d + close.len()..];
+            // not a store target (`s.xb[3] ^= ..`, `s.cx[1] = ..`)
+            let t = tail.trim_start();
+            let store = (t.starts_with('=') && !t.starts_with("=="))
+                || t.starts_with("|=")
+                || t.starts_with("&=")
+                || t.starts_with("^=")
+                || t.starts_with("+=")
+                || t.starts_with("-=");
+            if let (Some(n), false) = (n, store)
+                && let Some(w) = f(n)
+            {
+                out.push_str(&rest[..i]);
+                out.push_str(w);
+                rest = tail;
+                continue;
+            }
+        }
+        out.push_str(&rest[..i + prefix.len()]);
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+impl Plan {
+    fn word8_cold(&self, w: usize) -> bool {
+        // byte `w` of the bitmap: bits 8w..8w+8. Bits past the bitmap never turn on.
+        (0..8).all(|i| {
+            let b = w * 8 + i;
+            b >= self.nbits || (self.cold[b >> 6] >> (b & 63)) & 1 != 0 || !self.named(b)
+        })
+    }
+    fn word64_cold(&self, w: usize) -> bool {
+        (0..64).all(|i| {
+            let b = w * 64 + i;
+            b >= self.nbits || (self.cold[b >> 6] >> (b & 63)) & 1 != 0 || !self.named(b)
+        })
+    }
+    fn bit_cold(&self, b: usize) -> bool {
+        b >= self.nbits || (self.cold[b >> 6] >> (b & 63)) & 1 != 0 || !self.named(b)
+    }
+    /// Does bit `b` name a variable? (a bit that does not never turns on)
+    fn named(&self, b: usize) -> bool {
+        NAMED.with(|n| n.borrow().contains(&b))
+    }
+}
+
+thread_local! {
+    static NAMED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+}
+
+fn set_named() {
+    let s: HashSet<usize> = crate::fast::qsplit_vars()
+        .iter()
+        .map(|(v, _)| *v)
+        .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+        .filter_map(crate::fast::xbit)
+        .collect();
+    NAMED.with(|n| *n.borrow_mut() = s);
+}
+
+/// The guards of cold bits as constants (see the module doc).
+fn subst(t: &str, p: &Plan) -> String {
+    let t = subst_numbered(t, "s.xb[", "]", &|w| p.word8_cold(w).then_some("0u8"));
+    let t = subst_numbered(&t, "carcilator_rt::native::quad::xbw(&s.xb, ", ")", &|w| {
+        p.word64_cold(w).then_some("0u64")
+    });
+    let t = subst_numbered(&t, "s.cx[", "]", &|k| {
+        p.cx_cold.get(k).copied().unwrap_or(false).then_some("0u8")
+    });
+    // `xbc(s, B)` of a cold bit: its bit is clear (tier S invariant), so it flips nothing and says no
+    subst_numbered(&t, "xbc(s, ", ")", &|b| p.bit_cold(b).then_some("false"))
+}
+
+// ---- a tiny evaluator for the guards that fold to constants --------------------------------------------------
+
+struct Ev<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl Ev<'_> {
+    fn ws(&mut self) {
+        while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+    fn eat(&mut self, s: &str) -> bool {
+        self.ws();
+        if self.b[self.i..].starts_with(s.as_bytes()) {
+            self.i += s.len();
+            true
+        } else {
+            false
+        }
+    }
+    fn peek_is(&mut self, s: &str) -> bool {
+        self.ws();
+        self.b[self.i..].starts_with(s.as_bytes())
+    }
+    fn or(&mut self) -> Option<u64> {
+        let mut v = self.and()?;
+        loop {
+            if self.peek_is("||") {
+                self.eat("||");
+                let r = self.and()?;
+                v = u64::from(v != 0 || r != 0);
+            } else {
+                return Some(v);
+            }
+        }
+    }
+    fn and(&mut self) -> Option<u64> {
+        let mut v = self.cmp()?;
+        loop {
+            if self.peek_is("&&") {
+                self.eat("&&");
+                let r = self.cmp()?;
+                v = u64::from(v != 0 && r != 0);
+            } else {
+                return Some(v);
+            }
+        }
+    }
+    fn cmp(&mut self) -> Option<u64> {
+        let v = self.bitor()?;
+        if self.peek_is("!=") {
+            self.eat("!=");
+            let r = self.bitor()?;
+            return Some(u64::from(v != r));
+        }
+        if self.peek_is("==") {
+            self.eat("==");
+            let r = self.bitor()?;
+            return Some(u64::from(v == r));
+        }
+        Some(v)
+    }
+    fn bitor(&mut self) -> Option<u64> {
+        let mut v = self.bitxor()?;
+        loop {
+            self.ws();
+            if self.peek_is("|") && !self.peek_is("||") {
+                self.eat("|");
+                v |= self.bitxor()?;
+            } else {
+                return Some(v);
+            }
+        }
+    }
+    fn bitxor(&mut self) -> Option<u64> {
+        let mut v = self.bitand()?;
+        while self.peek_is("^") {
+            self.eat("^");
+            v ^= self.bitand()?;
+        }
+        Some(v)
+    }
+    fn bitand(&mut self) -> Option<u64> {
+        let mut v = self.unary()?;
+        loop {
+            if self.peek_is("&") && !self.peek_is("&&") {
+                self.eat("&");
+                v &= self.unary()?;
+            } else {
+                return Some(v);
+            }
+        }
+    }
+    fn unary(&mut self) -> Option<u64> {
+        if self.peek_is("!") && !self.peek_is("!=") {
+            self.eat("!");
+            let v = self.unary()?;
+            return Some(u64::from(v == 0));
+        }
+        let mut v = self.atom()?;
+        loop {
+            if self.peek_is("as ") || self.peek_is("as(") {
+                self.eat("as");
+                self.ws();
+                let s = self.i;
+                while self.i < self.b.len() && is_ident(self.b[self.i]) {
+                    self.i += 1;
+                }
+                let ty = std::str::from_utf8(&self.b[s..self.i]).ok()?;
+                v = match ty {
+                    "u8" | "i8" => v & 0xff,
+                    "u16" | "i16" => v & 0xffff,
+                    "u32" | "i32" => v & 0xffff_ffff,
+                    "u64" | "usize" | "i64" | "isize" => v,
+                    "bool" => return None,
+                    _ => return None,
+                };
+            } else {
+                return Some(v);
+            }
+        }
+    }
+    fn atom(&mut self) -> Option<u64> {
+        self.ws();
+        if self.i >= self.b.len() {
+            return None;
+        }
+        let c = self.b[self.i];
+        if c == b'(' {
+            self.i += 1;
+            let v = self.or()?;
+            if !self.eat(")") {
+                return None;
+            }
+            return Some(v);
+        }
+        if c.is_ascii_digit() {
+            let s = self.i;
+            let hex = self.b[self.i..].starts_with(b"0x");
+            if hex {
+                self.i += 2;
+                while self.i < self.b.len()
+                    && (self.b[self.i].is_ascii_hexdigit() || self.b[self.i] == b'_')
+                {
+                    // a type suffix starts with `u`/`i`, which is no hex digit
+                    self.i += 1;
+                }
+            } else {
+                while self.i < self.b.len()
+                    && (self.b[self.i].is_ascii_digit() || self.b[self.i] == b'_')
+                {
+                    self.i += 1;
+                }
+            }
+            let digits: String = std::str::from_utf8(&self.b[s..self.i])
+                .ok()?
+                .chars()
+                .filter(|c| *c != '_')
+                .collect();
+            let v = if hex {
+                u64::from_str_radix(&digits[2..], 16).ok()?
+            } else {
+                digits.parse::<u64>().ok()?
+            };
+            // type suffix
+            let s2 = self.i;
+            while self.i < self.b.len() && is_ident(self.b[self.i]) {
+                self.i += 1;
+            }
+            let suf = std::str::from_utf8(&self.b[s2..self.i]).ok()?;
+            return match suf {
+                "" | "u64" | "usize" | "u128" | "i64" => Some(v),
+                "u8" | "i8" => Some(v & 0xff),
+                "u16" | "i16" => Some(v & 0xffff),
+                "u32" | "i32" => Some(v & 0xffff_ffff),
+                _ => None,
+            };
+        }
+        for w in [
+            "carcilator_rt::native::quad::xl(",
+            "carcilator_rt::native::quad::xh(",
+        ] {
+            if self.b[self.i..].starts_with(w.as_bytes()) {
+                self.i += w.len();
+                let v = self.or()?;
+                if !self.eat(")") {
+                    return None;
+                }
+                return Some(v);
+            }
+        }
+        for (w, v) in [("true", 1u64), ("false", 0u64)] {
+            if self.b[self.i..].starts_with(w.as_bytes())
+                && !self.b.get(self.i + w.len()).is_some_and(|c| is_ident(*c))
+            {
+                self.i += w.len();
+                return Some(v);
+            }
+        }
+        None
+    }
+}
+
+/// The value of the guard expression `g` when it is a constant of the forms the substitution makes.
+fn const_guard(g: &str) -> Option<bool> {
+    let mut e = Ev {
+        b: g.as_bytes(),
+        i: 0,
+    };
+    let v = e.or()?;
+    e.ws();
+    (e.i == e.b.len()).then_some(v != 0)
+}
+
+/// `if carcilator_rt::native::quad::xl(G) { A } else { B }` whose `G` is a constant becomes the branch taken (recursively).
+fn fold(t: &str, n: &mut usize) -> String {
+    const PS: [&str; 2] = [
+        "if carcilator_rt::native::quad::xl(",
+        "if carcilator_rt::native::quad::xh(",
+    ];
+    let b = t.as_bytes();
+    let mut out = String::with_capacity(t.len());
+    let mut pos = 0usize;
+    loop {
+        let found = PS
+            .iter()
+            .filter_map(|p| t[pos..].find(p).map(|i| (pos + i, p.len())))
+            .min();
+        let Some((i, plen)) = found else {
+            break;
+        };
+        let boundary = i == 0 || !is_ident(b[i - 1]);
+        let gopen = i + plen - 1;
+        let folded = (|| {
+            if !boundary {
+                return None;
+            }
+            let gend = close_of(b, gopen)?;
+            let v = const_guard(&t[gopen + 1..gend - 1])?;
+            let rest = &t[gend..];
+            let a0 = gend + rest.find('{')?;
+            if !t[gend..a0].trim().is_empty() {
+                return None;
+            }
+            let a1 = close_of(b, a0)?;
+            let tail = &t[a1..];
+            let tt = tail.trim_start();
+            if let Some(e) = tt.strip_prefix("else") {
+                let e = e.trim_start();
+                if !e.starts_with('{') {
+                    return None; // `else if`
+                }
+                let off = a1 + (tail.len() - tt.len()) + 4;
+                let b0 = off + t[off..].find('{')?;
+                if !t[off..b0].trim().is_empty() {
+                    return None;
+                }
+                let b1 = close_of(b, b0)?;
+                Some(if v {
+                    (a0, b1, &t[a0 + 1..a1 - 1])
+                } else {
+                    (a0, b1, &t[b0 + 1..b1 - 1])
+                })
+            } else if v {
+                Some((a0, a1, &t[a0 + 1..a1 - 1]))
+            } else {
+                Some((a0, a1, ""))
+            }
+        })();
+        match folded {
+            Some((_a0, end, inner)) => {
+                out.push_str(&t[pos..i]);
+                out.push_str("{ ");
+                out.push_str(&fold(inner, n));
+                out.push_str(" }");
+                *n += 1;
+                pos = end;
+            }
+            None => {
+                out.push_str(&t[pos..i + 2]);
+                pos = i + 2;
+            }
+        }
+    }
+    out.push_str(&t[pos..]);
+    out
+}
+
+/// Can the text make an unknown bit (a four-state body, a slow sequence, a bail, a store of an unknown plane)? A twin that
+/// can may not use the cold constants: once an X is made into a cold variable in the middle of the function the constants
+/// (and the compare that sees no unknown plane) are wrong for the rest of it. Such a function stays tier G's text.
+fn can_x(t: &str) -> bool {
+    if t.contains("bail") || t.contains("xbp(") || t.contains("xflip(") {
+        return true;
+    }
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if (b[i].is_ascii_alphabetic() || b[i] == b'_') && (i == 0 || !is_ident(b[i - 1])) {
+            let s = i;
+            while i < b.len() && is_ident(b[i]) {
+                i += 1;
+            }
+            if i < b.len() && b[i] == b'(' {
+                let n = &t[s..i];
+                if n.ends_with("_s")
+                    || n.ends_with("_qn")
+                    || n.ends_with("_qx")
+                    || n.ends_with("_qc")
+                    || n.ends_with("_q")
+                    || n.starts_with("shs")
+                    || (n.starts_with("dc") && n.ends_with("_x"))
+                {
+                    return true;
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A cluster whose guard is still live after the substitution reads or writes a hot variable: it keeps its slow sequence
+/// only (the four-state path runs for every input, known or not, exactly: it tests per unit what it needs). This is the one
+/// function per hot cluster that a lighter plane body replaces (`CARC_TIER_HOT=slow`; the default keeps the guarded dual form).
+fn slow_only(t: &str, n: &mut usize) -> String {
+    // measured: the slow-only form is 14 % slower than the dual form on Vortex saxpy while the plane bodies keep `xb` exact
+    // (`docs/spikes/v10-tiers.md`): opt-in with `CARC_TIER_HOT=slow`
+    if !std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "slow") {
+        return t.to_string();
+    }
+    const PS: [&str; 2] = [
+        "if carcilator_rt::native::quad::xl(",
+        "if carcilator_rt::native::quad::xh(",
+    ];
+    let b = t.as_bytes();
+    let Some((i, plen)) = PS
+        .iter()
+        .filter_map(|p| t.find(p).map(|i| (i, p.len())))
+        .min()
+    else {
+        return t.to_string();
+    };
+    let gopen = i + plen - 1;
+    let Some(gend) = close_of(b, gopen) else {
+        return t.to_string();
+    };
+    let g = &t[gopen + 1..gend - 1];
+    // the cluster guard tests its counters of set bitmap bits
+    if !g.contains("s.cx[") {
+        return t.to_string();
+    }
+    let ok = (|| {
+        let a0 = gend + t[gend..].find('{')?;
+        if !t[gend..a0].trim().is_empty() {
+            return None;
+        }
+        let a1 = close_of(b, a0)?;
+        let tail = &t[a1..];
+        let tt = tail.trim_start();
+        let e = tt.strip_prefix("else")?;
+        let off = a1 + (tail.len() - tt.len()) + 4;
+        let b0 = off + t[off..].find('{')?;
+        if !e.trim_start().starts_with('{') || !t[off..b0].trim().is_empty() {
+            return None;
+        }
+        let b1 = close_of(b, b0)?;
+        Some((a0, a1, b1))
+    })();
+    let Some((a0, a1, b1)) = ok else {
+        return t.to_string();
+    };
+    *n += 1;
+    format!("{}{{ {} }}{}", &t[..i], &t[a0 + 1..a1 - 1], &t[b1..])
+}
+
+/// One function item of the source: attribute lines + head + body.
+struct Item {
+    /// Byte offset of the first attribute line (or of the head).
+    start: usize,
+    /// Byte offset just after the closing brace of the body.
+    end: usize,
+    name: String,
+}
+
+fn fn_name(line: &str) -> Option<&str> {
+    let l = line
+        .strip_prefix("pub(crate) ")
+        .or_else(|| line.strip_prefix("pub "))
+        .unwrap_or(line);
+    let r = l.strip_prefix("fn ")?;
+    let e = r.bytes().take_while(|&c| is_ident(c)).count();
+    (e > 0 && r[e..].starts_with('(')).then_some(&r[..e])
+}
+
+/// The function items whose name `keep` accepts, in source order.
+fn items(src: &str, keep: &dyn Fn(&str) -> bool) -> Vec<Item> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut off = 0usize;
+    let mut attr_start: Option<usize> = None;
+    for line in src.split_inclusive('\n') {
+        let l = line.trim_end_matches('\n');
+        if l.starts_with("#[") {
+            if attr_start.is_none() {
+                attr_start = Some(off);
+            }
+        } else {
+            if let Some(nm) = fn_name(l)
+                && keep(nm)
+            {
+                // the head's `{`: the first one after the parameter list's closing parenthesis
+                let p = off + l.find('(').unwrap_or(0);
+                if let Some(pe) = close_of(b, p)
+                    && let Some(o) = src[pe..].find('{')
+                    && let Some(end) = close_of(b, pe + o)
+                {
+                    out.push(Item {
+                        start: attr_start.unwrap_or(off),
+                        end,
+                        name: nm.to_string(),
+                    });
+                }
+            }
+            attr_start = None;
+        }
+        off += line.len();
+    }
+    out
+}
+
+fn num_of(name: &str, prefix: &str) -> Option<usize> {
+    let r = name.strip_prefix(prefix)?;
+    (!r.is_empty() && r.bytes().all(|c| c.is_ascii_digit())).then(|| r.parse().ok())?
+}
+
+/// Names a cluster/arm twin may call whose twins are cold too (the fast bodies and the out-of-line arms).
+fn is_callee(name: &str) -> bool {
+    num_of(name, "cra").is_some()
+        || num_of(name, "fast").is_some()
+        || name
+            .strip_prefix('u')
+            .and_then(|r| r.strip_suffix("_f"))
+            .is_some_and(|r| {
+                let mut it = r.splitn(2, '_');
+                matches!((it.next(), it.next()), (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit()))
+            })
+}
+
+/// `name(` calls of `t` whose callee satisfies `is_callee`, as (start, end of the name).
+fn calls(t: &str) -> Vec<(usize, usize)> {
+    let b = t.as_bytes();
+    let mut v = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if (b[i].is_ascii_alphabetic() || b[i] == b'_') && (i == 0 || !is_ident(b[i - 1])) {
+            let s = i;
+            while i < b.len() && is_ident(b[i]) {
+                i += 1;
+            }
+            if i < b.len() && b[i] == b'(' && is_callee(&t[s..i]) {
+                v.push((s, i));
+            }
+            continue;
+        }
+        i += 1;
+    }
+    v
+}
+
+fn rename_head(item: &str, from: &str, to: &str) -> String {
+    // the first occurrence of `fn <from>(`
+    let pat = format!("fn {from}(");
+    match item.find(&pat) {
+        Some(i) => format!("{}fn {to}({}", &item[..i], &item[i + pat.len()..]),
+        None => item.to_string(),
+    }
+}
+
+/// The twin pass over the finished source `src`.
+pub(crate) fn rewrite(src: &str) -> (String, Stats) {
+    let mut st = Stats::default();
+    let plan = PLAN.with(|p| p.borrow_mut().take());
+    let Some(plan) = plan else {
+        return (src.to_string(), st);
+    };
+    set_named();
+    let its = items(src, &|nm| {
+        num_of(nm, "dc").is_some()
+            || num_of(nm, "dw").is_some()
+            || num_of(nm, "crun").is_some()
+            || is_callee(nm)
+    });
+    let by_name: HashMap<&str, &Item> = its.iter().map(|i| (i.name.as_str(), i)).collect();
+    let text = |it: &Item| &src[it.start..it.end];
+    let fuzz = fuzz_seed().is_some();
+
+    // twin of a callee (memoised): Some(twin name) when its text changes
+    let mut callee_twin: HashMap<String, Option<String>> = HashMap::new();
+    let mut twin_text: Vec<String> = Vec::new();
+    let mut folded = 0usize;
+
+    // `t` with every callee that has a changed twin renamed
+    #[allow(clippy::too_many_arguments)]
+    fn rewire(
+        t: &str,
+        by_name: &HashMap<&str, &Item>,
+        src: &str,
+        plan: &Plan,
+        memo: &mut HashMap<String, Option<String>>,
+        out: &mut Vec<String>,
+        folded: &mut usize,
+        depth: usize,
+    ) -> String {
+        let cs = calls(t);
+        let mut r = String::with_capacity(t.len());
+        let mut last = 0;
+        for (s, e) in cs {
+            let nm = &t[s..e];
+            if depth > 6 {
+                continue;
+            }
+            let tw = if let Some(x) = memo.get(nm) {
+                x.clone()
+            } else {
+                memo.insert(nm.to_string(), None); // (recursion guard)
+                let res = by_name.get(nm).and_then(|it| {
+                    let orig = &src[it.start..it.end];
+                    let body = subst(orig, plan);
+                    let body = rewire(&body, by_name, src, plan, memo, out, folded, depth + 1);
+                    let body = fold(&body, folded);
+                    if body == *orig || can_x(&body) {
+                        return None;
+                    }
+                    let tn = format!("{nm}_t");
+                    out.push(rename_head(&body, nm, &tn));
+                    Some(tn)
+                });
+                memo.insert(nm.to_string(), res.clone());
+                res
+            };
+            if let Some(tn) = tw {
+                r.push_str(&t[last..s]);
+                r.push_str(&tn);
+                last = e;
+            }
+        }
+        r.push_str(&t[last..]);
+        r
+    }
+
+    // 1. cluster twins
+    let mut cl_twin: HashMap<usize, String> = HashMap::new();
+    for it in &its {
+        let Some(c) = num_of(&it.name, "dc") else {
+            continue;
+        };
+        st.clusters += 1;
+        let orig = text(it);
+        let body = subst(orig, &plan);
+        let body = rewire(
+            &body,
+            &by_name,
+            src,
+            &plan,
+            &mut callee_twin,
+            &mut twin_text,
+            &mut folded,
+            0,
+        );
+        let body = fold(&body, &mut folded);
+        let body = if can_x(&body) {
+            // a hot cluster: tier G's own text, its slow sequence only (no constants: it makes X)
+            slow_only(orig, &mut st.hot_clusters)
+        } else {
+            body
+        };
+        if body == orig {
+            continue;
+        }
+        let tn = format!("{}_t", it.name);
+        twin_text.push(rename_head(&body, &it.name, &tn));
+        cl_twin.insert(c, tn);
+        st.cluster_twins += 1;
+    }
+    // 2. dirty walks and clocked runs
+    let mut walk_names: HashMap<String, String> = HashMap::new();
+    let mut run_names: HashMap<String, String> = HashMap::new();
+    let tab_re = |w: usize| format!("DT{w}");
+    for it in &its {
+        if let Some(w) = num_of(&it.name, "dw") {
+            let orig = text(it);
+            let mut t = orig.to_string();
+            // each cluster call is followed by the deopt test
+            let mut out = String::with_capacity(t.len() + 256);
+            let b = t.as_bytes();
+            let mut i = 0usize;
+            let mut last = 0usize;
+            while i < b.len() {
+                let at_ident = (b[i].is_ascii_alphabetic()) && (i == 0 || !is_ident(b[i - 1]));
+                if !at_ident {
+                    i += 1;
+                    continue;
+                }
+                let s = i;
+                while i < b.len() && is_ident(b[i]) {
+                    i += 1;
+                }
+                let nm = &t[s..i];
+                // `dc<N>(s, k)`: the twin while tier S runs, the cluster of tier G once a deopt is pending (the pass goes on in
+                // the same order, so nothing is visited twice or early)
+                if let Some(c) = num_of(nm, "dc")
+                    && t[i..].starts_with("(s, k)")
+                {
+                    if let Some(tw) = cl_twin.get(&c) {
+                        out.push_str(&t[last..s]);
+                        let _ = write!(
+                            out,
+                            "{{ {}if s.tdeopt {{ {nm}(s, k); }} else {{ {tw}(s, k); }} }}",
+                            fz_mid(fuzz)
+                        );
+                        last = i + "(s, k)".len();
+                    }
+                    i += "(s, k)".len();
+                    continue;
+                }
+                // `DT<W>[b](s, k)`: the table of this word, twinned below
+                if nm == tab_re(w)
+                    && t[i..].starts_with('[')
+                    && let Some(e) = close_of(b, i)
+                    && t[e..].starts_with("(s, k)")
+                {
+                    out.push_str(&t[last..s]);
+                    let _ = write!(
+                        out,
+                        "{{ {}if s.tdeopt {{ DT{w}{idx}(s, k); }} else {{ DT{w}_t{idx}(s, k); }} }}",
+                        fz_mid(fuzz),
+                        idx = &t[i..e]
+                    );
+                    last = e + "(s, k)".len();
+                    i = last;
+                    continue;
+                }
+            }
+            out.push_str(&t[last..]);
+            t = out;
+            let tn = format!("dw{w}_t");
+            let mut tw = rename_head(&t, &it.name, &tn);
+            // the table of the word
+            let tname = tab_re(w);
+            let decl = format!("static {tname}: ");
+            if let Some(di) = src.find(&decl) {
+                let de = di + src[di..].find(";\n").map_or(0, |x| x + 2);
+                let mut d = src[di..de].replacen(&tname, &format!("{tname}_t"), 1);
+                // names of clusters in the table
+                for (c, tn2) in &cl_twin {
+                    d = d.replace(&format!("dc{c}, "), &format!("{tn2}, "));
+                }
+                tw = format!("{d}{tw}");
+            }
+            twin_text.push(tw);
+            walk_names.insert(it.name.clone(), tn);
+            st.walk_twins += 1;
+        } else if num_of(&it.name, "crun").is_some() {
+            let orig = text(it);
+            // the arms of the loop's `match b { N => { .. } .. }` one by one: an arm that cannot make X takes the constants
+            let Some(mi) = orig.find("match b {") else {
+                continue;
+            };
+            let open = mi + "match b ".len();
+            let Some(me) = close_of(orig.as_bytes(), open) else {
+                continue;
+            };
+            let ob = orig.as_bytes();
+            let mut arms_out = String::with_capacity(orig.len());
+            let mut p = open + 1;
+            arms_out.push_str(&orig[..p]);
+            let mut changed_arms = 0usize;
+            while p < me - 1 {
+                // `<pat> => { .. }` (and an optional comma)
+                let Some(ar) = orig[p..me - 1].find("=>") else {
+                    break;
+                };
+                let a0 = p + ar + 2;
+                let Some(bo) = orig[a0..me - 1].find('{').map(|x| a0 + x) else {
+                    break;
+                };
+                if !orig[a0..bo].trim().is_empty() {
+                    break;
+                }
+                let Some(be) = close_of(ob, bo) else { break };
+                arms_out.push_str(&orig[p..bo]);
+                let arm = &orig[bo..be];
+                let t = subst(arm, &plan);
+                let t = rewire(
+                    &t,
+                    &by_name,
+                    src,
+                    &plan,
+                    &mut callee_twin,
+                    &mut twin_text,
+                    &mut folded,
+                    0,
+                );
+                let t = fold(&t, &mut folded);
+                if !can_x(&t) && t != arm {
+                    arms_out.push_str(&t);
+                    changed_arms += 1;
+                } else {
+                    arms_out.push_str(arm);
+                }
+                p = be;
+            }
+            arms_out.push_str(&orig[p..]);
+            if changed_arms == 0 {
+                continue;
+            }
+            let mut body = arms_out;
+            let mi2 = body.find("match b {").unwrap_or(0);
+            let me2 = close_of(body.as_bytes(), mi2 + "match b ".len()).unwrap_or(body.len());
+            body.insert_str(
+                me2,
+                &format!(
+                    "\n        {}if s.tdeopt {{ s.tpos = if b < 63 {{ b + 1 }} else {{ 64 }}; return; }}",
+                    fz_mid(fuzz)
+                ),
+            );
+            let tn = format!("{}_t", it.name);
+            twin_text.push(rename_head(&body, &it.name, &tn));
+            run_names.insert(it.name.clone(), tn);
+            st.arm_twins += 1;
+        }
+    }
+    st.callee_twins = callee_twin.values().filter(|v| v.is_some()).count();
+    st.guards_folded = folded;
+    if walk_names.is_empty() && run_names.is_empty() {
+        return (src.to_string(), st);
+    }
+
+    // 3. the dispatch at every call site of a walker / clocked run outside the walkers themselves
+    let mut skip: Vec<(usize, usize)> = its
+        .iter()
+        .filter(|i| num_of(&i.name, "dw").is_some() || num_of(&i.name, "crun").is_some())
+        .map(|i| (i.start, i.end))
+        .collect();
+    skip.sort_unstable();
+    let in_skip = |p: usize| {
+        skip.binary_search_by(|(s, e)| {
+            if p < *s {
+                std::cmp::Ordering::Greater
+            } else if p >= *e {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+    };
+    let b = src.as_bytes();
+    let mut out =
+        String::with_capacity(src.len() + twin_text.iter().map(String::len).sum::<usize>() + 4096);
+    let mut last = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        // call sites start at an identifier
+        if !(b[i].is_ascii_alphabetic() && (i == 0 || !is_ident(b[i - 1]))) {
+            i += 1;
+            continue;
+        }
+        let s = i;
+        while i < b.len() && is_ident(b[i]) {
+            i += 1;
+        }
+        let nm = &src[s..i];
+        let is_dw = walk_names.contains_key(nm);
+        let is_run = run_names.contains_key(nm);
+        if !(is_dw || is_run) || b.get(i) != Some(&b'(') || in_skip(s) {
+            continue;
+        }
+        // a call, not the definition head (`fn dw0(`)
+        if src[..s].ends_with("fn ") {
+            continue;
+        }
+        let Some(e) = close_of(b, i) else { continue };
+        if !src[e..].starts_with(';') {
+            continue;
+        }
+        let args = &src[i..e];
+        out.push_str(&src[last..s]);
+        if is_dw {
+            let tn = &walk_names[nm];
+            let _ = write!(
+                out,
+                "{{ if tier_on(s) {{ {tn}{args}; if s.tdeopt {{ tier_deopt(s); }} }} else {{ {nm}{args}; }} }}"
+            );
+        } else {
+            let tn = &run_names[nm];
+            let _ = write!(
+                out,
+                "{{ if tier_on(s) {{ {tn}{args}; if s.tdeopt {{ tier_deopt(s); if s.tpos < 64 {{ {nm}{args}; }} else {{ s.tpos = 0; }} }} }} else {{ {nm}{args}; }} }}"
+            );
+        }
+        last = e + 1;
+        i = last;
+    }
+    out.push_str(&src[last..]);
+    // the G run of the clocked arms resumes where the twin stopped (`s.tpos`)
+    for w in run_names.keys() {
+        let head = format!("fn {w}(s: &mut");
+        if let Some(h) = out.find(&head)
+            && let Some(p) = out[h..].find("let mut pos = 0u32;")
+            && p < 2000
+        {
+            out.replace_range(
+                h + p..h + p + "let mut pos = 0u32;".len(),
+                "let mut pos = std::mem::take(&mut s.tpos);",
+            );
+        }
+    }
+    // 4. entry points: the tier decision at the start of every static evaluation, the state at construction, the report
+    out = insert_after_line(
+        &out,
+        "pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {",
+        "    let s = &mut w.sd;",
+        "    tier_pick(s);",
+    );
+    out = insert_after_line(
+        &out,
+        "fn make(mut ctx: Context) -> (Kernel<World>, World) {",
+        "    let mut w = World::new();",
+        "    tier_init(&mut w.sd);",
+    );
+    out = insert_after_line(
+        &out,
+        "fn real_main() -> i32 {",
+        "    let exit = run_kernel(&mut k, &mut w);",
+        "    tier_report(&mut w.sd);",
+    );
+    out.push('\n');
+    for t in twin_text {
+        out.push_str(&t);
+        out.push_str("\n\n");
+    }
+    (out, st)
+}
+
+/// The fuzzer's forced mid-pass deopt (generation-time `CARC_TIER_FUZZ`).
+fn fz_mid(fuzz: bool) -> &'static str {
+    if fuzz { "tier_fz_mid(s); " } else { "" }
+}
+
+/// Insert `new` (a line) after the first line equal to `anchor` that follows the line `head`.
+fn insert_after_line(src: &str, head: &str, anchor: &str, new: &str) -> String {
+    let Some(h) = src.find(head) else {
+        return src.to_string();
+    };
+    let Some(a) = src[h..].find(&format!("\n{anchor}\n")) else {
+        return src.to_string();
+    };
+    let at = h + a + 1 + anchor.len() + 1;
+    let mut s = String::with_capacity(src.len() + new.len() + 1);
+    s.push_str(&src[..at]);
+    s.push_str(new);
+    s.push('\n');
+    s.push_str(&src[at..]);
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(cold: &[usize], cx_cold: &[bool]) -> Plan {
+        let mut w = vec![0u64; 1];
+        for b in cold {
+            w[b >> 6] |= 1u64 << (b & 63);
+        }
+        NAMED.with(|n| *n.borrow_mut() = (0..64).collect());
+        Plan {
+            nbits: 64,
+            cold: w,
+            cx_cold: cx_cold.to_vec(),
+        }
+    }
+
+    #[test]
+    fn guards_of_cold_bits_are_constants() {
+        // bits 0..8 cold, bit 9 hot
+        let p = plan(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 10], &[true, false]);
+        let t = subst(
+            "a s.xb[0] b s.xb[1] c s.cx[0] d s.cx[1] e xbc(s, 3) f xbc(s, 9) g s.xb[0] ^= 1;",
+            &p,
+        );
+        assert!(
+            t.contains("a 0u8 b s.xb[1] c 0u8 d s.cx[1] e false f xbc(s, 9) g s.xb[0] ^= 1;"),
+            "{t}"
+        );
+        let t = subst("x carcilator_rt::native::quad::xbw(&s.xb, 0) y", &p);
+        assert!(t.contains("s.xb, 0"), "{t}"); // word 0 holds the hot bit 9
+    }
+
+    #[test]
+    fn constant_guards_fold() {
+        let mut n = 0;
+        let t = "x; if carcilator_rt::native::quad::xl(((0u8 as u64)) != 0) { SLOW } else { FAST } y; if carcilator_rt::native::quad::xl(((s.cx[1] as u64)) != 0) { A } else { B }";
+        let r = fold(t, &mut n);
+        assert_eq!(n, 1);
+        assert!(r.contains("{  FAST  }") && !r.contains("SLOW"), "{r}");
+        assert!(r.contains("A } else { B"), "{r}");
+        let r = fold(
+            "if carcilator_rt::native::quad::xl((0u64 | 0x8) != 0) { T }",
+            &mut n,
+        );
+        assert!(r.contains("{  T  }"), "{r}");
+        let r = fold(
+            "if carcilator_rt::native::quad::xl(xo1 | (((0u8 as u64)) != 0)) { T } else { E }",
+            &mut n,
+        );
+        assert!(r.contains("xl(xo1"), "variables do not fold: {r}");
+    }
+
+    #[test]
+    fn a_live_cluster_guard_keeps_its_slow_sequence_only() {
+        let mut n = 0;
+        let t = "{ let a = 1; if carcilator_rt::native::quad::xl(((s.cx[3] as u64)) != 0) { SLOW { x } } else { FAST } tail }";
+        let r = slow_only(t, &mut n);
+        assert_eq!(n, 1);
+        assert_eq!(r, "{ let a = 1; {  SLOW { x }  } tail }");
+        // a guard that is not a counter test stays
+        let u = "if carcilator_rt::native::quad::xl(xo1) { A } else { B }";
+        assert_eq!(slow_only(u, &mut n), u);
+    }
+
+    #[test]
+    fn twins_and_dispatch() {
+        let p = plan(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], &[true]);
+        PLAN.with(|c| *c.borrow_mut() = Some(p));
+        let src = "\
+#[inline(never)]
+fn dc0(s: &mut D0, k: &mut Kernel<World>) { if carcilator_rt::native::quad::xl(((s.cx[0] as u64)) != 0) { SLOW } else { FAST } }
+#[inline(never)]
+fn dc1(s: &mut D0, k: &mut Kernel<World>) { PLAIN }
+#[inline(never)]
+fn dw0(s: &mut D0, k: &mut Kernel<World>) {
+    while s.dm[0] != 0 {
+        if s.dm[0] & 0x1u64 != 0 { s.dm[0] &= !0x1u64; dc0(s, k); }
+        if s.dm[0] & 0x2u64 != 0 { s.dm[0] &= !0x2u64; dc1(s, k); }
+    }
+}
+#[inline(never)]
+fn run_dirty_go(s: &mut D0, k: &mut Kernel<World>) {
+    loop { if s.dm[0] != 0 { dw0(s, k); } break; }
+}
+pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {
+    k.x();
+    let s = &mut w.sd;
+    go();
+}
+";
+        let (t, st) = rewrite(src);
+        assert_eq!(
+            (st.clusters, st.cluster_twins, st.walk_twins),
+            (2, 1, 1),
+            "{t}"
+        );
+        assert!(t.contains("fn dc0_t("), "{t}");
+        let dc0t = t.lines().find(|l| l.contains("fn dc0_t(")).unwrap();
+        assert!(dc0t.contains("FAST") && !dc0t.contains("SLOW"), "{dc0t}");
+        assert!(
+            t.contains("{ if s.tdeopt { dc0(s, k); } else { dc0_t(s, k); } }"),
+            "{t}"
+        );
+        assert!(t.contains("dc1(s, k); }"), "{t}");
+        assert!(
+            t.contains(
+                "if tier_on(s) { dw0_t(s, k); if s.tdeopt { tier_deopt(s); } } else { dw0(s, k); }"
+            ),
+            "{t}"
+        );
+        assert!(t.contains("let s = &mut w.sd;\n    tier_pick(s);"), "{t}");
+    }
+}

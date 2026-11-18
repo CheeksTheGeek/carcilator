@@ -272,6 +272,12 @@ mod native_run {
             .output()
             .unwrap_or_else(|e| panic!("{name}: run {}: {e}", exe.display()));
         LAST_ERR.with(|c| *c.borrow_mut() = String::from_utf8_lossy(&out.stderr).into_owned());
+        // lane v10-tiers: `CARC_TIER_STATS=1` prints the tier switches of every run
+        for l in String::from_utf8_lossy(&out.stderr).lines() {
+            if l.starts_with("carc-tier:") {
+                eprintln!("{name}: {l}");
+            }
+        }
         let text: String = String::from_utf8_lossy(&out.stdout)
             .split_inclusive('\n')
             .filter(|l| !(l.starts_with("- S i m u l a t i o n") || l.starts_with("- Verilator: ")))

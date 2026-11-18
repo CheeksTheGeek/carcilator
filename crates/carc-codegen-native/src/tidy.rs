@@ -80,6 +80,11 @@ pub(crate) fn tidy_parens(src: &str) -> String {
     } else {
         drop_dead_const_lets(&base)
     };
+    let base = if std::env::var_os("CARC_KEEP_UNUSED_PARAMS").is_some() {
+        base
+    } else {
+        underscore_unused_params(&base)
+    };
     if std::env::var_os("CARC_NO_PAREN_STRIP").is_some() {
         return base;
     }
@@ -190,6 +195,129 @@ pub(crate) fn drop_dead_const_lets(src: &str) -> String {
             }
             out.push_str(l);
         }
+    }
+    out
+}
+
+/// Does the identifier `name` occur in `text` as a whole token (not a field `.name`, not part of a longer identifier)?
+/// Counts every occurrence; a name inside a string literal counts too (the safe direction: it only keeps a rename away).
+fn ident_count(text: &str, name: &str) -> usize {
+    let (b, n) = (text.as_bytes(), name.as_bytes());
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut count = 0;
+    let mut from = 0;
+    while let Some(off) = text[from..].find(name) {
+        let i = from + off;
+        let end = i + n.len();
+        // `x.name` is a field, `0..name` (a range) is the variable
+        let field = i > 0 && b[i - 1] == b'.' && !(i > 1 && b[i - 2] == b'.');
+        if (i == 0 || !(word(b[i - 1]) || field)) && !b.get(end).is_some_and(|&c| word(c)) {
+            count += 1;
+        }
+        from = end;
+    }
+    count
+}
+
+/// Rename a function parameter nothing in the function names (`k: &mut Kernel<World>` of the 1 400 slow sequences and
+/// clocked arms of VeeR-EH1, which take it for a uniform signature) to `_name`. rustc's liveness pass reports each such
+/// parameter as an unused variable, and building that report scans every definition of the crate
+/// (`maybe_suggest_unit_pattern_typos`: 5 % of the CPU time of the 25 MB crate of VeeR-EH1, with every `unused` lint allowed).
+/// The call sites are positional, so nothing else changes. A function is the text from one column-0 `fn` line to the next.
+/// `CARC_KEEP_UNUSED_PARAMS=1` keeps the names.
+pub(crate) fn underscore_unused_params(src: &str) -> String {
+    let is_fn = |l: &str| {
+        l.starts_with("fn ") || l.starts_with("pub fn ") || l.starts_with("pub(crate) fn ")
+    };
+    let mut out = String::with_capacity(src.len());
+    let mut seg_start = 0usize;
+    let mut pos = 0usize;
+    let mut segs: Vec<(usize, usize)> = Vec::new();
+    for l in src.split_inclusive('\n') {
+        if is_fn(l) && pos > seg_start {
+            segs.push((seg_start, pos));
+            seg_start = pos;
+        }
+        pos += l.len();
+    }
+    segs.push((seg_start, src.len()));
+    for (a, b) in segs {
+        let seg = &src[a..b];
+        let Some(h) = seg.find("fn ") else {
+            out.push_str(seg);
+            continue;
+        };
+        // only the function itself (a segment that starts with other items before its `fn` is left alone)
+        let head_line = seg.split('\n').next().unwrap_or("");
+        if !is_fn(head_line) || h > 12 {
+            out.push_str(seg);
+            continue;
+        }
+        let Some(open) = seg[h..].find('(').map(|o| h + o) else {
+            out.push_str(seg);
+            continue;
+        };
+        // the parameter list ends at the first `)` that closes the `(` (types nest `<>` and `()`, never a `)` unmatched)
+        let mut depth = 0i32;
+        let mut close = None;
+        for (j, c) in seg[open..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + j);
+                        break;
+                    }
+                }
+                '\n' | '{' => break,
+                _ => {}
+            }
+        }
+        let Some(close) = close else {
+            out.push_str(seg);
+            continue;
+        };
+        let params = &seg[open + 1..close];
+        let mut renames: Vec<(usize, usize)> = Vec::new(); // byte range of the name inside `seg`
+        let off = open + 1;
+        let mut d = 0i32;
+        let mut start = 0usize;
+        let bytes = params.as_bytes();
+        for i in 0..=bytes.len() {
+            let c = bytes.get(i).copied();
+            match c {
+                Some(b'<' | b'(' | b'[') => d += 1,
+                Some(b'>' | b')' | b']') => d -= 1,
+                _ => {}
+            }
+            if (c == Some(b',') && d == 0) || c.is_none() {
+                let p = &params[start..i];
+                let t = p.trim_start();
+                let lead = p.len() - t.len();
+                let t2 = t.strip_prefix("mut ").unwrap_or(t);
+                let name_off = off + start + lead + (t.len() - t2.len());
+                let n = t2
+                    .bytes()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                    .count();
+                if n > 0
+                    && t2[n..].starts_with(": ")
+                    && !t2.starts_with('_')
+                    && ident_count(seg, &t2[..n]) == 1
+                {
+                    renames.push((name_off, n));
+                }
+                start = i + 1;
+            }
+        }
+        let mut last = 0usize;
+        for (o, _n) in renames {
+            out.push_str(&seg[last..o]);
+            out.push('_');
+            last = o;
+        }
+        out.push_str(&seg[last..]);
     }
     out
 }
@@ -579,6 +707,13 @@ mod tests {
         let src = "fn f() {\nlet v0: u32 = 0x0u32;\nlet v1: u8 = 1u8;\nlet v2: u8 = s.v1;\nlet v3: u8 = v1 & v2;\nlet v4 = 5;\nlet v4 = 6;\ns.v0 = v3;\n}\nfn g() {\nlet v0: u32 = 7u32;\nlet v9: u32 = v0;\n}\n";
         let want = "fn f() {\nlet v1: u8 = 1u8;\nlet v2: u8 = s.v1;\nlet v3: u8 = v1 & v2;\nlet v4 = 5;\nlet v4 = 6;\ns.v0 = v3;\n}\nfn g() {\nlet v0: u32 = 7u32;\nlet v9: u32 = v0;\n}\n";
         assert_eq!(drop_dead_const_lets(src), want);
+    }
+
+    #[test]
+    fn unused_parameters_get_an_underscore() {
+        let src = "#[inline(never)]\npub(crate) fn dc0_x(s: &mut D0, k: &mut Kernel<World>) -> u64 { s.f = 1; 0 }\nfn g(a: u8, mut b: u8, c: [u8; 2], d: u8) -> u8 { a + d }\nfn h(k: &mut K) { k.go(); }\nfn i(s: &S, _t: u8) { let _ = \"s\"; }\nfn r(w: u32) { for i in 0..w {} }\n";
+        let want = "#[inline(never)]\npub(crate) fn dc0_x(s: &mut D0, _k: &mut Kernel<World>) -> u64 { s.f = 1; 0 }\nfn g(a: u8, mut _b: u8, _c: [u8; 2], d: u8) -> u8 { a + d }\nfn h(k: &mut K) { k.go(); }\nfn i(s: &S, _t: u8) { let _ = \"s\"; }\nfn r(w: u32) { for i in 0..w {} }\n";
+        assert_eq!(underscore_unused_params(src), want);
     }
 
     #[test]

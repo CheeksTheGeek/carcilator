@@ -694,3 +694,43 @@ fn with_a_sandbox_the_designs_that_used_to_be_skipped_are_trained() {
     }
     let _ = std::fs::remove_file("/tmp/selfprofile_abs_out.txt");
 }
+
+/// The profile the training run writes is keyed by the instrumented build's symbol names, which carry the crate hash (`-C metadata`).
+/// The profile build must have the same one: a different `-C metadata` (cargo mixes the profile's `rustflags` and the path of a
+/// rustc wrapper into it) makes every function miss its profile without a message (BlackParrot +36 % cycles, found by lane v10-build).
+#[test]
+fn the_instrumented_and_the_profile_build_give_the_generated_crate_the_same_hash() {
+    let Some(pd) = have_profdata() else { return };
+    let log = std::env::temp_dir().join(format!("carc-steplog-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let (out, _) = build_and_run(
+        "hash",
+        PLAIN,
+        None,
+        &[
+            ("CARC_LLVM_PROFDATA", pd),
+            ("CARC_STEP_LOG", log.to_str().unwrap()),
+        ],
+    );
+    assert!(out.contains("self-profile: instrumented build"), "{out}");
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&log);
+    let meta = |l: &str| {
+        l.split_whitespace()
+            .find_map(|w| w.strip_prefix("metadata=").map(str::to_owned))
+    };
+    let of = |step: &str| -> Vec<(String, String)> {
+        text.lines()
+            .filter(|l| l.contains(step))
+            .filter_map(|l| Some((l.split_whitespace().next()?.to_owned(), meta(l)?)))
+            .collect()
+    };
+    let (gen_, use_) = (of("profile-generate="), of("profile-use="));
+    assert!(!gen_.is_empty() && !use_.is_empty(), "{text}");
+    for (name, m) in &gen_ {
+        assert!(
+            use_.iter().any(|(n, u)| n == name && u == m),
+            "crate {name}: `-C metadata` of the instrumented build {m} is not the profile build's {use_:?}"
+        );
+    }
+}

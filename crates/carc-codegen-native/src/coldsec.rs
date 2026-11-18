@@ -133,16 +133,19 @@ pub(crate) fn unmark(src: &str) -> Option<String> {
 /// the profile (hot or cold, call-graph order) places every function: the by-name rule of this module puts the slow functions that do
 /// run (10-12 % of the instructions of BlackParrot) among the code that never does, in no particular order. Returns the files that
 /// changed, for [`remark_files`].
-pub(crate) fn unmark_workspace(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+pub(crate) fn unmark_workspace(
+    root: &std::path::Path,
+    skip: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &std::path::Path, skip: &[std::path::PathBuf], out: &mut Vec<std::path::PathBuf>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
         };
         for e in rd.flatten() {
             let p = e.path();
             if p.is_dir() {
-                if e.file_name() != "target" {
-                    walk(&p, out);
+                if e.file_name() != "target" && !skip.contains(&p) {
+                    walk(&p, skip, out);
                 }
             } else if p.extension().is_some_and(|x| x == "rs")
                 && let Ok(src) = std::fs::read_to_string(&p)
@@ -154,7 +157,7 @@ pub(crate) fn unmark_workspace(root: &std::path::Path) -> Vec<std::path::PathBuf
         }
     }
     let mut changed = Vec::new();
-    walk(root, &mut changed);
+    walk(root, skip, &mut changed);
     changed
 }
 
@@ -240,7 +243,7 @@ mod tests {
         let ignored = root.join("target/x.rs");
         std::fs::write(&ignored, &src).unwrap();
         std::fs::write(root.join("c/n_top/src/other.rs"), "fn dc2() {}\n").unwrap();
-        let changed = unmark_workspace(&root);
+        let changed = unmark_workspace(&root, &[]);
         assert_eq!(changed, vec![f.clone()]);
         assert_eq!(
             std::fs::read_to_string(&f).unwrap().matches(ATTR).count(),

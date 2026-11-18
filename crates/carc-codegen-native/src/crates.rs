@@ -27,11 +27,6 @@
 //! caller uses the split only for designs that do not build as one crate.
 
 use crate::modsplit::{items, strip_prefix_attrs};
-
-/// The items of the X-residency recorder exist only under `--cfg carc_xres` (`docs/spikes/v10-xres.md`): their imports too.
-fn is_xres_gated(name: &str) -> bool {
-    name == "XR_VARS" || name.starts_with("xr_") || name.starts_with("xres_")
-}
 use std::collections::HashMap;
 
 /// A function this big (an 8 MB `static_eval`, a 2.4 MB ROM `case`) takes tens of minutes and
@@ -206,6 +201,46 @@ fn is_cold_fn(n: &str) -> bool {
         || n.starts_with("consts_")
         || n.starts_with("initi")
         || (n.starts_with("wi") && n.contains("_init_"))
+}
+
+/// The `use` lines importing `names` from crate `krate`. A name whose item carries `#[cfg(carc_xres)]` (the X-residency recorder's
+/// tables, `stat.rs`) is imported by a line of its own with the same attribute: a plain import of it fails in the normal build,
+/// where the item is configured out (BlackParrot 1x1: `no XR_VARS in the root`).
+fn use_lines<'a>(
+    krate: &str,
+    names: impl Iterator<Item = &'a str>,
+    gated: &std::collections::HashSet<&str>,
+) -> String {
+    let (mut plain, mut cfg) = (Vec::new(), Vec::new());
+    for n in names {
+        if gated.contains(n) {
+            cfg.push(n);
+        } else {
+            plain.push(n);
+        }
+    }
+    let mut s = String::new();
+    if !plain.is_empty() {
+        s.push_str(&format!("\nuse {krate}::{{\n{}\n}};", plain.join(",\n")));
+    }
+    for n in cfg {
+        s.push_str(&format!("\n#[cfg(carc_xres)]\nuse {krate}::{n};"));
+    }
+    s
+}
+
+/// The names of the items that only exist under `--cfg carc_xres`.
+fn xres_gated<'a>(nodes: &'a [Node<'a>]) -> std::collections::HashSet<&'a str> {
+    nodes
+        .iter()
+        .filter(|n| n.text.trim_start().starts_with("#[cfg(carc_xres)]"))
+        .flat_map(|n| {
+            n.name
+                .as_deref()
+                .into_iter()
+                .chain(n.extra.iter().map(String::as_str))
+        })
+        .collect()
 }
 
 fn classify(chunk: &str) -> Node<'_> {
@@ -1207,6 +1242,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             }
         }
     }
+    let gated = xres_gated(&nodes);
     let build = |gs: &[u32], k_self: Option<usize>| -> (String, Vec<usize>) {
         let mut deps: Vec<usize> = Vec::new();
         let mut used: std::collections::BTreeMap<usize, std::collections::BTreeSet<&str>> =
@@ -1238,25 +1274,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             if glob_use {
                 s.push_str(&format!("\nuse {}::*;", crate_name(*d)));
             } else {
-                s.push_str(&format!("\nuse {}::{{", crate_name(*d)));
-                let mut gated: Vec<&str> = Vec::new();
-                let mut n = 0;
-                for name in used[d].iter() {
-                    if is_xres_gated(name) {
-                        gated.push(name);
-                        continue;
-                    }
-                    s.push_str(if n == 0 { "\n" } else { ",\n" });
-                    n += 1;
-                    s.push_str(name);
-                }
-                s.push_str("\n};");
-                for g in gated {
-                    s.push_str(&format!(
-                        "\n#[cfg(carc_xres)]\nuse {}::{g};",
-                        crate_name(*d)
-                    ));
-                }
+                s.push_str(&use_lines(&crate_name(*d), used[d].iter().copied(), &gated));
             }
         }
         s.push('\n');
@@ -1620,6 +1638,7 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
         }
         main_adj.push((g, e));
     }
+    let gated = xres_gated(&nodes);
     let imports =
         |edges: &mut dyn Iterator<Item = u32>, k_self: Option<usize>| -> (String, Vec<usize>) {
             let mut used: std::collections::BTreeMap<usize, std::collections::BTreeSet<&str>> =
@@ -1641,25 +1660,7 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
             }
             let mut s = String::from(globals.as_str());
             for (d, ns) in &used {
-                s.push_str(&format!("\nuse {}::{{", crate_name(*d)));
-                let mut gated: Vec<&str> = Vec::new();
-                let mut n = 0;
-                for name in ns.iter() {
-                    if is_xres_gated(name) {
-                        gated.push(name);
-                        continue;
-                    }
-                    s.push_str(if n == 0 { "\n" } else { ",\n" });
-                    n += 1;
-                    s.push_str(name);
-                }
-                s.push_str("\n};");
-                for g in gated {
-                    s.push_str(&format!(
-                        "\n#[cfg(carc_xres)]\nuse {}::{g};",
-                        crate_name(*d)
-                    ));
-                }
+                s.push_str(&use_lines(&crate_name(*d), ns.iter().copied(), &gated));
             }
             s.push('\n');
             (s, used.keys().copied().collect())
@@ -1776,6 +1777,40 @@ mod tests {
         }
         s.push_str("fn g(w: &mut W) { f0(w); f5(w); }\nstatic X: W = W { a: 1 };\nfn main() { let mut w = W::new(); g(&mut w); }\n");
         s
+    }
+
+    #[test]
+    fn an_import_of_a_recorder_item_is_configured_out_with_the_item() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = sample();
+        src = src.replace(
+            "fn main()",
+            "#[cfg(carc_xres)]\nstatic XR: [u8; 2] = [0, 1];\nfn hx(w: &mut W) { f1(w); #[cfg(carc_xres)] { let _ = XR[0]; } }\nfn main()",
+        );
+        src = src.replace("g(&mut w); }", "g(&mut w); hx(&mut w); }");
+        let sp = split(&src, "t", 60, 100).expect("split");
+        let mut texts: Vec<&str> = sp.libs.iter().map(|l| l.src.as_str()).collect();
+        texts.push(&sp.main_rs);
+        let mut seen = 0;
+        for t in texts {
+            for (i, l) in t.lines().enumerate() {
+                if l.starts_with("use ") && l.trim_end_matches(';').ends_with("::XR") {
+                    seen += 1;
+                    assert_eq!(
+                        t.lines().nth(i - 1),
+                        Some("#[cfg(carc_xres)]"),
+                        "an import of XR must be configured out with it:\n{t}"
+                    );
+                }
+                assert!(
+                    !(l == "XR" || l == "XR,"),
+                    "XR in a plain import group:\n{t}"
+                );
+            }
+        }
+        assert!(seen > 0, "the sample never imports XR across crates");
     }
 
     #[test]

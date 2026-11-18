@@ -15555,8 +15555,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         }
         None => dense_round,
     };
-    // `xres_mid` exists only when some variable has an X-present bit (the recorder block above)
-    let xmid = if crate::fast::xb_present() {
+    // `xres_mid` exists only when the design has two-plane variables (above): a call without its definition does not compile
+    // (the instrumented self-profile build of a two-state design failed with "cannot find function `xres_mid`")
+    let xres_mid_call = if crate::fast::xb_present() {
         "        #[cfg(carc_xres)]\n        xres_mid(s);\n"
     } else {
         ""
@@ -15576,7 +15577,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = false;
-{round}{xmid}{p10}{dly_drain}        eval_post(s, k);
+{round}{xres_mid_call}{p10}{dly_drain}        eval_post(s, k);
         moved = {round_check};
         iter += 1;
         if iter >= {lim} {{

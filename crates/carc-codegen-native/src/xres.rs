@@ -267,8 +267,11 @@ impl XRegion {
             region: BTreeSet::new(),
             unknown: BTreeSet::new(),
             stats: XMapStats::default(),
+            names: HashMap::new(),
+            rec: None,
         };
         for &(v, name, w, len) in vars {
+            m.names.insert(v, name.to_string());
             let bits = u64::from(w) * u64::from(len.max(1));
             m.stats.total += 1;
             m.stats.bits_total += bits;
@@ -317,6 +320,10 @@ pub struct XPlanMap {
     /// variable indices the recording did not mention
     pub unknown: BTreeSet<usize>,
     pub stats: XMapStats,
+    /// variable index -> hierarchical name (lane v10-fine: per-bit queries of the recording)
+    pub names: HashMap<usize, String>,
+    /// the recording itself (set by [`map_plan`])
+    pub rec: Option<Rc<XRegion>>,
 }
 
 thread_local! {
@@ -354,7 +361,11 @@ pub(crate) fn map_plan(vars: &[(usize, &str, u32, u32)]) {
             }
         }
     });
-    let m = r.map(|r| r.map(vars, window_from_env()));
+    let m = r.map(|r| {
+        let mut m = r.map(vars, window_from_env());
+        m.rec = Some(r.clone());
+        m
+    });
     if let (Some(m), true) = (&m, std::env::var_os("CARC_NATIVE_LOG").is_some()) {
         eprintln!(
             "carc-native: x region ({:?}): {} of {} variables ({} unrecorded, counted as X), {} of {} bits",
@@ -384,6 +395,18 @@ pub(crate) fn region_ids_if(want: bool) -> Option<std::collections::HashSet<u32>
         c.borrow()
             .as_ref()
             .map(|m| m.region.iter().map(|&v| v as u32).collect())
+    })
+}
+
+/// What the recording says about variable `v` of the plan being generated: (name, entry). `None` without a recording or for a
+/// variable it does not mention.
+pub(crate) fn var_entry(v: usize) -> Option<(String, XEntry)> {
+    XMAP.with(|c| {
+        let c = c.borrow();
+        let m = c.as_ref()?;
+        let n = m.names.get(&v)?;
+        let e = m.rec.as_ref()?.vars.get(n)?;
+        Some((n.clone(), e.clone()))
     })
 }
 

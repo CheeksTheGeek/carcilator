@@ -374,6 +374,13 @@ pub(crate) fn unit_info(cx: &Ctx, name: &str) -> Option<Unit> {
             reads.insert(id);
         }
     }
+    if crate::tiers_fine::enabled() {
+        // lane v10-fine: the read-back of the unit's own store is not a read
+        reads = crate::tiers_fine::data_reads(ptext)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+    }
     let mut arrs = arrays_in(ptext, cx.plan);
     if let Some(t) = ftext {
         arrs.extend(arrays_in(t, cx.plan));
@@ -792,15 +799,41 @@ fn xseq(
             // and run the two-state body when they are all known
             let hot_or_wc =
                 |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
+            let fine = crate::tiers_fine::enabled();
+            let census = crate::tiers_fine::census();
+            let arrs_hit = u
+                .arrs
+                .iter()
+                .any(|v| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v));
+            // lane v10-fine: the guard of a plane unit with a two-state body tests the bits it reads (and drops the read-back of
+            // its own stores); `CARC_TIER_DUAL=1` (v10-tiers2) tests the whole variables
+            let fine_reads = if fine || census {
+                crate::tiers_fine::data_reads(ptext)
+            } else {
+                Vec::new()
+            };
+            let guard_of = |whole: bool| -> Option<Vec<String>> {
+                let mut terms = Vec::new();
+                for r in fine_reads.iter().filter(|r| hot_or_wc(&r.id)) {
+                    let w = crate::tiers_fine::width_of(r.id);
+                    terms.push(crate::tiers_fine::term(r, p.wide.contains(&r.id), w, whole)?);
+                }
+                Some(terms)
+            };
             let dual = !u.mono
                 && u.fast_ok
-                && !dual_off()
-                && !u
-                    .arrs
-                    .iter()
-                    .any(|v| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v))
+                && (fine || !dual_off())
+                && !arrs_hit
                 && u.reads.iter().any(hot_or_wc);
-            let call = if dual {
+            let call = if dual && fine {
+                match (guard_of(false), make_fast(u_name, out, st)) {
+                    (Some(terms), Some(fnm)) if !terms.is_empty() => format!(
+                        "if {} {{ {tn}(s); }} else {{ {fnm}(s); }}",
+                        terms.join(" || ")
+                    ),
+                    _ => format!("{tn}(s);"),
+                }
+            } else if dual {
                 let mut seen: HashSet<u32> = HashSet::new();
                 let mut terms: Vec<String> = Vec::new();
                 for (id, pos, end, wr) in ceil::plane_refs(ptext, "qx") {
@@ -824,11 +857,70 @@ fn xseq(
             } else {
                 format!("{tn}(s);")
             };
+            let call = if census {
+                let class = if !u.fast_ok {
+                    "nofast".to_string()
+                } else if u.mono {
+                    "mono".to_string()
+                } else if arrs_hit {
+                    let (mut c, mut d) = (0, 0);
+                    for v in u.arrs.iter().filter(|v| hot_or_wc(v)) {
+                        let (x, y) = crate::tiers_fine::array_accesses(ptext, *v);
+                        c += x;
+                        d += y;
+                    }
+                    format!("arr_c{c}_d{d}")
+                } else {
+                    "scalar".to_string()
+                };
+                let rs: Vec<(crate::tiers_fine::VarRead, bool)> = fine_reads
+                    .iter()
+                    .filter(|r| hot_or_wc(&r.id))
+                    .map(|r| {
+                        (
+                            r.clone(),
+                            matches!(var_class(p, r.id), VarClass::Hot(_)),
+                        )
+                    })
+                    .collect();
+                let id = crate::tiers_fine::census_note(u_name, c, &class, &rs);
+                let mut pre = format!("fc_hit({});", 4 * id);
+                if !u.mono && u.fast_ok && !arrs_hit {
+                    if let Some(t) = guard_of(true).filter(|t| !t.is_empty()) {
+                        let _ = write!(pre, " if !({}) {{ fc_hit({}); }}", t.join(" || "), 4 * id + 1);
+                    }
+                    if let Some(t) = guard_of(false).filter(|t| !t.is_empty()) {
+                        let _ = write!(pre, " if !({}) {{ fc_hit({}); }}", t.join(" || "), 4 * id + 2);
+                    }
+                }
+                format!("{{ {pre} {call} }}")
+            } else {
+                call
+            };
             calls.insert(u_name, call);
         } else {
             st.fast_units += 1;
             let tn = make_fast(u_name, out, st)?;
-            calls.insert(u_name, format!("{tn}(s);"));
+            let mut call = format!("{tn}(s);");
+            if crate::tiers_fine::census() && u.fast_ok {
+                // a unit that is fast only because the read-back of its own store is not a read (`CARC_FINE=1`): count its runs
+                let hit = |v: &u32| {
+                    matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v)
+                };
+                let old = cx
+                    .text(&u.plane_fn)
+                    .map(|t| {
+                        ceil::plane_refs(t, "qx")
+                            .iter()
+                            .any(|(id, _, _, wr)| !wr && hit(id))
+                    })
+                    .unwrap_or(false);
+                if old {
+                    let id = crate::tiers_fine::census_note(u_name, c, "rb_fast", &[]);
+                    call = format!("{{ fc_hit({}); {call} }}", 4 * id);
+                }
+            }
+            calls.insert(u_name, call);
         }
     }
     // 4. the output compare: classes of the unknown planes

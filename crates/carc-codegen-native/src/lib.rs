@@ -51,6 +51,7 @@ mod sshare;
 mod tiers;
 mod tiers_arm;
 mod tiers_carm;
+mod tiers_fine;
 mod tiers_hot;
 mod traceunroll;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};

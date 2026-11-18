@@ -74,11 +74,99 @@ thread_local! {
     static BIRTH: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
 }
 
+/// One unit's data flow: (clocked, variables read, variables written).
+type UnitFlow = (bool, Vec<usize>, Vec<usize>);
+
+thread_local! {
+    /// Lane v10-eh2t: the data flow of the four-state units: (clocked, variables read, variables written).
+    static FLOW: RefCell<Vec<UnitFlow>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Lane v10-eh2t: record the reads and writes of one unit (called by the unit emitter), for the hot closure (`CARC_TIER_FLOW`).
+pub(crate) fn note_flow(clocked: bool, rd: Vec<usize>, wr: Vec<usize>) {
+    if active() && flow_mode().is_some() {
+        FLOW.with(|f| f.borrow_mut().push((clocked, rd, wr)));
+    }
+}
+
+fn flow_mode() -> Option<String> {
+    std::env::var("CARC_TIER_FLOW")
+        .ok()
+        .filter(|v| !v.is_empty() && v != "0")
+}
+
 /// Lane v10-tiers2 (step 1): the variables a unit with no fast body writes (called by the unit emitter).
 pub(crate) fn note_birth(vars: impl Iterator<Item = usize>) {
     if active() {
         BIRTH.with(|b| b.borrow_mut().extend(vars));
     }
+}
+
+/// Lane v10-eh2t: merge neighbouring COLD clusters. `starts` are the cluster boundaries over `order` (`[0, .., order.len()]`); a cluster
+/// is cold when no step of it is `live` (reads or writes a variable of the X region, or one a unit with no fast body writes). Cold
+/// clusters never take the four-state slow sequence, so a bigger one only saves dirty tests, snapshots, compares and marks (the
+/// two-state build's 32 steps against the LRM default's 12). Adjacent cold clusters merge while the result holds at most `cap`
+/// steps. Exact: a cluster only decides how many units run per dirty bit, evaluating a clean comb unit again changes nothing.
+pub(crate) fn merge_cold_clusters(
+    starts: &[usize],
+    order: &[usize],
+    live: &dyn Fn(usize) -> bool,
+    cap: usize,
+) -> Vec<usize> {
+    if starts.len() < 3 || cap < 2 {
+        return starts.to_vec();
+    }
+    let mut out = vec![starts[0]];
+    let mut cur_cold = false;
+    let mut cur_len = 0usize;
+    for w in starts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let cold = order[a..b].iter().all(|&i| !live(i));
+        let len = b - a;
+        if cold && cur_cold && cur_len + len <= cap {
+            cur_len += len;
+        } else {
+            if a != starts[0] {
+                out.push(a);
+            }
+            cur_cold = cold;
+            cur_len = len;
+        }
+    }
+    out.push(*starts.last().unwrap_or(&0));
+    out
+}
+
+/// `CARC_TIER_CLUSTER=<cap>`: the step cap of a merged cold cluster (default off).
+pub(crate) fn cold_cluster_cap() -> usize {
+    if !active() {
+        return 0;
+    }
+    std::env::var("CARC_TIER_CLUSTER")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Lane v10-eh2t: is the variable called `name` in the region, judged by NAME (the cluster planner runs before the plan is mapped)?
+/// `None`: no region is known (`CARC_TIER_REGION=hot:a,b` / `allcold`, else a recording).
+pub(crate) fn region_hot_name(name: &str) -> Option<bool> {
+    match std::env::var("CARC_TIER_REGION").ok().as_deref() {
+        Some(r) if r.starts_with("hot:") => Some(
+            r[4..]
+                .split(',')
+                .any(|x| name == x || name.ends_with(&format!(".{x}"))),
+        ),
+        Some("allcold") => Some(false),
+        Some("allhot") => None,
+        Some(_) => None,
+        None => crate::xres::recorded_x_name(name),
+    }
+}
+
+/// Is variable `v` one a unit with no fast body writes (the X-creating units of design section 4)?
+pub(crate) fn is_birth(v: usize) -> bool {
+    BIRTH.with(|b| b.borrow().contains(&v))
 }
 
 /// The region the tiers use: `Some(is_hot)` per variable, `None` = no tier S (no recording loaded, or `allhot`).
@@ -91,7 +179,69 @@ fn hot_fn(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool
     if std::env::var("CARC_TIER_BIRTH").is_ok_and(|v| v == "0") {
         return Some(base);
     }
-    let birth: HashSet<usize> = BIRTH.with(|b| b.borrow().clone());
+    let mut birth: HashSet<usize> = BIRTH.with(|b| b.borrow().clone());
+    // lane v10-eh2t: the hot closure. A variable a unit writes from a hot variable can hold X whatever the training run saw (a
+    // register whose D input is X and whose enable never fired in training: EH2 dccm_data_lo_dc3ff.dout, 1 900 deopts per 300
+    // iterations of Dhrystone). `CARC_TIER_FLOW=full` follows every unit, `=seq` only clocked units.
+    if let Some(mode) = flow_mode() {
+        let flows = FLOW.with(|f| f.borrow().clone());
+        let seq = mode == "seq";
+        let seqcomb = mode == "seqcomb";
+        let mut hot: HashSet<usize> = birth.clone();
+        // `seqcomb`: the seeds are the cold variables a clocked unit writes from a hot variable (a register whose D input is X and
+        // whose enable never fired in training); the closure follows combinational units from the seeds only
+        let mut seeds: HashSet<usize> = HashSet::new();
+        if seqcomb {
+            for (clocked, rd, wr) in &flows {
+                if *clocked && rd.iter().any(|v| base(*v) || hot.contains(v)) {
+                    for w in wr {
+                        if !base(*w) {
+                            seeds.insert(*w);
+                        }
+                    }
+                }
+            }
+            hot.extend(seeds.iter().copied());
+        }
+        let mut grew = true;
+        let mut added = 0usize;
+        let mut rounds = 0;
+        while grew {
+            grew = false;
+            rounds += 1;
+            for (clocked, rd, wr) in &flows {
+                if seq && !*clocked {
+                    continue;
+                }
+                if seqcomb {
+                    if *clocked || !rd.iter().any(|v| hot.contains(v) && !base(*v)) {
+                        continue;
+                    }
+                } else if !rd.iter().any(|v| base(*v) || hot.contains(v)) {
+                    continue;
+                }
+                {
+                    for w in wr {
+                        if !base(*w) && hot.insert(*w) {
+                            grew = true;
+                            added += 1;
+                            birth.insert(*w);
+                        }
+                    }
+                }
+            }
+        }
+        if seqcomb {
+            birth.extend(hot.iter().copied());
+        }
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: CARC_TIER_FLOW={mode}: {} units, {} seeds, {added} cold variables become hot in {rounds} rounds",
+                flows.len(),
+                seeds.len()
+            );
+        }
+    }
     if std::env::var_os("CARC_NATIVE_LOG").is_some() {
         let extra = birth.iter().filter(|v| !base(**v)).count();
         eprintln!(
@@ -447,6 +597,26 @@ fn nbp_note(b: usize) {{
     }}
 }}
 
+/// `CARC_TIER_STATS=1`: the cold variables that kept the first few entry attempts from succeeding.
+#[cold]
+#[inline(never)]
+fn tier_stuck_note(s: &mut D{tdi}) {{
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if std::env::var_os("CARC_TIER_STATS").is_none() || N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 6 {{
+        return;
+    }}
+    let mut shown = 0;
+    for k in 0..{nw}usize {{
+        let bad = (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
+        for i in 0..64usize {{
+            if (bad >> i) & 1 != 0 && shown < 6 {{
+                shown += 1;
+                eprintln!("carc-tier: entry blocked by bit {{}} {{}}", k * 64 + i, TXN.get(k * 64 + i).copied().unwrap_or(""));
+            }}
+        }}
+    }}
+}}
+
 #[inline(never)]
 fn tier_try(s: &mut D{tdi}) -> bool {{
     s.tcnt = 0;
@@ -456,6 +626,7 @@ fn tier_try(s: &mut D{tdi}) -> bool {{
     }}
     if bad != 0 {{
         s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
+        tier_stuck_note(s);
         return false;
     }}
     tier_clock(s);
@@ -2053,6 +2224,32 @@ fn insert_after_line(src: &str, head: &str, anchor: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn neighbouring_cold_clusters_merge_up_to_the_cap() {
+        // steps 0..12 in order, clusters of 3; steps 4 and 10 are live
+        let order: Vec<usize> = (0..12).collect();
+        let starts = vec![0, 3, 6, 9, 12];
+        let live = |i: usize| i == 4 || i == 10;
+        // clusters: [0..3) cold, [3..6) live, [6..9) cold, [9..12) live: nothing merges
+        assert_eq!(merge_cold_clusters(&starts, &order, &live, 8), starts);
+        // no live step: [0..3) + [3..6) merge up to the cap of 6, then [6..9) + [9..12)
+        assert_eq!(
+            merge_cold_clusters(&starts, &order, &|_| false, 6),
+            vec![0, 6, 12]
+        );
+        assert_eq!(merge_cold_clusters(&starts, &order, &|_| false, 5), starts);
+        assert_eq!(
+            merge_cold_clusters(&starts, &order, &|_| false, 12),
+            vec![0, 12]
+        );
+        // a live cluster is a boundary on both sides
+        let live2 = |i: usize| (3..6).contains(&i);
+        assert_eq!(
+            merge_cold_clusters(&starts, &order, &live2, 12),
+            vec![0, 3, 6, 12]
+        );
+    }
+
     use super::*;
 
     fn plan(cold: &[usize], cx_cold: &[bool]) -> Plan {

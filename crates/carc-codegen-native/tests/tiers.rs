@@ -12,6 +12,9 @@ thread_local! {
     static OUTLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// This test thread runs the bit-range guards (`CARC_FINE=1`).
     static FINE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// `CARC_TIER_CLUSTER=<cap>` (lane v10-eh2t) and `CARC_TIER_FLOW=<mode>`: merged cold clusters / the hot closure.
+    static CLUSTER: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static FLOW: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -61,7 +64,10 @@ fn elaborate(path: &std::path::Path, x0: bool) -> carc_ir::Design {
 /// The counters `carc-tier: G->S a S->G deopt b forced c` of the last run.
 fn counts() -> (u64, u64, u64) {
     let e = last_stderr();
-    let Some(l) = e.lines().find(|l| l.starts_with("carc-tier:")) else {
+    let Some(l) = e
+        .lines()
+        .find(|l| l.starts_with("carc-tier:") && l.contains("G->S"))
+    else {
         return (0, 0, 0);
     };
     let n: Vec<u64> = l
@@ -98,6 +104,16 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         } else {
             std::env::remove_var("CARC_FINE");
         }
+        if CLUSTER.with(|h| h.get()) != 0 {
+            std::env::set_var("CARC_TIER_CLUSTER", CLUSTER.with(|h| h.get()).to_string());
+        } else {
+            std::env::remove_var("CARC_TIER_CLUSTER");
+        }
+        if FLOW.with(|h| h.get()).is_empty() {
+            std::env::remove_var("CARC_TIER_FLOW");
+        } else {
+            std::env::set_var("CARC_TIER_FLOW", FLOW.with(|h| h.get()));
+        }
         if fuzz != 0 {
             std::env::set_var("CARC_TIER_FUZZ", fuzz.to_string());
         } else {
@@ -121,6 +137,8 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_FUZZ",
             "CARC_TIER_OUTLINE",
             "CARC_FINE",
+            "CARC_TIER_CLUSTER",
+            "CARC_TIER_FLOW",
             "CARC_XB_CHECK",
         ] {
             std::env::remove_var(k);
@@ -299,4 +317,22 @@ fn a_unit_reading_only_known_bits_of_a_hot_bus_runs_its_two_state_body() {
     FINE.with(|h| h.set(3));
     route("tiers_fine", "hot:bus", true);
     route("tiers_fine", "hot:bus,w,d", true);
+}
+
+#[test]
+fn merged_cold_clusters_and_the_hot_closure_stay_exact() {
+    // lane v10-eh2t (opt-in `CARC_TIER_CLUSTER=<cap>`, `CARC_TIER_FLOW=seqcomb|seq|full`): neighbouring clusters with no step in the
+    // region merge into one dirty bit, and cold variables written from hot ones turn hot; every region, forced switches, X and 0
+    CLUSTER.with(|h| h.set(6));
+    route("tiers_mid_cluster", "hot:h", true);
+    route("tiers_hot_store", "allcold", true);
+    route("tiers_reenter", "hot:h", true);
+    route("tiers_reenter", "rand:9", false);
+    CLUSTER.with(|h| h.set(0));
+    for mode in ["seqcomb", "seq", "full"] {
+        FLOW.with(|h| h.set(mode));
+        route("tiers_mid_cluster", "hot:h", true);
+        route("tiers_reenter", "hot:h", true);
+    }
+    FLOW.with(|h| h.set(""));
 }

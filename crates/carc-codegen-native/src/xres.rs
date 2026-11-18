@@ -410,6 +410,27 @@ pub(crate) fn var_entry(v: usize) -> Option<(String, XEntry)> {
     })
 }
 
+thread_local! {
+    /// The recording read by name before the plan is mapped (the cluster planner runs earlier than `map_plan`).
+    static ENV_REC: RefCell<Option<Option<Rc<XRegion>>>> = const { RefCell::new(None) };
+}
+
+/// Lane v10-eh2t: is the variable `name` in the recorded X region (`set_xregion`, else the file `CARC_XRES_IN`)? `None` without a
+/// recording. A variable the recording does not mention counts as X, as in [`XRegion::map`].
+pub(crate) fn recorded_x_name(name: &str) -> Option<bool> {
+    let r = XREGION.with(|c| c.borrow().clone()).or_else(|| {
+        ENV_REC.with(|c| {
+            c.borrow_mut()
+                .get_or_insert_with(|| {
+                    let p = std::env::var_os("CARC_XRES_IN").filter(|v| !v.is_empty())?;
+                    XRegion::load(Path::new(&p)).ok().map(Rc::new)
+                })
+                .clone()
+        })
+    })?;
+    Some(r.is_x(name, window_from_env()).unwrap_or(true))
+}
+
 /// Is a recording mapped onto the plan being generated?
 pub(crate) fn has_map() -> bool {
     XMAP.with(|c| c.borrow().is_some())

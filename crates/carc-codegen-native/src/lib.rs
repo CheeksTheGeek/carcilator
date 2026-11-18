@@ -1021,7 +1021,97 @@ pub fn drop_cold_section_for_pgo(root: &Path) -> Vec<PathBuf> {
     if std::env::var_os("CARC_PGO_KEEP_COLD_SECTION").is_some() {
         return Vec::new();
     }
-    coldsec::unmark_workspace(root)
+    // a crate that takes no profile keeps its cold section (nothing would place its functions otherwise)
+    let skip: Vec<PathBuf> = pgo_plain_crates(root)
+        .iter()
+        .map(|n| root.join("c").join(n))
+        .collect();
+    coldsec::unmark_workspace(root, &skip)
+}
+
+/// The packages of the generated workspace at `root` whose manifest builds them at opt-level 0 or 1 (`[profile.release.package.<name>]`
+/// with `opt-level = 0|1`): the four-state body crates, the start-up and huge-function crates. They hold cold or slow-path code.
+#[must_use]
+pub fn low_opt_crates(root: &Path) -> Vec<String> {
+    let Ok(t) = std::fs::read_to_string(root.join("Cargo.toml")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    for l in t.lines() {
+        let l = l.trim();
+        if l.starts_with('[') {
+            cur = l
+                .strip_prefix("[profile.release.package.")
+                .and_then(|r| r.strip_suffix(']'))
+                .map(|n| n.trim_matches('"').to_owned());
+        } else if let Some(n) = &cur
+            && let Some(v) = l.strip_prefix("opt-level")
+            && matches!(v.trim_start_matches([' ', '=']).trim(), "0" | "1")
+        {
+            out.push(n.clone());
+        }
+    }
+    out
+}
+
+/// The crates of the generated workspace at `root` that take no profile in the self-profile build, so that the instrumented and the
+/// profile build compile each of them once (same flags, same sources, one target directory): the [`low_opt_crates`] and every crate
+/// they depend on (a changed dependency rebuilds its dependents). Empty when that would leave the profile with too little to say: the
+/// dependencies of the low crates then hold more than a quarter of the generated source (BlackParrot: a start-up crate sits on top
+/// of nearly every function crate), and every crate takes the profile as before. `CARC_PGO_ALL_CRATES=1` forces empty.
+#[must_use]
+pub fn pgo_plain_crates(root: &Path) -> Vec<String> {
+    if std::env::var_os("CARC_PGO_ALL_CRATES").is_some() {
+        return Vec::new();
+    }
+    let low = low_opt_crates(root);
+    if low.is_empty() {
+        return Vec::new();
+    }
+    let deps_of = |n: &str| -> Vec<String> {
+        std::fs::read_to_string(root.join("c").join(n).join("Cargo.toml"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let (name, rest) = l.split_once(" = ")?;
+                (rest.contains("path = \"../")).then(|| name.trim().to_owned())
+            })
+            .collect()
+    };
+    let size = |n: &str| -> u64 {
+        std::fs::read_dir(root.join("c").join(n).join("src"))
+            .map(|rd| {
+                rd.flatten()
+                    .filter_map(|e| e.metadata().ok())
+                    .map(|m| m.len())
+                    .sum()
+            })
+            .unwrap_or(0)
+    };
+    let mut plain: Vec<String> = low.clone();
+    let mut todo = low.clone();
+    while let Some(n) = todo.pop() {
+        for d in deps_of(&n) {
+            if !plain.contains(&d) {
+                plain.push(d.clone());
+                todo.push(d);
+            }
+        }
+    }
+    let total: u64 = std::fs::read_dir(root.join("c"))
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| size(&e.file_name().to_string_lossy()))
+                .sum()
+        })
+        .unwrap_or(0);
+    let hot_deps: u64 = plain.iter().filter(|n| !low.contains(n)).map(|n| size(n)).sum();
+    if hot_deps * 4 > total {
+        return Vec::new();
+    }
+    plain.sort();
+    plain
 }
 
 /// Undo [`drop_cold_section_for_pgo`] (the profile-guided build failed and the normal build follows).

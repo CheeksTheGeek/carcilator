@@ -231,21 +231,33 @@ pub(crate) fn cargo_build_pgo(
         let base = carc_codegen_native::rustflags(&build_flags);
         member.extend(carc_codegen_native::unroll_flag(workspace, &base));
         member.extend(carc_codegen_native::align_flag(workspace, &base));
-        // The profile step's flags (`-C profile-generate`, `-C profile-use`, `--cfg carc_xres`) belong to the generated crates only. In
-        // `RUSTFLAGS` they reached the runtime too, whose fingerprint then differed from the pooled build's and cargo built the
+        // The profile step's flags (`-C profile-generate`, `-C profile-use`, `--cfg carc_xres`) belong to the hot generated crates only.
+        // In `RUSTFLAGS` they reached the runtime too, whose fingerprint then differed from the pooled build's and cargo built the
         // runtime (17-20 CPU-seconds) once for the instrumented model and once for the profile build. The runtime's own functions are
-        // not the hot code (its kernels are generic or `#[inline]` and compile into the design's crates); `CARC_PGO_RT=1` restores
-        // the old placement (docs/spikes/v10-build.md).
-        let env_flags = if std::env::var_os("CARC_PGO_RT").is_some() {
+        // not the hot code (its kernels are generic or `#[inline]` and compile into the design's crates). The crates the manifest
+        // builds at opt-level 0 or 1 (four-state bodies, start-up code) take no profile either: with the same flags and sources in
+        // both steps they are compiled once (`selfpgo::run` builds both steps into one target directory). `CARC_PGO_RT=1` /
+        // `CARC_PGO_ALL_CRATES=1` restore the old placement (docs/spikes/v10-build.md).
+        let step: Vec<String> = pgo
+            .map(crate::selfpgo::Step::flags)
+            .iter()
+            .flat_map(|f| f.split_whitespace().map(str::to_owned))
+            .collect();
+        let rt_too = std::env::var_os("CARC_PGO_RT").is_some();
+        let env_flags = if rt_too {
             build_flags.clone()
         } else {
-            member.extend(
-                pgo.map(crate::selfpgo::Step::flags)
-                    .iter()
-                    .flat_map(|f| f.split_whitespace().map(str::to_owned)),
-            );
             user_flags.clone()
         };
+        let low = if rt_too {
+            Vec::new()
+        } else {
+            carc_codegen_native::pgo_plain_crates(workspace)
+        };
+        let plain = member.clone();
+        if !rt_too {
+            member.extend(step);
+        }
         cmd.env("RUSTC_BOOTSTRAP", "1")
             .env("RUSTFLAGS", carc_codegen_native::rustflags(&env_flags))
             .args(["-Z", "profile-rustflags"])
@@ -259,6 +271,12 @@ pub(crate) fn cargo_build_pgo(
                 "profile.release.package.\"*\".rustflags={}",
                 crate::rtpool::toml_array(&pre.rt_flags)
             ));
+        for n in low {
+            cmd.arg("--config").arg(format!(
+                "profile.release.package.{n}.rustflags={}",
+                crate::rtpool::toml_array(&plain)
+            ));
+        }
     } else {
         let mut flags = build_flags;
         if let Some(n) = threads {

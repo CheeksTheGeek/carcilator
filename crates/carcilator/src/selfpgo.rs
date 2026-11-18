@@ -753,7 +753,13 @@ pub(crate) fn run(
     };
     let t0 = Instant::now();
     let mut ph = Phases::new();
-    let gen_target = side.join("target");
+    // The two builds share one target directory when some crates take no profile (`pgo_plain_crates`): they have the same flags and
+    // sources in both and are compiled once. Otherwise (every crate takes the profile) the instrumented build stays apart.
+    let gen_target = if carc_codegen_native::pgo_plain_crates(&plan.workspace).is_empty() {
+        side.join("target")
+    } else {
+        target.to_path_buf()
+    };
     let exe = match build(&gen_target, Some(&Step::Generate(raw.clone()))) {
         Ok(p) => p,
         Err(e) => {

@@ -162,6 +162,19 @@ fn an_nba_commit_makes_a_cold_register_unknown() {
 }
 
 #[test]
+fn a_hot_arm_sets_the_shadow_x_bit_of_a_cold_target() {
+    // lane v10-nba: the checked `nb_put` (deopt) and the value-only commit / folded shadow initialisation of the cold targets
+    route("tiers_nba2", "hot:h", true);
+    assert!(
+        last_source().contains("nbp(&mut s.nb"),
+        "tiers_nba2: no checked nb_put"
+    );
+    route("tiers_nba2", "allcold", true);
+    route("tiers_nba2", "rand:4", false);
+    route("tiers_nba2", "hot:h,a", true);
+}
+
+#[test]
 fn out_of_range_reads_and_division_by_zero() {
     route("tiers_oob_div", "allcold", true);
 }

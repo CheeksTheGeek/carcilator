@@ -419,6 +419,16 @@ fn tier_on(s: &mut D{tdi}) -> bool {{
     s.tier_s
 }}
 
+/// `nb_put` of a bit of a cold variable (lane v10-nba): setting the shadow-X bit while tier S runs raises the deopt flag, so the
+/// constants of the cold NBA code (`nb` of cold bits is clear) are never read after it is set.
+#[inline(always)]
+fn nbp<const N: usize>(nb: &mut [u8; N], td: &mut bool, ts: bool, b: usize, nz: bool) {{
+    if nz & ts {{
+        *td = true;
+    }}
+    carcilator_rt::native::quad::nb_put(nb, b, nz);
+}}
+
 #[inline(never)]
 fn tier_try(s: &mut D{tdi}) -> bool {{
     s.tcnt = 0;
@@ -560,6 +570,10 @@ pub(crate) struct Stats {
     pub(crate) arm_twins: usize,
     pub(crate) guards_folded: usize,
     pub(crate) hot: crate::tiers_hot::HotStats,
+    /// Lane v10-nba: commit twins (`ccm<w>_t`), the folded shadow-initialisation section, checked `nb_put` sites.
+    pub(crate) nba_ccm_twins: usize,
+    pub(crate) nba_init: bool,
+    pub(crate) nbp_sites: usize,
 }
 
 /// The exact straight-sequence hot-cluster twins of `tiers_hot.rs` are on (`CARC_TIER_HOT=twin`; off by default: measured on
@@ -572,6 +586,11 @@ fn hot_on() -> bool {
 /// `CARC_TIER_ARM=0` turns the hot clocked-arm twins off (A/B measurements).
 fn arm_off() -> bool {
     std::env::var("CARC_TIER_ARM").is_ok_and(|v| v == "0")
+}
+
+/// `CARC_TIER_NBA=0` turns the value-only NBA of cold targets off (A/B measurements; lane v10-nba).
+fn nba_off() -> bool {
+    std::env::var("CARC_TIER_NBA").is_ok_and(|v| v == "0")
 }
 
 /// One-line summary for the log.
@@ -597,6 +616,9 @@ pub(crate) fn describe(st: &Stats) -> String {
     ) + &format!(
         "; plane because: no fast body {}, reads hot {}, array {}, reads WC only {}; plane units writing a hot var {}",
         st.hot.why_nofast, st.hot.why_hot, st.hot.why_arr, st.hot.why_wc, st.hot.plane_writes_hot
+    ) + &format!(
+        "; NBA: {} commit twins, shadow init folded {}, {} checked nb_put sites",
+        st.nba_ccm_twins, st.nba_init, st.nbp_sites
     ) + &format!("; {}", crate::tiers_arm::describe())
         + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
@@ -715,6 +737,114 @@ fn subst(t: &str, p: &Plan) -> String {
     });
     // `xbc(s, B)` of a cold bit: its bit is clear (tier S invariant), so it flips nothing and says no
     subst_numbered(&t, "xbc(s, ", ")", &|b| p.bit_cold(b).then_some("false"))
+}
+
+/// Lane v10-nba: the shadow-X bitmap `nb` of cold bits as constants. Exact while the invariant holds: in tier S every `nb`
+/// bit of a cold variable is clear (`tier_try` requires it, and every `nb_put` of a cold bit that could set it is the checked
+/// `nbp`, which raises the deopt flag), so the walkers that test it run tier G's text for the rest of the pass.
+fn subst_nb(t: &str, p: &Plan) -> String {
+    let t = subst_numbered(t, "s.nb[", "]", &|w| p.word8_cold(w).then_some("0u8"));
+    subst_numbered(
+        &t,
+        "carcilator_rt::native::quad::xbw(&s.nb, ",
+        ")",
+        &|w| p.word64_cold(w).then_some("0u64"),
+    )
+}
+
+/// `| (xl(<constant false>) && ..)` removed (the unknown-plane compare of an NBA commit whose flags folded to clear).
+fn drop_false_and(t: &str) -> String {
+    const PAT: &str = "| (carcilator_rt::native::quad::xl(";
+    let b = t.as_bytes();
+    let mut out = String::with_capacity(t.len());
+    let mut pos = 0usize;
+    while let Some(i) = t[pos..].find(PAT).map(|x| pos + x) {
+        let gopen = i + PAT.len() - 1;
+        let outer = i + 2;
+        let cut = (|| {
+            let gend = close_of(b, gopen)?;
+            if const_guard(&t[gopen + 1..gend - 1]) != Some(false) {
+                return None;
+            }
+            if !t[gend..].trim_start().starts_with("&&") {
+                return None;
+            }
+            close_of(b, outer)
+        })();
+        match cut {
+            Some(end) => {
+                out.push_str(&t[pos..i]);
+                pos = end;
+            }
+            None => {
+                out.push_str(&t[pos..i + PAT.len()]);
+                pos = i + PAT.len();
+            }
+        }
+    }
+    out.push_str(&t[pos..]);
+    out
+}
+
+/// The `nb` constants applied to a twin text that is otherwise final. Unless `force` (the commit and the shadow
+/// initialisation, whose `nb_put` sit behind the very guards that fold), a text that still sets an `nb` bit keeps its real tests
+/// (a store of the bit in the middle of the function would make the constant wrong for the rest of it).
+fn nb_fold(t: &str, p: &Plan, force: bool, n: &mut usize) -> String {
+    if nba_off() || (!force && t.contains("nb_put(")) {
+        return t.to_string();
+    }
+    let u = subst_nb(t, p);
+    if u == t {
+        return u;
+    }
+    fold(&drop_false_and(&u), n)
+}
+
+/// Every `nb_put(&mut s.nb, B, nz)` of a cold bit `B` becomes the checked `nbp`: setting the shadow-X bit of a cold target makes
+/// the NBA state of tier S's constants wrong, so it raises the deopt flag (`tdeopt`; the walkers finish the pass in tier G).
+fn check_nb_put(src: &str, p: &Plan, count: &mut usize) -> String {
+    const PAT: &str = "carcilator_rt::native::quad::nb_put(&mut s.nb, ";
+    let mut out = String::with_capacity(src.len() + 1024);
+    let mut pos = 0usize;
+    while let Some(i) = src[pos..].find(PAT).map(|x| pos + x) {
+        let after = &src[i + PAT.len()..];
+        let d = after.bytes().take_while(u8::is_ascii_digit).count();
+        let b: Option<usize> = after[..d].parse().ok();
+        out.push_str(&src[pos..i]);
+        if let Some(b) = b
+            && after[d..].starts_with(", ")
+            && p.bit_cold(b)
+        {
+            out.push_str("nbp(&mut s.nb, &mut s.tdeopt, s.tier_s, ");
+            *count += 1;
+        } else {
+            out.push_str(PAT);
+        }
+        pos = i + PAT.len();
+    }
+    out.push_str(&src[pos..]);
+    out
+}
+
+/// The shadow initialisation of `static_eval` (`if g<k> { nv = qv; if xl(flags) { nx = qx; .. } .. }` per clock group): tier S
+/// runs the section with the flags of cold targets folded away.
+fn nba_init_twin(src: &str, p: &Plan, folded: &mut usize) -> Option<String> {
+    let h = src.find("fn static_eval(w: &mut World, k: &mut Kernel<World>) {")?;
+    let a_pat = "        k.static_nba = true;\n";
+    let a = h + src[h..].find(a_pat)? + a_pat.len();
+    let e = a + src[a..].find("        if k.ctx.assert_changed() {")?;
+    let sec = &src[a..e];
+    let t = subst(sec, p);
+    let t = fold(&t, folded);
+    let t = nb_fold(&t, p, true, folded);
+    if t == sec {
+        return None;
+    }
+    Some(format!(
+        "{}        if tier_on(s) {{\n{t}        }} else {{\n{sec}        }}\n{}",
+        &src[..a],
+        &src[e..]
+    ))
 }
 
 // ---- a tiny evaluator for the guards that fold to constants --------------------------------------------------
@@ -1229,6 +1359,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         num_of(nm, "dc").is_some()
             || num_of(nm, "dw").is_some()
             || num_of(nm, "crun").is_some()
+            || num_of(nm, "ccm").is_some()
             || is_callee(nm)
             || (hot_on()
                 && (crate::tiers_hot::is_unit_fn(nm)
@@ -1272,6 +1403,11 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     let body = subst(orig, plan);
                     let body = rewire(&body, by_name, src, plan, memo, out, folded, depth + 1);
                     let body = fold(&body, folded);
+                    let body = if can_x(&body) {
+                        body
+                    } else {
+                        nb_fold(&body, plan, false, folded)
+                    };
                     if body == *orig || can_x(&body) {
                         // a hot clocked arm: the per-unit exact twin of `tiers_arm.rs` (from the ORIGINAL text: the cold constants
                         // above are not valid for an arm that can make X)
@@ -1342,7 +1478,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             }
             slow_only(orig, &mut st.hot_clusters)
         } else {
-            body
+            nb_fold(&body, &plan, false, &mut folded)
         };
         if body == orig {
             continue;
@@ -1472,6 +1608,11 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     0,
                 );
                 let t = fold(&t, &mut folded);
+                let t = if can_x(&t) {
+                    t
+                } else {
+                    nb_fold(&t, &plan, false, &mut folded)
+                };
                 if !can_x(&t) && t != arm {
                     arms_out.push_str(&t);
                     changed_arms += 1;
@@ -1514,6 +1655,26 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             st.arm_twins += 1;
         }
     }
+    // 2b. lane v10-nba: the commit of the non-blocking targets (`ccm<w>`): the cold targets commit their value planes only
+    let mut ccm_names: HashMap<String, String> = HashMap::new();
+    if !nba_off() {
+        for it in &its {
+            if num_of(&it.name, "ccm").is_none() {
+                continue;
+            }
+            let orig = text(it);
+            let body = subst(orig, &plan);
+            let body = fold(&body, &mut folded);
+            let body = nb_fold(&body, &plan, true, &mut folded);
+            if body == orig {
+                continue;
+            }
+            let tn = format!("{}_t", it.name);
+            twin_text.push(rename_head(&body, &it.name, &tn));
+            ccm_names.insert(it.name.clone(), tn);
+        }
+    }
+    st.nba_ccm_twins = ccm_names.len();
     st.callee_twins = callee_twin.values().filter(|v| v.is_some()).count();
     st.guards_folded = folded;
     if walk_names.is_empty() && run_names.is_empty() {
@@ -1557,7 +1718,8 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         let nm = &src[s..i];
         let is_dw = walk_names.contains_key(nm);
         let is_run = run_names.contains_key(nm);
-        if !(is_dw || is_run) || b.get(i) != Some(&b'(') || in_skip(s) {
+        let is_ccm = ccm_names.contains_key(nm);
+        if !(is_dw || is_run || is_ccm) || b.get(i) != Some(&b'(') || in_skip(s) {
             continue;
         }
         // a call, not the definition head (`fn dw0(`)
@@ -1570,7 +1732,10 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         }
         let args = &src[i..e];
         out.push_str(&src[last..s]);
-        if is_dw {
+        if is_ccm {
+            let tn = &ccm_names[nm];
+            let _ = write!(out, "{{ if tier_on(s) {{ {tn}{args}; }} else {{ {nm}{args}; }} }}");
+        } else if is_dw {
             let tn = &walk_names[nm];
             let _ = write!(
                 out,
@@ -1624,6 +1789,15 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         out.push_str(&t);
         out.push_str("\n\n");
     }
+    // lane v10-nba: the shadow initialisation of the static evaluation, and the checked `nb_put` of cold bits (last: the twins above
+    // match the plain `nb_put` text)
+    if !nba_off() {
+        if let Some(t) = nba_init_twin(&out, &plan, &mut folded) {
+            out = t;
+            st.nba_init = true;
+        }
+        out = check_nb_put(&out, &plan, &mut st.nbp_sites);
+    }
     (out, st)
 }
 
@@ -1669,6 +1843,42 @@ mod tests {
             bit_names: (0..64).collect(),
             wide: HashSet::new(),
         }
+    }
+
+    #[test]
+    fn the_nba_commit_of_a_cold_target_is_value_only() {
+        // bits 0..8 cold (byte 0), bit 9 hot (byte 1)
+        let p = plan(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 10], &[]);
+        let cold = "{ let ch = ((((s.qv3 != s.nv3) | (carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x8 != 0) && carcilator_rt::native::quad::xld(&s.qx3) != carcilator_rt::native::quad::xld(&s.nx3)))) as u64).wrapping_neg(); { s.qv3 = s.nv3; if carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x8 != 0) { s.qx3 = s.nx3; let on = s.nx3 != 0; xbp(s, 3, on); } } s.dm[6] |= ch & 0x2u64; }";
+        let mut n = 0;
+        let r = nb_fold(&subst(cold, &p), &p, true, &mut n);
+        assert!(!r.contains("xbp") && !r.contains("xld") && !r.contains("nx3"), "{r}");
+        assert!(r.contains("s.qv3 != s.nv3") && r.contains("s.qv3 = s.nv3;"), "{r}");
+        // the hot byte keeps its tests
+        let hot = cold.replace("[0]", "[1]").replace("s.xb[1]", "s.xb[1]");
+        let r = nb_fold(&subst(&hot, &p), &p, true, &mut n);
+        assert!(r.contains("xbp(s, 3, on)") && r.contains("xld"), "{r}");
+        // a text that sets an nb bit keeps its tests unless forced
+        let sets = "if xl(s.nb[0] & 1 != 0) { A } nb_put(&mut s.nb, 3, nz);";
+        assert_eq!(nb_fold(sets, &p, false, &mut n), sets);
+        // the initialisation: the flag block of a cold target is gone, the value copy stays
+        let init = "{ s.nv3 = s.qv3; if carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x8 != 0) { s.nx3 = s.qx3; { let nz = s.nx3 != 0; carcilator_rt::native::quad::nb_put(&mut s.nb, 3, nz); } } }";
+        let r = nb_fold(&subst(init, &p), &p, true, &mut n);
+        assert!(r.contains("s.nv3 = s.qv3;") && !r.contains("nb_put") && !r.contains("nx3"), "{r}");
+    }
+
+    #[test]
+    fn nb_put_of_a_cold_bit_is_checked() {
+        let p = plan(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 10], &[]);
+        let mut c = 0;
+        let r = check_nb_put(
+            "carcilator_rt::native::quad::nb_put(&mut s.nb, 3, nz); carcilator_rt::native::quad::nb_put(&mut s.nb, 9, nz);",
+            &p,
+            &mut c,
+        );
+        assert_eq!(c, 1);
+        assert!(r.starts_with("nbp(&mut s.nb, &mut s.tdeopt, s.tier_s, 3, nz);"), "{r}");
+        assert!(r.contains("carcilator_rt::native::quad::nb_put(&mut s.nb, 9, nz);"), "{r}");
     }
 
     #[test]

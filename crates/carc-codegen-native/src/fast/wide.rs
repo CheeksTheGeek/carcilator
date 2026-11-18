@@ -1180,7 +1180,11 @@ pub fn w_sel<const N: usize>(a: &[u64], wv: u32, l: i64, w: u32) -> [u64; N] {
 /// directly; bits outside the vector are ignored (the general path).
 #[inline(always)]
 pub fn w_put(dst: &mut [u64], wv: u32, l: i64, w: u32, v: u128) {
-    if l >= 0 && l + i64::from(w) <= i64::from(wv) {
+    if w == 1 && l >= 0 && l < i64::from(wv) {
+        // one bit (a shift register / array of bits written bit by bit): one limb read-modify-write, no 128-bit window
+        let (q, b) = ((l >> 6) as usize, (l & 63) as u32);
+        dst[q] = (dst[q] & !(1u64 << b)) | (((v as u64) & 1) << b);
+    } else if l >= 0 && l + i64::from(w) <= i64::from(wv) {
         let q = (l >> 6) as usize;
         let b = (l & 63) as u32;
         let m: u128 = if w >= 128 { !0 } else { (1u128 << w) - 1 };

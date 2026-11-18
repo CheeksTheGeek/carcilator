@@ -1318,6 +1318,25 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
     }
 
     #[test]
+    fn stores_of_cold_unknown_planes_are_value_only() {
+        // variable 5 is hot (its unknown plane is stored); 6, 7, 8 are cold
+        let hot_vars: HashSet<u32> = [5u32].into_iter().collect();
+        let body = "{ let q = v2; s.g4.qv5 = q.v; s.g9.qx5 = q.u; } { let q = v3; s.g4.qv6 = q.v; s.g9.qx6 = q.u; } \
+            { let nz = v9.to_planes(&mut s.g4.qv7, &mut s.g9.qx7); xbp(s, 1, nz); } \
+            { let nz = v8.to_planes(&mut s.g4.qv5, &mut s.g9.qx5); } \
+            qput_pl(&mut s.g3.qv8, &mut s.g7.qx8, 204, lb, v40);";
+        let mut st = Stats::default();
+        let t = fold_stores(body, &hot_vars, &mut st);
+        assert!(t.contains("s.g9.qx5 = q.u;"), "a hot variable keeps its plane store: {t}");
+        assert!(t.contains("v8.to_planes(&mut s.g4.qv5, &mut s.g9.qx5)"), "{t}");
+        assert!(!t.contains("qx6"), "the plane store of a cold variable goes: {t}");
+        assert!(t.contains("s.g4.qv6 = q.v;"), "{t}");
+        assert!(t.contains("v9.to_planes_v(&mut s.g4.qv7)") && !t.contains("qx7"), "{t}");
+        assert!(t.contains("qput_v(&mut s.g3.qv8, 204, lb, v40)") && !t.contains("qx8"), "{t}");
+        assert_eq!(st.folded_stores, 5);
+    }
+
+    #[test]
     fn if_else_shape_is_parsed() {
         let l = "x; if carcilator_rt::native::quad::xh((a) != 0) { A1 { n } } else { B1 } y;";
         let (i0, i1, a, b) = cluster_if(l).unwrap();

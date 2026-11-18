@@ -6,6 +6,11 @@ mod common;
 use common::*;
 use std::path::PathBuf;
 
+thread_local! {
+    /// This test thread runs the default model (no hot twins).
+    static HOT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -74,6 +79,12 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         std::env::set_var("CARC_TIER_STATS", "1");
         std::env::set_var("CARC_TIER_EVERY", "1");
         std::env::set_var("CARC_TIER_REGION", region);
+        // the straight-sequence hot-cluster twins (opt-in); `TIER_HOT=off` runs the default model
+        if HOT_OFF.with(|h| h.get()) {
+            std::env::remove_var("CARC_TIER_HOT");
+        } else {
+            std::env::set_var("CARC_TIER_HOT", "twin");
+        }
         if fuzz != 0 {
             std::env::set_var("CARC_TIER_FUZZ", fuzz.to_string());
         } else {
@@ -93,6 +104,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_STATS",
             "CARC_TIER_EVERY",
             "CARC_TIER_REGION",
+            "CARC_TIER_HOT",
             "CARC_TIER_FUZZ",
             "CARC_XB_CHECK",
         ] {
@@ -182,5 +194,16 @@ fn dump_tier_source() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let d = elaborate(&path, true);
     let _ = run_generated(&d, &format!("dump_{name}"));
-    std::fs::write(std::env::var("TIER_DUMP").expect("TIER_DUMP"), last_source()).unwrap();
+    std::fs::write(
+        std::env::var("TIER_DUMP").expect("TIER_DUMP"),
+        last_source(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_default_model_without_hot_twins_is_exact_too() {
+    HOT_OFF.with(|h| h.set(true));
+    route("tiers_mid_cluster", "hot:h", true);
+    route("tiers_hot_store", "allcold", true);
 }

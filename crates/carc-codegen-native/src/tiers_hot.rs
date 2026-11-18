@@ -63,7 +63,10 @@ pub(crate) fn why_line() -> String {
     WHY.with(|w| {
         let mut v: Vec<_> = w.borrow().iter().map(|(k, c)| (*c, *k)).collect();
         v.sort_unstable_by(|a, b| b.cmp(a));
-        v.iter().map(|(c, k)| format!("{k}: {c}")).collect::<Vec<_>>().join(", ")
+        v.iter()
+            .map(|(c, k)| format!("{k}: {c}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     })
 }
 
@@ -94,7 +97,9 @@ pub(crate) fn is_unit_fn(name: &str) -> bool {
     }
     let r2 = &r[d + 1..];
     let n = r2.bytes().take_while(u8::is_ascii_digit).count();
-    n > 0 && (r2.len() == n || (r2[n..].starts_with('_') && r2[n + 1..].bytes().all(|c| c.is_ascii_lowercase())))
+    n > 0
+        && (r2.len() == n
+            || (r2[n..].starts_with('_') && r2[n + 1..].bytes().all(|c| c.is_ascii_lowercase())))
 }
 
 /// Is bit `b` hot / is variable `v` hot (`Some`) or never unknown (`None`)?
@@ -125,12 +130,7 @@ enum VarClass {
 // ---- small text helpers ----------------------------------------------------------------------------------------
 
 /// Replace every `<prefix><digits><close>` of `src` (not a store target) by `f(digits)` when it returns `Some`.
-fn subst_dyn(
-    src: &str,
-    prefix: &str,
-    close: &str,
-    f: &dyn Fn(usize) -> Option<String>,
-) -> String {
+fn subst_dyn(src: &str, prefix: &str, close: &str, f: &dyn Fn(usize) -> Option<String>) -> String {
     let mut out = String::with_capacity(src.len());
     let mut rest = src;
     while let Some(i) = rest.find(prefix) {
@@ -179,12 +179,9 @@ fn subst_ctx(t: &str, p: &Plan, real: &HashSet<usize>) -> String {
     let t = subst_dyn(t, "s.xb[", "]", &|w| {
         (!word_real(w, 8)).then(|| format!("{:#x}u8", mask(w, 8)))
     });
-    let t = subst_dyn(
-        &t,
-        "carcilator_rt::native::quad::xbw(&s.xb, ",
-        ")",
-        &|w| (!word_real(w, 64)).then(|| format!("{:#x}u64", mask(w, 64))),
-    );
+    let t = subst_dyn(&t, "carcilator_rt::native::quad::xbw(&s.xb, ", ")", &|w| {
+        (!word_real(w, 64)).then(|| format!("{:#x}u64", mask(w, 64)))
+    });
     subst_dyn(&t, "xbc(s, ", ")", &|b| {
         if real.contains(&b) {
             None
@@ -220,7 +217,10 @@ fn strip_xbp(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> String 
         let mid = &text[bs + LET.len()..at];
         // `<expr>; ` with no block or statement inside the expression
         if !mid.trim_end().ends_with(';')
-            || mid.trim_end().trim_end_matches(';').contains([';', '{', '}'])
+            || mid
+                .trim_end()
+                .trim_end_matches(';')
+                .contains([';', '{', '}'])
         {
             continue;
         }
@@ -400,9 +400,7 @@ fn classify(units: &[Unit], p: &Plan) -> (Vec<bool>, HashSet<u32>) {
     loop {
         let mut changed = false;
         for (k, u) in units.iter().enumerate() {
-            let hit = |v: &u32| {
-                matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v)
-            };
+            let hit = |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
             let pl = !u.fast_ok || u.reads.iter().any(hit) || u.arrs.iter().any(hit);
             if pl && !plane[k] {
                 plane[k] = true;
@@ -683,7 +681,11 @@ fn xseq(
                 st.why_nofast += 1;
             } else if u.reads.iter().any(hit_hot) {
                 st.why_hot += 1;
-            } else if u.arrs.iter().any(|v| matches!(var_class(p, *v), VarClass::Hot(_))) {
+            } else if u
+                .arrs
+                .iter()
+                .any(|v| matches!(var_class(p, *v), VarClass::Hot(_)))
+            {
                 st.why_arr += 1;
             } else {
                 st.why_wc += 1;
@@ -720,11 +722,15 @@ fn xseq(
             out.push(t);
             // a unit with a two-state body whose unknown-plane inputs are scalars: test them at run time (exact: no bitmap),
             // and run the two-state body when they are all known
-            let hot_or_wc = |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
+            let hot_or_wc =
+                |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
             let dual = !u.mono
                 && u.fast_ok
                 && !dual_off()
-                && !u.arrs.iter().any(|v| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v))
+                && !u
+                    .arrs
+                    .iter()
+                    .any(|v| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v))
                 && u.reads.iter().any(hot_or_wc);
             let call = if dual {
                 let mut seen: HashSet<u32> = HashSet::new();
@@ -741,7 +747,10 @@ fn xseq(
                     });
                 }
                 match (terms.is_empty(), make_fast(u_name, out, st)) {
-                    (false, Some(fnm)) => format!("if {} {{ {tn}(s); }} else {{ {fnm}(s); }}", terms.join(" || ")),
+                    (false, Some(fnm)) => format!(
+                        "if {} {{ {tn}(s); }} else {{ {fnm}(s); }}",
+                        terms.join(" || ")
+                    ),
                     _ => format!("{tn}(s);"),
                 }
             } else {
@@ -845,7 +854,8 @@ fn xseq(
                         }
                         Out::Watch => {
                             let lhs = e.split(" |= ").next()?.trim();
-                            let _ = write!(kept, "{lhs} |= s.{} != 0; ", path.trim_start_matches("s."));
+                            let _ =
+                                write!(kept, "{lhs} |= s.{} != 0; ", path.trim_start_matches("s."));
                         }
                         Out::Drop => {}
                     }
@@ -856,7 +866,8 @@ fn xseq(
     }
     // the head of the original with the new name and the new body
     let head = &orig[..hb];
-    let attrs_head = rename_head(head, &name, &format!("{name}t")).replace("#[inline(never)]", "#[inline(always)]");
+    let attrs_head = rename_head(head, &name, &format!("{name}t"))
+        .replace("#[inline(never)]", "#[inline(always)]");
     let attrs_head = attrs_head
         .lines()
         .filter(|l| !l.contains("link_section"))
@@ -912,7 +923,7 @@ mod tests {
         for (v, b) in [(10u32, 0usize), (11, 1), (12, 2), (13, 3)] {
             vb.insert(v, b);
         }
-        let p = Plan {
+        Plan {
             nbits: 64,
             cold: vec![!0b11u64],
             cx_cold: vec![],
@@ -921,13 +932,14 @@ mod tests {
             nobit: HashSet::new(),
             bit_names: (0..4).collect(),
             wide: HashSet::new(),
-        };
-        p
+        }
     }
 
     #[test]
     fn split_and_units() {
-        let v = split_stmts("let a = 1; u0_1_s(s); if c { u0_2_qn(s); } else { u0_2_f(s); } u0_3(s); tail");
+        let v = split_stmts(
+            "let a = 1; u0_1_s(s); if c { u0_2_qn(s); } else { u0_2_f(s); } u0_3(s); tail",
+        );
         assert_eq!(
             v,
             vec![
@@ -942,7 +954,9 @@ mod tests {
         assert_eq!(unit_stmt("u12_345(s);"), Some(("u12_345", "")));
         assert_eq!(unit_stmt("u0_1_qx(s);"), Some(("u0_1", "qx")));
         assert_eq!(
-            group_units("if ((s.cx[3] as u64)) != 0 { u0_1_qn(s); u0_2_qn(s); u0_1_qx(s); } else { u0_1_f(s); u0_2_f(s); }"),
+            group_units(
+                "if ((s.cx[3] as u64)) != 0 { u0_1_qn(s); u0_2_qn(s); u0_1_qx(s); } else { u0_1_f(s); u0_2_f(s); }"
+            ),
             Some(vec!["u0_1", "u0_2"])
         );
         // a second-branch unit that the first does not name
@@ -979,7 +993,9 @@ mod tests {
         assert_eq!(n, 1);
         assert!(done.contains(&2));
         assert!(
-            t.contains("{ let ux = q.u; if ux != 0 || s.tdeopt { s.g10.qx12 = ux; xbp(s, 2, ux != 0); } }"),
+            t.contains(
+                "{ let ux = q.u; if ux != 0 || s.tdeopt { s.g10.qx12 = ux; xbp(s, 2, ux != 0); } }"
+            ),
             "{t}"
         );
         let mut d = 0;

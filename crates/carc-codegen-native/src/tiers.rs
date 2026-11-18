@@ -311,6 +311,10 @@ pub(crate) fn prepare(
         .join(", ");
     let mut t = String::new();
     let _ = writeln!(t, "static TXC: [u64; {nw}] = [{words}];");
+    if !hot_on() {
+        hot_bits.clear();
+        rb_ents.clear();
+    }
     // tier S keeps every HOT bit of the bitmap set (hot variables are always planes there, `xbp` of a hot bit is not run by the
     // twins): the entry sets them, the exit rebuilds them from the planes
     hot_bits.sort_unstable();
@@ -318,7 +322,11 @@ pub(crate) fn prepare(
         t,
         "static THB: [u32; {}] = [{}];",
         hot_bits.len(),
-        hot_bits.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(", ")
+        hot_bits
+            .iter()
+            .map(|b| b.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     for (k, c) in rb_ents.chunks(256).enumerate() {
         let body: String = c
@@ -328,7 +336,10 @@ pub(crate) fn prepare(
                 format!("    xbp(s, {b}, {nz});\n")
             })
             .collect();
-        let _ = writeln!(t, "#[inline(never)]\nfn tier_rb{k}(s: &mut D{tdi}) {{\n{body}}}");
+        let _ = writeln!(
+            t,
+            "#[inline(never)]\nfn tier_rb{k}(s: &mut D{tdi}) {{\n{body}}}"
+        );
     }
     let rb_calls: String = (0..rb_ents.len().div_ceil(256))
         .map(|k| format!("    tier_rb{k}(s);\n"))
@@ -495,6 +506,11 @@ fn tier_report(s: &mut D{tdi}) {{
     t
 }
 
+/// Are the hot-cluster twins on (the hot bits of `xb` are then only a superset in tier S)?
+pub(crate) fn hot_twins() -> bool {
+    hot_on()
+}
+
 /// Is tier S generated and is variable `v` cold there? (`CARC_XB_CHECK` verifies only the cold bits exactly while tier S runs.)
 pub(crate) fn var_is_cold(v: usize) -> bool {
     PLAN.with(|p| {
@@ -508,8 +524,10 @@ pub(crate) fn var_is_cold(v: usize) -> bool {
 
 /// The first line of `xflip`'s body: a cold bit that turns on in tier S asks for the switch to tier G.
 pub(crate) fn xflip_hook() -> &'static str {
-    if on() {
+    if on() && hot_on() {
         "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdeopt = true;\n                s.tdb[b & 0x1ffff] += 1;\n            }\n        } else if !on {\n            // a hot bit stays set while tier S runs\n            return;\n        }\n    }\n"
+    } else if on() {
+        "    if on && s.tier_s && (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n        s.tdeopt = true;\n        s.tdb[b & 0x1ffff] += 1;\n    }\n"
     } else {
         ""
     }
@@ -544,9 +562,11 @@ pub(crate) struct Stats {
     pub(crate) hot: crate::tiers_hot::HotStats,
 }
 
-/// The exact hot-cluster twins are on (`CARC_TIER_HOT=off` keeps tier G's text for hot clusters).
+/// The exact straight-sequence hot-cluster twins of `tiers_hot.rs` are on (`CARC_TIER_HOT=twin`; off by default: measured on
+/// Vortex saxpy -6.6 % instructions and no cycle gain, BlackParrot cmark +9 % instructions, `docs/spikes/v10-tiers2.md`).
+/// Off, tier S is the model of v10-tiers (hot clusters run tier G's dual path, the hot bits of `xb` stay exact).
 fn hot_on() -> bool {
-    !std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "off" || v == "slow")
+    std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "twin")
 }
 
 /// One-line summary for the log.
@@ -1191,7 +1211,9 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             || num_of(nm, "dw").is_some()
             || num_of(nm, "crun").is_some()
             || is_callee(nm)
-            || (hot_on() && (crate::tiers_hot::is_unit_fn(nm) || (nm.starts_with("dc") && nm.ends_with("_x"))))
+            || (hot_on()
+                && (crate::tiers_hot::is_unit_fn(nm)
+                    || (nm.starts_with("dc") && nm.ends_with("_x"))))
     });
     let by_name: HashMap<&str, &Item> = its.iter().map(|i| (i.name.as_str(), i)).collect();
     let text = |it: &Item| &src[it.start..it.end];

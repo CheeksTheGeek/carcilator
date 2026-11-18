@@ -3195,7 +3195,9 @@ fn plan_with(
                 // lane v10-tiers2: a variable written by a unit with no fast body (a constant with X/Z bits, an out-of-range select, ..)
                 // can hold X whatever the training run saw: tier S treats it as hot (`tiers::note_birth`)
                 if birth.is_some() || fast.is_err() {
-                    crate::tiers::note_birth(wr.iter().filter(|w| w.0 == "s" && w.2 == def).map(|w| w.1 as usize));
+                    crate::tiers::note_birth(
+                        wr.iter().filter(|w| w.0 == "s" && w.2 == def).map(|w| w.1),
+                    );
                 }
                 // lane v9-xdom: the same fast body with the lazy tests of the dominated operands (`fast::lazy_dom_operand`): the
                 // entry that runs outside a cluster's guarded branch (the slow sequences) uses it, so an operand that a known
@@ -14883,8 +14885,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         for c in 0..xs.sets().len().div_ceil(128) {
             let _ = writeln!(calls_rest, "    cx_chk{c}(s, what);");
         }
-        let calls = if crate::tiers::on() {
-            format!("    if s.tier_s {{\n{calls_s}{calls_rest}    }} else {{\n{calls}{calls_rest}    }}\n")
+        let calls = if crate::tiers::on() && crate::tiers::hot_twins() {
+            format!(
+                "    if s.tier_s {{\n{calls_s}{calls_rest}    }} else {{\n{calls}{calls_rest}    }}\n"
+            )
         } else {
             format!("{calls}{calls_rest}")
         };

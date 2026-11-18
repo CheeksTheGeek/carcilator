@@ -57,7 +57,7 @@ def do(cfg):
     od = f"{B}/run/{d}/{c}"; comp = f"{WORK}/{d}/{c}/compile-0"
     ferr = None
     try:  # how the build trained (or why it did not): the self-profile line of the build log, kept in every row
-        train = next((x.strip()[:200] for x in open(f"{od}/native.build.log", errors="replace") if "self-profile" in x), "no self-profile line")
+        train = next((x.strip()[:200] for x in open(f"{od}/native.build.log", errors="replace") if "self-profile: instrumented" in x or "self-profile skipped" in x), "no self-profile line")
     except OSError: train = "no build log"
     if bld.get("status") != "pass":
         try:

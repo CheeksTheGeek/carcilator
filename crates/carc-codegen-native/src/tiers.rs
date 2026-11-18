@@ -1275,16 +1275,8 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     if body == *orig || can_x(&body) {
                         // a hot clocked arm: the per-unit exact twin of `tiers_arm.rs` (from the ORIGINAL text: the cold constants
                         // above are not valid for an arm that can make X)
-                        if hot_on()
-                            && !arm_off()
-                            && nm.starts_with("cra")
-                            && can_x(orig)
-                        {
-                            let hcx = crate::tiers_hot::Ctx {
-                                plan,
-                                src,
-                                by_name,
-                            };
+                        if hot_on() && !arm_off() && nm.starts_with("cra") && can_x(orig) {
+                            let hcx = crate::tiers_hot::Ctx { plan, src, by_name };
                             if let Some((text, units)) = crate::tiers_arm::twin(&hcx, orig) {
                                 let tn = format!("{nm}_t");
                                 out.extend(units);

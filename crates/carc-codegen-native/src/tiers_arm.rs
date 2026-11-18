@@ -252,7 +252,10 @@ pub(crate) fn twin(cx: &Ctx, arm: &str) -> Option<(String, Vec<String>)> {
         }
     }
     let (plane, wc) = classify(&units, p);
-    let real: HashSet<usize> = wc.iter().filter_map(|v| p.var_bit.get(v).copied()).collect();
+    let real: HashSet<usize> = wc
+        .iter()
+        .filter_map(|v| p.var_bit.get(v).copied())
+        .collect();
     let nofold: HashSet<u32> = p
         .var_bit
         .keys()

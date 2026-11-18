@@ -52,7 +52,12 @@ pub(crate) fn describe(st: &Stats) -> String {
     let _ = write!(
         s,
         "{} of {} clusters hot, {} hot clocked arms, {} hot unit names seen in the source, {} four-state bodies inlined, {} cold units inside hot clusters",
-        st.hot_clusters, st.clusters, st.hot_arms, st.hot_unit_names_found, st.bodies_inlined, st.mixed_cold_units
+        st.hot_clusters,
+        st.clusters,
+        st.hot_arms,
+        st.hot_unit_names_found,
+        st.bodies_inlined,
+        st.mixed_cold_units
     );
     s
 }
@@ -154,10 +159,13 @@ fn close_of(b: &[u8], open: usize) -> Option<usize> {
 /// `(start, end, A, B)` byte ranges' contents.
 fn cluster_if(line: &str) -> Option<(usize, usize, &str, &str)> {
     let b = line.as_bytes();
-    let (i, plen) = ["if carcilator_rt::native::quad::xl(", "if carcilator_rt::native::quad::xh("]
-        .iter()
-        .filter_map(|p| line.find(p).map(|i| (i, p.len())))
-        .min()?;
+    let (i, plen) = [
+        "if carcilator_rt::native::quad::xl(",
+        "if carcilator_rt::native::quad::xh(",
+    ]
+    .iter()
+    .filter_map(|p| line.find(p).map(|i| (i, p.len())))
+    .min()?;
     let gopen = i + plen - 1;
     let gend = close_of(b, gopen)?;
     let rest = &line[gend..];
@@ -239,7 +247,10 @@ fn wrappers_to_four_state(seq: &str, has_s: &HashSet<&str>) -> String {
     for u in unit_tokens(seq) {
         let start = u.as_ptr() as usize - seq.as_ptr() as usize;
         let end = start + u.len();
-        if start >= last && has_s.contains(u) && seq[end..].starts_with("(s);") && (start == 0 || !is_ident(b[start - 1]))
+        if start >= last
+            && has_s.contains(u)
+            && seq[end..].starts_with("(s);")
+            && (start == 0 || !is_ident(b[start - 1]))
         {
             out.push_str(&seq[last..end]);
             out.push_str("_s");
@@ -254,7 +265,10 @@ fn wrappers_to_four_state(seq: &str, has_s: &HashSet<&str>) -> String {
 fn inline_always(attrs: &[&str]) -> String {
     let mut out = String::from("#[inline(always)]\n");
     for a in attrs {
-        if !a.contains("inline(never)") && !a.contains("link_section") && !a.contains("inline(always)") {
+        if !a.contains("inline(never)")
+            && !a.contains("link_section")
+            && !a.contains("inline(always)")
+        {
             out.push_str(a);
             out.push('\n');
         }
@@ -284,7 +298,13 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
         }
     }
     let n_items = starts.len();
-    let item_end = |k: usize| if k + 1 < n_items { starts[k + 1] } else { lines.len() };
+    let item_end = |k: usize| {
+        if k + 1 < n_items {
+            starts[k + 1]
+        } else {
+            lines.len()
+        }
+    };
     let name_of = |k: usize| fn_name(lines[head_of[k]]).unwrap_or("");
 
     // the four-state bodies that exist, and the hot clusters
@@ -422,10 +442,22 @@ pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
                 out.push_str(&subst(&body, HOT));
                 out.push('\n');
             } else {
-                plain(&mut out, if in_cluster || hot.contains(u) { HOT } else { COLD }, &body);
+                plain(
+                    &mut out,
+                    if in_cluster || hot.contains(u) {
+                        HOT
+                    } else {
+                        COLD
+                    },
+                    &body,
+                );
             }
         } else if nm.starts_with("cra") {
-            plain(&mut out, if arm_hot.contains(&k) { HOT } else { COLD }, &body);
+            plain(
+                &mut out,
+                if arm_hot.contains(&k) { HOT } else { COLD },
+                &body,
+            );
         } else {
             plain(&mut out, COLD, &body);
         }
@@ -448,7 +480,9 @@ fn zero_x_init(src: &str) -> String {
         let t = l.trim_start();
         let is_init = t.starts_with("qx")
             && t[2..].bytes().take_while(u8::is_ascii_digit).count() > 0
-            && t[2..].trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(": ")
+            && t[2..]
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .starts_with(": ")
             && t.trim_end().ends_with(',');
         if !is_init {
             out.push_str(l);
@@ -458,7 +492,10 @@ fn zero_x_init(src: &str) -> String {
         while let Some(i) = rest.find("0x") {
             out.push_str(&rest[..i + 2]);
             rest = &rest[i + 2..];
-            let d = rest.bytes().take_while(|c| c.is_ascii_hexdigit() || *c == b'_').count();
+            let d = rest
+                .bytes()
+                .take_while(|c| c.is_ascii_hexdigit() || *c == b'_')
+                .count();
             out.push('0');
             rest = &rest[d..];
         }
@@ -536,11 +573,20 @@ fn after() {}
         let (t, st) = rewrite(SRC, &hot(&["u0_5"]));
         assert_eq!((st.clusters, st.hot_clusters), (2, 1));
         let dc1 = t.lines().find(|l| l.contains("fn dc1(")).unwrap();
-        assert!(dc1.contains("{  let fx = dc1_x(s, k); f0 |= fx != 0;  } tail(s);"), "{dc1}");
+        assert!(
+            dc1.contains("{  let fx = dc1_x(s, k); f0 |= fx != 0;  } tail(s);"),
+            "{dc1}"
+        );
         assert!(!dc1.contains("fast1"), "no fast copy: {dc1}");
         let dc1x = t.lines().find(|l| l.contains("fn dc1_x(")).unwrap();
-        assert!(dc1x.contains("u0_5_s(s);"), "direct four-state call: {dc1x}");
-        assert!(dc1x.contains("if ((1u8 as u64)) != 0 { u0_6_qn"), "planes always: {dc1x}");
+        assert!(
+            dc1x.contains("u0_5_s(s);"),
+            "direct four-state call: {dc1x}"
+        );
+        assert!(
+            dc1x.contains("if ((1u8 as u64)) != 0 { u0_6_qn"),
+            "planes always: {dc1x}"
+        );
         assert!(t.contains("#[inline(always)]\npub(crate) fn dc1_x"));
         assert!(t.contains("#[inline(always)]\npub fn u0_5_s"));
         assert!(!t.contains("link_section = \".carc_cold\")]\npub fn u0_5_s"));
@@ -555,15 +601,23 @@ fn after() {}
         // a cold unit wrapper takes "no X"
         assert!(t.contains("xl(0u64 & 0x8 != 0)"), "{t}");
         // the cold body of u0_9 stays a plain function
-        assert!(t.contains("#[inline(never)]\n#[unsafe(link_section = \".carc_cold\")]\npub fn u0_9_s"));
+        assert!(
+            t.contains("#[inline(never)]\n#[unsafe(link_section = \".carc_cold\")]\npub fn u0_9_s")
+        );
     }
 
     #[test]
     fn maintenance_is_neutered_and_xb_guards_of_hot_cluster_inline_fast_part_dropped() {
         let (t, _) = rewrite(SRC, &hot(&["u0_5"]));
-        assert!(t.contains("pub fn xbp(s: &mut D0, b: usize, on: bool) {}"), "{t}");
+        assert!(
+            t.contains("pub fn xbp(s: &mut D0, b: usize, on: bool) {}"),
+            "{t}"
+        );
         assert!(t.contains("fn after() {}"));
-        assert!(!t.contains("s.xb[3]"), "the dropped fast branch took its guard with it");
+        assert!(
+            !t.contains("s.xb[3]"),
+            "the dropped fast branch took its guard with it"
+        );
     }
 
     #[test]
@@ -580,6 +634,9 @@ fn after() {}
     fn if_else_shape_is_parsed() {
         let l = "x; if carcilator_rt::native::quad::xh((a) != 0) { A1 { n } } else { B1 } y;";
         let (i0, i1, a, b) = cluster_if(l).unwrap();
-        assert_eq!((&l[..i0], a.trim(), b.trim(), &l[i1..]), ("x; ", "A1 { n }", "B1", " y;"));
+        assert_eq!(
+            (&l[..i0], a.trim(), b.trim(), &l[i1..]),
+            ("x; ", "A1 { n }", "B1", " y;")
+        );
     }
 }

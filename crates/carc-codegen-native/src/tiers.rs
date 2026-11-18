@@ -74,9 +74,12 @@ thread_local! {
     static BIRTH: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
 }
 
+/// One unit's data flow: (clocked, variables read, variables written).
+type UnitFlow = (bool, Vec<usize>, Vec<usize>);
+
 thread_local! {
     /// Lane v10-eh2t: the data flow of the four-state units: (clocked, variables read, variables written).
-    static FLOW: RefCell<Vec<(bool, Vec<usize>, Vec<usize>)>> = const { RefCell::new(Vec::new()) };
+    static FLOW: RefCell<Vec<UnitFlow>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Lane v10-eh2t: record the reads and writes of one unit (called by the unit emitter), for the hot closure (`CARC_TIER_FLOW`).

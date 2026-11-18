@@ -289,6 +289,16 @@ fn loop_counters_out_of_range() {
     reducer("xgap_loop_oob", true);
 }
 #[test]
+fn four_state_integer_loop_counters_in_range() {
+    // lane v10-light2: `integer` counters initialised before every read take a range like `int` ones
+    reducer("xgap_loop_integer", true);
+}
+#[test]
+fn four_state_integer_loop_counters_that_can_be_unknown_or_out_of_range() {
+    let out = reducer("xgap_loop_integer_oob", true);
+    assert!(out.contains("n1=xxxx") && out.contains("n2=xxxx"), "{out}");
+}
+#[test]
 fn x_through_comb_loop() {
     reducer("xspec_comb_loop_x", true);
 }

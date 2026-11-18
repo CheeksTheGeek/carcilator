@@ -398,6 +398,17 @@ pub(crate) fn is_x_region(v: usize) -> bool {
     XMAP.with(|c| c.borrow().as_ref().is_none_or(|m| m.region.contains(&v)))
 }
 
+/// Does the generated source contain the recorder (`#[cfg(carc_xres)]` items)? Only when something will compile it with the cfg: the
+/// regeneration from the X region (`CARC_XRES_REGEN`), a saved recording (`CARC_XRES_SAVE`), `CARC_XRES_REC=1`, or a caller's own
+/// `--cfg carc_xres` in `RUSTFLAGS`. Otherwise it is bytes rustc parses for nothing (VeeR-EH1: 0.6 MB of functions and a table).
+pub fn recorder_wanted() -> bool {
+    let on = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty() && v != "0");
+    on("CARC_XRES_REGEN")
+        || on("CARC_XRES_SAVE")
+        || on("CARC_XRES_REC")
+        || std::env::var("RUSTFLAGS").is_ok_and(|f| f.contains("carc_xres"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,15 +467,4 @@ V\t3\t4\ttb.half\t*\n";
         assert!(XRegion::parse("nope").is_err());
         assert!(XRegion::parse("carc-xres 1\nsamples=1\nV\tzz\t1\t1\tx\t0\n").is_err());
     }
-}
-
-/// Does the generated source contain the recorder (`#[cfg(carc_xres)]` items)? Only when something will compile it with the cfg: the
-/// regeneration from the X region (`CARC_XRES_REGEN`), a saved recording (`CARC_XRES_SAVE`), `CARC_XRES_REC=1`, or a caller's own
-/// `--cfg carc_xres` in `RUSTFLAGS`. Otherwise it is bytes rustc parses for nothing (VeeR-EH1: 0.6 MB of functions and a table).
-pub fn recorder_wanted() -> bool {
-    let on = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty() && v != "0");
-    on("CARC_XRES_REGEN")
-        || on("CARC_XRES_SAVE")
-        || on("CARC_XRES_REC")
-        || std::env::var("RUSTFLAGS").is_ok_and(|f| f.contains("carc_xres"))
 }

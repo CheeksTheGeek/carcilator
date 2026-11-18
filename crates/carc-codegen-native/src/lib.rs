@@ -1126,12 +1126,18 @@ mod unroll_tests {
 
     #[test]
     fn the_cmov_converter_is_off_unless_the_caller_names_it() {
-        assert_eq!(with_cmov("", true), "-C llvm-args=-x86-cmov-converter=false");
+        assert_eq!(
+            with_cmov("", true),
+            "-C llvm-args=-x86-cmov-converter=false"
+        );
         assert_eq!(
             with_cmov("-C relro-level=partial", true),
             "-C relro-level=partial -C llvm-args=-x86-cmov-converter=false"
         );
-        assert_eq!(with_cmov("-C relro-level=partial", false), "-C relro-level=partial");
+        assert_eq!(
+            with_cmov("-C relro-level=partial", false),
+            "-C relro-level=partial"
+        );
         let own = "-C llvm-args=-x86-cmov-converter=true";
         assert_eq!(with_cmov(own, true), own);
     }

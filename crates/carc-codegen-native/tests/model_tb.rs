@@ -88,15 +88,32 @@ fn the_model_class_reaches_the_kernel_through_hot_functions() {
     let src = common::last_source();
     assert!(
         src.contains("#[inline(never)]\nfn eval_kernel(k: &mut Kernel<World>, w: &mut World) {")
-            || src.contains("#[inline(never)]\npub fn eval_kernel(k: &mut Kernel<World>, w: &mut World) {"),
+            || src.contains(
+                "#[inline(never)]\npub fn eval_kernel(k: &mut Kernel<World>, w: &mut World) {"
+            ),
         "no out-of-line eval_kernel"
     );
-    let at = src.find("impl VerilatedModel for").expect("the model class");
+    let at = src
+        .find("impl VerilatedModel for")
+        .expect("the model class");
     let class = &src[at..];
     let end = class.find("\nimpl ").map_or(class.len(), |e| e + 1);
     let class = &class[..end.max(1)];
-    assert!(class.contains("eval_kernel(&mut self.k, &mut self.w)"), "{class}");
-    for banned in [".eval_timed(", ".run_preponed(", ".run_finals(", ".end_step(", ".next_time(", ".notify_u("] {
-        assert!(!class.contains(banned), "the model class names the generic kernel method {banned}");
+    assert!(
+        class.contains("eval_kernel(&mut self.k, &mut self.w)"),
+        "{class}"
+    );
+    for banned in [
+        ".eval_timed(",
+        ".run_preponed(",
+        ".run_finals(",
+        ".end_step(",
+        ".next_time(",
+        ".notify_u(",
+    ] {
+        assert!(
+            !class.contains(banned),
+            "the model class names the generic kernel method {banned}"
+        );
     }
 }

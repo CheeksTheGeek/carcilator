@@ -3194,6 +3194,17 @@ fn plan_with(
                 let xreads = crate::fast::take_xreads();
                 // lane v10-tiers2: a variable written by a unit with no fast body (a constant with X/Z bits, an out-of-range select, ..)
                 // can hold X whatever the training run saw: tier S treats it as hot (`tiers::note_birth`)
+                crate::tiers::note_flow(
+                    unit.class == carc_analyze::UnitClass::Clocked,
+                    rd.iter()
+                        .filter(|w| w.0 == "s" && w.2 == def)
+                        .map(|w| w.1)
+                        .collect(),
+                    wr.iter()
+                        .filter(|w| w.0 == "s" && w.2 == def)
+                        .map(|w| w.1)
+                        .collect(),
+                );
                 if birth.is_some() || fast.is_err() {
                     crate::tiers::note_birth(
                         wr.iter().filter(|w| w.0 == "s" && w.2 == def).map(|w| w.1),
@@ -6776,6 +6787,48 @@ fn plan_with(
             ((0..rw.len()).collect(), None)
         } else {
             (crate::fuse::cone_order(&rw, ids.len()), None)
+        };
+        // lane v10-eh2t (`CARC_TIERS=1 CARC_TIER_CLUSTER=<cap>`): neighbouring clusters with no step in the X region merge up to `cap` steps
+        let starts = match starts {
+            Some(st)
+                if crate::tiers::cold_cluster_cap() > 0
+                    && crate::tiers::region_hot_name("").is_some() =>
+            {
+                let mut var_of_id: Vec<Option<usize>> = vec![None; ids.len()];
+                for (k, id) in &ids {
+                    var_of_id[*id] = k.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok());
+                }
+                let hot_var: Vec<bool> = var_of_id
+                    .iter()
+                    .map(|v| match v {
+                        None => true,
+                        Some(v) => {
+                            let name = d.defs[top_def].vars[carc_ir::VarId::new(*v)]
+                                .name
+                                .to_string();
+                            crate::tiers::region_hot_name(&name).unwrap_or(true)
+                                || crate::tiers::is_birth(*v)
+                        }
+                    })
+                    .collect();
+                let live = |i: usize| rw[i].0.iter().chain(rw[i].1.iter()).any(|&id| hot_var[id]);
+                let merged = crate::tiers::merge_cold_clusters(
+                    &st,
+                    &order,
+                    &live,
+                    crate::tiers::cold_cluster_cap(),
+                );
+                if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                    eprintln!(
+                        "carc-native: CARC_TIER_CLUSTER: {} clusters -> {} (cap {})",
+                        st.len() - 1,
+                        merged.len() - 1,
+                        crate::tiers::cold_cluster_cap()
+                    );
+                }
+                Some(merged)
+            }
+            other => other,
         };
         if let Some(wk) = crate::fuse::pgo_profile_env("CARC_WAKES") {
             // measurement: cost proxy of the clustering = sum over clusters of size x the most

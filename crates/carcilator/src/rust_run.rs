@@ -262,6 +262,35 @@ pub(crate) fn cargo_build_pgo(
         None => user_flags.clone(),
     };
     let threads = rustc_threads(workspace);
+    // Where the step's flags go ([`invalidate_hot`] and the comment below): through the workspace wrapper to the hot generated crates,
+    // whether or not the runtime comes from the pool. A build without the pool (`CARC_NO_RT_PREBUILD`, or `seed` failing under load or a
+    // pruned pool) used to put them into `RUSTFLAGS`, so that the wrapper never ran: the same step then built another set of crates
+    // (the cold ones too, the runtime twice) without a word, and the step log of the self-profile tests stayed empty (lane v10-flake).
+    let step: Vec<String> = pgo
+        .map(crate::selfpgo::Step::flags)
+        .iter()
+        .flat_map(|f| f.split_whitespace().map(str::to_owned))
+        .collect();
+    let rt_too = std::env::var_os("CARC_PGO_RT").is_some();
+    let env_flags = if rt_too {
+        build_flags.clone()
+    } else {
+        user_flags.clone()
+    };
+    if !rt_too {
+        let plain = carc_codegen_native::pgo_plain_crates(workspace);
+        invalidate_hot(target, workspace, &plain, &step.join(" "));
+        if !step.is_empty() {
+            match install_step_wrapper(workspace) {
+                Ok(w) => {
+                    cmd.env("RUSTC_WORKSPACE_WRAPPER", w)
+                        .env("CARC_STEP_FLAGS", step.join(" "))
+                        .env("CARC_STEP_SKIP", plain.join(" "));
+                }
+                Err(e) => return Err(format!("%Error: cannot write the rustc wrapper: {e}")),
+            }
+        }
+    }
     // rustc's parallel front end (type check and borrow check of the bodies run on `n` threads)
     // needs the nightly flag; `RUSTC_BOOTSTRAP` allows it on the pinned stable.
     let prebuilt = if crate::rtpool::enabled() {
@@ -288,17 +317,6 @@ pub(crate) fn cargo_build_pgo(
         // nothing (measured: BlackParrot +36 % cycles). So they go through `RUSTC_WORKSPACE_WRAPPER`, which cargo hashes into neither.
         // That makes a stale artifact possible (flags the fingerprint cannot see), so the hot packages' fingerprints are dropped
         // whenever the step changes ([`invalidate_hot`]). `CARC_PGO_RT=1` puts the flags back into `RUSTFLAGS` (the old placement).
-        let step: Vec<String> = pgo
-            .map(crate::selfpgo::Step::flags)
-            .iter()
-            .flat_map(|f| f.split_whitespace().map(str::to_owned))
-            .collect();
-        let rt_too = std::env::var_os("CARC_PGO_RT").is_some();
-        let env_flags = if rt_too {
-            build_flags.clone()
-        } else {
-            user_flags.clone()
-        };
         cmd.env("RUSTC_BOOTSTRAP", "1")
             .env("RUSTFLAGS", carc_codegen_native::rustflags(&env_flags))
             .args(["-Z", "profile-rustflags"])
@@ -312,22 +330,8 @@ pub(crate) fn cargo_build_pgo(
                 "profile.release.package.\"*\".rustflags={}",
                 crate::rtpool::toml_array(&pre.rt_flags)
             ));
-        if !rt_too {
-            let plain = carc_codegen_native::pgo_plain_crates(workspace);
-            invalidate_hot(target, workspace, &plain, &step.join(" "));
-            if !step.is_empty() {
-                match install_step_wrapper(workspace) {
-                    Ok(w) => {
-                        cmd.env("RUSTC_WORKSPACE_WRAPPER", w)
-                            .env("CARC_STEP_FLAGS", step.join(" "))
-                            .env("CARC_STEP_SKIP", plain.join(" "));
-                    }
-                    Err(e) => return Err(format!("%Error: cannot write the rustc wrapper: {e}")),
-                }
-            }
-        }
     } else {
-        let mut flags = build_flags;
+        let mut flags = env_flags;
         if let Some(n) = threads {
             if !flags.is_empty() {
                 flags.push(' ');

@@ -700,18 +700,27 @@ fn with_a_sandbox_the_designs_that_used_to_be_skipped_are_trained() {
 /// rustc wrapper into it) makes every function miss its profile without a message (BlackParrot +36 % cycles, found by lane v10-build).
 #[test]
 fn the_instrumented_and_the_profile_build_give_the_generated_crate_the_same_hash() {
+    same_hash("hash", &[]);
+}
+
+/// The same without the prebuilt-runtime pool, which is also what a build gets when the pool cannot seed its target directory (a pruned
+/// pool, a full disk): the step flags must reach the generated crates through the wrapper there too. They used to go into `RUSTFLAGS`,
+/// the wrapper never ran and the step log stayed empty (lane v10-flake: the two tests here failed in the parallel run only).
+#[test]
+fn the_step_flags_reach_the_generated_crates_through_the_wrapper_without_the_runtime_pool() {
+    same_hash("hash-nopool", &[("CARC_NO_RT_PREBUILD", "1")]);
+}
+
+fn same_hash(tag: &str, extra: &[(&str, &str)]) {
     let Some(pd) = have_profdata() else { return };
-    let log = std::env::temp_dir().join(format!("carc-steplog-{}.txt", std::process::id()));
+    let log = std::env::temp_dir().join(format!("carc-steplog-{}-{tag}.txt", std::process::id()));
     let _ = std::fs::remove_file(&log);
-    let (out, _) = build_and_run(
-        "hash",
-        PLAIN,
-        None,
-        &[
-            ("CARC_LLVM_PROFDATA", pd),
-            ("CARC_STEP_LOG", log.to_str().unwrap()),
-        ],
-    );
+    let mut env = vec![
+        ("CARC_LLVM_PROFDATA", pd),
+        ("CARC_STEP_LOG", log.to_str().unwrap()),
+    ];
+    env.extend_from_slice(extra);
+    let (out, _) = build_and_run(tag, PLAIN, None, &env);
     assert!(out.contains("self-profile: instrumented build"), "{out}");
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let _ = std::fs::remove_file(&log);
@@ -726,7 +735,10 @@ fn the_instrumented_and_the_profile_build_give_the_generated_crate_the_same_hash
             .collect()
     };
     let (gen_, use_) = (of("profile-generate="), of("profile-use="));
-    assert!(!gen_.is_empty() && !use_.is_empty(), "{text}");
+    assert!(
+        !gen_.is_empty() && !use_.is_empty(),
+        "no `profile-generate=`/`profile-use=` line in the step log ({tag}); build log: {out}\nstep log: {text}"
+    );
     for (name, m) in &gen_ {
         assert!(
             use_.iter().any(|(n, u)| n == name && u == m),
@@ -758,7 +770,10 @@ fn the_recorder_is_compiled_into_the_instrumented_model_only_on_request() {
             .lines()
             .filter(|l| l.contains("profile-generate="))
             .collect();
-        assert!(!gen_lines.is_empty(), "{text}");
+        assert!(
+            !gen_lines.is_empty(),
+            "{tag}: no `profile-generate=` line in the step log; build log: {out}\nstep log: {text}"
+        );
         for l in gen_lines {
             assert_eq!(l.contains("--cfg carc_xres"), want, "{tag}: {l}");
         }

@@ -508,6 +508,26 @@ fn mentions_unit_call(t: &str) -> bool {
     false
 }
 
+/// Is `t` the text of `fn <u>(s)` made only of the run-time choice between its two bodies (`if <guard> { <u>_s(s) } else { <u>_f(s) }`)?
+pub(crate) fn is_dual_wrapper(t: &str, u: &str) -> bool {
+    let Some(o) = t.find(&format!("fn {u}(")) else {
+        return false;
+    };
+    let Some(b0) = t[o..].find('{').map(|i| o + i) else {
+        return false;
+    };
+    let Some(b1) = close_of(t.as_bytes(), b0) else {
+        return false;
+    };
+    let body = t[b0 + 1..b1 - 1].trim();
+    body.starts_with("if ")
+        && body.contains(&format!("{u}_s(s)"))
+        && body.contains(&format!("{u}_f(s)"))
+        && body.matches("(s)").count() == 2
+        && !body.contains("lvi")
+        && !body.contains(';')
+}
+
 /// Does `t` call a unit's dual wrapper (`u<d>_<n>(s)`, no suffix)? After the cold twins are made, a cluster function that
 /// still does is hot (its wrapper keeps the run-time guard of a counter with a hot bit).
 pub(crate) fn has_plain_unit_call(t: &str) -> bool {
@@ -672,6 +692,15 @@ fn xseq(
     }
     if unit_names.is_empty() {
         return no("no units");
+    }
+    // a direct cluster calls the units through their wrappers: each must be the plain dual `if guard { _s } else { _f }` (a level-memo
+    // wrapper of an `always @(m)` term, `if !s.lvi.. { .. } else if .. { u_b(s) }`, does more than choose a body)
+    if direct
+        && unit_names
+            .iter()
+            .any(|u| !cx.text(u).is_some_and(|t| is_dual_wrapper(t, u)))
+    {
+        return no("unit wrapper form");
     }
     // 2. units, classes, WC
     let mut units: Vec<Unit> = Vec::new();
@@ -974,6 +1003,10 @@ fn wordslow_off() -> bool {
 }
 
 fn direct_twin(cx: &Ctx, c: usize, orig: &str, st: &mut HotStats) -> Option<Vec<String>> {
+    if std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "0") {
+        st.gave_up += 1;
+        return None;
+    }
     let mut out: Vec<String> = Vec::new();
     let Some(seq) = xseq(cx, c, orig, true, &mut out, st) else {
         st.gave_up += 1;
@@ -1207,5 +1240,14 @@ pub(crate) fn dc5(s: &mut D0, _k: &mut Kernel<World>) { let mut f0 = false; let 
         assert!(!twin.contains("xld("), "{twin}");
         // the marks of the cluster itself stay
         assert!(twin.contains("s.dm[0] |= (f0 as u64) << 3;"), "{twin}");
+    }
+
+    #[test]
+    fn only_the_plain_dual_wrapper_is_replaced() {
+        let dual = "fn u0_9(s: &mut D0) { if carcilator_rt::native::quad::xl(((s.cx[195] as u64)) != 0) { u0_9_s(s) } else { u0_9_f(s) } }\n";
+        assert!(is_dual_wrapper(dual, "u0_9"));
+        // the level-memo wrapper of an `always @(m)` term
+        let lvi = "fn u0_2(s: &mut D0) {\n    let c0 = (s.qv0 as u8) | ((s.qx0 as u8) << 1);\n    if !s.lvi2 {\n        s.lvi2 = true; s.lp2_0 = c0;\n    } else if c0 != s.lp2_0 {\n         s.lp2_0 = c0;\n        u0_2_b(s);\n    }\n}\n";
+        assert!(!is_dual_wrapper(lvi, "u0_2"));
     }
 }

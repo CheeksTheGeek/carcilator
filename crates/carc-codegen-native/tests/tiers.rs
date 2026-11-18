@@ -198,6 +198,20 @@ fn tier_s_is_left_and_entered_again_many_times() {
     route("tiers_reenter", "rand:9", false);
 }
 
+/// The twin of a cluster that calls its units through wrappers must keep the wrapper of an `always @(m)` term (level memo `lvi`):
+/// it counts the changes of `m`, `u<N>_s` / `u<N>_f` alone do not (lane v10-comb; `edges_through_x_and_z` counted 8 for 7).
+#[test]
+fn level_memo_wrappers_are_not_replaced_by_the_unit_bodies() {
+    for (name, region, fuzz) in [
+        ("xspec_edges_x", "rand:5", 2u64),
+        ("xspec_edges_x", "allhot", 0),
+        ("xtickdyn", "rand:5", 2),
+        ("xtickdyn", "allhot", 0),
+    ] {
+        let _ = run_tier(name, region, fuzz, true);
+    }
+}
+
 /// Debug helper: `TIER_DUMP=<out.rs> TIER_SV=<name> cargo test .. dump_tier_source -- --ignored` writes the generated source.
 #[test]
 #[ignore]

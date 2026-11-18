@@ -1327,6 +1327,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         let body = fold(&body, &mut folded);
         // a cluster that is one function of per-unit dual wrappers (no `dc<N>_x`) is hot while a wrapper keeps its guard
         let direct_hot = hot_on()
+            && !std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "0")
             && !by_name.contains_key(format!("dc{c}_x").as_str())
             && crate::tiers_hot::has_plain_unit_call(&body);
         let body = if can_x(&body) || direct_hot {

@@ -170,10 +170,7 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
     let mut ok: Vec<bool> = body
         .locals
         .iter()
-        .map(|l| {
-            l.dir.is_none()
-                && types.bits_info(l.ty).is_some_and(|b| b.width <= 63)
-        })
+        .map(|l| l.dir.is_none() && types.bits_info(l.ty).is_some_and(|b| b.width <= 63))
         .collect();
     // (a four-state local -- `integer i` -- qualifies below when every read is dominated by a write)
     let four: Vec<bool> = body

@@ -687,13 +687,17 @@ fn fold_stores(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
             if let Some(e) = stmt_end(body, end) {
                 cuts.push((s0, e, String::new()));
             }
-        } else if before.ends_with("&mut ") && body[end..].starts_with(',') | body[end..].starts_with(')') {
+        } else if before.ends_with("&mut ")
+            && body[end..].starts_with(',') | body[end..].starts_with(')')
+        {
             let head = before[..before.len() - 5].strip_suffix(", ");
             let Some(head) = head else { continue };
             if !head.ends_with(&format!(".qv{id}")) {
                 continue;
             }
-            let Some(p) = head.rfind("&mut ") else { continue };
+            let Some(p) = head.rfind("&mut ") else {
+                continue;
+            };
             let (callee, with, ret) = if head[..p].ends_with("to_planes(") {
                 ("to_planes(", "to_planes_v(", true)
             } else if head[..p].ends_with("qput_pl(") {
@@ -1316,7 +1320,11 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
 ";
 
     fn light(demix: bool, fold: bool) -> Light {
-        Light { demix, fold, store: false }
+        Light {
+            demix,
+            fold,
+            store: false,
+        }
     }
 
     #[test]
@@ -1414,12 +1422,27 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
             qput_pl(&mut s.g3.qv8, &mut s.g7.qx8, 204, lb, v40);";
         let mut st = Stats::default();
         let t = fold_stores(body, &hot_vars, &mut st);
-        assert!(t.contains("s.g9.qx5 = q.u;"), "a hot variable keeps its plane store: {t}");
-        assert!(t.contains("v8.to_planes(&mut s.g4.qv5, &mut s.g9.qx5)"), "{t}");
-        assert!(!t.contains("qx6"), "the plane store of a cold variable goes: {t}");
+        assert!(
+            t.contains("s.g9.qx5 = q.u;"),
+            "a hot variable keeps its plane store: {t}"
+        );
+        assert!(
+            t.contains("v8.to_planes(&mut s.g4.qv5, &mut s.g9.qx5)"),
+            "{t}"
+        );
+        assert!(
+            !t.contains("qx6"),
+            "the plane store of a cold variable goes: {t}"
+        );
         assert!(t.contains("s.g4.qv6 = q.v;"), "{t}");
-        assert!(t.contains("v9.to_planes_v(&mut s.g4.qv7)") && !t.contains("qx7"), "{t}");
-        assert!(t.contains("qput_v(&mut s.g3.qv8, 204, lb, v40)") && !t.contains("qx8"), "{t}");
+        assert!(
+            t.contains("v9.to_planes_v(&mut s.g4.qv7)") && !t.contains("qx7"),
+            "{t}"
+        );
+        assert!(
+            t.contains("qput_v(&mut s.g3.qv8, 204, lb, v40)") && !t.contains("qx8"),
+            "{t}"
+        );
         assert_eq!(st.folded_stores, 5);
     }
 
@@ -1438,7 +1461,11 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
         let out = demote_fixpoint(&hot_set, &w, &r, &f, &HashSet::new(), &set(&[1]));
         let mut v: Vec<_> = out.into_iter().collect();
         v.sort();
-        assert_eq!(v, ["a", "b", "d"], "c touches no hot variable; d cannot run two-state");
+        assert_eq!(
+            v,
+            ["a", "b", "d"],
+            "c touches no hot variable; d cannot run two-state"
+        );
         // the only writer of a variable is demoted: its reader loses the variable and follows
         let mut w2 = w.clone();
         w2.insert("a", set(&[9]));

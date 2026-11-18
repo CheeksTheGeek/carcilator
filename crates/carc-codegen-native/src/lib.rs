@@ -77,6 +77,7 @@ pub use xres::{
     Window as XWindow, XMapStats, XPlanMap, XRegion, recorder_wanted, set_xregion, xmap_stats,
 };
 
+pub use tiers::{set_tiers_auto, tiers_auto_mode};
 pub use trace::{TraceFormat, TraceOpts};
 
 use carc_ir::Design;

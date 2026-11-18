@@ -35,7 +35,30 @@ use std::fmt::Write as _;
 
 /// Generation-time switch.
 pub(crate) fn active() -> bool {
-    std::env::var("CARC_TIERS").is_ok_and(|v| !v.is_empty() && v != "0")
+    std::env::var("CARC_TIERS").is_ok_and(|v| match v.as_str() {
+        "" | "0" => false,
+        // the self-profile flow (`selfpgo`) decides: off for the first generation, on after the training run
+        "auto" | "auto2" => AUTO_ON.load(std::sync::atomic::Ordering::Relaxed),
+        _ => true,
+    })
+}
+
+static AUTO_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `CARC_TIERS=auto|auto2`: the self-profile flow turns tier generation on for the regeneration that follows the training
+/// run (the X region is set by [`crate::set_xregion`]) and off again if that build fails.
+pub fn set_tiers_auto(on: bool) {
+    AUTO_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `CARC_TIERS` value: `Some(1)` = `auto` (one instrumented build of the normal source records region and profile),
+/// `Some(2)` = `auto2` (a second instrumented build of the tiered source records the profile), `None` otherwise.
+pub fn tiers_auto_mode() -> Option<u8> {
+    match std::env::var("CARC_TIERS").ok().as_deref() {
+        Some("auto") => Some(1),
+        Some("auto2") => Some(2),
+        _ => None,
+    }
 }
 
 /// `CARC_TIER_FUZZ=<seed>` is set (generation and run time): forced switches and forced mid-step deopts.

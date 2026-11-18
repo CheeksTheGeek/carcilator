@@ -104,8 +104,6 @@ struct State {
     mask_prev: HashMap<usize, Vec<u64>>,
     arr_cur: HashMap<usize, ArrSeen>,
     arr_prev: HashMap<usize, ArrSeen>,
-    /// arrays whose last scan found an unknown element
-    arr_last: HashMap<usize, bool>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -140,17 +138,8 @@ fn words(xb: &[u8]) -> impl Iterator<Item = u64> + '_ {
     })
 }
 
-/// One call at the end of a static evaluation. `plane(i, out)` pushes the limbs of the unknown plane of scalar variable
-/// `i` of `vars`; `arr(i, acc)` reports the elements of array `i` with an unknown bit.
-pub fn tick(
-    xb: &[u8],
-    vars: &'static [XVar],
-    plane: &dyn Fn(usize, &mut Vec<u64>),
-    arr: &dyn Fn(usize, &mut ArrAcc),
-) {
-    let Some(cfg) = cfg() else { return };
-    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let st = g.get_or_insert_with(|| {
+fn ensure<'a>(g: &'a mut Option<State>, xb: &[u8], vars: &'static [XVar]) -> &'a mut State {
+    g.get_or_insert_with(|| {
         crate::native::kernel::at_exit(dump);
         let n = xb.len().div_ceil(8);
         State {
@@ -162,7 +151,36 @@ pub fn tick(
             by_bit: vars.iter().enumerate().map(|(i, v)| (v.bit, i)).collect(),
             ..Default::default()
         }
-    });
+    })
+}
+
+/// A call between the rounds of a static evaluation (after a round's commit): the X-present bitmap `xb` and the shadow
+/// bitmap `nb` (a non-blocking store's pending unknown plane) are OR-ed into the window and since-clear accumulators.
+/// The end-of-step sample [`tick`] misses a variable that is unknown only inside a step (Vortex: the MSHR address tables
+/// are X in 75 % of the entries the units see, and never at the end of a step).
+pub fn mid(xb: &[u8], nb: &[u8], vars: &'static [XVar]) {
+    if cfg().is_none() {
+        return;
+    }
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let st = ensure(&mut g, xb, vars);
+    for (i, (a, b)) in words(xb).zip(words(nb)).enumerate() {
+        st.cur[i] |= a | b;
+        st.since_clear[i] |= a | b;
+    }
+}
+
+/// One call at the end of a static evaluation. `plane(i, out)` pushes the limbs of the unknown plane of scalar variable
+/// `i` of `vars`; `arr(i, acc)` reports the elements of array `i` with an unknown bit.
+pub fn tick(
+    xb: &[u8],
+    vars: &'static [XVar],
+    plane: &dyn Fn(usize, &mut Vec<u64>),
+    arr: &dyn Fn(usize, &mut ArrAcc),
+) {
+    let Some(cfg) = cfg() else { return };
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let st = ensure(&mut g, xb, vars);
     st.calls += 1;
     if !st.calls.is_multiple_of(cfg.every) {
         return;
@@ -206,7 +224,6 @@ pub fn tick(
             })
             .filter_map(|b| st.by_bit.get(&b).copied())
             .collect();
-        let mut seen_arr: Vec<usize> = Vec::new();
         for i in cands {
             let v = &vars[i];
             if v.len == 0 {
@@ -226,21 +243,9 @@ pub fn tick(
                         mask: &mut fresh.mask,
                     },
                 );
-                // (the scan's own result: has the array an unknown element now?)
-                let found = fresh.elems.iter().any(|x| *x != 0);
                 let e = st.arr_cur.entry(i).or_default();
                 or_into(&mut e.elems, &fresh.elems);
                 or_into(&mut e.mask, &fresh.mask);
-                seen_arr.push(i);
-                st.arr_last.insert(i, found);
-            }
-        }
-        if scan_arrays {
-            // an array whose bit is clear has no unknown element (the bit is a superset)
-            for (i, v) in vars.iter().enumerate() {
-                if v.len != 0 && !seen_arr.contains(&i) && (boundary || v.len <= 16384) {
-                    st.arr_last.insert(i, false);
-                }
             }
         }
     }
@@ -336,13 +341,18 @@ fn render(st: &State, every: u64) -> String {
                 or_into(&mut mk, &s.mask);
             }
             let any = el.iter().any(|x| *x != 0);
-            let fin = st.arr_last.get(&i).copied().unwrap_or(false);
-            // an array that was never scanned while its (superset) bit was set is clean
-            let flags = u8::from(any) | u8::from(any) << 1 | u8::from(fin) << 2;
-            let (mask, rs) = if any {
+            // the flags are the array's X-present bit like a scalar's. The bit is a superset (it falls only at a lazy
+            // rescan), so an array can be in the region without a scan having seen an element: over-approximating is
+            // safe; the scans (rare) only add the elements and bits when they caught the unknown planes.
+            let flags = u8::from(bit(&win, v.bit))
+                | u8::from(bit(&st.since_clear, v.bit)) << 1
+                | u8::from(bit(&st.last, v.bit)) << 2;
+            let (mask, rs) = if flags == 0 {
+                ("0".to_string(), String::new())
+            } else if any {
                 (hex_be(&mk), runs(&el))
             } else {
-                ("0".to_string(), String::new())
+                ("*".to_string(), "*".to_string())
             };
             format!("A\t{flags:x}\t{}\t{}\t{}\t{mask}\t{rs}", v.qw, v.len, v.name)
         };

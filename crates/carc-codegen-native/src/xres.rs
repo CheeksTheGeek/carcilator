@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The X region of a design: the state variables that hold an unknown bit in the steady state of a training run
+//! (lane v10-xres, `docs/spikes/v10-xres.md`, `docs/design/fourstate-tiers.md` section 3).
+//!
+//! The recorder is `carcilator_rt::native::xres` (compiled into the model only with `--cfg carc_xres`; it writes the
+//! file named by `CARC_XRES_OUT` at exit). This module reads that file ([`XRegion::parse`], [`XRegion::load`]),
+//! maps it onto the variables of the plan being generated ([`XRegion::map`]) and answers [`is_x_region`] for the
+//! tiered code generator. `CARC_XRES_IN=<file>` feeds it by hand at generation time; [`set_xregion`] feeds it from code
+//! (the self-profile flow).
+//!
+//! The identity of a variable is its hierarchical name (and, for an array, the element range), never a layout offset,
+//! so a file recorded from one generation applies to the next. A variable the file does not mention counts as X
+//! (conservative: its readers are hot).
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::rc::Rc;
+
+/// Which window of the training run decides membership (the flags of the file).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Window {
+    /// an unknown bit at any sample of the second half of the run
+    #[default]
+    SecondHalf,
+    /// an unknown bit at any sample since an X-present bit last fell
+    SinceClear,
+    /// an unknown bit in the last sample
+    Final,
+}
+
+impl Window {
+    fn mask(self) -> u8 {
+        match self {
+            Window::SecondHalf => 1,
+            Window::SinceClear => 2,
+            Window::Final => 4,
+        }
+    }
+}
+
+/// One recorded variable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct XEntry {
+    /// bit 0: second half, bit 1: since the last clear, bit 2: final
+    pub flags: u8,
+    /// logical width (of one element for an array)
+    pub width: u32,
+    /// element count of an array, 0 for a scalar
+    pub len: u32,
+    /// OR of the unknown plane over the window, limbs least significant first; empty = only the flag is known (all bits)
+    pub mask: Vec<u64>,
+    /// elements with an unknown bit (inclusive ranges); `None` = unknown (all elements) or not an array
+    pub elems: Option<Vec<(u32, u32)>>,
+}
+
+/// The header line of a recording.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct XHeader {
+    pub samples: u64,
+    pub every: u64,
+    pub last_clear: u64,
+    pub quiet: u64,
+    pub window_start: u64,
+    pub vars: u64,
+    pub names: u64,
+}
+
+/// A recording: per variable name, what the training run saw.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct XRegion {
+    pub header: XHeader,
+    pub vars: HashMap<String, XEntry>,
+}
+
+/// What mapping a recording onto a plan found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct XMapStats {
+    /// variables of the plan with an X-present bit
+    pub total: usize,
+    /// of them in the X region
+    pub region: usize,
+    /// of them the recording does not mention (counted as X)
+    pub unknown: usize,
+    /// bits of the plan's variables, and of the X-region ones (an array counts every element)
+    pub bits_total: u64,
+    pub bits_region: u64,
+}
+
+fn hex_limbs(s: &str) -> Result<Vec<u64>, String> {
+    if s == "*" {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    let b = s.as_bytes();
+    let mut end = b.len();
+    while end > 0 {
+        let start = end.saturating_sub(16);
+        let part = std::str::from_utf8(&b[start..end]).map_err(|e| e.to_string())?;
+        out.push(u64::from_str_radix(part, 16).map_err(|e| format!("bad mask {s:?}: {e}"))?);
+        end = start;
+    }
+    while out.last() == Some(&0) {
+        out.pop();
+    }
+    Ok(out)
+}
+
+fn limbs_hex(m: &[u64]) -> String {
+    let mut n = m.len();
+    while n > 0 && m[n - 1] == 0 {
+        n -= 1;
+    }
+    if n == 0 {
+        return "0".into();
+    }
+    let mut s = format!("{:x}", m[n - 1]);
+    for l in m[..n - 1].iter().rev() {
+        s.push_str(&format!("{l:016x}"));
+    }
+    s
+}
+
+impl XRegion {
+    /// Read a recording (the text of `CARC_XRES_OUT`).
+    pub fn parse(text: &str) -> Result<XRegion, String> {
+        let mut lines = text.lines();
+        if lines.next() != Some("carc-xres 1") {
+            return Err("not a carc-xres 1 file".into());
+        }
+        let mut r = XRegion::default();
+        let head = lines.next().ok_or("missing header line")?;
+        for kv in head.split(' ') {
+            let (k, v) = kv
+                .split_once('=')
+                .ok_or_else(|| format!("bad header field {kv:?}"))?;
+            let n = |r: u32| u64::from_str_radix(v, r).map_err(|e| format!("header {k}: {e}"));
+            match k {
+                "samples" => r.header.samples = n(10)?,
+                "every" => r.header.every = n(10)?,
+                "last_clear" => r.header.last_clear = n(10)?,
+                "quiet" => r.header.quiet = n(10)?,
+                "window_start" => r.header.window_start = n(10)?,
+                "vars" => r.header.vars = n(10)?,
+                "names" => r.header.names = n(16)?,
+                _ => {}
+            }
+        }
+        for l in lines {
+            let f: Vec<&str> = l.split('\t').collect();
+            let flags = |s: &str| u8::from_str_radix(s, 16).map_err(|e| format!("{l:?}: {e}"));
+            let num = |s: &str| s.parse::<u32>().map_err(|e| format!("{l:?}: {e}"));
+            let (name, e) = match f.as_slice() {
+                ["V", fl, qw, name, mask] => (
+                    *name,
+                    XEntry {
+                        flags: flags(fl)?,
+                        width: num(qw)?,
+                        len: 0,
+                        mask: hex_limbs(mask)?,
+                        elems: None,
+                    },
+                ),
+                ["A", fl, qw, len, name, mask, ranges] => {
+                    let elems = if *ranges == "*" {
+                        None
+                    } else {
+                        let mut v = Vec::new();
+                        for r in ranges.split(',').filter(|r| !r.is_empty()) {
+                            let (a, b) = r
+                                .split_once('-')
+                                .ok_or_else(|| format!("{l:?}: bad range"))?;
+                            v.push((num(a)?, num(b)?));
+                        }
+                        Some(v)
+                    };
+                    (
+                        *name,
+                        XEntry {
+                            flags: flags(fl)?,
+                            width: num(qw)?,
+                            len: num(len)?,
+                            mask: hex_limbs(mask)?,
+                            elems,
+                        },
+                    )
+                }
+                _ => return Err(format!("bad record {l:?}")),
+            };
+            // two variables of one name (a generate scope that repeats): the union
+            match r.vars.get_mut(name) {
+                Some(o) => {
+                    o.flags |= e.flags;
+                    o.mask = if o.mask.is_empty() || e.mask.is_empty() {
+                        Vec::new()
+                    } else {
+                        let mut m = o.mask.clone();
+                        if m.len() < e.mask.len() {
+                            m.resize(e.mask.len(), 0);
+                        }
+                        for (a, b) in m.iter_mut().zip(&e.mask) {
+                            *a |= *b;
+                        }
+                        m
+                    };
+                    o.elems = None;
+                }
+                None => {
+                    r.vars.insert(name.to_string(), e);
+                }
+            }
+        }
+        Ok(r)
+    }
+
+    /// Read the recording in `path`.
+    pub fn load(path: &Path) -> Result<XRegion, String> {
+        let t = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        XRegion::parse(&t)
+    }
+
+    /// The recording as text (the format the recorder writes; `parse(to_text())` is the identity).
+    pub fn to_text(&self) -> String {
+        let h = &self.header;
+        let mut out = format!(
+            "carc-xres 1\nsamples={} every={} last_clear={} quiet={} window_start={} vars={} names={:x}\n",
+            h.samples, h.every, h.last_clear, h.quiet, h.window_start, h.vars, h.names
+        );
+        let mut names: Vec<&String> = self.vars.keys().collect();
+        names.sort();
+        for n in names {
+            let e = &self.vars[n];
+            let mask = if e.mask.is_empty() {
+                "*".to_string()
+            } else {
+                limbs_hex(&e.mask)
+            };
+            if e.len == 0 {
+                out.push_str(&format!("V\t{:x}\t{}\t{n}\t{mask}\n", e.flags, e.width));
+            } else {
+                let rs = match &e.elems {
+                    None => "*".to_string(),
+                    Some(v) => v
+                        .iter()
+                        .map(|(a, b)| format!("{a}-{b}"))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                };
+                out.push_str(&format!(
+                    "A\t{:x}\t{}\t{}\t{n}\t{mask}\t{rs}\n",
+                    e.flags, e.width, e.len
+                ));
+            }
+        }
+        out
+    }
+
+    /// Is the variable `name` in the X region for `window`? `None`: the recording does not mention it.
+    pub fn is_x(&self, name: &str, window: Window) -> Option<bool> {
+        self.vars.get(name).map(|e| e.flags & window.mask() != 0)
+    }
+
+    /// Map the recording onto a plan: `vars` are (variable index, name, logical width, element count or 0).
+    pub fn map(&self, vars: &[(usize, &str, u32, u32)], window: Window) -> XPlanMap {
+        let mut m = XPlanMap {
+            window,
+            region: BTreeSet::new(),
+            unknown: BTreeSet::new(),
+            stats: XMapStats::default(),
+        };
+        for &(v, name, w, len) in vars {
+            let bits = u64::from(w) * u64::from(len.max(1));
+            m.stats.total += 1;
+            m.stats.bits_total += bits;
+            match self.vars.get(name) {
+                None => {
+                    m.unknown.insert(v);
+                    m.region.insert(v);
+                    m.stats.unknown += 1;
+                    m.stats.region += 1;
+                    m.stats.bits_region += bits;
+                }
+                Some(e) if e.flags & window.mask() != 0 => {
+                    m.region.insert(v);
+                    m.stats.region += 1;
+                    m.stats.bits_region += region_bits(e, bits);
+                }
+                Some(_) => {}
+            }
+        }
+        m
+    }
+}
+
+/// Bits of an X-region entry: the set bits of the unknown mask, times the elements that had one.
+fn region_bits(e: &XEntry, all: u64) -> u64 {
+    let per = if e.mask.is_empty() {
+        u64::from(e.width)
+    } else {
+        e.mask.iter().map(|x| u64::from(x.count_ones())).sum()
+    };
+    if e.len == 0 {
+        return per;
+    }
+    match &e.elems {
+        None => all,
+        Some(r) => r.iter().map(|(a, b)| u64::from(b - a + 1)).sum::<u64>() * per,
+    }
+}
+
+/// A recording mapped onto the variables of one plan.
+#[derive(Clone, Debug)]
+pub struct XPlanMap {
+    pub window: Window,
+    /// variable indices in the X region (the unknown ones included)
+    pub region: BTreeSet<usize>,
+    /// variable indices the recording did not mention
+    pub unknown: BTreeSet<usize>,
+    pub stats: XMapStats,
+}
+
+thread_local! {
+    /// The recording to apply to the next plan (`set_xregion`, else `CARC_XRES_IN`).
+    static XREGION: RefCell<Option<Rc<XRegion>>> = const { RefCell::new(None) };
+    /// The mapping of the plan being generated.
+    static XMAP: RefCell<Option<XPlanMap>> = const { RefCell::new(None) };
+}
+
+/// Feed a recording to the generator (this thread): the next generation maps it onto its variables. `None` removes it.
+pub fn set_xregion(r: Option<XRegion>) {
+    XREGION.with(|c| *c.borrow_mut() = r.map(Rc::new));
+    XMAP.with(|c| *c.borrow_mut() = None);
+}
+
+/// The window the generator uses (`CARC_XRES_WINDOW=half|clear|final`, default [`Window::default`]).
+fn window_from_env() -> Window {
+    match std::env::var("CARC_XRES_WINDOW").as_deref() {
+        Ok("clear") => Window::SinceClear,
+        Ok("final") => Window::Final,
+        _ => Window::default(),
+    }
+}
+
+/// Map the recording (`set_xregion`, else the file `CARC_XRES_IN`) onto the variables of the plan being generated:
+/// (variable index, name, logical width, element count or 0). Prints the sizes with `CARC_NATIVE_LOG`.
+pub(crate) fn map_plan(vars: &[(usize, &str, u32, u32)]) {
+    let r = XREGION.with(|c| c.borrow().clone()).or_else(|| {
+        let p = std::env::var_os("CARC_XRES_IN").filter(|v| !v.is_empty())?;
+        match XRegion::load(Path::new(&p)) {
+            Ok(r) => Some(Rc::new(r)),
+            Err(e) => {
+                eprintln!("%Warning: carc-native: CARC_XRES_IN: {e}; no X region");
+                None
+            }
+        }
+    });
+    let m = r.map(|r| r.map(vars, window_from_env()));
+    if let (Some(m), true) = (&m, std::env::var_os("CARC_NATIVE_LOG").is_some()) {
+        eprintln!(
+            "carc-native: x region ({:?}): {} of {} variables ({} unrecorded, counted as X), {} of {} bits",
+            m.window,
+            m.stats.region,
+            m.stats.total,
+            m.stats.unknown,
+            m.stats.bits_region,
+            m.stats.bits_total
+        );
+    }
+    XMAP.with(|c| *c.borrow_mut() = m);
+}
+
+/// The mapping of the plan being generated, when a recording is loaded.
+pub fn xmap_stats() -> Option<XMapStats> {
+    XMAP.with(|c| c.borrow().as_ref().map(|m| m.stats.clone()))
+}
+
+/// The X-region variable indices of the plan being generated (lane v10-light, `CARC_CEIL_REGION`): `None` when `want` is off or no
+/// recording is loaded.
+pub(crate) fn region_ids_if(want: bool) -> Option<std::collections::HashSet<u32>> {
+    if !want {
+        return None;
+    }
+    XMAP.with(|c| {
+        c.borrow()
+            .as_ref()
+            .map(|m| m.region.iter().map(|&v| v as u32).collect())
+    })
+}
+
+/// Is variable `v` (an index into the top definition's variables) in the X region? With no recording loaded every
+/// variable is (the generator then has nothing to specialise: tier G everywhere).
+#[allow(dead_code)]
+pub(crate) fn is_x_region(v: usize) -> bool {
+    XMAP.with(|c| c.borrow().as_ref().is_none_or(|m| m.region.contains(&v)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = "carc-xres 1\nsamples=100 every=8 last_clear=3 quiet=97 window_start=32 vars=4 names=abc\n\
+A\t7\t8\t4\tmem\tf0\t0-1,3-3\n\
+V\t0\t1\ttb.clean\t0\n\
+V\t4\t70\ttb.wide\t20000000000000000\n\
+V\t3\t4\ttb.half\t*\n";
+
+    #[test]
+    fn a_recording_round_trips() {
+        let r = XRegion::parse(FILE).unwrap();
+        assert_eq!(r.header.samples, 100);
+        assert_eq!(r.header.names, 0xabc);
+        assert_eq!(r.vars.len(), 4);
+        assert_eq!(r.vars["tb.wide"].mask, vec![0, 2]);
+        assert_eq!(r.vars["mem"].elems, Some(vec![(0, 1), (3, 3)]));
+        assert!(r.vars["tb.half"].mask.is_empty());
+        let t = r.to_text();
+        assert_eq!(XRegion::parse(&t).unwrap(), r);
+    }
+
+    #[test]
+    fn membership_follows_the_window_and_unknown_names_count_as_x() {
+        let r = XRegion::parse(FILE).unwrap();
+        assert_eq!(r.is_x("tb.clean", Window::SecondHalf), Some(false));
+        assert_eq!(r.is_x("tb.wide", Window::SecondHalf), Some(false));
+        assert_eq!(r.is_x("tb.wide", Window::Final), Some(true));
+        assert_eq!(r.is_x("tb.half", Window::SinceClear), Some(true));
+        assert_eq!(r.is_x("nope", Window::Final), None);
+        let plan = [
+            (0, "tb.clean", 1, 0),
+            (1, "tb.half", 4, 0),
+            (2, "mem", 8, 4),
+            (3, "new_var", 2, 0),
+        ];
+        let m = r.map(&plan, Window::SecondHalf);
+        assert_eq!(m.region.iter().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(m.unknown.iter().copied().collect::<Vec<_>>(), vec![3]);
+        assert_eq!(m.stats.total, 4);
+        assert_eq!(m.stats.region, 3);
+        // half: 4 bits; mem: 3 elements x 4 mask bits; new_var: 2 bits
+        assert_eq!(m.stats.bits_region, 4 + 12 + 2);
+        set_xregion(Some(r));
+        map_plan(&plan);
+        assert!(!is_x_region(0));
+        assert!(is_x_region(2));
+        set_xregion(None);
+        map_plan(&plan);
+        assert!(is_x_region(0), "no recording: everything is X");
+    }
+
+    #[test]
+    fn a_bad_file_is_an_error() {
+        assert!(XRegion::parse("nope").is_err());
+        assert!(XRegion::parse("carc-xres 1\nsamples=1\nV\tzz\t1\t1\tx\t0\n").is_err());
+    }
+}

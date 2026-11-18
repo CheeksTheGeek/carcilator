@@ -22,10 +22,9 @@ use std::fmt::Write as _;
 
 /// The hot units named by the file `CARC_CEIL` points to (`None` when the knob is off).
 pub(crate) fn hot_units_from_env() -> Option<HashSet<String>> {
-    let path = std::env::var_os("CARC_CEIL")?;
-    if path.is_empty() {
-        return None;
-    }
+    let Some(path) = std::env::var_os("CARC_CEIL").filter(|p| !p.is_empty()) else {
+        return region_knob().then(HashSet::new);
+    };
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("CARC_CEIL {}: {e}", path.to_string_lossy()));
     Some(
@@ -574,26 +573,40 @@ fn drop_unknown_compares(text: &str, hot_vars: &HashSet<u32>, st: &mut Stats) ->
 /// In a hot unit body: the unknown plane of a variable outside `hot_vars` is zero (`raw(s.qv<N>, s.qx<N>)` -> `raw(.., 0)`,
 /// `&s.qx<N>` as a plane argument -> `&ZEROS`).
 fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
-    let mut cuts: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut cuts: Vec<(usize, usize, String)> = Vec::new();
     for (id, pos, end, wr) in plane_refs(body, "qx") {
         if wr || hot_vars.contains(&id) {
             continue;
         }
         let s0 = expr_start(body, pos);
         let before = &body[..s0];
-        // only `from_planes` takes a plane of any length (`qsel_pl` and friends assert it equals the variable's)
-        let in_from_planes = before.len() > 1
-            && before[..before.len() - 1].trim_end().ends_with(',')
-            && before[..before.len() - 1]
-                .rfind('(')
-                .is_some_and(|o| before[..o].ends_with("from_planes"));
-        if before.ends_with('&') && !before.ends_with("&&") && in_from_planes {
-            cuts.push((s0 - 1, end, "&carcilator_rt::native::qp::ZEROS"));
+        // a plane argument of `from_planes` (any length) or of a `qsel*` call (its length is the variable's, the next argument)
+        let head = before[..before.len().saturating_sub(1)].trim_end();
+        let callee = head
+            .strip_suffix(',')
+            .and_then(|h| h.rfind('(').map(|o| &h[..o]));
+        let zeros = match callee {
+            Some(c) if c.ends_with("from_planes") => Some("&carcilator_rt::native::qp::ZEROS".to_string()),
+            Some(c) if c.contains("qsel") => {
+                let r = body[end..].strip_prefix(", ");
+                r.and_then(|r| {
+                    let n = r.bytes().take_while(u8::is_ascii_digit).count();
+                    (n > 0 && r[n..].starts_with(',')).then(|| {
+                        format!("&carcilator_rt::native::qp::ZEROS[..{}usize.div_ceil(64)]", &r[..n])
+                    })
+                })
+            }
+            _ => None,
+        };
+        if before.ends_with('&') && !before.ends_with("&&") {
+            if let Some(z) = zeros {
+                cuts.push((s0 - 1, end, z));
+            }
         } else if before.ends_with(", ")
             && body[end..].starts_with(')')
             && body[..before.len() - 2].ends_with(&format!(".qv{id}"))
         {
-            cuts.push((s0, end, "0"));
+            cuts.push((s0, end, "0".to_string()));
         }
     }
     cuts.sort_unstable();
@@ -604,7 +617,7 @@ fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
             continue;
         }
         out.push_str(&body[last..a]);
-        out.push_str(with);
+        out.push_str(&with);
         last = e;
         st.folded_reads += 1;
     }
@@ -614,11 +627,22 @@ fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
 
 /// The tier-S ceiling form of the finished source `src` for the units of `hot` (see the module doc).
 pub(crate) fn rewrite(src: &str, hot: &HashSet<String>) -> (String, Stats) {
-    rewrite_with(src, hot, Light::from_env())
+    rewrite_with(src, hot, Light::from_env(), crate::xres::region_ids_if(region_knob()).as_ref())
 }
 
-/// [`rewrite`] with explicit v10-light knobs.
-pub(crate) fn rewrite_with(src: &str, hot: &HashSet<String>, light: Light) -> (String, Stats) {
+/// `CARC_CEIL_REGION=1`: the hot units are those reading a variable of the recorded X region (`CARC_XRES_IN`, lane v10-xres), and
+/// the hot variables are the region's, instead of the unit list of `CARC_CEIL`.
+fn region_knob() -> bool {
+    std::env::var_os("CARC_CEIL_REGION").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// [`rewrite`] with explicit v10-light knobs and, for the region mode, the plan's X-region variable indices.
+pub(crate) fn rewrite_with(
+    src: &str,
+    hot: &HashSet<String>,
+    light: Light,
+    region: Option<&HashSet<u32>>,
+) -> (String, Stats) {
     let mut st = Stats::default();
     let lines: Vec<&str> = src.split('\n').collect();
     // items: [attribute lines] + head line + body, up to the next item start
@@ -647,6 +671,30 @@ pub(crate) fn rewrite_with(src: &str, hot: &HashSet<String>, light: Light) -> (S
         }
     };
     let name_of = |k: usize| fn_name(lines[head_of[k]]).unwrap_or("");
+
+    // region mode: a unit is hot when one of its four-state bodies reads the unknown plane of a region variable
+    let region_hot: HashSet<String>;
+    let hot = if let Some(r) = region {
+        let mut h: HashSet<String> = hot.clone();
+        for k in 0..n_items {
+            let nm = name_of(k);
+            let Some(u) = unit_of_fn(nm) else { continue };
+            if !matches!(&nm[u.len()..], "_s" | "_qn" | "_q" | "_qc") || h.contains(u) {
+                continue;
+            }
+            let body = lines[head_of[k]..item_end(k)].join("\n");
+            if plane_refs(&body, "qx")
+                .iter()
+                .any(|(id, _, _, wr)| !wr && r.contains(id))
+            {
+                h.insert(u.to_string());
+            }
+        }
+        region_hot = h;
+        &region_hot
+    } else {
+        hot
+    };
 
     // the four-state bodies that exist, and the hot clusters
     let mut has_s: HashSet<&str> = HashSet::new();
@@ -745,13 +793,16 @@ pub(crate) fn rewrite_with(src: &str, hot: &HashSet<String>, light: Light) -> (S
                 }
                 "_s" | "_qn" | "_q" | "_qc" => {
                     let w = written_vars(&lines[head_of[k]..item_end(k)].join("\n"));
-                    if hot.contains(u) {
+                    if hot.contains(u) && region.is_none() {
                         hot_vars.extend(w.iter().copied());
                     }
                     unit_writes.entry(u).or_default().extend(w);
                 }
                 _ => {}
             }
+        }
+        if let Some(r) = region {
+            hot_vars.extend(r.iter().copied());
         }
         st.hot_vars = hot_vars.len();
     }
@@ -1053,7 +1104,7 @@ pub fn u0_2_s(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv100, s.g7.qx100); s.
 #[inline(always)]
 pub(crate) fn u0_2_f(s: &mut D0) { }
 pub(crate) fn u0_2(s: &mut D0) { if xl(0u64 != 0) { u0_2_s(s) } else { u0_2_f(s) } }
-pub(crate) fn u0_3_qn(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv300, s.g7.qx300); let w = Qn::<u8, 4>::from_planes(&s.g0.qv50, &s.g7.qx50); s.g0.qv400 = a.v; s.g7.qx400 = a.u; }
+pub(crate) fn u0_3_qn(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv300, s.g7.qx300); let w = Qn::<u8, 4>::from_planes(&s.g0.qv50, &s.g7.qx50); let z = carcilator_rt::native::qp::qsel_pl::<u8, 2>(&s.g0.qv60, &s.g7.qx60, 204, 3i64); s.g0.qv400 = a.v; s.g7.qx400 = a.u; }
 pub(crate) fn u0_3_qx(s: &mut D0) { }
 pub(crate) fn u0_3_f(s: &mut D0) { }
 pub(crate) fn u0_4_qn(s: &mut D0) { let a = Qn::<u8, 1>::raw(s.g0.qv400, s.g7.qx400); s.g0.qv100 = a.v; s.g7.qx100 = a.u; }
@@ -1067,7 +1118,7 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
 
     #[test]
     fn light_off_is_the_ceiling_build() {
-        let (a, sa) = rewrite_with(LSRC, &hot(&["u0_1"]), light(false, false));
+        let (a, sa) = rewrite_with(LSRC, &hot(&["u0_1"]), light(false, false), None);
         assert_eq!(sa.demixed_units + sa.dropped_compares + sa.folded_reads + sa.hot_vars, 0);
         assert!(a.contains("u0_3_qn(s); u0_3_qx(s)"), "{a}");
         assert!(a.contains("xne(&s.g7.qx200"), "{a}");
@@ -1077,7 +1128,7 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
     fn cold_units_of_a_hot_cluster_run_two_state_unless_they_share_an_output_with_a_hot_unit() {
         // u0_1 is hot: it writes variable 100 (and reads it); u0_4 writes 100 too (shared with the hot unit): stays plane;
         // u0_2 writes 200 and u0_3 writes 400: nobody hot writes those: two-state (u0_2 through its wrapper, u0_3 in the guard group)
-        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1"]), light(true, false));
+        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1"]), light(true, false), None);
         let dc = t.lines().find(|l| l.contains("fn dc5_x(")).unwrap();
         assert!(dc.contains("u0_1_s(s);"), "{dc}");
         assert!(dc.contains("u0_2_f(s);"), "{dc}");
@@ -1089,7 +1140,7 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
 
     #[test]
     fn unknown_plane_snapshots_of_cold_outputs_are_dropped() {
-        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1"]), light(true, false));
+        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1"]), light(true, false), None);
         let dc = t.lines().find(|l| l.contains("fn dc5_x(")).unwrap();
         // 100 is hot (u0_1 writes it), 200 is not
         assert!(dc.contains("xld(&s.g7.qx100)") && dc.contains("xne(&s.g7.qx100, &ox0)"), "{dc}");
@@ -1099,13 +1150,27 @@ pub(crate) fn u0_4_f(s: &mut D0) { }
 
     #[test]
     fn unknown_plane_reads_of_cold_variables_fold_to_zero() {
-        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1", "u0_3"]), light(false, true));
+        let (t, st) = rewrite_with(LSRC, &hot(&["u0_1", "u0_3"]), light(false, true), None);
         // u0_3 is hot here: it writes 400 and reads 300 (cold) and a plane argument `qx50` (cold)
         assert!(t.contains("Qn::<u8, 1>::raw(s.g0.qv300, 0)"), "{t}");
         assert!(t.contains("from_planes(&s.g0.qv50, &carcilator_rt::native::qp::ZEROS)"), "{t}");
         // 100 is written by a hot unit: both planes stay
         assert!(t.contains("Qn::<u8, 1>::raw(s.g0.qv100, s.g7.qx100)"), "{t}");
-        assert_eq!(st.folded_reads, 2, "{st:?}");
+        assert!(t.contains("qsel_pl::<u8, 2>(&s.g0.qv60, &carcilator_rt::native::qp::ZEROS[..204usize.div_ceil(64)], 204"), "{t}");
+        assert_eq!(st.folded_reads, 3, "{st:?}");
+    }
+
+    #[test]
+    fn region_mode_makes_the_readers_of_region_variables_hot() {
+        let r: HashSet<u32> = [100u32].into_iter().collect();
+        let (t, st) = rewrite_with(LSRC, &hot(&[]), light(true, true), Some(&r));
+        // u0_1 and u0_2 read variable 100 (in the region): hot, plane form; u0_3/u0_4 read 300/50/400: u0_4 reads 400 and
+        // writes 100 -- a writer of a region variable is not made hot by writing, but keeps its plane form
+        let dc = t.lines().find(|l| l.contains("fn dc5_x(")).unwrap();
+        assert!(dc.contains("u0_1_s(s);") && dc.contains("u0_2_s(s);"), "{dc}");
+        assert!(dc.contains("u0_3_f(s);"), "{dc}");
+        assert!(dc.contains("u0_4_qn(s);"), "{dc}");
+        assert_eq!(st.hot_vars, 1);
     }
 
     #[test]

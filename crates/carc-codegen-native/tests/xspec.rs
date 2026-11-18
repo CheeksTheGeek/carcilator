@@ -3297,6 +3297,90 @@ fn wide_four_state_variables_are_sliced_by_reader() {
     }
 }
 
+/// Lane v10-rwake: slice marks of NARROW four-state variables (logical width up to 128 bit: one integer plane and a `[u64; 2]`
+/// plane). `tests/sv/slice_nquad.sv` writes `w` (48 bit) and `h` (100 bit) in three fields by three blocks, X in one field only,
+/// and reads one field each. Native equals the interpreter (`CARC_XB_CHECK=1`) with the rule and without it
+/// (`CARC_NO_SLICE_NQUAD=1`), the source has more bit-piece compares with it, and the clustering (1 and 8 steps) does not change the
+/// output. `CARC_SLICE_QUAD_UNSAFE=noxgroup` (the unknown plane marks nobody) differs from the interpreter on the X-only changes.
+#[test]
+fn narrow_four_state_variables_are_sliced_by_reader() {
+    let _env = env_lock();
+    // the switches this test sets are restored even when an assertion fails (the tests share one process)
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            // SAFETY: the tests of this binary hold `env_lock`, which the test keeps until it returns.
+            unsafe {
+                for k in [
+                    "CARC_NO_SLICE_NQUAD",
+                    "CARC_SLICE_QUAD_UNSAFE",
+                    "CARC_CLUSTER",
+                    "CARC_SLICE_MAX",
+                    "CARC_SLICE_WIDE_MIN",
+                    "CARC_SLICE_NQ_FAN",
+                ] {
+                    std::env::remove_var(k);
+                }
+            }
+        }
+    }
+    let _restore = Restore;
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_SLICE_NQUAD");
+        std::env::remove_var("CARC_SLICE_QUAD_UNSAFE");
+        std::env::set_var("CARC_CLUSTER", "1");
+        std::env::set_var("CARC_SLICE_MAX", "1024");
+        // (a narrow variable is sliced only with `CARC_SLICE_WIDE_MIN` reader entries and `CARC_SLICE_NQ_FAN` distinct reader
+        // clusters; the reducer has four of them)
+        std::env::set_var("CARC_SLICE_WIDE_MIN", "2");
+        std::env::set_var("CARC_SLICE_NQ_FAN", "2");
+    }
+    // (a bit-piece compare of an integer plane is a masked xor, one of a `[u64; 2]` plane is `track::ne_bits`)
+    let sliced =
+        |src: &str| src.matches("track::ne_bits(&s.").count() + src.matches(" ^ o").count();
+    let out = reducer_locked("slice_nquad", true);
+    assert!(out.contains("ra=") && out.contains("hd="), "{out}");
+    let with = sliced(&last_source());
+    unsafe { std::env::set_var("CARC_NO_SLICE_NQUAD", "1") };
+    let out_off = reducer_locked("slice_nquad", true);
+    let without = sliced(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_SLICE_NQUAD") };
+    assert_eq!(out, out_off, "the rule changes the output");
+    assert!(
+        with > without,
+        "{with} piece compares with the rule, {without} without it"
+    );
+    // the default fan-out bound (16 reader clusters) leaves this small design alone
+    unsafe { std::env::remove_var("CARC_SLICE_NQ_FAN") };
+    let out_fan = reducer_locked("slice_nquad", true);
+    assert_eq!(out, out_fan, "the fan-out bound changes the output");
+    assert_eq!(
+        sliced(&last_source()),
+        without,
+        "the default fan-out bound slices a 4-reader variable"
+    );
+    unsafe {
+        std::env::set_var("CARC_SLICE_NQ_FAN", "2");
+        std::env::set_var("CARC_CLUSTER", "8");
+    }
+    let out8 = reducer_locked("slice_nquad", true);
+    assert_eq!(out, out8, "the clustering changes the output");
+    unsafe {
+        std::env::set_var("CARC_SLICE_QUAD_UNSAFE", "noxgroup");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slice_nquad.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "slice_nquad_unsafe")
+    }));
+    if let Ok(got) = got {
+        assert_ne!(want, got, "the unsound slice marks changed nothing");
+    }
+}
+
 /// Cluster runs of a `CARC_PROF_CL` build (the sum of the counts file the model writes at exit).
 fn cluster_runs_of(counts: &std::path::Path) -> u64 {
     std::fs::read_to_string(counts)

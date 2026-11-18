@@ -8080,6 +8080,15 @@ fn plan_with(
         let slice_min: u32 = crate::fuse::slice_min_bits();
         let slice_quad_log = std::env::var_os("CARC_SLICE_QUAD_LOG").is_some();
         let slice_quad = std::env::var_os("CARC_NO_SLICE_QUAD").is_none();
+        let slice_nquad = std::env::var_os("CARC_NO_SLICE_NQUAD").is_none();
+        let slice_nq_fan: usize = std::env::var("CARC_SLICE_NQ_FAN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16);
+        let slice_nq_min: u32 = std::env::var("CARC_SLICE_NQ_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(9);
         let slice_wide_min: usize = std::env::var("CARC_SLICE_WIDE_MIN")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -8110,16 +8119,30 @@ fn plan_with(
             let is_quad = crate::fast::quad_w(d, top_def, vid).is_some();
             let qsw = crate::fast::qsplit_w(v);
             let quad_ok = slice_quad && qsw.is_some_and(|q| q > 128);
-            if w <= slice_min
+            // lane v10-rwake (`CARC_NO_SLICE_NQUAD=1` off): a narrow four-state variable (logical width of at most 128 bit, a
+            // plane of one integer or of two limbs) is sliced in bits like a narrow two-state one: its value plane by bit pieces
+            // (a masked xor), its unknown plane whole (any X change wakes every reader), exactly as for a wide one.
+            let nq =
+                is_quad && !quad_ok && slice_nquad && bit_pieces && qsw.is_some_and(|q| q <= 128);
+            // (`CARC_SLICE_NQ_MIN=<bits>`: the smallest logical width of a narrow four-state variable that is sliced, default 9 =
+            // the physical width above `slice_min`)
+            let too_small = if nq {
+                qsw.unwrap_or(0) < slice_nq_min
+            } else {
+                w <= slice_min
+            };
+            if too_small
                 || nat_array(d, top_def, vid).is_some()
-                || (is_quad && !quad_ok && !slice_quad_log)
+                || (is_quad && !quad_ok && !nq && !slice_quad_log)
             {
                 continue;
             }
             // piece unit: one bit for a variable of at most 128 bit (compared with a mask), one
             // byte for the wider ones (`ne_range`)
-            let unit: u64 = if bit_pieces && w <= 128 { 1 } else { 8 };
-            let size = if unit == 1 {
+            let unit: u64 = if nq || (bit_pieces && w <= 128) { 1 } else { 8 };
+            let size = if nq {
+                qsw.unwrap_or(w) as usize
+            } else if unit == 1 {
                 w as usize
             } else if let (true, Some(pb)) = (quad_ok, crate::fast::plane_bytes(v)) {
                 pb
@@ -8192,10 +8215,21 @@ fn plan_with(
             // a `u128` leaves its contiguous block and pays an entry copy and a compare per piece at
             // its writer: only worth it when many reader clusters hang on it (`CARC_SLICE_WIDE_MIN`)
             let readers: usize = pieces.iter().map(|p| p.readers.len()).sum();
-            if w <= 128 && readers < slice_wide_min {
+            if (w <= 128 || nq) && readers < slice_wide_min {
                 continue;
             }
-            if is_quad && !quad_ok {
+            // (a narrow four-state variable pays a snapshot, a masked compare and a mark group per piece at every run of
+            // its writers, so it is sliced only when many clusters hang on it: `CARC_SLICE_NQ_FAN` distinct reader clusters)
+            if nq {
+                let fan: BTreeSet<usize> = pieces
+                    .iter()
+                    .flat_map(|p| p.readers.iter().copied())
+                    .collect();
+                if fan.len() < slice_nq_fan {
+                    continue;
+                }
+            }
+            if is_quad && !quad_ok && !nq {
                 // `CARC_SLICE_QUAD_LOG=1` (measurement, lane v9-bpx): the wide four-state variables a slice mark could serve
                 let rd: Vec<String> = pieces
                     .iter()
@@ -10618,7 +10652,10 @@ fn plan_with(
                         let selfr = self_remark(*v);
                         // the bytes this cluster can write (None: all of them)
                         let size = pcs.last().map_or(0, |p| p.b1);
-                        let unit: u64 = if bit_pieces && nat_top[v] <= 128 {
+                        let unit: u64 = if bit_pieces
+                            && (nat_top[v] <= 128
+                                || crate::fast::qsplit_w(*v).is_some_and(|q| q <= 128))
+                        {
                             1
                         } else {
                             8
@@ -10925,7 +10962,17 @@ fn plan_with(
                                     wv,
                                     format!("{b0}-{b1}"),
                                     rd,
-                                    format!("({cur} ^ o{j}) & {} != 0", crate::fast::lit(mask, wv)),
+                                    if wv > 64 && crate::fast::qsplit_w(*v).is_some() {
+                                        // the value plane of a split variable of 65..128 bit is `[u64; 2]`
+                                        format!(
+                                            "carcilator_rt::native::track::ne_bits(&{cur}, &o{j}, {mask:#x}u128)"
+                                        )
+                                    } else {
+                                        format!(
+                                            "({cur} ^ o{j}) & {} != 0",
+                                            crate::fast::lit(mask, wv)
+                                        )
+                                    },
                                 );
                                 let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
                             } else {
@@ -12237,7 +12284,16 @@ fn plan_with(
                                 let un = &da.units[u.unit];
                                 // the narrowed read set (what the slice marks use) when the analysis has it
                                 let rset = un.reads_narrow.as_ref().unwrap_or(&un.reads);
-                                for acc in rset.iter().chain(un.trigger.iter()) {
+                                // `CARC_PROF_WAKE_NARROW=1` (lane v10-rwake): the narrowed reads alone. The trigger set of a
+                                // continuous assignment is its whole read set (every select of `d_n[i]` reads all of `d_n`), so
+                                // with it no change of a wide variable is ever "slice only" and the class says nothing about
+                                // the mark grain.
+                                let trig = if std::env::var_os("CARC_PROF_WAKE_NARROW").is_some() {
+                                    None
+                                } else {
+                                    Some(un.trigger.iter())
+                                };
+                                for acc in rset.iter().chain(trig.into_iter().flatten()) {
                                     if let carc_analyze::slots::SlotKind::Var(vv) =
                                         &da.slots.slots[acc.slot].kind
                                         && vv.index() == v

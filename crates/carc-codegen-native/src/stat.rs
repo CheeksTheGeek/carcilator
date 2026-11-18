@@ -6717,6 +6717,28 @@ fn plan_with(
             {
                 ((0..rw.len()).collect(), None)
             } else {
+                // lane v10-foot (`CARC_TIERS` with an X region): the steps that read or write a variable of the region are the hot
+                // ones; the activity order keeps them apart from the cold ones and the cluster cut never mixes them (`tier_clus`)
+                let hot_step: Option<Vec<bool>> = crate::tiers::clus_hot(ios.len(), &|i| {
+                    ios[i]
+                        .0
+                        .iter()
+                        .chain(ios[i].1.iter())
+                        .filter_map(|x| x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()))
+                        .collect()
+                }, &|v| {
+                    d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                        .name
+                        .to_string()
+                });
+                let class: Vec<u32> = match &hot_step {
+                    Some(h) => class
+                        .iter()
+                        .zip(h)
+                        .map(|(c, h)| c + if *h { 8 } else { 0 })
+                        .collect(),
+                    None => class,
+                };
                 // `CARC_MC_ORDER=orig`: cut the schedule's own order instead of the activity order
                 let order = if crate::mincut::enabled() && crate::mincut::order_orig() {
                     (0..rw.len()).collect()
@@ -6752,7 +6774,31 @@ fn plan_with(
                         d: &dv,
                         x: &xv,
                     };
-                    let starts = crate::mincut::segment(&g, &mp);
+                    let hot_pos: Option<Vec<bool>> = hot_step
+                        .as_ref()
+                        .map(|h| order.iter().map(|&i| h[i]).collect());
+                    let ty = hot_pos.as_ref().map(|h| crate::mincut::Typed {
+                        hot: h,
+                        min: mp.cold_min,
+                        max: mp.cold_max,
+                    });
+                    let starts = crate::mincut::segment_typed(&g, &mp, ty.as_ref());
+                    if let Some(h) = &hot_pos
+                        && std::env::var_os("CARC_NATIVE_LOG").is_some()
+                    {
+                        eprintln!(
+                            "carc-native: tier clusters: {} of {} steps hot, {} clusters ({} hot-step clusters)",
+                            h.iter().filter(|x| **x).count(),
+                            h.len(),
+                            starts.len() - 1,
+                            starts.windows(2).filter(|w| h[w[0]]).count()
+                        );
+                        let mut hist: std::collections::BTreeMap<(bool, usize), usize> = Default::default();
+                        for w in starts.windows(2) {
+                            *hist.entry((h[w[0]], (w[1] - w[0]).next_power_of_two())).or_default() += 1;
+                        }
+                        eprintln!("carc-native: tier cluster sizes (hot, <=n steps): {hist:?}");
+                    }
                     if std::env::var_os("CARC_MINCUT_LOG").is_some() {
                         let fixed: Vec<usize> = (0..order.len())
                             .step_by(cs.max(1))

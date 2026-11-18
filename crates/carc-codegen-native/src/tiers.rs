@@ -127,6 +127,77 @@ fn hot_fn1(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> boo
     Some(Box::new(move |v| base(v) || hot.contains(&v)))
 }
 
+/// Lane v10-foot: which steps of the comb schedule are hot (read or write a variable of the region), for the cluster cut
+/// (`mincut::segment_typed`: hot steps in clusters of the build's size, cold ones in their own bounds `CARC_TIER_CMIN`/`CARC_TIER_CMAX`,
+/// never mixed; OPT-IN with `CARC_TIER_CLUS=1`: every setting measured on Vortex saxpy is slower, `docs/spikes/v10-foot.md`). `vars_of(i)` = the variables step `i` reads or writes. `None`: no tiers, no region, or not a design with two-plane variables.
+pub(crate) fn clus_hot(
+    n: usize,
+    vars_of: &dyn Fn(usize) -> Vec<usize>,
+    name_of: &dyn Fn(usize) -> String,
+) -> Option<Vec<bool>> {
+    if !active()
+        || !std::env::var("CARC_TIER_CLUS").is_ok_and(|v| v == "1")
+        || !crate::fast::quad_native_any()
+    {
+        return None;
+    }
+    let steps: Vec<Vec<usize>> = (0..n)
+        .map(|i| {
+            vars_of(i)
+                .into_iter()
+                .filter(|v| crate::fast::xbit(*v).is_some())
+                .collect()
+        })
+        .collect();
+    let region = std::env::var("CARC_TIER_REGION").ok();
+    let hot: Box<dyn Fn(usize) -> bool> = match region.as_deref() {
+        Some("allhot") => return None,
+        Some("allcold") => Box::new(|_| false),
+        Some(r) if r.starts_with("hot:") => {
+            let names: Vec<String> = r[4..].split(',').map(str::to_string).collect();
+            Box::new(move |v| {
+                let nm = name_of(v);
+                !nm.is_empty()
+                    && names
+                        .iter()
+                        .any(|x| nm == *x || nm.ends_with(&format!(".{x}")))
+            })
+        }
+        Some(r) if r.starts_with("rand:") => {
+            let seed: u64 = r[5..].parse().unwrap_or(1);
+            Box::new(move |v| rand_hot(seed, v))
+        }
+        _ => {
+            let mut all: Vec<usize> = steps.iter().flatten().copied().collect();
+            all.sort_unstable();
+            all.dedup();
+            let plan: Vec<(usize, String)> = all.iter().map(|&v| (v, name_of(v))).collect();
+            let plan_ref: Vec<(usize, &str, u32, u32)> =
+                plan.iter().map(|(v, nm)| (*v, nm.as_str(), 1, 0)).collect();
+            crate::xres::map_plan(&plan_ref);
+            if !crate::xres::has_map() {
+                return None;
+            }
+            Box::new(crate::xres::is_x_region)
+        }
+    };
+    Some(
+        steps
+            .iter()
+            .map(|vs| vs.iter().any(|v| hot(*v)))
+            .collect(),
+    )
+}
+
+/// The random region of the fuzzer (`rand:<seed>`): about 35 % of the variables.
+fn rand_hot(seed: u64, v: usize) -> bool {
+    let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 31;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 29;
+    x % 100 < 35
+}
+
 fn hot_fn0(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
     match std::env::var("CARC_TIER_REGION").ok().as_deref() {
         // `hot:a,b`: exactly the variables of these names (suffix of the hierarchical name) are hot (hand tests)

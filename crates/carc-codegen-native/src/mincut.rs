@@ -142,6 +142,9 @@ pub(crate) struct Params {
     /// Size bounds in steps (`CARC_MC_MIN`, `CARC_MC_MAX`).
     pub min: usize,
     pub max: usize,
+    /// Bounds of a cold cluster of a tiered build (`CARC_TIER_CMIN`, `CARC_TIER_CMAX`; [`segment_typed`]).
+    pub cold_min: usize,
+    pub cold_max: usize,
 }
 
 impl Params {
@@ -174,6 +177,8 @@ impl Params {
             l_cl: g("CARC_MC_L", 3.0),
             min,
             max,
+            cold_min: u("CARC_TIER_CMIN", 10),
+            cold_max: u("CARC_TIER_CMAX", 64),
         }
     }
 }
@@ -327,7 +332,22 @@ pub(crate) fn partition_cost(g: &Graph, starts: &[usize], p: &Params) -> f64 {
 
 /// Cluster starts (`starts[c]..starts[c + 1]`, last entry the step count) minimising the model cost
 /// with every cluster of `p.min..=p.max` steps (the last may be shorter).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn segment(g: &Graph, p: &Params) -> Vec<usize> {
+    segment_typed(g, p, None)
+}
+
+/// Cold steps of a tiered build (lane v10-foot): `hot[i]` per position of the sequence; a cluster never mixes the two, a hot one keeps the
+/// bounds of the parameters, a cold one has `min..=max` (tier S runs cold clusters in the two-state shape, where a larger cluster pays
+/// less dirty-walk, snapshot, compare and mark code per step; tier G's slow runs of them only happen at reset).
+pub(crate) struct Typed<'a> {
+    pub hot: &'a [bool],
+    pub min: usize,
+    pub max: usize,
+}
+
+/// [`segment`] with the cluster types of [`Typed`].
+pub(crate) fn segment_typed(g: &Graph, p: &Params, ty: Option<&Typed>) -> Vec<usize> {
     let n = g.rw.len();
     let nv = g.d.len();
     let (first, last, any) = read_span(g.rw, nv);
@@ -347,7 +367,14 @@ pub(crate) fn segment(g: &Graph, p: &Params) -> Vec<usize> {
         epoch += 1;
         outs.clear();
         let mut sumlog = 0.0f64;
-        for j in i..n.min(i + p.max) {
+        let (mn, mx) = match ty {
+            Some(t) if !t.hot[i] => (t.min, t.max),
+            _ => (p.min, p.max),
+        };
+        for j in i..n.min(i + mx) {
+            if ty.is_some_and(|t| t.hot[j] != t.hot[i]) {
+                break;
+            }
             let (r, w) = &g.rw[j];
             for &v in r {
                 if wr_stamp[v] != epoch && rd_stamp[v] != epoch {
@@ -365,7 +392,8 @@ pub(crate) fn segment(g: &Graph, p: &Params) -> Vec<usize> {
             }
             let len = j + 1 - i;
             let hi = j + 1;
-            if len < p.min && hi != n {
+            let ends_type = hi == n || ty.is_some_and(|t| t.hot[hi] != t.hot[i]);
+            if len < mn && !ends_type {
                 continue;
             }
             let cross: f64 = outs.iter().filter(|o| o.1 || o.0 >= hi).map(|o| o.2).sum();
@@ -417,6 +445,8 @@ mod tests {
             l_cl: 3.0,
             min,
             max,
+            cold_min: 10,
+            cold_max: 64,
         }
     }
 
@@ -445,6 +475,45 @@ mod tests {
         assert!(s.contains(&4), "no cut between the chains: {s:?}");
         assert_eq!(*s.first().unwrap(), 0);
         assert_eq!(*s.last().unwrap(), 8);
+    }
+
+    /// Hot and cold steps never share a cluster; a cold one may be larger than a hot one.
+    #[test]
+    fn typed_clusters_do_not_mix_hot_and_cold() {
+        let rw: Vec<(Vec<usize>, Vec<usize>)> = (0..60).map(|k| (vec![k], vec![k + 1])).collect();
+        let mut kind = vec![COMB; 61];
+        kind[0] = ROOT;
+        let bits = vec![1u32; 61];
+        let p = params(2, 4);
+        let d = activity(&rw, &kind, &bits, &p);
+        let x = crossing_costs(&kind, &bits, &p);
+        let g = Graph {
+            rw: &rw,
+            d: &d,
+            x: &x,
+        };
+        // 0..10 hot, 10..50 cold, 50..60 hot
+        let hot: Vec<bool> = (0..60).map(|i| !(10..50).contains(&i)).collect();
+        let ty = Typed {
+            hot: &hot,
+            min: 8,
+            max: 20,
+        };
+        let s = segment_typed(&g, &p, Some(&ty));
+        assert!(s.contains(&10) && s.contains(&50), "{s:?}");
+        assert_eq!((s[0], *s.last().unwrap()), (0, 60));
+        for w in s.windows(2) {
+            let len = w[1] - w[0];
+            assert!(
+                hot[w[0]..w[1]].iter().all(|h| *h == hot[w[0]]),
+                "mixed cluster {w:?} in {s:?}"
+            );
+            if hot[w[0]] {
+                assert!(len <= 4, "{s:?}");
+            } else {
+                assert!(len <= 20 && len >= 8, "{s:?}");
+            }
+        }
     }
 
     #[test]

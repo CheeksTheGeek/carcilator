@@ -61,8 +61,22 @@ thread_local! {
 }
 
 /// The region the tiers use: `Some(is_hot)` per variable, `None` = no tier S (no recording loaded, or `allhot`).
-fn hot_fn() -> Option<Box<dyn Fn(usize) -> bool>> {
+fn hot_fn(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> bool>> {
     match std::env::var("CARC_TIER_REGION").ok().as_deref() {
+        // `hot:a,b`: exactly the variables of these names (suffix of the hierarchical name) are hot (hand tests)
+        Some(r) if r.starts_with("hot:") => {
+            let names: Vec<String> = r[4..].split(',').map(str::to_string).collect();
+            let hot: HashSet<usize> = crate::fast::qsplit_vars()
+                .iter()
+                .map(|(v, _)| *v)
+                .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+                .filter(|v| {
+                    let n = name_of(*v);
+                    !n.is_empty() && names.iter().any(|x| n == *x || n.ends_with(&format!(".{x}")))
+                })
+                .collect();
+            return Some(Box::new(move |v| hot.contains(&v)));
+        }
         Some("allhot") => return None,
         Some("allcold") => return Some(Box::new(|_| false)),
         Some(r) if r.starts_with("rand:") => {
@@ -100,12 +114,17 @@ pub(crate) fn on() -> bool {
 
 /// The counters (`xs` sets) are known and the variables of the plan are mapped: decide the cold mask and return the runtime text.
 /// `xs_sets`: for each counter of `cx` its (byte, mask) sets of bitmap bits; `xchk`: `CARC_XB_CHECK` is on.
-pub(crate) fn prepare(tdi: usize, xs_sets: &[Vec<(usize, u8)>], xchk: bool) -> String {
+pub(crate) fn prepare(
+    tdi: usize,
+    xs_sets: &[Vec<(usize, u8)>],
+    xchk: bool,
+    name_of: &dyn Fn(usize) -> String,
+) -> String {
     PLAN.with(|p| *p.borrow_mut() = None);
     if !active() || !crate::fast::xb_present() || !crate::fast::xcount_on() {
         return String::new();
     }
-    let Some(hot) = hot_fn() else {
+    let Some(hot) = hot_fn(name_of) else {
         return String::new();
     };
     let nbits = crate::fast::xb_words() * 8;
@@ -221,7 +240,7 @@ fn tier_deopt(s: &mut D{tdi}) {{
     s.tdeopt = false;
     s.tier_s = false;
     s.tsw[1] += 1;
-    s.tnext = (s.tnext.saturating_mul(2)).min(4096);
+    s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
     s.tcnt = 0;
 }}
 
@@ -241,14 +260,14 @@ fn tier_try(s: &mut D{tdi}) -> bool {{
         bad |= (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
     }}
     if bad != 0 {{
-        s.tnext = (s.tnext.saturating_mul(2)).min(4096);
+        s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
         return false;
     }}
     tier_clock(s);
     s.tier_s = true;
     s.tdeopt = false;
     s.tsw[0] += 1;
-    s.tnext = 16;
+    s.tnext = s.tbase;
 {check}    true
 }}
 
@@ -267,7 +286,12 @@ fn tier_pick(s: &mut D{tdi}) {{
 {fz_call}}}
 
 fn tier_init(s: &mut D{tdi}) {{
-    s.tnext = 16;
+    // `CARC_TIER_EVERY=<n>`: try tier S every n static evaluations, no back-off (the tests)
+    if let Some(n) = std::env::var("CARC_TIER_EVERY").ok().and_then(|v| v.parse::<u32>().ok()) {{
+        s.tbase = n.max(1);
+        s.tmax = s.tbase;
+    }}
+    s.tnext = s.tbase;
     s.tlast = tier_tsc();
     if let Some(v) = std::env::var("CARC_TIER_FUZZ").ok().and_then(|v| v.parse::<u64>().ok()) {{
         s.tfz = v.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -317,9 +341,9 @@ pub(crate) fn state_fields() -> (String, String) {
         return (String::new(), String::new());
     }
     (
-        "    pub tier_s: bool,\n    pub tdeopt: bool,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n"
+        "    pub tier_s: bool,\n    pub tdeopt: bool,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tpos: u32,\n    pub tbase: u32,\n    pub tmax: u32,\n"
             .to_string(),
-        "            tier_s: false,\n            tdeopt: false,\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n"
+        "            tier_s: false,\n            tdeopt: false,\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tpos: 0,\n            tbase: 16,\n            tmax: 4096,\n"
             .to_string(),
     )
 }
@@ -976,15 +1000,17 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     i += 1;
                 }
                 let nm = &t[s..i];
-                // `dc<N>(s, k)`
+                // `dc<N>(s, k)`: the twin while tier S runs, the cluster of tier G once a deopt is pending (the pass goes on in
+                // the same order, so nothing is visited twice or early)
                 if let Some(c) = num_of(nm, "dc")
                     && t[i..].starts_with("(s, k)")
                 {
-                    out.push_str(&t[last..s]);
-                    let callee = cl_twin.get(&c).cloned().unwrap_or_else(|| nm.to_string());
-                    let _ = write!(out, "{{ {callee}(s, k); {} }}", deopt_test(fuzz));
-                    last = i + "(s, k)".len();
-                    i = last;
+                    if let Some(tw) = cl_twin.get(&c) {
+                        out.push_str(&t[last..s]);
+                        let _ = write!(out, "{{ {}if s.tdeopt {{ {nm}(s, k); }} else {{ {tw}(s, k); }} }}", fz_mid(fuzz));
+                        last = i + "(s, k)".len();
+                    }
+                    i += "(s, k)".len();
                     continue;
                 }
                 // `DT<W>[b](s, k)`: the table of this word, twinned below
@@ -995,9 +1021,9 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     out.push_str(&t[last..s]);
                     let _ = write!(
                         out,
-                        "{{ DT{w}_t{}(s, k); {} }}",
-                        &t[i..e],
-                        deopt_test(fuzz)
+                        "{{ {}if s.tdeopt {{ DT{w}{idx}(s, k); }} else {{ DT{w}_t{idx}(s, k); }} }}",
+                        fz_mid(fuzz),
+                        idx = &t[i..e]
                     );
                     last = e + "(s, k)".len();
                     i = last;
@@ -1041,7 +1067,13 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             if let Some(mi) = body.find("match b {")
                 && let Some(me) = close_of(body.as_bytes(), mi + "match b ".len())
             {
-                body.insert_str(me, &format!("\n        {}", deopt_test(fuzz)));
+                body.insert_str(
+                    me,
+                    &format!(
+                        "\n        {}if s.tdeopt {{ s.tpos = if b < 63 {{ b + 1 }} else {{ 64 }}; return; }}",
+                        fz_mid(fuzz)
+                    ),
+                );
                 let tn = format!("{}_t", it.name);
                 twin_text.push(rename_head(&body, &it.name, &tn));
                 run_names.insert(it.name.clone(), tn);
@@ -1097,21 +1129,31 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             let tn = &walk_names[nm];
             let _ = write!(
                 out,
-                "{{ if tier_on(s) {{ {tn}{args}; if s.tdeopt {{ tier_deopt(s); {nm}{args}; }} }} else {{ {nm}{args}; }} }}"
+                "{{ if tier_on(s) {{ {tn}{args}; if s.tdeopt {{ tier_deopt(s); }} }} else {{ {nm}{args}; }} }}"
             );
         } else {
             let tn = &run_names[nm];
             let _ = write!(
                 out,
-                "{{ if tier_on(s) {{ {tn}{args}; if s.tdeopt {{ tier_deopt(s); {nm}{args}; }} }} else {{ {nm}{args}; }} }}"
+                "{{ if tier_on(s) {{ {tn}{args}; if s.tdeopt {{ tier_deopt(s); if s.tpos < 64 {{ {nm}{args}; }} else {{ s.tpos = 0; }} }} }} else {{ {nm}{args}; }} }}"
             );
         }
         last = e + 1;
         i = last;
     }
     out.push_str(&src[last..]);
-    // 4. entry points: the tier decision at the start of every static evaluation, the state at construction, the report
+    // the G run of the clocked arms resumes where the twin stopped (`s.tpos`)
     let mut out = out;
+    for w in run_names.keys() {
+        let head = format!("fn {w}(s: &mut");
+        if let Some(h) = out.find(&head)
+            && let Some(p) = out[h..].find("let mut pos = 0u32;")
+            && p < 2000
+        {
+            out.replace_range(h + p..h + p + "let mut pos = 0u32;".len(), "let mut pos = std::mem::take(&mut s.tpos);");
+        }
+    }
+    // 4. entry points: the tier decision at the start of every static evaluation, the state at construction, the report
     out = insert_after_line(&out, "pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {", "    let s = &mut w.sd;", "    tier_pick(s);");
     out = insert_after_line(&out, "fn make(mut ctx: Context) -> (Kernel<World>, World) {", "    let mut w = World::new();", "    tier_init(&mut w.sd);");
     out = insert_after_line(&out, "fn real_main() -> i32 {", "    let exit = run_kernel(&mut k, &mut w);", "    tier_report(&mut w.sd);");
@@ -1123,12 +1165,9 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     (out, st)
 }
 
-fn deopt_test(fuzz: bool) -> String {
-    if fuzz {
-        "tier_fz_mid(s); if s.tdeopt { return; }".to_string()
-    } else {
-        "if s.tdeopt { return; }".to_string()
-    }
+/// The fuzzer's forced mid-pass deopt (generation-time `CARC_TIER_FUZZ`).
+fn fz_mid(fuzz: bool) -> &'static str {
+    if fuzz { "tier_fz_mid(s); " } else { "" }
 }
 
 /// Insert `new` (a line) after the first line equal to `anchor` that follows the line `head`.
@@ -1220,9 +1259,9 @@ pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {
         assert!(t.contains("fn dc0_t("), "{t}");
         let dc0t = t.lines().find(|l| l.contains("fn dc0_t(")).unwrap();
         assert!(dc0t.contains("FAST") && !dc0t.contains("SLOW"), "{dc0t}");
-        assert!(t.contains("{ dc0_t(s, k); if s.tdeopt { return; } }"), "{t}");
-        assert!(t.contains("{ dc1(s, k); if s.tdeopt { return; } }"), "{t}");
-        assert!(t.contains("if tier_on(s) { dw0_t(s, k); if s.tdeopt { tier_deopt(s); dw0(s, k); } } else { dw0(s, k); }"), "{t}");
+        assert!(t.contains("{ if s.tdeopt { dc0(s, k); } else { dc0_t(s, k); } }"), "{t}");
+        assert!(t.contains("dc1(s, k); }"), "{t}");
+        assert!(t.contains("if tier_on(s) { dw0_t(s, k); if s.tdeopt { tier_deopt(s); } } else { dw0(s, k); }"), "{t}");
         assert!(t.contains("let s = &mut w.sd;\n    tier_pick(s);"), "{t}");
     }
 }

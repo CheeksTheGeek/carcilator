@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Lane v10-tiers: the exact two-tier four-state model (`CARC_TIERS=1`, `docs/design/fourstate-tiers.md`). Native equals the
+//! interpreter for X entering a cold variable through each route of section 4, the design leaves tier S when it does and
+//! comes back (re-entry, checked by `CARC_XB_CHECK`), under every region (`allcold`, a hand-picked hot set, random).
+mod common;
+use common::*;
+use std::path::PathBuf;
+
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn interp_x(d: &carc_ir::Design) -> (i32, String) {
+    use carc_interp::{ExitStatus, Interp, RtOptions, XInitial};
+    use carcilator_rt::context::Context;
+    let opts = RtOptions {
+        x_initial: if d.x_initial {
+            XInitial::X
+        } else {
+            XInitial::Zero
+        },
+        wake_verilator_order: true,
+        max_activations: 200_000,
+        ..RtOptions::default()
+    };
+    let mut i = Interp::new(d, opts, Context::for_test());
+    let code = match i.run() {
+        ExitStatus::Finish | ExitStatus::Quiescent => 0,
+        _ => 1,
+    };
+    (code, String::from_utf8_lossy(i.ctx.captured()).into_owned())
+}
+
+fn elaborate(path: &std::path::Path, x0: bool) -> carc_ir::Design {
+    let args = vec!["--binary".to_string(), path.display().to_string()];
+    let opts = carc_options::options::Options::parse(&args).expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let eo = carc_elab::ElabOptions {
+        four_state: true,
+        ..carc_elab::ElabOptions::default()
+    };
+    let mut d = carc_elab::elaborate_with(&sd, &mut diag, eo);
+    d.x_initial = !x0;
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("optimised design verifies");
+    d
+}
+
+/// The counters `carc-tier: G->S a S->G deopt b forced c` of the last run.
+fn counts() -> (u64, u64, u64) {
+    let e = last_stderr();
+    let Some(l) = e.lines().find(|l| l.starts_with("carc-tier:")) else {
+        return (0, 0, 0);
+    };
+    let n: Vec<u64> = l
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|x| x.parse().ok())
+        .take(3)
+        .collect();
+    (n[0], n[1], n[2])
+}
+
+/// Run `name` with tiers under `region` and `fuzz` (0 = none), initial values X or 0; native equals the interpreter. Returns the counters.
+fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_TIERS", "1");
+        std::env::set_var("CARC_TIER_STATS", "1");
+        std::env::set_var("CARC_TIER_EVERY", "1");
+        std::env::set_var("CARC_TIER_REGION", region);
+        if fuzz != 0 {
+            std::env::set_var("CARC_TIER_FUZZ", fuzz.to_string());
+        } else {
+            std::env::remove_var("CARC_TIER_FUZZ");
+        }
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate(&path, x0);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_{}_{fuzz}_{x0}", region.replace([':', ','], "_")));
+    unsafe {
+        for k in [
+            "CARC_TIERS",
+            "CARC_TIER_STATS",
+            "CARC_TIER_EVERY",
+            "CARC_TIER_REGION",
+            "CARC_TIER_FUZZ",
+            "CARC_XB_CHECK",
+        ] {
+            std::env::remove_var(k);
+        }
+    }
+    assert_eq!(want, got, "{name} ({region}, fuzz {fuzz}, x0 {x0}): native differs from the interpreter");
+    assert!(got.1.contains('x'), "{name}: the output holds no X:\n{}", got.1);
+    counts()
+}
+
+/// X enters a cold variable and leaves again: tier S is entered, left by a deopt (not by the fuzzer) and entered again
+/// (`must_enter`: the design has a static part that tier S can run).
+fn route(name: &str, region: &str, must_enter: bool) {
+    let (gs, deopt, _) = run_tier(name, region, 0, true);
+    if !must_enter {
+        for seed in [1u64, 2, 3] {
+            let _ = run_tier(name, region, seed, true);
+            let _ = run_tier(name, region, seed, false);
+        }
+        return;
+    }
+    assert!(gs >= 2, "{name} ({region}): entered tier S {gs} time(s), the re-entry never happened");
+    assert!(deopt >= 1, "{name} ({region}): X in a cold variable did not leave tier S");
+    // the same with forced switches at random places, several seeds
+    for seed in [1u64, 2, 3] {
+        let _ = run_tier(name, region, seed, true);
+        let _ = run_tier(name, region, seed, false);
+    }
+}
+
+#[test]
+fn a_hot_cluster_stores_x_into_a_cold_variable() {
+    route("tiers_hot_store", "hot:h", true);
+    route("tiers_hot_store", "allcold", true);
+}
+
+#[test]
+fn an_nba_commit_makes_a_cold_register_unknown() {
+    route("tiers_nba", "allcold", true);
+    route("tiers_nba", "rand:4", false);
+}
+
+#[test]
+fn out_of_range_reads_and_division_by_zero() {
+    route("tiers_oob_div", "allcold", true);
+}
+
+#[test]
+fn force_of_x_on_cold_variables() {
+    route("tiers_force", "allcold", false);
+}

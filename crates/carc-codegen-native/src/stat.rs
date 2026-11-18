@@ -14615,7 +14615,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let xs_sets = xs.sets();
         let n = xs_sets.len();
         // lane v10-tiers (`CARC_TIERS=1`): the cold mask, the tier runtime and the hook of `xflip`
-        let tier_rt = crate::tiers::prepare(tdi, &xs_sets, xchk);
+        let tier_rt = crate::tiers::prepare(tdi, &xs_sets, xchk, &|v| {
+            d.defs[top_def]
+                .vars
+                .get(carc_ir::VarId::new(v))
+                .map(|x| x.name.to_string())
+                .unwrap_or_default()
+        });
         code.push_str(&tier_rt);
         // a counter never exceeds the number of bits of its set: the narrowest integer that holds the largest set
         // (`CARC_NO_CX_NARROW=1` keeps `u32`; the counters are touched by every cluster entry, so their lines are hot)

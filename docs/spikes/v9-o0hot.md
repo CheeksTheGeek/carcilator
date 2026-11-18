@@ -93,7 +93,7 @@ Branch misses: EH2 0.069 -> 0.050 G (-28 %) with both, EH1 0.039 -> 0.019 G, the
 
 Tests: `lib.rs::unroll_tests::the_cmov_converter_is_off_unless_the_caller_names_it`, `hot_crates_are_o3_up_to_the_measured_size`. Gates: `cargo fmt --all --check`, `cargo clippy --release -p carc-codegen-native --all-targets -- -D warnings`
 clean; `cargo test --release -p carc-codegen-native --lib --test codesz --test driver_main --test model_tb --test split --test static_path` (132 + 2 + 5 + 2 + 2 + 127 passed);
-`CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: see the hand-back.
+`CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native --test xspec`: 249 passed, 0 failed, 2 ignored (2319 s).
 
 ## 3. What is left
 

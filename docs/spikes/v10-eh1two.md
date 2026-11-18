@@ -78,5 +78,6 @@ v9-cmp/chgreg/dwsf/dense already measured: each neutral or workload-trained).
 
 ## 5. Gates
 
-`cargo fmt --all` clean; `cargo clippy --release -p carc-codegen-native --all-targets -- -D warnings` and `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native`: see the hand-back
-(results appended below).
+`cargo fmt --all` clean; `cargo clippy --release -p carc-codegen-native --all-targets -- -D warnings` clean; `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native`
+(every test binary): lib 133 passed, unroll 12 passed (the new test included), xspec **250 passed, 0 failed, 2 ignored** (the first run hit the 3 600 s timeout at 206 passed on the
+shared CPUs; the remaining 44 ran in a second invocation with the 206 passed ones `--skip`ped with `--exact`, all passed).

@@ -297,9 +297,15 @@ pub(crate) fn seed(
     if !has_rt {
         for sub in [".fingerprint", "build", "deps"] {
             let from = entry.join("target/release").join(sub);
-            if from.is_dir() && copy_tree(&from, &release.join(sub)).is_err() {
+            if from.is_dir()
+                && let Err(e) = copy_tree(&from, &release.join(sub))
+            {
                 // a half-copied directory is harmless (cargo rebuilds what it cannot trust), but
-                // the old path is the safe one
+                // the old path is the safe one; say so, a silent fallback hid the cause of a flaky test
+                eprintln!(
+                    "carc: prebuilt runtime unavailable, building it with the design: copying {}: {e}",
+                    from.display()
+                );
                 return None;
             }
         }

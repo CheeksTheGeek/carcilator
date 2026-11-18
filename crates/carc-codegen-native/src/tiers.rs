@@ -288,6 +288,11 @@ pub(crate) fn prepare(
         );
     }
     let fuzz = fuzz_seed().is_some();
+    crate::tiers_fine::note_vars(
+        crate::fast::qsplit_vars()
+            .iter()
+            .map(|(v, qw)| (*v as u32, *qw, name_of(*v))),
+    );
     let mut names = vec![String::new(); nbits];
     for (v, _) in crate::fast::qsplit_vars() {
         if let Some(b) = crate::fast::xbit(v) {
@@ -375,6 +380,8 @@ pub(crate) fn prepare(
     } else {
         ""
     };
+    let (fc_rt, fc_call) = crate::tiers_fine::census_runtime();
+    t.push_str(&fc_rt);
     let _ = write!(
         t,
         r#"#[inline(always)]
@@ -503,7 +510,7 @@ fn tier_report(s: &mut D{tdi}) {{
     for (c, b) in v.iter().take(12) {{
         eprintln!("carc-tier: deopt by bit {{b}} {{}}: {{c}}", TXN.get(*b).copied().unwrap_or(""));
     }}
-}}
+{fc_call}}}
 "#,
         tdi = tdi,
         nw = nw,
@@ -511,6 +518,7 @@ fn tier_report(s: &mut D{tdi}) {{
         check = check,
         fz = fz,
         fz_call = fz_call,
+        fc_call = fc_call,
     );
     PLAN.with(|p| {
         *p.borrow_mut() = Some(Plan {

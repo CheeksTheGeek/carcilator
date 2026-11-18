@@ -10,6 +10,8 @@ thread_local! {
     /// This test thread runs the default model (no hot twins).
     static HOT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static OUTLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// This test thread runs the bit-range guards (`CARC_FINE=1`).
+    static FINE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -91,6 +93,11 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         } else {
             std::env::remove_var("CARC_TIER_OUTLINE");
         }
+        if FINE.with(|h| h.get()) != 0 {
+            std::env::set_var("CARC_FINE", FINE.with(|h| h.get()).to_string());
+        } else {
+            std::env::remove_var("CARC_FINE");
+        }
         if fuzz != 0 {
             std::env::set_var("CARC_TIER_FUZZ", fuzz.to_string());
         } else {
@@ -113,6 +120,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_HOT",
             "CARC_TIER_FUZZ",
             "CARC_TIER_OUTLINE",
+            "CARC_FINE",
             "CARC_XB_CHECK",
         ] {
             std::env::remove_var(k);
@@ -270,4 +278,25 @@ fn the_default_model_without_hot_twins_is_exact_too() {
     HOT_OFF.with(|h| h.set(true));
     route("tiers_mid_cluster", "hot:h", true);
     route("tiers_hot_store", "allcold", true);
+}
+
+#[test]
+fn a_unit_reading_only_known_bits_of_a_hot_bus_runs_its_two_state_body() {
+    // lane v10-fine: the guard tests the bits the unit reads (a valid field next to an X data field; a bit in the middle; a
+    // variable written in two halves), exact at every cycle under every region, with forced switches
+    FINE.with(|h| h.set(1));
+    route("tiers_fine", "hot:bus", true);
+    let src = last_source();
+    assert!(
+        src.contains("0xc00u16) != 0") || src.contains("0xc00u32) != 0"),
+        "tiers_fine: no range guard on the valid field in the source"
+    );
+    route("tiers_fine", "hot:bus,w,d", true);
+    route("tiers_fine", "allcold", true);
+    route("tiers_fine", "rand:4", false);
+    route("tiers_fine", "rand:9", false);
+    // mode 3: only the read-back of a unit's own store is not a read (no guards)
+    FINE.with(|h| h.set(3));
+    route("tiers_fine", "hot:bus", true);
+    route("tiers_fine", "hot:bus,w,d", true);
 }

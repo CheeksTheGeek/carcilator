@@ -345,7 +345,7 @@ fn open_of(b: &[u8], close: usize) -> Option<usize> {
 }
 
 /// `s.g<d>.` / `s.` chain ending just before byte `pos` (the `.` of `.qx<N>`): the start of the expression `s.g<d>.qx<N>`.
-fn expr_start(text: &str, pos: usize) -> usize {
+pub(crate) fn expr_start(text: &str, pos: usize) -> usize {
     let strip = |s: &str| {
         s.len()
             - s.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
@@ -383,7 +383,7 @@ fn is_write_ref(text: &str, pos: usize, end: usize) -> bool {
 }
 
 /// Every `.<tag><digits>` of `text` (`tag` is `qx` or `nx`): `(id, position of the dot, end, is a store)`.
-fn plane_refs(text: &str, tag: &str) -> Vec<(u32, usize, usize, bool)> {
+pub(crate) fn plane_refs(text: &str, tag: &str) -> Vec<(u32, usize, usize, bool)> {
     let pat = format!(".{tag}");
     let b = text.as_bytes();
     let mut v = Vec::new();
@@ -407,7 +407,7 @@ fn plane_refs(text: &str, tag: &str) -> Vec<(u32, usize, usize, bool)> {
 }
 
 /// The variables a function body stores the unknown plane (or the NBA shadow of it) of.
-fn written_vars(body: &str) -> HashSet<u32> {
+pub(crate) fn written_vars(body: &str) -> HashSet<u32> {
     let mut w = HashSet::new();
     for tag in ["qx", "nx"] {
         for (id, _, _, wr) in plane_refs(body, tag) {
@@ -590,7 +590,7 @@ fn drop_unknown_compares(text: &str, hot_vars: &HashSet<u32>, st: &mut Stats) ->
 
 /// In a hot unit body: the unknown plane of a variable outside `hot_vars` is zero (`raw(s.qv<N>, s.qx<N>)` -> `raw(.., 0)`,
 /// `&s.qx<N>` as a plane argument -> `&ZEROS`).
-fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
+pub(crate) fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
     let mut cuts: Vec<(usize, usize, String)> = Vec::new();
     for (id, pos, end, wr) in plane_refs(body, "qx") {
         if wr || hot_vars.contains(&id) {
@@ -649,7 +649,7 @@ fn fold_reads(body: &str, hot_vars: &HashSet<u32>, st: &mut Stats) -> String {
 }
 
 /// The end (exclusive, past the `;`) of the statement that starts at `from`, when it ends at nesting depth 0 of `()[]{}`.
-fn stmt_end(text: &str, from: usize) -> Option<usize> {
+pub(crate) fn stmt_end(text: &str, from: usize) -> Option<usize> {
     let b = text.as_bytes();
     let mut depth = 0i32;
     let mut k = from;

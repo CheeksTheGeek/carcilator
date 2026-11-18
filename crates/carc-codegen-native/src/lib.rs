@@ -48,6 +48,7 @@ mod qsplit;
 mod sparse;
 mod sshare;
 mod tiers;
+mod tiers_hot;
 mod traceunroll;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};
 pub use bitlane::{

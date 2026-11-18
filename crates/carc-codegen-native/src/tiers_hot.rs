@@ -1,0 +1,967 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Hot cluster twins of tier S (lane v10-tiers2, `CARC_TIERS=1`; `docs/spikes/v10-tiers2.md`).
+//!
+//! A *hot* cluster reads or writes a variable of the X region, or contains a unit that can create X. Tier G runs it as a dual
+//! path (`if guard { slow sequence } else { fast body }`) and maintains the X-present bitmap `xb`. In tier S the twin of such a
+//! cluster is ONE straight sequence, decided statically per unit (the lighter plane bodies of the v10-ceil / v10-light
+//! recipe, made exact):
+//!
+//! * the **hot bits** of `xb` are always set while tier S runs (entry sets them, exit rebuilds them): nothing maintains them, so
+//!   `xbp` of a hot bit is not run and `xbc` of one is `true`;
+//! * a unit is **plane** (its four-state body `_s`, inlined) when it has no two-state body, can leave it for the four-state one,
+//!   touches a hot array, or reads the unknown plane of a hot variable or of a cold variable some plane unit of the cluster
+//!   stores (`WC`, a fixpoint); every other unit is **fast** (`_f`, inlined): its inputs are X-free (the tier invariant: a cold
+//!   variable no plane unit of this cluster stores cannot hold X while this cluster runs);
+//! * the store of the unknown plane of a cold variable by a plane body is the design's checked hot -> cold store: nothing is
+//!   stored while the new unknown plane is zero and tier S is not leaving (`s.tdeopt`); otherwise it stores both planes and
+//!   `xbp(true)` (which raises the deopt flag). The variables in `WC` keep the real bitmap tests, so a unit that runs after
+//!   that point in the same cluster sees the exact bit and takes its plane body;
+//! * the unknown-plane snapshot/compare of the cluster covers hot outputs (and wide `WC` ones); a narrow cold output in `WC`
+//!   compares `qx != 0` (it was zero at entry); every other cold output cannot change;
+//! * everything this pass does not recognise keeps tier G's text for that site, which stays exact.
+//!
+//! A cluster whose text has a form this pass does not know (`_qc` units, inline slow sequences, ..) is not twinned here: it
+//! runs tier G's code in tier S.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+use crate::ceil;
+use crate::tiers::{Item, Plan, close_of, is_ident, rename_head};
+
+/// What the pass counted.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HotStats {
+    pub(crate) twins: usize,
+    pub(crate) gave_up: usize,
+    pub(crate) plane_units: usize,
+    pub(crate) fast_units: usize,
+    pub(crate) wc_vars: usize,
+    pub(crate) checked_stores: usize,
+    pub(crate) dropped_xbp: usize,
+    pub(crate) folded_reads: usize,
+}
+
+thread_local! {
+    static WHY: std::cell::RefCell<HashMap<&'static str, usize>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Record why a cluster was not twinned (`CARC_TIER_LOG`).
+fn no<T>(why: &'static str) -> Option<T> {
+    WHY.with(|w| *w.borrow_mut().entry(why).or_default() += 1);
+    None
+}
+
+/// The reasons counted so far, as one line.
+pub(crate) fn why_line() -> String {
+    WHY.with(|w| {
+        let mut v: Vec<_> = w.borrow().iter().map(|(k, c)| (*c, *k)).collect();
+        v.sort_unstable_by(|a, b| b.cmp(a));
+        v.iter().map(|(c, k)| format!("{k}: {c}")).collect::<Vec<_>>().join(", ")
+    })
+}
+
+/// The source being rewritten.
+pub(crate) struct Ctx<'a> {
+    pub(crate) plan: &'a Plan,
+    pub(crate) src: &'a str,
+    pub(crate) by_name: &'a HashMap<&'a str, &'a Item>,
+}
+
+impl Ctx<'_> {
+    fn text(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name).map(|i| &self.src[i.start..i.end])
+    }
+    fn has(&self, name: &str) -> bool {
+        self.by_name.contains_key(name)
+    }
+}
+
+/// Names of the functions of a unit that the twins need.
+pub(crate) fn is_unit_fn(name: &str) -> bool {
+    let Some(r) = name.strip_prefix('u') else {
+        return false;
+    };
+    let d = r.bytes().take_while(u8::is_ascii_digit).count();
+    if d == 0 || !r[d..].starts_with('_') {
+        return false;
+    }
+    let r2 = &r[d + 1..];
+    let n = r2.bytes().take_while(u8::is_ascii_digit).count();
+    n > 0 && (r2.len() == n || (r2[n..].starts_with('_') && r2[n + 1..].bytes().all(|c| c.is_ascii_lowercase())))
+}
+
+/// Is bit `b` hot / is variable `v` hot (`Some`) or never unknown (`None`)?
+fn bit_hot(p: &Plan, b: usize) -> bool {
+    b < p.nbits && (p.cold[b >> 6] >> (b & 63)) & 1 == 0
+}
+
+fn var_class(p: &Plan, v: u32) -> VarClass {
+    match p.var_bit.get(&v) {
+        Some(&b) => {
+            if bit_hot(p, b) {
+                VarClass::Hot(b)
+            } else {
+                VarClass::Cold(b)
+            }
+        }
+        None => VarClass::NoBit,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum VarClass {
+    Hot(usize),
+    Cold(usize),
+    NoBit,
+}
+
+// ---- small text helpers ----------------------------------------------------------------------------------------
+
+/// Replace every `<prefix><digits><close>` of `src` (not a store target) by `f(digits)` when it returns `Some`.
+fn subst_dyn(
+    src: &str,
+    prefix: &str,
+    close: &str,
+    f: &dyn Fn(usize) -> Option<String>,
+) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find(prefix) {
+        let after = &rest[i + prefix.len()..];
+        let d = after.bytes().take_while(u8::is_ascii_digit).count();
+        let boundary = i == 0 || !is_ident(rest.as_bytes()[i - 1]);
+        if d > 0 && after[d..].starts_with(close) && boundary {
+            let tail = &after[d + close.len()..];
+            let t = tail.trim_start();
+            let store = (t.starts_with('=') && !t.starts_with("=="))
+                || t.starts_with("|=")
+                || t.starts_with("&=")
+                || t.starts_with("^=")
+                || t.starts_with("+=")
+                || t.starts_with("-=");
+            if let (Ok(n), false) = (after[..d].parse::<usize>(), store)
+                && let Some(w) = f(n)
+            {
+                out.push_str(&rest[..i]);
+                out.push_str(&w);
+                rest = tail;
+                continue;
+            }
+        }
+        out.push_str(&rest[..i + prefix.len()]);
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The bitmap tests of tier S in the context of one cluster: `real` = the bits of the cold variables that plane units of the
+/// cluster store (their bits are maintained exactly). A byte / word with no real bit is the constant mask of its hot bits (hot
+/// bits are always set); `xbc` of a hot bit is true, of a cold bit not in `real` false.
+fn subst_ctx(t: &str, p: &Plan, real: &HashSet<usize>) -> String {
+    let word_real = |w: usize, bits: usize| (0..bits).any(|i| real.contains(&(w * bits + i)));
+    let mask = |w: usize, bits: usize| -> u64 {
+        (0..bits).fold(0u64, |m, i| {
+            if bit_hot(p, w * bits + i) && p.bit_names.contains(&(w * bits + i)) {
+                m | (1u64 << i)
+            } else {
+                m
+            }
+        })
+    };
+    let t = subst_dyn(t, "s.xb[", "]", &|w| {
+        (!word_real(w, 8)).then(|| format!("{:#x}u8", mask(w, 8)))
+    });
+    let t = subst_dyn(
+        &t,
+        "carcilator_rt::native::quad::xbw(&s.xb, ",
+        ")",
+        &|w| (!word_real(w, 64)).then(|| format!("{:#x}u64", mask(w, 64))),
+    );
+    subst_dyn(&t, "xbc(s, ", ")", &|b| {
+        if real.contains(&b) {
+            None
+        } else if bit_hot(p, b) && p.bit_names.contains(&b) {
+            Some("true".to_string())
+        } else {
+            Some("false".to_string())
+        }
+    })
+}
+
+/// Remove the blocks `{ let nz = <expr>; xbp(s, B, nz); }` whose bit `keep(B)` says no (the expression has no side effect).
+fn strip_xbp(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> String {
+    const LET: &str = "{ let nz = ";
+    let mut cuts: Vec<(usize, usize, usize)> = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("xbp(s, ") {
+        let at = from + i;
+        from = at + 7;
+        let d = text[from..].bytes().take_while(u8::is_ascii_digit).count();
+        if d == 0 || !text[from + d..].starts_with(", nz); }") {
+            continue;
+        }
+        let Ok(b) = text[from..from + d].parse::<usize>() else {
+            continue;
+        };
+        if keep(b) {
+            continue;
+        }
+        let Some(bs) = text[..at].rfind(LET) else {
+            continue;
+        };
+        let mid = &text[bs + LET.len()..at];
+        // `<expr>; ` with no block or statement inside the expression
+        if !mid.trim_end().ends_with(';')
+            || mid.trim_end().trim_end_matches(';').contains([';', '{', '}'])
+        {
+            continue;
+        }
+        cuts.push((bs, from + d + ", nz); }".len(), at));
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (a, e, at) in cuts {
+        if a < last {
+            continue;
+        }
+        out.push_str(&text[last..a]);
+        // the expression may STORE (`qa3.to_planes(&mut s.qv, &mut s.qx)` is the store of a wide variable): keep it, drop the `xbp`.
+        // (An empty block otherwise: the removed one may be the body of an `if`.)
+        let expr = &text[a + LET.len()..at];
+        if expr.contains("&mut ") {
+            let _ = write!(out, "{{ let _nz = {} }}", expr.trim_end());
+        } else {
+            out.push_str("{ }");
+        }
+        last = e;
+        *n += 1;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// The checked store: `s.g.qx<N> = <expr>;` of a cold variable `N` (bit `B`) of a plane body becomes the checked form. Returns
+/// the text and the set of bits whose store was rewritten.
+fn checked_stores(
+    body: &str,
+    p: &Plan,
+    wc: &HashSet<u32>,
+    n: &mut usize,
+) -> (String, HashSet<usize>) {
+    let mut cuts: Vec<(usize, usize, String)> = Vec::new();
+    let mut done: HashSet<usize> = HashSet::new();
+    for (id, pos, end, wr) in ceil::plane_refs(body, "qx") {
+        if !wr || !body[end..].starts_with(" = ") || p.arr_vars.contains(&id) {
+            continue;
+        }
+        let VarClass::Cold(b) = var_class(p, id) else {
+            continue;
+        };
+        if !wc.contains(&id) {
+            continue;
+        }
+        let s0 = ceil::expr_start(body, pos);
+        let before = body[..s0].trim_end();
+        if !(before.ends_with(';') || before.ends_with('{') || before.ends_with('}')) {
+            continue;
+        }
+        let Some(e) = ceil::stmt_end(body, end) else {
+            continue;
+        };
+        let lhs = &body[s0..end];
+        let rhs = &body[end + 3..e - 1];
+        if rhs.contains(';') {
+            continue;
+        }
+        cuts.push((
+            s0,
+            e,
+            format!(
+                "{{ let ux = {rhs}; if ux != 0 || s.tdeopt {{ {lhs} = ux; xbp(s, {b}, ux != 0); }} }}"
+            ),
+        ));
+        done.insert(b);
+        *n += 1;
+    }
+    cuts.sort_unstable_by_key(|c| c.0);
+    let mut out = String::with_capacity(body.len());
+    let mut last = 0;
+    for (a, e, with) in cuts {
+        if a < last {
+            continue;
+        }
+        out.push_str(&body[last..a]);
+        out.push_str(&with);
+        last = e;
+    }
+    out.push_str(&body[last..]);
+    (out, done)
+}
+
+// ---- units -----------------------------------------------------------------------------------------------------
+
+struct Unit {
+    name: String,
+    /// The two-state body `<name>_f` exists and cannot leave for a four-state one.
+    fast_ok: bool,
+    /// The function whose text is the four-state body (`<name>_s`, or `<name>` for a unit with only a four-state body).
+    plane_fn: String,
+    mono: bool,
+    reads: HashSet<u32>,
+    writes: HashSet<u32>,
+    arrs: HashSet<u32>,
+}
+
+fn arrays_in(text: &str, p: &Plan) -> HashSet<u32> {
+    let mut out = HashSet::new();
+    let b = text.as_bytes();
+    let mut from = 0;
+    while let Some(i) = text[from..].find(".v") {
+        let at = from + i + 2;
+        from = at;
+        let d = b[at..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if d == 0 || b.get(at + d).is_some_and(|c| is_ident(*c)) {
+            continue;
+        }
+        if let Ok(id) = text[at..at + d].parse::<u32>()
+            && p.arr_vars.contains(&id)
+        {
+            out.insert(id);
+        }
+    }
+    out
+}
+
+fn unit_info(cx: &Ctx, name: &str) -> Option<Unit> {
+    let f = format!("{name}_f");
+    let s = format!("{name}_s");
+    let (plane_fn, mono) = if cx.has(&s) {
+        (s, false)
+    } else {
+        // a unit with only a four-state body is the function itself (and not the `if guard { _s } else { _f }` wrapper)
+        let t = cx.text(name)?;
+        if t.contains(&format!("{name}_s(s)")) || t.contains(&format!("{name}_f(s)")) {
+            return None;
+        }
+        (name.to_string(), true)
+    };
+    let ptext = cx.text(&plane_fn)?;
+    let ftext = cx.text(&f);
+    // a two-state body that calls a four-state one (a bail) is a plane unit
+    let fast_ok = ftext.is_some_and(|t| {
+        !t.contains("_s(s)")
+            && !t.contains("_qn(s)")
+            && !t.contains("_q(s)")
+            && !t.contains("bail")
+            && !t.contains("shs")
+    }) && !mono;
+    let mut reads = HashSet::new();
+    let mut writes = HashSet::new();
+    for (id, _, _, wr) in ceil::plane_refs(ptext, "qx") {
+        if wr {
+            writes.insert(id);
+        } else {
+            reads.insert(id);
+        }
+    }
+    let mut arrs = arrays_in(ptext, cx.plan);
+    if let Some(t) = ftext {
+        arrs.extend(arrays_in(t, cx.plan));
+    }
+    Some(Unit {
+        name: name.to_string(),
+        fast_ok,
+        plane_fn,
+        mono,
+        reads,
+        writes,
+        arrs,
+    })
+}
+
+/// The plane units and `WC` (cold variables and arrays that plane units of the cluster store) of a unit list.
+fn classify(units: &[Unit], p: &Plan) -> (Vec<bool>, HashSet<u32>) {
+    let mut wc: HashSet<u32> = HashSet::new();
+    let mut plane = vec![false; units.len()];
+    loop {
+        let mut changed = false;
+        for (k, u) in units.iter().enumerate() {
+            let hit = |v: &u32| {
+                matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v)
+            };
+            let pl = !u.fast_ok || u.reads.iter().any(hit) || u.arrs.iter().any(hit);
+            if pl && !plane[k] {
+                plane[k] = true;
+                changed = true;
+            }
+            if plane[k] {
+                for w in u.writes.iter().chain(u.arrs.iter()) {
+                    if matches!(var_class(p, *w), VarClass::Cold(_)) && wc.insert(*w) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return (plane, wc);
+        }
+    }
+}
+
+// ---- the cluster body ------------------------------------------------------------------------------------------
+
+/// The top-level statements of a block body (without the outer braces): a statement ends at a `;` or at the `}` of a block that
+/// is not followed by `else`; the last one may be a tail expression.
+fn split_stmts(body: &str) -> Vec<&str> {
+    let b = body.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let rest = body[i + 1..].trim_start();
+                    if !rest.starts_with("else") {
+                        // a block statement (`if .. { .. }`), unless it is part of an expression continuing on the line
+                        if rest.starts_with('.') || rest.starts_with('?') || rest.starts_with(';') {
+                            // handled by the `;`
+                        } else {
+                            out.push(body[start..=i].trim());
+                            start = i + 1;
+                        }
+                    }
+                }
+            }
+            b';' if depth == 0 => {
+                out.push(body[start..=i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let tail = body[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
+}
+
+/// `uD_U(s);` / `uD_U_<sfx>(s);` -> (`uD_U`, `sfx`).
+fn unit_stmt(t: &str) -> Option<(&str, &str)> {
+    let r = t.strip_suffix("(s);")?;
+    if !is_unit_fn(r) {
+        return None;
+    }
+    let b = r.as_bytes();
+    // `u<d>_<n>` then an optional `_<sfx>`
+    let mut j = 1;
+    while b[j].is_ascii_digit() {
+        j += 1;
+    }
+    j += 1;
+    while j < b.len() && b[j].is_ascii_digit() {
+        j += 1;
+    }
+    let name = &r[..j];
+    let sfx = r[j..].strip_prefix('_').unwrap_or("");
+    Some((name, sfx))
+}
+
+/// Does `t` call a unit function (`u<d>_<n>[_<sfx>](s)`)?
+fn mentions_unit_call(t: &str) -> bool {
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'u' && (i == 0 || !is_ident(b[i - 1])) {
+            let mut j = i;
+            while j < b.len() && is_ident(b[j]) {
+                j += 1;
+            }
+            if is_unit_fn(&t[i..j]) && t[j..].starts_with("(s)") {
+                return true;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// A block `if <guard> { <unit calls> } else { <unit calls> }` of unit calls only: the units of its first branch, in order.
+fn group_units(t: &str) -> Option<Vec<&str>> {
+    let t = t.trim();
+    if !t.starts_with("if ") {
+        return None;
+    }
+    let b = t.as_bytes();
+    // the first `{` at paren depth 0 opens the first branch
+    let mut depth = 0i32;
+    let mut a0 = None;
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'{' if depth == 0 => {
+                a0 = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let a0 = a0?;
+    let a1 = close_of(b, a0)?;
+    let tail = t[a1..].trim_start();
+    let e = tail.strip_prefix("else")?.trim_start();
+    if !e.starts_with('{') {
+        return None;
+    }
+    let eo = t.len() - e.len();
+    let b1 = close_of(b, eo)?;
+    if !t[b1..].trim().is_empty() {
+        return None;
+    }
+    let mut ua: Vec<&str> = Vec::new();
+    for piece in split_stmts(&t[a0 + 1..a1 - 1]) {
+        let (u, _) = unit_stmt(piece)?;
+        if !ua.contains(&u) {
+            ua.push(u);
+        }
+    }
+    let mut ub: HashSet<&str> = HashSet::new();
+    for piece in split_stmts(&t[eo + 1..b1 - 1]) {
+        let (u, _) = unit_stmt(piece)?;
+        ub.insert(u);
+    }
+    // every unit of the second branch is one of the first (so the sequence of the first covers the group)
+    if ub.iter().any(|u| !ua.contains(u)) || ua.is_empty() {
+        return None;
+    }
+    Some(ua)
+}
+
+enum Piece<'a> {
+    Raw(&'a str),
+    Unit(&'a str),
+    Snap(&'a str),
+    Cmp(&'a str),
+}
+
+/// `s.g<d>.qx<N>` of `&s.g10.qx25596` in a snapshot / compare statement.
+fn qx_target(t: &str, at: usize) -> Option<(u32, &str)> {
+    let r = &t[at..];
+    let amp = r.find("&s.")?;
+    let rest = &r[amp + 1..];
+    let end = rest.find([',', ')'])?;
+    let path = &rest[..end];
+    let q = path.rfind(".qx")?;
+    let id: u32 = path[q + 3..].parse().ok()?;
+    Some((id, path))
+}
+
+/// The cluster's slow sequence `dc<c>_x` as tier S's straight sequence; the unit twins are pushed to `out`.
+#[allow(clippy::too_many_lines)]
+fn xseq(
+    cx: &Ctx,
+    c: usize,
+    orig: &str,
+    out: &mut Vec<String>,
+    st: &mut HotStats,
+) -> Option<String> {
+    let p = cx.plan;
+    let name = format!("dc{c}_x");
+    let Some(hb) = orig.find("-> u64 {").map(|i| i + "-> u64 {".len()) else {
+        return no("head");
+    };
+    let body_open = hb - 1;
+    let body_end = close_of(orig.as_bytes(), body_open)?;
+    let inner = &orig[hb..body_end - 1];
+    let stmts = split_stmts(inner);
+    // 1. the pieces
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut unit_names: Vec<&str> = Vec::new();
+    for t in &stmts {
+        if t.contains("_qc(") || t.contains("cb") && t.contains("xb[") && t.contains("let cb") {
+            return no("qc unit");
+        }
+        if let Some((u, _)) = unit_stmt(t) {
+            if !unit_names.contains(&u) {
+                unit_names.push(u);
+            }
+            pieces.push(Piece::Unit(u));
+        } else if let Some(us) = group_units(t) {
+            for u in us {
+                if !unit_names.contains(&u) {
+                    unit_names.push(u);
+                }
+                pieces.push(Piece::Unit(u));
+            }
+        } else if t.starts_with("if carcilator_rt::native::quad::xl(xo")
+            && t.contains("quad::xld(")
+            && !t.contains("quad::xne(")
+        {
+            pieces.push(Piece::Snap(t));
+        } else if t.starts_with("if carcilator_rt::native::quad::xl(xo")
+            && t.contains("quad::xne(")
+            && !t.contains("quad::xld(")
+        {
+            pieces.push(Piece::Cmp(t));
+        } else if mentions_unit_call(t) {
+            // a unit call in a form this pass does not know
+            return no("unknown unit call form");
+        } else {
+            pieces.push(Piece::Raw(t));
+        }
+    }
+    if unit_names.is_empty() {
+        return no("no units");
+    }
+    // 2. units, classes, WC
+    let mut units: Vec<Unit> = Vec::new();
+    for u in &unit_names {
+        units.push(match unit_info(cx, u) {
+            Some(x) => x,
+            None => return no("unit info"),
+        });
+    }
+    let (plane, wc) = classify(&units, p);
+    st.wc_vars += wc.len();
+    let real: HashSet<usize> = wc
+        .iter()
+        .filter_map(|v| p.var_bit.get(v).copied())
+        .collect();
+    // variables whose unknown-plane reads may not fold to zero: hot, WC, and the ones the plan cannot place
+    let nofold: HashSet<u32> = p
+        .var_bit
+        .keys()
+        .copied()
+        .filter(|v| !matches!(var_class(p, *v), VarClass::Cold(_)) || wc.contains(v))
+        .chain(p.nobit.iter().copied())
+        .collect();
+    // 3. the unit twins
+    let mut calls: HashMap<&str, String> = HashMap::new();
+    for (k, u) in units.iter().enumerate() {
+        let u_name = u.name.as_str();
+        if plane[k] {
+            st.plane_units += 1;
+            let ptext = cx.text(&u.plane_fn)?;
+            let tn = format!("{u_name}_p{c}");
+            let mut t = ceil::fold_reads(ptext, &nofold, &mut ceil::Stats::default());
+            let (t2, done) = checked_stores(&t, p, &wc, &mut st.checked_stores);
+            t = t2;
+            // the xbp of a hot bit is not run in tier S; the one of a checked store moved into it
+            t = strip_xbp(
+                &t,
+                &|b| {
+                    let hot = bit_hot(p, b) && p.bit_names.contains(&b);
+                    !hot && !done.contains(&b)
+                },
+                &mut st.dropped_xbp,
+            );
+            t = subst_ctx(&t, p, &real);
+            t = rename_head(&t, &u.plane_fn, &tn);
+            let t = if u.mono {
+                t
+            } else {
+                t.replace("#[inline(never)]", "#[inline(always)]")
+            };
+            let t = t
+                .lines()
+                .filter(|l| !l.contains("link_section"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            out.push(t);
+            calls.insert(u_name, tn);
+        } else {
+            st.fast_units += 1;
+            let f = format!("{u_name}_f");
+            let ftext = cx.text(&f)?;
+            let tn = format!("{u_name}_f{c}");
+            let mut t = strip_xbp(
+                ftext,
+                &|b| !(bit_hot(p, b) && p.bit_names.contains(&b)),
+                &mut st.dropped_xbp,
+            );
+            t = subst_ctx(&t, p, &real);
+            t = rename_head(&t, &f, &tn);
+            let t = t.replace("#[inline(never)]", "#[inline(always)]");
+            out.push(t);
+            calls.insert(u_name, tn);
+        }
+    }
+    // 4. the output compare: classes of the unknown planes
+    let wide: HashSet<String> = {
+        // `let mut ox<K>: [u64; N]` declarations (a wide unknown plane snapshot)
+        let mut w = HashSet::new();
+        for t in &stmts {
+            if let Some(r) = t.strip_prefix("let mut ox")
+                && let Some(col) = r.find(": ")
+                && r[col + 2..].starts_with('[')
+            {
+                w.insert(format!("ox{}", &r[..col]));
+            }
+        }
+        w
+    };
+    let class_of = |id: u32| -> Out {
+        match var_class(p, id) {
+            VarClass::Hot(_) => Out::Keep,
+            VarClass::Cold(_) if wc.contains(&id) => Out::Watch,
+            _ => Out::Drop,
+        }
+    };
+    // 5. assemble
+    let mut body = String::with_capacity(inner.len());
+    let mut emitted: HashSet<&str> = HashSet::new();
+    for pc in &pieces {
+        match pc {
+            Piece::Raw(t) => {
+                body.push_str(t);
+                body.push(' ');
+            }
+            Piece::Unit(u) => {
+                if emitted.insert(u) {
+                    let _ = write!(body, "{}(s); ", calls[u]);
+                }
+            }
+            Piece::Snap(t) => {
+                // `if xl(xo1) { ox0 = xld(&s.g.qxN); .. }` -> the kept entries, unconditional
+                let o = t.find('{')?;
+                let c1 = close_of(t.as_bytes(), o)?;
+                let mut kept = String::new();
+                for e in split_stmts(&t[o + 1..c1 - 1]) {
+                    let Some(at) = e.find("quad::xld(") else {
+                        return no("snap form");
+                    };
+                    let Some((id, _)) = qx_target(e, at) else {
+                        return no("snap target");
+                    };
+                    let lhs = e.split(" = ").next()?.trim();
+                    let is_wide = wide.contains(lhs);
+                    match class_of(id) {
+                        Out::Keep => {
+                            kept.push_str(e);
+                            kept.push(' ');
+                        }
+                        Out::Watch if is_wide => {
+                            kept.push_str(e);
+                            kept.push(' ');
+                        }
+                        _ => {}
+                    }
+                }
+                let _ = write!(body, "{{ {kept}}} ");
+            }
+            Piece::Cmp(t) => {
+                let o = t.find('{')?;
+                let c1 = close_of(t.as_bytes(), o)?;
+                let mut kept = String::new();
+                for e in split_stmts(&t[o + 1..c1 - 1]) {
+                    let Some(at) = e.find("quad::xne(") else {
+                        return no("cmp form");
+                    };
+                    let Some((id, path)) = qx_target(e, at) else {
+                        return no("cmp target");
+                    };
+                    // `f1 |= xne(&s.g.qxN, &ox0);`
+                    let ox = e[at..].split("&ox").nth(1).and_then(|r| {
+                        let d = r.bytes().take_while(u8::is_ascii_digit).count();
+                        (d > 0).then(|| format!("ox{}", &r[..d]))
+                    })?;
+                    let is_wide = wide.contains(&ox);
+                    match class_of(id) {
+                        Out::Keep => {
+                            kept.push_str(e);
+                            kept.push(' ');
+                        }
+                        Out::Watch if is_wide => {
+                            kept.push_str(e);
+                            kept.push(' ');
+                        }
+                        Out::Watch => {
+                            let lhs = e.split(" |= ").next()?.trim();
+                            let _ = write!(kept, "{lhs} |= s.{} != 0; ", path.trim_start_matches("s."));
+                        }
+                        Out::Drop => {}
+                    }
+                }
+                let _ = write!(body, "{{ {kept}}} ");
+            }
+        }
+    }
+    // the head of the original with the new name and the new body
+    let head = &orig[..hb];
+    let attrs_head = rename_head(head, &name, &format!("{name}t")).replace("#[inline(never)]", "#[inline(always)]");
+    let attrs_head = attrs_head
+        .lines()
+        .filter(|l| !l.contains("link_section"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(format!(
+        "{}{{ {} }}",
+        attrs_head.trim_end().trim_end_matches('{'),
+        body.trim_end()
+    ))
+}
+
+#[derive(Clone, Copy)]
+enum Out {
+    Keep,
+    Watch,
+    Drop,
+}
+
+/// The twin of hot cluster `dc<c>` (guarded dual path with a slow sequence function `dc<c>_x`): the slow branch only, calling the
+/// straight sequence `dc<c>_xt`. Returns the texts of the new functions (the cluster twin is named `dc<c>_t`).
+pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<String>> {
+    let nm = format!("dc{c}");
+    let xn = format!("dc{c}_x");
+    let orig = cx.text(&nm)?;
+    let xtext = cx.text(&xn)?;
+    let mut out: Vec<String> = Vec::new();
+    let Some(seq) = xseq(cx, c, xtext, &mut out, st) else {
+        st.gave_up += 1;
+        return None;
+    };
+    // the cluster: `if xl(guard) { SLOW } else { FAST }` -> `{ SLOW }`, the slow sequence replaced
+    let mut n = 0usize;
+    let slow = crate::tiers::slow_only_forced(orig, &mut n);
+    if n == 0 || !slow.contains(&format!("{xn}(s, k)")) {
+        st.gave_up += 1;
+        return no("cluster form");
+    }
+    let cl = slow.replace(&format!("{xn}(s, k)"), &format!("{xn}t(s, k)"));
+    out.push(rename_head(&cl, &nm, &format!("{nm}_t")));
+    out.push(seq);
+    st.twins += 1;
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan() -> Plan {
+        // bits 0..8: 0,1 hot; 2,3 cold; vars 10 -> bit 0 (hot), 11 -> 1 (hot), 12 -> 2, 13 -> 3 (cold)
+        let mut vb = HashMap::new();
+        for (v, b) in [(10u32, 0usize), (11, 1), (12, 2), (13, 3)] {
+            vb.insert(v, b);
+        }
+        let p = Plan {
+            nbits: 64,
+            cold: vec![!0b11u64],
+            cx_cold: vec![],
+            var_bit: vb,
+            arr_vars: HashSet::new(),
+            nobit: HashSet::new(),
+            bit_names: (0..4).collect(),
+        };
+        p
+    }
+
+    #[test]
+    fn split_and_units() {
+        let v = split_stmts("let a = 1; u0_1_s(s); if c { u0_2_qn(s); } else { u0_2_f(s); } u0_3(s); tail");
+        assert_eq!(
+            v,
+            vec![
+                "let a = 1;",
+                "u0_1_s(s);",
+                "if c { u0_2_qn(s); } else { u0_2_f(s); }",
+                "u0_3(s);",
+                "tail"
+            ]
+        );
+        assert_eq!(unit_stmt("u0_1_s(s);"), Some(("u0_1", "s")));
+        assert_eq!(unit_stmt("u12_345(s);"), Some(("u12_345", "")));
+        assert_eq!(unit_stmt("u0_1_qx(s);"), Some(("u0_1", "qx")));
+        assert_eq!(
+            group_units("if ((s.cx[3] as u64)) != 0 { u0_1_qn(s); u0_2_qn(s); u0_1_qx(s); } else { u0_1_f(s); u0_2_f(s); }"),
+            Some(vec!["u0_1", "u0_2"])
+        );
+        // a second-branch unit that the first does not name
+        assert_eq!(
+            group_units("if g { u0_1_qn(s); } else { u0_9_f(s); }"),
+            None
+        );
+    }
+
+    #[test]
+    fn bitmap_tests_become_constants() {
+        let p = plan();
+        let real: HashSet<usize> = [2usize].into_iter().collect();
+        // byte 0 holds the real bit 2: kept; xbc of hot bit 0 true, of cold 3 false, of real 2 kept
+        let t = subst_ctx(
+            "a s.xb[0] b xbc(s, 0) c xbc(s, 3) d xbc(s, 2)",
+            &p,
+            &HashSet::new(),
+        );
+        assert!(t.contains("a 0x3u8 b true c false d false"), "{t}");
+        let t = subst_ctx("a s.xb[0] b xbc(s, 2) c xbc(s, 0)", &p, &real);
+        assert!(t.contains("a s.xb[0] b xbc(s, 2) c true"), "{t}");
+        let t = subst_ctx("s.xb[1] ^= 4; x s.xb[1]", &p, &HashSet::new());
+        assert!(t.contains("s.xb[1] ^= 4; x 0x0u8"), "{t}");
+    }
+
+    #[test]
+    fn xbp_of_hot_bits_is_dropped_and_cold_stores_are_checked() {
+        let p = plan();
+        let mut n = 0;
+        let body = "{ let q = v1; s.g0.qv12 = q.v; s.g10.qx12 = q.u; { let nz = s.g10.qx12 != 0; xbp(s, 2, nz); } }\n{ let q = v2; s.g0.qv10 = q.v; s.g10.qx10 = q.u; { let nz = s.g10.qx10 != 0; xbp(s, 0, nz); } }";
+        let wc: HashSet<u32> = [12u32].into_iter().collect();
+        let (t, done) = checked_stores(body, &p, &wc, &mut n);
+        assert_eq!(n, 1);
+        assert!(done.contains(&2));
+        assert!(
+            t.contains("{ let ux = q.u; if ux != 0 || s.tdeopt { s.g10.qx12 = ux; xbp(s, 2, ux != 0); } }"),
+            "{t}"
+        );
+        let mut d = 0;
+        let r = strip_xbp(
+            &t,
+            &|b| {
+                let hot = bit_hot(&p, b);
+                !hot && !done.contains(&b)
+            },
+            &mut d,
+        );
+        assert_eq!(d, 2, "{r}");
+        assert!(!r.contains("xbp(s, 0, nz)"), "{r}");
+        // the cold bit's xbp of the checked store (inside the new text) stays: it is not a `nz` block
+        assert!(r.contains("xbp(s, 2, ux != 0)"), "{r}");
+    }
+
+    #[test]
+    fn classify_fixpoint() {
+        let p = plan();
+        let u = |n: &str, reads: &[u32], writes: &[u32], fast_ok: bool| Unit {
+            name: n.into(),
+            fast_ok,
+            plane_fn: format!("{n}_s"),
+            mono: false,
+            reads: reads.iter().copied().collect(),
+            writes: writes.iter().copied().collect(),
+            arrs: HashSet::new(),
+        };
+        // u1 reads hot 10 and writes cold 12 (WC); u2 reads 12 -> plane; u3 reads cold 13 only -> fast
+        let units = vec![
+            u("u0_1", &[10], &[12], true),
+            u("u0_2", &[12], &[13], true),
+            u("u0_3", &[13], &[], true),
+        ];
+        let (pl, wc) = classify(&units, &p);
+        assert_eq!(pl, vec![true, true, true]); // u3 reads 13, which u2 (plane) stores
+        assert!(wc.contains(&12) && wc.contains(&13));
+        let units = vec![u("u0_1", &[10], &[12], true), u("u0_3", &[13], &[], true)];
+        let (pl, _) = classify(&units, &p);
+        assert_eq!(pl, vec![true, false]);
+    }
+}

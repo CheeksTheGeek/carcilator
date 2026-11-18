@@ -158,3 +158,29 @@ fn out_of_range_reads_and_division_by_zero() {
 fn force_of_x_on_cold_variables() {
     route("tiers_force", "allcold", false);
 }
+
+#[test]
+fn a_plane_unit_stores_x_in_the_middle_of_a_hot_cluster() {
+    // the units after the checked store read the new unknown bit (real bitmap tests), the masked one still sees it
+    route("tiers_mid_cluster", "hot:h", true);
+    route("tiers_mid_cluster", "allcold", true);
+    route("tiers_mid_cluster", "rand:4", false);
+}
+
+#[test]
+fn tier_s_is_left_and_entered_again_many_times() {
+    route("tiers_reenter", "hot:h", true);
+    route("tiers_reenter", "rand:9", false);
+}
+
+/// Debug helper: `TIER_DUMP=<out.rs> TIER_SV=<name> cargo test .. dump_tier_source -- --ignored` writes the generated source.
+#[test]
+#[ignore]
+fn dump_tier_source() {
+    let _env = env_lock();
+    let name = std::env::var("TIER_SV").unwrap_or_else(|_| "tiers_hot_store".into());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate(&path, true);
+    let _ = run_generated(&d, &format!("dump_{name}"));
+    std::fs::write(std::env::var("TIER_DUMP").expect("TIER_DUMP"), last_source()).unwrap();
+}

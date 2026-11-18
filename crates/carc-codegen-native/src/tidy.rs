@@ -280,7 +280,7 @@ pub(crate) fn underscore_unused_params(src: &str) -> String {
         };
         let params = &seg[open + 1..close];
         let mut renames: Vec<(usize, usize)> = Vec::new(); // byte range of the name inside `seg`
-        let mut off = open + 1;
+        let off = open + 1;
         let mut d = 0i32;
         let mut start = 0usize;
         let bytes = params.as_bytes();

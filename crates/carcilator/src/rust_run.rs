@@ -163,6 +163,55 @@ fn rustc_threads(ws: &Path) -> Option<usize> {
 const MANY_CRATES: usize = 4;
 const MANY_CRATES_THREADS: usize = 3;
 
+/// The `RUSTC_WORKSPACE_WRAPPER` of a self-profile step: runs rustc and, for a compilation (`--crate-name`) of a crate that takes the
+/// profile, appends `$CARC_STEP_FLAGS`. The crates named in `$CARC_STEP_SKIP` are compiled as they are. `$CARC_STEP_LOG` names a file that gets one line per compilation (a diagnostic).
+const STEP_WRAPPER: &str = "#!/bin/sh\nrustc=\"$1\"; shift\nname=; prev=\nfor a in \"$@\"; do\n  [ \"$prev\" = --crate-name ] && name=$a\n  prev=$a\ndone\n[ -z \"$name\" ] && exec \"$rustc\" \"$@\"\n[ -n \"${CARC_STEP_LOG-}\" ] && echo \"$name $CARC_STEP_FLAGS :: $*\" >> \"$CARC_STEP_LOG\"\ncase \" ${CARC_STEP_SKIP-} \" in *\" $name \"*) exec \"$rustc\" \"$@\";; esac\nexec \"$rustc\" \"$@\" ${CARC_STEP_FLAGS-}\n";
+
+/// The script lives in the generated workspace, not the target directory: cargo mixes the wrapper's path into the `-C metadata` of
+/// every crate (hence into its symbol names), and the instrumented and the profile build use different target directories.
+fn install_step_wrapper(workspace: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let p = workspace.join("carc-step-wrapper.sh");
+    if std::fs::read_to_string(&p).ok().as_deref() != Some(STEP_WRAPPER) {
+        let tmp = workspace.join(format!("carc-step-wrapper.sh.{}", std::process::id()));
+        std::fs::write(&tmp, STEP_WRAPPER)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, &p)?;
+    }
+    std::fs::canonicalize(&p)
+}
+
+/// The step flags reach rustc through a wrapper, which cargo's fingerprint does not see: drop the fingerprints of the packages that take
+/// the profile whenever the flags of the build in `target` change (`<target>/.carc-step` holds the last ones), so that cargo rebuilds them.
+fn invalidate_hot(target: &Path, workspace: &Path, plain: &[String], step: &str) {
+    let marker = target.join(".carc-step");
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(step) {
+        return;
+    }
+    let fp = target.join("release").join(".fingerprint");
+    if let (Ok(crates), Ok(fps)) = (
+        std::fs::read_dir(workspace.join("c")),
+        std::fs::read_dir(&fp),
+    ) {
+        let hot: Vec<String> = crates
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !plain.contains(n))
+            .collect();
+        for e in fps.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Some((pkg, hash)) = name.rsplit_once('-')
+                && hash.len() == 16
+                && hot.iter().any(|h| h == pkg)
+            {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    let _ = std::fs::create_dir_all(target);
+    let _ = std::fs::write(&marker, step);
+}
+
 /// `cargo build` of one package of a generated workspace: the Rust equivalent of the `make`
 /// Verilator runs for `--build`. `-j`/`--build-jobs` become cargo's `-j`; without either cargo
 /// uses every CPU (Verilator's default of one job would serialise rustc for no reason).
@@ -231,13 +280,14 @@ pub(crate) fn cargo_build_pgo(
         let base = carc_codegen_native::rustflags(&build_flags);
         member.extend(carc_codegen_native::unroll_flag(workspace, &base));
         member.extend(carc_codegen_native::align_flag(workspace, &base));
-        // The profile step's flags (`-C profile-generate`, `-C profile-use`, `--cfg carc_xres`) belong to the hot generated crates only.
-        // In `RUSTFLAGS` they reached the runtime too, whose fingerprint then differed from the pooled build's and cargo built the
-        // runtime (17-20 CPU-seconds) once for the instrumented model and once for the profile build. The runtime's own functions are
-        // not the hot code (its kernels are generic or `#[inline]` and compile into the design's crates). The crates the manifest
-        // builds at opt-level 0 or 1 (four-state bodies, start-up code) take no profile either: with the same flags and sources in
-        // both steps they are compiled once (`selfpgo::run` builds both steps into one target directory). `CARC_PGO_RT=1` /
-        // `CARC_PGO_ALL_CRATES=1` restore the old placement (docs/spikes/v10-build.md).
+        // The profile step's flags (`-C profile-generate`, `-C profile-use`, `--cfg carc_xres`) must reach the hot generated crates
+        // and nothing else: in `RUSTFLAGS` they reach the runtime too, whose fingerprint then differs from the pooled build's, so cargo
+        // builds the runtime (17-20 CPU-seconds) once for the instrumented model and once for the profile build; the crates built at
+        // opt-level 0/1 (four-state bodies, start-up code: `pgo_plain_crates`) would be built twice as well. In the profile's
+        // `rustflags` they change the `-C metadata` of the crate, hence its symbol names, and the profile (keyed by those names) matches
+        // nothing (measured: BlackParrot +36 % cycles). So they go through `RUSTC_WORKSPACE_WRAPPER`, which cargo hashes into neither.
+        // That makes a stale artifact possible (flags the fingerprint cannot see), so the hot packages' fingerprints are dropped
+        // whenever the step changes ([`invalidate_hot`]). `CARC_PGO_RT=1` puts the flags back into `RUSTFLAGS` (the old placement).
         let step: Vec<String> = pgo
             .map(crate::selfpgo::Step::flags)
             .iter()
@@ -249,15 +299,6 @@ pub(crate) fn cargo_build_pgo(
         } else {
             user_flags.clone()
         };
-        let low = if rt_too {
-            Vec::new()
-        } else {
-            carc_codegen_native::pgo_plain_crates(workspace)
-        };
-        let plain = member.clone();
-        if !rt_too {
-            member.extend(step);
-        }
         cmd.env("RUSTC_BOOTSTRAP", "1")
             .env("RUSTFLAGS", carc_codegen_native::rustflags(&env_flags))
             .args(["-Z", "profile-rustflags"])
@@ -271,11 +312,19 @@ pub(crate) fn cargo_build_pgo(
                 "profile.release.package.\"*\".rustflags={}",
                 crate::rtpool::toml_array(&pre.rt_flags)
             ));
-        for n in low {
-            cmd.arg("--config").arg(format!(
-                "profile.release.package.{n}.rustflags={}",
-                crate::rtpool::toml_array(&plain)
-            ));
+        if !rt_too {
+            let plain = carc_codegen_native::pgo_plain_crates(workspace);
+            invalidate_hot(target, workspace, &plain, &step.join(" "));
+            if !step.is_empty() {
+                match install_step_wrapper(workspace) {
+                    Ok(w) => {
+                        cmd.env("RUSTC_WORKSPACE_WRAPPER", w)
+                            .env("CARC_STEP_FLAGS", step.join(" "))
+                            .env("CARC_STEP_SKIP", plain.join(" "));
+                    }
+                    Err(e) => return Err(format!("%Error: cannot write the rustc wrapper: {e}")),
+                }
+            }
         }
     } else {
         let mut flags = build_flags;

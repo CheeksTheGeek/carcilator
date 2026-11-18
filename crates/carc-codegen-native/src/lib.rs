@@ -585,7 +585,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         let default_opt = if xs_mode
             || (total_src <= SPLIT_O2_MAX_BYTES && std::env::var_os("CARC_NO_SPLIT_O2").is_none())
         {
-            2
+            hot_opt_level(total_src)
         } else {
             SPLIT_OPT_LEVEL
         };
@@ -750,6 +750,27 @@ fn xs_min_bytes() -> usize {
         .unwrap_or(4 << 20)
 }
 
+/// `opt-level` of the hot crates of a design of up to [`HOT_O3_MAX_BYTES`] of source (`CARC_NO_O3=1`: 2).
+///
+/// -O3 is the inliner and the SLP vectoriser: the lane compares and selects of the generated clusters shrink (EH2
+/// `dhry_mt` -6.4 % instructions, EH1 -3.3 %; BlackParrot, E902, Vortex, Servant -0.6 to -1.6 %) and it costs no build time. With
+/// `-x86-cmov-converter=false` (`rustflags`) the pair is -8.0 % / -6.8 % cycles on EH2 / EH1 and equal (within
+/// +-0.3 %, the spread of the runs) on BlackParrot, E902, Vortex, Servant and OpenPiton 1x1 (`docs/spikes/v9-o0hot.md`).
+/// Only the range that was measured takes it: a bigger design stays at -O2.
+const HOT_OPT_LEVEL: u32 = 3;
+
+/// Largest source (all crates) of a design that is built at [`HOT_OPT_LEVEL`]; EH2 (89 MB) is the biggest measured.
+const HOT_O3_MAX_BYTES: usize = 128 << 20;
+
+/// The level of the hot crates of a design of `bytes` of generated source.
+fn hot_opt_level(bytes: usize) -> u32 {
+    if bytes <= HOT_O3_MAX_BYTES && std::env::var_os("CARC_NO_O3").is_none() {
+        HOT_OPT_LEVEL
+    } else {
+        2
+    }
+}
+
 /// Largest total source of a split design that is built at -O2 instead of `SPLIT_OPT_LEVEL`.
 const SPLIT_O2_MAX_BYTES: usize = 1536 << 20;
 
@@ -782,12 +803,17 @@ const UNROLL_MARK: &str = "# carc: unroll\n";
 fn workspace_toml(bytes: usize) -> String {
     let t = workspace_toml_with(bytes, std::env::var_os("CARC_NO_UNROLL").is_some());
     // `CARCILATOR_SPLIT_OPT` is the level of the hot crates of a split design; a design that stays one crate has only
-    // hot code, so it takes the same switch (A/B of the level across designs, lane v9-o0hot).
-    match std::env::var("CARCILATOR_SPLIT_OPT") {
-        Ok(o) if matches!(o.as_str(), "0" | "1" | "2" | "3" | "s" | "z") => {
-            t.replacen("opt-level = 2", &format!("opt-level = \"{o}\""), 1)
-        }
-        _ => t,
+    // hot code, so it takes the same switch (and the same default, `hot_opt_level`).
+    let o = std::env::var("CARCILATOR_SPLIT_OPT")
+        .ok()
+        .filter(|v| matches!(v.as_str(), "0" | "1" | "2" | "3" | "s" | "z"))
+        .unwrap_or_else(|| hot_opt_level(bytes).to_string());
+    if o == "2" {
+        t
+    } else if o.chars().all(|c| c.is_ascii_digit()) {
+        t.replacen("opt-level = 2", &format!("opt-level = {o}"), 1)
+    } else {
+        t.replacen("opt-level = 2", &format!("opt-level = \"{o}\""), 1)
     }
 }
 
@@ -942,6 +968,7 @@ pub fn rustflags(existing: &str) -> String {
         std::env::var_os("CARC_EMIT_RELOCS").is_some(),
         std::env::var_os("CARC_NO_EXT_TSP").is_none(),
     );
+    let base = with_cmov(&base, std::env::var_os("CARC_CMOV_CONVERTER").is_none());
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     match pgo_flags(
         env("CARC_RUSTC_PGO_GEN").as_deref(),
@@ -951,6 +978,21 @@ pub fn rustflags(existing: &str) -> String {
         None => base,
         Some(f) if base.is_empty() => f,
         Some(f) => format!("{base} {f}"),
+    }
+}
+
+/// `flags` plus `-C llvm-args=-x86-cmov-converter=false` when `on` and `flags` do not name the pass. LLVM's x86 cmov
+/// converter turns the `select`s of the generated lane logic back into branches; keeping the cmov takes EH2 `dhry_mt`
+/// -1 to -6 % of its cycles (-15 % branch misses), EH1 -2.2 %, BlackParrot -0.8 %, and leaves E902, Vortex and Servant
+/// equal (lane v9-o0hot). `CARC_CMOV_CONVERTER=1` keeps LLVM's default.
+fn with_cmov(flags: &str, on: bool) -> String {
+    if !on || flags.contains("x86-cmov-converter") {
+        return flags.to_string();
+    }
+    if flags.is_empty() {
+        "-C llvm-args=-x86-cmov-converter=false".to_string()
+    } else {
+        format!("{flags} -C llvm-args=-x86-cmov-converter=false")
     }
 }
 
@@ -1080,6 +1122,28 @@ mod unroll_tests {
             Some("-C profile-use=/q.profdata -C llvm-args=-pgo-warn-missing-function=false")
         );
         assert_eq!(pgo_flags(None, Some("/q"), "-C profile-use=/own"), None);
+    }
+
+    #[test]
+    fn the_cmov_converter_is_off_unless_the_caller_names_it() {
+        assert_eq!(with_cmov("", true), "-C llvm-args=-x86-cmov-converter=false");
+        assert_eq!(
+            with_cmov("-C relro-level=partial", true),
+            "-C relro-level=partial -C llvm-args=-x86-cmov-converter=false"
+        );
+        assert_eq!(with_cmov("-C relro-level=partial", false), "-C relro-level=partial");
+        let own = "-C llvm-args=-x86-cmov-converter=true";
+        assert_eq!(with_cmov(own, true), own);
+    }
+
+    /// The hot crates are built at -O3 up to the measured source size and at -O2 beyond it; the one-crate manifest takes the same
+    /// level, and `CARCILATOR_SPLIT_OPT` overrides both.
+    #[test]
+    fn hot_crates_are_o3_up_to_the_measured_size() {
+        assert_eq!(hot_opt_level(1 << 20), 3);
+        assert_eq!(hot_opt_level(HOT_O3_MAX_BYTES), 3);
+        assert_eq!(hot_opt_level(HOT_O3_MAX_BYTES + 1), 2);
+        assert!(workspace_toml(1 << 20).contains("opt-level = 3"));
     }
 
     #[test]

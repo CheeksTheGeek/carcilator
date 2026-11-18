@@ -15,7 +15,9 @@ module tiers_nba2;
     a <= h + 8'd1;
     b <= a ^ cnt;
     w[7:0] <= h;
-    w[99:8] <= w[91:0] + 92'd3;
+    // 4-state addition is pessimistic: one unknown bit in w[91:0] makes the whole sum unknown, and the sum feeds back into w[91:8], so
+    // without this flush the register stays unknown for good and tier S can never be entered again (the test asks for the re-entry)
+    w[99:8] <= (cnt == 8'd10) ? 92'd0 : w[91:0] + 92'd3;
   end
   always @(posedge clk) begin
     sh <= {sh[98:0], sh[99]};

@@ -164,8 +164,8 @@ const MANY_CRATES: usize = 4;
 const MANY_CRATES_THREADS: usize = 3;
 
 /// The `RUSTC_WORKSPACE_WRAPPER` of a self-profile step: runs rustc and, for a compilation (`--crate-name`) of a crate that takes the
-/// profile, appends `$CARC_STEP_FLAGS`. The crates named in `$CARC_STEP_SKIP` are compiled as they are. `$CARC_STEP_LOG` names a file that gets one line per compilation (a diagnostic).
-const STEP_WRAPPER: &str = "#!/bin/sh\nrustc=\"$1\"; shift\nname=; prev=\nfor a in \"$@\"; do\n  [ \"$prev\" = --crate-name ] && name=$a\n  prev=$a\ndone\n[ -z \"$name\" ] && exec \"$rustc\" \"$@\"\n[ -n \"${CARC_STEP_LOG-}\" ] && echo \"$name $CARC_STEP_FLAGS :: $*\" >> \"$CARC_STEP_LOG\"\ncase \" ${CARC_STEP_SKIP-} \" in *\" $name \"*) exec \"$rustc\" \"$@\";; esac\nexec \"$rustc\" \"$@\" ${CARC_STEP_FLAGS-}\n";
+/// profile, appends `$CARC_STEP_FLAGS`. The crates named in `$CARC_STEP_SKIP` are compiled as they are. `$CARC_STEP_LOG` names a file that gets one line per compilation that takes the flags (a diagnostic).
+const STEP_WRAPPER: &str = "#!/bin/sh\nrustc=\"$1\"; shift\nname=; prev=\nfor a in \"$@\"; do\n  [ \"$prev\" = --crate-name ] && name=$a\n  prev=$a\ndone\n[ -z \"$name\" ] && exec \"$rustc\" \"$@\"\ncase \" ${CARC_STEP_SKIP-} \" in *\" $name \"*) exec \"$rustc\" \"$@\";; esac\n[ -n \"${CARC_STEP_LOG-}\" ] && echo \"$name $CARC_STEP_FLAGS :: $*\" >> \"$CARC_STEP_LOG\"\nexec \"$rustc\" \"$@\" ${CARC_STEP_FLAGS-}\n";
 
 /// The script lives in the generated workspace, not the target directory: cargo mixes the wrapper's path into the `-C metadata` of
 /// every crate (hence into its symbol names), and the instrumented and the profile build use different target directories.
@@ -1507,6 +1507,96 @@ mod protect_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("carc-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The wrapper appends the step flags to a compilation of a crate that takes the profile, leaves a skipped crate and a
+    /// non-compilation call (`-vV`) alone, and logs only the first kind.
+    #[test]
+    fn the_step_wrapper_adds_the_flags_to_the_crates_that_take_the_profile() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("stepwrap");
+        let fake = d.join("rustc");
+        std::fs::write(&fake, "#!/bin/sh\necho \"$@\"\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let w = install_step_wrapper(&d).unwrap();
+        let run = |args: &[&str]| {
+            let o = std::process::Command::new(&w)
+                .arg(&fake)
+                .args(args)
+                .env("CARC_STEP_FLAGS", "-C profile-use=/p --cfg x")
+                .env("CARC_STEP_SKIP", "n_c1 n_c2")
+                .env("CARC_STEP_LOG", d.join("log"))
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        };
+        assert_eq!(
+            run(&["--crate-name", "n_top", "-C", "metadata=1"]),
+            "--crate-name n_top -C metadata=1 -C profile-use=/p --cfg x"
+        );
+        assert_eq!(
+            run(&["--crate-name", "n_c1", "-C", "metadata=2"]),
+            "--crate-name n_c1 -C metadata=2"
+        );
+        assert_eq!(run(&["-vV"]), "-vV");
+        let log = std::fs::read_to_string(d.join("log")).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.starts_with("n_top "), "{log}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Only the hot packages lose their fingerprint, and only when the step flags changed.
+    #[test]
+    fn a_changed_step_drops_the_fingerprints_of_the_hot_packages_only() {
+        let d = scratch("stepinval");
+        let (ws, target) = (d.join("ws"), d.join("t"));
+        for c in ["n_c0", "n_c1", "n_top"] {
+            std::fs::create_dir_all(ws.join("c").join(c)).unwrap();
+        }
+        let fp = target.join("release/.fingerprint");
+        let names = [
+            "n_top-0123456789abcdef",
+            "n_c0-0123456789abcdef",
+            "n_c1-0123456789abcdef",
+            "carcilator-rt-0123456789abcdef",
+        ];
+        let make = || {
+            for n in names {
+                std::fs::create_dir_all(fp.join(n)).unwrap();
+            }
+        };
+        let left = || -> Vec<bool> { names.iter().map(|n| fp.join(n).exists()).collect() };
+        let plain = ["n_c1".to_owned(), "n_c0".to_owned()];
+        make();
+        invalidate_hot(&target, &ws, &plain, "-C profile-generate=/r");
+        assert_eq!(
+            left(),
+            [false, true, true, true],
+            "first step: only n_top is hot"
+        );
+        make();
+        invalidate_hot(&target, &ws, &plain, "-C profile-generate=/r");
+        assert_eq!(left(), [true; 4], "same step again: nothing is dropped");
+        invalidate_hot(&target, &ws, &plain, "-C profile-use=/m");
+        assert_eq!(left(), [false, true, true, true], "the step changed");
+        make();
+        invalidate_hot(&target, &ws, &[], "");
+        assert_eq!(
+            left(),
+            [false, false, false, true],
+            "the normal build after a step"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// `cargo build` of a generated crate runs with a large `RUST_MIN_STACK`: rustc recurses on
     /// nested expressions and a generated unit nests deeper than its 8 MB default allows (XiangShan:

@@ -297,7 +297,10 @@ pub(crate) fn underscore_unused_params(src: &str) -> String {
                 let lead = p.len() - t.len();
                 let t2 = t.strip_prefix("mut ").unwrap_or(t);
                 let name_off = off + start + lead + (t.len() - t2.len());
-                let n = t2.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
+                let n = t2
+                    .bytes()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                    .count();
                 if n > 0
                     && t2[n..].starts_with(": ")
                     && !t2.starts_with('_')

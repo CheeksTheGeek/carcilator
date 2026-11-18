@@ -234,7 +234,12 @@ fn xres_gated<'a>(nodes: &'a [Node<'a>]) -> std::collections::HashSet<&'a str> {
     nodes
         .iter()
         .filter(|n| n.text.trim_start().starts_with("#[cfg(carc_xres)]"))
-        .flat_map(|n| n.name.as_deref().into_iter().chain(n.extra.iter().map(String::as_str)))
+        .flat_map(|n| {
+            n.name
+                .as_deref()
+                .into_iter()
+                .chain(n.extra.iter().map(String::as_str))
+        })
         .collect()
 }
 

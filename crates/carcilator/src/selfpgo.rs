@@ -49,7 +49,19 @@ impl Step {
         match self {
             // `--cfg carc_xres` compiles the X-residency recorder into the instrumented model (`carcilator_rt::native::xres`);
             // the normal and the profile-use builds contain none of it
-            Step::Generate(d) => format!("-C profile-generate={} --cfg carc_xres", d.display()),
+            // The instrumented model only has to run for a few seconds and count: its code after the instrumentation point (inlining,
+            // vectorisation) does not change the counters, which are inserted per function before the inliner, so none of that is
+            // spent on it (VeeR-EH1: -7 % of the instrumented build's CPU time, profile counts identical).
+            // `CARC_PGO_FULL_INSTR=1` builds it with the full pipeline.
+            Step::Generate(d) => format!(
+                "-C profile-generate={} --cfg carc_xres{}",
+                d.display(),
+                if std::env::var_os("CARC_PGO_FULL_INSTR").is_some() {
+                    ""
+                } else {
+                    " -C no-vectorize-slp -C no-vectorize-loops -C llvm-args=-inline-threshold=0"
+                }
+            ),
             Step::Use(f) => format!(
                 "-C profile-use={} -C llvm-args=-pgo-warn-missing-function=false",
                 f.display()
@@ -679,7 +691,9 @@ impl Phases {
         let on = std::env::var_os("CARC_BUILD_PHASES").is_some_and(|v| !v.is_empty());
         let cpu = Self::cpu_now();
         if on {
-            eprintln!("%Info: carcilator: phase front-end+generation: cpu {cpu:.1} s (this process, before any build)");
+            eprintln!(
+                "%Info: carcilator: phase front-end+generation: cpu {cpu:.1} s (this process, before any build)"
+            );
         }
         Phases {
             on,
@@ -856,7 +870,7 @@ mod tests {
     fn step_flags_are_rustc_profile_flags() {
         assert_eq!(
             Step::Generate("/r".into()).flags(),
-            "-C profile-generate=/r --cfg carc_xres"
+            "-C profile-generate=/r --cfg carc_xres -C no-vectorize-slp -C no-vectorize-loops -C llvm-args=-inline-threshold=0"
         );
         assert_eq!(
             Step::Use("/m.profdata".into()).flags(),

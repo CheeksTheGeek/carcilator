@@ -887,13 +887,19 @@ pub fn rt_pool_manifest() -> String {
 /// table, `coro.rs`), so a panic is a bug report either way; with `abort` the compiler drops every
 /// landing pad and cleanup edge from the straight-line unit and cluster code.
 fn workspace_base() -> String {
-    if std::env::var_os("CARC_PANIC_UNWIND").is_some() {
+    let base = if std::env::var_os("CARC_PANIC_UNWIND").is_some() {
         WORKSPACE_TOML.to_string()
     } else {
         WORKSPACE_TOML.replace(
             "incremental = false\n",
             "incremental = false\npanic = \"abort\"\n",
         )
+    };
+    // `CARC_DEBUG_LINES=1`: line tables in the model (byte attribution to generated source lines; no code change).
+    if std::env::var_os("CARC_DEBUG_LINES").is_some() {
+        base.replace("debug = false", "debug = \"line-tables-only\"")
+    } else {
+        base
     }
 }
 

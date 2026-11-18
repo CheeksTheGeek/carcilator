@@ -61,7 +61,10 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             stmts: 30000,
-            max_ops: std::env::var("CARC_UNROLL_MAXOPS").ok().and_then(|v| v.parse().ok()).unwrap_or(8000),
+            max_ops: std::env::var("CARC_UNROLL_MAXOPS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8000),
             on: std::env::var_os("CARC_NO_TRACEUNROLL").is_none(),
             elem_fwd: std::env::var_os("CARC_NO_UNROLL_ELEM").is_none(),
             drop_dead_elems: std::env::var_os("CARC_NO_UNROLL_DEADELEM").is_none(),
@@ -884,7 +887,11 @@ fn unroll_body(
     }
     retain_live(&nb, &mut ops, &term.0);
     if std::env::var_os("CARC_UNROLL_LOG").is_some() {
-        eprintln!("unroll: {} ops (steps {steps}, limit {})", ops.len(), cfg.max_ops);
+        eprintln!(
+            "unroll: {} ops (steps {steps}, limit {})",
+            ops.len(),
+            cfg.max_ops
+        );
     }
     if ops.len() > cfg.max_ops {
         return None;

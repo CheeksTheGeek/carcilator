@@ -589,7 +589,11 @@ fn two_state_regfile(cfg: &carc_codegen_native::TraceUnrollConfig, name: &str) -
     carc_opt::optimize(&mut d, &carc_opt::Options::default());
     carc_ir::verify(&d).expect("verifies");
     let want = interp(&d);
-    assert!(want.1.contains("20"), "{name}: interpreter output: {}", want.1);
+    assert!(
+        want.1.contains("20"),
+        "{name}: interpreter output: {}",
+        want.1
+    );
     let n = carc_codegen_native::unroll_const_loops(&mut d, cfg);
     carc_ir::verify(&d).expect("unrolled design verifies");
     let got = run_generated(&d, name);
@@ -624,5 +628,8 @@ fn a_two_state_always_comb_loop_unrolls_and_equals_the_interpreter() {
     // negative control: with the switch off the same design keeps its loop (and still equals the interpreter)
     let (text_off, n_off) = two_state_regfile(&off, "ul_ts_regfile_off");
     assert_eq!(n_off, 0, "the switch did not turn the pass off");
-    assert!(user_loops(&text_off) >= 1, "the control has no loop to unroll");
+    assert!(
+        user_loops(&text_off) >= 1,
+        "the control has no loop to unroll"
+    );
 }

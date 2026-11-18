@@ -91,6 +91,8 @@ def do(cfg):
                 row["ours_ev"] = oev
                 a, b = lines(f"{pd}/{t}.ours"), lines(f"{pd}/{t}.ver")
                 row["stdout_same"] = (a == b)
+                import hashlib
+                row["out_md5"] = hashlib.md5("\n".join(a or []).encode()).hexdigest()
                 row["perf_rc"] = rc
                 if os.environ.get("CARC_TIERS"):
                     se = f"{pd}/{t}.tstat"

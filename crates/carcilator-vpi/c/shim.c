@@ -77,12 +77,12 @@ int vpi_control(int operation, ...) {
 }
 
 extern void carc_vpi_unimp(const char *name);
+extern void *carc_vpi_handle_multi(int type, void *ref1, void *ref2);
 
-/* `vpi_handle_multi` is variadic in `vpi_user.h`; Verilator reports it unsupported. */
+/* `vpi_handle_multi` is variadic in `vpi_user.h`; the only form the standard defines is
+ * `vpi_handle_multi(vpiInterModPath, port1, port2)` (38.22), so the tail is not read. */
 void *vpi_handle_multi(int type, void *ref1, void *ref2, ...) {
-    (void)type; (void)ref1; (void)ref2;
-    carc_vpi_unimp("vpi_handle_multi");
-    return (void *)0;
+    return carc_vpi_handle_multi(type, ref1, ref2);
 }
 
 /* Referenced from Rust so the linker keeps this object and its exports. */

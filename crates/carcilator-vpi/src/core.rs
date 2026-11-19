@@ -135,6 +135,9 @@ pub enum Kind {
     },
     /// A registered user system task/function (`vpiUserSystf`): index of the registration.
     UserSystf(usize),
+    /// An intermodule path (`vpiInterModPath`, 37.37) from `vpi_handle_multi`: the table variables
+    /// of its ports, the driving output port first.
+    InterPath(Vec<usize>),
 }
 
 /// A port of a scope: a table variable, or a static port object (`ref`, interface and modport

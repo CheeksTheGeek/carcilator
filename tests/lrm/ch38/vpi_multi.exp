@@ -1,0 +1,9 @@
+PASS 38.22.handle-multi-intermodpath
+PASS 38.22.path-ports-output-first
+PASS 38.22.path-port-names
+PASS 38.22.path-iteration-ends
+PASS 38.22.argument-order-free
+PASS 38.22.size-mismatch-null
+PASS 38.22.two-inputs-null
+PASS 38.22.non-port-null
+PASS 38.22.other-type-null

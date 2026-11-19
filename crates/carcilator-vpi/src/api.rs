@@ -83,6 +83,7 @@ pub fn force_link() -> usize {
         carc_vpi_mcd_print as *const () as usize,
         carc_vpi_control_impl as *const () as usize,
         carc_vpi_unimp as *const () as usize,
+        carc_vpi_handle_multi as *const () as usize,
         vpi_get_delays as *const () as usize,
         vpi_put_delays as *const () as usize,
         vpi_mcd_name as *const () as usize,
@@ -683,6 +684,17 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             new_handle(Kind::IoIter { items, pos: 0 })
         }
+        // 37.37: the ports of an intermodule path, driver first.
+        vpiPort if lrm() && matches!(kind, Some(Kind::InterPath(_))) => {
+            let Some(Kind::InterPath(ports)) = kind else {
+                return std::ptr::null_mut();
+            };
+            new_handle(Kind::PortIter {
+                scope: t.vars[ports[0]].scope,
+                items: ports.iter().map(|&v| PortRef::Var(v)).collect(),
+                pos: 0,
+            })
+        }
         vpiPort if lrm() => {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
@@ -838,6 +850,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                     }
                 }
                 Some(Kind::UserSystf(_)) => vpiUserSystf,
+                Some(Kind::InterPath(_)) => vpiInterModPath,
                 Some(Kind::Cb { .. } | Kind::ACb(_)) => vpiCallback,
                 Some(Kind::TimeQ(_)) => vpiTimeQueue,
                 Some(Kind::Range { .. }) => vpiRange,
@@ -1687,6 +1700,57 @@ pub extern "C" fn vpi_get_systf_info(object: vpiHandle, d: *mut c_void) {
             user_data: reg.user_data,
         };
     }
+}
+
+/// `vpi_handle_multi(vpiInterModPath, port1, port2)` (38.22, 37.37): the path from an output port to an
+/// input port of the same size, which may sit at different levels of the hierarchy. `C` supplies the
+/// two references (the variadic tail is not read: the standard defines no other form).
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_vpi_handle_multi(ty: i32, ref1: vpiHandle, ref2: vpiHandle) -> vpiHandle {
+    reset_error();
+    trace("vpi_handle_multi", i64::from(ty), ref1);
+    let null = std::ptr::null_mut();
+    if !lrm() {
+        unimp("vpi_handle_multi");
+        return null;
+    }
+    if ty != vpiInterModPath {
+        vpi_warning(format!(
+            "vpi_handle_multi: type {ty} has no many-to-one relationship, nothing will be returned"
+        ));
+        return null;
+    }
+    // SAFETY: user handles.
+    let (a, b) = unsafe { (cast(ref1).map(|h| &h.kind), cast(ref2).map(|h| &h.kind)) };
+    let (Some(Kind::Port(a)), Some(Kind::Port(b))) = (a, b) else {
+        vpi_warning(
+            "vpi_handle_multi: vpiInterModPath needs two vpiPort references, nothing will be returned"
+                .to_string(),
+        );
+        return null;
+    };
+    let (a, b) = (*a, *b);
+    let Some(t) = vpi::table() else { return null };
+    let (da, db) = (t.vars[a].dir, t.vars[b].dir);
+    let drives = |d: Dir| matches!(d, Dir::Out | Dir::InOut);
+    let loads = |d: Dir| matches!(d, Dir::In | Dir::InOut);
+    // The ports shall be an output and an input of the same size.
+    let (Some(ha), Some(hb)) = (var_h(a), var_h(b)) else {
+        return null;
+    };
+    if var_size(&ha) != var_size(&hb) {
+        vpi_warning("vpi_handle_multi: the ports differ in size".to_string());
+        return null;
+    }
+    let ports = if drives(da) && loads(db) {
+        vec![a, b]
+    } else if drives(db) && loads(da) {
+        vec![b, a]
+    } else {
+        vpi_warning("vpi_handle_multi: needs an output port and an input port".to_string());
+        return null;
+    };
+    new_handle(Kind::InterPath(ports))
 }
 
 /// `VL_VPI_UNIMP_` for the C shim's variadic stubs.

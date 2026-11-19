@@ -10,6 +10,9 @@ thread_local! {
     /// This test thread runs the default model (no hot twins).
     static HOT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static OUTLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Lane v10-arms2: every clocked arm is an out-of-line `cra` function (`CARC_CRUN_OUTLINE_BYTES=1`) and the cold twins are inlined
+    /// into the `crun` arm (`CARC_TIER_ARMINL=<bytes>`).
+    static ARMINL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// This test thread runs the bit-range guards (`CARC_FINE=1`).
     static FINE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     /// `CARC_TIER_CLUSTER=<cap>` (lane v10-eh2t) and `CARC_TIER_FLOW=<mode>`: merged cold clusters / the hot closure.
@@ -106,6 +109,13 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         } else {
             std::env::remove_var("CARC_TIER_OUTLINE");
         }
+        if ARMINL.with(|h| h.get()) {
+            std::env::set_var("CARC_CRUN_OUTLINE_BYTES", "1");
+            std::env::set_var("CARC_TIER_ARMINL", "1000000");
+        } else {
+            std::env::remove_var("CARC_CRUN_OUTLINE_BYTES");
+            std::env::remove_var("CARC_TIER_ARMINL");
+        }
         if FINE.with(|h| h.get()) != 0 {
             std::env::set_var("CARC_FINE", FINE.with(|h| h.get()).to_string());
         } else {
@@ -153,6 +163,8 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_HOT",
             "CARC_TIER_FUZZ",
             "CARC_TIER_OUTLINE",
+            "CARC_CRUN_OUTLINE_BYTES",
+            "CARC_TIER_ARMINL",
             "CARC_FINE",
             "CARC_TIER_CLUSTER",
             "CARC_TIER_FLOW",
@@ -241,6 +253,20 @@ fn the_arm_unit_blocks_as_functions_stay_exact() {
     OUTLINE.with(|h| h.set(true));
     route("tiers_carm", "hot:h", true);
     route("tiers_carm", "allcold", true);
+}
+
+#[test]
+fn cold_arm_twins_inlined_into_the_clocked_run_stay_exact() {
+    // lane v10-arms2: with every arm outlined (`cra<w>_<b>`), the cold twins are `#[inline(always)]` (budget 1 MB here); a hot arm stays a call
+    ARMINL.with(|h| h.set(true));
+    route("tiers_carm", "hot:h", true);
+    assert!(
+        last_source().contains("#[inline(always)]\nfn cra"),
+        "tiers_carm: no cold arm twin was inlined"
+    );
+    route("tiers_carm", "allcold", true);
+    route("tiers_arm", "hot:h", true);
+    route("tiers_arm", "rand:4", false);
 }
 
 #[test]

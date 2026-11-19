@@ -92,6 +92,8 @@ pub(crate) struct Plan {
 
 thread_local! {
     static PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
+    /// Lane v10-arms2: the cold `cra<w>_<b>_t` twins within the per-arm inline budget, with their source size.
+    static INLINE_OK: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
 }
 
 thread_local! {
@@ -963,6 +965,8 @@ pub(crate) struct Stats {
     pub(crate) nbp_sites: usize,
     /// Lane v10-carm: unit blocks of the clocked arm twins moved into functions.
     pub(crate) carm_blocks: usize,
+    /// Lane v10-arms2: cold arm twins inlined into their `crun<w>_t`.
+    pub(crate) arm_inlined: usize,
 }
 
 /// The exact straight-sequence hot-cluster twins of `tiers_hot.rs` are on (`CARC_TIER_HOT=twin`; off by default: measured on
@@ -980,6 +984,70 @@ fn hot_on() -> bool {
 /// `CARC_TIER_ARM=0` turns the hot clocked-arm twins off (A/B measurements).
 fn arm_off() -> bool {
     std::env::var("CARC_TIER_ARM").is_ok_and(|v| v == "0")
+}
+
+/// Lane v10-arms2: a COLD `cra<w>_<b>` twin of at most this many source bytes (after the constants folded its dead branches) is
+/// `#[inline(always)]` into the `crun<w>_t` arm that calls it, as the two-state build has its arms inline (no call, no prologue/spill,
+/// one snapshot/compare scope, and the PGO layout keeps the arm next to its dispatch). `CARC_TIER_ARMINL=<bytes>` sets the per-arm budget
+/// (8192 admits every outlined cold arm of EH2, largest twin 4.6 KB: the generator outlines an arm above 4096 bytes of unfolded text), `0` = off.
+/// OFF by default: measured on EH2 it removes the push/pop of six registers and the call of each arm but not cycles
+/// (dhry_mt 34.80 -> 34.77 G, dhry 24.83 -> 25.45 G, `docs/spikes/v10-arms2.md`), and it doubles the self-profile build time of EH2.
+fn arm_inline_budget() -> usize {
+    std::env::var("CARC_TIER_ARMINL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// `CARC_TIER_ARMINL_CRUN=<bytes>`: the arms of one `crun<w>_t` are inlined only while their twins add up to at most this many source bytes
+/// (default 600 000: 64 arms of the per-arm budget is 524 288; a function of a megabyte or more puts its whole crate on opt-level 0, `crates::HUGE_FN_BYTES`).
+fn arm_inline_crun_cap() -> usize {
+    std::env::var("CARC_TIER_ARMINL_CRUN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(600_000)
+}
+
+/// The names `cra<w>_<b>_t` called in `text`.
+fn cra_t_calls(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 3 < b.len() {
+        if b[i] == b'c' && text[i..].starts_with("cra") && (i == 0 || !is_ident(b[i - 1])) {
+            let mut j = i;
+            while j < b.len() && is_ident(b[j]) {
+                j += 1;
+            }
+            let nm = &text[i..j];
+            if let Some(base) = nm.strip_suffix("_t")
+                && is_cra(base)
+            {
+                out.push(nm.to_string());
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// EXPERIMENT: `cra<w>_<b>` without `s.cm[w] |= ch & (1 << b);` (the arm marking itself when an output changed).
+fn drop_self_wake(body: &str, nm: &str) -> String {
+    let Some((w, b)) = nm
+        .strip_prefix("cra")
+        .and_then(|r| r.split_once('_'))
+        .and_then(|(w, b)| Some((w.parse::<usize>().ok()?, b.parse::<u32>().ok()?)))
+    else {
+        return body.to_string();
+    };
+    body.replace(&format!("s.cm[{w}] |= ch & {:#x}u64;", 1u64 << b), "")
+}
+
+/// `body` (an out-of-line arm twin) with `#[inline(never)]` turned into `#[inline(always)]`.
+fn inline_arm(body: &str) -> String {
+    body.replacen("#[inline(never)]", "#[inline(always)]", 1)
 }
 
 /// `CARC_TIER_NBA=0` turns the value-only NBA of cold targets off (A/B measurements; lane v10-nba).
@@ -1016,6 +1084,7 @@ pub(crate) fn describe(st: &Stats) -> String {
         "; NBA: {} commit twins, shadow init folded {}, {} checked nb_put sites",
         st.nba_ccm_twins, st.nba_init, st.nbp_sites
     ) + &format!("; {} arm unit blocks outlined", st.carm_blocks)
+        + &format!("; {} cold arm twins inlined into crun", st.arm_inlined)
         + &format!("; {}", crate::tiers_arm::describe())
         + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
@@ -1968,6 +2037,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         return (src.to_string(), st);
     };
     set_named();
+    INLINE_OK.with(|c| c.borrow_mut().clear());
     let its = items(src, &|nm| {
         num_of(nm, "dc").is_some()
             || num_of(nm, "dw").is_some()
@@ -2036,6 +2106,15 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                         return None;
                     }
                     let tn = format!("{nm}_t");
+                    // EXPERIMENT (lane v10-arms2, INEXACT, `CARC_TIER_NOSELF=1`): drop the arm's wake of its own `cm` bit
+                    let body = if is_cra(nm) && std::env::var_os("CARC_TIER_NOSELF").is_some() {
+                        drop_self_wake(&body, nm)
+                    } else {
+                        body
+                    };
+                    if is_cra(nm) && body.len() <= arm_inline_budget() {
+                        INLINE_OK.with(|c| c.borrow_mut().insert(tn.clone(), body.len()));
+                    }
                     out.push(rename_head(&body, nm, &tn));
                     Some(tn)
                 });
@@ -2109,6 +2188,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     // 2. dirty walks and clocked runs
     let mut walk_names: HashMap<String, String> = HashMap::new();
     let mut run_names: HashMap<String, String> = HashMap::new();
+    let mut run_calls: Vec<Vec<String>> = Vec::new();
     let tab_re = |w: usize| format!("DT{w}");
     for it in &its {
         if let Some(w) = num_of(&it.name, "dw") {
@@ -2268,10 +2348,34 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 ),
             );
             let tn = format!("{}_t", it.name);
+            run_calls.push(cra_t_calls(&body));
             twin_text.push(rename_head(&body, &it.name, &tn));
             run_names.insert(it.name.clone(), tn);
             st.arm_twins += 1;
         }
+    }
+    // 2a. lane v10-arms2: the cold arm twins of a `crun<w>_t` whose twins fit the cap are inlined into it
+    if arm_inline_budget() > 0 {
+        let ok = INLINE_OK.with(|c| c.borrow().clone());
+        let mut inl: HashSet<String> = HashSet::new();
+        for calls in &run_calls {
+            let names: Vec<&String> = calls.iter().filter(|n| ok.contains_key(*n)).collect();
+            let total: usize = names.iter().map(|n| ok[*n]).sum();
+            if total <= arm_inline_crun_cap() {
+                inl.extend(names.into_iter().cloned());
+            }
+        }
+        for t in twin_text.iter_mut() {
+            let Some(h) = t.find("fn cra") else { continue };
+            let nm: String = t[h + 3..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if inl.contains(&nm) && t[..h].contains("#[inline(never)]") {
+                *t = inline_arm(t);
+            }
+        }
+        st.arm_inlined = inl.len();
     }
     // 2b. lane v10-nba: the commit of the non-blocking targets (`ccm<w>`): the cold targets commit their value planes only
     let mut ccm_names: HashMap<String, String> = HashMap::new();
@@ -2459,6 +2563,17 @@ fn insert_after_line(src: &str, head: &str, anchor: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cold_arm_calls_of_a_clocked_run_are_found_and_inlined_by_attribute() {
+        let run = "fn crun3_t(s: &mut D0) { match b { 0 => { cra3_0_t(s, k); } 1 => { cra3_1(s, k); } 2 => { xcra3_2_t(s, k); cra3_12_t(s, k); } } }";
+        assert_eq!(
+            super::cra_t_calls(run),
+            vec!["cra3_0_t".to_string(), "cra3_12_t".to_string()]
+        );
+        let arm = "#[allow(unused_variables)]\n#[inline(never)]\nfn cra3_0_t(s: &mut D0) {}";
+        assert!(super::inline_arm(arm).contains("#[inline(always)]\nfn cra3_0_t"));
+    }
+
     #[test]
     fn neighbouring_cold_clusters_merge_up_to_the_cap() {
         // steps 0..12 in order, clusters of 3; steps 4 and 10 are live

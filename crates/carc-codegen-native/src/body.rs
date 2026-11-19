@@ -4836,12 +4836,24 @@ impl<'a, 'b> Em<'a, 'b> {
                 return unsup("DPI call passes too many arguments");
             };
             let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
-            if imp.arg_c.get(k) == Some(&carc_ir::DpiC::Open) {
-                // An open array: the actual array as a `Value` plus its bounds.
+            let aggr = match crate::dpi::aggr_spec(
+                self.types(),
+                aty,
+                imp.arg_c.get(k).copied().unwrap_or_default(),
+            ) {
+                Some(r) => Some(format!("{:?}", r?)),
+                None => None,
+            };
+            if imp.arg_c.get(k) == Some(&carc_ir::DpiC::Open) || aggr.is_some() {
+                // An open array: the actual array as a `Value` plus its bounds. An unpacked
+                // structure or fixed-size array (LRM H.7.8): the value plus its C layout.
                 match (dir, a) {
                     (ArgDir::Input, Arg::Val(v)) => {
                         let vty = self.body.values[*v].ty;
-                        let spec = self.open_spec(vty, &format!("nlen{k}"))?;
+                        let spec = match &aggr {
+                            Some(sp) => sp.clone(),
+                            None => self.open_spec(vty, &format!("nlen{k}"))?,
+                        };
                         if spec.contains(&format!("nlen{k}")) {
                             let _ = write!(
                                 s,
@@ -4862,7 +4874,10 @@ impl<'a, 'b> Em<'a, 'b> {
                         let Pty::T(pt) = pr.pty else {
                             return unsup("open array argument bound to a raw place");
                         };
-                        let spec = self.open_spec(pt, &format!("nlen{k}"))?;
+                        let spec = match &aggr {
+                            Some(sp) => sp.clone(),
+                            None => self.open_spec(pt, &format!("nlen{k}"))?,
+                        };
                         let cur = self.read_expr(p, pt)?;
                         let packed = self.types().bits_info(pt);
                         let back_e =

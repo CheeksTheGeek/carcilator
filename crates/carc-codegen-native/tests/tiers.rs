@@ -275,6 +275,31 @@ fn a_plane_unit_stores_x_in_the_middle_of_a_hot_clocked_arm() {
 }
 
 #[test]
+fn a_cold_variable_going_unknown_demotes_its_readers_and_they_are_promoted_again() {
+    // lane v10-local: transitive demotion through a comb chain and two registers, re-promotion when X leaves; forced random demotions
+    // (the fuzz seeds of `route`) and `CARC_XB_CHECK` (the counters against the bitmaps at every check) run on top. Tier S is never left.
+    let _ = run_tier("tiers_local", "hot:h", 0, true);
+    let e = last_stderr();
+    let demoted: u64 = e
+        .lines()
+        .find_map(|l| {
+            l.split("demoted cluster/arm dispatches ")
+                .nth(1)
+                .and_then(|n| n.trim().parse().ok())
+        })
+        .unwrap_or(0);
+    assert!(demoted > 0, "tiers_local: nothing was demoted\n{e}");
+    for region in ["hot:h", "allcold"] {
+        route("tiers_local", region, true);
+    }
+    for region in ["rand:4", "rand:9"] {
+        route("tiers_local", region, false);
+    }
+    HOT_OFF.with(|h| h.set(true));
+    route("tiers_local", "hot:h", true);
+}
+
+#[test]
 fn tier_s_is_left_and_entered_again_many_times() {
     route("tiers_reenter", "hot:h", true);
     route("tiers_reenter", "rand:9", false);

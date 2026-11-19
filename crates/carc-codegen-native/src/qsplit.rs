@@ -289,6 +289,7 @@ fn shadow_copy(recv: &str, n: usize, qw: u32, sh: bool, rhs: &str) -> Option<Str
 
 /// `src` with every packed access of the split variables `vars` (variable, logical width) rewritten to the
 /// planes; an error names an access the pass could not rewrite.
+#[cfg(test)]
 pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String> {
     let vm: BTreeMap<usize, u32> = vars.iter().copied().collect();
     rewrite_in(src, &vm)

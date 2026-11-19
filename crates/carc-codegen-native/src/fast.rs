@@ -1272,6 +1272,12 @@ pub(crate) fn xarr_count() -> usize {
     QARR.with(|c| c.borrow().len())
 }
 
+/// Is any two-plane variable split? (`!qsplit_vars().is_empty()` without the copy: the callers in a per-unit loop made NVDLA's plan
+/// 10 minutes of the 25 the generator needs.)
+pub(crate) fn qsplit_any() -> bool {
+    QSPLIT.with(|c| !c.borrow().is_empty())
+}
+
 /// The split two-plane variables of the top struct (variable index, logical width).
 pub(crate) fn qsplit_vars() -> Vec<(usize, u32)> {
     QSPLIT.with(|c| c.borrow().iter().map(|(v, w)| (*v, *w)).collect())

@@ -8,9 +8,9 @@
 //! expanded into their bodies and a few engine rewrites apply (a nested clocking event is not kept
 //! as an expression), so what VPI sees is the property as the engine evaluates it.
 use crate::defs::vpiexpr::{ExprBuilder, Frag, K_VALUE};
-use sv_lang::Symbol as SSym;
 use crate::sva_ast::{Bound, MatchItem, Prop, RepKind, Root, Seq, UntilKind};
 use carc_ir::VpiObj;
+use sv_lang::Symbol as SSym;
 use sv_lang::TimingControl;
 use sv_lang_kinds::{AssertionExprKind as AK, TimingControlKind as TK};
 
@@ -378,10 +378,7 @@ impl<'d> Tree<'_, 'd> {
     fn event(&mut self, tc: TimingControl<'d>) -> Option<u32> {
         match tc.kind() {
             TK::SignalEvent => {
-                let e = tc
-                    .children()
-                    .into_iter()
-                    .find_map(|c| c.as_expression())?;
+                let e = tc.children().into_iter().find_map(|c| c.as_expression())?;
                 let o = self.eb.expr(e);
                 Some(match tc.edge() {
                     sv_lang::EdgeKind::PosEdge => self.op(POSEDGE_OP, vec![o]),

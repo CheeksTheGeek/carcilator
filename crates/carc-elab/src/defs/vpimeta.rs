@@ -2,9 +2,9 @@
 //! Static VPI objects (`--vpi`, IEEE 1800-2023 clause 37) the IR does not keep: typespecs and
 //! typedefs (37.25), and the scope items of 37.12. They go to [`carc_ir::Design::vpi`]; nothing
 //! here runs without `--vpi`, so designs that never call VPI elaborate exactly as before.
+use super::vpiexpr::{ExprBuilder, Frag, VPI_RHS_REL};
 use super::{P1, SSym, YK};
 use carc_ir::{VpiItem, VpiObj};
-use super::vpiexpr::{ExprBuilder, Frag, VPI_RHS_REL};
 use sv_lang::Type as SType;
 
 // sv_vpi_user.h object types, properties and constants (Annex M).
@@ -415,7 +415,6 @@ impl<'d> P1<'d> {
             o.ints.push((VPI_COLUMN, l.column as i32));
         }
         // The end of the statement (37.49 location: vpiEndLine, vpiEndColumn).
-        let mut o = o;
         if let Some(l) = self
             .design
             .session()
@@ -448,7 +447,9 @@ impl<'d> P1<'d> {
             }
             let fin = st.is_final_assertion().unwrap_or(false);
             let deferred = st.is_deferred_assertion().unwrap_or(false) || fin;
-            frag.objs[0].ints.push((VPI_IS_DEFERRED, i32::from(deferred)));
+            frag.objs[0]
+                .ints
+                .push((VPI_IS_DEFERRED, i32::from(deferred)));
             frag.objs[0].ints.push((VPI_IS_FINAL, i32::from(fin)));
             frag.merge(&mut self.out.vpi.objs, o, prefix);
         }

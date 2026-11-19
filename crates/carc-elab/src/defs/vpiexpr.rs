@@ -257,8 +257,7 @@ impl<'d> ExprBuilder<'_, 'd> {
             EK::StringLiteral => {
                 o.ints.push((VPI_CONST_TYPE, VPI_STRING_CONST));
                 let txt = e.constant().unwrap_or_default();
-                o.strs
-                    .push((K_VALUE, txt.trim_matches('"').to_string()));
+                o.strs.push((K_VALUE, txt.trim_matches('"').to_string()));
                 o.ints.push((K_IS_STR, 1));
             }
             _ => {
@@ -351,7 +350,11 @@ impl<'d> ExprBuilder<'_, 'd> {
                 if indexed {
                     o.ints.push((
                         VPI_INDEXED_PART_SELECT_TYPE,
-                        if e.range_selection_kind() == Some(1) { 1 } else { 2 },
+                        if e.range_selection_kind() == Some(1) {
+                            1
+                        } else {
+                            2
+                        },
                     ));
                 }
                 o.ints.push((VPI_SIZE, w as i32));

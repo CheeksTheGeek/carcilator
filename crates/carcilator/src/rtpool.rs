@@ -113,7 +113,10 @@ fn hash_tree(h: &mut Sha256, dir: &Path, rel: &str) {
 
 /// The key of a pool entry: everything that decides what cargo builds for the runtime.
 fn key(rt: &Path, lock: &[u8], user_rustflags: &str, rt_flags: &[String]) -> Option<String> {
-    let rustc = Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()))
+    let mut rc = Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
+    // the pool is keyed on this output: a selected toolchain (`CARC_RUSTC_TOOLCHAIN`) gets its own entries
+    carc_codegen_native::apply_toolchain(&mut rc);
+    let rustc = rc
         .arg("-vV")
         .output()
         .ok()
@@ -188,7 +191,9 @@ fn build_entry(
         .as_bytes(),
     )?;
     w(anchor.join("src/lib.rs"), b"")?;
-    let out = Command::new("cargo")
+    let mut cargo = Command::new("cargo");
+    carc_codegen_native::apply_toolchain(&mut cargo);
+    let out = cargo
         .args(["build", "--offline", "--release", "-p", "carcilator-rt"])
         .args(["-Z", "profile-rustflags"])
         .arg("--manifest-path")

@@ -237,6 +237,7 @@ pub(crate) fn cargo_build_pgo(
     pgo: Option<&crate::selfpgo::Step>,
 ) -> Result<PathBuf, String> {
     let mut cmd = std::process::Command::new("cargo");
+    carc_codegen_native::apply_toolchain(&mut cmd);
     cmd.args(["build", "--offline", "--release", "-p", package])
         .arg("--manifest-path")
         .arg(workspace.join("Cargo.toml"))
@@ -302,10 +303,7 @@ pub(crate) fn cargo_build_pgo(
         // The design-dependent flags go to the generated crates only (`rustflags` of the profile),
         // so the runtime and its dependencies build the same way for every design and come from
         // the pool (`rtpool`). `RUSTFLAGS` is the same for every design too.
-        let mut member: Vec<String> = threads
-            .map(|n| format!("-Zthreads={n}"))
-            .into_iter()
-            .collect();
+        let mut member: Vec<String> = carc_codegen_native::frontend_threads_flags(threads);
         let base = carc_codegen_native::rustflags(&build_flags);
         member.extend(carc_codegen_native::unroll_flag(workspace, &base));
         member.extend(carc_codegen_native::align_flag(workspace, &base));
@@ -332,11 +330,12 @@ pub(crate) fn cargo_build_pgo(
             ));
     } else {
         let mut flags = env_flags;
-        if let Some(n) = threads {
+        let tf = carc_codegen_native::frontend_threads_flags(threads);
+        if !tf.is_empty() {
             if !flags.is_empty() {
                 flags.push(' ');
             }
-            flags.push_str(&format!("-Zthreads={n}"));
+            flags.push_str(&tf.join(" "));
             cmd.env("RUSTC_BOOTSTRAP", "1");
         }
         // direct calls between the generated crates (`carc_codegen_native::rustflags_for`)

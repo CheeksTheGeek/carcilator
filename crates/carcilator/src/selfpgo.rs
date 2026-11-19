@@ -499,13 +499,19 @@ pub(crate) fn find_profdata() -> Option<PathBuf> {
         return p.is_file().then_some(p);
     }
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
-    let sysroot = Command::new(&rustc)
+    // With `CARC_RUSTC_TOOLCHAIN` the profile is written by that toolchain's LLVM: only its own `llvm-profdata` (the
+    // `llvm-tools` component of the toolchain) reads the raw format (nightly-2026-11-17 writes version 11; LLVM 22's tool reads 10).
+    let mut sr = Command::new(&rustc);
+    carc_codegen_native::apply_toolchain(&mut sr);
+    let sysroot = sr
         .args(["--print", "sysroot"])
         .output()
         .ok()
         .filter(|o| o.status.success())
         .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
-    let host = Command::new(&rustc).arg("-vV").output().ok().and_then(|o| {
+    let mut hc = Command::new(&rustc);
+    carc_codegen_native::apply_toolchain(&mut hc);
+    let host = hc.arg("-vV").output().ok().and_then(|o| {
         String::from_utf8_lossy(&o.stdout)
             .lines()
             .find_map(|l| l.strip_prefix("host: ").map(str::to_owned))
@@ -518,6 +524,9 @@ pub(crate) fn find_profdata() -> Option<PathBuf> {
         if p.is_file() {
             return Some(p);
         }
+    }
+    if carc_codegen_native::rustc_toolchain().is_some() {
+        return None; // a `llvm-profdata` of another LLVM cannot be trusted with this toolchain's raw profile
     }
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {

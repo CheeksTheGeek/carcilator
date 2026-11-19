@@ -1235,12 +1235,51 @@ fn rustflags_with(existing: &str, emit_relocs: bool, ext_tsp: bool) -> String {
 /// Cargo profile used by [`build`].
 pub const PROFILE: &str = "release";
 
+/// `CARC_RUSTC_TOOLCHAIN=<rustup toolchain>` (for example `nightly-2026-11-17`): compile the generated designs, and the
+/// runtime pool that serves them, with that toolchain instead of the active one (lane v10-nightly). The carcilator binary
+/// itself is not affected.
+#[must_use]
+pub fn rustc_toolchain() -> Option<String> {
+    std::env::var("CARC_RUSTC_TOOLCHAIN")
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+/// Make a child `cargo`/`rustc` command use [`rustc_toolchain`] (through `RUSTUP_TOOLCHAIN`).
+pub fn apply_toolchain(cmd: &mut std::process::Command) {
+    if let Some(t) = rustc_toolchain() {
+        cmd.env("RUSTUP_TOOLCHAIN", t);
+    }
+}
+
+/// The rustc flags that give the front end `n` threads (`None`: one). The stable pinned compiler takes `-Zthreads=<n>`
+/// (through `RUSTC_BOOTSTRAP`); a nightly with the parallel front end on by default (>= 2026-11-14, two threads) takes
+/// `-Zunstable-options --jobs-frontend=<n>` (`-Zthreads` is deprecated there). With a toolchain selected the answer
+/// is always explicit, so that "no threads" means one thread, not the nightly's default.
+#[must_use]
+pub fn frontend_threads_flags(n: Option<usize>) -> Vec<String> {
+    frontend_threads_flags_for(rustc_toolchain().is_some(), n)
+}
+
+fn frontend_threads_flags_for(nightly: bool, n: Option<usize>) -> Vec<String> {
+    if nightly {
+        vec![
+            "-Zunstable-options".into(),
+            format!("--jobs-frontend={}", n.unwrap_or(1)),
+        ]
+    } else {
+        n.map(|n| format!("-Zthreads={n}")).into_iter().collect()
+    }
+}
+
 /// `cargo build --offline` the generated binary into `target_dir`; returns the executable path.
 ///
 /// # Errors
 /// If cargo fails (its stderr is the error message).
 pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> {
-    let out = std::process::Command::new("cargo")
+    let mut cmd = std::process::Command::new("cargo");
+    apply_toolchain(&mut cmd);
+    let out = cmd
         .args(["build", "--offline", "--release", "-p", &report.binary])
         .arg("--manifest-path")
         .arg(report.workspace.join("Cargo.toml"))
@@ -1486,4 +1525,25 @@ mod pgo_crate_tests {
     }
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+}
+
+#[cfg(test)]
+mod toolchain_flag_tests {
+    use super::frontend_threads_flags_for as f;
+
+    #[test]
+    fn stable_gets_zthreads_only_when_threads_are_wanted() {
+        assert_eq!(f(false, Some(4)), ["-Zthreads=4"]);
+        assert!(f(false, None).is_empty());
+    }
+
+    #[test]
+    fn a_selected_toolchain_gets_jobs_frontend_and_never_the_nightly_default() {
+        assert_eq!(
+            f(true, Some(4)),
+            ["-Zunstable-options", "--jobs-frontend=4"]
+        );
+        // no threads means ONE on a nightly whose own default is two
+        assert_eq!(f(true, None), ["-Zunstable-options", "--jobs-frontend=1"]);
+    }
 }

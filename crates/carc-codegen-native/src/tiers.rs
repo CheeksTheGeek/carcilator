@@ -762,8 +762,6 @@ fn tier_init(s: &mut D{tdi}) {{
         s.tmax = s.tbase;
     }}
     s.tnext = s.tbase;
-    s.tdc = vec![0u32; TDN];
-    s.ttb = vec![0u64; {nw}];
     s.tlast = tier_tsc();
     if let Some(v) = std::env::var("CARC_TIER_FUZZ").ok().and_then(|v| v.parse::<u64>().ok()) {{
         s.tfz = v.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -855,7 +853,7 @@ pub(crate) fn state_fields() -> (String, String) {
     (
         "    pub tier_s: bool,\n    pub tdn: u64,\n    pub tdc: Vec<u32>,\n    pub ttb: Vec<u64>,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tdb: Vec<u32>,\n    pub tbase: u32,\n    pub tmax: u32,\n"
             .to_string(),
-        "            tier_s: false,\n            tdn: 0,\n            tdc: Vec::new(),\n            ttb: Vec::new(),\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n"
+        "            tier_s: false,\n            tdn: 0,\n            tdc: vec![0u32; TDN],\n            ttb: vec![0u64; TXC.len()],\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n"
             .to_string(),
     )
 }

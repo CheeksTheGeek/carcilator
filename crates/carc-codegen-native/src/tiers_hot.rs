@@ -501,7 +501,7 @@ fn unit_guarded(name: &str) -> bool {
     // default 90 in the self-profile flow; `CARC_UNIT_GUARD=off` turns it off there
     let pct = match std::env::var("CARC_UNIT_GUARD") {
         Ok(v) => v.parse::<u64>().ok(),
-        Err(_) if crate::tiers::tiers_auto_mode().is_some() => Some(90),
+        Err(_) if crate::tiers::auto_twin() => Some(90),
         Err(_) => None,
     };
     let Some(pct) = pct else {

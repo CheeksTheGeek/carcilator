@@ -1292,11 +1292,7 @@ fn decide_hot_form() {
     } else {
         None
     };
-    // Lane v10-formsel: no statistic of the training run predicts the winning form (v10-hotsel), but the twin form with the
-    // read-back fix and the per-unit guards (`tiers_fine` mode 4, `CARC_UNIT_GUARD`) is not slower than the default build on any
-    // design measured (docs/spikes/v10-formsel.md): the self-profile flow builds it unless `CARC_TIER_HOTSEL` asks for the chooser
-    let twin_default = tiers_auto_mode().is_some() && knob.is_none();
-    HOT_CHOICE.with(|c| c.set(twin_default || ch.is_some_and(|c| c.twin)));
+    HOT_CHOICE.with(|c| c.set(ch.is_some_and(|c| c.twin)));
     if std::env::var_os("CARC_NATIVE_LOG").is_some() || std::env::var_os("CARC_TIER_LOG").is_some()
     {
         match ch {
@@ -1312,6 +1308,12 @@ fn decide_hot_form() {
             ),
         }
     }
+}
+
+/// Lane v10-formsel: the self-profile flow with the twin form asked for (`CARC_TIERS=auto CARC_TIER_HOT=twin`): its defaults are the
+/// read-back fix and the per-unit guards (`tiers_fine` mode 4, `CARC_UNIT_GUARD=90`), docs/spikes/v10-formsel.md.
+pub(crate) fn auto_twin() -> bool {
+    tiers_auto_mode().is_some() && std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "twin")
 }
 
 /// `CARC_TIER_ARM=0` turns the hot clocked-arm twins off (A/B measurements).

@@ -399,6 +399,11 @@ pub(crate) struct Unit {
     /// The function whose text is the four-state body (`<name>_s`, or `<name>` for a unit with only a four-state body).
     pub(crate) plane_fn: String,
     pub(crate) mono: bool,
+    /// The unit's call is a wrapper that does more than choose between `_s` and `_f` (the level memo of an `always @(m)` term,
+    /// `if !s.lvi.. { .. } else if c != s.lp.. { u_b(s) }`): the twin must call the wrapper itself, or the memo (`lp`) keeps the
+    /// inputs of the last run in tier G while tier S runs the body behind its back, and the next tier-G run skips a body whose
+    /// outputs a tier-S run has changed (docs/spikes/v10-c906.md).
+    pub(crate) memo: bool,
     pub(crate) reads: HashSet<u32>,
     pub(crate) writes: HashSet<u32>,
     pub(crate) arrs: HashSet<u32>,
@@ -472,6 +477,9 @@ pub(crate) fn unit_info(cx: &Ctx, name: &str) -> Option<Unit> {
         fast_ok,
         plane_fn,
         mono,
+        memo: !mono
+            && !std::env::var("CARC_TIER_MEMO").is_ok_and(|v| v == "0")
+            && cx.text(name).is_some_and(|t| !is_dual_wrapper(t, name)),
         reads,
         writes,
         arrs,
@@ -492,7 +500,7 @@ pub(crate) fn classify(units: &[Unit], p: &Plan) -> (Vec<bool>, HashSet<u32>) {
         let mut changed = false;
         for (k, u) in units.iter().enumerate() {
             let hit = |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
-            let pl = !u.fast_ok || u.reads.iter().any(hit) || u.arrs.iter().any(hit);
+            let pl = !u.fast_ok || u.memo || u.reads.iter().any(hit) || u.arrs.iter().any(hit);
             if pl && !plane[k] {
                 plane[k] = true;
                 changed = true;
@@ -831,6 +839,13 @@ fn xseq(
     };
     for (k, u) in units.iter().enumerate() {
         let u_name = u.name.as_str();
+        if u.memo {
+            // the wrapper itself (tier G's text, exact in tier S: the hot bits are set, a cold bit turning on raises the deopt flag);
+            // its stores are plane stores, so its outputs are in `WC` (`classify` made it a plane unit)
+            st.plane_units += 1;
+            calls.insert(u_name, format!("{u_name}(s);"));
+            continue;
+        }
         if plane[k] {
             st.plane_units += 1;
             let hit_hot = |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_));
@@ -1192,12 +1207,28 @@ fn wordslow_off() -> bool {
     std::env::var("CARC_TIER_WORDSLOW").is_ok_and(|v| v == "0")
 }
 
+/// `CARC_TIER_BIS_D` / `CARC_TIER_BIS_W` `=lo:hi[,lo:hi..]` (debug): the direct / word-guard twins are made only for clusters whose
+/// index is in a range (unset: all of them). `CARC_TIER_BIS_C` limits every hot cluster twin the same way.
+fn bis_off(c: usize, var: &str) -> bool {
+    let Ok(v) = std::env::var(var) else {
+        return false;
+    };
+    !v.split(',').any(|r| {
+        r.split_once(':').is_some_and(|(a, b)| {
+            a.parse::<usize>().is_ok_and(|a| a <= c) && b.parse::<usize>().is_ok_and(|b| c < b)
+        })
+    })
+}
+
 fn direct_twin(cx: &Ctx, c: usize, orig: &str, st: &mut HotStats) -> Option<Vec<String>> {
     // The direct twins are off in the self-profile flow (`CARC_TIERS=auto*`) unless `CARC_TIER_DIRECT=1`: with them XuanTie-C906 cmark
     // computed a wrong CoreMark CRC (docs/spikes/v10-m4.md; `CARC_TIER_DIRECT=0` is right, the cause is not found).
     let auto_off = crate::tiers::tiers_auto_mode().is_some()
         && !std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "1");
-    if auto_off || std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "0") {
+    if auto_off
+        || bis_off(c, "CARC_TIER_BIS_D")
+        || std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "0")
+    {
         st.gave_up += 1;
         return None;
     }
@@ -1215,6 +1246,10 @@ fn direct_twin(cx: &Ctx, c: usize, orig: &str, st: &mut HotStats) -> Option<Vec<
 /// The twin of hot cluster `dc<c>` (guarded dual path with a slow sequence function `dc<c>_x`): the slow branch only, calling the
 /// straight sequence `dc<c>_xt`. Returns the texts of the new functions (the cluster twin is named `dc<c>_t`).
 pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<String>> {
+    if bis_off(c, "CARC_TIER_BIS_C") {
+        st.gave_up += 1;
+        return None;
+    }
     let nm = format!("dc{c}");
     let xn = format!("dc{c}_x");
     let orig = cx.text(&nm)?;
@@ -1234,7 +1269,7 @@ pub(crate) fn cluster_twin(cx: &Ctx, c: usize, st: &mut HotStats) -> Option<Vec<
         // dual path stays, its slow branch is the straight sequence (run-time guard, so the cheap fast branch of an X-free run is kept;
         // tier S runs tier G's fast text unchanged, as before). `CARC_TIER_WORDSLOW=0` leaves these clusters alone.
         let call = format!("{xn}(s, k)");
-        if wordslow_off() || orig.matches(&call).count() != 1 {
+        if wordslow_off() || bis_off(c, "CARC_TIER_BIS_W") || orig.matches(&call).count() != 1 {
             st.gave_up += 1;
             return no("cluster form");
         }
@@ -1387,6 +1422,7 @@ mod tests {
             fast_ok,
             plane_fn: format!("{n}_s"),
             mono: false,
+            memo: false,
             reads: reads.iter().copied().collect(),
             writes: writes.iter().copied().collect(),
             arrs: HashSet::new(),

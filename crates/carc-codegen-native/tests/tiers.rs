@@ -413,6 +413,18 @@ fn level_memo_wrappers_are_not_replaced_by_the_unit_bodies() {
     }
 }
 
+/// A level-sensitive `always @(a or b)` term in a hot cluster (v10-c906): the twin calls the memo wrapper, so the memo of the last
+/// tier-G run is not stale when tier S has run the body and the same inputs come back in tier G (a wrong CoreMark CRC on XuanTie-C906).
+#[test]
+fn a_level_memo_term_stays_exact_across_tier_switches() {
+    for region in ["hot:h", "allhot", "rand:3", "rand:5", "rand:7"] {
+        let _ = run_tier("tiers_memo", region, 0, true);
+        for seed in [1u64, 2, 3, 4, 5, 6] {
+            let _ = run_tier("tiers_memo", region, seed, true);
+        }
+    }
+}
+
 /// Debug helper: `TIER_DUMP=<out.rs> TIER_SV=<name> cargo test .. dump_tier_source -- --ignored` writes the generated source.
 #[test]
 #[ignore]

@@ -15,6 +15,7 @@ static PLI_INT32 probe(p_cb_data d) {
   CHK("37.24.full-name", ic && !strcmp(vpi_get_str(vpiFullName, ic), "t.ic"));
   vpiHandle nd = vpi_iterate(vpiNettypeDecl, vpi_handle_by_name("t", 0)), nt = nd ? vpi_scan(nd) : NULL;
   CHK("37.23.nettype-decl", ty(nt) == vpiNettypeDecl && nameis(nt, "nt4"));
+  CHK("37.23.nettype-typespec", nt && ty(vpi_handle(vpiTypespec, nt)) == vpiLogicTypespec);
   vpiHandle nv = vpi_handle_by_name("t.nv", 0);
   CHK("37.23.user-net-value", nv && vpi_get(vpiSize, nv) == 4);
   vpi_control(vpiFinish, 0);

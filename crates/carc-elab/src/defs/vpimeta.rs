@@ -32,6 +32,8 @@ pub(super) const VPI_FILE: i32 = 5;
 pub(super) const VPI_LINE_NO: i32 = 6;
 pub(super) const VPI_START_LINE: i32 = 661;
 pub(super) const VPI_COLUMN: i32 = 662;
+const VPI_END_LINE: i32 = 663;
+const VPI_END_COLUMN: i32 = 664;
 pub(super) const VPI_PRIM_TERM: i32 = 46;
 pub(super) const VPI_TERM_INDEX: i32 = 30;
 pub(super) const VPI_UDP: i32 = 65;
@@ -411,6 +413,16 @@ impl<'d> P1<'d> {
             o.ints.push((VPI_LINE_NO, l.line as i32));
             o.ints.push((VPI_START_LINE, l.line as i32));
             o.ints.push((VPI_COLUMN, l.column as i32));
+        }
+        // The end of the statement (37.49 location: vpiEndLine, vpiEndColumn).
+        let mut o = o;
+        if let Some(l) = self
+            .design
+            .session()
+            .resolve_location(st.source_range().end)
+        {
+            o.ints.push((VPI_END_LINE, l.line as i32));
+            o.ints.push((VPI_END_COLUMN, l.column as i32));
         }
         let at = self
             .design
@@ -1020,9 +1032,18 @@ impl<'d> P1<'d> {
                         YK::Property => 699,
                         _ => 679,
                     };
+                    // The data type of a user-defined nettype (37.23).
+                    let mut rels = Vec::new();
+                    if m.kind() == YK::NetType
+                        && let Some(t) = m.declared_type().filter(|t| !t.is_untyped_type())
+                    {
+                        let ts = self.vpi_ts(t);
+                        rels.push((VPI_TYPESPEC, ts));
+                    }
                     let o = self.vpi_push(VpiObj {
                         ty,
                         name: Some(name),
+                        rels,
                         iters: if formals.is_empty() {
                             Vec::new()
                         } else {

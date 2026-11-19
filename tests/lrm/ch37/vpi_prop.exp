@@ -16,3 +16,4 @@ PASS 37.52.not-op
 PASS 37.52.if-else-op
 PASS 37.52.eventually-strong
 PASS 37.52.weak-op-not-strong
+PASS 37.49.end-location

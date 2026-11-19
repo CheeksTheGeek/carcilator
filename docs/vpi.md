@@ -168,3 +168,9 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   Not done: step callbacks, `cbAssertionDisabledEvaluation`, `failExpr`, immediate and procedural assertions, per-attempt kill.
 * **Not done:** `vpi_handle_multi`, specify objects/delays, `vpiHighConn`, `vpiStrengthVal`,
   struct/union variable classes for packed aggregates, `vpiPackedArrayVar`.
+
+## Object model additions (lane v10-vpi)
+
+Expression objects (`vpiOperation`, constants, selects, calls), the property and sequence tree of concurrent assertions,
+immediate assertions, property/sequence formals, `vpiInterconnectNet`, `vpi_handle_multi(vpiInterModPath, ...)` and
+`vpi_control(vpiSetInteractiveScope, ...)` are described in `docs/spikes/v10-vpi.md`.

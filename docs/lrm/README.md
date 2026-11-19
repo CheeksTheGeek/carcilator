@@ -278,15 +278,16 @@ line dropped and re-run, so one unsupported call does not mask the others (verdi
 | 34 | Protected envelopes | 9 | 4/1/0/1/3 | 4/1/0/1/3 |
 | 35 | DPI | 38 | 25/0/3/7/3 | 25/0/3/7/3 |
 | 36 | PLI/VPI overview | 15 | 2/0/7/2/4 | 4/0/5/2/4 |
-| 37 | VPI object model | 85 | 0/0/5/49/31 | 5/0/0/49/31 |
-| 38 | VPI routines | 57 | 2/0/38/16/1 | 26/0/14/16/1 |
+| 37 | VPI object model | 85 | 0/0/0/0/85 | 16/37/0/0/32 |
+| 38 | VPI routines | 57 | 0/0/0/1/56 | 50/2/0/0/5 |
 | 39 | VPI assertion API | 5 | 0/0/0/3/2 | 0/0/0/3/2 |
 | 40 | Coverage control and API | 13 | 8/0/0/2/3 | 8/0/0/2/3 |
-| **all** | | **892** | **528/4/143/143/74** | **559/4/112/143/74** |
+| **all** | | **892** | **526/4/100/79/183** | **594/43/98/78/79** |
 
 Notes on the counts: the VPI chapters (36-39) are native-only by design (`--vpi`; the interpreter links no VPI), so their
-interp column is `fail` where a probe exists. Chapters 37 and 39 are mostly `untested`/`n/a`: the object model is probed
-only through module/reg/real/iterate/callback handles. `pass` for 20-26 includes rules carried by passing sv-tests
+interp column is `fail` where a probe exists. Chapter 37 was re-measured by lane v10-vpi (the interp column is `n/a`: the interpreter links no VPI layer; the
+native `partial` rows list what is still missing in their note) and chapter 38 with it; chapter 39 is mostly
+`untested`/`n/a`. `pass` for 20-26 includes rules carried by passing sv-tests
 (all of chapters 20-26 pass there, see `docs/svtests.md`); those rows say so in the note.
 
 ### Ranked gaps (by how much real-world SV they hit), smallest failing probe for each

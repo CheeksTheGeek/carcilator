@@ -39,6 +39,8 @@ static PLI_INT32 probe(p_cb_data d) {
   vpiHandle e6 = pexpr(spec("t.p6"));
   CHK("37.52.eventually-strong", op(e6) == vpiEventuallyOp && vpi_get(vpiOpStrong, e6) == 1 && fullis(operand(e6, 0), "t.ack"));
   CHK("37.52.weak-op-not-strong", vpi_get(vpiOpStrong, e1) == 0 || vpi_get(vpiOpStrong, e1) == vpiUndefined);
+  vpiHandle a1 = vpi_handle_by_name("t.p1", 0);
+  CHK("37.49.end-location", vpi_get(vpiEndLine, a1) == vpi_get(vpiStartLine, a1) && vpi_get(vpiEndColumn, a1) > vpi_get(vpiColumn, a1));
   vpi_control(vpiFinish, 0);
   return 0;
 }

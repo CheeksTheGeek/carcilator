@@ -1235,14 +1235,71 @@ fn rustflags_with(existing: &str, emit_relocs: bool, ext_tsp: bool) -> String {
 /// Cargo profile used by [`build`].
 pub const PROFILE: &str = "release";
 
-/// `CARC_RUSTC_TOOLCHAIN=<rustup toolchain>` (for example `nightly-2026-11-17`): compile the generated designs, and the
-/// runtime pool that serves them, with that toolchain instead of the active one (lane v10-nightly). The carcilator binary
-/// itself is not affected.
+/// The nightly that generated designs are compiled with by default (lane v10-nightly2). The ONE place the pin lives; move it
+/// deliberately (docs/build.md, "Moving the pinned nightly"). `CARC_NIGHTLY_PIN=<toolchain>` overrides it for one run (tests,
+/// trying a newer nightly).
+pub const PINNED_NIGHTLY: &str = "nightly-2026-11-17";
+
+/// `CARC_RUSTC_TOOLCHAIN` unset: the [`PINNED_NIGHTLY`] when it is installed and has its own `llvm-profdata`, else stable with one
+/// warning. `stable` (or empty) forces the stable toolchain; any other value is a rustup toolchain used as given.
+/// Decided once per process, so the instrumented build, the profile build, the runtime pool and the design never disagree.
 #[must_use]
 pub fn rustc_toolchain() -> Option<String> {
-    std::env::var("CARC_RUSTC_TOOLCHAIN")
+    static CHOICE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CHOICE
+        .get_or_init(|| {
+            let var = std::env::var("CARC_RUSTC_TOOLCHAIN").ok();
+            match var.as_deref() {
+                Some("" | "stable") => None,
+                Some(t) => Some(t.to_string()),
+                None => {
+                    let pin = std::env::var("CARC_NIGHTLY_PIN")
+                        .ok()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or_else(|| PINNED_NIGHTLY.to_string());
+                    if nightly_usable(&pin) {
+                        Some(pin)
+                    } else {
+                        eprintln!(
+                            "%Warning: carcilator: toolchain {pin} (with the llvm-tools component) is not installed; building the design \
+                             with the stable toolchain (install it: rustup toolchain install {pin} --profile minimal && rustup component add \
+                             llvm-tools --toolchain {pin}; CARC_RUSTC_TOOLCHAIN=stable silences this)"
+                        );
+                        None
+                    }
+                }
+            }
+        })
+        .clone()
+}
+
+/// Is `tc` a nightly rustup toolchain that runs and ships `llvm-profdata` (the self-profile needs the toolchain's own)?
+fn nightly_usable(tc: &str) -> bool {
+    let mut rc = std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
+    rc.env("RUSTUP_TOOLCHAIN", tc);
+    let Some(v) = rc.arg("-vV").output().ok().filter(|o| o.status.success()) else {
+        return false;
+    };
+    let v = String::from_utf8_lossy(&v.stdout);
+    let Some(host) = v.lines().find_map(|l| l.strip_prefix("host: ")) else {
+        return false;
+    };
+    if !v.lines().any(|l| l.starts_with("release:") && l.contains("nightly")) {
+        return false; // e.g. RUSTC names a fixed compiler that ignores RUSTUP_TOOLCHAIN
+    }
+    let mut sr = std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
+    sr.env("RUSTUP_TOOLCHAIN", tc);
+    sr.args(["--print", "sysroot"])
+        .output()
         .ok()
-        .filter(|v| !v.is_empty())
+        .filter(|o| o.status.success())
+        .is_some_and(|o| {
+            std::path::Path::new(String::from_utf8_lossy(&o.stdout).trim())
+                .join("lib/rustlib")
+                .join(host)
+                .join("bin/llvm-profdata")
+                .is_file()
+        })
 }
 
 /// Make a child `cargo`/`rustc` command use [`rustc_toolchain`] (through `RUSTUP_TOOLCHAIN`).

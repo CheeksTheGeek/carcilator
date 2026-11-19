@@ -93,6 +93,14 @@ fn build_and_run_with(
     for (k, v) in env {
         cmd.env(k, v);
     }
+    // `have_profdata` is LLVM 22's tool, which reads the stable toolchain's raw profiles only (the default nightly writes version 11)
+    if env
+        .iter()
+        .any(|(k, v)| *k == "CARC_LLVM_PROFDATA" && !v.is_empty())
+        && !env.iter().any(|(k, _)| *k == "CARC_RUSTC_TOOLCHAIN")
+    {
+        cmd.env("CARC_RUSTC_TOOLCHAIN", "stable");
+    }
     let mut args = vec![
         "--binary",
         "--build",
@@ -516,6 +524,7 @@ int attempt(void) {{
         .env("CARC_SELF_PROFILE_SECS", "5")
         .env("CARC_SELF_PROFILE_KEEP", "1")
         .env("CARC_LLVM_PROFDATA", pd)
+        .env("CARC_RUSTC_TOOLCHAIN", "stable") // LLVM 22's tool reads the stable toolchain's profiles only
         .args([
             "--binary",
             "--build",
@@ -737,14 +746,24 @@ fn the_instrumented_and_the_profile_build_give_the_generated_crate_the_same_hash
     );
 }
 
+/// The default mode: no `CARC_RUSTC_TOOLCHAIN`, no profdata pin: the pinned nightly (or, where it is missing, stable) with its own tool.
+#[test]
+fn the_instrumented_and_the_profile_build_give_the_generated_crate_the_same_hash_by_default() {
+    same_hash_with("hash-default", &[], false);
+}
+
 fn same_hash(tag: &str, extra: &[(&str, &str)]) {
+    same_hash_with(tag, extra, true);
+}
+
+fn same_hash_with(tag: &str, extra: &[(&str, &str)], pin_profdata: bool) {
     let Some(pd) = have_profdata() else { return };
     let log = std::env::temp_dir().join(format!("carc-steplog-{}-{tag}.txt", std::process::id()));
     let _ = std::fs::remove_file(&log);
-    let mut env = vec![
-        ("CARC_LLVM_PROFDATA", pd),
-        ("CARC_STEP_LOG", log.to_str().unwrap()),
-    ];
+    let mut env = vec![("CARC_STEP_LOG", log.to_str().unwrap())];
+    if pin_profdata {
+        env.push(("CARC_LLVM_PROFDATA", pd));
+    }
     env.extend_from_slice(extra);
     let (out, _) = build_and_run(tag, PLAIN, None, &env);
     assert!(out.contains("self-profile: instrumented build"), "{out}");

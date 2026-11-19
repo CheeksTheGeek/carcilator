@@ -50,6 +50,28 @@ bindings).
 cargo build --release -p carcilator
 ```
 
+### Toolchain for generated designs (`--binary`)
+
+The carcilator binary itself builds with the stable toolchain pinned in `rust-toolchain.toml`. The Rust crates it generates for a
+design are compiled, by default, with a pinned nightly (`PINNED_NIGHTLY` in `crates/carc-codegen-native/src/lib.rs`, currently
+`nightly-2026-11-17`: about -10 % build wall and -4 % build instructions, run speed unchanged). Install it once:
+
+```sh
+rustup toolchain install nightly-2026-11-17 --profile minimal
+rustup component add llvm-tools --toolchain nightly-2026-11-17   # the self-profile needs this toolchain's own llvm-profdata
+```
+
+If it is missing, `--binary` prints one `%Warning` line and builds with stable instead (same output, slower build).
+`CARC_RUSTC_TOOLCHAIN=stable` (or empty) forces stable; `CARC_RUSTC_TOOLCHAIN=<other rustup toolchain>` uses that one;
+`CARC_NIGHTLY_PIN=<toolchain>` replaces the pin for one run. The choice is made once per process and covers the instrumented
+and profile-use builds, the runtime pool (whose key hashes `rustc -vV`) and the design.
+
+**Moving the pin.** Edit `PINNED_NIGHTLY` (one place), install the new toolchain with `llvm-tools`, then gate it on (1) the crate-hash test
+`cargo test --release -p carcilator --test selfprofile -- same_hash` (instrumented and profile-use builds must give the generated crate
+the same `-C metadata`, i.e. the profile must apply; a new LLVM can also change the raw profile version), and (2) a run-speed spot check
+(cycles of one test on two or three designs against the old pin; the stdout must be identical). Update the install line above and
+`docs/spikes/v10-nightly2.md`.
+
 ## Usage
 
 The command line follows Verilator's:

@@ -392,15 +392,24 @@ pub(crate) fn map_plan(vars: &[(usize, &str, u32, u32)]) {
     XMAP.with(|c| *c.borrow_mut() = m);
 }
 
-/// Lane v10-hotsel: the per-cluster run counts of the recording mapped onto the plan being generated (cluster -> (fast, slow)); empty
-/// when there is no recording or it has none (a recorder of an older generation).
-pub(crate) fn cluster_counts() -> std::collections::BTreeMap<usize, (u64, u64)> {
-    XMAP.with(|c| {
-        c.borrow()
-            .as_ref()
-            .and_then(|m| m.rec.as_ref().map(|r| r.clusters.clone()))
-            .unwrap_or_default()
+/// The recording to apply (`set_xregion`, else the file `CARC_XRES_IN`).
+fn recording() -> Option<Rc<XRegion>> {
+    XREGION.with(|c| c.borrow().clone()).or_else(|| {
+        ENV_REC.with(|c| {
+            c.borrow_mut()
+                .get_or_insert_with(|| {
+                    let p = std::env::var_os("CARC_XRES_IN").filter(|v| !v.is_empty())?;
+                    XRegion::load(Path::new(&p)).ok().map(Rc::new)
+                })
+                .clone()
+        })
     })
+}
+
+/// Lane v10-hotsel: the per-cluster run counts of the recording (cluster -> (fast, slow)); empty when there is no recording or it
+/// has none (a recorder of an older generation).
+pub(crate) fn cluster_counts() -> std::collections::BTreeMap<usize, (u64, u64)> {
+    recording().map(|r| r.clusters.clone()).unwrap_or_default()
 }
 
 /// The mapping of the plan being generated, when a recording is loaded.
@@ -441,16 +450,7 @@ thread_local! {
 /// Lane v10-eh2t: is the variable `name` in the recorded X region (`set_xregion`, else the file `CARC_XRES_IN`)? `None` without a
 /// recording. A variable the recording does not mention counts as X, as in [`XRegion::map`].
 pub(crate) fn recorded_x_name(name: &str) -> Option<bool> {
-    let r = XREGION.with(|c| c.borrow().clone()).or_else(|| {
-        ENV_REC.with(|c| {
-            c.borrow_mut()
-                .get_or_insert_with(|| {
-                    let p = std::env::var_os("CARC_XRES_IN").filter(|v| !v.is_empty())?;
-                    XRegion::load(Path::new(&p)).ok().map(Rc::new)
-                })
-                .clone()
-        })
-    })?;
+    let r = recording()?;
     Some(r.is_x(name, window_from_env()).unwrap_or(true))
 }
 

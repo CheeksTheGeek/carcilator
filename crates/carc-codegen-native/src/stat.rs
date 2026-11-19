@@ -1197,10 +1197,14 @@ fn dual_unit(
         (tests, bit_tests)
     };
     let stats = std::env::var_os("CARC_XSPEC_STATS").is_some();
+    // Lane v10-hotsel: the recorder build marks the cluster run that takes a unit's four-state body (`xres::slow_mark`)
+    let rec_slow = !stats && crate::xres::recorder_wanted() && !crate::tiers::active();
     let hit = |slow: bool| {
         if stats {
             let id: String = name.rsplit('_').next().unwrap_or("0").to_string();
             format!("carcilator_rt::native::quad::xs_hit({id}, {slow}); ")
+        } else if rec_slow && slow {
+            "#[cfg(carc_xres)] carcilator_rt::native::xres::slow_mark(); ".to_string()
         } else {
             String::new()
         }
@@ -11786,20 +11790,16 @@ fn plan_with(
                 }
                 // `CARC_XCL_STATS=1` (generation time, measurement only): per cluster the fast and slow runs and which
                 // test of the guard fired (key = variable number; 1000000 + n for a test that names no variable)
-                // Lane v10-hotsel: the recorder build (`--cfg carc_xres`) of a design that will be tiered counts, per cluster, the runs of the
-                // X-free branch and of the guarded slow branch (`xres::cl_hit`), which the hot-form chooser reads from the recording
+                // Lane v10-hotsel: the recorder build (`--cfg carc_xres`) of a design that will be tiered marks a cluster run that takes the
+                // guarded slow branch (`xres::slow_mark`; a unit wrapper that takes its four-state body marks too); `dc<N>` counts the run
+                // when it ends (`xres::cl_leave`), which the hot-form chooser reads from the recording
                 let (stat_slow, stat_fast) = if std::env::var_os("CARC_XCL_STATS").is_none()
                     && crate::xres::recorder_wanted()
                     && !crate::tiers::active()
-                    && !guard.is_empty()
                 {
                     (
-                        format!(
-                            "#[cfg(carc_xres)] carcilator_rt::native::xres::cl_hit({c}, true); "
-                        ),
-                        format!(
-                            "#[cfg(carc_xres)] carcilator_rt::native::xres::cl_hit({c}, false); "
-                        ),
+                        "#[cfg(carc_xres)] carcilator_rt::native::xres::slow_mark(); ".to_string(),
+                        String::new(),
                     )
                 } else if std::env::var_os("CARC_XCL_STATS").is_some() {
                     for (v, _, _) in &plan.tests {
@@ -12594,6 +12594,21 @@ fn plan_with(
                 let _ = writeln!(
                     code,
                     "static mut WKB{c}: Vec<u8> = Vec::new();\nstatic mut WKO{c}: Vec<u8> = Vec::new();\nstatic mut WKP{c}: Vec<u8> = Vec::new();\n#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut, static_mut_refs)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {w} }}\n"
+                );
+                functions += 1;
+                fname = format!("dc{c}b");
+            }
+            // Lane v10-hotsel: the recorder build wraps every cluster in `xres::cl_enter` / `xres::cl_leave` (runs with a slow mark are slow)
+            if prof_wake.is_none()
+                && fname == format!("dc{c}")
+                && std::env::var_os("CARC_XCL_STATS").is_none()
+                && std::env::var_os("CARC_XWAKE").is_none()
+                && crate::xres::recorder_wanted()
+                && !crate::tiers::active()
+            {
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ #[cfg(carc_xres)] carcilator_rt::native::xres::cl_enter(); dc{c}b(s, k); #[cfg(carc_xres)] carcilator_rt::native::xres::cl_leave({c}); }}\n"
                 );
                 functions += 1;
                 fname = format!("dc{c}b");

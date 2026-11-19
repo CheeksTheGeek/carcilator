@@ -195,6 +195,7 @@ pub fn tick(
         st.mask_prev = std::mem::take(&mut st.mask_cur);
         st.arr_prev = std::mem::take(&mut st.arr_cur);
         st.epoch_start = s;
+        cl_snapshot();
     }
     let mut cleared = false;
     for (i, x) in words(xb).enumerate() {
@@ -387,16 +388,44 @@ const NCL: usize = 1 << 16;
 static CL_HITS: [std::sync::atomic::AtomicU64; 2 * NCL] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2 * NCL];
 
-/// Cluster `c` ran its fast (`slow == false`) or guarded slow branch.
-pub fn cl_hit(c: usize, slow: bool) {
-    CL_HITS[(c & (NCL - 1)) * 2 + usize::from(slow)]
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+/// A run of a cluster takes its four-state path (the guarded slow branch, or a unit wrapper's four-state body): the generated code
+/// calls this, [`cl_enter`] before the cluster and [`cl_leave`] after it.
+static CL_SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn slow_mark() {
+    CL_SLOW.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn cl_enter() {
+    CL_SLOW.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// End of a run of cluster `c`: it ran its X-free (`slow_mark` not called) or its four-state path.
+pub fn cl_leave(c: usize) {
+    let slow = CL_SLOW.load(std::sync::atomic::Ordering::Relaxed);
+    CL_HITS[(c & (NCL - 1)) * 2 + usize::from(slow)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The counters at the start of the current and of the previous epoch (the recorder's window is the previous epoch plus the current
+/// one, so the reported counts are the runs since the PREVIOUS snapshot: the steady state, not the reset).
+static CL_SNAPS: Mutex<(Vec<u64>, Vec<u64>)> = Mutex::new((Vec::new(), Vec::new()));
+
+fn cl_snapshot() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let now: Vec<u64> = CL_HITS.iter().map(|c| c.load(Relaxed)).collect();
+    let mut g = CL_SNAPS.lock().unwrap_or_else(|e| e.into_inner());
+    g.1 = std::mem::replace(&mut g.0, now);
 }
 
 fn cl_lines(out: &mut String) {
     use std::sync::atomic::Ordering::Relaxed;
+    let g = CL_SNAPS.lock().unwrap_or_else(|e| e.into_inner());
+    let base = |i: usize| g.1.get(i).copied().unwrap_or(0);
     for c in 0..NCL {
-        let (f, s) = (CL_HITS[2 * c].load(Relaxed), CL_HITS[2 * c + 1].load(Relaxed));
+        let (f, s) = (
+            CL_HITS[2 * c].load(Relaxed) - base(2 * c),
+            CL_HITS[2 * c + 1].load(Relaxed) - base(2 * c + 1),
+        );
         if f + s > 0 {
             out.push_str(&format!("C\t{c}\t{f}\t{s}\n"));
         }

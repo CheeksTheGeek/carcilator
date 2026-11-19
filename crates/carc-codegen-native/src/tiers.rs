@@ -579,9 +579,11 @@ pub(crate) fn prepare(
     name_of: &dyn Fn(usize) -> String,
 ) -> String {
     PLAN.with(|p| *p.borrow_mut() = None);
+    HOT_CHOICE.with(|c| c.set(false));
     if !active() || !crate::fast::xb_present() || !crate::fast::xcount_on() {
         return String::new();
     }
+    decide_hot_form();
     let Some(hot) = hot_fn(name_of) else {
         return String::new();
     };
@@ -1067,6 +1069,11 @@ fn tier_init(s: &mut D{tdi}) {{
 }}
 
 fn tier_report(s: &mut D{tdi}) {{
+    // `CARC_TIER_STATS_OUT=<file>` (the self-profile training run, lane v10-hotsel): one line with the switch counts and the static
+    // evaluations in each tier, which the flow reads to see whether tier S pays on the training program
+    if let Some(f) = std::env::var_os("CARC_TIER_STATS_OUT") {{
+        let _ = std::fs::write(f, format!("tier {{}} {{}} {{}} {{}}\n", s.tsw[0], s.tsw[1], s.tst[0], s.tst[1]));
+    }}
     if std::env::var_os("CARC_TIER_STATS").is_none() {{
         return;
     }}
@@ -1198,9 +1205,79 @@ pub(crate) struct Stats {
 fn hot_on() -> bool {
     match std::env::var("CARC_TIER_HOT").ok().as_deref() {
         Some(v) => v == "twin",
-        // The hot twins win on Vortex (-15 %) once the profile covers them but are wrong on XuanTie-C906 cmark (a different CoreMark
-        // CRC; `CARC_TIER_HOT=dual` is right) and 40 % slower on OpenPiton, so `CARC_TIERS=auto` keeps the dual form (docs/spikes/v10-m4.md)
-        None => false,
+        // Lane v10-hotsel: the form the training run chose (`choose_hot_form`); without a choice the dual form (docs/spikes/v10-m4.md:
+        // the twin form wins where the inputs of hot clusters are mostly X and loses where they are mostly clean)
+        None => HOT_CHOICE.with(|c| c.get()),
+    }
+}
+
+thread_local! {
+    /// The hot form chosen for the design being generated (`prepare`): true = the straight-sequence twins.
+    static HOT_CHOICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The run share (percent) of the guarded slow branch among the runs of the hot clusters from which the twin form is chosen
+/// (`CARC_TIER_HOTSEL=<pct>` overrides, `100` = never twin, `0` = always).
+const HOTSEL_PCT: u64 = 80;
+
+/// What the chooser decided, for the log and the tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HotChoice {
+    /// clusters with a slow run in the recording ("hot" clusters)
+    pub(crate) hot_clusters: usize,
+    /// runs of those clusters on the X-free branch / on the guarded slow branch
+    pub(crate) fast: u64,
+    pub(crate) slow: u64,
+    pub(crate) twin: bool,
+}
+
+/// Lane v10-hotsel: choose the hot form from the per-cluster run counts of the training run (`(fast, slow)` per cluster). The twin
+/// form replaces a hot cluster's dual path by one straight plane sequence: it wins when most runs of hot clusters have unknown inputs
+/// (the slow branch runs anyway), and loses when most are X-free (the dual path's fast branch is far cheaper than plane code).
+/// `None` when the recording has no counts.
+pub(crate) fn choose_hot_form(
+    counts: &std::collections::BTreeMap<usize, (u64, u64)>,
+    pct: u64,
+) -> Option<HotChoice> {
+    let hot: Vec<&(u64, u64)> = counts.values().filter(|c| c.1 > 0).collect();
+    if counts.is_empty() {
+        return None;
+    }
+    let fast: u64 = hot.iter().map(|c| c.0).sum();
+    let slow: u64 = hot.iter().map(|c| c.1).sum();
+    // slow / (slow + fast) >= pct / 100, in integers
+    let twin = !hot.is_empty() && u128::from(slow) * 100 >= u128::from(pct) * u128::from(slow + fast);
+    Some(HotChoice {
+        hot_clusters: hot.len(),
+        fast,
+        slow,
+        twin,
+    })
+}
+
+/// `prepare`: pick the hot form of this generation (an explicit `CARC_TIER_HOT` wins, in `hot_on`).
+fn decide_hot_form() {
+    let pct = std::env::var("CARC_TIER_HOTSEL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(HOTSEL_PCT);
+    let ch = if tiers_auto_mode().is_some() {
+        choose_hot_form(&crate::xres::cluster_counts(), pct)
+    } else {
+        None
+    };
+    HOT_CHOICE.with(|c| c.set(ch.is_some_and(|c| c.twin)));
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() || std::env::var_os("CARC_TIER_LOG").is_some() {
+        match ch {
+            Some(c) => eprintln!(
+                "carc-native: CARC_TIERS hot form: {} ({} hot clusters, runs {} X-free / {} slow in the training window, threshold {pct} % slow)",
+                if c.twin { "twin" } else { "dual" },
+                c.hot_clusters,
+                c.fast,
+                c.slow
+            ),
+            None => eprintln!("carc-native: CARC_TIERS hot form: dual (no per-cluster counts in the recording)"),
+        }
     }
 }
 
@@ -2984,6 +3061,28 @@ fn insert_after_line(src: &str, head: &str, anchor: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Lane v10-hotsel: the hot form follows the share of slow runs among the runs of the clusters that had any slow run.
+    #[test]
+    fn the_hot_form_follows_the_slow_share_of_hot_clusters() {
+        use std::collections::BTreeMap;
+        let m = |v: &[(usize, (u64, u64))]| -> BTreeMap<usize, (u64, u64)> { v.iter().copied().collect() };
+        // no counts: no choice
+        assert_eq!(choose_hot_form(&BTreeMap::new(), 80), None);
+        // mostly X: twin; cold clusters (no slow run) do not count
+        let c = choose_hot_form(&m(&[(1, (10, 90)), (2, (5, 45)), (3, (1_000_000, 0))]), 80).unwrap();
+        assert!(c.twin && c.hot_clusters == 2 && c.fast == 15 && c.slow == 135, "{c:?}");
+        // mostly clean: dual
+        let c = choose_hot_form(&m(&[(1, (90, 10)), (2, (50, 50))]), 80).unwrap();
+        assert!(!c.twin, "{c:?}");
+        // the threshold is inclusive; 100 never twins a design with a clean run, 0 always twins a design with a hot cluster
+        assert!(choose_hot_form(&m(&[(1, (20, 80))]), 80).unwrap().twin);
+        assert!(!choose_hot_form(&m(&[(1, (21, 79))]), 80).unwrap().twin);
+        assert!(!choose_hot_form(&m(&[(1, (1, 99))]), 100).unwrap().twin);
+        assert!(choose_hot_form(&m(&[(1, (99, 1))]), 0).unwrap().twin);
+        // nothing is hot: dual
+        assert!(!choose_hot_form(&m(&[(1, (5, 0))]), 0).unwrap().twin);
+    }
+
     #[test]
     fn the_cold_arm_calls_of_a_clocked_run_are_found_and_inlined_by_attribute() {
         let run = "fn crun3_t(s: &mut D0) { match b { 0 => { cra3_0_t(s, k); } 1 => { cra3_1(s, k); } 2 => { xcra3_2_t(s, k); cra3_12_t(s, k); } } }";

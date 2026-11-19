@@ -571,6 +571,49 @@ pub(crate) fn prepare(
         "#[inline(never)]\nfn tier_rebuild(s: &mut D{tdi}) {{\n{rb_calls}}}"
     );
     let _ = writeln!(t, "static TXN: [&str; {nbits}] = [{names}];");
+    // `CARC_TIER_DUMP=1` (generation time, lane v10-div): the unknown plane of the variable behind a bitmap bit, for the entry-blocked note
+    {
+        let mut arms = String::new();
+        if std::env::var_os("CARC_TIER_DUMP").is_some() {
+            for (v, qw) in crate::fast::qsplit_vars() {
+                if let Some(b) = crate::fast::xbit(v) {
+                    if qw > crate::fast::MAX_QUAD {
+                        let _ = writeln!(
+                            arms,
+                            "        {b} => format!(\"wide nz={{}}\", carcilator_rt::native::quad::plane_nz(&s.qx{v})),"
+                        );
+                    } else {
+                        let _ = writeln!(
+                            arms,
+                            "        {b} => format!(\"qv={{:#x}} qx={{:#x}}\", s.qv{v}, s.qx{v}),"
+                        );
+                    }
+                }
+            }
+        }
+        let _ = writeln!(
+            t,
+            "#[allow(unused_variables)]\nfn tier_dump(s: &D{tdi}, b: usize) -> String {{\n    match b {{\n{arms}        _ => String::new(),\n    }}\n}}"
+        );
+        // `CARC_TIER_DUMP_SEL=var:width:offset:len,..` (generation time): slices of wide variables, printed with the entry-blocked note
+        let mut sel = String::new();
+        if let Ok(spec) = std::env::var("CARC_TIER_DUMP_SEL") {
+            for item in spec.split(',').filter(|x| !x.is_empty()) {
+                let f: Vec<&str> = item.split(':').collect();
+                if f.len() == 4 {
+                    let (v, w, o, l) = (f[0], f[1], f[2], f[3]);
+                    let _ = writeln!(
+                        sel,
+                        "    {{ let q = carcilator_rt::native::qp::qsel_pl::<u16, {l}>(&s.qv{v}, &s.qx{v}, {w}, {o}i64); eprintln!(\"carc-tier: sel {v}@{o}+{l}: v={{:#x}} u={{:#x}}\", q.v, q.u); }}"
+                    );
+                }
+            }
+        }
+        let _ = writeln!(
+            t,
+            "#[allow(unused_variables)]\nfn tier_dump_sel(s: &D{tdi}) {{\n{sel}}}"
+        );
+    }
     // the rescan of a cold array whose (lazy) bit is still set: the G -> S test needs the bit to be exact
     let mut rescan = String::new();
     for (v, b, _) in &arrays {
@@ -664,21 +707,68 @@ fn nbp_note(b: usize) {{
     }}
 }}
 
+/// `CARC_XTRACE=<bit>` (lane v10-div, generation with `CARC_TIER_DUMP`): every flip of one bitmap bit.
+#[cold]
+#[inline(never)]
+fn xtrace(s: &D{tdi}, b: usize, on: bool) {{
+    static T: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| std::env::var("CARC_XTRACE").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default());
+    if t.contains(&b) {{
+        eprintln!("carc-xtrace: bit {{b}} on={{on}} eval={{}}", s.tst[0] + s.tst[1]);
+    }}
+}}
+
+/// `CARC_XTRACE=<bit>`: every `xbp` (kind 0) / `xbc` (kind 1) call on one bit, flip or not.
+#[inline(never)]
+fn xtrace_call(s: &D{tdi}, b: usize, on: bool, kind: u8) {{
+    static T: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| std::env::var("CARC_XTRACE").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default());
+    if !t.is_empty() && t.contains(&b) {{
+        eprintln!("carc-xcall: bit {{b}} on={{on}} kind={{kind}} now={{}} eval={{}}", if b >= 1_000_000 {{ 0 }} else {{ s.xb[b >> 3] >> (b & 7) & 1 }}, s.tst[0] + s.tst[1]);
+    }}
+}}
+
 /// `CARC_TIER_STATS=1`: the cold variables that kept the first few entry attempts from succeeding.
 #[cold]
 #[inline(never)]
 fn tier_stuck_note(s: &mut D{tdi}) {{
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    if std::env::var_os("CARC_TIER_STATS").is_none() || N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 6 {{
+    if std::env::var_os("CARC_TIER_STATS").is_none() {{
+        return;
+    }}
+    // the first six attempts, then every eighth up to 40 lines (lane v10-div: a blocker that is still there late is the interesting one)
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // `CARC_TIER_STATS=2`: one line per attempt (evaluation index, number of blocking bits), the first 20000 attempts
+    if std::env::var("CARC_TIER_STATS").is_ok_and(|v| v == "2") {{
+        if n < 20000 {{
+            let mut cnt = 0u32;
+            for k in 0..{nw}usize {{
+                cnt += (((carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k]).count_ones());
+            }}
+            eprintln!("carc-tier: attempt {{n}} eval {{}} blocked {{cnt}}", s.tst[0]);
+        }}
+        return;
+    }}
+    if n >= 6 && (n % 8 != 0 || n >= 320) {{
         return;
     }}
     let mut shown = 0;
+    tier_dump_sel(s);
     for k in 0..{nw}usize {{
-        let bad = (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
+        let xw = carcilator_rt::native::quad::xbw(&s.xb, k);
+        let nw_ = carcilator_rt::native::quad::xbw(&s.nb, k);
+        let bad = (xw | nw_) & TXC[k];
         for i in 0..64usize {{
-            if (bad >> i) & 1 != 0 && shown < 6 {{
+            if (bad >> i) & 1 != 0 && shown < 24 {{
                 shown += 1;
-                eprintln!("carc-tier: entry blocked by bit {{}} {{}}", k * 64 + i, TXN.get(k * 64 + i).copied().unwrap_or(""));
+                eprintln!(
+                    "carc-tier: attempt {{n}} entry blocked by bit {{}} {{}} (xb {{}} nb {{}}) {{}}",
+                    k * 64 + i,
+                    TXN.get(k * 64 + i).copied().unwrap_or(""),
+                    (xw >> i) & 1,
+                    (nw_ >> i) & 1,
+                    tier_dump(s, k * 64 + i)
+                );
             }}
         }}
     }}
@@ -791,6 +881,15 @@ pub(crate) fn var_is_cold(v: usize) -> bool {
 
 /// The first line of `xflip`'s body: a cold bit that turns on in tier S asks for the switch to tier G.
 pub(crate) fn xflip_hook() -> &'static str {
+    if std::env::var_os("CARC_TIER_DUMP").is_some() && on() {
+        // lane v10-div: `CARC_XTRACE=<bit>` (run time) prints every flip of that bitmap bit with the static evaluation index
+        let base = if hot_on() {
+            "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdeopt = true;\n                s.tdb[b & 0x1ffff] += 1;\n            }\n        } else if !on {\n            return;\n        }\n    }\n"
+        } else {
+            "    if on && s.tier_s && (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n        s.tdeopt = true;\n        s.tdb[b & 0x1ffff] += 1;\n    }\n"
+        };
+        return Box::leak(format!("    xtrace(s, b, on);\n{base}").into_boxed_str());
+    }
     if on() && hot_on() {
         "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdeopt = true;\n                s.tdb[b & 0x1ffff] += 1;\n            }\n        } else if !on {\n            // a hot bit stays set while tier S runs\n            return;\n        }\n    }\n"
     } else if on() {
@@ -1795,6 +1894,37 @@ pub(crate) fn rename_head(item: &str, from: &str, to: &str) -> String {
 /// The twin pass over the finished source `src`.
 pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     let mut st = Stats::default();
+    // lane v10-div (`CARC_TIER_DUMP=1`): every run of a plain cluster `dc<N>` calls `xtrace_call(s, 1000000 + N, true, 3)`, so
+    // `CARC_XTRACE=<1000000 + N>` prints its static-evaluation indices
+    let traced;
+    let src = if std::env::var_os("CARC_TIER_DUMP").is_some() {
+        let mut o = String::with_capacity(src.len() + (1 << 20));
+        let mut rest = src;
+        while let Some(i) = rest.find("fn dc") {
+            let (a, b) = rest.split_at(i + 5);
+            o.push_str(a);
+            let nd = b.bytes().take_while(u8::is_ascii_digit).count();
+            let tail = &b[nd..];
+            if nd > 0 && tail.starts_with("(s: &mut D") {
+                if let Some(h) = tail.find("Kernel<World>) {") {
+                    if tail[..h].find('\n').is_none() {
+                        let n: usize = b[..nd].parse().unwrap_or(0);
+                        let cut = nd + h + "Kernel<World>) {".len();
+                        o.push_str(&b[..cut]);
+                        o.push_str(&format!(" xtrace_call(s, {}, true, 3);", 1_000_000 + n));
+                        rest = &b[cut..];
+                        continue;
+                    }
+                }
+            }
+            rest = b;
+        }
+        o.push_str(rest);
+        traced = o;
+        traced.as_str()
+    } else {
+        src
+    };
     let plan = PLAN.with(|p| p.borrow_mut().take());
     let Some(plan) = plan else {
         return (src.to_string(), st);

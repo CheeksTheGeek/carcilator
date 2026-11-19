@@ -1275,7 +1275,8 @@ pub fn rustc_toolchain() -> Option<String> {
 
 /// Is `tc` a nightly rustup toolchain that runs and ships `llvm-profdata` (the self-profile needs the toolchain's own)?
 fn nightly_usable(tc: &str) -> bool {
-    let mut rc = std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
+    let mut rc =
+        std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
     rc.env("RUSTUP_TOOLCHAIN", tc);
     let Some(v) = rc.arg("-vV").output().ok().filter(|o| o.status.success()) else {
         return false;
@@ -1284,10 +1285,14 @@ fn nightly_usable(tc: &str) -> bool {
     let Some(host) = v.lines().find_map(|l| l.strip_prefix("host: ")) else {
         return false;
     };
-    if !v.lines().any(|l| l.starts_with("release:") && l.contains("nightly")) {
+    if !v
+        .lines()
+        .any(|l| l.starts_with("release:") && l.contains("nightly"))
+    {
         return false; // e.g. RUSTC names a fixed compiler that ignores RUSTUP_TOOLCHAIN
     }
-    let mut sr = std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
+    let mut sr =
+        std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
     sr.env("RUSTUP_TOOLCHAIN", tc);
     sr.args(["--print", "sysroot"])
         .output()

@@ -2376,6 +2376,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         dump_lrm: opts.dump_lrm && !opts.trace,
         lrm_sysio: opts.lrm_sysio,
         lrm_strict: opts.lrm_strict,
+        legacy_star_init: opts.legacy_star_init,
         neg_tchk: opts.neg_tchk,
         pulse_r: opts.pulse_r,
         pulse_e: opts.pulse_e,
@@ -3141,6 +3142,15 @@ fn build_def<'d>(
             ));
         }
         if kind == ProcKind::Always
+            && matches!(sens, Sensitivity::Implicit)
+            && !cx.mode.legacy_star_init
+            && let Some(ev) = star_change_event(&body)
+        {
+            // LRM 9.2.2.2.2: unlike `always_comb`, `always @*` does not run at time 0; it is
+            // `always @(everything it reads)`.
+            sens = Sensitivity::Explicit(ev);
+            body.no_time0 = true;
+        } else if kind == ProcKind::Always
             && matches!(sens, Sensitivity::Implicit)
             && cx.mode.lrm_strict
             && star_without_callee_reads(&def, &mut body)
@@ -4087,6 +4097,53 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 /// variables the body itself reads; time zero still runs it once, as for every `@*` here. `true`:
 /// the body was rewritten (the caller drops the implicit sensitivity). Bodies without such a call
 /// stay as they are.
+/// The event of `always @*` (LRM 9.4.2.2, 9.2.2.2.2) written out: a change of every variable the
+/// body reads (a called function's own reads are not part of it; the call's arguments are), except
+/// one it assigns before anything reads it. `None` when the body suspends, reads nothing, or reads
+/// a place that is no event term (a class member): the process then keeps the implicit sensitivity.
+fn star_change_event(body: &Body) -> Option<carc_ir::EventExpr> {
+    use carc_ir::{Edge, EventExpr, EventTerm};
+    if body.may_suspend() {
+        return None;
+    }
+    let skip = body.written_first_vars();
+    let mut places: Vec<Place> = Vec::new();
+    for v in body.values.iter() {
+        if let Op::Read(p) | Op::Triggered(p) = &v.op {
+            match p.root() {
+                Some(Place::Var(x)) if skip.contains(x) => {}
+                Some(r @ (Place::Var(_) | Place::Hier(..) | Place::Pkg(..))) => {
+                    if !places.contains(r) {
+                        places.push(r.clone());
+                    }
+                }
+                Some(Place::Local(_)) => {}
+                _ => return None,
+            }
+        }
+    }
+    if places.is_empty() {
+        return None;
+    }
+    let key = |p: &Place| match p {
+        Place::Var(v) => (0, 0, v.index()),
+        Place::Hier(_, v) => (1, 0, v.index()),
+        Place::Pkg(k, v) => (2, k.index(), v.index()),
+        _ => (3, 0, 0),
+    };
+    places.sort_by_key(key);
+    Some(EventExpr {
+        terms: places
+            .into_iter()
+            .map(|place| EventTerm {
+                edge: Edge::Change,
+                place,
+                iff: None,
+            })
+            .collect(),
+    })
+}
+
 fn star_without_callee_reads(def: &Definition, body: &mut Body) -> bool {
     use carc_ir::{Callee, Edge, EventExpr, EventTerm, Terminator};
     if body.may_suspend() {

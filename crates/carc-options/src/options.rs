@@ -943,6 +943,7 @@ impl Options {
             ("stop-fail", true, false),
             ("cover-actions", false, true),
             ("legacy-change-init", true, false),
+            ("legacy-star-init", true, false),
             ("comb-nba-blocking", true, false),
             ("legacy-packed-inout", true, false),
             // one global RNG stream (Verilator's vl_thread_rng) instead of the per-process RNGs of 18.14

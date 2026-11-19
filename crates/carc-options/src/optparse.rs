@@ -74,6 +74,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-legacy-packed-inout", Kind::OnOff, false),  // carcilator-only: packed-struct inout connection dropped (Verilator #4925)
     ("-reference-port", Kind::Call, false),  // carcilator-only: select the frozen v1 pipeline
     ("-sched", Kind::Call, false),            // carcilator-only: scheduled interpreter mode
+    ("-legacy-star-init", Kind::OnOff, false),  // carcilator-only: `always @*` runs once at time 0 like `always_comb` (Verilator); default off, LRM 9.2.2.2.2: it waits for a change of what it reads
     ("-legacy-change-init", Kind::OnOff, false),  // carcilator-only: `always @(a or b)` change terms fire once at time 0 (Verilator 5.053)
     ("-legacy-random-stream", Kind::OnOff, false),  // carcilator-only: one global RNG stream for all processes (Verilator's vl_thread_rng) instead of IEEE 1800-2023 18.14 per-process RNGs
     ("-comb-nba-blocking", Kind::OnOff, false),  // carcilator-only: `<=` in always_comb/always_latch/always @* runs as `=` (Verilator COMBDLY)

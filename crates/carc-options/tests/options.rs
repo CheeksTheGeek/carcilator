@@ -443,6 +443,7 @@ fn lrm_defaults_and_verilator_compat() {
         ("stop-fail", false, true),
         ("cover-actions", true, false),
         ("legacy-change-init", false, true),
+        ("legacy-star-init", false, true),
         ("comb-nba-blocking", false, true),
         ("legacy-packed-inout", false, true),
         ("legacy-random-stream", false, true),

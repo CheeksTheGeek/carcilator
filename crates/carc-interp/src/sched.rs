@@ -1038,6 +1038,9 @@ impl<'d> Interp<'d> {
             }
         };
         let snap = self.meta[tid].snap.take();
+        // `always @*` (LRM 9.2.2.2.2) re-arms on the values it has now: what its own body wrote
+        // while it ran is not an event for it, as for the implicit sensitivity of `always_comb`.
+        let snap = snap.filter(|_| !pi.body.no_time0);
         let mut cells = Vec::new();
         if let Some(snap) = snap
             && snap.len() == terms.len()

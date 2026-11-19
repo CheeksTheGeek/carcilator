@@ -1397,5 +1397,6 @@ fn const_body(ty: TypeId, c: Cv) -> Body {
         entry,
         params: Vec::new(),
         time_unit: None,
+        no_time0: false,
     }
 }

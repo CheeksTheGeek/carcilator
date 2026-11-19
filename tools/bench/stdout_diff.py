@@ -5,10 +5,10 @@ explain; label names the cause) or "differs" (lines = the unexplained differing 
 otherwise). `ours`/`ref` are line lists with the RTLMeter timestamp prefix and the `- ` statistics lines already removed.
 
 Documented causes (docs/spikes/v10-calip.md):
-* Caliptra: `caliptra_top_tb_soc_bfm.sv` draws `BootFSM_BrkPoint = $urandom_range(1,0)` at time 0. Verilator has already
-  evaluated sixteen `force ... = $urandom()` right-hand sides (test-vector key-vault forces) by then, in its initial
-  process, so its draw is a later element of the stream than ours (the LRM evaluates a force's RHS when the force runs).
-  Ours draws 1 (breakpoint set: the BFM polls the flow status and writes BOOTFSM_GO), Verilator 0 (skips that step).
+* Caliptra: `caliptra_top_tb_soc_bfm.sv` draws `BootFSM_BrkPoint = $urandom_range(1,0)` at time 0. Verilator's stream position
+  differs from ours (it evaluates `force v = $urandom()` right-hand sides once at time 0 and removes dead `$urandom()` calls;
+  docs/divergences.md, "Number of `$urandom` draws before a given draw"), so it draws 0 (skips BOOTFSM_GO) and ours 1 (polls the
+  flow status, writes BOOTFSM_GO): the four lines below. Both are valid outcomes; both runs pass the post-hook.
 * Vortex, HammerBlade: reset-time X assertion messages that only a four-state simulator prints (v9-bench section 3 item 3).
 """
 import difflib
@@ -22,7 +22,7 @@ _CALIPTRA = [
 ]
 _XASSERT = [re.compile(r"(?i)assert|^%(Error|Warning)")]
 RULES = [
-    ("Caliptra:", "BootFSM_BrkPoint $urandom_range draw (Verilator evaluates force RHS $urandom at time 0)", _CALIPTRA),
+    ("Caliptra:", "BootFSM_BrkPoint $urandom_range draw (stream position: Verilator hoists force RHS $urandom, drops dead draws)", _CALIPTRA),
     ("Vortex", "reset-time X assertion messages (four-state)", _XASSERT),
     ("HammerBlade", "reset-time X assertion messages (four-state)", _XASSERT),
 ]

@@ -64,7 +64,10 @@ int vpi_control(int operation, ...) {
     void *a1 = 0, *a2 = 0;
     int a3 = 0;
     va_start(ap, operation);
-    if (operation >= 620 && operation <= 648 && operation != 626) {
+    /* vpiSetInteractiveScope takes the scope handle (38.4). */
+    if (operation == 69)
+        a1 = va_arg(ap, void *);
+    else if (operation >= 620 && operation <= 648 && operation != 626) {
         a1 = va_arg(ap, void *);
         if (operation == 623 || operation == 624 || operation == 625) {
             a2 = va_arg(ap, void *);

@@ -1702,6 +1702,11 @@ pub extern "C" fn vpi_get_systf_info(object: vpiHandle, d: *mut c_void) {
     }
 }
 
+thread_local! {
+    /// The tool's interactive scope (`vpi_control(vpiSetInteractiveScope, scope)`, 38.4): a table scope.
+    pub(crate) static INTERACTIVE_SCOPE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 /// `vpi_handle_multi(vpiInterModPath, port1, port2)` (38.22, 37.37): the path from an output port to an
 /// input port of the same size, which may sit at different levels of the hierarchy. `C` supplies the
 /// two references (the variadic tail is not read: the standard defines no other form).
@@ -2060,6 +2065,23 @@ pub extern "C" fn carc_vpi_control_impl(op: i32, a1: vpiHandle, a2: *mut c_void,
         vpiStop => {
             with_ctx(|c| c.stop(FileLine::new("", 0)));
             1
+        }
+        // 38.4: the tool's interactive scope becomes the scope of the handle (a scope-class object).
+        vpiSetInteractiveScope if lrm() => {
+            // SAFETY: user handle.
+            match unsafe { cast(a1) }.map(|h| &h.kind) {
+                Some(Kind::Scope(s)) => {
+                    INTERACTIVE_SCOPE.with(|c| c.set(Some(*s)));
+                    1
+                }
+                _ => {
+                    vpi_warning(
+                        "vpi_control: vpiSetInteractiveScope needs a handle of the vpiScope class"
+                            .to_string(),
+                    );
+                    0
+                }
+            }
         }
         _ => {
             vpi_warning(format!(

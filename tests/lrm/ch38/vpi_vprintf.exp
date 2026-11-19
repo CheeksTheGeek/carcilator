@@ -1,0 +1,8 @@
+PASS 38.41.vprintf-prints 7 abc
+PASS 38.41.vprintf-count
+PASS 38.29.mcd-vprintf-stdout
+PASS 38.29.mcd-vprintf-count
+PASS 38.29.mcd-open-file
+PASS 38.29.mcd-vprintf-file
+PASS 38.4.set-interactive-scope
+PASS 38.4.set-interactive-scope-nonscope

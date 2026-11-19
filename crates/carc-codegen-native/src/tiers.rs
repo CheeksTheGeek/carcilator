@@ -847,6 +847,22 @@ fn arm_off() -> bool {
     std::env::var("CARC_TIER_ARM").is_ok_and(|v| v == "0")
 }
 
+/// Lane v10-arms2: a COLD `cra<w>_<b>` twin of at most this many source bytes (after the constants folded its dead branches) is
+/// `#[inline(always)]` into the `crun<w>_t` arm that calls it, as the two-state build has its arms inline (no call, no prologue/spill,
+/// one snapshot/compare scope). `CARC_TIER_ARMINL=<bytes>` sets the budget, `0` turns it off (A/B); the generator outlines arms above 4096 bytes
+/// of unfolded text, so the default budget is the same size on the folded text.
+fn arm_inline_budget() -> usize {
+    std::env::var("CARC_TIER_ARMINL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// `body` (an out-of-line arm twin) with `#[inline(never)]` turned into `#[inline(always)]`.
+fn inline_arm(body: &str) -> String {
+    body.replacen("#[inline(never)]", "#[inline(always)]", 1)
+}
+
 /// `CARC_TIER_NBA=0` turns the value-only NBA of cold targets off (A/B measurements; lane v10-nba).
 fn nba_off() -> bool {
     std::env::var("CARC_TIER_NBA").is_ok_and(|v| v == "0")
@@ -1868,6 +1884,11 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                         return None;
                     }
                     let tn = format!("{nm}_t");
+                    let body = if is_cra(nm) && body.len() <= arm_inline_budget() {
+                        inline_arm(&body)
+                    } else {
+                        body
+                    };
                     out.push(rename_head(&body, nm, &tn));
                     Some(tn)
                 });

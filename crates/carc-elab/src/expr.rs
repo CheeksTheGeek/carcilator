@@ -4078,6 +4078,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let v = self.b.bin(lop, ta, tb);
                 return self.fit(v, ty);
             }
+            // Table 11-1: `===`, `!==`, `==?` and `!=?` do not take a real operand.
+            if self.cx.mode.lrm_strict
+                && matches!(
+                    op,
+                    B::CaseEquality
+                        | B::CaseInequality
+                        | B::WildcardEquality
+                        | B::WildcardInequality
+                )
+            {
+                self.lrm_error(
+                    sp,
+                    "LRM-11.3.1",
+                    "case and wildcard equality are not defined for real operands",
+                );
+                return self.poison(ty);
+            }
             let rop = match op {
                 B::Add => RealBinOp::Add,
                 B::Subtract => RealBinOp::Sub,
@@ -4098,9 +4115,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             };
             let r = self.b.emit(ty, Op::RealBin(rop, a, b));
-            let short = l
-                .expr_type()
-                .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() == 32);
+            // 11.8.1: the type of the expression does not depend on where it is assigned, so
+            // `real z = sx * sy` of two shortreals is a single-precision product although slang
+            // converts the operands to the real of the target. Look through those conversions.
+            let orig = |mut x: Expression<'d>| -> Option<Type<'d>> {
+                // implicit (0) and propagated (1) conversions only: an explicit cast is a type
+                while matches!(x.conversion_kind(), Some(0 | 1))
+                    && let Some(o) = x.conversion_operand()
+                {
+                    x = o;
+                }
+                x.expr_type()
+            };
+            let (lt, rt) = (orig(l), e.right().and_then(orig));
+            let f32t = |t: &Option<Type<'d>>| {
+                t.as_ref()
+                    .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() == 32)
+            };
+            let f64t = |t: &Option<Type<'d>>| {
+                t.as_ref()
+                    .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() != 32)
+            };
+            let short = (f32t(&lt) || f32t(&rt)) && !f64t(&lt) && !f64t(&rt);
             return self.round_short(r, ty, short);
         }
         if let Some(v) = self.string_binary(op, a, b, ty) {
@@ -4339,8 +4375,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `x inside {...}` where the left operand or an item is real or shortreal: equality for
     /// value items and `<=` / `>=` for ranges, all on reals (IEEE 1800-2023 11.4.13). `$` is an
     /// infinite bound.
-    fn inside_real(&mut self, e: Expression<'d>, lv: ValueId, ty: TypeId) -> ValueId {
-        let sp = e.source_range();
+    fn inside_real(
+        &mut self,
+        sp: SourceSpan,
+        set: &[Expression<'d>],
+        lv: ValueId,
+        ty: TypeId,
+    ) -> ValueId {
         let bit = self.b.types().bits(1, false, false);
         let rt = self.b.types().real();
         let is_float =
@@ -4355,7 +4396,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let lv = to_real(self, lv);
         let mut acc = self.b.uint(1, 0);
-        for it in inside_items(e) {
+        for it in set.iter().copied() {
             if it.kind() != EK::ValueRange
                 && it.expr_type().is_some_and(|t| {
                     let t = t.canonical();
@@ -4423,11 +4464,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// `s inside {"a", "b"}` on a string: true when `s` equals one of the items (IEEE 1800-2023
     /// 11.4.13; a string has no ranges, so only value items are accepted).
-    fn inside_string(&mut self, e: Expression<'d>, lv: ValueId, ty: TypeId) -> ValueId {
-        let sp = e.source_range();
+    fn inside_string(
+        &mut self,
+        sp: SourceSpan,
+        set: &[Expression<'d>],
+        lv: ValueId,
+        ty: TypeId,
+    ) -> ValueId {
         let bit = self.b.types().bits(1, false, false);
         let mut acc = self.b.uint(1, 0);
-        for it in inside_items(e) {
+        for it in set.iter().copied() {
             if it.kind() == EK::ValueRange {
                 let ops = it.operands();
                 if ops.len() != 2 || self.value_range_kind(it, &ops) != 0 {
@@ -4467,12 +4513,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         let lv = self.expr(l);
+        self.inside_set(sp, lv, Some(l), &inside_items(e), ty)
+    }
+
+    /// `lv inside {items}`: `left` is the source expression of `lv` (its type decides real
+    /// comparisons), `items` the set; also used by `case ... inside`.
+    pub(crate) fn inside_set(
+        &mut self,
+        sp: SourceSpan,
+        lv: ValueId,
+        left: Option<Expression<'d>>,
+        set: &[Expression<'d>],
+        ty: TypeId,
+    ) -> ValueId {
         let is_float =
             |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_floating());
         // `==` / `<=` / `>=` apply when any operand is real or shortreal (11.4.13): the
         // integral operands convert to real.
-        if is_float(l)
-            || inside_items(e).iter().any(|it| {
+        if left.is_some_and(is_float)
+            || set.iter().any(|it| {
                 if it.kind() == EK::ValueRange {
                     it.operands().iter().any(|o| is_float(*o))
                 } else {
@@ -4480,13 +4539,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             })
         {
-            return self.inside_real(e, lv, ty);
+            return self.inside_real(sp, set, lv, ty);
         }
         let li = self.bi(lv);
         let Some(li) = li else {
             let lt = self.b.ty(lv);
             if matches!(self.b.types().get(lt), carc_ir::Type::String) {
-                return self.inside_string(e, lv, ty);
+                return self.inside_string(sp, set, lv, ty);
             }
             self.unsup(sp, "inside on a non-integral value");
             return self.poison(ty);
@@ -4503,7 +4562,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let mut raw = Vec::new();
         let mut arrays: Vec<ValueId> = Vec::new();
-        for it in inside_items(e) {
+        for it in set.iter().copied() {
             // An unpacked array (queue, dynamic, associative) in the set stands for its
             // elements (LRM 11.4.13).
             if it.kind() != EK::ValueRange

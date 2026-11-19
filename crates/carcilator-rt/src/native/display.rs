@@ -88,7 +88,7 @@ fn pat<'s>(ctx: &Context, v: &super::dynv::Value, shape: &'s str) -> Option<(Str
             let eshape = kend.strip_prefix(',')?;
             let aend = skip(eshape)?;
             let mut items = Vec::new();
-            for (k, x) in m {
+            for (k, x) in m.iter() {
                 let (kt, _) = pat(ctx, k, inner)?;
                 let (xt, _) = pat(ctx, x, eshape)?;
                 items.push(format!("{kt}:{xt}"));

@@ -273,6 +273,9 @@ pub enum AggOp {
     DeleteAll,
     /// `delete(i)`
     Delete,
+    /// `args = [v]`: sets the associative array's default, the value a read of a missing key returns
+    /// (the `default:` of an assignment pattern, LRM 7.9.11).
+    SetDefault,
     /// `exists(k)` -> bit
     Exists,
     /// `first(k)`: `args = [k]`, the current value of the key variable. Returns the smallest key,

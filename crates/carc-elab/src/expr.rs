@@ -3727,9 +3727,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             // `'{"a": 1, "b": 2}`: the keyed elements (7.9.11). A `default:` value is a property of
             // the array (read of a missing key) that the container model does not have.
             carc_ir::Type::Assoc { elem, key } => {
-                if e.structured_pattern_default_setter().is_some() {
-                    self.unsup(sp, "associative array literal with a default value");
-                    return self.poison(ty);
+                if let Some(d) = e.structured_pattern_default_setter() {
+                    let v = self.expr(d);
+                    let v = self.fit(v, elem);
+                    let void = self.b.types().void();
+                    self.set_loc(sp);
+                    self.b.emit(
+                        void,
+                        Op::Agg {
+                            op: AggOp::SetDefault,
+                            target: Place::Local(l),
+                            args: vec![v],
+                            with: None,
+                        },
+                    );
                 }
                 for st in e.structured_pattern_index_setters() {
                     let k = self.expr(st.index());

@@ -187,7 +187,7 @@ pub(crate) fn dflt(t: &TypeTable, ty: TypeId, x: bool) -> String {
                 .join(", ")
         ),
         Type::Dynamic { .. } | Type::Queue { .. } => "Value::Array(Vec::new())".into(),
-        Type::Assoc { .. } => "Value::Map(Vec::new())".into(),
+        Type::Assoc { .. } => "Value::Map(Default::default())".into(),
         Type::Chandle => "Value::Bits(BitVec::zero(64))".into(),
         Type::Class(_) | Type::Null => "Value::Handle(None)".into(),
         _ => "Value::Void".into(),

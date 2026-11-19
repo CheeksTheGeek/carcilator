@@ -3770,6 +3770,15 @@ impl<'a, 'b> Em<'a, 'b> {
                 );
                 None
             }
+            AggOp::SetDefault => {
+                let e = self.coerce_to_val(ety, arg(self, 0)?);
+                let _ = write!(
+                    body,
+                    "let nc = dynv::agg_set_default(cur, {e}); {}",
+                    store(self, "nc")
+                );
+                None
+            }
             AggOp::DeleteAll => {
                 let _ = write!(
                     body,

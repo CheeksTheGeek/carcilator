@@ -240,3 +240,8 @@ fn procedural_assign_overrides_procedural_writes_until_deassign() {
 fn clocking_input_sample_precedes_users_of_the_same_event() {
     check("clocking_sample_order.sv");
 }
+
+#[test]
+fn associative_array_literal_default_is_read_for_missing_keys() {
+    check("assoc_default_literal.sv");
+}

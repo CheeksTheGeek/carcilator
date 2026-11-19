@@ -245,3 +245,8 @@ fn clocking_input_sample_precedes_users_of_the_same_event() {
 fn associative_array_literal_default_is_read_for_missing_keys() {
     check("assoc_default_literal.sv");
 }
+
+#[test]
+fn rand_join_ratio_prioritises_short_or_long_sequences() {
+    check("rand_join_ratio.sv");
+}

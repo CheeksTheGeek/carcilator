@@ -1,0 +1,4 @@
+PASS 18.17.5.rand-join-keeps-relative-order
+PASS 18.17.5.rand-join-all-six-interleavings-default
+PASS 18.17.5.rand-join-ratio-0-prefers-short-sequences
+PASS 18.17.5.rand-join-ratio-1-prefers-long-sequences

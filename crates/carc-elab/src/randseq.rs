@@ -667,15 +667,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let (head, done) = (self.b.new_block(), self.b.new_block());
         self.b.jump(head);
         self.b.switch_to(head);
-        let r = self.sys_emit(u32t, SysFn::Urandom, vec![]);
-        let r64 = self.convert(r, u64t);
-        let over = self.b.bin(BinOp::Gt, r64, thr);
-        let (set, after) = (self.b.new_block(), self.b.new_block());
-        self.b.branch(over, set, after);
-        self.b.switch_to(set);
-        self.b.write(Place::Local(repick), t1, WriteKind::Blocking);
-        self.b.jump(after);
-        self.b.switch_to(after);
+        // LRM 18.17.5: every step picks among the lists with a weight that favours the longer
+        // (ratio 1.0) or the shorter (ratio 0.0) remaining sequence. Verilator reads the ratio as the
+        // probability of staying with the last list, which is the opposite end of the scale
+        // (`--verilator-compat` keeps that).
+        let lrm = self.cx.mode.lrm_strict;
+        if lrm {
+            self.b.write(Place::Local(repick), t1, WriteKind::Blocking);
+        } else {
+            let r = self.sys_emit(u32t, SysFn::Urandom, vec![]);
+            let r64 = self.convert(r, u64t);
+            let over = self.b.bin(BinOp::Gt, r64, thr);
+            let (set, after) = (self.b.new_block(), self.b.new_block());
+            self.b.branch(over, set, after);
+            self.b.switch_to(set);
+            self.b.write(Place::Local(repick), t1, WriteKind::Blocking);
+            self.b.jump(after);
+            self.b.switch_to(after);
+        }
 
         let rp = self.b.read(Place::Local(repick), u1);
         let (pick, keep) = (self.b.new_block(), self.b.new_block());
@@ -699,10 +708,71 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.jump(done);
         self.b.switch_to(choose);
         let r2 = self.sys_emit(u32t, SysFn::Urandom, vec![]);
-        let m = self.b.bin(BinOp::Mod, r2, e);
-        let m = self.convert(m, u32t);
-        let pk = self.b.bin(BinOp::Add, one, m);
-        let pk = self.convert(pk, u32t);
+        let pk = if lrm {
+            // weight_i = ratio * n_i + (1 - ratio) * (longest + 1 - n_i), in thousandths; the list
+            // is the one whose cumulative weight first exceeds the draw
+            let w1000 = self.b.konst(real, Const::Real(1000.0));
+            let wr = self.b.emit(
+                real,
+                carc_ir::Op::RealBin(carc_ir::RealBinOp::Mul, weight, w1000),
+            );
+            let half = self.b.konst(real, Const::Real(0.5));
+            let wr = self.b.emit(
+                real,
+                carc_ir::Op::RealBin(carc_ir::RealBinOp::Add, wr, half),
+            );
+            let wi = self.b.emit(u64t, carc_ir::Op::RealToInt(wr));
+            let wi = self.convert(wi, u32t);
+            let k1000 = self.b.uint(32, 1000);
+            let inv = self.b.bin(BinOp::Sub, k1000, wi);
+            let inv = self.convert(inv, u32t);
+            let longest = lists.iter().map(Vec::len).max().unwrap_or(0) as u64 + 1;
+            let top = self.b.uint(32, longest);
+            let mut ws = Vec::new();
+            let mut lives = Vec::new();
+            for l in &nleft {
+                let n = self.b.read(Place::Local(*l), u32t);
+                let live = self.b.bin(BinOp::Ne, n, zero);
+                let live = self.convert(live, u32t);
+                let a = self.b.bin(BinOp::Mul, wi, n);
+                let a = self.convert(a, u32t);
+                let rem = self.b.bin(BinOp::Sub, top, n);
+                let rem = self.convert(rem, u32t);
+                let c = self.b.bin(BinOp::Mul, inv, rem);
+                let c = self.convert(c, u32t);
+                let sum = self.b.bin(BinOp::Add, a, c);
+                let sum = self.convert(sum, u32t);
+                let wt = self.b.bin(BinOp::Mul, live, sum);
+                ws.push(self.convert(wt, u32t));
+                lives.push(live);
+            }
+            let mut total = zero;
+            for wt in &ws {
+                let t = self.b.bin(BinOp::Add, total, *wt);
+                total = self.convert(t, u32t);
+            }
+            let draw = self.b.bin(BinOp::Mod, r2, total);
+            let draw = self.convert(draw, u32t);
+            let mut pk = one;
+            let mut cum = zero;
+            // the pick counts live lists only (as the uniform pick below does)
+            for (wt, live) in ws.iter().zip(&lives).take(ws.len().saturating_sub(1)) {
+                let c = self.b.bin(BinOp::Add, cum, *wt);
+                cum = self.convert(c, u32t);
+                let le = self.b.bin(BinOp::Le, cum, draw);
+                let le = self.convert(le, u32t);
+                let le = self.b.bin(BinOp::Mul, le, *live);
+                let le = self.convert(le, u32t);
+                let p = self.b.bin(BinOp::Add, pk, le);
+                pk = self.convert(p, u32t);
+            }
+            pk
+        } else {
+            let m = self.b.bin(BinOp::Mod, r2, e);
+            let m = self.convert(m, u32t);
+            let pk = self.b.bin(BinOp::Add, one, m);
+            self.convert(pk, u32t)
+        };
         self.b.write(Place::Local(picked), pk, WriteKind::Blocking);
         self.b.write(Place::Local(repick), f1, WriteKind::Blocking);
         self.b.jump(keep);

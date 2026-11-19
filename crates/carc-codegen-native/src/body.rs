@@ -5633,9 +5633,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 let n = self.vn(*n);
                 self.assign(
                     vid,
-                    &format!(
-                        "carcilator_rt::stream::skip(&{a}, {off}u64 + {n}.low_u64())"
-                    ),
+                    &format!("carcilator_rt::stream::skip(&{a}, {off}u64 + {n}.low_u64())"),
                 );
             }
             SysFn::ObjCopy => {

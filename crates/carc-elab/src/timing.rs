@@ -21,12 +21,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             // precision, which makes the global tick finer). The engine rounds to global ticks.
             let (du, dp) = (self.cx.info().time_exp, self.cx.info().time_prec);
             if du >= dp {
-                let k = self.b.konst(t, carc_ir::Const::Real(10f64.powi(i32::from(du - dp))));
+                let k = self
+                    .b
+                    .konst(t, carc_ir::Const::Real(10f64.powi(i32::from(du - dp))));
                 let half = self.b.konst(t, carc_ir::Const::Real(0.5));
-                let scaled = self.b.emit(t, carc_ir::Op::RealBin(carc_ir::RealBinOp::Mul, v, k));
-                let up = self.b.emit(t, carc_ir::Op::RealBin(carc_ir::RealBinOp::Add, scaled, half));
-                let fl = self.b.emit(t, carc_ir::Op::RealUn(carc_ir::RealUnOp::Floor, up));
-                return self.b.emit(t, carc_ir::Op::RealBin(carc_ir::RealBinOp::Div, fl, k));
+                let scaled = self
+                    .b
+                    .emit(t, carc_ir::Op::RealBin(carc_ir::RealBinOp::Mul, v, k));
+                let up = self.b.emit(
+                    t,
+                    carc_ir::Op::RealBin(carc_ir::RealBinOp::Add, scaled, half),
+                );
+                let fl = self
+                    .b
+                    .emit(t, carc_ir::Op::RealUn(carc_ir::RealUnOp::Floor, up));
+                return self
+                    .b
+                    .emit(t, carc_ir::Op::RealBin(carc_ir::RealBinOp::Div, fl, k));
             }
             return v;
         }

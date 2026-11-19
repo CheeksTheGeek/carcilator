@@ -398,9 +398,9 @@ fn static_ref_argument_and_nonlocal_constant_function_are_errors_by_default() {
 
 /// Lane v10-lrmb: rules slang reports (or the elaborator checks) that Verilator accepts are errors
 /// by default and accepted with `--verilator-compat`: a keyed struct pattern that leaves a member
-/// uncovered (10.9.2), a variable on an inout port (23.3.3), an identifier used before its
-/// declaration (6.? / 26.5), an unsized constant in a concatenation (11.4.12) and `===` on a real
-/// (11.3.1). An unknown `pragma` is ignored (22.11).
+/// uncovered (10.9.2), a variable on an inout port (23.3.3), an unsized constant in a
+/// concatenation (11.4.12) and `===` on a real (11.3.1). An unknown `pragma` is ignored (22.11).
+/// (A value used before its declaration stays accepted: see docs/spikes/v10-lrmb.md.)
 #[test]
 fn lrm_round2_front_errors_by_default() {
     let dir = std::env::var_os("TMPDIR")
@@ -419,12 +419,6 @@ fn lrm_round2_front_errors_by_default() {
         (
             "inout.sv",
             "module m(inout a); endmodule\nmodule t; logic v; m u(v); endmodule\n",
-            true,
-            true,
-        ),
-        (
-            "early.sv",
-            "module t; initial $display(\"%0d\", v); int v = 2; endmodule\n",
             true,
             true,
         ),

@@ -3365,11 +3365,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let need = self.b.bin(BinOp::Add, lo, n);
         let dflt = self.b.local("$sw_d", elem);
         let void = self.b.types().void();
-        let (cond, body, exit) = (
-            self.b.new_block(),
-            self.b.new_block(),
-            self.b.new_block(),
-        );
+        let (cond, body, exit) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.b.jump(cond);
         self.b.switch_to(cond);
         let have = self.b.emit(
@@ -3400,11 +3396,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let ctr = self.b.local("$sw_i", int);
         let zero = self.b.sint(32, 0);
         self.b.write(Place::Local(ctr), zero, WriteKind::Blocking);
-        let (cond, body, exit) = (
-            self.b.new_block(),
-            self.b.new_block(),
-            self.b.new_block(),
-        );
+        let (cond, body, exit) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.b.jump(cond);
         self.b.switch_to(cond);
         let i = self.b.read(Place::Local(ctr), int);
@@ -3415,7 +3407,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let v = self.b.read(BodyBuilder::index(Place::Local(tmp), i), elem);
         let at = self.b.bin(BinOp::Add, lo, i);
         let at = self.fit(at, int);
-        self.b.write(BodyBuilder::index(place, at), v, WriteKind::Blocking);
+        self.b
+            .write(BodyBuilder::index(place, at), v, WriteKind::Blocking);
         let one = self.b.sint(32, 1);
         let next = self.b.bin(BinOp::Add, i, one);
         let next = self.fit(next, int);

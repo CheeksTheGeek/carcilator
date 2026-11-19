@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use std::path::PathBuf;
 
-fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
+fn elaborate_src_with(name: &str, src: &str, flags: &[&str]) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -13,11 +13,10 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.sv"));
     std::fs::write(&path, src).unwrap();
-    let opts = carc_options::options::Options::parse(&[
-        "--binary".to_string(),
-        path.display().to_string(),
-    ])
-    .expect("options");
+    let mut args = vec!["--binary".to_string()];
+    args.extend(flags.iter().map(|f| f.to_string()));
+    args.push(path.display().to_string());
+    let opts = carc_options::options::Options::parse(&args).expect("options");
     let mut diag = carc_util::Diag::new_buffered();
     let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
@@ -29,7 +28,11 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
 }
 
 fn same(name: &str, src: &str) -> String {
-    let d = elaborate_src(name, src);
+    same_with(name, src, &[])
+}
+
+fn same_with(name: &str, src: &str, flags: &[&str]) -> String {
+    let d = elaborate_src_with(name, src, flags);
     let want = interp(&d);
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
@@ -771,7 +774,8 @@ endmodule
 /// Verilator drops it (issue #4925, t_tri_struct_packed): nothing crosses it.
 #[test]
 fn struct_variable_on_inout_ports_natively() {
-    let out = same(
+    // variables on inout ports are illegal (23.3.3.3); Verilator accepts them
+    let out = same_with(
         "tri_struct_inout",
         r#"typedef struct {bit x;} u_t;
 typedef struct packed {logic [1:0] y;} p_t;
@@ -792,6 +796,7 @@ module t;
   end
 endmodule
 "#,
+        &["--verilator-compat"],
     );
     assert!(out.starts_with("1 00\n0 00\n"), "{out}");
 }

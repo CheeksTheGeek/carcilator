@@ -524,6 +524,8 @@ fn a_fused_local_does_not_keep_the_unknown_bit_of_the_start_up() {
     // stayed in the bitmap for ever and tier S was never entered (EH2 `G->S 0` over 86 k evaluations). The wide arrays hold undriven
     // slices (X for good), so they are the region.
     STEPS.with(|h| h.set(32));
+    // lane v10-eh1t: with the old entry rule (every cold bit clear), or a stale bit would no longer keep tier S out
+    ENTRY0.with(|h| h.set(true));
     // X initial values (`x0 = false`): the sources are X until the reset; the first attempt comes after it
     EVERY.with(|h| h.set(16));
     let (gs, _, _) = run_tier("tiers_fuse_local", "hot:lw,lid,xx", 0, false);
@@ -544,6 +546,7 @@ fn without_the_local_clean_the_fused_local_reducer_fails() {
     // the same reducer with the old text (`CARC_NO_TIER_LOCAL_CLEAN=1`): the stale bit keeps tier S from being entered
     STEPS.with(|h| h.set(32));
     EVERY.with(|h| h.set(16));
+    ENTRY0.with(|h| h.set(true));
     NO_LOCAL_CLEAN.with(|h| h.set(true));
     let (gs, _, _) = run_tier("tiers_fuse_local", "hot:lw,lid,xx", 0, false);
     assert_eq!(

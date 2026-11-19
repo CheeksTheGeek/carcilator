@@ -449,7 +449,7 @@ fn hot_fn1(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> boo
 
 /// Lane v10-foot: which steps of the comb schedule are hot (read or write a variable of the region), for the cluster cut
 /// (`mincut::segment_typed`: hot steps in clusters of the build's size, cold ones in their own bounds `CARC_TIER_CMIN`/`CARC_TIER_CMAX`,
-/// never mixed). Lane v10-eh1t: default ON under tiers (`CARC_TIER_CLUS=0` off; `CARC_TIER_CLUS_MAXHOT=<percent>` keeps the fixed cut when more of the steps are hot):
+/// never mixed). Lane v10-eh1t: default ON under tiers (`CARC_TIER_CLUS=0` off; `CARC_TIER_CLUS_MAXHOT=<percent>` keeps the fixed cut when more than 25 % of the steps are hot: Vortex mini 47 %, EH1 4 %, EH2 5 %):
 /// EH1 dhry -12 % cycles (`docs/spikes/v10-eh1t.md`); v10-foot measured the 32..64 setting slower on Vortex saxpy. `vars_of(i)` = the variables step `i` reads or writes. `None`: no tiers, no region, or not a design with two-plane variables.
 pub(crate) fn clus_hot(
     n: usize,
@@ -506,7 +506,7 @@ pub(crate) fn clus_hot(
     let max_hot: usize = std::env::var("CARC_TIER_CLUS_MAXHOT")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(100);
+        .unwrap_or(25);
     (h.iter().filter(|x| **x).count() * 100 <= max_hot * h.len().max(1)).then_some(h)
 }
 

@@ -6,7 +6,7 @@ module tiers_entry;
   always #5 clk = ~clk;
   reg [7:0] cnt = 0;
   always @(posedge clk) cnt <= cnt + 8'd1;
-  reg [7:0] dead;
+  reg [7:0] dead = 8'bx;
   wire [7:0] w = dead ^ cnt;
   wire [7:0] y = w + 8'd3;
   wire [7:0] a = cnt * 8'd5;

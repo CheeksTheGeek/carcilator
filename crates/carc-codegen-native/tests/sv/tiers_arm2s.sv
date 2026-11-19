@@ -42,13 +42,19 @@ module tiers_arm2s;
   reg [7:0] g = 0;
   wire [7:0] g_nx = en_a ? g + 8'd1 : g;
   always @(posedge clk) g <= g_nx;
+  // four enable flops with an async reset that only the display reads (direct stores in one arm; the hold select reads the flop itself)
+  reg [7:0] q0 = 0, q1 = 0, q2 = 0, q3 = 0;
+  always @(posedge clk or negedge rst_n) if (!rst_n) q0 <= 8'd0; else q0 <= (cnt[2:0] == 3'd1) ? cnt : q0;
+  always @(posedge clk or negedge rst_n) if (!rst_n) q1 <= 8'd0; else q1 <= (cnt[2:0] == 3'd3) ? cnt + 8'd1 : q1;
+  always @(posedge clk or negedge rst_n) if (!rst_n) q2 <= 8'd0; else q2 <= (cnt[3] & cnt[0]) ? ~cnt : q2;
+  always @(posedge clk or negedge rst_n) if (!rst_n) q3 <= 8'd0; else q3 <= (cnt[1] & ~cnt[0]) ? h : q3;
   initial begin
     #12 rst_n = 1;
     #40 rst_n = 0;
     #7 rst_n = 1;
     repeat (50) begin
       @(negedge clk);
-      $display("%0d h=%b a=%h b=%h c=%h d=%h e=%h f=%h g=%h k=%h m=%h w=%h", cnt, h, a, b, c, d, e, f, g, k, m, w);
+      $display("%0d h=%b a=%h b=%h c=%h d=%h e=%h f=%h g=%h k=%h m=%h w=%h q=%h %h %h %h", cnt, h, a, b, c, d, e, f, g, k, m, w, q0, q1, q2, q3);
     end
     $finish;
   end

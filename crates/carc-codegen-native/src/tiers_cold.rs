@@ -127,10 +127,13 @@ pub(crate) fn arm_fn(
 }
 
 /// Self-wakes left out (`CARC_NATIVE_LOG`).
-pub(crate) static SELF_DROPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(crate) static SELF_DROPPED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 fn ident_at(t: &str, i: usize) -> bool {
-    t.as_bytes().get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    t.as_bytes()
+        .get(i)
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
 }
 
 /// Occurrences of the identifier `name` in `t` (not part of a longer identifier or a field path): start offsets.
@@ -204,7 +207,9 @@ pub(crate) fn hold_only(units: &[String], v: usize) -> bool {
                 let ls = u[..at].rfind('\n').map_or(0, |p| p + 1);
                 let le = at + u[at..].find('\n').unwrap_or(u.len() - at);
                 let line = u[ls..le].trim();
-                if line.starts_with(&format!("let mut {vk}:")) || line.starts_with(&format!("{vk} = s.")) {
+                if line.starts_with(&format!("let mut {vk}:"))
+                    || line.starts_with(&format!("{vk} = s."))
+                {
                     continue;
                 }
                 sel.push(line);
@@ -237,10 +242,14 @@ pub(crate) fn hold_only(units: &[String], v: usize) -> bool {
                 let ls = u[..at].rfind('\n').map_or(0, |p| p + 1);
                 let le = at + u[at..].find('\n').unwrap_or(u.len() - at);
                 let l = u[ls..le].trim();
-                if l.starts_with(&format!("let mut {vr}:")) || l.starts_with(&format!("{vr} = if ")) {
+                if l.starts_with(&format!("let mut {vr}:")) || l.starts_with(&format!("{vr} = if "))
+                {
                     continue;
                 }
-                if l.starts_with("s.") && l.contains(&format!(".{name} = ")) && l.contains(&format!("({vr}) as ")) {
+                if l.starts_with("s.")
+                    && l.contains(&format!(".{name} = "))
+                    && l.contains(&format!("({vr}) as "))
+                {
                     stores += 1;
                     continue;
                 }
@@ -323,7 +332,10 @@ mod tests {
     #[test]
     fn outputs_with_the_same_marks_share_one_test_and_one_set_of_marks() {
         let p = parts(&[("dm", 20, 2), ("cm", 12, 1)]);
-        let o = merged_marks(&[("s.qv1 != bq1".into(), p.clone()), ("s.qv2 != bq2".into(), p)]);
+        let o = merged_marks(&[
+            ("s.qv1 != bq1".into(), p.clone()),
+            ("s.qv2 != bq2".into(), p),
+        ]);
         assert_eq!(
             o,
             "if (s.qv1 != bq1) | (s.qv2 != bq2) { s.dm[20] |= 0x2u64; s.cm[12] |= 0x1u64; }"
@@ -335,9 +347,15 @@ mod tests {
         let a = parts(&[("dm", 3, 1), ("cm", 0, 4)]);
         let b = parts(&[("dm", 3, 2)]);
         let o = merged_marks(&[("x".into(), a), ("y".into(), b)]);
-        assert!(o.contains("s.dm[3] |= (uc0 & 0x1u64) | (uc1 & 0x2u64);"), "{o}");
+        assert!(
+            o.contains("s.dm[3] |= (uc0 & 0x1u64) | (uc1 & 0x2u64);"),
+            "{o}"
+        );
         assert!(o.contains("s.cm[0] |= (uc0 & 0x4u64);"), "{o}");
-        assert!(o.starts_with("let uf0 = (x); let uf1 = (y); if uf0 | uf1 {"), "{o}");
+        assert!(
+            o.starts_with("let uf0 = (x); let uf1 = (y); if uf0 | uf1 {"),
+            "{o}"
+        );
     }
 
     fn unit(extra: &str) -> String {

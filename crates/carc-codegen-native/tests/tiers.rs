@@ -288,7 +288,11 @@ fn cold_arms_in_the_merged_two_state_form_stay_exact() {
     // partial NBA next to a hot arm, X coming and going through `h` (deopts in the middle of an edge, forced switches).
     OUTLINE_ALL.with(|h| h.set(true));
     for region in ["hot:h", "allcold", "rand:4", "hot:h,k", "hot:w"] {
-        route("tiers_arm2s", region, region != "rand:4" && region != "hot:w");
+        route(
+            "tiers_arm2s",
+            region,
+            region != "rand:4" && region != "hot:w",
+        );
         assert!(
             last_source().contains("fn cra0_0_t"),
             "tiers_arm2s ({region}): no outlined cold arm twin"

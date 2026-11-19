@@ -2045,7 +2045,9 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     let plan = PLAN.with(|p| p.borrow_mut().take());
     if std::env::var_os("CARC_ARM2S_DEBUG").is_some() {
         let n = src.matches("_c(s: &mut D").count();
-        let first = src.find("_c(s: &mut D").map(|i| src[i.saturating_sub(40)..i + 20].to_string());
+        let first = src
+            .find("_c(s: &mut D")
+            .map(|i| src[i.saturating_sub(40)..i + 20].to_string());
         eprintln!("arm2s: rewrite sees {n} `_c(s: &mut D`, first {first:?}");
     }
     // lane v10-arm2s: the merged cold forms of the outlined clocked arms (`tiers_cold.rs`) leave the source here, whatever the plan
@@ -2107,7 +2109,17 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 let res = by_name.get(nm).and_then(|it| {
                     let orig = &src[it.start..it.end];
                     let body = subst(orig, plan);
-                    let body = rewire(&body, by_name, src, plan, memo, out, folded, depth + 1, cold);
+                    let body = rewire(
+                        &body,
+                        by_name,
+                        src,
+                        plan,
+                        memo,
+                        out,
+                        folded,
+                        depth + 1,
+                        cold,
+                    );
                     let body = fold(&body, folded);
                     let body = if can_x(&body) {
                         body
@@ -2118,7 +2130,8 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     let body = match cold.get(&format!("{nm}_c")) {
                         Some(c) if body != *orig && !can_x(&body) => {
                             let c = subst(c, plan);
-                            let c = rewire(&c, by_name, src, plan, memo, out, folded, depth + 1, cold);
+                            let c =
+                                rewire(&c, by_name, src, plan, memo, out, folded, depth + 1, cold);
                             let c = fold(&c, folded);
                             if can_x(&c) {
                                 if std::env::var_os("CARC_ARM2S_DEBUG").is_some() {
@@ -2127,7 +2140,11 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                                 body
                             } else {
                                 COLD2S.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                rename_head(&nb_fold(&c, plan, false, folded), &format!("{nm}_c"), nm)
+                                rename_head(
+                                    &nb_fold(&c, plan, false, folded),
+                                    &format!("{nm}_c"),
+                                    nm,
+                                )
                             }
                         }
                         _ => body,

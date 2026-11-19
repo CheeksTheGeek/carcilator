@@ -1390,9 +1390,11 @@ pub(crate) fn describe(st: &Stats) -> String {
         "; plane because: no fast body {}, reads hot {}, array {}, reads WC only {}; plane units writing a hot var {}",
         st.hot.why_nofast, st.hot.why_hot, st.hot.why_arr, st.hot.why_wc, st.hot.plane_writes_hot
     ) + &format!(
-        "; unit guards (CARC_UNIT_GUARD) {} of {} unit records",
+        "; unit guards (CARC_UNIT_GUARD) {} (gated but plain: {:?}) of {} unit records, eligible units by recorded X-free share (none, 0-9 %, .., 100 %) {:?}",
         st.hot.unit_guards,
-        crate::xres::unit_record_count()
+        st.hot.unit_guard_fail,
+        crate::xres::unit_record_count(),
+        st.hot.unit_hist
     ) + &format!(
         "; NBA: {} commit twins, shadow init folded {}, {} checked nb_put sites",
         st.nba_ccm_twins, st.nba_init, st.nbp_sites

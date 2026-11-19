@@ -58,12 +58,14 @@ fn on(k: &str) -> bool {
 }
 
 /// The mode: 0 off; `CARC_FINE=1` range guards on every plane unit with a two-state body, `2` only on units whose ranges the
-/// recording leaves clear (a well predicted guard), `3` no guards (only the read-back is dropped from the classification).
+/// recording leaves clear (a well predicted guard), `3` no guards (only the read-back is dropped from the classification),
+/// `4` the read-back fix and range guards on the units `CARC_UNIT_GUARD` selects only.
 pub(crate) fn mode() -> u8 {
     match std::env::var("CARC_FINE").as_deref() {
         Ok("1") => 1,
         Ok("2") => 2,
         Ok("3") => 3,
+        Ok("4") => 4,
         _ => 0,
     }
 }

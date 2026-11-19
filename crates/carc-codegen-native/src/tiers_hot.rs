@@ -46,6 +46,10 @@ pub(crate) struct HotStats {
     pub(crate) why_wc: usize,
     /// plane units given the range guard by `CARC_UNIT_GUARD`
     pub(crate) unit_guards: usize,
+    /// gated units left plain: [no guard terms, empty guard, no two-state body]
+    pub(crate) unit_guard_fail: [usize; 3],
+    /// guard-eligible plane units by recorded X-free share: [no record, 0-9 %, 10-19 %, .., 90-99 %, 100 %]
+    pub(crate) unit_hist: [usize; 12],
     pub(crate) why_arr: usize,
     pub(crate) plane_writes_hot: usize,
     pub(crate) direct_twins: usize,
@@ -1011,12 +1015,17 @@ fn xseq(
             let hot_or_wc =
                 |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
             let gated = unit_guarded(u_name);
-            let fine = crate::tiers_fine::enabled() || gated;
+            let fine = matches!(crate::tiers_fine::mode(), 1 | 2) || gated;
             let census = crate::tiers_fine::census();
             let arrs_hit = u
                 .arrs
                 .iter()
                 .any(|v| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v));
+            if !u.mono && u.fast_ok && !arrs_hit && u.reads.iter().any(hot_or_wc) {
+                let b = crate::xres::unit_clean_pct(u_name)
+                    .map_or(0, |c| 1 + (c as usize / 10).min(10));
+                st.unit_hist[b] += 1;
+            }
             // lane v10-fine: the guard of a plane unit with a two-state body tests the bits it reads (and drops the read-back of
             // its own stores); `CARC_TIER_DUAL=1` (v10-tiers2) tests the whole variables
             let fine_reads = if fine || census {
@@ -1028,12 +1037,12 @@ fn xseq(
                 let mut terms = Vec::new();
                 for r in fine_reads.iter().filter(|r| hot_or_wc(&r.id)) {
                     let w = crate::tiers_fine::width_of(r.id);
-                    terms.push(crate::tiers_fine::term(
-                        r,
-                        p.wide.contains(&r.id),
-                        w,
-                        whole,
-                    )?);
+                    let wide = p.wide.contains(&r.id);
+                    // a read whose bit range cannot be tested on its own (storage type unknown, ..) tests the whole variable
+                    terms.push(
+                        crate::tiers_fine::term(r, wide, w, whole)
+                            .or_else(|| crate::tiers_fine::term(r, wide, w, true))?,
+                    );
                 }
                 Some(terms)
             };
@@ -1059,7 +1068,20 @@ fn xseq(
                             terms.join(" || ")
                         )
                     }
-                    _ => format!("{tn}(s);"),
+                    (g, f) => {
+                        if gated {
+                            // why a gated unit stays plain: [no guard terms, empty guard, no two-state body]
+                            let k = if g.is_none() {
+                                0
+                            } else if f.is_none() {
+                                2
+                            } else {
+                                1
+                            };
+                            st.unit_guard_fail[k] += 1;
+                        }
+                        format!("{tn}(s);")
+                    }
                 }
             } else if dual && !fine {
                 let mut seen: HashSet<u32> = HashSet::new();

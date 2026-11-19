@@ -520,6 +520,31 @@ impl<'d> Interp<'d> {
                     *w,
                 )
             }
+            SysFn::StreamArrN { off, w } => {
+                let s = match ids.first().map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => carcilator_rt::stream::new(),
+                };
+                let n = match ids.get(1).map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Bits(b)) => b.low_u64(),
+                    _ => 0,
+                };
+                nest_value(
+                    &carcilator_rt::stream::array_n(&s, u64::from(*off), *w, n),
+                    *w,
+                )
+            }
+            SysFn::StreamSkip { off } => {
+                let s = match ids.first().map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => carcilator_rt::stream::new(),
+                };
+                let n = match ids.get(1).map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Bits(b)) => b.low_u64(),
+                    _ => 0,
+                };
+                Value::Str(carcilator_rt::stream::skip(&s, u64::from(*off) + n))
+            }
             SysFn::ObjCopy => match ids.first().map(|v| &fr.vals[v.index()]) {
                 Some(Value::Handle(Some(o))) => {
                     let fields = o.fields.borrow().clone();

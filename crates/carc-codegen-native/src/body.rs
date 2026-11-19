@@ -5594,6 +5594,32 @@ for (ma{n}, mv{n}) in fa{n} {{",
                     ),
                 );
             }
+            SysFn::StreamArrN { off, w } => {
+                let (Some(a), Some(n)) = (vals.first(), vals.get(1)) else {
+                    return unsup("stream_arr_n operands");
+                };
+                let a = self.str_bytes(*a)?;
+                let n = self.vn(*n);
+                self.assign(
+                    vid,
+                    &format!(
+                        "carcilator_rt::stream::array_n_native(&{a}, {off}u64, {w}u32, {n}.low_u64())"
+                    ),
+                );
+            }
+            SysFn::StreamSkip { off } => {
+                let (Some(a), Some(n)) = (vals.first(), vals.get(1)) else {
+                    return unsup("stream_skip operands");
+                };
+                let a = self.str_bytes(*a)?;
+                let n = self.vn(*n);
+                self.assign(
+                    vid,
+                    &format!(
+                        "carcilator_rt::stream::skip(&{a}, {off}u64 + {n}.low_u64())"
+                    ),
+                );
+            }
             SysFn::ObjCopy => {
                 let Some(a) = vals.first() else {
                     return unsup("obj_copy operand");

@@ -294,6 +294,18 @@ module r_11_4_14_4_streaming_with_unpack;
     `CHK("11.4.14.4-streaming-with-unpack", head == 1 && q.size() == 3 && q[0] == 2 && q[1] == 3 && q[2] == 4 && tail == 5)
   end
 endmodule
+//@rule 11.4.14.4-streaming-with-unpack-offset
+module r_11_4_14_4_streaming_with_unpack_offset;
+  byte q [$] = '{9, 9}; byte p [$] = '{7, 7, 7, 7}; byte stream [$] = '{1, 2, 3, 4, 5}; byte tail, t2;
+  initial begin
+    // the range starts at 1 (the array grows to 4, element 0 is kept); the next operand follows the range
+    {>>byte{q with [1 +: 3], tail}} = stream;
+    `CHK("11.4.14.4-streaming-with-unpack-offset/plus", q.size() == 4 && q[0] == 9 && q[1] == 1 && q[2] == 2 && q[3] == 3 && tail == 4)
+    // `[3 -: 2]` is elements 2 and 3; the others keep their values
+    {>>byte{p with [3 -: 2], t2}} = stream;
+    `CHK("11.4.14.4-streaming-with-unpack-offset/minus", p.size() == 4 && p[0] == 7 && p[1] == 7 && p[2] == 1 && p[3] == 2 && t2 == 3)
+  end
+endmodule
 //@rule 11.3.1-shortreal-arith-real-lhs
 module r_11_3_1_shortreal_arith_real_lhs;
   shortreal sx = 3.3, sy = 3.3; real z, z3;

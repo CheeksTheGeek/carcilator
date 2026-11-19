@@ -105,6 +105,31 @@ pub fn to_bytes(s: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// The stream without its first `n` bits (empty when `n` reaches the end).
+pub fn skip(s: &[u8], n: u64) -> Vec<u8> {
+    let mut out = new();
+    for i in n..len(s) {
+        push_bit(&mut out, bit(s, i));
+    }
+    out
+}
+
+/// `count` elements of `w` bits from bit `off` as a flat array (zero past the end of the stream);
+/// a `count` beyond what the stream could hold by a wide margin is cut (a corrupt `with` range).
+pub fn array_n(s: &[u8], off: u64, w: u32, count: u64) -> Nest {
+    let count = count.min(1 << 26);
+    Nest::Arr(
+        (0..count)
+            .map(|i| Nest::Leaf(take(s, off + i * u64::from(w), w)))
+            .collect(),
+    )
+}
+
+/// [`array_n`] as a generated-code value.
+pub fn array_n_native(s: &[u8], off: u64, w: u32, count: u64) -> crate::native::dynv::Value {
+    nest_native(&array_n(s, off, w, count), w)
+}
+
 /// A nested array of leaf values (little-endian words), see [`nest`].
 pub enum Nest {
     Leaf(Vec<u64>),

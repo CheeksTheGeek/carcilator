@@ -3087,7 +3087,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             };
             self.queue_stack.pop();
             self.set_loc(sp);
-            return Some(self.b.emit(
+            let sliced = self.b.emit(
                 bty,
                 Op::Agg {
                     op: carc_ir::AggOp::Slice,
@@ -3095,7 +3095,50 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     args: vec![lo, hi],
                     with: None,
                 },
-            ));
+            );
+            // 11.4.14.4 / Table 7-1: the slice clamps to the array, but the stream carries
+            // `hi - lo + 1` elements; the ones past the end are nonexistent-entry values.
+            let (carc_ir::Type::Queue { elem, .. } | carc_ir::Type::Dynamic { elem }) =
+                self.b.types().get(bty).clone()
+            else {
+                return Some(sliced);
+            };
+            let res = self.b.local("$sw", bty);
+            self.b.write(Place::Local(res), sliced, WriteKind::Blocking);
+            let dflt = self.b.local("$sw_d", elem);
+            let one = self.b.sint(32, 1);
+            let span = self.b.bin(BinOp::Sub, hi, lo);
+            let want = self.b.bin(BinOp::Add, span, one);
+            let (cond_blk, body_blk, exit) =
+                (self.b.new_block(), self.b.new_block(), self.b.new_block());
+            self.b.jump(cond_blk);
+            self.b.switch_to(cond_blk);
+            let have = self.b.emit(
+                int,
+                Op::Agg {
+                    op: carc_ir::AggOp::Size,
+                    target: Place::Local(res),
+                    args: vec![],
+                    with: None,
+                },
+            );
+            let lt = self.b.bin(BinOp::Lt, have, want);
+            self.b.branch(lt, body_blk, exit);
+            self.b.switch_to(body_blk);
+            let d = self.b.read(Place::Local(dflt), elem);
+            let void = self.b.types().void();
+            self.b.emit(
+                void,
+                Op::Agg {
+                    op: carc_ir::AggOp::PushBack,
+                    target: Place::Local(res),
+                    args: vec![d],
+                    with: None,
+                },
+            );
+            self.b.jump(cond_blk);
+            self.b.switch_to(exit);
+            return Some(self.b.read(Place::Local(res), bty));
         }
         if w.kind() == EK::RangeSelect
             && let Some(wt) = w.expr_type()
@@ -3190,9 +3233,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let mut off = 0u32;
         for st in lhs.streams() {
-            if st.with_expr().is_some() {
-                self.unsup(sp, "streaming with an array slice");
-                return self.poison(ty);
+            if let Some(w) = st.with_expr() {
+                let Some((place, pty)) = self.place(st.operand()) else {
+                    return self.poison(ty);
+                };
+                if !self.stream_with_target(&mut s, &mut off, place, pty, w, sp) {
+                    self.unsup(sp, "streaming with an array slice of this form");
+                    return self.poison(ty);
+                }
+                continue;
             }
             let Some((place, pty)) = self.place(st.operand()) else {
                 return self.poison(ty);
@@ -3244,6 +3293,146 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return None;
         }
         Some(self.b.read(Place::Local(tmp), ty))
+    }
+
+    /// `{>>{.., q with [lo +: n], ..}} = stream` (11.4.14.4): `n` elements of the queue or dynamic
+    /// array `q` are unpacked at `lo` (the array grows to hold them, the rest is untouched) and
+    /// the operands after it continue at the next bit, a run-time position: the stream is cut
+    /// there (`StreamSkip`) so later offsets stay constants of the shorter stream.
+    fn stream_with_target(
+        &mut self,
+        s: &mut ValueId,
+        off: &mut u32,
+        place: Place,
+        pty: TypeId,
+        w: Expression<'d>,
+        sp: SourceSpan,
+    ) -> bool {
+        use carc_ir::{AggOp, Type};
+        let (Type::Queue { elem, .. } | Type::Dynamic { elem }) = self.b.types().get(pty).clone()
+        else {
+            return false;
+        };
+        let Some((ew, dims)) = self.stream_shape(pty) else {
+            return false;
+        };
+        if dims.len() != 1 {
+            return false;
+        }
+        let int = self.b.types().bits(32, true, false);
+        let u64t = self.b.types().bits(64, false, false);
+        self.queue_stack.push(place.clone());
+        let bounds = if w.kind() == EK::RangeSelect {
+            match (w.range_left(), w.range_right()) {
+                (Some(l), Some(r)) => {
+                    let (l, r) = (self.expr(l), self.expr(r));
+                    let (l, r) = (self.convert(l, int), self.convert(r, int));
+                    let one = self.b.sint(32, 1);
+                    Some(match w.range_selection_kind().unwrap_or(0) {
+                        1 => (l, r),
+                        2 => {
+                            let d = self.b.bin(BinOp::Sub, l, r);
+                            (self.b.bin(BinOp::Add, d, one), r)
+                        }
+                        _ => {
+                            let d = self.b.bin(BinOp::Sub, r, l);
+                            (l, self.b.bin(BinOp::Add, d, one))
+                        }
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            w.selector().map(|i| {
+                let i = self.expr(i);
+                (self.convert(i, int), self.b.sint(32, 1))
+            })
+        };
+        self.queue_stack.pop();
+        let Some((lo, n)) = bounds else {
+            return false;
+        };
+        self.set_loc(sp);
+        let n64 = self.convert(n, u64t);
+        let arr = self.sys_emit(
+            pty,
+            carc_ir::SysFn::StreamArrN { off: *off, w: ew },
+            vec![carc_ir::Arg::Val(*s), carc_ir::Arg::Val(n64)],
+        );
+        let tmp = self.b.local("$sw_arr", pty);
+        self.b.write(Place::Local(tmp), arr, WriteKind::Blocking);
+        // grow the target to `lo + n` elements
+        let need = self.b.bin(BinOp::Add, lo, n);
+        let dflt = self.b.local("$sw_d", elem);
+        let void = self.b.types().void();
+        let (cond, body, exit) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        self.b.jump(cond);
+        self.b.switch_to(cond);
+        let have = self.b.emit(
+            int,
+            Op::Agg {
+                op: AggOp::Size,
+                target: place.clone(),
+                args: vec![],
+                with: None,
+            },
+        );
+        let lt = self.b.bin(BinOp::Lt, have, need);
+        self.b.branch(lt, body, exit);
+        self.b.switch_to(body);
+        let d = self.b.read(Place::Local(dflt), elem);
+        self.b.emit(
+            void,
+            Op::Agg {
+                op: AggOp::PushBack,
+                target: place.clone(),
+                args: vec![d],
+                with: None,
+            },
+        );
+        self.b.jump(cond);
+        self.b.switch_to(exit);
+        // copy the unpacked elements to `lo ..`
+        let ctr = self.b.local("$sw_i", int);
+        let zero = self.b.sint(32, 0);
+        self.b.write(Place::Local(ctr), zero, WriteKind::Blocking);
+        let (cond, body, exit) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        self.b.jump(cond);
+        self.b.switch_to(cond);
+        let i = self.b.read(Place::Local(ctr), int);
+        let lt = self.b.bin(BinOp::Lt, i, n);
+        self.b.branch(lt, body, exit);
+        self.b.switch_to(body);
+        let i = self.b.read(Place::Local(ctr), int);
+        let v = self.b.read(BodyBuilder::index(Place::Local(tmp), i), elem);
+        let at = self.b.bin(BinOp::Add, lo, i);
+        let at = self.fit(at, int);
+        self.b.write(BodyBuilder::index(place, at), v, WriteKind::Blocking);
+        let one = self.b.sint(32, 1);
+        let next = self.b.bin(BinOp::Add, i, one);
+        let next = self.fit(next, int);
+        self.b.write(Place::Local(ctr), next, WriteKind::Blocking);
+        self.b.jump(cond);
+        self.b.switch_to(exit);
+        // the operands after this one start `n * ew` bits further on
+        let wv = self.b.uint(64, u64::from(ew));
+        let bits = self.b.bin(BinOp::Mul, n64, wv);
+        let stt = self.b.types().string();
+        *s = self.sys_emit(
+            stt,
+            carc_ir::SysFn::StreamSkip { off: *off },
+            vec![carc_ir::Arg::Val(*s), carc_ir::Arg::Val(bits)],
+        );
+        *off = 0;
+        true
     }
 
     fn stream_target(

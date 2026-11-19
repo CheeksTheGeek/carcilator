@@ -258,7 +258,8 @@ fn expr_codes(decl: &str, rhs: &str) -> Vec<String> {
     codes(&lint(
         "cc",
         &src,
-        "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN -Wno-WIDTH",
+        // LRM 11.4.12 makes an unsized concat operand an error by default; Verilator's warning is the compat behaviour
+        "--verilator-compat -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN -Wno-WIDTH",
     ))
 }
 

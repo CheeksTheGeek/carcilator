@@ -79,12 +79,30 @@ pub(crate) struct Lib {
     pub deps: Vec<usize>,
 }
 
-/// [`BIG_FN_BYTES`], or `CARC_BIG_FN_BYTES`.
-fn big_fn_bytes() -> usize {
+/// A design of at least this much generated source (NVDLA at the LRM default: 1.98 GB; two-state: 462 MB) is built with the lower
+/// [`BIG_FN_BYTES_GIANT`]: its build time is the rustc time of the slowest crates, not the speed of its hot code.
+pub(crate) const GIANT_DESIGN_BYTES: usize = 256 << 20;
+
+/// [`BIG_FN_BYTES`] for a [`GIANT_DESIGN_BYTES`] design. NVDLA four-state, instrumented step at -O2: the crate of a 300 KB function
+/// (`n_c96`) took more than 25 minutes and 6 GB, its neighbour with a 284 KB one more than 14 minutes, at -O1 the same crate
+/// 35 s (docs/spikes/v10-big.md); 222 KB crates took 8 minutes and more.
+pub(crate) const BIG_FN_BYTES_GIANT: usize = 128 << 10;
+
+/// [`BIG_FN_BYTES`] (or [`BIG_FN_BYTES_GIANT`] for a design of `total` bytes of generated items), or `CARC_BIG_FN_BYTES`.
+fn big_fn_bytes(total: usize) -> usize {
     std::env::var("CARC_BIG_FN_BYTES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(BIG_FN_BYTES)
+        .unwrap_or(if total
+            >= std::env::var("CARC_GIANT_DESIGN_BYTES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(GIANT_DESIGN_BYTES)
+        {
+            BIG_FN_BYTES_GIANT
+        } else {
+            BIG_FN_BYTES
+        })
 }
 
 /// The crate is built at the huge-function opt-level (0): start-up code, or a function over
@@ -1224,6 +1242,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         );
     }
     let mut libs = Vec::new();
+    let big_min = big_fn_bytes(nodes.iter().map(|n| n.text.len()).sum());
     let semi: HashMap<usize, &str> = HashMap::new();
     let crate_name = |k: usize| format!("{prefix}_c{k}");
     // `CARC_GLOB_USE=1`: import every dependency crate with a glob (the old form). Otherwise a crate
@@ -1344,7 +1363,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             && gs.iter().any(|&g| {
                 gnodes[g as usize].iter().any(|&i| {
                     matches!(nodes[i].kind, Kind::Fn | Kind::Impl)
-                        && nodes[i].text.len() >= big_fn_bytes()
+                        && nodes[i].text.len() >= big_min
                 })
             });
         libs.push(Lib {
@@ -2359,6 +2378,43 @@ mod tests {
         let off = split(&src, "t", 20_000, 100_000).expect("split");
         unsafe { std::env::remove_var("CARC_NO_BIG_OPT") };
         assert!(off.libs.iter().all(|l| !l.big));
+    }
+
+    /// A giant design (`CARC_GIANT_DESIGN_BYTES`, default 256 MB of generated items) flags the crate of a function of 128 KB, not
+    /// only one of 384 KB (NVDLA four-state: a 300 KB function took 25 minutes at -O2 and 35 s at -O1); an ordinary design keeps
+    /// the 384 KB rule.
+    #[test]
+    fn a_giant_design_flags_a_crate_with_a_mid_sized_function() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from("#![allow(unused)]\npub struct W { pub a: u64 }\n");
+        for i in 0..40 {
+            src.push_str(&format!("pub fn small{i}(w: &mut W) {{ w.a += {i}; }}\n"));
+        }
+        src.push_str("pub fn mid(w: &mut W) {\n");
+        for i in 0..2800 {
+            src.push_str(&format!(
+                "  w.a = w.a.wrapping_mul({}).wrapping_add({i});\n",
+                i | 1
+            ));
+        }
+        src.push_str("}\nfn main() { let mut w = W { a: 1 }; mid(&mut w); }\n");
+        assert!(src.len() > BIG_FN_BYTES_GIANT && src.len() < BIG_FN_BYTES, "{}", src.len());
+        let flags = |s: &str| -> usize {
+            split(s, "t", 20_000, 100_000)
+                .expect("split")
+                .libs
+                .iter()
+                .filter(|l| l.big)
+                .count()
+        };
+        assert_eq!(flags(&src), 0);
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_GIANT_DESIGN_BYTES", "1000") };
+        let giant = flags(&src);
+        unsafe { std::env::remove_var("CARC_GIANT_DESIGN_BYTES") };
+        assert_eq!(giant, 1);
     }
 
     /// The constructor of the state struct (an `impl` of a megabyte or more: XiangShan four-state, 17 MB, 354 s at -O1 and

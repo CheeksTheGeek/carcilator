@@ -1120,6 +1120,7 @@ pub(crate) fn build_class<'d>(
         proc_item: false,
         checker_reach: None,
         arm: None,
+        arm_flush: None,
         checker_inst: None,
         defdis_cache: Default::default(),
         ptv: Vec::new(),

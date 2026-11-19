@@ -165,11 +165,13 @@ build-error text per probe and the first compiler error of each `d*` design).
 |---|---|---|---|
 | 14 | Clocking blocks | 113 | 105 / 0 / 1 / 5 / 2 |
 | 15 | Interprocess synchronization (semaphore, mailbox, event) | 121 | 115 / 0 / 0 / 3 / 3 |
-| 16 | Assertions | 213 | 146 / 0 / 3 / 61 / 3 |
-| 17 | Checkers | 70 | 59 / 2 / 3 / 4 / 2 |
+| 16 | Assertions | 235 | 214 / 15 / 0 / 3 / 3 |
+| 17 | Checkers | 72 | 68 / 2 / 0 / 0 / 2 |
 | 18 | Constrained random | 198 | 148 / 0 / 17 / 31 / 2 |
 | 19 | Functional coverage | 122 | 77 / 0 / 13 / 30 / 2 |
-| **all** | | **837** | **650 / 2 / 37 / 134 / 14** |
+| **all** | | **861** | **727 / 17 / 31 / 72 / 14** |
+
+Rows 16 and 17 are recounted from `ch16.tsv` / `ch17.tsv` by lane v10-sva (they were stale: the maps had been hand-updated by lanes v9-lrm16* and v10-sva; see `docs/spikes/v10-sva.md`). Both engines agree on every row of chapters 16 and 17.
 
 `untested` rows are rules with no probe yet (listed, not hidden): deep multiclock/local-variable-flow rules in 16, the
 assume-based checker randomization in 17.

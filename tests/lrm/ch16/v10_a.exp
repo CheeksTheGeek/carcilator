@@ -1,0 +1,20 @@
+# probe const_cap
+PASS 16.14.6.1.const-cast-both-uses
+PASS 16.14.6.1.automatic-saved-value
+PASS 16.14.6.1.static-sampled-in-preponed
+# probe static_local
+PASS 16.14.6.1.static-local-sampled-in-preponed
+# probe a7_persist
+PASS 16.14.6.1.matured-instance-survives-activation-condition
+# probe a9_a10
+PASS 16.14.6.1.if-en-current-value
+PASS 16.14.6.1.if-sampled-en-one-step-later
+# probe flush_comb
+PASS 16.14.6.2.always_comb-flush-no-glitch-failure
+PASS 16.14.6.2.always_comb-final-instance-passes
+# probe disable_one
+PASS 16.14.6.4.disable-assertion-clears-pending
+PASS 16.14.6.4.undisabled-instance-matures
+# probe disable_block
+PASS 16.14.6.4.disable-outermost-flushes-queue
+PASS 16.14.6.4.later-instance-unaffected

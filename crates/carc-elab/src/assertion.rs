@@ -1298,13 +1298,48 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 self.clocking_event(ci)
             });
             if let Some(ev) = ev {
-                let bit = self.b.types().bits(1, false, false);
-                let arm = self.cx.samp.alloc("__Vassert_arm".to_string(), bit, None);
-                let one = self.b.uint(1, 1);
+                let u32t = self.b.types().bits(32, false, false);
+                let u64t = self.b.types().bits(64, false, false);
+                let arm = self.cx.samp.alloc("__Vassert_arm".to_string(), u32t, None);
+                let one = self.b.uint(32, 1);
                 self.b.write(Place::Var(arm), one, WriteKind::Blocking);
+                // 16.14.6.2: remember when (and in which run of the process) the instance was
+                // queued; a later run in the same time step flushes it.
+                let flush = if let Some(ep) = self.proc_epoch {
+                    let at = self
+                        .cx
+                        .samp
+                        .alloc("__Vassert_arm_t".to_string(), u64t, None);
+                    let run = self
+                        .cx
+                        .samp
+                        .alloc("__Vassert_arm_run".to_string(), u32t, None);
+                    let now = self.sys_emit(u64t, carc_ir::SysFn::Time, vec![]);
+                    self.b.write(Place::Var(at), now, WriteKind::Blocking);
+                    let e = self.b.read(Place::Var(ep), u32t);
+                    self.b.write(Place::Var(run), e, WriteKind::Blocking);
+                    // `disable <label or outermost block>` clears the pending instance (16.14.6.4).
+                    let blocks: Vec<_> = self.named_blocks.iter().map(|b| b.0.clone()).collect();
+                    let mut targets = Vec::new();
+                    if let Some(f) = blocks.first() {
+                        targets.push(f.clone());
+                    }
+                    if blocks.len() > 1
+                        && let Some(l) = blocks.last()
+                    {
+                        targets.push(l.clone());
+                    }
+                    for blk in targets {
+                        self.cx.deferred_labels.entry(blk).or_default().push(arm);
+                    }
+                    Some((at, run, ep))
+                } else {
+                    None
+                };
                 self.cx.hoisted.push(crate::expr::Hoisted {
                     stmt: s,
                     arm,
+                    flush,
                     clock: ev,
                 });
                 return;
@@ -1489,10 +1524,25 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // A hoisted procedural assertion starts its attempt at the first tick after the statement
         // was reached.
         if let Some(a) = self.cx.arm {
-            let armed = self.b.read(Place::Var(a), bt);
+            let u32t = self.b.types().bits(32, false, false);
+            let av = self.b.read(Place::Var(a), u32t);
+            let zero = self.b.uint(32, 0);
+            let mut armed = self.b.bin(BinOp::Ne, av, zero);
+            if let Some((at, run, ep)) = self.cx.arm_flush {
+                // Flushed: queued in this time step by an earlier run of the process.
+                let u64t = self.b.types().bits(64, false, false);
+                let t0 = self.b.read(Place::Var(at), u64t);
+                let now = self.sys_emit(u64t, carc_ir::SysFn::Time, vec![]);
+                let same = self.b.bin(BinOp::Eq, t0, now);
+                let r0 = self.b.read(Place::Var(run), u32t);
+                let r1 = self.b.read(Place::Var(ep), u32t);
+                let older = self.b.bin(BinOp::Ne, r0, r1);
+                let flushed = self.b.bin(BinOp::LogAnd, same, older);
+                let keep = self.b.un(UnOp::LogNot, flushed);
+                armed = self.b.bin(BinOp::LogAnd, armed, keep);
+            }
             start_on = self.b.bin(BinOp::LogAnd, start_on, armed);
-            let z = self.b.uint(1, 0);
-            self.b.write(Place::Var(a), z, WriteKind::Blocking);
+            self.b.write(Place::Var(a), zero, WriteKind::Blocking);
         }
 
         let (off, on, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());

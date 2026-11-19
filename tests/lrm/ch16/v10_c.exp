@@ -1,0 +1,25 @@
+# probe nonvacuous
+PASS 16.14.8.h-overlapped-implication
+PASS 16.14.8.g-if-without-else
+PASS 16.14.8.g-if-else
+PASS 16.14.8.d-not-nonvacuous-iff-operand
+PASS 16.14.8.f-and-either-operand
+PASS 16.14.8.e-or-either-operand
+PASS 16.14.8.h-nonoverlapped-implication
+PASS 16.14.8.l-nexttime
+PASS 16.14.8.a-sequence-always-nonvacuous
+# probe finite_end
+PASS 16.12.21.s_until-fails-at-end
+PASS 16.12.21.s_eventually-fails-at-end
+PASS 16.12.21.s_nexttime-fails-at-end
+PASS 16.12.21.s_always-window-fails-at-end
+PASS 16.12.21.weak-operators-hold-at-end
+# probe severity
+PASS 16.3.severity-pass-message
+PASS 16.3.severity-fail-message
+# probe dynarray
+PASS 16.6.sampled-dynamic-array-element
+PASS 16.6.sampled-queue-element
+# probe free_assume
+PASS 17.7.2.assume-equal-constant-constrains-free-variable
+PASS 17.7.2.assume-range-constrains-free-variable

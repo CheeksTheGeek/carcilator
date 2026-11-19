@@ -168,8 +168,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// else 1'b0.
     pub(crate) fn inferred_disable(&mut self) -> ValueId {
         let trees = self.cx.design.syntax_trees();
-        let inst = self.cx.checker_inst;
-        let anchor = self.cur_assert;
+        // Inside the default actual of a checker formal the condition is the one of the scope the
+        // checker is instantiated in: climb one instance per nesting level.
+        let depth = self.dis_depth;
+        let mut inst = self.cx.checker_inst;
+        for _ in 1..depth {
+            inst = inst.and_then(enclosing_instance);
+        }
+        let anchor = if depth == 0 { self.cur_assert } else { None };
+        if depth > 0 && inst.is_none() {
+            return self.b.uint(1, 0);
+        }
         let text = crate::defdis::text_for(
             &trees,
             &mut self.cx.defdis_cache,
@@ -179,7 +188,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let names = crate::defdis::name_lookup(self);
         let d = text.and_then(|t| crate::defdis::parse(&t, &names));
         match d {
-            Some(d) => self.dis_value(&d),
+            Some(d) => {
+                self.dis_depth += 1;
+                let v = self.dis_value(&d);
+                self.dis_depth -= 1;
+                v
+            }
             None => self.b.uint(1, 0),
         }
     }
@@ -339,6 +353,57 @@ fn assigned_symbols(items: &[Item<'_>]) -> std::collections::HashSet<sv_lang::Sy
     out
 }
 
+/// The boolean of every `assume property (@clk expr)` of the definition whose property is a plain
+/// expression, with the checker procedure it sits in: the constraints on the free variables
+/// (17.7.2, rejection-sampled by `free_var_process`).
+fn assume_constraints<'d>(items: &[Item<'d>]) -> Vec<(SSym<'d>, sv_lang::Expression<'d>)> {
+    use sv_lang_kinds::StatementKind as SK;
+    let mut out = Vec::new();
+    for it in items {
+        let Item::Proc(p) = it else { continue };
+        let Some(body) = p.body() else { continue };
+        let mut stack = vec![body];
+        while let Some(s) = stack.pop() {
+            if s.kind() == SK::ConcurrentAssertion
+                && s.assertion_kind() == Some(sv_lang::AssertionKind::Assume)
+            {
+                let mut node = s.as_sem_node().children().first().copied();
+                while let Some(n) = node {
+                    let Some(a) = n.as_assertion_expr() else {
+                        break;
+                    };
+                    let kids = a.children();
+                    match a.kind() {
+                        sv_lang_kinds::AssertionExprKind::Clocking
+                        | sv_lang_kinds::AssertionExprKind::DisableIff
+                            if kids.len() == 2 =>
+                        {
+                            node = Some(kids[1]);
+                        }
+                        sv_lang_kinds::AssertionExprKind::Simple => {
+                            if let Some(e) = kids.first().and_then(|k| k.as_expression())
+                                && e.kind() != sv_lang_kinds::ExpressionKind::AssertionInstance
+                            {
+                                out.push((*p, e));
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+                continue;
+            }
+            stack.extend(
+                s.as_sem_node()
+                    .children()
+                    .into_iter()
+                    .filter_map(|c| c.as_statement()),
+            );
+        }
+    }
+    out
+}
+
 /// The process that gives every active, non-constant free variable a new random value before the
 /// events of each time step (17.7.2: an implicit assume set clock event in every time step).
 /// The first time step keeps the initial value of a variable that has one.
@@ -369,17 +434,87 @@ pub(crate) fn free_var_process<'d>(
     }
     vars.sort_by_key(|(v, _, _)| v.index());
     let bit = types.bits(1, false, false);
+    let u32t = types.bits(32, false, false);
     let started = cx.samp.alloc("__Vfree_started".to_string(), bit, None);
+    let tries = cx.samp.alloc("__Vfree_tries".to_string(), u32t, None);
+    let constraints = assume_constraints(&cx.info().items);
     let mut lw = Lower::new(cx, BodyBuilder::new(types));
     let st = lw.b.read(Place::Var(started), bit);
     let (run, done) = (lw.b.new_block(), lw.b.new_block());
     // Variables with an initial value keep it in the first time step only.
     lw.b.branch(st, run, done);
     lw.b.switch_to(run);
-    for (v, ty, _) in &vars {
-        if let Some(r) = lw.random_bits(*ty) {
-            lw.b.write(Place::Var(*v), r, WriteKind::Blocking);
+    // `v == constant` assumptions fix the variable; every other assumption is met by drawing again
+    // (rejection sampling, 64 draws).
+    let mut fixed: Vec<VarId> = Vec::new();
+    let mut checks: Vec<(SSym<'d>, sv_lang::Expression<'d>)> = Vec::new();
+    for (p, e) in &constraints {
+        let sides = (e.kind() == sv_lang_kinds::ExpressionKind::BinaryOp
+            && matches!(
+                e.binary_op(),
+                Some(sv_lang::BinaryOp::Equality | sv_lang::BinaryOp::CaseEquality)
+            ))
+        .then(|| (e.left(), e.right()))
+        .and_then(|(l, r)| Some((l?, r?)));
+        let hit = sides.and_then(|(l, r)| {
+            let (var, k) = if r.constant_value().is_some() {
+                (l, r)
+            } else {
+                (r, l)
+            };
+            let sym = var.referenced_symbol()?;
+            let v = *lw.cx.info().var_of.get(&sym.id())?;
+            (k.constant_value().is_some() && vars.iter().any(|(x, _, _)| *x == v)).then_some((v, k))
+        });
+        match hit {
+            Some((v, k)) => {
+                lw.cx.checker_inst = enclosing_instance(*p);
+                let ty = lw.cx.info().var_ty[v.index()];
+                let kv = lw.expr(k);
+                let kv = lw.fit(kv, ty);
+                lw.b.write(Place::Var(v), kv, WriteKind::Blocking);
+                fixed.push(v);
+            }
+            None => checks.push((*p, *e)),
         }
+    }
+    let draw = |lw: &mut Lower<'_, '_, 'd, '_>| {
+        for (v, ty, _) in &vars {
+            if !fixed.contains(v)
+                && let Some(r) = lw.random_bits(*ty)
+            {
+                lw.b.write(Place::Var(*v), r, WriteKind::Blocking);
+            }
+        }
+    };
+    draw(&mut lw);
+    if !checks.is_empty() {
+        let zero = lw.b.uint(32, 0);
+        lw.b.write(Place::Var(tries), zero, WriteKind::Blocking);
+        let (head, again, fin) = (lw.b.new_block(), lw.b.new_block(), lw.b.new_block());
+        lw.b.jump(head);
+        lw.b.switch_to(head);
+        let mut ok = lw.b.uint(1, 1);
+        for (p, e) in &checks {
+            lw.cx.checker_inst = enclosing_instance(*p);
+            let v = lw.expr(*e);
+            let c = lw.cond_bit(v);
+            ok = lw.b.bin(BinOp::LogAnd, ok, c);
+        }
+        lw.b.branch(ok, fin, again);
+        lw.b.switch_to(again);
+        let t = lw.b.read(Place::Var(tries), u32t);
+        let one = lw.b.uint(32, 1);
+        let t1 = lw.b.bin(BinOp::Add, t, one);
+        lw.b.write(Place::Var(tries), t1, WriteKind::Blocking);
+        let lim = lw.b.uint(32, 64);
+        let more = lw.b.bin(BinOp::Lt, t1, lim);
+        let redraw = lw.b.new_block();
+        lw.b.branch(more, redraw, fin);
+        lw.b.switch_to(redraw);
+        draw(&mut lw);
+        lw.b.jump(head);
+        lw.b.switch_to(fin);
     }
     lw.b.jump(done);
     lw.b.switch_to(done);

@@ -164,6 +164,10 @@ pub(crate) struct Cx<'a, 'd> {
     /// The process being lowered is the hoisted form of a procedural concurrent assertion that
     /// has no clock of its own to run in: the flag the statement sets when it is reached.
     pub arm: Option<carc_ir::VarId>,
+    /// With `arm`: the time and the resumption count of the owning process when the statement was
+    /// reached, and that process's resumption counter. An instance still pending (reached in this
+    /// time step) is flushed when the process resumed after reaching it (16.14.6.2).
+    pub arm_flush: Option<(carc_ir::VarId, carc_ir::VarId, carc_ir::VarId)>,
     /// The checker instance holding the process being lowered (innermost), for `$inferred_clock`,
     /// `$inferred_disable` and the default disable of the instantiation scope (17.4).
     pub checker_inst: Option<sv_lang::Symbol<'d>>,
@@ -362,6 +366,7 @@ pub(crate) struct SvaDis {
 pub(crate) struct Hoisted<'d> {
     pub stmt: sv_lang::Statement<'d>,
     pub arm: carc_ir::VarId,
+    pub flush: Option<(carc_ir::VarId, carc_ir::VarId, carc_ir::VarId)>,
     pub clock: carc_ir::EventExpr,
 }
 
@@ -584,6 +589,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// The concurrent assertion statement being lowered: where `$inferred_disable` looks for the
     /// `default disable iff` of its scope.
     pub cur_assert: Option<sv_lang::Statement<'d>>,
+    /// Nesting of `$inferred_disable` evaluations: a checker formal whose default is
+    /// `$inferred_disable` is evaluated in the scope the checker is instantiated in.
+    pub dis_depth: usize,
     /// Lowering an expression with a future value function (`$future_gclk`): variables outside
     /// it read the previous tick of this (global) clock.
     pub defuture: Option<carc_ir::EventExpr>,
@@ -682,6 +690,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             sva_dropped: false,
             assert_locals: HashMap::new(),
             cur_assert: None,
+            dis_depth: 0,
             defuture: None,
             in_future: false,
             default_mode: false,
@@ -3888,6 +3897,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     fn conversion(&mut self, e: Expression<'d>, t: &Type<'d>, ty: TypeId) -> ValueId {
+        // `const'(x)` in a procedural concurrent assertion keeps the value x has when the statement
+        // is reached, not the sampled one (16.14.6.1).
+        if self.sampled && !self.live_sampled && e.conversion_is_const_cast() == Some(true) {
+            self.sampled = false;
+            let v = self.conversion(e, t, ty);
+            self.sampled = true;
+            return v;
+        }
         let sp = e.source_range();
         let Some(op) = e.conversion_operand() else {
             return self.poison(ty);

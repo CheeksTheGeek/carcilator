@@ -382,6 +382,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             let open = self.lw.b.bin(BinOp::And, o.cont, mk);
             let pending = self.any(open);
             self.eos.push((pending, true));
+            self.eos_action = true;
         }
         let mut fail_vec = None;
         let bads = if latency(s).is_none() {
@@ -935,6 +936,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 if matches!(kind, UntilKind::SUntil | UntilKind::SUntilWith) {
                     let nxt = self.lw.b.un(UnOp::RedOr, nxt_n);
                     self.eos.push((nxt, false));
+                    self.eos_action = true;
                 }
                 Some(Outcome {
                     matched: pass,
@@ -1124,6 +1126,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         };
         let nxt = self.lw.b.bin(BinOp::Or, sh, sb);
         self.writes.push((v, nxt));
+        self.dly_pending = Some(self.lw.b.un(UnOp::RedOr, nxt));
         let top = self.lw.b.uint(32, u64::from(n - 1));
         self.lw.b.extract(r, top, 1)
     }
@@ -1139,7 +1142,16 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         match op {
             // nexttime / s_nexttime [n] p
             1 | 2 => {
+                self.dly_pending = None;
                 let d = self.delayed(start, min);
+                if op == 2
+                    && let Some(pend) = self.dly_pending.take()
+                {
+                    // `s_nexttime[n]`: attempts that have not reached their tick when the
+                    // simulation ends fail (16.12.10).
+                    self.eos.push((pend, false));
+                    self.eos_action = true;
+                }
                 self.prop_out(p, d)
             }
             // always / s_always [m:n] p, p boolean

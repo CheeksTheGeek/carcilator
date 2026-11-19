@@ -160,6 +160,23 @@ fn cat_into<'d>(lhs: Seq<'d>, min: u32, max: Bound, rhs: Seq<'d>) -> Seq<'d> {
     }
 }
 
+/// Does the sequence hold a match item that assigns a local variable (`v = e`, `v++`, ...)?
+pub(crate) fn has_local_assign(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Bool(_) | Seq::Clocked(..) => false,
+        Seq::Match(inner, items) => {
+            items.iter().any(|i| i.var.is_some()) || has_local_assign(inner)
+        }
+        Seq::Cat { lhs, rhs, .. } => {
+            lhs.as_ref().is_some_and(|l| has_local_assign(l)) || has_local_assign(rhs)
+        }
+        Seq::Rep { s, .. } | Seq::FirstMatch(s) | Seq::Throughout(_, s) => has_local_assign(s),
+        Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) | Seq::Within(a, b) => {
+            has_local_assign(a) || has_local_assign(b)
+        }
+    }
+}
+
 /// Does the sequence contain a clock change?
 pub(crate) fn has_clocked(s: &Seq<'_>) -> bool {
     match s {
@@ -215,6 +232,25 @@ pub(crate) struct MatchItem<'d> {
     pub var: Option<sv_lang::Symbol<'d>>,
     pub rhs: Expression<'d>,
     pub left: Option<Expression<'d>>,
+    pub kind: MatchKind,
+}
+
+/// How a match item changes its local variable.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum MatchKind {
+    /// An `inout` local formal argument's initialisation (16.8.2): `var = rhs`, run where the
+    /// instance is entered, before its body.
+    Pre,
+    /// The match of an instance copies the local formal (the symbol) back to the actual `var`.
+    Copy(sv_lang::SymbolId),
+    /// `v = e` (or a subroutine call, `var` is `None`).
+    Assign,
+    /// `v op= e`: `rhs` is `v op e` with `v` as an lvalue reference.
+    Compound,
+    /// `v++` / `++v`
+    Inc,
+    /// `v--` / `--v`
+    Dec,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -698,16 +734,36 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
 
     /// A match item `local = expression` (IEEE 1800-2023 16.10); `None` for anything else.
     fn match_item(&mut self, x: Expression<'d>) -> Option<MatchItem<'d>> {
+        use sv_lang::UnaryOp as U;
         if x.kind() == sv_lang_kinds::ExpressionKind::Call {
             return Some(MatchItem {
                 var: None,
                 rhs: x,
                 left: None,
+                kind: MatchKind::Assign,
             });
         }
-        if x.kind() != sv_lang_kinds::ExpressionKind::Assignment
-            || x.is_compound_assignment() == Some(true)
+        if x.kind() == sv_lang_kinds::ExpressionKind::UnaryOp
+            && let Some(
+                op @ (U::Preincrement | U::Postincrement | U::Predecrement | U::Postdecrement),
+            ) = x.unary_op()
         {
+            let operand = x.operand()?;
+            let var = operand.referenced_symbol()?;
+            return (var.kind() == sv_lang_kinds::SymbolKind::LocalAssertionVar).then_some(
+                MatchItem {
+                    var: Some(var),
+                    rhs: x,
+                    left: Some(operand),
+                    kind: if matches!(op, U::Preincrement | U::Postincrement) {
+                        MatchKind::Inc
+                    } else {
+                        MatchKind::Dec
+                    },
+                },
+            );
+        }
+        if x.kind() != sv_lang_kinds::ExpressionKind::Assignment {
             return None;
         }
         let (left, rhs) = (x.left()?, x.right()?);
@@ -716,6 +772,11 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             var: Some(var),
             rhs,
             left: Some(left),
+            kind: if x.is_compound_assignment() == Some(true) {
+                MatchKind::Compound
+            } else {
+                MatchKind::Assign
+            },
         })
     }
 
@@ -732,9 +793,44 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         None
     }
 
-    fn instance_frame(&mut self, e: Expression<'d>) {
+    fn instance_frame(&mut self, e: Expression<'d>) -> Vec<MatchItem<'d>> {
         let args = e.assertion_arguments();
+        let mut items = Vec::new();
         for v in e.assertion_local_vars() {
+            // `local inout` / `local output` formals (16.8.2): initialised from the actual (inout)
+            // where the instance starts, copied back to it when the instance matches.
+            let formal = args.iter().find(|a| a.port.name() == v.name());
+            if let Some(a) = formal
+                && a.port.assertion_port_is_local_var()
+                && matches!(
+                    a.port.assertion_port_direction(),
+                    Some(sv_lang::ArgumentDirection::Out | sv_lang::ArgumentDirection::InOut)
+                )
+                && let Some(x) = a.actual.as_expression()
+            {
+                let Some(caller) = x
+                    .referenced_symbol()
+                    .filter(|s| s.kind() == sv_lang_kinds::SymbolKind::LocalAssertionVar)
+                else {
+                    self.fail("an inout/output local formal argument bound to something but a local variable");
+                    continue;
+                };
+                if a.port.assertion_port_direction() == Some(sv_lang::ArgumentDirection::InOut) {
+                    items.push(MatchItem {
+                        var: Some(v),
+                        rhs: x,
+                        left: None,
+                        kind: MatchKind::Pre,
+                    });
+                }
+                items.push(MatchItem {
+                    var: Some(caller),
+                    rhs: x,
+                    left: Some(x),
+                    kind: MatchKind::Copy(v.id()),
+                });
+                continue;
+            }
             if let Some(init) = v.initializer() {
                 self.local_inits.push((v, init));
             } else if let Some(x) = args
@@ -760,6 +856,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 .map(|a| a.port.id())
                 .collect(),
         );
+        items
     }
 
     fn instance_seq(&mut self, e: Expression<'d>) -> Option<Seq<'d>> {
@@ -768,11 +865,14 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             return None;
         }
         let body = *e.children().first()?;
-        self.instance_frame(e);
+        let items = self.instance_frame(e);
         let r = self.seq(body);
         self.frames.pop();
         self.port_ids.pop();
-        r
+        match r {
+            Some(s) if !items.is_empty() => Some(Seq::Match(Box::new(s), items)),
+            r => r,
+        }
     }
 
     // ---- properties ---------------------------------------------------------------------
@@ -905,7 +1005,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     return None;
                 }
                 let body = *e.children().first()?;
-                self.instance_frame(e);
+                let _ = self.instance_frame(e);
                 let r = self.prop(body);
                 self.frames.pop();
                 self.port_ids.pop();
@@ -1161,7 +1261,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     if !wraps {
                         break;
                     }
-                    self.instance_frame(e);
+                    let _ = self.instance_frame(e);
                     node = body;
                 }
                 _ => break,

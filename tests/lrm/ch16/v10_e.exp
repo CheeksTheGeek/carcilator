@@ -1,0 +1,7 @@
+# probe action_clock
+PASS 16.9.3.action-block-sampled-uses-assertion-clock
+PASS 16.9.3.action-block-sampled-quiet-elsewhere
+# probe places
+PASS 16.14.assertion-in-interface
+PASS 16.14.assertion-in-program
+PASS 16.14.assertion-in-generate

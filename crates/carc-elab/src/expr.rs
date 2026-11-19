@@ -247,6 +247,31 @@ impl<'a, 'd> Cx<'a, 'd> {
             None => (String::new(), 0),
         }
     }
+    /// Record `%Error-<code>` (an LRM rule slang does not check) at `span`.
+    pub(crate) fn lrm_error(&mut self, span: SourceSpan, code: &'static str, what: &str) {
+        let (file, line, col) = match self.design.session().resolve_location(span.start) {
+            Some(l) => (
+                carc_front::compile::display_name(&l.file),
+                l.line as u32,
+                l.column as u32,
+            ),
+            None => (String::new(), 0, 0),
+        };
+        self.msgs.push(Msg {
+            file,
+            line,
+            col,
+            text: what.to_string(),
+            diag: Some(Box::new(crate::DiagInfo {
+                error: true,
+                code,
+                len: 1,
+                inst: String::new(),
+                other: None,
+            })),
+        });
+    }
+
     /// Record `%Error-UNSUPPORTED` at `span`.
     pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
         let (file, line, col) = match self.design.session().resolve_location(span.start) {
@@ -674,6 +699,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let v = self.expr(e);
         self.wild = false;
         v
+    }
+
+    /// An LRM rule slang does not check: `%Error-<code>: <what>` at `span`.
+    pub(crate) fn lrm_error(&mut self, span: SourceSpan, code: &'static str, what: &str) {
+        self.cx.lrm_error(span, code, what);
     }
 
     pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
@@ -3057,7 +3087,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             };
             self.queue_stack.pop();
             self.set_loc(sp);
-            return Some(self.b.emit(
+            let sliced = self.b.emit(
                 bty,
                 Op::Agg {
                     op: carc_ir::AggOp::Slice,
@@ -3065,7 +3095,50 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     args: vec![lo, hi],
                     with: None,
                 },
-            ));
+            );
+            // 11.4.14.4 / Table 7-1: the slice clamps to the array, but the stream carries
+            // `hi - lo + 1` elements; the ones past the end are nonexistent-entry values.
+            let (carc_ir::Type::Queue { elem, .. } | carc_ir::Type::Dynamic { elem }) =
+                self.b.types().get(bty).clone()
+            else {
+                return Some(sliced);
+            };
+            let res = self.b.local("$sw", bty);
+            self.b.write(Place::Local(res), sliced, WriteKind::Blocking);
+            let dflt = self.b.local("$sw_d", elem);
+            let one = self.b.sint(32, 1);
+            let span = self.b.bin(BinOp::Sub, hi, lo);
+            let want = self.b.bin(BinOp::Add, span, one);
+            let (cond_blk, body_blk, exit) =
+                (self.b.new_block(), self.b.new_block(), self.b.new_block());
+            self.b.jump(cond_blk);
+            self.b.switch_to(cond_blk);
+            let have = self.b.emit(
+                int,
+                Op::Agg {
+                    op: carc_ir::AggOp::Size,
+                    target: Place::Local(res),
+                    args: vec![],
+                    with: None,
+                },
+            );
+            let lt = self.b.bin(BinOp::Lt, have, want);
+            self.b.branch(lt, body_blk, exit);
+            self.b.switch_to(body_blk);
+            let d = self.b.read(Place::Local(dflt), elem);
+            let void = self.b.types().void();
+            self.b.emit(
+                void,
+                Op::Agg {
+                    op: carc_ir::AggOp::PushBack,
+                    target: Place::Local(res),
+                    args: vec![d],
+                    with: None,
+                },
+            );
+            self.b.jump(cond_blk);
+            self.b.switch_to(exit);
+            return Some(self.b.read(Place::Local(res), bty));
         }
         if w.kind() == EK::RangeSelect
             && let Some(wt) = w.expr_type()
@@ -3160,9 +3233,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let mut off = 0u32;
         for st in lhs.streams() {
-            if st.with_expr().is_some() {
-                self.unsup(sp, "streaming with an array slice");
-                return self.poison(ty);
+            if let Some(w) = st.with_expr() {
+                let Some((place, pty)) = self.place(st.operand()) else {
+                    return self.poison(ty);
+                };
+                if !self.stream_with_target(&mut s, &mut off, place, pty, w, sp) {
+                    self.unsup(sp, "streaming with an array slice of this form");
+                    return self.poison(ty);
+                }
+                continue;
             }
             let Some((place, pty)) = self.place(st.operand()) else {
                 return self.poison(ty);
@@ -3214,6 +3293,139 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return None;
         }
         Some(self.b.read(Place::Local(tmp), ty))
+    }
+
+    /// `{>>{.., q with [lo +: n], ..}} = stream` (11.4.14.4): `n` elements of the queue or dynamic
+    /// array `q` are unpacked at `lo` (the array grows to hold them, the rest is untouched) and
+    /// the operands after it continue at the next bit, a run-time position: the stream is cut
+    /// there (`StreamSkip`) so later offsets stay constants of the shorter stream.
+    fn stream_with_target(
+        &mut self,
+        s: &mut ValueId,
+        off: &mut u32,
+        place: Place,
+        pty: TypeId,
+        w: Expression<'d>,
+        sp: SourceSpan,
+    ) -> bool {
+        use carc_ir::{AggOp, Type};
+        let (Type::Queue { elem, .. } | Type::Dynamic { elem }) = self.b.types().get(pty).clone()
+        else {
+            return false;
+        };
+        let Some((ew, dims)) = self.stream_shape(pty) else {
+            return false;
+        };
+        if dims.len() != 1 {
+            return false;
+        }
+        let int = self.b.types().bits(32, true, false);
+        let u64t = self.b.types().bits(64, false, false);
+        self.queue_stack.push(place.clone());
+        let bounds = if w.kind() == EK::RangeSelect {
+            match (w.range_left(), w.range_right()) {
+                (Some(l), Some(r)) => {
+                    let (l, r) = (self.expr(l), self.expr(r));
+                    let (l, r) = (self.convert(l, int), self.convert(r, int));
+                    let one = self.b.sint(32, 1);
+                    Some(match w.range_selection_kind().unwrap_or(0) {
+                        1 => (l, r),
+                        2 => {
+                            let d = self.b.bin(BinOp::Sub, l, r);
+                            (self.b.bin(BinOp::Add, d, one), r)
+                        }
+                        _ => {
+                            let d = self.b.bin(BinOp::Sub, r, l);
+                            (l, self.b.bin(BinOp::Add, d, one))
+                        }
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            w.selector().map(|i| {
+                let i = self.expr(i);
+                (self.convert(i, int), self.b.sint(32, 1))
+            })
+        };
+        self.queue_stack.pop();
+        let Some((lo, n)) = bounds else {
+            return false;
+        };
+        self.set_loc(sp);
+        let n64 = self.convert(n, u64t);
+        let arr = self.sys_emit(
+            pty,
+            carc_ir::SysFn::StreamArrN { off: *off, w: ew },
+            vec![carc_ir::Arg::Val(*s), carc_ir::Arg::Val(n64)],
+        );
+        let tmp = self.b.local("$sw_arr", pty);
+        self.b.write(Place::Local(tmp), arr, WriteKind::Blocking);
+        // grow the target to `lo + n` elements
+        let need = self.b.bin(BinOp::Add, lo, n);
+        let dflt = self.b.local("$sw_d", elem);
+        let void = self.b.types().void();
+        let (cond, body, exit) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(cond);
+        self.b.switch_to(cond);
+        let have = self.b.emit(
+            int,
+            Op::Agg {
+                op: AggOp::Size,
+                target: place.clone(),
+                args: vec![],
+                with: None,
+            },
+        );
+        let lt = self.b.bin(BinOp::Lt, have, need);
+        self.b.branch(lt, body, exit);
+        self.b.switch_to(body);
+        let d = self.b.read(Place::Local(dflt), elem);
+        self.b.emit(
+            void,
+            Op::Agg {
+                op: AggOp::PushBack,
+                target: place.clone(),
+                args: vec![d],
+                with: None,
+            },
+        );
+        self.b.jump(cond);
+        self.b.switch_to(exit);
+        // copy the unpacked elements to `lo ..`
+        let ctr = self.b.local("$sw_i", int);
+        let zero = self.b.sint(32, 0);
+        self.b.write(Place::Local(ctr), zero, WriteKind::Blocking);
+        let (cond, body, exit) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(cond);
+        self.b.switch_to(cond);
+        let i = self.b.read(Place::Local(ctr), int);
+        let lt = self.b.bin(BinOp::Lt, i, n);
+        self.b.branch(lt, body, exit);
+        self.b.switch_to(body);
+        let i = self.b.read(Place::Local(ctr), int);
+        let v = self.b.read(BodyBuilder::index(Place::Local(tmp), i), elem);
+        let at = self.b.bin(BinOp::Add, lo, i);
+        let at = self.fit(at, int);
+        self.b
+            .write(BodyBuilder::index(place, at), v, WriteKind::Blocking);
+        let one = self.b.sint(32, 1);
+        let next = self.b.bin(BinOp::Add, i, one);
+        let next = self.fit(next, int);
+        self.b.write(Place::Local(ctr), next, WriteKind::Blocking);
+        self.b.jump(cond);
+        self.b.switch_to(exit);
+        // the operands after this one start `n * ew` bits further on
+        let wv = self.b.uint(64, u64::from(ew));
+        let bits = self.b.bin(BinOp::Mul, n64, wv);
+        let stt = self.b.types().string();
+        *s = self.sys_emit(
+            stt,
+            carc_ir::SysFn::StreamSkip { off: *off },
+            vec![carc_ir::Arg::Val(*s), carc_ir::Arg::Val(bits)],
+        );
+        *off = 0;
+        true
     }
 
     fn stream_target(
@@ -4048,6 +4260,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let v = self.b.bin(lop, ta, tb);
                 return self.fit(v, ty);
             }
+            // Table 11-1: `===`, `!==`, `==?` and `!=?` do not take a real operand.
+            if self.cx.mode.lrm_strict
+                && matches!(
+                    op,
+                    B::CaseEquality
+                        | B::CaseInequality
+                        | B::WildcardEquality
+                        | B::WildcardInequality
+                )
+            {
+                self.lrm_error(
+                    sp,
+                    "LRM-11.3.1",
+                    "case and wildcard equality are not defined for real operands",
+                );
+                return self.poison(ty);
+            }
             let rop = match op {
                 B::Add => RealBinOp::Add,
                 B::Subtract => RealBinOp::Sub,
@@ -4068,9 +4297,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             };
             let r = self.b.emit(ty, Op::RealBin(rop, a, b));
-            let short = l
-                .expr_type()
-                .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() == 32);
+            // 11.8.1: the type of the expression does not depend on where it is assigned, so
+            // `real z = sx * sy` of two shortreals is a single-precision product although slang
+            // converts the operands to the real of the target. Look through those conversions.
+            let orig = |mut x: Expression<'d>| -> Option<Type<'d>> {
+                // implicit (0) and propagated (1) conversions only: an explicit cast is a type
+                while matches!(x.conversion_kind(), Some(0 | 1))
+                    && let Some(o) = x.conversion_operand()
+                {
+                    x = o;
+                }
+                x.expr_type()
+            };
+            let (lt, rt) = (orig(l), e.right().and_then(orig));
+            let f32t = |t: &Option<Type<'d>>| {
+                t.as_ref()
+                    .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() == 32)
+            };
+            let f64t = |t: &Option<Type<'d>>| {
+                t.as_ref()
+                    .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() != 32)
+            };
+            let short = (f32t(&lt) || f32t(&rt)) && !f64t(&lt) && !f64t(&rt);
             return self.round_short(r, ty, short);
         }
         if let Some(v) = self.string_binary(op, a, b, ty) {
@@ -4309,8 +4557,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `x inside {...}` where the left operand or an item is real or shortreal: equality for
     /// value items and `<=` / `>=` for ranges, all on reals (IEEE 1800-2023 11.4.13). `$` is an
     /// infinite bound.
-    fn inside_real(&mut self, e: Expression<'d>, lv: ValueId, ty: TypeId) -> ValueId {
-        let sp = e.source_range();
+    fn inside_real(
+        &mut self,
+        sp: SourceSpan,
+        set: &[Expression<'d>],
+        lv: ValueId,
+        ty: TypeId,
+    ) -> ValueId {
         let bit = self.b.types().bits(1, false, false);
         let rt = self.b.types().real();
         let is_float =
@@ -4325,7 +4578,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let lv = to_real(self, lv);
         let mut acc = self.b.uint(1, 0);
-        for it in inside_items(e) {
+        for it in set.iter().copied() {
             if it.kind() != EK::ValueRange
                 && it.expr_type().is_some_and(|t| {
                     let t = t.canonical();
@@ -4393,11 +4646,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// `s inside {"a", "b"}` on a string: true when `s` equals one of the items (IEEE 1800-2023
     /// 11.4.13; a string has no ranges, so only value items are accepted).
-    fn inside_string(&mut self, e: Expression<'d>, lv: ValueId, ty: TypeId) -> ValueId {
-        let sp = e.source_range();
+    fn inside_string(
+        &mut self,
+        sp: SourceSpan,
+        set: &[Expression<'d>],
+        lv: ValueId,
+        ty: TypeId,
+    ) -> ValueId {
         let bit = self.b.types().bits(1, false, false);
         let mut acc = self.b.uint(1, 0);
-        for it in inside_items(e) {
+        for it in set.iter().copied() {
             if it.kind() == EK::ValueRange {
                 let ops = it.operands();
                 if ops.len() != 2 || self.value_range_kind(it, &ops) != 0 {
@@ -4437,12 +4695,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         let lv = self.expr(l);
+        self.inside_set(sp, lv, Some(l), &inside_items(e), ty)
+    }
+
+    /// `lv inside {items}`: `left` is the source expression of `lv` (its type decides real
+    /// comparisons), `items` the set; also used by `case ... inside`.
+    pub(crate) fn inside_set(
+        &mut self,
+        sp: SourceSpan,
+        lv: ValueId,
+        left: Option<Expression<'d>>,
+        set: &[Expression<'d>],
+        ty: TypeId,
+    ) -> ValueId {
         let is_float =
             |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_floating());
         // `==` / `<=` / `>=` apply when any operand is real or shortreal (11.4.13): the
         // integral operands convert to real.
-        if is_float(l)
-            || inside_items(e).iter().any(|it| {
+        if left.is_some_and(is_float)
+            || set.iter().any(|it| {
                 if it.kind() == EK::ValueRange {
                     it.operands().iter().any(|o| is_float(*o))
                 } else {
@@ -4450,13 +4721,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             })
         {
-            return self.inside_real(e, lv, ty);
+            return self.inside_real(sp, set, lv, ty);
         }
         let li = self.bi(lv);
         let Some(li) = li else {
             let lt = self.b.ty(lv);
             if matches!(self.b.types().get(lt), carc_ir::Type::String) {
-                return self.inside_string(e, lv, ty);
+                return self.inside_string(sp, set, lv, ty);
             }
             self.unsup(sp, "inside on a non-integral value");
             return self.poison(ty);
@@ -4473,7 +4744,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let mut raw = Vec::new();
         let mut arrays: Vec<ValueId> = Vec::new();
-        for it in inside_items(e) {
+        for it in set.iter().copied() {
             // An unpacked array (queue, dynamic, associative) in the set stands for its
             // elements (LRM 11.4.13).
             if it.kind() != EK::ValueRange

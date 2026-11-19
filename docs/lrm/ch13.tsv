@@ -17,7 +17,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 13.4	13.4-function	Functions return values, support old-style and implicit-return forms; void and nonvoid functions with () calls	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.4	13.4-function-calls-task	A function may not call a task	diag	pass	pass	tests/lrm/ch13/subr.sv	
 13.4	13.4-function-no-timing	A function call takes zero simulation time and its side effects are visible immediately	sim	pass	pass	tests/lrm/ch13/subr.sv	
-13.4	13.4-function-output-with-void-no-block	A non-void function with an output argument called as a bare statement is rejected	diag	partial	partial	tests/lrm/ch13/subr.sv	rejected only as a fatal-by-default warning: %Error: Exiting due to 1 warning(s)
+13.4	13.4-function-nonvoid-call-as-statement	calling a non-void function as a statement is legal (a warning, IGNOREDRETURN); `void'(f())` is silent	sim	pass	pass	tests/lrm/ch13/subr.sv	v10-lrmb: the old negative probe was wrong (13.4 says legal with a warning)
 13.4	13.4-function-with-delay	A function body must not contain delay controls	diag	pass	pass	tests/lrm/ch13/subr.sv	
 13.4	13.4-function-with-event-control	A function body must not contain event controls	diag	pass	pass	tests/lrm/ch13/subr.sv	
 13.4.1	13.4.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch13/13.4.1--function-return-assignment.sv, ch13/13.4.1--function-return.sv, ch13/13.4.1--function-void-return.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -64,7 +64,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 13.5.4	13.5.4-named-duplicate	The same formal may not be bound by name twice	diag	pass	pass	tests/lrm/ch13/subr.sv	
 13.5.4	13.5.4-named-then-positional	Positional arguments may not follow named arguments	diag	pass	pass	tests/lrm/ch13/subr.sv	
 13.5.5	13.5.5-optional-arg-list	Empty parentheses are optional for void functions, tasks and class methods with no required arguments	sim	pass	pass	tests/lrm/ch13/subr.sv	
-13.6	13.6-import-dpi-pure-context	DPI-C imported functions are callable from procedural code, and pure ones from constant contexts	api	fail	pass	tests/lrm/ch13/subr.sv	compile/run error: %Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at w_h/subr/interp_13_6_import_dpi_pure_context/p.sv:5) (starting processes)
+13.6	13.6-import-dpi-pure-context	DPI-C imported functions are callable from procedural code, and pure ones from constant contexts	api	pass	pass	tests/lrm/ch13/subr.sv	v10-lrmb: the interpreter resolves imports no library defines in the running program (`CHost::open_self`: libc, libm)
 13.7	13.7-names	A subroutine can be referenced by hierarchical path and by its unqualified name in its defining scope	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.7	13.7-names-hier-task-call	A task or function in another module instance is called through a hierarchical name	sim	pass	pass	tests/lrm/ch13/subr.sv	
 13.7	13.7-names-same-in-different-scopes	The same subroutine name in different scopes resolves to the local one in each scope	sim	pass	pass	tests/lrm/ch13/subr.sv	

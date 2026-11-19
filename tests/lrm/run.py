@@ -109,6 +109,9 @@ for path in FILES:
             f = os.path.join(d, 'n.sv'); open(f, 'w').write(src)
             base_cmd = [BIN] + (['--interp'] if mode == 'interp' else []) + ['--lint-only', '-I' + HERE]
             rc, o = run(base_cmd + ['-Wno-fatal', f], d)
+            if rc == 0:
+                # `--lint-only` does not elaborate: errors found while lowering (elab) show only in a compile
+                rc, o = run([BIN, '--interp', '--binary', '-Wno-fatal', '--top-module', 'n', '-I' + HERE, f], d)
             if rc != 0: rows.append((c[1], mode, 'pass', ''))
             else:
                 rc2, o2 = run(base_cmd + [f], d)

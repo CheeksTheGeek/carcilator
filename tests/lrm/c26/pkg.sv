@@ -69,6 +69,6 @@ module t;
     end
     `CHK("26.6.export-all", p3::x == 11)
     `CHK("26.5.local-decl-wins-over-wildcard", local_x == 3)
-    $finish;
+    #2 $finish;
   end
 endmodule

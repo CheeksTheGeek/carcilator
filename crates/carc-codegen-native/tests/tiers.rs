@@ -10,11 +10,20 @@ thread_local! {
     /// This test thread runs the default model (no hot twins).
     static HOT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static OUTLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Lane v10-arms2: every clocked arm is an out-of-line `cra` function (`CARC_CRUN_OUTLINE_BYTES=1`) and the cold twins are inlined
+    /// into the `crun` arm (`CARC_TIER_ARMINL=<bytes>`).
+    static ARMINL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// This test thread runs the bit-range guards (`CARC_FINE=1`).
     static FINE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     /// `CARC_TIER_CLUSTER=<cap>` (lane v10-eh2t) and `CARC_TIER_FLOW=<mode>`: merged cold clusters / the hot closure.
     static CLUSTER: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static FLOW: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+    /// `CARC_CLUSTER=<steps>` (lane v10-div): the steps per cluster of the generator (0 = its default).
+    static STEPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// `CARC_TIER_EVERY=<n>` (lane v10-div): attempts at every n-th static evaluation (1 = from the first one, before the start-up settled).
+    static EVERY: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// `CARC_NO_TIER_LOCAL_CLEAN=1` (lane v10-div): the old text, for the test that proves the reducer sees the defect.
+    static NO_LOCAL_CLEAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -78,6 +87,19 @@ fn counts() -> (u64, u64, u64) {
     (n[0], n[1], n[2])
 }
 
+/// `(taint events, demoted dispatches)` of the last run (`carc-tier: taint events N; demoted cluster/arm dispatches M`).
+fn taint_events() -> u64 {
+    let e = last_stderr();
+    e.lines()
+        .find_map(|l| {
+            l.split("carc-tier: taint events ")
+                .nth(1)
+                .and_then(|r| r.split(';').next())
+                .and_then(|n| n.trim().parse().ok())
+        })
+        .unwrap_or(0)
+}
+
 /// Run `name` with tiers under `region` and `fuzz` (0 = none), initial values X or 0; native equals the interpreter. Returns the counters.
 fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
     let _env = env_lock();
@@ -86,7 +108,8 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         std::env::set_var("CARC_XB_CHECK", "1");
         std::env::set_var("CARC_TIERS", "1");
         std::env::set_var("CARC_TIER_STATS", "1");
-        std::env::set_var("CARC_TIER_EVERY", "1");
+        let every = EVERY.with(|h| h.get()).max(1);
+        std::env::set_var("CARC_TIER_EVERY", every.to_string());
         std::env::set_var("CARC_TIER_REGION", region);
         // the straight-sequence hot-cluster twins (opt-in); `TIER_HOT=off` runs the default model
         if HOT_OFF.with(|h| h.get()) {
@@ -99,6 +122,13 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         } else {
             std::env::remove_var("CARC_TIER_OUTLINE");
         }
+        if ARMINL.with(|h| h.get()) {
+            std::env::set_var("CARC_CRUN_OUTLINE_BYTES", "1");
+            std::env::set_var("CARC_TIER_ARMINL", "1000000");
+        } else {
+            std::env::remove_var("CARC_CRUN_OUTLINE_BYTES");
+            std::env::remove_var("CARC_TIER_ARMINL");
+        }
         if FINE.with(|h| h.get()) != 0 {
             std::env::set_var("CARC_FINE", FINE.with(|h| h.get()).to_string());
         } else {
@@ -108,6 +138,16 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             std::env::set_var("CARC_TIER_CLUSTER", CLUSTER.with(|h| h.get()).to_string());
         } else {
             std::env::remove_var("CARC_TIER_CLUSTER");
+        }
+        if STEPS.with(|h| h.get()) != 0 {
+            std::env::set_var("CARC_CLUSTER", STEPS.with(|h| h.get()).to_string());
+        } else {
+            std::env::remove_var("CARC_CLUSTER");
+        }
+        if NO_LOCAL_CLEAN.with(|h| h.get()) {
+            std::env::set_var("CARC_NO_TIER_LOCAL_CLEAN", "1");
+        } else {
+            std::env::remove_var("CARC_NO_TIER_LOCAL_CLEAN");
         }
         if FLOW.with(|h| h.get()).is_empty() {
             std::env::remove_var("CARC_TIER_FLOW");
@@ -136,10 +176,14 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_HOT",
             "CARC_TIER_FUZZ",
             "CARC_TIER_OUTLINE",
+            "CARC_CRUN_OUTLINE_BYTES",
+            "CARC_TIER_ARMINL",
             "CARC_FINE",
             "CARC_TIER_CLUSTER",
             "CARC_TIER_FLOW",
             "CARC_XB_CHECK",
+            "CARC_CLUSTER",
+            "CARC_NO_TIER_LOCAL_CLEAN",
         ] {
             std::env::remove_var(k);
         }
@@ -160,6 +204,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
 /// (`must_enter`: the design has a static part that tier S can run).
 fn route(name: &str, region: &str, must_enter: bool) {
     let (gs, deopt, _) = run_tier(name, region, 0, true);
+    let taint = taint_events();
     if !must_enter {
         for seed in [1u64, 2, 3] {
             let _ = run_tier(name, region, seed, true);
@@ -167,13 +212,18 @@ fn route(name: &str, region: &str, must_enter: bool) {
         }
         return;
     }
+    // lane v10-local: X in a cold variable demotes the twins that depend on it, it does not leave tier S
     assert!(
-        gs >= 2,
-        "{name} ({region}): entered tier S {gs} time(s), the re-entry never happened"
+        gs >= 1,
+        "{name} ({region}): tier S was never entered ({gs} entries)"
     );
     assert!(
-        deopt >= 1,
-        "{name} ({region}): X in a cold variable did not leave tier S"
+        taint >= 1,
+        "{name} ({region}): no cold variable turned unknown while tier S ran"
+    );
+    assert_eq!(
+        deopt, 0,
+        "{name} ({region}): a local demotion must not leave tier S"
     );
     // the same with forced switches at random places, several seeds
     for seed in [1u64, 2, 3] {
@@ -225,6 +275,20 @@ fn the_arm_unit_blocks_as_functions_stay_exact() {
 }
 
 #[test]
+fn cold_arm_twins_inlined_into_the_clocked_run_stay_exact() {
+    // lane v10-arms2: with every arm outlined (`cra<w>_<b>`), the cold twins are `#[inline(always)]` (budget 1 MB here); a hot arm stays a call
+    ARMINL.with(|h| h.set(true));
+    route("tiers_carm", "hot:h", true);
+    assert!(
+        last_source().contains("#[inline(always)]\nfn cra"),
+        "tiers_carm: no cold arm twin was inlined"
+    );
+    route("tiers_carm", "allcold", true);
+    route("tiers_arm", "hot:h", true);
+    route("tiers_arm", "rand:4", false);
+}
+
+#[test]
 fn out_of_range_reads_and_division_by_zero() {
     route("tiers_oob_div", "allcold", true);
 }
@@ -253,6 +317,32 @@ fn a_plane_unit_stores_x_in_the_middle_of_a_hot_clocked_arm() {
     route("tiers_arm", "allcold", true);
     route("tiers_arm", "rand:4", false);
     route("tiers_arm", "hot:h,r", true);
+}
+
+#[test]
+fn a_cold_variable_going_unknown_demotes_its_readers_and_they_are_promoted_again() {
+    // lane v10-local: transitive demotion through a comb chain and two registers, re-promotion when X leaves; forced random demotions
+    // (the fuzz seeds of `route`) and `CARC_XB_CHECK` (the counters against the bitmaps at every check) run on top. Tier S is never left.
+    let _ = run_tier("tiers_local", "hot:h", 0, true);
+    let e = last_stderr();
+    let demoted: u64 = e
+        .lines()
+        .find_map(|l| {
+            l.split("demoted cluster/arm dispatches ")
+                .nth(1)
+                .and_then(|n| n.split(';').next())
+                .and_then(|n| n.trim().parse().ok())
+        })
+        .unwrap_or(0);
+    assert!(demoted > 0, "tiers_local: nothing was demoted\n{e}");
+    for region in ["hot:h", "allcold"] {
+        route("tiers_local", region, true);
+    }
+    for region in ["rand:4", "rand:9"] {
+        route("tiers_local", region, false);
+    }
+    HOT_OFF.with(|h| h.set(true));
+    route("tiers_local", "hot:h", true);
 }
 
 #[test]
@@ -347,4 +437,39 @@ fn merged_cold_clusters_and_the_hot_closure_stay_exact() {
         route("tiers_reenter", "hot:h", true);
     }
     FLOW.with(|h| h.set(""));
+}
+
+#[test]
+fn a_fused_local_does_not_keep_the_unknown_bit_of_the_start_up() {
+    // lane v10-div: VeeR-EH2's PIC (`tiers_fuse_local.sv`, whole chain in one cluster: `CARC_CLUSTER=32`). `din`/`en` of the registers
+    // are fused locals: the fast branch never stores their planes, so the unknown bit set by the slow sequence while the sources were X
+    // stayed in the bitmap for ever and tier S was never entered (EH2 `G->S 0` over 86 k evaluations). The wide arrays hold undriven
+    // slices (X for good), so they are the region.
+    STEPS.with(|h| h.set(32));
+    // X initial values (`x0 = false`): the sources are X until the reset; the first attempt comes after it
+    EVERY.with(|h| h.set(16));
+    let (gs, _, _) = run_tier("tiers_fuse_local", "hot:lw,lid,xx", 0, false);
+    assert!(
+        gs >= 1,
+        "tiers_fuse_local: tier S was never entered, a fused local keeps a stale unknown bit"
+    );
+    for seed in [1u64, 2, 3] {
+        let _ = run_tier("tiers_fuse_local", "hot:lw,lid,xx", seed, true);
+        let _ = run_tier("tiers_fuse_local", "hot:lw,lid,xx", seed, false);
+    }
+    let _ = run_tier("tiers_fuse_local", "allcold", 0, false);
+    let _ = run_tier("tiers_fuse_local", "rand:4", 0, false);
+}
+
+#[test]
+fn without_the_local_clean_the_fused_local_reducer_fails() {
+    // the same reducer with the old text (`CARC_NO_TIER_LOCAL_CLEAN=1`): the stale bit keeps tier S from being entered
+    STEPS.with(|h| h.set(32));
+    EVERY.with(|h| h.set(16));
+    NO_LOCAL_CLEAN.with(|h| h.set(true));
+    let (gs, _, _) = run_tier("tiers_fuse_local", "hot:lw,lid,xx", 0, false);
+    assert_eq!(
+        gs, 0,
+        "the reducer cannot see the defect: tier S was entered {gs} time(s)"
+    );
 }

@@ -1413,6 +1413,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "case on a non-integral value");
             return;
         }
+        // 12.5.4: an item of a `case ... inside` that is an unpacked array, queue or associative
+        // array stands for its elements. Items match in order, so each one is tested in turn.
+        if mode == CaseMode::Inside
+            && s.case_items().iter().any(|it| {
+                it.expressions().iter().any(|e| {
+                    e.kind() != EK::ValueRange
+                        && e.expr_type().is_some_and(|t| {
+                            let t = t.canonical();
+                            t.is_unpacked_array() || t.is_queue() || t.is_associative_array()
+                        })
+                })
+            })
+        {
+            self.case_inside_arrays(s, sv, subj);
+            return;
+        }
         let join = self.b.new_block();
         let mut cases = Vec::new();
         let mut arms = Vec::new();
@@ -1512,6 +1528,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.switch_to(default);
             self.stmt(d);
             self.cov_site(SiteKind::CaseItem, sp, u32::MAX);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+    }
+
+    /// `case (x) inside` with an array among the items: an if-chain of `x inside {item}` tests.
+    fn case_inside_arrays(&mut self, s: Statement<'d>, sv: ValueId, subj: Expression<'d>) {
+        let sp = s.source_range();
+        let join = self.b.new_block();
+        let bit = self.b.types().bits(1, false, self.cx.mode.four_state);
+        let mut arms = Vec::new();
+        for it in s.case_items() {
+            let arm = self.b.new_block();
+            for e in it.expressions() {
+                let c = self.inside_set(sp, sv, Some(subj), &[e], bit);
+                let next = self.b.new_block();
+                self.b.branch(c, arm, next);
+                self.b.switch_to(next);
+            }
+            arms.push((arm, it.stmt()));
+        }
+        if let Some(d) = s.default_case() {
+            self.stmt(d);
+        }
+        self.b.jump(join);
+        for (blk, st) in arms {
+            self.b.switch_to(blk);
+            self.stmt(st);
             self.b.jump(join);
         }
         self.b.switch_to(join);

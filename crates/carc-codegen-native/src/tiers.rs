@@ -7,18 +7,17 @@
 //! that exists next to tier G and shares its state, dirty marks and NBA machinery.
 //!
 //! The X region (`xres::is_x_region`, or `CARC_TIER_REGION=allcold|allhot|rand:<seed>` for the tests) splits the
-//! variables into *hot* (may hold an unknown bit in steady state) and *cold*. The one invariant of tier S: **every cold
-//! variable is X-free while S code runs**. The bitmap `xb` stays exact in BOTH tiers (every store of an unknown plane
-//! goes through `xbp`/`xflip`), so:
+//! variables into *hot* (may hold an unknown bit in steady state) and *cold*. The bitmap `xb` stays exact in BOTH tiers (every
+//! store of an unknown plane goes through `xbp`/`xflip`), and tier S's invariant is **per twin** (lane v10-local, no global deopt):
 //!
 //! * the G -> S test is `xb | nb` AND the cold mask == 0 (`tier_try`);
-//! * a cold variable gaining an unknown bit is the one `xflip(.., on = true)` of a cold bit: `xflip` (cold code, no cost
-//!   to anybody) sets `s.tdeopt` when it happens in tier S. This is the design's "store check" for every route in
-//!   section 4 (hot cluster store, NBA commit through `ccm`, external writers: testbench port writes, dynamic processes,
-//!   DPI, `$deposit`, force): they all end in `xbp`;
-//! * every S walker tests `s.tdeopt` after each cluster / arm and returns; its caller (the dispatch inserted at every
-//!   call site) switches to tier G and continues the same walk with the SAME dirty marks, so the storing cluster
-//!   completes (exact plane code) and its readers, marked dirty by the store, run in tier G.
+//! * a twin's constants assume a set of cold bits clear (recorded while the twin is made: `subst`, `subst_nb`, `mask_fold`,
+//!   `drop_cold_nx`, callee twins merged). The twin is a dispatch entity; `xflip` (every change of `xb`) and `nbp` (every change of
+//!   a shadow-X bit of a cold target) call `tt_set`, which counts the tainted bits (`xb | nb`) of every entity that depends on
+//!   the bit and keeps the mask `s.tdk` (counter != 0). The dispatch at every cluster / arm / commit / initialisation is one bit
+//!   test: a demoted twin runs tier G's text (exact for any state), a promoted one its constants;
+//! * transitive demotion is free (tier G's text taints what it writes), re-promotion is the counter returning to 0;
+//! * the hot twins of `tiers_hot` / `tiers_arm` depend on every cold bit (`s.tdc0`, the number of tainted bits).
 //!
 //! A cold twin is the tier G function with the guards of cold bits made constants (`s.xb[W]` of a word with no hot bit
 //! is `0u8`, `s.cx[K]` of a counter whose set has no hot bit is `0u8`, `xbc(s, B)` of a cold bit is `false`: all
@@ -27,7 +26,7 @@
 //! variable keeps its (non-constant) guard; the classification only shows in what folds away.
 //!
 //! The twins are made by a text pass over the finished source (like `ceil.rs`), the state fields, the runtime
-//! (`tier_pick`, `tier_try`, `tier_on`, `tier_deopt`, the fuzzer `CARC_TIER_FUZZ`) and the `xflip` hook by the generator.
+//! (`tier_pick`, `tier_try`, `tt_set`, `tier_verify`, the fuzzer `CARC_TIER_FUZZ`) and the `xflip` hook by the generator.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -79,6 +78,8 @@ pub(crate) struct Plan {
     pub(crate) cold: Vec<u64>,
     /// Counter `k` of `s.cx` counts a set of bits none of which is hot.
     pub(crate) cx_cold: Vec<bool>,
+    /// Lane v10-local: the (byte, mask) sets of the `cx` counters (what a folded `s.cx[K]` depends on).
+    pub(crate) cx_sets: Vec<Vec<(usize, u8)>>,
     /// The bitmap bit of every four-state scalar/wide variable (`qx<v>` fields) and of every array (`arr`).
     pub(crate) var_bit: HashMap<u32, usize>,
     pub(crate) arr_vars: HashSet<u32>,
@@ -90,8 +91,152 @@ pub(crate) struct Plan {
     pub(crate) wide: HashSet<u32>,
 }
 
+/// Lane v10-local: the cold bits a twin's constants depend on. A twin is valid exactly while all of them are clear
+/// (`xb | nb`); the run-time counter `s.tdc[id]` of its dispatch id counts the tainted ones (`docs/spikes/v10-local.md`).
+const INF: usize = usize::MAX;
+/// Dispatch entities with a bit in the demotion mask of the state (`tdk: [u64; 128]`): the dirty-walk clusters (entity = cluster number, so
+/// `DT<W>[b]` finds its bit as `tdk[W] >> b`), then the arms, commits and the shadow initialisation. Entities past the cap depend on every
+/// cold bit (`Dem::Any`: exact, only less local).
+const ENTCAP: usize = 8192;
+
+/// What a dispatch site tests.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Dem {
+    /// The twin folds no cold bit: never demoted.
+    Never,
+    /// The twin depends on every cold bit (hot twins, entities past the cap): demoted while ANY cold bit is tainted (`s.tdc0`).
+    Any,
+    /// Demoted while a cold bit of its dependency set is tainted: bit `e` of the mask `tdk`.
+    Ent(usize),
+}
+
+/// The dependency sets of the dispatch entities of one design.
+struct Deps {
+    sets: HashMap<usize, BTreeSet<usize>>,
+    /// Clusters (below `ENTCAP`) that depend on every cold bit: their mask bit follows the global taint count.
+    any_clusters: BTreeSet<usize>,
+    /// The next entity of the arms, commits and the initialisation (they start past the cluster numbers).
+    next: usize,
+}
+
+impl Deps {
+    fn new(max_cluster: usize) -> Self {
+        let base = (max_cluster + 1).div_ceil(64) * 64;
+        Deps {
+            sets: HashMap::new(),
+            any_clusters: BTreeSet::new(),
+            next: base,
+        }
+    }
+    fn classify(d: &BTreeSet<usize>) -> Option<bool> {
+        // Some(true) = any, Some(false) = never, None = a set
+        if d.contains(&INF) {
+            Some(true)
+        } else if d.is_empty() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+    /// The dispatch of cluster `c`.
+    fn cluster(&mut self, c: usize, d: BTreeSet<usize>) -> Dem {
+        match Self::classify(&d) {
+            Some(false) => Dem::Never,
+            Some(true) => {
+                if c < ENTCAP {
+                    self.any_clusters.insert(c);
+                }
+                Dem::Any
+            }
+            None if c >= ENTCAP => Dem::Any,
+            None => {
+                self.sets.insert(c, d);
+                Dem::Ent(c)
+            }
+        }
+    }
+    /// The dispatch of an arm, a commit or the shadow initialisation.
+    fn other(&mut self, d: BTreeSet<usize>) -> Dem {
+        match Self::classify(&d) {
+            Some(false) => Dem::Never,
+            Some(true) => Dem::Any,
+            None if self.next >= ENTCAP => Dem::Any,
+            None => {
+                let e = self.next;
+                self.next += 1;
+                self.sets.insert(e, d);
+                Dem::Ent(e)
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// The scopes of the twin being generated (innermost last); the folds of `subst` / `subst_nb` / `mask_fold` /
+    /// `drop_cold_nx` add the bits their constants assume clear.
+    static REC: RefCell<Vec<BTreeSet<usize>>> = const { RefCell::new(Vec::new()) };
+    /// The dependencies of the callee twins already made (merged into every caller, memo hits included).
+    static CALLEE_DEPS: RefCell<HashMap<String, BTreeSet<usize>>> = RefCell::new(HashMap::new());
+}
+
+fn rec_push() {
+    REC.with(|r| r.borrow_mut().push(BTreeSet::new()));
+}
+
+fn rec_pop() -> BTreeSet<usize> {
+    REC.with(|r| r.borrow_mut().pop().unwrap_or_default())
+}
+
+fn rec_merge(d: &BTreeSet<usize>) {
+    REC.with(|r| {
+        if let Some(t) = r.borrow_mut().last_mut() {
+            t.extend(d.iter().copied());
+        }
+    });
+}
+
+/// The twin depends on every cold bit (the hot-cluster / hot-arm twins of `tiers_hot` / `tiers_arm`: their dispatch id is 0).
+fn rec_inf() {
+    REC.with(|r| {
+        if let Some(t) = r.borrow_mut().last_mut() {
+            t.insert(INF);
+        }
+    });
+}
+
+fn rec_bits(p: &Plan, bits: impl Iterator<Item = usize>) {
+    REC.with(|r| {
+        if let Some(t) = r.borrow_mut().last_mut() {
+            t.extend(bits.filter(|b| *b < p.nbits && p.bit_cold(*b) && p.named(*b)));
+        }
+    });
+}
+
+impl Plan {
+    fn rec_word8(&self, w: usize) {
+        rec_bits(self, w * 8..w * 8 + 8);
+    }
+    fn rec_word64(&self, k: usize) {
+        rec_bits(self, k * 64..k * 64 + 64);
+    }
+    fn rec_cx(&self, k: usize) {
+        if let Some(set) = self.cx_sets.get(k) {
+            rec_bits(
+                self,
+                set.iter().flat_map(|(byte, m)| {
+                    (0..8)
+                        .filter(move |i| m & (1u8 << i) != 0)
+                        .map(move |i| byte * 8 + i)
+                }),
+            );
+        }
+    }
+}
+
 thread_local! {
     static PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) };
+    /// Lane v10-arms2: the cold `cra<w>_<b>_t` twins within the per-arm inline budget, with their source size.
+    static INLINE_OK: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
 }
 
 thread_local! {
@@ -596,6 +741,49 @@ pub(crate) fn prepare(
         "#[inline(never)]\nfn tier_rebuild(s: &mut D{tdi}) {{\n{rb_calls}}}"
     );
     let _ = writeln!(t, "static TXN: [&str; {nbits}] = [{names}];");
+    // `CARC_TIER_DUMP=1` (generation time, lane v10-div): the unknown plane of the variable behind a bitmap bit, for the entry-blocked note
+    {
+        let mut arms = String::new();
+        if std::env::var_os("CARC_TIER_DUMP").is_some() {
+            for (v, qw) in crate::fast::qsplit_vars() {
+                if let Some(b) = crate::fast::xbit(v) {
+                    if qw > crate::fast::MAX_QUAD {
+                        let _ = writeln!(
+                            arms,
+                            "        {b} => format!(\"wide nz={{}}\", carcilator_rt::native::quad::plane_nz(&s.qx{v})),"
+                        );
+                    } else {
+                        let _ = writeln!(
+                            arms,
+                            "        {b} => format!(\"qv={{:#x}} qx={{:#x}}\", s.qv{v}, s.qx{v}),"
+                        );
+                    }
+                }
+            }
+        }
+        let _ = writeln!(
+            t,
+            "#[allow(unused_variables)]\nfn tier_dump(s: &D{tdi}, b: usize) -> String {{\n    match b {{\n{arms}        _ => String::new(),\n    }}\n}}"
+        );
+        // `CARC_TIER_DUMP_SEL=var:width:offset:len,..` (generation time): slices of wide variables, printed with the entry-blocked note
+        let mut sel = String::new();
+        if let Ok(spec) = std::env::var("CARC_TIER_DUMP_SEL") {
+            for item in spec.split(',').filter(|x| !x.is_empty()) {
+                let f: Vec<&str> = item.split(':').collect();
+                if f.len() == 4 {
+                    let (v, w, o, l) = (f[0], f[1], f[2], f[3]);
+                    let _ = writeln!(
+                        sel,
+                        "    {{ let q = carcilator_rt::native::qp::qsel_pl::<u16, {l}>(&s.qv{v}, &s.qx{v}, {w}, {o}i64); eprintln!(\"carc-tier: sel {v}@{o}+{l}: v={{:#x}} u={{:#x}}\", q.v, q.u); }}"
+                    );
+                }
+            }
+        }
+        let _ = writeln!(
+            t,
+            "#[allow(unused_variables)]\nfn tier_dump_sel(s: &D{tdi}) {{\n{sel}}}"
+        );
+    }
     // the rescan of a cold array whose (lazy) bit is still set: the G -> S test needs the bit to be exact
     let mut rescan = String::new();
     for (v, b, _) in &arrays {
@@ -612,7 +800,7 @@ pub(crate) fn prepare(
         ""
     };
     let fz = if fuzz {
-        "#[inline(never)]\nfn tier_fuzz(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if s.tier_s {\n        if x & 3 == 0 {\n            tier_clock(s);\n            s.tier_s = false;\n            tier_rebuild(s);\n            s.tdeopt = false;\n            s.tsw[2] += 1;\n        }\n    } else if (x >> 8) & 3 != 3 {\n        tier_try(s);\n    }\n}\n\n#[inline(always)]\nfn tier_fz_mid(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if x & 31 == 0 {\n        s.tdeopt = true;\n    }\n}\n"
+        "#[inline(never)]\nfn tier_fuzz(s: &mut D{tdi}) {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    if s.tier_s {\n        if x & 3 == 0 {\n            tier_clock(s);\n            s.tier_s = false;\n            tier_rebuild(s);\n            s.tsw[2] += 1;\n        }\n    } else if (x >> 8) & 3 != 3 {\n        tier_try(s);\n    }\n}\n\n#[inline(always)]\nfn tier_fzd(s: &mut D{tdi}) -> bool {\n    let mut x = s.tfz;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    s.tfz = x;\n    x & 7 == 0\n}\n"
             .replace("{tdi}", &tdi.to_string())
     } else {
         String::new()
@@ -648,41 +836,105 @@ fn tier_clock(s: &mut D{tdi}) {{
     s.tlast = t;
 }}
 
-#[cold]
+/// Lane v10-local: the taint of cold bit `b` (`xb | nb`) changed while tier S runs: the twins whose constants depend on it are
+/// demoted (counter up) or promoted (counter down). `DEPO`/`DEPL` is the bit -> dispatch ids table the generator emits.
 #[inline(never)]
-fn tier_deopt(s: &mut D{tdi}) {{
-    tier_clock(s);
-    s.tdeopt = false;
-    s.tier_s = false;
-    tier_rebuild(s);
-    s.tsw[1] += 1;
-    // hysteresis (v10-m4): a stay of fewer than 1024 evaluations is a thrash (VeeR-EH1 dhry: 304 000 entries and deopts, +15 %), so
-    // the wait before the next try doubles; a long stay starts over from the base
-    if s.tst[1].wrapping_sub(s.tenter) >= 1024 {{
-        s.tnext = s.tbase;
+fn tt_set(ttb: &mut [u64], tdc: &mut [u32], tdk: &mut [u64], tdc0: &mut u32, b: usize, on: bool) {{
+    let m = 1u64 << (b & 63);
+    if (ttb[b >> 6] & m != 0) == on {{
+        return;
+    }}
+    ttb[b >> 6] ^= m;
+    let (lo, hi) = (DEPO[b] as usize, DEPO[b + 1] as usize);
+    if on {{
+        *tdc0 += 1;
+        if *tdc0 == 1 {{
+            for (k, h) in tdk.iter_mut().zip(HOT0M.iter()) {{
+                *k |= *h;
+            }}
+        }}
+        for &e in &DEPL[lo..hi] {{
+            let e = e as usize;
+            tdc[e] += 1;
+            if tdc[e] == 1 {{
+                tdk[e >> 6] |= 1u64 << (e & 63);
+            }}
+        }}
     }} else {{
-        s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
+        *tdc0 -= 1;
+        if *tdc0 == 0 {{
+            for (k, h) in tdk.iter_mut().zip(HOT0M.iter()) {{
+                *k &= !*h;
+            }}
+        }}
+        for &e in &DEPL[lo..hi] {{
+            let e = e as usize;
+            tdc[e] -= 1;
+            if tdc[e] == 0 {{
+                tdk[e >> 6] &= !(1u64 << (e & 63));
+            }}
+        }}
     }}
-    s.tcnt = 0;
 }}
 
+/// `nb_put` of a bit of a cold variable (lane v10-nba, v10-local): in tier S a change of the shadow-X bit changes the taint of the
+/// bit (`xb | nb`), which demotes / promotes the twins that assume it clear.
 #[inline(always)]
-fn tier_on(s: &mut D{tdi}) -> bool {{
-    if s.tdeopt {{
-        tier_deopt(s);
+fn nbp<const N: usize, const M: usize>(nb: &mut [u8; N], xb: &[u8; M], ttb: &mut [u64], tdc: &mut [u32], tdk: &mut [u64], tdc0: &mut u32, ts: bool, b: usize, nz: bool) {{
+    let old = (nb[b >> 3] >> (b & 7)) & 1 != 0;
+    carcilator_rt::native::quad::nb_put(nb, b, nz);
+    if ts && old != nz {{
+        nbp_set(xb, ttb, tdc, tdk, tdc0, b, nz);
     }}
-    s.tier_s
 }}
 
-/// `nb_put` of a bit of a cold variable (lane v10-nba): setting the shadow-X bit while tier S runs raises the deopt flag, so the
-/// constants of the cold NBA code (`nb` of cold bits is clear) are never read after it is set.
-#[inline(always)]
-fn nbp<const N: usize>(nb: &mut [u8; N], td: &mut bool, ts: bool, b: usize, nz: bool) {{
-    if nz & ts {{
-        *td = true;
+#[inline(never)]
+fn nbp_set<const M: usize>(xb: &[u8; M], ttb: &mut [u64], tdc: &mut [u32], tdk: &mut [u64], tdc0: &mut u32, b: usize, nz: bool) {{
+    if nz {{
         nbp_note(b);
     }}
-    carcilator_rt::native::quad::nb_put(nb, b, nz);
+    tt_set(ttb, tdc, tdk, tdc0, b, nz || (xb[b >> 3] >> (b & 7)) & 1 != 0);
+}}
+
+/// `CARC_XB_CHECK`: the taint bitmap and the demotion counters against the bitmaps and the dependency table.
+#[inline(never)]
+fn tier_verify(s: &D{tdi}, what: &str) {{
+    if !s.tier_s {{
+        return;
+    }}
+    let mut want = vec![0u32; TDE];
+    let mut want0 = 0u32;
+    for k in 0..{nw}usize {{
+        let cur = (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
+        assert!(cur == s.ttb[k], "carc-tier: taint bitmap of word {{k}} is {{:#x}}, the bitmaps say {{cur:#x}} ({{what}})", s.ttb[k]);
+        for i in 0..64usize {{
+            if (cur >> i) & 1 != 0 {{
+                let b = k * 64 + i;
+                want0 += 1;
+                for &c in &DEPL[DEPO[b] as usize..DEPO[b + 1] as usize] {{
+                    want[c as usize] += 1;
+                }}
+            }}
+        }}
+    }}
+    assert!(want0 == s.tdc0, "carc-tier: the global taint counter is {{}}, the bitmaps say {{want0}} ({{what}})", s.tdc0);
+    assert!(s.tdc.len() == TDE, "carc-tier: {{}} demotion counters, {{TDE}} expected ({{what}})", s.tdc.len());
+    for (id, (w, g)) in want.iter().zip(s.tdc.iter()).enumerate() {{
+        assert!(w == g, "carc-tier: demotion counter {{id}} is {{g}}, the dependency table says {{w}} ({{what}})");
+    }}
+    // the mask: a counter's bit, the global count's bit for the clusters that depend on every cold bit
+    let mut mask = [0u64; 128];
+    for (e, g) in want.iter().enumerate() {{
+        if *g != 0 {{
+            mask[e >> 6] |= 1u64 << (e & 63);
+        }}
+    }}
+    if want0 != 0 {{
+        for (m, h) in mask.iter_mut().zip(HOT0M.iter()) {{
+            *m |= *h;
+        }}
+    }}
+    assert!(mask == s.tdk, "carc-tier: the demotion mask disagrees with the counters ({{what}})");
 }}
 
 /// `CARC_TIER_STATS=1`: the first few `nb` bits that made the shadow unknown in tier S.
@@ -695,21 +947,68 @@ fn nbp_note(b: usize) {{
     }}
 }}
 
+/// `CARC_XTRACE=<bit>` (lane v10-div, generation with `CARC_TIER_DUMP`): every flip of one bitmap bit.
+#[cold]
+#[inline(never)]
+fn xtrace(s: &D{tdi}, b: usize, on: bool) {{
+    static T: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| std::env::var("CARC_XTRACE").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default());
+    if t.contains(&b) {{
+        eprintln!("carc-xtrace: bit {{b}} on={{on}} eval={{}}", s.tst[0] + s.tst[1]);
+    }}
+}}
+
+/// `CARC_XTRACE=<bit>`: every `xbp` (kind 0) / `xbc` (kind 1) call on one bit, flip or not.
+#[inline(never)]
+fn xtrace_call(s: &D{tdi}, b: usize, on: bool, kind: u8) {{
+    static T: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| std::env::var("CARC_XTRACE").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default());
+    if !t.is_empty() && t.contains(&b) {{
+        eprintln!("carc-xcall: bit {{b}} on={{on}} kind={{kind}} now={{}} eval={{}}", if b >= 1_000_000 {{ 0 }} else {{ s.xb[b >> 3] >> (b & 7) & 1 }}, s.tst[0] + s.tst[1]);
+    }}
+}}
+
 /// `CARC_TIER_STATS=1`: the cold variables that kept the first few entry attempts from succeeding.
 #[cold]
 #[inline(never)]
 fn tier_stuck_note(s: &mut D{tdi}) {{
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    if std::env::var_os("CARC_TIER_STATS").is_none() || N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 6 {{
+    if std::env::var_os("CARC_TIER_STATS").is_none() {{
+        return;
+    }}
+    // the first six attempts, then every eighth up to 40 lines (lane v10-div: a blocker that is still there late is the interesting one)
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // `CARC_TIER_STATS=2`: one line per attempt (evaluation index, number of blocking bits), the first 20000 attempts
+    if std::env::var("CARC_TIER_STATS").is_ok_and(|v| v == "2") {{
+        if n < 20000 {{
+            let mut cnt = 0u32;
+            for k in 0..{nw}usize {{
+                cnt += (((carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k]).count_ones());
+            }}
+            eprintln!("carc-tier: attempt {{n}} eval {{}} blocked {{cnt}}", s.tst[0]);
+        }}
+        return;
+    }}
+    if n >= 6 && (n % 8 != 0 || n >= 320) {{
         return;
     }}
     let mut shown = 0;
+    tier_dump_sel(s);
     for k in 0..{nw}usize {{
-        let bad = (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
+        let xw = carcilator_rt::native::quad::xbw(&s.xb, k);
+        let nw_ = carcilator_rt::native::quad::xbw(&s.nb, k);
+        let bad = (xw | nw_) & TXC[k];
         for i in 0..64usize {{
-            if (bad >> i) & 1 != 0 && shown < 6 {{
+            if (bad >> i) & 1 != 0 && shown < 24 {{
                 shown += 1;
-                eprintln!("carc-tier: entry blocked by bit {{}} {{}}", k * 64 + i, TXN.get(k * 64 + i).copied().unwrap_or(""));
+                eprintln!(
+                    "carc-tier: attempt {{n}} entry blocked by bit {{}} {{}} (xb {{}} nb {{}}) {{}}",
+                    k * 64 + i,
+                    TXN.get(k * 64 + i).copied().unwrap_or(""),
+                    (xw >> i) & 1,
+                    (nw_ >> i) & 1,
+                    tier_dump(s, k * 64 + i)
+                );
             }}
         }}
     }}
@@ -732,17 +1031,19 @@ fn tier_try(s: &mut D{tdi}) -> bool {{
         xbp(s, b as usize, true);
     }}
     s.tier_s = true;
-    s.tdeopt = false;
+    // every cold bit is clear: nothing is demoted
+    s.tdc.clear();
+    s.tdc.resize(TDE, 0);
+    s.tdk = [0u64; 128];
+    s.tdc0 = 0;
+    s.ttb.clear();
+    s.ttb.resize({nw}, 0);
     s.tsw[0] += 1;
-    s.tenter = s.tst[1];
 {check}    true
 }}
 
 {fz}#[inline(always)]
 fn tier_pick(s: &mut D{tdi}) {{
-    if s.tdeopt {{
-        tier_deopt(s);
-    }}
     s.tst[s.tier_s as usize] += 1;
     if !s.tier_s {{
         s.tcnt += 1;
@@ -774,6 +1075,7 @@ fn tier_report(s: &mut D{tdi}) {{
         "carc-tier: G->S {{}} S->G deopt {{}} forced {{}}; static evals in G {{}} in S {{}}; tsc in G {{}} in S {{}}",
         s.tsw[0], s.tsw[1], s.tsw[2], s.tst[0], s.tst[1], s.tts[0], s.tts[1]
     );
+    eprintln!("carc-tier: taint events {{}}; demoted cluster/arm dispatches {{}}; demoted commits/initialisations {{}}; tainted cold bits {{}}", s.tdb.iter().map(|c| *c as u64).sum::<u64>(), s.tdn, s.tdm, s.tdc0);
     let mut v: Vec<(u32, usize)> = s.tdb.iter().enumerate().filter(|(_, c)| **c != 0).map(|(b, c)| (*c, b)).collect();
     v.sort_unstable_by(|a, b| b.cmp(a));
     for (c, b) in v.iter().take(12) {{
@@ -794,6 +1096,7 @@ fn tier_report(s: &mut D{tdi}) {{
             nbits,
             cold,
             cx_cold,
+            cx_sets: xs_sets.to_vec(),
             var_bit,
             arr_vars,
             nobit,
@@ -822,10 +1125,28 @@ pub(crate) fn var_is_cold(v: usize) -> bool {
 
 /// The first line of `xflip`'s body: a cold bit that turns on in tier S asks for the switch to tier G.
 pub(crate) fn xflip_hook() -> &'static str {
+    if std::env::var_os("CARC_TIER_DUMP").is_some() && on() {
+        // lane v10-div: `CARC_XTRACE=<bit>` (run time) prints every flip of that bitmap bit with the static evaluation index
+        let base = if hot_on() {
+            "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdb[b & 0x1ffff] += 1;\n            }\n            let t = on || (s.nb[b >> 3] >> (b & 7)) & 1 != 0;\n            tt_set(&mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, b, t);\n        } else if !on {\n            return;\n        }\n    }\n"
+        } else {
+            "    if s.tier_s && (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n        if on {\n            s.tdb[b & 0x1ffff] += 1;\n        }\n        let t = on || (s.nb[b >> 3] >> (b & 7)) & 1 != 0;\n        tt_set(&mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, b, t);\n    }\n"
+        };
+        return Box::leak(format!("    xtrace(s, b, on);\n{base}").into_boxed_str());
+    }
     if on() && hot_on() {
-        "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdeopt = true;\n                s.tdb[b & 0x1ffff] += 1;\n            }\n        } else if !on {\n            // a hot bit stays set while tier S runs\n            return;\n        }\n    }\n"
+        "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdb[b & 0x1ffff] += 1;\n            }\n            let t = on || (s.nb[b >> 3] >> (b & 7)) & 1 != 0;\n            tt_set(&mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, b, t);\n        } else if !on {\n            // a hot bit stays set while tier S runs\n            return;\n        }\n    }\n"
     } else if on() {
-        "    if on && s.tier_s && (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n        s.tdeopt = true;\n        s.tdb[b & 0x1ffff] += 1;\n    }\n"
+        "    if s.tier_s && (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n        if on {\n            s.tdb[b & 0x1ffff] += 1;\n        }\n        let t = on || (s.nb[b >> 3] >> (b & 7)) & 1 != 0;\n        tt_set(&mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, b, t);\n    }\n"
+    } else {
+        ""
+    }
+}
+
+/// `xb_check` also verifies the taint state of tier S.
+pub(crate) fn verify_call() -> &'static str {
+    if on() {
+        "    tier_verify(s, what);\n"
     } else {
         ""
     }
@@ -837,9 +1158,9 @@ pub(crate) fn state_fields() -> (String, String) {
         return (String::new(), String::new());
     }
     (
-        "    pub tier_s: bool,\n    pub tdeopt: bool,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tpos: u32,\n    pub tdb: Vec<u32>,\n    pub tbase: u32,\n    pub tmax: u32,\n    pub tenter: u64,\n"
+        "    pub tier_s: bool,\n    pub tdc0: u32,\n    pub tdn: u64,\n    pub tdm: u64,\n    pub tdk: [u64; 128],\n    pub tdc: Vec<u32>,\n    pub ttb: Vec<u64>,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tdb: Vec<u32>,\n    pub tbase: u32,\n    pub tmax: u32,\n"
             .to_string(),
-        "            tier_s: false,\n            tdeopt: false,\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tpos: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n            tenter: 0,\n"
+        "            tier_s: false,\n            tdc0: 0,\n            tdn: 0,\n            tdm: 0,\n            tdk: [0u64; 128],\n            tdc: Vec::new(),\n            ttb: Vec::new(),\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n"
             .to_string(),
     )
 }
@@ -864,6 +1185,11 @@ pub(crate) struct Stats {
     pub(crate) nbp_sites: usize,
     /// Lane v10-carm: unit blocks of the clocked arm twins moved into functions.
     pub(crate) carm_blocks: usize,
+    /// Lane v10-arms2: cold arm twins inlined into their `crun<w>_t`.
+    pub(crate) arm_inlined: usize,
+    /// Lane v10-local: the dispatch ids made, the (bit, id) dependency pairs.
+    pub(crate) dep_ids: usize,
+    pub(crate) dep_pairs: usize,
 }
 
 /// The exact straight-sequence hot-cluster twins of `tiers_hot.rs` are on (`CARC_TIER_HOT=twin`; off by default: measured on
@@ -881,6 +1207,70 @@ fn hot_on() -> bool {
 /// `CARC_TIER_ARM=0` turns the hot clocked-arm twins off (A/B measurements).
 fn arm_off() -> bool {
     std::env::var("CARC_TIER_ARM").is_ok_and(|v| v == "0")
+}
+
+/// Lane v10-arms2: a COLD `cra<w>_<b>` twin of at most this many source bytes (after the constants folded its dead branches) is
+/// `#[inline(always)]` into the `crun<w>_t` arm that calls it, as the two-state build has its arms inline (no call, no prologue/spill,
+/// one snapshot/compare scope, and the PGO layout keeps the arm next to its dispatch). `CARC_TIER_ARMINL=<bytes>` sets the per-arm budget
+/// (8192 admits every outlined cold arm of EH2, largest twin 4.6 KB: the generator outlines an arm above 4096 bytes of unfolded text), `0` = off.
+/// OFF by default: measured on EH2 it removes the push/pop of six registers and the call of each arm but not cycles
+/// (dhry_mt 34.80 -> 34.77 G, dhry 24.83 -> 25.45 G, `docs/spikes/v10-arms2.md`), and it doubles the self-profile build time of EH2.
+fn arm_inline_budget() -> usize {
+    std::env::var("CARC_TIER_ARMINL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// `CARC_TIER_ARMINL_CRUN=<bytes>`: the arms of one `crun<w>_t` are inlined only while their twins add up to at most this many source bytes
+/// (default 600 000: 64 arms of the per-arm budget is 524 288; a function of a megabyte or more puts its whole crate on opt-level 0, `crates::HUGE_FN_BYTES`).
+fn arm_inline_crun_cap() -> usize {
+    std::env::var("CARC_TIER_ARMINL_CRUN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(600_000)
+}
+
+/// The names `cra<w>_<b>_t` called in `text`.
+fn cra_t_calls(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 3 < b.len() {
+        if b[i] == b'c' && text[i..].starts_with("cra") && (i == 0 || !is_ident(b[i - 1])) {
+            let mut j = i;
+            while j < b.len() && is_ident(b[j]) {
+                j += 1;
+            }
+            let nm = &text[i..j];
+            if let Some(base) = nm.strip_suffix("_t")
+                && is_cra(base)
+            {
+                out.push(nm.to_string());
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// EXPERIMENT: `cra<w>_<b>` without `s.cm[w] |= ch & (1 << b);` (the arm marking itself when an output changed).
+fn drop_self_wake(body: &str, nm: &str) -> String {
+    let Some((w, b)) = nm
+        .strip_prefix("cra")
+        .and_then(|r| r.split_once('_'))
+        .and_then(|(w, b)| Some((w.parse::<usize>().ok()?, b.parse::<u32>().ok()?)))
+    else {
+        return body.to_string();
+    };
+    body.replace(&format!("s.cm[{w}] |= ch & {:#x}u64;", 1u64 << b), "")
+}
+
+/// `body` (an out-of-line arm twin) with `#[inline(never)]` turned into `#[inline(always)]`.
+fn inline_arm(body: &str) -> String {
+    body.replacen("#[inline(never)]", "#[inline(always)]", 1)
 }
 
 /// `CARC_TIER_NBA=0` turns the value-only NBA of cold targets off (A/B measurements; lane v10-nba).
@@ -917,6 +1307,11 @@ pub(crate) fn describe(st: &Stats) -> String {
         "; NBA: {} commit twins, shadow init folded {}, {} checked nb_put sites",
         st.nba_ccm_twins, st.nba_init, st.nbp_sites
     ) + &format!("; {} arm unit blocks outlined", st.carm_blocks)
+        + &format!("; {} cold arm twins inlined into crun", st.arm_inlined)
+        + &format!(
+            "; local demotion: {} dispatch ids, {} (bit, id) dependencies",
+            st.dep_ids, st.dep_pairs
+        )
         + &format!("; {}", crate::tiers_arm::describe())
         + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
@@ -1028,24 +1423,48 @@ fn set_named() {
 
 /// The guards of cold bits as constants (see the module doc).
 fn subst(t: &str, p: &Plan) -> String {
-    let t = subst_numbered(t, "s.xb[", "]", &|w| p.word8_cold(w).then_some("0u8"));
+    let t = subst_numbered(t, "s.xb[", "]", &|w| {
+        p.word8_cold(w).then(|| {
+            p.rec_word8(w);
+            "0u8"
+        })
+    });
     let t = subst_numbered(&t, "carcilator_rt::native::quad::xbw(&s.xb, ", ")", &|w| {
-        p.word64_cold(w).then_some("0u64")
+        p.word64_cold(w).then(|| {
+            p.rec_word64(w);
+            "0u64"
+        })
     });
     let t = subst_numbered(&t, "s.cx[", "]", &|k| {
-        p.cx_cold.get(k).copied().unwrap_or(false).then_some("0u8")
+        p.cx_cold.get(k).copied().unwrap_or(false).then(|| {
+            p.rec_cx(k);
+            "0u8"
+        })
     });
     // `xbc(s, B)` of a cold bit: its bit is clear (tier S invariant), so it flips nothing and says no
-    subst_numbered(&t, "xbc(s, ", ")", &|b| p.bit_cold(b).then_some("false"))
+    subst_numbered(&t, "xbc(s, ", ")", &|b| {
+        p.bit_cold(b).then(|| {
+            rec_bits(p, std::iter::once(b));
+            "false"
+        })
+    })
 }
 
 /// Lane v10-nba: the shadow-X bitmap `nb` of cold bits as constants. Exact while the invariant holds: in tier S every `nb`
 /// bit of a cold variable is clear (`tier_try` requires it, and every `nb_put` of a cold bit that could set it is the checked
 /// `nbp`, which raises the deopt flag), so the walkers that test it run tier G's text for the rest of the pass.
 fn subst_nb(t: &str, p: &Plan) -> String {
-    let t = subst_numbered(t, "s.nb[", "]", &|w| p.word8_cold(w).then_some("0u8"));
+    let t = subst_numbered(t, "s.nb[", "]", &|w| {
+        p.word8_cold(w).then(|| {
+            p.rec_word8(w);
+            "0u8"
+        })
+    });
     subst_numbered(&t, "carcilator_rt::native::quad::xbw(&s.nb, ", ")", &|w| {
-        p.word64_cold(w).then_some("0u64")
+        p.word64_cold(w).then(|| {
+            p.rec_word64(w);
+            "0u64"
+        })
     })
 }
 
@@ -1090,7 +1509,7 @@ fn mask_fold(t: &str, p: &Plan) -> String {
         // candidate starts: `(s.nb[`, `(s.xb[`, `s.nb[`, `s.xb[`, `xbw(&s.nb, `, `xbw(&s.xb, `
         let rest = &t[i..];
         let at = i == 0 || !is_ident(b[i - 1]);
-        let mut hit: Option<(usize, u64, bool)> = None; // (end of the read, hot mask, wide)
+        let mut hit: Option<(usize, u64, bool, usize)> = None; // (end of the read, hot mask, wide, word)
         if at && (rest.starts_with("(s.nb[") || rest.starts_with("(s.xb[")) {
             let d = rest[6..].bytes().take_while(u8::is_ascii_digit).count();
             if d > 0
@@ -1099,7 +1518,7 @@ fn mask_fold(t: &str, p: &Plan) -> String {
                 let g = format!("(s.nb[{w}] | s.xb[{w}])");
                 let g2 = format!("(s.xb[{w}] | s.nb[{w}])");
                 if rest.starts_with(&g) || rest.starts_with(&g2) {
-                    hit = Some((i + g.len(), p.hot_mask8(w), false));
+                    hit = Some((i + g.len(), p.hot_mask8(w), false, w));
                 }
             }
         }
@@ -1109,7 +1528,7 @@ fn mask_fold(t: &str, p: &Plan) -> String {
                 && rest[5 + d..].starts_with(']')
                 && let Ok(w) = rest[5..5 + d].parse::<usize>()
             {
-                hit = Some((i + 5 + d + 1, p.hot_mask8(w), false));
+                hit = Some((i + 5 + d + 1, p.hot_mask8(w), false, w));
             }
         }
         if hit.is_none()
@@ -1123,10 +1542,10 @@ fn mask_fold(t: &str, p: &Plan) -> String {
                 && rest[o + d..].starts_with(')')
                 && let Ok(k) = rest[o..o + d].parse::<usize>()
             {
-                hit = Some((i + o + d + 1, p.hot_mask64(k), true));
+                hit = Some((i + o + d + 1, p.hot_mask64(k), true, k));
             }
         }
-        let Some((end, hot, wide)) = hit else {
+        let Some((end, hot, wide, word)) = hit else {
             i += 1;
             continue;
         };
@@ -1151,6 +1570,11 @@ fn mask_fold(t: &str, p: &Plan) -> String {
         })();
         match folded {
             Some(e) => {
+                if wide {
+                    p.rec_word64(word);
+                } else {
+                    p.rec_word8(word);
+                }
                 out.push_str(&t[pos..i]);
                 out.push_str(if wide { "0u64" } else { "0u8" });
                 pos = e;
@@ -1226,7 +1650,7 @@ fn check_nb_put(src: &str, p: &Plan, count: &mut usize) -> String {
             && after[d..].starts_with(", ")
             && p.bit_cold(b)
         {
-            out.push_str("nbp(&mut s.nb, &mut s.tdeopt, s.tier_s, ");
+            out.push_str("nbp(&mut s.nb, &s.xb, &mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, s.tier_s, ");
             *count += 1;
         } else {
             out.push_str(PAT);
@@ -1293,6 +1717,7 @@ fn drop_cold_nx(t: &str, p: &Plan, n: &mut usize) -> String {
         {
             continue;
         }
+        rec_bits(p, std::iter::once(b));
         out.push_str(&t[pos..pos + cs]);
         pos = end;
         // swallow one separating space
@@ -1308,22 +1733,32 @@ fn drop_cold_nx(t: &str, p: &Plan, n: &mut usize) -> String {
 
 /// The shadow initialisation of `static_eval` (`if g<k> { nv = qv; if xl(flags) { nx = qx; .. } .. }` per clock group): tier S
 /// runs the section with the flags of cold targets folded away.
-fn nba_init_twin(src: &str, p: &Plan, folded: &mut usize) -> Option<String> {
+fn nba_init_twin(
+    src: &str,
+    p: &Plan,
+    folded: &mut usize,
+    alloc: &mut dyn FnMut(BTreeSet<usize>) -> Dem,
+) -> Option<String> {
     let h = src.find("fn static_eval(w: &mut World, k: &mut Kernel<World>) {")?;
     let a_pat = "        k.static_nba = true;\n";
     let a = h + src[h..].find(a_pat)? + a_pat.len();
     let e = a + src[a..].find("        if k.ctx.assert_changed() {")?;
     let sec = &src[a..e];
+    rec_push();
     let t = subst(sec, p);
     let t = fold(&t, folded);
     let t = nb_fold(&t, p, true, folded);
     let t = drop_cold_nx(&t, p, folded);
+    let deps = rec_pop();
     if t == sec {
         return None;
     }
+    let id = alloc(deps);
+    let dc = dem_cond(id);
     Some(format!(
-        "{}        if tier_on(s) {{\n{t}        }} else {{\n{sec}        }}\n{}",
+        "{}        if s.tier_s && !({dc}) {{\n{t}        }} else {{\n{}{sec}        }}\n{}",
         &src[..a],
+        cnt_dem2(),
         &src[e..]
     ))
 }
@@ -1831,11 +2266,47 @@ pub(crate) fn rename_head(item: &str, from: &str, to: &str) -> String {
 /// The twin pass over the finished source `src`.
 pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     let mut st = Stats::default();
+    // lane v10-div (`CARC_TIER_DUMP=1`): every run of a plain cluster `dc<N>` calls `xtrace_call(s, 1000000 + N, true, 3)`, so
+    // `CARC_XTRACE=<1000000 + N>` prints its static-evaluation indices
+    let traced;
+    let src = if std::env::var_os("CARC_TIER_DUMP").is_some() {
+        let mut o = String::with_capacity(src.len() + (1 << 20));
+        let mut rest = src;
+        while let Some(i) = rest.find("fn dc") {
+            let (a, b) = rest.split_at(i + 5);
+            o.push_str(a);
+            let nd = b.bytes().take_while(u8::is_ascii_digit).count();
+            let tail = &b[nd..];
+            let head = if nd > 0 && tail.starts_with("(s: &mut D") {
+                tail.find("Kernel<World>) {")
+                    .filter(|h| !tail[..*h].contains('\n'))
+            } else {
+                None
+            };
+            if let Some(h) = head {
+                let n: usize = b[..nd].parse().unwrap_or(0);
+                let cut = nd + h + "Kernel<World>) {".len();
+                o.push_str(&b[..cut]);
+                o.push_str(&format!(" xtrace_call(s, {}, true, 3);", 1_000_000 + n));
+                rest = &b[cut..];
+                continue;
+            }
+            rest = b;
+        }
+        o.push_str(rest);
+        traced = o;
+        traced.as_str()
+    } else {
+        src
+    };
     let plan = PLAN.with(|p| p.borrow_mut().take());
     let Some(plan) = plan else {
         return (src.to_string(), st);
     };
     set_named();
+    INLINE_OK.with(|c| c.borrow_mut().clear());
+    CALLEE_DEPS.with(|c| c.borrow_mut().clear());
+    REC.with(|r| r.borrow_mut().clear());
     let its = items(src, &|nm| {
         num_of(nm, "dc").is_some()
             || num_of(nm, "dw").is_some()
@@ -1847,6 +2318,13 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     || (nm.starts_with("dc") && nm.ends_with("_x"))))
     });
     let by_name: HashMap<&str, &Item> = its.iter().map(|i| (i.name.as_str(), i)).collect();
+    // lane v10-local: the dispatch entities (clusters keep their number)
+    let mut deps_tab = Deps::new(
+        its.iter()
+            .filter_map(|i| num_of(&i.name, "dc"))
+            .max()
+            .unwrap_or(0),
+    );
     let text = |it: &Item| &src[it.start..it.end];
     let fuzz = fuzz_seed().is_some();
 
@@ -1879,6 +2357,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 x.clone()
             } else {
                 memo.insert(nm.to_string(), None); // (recursion guard)
+                rec_push();
                 let res = by_name.get(nm).and_then(|it| {
                     let orig = &src[it.start..it.end];
                     let body = subst(orig, plan);
@@ -1895,6 +2374,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                         if hot_on() && !arm_off() && nm.starts_with("cra") && can_x(orig) {
                             let hcx = crate::tiers_hot::Ctx { plan, src, by_name };
                             if let Some((text, units)) = crate::tiers_arm::twin(&hcx, orig) {
+                                rec_inf();
                                 let tn = format!("{nm}_t");
                                 out.extend(units);
                                 out.push(rename_head(&text, nm, &tn));
@@ -1904,13 +2384,31 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                         return None;
                     }
                     let tn = format!("{nm}_t");
+                    // EXPERIMENT (lane v10-arms2, INEXACT, `CARC_TIER_NOSELF=1`): drop the arm's wake of its own `cm` bit
+                    let body = if is_cra(nm) && std::env::var_os("CARC_TIER_NOSELF").is_some() {
+                        drop_self_wake(&body, nm)
+                    } else {
+                        body
+                    };
+                    if is_cra(nm) && body.len() <= arm_inline_budget() {
+                        INLINE_OK.with(|c| c.borrow_mut().insert(tn.clone(), body.len()));
+                    }
                     out.push(rename_head(&body, nm, &tn));
                     Some(tn)
                 });
+                let deps = rec_pop();
+                if res.is_some() {
+                    CALLEE_DEPS.with(|c| c.borrow_mut().insert(nm.to_string(), deps));
+                }
                 memo.insert(nm.to_string(), res.clone());
                 res
             };
             if let Some(tn) = tw {
+                CALLEE_DEPS.with(|c| {
+                    if let Some(d) = c.borrow().get(nm) {
+                        rec_merge(d);
+                    }
+                });
                 r.push_str(&t[last..s]);
                 r.push_str(&tn);
                 last = e;
@@ -1922,12 +2420,14 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
 
     // 1. cluster twins
     let mut cl_twin: HashMap<usize, String> = HashMap::new();
+    let mut cl_id: HashMap<usize, Dem> = HashMap::new();
     for it in &its {
         let Some(c) = num_of(&it.name, "dc") else {
             continue;
         };
         st.clusters += 1;
         let orig = text(it);
+        rec_push();
         let body = subst(orig, &plan);
         let body = rewire(
             &body,
@@ -1955,6 +2455,8 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     by_name: &by_name,
                 };
                 if let Some(texts) = crate::tiers_hot::cluster_twin(&hcx, c, &mut st.hot) {
+                    rec_pop();
+                    cl_id.insert(c, deps_tab.cluster(c, BTreeSet::from([INF])));
                     twin_text.extend(texts);
                     cl_twin.insert(c, format!("{}_t", it.name));
                     st.cluster_twins += 1;
@@ -1966,17 +2468,21 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         } else {
             nb_fold(&body, &plan, false, &mut folded)
         };
+        let deps = rec_pop();
         if body == orig {
             continue;
         }
+        // (a slow-only text of a hot cluster folds nothing: its recorded set is empty and the id never demotes it)
         let tn = format!("{}_t", it.name);
         twin_text.push(rename_head(&body, &it.name, &tn));
+        cl_id.insert(c, deps_tab.cluster(c, deps));
         cl_twin.insert(c, tn);
         st.cluster_twins += 1;
     }
     // 2. dirty walks and clocked runs
     let mut walk_names: HashMap<String, String> = HashMap::new();
     let mut run_names: HashMap<String, String> = HashMap::new();
+    let mut run_calls: Vec<Vec<String>> = Vec::new();
     let tab_re = |w: usize| format!("DT{w}");
     for it in &its {
         if let Some(w) = num_of(&it.name, "dw") {
@@ -2007,8 +2513,10 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                         out.push_str(&t[last..s]);
                         let _ = write!(
                             out,
-                            "{{ {}if s.tdeopt {{ {nm}(s, k); }} else {{ {tw}(s, k); }} }}",
-                            fz_mid(fuzz)
+                            "{{ if {}{} {{ {}{nm}(s, k); }} else {{ {tw}(s, k); }} }}",
+                            dem_cond(cl_id.get(&c).copied().unwrap_or(Dem::Never)),
+                            fz_dem(fuzz),
+                            cnt_dem()
                         );
                         last = i + "(s, k)".len();
                     }
@@ -2024,9 +2532,15 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     out.push_str(&t[last..s]);
                     let _ = write!(
                         out,
-                        "{{ {}if s.tdeopt {{ DT{w}{idx}(s, k); }} else {{ DT{w}_t{idx}(s, k); }} }}",
-                        fz_mid(fuzz),
-                        idx = &t[i..e]
+                        "{{ if {}{} {{ {}DT{w}[{idx}](s, k); }} else {{ DT{w}_t[{idx}](s, k); }} }}",
+                        if w < ENTCAP / 64 {
+                            format!("(s.tdk[{w}] >> ({} & 63)) & 1 != 0", &t[i + 1..e - 1])
+                        } else {
+                            "s.tdc0 != 0".to_string()
+                        },
+                        fz_dem(fuzz),
+                        cnt_dem(),
+                        idx = &t[i + 1..e - 1]
                     );
                     last = e + "(s, k)".len();
                     i = last;
@@ -2054,6 +2568,8 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             st.walk_twins += 1;
         } else if num_of(&it.name, "crun").is_some() {
             let orig = text(it);
+            let cw = num_of(&it.name, "crun").unwrap_or(0);
+            let cn = it.name.as_str();
             // the arms of the loop's `match b { N => { .. } .. }` one by one: an arm that cannot make X takes the constants
             let Some(mi) = orig.find("match b {") else {
                 continue;
@@ -2082,6 +2598,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 let Some(be) = close_of(ob, bo) else { break };
                 arms_out.push_str(&orig[p..bo]);
                 let arm = &orig[bo..be];
+                rec_push();
                 let t = subst(arm, &plan);
                 let t = rewire(
                     &t,
@@ -2099,8 +2616,18 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 } else {
                     nb_fold(&t, &plan, false, &mut folded)
                 };
+                let deps = rec_pop();
+                // lane v10-local: a demoted arm runs tier G's text, through the arm's own bit of the G run of this word
+                let wrap = |id: Dem, twin: &str| {
+                    format!(
+                        "{{ if {}{} {{ let bt = 1u64 << b; {} s.cm[{cw}] |= bt; {cn}(s, k, bt); }} else {twin} }}",
+                        dem_cond(id),
+                        fz_dem(fuzz),
+                        cnt_dem()
+                    )
+                };
                 if !can_x(&t) && t != arm {
-                    arms_out.push_str(&t);
+                    arms_out.push_str(&wrap(deps_tab.other(deps), &t));
                     changed_arms += 1;
                 } else if hot_on()
                     && !arm_off()
@@ -2114,7 +2641,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     )
                 {
                     twin_text.extend(units);
-                    arms_out.push_str(&text);
+                    arms_out.push_str(&wrap(Dem::Any, &text));
                     changed_arms += 1;
                 } else {
                     arms_out.push_str(arm);
@@ -2125,38 +2652,57 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             if changed_arms == 0 {
                 continue;
             }
-            let mut body = arms_out;
-            let mi2 = body.find("match b {").unwrap_or(0);
-            let me2 = close_of(body.as_bytes(), mi2 + "match b ".len()).unwrap_or(body.len());
-            body.insert_str(
-                me2,
-                &format!(
-                    "\n        {}if s.tdeopt {{ s.tpos = if b < 63 {{ b + 1 }} else {{ 64 }}; return; }}",
-                    fz_mid(fuzz)
-                ),
-            );
+            let body = arms_out;
             let tn = format!("{}_t", it.name);
+            run_calls.push(cra_t_calls(&body));
             twin_text.push(rename_head(&body, &it.name, &tn));
             run_names.insert(it.name.clone(), tn);
             st.arm_twins += 1;
         }
     }
+    // 2a. lane v10-arms2: the cold arm twins of a `crun<w>_t` whose twins fit the cap are inlined into it
+    if arm_inline_budget() > 0 {
+        let ok = INLINE_OK.with(|c| c.borrow().clone());
+        let mut inl: HashSet<String> = HashSet::new();
+        for calls in &run_calls {
+            let names: Vec<&String> = calls.iter().filter(|n| ok.contains_key(*n)).collect();
+            let total: usize = names.iter().map(|n| ok[*n]).sum();
+            if total <= arm_inline_crun_cap() {
+                inl.extend(names.into_iter().cloned());
+            }
+        }
+        for t in twin_text.iter_mut() {
+            let Some(h) = t.find("fn cra") else { continue };
+            let nm: String = t[h + 3..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if inl.contains(&nm) && t[..h].contains("#[inline(never)]") {
+                *t = inline_arm(t);
+            }
+        }
+        st.arm_inlined = inl.len();
+    }
     // 2b. lane v10-nba: the commit of the non-blocking targets (`ccm<w>`): the cold targets commit their value planes only
     let mut ccm_names: HashMap<String, String> = HashMap::new();
+    let mut ccm_ids: HashMap<String, Dem> = HashMap::new();
     if !nba_off() {
         for it in &its {
             if num_of(&it.name, "ccm").is_none() {
                 continue;
             }
             let orig = text(it);
+            rec_push();
             let body = subst(orig, &plan);
             let body = fold(&body, &mut folded);
             let body = nb_fold(&body, &plan, true, &mut folded);
+            let deps = rec_pop();
             if body == orig {
                 continue;
             }
             let tn = format!("{}_t", it.name);
             twin_text.push(rename_head(&body, &it.name, &tn));
+            ccm_ids.insert(it.name.clone(), deps_tab.other(deps));
             ccm_names.insert(it.name.clone(), tn);
         }
     }
@@ -2164,7 +2710,8 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     st.callee_twins = callee_twin.values().filter(|v| v.is_some()).count();
     st.guards_folded = folded;
     if walk_names.is_empty() && run_names.is_empty() {
-        return (src.to_string(), st);
+        let statics = dep_statics(plan.nbits, &deps_tab);
+        return (format!("{src}\n{statics}"), st);
     }
 
     // 3. the dispatch at every call site of a walker / clocked run outside the walkers themselves
@@ -2222,38 +2769,27 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             let tn = &ccm_names[nm];
             let _ = write!(
                 out,
-                "{{ if tier_on(s) {{ {tn}{args}; }} else {{ {nm}{args}; }} }}"
+                "{{ if s.tier_s && !({}) {{ {tn}{args}; }} else {{ {}{nm}{args}; }} }}",
+                dem_cond(ccm_ids.get(nm).copied().unwrap_or(Dem::Never)),
+                cnt_dem2()
             );
         } else if is_dw {
             let tn = &walk_names[nm];
             let _ = write!(
                 out,
-                "{{ if tier_on(s) {{ {tn}{args}; if s.tdeopt {{ tier_deopt(s); }} }} else {{ {nm}{args}; }} }}"
+                "{{ if s.tier_s {{ {tn}{args}; }} else {{ {nm}{args}; }} }}"
             );
         } else {
             let tn = &run_names[nm];
             let _ = write!(
                 out,
-                "{{ if tier_on(s) {{ {tn}{args}; if s.tdeopt {{ tier_deopt(s); if s.tpos < 64 {{ {nm}{args}; }} else {{ s.tpos = 0; }} }} }} else {{ {nm}{args}; }} }}"
+                "{{ if s.tier_s {{ {tn}{args}; }} else {{ {nm}{args}; }} }}"
             );
         }
         last = e + 1;
         i = last;
     }
     out.push_str(&src[last..]);
-    // the G run of the clocked arms resumes where the twin stopped (`s.tpos`)
-    for w in run_names.keys() {
-        let head = format!("fn {w}(s: &mut");
-        if let Some(h) = out.find(&head)
-            && let Some(p) = out[h..].find("let mut pos = 0u32;")
-            && p < 2000
-        {
-            out.replace_range(
-                h + p..h + p + "let mut pos = 0u32;".len(),
-                "let mut pos = std::mem::take(&mut s.tpos);",
-            );
-        }
-    }
     // 4. entry points: the tier decision at the start of every static evaluation, the state at construction, the report
     out = insert_after_line(
         &out,
@@ -2294,18 +2830,89 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     // lane v10-nba: the shadow initialisation of the static evaluation, and the checked `nb_put` of cold bits (last: the twins above
     // match the plain `nb_put` text)
     if !nba_off() {
-        if let Some(t) = nba_init_twin(&out, &plan, &mut folded) {
+        if let Some(t) = nba_init_twin(&out, &plan, &mut folded, &mut |d| deps_tab.other(d)) {
             out = t;
             st.nba_init = true;
         }
         out = check_nb_put(&out, &plan, &mut st.nbp_sites);
     }
+    st.dep_ids = deps_tab.sets.len();
+    st.dep_pairs = deps_tab.sets.values().map(BTreeSet::len).sum();
+    let statics = dep_statics(plan.nbits, &deps_tab);
+    out.push_str(&statics);
     (out, st)
 }
 
-/// The fuzzer's forced mid-pass deopt (generation-time `CARC_TIER_FUZZ`).
-fn fz_mid(fuzz: bool) -> &'static str {
-    if fuzz { "tier_fz_mid(s); " } else { "" }
+/// The demotion test of a dispatch site: one load, like the old deopt flag (a bit of the mask `tdk`, or the global taint count).
+fn dem_cond(d: Dem) -> String {
+    match d {
+        Dem::Never => "false".to_string(),
+        Dem::Any => "s.tdc0 != 0".to_string(),
+        Dem::Ent(e) => format!("s.tdk[{}] & {:#x}u64 != 0", e >> 6, 1u64 << (e & 63)),
+    }
+}
+
+/// `CARC_TIER_STATS` at generation time: the demoted dispatches are counted (`s.tdn`); off, the dispatch carries no counter.
+fn cnt_dem() -> &'static str {
+    if std::env::var_os("CARC_TIER_STATS").is_some() {
+        "s.tdn += 1; "
+    } else {
+        ""
+    }
+}
+
+/// The same for the commit and the shadow initialisation (`s.tdm`, counted only while tier S runs).
+fn cnt_dem2() -> &'static str {
+    if std::env::var_os("CARC_TIER_STATS").is_some() {
+        "if s.tier_s { s.tdm += 1; } "
+    } else {
+        ""
+    }
+}
+
+/// The fuzzer's forced demotion of a twin at its dispatch (generation-time `CARC_TIER_FUZZ`): tier G's text is always valid.
+fn fz_dem(fuzz: bool) -> &'static str {
+    if fuzz { " || tier_fzd(s)" } else { "" }
+}
+
+/// The run-time dependency table: for every bit the entities whose twin assumes it clear (`DEPO` offsets into `DEPL`, CSR), `TDE` the
+/// number of counters, `HOT0M` the mask bits of the clusters that depend on every cold bit.
+fn dep_statics(nbits: usize, deps: &Deps) -> String {
+    let mut per_bit: Vec<Vec<u32>> = vec![Vec::new(); nbits];
+    let mut ents: Vec<(&usize, &BTreeSet<usize>)> = deps.sets.iter().collect();
+    ents.sort();
+    for (e, d) in &ents {
+        for b in *d {
+            if *b < nbits {
+                per_bit[*b].push(**e as u32);
+            }
+        }
+    }
+    let tde = deps.sets.keys().max().map_or(0, |m| m + 1);
+    let mut offs = Vec::with_capacity(nbits + 1);
+    let mut list: Vec<u32> = Vec::new();
+    for l in &per_bit {
+        offs.push(list.len() as u32);
+        list.extend(l);
+    }
+    offs.push(list.len() as u32);
+    let mut hot0 = [0u64; ENTCAP / 64];
+    for c in &deps.any_clusters {
+        hot0[c >> 6] |= 1u64 << (c & 63);
+    }
+    let join = |v: &[u32]| v.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    format!(
+        "static TDE: usize = {tde};\nstatic HOT0M: [u64; {}] = [{}];\nstatic DEPO: [u32; {}] = [{}];\nstatic DEPL: [u32; {}] = [{}];\n",
+        hot0.len(),
+        hot0.iter()
+            .map(|w| format!("{w:#x}"))
+            .collect::<Vec<_>>()
+            .join(","),
+        offs.len(),
+        join(&offs),
+        list.len(),
+        join(&list)
+    )
 }
 
 /// Insert `new` (a line) after the first line equal to `anchor` that follows the line `head`.
@@ -2327,6 +2934,17 @@ fn insert_after_line(src: &str, head: &str, anchor: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cold_arm_calls_of_a_clocked_run_are_found_and_inlined_by_attribute() {
+        let run = "fn crun3_t(s: &mut D0) { match b { 0 => { cra3_0_t(s, k); } 1 => { cra3_1(s, k); } 2 => { xcra3_2_t(s, k); cra3_12_t(s, k); } } }";
+        assert_eq!(
+            super::cra_t_calls(run),
+            vec!["cra3_0_t".to_string(), "cra3_12_t".to_string()]
+        );
+        let arm = "#[allow(unused_variables)]\n#[inline(never)]\nfn cra3_0_t(s: &mut D0) {}";
+        assert!(super::inline_arm(arm).contains("#[inline(always)]\nfn cra3_0_t"));
+    }
+
     #[test]
     fn neighbouring_cold_clusters_merge_up_to_the_cap() {
         // steps 0..12 in order, clusters of 3; steps 4 and 10 are live
@@ -2365,6 +2983,7 @@ mod tests {
             nbits: 64,
             cold: w,
             cx_cold: cx_cold.to_vec(),
+            cx_sets: vec![vec![(0, 0x1u8)], vec![(1, 0x2u8)]],
             var_bit: HashMap::new(),
             arr_vars: HashSet::new(),
             nobit: HashSet::new(),
@@ -2445,7 +3064,7 @@ mod tests {
         );
         assert_eq!(c, 1);
         assert!(
-            r.starts_with("nbp(&mut s.nb, &mut s.tdeopt, s.tier_s, 3, nz);"),
+            r.starts_with("nbp(&mut s.nb, &s.xb, &mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, s.tier_s, 3, nz);"),
             "{r}"
         );
         assert!(
@@ -2538,16 +3157,84 @@ pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {
         let dc0t = t.lines().find(|l| l.contains("fn dc0_t(")).unwrap();
         assert!(dc0t.contains("FAST") && !dc0t.contains("SLOW"), "{dc0t}");
         assert!(
-            t.contains("{ if s.tdeopt { dc0(s, k); } else { dc0_t(s, k); } }"),
+            t.contains("{ if s.tdk[0] & 0x1u64 != 0 { dc0(s, k); } else { dc0_t(s, k); } }"),
             "{t}"
         );
         assert!(t.contains("dc1(s, k); }"), "{t}");
         assert!(
-            t.contains(
-                "if tier_on(s) { dw0_t(s, k); if s.tdeopt { tier_deopt(s); } } else { dw0(s, k); }"
-            ),
+            t.contains("if s.tier_s { dw0_t(s, k); } else { dw0(s, k); }"),
             "{t}"
         );
+        assert!(t.contains("static DEPO: [u32;"), "{t}");
         assert!(t.contains("let s = &mut w.sd;\n    tier_pick(s);"), "{t}");
+    }
+
+    /// Lane v10-local: the dependency table of the twins. Each cluster depends on the cold bits of the words its folded guards read
+    /// and on nothing else; a callee twin's bits reach every caller; a hot-arm / hot-cluster twin depends on every bit (id 0).
+    #[test]
+    fn each_twin_depends_on_the_cold_bits_it_folds() {
+        let p = plan(&(0..64).collect::<Vec<_>>(), &[true, true]);
+        PLAN.with(|c| *c.borrow_mut() = Some(p));
+        let src = "\
+#[inline(never)]
+fn dc0(s: &mut D0, k: &mut Kernel<World>) { if carcilator_rt::native::quad::xl(((s.xb[0] as u64)) != 0) { SLOW0 } else { FAST0 } }
+#[inline(never)]
+fn dc1(s: &mut D0, k: &mut Kernel<World>) { if carcilator_rt::native::quad::xl(((s.xb[2] as u64)) != 0) { SLOW1 } else { FAST1 } }
+#[inline(never)]
+fn dc2(s: &mut D0, k: &mut Kernel<World>) { if carcilator_rt::native::quad::xl(((s.cx[1] as u64)) != 0) { SLOW2 } else { FAST2 } }
+#[inline(never)]
+fn dc3(s: &mut D0, k: &mut Kernel<World>) { PLAIN }
+#[inline(never)]
+fn dw0(s: &mut D0, k: &mut Kernel<World>) {
+    while s.dm[0] != 0 {
+        if s.dm[0] & 0x1u64 != 0 { s.dm[0] &= !0x1u64; dc0(s, k); }
+        if s.dm[0] & 0x2u64 != 0 { s.dm[0] &= !0x2u64; dc1(s, k); }
+        if s.dm[0] & 0x4u64 != 0 { s.dm[0] &= !0x4u64; dc2(s, k); }
+        if s.dm[0] & 0x8u64 != 0 { s.dm[0] &= !0x8u64; dc3(s, k); }
+    }
+}
+pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {
+    let s = &mut w.sd;
+    dw0(s, k);
+}
+";
+        let (t, st) = rewrite(src);
+        assert_eq!(st.cluster_twins, 3, "{t}");
+        // the entities of the clusters are their numbers: dc0 -> 0, dc1 -> 1, dc2 -> 2
+        assert!(
+            t.contains("if s.tdk[0] & 0x1u64 != 0 { dc0(s, k); }"),
+            "{t}"
+        );
+        assert!(
+            t.contains("if s.tdk[0] & 0x2u64 != 0 { dc1(s, k); }"),
+            "{t}"
+        );
+        assert!(
+            t.contains("if s.tdk[0] & 0x4u64 != 0 { dc2(s, k); }"),
+            "{t}"
+        );
+        assert!(t.contains("dc3(s, k); }"), "{t}");
+        let list = |name: &str| -> Vec<u32> {
+            let l = t
+                .lines()
+                .find(|l| l.starts_with(&format!("static {name}:")))
+                .unwrap();
+            let body = l.split("= [").nth(1).unwrap().trim_end_matches("];");
+            body.split(',')
+                .filter(|x| !x.is_empty())
+                .map(|x| x.parse().unwrap())
+                .collect()
+        };
+        let (offs, ids) = (list("DEPO"), list("DEPL"));
+        let deps = |b: usize| -> Vec<u32> { ids[offs[b] as usize..offs[b + 1] as usize].to_vec() };
+        // byte 0 (bits 0..8) -> dc0 only, byte 2 (bits 16..24) -> dc1 only, the counter set of dc2 (cx[1] = byte 1, mask 0x2: bit 9)
+        for b in 0..8 {
+            assert_eq!(deps(b), vec![0], "bit {b}");
+        }
+        for b in 16..24 {
+            assert_eq!(deps(b), vec![1], "bit {b}");
+        }
+        assert_eq!(deps(9), vec![2]);
+        assert!(deps(8).is_empty() && deps(10).is_empty() && deps(40).is_empty());
     }
 }

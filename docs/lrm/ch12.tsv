@@ -44,7 +44,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 12.5.3.2	12.5.3.2-case-violation-priority-no-match	priority case with no matching item and no default is a violation that execution continues past	sim	pass	pass	tests/lrm/ch12/stmts.sv	
 12.5.3.2	12.5.3.2-unique-case-with-xz	A unique case with an x selector matches no definite item, so default runs	sim	pass	pass	tests/lrm/ch12/stmts.sv	
 12.5.4	12.5.4-case-inside	case inside matches the selector against ranges and value lists in order	sim	pass	pass	tests/lrm/ch12/stmts.sv	
-12.5.4	12.5.4-case-inside-array-and-queue	case inside accepts an array or queue as its item list	sim	fail	fail	tests/lrm/ch12/stmts.sv	compile/run error: %Error: internal: CIR verification failed: def1 (r_12_5_4_case_inside_array_and_queue) body2 bb0 terminator: case item %1 must be a bit-vector | %Error: Exiting due to 1 error(s)
+12.5.4	12.5.4-case-inside-array-and-queue	case inside accepts an array or queue as its item list	sim	pass	pass	tests/lrm/ch12/stmts.sv	v10-lrmb: if-chain of `inside` tests (`case_inside_arrays`); `unique`/`priority` checks are not made on that path
 12.5.4	12.5.4-case-inside-unique	unique case inside runs the item whose range contains the selector	sim	pass	pass	tests/lrm/ch12/stmts.sv	
 12.5.4	12.5.4-case-inside-x	case inside with unknown selector bits skips items that cannot match and takes a wildcard item	sim	pass	pass	tests/lrm/ch12/stmts.sv	
 12.5.4	12.5.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.5.4--case_set.sv	Verilator-parity verdicts, sv-tests@b4b52ab

@@ -7,14 +7,14 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 25.3	25.3.iface-in-iface	an interface instantiated in an interface	sim	pass	pass	tests/lrm/c25/diag/iface_in_iface.sv ; sv-tests 25.3-interface (1, all pass) ; Verilator t_* /interface/: 288 tests (interp pass 213, native pass 214; e.g. t_class_extern_virtual_interface,t_fork_dynscope_interface,t_gen_for_interface)	
 25.4	25.4.iface-port-array	array of interfaces as a port	sim	pass	pass	tests/lrm/c25/ifc.sv	
 25.4	25.4.iface-port-unconnected	unconnected interface port is an error	diag	pass	pass	tests/lrm/c25/diag/iface_port_unconnected.sv	
-25.4	25.4.generic-interface-port	generic "interface" port	sim	pass	pass	tests/lrm/c25/diag/generic_iface_port.sv	
+25.4	25.4.generic-interface-port	generic \"interface\" port	sim	pass	pass	tests/lrm/c25/diag/generic_iface_port.sv	
 25.5	25.5.modport-slave-drives-ready	modport directions and use in module ports	sim	pass	pass	tests/lrm/c25/ifc.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
 25.5	25.5.modport-violation	assigning an input modport signal is an error	diag	pass	pass	tests/lrm/c25/diag/modport_violation.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
 25.5	25.5.modport-unknown-member	modport referencing an unknown signal is an error	diag	pass	pass	tests/lrm/c25/diag/modport_unknown_member.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
 25.5	25.5.modport-not-in-iface	connecting to a nonexistent modport is an error	diag	pass	pass	tests/lrm/c25/diag/modport_not_in_iface.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
 25.5	25.5.modport-expression	modport port expressions (.lo(v[1:0]))	sim	pass	pass	tests/lrm/c25/diag/modport_expr.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
 25.5	25.5.modport-clocking	clocking blocks in modports	elab	untested	untested	Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
-25.6	25.6.iface-specify	specify blocks in interfaces	parse	fail	fail	tests/lrm/c25/diag/iface_specify.sv	rejected by the front end
+25.6	25.6.iface-specify	specify blocks in interfaces	parse	partial	partial	tests/lrm/c25/diag/iface_specify.sv	probe corrected: a specify block is not allowed inside an interface (A.1.6 has no specify_block there); 25.6 is a module whose interface port terminals appear in its specify block. That compiles; the module path delays on those terminals are ignored with %Warning-SPECPATH
 25.7	25.7.iface-task-via-modport	calling an imported interface task through a modport	sim	pass	pass	tests/lrm/c25/ifc.sv	
 25.7	25.7.iface-function	interface function	sim	pass	pass	tests/lrm/c25/ifc.sv	
 25.7	25.7.export-task	modport export task implemented in a module	sim	fail	fail	tests/lrm/c25/diag/iface_export_task.sv	

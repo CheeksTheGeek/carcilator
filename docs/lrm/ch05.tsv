@@ -54,7 +54,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 5.7.2	5.7.2-real-round	assigning a real to an integer rounds to nearest with halves away from zero	sim	pass	pass	tests/lrm/ch05/lex.sv	
 5.8	5.8-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch5/5.8-time-literals.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 5.8	5.8-time-lit	time literal with a sub-unit suffix is scaled to the module time precision	lex	pass	pass	tests/lrm/ch05/lex.sv	
-5.8	5.8-time-round	delay of one and a half nanoseconds rounds to two at one nanosecond precision	sim	fail	fail	tests/lrm/ch05/lex.sv	
+5.8	5.8-time-round	delay of one and a half nanoseconds rounds to two at one nanosecond precision	sim	pass	pass	tests/lrm/ch05/lex.sv	v10-lrmb: a real delay is rounded to the precision of the module it is written in (`timing.rs` `delay_value`), not the finest of the design
 5.8	5.8-time-units	time literals with ns us ms and ps suffixes convert to the module time unit values	lex	pass	pass	tests/lrm/ch05/lex.sv	
 5.9	5.9-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch5/5.9-string-assignment.sv, ch5/5.9-string-basics.sv, ch5/5.9-string-broken-line.sv, ch5/5.9-string-word-assignment.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 5.9	5.9-newline-escape	backslash before a newline inside a string continues the literal without adding the newline	lex	pass	pass	tests/lrm/ch05/lex.sv	
@@ -68,7 +68,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 5.9.1	5.9.1-other-escape	unknown backslash escape yields the escaped character itself, including percent	lex	pass	pass	tests/lrm/ch05/lex.sv	
 5.10	5.10-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch5/5.10-structure-arrays-illegal.sv, ch5/5.10-structure-arrays.sv, ch5/5.10-structure-replication.sv, ch5/5.10-structures.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 5.10	5.10-struct-lit	structure assignment pattern assigns members by position, by member name, and by default	sim	pass	pass	tests/lrm/ch05/lex.sv	
-5.10	5.10-struct-missing-member	structure pattern naming only some members with no default is rejected	diag	fail	fail	tests/lrm/ch05/lex.sv	accepted illegal code
+5.10	5.10-struct-missing-member	structure pattern naming only some members with no default is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	v10-lrmb: slang `AssignmentPatternNoMember` is an error by default (10.9.2); `--verilator-compat` accepts
 5.10	5.10-struct-nested	nested structure assignment pattern with inner braces fills the members of an inner structure	sim	pass	pass	tests/lrm/ch05/lex.sv	
 5.10	5.10-struct-packed-lit	packed structure assignment pattern with member names fills each packed field	sim	pass	pass	tests/lrm/ch05/lex.sv	
 5.10	5.10-struct-too-many	positional structure pattern with more values than members is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	

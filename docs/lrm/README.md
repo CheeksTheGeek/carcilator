@@ -28,21 +28,21 @@ The corpus rows (existing sv-tests / Verilator t_* coverage) are not counted her
 
 | clause | interpreter | native |
 |---|---|---|
-| 3 Design and units | 46 / 0 / 4 / 0 / 2 | 46 / 0 / 4 / 0 / 2 |
-| 4 Scheduling semantics | 39 / 0 / 6 / 3 / 17 | 39 / 0 / 6 / 3 / 17 |
-| 5 Lexical conventions | 66 / 0 / 2 / 0 / 5 | 66 / 0 / 2 / 0 / 5 |
-| 6 Data types | 254 / 9 / 3 / 0 / 7 | 254 / 9 / 3 / 0 / 7 |
+| 3 Design and units | 50 / 0 / 0 / 0 / 2 | 50 / 0 / 0 / 0 / 2 |
+| 4 Scheduling semantics | 45 / 0 / 0 / 3 / 17 | 45 / 0 / 0 / 3 / 17 |
+| 5 Lexical conventions | 68 / 0 / 0 / 0 / 5 | 68 / 0 / 0 / 0 / 5 |
+| 6 Data types | 213 / 1 / 1 / 0 / 7 | 213 / 1 / 1 / 0 / 7 |
 | 7 Aggregate data types | 196 / 0 / 2 / 0 / 0 | 196 / 0 / 2 / 0 / 0 |
-| 8 Classes | 115 / 3 / 1 / 0 / 4 | 115 / 3 / 1 / 0 / 4 |
-| 9 Processes | 122 / 6 / 1 / 0 / 6 | 122 / 6 / 1 / 0 / 6 |
-| 10 Assignments | 56 / 0 / 10 / 0 / 5 | 56 / 0 / 10 / 0 / 5 |
-| 11 Operators and expressions | 190 / 1 / 4 / 0 / 6 | 190 / 1 / 4 / 0 / 6 |
-| 12 Procedural statements | 73 / 0 / 1 / 0 / 3 | 73 / 0 / 1 / 0 / 3 |
-| 13 Tasks and functions | 57 / 1 / 5 / 0 / 1 | 58 / 1 / 4 / 0 / 1 |
-| **total** | **962 / 5 / 119 / 15 / 57** | **962 / 5 / 119 / 15 / 57** |
+| 8 Classes | 84 / 1 / 0 / 0 / 4 | 84 / 1 / 0 / 0 / 4 |
+| 9 Processes | 104 / 1 / 1 / 0 / 6 | 104 / 1 / 1 / 0 / 6 |
+| 10 Assignments | 65 / 0 / 1 / 0 / 5 | 65 / 0 / 1 / 0 / 5 |
+| 11 Operators and expressions | 196 / 0 / 0 / 0 / 6 | 196 / 0 / 0 / 0 / 6 |
+| 12 Procedural statements | 74 / 0 / 0 / 0 / 3 | 74 / 0 / 0 / 0 / 3 |
+| 13 Tasks and functions | 63 / 0 / 0 / 0 / 1 | 63 / 0 / 0 / 0 / 1 |
+| **total** | **1158 / 3 / 5 / 3 / 56** | **1158 / 3 / 5 / 3 / 56** |
 
-Interpreter and native agree on every rule except two: `13.6-import-dpi-pure-context` (interpreter has no DPI host, native
-passes) and `6.3.1-logic-values` (native only: an undriven `wire c` reads `x` instead of `z` when the design also contains
+Counts above are chapters 3-13 after lanes v10-lrma and v10-lrmb (the table was stale before: see `docs/spikes/v10-lrmb.md`; the
+clause 20-40 maps are hand-edited rows, not counted here). Interpreter and native agree on every rule of clauses 3-13 except one: `6.3.1-logic-values` (native only: an undriven `wire c` reads `x` instead of `z` when the design also contains
 `ch06/extra.sv`'s `r_6_20_1_parameter_syntax`; passes alone in native and in the interpreter; not reduced further).
 
 Untested: 4.4.2.5/7/8 (observed, re-inactive, re-NBA need programs/SVA), 6.3.2.1/2, 6.6.4.1/2 (charge strength, decay),

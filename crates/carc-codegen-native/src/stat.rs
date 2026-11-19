@@ -11604,9 +11604,38 @@ fn plan_with(
                     && plan.xf.is_none()
                     && !plan.tests.is_empty()
                     && !probe_floor("noguard");
-                if !plan.epi.is_empty() && merge_epi {
+                // lane v10-div (`CARC_TIERS=1`): a two-plane variable that lives in this cluster only (a fused local) is kept in a register by
+                // the fast branch, which never stores its planes: the unknown bit that the slow sequence set while the inputs were X (the
+                // start-up) would stay in the bitmap for ever and keep tier S from being entered. Its bit joins the epilogue (or the guard),
+                // so the first run after the inputs became known takes the slow sequence, whose `_f` bodies clear it. No reader outside
+                // the cluster exists (a local), so no flag. `CARC_NO_TIER_LOCAL_CLEAN=1` (generation time) keeps the old text (the test that
+                // proves the reducer sees the defect).
+                let epi_all: BTreeSet<usize> = if crate::tiers::active()
+                    && std::env::var_os("CARC_NO_TIER_LOCAL_CLEAN").is_none()
+                {
+                    plan.epi
+                        .iter()
+                        .copied()
+                        .chain(plan.locals.iter().copied().filter(|v| {
+                            crate::fast::qsplit_w(*v).is_some()
+                                && crate::fast::xbit(*v).is_some()
+                                && crate::fast::xb_byte_mask(*v).is_some()
+                        }))
+                        .collect()
+                } else {
+                    plan.epi.clone()
+                };
+                if std::env::var_os("CARC_NATIVE_LOG").is_some() && crate::tiers::active() {
+                    eprintln!(
+                        "carc-native: cluster {c}: {} epilogue variables, {} fused locals, {} in the epilogue/guard (merge {merge_epi})",
+                        plan.epi.len(),
+                        plan.locals.len(),
+                        epi_all.len()
+                    );
+                }
+                if !epi_all.is_empty() && merge_epi {
                     let mut eb: BTreeMap<usize, u8> = BTreeMap::new();
-                    for v in &plan.epi {
+                    for v in &epi_all {
                         if let (Some(_), Some((byte, mask))) =
                             (crate::fast::xbit(*v), crate::fast::xb_byte_mask(*v))
                         {
@@ -11617,13 +11646,13 @@ fn plan_with(
                         epi_guard = Some(eb);
                     }
                 }
-                if !plan.epi.is_empty()
+                if !epi_all.is_empty()
                     && epi_guard.is_none()
                     && std::env::var_os("CARC_XEPI_OFF").is_none()
                 {
                     let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
                     let mut body = String::new();
-                    for v in &plan.epi {
+                    for v in &epi_all {
                         let (Some(b), Some((byte, mask))) =
                             (crate::fast::xbit(*v), crate::fast::xb_byte_mask(*v))
                         else {
@@ -14942,9 +14971,18 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             )
         };
         let body = format!("{}{body}", crate::tiers::xflip_hook());
+        // lane v10-div: `CARC_TIER_DUMP=1` traces every `xbp`/`xbc` call of the bits in `CARC_XTRACE` (run time)
+        let (xtp, xtc) = if std::env::var_os("CARC_TIER_DUMP").is_some() && crate::tiers::on() {
+            (
+                "    xtrace_call(s, b, on, 0);\n",
+                "    xtrace_call(s, b, false, 1);\n",
+            )
+        } else {
+            ("", "")
+        };
         let _ = writeln!(
             code,
-            "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n{body}}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"
+            "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n{body}}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n{xtp}    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n{xtc}    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"
         );
         functions += 3;
         // the counters against the bitmap, in chunks (`CARC_XB_CHECK`)

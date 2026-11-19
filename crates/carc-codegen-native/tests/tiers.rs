@@ -15,6 +15,12 @@ thread_local! {
     /// `CARC_TIER_CLUSTER=<cap>` (lane v10-eh2t) and `CARC_TIER_FLOW=<mode>`: merged cold clusters / the hot closure.
     static CLUSTER: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static FLOW: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+    /// `CARC_CLUSTER=<steps>` (lane v10-div): the steps per cluster of the generator (0 = its default).
+    static STEPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// `CARC_TIER_EVERY=<n>` (lane v10-div): attempts at every n-th static evaluation (1 = from the first one, before the start-up settled).
+    static EVERY: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// `CARC_NO_TIER_LOCAL_CLEAN=1` (lane v10-div): the old text, for the test that proves the reducer sees the defect.
+    static NO_LOCAL_CLEAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -86,7 +92,8 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         std::env::set_var("CARC_XB_CHECK", "1");
         std::env::set_var("CARC_TIERS", "1");
         std::env::set_var("CARC_TIER_STATS", "1");
-        std::env::set_var("CARC_TIER_EVERY", "1");
+        let every = EVERY.with(|h| h.get()).max(1);
+        std::env::set_var("CARC_TIER_EVERY", every.to_string());
         std::env::set_var("CARC_TIER_REGION", region);
         // the straight-sequence hot-cluster twins (opt-in); `TIER_HOT=off` runs the default model
         if HOT_OFF.with(|h| h.get()) {
@@ -108,6 +115,16 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             std::env::set_var("CARC_TIER_CLUSTER", CLUSTER.with(|h| h.get()).to_string());
         } else {
             std::env::remove_var("CARC_TIER_CLUSTER");
+        }
+        if STEPS.with(|h| h.get()) != 0 {
+            std::env::set_var("CARC_CLUSTER", STEPS.with(|h| h.get()).to_string());
+        } else {
+            std::env::remove_var("CARC_CLUSTER");
+        }
+        if NO_LOCAL_CLEAN.with(|h| h.get()) {
+            std::env::set_var("CARC_NO_TIER_LOCAL_CLEAN", "1");
+        } else {
+            std::env::remove_var("CARC_NO_TIER_LOCAL_CLEAN");
         }
         if FLOW.with(|h| h.get()).is_empty() {
             std::env::remove_var("CARC_TIER_FLOW");
@@ -140,6 +157,8 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_CLUSTER",
             "CARC_TIER_FLOW",
             "CARC_XB_CHECK",
+            "CARC_CLUSTER",
+            "CARC_NO_TIER_LOCAL_CLEAN",
         ] {
             std::env::remove_var(k);
         }
@@ -335,4 +354,39 @@ fn merged_cold_clusters_and_the_hot_closure_stay_exact() {
         route("tiers_reenter", "hot:h", true);
     }
     FLOW.with(|h| h.set(""));
+}
+
+#[test]
+fn a_fused_local_does_not_keep_the_unknown_bit_of_the_start_up() {
+    // lane v10-div: VeeR-EH2's PIC (`tiers_fuse_local.sv`, whole chain in one cluster: `CARC_CLUSTER=32`). `din`/`en` of the registers
+    // are fused locals: the fast branch never stores their planes, so the unknown bit set by the slow sequence while the sources were X
+    // stayed in the bitmap for ever and tier S was never entered (EH2 `G->S 0` over 86 k evaluations). The wide arrays hold undriven
+    // slices (X for good), so they are the region.
+    STEPS.with(|h| h.set(32));
+    // X initial values (`x0 = false`): the sources are X until the reset; the first attempt comes after it
+    EVERY.with(|h| h.set(16));
+    let (gs, _, _) = run_tier("tiers_fuse_local", "hot:lw,lid,xx", 0, false);
+    assert!(
+        gs >= 1,
+        "tiers_fuse_local: tier S was never entered, a fused local keeps a stale unknown bit"
+    );
+    for seed in [1u64, 2, 3] {
+        let _ = run_tier("tiers_fuse_local", "hot:lw,lid,xx", seed, true);
+        let _ = run_tier("tiers_fuse_local", "hot:lw,lid,xx", seed, false);
+    }
+    let _ = run_tier("tiers_fuse_local", "allcold", 0, false);
+    let _ = run_tier("tiers_fuse_local", "rand:4", 0, false);
+}
+
+#[test]
+fn without_the_local_clean_the_fused_local_reducer_fails() {
+    // the same reducer with the old text (`CARC_NO_TIER_LOCAL_CLEAN=1`): the stale bit keeps tier S from being entered
+    STEPS.with(|h| h.set(32));
+    EVERY.with(|h| h.set(16));
+    NO_LOCAL_CLEAN.with(|h| h.set(true));
+    let (gs, _, _) = run_tier("tiers_fuse_local", "hot:lw,lid,xx", 0, false);
+    assert_eq!(
+        gs, 0,
+        "the reducer cannot see the defect: tier S was entered {gs} time(s)"
+    );
 }

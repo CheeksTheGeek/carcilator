@@ -1730,7 +1730,7 @@ fn many_changed_flags_come_back_from_the_out_of_line_slow_sequence() {
     unsafe { std::env::remove_var("CARC_CLUSTER") };
     let src = last_source();
     assert!(
-        src.contains("(fx >> 40) & 1"),
+        src.contains("(fx >> 40u32) & 1"),
         "no cluster with more than 40 changed flags in the generated source"
     );
 }
@@ -6006,7 +6006,7 @@ fn readers_of_a_dynamic_array_element_test_the_element_not_the_array() {
     let on = run_with_switches("xspec_array_elem", "ae_on", &[]);
     let chk = |s: &str| {
         s.lines()
-            .filter(|l| l.contains("_s(s); return;") && l.contains(">> 32) as u64) == 0"))
+            .filter(|l| l.contains("_s(s); return;") && l.contains(">> 32u32) as u64) == 0"))
             .count()
     };
     assert!(

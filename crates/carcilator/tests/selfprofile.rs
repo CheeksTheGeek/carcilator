@@ -838,7 +838,10 @@ fn a_tiered_build_trains_and_runs_and_prints_what_the_interpreter_prints() {
             log.contains("CARC_TIERS: ") && log.contains("four-state variables cold"),
             "{mode}: tier S was not generated after the training run: {log}"
         );
-        assert!(log.contains("self-profile: instrumented build"), "{mode}: {log}");
+        assert!(
+            log.contains("self-profile: instrumented build"),
+            "{mode}: {log}"
+        );
         assert_eq!(got, want, "{mode}: {log}");
     }
     // without the training (no profdata) nothing is tiered and the model still runs

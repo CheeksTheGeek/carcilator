@@ -1003,7 +1003,11 @@ fn wordslow_off() -> bool {
 }
 
 fn direct_twin(cx: &Ctx, c: usize, orig: &str, st: &mut HotStats) -> Option<Vec<String>> {
-    if std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "0") {
+    // The direct twins are off in the self-profile flow (`CARC_TIERS=auto*`) unless `CARC_TIER_DIRECT=1`: with them XuanTie-C906 cmark
+    // computed a wrong CoreMark CRC (docs/spikes/v10-m4.md; `CARC_TIER_DIRECT=0` is right, the cause is not found).
+    let auto_off = crate::tiers::tiers_auto_mode().is_some()
+        && !std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "1");
+    if auto_off || std::env::var("CARC_TIER_DIRECT").is_ok_and(|v| v == "0") {
         st.gave_up += 1;
         return None;
     }

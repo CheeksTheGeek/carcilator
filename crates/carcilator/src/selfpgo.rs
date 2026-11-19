@@ -865,7 +865,10 @@ pub(crate) fn run(
         }
         // the X region of the training run (`docs/spikes/v10-xres.md`): `CARC_XRES_REGEN=1` regenerates the source from it
         // before the profile build, `CARC_TIERS=auto|auto2` does so with tier S switched on
-        if pass == 0 && (auto.is_some() || std::env::var_os("CARC_XRES_REGEN").is_some_and(|v| !v.is_empty())) {
+        if pass == 0
+            && (auto.is_some()
+                || std::env::var_os("CARC_XRES_REGEN").is_some_and(|v| !v.is_empty()))
+        {
             match read_xres(&raw, verbose) {
                 Some(x) => {
                     carc_codegen_native::set_xregion(Some(x));

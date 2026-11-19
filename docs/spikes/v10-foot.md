@@ -81,4 +81,9 @@ The 4-state/2-state gap in executed bytes (633 vs 304 KB) is the plane bodies of
 * `tiers_hot::tests::the_wide_partial_store_tail_of_a_hot_bit_is_dropped` (both forms: with the `plane_nz` recompute, and the emptied block; a cold bit keeps its tail; the unused `unk` binding stays).
 * `mincut::tests::typed_clusters_do_not_mix_hot_and_cold`.
 * `cargo test --release -p carc-codegen-native --test tiers`: 13 passed, 1 ignored (the typed cut was on by default during that run, regions `hot:`, `rand:`, `allcold`, fuzz seeds).
-* The lib tests, clippy and the xspec corpus: see the hand-back message.
+* `cargo test --release -p carc-codegen-native --lib`: 185 passed. fmt and `clippy --all-targets -D warnings`: clean.
+* xspec under `CARC_XB_CHECK=1 CARC_TIERS=1 CARC_TIER_HOT=twin CARC_TIER_REGION=rand:5 CARC_TIER_FUZZ=2 CARC_TIER_EVERY=2`: the full corpus was too slow on the shared machine (61 of 255 done in 20 min, stopped); the tests that
+  exercise wide partial stores (`wide`, `partial`, `part_select`, `field_grain`, `slice`: 44 tests) gave 42 passed, 2 failed. Both failures are source-shape / mutation-detector tests that also fail with `CARC_TIER_FOOT=0`
+  (`part_selects_and_stores_of_a_wide_variable_in_a_shared_body_take_the_window_forms`: sshare is off under tiers, v10-tiers2; `without_setting_the_bit_on_a_four_state_store_the_wide_ram_reducer_fails`: the `noset`
+  mutation is not observable under the twin model). Earlier in the same run `a_small_class_of_four_state_bodies_is_left_unshared_by_the_size_rule` and `cluster_functions_are_inlined_into_the_dirty_walk_when_small` failed
+  (source-shape tests of the listed class). No output divergence.

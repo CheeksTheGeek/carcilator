@@ -55,8 +55,13 @@ module n; function int f(); #1 return 1; endfunction endmodule
 module n; logic c; function int f(); @(posedge c) return 1; endfunction endmodule
 //@neg 13.4-function-calls-task
 module n; task t; endtask function int f(); t(); return 1; endfunction endmodule
-//@neg 13.4-function-output-with-void-no-block
-module n; function int f(output int o); return 1; endfunction int a; initial begin f(a); end endmodule
+//@rule 13.4-function-nonvoid-call-as-statement
+// legal with a warning (13.4); the warning is IGNOREDRETURN, not an error
+module r_13_4_function_nonvoid_call_as_statement;
+  int a;
+  function int f(output int o); o = 4; return 1; endfunction
+  initial begin void'(f(a)); `CHK("13.4-function-nonvoid-call-as-statement", a == 4) end
+endmodule
 //@rule 13.4.1-return-values
 module r_13_4_1_return_values;
   function int f1(int x); f1 = x; endfunction

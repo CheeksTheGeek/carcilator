@@ -558,6 +558,17 @@ pub enum SysFn {
         w: u32,
         dims: Vec<u32>,
     },
+    /// `StreamArrN { off, w }(stream, count) -> array`: `count` (a run-time value) elements of `w`
+    /// bits from bit `off`, as a queue or dynamic array (a `with [a +: n]` unpack target, 11.4.14.4).
+    StreamArrN {
+        off: u32,
+        w: u32,
+    },
+    /// `StreamSkip { off }(stream, bits) -> stream`: the stream without its first `off + bits`
+    /// bits (`bits` a run-time value): the operands after a `with` item start there.
+    StreamSkip {
+        off: u32,
+    },
     /// `ArrEq(a, b) -> bit`: two queues or dynamic arrays of the same type hold equal sizes and
     /// elements (`==`, `===`).
     ArrEq,

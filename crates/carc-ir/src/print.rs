@@ -486,6 +486,8 @@ impl Printer<'_> {
             SysFn::StreamPack { slice } => format!("stream_pack({slice})"),
             SysFn::StreamReorder { slice } => format!("stream_reorder({slice})"),
             SysFn::StreamTake { off, w } => format!("stream_take({off}, {w})"),
+            SysFn::StreamArrN { off, w } => format!("stream_arr_n({off}, {w})"),
+            SysFn::StreamSkip { off } => format!("stream_skip({off})"),
             SysFn::StreamArr { off, w, dims } => format!("stream_arr({off}, {w}, {dims:?})"),
             SysFn::RandOut(k) => format!("rand_out({k:?})"),
             SysFn::RandMode { set } => format!("rand_mode({set})"),

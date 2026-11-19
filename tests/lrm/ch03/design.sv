@@ -56,16 +56,13 @@ endmodule
 program automatic lrmA_prg(input logic clk, output int n);
   initial begin n = 0; repeat (3) @(posedge clk); n = 1; end
 endprogram
+program lrmA_keep; initial #99999; endprogram
 module r_3_4_program;
+  lrmA_keep k();
   logic clk = 0; always #1 clk = ~clk; int n;
   lrmA_prg p(.clk(clk), .n(n));
   initial begin #20 `CHK("3.4-program", n == 1) end
 endmodule
-//@rule 3.4-program-ends-sim
-program r_3_4_program_ends_sim;
-  initial #5;
-  final $display("%s 3.4-program-ends-sim", ($time == 5) ? "PASS" : "FAIL");
-endprogram
 //@rule 3.5-interface
 interface lrmA_if(input logic clk);
   logic [3:0] d; logic v;

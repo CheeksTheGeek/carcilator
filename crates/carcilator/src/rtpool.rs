@@ -116,11 +116,7 @@ fn key(rt: &Path, lock: &[u8], user_rustflags: &str, rt_flags: &[String]) -> Opt
     let mut rc = Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
     // the pool is keyed on this output: a selected toolchain (`CARC_RUSTC_TOOLCHAIN`) gets its own entries
     carc_codegen_native::apply_toolchain(&mut rc);
-    let rustc = rc
-        .arg("-vV")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
+    let rustc = rc.arg("-vV").output().ok().filter(|o| o.status.success())?;
     let mut h = Sha256::new();
     h.update(&rustc.stdout);
     h.update(rt.to_string_lossy().as_bytes());

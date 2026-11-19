@@ -716,17 +716,24 @@ fn the_step_flags_reach_the_generated_crates_through_the_wrapper_without_the_run
 /// `llvm-profdata` (`CARC_LLVM_PROFDATA` emptied).
 #[test]
 fn the_instrumented_and_the_profile_build_give_the_generated_crate_the_same_hash_on_a_nightly() {
-    let tc = std::env::var("CARC_RUSTC_TOOLCHAIN")
-        .unwrap_or_else(|_| "nightly-2026-11-17".to_string());
+    let tc =
+        std::env::var("CARC_RUSTC_TOOLCHAIN").unwrap_or_else(|_| "nightly-2026-11-17".to_string());
     let home = std::env::var("HOME").unwrap_or_default();
-    let dir = std::path::Path::new(&home).join(format!(".rustup/toolchains/{tc}-x86_64-unknown-linux-gnu"));
-    if !dir.join("lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata").is_file() {
+    let dir = std::path::Path::new(&home)
+        .join(format!(".rustup/toolchains/{tc}-x86_64-unknown-linux-gnu"));
+    if !dir
+        .join("lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata")
+        .is_file()
+    {
         eprintln!("skipped: toolchain {tc} (with llvm-tools) not installed");
         return;
     }
     same_hash(
         "hash-nightly",
-        &[("CARC_RUSTC_TOOLCHAIN", tc.as_str()), ("CARC_LLVM_PROFDATA", "")],
+        &[
+            ("CARC_RUSTC_TOOLCHAIN", tc.as_str()),
+            ("CARC_LLVM_PROFDATA", ""),
+        ],
     );
 }
 

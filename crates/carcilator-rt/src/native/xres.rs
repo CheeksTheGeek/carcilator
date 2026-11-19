@@ -381,11 +381,35 @@ fn render(st: &State, every: u64) -> String {
     out
 }
 
+/// Lane v10-hotsel: per cluster the runs that took the X-free branch (`[2c]`) and the guarded slow branch (`[2c+1]`) in the recorded run.
+/// The generated model calls [`cl_hit`] from its cluster functions (only in a model built with `--cfg carc_xres`).
+const NCL: usize = 1 << 16;
+static CL_HITS: [std::sync::atomic::AtomicU64; 2 * NCL] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * NCL];
+
+/// Cluster `c` ran its fast (`slow == false`) or guarded slow branch.
+pub fn cl_hit(c: usize, slow: bool) {
+    CL_HITS[(c & (NCL - 1)) * 2 + usize::from(slow)]
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn cl_lines(out: &mut String) {
+    use std::sync::atomic::Ordering::Relaxed;
+    for c in 0..NCL {
+        let (f, s) = (CL_HITS[2 * c].load(Relaxed), CL_HITS[2 * c + 1].load(Relaxed));
+        if f + s > 0 {
+            out.push_str(&format!("C\t{c}\t{f}\t{s}\n"));
+        }
+    }
+}
+
 fn dump() {
     let Some(cfg) = cfg() else { return };
     let g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(st) = g.as_ref() else { return };
-    let _ = std::fs::write(&cfg.out, render(st, cfg.every));
+    let mut text = render(st, cfg.every);
+    cl_lines(&mut text);
+    let _ = std::fs::write(&cfg.out, text);
 }
 
 /// The file text for the state `st` is only reachable through [`tick`]; this renders the records of a hand-made state

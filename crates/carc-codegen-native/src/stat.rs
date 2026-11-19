@@ -11786,7 +11786,22 @@ fn plan_with(
                 }
                 // `CARC_XCL_STATS=1` (generation time, measurement only): per cluster the fast and slow runs and which
                 // test of the guard fired (key = variable number; 1000000 + n for a test that names no variable)
-                let (stat_slow, stat_fast) = if std::env::var_os("CARC_XCL_STATS").is_some() {
+                // Lane v10-hotsel: the recorder build (`--cfg carc_xres`) of a design that will be tiered counts, per cluster, the runs of the
+                // X-free branch and of the guarded slow branch (`xres::cl_hit`), which the hot-form chooser reads from the recording
+                let (stat_slow, stat_fast) = if std::env::var_os("CARC_XCL_STATS").is_none()
+                    && crate::xres::recorder_wanted()
+                    && !crate::tiers::active()
+                    && !guard.is_empty()
+                {
+                    (
+                        format!(
+                            "#[cfg(carc_xres)] carcilator_rt::native::xres::cl_hit({c}, true); "
+                        ),
+                        format!(
+                            "#[cfg(carc_xres)] carcilator_rt::native::xres::cl_hit({c}, false); "
+                        ),
+                    )
+                } else if std::env::var_os("CARC_XCL_STATS").is_some() {
                     for (v, _, _) in &plan.tests {
                         if let Some(v) = v {
                             eprintln!(

@@ -71,6 +71,8 @@ pub struct XHeader {
 pub struct XRegion {
     pub header: XHeader,
     pub vars: HashMap<String, XEntry>,
+    /// Lane v10-hotsel: cluster number -> (runs that took the X-free branch, runs of the guarded slow branch) in the recorded run
+    pub clusters: std::collections::BTreeMap<usize, (u64, u64)>,
 }
 
 /// What mapping a recording onto a plan found.
@@ -185,6 +187,13 @@ impl XRegion {
                         },
                     )
                 }
+                ["C", c, fast, slow] => {
+                    let n = |s: &str| s.parse::<u64>().map_err(|e| format!("{l:?}: {e}"));
+                    let e = r.clusters.entry(n(c)? as usize).or_default();
+                    e.0 += n(fast)?;
+                    e.1 += n(slow)?;
+                    continue;
+                }
                 _ => return Err(format!("bad record {l:?}")),
             };
             // two variables of one name (a generate scope that repeats): the union
@@ -251,6 +260,9 @@ impl XRegion {
                     e.flags, e.width, e.len
                 ));
             }
+        }
+        for (c, (f, s)) in &self.clusters {
+            out.push_str(&format!("C\t{c}\t{f}\t{s}\n"));
         }
         out
     }
@@ -378,6 +390,17 @@ pub(crate) fn map_plan(vars: &[(usize, &str, u32, u32)]) {
         );
     }
     XMAP.with(|c| *c.borrow_mut() = m);
+}
+
+/// Lane v10-hotsel: the per-cluster run counts of the recording mapped onto the plan being generated (cluster -> (fast, slow)); empty
+/// when there is no recording or it has none (a recorder of an older generation).
+pub(crate) fn cluster_counts() -> std::collections::BTreeMap<usize, (u64, u64)> {
+    XMAP.with(|c| {
+        c.borrow()
+            .as_ref()
+            .and_then(|m| m.rec.as_ref().map(|r| r.clusters.clone()))
+            .unwrap_or_default()
+    })
 }
 
 /// The mapping of the plan being generated, when a recording is loaded.

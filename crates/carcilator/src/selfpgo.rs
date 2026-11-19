@@ -673,6 +673,10 @@ fn read_xres(raw: &Path, verbose: bool) -> Option<carc_codegen_native::XRegion> 
     if let Some(to) = std::env::var_os("CARC_XRES_SAVE").filter(|v| !v.is_empty()) {
         let _ = std::fs::copy(&f, to);
     }
+    // `CARC_XRES_STOP=1` (measurement only, lane v10-hotsel): the recording is all a census needs; leave before the tiered builds
+    if std::env::var_os("CARC_XRES_STOP").is_some_and(|v| !v.is_empty() && v != "0") {
+        std::process::exit(0);
+    }
     if verbose {
         let n = x.vars.values().filter(|e| e.flags & 1 != 0).count();
         eprintln!(

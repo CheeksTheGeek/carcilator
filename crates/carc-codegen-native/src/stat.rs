@@ -11811,8 +11811,12 @@ fn plan_with(
                             dual_info.contains_key(&(insts[&u.inst].def.index(), u.unit.index()))
                         })
                         .count();
+                    // (the slow sequence runs the units' four-state bodies inline or through `_s` / `_qn` calls, not through their
+                    // wrappers, so no wrapper marks it: the slow branch counts all the dual units of the cluster, as the fast branch does)
                     (
-                        String::new(),
+                        format!(
+                            "#[cfg(carc_xres)] carcilator_rt::native::xres::unit_slow({nunits}); "
+                        ),
                         format!(
                             "#[cfg(carc_xres)] carcilator_rt::native::xres::unit_fast({nunits}); "
                         ),

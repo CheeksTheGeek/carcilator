@@ -449,14 +449,15 @@ fn hot_fn1(name_of: &dyn Fn(usize) -> String) -> Option<Box<dyn Fn(usize) -> boo
 
 /// Lane v10-foot: which steps of the comb schedule are hot (read or write a variable of the region), for the cluster cut
 /// (`mincut::segment_typed`: hot steps in clusters of the build's size, cold ones in their own bounds `CARC_TIER_CMIN`/`CARC_TIER_CMAX`,
-/// never mixed; OPT-IN with `CARC_TIER_CLUS=1`: every setting measured on Vortex saxpy is slower, `docs/spikes/v10-foot.md`). `vars_of(i)` = the variables step `i` reads or writes. `None`: no tiers, no region, or not a design with two-plane variables.
+/// never mixed). Lane v10-eh1t: default ON under tiers (`CARC_TIER_CLUS=0` off; `CARC_TIER_CLUS_MAXHOT=<percent>` keeps the fixed cut when more than 25 % of the steps are hot: Vortex mini 47 %, EH1 4 %, EH2 5 %):
+/// EH1 dhry -12 % cycles (`docs/spikes/v10-eh1t.md`); v10-foot measured the 32..64 setting slower on Vortex saxpy. `vars_of(i)` = the variables step `i` reads or writes. `None`: no tiers, no region, or not a design with two-plane variables.
 pub(crate) fn clus_hot(
     n: usize,
     vars_of: &dyn Fn(usize) -> Vec<usize>,
     name_of: &dyn Fn(usize) -> String,
 ) -> Option<Vec<bool>> {
     if !active()
-        || !std::env::var("CARC_TIER_CLUS").is_ok_and(|v| v == "1")
+        || std::env::var("CARC_TIER_CLUS").is_ok_and(|v| v == "0")
         || !crate::fast::quad_native_any()
     {
         return None;
@@ -501,7 +502,12 @@ pub(crate) fn clus_hot(
             Box::new(crate::xres::is_x_region)
         }
     };
-    Some(steps.iter().map(|vs| vs.iter().any(|v| hot(*v))).collect())
+    let h: Vec<bool> = steps.iter().map(|vs| vs.iter().any(|v| hot(*v))).collect();
+    let max_hot: usize = std::env::var("CARC_TIER_CLUS_MAXHOT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(25);
+    (h.iter().filter(|x| **x).count() * 100 <= max_hot * h.len().max(1)).then_some(h)
 }
 
 /// The random region of the fuzzer (`rand:<seed>`): about 35 % of the variables.
@@ -1019,11 +1025,18 @@ fn tier_stuck_note(s: &mut D{tdi}) {{
 #[inline(never)]
 fn tier_try(s: &mut D{tdi}) -> bool {{
     s.tcnt = 0;
-{rescan}    let mut bad = 0u64;
+{rescan}    // lane v10-eh1t: entry with a few tainted cold bits. A twin is dispatched on its own dependency counters (`tt_set`), so a design
+    // that holds an unknown bit in a cold variable for good (a profile miss: EH1 cmark_iccm never entered tier S) enters with those
+    // bits entered as taint: the twins that fold them run tier G's text, the others run the twin. `CARC_TIER_ENTRY_MAX=<n>` (default
+    // 256, 0 = every cold bit must be clear as before) bounds the number of tainted bits at entry.
+    let mut bad = 0u64;
+    let mut ntaint = 0u32;
     for k in 0..{nw}usize {{
-        bad |= (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
+        let w = (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
+        bad |= w;
+        ntaint += w.count_ones();
     }}
-    if bad != 0 {{
+    if bad != 0 && ntaint > s.tentry {{
         s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
         tier_stuck_note(s);
         return false;
@@ -1033,13 +1046,21 @@ fn tier_try(s: &mut D{tdi}) -> bool {{
         xbp(s, b as usize, true);
     }}
     s.tier_s = true;
-    // every cold bit is clear: nothing is demoted
+    // the tainted cold bits are entered below; every twin that folds one of them is demoted
     s.tdc.clear();
     s.tdc.resize(TDE, 0);
     s.tdk = [0u64; 128];
     s.tdc0 = 0;
     s.ttb.clear();
     s.ttb.resize({nw}, 0);
+    for k in 0..{nw}usize {{
+        let mut w = (carcilator_rt::native::quad::xbw(&s.xb, k) | carcilator_rt::native::quad::xbw(&s.nb, k)) & TXC[k];
+        while w != 0 {{
+            let b = k * 64 + w.trailing_zeros() as usize;
+            w &= w - 1;
+            tt_set(&mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, b, true);
+        }}
+    }}
     s.tsw[0] += 1;
 {check}    true
 }}
@@ -1060,6 +1081,9 @@ fn tier_init(s: &mut D{tdi}) {{
     if let Some(n) = std::env::var("CARC_TIER_EVERY").ok().and_then(|v| v.parse::<u32>().ok()) {{
         s.tbase = n.max(1);
         s.tmax = s.tbase;
+    }}
+    if let Some(n) = std::env::var("CARC_TIER_ENTRY_MAX").ok().and_then(|v| v.parse::<u32>().ok()) {{
+        s.tentry = n;
     }}
     s.tnext = s.tbase;
     s.tlast = tier_tsc();
@@ -1165,9 +1189,9 @@ pub(crate) fn state_fields() -> (String, String) {
         return (String::new(), String::new());
     }
     (
-        "    pub tier_s: bool,\n    pub tdc0: u32,\n    pub tdn: u64,\n    pub tdm: u64,\n    pub tdk: [u64; 128],\n    pub tdc: Vec<u32>,\n    pub ttb: Vec<u64>,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tdb: Vec<u32>,\n    pub tbase: u32,\n    pub tmax: u32,\n"
+        "    pub tier_s: bool,\n    pub tdc0: u32,\n    pub tdn: u64,\n    pub tdm: u64,\n    pub tdk: [u64; 128],\n    pub tdc: Vec<u32>,\n    pub ttb: Vec<u64>,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tdb: Vec<u32>,\n    pub tbase: u32,\n    pub tmax: u32,\n    pub tentry: u32,\n"
             .to_string(),
-        "            tier_s: false,\n            tdc0: 0,\n            tdn: 0,\n            tdm: 0,\n            tdk: [0u64; 128],\n            tdc: Vec::new(),\n            ttb: Vec::new(),\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n"
+        "            tier_s: false,\n            tdc0: 0,\n            tdn: 0,\n            tdm: 0,\n            tdk: [0u64; 128],\n            tdc: Vec::new(),\n            ttb: Vec::new(),\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n            tentry: 256,\n"
             .to_string(),
     )
 }

@@ -1,0 +1,1 @@
+--top-module lib_inst -libmap @SRC@/lib.map

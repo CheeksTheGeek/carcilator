@@ -1,0 +1,2 @@
+library liba lib/a.v;
+library libb lib/b.v;

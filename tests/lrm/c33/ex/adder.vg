@@ -1,0 +1,6 @@
+module adder;
+  initial $display("adder-gate %m");
+  m f1();
+  m f2();
+endmodule
+module m; initial $display("m-gate %m"); endmodule

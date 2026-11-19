@@ -1,0 +1,3 @@
+library rtlLib top.v;
+library aLib adder.v;
+library gateLib adder.vg;

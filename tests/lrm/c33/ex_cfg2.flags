@@ -1,0 +1,1 @@
+--top-module cfg2 -libmap @SRC@/ex/lib.map @SRC@/ex/top.v @SRC@/ex/adder.v @SRC@/ex/adder.vg @SRC@/ex/cfgs.v

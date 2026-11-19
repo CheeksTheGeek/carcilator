@@ -1,0 +1,1 @@
+--top-module lib_cell -libmap @SRC@/lib.map

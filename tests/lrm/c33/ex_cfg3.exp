@@ -1,0 +1,6 @@
+adder-aLib top.a1
+adder-aLib top.a2
+m-gate top.a1.f1
+m-gate top.a1.f2
+m-gate top.a2.f1
+m-gate top.a2.f2

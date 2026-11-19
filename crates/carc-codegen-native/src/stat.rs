@@ -1959,7 +1959,7 @@ type MarkParts = BTreeMap<(&'static str, usize), u64>;
 
 /// A unit of a cold clocked arm (lane v10-arm2s): its text without the marks (copy-in, snapshots, fast body) and its outputs as
 /// (changed test, marks of a change).
-type ColdUnit = (String, Vec<(String, MarkParts)>);
+type ColdUnit = (String, Vec<(usize, String, MarkParts)>);
 
 /// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
 const CRUN_ARM_OUTLINE: usize = 4096;
@@ -13744,7 +13744,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     // lane v10-arm2s (tiers only): per dispatch bit, (every unit has a cold text, the units' text, the outputs)
-    let mut arm_cold: HashMap<usize, (bool, String, Vec<(String, MarkParts)>)> = HashMap::new();
+    let mut arm_cold: HashMap<usize, (bool, Vec<String>, Vec<(usize, String, MarkParts)>)> = HashMap::new();
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     // lane v9-crun: per dispatch bit, whether every unit of the arm has an X-free branch, how many, the union of their guard tests and
     // the X-free branches in order (`CARC_NO_XARM_BIT=1` leaves the per-unit guards alone)
@@ -13945,7 +13945,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let i = &insts[&u.inst];
             // Blocking (and direct) stores of the unit that comb steps read set their dirty bits. Built twice for a unit whose
             // arm has an X-free branch (`fastv`: the snapshots and compares of the two-state arm, lane v9-crun).
-            let mk_wrap = |fastv: bool| -> (String, String, Option<Vec<(String, MarkParts)>>) {
+            let mk_wrap = |fastv: bool| -> (String, String, Option<Vec<(usize, String, MarkParts)>>) {
                 wrap_fast.set(fastv);
                 let mut wrap_pre = String::new();
                 let mut wrap_post = String::new();
@@ -14100,7 +14100,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let outs = simple.then(|| {
                     wrap_vars
                         .iter()
-                        .map(|(v, parts)| (wrap_ne(*v), parts.clone()))
+                        .map(|(v, parts)| (*v, wrap_ne(*v), parts.clone()))
                         .collect::<Vec<_>>()
                 });
                 wrap_fast.set(false);
@@ -14470,10 +14470,18 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     ))
                 });
                 if crate::tiers::active() && crate::tiers_cold::on() {
-                    let e = arm_cold.entry(b).or_insert((true, String::new(), Vec::new()));
+                    if std::env::var_os("CARC_ARM2S_DEBUG").is_some() {
+                        eprintln!(
+                            "arm2s: bit {b}: cold piece {}, xarm text {}, pre {:?}",
+                            cold_piece.is_some(),
+                            xtext.is_some(),
+                            pre
+                        );
+                    }
+                    let e = arm_cold.entry(b).or_insert((true, Vec::new(), Vec::new()));
                     match cold_piece {
                         Some((t, o)) if xtext.is_some() && pre.is_empty() => {
-                            e.1.push_str(&t);
+                            e.1.push(t);
                             e.2.extend(o);
                         }
                         _ => e.0 = false,

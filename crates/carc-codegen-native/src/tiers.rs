@@ -1058,6 +1058,7 @@ fn nba_off() -> bool {
 /// One-line summary for the log.
 /// Lane v10-arm2s: the cold arm twins built from the generator's merged form.
 static COLD2S: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static COLD2S_GEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub(crate) fn describe(st: &Stats) -> String {
     format!(
@@ -1088,7 +1089,12 @@ pub(crate) fn describe(st: &Stats) -> String {
         st.nba_ccm_twins, st.nba_init, st.nbp_sites
     ) + &format!("; {} arm unit blocks outlined", st.carm_blocks)
         + &format!("; {} cold arm twins inlined into crun", st.arm_inlined)
-        + &format!("; {} cold arm twins in the merged two-state form", COLD2S.load(std::sync::atomic::Ordering::Relaxed))
+        + &format!(
+            "; {} cold arm twins in the merged two-state form of {} generated ({} self-wakes left out)",
+            COLD2S.load(std::sync::atomic::Ordering::Relaxed),
+            COLD2S_GEN.load(std::sync::atomic::Ordering::Relaxed),
+            crate::tiers_cold::SELF_DROPPED.load(std::sync::atomic::Ordering::Relaxed)
+        )
         + &format!("; {}", crate::tiers_arm::describe())
         + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
@@ -2037,12 +2043,18 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         src
     };
     let plan = PLAN.with(|p| p.borrow_mut().take());
+    if std::env::var_os("CARC_ARM2S_DEBUG").is_some() {
+        let n = src.matches("_c(s: &mut D").count();
+        let first = src.find("_c(s: &mut D").map(|i| src[i.saturating_sub(40)..i + 20].to_string());
+        eprintln!("arm2s: rewrite sees {n} `_c(s: &mut D`, first {first:?}");
+    }
     // lane v10-arm2s: the merged cold forms of the outlined clocked arms (`tiers_cold.rs`) leave the source here, whatever the plan
     let (cold_src, cold_arms) = match crate::tiers_cold::split(src) {
         Some((t, m)) => (Some(t), m),
         None => (None, HashMap::new()),
     };
     let src = cold_src.as_deref().unwrap_or(src);
+    COLD2S_GEN.store(cold_arms.len(), std::sync::atomic::Ordering::Relaxed);
     let Some(plan) = plan else {
         return (src.to_string(), st);
     };
@@ -2109,6 +2121,9 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                             let c = rewire(&c, by_name, src, plan, memo, out, folded, depth + 1, cold);
                             let c = fold(&c, folded);
                             if can_x(&c) {
+                                if std::env::var_os("CARC_ARM2S_DEBUG").is_some() {
+                                    eprintln!("arm2s: {nm}_c can make X after the folding:\n{c}");
+                                }
                                 body
                             } else {
                                 COLD2S.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

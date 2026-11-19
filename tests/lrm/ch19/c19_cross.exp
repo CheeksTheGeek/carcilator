@@ -1,0 +1,12 @@
+PASS 19.6.1.2.binsof-and-or-two-of-three-bins
+PASS 19.6.1.2.binsof-single-selects-all-b
+PASS 19.6.1.2.ignore-bins-in-cross
+PASS 19.6.1.2.not-binsof-excludes
+PASS 19.6.1.2.not-binsof-includes-others
+PASS 19.6.1.3.intersect-misses
+PASS 19.6.1.3.intersect-range-hits
+PASS 19.6.1.4.with-clause-misses
+PASS 19.6.1.4.with-clause-hits
+PASS 19.6.1.1.automatic-cross-bins-2x2
+PASS 19.6.1.cross-retain-auto-bins-default
+PASS 19.6.1.cross-retain-auto-bins-hit

@@ -250,3 +250,8 @@ fn associative_array_literal_default_is_read_for_missing_keys() {
 fn rand_join_ratio_prioritises_short_or_long_sequences() {
     check("rand_join_ratio.sv");
 }
+
+#[test]
+fn cross_retain_auto_bins_option_removes_automatic_bins() {
+    check("cross_retain_auto_bins.sv");
+}

@@ -144,6 +144,8 @@ pub const OPT_NAME: u128 = 8;
 pub const OPT_COMMENT: u128 = 9;
 /// `option.get_inst_coverage`: a merged covergroup's `get_inst_coverage()` is its own.
 pub const OPT_GET_INST: u128 = 10;
+/// `option.cross_retain_auto_bins` of a cross (default 1, 19.7.1).
+pub const OPT_CROSS_RETAIN: u128 = 11;
 
 /// `BIN` flag bits.
 pub const BIN_WILDCARD: u128 = 1;
@@ -1076,7 +1078,10 @@ impl Inst {
             // Automatic bins: the product of the live normal bins, less what explicit bins hold.
             let mut bins = Vec::new();
             let mut auto_of = vec![usize::MAX; total];
-            if !sizes.is_empty() && total > 0 {
+            // `cross_retain_auto_bins = 0`: any explicit (normal) cross bin removes the automatic ones
+            let retain = opt(&self.crosses[x].opts, OPT_CROSS_RETAIN, 1) != 0
+                || !exp.iter().any(|e| e.kind == Kind::Normal);
+            if retain && !sizes.is_empty() && total > 0 {
                 let mut idx = vec![0usize; dims.len()];
                 for (lin, slot) in auto_of.iter_mut().enumerate() {
                     if !owners.contains_key(&lin) {
@@ -2048,7 +2053,7 @@ impl CovDb {
                     i.cps.get(scope as usize).map(|c| &c.opts)
                 };
                 let def = match k {
-                    OPT_WEIGHT | OPT_AT_LEAST => 1,
+                    OPT_WEIGHT | OPT_AT_LEAST | OPT_CROSS_RETAIN => 1,
                     OPT_AUTO_BIN_MAX => 64,
                     OPT_GOAL => 100,
                     _ => 0,

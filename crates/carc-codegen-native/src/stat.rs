@@ -15005,8 +15005,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         } else {
             format!("{calls}{calls_rest}")
         };
+        let tier_verify = crate::tiers::verify_call();
         format!(
-            "{fns}{cx_chk}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
+            "{fns}{cx_chk}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n{tier_verify}}}\n"
         )
     } else {
         String::new()

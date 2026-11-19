@@ -78,6 +78,19 @@ fn counts() -> (u64, u64, u64) {
     (n[0], n[1], n[2])
 }
 
+/// `(taint events, demoted dispatches)` of the last run (`carc-tier: taint events N; demoted cluster/arm dispatches M`).
+fn taint_events() -> u64 {
+    let e = last_stderr();
+    e.lines()
+        .find_map(|l| {
+            l.split("carc-tier: taint events ")
+                .nth(1)
+                .and_then(|r| r.split(';').next())
+                .and_then(|n| n.trim().parse().ok())
+        })
+        .unwrap_or(0)
+}
+
 /// Run `name` with tiers under `region` and `fuzz` (0 = none), initial values X or 0; native equals the interpreter. Returns the counters.
 fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
     let _env = env_lock();
@@ -160,6 +173,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
 /// (`must_enter`: the design has a static part that tier S can run).
 fn route(name: &str, region: &str, must_enter: bool) {
     let (gs, deopt, _) = run_tier(name, region, 0, true);
+    let taint = taint_events();
     if !must_enter {
         for seed in [1u64, 2, 3] {
             let _ = run_tier(name, region, seed, true);
@@ -167,13 +181,18 @@ fn route(name: &str, region: &str, must_enter: bool) {
         }
         return;
     }
+    // lane v10-local: X in a cold variable demotes the twins that depend on it, it does not leave tier S
     assert!(
-        gs >= 2,
-        "{name} ({region}): entered tier S {gs} time(s), the re-entry never happened"
+        gs >= 1,
+        "{name} ({region}): tier S was never entered ({gs} entries)"
     );
     assert!(
-        deopt >= 1,
-        "{name} ({region}): X in a cold variable did not leave tier S"
+        taint >= 1,
+        "{name} ({region}): no cold variable turned unknown while tier S ran"
+    );
+    assert_eq!(
+        deopt, 0,
+        "{name} ({region}): a local demotion must not leave tier S"
     );
     // the same with forced switches at random places, several seeds
     for seed in [1u64, 2, 3] {

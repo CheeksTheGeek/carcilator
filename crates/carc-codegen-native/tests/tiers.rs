@@ -521,3 +521,26 @@ fn without_the_local_clean_the_fused_local_reducer_fails() {
         "the reducer cannot see the defect: tier S was entered {gs} time(s)"
     );
 }
+
+#[test]
+fn a_hot_cluster_that_commits_wide_pieces_runs_the_plane_group_in_its_straight_twin() {
+    // lane v10-bpt: `xspec_xchg` makes the `_qc` commit groups of BlackParrot's priority encoders (pieces of 256-bit variables whose other bits are X
+    // for good). With the variables hot the guard of a group is a hot bit, always set in tier S: the twin of the cluster is one straight sequence
+    // that runs the `_qc` units; with them cold (or random) the cluster keeps tier G's text. Native equals the interpreter in every region, with
+    // forced switches.
+    let hot = "hot:w1,w2,w3,w4,w5,w6,w7,w8";
+    for seed in [0u64, 1, 2, 3] {
+        let _ = run_tier("xspec_xchg", hot, seed, true);
+        let _ = run_tier("xspec_xchg", hot, seed, false);
+    }
+    let src = last_source();
+    let twin_with_qc = src
+        .lines()
+        .any(|l| l.contains("fn dc") && l.contains("_xt(") && l.contains("_qc(s);"));
+    assert!(twin_with_qc, "no straight twin runs a `_qc` commit group");
+    for region in ["allcold", "rand:4", "hot:w3", "hot:w1,w8"] {
+        for seed in [0u64, 2] {
+            let _ = run_tier("xspec_xchg", region, seed, true);
+        }
+    }
+}

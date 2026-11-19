@@ -703,8 +703,93 @@ fn group_units(t: &str) -> Option<Vec<&str>> {
     Some(ua)
 }
 
+/// Lane v10-bpt. The statement `t` is `if <guard> { THEN } else { ELSE }` where THEN commits pieces of wide variables through `_qc` units
+/// (`cu<N> |= u<D>_<U>_qc(s);`, then `u<D>_<U>_qx(s);`). When the guard is a bitmap test that folds to true in tier S (it names a hot bit: hot bits are
+/// always set) and every variable the `_qc` units store is hot, tier S runs THEN and the ELSE (the X-free fast arm with its own snapshots) is dead.
+/// The units are tier G's own out-of-line functions (exact for any state), so nothing else changes.
+fn qc_then(cx: &Ctx, t: &str) -> Option<String> {
+    let p = cx.plan;
+    let t = t.trim();
+    let Some(rest) = t.strip_prefix("if ") else {
+        return no("qc: not an if");
+    };
+    let b = t.as_bytes();
+    let mut depth = 0i32;
+    let mut a0 = None;
+    for (i, &c) in b.iter().enumerate().skip(3) {
+        match c {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'{' if depth == 0 => {
+                a0 = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let a0 = a0?;
+    let a1 = close_of(b, a0)?;
+    let guard = rest[..a0 - 3].trim();
+    // a guard that folds to true runs THEN only; one that stays a run-time test (the unknown planes of the group's inputs) keeps the whole group
+    // as tier G's text (the units are G's own functions and the bitmap tests of hot bits are real and set, so it is exact)
+    let folded = subst_ctx(guard, p, &HashSet::new());
+    let then_only = match crate::tiers::const_guard(&folded) {
+        Some(true) => true,
+        Some(false) => return no("qc: guard false"),
+        None => false,
+    };
+    let tail = t[a1..].trim_start();
+    tail.strip_prefix("else")?;
+    let inner = &t[a0 + 1..a1 - 1];
+    let mut out = String::new();
+    let mut commits = 0usize;
+    for piece in split_stmts(inner) {
+        let piece = piece.trim();
+        if let Some(i) = piece.find("_qc(s);") {
+            let head = &piece[..i];
+            let u = head
+                .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .next()?;
+            let name = format!("{u}_qc");
+            let Some(text) = cx.text(&name) else {
+                return no("qc: no unit text");
+            };
+            // every commit stores a hot variable (a cold one needs the checked store)
+            let Some(at) = text.find("qput_plc(&mut s.") else {
+                return no("qc: not a qput_plc commit");
+            };
+            let r = &text[at..];
+            let q = r.find(".qv")? + 3;
+            let n = r[q..].bytes().take_while(u8::is_ascii_digit).count();
+            let v: u32 = r[q..q + n].parse().ok()?;
+            if !matches!(var_class(p, v), VarClass::Hot(_)) {
+                return no("qc: stores a cold variable");
+            }
+            commits += 1;
+        } else if !(piece.ends_with("_qx(s);")
+            && piece[..piece.len() - "(s);".len()]
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+        {
+            return no("qc: other statement in the group");
+        }
+        out.push_str(piece);
+        out.push(' ');
+    }
+    if commits == 0 {
+        return None;
+    }
+    Some(if then_only {
+        format!("{{ {out}}}")
+    } else {
+        t.to_string()
+    })
+}
+
 enum Piece<'a> {
     Raw(&'a str),
+    /// a statement rewritten by this pass (the taken branch of a `_qc` group)
+    Owned(String),
     Unit(&'a str),
     Snap(&'a str),
     Cmp(&'a str),
@@ -755,7 +840,18 @@ fn xseq(
     let mut pieces: Vec<Piece> = Vec::new();
     let mut unit_names: Vec<&str> = Vec::new();
     for t in &stmts {
-        if t.contains("_qc(") || t.contains("cb") && t.contains("xb[") && t.contains("let cb") {
+        if t.contains("_qc(") {
+            // lane v10-bpt: a group of units that commit pieces of one hot wide variable (`if <hot bit> { cu |= u_qc(s); ..; u_qx(s); } else { .. }`):
+            // the hot bit is always set in tier S, so the twin runs the plane branch
+            match qc_then(cx, t) {
+                Some(then) => {
+                    pieces.push(Piece::Owned(then));
+                    continue;
+                }
+                None => return no("qc unit"),
+            }
+        }
+        if t.contains("cb") && t.contains("xb[") && t.contains("let cb") {
             return no("qc unit");
         }
         if let Some((u, _)) = unit_stmt(t) {
@@ -1063,6 +1159,10 @@ fn xseq(
     for pc in &pieces {
         match pc {
             Piece::Raw(t) => {
+                body.push_str(t);
+                body.push(' ');
+            }
+            Piece::Owned(t) => {
                 body.push_str(t);
                 body.push(' ');
             }

@@ -1083,7 +1083,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         g.tick(p.exit, p.entry, None);
                     }
                     if track {
-                        self.exit_age = if *max == Some(lo) { last_exit_age } else { None };
+                        self.exit_age = if *max == Some(lo) {
+                            last_exit_age
+                        } else {
+                            None
+                        };
                     }
                     Some(Frag {
                         entry: first?,

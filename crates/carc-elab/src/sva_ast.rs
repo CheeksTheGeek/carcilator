@@ -164,7 +164,9 @@ fn cat_into<'d>(lhs: Seq<'d>, min: u32, max: Bound, rhs: Seq<'d>) -> Seq<'d> {
 pub(crate) fn has_local_assign(s: &Seq<'_>) -> bool {
     match s {
         Seq::Bool(_) | Seq::Clocked(..) => false,
-        Seq::Match(inner, items) => items.iter().any(|i| i.var.is_some()) || has_local_assign(inner),
+        Seq::Match(inner, items) => {
+            items.iter().any(|i| i.var.is_some()) || has_local_assign(inner)
+        }
         Seq::Cat { lhs, rhs, .. } => {
             lhs.as_ref().is_some_and(|l| has_local_assign(l)) || has_local_assign(rhs)
         }
@@ -742,8 +744,9 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             });
         }
         if x.kind() == sv_lang_kinds::ExpressionKind::UnaryOp
-            && let Some(op @ (U::Preincrement | U::Postincrement | U::Predecrement | U::Postdecrement)) =
-                x.unary_op()
+            && let Some(
+                op @ (U::Preincrement | U::Postincrement | U::Predecrement | U::Postdecrement),
+            ) = x.unary_op()
         {
             let operand = x.operand()?;
             let var = operand.referenced_symbol()?;

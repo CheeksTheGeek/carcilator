@@ -1,0 +1,26 @@
+# probe local_inout
+PASS 16.8.2.local-inout-formal-initialised-and-copied-back
+PASS 16.8.2.local-inout-formal-writeback-observable
+# probe local_output
+PASS 16.8.2.local-output-formal-assigned-to-actual
+# probe prec_and_or
+PASS 16.9.1.and-binds-tighter-than-or
+# probe prec_throughout
+PASS 16.9.1.delay-binds-tighter-than-throughout
+PASS 16.9.1.throughout-positive-control
+# probe prec_within_intersect
+PASS 16.9.1.within-intersect-precedence
+# probe gclk_future
+PASS 16.9.4.future_gclk
+PASS 16.9.4.rising_gclk
+PASS 16.9.4.falling_gclk
+PASS 16.9.4.steady_gclk
+PASS 16.9.4.changing_gclk
+# probe match_item_calls
+PASS 16.11.void-function-match-item
+PASS 16.11.task-match-item
+# probe match_item_incr
+PASS 16.11.postincrement-match-item
+PASS 16.11.compound-assign-match-item
+# probe cg_sample_seq
+PASS 17.6.covergroup-sample-from-sequence

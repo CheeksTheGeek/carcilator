@@ -1306,8 +1306,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 // 16.14.6.2: remember when (and in which run of the process) the instance was
                 // queued; a later run in the same time step flushes it.
                 let flush = if let Some(ep) = self.proc_epoch {
-                    let at = self.cx.samp.alloc("__Vassert_arm_t".to_string(), u64t, None);
-                    let run = self.cx.samp.alloc("__Vassert_arm_run".to_string(), u32t, None);
+                    let at = self
+                        .cx
+                        .samp
+                        .alloc("__Vassert_arm_t".to_string(), u64t, None);
+                    let run = self
+                        .cx
+                        .samp
+                        .alloc("__Vassert_arm_run".to_string(), u32t, None);
                     let now = self.sys_emit(u64t, carc_ir::SysFn::Time, vec![]);
                     self.b.write(Place::Var(at), now, WriteKind::Blocking);
                     let e = self.b.read(Place::Var(ep), u32t);

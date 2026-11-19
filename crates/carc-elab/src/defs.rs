@@ -4753,5 +4753,5 @@ fn event_control_infers_clock(tc: &Option<sv_lang::TimingControl<'_>>) -> bool {
             _ => true,
         }
     }
-    tc.map_or(true, leaf)
+    tc.is_none_or(leaf)
 }

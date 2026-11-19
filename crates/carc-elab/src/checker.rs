@@ -356,9 +356,7 @@ fn assigned_symbols(items: &[Item<'_>]) -> std::collections::HashSet<sv_lang::Sy
 /// The boolean of every `assume property (@clk expr)` of the definition whose property is a plain
 /// expression, with the checker procedure it sits in: the constraints on the free variables
 /// (17.7.2, rejection-sampled by `free_var_process`).
-fn assume_constraints<'d>(
-    items: &[Item<'d>],
-) -> Vec<(SSym<'d>, sv_lang::Expression<'d>)> {
+fn assume_constraints<'d>(items: &[Item<'d>]) -> Vec<(SSym<'d>, sv_lang::Expression<'d>)> {
     use sv_lang_kinds::StatementKind as SK;
     let mut out = Vec::new();
     for it in items {
@@ -371,7 +369,9 @@ fn assume_constraints<'d>(
             {
                 let mut node = s.as_sem_node().children().first().copied();
                 while let Some(n) = node {
-                    let Some(a) = n.as_assertion_expr() else { break };
+                    let Some(a) = n.as_assertion_expr() else {
+                        break;
+                    };
                     let kids = a.children();
                     match a.kind() {
                         sv_lang_kinds::AssertionExprKind::Clocking
@@ -457,11 +457,14 @@ pub(crate) fn free_var_process<'d>(
         .then(|| (e.left(), e.right()))
         .and_then(|(l, r)| Some((l?, r?)));
         let hit = sides.and_then(|(l, r)| {
-            let (var, k) = if r.constant_value().is_some() { (l, r) } else { (r, l) };
+            let (var, k) = if r.constant_value().is_some() {
+                (l, r)
+            } else {
+                (r, l)
+            };
             let sym = var.referenced_symbol()?;
             let v = *lw.cx.info().var_of.get(&sym.id())?;
-            (k.constant_value().is_some() && vars.iter().any(|(x, _, _)| *x == v))
-                .then_some((v, k))
+            (k.constant_value().is_some() && vars.iter().any(|(x, _, _)| *x == v)).then_some((v, k))
         });
         match hit {
             Some((v, k)) => {

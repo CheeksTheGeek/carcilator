@@ -537,9 +537,6 @@ fn a_hot_cluster_that_commits_wide_pieces_runs_the_plane_group_in_its_straight_t
     let twin_with_qc = src
         .lines()
         .any(|l| l.contains("fn dc") && l.contains("_xt(") && l.contains("_qc(s);"));
-    if !twin_with_qc {
-        let _ = std::fs::write("/mnt/ssd/carc-lanes/v10-bpt/res/qcsrc.rs", &src);
-    }
     assert!(twin_with_qc, "no straight twin runs a `_qc` commit group");
     for region in ["allcold", "rand:4", "hot:w3", "hot:w1,w8"] {
         for seed in [0u64, 2] {

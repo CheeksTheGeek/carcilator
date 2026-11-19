@@ -120,7 +120,9 @@ pub(crate) fn arm_fn(
         }
     }
     let text = if !std::env::var("CARC_TIER_SELU").is_ok_and(|v| v == "0") {
-        norm.iter().map(|u| unpredictable_selects(u)).collect::<String>()
+        norm.iter()
+            .map(|u| unpredictable_selects(u))
+            .collect::<String>()
     } else {
         units.concat()
     };
@@ -413,7 +415,10 @@ mod tests {
     fn a_select_between_locals_is_a_conditional_move_hint() {
         let t = "v11 = if v13 != 0 { v9 } else { v10 };\ns.qv1 = (v11) as u8;\nv2 = if s.x != 0 { v9 } else { v10 };\n";
         let o = unpredictable_selects(t);
-        assert!(o.starts_with("v11 = std::hint::select_unpredictable(v13 != 0, v9, v10);\n"), "{o}");
+        assert!(
+            o.starts_with("v11 = std::hint::select_unpredictable(v13 != 0, v9, v10);\n"),
+            "{o}"
+        );
         assert!(o.contains("v2 = if s.x != 0 { v9 } else { v10 };"), "{o}");
     }
 

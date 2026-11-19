@@ -1959,7 +1959,13 @@ type MarkParts = BTreeMap<(&'static str, usize), u64>;
 
 /// A unit of a cold clocked arm (lane v10-arm2s): its text without the marks (copy-in, snapshots, fast body) and its outputs as
 /// (changed test, marks of a change).
-type ColdUnit = (String, Vec<(usize, String, MarkParts)>);
+type ColdUnit = (String, Vec<ColdOut>);
+
+/// An output of a cold arm unit: (variable, changed test, marks of a change).
+type ColdOut = (usize, String, MarkParts);
+
+/// A cold arm record: (every unit has a cold text, the texts of the units, the outputs).
+type ColdArm = (bool, Vec<String>, Vec<ColdOut>);
 
 /// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
 const CRUN_ARM_OUTLINE: usize = 4096;
@@ -13744,8 +13750,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     // lane v10-arm2s (tiers only): per dispatch bit, (every unit has a cold text, the units' text, the outputs)
-    let mut arm_cold: HashMap<usize, (bool, Vec<String>, Vec<(usize, String, MarkParts)>)> =
-        HashMap::new();
+    let mut arm_cold: HashMap<usize, ColdArm> = HashMap::new();
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     // lane v9-crun: per dispatch bit, whether every unit of the arm has an X-free branch, how many, the union of their guard tests and
     // the X-free branches in order (`CARC_NO_XARM_BIT=1` leaves the per-unit guards alone)
@@ -13946,173 +13951,167 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let i = &insts[&u.inst];
             // Blocking (and direct) stores of the unit that comb steps read set their dirty bits. Built twice for a unit whose
             // arm has an X-free branch (`fastv`: the snapshots and compares of the two-state arm, lane v9-crun).
-            let mk_wrap =
-                |fastv: bool| -> (String, String, Option<Vec<(usize, String, MarkParts)>>) {
-                    wrap_fast.set(fastv);
-                    let mut wrap_pre = String::new();
-                    let mut wrap_post = String::new();
-                    // (lane v10-arm2s) the outputs as (changed test, marks) when the unit's whole post is the plain per-output compare:
-                    // the cold arm of tier S merges them over the arm's units
-                    let mut simple = cl_bf && std::env::var_os("CARC_PROF_UNITS").is_none();
-                    // the scalar outputs of the unit with their marks (branch-free case), for `wrap_any`
-                    let mut wrap_vars: Vec<(usize, MarkParts)> = Vec::new();
-                    if dirty_readers.is_some()
-                        && let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index()))
-                    {
-                        let mut seen = BTreeSet::new();
-                        for (_, v, _, nba, _) in wr {
-                            let m = marks_for(*v, None);
-                            if *nba || m.is_empty() || !seen.insert(*v) {
-                                continue;
-                            }
-                            if is_arr(*v) {
-                                simple = false;
-                                let _ = write!(wrap_post, " {m}");
-                            } else if cl_bf {
-                                // an output in one of the unit's blocks is compared with its block
-                                let blocked = !wrap_q(*v)
-                                    && var_block.get(v).is_some_and(|(k, _)| {
-                                        unit_blocks
-                                            .get(&(i.def.index(), u.unit.index()))
-                                            .is_some_and(|ks| ks.contains(k))
-                                    });
-                                if !blocked {
-                                    wrap_pre.push_str(&wrap_snap(*v));
-                                } else {
-                                    simple = false;
-                                }
-                                wrap_vars.push((*v, marks_parts(*v, None)));
-                            } else {
+            let mk_wrap = |fastv: bool| -> (String, String, Option<Vec<ColdOut>>) {
+                wrap_fast.set(fastv);
+                let mut wrap_pre = String::new();
+                let mut wrap_post = String::new();
+                // (lane v10-arm2s) the outputs as (changed test, marks) when the unit's whole post is the plain per-output compare:
+                // the cold arm of tier S merges them over the arm's units
+                let mut simple = cl_bf && std::env::var_os("CARC_PROF_UNITS").is_none();
+                // the scalar outputs of the unit with their marks (branch-free case), for `wrap_any`
+                let mut wrap_vars: Vec<(usize, MarkParts)> = Vec::new();
+                if dirty_readers.is_some()
+                    && let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index()))
+                {
+                    let mut seen = BTreeSet::new();
+                    for (_, v, _, nba, _) in wr {
+                        let m = marks_for(*v, None);
+                        if *nba || m.is_empty() || !seen.insert(*v) {
+                            continue;
+                        }
+                        if is_arr(*v) {
+                            simple = false;
+                            let _ = write!(wrap_post, " {m}");
+                        } else if cl_bf {
+                            // an output in one of the unit's blocks is compared with its block
+                            let blocked = !wrap_q(*v)
+                                && var_block.get(v).is_some_and(|(k, _)| {
+                                    unit_blocks
+                                        .get(&(i.def.index(), u.unit.index()))
+                                        .is_some_and(|ks| ks.contains(k))
+                                });
+                            if !blocked {
                                 wrap_pre.push_str(&wrap_snap(*v));
-                                let ne = wrap_ne(*v);
-                                let _ = write!(wrap_post, " if {ne} {{ {m} }}");
+                            } else {
+                                simple = false;
                             }
+                            wrap_vars.push((*v, marks_parts(*v, None)));
+                        } else {
+                            wrap_pre.push_str(&wrap_snap(*v));
+                            let ne = wrap_ne(*v);
+                            let _ = write!(wrap_post, " if {ne} {{ {m} }}");
                         }
                     }
-                    if !wrap_vars.is_empty() {
-                        if wrap_any && wrap_vars.len() >= 2 {
-                            // One changed flag per set of outputs with the same marks, one test of
-                            // "anything changed" (the mask arithmetic is skipped when nothing did), and
-                            // one OR per dirty word instead of one per output.
-                            let mut grp: BTreeMap<
-                                &BTreeMap<(&'static str, usize), u64>,
-                                Vec<usize>,
-                            > = BTreeMap::new();
-                            for (v, parts) in &wrap_vars {
-                                grp.entry(parts).or_default().push(*v);
+                }
+                if !wrap_vars.is_empty() {
+                    if wrap_any && wrap_vars.len() >= 2 {
+                        // One changed flag per set of outputs with the same marks, one test of
+                        // "anything changed" (the mask arithmetic is skipped when nothing did), and
+                        // one OR per dirty word instead of one per output.
+                        let mut grp: BTreeMap<&BTreeMap<(&'static str, usize), u64>, Vec<usize>> =
+                            BTreeMap::new();
+                        for (v, parts) in &wrap_vars {
+                            grp.entry(parts).or_default().push(*v);
+                        }
+                        let mut flags = String::new();
+                        let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                        // the unit's blocks: one snapshot before the call, one compare after it
+                        let ukey = (i.def.index(), u.unit.index());
+                        let in_block = |v: &usize| -> Option<(usize, u32)> {
+                            if wrap_q(*v) {
+                                return None;
                             }
-                            let mut flags = String::new();
-                            let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
-                            // the unit's blocks: one snapshot before the call, one compare after it
-                            let ukey = (i.def.index(), u.unit.index());
-                            let in_block = |v: &usize| -> Option<(usize, u32)> {
-                                if wrap_q(*v) {
-                                    return None;
-                                }
-                                var_block.get(v).copied().filter(|(k, _)| {
-                                    unit_blocks.get(&ukey).is_some_and(|ks| ks.contains(k))
-                                })
-                            };
-                            let mut used_blocks: BTreeSet<usize> = BTreeSet::new();
-                            for vs in grp.values() {
-                                for v in vs {
-                                    if let Some((k, _)) = in_block(v) {
-                                        used_blocks.insert(k);
-                                    }
+                            var_block.get(v).copied().filter(|(k, _)| {
+                                unit_blocks.get(&ukey).is_some_and(|ks| ks.contains(k))
+                            })
+                        };
+                        let mut used_blocks: BTreeSet<usize> = BTreeSet::new();
+                        for vs in grp.values() {
+                            for v in vs {
+                                if let Some((k, _)) = in_block(v) {
+                                    used_blocks.insert(k);
                                 }
                             }
-                            for &k in &used_blocks {
-                                let b = &blocks[k];
-                                let first = b.vars[0].0;
-                                let n = b.size();
-                                if b.scalar() {
-                                    wrap_pre.push_str(&b.snap_scalar(k, "ub"));
-                                    let _ =
-                                        write!(flags, "let um{k} = {}; ", b.mask_scalar(k, "ub"));
-                                } else {
-                                    let _ = write!(
-                                        wrap_pre,
-                                        "let ub{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); "
-                                    );
-                                    let _ = write!(
-                                        flags,
-                                        "let ua{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); let um{k} = carcilator_rt::native::track::diff(&ub{k}, &ua{k}); "
-                                    );
-                                }
-                            }
-                            for (gi, (parts, vs)) in grp.iter().enumerate() {
-                                let mut cmp: Vec<String> = Vec::new();
-                                let mut bits: BTreeMap<usize, u64> = BTreeMap::new();
-                                for v in vs {
-                                    match in_block(v) {
-                                        Some((k, off)) => {
-                                            let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
-                                            *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
-                                        }
-                                        None => cmp.push(format!("({})", wrap_ne(*v))),
-                                    }
-                                }
-                                for (k, m) in &bits {
-                                    cmp.push(format!("((um{k} & {m:#x}u64) != 0)"));
-                                }
-                                let _ = write!(flags, "let uf{gi} = {}; ", cmp.join(" | "));
-                                for ((k, w), m) in parts.iter() {
-                                    terms
-                                        .entry((*k, *w))
-                                        .or_default()
-                                        .push(format!("(uc{gi} & {m:#x}u64)"));
-                                }
-                            }
-                            let any: Vec<String> =
-                                (0..grp.len()).map(|g| format!("uf{g}")).collect();
-                            let mut body = String::new();
-                            for gi in 0..grp.len() {
-                                let _ =
-                                    write!(body, "let uc{gi} = (uf{gi} as u64).wrapping_neg(); ");
-                            }
-                            for kind in ["dm", "um", "lm", "cm", "om", "tg"] {
-                                for ((k, w), t) in terms.iter().filter(|((k, _), _)| *k == kind) {
-                                    let _ = write!(body, "s.{k}[{w}] |= {}; ", t.join(" | "));
-                                }
-                            }
-                            // `CARC_PROF_UNITS=1`: runs of this unit in which an output changed (`UCHG`)
-                            let uchg = match clk_bit.get(&ukey) {
-                                Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
-                                    format!("uchg({b}); ")
-                                }
-                                _ => String::new(),
-                            };
-                            let _ = write!(
-                                wrap_post,
-                                " {{ {flags}if {} {{ {uchg}{body}}} }}",
-                                any.join(" | ")
-                            );
-                        } else {
-                            let uchg1 = match clk_bit.get(&(i.def.index(), u.unit.index())) {
-                                Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
-                                    format!(" if ch != 0 {{ uchg({b}); }}")
-                                }
-                                _ => String::new(),
-                            };
-                            for (v, parts) in &wrap_vars {
+                        }
+                        for &k in &used_blocks {
+                            let b = &blocks[k];
+                            let first = b.vars[0].0;
+                            let n = b.size();
+                            if b.scalar() {
+                                wrap_pre.push_str(&b.snap_scalar(k, "ub"));
+                                let _ = write!(flags, "let um{k} = {}; ", b.mask_scalar(k, "ub"));
+                            } else {
                                 let _ = write!(
-                                    wrap_post,
-                                    " {{ let ch = (({}) as u64).wrapping_neg();{}{uchg1} }}",
-                                    wrap_ne(*v),
-                                    bf_marks(parts)
+                                    wrap_pre,
+                                    "let ub{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); "
+                                );
+                                let _ = write!(
+                                    flags,
+                                    "let ua{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); let um{k} = carcilator_rt::native::track::diff(&ub{k}, &ua{k}); "
                                 );
                             }
                         }
+                        for (gi, (parts, vs)) in grp.iter().enumerate() {
+                            let mut cmp: Vec<String> = Vec::new();
+                            let mut bits: BTreeMap<usize, u64> = BTreeMap::new();
+                            for v in vs {
+                                match in_block(v) {
+                                    Some((k, off)) => {
+                                        let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
+                                        *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
+                                    }
+                                    None => cmp.push(format!("({})", wrap_ne(*v))),
+                                }
+                            }
+                            for (k, m) in &bits {
+                                cmp.push(format!("((um{k} & {m:#x}u64) != 0)"));
+                            }
+                            let _ = write!(flags, "let uf{gi} = {}; ", cmp.join(" | "));
+                            for ((k, w), m) in parts.iter() {
+                                terms
+                                    .entry((*k, *w))
+                                    .or_default()
+                                    .push(format!("(uc{gi} & {m:#x}u64)"));
+                            }
+                        }
+                        let any: Vec<String> = (0..grp.len()).map(|g| format!("uf{g}")).collect();
+                        let mut body = String::new();
+                        for gi in 0..grp.len() {
+                            let _ = write!(body, "let uc{gi} = (uf{gi} as u64).wrapping_neg(); ");
+                        }
+                        for kind in ["dm", "um", "lm", "cm", "om", "tg"] {
+                            for ((k, w), t) in terms.iter().filter(|((k, _), _)| *k == kind) {
+                                let _ = write!(body, "s.{k}[{w}] |= {}; ", t.join(" | "));
+                            }
+                        }
+                        // `CARC_PROF_UNITS=1`: runs of this unit in which an output changed (`UCHG`)
+                        let uchg = match clk_bit.get(&ukey) {
+                            Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
+                                format!("uchg({b}); ")
+                            }
+                            _ => String::new(),
+                        };
+                        let _ = write!(
+                            wrap_post,
+                            " {{ {flags}if {} {{ {uchg}{body}}} }}",
+                            any.join(" | ")
+                        );
+                    } else {
+                        let uchg1 = match clk_bit.get(&(i.def.index(), u.unit.index())) {
+                            Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
+                                format!(" if ch != 0 {{ uchg({b}); }}")
+                            }
+                            _ => String::new(),
+                        };
+                        for (v, parts) in &wrap_vars {
+                            let _ = write!(
+                                wrap_post,
+                                " {{ let ch = (({}) as u64).wrapping_neg();{}{uchg1} }}",
+                                wrap_ne(*v),
+                                bf_marks(parts)
+                            );
+                        }
                     }
-                    let outs = simple.then(|| {
-                        wrap_vars
-                            .iter()
-                            .map(|(v, parts)| (*v, wrap_ne(*v), parts.clone()))
-                            .collect::<Vec<_>>()
-                    });
-                    wrap_fast.set(false);
-                    (wrap_pre, wrap_post, outs)
-                };
+                }
+                let outs = simple.then(|| {
+                    wrap_vars
+                        .iter()
+                        .map(|(v, parts)| (*v, wrap_ne(*v), parts.clone()))
+                        .collect::<Vec<_>>()
+                });
+                wrap_fast.set(false);
+                (wrap_pre, wrap_post, outs)
+            };
             let (wrap_pre, wrap_post, _) = mk_wrap(false);
             let inner = if wrap_pre.is_empty() && wrap_post.is_empty() {
                 call(u)

@@ -319,6 +319,21 @@ pub fn iterate(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
                 new_handle(Kind::ObjIter { items, pos: 0 })
             })
         }
+        // 37.24: the generic interconnect nets of a module are variables of the table.
+        Kind::Scope(s) if ty == vpiInterconnectNet => {
+            let items: Vec<usize> = (0..t.vars.len())
+                .filter(|&v| {
+                    t.vars[v].scope == *s
+                        && t.vars[v].vkind == 9
+                        && crate::core::is_interconnect(&t, v)
+                })
+                .collect();
+            Some(if items.is_empty() {
+                null()
+            } else {
+                new_handle(Kind::VarIter { items, pos: 0 })
+            })
+        }
         Kind::Scope(s) => {
             let name = &t.scopes[*s].name;
             let items: Vec<(u32, usize)> = t

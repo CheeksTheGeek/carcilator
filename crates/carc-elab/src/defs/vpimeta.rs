@@ -49,6 +49,9 @@ pub(super) const VPI_IMMEDIATE_ASSUME: i32 = 694;
 pub(super) const VPI_IMMEDIATE_COVER: i32 = 695;
 pub(super) const VPI_IS_COVER_SEQUENCE: i32 = 659;
 pub(super) const VPI_ASSERTION: i32 = 744;
+const VPI_INTERCONNECT_NET: i32 = 533;
+/// Item class of the generic interconnect nets (their variables carry the data).
+const K_ICN: i32 = 0x7003;
 const VPI_EXPR_REL: i32 = 102;
 const VPI_IS_DEFERRED: i32 = 657;
 const VPI_IS_FINAL: i32 = 670;
@@ -927,6 +930,19 @@ impl<'d> P1<'d> {
                             o,
                         );
                     }
+                }
+                // 37.24: a generic interconnect net is a variable of the table whose class is
+                // `vpiInterconnectNet`; this item names it (marker class `K_ICN`).
+                YK::Net
+                    if !name.is_empty()
+                        && m.declared_type().is_some_and(|t| t.is_untyped_type()) =>
+                {
+                    let o = self.vpi_push(VpiObj {
+                        ty: VPI_INTERCONNECT_NET,
+                        name: Some(name),
+                        ..VpiObj::default()
+                    });
+                    self.vpi_item(di, prefix, K_ICN, o);
                 }
                 YK::Modport => {
                     let mut ports = Vec::new();

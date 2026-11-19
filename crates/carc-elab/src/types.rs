@@ -191,6 +191,12 @@ pub(crate) fn lower_type(
             .map(|(_, _, ty)| ty)
             .ok_or_else(|| "tagged union member without a fixed-size bit stream".into());
     }
+    // A generic interconnect net (`interconnect n;`, IEEE 1800-2023 6.6.8) has no data type of its
+    // own: it only carries the value of the nets it connects. A scalar one (the only form slang
+    // lets a port connection read) is a one-bit four-state wire.
+    if t.is_untyped_type() {
+        return Ok(types.bits(1, false, four));
+    }
     if t.is_integral() {
         let w = t.bit_width();
         if w == 0 || w > u64::from(u32::MAX) {

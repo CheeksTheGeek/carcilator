@@ -1,0 +1,7 @@
+PASS 37.24.interconnect-net-type
+PASS 37.24.ordinary-net-type
+PASS 37.24.iteration
+PASS 37.24.size-scalar
+PASS 37.24.full-name
+PASS 37.23.nettype-decl
+PASS 37.23.user-net-value

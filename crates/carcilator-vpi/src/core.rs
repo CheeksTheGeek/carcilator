@@ -1198,6 +1198,22 @@ pub fn install() {
 // ----- properties and name parsing (moved from api.rs) -----
 
 /// `VerilatedVpioVar::type()` (`verilated_vpi.cpp:548-562`).
+/// Marker class of the item that names a generic interconnect net (see `carc-elab`).
+pub(crate) const K_ICN: i32 = 0x7003;
+
+/// Is table variable `var` a generic interconnect net (`interconnect n;`, 37.24)?
+pub(crate) fn is_interconnect(t: &vpi::Table, var: usize) -> bool {
+    let v = &t.vars[var];
+    let full = format!("{}.{}", t.scopes[v.scope].name, v.name);
+    t.items.iter().any(|(sc, i, o)| {
+        *i == K_ICN
+            && t.objs[*o as usize]
+                .name
+                .as_ref()
+                .is_some_and(|n| format!("{sc}.{n}") == full)
+    })
+}
+
 pub(crate) fn var_type(vh: &VarH) -> i32 {
     let Some(t) = vpi::table() else {
         return vpiUndefined;
@@ -1227,6 +1243,9 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
     }
     if vh.n_idx > v.unpacked.len() && vh.bit_w == 1 && !matches!(v.vkind, 12 | 13) {
         return vpiBitSelect;
+    }
+    if v.vkind == 9 && lrm() && is_interconnect(&t, vh.var) {
+        return vpiInterconnectNet;
     }
     class_of(v)
 }

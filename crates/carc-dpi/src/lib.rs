@@ -186,6 +186,10 @@ fn encode(a: &DpiArg) -> Buf {
             b.put(&p.to_le_bytes());
         }
         DpiArg::Str(_) => b = Buf::zeroed(8), // char*, filled by the caller
+        DpiArg::Mem { bytes, .. } => {
+            b = Buf::zeroed(bytes.len());
+            b.put(bytes);
+        }
     }
     b
 }
@@ -232,6 +236,10 @@ fn decode(old: &DpiArg, b: &Buf) -> DpiArg {
         DpiArg::Real(_) => DpiArg::Real(f64::from_le_bytes(by[..8].try_into().unwrap())),
         DpiArg::ShortReal(_) => DpiArg::ShortReal(f32::from_le_bytes(by[..4].try_into().unwrap())),
         DpiArg::Chandle(_) => DpiArg::Chandle(u64::from_le_bytes(by[..8].try_into().unwrap())),
+        DpiArg::Mem { spec, bytes } => DpiArg::Mem {
+            spec: spec.clone(),
+            bytes: by[..bytes.len()].to_vec(),
+        },
         DpiArg::Str(_) => {
             let p = u64::from_le_bytes(by[..8].try_into().unwrap()) as usize as *const c_char;
             if p.is_null() {
@@ -296,7 +304,7 @@ impl CHost {
                         ints.push(c.as_ptr() as i64);
                         cstrs.push(c);
                     }
-                    DpiArg::BitVec { .. } | DpiArg::LogicVec { .. } => {
+                    DpiArg::BitVec { .. } | DpiArg::LogicVec { .. } | DpiArg::Mem { .. } => {
                         let mut b = encode(a);
                         ints.push(b.ptr() as i64);
                         bufs.push((k, b));

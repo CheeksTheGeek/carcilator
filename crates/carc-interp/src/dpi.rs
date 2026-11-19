@@ -11,6 +11,7 @@ use crate::interp::*;
 use crate::sched::Outcome;
 use crate::value::*;
 use carc_ir::*;
+use carcilator_rt::cspec::{CSpec, Leaf};
 
 /// One DPI argument in its C representation.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +40,9 @@ pub enum DpiArg {
     Str(Vec<u8>),
     /// `chandle` (`void*`).
     Chandle(u64),
+    /// An unpacked structure or fixed-size unpacked array (LRM H.7.8): the C-layout image the callee
+    /// gets a pointer to, and `spec`, the text form of its C type (`carcilator_rt::cspec`).
+    Mem { spec: String, bytes: Vec<u8> },
 }
 
 /// Calls from C back into SystemVerilog (`export "DPI-C"`).
@@ -145,7 +149,76 @@ pub fn to_dpi(types: &TypeTable, ty: TypeId, v: &Value) -> Result<DpiArg, String
                 }
             }
         }
+        (Type::Struct { .. } | Type::Unpacked { .. }, v @ Value::Array(_)) => {
+            let spec = types.dpi_cspec(ty)?;
+            let mut leaves = Vec::new();
+            flatten(types, ty, v, &mut leaves)?;
+            let bytes = CSpec::parse(&spec)?.encode(&mut leaves.into_iter());
+            DpiArg::Mem { spec, bytes }
+        }
         (t, v) => return Err(format!("DPI: cannot pass {t:?} / {v:?}")),
+    })
+}
+
+/// The scalars of `v` (of type `ty`) in storage order.
+fn flatten(types: &TypeTable, ty: TypeId, v: &Value, out: &mut Vec<Leaf>) -> Result<(), String> {
+    match (types.get(ty), v) {
+        (Type::Enum { base, .. }, v) => flatten(types, *base, v, out)?,
+        (Type::Unpacked { elem, .. }, Value::Array(a)) => {
+            for e in a {
+                flatten(types, *elem, e, out)?;
+            }
+        }
+        (Type::Struct { fields }, Value::Array(a)) => {
+            for ((_, t), e) in fields.iter().zip(a) {
+                flatten(types, *t, e, out)?;
+            }
+        }
+        (Type::Real(_), Value::Real(r)) => out.push(Leaf::Real(*r)),
+        (Type::Bits { .. } | Type::Chandle, Value::Bits(b)) => out.push(Leaf::Bits {
+            width: b.width(),
+            val: b.val_plane().to_vec(),
+            unk: b.unk_plane().to_vec(),
+        }),
+        (t, v) => return Err(format!("DPI: cannot pass {t:?} / {v:?} inside an aggregate")),
+    }
+    Ok(())
+}
+
+/// Rebuild a value of type `ty` from the scalars `it` yields in storage order.
+fn unflatten(
+    types: &TypeTable,
+    ty: TypeId,
+    it: &mut dyn Iterator<Item = Leaf>,
+) -> Result<Value, String> {
+    Ok(match types.get(ty) {
+        Type::Enum { base, .. } => unflatten(types, *base, it)?,
+        Type::Unpacked { elem, range } => Value::Array(
+            (0..range.len())
+                .map(|_| unflatten(types, *elem, it))
+                .collect::<Result<_, _>>()?,
+        ),
+        Type::Struct { fields } => Value::Array(
+            fields
+                .iter()
+                .map(|(_, t)| unflatten(types, *t, it))
+                .collect::<Result<_, _>>()?,
+        ),
+        Type::Real(_) => match it.next() {
+            Some(Leaf::Real(r)) => Value::Real(r),
+            _ => return Err("DPI: aggregate image has no real here".into()),
+        },
+        Type::Bits { .. } | Type::Chandle => {
+            let Some(Leaf::Bits { width, val, unk }) = it.next() else {
+                return Err("DPI: aggregate image has no vector here".into());
+            };
+            let b = BitVec::from_planes(width, &val, &unk);
+            match types.bits_info(ty) {
+                Some(i) => Value::Bits(coerce_bits(b, i.width, i.four_state)),
+                None => Value::Bits(b),
+            }
+        }
+        t => return Err(format!("DPI: cannot convert an aggregate image to {t:?}")),
     })
 }
 
@@ -238,6 +311,10 @@ pub fn from_dpi(types: &TypeTable, ty: TypeId, a: &DpiArg) -> Result<Value, Stri
                 other => return Err(format!("DPI: cannot convert {other:?} to a vector")),
             };
             Value::Bits(coerce_bits(b, w, info.four_state))
+        }
+        (Type::Struct { .. } | Type::Unpacked { .. }, DpiArg::Mem { spec, bytes }) => {
+            let leaves = CSpec::parse(spec)?.decode(bytes);
+            unflatten(types, ty, &mut leaves.into_iter())?
         }
         (t, a) => return Err(format!("DPI: cannot convert {a:?} to {t:?}")),
     })

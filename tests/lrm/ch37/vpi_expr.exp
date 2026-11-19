@@ -1,0 +1,16 @@
+PASS 37.47.rhs-operation
+PASS 37.59.binary-two-operands
+PASS 37.59.operand-variable
+PASS 37.59.unary-bitneg
+PASS 37.59.reduction-and
+PASS 37.59.condition-op
+PASS 37.59.condition-operands
+PASS 37.59.constant-value
+PASS 37.59.concat-op
+PASS 37.59.part-select
+PASS 37.59.part-select-ranges
+PASS 37.59.part-select-top
+PASS 37.59.bit-select
+PASS 37.59.bit-select-index
+PASS 37.59.sys-func-call
+PASS 37.59.call-argument

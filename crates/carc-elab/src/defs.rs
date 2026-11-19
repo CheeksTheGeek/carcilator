@@ -17,6 +17,7 @@ use carc_ir::{
 mod dpi_import;
 mod specify1;
 mod switch;
+mod vpiexpr;
 mod vpimeta;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};

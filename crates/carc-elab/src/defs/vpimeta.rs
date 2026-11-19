@@ -4,6 +4,7 @@
 //! here runs without `--vpi`, so designs that never call VPI elaborate exactly as before.
 use super::{P1, SSym, YK};
 use carc_ir::{VpiItem, VpiObj};
+use super::vpiexpr::{ExprBuilder, Frag, VPI_RHS_REL};
 use sv_lang::Type as SType;
 
 // sv_vpi_user.h object types, properties and constants (Annex M).
@@ -965,6 +966,17 @@ impl<'d> P1<'d> {
                         strs: lhs.iter().map(|k| (K_LHS, k.clone())).collect(),
                         ..VpiObj::default()
                     });
+                    // The right side (37.47): the expression tree.
+                    if let Some(r) = m.continuous_assign_assignment().and_then(|a| a.right()) {
+                        let mut frag = Frag::new();
+                        let root = ExprBuilder {
+                            frag: &mut frag,
+                            body,
+                        }
+                        .expr(r);
+                        frag.objs[0].rels.push((VPI_RHS_REL, root));
+                        frag.merge(&mut self.out.vpi.objs, o, prefix);
+                    }
                     self.vpi_item(di, prefix, VPI_CONT_ASSIGN, o);
                     // The assignment drives that variable (`vpiDriver`, 37.21/37.46): marker `-5`.
                     if let Some(k) = lhs {

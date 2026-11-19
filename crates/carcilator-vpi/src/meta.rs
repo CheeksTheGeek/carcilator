@@ -15,6 +15,9 @@ const K_VALUE: i32 = 0x1_0000;
 const K_IS_STR: i32 = 0x1_0002;
 const K_LHS: i32 = 0x1_0001;
 const K_EXT_VAR: i32 = 0x7001;
+/// An object that stands for a variable, net or parameter of the design (see `carc-elab`
+/// `vpiexpr.rs`): its handle is that of the variable, named by [`K_LHS`] relative to its scope.
+const K_VARREF: i32 = 0x7002;
 const EMPTY: i32 = i32::MIN;
 
 fn null() -> vpiHandle {
@@ -32,6 +35,55 @@ pub fn info<'t>(t: &'t vpi::Table, k: &Kind) -> Option<&'t ObjInfo> {
         Kind::Obj { obj, .. } => t.objs.get(*obj as usize),
         _ => None,
     }
+}
+
+/// Is `ty` an expression or assertion tree object, whose own relations take precedence over the
+/// generic scope relations (`vpiParent` of a bit select is its variable, not a scope)?
+fn is_tree(ty: i32) -> bool {
+    matches!(
+        ty,
+        vpiOperation
+            | vpiBitSelect
+            | vpiPartSelect
+            | vpiIndexedPartSelect
+            | vpiAssignment
+            | vpiFuncCall
+            | vpiSysFuncCall
+            | vpiSysTaskCall
+            | vpiContAssign
+            | vpiPropertySpec
+            | vpiPropertyExpr
+            | vpiMulticlockSequenceExpr
+            | vpiClockedSeq
+            | vpiClockedProp
+            | vpiCaseProperty
+            | vpiCasePropertyItem
+            | vpiPropertyInst
+            | vpiSequenceInst
+            | vpiSeqFormalDecl
+            | vpiPropFormalDecl
+    )
+}
+
+/// The handle of static object `obj` reached from scope `scope`: the variable's own handle for a
+/// reference to a variable, a net or a parameter.
+pub fn obj_handle(t: &vpi::Table, obj: u32, scope: usize) -> vpiHandle {
+    if let Some(o) = t.objs.get(obj as usize)
+        && o.ty == K_VARREF
+    {
+        let Some(key) = o.strs.iter().find(|s| s.0 == K_LHS).map(|s| &s.1) else {
+            return null();
+        };
+        let Some(sc) = t.scopes.get(scope) else {
+            return null();
+        };
+        let full = format!("{}.{key}", sc.name);
+        return match crate::core::lookup(&full, crate::core::Within::Root) {
+            Some(Found::Var(vh)) => new_handle(Kind::Var(Box::new(vh))),
+            _ => null(),
+        };
+    }
+    new_handle(Kind::Obj { obj, scope })
 }
 
 /// The typespec of a variable handle: the declared type of the variable, then one
@@ -89,6 +141,11 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
         }
         k @ Kind::Obj { scope, .. } => {
             let o = info(&t, k)?;
+            if is_tree(o.ty)
+                && let Some(r) = o.rels.iter().find(|r| r.0 == ty)
+            {
+                return Some(obj_handle(&t, r.1, *scope));
+            }
             // 37.15: a ref object's actual is what the instance connected to the port.
             if matches!(ty, vpiActual | vpiHighConn) && matches!(o.ty, vpiRefObj | vpiPort) {
                 return Some(port_actual(&t, *scope, o.name.as_deref()?));
@@ -284,7 +341,10 @@ pub fn iterate(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
 pub fn scan(items: &[(u32, usize)], pos: &mut usize) -> Option<vpiHandle> {
     let &(obj, scope) = items.get(*pos)?;
     *pos += 1;
-    Some(new_handle(Kind::Obj { obj, scope }))
+    Some(match vpi::table() {
+        Some(t) => obj_handle(&t, obj, scope),
+        None => new_handle(Kind::Obj { obj, scope }),
+    })
 }
 
 /// `vpi_get(prop, object)` of an object of this module.
@@ -333,9 +393,13 @@ pub fn value(kind: &Kind, fmt: Format) -> Option<value::Value> {
     let t = vpi::table()?;
     let o = info(&t, kind)?;
     let txt = &o.strs.iter().find(|s| s.0 == K_VALUE)?.1;
-    // An attribute whose value is a string (37.83).
+    // An attribute or constant whose value is a string (37.83, 37.59).
     if o.ints.iter().any(|i| i.0 == K_IS_STR && i.1 == 1) {
         return Some(value::Value::text(txt));
+    }
+    // A real constant (37.59).
+    if o.ints.iter().any(|i| i.0 == K_IS_STR && i.1 == 2) {
+        return Some(value::Value::Real(txt.parse().ok()?));
     }
     let w = o.ints.iter().find(|i| i.0 == vpiSize).map_or(32, |i| i.1) as u32;
     let v: i128 = txt.parse().ok()?;

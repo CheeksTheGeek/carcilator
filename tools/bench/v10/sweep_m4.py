@@ -6,6 +6,8 @@ branch-misses:u, task-clock) of ours and Verilator on the same run command, then
 test with the worst cycles ratio, classified by cls2.py. Rows -> $L/rows.jsonl; build tree deleted at the end.
 Env: L (scratch), B (models), W (worktree), CARC, CPU (perf pin, default 0)."""
 import json, os, re, shlex, shutil, subprocess, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import stdout_diff
 L = os.environ["L"]; B = os.environ["B"]; W = os.environ["W"]
 CARC = os.environ["CARC"]; CPU = os.environ.get("CPU", "0")
 WORK = "/mnt/bulk/carc-bench/rtlmeter/work"
@@ -91,6 +93,9 @@ def do(cfg):
                 row["ours_ev"] = oev
                 a, b = lines(f"{pd}/{t}.ours"), lines(f"{pd}/{t}.ver")
                 row["stdout_same"] = (a == b)
+                if a is not None and b is not None:  # documented-difference-only runs are reported as such (tools/bench/stdout_diff.py)
+                    kind, label, bad = stdout_diff.classify(f"{d}:{c}", a, b)
+                    row["stdout_kind"] = kind; row["stdout_doc"] = label; row["stdout_undocumented"] = bad[:5]
                 import hashlib
                 row["out_md5"] = hashlib.md5("\n".join(a or []).encode()).hexdigest()
                 row["perf_rc"] = rc

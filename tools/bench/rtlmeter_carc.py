@@ -32,6 +32,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stdout_diff  # noqa: E402  (documented stdout differences: tools/bench/stdout_diff.py)
+
 RTLMETER = os.environ.get("RTLMETER", "/mnt/bulk/carc-bench/rtlmeter")
 WORK = os.environ.get("WORK", f"{RTLMETER}/work")
 OD_ROOT = os.environ.get("OD_ROOT", f"{RTLMETER}/carc")  # per-variant scratch dir
@@ -381,14 +384,16 @@ def run_tests(fp, cfg, d, c, od, args):
                 p = subprocess.run(["sh", "-c", post], cwd=cdir, capture_output=True, text=True)
                 ok = p.returncode == 0
             # `- ` lines are the simulator's own statistics and $finish location (path differs).
-            same = [l for l in res["out"].splitlines() if not l.startswith("- ")] == [
-                l for l in ref_out if not l.startswith("- ")
-            ]
+            ours_l = [l for l in res["out"].splitlines() if not l.startswith("- ")]
+            kind, label, bad = stdout_diff.classify(cfg, ours_l, [l for l in ref_out if not l.startswith("- ")])
+            same = kind == "same"
             if ok is False:
                 return "output-mismatch", "post-hook failed" + ("" if not same else " (stdout identical?)")
-            if ok is None and not same:
+            if ok is None and kind == "differs":
                 return "output-mismatch", "no post-hook; stdout differs from Verilator"
-            return "pass", f"post-hook {'ok' if ok else 'n/a'}; stdout {'identical' if same else 'differs'} from Verilator"
+            how = {"same": "identical to Verilator", "documented": f"differs from Verilator only in documented lines ({label})",
+                   "differs": f"differs from Verilator in UNDOCUMENTED lines (first: {bad[0][:80]!r})"}[kind]
+            return "pass", f"post-hook {'ok' if ok else 'n/a'}; stdout {how}"
 
         # interpreter
         # interpreter: build the --interp --binary wrapper once, then run it with the test's plusargs

@@ -544,3 +544,71 @@ fn a_hot_cluster_that_commits_wide_pieces_runs_the_plane_group_in_its_straight_t
         }
     }
 }
+
+/// Lane v10-hotsel: the hot form follows the per-cluster run counts of the recording (`CARC_TIER_HOTSEL`; the self-profile flow's `auto` sets it by default): mostly slow runs give the
+/// straight-sequence twins (`dc<N>_xt`), mostly X-free runs the dual path; both print what the interpreter prints.
+fn auto_form(counts: &[(usize, (u64, u64))], pct: Option<&str>) -> String {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_TIERS", "1");
+        std::env::set_var("CARC_TIER_EVERY", "1");
+        std::env::set_var("CARC_TIER_REGION", "rand:4");
+        // (the one-function clusters of a design this small are direct twins, off in the self-profile flow unless asked for)
+        std::env::set_var("CARC_TIER_DIRECT", "1");
+        std::env::remove_var("CARC_TIER_HOT");
+        std::env::set_var("CARC_TIER_HOTSEL", pct.unwrap_or("80"));
+    }
+    let rec = carc_codegen_native::XRegion {
+        clusters: counts.iter().copied().collect(),
+        ..Default::default()
+    };
+    carc_codegen_native::set_xregion(Some(rec));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/tiers_mid_cluster.sv");
+    let d = elaborate(&path, true);
+    let want = interp_x(&d);
+    let got = run_generated(
+        &d,
+        &format!("hotsel_{}", counts.len() + pct.map_or(0, |p| p.len())),
+    );
+    let src = last_source();
+    carc_codegen_native::set_xregion(None);
+    unsafe {
+        for k in [
+            "CARC_TIERS",
+            "CARC_TIER_EVERY",
+            "CARC_TIER_REGION",
+            "CARC_TIER_HOTSEL",
+            "CARC_TIER_DIRECT",
+            "CARC_XB_CHECK",
+        ] {
+            std::env::remove_var(k);
+        }
+    }
+    assert_eq!(want, got, "native differs from the interpreter");
+    src
+}
+
+#[test]
+fn the_auto_flow_picks_the_hot_form_from_the_recorded_cluster_runs() {
+    let twin = auto_form(&[(0, (1, 99)), (1, (5, 0))], None);
+    assert!(
+        twin.contains("_xt("),
+        "mostly slow runs: expected the straight-sequence twins"
+    );
+    let dual = auto_form(&[(0, (99, 1)), (1, (5, 0))], None);
+    assert!(
+        !dual.contains("_xt("),
+        "mostly X-free runs: expected the dual path"
+    );
+    // no counts in the recording: the dual form
+    let none = auto_form(&[], None);
+    assert!(!none.contains("_xt("), "no counts: expected the dual path");
+    // the threshold is an env knob: 100 % slow needed
+    let strict = auto_form(&[(0, (1, 99))], Some("100"));
+    assert!(
+        !strict.contains("_xt("),
+        "threshold 100: expected the dual path"
+    );
+}

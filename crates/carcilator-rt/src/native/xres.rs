@@ -195,6 +195,7 @@ pub fn tick(
         st.mask_prev = std::mem::take(&mut st.mask_cur);
         st.arr_prev = std::mem::take(&mut st.arr_cur);
         st.epoch_start = s;
+        cl_snapshot();
     }
     let mut cleared = false;
     for (i, x) in words(xb).enumerate() {
@@ -381,11 +382,100 @@ fn render(st: &State, every: u64) -> String {
     out
 }
 
+/// Lane v10-hotsel: per cluster the runs that took the X-free branch (`[2c]`) and the guarded slow branch (`[2c+1]`) in the recorded run.
+/// The generated model calls [`cl_hit`] from its cluster functions (only in a model built with `--cfg carc_xres`).
+const NCL: usize = 1 << 16;
+static CL_HITS: [std::sync::atomic::AtomicU64; 2 * NCL] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * NCL];
+
+/// Per cluster run, the unit runs that took their X-free (fast) body and their four-state body: the generated code calls
+/// [`cl_enter`] before the cluster, [`unit_fast`] / [`slow_mark`] at a unit run and [`cl_leave`] after the cluster, which adds the
+/// run's counts to the cluster's totals (`CL_HITS[2c]` fast unit runs, `[2c+1]` slow ones).
+static UNIT_FAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static UNIT_SLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A unit run (a wrapper's four-state body) took the plane form.
+pub fn slow_mark() {
+    UNIT_SLOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `n` unit runs took the X-free form.
+pub fn unit_fast(n: u64) {
+    UNIT_FAST.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn cl_enter() {
+    UNIT_FAST.store(0, std::sync::atomic::Ordering::Relaxed);
+    UNIT_SLOW.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// End of a run of cluster `c`.
+pub fn cl_leave(c: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let i = (c & (NCL - 1)) * 2;
+    CL_HITS[i].fetch_add(UNIT_FAST.load(Relaxed), Relaxed);
+    CL_HITS[i + 1].fetch_add(UNIT_SLOW.load(Relaxed), Relaxed);
+}
+
+/// The counters at the start of the current and of the previous epoch (the recorder's window is the previous epoch plus the current
+/// one, so the window counts are the runs since the PREVIOUS snapshot), and per boundary the (fast, slow) totals of the epoch that ended.
+#[derive(Default)]
+struct ClSnaps {
+    cur: Vec<u64>,
+    prev: Vec<u64>,
+    epochs: Vec<(u64, u64)>,
+}
+static CL_SNAPS: Mutex<Option<ClSnaps>> = Mutex::new(None);
+
+fn cl_snapshot() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let now: Vec<u64> = CL_HITS.iter().map(|c| c.load(Relaxed)).collect();
+    let mut g = CL_SNAPS.lock().unwrap_or_else(|e| e.into_inner());
+    let sn = g.get_or_insert_with(Default::default);
+    let (mut f, mut s) = (0u64, 0u64);
+    for (i, v) in now.iter().enumerate() {
+        let d = v - sn.cur.get(i).copied().unwrap_or(0);
+        if i % 2 == 0 {
+            f += d;
+        } else {
+            s += d;
+        }
+    }
+    sn.epochs.push((f, s));
+    sn.prev = std::mem::replace(&mut sn.cur, now);
+}
+
+fn cl_lines(out: &mut String) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let g = CL_SNAPS.lock().unwrap_or_else(|e| e.into_inner());
+    let base = |i: usize| g.as_ref().and_then(|s| s.prev.get(i).copied()).unwrap_or(0);
+    for c in 0..NCL {
+        let (f, s) = (
+            CL_HITS[2 * c].load(Relaxed),
+            CL_HITS[2 * c + 1].load(Relaxed),
+        );
+        if f + s > 0 {
+            out.push_str(&format!("C\t{c}\t{f}\t{s}\n"));
+            let (wf, ws) = (f - base(2 * c), s - base(2 * c + 1));
+            if wf + ws > 0 {
+                out.push_str(&format!("W\t{c}\t{wf}\t{ws}\n"));
+            }
+        }
+    }
+    if let Some(sn) = g.as_ref() {
+        for (m, (f, s)) in sn.epochs.iter().enumerate() {
+            out.push_str(&format!("E\t{m}\t{f}\t{s}\n"));
+        }
+    }
+}
+
 fn dump() {
     let Some(cfg) = cfg() else { return };
     let g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(st) = g.as_ref() else { return };
-    let _ = std::fs::write(&cfg.out, render(st, cfg.every));
+    let mut text = render(st, cfg.every);
+    cl_lines(&mut text);
+    let _ = std::fs::write(&cfg.out, text);
 }
 
 /// The file text for the state `st` is only reachable through [`tick`]; this renders the records of a hand-made state

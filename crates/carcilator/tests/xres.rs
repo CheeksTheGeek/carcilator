@@ -26,13 +26,17 @@ endmodule
 "#;
 
 fn record(tag: &str, every: &str) -> XRegion {
+    record_with(tag, every, DESIGN, "top", "r=")
+}
+
+fn record_with(tag: &str, every: &str, design: &str, top: &str, expect: &str) -> XRegion {
     let tmp = std::env::var_os("TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join(format!("carc-xres-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    std::fs::write(tmp.join("t.sv"), DESIGN).unwrap();
+    std::fs::write(tmp.join("t.sv"), design).unwrap();
     let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&tmp)
         .env("CARCILATOR_CODEGEN", "native")
@@ -47,7 +51,7 @@ fn record(tag: &str, every: &str) -> XRegion {
             "obj",
             "t.sv",
             "--top-module",
-            "top",
+            top,
         ])
         .output()
         .unwrap();
@@ -63,7 +67,7 @@ fn record(tag: &str, every: &str) -> XRegion {
         .output()
         .unwrap();
     let so = String::from_utf8_lossy(&r.stdout).into_owned();
-    assert!(so.contains("r="), "model output: {so}");
+    assert!(so.contains(expect), "model output: {so}");
     let x = XRegion::load(&out).unwrap();
     let _ = std::fs::remove_dir_all(&tmp);
     x
@@ -165,4 +169,28 @@ fn the_self_profile_training_run_produces_the_recording() {
         "the final model has a recorder"
     );
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Lane v10-hotsel: the recording also counts, per cluster, the runs of the X-free branch and of the guarded slow branch.
+#[test]
+fn the_recording_counts_cluster_runs() {
+    let x = record_with(
+        "cl",
+        "1",
+        include_str!("../../carc-codegen-native/tests/sv/tiers_reenter.sv"),
+        "tiers_reenter",
+        "h=",
+    );
+    eprintln!("clusters: {:?}", x.clusters);
+    assert!(
+        !x.clusters.is_empty(),
+        "no cluster counters in the recording"
+    );
+    assert!(
+        x.clusters.values().any(|c| c.1 > 0),
+        "no slow run counted: {:?}",
+        x.clusters
+    );
+    let back = XRegion::parse(&x.to_text()).unwrap();
+    assert_eq!(back.clusters, x.clusters);
 }

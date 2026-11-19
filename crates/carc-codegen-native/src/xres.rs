@@ -71,6 +71,8 @@ pub struct XHeader {
 pub struct XRegion {
     pub header: XHeader,
     pub vars: HashMap<String, XEntry>,
+    /// Lane v10-hotsel: cluster number -> (runs that took the X-free branch, runs of the guarded slow branch) in the recorded run
+    pub clusters: std::collections::BTreeMap<usize, (u64, u64)>,
 }
 
 /// What mapping a recording onto a plan found.
@@ -185,6 +187,14 @@ impl XRegion {
                         },
                     )
                 }
+                ["W" | "E", ..] => continue,
+                ["C", c, fast, slow] => {
+                    let n = |s: &str| s.parse::<u64>().map_err(|e| format!("{l:?}: {e}"));
+                    let e = r.clusters.entry(n(c)? as usize).or_default();
+                    e.0 += n(fast)?;
+                    e.1 += n(slow)?;
+                    continue;
+                }
                 _ => return Err(format!("bad record {l:?}")),
             };
             // two variables of one name (a generate scope that repeats): the union
@@ -251,6 +261,9 @@ impl XRegion {
                     e.flags, e.width, e.len
                 ));
             }
+        }
+        for (c, (f, s)) in &self.clusters {
+            out.push_str(&format!("C\t{c}\t{f}\t{s}\n"));
         }
         out
     }
@@ -380,6 +393,26 @@ pub(crate) fn map_plan(vars: &[(usize, &str, u32, u32)]) {
     XMAP.with(|c| *c.borrow_mut() = m);
 }
 
+/// The recording to apply (`set_xregion`, else the file `CARC_XRES_IN`).
+fn recording() -> Option<Rc<XRegion>> {
+    XREGION.with(|c| c.borrow().clone()).or_else(|| {
+        ENV_REC.with(|c| {
+            c.borrow_mut()
+                .get_or_insert_with(|| {
+                    let p = std::env::var_os("CARC_XRES_IN").filter(|v| !v.is_empty())?;
+                    XRegion::load(Path::new(&p)).ok().map(Rc::new)
+                })
+                .clone()
+        })
+    })
+}
+
+/// Lane v10-hotsel: the per-cluster run counts of the recording (cluster -> (fast, slow)); empty when there is no recording or it
+/// has none (a recorder of an older generation).
+pub(crate) fn cluster_counts() -> std::collections::BTreeMap<usize, (u64, u64)> {
+    recording().map(|r| r.clusters.clone()).unwrap_or_default()
+}
+
 /// The mapping of the plan being generated, when a recording is loaded.
 pub fn xmap_stats() -> Option<XMapStats> {
     XMAP.with(|c| c.borrow().as_ref().map(|m| m.stats.clone()))
@@ -418,16 +451,7 @@ thread_local! {
 /// Lane v10-eh2t: is the variable `name` in the recorded X region (`set_xregion`, else the file `CARC_XRES_IN`)? `None` without a
 /// recording. A variable the recording does not mention counts as X, as in [`XRegion::map`].
 pub(crate) fn recorded_x_name(name: &str) -> Option<bool> {
-    let r = XREGION.with(|c| c.borrow().clone()).or_else(|| {
-        ENV_REC.with(|c| {
-            c.borrow_mut()
-                .get_or_insert_with(|| {
-                    let p = std::env::var_os("CARC_XRES_IN").filter(|v| !v.is_empty())?;
-                    XRegion::load(Path::new(&p)).ok().map(Rc::new)
-                })
-                .clone()
-        })
-    })?;
+    let r = recording()?;
     Some(r.is_x(name, window_from_env()).unwrap_or(true))
 }
 
@@ -475,6 +499,18 @@ V\t3\t4\ttb.half\t*\n";
         assert!(r.vars["tb.half"].mask.is_empty());
         let t = r.to_text();
         assert_eq!(XRegion::parse(&t).unwrap(), r);
+    }
+
+    /// Lane v10-hotsel: `C` records (cluster, fast unit runs, slow unit runs) are read and written back; `W` / `E` records are skipped.
+    #[test]
+    fn cluster_run_counts_round_trip() {
+        let text = format!("{FILE}C\t3\t10\t90\nC\t3\t1\t1\nC\t7\t0\t5\nW\t3\t4\t4\nE\t0\t9\t9\n");
+        let r = XRegion::parse(&text).unwrap();
+        assert_eq!(r.clusters.len(), 2);
+        assert_eq!(r.clusters[&3], (11, 91), "records of one cluster add up");
+        assert_eq!(r.clusters[&7], (0, 5));
+        assert_eq!(XRegion::parse(&r.to_text()).unwrap(), r);
+        assert!(XRegion::parse(&format!("{FILE}C\t3\tx\t1\n")).is_err());
     }
 
     #[test]

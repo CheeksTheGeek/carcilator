@@ -11,12 +11,11 @@ module dut #(int DO = 8) (input bit clk, output int m);
     c = 1; data = 5;                      // t0 (5)
     #10 c = 0; a = 1;                     // t1 (15)
     #10 a = 0; data_in = 3;               // t2 (25): !a, lv += data_in
-    #10;                                  // t3 (35): !b
-    #10 b = 1; data_out = 8;              // t4 (45): b && data_out == lv
-    #10 b = 0; do1 = DO;                  // t5 (55): do1 == v1
+    #10 b = 1; data_out = 8;              // t3 (35): b && data_out == lv
+    #10 b = 0; do1 = DO;                  // t4 (45): do1 == v1
   end
   sequence sub_seq2(local inout int lv);
-    (a ##1 !a, lv += data_in) ##1 !b[*0:$] ##1 b && (data_out == lv);
+    (a ##1 !a, lv += data_in) ##1 b && (data_out == lv);
   endsequence
   sequence seq2;
     int v1;

@@ -168,8 +168,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// else 1'b0.
     pub(crate) fn inferred_disable(&mut self) -> ValueId {
         let trees = self.cx.design.syntax_trees();
-        let inst = self.cx.checker_inst;
-        let anchor = self.cur_assert;
+        // Inside the default actual of a checker formal the condition is the one of the scope the
+        // checker is instantiated in: climb one instance per nesting level.
+        let depth = self.dis_depth;
+        let mut inst = self.cx.checker_inst;
+        for _ in 1..depth {
+            inst = inst.and_then(enclosing_instance);
+        }
+        let anchor = if depth == 0 { self.cur_assert } else { None };
+        if depth > 0 && inst.is_none() {
+            return self.b.uint(1, 0);
+        }
         let text = crate::defdis::text_for(
             &trees,
             &mut self.cx.defdis_cache,
@@ -179,7 +188,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let names = crate::defdis::name_lookup(self);
         let d = text.and_then(|t| crate::defdis::parse(&t, &names));
         match d {
-            Some(d) => self.dis_value(&d),
+            Some(d) => {
+                self.dis_depth += 1;
+                let v = self.dis_value(&d);
+                self.dis_depth -= 1;
+                v
+            }
             None => self.b.uint(1, 0),
         }
     }

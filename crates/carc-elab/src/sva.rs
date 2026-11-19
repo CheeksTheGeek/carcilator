@@ -31,7 +31,7 @@
 //! prefix); behind a variable-length prefix the attempts of one age are merged.
 
 use crate::expr::Lower;
-use crate::sva_ast::{Bound, MatchItem, RepKind, Seq};
+use crate::sva_ast::{Bound, MatchItem, MatchKind, RepKind, Seq};
 use carc_ir::{BinOp, Place, TypeId, UnOp, ValueId, VarId, WriteKind};
 use std::collections::HashMap;
 use sv_lang::SourceSpan;
@@ -540,6 +540,90 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         v
     }
 
+    /// A match item that changes a local variable (`v = e`, `v op= e`, `v++`, `v--`).
+    fn bind_local_op(
+        &mut self,
+        var: sv_lang::Symbol<'d>,
+        left: Option<Expression<'d>>,
+        rhs: Expression<'d>,
+        at: Option<u32>,
+        kind: &MatchKind,
+    ) {
+        if *kind == MatchKind::Assign {
+            self.bind_local(var, left, rhs, at);
+            return;
+        }
+        if let MatchKind::Copy(from) = kind {
+            // The instance matched: the caller's variable takes the local formal's value.
+            let Some(ty) = self.locals.get(from).map(|b| b.ty) else {
+                self.lw.unsup(
+                    rhs.source_range(),
+                    "an output local formal argument that is not assigned in the sequence",
+                );
+                self.failed = true;
+                return;
+            };
+            let Some(v) = self.local_value(from.clone(), at, rhs.source_range()) else {
+                self.failed = true;
+                return;
+            };
+            self.locals.insert(
+                var.id(),
+                LocalBinding {
+                    now: v,
+                    ty,
+                    age: at,
+                    chain: Vec::new(),
+                    vars: Vec::new(),
+                },
+            );
+            return;
+        }
+        let Some(ty) = left.and_then(|l| self.lw.expr_ty(l)) else {
+            self.fail("sequence local variable of this type");
+            return;
+        };
+        let Some(info) = self.lw.b.types().bits_info(ty) else {
+            self.fail("sequence local variable of this type");
+            return;
+        };
+        let Some(cur) = self.local_value(var.id(), at, rhs.source_range()) else {
+            self.failed = true;
+            return;
+        };
+        let v = match kind {
+            MatchKind::Inc | MatchKind::Dec => {
+                let one = self.lw.b.konst(ty, carc_ir::Const::uint(info.width, 1));
+                let op = if *kind == MatchKind::Inc {
+                    BinOp::Add
+                } else {
+                    BinOp::Sub
+                };
+                self.lw.b.bin(op, cur, one)
+            }
+            _ => {
+                // `rhs` is `v op e` with `v` an lvalue reference to the current value.
+                self.lw
+                    .lv_stack
+                    .push((Place::Var(carc_ir::id::<VarId>(0)), ty, cur));
+                let v = self.sampled_with_locals(rhs, at, false);
+                self.lw.lv_stack.pop();
+                v
+            }
+        };
+        let v = self.lw.fit(v, ty);
+        self.locals.insert(
+            var.id(),
+            LocalBinding {
+                now: v,
+                ty,
+                age: at,
+                chain: Vec::new(),
+                vars: Vec::new(),
+            },
+        );
+    }
+
     /// Bind local variable `var` to `rhs`, assigned when the attempt is `at` ticks old.
     pub(crate) fn bind_local(
         &mut self,
@@ -963,8 +1047,20 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     let hi = max.unwrap_or(lo);
                     let mut first = None;
                     let mut prev: Option<Frag> = None;
+                    // A repeated body that assigns local variables needs the age its threads
+                    // have at each repetition (the next one starts a tick after the last ends).
+                    let track = crate::sva_ast::has_local_assign(inner) && max.is_some();
+                    let mut next_ea = ea;
+                    let mut last_exit_age = None;
                     for i in 1..=hi {
+                        if track {
+                            self.entry_age = next_ea;
+                        }
                         let c = self.build(g, inner)?;
+                        if track {
+                            last_exit_age = self.exit_age;
+                            next_ea = self.fixed(self.exit_age).map(|a| a + 1);
+                        }
                         if first.is_none() {
                             first = Some(c.entry);
                             if *max != Some(*min) {
@@ -982,6 +1078,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     if max.is_none() {
                         let p = prev?;
                         g.tick(p.exit, p.entry, None);
+                    }
+                    if track {
+                        self.exit_age = if *max == Some(lo) { last_exit_age } else { None };
                     }
                     Some(Frag {
                         entry: first?,
@@ -1082,15 +1181,31 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 f
             }
             Seq::Match(inner, items) => {
+                // An `inout` local formal is initialised where its instance is entered.
+                let at0 = self.abs_age(ea);
+                for it in items.iter().filter(|i| i.kind == MatchKind::Pre) {
+                    if let Some(v) = it.var {
+                        self.bind_local(v, it.left, it.rhs, at0);
+                    }
+                }
                 self.entry_age = ea;
                 let f = self.build(g, inner)?;
                 let at = {
                     let ex = self.exit_age;
                     self.abs_age(ex)
                 };
-                for MatchItem { var, rhs, left } in items {
+                for MatchItem {
+                    var,
+                    rhs,
+                    left,
+                    kind,
+                } in items
+                {
+                    if *kind == MatchKind::Pre {
+                        continue;
+                    }
                     match var {
-                        Some(var) => self.bind_local(*var, *left, *rhs, at),
+                        Some(var) => self.bind_local_op(*var, *left, *rhs, at, kind),
                         // 16.11: a subroutine call runs at each match, after the end point.
                         None => g.calls.push((f.exit, *rhs, at)),
                     }

@@ -586,6 +586,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// The concurrent assertion statement being lowered: where `$inferred_disable` looks for the
     /// `default disable iff` of its scope.
     pub cur_assert: Option<sv_lang::Statement<'d>>,
+    /// Nesting of `$inferred_disable` evaluations: a checker formal whose default is
+    /// `$inferred_disable` is evaluated in the scope the checker is instantiated in.
+    pub dis_depth: usize,
     /// Lowering an expression with a future value function (`$future_gclk`): variables outside
     /// it read the previous tick of this (global) clock.
     pub defuture: Option<carc_ir::EventExpr>,
@@ -684,6 +687,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             sva_dropped: false,
             assert_locals: HashMap::new(),
             cur_assert: None,
+            dis_depth: 0,
             defuture: None,
             in_future: false,
             default_mode: false,

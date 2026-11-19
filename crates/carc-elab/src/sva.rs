@@ -213,6 +213,8 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     /// An open obligation at the end of the simulation runs the else action (`s_eventually`);
     /// otherwise (`s_always`, `s_until`) the standard failure message is printed.
     pub eos_action: bool,
+    /// The attempts still travelling through the delay `delayed` built last (for `s_nexttime`).
+    pub dly_pending: Option<ValueId>,
     /// Age vectors of the attempts that entered a delay or repetition range at this tick.
     pub range_entries: Vec<ValueId>,
     /// Ages of the attempts whose threads a `throughout` guard killed at this tick.
@@ -281,6 +283,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             eos: Vec::new(),
             eos_ages: None,
             eos_action: false,
+            dly_pending: None,
             range_entries: Vec::new(),
             guard_kills: Vec::new(),
             locals: HashMap::new(),

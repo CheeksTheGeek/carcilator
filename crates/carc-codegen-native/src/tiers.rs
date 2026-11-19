@@ -1979,7 +1979,7 @@ impl Ev<'_> {
 }
 
 /// The value of the guard expression `g` when it is a constant of the forms the substitution makes.
-fn const_guard(g: &str) -> Option<bool> {
+pub(crate) fn const_guard(g: &str) -> Option<bool> {
     let mut e = Ev {
         b: g.as_bytes(),
         i: 0,

@@ -73,7 +73,11 @@ pub(crate) fn suffix_shift_amounts(src: &str) -> String {
                 }
                 i += 1;
             }
-            b'\'' if i + 2 < b.len() && (b[i + 2] == b'\'' || (b[i + 1] == b'\\' && i + 3 < b.len() && b[i + 3] == b'\'')) => {
+            b'\''
+                if i + 2 < b.len()
+                    && (b[i + 2] == b'\''
+                        || (b[i + 1] == b'\\' && i + 3 < b.len() && b[i + 3] == b'\'')) =>
+            {
                 // a character literal (`'"'`, `'a'`, `'\n'`); a lifetime has no closing tick two bytes on
                 i += if b[i + 1] == b'\\' { 4 } else { 3 };
             }
@@ -769,13 +773,31 @@ mod tests {
     #[test]
     fn a_shift_by_a_plain_literal_gets_the_amount_type() {
         let cases = [
-            ("let c = (a as u8) | ((b as u8) << 1);", "let c = (a as u8) | ((b as u8) << 1u32);"),
+            (
+                "let c = (a as u8) | ((b as u8) << 1);",
+                "let c = (a as u8) | ((b as u8) << 1u32);",
+            ),
             ("x = (y >> 12) & 0xf;", "x = (y >> 12u32) & 0xf;"),
-            ("x <<= 1; y = a << b; z = a << 1u8; w = a << 0x1f; v = a << 1.5;", "x <<= 1; y = a << b; z = a << 1u8; w = a << 0x1f; v = a << 1.5;"),
-            ("let m: Vec<Vec<u8>> = v; r = a << 3", "let m: Vec<Vec<u8>> = v; r = a << 3u32"),
-            ("println!(\"a << 1 and \\\" >> 2\"); q = a << 2;", "println!(\"a << 1 and \\\" >> 2\"); q = a << 2u32;"),
-            ("// a << 1\nq = a << 2; /* b >> 3 */ r = c >> 4;", "// a << 1\nq = a << 2u32; /* b >> 3 */ r = c >> 4u32;"),
-            ("let q = '\"'; r = a << 5; let l: &'a u8 = x; s = b >> 6;", "let q = '\"'; r = a << 5u32; let l: &'a u8 = x; s = b >> 6u32;"),
+            (
+                "x <<= 1; y = a << b; z = a << 1u8; w = a << 0x1f; v = a << 1.5;",
+                "x <<= 1; y = a << b; z = a << 1u8; w = a << 0x1f; v = a << 1.5;",
+            ),
+            (
+                "let m: Vec<Vec<u8>> = v; r = a << 3",
+                "let m: Vec<Vec<u8>> = v; r = a << 3u32",
+            ),
+            (
+                "println!(\"a << 1 and \\\" >> 2\"); q = a << 2;",
+                "println!(\"a << 1 and \\\" >> 2\"); q = a << 2u32;",
+            ),
+            (
+                "// a << 1\nq = a << 2; /* b >> 3 */ r = c >> 4;",
+                "// a << 1\nq = a << 2u32; /* b >> 3 */ r = c >> 4u32;",
+            ),
+            (
+                "let q = '\"'; r = a << 5; let l: &'a u8 = x; s = b >> 6;",
+                "let q = '\"'; r = a << 5u32; let l: &'a u8 = x; s = b >> 6u32;",
+            ),
         ];
         for (i, o) in cases {
             assert_eq!(suffix_shift_amounts(i), o, "{i:?}");

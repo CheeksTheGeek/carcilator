@@ -93,16 +93,18 @@ fn big_fn_bytes(total: usize) -> usize {
     std::env::var("CARC_BIG_FN_BYTES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(if total
-            >= std::env::var("CARC_GIANT_DESIGN_BYTES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(GIANT_DESIGN_BYTES)
-        {
-            BIG_FN_BYTES_GIANT
-        } else {
-            BIG_FN_BYTES
-        })
+        .unwrap_or(
+            if total
+                >= std::env::var("CARC_GIANT_DESIGN_BYTES")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(GIANT_DESIGN_BYTES)
+            {
+                BIG_FN_BYTES_GIANT
+            } else {
+                BIG_FN_BYTES
+            },
+        )
 }
 
 /// The crate is built at the huge-function opt-level (0): start-up code, or a function over
@@ -1362,8 +1364,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             && std::env::var_os("CARC_NO_BIG_OPT").is_none()
             && gs.iter().any(|&g| {
                 gnodes[g as usize].iter().any(|&i| {
-                    matches!(nodes[i].kind, Kind::Fn | Kind::Impl)
-                        && nodes[i].text.len() >= big_min
+                    matches!(nodes[i].kind, Kind::Fn | Kind::Impl) && nodes[i].text.len() >= big_min
                 })
             });
         libs.push(Lib {
@@ -2400,7 +2401,11 @@ mod tests {
             ));
         }
         src.push_str("}\nfn main() { let mut w = W { a: 1 }; mid(&mut w); }\n");
-        assert!(src.len() > BIG_FN_BYTES_GIANT && src.len() < BIG_FN_BYTES, "{}", src.len());
+        assert!(
+            src.len() > BIG_FN_BYTES_GIANT && src.len() < BIG_FN_BYTES,
+            "{}",
+            src.len()
+        );
         let flags = |s: &str| -> usize {
             split(s, "t", 20_000, 100_000)
                 .expect("split")

@@ -285,6 +285,7 @@ fn a_cold_variable_going_unknown_demotes_its_readers_and_they_are_promoted_again
         .find_map(|l| {
             l.split("demoted cluster/arm dispatches ")
                 .nth(1)
+                .and_then(|n| n.split(';').next())
                 .and_then(|n| n.trim().parse().ok())
         })
         .unwrap_or(0);

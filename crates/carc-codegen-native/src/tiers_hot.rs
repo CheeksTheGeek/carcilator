@@ -287,7 +287,7 @@ pub(crate) fn checked_stores(
             s0,
             e,
             format!(
-                "{{ let ux = {rhs}; if ux != 0 || s.tdc[0] != 0 {{ {lhs} = ux; xbp(s, {b}, ux != 0); }} }}"
+                "{{ let ux = {rhs}; if ux != 0 || s.tdc0 != 0 {{ {lhs} = ux; xbp(s, {b}, ux != 0); }} }}"
             ),
         ));
         done.insert(b);
@@ -1256,7 +1256,7 @@ mod tests {
         assert!(done.contains(&2));
         assert!(
             t.contains(
-                "{ let ux = q.u; if ux != 0 || s.tdc[0] != 0 { s.g10.qx12 = ux; xbp(s, 2, ux != 0); } }"
+                "{ let ux = q.u; if ux != 0 || s.tdc0 != 0 { s.g10.qx12 = ux; xbp(s, 2, ux != 0); } }"
             ),
             "{t}"
         );

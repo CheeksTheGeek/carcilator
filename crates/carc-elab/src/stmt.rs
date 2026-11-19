@@ -1139,9 +1139,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .any(Self::has_deferred_stmt)
     }
 
+    fn has_conc_stmt(s: Statement<'d>) -> bool {
+        s.kind() == SK::ConcurrentAssertion
+            || s.as_sem_node()
+                .children()
+                .iter()
+                .filter_map(|c| c.as_statement())
+                .any(Self::has_conc_stmt)
+    }
+
     /// The start of a process body: a new activation of it (a flush point).
     pub(crate) fn start_epoch(&mut self, body: Statement<'d>) {
-        if self.cx.in_class || !self.design_has_deferred() || !Self::has_deferred_stmt(body) {
+        // A clockless process with a procedural concurrent assertion counts its resumptions too:
+        // an instance queued in a time step is flushed when the process resumes in it (16.14.6.2).
+        let conc = self.clock.is_none()
+            && self.cx.lrm_assertions()
+            && self.cx.samp.enabled
+            && Self::has_conc_stmt(body);
+        if self.cx.in_class
+            || !(conc || (self.design_has_deferred() && Self::has_deferred_stmt(body)))
+        {
             return;
         }
         let u32t = self.b.types().bits(32, false, false);

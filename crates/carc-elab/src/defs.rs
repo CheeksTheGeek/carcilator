@@ -2985,6 +2985,7 @@ fn build_def<'d>(
         proc_item: false,
         checker_reach: None,
         arm: None,
+        arm_flush: None,
         checker_inst: None,
         defdis_cache: Default::default(),
         ptv: Vec::new(),
@@ -3274,6 +3275,7 @@ fn build_def<'d>(
     // after the statement was reached (16.14.6).
     for h in std::mem::take(&mut cx.hoisted) {
         cx.arm = Some(h.arm);
+        cx.arm_flush = h.flush;
         cx.checker_reach = None;
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
@@ -3283,6 +3285,7 @@ fn build_def<'d>(
         lw.b.ret(None);
         let body = lw.b.finish();
         cx.arm = None;
+        cx.arm_flush = None;
         let bid = def.bodies.push(body);
         def.procs.push(Process {
             kind: if cx.lrm_assertions() {
@@ -3629,6 +3632,7 @@ fn build_pkg<'d>(
         proc_item: false,
         checker_reach: None,
         arm: None,
+        arm_flush: None,
         checker_inst: None,
         defdis_cache: Default::default(),
         ptv: Vec::new(),
@@ -4181,9 +4185,12 @@ fn lower_proc<'d>(
     if matches!(
         kind,
         ProcKind::Always | ProcKind::AlwaysFF | ProcKind::AlwaysLatch
-    ) && let Some((ev, inner)) = lw.leading_event(st)
+    ) && let s_tc = st.timing_control()
+        && let Some((ev, inner)) = lw.leading_event(st)
     {
-        if let Sensitivity::Explicit(e) = &ev {
+        if let Sensitivity::Explicit(e) = &ev
+            && (!lw.cx.lrm_assertions() || event_control_infers_clock(&s_tc))
+        {
             lw.clock = Some(e.clone());
         }
         sens = ev;
@@ -4718,4 +4725,33 @@ fn declared_bit(t: &sv_lang::Type) -> bool {
         }
     }
     t.is_scalar() && t.scalar_kind() == sv_lang::ScalarKind::Bit
+}
+
+/// Whether the event control of an `always` procedure provides an inferred clock for the procedural
+/// concurrent assertions in its body (IEEE 1800-2023 16.14.6, rule c.1): at least one of its event
+/// expressions is an event variable, a clocking block, or has an edge identifier. `@(a or b)` on
+/// plain variables gives no clock (the default clocking applies instead).
+fn event_control_infers_clock(tc: &Option<sv_lang::TimingControl<'_>>) -> bool {
+    fn leaf(tc: sv_lang::TimingControl<'_>) -> bool {
+        match tc.kind() {
+            sv_lang_kinds::TimingControlKind::EventList => tc
+                .children()
+                .into_iter()
+                .filter_map(|c| c.as_timing_control())
+                .any(leaf),
+            sv_lang_kinds::TimingControlKind::SignalEvent => {
+                if tc.edge() != sv_lang::EdgeKind::None {
+                    return true;
+                }
+                let e = tc.children().first().and_then(|c| c.as_expression());
+                match e.and_then(|e| e.expr_type()) {
+                    // a plain integral variable or net has no event of its own: not a clock
+                    Some(t) => !t.canonical().is_integral() || t.canonical().is_event(),
+                    None => true,
+                }
+            }
+            _ => true,
+        }
+    }
+    tc.map_or(true, leaf)
 }

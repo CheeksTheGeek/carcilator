@@ -1203,8 +1203,12 @@ fn dual_unit(
         if stats {
             let id: String = name.rsplit('_').next().unwrap_or("0").to_string();
             format!("carcilator_rt::native::quad::xs_hit({id}, {slow}); ")
-        } else if rec_slow && slow {
-            "#[cfg(carc_xres)] carcilator_rt::native::xres::slow_mark(); ".to_string()
+        } else if rec_slow {
+            if slow {
+                "#[cfg(carc_xres)] carcilator_rt::native::xres::slow_mark(); ".to_string()
+            } else {
+                "#[cfg(carc_xres)] carcilator_rt::native::xres::unit_fast(1); ".to_string()
+            }
         } else {
             String::new()
         }
@@ -11790,16 +11794,28 @@ fn plan_with(
                 }
                 // `CARC_XCL_STATS=1` (generation time, measurement only): per cluster the fast and slow runs and which
                 // test of the guard fired (key = variable number; 1000000 + n for a test that names no variable)
-                // Lane v10-hotsel: the recorder build (`--cfg carc_xres`) of a design that will be tiered marks a cluster run that takes the
-                // guarded slow branch (`xres::slow_mark`; a unit wrapper that takes its four-state body marks too); `dc<N>` counts the run
-                // when it ends (`xres::cl_leave`), which the hot-form chooser reads from the recording
+                // Lane v10-hotsel: the recorder build (`--cfg carc_xres`) of a design that will be tiered counts the UNIT runs of a cluster run that took
+                // the X-free body (`xres::unit_fast`, all the units of the cluster) or their four-state body (a wrapper's `xres::slow_mark`);
+                // `dc<N>` adds them to its totals when it ends (`xres::cl_leave`), which the hot-form chooser reads from the recording
                 let (stat_slow, stat_fast) = if std::env::var_os("CARC_XCL_STATS").is_none()
                     && crate::xres::recorder_wanted()
                     && !crate::tiers::active()
                 {
+                    // (a unit run of the slow branch is counted by its own wrapper; the X-free branch runs every unit fast)
+                    let nunits: usize = dsteps
+                        .iter()
+                        .take(hi)
+                        .skip(lo)
+                        .flat_map(|st| st.units())
+                        .filter(|u| {
+                            dual_info.contains_key(&(insts[&u.inst].def.index(), u.unit.index()))
+                        })
+                        .count();
                     (
-                        "#[cfg(carc_xres)] carcilator_rt::native::xres::slow_mark(); ".to_string(),
                         String::new(),
+                        format!(
+                            "#[cfg(carc_xres)] carcilator_rt::native::xres::unit_fast({nunits}); "
+                        ),
                     )
                 } else if std::env::var_os("CARC_XCL_STATS").is_some() {
                     for (v, _, _) in &plan.tests {

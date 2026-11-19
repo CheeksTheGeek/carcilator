@@ -388,23 +388,33 @@ const NCL: usize = 1 << 16;
 static CL_HITS: [std::sync::atomic::AtomicU64; 2 * NCL] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2 * NCL];
 
-/// A run of a cluster takes its four-state path (the guarded slow branch, or a unit wrapper's four-state body): the generated code
-/// calls this, [`cl_enter`] before the cluster and [`cl_leave`] after it.
-static CL_SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Per cluster run, the unit runs that took their X-free (fast) body and their four-state body: the generated code calls
+/// [`cl_enter`] before the cluster, [`unit_fast`] / [`slow_mark`] at a unit run and [`cl_leave`] after the cluster, which adds the
+/// run's counts to the cluster's totals (`CL_HITS[2c]` fast unit runs, `[2c+1]` slow ones).
+static UNIT_FAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static UNIT_SLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// A unit run (a wrapper's four-state body) took the plane form.
 pub fn slow_mark() {
-    CL_SLOW.store(true, std::sync::atomic::Ordering::Relaxed);
+    UNIT_SLOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `n` unit runs took the X-free form.
+pub fn unit_fast(n: u64) {
+    UNIT_FAST.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn cl_enter() {
-    CL_SLOW.store(false, std::sync::atomic::Ordering::Relaxed);
+    UNIT_FAST.store(0, std::sync::atomic::Ordering::Relaxed);
+    UNIT_SLOW.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// End of a run of cluster `c`: it ran its X-free (`slow_mark` not called) or its four-state path.
+/// End of a run of cluster `c`.
 pub fn cl_leave(c: usize) {
-    let slow = CL_SLOW.load(std::sync::atomic::Ordering::Relaxed);
-    CL_HITS[(c & (NCL - 1)) * 2 + usize::from(slow)]
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    use std::sync::atomic::Ordering::Relaxed;
+    let i = (c & (NCL - 1)) * 2;
+    CL_HITS[i].fetch_add(UNIT_FAST.load(Relaxed), Relaxed);
+    CL_HITS[i + 1].fetch_add(UNIT_SLOW.load(Relaxed), Relaxed);
 }
 
 /// The counters at the start of the current and of the previous epoch (the recorder's window is the previous epoch plus the current

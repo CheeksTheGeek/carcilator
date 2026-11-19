@@ -1,15 +1,15 @@
 clause	rule_id	rule	kind	interp	native	evidence	note
 33.1	33.1.general	configurations overview	api	n/a	n/a		general clause
 33.2	33.2.overview	library and config concepts	api	n/a	n/a		descriptive
-33.3	33.3.library-map-file	library declarations in a library map file (include, -incdir, file paths)	parse	untested	untested		no library map option exercised
-33.3	33.3.library-search-order	cells found by library search order	elab	untested	untested		
+33.3	33.3.library-map-file	library declarations in a library map file (include, -incdir, file paths)	parse	pass	pass	tests/lrm/c33/lib_ba.sv; tests/lrm/c33/ex	v10-lrmc: -libmap <file> reaches slang (it was parsed and dropped)
+33.3	33.3.library-search-order	cells found by library search order	elab	pass	pass	tests/lrm/c33/ex_default.sv	default order follows the map file (33.6.1)
 33.4	33.4.default-liblist	config default liblist work	elab	pass	pass	tests/lrm/c33/cfg.sv ; Verilator t_* /config/: 14 tests (interp pass 2, native pass 2; e.g. t_config_default,t_config_hier,t_config_include_bad)	probe cfg.sv, cfg2.sv
 33.4	33.4.instance-use	instance clause with use work.cell	elab	pass	pass	tests/lrm/c33/cfg.sv ; Verilator t_* /config/: 14 tests (interp pass 2, native pass 2; e.g. t_config_default,t_config_hier,t_config_include_bad)	probe cfg.sv
 33.4	33.4.cell-use	cell clause rebinds a cell everywhere	elab	pass	pass	tests/lrm/c33/cfg2.sv ; Verilator t_* /config/: 14 tests (interp pass 2, native pass 2; e.g. t_config_default,t_config_hier,t_config_include_bad)	probe cfg2.sv: five instances all rebound
 33.4	33.4.hierarchical-config	instance ... use <config>:config	elab	pass	pass	tests/lrm/c33/cfg3.sv ; Verilator t_* /config/: 14 tests (interp pass 2, native pass 2; e.g. t_config_default,t_config_hier,t_config_include_bad)	probe cfg3.sv; only top2.m2.b rebound
-33.4	33.4.liblist-clause	per-instance liblist	elab	untested	untested	Verilator t_* /config/: 14 tests (interp pass 2, native pass 2; e.g. t_config_default,t_config_hier,t_config_include_bad)	
-33.4	33.4.use-parameters	use ... #(.P(v)) parameter override in config	elab	untested	untested	Verilator t_* /config/: 14 tests (interp pass 2, native pass 2; e.g. t_config_default,t_config_hier,t_config_include_bad)	
-33.5	33.5.using-libraries-and-configs	compiling with several libraries and selecting a config as top	elab	untested	untested		only one library (work) exercised
-33.6	33.6.config-examples	LRM configuration examples	elab	untested	untested		
+33.4	33.4.liblist-clause	per-instance liblist	elab	pass	pass	tests/lrm/c33/lib_inst.sv; ex_cfg4.sv	default and instance liblist
+33.4	33.4.use-parameters	use ... #(.P(v)) parameter override in config	elab	pass	pass	tests/lrm/c33/use_params.sv	use #(.P(v)) and use lib.cell #(...)
+33.5	33.5.using-libraries-and-configs	compiling with several libraries and selecting a config as top	elab	pass	pass	tests/lrm/c33/ex_cfg1.sv; crates/carcilator/tests/lrm_libmap.rs	--top-module lib.cell and a config as top over several libraries
+33.6	33.6.config-examples	LRM configuration examples	elab	pass	pass	tests/lrm/c33/ex_cfg1.sv..ex_cfg4.sv	the LRM 33.6 example, configs 1-4 and the default
 33.7	33.7.display-library-binding	%l prints library.cell	sim	pass	pass	tests/lrm/c21/display.sv	
-33.8	33.8.library-mapping-examples	LRM library mapping examples	parse	untested	untested		
+33.8	33.8.library-mapping-examples	LRM library mapping examples	parse	partial	partial	tests/lrm/c33/ex/lib.map	file-list entries only; wildcards, -incdir and include forms of a map file not probed

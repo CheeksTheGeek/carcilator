@@ -385,9 +385,7 @@ pub fn get_steps_in(v: &Value, steps: &[Step], unbox_end: bool) -> Option<Value>
             get_steps_in(o.fields.borrow().get(*i)?, rest, unbox_end)
         }
         (Step::Elem(i) | Step::QElem(i), Value::Array(a)) => child(a.get(*i)?),
-        (Step::Key { key, signed, .. }, Value::Map(m)) => {
-            child(m.read(key, *signed)?)
-        }
+        (Step::Key { key, signed, .. }, Value::Map(m)) => child(m.read(key, *signed)?),
         (Step::Bits(l, w), Value::Bits(b)) => {
             let sel = Value::Bits(b.sel(*l, *w));
             get_steps_in(&sel, rest, unbox_end)

@@ -324,8 +324,7 @@ impl<'d> Interp<'d> {
             AggOp::SetDefault => match cur {
                 Value::Map(mut m) => {
                     m.default = Some(Box::new(coerce(types, ety, argv(0))));
-                    put!(Value::Map(m));
-                    Ok(Value::Void)
+                    put!(Value::Map(m))
                 }
                 _ => Ok(Value::Void),
             },

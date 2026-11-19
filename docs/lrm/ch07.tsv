@@ -126,7 +126,10 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 7.8.4	7.8.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch7/arrays/associative/integral.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 7.8.5	7.8.5-assoc-packed-array-index	an associative array with a packed multi-dimensional index type accepts keys of that width	sim	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.5	7.8.5-assoc-userdef-index	associative arrays with enum and packed struct index types key by the packed value	sim	pass	pass	tests/lrm/ch07/dyn.sv	
-7.8.6	7.8.6-assoc-default-literal	a default key in an associative assignment pattern supplies values for unlisted keys	sim	fail	fail	tests/lrm/ch07/dyn.sv	the default of '{..., default: v} is a property of the array that carc-interp Value::Map and carcilator-rt dynv::Value::Map do not carry (entries only); fix = a default slot in Map consulted by reads of a missing key
+7.8.6	7.8.6-assoc-default-literal	a default key in an associative assignment pattern supplies values for unlisted keys	sim	pass	pass	tests/lrm/ch07/dyn.sv; crates/carcilator/tests/sem/assoc_default_literal.sv	v10-lrmc: Value::Map carries a default slot (AMap), AggOp::SetDefault; read of a missing key returns it, a later literal replaces it
+7.8.6	7.8.6-assoc-default-write-creates	a write creates the entry; other keys still read the default	sim	pass	pass	tests/lrm/ch07/dyn.sv	
+7.8.6	7.8.6-assoc-default-replaced-by-assign	copying keeps the default; assigning a literal without default drops it	sim	pass	pass	tests/lrm/ch07/dyn.sv	
+7.8.6	7.8.6-assoc-default-int-key	the default of a four-state element array is read for a missing key, the key is not created	sim	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.6	7.8.6-assoc-invalid-read	reading a missing associative key returns the default value of the element type	sim	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.6	7.8.6-assoc-read-no-create	reading a missing associative key does not create an entry	sim	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.6	7.8.6-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch7/arrays/associative/nonexistent.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -137,7 +140,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 7.8.7	7.8.7-assoc-foreach	foreach over an associative array visits every entry exactly once	sim	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.7	7.8.7-assoc-foreach-order	foreach over an integer-keyed associative array visits keys in ascending order	sim	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.7	7.8.7-assoc-last	last sets the key to the largest entry and returns 1 when the array is non-empty	api	pass	pass	tests/lrm/ch07/dyn.sv	
-7.8.7	7.8.7-assoc-method-arg-narrow	first returns minus one when the key does not fit the width of its argument	api	fail	fail	tests/lrm/ch07/dyn.sv	slang rejects first/last/next/prev with an argument narrower than the index type (RefTypeMismatch) and yields an error-typed expression; cannot be let through without a slang change
+7.8.7	7.8.7-assoc-method-arg-narrow	first returns minus one when the key does not fit the width of its argument	api	fail	fail	tests/lrm/ch07/dyn_narrow.sv	slang rejects first/last/next/prev with an argument narrower than the index type (RefTypeMismatch) and yields an error-typed expression; cannot be let through without a slang change
 7.8.7	7.8.7-assoc-methods-num-delete	num and size count entries and delete with a key removes only that entry	api	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.7	7.8.7-assoc-next-end	next returns 0 and leaves the index at the last key when no later entry exists	api	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.7	7.8.7-assoc-next-nonmember	next from a key not present in the array returns the next existing entry	api	pass	pass	tests/lrm/ch07/dyn.sv	

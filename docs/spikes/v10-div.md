@@ -8,7 +8,7 @@ by v10-eh2t on a `dhry` run of the default build). Scratch `/mnt/ssd/carc-lanes/
 ## 1. Answer
 
 * **No value divergence anywhere.** Every observable value (the Dhrystone output, `$display` of `din`, `en`, `dout` of all 17 `MIDDLE_FLOPS` instances at up to 9 cycles from 10 to 250 000, `$isunknown` at both clock edges) is known and identical in the default build, the
-  32-step build without tiers, the 32-step tiers build, and the interpreter (c=40, 300). stdout of the fixed 32-step tiers build equals the default build's (md5 of the lines without the harness lines, `TEST_PASSED`).
+  32-step build without tiers, the 32-step tiers build, and the interpreter (c=40, 300; and `dout` of all 17 instances at c=1500 equals the stuck 32-step tiers build's, `000008010018...078000`). stdout of the fixed 32-step tiers build equals the default build's (md5 of the lines without the harness lines, `TEST_PASSED`).
 * **The X is not an LRM X.** It sits in the *state* of variables that nothing observes: `din = {level_intpend_w_prior_en[3][i], level_intpend_id[3][i]}` has `qv = 0x58, qx = 0xf07` while the two slices it is assembled from hold `v = 0x0 / 0x58, u = 0x0` (known)
   (dump of the slices at the entry attempts, `CARC_TIER_DUMP_SEL`); `en = |(din ^ dout)` has `qx = 0x1` with `dout` known. The LRM value of both is known; the state holds the unknown plane that the start-up (reset) settle stored.
 * **Cause (generator, `stat.rs`, guarded fast branch of a cluster): a fused local keeps a stale bitmap bit.** A two-plane variable whose writers and readers all sit in one cluster is a *fused local* (`fv<N>` in the fast branch,

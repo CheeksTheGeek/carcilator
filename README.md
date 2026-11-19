@@ -63,7 +63,7 @@ rustup component add llvm-tools --toolchain nightly-2026-11-17   # the self-prof
 
 If it is missing, `--binary` prints one `%Warning` line and builds with stable instead (same output, slower build).
 `CARC_RUSTC_TOOLCHAIN=stable` (or empty) forces stable; `CARC_RUSTC_TOOLCHAIN=<other rustup toolchain>` uses that one;
-`CARC_NIGHTLY_PIN=<toolchain>` replaces the pin for one run. The choice is made once per process and covers the instrumented
+`CARC_NIGHTLY_PIN=<toolchain>` replaces the pin for one run. Designs whose generated source exceeds 128 MB (`NIGHTLY_MAX_BYTES`, `CARC_NIGHTLY_MAX_BYTES`; 0 = no limit) keep stable by default, because the nightly's LLVM was several times slower on NVDLA's instrumented build (see `docs/spikes/v10-nightly2.md`). The choice is made once per process and covers the instrumented
 and profile-use builds, the runtime pool (whose key hashes `rustc -vV`) and the design.
 
 **Moving the pin.** Edit `PINNED_NIGHTLY` (one place), install the new toolchain with `llvm-tools`, then gate it on (1) the crate-hash test

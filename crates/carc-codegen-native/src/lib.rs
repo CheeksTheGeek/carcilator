@@ -321,7 +321,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         )?;
         write_if_changed(
             &d.join("src/lib.rs"),
-            tidy::tidy_parens(pre).as_bytes(),
+            tidy::tidy_text(pre).as_bytes(),
             &mut files,
         )?;
     }
@@ -344,7 +344,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         write_if_changed(&d.join("Cargo.toml"), t.as_bytes(), &mut files)?;
         write_if_changed(
             &d.join("src/lib.rs"),
-            tidy::tidy_parens(&g.src).as_bytes(),
+            tidy::tidy_text(&g.src).as_bytes(),
             &mut files,
         )?;
         group_names.push(n);
@@ -625,7 +625,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             write_if_changed(&d.join("Cargo.toml"), t.as_bytes(), &mut files)?;
             write_if_changed(
                 &d.join("src/lib.rs"),
-                tidy::tidy_parens(&l.src).as_bytes(),
+                tidy::tidy_text(&l.src).as_bytes(),
                 &mut files,
             )?;
             lib_names.push(n);
@@ -723,7 +723,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
     write_if_changed(
         &dir.join("src/main.rs"),
-        tidy::tidy_parens(&main_rs).as_bytes(),
+        tidy::tidy_text(&main_rs).as_bytes(),
         &mut files,
     )?;
     memlog("crates written");

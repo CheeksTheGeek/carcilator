@@ -48,6 +48,72 @@ fn strip_line(line: &str) -> Option<String> {
     Some(out)
 }
 
+/// `src` with every shift by an unsuffixed integer literal (`x << 1`, `x >> 12`) given the amount type `u32` (`x << 1u32`).
+///
+/// `u8: Shl<?int>` has an impl for every integer type, so rustc cannot choose one and leaves the obligation pending until the
+/// function's integer fallback: every later binary operator in the function re-scans the pending set (`check_overloaded_binop` ->
+/// `resolve_vars_with_obligations`), so the type check is quadratic in the number of shifts. NVDLA at the LRM default: the 62 000-line
+/// `static_eval` (about 14 000 of them) took over 30 minutes to type check, per build step; 3 000 of its trigger lines took 65 s and
+/// 12.7 s once their amounts were suffixed (docs/spikes/v10-big.md). String and character literals and comments are left alone, and
+/// so is anything that is not `<<` or `>>`, one space, plain decimal digits and then a non-identifier character (`<<=`, `1u8`, `0x1f`).
+pub(crate) fn suffix_shift_amounts(src: &str) -> String {
+    if std::env::var_os("CARC_NO_SHIFT_SUFFIX").is_some() {
+        return src.to_string();
+    }
+    let b = src.as_bytes();
+    let mut out = String::with_capacity(src.len() + src.len() / 64);
+    let (mut i, mut last) = (0, 0);
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'.';
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'\'' if i + 2 < b.len() && (b[i + 2] == b'\'' || (b[i + 1] == b'\\' && i + 3 < b.len() && b[i + 3] == b'\'')) => {
+                // a character literal (`'"'`, `'a'`, `'\n'`); a lifetime has no closing tick two bytes on
+                i += if b[i + 1] == b'\\' { 4 } else { 3 };
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 2;
+            }
+            c @ (b'<' | b'>') if b.get(i + 1) == Some(&c) && b.get(i + 2) == Some(&b' ') => {
+                let d0 = i + 3;
+                let mut d1 = d0;
+                while d1 < b.len() && b[d1].is_ascii_digit() {
+                    d1 += 1;
+                }
+                if d1 > d0 && (d1 == b.len() || !ident(b[d1])) {
+                    out.push_str(&src[last..d1]);
+                    out.push_str("u32");
+                    last = d1;
+                }
+                i = d1.max(i + 2);
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&src[last..]);
+    out
+}
+
+/// [`tidy_parens`] and [`suffix_shift_amounts`]: the text pass every generated crate goes through.
+pub(crate) fn tidy_text(src: &str) -> String {
+    suffix_shift_amounts(&tidy_parens(src))
+}
+
 /// `src` with the assigned-value parentheses of every single-line statement removed.
 pub(crate) fn strip_assign_parens(src: &str) -> String {
     let mut out = String::with_capacity(src.len());
@@ -700,6 +766,22 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_shift_by_a_plain_literal_gets_the_amount_type() {
+        let cases = [
+            ("let c = (a as u8) | ((b as u8) << 1);", "let c = (a as u8) | ((b as u8) << 1u32);"),
+            ("x = (y >> 12) & 0xf;", "x = (y >> 12u32) & 0xf;"),
+            ("x <<= 1; y = a << b; z = a << 1u8; w = a << 0x1f; v = a << 1.5;", "x <<= 1; y = a << b; z = a << 1u8; w = a << 0x1f; v = a << 1.5;"),
+            ("let m: Vec<Vec<u8>> = v; r = a << 3", "let m: Vec<Vec<u8>> = v; r = a << 3u32"),
+            ("println!(\"a << 1 and \\\" >> 2\"); q = a << 2;", "println!(\"a << 1 and \\\" >> 2\"); q = a << 2u32;"),
+            ("// a << 1\nq = a << 2; /* b >> 3 */ r = c >> 4;", "// a << 1\nq = a << 2u32; /* b >> 3 */ r = c >> 4u32;"),
+            ("let q = '\"'; r = a << 5; let l: &'a u8 = x; s = b >> 6;", "let q = '\"'; r = a << 5u32; let l: &'a u8 = x; s = b >> 6u32;"),
+        ];
+        for (i, o) in cases {
+            assert_eq!(suffix_shift_amounts(i), o, "{i:?}");
+        }
+    }
+
     use super::*;
 
     #[test]

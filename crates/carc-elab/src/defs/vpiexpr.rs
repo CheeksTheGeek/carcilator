@@ -191,6 +191,11 @@ pub(crate) struct ExprBuilder<'b, 'd> {
 impl<'d> ExprBuilder<'_, 'd> {
     fn operation(&mut self, op: i32, kids: &[Expression<'d>], width: u32) -> u32 {
         let operands: Vec<u32> = kids.iter().map(|k| self.expr(*k)).collect();
+        self.op_of(op, operands, width)
+    }
+
+    /// An operation over operands that are already objects.
+    pub(crate) fn op_of(&mut self, op: i32, operands: Vec<u32>, width: u32) -> u32 {
         self.frag.push(VpiObj {
             ty: VPI_OPERATION,
             ints: vec![(VPI_OP_TYPE, op), (VPI_SIZE, width as i32)],

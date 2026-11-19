@@ -17,7 +17,7 @@ use carc_ir::{
 mod dpi_import;
 mod specify1;
 mod switch;
-mod vpiexpr;
+pub(crate) mod vpiexpr;
 mod vpimeta;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -303,6 +303,8 @@ struct PkgOut {
 
 /// Result of one worker.
 struct DefOut {
+    /// `--vpi`: property trees of the definition's assertions (`vpiassert.rs`), by assertion object.
+    vpi_trees: Vec<(u32, vpiexpr::Frag)>,
     def: Definition,
     types: TypeTable,
     conns: Vec<Vec<PortBinding>>,
@@ -2683,6 +2685,18 @@ fn elaborate_in(
         remap_def(&mut def, &map, seed_len);
         newdefs.push(def);
         saw_z |= o.saw_z;
+        for (obj, frag) in o.vpi_trees {
+            // The assertion's generate prefix is that of the item that lists it.
+            let prefix = p
+                .out
+                .vpi
+                .items
+                .iter()
+                .find(|it| it.obj == obj && it.iter == vpimeta::VPI_ASSERTION)
+                .map(|it| it.scope.clone())
+                .unwrap_or_default();
+            frag.merge(&mut p.out.vpi.objs, obj, &prefix);
+        }
         msgs.extend(o.msgs);
         names.extend(o.names);
         conns.push(o.conns);
@@ -2949,6 +2963,7 @@ fn build_def<'d>(
         pkg_calls: Vec::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        vpi_trees: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),
@@ -3406,6 +3421,7 @@ fn build_def<'d>(
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
+        vpi_trees: std::mem::take(&mut cx.vpi_trees),
         sva_sites,
         def,
         types,
@@ -3600,6 +3616,7 @@ fn build_pkg<'d>(
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        vpi_trees: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),

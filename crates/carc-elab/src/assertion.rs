@@ -1340,6 +1340,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.unsup(sp, "concurrent assertion property");
             return;
         };
+        if let Some(vo) = vobj {
+            let body = self.cx.all[self.cx.me].body;
+            self.cx
+                .vpi_trees
+                .push((vo, crate::vpiassert::build(body, &root, s)));
+        }
         let action = |a: Option<Statement<'d>>| {
             a.filter(|a| a.kind() != sv_lang_kinds::StatementKind::Empty)
         };

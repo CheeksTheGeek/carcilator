@@ -62,6 +62,7 @@ mod tagged;
 mod timing;
 mod tricheck;
 mod types;
+mod vpiassert;
 mod zset;
 
 use carc_ir::Design;

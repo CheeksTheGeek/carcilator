@@ -1089,6 +1089,7 @@ pub(crate) fn build_class<'d>(
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        vpi_trees: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),

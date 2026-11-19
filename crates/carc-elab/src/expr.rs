@@ -67,6 +67,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// End-of-simulation liveness flags of strong properties lowered so far: the flag variable
     /// and the assertion's span. `defs` builds one `final` process for each.
     pub eos: Vec<Eos<'d>>,
+    /// `--vpi`: the property trees of the concurrent assertions lowered so far, as objects to merge
+    /// into the assertion's static VPI object (`vpiassert.rs`).
+    pub vpi_trees: Vec<(u32, crate::defs::vpiexpr::Frag)>,
     /// Cycle-delayed clocking drives (`cb.v <= ##2 x`) lowered so far: `defs` builds one process
     /// per site that applies them when they mature.
     pub cyc_drives: Vec<CycDrive>,

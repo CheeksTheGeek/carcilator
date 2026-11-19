@@ -27,6 +27,8 @@ thread_local! {
     static EVERY: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// `CARC_NO_TIER_LOCAL_CLEAN=1` (lane v10-div): the old text, for the test that proves the reducer sees the defect.
     static NO_LOCAL_CLEAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `CARC_TIER_ENTRY_MAX=0` (lane v10-eh1t): the old entry rule, every cold bit clear.
+    static ENTRY0: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -165,6 +167,11 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         } else {
             std::env::set_var("CARC_TIER_FLOW", FLOW.with(|h| h.get()));
         }
+        if ENTRY0.with(|h| h.get()) {
+            std::env::set_var("CARC_TIER_ENTRY_MAX", "0");
+        } else {
+            std::env::remove_var("CARC_TIER_ENTRY_MAX");
+        }
         if fuzz != 0 {
             std::env::set_var("CARC_TIER_FUZZ", fuzz.to_string());
         } else {
@@ -196,6 +203,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_XB_CHECK",
             "CARC_CLUSTER",
             "CARC_NO_TIER_LOCAL_CLEAN",
+            "CARC_TIER_ENTRY_MAX",
         ] {
             std::env::remove_var(k);
         }
@@ -391,6 +399,28 @@ fn a_cold_variable_going_unknown_demotes_its_readers_and_they_are_promoted_again
     }
     HOT_OFF.with(|h| h.set(true));
     route("tiers_local", "hot:h", true);
+}
+
+#[test]
+fn tier_s_is_entered_while_a_cold_variable_stays_unknown() {
+    // lane v10-eh1t: the entry no longer needs every cold bit clear; the twins that fold the unknown bit run tier G's text
+    for region in ["allcold", "hot:cnt"] {
+        let (gs, deopt, _) = run_tier("tiers_entry", region, 0, true);
+        assert!(gs >= 1, "tiers_entry ({region}): tier S was never entered ({gs} entries)");
+        assert_eq!(deopt, 0, "tiers_entry ({region}): tier S was left");
+        for seed in [1u64, 2, 3] {
+            let _ = run_tier("tiers_entry", region, seed, true);
+            let _ = run_tier("tiers_entry", region, seed, false);
+        }
+    }
+    HOT_OFF.with(|h| h.set(true));
+    let (gs, _, _) = run_tier("tiers_entry", "allcold", 0, true);
+    assert!(gs >= 1, "tiers_entry: tier S was never entered with the default model");
+    // negative control: the old rule never enters (the design holds an unknown cold bit for the whole run)
+    HOT_OFF.with(|h| h.set(false));
+    ENTRY0.with(|h| h.set(true));
+    let (gs, _, _) = run_tier("tiers_entry", "allcold", 0, true);
+    assert_eq!(gs, 0, "tiers_entry: with CARC_TIER_ENTRY_MAX=0 tier S must not be entered");
 }
 
 #[test]

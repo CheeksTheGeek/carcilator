@@ -1246,7 +1246,8 @@ pub(crate) fn choose_hot_form(
     let fast: u64 = hot.iter().map(|c| c.0).sum();
     let slow: u64 = hot.iter().map(|c| c.1).sum();
     // slow / (slow + fast) >= pct / 100, in integers
-    let twin = !hot.is_empty() && u128::from(slow) * 100 >= u128::from(pct) * u128::from(slow + fast);
+    let twin =
+        !hot.is_empty() && u128::from(slow) * 100 >= u128::from(pct) * u128::from(slow + fast);
     Some(HotChoice {
         hot_clusters: hot.len(),
         fast,
@@ -1268,7 +1269,8 @@ fn decide_hot_form() {
         None
     };
     HOT_CHOICE.with(|c| c.set(ch.is_some_and(|c| c.twin)));
-    if std::env::var_os("CARC_NATIVE_LOG").is_some() || std::env::var_os("CARC_TIER_LOG").is_some() {
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() || std::env::var_os("CARC_TIER_LOG").is_some()
+    {
         match ch {
             Some(c) => eprintln!(
                 "carc-native: CARC_TIERS hot form: {} ({} hot clusters, runs {} X-free / {} slow in the training window, threshold {pct} % slow)",
@@ -1277,7 +1279,9 @@ fn decide_hot_form() {
                 c.fast,
                 c.slow
             ),
-            None => eprintln!("carc-native: CARC_TIERS hot form: dual (no per-cluster counts in the recording)"),
+            None => eprintln!(
+                "carc-native: CARC_TIERS hot form: dual (no per-cluster counts in the recording)"
+            ),
         }
     }
 }
@@ -3066,12 +3070,18 @@ mod tests {
     #[test]
     fn the_hot_form_follows_the_slow_share_of_hot_clusters() {
         use std::collections::BTreeMap;
-        let m = |v: &[(usize, (u64, u64))]| -> BTreeMap<usize, (u64, u64)> { v.iter().copied().collect() };
+        let m = |v: &[(usize, (u64, u64))]| -> BTreeMap<usize, (u64, u64)> {
+            v.iter().copied().collect()
+        };
         // no counts: no choice
         assert_eq!(choose_hot_form(&BTreeMap::new(), 80), None);
         // mostly X: twin; cold clusters (no slow run) do not count
-        let c = choose_hot_form(&m(&[(1, (10, 90)), (2, (5, 45)), (3, (1_000_000, 0))]), 80).unwrap();
-        assert!(c.twin && c.hot_clusters == 2 && c.fast == 15 && c.slow == 135, "{c:?}");
+        let c =
+            choose_hot_form(&m(&[(1, (10, 90)), (2, (5, 45)), (3, (1_000_000, 0))]), 80).unwrap();
+        assert!(
+            c.twin && c.hot_clusters == 2 && c.fast == 15 && c.slow == 135,
+            "{c:?}"
+        );
         // mostly clean: dual
         let c = choose_hot_form(&m(&[(1, (90, 10)), (2, (50, 50))]), 80).unwrap();
         assert!(!c.twin, "{c:?}");

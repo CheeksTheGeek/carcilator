@@ -182,8 +182,15 @@ fn the_recording_counts_cluster_runs() {
         "h=",
     );
     eprintln!("clusters: {:?}", x.clusters);
-    assert!(!x.clusters.is_empty(), "no cluster counters in the recording");
-    assert!(x.clusters.values().any(|c| c.1 > 0), "no slow run counted: {:?}", x.clusters);
+    assert!(
+        !x.clusters.is_empty(),
+        "no cluster counters in the recording"
+    );
+    assert!(
+        x.clusters.values().any(|c| c.1 > 0),
+        "no slow run counted: {:?}",
+        x.clusters
+    );
     let back = XRegion::parse(&x.to_text()).unwrap();
     assert_eq!(back.clusters, x.clusters);
 }

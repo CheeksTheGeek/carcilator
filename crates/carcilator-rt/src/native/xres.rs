@@ -403,7 +403,8 @@ pub fn cl_enter() {
 /// End of a run of cluster `c`: it ran its X-free (`slow_mark` not called) or its four-state path.
 pub fn cl_leave(c: usize) {
     let slow = CL_SLOW.load(std::sync::atomic::Ordering::Relaxed);
-    CL_HITS[(c & (NCL - 1)) * 2 + usize::from(slow)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    CL_HITS[(c & (NCL - 1)) * 2 + usize::from(slow)]
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The counters at the start of the current and of the previous epoch (the recorder's window is the previous epoch plus the current
@@ -439,7 +440,10 @@ fn cl_lines(out: &mut String) {
     let g = CL_SNAPS.lock().unwrap_or_else(|e| e.into_inner());
     let base = |i: usize| g.as_ref().and_then(|s| s.prev.get(i).copied()).unwrap_or(0);
     for c in 0..NCL {
-        let (f, s) = (CL_HITS[2 * c].load(Relaxed), CL_HITS[2 * c + 1].load(Relaxed));
+        let (f, s) = (
+            CL_HITS[2 * c].load(Relaxed),
+            CL_HITS[2 * c + 1].load(Relaxed),
+        );
         if f + s > 0 {
             out.push_str(&format!("C\t{c}\t{f}\t{s}\n"));
             let (wf, ws) = (f - base(2 * c), s - base(2 * c + 1));

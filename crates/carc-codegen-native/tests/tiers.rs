@@ -543,7 +543,10 @@ fn auto_form(counts: &[(usize, (u64, u64))], pct: Option<&str>) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/tiers_mid_cluster.sv");
     let d = elaborate(&path, true);
     let want = interp_x(&d);
-    let got = run_generated(&d, &format!("hotsel_{}", counts.len() + pct.map_or(0, |p| p.len())));
+    let got = run_generated(
+        &d,
+        &format!("hotsel_{}", counts.len() + pct.map_or(0, |p| p.len())),
+    );
     let src = last_source();
     carc_codegen_native::set_xregion(None);
     unsafe {
@@ -565,13 +568,22 @@ fn auto_form(counts: &[(usize, (u64, u64))], pct: Option<&str>) -> String {
 #[test]
 fn the_auto_flow_picks_the_hot_form_from_the_recorded_cluster_runs() {
     let twin = auto_form(&[(0, (1, 99)), (1, (5, 0))], None);
-    assert!(twin.contains("_xt("), "mostly slow runs: expected the straight-sequence twins");
+    assert!(
+        twin.contains("_xt("),
+        "mostly slow runs: expected the straight-sequence twins"
+    );
     let dual = auto_form(&[(0, (99, 1)), (1, (5, 0))], None);
-    assert!(!dual.contains("_xt("), "mostly X-free runs: expected the dual path");
+    assert!(
+        !dual.contains("_xt("),
+        "mostly X-free runs: expected the dual path"
+    );
     // no counts in the recording: the dual form
     let none = auto_form(&[], None);
     assert!(!none.contains("_xt("), "no counts: expected the dual path");
     // the threshold is an env knob: 100 % slow needed
     let strict = auto_form(&[(0, (1, 99))], Some("100"));
-    assert!(!strict.contains("_xt("), "threshold 100: expected the dual path");
+    assert!(
+        !strict.contains("_xt("),
+        "threshold 100: expected the dual path"
+    );
 }

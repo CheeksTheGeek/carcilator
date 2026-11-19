@@ -288,8 +288,8 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&s
         .stack_size(1 << 30)
         .spawn(move || {
             let mut it = Interp::new(d, opts, ctx);
-            if let Some(so) = &dpi {
-                match dpi_host(so) {
+            if dpi.is_some() || !d.imports.is_empty() {
+                match dpi_host(dpi.as_deref()) {
                     Ok(h) => it.set_dpi_host(h),
                     Err(e) => return ExitStatus::Error(e),
                 }
@@ -349,18 +349,24 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&s
 }
 
 /// A [`carc_dpi::CHost`] for the shared object `so`, as an interpreter DPI host.
-fn dpi_host(so: &str) -> Result<Box<dyn carc_interp::DpiHost>, String> {
-    Ok(Box::new(carc_dpi::CHost::open(so)?))
+/// With no library (`None`) the host resolves imports in the running program: the C library and
+/// libm (`import "DPI-C" function real sin(real)`).
+fn dpi_host(so: Option<&str>) -> Result<Box<dyn carc_interp::DpiHost>, String> {
+    Ok(Box::new(match so {
+        Some(so) => carc_dpi::CHost::open(so)?,
+        None => carc_dpi::CHost::open_self()?,
+    }))
 }
 
 /// Make models built on this thread load the DPI library `so` and bind `svdpi.h` to their context.
-fn install_dpi(so: Option<&str>) {
-    let Some(so) = so.map(str::to_owned) else {
+fn install_dpi(so: Option<&str>, has_imports: bool) {
+    if so.is_none() && !has_imports {
         return;
-    };
+    }
+    let so = so.map(str::to_owned);
     carc_interp::model::InterpModel::install_dpi(move |ctx| {
         carcilator_dpi::set_thread_context(Some(ctx.clone()));
-        match dpi_host(&so) {
+        match dpi_host(so.as_deref()) {
             Ok(h) => h,
             Err(e) => {
                 eprintln!("%Error: {e}");
@@ -404,7 +410,7 @@ fn run_driver(
         .spawn(move || {
             let ctx = carcilator_rt::ContextRef::new();
             apply_context(&ctx, &dm, &plusargs);
-            install_dpi(dpi.as_deref());
+            install_dpi(dpi.as_deref(), !d.imports.is_empty());
             let mut top = carc_interp::model::InterpModel::create(&ctx, &dm.top_name, d, opts);
             if sched {
                 let a = carc_analyze::analyze_design(d, carc_analyze::AnalysisOptions::lean());
@@ -475,7 +481,7 @@ fn run_tb(
                 carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default())
             });
             carc_interp::model::InterpModel::install_scheduled(d, rt, s);
-            install_dpi(dpi.as_deref());
+            install_dpi(dpi.as_deref(), !d.imports.is_empty());
             let env = test_regress_rs::Env::new(args, defines, &obj_dir);
             let Some(port) = test_regress_rs::lookup::<carc_interp::model::InterpModel>(&stem)
             else {

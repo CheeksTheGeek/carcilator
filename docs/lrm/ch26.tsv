@@ -21,7 +21,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 26.3	26.3.import-nonexistent	import of a nonexistent name is an error	diag	pass	pass	tests/lrm/c26/diag/import_nonexistent.sv ; sv-tests 26.3--package-ref (1, all pass) ; Verilator t_* /package|pkg/: 59 tests (interp pass 42, native pass 42; e.g. t_class_extends_pkg_bad,t_class_package,t_class_param_pkg)	
 26.3	26.3.unknown-package	import from an unknown package is an error	diag	pass	pass	tests/lrm/c26/diag/unknown_package.sv ; sv-tests 26.3--package-ref (1, all pass) ; Verilator t_* /package|pkg/: 59 tests (interp pass 42, native pass 42; e.g. t_class_extends_pkg_bad,t_class_package,t_class_param_pkg)	
 26.3	26.3.pkg-hier-ref-not-allowed	packages are not referenced with a dot	diag	pass	pass	tests/lrm/c26/diag/pkg_hier_ref_not_allowed.sv ; sv-tests 26.3--package-ref (1, all pass) ; Verilator t_* /package|pkg/: 59 tests (interp pass 42, native pass 42; e.g. t_class_extends_pkg_bad,t_class_package,t_class_param_pkg)	
-26.4	26.4.pkg-in-module-header	package import in a module header used in the parameter and port lists	sim	fail	fail	tests/lrm/c26/pkg.sv	probe pkg.sv
+26.4	26.4.pkg-in-module-header	package import in a module header used in the parameter and port lists	sim	pass	pass	tests/lrm/c26/pkg.sv	probe fixed ($finish at time 0 ended the run before the #1 print)
 26.5	26.5.wildcard-both-unambiguous	wildcard names are candidates only if referenced and unique	sim	pass	pass	tests/lrm/c26/search.sv	
 26.5	26.5.qualified-resolves-ambiguity	qualified names resolve ambiguity	sim	pass	pass	tests/lrm/c26/search.sv	
 26.5	26.5.local-shadows	a local declaration hides an import	sim	pass	pass	tests/lrm/c26/search.sv	
@@ -29,7 +29,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 26.5	26.5.ambiguous-wildcard	referencing a name found in two wildcard imports is an error	diag	pass	pass	tests/lrm/c26/diag/ambiguous_wildcard.sv	
 26.5	26.5.explicit-import-conflict	two explicit imports of the same name is an error	diag	pass	pass	tests/lrm/c26/diag/import_explicit_conflict.sv	
 26.5	26.5.import-conflicts-local-decl	explicit import conflicts with a local declaration	diag	pass	pass	tests/lrm/c26/diag/import_conflict_local_decl.sv	
-26.5	26.5.import-after-use	a name used before a wildcard import brings in a conflicting declaration	diag	fail	fail	tests/lrm/c26/diag/import_local_after_use.sv	
+26.5	26.5.import-after-use	a name used before a wildcard import brings in a conflicting declaration	diag	pass	pass	tests/lrm/c26/diag/import_local_after_use.sv	v10-lrmb: UsedBeforeDeclared is an error by default (LRM: declare before use); `--verilator-compat` accepts values used early
 26.6	26.6.export-func-through	export p::name re-exports an import	sim	pass	pass	tests/lrm/c26/pkg.sv ; Verilator t_* /export/: 26 tests (interp pass 8, native pass 16; e.g. t_dpi_export,t_dpi_export_bad,t_dpi_export_context2_bad)	
 26.6	26.6.export-typedef-chain	re-exported typedef	sim	pass	pass	tests/lrm/c26/pkg.sv ; Verilator t_* /export/: 26 tests (interp pass 8, native pass 16; e.g. t_dpi_export,t_dpi_export_bad,t_dpi_export_context2_bad)	
 26.6	26.6.export-all	export *::*	sim	pass	pass	tests/lrm/c26/pkg.sv ; Verilator t_* /export/: 26 tests (interp pass 8, native pass 16; e.g. t_dpi_export,t_dpi_export_bad,t_dpi_export_context2_bad)	

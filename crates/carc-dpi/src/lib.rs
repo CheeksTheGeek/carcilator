@@ -95,6 +95,21 @@ impl CHost {
         })
     }
 
+    /// The running program's own symbol table (`dlopen(NULL)`): the C library and libm, for an
+    /// import such as `sin` or `abs` that no user library defines (LRM 35.5.1: the C function is
+    /// found by linking, so standard C functions are importable).
+    pub fn open_self() -> Result<CHost, String> {
+        // SAFETY: a null path asks for the main program's handle.
+        let handle = unsafe { dlopen(std::ptr::null(), RTLD_NOW | RTLD_GLOBAL) };
+        if handle.is_null() {
+            return Err(format!("dlopen self: {}", last_error()));
+        }
+        Ok(CHost {
+            handle,
+            cache: HashMap::new(),
+        })
+    }
+
     fn sym(&mut self, name: &str) -> Result<usize, String> {
         if let Some(&p) = self.cache.get(name) {
             return Ok(p);

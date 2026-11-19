@@ -4762,12 +4762,17 @@ impl<'a, 'b> Em<'a, 'b> {
 
     /// The `OpenSpec` literal for an array of type `ty` bound to an open array formal: its
     /// unpacked bounds, outermost first, and the element width.
-    fn open_spec(&self, mut ty: carc_ir::TypeId) -> Res<String> {
+    fn open_spec(&self, mut ty: carc_ir::TypeId, len_var: &str) -> Res<String> {
         let mut dims = String::new();
         loop {
             match self.types().get(ty) {
                 Type::Unpacked { elem, range } => {
                     let _ = write!(dims, "({}, {}), ", range.left, range.right);
+                    ty = *elem;
+                }
+                // a dynamic array or queue: indices `0 .. size - 1`, the size read at the call
+                Type::Dynamic { elem } | Type::Queue { elem, .. } => {
+                    let _ = write!(dims, "(0, {len_var} - 1), ");
                     ty = *elem;
                 }
                 Type::Real(_) => {
@@ -4827,7 +4832,14 @@ impl<'a, 'b> Em<'a, 'b> {
                 match (dir, a) {
                     (ArgDir::Input, Arg::Val(v)) => {
                         let vty = self.body.values[*v].ty;
-                        let spec = self.open_spec(vty)?;
+                        let spec = self.open_spec(vty, &format!("nlen{k}"))?;
+                        if spec.contains(&format!("nlen{k}")) {
+                            let _ = write!(
+                                s,
+                                "let nlen{k}: i32 = match &{} {{ Value::Array(a) => a.len() as i32, _ => 0 }}; ",
+                                self.vn(*v)
+                            );
+                        }
                         // A packed vector bound to a packed open array is one element.
                         let val = if self.types().bits_info(vty).is_some() {
                             format!("Value::Bits({}.clone())", self.vn(*v))
@@ -4841,7 +4853,7 @@ impl<'a, 'b> Em<'a, 'b> {
                         let Pty::T(pt) = pr.pty else {
                             return unsup("open array argument bound to a raw place");
                         };
-                        let spec = self.open_spec(pt)?;
+                        let spec = self.open_spec(pt, &format!("nlen{k}"))?;
                         let cur = self.read_expr(p, pt)?;
                         let packed = self.types().bits_info(pt);
                         let back_e =
@@ -4850,6 +4862,12 @@ impl<'a, 'b> Em<'a, 'b> {
                             let _ = write!(s, "let mut t{k} = Value::Bits({cur}); ");
                         } else {
                             let _ = write!(s, "let mut t{k} = {cur}; ");
+                        }
+                        if spec.contains(&format!("nlen{k}")) {
+                            let _ = write!(
+                                s,
+                                "let nlen{k}: i32 = match &t{k} {{ Value::Array(a) => a.len() as i32, _ => 0 }}; "
+                            );
                         }
                         call.push(format!("&mut t{k}, {spec}"));
                         if dir != ArgDir::Input {

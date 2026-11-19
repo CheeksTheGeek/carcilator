@@ -106,7 +106,9 @@ impl DiagRouter {
                 // LRM 10.9.2: every member of a keyed structure pattern shall be covered
                 || d.code == diag::AssignmentPatternNoMember
                 // LRM 23.3.3.2: only a net can connect to an inout port
-                || d.code == diag::InOutVarPortConn)
+                || d.code == diag::InOutVarPortConn
+                // LRM 11.4.12: unsized constant numbers shall not be allowed in concatenations
+                || d.code == diag::UnsizedInConcat)
         {
             return Some(Routed {
                 severity: Severity::Error,

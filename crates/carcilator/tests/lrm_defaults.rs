@@ -215,7 +215,7 @@ fn packed_struct_inout_is_connected_by_default_and_dropped_in_compat() {
     check(
         "lrm_def_packed_inout.sv",
         &["--legacy-packed-inout"],
-        "xx\n",
+        "zz\n",
         0,
     );
     check(
@@ -393,5 +393,80 @@ fn static_ref_argument_and_nonlocal_constant_function_are_errors_by_default() {
             assert_eq!(r.status.success(), ok, "{name} {flags:?}");
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Lane v10-lrmb: rules slang reports (or the elaborator checks) that Verilator accepts are errors
+/// by default and accepted with `--verilator-compat`: a keyed struct pattern that leaves a member
+/// uncovered (10.9.2), a variable on an inout port (23.3.3), an identifier used before its
+/// declaration (6.? / 26.5), an unsized constant in a concatenation (11.4.12) and `===` on a real
+/// (11.3.1). An unknown `pragma` is ignored (22.11).
+#[test]
+fn lrm_round2_front_errors_by_default() {
+    let dir = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("carc-lrmdef-r2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // (name, source, default is an error, compat is accepted)
+    let cases = [
+        (
+            "pat.sv",
+            "module t; typedef struct { int a; int b; } s_t; s_t s = '{a: 1}; endmodule\n",
+            true,
+            true,
+        ),
+        (
+            "inout.sv",
+            "module m(inout a); endmodule\nmodule t; logic v; m u(v); endmodule\n",
+            true,
+            true,
+        ),
+        (
+            "early.sv",
+            "module t; initial $display(\"%0d\", v); int v = 2; endmodule\n",
+            true,
+            true,
+        ),
+        (
+            "concat.sv",
+            "module t; logic [7:0] r = {1, 2}; endmodule\n",
+            true,
+            false,
+        ),
+        (
+            "pragma.sv",
+            "`pragma unknown_pragma_zz foo\nmodule t; endmodule\n",
+            false,
+            false,
+        ),
+    ];
+    for (name, src, err, compat_ok) in cases {
+        let f = dir.join(name);
+        std::fs::write(&f, src).unwrap();
+        for (flags, rejected) in [(&[][..], err), (&["--verilator-compat"][..], !compat_ok)] {
+            let r = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+                .args(["--lint-only", "--top-module", "t"])
+                .args(flags)
+                .arg(&f)
+                .output()
+                .unwrap();
+            assert_eq!(!r.status.success(), rejected, "{name} {flags:?}");
+        }
+    }
+    // `===` on a real is found while lowering, so it needs a compile
+    let f = dir.join("realeq.sv");
+    std::fs::write(
+        &f,
+        "module t; real a = 1.0; logic b = (a === 1.0); endmodule\n",
+    )
+    .unwrap();
+    let r = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+        .args(["--interp", "--binary", "--top-module", "t", "-Mdir"])
+        .arg(dir.join("obj"))
+        .arg(&f)
+        .output()
+        .unwrap();
+    assert!(!r.status.success(), "real === must be rejected");
     let _ = std::fs::remove_dir_all(&dir);
 }

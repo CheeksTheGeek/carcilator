@@ -137,7 +137,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 7.8.7	7.8.7-assoc-foreach	foreach over an associative array visits every entry exactly once	sim	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.7	7.8.7-assoc-foreach-order	foreach over an integer-keyed associative array visits keys in ascending order	sim	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.7	7.8.7-assoc-last	last sets the key to the largest entry and returns 1 when the array is non-empty	api	pass	pass	tests/lrm/ch07/dyn.sv	
-7.8.7	7.8.7-assoc-method-arg-narrow	first returns minus one when the key does not fit the width of its argument	api	fail	fail	tests/lrm/ch07/dyn.sv	slang rejects first/last/next/prev with an argument narrower than the index type (RefTypeMismatch) and yields an error-typed expression, so the front end cannot let it through; needs an sv-lang relaxation for associative traversal methods, then truncation plus
+7.8.7	7.8.7-assoc-method-arg-narrow	first returns minus one when the key does not fit the width of its argument	api	fail	fail	tests/lrm/ch07/dyn.sv	slang rejects first/last/next/prev with an argument narrower than the index type (RefTypeMismatch) and yields an error-typed expression; cannot be let through without a slang change
 7.8.7	7.8.7-assoc-methods-num-delete	num and size count entries and delete with a key removes only that entry	api	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.7	7.8.7-assoc-next-end	next returns 0 and leaves the index at the last key when no later entry exists	api	pass	pass	tests/lrm/ch07/dyn.sv	
 7.8.7	7.8.7-assoc-next-nonmember	next from a key not present in the array returns the next existing entry	api	pass	pass	tests/lrm/ch07/dyn.sv	

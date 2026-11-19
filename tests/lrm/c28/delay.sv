@@ -1,12 +1,11 @@
 `define CHK(id, c) if (c) $display("PASS %s", id); else $display("FAIL %s", id);
 `timescale 1ns/1ps
 module t;
-  reg a = 0;
+  reg a = 0; reg en = 1;
   wire y1, y2, y3;
   buf #3 g1 (y1, a);                 // one delay: all transitions
   buf #(2, 5) g2 (y2, a);            // rise 2, fall 5
   bufif1 #(1, 2, 4) g3 (y3, a, en);  // rise, fall, turn-off
-  reg en = 1;
   wire nw; assign #4 nw = a;         // continuous assign delay
   wire #6 dw = a;                    // net delay
   initial begin

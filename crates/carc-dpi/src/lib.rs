@@ -190,6 +190,7 @@ fn encode(a: &DpiArg) -> Buf {
             b = Buf::zeroed(bytes.len());
             b.put(bytes);
         }
+        DpiArg::Open { .. } => b = Buf::zeroed(8), // handled by the caller
     }
     b
 }
@@ -236,6 +237,7 @@ fn decode(old: &DpiArg, b: &Buf) -> DpiArg {
         DpiArg::Real(_) => DpiArg::Real(f64::from_le_bytes(by[..8].try_into().unwrap())),
         DpiArg::ShortReal(_) => DpiArg::ShortReal(f32::from_le_bytes(by[..4].try_into().unwrap())),
         DpiArg::Chandle(_) => DpiArg::Chandle(u64::from_le_bytes(by[..8].try_into().unwrap())),
+        DpiArg::Open { .. } => old.clone(),
         DpiArg::Mem { spec, bytes } => DpiArg::Mem {
             spec: spec.clone(),
             bytes: by[..bytes.len()].to_vec(),
@@ -289,8 +291,22 @@ impl CHost {
         // by-pointer storage and CStrings must outlive the call
         let mut bufs: Vec<(usize, Buf)> = Vec::new();
         let mut cstrs: Vec<CString> = Vec::new();
+        let mut opens: Vec<(usize, carcilator_dpi::native::OpenBuf)> = Vec::new();
         for (k, a) in args.iter().enumerate() {
             let dir = sig.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+            if let DpiArg::Open {
+                dims,
+                ent_bits,
+                real,
+                leaves,
+            } = a
+            {
+                // an `svOpenArrayHandle` over a C-layout copy of the actual, whatever the direction
+                let ob = carcilator_dpi::native::OpenBuf::from_leaves(dims, *ent_bits, *real, leaves);
+                ints.push(ob.handle() as usize as i64);
+                opens.push((k, ob));
+                continue;
+            }
             if dir == ArgDir::Input {
                 match a {
                     DpiArg::Int { value, .. } => ints.push(*value),
@@ -304,6 +320,7 @@ impl CHost {
                         ints.push(c.as_ptr() as i64);
                         cstrs.push(c);
                     }
+                    DpiArg::Open { .. } => unreachable!("open arrays are passed above"),
                     DpiArg::BitVec { .. } | DpiArg::LogicVec { .. } | DpiArg::Mem { .. } => {
                         let mut b = encode(a);
                         ints.push(b.ptr() as i64);
@@ -355,6 +372,13 @@ impl CHost {
         }
         if let Some(e) = export::take_error() {
             return Err(e);
+        }
+        for (k, ob) in &mut opens {
+            if sig.dirs.get(*k).copied().unwrap_or(ArgDir::Input) != ArgDir::Input {
+                if let DpiArg::Open { leaves, .. } = &mut args[*k] {
+                    *leaves = ob.to_leaves();
+                }
+            }
         }
         for (k, b) in &bufs {
             if sig.dirs.get(*k).copied().unwrap_or(ArgDir::Input) != ArgDir::Input {

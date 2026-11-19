@@ -43,6 +43,16 @@ pub enum DpiArg {
     /// An unpacked structure or fixed-size unpacked array (LRM H.7.8): the C-layout image the callee
     /// gets a pointer to, and `spec`, the text form of its C type (`carcilator_rt::cspec`).
     Mem { spec: String, bytes: Vec<u8> },
+    /// An actual argument bound to an open array formal (`svOpenArrayHandle`, LRM H.12): the
+    /// unpacked bounds of the actual (`(left, right)`, outermost first), the bit width of an
+    /// element, and every element in storage order (leftmost of each dimension first). The host
+    /// builds the handle over a C-layout copy.
+    Open {
+        dims: Vec<(i32, i32)>,
+        ent_bits: u32,
+        real: bool,
+        leaves: Vec<Leaf>,
+    },
 }
 
 /// Calls from C back into SystemVerilog (`export "DPI-C"`).
@@ -320,6 +330,83 @@ pub fn from_dpi(types: &TypeTable, ty: TypeId, a: &DpiArg) -> Result<Value, Stri
     })
 }
 
+/// `DpiArg::Open` for the actual argument `v` of type `ty` bound to an open array formal. The
+/// shape mirrors the native generator (`open_spec`): every unpacked dimension is one entry of
+/// `dims` (a dynamic array or queue is `0 .. len - 1`), a packed vector is one element.
+pub fn open_arg(types: &TypeTable, ty: TypeId, v: &Value) -> Result<DpiArg, String> {
+    let (mut dims, mut t, mut cur) = (Vec::new(), ty, v);
+    loop {
+        match (types.get(t), cur) {
+            (Type::Unpacked { elem, range }, Value::Array(a)) => {
+                dims.push((range.left, range.right));
+                t = *elem;
+                match a.first() {
+                    Some(f) => cur = f,
+                    None => break,
+                }
+            }
+            (Type::Dynamic { elem } | Type::Queue { elem, .. }, Value::Array(a)) => {
+                dims.push((0, a.len() as i32 - 1));
+                t = *elem;
+                match a.first() {
+                    Some(f) => cur = f,
+                    None => break,
+                }
+            }
+            _ => break,
+        }
+    }
+    let (ent_bits, real) = match types.get(t) {
+        Type::Real(_) => (64, true),
+        _ => (
+            types
+                .bits_info(t)
+                .ok_or("DPI: open array of a non-integral element type")?
+                .width,
+            false,
+        ),
+    };
+    let mut leaves = Vec::new();
+    flatten_open(v, &mut leaves);
+    Ok(DpiArg::Open {
+        dims,
+        ent_bits,
+        real,
+        leaves,
+    })
+}
+
+fn flatten_open(v: &Value, out: &mut Vec<Leaf>) {
+    match v {
+        Value::Array(a) => a.iter().for_each(|e| flatten_open(e, out)),
+        Value::Bits(b) => out.push(Leaf::Bits {
+            width: b.width(),
+            val: b.val_plane().to_vec(),
+            unk: b.unk_plane().to_vec(),
+        }),
+        Value::Real(r) => out.push(Leaf::Real(*r)),
+        _ => {}
+    }
+}
+
+/// Copy the elements an open array handle held after the call back into `v` (same shape).
+fn unflatten_open(v: &mut Value, it: &mut dyn Iterator<Item = Leaf>) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(|e| unflatten_open(e, it)),
+        Value::Bits(b) => {
+            if let Some(Leaf::Bits { val, unk, .. }) = it.next() {
+                *b = BitVec::from_planes(b.width(), &val, &unk);
+            }
+        }
+        Value::Real(r) => {
+            if let Some(Leaf::Real(x)) = it.next() {
+                *r = x;
+            }
+        }
+        _ => {}
+    }
+}
+
 struct ExportCtx<'a, 'd> {
     it: &'a mut Interp<'d>,
     /// The instance containing the import call (LRM 35.5.3: the scope a context import runs in).
@@ -545,7 +632,25 @@ impl<'d> Interp<'d> {
                 .get(k)
                 .ok_or_else(|| format!("DPI call to {} passes too many arguments", imp.name))?;
             match a {
+                Arg::Val(v) if class(k) == DpiC::Open => dargs.push(open_arg(
+                    &d.types,
+                    env.body.values[*v].ty,
+                    &env.vals[v.index()],
+                )?),
                 Arg::Val(v) => dargs.push(to_dpi_c(&d.types, ty, class(k), &env.vals[v.index()])?),
+                Arg::Place(p) if class(k) == DpiC::Open => {
+                    let Some((loc, pty)) = self.resolve(&env, p)? else {
+                        return Err(format!("DPI call to {}: open array place", imp.name).into());
+                    };
+                    let PTy::T(aty) = pty else {
+                        return Err("DPI: open array argument bound to a raw place".into());
+                    };
+                    let cur = self.get_loc(&loc);
+                    dargs.push(open_arg(&d.types, aty, &cur)?);
+                    if imp.dirs.get(k).copied().unwrap_or(ArgDir::Output) != ArgDir::Input {
+                        outs.push((k, loc, pty, ty, Some(cur)));
+                    }
+                }
                 Arg::Place(p) => {
                     let Some((loc, pty)) = self.resolve(&env, p)? else {
                         dargs.push(to_dpi_c(
@@ -563,7 +668,7 @@ impl<'d> Interp<'d> {
                         self.get_loc(&loc)
                     };
                     dargs.push(to_dpi_c(&d.types, ty, class(k), &cur)?);
-                    outs.push((k, loc, pty, ty));
+                    outs.push((k, loc, pty, ty, None));
                 }
             }
         }
@@ -592,7 +697,12 @@ impl<'d> Interp<'d> {
                 loc,
             },
         )?;
-        for (k, loc, pty, ty) in outs {
+        for (k, loc, pty, ty, template) in outs {
+            if let (Some(mut v), DpiArg::Open { leaves, .. }) = (template, &dargs[k]) {
+                unflatten_open(&mut v, &mut leaves.clone().into_iter());
+                self.store(&loc, pty, v, None);
+                continue;
+            }
             let v = from_dpi(&d.types, ty, &dargs[k])?;
             let v = self.widen_signed(v, ty, pty);
             self.store(&loc, pty, v, None);

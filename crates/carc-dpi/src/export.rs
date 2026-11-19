@@ -196,6 +196,7 @@ unsafe fn write(a: &DpiArg, p: *mut c_void) {
             DpiArg::Real(r) => p.cast::<f64>().write_unaligned(*r),
             DpiArg::ShortReal(r) => p.cast::<f32>().write_unaligned(*r),
             DpiArg::Chandle(c) => p.cast::<u64>().write_unaligned(*c),
+            DpiArg::Open { .. } => {}
             DpiArg::Mem { bytes, .. } => {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.cast::<u8>(), bytes.len());
             }

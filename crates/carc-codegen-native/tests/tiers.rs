@@ -87,6 +87,19 @@ fn counts() -> (u64, u64, u64) {
     (n[0], n[1], n[2])
 }
 
+/// `(taint events, demoted dispatches)` of the last run (`carc-tier: taint events N; demoted cluster/arm dispatches M`).
+fn taint_events() -> u64 {
+    let e = last_stderr();
+    e.lines()
+        .find_map(|l| {
+            l.split("carc-tier: taint events ")
+                .nth(1)
+                .and_then(|r| r.split(';').next())
+                .and_then(|n| n.trim().parse().ok())
+        })
+        .unwrap_or(0)
+}
+
 /// Run `name` with tiers under `region` and `fuzz` (0 = none), initial values X or 0; native equals the interpreter. Returns the counters.
 fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
     let _env = env_lock();
@@ -191,6 +204,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
 /// (`must_enter`: the design has a static part that tier S can run).
 fn route(name: &str, region: &str, must_enter: bool) {
     let (gs, deopt, _) = run_tier(name, region, 0, true);
+    let taint = taint_events();
     if !must_enter {
         for seed in [1u64, 2, 3] {
             let _ = run_tier(name, region, seed, true);
@@ -198,13 +212,18 @@ fn route(name: &str, region: &str, must_enter: bool) {
         }
         return;
     }
+    // lane v10-local: X in a cold variable demotes the twins that depend on it, it does not leave tier S
     assert!(
-        gs >= 2,
-        "{name} ({region}): entered tier S {gs} time(s), the re-entry never happened"
+        gs >= 1,
+        "{name} ({region}): tier S was never entered ({gs} entries)"
     );
     assert!(
-        deopt >= 1,
-        "{name} ({region}): X in a cold variable did not leave tier S"
+        taint >= 1,
+        "{name} ({region}): no cold variable turned unknown while tier S ran"
+    );
+    assert_eq!(
+        deopt, 0,
+        "{name} ({region}): a local demotion must not leave tier S"
     );
     // the same with forced switches at random places, several seeds
     for seed in [1u64, 2, 3] {
@@ -298,6 +317,32 @@ fn a_plane_unit_stores_x_in_the_middle_of_a_hot_clocked_arm() {
     route("tiers_arm", "allcold", true);
     route("tiers_arm", "rand:4", false);
     route("tiers_arm", "hot:h,r", true);
+}
+
+#[test]
+fn a_cold_variable_going_unknown_demotes_its_readers_and_they_are_promoted_again() {
+    // lane v10-local: transitive demotion through a comb chain and two registers, re-promotion when X leaves; forced random demotions
+    // (the fuzz seeds of `route`) and `CARC_XB_CHECK` (the counters against the bitmaps at every check) run on top. Tier S is never left.
+    let _ = run_tier("tiers_local", "hot:h", 0, true);
+    let e = last_stderr();
+    let demoted: u64 = e
+        .lines()
+        .find_map(|l| {
+            l.split("demoted cluster/arm dispatches ")
+                .nth(1)
+                .and_then(|n| n.split(';').next())
+                .and_then(|n| n.trim().parse().ok())
+        })
+        .unwrap_or(0);
+    assert!(demoted > 0, "tiers_local: nothing was demoted\n{e}");
+    for region in ["hot:h", "allcold"] {
+        route("tiers_local", region, true);
+    }
+    for region in ["rand:4", "rand:9"] {
+        route("tiers_local", region, false);
+    }
+    HOT_OFF.with(|h| h.set(true));
+    route("tiers_local", "hot:h", true);
 }
 
 #[test]

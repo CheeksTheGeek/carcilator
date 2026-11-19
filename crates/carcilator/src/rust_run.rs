@@ -178,7 +178,22 @@ fn install_step_wrapper(workspace: &Path) -> std::io::Result<PathBuf> {
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
         std::fs::rename(&tmp, &p)?;
     }
+    wait_until_executable(&p);
     std::fs::canonicalize(&p)
+}
+
+/// A script just written can fail to `exec` with `ETXTBSY` ("Text file busy"): another thread's `fork` copied the write
+/// descriptor before the child reached its own `exec`, and the file stays "open for writing" until that child execs. The window
+/// is a few microseconds; run the script once (`<script> true`, which the step wrapper turns into `exec true`) until it starts.
+pub(crate) fn wait_until_executable(script: &Path) {
+    for _ in 0..200 {
+        match std::process::Command::new(script).arg("true").status() {
+            Err(e) if e.raw_os_error() == Some(26) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => return,
+        }
+    }
 }
 
 /// The step flags reach rustc through a wrapper, which cargo's fingerprint does not see: drop the fingerprints of the packages that take
@@ -1531,6 +1546,7 @@ mod tests {
         let fake = d.join("rustc");
         std::fs::write(&fake, "#!/bin/sh\necho \"$@\"\n").unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&fake);
         let w = install_step_wrapper(&d).unwrap();
         let run = |args: &[&str]| {
             let o = std::process::Command::new(&w)
@@ -1630,6 +1646,7 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&fake);
         let path = format!(
             "{}:{}",
             tmp.display(),

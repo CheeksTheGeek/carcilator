@@ -119,11 +119,43 @@ pub(crate) fn arm_fn(
             merged.push((ne.clone(), parts));
         }
     }
+    let text = if !std::env::var("CARC_TIER_SELU").is_ok_and(|v| v == "0") {
+        norm.iter().map(|u| unpredictable_selects(u)).collect::<String>()
+    } else {
+        units.concat()
+    };
     format!(
-        "#[allow(unused_variables)]\n#[inline(never)]\nfn cra{w}_{b}_c(s: &mut D{tdi}, _k: &mut Kernel<World>) {{\n{}\n{}\n}}\n\n",
-        units.concat(),
+        "#[allow(unused_variables)]\n#[inline(never)]\nfn cra{w}_{b}_c(s: &mut D{tdi}, _k: &mut Kernel<World>) {{\n{text}\n{}\n}}\n\n",
         merged_marks(&merged)
     )
+}
+
+/// `vR = if vC != 0 { vA } else { vB };` between locals becomes `select_unpredictable` (a conditional move: the enable of a flop is data,
+/// not a pattern, and the hold select was compiled to a branch around a load; `CARC_TIER_SELU=0` keeps the `if`). Same value either way.
+fn unpredictable_selects(u: &str) -> String {
+    let mut out = String::with_capacity(u.len() + 64);
+    for line in u.split_inclusive('\n') {
+        let t = line.trim_end_matches('\n');
+        let rep = (|| {
+            let (lhs, rhs) = t.split_once(" = if ")?;
+            let rest = rhs.strip_suffix(" };")?;
+            let (c, arms) = rest.split_once(" != 0 { ")?;
+            let (a, b) = arms.split_once(" } else { ")?;
+            let local = |x: &str| x.starts_with('v') && x[1..].bytes().all(|c| c.is_ascii_digit());
+            (local(lhs) && local(c) && local(a) && local(b))
+                .then(|| format!("{lhs} = std::hint::select_unpredictable({c} != 0, {a}, {b});"))
+        })();
+        match rep {
+            Some(r) => {
+                out.push_str(&r);
+                if line.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
 }
 
 /// Self-wakes left out (`CARC_NATIVE_LOG`).
@@ -375,6 +407,14 @@ mod tests {
         // `s.qv71` is another register
         let o71 = "let mut v0: u8 = 0;\nv0 = s.qv71 as u8;\ns.qv71 = (v0) as u8;\n".to_string();
         assert!(hold_only(&[unit(""), o71], 7));
+    }
+
+    #[test]
+    fn a_select_between_locals_is_a_conditional_move_hint() {
+        let t = "v11 = if v13 != 0 { v9 } else { v10 };\ns.qv1 = (v11) as u8;\nv2 = if s.x != 0 { v9 } else { v10 };\n";
+        let o = unpredictable_selects(t);
+        assert!(o.starts_with("v11 = std::hint::select_unpredictable(v13 != 0, v9, v10);\n"), "{o}");
+        assert!(o.contains("v2 = if s.x != 0 { v9 } else { v10 };"), "{o}");
     }
 
     #[test]

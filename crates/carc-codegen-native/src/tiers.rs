@@ -1056,6 +1056,9 @@ fn nba_off() -> bool {
 }
 
 /// One-line summary for the log.
+/// Lane v10-arm2s: the cold arm twins built from the generator's merged form.
+static COLD2S: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub(crate) fn describe(st: &Stats) -> String {
     format!(
         "{} cluster twins of {} clusters ({} hot: slow sequence only), {} callee twins, {} dirty-walk twins, {} clocked-run twins, {} guards folded",
@@ -1085,6 +1088,7 @@ pub(crate) fn describe(st: &Stats) -> String {
         st.nba_ccm_twins, st.nba_init, st.nbp_sites
     ) + &format!("; {} arm unit blocks outlined", st.carm_blocks)
         + &format!("; {} cold arm twins inlined into crun", st.arm_inlined)
+        + &format!("; {} cold arm twins in the merged two-state form", COLD2S.load(std::sync::atomic::Ordering::Relaxed))
         + &format!("; {}", crate::tiers_arm::describe())
         + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
@@ -2033,6 +2037,12 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         src
     };
     let plan = PLAN.with(|p| p.borrow_mut().take());
+    // lane v10-arm2s: the merged cold forms of the outlined clocked arms (`tiers_cold.rs`) leave the source here, whatever the plan
+    let (cold_src, cold_arms) = match crate::tiers_cold::split(src) {
+        Some((t, m)) => (Some(t), m),
+        None => (None, HashMap::new()),
+    };
+    let src = cold_src.as_deref().unwrap_or(src);
     let Some(plan) = plan else {
         return (src.to_string(), st);
     };
@@ -2068,6 +2078,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         out: &mut Vec<String>,
         folded: &mut usize,
         depth: usize,
+        cold: &HashMap<String, String>,
     ) -> String {
         let cs = calls(t);
         let mut r = String::with_capacity(t.len());
@@ -2084,12 +2095,27 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                 let res = by_name.get(nm).and_then(|it| {
                     let orig = &src[it.start..it.end];
                     let body = subst(orig, plan);
-                    let body = rewire(&body, by_name, src, plan, memo, out, folded, depth + 1);
+                    let body = rewire(&body, by_name, src, plan, memo, out, folded, depth + 1, cold);
                     let body = fold(&body, folded);
                     let body = if can_x(&body) {
                         body
                     } else {
                         nb_fold(&body, plan, false, folded)
+                    };
+                    // lane v10-arm2s: a cold outlined arm (the X-free branch after the folding) takes the generator's merged form
+                    let body = match cold.get(&format!("{nm}_c")) {
+                        Some(c) if body != *orig && !can_x(&body) => {
+                            let c = subst(c, plan);
+                            let c = rewire(&c, by_name, src, plan, memo, out, folded, depth + 1, cold);
+                            let c = fold(&c, folded);
+                            if can_x(&c) {
+                                body
+                            } else {
+                                COLD2S.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                rename_head(&nb_fold(&c, plan, false, folded), &format!("{nm}_c"), nm)
+                            }
+                        }
+                        _ => body,
                     };
                     if body == *orig || can_x(&body) {
                         // a hot clocked arm: the per-unit exact twin of `tiers_arm.rs` (from the ORIGINAL text: the cold constants
@@ -2149,6 +2175,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             &mut twin_text,
             &mut folded,
             0,
+            &cold_arms,
         );
         let body = fold(&body, &mut folded);
         // a cluster that is one function of per-unit dual wrappers (no `dc<N>_x`) is hot while a wrapper keeps its guard
@@ -2304,6 +2331,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     &mut twin_text,
                     &mut folded,
                     0,
+                    &cold_arms,
                 );
                 let t = fold(&t, &mut folded);
                 let t = if can_x(&t) {

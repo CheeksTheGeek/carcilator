@@ -1957,6 +1957,10 @@ fn flush_seg(run: &mut String, commit: &mut String, fw_set: &mut String, words: 
 /// The bits a variable's change sets: (array, word) -> mask.
 type MarkParts = BTreeMap<(&'static str, usize), u64>;
 
+/// A unit of a cold clocked arm (lane v10-arm2s): its text without the marks (copy-in, snapshots, fast body) and its outputs as
+/// (changed test, marks of a change).
+type ColdUnit = (String, Vec<(String, MarkParts)>);
+
 /// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
 const CRUN_ARM_OUTLINE: usize = 4096;
 
@@ -13739,6 +13743,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let mut open_seg: Option<usize> = None;
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
+    // lane v10-arm2s (tiers only): per dispatch bit, (every unit has a cold text, the units' text, the outputs)
+    let mut arm_cold: HashMap<usize, (bool, String, Vec<(String, MarkParts)>)> = HashMap::new();
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     // lane v9-crun: per dispatch bit, whether every unit of the arm has an X-free branch, how many, the union of their guard tests and
     // the X-free branches in order (`CARC_NO_XARM_BIT=1` leaves the per-unit guards alone)
@@ -13939,10 +13945,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let i = &insts[&u.inst];
             // Blocking (and direct) stores of the unit that comb steps read set their dirty bits. Built twice for a unit whose
             // arm has an X-free branch (`fastv`: the snapshots and compares of the two-state arm, lane v9-crun).
-            let mk_wrap = |fastv: bool| -> (String, String) {
+            let mk_wrap = |fastv: bool| -> (String, String, Option<Vec<(String, MarkParts)>>) {
                 wrap_fast.set(fastv);
                 let mut wrap_pre = String::new();
                 let mut wrap_post = String::new();
+                // (lane v10-arm2s) the outputs as (changed test, marks) when the unit's whole post is the plain per-output compare:
+                // the cold arm of tier S merges them over the arm's units
+                let mut simple = cl_bf && std::env::var_os("CARC_PROF_UNITS").is_none();
                 // the scalar outputs of the unit with their marks (branch-free case), for `wrap_any`
                 let mut wrap_vars: Vec<(usize, MarkParts)> = Vec::new();
                 if dirty_readers.is_some()
@@ -13955,6 +13964,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                             continue;
                         }
                         if is_arr(*v) {
+                            simple = false;
                             let _ = write!(wrap_post, " {m}");
                         } else if cl_bf {
                             // an output in one of the unit's blocks is compared with its block
@@ -13966,6 +13976,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 });
                             if !blocked {
                                 wrap_pre.push_str(&wrap_snap(*v));
+                            } else {
+                                simple = false;
                             }
                             wrap_vars.push((*v, marks_parts(*v, None)));
                         } else {
@@ -14085,10 +14097,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         }
                     }
                 }
+                let outs = simple.then(|| {
+                    wrap_vars
+                        .iter()
+                        .map(|(v, parts)| (wrap_ne(*v), parts.clone()))
+                        .collect::<Vec<_>>()
+                });
                 wrap_fast.set(false);
-                (wrap_pre, wrap_post)
+                (wrap_pre, wrap_post, outs)
             };
-            let (wrap_pre, wrap_post) = mk_wrap(false);
+            let (wrap_pre, wrap_post, _) = mk_wrap(false);
             let inner = if wrap_pre.is_empty() && wrap_post.is_empty() {
                 call(u)
             } else {
@@ -14169,7 +14187,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             // value planes snapshotted and compared, no unknown plane read). Otherwise the arm runs as before.
             let xarm = xarm_fast(&ukey, u.inst == top, gd && inner == plain_inner).map(
                 |(tests, nbv, body)| {
-                    let (fpre, fpost) = mk_wrap(true);
+                    let (fpre, fpost, fouts) = mk_wrap(true);
                     // (`CARC_XSPEC_STATS`: the runs of the X-free branch count as fast runs of the unit, the wrapper counts the others)
                     let hit = if std::env::var_os("CARC_XSPEC_STATS").is_some() {
                         format!("carcilator_rt::native::quad::xs_hit({}, false); ", ukey.1)
@@ -14180,10 +14198,22 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         "{{ {hit}{fpre}'ux{}_{}: {{\n{body}}} {fpost} }}",
                         ukey.0, ukey.1
                     );
-                    (tests, nbv, fast_inner)
+                    // the unit without its marks, for the merged cold arm (lane v10-arm2s)
+                    let cold = fouts.map(|o| {
+                        (
+                            format!("{hit}{fpre}'ux{}_{}: {{\n{body}}} ", ukey.0, ukey.1),
+                            o,
+                        )
+                    });
+                    (tests, nbv, fast_inner, cold)
                 },
             );
-            type XArm = (Vec<(Option<usize>, String, bool)>, BTreeSet<usize>, String);
+            type XArm = (
+                Vec<(Option<usize>, String, bool)>,
+                BTreeSet<usize>,
+                String,
+                Option<ColdUnit>,
+            );
             let mut pending_arm: Option<(usize, String, String, Option<XArm>)> = None;
             let mut ucopy_vs: Vec<(String, usize)> = Vec::new();
             if gd {
@@ -14379,7 +14409,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             if let Some((b, pre, inner, xarm)) = pending_arm.take() {
                 // the X-free branch: the guard also tests the bitmap bits of the shadows the unit copies in and stores into (`nb`,
                 // `xb`), so the copy-in is the value plane alone and the shadow-X check of a store is gone
-                let xtext = xarm.and_then(|(mut tests, nbv, fast_inner)| {
+                let mut cold_piece: Option<ColdUnit> = None;
+                let xtext = xarm.and_then(|(mut tests, nbv, fast_inner, cold)| {
                     let mut nbits: BTreeMap<usize, u8> = BTreeMap::new();
                     let mut nb_vars: BTreeSet<usize> = nbv.clone();
                     let mut ucopy_f = String::new();
@@ -14426,6 +14457,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     } else {
                         inner.clone()
                     };
+                    // (the merged cold arm needs the unit's own text only: no inline array commit, no wrapper text before it)
+                    cold_piece = cold
+                        .filter(|_| uinline.is_empty())
+                        .map(|(t, o)| (format!("{ucopy_f}{t}"), o));
                     Some((
                         format!(
                             "if {guard} {{ {ucopy}{slow}{uinline} }} else {{ {ucopy_f}{fast_inner}{uinline} }}"
@@ -14434,6 +14469,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         format!("{ucopy_f}{fast_inner}{uinline}"),
                     ))
                 });
+                if crate::tiers::active() && crate::tiers_cold::on() {
+                    let e = arm_cold.entry(b).or_insert((true, String::new(), Vec::new()));
+                    match cold_piece {
+                        Some((t, o)) if xtext.is_some() && pre.is_empty() => {
+                            e.1.push_str(&t);
+                            e.2.extend(o);
+                        }
+                        _ => e.0 = false,
+                    }
+                }
                 // (the arm of the whole bit has its own guard when every unit of the bit has an X-free branch: `arm_bit_guard`)
                 let ent = arm_fast
                     .entry(b)
@@ -14694,6 +14739,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         "#[allow(unused_variables)]\n#[inline(never)]\nfn cra{w}_{b}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{t}\n}}\n\n"
                     );
                     functions += 1;
+                    // lane v10-arm2s: the cold form of the arm, for the tier pass (`tiers_cold.rs`)
+                    if crate::tiers::active()
+                        && crate::tiers_cold::on()
+                        && let Some((true, units, outs)) = arm_cold.get(&(w * 64 + b))
+                        && !outs.is_empty()
+                    {
+                        code.push_str(&crate::tiers_cold::arm_fn(w, b, &tdi.to_string(), units, outs));
+                    }
                     let _ = writeln!(arms, "            {b} => {{ cra{w}_{b}(s, k); }}");
                 } else {
                     let _ = writeln!(arms, "            {b} => {{ {t} }}");

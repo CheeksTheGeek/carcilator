@@ -7,18 +7,17 @@
 //! that exists next to tier G and shares its state, dirty marks and NBA machinery.
 //!
 //! The X region (`xres::is_x_region`, or `CARC_TIER_REGION=allcold|allhot|rand:<seed>` for the tests) splits the
-//! variables into *hot* (may hold an unknown bit in steady state) and *cold*. The one invariant of tier S: **every cold
-//! variable is X-free while S code runs**. The bitmap `xb` stays exact in BOTH tiers (every store of an unknown plane
-//! goes through `xbp`/`xflip`), so:
+//! variables into *hot* (may hold an unknown bit in steady state) and *cold*. The bitmap `xb` stays exact in BOTH tiers (every
+//! store of an unknown plane goes through `xbp`/`xflip`), and tier S's invariant is **per twin** (lane v10-local, no global deopt):
 //!
 //! * the G -> S test is `xb | nb` AND the cold mask == 0 (`tier_try`);
-//! * a cold variable gaining an unknown bit is the one `xflip(.., on = true)` of a cold bit: `xflip` (cold code, no cost
-//!   to anybody) sets `s.tdeopt` when it happens in tier S. This is the design's "store check" for every route in
-//!   section 4 (hot cluster store, NBA commit through `ccm`, external writers: testbench port writes, dynamic processes,
-//!   DPI, `$deposit`, force): they all end in `xbp`;
-//! * every S walker tests `s.tdeopt` after each cluster / arm and returns; its caller (the dispatch inserted at every
-//!   call site) switches to tier G and continues the same walk with the SAME dirty marks, so the storing cluster
-//!   completes (exact plane code) and its readers, marked dirty by the store, run in tier G.
+//! * a twin's constants assume a set of cold bits clear (recorded while the twin is made: `subst`, `subst_nb`, `mask_fold`,
+//!   `drop_cold_nx`, callee twins merged). The twin is a dispatch entity; `xflip` (every change of `xb`) and `nbp` (every change of
+//!   a shadow-X bit of a cold target) call `tt_set`, which counts the tainted bits (`xb | nb`) of every entity that depends on
+//!   the bit and keeps the mask `s.tdk` (counter != 0). The dispatch at every cluster / arm / commit / initialisation is one bit
+//!   test: a demoted twin runs tier G's text (exact for any state), a promoted one its constants;
+//! * transitive demotion is free (tier G's text taints what it writes), re-promotion is the counter returning to 0;
+//! * the hot twins of `tiers_hot` / `tiers_arm` depend on every cold bit (`s.tdc0`, the number of tainted bits).
 //!
 //! A cold twin is the tier G function with the guards of cold bits made constants (`s.xb[W]` of a word with no hot bit
 //! is `0u8`, `s.cx[K]` of a counter whose set has no hot bit is `0u8`, `xbc(s, B)` of a cold bit is `false`: all
@@ -27,7 +26,7 @@
 //! variable keeps its (non-constant) guard; the classification only shows in what folds away.
 //!
 //! The twins are made by a text pass over the finished source (like `ceil.rs`), the state fields, the runtime
-//! (`tier_pick`, `tier_try`, `tier_on`, `tier_deopt`, the fuzzer `CARC_TIER_FUZZ`) and the `xflip` hook by the generator.
+//! (`tier_pick`, `tier_try`, `tt_set`, `tier_verify`, the fuzzer `CARC_TIER_FUZZ`) and the `xflip` hook by the generator.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -66,7 +65,6 @@ pub(crate) struct Plan {
     /// Variables wider than a quad (their planes are limb arrays).
     pub(crate) wide: HashSet<u32>,
 }
-
 
 /// Lane v10-local: the cold bits a twin's constants depend on. A twin is valid exactly while all of them are clear
 /// (`xb | nb`); the run-time counter `s.tdc[id]` of its dispatch id counts the tainted ones (`docs/spikes/v10-local.md`).
@@ -200,8 +198,11 @@ impl Plan {
         if let Some(set) = self.cx_sets.get(k) {
             rec_bits(
                 self,
-                set.iter()
-                    .flat_map(|(byte, m)| (0..8).filter(move |i| m & (1u8 << i) != 0).map(move |i| byte * 8 + i)),
+                set.iter().flat_map(|(byte, m)| {
+                    (0..8)
+                        .filter(move |i| m & (1u8 << i) != 0)
+                        .map(move |i| byte * 8 + i)
+                }),
             );
         }
     }
@@ -1043,7 +1044,10 @@ pub(crate) fn describe(st: &Stats) -> String {
         "; NBA: {} commit twins, shadow init folded {}, {} checked nb_put sites",
         st.nba_ccm_twins, st.nba_init, st.nbp_sites
     ) + &format!("; {} arm unit blocks outlined", st.carm_blocks)
-        + &format!("; local demotion: {} dispatch ids, {} (bit, id) dependencies", st.dep_ids, st.dep_pairs)
+        + &format!(
+            "; local demotion: {} dispatch ids, {} (bit, id) dependencies",
+            st.dep_ids, st.dep_pairs
+        )
         + &format!("; {}", crate::tiers_arm::describe())
         + &format!("; not twinned: [{}]", crate::tiers_hot::why_line())
 }
@@ -2017,7 +2021,12 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     });
     let by_name: HashMap<&str, &Item> = its.iter().map(|i| (i.name.as_str(), i)).collect();
     // lane v10-local: the dispatch entities (clusters keep their number)
-    let mut deps_tab = Deps::new(its.iter().filter_map(|i| num_of(&i.name, "dc")).max().unwrap_or(0));
+    let mut deps_tab = Deps::new(
+        its.iter()
+            .filter_map(|i| num_of(&i.name, "dc"))
+            .max()
+            .unwrap_or(0),
+    );
     let text = |it: &Item| &src[it.start..it.end];
     let fuzz = fuzz_seed().is_some();
 
@@ -2216,7 +2225,11 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
                     let _ = write!(
                         out,
                         "{{ if {}{} {{ {}DT{w}[{idx}](s, k); }} else {{ DT{w}_t[{idx}](s, k); }} }}",
-                        if w < ENTCAP / 64 { format!("(s.tdk[{w}] >> ({} & 63)) & 1 != 0", &t[i + 1..e - 1]) } else { "s.tdc0 != 0".to_string() },
+                        if w < ENTCAP / 64 {
+                            format!("(s.tdk[{w}] >> ({} & 63)) & 1 != 0", &t[i + 1..e - 1])
+                        } else {
+                            "s.tdc0 != 0".to_string()
+                        },
                         fz_dem(fuzz),
                         cnt_dem(),
                         idx = &t[i + 1..e - 1]
@@ -2509,12 +2522,20 @@ fn dem_cond(d: Dem) -> String {
 
 /// `CARC_TIER_STATS` at generation time: the demoted dispatches are counted (`s.tdn`); off, the dispatch carries no counter.
 fn cnt_dem() -> &'static str {
-    if std::env::var_os("CARC_TIER_STATS").is_some() { "s.tdn += 1; " } else { "" }
+    if std::env::var_os("CARC_TIER_STATS").is_some() {
+        "s.tdn += 1; "
+    } else {
+        ""
+    }
 }
 
 /// The same for the commit and the shadow initialisation (`s.tdm`, counted only while tier S runs).
 fn cnt_dem2() -> &'static str {
-    if std::env::var_os("CARC_TIER_STATS").is_some() { "if s.tier_s { s.tdm += 1; } " } else { "" }
+    if std::env::var_os("CARC_TIER_STATS").is_some() {
+        "if s.tier_s { s.tdm += 1; } "
+    } else {
+        ""
+    }
 }
 
 /// The fuzzer's forced demotion of a twin at its dispatch (generation-time `CARC_TIER_FUZZ`): tier G's text is always valid.
@@ -2547,16 +2568,14 @@ fn dep_statics(nbits: usize, deps: &Deps) -> String {
     for c in &deps.any_clusters {
         hot0[c >> 6] |= 1u64 << (c & 63);
     }
-    let join = |v: &[u32]| {
-        v.iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(",")
-    };
+    let join = |v: &[u32]| v.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     format!(
         "static TDE: usize = {tde};\nstatic HOT0M: [u64; {}] = [{}];\nstatic DEPO: [u32; {}] = [{}];\nstatic DEPL: [u32; {}] = [{}];\n",
         hot0.len(),
-        hot0.iter().map(|w| format!("{w:#x}")).collect::<Vec<_>>().join(","),
+        hot0.iter()
+            .map(|w| format!("{w:#x}"))
+            .collect::<Vec<_>>()
+            .join(","),
         offs.len(),
         join(&offs),
         list.len(),
@@ -2839,14 +2858,29 @@ pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {
         let (t, st) = rewrite(src);
         assert_eq!(st.cluster_twins, 3, "{t}");
         // the entities of the clusters are their numbers: dc0 -> 0, dc1 -> 1, dc2 -> 2
-        assert!(t.contains("if s.tdk[0] & 0x1u64 != 0 { dc0(s, k); }"), "{t}");
-        assert!(t.contains("if s.tdk[0] & 0x2u64 != 0 { dc1(s, k); }"), "{t}");
-        assert!(t.contains("if s.tdk[0] & 0x4u64 != 0 { dc2(s, k); }"), "{t}");
+        assert!(
+            t.contains("if s.tdk[0] & 0x1u64 != 0 { dc0(s, k); }"),
+            "{t}"
+        );
+        assert!(
+            t.contains("if s.tdk[0] & 0x2u64 != 0 { dc1(s, k); }"),
+            "{t}"
+        );
+        assert!(
+            t.contains("if s.tdk[0] & 0x4u64 != 0 { dc2(s, k); }"),
+            "{t}"
+        );
         assert!(t.contains("dc3(s, k); }"), "{t}");
         let list = |name: &str| -> Vec<u32> {
-            let l = t.lines().find(|l| l.starts_with(&format!("static {name}:"))).unwrap();
+            let l = t
+                .lines()
+                .find(|l| l.starts_with(&format!("static {name}:")))
+                .unwrap();
             let body = l.split("= [").nth(1).unwrap().trim_end_matches("];");
-            body.split(',').filter(|x| !x.is_empty()).map(|x| x.parse().unwrap()).collect()
+            body.split(',')
+                .filter(|x| !x.is_empty())
+                .map(|x| x.parse().unwrap())
+                .collect()
         };
         let (offs, ids) = (list("DEPO"), list("DEPL"));
         let deps = |b: usize| -> Vec<u32> { ids[offs[b] as usize..offs[b + 1] as usize].to_vec() };

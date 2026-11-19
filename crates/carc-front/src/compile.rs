@@ -533,7 +533,11 @@ pub fn compile_with_filter(
         items.extend(
             strict
                 .into_iter()
-                .filter(|d| d.code == diag::UsedBeforeDeclared && is_type_like_use(d)),
+                .filter(|d| {
+                    // LRM 6.? / 26.5: an identifier shall be declared before its use; Verilator
+                    // accepts a value used early, so `--verilator-compat` keeps that leniency.
+                    d.code == diag::UsedBeforeDeclared && (policy.lrm_strict || is_type_like_use(d))
+                }),
         );
     }
     if !kept.is_empty() {

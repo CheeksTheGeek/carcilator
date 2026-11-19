@@ -102,13 +102,22 @@ impl DiagRouter {
         // (V3LinkParse.cpp:407-413, t_foreach_const); the default follows the LRM.
         if policy.lrm_strict
             && (d.code == diag::RefArgAutomaticFunc
-                || d.code == diag::ConstEvalFunctionIdentifiersMustBeLocal)
+                || d.code == diag::ConstEvalFunctionIdentifiersMustBeLocal
+                // LRM 10.9.2: every member of a keyed structure pattern shall be covered
+                || d.code == diag::AssignmentPatternNoMember
+                // LRM 23.3.3.2: only a net can connect to an inout port
+                || d.code == diag::InOutVarPortConn)
         {
             return Some(Routed {
                 severity: Severity::Error,
                 code: None,
                 message: d.message.clone(),
             });
+        }
+        // LRM 22.11: a pragma_name the implementation does not recognise has no effect on the
+        // source; Verilator reports BADSTDPRAGMA. `--verilator-compat` keeps the report.
+        if policy.lrm_strict && d.code == diag::UnknownPragma {
+            return None;
         }
         if let Some(routed) = crate::slang_reword::route(d) {
             return routed;

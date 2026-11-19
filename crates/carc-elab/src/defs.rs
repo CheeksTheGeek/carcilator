@@ -194,6 +194,8 @@ pub(crate) struct DefInfo<'d> {
     /// The definition's time unit as a power of ten of seconds (the IR default, 1ps, when the
     /// body has no `timescale`/`timeunit`).
     pub time_exp: i8,
+    /// The definition's time precision as a power of ten of seconds (default 1ps like `time_exp`).
+    pub time_prec: i8,
     /// Variable by its name with generate prefix.
     pub var_by_name: HashMap<String, VarId>,
     pub clocking: Vec<ClockInfo<'d>>,
@@ -1140,6 +1142,7 @@ impl<'d> P1<'d> {
                     ifaces: Vec::new(),
                     iface_var_of: HashMap::new(),
                     time_exp: TimeUnit::PS.0,
+                    time_prec: TimeUnit::PS.0,
                     var_by_name: HashMap::new(),
                     clocking: Vec::new(),
                     clk_item_of: HashMap::new(),
@@ -1293,6 +1296,7 @@ impl<'d> P1<'d> {
             d.time_unit = TimeUnit(time_exp(ts.base.unit, ts.base.magnitude));
             self.infos[di].time_exp = d.time_unit.0;
             d.time_precision = TimeUnit(time_exp(ts.precision.unit, ts.precision.magnitude));
+            self.infos[di].time_prec = d.time_precision.0;
         }
         // `--timescale-override` replaces what the definition says (V3LinkLevel.cpp:132).
         let (ou, op) = self.mode.time_override;
@@ -1303,6 +1307,7 @@ impl<'d> P1<'d> {
         }
         if let Some(pr) = op {
             self.out.defs[carc_ir::id::<DefId>(di)].time_precision = TimeUnit(pr);
+            self.infos[di].time_prec = pr;
         }
         let did: DefId = carc_ir::id(di);
         if std::env::var_os("CARC_SPEC_DEBUG").is_some() {

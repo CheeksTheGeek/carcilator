@@ -247,6 +247,31 @@ impl<'a, 'd> Cx<'a, 'd> {
             None => (String::new(), 0),
         }
     }
+    /// Record `%Error-<code>` (an LRM rule slang does not check) at `span`.
+    pub(crate) fn lrm_error(&mut self, span: SourceSpan, code: &'static str, what: &str) {
+        let (file, line, col) = match self.design.session().resolve_location(span.start) {
+            Some(l) => (
+                carc_front::compile::display_name(&l.file),
+                l.line as u32,
+                l.column as u32,
+            ),
+            None => (String::new(), 0, 0),
+        };
+        self.msgs.push(Msg {
+            file,
+            line,
+            col,
+            text: what.to_string(),
+            diag: Some(Box::new(crate::DiagInfo {
+                error: true,
+                code,
+                len: 1,
+                inst: String::new(),
+                other: None,
+            })),
+        });
+    }
+
     /// Record `%Error-UNSUPPORTED` at `span`.
     pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
         let (file, line, col) = match self.design.session().resolve_location(span.start) {
@@ -674,6 +699,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let v = self.expr(e);
         self.wild = false;
         v
+    }
+
+    /// An LRM rule slang does not check: `%Error-<code>: <what>` at `span`.
+    pub(crate) fn lrm_error(&mut self, span: SourceSpan, code: &'static str, what: &str) {
+        self.cx.lrm_error(span, code, what);
     }
 
     pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {

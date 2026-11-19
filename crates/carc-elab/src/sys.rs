@@ -606,6 +606,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let v = self.inferred_disable();
                 self.fit(v, ty)
             }
+            // 20.4.1: `$timeunit` / `$timeprecision` are the power of ten (in seconds) of the unit
+            // or precision of the scope of the call, or of the named module.
+            "$timeunit" | "$timeprecision" => {
+                let unit = name == "$timeunit";
+                let ts = args.first().and_then(|a| {
+                    let sym = a.arbitrary_symbol().or_else(|| a.referenced_symbol())?;
+                    let d = sym.instance_definition()?;
+                    d.definition_time_scale()
+                });
+                let exp = match (args.first(), ts) {
+                    (Some(_), Some(ts)) => {
+                        let t = if unit { ts.base } else { ts.precision };
+                        i64::from(crate::defs::time_exp(t.unit, t.magnitude))
+                    }
+                    (Some(_), None) => {
+                        self.unsup(sp, "$timeunit of a scope without a timescale");
+                        return self.poison(ty);
+                    }
+                    (None, _) if unit => i64::from(self.cx.info().time_exp),
+                    (None, _) => i64::from(self.cx.info().time_prec),
+                };
+                let v = self.b.sint(32, exp);
+                self.fit(v, ty)
+            }
             "$time" => self.sys_emit(ty, SysFn::Time, vec![]),
             "$stime" => self.sys_emit(ty, SysFn::STime, vec![]),
             "$realtime" => self.sys_emit(ty, SysFn::RealTime, vec![]),

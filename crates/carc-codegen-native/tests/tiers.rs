@@ -537,8 +537,10 @@ fn auto_form(counts: &[(usize, (u64, u64))], pct: Option<&str>) -> String {
         std::env::remove_var("CARC_TIER_HOT");
         std::env::set_var("CARC_TIER_HOTSEL", pct.unwrap_or("80"));
     }
-    let mut rec = carc_codegen_native::XRegion::default();
-    rec.clusters = counts.iter().copied().collect();
+    let rec = carc_codegen_native::XRegion {
+        clusters: counts.iter().copied().collect(),
+        ..Default::default()
+    };
     carc_codegen_native::set_xregion(Some(rec));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/tiers_mid_cluster.sv");
     let d = elaborate(&path, true);

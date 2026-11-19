@@ -501,6 +501,18 @@ V\t3\t4\ttb.half\t*\n";
         assert_eq!(XRegion::parse(&t).unwrap(), r);
     }
 
+    /// Lane v10-hotsel: `C` records (cluster, fast unit runs, slow unit runs) are read and written back; `W` / `E` records are skipped.
+    #[test]
+    fn cluster_run_counts_round_trip() {
+        let text = format!("{FILE}C\t3\t10\t90\nC\t3\t1\t1\nC\t7\t0\t5\nW\t3\t4\t4\nE\t0\t9\t9\n");
+        let r = XRegion::parse(&text).unwrap();
+        assert_eq!(r.clusters.len(), 2);
+        assert_eq!(r.clusters[&3], (11, 91), "records of one cluster add up");
+        assert_eq!(r.clusters[&7], (0, 5));
+        assert_eq!(XRegion::parse(&r.to_text()).unwrap(), r);
+        assert!(XRegion::parse(&format!("{FILE}C\t3\tx\t1\n")).is_err());
+    }
+
     #[test]
     fn membership_follows_the_window_and_unknown_names_count_as_x() {
         let r = XRegion::parse(FILE).unwrap();

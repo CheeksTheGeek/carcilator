@@ -511,7 +511,7 @@ mod tests {
             if hot[w[0]] {
                 assert!(len <= 4, "{s:?}");
             } else {
-                assert!(len <= 20 && len >= 8, "{s:?}");
+                assert!((8..=20).contains(&len), "{s:?}");
             }
         }
     }

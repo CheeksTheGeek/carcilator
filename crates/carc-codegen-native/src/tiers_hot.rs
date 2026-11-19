@@ -258,7 +258,8 @@ fn strip_unk_forms(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> S
             // only the `nz` recompute of this bit: `let nz = ..plane_nz(..); xbp(s, B, nz);`
             let tag = format!("xbp(s, {bit}, nz);");
             // (or what the `nz` strip left of it: an empty block)
-            let recompute = blk.contains("plane_nz(") && blk.contains(&tag) && !blk.contains("else");
+            let recompute =
+                blk.contains("plane_nz(") && blk.contains(&tag) && !blk.contains("else");
             if !recompute && !blk.trim().is_empty() {
                 continue;
             }
@@ -1366,7 +1367,10 @@ mod tests {
         let r2 = strip_unk_forms(emptied, &|b| !hot(b), &mut n);
         assert!(!r2.contains("xbp") && !r2.contains("else"), "{r2}");
         assert!(!r.contains("xbp(s, 7"), "{r}");
-        assert!(r.contains("xbp(s, 9, true)") && r.contains("xbp(s, 9, nz)"), "{r}");
+        assert!(
+            r.contains("xbp(s, 9, true)") && r.contains("xbp(s, 9, nz)"),
+            "{r}"
+        );
         assert_eq!(r.matches("let unk").count(), 3, "{r}");
     }
 

@@ -181,17 +181,13 @@ pub(crate) fn clus_hot(
             Box::new(crate::xres::is_x_region)
         }
     };
-    Some(
-        steps
-            .iter()
-            .map(|vs| vs.iter().any(|v| hot(*v)))
-            .collect(),
-    )
+    Some(steps.iter().map(|vs| vs.iter().any(|v| hot(*v))).collect())
 }
 
 /// The random region of the fuzzer (`rand:<seed>`): about 35 % of the variables.
 fn rand_hot(seed: u64, v: usize) -> bool {
-    let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x ^= x >> 31;
     x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^= x >> 29;

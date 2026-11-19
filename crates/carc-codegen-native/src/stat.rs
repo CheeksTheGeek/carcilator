@@ -6719,18 +6719,24 @@ fn plan_with(
             } else {
                 // lane v10-foot (`CARC_TIERS` with an X region): the steps that read or write a variable of the region are the hot
                 // ones; the activity order keeps them apart from the cold ones and the cluster cut never mixes them (`tier_clus`)
-                let hot_step: Option<Vec<bool>> = crate::tiers::clus_hot(ios.len(), &|i| {
-                    ios[i]
-                        .0
-                        .iter()
-                        .chain(ios[i].1.iter())
-                        .filter_map(|x| x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()))
-                        .collect()
-                }, &|v| {
-                    d.defs[top_def].vars[carc_ir::VarId::new(v)]
-                        .name
-                        .to_string()
-                });
+                let hot_step: Option<Vec<bool>> = crate::tiers::clus_hot(
+                    ios.len(),
+                    &|i| {
+                        ios[i]
+                            .0
+                            .iter()
+                            .chain(ios[i].1.iter())
+                            .filter_map(|x| {
+                                x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+                            })
+                            .collect()
+                    },
+                    &|v| {
+                        d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                            .name
+                            .to_string()
+                    },
+                );
                 let class: Vec<u32> = match &hot_step {
                     Some(h) => class
                         .iter()

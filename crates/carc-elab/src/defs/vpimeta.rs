@@ -49,6 +49,9 @@ pub(super) const VPI_IMMEDIATE_ASSUME: i32 = 694;
 pub(super) const VPI_IMMEDIATE_COVER: i32 = 695;
 pub(super) const VPI_IS_COVER_SEQUENCE: i32 = 659;
 pub(super) const VPI_ASSERTION: i32 = 744;
+const VPI_EXPR_REL: i32 = 102;
+const VPI_IS_DEFERRED: i32 = 657;
+const VPI_IS_FINAL: i32 = 670;
 pub(super) const VPI_INTERFACE_TF_DECL: i32 = 607;
 pub(super) const VPI_ACCESS_TYPE: i32 = 604;
 pub(super) const VPI_FORK_JOIN_ACC: i32 = 1;
@@ -366,10 +369,15 @@ impl<'d> P1<'d> {
         prefix: &str,
         name: Option<String>,
         st: &sv_lang::Statement<'d>,
+        body: SSym<'d>,
     ) {
         use sv_lang::AssertionKind as A;
         let concurrent = st.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion;
-        let Some(kind) = st.assertion_kind() else {
+        let Some(kind) = (if concurrent {
+            st.assertion_kind()
+        } else {
+            st.immediate_assertion_kind()
+        }) else {
             return;
         };
         let ty = match (concurrent, kind) {
@@ -407,6 +415,28 @@ impl<'d> P1<'d> {
             .resolve_location(st.source_range().start)
             .map(|l| (l.line as u32, l.column as u32));
         let o = self.vpi_push(o);
+        // 37.55: an immediate assertion has its expression and the deferred / final flags.
+        if !concurrent {
+            let mut frag = Frag::new();
+            if let Some(c) = st
+                .as_sem_node()
+                .children()
+                .first()
+                .and_then(|n| n.as_expression())
+            {
+                let root = ExprBuilder {
+                    frag: &mut frag,
+                    body,
+                }
+                .expr(c);
+                frag.objs[0].rels.push((VPI_EXPR_REL, root));
+            }
+            let fin = st.is_final_assertion().unwrap_or(false);
+            let deferred = st.is_deferred_assertion().unwrap_or(false) || fin;
+            frag.objs[0].ints.push((VPI_IS_DEFERRED, i32::from(deferred)));
+            frag.objs[0].ints.push((VPI_IS_FINAL, i32::from(fin)));
+            frag.merge(&mut self.out.vpi.objs, o, prefix);
+        }
         if let Some(at) = at {
             self.infos[di].vpi_assert.insert(at, o);
         }
@@ -770,7 +800,7 @@ impl<'d> P1<'d> {
                             )
                         });
                     if member && let Some(a) = m.body().and_then(|b| find_assertion(&b)) {
-                        self.vpi_assertion(di, prefix, label.take(), &a);
+                        self.vpi_assertion(di, prefix, label.take(), &a, body);
                     }
                     label = None;
                 }
@@ -933,9 +963,55 @@ impl<'d> P1<'d> {
                         YK::NetType => VPI_NETTYPE_DECL,
                         _ => VPI_CLASS_DEFN,
                     };
+                    // The formals of a property or sequence declaration, in declaration order
+                    // (37.51 detail 1, 37.53 detail 1).
+                    let mut formals: Vec<u32> = Vec::new();
+                    if matches!(m.kind(), YK::Property | YK::Sequence) {
+                        let is_prop = m.kind() == YK::Property;
+                        let ports: Vec<_> = if is_prop {
+                            m.property_ports().collect()
+                        } else {
+                            m.sequence_ports().collect()
+                        };
+                        for fp in ports {
+                            // 37.51 detail 5, 37.53 detail 4: no direction unless a local variable.
+                            let dir = if fp.assertion_port_is_local_var() {
+                                match fp.assertion_port_direction() {
+                                    Some(D::Out) => 2,
+                                    Some(D::InOut) => 3,
+                                    _ => 1,
+                                }
+                            } else {
+                                5
+                            };
+                            let mut fo = VpiObj {
+                                ty: if is_prop { 699 } else { 679 },
+                                name: Some(fp.name().to_string()),
+                                ints: vec![(VPI_DIRECTION, dir)],
+                                ..VpiObj::default()
+                            };
+                            // The typespec is NULL for an untyped formal (detail 3 / 2).
+                            if let Some(t) = fp.declared_type()
+                                && !t.is_untyped_type()
+                            {
+                                let ts = self.vpi_ts(t);
+                                fo.rels.push((VPI_TYPESPEC, ts));
+                            }
+                            formals.push(self.vpi_push(fo));
+                        }
+                    }
+                    let formal_iter = match m.kind() {
+                        YK::Property => 699,
+                        _ => 679,
+                    };
                     let o = self.vpi_push(VpiObj {
                         ty,
                         name: Some(name),
+                        iters: if formals.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![(formal_iter, formals)]
+                        },
                         ..VpiObj::default()
                     });
                     self.vpi_item(di, prefix, ty, o);

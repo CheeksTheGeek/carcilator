@@ -1,0 +1,13 @@
+PASS 37.55.immediate-assert-type
+PASS 37.55.immediate-assume-cover
+PASS 37.55.expression
+PASS 37.55.not-deferred
+PASS 37.55.deferred
+PASS 37.55.final
+PASS 37.55.expression-variable
+PASS 37.51.property-decl-name
+PASS 37.51.formal-names-order
+PASS 37.51.formal-direction
+PASS 37.51.untyped-formal-no-typespec
+PASS 37.51.typed-formal-typespec
+PASS 37.53.sequence-formals

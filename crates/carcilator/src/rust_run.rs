@@ -1395,6 +1395,7 @@ fn native_flow(
         workspace: ws_abs.clone(),
         ..report
     };
+    carc_codegen_native::note_design_bytes(crate::selfpgo::source_bytes(&ws_abs));
     let (target, _slot) = target_dir(&ws_abs);
     // The generator's plan and emitted text are freed by now, but the allocator keeps the pages and
     // they count against the cgroup while rustc runs (Vortex huge: 20 GB idle beside a 21 GB rustc,

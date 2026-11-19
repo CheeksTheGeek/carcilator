@@ -1235,14 +1235,112 @@ fn rustflags_with(existing: &str, emit_relocs: bool, ext_tsp: bool) -> String {
 /// Cargo profile used by [`build`].
 pub const PROFILE: &str = "release";
 
-/// `CARC_RUSTC_TOOLCHAIN=<rustup toolchain>` (for example `nightly-2026-11-17`): compile the generated designs, and the
-/// runtime pool that serves them, with that toolchain instead of the active one (lane v10-nightly). The carcilator binary
-/// itself is not affected.
+/// The nightly that generated designs are compiled with by default (lane v10-nightly2). The ONE place the pin lives; move it
+/// deliberately (docs/build.md, "Moving the pinned nightly"). `CARC_NIGHTLY_PIN=<toolchain>` overrides it for one run (tests,
+/// trying a newer nightly).
+pub const PINNED_NIGHTLY: &str = "nightly-2026-11-17";
+
+/// Generated source (bytes of `.rs`) above which the DEFAULT toolchain is stable, not the nightly (`CARC_NIGHTLY_MAX_BYTES`
+/// overrides; 0 = no limit). nightly-2026-11-17 compiled NVDLA's instrumented build several times slower than stable (one
+/// 5 MB crate: more than 114 minutes against about 25), so the very large designs keep stable until the pin moves
+/// (docs/spikes/v10-nightly2.md). An explicit `CARC_RUSTC_TOOLCHAIN` is never overridden.
+pub const NIGHTLY_MAX_BYTES: u64 = 128 << 20;
+
+static DESIGN_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Tell [`rustc_toolchain`] how large the generated design is. Call once, after generation and before the first build step.
+pub fn note_design_bytes(bytes: u64) {
+    DESIGN_BYTES.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What [`rustc_toolchain`] picks before the design size matters: `(toolchain, chosen_by_default)`.
+fn base_toolchain() -> &'static (Option<String>, bool) {
+    static CHOICE: std::sync::OnceLock<(Option<String>, bool)> = std::sync::OnceLock::new();
+    CHOICE.get_or_init(|| {
+        let var = std::env::var("CARC_RUSTC_TOOLCHAIN").ok();
+        match var.as_deref() {
+            Some("" | "stable") => (None, false),
+            Some(t) => (Some(t.to_string()), false),
+            None => {
+                let pin = std::env::var("CARC_NIGHTLY_PIN")
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| PINNED_NIGHTLY.to_string());
+                if nightly_usable(&pin) {
+                    (Some(pin), true)
+                } else {
+                    eprintln!(
+                        "%Warning: carcilator: toolchain {pin} (with the llvm-tools component) is not installed; building the design \
+                         with the stable toolchain (install it: rustup toolchain install {pin} --profile minimal && rustup component add \
+                         llvm-tools --toolchain {pin}; CARC_RUSTC_TOOLCHAIN=stable silences this)"
+                    );
+                    (None, false)
+                }
+            }
+        }
+    })
+}
+
+/// `CARC_RUSTC_TOOLCHAIN` unset: the [`PINNED_NIGHTLY`] when it is installed and has its own `llvm-profdata` and the design is
+/// below [`NIGHTLY_MAX_BYTES`], else stable (one warning when the nightly is missing). `stable` (or empty) forces the stable
+/// toolchain; any other value is a rustup toolchain used as given. The answer cannot change after [`note_design_bytes`], so the
+/// instrumented build, the profile build, the runtime pool and the design never disagree.
 #[must_use]
 pub fn rustc_toolchain() -> Option<String> {
-    std::env::var("CARC_RUSTC_TOOLCHAIN")
+    let (tc, by_default) = base_toolchain();
+    if *by_default {
+        let max = std::env::var("CARC_NIGHTLY_MAX_BYTES")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(NIGHTLY_MAX_BYTES);
+        let bytes = DESIGN_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+        if max > 0 && bytes != u64::MAX && bytes > max {
+            static WARN: std::sync::Once = std::sync::Once::new();
+            WARN.call_once(|| {
+                eprintln!(
+                    "carcilator: the generated design is {:.1} MB (> {:.1} MB): building it with the stable toolchain (CARC_RUSTC_TOOLCHAIN=<toolchain> or CARC_NIGHTLY_MAX_BYTES=0 overrides)",
+                    bytes as f64 / 1_048_576.0,
+                    max as f64 / 1_048_576.0
+                );
+            });
+            return None;
+        }
+    }
+    tc.clone()
+}
+
+/// Is `tc` a nightly rustup toolchain that runs and ships `llvm-profdata` (the self-profile needs the toolchain's own)?
+fn nightly_usable(tc: &str) -> bool {
+    let mut rc =
+        std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
+    rc.env("RUSTUP_TOOLCHAIN", tc);
+    let Some(v) = rc.arg("-vV").output().ok().filter(|o| o.status.success()) else {
+        return false;
+    };
+    let v = String::from_utf8_lossy(&v.stdout);
+    let Some(host) = v.lines().find_map(|l| l.strip_prefix("host: ")) else {
+        return false;
+    };
+    if !v
+        .lines()
+        .any(|l| l.starts_with("release:") && l.contains("nightly"))
+    {
+        return false; // e.g. RUSTC names a fixed compiler that ignores RUSTUP_TOOLCHAIN
+    }
+    let mut sr =
+        std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
+    sr.env("RUSTUP_TOOLCHAIN", tc);
+    sr.args(["--print", "sysroot"])
+        .output()
         .ok()
-        .filter(|v| !v.is_empty())
+        .filter(|o| o.status.success())
+        .is_some_and(|o| {
+            std::path::Path::new(String::from_utf8_lossy(&o.stdout).trim())
+                .join("lib/rustlib")
+                .join(host)
+                .join("bin/llvm-profdata")
+                .is_file()
+        })
 }
 
 /// Make a child `cargo`/`rustc` command use [`rustc_toolchain`] (through `RUSTUP_TOOLCHAIN`).

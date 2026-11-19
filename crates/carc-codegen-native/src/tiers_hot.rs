@@ -197,6 +197,88 @@ pub(crate) fn subst_ctx(t: &str, p: &Plan, real: &HashSet<usize>) -> String {
 
 /// Remove the blocks `{ let nz = <expr>; xbp(s, B, nz); }` whose bit `keep(B)` says no (the expression has no side effect).
 pub(crate) fn strip_xbp(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> String {
+    let t = strip_xbp_nz(text, keep, n);
+    if foot_off() {
+        return t;
+    }
+    strip_unk_forms(&t, keep, n)
+}
+
+/// `CARC_TIER_FOOT=0` turns the lane v10-foot shrinks off (A/B measurements).
+fn foot_off() -> bool {
+    std::env::var("CARC_TIER_FOOT").is_ok_and(|v| v == "0")
+}
+
+/// The wide partial-store form `if unk { xbp(s, B, true); } else if <xb test> { let nz = plane_nz(..); xbp(s, B, nz); }` (after
+/// `let unk = qput_pl(..);`, the unit's own store) for a bit `keep` says no (a hot bit in tier S: the bitmap is always set, a set is a
+/// no-op, a clear is ignored): the whole tail goes, including the wide `plane_nz` scan the `else` ran every time.
+fn strip_unk_forms(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> String {
+    const HEAD: &str = "if unk { xbp(s, ";
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut from = 0;
+    while let Some(i) = text[from..].find(HEAD) {
+        let at = from + i;
+        from = at + HEAD.len();
+        let d = text[from..].bytes().take_while(u8::is_ascii_digit).count();
+        if d == 0 || !text[from + d..].starts_with(", true); }") {
+            continue;
+        }
+        let Ok(bit) = text[from..from + d].parse::<usize>() else {
+            continue;
+        };
+        if keep(bit) || at < last {
+            continue;
+        }
+        let mut end = from + d + ", true); }".len();
+        // an `else if <guard> { .. }` tail of the same bit
+        let rest = text[end..].trim_start();
+        if let Some(r) = rest.strip_prefix("else if ") {
+            let r_at = text.len() - r.len();
+            // the first `{` at paren depth 0 opens the block
+            let mut depth = 0i32;
+            let mut open = None;
+            for (k, &c) in b.iter().enumerate().skip(r_at) {
+                match c {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    b'{' if depth == 0 => {
+                        open = Some(k);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let Some(open) = open else { continue };
+            let Some(close) = close_of(b, open) else {
+                continue;
+            };
+            let blk = &text[open + 1..close - 1];
+            // only the `nz` recompute of this bit: `let nz = ..plane_nz(..); xbp(s, B, nz);`
+            let tag = format!("xbp(s, {bit}, nz);");
+            // (or what the `nz` strip left of it: an empty block)
+            let recompute =
+                blk.contains("plane_nz(") && blk.contains(&tag) && !blk.contains("else");
+            if !recompute && !blk.trim().is_empty() {
+                continue;
+            }
+            if text[close..].trim_start().starts_with("else") {
+                continue;
+            }
+            end = close;
+        } else if rest.starts_with("else") {
+            continue;
+        }
+        out.push_str(&text[last..at]);
+        last = end;
+        *n += 1;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+fn strip_xbp_nz(text: &str, keep: &dyn Fn(usize) -> bool, n: &mut usize) -> String {
     const LET: &str = "{ let nz = ";
     let mut cuts: Vec<(usize, usize, usize)> = Vec::new();
     let mut from = 0;
@@ -1272,6 +1354,24 @@ mod tests {
         assert!(!r.contains("xbp(s, 0, nz)"), "{r}");
         // the cold bit's xbp of the checked store (inside the new text) stays: it is not a `nz` block
         assert!(r.contains("xbp(s, 2, ux != 0)"), "{r}");
+    }
+
+    #[test]
+    fn the_wide_partial_store_tail_of_a_hot_bit_is_dropped() {
+        let hot = |b: usize| b == 7;
+        let body = "{ let unk = qput_pl(&mut s.g4.qv1, &mut s.g9.qx1, 520, 8i64, qq); if unk { xbp(s, 7, true); } else if ((s.xb[820] & 0x8) as u64) != 0 { let nz = carcilator_rt::native::quad::plane_nz(&s.g9.qx1); xbp(s, 7, nz); } }\n{ let unk = qput_pl(&mut s.g4.qv2, &mut s.g9.qx2, 520, 8i64, qq); if unk { xbp(s, 9, true); } else if ((s.xb[820] & 0x8) as u64) != 0 { let nz = carcilator_rt::native::quad::plane_nz(&s.g9.qx2); xbp(s, 9, nz); } }\n{ let unk = qput_pl(&mut s.g4.qv3, &mut s.g9.qx3, 5, 8i64, qq); if unk { xbp(s, 7, true); } }";
+        let mut n = 0;
+        let r = strip_unk_forms(body, &|b| !hot(b), &mut n);
+        assert_eq!(n, 2, "{r}");
+        let emptied = "{ let unk = q(); if unk { xbp(s, 7, true); } else if ((s.xb[820] & 0x8) as u64) != 0 { } }";
+        let r2 = strip_unk_forms(emptied, &|b| !hot(b), &mut n);
+        assert!(!r2.contains("xbp") && !r2.contains("else"), "{r2}");
+        assert!(!r.contains("xbp(s, 7"), "{r}");
+        assert!(
+            r.contains("xbp(s, 9, true)") && r.contains("xbp(s, 9, nz)"),
+            "{r}"
+        );
+        assert_eq!(r.matches("let unk").count(), 3, "{r}");
     }
 
     #[test]

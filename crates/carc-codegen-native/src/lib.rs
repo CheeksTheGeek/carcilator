@@ -51,6 +51,7 @@ mod sshare;
 mod tiers;
 mod tiers_arm;
 mod tiers_carm;
+mod tiers_cold;
 mod tiers_fine;
 mod tiers_hot;
 mod traceunroll;
@@ -533,6 +534,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!("carc-native: CARC_TIERS: {}", tiers::describe(&st));
         }
+        main_rs = t;
+    } else if tiers::active()
+        && let Some((t, _)) = tiers_cold::split(&main_rs)
+    {
+        // (no plan: the merged cold arms of lane v10-arm2s are not used)
         main_rs = t;
     }
     // lane v10-build2: the unit functions no call site names are not compiled (`deadfn.rs`)

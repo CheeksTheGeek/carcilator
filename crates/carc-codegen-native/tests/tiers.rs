@@ -13,6 +13,9 @@ thread_local! {
     /// Lane v10-arms2: every clocked arm is an out-of-line `cra` function (`CARC_CRUN_OUTLINE_BYTES=1`) and the cold twins are inlined
     /// into the `crun` arm (`CARC_TIER_ARMINL=<bytes>`).
     static ARMINL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Lane v10-arm2s: every clocked arm is an out-of-line `cra<w>_<b>` function (no inlining of the twins) and `CARC_TIER_ARM2S` is 1 / 0.
+    static OUTLINE_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ARM2S_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// This test thread runs the bit-range guards (`CARC_FINE=1`).
     static FINE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     /// `CARC_TIER_CLUSTER=<cap>` (lane v10-eh2t) and `CARC_TIER_FLOW=<mode>`: merged cold clusters / the hot closure.
@@ -125,9 +128,17 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         if ARMINL.with(|h| h.get()) {
             std::env::set_var("CARC_CRUN_OUTLINE_BYTES", "1");
             std::env::set_var("CARC_TIER_ARMINL", "1000000");
+        } else if OUTLINE_ALL.with(|h| h.get()) {
+            std::env::set_var("CARC_CRUN_OUTLINE_BYTES", "1");
+            std::env::remove_var("CARC_TIER_ARMINL");
         } else {
             std::env::remove_var("CARC_CRUN_OUTLINE_BYTES");
             std::env::remove_var("CARC_TIER_ARMINL");
+        }
+        if ARM2S_OFF.with(|h| h.get()) {
+            std::env::set_var("CARC_TIER_ARM2S", "0");
+        } else {
+            std::env::remove_var("CARC_TIER_ARM2S");
         }
         if FINE.with(|h| h.get()) != 0 {
             std::env::set_var("CARC_FINE", FINE.with(|h| h.get()).to_string());
@@ -178,6 +189,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_OUTLINE",
             "CARC_CRUN_OUTLINE_BYTES",
             "CARC_TIER_ARMINL",
+            "CARC_TIER_ARM2S",
             "CARC_FINE",
             "CARC_TIER_CLUSTER",
             "CARC_TIER_FLOW",
@@ -286,6 +298,42 @@ fn cold_arm_twins_inlined_into_the_clocked_run_stay_exact() {
     route("tiers_carm", "allcold", true);
     route("tiers_arm", "hot:h", true);
     route("tiers_arm", "rand:4", false);
+}
+
+#[test]
+fn cold_arms_in_the_merged_two_state_form_stay_exact() {
+    // lane v10-arm2s: every arm is outlined; a cold arm (every unit has an X-free branch, every variable cold) is built from the generator's
+    // merged form (one test of "something changed", marks set once at the end). Enable flops with an async reset, a counter, a hold-only flop, a wide
+    // partial NBA next to a hot arm, X coming and going through `h` (deopts in the middle of an edge, forced switches).
+    OUTLINE_ALL.with(|h| h.set(true));
+    for region in ["hot:h", "allcold", "rand:4", "hot:h,k", "hot:w"] {
+        route(
+            "tiers_arm2s",
+            region,
+            region != "rand:4" && region != "hot:w",
+        );
+        assert!(
+            last_source().contains("fn cra0_0_t"),
+            "tiers_arm2s ({region}): no outlined cold arm twin"
+        );
+    }
+    route("tiers_arm2s", "allcold", true);
+    let merged = last_source();
+    assert!(
+        merged.contains("let uf0 = ") || merged.contains(" | (s.qv"),
+        "tiers_arm2s: no merged mark block in the cold arms"
+    );
+    // the same under the old per-unit marks (`CARC_TIER_ARM2S=0`): equal output, no merged block
+    ARM2S_OFF.with(|h| h.set(true));
+    route("tiers_arm2s", "allcold", true);
+    assert!(
+        !last_source().contains("let uf0 = "),
+        "tiers_arm2s: the merged block is there with the switch off"
+    );
+    // the wide target written in two ranges by a cold and a hot arm
+    ARM2S_OFF.with(|h| h.set(false));
+    route("tiers_carm", "hot:h", true);
+    route("tiers_carm", "allcold", true);
 }
 
 #[test]

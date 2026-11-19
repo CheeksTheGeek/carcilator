@@ -429,6 +429,14 @@ fn lrm_round2_front_errors_by_default() {
             false,
         ),
         (
+            // LRM 5.7.1: an unbased unsized literal is 1 bit wide in a self-determined context, so it
+            // is legal in a concatenation (OpenPiton csr_regfile.sv: `{'0, '0, 1'b0}`)
+            "concat_unbased.sv",
+            "module t; logic [2:0] r = {'0, '1, 1'b0}; endmodule\n",
+            false,
+            true,
+        ),
+        (
             "pragma.sv",
             "`pragma unknown_pragma_zz foo\nmodule t; endmodule\n",
             false,

@@ -107,8 +107,11 @@ impl DiagRouter {
                 || d.code == diag::AssignmentPatternNoMember
                 // LRM 23.3.3.2: only a net can connect to an inout port
                 || d.code == diag::InOutVarPortConn
-                // LRM 11.4.12: unsized constant numbers shall not be allowed in concatenations
-                || d.code == diag::UnsizedInConcat)
+                // LRM 11.4.12: unsized constant numbers shall not be allowed in concatenations. An
+                // unbased unsized literal ('0, '1, 'x, 'z) is 1 bit wide in a self-determined context
+                // (LRM 5.7.1), so it is legal there: slang reports it with "using a width of 1"
+                // (OpenPiton's `{'0, '0, 1'b0}`).
+                || (d.code == diag::UnsizedInConcat && !d.message.ends_with("width of 1")))
         {
             return Some(Routed {
                 severity: Severity::Error,

@@ -756,8 +756,8 @@ pub fn build_lib(ws: &Path, mdir: &Path, lib: &str, jobs: Option<i32>) -> Result
     let dir = built.parent().map(Path::to_path_buf).unwrap_or(target);
     for ext in ["a", "so", "rlib"] {
         let name = format!("lib{lib}.{ext}");
-        let from = dir.join(&name);
-        if from.exists() {
+        let from = find_artifact(&dir, &name);
+        if let Some(from) = from {
             std::fs::copy(&from, mdir.join(&name)).map_err(|e| {
                 format!(
                     "%Error: Can't copy {} to {}: {e}",
@@ -768,6 +768,29 @@ pub fn build_lib(ws: &Path, mdir: &Path, lib: &str, jobs: Option<i32>) -> Result
         }
     }
     Ok(())
+}
+
+/// `lib<name>.<ext>` of a finished build: in the target profile directory, where cargo uplifts it, or, when this cargo keeps
+/// an intermediate artifact (the rlib of a crate that also builds a `staticlib` and a `cdylib`) in its build directory only
+/// (`build/<pkg>/<hash>/out/` on the nightly cargo, `deps/` on older ones), the newest copy there.
+fn find_artifact(dir: &Path, name: &str) -> Option<PathBuf> {
+    let direct = dir.join(name);
+    if direct.exists() {
+        return Some(direct);
+    }
+    let mut found: Vec<PathBuf> = vec![dir.join("deps").join(name)];
+    if let Ok(pkgs) = std::fs::read_dir(dir.join("build")) {
+        for pkg in pkgs.flatten() {
+            if let Ok(hashes) = std::fs::read_dir(pkg.path()) {
+                found.extend(hashes.flatten().map(|h| h.path().join("out").join(name)));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .max()
+        .map(|(_, p)| p)
 }
 
 /// `carcilator --carc-lib-build <workspace> <Mdir> <name>`: what the stub makefile runs.

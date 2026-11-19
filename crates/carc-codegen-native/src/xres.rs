@@ -448,6 +448,7 @@ pub(crate) fn is_x_region(v: usize) -> bool {
 pub fn recorder_wanted() -> bool {
     let on = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty() && v != "0");
     on("CARC_XRES_REGEN")
+        || crate::tiers_auto_mode().is_some()
         || on("CARC_XRES_SAVE")
         || on("CARC_XRES_REC")
         || std::env::var("RUSTFLAGS").is_ok_and(|f| f.contains("carc_xres"))

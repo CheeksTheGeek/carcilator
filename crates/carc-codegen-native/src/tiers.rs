@@ -35,7 +35,32 @@ use std::fmt::Write as _;
 
 /// Generation-time switch.
 pub(crate) fn active() -> bool {
-    std::env::var("CARC_TIERS").is_ok_and(|v| !v.is_empty() && v != "0")
+    std::env::var("CARC_TIERS").is_ok_and(|v| match v.as_str() {
+        "" | "0" => false,
+        // the self-profile flow (`selfpgo`) decides: off for the first generation, on after the training run
+        "auto" | "auto1" | "auto2" | "auto3" => AUTO_ON.load(std::sync::atomic::Ordering::Relaxed),
+        _ => true,
+    })
+}
+
+static AUTO_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `CARC_TIERS=auto|auto2`: the self-profile flow turns tier generation on for the regeneration that follows the training
+/// run (the X region is set by [`crate::set_xregion`]) and off again if that build fails.
+pub fn set_tiers_auto(on: bool) {
+    AUTO_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `CARC_TIERS` value: `Some(1)` = `auto1` (one instrumented build of the normal source records region and profile),
+/// `Some(2)` = `auto2` (a second instrumented build of the tiered source records the profile), `None` otherwise.
+pub fn tiers_auto_mode() -> Option<u8> {
+    match std::env::var("CARC_TIERS").ok().as_deref() {
+        Some("auto1") => Some(1),
+        Some("auto2") => Some(2),
+        // `auto3`: as `auto2`, but the first pass is only a recorder build at opt-level 0 (no profile counters)
+        Some("auto3" | "auto") => Some(3),
+        _ => None,
+    }
 }
 
 /// `CARC_TIER_FUZZ=<seed>` is set (generation and run time): forced switches and forced mid-step deopts.
@@ -631,7 +656,13 @@ fn tier_deopt(s: &mut D{tdi}) {{
     s.tier_s = false;
     tier_rebuild(s);
     s.tsw[1] += 1;
-    s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
+    // hysteresis (v10-m4): a stay of fewer than 1024 evaluations is a thrash (VeeR-EH1 dhry: 304 000 entries and deopts, +15 %), so
+    // the wait before the next try doubles; a long stay starts over from the base
+    if s.tst[1].wrapping_sub(s.tenter) >= 1024 {{
+        s.tnext = s.tbase;
+    }} else {{
+        s.tnext = (s.tnext.saturating_mul(2)).min(s.tmax);
+    }}
     s.tcnt = 0;
 }}
 
@@ -703,7 +734,7 @@ fn tier_try(s: &mut D{tdi}) -> bool {{
     s.tier_s = true;
     s.tdeopt = false;
     s.tsw[0] += 1;
-    s.tnext = s.tbase;
+    s.tenter = s.tst[1];
 {check}    true
 }}
 
@@ -806,9 +837,9 @@ pub(crate) fn state_fields() -> (String, String) {
         return (String::new(), String::new());
     }
     (
-        "    pub tier_s: bool,\n    pub tdeopt: bool,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tpos: u32,\n    pub tdb: Vec<u32>,\n    pub tbase: u32,\n    pub tmax: u32,\n"
+        "    pub tier_s: bool,\n    pub tdeopt: bool,\n    pub tcnt: u32,\n    pub tnext: u32,\n    pub tsw: [u64; 4],\n    pub tst: [u64; 2],\n    pub tts: [u64; 2],\n    pub tlast: u64,\n    pub tfz: u64,\n    pub tpos: u32,\n    pub tdb: Vec<u32>,\n    pub tbase: u32,\n    pub tmax: u32,\n    pub tenter: u64,\n"
             .to_string(),
-        "            tier_s: false,\n            tdeopt: false,\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tpos: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n"
+        "            tier_s: false,\n            tdeopt: false,\n            tcnt: 0,\n            tnext: 16,\n            tsw: [0u64; 4],\n            tst: [0u64; 2],\n            tts: [0u64; 2],\n            tlast: 0,\n            tfz: 0,\n            tpos: 0,\n            tdb: vec![0u32; 1 << 17],\n            tbase: 16,\n            tmax: 4096,\n            tenter: 0,\n"
             .to_string(),
     )
 }
@@ -839,7 +870,12 @@ pub(crate) struct Stats {
 /// Vortex saxpy -6.6 % instructions and no cycle gain, BlackParrot cmark +9 % instructions, `docs/spikes/v10-tiers2.md`).
 /// Off, tier S is the model of v10-tiers (hot clusters run tier G's dual path, the hot bits of `xb` stay exact).
 fn hot_on() -> bool {
-    std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "twin")
+    match std::env::var("CARC_TIER_HOT").ok().as_deref() {
+        Some(v) => v == "twin",
+        // The hot twins win on Vortex (-15 %) once the profile covers them but are wrong on XuanTie-C906 cmark (a different CoreMark
+        // CRC; `CARC_TIER_HOT=dual` is right) and 40 % slower on OpenPiton, so `CARC_TIERS=auto` keeps the dual form (docs/spikes/v10-m4.md)
+        None => false,
+    }
 }
 
 /// `CARC_TIER_ARM=0` turns the hot clocked-arm twins off (A/B measurements).

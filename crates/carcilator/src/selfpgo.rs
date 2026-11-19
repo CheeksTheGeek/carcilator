@@ -41,6 +41,8 @@ pub(crate) enum Step {
     Generate(PathBuf),
     /// `-C profile-use=<merged profile>`
     Use(PathBuf),
+    /// only the X-region recorder, at opt-level 0 (`CARC_TIERS=auto3`: the profile comes from a later instrumented build)
+    Record,
 }
 
 impl Step {
@@ -67,6 +69,7 @@ impl Step {
                     " -C no-vectorize-slp -C no-vectorize-loops -C llvm-args=-inline-threshold=0"
                 }
             ),
+            Step::Record => "--cfg carc_xres -C opt-level=0".to_string(),
             Step::Use(f) => format!(
                 "-C profile-use={} -C llvm-args=-pgo-warn-missing-function=false",
                 f.display()
@@ -789,39 +792,122 @@ pub(crate) fn run(
     } else {
         target.to_path_buf()
     };
-    let exe = match build(&gen_target, Some(&Step::Generate(raw.clone()))) {
-        Ok(p) => p,
-        Err(e) => {
-            let first = first_error_line(&e);
-            let r = skip(format!("the instrumented build failed: {first}"));
-            return done(r);
+    // `CARC_TIERS=auto`: the instrumented build of the NORMAL source records the X region and the profile; the source is then
+    // regenerated WITH tier S before the profile-use build (tier-G functions keep their profile, the tier-S twins have none).
+    // `CARC_TIERS=auto2`: the regenerated source gets its own instrumented build and training run, so the profile covers tier S too
+    // (docs/spikes/v10-m4.md).
+    let auto = carc_codegen_native::tiers_auto_mode();
+    let mut tiered = false;
+    // leave tier S out again after a failure: the fallback `cargo build` then builds the plain source
+    let untier = |tiered: bool| {
+        if tiered {
+            carc_codegen_native::set_tiers_auto(false);
+            carc_codegen_native::set_xregion(None);
+            let _ = regen();
         }
     };
-    let t_gen = t0.elapsed();
-    ph.lap("instrumented-build");
-    let cwd = match scratch_cwd(&side, target) {
-        Ok(c) => c,
-        Err(e) => return done(skip(format!("cannot create the training directory: {e}"))),
-    };
-    let (ran, cut) = match train(&exe, plan, &cwd, &raw) {
-        Ok(t) => t,
-        Err(e) => return done(skip(e)),
-    };
-    // A bare run (no `--self-profile-args`, input files absent) that is still going when the budget ends is a testbench that waits for inputs
-    // it was not given or runs a workload of its own choosing: its profile marks the code of the real workloads cold
-    // (VeeR-EH2: +74 % cycles, C906 +2 %), so it is not used. A testbench that finishes by itself is a complete run.
-    if cut && plan.args.is_empty() && !plan.inputs {
-        return done(skip(format!(
-            "the training run without --self-profile-args was still running after {:.0} s, so its profile would not say what the design does; pass --self-profile-args with a short workload (its plusargs, its input files in the current directory)",
-            plan.secs
-        )));
-    }
-    ph.lap("training-run");
-    let files = raw_files(&raw);
-    if files.is_empty() {
-        return done(skip(
-            "the training run left no profile (the model did not exit normally)".into(),
-        ));
+    let mut t_gen;
+    let mut ran;
+    let mut files;
+    let mut cwd_dir = side.clone();
+    let mut raw = raw;
+    let mut pass = 0;
+    loop {
+        let record_only = auto == Some(3) && pass == 0;
+        let step = if record_only {
+            Step::Record
+        } else {
+            Step::Generate(raw.clone())
+        };
+        let exe = match build(&gen_target, Some(&step)) {
+            Ok(p) => p,
+            Err(e) => {
+                let first = first_error_line(&e);
+                untier(tiered);
+                let r = skip(format!("the instrumented build failed: {first}"));
+                return done(r);
+            }
+        };
+        t_gen = t0.elapsed();
+        ph.lap("instrumented-build");
+        let cwd = match scratch_cwd(&cwd_dir, target) {
+            Ok(c) => c,
+            Err(e) => {
+                untier(tiered);
+                return done(skip(format!("cannot create the training directory: {e}")));
+            }
+        };
+        let (r, cut) = match train(&exe, plan, &cwd, &raw) {
+            Ok(t) => t,
+            Err(e) => {
+                untier(tiered);
+                return done(skip(e));
+            }
+        };
+        ran = r;
+        // A bare run (no `--self-profile-args`, input files absent) that is still going when the budget ends is a testbench that waits for inputs
+        // it was not given or runs a workload of its own choosing: its profile marks the code of the real workloads cold
+        // (VeeR-EH2: +74 % cycles, C906 +2 %), so it is not used. A testbench that finishes by itself is a complete run.
+        if cut && plan.args.is_empty() && !plan.inputs {
+            untier(tiered);
+            return done(skip(format!(
+                "the training run without --self-profile-args was still running after {:.0} s, so its profile would not say what the design does; pass --self-profile-args with a short workload (its plusargs, its input files in the current directory)",
+                plan.secs
+            )));
+        }
+        ph.lap("training-run");
+        files = raw_files(&raw);
+        if files.is_empty() && !record_only {
+            untier(tiered);
+            return done(skip(
+                "the training run left no profile (the model did not exit normally)".into(),
+            ));
+        }
+        // the X region of the training run (`docs/spikes/v10-xres.md`): `CARC_XRES_REGEN=1` regenerates the source from it
+        // before the profile build, `CARC_TIERS=auto|auto2` does so with tier S switched on
+        if pass == 0
+            && (auto.is_some()
+                || std::env::var_os("CARC_XRES_REGEN").is_some_and(|v| !v.is_empty()))
+        {
+            match read_xres(&raw, verbose) {
+                Some(x) => {
+                    carc_codegen_native::set_xregion(Some(x));
+                    if auto.is_some() {
+                        carc_codegen_native::set_tiers_auto(true);
+                        tiered = true;
+                    }
+                    let r = regen();
+                    if auto.is_none() {
+                        carc_codegen_native::set_xregion(None);
+                    }
+                    if let Err(e) = r {
+                        untier(tiered);
+                        return done(skip(format!("regenerating from the X region failed: {e}")));
+                    }
+                }
+                None if auto.is_some() => {
+                    return done(skip(
+                        "CARC_TIERS: the training run recorded no X region".into(),
+                    ));
+                }
+                None => {}
+            }
+            ph.lap("regenerate");
+            if auto >= Some(2) {
+                // second instrumented build + training run of the tiered source, profile in a fresh directory
+                let raw2 = side.join("raw2");
+                if let Err(e) = std::fs::create_dir_all(&raw2) {
+                    untier(tiered);
+                    return done(skip(format!("cannot create {}: {e}", raw2.display())));
+                }
+                raw = raw2;
+                cwd_dir = side.join("t2");
+                let _ = std::fs::create_dir_all(&cwd_dir);
+                pass = 1;
+                continue;
+            }
+        }
+        break;
     }
     let merged = side.join("model.profdata");
     let out = Command::new(&profdata)
@@ -835,31 +921,23 @@ pub(crate) fn run(
         Ok(o) => {
             let msg = String::from_utf8_lossy(&o.stderr);
             let first = msg.lines().next().unwrap_or("").to_owned();
+            untier(tiered);
             return done(skip(format!("llvm-profdata merge failed: {first}")));
         }
-        Err(e) => return done(skip(format!("cannot run {}: {e}", profdata.display()))),
+        Err(e) => {
+            untier(tiered);
+            return done(skip(format!("cannot run {}: {e}", profdata.display())));
+        }
     }
     let t_merge = t0.elapsed();
     ph.lap("profile-merge");
-    // the X region of the training run: the generator can take it (`CARC_XRES_REGEN=1` regenerates the source from it
-    // before the profile build; off by default until the generator has a consumer, the source is the same without one)
-    if let Some(x) = read_xres(&raw, verbose)
-        && std::env::var_os("CARC_XRES_REGEN").is_some_and(|v| !v.is_empty())
-    {
-        carc_codegen_native::set_xregion(Some(x));
-        let r = regen();
-        carc_codegen_native::set_xregion(None);
-        if let Err(e) = r {
-            return done(skip(format!("regenerating from the X region failed: {e}")));
-        }
-    }
-    ph.lap("regenerate");
     let unmarked = carc_codegen_native::drop_cold_section_for_pgo(&plan.workspace);
     let built = match build(target, Some(&Step::Use(merged.clone()))) {
         Ok(p) => p,
         Err(e) => {
             carc_codegen_native::restore_cold_section(&unmarked);
             let first = first_error_line(&e);
+            untier(tiered);
             return done(skip(format!("the profile-guided build failed: {first}")));
         }
     };

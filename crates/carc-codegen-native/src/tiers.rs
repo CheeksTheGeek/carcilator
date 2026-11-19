@@ -1905,17 +1905,19 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
             o.push_str(a);
             let nd = b.bytes().take_while(u8::is_ascii_digit).count();
             let tail = &b[nd..];
-            if nd > 0 && tail.starts_with("(s: &mut D") {
-                if let Some(h) = tail.find("Kernel<World>) {") {
-                    if tail[..h].find('\n').is_none() {
-                        let n: usize = b[..nd].parse().unwrap_or(0);
-                        let cut = nd + h + "Kernel<World>) {".len();
-                        o.push_str(&b[..cut]);
-                        o.push_str(&format!(" xtrace_call(s, {}, true, 3);", 1_000_000 + n));
-                        rest = &b[cut..];
-                        continue;
-                    }
-                }
+            let head = if nd > 0 && tail.starts_with("(s: &mut D") {
+                tail.find("Kernel<World>) {")
+                    .filter(|h| !tail[..*h].contains('\n'))
+            } else {
+                None
+            };
+            if let Some(h) = head {
+                let n: usize = b[..nd].parse().unwrap_or(0);
+                let cut = nd + h + "Kernel<World>) {".len();
+                o.push_str(&b[..cut]);
+                o.push_str(&format!(" xtrace_call(s, {}, true, 3);", 1_000_000 + n));
+                rest = &b[cut..];
+                continue;
             }
             rest = b;
         }

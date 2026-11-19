@@ -121,7 +121,8 @@ def xs_arrays_copy(path, od):
 
 
 def lrm_strict(cfg):
-    return ["--no-lrm-strict"] if "--verilator-compat" not in COMPAT and cfg.startswith("Caliptra:") else []
+    # OpenPiton's ariane `csr_regfile.sv` concatenates unbased unsized literals (`{'0, '0, 1'b0}`, LRM 11.4.12 forbids it; Verilator accepts it)
+    return ["--no-lrm-strict"] if "--verilator-compat" not in COMPAT and cfg.startswith(("Caliptra:", "OpenPiton:")) else []
 
 
 # Skipping clocked units that report on some path while silent is the generator's default since v8-bp3 (3 % of the

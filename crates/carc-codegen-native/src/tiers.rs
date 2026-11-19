@@ -990,13 +990,13 @@ fn arm_off() -> bool {
 /// `#[inline(always)]` into the `crun<w>_t` arm that calls it, as the two-state build has its arms inline (no call, no prologue/spill,
 /// one snapshot/compare scope, and the PGO layout keeps the arm next to its dispatch). `CARC_TIER_ARMINL=<bytes>` sets the per-arm budget
 /// (8192 admits every outlined cold arm of EH2, largest twin 4.6 KB: the generator outlines an arm above 4096 bytes of unfolded text), `0` = off.
-/// OFF by default: measured on EH2 it removes the push/pop of six registers and the call of each arm but not cycles
-/// (dhry_mt 34.80 -> 34.77 G, dhry 24.83 -> 25.45 G, `docs/spikes/v10-arms2.md`), and it doubles the self-profile build time of EH2.
+/// Lane v10-arm2s: ON by default (8192). It was off in v10-arms2 (EH2 dhry_mt 34.80 -> 34.77 G with the 525-byte per-unit-marks arms); with the
+/// merged cold arms of `tiers_cold.rs` (306 bytes for four flops) it is -0.6 % instructions and -1 % cycles more on EH2 (`docs/spikes/v10-arm2s.md`).
 fn arm_inline_budget() -> usize {
     std::env::var("CARC_TIER_ARMINL")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+        .unwrap_or(8192)
 }
 
 /// `CARC_TIER_ARMINL_CRUN=<bytes>`: the arms of one `crun<w>_t` are inlined only while their twins add up to at most this many source bytes

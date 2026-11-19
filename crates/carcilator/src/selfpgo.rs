@@ -607,7 +607,12 @@ const CUT_EXIT: i32 = 91;
 /// Run the instrumented model `exe` for the plan's budget in the private directory `cwd`, with the raw profiles going to
 /// `raw`. The child gets a minimal environment (`PATH`, `HOME` = `cwd`, the profile file and the budget), no stdin, its
 /// output discarded, a cap on the size of any file it writes (`ulimit -f`, 4 GB) and a hard wall-time limit.
-fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, bool), String> {
+fn train(
+    exe: &Path,
+    plan: &Plan,
+    cwd: &Path,
+    raw: &Path,
+) -> Result<(Duration, bool, Vec<u8>), String> {
     let mut cmd = Command::new("/bin/sh");
     if plan.sandbox {
         // the scratch (also the working directory) and raw-profile directories are the only writable places (absolute: the hook runs after `fork`)
@@ -621,7 +626,7 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
     }
     let mut child = cmd
         .arg("-c")
-        .arg("ulimit -f 4194304 2>/dev/null; exec \"$0\" \"$@\"")
+        .arg("ulimit -f 4194304 2>/dev/null; exec \"$0\" \"$@\" 2>&1")
         .arg(exe)
         .args(&plan.args)
         .current_dir(cwd)
@@ -638,7 +643,7 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
         // a tiered model writes how many static evaluations ran in each tier (lane v10-hotsel: the flow leaves tier S out when it never ran)
         .env("CARC_TIER_STATS_OUT", raw.join(TIER_FILE))
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| {
@@ -649,6 +654,23 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
             };
             format!("cannot run the instrumented model{how}: {e}")
         })?;
+    // the head of the run's output (stdout and stderr), for [`outputs_disagree`]; the rest is read and dropped
+    let reader = child.stdout.take().map(|mut o| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut head = Vec::new();
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = o.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let room = OUT_HEAD.saturating_sub(head.len());
+                head.extend_from_slice(&buf[..n.min(room)]);
+            }
+            head
+        })
+    });
+    let head = move || reader.and_then(|r| r.join().ok()).unwrap_or_default();
     let t0 = Instant::now();
     let hard = Duration::from_secs_f64(plan.secs + 30.0);
     loop {
@@ -656,7 +678,7 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
             Ok(Some(st)) => {
                 // any exit status that left a profile is fine (`$fatal` and non-zero `$finish` codes still run the profile writer)
                 return if st.code().is_some() {
-                    Ok((t0.elapsed(), st.code() == Some(CUT_EXIT)))
+                    Ok((t0.elapsed(), st.code() == Some(CUT_EXIT), head()))
                 } else {
                     Err(format!("the training run died on a signal ({st})"))
                 };
@@ -664,12 +686,25 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
             Ok(None) if t0.elapsed() > hard => {
                 let _ = child.kill();
                 let _ = child.wait();
+                drop(head);
                 return Err("the training run did not stop".to_string());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(format!("waiting for the training run: {e}")),
         }
     }
+}
+
+/// How much of a training run's output is kept for the comparison of the passes.
+const OUT_HEAD: usize = 1 << 20;
+
+/// Lane v10-twinreg: do the outputs of two training runs of the same design and arguments disagree? The runs are deterministic, so one
+/// may be a prefix of the other (a run the watchdog cut) but must not differ in the part both have. A recorder revision of lane
+/// v10-hotsel mis-simulated BlackParrot (assertion failures, `hello` never finished) and the X region of that run made the tiered model
+/// 5.7x slower; the output was discarded, so nothing noticed.
+fn outputs_disagree(a: &[u8], b: &[u8]) -> bool {
+    let n = a.len().min(b.len());
+    a[..n] != b[..n]
 }
 
 /// The raw profiles of `raw`, sorted (the merge order is fixed).
@@ -844,6 +879,7 @@ pub(crate) fn run(
     let mut cwd_dir = side.clone();
     let mut raw = raw;
     let mut pass = 0;
+    let mut pass0_out: Option<Vec<u8>> = None;
     loop {
         let record_only = auto == Some(3) && pass == 0;
         let step = if record_only {
@@ -869,7 +905,7 @@ pub(crate) fn run(
                 return done(skip(format!("cannot create the training directory: {e}")));
             }
         };
-        let (r, cut) = match train(&exe, plan, &cwd, &raw) {
+        let (r, cut, out) = match train(&exe, plan, &cwd, &raw) {
             Ok(t) => t,
             Err(e) => {
                 untier(tiered);
@@ -877,6 +913,15 @@ pub(crate) fn run(
             }
         };
         ran = r;
+        // the recording run (pass 0) is the reference for the tiered run (pass 1)
+        let disagree = match (pass, &pass0_out) {
+            (0, _) => {
+                pass0_out = Some(out);
+                false
+            }
+            (1, Some(first)) => outputs_disagree(first, &out),
+            _ => false,
+        };
         // A bare run (no `--self-profile-args`, input files absent) that is still going when the budget ends is a testbench that waits for inputs
         // it was not given or runs a workload of its own choosing: its profile marks the code of the real workloads cold
         // (VeeR-EH2: +74 % cycles, C906 +2 %), so it is not used. A testbench that finishes by itself is a complete run.
@@ -942,6 +987,25 @@ pub(crate) fn run(
         // Lane v10-hotsel: the tiered training run (`auto2`/`auto`) stayed in tier G for most of its evaluations (X in a cold variable
         // from the start, or tier S left and never entered again): the tiered model would pay its overheads for nothing. Generate the
         // plain source again and train it (one more instrumented build, the cost of the default flow).
+        if pass == 1 && tiered && disagree {
+            // Lane v10-twinreg: the recording run and the tiered run printed different things, so one of the two models mis-simulates and
+            // the X region (or the tiered code) cannot be trusted. Nothing is kept (`CARC_TIER_KEEP` does not override): the plain model
+            // is trained and built.
+            eprintln!(
+                "%Warning: carcilator: self-profile: the recording run and the tiered run of the training simulation printed different output; building the plain model (the X region is not used)"
+            );
+            untier(true);
+            tiered = false;
+            let raw3 = side.join("raw3");
+            if std::fs::create_dir_all(&raw3).is_err() {
+                return done(skip(format!("cannot create {}", raw3.display())));
+            }
+            raw = raw3;
+            cwd_dir = side.join("t3");
+            let _ = std::fs::create_dir_all(&cwd_dir);
+            pass = 2;
+            continue;
+        }
         if pass == 1
             && tiered
             && !std::env::var_os("CARC_TIER_KEEP").is_some_and(|v| !v.is_empty() && v != "0")
@@ -1028,6 +1092,17 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn training_outputs_may_differ_only_beyond_the_shorter_one() {
+        assert!(
+            !outputs_disagree(b"a\nb\n", b"a\nb\nc\n"),
+            "a cut run is a prefix"
+        );
+        assert!(!outputs_disagree(b"", b"anything"));
+        assert!(outputs_disagree(b"a\nb\n", b"a\nX\nc\n"));
+        assert!(outputs_disagree(b"%Error: assertion\n", b"[PASS]\n"));
+    }
 
     #[test]
     fn a_tier_report_with_little_time_in_tier_s_is_unused() {

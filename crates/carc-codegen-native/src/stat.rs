@@ -1204,10 +1204,15 @@ fn dual_unit(
             let id: String = name.rsplit('_').next().unwrap_or("0").to_string();
             format!("carcilator_rt::native::quad::xs_hit({id}, {slow}); ")
         } else if rec_slow {
-            if slow {
-                "#[cfg(carc_xres)] carcilator_rt::native::xres::slow_mark(); ".to_string()
-            } else {
-                "#[cfg(carc_xres)] carcilator_rt::native::xres::unit_fast(1); ".to_string()
+            // lane v10-formsel: per-unit counts (`xres::unit_mark`), the key of `name` (`u<def>_<unit>`)
+            match crate::xres::unit_key(name) {
+                Some(k) => format!(
+                    "#[cfg(carc_xres)] carcilator_rt::native::xres::unit_mark({k}, {slow}); "
+                ),
+                None if slow => {
+                    "#[cfg(carc_xres)] carcilator_rt::native::xres::slow_mark(); ".to_string()
+                }
+                None => "#[cfg(carc_xres)] carcilator_rt::native::xres::unit_fast(1); ".to_string(),
             }
         } else {
             String::new()
@@ -11802,7 +11807,7 @@ fn plan_with(
                     && !crate::tiers::active()
                 {
                     // (a unit run of the slow branch is counted by its own wrapper; the X-free branch runs every unit fast)
-                    let nunits: usize = dsteps
+                    let keys: Vec<String> = dsteps
                         .iter()
                         .take(hi)
                         .skip(lo)
@@ -11810,11 +11815,21 @@ fn plan_with(
                         .filter(|u| {
                             dual_info.contains_key(&(insts[&u.inst].def.index(), u.unit.index()))
                         })
-                        .count();
+                        .map(|u| {
+                            crate::xres::unit_key(&format!(
+                                "u{}_{}",
+                                insts[&u.inst].def.index(),
+                                u.unit.index()
+                            ))
+                            .unwrap_or(0)
+                            .to_string()
+                        })
+                        .collect();
                     (
                         String::new(),
                         format!(
-                            "#[cfg(carc_xres)] carcilator_rt::native::xres::unit_fast({nunits}); "
+                            "#[cfg(carc_xres)] carcilator_rt::native::xres::units_fast(&[{}]); ",
+                            keys.join(", ")
                         ),
                     )
                 } else if std::env::var_os("CARC_XCL_STATS").is_some() {

@@ -394,6 +394,52 @@ static CL_HITS: [std::sync::atomic::AtomicU64; 2 * NCL] =
 static UNIT_FAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static UNIT_SLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Lane v10-formsel: per UNIT the runs that took the X-free body (`[2k]`) and the four-state body (`[2k+1]`), `k` = `def << 17 | unit`.
+const NUK: usize = 1 << 24;
+static UNIT_HITS: [std::sync::atomic::AtomicU32; 2 * NUK] =
+    [const { std::sync::atomic::AtomicU32::new(0) }; 2 * NUK];
+
+#[inline]
+fn uk_bump(k: u32, slow: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let i = (k as usize & (NUK - 1)) * 2 + slow as usize;
+    let v = UNIT_HITS[i].load(Relaxed);
+    if v != u32::MAX {
+        UNIT_HITS[i].store(v + 1, Relaxed);
+    }
+}
+
+/// A run of unit `k` took its four-state body (`slow`) or its X-free one.
+pub fn unit_mark(k: u32, slow: bool) {
+    if slow {
+        slow_mark();
+    } else {
+        unit_fast(1);
+    }
+    uk_bump(k, slow);
+}
+
+/// A cluster run took the X-free branch: every unit `ks` of it ran its X-free body.
+pub fn units_fast(ks: &[u32]) {
+    unit_fast(ks.len() as u64);
+    for k in ks {
+        uk_bump(*k, false);
+    }
+}
+
+fn unit_lines(out: &mut String) {
+    use std::sync::atomic::Ordering::Relaxed;
+    for k in 0..NUK {
+        let (f, s) = (
+            UNIT_HITS[2 * k].load(Relaxed),
+            UNIT_HITS[2 * k + 1].load(Relaxed),
+        );
+        if f | s != 0 {
+            out.push_str(&format!("U\t{k}\t{f}\t{s}\n"));
+        }
+    }
+}
+
 /// A unit run (a wrapper's four-state body) took the plane form.
 pub fn slow_mark() {
     UNIT_SLOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -475,6 +521,7 @@ fn dump() {
     let Some(st) = g.as_ref() else { return };
     let mut text = render(st, cfg.every);
     cl_lines(&mut text);
+    unit_lines(&mut text);
     let _ = std::fs::write(&cfg.out, text);
 }
 

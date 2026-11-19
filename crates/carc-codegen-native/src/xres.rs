@@ -73,6 +73,8 @@ pub struct XRegion {
     pub vars: HashMap<String, XEntry>,
     /// Lane v10-hotsel: cluster number -> (runs that took the X-free branch, runs of the guarded slow branch) in the recorded run
     pub clusters: std::collections::BTreeMap<usize, (u64, u64)>,
+    /// Lane v10-formsel: unit key (`def << 17 | unit`) -> (runs of the X-free body, runs of the four-state body) in the recorded run
+    pub units: std::collections::BTreeMap<u32, (u64, u64)>,
 }
 
 /// What mapping a recording onto a plan found.
@@ -188,6 +190,13 @@ impl XRegion {
                     )
                 }
                 ["W" | "E", ..] => continue,
+                ["U", k, fast, slow] => {
+                    let n = |s: &str| s.parse::<u64>().map_err(|e| format!("{l:?}: {e}"));
+                    let e = r.units.entry(n(k)? as u32).or_default();
+                    e.0 += n(fast)?;
+                    e.1 += n(slow)?;
+                    continue;
+                }
                 ["C", c, fast, slow] => {
                     let n = |s: &str| s.parse::<u64>().map_err(|e| format!("{l:?}: {e}"));
                     let e = r.clusters.entry(n(c)? as usize).or_default();
@@ -264,6 +273,9 @@ impl XRegion {
         }
         for (c, (f, s)) in &self.clusters {
             out.push_str(&format!("C\t{c}\t{f}\t{s}\n"));
+        }
+        for (k, (f, s)) in &self.units {
+            out.push_str(&format!("U\t{k}\t{f}\t{s}\n"));
         }
         out
     }
@@ -413,6 +425,28 @@ pub(crate) fn cluster_counts() -> std::collections::BTreeMap<usize, (u64, u64)> 
     recording().map(|r| r.clusters.clone()).unwrap_or_default()
 }
 
+/// Lane v10-formsel: the share (percent, rounded down) of the recorded runs of unit `name` (`u<def>_<unit>`) that took the X-free body;
+/// `None` when the recording has no run of it (or no unit records).
+pub(crate) fn unit_clean_pct(name: &str) -> Option<u64> {
+    let k = unit_key(name)?;
+    let r = recording()?;
+    let (f, s) = *r.units.get(&k)?;
+    (f + s > 0).then(|| f * 100 / (f + s))
+}
+
+/// The number of per-unit records of the loaded recording.
+pub(crate) fn unit_record_count() -> usize {
+    recording().map_or(0, |r| r.units.len())
+}
+
+/// The recorder's key of unit `name` (`u<def>_<unit>`): `def << 17 | unit` (`None` for def >= 128 or unit >= 131072).
+pub(crate) fn unit_key(name: &str) -> Option<u32> {
+    let (d, u) = name.strip_prefix('u')?.split_once('_')?;
+    let (d, u): (u32, u32) = (d.parse().ok()?, u.parse().ok()?);
+    // no key (no per-unit record) beyond the table's range, rather than two units sharing one counter
+    (d < 128 && u < 0x20000).then_some(d << 17 | u)
+}
+
 /// The mapping of the plan being generated, when a recording is loaded.
 pub fn xmap_stats() -> Option<XMapStats> {
     XMAP.with(|c| c.borrow().as_ref().map(|m| m.stats.clone()))
@@ -511,6 +545,17 @@ V\t3\t4\ttb.half\t*\n";
         assert_eq!(r.clusters[&7], (0, 5));
         assert_eq!(XRegion::parse(&r.to_text()).unwrap(), r);
         assert!(XRegion::parse(&format!("{FILE}C\t3\tx\t1\n")).is_err());
+    }
+
+    /// Lane v10-formsel: `U` records (unit key, X-free runs, four-state runs) round-trip and give the clean share of a unit by name.
+    #[test]
+    fn unit_run_counts_round_trip() {
+        let text = format!("{FILE}U\t{}\t90\t10\nU\t5\t0\t7\n", 2 << 17 | 9);
+        let r = XRegion::parse(&text).unwrap();
+        assert_eq!(r.units[&(2 << 17 | 9)], (90, 10));
+        assert_eq!(unit_key("u2_9"), Some(2 << 17 | 9));
+        assert_eq!(unit_key("dc3"), None);
+        assert_eq!(XRegion::parse(&r.to_text()).unwrap(), r);
     }
 
     #[test]

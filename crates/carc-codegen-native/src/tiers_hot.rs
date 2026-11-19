@@ -44,6 +44,8 @@ pub(crate) struct HotStats {
     pub(crate) why_nofast: usize,
     pub(crate) why_hot: usize,
     pub(crate) why_wc: usize,
+    /// plane units given the range guard by `CARC_UNIT_GUARD`
+    pub(crate) unit_guards: usize,
     pub(crate) why_arr: usize,
     pub(crate) plane_writes_hot: usize,
     pub(crate) direct_twins: usize,
@@ -488,6 +490,22 @@ pub(crate) fn unit_info(cx: &Ctx, name: &str) -> Option<Unit> {
 
 /// A plane unit with a two-state body tests its hot inputs at run time and runs the two-state body when they are known
 /// (`CARC_TIER_DUAL=1`). Off by default: measured on Vortex saxpy +2.2 % instructions (the hot inputs are unknown most of the time).
+/// Lane v10-formsel (`CARC_UNIT_GUARD=<pct>`): a plane unit whose recorded runs (the training run's per-unit counts) took the X-free
+/// body in at least `<pct>` percent gets the range guard of `CARC_FINE=1` (its two-state body runs when the bits it reads are known),
+/// the other plane units stay plain plane bodies. A unit the recording never ran is guarded only with `CARC_UNIT_GUARD_NOREC=1`.
+fn unit_guarded(name: &str) -> bool {
+    let Some(pct) = std::env::var("CARC_UNIT_GUARD")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return false;
+    };
+    match crate::xres::unit_clean_pct(name) {
+        Some(c) => c >= pct,
+        None => std::env::var("CARC_UNIT_GUARD_NOREC").is_ok_and(|v| v == "1"),
+    }
+}
+
 fn dual_off() -> bool {
     !std::env::var("CARC_TIER_DUAL").is_ok_and(|v| v == "1")
 }
@@ -992,7 +1010,8 @@ fn xseq(
             // and run the two-state body when they are all known
             let hot_or_wc =
                 |v: &u32| matches!(var_class(p, *v), VarClass::Hot(_)) || wc.contains(v);
-            let fine = crate::tiers_fine::enabled();
+            let gated = unit_guarded(u_name);
+            let fine = crate::tiers_fine::enabled() || gated;
             let census = crate::tiers_fine::census();
             let arrs_hit = u
                 .arrs
@@ -1033,10 +1052,13 @@ fn xseq(
                 });
             let call = if dual && fine && crate::tiers_fine::mode() != 3 && static_ok {
                 match (guard_of(false), make_fast(u_name, out, st)) {
-                    (Some(terms), Some(fnm)) if !terms.is_empty() => format!(
-                        "if {} {{ {tn}(s); }} else {{ {fnm}(s); }}",
-                        terms.join(" || ")
-                    ),
+                    (Some(terms), Some(fnm)) if !terms.is_empty() => {
+                        st.unit_guards += usize::from(gated);
+                        format!(
+                            "if {} {{ {tn}(s); }} else {{ {fnm}(s); }}",
+                            terms.join(" || ")
+                        )
+                    }
                     _ => format!("{tn}(s);"),
                 }
             } else if dual && !fine {

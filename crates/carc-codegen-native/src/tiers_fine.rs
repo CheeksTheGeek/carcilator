@@ -36,7 +36,11 @@ thread_local! {
 
 /// The variables of the plan (called by `tiers::prepare`).
 pub(crate) fn note_vars(it: impl Iterator<Item = (u32, u32, String)>) {
-    if !(enabled() || census() || log_path().is_some()) {
+    if !(enabled()
+        || census()
+        || log_path().is_some()
+        || std::env::var_os("CARC_UNIT_GUARD").is_some())
+    {
         return;
     }
     VARS.with(|v| {

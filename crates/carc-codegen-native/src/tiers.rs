@@ -879,10 +879,7 @@ fn cra_t_calls(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + 3 < b.len() {
-        if b[i] == b'c'
-            && text[i..].starts_with("cra")
-            && (i == 0 || !is_ident(b[i - 1]))
-        {
+        if b[i] == b'c' && text[i..].starts_with("cra") && (i == 0 || !is_ident(b[i - 1])) {
             let mut j = i;
             while j < b.len() && is_ident(b[j]) {
                 j += 1;

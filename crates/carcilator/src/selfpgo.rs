@@ -654,8 +654,11 @@ fn train(
             };
             format!("cannot run the instrumented model{how}: {e}")
         })?;
-    // the head of the run's output (stdout and stderr), for [`outputs_disagree`]; the rest is read and dropped
-    let reader = child.stdout.take().map(|mut o| {
+    // the head of the run's output (stdout and stderr), for [`outputs_disagree`]; the rest is read and dropped. The reader
+    // sends its buffer over a channel and the waiter gives up after a short grace period, so a grandchild that keeps the pipe
+    // open cannot hold the build past the hard limit
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    if let Some(mut o) = child.stdout.take() {
         std::thread::spawn(move || {
             use std::io::Read;
             let mut head = Vec::new();
@@ -667,10 +670,10 @@ fn train(
                 let room = OUT_HEAD.saturating_sub(head.len());
                 head.extend_from_slice(&buf[..n.min(room)]);
             }
-            head
-        })
-    });
-    let head = move || reader.and_then(|r| r.join().ok()).unwrap_or_default();
+            let _ = tx.send(head);
+        });
+    }
+    let head = move || rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
     let t0 = Instant::now();
     let hard = Duration::from_secs_f64(plan.secs + 30.0);
     loop {

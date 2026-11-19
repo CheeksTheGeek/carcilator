@@ -407,27 +407,50 @@ pub fn cl_leave(c: usize) {
 }
 
 /// The counters at the start of the current and of the previous epoch (the recorder's window is the previous epoch plus the current
-/// one, so the reported counts are the runs since the PREVIOUS snapshot: the steady state, not the reset).
-static CL_SNAPS: Mutex<(Vec<u64>, Vec<u64>)> = Mutex::new((Vec::new(), Vec::new()));
+/// one, so the window counts are the runs since the PREVIOUS snapshot), and per boundary the (fast, slow) totals of the epoch that ended.
+#[derive(Default)]
+struct ClSnaps {
+    cur: Vec<u64>,
+    prev: Vec<u64>,
+    epochs: Vec<(u64, u64)>,
+}
+static CL_SNAPS: Mutex<Option<ClSnaps>> = Mutex::new(None);
 
 fn cl_snapshot() {
     use std::sync::atomic::Ordering::Relaxed;
     let now: Vec<u64> = CL_HITS.iter().map(|c| c.load(Relaxed)).collect();
     let mut g = CL_SNAPS.lock().unwrap_or_else(|e| e.into_inner());
-    g.1 = std::mem::replace(&mut g.0, now);
+    let sn = g.get_or_insert_with(Default::default);
+    let (mut f, mut s) = (0u64, 0u64);
+    for (i, v) in now.iter().enumerate() {
+        let d = v - sn.cur.get(i).copied().unwrap_or(0);
+        if i % 2 == 0 {
+            f += d;
+        } else {
+            s += d;
+        }
+    }
+    sn.epochs.push((f, s));
+    sn.prev = std::mem::replace(&mut sn.cur, now);
 }
 
 fn cl_lines(out: &mut String) {
     use std::sync::atomic::Ordering::Relaxed;
     let g = CL_SNAPS.lock().unwrap_or_else(|e| e.into_inner());
-    let base = |i: usize| g.1.get(i).copied().unwrap_or(0);
+    let base = |i: usize| g.as_ref().and_then(|s| s.prev.get(i).copied()).unwrap_or(0);
     for c in 0..NCL {
-        let (f, s) = (
-            CL_HITS[2 * c].load(Relaxed) - base(2 * c),
-            CL_HITS[2 * c + 1].load(Relaxed) - base(2 * c + 1),
-        );
+        let (f, s) = (CL_HITS[2 * c].load(Relaxed), CL_HITS[2 * c + 1].load(Relaxed));
         if f + s > 0 {
             out.push_str(&format!("C\t{c}\t{f}\t{s}\n"));
+            let (wf, ws) = (f - base(2 * c), s - base(2 * c + 1));
+            if wf + ws > 0 {
+                out.push_str(&format!("W\t{c}\t{wf}\t{ws}\n"));
+            }
+        }
+    }
+    if let Some(sn) = g.as_ref() {
+        for (m, (f, s)) in sn.epochs.iter().enumerate() {
+            out.push_str(&format!("E\t{m}\t{f}\t{s}\n"));
         }
     }
 }

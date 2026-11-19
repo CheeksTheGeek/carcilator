@@ -34,6 +34,23 @@ pub(crate) const DEFAULT_SECS: f64 = 10.0;
 
 /// File name of the X-residency recording the training run writes into the raw-profile directory.
 pub(crate) const XRES_FILE: &str = "xres.txt";
+/// The tier report of a tiered training run (`tier <G->S> <S->G> <evaluations in G> <evaluations in S>`).
+pub(crate) const TIER_FILE: &str = "tier.txt";
+
+/// The least share (percent) of the training run's static evaluations that tier S must have run for the tiered model to be kept.
+const TIER_MIN_S_PCT: u64 = 50;
+
+/// Lane v10-hotsel: does the tier report of the training run say that tier S did not run for most of it? `None` without a report.
+/// Tier S then costs a tiered model's overheads (unshared bodies, twin dispatch, a profile of two sources) and gains nothing.
+fn tier_s_unused(report: &str, min_pct: u64) -> Option<bool> {
+    let f: Vec<u64> = report
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|x| x.parse().ok())
+        .collect();
+    let [_, _, g, s] = f[..] else { return None };
+    (g + s > 0).then(|| s * 100 < min_pct * (g + s))
+}
 
 /// One profile-guided build step.
 pub(crate) enum Step {
@@ -609,6 +626,8 @@ fn train(exe: &Path, plan: &Plan, cwd: &Path, raw: &Path) -> Result<(Duration, b
         .env("LLVM_PROFILE_FILE", raw.join("p-%p.profraw"))
         // the X-residency recording of the run (`docs/spikes/v10-xres.md`), next to the raw profiles (writable in the sandbox)
         .env("CARC_XRES_OUT", raw.join(XRES_FILE))
+        // a tiered model writes how many static evaluations ran in each tier (lane v10-hotsel: the flow leaves tier S out when it never ran)
+        .env("CARC_TIER_STATS_OUT", raw.join(TIER_FILE))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -911,6 +930,44 @@ pub(crate) fn run(
                 continue;
             }
         }
+        // Lane v10-hotsel: the tiered training run (`auto2`/`auto`) stayed in tier G for most of its evaluations (X in a cold variable
+        // from the start, or tier S left and never entered again): the tiered model would pay its overheads for nothing. Generate the
+        // plain source again and train it (one more instrumented build, the cost of the default flow).
+        if pass == 1
+            && tiered
+            && !std::env::var_os("CARC_TIER_KEEP").is_some_and(|v| !v.is_empty() && v != "0")
+        {
+            let min_pct = std::env::var("CARC_TIER_MIN_S")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(TIER_MIN_S_PCT);
+            let rep = std::fs::read_to_string(raw.join(TIER_FILE)).unwrap_or_default();
+            if verbose {
+                eprintln!(
+                    "%Info: carcilator: self-profile: tier report of the training run: {}",
+                    rep.trim()
+                );
+            }
+            if tier_s_unused(&rep, min_pct) == Some(true) {
+                if verbose {
+                    eprintln!(
+                        "%Info: carcilator: self-profile: tier S ran in under {min_pct} % of the training run's evaluations ({}); building the plain model",
+                        rep.trim()
+                    );
+                }
+                untier(true);
+                tiered = false;
+                let raw3 = side.join("raw3");
+                if std::fs::create_dir_all(&raw3).is_err() {
+                    return done(skip(format!("cannot create {}", raw3.display())));
+                }
+                raw = raw3;
+                cwd_dir = side.join("t3");
+                let _ = std::fs::create_dir_all(&cwd_dir);
+                pass = 2;
+                continue;
+            }
+        }
         break;
     }
     let merged = side.join("model.profdata");
@@ -962,6 +1019,16 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tier_report_with_little_time_in_tier_s_is_unused() {
+        assert_eq!(tier_s_unused("tier 1 1 900 100", 50), Some(true));
+        assert_eq!(tier_s_unused("tier 1 0 100 900", 50), Some(false));
+        assert_eq!(tier_s_unused("tier 0 0 500 500", 50), Some(false));
+        assert_eq!(tier_s_unused("tier 0 0 0 0", 50), None);
+        assert_eq!(tier_s_unused("", 50), None);
+        assert_eq!(tier_s_unused("tier x", 50), None);
+    }
 
     #[test]
     fn step_flags_are_rustc_profile_flags() {

@@ -187,6 +187,7 @@ impl XRegion {
                         },
                     )
                 }
+                ["W" | "E", ..] => continue,
                 ["C", c, fast, slow] => {
                     let n = |s: &str| s.parse::<u64>().map_err(|e| format!("{l:?}: {e}"));
                     let e = r.clusters.entry(n(c)? as usize).or_default();

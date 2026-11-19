@@ -1217,7 +1217,7 @@ thread_local! {
 }
 
 /// The run share (percent) of the guarded slow branch among the runs of the hot clusters from which the twin form is chosen
-/// (`CARC_TIER_HOTSEL=<pct>` overrides, `100` = never twin, `0` = always).
+/// (`CARC_TIER_HOTSEL=<pct>` overrides it (and asks `CARC_TIERS=1` to choose too), `100` = twin only when every hot run is slow, `0` = always).
 const HOTSEL_PCT: u64 = 80;
 
 /// What the chooser decided, for the log and the tests.
@@ -1257,11 +1257,12 @@ pub(crate) fn choose_hot_form(
 
 /// `prepare`: pick the hot form of this generation (an explicit `CARC_TIER_HOT` wins, in `hot_on`).
 fn decide_hot_form() {
-    let pct = std::env::var("CARC_TIER_HOTSEL")
+    let knob = std::env::var("CARC_TIER_HOTSEL")
         .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(HOTSEL_PCT);
-    let ch = if tiers_auto_mode().is_some() {
+        .and_then(|v| v.parse::<u64>().ok());
+    let pct = knob.unwrap_or(HOTSEL_PCT);
+    // the self-profile flow (`CARC_TIERS=auto`) chooses; `CARC_TIERS=1` chooses only when `CARC_TIER_HOTSEL` names a threshold
+    let ch = if tiers_auto_mode().is_some() || knob.is_some() {
         choose_hot_form(&crate::xres::cluster_counts(), pct)
     } else {
         None

@@ -39,7 +39,8 @@ pub(crate) fn note_vars(it: impl Iterator<Item = (u32, u32, String)>) {
     if !(enabled()
         || census()
         || log_path().is_some()
-        || std::env::var_os("CARC_UNIT_GUARD").is_some())
+        || std::env::var_os("CARC_UNIT_GUARD").is_some()
+        || crate::tiers::tiers_auto_mode().is_some())
     {
         return;
     }
@@ -66,7 +67,10 @@ pub(crate) fn mode() -> u8 {
         Ok("2") => 2,
         Ok("3") => 3,
         Ok("4") => 4,
-        _ => 0,
+        Ok(_) => 0,
+        // the self-profile flow (`CARC_TIERS=auto`): the read-back fix and the guards of `CARC_UNIT_GUARD`
+        Err(_) if crate::tiers::tiers_auto_mode().is_some() => 4,
+        Err(_) => 0,
     }
 }
 

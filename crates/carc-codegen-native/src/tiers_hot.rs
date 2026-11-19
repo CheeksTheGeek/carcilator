@@ -498,10 +498,13 @@ pub(crate) fn unit_info(cx: &Ctx, name: &str) -> Option<Unit> {
 /// body in at least `<pct>` percent gets the range guard of `CARC_FINE=1` (its two-state body runs when the bits it reads are known),
 /// the other plane units stay plain plane bodies. A unit the recording never ran is guarded only with `CARC_UNIT_GUARD_NOREC=1`.
 fn unit_guarded(name: &str) -> bool {
-    let Some(pct) = std::env::var("CARC_UNIT_GUARD")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-    else {
+    // default 90 in the self-profile flow; `CARC_UNIT_GUARD=off` turns it off there
+    let pct = match std::env::var("CARC_UNIT_GUARD") {
+        Ok(v) => v.parse::<u64>().ok(),
+        Err(_) if crate::tiers::tiers_auto_mode().is_some() => Some(90),
+        Err(_) => None,
+    };
+    let Some(pct) = pct else {
         return false;
     };
     match crate::xres::unit_clean_pct(name) {

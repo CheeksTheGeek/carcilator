@@ -51,7 +51,7 @@ fn is_huge_item(n: &Node) -> bool {
 /// Huge generated functions that are not hot (the error report, the scan of the dirty
 /// list: 0.1 % of the run time): they stay at opt-level 0 whatever their size.
 fn is_cold_huge_name(n: &str) -> bool {
-    n == "dirty_scan" || n == "dirty_fail"
+    n == "dirty_scan" || n == "dirty_scan_go" || n == "dirty_fail"
 }
 
 /// One library crate.
@@ -2121,6 +2121,8 @@ mod tests {
             ("u0_6", 4.2, false),
             ("u0_7", 7.0, true),
             ("dirty_scan", 1.5, true),
+            // the out-of-line body of the scan (XiangShan: 5.5 MB, over 20 minutes at -O1 in the instrumented step)
+            ("dirty_scan_go", 5.5, true),
         ] {
             let mut s = String::from("pub struct W { pub a: u8 }\n");
             s.push_str(&big_fn(name, mib));

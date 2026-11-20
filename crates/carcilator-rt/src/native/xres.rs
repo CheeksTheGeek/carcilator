@@ -427,6 +427,14 @@ pub fn units_fast(ks: &[u32]) {
     }
 }
 
+/// A cluster run took the slow sequence: every unit `ks` of it ran its four-state body (no wrapper marks it).
+pub fn units_slow(ks: &[u32]) {
+    unit_slow(ks.len() as u64);
+    for k in ks {
+        uk_bump(*k, true);
+    }
+}
+
 fn unit_lines(out: &mut String) {
     use std::sync::atomic::Ordering::Relaxed;
     for k in 0..NUK {
@@ -443,6 +451,11 @@ fn unit_lines(out: &mut String) {
 /// A unit run (a wrapper's four-state body) took the plane form.
 pub fn slow_mark() {
     UNIT_SLOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `n` unit runs took the four-state form (a guarded cluster's slow branch counts all its dual units).
+pub fn unit_slow(n: u64) {
+    UNIT_SLOW.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// `n` unit runs took the X-free form.

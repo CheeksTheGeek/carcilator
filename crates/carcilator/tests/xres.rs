@@ -186,9 +186,16 @@ fn the_recording_counts_cluster_runs() {
         !x.clusters.is_empty(),
         "no cluster counters in the recording"
     );
+    // `h` is X in every 8th cycle (40 cycles): the guarded cluster of `a` takes its four-state branch then (counted by the slow
+    // branch, `xres::unit_slow`) and its X-free branch otherwise. Both counts must be there, and the slow one a minority.
     assert!(
         x.clusters.values().any(|c| c.1 > 0),
         "no slow run counted: {:?}",
+        x.clusters
+    );
+    assert!(
+        x.clusters.values().any(|c| c.0 > 0 && c.0 > c.1),
+        "no (mostly) fast cluster counted: {:?}",
         x.clusters
     );
     let back = XRegion::parse(&x.to_text()).unwrap();

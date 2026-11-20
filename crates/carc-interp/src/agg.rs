@@ -73,7 +73,7 @@ impl<'d> Interp<'d> {
     /// `(index, element)` list of a container value.
     fn items_of(&self, container: TypeId, v: &Value) -> Items {
         let list = match v {
-            Value::Map(m) => m.clone(),
+            Value::Map(m) => m.entries.clone(),
             Value::Array(a) => {
                 let r = match self.d.types.get(container) {
                     Type::Unpacked { range, .. } => Some(*range),
@@ -317,10 +317,17 @@ impl<'d> Interp<'d> {
                 }
             }
             AggOp::DeleteAll => put!(if is_assoc {
-                Value::Map(Vec::new())
+                Value::Map(Default::default())
             } else {
                 Value::Array(Vec::new())
             }),
+            AggOp::SetDefault => match cur {
+                Value::Map(mut m) => {
+                    m.default = Some(Box::new(coerce(types, ety, argv(0))));
+                    put!(Value::Map(m))
+                }
+                _ => Ok(Value::Void),
+            },
             AggOp::Delete => match cur {
                 Value::Map(mut m) => {
                     if let Ok(at) = map_find(&m, &self.key_arg(&env, cty, args[0]), key_signed) {

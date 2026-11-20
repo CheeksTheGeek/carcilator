@@ -225,6 +225,11 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
         push("-v");
         push(f);
     }
+    // Library map files (33.3): library names, the files of each library, per-library search paths.
+    for f in &opts.libmap_files {
+        push("--libmap");
+        push(f);
+    }
     for (name, value) in builtin_defines(opts) {
         push("-D");
         push(&format!("{name}={value}"));
@@ -241,7 +246,9 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
     }
     if !opts.top_module.is_empty() {
         push("--top");
-        push(&opts.top_module);
+        // `lib.cell` names the top module of a library (33.5); the option parser encodes a `.` for
+        // Verilator's escaped names.
+        push(&opts.top_module.replace("__02e", "."));
     }
     for (name, value) in &opts.params {
         push("-G");

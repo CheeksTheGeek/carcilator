@@ -240,3 +240,18 @@ fn procedural_assign_overrides_procedural_writes_until_deassign() {
 fn clocking_input_sample_precedes_users_of_the_same_event() {
     check("clocking_sample_order.sv");
 }
+
+#[test]
+fn associative_array_literal_default_is_read_for_missing_keys() {
+    check("assoc_default_literal.sv");
+}
+
+#[test]
+fn rand_join_ratio_prioritises_short_or_long_sequences() {
+    check("rand_join_ratio.sv");
+}
+
+#[test]
+fn cross_retain_auto_bins_option_removes_automatic_bins() {
+    check("cross_retain_auto_bins.sv");
+}

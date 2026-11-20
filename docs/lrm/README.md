@@ -32,7 +32,7 @@ The corpus rows (existing sv-tests / Verilator t_* coverage) are not counted her
 | 4 Scheduling semantics | 45 / 0 / 0 / 3 / 17 | 45 / 0 / 0 / 3 / 17 |
 | 5 Lexical conventions | 68 / 0 / 0 / 0 / 5 | 68 / 0 / 0 / 0 / 5 |
 | 6 Data types | 213 / 1 / 1 / 0 / 7 | 213 / 1 / 1 / 0 / 7 |
-| 7 Aggregate data types | 196 / 0 / 2 / 0 / 0 | 196 / 0 / 2 / 0 / 0 |
+| 7 Aggregate data types | 200 / 0 / 1 / 0 / 0 | 200 / 0 / 1 / 0 / 0 |
 | 8 Classes | 84 / 1 / 0 / 0 / 4 | 84 / 1 / 0 / 0 / 4 |
 | 9 Processes | 104 / 1 / 1 / 0 / 6 | 104 / 1 / 1 / 0 / 6 |
 | 10 Assignments | 65 / 0 / 1 / 0 / 5 | 65 / 0 / 1 / 0 / 5 |
@@ -167,8 +167,8 @@ build-error text per probe and the first compiler error of each `d*` design).
 | 15 | Interprocess synchronization (semaphore, mailbox, event) | 121 | 115 / 0 / 0 / 3 / 3 |
 | 16 | Assertions | 235 | 214 / 15 / 0 / 3 / 3 |
 | 17 | Checkers | 72 | 68 / 2 / 0 / 0 / 2 |
-| 18 | Constrained random | 198 | 148 / 0 / 17 / 31 / 2 |
-| 19 | Functional coverage | 122 | 77 / 0 / 13 / 30 / 2 |
+| 18 | Constrained random | 275 | 267 / 3 / 0 / 3 / 2 |
+| 19 | Functional coverage | 201 | 195 / 2 / 0 / 2 / 2 |
 | **all** | | **861** | **727 / 17 / 31 / 72 / 14** |
 
 Rows 16 and 17 are recounted from `ch16.tsv` / `ch17.tsv` by lane v10-sva (they were stale: the maps had been hand-updated by lanes v9-lrm16* and v10-sva; see `docs/spikes/v10-sva.md`). Both engines agree on every row of chapters 16 and 17.
@@ -276,9 +276,9 @@ line dropped and re-run, so one unsupported call does not mask the others (verdi
 | 30 | Specify blocks | 24 | 1/0/17/4/2 | 1/0/17/4/2 |
 | 31 | Timing checks | 20 | 10/0/2/6/2 | 10/0/2/6/2 |
 | 32 | SDF back-annotation | 10 | 0/0/2/6/2 | 0/0/2/6/2 |
-| 33 | Configurations and libraries | 14 | 5/0/0/7/2 | 5/0/0/7/2 |
+| 33 | Configurations and libraries | 14 | 11/1/0/0/2 | 11/1/0/0/2 |
 | 34 | Protected envelopes | 9 | 4/1/0/1/3 | 4/1/0/1/3 |
-| 35 | DPI | 38 | 25/0/3/7/3 | 25/0/3/7/3 |
+| 35 | DPI | 39 | 29/1/5/1/3 | 31/1/3/1/3 |
 | 36 | PLI/VPI overview | 15 | 2/0/7/2/4 | 4/0/5/2/4 |
 | 37 | VPI object model | 85 | 0/0/0/0/85 | 16/37/0/0/32 |
 | 38 | VPI routines | 57 | 0/0/0/1/56 | 50/2/0/0/5 |

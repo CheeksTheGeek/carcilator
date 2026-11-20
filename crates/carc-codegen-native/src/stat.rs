@@ -11825,8 +11825,13 @@ fn plan_with(
                             .to_string()
                         })
                         .collect();
+                    // (the slow sequence runs the units' four-state bodies inline or through `_s` / `_qn` calls, not through their
+                    // wrappers, so no wrapper marks it: the slow branch counts all the dual units of the cluster, as the fast branch does)
                     (
-                        String::new(),
+                        format!(
+                            "#[cfg(carc_xres)] carcilator_rt::native::xres::units_slow(&[{}]); ",
+                            keys.join(", ")
+                        ),
                         format!(
                             "#[cfg(carc_xres)] carcilator_rt::native::xres::units_fast(&[{}]); ",
                             keys.join(", ")

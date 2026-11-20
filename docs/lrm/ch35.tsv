@@ -4,7 +4,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 35.3	35.3.two-layers	SV layer declarations independent of the foreign language layer	api	n/a	n/a		descriptive
 35.4	35.4.global-name-space	imported/exported names are in a global C name space; cname = alias	elab	pass	pass	tests/lrm/c35/dpi1.sv	
 35.4	35.4.import-rename-cname	import \"DPI-C\" c_name = function ... sv_name	elab	pass	pass	tests/lrm/c35/dpi1.sv	
-35.4	35.4.duplicate-export-name	two exports with the same C name is an error	diag	untested	untested		
+35.4	35.4.duplicate-export-name	two exports with the same C name is an error	diag	pass	pass	tests/lrm/c35/diag/dup_export.sv	
 35.5	35.5.import-int	import function int	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
 35.5	35.5.import-longint	longint arguments	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
 35.5	35.5.import-real	real arguments	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
@@ -28,12 +28,13 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 35.5	35.5.context-import-scope	context import: svGetScope() is non-null	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
 35.5	35.5.context-scope-name	svGetNameFromScope gives the instance name	sim	fail	fail	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	DPI scope names carry the model name `top.` (Verilator, which the t_dpi_* goldens expect); LRM 35.5.3 names the instance `t`. Left as is: changing it needs a compat switch for those goldens
 35.5	35.5.longint-unsigned-arg	longint unsigned	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
-35.5	35.5.import-task	import task and the disable return value	sim	untested	untested	Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
-35.5	35.5.packed-struct-arg	packed struct/array arguments	sim	untested	untested	Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
-35.5	35.5.unpacked-struct-arg	unpacked struct/array arguments	elab	untested	untested	Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
-35.5	35.5.svdpi-array-api	svGetBitselBit, svGetArrayPtr, svPutBitselBit, svPutLogicArrElem etc.	api	untested	untested	Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-task	import task and the disable return value	sim	pass	pass	tests/lrm/c35/dpi_pk.sv	
+35.5	35.5.packed-struct-arg	packed struct/array arguments	sim	pass	pass	tests/lrm/c35/dpi_pk.sv	packed struct as svBitVecVal, logic vector as svLogicVecVal
+35.5	35.5.unpacked-struct-arg	unpacked struct/array arguments	elab	fail	fail	tests/lrm/c35/dpi_comp.sv	unpacked struct and fixed-size array arguments (input and output) are rejected: interp "DPI: cannot pass", native "DPI argument of a composite type"; needs a C-layout marshaller in dpi.rs, dpi_lib.rs and the native wrapper
+35.5	35.5.fixed-array-arg	a fixed-size unpacked array formal (not open) receives a pointer to C-layout elements	sim	fail	fail	tests/lrm/c35/dpi_comp.sv	same marshaller gap as 35.5.unpacked-struct-arg
+35.5	35.5.svdpi-array-api	svGetBitselBit, svGetArrayPtr, svPutBitselBit, svPutLogicArrElem etc.	api	partial	partial	tests/lrm/c35/dpi_pk.sv	svGetBitselBit passes; svPutBitselBit/svGetArrayPtr/svPutLogicArrElem not probed
 35.6	35.6.calling-imported-functions	argument passing rules, copy-in/copy-out for output/inout	sim	pass	pass	tests/lrm/c35/dpi1.sv	
-35.6	35.6.imported-function-no-sv-side-effects	pure functions may be optimised away	sim	untested	untested		
+35.6	35.6.imported-function-no-sv-side-effects	pure functions may be optimised away	sim	pass	pass	tests/lrm/c35/dpi_pk.sv	pure import callable
 35.7	35.7.export-function-called-from-c	C calling an exported SV function	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi_export|export/: 26 tests (interp pass 8, native pass 16; e.g. t_dpi_export,t_dpi_export_bad,t_dpi_export_context2_bad)	
 35.8	35.8.export-task-called-from-c	C calling an exported SV task	sim	pass	pass	tests/lrm/c35/dpi1.sv	
 35.9	35.9.disabling-dpi	disable of a task that is in an import call chain	sim	untested	untested		

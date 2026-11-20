@@ -1083,6 +1083,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "at_least" => cov::OPT_AT_LEAST,
             "auto_bin_max" => cov::OPT_AUTO_BIN_MAX,
             "per_instance" => cov::OPT_PER_INSTANCE,
+            "cross_retain_auto_bins" => cov::OPT_CROSS_RETAIN,
             "name" | "comment" => {
                 // A string option of the covergroup (a coverpoint's or cross's own comment is
                 // not kept).

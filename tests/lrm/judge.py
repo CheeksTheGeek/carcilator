@@ -14,8 +14,11 @@ for k in ('.args', '.flags', '.check.py', '.c', '.cpp', '.rs'):
     if os.path.exists(f[:-3] + k): shutil.copy(f[:-3] + k, tmp[:-3] + k)
 # SDF files named by $sdf_annotate calls sit next to the probe
 import glob
-for sdf in glob.glob(os.path.join(d, '*.sdf')):
+for sdf in glob.glob(os.path.join(d, '*.sdf')) + glob.glob(os.path.join(d, '*.map')):
     shutil.copy(sdf, tmpd)
+for sub in ('lib', 'ex'):
+    if os.path.isdir(os.path.join(d, sub)):
+        shutil.copytree(os.path.join(d, sub), os.path.join(tmpd, sub), dirs_exist_ok=True)
 out = ''
 for it in range(60):
     open(tmp, 'w').write('\n'.join(src))

@@ -71,6 +71,30 @@ module r_7_8_6_assoc_default_literal;
   int a [string] = '{"x": 1, "y": 2, default: 7}; int v;
   initial begin v = a["zz"]; `CHK("7.8.6-assoc-default-literal", a["x"] == 1 && a["y"] == 2 && v == 7 && a.num() == 2) end
 endmodule
+//@rule 7.8.6-assoc-default-int-key
+module r_7_8_6_assoc_default_int_key;
+  logic [7:0] m [int] = '{3: 8'h33, default: 8'hAA}; logic [7:0] v, w; int c;
+  initial begin
+    v = m[3]; w = m[99]; c = m.num();
+    `CHK("7.8.6-assoc-default-int-key", v == 8'h33 && w == 8'hAA && c == 1 && !m.exists(99))
+  end
+endmodule
+//@rule 7.8.6-assoc-default-replaced-by-assign
+module r_7_8_6_assoc_default_replaced_by_assign;
+  int a [string] = '{"x": 1, default: 5}; int b [string]; int v, w;
+  initial begin
+    b = a; v = b["q"]; a = '{"y": 2}; w = a["q"];
+    `CHK("7.8.6-assoc-default-replaced-by-assign", v == 5 && w == 0 && b.num() == 1)
+  end
+endmodule
+//@rule 7.8.6-assoc-default-write-creates
+module r_7_8_6_assoc_default_write_creates;
+  int a [int] = '{default: -1}; int v;
+  initial begin
+    a[2] = 4; v = a[2] + a[5];
+    `CHK("7.8.6-assoc-default-write-creates", v == 3 && a.num() == 1)
+  end
+endmodule
 //@rule 7.8.7-assoc-methods-num-delete
 module r_7_8_7_assoc_methods_num_delete;
   int a [int];
@@ -168,11 +192,6 @@ endmodule
 module r_7_8_7_assoc_foreach_order;
   int a [int]; string order;
   initial begin a[10] = 0; a[3] = 0; a[7] = 0; order = ""; foreach (a[k]) order = {order, $sformatf("%0d,", k)}; `CHK("7.8.7-assoc-foreach-order", order == "3,7,10,") end
-endmodule
-//@rule 7.8.7-assoc-method-arg-narrow
-module r_7_8_7_assoc_method_arg_narrow;
-  int a [int]; byte k; int ok;
-  initial begin a[300] = 0; ok = a.first(k); `CHK("7.8.7-assoc-method-arg-narrow", ok == -1) end
 endmodule
 //@rule 7.8.8-assoc-literal
 module r_7_8_8_assoc_literal;

@@ -38,9 +38,59 @@ pub enum Value {
     /// Unpacked array, queue, dynamic array or unpacked struct members.
     Array(Vec<Value>),
     /// Associative array: entries sorted by key.
-    Map(Vec<(Value, Value)>),
+    Map(AMap),
     /// A class handle (`None` is `null`).
     Handle(Option<Rc<Object>>),
+}
+
+/// The entries of an associative array, sorted by key, plus the array's default value (LRM 7.9.11: the
+/// `default:` of an assignment pattern is a property of the array, returned by a read of a missing key).
+/// Dereferences to the entry vector, so everything that only looks at entries is unchanged.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct AMap {
+    /// Entries, sorted by key.
+    pub entries: Vec<(Value, Value)>,
+    /// Value read for a missing key; `None` is the element type's default.
+    pub default: Option<Box<Value>>,
+}
+
+impl std::ops::Deref for AMap {
+    type Target = Vec<(Value, Value)>;
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
+impl std::ops::DerefMut for AMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.entries
+    }
+}
+
+impl AMap {
+    /// The element a read of `key` sees: the entry, else the array's default (`None`: the caller uses the
+    /// element type's default).
+    pub fn read(&self, key: &Value, signed: bool) -> Option<&Value> {
+        match map_find(&self.entries, key, signed) {
+            Ok(i) => Some(&self.entries[i].1),
+            Err(_) => self.default.as_deref(),
+        }
+    }
+}
+
+impl From<Vec<(Value, Value)>> for AMap {
+    fn from(entries: Vec<(Value, Value)>) -> Self {
+        AMap {
+            entries,
+            default: None,
+        }
+    }
+}
+
+impl FromIterator<(Value, Value)> for AMap {
+    fn from_iter<I: IntoIterator<Item = (Value, Value)>>(it: I) -> Self {
+        it.into_iter().collect::<Vec<_>>().into()
+    }
 }
 
 /// A class instance.
@@ -418,7 +468,13 @@ pub fn assoc_get(m: &Value, key: u64, kw: u32, signed: bool) -> u64 {
             Value::Bits(b) => b.low_u64(),
             _ => 0,
         },
-        Err(_) => 0,
+        Err(_) => match &entries.default {
+            Some(d) => match &**d {
+                Value::Bits(b) => b.low_u64(),
+                _ => 0,
+            },
+            None => 0,
+        },
     }
 }
 
@@ -484,9 +540,7 @@ pub fn get_steps_in(v: &Value, steps: &[Step], unbox_end: bool) -> Option<Value>
             get_steps_in(o.fields.borrow().get(*i)?, rest, unbox_end)
         }
         (Step::Elem(i) | Step::QElem(i), Value::Array(a)) => child(a.get(*i)?),
-        (Step::Key { key, signed, .. }, Value::Map(m)) => {
-            child(&m[map_find(m, key, *signed).ok()?].1)
-        }
+        (Step::Key { key, signed, .. }, Value::Map(m)) => child(m.read(key, *signed)?),
         (Step::Bits(l, w), Value::Bits(b)) => {
             let sel = Value::Bits(b.sel(*l, *w));
             get_steps_in(&sel, rest, unbox_end)
@@ -518,9 +572,7 @@ fn peek_in<R>(v: &Value, steps: &[Step], f: impl FnOnce(&Value) -> R) -> Option<
     match (s, v) {
         (Step::Elem(i), Value::Handle(Some(o))) => peek_in(o.fields.borrow().get(*i)?, rest, f),
         (Step::Elem(i) | Step::QElem(i), Value::Array(a)) => child(a.get(*i)?, rest, f),
-        (Step::Key { key, signed, .. }, Value::Map(m)) => {
-            child(&m[map_find(m, key, *signed).ok()?].1, rest, f)
-        }
+        (Step::Key { key, signed, .. }, Value::Map(m)) => child(m.read(key, *signed)?, rest, f),
         (Step::Bits(l, w), Value::Bits(b)) => {
             let sel = Value::Bits(b.sel(*l, *w));
             peek_in(&sel, rest, f)
@@ -777,9 +829,20 @@ pub fn agg_insert(cur: Value, idx: &BitVec, signed: bool, e: Value) -> Option<Va
 /// `delete()`.
 pub fn agg_delete_all(is_assoc: bool) -> Value {
     if is_assoc {
-        Value::Map(Vec::new())
+        Value::Map(Default::default())
     } else {
         Value::Array(Vec::new())
+    }
+}
+
+/// The associative array with `d` as its default (LRM 7.9.11).
+pub fn agg_set_default(cur: Value, d: Value) -> Value {
+    match cur {
+        Value::Map(mut m) => {
+            m.default = Some(Box::new(d));
+            Value::Map(m)
+        }
+        other => other,
     }
 }
 
@@ -909,7 +972,7 @@ pub fn agg_shuffle(cur: Value, rnd: &mut dyn FnMut(u32, u32) -> u32) -> Value {
 /// `(index, element)` pairs of a container in index order (`range` is the unpacked array range).
 pub fn agg_items(cur: &Value, range: Option<(i32, i32)>) -> Vec<(Value, Value)> {
     match cur {
-        Value::Map(m) => m.clone(),
+        Value::Map(m) => m.entries.clone(),
         Value::Array(a) => a
             .iter()
             .enumerate()

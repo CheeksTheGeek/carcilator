@@ -1,0 +1,16 @@
+PASS 18.5.constraint-inside-range
+PASS 18.5.constraint-implication
+PASS 18.5.constraint-if-else
+PASS 18.5.constraint-foreach
+PASS 18.5.constraint-unique
+PASS 18.5.constraint-soft-satisfied
+PASS 18.5.constraint-implication-both-values-occur
+PASS 18.5.10.soft-overridden-by-with
+PASS 18.5.10.disable-soft
+PASS 18.5.1.extern-and-prototype-constraint
+PASS 18.5.2.static-constraint-in-class
+PASS 18.5.4.dist-with-implication-solves
+PASS 18.5.4.dist-in-implication-weights
+PASS 18.4.2.randc-permutation-cycles
+PASS 18.8.rand-mode-off-randc-holds
+PASS 18.8.rand-mode-on-randc-cycles-again

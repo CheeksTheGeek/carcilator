@@ -24,9 +24,59 @@ pub enum Value {
     /// Associative array: entries sorted by key (LRM 7.8: ordered by the index type; numeric for
     /// integral keys, lexicographic for strings). The comparison needs the key signedness, which
     /// comes from the static key type (see `cmp_keys`).
-    Map(Vec<(Value, Value)>),
+    Map(AMap),
     /// A class handle (`None` is `null`). Reference counted: the object lives while any handle does.
     Handle(Option<Rc<Object>>),
+}
+
+/// The entries of an associative array, sorted by key, plus the array's default value (LRM 7.9.11: the
+/// `default:` of an assignment pattern is a property of the array, returned by a read of a missing key).
+/// Dereferences to the entry vector, so everything that only looks at entries is unchanged.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct AMap {
+    /// Entries, sorted by key.
+    pub entries: Vec<(Value, Value)>,
+    /// Value read for a missing key; `None` is the element type's default.
+    pub default: Option<Box<Value>>,
+}
+
+impl std::ops::Deref for AMap {
+    type Target = Vec<(Value, Value)>;
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
+impl std::ops::DerefMut for AMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.entries
+    }
+}
+
+impl AMap {
+    /// The element a read of `key` sees: the entry, else the array's default (`None`: the caller uses the
+    /// element type's default).
+    pub fn read(&self, key: &Value, signed: bool) -> Option<&Value> {
+        match map_find(&self.entries, key, signed) {
+            Ok(i) => Some(&self.entries[i].1),
+            Err(_) => self.default.as_deref(),
+        }
+    }
+}
+
+impl From<Vec<(Value, Value)>> for AMap {
+    fn from(entries: Vec<(Value, Value)>) -> Self {
+        AMap {
+            entries,
+            default: None,
+        }
+    }
+}
+
+impl FromIterator<(Value, Value)> for AMap {
+    fn from_iter<I: IntoIterator<Item = (Value, Value)>>(it: I) -> Self {
+        it.into_iter().collect::<Vec<_>>().into()
+    }
 }
 
 /// A class instance. The field storage is shared with `Loc` roots so that places inside the object
@@ -196,7 +246,7 @@ pub fn default_value(types: &TypeTable, ty: TypeId, xi: XInitial) -> Value {
                 .collect(),
         ),
         Type::Dynamic { .. } | Type::Queue { .. } => Value::Array(Vec::new()),
-        Type::Assoc { .. } => Value::Map(Vec::new()),
+        Type::Assoc { .. } => Value::Map(Default::default()),
         Type::Chandle => Value::Bits(BitVec::zero(64)),
         Type::Class(_) | Type::Null => Value::Handle(None),
         _ => Value::Void,
@@ -335,9 +385,7 @@ pub fn get_steps_in(v: &Value, steps: &[Step], unbox_end: bool) -> Option<Value>
             get_steps_in(o.fields.borrow().get(*i)?, rest, unbox_end)
         }
         (Step::Elem(i) | Step::QElem(i), Value::Array(a)) => child(a.get(*i)?),
-        (Step::Key { key, signed, .. }, Value::Map(m)) => {
-            child(&m[map_find(m, key, *signed).ok()?].1)
-        }
+        (Step::Key { key, signed, .. }, Value::Map(m)) => child(m.read(key, *signed)?),
         (Step::Bits(l, w), Value::Bits(b)) => {
             let sel = Value::Bits(b.sel(*l, *w));
             get_steps_in(&sel, rest, unbox_end)

@@ -3600,6 +3600,31 @@ fn plan_with(
             } else {
                 diff.join(" || ")
             };
+            // A blocking write of the body to one of its own terms is no event (the process is not waiting while it runs, LRM 9.4.2):
+            // after the body the memo takes the term's new value (`always @* n++` would otherwise rerun for ever).
+            let post: String = {
+                use carc_ir::{Op, Place, WriteKind};
+                let mut own: Vec<usize> = Vec::new();
+                for v in body.values.iter() {
+                    if let Op::Write {
+                        place,
+                        kind: WriteKind::Blocking,
+                        ..
+                    } = &v.op
+                        && let Some(Place::Var(x)) = place.root()
+                    {
+                        own.push(x.index());
+                    }
+                }
+                // (only for an `always @*` turned into a change-event process: an explicit `always @(a or b)` keeps reacting to its
+                // own write, as before: `driver_main::comb_blocks_reading_before_writing_agree`)
+                terms
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, _, v))| body.no_time0 && own.contains(v))
+                    .map(|(k, (e, _, _))| format!(" s.lp{ui}_{k} = {e};"))
+                    .collect()
+            };
             let first_run = comb0 || crate::ty::x_init_edge();
             // `CARC_PROF_LEVEL=1` (measurement): per Level unit the calls of the wrapper and the
             // runs of its body, printed to stderr at exit as `LVPROF <def> <unit> <calls> <runs> terms <t> values <v>`
@@ -3633,9 +3658,9 @@ fn plan_with(
                 .unwrap_or(8);
             if std::env::var_os("CARC_NO_MEMO_ONCE").is_none() && terms.len() >= once_min {
                 let body_call = if first_run {
-                    format!("{pr}{inner}(s);")
+                    format!("{pr}{inner}(s);{post}")
                 } else {
-                    format!("if !first {{ {pr}{inner}(s); }}")
+                    format!("if !first {{ {pr}{inner}(s);{post} }}")
                 };
                 let _ = write!(
                     text,
@@ -3643,13 +3668,13 @@ fn plan_with(
                 );
             } else {
                 let first_call = if first_run {
-                    format!("\n        {inner}(s);")
+                    format!("\n        {inner}(s);{post}")
                 } else {
                     String::new()
                 };
                 let _ = write!(
                     text,
-                    "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{pc}{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_call}\n    }} else if {cond} {{\n        {pr}{upd}\n        {inner}(s);\n    }}\n}}\n"
+                    "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{pc}{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_call}\n    }} else if {cond} {{\n        {pr}{upd}\n        {inner}(s);{post}\n    }}\n}}\n"
                 );
             }
         }
@@ -8961,6 +8986,21 @@ fn plan_with(
                 // result on every pass, so it is inlined as before.
                 // `CARC_NO_LEVEL_GUARD=1` (generation time) restores the unguarded fast branch for an A/B run.
                 if level_guard.contains(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none() {
+                    // It still adds the X tests of what its body reads: the wrapper runs the unit's fast body, which writes
+                    // the value planes only, so a pass with an unknown bit in a read variable must take the slow branch
+                    // (LRM 9.2.2.2.2 turns `always @*` into such a unit; xspec_xchg)
+                    if let Some(r) = dual_info.get(&key)
+                        && (!r.bail || r.fbody.is_some())
+                    {
+                        for (v, t, isbit) in &r.tests {
+                            if v.is_some_and(|v| defined_so_far.contains(&v)) {
+                                continue;
+                            }
+                            if !tests.iter().any(|x| &x.1 == t) {
+                                tests.push((*v, t.clone(), *isbit));
+                            }
+                        }
+                    }
                     continue;
                 }
                 match dual_info.get(&key) {

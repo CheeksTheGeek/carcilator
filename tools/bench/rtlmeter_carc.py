@@ -65,7 +65,11 @@ def x_initial_edge(cfg):
 
 def legacy_init(cfg):
     on = LEGACY_MODE == "all" or (LEGACY_MODE == "openpiton" and cfg.startswith("OpenPiton:"))
-    return ["--legacy-change-init"] if on else ["--no-legacy-change-init"]
+    # `always @*` follows the same switch: LRM 9.2.2.2.2 (waits for an event) unless legacy, where it runs
+    # once at time 0 as Verilator does (`--legacy-star-init`, docs/divergences.md)
+    if on:
+        return ["--legacy-change-init", "--legacy-star-init"]
+    return ["--no-legacy-change-init", "--no-legacy-star-init"]
 # Verilator runs `<=` in always_comb/always_latch/always @* as a blocking assignment (COMBDLY);
 # BlackParrot's `bsg_dlatch` depends on it (docs/divergences.md). COMB_NBA_BLOCKING=blackparrot builds
 # BlackParrot configs with `--comb-nba-blocking`, =all everywhere, =none (default) nowhere (the LRM rule).
@@ -392,7 +396,7 @@ def run_tests(fp, cfg, d, c, od, args):
             if ok is None and kind == "differs":
                 return "output-mismatch", "no post-hook; stdout differs from Verilator"
             how = {"same": "identical to Verilator", "documented": f"differs from Verilator only in documented lines ({label})",
-                   "differs": f"differs from Verilator in UNDOCUMENTED lines (first: {bad[0][:80]!r})"}[kind]
+                   "differs": f"differs from Verilator in UNDOCUMENTED lines (first: {(bad or [''])[0][:80]!r})"}[kind]
             return "pass", f"post-hook {'ok' if ok else 'n/a'}; stdout {how}"
 
         # interpreter
@@ -401,7 +405,7 @@ def run_tests(fp, cfg, d, c, od, args):
             int_state = "skipped"
             mode_dead["interp"] = "skipped (native only)"
         if int_state is None:
-            b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + COMPAT + lrm_strict(cfg) + ["--no-legacy-change-init", "--no-comb-nba-blocking"] + args, od, T_BUILD,
+            b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + COMPAT + lrm_strict(cfg) + ["--no-legacy-change-init", "--no-legacy-star-init", "--no-comb-nba-blocking"] + args, od, T_BUILD,
                    outfile=f"{od}/interp.build.log")
             f = classify(b)
             int_exe = f"{od}/int/Vsim"

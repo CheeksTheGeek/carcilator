@@ -129,6 +129,9 @@ pub struct ElabOptions {
     /// `--lrm-strict` (default; off with `--verilator-compat`): string conversions such as `atoi`
     /// follow IEEE 1800-2023 6.16.9 (no sign, no leading white space).
     pub lrm_strict: bool,
+    /// `--legacy-star-init` (Verilator; on with `--verilator-compat`): `always @*` runs once at time 0 as
+    /// `always_comb` does. False (the default, LRM 9.2.2.2.2): it waits for a change of what it reads.
+    pub legacy_star_init: bool,
     /// IEEE 1800-2023 16.14.1 assertion semantics (every attempt evaluated and reported separately, actions
     /// in the Reactive region); false (`--legacy-assertions`, implied by `--verilator-compat`) merges the
     /// attempts that end at one tick and runs in the Active region, as Verilator does. The library
@@ -179,6 +182,7 @@ impl Default for ElabOptions {
             dump_lrm: false,
             lrm_sysio: true,
             lrm_strict: true,
+            legacy_star_init: false,
             lrm_assertions: true,
             coverage: false,
             coverage_user: false,

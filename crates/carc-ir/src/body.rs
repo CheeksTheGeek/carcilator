@@ -88,6 +88,12 @@ pub struct Body {
     /// each copied body keeps the unit of the instance it came from).
     #[serde(default)]
     pub time_unit: Option<TimeUnit>,
+    /// The body of an `always @*` that elaboration turned into an explicit change-event process
+    /// (LRM 9.2.2.2.2: `always @*` does not run at time 0 without an event, unlike `always_comb`).
+    /// [`runs_at_time0`] is false for it, whatever the body computes, so the Verilator rule
+    /// (a combinational `always @(x)` runs once at initialisation) does not apply.
+    #[serde(default)]
+    pub no_time0: bool,
 }
 
 impl Body {
@@ -736,7 +742,10 @@ pub fn runs_at_time0(
     use crate::design::{VarId, VarKind};
     use crate::ops::{Edge, WriteKind};
     use crate::place::Place;
-    if ev.terms.is_empty() || ev.terms.iter().any(|t| t.edge != Edge::Change) || body.may_suspend()
+    if body.no_time0
+        || ev.terms.is_empty()
+        || ev.terms.iter().any(|t| t.edge != Edge::Change)
+        || body.may_suspend()
     {
         return false;
     }

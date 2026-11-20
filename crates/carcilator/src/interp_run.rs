@@ -78,6 +78,7 @@ pub fn elaborate(
         dump_lrm: opts.flag("dump-lrm"),
         lrm_sysio: opts.flag("lrm-sysio"),
         lrm_strict: opts.flag("lrm-strict"),
+        legacy_star_init: opts.flag("legacy-star-init"),
         lrm_assertions: !opts.flag("legacy-assertions"),
         coverage: opts.flag("coverage") || opts.flag("coverage-user"),
         coverage_user: opts.flag("coverage-user"),

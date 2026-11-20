@@ -1575,6 +1575,9 @@ fn emit_with(
             a.push_str("terms\n}\n\n");
             let arm = if persist && fast_done {
                 "k.subscribe_persistent(tid, terms)"
+            } else if body.no_time0 {
+                // `always @*` (LRM 9.2.2.2.2): what the body itself wrote is no event
+                "{ let _ = snap; k.subscribe(tid, terms) }"
             } else {
                 "match snap {\n        Some(s) => k.rearm(tid, terms, s),\n        None => k.subscribe(tid, terms),\n    }"
             };

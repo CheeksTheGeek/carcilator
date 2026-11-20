@@ -58,6 +58,9 @@ fn elaborate_with(path: &std::path::Path, four: bool, x0: bool) -> carc_ir::Desi
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     let eo = carc_elab::ElabOptions {
         four_state: four,
+        // these fixtures count the runs of combinational `always @*` clusters, time-0 run included: the Verilator rule
+        // (LRM 9.2.2.2.2 is covered by `tiers::lrm_default_star_blocks_match_the_interpreter` and `tests/lrm/ch09/star.sv`)
+        legacy_star_init: true,
         ..carc_elab::ElabOptions::default()
     };
     let mut d = carc_elab::elaborate_with(&sd, &mut diag, eo);

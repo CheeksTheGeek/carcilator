@@ -1,0 +1,7 @@
+9.2.2.2.2-star-time0-and-change	sim	always @* does not run at time 0, runs on every change of what it reads; always_comb runs at time 0
+9.2.2.2.2-star-array-real-struct	sim	always @* sensitivity over an array, real, packed struct and enum variable
+9.4.2.2-star-function-reads	sim	always @* ignores variables a called function reads, an argument is an event
+9.4.2.2-star-assigned-first	sim	always @* does not wake itself for a variable it assigns before reading
+9.4.2.2-star-reads-nothing	sim	always @* that reads nothing never runs
+9.4.2.2-star-hier-and-package	sim	always @* over a hierarchical and a package variable
+9.4.2.2-star-self-write	sim	always @* does not wake itself for a variable it reads and writes

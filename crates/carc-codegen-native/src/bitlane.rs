@@ -813,6 +813,7 @@ fn fold_wires(
                 entry: carc_ir::BlockId::new(0),
                 params: Vec::new(),
                 time_unit: None,
+                no_time0: false,
             },
         );
         for d in c.drivers.iter().rev() {
@@ -1149,6 +1150,7 @@ fn fold_seq_wires(
                 entry: carc_ir::BlockId::new(0),
                 params: Vec::new(),
                 time_unit: None,
+                no_time0: false,
             },
         );
         // where the read sits
@@ -1757,6 +1759,7 @@ fn merge(types: &mut TypeTable, def: &mut carc_ir::Definition, lanes: &[Lane], d
         entry: carc_ir::BlockId::new(0),
         params: Vec::new(),
         time_unit: src.time_unit,
+        no_time0: src.no_time0,
     };
     let big;
     let (ops, res) = {

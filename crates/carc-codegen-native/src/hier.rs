@@ -954,6 +954,9 @@ fn emit_proc<'a>(
         a.push_str("Ok(terms)\n}\n\n");
         let arm = if persist && (fast_done || general_persist) {
             "k.subscribe_persistent(tid, terms)"
+        } else if body.no_time0 {
+            // `always @*` (LRM 9.2.2.2.2): what the body itself wrote is no event, so the new waiter is not checked against the snapshot
+            "{ let _ = snap; k.subscribe(tid, terms) }"
         } else {
             "match snap {\n            Some(s) => k.rearm(tid, terms, s),\n            None => k.subscribe(tid, terms),\n        }"
         };

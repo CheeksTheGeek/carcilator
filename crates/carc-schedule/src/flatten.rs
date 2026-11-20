@@ -706,6 +706,7 @@ impl<'a> Flattener<'a> {
                 entry: BlockId::new(0),
                 params: vec![],
                 time_unit: None,
+                no_time0: false,
             },
         );
         let suffix = self.path[&at].clone();

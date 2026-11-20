@@ -1161,7 +1161,9 @@ fn units_with_loops_are_structured_loops() {
     );
     // `for (j) if (idx == j) ra = wide[j]` starts at the match (`fast/scan.rs`)
     assert!(
-        src.matches("let xs = (").count() >= 4,
+        // (the `sel_*` block reads scalars only, so its `always @*` is a change-event unit since
+        // LRM 9.2.2.2.2 and takes the Level path, which does not start scans: 3 of the former 4)
+        src.matches("let xs = (").count() >= 3,
         "the guarded scans still run every iteration: {} start statements",
         src.matches("let xs = (").count()
     );

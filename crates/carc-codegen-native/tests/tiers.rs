@@ -60,6 +60,12 @@ fn interp_x(d: &carc_ir::Design) -> (i32, String) {
 }
 
 fn elaborate(path: &std::path::Path, x0: bool) -> carc_ir::Design {
+    // the fixtures of this file are built on combinational `always @*` clusters: they keep the Verilator time-0 run
+    // (`--legacy-star-init`); `lrm_default_star_blocks_match_the_interpreter` runs the LRM default
+    elaborate_star(path, x0, true)
+}
+
+fn elaborate_star(path: &std::path::Path, x0: bool, legacy_star_init: bool) -> carc_ir::Design {
     let args = vec!["--binary".to_string(), path.display().to_string()];
     let opts = carc_options::options::Options::parse(&args).expect("options");
     let mut diag = carc_util::Diag::new_buffered();
@@ -67,6 +73,7 @@ fn elaborate(path: &std::path::Path, x0: bool) -> carc_ir::Design {
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     let eo = carc_elab::ElabOptions {
         four_state: true,
+        legacy_star_init,
         ..carc_elab::ElabOptions::default()
     };
     let mut d = carc_elab::elaborate_with(&sd, &mut diag, eo);
@@ -598,6 +605,39 @@ fn without_the_local_clean_the_fused_local_reducer_fails() {
         gs, 0,
         "the reducer cannot see the defect: tier S was entered {gs} time(s)"
     );
+}
+
+/// LRM 9.2.2.2.2 default: the `always @*` chain of `xspec_xchg` is a set of change-event units, not a combinational cluster;
+/// native (tiers on, every region) equals the interpreter. Red first: a Level unit inside a straight twin kept a stale unknown plane.
+#[test]
+fn lrm_default_star_blocks_match_the_interpreter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_xchg.sv");
+    for region in ["hot:w1,w2,w3,w4,w5,w6,w7,w8", "allcold", "rand:4"] {
+        let _env = env_lock();
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_TIERS", "1");
+            std::env::set_var("CARC_TIER_EVERY", "1");
+            std::env::set_var("CARC_TIER_REGION", region);
+            std::env::set_var("CARC_TIER_HOT", "twin");
+        }
+        let d = elaborate_star(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("lrmstar_{}", region.replace([':', ','], "_")));
+        unsafe {
+            for k in [
+                "CARC_XB_CHECK",
+                "CARC_TIERS",
+                "CARC_TIER_EVERY",
+                "CARC_TIER_REGION",
+                "CARC_TIER_HOT",
+            ] {
+                std::env::remove_var(k);
+            }
+        }
+        assert_eq!(want, got, "{region}: native differs from the interpreter");
+    }
 }
 
 #[test]

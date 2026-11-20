@@ -1,0 +1,6 @@
+PASS 35.5.open-array-bounds-descending
+PASS 35.5.open-array-output
+PASS 35.5.open-array-inout-descending
+PASS 35.5.open-array-real-elements
+PASS 35.5.open-array-dynamic-actual
+PASS 35.5.open-array-2d

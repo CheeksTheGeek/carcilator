@@ -69,6 +69,18 @@ pub(crate) fn class_of(t: &TypeTable, ty: TypeId, c: DpiC) -> DpiC {
     }
 }
 
+/// The C layout text of an argument that is an unpacked structure or a fixed-size unpacked array
+/// (LRM H.7.8), `None` for every other argument.
+pub(crate) fn aggr_spec(t: &TypeTable, ty: TypeId, c: DpiC) -> Option<Res<String>> {
+    if c != DpiC::Other || !matches!(t.get(ty), Type::Struct { .. } | Type::Unpacked { .. }) {
+        return None;
+    }
+    Some(
+        t.dpi_cspec(ty)
+            .or_else(|e| unsup(format!("DPI aggregate argument: {e}"))),
+    )
+}
+
 pub(crate) fn int_ty(bits: u8, unsigned: bool) -> &'static str {
     match (bits, unsigned) {
         (8, false) => "i8",
@@ -133,6 +145,12 @@ pub(crate) fn c_decls(d: &Design, ids: &std::collections::BTreeSet<usize>) -> Re
         for (k, ty) in imp.args.iter().enumerate() {
             let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
             let c = class_of(&d.types, *ty, imp.arg_c.get(k).copied().unwrap_or_default());
+            if let Some(spec) = aggr_spec(&d.types, *ty, c) {
+                spec?;
+                // a pointer to the C struct / array, whatever the direction
+                params.push(format!("a{k}: *mut std::ffi::c_void"));
+                continue;
+            }
             if matches!(c, DpiC::Other | DpiC::Void) {
                 return unsup(format!(
                     "DPI import `{}` argument {k} of type {:?}",
@@ -190,6 +208,24 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
     for (k, ty) in imp.args.iter().enumerate() {
         let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
         let c = class_of(n, *ty, imp.arg_c.get(k).copied().unwrap_or_default());
+        if aggr_spec(n, *ty, c).is_some() {
+            // An unpacked structure or fixed-size array: the call site passes the value and its C
+            // layout; the callee gets a pointer to a C-layout copy that is copied back for
+            // `output`/`inout` (LRM H.7.8).
+            if rust {
+                return unsup("aggregate argument of a Rust DPI function");
+            }
+            let _ = write!(params, ", a{k}: &mut Value, s{k}: &str");
+            let _ = write!(
+                pre,
+                "let mut o{k} = carcilator_dpi::native::CompBuf::new(s{k}, a{k}); "
+            );
+            call.push(format!("o{k}.ptr()"));
+            if !matches!(dir, ArgDir::Input) {
+                let _ = write!(post, "o{k}.write_back(a{k}); ");
+            }
+            continue;
+        }
         if c == DpiC::Open {
             // An open array (LRM H.12): the call site passes the array as a `Value` and its
             // bounds; the callee gets a handle on a C-layout copy that is copied back for

@@ -812,6 +812,7 @@ fn unroll_body(
         entry: BlockId::new(0),
         params: old.params.clone(),
         time_unit: old.time_unit,
+        no_time0: old.no_time0,
     };
     let mut t = Tracer {
         types: &*types,

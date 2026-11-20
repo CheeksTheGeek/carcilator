@@ -304,13 +304,13 @@ module r_9_4_2_2_implicit_event_star;
   int a = 1, b = 2, y, z = 0; int n = 0;
   always @* begin y = a + b; n++; end
   always @(*) z = a;
-  initial begin #1 a = 5; #1 b = 7; #1 `CHK("9.4.2.2-implicit-event-star", y == 12 && z == 5 && n == 3) end
+  initial begin #1 a = 5; #1 b = 7; #1 `CHK("9.4.2.2-implicit-event-star", y == 12 && z == 5 && n == 2) end
 endmodule
 //@rule 9.4.2.2-implicit-event-star-no-written
 module r_9_4_2_2_implicit_event_star_no_written;
   int a = 1, tmp, y; int n = 0;
   always @* begin tmp = a; y = tmp + 1; n++; end
-  initial begin #1 a = 3; #1 `CHK("9.4.2.2-implicit-event-star-no-written", y == 4 && n == 2) end
+  initial begin #1 a = 3; #1 `CHK("9.4.2.2-implicit-event-star-no-written", y == 4 && n == 1) end
 endmodule
 //@rule 9.4.2.2-implicit-event-star-array-index
 module r_9_4_2_2_star_array_index;

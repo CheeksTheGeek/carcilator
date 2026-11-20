@@ -240,8 +240,14 @@ fn ent_size(ent_bits: u32, real: bool) -> usize {
 impl OpenBuf {
     /// Copy `v`, the value of an array with the shape of `spec`, into a C-layout buffer.
     pub fn new(spec: &OpenSpec<'_>, v: &carcilator_rt::native::dynv::Value) -> OpenBuf {
-        let dims = spec.dims.to_vec();
-        let es = ent_size(spec.ent_bits, spec.real);
+        let mut b = Self::empty(spec.dims, spec.ent_bits, spec.real);
+        b.walk(Some(v), None, 0, 0);
+        b
+    }
+
+    fn empty(dims: &[(i32, i32)], ent_bits: u32, real: bool) -> OpenBuf {
+        let dims = dims.to_vec();
+        let es = ent_size(ent_bits, real);
         let count: usize = dims
             .iter()
             .map(|(l, r)| (l - r).unsigned_abs() as usize + 1)
@@ -250,21 +256,84 @@ impl OpenBuf {
         let base = data.as_mut_ptr().cast::<u8>();
         // SAFETY: `data` has `count * es` bytes and is not moved while `arr` points into it
         // (the Vec's heap buffer is stable).
-        let arr = if spec.real {
+        let arr = if real {
             crate::open_array::OpenArray::new_real(base.cast(), &dims)
         } else {
-            crate::open_array::OpenArray::new(base.cast(), spec.ent_bits, &dims)
+            crate::open_array::OpenArray::new(base.cast(), ent_bits, &dims)
         };
-        let mut b = OpenBuf {
+        OpenBuf {
             arr: Box::new(arr),
             data,
             dims,
-            ent_bits: spec.ent_bits,
+            ent_bits,
             ent_size: es,
-            real: spec.real,
-        };
-        b.walk(Some(v), None, 0, 0);
+            real,
+        }
+    }
+
+    /// The C-index (row-major from the lowest index of every dimension) of the element at
+    /// position `k` in storage order (leftmost element of every dimension first).
+    fn c_index(&self, k: usize) -> usize {
+        let mut rem = k;
+        let mut at = 0;
+        let mut stride = 1;
+        for (l, r) in self.dims.iter().rev() {
+            let len = (l - r).unsigned_abs() as usize + 1;
+            let d = rem % len;
+            rem /= len;
+            at += if l >= r { len - 1 - d } else { d } * stride;
+            stride *= len;
+        }
+        at
+    }
+
+    /// A buffer for an array of `dims` filled from `leaves` (one per element, in storage order):
+    /// the interpreter's path, which has no `dynv::Value`.
+    pub fn from_leaves(
+        dims: &[(i32, i32)],
+        ent_bits: u32,
+        real: bool,
+        leaves: &[carcilator_rt::cspec::Leaf],
+    ) -> OpenBuf {
+        use carcilator_rt::cspec::Leaf;
+        let mut b = Self::empty(dims, ent_bits, real);
+        for (k, l) in leaves.iter().enumerate() {
+            let at = b.c_index(k);
+            match l {
+                Leaf::Bits { width, val, unk } => {
+                    b.put(at, ElemIn::Bits(&BitVec::from_planes(*width, val, unk)));
+                }
+                Leaf::Real(f) => b.put(at, ElemIn::Real(*f)),
+            }
+        }
         b
+    }
+
+    /// The elements in storage order (the inverse of [`OpenBuf::from_leaves`]).
+    pub fn to_leaves(&mut self) -> Vec<carcilator_rt::cspec::Leaf> {
+        use carcilator_rt::cspec::Leaf;
+        use carcilator_rt::native::dynv::Value;
+        let count: usize = self
+            .dims
+            .iter()
+            .map(|(l, r)| (l - r).unsigned_abs() as usize + 1)
+            .product();
+        (0..count)
+            .map(|k| {
+                let at = self.c_index(k);
+                let mut v = Value::Void;
+                self.get(at, &mut v);
+                match v {
+                    Value::Real(f) => Leaf::Real(f),
+                    Value::Bits(b) => Leaf::Bits {
+                        width: b.width(),
+                        val: b.val_plane().to_vec(),
+                        unk: b.unk_plane().to_vec(),
+                    },
+                    _ => Leaf::Real(0.0),
+                }
+            })
+            .collect()
     }
 
     /// The handle to pass to the C function; valid while `self` is alive and not mutated.
@@ -379,4 +448,83 @@ impl OpenBuf {
 enum ElemIn<'a> {
     Bits(&'a BitVec),
     Real(f64),
+}
+
+/// A C-layout copy of an unpacked structure or fixed-size unpacked array behind the `void*` a DPI
+/// argument of such a type is (LRM H.7.8, `carcilator_rt::cspec`). `spec` is the text form of the C
+/// type that the generator derives from the SystemVerilog type. The model's own value is a nested
+/// `Value::Array`, so the callee gets a copy and `output`/`inout` arguments are copied back by
+/// [`CompBuf::write_back`].
+pub struct CompBuf {
+    spec: carcilator_rt::cspec::CSpec,
+    data: Vec<u64>,
+}
+
+impl CompBuf {
+    /// Copy `v` into a buffer laid out as the C type `spec`.
+    pub fn new(spec: &str, v: &carcilator_rt::native::dynv::Value) -> CompBuf {
+        let spec = carcilator_rt::cspec::CSpec::parse(spec).expect("generated C layout parses");
+        let mut leaves = Vec::new();
+        flatten(v, &mut leaves);
+        let img = spec.encode(&mut leaves.into_iter());
+        let mut data = vec![0u64; img.len().div_ceil(8).max(1)];
+        // SAFETY: `data` has at least `img.len()` bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(img.as_ptr(), data.as_mut_ptr().cast::<u8>(), img.len());
+        }
+        CompBuf { spec, data }
+    }
+
+    /// The pointer to pass to the C function; valid while `self` is alive.
+    pub fn ptr(&mut self) -> *mut std::ffi::c_void {
+        self.data.as_mut_ptr().cast()
+    }
+
+    /// Copy the buffer back into `v` (same shape as at [`CompBuf::new`]).
+    pub fn write_back(&mut self, v: &mut carcilator_rt::native::dynv::Value) {
+        let n = self.spec.size_align().0;
+        // SAFETY: `data` holds at least `n` bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(self.data.as_ptr().cast::<u8>(), n) };
+        let mut it = self.spec.decode(bytes).into_iter();
+        unflatten(v, &mut it);
+    }
+}
+
+fn flatten(v: &carcilator_rt::native::dynv::Value, out: &mut Vec<carcilator_rt::cspec::Leaf>) {
+    use carcilator_rt::cspec::Leaf;
+    use carcilator_rt::native::dynv::Value;
+    match v {
+        Value::Array(a) => a.iter().for_each(|e| flatten(e, out)),
+        Value::Bits(b) => out.push(Leaf::Bits {
+            width: b.width(),
+            val: b.val_plane().to_vec(),
+            unk: b.unk_plane().to_vec(),
+        }),
+        Value::Real(r) => out.push(Leaf::Real(*r)),
+        _ => {}
+    }
+}
+
+fn unflatten(
+    v: &mut carcilator_rt::native::dynv::Value,
+    it: &mut dyn Iterator<Item = carcilator_rt::cspec::Leaf>,
+) {
+    use carcilator_rt::cspec::Leaf;
+    use carcilator_rt::native::dynv::Value;
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(|e| unflatten(e, it)),
+        Value::Bits(b) => {
+            if let Some(Leaf::Bits { val, unk, .. }) = it.next() {
+                // a four-state member keeps its state; a two-state one gets only 0/1 from a
+                // two-state C class
+                *b = BitVec::from_planes(b.width(), &val, &unk);
+            }
+        }
+        Value::Real(r) => {
+            if let Some(Leaf::Real(x)) = it.next() {
+                *r = x;
+            }
+        }
+        _ => {}
+    }
 }

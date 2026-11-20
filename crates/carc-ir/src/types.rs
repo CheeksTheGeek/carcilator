@@ -457,6 +457,46 @@ impl TypeTable {
     pub fn is_bits(&self, id: TypeId) -> bool {
         self.bits_info(id).is_some()
     }
+
+    /// The C layout of an unpacked structure or fixed-size unpacked array argument of a DPI
+    /// import (LRM 35.5.6, H.7.3, H.7.8), in the text form of `carcilator_rt::cspec::CSpec`.
+    /// `Err` names what cannot cross: strings, dynamic types, unions, classes.
+    ///
+    /// A member's class follows its CIR type: 2-state signed 8/16/32/64-bit values are
+    /// `byte`/`shortint`/`int`/`longint`, other 2-state values `svBitVecVal[]`, 1-bit 4-state
+    /// `svLogic`, wider 4-state values `svLogicVecVal[]`, `real` `double`, `shortreal` `float`,
+    /// `chandle` a pointer. (The CIR does not keep whether a 2-state unsigned 8/16/64-bit member
+    /// was declared `byte unsigned` or `bit [7:0]`; it is read as the vector.)
+    pub fn dpi_cspec(&self, id: TypeId) -> Result<String, String> {
+        Ok(match self.get(id) {
+            Type::Enum { base, .. } => return self.dpi_cspec(*base),
+            Type::Bits { .. } => {
+                let i = self.bits_info(id).expect("bits type");
+                match (i.four_state, i.width) {
+                    (false, 1) => "b".into(),
+                    (true, 1) => "l".into(),
+                    (false, w @ (8 | 16 | 32 | 64)) if i.signed => format!("i{}", w / 8),
+                    (false, w) => format!("v{w}"),
+                    (true, w) => format!("x{w}"),
+                }
+            }
+            Type::Real(RealKind::ShortReal) => "f".into(),
+            Type::Real(_) => "d".into(),
+            Type::Chandle => "p".into(),
+            Type::Unpacked { elem, range } => format!(
+                "A{}{}({})",
+                range.len(),
+                if range.left >= range.right { 'r' } else { 'f' },
+                self.dpi_cspec(*elem)?
+            ),
+            Type::Struct { fields } => {
+                let m: Result<Vec<String>, String> =
+                    fields.iter().map(|(_, t)| self.dpi_cspec(*t)).collect();
+                format!("S({})", m?.join(","))
+            }
+            t => return Err(format!("a {t:?} member cannot be part of a DPI aggregate")),
+        })
+    }
 }
 
 /// Shape of a `Bits` type.

@@ -1,0 +1,10 @@
+PASS 35.5.struct-mixed-padding
+PASS 35.5.struct-inout
+PASS 35.5.struct-with-array-member
+PASS 35.5.struct-nested-output
+PASS 35.5.array-descending-range-c-index-0-is-lowest
+PASS 35.5.array-descending-output
+PASS 35.5.array-2d-row-major
+PASS 35.5.array-of-struct
+PASS 35.5.struct-packed-members
+PASS 35.5.struct-packed-members-output

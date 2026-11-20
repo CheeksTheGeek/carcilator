@@ -1925,12 +1925,15 @@ impl<'a> Sched<'a> {
             buf.finish()
         };
         // (blocking writers only: a variable some unit writes non-blockingly keeps its conflict)
-        // and only when every writer is a clocked body
+        // and only when every writer is a clocked body or a combinational-like one: the unrolled loop counter `j` that several
+        // `always @*` blocks share (LRM 9.2.2.2.2 makes them change-event processes, whose constant loops are unrolled, so the
+        // counter is only stored, never read back; HummingbirdV2-E203's bus arbiters). `CARC_NO_UNREAD_COMB=1`: clocked only.
+        let unread_comb = std::env::var_os("CARC_NO_UNREAD_COMB").is_none();
         let nba_written = {
             let mut buf = carc_analyze::AccessBuf::default();
             for u in units.iter() {
                 buf.extend_set(&u.writes_nba);
-                if u.class != UnitClass::Clocked {
+                if u.class != UnitClass::Clocked && !(unread_comb && u.class.is_comb_like()) {
                     buf.extend_set(&u.writes);
                 }
             }

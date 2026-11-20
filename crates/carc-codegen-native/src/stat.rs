@@ -17762,9 +17762,38 @@ fn free_locals(text: &str) -> Option<BTreeSet<String>> {
     // `carc_xres` is the cfg name of the recorder's statements (`#[cfg(carc_xres)] ..units_slow(..);`), not a local: the recorder build
     // outlines the same sequences as the normal one (lane v10-c906rec)
     const SKIP: [&str; 32] = [
-        "let", "mut", "if", "else", "true", "false", "as", "for", "in", "while", "loop", "break",
-        "continue", "return", "match", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16",
-        "i32", "i64", "i128", "isize", "bool", "ref", "unsafe", "None", "carc_xres",
+        "let",
+        "mut",
+        "if",
+        "else",
+        "true",
+        "false",
+        "as",
+        "for",
+        "in",
+        "while",
+        "loop",
+        "break",
+        "continue",
+        "return",
+        "match",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "u128",
+        "usize",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "i128",
+        "isize",
+        "bool",
+        "ref",
+        "unsafe",
+        "None",
+        "carc_xres",
     ];
     let b = text.as_bytes();
     let id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -17996,7 +18025,8 @@ mod mentions_tests {
         assert!(free_locals("x.iter().fold(0u64, |a, e| a | *e);").is_none());
         assert!(free_locals("for i in 0..3 { s.a = i; }").is_none());
         // the recorder's cfg-gated statement names no local
-        let rec = format!("#[cfg(carc_xres)] carcilator_rt::native::xres::units_slow(&[1, 2]); {seq}");
+        let rec =
+            format!("#[cfg(carc_xres)] carcilator_rt::native::xres::units_slow(&[1, 2]); {seq}");
         assert_eq!(free_locals(&rec).unwrap(), want);
     }
 

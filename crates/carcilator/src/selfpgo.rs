@@ -940,7 +940,10 @@ pub(crate) fn run(
                 let d = outputs_disagree(first, &out);
                 if d {
                     // say where (lane v10-c906rec): the first differing line of each run
-                    let (a, b) = (String::from_utf8_lossy(first), String::from_utf8_lossy(&out));
+                    let (a, b) = (
+                        String::from_utf8_lossy(first),
+                        String::from_utf8_lossy(&out),
+                    );
                     let cut = |l: &str| l.chars().take(160).collect::<String>();
                     if let Some((x, y)) = a.lines().zip(b.lines()).find(|(x, y)| x != y) {
                         eprintln!(

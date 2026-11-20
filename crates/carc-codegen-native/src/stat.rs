@@ -11916,8 +11916,18 @@ fn plan_with(
                 // line when it needs no local of this function but the changed flags (they come back as a mask): the
                 // fast branch is then a function of its own, without the slow code's register pressure and spills
                 // (`CARC_NO_XSLOW_OOL=1`: inline, the old shape).
-                let slow_full = format!("{stat_slow}{slow_x_pre}{seq}{slow_x_post}");
-                let mut slow_call = slow_full.clone();
+                // (the recorder's counter, `stat_slow`, stays in front of the sequence, outside the out-of-line function: its
+                // `#[cfg(..)]` and path names are not locals, and in the sequence they kept every slow sequence of a recorder
+                // build inline)
+                let slow_full = format!("{slow_x_pre}{seq}{slow_x_post}");
+                // Inline, the sequence sets the flags of its groups but not `xf`, which stands for the flags the any-changed
+                // condition leaves out: it runs with fresh flags (`xq_f<N>`) that are merged afterwards, as the out-of-line call's
+                // returned mask is.
+                let mut slow_call = if xf_decl && !xf_unsafe() {
+                    inline_slow_with_xf(&slow_full)
+                } else {
+                    slow_full.clone()
+                };
                 let mut bail_call = seq.clone();
                 let mut bail_ool: Option<String> = None;
                 if std::env::var_os("CARC_NO_XSLOW_OOL").is_none()
@@ -12010,6 +12020,7 @@ fn plan_with(
                         }
                     }
                 }
+                let slow_call = format!("{stat_slow}{slow_call}");
                 let bail_call = if std::env::var_os("CARC_XCL_STATS").is_some() {
                     format!("carcilator_rt::native::quad::xs_cl_bail({c}); {bail_call}")
                 } else {
@@ -16460,6 +16471,64 @@ fn xf_unsafe() -> bool {
     std::env::var_os("CARC_XF_UNSAFE").is_some()
 }
 
+/// The guarded slow sequence kept inline (it needs a local of its function, or the out-of-line form is off), with the merge the
+/// out-of-line call does: its changed flags `f<N>` are fresh locals `xq_f<N>`, ORed into the cluster's flags after it, and `xf` is
+/// set when any of them is (the any-changed condition leaves out the flags `xf` stands for, so a sequence that sets one of
+/// those without `xf` loses the change).
+fn inline_slow_with_xf(seq: &str) -> String {
+    let b = seq.as_bytes();
+    let id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut flags = BTreeSet::new();
+    let mut out = String::with_capacity(seq.len() + 64);
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'"' {
+            // a string literal is copied as it is
+            let st = i;
+            i += 1;
+            while i < b.len() && b[i] != b'"' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i = (i + 1).min(b.len());
+            out.push_str(&seq[st..i]);
+        } else if id(b[i]) {
+            let st = i;
+            while i < b.len() && id(b[i]) {
+                i += 1;
+            }
+            let w = &seq[st..i];
+            let pre = seq[..st].trim_end();
+            let is_flag = w.len() > 1
+                && w.starts_with('f')
+                && w[1..].bytes().all(|c| c.is_ascii_digit())
+                && !pre.ends_with('.')
+                && !pre.ends_with("::")
+                && !pre.ends_with('\'');
+            if is_flag {
+                flags.insert(w.to_string());
+                out.push_str("xq_");
+            }
+            out.push_str(w);
+        } else {
+            let st = i;
+            while i < b.len() && b[i] != b'"' && !id(b[i]) {
+                i += 1;
+            }
+            out.push_str(&seq[st..i]);
+        }
+    }
+    if flags.is_empty() {
+        return seq.to_string();
+    }
+    let decl: String = flags
+        .iter()
+        .map(|f| format!("let mut xq_{f} = false; "))
+        .collect();
+    let merge: String = flags.iter().map(|f| format!("{f} |= xq_{f}; ")).collect();
+    let any: Vec<String> = flags.iter().map(|f| format!("xq_{f}")).collect();
+    format!("{{ {decl}{out} {merge}xf |= {}; }} ", any.join(" || "))
+}
+
 /// v9-widet rules, default on; `CARC_NO_WIDET_<RULE>=1` (generation time) turns one off. Rules: `split` (narrowed change
 /// detection of the value plane of a wide split variable), `snap` (the entry copy of a narrowed output keeps only the compared
 /// ranges).
@@ -17924,6 +17993,21 @@ mod mentions_tests {
         // a closure or a `for` binding is not followed
         assert!(free_locals("x.iter().fold(0u64, |a, e| a | *e);").is_none());
         assert!(free_locals("for i in 0..3 { s.a = i; }").is_none());
+    }
+
+    #[test]
+    fn an_inline_slow_sequence_sets_xf_for_the_flags_it_sets() {
+        let seq = "u0_4_f(s); f0 |= carcilator_rt::native::quad::xne(&s.qx4, &ox0); 'u5: { s.f3 = 0x1f2u64; break 'u5; } \
+                   carcilator_rt::print(\"f1 é\"); f2 |= s.g.f9 != o;";
+        let t = inline_slow_with_xf(seq);
+        assert_eq!(
+            t,
+            "{ let mut xq_f0 = false; let mut xq_f2 = false; u0_4_f(s); xq_f0 |= carcilator_rt::native::quad::xne(&s.qx4, &ox0); \
+             'u5: { s.f3 = 0x1f2u64; break 'u5; } carcilator_rt::print(\"f1 é\"); xq_f2 |= s.g.f9 != o; f0 |= xq_f0; f2 |= xq_f2; \
+             xf |= xq_f0 || xq_f2; } "
+        );
+        // no flag: unchanged
+        assert_eq!(inline_slow_with_xf("u0_4_f(s); "), "u0_4_f(s); ");
     }
 }
 

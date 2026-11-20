@@ -705,7 +705,21 @@ const OUT_HEAD: usize = 1 << 20;
 /// may be a prefix of the other (a run the watchdog cut) but must not differ in the part both have. A recorder revision of lane
 /// v10-hotsel mis-simulated BlackParrot (assertion failures, `hello` never finished) and the X region of that run made the tiered model
 /// 5.7x slower; the output was discarded, so nothing noticed.
+///
+/// Lane v10-c906rec: the profile runtime's own stderr lines (`LLVM Profile Warning: Unable to track new values: Running out of static
+/// counters`, printed by the instrumented tiered C906 model at exit) are not the design's output and are dropped first: they made
+/// every C906 tiered build fall back to the plain model although both runs simulated the same thing.
 fn outputs_disagree(a: &[u8], b: &[u8]) -> bool {
+    let strip = |x: &[u8]| -> Vec<u8> {
+        let mut out = Vec::with_capacity(x.len());
+        for l in x.split_inclusive(|c| *c == b'\n') {
+            if !l.starts_with(b"LLVM Profile ") {
+                out.extend_from_slice(l);
+            }
+        }
+        out
+    };
+    let (a, b) = (strip(a), strip(b));
     let n = a.len().min(b.len());
     a[..n] != b[..n]
 }
@@ -922,7 +936,22 @@ pub(crate) fn run(
                 pass0_out = Some(out);
                 false
             }
-            (1, Some(first)) => outputs_disagree(first, &out),
+            (1, Some(first)) => {
+                let d = outputs_disagree(first, &out);
+                if d {
+                    // say where (lane v10-c906rec): the first differing line of each run
+                    let (a, b) = (String::from_utf8_lossy(first), String::from_utf8_lossy(&out));
+                    let cut = |l: &str| l.chars().take(160).collect::<String>();
+                    if let Some((x, y)) = a.lines().zip(b.lines()).find(|(x, y)| x != y) {
+                        eprintln!(
+                            "%Info: carcilator: self-profile: first differing line: recording run {:?}, tiered run {:?}",
+                            cut(x),
+                            cut(y)
+                        );
+                    }
+                }
+                d
+            }
             _ => false,
         };
         // A bare run (no `--self-profile-args`, input files absent) that is still going when the budget ends is a testbench that waits for inputs
@@ -1103,6 +1132,11 @@ mod tests {
             "a cut run is a prefix"
         );
         assert!(!outputs_disagree(b"", b"anything"));
+        // the profile runtime's warnings are not output
+        assert!(!outputs_disagree(
+            b"a\nb\n",
+            b"LLVM Profile Warning: Unable to track new values\na\nb\n"
+        ));
         assert!(outputs_disagree(b"a\nb\n", b"a\nX\nc\n"));
         assert!(outputs_disagree(b"%Error: assertion\n", b"[PASS]\n"));
     }

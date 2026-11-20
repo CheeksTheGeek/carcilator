@@ -51,7 +51,7 @@ dynamic, an old and unrelated rule). The latch store itself needs no new native 
    (`-C llvm-args=-regalloc=fast` on top of -O2 just moves the time to `LazyValueInfo`.) The existing `BIG_FN_BYTES` rule (384 KB, from
    XiangShan's 544 KB function: 840 s at -O2, 49 s at -O1) was above this function. A design of >= 256 MB of generated items
    (`GIANT_DESIGN_BYTES`, `CARC_GIANT_DESIGN_BYTES`) now uses 128 KB (672289f6; test
-   `a_giant_design_flags_a_crate_with_a_mid_sized_function`). Ordinary designs keep 384 KB. **Run-speed cost: not measured per crate; see 4.**
+   `a_giant_design_flags_a_crate_with_a_mid_sized_function`). Ordinary designs keep 384 KB. **Run-speed cost: not measured per crate (sections 3, 4: NVDLA and XiangShan run faster than Verilator).**
 2. **The scheduler's `static_eval` (`n_c202`, 62 000 lines, 14 MB), opt-level 0: 30+ min, all of it rustc's type checker.** perf:
    80 % `ObligationForest::process_obligations`, called from `check_overloaded_binop -> resolve_vars_with_obligations`. Cause:
    `u8: Shl<?int>` has an impl for every integer type, so a shift by an unsuffixed literal (`(x as u8) << 1`, 14 000 of them in the trigger
@@ -106,9 +106,67 @@ back to back (`/usr/bin/time`, user+sys seconds; stdout compared without the `- 
 `anet` (about 300 s in Verilator) was not run. gnet is the known slow one (v9-t0e: "5x slower per cycle than the other NVDLA tests, not
 investigated"; it is now 2.4x slower than Verilator while the other four are 2.4-2.9x faster). Not investigated here either.
 
-## 4. Not done / caveats
+## 4. XiangShan mini-chisel6 (598 MB of generated source, 93 crates)
 
-* Run speed of the demoted crates is unmeasured: the 128 KB rule fires only on designs >= 256 MB of generated items (NVDLA, XiangShan
-  mini), and it moves those crates from -O2 to -O1.
+Before: harness `TIMEOUT` at 5400 s, no error. Static plan: one failure ("instances of one Definition with different children", old),
+then the flattened plan; generation 230 s CPU. Everything was rustc, and the same two kinds of pathology as NVDLA, one more:
+
+* `n_c9`: the 5.5 MB `dirty_scan_go` (the out-of-line body of `dirty_scan`; `dirty_scan` itself was already on the cold list) was built at
+  -O1 as a "mid" function (< `MID_FN_BYTES` 6 MB): 35 minutes in the instrumented step. perf: first 99.6 % `computeExtTspLayout`
+  (`-enable-ext-tsp-block-placement`, quadratic in the block count), with `-ext-tsp-block-placement-max-blocks=2000` 85 % `DominatorTree::dominates`
+  in InstCombine: the function is just too big for -O1. `dirty_scan_go` is now cold huge code (opt-level 0) like `dirty_scan` (6af5894d;
+  red/green in `a_moderately_huge_unit_is_not_built_at_opt_level_0`).
+* `n_c58`: the 2.9 MB process `p3762` at -O1, over 30 minutes (36 % `LiveIntervals::extendSegmentsToUses`), once per build step. In a giant
+  design a `p<N>` of 2 MB or more now takes the opt-level-0 path of the huge functions (bbfec674, `a_big_process_of_a_giant_design_is_built_at_opt_level_0`).
+  The 4.2 MB static unit that the mid rule was measured on (5 minutes at -O1) is unaffected.
+* The shift-suffix pass (section 2.2) and the generator fixes apply as for NVDLA.
+
+| phase | wall |
+|---|---|
+| front end + generation | 220 s CPU |
+| instrumented rustc | 1 386 s (cpu 5 340 s) |
+| training run (`hello`) | 1.5 s |
+| profile-use rustc | 1 117 s (cpu 4 380 s) |
+| **harness build total** | **2 701 s** (user 9 597 s), peak RSS 6.7 GB |
+
+Run speed, CPU 13, Verilator's `Vsim` of the same checkout (`work/XiangShan/mini-chisel6/compile-0/obj_dir/Vsim`) back to back,
+`+verilator+quiet +iterations=1` as the harness; the build used the harness' own `XS_INIT` defines and `arrays.v` copy (v9-xsr):
+
+| test | Verilator (s) | ours (s) | ours / Verilator | v9-xsr (before) | stdout |
+|---|---|---|---|---|---|
+| hello | 1.79 | 0.55 | 0.31x | 1.11x | identical |
+| cmark | 98.5 | 62.7 | **0.64x** | 1.49x | identical |
+| dhry | 114.8 | 75.0 | **0.65x** | 1.57x | identical |
+| microbench | 117.7 | 69.2 | **0.59x** | 1.45x | identical |
+
+(The v9-xsr numbers were measured on a different main; the large gain is the work of the lanes since, not of this one. What this lane
+shows is that the build now fits the budget with the run speed of main, i.e. the -O0/-O1 demotions above did not cost XiangShan
+run speed: its hot code is not in the demoted functions.)
+
+## 5. Tests and gates
+
+* New: `crates/carcilator/tests/wide_part_trigger.rs` (native == interpreter on the wide-part level term; red on the old binary);
+  `tidy::tests::a_shift_by_a_plain_literal_gets_the_amount_type`; `crates::tests::a_giant_design_flags_a_crate_with_a_mid_sized_function`,
+  `a_big_process_of_a_giant_design_is_built_at_opt_level_0`, `dirty_scan_go` in `a_moderately_huge_unit_is_not_built_at_opt_level_0`.
+* Changed: two `xspec` tests that matched `>> 40)` / `>> 32)` in the generated text now match `>> 40u32)` / `>> 32u32)`.
+* `cargo test --release -p carc-codegen-native`: lib 201 passed, 2 ignored, `--test xspec` with `CARC_XB_CHECK=1` 255/255 (after the two test-text updates;
+  the two failures of the first run were exactly those), `--test tiers` 22 passed 1 ignored; `wide_part_trigger` passes; `cargo fmt --all`;
+  clippy `-D warnings` over the workspace (without carc-passes/ast/emit/sched) clean.
+* Not run (speed override): the Verilator regression, other RTLMeter designs' run speed. The two rules that change opt-levels
+  (`GIANT_DESIGN_BYTES` = 256 MB of generated items) only fire on NVDLA and XiangShan mini among the designs in the sweep (the next
+  largest, BlackParrot 1x1, is 50 MB); the shift suffix and the generator fixes apply to every design (text change only).
+
+## 6. Not done / caveats
+
+* The opt-level demotions are justified by build time; the run speed of NVDLA/XiangShan did not suffer visibly (sections 3, 4), but no
+  per-crate A/B was made (it would need a second build of each).
+* NVDLA `gnet` is 2.4x SLOWER than Verilator (the other four are 2.4-2.9x faster): v9-t0e's "5x slower per cycle, not investigated"
+  still stands; `anet` was not run.
+* NVDLA's `n_c202` type check is 202 s after the shift fix (about 80 s if it were linear): some other pending obligation remains;
+  its codegen at -O0 adds a few minutes. The instrumented O0 build of a crate that carries no profile is wasted work (a "plain crate"
+  could skip the step flags) but sharing it between the two steps needs its dependencies to be shared too (`pgo_plain_crates`, opt-in,
+  `CARC_PGO_SHARE_COLD`, off because of a measured run-speed cost on small designs).
 * 748 NVDLA units stay event-driven ("static function keeps a local between calls"), XiangShan's static plan fails once on "instances of
-  one Definition with different children" (flattening then works): both old.
+  one Definition with different children" (flattening then works): both old and not this lane's.
+* NVDLA `hello` at the LRM default needs the harness' `axi_memory.v` testbench copy (v9-nvp); without it the model stalls on X in the
+  CSB response path, exactly as v9-nvdla found.

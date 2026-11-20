@@ -88,23 +88,36 @@ pub(crate) const GIANT_DESIGN_BYTES: usize = 256 << 20;
 /// 35 s (docs/spikes/v10-big.md); 222 KB crates took 8 minutes and more.
 pub(crate) const BIG_FN_BYTES_GIANT: usize = 128 << 10;
 
+/// Is a design of `total` bytes of generated items a [`GIANT_DESIGN_BYTES`] one (`CARC_GIANT_DESIGN_BYTES` overrides the limit)?
+fn is_giant(total: usize) -> bool {
+    total
+        >= std::env::var("CARC_GIANT_DESIGN_BYTES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(GIANT_DESIGN_BYTES)
+}
+
+/// A dynamic process (`p<N>`) of a giant design that is this big is built at opt-level 0 like the huge functions above
+/// [`MID_FN_BYTES`]: XiangShan mini, `p3762` of 2.9 MB (crate `n_c58`, 23 MB): over 30 minutes at -O1 in LLVM's live-interval
+/// analysis, one thread, in each of the two build steps (a 4.2 MB static unit took 5 minutes at -O1).
+pub(crate) const PROC_O0_BYTES_GIANT: usize = 2 << 20;
+
+/// `p<N>`: the name of the function of a dynamic (event-driven) process.
+fn is_proc_name(n: &str) -> bool {
+    n.strip_prefix('p')
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+}
+
 /// [`BIG_FN_BYTES`] (or [`BIG_FN_BYTES_GIANT`] for a design of `total` bytes of generated items), or `CARC_BIG_FN_BYTES`.
 fn big_fn_bytes(total: usize) -> usize {
     std::env::var("CARC_BIG_FN_BYTES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(
-            if total
-                >= std::env::var("CARC_GIANT_DESIGN_BYTES")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(GIANT_DESIGN_BYTES)
-            {
-                BIG_FN_BYTES_GIANT
-            } else {
-                BIG_FN_BYTES
-            },
-        )
+        .unwrap_or(if is_giant(total) {
+            BIG_FN_BYTES_GIANT
+        } else {
+            BIG_FN_BYTES
+        })
 }
 
 /// The crate is built at the huge-function opt-level (0): start-up code, or a function over
@@ -1244,7 +1257,9 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         );
     }
     let mut libs = Vec::new();
-    let big_min = big_fn_bytes(nodes.iter().map(|n| n.text.len()).sum());
+    let total_bytes: usize = nodes.iter().map(|n| n.text.len()).sum();
+    let big_min = big_fn_bytes(total_bytes);
+    let giant = is_giant(total_bytes);
     let semi: HashMap<usize, &str> = HashMap::new();
     let crate_name = |k: usize| format!("{prefix}_c{k}");
     // `CARC_GLOB_USE=1`: import every dependency crate with a glob (the old form). Otherwise a crate
@@ -1354,7 +1369,10 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                         // an `impl` this big is a constructor (`D0::new`: a 17 MB struct literal): run-once code
                         all_mid &= n.kind == Kind::Fn
                             && n.text.len() < MID_FN_BYTES
-                            && !n.name.as_deref().is_some_and(is_cold_huge_name);
+                            && !n.name.as_deref().is_some_and(is_cold_huge_name)
+                            && !(giant
+                                && n.text.len() >= PROC_O0_BYTES_GIANT
+                                && n.name.as_deref().is_some_and(is_proc_name));
                     }
                 }
             }
@@ -2136,6 +2154,37 @@ mod tests {
             assert!(l.huge, "{name}");
             assert_eq!(lib_opt_is_huge(l), at0, "{name} at opt-level 0");
         }
+    }
+
+    /// A 2 MB or bigger dynamic process (`p<N>`) of a giant design is built at opt-level 0 (XiangShan mini `p3762`, 2.9 MB: 30 minutes
+    /// at -O1); in an ordinary design it stays a "mid" unit at the ordinary level, and a static unit of the same size is left alone.
+    #[test]
+    fn a_big_process_of_a_giant_design_is_built_at_opt_level_0() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let at0 = |name: &str, giant: bool| {
+            let mut s = String::from("pub struct W { pub a: u8 }\n");
+            s.push_str(&big_fn(name, 2.5));
+            s.push_str("fn main() {}\n");
+            // SAFETY: the tests that set generation-time variables hold `ENV`.
+            unsafe {
+                std::env::set_var(
+                    "CARC_GIANT_DESIGN_BYTES",
+                    if giant { "1000" } else { "100000000000" },
+                )
+            };
+            let sp = split(&s, "t", 1 << 30, 100_000).expect("split");
+            unsafe { std::env::remove_var("CARC_GIANT_DESIGN_BYTES") };
+            let l = sp
+                .libs
+                .iter()
+                .find(|l| l.src.contains(&format!("pub fn {name}")))
+                .expect("crate");
+            assert!(l.huge, "{name}");
+            lib_opt_is_huge(l)
+        };
+        assert!(at0("p3762", true));
+        assert!(!at0("p3762", false));
+        assert!(!at0("u0_5", true));
     }
 
     #[test]

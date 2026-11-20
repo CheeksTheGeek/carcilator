@@ -72,9 +72,39 @@ dynamic, an old and unrelated rule). The latch store itself needs no new native 
    function against about 80 s if linear) was not chased.
 3. Everything else builds at 5-6 crates a minute on 4 jobs.
 
-## 3. Build budget, NVDLA, harness flow (`T_BUILD` 5400 s, 4 cores)
+## 3. NVDLA: build budget and run speed (harness flow, `T_BUILD` 5400 s, 4 cores)
 
-See the phase table in section 5 (filled from `CARC_BUILD_PHASES=1`).
+Two clean builds (empty runtime pool, `CARC_BUILD_PHASES=1`). The first (`filelist.abs` as the harness makes it) is the build the fixes
+were validated on; it stalls in `hello` (see below), so the second uses the harness' `axi_memory.v` testbench copy
+(`tools/bench/v9/NVDLA_axi_memory.v`, the `FILE_SUBST` of v9-nvp, LRM 6.8: the memory model's response outputs initialised) and is the one
+measured. The v9 stall (`hello` prints `Iteration 0` and never reaches `$finish`) is exactly that missing testbench fix, not a
+regression: with it `hello` finishes in 2.8 s.
+
+| phase | build 1 (gates ran on the same CPUs) | build 2 (idle machine) |
+|---|---|---|
+| front end + generation | 575 s CPU (about 9 min wall) | 745 s CPU |
+| instrumented rustc (205+2 crates) | 2 170 s wall, 7 557 s CPU | **1 743 s** wall, 6 332 s CPU |
+| training run (`hello`) | 10.7 s | 4.1 s |
+| profile merge | 2.1 s | 2.1 s |
+| profile-use rustc | 2 087 s wall, 6 913 s CPU | **1 704 s** wall, 6 055 s CPU |
+| **total wall** | **4 795 s** | **4 150 s** (user 12 360 s), peak RSS 21.4 GB (the generator) |
+
+Before: the harness hit its 5400 s timeout in the plan rounds (this lane's own un-fixed runs: front end alone 1 634 s CPU, instrumented
+step not finished after 75 min). The v9 build of the same design took 8 452 s on 8 CPUs.
+
+Run speed, CPU 13 (sibling 29 idle), `Vsim +verilator+quiet [+iterations=1]` of the harness, Verilator's own `Vsim` of the same checkout
+back to back (`/usr/bin/time`, user+sys seconds; stdout compared without the `- ` statistics lines):
+
+| test | Verilator (s) | ours (s) | ours / Verilator | stdout |
+|---|---|---|---|---|
+| hello | 3.16 | 2.76 | 0.87x | identical |
+| conv | 74.6 | 25.7 | **0.34x** | identical except 6 `$readmem ... more data than the specified range` warnings (documented since v9-nvp) |
+| relu | 82.5 | 28.8 | **0.35x** | identical |
+| pool | 82.5 | 34.1 | **0.41x** | identical |
+| gnet | 63.8 | 155.5 | **2.44x (slower)** | identical |
+
+`anet` (about 300 s in Verilator) was not run. gnet is the known slow one (v9-t0e: "5x slower per cycle than the other NVDLA tests, not
+investigated"; it is now 2.4x slower than Verilator while the other four are 2.4-2.9x faster). Not investigated here either.
 
 ## 4. Not done / caveats
 

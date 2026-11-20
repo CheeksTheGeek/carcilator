@@ -289,16 +289,24 @@ fn shadow_copy(recv: &str, n: usize, qw: u32, sh: bool, rhs: &str) -> Option<Str
 
 /// `src` with every packed access of the split variables `vars` (variable, logical width) rewritten to the
 /// planes; an error names an access the pass could not rewrite.
+#[cfg(test)]
 pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String> {
-    if vars.is_empty() {
+    let vm: BTreeMap<usize, u32> = vars.iter().copied().collect();
+    rewrite_in(src, &vm)
+}
+
+/// [`rewrite`] with the set of split variables already a map: the recursion on the expression of a store (one call per
+/// statement) and the callers over many texts must not rebuild it (NVDLA at the LRM default: 100 000+ split variables
+/// made the rebuilds 55 % of the generator's emission time, about 10 of 25 minutes).
+pub(crate) fn rewrite_in(src: &str, vm: &BTreeMap<usize, u32>) -> Result<String, String> {
+    if vm.is_empty() {
         return Ok(src.to_string());
     }
-    let vm: BTreeMap<usize, u32> = vars.iter().copied().collect();
     let b = src.as_bytes();
     let mut out = String::with_capacity(src.len() + src.len() / 8);
     let mut last = 0;
     let mut pos = 0;
-    while let Some((r0, dot, end, n, sh)) = find_access(b, pos, &vm) {
+    while let Some((r0, dot, end, n, sh)) = find_access(b, pos, vm) {
         let fc = if sh { 'n' } else { 'v' };
         let qw = vm[&n];
         let recv = &src[r0..dot];
@@ -327,7 +335,7 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 continue;
             }
             // the stored expression may read split variables itself
-            let e = rewrite(raw, vars)?;
+            let e = rewrite_in(raw, vm)?;
             out.push_str(&packed_write(recv, n, qw, &e, sh));
             last = semi + 1;
             pos = semi + 1;
@@ -367,7 +375,7 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 let (t, pt) = (packed_ty(qw), ty(qw));
                 let m = (1u128 << qw) - 1;
                 // the operand may be the shadow of a split variable itself
-                let p = rewrite(p, vars)?;
+                let p = rewrite_in(p, vm)?;
                 out.push_str(&src[last..r0]);
                 out.push_str(&format!(
                     "({{ let t: {t} = {p}; ({recv}.qv{n} != ((t & {m:#x}) as {pt})) | ({recv}.qx{n} != (((t >> {qw}) & {m:#x}) as {pt})) }})"
@@ -391,7 +399,7 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 let p = &rest[..len];
                 if len > 0
                     && rest[len..].starts_with(')')
-                    && find_access(p.as_bytes(), 0, &vm).is_none()
+                    && find_access(p.as_bytes(), 0, vm).is_none()
                 {
                     out.push_str(&src[last..r0 - NE.len()]);
                     out.push_str(&format!(
@@ -458,7 +466,7 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 && let Some(l0) = simple_lhs(&src[..r0 - 3])
                 && l0 >= last
                 && let Some(lhs) = src.get(l0..r0 - 3)
-                && find_access(lhs.as_bytes(), 0, &vm).is_none()
+                && find_access(lhs.as_bytes(), 0, vm).is_none()
             {
                 out.push_str(&src[last..l0]);
                 out.push_str(&format!(
@@ -475,7 +483,7 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
         }
     }
     out.push_str(&src[last..]);
-    if let Some((r0, _, end, ..)) = find_access(out.as_bytes(), 0, &vm) {
+    if let Some((r0, _, end, ..)) = find_access(out.as_bytes(), 0, vm) {
         let from = r0.saturating_sub(40);
         let to = (end + 40).min(out.len());
         let ctx: String = out
@@ -500,8 +508,9 @@ pub(crate) fn apply(
     if qs.is_empty() {
         return Ok((s, pre_rs, groups));
     }
+    let vm: BTreeMap<usize, u32> = qs.iter().copied().collect();
     let f = |t: &str| {
-        rewrite(t, &qs).map_err(|e| {
+        rewrite_in(t, &vm).map_err(|e| {
             if std::env::var_os("CARC_NATIVE_LOG").is_some() {
                 eprintln!("carc-native: split two-plane variables: {e}");
             }

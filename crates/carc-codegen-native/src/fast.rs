@@ -1272,6 +1272,12 @@ pub(crate) fn xarr_count() -> usize {
     QARR.with(|c| c.borrow().len())
 }
 
+/// Is any two-plane variable split? (`!qsplit_vars().is_empty()` without the copy: the callers in a per-unit loop made NVDLA's plan
+/// 10 minutes of the 25 the generator needs.)
+pub(crate) fn qsplit_any() -> bool {
+    QSPLIT.with(|c| !c.borrow().is_empty())
+}
+
 /// The split two-plane variables of the top struct (variable index, logical width).
 pub(crate) fn qsplit_vars() -> Vec<(usize, u32)> {
     QSPLIT.with(|c| c.borrow().iter().map(|(v, w)| (*v, *w)).collect())
@@ -10369,9 +10375,21 @@ impl<'a> Fast<'a> {
                 if let Off::Const(c) = l.off
                     && c >= 0
                     && (c as u64) + u64::from(l.w) <= u64::from(l.root_w)
-                    && l.w <= MAX_QUAD
                 {
                     let (qw, w) = (l.root_w, l.w);
+                    if w > MAX_QUAD {
+                        // a wide constant part (`always @(a[287:0])` over a 289-bit variable): the sample is the `[u64; N]`
+                        // of the value plane of the bits (low) and their unknown plane (above), `2w` bits
+                        let (k, kk, k2) = (kw(qw), kw(w), kw(2 * w));
+                        return Ok((
+                            format!(
+                                "{{ let mut sm = [0u64; {k2}]; w_ins(&mut sm, {}, 0, {w}, &w_sel::<{kk}>(&{pre}.v{v}[..{k}], {qw}, {c}, {w})); w_ins(&mut sm, {}, {w}, {w}, &w_sel::<{kk}>(&{pre}.v{v}[{k}..], {qw}, {c}, {w})); sm }}",
+                                2 * w,
+                                2 * w
+                            ),
+                            2 * w,
+                        ));
+                    }
                     let (vp, up) = if qw <= MAX_QUAD {
                         let m = format!("{:#x}u128", mask_u128(!0, w));
                         (

@@ -11278,7 +11278,7 @@ fn plan_with(
             }
             // `xf` exists only where a design has split two-plane variables (a two-state design with a four-state net has a
             // fast branch that can bail out and no flag to name): every use below follows this one decision
-            let xf_decl = late && xf_on() && !crate::fast::qsplit_vars().is_empty();
+            let xf_decl = late && xf_on() && crate::fast::qsplit_any();
             if late {
                 for gi in 0..groups.len() {
                     let _ = write!(a, "let mut f{gi} = false; ");

@@ -11918,6 +11918,7 @@ fn plan_with(
                 // (`CARC_NO_XSLOW_OOL=1`: inline, the old shape).
                 let slow_full = format!("{stat_slow}{slow_x_pre}{seq}{slow_x_post}");
                 let mut slow_call = slow_full.clone();
+                let mut slow_ool = false;
                 let mut bail_call = seq.clone();
                 let mut bail_ool: Option<String> = None;
                 if std::env::var_os("CARC_NO_XSLOW_OOL").is_none()
@@ -12002,6 +12003,7 @@ fn plan_with(
                             };
                             format!("let fx = dc{c}_x(s, k); {merge}{xf}")
                         };
+                        slow_ool = true;
                         bail_call = format!("dc{c}_x(s, k);");
                         // the sequence out of line returns the flags it set: after a bail they are the flags of the
                         // groups it can set, merged as in the guarded slow branch (`late` only)
@@ -12009,6 +12011,14 @@ fn plan_with(
                             bail_ool = Some(slow_call.clone());
                         }
                     }
+                }
+                // Lane v10-c906rec: the out-of-line call above sets `xf` from the flags the sequence returns (`xf |= fx != 0`), the inline
+                // sequence did not: a slow run whose only change was an unknown plane of a region output (its `f<g>` set by the `xne`
+                // compare of the exit) left `xf` clear, the any-changed test then skipped the marks and the readers of the variable
+                // never woke (C906 hello: `TEST FAILED`, no instruction retired, with `CARC_NO_XSLOW_OOL=1`, in the recorder build whose
+                // `units_slow` text made `free_locals` refuse every cluster, and in any cluster the closure/`for` rule keeps inline).
+                if !slow_ool && !guard.is_empty() && xf_decl && !xf_unsafe() {
+                    slow_call.push_str(" xf = true;");
                 }
                 let bail_call = if std::env::var_os("CARC_XCL_STATS").is_some() {
                     format!("carcilator_rt::native::quad::xs_cl_bail({c}); {bail_call}")
@@ -17690,10 +17700,12 @@ fn um_guard(text: &str, plan: &UmPlan, word: Option<usize>) -> String {
 }
 
 fn free_locals(text: &str) -> Option<BTreeSet<String>> {
-    const SKIP: [&str; 31] = [
+    // `carc_xres` is the cfg name of the recorder's statements (`#[cfg(carc_xres)] ..units_slow(..);`), not a local: the recorder build
+    // outlines the same sequences as the normal one (lane v10-c906rec)
+    const SKIP: [&str; 32] = [
         "let", "mut", "if", "else", "true", "false", "as", "for", "in", "while", "loop", "break",
         "continue", "return", "match", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16",
-        "i32", "i64", "i128", "isize", "bool", "ref", "unsafe", "None",
+        "i32", "i64", "i128", "isize", "bool", "ref", "unsafe", "None", "carc_xres",
     ];
     let b = text.as_bytes();
     let id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -17924,6 +17936,9 @@ mod mentions_tests {
         // a closure or a `for` binding is not followed
         assert!(free_locals("x.iter().fold(0u64, |a, e| a | *e);").is_none());
         assert!(free_locals("for i in 0..3 { s.a = i; }").is_none());
+        // the recorder's cfg-gated statement names no local
+        let rec = format!("#[cfg(carc_xres)] carcilator_rt::native::xres::units_slow(&[1, 2]); {seq}");
+        assert_eq!(free_locals(&rec).unwrap(), want);
     }
 }
 

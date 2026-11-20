@@ -443,7 +443,10 @@ fn a_dpi_and_system_design_trains_in_a_sandbox_that_blocks_writes_and_the_networ
         || std::env::var("XDG_RUNTIME_DIR").is_ok_and(|x| {
             !x.is_empty() && sock_dir.starts_with(&format!("{}/", x.trim_end_matches('/')))
         });
-    let mut victim = Command::new("sleep").arg("120").spawn().unwrap();
+    // The victim must outlive the whole build (two instrumented builds plus the profile build take minutes on a loaded machine): a
+    // `sleep 120` that ends by itself shows up as "the host process was signalled" with exit status 0 (lane v10-c906rec). It is
+    // killed below; the long timeout only bounds a leak when the test panics first.
+    let mut victim = Command::new("sleep").arg("3600").spawn().unwrap();
     let vpid = victim.id();
     let paths = [&p_build, &p_obj, &p_home, &p_sibling];
     let list = paths.map(|p| p.display().to_string());
@@ -621,7 +624,7 @@ int attempt(void) {{
         assert_eq!(
             victim.try_wait().unwrap(),
             None,
-            "the host process was signalled"
+            "the host process was signalled or exited (a signal shows as a signal status, a finished sleep as exit 0)"
         );
         assert!(
             ul_tmp.accept().is_err(),

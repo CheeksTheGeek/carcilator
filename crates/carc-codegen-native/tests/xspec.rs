@@ -1874,6 +1874,45 @@ fn without_the_unknown_plane_flag_the_cluster_change_reducers_fail() {
     );
 }
 
+/// lane v10-c906rec: the guarded slow sequence of a cluster that stays inline (`CARC_NO_XSLOW_OOL=1`: the shape a cluster keeps when
+/// `free_locals` refuses its sequence, and the shape of every cluster in the recorder build) must set `xf` as the out-of-line call does
+/// (`xf |= fx != 0`). Without it a cluster whose only change is an unknown plane did not mark its readers: XuanTie-C906 `hello` printed
+/// "no instructions retired" (TEST FAILED) in the recorder build, so the tiered flow saw its recording run and its tiered run disagree.
+#[test]
+fn an_inline_slow_sequence_sets_the_unknown_plane_flag_like_the_out_of_line_one() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_NO_ANYSKIP_FREE", "1");
+        std::env::set_var("CARC_NO_XSLOW_OOL", "1");
+    }
+    let mut differing = Vec::new();
+    for name in [
+        "xspec_region_x",
+        "xspec_cluster_epi",
+        "xfloor_cx",
+        "xtwin_clean_out",
+    ] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe { std::env::remove_var("CARC_XB_CHECK") };
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("xinline_{name}"));
+        if want != got {
+            differing.push(name);
+        }
+    }
+    unsafe {
+        std::env::remove_var("CARC_NO_ANYSKIP_FREE");
+        std::env::remove_var("CARC_NO_XSLOW_OOL");
+    }
+    assert!(
+        differing.is_empty(),
+        "an inline slow sequence missed the unknown-plane flag: {differing:?}"
+    );
+}
+
 /// lane v8-xfwd: constant-control loops in `always_comb` bodies of a four-state design are fully unrolled (the positions of the selects and
 /// stores become constants; the generic limb code of a run-time position is gone from the four-state body). Native equals the
 /// interpreter with X and Z in the data and the selects, an X select index, and a loop whose branch depends on data (left as written).

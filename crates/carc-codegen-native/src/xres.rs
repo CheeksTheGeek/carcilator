@@ -434,6 +434,12 @@ pub(crate) fn unit_clean_pct(name: &str) -> Option<u64> {
     (f + s > 0).then(|| f * 100 / (f + s))
 }
 
+/// Lane v10-mixform: the recorded (X-free runs, slow runs) of unit `name` (`u<def>_<unit>`); `None` when the recording has no record of it.
+pub(crate) fn unit_counts(name: &str) -> Option<(u64, u64)> {
+    let k = unit_key(name)?;
+    recording()?.units.get(&k).copied()
+}
+
 /// The number of per-unit records of the loaded recording.
 pub(crate) fn unit_record_count() -> usize {
     recording().map_or(0, |r| r.units.len())

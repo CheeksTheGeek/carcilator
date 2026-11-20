@@ -718,6 +718,20 @@ pub(crate) fn prepare(
     // tier S keeps every HOT bit of the bitmap set (hot variables are always planes there, `xbp` of a hot bit is not run by the
     // twins): the entry sets them, the exit rebuilds them from the planes
     hot_bits.sort_unstable();
+    if mix_on() {
+        let mut pin = vec![0u64; nw];
+        for &b in &hot_bits {
+            pin[b >> 6] |= 1u64 << (b & 63);
+        }
+        let _ = writeln!(
+            t,
+            "static TPIN: [u64; {nw}] = [{}];",
+            pin.iter()
+                .map(|w| format!("{w:#x}u64"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     let _ = writeln!(
         t,
         "static THB: [u32; {}] = [{}];",
@@ -1165,7 +1179,10 @@ pub(crate) fn xflip_hook() -> &'static str {
         };
         return Box::leak(format!("    xtrace(s, b, on);\n{base}").into_boxed_str());
     }
-    if on() && hot_on() {
+    if on() && hot_on() && mix_on() {
+        // a hot bit that some dual cluster reads is exact in tier S (not in `TPIN`): its clear is not ignored
+        "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdb[b & 0x1ffff] += 1;\n            }\n            let t = on || (s.nb[b >> 3] >> (b & 7)) & 1 != 0;\n            tt_set(&mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, b, t);\n        } else if !on && (TPIN[b >> 6] >> (b & 63)) & 1 != 0 {\n            // a pinned hot bit stays set while tier S runs\n            return;\n        }\n    }\n"
+    } else if on() && hot_on() {
         "    if s.tier_s {\n        if (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n            if on {\n                s.tdb[b & 0x1ffff] += 1;\n            }\n            let t = on || (s.nb[b >> 3] >> (b & 7)) & 1 != 0;\n            tt_set(&mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, b, t);\n        } else if !on {\n            // a hot bit stays set while tier S runs\n            return;\n        }\n    }\n"
     } else if on() {
         "    if s.tier_s && (TXC[b >> 6] >> (b & 63)) & 1 != 0 {\n        if on {\n            s.tdb[b & 0x1ffff] += 1;\n        }\n        let t = on || (s.nb[b >> 3] >> (b & 7)) & 1 != 0;\n        tt_set(&mut s.ttb, &mut s.tdc[..], &mut s.tdk[..], &mut s.tdc0, b, t);\n    }\n"
@@ -1228,7 +1245,7 @@ pub(crate) struct Stats {
 /// Off, tier S is the model of v10-tiers (hot clusters run tier G's dual path, the hot bits of `xb` stay exact).
 fn hot_on() -> bool {
     match std::env::var("CARC_TIER_HOT").ok().as_deref() {
-        Some(v) => v == "twin",
+        Some(v) => v == "twin" || v == "mix",
         // Lane v10-hotsel: the form the training run chose (`choose_hot_form`); without a choice the dual form (docs/spikes/v10-m4.md:
         // the twin form wins where the inputs of hot clusters are mostly X and loses where they are mostly clean)
         None => HOT_CHOICE.with(|c| c.get()),
@@ -1313,12 +1330,21 @@ fn decide_hot_form() {
 /// Lane v10-formsel: the self-profile flow with the twin form asked for (`CARC_TIERS=auto CARC_TIER_HOT=twin`): its defaults are the
 /// read-back fix and the per-unit guards (`tiers_fine` mode 4, `CARC_UNIT_GUARD=90`), docs/spikes/v10-formsel.md.
 pub(crate) fn auto_twin() -> bool {
-    tiers_auto_mode().is_some() && std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "twin")
+    tiers_auto_mode().is_some()
+        && std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "twin" || v == "mix")
+}
+
+/// Lane v10-mixform: the mixed form (`CARC_TIER_HOT=mix`): a hot cluster is a straight twin when its recorded runs were mostly slow, and keeps
+/// tier G's dual path (cheap fast branch) otherwise; the hot bits of `xb` that a dual cluster reads stay exact in tier S
+/// (`tiers_hot::set_exact`), the others are always set as in the twin form.
+pub(crate) fn mix_on() -> bool {
+    std::env::var("CARC_TIER_HOT").is_ok_and(|v| v == "mix")
 }
 
 /// `CARC_TIER_ARM=0` turns the hot clocked-arm twins off (A/B measurements).
 fn arm_off() -> bool {
     std::env::var("CARC_TIER_ARM").is_ok_and(|v| v == "0")
+        || (mix_on() && std::env::var("CARC_TIER_MIXARM").is_ok_and(|v| v == "0"))
 }
 
 /// Lane v10-arms2: a COLD `cra<w>_<b>` twin of at most this many source bytes (after the constants folded its dead branches) is
@@ -2584,6 +2610,39 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         r
     }
 
+    // lane v10-mixform (`CARC_TIER_HOT=mix`): which hot clusters are straight twins and which keep the dual path; the hot bits the latter read
+    // stay exact in tier S
+    crate::tiers_hot::set_exact(HashSet::new());
+    let mut mix_dual: HashSet<usize> = HashSet::new();
+    let mix = hot_on() && mix_on();
+    if mix {
+        let hcx = crate::tiers_hot::Ctx {
+            plan: &plan,
+            src,
+            by_name: &by_name,
+        };
+        let mut dual: Vec<usize> = Vec::new();
+        let mut n_twin = 0usize;
+        for it in &its {
+            if let Some(c) = num_of(&it.name, "dc") {
+                if crate::tiers_hot::mix_twin(&hcx, c) {
+                    n_twin += 1;
+                } else {
+                    dual.push(c);
+                }
+            }
+        }
+        let ex = crate::tiers_hot::exact_of(&hcx, &dual);
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: CARC_TIERS mix: {n_twin} twin clusters, {} dual clusters, {} hot bits exact in tier S",
+                dual.len(),
+                ex.len()
+            );
+        }
+        mix_dual = dual.into_iter().collect();
+        crate::tiers_hot::set_exact(ex);
+    }
     // 1. cluster twins
     let mut cl_twin: HashMap<usize, String> = HashMap::new();
     let mut cl_id: HashMap<usize, Dem> = HashMap::new();
@@ -2615,7 +2674,7 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
         let body = if can_x(&body) || direct_hot {
             // a hot cluster: the exact straight-sequence twin of `tiers_hot.rs`, else tier G's own text (slow sequence only
             // with `CARC_TIER_HOT=slow`)
-            if hot_on() {
+            if hot_on() && !mix_dual.contains(&c) {
                 let hcx = crate::tiers_hot::Ctx {
                     plan: &plan,
                     src,
@@ -3008,7 +3067,68 @@ pub(crate) fn rewrite(src: &str) -> (String, Stats) {
     st.dep_pairs = deps_tab.sets.values().map(BTreeSet::len).sum();
     let statics = dep_statics(plan.nbits, &deps_tab);
     out.push_str(&statics);
+    if mix {
+        out = patch_pins(&out, &crate::tiers_hot::exact_bits());
+    }
     (out, st)
+}
+
+/// Lane v10-mixform: take the exact hot bits out of the entry list `THB` (tier S does not pin them) and out of the mask `TPIN` (`xflip` honours
+/// their clears).
+fn patch_pins(src: &str, exact: &HashSet<usize>) -> String {
+    let mut out = src.to_string();
+    if let Some(a) = out.find("static THB: [u32; ")
+        && let Some(e) = out[a..].find("];\n")
+    {
+        let line = &out[a..a + e + 3];
+        let lb = line.find("= [").map_or(0, |i| i + 3);
+        let list: Vec<usize> = line[lb..line.len() - 3]
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .filter(|b| !exact.contains(b))
+            .collect();
+        let new = format!(
+            "static THB: [u32; {}] = [{}];\n",
+            list.len(),
+            list.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        out.replace_range(a..a + e + 3, &new);
+    }
+    if let Some(a) = out.find("static TPIN: [u64; ")
+        && let Some(e) = out[a..].find("];\n")
+    {
+        let line = out[a..a + e + 3].to_string();
+        let lb = line.find("= [").map_or(0, |i| i + 3);
+        let mut words: Vec<u64> = line[lb..line.len() - 3]
+            .split(',')
+            .filter_map(|x| {
+                u64::from_str_radix(
+                    x.trim().trim_end_matches("u64").trim_start_matches("0x"),
+                    16,
+                )
+                .ok()
+            })
+            .collect();
+        for &b in exact {
+            if let Some(w) = words.get_mut(b >> 6) {
+                *w &= !(1u64 << (b & 63));
+            }
+        }
+        let new = format!(
+            "static TPIN: [u64; {}] = [{}];\n",
+            words.len(),
+            words
+                .iter()
+                .map(|w| format!("{w:#x}u64"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        out.replace_range(a..a + e + 3, &new);
+    }
+    out
 }
 
 /// The demotion test of a dispatch site: one load, like the old deopt flag (a bit of the mask `tdk`, or the global taint count).

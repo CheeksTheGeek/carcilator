@@ -29,6 +29,8 @@ thread_local! {
     static NO_LOCAL_CLEAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// `CARC_TIER_ENTRY_MAX=0` (lane v10-eh1t): the old entry rule, every cold bit clear.
     static ENTRY0: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Lane v10-mixform: `CARC_TIER_HOT=mix` with `CARC_TIER_MIX_DUAL=<this>` (which clusters keep the dual path); empty = the twin form.
+    static MIX: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -119,6 +121,9 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
         // the straight-sequence hot-cluster twins (opt-in); `TIER_HOT=off` runs the default model
         if HOT_OFF.with(|h| h.get()) {
             std::env::remove_var("CARC_TIER_HOT");
+        } else if !MIX.with(|h| h.get()).is_empty() {
+            std::env::set_var("CARC_TIER_HOT", "mix");
+            std::env::set_var("CARC_TIER_MIX_DUAL", MIX.with(|h| h.get()));
         } else {
             std::env::set_var("CARC_TIER_HOT", "twin");
         }
@@ -192,6 +197,7 @@ fn run_tier(name: &str, region: &str, fuzz: u64, x0: bool) -> (u64, u64, u64) {
             "CARC_TIER_EVERY",
             "CARC_TIER_REGION",
             "CARC_TIER_HOT",
+            "CARC_TIER_MIX_DUAL",
             "CARC_TIER_FUZZ",
             "CARC_TIER_OUTLINE",
             "CARC_CRUN_OUTLINE_BYTES",
@@ -478,6 +484,36 @@ fn dump_tier_source() {
         last_source(),
     )
     .unwrap();
+}
+
+/// Lane v10-mixform: the mixed form (twin clusters next to clusters that keep the dual path; the hot bits the dual clusters read stay exact in
+/// tier S, every other hot bit is pinned). Exact under every cluster split, region and forced switches.
+#[test]
+fn the_mixed_form_is_exact_for_every_split_of_the_clusters() {
+    for mix in ["odd", "even", "all", "rand:1", "rand:2", "rand:3"] {
+        MIX.with(|h| h.set(mix));
+        route("tiers_mid_cluster", "hot:h", true);
+        route("tiers_mid_cluster", "rand:4", false);
+        route("tiers_hot_store", "hot:h", true);
+        route("tiers_hot_store", "allcold", true);
+        route("tiers_reenter", "hot:h", true);
+        route("tiers_arm", "hot:h", true);
+        route("tiers_nba2", "hot:h", true);
+        route("tiers_carm", "hot:h,x", true);
+    }
+    FINE.with(|h| h.set(1));
+    for mix in ["odd", "even", "rand:1"] {
+        MIX.with(|h| h.set(mix));
+        route("tiers_fine", "hot:bus", true);
+        route("tiers_fine", "hot:bus,w,d", true);
+    }
+    // a dual cluster reads a hot bit that a twin cluster writes: the bit is exact (the source has the pinned-bit mask without it)
+    MIX.with(|h| h.set("odd"));
+    route("tiers_mid_cluster", "hot:h", true);
+    assert!(
+        last_source().contains("static TPIN"),
+        "tiers_mid_cluster: no pinned-bit mask in the mixed form"
+    );
 }
 
 #[test]

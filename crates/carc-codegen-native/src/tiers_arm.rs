@@ -284,7 +284,7 @@ pub(crate) fn twin(cx: &Ctx, arm: &str) -> Option<(String, Vec<String>)> {
         t = strip_xbp(
             &t,
             &|b| {
-                let hot = crate::tiers_hot::bit_hot(p, b) && p.bit_names.contains(&b);
+                let hot = crate::tiers_hot::bit_pinned(p, b);
                 !hot && !done.contains(&b)
             },
             &mut hs.dropped_xbp,

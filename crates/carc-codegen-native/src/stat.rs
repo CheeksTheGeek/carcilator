@@ -3023,6 +3023,10 @@ fn plan_with(
     let mut level_info: BTreeMap<(usize, usize), Vec<(String, u32, usize)>> = BTreeMap::new();
     // the level-sensitive units whose body is not a function of their event terms alone (it reads something else, stores with `<=`, prints...): they must run once per change, not on every pass of their cluster
     let mut level_guard: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // the `always @*` units (LRM 9.2.2.2.2: no run at time 0 without an event) whose body is a pure function of what it reads
+    // (`carc_ir::star_comb`): the wrapper runs the body only on a change until it has run once (`lvr`), then they are inlined
+    // like a combinational unit, whose fast body forwards to the wrapper until then (`CARC_NO_STAR_FAST=1`: guarded wrapper)
+    let mut star_fast: BTreeSet<(usize, usize)> = BTreeSet::new();
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
     let mut failed_units = false;
@@ -3592,7 +3596,22 @@ fn plan_with(
                     _ => true,
                 })
             });
-            if !comb0 {
+            let star = !comb0
+                && std::env::var_os("CARC_NO_STAR_FAST").is_none()
+                && ev.is_some_and(|ev| {
+                    carc_ir::star_comb(&d.defs[def], body, ev, |c| match c {
+                        carc_ir::Callee::Func(f) => {
+                            d.defs[def].funcs[*f].kind == carc_ir::FuncKind::Task
+                        }
+                        _ => true,
+                    })
+                })
+                && text.contains(&format!("fn {name}_f(s: &mut D{di}) {{"));
+            if star {
+                star_fast.insert((di, ui));
+                let _ = writeln!(fl, "    pub lvr{ui}: bool,");
+                let _ = writeln!(il, "            lvr{ui}: false,");
+            } else if !comb0 {
                 level_guard.insert((di, ui));
             }
             let cond = if diff.is_empty() {
@@ -3659,6 +3678,8 @@ fn plan_with(
             if std::env::var_os("CARC_NO_MEMO_ONCE").is_none() && terms.len() >= once_min {
                 let body_call = if first_run {
                     format!("{pr}{inner}(s);{post}")
+                } else if star {
+                    format!("if !first || s.lvr{ui} {{ s.lvr{ui} = true; {pr}{inner}(s);{post} }}")
                 } else {
                     format!("if !first {{ {pr}{inner}(s);{post} }}")
                 };
@@ -3669,13 +3690,33 @@ fn plan_with(
             } else {
                 let first_call = if first_run {
                     format!("\n        {inner}(s);{post}")
+                } else if star {
+                    format!("\n        if s.lvr{ui} {{ {inner}(s);{post} }}")
+                } else {
+                    String::new()
+                };
+                let mark = if star {
+                    format!(" s.lvr{ui} = true;")
                 } else {
                     String::new()
                 };
                 let _ = write!(
                     text,
-                    "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{pc}{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_call}\n    }} else if {cond} {{\n        {pr}{upd}\n        {inner}(s);{post}\n    }}\n}}\n"
+                    "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{pc}{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_call}\n    }} else if {cond} {{\n        {pr}{upd}{mark}\n        {inner}(s);{post}\n    }}\n}}\n"
                 );
+            }
+            // until the body has run once on an event, every entry a cluster calls directly (the inlined fast body, the four-state
+            // bodies of the guarded slow sequence) forwards to the wrapper, which runs the body only on a change and sets `lvr`
+            // before it does (so a forwarded call never comes back here)
+            if star {
+                for suf in ["f", "s", "qn", "qx"] {
+                    let sig = format!("fn {name}_{suf}(s: &mut D{di}) {{");
+                    text = text.replacen(
+                        &sig,
+                        &format!("{sig} if !s.lvr{ui} {{ {name}(s); return; }}"),
+                        1,
+                    );
+                }
             }
         }
         if let Some((n, key)) = rng_units.get(&(di, ui)) {
@@ -9466,8 +9507,11 @@ fn plan_with(
                     continue;
                 };
                 let key = (insts[&u.inst].def.index(), u.unit.index());
-                // a level-sensitive unit is called through its guarded wrapper (see `dual_plan`)
-                if level_guard.contains(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none() {
+                // a level-sensitive unit is called through its guarded wrapper (see `dual_plan`); an `always @*` one keeps its
+                // gated fast body as a call (fused text would lose the gate)
+                if (level_guard.contains(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none())
+                    || star_fast.contains(&key)
+                {
                     continue;
                 }
                 let Some(b) = dual_info.get(&key).and_then(|r| r.fbody.as_ref()) else {

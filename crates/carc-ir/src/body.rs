@@ -739,13 +739,45 @@ pub fn runs_at_time0(
     ev: &crate::ops::EventExpr,
     task_call: impl Fn(&crate::ops::Callee) -> bool,
 ) -> bool {
+    !body.no_time0 && comb_like(def, body, ev, task_call, true)
+}
+
+/// An `always @*` that waits for its first event ([`Body::no_time0`]) whose body is a pure function of what it reads: the
+/// [`runs_at_time0`] rule without the time reads (`$time` & co. give another value on a later run) and without a blocking write
+/// to one of its own event terms (`always @* n++`). After its first run, running it again on unchanged terms changes nothing, so a
+/// generator may evaluate it like a combinational process from then on; before it, the body must not run.
+pub fn star_comb(
+    def: &crate::design::Definition,
+    body: &Body,
+    ev: &crate::ops::EventExpr,
+    task_call: impl Fn(&crate::ops::Callee) -> bool,
+) -> bool {
+    use crate::ops::{Op, WriteKind};
+    if !body.no_time0 || !comb_like(def, body, ev, task_call, false) {
+        return false;
+    }
+    let sens: Vec<_> = ev
+        .terms
+        .iter()
+        .filter_map(|t| t.place.root().cloned())
+        .collect();
+    !body.blocks.iter().flat_map(|b| b.ops.iter()).any(|&v| {
+        matches!(&body.values[v].op, Op::Write { kind: WriteKind::Blocking, place, .. }
+            if place.root().is_some_and(|r| sens.contains(r)))
+    })
+}
+
+fn comb_like(
+    def: &crate::design::Definition,
+    body: &Body,
+    ev: &crate::ops::EventExpr,
+    task_call: impl Fn(&crate::ops::Callee) -> bool,
+    allow_time: bool,
+) -> bool {
     use crate::design::{VarId, VarKind};
     use crate::ops::{Edge, WriteKind};
     use crate::place::Place;
-    if body.no_time0
-        || ev.terms.is_empty()
-        || ev.terms.iter().any(|t| t.edge != Edge::Change)
-        || body.may_suspend()
+    if ev.terms.is_empty() || ev.terms.iter().any(|t| t.edge != Edge::Change) || body.may_suspend()
     {
         return false;
     }
@@ -771,6 +803,9 @@ pub fn runs_at_time0(
                 // from being combinational (`if (!nodep->isPure()) m_canBeComb = false`).
                 Op::SysCall(f, _) => {
                     use crate::ops::SysFn as F;
+                    if matches!(f, F::Time | F::STime | F::RealTime) && !allow_time {
+                        return false;
+                    }
                     if !matches!(
                         f,
                         F::Time

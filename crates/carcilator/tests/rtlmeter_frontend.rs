@@ -219,14 +219,16 @@ fn sampled_functions_under_a_hierarchical_clock() {
 #[test]
 fn always_star_reading_nothing_never_runs() {
     // LRM 9.4.2.2: the implicit event list of a body that reads no variable is empty, so the
-    // process never wakes (Verilator ALWNEVER). A system task alone reads nothing.
+    // process never wakes (Verilator ALWNEVER). A system task alone reads nothing. And LRM
+    // 9.2.2.2.2: `D` does not run at time 0 either (its `q` never changes; the declaration's
+    // initialiser is no event), so nothing is printed (Verilator prints `d 4`: `--legacy-star-init`).
     let (build, out, _) = run(
         "alwnever",
         "module top;\n  reg [3:0] q = 4;\n  always @* begin : C $display(\"c %m\"); end\n  \
          always @* begin : D $display(\"d %0d\", q); end\nendmodule\n",
     );
     assert!(!build.contains("%Error"), "{build}");
-    assert_eq!(out, "d 4\n");
+    assert_eq!(out, "");
 }
 
 #[test]

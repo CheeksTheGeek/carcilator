@@ -29,6 +29,118 @@ use std::fmt::Write as _;
 use crate::ceil;
 use crate::tiers::{Item, Plan, close_of, is_ident, rename_head};
 
+// ---- lane v10-mixform: the per-cluster choice of the mixed form -------------------------------------------------------
+
+/// The distinct units (`u<def>_<unit>`, any suffix dropped) a text calls or names, in order of appearance.
+pub(crate) fn text_units(t: &str) -> Vec<String> {
+    let b = t.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut i = 0;
+    while i < b.len() {
+        if !(b[i] == b'u' && (i == 0 || !is_ident(b[i - 1]))) {
+            i += 1;
+            continue;
+        }
+        let st = i;
+        while i < b.len() && is_ident(b[i]) {
+            i += 1;
+        }
+        let id = &t[st..i];
+        if is_unit_fn(id) {
+            // `u<d>_<n>` + optional `_<suffix>`
+            let r = &id[1..];
+            let d = r.bytes().take_while(u8::is_ascii_digit).count();
+            let n = r[d + 1..].bytes().take_while(u8::is_ascii_digit).count();
+            let base = &id[..1 + d + 1 + n];
+            if seen.insert(base) {
+                out.push(base.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The units of cluster `c` (its plain text and its slow sequence).
+pub(crate) fn cluster_units(cx: &Ctx, c: usize) -> Vec<String> {
+    let mut t = String::new();
+    if let Some(x) = cx.text(&format!("dc{c}")) {
+        t.push_str(x);
+    }
+    if let Some(x) = cx.text(&format!("dc{c}_x")) {
+        t.push_str(x);
+    }
+    text_units(&t)
+}
+
+/// `CARC_TIER_MIX_PCT=<pct>` (default 50): a hot cluster is a straight twin when at least this share (percent) of the recorded runs of its
+/// units took the slow body; below it the cluster keeps the dual path. `CARC_TIER_MIX_NOREC=dual` makes a cluster none of whose units has a
+/// record dual (default: twin, the X-region variables it reads are X before the training run saw it).
+fn mix_pct() -> u64 {
+    std::env::var("CARC_TIER_MIX_PCT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(50)
+}
+
+/// The recorded (X-free, slow) runs summed over the units of cluster `c`; `None` when no unit has a record.
+pub(crate) fn cluster_runs(cx: &Ctx, c: usize) -> Option<(u64, u64)> {
+    let mut any = false;
+    let (mut f, mut s) = (0u64, 0u64);
+    for u in cluster_units(cx, c) {
+        if let Some((a, b)) = crate::xres::unit_counts(&u) {
+            any = true;
+            f += a;
+            s += b;
+        }
+    }
+    any.then_some((f, s))
+}
+
+/// Is cluster `c` a straight twin in the mixed form?
+pub(crate) fn mix_twin(cx: &Ctx, c: usize) -> bool {
+    // test knob: `CARC_TIER_MIX_DUAL=odd|even|all|none|<n,n,..>|rand:<seed>` forces the dual path on these clusters
+    if let Ok(k) = std::env::var("CARC_TIER_MIX_DUAL") {
+        return match k.as_str() {
+            "odd" => c % 2 == 0,
+            "even" => c % 2 == 1,
+            "all" => false,
+            "none" => true,
+            _ => match k.strip_prefix("rand:").and_then(|x| x.parse::<u64>().ok()) {
+                Some(seed) => {
+                    let h = (c as u64 ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+                        .wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    (h >> 33) & 1 == 0
+                }
+                None => !k.split(',').any(|x| x.trim().parse::<usize>() == Ok(c)),
+            },
+        };
+    }
+    match cluster_runs(cx, c) {
+        Some((f, s)) if f + s > 0 => u128::from(s) * 100 >= u128::from(mix_pct()) * u128::from(f + s),
+        _ => !std::env::var("CARC_TIER_MIX_NOREC").is_ok_and(|v| v == "dual"),
+    }
+}
+
+/// The hot bits read by the units of the clusters `dual` (they keep tier G's dual path, whose guards read `xb`): exact in tier S.
+pub(crate) fn exact_of(cx: &Ctx, dual: &[usize]) -> HashSet<usize> {
+    let p = cx.plan;
+    let mut bits = HashSet::new();
+    for &c in dual {
+        for u in cluster_units(cx, c) {
+            let Some(info) = unit_info(cx, &u) else {
+                continue;
+            };
+            for v in info.reads.iter().chain(info.arrs.iter()) {
+                if let VarClass::Hot(b) = var_class(p, *v) {
+                    bits.insert(b);
+                }
+            }
+        }
+    }
+    bits
+}
+
 /// What the pass counted.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HotStats {
@@ -108,6 +220,27 @@ pub(crate) fn is_unit_fn(name: &str) -> bool {
     n > 0
         && (r2.len() == n
             || (r2[n..].starts_with('_') && r2[n + 1..].bytes().all(|c| c.is_ascii_lowercase())))
+}
+
+thread_local! {
+    /// Lane v10-mixform (`CARC_TIER_HOT=mix`): the hot bits that stay EXACT in tier S, because a cluster that keeps tier G's dual path reads them
+    /// (its guard would fire on every run if the bit were pinned). The writers keep their `xbp` of those bits; every other hot bit is pinned.
+    static EXACT: std::cell::RefCell<HashSet<usize>> = std::cell::RefCell::new(HashSet::new());
+}
+
+/// Set the exact hot bits of the design being generated (empty = every hot bit is pinned, the twin form).
+pub(crate) fn set_exact(bits: HashSet<usize>) {
+    EXACT.with(|e| *e.borrow_mut() = bits);
+}
+
+/// The exact hot bits.
+pub(crate) fn exact_bits() -> HashSet<usize> {
+    EXACT.with(|e| e.borrow().clone())
+}
+
+/// A hot bit that tier S keeps set without maintaining it (the twins do not run its `xbp`, `xbc` of it is true).
+pub(crate) fn bit_pinned(p: &Plan, b: usize) -> bool {
+    bit_hot(p, b) && p.bit_names.contains(&b) && !EXACT.with(|e| e.borrow().contains(&b))
 }
 
 /// Is bit `b` hot / is variable `v` hot (`Some`) or never unknown (`None`)?
@@ -950,7 +1083,7 @@ fn xseq(
         let tn = format!("{u_name}_f{c}");
         let mut t = strip_xbp(
             ftext,
-            &|b| !(bit_hot(p, b) && p.bit_names.contains(&b)),
+            &|b| !bit_pinned(p, b),
             &mut st.dropped_xbp,
         );
         t = subst_ctx(&t, p, &real);
@@ -995,7 +1128,7 @@ fn xseq(
             t = strip_xbp(
                 &t,
                 &|b| {
-                    let hot = bit_hot(p, b) && p.bit_names.contains(&b);
+                    let hot = bit_pinned(p, b);
                     !hot && !done.contains(&b)
                 },
                 &mut st.dropped_xbp,

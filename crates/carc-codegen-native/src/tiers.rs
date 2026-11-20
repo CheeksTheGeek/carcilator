@@ -3104,7 +3104,13 @@ fn patch_pins(src: &str, exact: &HashSet<usize>) -> String {
         let lb = line.find("= [").map_or(0, |i| i + 3);
         let mut words: Vec<u64> = line[lb..line.len() - 3]
             .split(',')
-            .filter_map(|x| u64::from_str_radix(x.trim().trim_end_matches("u64").trim_start_matches("0x"), 16).ok())
+            .filter_map(|x| {
+                u64::from_str_radix(
+                    x.trim().trim_end_matches("u64").trim_start_matches("0x"),
+                    16,
+                )
+                .ok()
+            })
             .collect();
         for &b in exact {
             if let Some(w) = words.get_mut(b >> 6) {

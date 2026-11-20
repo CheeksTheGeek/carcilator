@@ -102,7 +102,7 @@ pub(crate) fn mix_twin(cx: &Ctx, c: usize) -> bool {
     // test knob: `CARC_TIER_MIX_DUAL=odd|even|all|none|<n,n,..>|rand:<seed>` forces the dual path on these clusters
     if let Ok(k) = std::env::var("CARC_TIER_MIX_DUAL") {
         return match k.as_str() {
-            "odd" => c % 2 == 0,
+            "odd" => c.is_multiple_of(2),
             "even" => c % 2 == 1,
             "all" => false,
             "none" => true,
@@ -117,7 +117,9 @@ pub(crate) fn mix_twin(cx: &Ctx, c: usize) -> bool {
         };
     }
     match cluster_runs(cx, c) {
-        Some((f, s)) if f + s > 0 => u128::from(s) * 100 >= u128::from(mix_pct()) * u128::from(f + s),
+        Some((f, s)) if f + s > 0 => {
+            u128::from(s) * 100 >= u128::from(mix_pct()) * u128::from(f + s)
+        }
         _ => !std::env::var("CARC_TIER_MIX_NOREC").is_ok_and(|v| v == "dual"),
     }
 }
@@ -1081,11 +1083,7 @@ fn xseq(
         let f = format!("{u_name}_f");
         let ftext = cx.text(&f)?;
         let tn = format!("{u_name}_f{c}");
-        let mut t = strip_xbp(
-            ftext,
-            &|b| !bit_pinned(p, b),
-            &mut st.dropped_xbp,
-        );
+        let mut t = strip_xbp(ftext, &|b| !bit_pinned(p, b), &mut st.dropped_xbp);
         t = subst_ctx(&t, p, &real);
         t = rename_head(&t, &f, &tn);
         out.push(t.replace("#[inline(never)]", "#[inline(always)]"));

@@ -12,7 +12,7 @@ exact is not allowed, however fast. Training is always on `hello` (or a short bo
 | O2 | real designs hold X, and every op on a maybe-X value pays planes or a guard | 69 % of BlackParrot's plane-unit runs have known inputs (v10) |
 | O3 | wrong hot form per design (twin vs dual) | twin E203 +33 %, dual worse on Vortex/OpenPiton (v10-formsel) |
 | O4 | tiered build is not the default | OpenTitan/C910/Caliptra only measured untiered |
-| O5 | optimiser debt independent of four-state | OpenTitan 0.17-0.30x, unprofiled |
+| O5 | optimiser debt independent of four-state | ~~OpenTitan 0.17-0.30x~~ (that ratio is ours/Verilator: OpenTitan is 3.3-5.7x FASTER, see `docs/spikes/v11-ot.md`) |
 | O6 | build ~10x Verilator; tiers build the design 3-4 times; XiangShan/NVDLA time out | v10-m4, sweep14 |
 
 ## Tricks
@@ -80,6 +80,7 @@ value demotes the dependent partitions to the generic body (the T3/tier-G machin
 large CSR spaces (OpenTitan, Caliptra, C910).
 
 ### T9 OpenTitan / event-heavy designs on the static schedule (O5)
+**Closed (v11-ot): OpenTitan's 0.17-0.30x is ours/Verilator, i.e. already 3.3-5.7x faster; no gap. See `docs/spikes/v11-ot.md`.**
 Profile OpenTitan first (perf + `CARC_PROF_CL`): find whether the time is in the dynamic scheduler, in
 per-instance code (T1), in plane work, or in DPI/tracing. Then move what is dynamic onto the static schedule
 (the DPI precedent cut 1.43 s -> 0.11 s).

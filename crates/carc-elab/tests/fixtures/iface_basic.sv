@@ -8,7 +8,7 @@ interface bus_if;
 endinterface
 
 module producer (bus_if.src b, input logic [3:0] seed);
-  always @* begin
+  always_comb begin
     b.value = seed + 4'd1;
     b.valid = 1'b1;
   end

@@ -34,7 +34,7 @@ The corpus rows (existing sv-tests / Verilator t_* coverage) are not counted her
 | 6 Data types | 213 / 1 / 1 / 0 / 7 | 213 / 1 / 1 / 0 / 7 |
 | 7 Aggregate data types | 200 / 0 / 1 / 0 / 0 | 200 / 0 / 1 / 0 / 0 |
 | 8 Classes | 84 / 1 / 0 / 0 / 4 | 84 / 1 / 0 / 0 / 4 |
-| 9 Processes | 104 / 1 / 1 / 0 / 6 | 104 / 1 / 1 / 0 / 6 |
+| 9 Processes | 112 / 1 / 0 / 0 / 6 | 112 / 1 / 0 / 0 / 6 |
 | 10 Assignments | 65 / 0 / 1 / 0 / 5 | 65 / 0 / 1 / 0 / 5 |
 | 11 Operators and expressions | 196 / 0 / 0 / 0 / 6 | 196 / 0 / 0 / 0 / 6 |
 | 12 Procedural statements | 74 / 0 / 0 / 0 / 3 | 74 / 0 / 0 / 0 / 3 |
@@ -278,7 +278,7 @@ line dropped and re-run, so one unsupported call does not mask the others (verdi
 | 32 | SDF back-annotation | 10 | 0/0/2/6/2 | 0/0/2/6/2 |
 | 33 | Configurations and libraries | 14 | 11/1/0/0/2 | 11/1/0/0/2 |
 | 34 | Protected envelopes | 9 | 4/1/0/1/3 | 4/1/0/1/3 |
-| 35 | DPI | 39 | 29/1/5/1/3 | 31/1/3/1/3 |
+| 35 | DPI | 40 | 34/1/1/1/3 | 34/1/1/1/3 |
 | 36 | PLI/VPI overview | 15 | 2/0/7/2/4 | 4/0/5/2/4 |
 | 37 | VPI object model | 85 | 0/0/0/0/85 | 16/37/0/0/32 |
 | 38 | VPI routines | 57 | 0/0/0/1/56 | 50/2/0/0/5 |
@@ -329,8 +329,8 @@ native `partial` rows list what is still missing in their note) and chapter 38 w
 10. **Directive details (22)**: `` `line n "f" 0`` does not change `` `__FILE__`` (`c22/pp.sv`); an unknown `` `pragma`` name is
     an error (LRM: no effect) (`c22/diag/pragma_unknown.sv`); `` `timescale 10ns/1ns`` module b of `c22/ts.sv` (delay `#1.24` expected to round to 1.2 units) fails; cause not investigated
     (`c22/ts.sv`).
-11. **Naming/scope**: DPI `svGetNameFromScope` returns `top.t` for module `t` (`c35/dpi1.sv`); DPI open arrays
-    (`input int a []`) abort the interpreter (`c35/dpi_open.sv`); `%m` in an unnamed generate block (`c27/gen.sv`).
+11. **Naming/scope**: DPI `svGetNameFromScope` returns `top.t` for module `t` (`c35/dpi1.sv`); (DPI open arrays
+    and composite arguments work in both engines since v10-lrmd, `c35/dpi_open2.sv`, `dpi_comp2.sv`); `%m` in an unnamed generate block (`c27/gen.sv`).
 12. **Default is two-state**: without `--four-state` x/z literals and uninitialised 4-state variables read as 0
     (`$display("%h", 8'bxz01_x10z)` prints `14`). Every probe here sets `--four-state`; the LRM default is four-state.
 13. **Diagnostics too lenient**: duplicate module and duplicate package are warnings, `inout` connected to a variable and

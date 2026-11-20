@@ -13,7 +13,10 @@ fn run(name: &str, native: bool) -> String {
     let tmp = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join(format!("carc-dpiagg-{name}-{native}-{}", std::process::id()));
+        .join(format!(
+            "carc-dpiagg-{name}-{native}-{}",
+            std::process::id()
+        ));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_carcilator"));

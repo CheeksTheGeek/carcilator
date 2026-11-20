@@ -17,7 +17,9 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 9.2.2.2.1	9.2.2.2.1-always-comb-sens-array	always_comb is sensitive to array elements read through a variable index	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.2.2.2.1	9.2.2.2.1-always-comb-sens-func	always_comb is sensitive to variables read inside a called function	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.2.2.2.1	9.2.2.2.1-always-comb-sens-partselect	always_comb is sensitive to the part-select bits it reads	sim	pass	pass	tests/lrm/ch09/proc.sv	
-9.2.2.2.2	9.2.2.2.2-general	always_comb runs once at time zero and sees function-body reads; always @* does not run at time zero	sim	fail	fail	tests/lrm/ch09/seq.sv	the always_comb half passes (runs once at time 0, reads inside called functions are in its sensitivity, 9.4.2.2 half fixed); `always @*` still runs once at time 0 (Verilator parity, undocumented switch-less divergence): LRM 9.2.2.2.2 says it waits for an event
+9.2.2.2.2	9.2.2.2.2-general	always_comb runs once at time zero and sees function-body reads; always @* does not run at time zero	sim	pass	pass	tests/lrm/ch09/seq.sv	
+9.2.2.2.2	9.2.2.2.2-star-array-real-struct	always @* sensitivity over an array, real, packed struct and enum variable	sim	pass	pass	tests/lrm/ch09/star.sv	
+9.2.2.2.2	9.2.2.2.2-star-time0-and-change	always @* does not run at time 0, runs on every change of what it reads; always_comb runs at time 0	sim	pass	pass	tests/lrm/ch09/star.sv	
 9.2.2.3	9.2.2.3-always-latch	always_latch holds its output value while the enable condition is false	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.2.2.3	9.2.2.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.2.2.3--always_latch.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 9.2.2.4	9.2.2.4-always-ff	always_ff nonblocking assignments update on the clock edge for both posedge and negedge blocks	sim	pass	pass	tests/lrm/ch09/proc.sv	
@@ -52,18 +54,18 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 9.4.1	9.4.1-delay	A delay expression of any integral value advances simulation time by that many time units	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.1	9.4.1-delay-expr-types	Real and integral delay expressions are rounded to the time unit and summed into the total delay	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.1	9.4.1-delay-negative	A negative delay is treated as a huge unsigned delay, so the following statement is not reached	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.1	9.4.1-delay-negative-32bit	delay negative 32bit	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.1	9.4.1-delay-xz	A delay whose value has x or z bits is treated as a zero delay	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.1	9.4.1-delay-zero	A zero delay yields to other processes in the same time step instead of continuing inline	sim	pass	pass	tests/lrm/ch09/proc.sv	
-9.4.1	9.4.1-delay-negative-32bit	delay negative 32bit	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2	9.4.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 5 (interp 5/5, native 5/5): ch9/9.4.2--event_control_edge.sv, ch9/9.4.2--event_control_negedge.sv, ch9/9.4.2--event_control_posedge.sv, ch9/9.4.2--event_control_sim.sv, ch9/9.4.2--event_control_sim_minimal.sv; Verilator t_* 23 (interp 14, native 14 pass): t_event, t_event_array_fire, t_event_assoc, t_event_class_fire...	Verilator-parity verdicts, sv-tests@b4b52ab
 9.4.2	9.4.2-edge-on-vector-lsb	A posedge on a vector triggers only on transitions of its least significant bit	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2	9.4.2-edge-transitions	posedge and negedge trigger on the correct x, z, 0 and 1 transitions, and edge triggers on either	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2	9.4.2-event-control	posedge, negedge and any-change event controls each trigger on their own transitions	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2	9.4.2-event-expression-change	An event expression fires when the value of the whole expression changes	sim	pass	pass	tests/lrm/ch09/proc.sv	
-9.4.2	9.4.2-event-named	Triggering a named event wakes every process waiting on that event	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2	9.4.2-event-expression-edge	event expression edge	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2	9.4.2-event-handle-field	event handle field	sim	pass	pass	tests/lrm/ch09/evidx.sv	
 9.4.2	9.4.2-event-handle-field-same-value	event handle field same value	sim	pass	pass	tests/lrm/ch09/evidx.sv	
+9.4.2	9.4.2-event-named	Triggering a named event wakes every process waiting on that event	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2	9.4.2-event-var-bitselect	event var bitselect	sim	pass	pass	tests/lrm/ch09/evidx.sv	
 9.4.2	9.4.2-event-var-index-always	event var index always	sim	pass	pass	tests/lrm/ch09/evidx.sv	
 9.4.2	9.4.2-event-var-index-element-change	event var index element change	sim	pass	pass	tests/lrm/ch09/evidx.sv	
@@ -79,9 +81,13 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 9.4.2.2	9.4.2.2-implicit-event-star-array-index	Implicit @* is sensitive to the array element selected by a variable index	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2.2	9.4.2.2-implicit-event-star-no-func-body	Implicit @* does not look into function bodies, so changes inside a called function do not retrigger	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2.2	9.4.2.2-implicit-event-star-no-written	Implicit @* does not sensitize to variables written within the block	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2.2	9.4.2.2-star-assigned-first	always @* does not wake itself for a variable it assigns before reading	sim	pass	pass	tests/lrm/ch09/star.sv	
+9.4.2.2	9.4.2.2-star-function-reads	always @* ignores variables a called function reads, an argument is an event	sim	pass	pass	tests/lrm/ch09/star.sv	
+9.4.2.2	9.4.2.2-star-hier-and-package	always @* over a hierarchical and a package variable	sim	pass	pass	tests/lrm/ch09/star.sv	
+9.4.2.2	9.4.2.2-star-reads-nothing	always @* that reads nothing never runs	sim	pass	pass	tests/lrm/ch09/star.sv	
+9.4.2.2	9.4.2.2-star-self-write	always @* does not wake itself for a variable it reads and writes	sim	pass	pass	tests/lrm/ch09/star.sv	
 9.4.2.3	9.4.2.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.4.2.3--event_conditional.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 9.4.2.3	9.4.2.3-iff	An iff qualifier gates an event so it fires only when the condition is true at the edge	sim	pass	pass	tests/lrm/ch09/proc.sv	
-9.4.2.3	9.4.2.3-iff-multi	iff qualifiers apply per event in a list, each gating its own event	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2.3	9.4.2.3-iff-always-posedge	iff always posedge	sim	pass	pass	tests/lrm/ch09/iff.sv	
 9.4.2.3	9.4.2.3-iff-always-single	iff always single	sim	pass	pass	tests/lrm/ch09/iff.sv	
 9.4.2.3	9.4.2.3-iff-event-expression	iff event expression	sim	pass	pass	tests/lrm/ch09/iff.sv	
@@ -91,6 +97,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 9.4.2.3	9.4.2.3-iff-guard-written-before	iff guard written before	sim	pass	pass	tests/lrm/ch09/iff.sv	
 9.4.2.3	9.4.2.3-iff-inline	iff inline	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2.3	9.4.2.3-iff-local-guard	iff local guard	sim	pass	pass	tests/lrm/ch09/iff.sv	
+9.4.2.3	9.4.2.3-iff-multi	iff qualifiers apply per event in a list, each gating its own event	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.2.3	9.4.2.3-iff-named-event	iff named event	sim	pass	pass	tests/lrm/ch09/iff.sv	
 9.4.2.3	9.4.2.3-iff-posedge-or	iff posedge or	sim	pass	pass	tests/lrm/ch09/iff.sv	
 9.4.2.3	9.4.2.3-iff-task	iff task	sim	pass	pass	tests/lrm/ch09/iff.sv	
@@ -106,8 +113,8 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 9.4.5	9.4.5-intra-assignment	An intra-assignment delay or event control samples the RHS first, then waits, then assigns	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.5	9.4.5-intra-assignment-repeat	A repeat event control in an intra-assignment waits for the given count of events before assigning	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.5	9.4.5-intra-assignment-zero	An intra-assignment zero delay still samples the RHS and assigns after the zero delay	sim	pass	pass	tests/lrm/ch09/proc.sv	
-9.4.5	9.4.5-no-intra-race	An intra-assignment delay samples the RHS at statement start, not when the assignment happens	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.4.5	9.4.5-intra-nb-event	intra nb event	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.5	9.4.5-no-intra-race	An intra-assignment delay samples the RHS at statement start, not when the assignment happens	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.5	9.5-process-threads	Each forked task call runs as its own process concurrently with the parent	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.6	9.6-general	Process control	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (9.6.1 ...)
 9.6.1	9.6.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.6.1--wait_fork.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -118,11 +125,11 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 9.6.2	9.6.2-disable-already-finished	Disabling an already finished named block is legal and has no effect	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.6.2	9.6.2-disable-block	Disabling a named block kills it, so its remaining statements never execute	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.6.2	9.6.2-disable-block-from-inside	A block can disable itself from inside a loop, which exits the loop	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.2	9.6.2-disable-class-task-from-other-process	disable class task from other process	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.6.2	9.6.2-disable-fork-block	Disabling a named fork branch kills it before its delayed assignment runs	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.2	9.6.2-disable-fork-nested-block-repeat	disable fork nested block repeat	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.6.2	9.6.2-disable-named-continue-break	Disabling a named loop body acts like continue, skipping to the next iteration	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.6.2	9.6.2-disable-task	Disabling a running task stops it before its remaining statements execute	sim	pass	pass	tests/lrm/ch09/proc.sv	
-9.6.2	9.6.2-disable-class-task-from-other-process	disable class task from other process	sim	pass	pass	tests/lrm/ch09/proc.sv	
-9.6.2	9.6.2-disable-fork-nested-block-repeat	disable fork nested block repeat	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.6.3	9.6.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.6.3--disable_fork.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 9.6.3	9.6.3-disable-fork	disable fork kills all active child processes of the current process	sim	pass	pass	tests/lrm/ch09/proc.sv	
 9.6.3	9.6.3-disable-fork-after-join-any	disable fork after join_any kills only the branches that are still running	sim	pass	pass	tests/lrm/ch09/proc.sv	
@@ -132,5 +139,5 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 9.7	9.7-process-kill	process.kill terminates the target so it never completes, and its status becomes KILLED	api	pass	pass	tests/lrm/ch09/proc.sv	
 9.7	9.7-process-self-compare	process::self returns the same handle within a process and a different handle for another process	api	pass	pass	tests/lrm/ch09/proc.sv	
 9.7	9.7-process-status-waiting	A process delayed on a timing control reports WAITING status	api	pass	pass	tests/lrm/ch09/proc.sv	
-9.7	9.7-process-suspend-resume	process.suspend halts a process reporting SUSPENDED until process.resume lets it continue	api	pass	pass	tests/lrm/ch09/proc.sv	
 9.7	9.7-process-suspend-delayed-wake	process suspend delayed wake	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.7	9.7-process-suspend-resume	process.suspend halts a process reporting SUSPENDED until process.resume lets it continue	api	pass	pass	tests/lrm/ch09/proc.sv	

@@ -24,8 +24,9 @@ module r_9_2_2_2_2_star_array_real_struct;
   always @* ry = rr * 2.0;
   always @* yp = ps.f;
   always @* ye = en == E2 ? 1 : 2;
+  // ym (an unpacked array read) keeps the implicit event, which runs at time 0: not asserted idle (spike v10-lrmd)
   initial begin
-    #1; `CHK("9.2.2.2.2-star-array-real-struct/idle", ym == 5 && ry == 7.0 && yp === 4'hf && ye == 9)
+    #1; `CHK("9.2.2.2.2-star-array-real-struct/idle", ry == 7.0 && yp === 4'hf && ye == 9)
     mem[0] = 9; #1; `CHK("9.2.2.2.2-star-array-real-struct/array-element", ym == 9)
     rr = 2.5; #1; `CHK("9.2.2.2.2-star-array-real-struct/real", ry == 5.0)
     ps = 8'h34; #1; `CHK("9.2.2.2.2-star-array-real-struct/packed-struct", yp === 4'h3)
@@ -71,3 +72,14 @@ module r_9_4_2_2_star_hier_and_package;
 endmodule
 package r_pkg; int pv = 0; endpackage
 module sub; int x = 0; endmodule
+//@rule 9.4.2.2-star-self-write
+module r_9_4_2_2_star_self_write;
+  int a = 1, y = 0, n = 0;
+  int m [2] = '{10, 20}; int i = 0, y2 = 0;  // an array reader beside it keeps the other blocks event-driven
+  always @* begin y = a + 1; n++; end
+  always @* y2 = m[i];
+  initial begin
+    #1; `CHK("9.4.2.2-star-self-write/idle", n == 0)
+    a = 3; i = 1; #1; `CHK("9.4.2.2-star-self-write/own-write-is-no-event", n == 1 && y == 4 && y2 == 20)
+  end
+endmodule

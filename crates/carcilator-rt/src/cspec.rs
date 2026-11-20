@@ -254,7 +254,8 @@ impl CSpec {
             (CSpec::BitVec(w), Leaf::Bits { val, unk, .. }) => {
                 for i in 0..(*w as usize).div_ceil(32) {
                     let l = Leaf::limb(val, i / 2) & !Leaf::limb(unk, i / 2);
-                    out[i * 4..i * 4 + 4].copy_from_slice(&((l >> (32 * (i % 2))) as u32).to_le_bytes());
+                    out[i * 4..i * 4 + 4]
+                        .copy_from_slice(&((l >> (32 * (i % 2))) as u32).to_le_bytes());
                 }
             }
             (CSpec::LogicVec(w), Leaf::Bits { val, unk, .. }) => {

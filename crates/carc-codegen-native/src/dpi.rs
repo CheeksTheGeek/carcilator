@@ -75,7 +75,10 @@ pub(crate) fn aggr_spec(t: &TypeTable, ty: TypeId, c: DpiC) -> Option<Res<String
     if c != DpiC::Other || !matches!(t.get(ty), Type::Struct { .. } | Type::Unpacked { .. }) {
         return None;
     }
-    Some(t.dpi_cspec(ty).or_else(|e| unsup(format!("DPI aggregate argument: {e}"))))
+    Some(
+        t.dpi_cspec(ty)
+            .or_else(|e| unsup(format!("DPI aggregate argument: {e}"))),
+    )
 }
 
 pub(crate) fn int_ty(bits: u8, unsigned: bool) -> &'static str {
@@ -213,7 +216,10 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
                 return unsup("aggregate argument of a Rust DPI function");
             }
             let _ = write!(params, ", a{k}: &mut Value, s{k}: &str");
-            let _ = write!(pre, "let mut o{k} = carcilator_dpi::native::CompBuf::new(s{k}, a{k}); ");
+            let _ = write!(
+                pre,
+                "let mut o{k} = carcilator_dpi::native::CompBuf::new(s{k}, a{k}); "
+            );
             call.push(format!("o{k}.ptr()"));
             if !matches!(dir, ArgDir::Input) {
                 let _ = write!(post, "o{k}.write_back(a{k}); ");

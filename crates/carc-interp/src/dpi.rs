@@ -190,7 +190,11 @@ fn flatten(types: &TypeTable, ty: TypeId, v: &Value, out: &mut Vec<Leaf>) -> Res
             val: b.val_plane().to_vec(),
             unk: b.unk_plane().to_vec(),
         }),
-        (t, v) => return Err(format!("DPI: cannot pass {t:?} / {v:?} inside an aggregate")),
+        (t, v) => {
+            return Err(format!(
+                "DPI: cannot pass {t:?} / {v:?} inside an aggregate"
+            ));
+        }
     }
     Ok(())
 }
@@ -640,7 +644,7 @@ impl<'d> Interp<'d> {
                 Arg::Val(v) => dargs.push(to_dpi_c(&d.types, ty, class(k), &env.vals[v.index()])?),
                 Arg::Place(p) if class(k) == DpiC::Open => {
                     let Some((loc, pty)) = self.resolve(&env, p)? else {
-                        return Err(format!("DPI call to {}: open array place", imp.name).into());
+                        return Err(format!("DPI call to {}: open array place", imp.name));
                     };
                     let PTy::T(aty) = pty else {
                         return Err("DPI: open array argument bound to a raw place".into());

@@ -10006,3 +10006,17 @@
 13.5.4-named-duplicate	native	pass	
 13.5-arg-direction-kinds	interp	pass	
 13.5-arg-direction-kinds	native	pass	
+9.2.2.2.2-star-time0-and-change	interp	pass	
+9.2.2.2.2-star-time0-and-change	native	pass	
+9.2.2.2.2-star-array-real-struct	interp	pass	
+9.2.2.2.2-star-array-real-struct	native	pass	
+9.4.2.2-star-function-reads	interp	pass	
+9.4.2.2-star-function-reads	native	pass	
+9.4.2.2-star-assigned-first	interp	pass	
+9.4.2.2-star-assigned-first	native	pass	
+9.4.2.2-star-reads-nothing	interp	pass	
+9.4.2.2-star-reads-nothing	native	pass	
+9.4.2.2-star-hier-and-package	interp	pass	
+9.4.2.2-star-hier-and-package	native	pass	
+9.4.2.2-star-self-write	interp	pass	
+9.4.2.2-star-self-write	native	pass	

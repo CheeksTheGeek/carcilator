@@ -3144,7 +3144,7 @@ fn build_def<'d>(
         if kind == ProcKind::Always
             && matches!(sens, Sensitivity::Implicit)
             && !cx.mode.legacy_star_init
-            && let Some(ev) = star_change_event(&body)
+            && let Some(ev) = star_change_event(&def, &types, &body)
         {
             // LRM 9.2.2.2.2: unlike `always_comb`, `always @*` does not run at time 0; it is
             // `always @(everything it reads)`.
@@ -4091,17 +4091,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     }
 }
 
-/// LRM 9.4.2.2: `always @*` is sensitive to what its own statements read, not to what a function
-/// it calls reads (only the call's arguments count). Where a called function reads state outside
-/// itself, the process becomes a loop that runs the body and then waits for a change of the
-/// variables the body itself reads; time zero still runs it once, as for every `@*` here. `true`:
-/// the body was rewritten (the caller drops the implicit sensitivity). Bodies without such a call
-/// stay as they are.
 /// The event of `always @*` (LRM 9.4.2.2, 9.2.2.2.2) written out: a change of every variable the
 /// body reads (a called function's own reads are not part of it; the call's arguments are), except
 /// one it assigns before anything reads it. `None` when the body suspends, reads nothing, or reads
-/// a place that is no event term (a class member): the process then keeps the implicit sensitivity.
-fn star_change_event(body: &Body) -> Option<carc_ir::EventExpr> {
+/// a place that is no event term (a class member) or an unpacked array: the process then keeps the implicit
+/// sensitivity (and its run at time 0).
+fn star_change_event(
+    def: &Definition,
+    types: &TypeTable,
+    body: &Body,
+) -> Option<carc_ir::EventExpr> {
     use carc_ir::{Edge, EventExpr, EventTerm};
     if body.may_suspend() {
         return None;
@@ -4112,6 +4111,13 @@ fn star_change_event(body: &Body) -> Option<carc_ir::EventExpr> {
         if let Op::Read(p) | Op::Triggered(p) = &v.op {
             match p.root() {
                 Some(Place::Var(x)) if skip.contains(x) => {}
+                // an unpacked array keeps the implicit event: the engines watch its elements one by
+                // one there (a change event on the whole array loops under static writers)
+                Some(Place::Var(x))
+                    if matches!(types.get(def.vars[*x].ty), carc_ir::Type::Unpacked { .. }) =>
+                {
+                    return None;
+                }
                 Some(r @ (Place::Var(_) | Place::Hier(..) | Place::Pkg(..))) => {
                     if !places.contains(r) {
                         places.push(r.clone());
@@ -4144,6 +4150,12 @@ fn star_change_event(body: &Body) -> Option<carc_ir::EventExpr> {
     })
 }
 
+/// LRM 9.4.2.2: `always @*` is sensitive to what its own statements read, not to what a function
+/// it calls reads (only the call's arguments count). Where a called function reads state outside
+/// itself, the process becomes a loop that runs the body and then waits for a change of the
+/// variables the body itself reads; time zero still runs it once, as for every `@*` here. `true`:
+/// the body was rewritten (the caller drops the implicit sensitivity). Bodies without such a call
+/// stay as they are.
 fn star_without_callee_reads(def: &Definition, body: &mut Body) -> bool {
     use carc_ir::{Callee, Edge, EventExpr, EventTerm, Terminator};
     if body.may_suspend() {

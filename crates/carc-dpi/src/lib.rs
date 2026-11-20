@@ -302,7 +302,8 @@ impl CHost {
             } = a
             {
                 // an `svOpenArrayHandle` over a C-layout copy of the actual, whatever the direction
-                let ob = carcilator_dpi::native::OpenBuf::from_leaves(dims, *ent_bits, *real, leaves);
+                let ob =
+                    carcilator_dpi::native::OpenBuf::from_leaves(dims, *ent_bits, *real, leaves);
                 ints.push(ob.handle() as usize as i64);
                 opens.push((k, ob));
                 continue;
@@ -374,10 +375,10 @@ impl CHost {
             return Err(e);
         }
         for (k, ob) in &mut opens {
-            if sig.dirs.get(*k).copied().unwrap_or(ArgDir::Input) != ArgDir::Input {
-                if let DpiArg::Open { leaves, .. } = &mut args[*k] {
-                    *leaves = ob.to_leaves();
-                }
+            if sig.dirs.get(*k).copied().unwrap_or(ArgDir::Input) != ArgDir::Input
+                && let DpiArg::Open { leaves, .. } = &mut args[*k]
+            {
+                *leaves = ob.to_leaves();
             }
         }
         for (k, b) in &bufs {

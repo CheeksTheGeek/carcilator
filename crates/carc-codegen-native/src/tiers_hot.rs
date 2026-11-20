@@ -903,6 +903,12 @@ fn xseq(
             None => return no("unit info"),
         });
     }
+    // A level-memo wrapper (`always @(m)`, and `always @*` since LRM 9.2.2.2.2) in a straight twin leaves the unknown plane of a
+    // cold output stale (xspec_xchg: the upper half of `y` reads 0 for X); such a cluster keeps tier G's text.
+    // `CARC_TIER_MEMO=1` (generation time) lifts this for an A/B run.
+    if units.iter().any(|u| u.memo) && !std::env::var("CARC_TIER_MEMO").is_ok_and(|v| v == "1") {
+        return no("level memo unit");
+    }
     let (plane, wc) = classify(&units, p);
     st.wc_vars += wc.len();
     let real: HashSet<usize> = wc

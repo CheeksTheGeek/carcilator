@@ -84,3 +84,16 @@ data (`data_o`, `data_r`, `mem_1rw_sync`), `unused`, `addr_r`, `read_en_r`.
 So BlackParrot and Vortex lose for one reason: unreset payload data flows through muxes and buffers (LRM-correct X, masked by valid
 bits downstream), 43-59 % of the variables are X in the training run, and nearly every cluster mixes cold control with hot payload logic,
 so tier S cannot make them two-state.
+
+## 9. Our own two-state builds of BlackParrot and Vortex (`--two-state`, same flow)
+
+| BlackParrot 1x1 | ours two-state G cycles / G instr | Verilator | ratio |
+|---|---:|---:|---:|
+| cmark | 72.1 / 191 | 82.5 / 238 | **0.87** |
+| dhry | 72.4 / 192 | 86.4 / 246 | **0.84** |
+
+Stdout identical. So BlackParrot's whole loss (1.24 / 1.48 exact four-state) is the four-state cost: 45-75 % on this design, against
+10-15 % on EH1. Our base code beats Verilator here.
+
+Vortex mini in `--two-state` does not run: from t=3335 it floods `VX_scoreboard.sv:270 invalid writeback register` and never ends (a
+defect of the two-state mode on this design, not of the four-state default; not investigated). No two-state ceiling for Vortex yet.

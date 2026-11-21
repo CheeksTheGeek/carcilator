@@ -71,3 +71,16 @@ wires X in cmark, not in hello, v10-mixform).
 
 The common cause of the remaining losses is the size and cost of the four-state fast path (EH1 1.78x code, Vortex/BlackParrot L2-bound
 on it), not the logic code (our two-state build ties or beats Verilator on EH1) and not change detection (it pays).
+
+## 8. BlackParrot 1x1 (tiered default, e66f94d7)
+
+The tiered flow applies but changes nothing measurable (plain and tiered both 1.24 cmark / 1.48 dhry): the hello recording puts 16886 of
+28783 four-state variables (59 %) in the X region and 1534 of 1600 clusters are hot (23 % of the training window's cluster runs slow).
+9810 of the 16886 are the per-bit `gather` wires of `bsg_mux_one_hot` (`gather[j] = data_i[j][i] & sel[j]`, `data_o[i] = |gather`):
+the crossbars of the core (`fe_lce`/`be_lce` `lce_cmd_fill_xbar`, `fwd_xbar`, `rev_xbar`, 193-200 bits each) and the I/O tile's
+`hdr_piso` muxes select X message payloads (a gather is X only where the selected input is X or the select is). The rest: FIFO / memory
+data (`data_o`, `data_r`, `mem_1rw_sync`), `unused`, `addr_r`, `read_en_r`.
+
+So BlackParrot and Vortex lose for one reason: unreset payload data flows through muxes and buffers (LRM-correct X, masked by valid
+bits downstream), 43-59 % of the variables are X in the training run, and nearly every cluster mixes cold control with hot payload logic,
+so tier S cannot make them two-state.

@@ -32,14 +32,34 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
+/// `CARC_TIERS`, or `auto` when it is unset and the caller is the self-profile flow of `--binary --build`
+/// ([`set_tiers_default_auto`]; `docs/bench/rtlmeter-2026-11-21.md`); anything else that generates (tests, `--lib-create`, no
+/// self-profile) keeps the plain generation. `CARC_TIERS=0` is the plain flow everywhere.
+fn tiers_env() -> String {
+    std::env::var("CARC_TIERS").unwrap_or_else(|_| {
+        if DEFAULT_AUTO.load(std::sync::atomic::Ordering::Relaxed) {
+            "auto".to_string()
+        } else {
+            String::new()
+        }
+    })
+}
+
+static DEFAULT_AUTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The self-profile flow will run for this build: an unset `CARC_TIERS` means `auto` from here on.
+pub fn set_tiers_default_auto(on: bool) {
+    DEFAULT_AUTO.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Generation-time switch.
 pub(crate) fn active() -> bool {
-    std::env::var("CARC_TIERS").is_ok_and(|v| match v.as_str() {
+    match tiers_env().as_str() {
         "" | "0" => false,
         // the self-profile flow (`selfpgo`) decides: off for the first generation, on after the training run
         "auto" | "auto1" | "auto2" | "auto3" => AUTO_ON.load(std::sync::atomic::Ordering::Relaxed),
         _ => true,
-    })
+    }
 }
 
 static AUTO_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -53,11 +73,11 @@ pub fn set_tiers_auto(on: bool) {
 /// `CARC_TIERS` value: `Some(1)` = `auto1` (one instrumented build of the normal source records region and profile),
 /// `Some(2)` = `auto2` (a second instrumented build of the tiered source records the profile), `None` otherwise.
 pub fn tiers_auto_mode() -> Option<u8> {
-    match std::env::var("CARC_TIERS").ok().as_deref() {
-        Some("auto1") => Some(1),
-        Some("auto2") => Some(2),
+    match tiers_env().as_str() {
+        "auto1" => Some(1),
+        "auto2" => Some(2),
         // `auto3`: as `auto2`, but the first pass is only a recorder build at opt-level 0 (no profile counters)
-        Some("auto3" | "auto") => Some(3),
+        "auto3" | "auto" => Some(3),
         _ => None,
     }
 }

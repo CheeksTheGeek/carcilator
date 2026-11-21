@@ -12739,7 +12739,8 @@ fn plan_with(
             {
                 let _ = writeln!(
                     code,
-                    "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ #[cfg(carc_xres)] carcilator_rt::native::xres::cl_enter(); dc{c}b(s, k); #[cfg(carc_xres)] carcilator_rt::native::xres::cl_leave({c}); }}\n"
+                    // (only the recorder build keeps the wrapper out of line: elsewhere it is the cluster itself, inlined as before)
+                    "#[cfg_attr(carc_xres, inline(never))]\n#[cfg_attr(not(carc_xres), inline(always))]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ #[cfg(carc_xres)] carcilator_rt::native::xres::cl_enter(); dc{c}b(s, k); #[cfg(carc_xres)] carcilator_rt::native::xres::cl_leave({c}); }}\n"
                 );
                 functions += 1;
                 fname = format!("dc{c}b");

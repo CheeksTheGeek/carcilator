@@ -1376,6 +1376,12 @@ fn native_flow(
         record_verdict(&file, &opts.mdir, &v);
         return Some(0);
     }
+    // the build will self-profile: an unset `CARC_TIERS` is the tiered flow (`auto`)
+    carc_codegen_native::set_tiers_default_auto(
+        opts.build
+            && std::env::var_os("CARC_GEN_ONLY").is_none()
+            && !crate::selfpgo::switched_off(opts),
+    );
     let report = match carc_codegen_native::generate(renamed.as_ref().unwrap_or(d), &gopts, &nws) {
         Ok(r) => r,
         Err(carc_codegen_native::GenError::Unsupported(why)) => {

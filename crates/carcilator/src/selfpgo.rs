@@ -112,17 +112,22 @@ pub(crate) struct Plan {
 
 /// Why the self-profile does not run, or the plan when it does. `Err(None)` is the silent "off" (switch, own PGO flags,
 /// small design); `Err(Some(why))` is worth a line on stderr.
-pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Plan, Option<String>> {
+/// The switches that turn the self-profile off (before anything is generated: the tiered default of `CARC_TIERS`
+/// depends on it, `carc_codegen_native::set_tiers_default_auto`).
+pub(crate) fn switched_off(opts: &Options) -> bool {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    if opts.flag_set("self-profile") == Some(false) || env("CARC_NO_SELF_PROFILE").is_some() {
-        return Err(None);
-    }
     let rustflags = std::env::var("RUSTFLAGS").unwrap_or_default();
-    if env("CARC_RUSTC_PGO_GEN").is_some()
+    opts.flag_set("self-profile") == Some(false)
+        || env("CARC_NO_SELF_PROFILE").is_some()
+        || env("CARC_RUSTC_PGO_GEN").is_some()
         || env("CARC_RUSTC_PGO_USE").is_some()
         || rustflags.contains("profile-generate")
         || rustflags.contains("profile-use")
-    {
+}
+
+pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Plan, Option<String>> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    if switched_off(opts) {
         return Err(None);
     }
     let args: Vec<String> = Some(opts.string("self-profile-args").to_owned())
@@ -981,28 +986,22 @@ pub(crate) fn run(
             && (auto.is_some()
                 || std::env::var_os("CARC_XRES_REGEN").is_some_and(|v| !v.is_empty()))
         {
-            match read_xres(&raw, verbose) {
-                Some(x) => {
-                    carc_codegen_native::set_xregion(Some(x));
-                    if auto.is_some() {
-                        carc_codegen_native::set_tiers_auto(true);
-                        tiered = true;
-                    }
-                    let r = regen();
-                    if auto.is_none() {
-                        carc_codegen_native::set_xregion(None);
-                    }
-                    if let Err(e) = r {
-                        untier(tiered);
-                        return done(skip(format!("regenerating from the X region failed: {e}")));
-                    }
+            // (no X region, a design with no four-state state or none the run saw: no tier S, but the instrumented build below
+            // still profiles the source, so the build keeps its profile as in the plain flow)
+            if let Some(x) = read_xres(&raw, verbose) {
+                carc_codegen_native::set_xregion(Some(x));
+                if auto.is_some() {
+                    carc_codegen_native::set_tiers_auto(true);
+                    tiered = true;
                 }
-                None if auto.is_some() => {
-                    return done(skip(
-                        "CARC_TIERS: the training run recorded no X region".into(),
-                    ));
+                let r = regen();
+                if auto.is_none() {
+                    carc_codegen_native::set_xregion(None);
                 }
-                None => {}
+                if let Err(e) = r {
+                    untier(tiered);
+                    return done(skip(format!("regenerating from the X region failed: {e}")));
+                }
             }
             ph.lap("regenerate");
             if auto >= Some(2) {

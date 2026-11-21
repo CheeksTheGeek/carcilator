@@ -763,7 +763,11 @@ fn same_hash_with(tag: &str, extra: &[(&str, &str)], pin_profdata: bool) {
     let Some(pd) = have_profdata() else { return };
     let log = std::env::temp_dir().join(format!("carc-steplog-{}-{tag}.txt", std::process::id()));
     let _ = std::fs::remove_file(&log);
-    let mut env = vec![("CARC_STEP_LOG", log.to_str().unwrap())];
+    // (the plain flow: the tiered one, the default, regenerates the source between the two builds)
+    let mut env = vec![
+        ("CARC_STEP_LOG", log.to_str().unwrap()),
+        ("CARC_TIERS", "0"),
+    ];
     if pin_profdata {
         env.push(("CARC_LLVM_PROFDATA", pd));
     }
@@ -803,9 +807,11 @@ fn the_recorder_is_compiled_into_the_instrumented_model_only_on_request() {
     for (tag, extra, want) in [("xr-off", None, false), ("xr-on", Some("1"), true)] {
         let log = std::env::temp_dir().join(format!("carc-xrlog-{}-{tag}.txt", std::process::id()));
         let _ = std::fs::remove_file(&log);
+        // (the plain flow: the tiered one, the default, needs the recorder in every first pass)
         let mut env = vec![
             ("CARC_LLVM_PROFDATA", pd),
             ("CARC_STEP_LOG", log.to_str().unwrap()),
+            ("CARC_TIERS", "0"),
         ];
         if let Some(v) = extra {
             env.push(("CARC_XRES_REC", v));

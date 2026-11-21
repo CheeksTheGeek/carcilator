@@ -97,3 +97,26 @@ Stdout identical. So BlackParrot's whole loss (1.24 / 1.48 exact four-state) is 
 
 Vortex mini in `--two-state` does not run: from t=3335 it floods `VX_scoreboard.sv:270 invalid writeback register` and never ends (a
 defect of the two-state mode on this design, not of the four-state default; not investigated). No two-state ceiling for Vortex yet.
+
+## 10. Where BlackParrot's run-time X comes from (dhry, `CARC_XCL_STATS`, plain dual build)
+
+16 % of all cluster runs take the guarded slow path (154 M of 955 M); several heavy clusters never run fast (clusters 1567, 1543, 1207:
+~5.5 M slow runs each, 0 fast). The guard variables that fire, weighted by slow runs (sets overlap):
+
+| variable (tile `T.` prefix) | share |
+|---|---:|
+| `core_minimal.be.calculator.pipe_mem.dcache.data_mem_data_lo` | 5.9 % |
+| `be.calculator.pipe_fma.rebox.raw_cast_i` | 5.0 % |
+| `dcache.l1_lrsc.load_reserved_index_r` / `_tag_r` | 4.8 % each |
+| `be.scheduler.frf_rs1` / `rs2` / `rs3` (FP register file reads) | 4.6 % each |
+| `core_lite._lce_fill_header_i` / `_data_i`, `posedge_latch` / `negedge_latch` data | 3.8 % each |
+| `core.clints.clints_register.reg_data` | 3.8 % |
+| `dcache.ld_data_tv_n` / `_r`, `pipe_long_fwb_pkt` | 2.8-3.8 % |
+| `scheduler.ptw.level_r`, `vaddr_r`, `ppn_r`, `partial_vpn`, `tlb_w_entry` | 2.7-2.9 % |
+| `scheduler.int_regfile.rs_data_lo` | 2.5 % |
+
+The X is LRM X of state the benchmark never writes (the FP register file of an integer benchmark, the LR/SC reservation, the page
+walker without virtual memory, unfilled cache lines, message payloads); the FP pipe and the other readers compute on it every cycle and
+their results are dropped. Verilator reads 0 there. The units that read these stay-X values run the generic four-state bodies every time.
+The fix that this points at: a cheap exact form for units whose inputs are X in the ways seen here (a fully-X operand makes an arithmetic
+result fully X; AND/OR/mux with known controls give the X plane bit by bit), instead of the generic per-operation four-state body.

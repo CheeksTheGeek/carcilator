@@ -135,3 +135,13 @@ BlackParrot (FP register file, LR/SC, page walker, cache data, payloads), Servan
 payloads), EH1 (gated clocks with unset enables, DCCM): LRM X lives in unreset or never-written state, the design computes on it every
 cycle (results dropped downstream), Verilator reads 0 there, and our slow paths run for it. Our own two-state builds tie or beat Verilator
 where they work (EH1, BlackParrot 0.84-0.87). The work left is the cost of computing exact X on that path.
+
+## 13. What a slow run costs on BlackParrot (instructions inside `dc*_x`, dhry, dual default)
+
+38 788 samples of 279 189 fall in the out-of-line slow sequences. By instruction kind: vector loads/stores (`movdqa`, `movaps`,
+`movdqu`, `movups`) 33.1 %, SIMD compare/mask (`pxor`, `por`, `pcmpeq`) 20.6 %, scalar moves 12.4 %, ALU 16.2 %, setcc/cmov 7.2 %,
+test/cmp 5.8 %, branches 4.2 %, calls 0.5 %. Over half of a slow run is the entry snapshot of the outputs' unknown planes
+(`ox = xld(&s.qx..)`) and the exit compare (`xne(&s.qx.., &ox)`) on BlackParrot's wide payloads (~192-bit crossbar data); the logic is
+~16 %. `CARC_FINE=1` / `=3` change nothing here (they act on the twin form's hot twins; the dual slow sequences are already guarded per
+unit). Next: detect the change of an unknown plane where the four-state body stores it, instead of a snapshot of every output plane at
+entry and a compare at exit.

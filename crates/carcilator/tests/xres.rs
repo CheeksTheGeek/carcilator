@@ -90,6 +90,14 @@ fn only_the_register_that_stays_x_is_in_the_region() {
         assert_eq!(x.is_x(&find("r"), w), Some(false), "r {w:?}");
         assert_eq!(x.is_x(&find("t"), w), Some(false), "t {w:?}");
     }
+    // constant all-X state (`F` records): `u` is unknown in every bit for the whole run, `t` and `r` are not
+    let full = |n: &str| x.full.iter().any(|k| k.rsplit('.').next() == Some(n));
+    assert!(full("u"), "u not recorded as constant all-X: {:?}", x.full);
+    assert!(
+        !full("t") && !full("r"),
+        "t/r recorded as constant all-X: {:?}",
+        x.full
+    );
     // the array: element 2 only
     let m = &x.vars[&find("mem")];
     assert_eq!(m.elems, Some(vec![(2, 2)]), "{m:?}");

@@ -102,6 +102,12 @@ struct State {
     by_bit: HashMap<u32, usize>,
     mask_cur: HashMap<usize, Vec<u64>>,
     mask_prev: HashMap<usize, Vec<u64>>,
+    /// AND of the X-present bitmap over the samples of the epoch / the previous one (a bit set in every sample); empty = no sample yet
+    always_cur: Vec<u64>,
+    always_prev: Vec<u64>,
+    /// per scalar: every plane scan of the epoch / the previous one saw every bit of it unknown (a constant all-X variable)
+    full_cur: HashMap<usize, bool>,
+    full_prev: HashMap<usize, bool>,
     arr_cur: HashMap<usize, ArrSeen>,
     arr_prev: HashMap<usize, ArrSeen>,
 }
@@ -193,15 +199,21 @@ pub fn tick(
         st.prev_epoch = std::mem::take(&mut st.cur);
         st.cur = vec![0; st.prev_epoch.len()];
         st.mask_prev = std::mem::take(&mut st.mask_cur);
+        st.always_prev = std::mem::take(&mut st.always_cur);
+        st.full_prev = std::mem::take(&mut st.full_cur);
         st.arr_prev = std::mem::take(&mut st.arr_cur);
         st.epoch_start = s;
         cl_snapshot();
     }
     let mut cleared = false;
+    if st.always_cur.is_empty() {
+        st.always_cur = vec![!0u64; st.cur.len()];
+    }
     for (i, x) in words(xb).enumerate() {
         st.cur[i] |= x;
         cleared |= st.last[i] & !x != 0;
         st.last[i] = x;
+        st.always_cur[i] &= x;
     }
     if cleared {
         st.since_clear.copy_from_slice(&st.last);
@@ -234,6 +246,8 @@ pub fn tick(
                     if buf.iter().any(|x| *x != 0) {
                         or_into(st.mask_cur.entry(i).or_default(), &buf);
                     }
+                    let all = (0..v.qw).all(|b| bit(&buf, b));
+                    *st.full_cur.entry(i).or_insert(true) &= all;
                 }
             } else if scan_arrays && (boundary || v.len <= 16384) {
                 let mut fresh = ArrSeen::default();
@@ -334,7 +348,20 @@ fn render(st: &State, every: u64) -> String {
             } else {
                 hex_be(&m)
             };
-            format!("V\t{flags:x}\t{}\t{}\t{mask}", v.qw, v.name)
+            let line = format!("V\t{flags:x}\t{}\t{}\t{mask}", v.qw, v.name);
+            // a constant all-X variable: its bit was set in every sample of the window and every plane scan saw all of its bits
+            // unknown (at least one scan)
+            let always = bit(&st.always_cur, v.bit)
+                && (st.always_prev.is_empty() || bit(&st.always_prev, v.bit));
+            let full = match (st.full_cur.get(&i), st.full_prev.get(&i)) {
+                (None, None) => false,
+                (a, b) => a.copied().unwrap_or(true) && b.copied().unwrap_or(true),
+            };
+            if always && full {
+                format!("{line}\nF\t{}", v.name)
+            } else {
+                line
+            }
         } else {
             let (mut el, mut mk) = (Vec::new(), Vec::new());
             for s in [st.arr_cur.get(&i), st.arr_prev.get(&i)]

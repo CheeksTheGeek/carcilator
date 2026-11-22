@@ -75,6 +75,8 @@ pub struct XRegion {
     pub clusters: std::collections::BTreeMap<usize, (u64, u64)>,
     /// Lane v10-formsel: unit key (`def << 17 | unit`) -> (runs of the X-free body, runs of the four-state body) in the recorded run
     pub units: std::collections::BTreeMap<u32, (u64, u64)>,
+    /// Lane v11: the scalars that were unknown in every bit at every sample of the window (`F` records): constant all-X state
+    pub full: std::collections::BTreeSet<String>,
 }
 
 /// What mapping a recording onto a plan found.
@@ -190,6 +192,10 @@ impl XRegion {
                     )
                 }
                 ["W" | "E", ..] => continue,
+                ["F", name] => {
+                    r.full.insert((*name).to_string());
+                    continue;
+                }
                 ["U", k, fast, slow] => {
                     let n = |s: &str| s.parse::<u64>().map_err(|e| format!("{l:?}: {e}"));
                     let e = r.units.entry(n(k)? as u32).or_default();
@@ -276,6 +282,9 @@ impl XRegion {
         }
         for (k, (f, s)) in &self.units {
             out.push_str(&format!("U\t{k}\t{f}\t{s}\n"));
+        }
+        for n in &self.full {
+            out.push_str(&format!("F\t{n}\n"));
         }
         out
     }

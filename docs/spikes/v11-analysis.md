@@ -120,3 +120,18 @@ walker without virtual memory, unfilled cache lines, message payloads); the FP p
 their results are dropped. Verilator reads 0 there. The units that read these stay-X values run the generic four-state bodies every time.
 The fix that this points at: a cheap exact form for units whose inputs are X in the ways seen here (a fully-X operand makes an arithmetic
 result fully X; AND/OR/mux with known controls give the X plane bit by bit), instead of the generic per-operation four-state body.
+
+## 11. Servant (qerv): run-time X sources (cmark, `CARC_XCL_STATS`, plain dual build)
+
+The tiered model stays in tier S the whole run (1 entry, 0 exits, 215 M evaluations in S) and `tt_set` is 0 % of instructions, so the
+tiered loss is not demotion churn: 32 % of instructions are four-state work (`dc_x` 13.8 %, `_s`/`_qn`/`_qx` 12.7 %, `xflip` 5.4 %).
+51 % of all cluster runs are slow (515 M of 1003 M). The X comes from state SERV leaves without reset or never writes:
+`rf_ram_if.rdata0` (register-file RAM read data) 34 %, `csr.mcause3_0` / `mcause31` 21 % each, `csr.mstatus_mie` 17 %, `cpu.lsb` 16 %,
+the bit-serial ALU (`alu.cmp_r`, `result_add`, `add_cy`, `rs1_sx`) 11-15 %, `rf_ram.rdata` 13 %.
+
+## 12. The common cause of every remaining loss
+
+BlackParrot (FP register file, LR/SC, page walker, cache data, payloads), Servant (reset-less CSRs, register-file RAM), Vortex (buffer
+payloads), EH1 (gated clocks with unset enables, DCCM): LRM X lives in unreset or never-written state, the design computes on it every
+cycle (results dropped downstream), Verilator reads 0 there, and our slow paths run for it. Our own two-state builds tie or beat Verilator
+where they work (EH1, BlackParrot 0.84-0.87). The work left is the cost of computing exact X on that path.

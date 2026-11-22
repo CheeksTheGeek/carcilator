@@ -145,3 +145,27 @@ test/cmp 5.8 %, branches 4.2 %, calls 0.5 %. Over half of a slow run is the entr
 ~16 %. `CARC_FINE=1` / `=3` change nothing here (they act on the twin form's hot twins; the dual slow sequences are already guarded per
 unit). Next: detect the change of an unknown plane where the four-state body stores it, instead of a snapshot of every output plane at
 entry and a compare at exit.
+
+## 14. Hot form per cluster (`CARC_TIER_HOT=mix`) on the X-heavy designs (2026-11-22, Verilator min of 3)
+
+| test | dual (default) | twin | mix |
+|---|---:|---:|---:|
+| BlackParrot cmark | 1.29 | 1.31 | **1.26** |
+| BlackParrot dhry | 1.55 | **1.41** | **1.41** |
+| Vortex saxpy | 1.47 | **1.32** | 1.37 |
+| Vortex sgemm | **1.67** | 1.75 | 1.78 |
+| EH1 cmark / cmark_iccm / dhry | **0.70 / 1.01 / 1.07** | - | 0.71 / 1.13 / 1.09 |
+
+(Measured while another session's 66 GB CPU inference job shared memory bandwidth and L3 with CPU 12: every number of this round is
+2-10 % above the previous day's; compare within the round only.) The form moves results by at most ~10 % and fixes no loss.
+
+## 15. Next design: constant-X variables as a third tier-S class
+
+The X that costs us is in state that is fully X and not written for the whole run (BlackParrot's FP register file and page walker,
+Servant's reset-less CSRs and register-file RAM). Tier S already treats variables the recording saw X-free as constants (two-state
+code, folded guards); the same move for variables the recording saw *fully X and never written* makes their reads the constant all-X,
+and the compiler folds the logic that only propagates it (the FP pipe on X operands becomes constant all-X outputs). Exactness: any
+store to such a variable demotes the twins that fold it (as a cold variable that takes an X does). New mechanism needed: the
+demotion today fires on a flip of the variable's X-present bit (`xflip` -> `tt_set`), which a partial store into a fully-X variable does
+not cause, so the writers of constant-X variables get a store hook in tier S (rare by construction). The recorder must record "fully X"
+and "written in the window" per variable.

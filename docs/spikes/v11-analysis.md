@@ -169,3 +169,14 @@ store to such a variable demotes the twins that fold it (as a cold variable that
 demotion today fires on a flip of the variable's X-present bit (`xflip` -> `tt_set`), which a partial store into a fully-X variable does
 not cause, so the writers of constant-X variables get a store hook in tier S (rare by construction). The recorder must record "fully X"
 and "written in the window" per variable.
+
+## 16. Constant-X class: measured payoff too small (2026-11-22)
+
+The recorder now records constant all-X scalars (`F` records, 1de0ad55). BlackParrot: 3299 of them. Of its 20 top slow-path drivers,
+7 are constant all-X (`l1_lrsc.load_reserved_index_r`/`_tag_r`, `frf_rs1`/`frf_rs2`, `_lce_fill_header_i`/`_data_i`,
+`be_lce.command.dirty_data_selected`); the D-cache data, the page walker, the integer register-file reads and the payload latches are
+only partly X. Against the guard sets of the slow runs (`XCLSET`, dhry): every fired guard variable constant-X in 14.1 % of the
+146 M slow runs, some in 11.2 %, none in 74.7 %. So the class of section 15 removes at most ~14 % of the slow runs (a few % of time):
+not built. Three quarters of BlackParrot's slow runs are driven by values that are partly X and change (cache lines with unknown
+bytes, register-file reads that mix written and unwritten entries, payloads moving through buffers): the cost to attack is the
+per-run cost of the slow path itself, not the X that never changes.

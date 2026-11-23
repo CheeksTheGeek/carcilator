@@ -253,3 +253,52 @@ a tie at best. Servant (51 % X runs) cannot be won through the X path at all.
 So the X-heavy designs are won only by a two-state base that beats Verilator by more than the inherent X cost (BlackParrot needs a
 base of ~0.7, EH1 below ~0.9), plus an X path brought toward its ~2x floor (today ~4-5x per slow run). Next: where our two-state build
 spends its time against Verilator (BlackParrot, EH1), at instruction level.
+
+## 24. The per-unit cut by design: a win where X is pervasive (2026-11-23, one round per design, stdout identical)
+
+| test | default | `CARC_TIER_CLUS=units` | Verilator | ratio with the cut |
+|---|---:|---:|---:|---:|
+| Servant cmark | 175.7 G | **156.5 G (-11 %)** | 152.7 G | 1.03 |
+| Servant dhry | 179.6 G | **160.7 G (-10.5 %)** | 160.0 G | 1.00 |
+| Servant phil | 183.4 G | **163.4 G (-11 %)** | 173.4 G | **0.94** |
+| Vortex saxpy | 117.1 G | 122.7 G (+5 %) | 80.8 G | |
+| Vortex sgemm | 146.9 G | 163.3 G (+11 %) | 88.1 G | |
+| BlackParrot (section 20) | | +3 % | | |
+
+The training run's hot-cluster slow share separates them: Servant 56 % gains, Vortex 33 % and BlackParrot 23 % lose. Rule (now the
+default of the tiered flow): the per-unit cut is on when the recorded cluster runs were >= `CARC_TIER_CLUS_AUTO_PCT` % (default 50)
+slow; `CARC_TIER_CLUS=units` forces it, any other value keeps the region cut. Checked: on for Servant, off for BlackParrot.
+
+## 25. Per-output gating of wide plane snapshots: no gain (reverted)
+
+Gating the entry snapshot / exit compare of each wide output on its own X-present bit (instead of the set's common gate) left
+BlackParrot cmark's instructions unchanged (255.4 G vs 256.4 G) and cycles +4 %: the wide vector moves of the slow sequences are not
+mostly snapshots. They are the four-state bodies' wide `Qn` values inlined into them: BlackParrot's hottest `_s` bodies are struct
+packers (`u0_3056_s` builds a 366-bit value, `u0_3371_s` a 474-bit one) that copy the destination's two planes into a local
+(`from_planes`), insert each field with `set_slice` on the multi-limb copy, and re-read the same source variable's full planes several
+times. Next target: in-place field stores and no redundant plane loads in the wide four-state bodies.
+
+## 26. BlackParrot's tier-G instructions: entry with tainted cold bits (region miss on the network links)
+
+`CARC_TIER_STATS=1` on dhry (default tiered build): G->S once, after 4080 evaluations; 8 347 880 evaluations in S, none back in G. The
+first six entry attempts are blocked by cold variables that hold X: the tile's coherence-network links and headers
+(`core_lce_cmd_link_lo`, `lce_cmd_link_o`, `lce_req_header_lo`/`_data_lo`, `lce_resp_*`, `mem_fwd_header_lo`/`_data_lo`,
+`dma_link_lo`, `req_router_cord.cce_id_i`, ...). They were X-free in the `hello` recording and are X in dhry; tier S is entered with up
+to 256 such bits as taint (v10-eh1t), and every twin that folds one of them runs tier G's text for as long as the bit stays tainted:
+the ~16 G instructions of tier-G code in tier S. Same kind of region miss as Servant's ALU wires. Next: which twins stay demoted and
+for how long (per-twin demotion time), and whether these link variables are X for the whole run or only between messages.
+
+## 27. Where BlackParrot's X comes from: uninitialised state (probe, not LRM)
+
+`--x-initial 0` (four-state build, every variable starts 0 instead of X; same tiered/self-profile flow, one round, stdout identical):
+
+| test | default four-state | x-initial 0 | Verilator |
+|---|---:|---:|---:|
+| dhry | 128.5 G cyc / 279 G instr | **89.3 G / 223 G** | 84.8 G |
+| cmark | 105.3 G / 255 G | **85.5 G / 225 G** | 81.0 G |
+
+~80 % of the four-state overhead on BlackParrot is X from storage that is never initialised, carried every cycle through the
+datapaths (the FP register file: `frf_rs1/2/3` are all-X through dhry, so the dispatch packer `u0_3056` takes its four-state body on
+every one of its 4 M entries, 30 of its 33 inputs known). The X that is semantically created by the design (explicit `'x`,
+uninitialised reads that a test observes) is the other ~20 %. The LRM requires the initial X, so the lever is the cost of carrying a
+few X inputs through a body whose other inputs are known: the input-X specialisation of the four-state bodies (`xsub.rs`).

@@ -6822,8 +6822,24 @@ fn plan_with(
                 // `CARC_TIER_CLUS=units` (lane v11, docs/design/x-cost.md A): a step is hot when one of its units took its four-state body
                 // in at least `CARC_TIER_CLUS_UNIT_PCT` % (default 50) of its recorded runs (the training run's `U` records), so the cut
                 // keeps the units that do the X work of a slow run apart from the ones that only ride along (no cap on the hot share)
+                // unset: on when the training run's cluster runs were mostly slow (`CARC_TIER_CLUS_AUTO_PCT`, default 50: Servant's 56 %
+                // gains 11 %, Vortex's 33 % and BlackParrot's 23 % lose 3-11 %, docs/spikes/v11-analysis.md); `units` forces it, any other
+                // value keeps the region cut
                 let unit_cut = crate::tiers::active()
-                    && std::env::var("CARC_TIER_CLUS").is_ok_and(|v| v == "units");
+                    && match std::env::var("CARC_TIER_CLUS").ok().as_deref() {
+                        Some("units") => true,
+                        Some(_) => false,
+                        None => {
+                            let pct: u64 = std::env::var("CARC_TIER_CLUS_AUTO_PCT")
+                                .ok()
+                                .and_then(|v| v.parse().ok())
+                                .unwrap_or(50);
+                            let (f, s) = crate::xres::cluster_counts()
+                                .values()
+                                .fold((0u64, 0u64), |a, x| (a.0 + x.0, a.1 + x.1));
+                            s > 0 && s * 100 >= pct * (f + s)
+                        }
+                    };
                 let unit_hot: Option<Vec<bool>> = unit_cut.then(|| {
                     let pct: u64 = std::env::var("CARC_TIER_CLUS_UNIT_PCT")
                         .ok()
@@ -6832,38 +6848,44 @@ fn plan_with(
                     (0..ios.len())
                         .map(|i| {
                             dsteps_owned[i].units().iter().any(|u| {
-                                let nm = format!("u{}_{}", insts[&u.inst].def.index(), u.unit.index());
+                                let nm =
+                                    format!("u{}_{}", insts[&u.inst].def.index(), u.unit.index());
                                 crate::xres::unit_counts(&nm)
                                     .is_some_and(|(f, s)| s > 0 && s * 100 >= pct * (f + s))
                             })
                         })
                         .collect()
                 });
-                if let (Some(h), true) = (&unit_hot, std::env::var_os("CARC_NATIVE_LOG").is_some()) {
+                if let (Some(h), true) = (&unit_hot, std::env::var_os("CARC_NATIVE_LOG").is_some())
+                {
                     eprintln!(
                         "carc-native: CARC_TIER_CLUS=units: {} of {} steps hot",
                         h.iter().filter(|x| **x).count(),
                         h.len()
                     );
                 }
-                let hot_step: Option<Vec<bool>> = if unit_hot.is_some() { unit_hot } else { crate::tiers::clus_hot(
-                    ios.len(),
-                    &|i| {
-                        ios[i]
-                            .0
-                            .iter()
-                            .chain(ios[i].1.iter())
-                            .filter_map(|x| {
-                                x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
-                            })
-                            .collect()
-                    },
-                    &|v| {
-                        d.defs[top_def].vars[carc_ir::VarId::new(v)]
-                            .name
-                            .to_string()
-                    },
-                ) };
+                let hot_step: Option<Vec<bool>> = if unit_hot.is_some() {
+                    unit_hot
+                } else {
+                    crate::tiers::clus_hot(
+                        ios.len(),
+                        &|i| {
+                            ios[i]
+                                .0
+                                .iter()
+                                .chain(ios[i].1.iter())
+                                .filter_map(|x| {
+                                    x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+                                })
+                                .collect()
+                        },
+                        &|v| {
+                            d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                                .name
+                                .to_string()
+                        },
+                    )
+                };
                 let class: Vec<u32> = match &hot_step {
                     Some(h) => class
                         .iter()
@@ -11468,7 +11490,10 @@ fn plan_with(
             }
             for (si, set) in x_sets.iter().enumerate() {
                 // (`noxs`, UNSOUND, measurement only: the slow sequence without the snapshot and compare of the unknown planes)
-                if set.is_empty() || (si == 0 && probe_floor("noxo")) || (si == 1 && probe_floor("noxs")) {
+                if set.is_empty()
+                    || (si == 0 && probe_floor("noxo"))
+                    || (si == 1 && probe_floor("noxs"))
+                {
                     continue;
                 }
                 let (pre_s, post_s): (&mut String, &mut String) = if si == 1 {
@@ -12876,26 +12901,39 @@ fn plan_with(
                 "never"
             };
             // `CARC_XCL_STATS` (measurement): whether a slow run of the cluster set any change flag at all
-            let (xs_head, xs_tail) = if std::env::var_os("CARC_XCL_STATS").is_some() && a.contains("xs_slow = true;") {
-                let mut fl: Vec<String> = Vec::new();
-                for (i, _) in a.match_indices("let mut f") {
-                    let n: String = a[i + 9..].chars().take_while(|ch| ch.is_ascii_digit()).collect();
-                    if !n.is_empty() && a[i + 9 + n.len()..].starts_with(" = false;") && !fl.contains(&n) {
-                        fl.push(n);
+            let (xs_head, xs_tail) =
+                if std::env::var_os("CARC_XCL_STATS").is_some() && a.contains("xs_slow = true;") {
+                    let mut fl: Vec<String> = Vec::new();
+                    for (i, _) in a.match_indices("let mut f") {
+                        let n: String = a[i + 9..]
+                            .chars()
+                            .take_while(|ch| ch.is_ascii_digit())
+                            .collect();
+                        if !n.is_empty()
+                            && a[i + 9 + n.len()..].starts_with(" = false;")
+                            && !fl.contains(&n)
+                        {
+                            fl.push(n);
+                        }
                     }
-                }
-                let mut any: Vec<String> = fl.iter().map(|n| format!("f{n}")).collect();
-                if a.contains("let mut xf = false;") {
-                    any.push("xf".to_string());
-                }
-                let any = if any.is_empty() { "true".to_string() } else { any.join(" || ") };
-                (
-                    "let mut xs_slow = false; ".to_string(),
-                    format!(" if xs_slow {{ carcilator_rt::native::quad::xs_cl_chg({c}, {any}); }}"),
-                )
-            } else {
-                (String::new(), String::new())
-            };
+                    let mut any: Vec<String> = fl.iter().map(|n| format!("f{n}")).collect();
+                    if a.contains("let mut xf = false;") {
+                        any.push("xf".to_string());
+                    }
+                    let any = if any.is_empty() {
+                        "true".to_string()
+                    } else {
+                        any.join(" || ")
+                    };
+                    (
+                        "let mut xs_slow = false; ".to_string(),
+                        format!(
+                            " if xs_slow {{ carcilator_rt::native::quad::xs_cl_chg({c}, {any}); }}"
+                        ),
+                    )
+                } else {
+                    (String::new(), String::new())
+                };
             let _ = writeln!(
                 code,
                 "#[inline({inl})]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {xs_head}{cnt}{a}{xs_tail} }}\n"

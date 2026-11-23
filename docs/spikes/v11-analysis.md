@@ -216,3 +216,27 @@ The existing cold/hot cut of the tiered build (`tiers::clus_hot`) never applies 
 `CARC_TIER_CLUS=units` classes a step hot when one of its units took its four-state body in >= `CARC_TIER_CLUS_UNIT_PCT` % (default
 50) of its recorded runs (the training run's `U` records), with no cap. Measured next against the default and the uncapped region cut
 (`CARC_TIER_CLUS_MAXHOT=100`: 1428 clusters instead of 1600).
+
+## 20. Idea A measured: cutting clusters by X behaviour does not pay (BlackParrot, one round, all stdout identical)
+
+| test | default | region cut uncapped (`CARC_TIER_CLUS_MAXHOT=100`) | per-unit cut (`CARC_TIER_CLUS=units`) |
+|---|---:|---:|---:|
+| cmark | 104.3 G cyc / 255 G instr | 105.8 G / 263 G (+1.4 %) | 107.7 G / 267 G (+3.3 %) |
+| dhry | 127.0 G / 279 G | 127.1 G / 286 G (0 %) | 130.8 G / 292 G (+3.0 %) |
+
+More, smaller clusters add walk and change-detection work that outweighs the ride-along units of the slow runs (section 19): the
+ride-along is real but is not where the time goes. `CARC_TIER_CLUS=units` stays opt-in (Vortex and Servant measured next).
+
+## 21. Idea E bounded: the hot code is large, not scattered
+
+All code is in one `.text` (PGO does not split sections here). The 149 functions that take 90 % of BlackParrot's dhry samples are
+1747 KB; they touch 1751 KB of 64-byte lines and 2028 KB of 4 KB pages over a 14.4 MB span: contiguous enough, and larger than the 1 MB
+L2 by themselves (the walker twins inline fast path and X handling together). Cold-block splitting is what BOLT `-split-functions`
+does, measured +2-4 % on Vortex on top of PGO: not built.
+
+## 22. Where this leaves the analysis
+
+To beat Verilator on BlackParrot dhry (84.3 G) from 126.7 G, with our two-state build at 72.2 G, ~77 % of the four-state overhead
+must go. Every incremental lever derived from the measurements is now tested or bounded at <= ~10-15 %: form choice, constant-X folding,
+static observability, cluster cuts (A), footprint (E), unconditional clusters, change-detection variants, layout, target CPU. What
+remains is the executed four-state work itself on values that are partly X and change every cycle, and its code size.

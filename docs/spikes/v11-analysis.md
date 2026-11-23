@@ -203,3 +203,16 @@ only an unknown plane changes; without them the model goes wrong and churns.
 5. Footprint: tier G and slow code in cold sections (Vortex, BlackParrot).
 Rejected by measurement: form choice (<= 10 %), constant-X folding (14 % of slow runs), static observability (CPU data paths reach
 decisions), dropping the X flags (unsound, 17x slower), layout tricks (+-4 %).
+
+## 19. Inside a slow run: how many units really do X work (BlackParrot dhry, `CARC_XSPEC_STATS` + `CARC_XCL_STATS`)
+
+Unit wrappers were entered 1983 M times with the fast body and 449 M times with the four-state body; 154 M slow cluster runs. The wrapper
+call sites are almost all in the slow sequences (6228 in `dc*_x`, 892 in clusters, 367 in clocked arms). So a slow run enters ~16 units
+and ~3 of them (18 %) take their four-state body: the other ~82 % ride along, paying the per-unit guard and the cluster's plane
+snapshot/compare because they share a cluster with X units (idea A of `docs/design/x-cost.md`).
+
+The existing cold/hot cut of the tiered build (`tiers::clus_hot`) never applies to BlackParrot: it is skipped above 25 % hot steps
+(`CARC_TIER_CLUS_MAXHOT`) and a step is hot when it touches any X-region variable (59 % of BlackParrot's variables). New:
+`CARC_TIER_CLUS=units` classes a step hot when one of its units took its four-state body in >= `CARC_TIER_CLUS_UNIT_PCT` % (default
+50) of its recorded runs (the training run's `U` records), with no cap. Measured next against the default and the uncapped region cut
+(`CARC_TIER_CLUS_MAXHOT=100`: 1428 clusters instead of 1600).

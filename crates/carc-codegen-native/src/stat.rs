@@ -6819,7 +6819,34 @@ fn plan_with(
             } else {
                 // lane v10-foot (`CARC_TIERS` with an X region): the steps that read or write a variable of the region are the hot
                 // ones; the activity order keeps them apart from the cold ones and the cluster cut never mixes them (`tier_clus`)
-                let hot_step: Option<Vec<bool>> = crate::tiers::clus_hot(
+                // `CARC_TIER_CLUS=units` (lane v11, docs/design/x-cost.md A): a step is hot when one of its units took its four-state body
+                // in at least `CARC_TIER_CLUS_UNIT_PCT` % (default 50) of its recorded runs (the training run's `U` records), so the cut
+                // keeps the units that do the X work of a slow run apart from the ones that only ride along (no cap on the hot share)
+                let unit_cut = crate::tiers::active()
+                    && std::env::var("CARC_TIER_CLUS").is_ok_and(|v| v == "units");
+                let unit_hot: Option<Vec<bool>> = unit_cut.then(|| {
+                    let pct: u64 = std::env::var("CARC_TIER_CLUS_UNIT_PCT")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(50);
+                    (0..ios.len())
+                        .map(|i| {
+                            dsteps_owned[i].units().iter().any(|u| {
+                                let nm = format!("u{}_{}", insts[&u.inst].def.index(), u.unit.index());
+                                crate::xres::unit_counts(&nm)
+                                    .is_some_and(|(f, s)| s > 0 && s * 100 >= pct * (f + s))
+                            })
+                        })
+                        .collect()
+                });
+                if let (Some(h), true) = (&unit_hot, std::env::var_os("CARC_NATIVE_LOG").is_some()) {
+                    eprintln!(
+                        "carc-native: CARC_TIER_CLUS=units: {} of {} steps hot",
+                        h.iter().filter(|x| **x).count(),
+                        h.len()
+                    );
+                }
+                let hot_step: Option<Vec<bool>> = if unit_hot.is_some() { unit_hot } else { crate::tiers::clus_hot(
                     ios.len(),
                     &|i| {
                         ios[i]
@@ -6836,7 +6863,7 @@ fn plan_with(
                             .name
                             .to_string()
                     },
-                );
+                ) };
                 let class: Vec<u32> = match &hot_step {
                     Some(h) => class
                         .iter()

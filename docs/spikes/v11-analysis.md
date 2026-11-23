@@ -240,3 +240,16 @@ To beat Verilator on BlackParrot dhry (84.3 G) from 126.7 G, with our two-state 
 must go. Every incremental lever derived from the measurements is now tested or bounded at <= ~10-15 %: form choice, constant-X folding,
 static observability, cluster cuts (A), footprint (E), unconditional clusters, change-detection variants, layout, target CPU. What
 remains is the executed four-state work itself on values that are partly X and change every cycle, and its code size.
+
+## 23. A bound: exact X cannot win the X-heavy designs by itself
+
+The X that costs us is captured in state (buffers, register files, payload registers) and dropped later depending on valid bits. At
+capture no one can know whether a later read will be decision-relevant, and the exact plane cannot be rebuilt afterwards, so exactness
+forces computing the plane of anything captured while X: lazy or skipped X is not exact. The dual tier/guard structure is the right
+shape. The best an exact implementation can do on the X-carrying part is about value work + plane work (~2x). With BlackParrot's 16 %
+X-carrying cluster runs, an ideal four-state build costs about two-state x 1.16 = 72.2 G x 1.16 ~ 84 G, against Verilator's 84.3 G:
+a tie at best. Servant (51 % X runs) cannot be won through the X path at all.
+
+So the X-heavy designs are won only by a two-state base that beats Verilator by more than the inherent X cost (BlackParrot needs a
+base of ~0.7, EH1 below ~0.9), plus an X path brought toward its ~2x floor (today ~4-5x per slow run). Next: where our two-state build
+spends its time against Verilator (BlackParrot, EH1), at instruction level.

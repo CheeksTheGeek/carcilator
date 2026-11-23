@@ -1272,6 +1272,16 @@ pub fn xs_cl_slow(c: usize, items: &[(u64, bool)]) {
     }
 }
 
+static XS_NOCHG: [std::sync::atomic::AtomicU64; XS_NCL] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; XS_NCL];
+
+/// `CARC_XCL_STATS`: a slow run of cluster `c` ended; `changed` = it set a change flag (an output's value or unknown plane changed).
+pub fn xs_cl_chg(c: usize, changed: bool) {
+    if !changed {
+        XS_NOCHG[c & (XS_NCL - 1)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 static UM_STAT: [std::sync::atomic::AtomicU64; 2 * XS_NCL] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2 * XS_NCL];
 
@@ -1307,6 +1317,8 @@ fn xs_cl_dump() {
     }
     let (tf, ts): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
     eprintln!("CARC_XCL total clusters={} fast={tf} slow={ts}", t.len());
+    let nochg: u64 = (0..XS_NCL).map(|c| XS_NOCHG[c].load(Relaxed)).sum();
+    eprintln!("CARC_XCL slow runs that changed no output: {nochg} of {ts}");
     t.sort_by_key(|x| std::cmp::Reverse(x.2));
     // (`CARC_XCL_ALL=1`: every cluster, for the per-run cost accounting)
     let top = if std::env::var_os("CARC_XCL_ALL").is_some() {

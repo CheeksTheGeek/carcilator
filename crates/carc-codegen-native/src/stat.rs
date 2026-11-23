@@ -11440,7 +11440,8 @@ fn plan_with(
                 }
             }
             for (si, set) in x_sets.iter().enumerate() {
-                if set.is_empty() || (si == 0 && probe_floor("noxo")) {
+                // (`noxs`, UNSOUND, measurement only: the slow sequence without the snapshot and compare of the unknown planes)
+                if set.is_empty() || (si == 0 && probe_floor("noxo")) || (si == 1 && probe_floor("noxs")) {
                     continue;
                 }
                 let (pre_s, post_s): (&mut String, &mut String) = if si == 1 {
@@ -11988,7 +11989,7 @@ fn plan_with(
                         .collect();
                     (
                         format!(
-                            "carcilator_rt::native::quad::xs_cl_slow({c}, &[{}]); ",
+                            "carcilator_rt::native::quad::xs_cl_slow({c}, &[{}]); xs_slow = true; ",
                             items.join(", ")
                         ),
                         format!("carcilator_rt::native::quad::xs_cl_fast({c}); "),
@@ -12847,9 +12848,30 @@ fn plan_with(
             } else {
                 "never"
             };
+            // `CARC_XCL_STATS` (measurement): whether a slow run of the cluster set any change flag at all
+            let (xs_head, xs_tail) = if std::env::var_os("CARC_XCL_STATS").is_some() && a.contains("xs_slow = true;") {
+                let mut fl: Vec<String> = Vec::new();
+                for (i, _) in a.match_indices("let mut f") {
+                    let n: String = a[i + 9..].chars().take_while(|ch| ch.is_ascii_digit()).collect();
+                    if !n.is_empty() && a[i + 9 + n.len()..].starts_with(" = false;") && !fl.contains(&n) {
+                        fl.push(n);
+                    }
+                }
+                let mut any: Vec<String> = fl.iter().map(|n| format!("f{n}")).collect();
+                if a.contains("let mut xf = false;") {
+                    any.push("xf".to_string());
+                }
+                let any = if any.is_empty() { "true".to_string() } else { any.join(" || ") };
+                (
+                    "let mut xs_slow = false; ".to_string(),
+                    format!(" if xs_slow {{ carcilator_rt::native::quad::xs_cl_chg({c}, {any}); }}"),
+                )
+            } else {
+                (String::new(), String::new())
+            };
             let _ = writeln!(
                 code,
-                "#[inline({inl})]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
+                "#[inline({inl})]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {xs_head}{cnt}{a}{xs_tail} }}\n"
             );
             functions += 1;
             {

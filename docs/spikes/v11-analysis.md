@@ -180,3 +180,26 @@ only partly X. Against the guard sets of the slow runs (`XCLSET`, dhry): every f
 not built. Three quarters of BlackParrot's slow runs are driven by values that are partly X and change (cache lines with unknown
 bytes, register-file reads that mix written and unwritten entries, payloads moving through buffers): the cost to attack is the
 per-run cost of the slow path itself, not the X that never changes.
+
+## 17. Slow runs that change nothing; the unsound upper bound (2026-11-22)
+
+`CARC_XCL_STATS` now also counts the slow runs after which no change flag is set (`xs_cl_chg`): Servant cmark 121 M of 515 M
+(23.5 %), BlackParrot dhry 55.9 M of 154.3 M (36 %). The cluster re-ran because an input moved, computed the full four-state result,
+and it was what it already had (typically a select or enable that is known and masks the moved input).
+
+`CARC_XFLOOR_PROBE=noxs` (UNSOUND, measurement only: the slow sequence without the snapshot and compare of the unknown planes) is not
+an upper bound: BlackParrot dhry went from 193 G to 3304 G cycles with different output. The X-change flags are what wake readers when
+only an unknown plane changes; without them the model goes wrong and churns.
+
+## 18. Ideas ranked by the measurements
+
+1. Smaller wake units for X logic: a cluster re-runs whole when any input changes; splitting X-heavy clusters cuts the slow runs and
+   the no-change runs. Measure first: per slow cluster, the share of its units that read the fired X input.
+2. Cheaper slow runs: plane operations fused into the cluster (no `_qn`/`_qx` calls), a snapshot only of the outputs a run can
+   change, same flags. Measure first: instructions per slow run per cluster (clusters out of line).
+3. Masked-X early exit per unit: skip a unit's four-state body when none of the inputs that can reach its output changed (the change
+   marks per input exist). The dynamic, exact form of observability.
+4. Byte-granular X summaries for wide payloads (cache lines and payloads are partly X in whole bytes).
+5. Footprint: tier G and slow code in cold sections (Vortex, BlackParrot).
+Rejected by measurement: form choice (<= 10 %), constant-X folding (14 % of slow runs), static observability (CPU data paths reach
+decisions), dropping the X flags (unsound, 17x slower), layout tricks (+-4 %).

@@ -71,3 +71,5 @@ pub mod displink;
 pub mod mem;
 /// The signal-integrity sublayer (behavioural Gen6/Gen7 PHY).
 pub mod si;
+/// Transaction-layer pass-through for the PCIe transaction-level shell (TL4); no C counterpart.
+pub mod tl;

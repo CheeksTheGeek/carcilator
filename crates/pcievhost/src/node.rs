@@ -112,6 +112,10 @@ pub struct UserConfig {
     pub tx_prefix: i32,
     pub tx_prefix_bad_order: i32,
     pub disable_mem: i32,
+    /// `CONFIG_TL_PASSTHROUGH` (tl.rs): received TLPs go to the TL callback, no RAM service, no automatic completion.
+    pub tl_passthrough: i32,
+    /// `CONFIG_TL_FC_BY_CONSUMPTION` (tl.rs): receive credits are returned by `consume_credits`, not by the timer.
+    pub tl_fc_by_consumption: i32,
     pub disable_ack: i32,
     pub disable_fc: i32,
     pub disable_skips: i32,
@@ -173,6 +177,8 @@ impl Default for UserConfig {
             tx_prefix: 0,
             tx_prefix_bad_order: 0,
             disable_mem: 0,
+            tl_passthrough: 0,
+            tl_fc_by_consumption: 0,
             disable_ack: 0,
             disable_fc: 0,
             disable_skips: 0,
@@ -291,6 +297,8 @@ pub struct Engine {
     pub cpl_id: i32,
     /// `vuser_cb` (`usrptr` is the closure's captures).
     pub vuser_cb: Option<PktCallback>,
+    /// The TL callback of pass-through mode (`register_tl_callback`).
+    pub tl_cb: Option<crate::tl::TlCallback>,
     pub rx_active: bool,
     pub rx_data_idx: i32,
     /// NEXT_RCV_SEQ (-1 = unsynced).
@@ -427,6 +435,7 @@ impl Engine {
             outstanding_completions: 0,
             cpl_id: 0,
             vuser_cb: None,
+            tl_cb: None,
             rx_active: false,
             rx_data_idx: 0,
             rx_next_seq: 0,

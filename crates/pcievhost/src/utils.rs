@@ -224,6 +224,32 @@ fn tail(d: &[PktData], off: usize) -> Vec<PktData> {
     d.get(off..).map(<[PktData]>::to_vec).unwrap_or_default()
 }
 
+/// Build the [`TlTlp`](crate::tl::TlTlp) of a received frame `STP seq(2) header payload [ECRC] LCRC(4) END TERM`, bounded by
+/// the frame's own terminator (a corrupt Length field cannot make it read past the frame).
+fn tl_from_frame(d: &[PktData], status: i32) -> crate::tl::TlTlp {
+    let byte = |i: usize| u32::from(at(d, i)) & BYTE_MASK;
+    let mut term = TLP_TYPE_BYTE_OFFSET;
+    while term < d.len() && d[term] != PKT_TERM {
+        term += 1;
+    }
+    // END/EDB sits just before TERM and the LCRC before that
+    let body_end = term.saturating_sub(1 + 4).max(TLP_TYPE_BYTE_OFFSET);
+    let body: Vec<u32> = (TLP_TYPE_BYTE_OFFSET..body_end).map(byte).collect();
+    let dw = |b: &[u32]| b.iter().fold(0u32, |a, &x| (a << 8) | x) << (8 * (4 - b.len()));
+    let hdr_dws = if tlp_hdr_4dw(d) != 0 { 4 } else { 3 };
+    let hdr_bytes = (hdr_dws * 4).min(body.len());
+    let mut hdr: Vec<u32> = body[..hdr_bytes].chunks(4).map(dw).collect();
+    hdr.resize(hdr_dws, 0);
+    let mut rest = &body[hdr_bytes..];
+    let mut digest = None;
+    if tlp_has_digest(d) != 0 && rest.len() >= 4 {
+        digest = Some(dw(&rest[rest.len() - 4..]));
+        rest = &rest[..rest.len() - 4];
+    }
+    let payload = rest.chunks(4).map(dw).collect();
+    crate::tl::TlTlp { hdr, payload, digest, status }
+}
+
 impl Engine {
     /// `RX_NAK_FIELD(state)`: Ack/Nak DLLPs carry (NEXT_RCV_SEQ - 1), the LAST GOOD sequence number (spec p.304), never the
     /// bad/missing one, and never a value read from a corrupt TLP. Pre-sync (`rx_next_seq < 0`) uses the spec's initial value
@@ -252,6 +278,23 @@ impl Engine {
     fn user_cb_or_free(&mut self, pkt: PktId, status: i32) {
         if !self.user_cb(pkt, status) {
             self.pkts.take(pkt);
+        }
+    }
+
+    /// Pass-through mode (tl.rs): hand a received TLP to the TL callback (header and payload DWs, status) and free it. Without
+    /// a registered TL callback the TLP is dropped. Outside pass-through (`raw` is `None`) this is `user_cb_or_free`.
+    fn deliver_tlp(&mut self, pkt: PktId, status: i32, raw: &Option<Vec<PktData>>) {
+        let Some(raw) = raw else {
+            self.user_cb_or_free(pkt, status);
+            return;
+        };
+        self.pkts.take(pkt);
+        let tlp = tl_from_frame(raw, status);
+        if let Some(mut cb) = self.tl_cb.take() {
+            cb(tlp);
+            if self.tl_cb.is_none() {
+                self.tl_cb = Some(cb);
+            }
         }
     }
 
@@ -383,8 +426,8 @@ impl Engine {
 
         let current_cycle = self.get_cycle_count();
 
-        // Consume headers at defined rate until none left
-        if current_cycle % self.usrconf.hdr_consumption_rate == 0 {
+        // Consume headers at defined rate until none left (not in consumption mode: `consume_credits` does it, tl.rs)
+        if self.usrconf.tl_fc_by_consumption == 0 && current_cycle % self.usrconf.hdr_consumption_rate == 0 {
             for i in 0..FC_NUMTYPES {
                 let flw = &mut self.flwcntl;
                 if flw.consumed_hdr_credits[0][i] != 0
@@ -397,8 +440,8 @@ impl Engine {
             }
         }
 
-        // Consume received data at defined rate until none left
-        if current_cycle % self.usrconf.data_consumption_rate == 0 {
+        // Consume received data at defined rate until none left (not in consumption mode)
+        if self.usrconf.tl_fc_by_consumption == 0 && current_cycle % self.usrconf.data_consumption_rate == 0 {
             for i in 0..FC_NUMTYPES {
                 let flw = &mut self.flwcntl;
                 if flw.consumed_data_credits[0][i] != 0
@@ -468,6 +511,37 @@ impl Engine {
                 || fc_timeout[t]
             {
                 self.update_fc_send(c::DL_UPDATEFC_P as i32, t);
+            }
+        }
+    }
+
+    /// Consumption-mode credit return (tl.rs `CONFIG_TL_FC_BY_CONSUMPTION`): the user logic has taken a TLP of flow-control
+    /// class `fc_type` (0 posted, 1 non-posted, 2 completion), freeing `hdr` header credits and `data` data credits (16-byte
+    /// units, as `process_rx_flow_control` counts them). Increments the consumed counters one credit at a time under exactly
+    /// the bound the periodic path in `update_consumed_fc` applies (an infinite class, counter 0, never moves). Changes
+    /// counters only; the next `update_consumed_fc` call (every tick) decides whether an UpdateFC goes out, so this is safe
+    /// to call outside the receive drain.
+    pub fn consume_credits(&mut self, fc_type: usize, hdr: u32, data: u32) {
+        if fc_type >= FC_NUMTYPES || self.usrconf.disable_fc != 0 {
+            return;
+        }
+        let i = fc_type;
+        for _ in 0..hdr {
+            let flw = &mut self.flwcntl;
+            if flw.consumed_hdr_credits[0][i] != 0
+                && flw.consumed_hdr_credits[0][i].wrapping_sub(flw.rx_hdr_credits[0][i]) < self.usrconf.init_fc_hdr_cr[0][i]
+            {
+                flw.consumed_hdr_credits[0][i] = flw.consumed_hdr_credits[0][i].wrapping_add(1);
+                flw.consumed_hdr_updated[0][i] = 1;
+            }
+        }
+        for _ in 0..data {
+            let flw = &mut self.flwcntl;
+            if flw.consumed_data_credits[0][i] != 0
+                && flw.consumed_data_credits[0][i].wrapping_sub(flw.rx_data_credits[0][i]) < self.usrconf.init_fc_data_cr[0][i]
+            {
+                flw.consumed_data_credits[0][i] = flw.consumed_data_credits[0][i].wrapping_add(1);
+                flw.consumed_data_updated[0][i] = 1;
             }
         }
     }
@@ -1022,6 +1096,11 @@ impl Engine {
             }
         }
 
+        // Pass-through (tl.rs): snapshot the received frame (after FEC strip and prefix skip, before the CRC recomputation
+        // overwrites its LCRC/ECRC) for delivery to the TL callback. Off by default: nothing changes.
+        let tl_pass = self.usrconf.tl_passthrough != 0;
+        let tl_raw: Option<Vec<PktData>> = if tl_pass { Some(self.pkts[pkt].data.clone()) } else { None };
+
         let d = &self.pkts[pkt].data;
         let type_ = u32::from(at(d, TLP_TYPE_BYTE_OFFSET));
         let payload_length = get_tlp_length(d);
@@ -1062,7 +1141,7 @@ impl Engine {
                 // Bad TLP, Receiver (spec Table 6-4 p.686): correctable -> ERR_COR.
                 self.pcie_send_err_msg(c::MSG_ERR_COR as i32, "Bad TLP (header/frame length mismatch)");
 
-                self.user_cb_or_free(pkt, status);
+                self.deliver_tlp(pkt, status, &tl_raw);
                 return;
             }
         }
@@ -1115,7 +1194,7 @@ impl Engine {
             }
 
             // Return bad packet data to user process, if registered. Otherwise discard
-            self.user_cb_or_free(pkt, status);
+            self.deliver_tlp(pkt, status, &tl_raw);
             return;
         }
 
@@ -1138,7 +1217,7 @@ impl Engine {
             if self.rx_next_seq >= 0 && pseq == self.rx_next_seq {
                 self.rx_next_seq = (pseq + 1) & SEQ_MASK;
             }
-            self.user_cb_or_free(pkt, status);
+            self.deliver_tlp(pkt, status, &tl_raw);
             return;
         }
 
@@ -1214,13 +1293,13 @@ impl Engine {
 
             // Poisoned TLP Received, Receiver (spec Table 6-5 p.687): uncorrectable non-fatal -> ERR_NONFATAL.
             self.pcie_send_err_msg(c::MSG_ERR_NONFATAL as i32, "Poisoned TLP received");
-            self.user_cb_or_free(pkt, status);
+            self.deliver_tlp(pkt, status, &tl_raw);
             return;
         }
 
         let is = |v: i64| type_ == v as u32;
 
-        if self.usrconf.disable_mem == 0 && (type_ == tl_mwr32 || type_ == tl_mwr64) {
+        if self.usrconf.disable_mem == 0 && !tl_pass && (type_ == tl_mwr32 || type_ == tl_mwr64) {
             // If mem write: update memory
             let d = &self.pkts[pkt].data;
             let addr = if type_ == tl_mwr32 { tlp_addr32(d) } else { tlp_addr64(d) };
@@ -1249,6 +1328,7 @@ impl Engine {
 
             self.pkts.take(pkt);
         } else if self.usrconf.disable_mem == 0
+            && !tl_pass
             && (is(c::TL_MRD32) || is(c::TL_MRD64) || is(c::TL_MRDLCK32) || is(c::TL_MRDLCK64))
         {
             // If mem read: construct completion and add to queue
@@ -1339,7 +1419,7 @@ impl Engine {
                     status |= c::PKT_STATUS_UNEXPECTED_CPL as i32;
                     self.pcie_send_err_msg(c::MSG_ERR_NONFATAL as i32, "Unexpected Completion");
 
-                    self.user_cb_or_free(pkt, status);
+                    self.deliver_tlp(pkt, status, &tl_raw);
                     return; // discarded: does NOT count toward CompletionEvent
                 }
 
@@ -1389,13 +1469,13 @@ impl Engine {
             }
 
             // Return read data to user process, if registered. Otherwise discard
-            self.user_cb_or_free(pkt, status);
+            self.deliver_tlp(pkt, status, &tl_raw);
 
             // If a last completion increment the completion event counter
             if is(c::TL_CPL) || is(c::TL_CPLLK) || length.wrapping_mul(4) >= byte_count {
                 self.completion_event = self.completion_event.wrapping_add(1);
             }
-        } else if self.usrconf.disable_mem == 0 && self.endpoint != 0 && (is(c::TL_CFGWR0) || is(c::TL_CFGRD0)) {
+        } else if (self.usrconf.disable_mem == 0 || tl_pass) && self.endpoint != 0 && (is(c::TL_CFGWR0) || is(c::TL_CFGRD0)) {
             // Config reads and writes (for Endpoints only)
             let d = &self.pkts[pkt].data;
             // (C shifts the promoted int: a top byte >= 0x80 sign-extends into the 64-bit address)
@@ -1495,6 +1575,7 @@ impl Engine {
             // specifically disabled or internal memory disabled where all packets get sent to any registered user callback
             if self.usrconf.disable_ur_cpl == 0
                 && self.usrconf.disable_mem == 0
+                && !tl_pass
                 && (type_ & dl_route_mask) != c::TL_MSG as u32
                 && (type_ & dl_route_mask) != c::TL_MSGD as u32
                 && !is(c::TL_MWR32)
@@ -1522,7 +1603,7 @@ impl Engine {
             }
 
             // Return unsupported packet to user process, if one registered. Otherwise discard.
-            self.user_cb_or_free(pkt, status);
+            self.deliver_tlp(pkt, status, &tl_raw);
         }
 
         // Update Rx flow control counts for received data

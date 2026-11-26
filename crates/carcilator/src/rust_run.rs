@@ -1284,6 +1284,12 @@ fn native_flow(
     // `VL_PRINTF`, `V<top>`), whose entry points live in carcilator-vpi; `--vpi` links it anyway.
     // `--inline-rust`: the `$c` text is Rust, compiled into the model with the DPI module
     // (`carc_codegen_native::inline_rust`); only C++ `$c` needs the shim and a host compiler.
+    // `--rust-dep <name>=<path>`: crates the DPI module uses (carc-models: protocol models linked into the model crate)
+    for (name, path) in &opts.rust_deps {
+        gopts
+            .extra_deps
+            .push(format!("{name} = {{ path = {path:?} }}"));
+    }
     let inline_mod = match carc_codegen_native::inline_rust::module(d) {
         Ok(m) => m,
         Err(e) => return Some(fail(&format!("%Error-UNSUPPORTED: carcilator: {e}"))),

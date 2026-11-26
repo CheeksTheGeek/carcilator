@@ -327,6 +327,8 @@ pub struct Options {
     pub lang_exts: Vec<(String, String)>,
     pub force_incs: Vec<String>,
     pub cflags_passthrough: Vec<String>,
+    /// `--rust-dep <name>=<path>`: path dependencies of the generated model crate (carcilator-only)
+    pub rust_deps: Vec<(String, String)>,
     pub ldflags: Vec<String>,
     pub dfg_peephole_disabled: BTreeSet<String>,
 
@@ -424,6 +426,7 @@ impl Default for Options {
             lang_exts: Vec::new(),
             force_incs: Vec::new(),
             cflags_passthrough: Vec::new(),
+            rust_deps: Vec::new(),
             ldflags: Vec::new(),
             dfg_peephole_disabled: BTreeSet::new(),
             warnings: Vec::new(),
@@ -1831,6 +1834,18 @@ impl Options {
             }
             "-work" => self.work = val.to_string(),
             "-CFLAGS" => self.cflags_passthrough.push(val.to_string()),
+            "-rust-dep" => match val.split_once('=') {
+                Some((n, p)) if !n.is_empty() && !p.is_empty() => {
+                    let p = std::path::Path::new(p);
+                    let abs = if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        std::env::current_dir().map(|c| c.join(p)).unwrap_or_else(|_| p.to_path_buf())
+                    };
+                    self.rust_deps.push((n.to_string(), abs.display().to_string()));
+                }
+                _ => self.error(&format!("--rust-dep expects <name>=<path>, got '{val}'")),
+            },
             "-LDFLAGS" => self.ldflags.push(val.to_string()),
             "-timescale" => self.timescale = val.to_string(),
             "-timescale-override" => self.timescale_override = val.to_string(),

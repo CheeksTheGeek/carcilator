@@ -69,6 +69,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-interp", Kind::Call, false),  // carcilator-only: elaborate to CIR and run the interpreter
     ("-four-state", Kind::Call, false),  // carcilator-only: LRM four-state values (the default)
     ("-two-state", Kind::Call, false),  // carcilator-only: two-state values as in Verilator
+    ("-rust-dep", Kind::Val, false),  // carcilator-only: <name>=<path>, a Rust crate the generated model depends on (the DPI module `use`s it)
     ("-verilator-compat", Kind::Call, false),  // carcilator-only: every Verilator behaviour that departs from the LRM
     ("-cover-actions", Kind::OnOff, false),  // carcilator-only: pass actions of cover directives run (LRM 16.14.3)
     ("-legacy-packed-inout", Kind::OnOff, false),  // carcilator-only: packed-struct inout connection dropped (Verilator #4925)

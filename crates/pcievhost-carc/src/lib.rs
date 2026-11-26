@@ -43,8 +43,12 @@ pub struct PcieVhostCore {
 // created by and owned by this one value: no clone escapes it, so moving the value moves the whole `Rc` graph at once and no two
 // threads can touch it. The Rust pcieVhost also keeps three thread-locals that stand for C process globals (the shared glibc
 // `rand()` of the scenarios, the cross-node `ConfigurePcie` queue, the print mute); they are shared by all nodes of a simulation,
-// so a simulation must stay on one thread for its whole run (moving it between edges would reset them). Carcilator's native
-// model runs a simulation on one thread.
+// so a simulation must stay on one thread for its whole run (moving it between edges would reset them). Confirmed by the
+// Carcilator session (2026-11-26): the generated main() builds the model, its Context and every foreign instance inside one
+// simulation thread at time 0 and runs the whole simulation there (carc-codegen-native design.rs, fn main); `Send` is only in
+// the bound because the interpreter's launchers move a Context into their thread BEFORE any instance exists. If multithreaded
+// evaluation lands, the cross-node state must move into a shared object handed to each instance at construction (e.g. an Arc
+// in a OnceLock keyed by the design) instead of thread-locals.
 unsafe impl Send for PcieVhostCore {}
 
 fn idx(init: &Init<'_>, out: bool, name: &str) -> usize {

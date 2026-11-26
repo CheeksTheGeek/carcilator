@@ -89,6 +89,15 @@ pub(crate) const GIANT_DESIGN_BYTES: usize = 256 << 20;
 pub(crate) const BIG_FN_BYTES_GIANT: usize = 128 << 10;
 
 /// Is a design of `total` bytes of generated items a [`GIANT_DESIGN_BYTES`] one (`CARC_GIANT_DESIGN_BYTES` overrides the limit)?
+/// Lane v11: the last crate split was of a [`GIANT_DESIGN_BYTES`] design (the self-profile step builds its instrumented model with
+/// the large code model then: NVDLA's instrumented code is more than 2 GB).
+static GIANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Was the last generated design a giant one?
+pub fn last_design_giant() -> bool {
+    GIANT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn is_giant(total: usize) -> bool {
     total
         >= std::env::var("CARC_GIANT_DESIGN_BYTES")
@@ -1260,6 +1269,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
     let total_bytes: usize = nodes.iter().map(|n| n.text.len()).sum();
     let big_min = big_fn_bytes(total_bytes);
     let giant = is_giant(total_bytes);
+    GIANT.store(giant, std::sync::atomic::Ordering::Relaxed);
     let semi: HashMap<usize, &str> = HashMap::new();
     let crate_name = |k: usize| format!("{prefix}_c{k}");
     // `CARC_GLOB_USE=1`: import every dependency crate with a glob (the old form). Otherwise a crate

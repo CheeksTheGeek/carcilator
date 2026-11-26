@@ -398,3 +398,34 @@ sizing; four-state models keep the default. `CARC_NO_PGSO=1` / `CARC_PGO_USE_EXT
 The slow sequences and four-state bodies marked `#[cold]` (LLVM treats a cold-attribute function as cold for size optimisation), with
 `-pgso-cold-code-only` and with the default: BlackParrot four-state, min of 3, cmark 100.51 -> 101.29 / 101.38 G, dhry 123.03 ->
 124.66 / 124.06 G, text 15.78 -> 16.01 / 15.80 MB. Worse both ways; not kept.
+
+## 33. NVDLA four-state: the self-profile flow did not link, the training stopped in reset, and the tiered flow is slower
+
+`gnet` (48 409 cycles), user+sys on CPU 13, stdout identical across our builds:
+
+| build | gnet |
+|---|---:|
+| two-state model (`v9-bench/ts`, 11-12) | 19.5 s |
+| four-state, default flow before this section (instrumented build fails to link, falls back to a plain build) | 570 s |
+| four-state, tiered flow linking, 10 s training (32 evaluations, all in reset: X region = 84 % of the variables) | 761 s |
+| four-state, tiered flow, 180 s training (39 232 samples, X region 45 %) | 516 s |
+| four-state, plain self-profile flow (`CARC_TIERS=0`) | **377 s** |
+| four-state, the binary of the v10-big merge (708e95b5) and its harness, today | 400 s |
+| Verilator | 63.8 s |
+
+The 155 s of `docs/spikes/v10-big.md` does not reproduce with that binary on this machine (400 s): there is no regression since 11-19,
+and the four-state X cost on gnet is about 20x the two-state model (377 / 19.5 s). Fixes:
+
+1. The instrumented and recorder builds of a giant design (`crates::GIANT_DESIGN_BYTES`) did not link: `R_X86_64_PC32 out of range`
+   (`.carc_cold` 2 GB from its references, then jump tables in `.rodata` 2 GB from `.text`, then the prebuilt runtime's calls into the
+   allocator), then `.eh_frame` PC offsets. The cold section is dropped for the instrumented builds too (the profile-use build drops it
+   already); giant designs build their self-profile models and the runtime with `-C code-model=large -C force-unwind-tables=no`.
+2. The separate opt-level-0 recorder build (`auto3`) of NVDLA is more than 4 GB of code; in a tiered build of a giant design the
+   recorder rides in the instrumented model (`auto2`), and the tier rewrite's shadow-initialisation twin is not made for a section whose
+   braces do not balance (NVDLA's sparse evaluation form put its end marker after the enclosing loop: invalid Rust).
+3. The training budget of a giant design is 180 s (10 s: the instrumented model was still in reset).
+4. A giant design takes the plain self-profile flow by default (tiered 516 s, plain 377 s). `CARC_TIERS=auto2` builds it tiered.
+
+Open: our current models print one `0 MSEQ: ERROR: Unsupported command in master sequencer.` line that Verilator and the 11-19 binary
+do not (the LRM `always @*` rule since a02aefb9 leaves a command X at the sequencer's first edge); whether that is the LRM's output
+needs an interpreter run of NVDLA. The 20x X cost of gnet is the next NVDLA target.

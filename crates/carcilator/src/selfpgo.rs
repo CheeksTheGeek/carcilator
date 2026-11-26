@@ -32,6 +32,11 @@ pub(crate) const MIN_SOURCE_BYTES: u64 = 512 << 10;
 /// Default wall-time budget (seconds) of the training run. `--self-profile-secs` / `CARC_SELF_PROFILE_SECS` override.
 pub(crate) const DEFAULT_SECS: f64 = 10.0;
 
+/// The budget of a giant design (`crates::GIANT_DESIGN_BYTES`). NVDLA four-state: its instrumented, recording model spent the 10 s on
+/// start-up and 32 evaluations of reset, so the X region was the reset state (84 % of the variables), tier S never ran and gnet took
+/// 761 s instead of 570 s without a profile (v11 analysis section 33). The run stops at `$finish` before the budget when it is shorter.
+pub(crate) const GIANT_SECS: f64 = 180.0;
+
 /// File name of the X-residency recording the training run writes into the raw-profile directory.
 pub(crate) const XRES_FILE: &str = "xres.txt";
 /// The tier report of a tiered training run (`tier <G->S> <S->G> <evaluations in G> <evaluations in S>`).
@@ -84,8 +89,15 @@ impl Step {
             // spent on it (VeeR-EH1: -7 % of the instrumented build's CPU time, profile counts identical).
             // `CARC_PGO_FULL_INSTR=1` builds it with the full pipeline.
             Step::Generate(d) => format!(
-                "-C profile-generate={}{}{}",
+                "-C profile-generate={}{}{}{}",
                 d.display(),
+                // a giant design's instrumented code is more than 2 GB (NVDLA four-state: jump tables in `.rodata` out of `R_X86_64_PC32`
+                // range of their targets): the large code model, for the few seconds of training it runs (v11 analysis section 33)
+                if carc_codegen_native::last_design_giant() {
+                    " -C code-model=large -C force-unwind-tables=no"
+                } else {
+                    ""
+                },
                 if carc_codegen_native::recorder_wanted() {
                     " --cfg carc_xres"
                 } else {
@@ -97,7 +109,15 @@ impl Step {
                     " -C no-vectorize-slp -C no-vectorize-loops -C llvm-args=-inline-threshold=0"
                 }
             ),
-            Step::Record => "--cfg carc_xres -C opt-level=0".to_string(),
+            // (opt-level 0 is the largest code of all: a giant design's recorder needs the large code model like its instrumented model)
+            Step::Record => format!(
+                "--cfg carc_xres -C opt-level=0{}",
+                if carc_codegen_native::last_design_giant() {
+                    " -C code-model=large -C force-unwind-tables=no"
+                } else {
+                    ""
+                }
+            ),
             Step::Use(f) => format!(
                 "-C profile-use={} -C llvm-args=-pgo-warn-missing-function=false{}",
                 f.display(),
@@ -195,7 +215,11 @@ pub(crate) fn plan(opts: &Options, d: &carc_ir::Design, ws: &Path) -> Result<Pla
     .flatten()
     .find_map(|v| v.parse::<f64>().ok())
     .filter(|s| s.is_finite() && *s > 0.0)
-    .unwrap_or(DEFAULT_SECS);
+    .unwrap_or(if carc_codegen_native::last_design_giant() {
+        GIANT_SECS
+    } else {
+        DEFAULT_SECS
+    });
     Ok(Plan {
         args,
         secs,
@@ -934,12 +958,22 @@ pub(crate) fn run(
         } else {
             Step::Generate(raw.clone())
         };
-        let exe = match build(&gen_target, Some(&step)) {
+        // the instrumented model without the cold section too: the profile-use build drops it anyway, and in a giant design the
+        // instrumented code in `.carc_cold` lies more than 2 GB from what it references (NVDLA four-state: `R_X86_64_PC32 out of
+        // range`, so the model lost its profile and its tiers: gnet 570 s instead of ~155 s; v11 analysis section 33)
+        let unmarked = carc_codegen_native::drop_cold_section_for_pgo(&plan.workspace);
+        let built = build(&gen_target, Some(&step));
+        carc_codegen_native::restore_cold_section(&unmarked);
+        let exe = match built {
             Ok(p) => p,
             Err(e) => {
                 let first = first_error_line(&e);
                 // the whole compiler output, for `CARC_SELF_PROFILE_KEEP=1` (the message keeps only its first error line)
                 let _ = std::fs::write(side.join("build.err"), &e);
+                // (and beside the side directory, which is removed unless kept: the last failure stays readable)
+                let mut beside = side.clone().into_os_string();
+                beside.push(".build.err");
+                let _ = std::fs::write(beside, &e);
                 untier(tiered);
                 let r = skip(format!("the instrumented build failed: {first}"));
                 return done(r);

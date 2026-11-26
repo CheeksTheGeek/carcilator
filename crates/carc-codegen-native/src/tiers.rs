@@ -77,7 +77,11 @@ pub fn tiers_auto_mode() -> Option<u8> {
         "auto1" => Some(1),
         "auto2" => Some(2),
         // `auto3`: as `auto2`, but the first pass is only a recorder build at opt-level 0 (no profile counters)
-        "auto3" | "auto" => Some(3),
+        "auto3" => Some(3),
+        // the default: `auto3`, except for a giant design, which takes the plain self-profile flow: its tiered flow (recorder in
+        // the instrumented model, `auto2`: the opt-level-0 recorder of `auto3` is more than 4 GB of code and does not link) made
+        // NVDLA gnet 516 s against 377 s plain (v11 analysis section 33); `CARC_TIERS=auto2` still builds it tiered
+        "auto" => (!crate::crates::last_design_giant()).then_some(3),
         _ => None,
     }
 }
@@ -1918,6 +1922,11 @@ fn nba_init_twin(
     let a = h + src[h..].find(a_pat)? + a_pat.len();
     let e = a + src[a..].find("        if k.ctx.assert_changed() {")?;
     let sec = &src[a..e];
+    // the section must be whole blocks: in the sparse evaluation form (NVDLA) the end marker lies after the loop the section is in,
+    // so the section closes a brace it did not open and `if .. { section } else { section }` is not Rust (v11 analysis section 33)
+    if !balanced(sec) {
+        return None;
+    }
     rec_push();
     let t = subst(sec, p);
     let t = fold(&t, folded);
@@ -1935,6 +1944,40 @@ fn nba_init_twin(
         cnt_dem2(),
         &src[e..]
     ))
+}
+
+/// Do the braces of `t` (outside string and char literals) never close one they did not open, and end closed?
+fn balanced(t: &str) -> bool {
+    let b = t.as_bytes();
+    let mut depth = 0i64;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'\'' if b.get(i + 2) == Some(&b'\'') => i += 2,
+            b'\'' if b.get(i + 1) == Some(&b'\\') => {
+                i += 2;
+                while i < b.len() && b[i] != b'\'' {
+                    i += 1;
+                }
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    depth == 0
 }
 
 // ---- a tiny evaluator for the guards that fold to constants --------------------------------------------------
@@ -3242,6 +3285,18 @@ fn insert_after_line(src: &str, head: &str, anchor: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_section_that_closes_an_outer_block_is_not_balanced() {
+        assert!(balanced(
+            "        if g { s.a = 1; }\n        let x = '}';\n"
+        ));
+        assert!(!balanced(
+            "        s.a = 1;\n    }\n    let mut fw = [0u64; 3];\n"
+        ));
+        assert!(!balanced("        if g {\n"));
+        assert!(balanced("        let s = \"}{\";\n"));
+    }
+
     /// Lane v10-hotsel: the hot form follows the share of slow runs among the runs of the clusters that had any slow run.
     #[test]
     fn the_hot_form_follows_the_slow_share_of_hot_clusters() {

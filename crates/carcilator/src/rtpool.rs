@@ -50,7 +50,18 @@ pub(crate) fn enabled() -> bool {
 
 /// The runtime's own flags, split into cargo-config array entries.
 pub(crate) fn rt_rustflags() -> Vec<String> {
-    let s = std::env::var("CARC_RT_RUSTFLAGS").unwrap_or_else(|_| RT_RUSTFLAGS.to_string());
+    let s = std::env::var("CARC_RT_RUSTFLAGS").unwrap_or_else(|_| {
+        // a giant design's self-profile models are more than 2 GB of code (the recorder at opt-level 0 more than 4 GB): their
+        // generated crates take the large code model, and the runtime's calls into the allocator shim are then out of the small
+        // model's reach too (NVDLA four-state, v11 analysis section 33). The runtime's hot kernels are inlined into the design's crates,
+        // so its own code model costs nothing at run time. No unwind tables either (the models abort on panic): `.eh_frame` encodes
+        // code addresses in 32 bits too.
+        if carc_codegen_native::last_design_giant() {
+            "-C code-model=large -C force-unwind-tables=no".to_string()
+        } else {
+            RT_RUSTFLAGS.to_string()
+        }
+    });
     s.split_whitespace().map(str::to_owned).collect()
 }
 

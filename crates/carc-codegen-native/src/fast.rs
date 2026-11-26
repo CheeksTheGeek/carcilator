@@ -8366,7 +8366,7 @@ impl<'a> Fast<'a> {
                     ""
                 };
                 let sink = match fdx {
-                    Some(fdx) => format!("{cx}.fwrite({fdx}, &s);"),
+                    Some(fdx) => format!("{cx}.nwrite({fdx} as u32, &s);"),
                     None => format!("{cx}.print(&s);"),
                 };
                 let _ = writeln!(
@@ -8563,7 +8563,11 @@ impl<'a> Fast<'a> {
                 let (w, _) = self.w_res(vd.ty)?;
                 self.set(
                     vid,
-                    &conv(&format!("u64::from({cx}.fopen({name:?}, {mode:?}))"), 64, w),
+                    &conv(
+                        &format!("u64::from({cx}.nfiles.open({name:?}, {mode:?}))"),
+                        64,
+                        w,
+                    ),
                 );
             }
             SysFn::Fflush | SysFn::Fclose => {
@@ -8575,7 +8579,9 @@ impl<'a> Fast<'a> {
                 };
                 match vals.first() {
                     Some(fd) => {
-                        let _ = writeln!(self.out, "{cx}.{m}({} as u32);", self.vn(*fd));
+                        // (the one descriptor table of the model, `Context::nfiles`)
+                        let call = if m == "fclose" { "close" } else { "fflush" };
+                        let _ = writeln!(self.out, "{cx}.nfiles.{call}({} as u32);", self.vn(*fd));
                     }
                     None if m == "fflush" => {
                         let _ = writeln!(self.out, "{cx}.fflush_all();");

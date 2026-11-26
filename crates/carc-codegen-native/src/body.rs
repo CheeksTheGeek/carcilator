@@ -5110,7 +5110,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let r = format!("fg{}", vid.index());
         let _ = writeln!(
             self.out,
-            "let {r} = {{ let line = k.files.fgets({fd}); let sv = {e};"
+            "let {r} = {{ let line = k.ctx.nfiles.fgets({fd}); let sv = {e};"
         );
         self.emit_store(p, "sv", WriteKind::Blocking)?;
         self.out.push_str("line.len() as i64 };\n");
@@ -5141,7 +5141,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let r = format!("fr{}", vid.index());
         let _ = writeln!(
             self.out,
-            "let {r} = {{ let mut bytes = k.files.read_bytes({fd}, {nb}); let n = bytes.len() as i64; if n > 0 {{ bytes.resize({nb}, 0); let sv = {e};"
+            "let {r} = {{ let mut bytes = k.ctx.nfiles.read_bytes({fd}, {nb}); let n = bytes.len() as i64; if n > 0 {{ bytes.resize({nb}, 0); let sv = {e};"
         );
         self.emit_store(p, "sv", WriteKind::Blocking)?;
         self.out.push_str(" } n };\n");
@@ -5177,7 +5177,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let n = self.next_label();
         let _ = writeln!(
             self.out,
-            "let (fa{n}, ftotal{n}) = k.files.fread_mem({fdx}, {}, {left}, {right}, {start}, {count});
+            "let (fa{n}, ftotal{n}) = k.ctx.nfiles.fread_mem({fdx}, {}, {left}, {right}, {start}, {count});
 for (ma{n}, mv{n}) in fa{n} {{",
             ei.width
         );
@@ -5221,12 +5221,12 @@ for (ma{n}, mv{n}) in fa{n} {{",
             .collect();
         let head = if from_file {
             let fd = format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*src));
-            format!("let fd = {fd}; let (inp, at) = k.files.rest(fd);")
+            format!("let fd = {fd}; let (inp, at) = k.ctx.nfiles.rest(fd);")
         } else {
             format!("let inp = {};", self.str_bytes(*src)?)
         };
         let tail = if from_file {
-            "k.files.resume(fd, at + used as u64, used >= inp.len());"
+            "k.ctx.nfiles.resume(fd, at + used as u64, used >= inp.len());"
         } else {
             ""
         };
@@ -5531,7 +5531,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 // the plain `$display`/`$write` keeps its direct form (descriptor-free designs generate what
                 // they always did); a descriptor goes through `Kernel::emit` (21.3.1)
                 let sink = if fdx == "None" {
-                    "match None { None | Some(1) => k.ctx.print(&s), Some(2) => { let _ = std::io::Write::write_all(&mut std::io::stderr(), &s); } Some(n) => k.files.write(n as u32, &s) }".to_string()
+                    "match None { None | Some(1) => k.ctx.print(&s), Some(2) => { let _ = std::io::Write::write_all(&mut std::io::stderr(), &s); } Some(n) => k.ctx.nfiles.write(n as u32, &s) }".to_string()
                 } else {
                     format!("k.emit({fdx}, &s);")
                 };
@@ -6013,9 +6013,9 @@ for (ma{n}, mv{n}) in fa{n} {{",
                     None => String::new(),
                 };
                 let open = if mode.is_empty() {
-                    format!("k.files.open_mcd(&String::from_utf8_lossy(&{name}))")
+                    format!("k.ctx.nfiles.open_mcd(&String::from_utf8_lossy(&{name}))")
                 } else {
-                    format!("k.files.open(&String::from_utf8_lossy(&{name}), &{mode})")
+                    format!("k.ctx.nfiles.open(&String::from_utf8_lossy(&{name}), &{mode})")
                 };
                 let e = format!(
                     "ops::fit(BitVec::from_u64({w}, u64::from({open})), {w}, {four})",
@@ -6028,7 +6028,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
             }
             SysFn::Ferror => {
                 let e = format!(
-                    "ops::fit(BitVec::from_i64({}, i64::from(k.files.last_errno)), {}, false)",
+                    "ops::fit(BitVec::from_i64({}, i64::from(k.ctx.nfiles.last_errno)), {}, false)",
                     out_w.max(1),
                     out_w.max(1)
                 );
@@ -6037,7 +6037,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
             SysFn::FerrorMsg => {
                 self.assign(
                     vid,
-                    "if k.files.last_errno == 0 { Vec::new() } else { carcilator_rt::native::fileio::strerror(k.files.last_errno).into_bytes() }",
+                    "if k.ctx.nfiles.last_errno == 0 { Vec::new() } else { carcilator_rt::native::fileio::strerror(k.ctx.nfiles.last_errno).into_bytes() }",
                 );
             }
             SysFn::Fclose | SysFn::Fflush => {
@@ -6050,7 +6050,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
                     let a = self.vn(*fd);
                     let _ = writeln!(
                         self.out,
-                        "if let Some(n) = {a}.to_u64() {{ k.files.{m}(n as u32); }}"
+                        "if let Some(n) = {a}.to_u64() {{ k.ctx.nfiles.{m}(n as u32); }}"
                     );
                 }
             }
@@ -6066,11 +6066,11 @@ for (ma{n}, mv{n}) in fa{n} {{",
                     })
                 };
                 let x = match f {
-                    SysFn::Feof => format!("i64::from(k.files.feof({}))", ia(0)),
-                    SysFn::Fgetc => format!("k.files.fgetc({})", ia(0)),
-                    SysFn::Ftell => format!("k.files.ftell({})", ia(0)),
-                    SysFn::Ungetc => format!("k.files.ungetc({}, {})", ia(1), ia(0)),
-                    SysFn::Rewind => format!("k.files.fseek({}, 0, Some(0))", ia(0)),
+                    SysFn::Feof => format!("i64::from(k.ctx.nfiles.feof({}))", ia(0)),
+                    SysFn::Fgetc => format!("k.ctx.nfiles.fgetc({})", ia(0)),
+                    SysFn::Ftell => format!("k.ctx.nfiles.ftell({})", ia(0)),
+                    SysFn::Ungetc => format!("k.ctx.nfiles.ungetc({}, {})", ia(1), ia(0)),
+                    SysFn::Rewind => format!("k.ctx.nfiles.fseek({}, 0, Some(0))", ia(0)),
                     _ => {
                         let off = vals.get(1).map_or("0i64".to_string(), |v| {
                             format!("{}.to_i64(true).unwrap_or(0)", self.vn(*v))
@@ -6078,7 +6078,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
                         let org = vals
                             .get(2)
                             .map_or("None".to_string(), |v| format!("{}.to_u64()", self.vn(*v)));
-                        format!("k.files.fseek({}, {off}, {org})", ia(0))
+                        format!("k.ctx.nfiles.fseek({}, {off}, {org})", ia(0))
                     }
                 };
                 let four = self

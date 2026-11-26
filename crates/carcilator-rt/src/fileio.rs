@@ -240,6 +240,19 @@ impl Context {
     /// `$fflush` with no argument (`VL_FFLUSH_MT`).
     pub fn fflush_all(&mut self) {
         self.flush();
+        self.nfiles.flush_all();
+    }
+
+    /// Write to a native-model descriptor (`$fwrite`/`$fdisplay` of static code): its files, and stdout/stderr when it names them.
+    pub fn nwrite(&mut self, fd: u32, bytes: &[u8]) {
+        let (out, err) = self.nfiles.route(fd, bytes);
+        if out {
+            self.print(bytes);
+        }
+        if err {
+            self.flush();
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), bytes);
+        }
     }
 
     fn flush_stdout(&mut self) {

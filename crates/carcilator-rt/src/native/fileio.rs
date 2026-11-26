@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, Write};
 
 /// The open files of a run.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct Files {
     files: HashMap<u32, std::fs::File>,
     next_fd: u32,
@@ -184,6 +184,16 @@ impl Files {
             return;
         }
         if let Some(f) = self.files.get_mut(&Self::key(fd)) {
+            let _ = f.flush();
+        }
+    }
+
+    /// `$fflush;` without a descriptor: every open file.
+    pub fn flush_all(&mut self) {
+        for f in self.files.values_mut() {
+            let _ = f.flush();
+        }
+        for f in self.mcd.iter_mut().flatten() {
             let _ = f.flush();
         }
     }

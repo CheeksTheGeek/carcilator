@@ -892,7 +892,6 @@ pub struct Kernel<W> {
     /// Simulation context: time, output, `$finish` state, random.
     pub ctx: Context,
     /// Open files (`$fopen`).
-    pub files: super::fileio::Files,
     /// The model-internal dumper the first `$dumpvars` opened (`__Vm_dumperp`).
     dumper: Option<Box<dyn Dump<W>>>,
     /// The clause 21.7 dump (`$dumpvars` without `--trace*`) and the model's variables.
@@ -1374,7 +1373,6 @@ impl<W> Kernel<W> {
         prof::start();
         Kernel {
             ctx,
-            files: super::fileio::Files::new(),
             dumper: None,
             lrm: Default::default(),
             ports: Default::default(),
@@ -1842,7 +1840,7 @@ impl<W> Kernel<W> {
             self.ctx.print(s);
             return;
         };
-        let (out, err) = self.files.route(fd as u32, s);
+        let (out, err) = self.ctx.nfiles.route(fd as u32, s);
         if out {
             self.ctx.print(s);
         }

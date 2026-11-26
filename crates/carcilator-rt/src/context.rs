@@ -143,6 +143,10 @@ pub struct Context {
         std::collections::HashMap<(String, String), crate::assertctl::AssertState>,
     pub(crate) assert_cache_n: usize,
     pub(crate) files: crate::fileio::FileTable,
+    /// The descriptor table of generated native models (`$fopen` and friends), shared by static and event-driven code: a descriptor
+    /// opened in an `initial` block and written by a statically scheduled `always` block is one file (LRM 21.3.1). The interpreter
+    /// keeps `files`.
+    pub nfiles: crate::native::fileio::Files,
     /// Functional coverage (covergroups).
     pub cov: crate::cov::CovDb,
     pub(crate) args_loaded: bool,
@@ -209,6 +213,7 @@ impl Context {
             assert_cache: std::collections::HashMap::new(),
             assert_cache_n: 0,
             files: crate::fileio::FileTable::new(),
+            nfiles: crate::native::fileio::Files::new(),
             cov: crate::cov::CovDb::new(),
             args_loaded: false,
             magic_cleared: false,

@@ -27,6 +27,8 @@
 //! carc-xres 1
 //! samples=<n> every=<k> last_clear=<s> quiet=<q> window_start=<s> vars=<n> names=<fnv hex>
 //! V <flags hex> <qw> <name> <mask>            scalar two-plane variable
+//! F <name>                                     the scalar before it was unknown in every bit at every plane scan
+//! K <name> <plane>                             the scalar before it had this one non-zero unknown plane at every plane scan
 //! A <flags hex> <qw> <len> <name> <mask> <ranges>   two-plane array
 //! ```
 //! `flags`: bit 0 = A, bit 1 = B, bit 2 = F. `mask` = the OR of the unknown plane over the window, big-endian hex without
@@ -108,6 +110,9 @@ struct State {
     /// per scalar: every plane scan of the epoch / the previous one saw every bit of it unknown (a constant all-X variable)
     full_cur: HashMap<usize, bool>,
     full_prev: HashMap<usize, bool>,
+    /// per scalar: the unknown plane every plane scan of the epoch / the previous one saw (`None` once two scans differed)
+    kpl_cur: HashMap<usize, Option<Vec<u64>>>,
+    kpl_prev: HashMap<usize, Option<Vec<u64>>>,
     arr_cur: HashMap<usize, ArrSeen>,
     arr_prev: HashMap<usize, ArrSeen>,
 }
@@ -201,6 +206,7 @@ pub fn tick(
         st.mask_prev = std::mem::take(&mut st.mask_cur);
         st.always_prev = std::mem::take(&mut st.always_cur);
         st.full_prev = std::mem::take(&mut st.full_cur);
+        st.kpl_prev = std::mem::take(&mut st.kpl_cur);
         st.arr_prev = std::mem::take(&mut st.arr_cur);
         st.epoch_start = s;
         cl_snapshot();
@@ -248,6 +254,10 @@ pub fn tick(
                     }
                     let all = (0..v.qw).all(|b| bit(&buf, b));
                     *st.full_cur.entry(i).or_insert(true) &= all;
+                    let e = st.kpl_cur.entry(i).or_insert_with(|| Some(buf.clone()));
+                    if e.as_ref().is_some_and(|k| *k != buf) {
+                        *e = None;
+                    }
                 }
             } else if scan_arrays && (boundary || v.len <= 16384) {
                 let mut fresh = ArrSeen::default();
@@ -357,11 +367,20 @@ fn render(st: &State, every: u64) -> String {
                 (None, None) => false,
                 (a, b) => a.copied().unwrap_or(true) && b.copied().unwrap_or(true),
             };
+            // a constant unknown plane: the bit set in every sample and every plane scan of the window saw the same plane
+            let kpl = match (st.kpl_cur.get(&i), st.kpl_prev.get(&i)) {
+                (Some(Some(a)), Some(Some(b))) if a == b => Some(a),
+                (Some(Some(a)), None) if st.always_prev.is_empty() => Some(a),
+                _ => None,
+            };
+            let mut line = line;
             if always && full {
-                format!("{line}\nF\t{}", v.name)
-            } else {
-                line
+                line = format!("{line}\nF\t{}", v.name);
             }
+            if always && let Some(k) = kpl {
+                line = format!("{line}\nK\t{}\t{}", v.name, hex_be(k));
+            }
+            line
         } else {
             let (mut el, mut mk) = (Vec::new(), Vec::new());
             for s in [st.arr_cur.get(&i), st.arr_prev.get(&i)]

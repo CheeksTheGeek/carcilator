@@ -77,6 +77,9 @@ pub struct XRegion {
     pub units: std::collections::BTreeMap<u32, (u64, u64)>,
     /// Lane v11: the scalars that were unknown in every bit at every sample of the window (`F` records): constant all-X state
     pub full: std::collections::BTreeSet<String>,
+    /// Lane v11: the scalars whose unknown plane was the same non-zero value at every plane scan of the window and whose X-present
+    /// bit was set at every sample (`K` records): name -> the plane, big-endian hex
+    pub kplane: std::collections::BTreeMap<String, String>,
 }
 
 /// What mapping a recording onto a plan found.
@@ -196,6 +199,10 @@ impl XRegion {
                     r.full.insert((*name).to_string());
                     continue;
                 }
+                ["K", name, plane] => {
+                    r.kplane.insert((*name).to_string(), (*plane).to_string());
+                    continue;
+                }
                 ["U", k, fast, slow] => {
                     let n = |s: &str| s.parse::<u64>().map_err(|e| format!("{l:?}: {e}"));
                     let e = r.units.entry(n(k)? as u32).or_default();
@@ -282,6 +289,9 @@ impl XRegion {
         }
         for (k, (f, s)) in &self.units {
             out.push_str(&format!("U\t{k}\t{f}\t{s}\n"));
+        }
+        for (n, k) in &self.kplane {
+            out.push_str(&format!("K\t{n}\t{k}\n"));
         }
         for n in &self.full {
             out.push_str(&format!("F\t{n}\n"));
@@ -502,6 +512,16 @@ thread_local! {
 pub(crate) fn recorded_x_name(name: &str) -> Option<bool> {
     let r = recording()?;
     Some(r.is_x(name, window_from_env()).unwrap_or(true))
+}
+
+/// Lane v11-xsub: the constant unknown plane the recording saw for variable `v` (`K` record; big-endian hex), if any.
+pub(crate) fn kplane_of(v: usize) -> Option<String> {
+    XMAP.with(|c| {
+        let c = c.borrow();
+        let m = c.as_ref()?;
+        let n = m.names.get(&v)?;
+        m.rec.as_ref()?.kplane.get(n).cloned()
+    })
 }
 
 /// Is a recording mapped onto the plan being generated?

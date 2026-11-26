@@ -531,7 +531,7 @@ pub(crate) fn clus_hot(
 }
 
 /// The random region of the fuzzer (`rand:<seed>`): about 35 % of the variables.
-fn rand_hot(seed: u64, v: usize) -> bool {
+pub(crate) fn rand_hot(seed: u64, v: usize) -> bool {
     let mut x = (v as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x ^= x >> 31;

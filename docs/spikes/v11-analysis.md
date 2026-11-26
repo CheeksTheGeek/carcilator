@@ -302,3 +302,51 @@ datapaths (the FP register file: `frf_rs1/2/3` are all-X through dhry, so the di
 every one of its 4 M entries, 30 of its 33 inputs known). The X that is semantically created by the design (explicit `'x`,
 uninitialised reads that a test observes) is the other ~20 %. The LRM requires the initial X, so the lever is the cost of carrying a
 few X inputs through a body whose other inputs are known: the input-X specialisation of the four-state bodies (`xsub.rs`).
+
+## 28. Input-X specialisation of the four-state bodies (`xsub.rs`): first valid result
+
+Each four-state body `u<d>_<n>_s` gets, in front of itself, a guarded copy in which the plane of every input outside the recorded X
+region reads as the constant zero (the guard: those inputs' X-present bits clear), so the compiler drops the plane logic only they
+feed. BlackParrot: 853 of 19 617 bodies specialised (14 410 have no region input, 2 864 no input outside it, 1 490 call out).
+
+| test | default | specialised |
+|---|---:|---:|
+| cmark | 102.7 G cyc / 255.4 G instr | 101.7 G / 248.7 G (-1.0 % / -2.6 %) |
+| dhry | 126.6 G / 279.2 G | 124.0 G / 269.8 G (-2.1 % / -3.4 %) |
+
+Stdout identical; self-profile build succeeded (`merge+profile build` in the log). The same copy for the plane-closed forms
+(`_q`, `_qn`, `_qx`, `_qc`) specialised 63 more bodies and changed no instruction count, and it is NOT exact: under a random region
+(`CARC_XSUB_REGION=rand:1`, `CARC_XB_CHECK=1`) five xspec tests lost an X (`xspec_q1bit` step 6: `y=1` for `y=x`). Those forms run inside
+the slow sequences, where an input written earlier in the same sequence does not have its X-present bit current yet, so a clear bit there
+does not prove a zero plane. The `_s`-only pass passes the same five tests with specialisations in each. Not kept.
+
+Getting there: four builds silently fell back to the non-profiled model (+45-55 % cycles, the missing profile, not the pass). The pass
+ended a body at the first line holding a lone `}`, which is also how a labelled block of the body closes; the half-copied body balanced
+its braces by accident and the crate split then lost every name after it. Found offline with `CARC_DUMP_PRESPLIT` and an ignored
+test that cuts the dump into items. The pass now matches braces. Every bpxs binary before `bpxs12` is invalid.
+
+Where it works it works well: `u0_3056_s` (the dispatch packer, 3 region inputs of 33) falls from 1.31 % to 0.14 % of the
+instructions on dhry (about 9x), `u0_7504_s` 0.41 % -> 0.12 %. The four-state bodies as a whole fall only 9.8 % -> 8.1 % and the slow
+sequences 13.8 % -> 12.8 %: most hot bodies have no input outside the region (every input is X-capable, so a per-unit guard has nothing
+to fold) or call out. The X there sits in values that are X in some bits and known in others, inside the same variables. Next: constant-X
+folding of storage the training run never wrote (section 27: ~80 % of BlackParrot's X cost is uninitialised state), which makes the
+planes downstream of it constants without a per-unit choice.
+
+## 29. BlackParrot's X is not stale and not constant: it is re-made every evaluation at the memories' read addresses
+
+Constant planes (`K` records, recorder extended): 15 796 of the 16 421 scalars that hold X in dhry have one unknown plane at every
+plane scan, the same in `hello` (all 15 796, same planes). But 12 424 of them are a ZERO plane with the X-present bit set at every
+sample. Folding the recorded planes as constants behind an equality test (`xsub` `K` constants) made dhry slower (128.5 G vs 126.1 G):
+the guards fail inside the evaluation.
+
+Refreshing the bits (`CARC_XB_REFRESH=64`, clear every set bit whose plane is zero every 64th evaluation; exact) cost 5.2 % of the
+instructions for the scan and saved nothing in the four-state categories: the bits are set again within the next evaluations.
+
+`CARC_XFLIP_COUNT` (per-bit flip counts; dhry, recorder model, 8.35 M static evaluations): 92.1 M flips on, 92.1 M off over 12 813 bits,
+11 per evaluation each way. The top flippers are the registered read addresses of the synthesised memories: `bht_mem`/`btb_mem`
+`r_addr_r` (825 k each), the integer register file's `r1_addr_r` and bypass data (630 k), the eight icache data memories' `addr_r`
+(300-410 k each), the dcache tag memory (359 k) and its 40 data banks' `addr_r` (287 k each). On idle cycles an address register latches
+an unknown address, the read through it is X, and the X runs down the datapath until a valid bit drops it; the next useful cycle makes
+it known again. This is LRM X made and dropped every cycle, which Verilator two-state turns into 0. With `--x-initial 0` the upstream
+sources start known and none of it happens (section 27). It is neither stale bitmap state nor a constant: it is the dynamic cost the
+design asks for, so the lever is the price of a slow run (B in x-cost.md), not avoiding it.

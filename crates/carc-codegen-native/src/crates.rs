@@ -1800,6 +1800,70 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
 
 #[cfg(test)]
 mod tests {
+    /// Debugging aid (`CARC_PRESPLIT_FILE=<dump of CARC_DUMP_PRESPLIT>`, `--ignored`): the first chunks whose classified name is not
+    /// the function they hold, and the unit-family names the text calls that no chunk defines.
+    #[test]
+    #[ignore]
+    fn presplit_file_names_every_function() {
+        let Some(p) = std::env::var_os("CARC_PRESPLIT_FILE") else {
+            return;
+        };
+        let src = std::fs::read_to_string(p).unwrap();
+        let flat = alias_instance_types(&flatten_mods(&src));
+        let chunks = items(&flat);
+        let mut defined = std::collections::HashSet::new();
+        let mut bad = 0;
+        for c in &chunks {
+            let nd = classify(c);
+            if let Some(n) = &nd.name {
+                defined.insert(n.clone());
+            }
+            let fns = c.matches("\nfn ").count()
+                + c.matches("\npub fn ").count()
+                + c.matches("\npub(crate) fn ").count()
+                + usize::from(
+                    c.trim_start().starts_with("fn ") || c.trim_start().starts_with("pub "),
+                );
+            if fns > 1 && bad < 5 {
+                bad += 1;
+                eprintln!(
+                    "chunk named {:?} kind {:?} holds {fns} fn heads; first 300 bytes:\n{}\n---",
+                    nd.name,
+                    nd.kind,
+                    &c[..c.len().min(300)]
+                );
+            }
+        }
+        let mut missing = 0;
+        for w in [
+            "u0_21036_s",
+            "u0_21036_f",
+            "u0_20827_s",
+            "tt_set",
+            "bv",
+            "nbp",
+        ] {
+            if !defined.contains(w) {
+                missing += 1;
+                eprintln!("not defined by any chunk: {w}");
+            }
+        }
+        let big = chunks.iter().max_by_key(|c| c.len()).unwrap();
+        let off = big.as_ptr() as usize - flat.as_ptr() as usize;
+        eprintln!(
+            "largest chunk: {} bytes at offset {off} of {}, named {:?}; starts:\n{}",
+            big.len(),
+            flat.len(),
+            classify(big).name,
+            &big[..big.len().min(400)]
+        );
+        eprintln!(
+            "{} chunks, {} named, {bad} multi-function chunks, {missing} of the probe names missing",
+            chunks.len(),
+            defined.len()
+        );
+    }
+
     /// Tests that set generation-time environment variables run one at a time.
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
     use super::*;

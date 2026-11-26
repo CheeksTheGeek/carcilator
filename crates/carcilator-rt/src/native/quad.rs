@@ -1677,8 +1677,35 @@ fn xc_dump() {
 }
 
 /// Print the counts of [`xs_hit`], the most four-state runs first.
+static XFC: [std::sync::atomic::AtomicU64; 2 << 17] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 << 17];
+
+/// `CARC_XFLIP_COUNT` (generation time, measurement only): X-present bit `b` turned on (`on`) or off.
+pub fn xflip_count(b: usize, on: bool) {
+    XFC[((b & ((1 << 17) - 1)) << 1) | usize::from(on)]
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn xflip_dump() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t: Vec<(usize, u64, u64)> = (0..1usize << 17)
+        .map(|b| (b, XFC[b << 1 | 1].load(Relaxed), XFC[b << 1].load(Relaxed)))
+        .filter(|x| x.1 + x.2 > 0)
+        .collect();
+    if t.is_empty() {
+        return;
+    }
+    let (on, off): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
+    eprintln!("CARC_XFLIP bits={} on={on} off={off}", t.len());
+    t.sort_by_key(|x| std::cmp::Reverse(x.1 + x.2));
+    for (b, on, off) in t.iter().take(60) {
+        eprintln!("CARC_XFLIP bit={b} on={on} off={off}");
+    }
+}
+
 pub fn xs_dump() {
     use std::sync::atomic::Ordering::Relaxed;
+    xflip_dump();
     xs_cl_dump();
     let mut t: Vec<(usize, u64, u64)> = (0..1usize << 16)
         .map(|i| {

@@ -913,6 +913,8 @@ pub(crate) fn run(
             Ok(p) => p,
             Err(e) => {
                 let first = first_error_line(&e);
+                // the whole compiler output, for `CARC_SELF_PROFILE_KEEP=1` (the message keeps only its first error line)
+                let _ = std::fs::write(side.join("build.err"), &e);
                 untier(tiered);
                 let r = skip(format!("the instrumented build failed: {first}"));
                 return done(r);

@@ -98,6 +98,15 @@ fn only_the_register_that_stays_x_is_in_the_region() {
         "t/r recorded as constant all-X: {:?}",
         x.full
     );
+    // constant unknown planes (`K` records): `u` is all-X at every scan (plane ff), `t` and `r` have no constant non-zero plane
+    let kp = |n: &str| {
+        x.kplane
+            .iter()
+            .find(|(k, _)| k.rsplit('.').next() == Some(n))
+            .map(|(_, p)| p.clone())
+    };
+    assert_eq!(kp("u").as_deref(), Some("ff"), "{:?}", x.kplane);
+    assert!(kp("t").is_none() && kp("r").is_none(), "{:?}", x.kplane);
     // the array: element 2 only
     let m = &x.vars[&find("mem")];
     assert_eq!(m.elems, Some(vec![(2, 2)]), "{m:?}");

@@ -75,6 +75,7 @@ mod widechg;
 mod xq;
 mod xres;
 mod xslow;
+mod xsub;
 pub use xres::{
     Window as XWindow, XMapStats, XPlanMap, XRegion, recorder_wanted, set_xregion, xmap_stats,
 };
@@ -502,6 +503,17 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             if sh.on { "on" } else { "off" }
         );
     }
+    // lane v11-xsub: four-state bodies specialised to the inputs of the recorded X region (`xsub.rs`)
+    if xsub::enabled() {
+        let (t, st) = xsub::specialise(&main_rs);
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: {} of {} four-state bodies specialised to their X-region inputs ({} input planes read as zero, {} as their recorded constant; left: {} call out, {} nothing to fold, {} no region input)",
+                st.specialised, st.bodies, st.planes, st.konst, st.calls, st.no_sub, st.no_x
+            );
+        }
+        main_rs = t;
+    }
     if xslow::enabled(src_len, sh.on) {
         let (t, n) = xslow::slow_calls_to_four_state(&main_rs);
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
@@ -593,6 +605,14 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         );
     }
     let mut xs_mode = false;
+    // `CARC_DUMP_PRESPLIT=<file>`: the text the crate split reads, `<file>.<n>` for the n-th generation of the process
+    if let Some(p) = std::env::var_os("CARC_DUMP_PRESPLIT") {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut f = p;
+        f.push(format!(".{n}"));
+        let _ = std::fs::write(f, &main_rs);
+    }
     let mut found = if split_ok && main_rs.len() >= split_min {
         crates::split(&main_rs, &opts.crate_prefix, budget, 20_000)
     } else {

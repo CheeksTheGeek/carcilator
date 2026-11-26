@@ -13446,6 +13446,45 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             .map(|(e, n)| (e.1, n.as_str(), e.2, e.3 as u32))
             .collect();
         crate::xres::map_plan(&plan);
+        // `CARC_XB_REFRESH=<n>` (generation time, measurement): every n-th static evaluation, every set X-present bit of a scalar whose
+        // unknown plane is all zero is cleared. Exact (the bitmap stays a superset); it sizes the cost of bits that stay set after their
+        // variable became known (v11 analysis section 29).
+        if let Some(every) = std::env::var("CARC_XB_REFRESH")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|n| *n > 0)
+        {
+            let mut arms: Vec<String> = Vec::new();
+            for (b, v, qw, n) in &ents {
+                if *n != 0 {
+                    continue;
+                }
+                let zero = if *qw > crate::fast::MAX_QUAD {
+                    format!("s.qx{v}.iter().all(|x| *x == 0)")
+                } else {
+                    format!("s.qx{v} == 0")
+                };
+                arms.push(format!(
+                    "    if s.xb[{}] & {:#x} != 0 && {zero} {{ xbp(s, {b}, false); }}\n",
+                    b >> 3,
+                    1u8 << (b & 7)
+                ));
+            }
+            let mut calls = String::new();
+            for (k, c) in arms.chunks(256).enumerate() {
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\nfn xbr{k}(s: &mut D{tdi}) {{\n{}}}",
+                    c.concat()
+                );
+                let _ = writeln!(calls, "        xbr{k}(s);");
+            }
+            let _ = writeln!(
+                code,
+                "#[inline(never)]\nfn xb_refresh(s: &mut D{tdi}) {{\n    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\n    if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % {every} == 0 {{\n{calls}    }}\n}}\n"
+            );
+            xcm.push_str("    xb_refresh(s);\n");
+        }
         if crate::xres::recorder_wanted() {
             let rows: Vec<String> = ents
             .iter()
@@ -15285,6 +15324,12 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             )
         };
         let body = format!("{}{body}", crate::tiers::xflip_hook());
+        // `CARC_XFLIP_COUNT=1` (generation time, measurement): every flip counted per bit, dumped at exit with `CARC_RT_STATS=1`
+        let body = if std::env::var_os("CARC_XFLIP_COUNT").is_some() {
+            format!("    carcilator_rt::native::quad::xflip_count(b, on);\n{body}")
+        } else {
+            body
+        };
         // lane v10-div: `CARC_TIER_DUMP=1` traces every `xbp`/`xbc` call of the bits in `CARC_XTRACE` (run time)
         let (xtp, xtc) = if std::env::var_os("CARC_TIER_DUMP").is_some() && crate::tiers::on() {
             (

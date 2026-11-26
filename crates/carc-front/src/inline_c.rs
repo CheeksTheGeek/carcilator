@@ -90,8 +90,13 @@ pub fn rewrite(src: &str) -> Option<String> {
 
 /// Shadow copies of the command-line sources that hold a multi-argument `$c`.
 pub fn plan(opts: &Options) -> Option<crate::hier_types::Shadow> {
+    crate::hier_types::shadow_from(&rewritten(opts))
+}
+
+/// The command-line files `plan` rewrites (`spelling -> text`).
+pub fn rewritten(opts: &Options) -> BTreeMap<String, String> {
     if !opts.flag("inline-rust") {
-        return None;
+        return BTreeMap::new();
     }
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     for f in &opts.files {
@@ -106,7 +111,7 @@ pub fn plan(opts: &Options) -> Option<crate::hier_types::Shadow> {
             files.insert(f.clone(), r);
         }
     }
-    crate::hier_types::shadow_from(&files)
+    files
 }
 
 #[cfg(test)]

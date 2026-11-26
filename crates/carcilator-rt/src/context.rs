@@ -147,6 +147,8 @@ pub struct Context {
     /// opened in an `initial` block and written by a statically scheduled `always` block is one file (LRM 21.3.1). The interpreter
     /// keeps `files`.
     pub nfiles: crate::native::fileio::Files,
+    /// The instances of the model's foreign modules (`crate::foreign`): each its own value, owned by this context.
+    pub foreign: crate::foreign::Slots,
     /// Functional coverage (covergroups).
     pub cov: crate::cov::CovDb,
     pub(crate) args_loaded: bool,
@@ -214,6 +216,7 @@ impl Context {
             assert_cache_n: 0,
             files: crate::fileio::FileTable::new(),
             nfiles: crate::native::fileio::Files::new(),
+            foreign: crate::foreign::Slots::default(),
             cov: crate::cov::CovDb::new(),
             args_loaded: false,
             magic_cleared: false,

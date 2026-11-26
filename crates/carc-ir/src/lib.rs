@@ -13,6 +13,7 @@ pub use serde;
 pub mod body;
 pub mod builder;
 pub mod design;
+pub mod foreign;
 pub mod index;
 pub mod infer;
 pub mod lrmwalk;

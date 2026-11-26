@@ -1,0 +1,12 @@
+# The toy foreign models of `tests/foreign.rs` (docs/design/foreign.md): a dependency of the generated test models (`--rust-dep`),
+# not a member of the carcilator workspace.
+[package]
+name = "toy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "../../../../carcilator-rt" }

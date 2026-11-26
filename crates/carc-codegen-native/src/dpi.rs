@@ -199,6 +199,9 @@ fn rust_ty(c: DpiC) -> String {
 pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<String> {
     let imp = &d.imports[carc_ir::ImportId::new(id)];
     let name = imp.name.as_str();
+    if let Some(r) = carc_ir::foreign::reserved(name) {
+        return foreign_wrapper(d, id, &r, hier);
+    }
     let n = &d.types;
     let mut params = String::new();
     let mut pre = String::new();
@@ -736,6 +739,93 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
         let _ = writeln!(s, "    {conv}");
     }
     s.push_str("}\n\n");
+    Ok(s)
+}
+
+/// The wrapper of a reserved import of a foreign module (`docs/design/foreign.md`, `carc-front` `foreign.rs`): the creating call
+/// builds the Rust value (`carcilator_rt::foreign::create`), the evaluating call runs it (`eval`). The parameter and port names are the
+/// formal names of the generated imports (`p__<name>`, `i__<name>`, `o__<name>`).
+fn foreign_wrapper(
+    d: &Design,
+    id: usize,
+    r: &carc_ir::foreign::Reserved,
+    hier: bool,
+) -> Res<String> {
+    use carc_ir::foreign::Reserved;
+    let imp = &d.imports[carc_ir::ImportId::new(id)];
+    let n = &d.types;
+    let inst_param = if hier { ", inst: usize" } else { "" };
+    let fr = "carcilator_rt::foreign";
+    let formal = |k: usize| imp.arg_names.get(k).map(|s| s.as_str().to_string());
+    let mut params = String::new();
+    for (k, ty) in imp.args.iter().enumerate() {
+        let dir = norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
+        let pty = match (rt(n, *ty)?, dir) {
+            (Rt::Bits { .. }, ArgDir::Input) => "&BitVec",
+            (Rt::Bits { .. }, _) => "&mut BitVec",
+            (Rt::Str, ArgDir::Input) => "&[u8]",
+            _ => return unsup("foreign module port or parameter of this type"),
+        };
+        let _ = write!(params, ", a{k}: {pty}");
+    }
+    let names = |prefix: &str, imp: &carc_ir::DpiImport| -> Vec<String> {
+        imp.arg_names
+            .iter()
+            .filter_map(|s| s.as_str().strip_prefix(prefix).map(|x| format!("{x:?}")))
+            .collect()
+    };
+    let mut s = String::new();
+    match r {
+        Reserved::New(path) => {
+            // the port names: the formal names of the evaluating import of the same type
+            let eval_imp = d
+                .imports
+                .iter()
+                .find(|i| matches!(carc_ir::foreign::reserved(i.name.as_str()), Some(Reserved::Eval(p, _)) if &p == path));
+            let (ins, outs) = match eval_imp {
+                Some(e) => (names("i__", e), names("o__", e)),
+                None => (Vec::new(), Vec::new()),
+            };
+            let mut ps = Vec::new();
+            for k in 1..imp.args.len() {
+                let pname = formal(k)
+                    .and_then(|f| f.strip_prefix("p__").map(str::to_string))
+                    .unwrap_or_else(|| format!("p{k}"));
+                let v = match rt(n, imp.args[k])? {
+                    Rt::Str => {
+                        format!("{fr}::Param::Str(String::from_utf8_lossy(a{k}).into_owned())")
+                    }
+                    _ => format!("{fr}::Param::Int({fr}::int_of(a{k}))"),
+                };
+                ps.push(format!("({pname:?}, {v})"));
+            }
+            let _ = write!(
+                s,
+                "/// Foreign module `{path}`: build an instance.\nfn dpiw{id}(w: &mut World, k: &mut Kernel<World>, file: &'static std::ffi::CStr, line: i32{inst_param}{params}) -> BitVec {{\n    let _ = (&w, file, line);\n    let params = [{}];\n    let h = {fr}::create::<{path}>(&mut k.ctx, &String::from_utf8_lossy(a0), &params, &[{}], &[{}]);\n    {fr}::int_bits(h)\n}}\n\n",
+                ps.join(", "),
+                ins.join(", "),
+                outs.join(", ")
+            );
+        }
+        Reserved::Eval(path, clocked) => {
+            let mut ins = Vec::new();
+            let mut outs = Vec::new();
+            for k in 2..imp.args.len() {
+                let dir = norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
+                if dir == ArgDir::Input {
+                    ins.push(format!("a{k}"));
+                } else {
+                    outs.push(format!("&mut *a{k}"));
+                }
+            }
+            let _ = write!(
+                s,
+                "/// Foreign module `{path}`: one evaluation.\nfn dpiw{id}(w: &mut World, k: &mut Kernel<World>, file: &'static std::ffi::CStr, line: i32{inst_param}{params}) -> BitVec {{\n    const _: () = assert!(<{path} as {fr}::Foreign>::CLOCKED == {clocked}, \"the Rust type's CLOCKED does not match the module's carc_clock attribute\");\n    let _ = (&w, file, line);\n    let ctl = {fr}::eval::<{path}>(&mut k.ctx, {fr}::int_of(a0) as i32, {fr}::int_of(a1) != 0, &[{}], &mut [{}]);\n    {fr}::int_bits(ctl as i32)\n}}\n\n",
+                ins.join(", "),
+                outs.join(", ")
+            );
+        }
+    }
     Ok(s)
 }
 

@@ -492,6 +492,22 @@ pub fn compile_with_filter(
     };
     SHADOW.with(|s| *s.borrow_mut() = crate::inline_c::plan(opts));
     let (mut design, mut items) = build(opts, diag, false, false)?;
+    // foreign modules (`foreign.rs`): their generated bodies, then the compile again (the `$c` rewrite of `--inline-rust` applied on
+    // top of them)
+    let foreign = crate::foreign::plan(opts, &design);
+    if !foreign.is_empty() {
+        let mut files = crate::inline_c::rewritten(opts);
+        for (f, text) in foreign {
+            let text = if opts.flag("inline-rust") {
+                crate::inline_c::rewrite(&text).unwrap_or(text)
+            } else {
+                text
+            };
+            files.insert(f, text);
+        }
+        SHADOW.with(|s| *s.borrow_mut() = crate::hier_types::shadow_from(&files));
+        (design, items) = build(opts, diag, false, false)?;
+    }
     // slang rejects a type named through an instance (`if0.rq_t`); Verilator accepts it.
     if items.iter().any(|d| {
         d.code == diag::TypeHierarchical

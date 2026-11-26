@@ -118,6 +118,17 @@ impl CHost {
         // SAFETY: handle came from dlopen, name is NUL-terminated.
         let p = unsafe { dlsym(self.handle, c.as_ptr()) } as usize;
         if p == 0 {
+            // the reserved calls of a foreign module (`docs/design/foreign.md`) exist only in a native model
+            if let Some(r) = carc_ir::foreign::reserved(name) {
+                let path = match r {
+                    carc_ir::foreign::Reserved::New(p) | carc_ir::foreign::Reserved::Eval(p, _) => {
+                        p
+                    }
+                };
+                return Err(format!(
+                    "the foreign module of Rust type `{path}` runs only in a native model (--binary with the native generator), not in the interpreter"
+                ));
+            }
             return Err(format!("DPI import {name} not found: {}", last_error()));
         }
         self.cache.insert(name.to_string(), p);

@@ -41,6 +41,11 @@ impl Shadow {
         &self.dir
     }
 
+    /// Every rewritten command-line file and its shadow copy.
+    pub fn files(&self) -> impl Iterator<Item = (&String, &PathBuf)> {
+        self.files.iter()
+    }
+
     /// The shadow copy of command-line file `f`, if it was rewritten.
     pub fn file(&self, f: &str) -> Option<&Path> {
         self.files.get(f).map(PathBuf::as_path)

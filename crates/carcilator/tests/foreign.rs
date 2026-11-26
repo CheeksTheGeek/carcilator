@@ -77,11 +77,19 @@ fn two_state_models_see_two_state_inputs() {
 #[test]
 fn the_interpreter_refuses_a_foreign_module() {
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/foreign");
+    let tmp = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("carc-foreign-{}-interp", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
     let r = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+        .current_dir(&tmp)
         .args(["--interp", "--top-module", "t"])
         .arg(here.join("t.sv"))
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&r.stderr).into_owned() + &String::from_utf8_lossy(&r.stdout);
+    let _ = std::fs::remove_dir_all(&tmp);
     assert!(err.contains("runs only in a native model"), "{err}");
 }

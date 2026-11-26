@@ -634,6 +634,95 @@ impl Engine {
         Some(p)
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // Raw TLPs (tl.rs, TL4): no C counterpart
+    // -----------------------------------------------------------------------------------------------------------------
+
+    /// Register the TL callback of pass-through mode (`CONFIG_TL_PASSTHROUGH`). Call it after `initialise_pcie`, which
+    /// clears it.
+    pub fn register_tl_callback(&mut self, cb: crate::tl::TlCallback) {
+        self.tl_cb = Some(cb);
+    }
+
+    /// The synchronous front of `send_raw_tlp`: validate, frame, set the sequence number, CRCs and injection.
+    fn send_raw_tlp_front(&mut self, hdr: &[u32], payload: &[u32], digest: bool) -> Option<(PktId, TlpTail)> {
+        let node = self.pcie_node();
+        if self.not_initialised("SendRawTlp") {
+            return None;
+        }
+        let f = crate::tl::tlp_fields(hdr);
+        let hdr_dws = if f.fmt & 1 != 0 { 4 } else { 3 };
+        let has_data = f.fmt & 2 != 0;
+        let class = crate::tl::classify(f.fmt, f.type_);
+        let bad = if hdr.len() != hdr_dws {
+            Some("header length does not match the Fmt 4DW bit")
+        } else if class.is_none() {
+            Some("unsupported Fmt/Type")
+        } else if has_data != !payload.is_empty() {
+            Some("payload does not match the Fmt data bit")
+        } else if payload.len() > (MAX_PAYLOAD_BYTES / 4) as usize {
+            Some("payload longer than 1024 DWs")
+        } else {
+            None
+        };
+        if let Some(why) = bad {
+            crate::vprint!("SendRawTlp: {}***Error --- {} at node {}{}\n", self.fmt_err(), why, node, self.fmt_norm());
+            self.fatal();
+            return None;
+        }
+        let class = class?;
+
+        // STP, seq (filled below), header and payload DWs big-endian, ECRC placeholder (if any), LCRC placeholder, END
+        let tail = if digest { c::TAILDWDIGEST } else { c::TAILDWNODIGEST } as usize;
+        let mut d: Vec<PktData> = Vec::with_capacity(3 + 4 * (hdr.len() + payload.len()) + tail + 2);
+        d.extend_from_slice(&[STP, 0, 0]);
+        for w in hdr.iter().chain(payload) {
+            d.extend(w.to_be_bytes().iter().map(|&b| PktData::from(b)));
+        }
+        d.resize(d.len() + tail, 0);
+        d.push(END);
+        d.push(PKT_TERMINATION);
+        // TD bit (header byte 2, bit 7) set iff a digest is sent
+        let td = c::TLP_TD_BYTE_OFFSET as usize;
+        d[td] = if digest { d[td] | 0x80 } else { d[td] & !0x80 };
+
+        let p = self.pkts.alloc(Pkt { data: d, ..Default::default() });
+        let seq = self.seq;
+        set_dllp_seq(&mut self.pkts[p], seq);
+        self.tlp_crc_and_inject(p, digest);
+        self.tlp_packet_init(p);
+
+        let fc = match class {
+            crate::tl::TlpClass::Posted => FC_POST,
+            crate::tl::TlpClass::NonPosted => FC_NONPOST,
+            crate::tl::TlpClass::Completion => FC_CMPL,
+        };
+        let t = TlpTail {
+            fc,
+            wait_window: true,
+            expect_cpl: class == crate::tl::TlpClass::NonPosted,
+            data_credits: has_data,
+            completion: class == crate::tl::TlpClass::Completion,
+            delay: false,
+        };
+        Some((p, t))
+    }
+
+    /// Send an arbitrary TLP: `hdr` is the 3 or 4 header DWs exactly as given (big-endian wire order; the TD bit is set iff
+    /// `digest`), `payload` the data DWs (empty iff the header's Fmt has no data). Framing, sequence number, ECRC (if
+    /// `digest`), LCRC, error injection, credit stall and issue are those of every other TLP creator; the flow-control class
+    /// comes from the header's Fmt/Type, non-posted requests are counted as outstanding by tag. `queue` true only queues it.
+    pub async fn send_raw_tlp(&mut self, hdr: &[u32], payload: &[u32], digest: bool, queue: bool) -> Option<PktId> {
+        let (p, t) = self.send_raw_tlp_front(hdr, payload, digest)?;
+        self.tlp_issue(p, t, queue).await
+    }
+
+    /// `send_raw_tlp` with `queue = true` from inside the drain (a sequence-window or credit stall is fatal).
+    pub fn send_raw_tlp_q(&mut self, hdr: &[u32], payload: &[u32], digest: bool) -> Option<PktId> {
+        let (p, t) = self.send_raw_tlp_front(hdr, payload, digest)?;
+        self.tlp_issue_q(p, t)
+    }
+
     /// The `CreateTlpTemplate` call and its failure stop.
     fn tlp_template(&mut self, fname: &str, type_: i32, addr: u64, length: i32, digest: bool) -> Option<(PktId, usize)> {
         let mut data_p = 0usize;
@@ -2647,6 +2736,7 @@ impl Engine {
         self.outstanding_completions = 0;
         self.cpl_id = 0;
         self.vuser_cb = None;
+        self.tl_cb = None;
         self.rx_active = false;
         self.rx_data_idx = 0;
         self.rx_next_seq = 0;
@@ -2882,6 +2972,10 @@ impl Engine {
             }
 
             CONFIG_ENABLE_MEM | CONFIG_DISABLE_MEM => self.usrconf.disable_mem = b(type_ == CONFIG_DISABLE_MEM),
+
+            // Transaction-layer pass-through (tl.rs): new options, default off.
+            crate::tl::CONFIG_TL_PASSTHROUGH => self.usrconf.tl_passthrough = b(value != 0),
+            crate::tl::CONFIG_TL_FC_BY_CONSUMPTION => self.usrconf.tl_fc_by_consumption = b(value != 0),
 
             CONFIG_ENABLE_SKIPS | CONFIG_DISABLE_SKIPS => {
                 self.usrconf.disable_skips = b(type_ == CONFIG_DISABLE_SKIPS);

@@ -15286,10 +15286,17 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 list.join(", ")
             }
         );
+        // the row entries index `cx` (n + 1 counters with the sink): u16 when they fit, which halves the table the flips read (its loads
+        // were most of `xflip`'s samples on BlackParrot; `CARC_XF4_U32=1` keeps u32)
+        let xft = if n < u16::MAX as usize && std::env::var_os("CARC_XF4_U32").is_none() {
+            "u16"
+        } else {
+            "u32"
+        };
         if fan > 0 {
             let _ = writeln!(
                 code,
-                "static XF4: [[u32; {fan}]; {nbits}] = [{}];\n",
+                "static XF4: [[{xft}; {fan}]; {nbits}] = [{}];\n",
                 rows.join(", ")
             );
         }

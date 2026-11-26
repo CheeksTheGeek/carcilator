@@ -350,3 +350,24 @@ an unknown address, the read through it is X, and the X runs down the datapath u
 it known again. This is LRM X made and dropped every cycle, which Verilator two-state turns into 0. With `--x-initial 0` the upstream
 sources start known and none of it happens (section 27). It is neither stale bitmap state nor a constant: it is the dynamic cost the
 design asks for, so the lever is the price of a slow run (B in x-cost.md), not avoiding it.
+
+## 30. The four-state bodies cost what exact X costs; the flip table halved; the two-state base matches Verilator's pipeline profile
+
+Hottest four-state bodies after `xsub` (dhry, instructions per entry from the profile and the per-unit entry counts): 59-254, e.g.
+`u0_1385_s` 160 for unpacking a 582-bit struct into 12 fields (value bits, unknown bits, each field's X-present update: ~13 per field,
+2-3x the two-state move). Nothing large is wasted in them; the X overhead is the number of slow runs (~18 per evaluation) times the
+work exact X needs per run.
+
+The flip table `XF4` with u16 counter indices when the counters fit (BlackParrot: 7 573): 460 -> 230 KB. Min of 3 rounds: dhry
+124.6 -> 122.8 G (-1.5 %), cmark 100.7 -> 101.2 G (noise).
+
+Two-state build vs Verilator, dhry, `perf stat -M PipelineL2` (share of the 6 dispatch slots per cycle):
+
+| | ops dispatched | frontend starved | backend stalled | instructions | cycles |
+|---|---:|---:|---:|---:|---:|
+| carcilator `--two-state` | 51 % | 34 % | 15 % | 191.8 G | 71.7 G |
+| Verilator | 50 % | 37 % | 13 % | 246.2 G | 85.9 G |
+
+Same machine profile; the two-state base wins by issuing 20 % fewer ops. With the four-state overhead at ~50 G cycles on top of a 72 G
+base against Verilator's 85 G, BlackParrot is won only by both: fewer ops in the base (it lifts every design and every twin) and an X
+overhead brought to about a quarter of today's.

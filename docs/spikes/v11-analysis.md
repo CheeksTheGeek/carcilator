@@ -392,3 +392,9 @@ The gain is not the `rep movs` (cold-code-only leaves 2 626 of them): it is the 
 functions. The four-state model loses because its X machinery runs in training without being hot and grows. Rustc flags are
 per-build and stable Rust has no per-function `optimize` attribute, so: two-state models (`--two-state`) build with cold-code-only
 sizing; four-state models keep the default. `CARC_NO_PGSO=1` / `CARC_PGO_USE_EXTRA="<flags>"` remain for measuring.
+
+## 32. `#[cold]` on the X machinery does not carry the two-state gain to four-state (reverted)
+
+The slow sequences and four-state bodies marked `#[cold]` (LLVM treats a cold-attribute function as cold for size optimisation), with
+`-pgso-cold-code-only` and with the default: BlackParrot four-state, min of 3, cmark 100.51 -> 101.29 / 101.38 G, dhry 123.03 ->
+124.66 / 124.06 G, text 15.78 -> 16.01 / 15.80 MB. Worse both ways; not kept.

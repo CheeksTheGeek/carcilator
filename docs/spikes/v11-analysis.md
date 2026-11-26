@@ -371,3 +371,24 @@ Two-state build vs Verilator, dhry, `perf stat -M PipelineL2` (share of the 6 di
 Same machine profile; the two-state base wins by issuing 20 % fewer ops. With the four-state overhead at ~50 G cycles on top of a 72 G
 base against Verilator's 85 G, BlackParrot is won only by both: fewer ops in the base (it lifts every design and every twin) and an X
 overhead brought to about a quarter of today's.
+
+## 31. Profile-guided size optimisation sizes down benchmark-hot code; cold-code-only for two-state models
+
+Precise op sampling (AMD IBS, `ibs_op`) of the two-state model: the 23 % on `pcmpeqb`/`pmovmskb` in the cycle profile was skid; on the
+ops themselves the change-detection compares and vector moves are under 8 % of cluster ops, the rest bit-field ALU work (the design).
+But 3.4 % of cluster ops were `rep movs` (microcoded, `ex_ret_ucode_ops` 9.9 G): 72-byte copies (`[u64; 9]` assignments and snapshots)
+that LLVM inlines as moves unless the function is optimised for size. LLVM's profile-guided size optimisation sizes every function
+outside the hottest 95 % of the training counts, and the training run is `hello`, so dhry's hot clusters were sized down (2 682 `rep
+movs` in 106 functions of the two-state model).
+
+| BlackParrot, min of 3 | cmark two-state | dhry two-state | cmark four-state | dhry four-state |
+|---|---:|---:|---:|---:|
+| default | 71.06 G | 71.49 G | 100.48 G | 122.46 G |
+| `-pgso=false` | -3.4 % | -2.9 % | +1.7 % | +3.1 % |
+| `-pgso-cold-code-only=true` | **-4.3 %** | **-3.7 %** | +0.5 % | +1.2 % |
+| limb copies of 9..32-limb whole copies (pass, dropped) | -0.2 % | -0.6 % | | |
+
+The gain is not the `rep movs` (cold-code-only leaves 2 626 of them): it is the other size-for-speed choices in the sized-down hot
+functions. The four-state model loses because its X machinery runs in training without being hot and grows. Rustc flags are
+per-build and stable Rust has no per-function `optimize` attribute, so: two-state models (`--two-state`) build with cold-code-only
+sizing; four-state models keep the default. `CARC_NO_PGSO=1` / `CARC_PGO_USE_EXTRA="<flags>"` remain for measuring.

@@ -1377,6 +1377,7 @@ fn native_flow(
         return Some(0);
     }
     // the build will self-profile: an unset `CARC_TIERS` is the tiered flow (`auto`)
+    crate::selfpgo::set_two_state(!opts.flag("four-state"));
     carc_codegen_native::set_tiers_default_auto(
         opts.build
             && std::env::var_os("CARC_GEN_ONLY").is_none()

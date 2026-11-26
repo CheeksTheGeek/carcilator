@@ -62,6 +62,17 @@ pub(crate) enum Step {
     Record,
 }
 
+/// Lane v11: the model being built is two-state (`--two-state`): its profile-use build sizes only cold code for size. LLVM's default
+/// size-optimises every function outside the hottest 95 % of the training counts; the training run is `hello`, so clusters hot in the
+/// benchmark are sized down too. Cold code only: BlackParrot two-state -4.3 % cmark / -3.7 % dhry; the four-state model is +0.5 / +1.2 %
+/// (its X machinery runs in training but is not hot there and grows), so it keeps the default (docs/spikes/v11-analysis.md section 31).
+static TWO_STATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tell the profile-use build whether the model is two-state.
+pub(crate) fn set_two_state(on: bool) {
+    TWO_STATE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Step {
     /// The rustc flags of the step.
     pub(crate) fn flags(&self) -> String {
@@ -88,8 +99,22 @@ impl Step {
             ),
             Step::Record => "--cfg carc_xres -C opt-level=0".to_string(),
             Step::Use(f) => format!(
-                "-C profile-use={} -C llvm-args=-pgo-warn-missing-function=false",
-                f.display()
+                "-C profile-use={} -C llvm-args=-pgo-warn-missing-function=false{}",
+                f.display(),
+                // `CARC_NO_PGSO=1` (measuring): no profile-guided size optimisation. The training run is `hello`, so a cluster that is
+                // hot in the benchmark and cold in training is optimised for size (a 72-byte copy becomes `rep movs`)
+                if std::env::var_os("CARC_NO_PGSO").is_some() {
+                    " -C llvm-args=-pgso=false".to_string()
+                } else if TWO_STATE.load(std::sync::atomic::Ordering::Relaxed)
+                    && std::env::var_os("CARC_PGO_USE_EXTRA").is_none()
+                {
+                    " -C llvm-args=-pgso-cold-code-only=true".to_string()
+                } else {
+                    // `CARC_PGO_USE_EXTRA="<rustc flags>"` (measuring): more flags for the profile-use build
+                    std::env::var("CARC_PGO_USE_EXTRA")
+                        .map(|e| format!(" {e}"))
+                        .unwrap_or_default()
+                }
             ),
         }
     }

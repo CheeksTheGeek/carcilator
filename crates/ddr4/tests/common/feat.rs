@@ -32,6 +32,8 @@ pub enum ParMode {
     Bad,
     /// A fixed level.
     Level(bool),
+    /// PAR driven X.
+    X,
 }
 
 /// Extra pin control for one clock.
@@ -92,8 +94,9 @@ impl Harness {
     pub fn mrs_set(&mut self, mr: u32, f: impl FnOnce(u32) -> u32) -> u64 {
         let op = f(self.dev.mode_registers().op[mr as usize]);
         let c = self.tick_ex(Cmd::Mrs { mr, op }, Ex::default());
-        let n = self.dev.timings().t("tMOD").nck as u64;
-        self.until(c + n);
+        // tMOD (+ the parity latency tMOD_PAR when CA parity is, or was, on: at most PL8).
+        let n = self.dev.timings().t("tMOD").nck as u64 + 8;
+        self.until_x(c + n);
         c
     }
 
@@ -150,8 +153,13 @@ impl Harness {
             ParMode::Auto => good,
             ParMode::Bad => !good,
             ParMode::Level(l) => l,
+            ParMode::X => false,
         };
-        p.par = Bits::known(par as u32);
+        p.par = if ex.par == ParMode::X {
+            Bits::x(1)
+        } else {
+            Bits::known(par as u32)
+        };
         if let Some(o) = ex.odt {
             p.odt = o;
         }
@@ -252,6 +260,26 @@ impl Harness {
         script.push((times[n - 1] + tck - tck / 2, None));
         self.dqs_script(lane_mask, &script);
         times
+    }
+
+    /// Like [`Harness::write`], driving the correct PAR for the command when the device has CA parity enabled.
+    pub fn write_x(&mut self, c: Cmd, data: &[u32], o: &WriteOpts) -> u64 {
+        let cyc = self.dev.cycle() + 1;
+        let tr = self.rise_time(cyc);
+        let setup = self.tck - self.tck / 2;
+        let mut p = self.pins;
+        self.encode(c, &mut p);
+        let pl = self.dev.mode_registers().pl().unwrap_or(0);
+        let par = pl != 0
+            && compute_par(
+                self.cfg.width,
+                p.act_n.val & 1 == 1,
+                p.a.val,
+                p.bg.val,
+                p.ba.val,
+            );
+        self.at((tr - setup).max(self.t), |pins| pins.par = Bits::known(par as u32));
+        self.write(c, data, o)
     }
 
     /// Outputs after the CK crossing at `t` from the trace.

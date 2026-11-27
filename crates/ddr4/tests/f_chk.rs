@@ -12,28 +12,41 @@ use std::collections::BTreeSet;
 
 #[path = "f_chk/crc.rs"]
 mod crc;
+#[path = "f_chk/parity.rs"]
+mod parity;
 
 fn all_cases() -> Vec<FCase> {
     let mut v = Vec::new();
     v.extend(crc::cases());
+    v.extend(parity::cases());
     v
+}
+
+/// PL-extended forms of core rules (tMRD_PAR, tMOD_PAR, tXP_PAR): same harness, reported under the core rule.
+fn extended_cases() -> Vec<FCase> {
+    parity::extended_cases()
 }
 
 /// Feature-owned rules produced by the device and the test (file::function) that checks the waveform at its limits.
 const DEVICE_RULES: &[(Rule, &str)] = &[
     (Rule::tCRC_ALERT, "f_crc::crc_error_alert_pulse_status_and_clear"),
     (Rule::tCRC_ALERT_PW, "f_crc::crc_error_alert_pulse_status_and_clear"),
+    (Rule::tPAR_ALERT_ON, "f_parity::parity_error_flow"),
+    (Rule::tPAR_ALERT_PW, "f_parity::parity_error_flow"),
+    (Rule::tPAR_UNKNOWN, "f_parity::commands_in_the_unknown_window_are_executed"),
 ];
 
 #[test]
 fn feature_chk_every_rule() {
     run_fchk(&all_cases());
+    run_fchk(&extended_cases());
 }
 
 #[test]
 fn feature_chk_under_eval_stress() {
     set_stress(true);
     run_fchk(&all_cases());
+    run_fchk(&extended_cases());
     set_stress(false);
 }
 
@@ -46,6 +59,12 @@ fn implemented() -> BTreeSet<Rule> {
         tWTR_L_CRC_DM,
         tCRC_ALERT,
         tCRC_ALERT_PW,
+        tPAR_UNKNOWN,
+        tPAR_ALERT_ON,
+        tPAR_ALERT_PW,
+        tPAR_ALERT_RSP,
+        tCKESR_PAR,
+        tCKSRE_PAR,
     ])
 }
 

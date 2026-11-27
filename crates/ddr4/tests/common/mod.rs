@@ -133,6 +133,10 @@ pub struct InitKnobs {
     pub reset_to_cke_short: bool,
     /// Stop the clock so that only this many good periods precede the CKE-high edge.
     pub stable_periods: Option<u64>,
+    /// With `stable_periods`: shorten the last period before the CKE-high edge by this many ps.
+    pub stable_last_shave_ps: u64,
+    /// RESET_n released exactly `reset_to_cke_ps` before the CKE-high edge (the default leaves a clock of slack).
+    pub reset_to_cke_exact: bool,
     /// First MRS at CKE high + tXPR + delta.
     pub txpr_delta: i64,
     pub order: Option<[u32; 7]>,
@@ -546,6 +550,8 @@ impl Harness {
         }
         if k.reset_to_cke_short {
             release = self.rise_time(cke_cycle) - need + 1;
+        } else if k.reset_to_cke_exact {
+            release = self.rise_time(cke_cycle) - need;
         }
         if let Some(d) = k.cke_low_before_reset {
             let t = self.clock_to(release - d);
@@ -557,7 +563,13 @@ impl Harness {
         if let Some(n) = k.stable_periods {
             self.until(cke_cycle - n);
             self.stop_clock(3 * self.tck);
-            self.des(n);
+            if k.stable_last_shave_ps > 0 {
+                self.des(n - 1);
+                self.shape_override = Some((self.tck - k.stable_last_shave_ps, self.tck / 2));
+                self.tick(Cmd::Des);
+            } else {
+                self.des(n);
+            }
         } else {
             self.until(cke_cycle);
         }

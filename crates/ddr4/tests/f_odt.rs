@@ -292,6 +292,27 @@ fn asynchronous_odt_with_the_dll_off() {
     );
 }
 
+/// tAONAS is the turn-on window: it applies when the termination was off (RTT_PARK disabled), where the PARK -> NOM
+/// change of `asynchronous_odt_with_the_dll_off` is classified as a change of an already terminated pin.
+#[test]
+fn asynchronous_turn_on_from_hi_z_uses_taonas() {
+    let mut h = odt_h(Width::X8, 2, 0, 0, &MrSetup::default());
+    h.mrs_set(1, |op| op & !1); // DLL off
+    let tm = h.dev.timings().clone();
+    let c = h.dev.cycle() + 1;
+    let t = h.rise_time(c);
+    h.tick_ex(Cmd::Des, Ex::odt(true));
+    let s = st(&h);
+    assert_eq!((s.dqs[0], s.cause), (NOM, OdtCause::Nom));
+    let tr = s.transition.unwrap();
+    assert_eq!(tr.since_ps, t);
+    assert_eq!(tr.earliest_ps - t, tm.t("tAONAS").ps as u64);
+    assert_eq!(
+        tr.latest_ps - t,
+        ddr4::features::max_time(&tm, "tAONAS").unwrap().ps as u64
+    );
+}
+
 #[test]
 fn write_leveling_terminates_dqs_only() {
     // Table 39: ODT high with RTT_NOM -> DQS on, DQ off; ODT low with RTT_PARK -> DQS on, DQ off.

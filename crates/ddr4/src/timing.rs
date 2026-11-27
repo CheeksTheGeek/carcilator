@@ -173,6 +173,9 @@ pub struct Timings {
     /// One entry per parameter name present in the column (variant-selected: page size, density, tRFC option,
     /// temperature).
     pub params: Vec<Param>,
+    /// Mutation hook (feature `mutation`): the mutated copy of one row, as the device's checker sees it.
+    #[cfg(feature = "mutation")]
+    mutated: Option<(Param, bool, i64, i64)>,
 }
 
 fn variant_ok(v: Variant, cfg: &Config) -> bool {
@@ -216,6 +219,8 @@ impl Timings {
             column,
             core: Core::default(),
             params: Vec::new(),
+            #[cfg(feature = "mutation")]
+            mutated: None,
         };
         for r in &rows {
             t.params.push(Param {
@@ -388,9 +393,102 @@ impl Timings {
         }
     }
 
+    /// [`Timings::resolve`] for the device's own checks: identical, except that with the `mutation` feature and a
+    /// `DDR4_MUTATE` environment variable one limit is offset (see `crate::mutation`).
+    pub fn resolve_checker(cfg: &Config) -> Timings {
+        #[allow(unused_mut)]
+        let mut t = Timings::resolve(cfg);
+        #[cfg(feature = "mutation")]
+        t.apply_mutation();
+        t
+    }
+
+    #[cfg(feature = "mutation")]
+    fn apply_mutation(&mut self) {
+        let Some(s) = crate::mutation::spec() else {
+            return;
+        };
+        let tck = self.tck_ps;
+        let d = s.delta;
+        match s.kind.as_str() {
+            "core" => {
+                let c = &mut self.core;
+                let f = match s.name.as_str() {
+                    "taa" => &mut c.taa,
+                    "trcd" => &mut c.trcd,
+                    "trp" => &mut c.trp,
+                    "tras" => &mut c.tras,
+                    "tras_max" => &mut c.tras_max,
+                    "trc" => &mut c.trc,
+                    n => panic!("unknown core timing {n}"),
+                };
+                f.nck += d;
+                f.ps += d;
+                crate::mutation::hit();
+            }
+            "param" | "paramk" => {
+                // `param`: 1 ps / 1 nCK; `paramk`: whole clocks.
+                let k = s.kind == "paramk";
+                let (dn, dps, dmicro) = if k {
+                    (d, d * tck, d * 1_000_000)
+                } else {
+                    (d, d, d * ((1_000_000 + tck - 1) / tck))
+                };
+                let Some(p) = self.params.iter().find(|p| p.name == s.name).copied() else {
+                    return;
+                };
+                let cur = if s.max { p.max } else { p.min };
+                if matches!(cur, Value::Missing(_)) {
+                    return;
+                }
+                crate::mutation::hit();
+                let bump = |v: Value| match v {
+                    Value::Time(t) => Value::Time(Time {
+                        nck: t.nck + dn,
+                        ps: t.ps + dps,
+                    }),
+                    Value::Frac { micro: x } => Value::Frac { micro: x + dmicro },
+                    Value::Exclusive(x) => Value::Exclusive(x + dps),
+                    other => other,
+                };
+                let mut m = p;
+                if s.max {
+                    m.max = bump(p.max);
+                } else {
+                    m.min = bump(p.min);
+                }
+                let (fn_, fp) = if matches!(cur, Value::Formula(_)) {
+                    (dn, dps)
+                } else {
+                    (0, 0)
+                };
+                self.mutated = Some((m, s.max, fn_, fp));
+            }
+            _ => {}
+        }
+    }
+
     /// The parameter named `name` (as printed, e.g. "tRRD_S", "tRFC1(min)").
     pub fn param(&self, name: &str) -> Option<&Param> {
+        #[cfg(feature = "mutation")]
+        if let Some((m, _, _, _)) = &self.mutated
+            && m.name == name
+        {
+            return Some(m);
+        }
+        self.param_raw(name)
+    }
+
+    fn param_raw(&self, name: &str) -> Option<&Param> {
         self.params.iter().find(|p| p.name == name)
+    }
+
+    /// Un-mutated `t` (formulas inside `eval` must not see a mutated leaf).
+    fn t_raw(&self, name: &str) -> Time {
+        match self.param_raw(name).map(|p| p.min) {
+            Some(Value::Time(t)) => t,
+            other => panic!("timing {name} is not a resolved time: {other:?}"),
+        }
     }
 
     /// The minimum of a time parameter; panics when the row is absent or not a time (a table bug caught by the KATs).
@@ -418,9 +516,11 @@ impl Timings {
         let n = |x: i64| Time::from_nck(x, tck);
         Some(match f {
             Formula::WlPlusBurstPlusWrPlus1 { burst } => n(lat.wl() + burst as i64 + lat.wr + 1),
-            Formula::WlPlusBurstPlusTwr { burst } => n(lat.wl() + burst as i64 + self.t("tWR").nck),
-            Formula::TmodPlusAlPlusPl => self.t("tMOD").plus_nck(lat.al + lat.pl, tck),
-            Formula::TckePlus1PlusPl => self.t("tCKE").plus_nck(1 + lat.pl, tck),
+            Formula::WlPlusBurstPlusTwr { burst } => {
+                n(lat.wl() + burst as i64 + self.t_raw("tWR").nck)
+            }
+            Formula::TmodPlusAlPlusPl => self.t_raw("tMOD").plus_nck(lat.al + lat.pl, tck),
+            Formula::TckePlus1PlusPl => self.t_raw("tCKE").plus_nck(1 + lat.pl, tck),
             Formula::RlPlus4Plus1 => n(lat.rl() + 4 + 1),
             Formula::ProgrammedWrPlusNrp => n(lat.wr + self.core.trp.nck),
             Formula::Pl => n(lat.pl),
@@ -440,9 +540,20 @@ impl Timings {
     pub fn t_lat(&self, name: &str, lat: &Latency) -> Time {
         match self.param(name).map(|p| p.min) {
             Some(Value::Time(t)) => t,
-            Some(Value::Formula(f)) => self
-                .eval(f, lat)
-                .unwrap_or_else(|| panic!("{name}: formula not evaluable")),
+            Some(Value::Formula(f)) => {
+                #[allow(unused_mut)]
+                let mut v = self
+                    .eval(f, lat)
+                    .unwrap_or_else(|| panic!("{name}: formula not evaluable"));
+                #[cfg(feature = "mutation")]
+                if let Some((m, false, dn, dp)) = &self.mutated
+                    && m.name == name
+                {
+                    v.nck += dn;
+                    v.ps += dp;
+                }
+                v
+            }
             other => panic!("timing {name} unresolved: {other:?}"),
         }
     }

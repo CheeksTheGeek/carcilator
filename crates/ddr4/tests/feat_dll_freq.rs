@@ -183,12 +183,44 @@ fn chk_dll_rules() {
     run_cases_both(dll_cases);
 }
 
+/// The upper bound of tCK(DLL_OFF) (20 ns) to the ps; `dll_cases` pins the lower one (8 ns).
+#[test]
+fn dll_off_clock_period_max_is_pinned() {
+    let run = |bad: bool| {
+        let mut h = dll_off_flow(20_000 + bad as u32, false);
+        h.des(4);
+        h
+    };
+    run(false).assert_clean();
+    let h = run(true);
+    assert_eq!(
+        h.rules(),
+        [Rule::tCK_DLL_OFF].into_iter().collect(),
+        "{}",
+        h.fmt_viol()
+    );
+}
+
 #[test]
 fn chk_dll_rules_are_covered() {
     assert_covers(&dll_cases(), &[Rule::tCK_DLL_OFF, Rule::dll_off]);
 }
 
 // ------------------------------------------------------------------------------------------------ frequency change
+
+/// The new clock is accepted once it has been stable for tCKSRX = 10 ns (5 tCK minimum): 16 clocks at 625 ps, not 15.
+#[test]
+fn frequency_change_needs_tcksrx_of_stable_clock() {
+    for (good, accepted) in [(16u64, true), (15, false)] {
+        let mut h = featured(Width::X8, Density::Gb8, "DDR4-3200AA", 938);
+        h.init(&MrSetup::default());
+        h.assert_clean();
+        let s = sre(&mut h);
+        h.until(s + nck(&h, "tCKESR") + 4);
+        change_clock_and_exit(&mut h, s, 625, good);
+        assert_eq!(h.dev.tck_ps() == 625, accepted, "{good} good clocks");
+    }
+}
 
 /// DDR4-3200AA initialized at 938 ps (DDR4-2133 timing), self refresh, clock to 625 ps, SRX, MR updates.
 fn freq_flow(update: bool, pl: bool, outside_sr: bool) -> Harness {

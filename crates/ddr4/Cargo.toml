@@ -8,3 +8,8 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/ddr4/mutate.sh): offsets one named limit of the checker by +-1 nCK/ps
+# when DDR4_MUTATE names it. Off by default; never enable it in a normal build.
+mutation = []

@@ -257,6 +257,28 @@ pub fn install(dev: &mut Device) {
     add_device_features(dev);
 }
 
+/// A literal limit of a feature check; with the `mutation` feature `DDR4_MUTATE=lit:<key>:<n>` offsets it by `n`.
+#[inline(always)]
+pub(crate) fn lit(_key: &str, v: u64) -> u64 {
+    #[cfg(feature = "mutation")]
+    {
+        (v as i64 + crate::mutation::lit_delta(_key)).max(0) as u64
+    }
+    #[cfg(not(feature = "mutation"))]
+    v
+}
+
+/// The `mutation` offset of the literal limit `key` as a signed clock count (0 without the feature).
+#[inline(always)]
+pub(crate) fn lit_i(_key: &str) -> i64 {
+    #[cfg(feature = "mutation")]
+    {
+        crate::mutation::lit_delta(_key)
+    }
+    #[cfg(not(feature = "mutation"))]
+    0
+}
+
 /// A resolved `timing.toml` minimum as a [`Time`], `None` when the row is absent in the grade's column or blank
 /// (tGEAR_setup/tGEAR_hold at DDR4-2933, rows that exist only from DDR4-2666 up).
 pub(crate) fn tmin(t: &Timings, name: &str) -> Option<Time> {
@@ -265,10 +287,18 @@ pub(crate) fn tmin(t: &Timings, name: &str) -> Option<Time> {
 
 /// Like [`tmin`] with a fallback in clocks.
 pub(crate) fn tmin_or(t: &Timings, name: &str, nck: i64) -> Time {
-    tmin(t, name).unwrap_or(Time {
+    #[allow(unused_mut)]
+    let mut v = tmin(t, name).unwrap_or(Time {
         nck,
         ps: nck * t.tck_ps,
-    })
+    });
+    #[cfg(feature = "mutation")]
+    {
+        let d = crate::mutation::lit_delta(name);
+        v.nck += d;
+        v.ps += d * t.tck_ps;
+    }
+    v
 }
 
 /// Implement the `Feature::as_any` pair for a concrete feature (state access through `Device::feature`).

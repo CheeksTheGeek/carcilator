@@ -62,6 +62,7 @@ impl Feature for Cal {
     fn name(&self) -> &'static str {
         "cal"
     }
+    crate::features::feature_any!();
 
     fn on_frame(&mut self, ctx: &mut Ctx, frame: &mut CaFrame) -> FrameAction {
         let cal = ctx.mr.cal().unwrap_or(0) as u64;

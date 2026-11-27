@@ -8,13 +8,20 @@ use crate::common::*;
 use ddr4::{Config, Density, Options, Rule, Width};
 use std::collections::BTreeSet;
 
+/// This feature set only (re-timers and device features); `ddr4::features::install` adds the CRC / parity / MPR /
+/// write-leveling / VrefDQ / PDA / ODT set as well.
+pub fn add_mine(dev: &mut ddr4::Device) {
+    ddr4::features::add_retimers(dev);
+    ddr4::features::add_device_features(dev);
+}
+
 pub type Case = (Rule, &'static [Rule], Box<dyn Fn(bool) -> Harness>);
 
 /// A harness at `bin`/`tck` with the device features installed (not initialized).
 pub fn featured(width: Width, density: Density, bin: &str, tck: u32) -> Harness {
     let opts = Options::fast_init(20_000, 20_000);
     let mut h = Harness::new(Config::with_options(width, density, bin, tck, opts).unwrap());
-    ddr4::features::install(&mut h.dev);
+    add_mine(&mut h.dev);
     h
 }
 
@@ -27,7 +34,7 @@ pub fn featured_opts(
     opts: Options,
 ) -> Harness {
     let mut h = Harness::new(Config::with_options(width, density, bin, tck, opts).unwrap());
-    ddr4::features::install(&mut h.dev);
+    add_mine(&mut h.dev);
     h
 }
 

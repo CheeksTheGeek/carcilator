@@ -48,7 +48,7 @@ fn sync_pulse(h: &mut Harness, at: u64, setup: u64, hold: u64) -> u64 {
 /// Advance to an edge sampled in 2N mode (same parity as the sync pulse), then issue `c` on it and keep CS_n low
 /// for the second clock of the 1/4-rate command.
 fn cmd2n(h: &mut Harness, sync: u64, c: Cmd) -> u64 {
-    while (h.dev.cycle() + 1 - sync) % 2 != 0 {
+    while !(h.dev.cycle() + 1 - sync).is_multiple_of(2) {
         h.tick(Cmd::Des);
     }
     let e = h.tick(c);

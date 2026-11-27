@@ -33,6 +33,7 @@ impl Feature for ReadPreambleTraining {
     fn name(&self) -> &'static str {
         "read_preamble_training"
     }
+    crate::features::feature_any!();
 
     fn on_mrs(&mut self, ctx: &mut Ctx, mr: u32, old: u32, new: u32) {
         let rpt = |op: u32| (op >> 10) & 1 == 1;

@@ -408,6 +408,7 @@ impl Feature for Ppr {
     fn name(&self) -> &'static str {
         "ppr"
     }
+    crate::features::feature_any!();
 
     fn on_mrs(&mut self, ctx: &mut Ctx, mr: u32, old: u32, new: u32) {
         if mr == 0 {

@@ -29,6 +29,7 @@ impl Feature for Tdqs {
     fn name(&self) -> &'static str {
         "tdqs"
     }
+    crate::features::feature_any!();
 
     fn on_read_burst(&mut self, ctx: &mut Ctx, burst: &mut ReadBurst) {
         if !enabled(ctx) || !burst.drive_dbi {

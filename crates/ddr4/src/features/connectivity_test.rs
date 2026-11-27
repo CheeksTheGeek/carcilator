@@ -166,6 +166,7 @@ impl Feature for ConnectivityTest {
     fn name(&self) -> &'static str {
         "connectivity_test"
     }
+    crate::features::feature_any!();
 
     fn on_frame(&mut self, ctx: &mut Ctx, frame: &mut CaFrame) -> FrameAction {
         if self.ten {

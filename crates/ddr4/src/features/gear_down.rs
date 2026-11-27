@@ -211,6 +211,7 @@ impl Feature for GearDown {
     fn name(&self) -> &'static str {
         "gear_down"
     }
+    crate::features::feature_any!();
 
     fn on_frame(&mut self, ctx: &mut Ctx, frame: &mut CaFrame) -> FrameAction {
         let c = frame.cycle;
@@ -260,7 +261,7 @@ impl Feature for GearDown {
                                 format!("sync pulse {d} nCK after the gear-down MRS < tSYNC_GEAR {} nCK", tsync.nck),
                             );
                         }
-                        if d % 2 != 0 {
+                        if !d.is_multiple_of(2) {
                             ctx.report(
                                 Rule::tSYNC_GEAR,
                                 Some("NOP"),
@@ -286,7 +287,7 @@ impl Feature for GearDown {
                 }
             }
             Mode::TwoN { sync } => {
-                if (c - sync) % 2 != 0 {
+                if !(c - sync).is_multiple_of(2) {
                     // Odd phase: CS_n, CKE and ODT are not sampled.
                     frame.cs_n = Bits::bit(true);
                     if let Some(k) = self.last_cke {

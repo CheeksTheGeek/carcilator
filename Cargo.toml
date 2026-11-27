@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ddr4", "crates/pcievhost", "crates/pcievhost-cref", "crates/pcievhost-scenarios", "crates/pcie4-axis", "crates/vfio-user"]
+members = ["crates/amba", "crates/ddr4", "crates/pcievhost", "crates/pcievhost-cref", "crates/pcievhost-scenarios", "crates/pcie4-axis", "crates/vfio-user"]
 
 [workspace.package]
 edition = "2024"

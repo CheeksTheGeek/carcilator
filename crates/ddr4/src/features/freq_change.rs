@@ -85,6 +85,7 @@ impl Feature for FreqChange {
     fn name(&self) -> &'static str {
         "freq_change"
     }
+    crate::features::feature_any!();
 
     fn on_edge(&mut self, ctx: &mut Ctx, rising: bool) {
         if !rising {

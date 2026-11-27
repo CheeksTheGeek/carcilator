@@ -5,8 +5,7 @@
 mod common;
 mod featutil;
 use common::*;
-use ddr4::features::gear_down::{GearDown, Mode};
-use ddr4::{Addr, Bits, Density, Rule, Width, mr};
+use ddr4::{Addr, Bits, Rule, mr};
 use featutil::*;
 
 // ------------------------------------------------------------------------------------------------ CAL helpers

@@ -44,6 +44,7 @@ impl Feature for Equalization {
     fn name(&self) -> &'static str {
         "equalization"
     }
+    crate::features::feature_any!();
 
     fn on_mrs(&mut self, _ctx: &mut Ctx, mr: u32, _old: u32, new: u32) {
         if mr == 1 {

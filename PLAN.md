@@ -24,7 +24,7 @@ to its end:
 | LPDDR | LPDDR2 - LPDDR6 | as DDR |
 | GDDR | GDDR, GDDR2 ... GDDR7, GDDR7X/8 as published | as DDR |
 | HBM | HBM, HBM2, HBM2E, HBM3, HBM3E, HBM4 | channel / pseudo-channel pins, DFI-like, AXI-port controllers |
-| later | CXL.io/.mem/.cache, USB 2/3/4, Ethernet MAC/PCS (10G-800G), AXI/AHB/APB/ACE/CHI, I2C/SPI/UART/JTAG, MIPI, UCIe | per family |
+| later | CXL.io/.mem/.cache, USB 2/3/4, Ethernet MAC/PCS (10G-800G), AXI/AHB/APB/ACE/CHI (AXI3/4/4-Lite/5 + AXI4-Stream done: `crates/amba`, `crates/amba-carc`, `docs/ref/axi/`; AHB/APB/ACE/CHI open), I2C/SPI/UART/JTAG, MIPI, UCIe | per family |
 
 ## 3. Architecture decisions
 

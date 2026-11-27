@@ -96,13 +96,15 @@ fn read_preamble_training_drives_dqs_after_the_mrs() {
     mpr_on(&mut h);
     let c = mrs_with(&h, 4, |op| op | 1 << 10);
     let m = h.tick(c);
-    let t_mrs = h.rise_time(m);
+    let _ = m;
+    let t_mrs = h.t - h.tck / 2;
     assert_eq!(h.dev.outputs().dqs_oe, 0);
     let mut start = None;
     for _ in 0..(nck(&h, "tMOD") + 10) {
         let e = h.tick(Cmd::Des);
         if start.is_none() && h.dev.outputs().dqs_oe != 0 {
-            start = Some(h.rise_time(e));
+            let _ = e;
+            start = Some(h.t - h.tck / 2);
         }
     }
     let t = start.expect("DQS is driven");

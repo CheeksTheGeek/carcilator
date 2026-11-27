@@ -106,6 +106,7 @@ impl Feature for Temperature {
     fn name(&self) -> &'static str {
         "temperature"
     }
+    crate::features::feature_any!();
 
     fn on_edge(&mut self, ctx: &mut Ctx, rising: bool) {
         if rising && !self.in_sr {

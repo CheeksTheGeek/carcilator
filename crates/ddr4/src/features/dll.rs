@@ -45,6 +45,7 @@ impl Feature for Dll {
     fn name(&self) -> &'static str {
         "dll"
     }
+    crate::features::feature_any!();
 
     fn on_mrs(&mut self, ctx: &mut Ctx, mr: u32, old: u32, new: u32) {
         match mr {

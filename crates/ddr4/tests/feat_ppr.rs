@@ -137,7 +137,7 @@ fn run(h: &mut Harness, f: &Flow) -> u64 {
         bc4: Some(false),
     };
     let w = h.write(cmd, &f.data, &WriteOpts::default());
-    let wl = h.dev.latency().wl() as i64;
+    let wl = h.dev.latency().wl();
     let tpgm = f.tpgm_cycles.unwrap_or(if f.hard {
         6000
     } else {

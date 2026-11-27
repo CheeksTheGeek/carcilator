@@ -2,6 +2,8 @@
 //! Connectivity test mode (§4.30): the min-term equations on every width, TEN / CS_n gating, tCT_Enable,
 //! the reset requirement after the mode and the CHK cases of its rules.
 
+#![allow(clippy::field_reassign_with_default, clippy::assertions_on_constants)]
+
 mod common;
 mod featutil;
 use common::*;

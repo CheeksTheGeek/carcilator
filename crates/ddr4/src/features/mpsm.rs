@@ -111,6 +111,7 @@ impl Feature for Mpsm {
     fn name(&self) -> &'static str {
         "mpsm"
     }
+    crate::features::feature_any!();
 
     fn on_edge(&mut self, ctx: &mut Ctx, rising: bool) {
         if !rising {
@@ -268,20 +269,20 @@ impl Feature for Mpsm {
         if p.cs_n != prev.cs_n {
             self.cs_level = cs_now;
             self.cs_since = t;
-            if cs_prev == Some(false) && cs_now == Some(true) {
-                if let State::Exiting { cke_t } = self.state {
-                    if self.cs_high_t.is_none() {
-                        self.cs_high_t = Some(t);
-                        let low = t - cke_t;
-                        if low < TMPX_LH_MIN_PS {
-                            ctx.report(
-                                Rule::tMPX_LH,
-                                None,
-                                None,
-                                format!("CS_n held low {low} ps after the exit CKE edge < tMPX_LH(min) 12 ns"),
-                            );
-                        }
-                    }
+            if cs_prev == Some(false)
+                && cs_now == Some(true)
+                && let State::Exiting { cke_t } = self.state
+                && self.cs_high_t.is_none()
+            {
+                self.cs_high_t = Some(t);
+                let low = t - cke_t;
+                if low < TMPX_LH_MIN_PS {
+                    ctx.report(
+                        Rule::tMPX_LH,
+                        None,
+                        None,
+                        format!("CS_n held low {low} ps after the exit CKE edge < tMPX_LH(min) 12 ns"),
+                    );
                 }
             }
             if cs_now == Some(false)

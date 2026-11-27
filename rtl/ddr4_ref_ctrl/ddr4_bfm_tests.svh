@@ -262,36 +262,52 @@
   endtask
 
   // ---------------------------------------------------------------- T4: MPR read-capture training (per lane delay)
+  // one sweep of the capture delay over a tCK with MPR page 0 location 0 in the format selected by MR3 (the caller): bit s of sw_ok[lane] is set
+  // when every beat of every DQ of the lane equals ex[beat] at delay s * step
+  logic [31:0] sw_ok [0:7];
+  task automatic train_sweep(input logic [7:0] ex [0:7], input int ns, input int step);
+    int ncap;
+    logic [31:0] m;
+    for (int l = 0; l < 8; l++) sw_ok[l] = 32'h0;
+    for (int s = 0; s < ns; s++) begin
+      for (int l = 0; l < 8; l++) cap_dly[l] = s * step;
+      mpr_read_loc(0, ncap);
+      for (int l = 0; l < 8; l++) begin
+        m = sw_ok[l];
+        if (cap_n[l] == 8 &&
+            cap_q[l][0] === ex[0] && cap_q[l][1] === ex[1] && cap_q[l][2] === ex[2] && cap_q[l][3] === ex[3] &&
+            cap_q[l][4] === ex[4] && cap_q[l][5] === ex[5] && cap_q[l][6] === ex[6] && cap_q[l][7] === ex[7]) m[s] = 1'b1;
+        sw_ok[l] = m;
+      end
+    end
+  endtask
+
   task automatic t_read_training();
     localparam int NS = 32;
     int step;
-    bit ok0 [0:7][0:NS-1];
-    bit ok2 [0:7][0:NS-1];
-    int ncap, n0, n2;
-    int best_len, best_lo, len, lo;
+    logic [31:0] ok0 [0:7];
+    logic [31:0] ok2 [0:7];
+    logic [7:0] ex_ser [0:7];
+    logic [7:0] ex_stg [0:7];
+    int best_len, best_lo, len, lo, n0, n2;
     logic [7:0] pg0 [0:3];
-    logic [7:0] ex_tab [0:1][0:7];          // expected lane byte per format (0 serial, 1 staggered) and UI
     begin_test(4, "read_capture_training");
     mr_defaults();
     fresh(1);
     step = tck / NS;
     pg0[0] = 8'h55; pg0[1] = 8'h33; pg0[2] = 8'h0f; pg0[3] = 8'h00;
-    for (int i = 0; i < 8; i++) begin ex_tab[0][i] = mpr_exp(0, 0, i, pg0); ex_tab[1][i] = mpr_exp(2, 0, i, pg0); end
-    // MPR page 0, location 0 in two formats: serial (0x55: UI0..7 = 0 1 0 1 0 1 0 1 on every DQ) and staggered (DQ0..3 = MPR0..MPR3,
-    // repeated on DQ4..7): a delay passes only when every beat of every DQ of the lane is right in both formats
-    for (int fmt = 0; fmt <= 2; fmt += 2) begin
-      mrs(3, (mrs_cur[3] & ~(18'h3 << 11)) | 18'h4 | (fmt << 11));
-      for (int s = 0; s < NS; s++) begin
-        for (int l = 0; l < 8; l++) cap_dly[l] = s * step;
-        mpr_read_loc(0, ncap);
-        for (int l = 0; l < 8; l++) begin
-          bit good;
-          good = (cap_n[l] == 8);
-          for (int i = 0; i < 8; i++) if (cap_q[l][i] !== ex_tab[fmt / 2][i]) good = 0;
-          if (fmt == 0) ok0[l][s] = good; else ok2[l][s] = good;
-        end
-      end
+    // expected lane byte per UI: serial = the bit of MPR0 on every DQ; staggered = DQk carries MPR((0 + k) mod 4) (repeated on DQ4..7), spec Tables 46-54
+    for (int i = 0; i < 8; i++) begin
+      ex_ser[i] = {8{pg0[0][7 - i]}};
+      for (int k = 0; k < 8; k++) ex_stg[i][k] = pg0[k % 4][7 - i];
     end
+    // MPR page 0, location 0 in two formats; a delay passes only when every beat of every DQ of the lane is right in both formats
+    mrs(3, (mrs_cur[3] & ~(18'h3 << 11)) | 18'h4);
+    train_sweep(ex_ser, NS, step);
+    for (int l = 0; l < 8; l++) ok0[l] = sw_ok[l];
+    mrs(3, (mrs_cur[3] & ~(18'h3 << 11)) | 18'h4 | (18'h2 << 11));
+    train_sweep(ex_stg, NS, step);
+    for (int l = 0; l < 8; l++) ok2[l] = sw_ok[l];
     for (int l = 0; l < 8; l++) begin
       best_len = 0; best_lo = 0; len = 0; lo = 0;
       n0 = 0; n2 = 0;
@@ -304,7 +320,7 @@
           if (len > best_len) begin best_len = len; best_lo = lo; end
         end else len = 0;
       end
-      chk(best_len >= NS / 4, $sformatf("rd train lane %0d: passing window only %0d steps (serial %0d, staggered %0d)", l, best_len, n0, n2));
+      chk(best_len >= NS / 4, $sformatf("rd train lane %0d: passing window only %0d steps (serial %0d, staggered %0d; staggered beats %h %h %h %h)", l, best_len, n0, n2, ex_stg[0], ex_stg[1], ex_stg[2], ex_stg[3]));
       cap_dly[l] = (best_lo + (best_len - 1) / 2) * step + step / 2;
       $display("DDR4 BFM rd train lane %0d: window steps %0d..%0d (step %0d ps), delay %0d ps (DQ trails DQS by %0d ps)",
                l, best_lo, best_lo + best_len - 1, step, cap_dly[l], dqsq_of_lane(l));

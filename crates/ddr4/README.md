@@ -36,7 +36,7 @@ the model.
 |---|---|
 | `Config { width, density, bin, tck_ps, options }` | `Config::new(width, density, "DDR4-3200AA", tck_ps)`; `with_options`; `bin_tck_ps(bin)`; `geometry()` (bank groups, rows, columns per §2.8 Tables 4-7); `ac_column()`. Errors: unknown bin, clock faster than 3200, clock not an operating point of the bin. |
 | `Options` | `check: CheckMode` (`Report` default, `Strict` = record the first violation in `Device::fatal()` for `+DDR4_STRICT`, `Panic` for Rust tests); `uninit: Uninit` (`X` default, `Zero`, `Pattern(u16)`); `trfc_option` (16 Gb tRFC default/optional-1/optional-2, note 51); `hot` (85-95 C: tREFI halved); `optional_bin_values` (parenthesised tAA/tRCD/tRP/tRC and optional CLs, §10.1 notes 5/13); `read_dbi_cl: ReadDbiCl` (`ProgrammedDbiCl` default / `DeviceAddsTdbi`, see Resolved ambiguities 2); the initialization waits `reset_power_up_ps` (200 us), `reset_pulse_ps` (tPW_RESET 1 us), `reset_to_cke_ps` (500 us), `cke_low_before_reset_ps` (10 ns). `Options::fast_init(reset, cke)` shortens the waits for simulation (the checks then use the shortened values). |
-| `Timings` | `Timings::resolve(&cfg)`: every `timing.toml` row of the AC column, variant-selected (page size by width, density, tRFC option, temperature). `t(name) -> Time { nck, ps }` (§13.5 integer rounding), `frac(name) -> (min, max)` in millionths of tCK for tCK/UI-relative rows, `param(name)` for the raw `Value`s (`Time`, `Frac`, `Formula`, `Exclusive`, `Missing(NoLimit/Na/Blank/SeeNote)`), `core` (speed-bin tAA/tRCD/tRP/tRAS/tRAS(max)/tRC), `trfc(mode)`, `trefi(mode)`, `eval(formula, &Latency)` / `t_lat(name, &Latency)` for MR-dependent rows (tDAL, tWRPDEN, tWRAPDEN, tRDPDEN, tWR_MPR, tCKESR_PAR, PL, ...). `timing::nck_13_5(ps, tck)` is the rounding rule. |
+| `Timings` | `Timings::resolve(&cfg)`: every `timing.toml` row of the AC column, variant-selected (page size by width, density, tRFC option, temperature). `t(name) -> Time { nck, ps }` (§13.5 integer rounding; `param(name)` is a hash lookup), `hot: Hot` (the rows the device core reads per edge / command / pin change, resolved once at `resolve`: no name lookup on the hot path), `frac(name) -> (min, max)` in millionths of tCK for tCK/UI-relative rows, `param(name)` for the raw `Value`s (`Time`, `Frac`, `Formula`, `Exclusive`, `Missing(NoLimit/Na/Blank/SeeNote)`), `core` (speed-bin tAA/tRCD/tRP/tRAS/tRAS(max)/tRC), `trfc(mode)`, `trefi(mode)`, `eval(formula, &Latency)` / `t_lat(name, &Latency)` for MR-dependent rows (tDAL, tWRPDEN, tWRAPDEN, tRDPDEN, tWR_MPR, tCKESR_PAR, PL, ...). `timing::nck_13_5(ps, tck)` is the rounding rule. |
 | `Latency` | `cl, cwl, al, pl, tdbi, wr, rtp, rpre, wpre`; `rl() = AL + CL + PL + tDBI`, `wl() = AL + CWL + PL`. `Device::latency()`. |
 | `speedbin` | `cl_row(cfg, cl)`, `cl_dbi_row(cfg, cl)`, `cl_legal(cfg, cl, read_dbi)`, `legal_cls(cfg)`, `legal_cls_dbi(cfg)`, `legal_cwls(cfg, wpre2)`, `tdbi(cfg, cl)`, `in_band`. |
 | `Device` | `new(cfg)`, `eval(t_ps, &PinsIn) -> PinsOut`, `outputs()`, `violations()`, `take_violations()`, `fatal()`, `bank_state(bg, ba) -> BankState`, `rank_state() -> RankState`, `mode_registers()`, `latency()`, `timings()`, `config()`, `memory()` / `memory_mut()` (backdoor), `refresh_debt_ps()`, `cycle()`, `add_feature(Box<dyn Feature>)`. `Device: Clone` (snapshots, e.g. one post-initialization state per test). |
@@ -259,11 +259,15 @@ bits (no encoding in the spec), asynchronous ODT in DLL-off (ODT set).
 * The read/write preamble shapes (Figs 75/79: differential high, then low for the last half clock) are verified only
   between this crate's harness and device, not against an independent controller (E2E/LiteDRAM will).
 * The read-DBI CL reading (Resolved ambiguities 2) should be confirmed against a vendor datasheet or LiteDRAM.
-* 3DS (C2:C0, chip ID) is sampled into `CaFrame.c` and otherwise ignored (DD6 "later step").
+* 3DS (C2:C0, chip ID) is sampled into `CaFrame.c` and otherwise ignored (DD6 "later step"): the device is a monolithic die, so no 2H stack
+  is built in the E2E (`gen_shell.py --3ds` emits the pins, nothing in the model decodes them).
 * MR6 tCCD_L lower than the AC value is MR(tCCD_L); the checker always uses the AC-table tCCD_L.
 * Temperature is a configuration option (`Options::hot`), not derived from MR2 LP ASR or MR4 TCR.
 * Self-refresh-exit extra REF and FGR "recommended" SR-entry counts (§4.9.5) are not checked beyond SRX(extra REF).
-* Performance of `eval` is not yet measured or tuned.
+* Performance: `Timings::hot` (the rows read per clock edge, command and pin change) and a hash index for `Timings::param` replace the string scans of
+  the 1117 timing rows; the device model is about 9% of an E2E run of the generated simulator (the rest is the simulator kernel), see
+  `crates/ddr4-carc/README.md`. The 77 name lookups of the feature modules (mostly in mode-dependent paths) still go through `Timings::t(name)`,
+  now a hash lookup.
 
 ## Tables and tests
 

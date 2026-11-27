@@ -13,6 +13,10 @@ ballout is one port named with underscores (RAS_n_A16, A10_AP, A12_BC_n, DM_n_DB
   inout: DQ[w-1:0], DQS_t DQS_c (x16: DQSL_t DQSL_c DQSU_t DQSU_c), DM_n_DBI_n_TDQS_t (x4: none; x16: DMU_n_DBIU_n,
          DML_n_DBIL_n), TDQS_c (x8), ALERT_n
 
+Two simulation-control extras follow the JEDEC pins (they are not DRAM pins): `input [7:0] TEMP_C` (the case temperature in degrees C, 255 = not
+controlled, applied through `Device::set_temperature_c`) and `output [80:0] ODT_STATE` = {TDQS termination on, rtt_tdqs[15:0], rtt_dqs[1], rtt_dqs[0],
+rtt_dq[1], rtt_dq[0]} (the model's on-die termination state in ohms per byte lane, 0 = Hi-Z). ALERT_n is an inout: the core also reads the net (pulled up).
+
 `A` carries the address pins that are not multiplexed with a command function, in order: A[9:0] = A0..A9, A[10] = A11,
 A[11] = A13, and for the 16 Gb x4 component A[12] = A17 (RAS_n/A16, CAS_n/A15, WE_n/A14 are their own ports, A10 and A12 are
 A10_AP and A12_BC_n).

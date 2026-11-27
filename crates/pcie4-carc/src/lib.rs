@@ -356,7 +356,6 @@ pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
         let host = init.plusarg("PCIE4_HOST=").unwrap_or_else(|| {
             panic!("pcie4: {}: no host program: run with +PCIE4_HOST=<name> (known: {})", init.instance, host::names().join(", "))
         });
-        let width = cfg.width;
         if let Some(p) = init.plusarg("PCIE4_VFIO_SOCK=") {
             host::set_vfio_sock(p.to_string());
         }

@@ -283,12 +283,17 @@ fn ct_exit_needs_a_reset() {
     h.assert_clean();
     // with the clock running again, a command without a reset is reported and swallowed
     h.next_rise = cs + 100_000;
-    h.des(12);
+    h.des(16);
     h.cke = true;
     h.tick(Cmd::Des);
     h.tick(act0());
     h.des(2);
-    assert_eq!(h.rules(), [Rule::ct_mode].into_iter().collect());
+    assert_eq!(
+        h.rules(),
+        [Rule::ct_mode].into_iter().collect(),
+        "{}",
+        h.fmt_viol()
+    );
     assert_eq!(h.dev.bank_state(0, 0), ddr4::BankState::Idle);
 }
 

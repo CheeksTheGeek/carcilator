@@ -8,3 +8,6 @@ crates/pcievhost-carc/Cargo.lock
 crates/pcie4-carc/Cargo.toml
 crates/pcie4-carc/Cargo.lock
 tools/pcie4/__pycache__/
+crates/ddr4-carc/Cargo.toml
+crates/ddr4-carc/Cargo.lock
+tools/ddr4/__pycache__/

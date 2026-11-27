@@ -2401,13 +2401,8 @@ impl Device {
                 );
             }
         }
-        if self.need_extra_ref {
-            self.report(
-                Rule::srx_extra_ref,
-                None,
-                "PDE after SRX without the extra REF".into(),
-            );
-        }
+        // §4.27 requires the extra REF only before the next Self-Refresh entry, not before power-down (found by the
+        // E2E-DDR4 reference controller: PDE after SRX is legal).
         self.pden_checks();
         let active = self.banks.iter().any(|b| b.row.is_some());
         self.rank = Rank::PowerDown {

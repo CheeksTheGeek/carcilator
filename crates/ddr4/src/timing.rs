@@ -469,12 +469,17 @@ impl Timings {
     }
 
     /// The parameter named `name` (as printed, e.g. "tRRD_S", "tRFC1(min)").
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn param(&self, name: &str) -> Option<&Param> {
         #[cfg(feature = "mutation")]
-        if let Some((m, _, _, _)) = &self.mutated
-            && m.name == name
         {
-            return Some(m);
+            let loc = std::panic::Location::caller();
+            if let Some((m, _, _, _)) = &self.mutated
+                && m.name == name
+                && crate::mutation::spec().is_some_and(|s| s.caller_ok(loc))
+            {
+                return Some(m);
+            }
         }
         self.param_raw(name)
     }
@@ -492,6 +497,7 @@ impl Timings {
     }
 
     /// The minimum of a time parameter; panics when the row is absent or not a time (a table bug caught by the KATs).
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn t(&self, name: &str) -> Time {
         match self.param(name).map(|p| p.min) {
             Some(Value::Time(t)) => t,
@@ -503,6 +509,7 @@ impl Timings {
     }
 
     /// Fractional (tCK-relative) min and max of a parameter in millionths of tCK.
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn frac(&self, name: &str) -> (Option<i64>, Option<i64>) {
         match self.param(name) {
             Some(p) => (p.min.frac_micro(), p.max.frac_micro()),
@@ -537,7 +544,10 @@ impl Timings {
     }
 
     /// Minimum of `name`, evaluating a formula against `lat` when needed.
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn t_lat(&self, name: &str, lat: &Latency) -> Time {
+        #[cfg(feature = "mutation")]
+        let loc = std::panic::Location::caller();
         match self.param(name).map(|p| p.min) {
             Some(Value::Time(t)) => t,
             Some(Value::Formula(f)) => {
@@ -548,6 +558,7 @@ impl Timings {
                 #[cfg(feature = "mutation")]
                 if let Some((m, false, dn, dp)) = &self.mutated
                     && m.name == name
+                    && crate::mutation::spec().is_some_and(|s| s.caller_ok(loc))
                 {
                     v.nck += dn;
                     v.ps += dp;
@@ -559,6 +570,7 @@ impl Timings {
     }
 
     /// tRFC for a refresh of fine-granularity mode 1, 2 or 4.
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn trfc(&self, mode: u32) -> Time {
         self.t(match mode {
             2 => "tRFC2(min)",
@@ -568,6 +580,7 @@ impl Timings {
     }
 
     /// tREFI for fine-granularity mode 1, 2 or 4 at the configured temperature.
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn trefi(&self, mode: u32) -> Time {
         self.t(match mode {
             2 => "tREFI2",

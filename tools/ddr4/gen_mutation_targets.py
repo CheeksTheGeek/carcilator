@@ -58,6 +58,8 @@ for lab, s, k in [
     ("tGEAR_hold", "min", "tGEAR_hold"), ("tSYNC_GEAR", "min", "tSYNC_GEAR"), ("tCMD_GEAR", "min", "tCMD_GEAR"),
     ("tXPR_GEAR", "min", "tXPR_GEAR"), ("tXS_GEAR", "min", "tXS_GEAR"), ("tMOD_tCAL", "min", "tMOD_tCAL"),
     ("tMRD_tCAL", "min", "tMRD_tCAL"),
+    ("ODTH", "min", "ODTH4"), ("ODTH", "min", "ODTH8"), ("ODT(MRS)", "min", "odt_mrs.low"),
+    ("ODT(power-down)", "min", "tANPD"),
 ]:
     add(lab, s, f"lit:{k}")
 
@@ -71,6 +73,23 @@ feat = ["tPAR_UNKNOWN", "tPAR_ALERT_ON", "tPAR_ALERT_PW", "tPAR_ALERT_RSP", "tCK
 for p in feat:
     for side in ("min", "max"):
         add(p, side, f"param:{p}:{side}")
+
+# Per-use targets: a timing row consumed by a feature module is mutated for lookups made from that module only
+# (`@features/<file>.rs`), so a row shared with a core rule cannot be killed by the core rule's test alone.
+import re
+
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.join(here, "..", "..")
+names = set(re.findall(r'^name = "([^"]+)"', open(os.path.join(root, "docs/ref/ddr4/timing.toml")).read(), re.M))
+fdir = os.path.join(root, "crates/ddr4/src/features")
+for fn in sorted(os.listdir(fdir)):
+    if not fn.endswith(".rs") or fn == "mod.rs":
+        continue
+    src = open(os.path.join(fdir, fn)).read()
+    used = sorted({n for n in re.findall(r'"([^"\n]+)"', src) if n in names})
+    for n in used:
+        for side in ("min", "max"):
+            add(f"use {fn}", side, f"param:{n}:{side}@features/{fn}")
 
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mutation-targets.txt")
 with open(out, "w") as f:

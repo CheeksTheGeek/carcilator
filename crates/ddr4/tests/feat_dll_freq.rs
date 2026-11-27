@@ -183,6 +183,34 @@ fn chk_dll_rules() {
     run_cases_both(dll_cases);
 }
 
+/// DLL off -> on, then power-down entry: not before tDLLK after the DLL reset (§4.4.3 step 5).
+#[test]
+fn power_down_entry_after_the_dll_reset_waits_tdllk() {
+    for bad in [false, true] {
+        let mut h = featured(Width::X8, Density::Gb8, "DDR4-2400R", 833);
+        h.init(&MrSetup::default());
+        h.assert_clean();
+        let c = mrs_with(&h, 1, |op| op & !1);
+        let m = h.tick(c);
+        h.until(m + nck(&h, "tMOD"));
+        let c = mrs_with(&h, 1, |op| op | 1);
+        let m1 = h.tick(c);
+        h.until(m1 + nck(&h, "tMRD"));
+        let c = mrs_with(&h, 0, |op| op | (1 << 8));
+        let dllrst = h.tick(c);
+        h.until(dllrst + nck(&h, "tDLLK") - bad as u64);
+        h.cke = false;
+        h.tick(Cmd::Des);
+        h.des(4);
+        let want: std::collections::BTreeSet<Rule> = if bad {
+            [Rule::tDLLK].into_iter().collect()
+        } else {
+            Default::default()
+        };
+        assert_eq!(h.rules(), want, "bad {bad}: {}", h.fmt_viol());
+    }
+}
+
 /// The upper bound of tCK(DLL_OFF) (20 ns) to the ps; `dll_cases` pins the lower one (8 ns).
 #[test]
 fn dll_off_clock_period_max_is_pinned() {
@@ -224,6 +252,11 @@ fn frequency_change_needs_tcksrx_of_stable_clock() {
 
 /// DDR4-3200AA initialized at 938 ps (DDR4-2133 timing), self refresh, clock to 625 ps, SRX, MR updates.
 fn freq_flow(update: bool, pl: bool, outside_sr: bool) -> Harness {
+    freq_flow_with(update, pl, outside_sr, 0)
+}
+
+/// `tccd_delta` offsets the MR6 tCCD_L code programmed for the new clock (0 = the new clock's tCCD_L).
+fn freq_flow_with(update: bool, pl: bool, outside_sr: bool, tccd_delta: i32) -> Harness {
     let mut h = featured(Width::X8, Density::Gb8, "DDR4-3200AA", 938);
     h.init(&MrSetup {
         pl: pl as u32,
@@ -241,7 +274,7 @@ fn freq_flow(update: bool, pl: bool, outside_sr: bool) -> Harness {
         tck_ps: 625,
         ..h.dev.config().clone()
     };
-    let tccd = ddr4::Timings::resolve(&new).t("tCCD_L").nck as u32;
+    let tccd = (ddr4::Timings::resolve(&new).t("tCCD_L").nck as i32 + tccd_delta) as u32;
     if update {
         let c = mrs_with(&h, 6, |op| {
             set(
@@ -356,6 +389,21 @@ fn chk_freq_change_rules() {
 #[test]
 fn chk_freq_change_rules_are_covered() {
     assert_covers(&freq_cases(), &[Rule::freq_change]);
+}
+
+/// MR6 tCCD_L must be at least the new clock's tCCD_L: one code below it is reported, the limit itself is clean.
+#[test]
+fn frequency_change_pins_the_mr6_tccd_l_minimum() {
+    for delta in [0, -1] {
+        let mut h = freq_flow_with(true, false, false, delta);
+        h.tick(act0());
+        h.des(4);
+        if delta == 0 {
+            h.assert_clean();
+        } else {
+            assert_eq!(h.rules(), [Rule::freq_change].into_iter().collect(), "{}", h.fmt_viol());
+        }
+    }
 }
 
 /// A new clock period outside self refresh is reported (the core reports the periods as tCK(abs) as well).

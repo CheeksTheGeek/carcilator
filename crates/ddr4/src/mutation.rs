@@ -23,10 +23,26 @@ pub struct Spec {
     pub name: String,
     pub max: bool,
     pub delta: i64,
+    /// `param`/`paramk` only: apply the offset just to lookups made from a source location whose `file:line` contains
+    /// this text (`@odt.rs`, `@odt.rs:376`), so a row shared by several rules can be mutated for one use at a time.
+    pub caller: Option<String>,
+}
+
+impl Spec {
+    /// Does a lookup at `loc` see the mutated row?
+    pub fn caller_ok(&self, loc: &std::panic::Location<'_>) -> bool {
+        self.caller
+            .as_ref()
+            .is_none_or(|c| format!("{}:{}", loc.file(), loc.line()).contains(c.as_str()))
+    }
 }
 
 fn parse() -> Option<Spec> {
-    let v = std::env::var("DDR4_MUTATE").ok()?;
+    let full = std::env::var("DDR4_MUTATE").ok()?;
+    let (v, caller) = match full.split_once('@') {
+        Some((a, b)) => (a.to_string(), Some(b.to_string())),
+        None => (full, None),
+    };
     let f: Vec<&str> = v.split(':').collect();
     let d = |s: &str| {
         s.parse::<i64>()
@@ -38,18 +54,21 @@ fn parse() -> Option<Spec> {
             name: (*name).into(),
             max: *side == "max",
             delta: d(delta),
+            caller,
         },
         ["paramk", name, side, delta] => Spec {
             kind: "paramk".into(),
             name: (*name).into(),
             max: *side == "max",
             delta: d(delta),
+            caller,
         },
         [kind @ ("core" | "rule" | "lit"), name, delta] => Spec {
             kind: (*kind).into(),
             name: (*name).into(),
             max: false,
             delta: d(delta),
+            caller: None,
         },
         _ => panic!("bad DDR4_MUTATE: {v}"),
     })

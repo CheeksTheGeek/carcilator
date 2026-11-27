@@ -43,6 +43,7 @@ pub fn add_all(dev: &mut Device) {
 }
 
 /// The max of a timing row as a resolved time (`None` = no limit / not a time).
+#[cfg_attr(feature = "mutation", track_caller)]
 pub fn max_time(tm: &Timings, name: &str) -> Option<Time> {
     match tm.param(name)?.max {
         Value::Time(t) => Some(t),
@@ -281,11 +282,13 @@ pub(crate) fn lit_i(_key: &str) -> i64 {
 
 /// A resolved `timing.toml` minimum as a [`Time`], `None` when the row is absent in the grade's column or blank
 /// (tGEAR_setup/tGEAR_hold at DDR4-2933, rows that exist only from DDR4-2666 up).
+#[cfg_attr(feature = "mutation", track_caller)]
 pub(crate) fn tmin(t: &Timings, name: &str) -> Option<Time> {
     t.param(name).and_then(|p| p.min.time())
 }
 
 /// Like [`tmin`] with a fallback in clocks.
+#[cfg_attr(feature = "mutation", track_caller)]
 pub(crate) fn tmin_or(t: &Timings, name: &str, nck: i64) -> Time {
     #[allow(unused_mut)]
     let mut v = tmin(t, name).unwrap_or(Time {

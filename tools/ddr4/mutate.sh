@@ -38,6 +38,7 @@ run() {
 one() {
   local core=$1 label=$2 spec=$3 delta=$4
   local full="$spec:$delta"
+  case $spec in *@*) full="${spec%%@*}:$delta@${spec#*@}" ;; esac
   case $spec in
     param:*|paramk:*|core:*) APPLIED=0; RES=""; run "$core" "$full" api
       if [ $APPLIED = 0 ]; then echo -e "$label\t$full\tna\t"; return; fi ;;

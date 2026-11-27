@@ -185,6 +185,36 @@ fn dqs_must_wait_for_the_termination_when_odt_is_used() {
 }
 
 #[test]
+fn dqs_must_wait_for_taonas_when_the_dll_is_off() {
+    // Fig 16 note 8 with the DLL off: DQS may be driven tAONAS(max) after ODT is sampled high.
+    for bad in [true, false] {
+        let mut h = wl_h(Width::X8);
+        h.mrs_set(1, |op| op & !1); // DLL off (RTT_NOM still disabled)
+        h.mrs_set(1, |op| set(op, 1, "RTT_NOM", 2));
+        let (c0, _t0) = wl_enter(&mut h);
+        let tck = h.tck;
+        let tmod = h.dev.timings().t("tMOD").nck as u64;
+        let t_odt = {
+            h.until_x(c0 + tmod);
+            let t = h.rise_time(h.dev.cycle() + 1);
+            h.tick_ex(Cmd::Des, Ex::odt(true));
+            t
+        };
+        h.des_x(4);
+        let max = ddr4::features::max_time(h.dev.timings(), "tAONAS").unwrap().ps as u64;
+        let ok_at = t_odt + max;
+        let t = if bad { ok_at - 1 } else { ok_at };
+        h.dqs_script(1, &[(t, Some(false)), (t + 30 * tck, None)]);
+        h.des_x(60);
+        if bad {
+            assert_eq!(h.rules(), [Rule::tWLDQSEN].into(), "{}", h.fmt_viol());
+        } else {
+            h.assert_clean();
+        }
+    }
+}
+
+#[test]
 fn entering_with_dynamic_odt_is_reported() {
     let mut h = wl_h(Width::X8);
     h.mrs_set(2, |op| op | 1 << 9);

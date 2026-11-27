@@ -33,6 +33,8 @@ struct Exit {
     anchor_el: u64,
     /// Commands at `anchor - clocks` (clocks before the anchor edge), as (clocks, command).
     cmds: Vec<(u64, Cmd)>,
+    /// The first period after the restart is tCK + this many ps (0 = nominal; tJIT(per)_tot max / min probe).
+    period_delta: i64,
 }
 
 /// Stop the clock in MPSM with CKE toggling low, restart it, raise CKE with CS_n low (exit), NOPs while CS_n is low,
@@ -60,7 +62,9 @@ fn exit(h: &mut Harness, x: &Exit) -> u64 {
     let r_t = te + x.anchor_el;
     let first_after = a0 + (j + 1) * tck;
     let delta = (r_t - first_after) % tck;
-    let mut rises: Vec<u64> = (0..=j).map(|i| a0 + i * tck).collect();
+    let mut rises: Vec<u64> = (0..=j)
+        .map(|i| (a0 + i * tck).wrapping_add_signed(if i == 0 { -x.period_delta } else { 0 }))
+        .collect();
     let mut next = first_after;
     let mut left = delta;
     while next < te + x.lh + 2 * tck || left > 0 {
@@ -107,6 +111,7 @@ fn limits(h: &Harness) -> Exit {
         lh: 12_000,
         anchor_el: t.t("tXMP").ps as u64,
         cmds: vec![(0, act0())],
+        period_delta: 0,
     }
 }
 
@@ -124,6 +129,30 @@ fn mpsm_values_of_the_registry() {
     assert_eq!(t.t("tCKMPX").nck, t.t("tCKSRX").nck);
     assert_eq!(t.t("tXMP").ps, t.t("tXS").ps);
     assert_eq!(t.t("tXMPDLL").ps, t.t("tXMP").ps + t.t("tXSDLL").ps);
+}
+
+/// The restart clock counts as stable for tCKMPX while every period is inside tCK(abs) = tCK + tJIT(per)_tot: a
+/// period at the limit is good, one ps outside it restarts the count (and is a tCK(abs) violation as well).
+#[test]
+fn mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps() {
+    for max_side in [true, false] {
+        for bad in [false, true] {
+            let mut h = fresh();
+            enter(&mut h);
+            let mut x = limits(&h);
+            let p = h.dev.timings().param("tJIT(per)_tot").unwrap();
+            let (jmin, jmax) = (p.min.time().unwrap().ps, p.max.time().unwrap().ps);
+            x.period_delta = if max_side { jmax + bad as i64 } else { jmin - bad as i64 };
+            exit(&mut h, &x);
+            h.des(4);
+            let r = h.rules();
+            if bad {
+                assert!(r.contains(&Rule::tCKMPX), "max {max_side}: {}", h.fmt_viol());
+            } else {
+                assert!(!r.contains(&Rule::tCKMPX), "max {max_side}: {}", h.fmt_viol());
+            }
+        }
+    }
 }
 
 /// Enter, leave (clock stopped, CKE toggled, restarted, exit with NOPs), use the device again: MR4 A1 is cleared

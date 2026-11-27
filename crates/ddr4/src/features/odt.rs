@@ -246,8 +246,8 @@ impl Odt {
                 // ODT falls: ODTH.
                 if !asynchronous && let Some(h) = self.high_since.take() {
                     let p2 = ctx.latency.wpre == 2;
-                    let odth4 = 4 + p2 as i64;
-                    let odth8 = 6 + p2 as i64;
+                    let odth4 = 4 + p2 as i64 + super::lit_i("ODTH4");
+                    let odth8 = 6 + p2 as i64 + super::lit_i("ODTH8");
                     let mut need = odth4;
                     let mut from = h;
                     if let Some((wc, bc4)) = self.pulse_write
@@ -357,7 +357,7 @@ impl Odt {
                 let rtt_on = ctx.mr.rtt_nom() != 0 || (mr == 1 && (op >> 8) & 7 != 0);
                 if affects && rtt_on {
                     let (_, loff) = Self::latencies(ctx);
-                    let need = loff + 2;
+                    let need = loff + 2 + super::lit_i("odt_mrs.low");
                     let ok = self.last != Some(true)
                         && self
                             .last_high_cycle
@@ -392,7 +392,7 @@ impl Odt {
             Command::Pde => {
                 self.pd = true;
                 if ctx.mr.odt_buffer_off_in_pd() && ctx.mr.rtt_nom() != 0 {
-                    let anpd = (lat.wl() - 1).max(1) as usize;
+                    let anpd = (lat.wl() - 1 + super::lit_i("tANPD")).max(1) as usize;
                     let bad = self
                         .hist
                         .iter()

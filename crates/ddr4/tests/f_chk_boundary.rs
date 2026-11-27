@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Boundary pairs for feature limits that the mutation run (docs/ref/ddr4/mutation-report.md) found unpinned by
-//! `f_chk.rs`: the VrefDQ 150 ns limits to the picosecond. At tCK = 625 ps, 150 ns is 240 clocks exactly, so the
-//! positive sits exactly on the limit and the negative moves the last clock edge by one ps.
+//! `f_chk.rs`: the VrefDQ 150 ns limits to the picosecond (at tCK = 625 ps, 150 ns is 240 clocks exactly, so the
+//! positive sits exactly on the limit and the negative moves the last clock edge by one ps), ODTH8 and the tANPD
+//! window of ODT(power-down).
 
 mod common;
 use common::feat::*;
 use common::*;
-use ddr4::{Density, Rule, Width};
+use ddr4::{Bits, Density, Rule, Width};
 
 const N150: u64 = 240;
 
@@ -29,6 +30,15 @@ fn shift_to(h: &mut Harness, cycle: u64, bad: bool) {
         h.shape_override = Some((h.tck - 1, h.tck / 2));
     }
     h.tick_ex(Cmd::Des, Ex::default());
+}
+
+fn odt_h(buffer_off: bool) -> Harness {
+    let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
+    h.init(&MrSetup::default());
+    h.mrs_set(1, |op| set(op, 1, "RTT_NOM", 2));
+    h.mrs_set(5, |op| set(op, 5, "RTT_PARK", 3) | (buffer_off as u32) << 5);
+    h.assert_clean();
+    h
 }
 
 fn cases() -> Vec<FCase> {
@@ -88,4 +98,183 @@ fn vrefdq_150ns_limits_to_the_ps_under_eval_stress() {
     set_stress(true);
     run_fchk(&cases());
     set_stress(false);
+}
+
+/// ODTH8: with a BL8 write inside the ODT pulse the pulse lasts 6 clocks from the write command (ODTH4 = 4 clocks from
+/// the ODT edge is `f_chk`).
+#[test]
+fn odth8_after_a_bl8_write() {
+    for bad in [false, true] {
+        let mut h = odt_h(false);
+        let a = h.tick_ex(
+            Cmd::Act {
+                bg: 0,
+                ba: 0,
+                row: 1,
+            },
+            Ex::default(),
+        );
+        h.until_x(a + h.dev.timings().core.trcd.nck as u64);
+        let c = h.dev.cycle() + 1;
+        h.at_cycle_x(c, Cmd::Des, Ex::odt(true));
+        let wc = h.write(
+            Cmd::Wr {
+                bg: 0,
+                ba: 0,
+                col: 0,
+                ap: false,
+                bc4: Some(false),
+            },
+            &[1, 2, 3, 4, 5, 6, 7, 8],
+            &WriteOpts::default(),
+        );
+        assert_eq!(wc, c + 1);
+        h.until_x(wc + 6 - bad as u64);
+        h.tick_ex(Cmd::Des, Ex::odt(false));
+        h.des_x(40);
+        let want: std::collections::BTreeSet<Rule> = if bad {
+            [Rule::odth].into_iter().collect()
+        } else {
+            Default::default()
+        };
+        assert_eq!(h.rules(), want, "bad {bad}: {}", h.fmt_viol());
+    }
+}
+
+/// tANPD = WL - 1: ODT must be driven from WL - 1 clocks before PDE (buffer-disabled power-down). A float one clock
+/// earlier is outside the window (reported as ODT X only); the window edge itself is ODT(power-down) as well.
+#[test]
+fn odt_pd_window_is_wl_minus_1() {
+    for bad in [false, true] {
+        let mut h = odt_h(true);
+        let anpd = (h.dev.latency().wl() - 1) as u64;
+        let p = h.dev.cycle() + anpd + 6;
+        h.at_cycle_x(
+            p - anpd - !bad as u64,
+            Cmd::Des,
+            Ex {
+                odt: Some(Bits::x(1)),
+                ..Ex::default()
+            },
+        );
+        h.tick_ex(Cmd::Des, Ex::odt(false));
+        h.until_x(p);
+        h.cke = false;
+        h.tick_ex(Cmd::Des, Ex::default());
+        h.des_x(3);
+        let want: std::collections::BTreeSet<Rule> = if bad {
+            [Rule::x_cmd, Rule::odt_pd].into_iter().collect()
+        } else {
+            [Rule::x_cmd].into_iter().collect()
+        };
+        assert_eq!(h.rules(), want, "bad {bad}: {}", h.fmt_viol());
+    }
+}
+
+/// ODT(low) during ZQ calibration: ODT may be high again tZQinit (first ZQCL, during initialization) / tZQoper (later
+/// ZQCL) after the command; `f_chk` pins tZQCS only.
+#[test]
+fn odt_is_low_during_zqcl_calibration() {
+    for first in [true, false] {
+        for bad in [false, true] {
+            let mut h;
+            let (z, name) = if first {
+                h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
+                let z = h.init_with(
+                    &MrSetup::default(),
+                    &InitKnobs {
+                        stop_at_zqcl: true,
+                        ..InitKnobs::default()
+                    },
+                );
+                (z, "tZQinit")
+            } else {
+                h = odt_h(false);
+                (h.tick_ex(Cmd::Zqcl, Ex::default()), "tZQoper")
+            };
+            let need = h.dev.timings().t(name).nck as u64;
+            let at = z + need - bad as u64;
+            h.at_cycle_x(at, Cmd::Des, Ex::odt(true));
+            h.des_x(5);
+            h.tick_ex(Cmd::Des, Ex::odt(false));
+            h.des_x(10);
+            let odt_low: std::collections::BTreeSet<Rule> = [Rule::odt_low].into_iter().collect();
+            let got = h.rules();
+            if bad {
+                assert!(got.is_superset(&odt_low), "{name}: {}", h.fmt_viol());
+            } else {
+                assert!(!got.contains(&Rule::odt_low), "{name}: {}", h.fmt_viol());
+            }
+        }
+    }
+}
+
+fn par_h() -> Harness {
+    let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
+    h.init(&MrSetup::default());
+    h.mrs_set(5, |op| set(op, 5, "C/A Parity Latency", 2));
+    h.assert_clean();
+    h
+}
+
+/// tCKSRE_PAR: after the core's tCKSRE window the clock must stay inside tCK(abs) for PL more clocks; a period at the
+/// tJIT(per)_tot limit is good, one ps outside it is not (the first clock after the core window is probed).
+#[test]
+fn tcksre_par_uses_the_tck_abs_limits_to_the_ps() {
+    for max_side in [true, false] {
+        for bad in [false, true] {
+            let mut h = par_h();
+            h.cke = false;
+            let e = h.tick_ex(Cmd::Ref { bg0: false }, Ex::default());
+            let core = h.dev.timings().t("tCKSRE").nck as u64;
+            let n = h.dev.timings().t_lat("tCKSRE_PAR", h.dev.latency()).nck as u64;
+            assert!(n > core);
+            let p = h.dev.timings().param("tJIT(per)_tot").unwrap();
+            let (jmin, jmax) = (p.min.time().unwrap().ps, p.max.time().unwrap().ps);
+            let delta = if max_side {
+                jmax + bad as i64
+            } else {
+                jmin - bad as i64
+            };
+            let period = (h.tck as i64 + delta) as u64;
+            h.until_x(e + core);
+            h.shape_override = Some((period, period / 2));
+            h.tick_ex(Cmd::Des, Ex::default());
+            h.tick_ex(Cmd::Des, Ex::default());
+            h.des_x(3);
+            let r = h.rules();
+            assert_eq!(
+                r.contains(&Rule::tCKSRE_PAR),
+                bad,
+                "max {max_side}: {}",
+                h.fmt_viol()
+            );
+        }
+    }
+}
+
+/// The PL extensions start where the core rule ends: MRS to MRS at exactly tMRD after the CA-parity-latency MRS, and
+/// SRX at exactly tCKESR after SRE, are legal for the core but short of tMRD_PAR / tCKESR_PAR.
+#[test]
+fn pl_extensions_begin_at_the_core_limits() {
+    let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
+    h.init(&MrSetup::default());
+    // The parity-latency MRS also sets the persistent-mode bit (A9), so it is not exempt from the core tMRD / tMOD.
+    let op = set(h.dev.mode_registers().op[5], 5, "C/A Parity Latency", 2) | 1 << 9;
+    let m = h.tick_ex(Cmd::Mrs { mr: 5, op }, Ex::default());
+    let tmrd = h.dev.timings().t("tMRD").nck as u64;
+    let op1 = h.dev.mode_registers().op[1];
+    h.at_cycle_x(m + tmrd, Cmd::Mrs { mr: 1, op: op1 }, Ex::default());
+    h.des_x(40);
+    assert_eq!(h.rules(), [Rule::tMRD].into(), "{}", h.fmt_viol());
+
+    let mut h = par_h();
+    h.cke = false;
+    let e = h.tick_ex(Cmd::Ref { bg0: false }, Ex::default());
+    let base = h.dev.timings().t("tCKESR").nck as u64;
+    h.until_x(e + base);
+    h.cke = true;
+    h.tick_ex(Cmd::Des, Ex::default());
+    h.des_x(20);
+    assert!(h.rules().contains(&Rule::tCKESR_PAR), "{}", h.fmt_viol());
 }

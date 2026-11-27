@@ -285,6 +285,13 @@ fails the generator.
 * `eval` contract stress: `every_scenario_under_eval_stress` and `chk_every_core_rule_under_eval_stress` rerun every
   scenario and the whole CHK suite with CK_t/CK_c changed in separate calls, every call repeated (idempotence
   asserted) and the outputs looped back onto DQ/DQS/DM_n as the resolved inout nets.
+* Boundary pairs found by mutation testing: `chk_boundary.rs` (core limits pinned to the ps at tCK 625/750 ps, FGR 2x/4x
+  tRFC, REF4x burst weights, later-reset tPW_RESET, tDQSS min, tCK(abs) min, tWPRE2, ...) and `f_chk_boundary.rs`
+  (VrefDQ 150 ns, ODTH8, tANPD, ODT during ZQCL, PL extensions), plus single tests in `feat_dll_freq`, `feat_gear`,
+  `feat_mpsm`, `feat_ppr`, `f_odt`, `f_wl`.
+* Mutation testing of the checker: cargo feature `mutation` (off by default; `src/mutation.rs`) offsets one named limit of
+  the device checker by +-1 nCK/ps via `DDR4_MUTATE` while `Device::timings()` stays pristine; `tools/ddr4/mutate.sh`
+  runs the suites per mutant. Result and the list of equivalent mutants: `docs/ref/ddr4/mutation-report.md`.
 * Table gates: `generated_tables_match_toml` (source TOML hashes), `generated_body_is_unmodified` (hash of the
   generated body), `generator_check_passes` (runs `gen_tables.py --check` when python3 exists); each was mutation-tested
   to fail.

@@ -353,6 +353,48 @@ fn chk_gear_down_rules_are_covered() {
 // ------------------------------------------------------------------------------------------------ more rules
 
 /// Gear-down is not supported below DDR4-2666 (Table 70 note 1).
+/// Gear-down entered after a self refresh exit: a read needs tDLLK after the sync pulse (the 2N lattice makes the
+/// limit visible one command slot, 2 nCK, early).
+#[test]
+fn gear_down_after_self_refresh_waits_tdllk_before_a_read() {
+    for bad in [false, true] {
+        let mut h = ready32();
+        h.cke = false;
+        let sre = h.tick(Cmd::Ref { bg0: false });
+        h.until(sre + nck(&h, "tCKESR") + 4);
+        h.cke = true;
+        let srx = h.tick(Cmd::Des);
+        let t = h.dev.timings().param("tXS_GEAR").unwrap().min.time().unwrap().nck as u64;
+        h.until(srx + t - 2);
+        let m = gd_mrs(&mut h, 2, 2);
+        let ts = tsync(&h);
+        let sync = sync_pulse(&mut h, m + ts, 2, 2);
+        let tcmd = nck(&h, "tCMD_GEAR");
+        h.until(sync + tcmd);
+        let a = cmd2n(&mut h, sync, act0());
+        let trcd = h.dev.timings().core.trcd.nck as u64;
+        h.until(a + trcd + 2);
+        let tdllk = nck(&h, "tDLLK");
+        assert_eq!(tdllk % 2, 0);
+        h.until(sync + tdllk - 2 * bad as u64);
+        let rd = Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        };
+        cmd2n(&mut h, sync, rd);
+        h.des(40);
+        let want: std::collections::BTreeSet<Rule> = if bad {
+            [Rule::tDLLK].into_iter().collect()
+        } else {
+            Default::default()
+        };
+        assert_eq!(h.rules(), want, "bad {bad}: {}", h.fmt_viol());
+    }
+}
+
 #[test]
 fn gear_down_not_below_2666() {
     let mut h = ready24();

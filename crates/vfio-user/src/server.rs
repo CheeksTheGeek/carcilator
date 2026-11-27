@@ -40,6 +40,12 @@ pub struct Config {
     pub max_data_xfer_size: u32,
     /// `max_msg_fds` capability we advertise (clamped to what we can receive).
     pub max_msg_fds: u32,
+    /// A client that has sent part of a message and then sends nothing for this long is disconnected (the partial message is
+    /// kept meanwhile; `poll` never waits for it). `Duration::ZERO` = never.
+    pub stall_timeout: Duration,
+    /// A reply (or DMA request) the client does not accept for this long (its socket buffer stays full) disconnects it, so a
+    /// client that stops reading cannot block `poll` or a DMA access forever.
+    pub send_timeout: Duration,
 }
 
 impl Default for Config {
@@ -51,6 +57,8 @@ impl Default for Config {
             irq_counts: [1, 32, 64, 1, 1],
             max_data_xfer_size: 1 << 20,
             max_msg_fds: 32,
+            stall_timeout: Duration::from_secs(30),
+            send_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -131,10 +139,32 @@ struct PendingRead {
     acc: RegionAccess,
 }
 
-/// The vfio-user server: owns the listening socket and (at most) one client connection.
+/// A message being reassembled from the non-blocking socket: header then body, with the descriptors that arrived with any
+/// of its bytes.
+#[derive(Default)]
+struct Rx {
+    buf: Vec<u8>,
+    fds: Vec<OwnedFd>,
+    /// When the last byte of the current partial message arrived (`None` while no message is partial).
+    last: Option<Instant>,
+}
+
+/// Result of one attempt to take a message off the socket.
+enum Recv {
+    Msg(Msg),
+    /// No complete message yet (the partial one is kept).
+    Pending,
+    /// The client closed the connection.
+    Eof,
+}
+
+/// The vfio-user server: owns the listening socket and (at most) one client connection. A second client that connects while one
+/// is served is accepted and closed at once (it sees EOF); the served client is not disturbed.
 pub struct Server {
     listener: Option<UnixListener>,
     conn: Option<UnixStream>,
+    rx: Rx,
+    rejected: u64,
     cfg: Config,
     dma: Vec<DmaRegion>,
     irqs: [Vec<IrqSlot>; NUM_IRQS],
@@ -162,6 +192,7 @@ impl Server {
     /// Serves an already-connected stream (no listener); used by tests and by embedders that accept themselves.
     pub fn from_stream(stream: UnixStream, cfg: Config) -> Server {
         let mut s = Server::new(cfg);
+        stream.set_nonblocking(true).ok();
         s.conn = Some(stream);
         s
     }
@@ -174,6 +205,8 @@ impl Server {
         Server {
             listener: None,
             conn: None,
+            rx: Rx::default(),
+            rejected: 0,
             cfg,
             dma: Vec::new(),
             irqs,
@@ -200,6 +233,11 @@ impl Server {
         self.conn.is_some()
     }
 
+    /// Connections refused (accepted and closed) because a client was already being served.
+    pub fn rejected_connections(&self) -> u64 {
+        self.rejected
+    }
+
     /// Currently mapped guest regions.
     pub fn dma_regions(&self) -> Vec<DmaRegionInfo> {
         self.dma
@@ -214,6 +252,7 @@ impl Server {
 
     fn disconnect(&mut self) {
         self.conn = None;
+        self.rx = Rx::default();
         self.dma.clear();
         self.pending_reads.clear();
         self.queue.clear();
@@ -254,30 +293,44 @@ impl Server {
                 ci = 1;
                 if ready[0] {
                     any = true;
+                    // every pending connection: the first becomes the client when none is served, the others are closed
                     if let Some(l) = &self.listener {
-                        match l.accept() {
-                            Ok((s, _)) => {
-                                if self.conn.is_none() {
-                                    s.set_nonblocking(false)?;
-                                    self.conn = Some(s);
+                        loop {
+                            match l.accept() {
+                                Ok((s, _)) => {
+                                    if self.conn.is_none() {
+                                        s.set_nonblocking(true)?;
+                                        self.rx = Rx::default();
+                                        self.conn = Some(s);
+                                    } else {
+                                        self.rejected += 1;
+                                        drop(s);
+                                    }
                                 }
-                                // A second client is refused by dropping its stream.
+                                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                                Err(e) => return Err(e),
                             }
-                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                            Err(e) => return Err(e),
                         }
                     }
                 }
             }
             if self.conn.is_some() && ready.get(ci).copied().unwrap_or(false) {
                 any = true;
-                match self.recv_msg() {
-                    Ok(Some(m)) => {
-                        self.handle(m, dev);
-                        handled += 1;
+                // everything that has arrived, as complete messages; a partial message stays in `rx` for a later poll
+                while handled < 256 && self.conn.is_some() {
+                    match self.recv_msg() {
+                        Ok(Recv::Msg(m)) => {
+                            self.handle(m, dev);
+                            handled += 1;
+                        }
+                        Ok(Recv::Pending) => break,
+                        Ok(Recv::Eof) | Err(_) => self.disconnect(),
                     }
-                    Ok(None) | Err(_) => self.disconnect(),
                 }
+            }
+            let stalled = self.rx.last.is_some_and(|t| t.elapsed() > self.cfg.stall_timeout);
+            if self.conn.is_some() && !self.cfg.stall_timeout.is_zero() && stalled {
+                self.disconnect();
             }
             if !any || handled >= 256 {
                 return Ok(handled);
@@ -287,45 +340,59 @@ impl Server {
 
     // ---- transport -------------------------------------------------------------------------------------------
 
-    fn recv_exact(&mut self, buf: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Result<bool> {
+    /// Takes whatever the socket has and returns the next complete message, keeping a partial one in `self.rx`; never blocks.
+    fn recv_msg(&mut self) -> io::Result<Recv> {
         let sock = self
             .conn
             .as_ref()
             .ok_or(io::ErrorKind::NotConnected)?
             .as_raw_fd();
-        let mut got = 0;
-        while got < buf.len() {
-            let n = sys::recv_with_fds(sock, &mut buf[got..], fds)?;
-            if n == 0 {
-                return Ok(false);
-            }
-            got += n;
-        }
-        Ok(true)
-    }
-
-    fn recv_msg(&mut self) -> io::Result<Option<Msg>> {
-        let mut fds = Vec::new();
-        let mut h = [0u8; HEADER_LEN];
-        if !self.recv_exact(&mut h, &mut fds)? {
-            return Ok(None);
-        }
-        let hdr = Header::decode(&h).unwrap();
-        let size = hdr.size as usize;
         let limit = self.cfg.max_data_xfer_size as usize + 4096;
-        if !(HEADER_LEN..=limit).contains(&size) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "bad vfio-user message size",
-            ));
+        loop {
+            let have = self.rx.buf.len();
+            let target = if have < HEADER_LEN {
+                HEADER_LEN
+            } else {
+                let size = Header::decode(&self.rx.buf[..HEADER_LEN]).unwrap().size as usize;
+                if !(HEADER_LEN..=limit).contains(&size) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "bad vfio-user message size",
+                    ));
+                }
+                size
+            };
+            if have >= target {
+                let mut buf = std::mem::take(&mut self.rx.buf);
+                let fds = std::mem::take(&mut self.rx.fds);
+                self.rx.last = None;
+                let hdr = Header::decode(&buf[..HEADER_LEN]).unwrap();
+                let body = buf.split_off(HEADER_LEN);
+                return Ok(Recv::Msg(Msg { hdr, body, fds }));
+            }
+            self.rx.buf.resize(target, 0);
+            match sys::recv_with_fds(sock, &mut self.rx.buf[have..], &mut self.rx.fds) {
+                Ok(0) => {
+                    self.rx.buf.truncate(have);
+                    return Ok(Recv::Eof);
+                }
+                Ok(n) => {
+                    self.rx.buf.truncate(have + n);
+                    self.rx.last = Some(Instant::now());
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    self.rx.buf.truncate(have);
+                    return Ok(Recv::Pending);
+                }
+                Err(e) => {
+                    self.rx.buf.truncate(have);
+                    return Err(e);
+                }
+            }
         }
-        let mut body = vec![0u8; size - HEADER_LEN];
-        if !body.is_empty() && !self.recv_exact(&mut body, &mut fds)? {
-            return Ok(None);
-        }
-        Ok(Some(Msg { hdr, body, fds }))
     }
 
+    /// Sends one message to the (non-blocking) client socket, waiting for buffer space at most `send_timeout` in total.
     fn send(&mut self, hdr: Header, body: &[u8], fds: &[RawFd]) -> io::Result<()> {
         let sock = self
             .conn
@@ -334,14 +401,26 @@ impl Server {
             .as_raw_fd();
         let h = hdr.encode();
         let total = HEADER_LEN + body.len();
-        let mut sent = sys::send_with_fds(sock, &[&h, body], fds)?;
+        let deadline = Instant::now() + self.cfg.send_timeout;
+        let mut sent = 0;
         while sent < total {
-            let n = if sent < HEADER_LEN {
-                sys::send_with_fds(sock, &[&h[sent..], body], &[])?
+            let r = if sent == 0 {
+                sys::send_with_fds(sock, &[&h, body], fds)
+            } else if sent < HEADER_LEN {
+                sys::send_with_fds(sock, &[&h[sent..], body], &[])
             } else {
-                sys::send_with_fds(sock, &[&body[sent - HEADER_LEN..]], &[])?
+                sys::send_with_fds(sock, &[&body[sent - HEADER_LEN..]], &[])
             };
-            sent += n;
+            match r {
+                Ok(n) => sent += n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() || !sys::poll_writable(sock, left.as_millis().clamp(1, i32::MAX as u128) as i32)? {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }
@@ -896,9 +975,13 @@ impl Server {
             if !sys::poll_readable(&[sock], left.as_millis() as i32)?[0] {
                 continue;
             }
-            let Some(m) = self.recv_msg().inspect_err(|_| self.disconnect())? else {
-                self.disconnect();
-                return Err(io::ErrorKind::UnexpectedEof.into());
+            let m = match self.recv_msg().inspect_err(|_| self.disconnect())? {
+                Recv::Msg(m) => m,
+                Recv::Pending => continue,
+                Recv::Eof => {
+                    self.disconnect();
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
             };
             if m.hdr.is_reply() && m.hdr.id == id {
                 if m.hdr.is_error() {

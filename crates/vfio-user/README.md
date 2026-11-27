@@ -101,7 +101,7 @@ so `dma_read`/`dma_write` go through the mmap path. The guest driver result: `GU
 
 `cargo test -p vfio-user`: codec unit tests; `tests/protocol.rs` (hand-written client on a socketpair: version/caps,
 region/IRQ info, ENOSYS, config sizing + BAR RAM, deferred read, DMA map/unmap/mmap, DMA message fallback with a fake
-client, eventfd trigger/mask/disable, MSI-X vectors and INTx mask state, disconnect cleanup); `tests/qemu.rs` (skips if `/usr/bin/qemu-system-x86_64` is
+client, eventfd trigger/mask/disable, MSI-X vectors and INTx mask state, disconnect cleanup); `tests/transport.rs` (split header/body/descriptor reassembly with `poll` returning in between, oversized message, stall timeout, second client refused with prompt EOF while the first keeps working, a client that stops reading); `tests/qemu.rs` (skips if `/usr/bin/qemu-system-x86_64` is
 absent; scratch dir via `VFIOUSER_SCRATCH`, default `/mnt/bulk/carc-scratch-models/vfiouser`). The reference endpoint is
 `tests/common/mod.rs` (64 KiB BAR0 RAM with the `rtl/pcie4_ref_ep` DMA register window at 0xF000, vendor 0x1234/device
 0x5678, BAR sizing, 64-bit MSI capability; the owner of the `Server` calls `RefDevice::service` after each `poll` to run a
@@ -110,8 +110,12 @@ pending DMA) and is also served by `examples/ref_endpoint.rs`. The guest end-to-
 
 ## Gaps
 
-* One client at a time; a second connection is dropped. Blocking send/receive after `poll` reports readiness
-  (a client that stalls mid-message stalls `poll`).
+* One client at a time. A second connection is accepted and closed at once (it sees EOF; counted by
+  `Server::rejected_connections`) and the served client is not disturbed. The socket is non-blocking: `recv_msg`
+  reassembles header and body across `poll` calls (descriptors that arrive with a partial header are kept), so a client that
+  stalls mid-message never stalls `poll`; `Config::stall_timeout` (30 s) drops a client whose partial message makes no progress,
+  `Config::send_timeout` (10 s) drops one that stops reading (a reply or DMA request that cannot be written). A client that is
+  dropped ends the served session (the pcie4 bridge ends its run on disconnect); a new client may then connect.
 * No migration, `twin_socket`, `write_multiple`/`REGION_WRITE_MULTI`, `sparse_mmap_fds`, region mmap (BARs are always
   message-based) and no `GET_REGION_IO_FDS` (ioeventfd/ioregionfd). Requests to these get ENOSYS.
 * DMA table is a linear `Vec` (fine for tens of regions); no dirty-page tracking; DMA_UNMAP requires an exact match.

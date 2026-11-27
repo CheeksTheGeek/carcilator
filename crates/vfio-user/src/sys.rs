@@ -182,6 +182,23 @@ pub fn poll_readable(fds: &[RawFd], timeout_ms: i32) -> io::Result<Vec<bool>> {
     }
 }
 
+/// Waits until `fd` is writable (or has an error/hang-up pending: the following send then reports it). `Ok(false)` on timeout.
+pub fn poll_writable(fd: RawFd, timeout_ms: i32) -> io::Result<bool> {
+    let mut p = PollFd { fd, events: 4, revents: 0 };
+    loop {
+        // SAFETY: p is a valid pollfd.
+        let r = unsafe { poll(&mut p, 1, timeout_ms) };
+        if r < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(e);
+        }
+        return Ok(r > 0);
+    }
+}
+
 /// A shared `mmap`ed mapping, unmapped on drop.
 pub struct Mapping {
     base: *mut u8,

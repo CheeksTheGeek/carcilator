@@ -10,6 +10,9 @@
 use crate::cfg::CoreCfg;
 use pcievhost::node::Engine;
 
+/// Command register (byte offset 4, low half of the word) and its Interrupt Disable bit.
+pub const COMMAND: u32 = 0x04;
+pub const CMD_INTX_DISABLE: u32 = 1 << 10;
 pub const PM_CAP: u32 = 0x40;
 pub const MSI_CAP: u32 = 0x48;
 pub const PCIE_CAP: u32 = 0x60;

@@ -10,6 +10,9 @@ CPUS=${CPUS:-1-2}
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie4-carc/Cargo.toml.in" > "$HERE/crates/pcie4-carc/Cargo.toml"
 export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/pcie4core-test}
+# shell generator: ports + tie-offs of every sample's generated shell re-checked against the ports table, with mutations the
+# check must catch (no simulator, seconds)
+python3 -I "$HERE/tools/pcie4/test_check_ports.py" "${PCIE4_TMPDIR:-${TMPDIR:-/mnt/bulk/carc-scratch-models/pcie4-test}}/check_ports"
 cd "$HERE/crates/pcie4-carc"
 # everything on the composed path (default), then the Rust-level tests again on the fast path (the differential harness
 # tests/diff_paths.rs runs both paths itself)

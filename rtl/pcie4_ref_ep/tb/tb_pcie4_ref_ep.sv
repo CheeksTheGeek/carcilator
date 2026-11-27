@@ -17,6 +17,9 @@ module tb_pcie4_ref_ep;
   parameter int CQ_ST = 0;              // 1: straddled CQ stream (512 bits only)
   parameter int RC_ST = 0;              // 1: straddled RC stream (256 or 512 bits)
   parameter int RC_4  = 0;              // 1: RC 512 four-TLP mode (else two TLPs per beat)
+  parameter int RQ_ADDR = 0;            // 1: RQ/RC address-aligned (ADDR_MODE is the CQ/CC pair; the pairs are set separately)
+  parameter int CC_ST = 0;              // 1: straddled CC output (512 bits only): the DUT packs TLPs into shared beats
+  parameter int RQ_ST = 0;              // 1: straddled RQ output (512 bits only)
   localparam int DPB = AXI_W / 32;
   localparam int HB3 = (3 + DPB - 1) / DPB;   // beats holding a 12-byte descriptor
   localparam int HB4 = (4 + DPB - 1) / DPB;   // beats holding a 16-byte descriptor
@@ -27,6 +30,18 @@ module tb_pcie4_ref_ep;
   localparam int RC_TU = W512 ? 161 : 75;
   localparam int MAXDW = 320;
   localparam int NPK   = 64;
+  localparam int OFFM  = W512 ? 4 : DPB;          // address-aligned payload offsets are taken modulo this many dwords
+  localparam int MSIX_NV = 16;
+  localparam int TBL_OFF = 'hE000;
+  localparam int PBA_OFF = 'hF800;
+  // first payload dword of an address-aligned packet with `hd` descriptor dwords and the payload's address dword `adw`:
+  // below 512 bits in the beat after the descriptor, at 512 bits (128-bit address-aligned) in the same beat after sub-beat 0
+  function automatic int ps_addr(input int hd, input int adw);
+    begin
+      if (W512) ps_addr = 4 + (adw % 4);
+      else      ps_addr = ((hd + DPB - 1) / DPB) * DPB + (adw % DPB);
+    end
+  endfunction
   localparam logic [63:0] HBASE = 64'h0000_0002_0000_0000;
 
   logic clk = 1'b0;
@@ -66,8 +81,14 @@ module tb_pcie4_ref_ep;
   logic [5:0]          seq_n0 = 6'h0;
   logic                seq_v0 = 1'b0;
 
-  pcie4_ref_ep #(.AXI_W(AXI_W), .ALIGN(ADDR_MODE ? "ADDRESS" : "DWORD"), .USE_SEQ_NUM(USE_SEQ != 0),
-                 .CQ_STRADDLE(CQ_ST != 0), .RC_STRADDLE(RC_ST != 0), .RC_4TLP(RC_4 != 0)) dut (
+  logic        msix_en_r = 1'b0, msix_mask_r = 1'b0;
+  logic        msix_int_w;
+  logic [63:0] msix_addr_w;
+  logic [31:0] msix_data_w;
+  pcie4_ref_ep #(.AXI_W(AXI_W), .ALIGN(ADDR_MODE ? "ADDRESS" : "DWORD"), .RQ_ALIGN(RQ_ADDR ? "ADDRESS" : "DWORD"),
+                 .USE_SEQ_NUM(USE_SEQ != 0), .CQ_STRADDLE(CQ_ST != 0), .CC_STRADDLE(CC_ST != 0), .RQ_STRADDLE(RQ_ST != 0),
+                 .RC_STRADDLE(RC_ST != 0), .RC_4TLP(RC_4 != 0), .MSIX_NV(MSIX_NV), .MSIX_TBL_OFF(TBL_OFF),
+                 .MSIX_PBA_OFF(PBA_OFF)) dut (
     .user_clk(clk), .user_reset(rst), .user_lnk_up(1'b1),
     .m_axis_cq_tdata(cq_tdata), .m_axis_cq_tkeep(cq_tkeep), .m_axis_cq_tlast(cq_tlast),
     .m_axis_cq_tready(cq_tready), .m_axis_cq_tuser(cq_tuser), .m_axis_cq_tvalid(cq_tvalid),
@@ -88,8 +109,9 @@ module tb_pcie4_ref_ep;
     .cfg_interrupt_msi_fail(msi_fail), .cfg_interrupt_msi_attr(), .cfg_interrupt_msi_tph_present(),
     .cfg_interrupt_msi_tph_type(), .cfg_interrupt_msi_tph_st_tag(), .cfg_interrupt_msi_function_number(),
     .cfg_interrupt_int(), .cfg_interrupt_pending(), .cfg_interrupt_sent(1'b0), .cfg_flr_in_process(4'h0), .cfg_flr_done(),
-    .cfg_interrupt_msix_enable(4'h0), .cfg_interrupt_msix_mask(4'h0), .cfg_interrupt_msix_address(),
-    .cfg_interrupt_msix_data(), .cfg_interrupt_msix_int(), .cfg_dsn()
+    .cfg_interrupt_msix_enable({3'b000, msix_en_r}), .cfg_interrupt_msix_mask({3'b000, msix_mask_r}),
+    .cfg_interrupt_msix_address(msix_addr_w), .cfg_interrupt_msix_data(msix_data_w), .cfg_interrupt_msix_int(msix_int_w),
+    .cfg_dsn()
   );
 
   // ---------------- bookkeeping ----------------
@@ -145,10 +167,56 @@ module tb_pcie4_ref_ep;
   int          cc_cur = 0;
   bit          cc_inpkt = 1'b0;
   bit          cc_prev_stall = 1'b0;
+  bit          cc_open = 1'b0;          // straddled stream: a TLP is open (started, not yet ended)
+  int          cc_two_start = 0, cc_two_end = 0;   // straddle coverage: beats with two starts / two ends
   logic [AXI_W-1:0] cc_prev_data;
   logic [AXI_W/32-1:0] cc_prev_keep;
   logic        cc_prev_last;
   logic [CC_TU-1:0] cc_prev_user;
+  // one beat of a straddled CC stream (crates/pcie4-axis/STRADDLE.md S2-S7): decode the markers, rebuild the TLPs, check them
+  task automatic cc_strad_beat();
+    logic [1:0] sop, eop, sp0, sp1;
+    logic [3:0] ep0, ep1;
+    int ps0, ps1, pe0, pe1, ns, ne, si, ei;
+    begin
+      sop = cc_tuser[1:0]; sp0 = cc_tuser[3:2]; sp1 = cc_tuser[5:4];
+      eop = cc_tuser[7:6]; ep0 = cc_tuser[11:8]; ep1 = cc_tuser[15:12];
+      ns = (sop[0] ? 1 : 0) + (sop[1] ? 1 : 0);
+      ne = (eop[0] ? 1 : 0) + (eop[1] ? 1 : 0);
+      chk(sop != 2'b10 && eop != 2'b10, "CC strad: is_sop / is_eop not thermometer coded");
+      chk(cc_tkeep == {(AXI_W/32){1'b1}} && cc_tlast === 1'b0, "CC strad: tkeep must be all ones and tlast 0");
+      chk(cc_tuser[16] === 1'b0, "CC strad: discontinue driven");
+      chk(sp0 == 2'b00 || sp0 == 2'b10, "CC strad: is_sop0_ptr not lane 0 / 32");
+      chk(ns < 2 || (sp0 == 2'b00 && sp1 == 2'b10), "CC strad: two starts must be lanes 0 and 32");
+      chk(ns == 2 || sp1 == 2'b00, "CC strad: is_sop1_ptr driven without a second start");
+      chk(ne == 2 || ep1 == 4'h0, "CC strad: is_eop1_ptr driven without a second end");
+      chk(ne < 2 || (ep1 > ep0 && ep1 >= 4'd10), "CC strad: second end pointer");
+      ps0 = 4 * int'(sp0); ps1 = 4 * int'(sp1); pe0 = int'(ep0); pe1 = int'(ep1);
+      // S6: a TLP starting at lane 32 needs the previous TLP to end in this beat at dword <= 7
+      if (ns >= 1 && ps0 == 8) chk(ne >= 1 && pe0 <= 7, "CC strad: upper-half start not behind a TLP ending in the lower half");
+      if (ns == 2)             chk(ne >= 1 && pe0 <= 7, "CC strad: second start not behind a TLP ending in the lower half");
+      si = 0; ei = 0;
+      for (int pos = 0; pos < 16; pos++) begin
+        if (si < ns && pos == ((si == 0) ? ps0 : ps1)) begin
+          chk(!cc_open, "CC strad: a start while a TLP is open");
+          cc_open = 1'b1; cc_cur = 0; si++;
+        end
+        if (cc_open) begin
+          ccp[cc_npk*MAXDW + cc_cur] = cc_tdata[pos*32 +: 32];
+          cc_cur++;
+        end else begin
+          chk(cc_tdata[pos*32 +: 32] === 32'h0, "CC strad: a dword outside every TLP is not null");
+        end
+        if (ei < ne && pos == ((ei == 0) ? pe0 : pe1)) begin
+          chk(cc_open, "CC strad: an end with no open TLP");
+          ccp_n[cc_npk] = cc_cur; cc_npk++; cc_cur = 0; cc_open = 1'b0; ei++;
+        end
+      end
+      chk(si == ns && ei == ne, "CC strad: start / end markers do not match the stream");
+      if (ns == 2) cc_two_start++;
+      if (ne == 2) cc_two_end++;
+    end
+  endtask
   always @(posedge clk) begin
     if (!rst) begin
       if (cc_inpkt && !cc_tvalid) fail("CC: tvalid dropped inside a packet");
@@ -161,26 +229,30 @@ module tb_pcie4_ref_ep;
       cc_prev_data <= cc_tdata; cc_prev_keep <= cc_tkeep; cc_prev_last <= cc_tlast; cc_prev_user <= cc_tuser;
       if (cc_tvalid && (&cc_tready)) begin
         if (^cc_tdata === 1'bx || ^cc_tkeep === 1'bx || ^cc_tuser === 1'bx) fail("CC: X on bus");
-        if ((cc_tkeep & (cc_tkeep + 1'b1)) != 0) fail("CC: tkeep not contiguous");
-        if (!cc_tlast && cc_tkeep != {(AXI_W/32){1'b1}}) fail("CC: tkeep not full in a non-last beat");
-        if (cc_tkeep[0] !== 1'b1) fail("CC: tkeep[0] clear");
-        if (W512) begin   // never straddled: no second start / end, no second pointers
-          if (cc_tuser[1] !== 1'b0 || cc_tuser[5:4] !== 2'b00) fail("CC: second start field driven");
-          if (cc_tuser[7] !== 1'b0 || cc_tuser[15:12] !== 4'h0) fail("CC: second end field driven");
-        end
-        for (int i = 0; i < DPB; i++) begin
-          if (cc_tkeep[i]) begin
-            ccp[cc_npk*MAXDW + cc_cur] = cc_tdata[i*32 +: 32];
-            cc_cur++;
-          end
-        end
-        if (cc_tlast) begin
-          ccp_n[cc_npk] = cc_cur;
-          cc_npk++;
-          cc_cur = 0;
-          cc_inpkt <= 1'b0;
+        if (CC_ST != 0 && W512) begin
+          cc_strad_beat();
         end else begin
-          cc_inpkt <= 1'b1;
+          if ((cc_tkeep & (cc_tkeep + 1'b1)) != 0) fail("CC: tkeep not contiguous");
+          if (!cc_tlast && cc_tkeep != {(AXI_W/32){1'b1}}) fail("CC: tkeep not full in a non-last beat");
+          if (cc_tkeep[0] !== 1'b1) fail("CC: tkeep[0] clear");
+          if (W512) begin   // not straddled: no second start / end, no second pointers
+            if (cc_tuser[1] !== 1'b0 || cc_tuser[5:4] !== 2'b00) fail("CC: second start field driven");
+            if (cc_tuser[7] !== 1'b0 || cc_tuser[15:12] !== 4'h0) fail("CC: second end field driven");
+          end
+          for (int i = 0; i < DPB; i++) begin
+            if (cc_tkeep[i]) begin
+              ccp[cc_npk*MAXDW + cc_cur] = cc_tdata[i*32 +: 32];
+              cc_cur++;
+            end
+          end
+          if (cc_tlast) begin
+            ccp_n[cc_npk] = cc_cur;
+            cc_npk++;
+            cc_cur = 0;
+            cc_inpkt <= 1'b0;
+          end else begin
+            cc_inpkt <= 1'b1;
+          end
         end
       end
     end
@@ -199,6 +271,9 @@ module tb_pcie4_ref_ep;
   logic [RQ_TU-1:0] rq_prev_user;
   logic [3:0]  rq_fbe_f, rq_lbe_f;
   logic [5:0]  rq_seq_f;
+  int          rq_off_f = 0;          // address-aligned: addr_offset of the packet
+  bit          rq_open = 1'b0;        // straddled stream: a TLP is open
+  int          rq_two_start = 0, rq_two_end = 0;
   int          wr_seq_exp = 0;        // expected seq_num of the next write-back chunk (reset per DMA run)
   int          seq_cd = 0;
   logic [5:0]  seq_pend;
@@ -222,16 +297,20 @@ module tb_pcie4_ref_ep;
     logic [63:0] addr;
     int          ndw, typ, tag;
     int          slot;
-    int          nkept;
+    int          nkept, ps_rq;
     begin
       nkept = rq_cur;
       addr = {rqp[1], rqp[0][31:2], 2'b00};
+      // address-aligned RQ: the payload starts after the descriptor's beat(s) / sub-beat at the offset addr_offset (the DUT drives
+      // the host address dword modulo OFFM); Dword-aligned: right after the descriptor
+      ps_rq = (RQ_ADDR != 0 && rqp[2][14:11] == 4'd1) ? ps_addr(4, rq_off_f) : 4;
       ndw  = int'(rqp[2][10:0]);
       typ  = int'(rqp[2][14:11]);
       tag  = int'(rqp[3][7:0]);
       if (typ == 0) begin
         rq_rd_pkts++;
         chk(nkept == 4, "RQ: memory read request must be a 4-dword packet");
+        chk(rq_off_f == 0, "RQ: addr_offset of a read (no payload) must be 0");
         chk(addr[63:0] >= HBASE && addr + 64'(ndw*4) <= HBASE + 64'h10000, "RQ: read address outside host window");
         chk(ndw*4 + int'(addr[11:0]) <= 4096, "RQ: read crosses a 4 KiB boundary");
         chk(ndw*4 <= (128 << cfg_mrrs), "RQ: read larger than max_read_req");
@@ -251,7 +330,8 @@ module tb_pcie4_ref_ep;
         rd_req_seen++;
       end else if (typ == 1) begin
         rq_wr_pkts++;
-        chk(nkept == 4 + ndw, "RQ: memory write packet length");
+        chk(nkept == ps_rq + ndw, "RQ: memory write packet length");
+        if (RQ_ADDR != 0) chk(rq_off_f == (int'(addr[31:2]) % OFFM), "RQ: addr_offset = address dword modulo the beat");
         chk(addr >= HBASE && addr + 64'(ndw*4) <= HBASE + 64'h10000, "RQ: write address outside host window");
         chk(ndw*4 + int'(addr[11:0]) <= 4096, "RQ: write crosses a 4 KiB boundary");
         chk(ndw*4 <= (128 << cfg_mps), "RQ: write larger than max_payload");
@@ -263,13 +343,65 @@ module tb_pcie4_ref_ep;
         seq_cd = 6;                    // echo the sequence number a few cycles after the packet
         for (int k = 0; k < ndw; k++)
           for (int b = 0; b < 4; b++)
-            hmem[int'(addr - HBASE) + k*4 + b] = rqp[4 + k][b*8 +: 8];
+            hmem[int'(addr - HBASE) + k*4 + b] = rqp[ps_rq + k][b*8 +: 8];
       end else begin
         fail("RQ: unexpected request type");
       end
     end
   endtask
 
+  // one beat of a straddled RQ stream: as cc_strad_beat, with the per-start byte enables and sequence numbers
+  task automatic rq_strad_beat();
+    logic [1:0] sop, eop, sp0, sp1;
+    logic [3:0] ep0, ep1;
+    logic [7:0] fb, lb;
+    int ps0, ps1, pe0, pe1, ns, ne, si, ei;
+    begin
+      sop = rq_tuser[21:20]; sp0 = rq_tuser[23:22]; sp1 = rq_tuser[25:24];
+      eop = rq_tuser[27:26]; ep0 = rq_tuser[31:28]; ep1 = rq_tuser[35:32];
+      fb = rq_tuser[7:0]; lb = rq_tuser[15:8];
+      ns = (sop[0] ? 1 : 0) + (sop[1] ? 1 : 0);
+      ne = (eop[0] ? 1 : 0) + (eop[1] ? 1 : 0);
+      chk(sop != 2'b10 && eop != 2'b10, "RQ strad: is_sop / is_eop not thermometer coded");
+      chk(rq_tkeep == {(AXI_W/32){1'b1}} && rq_tlast === 1'b0, "RQ strad: tkeep must be all ones and tlast 0");
+      chk(rq_tuser[19:16] == 4'h0 && rq_tuser[36] === 1'b0, "RQ strad: addr_offset / discontinue must be 0");
+      chk(sp0 == 2'b00 || sp0 == 2'b10, "RQ strad: is_sop0_ptr not lane 0 / 32");
+      chk(ns < 2 || (sp0 == 2'b00 && sp1 == 2'b10), "RQ strad: two starts must be lanes 0 and 32");
+      chk(ns == 2 || sp1 == 2'b00, "RQ strad: is_sop1_ptr driven without a second start");
+      chk(ne == 2 || ep1 == 4'h0, "RQ strad: is_eop1_ptr driven without a second end");
+      chk(ne < 2 || (ep1 > ep0 && ep1 >= 4'd10), "RQ strad: second end pointer");
+      chk(ns == 2 || (fb[7:4] == 4'h0 && lb[7:4] == 4'h0 && rq_tuser[72:67] == 6'h0), "RQ strad: second-start fields driven without a second start");
+      ps0 = 4 * int'(sp0); ps1 = 4 * int'(sp1); pe0 = int'(ep0); pe1 = int'(ep1);
+      if (ns >= 1 && ps0 == 8) chk(ne >= 1 && pe0 <= 7, "RQ strad: upper-half start not behind a TLP ending in the lower half");
+      if (ns == 2)             chk(ne >= 1 && pe0 <= 7, "RQ strad: second start not behind a TLP ending in the lower half");
+      si = 0; ei = 0;
+      for (int pos = 0; pos < 16; pos++) begin
+        if (si < ns && pos == ((si == 0) ? ps0 : ps1)) begin
+          chk(!rq_open, "RQ strad: a start while a TLP is open");
+          rq_open = 1'b1; rq_cur = 0;
+          rq_fbe_f = (si == 0) ? fb[3:0] : fb[7:4];
+          rq_lbe_f = (si == 0) ? lb[3:0] : lb[7:4];
+          rq_seq_f = (si == 0) ? rq_tuser[66:61] : rq_tuser[72:67];
+          rq_off_f = 0;
+          si++;
+        end
+        if (rq_open) begin
+          rqp[rq_cur] = rq_tdata[pos*32 +: 32];
+          rq_cur++;
+        end else begin
+          chk(rq_tdata[pos*32 +: 32] === 32'h0, "RQ strad: a dword outside every TLP is not null");
+        end
+        if (ei < ne && pos == ((ei == 0) ? pe0 : pe1)) begin
+          chk(rq_open, "RQ strad: an end with no open TLP");
+          rq_packet_done();
+          rq_cur = 0; rq_open = 1'b0; ei++;
+        end
+      end
+      chk(si == ns && ei == ne, "RQ strad: start / end markers do not match the stream");
+      if (ns == 2) rq_two_start++;
+      if (ne == 2) rq_two_end++;
+    end
+  endtask
   always @(posedge clk) begin
     if (!rst) begin
       if (rq_inpkt && !rq_tvalid) fail("RQ: tvalid dropped inside a packet");
@@ -282,35 +414,40 @@ module tb_pcie4_ref_ep;
       rq_prev_data <= rq_tdata; rq_prev_keep <= rq_tkeep; rq_prev_last <= rq_tlast; rq_prev_user <= rq_tuser;
       if (rq_tvalid && (&rq_tready)) begin
         if (^rq_tdata === 1'bx || ^rq_tkeep === 1'bx || ^rq_tuser === 1'bx) fail("RQ: X on bus");
-        if ((rq_tkeep & (rq_tkeep + 1'b1)) != 0) fail("RQ: tkeep not contiguous");
-        if (!rq_tlast && rq_tkeep != {(AXI_W/32){1'b1}}) fail("RQ: tkeep not full in a non-last beat");
-        if (W512) begin   // never straddled: no second start / end, no second-TLP be / pointers
-          if (rq_tuser[21] !== 1'b0 || rq_tuser[25:24] !== 2'b00) fail("RQ: second start field driven");
-          if (rq_tuser[27] !== 1'b0 || rq_tuser[35:32] !== 4'h0) fail("RQ: second end field driven");
-          if (rq_tuser[7:4] !== 4'h0 || rq_tuser[15:12] !== 4'h0) fail("RQ: second-TLP byte enables driven");
-        end
-        if (rq_beat_no == 0) begin
-          rq_seq_f = W512 ? rq_tuser[66:61] : {rq_tuser[61:60], rq_tuser[27:24]};
-          rq_fbe_f = rq_tuser[3:0];
-          rq_lbe_f = W512 ? rq_tuser[11:8] : rq_tuser[7:4];
-          if (W512) chk(rq_tuser[21:20] == 2'b01, "RQ: is_sop on first beat (512)");
-          if (W512) chk(rq_tuser[19:16] == 4'h0, "RQ: addr_offset must be 0 in Dword-aligned mode");
-          else      chk(rq_tuser[10:8] == 3'h0, "RQ: addr_offset must be 0 in Dword-aligned mode");
-        end
-        for (int i = 0; i < DPB; i++) begin
-          if (rq_tkeep[i]) begin
-            rqp[rq_cur] = rq_tdata[i*32 +: 32];
-            rq_cur++;
-          end
-        end
-        rq_beat_no++;
-        if (rq_tlast) begin
-          rq_packet_done();
-          rq_cur = 0;
-          rq_beat_no = 0;
-          rq_inpkt <= 1'b0;
+        if (RQ_ST != 0 && W512) begin
+          rq_strad_beat();
         end else begin
-          rq_inpkt <= 1'b1;
+          if ((rq_tkeep & (rq_tkeep + 1'b1)) != 0) fail("RQ: tkeep not contiguous");
+          if (!rq_tlast && rq_tkeep != {(AXI_W/32){1'b1}}) fail("RQ: tkeep not full in a non-last beat");
+          if (W512) begin   // not straddled: no second start / end, no second-TLP be / pointers
+            if (rq_tuser[21] !== 1'b0 || rq_tuser[25:24] !== 2'b00) fail("RQ: second start field driven");
+            if (rq_tuser[27] !== 1'b0 || rq_tuser[35:32] !== 4'h0) fail("RQ: second end field driven");
+            if (rq_tuser[7:4] !== 4'h0 || rq_tuser[15:12] !== 4'h0) fail("RQ: second-TLP byte enables driven");
+          end
+          if (rq_beat_no == 0) begin
+            rq_seq_f = W512 ? rq_tuser[66:61] : {rq_tuser[61:60], rq_tuser[27:24]};
+            rq_fbe_f = rq_tuser[3:0];
+            rq_lbe_f = W512 ? rq_tuser[11:8] : rq_tuser[7:4];
+            rq_off_f = W512 ? int'(rq_tuser[19:16]) : int'(rq_tuser[10:8]);
+            if (W512) chk(rq_tuser[21:20] == 2'b01, "RQ: is_sop on first beat (512)");
+            if (RQ_ADDR == 0) chk(rq_off_f == 0, "RQ: addr_offset must be 0 in Dword-aligned mode");
+            else              chk(rq_off_f < OFFM, "RQ: addr_offset out of range");
+          end
+          for (int i = 0; i < DPB; i++) begin
+            if (rq_tkeep[i]) begin
+              rqp[rq_cur] = rq_tdata[i*32 +: 32];
+              rq_cur++;
+            end
+          end
+          rq_beat_no++;
+          if (rq_tlast) begin
+            rq_packet_done();
+            rq_cur = 0;
+            rq_beat_no = 0;
+            rq_inpkt <= 1'b0;
+          end else begin
+            rq_inpkt <= 1'b1;
+          end
         end
       end
     end
@@ -339,6 +476,10 @@ module tb_pcie4_ref_ep;
   logic [3:0]  b_fb   [0:SBMAX*2-1];
   logic [3:0]  b_lb   [0:SBMAX*2-1];
   int          st_nb  = 0;
+  bit          q_disc [0:NQMAX-1];        // CQ: this TLP is discontinued (discontinue on its last beat)
+  bit          b_dis  [0:SBMAX-1];        // beat carries `discontinue` (the TLP that ends last in it is discontinued)
+  bit          enq_disc = 1'b0;           // the next TLP queued / sent is discontinued (consumed by st_enq / cq_send_ns)
+  initial for (int i = 0; i < SBMAX; i++) b_dis[i] = 1'b0;
   bit          st_lock = 1'b0;           // the queue and beat arrays are shared by the CQ driver and the RC responder: one owner at a time
   bit          cq_own  = 1'b0;           // the CQ driver holds the lock (from its first st_enq to the end of cq_flush)
   task automatic st_acquire();
@@ -359,8 +500,9 @@ module tb_pcie4_ref_ep;
   end
 
   task automatic st_pack(input int kind);
-    int dpb, gr, maxs, e, ps_, s, b, pos, endb, ok, n;
+    int dpb, gr, maxs, e, ps_, s, b, pos, endb, ok, n, prev_endb;
     begin
+      prev_endb = -1;
       dpb  = (kind == 2) ? 8 : 16;
       gr   = (kind == 0) ? 8 : 4;
       maxs = (kind == 1 && RC_4 != 0) ? 4 : 2;
@@ -375,6 +517,8 @@ module tb_pcie4_ref_ep;
           if (b_ns[b] >= maxs) ok = 0;
           if (b_ne[endb] >= maxs) ok = 0;
           if (kind == 0 && pos != 0 && !(e >= 0 && e / dpb == b)) ok = 0;            // S6
+          if (kind == 0 && q_disc[k] && b_ns[b] >= 1) ok = 0;                        // S14: a discontinued TLP is never the second start
+          if (kind == 0 && k > 0 && q_disc[k-1] && b <= prev_endb) ok = 0;           // S14: nothing starts in the beat where it ended
           if (kind == 2 && pos != 0) begin                                          // S9
             if (!(e >= 0 && e / dpb == b)) ok = 0;
             else if (ps_ / dpb != b && endb == b) ok = 0;
@@ -398,6 +542,8 @@ module tb_pcie4_ref_ep;
           cv_lh[kind]++;
           if (ps_ / dpb != b) cv_cont[kind]++;
         end
+        if (kind == 0 && q_disc[k]) b_dis[endb] = 1'b1;
+        prev_endb = endb;
         e = s + n - 1; ps_ = s;
       end
       st_nb = e / dpb + 1;
@@ -406,7 +552,7 @@ module tb_pcie4_ref_ep;
 
   task automatic st_clear();
     begin
-      for (int i = 0; i < st_nb; i++) begin b_ns[i] = 0; b_ne[i] = 0; end
+      for (int i = 0; i < st_nb; i++) begin b_ns[i] = 0; b_ne[i] = 0; b_dis[i] = 1'b0; end
       for (int i = 0; i < st_nb*16; i++) sdw[i] = 32'h0;
       st_nb = 0; nq = 0;
       st_lock = 1'b0;
@@ -417,6 +563,7 @@ module tb_pcie4_ref_ep;
     begin
       if (!cq_own) begin st_acquire(); cq_own = 1'b1; end
       q_desc[nq] = desc; q_fb[nq] = fbe; q_lb[nq] = lbe; q_pn[nq] = pn; q_n[nq] = ndesc + pn;
+      q_disc[nq] = enq_disc; enq_disc = 1'b0;
       for (int i = 0; i < ndesc; i++) q_dw[nq*MAXDW + i] = desc[i*32 +: 32];
       for (int i = 0; i < pn; i++) q_dw[nq*MAXDW + ndesc + i] = pay[i];
       nq++;
@@ -468,15 +615,19 @@ module tb_pcie4_ref_ep;
   endtask
 
   task automatic rc_send(input logic [95:0] desc, input int ndw, input int src_off);
-    int total, nb;
+    int total, nb, ps_rc;
     begin
-      total = 3 + ndw;
+      // address-aligned RC: payload after the descriptor's beat / sub-beat at the offset of the lower address dword
+      ps_rc = (RQ_ADDR != 0 && ndw > 0) ? ps_addr(3, int'(desc[11:2])) : 3;
+      total = ps_rc + ndw;
+      for (int i = 0; i < ps_rc; i++) rcs[i] = 32'h0;
       for (int i = 0; i < 3; i++) rcs[i] = desc[i*32 +: 32];
       for (int i = 0; i < ndw; i++)
         for (int b = 0; b < 4; b++)
-          rcs[3 + i][b*8 +: 8] = hmem[src_off + i*4 + b];
+          rcs[ps_rc + i][b*8 +: 8] = hmem[src_off + i*4 + b];
       if (RC_ST != 0) begin
         for (int i = 0; i < total; i++) q_dw[nq*MAXDW + i] = rcs[i];
+        q_disc[nq] = 1'b0;
         q_n[nq] = total;
         nq++;
         total = 0;                         // nothing to drive now: rc_flush does it
@@ -596,6 +747,12 @@ module tb_pcie4_ref_ep;
   bit msi_fail_next = 1'b0;
   logic msi_prev = 1'b0;
   int  msi_cd = 0;
+  // MSI-X: each rising edge of cfg_interrupt_msix_int is one message, answered `sent` (or `fail` while msix_fail_cnt > 0) 5 cycles
+  // later on the same cfg_interrupt_msi_sent / _fail ports (the shell core answers MSI and MSI-X on them)
+  logic msix_prev = 1'b0;
+  int   msix_msgs = 0, msix_cd = 0, msix_fail_cnt = 0;
+  logic [63:0] msix_last_addr = '0;
+  logic [31:0] msix_last_data = '0;
   always @(posedge clk) begin
     msi_sent <= 1'b0;
     msi_fail <= 1'b0;
@@ -612,6 +769,18 @@ module tb_pcie4_ref_ep;
           else begin msi_sent <= 1'b1; msi_ok++; end
         end
       end
+      if (^msix_int_w === 1'bx) fail("MSI-X: X on cfg_interrupt_msix_int");
+      if (msix_int_w && !msix_prev) begin
+        msix_msgs++; msix_last_addr = msix_addr_w; msix_last_data = msix_data_w;
+        msix_cd = 5;
+      end else if (msix_cd > 0) begin
+        msix_cd--;
+        if (msix_cd == 0) begin
+          if (msix_fail_cnt > 0) begin msix_fail_cnt--; msi_fail <= 1'b1; end
+          else msi_sent <= 1'b1;
+        end
+      end
+      msix_prev <= msix_int_w;
       msi_prev <= msi_int[0];
     end
   end
@@ -630,6 +799,7 @@ module tb_pcie4_ref_ep;
             cq_tkeep <= {(AXI_W/32){1'b1}};
             for (int i = 0; i < DPB; i++) cq_tdata[i*32 +: 32] <= sdw[b*DPB + i];
             tu = '0;
+            tu[96] = b_dis[b];
             for (int j = 0; j < b_ns[b]; j++) begin
               tu[4*j +: 4]     = b_fb[b*2 + j];
               tu[8 + 4*j +: 4] = b_lb[b*2 + j];
@@ -656,6 +826,7 @@ module tb_pcie4_ref_ep;
           nq = 0;
           for (int k = 0; k < n_; k++) begin
             for (int i = 0; i < q_pn[k]; i++) pay[i] = q_dw[k*MAXDW + 4 + i];
+            enq_disc = q_disc[k];
             cq_send_ns(q_desc[k], q_fb[k], q_lb[k], q_pn[k], int'(q_desc[k][63:2]));
           end
           st_lock = 1'b0; cq_own = 1'b0;
@@ -680,14 +851,16 @@ module tb_pcie4_ref_ep;
   task automatic cq_send_ns(input logic [127:0] desc, input logic [3:0] fbe, input logic [3:0] lbe,
                             input int ndw, input int addr_dw);
     int ps, total, nb;
+    bit disc_l;
     logic [CQ_TU-1:0] tu;
     begin
+      disc_l = enq_disc; enq_disc = 1'b0;
       for (int i = 0; i < MAXDW; i++) cqs[i] = 32'h0;
       for (int i = 0; i < 4; i++) cqs[i] = desc[i*32 +: 32];
       if (ndw == 0) begin
         ps = 4; total = 4;
       end else begin
-        ps = ADDR_MODE ? (HB4 * DPB + (addr_dw % DPB)) : 4;
+        ps = ADDR_MODE ? ps_addr(4, addr_dw) : 4;
         total = ps + ndw;
         for (int i = 0; i < ndw; i++) cqs[ps + i] = pay[i];
       end
@@ -708,6 +881,7 @@ module tb_pcie4_ref_ep;
           if (W512) tu[80] = 1'b1; else tu[40] = 1'b1;
         end
         if (b == nb - 1 && W512) tu[86] = 1'b1;
+        if (b == nb - 1 && disc_l) begin if (W512) tu[96] = 1'b1; else tu[41] = 1'b1; end
         cq_tuser <= tu;
         cq_tlast <= (b == nb - 1);
         cq_tvalid <= 1'b1;
@@ -819,7 +993,7 @@ module tb_pcie4_ref_ep;
         dwc = (nxt + 3) / 4 - cur / 4;
         bc  = a1 - cur;
         w0 = ccp[pk*MAXDW + 0]; w1 = ccp[pk*MAXDW + 1]; w2 = ccp[pk*MAXDW + 2];
-        ps = ADDR_MODE ? (HB3 * DPB + ((cur / 4) % DPB)) : 3;
+        ps = ADDR_MODE ? ps_addr(3, cur / 4) : 3;
         chk(w0[6:0] == 7'(cur), "CplD: lower address");
         chk(w0[28:16] == 13'(bc), "CplD: byte count");
         chk(w0[9:8] == 2'b00 && w0[29] == 1'b0, "CplD: AT/locked");
@@ -829,7 +1003,7 @@ module tb_pcie4_ref_ep;
         chk(w2[7:0] == 8'(tag), "CplD: tag");
         chk(w2[27:25] == 3'd2 && w2[30:28] == 3'd1, "CplD: TC/attr copied");
         chk(w2[24] == 1'b0, "CplD: completer id enable must be 0 on an endpoint");
-        chk(ccp_n[pk] == ps + dwc, "CplD: packet dword count");
+        chk(ccp_n[pk] == ps + dwc, $sformatf("CplD: packet dword count %0d, expected %0d (start dword %0d, %0d payload dwords, address %0d)", ccp_n[pk], ps + dwc, ps, dwc, cur));
         // null gap in address-aligned mode
         gaps_ok = 1;
         for (int g = 3; g < ps; g++) if (ccp[pk*MAXDW + g] !== 32'h0) gaps_ok = 0;
@@ -924,7 +1098,7 @@ module tb_pcie4_ref_ep;
       cc_npk = 0; cc_cur = 0;
       cq_send(mk_desc(64'(32'hF000 + idx*4), 1, 0, 8'h55, 16'h0100, 0), 4'hF, 4'h0, 0, (32'hF000 + idx*4)/4);
       wait_cc(1, 100000);
-      got = ccp[0*MAXDW + (ADDR_MODE ? HB3*DPB + (((32'hF000 + idx*4)/4) % DPB) : 3)];
+      got = ccp[0*MAXDW + (ADDR_MODE ? ps_addr(3, (32'hF000 + idx*4)/4) : 3)];
       chk((got & mask) == (v & mask), $sformatf("register %0d: got %08x exp %08x", idx, got, v));
     end
   endtask
@@ -980,6 +1154,70 @@ module tb_pcie4_ref_ep;
     end
   endtask
 
+  // a discontinued write (never lands) and the same queued into a batch
+  task automatic pio_write_disc(input int addr, input int ndw, input logic [3:0] fbe, input logic [3:0] lbe);
+    begin
+      enq_disc = 1'b1;
+      cq_send(mk_desc(64'(addr), ndw, 1, 0, 16'h0100, 0), fbe, lbe, ndw, addr/4);
+    end
+  endtask
+  task automatic enq_write_disc(input int addr, input int ndw, input logic [3:0] fbe, input logic [3:0] lbe);
+    begin
+      enq_disc = 1'b1;
+      st_enq(mk_desc(64'(addr), ndw, 1, 0, 16'h0100, 0), 4, ndw, fbe, lbe);
+    end
+  endtask
+
+  // read one dword of BAR0 (any address, including the MSI-X PBA window)
+  task automatic read_dw(input int addr, output logic [31:0] v);
+    begin
+      cc_npk = 0; cc_cur = 0;
+      cq_send(mk_desc(64'(addr), 1, 0, 8'h5A, 16'h0100, 0), 4'hF, 4'h0, 0, addr/4);
+      wait_cc(1, 100000);
+      v = ccp[0*MAXDW + (ADDR_MODE ? ps_addr(3, addr/4) : 3)];
+    end
+  endtask
+
+  // MSI-X table entry `vec` (written through BAR0 like a host driver): message address, data, vector control (bit 0 = masked)
+  task automatic msix_set(input int vec, input logic [63:0] a, input logic [31:0] d, input bit masked);
+    begin
+      pay[0] = a[31:0]; pay[1] = a[63:32]; pay[2] = d; pay[3] = {31'h0, masked};
+      pio_write(TBL_OFF + vec*16, 4, 4'hF, 4'hF, 1'b0);
+    end
+  endtask
+  task automatic msix_ctrl(input int vec, input bit masked);
+    begin
+      pay[0] = {31'h0, masked};
+      pio_write(TBL_OFF + vec*16 + 12, 1, 4'hF, 4'h0, 1'b0);
+    end
+  endtask
+
+  // a 16-byte DMA whose completion raises MSI-X vector `vec` (IRQ_CTRL bit 0, vector in bits 15:8); returns the STATUS read
+  // after DONE / ERROR / MSI_FAIL showed up
+  task automatic irq_dma(input int vec, input bit msix_sel, output logic [31:0] status);
+    int n;
+    logic [31:0] v;
+    begin
+      for (int i = 0; i < 256; i++) tag_out[i] = 1'b0;
+      rd_req_seen = 0; wr_seq_exp = 0; inject_ur_at = -1;
+      for (int i = 0; i < 16; i++) hmem[32'hA000 + i] = 8'(i + vec);
+      reg_write(5, 32'h0000_000B);
+      reg_write(0, HBASE[31:0] + 32'hA000);
+      reg_write(1, HBASE[63:32]);
+      reg_write(2, 32'd16);
+      reg_write(3, 32'h0020);
+      reg_write(6, {16'h0, 8'(vec), 6'h0, 1'b0, msix_sel});
+      resp_en = 1'b1;
+      reg_write(4, 32'h1);
+      n = 0;
+      v = 32'h0;
+      while (!(v[0] || v[1]) && n < 400) begin read_dw(32'hF014, v); n++; end
+      resp_en = 1'b0;
+      repeat (150) @(posedge clk);          // the scan of ep_msix and the message round trip
+      read_dw(32'hF014, status);
+    end
+  endtask
+
   // ---------------- main sequence ----------------
   initial begin
     for (int i = 0; i < 65536; i++) hmem[i] = 8'h00;
@@ -1031,7 +1269,7 @@ module tb_pcie4_ref_ep;
     begin
       int psu;
       logic [127:0] ed;
-      psu = ADDR_MODE ? HB3 * DPB : 3;
+      psu = ADDR_MODE ? ps_addr(3, 0) : 3;
       chk(ccp_n[0] == psu + 5, "UR: error completion is 8 dwords (3 desc + 5)");
       chk(ccp[1][13:11] == 3'b001, "UR: status field");
       chk(ccp[1][10:0] == 11'd0, "UR: dword count 0");
@@ -1063,7 +1301,7 @@ module tb_pcie4_ref_ep;
     wait_cc(1, 100000);
     chk(ccp[0][6:0] == 7'h04, "zero-length read completion: lower address");
     chk(ccp[0][28:16] == 13'd1 && ccp[1][10:0] == 11'd1 && ccp[1][13:11] == 3'b000, "zero-length read completion");
-    chk(ccp[ADDR_MODE ? HB3*DPB : 3] == 32'h0, "zero-length read payload is null");
+    chk(ccp[ADDR_MODE ? ps_addr(3, 65) : 3] == 32'h0, "zero-length read payload is null");
 
     // --- register window
     reg_write(2, 32'h0000_0123);
@@ -1130,6 +1368,38 @@ module tb_pcie4_ref_ep;
     pio_read_check(32'h1200, 256, 8'h7F, 1'b1, 32'h0);
     pio_read_check(32'h1400, 256, 8'h7D, 1'b1, 32'h0);
 
+    // --- discontinue: a discontinued write is rolled back (it neither lands in the RAM nor reaches the register window); in a
+    //     stream the TLP behind it starts in a later beat (S14)
+    cfg_mps = 2'd0;
+    for (int i = 0; i < 40; i++) pay[i] = rnd();
+    pio_write(32'h1600, 20, 4'hF, 4'hF, 1'b0);                       // the good data
+    for (int i = 0; i < 40; i++) pay[i] = ~pay[i];
+    pio_write_disc(32'h1600, 20, 4'hF, 4'hF);                         // same address, other data, discontinued: must not land
+    pay[0] = 32'hFACEFEED;
+    pio_write_disc(32'h1650, 1, 4'hF, 4'h0);
+    pio_read_check(32'h1600, 96, 8'h7C, 1'b1, 32'h0);
+    for (int i = 0; i < 4; i++) pay[i] = rnd();
+    enq_write(32'h1700, 4, 4'hF, 4'hF, 0);
+    for (int i = 0; i < 4; i++) pay[i] = rnd();
+    enq_write_disc(32'h1710, 4, 4'hF, 4'hF);
+    for (int i = 0; i < 4; i++) pay[i] = rnd();
+    enq_write(32'h1720, 4, 4'hF, 4'hF, 0);
+    for (int i = 0; i < 4; i++) pay[i] = rnd();
+    enq_write_disc(32'h1730, 2, 4'hF, 4'hF);
+    enq_read(32'h1700, 64, 8'h7B);
+    batch_run();
+    // a discontinued GO must not start the DMA engine (LEN = 0 would make a started run fail with ERROR and raise an MSI)
+    begin
+      int msi_b;
+      msi_b = msi_ok;
+      reg_write(2, 32'h0);
+      pay[0] = 32'h1;
+      pio_write_disc(32'hF010, 1, 4'hF, 4'h0);
+      repeat (200) @(posedge clk);
+      reg_read_expect(5, 32'h0, 32'hFFFF_FFFF);
+      chk(msi_ok == msi_b && msi_attempts == msi_ok, "rollback: a discontinued GO started the DMA engine");
+    end
+
     // --- DMA runs
     cfg_mps = 2'd1; cfg_mrrs = 3'd0;
     dma_run(32'h0F00, 8192, 32'h0400, 1'b0, 1'b0, -1);
@@ -1145,7 +1415,88 @@ module tb_pcie4_ref_ep;
     cfg_mps = 2'd1; cfg_mrrs = 3'd1;
     dma_run(32'hD000, 2048, 32'h0800, 1'b0, 1'b0, -1);          // good again after an error
 
+    // --- MSI-X: table in BAR0, PBA at PBA_OFF, per-vector and function mask, enable
+    begin
+      logic [31:0] st_, pb_;
+      int m0, ok0;
+      msix_en_r = 1'b1;
+      msix_set(3, 64'h0000_00FE_E000_3000, 32'hA3A3_0003, 1'b0);
+      msix_set(5, 64'h0000_00FE_E000_5000, 32'hA5A5_0005, 1'b1);       // masked
+      msix_set(7, 64'h0000_00FE_E000_7000, 32'hA7A7_0007, 1'b0);
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0, "PBA is not clear after reset");
+      // (1) unmasked vector: one message with the table entry's address / data, PBA bit clear
+      m0 = msix_msgs; ok0 = msi_ok;
+      irq_dma(3, 1'b1, st_);
+      chk(msix_msgs == m0 + 1 && msix_last_addr == 64'h0000_00FE_E000_3000 && msix_last_data == 32'hA3A3_0003, "MSI-X: message of vector 3");
+      chk(st_[3:0] == 4'h1, $sformatf("MSI-X unmasked: STATUS %08x (want DONE only)", st_));
+      chk(msi_ok == ok0, "MSI-X: an MSI was raised");
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0, "PBA bit set after the message was sent");
+      // (2) masked vector: no message, the PBA bit is set, DMA still completes without MSI_FAIL
+      m0 = msix_msgs;
+      irq_dma(5, 1'b1, st_);
+      chk(msix_msgs == m0, "MSI-X: a message was sent for a masked vector");
+      chk(st_[3:0] == 4'h1, $sformatf("MSI-X masked vector: STATUS %08x (want DONE, no MSI_FAIL, not BUSY)", st_));
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0000_0020, $sformatf("PBA after a masked vector 5: %08x", pb_));
+      // PBA is read only
+      pay[0] = 32'hFFFF_FFFF;
+      pio_write(PBA_OFF, 1, 4'hF, 4'h0, 1'b0);
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0000_0020, $sformatf("PBA changed by a write: %08x", pb_));
+      // unmask: the pending message is delivered, then the bit clears
+      msix_ctrl(5, 1'b0);
+      repeat (150) @(posedge clk);
+      chk(msix_msgs == m0 + 1 && msix_last_addr == 64'h0000_00FE_E000_5000 && msix_last_data == 32'hA5A5_0005, "MSI-X: delivery on unmask");
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0, $sformatf("PBA after the unmask delivery: %08x", pb_));
+      // (3) function mask: pending while masked, delivered when the mask drops
+      msix_mask_r = 1'b1;
+      m0 = msix_msgs;
+      irq_dma(7, 1'b1, st_);
+      chk(msix_msgs == m0 && st_[3:0] == 4'h1, "MSI-X function mask: message sent or MSI_FAIL set");
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0000_0080, $sformatf("PBA with the function masked: %08x", pb_));
+      msix_mask_r = 1'b0;
+      repeat (150) @(posedge clk);
+      chk(msix_msgs == m0 + 1 && msix_last_data == 32'hA7A7_0007, "MSI-X: delivery when the function mask drops");
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0, "PBA after the function unmask");
+      // (4) MSI-X disabled: MSI_FAIL, no message, no pending bit
+      msix_en_r = 1'b0;
+      m0 = msix_msgs;
+      irq_dma(3, 1'b1, st_);
+      chk(msix_msgs == m0 && st_[3] == 1'b1, $sformatf("MSI-X disabled: STATUS %08x (want MSI_FAIL)", st_));
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0, "PBA bit set while MSI-X is disabled");
+      msix_en_r = 1'b1;
+      // (5) a vector outside the table
+      irq_dma(40, 1'b1, st_);
+      chk(st_[3] == 1'b1, $sformatf("MSI-X vector outside the table: STATUS %08x (want MSI_FAIL)", st_));
+      // (6) the message fails once: retried until it is sent
+      msix_fail_cnt = 1;
+      m0 = msix_msgs;
+      irq_dma(3, 1'b1, st_);
+      chk(msix_msgs == m0 + 2 && st_[3:0] == 4'h1, $sformatf("MSI-X retry: %0d messages, STATUS %08x", msix_msgs - m0, st_));
+      read_dw(PBA_OFF, pb_);
+      chk(pb_ == 32'h0, "PBA after the retried message");
+      // back to the MSI of the other tests
+      reg_write(5, 32'h0000_000B);
+      reg_write(6, 32'h0);
+    end
+
     repeat (50) @(posedge clk);
+    if (CC_ST != 0 && W512) begin
+      chk(cc_two_start > 0, "coverage: no CC beat with two TLP starts");
+      chk(cc_two_end > 0, "coverage: no CC beat with two TLP ends");
+    end
+    if (RQ_ST != 0 && W512) begin
+      chk(rq_two_start > 0, "coverage: no RQ beat with two TLP starts");
+      chk(rq_two_end > 0, "coverage: no RQ beat with two TLP ends");
+    end
+    $display("TB INFO: output straddle coverage CC(two starts, two ends)=%0d,%0d RQ=%0d,%0d; msix messages %0d",
+             cc_two_start, cc_two_end, rq_two_start, rq_two_end, msix_msgs);
     if (CQ_ST != 0) begin
       chk(cv_ns2[0] > 0, "coverage: no CQ beat with two TLPs");
       chk(cv_lh[0] > 0, "coverage: no CQ TLP started in the upper half after one ended in the lower half");

@@ -5,8 +5,15 @@
 #   default     the acceptance run (MSI): `GUEST: PASS (carc_ref_drv: 49 checks, 16 MSIs)`
 #   hold-link   +PCIE4_VFIO_HOLD_LINK: QEMU's realize-time traffic arrives while the link is down (config reads deferred)
 #   qemu-late   QEMU starts 15 s after the simulation has bound its socket, linked up, enumerated and gone idle
-#   msix        MSI-X: four vectors, each run raises another (table programmed by the RC, eventfds per vector)
-#   intx        legacy INTA: Assert/Deassert_INTx messages <-> the INTx eventfd, level re-raised after unmask
+#   msix        MSI-X: four vectors, each run raises another (table programmed by the RC, eventfds per vector); plus a masked-vector
+#               check: the guest masks vector 0 (IRQ_DISABLE_UNLAZY + disable_irq; the table control reads back masked), a DMA raises
+#               it, no interrupt arrives while it is masked, the unmask delivers it (QEMU's pending bit: the PBA read at the PBA
+#               offset reaches the endpoint, not QEMU, and the endpoint's table is the root complex's, so it is not what is
+#               checked; the endpoint's own PBA is checked by the msix_pba host program and the testbench)
+#   intx        legacy INTA: Assert/Deassert_INTx messages <-> the INTx eventfd, level re-raised after unmask; plus INTx Disable: with
+#               the Command register's Interrupt Disable bit set the asserted line does not interrupt, clearing it delivers it. This
+#               mode additionally REQUIRES the core's "PCIE4: INTx Disable gated N line change(s)" line (N >= 1): QEMU gates its
+#               own INTx on its copy of the Command register, so the guest result alone would pass without the shell core honouring it
 #   flr         a function-level reset (Device Control bit 15) between two full passes; the registers must be reset
 #   ext         extended config space: the Device Serial Number capability at 0x100, the rest read-only zero
 #   big         1 MiB through the DMA engine (32 DMAs of 32 KiB): no deadlock while the guest waits for the interrupts
@@ -41,5 +48,8 @@ for m in $MODES; do
   grep -a 'serving\|function-level reset done\|^    PCIE4: PASS\|^    PCIE4: FAIL\|^    CHK-TL' "$out" |
     sed -e 's/(bound at time 0; .*\]);//' -e 's/^/    /' | cut -c1-260
   [ $rc -eq 0 ] || fail=1
+  if [ "$m" = intx ] && ! grep -aE '^ *PCIE4: INTx Disable gated [1-9][0-9]* line change' "$out" > /dev/null; then
+    echo "    (the shell core never gated cfg_interrupt_int by Interrupt Disable: INTx Disable not honoured by the core)"; fail=1
+  fi
 done
 exit $fail

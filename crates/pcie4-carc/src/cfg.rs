@@ -98,7 +98,14 @@ pub struct CoreCfg {
     /// Straddle per interface, the `STRADDLE` parameter bits: [`STRADDLE_CQ`], [`STRADDLE_CC`], [`STRADDLE_RQ`] (512 bits),
     /// [`STRADDLE_RC`] (256 or 512 bits), [`STRADDLE_RC4`] (RC 512 4-TLP mode).
     pub straddle: u8,
+    /// FLR guard (`+PCIE4_FLR_TIMEOUT=<cycles>`, `FLR_TIMEOUT`): `user_clk` cycles the application may keep `cfg_flr_in_process`
+    /// high without pulsing `cfg_flr_done` before the run fails with the reason; 0 = unbounded. Default [`DEFAULT_FLR_TIMEOUT`].
+    pub flr_timeout: u64,
 }
+
+/// 100 000 `user_clk` cycles (400 us at 250 MHz): far above any application's FLR (the reference endpoint takes 8), below the
+/// generated testbench's 2 ms default limit so the reason is what is reported.
+pub const DEFAULT_FLR_TIMEOUT: u64 = 100_000;
 
 pub const STRADDLE_CQ: u8 = 1;
 pub const STRADDLE_CC: u8 = 2;
@@ -148,6 +155,7 @@ impl Default for CoreCfg {
             max_payload_cap: 3,
             ext_tag: true,
             straddle: 0,
+            flr_timeout: DEFAULT_FLR_TIMEOUT,
         }
     }
 }
@@ -225,6 +233,7 @@ pub mod param {
     pub const CQ_ALIGN_ADDR: &str = "CQ_ALIGN_ADDR";
     pub const RQ_ALIGN_ADDR: &str = "RQ_ALIGN_ADDR";
     pub const STRADDLE: &str = "STRADDLE";
+    pub const FLR_TIMEOUT: &str = "FLR_TIMEOUT";
     pub const LINK_WIDTH: &str = "LINK_WIDTH";
     pub const LINK_GEN: &str = "LINK_GEN";
     pub const RC_LINK_GEN: &str = "RC_LINK_GEN";
@@ -324,6 +333,7 @@ impl CoreCfg {
             max_payload_cap: g(param::MAX_PAYLOAD_CAP, i64::from(d.max_payload_cap)) as u8,
             ext_tag: g(param::EXT_TAG, 1) != 0,
             straddle: g(param::STRADDLE, 0) as u8,
+            flr_timeout: g(param::FLR_TIMEOUT, DEFAULT_FLR_TIMEOUT as i64) as u64,
         };
         c.validate()?;
         Ok(c)
@@ -373,6 +383,12 @@ impl CoreCfg {
         }
         if st & (STRADDLE_RC | STRADDLE_RC4) != 0 && !(w512 || self.width == Width::W256) {
             return e("RC straddle exists at 256 and 512 bits only".into());
+        }
+        if st & (STRADDLE_CQ | STRADDLE_CC) != 0 && self.cq_align == Alignment::AddressAligned {
+            return e("CQ/CC straddle needs Dword-aligned CQ/CC payloads (PG213 3.4)".into());
+        }
+        if st & (STRADDLE_RQ | STRADDLE_RC | STRADDLE_RC4) != 0 && self.rq_align == Alignment::AddressAligned {
+            return e("RQ/RC straddle needs Dword-aligned RQ/RC payloads (PG213 3.4)".into());
         }
         if st & STRADDLE_RC4 != 0 && !w512 {
             return e("RC 4-TLP straddle exists at 512 bits only".into());
@@ -558,5 +574,27 @@ mod tests {
         });
         assert_eq!(ok.unwrap().axi(pcie4_axis::Interface::Rc).straddle_tlps, 4);
         assert!(CoreCfg::from_params(&|_| None).is_ok());
+    }
+
+    #[test]
+    fn straddle_needs_dword_aligned_payloads() {
+        let p = |st: i64, cq: i64, rq: i64| {
+            move |n: &str| match n {
+                param::STRADDLE => Some(st),
+                param::AXI_WIDTH => Some(512),
+                param::CQ_ALIGN_ADDR => Some(cq),
+                param::RQ_ALIGN_ADDR => Some(rq),
+                _ => None,
+            }
+        };
+        // PG213 3.4: straddle works only in Dword-aligned mode, per pair
+        assert!(CoreCfg::from_params(&p(1, 1, 0)).unwrap_err().0.contains("CQ/CC straddle"));
+        assert!(CoreCfg::from_params(&p(2, 1, 0)).unwrap_err().0.contains("CQ/CC straddle"));
+        assert!(CoreCfg::from_params(&p(4, 0, 1)).unwrap_err().0.contains("RQ/RC straddle"));
+        assert!(CoreCfg::from_params(&p(8, 0, 1)).unwrap_err().0.contains("RQ/RC straddle"));
+        // the other pair may be address-aligned, and address-aligned 512 without straddle is fine
+        assert!(CoreCfg::from_params(&p(1, 0, 1)).is_ok());
+        assert!(CoreCfg::from_params(&p(4, 1, 0)).is_ok());
+        assert!(CoreCfg::from_params(&p(0, 1, 1)).is_ok());
     }
 }

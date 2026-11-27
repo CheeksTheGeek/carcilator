@@ -2,15 +2,17 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate a top-level testbench: the generated shell + an application connected by port name.
 
-Usage: gen_tb.py <config.json|.xci> <app> <out.sv> [--limit-ns N] [--x-cc-tvalid-ns N]
+Usage: gen_tb.py <config.json|.xci> <app> <out.sv> [--limit-ns N] [--x-cc-tvalid-ns N] [--no-flr-done]
   app: pio     rtl/pcie4_pio/pcie4_pio.sv (CQ/CC only)
-       ref_ep  rtl/pcie4_ref_ep/pcie4_ref_ep.sv (CQ/CC/RQ/RC + sideband + MSI), ALIGN from the config, USE_SEQ_NUM=1
+       ref_ep  rtl/pcie4_ref_ep/pcie4_ref_ep.sv (CQ/CC/RQ/RC + sideband + MSI), alignment of both pairs and every straddle option
+               from the config, USE_SEQ_NUM=1 (both apps also need rtl/pcie4_ref_ep/ep_strad.sv, as tools/pcie4/build.sh passes)
 
 Every shell port the application does not use is tied (inputs: pcie_cq_np_req = 2'b11, cfg_link_training_enable and
 cfg_config_space_enable = 1, sys_reset released after 100 ns, the rest 0) or left open (outputs). A simulated-time limit
 (--limit-ns, default 2 ms) prints `PCIE4: FAIL (testbench time limit ...)` and stops with $fatal, so a hang never passes silently;
 it is not armed when the run has +PCIE4_VFIO_SOCK= (the vfio_user host: a QEMU guest runs as long as it needs, the caller's
-`timeout` bounds the wall time), so guest runs need no --limit-ns.
+`timeout` bounds the wall time), so guest runs need no --limit-ns. --no-flr-done (ref_ep): the application's cfg_flr_done is left
+open and the shell's input tied 0, i.e. an application that never answers a function-level reset (the shell's FLR guard test).
 With ref_ep the application's MSI-X, INTx, FLR and DSN ports are connected (MSI-X ones when the IP has MSI-X enabled, tied off
 otherwise); MSIX_NV / MSIX_TBL_OFF come from the IP's PF0_MSIX_CAP_TABLE_SIZE / _OFFSET.
 """
@@ -42,6 +44,9 @@ def main():
     a = sys.argv[1:]
     limit_ns = 2_000_000
     x_ns = None
+    no_flr_done = '--no-flr-done' in a
+    if no_flr_done:
+        a.remove('--no-flr-done')
     if '--x-cc-tvalid-ns' in a:
         k = a.index('--x-cc-tvalid-ns')
         x_ns = int(a[k + 1])
@@ -73,23 +78,28 @@ def main():
     # the time limit is simulated time; the vfio_user host (a QEMU guest) runs for as long as the guest does, so it has no limit
     L.append(f'  initial if (!$test$plusargs("PCIE4_VFIO_SOCK")) begin #({limit_ns}000); '
              f'$display("PCIE4: FAIL (testbench time limit {limit_ns} ns)"); $fatal(1); end')
+    tied_app = [n for n in app if not (no_flr_done and n == 'cfg_flr_done')]
     for n, d, _ in rows:
-        if d == 'input' and n not in app:
+        if d == 'input' and n not in tied_app:
             v = 'sys_reset_r' if n == 'sys_reset' else TIE1.get(n, f"{width[n]}'d0")
             L.append(f'  assign {n} = {v};')
     L.append(f'  {name} dut (')
     L.append(',\n'.join(f'    .{n}({n})' for n, _, _ in rows))
     L.append('  );')
     if a[1] == 'pio':
-        L.append(f'  pcie4_pio #(.W({w})) app (')
+        st = p['STRADDLE']   # (bit 1: CQ, bit 2: CC; the application decodes / builds the straddled streams at 512 bits)
+        L.append(f"  pcie4_pio #(.W({w}), .CQ_STRADDLE(1'b{st & 1}), .CC_STRADDLE(1'b{(st >> 1) & 1})) app (")
     else:
         align = '"ADDRESS"' if p['CQ_ALIGN_ADDR'] else '"DWORD"'
+        rq_align = '"ADDRESS"' if p['RQ_ALIGN_ADDR'] else '"DWORD"'
         st = p['STRADDLE']
-        # input straddle options of the config: bit 1 CQ (512), bit 8 RC (256/512), bit 16 RC 4-TLP (512); the application never
-        # straddles its CC/RQ outputs (the block accepts both)
-        L.append(f"  pcie4_ref_ep #(.AXI_W({w}), .ALIGN({align}), .USE_SEQ_NUM(1'b1), .CQ_STRADDLE(1'b{st & 1}), "
+        # straddle options of the config: bit 1 CQ, 2 CC, 4 RQ (512), 8 RC (256/512), 16 RC 4-TLP (512); the application follows
+        # them on every interface (its CC / RQ outputs are straddled streams when the block has them enabled)
+        L.append(f"  pcie4_ref_ep #(.AXI_W({w}), .ALIGN({align}), .RQ_ALIGN({rq_align}), .USE_SEQ_NUM(1'b1), "
+                 f".CQ_STRADDLE(1'b{st & 1}), .CC_STRADDLE(1'b{(st >> 1) & 1}), .RQ_STRADDLE(1'b{(st >> 2) & 1}), "
                  f".RC_STRADDLE(1'b{(st >> 3) & 1}), .RC_4TLP(1'b{(st >> 4) & 1}), .MSIX_NV({min(p['MSIX_TABLE_SIZE'], 256)}), "
-                 f".MSIX_TBL_OFF({p['MSIX_TABLE_OFFSET'] if p['MSIX_ENABLE'] else 0})) app (")
+                 f".MSIX_TBL_OFF({p['MSIX_TABLE_OFFSET'] if p['MSIX_ENABLE'] else 0}), "
+                 f".MSIX_PBA_OFF({p['MSIX_PBA_OFFSET'] if p['MSIX_ENABLE'] else 0})) app (")
     conn = {n: n for n in app}
     if x_ns is not None:
         # TL7 negative test: from x_ns on, s_axis_cc_tvalid is X (the core must stop with a protocol error)
@@ -101,6 +111,8 @@ def main():
         for n in REF_MSIX:
             conn[n] = {'cfg_interrupt_msix_enable': "4'h0", 'cfg_interrupt_msix_mask': "4'h0"}.get(n, '')
         app = app + REF_MSIX
+    if no_flr_done and 'cfg_flr_done' in conn:
+        conn['cfg_flr_done'] = ''
     L.append(',\n'.join(f'    .{n}({conn[n]})' for n in app))
     L.append('  );')
     L.append('endmodule')

@@ -237,7 +237,7 @@ fn check_requests(obs: &Shared, rc_passthrough: bool) {
     let cpl_mrd = cpls.iter().find(|t| tlp_fields(&t.hdr).tag == 9).expect("CplD for the MRd");
     assert_eq!(cpl_mrd.hdr[0] & !(1 << 15), dw0(2, 0b01010, 0, 2));
     assert_eq!(cpl_mrd.hdr[1], (0x0200 << 16) | 8);
-    assert_eq!(cpl_mrd.hdr[2], (RID << 16) | (9 << 8) | (0x2000_0100 & 0x7f));
+    assert_eq!(cpl_mrd.hdr[2], (RID << 16) | (9 << 8) /* | lower address: 0x2000_0100 & 0x7f == 0 */);
     assert_eq!(cpl_mrd.payload, vec![0xdead_beef, 0x0123_4567]);
     let cpl_cfg = cpls.iter().find(|t| tlp_fields(&t.hdr).tag == 10).expect("CplD for the config read");
     let f = tlp_fields(&cpl_cfg.hdr);

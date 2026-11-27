@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use crate::bus::addr::{LINK_STATE, PVH_FATAL};
 use crate::gen6_nego::{gen6_alt_proto_negotiate, gen6_cxl_enabled, gen6_degrade, Gen6LinkConfig, ALTP_CXL_ALL, ALTP_CXL_CACHE, ALTP_CXL_IO, ALTP_CXL_MEM, ALTP_PCIE};
-use crate::ltssm_rate::{is_gen6_plus, ts_rate_id, ts_rate_to_gen, PcieGen, TS_DATA_RATE_GEN1, TS_DATA_RATE_GEN2, TS_DATA_RATE_GEN3, TS_DATA_RATE_GEN4, TS_DATA_RATE_GEN5, TS_DATA_RATE_GEN6, TS_DATA_RATE_GEN7, TS_DATA_RATE_MASK, TS_EQ_COEFF_MASK};
+use crate::ltssm_rate::{is_gen6_plus, ts_rate_id, ts_rate_to_gen, PcieGen, TS_DATA_RATE_GEN1, TS_DATA_RATE_GEN2, TS_DATA_RATE_GEN3, TS_DATA_RATE_GEN4, TS_DATA_RATE_GEN5, TS_DATA_RATE_GEN6, TS_DATA_RATE_GEN7, TS_DATA_RATE_GEN8, TS_DATA_RATE_MASK, TS_EQ_COEFF_MASK};
 use crate::mod_ts::{
     mod_ts_ap_build_ts1, mod_ts_ap_build_ts2, mod_ts_ap_details, mod_ts_ap_init, mod_ts_ap_observe_ts1, mod_ts_ap_observe_ts2, mod_ts_ap_resolve, mod_ts_decode, mod_ts_encode, ModTs,
     ModTsApOutcome, MODTS_APDETAILS_WIDTH, MODTS_RATE_FLIT_MODE_SUP, MODTS_USAGE_ALT_PROTOCOL,
@@ -62,6 +62,7 @@ pub(crate) const CONFIG_DATA_RATE_GEN4: i32 = 42;
 pub(crate) const CONFIG_DATA_RATE_GEN5: i32 = 43;
 pub(crate) const CONFIG_DATA_RATE_GEN6: i32 = 44;
 pub(crate) const CONFIG_DATA_RATE_GEN7: i32 = 45;
+pub(crate) use crate::gen8::CONFIG_DATA_RATE_GEN8;
 pub(crate) const CONFIG_ENABLE_PRECODING: i32 = 46;
 pub(crate) const CONFIG_DISABLE_PRECODING: i32 = 47;
 pub(crate) const CONFIG_ENABLE_128B130B: i32 = 48;
@@ -105,7 +106,7 @@ const LTSSM_SET_MINIMUM: i32 = 0;
 /// `IS_GEN3_PLUS(g)` (pci_express.h): set membership, not magnitude (the spec encodings are not monotonic).
 fn is_gen3_plus(g: i32) -> bool {
     let r = ts_rate_id(g);
-    r == TS_DATA_RATE_GEN3 || r == TS_DATA_RATE_GEN4 || r == TS_DATA_RATE_GEN5 || r == TS_DATA_RATE_GEN6 || r == TS_DATA_RATE_GEN7
+    r == TS_DATA_RATE_GEN3 || r == TS_DATA_RATE_GEN4 || r == TS_DATA_RATE_GEN5 || r == TS_DATA_RATE_GEN6 || r == TS_DATA_RATE_GEN7 || r == TS_DATA_RATE_GEN8
 }
 
 /// `ltssm_gen6_altproto_adv[VP_MAX_NODES]`: every node's own advertised alternate-protocol bitmap, shared by the engines
@@ -214,6 +215,7 @@ fn data_rate_config(committed_rate: i32) -> i32 {
         PcieGen::Gen5 => CONFIG_DATA_RATE_GEN5,
         PcieGen::Gen6 => CONFIG_DATA_RATE_GEN6,
         PcieGen::Gen7 => CONFIG_DATA_RATE_GEN7,
+        PcieGen::Gen8 => CONFIG_DATA_RATE_GEN8,
         PcieGen::Gen1 => CONFIG_DATA_RATE_GEN1,
     }
 }

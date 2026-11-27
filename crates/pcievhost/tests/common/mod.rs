@@ -55,3 +55,10 @@ impl Rng {
         items[(self.u64() % items.len() as u64) as usize]
     }
 }
+
+/// Gen8 (TS data-rate id 0x37) is defined by this model only: the C reference decodes it as an unknown encoding (Gen1), so
+/// the differential tests against C skip every rate whose id bits are 0x37 (docs/design/pcie-gen8.md, "C reference").
+#[allow(dead_code)]
+pub fn is_gen8_rate(r: i32) -> bool {
+    r & 0x3f == 0x37
+}

@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::Rng;
+use common::{is_gen8_rate, Rng};
 use pcievhost::gen6_nego::*;
 use pcievhost_cref::gen6_nego as c;
 
@@ -13,6 +13,9 @@ fn rate_negotiation_and_flit_mode_every_rate_pair() {
     // Every 8-bit rate encoding (including the change-speed / change-auto flag bits and every unknown value) pairwise.
     for a in 0..=0xFFi32 {
         for b in 0..=0xFFi32 {
+            if is_gen8_rate(a) || is_gen8_rate(b) {
+                continue; // Gen8 exists only in the Rust model
+            }
             let want = unsafe { c::Gen6NegotiateRate(a, b) };
             assert_eq!(gen6_negotiate_rate(a, b), want, "a={a:#x} b={b:#x}");
         }
@@ -21,14 +24,23 @@ fn rate_negotiation_and_flit_mode_every_rate_pair() {
     let mut r = Rng::new(0x6e90_0001);
     for _ in 0..20_000 {
         let (a, b) = (r.i32(), r.i32());
+        if is_gen8_rate(a) || is_gen8_rate(b) {
+            continue;
+        }
         assert_eq!(gen6_negotiate_rate(a, b), unsafe { c::Gen6NegotiateRate(a, b) }, "a={a:#x} b={b:#x}");
     }
     for a in -4..=0x2FFi32 {
+        if is_gen8_rate(a) {
+            continue;
+        }
         assert_eq!(gen6_is_flit_mode(a), unsafe { c::Gen6IsFlitMode(a) }, "a={a:#x}");
         assert_eq!(gen6_rate_downshift(a), unsafe { c::Gen6RateDownshift(a) }, "a={a:#x}");
     }
     for _ in 0..20_000 {
         let a = r.i32();
+        if is_gen8_rate(a) {
+            continue;
+        }
         assert_eq!(gen6_is_flit_mode(a), unsafe { c::Gen6IsFlitMode(a) }, "a={a:#x}");
         assert_eq!(gen6_rate_downshift(a), unsafe { c::Gen6RateDownshift(a) }, "a={a:#x}");
     }

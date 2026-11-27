@@ -141,6 +141,7 @@ fn is_gen3_plus(g: i32) -> bool {
         || r == c::TS_DATA_RATE_GEN5 as i32
         || r == c::TS_DATA_RATE_GEN6 as i32
         || r == c::TS_DATA_RATE_GEN7 as i32
+        || r == crate::gen8::TS_DATA_RATE_GEN8
 }
 
 /// `pkt[i]` of a wire-built buffer; past its end reads as `PKT_TERMINATION` (C read past the allocation there).

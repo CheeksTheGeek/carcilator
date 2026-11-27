@@ -14,8 +14,44 @@ Trace records (per node file, `pvh_trace_<node>.txt`):
 
 ## Results (2026-11-26)
 
+(The count 45 is the fork's own scenarios; the four Gen7 extras below make 49.)
+
 44 of 45 scenarios end with `$finish` and every scenario that prints a scoreboard prints `PASS`. `usercodeSiEq` (the SI
 equalisation convergence run) exceeds the 900 s cap the fork's own matrix uses; it needs a longer run for a golden trace.
+
+## Extra scenarios: PCIe Gen7 (beyond the fork's 45; 49 scenarios in total)
+
+None of the fork's 45 scenarios trains at Gen7 (`TS_DATA_RATE_GEN7` 0x3F / `CONFIG_DATA_RATE_GEN7` 45: precoding + flit
+mode), so four were written for this port. Sources are committed under `oracle/extra-scenarios/<name>/`
+(`VUserMain0.cpp` + `VUserMain1.c`, written exactly like their Gen6 / Flit parents); the Rust ports are
+`crates/pcievhost-scenarios/src/uc_gen7*.rs`.
+
+| scenario | parent | what it adds |
+|---|---|---|
+| `usercodeGen7` | `usercodeGen6` | same closed-loop traffic, Gen7 rate |
+| `usercodeGen7Pam4` | `usercodeGen6Pam4` | SI mode on, `CONFIG_DATA_RATE_GEN7` switches the SI sublayer to PAM4 (`pcie.c`; `si_gen7.c`'s `SiGen7Eval` is only called from `test_si_gen7.c`, not from the model) |
+| `usercodeGen7Degrade` | `usercodeGen6Degrade` | `CONFIG_GEN6_LANE_FAIL` 0xFF00, trains to x8 at Gen7 |
+| `usercodeGen7Flit` | `usercodeFlit` | Flit scenario's traffic and explicit `enableFlitMode()`, at Gen7 instead of Gen3 |
+
+Regenerate the golden runs (never touches `/root/lab/pcievhost-oracle`; it copies the oracle and VProc to
+`$SCR`, default `/mnt/bulk/carc-scratch-models/gen7`, installs the scenarios there, applies
+`oracle/extra-scenarios/patches/*.patch` if any, and runs them like `run_oracle.sh` does, into `oracle/runs/<name>/`):
+
+    oracle/run_extra.sh [usercodeGen7 ...]
+
+Result (C pcieVhost, Verilator 5.032, no C patch needed): all four train to L0 at 0x3F ("Recovery: negotiated data rate
+0x3f" on both nodes), end with `$finish` and `SCOREBOARD: PASS`. G3 (`oracle/g3.sh <name>`): all four PASS, 2279/2279
+edges equal on both nodes, same end edge (2280). Carcilator result follows.
+
+Findings on the C fork at Gen7: it needs no patch (so `oracle/extra-scenarios/patches/` is empty). Gen7 differs from Gen6
+only in the rate ID the TS exchange negotiates (0x3f vs 0x2f); the PAM4/flit/precoding paths are shared via
+`IS_GEN6_PLUS`. Cosmetic: the "Gen6 link config APPLIED" print is not renamed for Gen7 (it prints `rate 0x3f`).
+`si_gen7.c` (`SiGen7Eval`, loss rescale only) is a standalone preview used by `test/kat/test_si_gen7.c`, never by the
+live model.
+
+Carcilator (e97c, `carc/build_foreign.sh`, one build, `+PVH_SCENARIO=<name>` `PVH_TRACE_DIR=.`, `oracle/compare.py`): all
+four G3 PASS, 2279/2279 edges equal on both nodes, same end edge, `SCOREBOARD: PASS`. The Gen2 clkmux caveat below does
+not apply (no clock switch). So 48 of the 49 scenarios pass edge for edge under Carcilator.
 
 ## Timing contract (measured on `usercode`, Gen1)
 

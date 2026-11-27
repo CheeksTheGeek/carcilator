@@ -22,5 +22,7 @@ pub mod stateye;
 pub mod compliance;
 /// C: si_gen7.c/.h (A5)
 pub mod gen7;
+/// PCIe Gen8 SI evaluation; no C counterpart (docs/design/pcie-gen8.md).
+pub mod gen8;
 /// C: si_ssc.c/.h (A5)
 pub mod ssc;

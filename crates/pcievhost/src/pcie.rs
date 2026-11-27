@@ -2916,7 +2916,7 @@ impl Engine {
     /// warning) when refused.
     fn margin_rate_ok(&mut self) -> bool {
         let rid = self.usrconf.data_rate & TS_DATA_RATE_MASK;
-        if rid != TS_DATA_RATE_GEN4 && rid != TS_DATA_RATE_GEN5 && rid != TS_DATA_RATE_GEN6 && rid != TS_DATA_RATE_GEN7 {
+        if rid != TS_DATA_RATE_GEN4 && rid != TS_DATA_RATE_GEN5 && rid != TS_DATA_RATE_GEN6 && rid != TS_DATA_RATE_GEN7 && rid != crate::gen8::TS_DATA_RATE_GEN8 {
             let node = self.pcie_node();
             crate::vprint!(
                 "ConfigurePcie: {}***Warning --- lane margining requires 16 GT/s+ (spec 4.2.18); refused at rate 0x{:02x}, node {}{}\n",
@@ -3055,6 +3055,20 @@ impl Engine {
                         if gen6 { 6 } else { 7 },
                         node
                     );
+                }
+            }
+
+            // Gen8 (256 GT/s): NEW (docs/design/pcie-gen8.md). Same flit-mode PAM4 treatment as Gen6/Gen7, in its own arm so the
+            // Gen6/Gen7 arm and its output stay byte-identical.
+            crate::gen8::CONFIG_DATA_RATE_GEN8 => {
+                self.usrconf.data_rate = crate::gen8::TS_DATA_RATE_GEN8;
+                self.usrconf.precoding_enable = 1;
+                self.usrconf.flit_mode_enable = 1;
+                if self.usrconf.si_mode_enable != 0 {
+                    let mut sp = si_get_params(&mut self.si);
+                    sp.levels = 4;
+                    si_configure(&mut self.si, Some(&sp));
+                    crate::vprint!("---> Gen8 PHY: SI sublayer switched to PAM4 (4-level signalling) at node {}\n", node);
                 }
             }
 
@@ -3646,6 +3660,12 @@ mod tests {
         assert_eq!((e.usrconf.data_rate, e.usrconf.precoding_enable), (TS_DATA_RATE_GEN5, 1));
         e.configure_pcie(CONFIG_DATA_RATE_GEN2, 0);
         assert_eq!((e.usrconf.data_rate, e.usrconf.use_128b130b), (TS_DATA_RATE_GEN2, 0));
+        e.configure_pcie(crate::gen8::CONFIG_DATA_RATE_GEN8, 0);
+        assert_eq!(
+            (e.usrconf.data_rate, e.usrconf.precoding_enable, e.usrconf.flit_mode_enable),
+            (crate::gen8::TS_DATA_RATE_GEN8, 1, 1)
+        );
+        e.configure_pcie(CONFIG_DATA_RATE_GEN2, 0); // back to the Gen2 state the rest of the test expects
         e.configure_pcie(CONFIG_POST_HDR_CR, 40);
         assert_eq!(
             (e.usrconf.init_fc_hdr_cr[0][FC_POST], e.flwcntl.consumed_hdr_credits[0][FC_POST], e.flwcntl.advertised_hdr_credits[0][FC_POST]),

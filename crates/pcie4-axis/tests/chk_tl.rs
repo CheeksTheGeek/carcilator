@@ -24,7 +24,7 @@ impl Rng {
 }
 
 fn cfg(w: Width, a: Alignment, parity: bool) -> AxiConfig {
-    AxiConfig { width: w, align: a, straddle: false, parity }
+    AxiConfig { width: w, align: a, straddle: false, straddle_tlps: 2, parity }
 }
 
 const BOTH: [Alignment; 2] = [Alignment::DwordAligned, Alignment::AddressAligned];
@@ -919,10 +919,13 @@ fn neg_unterminated_packet() {
 // ------------------------------------------------------------------ API
 
 #[test]
-fn straddle_is_rejected() {
-    let mut c = cfg(Width::W512, Alignment::DwordAligned, false);
+fn straddle_where_pg213_has_no_form_is_rejected() {
+    let mut c = cfg(Width::W128, Alignment::DwordAligned, false);
     c.straddle = true;
     assert_eq!(Checker::new(c).err(), Some(Error::StraddleUnsupported(Interface::Cq)));
+    let mut c = cfg(Width::W512, Alignment::AddressAligned, false);
+    c.straddle = true;
+    assert!(matches!(Checker::new(c).err(), Some(Error::BadField(_))));
 }
 
 #[test]

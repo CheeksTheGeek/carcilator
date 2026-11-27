@@ -10,6 +10,7 @@ pub mod check;
 pub mod bits;
 pub mod desc;
 pub mod reqtype;
+pub(crate) mod straddle;
 pub mod tlp;
 pub mod tuser;
 
@@ -65,16 +66,19 @@ pub enum Interface {
 pub struct AxiConfig {
     pub width: Width,
     pub align: Alignment,
-    /// Straddle: not implemented (README KNOWN_GAPS); `true` makes the packers/unpackers return
-    /// [`Error::StraddleUnsupported`].
+    /// Straddle (`STRADDLE.md`): CQ/CC/RQ at 512 bits, RC at 256 and 512 bits, Dword-aligned only. Elsewhere the
+    /// constructors return [`Error::StraddleUnsupported`] (no PG213 form) or [`Error::BadField`] (bad combination).
     pub straddle: bool,
+    /// Maximum TLP starts (and ends) per beat when `straddle` is set: 2 everywhere, or 4 for RC at 512 bits
+    /// (`RC_4TLP_STRADDLE`). Ignored without straddle.
+    pub straddle_tlps: u8,
     /// Drive (core-driven side) or verify (user-driven side) the per-byte odd parity field of tuser.
     pub parity: bool,
 }
 
 impl AxiConfig {
     pub fn new(width: Width, align: Alignment) -> Self {
-        AxiConfig { width, align, straddle: false, parity: false }
+        AxiConfig { width, align, straddle: false, straddle_tlps: 2, parity: false }
     }
 }
 
@@ -84,7 +88,7 @@ pub enum Error {
     UnsupportedTlp(&'static str),
     /// A field value does not fit its PG213 width or is reserved.
     BadField(&'static str),
-    /// Straddle was requested; not implemented (README KNOWN_GAPS).
+    /// Straddle was requested on an interface/width for which PG213 defines no straddle form.
     StraddleUnsupported(Interface),
     /// A beat violates the PG213 framing rules.
     BadBeat(&'static str),

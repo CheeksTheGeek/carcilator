@@ -330,25 +330,32 @@ impl Core {
             None
         };
         let lw = cfg.link_width;
-        let params = |node| Params { node, link_width: lw, endpoint: node, disable_scrambling: 0, disable_8b10b: 0 };
+        let params = |node| Params {
+            node,
+            link_width: if node == 0 { cfg.rc_width() } else { lw },
+            endpoint: node,
+            disable_scrambling: 0,
+            disable_8b10b: 0,
+        };
         let (h2, name) = (hm.clone(), host.to_string());
         let (e2, c2) = (ep.clone(), cfg.clone());
-        let (rc_gen, settled) = (cfg.rc_gen(), cfg.negotiated_gen());
+        let h3 = cfg.clone();
         let (r0, r1, fast) = match path {
             Path::Composed => (
-                Runner::new(params(0), move |port| host_main(port, h2, name, lw, rc_gen, settled)),
+                Runner::new(params(0), move |port| host_main(port, h2, name, h3)),
                 Runner::new(params(1), move |port| endpoint(port, e2, c2)),
                 None,
             ),
             Path::Fast(fc) => {
                 let speed = cfg.negotiated_gen();
                 let ratio = symbol_ratio_at(speed, cfg.user_clk_khz);
-                let link_up = crate::fast::FastCfg::default_link_up(speed, cfg.user_clk_khz, lw);
+                let nw = cfg.negotiated_width();
+                let link_up = crate::fast::FastCfg::default_link_up(speed, cfg.user_clk_khz, nw);
                 let step = ratio.0.div_ceil(ratio.1) as u64;
                 (
                     Runner::new(params(0), move |port| host_main_fast(port, h2, name, step)),
                     Runner::new(params(1), move |port| endpoint_fast(port, e2, c2)),
-                    Some(FastLink::new(fc, ratio, lw, link_up)),
+                    Some(FastLink::new(fc, ratio, nw, link_up)),
                 )
             }
         };
@@ -686,10 +693,19 @@ impl Core {
         if !(1..=8).contains(&to) {
             return Err(format!("pcie4: rate change to generation {to}: not 1..8"));
         }
+        let now = self.ep.borrow().obs.as_ref().map_or(1, |o| gen_of_ts_rate(o.rate.get()));
+        if to < now && !self.cfg.allow_downshift {
+            return Err(format!("pcie4: rate change from generation {now} down to {to} needs CoreCfg::allow_downshift (+PCIE4_ALLOW_DOWNSHIFT=1)"));
+        }
         let ts = crate::cfg::rate_ids(to).1;
         self.ep.borrow_mut().rate_req = Some(ts);
         self.host.borrow_mut().rate_req = Some(ts);
         Ok(())
+    }
+
+    /// The coding the endpoint engine runs now, `(128b/130b, flit mode)` (composed path; `(false, false)` before link-up).
+    pub fn ep_coding(&self) -> (bool, bool) {
+        self.ep.borrow().coding
     }
 
     /// Rate changes both engines have completed (`min` of the two).

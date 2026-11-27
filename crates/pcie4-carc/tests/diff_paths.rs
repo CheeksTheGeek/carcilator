@@ -405,6 +405,8 @@ struct RunResult {
     /// Every change of `(cfg_ltssm_state, cfg_negotiated_width, cfg_current_speed)` with its `user_clk` cycle and engine
     /// symbol clock count: `(cycle, symbols, ltssm, width, speed)`.
     status: Vec<(u64, u64, u8, u8, u8)>,
+    /// The endpoint engine's `(128b/130b, flit mode)` when the program ended.
+    coding: (bool, bool),
 }
 
 fn cfg_for(width: Width, link_width: u32) -> CoreCfg {
@@ -453,6 +455,7 @@ fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: boo
                 up_cycle,
                 up_symbols,
                 status,
+                coding: core.ep_coding(),
             };
         }
     }
@@ -847,4 +850,72 @@ fn gen_mismatch_settles_at_the_lower_rate() {
             println!("MISMATCH ep gen{ep} rc gen{rc} fast={fast}: cfg_current_speed {want}, link up at cycle {}, {} cycles", r.up_cycle, r.cycles);
         }
     }
+}
+
+/// The speeds (`cfg_current_speed`) the status ports show in L0, in order, without repeats.
+fn l0_speeds(r: &RunResult) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    for s in r.status.iter().filter(|s| s.2 == 0x10) {
+        if v.last() != Some(&s.4) {
+            v.push(s.4);
+        }
+    }
+    v
+}
+
+/// Downward speed changes (`CoreCfg::allow_downshift`, docs/design/pcie-downshift.md): the link is trained to `ep` (the root
+/// complex capped at `rc`), changed through `seq`, and BAR0 traffic is written and read back, every byte checked, before the
+/// first change and after each one. `cfg_current_speed` goes through `speeds` (in L0) and the engine runs the change through
+/// Recovery (the equalization phases only at a Gen3+ target).
+fn downshift_chain(ep: u32, rc: u32, seq: &[u32], speeds: &[u8]) {
+    pcie4_carc::host::set_retrain_seq(seq.to_vec());
+    let cfg = CoreCfg { link_gen: ep, rc_link_gen: rc, allow_downshift: true, ..cfg_for(Width::W512, 4) };
+    let r = run_prog_cfg(Path::Composed, "retrain_seq", cfg, false, false);
+    assert!(r.pass, "gen{ep} (rc {rc}) -> {seq:?}: {:#?}", verdict_lines(&r));
+    assert_eq!(r.violations, 0, "gen{ep} -> {seq:?}: checker violations");
+    assert_eq!(l0_speeds(&r), speeds, "gen{ep} -> {seq:?}: cfg_current_speed in L0: {:x?}", r.status);
+    let l0_entries = r.status.iter().filter(|s| s.2 == 0x10).count();
+    assert!(l0_entries >= seq.len() + 1, "gen{ep} -> {seq:?}: L0 is left and re-entered per change");
+    assert!(r.lines.iter().any(|l| l.contains("traffic checked at every stage")), "gen{ep} -> {seq:?}: {:#?}", r.lines);
+    // the coding the engine runs is the final rate's: 128b/130b from Gen3, flit mode from Gen6
+    let fin = *seq.last().unwrap();
+    assert_eq!(r.coding, (fin >= 3, fin >= 6), "gen{ep} -> {seq:?}: (128b/130b, flit mode) at the end");
+    println!("DOWNSHIFT gen{ep} (rc {rc}) -> {seq:?}: speeds in L0 {speeds:?}, {} cycles", r.cycles);
+}
+
+/// More chains: every kind of change (8b/10b <-> 128b/130b <-> flit, down and up) at the end of a run, and a chain that goes
+/// from Gen8 to Gen1 one generation at a time.
+#[test]
+fn downshift_chains() {
+    downshift_chain(7, 0, &[5], &[3]);
+    downshift_chain(8, 0, &[2], &[3, 1]);
+    downshift_chain(5, 0, &[4], &[3]);
+    downshift_chain(4, 0, &[3], &[3, 2]);
+    downshift_chain(6, 1, &[6, 2], &[0, 3, 1]);
+    downshift_chain(6, 3, &[6, 3, 6], &[2, 3, 2, 3]);
+    downshift_chain(8, 0, &[7, 6, 5, 4, 3, 2, 1], &[3, 2, 1, 0]);
+}
+
+#[test]
+fn downshift_gen4_to_gen1() {
+    downshift_chain(4, 0, &[1], &[3, 0]);
+}
+
+#[test]
+fn downshift_gen6_to_gen3_leaves_flit_mode() {
+    downshift_chain(6, 0, &[3], &[3, 2]);
+}
+
+#[test]
+fn downshift_gen3_to_gen2_then_up_to_gen4() {
+    downshift_chain(4, 3, &[2, 4], &[2, 1, 3]);
+}
+
+/// Without the option a downward change is refused (the retrain program reports it), as the engine only supported upward ones.
+#[test]
+fn a_downward_change_needs_the_option() {
+    pcie4_carc::host::set_retrain_seq(vec![1]);
+    let cfg = CoreCfg { link_gen: 4, ..cfg_for(Width::W512, 4) };
+    let r = run_prog_cfg(Path::Composed, "retrain_seq", cfg, false, false);
+    assert!(!r.pass && r.lines.iter().any(|l| l.contains("needs +PCIE4_ALLOW_DOWNSHIFT")), "{:#?}", r.lines);
 }

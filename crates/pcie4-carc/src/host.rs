@@ -92,6 +92,20 @@ pub fn set_retrain_to(g: u32) {
     RETRAIN_TO.with(|c| c.set(g));
 }
 
+thread_local! {
+    static RETRAIN_SEQ: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Record `+PCIE4_RETRAIN_SEQ=<g1>,<g2>,...` for the `retrain_seq` host program: the generations it changes the link to, in order.
+pub fn set_retrain_seq(seq: Vec<u32>) {
+    RETRAIN_SEQ.with(|c| *c.borrow_mut() = seq);
+}
+
+/// The generations the `retrain_seq` program changes the link through (empty: not set).
+pub fn retrain_seq() -> Vec<u32> {
+    RETRAIN_SEQ.with(|c| c.borrow().clone())
+}
+
 /// The generation the `retrain` program changes the link to (0: not set).
 pub fn retrain_to() -> u32 {
     RETRAIN_TO.with(|c| c.get())
@@ -264,6 +278,12 @@ impl Host {
             return Err(format!("speed change to generation {to}: not 1..8"));
         }
         let ts = crate::cfg::rate_ids(to).1;
+        if let Some(e) = &self.e {
+            let now = crate::cfg::gen_of_ts_rate(e.ltssm_x.obs.rate.get());
+            if to < now && e.usrconf.allow_downshift == 0 {
+                return Err(format!("speed change from generation {now} down to {to} needs +PCIE4_ALLOW_DOWNSHIFT=1 (CoreCfg::allow_downshift)"));
+            }
+        }
         let n0 = {
             let mut m = self.mail.borrow_mut();
             let n0 = (m.rate_changes, m.ep_rate_changes);
@@ -963,7 +983,8 @@ impl Host {
 }
 
 /// The host program of node 0: bring the link up, run program `name`, report.
-pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, link_width: u32, speed: u32, settled: u32) {
+pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, cfg: crate::cfg::CoreCfg) {
+    let (link_width, speed, settled) = (cfg.rc_width(), cfg.rc_gen(), cfg.negotiated_gen());
     let mut e = Engine::new(port.clone());
     mail.borrow_mut().obs = Some(e.ltssm_x.obs.clone());
     e.initialise_pcie(Some(Box::new(|_, _| {})));
@@ -975,6 +996,7 @@ pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, li
     port.register_irq(Box::new(move |v| i2.set(i2.get() | (v & 4))));
     e.pcie_seed(0);
     e.configure_pcie(CONFIG_TL_PASSTHROUGH, 1);
+    crate::ep::apply_link_opts(&mut e, &cfg);
     loop {
         e.send_os(IDL as i32).await;
         if irq.get() != 0 {

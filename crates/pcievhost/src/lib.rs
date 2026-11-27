@@ -73,5 +73,7 @@ pub mod mem;
 pub mod si;
 /// PCIe Gen8 (256 GT/s) constants; no C counterpart (docs/design/pcie-gen8.md).
 pub mod gen8;
+/// Opt-in link-model options (downward speed change, width negotiation); no C counterpart.
+pub mod link_opts;
 /// Transaction-layer pass-through for the PCIe transaction-level shell (TL4); no C counterpart.
 pub mod tl;

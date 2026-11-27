@@ -315,6 +315,27 @@ impl Foreign for Pcie4Core {
             cfg.rc_link_gen = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_RC_GEN={v}: not an integer", init.instance));
             cfg.validate().unwrap_or_else(|e| panic!("pcie4: {}: +PCIE4_RC_GEN={v}: {}", init.instance, e.0));
         }
+        // opt-in link options: +PCIE4_ALLOW_DOWNSHIFT=1 (speed changes to a lower rate), +PCIE4_NEGOTIATE_WIDTH=1 with
+        // +PCIE4_RC_WIDTH=<1|2|4|8|16> (the root complex's lanes) and +PCIE4_LANE_FAIL=<hex mask> (docs/design/pcie-downshift.md)
+        let flag = |name: &str| init.plusarg(name).map(|v| v != "0");
+        if let Some(v) = flag("PCIE4_ALLOW_DOWNSHIFT=") {
+            cfg.allow_downshift = v;
+        }
+        if let Some(v) = flag("PCIE4_NEGOTIATE_WIDTH=") {
+            cfg.negotiate_width = v;
+        }
+        if let Some(v) = init.plusarg("PCIE4_RC_WIDTH=") {
+            cfg.rc_link_width = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_RC_WIDTH={v}: not an integer", init.instance));
+        }
+        if let Some(v) = init.plusarg("PCIE4_LANE_FAIL=") {
+            cfg.lane_fail = u32::from_str_radix(v.trim_start_matches("0x"), 16)
+                .unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_LANE_FAIL={v}: not a hex mask", init.instance));
+        }
+        cfg.validate().unwrap_or_else(|e| panic!("pcie4: {}: link options: {}", init.instance, e.0));
+        if let Some(v) = init.plusarg("PCIE4_RETRAIN_SEQ=") {
+            let seq: Option<Vec<u32>> = v.split(',').map(|g| g.trim().parse::<u32>().ok().filter(|g| (1..=8).contains(g))).collect();
+            host::set_retrain_seq(seq.unwrap_or_else(|| panic!("pcie4: {}: +PCIE4_RETRAIN_SEQ={v}: want generations 1..8, comma separated", init.instance)));
+        }
         if let Some(v) = init.plusarg("PCIE4_RETRAIN_TO=") {
             let g = v.parse::<u32>().ok().filter(|g| (1..=8).contains(g));
             host::set_retrain_to(g.unwrap_or_else(|| panic!("pcie4: {}: +PCIE4_RETRAIN_TO={v}: want 1..8", init.instance)));

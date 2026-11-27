@@ -2976,6 +2976,9 @@ impl Engine {
             // Transaction-layer pass-through (tl.rs): new options, default off.
             crate::tl::CONFIG_TL_PASSTHROUGH => self.usrconf.tl_passthrough = b(value != 0),
             crate::tl::CONFIG_TL_FC_BY_CONSUMPTION => self.usrconf.tl_fc_by_consumption = b(value != 0),
+            // Opt-in link-model options (link_opts.rs): default off.
+            crate::link_opts::CONFIG_TL_ALLOW_DOWNSHIFT => self.usrconf.allow_downshift = b(value != 0),
+            crate::link_opts::CONFIG_TL_NEGOTIATE_WIDTH => self.usrconf.negotiate_width = b(value != 0),
 
             CONFIG_ENABLE_SKIPS | CONFIG_DISABLE_SKIPS => {
                 self.usrconf.disable_skips = b(type_ == CONFIG_DISABLE_SKIPS);

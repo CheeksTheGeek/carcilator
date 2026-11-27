@@ -32,6 +32,19 @@ pub struct CoreCfg {
     /// The root complex's own speed capability, 1..=8, or 0 = the same as `link_gen` (`+PCIE4_RC_GEN`, `RC_LINK_GEN`). The link
     /// settles at the lower of the two.
     pub rc_link_gen: u32,
+    /// Opt-in (`+PCIE4_ALLOW_DOWNSHIFT=1`, `ALLOW_DOWNSHIFT`): a speed change to a lower rate (`Host::change_rate`,
+    /// `Core::request_rate_change`) is a real downshift in both engines (`pcievhost::link_opts::CONFIG_TL_ALLOW_DOWNSHIFT`,
+    /// `docs/design/pcie-downshift.md`). Off: only upward changes are supported.
+    pub allow_downshift: bool,
+    /// Opt-in (`+PCIE4_NEGOTIATE_WIDTH=1`, `NEGOTIATE_WIDTH`): the LTSSM's Configuration negotiates the link width from the
+    /// lanes that work on both ends (`pcievhost::link_opts::CONFIG_TL_NEGOTIATE_WIDTH`), so `cfg_negotiated_width` reports the
+    /// result. Required for a nonzero `rc_link_width` or `lane_fail`.
+    pub negotiate_width: bool,
+    /// The root complex's own lane count (1, 2, 4, 8, 16) or 0 = the same as `link_width` (`+PCIE4_RC_WIDTH`, `RC_LINK_WIDTH`).
+    pub rc_link_width: u32,
+    /// Failed lanes (bit i = lane i; `+PCIE4_LANE_FAIL=<hex>`, `LANE_FAIL`): a failed lane carries nothing in either direction.
+    /// Lane 0 cannot fail (lane reversal is not modelled).
+    pub lane_fail: u32,
     /// `user_clk` in kHz (`axisten_freq` MHz x 1000).
     pub user_clk_khz: u64,
     /// `axisten_if_enable_client_tag`.
@@ -87,6 +100,10 @@ impl Default for CoreCfg {
             link_width: 1,
             link_gen: 3,
             rc_link_gen: 0,
+            allow_downshift: false,
+            negotiate_width: false,
+            rc_link_width: 0,
+            lane_fail: 0,
             user_clk_khz: 250_000,
             client_tag: false,
             vendor_id: 0x10ee,
@@ -183,6 +200,10 @@ pub mod param {
     pub const LINK_WIDTH: &str = "LINK_WIDTH";
     pub const LINK_GEN: &str = "LINK_GEN";
     pub const RC_LINK_GEN: &str = "RC_LINK_GEN";
+    pub const ALLOW_DOWNSHIFT: &str = "ALLOW_DOWNSHIFT";
+    pub const NEGOTIATE_WIDTH: &str = "NEGOTIATE_WIDTH";
+    pub const RC_LINK_WIDTH: &str = "RC_LINK_WIDTH";
+    pub const LANE_FAIL: &str = "LANE_FAIL";
     pub const USER_CLK_KHZ: &str = "USER_CLK_KHZ";
     pub const CLIENT_TAG: &str = "CLIENT_TAG";
     pub const VENDOR_ID: &str = "VENDOR_ID";
@@ -239,6 +260,10 @@ impl CoreCfg {
             link_width: g(param::LINK_WIDTH, i64::from(d.link_width)) as u32,
             link_gen: g(param::LINK_GEN, i64::from(d.link_gen)) as u32,
             rc_link_gen: g(param::RC_LINK_GEN, 0) as u32,
+            allow_downshift: g(param::ALLOW_DOWNSHIFT, 0) != 0,
+            negotiate_width: g(param::NEGOTIATE_WIDTH, 0) != 0,
+            rc_link_width: g(param::RC_LINK_WIDTH, 0) as u32,
+            lane_fail: g(param::LANE_FAIL, 0) as u32,
             user_clk_khz: g(param::USER_CLK_KHZ, d.user_clk_khz as i64) as u64,
             client_tag: g(param::CLIENT_TAG, 0) != 0,
             vendor_id: g(param::VENDOR_ID, i64::from(d.vendor_id)) as u16,
@@ -276,6 +301,15 @@ impl CoreCfg {
         }
         if self.rc_link_gen > 8 {
             return e(format!("RC_LINK_GEN {} is not 0..8", self.rc_link_gen));
+        }
+        if ![0, 1, 2, 4, 8, 16].contains(&self.rc_link_width) {
+            return e(format!("RC_LINK_WIDTH {} is not 0/1/2/4/8/16", self.rc_link_width));
+        }
+        if !self.negotiate_width && (self.rc_link_width != 0 || self.lane_fail != 0) {
+            return e("RC_LINK_WIDTH and LANE_FAIL need NEGOTIATE_WIDTH".into());
+        }
+        if self.lane_fail & 1 != 0 || self.lane_fail >> 16 != 0 {
+            return e(format!("LANE_FAIL {:#x}: lane 0 cannot fail and only lanes 1..15 exist", self.lane_fail));
         }
         if self.user_clk_khz == 0 {
             return e("USER_CLK_KHZ is 0".into());
@@ -380,9 +414,26 @@ impl CoreCfg {
         a
     }
 
+    /// The lane count the link settles at. Without `negotiate_width` the configured `link_width`; with it the widest valid width
+    /// (16, 8, 4, 2, 1) of the lowest contiguous lanes that exist at both ends and have not failed
+    /// (`pcievhost::link_opts::negotiated_width`, the rule the engine's Configuration applies).
+    pub fn negotiated_width(&self) -> u32 {
+        if !self.negotiate_width {
+            return self.link_width;
+        }
+        let w = if self.rc_link_width == 0 { self.link_width } else { self.link_width.min(self.rc_link_width) };
+        let ok = (((1u32 << w) - 1) & 0xffff) & !self.lane_fail;
+        pcievhost::link_opts::negotiated_width(ok, w as i32) as u32
+    }
+
+    /// The root complex's lane count.
+    pub fn rc_width(&self) -> u32 {
+        if self.rc_link_width == 0 { self.link_width } else { self.rc_link_width }
+    }
+
     /// `cfg_negotiated_width` encoding.
     pub fn width_code(&self) -> u64 {
-        u64::from(self.link_width.trailing_zeros())
+        u64::from(self.negotiated_width().trailing_zeros())
     }
 }
 

@@ -4,7 +4,7 @@
 use crate::host::Host;
 
 /// Every program name.
-pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain"];
+pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq"];
 
 /// Run program `name` on `h`.
 pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
@@ -16,6 +16,7 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "irq_check" => irq_check(h).await,
         "vfio_user" => crate::vfio::run(h).await,
         "retrain" => retrain(h).await,
+        "retrain_seq" => retrain_seq(h).await,
         _ => Err(format!("no host program '{name}' (known: {})", NAMES.join(", "))),
     }
 }
@@ -126,6 +127,35 @@ async fn retrain(h: &mut Host) -> Result<(), String> {
         }
     }
     h.print(&format!("PCIE4: retrain: link changed to generation {to} and traffic checked before and after"));
+    Ok(())
+}
+
+/// A chain of speed changes (`+PCIE4_RETRAIN_SEQ=3,2,4`, `Host::change_rate` for each): enumerate, a round of BAR0 write/read
+/// traffic at the trained speed, then for every target the change and the same traffic again (every byte checked, a new
+/// pattern and offset each time). Changes to a lower rate need `CoreCfg::allow_downshift`.
+async fn retrain_seq(h: &mut Host) -> Result<(), String> {
+    let seq = crate::host::retrain_seq();
+    if seq.is_empty() {
+        return Err("the retrain_seq program needs +PCIE4_RETRAIN_SEQ=<generations 1..8, comma separated>".into());
+    }
+    let en = h.enumerate().await?;
+    let (base, size) = en.bars[0];
+    if size < 0x1000 * (seq.len() as u64 + 2) || en.bar_is_io[0] {
+        return Err("BAR0 is not a memory BAR of at least 4 KB per stage".into());
+    }
+    for stage in 0..=seq.len() {
+        if stage > 0 {
+            h.change_rate(seq[stage - 1]).await?;
+        }
+        for (k, len) in [4usize, 64, 256, 1024].into_iter().enumerate() {
+            let data = pattern(stage as u64 * 100 + k as u64 + 1, len);
+            let off = base + 0x100 * (k as u64 + 1) + 0x1000 * stage as u64;
+            h.mem_write(off, &data).await?;
+            let got = h.mem_read(off, len).await?;
+            h.check(got == data, &format!("{len} bytes at stage {stage}: read back differs"));
+        }
+    }
+    h.print(&format!("PCIE4: retrain_seq: link changed through generations {seq:?} and traffic checked at every stage"));
     Ok(())
 }
 

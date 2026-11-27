@@ -116,6 +116,10 @@ pub struct UserConfig {
     pub tl_passthrough: i32,
     /// `CONFIG_TL_FC_BY_CONSUMPTION` (tl.rs): receive credits are returned by `consume_credits`, not by the timer.
     pub tl_fc_by_consumption: i32,
+    /// `CONFIG_TL_ALLOW_DOWNSHIFT` (link_opts.rs): a speed change to a lower rate switches the coding back.
+    pub allow_downshift: i32,
+    /// `CONFIG_TL_NEGOTIATE_WIDTH` (link_opts.rs): Configuration negotiates the link width.
+    pub negotiate_width: i32,
     pub disable_ack: i32,
     pub disable_fc: i32,
     pub disable_skips: i32,
@@ -179,6 +183,8 @@ impl Default for UserConfig {
             disable_mem: 0,
             tl_passthrough: 0,
             tl_fc_by_consumption: 0,
+            allow_downshift: 0,
+            negotiate_width: 0,
             disable_ack: 0,
             disable_fc: 0,
             disable_skips: 0,

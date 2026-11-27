@@ -101,6 +101,8 @@ pub struct EpMail {
     pub rate_req: Option<i32>,
     /// Rate changes the endpoint has completed.
     pub rate_changes: u64,
+    /// The coding the endpoint engine runs now: `(128b/130b, flit mode)`, refreshed every engine clock after link-up.
+    pub coding: (bool, bool),
 }
 
 /// Data credits (16-byte units) of a TLP with `dws` payload DWs.
@@ -140,6 +142,20 @@ pub async fn train_link(e: &mut Engine, link_width: u32, own: u32, settled: u32,
     }
 }
 
+/// The opt-in link options of `cfg` on engine `e` (before training): downward speed changes and width negotiation with its failed
+/// lanes. Off by default: nothing is configured and the engine runs its C-exact path.
+pub fn apply_link_opts(e: &mut Engine, cfg: &CoreCfg) {
+    if cfg.allow_downshift {
+        e.configure_pcie(pcievhost::link_opts::CONFIG_TL_ALLOW_DOWNSHIFT, 1);
+    }
+    if cfg.negotiate_width {
+        e.configure_pcie(pcievhost::link_opts::CONFIG_TL_NEGOTIATE_WIDTH, 1);
+        if cfg.lane_fail != 0 {
+            e.configure_pcie(pcievhost::pcie::CONFIG_GEN6_LANE_FAIL, cfg.lane_fail as i32);
+        }
+    }
+}
+
 /// The endpoint program: bring the link up, then service the mailbox each engine clock.
 pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
     let mut e = Engine::new(port.clone());
@@ -167,6 +183,7 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
     cfgspace::seed(&mut e, &cfg, 0);
     e.configure_pcie(CONFIG_TL_PASSTHROUGH, 1);
     e.configure_pcie(CONFIG_TL_FC_BY_CONSUMPTION, 1);
+    apply_link_opts(&mut e, &cfg);
     loop {
         e.send_os(IDL as i32).await;
         if irq.get() != 0 {
@@ -257,6 +274,7 @@ fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, 
             data: if ld == 0 { None } else { Some(ld.wrapping_sub(f.tx_data_credits[0][t]) & 0xfff) },
         };
     }
+    mb.coding = (e.usrconf.use_128b130b != 0, e.usrconf.flit_mode_enable != 0);
     mb.clocks += 1;
 }
 

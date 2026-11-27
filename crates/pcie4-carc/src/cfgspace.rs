@@ -87,7 +87,7 @@ pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     // link capabilities: max speed, max width
     w(PCIE_CAP + 0x0c, c.link_gen | c.link_width << 4, 0xffff_ffff);
     // link control writable; link status: current speed, negotiated width, DL active
-    w(LINK_CTL, (c.negotiated_gen() | c.link_width << 4 | 1 << 13) << 16, 0xffff_0000);
+    w(LINK_CTL, (c.negotiated_gen() | c.negotiated_width() << 4 | 1 << 13) << 16, 0xffff_0000);
     for o in [0x14, 0x18, 0x1c, 0x20] {
         w(PCIE_CAP + o, 0, 0xffff_ffff);
     }

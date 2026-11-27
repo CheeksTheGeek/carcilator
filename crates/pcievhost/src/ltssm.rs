@@ -783,6 +783,66 @@ impl Engine {
         self.configure_pcie(if is_gen3_plus(committed_rate) { CONFIG_ENABLE_128B130B } else { CONFIG_DISABLE_128B130B }, 0);
     }
 
+    /// Opt-in downshift (`CONFIG_TL_ALLOW_DOWNSHIFT`): what Recovery.Speed undoes when the committed rate is below the rate the link
+    /// came from. The Gen3+ part of `recovery` (equalization and `commit_data_rate`) has already run for a committed Gen3+ rate;
+    /// this adds what only a downward change needs: the 128b/130b -> 8b/10b switch for a rate below Gen3 (`commit_data_rate`),
+    /// leaving flit mode below Gen6, dropping the precoding commit below Gen3 and returning the SI sublayer to 2 levels.
+    /// Both ends run it at the same point of their Recovery, so the switch is lock-step as the upward one is.
+    async fn downshift_commit(&mut self, committed_rate: i32) {
+        let node = self.ltssm_node();
+        let g = ts_rate_to_gen(committed_rate);
+        if g < PcieGen::Gen3 {
+            // 8b/10b rates run no equalization: the commit that the Gen3+ branch makes after it happens here
+            self.obs(0x0c);
+            self.commit_data_rate(committed_rate);
+            self.configure_pcie(CONFIG_TX_PRECODE_OFF, 0);
+            self.configure_pcie(CONFIG_RX_DEPRECODE_OFF, 0);
+            // The 8b/10b scrambler (a 16-bit LFSR shared by every lane) did not run while the link was in 128b/130b, and the two
+            // ends froze it at slightly different points: re-run the TS2 handshake of Recovery.RcvrCfg in the new coding so the
+            // COM of every TS2 resets both ends' LFSRs together before Recovery.Idle's scrambled idle data.
+            let mut ts2_count = [0u32; MAX_LINK_WIDTH];
+            let mut idl_count = [0u32; MAX_LINK_WIDTH];
+            self.reset_event_count(IDL);
+            self.reset_event_count(TS2_ID);
+            let mut i = 0;
+            loop {
+                self.send_ts_gen(TS2_ID, ENABLE_LANENUMS, self.ltssm_linknum, self.ltssm_n_fts, self.ltssm_ts_ctl, committed_rate).await;
+                self.read_event_count(TS2_ID, &mut ts2_count);
+                self.read_event_count(IDL, &mut idl_count);
+                if idl_count[0] != 0 || ts2_count[0] == 0 {
+                    i = 0;
+                    self.reset_event_count(IDL);
+                    self.reset_event_count(TS2_ID);
+                } else {
+                    i += 1;
+                }
+                if !(ts2_count[0] < 8 || i < 16) {
+                    break;
+                }
+            }
+        }
+        if g < PcieGen::Gen6 && self.usrconf.flit_mode_enable != 0 {
+            self.configure_pcie(crate::pcie::CONFIG_DISABLE_FLIT_MODE, 0);
+            self.ltssm_flit_mode_nego = 0;
+            if self.usrconf.si_mode_enable != 0 {
+                let mut sp = crate::si::codec_si::si_get_params(&mut self.si);
+                sp.levels = 2;
+                crate::si::codec_si::si_configure(&mut self.si, Some(&sp));
+            }
+            if self.ltssm_disp() {
+                vprint!("---> Recovery: left flit mode for data rate 0x{:02x} (node {})\n", (committed_rate & TS_DATA_RATE_MASK) as u32, node);
+            }
+        }
+        if self.ltssm_disp() {
+            vprint!(
+                "---> Recovery: downshift to data rate 0x{:02x}, {} (node {})\n",
+                (committed_rate & TS_DATA_RATE_MASK) as u32,
+                if g < PcieGen::Gen3 { "8b/10b" } else { "128b/130b" },
+                node
+            );
+        }
+    }
+
     // C: ltssm.c:RecoveryEqualization
     /// Behavioural Recovery.Equalization. Walks EQ phases 0->1->2->3, exchanging EQ TS1 ordered sets carrying the
     /// (uncomputed) preset/coefficient/FS/LF payload and the current phase in the EC field. Each phase advances once at least
@@ -955,6 +1015,9 @@ impl Engine {
         // TS data-rate symbol reports Gen3+ and NegotiateRate() below commits the higher rate.
         let ts_rate = recovery_ts_rate(gen_);
 
+        // The rate the link runs at on entering Recovery (read only by the opt-in downshift below).
+        let entry_rate = self.ltssm_x.obs.rate.get();
+
         // --- RcvrLock ---
         self.obs(0x0b);
         if self.ltssm_disp() {
@@ -1102,6 +1165,12 @@ impl Engine {
                     }
                 }
             }
+        }
+
+        // Opt-in (CONFIG_TL_ALLOW_DOWNSHIFT, docs/design/pcie-downshift.md): a rate below the one the link entered Recovery at
+        // also switches the coding back. Strictly a no-op for a same-rate or upward change, so every other path is unchanged.
+        if self.usrconf.allow_downshift != 0 && ts_rate_to_gen(link_rate) < ts_rate_to_gen(entry_rate) {
+            self.downshift_commit(link_rate).await;
         }
 
         // If we're updating (C: `if (0 && change_config)`: never taken)

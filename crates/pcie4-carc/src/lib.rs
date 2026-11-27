@@ -366,7 +366,6 @@ impl Foreign for Pcie4Core {
                 self.core.cycle() + 1,
                 io.time()
             );
-            io.print(&format!("{msg}\n"));
             io.fatal(&msg);
             return;
         }

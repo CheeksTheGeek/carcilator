@@ -17,7 +17,7 @@ sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie4-carc/Cargo
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/pcie4/gen_shell.py" "$CFG" "$OUT/shell.sv"
-python3 -I "$HERE/tools/pcie4/gen_tb.py" "$CFG" "$APP" "$OUT/tb.sv"
+python3 -I "$HERE/tools/pcie4/gen_tb.py" "$CFG" "$APP" "$OUT/tb.sv" ${TB_ARGS:-}  # (TB_ARGS: e.g. --x-cc-tvalid-ns 20000)
 case "$APP" in
   pio) APP_SV="$HERE/rtl/pcie4_pio/pcie4_pio.sv" ;;
   ref_ep) APP_SV="$HERE/rtl/pcie4_ref_ep/pcie4_ref_ep.sv"; set -- -Wno-MULTIDRIVEN "$@" ;;  # (initial-zeroed RAMs, as its run_tb.sh)

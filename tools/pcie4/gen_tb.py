@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate a top-level testbench: the generated shell + an application connected by port name.
 
-Usage: gen_tb.py <config.json|.xci> <app> <out.sv> [--limit-ns N]
+Usage: gen_tb.py <config.json|.xci> <app> <out.sv> [--limit-ns N] [--x-cc-tvalid-ns N]
   app: pio     rtl/pcie4_pio/pcie4_pio.sv (CQ/CC only)
        ref_ep  rtl/pcie4_ref_ep/pcie4_ref_ep.sv (CQ/CC/RQ/RC + sideband + MSI), ALIGN from the config, USE_SEQ_NUM=1
 
@@ -33,6 +33,11 @@ TIE1 = {'pcie_cq_np_req': "2'b11", 'cfg_link_training_enable': "1'b1", 'cfg_conf
 def main():
     a = sys.argv[1:]
     limit_ns = 2_000_000
+    x_ns = None
+    if '--x-cc-tvalid-ns' in a:
+        k = a.index('--x-cc-tvalid-ns')
+        x_ns = int(a[k + 1])
+        del a[k:k + 2]
     if '--limit-ns' in a:
         k = a.index('--limit-ns')
         limit_ns = int(a[k + 1])
@@ -68,7 +73,13 @@ def main():
     else:
         align = '"ADDRESS"' if p['CQ_ALIGN_ADDR'] else '"DWORD"'
         L.append(f'  pcie4_ref_ep #(.AXI_W({w}), .ALIGN({align}), .USE_SEQ_NUM(1\'b1)) app (')
-    L.append(',\n'.join(f'    .{n}({n})' for n in app))
+    conn = {n: n for n in app}
+    if x_ns is not None:
+        # TL7 negative test: from x_ns on, s_axis_cc_tvalid is X (the core must stop with a protocol error)
+        conn['s_axis_cc_tvalid'] = 'app_cc_tvalid'
+        L.insert(L.index(f'  {name} dut ('), f"  wire app_cc_tvalid;\n  reg x_now = 1'b0;\n  initial #({x_ns}000) x_now = 1'b1;\n"
+                 f"  assign s_axis_cc_tvalid = x_now ? 1'bx : app_cc_tvalid;")
+    L.append(',\n'.join(f'    .{n}({conn[n]})' for n in app))
     L.append('  );')
     L.append('endmodule')
     open(a[2], 'w').write('\n'.join(L) + '\n')

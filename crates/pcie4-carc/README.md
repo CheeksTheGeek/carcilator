@@ -1,0 +1,42 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# pcie4-carc
+
+The `pcie4_uscale_plus`-shaped transaction-level shell core (`docs/design/pcie-tl-shell.md`: TL1, TL2 composed path, TL3,
+TL5 integration, TL6, TL7) as a Carcilator foreign module, `pcie4_carc::Pcie4Core`.
+
+* `src/core.rs`: `Core::tick(&Inputs) -> Outputs`, one call per `user_clk` rising edge, no simulator dependency. Node 1 is the
+  endpoint engine (pass-through + FC by consumption, config space from `cfgspace.rs`), node 0 the root complex running the
+  host program; lanes exchanged as `pcievhost-scenarios` `bin/b2b.rs` does. CQ/CC/RQ/RC through the `pcie4-axis` packers,
+  unpackers and (with `+PCIE4_CHECK`) the CHK-TL checker.
+* `src/ep.rs`: the endpoint program and the core <-> engine mailbox. `src/host.rs`: the root-complex API (`cfg_read/write`,
+  `enumerate`, `mem_read/write`, host memory, `wait_msi`, scoreboard). `src/programs.rs`: `pio_smoke`, `dma_e2e`, `rq_echo`,
+  `enum_only` (`+PCIE4_HOST=<name>`).
+* `src/lib.rs`: the `Foreign` glue (ports by name, TL7 X/Z checks, outputs).
+* Shell: `tools/pcie4/gen_shell.py`; testbench: `tools/pcie4/gen_tb.py`; build: `tools/pcie4/build.sh`; everything:
+  `tools/pcie4/run_all.sh <scratch> 64 128 256 512`; Rust-level tests: `tools/pcie4/test.sh`.
+
+## Behaviour notes
+
+* TL3: symbol clocks per `user_clk` = per-lane symbol rate (GT/s x encoding / 8) / `user_clk` (Gen3 x16 at 250 MHz: 3.94),
+  so lanes x symbols per cycle equals the hard block's link bytes per cycle. The design doc's example ratio (1 for Gen3
+  x16/512) is the ratio of link to AXI throughput, not engine clocks per `user_clk`. The engines always train at 2.5 GT/s
+  internally (8b/10b framing); only the clock ratio and `cfg_current_speed` follow the configured speed.
+* Endpoint Type-0 configuration requests are serviced by the engine; their NP credits are returned from the engine's received
+  count minus what the TL callback delivered. Everything else returns credits when the RTL takes the TLP's last beat.
+* Requests that hit no enabled BAR: Unsupported Request completion (non-posted) or dropped (posted). Received messages are
+  consumed by the core (the receive-message interface is off).
+* CC and RQ share one transmit queue to the engine (`TX_DEPTH` TLPs); `tready` drops when it is full, and RQ `tready` also
+  drops when core-managed tags run out (32 tags, 256 once the host enables extended tags).
+* `pcie_rq_seq_num0` echoes posted RQ TLPs when the engine issues them; `pcie_rq_tag0` reports core-allocated tags in request
+  order; at most one of each per cycle (the `*1` ports are tied 0).
+* Straddle (from the `.xci`): CQ/RC straddled streams pack every TLP pending at the time into one stream; CC/RQ are decoded with
+  `push_all`.
+* The CHK-TL checker samples only while `user_reset` is low. TL7 X/Z checks also start at link-up; `tdata` is checked only in
+  the DWs `tkeep` marks valid.
+
+## Open issues
+
+* `cfg_mgmt` accesses are serviced by the endpoint program, so they complete only after link-up.
+* `cfg_msg_transmit`, legacy INTx, MSI-X, power management, FLR, `cfg_fc_*` are tied off (list in the generated shell header).
+* `sys_reset` assertion after link-up is not modelled (no re-training).
+* The fast path of TL2 (TLPs injected without DL/PL) is not built.

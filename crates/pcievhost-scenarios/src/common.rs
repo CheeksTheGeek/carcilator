@@ -228,6 +228,17 @@ impl Scoreboard {
         }
         self.errors
     }
+
+    /// `(errors, checked, unexpected, completions seen)`: the scoreboard's contents (Gen8 scenarios and their tests).
+    pub fn stats(&self) -> (i32, i32, i32, i32) {
+        (self.errors, self.checked, self.unexpected, self.cpls)
+    }
+
+    /// Count a scenario-level failure (for example the link settled at the wrong rate); `summary` then prints FAIL.
+    pub fn note_error(&mut self, msg: &str) {
+        vprint!("SCOREBOARD: ***Error --- {}\n", msg);
+        self.errors += 1;
+    }
 }
 
 // ------------------------------------------------------------------ type-0 configuration space

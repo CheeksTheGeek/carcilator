@@ -103,6 +103,7 @@ pub fn gen6_rate_downshift(ts_rate: i32) -> i32 {
         PcieGen::Gen5 => PcieGen::Gen4,
         PcieGen::Gen6 => PcieGen::Gen5,
         PcieGen::Gen7 => PcieGen::Gen6,
+        PcieGen::Gen8 => PcieGen::Gen7,
     };
     gen_to_ts_rate(g)
 }

@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::Rng;
+use common::{is_gen8_rate, Rng};
 use pcievhost::ltssm_rate::*;
 use pcievhost_cref::ltssm_rate as c;
 
@@ -17,12 +17,18 @@ fn generation_maps_every_value() {
     }
     // TsRateToGen: every value of a 10-bit window (flag bits and unknown encodings), then random 32-bit values.
     for rate in -2..=0x3FFi32 {
+        if is_gen8_rate(rate) {
+            continue; // Gen8 exists only in the Rust model; C decodes 0x37 as Gen1
+        }
         assert_eq!(ts_rate_to_gen(rate) as i32, unsafe { c::cref_TsRateToGen(rate) }, "rate {rate:#x}");
         assert_eq!(is_gen6_plus(rate) as i32, unsafe { c::cref_IsGen6Plus(rate) }, "rate {rate:#x}");
     }
     let mut r = Rng::new(0x1755_0001);
     for _ in 0..50_000 {
         let rate = r.i32();
+        if is_gen8_rate(rate) {
+            continue;
+        }
         assert_eq!(ts_rate_to_gen(rate) as i32, unsafe { c::cref_TsRateToGen(rate) }, "rate {rate:#x}");
         assert_eq!(is_gen6_plus(rate) as i32, unsafe { c::cref_IsGen6Plus(rate) }, "rate {rate:#x}");
     }
@@ -45,6 +51,9 @@ fn rate_symbol_and_negotiation() {
     // Every pair of 9-bit encodings.
     for a in 0..=0x1FFi32 {
         for b in 0..=0x1FFi32 {
+            if is_gen8_rate(a) || is_gen8_rate(b) {
+                continue;
+            }
             assert_eq!(negotiate_rate(a, b), unsafe { c::cref_NegotiateRate(a, b) }, "a={a:#x} b={b:#x}");
         }
     }

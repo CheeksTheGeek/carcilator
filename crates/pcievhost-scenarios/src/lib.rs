@@ -42,6 +42,7 @@ mod uc_gen5_asym;
 mod uc_gen6;
 mod uc_gen6_degrade;
 mod uc_gen6_pam4;
+pub mod uc_genrate;
 mod uc_hot_reset;
 mod uc_l0s;
 mod uc_l2;
@@ -94,6 +95,12 @@ pub fn names() -> &'static [&'static str] {
         "usercodeGen6",
         "usercodeGen6Degrade",
         "usercodeGen6Pam4",
+        "usercodeGen7",
+        "usercodeGen8",
+        "usercodeGen8Degrade",
+        "usercodeGen8DynRate",
+        "usercodeGen8Mixed",
+        "usercodeGen8Pam4",
         "usercodeHotReset",
         "usercodeL0s",
         "usercodeL2",
@@ -131,8 +138,21 @@ where
     }
 }
 
+/// The program of node `node` of a rate-parameterised closed loop (`uc_genrate`), with the options given (tests attach a
+/// recorder through `Opts::rec`).
+pub fn closed_loop(o: uc_genrate::Opts, node: u32) -> Make {
+    if node == 0 {
+        Box::new(move |port| Box::pin(uc_genrate::host(port, node, o)))
+    } else {
+        Box::new(move |port| Box::pin(uc_genrate::endpoint(port, node, o)))
+    }
+}
+
 /// The program of node `node` in scenario `name`.
 pub fn program(name: &str, node: u32) -> Option<Make> {
+    if let Some(o) = uc_genrate::opts_for(name) {
+        return Some(closed_loop(o, node));
+    }
     match name {
         "smoke" => Some(Box::new(move |port| Box::pin(smoke::main(port, node)))),
         "usercode" => Some(two(node, usercode::host, usercode::endpoint)),

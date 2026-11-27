@@ -16,12 +16,13 @@ if [ $# -eq 0 ]; then
 fi
 S=$G/dev.sock; rm -f $S
 "$@" $S > $G/server.log 2>&1 & SP=$!
-for i in $(seq 50); do [ -S $S ] && break; sleep 0.1; done
+for i in $(seq $((${SOCK_WAIT:-5} * 10))); do [ -S $S ] && break; sleep 0.1; done  # (SOCK_WAIT seconds: a simulated server binds late)
 timeout ${QEMU_TIMEOUT:-300} qemu-system-x86_64 -machine q35,accel=tcg,memory-backend=mem \
   -object memory-backend-memfd,id=mem,size=512M,share=on -m 512 -nographic -nodefaults -serial stdio -no-reboot \
   -kernel $G/vmlinuz -initrd $G/initrd.cpio.gz \
   -append "console=ttyS0 quiet printk.time=0 loglevel=6 carc_test=\"${CARC_TEST:-bar_test 1234 5678 0 4096}\"" \
   -device "{\"driver\":\"vfio-user-pci\",\"socket\":{\"type\":\"unix\",\"path\":\"$S\"}}" > $G/guest.log 2>&1 || true
+for i in $(seq $((${SERVER_GRACE:-0} * 10))); do kill -0 $SP 2>/dev/null || break; sleep 0.1; done  # (a simulation prints its verdict on disconnect)
 kill $SP 2>/dev/null || true
 grep -a "^GUEST: \(PASS\|FAIL\)" $G/guest.log || { echo "GUEST: FAIL (no result line; see $G/guest.log)"; exit 1; }
 grep -aq "^GUEST: PASS" $G/guest.log

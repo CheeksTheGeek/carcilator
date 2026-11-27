@@ -21,6 +21,9 @@ static unsigned int vendor = 0x1234;
 static unsigned int device = 0x5678;
 module_param(vendor, uint, 0444);
 module_param(device, uint, 0444);
+/* Seconds each DMA (and the LEN=0 error run) may take to raise its MSI; raise it for a simulated RTL endpoint. */
+static unsigned int dma_timeout_s = 5;
+module_param(dma_timeout_s, uint, 0444);
 
 #define REG_SRC_LO 0xF000
 #define REG_SRC_HI 0xF004
@@ -109,8 +112,8 @@ static int dma_run(struct drv *d, u32 len, u32 off, u32 dst, int run)
 	iowrite32(dst, d->bar + REG_DST);
 	reinit_completion(&d->done);
 	iowrite32(1, d->bar + REG_CTRL);
-	if (!wait_for_completion_timeout(&d->done, 5 * HZ)) {
-		snprintf(reason, sizeof(reason), "len=%u off=%u: no MSI in 5 s (status %#x)", len, off,
+	if (!wait_for_completion_timeout(&d->done, dma_timeout_s * HZ)) {
+		snprintf(reason, sizeof(reason), "len=%u off=%u: no MSI in %u s (status %#x)", len, off, dma_timeout_s,
 			 ioread32(d->bar + REG_STATUS));
 		ret = -EIO;
 		goto out;
@@ -172,7 +175,7 @@ static int run_tests(struct drv *d)
 	iowrite32(0, d->bar + REG_LEN);
 	iowrite32(0, d->bar + REG_DST);
 	iowrite32(1, d->bar + REG_CTRL);
-	if (!wait_for_completion_timeout(&d->done, 5 * HZ))
+	if (!wait_for_completion_timeout(&d->done, dma_timeout_s * HZ))
 		FAIL("LEN=0: no MSI");
 	st = ioread32(d->bar + REG_STATUS);
 	if (!(st & ST_ERROR))

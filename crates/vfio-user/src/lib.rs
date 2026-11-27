@@ -39,6 +39,14 @@ pub trait Device {
     fn config_read(&mut self, offset: u64, data: &mut [u8]);
     /// Config-space write (region 7).
     fn config_write(&mut self, offset: u64, data: &[u8]);
+    /// Config-space read that may be answered later (the server calls this one, not [`Device::config_read`]). The default
+    /// answers immediately through `config_read`; a device that must consult hardware overrides it and returns
+    /// [`ReadStatus::Deferred`], completing with [`Server::complete_read`] using the same `msg_id`.
+    fn config_read_deferrable(&mut self, offset: u64, data: &mut [u8], msg_id: u16) -> ReadStatus {
+        let _ = msg_id;
+        self.config_read(offset, data);
+        ReadStatus::Done
+    }
     /// Read of a BAR/ROM/VGA region (`bar` is the vfio region index: 0-5 BARs, 6 ROM, 8 VGA). `msg_id` identifies the
     /// request for deferral; return [`ReadStatus::Deferred`] to answer later via [`Server::complete_read`].
     fn bar_read(&mut self, bar: u32, offset: u64, data: &mut [u8], msg_id: u16) -> ReadStatus;

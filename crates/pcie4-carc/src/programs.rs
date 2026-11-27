@@ -4,7 +4,7 @@
 use crate::host::Host;
 
 /// Every program name.
-pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only"];
+pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "vfio_user"];
 
 /// Run program `name` on `h`.
 pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
@@ -13,6 +13,7 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "dma_e2e" => dma_e2e(h).await,
         "rq_echo" => rq_echo(h).await,
         "enum_only" => enum_only(h).await,
+        "vfio_user" => crate::vfio::run(h).await,
         _ => Err(format!("no host program '{name}' (known: {})", NAMES.join(", "))),
     }
 }

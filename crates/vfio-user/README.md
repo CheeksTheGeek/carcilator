@@ -11,6 +11,7 @@ then shows the simulated RTL endpoint to a guest as a real PCI device (PLAN.md D
 
 * `Server::bind(path, Config)` / `Server::from_stream(UnixStream, Config)`; `poll(&mut dyn Device, Duration)`.
 * `trait Device { config_read, config_write, bar_read(bar, off, data, msg_id) -> ReadStatus, bar_write, reset }`.
+  `config_read_deferrable(offset, data, msg_id)` (default: calls `config_read`) lets a config read be deferred the same way.
   `bar_read` may return `ReadStatus::Deferred`; the reply is withheld until `Server::complete_read(msg_id, data)`
   (or `fail_read(msg_id, errno)`). `bar` is the vfio region index (0-5 BARs, 6 ROM, 8 VGA); config is region 7.
 * `Server::dma_read(iova, &mut [u8])` / `dma_write(iova, &[u8])`: mmap (or `pread`/`pwrite` for file-I/O mappings) when

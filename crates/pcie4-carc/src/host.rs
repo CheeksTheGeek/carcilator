@@ -29,6 +29,31 @@ pub struct HostMail {
     pub link_up: bool,
 }
 
+/// A replacement for the host's sparse memory and MSI sink: the vfio-user bridge (`vfio.rs`) serves the endpoint's DMA from a
+/// QEMU guest's memory and turns its MSI writes into interrupts.
+pub trait HostBackend {
+    /// Read guest memory (the endpoint's memory read).
+    fn dma_read(&mut self, addr: u64, buf: &mut [u8]) -> Result<(), String>;
+    /// Write guest memory (the endpoint's memory write).
+    fn dma_write(&mut self, addr: u64, data: &[u8]) -> Result<(), String>;
+    /// An endpoint 4-byte memory write of `data` to `addr`: `Some(result)` when it is an MSI (consumed), `None` otherwise.
+    fn msi(&mut self, addr: u64, data: u32) -> Option<Result<(), String>>;
+}
+
+thread_local! {
+    static VFIO_SOCK: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Record `+PCIE4_VFIO_SOCK=<path>` for the `vfio_user` host program (a simulation is one thread).
+pub fn set_vfio_sock(path: String) {
+    VFIO_SOCK.with(|s| *s.borrow_mut() = Some(path));
+}
+
+/// The vfio-user socket path, if given.
+pub fn vfio_sock() -> Option<String> {
+    VFIO_SOCK.with(|s| s.borrow().clone())
+}
+
 /// The names `+PCIE4_HOST=` accepts.
 pub fn names() -> &'static [&'static str] {
     crate::programs::NAMES
@@ -95,6 +120,10 @@ pub struct Host {
     clocks: u64,
     /// Endpoint requests served: (memory reads, memory writes, MSIs).
     pub served: (u64, u64, u64),
+    /// TLPs received from the endpoint plus TLPs sent in answer to them (a liveness counter for the vfio-user bridge).
+    pub activity: u64,
+    /// When set, endpoint DMA and MSIs go here instead of the sparse host memory.
+    pub backend: Option<Rc<RefCell<dyn HostBackend>>>,
 }
 
 fn dw0(fmt: u32, ty: u32, len_dw: usize) -> u32 {
@@ -165,10 +194,12 @@ impl Host {
         let rx: Vec<TlTlp> = self.mail.borrow_mut().rx.drain(..).collect();
         let mut replies: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
         for t in rx {
+            self.activity += 1;
             self.receive(t, &mut replies);
         }
         for (h, p) in replies {
             self.e.send_raw_tlp(&h, &p, false, false).await;
+            self.activity += 1;
         }
     }
 
@@ -236,6 +267,38 @@ impl Host {
                 // memory write from the endpoint: an MSI, or host memory
                 let (ndw, fbe, lbe) = (t.payload.len(), f.first_be, if t.payload.len() == 1 { f.first_be } else { f.last_be });
                 let bytes = from_dws(&t.payload);
+                if let Some(be) = self.backend.clone() {
+                    if ndw == 1 && fbe == 0xf {
+                        let v = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                        let r = be.borrow_mut().msi(f.address, v);
+                        if let Some(r) = r {
+                            self.served.2 += 1;
+                            if let Err(e) = r {
+                                self.check(false, &format!("MSI {v:#x} to {:#x}: {e}", f.address));
+                            }
+                            return;
+                        }
+                    }
+                    // contiguous runs of enabled bytes
+                    let en = |i: usize| (if i < 4 { fbe } else if i >= 4 * (ndw - 1) { lbe } else { 0xf }) >> (i % 4) & 1 != 0;
+                    let mut i = 0usize;
+                    while i < 4 * ndw {
+                        if !en(i) {
+                            i += 1;
+                            continue;
+                        }
+                        let j0 = i;
+                        while i < 4 * ndw && en(i) {
+                            i += 1;
+                        }
+                        let at = f.address + j0 as u64;
+                        if let Err(e) = be.borrow_mut().dma_write(at, &bytes[j0..i]) {
+                            self.check(false, &format!("endpoint write of {} bytes at {at:#x}: {e}", i - j0));
+                        }
+                    }
+                    self.served.1 += 1;
+                    return;
+                }
                 if f.address == MSI_ADDR || f.address == self.en_msi_addr() {
                     let v = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                     self.msis.push_back((f.address, v));
@@ -293,8 +356,23 @@ impl Host {
             let dstart = a & !3;
             let dend = (b + 3) & !3;
             let mut bytes = vec![0u8; (dend - dstart) as usize];
-            for (i, x) in bytes.iter_mut().enumerate() {
-                *x = self.mem_get(dstart + i as u64);
+            if let Some(be) = self.backend.clone() {
+                let off = (a - dstart) as usize;
+                let r = be.borrow_mut().dma_read(a, &mut bytes[off..off + (b - a) as usize]);
+                if let Err(e) = r {
+                    self.check(false, &format!("endpoint read of {} bytes at {a:#x}: {e}", b - a));
+                    let h = vec![
+                        dw0(0, 0b01010, 0),
+                        u32::from(HOST_ID) << 16 | 1 << 13,
+                        u32::from(f.requester_id) << 16 | u32::from(f.tag & 0xff) << 8,
+                    ];
+                    replies.push((h, vec![]));
+                    return;
+                }
+            } else {
+                for (i, x) in bytes.iter_mut().enumerate() {
+                    *x = self.mem_get(dstart + i as u64);
+                }
             }
             let ndw = bytes.len() / 4;
             let bc = if remaining == 4096 { 0 } else { remaining as u32 };
@@ -648,6 +726,8 @@ pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, li
         en: Enumerated::default(),
         clocks: 0,
         served: (0, 0, 0),
+        activity: 0,
+        backend: None,
     };
     // a short settle so the endpoint's first UpdateFCs are in
     h.idle(64).await;

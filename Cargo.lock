@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "amba"
+version = "0.1.0"
+
+[[package]]
 name = "ddr4"
 version = "0.1.0"
 

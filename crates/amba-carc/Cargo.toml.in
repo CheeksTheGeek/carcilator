@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The AMBA AXI / AXI-Stream models (crates/amba) as Carcilator foreign modules.
+# Cargo.toml is GENERATED from this template by tools/amba/build.sh (or tools/amba/test.sh): @CARC_RT@ becomes the carcilator-rt
+# directory of the Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the
+# same package). Not a member of the carc-models workspace.
+[package]
+name = "amba-carc"
+description = "AMBA AXI3/AXI4/AXI4-Lite/AXI5 manager, subordinate, monitor and AXI4-Stream source, sink, monitor as Carcilator foreign modules"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+amba = { path = "../amba" }
+
+[profile.release]
+debug = 1

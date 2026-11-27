@@ -7,6 +7,9 @@ crates/pcievhost-carc/Cargo.toml
 crates/pcievhost-carc/Cargo.lock
 crates/pcie4-carc/Cargo.toml
 crates/pcie4-carc/Cargo.lock
+crates/amba-carc/Cargo.toml
+crates/amba-carc/Cargo.lock
 tools/pcie4/__pycache__/
 spikes/*/obj/
 spikes/*/build.log
+tools/amba/__pycache__/

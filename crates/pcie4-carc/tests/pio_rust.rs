@@ -91,6 +91,12 @@ fn run(width: Width, link_width: u32, jitter: bool) {
 }
 
 fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: u8) -> bool {
+    run_np(width, link_width, jitter, corrupt, straddle, 0)
+}
+
+/// `np_pulse` 0: `pcie_cq_np_req` tied 11. Otherwise it is 00 except a one-cycle 01 every `np_pulse` cycles: one NP credit
+/// each, so every read waits for a pulse while writes keep flowing.
+fn run_np(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: u8, np_pulse: u64) -> bool {
     let cfg = CoreCfg { width, link_width, straddle, ..Default::default() };
     let (cqa, cca) = (cfg.axi(Interface::Cq), cfg.axi(Interface::Cc));
     let mut core = Core::new(cfg, "pio_smoke").unwrap();
@@ -100,6 +106,7 @@ fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: 
     app.corrupt = corrupt;
     let words = width.bits() / 64;
     let mut out = core.tick(&Inputs::default());
+    let (mut pulses, mut np_seen) = (0u64, 0u64);
     let mut lines = Vec::new();
     for cyc in 0..20_000_000u64 {
         // the app's outputs for this cycle
@@ -108,7 +115,19 @@ fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: 
             Some(b) => StreamIn { tvalid: true, tdata: b.tdata.clone(), tkeep: b.tkeep, tlast: b.tlast, tuser: b.tuser.clone() },
             None => StreamIn { tvalid: false, tdata: vec![0; words], tkeep: 0, tlast: false, tuser: vec![0; 1] },
         };
-        let inp = Inputs { sys_reset_n: cyc > 2, cq_tready, rc_tready: true, cc, cq_np_req: 3, rq: StreamIn { tdata: vec![0; words], tuser: vec![0; 1], ..Default::default() }, ..Default::default() };
+        let np_req = if np_pulse == 0 { 3 } else { u8::from(cyc % np_pulse == 0) };
+        if np_pulse != 0 && np_req == 1 {
+            pulses += 1;
+        }
+        // (128/256 bits: the first beat (tuser sop, bit 40) of a CQ TLP carries DW2: a read when its request type is 0)
+        if np_pulse != 0 && out.cq.as_ref().is_some_and(|b| b.tuser[0] >> 40 & 1 != 0) && cq_tready {
+            let rt = (out.cq.as_ref().unwrap().tdata[1] >> 11) & 0xf;
+            if rt == 0 {
+                np_seen += 1;
+                assert!(np_pulse == 0 || np_seen <= pulses, "an NP request was delivered without a credit");
+            }
+        }
+        let inp = Inputs { sys_reset_n: cyc > 2, cq_tready, rc_tready: true, cc, cq_np_req: np_req, rq: StreamIn { tdata: vec![0; words], tuser: vec![0; 1], ..Default::default() }, ..Default::default() };
         // the edge: both sides see the same values
         if inp.cc.tvalid && out.cc_tready {
             app.tx.pop_front();
@@ -128,6 +147,10 @@ fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: 
         assert!(out.fatal.is_none(), "fatal: {:?}", out.fatal);
         if let Some(p) = out.done {
             println!("{width:?} x{link_width}: {} user_clk cycles, {} symbol clocks, multi-TLP-end beats CQ/RC {:?}", core.cycle(), core.symbol_clocks(), core.multi_end_beats);
+            if np_pulse != 0 {
+                println!("NP gating: {np_seen} reads delivered on {pulses} credit pulses");
+                assert!(np_seen > 20, "the NP gating test saw only {np_seen} reads");
+            }
             if straddle != 0 {
                 assert!(core.multi_end_beats[0] > 0, "CQ straddle never put two TLP ends in a beat");
             }
@@ -173,4 +196,9 @@ fn pio_512_x16() {
 fn pio_512_straddle_cq_cc() {
     use pcie4_carc::cfg::{STRADDLE_CC, STRADDLE_CQ};
     assert!(run_ex(Width::W512, 16, true, false, STRADDLE_CQ | STRADDLE_CC));
+}
+
+#[test]
+fn pio_np_req_gating() {
+    assert!(run_np(Width::W128, 4, false, false, 0, 300));
 }

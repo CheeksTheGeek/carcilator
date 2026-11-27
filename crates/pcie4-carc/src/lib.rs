@@ -155,17 +155,21 @@ impl Pcie4Core {
             if io.input_u64(s.tvalid) & 1 == 0 {
                 continue;
             }
-            if let Some(b) = x_bit(io, s.tkeep, dws) {
-                return Some(format!("{} bit {b} (tvalid high)", n[1]));
-            }
-            if let Some(b) = x_bit(io, s.tlast, 1) {
-                return Some(format!("{} bit {b} (tvalid high)", n[2]));
+            // straddled: the core ignores tkeep/tlast (STRADDLE.md S2), so every tdata DW counts
+            let st = self.core.cfg.axi(ifc).straddle;
+            if !st {
+                if let Some(b) = x_bit(io, s.tkeep, dws) {
+                    return Some(format!("{} bit {b} (tvalid high)", n[1]));
+                }
+                if let Some(b) = x_bit(io, s.tlast, 1) {
+                    return Some(format!("{} bit {b} (tvalid high)", n[2]));
+                }
             }
             if let Some(b) = x_bit(io, s.tuser, tuser_width(ifc, self.width) as u32) {
                 return Some(format!("{} bit {b} (tvalid high)", n[3]));
             }
-            // tdata: the DWs tkeep marks valid
-            let keep = io.input_u64(s.tkeep) as u32;
+            // tdata: the DWs tkeep marks valid (all of them when straddled)
+            let keep = if st { u32::MAX } else { io.input_u64(s.tkeep) as u32 };
             let unk = io.input(s.tdata).unk_plane().to_vec();
             for dw in 0..dws {
                 if keep >> dw & 1 == 0 {

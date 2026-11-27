@@ -635,13 +635,22 @@ impl Core {
         if let Some(mut p) = host_done {
             self.done = true;
             if let Some(ch) = self.checker.as_mut() {
+                // one verdict line, after the checker's: the host's PASS becomes FAIL on any protocol violation
+                let verdict = self.log.iter().rposition(|l| l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL ("));
+                let verdict = verdict.map(|k| self.log.remove(k));
                 ch.finish();
                 self.report_violations();
                 let ch = self.checker.as_ref().expect("checker");
                 self.log.push(ch.summary());
-                if !ch.violations().is_empty() {
-                    p = false;
-                    self.log.push(format!("PCIE4: FAIL (CHK-TL: {} protocol violation(s))", ch.violations().len()));
+                let n = ch.violations().len();
+                match verdict {
+                    Some(v) if n > 0 && v.starts_with("PCIE4: PASS (") => {
+                        p = false;
+                        let inner = v.trim_start_matches("PCIE4: PASS (").trim_end_matches(')');
+                        self.log.push(format!("PCIE4: FAIL ({inner}, CHK-TL: {n} protocol violation(s))"));
+                    }
+                    Some(v) => self.log.push(v),
+                    None => {}
                 }
             }
             o.done = Some(p);

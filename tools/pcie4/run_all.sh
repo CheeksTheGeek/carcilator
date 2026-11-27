@@ -18,7 +18,10 @@ for w in $WIDTHS; do
     (cd "$d" && timeout 1800 taskset -c "${CPUS:-1-2}" ./obj/Vtb +PCIE4_HOST=$prog +PCIE4_CHECK > run.log 2>&1)
     rc=$?
     echo "[$prog $w] exit $rc"
-    grep -E '^(PCIE4: (PASS|FAIL)|CHK-TL: (PASS|FAIL))|X/Z' "$d/run.log" | sed 's/^/    /'
+    grep -E '^(PCIE4: (PASS|FAIL)|CHK-TL: (PASS|FAIL))|X/Z|enumerated' "$d/run.log" | sed 's/^/    /'
+    # the binary is the one built from this config: the enumerated device ID is the config's PF0_DEVICE_ID
+    dev=$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['PF0_DEVICE_ID'].lower())" "$HERE/tools/pcie4/samples/$cfg")
+    grep -q "enumerated 10ee:$dev," "$d/run.log" || { echo "    (device ID is not $dev: not this config's model)"; fail=1; }
     grep -q '^PCIE4: PASS' "$d/run.log" && grep -q '^CHK-TL: PASS' "$d/run.log" && [ $rc -eq 0 ] || fail=1
   done
 done

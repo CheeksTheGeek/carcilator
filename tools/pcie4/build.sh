@@ -24,7 +24,9 @@ case "$APP" in
   *) echo "unknown app $APP"; exit 1 ;;
 esac
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/pcie4core-carc}
+# one target dir per testbench: a dir shared by different designs handed back another design's binary (2026-11-26: four
+# of eight run_all builds ran the dma_e2e 256-bit model)
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/pcie4core-carc/$(basename "$OUT")}
 export TMPDIR=${TMPDIR:-/mnt/ssd/carc-ia/x1/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"

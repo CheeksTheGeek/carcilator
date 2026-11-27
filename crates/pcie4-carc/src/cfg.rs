@@ -335,6 +335,12 @@ impl CoreCfg {
         if st & (STRADDLE_RC | STRADDLE_RC4) != 0 && !(w512 || self.width == Width::W256) {
             return e("RC straddle exists at 256 and 512 bits only".into());
         }
+        if st & (STRADDLE_CQ | STRADDLE_CC) != 0 && self.cq_align == Alignment::AddressAligned {
+            return e("CQ/CC straddle needs Dword-aligned CQ/CC payloads (PG213 3.4)".into());
+        }
+        if st & (STRADDLE_RQ | STRADDLE_RC | STRADDLE_RC4) != 0 && self.rq_align == Alignment::AddressAligned {
+            return e("RQ/RC straddle needs Dword-aligned RQ/RC payloads (PG213 3.4)".into());
+        }
         if st & STRADDLE_RC4 != 0 && !w512 {
             return e("RC 4-TLP straddle exists at 512 bits only".into());
         }
@@ -519,5 +525,27 @@ mod tests {
         });
         assert_eq!(ok.unwrap().axi(pcie4_axis::Interface::Rc).straddle_tlps, 4);
         assert!(CoreCfg::from_params(&|_| None).is_ok());
+    }
+
+    #[test]
+    fn straddle_needs_dword_aligned_payloads() {
+        let p = |st: i64, cq: i64, rq: i64| {
+            move |n: &str| match n {
+                param::STRADDLE => Some(st),
+                param::AXI_WIDTH => Some(512),
+                param::CQ_ALIGN_ADDR => Some(cq),
+                param::RQ_ALIGN_ADDR => Some(rq),
+                _ => None,
+            }
+        };
+        // PG213 3.4: straddle works only in Dword-aligned mode, per pair
+        assert!(CoreCfg::from_params(&p(1, 1, 0)).unwrap_err().0.contains("CQ/CC straddle"));
+        assert!(CoreCfg::from_params(&p(2, 1, 0)).unwrap_err().0.contains("CQ/CC straddle"));
+        assert!(CoreCfg::from_params(&p(4, 0, 1)).unwrap_err().0.contains("RQ/RC straddle"));
+        assert!(CoreCfg::from_params(&p(8, 0, 1)).unwrap_err().0.contains("RQ/RC straddle"));
+        // the other pair may be address-aligned, and address-aligned 512 without straddle is fine
+        assert!(CoreCfg::from_params(&p(1, 0, 1)).is_ok());
+        assert!(CoreCfg::from_params(&p(4, 1, 0)).is_ok());
+        assert!(CoreCfg::from_params(&p(0, 1, 1)).is_ok());
     }
 }

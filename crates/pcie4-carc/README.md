@@ -10,10 +10,15 @@ TL5 integration, TL6, TL7) as a Carcilator foreign module, `pcie4_carc::Pcie4Cor
   unpackers and (with `+PCIE4_CHECK`) the CHK-TL checker.
 * `src/ep.rs`: the endpoint program and the core <-> engine mailbox. `src/host.rs`: the root-complex API (`cfg_read/write`,
   `enumerate`, `mem_read/write`, host memory, `wait_msi`, scoreboard). `src/programs.rs`: `pio_smoke`, `dma_e2e`, `rq_echo`,
-  `enum_only` (`+PCIE4_HOST=<name>`).
+  `enum_only`, `irq_check`, `intx_disable` (the Command register's Interrupt Disable bit against an application holding INTA),
+  `flr_only` (an FLR, for the FLR guard), `msix_pba` (the reference endpoint's MSI-X pending bit array: masked vector, unmask,
+  function mask, MSI-X disabled), `vfio_user`, `retrain`, `retrain_seq` (`+PCIE4_HOST=<name>`).
 * `src/lib.rs`: the `Foreign` glue (ports by name, TL7 X/Z checks, outputs).
 * Shell: `tools/pcie4/gen_shell.py`; testbench: `tools/pcie4/gen_tb.py`; build: `tools/pcie4/build.sh`; everything:
-  `tools/pcie4/run_all.sh <scratch> 64 128 256 512`; Rust-level tests: `tools/pcie4/test.sh`.
+  `tools/pcie4/run_all.sh <scratch> 64 128 256 512` (every width: pio_smoke, dma_e2e, dma_e2e with address-aligned CQ/CC/RQ/RC; 512:
+  dma_e2e with CQ/CC address-aligned and RC straddle on the Dword-aligned RQ/RC pair; 64: the MSI-X pending-bit program `msix_pba` and
+  the FLR guard run; `STRADDLE=1` adds the straddled runs, including output straddle of CC/RQ with a coverage gate); Rust-level
+  tests and the generator's port / tie-off re-check: `tools/pcie4/test.sh`.
 
 ## Fast path (TL2, `+PCIE4_PATH=fast`)
 
@@ -205,9 +210,14 @@ engine's `init_link_gen` has no way to hand a higher-capable end over to a partn
 ## Open issues
 
 * `cfg_mgmt` accesses are serviced by the endpoint program, so they complete only after link-up.
-* `cfg_msg_transmit`, power management, `cfg_fc_*`, VF/SR-IOV, per-vector MSI masking, the PBA and the core-held MSI-X table
-  are not modelled (tied off; list in the generated shell header). The Command register's INTx Disable bit is not honoured by the
-  `cfg_interrupt_int` path.
+* `cfg_msg_transmit`, power management, `cfg_fc_*`, VF/SR-IOV, per-vector MSI masking and the core-held MSI-X table and PBA are not
+  modelled (tied off; list in the generated shell header; `tools/pcie4/check_ports.py` re-derives the tie-off bookkeeping from the
+  generated text and the ports table on every generation and `tools/pcie4/test_check_ports.py` shows it catches a deleted or
+  mis-sized tie, a stale header list and a wrong core port; the application owns the table and the PBA through the external
+  interface). INTx Disable: the Command register's Interrupt Disable bit (bit 10) forces the level of `cfg_interrupt_int` the engine
+  acts on to 0, so setting it while a line is asserted sends Deassert_INTx and clearing it with the application still asserting
+  sends Assert_INTx again (the run prints `PCIE4: INTx Disable gated N line change(s)`; host program `intx_disable`, Rust test
+  `tests/irq_rust.rs::intx_disable_gates_cfg_interrupt_int`).
 * MSI-X (`pf0_msix_enabled`): the external-table interface only (`cfg_interrupt_msix_address/data/int`, `..._enable/_mask`). The
   Vivado-generated port table (`docs/ref/pcie4_uscale_plus_ports.md`, 137 ports) was made with MSI-X off; with it on, the shell
   appends the PG213 5.6 MSI-X group (9 ports, `gen_shell.MSIX_ROWS`, from the PG213 text, not from a Vivado template).
@@ -215,7 +225,12 @@ engine's `init_link_gen` has no way to hand a higher-capable end over to a partn
   application's to honour. Parameters (`.xci` names): `pf0_msix_enabled`, `PF0_MSIX_CAP_TABLE_SIZE` (hex, vectors - 1),
   `PF0_MSIX_CAP_TABLE_BIR` / `PF0_MSIX_CAP_PBA_BIR` (`BAR_0`..), `PF0_MSIX_CAP_TABLE_OFFSET` / `PF0_MSIX_CAP_PBA_OFFSET` (hex
   bytes, 8-aligned). Also `PF0_INTERRUPT_PIN` (`INTA`..) and `pf0_dsn_cap_enable`.
-* FLR: the application must pulse `cfg_flr_done` or the reset never ends (as on the block). Interrupts queued at the start of an FLR
+* FLR: the application must pulse `cfg_flr_done` or the reset never ends (as on the block). The FLR guard turns that into an error:
+  after `FLR_TIMEOUT` (shell parameter, default 100 000 `user_clk` cycles = 400 us at 250 MHz, `+PCIE4_FLR_TIMEOUT=<cycles>` at run
+  time, 0 = unbounded) the run stops with `PCIE4: FAIL (pcie4: FLR: the application did not pulse cfg_flr_done within N user_clk
+  cycles ...)` instead of hanging (tests: `tests/irq_rust.rs::flr_without_done_times_out_with_a_reason`; under Carcilator the
+  `flr_only` job of `run_all.sh`, whose testbench ties the application's `cfg_flr_done` off, `gen_tb.py --no-flr-done`). Every
+  fatal error of the core is also printed as a `PCIE4: FAIL (...)` line. Interrupts queued at the start of an FLR
   are dropped; completions still due after it reach the application as invalid-tag RC completions.
 * `sys_reset` assertion after link-up is not modelled (no re-training). Speed changes are requested by the application
   (`Host::change_rate`), not by the endpoint or by Link Control 2 writes; downward changes need `allow_downshift` (see "Link

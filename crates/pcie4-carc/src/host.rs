@@ -264,7 +264,7 @@ impl Host {
 
     /// Wait (at most [`Host::timeout`] engine clocks) for a function-level reset that completes after `n0` completed ones.
     pub async fn wait_flr(&mut self, n0: u64) -> Result<(), String> {
-        self.wait_until("the function-level reset to complete", move |h| h.flr_count() > n0).await
+        self.wait_until("the function-level reset to complete (the application must pulse cfg_flr_done)", move |h| h.flr_count() > n0).await
     }
 
     /// Change the speed of the running link to generation `to` (1..=8): both engines run L0 -> Recovery -> L0 at the new rate

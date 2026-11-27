@@ -229,6 +229,12 @@ def config(c):
     else:
         cls = (hexv(c.get('pf0_class_code_base'), 0x05) << 16 | hexv(c.get('pf0_class_code_sub'), 0x80) << 8
                | hexv(c.get('pf0_class_code_interface'), 0))
+    # straddle works only with Dword-aligned payloads (PG213 3.4): CQ/CC straddle needs the CQ/CC pair Dword-aligned, RQ/RC straddle
+    # the RQ/RC pair
+    if straddle & (1 | 2) and al('AXISTEN_IF_CQ_ALIGNMENT_MODE'):
+        errs.append('CQ/CC straddle needs AXISTEN_IF_CQ_ALIGNMENT_MODE = DWORD_Aligned (PG213 3.4: straddle works only in Dword-aligned mode)')
+    if straddle & (4 | 8 | 16) and al('AXISTEN_IF_RQ_ALIGNMENT_MODE'):
+        errs.append('RQ/RC straddle needs AXISTEN_IF_RQ_ALIGNMENT_MODE = DWORD_Aligned (PG213 3.4: straddle works only in Dword-aligned mode)')
     mmc = str(c.get('PF0_MSI_CAP_MULTIMSGCAP', '1_vector')).split('_')[0]
     mps = int(str(c.get('pf0_dev_cap_max_payload', '1024_bytes')).split('_')[0])
     p = {
@@ -362,6 +368,7 @@ def generate(cfg_path, out_path, table=TABLE):
     with open(out_path, 'w') as f:
         f.write('\n'.join(L) + '\n')
     # re-check the generated text against the ports table (tie-offs, unread inputs, core port directions/widths)
+    sys.path.insert(0, HERE)   # (python3 -I: the script's own directory is not on the path)
     from check_ports import check_ties
     bad = check_ties(out_path, w, lw, msix)
     if bad:

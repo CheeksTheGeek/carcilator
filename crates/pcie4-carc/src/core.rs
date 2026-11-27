@@ -244,6 +244,10 @@ pub struct Core {
     flr_restoring: Option<u64>,
     /// `user_clk` cycles the current FLR has been in process (the guard of [`CoreCfg::flr_timeout`]).
     flr_cycles: u64,
+    /// Command register Interrupt Disable seen last tick, and how many times it toggled while the application held a line high
+    /// (each toggle changes the level the engine acts on: a Deassert / Assert_INTx the application did not ask for).
+    intx_dis_prev: bool,
+    pub intx_gated: u64,
     dsn_prev: Option<u64>,
     /// Consecutive quiet cycles (see [`QUIET_TICKS`]).
     quiet_ticks: u32,
@@ -261,6 +265,8 @@ pub struct Core {
     checked: usize,
     /// CQ and RC beats that transferred the ends of two or more TLPs (straddle coverage).
     pub multi_end_beats: [u64; 2],
+    /// CC and RQ beats that carried the ends of two TLPs (output straddle coverage: the application packed two TLPs in a beat).
+    pub out_multi_end_beats: [u64; 2],
     /// What the previous tick drove (the values present at this edge).
     last_out: Outputs,
     /// Ticks since the host program ended (the run ends once its last TLPs have been delivered).
@@ -416,6 +422,8 @@ impl Core {
             flr_active: false,
             flr_restoring: None,
             flr_cycles: 0,
+            intx_dis_prev: false,
+            intx_gated: 0,
             dsn_prev: None,
             quiet_ticks: 0,
             vfio,
@@ -426,6 +434,7 @@ impl Core {
             checker: None,
             checked: 0,
             multi_end_beats: [0; 2],
+            out_multi_end_beats: [0; 2],
             last_out: Outputs::default(),
             drain: 0,
         })
@@ -793,6 +802,7 @@ impl Core {
             let b = Beat { tdata: i.cc.tdata.clone(), tkeep: i.cc.tkeep, tlast: i.cc.tlast, tuser: i.cc.tuser.clone() };
             match self.cc_unpacker.push_all(&b) {
                 Ok(items) => {
+                    self.out_multi_end_beats[0] += u64::from(items.len() >= 2);
                     for item in items {
                         if let Err(e) = self.cc_complete(item) {
                             fatal.get_or_insert(e);
@@ -809,6 +819,7 @@ impl Core {
             let b = Beat { tdata: i.rq.tdata.clone(), tkeep: i.rq.tkeep, tlast: i.rq.tlast, tuser: i.rq.tuser.clone() };
             match self.rq_unpacker.push_all(&b) {
                 Ok(items) => {
+                    self.out_multi_end_beats[1] += u64::from(items.len() >= 2);
                     for item in items {
                         if let Err(e) = self.rq_complete(item) {
                             fatal.get_or_insert(e);
@@ -855,7 +866,12 @@ impl Core {
             self.irq_q.push_back(Irq::Msix { addr: i.msix_addr, data: i.msix_data });
         }
         self.msix_prev = i.msix_int;
-        let intx_eff = if self.cfg_word(cfgspace::COMMAND) & cfgspace::CMD_INTX_DISABLE != 0 { 0 } else { i.intx_int };
+        let intx_dis = self.cfg_word(cfgspace::COMMAND) & cfgspace::CMD_INTX_DISABLE != 0;
+        if intx_dis != self.intx_dis_prev && i.intx_int & 0xf != 0 {
+            self.intx_gated += 1;
+        }
+        self.intx_dis_prev = intx_dis;
+        let intx_eff = if intx_dis { 0 } else { i.intx_int };
         let chg = (intx_eff ^ self.intx_prev) & 0xf;
         for pin in 0..4u8 {
             if chg >> pin & 1 != 0 {
@@ -1090,6 +1106,17 @@ impl Core {
         });
         if let Some(mut p) = host_done {
             self.done = true;
+            if self.intx_gated > 0 {
+                self.log.push(format!("PCIE4: INTx Disable gated {} line change(s)", self.intx_gated));
+            }
+            if self.cfg.straddle != 0 {
+                // straddle coverage, one line: beats that ended two or more TLPs on each interface (CQ/RC are the core's, CC/RQ the
+                // application's: `tools/pcie4/run_all.sh` requires CC/RQ > 0 for configurations whose CC / RQ straddle is enabled)
+                self.log.push(format!(
+                    "PCIE4: straddle coverage: beats with two or more TLP ends CQ {} RC {} CC {} RQ {}",
+                    self.multi_end_beats[0], self.multi_end_beats[1], self.out_multi_end_beats[0], self.out_multi_end_beats[1]
+                ));
+            }
             if let Some(ch) = self.checker.as_mut() {
                 // one verdict line, after the checker's: the host's PASS becomes FAIL on any protocol violation
                 let verdict = self.log.iter().rposition(|l| l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL ("));

@@ -525,6 +525,7 @@ impl Foreign for Pcie4Core {
         }
         if let Some(f) = &out.fatal {
             self.stopped = true;
+            io.print(&format!("PCIE4: FAIL ({f}, instance {})\n", self.instance));
             io.fatal(&format!("{f} (instance {})", self.instance));
         } else if let Some(pass) = out.done {
             self.stopped = true;

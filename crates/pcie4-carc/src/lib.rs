@@ -303,12 +303,10 @@ impl Pcie4Core {
     }
 }
 
-impl Foreign for Pcie4Core {
-    const CLOCKED: bool = true;
-
-    fn new(init: &Init<'_>) -> Self {
-        let mut cfg = cfg::CoreCfg::from_params(&|n| init.param_int(n))
-            .unwrap_or_else(|e| panic!("pcie4: {}: unsupported IP configuration: {}", init.instance, e.0));
+/// Build the shell core from a foreign instance's parameters and `+PCIE4_*` plusargs (shared with other shells, e.g. xdma-carc):
+/// `cfg` is the IP configuration, the plusargs choose the host program, transport, link options and the checker.
+pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
+        
         // +PCIE4_RC_GEN=<1..8>: the root complex's own speed capability (default: the endpoint's); the link settles at the lower
         // of the two. +PCIE4_RETRAIN_TO=<1..8>: the generation the `retrain` host program changes the running link to.
         if let Some(v) = init.plusarg("PCIE4_RC_GEN=") {
@@ -380,6 +378,17 @@ impl Foreign for Pcie4Core {
         if init.plusarg("PCIE4_CHECK").is_some_and(|v| v != "=0") {
             core.enable_check().unwrap_or_else(|e| panic!("pcie4: {}: CHK-TL: {e}", init.instance));
         }
+    core
+}
+
+impl Foreign for Pcie4Core {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        let cfg = cfg::CoreCfg::from_params(&|n| init.param_int(n))
+            .unwrap_or_else(|e| panic!("pcie4: {}: unsupported IP configuration: {}", init.instance, e.0));
+        let width = cfg.width;
+        let core = build_core(init, cfg);
         let i = InPorts {
             sys_reset_n: idx(init, false, "sys_reset_n"),
             cq_tready: idx(init, false, "m_axis_cq_tready"),

@@ -1,0 +1,611 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The xdma (DMA/Bridge Subsystem for PCI Express, PG195)-shaped shell as a Carcilator foreign module
+//! (`docs/design/xdma-shell.md`): `(* carc_foreign = "xdma_carc::XdmaCore", carc_clock = "axi_aclk" *)`. Behind the ports:
+//! `pcie4_carc::core::Core` (the endpoint engine in pass-through mode linked to a root-complex engine running the host
+//! program) and [`dev::Xdma`], our DMA engine on its CQ/CC/RQ/RC interfaces.
+
+pub mod cfg;
+pub mod dev;
+pub mod engine;
+pub mod io;
+pub mod mm;
+pub mod programs;
+pub mod req;
+
+use carcilator_rt::foreign::{Foreign, Init, Io};
+use dev::Xdma;
+use io::*;
+
+/// Port indices of one AXI4 master as named by the IP (`m_axi_` / `m_axib_`).
+struct MmPorts {
+    // inputs
+    awready: usize,
+    wready: usize,
+    bid: usize,
+    bresp: usize,
+    bvalid: usize,
+    arready: usize,
+    rid: usize,
+    rdata: usize,
+    rresp: usize,
+    rlast: usize,
+    rvalid: usize,
+    // outputs
+    awid: usize,
+    awaddr: usize,
+    awlen: usize,
+    awsize: usize,
+    awburst: usize,
+    awprot: usize,
+    awvalid: usize,
+    awlock: usize,
+    awcache: usize,
+    wdata: usize,
+    wstrb: usize,
+    wlast: usize,
+    wvalid: usize,
+    bready: usize,
+    arid: usize,
+    araddr: usize,
+    arlen: usize,
+    arsize: usize,
+    arburst: usize,
+    arprot: usize,
+    arvalid: usize,
+    arlock: usize,
+    arcache: usize,
+    rready: usize,
+}
+
+struct LiteMPorts {
+    awready: usize,
+    wready: usize,
+    bvalid: usize,
+    bresp: usize,
+    arready: usize,
+    rdata: usize,
+    rresp: usize,
+    rvalid: usize,
+    awaddr: usize,
+    awprot: usize,
+    awvalid: usize,
+    wdata: usize,
+    wstrb: usize,
+    wvalid: usize,
+    bready: usize,
+    araddr: usize,
+    arprot: usize,
+    arvalid: usize,
+    rready: usize,
+}
+
+struct LiteSPorts {
+    awaddr: usize,
+    awvalid: usize,
+    wdata: usize,
+    wstrb: usize,
+    wvalid: usize,
+    bready: usize,
+    araddr: usize,
+    arvalid: usize,
+    rready: usize,
+    awready: usize,
+    wready: usize,
+    bvalid: usize,
+    bresp: usize,
+    arready: usize,
+    rdata: usize,
+    rresp: usize,
+    rvalid: usize,
+}
+
+struct StPorts {
+    // h2c: outputs tdata/tlast/tvalid/tkeep, input tready
+    h_tdata: usize,
+    h_tlast: usize,
+    h_tvalid: usize,
+    h_tkeep: Option<usize>,
+    h_tready: usize,
+    // c2h: inputs tdata/tlast/tvalid/tkeep, output tready
+    c_tdata: usize,
+    c_tlast: usize,
+    c_tvalid: usize,
+    c_tkeep: Option<usize>,
+    c_tready: usize,
+    h_sts: Option<usize>,
+    c_sts: Option<usize>,
+}
+
+pub struct XdmaCore {
+    dev: Xdma,
+    sys_rst_n: usize,
+    usr_irq_req: Option<usize>,
+    usr_irq_ack: Option<usize>,
+    lnk_up: usize,
+    aresetn: usize,
+    msi_enable: Option<usize>,
+    msix_enable: Option<usize>,
+    msi_vector_width: Option<usize>,
+    mm: Option<MmPorts>,
+    byp: Option<MmPorts>,
+    lite_m: Option<LiteMPorts>,
+    lite_s: Option<LiteSPorts>,
+    h2c: Vec<Option<StPorts>>,
+    c2h: Vec<Option<StPorts>>,
+    beat: usize,
+    instance: String,
+    lnk: bool,
+    stopped: bool,
+}
+
+// SAFETY: the same argument as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` (the two engines, their
+// programs and mailboxes) is created by and owned by this one value, and a simulation stays on one thread.
+unsafe impl Send for XdmaCore {}
+
+fn find(init: &Init<'_>, out: bool, name: &str) -> Option<usize> {
+    if out { init.output_index(name) } else { init.input_index(name) }
+}
+
+fn need(init: &Init<'_>, out: bool, name: &str) -> usize {
+    find(init, out, name).unwrap_or_else(|| panic!("xdma: instance {} has no {} port `{name}`", init.instance, if out { "output" } else { "input" }))
+}
+
+fn mm_ports(init: &Init<'_>, p: &str) -> MmPorts {
+    let i = |n: &str| need(init, false, &format!("{p}_{n}"));
+    let o = |n: &str| need(init, true, &format!("{p}_{n}"));
+    MmPorts {
+        awready: i("awready"),
+        wready: i("wready"),
+        bid: i("bid"),
+        bresp: i("bresp"),
+        bvalid: i("bvalid"),
+        arready: i("arready"),
+        rid: i("rid"),
+        rdata: i("rdata"),
+        rresp: i("rresp"),
+        rlast: i("rlast"),
+        rvalid: i("rvalid"),
+        awid: o("awid"),
+        awaddr: o("awaddr"),
+        awlen: o("awlen"),
+        awsize: o("awsize"),
+        awburst: o("awburst"),
+        awprot: o("awprot"),
+        awvalid: o("awvalid"),
+        awlock: o("awlock"),
+        awcache: o("awcache"),
+        wdata: o("wdata"),
+        wstrb: o("wstrb"),
+        wlast: o("wlast"),
+        wvalid: o("wvalid"),
+        bready: o("bready"),
+        arid: o("arid"),
+        araddr: o("araddr"),
+        arlen: o("arlen"),
+        arsize: o("arsize"),
+        arburst: o("arburst"),
+        arprot: o("arprot"),
+        arvalid: o("arvalid"),
+        arlock: o("arlock"),
+        arcache: o("arcache"),
+        rready: o("rready"),
+    }
+}
+
+fn bytes_of(io: &Io<'_>, i: usize, n: usize) -> Vec<u8> {
+    let b = io.input(i);
+    let v = b.val_plane();
+    let u = b.unk_plane();
+    (0..n)
+        .map(|k| {
+            let w = v.get(k / 8).copied().unwrap_or(0) & !u.get(k / 8).copied().unwrap_or(0);
+            (w >> (8 * (k % 8))) as u8
+        })
+        .collect()
+}
+
+fn set_bytes(io: &mut Io<'_>, i: usize, data: &[u8], width_bytes: usize) {
+    let mut words = vec![0u64; width_bytes.div_ceil(8).max(1)];
+    for (k, b) in data.iter().take(width_bytes).enumerate() {
+        words[k / 8] |= u64::from(*b) << (8 * (k % 8));
+    }
+    io.set_output_planes(i, &words, &[]);
+}
+
+fn mask_bits(keep: u64, bytes: usize) -> u64 {
+    if bytes >= 64 { keep } else { keep & ((1u64 << bytes) - 1) }
+}
+
+impl XdmaCore {
+    fn read_mm(io: &Io<'_>, p: &MmPorts, beat: usize) -> MmIn {
+        MmIn {
+            aw_ready: io.input_u64(p.awready) & 1 != 0,
+            w_ready: io.input_u64(p.wready) & 1 != 0,
+            b_valid: io.input_u64(p.bvalid) & 1 != 0,
+            b_resp: io.input_u64(p.bresp) as u8 & 3,
+            b_id: io.input_u64(p.bid) as u8 & 0xf,
+            ar_ready: io.input_u64(p.arready) & 1 != 0,
+            r_valid: io.input_u64(p.rvalid) & 1 != 0,
+            r_data: bytes_of(io, p.rdata, beat),
+            r_resp: io.input_u64(p.rresp) as u8 & 3,
+            r_last: io.input_u64(p.rlast) & 1 != 0,
+            r_id: io.input_u64(p.rid) as u8 & 0xf,
+        }
+    }
+
+    fn drive_mm(io: &mut Io<'_>, p: &MmPorts, o: &MmOut, beat: usize) {
+        match &o.aw {
+            Some(a) => {
+                io.set_output(p.awvalid, 1);
+                io.set_output(p.awid, u64::from(a.id));
+                io.set_output(p.awaddr, a.addr);
+                io.set_output(p.awlen, u64::from(a.len));
+                io.set_output(p.awsize, u64::from(a.size));
+                io.set_output(p.awburst, u64::from(a.burst));
+            }
+            None => {
+                io.set_output(p.awvalid, 0);
+                io.set_output(p.awid, 0);
+                io.set_output(p.awaddr, 0);
+                io.set_output(p.awlen, 0);
+                io.set_output(p.awsize, 0);
+                io.set_output(p.awburst, 0);
+            }
+        }
+        io.set_output(p.awprot, 0);
+        io.set_output(p.awlock, 0);
+        io.set_output(p.awcache, 0);
+        match &o.w {
+            Some(w) => {
+                set_bytes(io, p.wdata, &w.data, beat);
+                io.set_output(p.wstrb, mask_bits(w.strb, beat));
+                io.set_output(p.wlast, u64::from(w.last));
+                io.set_output(p.wvalid, 1);
+            }
+            None => {
+                set_bytes(io, p.wdata, &[], beat);
+                io.set_output(p.wstrb, 0);
+                io.set_output(p.wlast, 0);
+                io.set_output(p.wvalid, 0);
+            }
+        }
+        io.set_output(p.bready, u64::from(o.b_ready));
+        match &o.ar {
+            Some(a) => {
+                io.set_output(p.arvalid, 1);
+                io.set_output(p.arid, u64::from(a.id));
+                io.set_output(p.araddr, a.addr);
+                io.set_output(p.arlen, u64::from(a.len));
+                io.set_output(p.arsize, u64::from(a.size));
+                io.set_output(p.arburst, u64::from(a.burst));
+            }
+            None => {
+                io.set_output(p.arvalid, 0);
+                io.set_output(p.arid, 0);
+                io.set_output(p.araddr, 0);
+                io.set_output(p.arlen, 0);
+                io.set_output(p.arsize, 0);
+                io.set_output(p.arburst, 0);
+            }
+        }
+        io.set_output(p.arprot, 0);
+        io.set_output(p.arlock, 0);
+        io.set_output(p.arcache, 0);
+        io.set_output(p.rready, u64::from(o.r_ready));
+    }
+
+    /// TL7 analogue: an X/Z on a valid / ready / strobe the DMA samples is a protocol error with the port named.
+    fn x_check(&self, io: &Io<'_>, init_names: &[(usize, String)]) -> Option<String> {
+        if !self.lnk {
+            return None;
+        }
+        init_names.iter().find(|(i, _)| io.input_has_x(*i)).map(|(_, n)| n.clone())
+    }
+}
+
+struct Wiring {
+    ctl: Vec<(usize, String)>,
+}
+
+impl Foreign for XdmaCore {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        programs::register_all();
+        let cfg = cfg::XdmaCfg::from_params(&|n| init.param_int(n)).unwrap_or_else(|e| panic!("xdma: {}: unsupported IP configuration: {e}", init.instance));
+        let core = pcie4_carc::build_core(init, cfg.core.clone());
+        let beat = cfg.beat_bytes();
+        let mm = find(init, false, "m_axi_awready").map(|_| mm_ports(init, "m_axi"));
+        let byp = find(init, false, "m_axib_awready").map(|_| mm_ports(init, "m_axib"));
+        let lite_m = find(init, false, "m_axil_awready").map(|_| {
+            let i = |n: &str| need(init, false, &format!("m_axil_{n}"));
+            let o = |n: &str| need(init, true, &format!("m_axil_{n}"));
+            LiteMPorts {
+                awready: i("awready"),
+                wready: i("wready"),
+                bvalid: i("bvalid"),
+                bresp: i("bresp"),
+                arready: i("arready"),
+                rdata: i("rdata"),
+                rresp: i("rresp"),
+                rvalid: i("rvalid"),
+                awaddr: o("awaddr"),
+                awprot: o("awprot"),
+                awvalid: o("awvalid"),
+                wdata: o("wdata"),
+                wstrb: o("wstrb"),
+                wvalid: o("wvalid"),
+                bready: o("bready"),
+                araddr: o("araddr"),
+                arprot: o("arprot"),
+                arvalid: o("arvalid"),
+                rready: o("rready"),
+            }
+        });
+        let lite_s = find(init, false, "s_axil_awvalid").map(|_| {
+            let i = |n: &str| need(init, false, &format!("s_axil_{n}"));
+            let o = |n: &str| need(init, true, &format!("s_axil_{n}"));
+            LiteSPorts {
+                awaddr: i("awaddr"),
+                awvalid: i("awvalid"),
+                wdata: i("wdata"),
+                wstrb: i("wstrb"),
+                wvalid: i("wvalid"),
+                bready: i("bready"),
+                araddr: i("araddr"),
+                arvalid: i("arvalid"),
+                rready: i("rready"),
+                awready: o("awready"),
+                wready: o("wready"),
+                bvalid: o("bvalid"),
+                bresp: o("bresp"),
+                arready: o("arready"),
+                rdata: o("rdata"),
+                rresp: o("rresp"),
+                rvalid: o("rvalid"),
+            }
+        });
+        let st = |idx: usize| -> StPorts {
+            StPorts {
+                h_tdata: need(init, true, &format!("m_axis_h2c_tdata_{idx}")),
+                h_tlast: need(init, true, &format!("m_axis_h2c_tlast_{idx}")),
+                h_tvalid: need(init, true, &format!("m_axis_h2c_tvalid_{idx}")),
+                h_tkeep: find(init, true, &format!("m_axis_h2c_tkeep_{idx}")),
+                h_tready: need(init, false, &format!("m_axis_h2c_tready_{idx}")),
+                c_tdata: need(init, false, &format!("s_axis_c2h_tdata_{idx}")),
+                c_tlast: need(init, false, &format!("s_axis_c2h_tlast_{idx}")),
+                c_tvalid: need(init, false, &format!("s_axis_c2h_tvalid_{idx}")),
+                c_tkeep: find(init, false, &format!("s_axis_c2h_tkeep_{idx}")),
+                c_tready: need(init, true, &format!("s_axis_c2h_tready_{idx}")),
+                h_sts: find(init, true, &format!("h2c_sts_{idx}")),
+                c_sts: find(init, true, &format!("c2h_sts_{idx}")),
+            }
+        };
+        let (h2c, c2h) = if cfg.st {
+            ((0..cfg.h2c).map(|i| Some(st(i))).collect(), (0..cfg.c2h).map(|i| Some(st(i))).collect())
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        if !cfg.st && mm.is_none() {
+            panic!("xdma: {}: memory-mapped configuration without m_axi_* ports", init.instance);
+        }
+        let dev = Xdma::new(cfg, core).unwrap_or_else(|e| panic!("xdma: {}: {e}", init.instance));
+        XdmaCore {
+            dev,
+            sys_rst_n: need(init, false, "sys_rst_n"),
+            usr_irq_req: find(init, false, "usr_irq_req"),
+            usr_irq_ack: find(init, true, "usr_irq_ack"),
+            lnk_up: need(init, true, "user_lnk_up"),
+            aresetn: need(init, true, "axi_aresetn"),
+            msi_enable: find(init, true, "msi_enable"),
+            msix_enable: find(init, true, "msix_enable"),
+            msi_vector_width: find(init, true, "msi_vector_width"),
+            mm,
+            byp,
+            lite_m,
+            lite_s,
+            h2c,
+            c2h,
+            beat,
+            instance: init.instance.to_string(),
+            lnk: false,
+            stopped: false,
+        }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        let mut o = UserOut { aresetn: false, ..Default::default() };
+        o.h2c = vec![None; self.dev.cfg.h2c];
+        o.c2h_ready = vec![false; self.dev.cfg.c2h];
+        o.h2c_sts = vec![0; self.dev.cfg.h2c];
+        o.c2h_sts = vec![0; self.dev.cfg.c2h];
+        self.drive(io, &o);
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        if self.stopped {
+            return;
+        }
+        let beat = self.beat;
+        let mut ctl: Vec<(usize, String)> = Vec::new();
+        let mut add = |i: usize, n: &str| ctl.push((i, n.to_string()));
+        add(self.sys_rst_n, "sys_rst_n");
+        if let Some(p) = &self.mm {
+            for (i, n) in [(p.awready, "awready"), (p.wready, "wready"), (p.bvalid, "bvalid"), (p.arready, "arready"), (p.rvalid, "rvalid")] {
+                add(i, &format!("m_axi_{n}"));
+            }
+        }
+        if let Some(p) = &self.lite_m {
+            for (i, n) in [(p.awready, "awready"), (p.wready, "wready"), (p.bvalid, "bvalid"), (p.arready, "arready"), (p.rvalid, "rvalid")] {
+                add(i, &format!("m_axil_{n}"));
+            }
+        }
+        if let Some(i) = self.usr_irq_req {
+            add(i, "usr_irq_req");
+        }
+        for (k, p) in self.h2c.iter().enumerate() {
+            if let Some(p) = p {
+                add(p.h_tready, &format!("m_axis_h2c_tready_{k}"));
+            }
+        }
+        for (k, p) in self.c2h.iter().enumerate() {
+            if let Some(p) = p {
+                add(p.c_tvalid, &format!("s_axis_c2h_tvalid_{k}"));
+            }
+        }
+        let w = Wiring { ctl };
+        if let Some(n) = self.x_check(io, &w.ctl) {
+            self.stopped = true;
+            let msg = format!("xdma: {}: X/Z on {n} at axi_aclk cycle {} (time {}): a protocol error", self.instance, self.dev.cycle + 1, io.time());
+            io.fatal(&msg);
+            return;
+        }
+        let mut u = UserIn { sys_reset_n: io.input_u64(self.sys_rst_n) & 1 != 0, ..Default::default() };
+        if let Some(p) = &self.mm {
+            u.mm = Self::read_mm(io, p, beat);
+        }
+        if let Some(p) = &self.byp {
+            u.bypass = Self::read_mm(io, p, beat);
+        }
+        if let Some(p) = &self.lite_m {
+            u.lite_m = LiteMIn {
+                aw_ready: io.input_u64(p.awready) & 1 != 0,
+                w_ready: io.input_u64(p.wready) & 1 != 0,
+                b_valid: io.input_u64(p.bvalid) & 1 != 0,
+                b_resp: io.input_u64(p.bresp) as u8 & 3,
+                ar_ready: io.input_u64(p.arready) & 1 != 0,
+                r_valid: io.input_u64(p.rvalid) & 1 != 0,
+                r_data: io.input_u64(p.rdata) as u32,
+                r_resp: io.input_u64(p.rresp) as u8 & 3,
+            };
+        }
+        if let Some(p) = &self.lite_s {
+            u.lite_s = LiteSIn {
+                aw_valid: io.input_u64(p.awvalid) & 1 != 0,
+                aw_addr: io.input_u64(p.awaddr) as u32,
+                w_valid: io.input_u64(p.wvalid) & 1 != 0,
+                w_data: io.input_u64(p.wdata) as u32,
+                w_strb: io.input_u64(p.wstrb) as u8 & 0xf,
+                b_ready: io.input_u64(p.bready) & 1 != 0,
+                ar_valid: io.input_u64(p.arvalid) & 1 != 0,
+                ar_addr: io.input_u64(p.araddr) as u32,
+                r_ready: io.input_u64(p.rready) & 1 != 0,
+            };
+        }
+        if let Some(i) = self.usr_irq_req {
+            u.usr_irq_req = io.input_u64(i) as u32;
+        }
+        u.h2c_ready = self.h2c.iter().map(|p| p.as_ref().is_some_and(|p| io.input_u64(p.h_tready) & 1 != 0)).collect();
+        u.c2h = self
+            .c2h
+            .iter()
+            .map(|p| {
+                let p = p.as_ref()?;
+                if io.input_u64(p.c_tvalid) & 1 == 0 {
+                    return None;
+                }
+                let keep = p.c_tkeep.map_or(u64::MAX, |k| io.input_u64(k));
+                Some(StBeat { data: bytes_of(io, p.c_tdata, beat), keep: mask_bits(keep, beat), last: io.input_u64(p.c_tlast) & 1 != 0 })
+            })
+            .collect();
+        let out = self.dev.tick(&u);
+        self.drive(io, &out);
+        for l in &out.log {
+            io.print(&format!("{l}\n"));
+        }
+        if let Some(f) = &out.fatal {
+            self.stopped = true;
+            io.fatal(&format!("{f} (instance {})", self.instance));
+        } else if let Some(pass) = out.done {
+            self.stopped = true;
+            if pass {
+                io.finish();
+            } else {
+                io.fatal(&format!("xdma: {}: the host program failed", self.instance));
+            }
+        }
+    }
+}
+
+impl XdmaCore {
+    fn drive(&mut self, io: &mut Io<'_>, o: &UserOut) {
+        let beat = self.beat;
+        self.lnk = o.lnk_up;
+        io.set_output(self.lnk_up, u64::from(o.lnk_up));
+        io.set_output(self.aresetn, u64::from(o.aresetn));
+        if let Some(p) = self.usr_irq_ack {
+            io.set_output(p, u64::from(o.usr_irq_ack));
+        }
+        if let Some(p) = self.msi_enable {
+            io.set_output(p, u64::from(o.msi_enable));
+        }
+        if let Some(p) = self.msix_enable {
+            io.set_output(p, u64::from(o.msix_enable));
+        }
+        if let Some(p) = self.msi_vector_width {
+            io.set_output(p, u64::from(o.msi_vector_width));
+        }
+        if let Some(p) = &self.mm {
+            Self::drive_mm(io, p, &o.mm, beat);
+        }
+        if let Some(p) = &self.byp {
+            Self::drive_mm(io, p, &o.bypass, beat);
+        }
+        if let Some(p) = &self.lite_m {
+            let l = &o.lite_m;
+            io.set_output(p.awvalid, u64::from(l.aw.is_some()));
+            io.set_output(p.awaddr, u64::from(l.aw.unwrap_or(0)));
+            io.set_output(p.awprot, 0);
+            io.set_output(p.wvalid, u64::from(l.w.is_some()));
+            io.set_output(p.wdata, u64::from(l.w.map_or(0, |w| w.0)));
+            io.set_output(p.wstrb, u64::from(l.w.map_or(0, |w| w.1)));
+            io.set_output(p.bready, u64::from(l.b_ready));
+            io.set_output(p.arvalid, u64::from(l.ar.is_some()));
+            io.set_output(p.araddr, u64::from(l.ar.unwrap_or(0)));
+            io.set_output(p.arprot, 0);
+            io.set_output(p.rready, u64::from(l.r_ready));
+        }
+        if let Some(p) = &self.lite_s {
+            let s = &o.lite_s;
+            io.set_output(p.awready, u64::from(s.aw_ready));
+            io.set_output(p.wready, u64::from(s.w_ready));
+            io.set_output(p.bvalid, u64::from(s.b_valid));
+            io.set_output(p.bresp, u64::from(s.b_resp));
+            io.set_output(p.arready, u64::from(s.ar_ready));
+            io.set_output(p.rvalid, u64::from(s.r_valid));
+            io.set_output(p.rdata, u64::from(s.r_data));
+            io.set_output(p.rresp, u64::from(s.r_resp));
+        }
+        for (k, p) in self.h2c.iter().enumerate() {
+            let Some(p) = p else { continue };
+            match o.h2c.get(k).and_then(|b| b.as_ref()) {
+                Some(b) => {
+                    set_bytes(io, p.h_tdata, &b.data, beat);
+                    io.set_output(p.h_tlast, u64::from(b.last));
+                    io.set_output(p.h_tvalid, 1);
+                    if let Some(kp) = p.h_tkeep {
+                        io.set_output(kp, mask_bits(b.keep, beat));
+                    }
+                }
+                None => {
+                    set_bytes(io, p.h_tdata, &[], beat);
+                    io.set_output(p.h_tlast, 0);
+                    io.set_output(p.h_tvalid, 0);
+                    if let Some(kp) = p.h_tkeep {
+                        io.set_output(kp, 0);
+                    }
+                }
+            }
+            if let Some(s) = p.h_sts {
+                io.set_output(s, u64::from(o.h2c_sts.get(k).copied().unwrap_or(0)));
+            }
+        }
+        for (k, p) in self.c2h.iter().enumerate() {
+            let Some(p) = p else { continue };
+            io.set_output(p.c_tready, u64::from(o.c2h_ready.get(k).copied().unwrap_or(false)));
+            if let Some(s) = p.c_sts {
+                io.set_output(s, u64::from(o.c2h_sts.get(k).copied().unwrap_or(0)));
+            }
+        }
+    }
+}

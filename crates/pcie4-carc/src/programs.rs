@@ -6,8 +6,33 @@ use crate::host::Host;
 /// Every program name.
 pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq"];
 
+/// A host program registered by another crate (the xdma shell's programs): the boxed future borrows the host.
+pub type ExtraFn = for<'a> fn(&'a mut Host) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + 'a>>;
+
+thread_local! {
+    static EXTRA: std::cell::RefCell<Vec<(String, ExtraFn)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Register an additional host program under `name` (`+PCIE4_HOST=<name>`). A simulation is one thread: call before the core is built.
+pub fn register(name: &str, f: ExtraFn) {
+    EXTRA.with(|e| {
+        let mut e = e.borrow_mut();
+        e.retain(|(n, _)| n != name);
+        e.push((name.to_string(), f));
+    });
+}
+
+/// Is `name` a built-in or registered program?
+pub fn is_known(name: &str) -> bool {
+    NAMES.contains(&name) || EXTRA.with(|e| e.borrow().iter().any(|(n, _)| n == name))
+}
+
 /// Run program `name` on `h`.
 pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
+    let extra = EXTRA.with(|e| e.borrow().iter().find(|(n, _)| n == name).map(|(_, f)| *f));
+    if let Some(f) = extra {
+        return f(h).await;
+    }
     match name {
         "pio_smoke" => pio_smoke(h).await,
         "dma_e2e" => dma_e2e(h).await,

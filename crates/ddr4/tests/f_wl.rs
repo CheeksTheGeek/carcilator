@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Write leveling (JESD79-4C §4.7): entry/exit, the CK sample returned on DQ, x16 lanes, Qoff, the mode's command
 //! restrictions, tWLS/tWLH/tWLMRD/tWLDQSEN and the DQS pulse widths.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 use common::feat::*;
@@ -53,7 +54,12 @@ fn feedback_follows_the_ck_level_at_the_dqs_edge() {
     let o = h.dev.outputs();
     assert_eq!((o.dq_oe, o.dq.unk), (0xff, 0xff));
     // DQS rises in the middle of CK high (0.25 tCK after the rising crossing): 1; in the middle of CK low: 0.
-    for (k, off, want) in [(50u64, tck / 4, 0xffu32), (58, 3 * tck / 4, 0), (66, tck / 4, 0xff), (74, 3 * tck / 4, 0)] {
+    for (k, off, want) in [
+        (50u64, tck / 4, 0xffu32),
+        (58, 3 * tck / 4, 0),
+        (66, tck / 4, 0xff),
+        (74, 3 * tck / 4, 0),
+    ] {
         pulse_at(&mut h, 1, t0, k, off);
         h.until_x(c0 + k + 3);
         let o = h.dev.outputs();
@@ -123,7 +129,14 @@ fn only_des_and_the_leveling_mrs_are_allowed() {
     let mut h = wl_h(Width::X8);
     wl_enter(&mut h);
     h.des_x(30);
-    h.tick_ex(Cmd::Act { bg: 0, ba: 0, row: 1 }, Ex::default());
+    h.tick_ex(
+        Cmd::Act {
+            bg: 0,
+            ba: 0,
+            row: 1,
+        },
+        Ex::default(),
+    );
     h.des_x(2);
     assert_eq!(h.rules(), [Rule::state].into());
     assert_eq!(h.dev.bank_state(0, 0), ddr4::BankState::Idle, "ignored");
@@ -138,6 +151,37 @@ fn only_des_and_the_leveling_mrs_are_allowed() {
     h.tick_ex(Cmd::Mrs { mr: 2, op }, Ex::default());
     h.des_x(10);
     assert_eq!(h.rules(), [Rule::state].into());
+}
+
+#[test]
+fn dqs_must_wait_for_the_termination_when_odt_is_used() {
+    // Fig 16 note 8: tWLDQSEN > tMOD(min) + ODTLon + tADC (DLL on): with ODT asserted at tMOD, DQS may be driven
+    // DODTLon + tADC(max) after ODT is sampled high.
+    for bad in [true, false] {
+        let mut h = wl_h(Width::X8);
+        h.mrs_set(1, |op| set(op, 1, "RTT_NOM", 2));
+        let (c0, _t0) = wl_enter(&mut h);
+        let tck = h.tck;
+        let tmod = h.dev.timings().t("tMOD").nck as u64;
+        let t_odt = {
+            h.until_x(c0 + tmod);
+            let t = h.rise_time(h.dev.cycle() + 1);
+            h.tick_ex(Cmd::Des, Ex::odt(true));
+            t
+        };
+        h.des_x(4);
+        let lon = (h.dev.latency().wl() - 2) as u64;
+        let tadc = h.dev.timings().frac("tADC").1.unwrap() as u64;
+        let ok_at = t_odt + lon * tck + (tadc * tck).div_ceil(1_000_000);
+        let t = if bad { ok_at - 1 } else { ok_at };
+        h.dqs_script(1, &[(t, Some(false)), (t + 30 * tck, None)]);
+        h.des_x(lon + 50);
+        if bad {
+            assert_eq!(h.rules(), [Rule::tWLDQSEN].into(), "{}", h.fmt_viol());
+        } else {
+            h.assert_clean();
+        }
+    }
 }
 
 #[test]

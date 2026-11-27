@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CA parity (JESD79-4C §4.17): parity function KATs, scenarios, the error flow (ignore, log, status, ALERT_n, window,
 //! precharge, recovery), persistent mode and the mode-register rules.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 use common::feat::*;
@@ -89,14 +90,26 @@ fn commands_with_parity_every_width_and_grade() {
         h.open(1, 2, 7);
         let dq = data8(width, 3);
         h.write_x(
-            Cmd::Wr { bg: 1, ba: 2, col: 0, ap: false, bc4: Some(false) },
+            Cmd::Wr {
+                bg: 1,
+                ba: 2,
+                col: 0,
+                ap: false,
+                bc4: Some(false),
+            },
             &dq,
             &WriteOpts::default(),
         );
         h.des_x(40);
         h.take_reads();
         let r = h.tick_ex(
-            Cmd::Rd { bg: 1, ba: 2, col: 0, ap: false, bc4: Some(false) },
+            Cmd::Rd {
+                bg: 1,
+                ba: 2,
+                col: 0,
+                ap: false,
+                bc4: Some(false),
+            },
             Ex::default(),
         );
         h.des_x(40);
@@ -120,7 +133,14 @@ fn good_parity_everywhere_is_clean() {
     let c = h.open(0, 0, 1);
     let _ = c;
     for i in 1..12u32 {
-        h.tick_ex(Cmd::Act { bg: i % 4, ba: i / 4, row: i + 3 }, Ex::default());
+        h.tick_ex(
+            Cmd::Act {
+                bg: i % 4,
+                ba: i / 4,
+                row: i + 3,
+            },
+            Ex::default(),
+        );
         h.des_x(10);
     }
     h.assert_clean();
@@ -131,13 +151,25 @@ fn good_parity_everywhere_is_clean() {
 fn bad_act(h: &mut Harness) -> (u64, u64) {
     let c = h.dev.cycle() + 1;
     let t = h.rise_time(c);
-    h.tick_ex(Cmd::Act { bg: 0, ba: 0, row: 9 }, Ex::bad_par());
+    h.tick_ex(
+        Cmd::Act {
+            bg: 0,
+            ba: 0,
+            row: 9,
+        },
+        Ex::bad_par(),
+    );
     (c, t)
 }
 
 #[test]
 fn parity_error_flow() {
-    for (width, bin) in [(Width::X8, "DDR4-2400R"), (Width::X8, "DDR4-1600J"), (Width::X4, "DDR4-3200AA"), (Width::X16, "DDR4-2400R")] {
+    for (width, bin) in [
+        (Width::X8, "DDR4-2400R"),
+        (Width::X8, "DDR4-1600J"),
+        (Width::X4, "DDR4-3200AA"),
+        (Width::X16, "DDR4-2400R"),
+    ] {
         let mut h = par_h_at(width, bin);
         let tm = h.dev.timings().clone();
         let pl = h.dev.latency().pl as u64;
@@ -146,27 +178,66 @@ fn parity_error_flow() {
         trace_on();
         let (_, t_err) = bad_act(&mut h);
         // A command inside the window is ignored too (no violation, no state change).
-        h.tick_ex(Cmd::Act { bg: 1, ba: 0, row: 4 }, Ex::default());
+        h.tick_ex(
+            Cmd::Act {
+                bg: 1,
+                ba: 0,
+                row: 4,
+            },
+            Ex::default(),
+        );
         h.des_x(2);
-        assert_eq!(h.dev.bank_state(0, 0), ddr4::BankState::Idle, "the errant ACT is ignored");
-        assert_eq!(h.dev.bank_state(1, 0), ddr4::BankState::Idle, "no command is executed in the window");
+        assert_eq!(
+            h.dev.bank_state(0, 0),
+            ddr4::BankState::Idle,
+            "the errant ACT is ignored"
+        );
+        assert_eq!(
+            h.dev.bank_state(1, 0),
+            ddr4::BankState::Idle,
+            "no command is executed in the window"
+        );
         h.des_x(400);
         let tr = trace_take();
-        assert_eq!(h.rules(), [Rule::ca_parity_error].into(), "{bin}\n{}", h.fmt_viol());
+        assert_eq!(
+            h.rules(),
+            [Rule::ca_parity_error].into(),
+            "{bin}\n{}",
+            h.fmt_viol()
+        );
         // ALERT_n: low within tPAR_ALERT_ON = PL + 6 ns, for a width inside [tPAR_ALERT_PW min, max].
-        let a = tr.iter().find(|x| x.2.alert_oe).unwrap_or_else(|| panic!("no ALERT_n at {bin}")).0;
+        let a = tr
+            .iter()
+            .find(|x| x.2.alert_oe)
+            .unwrap_or_else(|| panic!("no ALERT_n at {bin}"))
+            .0;
         let r = tr.iter().find(|x| x.0 > a && !x.2.alert_oe).unwrap().0;
-        assert!(a - t_err <= pl * h.tck + 6000, "{bin}: tPAR_ALERT_ON {} ps", a - t_err);
+        assert!(
+            a - t_err <= pl * h.tck + 6000,
+            "{bin}: tPAR_ALERT_ON {} ps",
+            a - t_err
+        );
         let pw_min = tm.t("tPAR_ALERT_PW").nck as u64;
         let pw_max = ddr4::features::max_time(&tm, "tPAR_ALERT_PW").unwrap().nck as u64;
         let nck = (r - a) as f64 / h.tck as f64;
-        assert!(nck >= pw_min as f64 && nck <= pw_max as f64, "{bin}: tPAR_ALERT_PW {nck} nCK ({pw_min}..{pw_max})");
+        assert!(
+            nck >= pw_min as f64 && nck <= pw_max as f64,
+            "{bin}: tPAR_ALERT_PW {nck} nCK ({pw_min}..{pw_max})"
+        );
         // Status, log, precharge.
         assert!(h.fs().parity.error_status());
         assert_eq!(h.dev.mode_registers().op[5] >> 4 & 1, 1);
         let g = h.fs().parity.log().unwrap();
-        assert_eq!((g.act_n, g.a & 0x3fff, g.bg, g.ba), (false, 9, 0, 0), "{g:?}");
-        assert_eq!(h.dev.bank_state(2, 1), ddr4::BankState::Idle, "all pages are closed");
+        assert_eq!(
+            (g.act_n, g.a & 0x3fff, g.bg, g.ba),
+            (false, 9, 0, 0),
+            "{g:?}"
+        );
+        assert_eq!(
+            h.dev.bank_state(2, 1),
+            ddr4::BankState::Idle,
+            "all pages are closed"
+        );
         assert_eq!(h.dev.rank_state(), RankState::Idle);
         h.clear();
         // The device accepts commands again but parity checking is off: a bad-parity ACT executes silently.
@@ -193,7 +264,11 @@ fn parity_error_flow() {
 fn only_a_zero_can_be_written_to_the_status_bit() {
     let mut h = par_h();
     h.mrs_set(5, |op| op | 1 << 4);
-    assert_eq!(h.dev.mode_registers().op[5] >> 4 & 1, 0, "the DRAM blocks a 1");
+    assert_eq!(
+        h.dev.mode_registers().op[5] >> 4 & 1,
+        0,
+        "the DRAM blocks a 1"
+    );
     assert!(!h.fs().parity.error_status());
     h.assert_clean();
 }
@@ -207,7 +282,14 @@ fn persistent_mode_keeps_checking_and_keeps_the_first_log() {
     assert_eq!(h.rules(), [Rule::ca_parity_error].into());
     h.clear();
     // Checking continues: a second error is reported although the status bit is still 1; the first log is kept.
-    h.tick_ex(Cmd::Act { bg: 3, ba: 3, row: 0x55 }, Ex::bad_par());
+    h.tick_ex(
+        Cmd::Act {
+            bg: 3,
+            ba: 3,
+            row: 0x55,
+        },
+        Ex::bad_par(),
+    );
     h.des_x(400);
     assert_eq!(h.rules(), [Rule::ca_parity_error].into());
     let g = h.fs().parity.log().unwrap();
@@ -230,11 +312,22 @@ fn an_errant_self_refresh_entry_becomes_power_down() {
 fn x_on_par_is_an_error() {
     let mut h = par_h();
     h.tick_ex(
-        Cmd::Act { bg: 0, ba: 0, row: 1 },
-        Ex { par: ParMode::X, ..Ex::default() },
+        Cmd::Act {
+            bg: 0,
+            ba: 0,
+            row: 1,
+        },
+        Ex {
+            par: ParMode::X,
+            ..Ex::default()
+        },
     );
     h.des_x(2);
-    assert!(h.rules().contains(&Rule::ca_parity_error), "{}", h.fmt_viol());
+    assert!(
+        h.rules().contains(&Rule::ca_parity_error),
+        "{}",
+        h.fmt_viol()
+    );
 }
 
 #[test]
@@ -250,10 +343,17 @@ fn mode_register_rules() {
     let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
     h.init(&MrSetup::default());
     h.mrs_set(5, |op| set(op, 5, "C/A Parity Latency", 2) | 1 << 4);
-    assert_eq!(h.rules(), [Rule::mr_combination].into(), "enabled with the status bit set");
+    assert_eq!(
+        h.rules(),
+        [Rule::mr_combination].into(),
+        "enabled with the status bit set"
+    );
     let mut h = par_h();
     h.mrs_set(1, |op| op & !1);
-    assert!(h.rules().contains(&Rule::mr_combination), "parity with the DLL off");
+    assert!(
+        h.rules().contains(&Rule::mr_combination),
+        "parity with the DLL off"
+    );
 }
 
 #[test]
@@ -268,9 +368,20 @@ fn commands_in_the_unknown_window_are_executed() {
         v => panic!("{v:?}"),
     };
     assert_eq!(tm.eval(f, h.dev.latency()).unwrap().nck, pl);
-    h.tick_ex(Cmd::Act { bg: 2, ba: 2, row: 3 }, Ex::default());
+    h.tick_ex(
+        Cmd::Act {
+            bg: 2,
+            ba: 2,
+            row: 3,
+        },
+        Ex::default(),
+    );
     bad_act(&mut h);
     h.des_x(2);
-    assert_ne!(h.dev.bank_state(2, 2), ddr4::BankState::Idle, "the command before the error executed");
+    assert_ne!(
+        h.dev.bank_state(2, 2),
+        ddr4::BankState::Idle,
+        "the command before the error executed"
+    );
     assert_eq!(h.dev.bank_state(0, 0), ddr4::BankState::Idle);
 }

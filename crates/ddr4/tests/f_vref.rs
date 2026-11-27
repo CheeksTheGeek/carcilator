@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! VrefDQ training (JESD79-4C §4.13): mode entry/exit, range and value, the shadow setting, tVREFDQE/X, Vref_time and
 //! its effect on writes.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 use common::feat::*;
@@ -48,23 +49,41 @@ fn training_sequence_sets_the_shadow_and_survives_the_exit_mrs() {
         // Entry: A7 = 1, A6 = range, A5:A0 don't care (not captured).
         let c = mr6(&mut h, b | 1 << 7 | r | 0x2a);
         assert!(h.fs().vref.in_training());
-        assert_eq!(h.fs().vref.effective(), None, "A5:A0 of the entry MRS are not captured");
+        assert_eq!(
+            h.fs().vref.effective(),
+            None,
+            "A5:A0 of the entry MRS are not captured"
+        );
         // Value 25.
         h.until_x(c + n);
         let c1 = mr6(&mut h, b | 1 << 7 | r | 25);
         assert_eq!(h.fs().vref.effective(), Some((range2, 25)));
-        assert_eq!(h.fs().vref.percent_x100(), Some(vref_percent_x100(range2, 25)));
+        assert_eq!(
+            h.fs().vref.percent_x100(),
+            Some(vref_percent_x100(range2, 25))
+        );
         // Final value 31 (the last two MRS before the exit carry the final value), then exit with A5:A0 = don't care.
         h.until_x(c1 + n);
         let c2 = mr6(&mut h, b | 1 << 7 | r | 31);
         h.until_x(c2 + n);
         let c3 = mr6(&mut h, b | 0x15);
         assert!(!h.fs().vref.in_training());
-        assert_eq!(h.fs().vref.effective(), Some((range2, 31)), "the exit MRS does not write A6:A0");
+        assert_eq!(
+            h.fs().vref.effective(),
+            Some((range2, 31)),
+            "the exit MRS does not write A6:A0"
+        );
         h.until_x(c3 + n);
         h.assert_clean();
         // Normal commands after tVREFDQX.
-        h.tick_ex(Cmd::Act { bg: 0, ba: 0, row: 1 }, Ex::default());
+        h.tick_ex(
+            Cmd::Act {
+                bg: 0,
+                ba: 0,
+                row: 1,
+            },
+            Ex::default(),
+        );
         h.des_x(5);
         h.assert_clean();
     }
@@ -82,7 +101,13 @@ fn writes_before_vref_settles_are_x() {
     // A write whose data is sampled inside Vref_time after the MRS: X.
     let d1 = data8(Width::X8, 1);
     h.write(
-        Cmd::Wr { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) },
+        Cmd::Wr {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        },
         &d1,
         &WriteOpts::default(),
     );
@@ -93,7 +118,13 @@ fn writes_before_vref_settles_are_x() {
     h.until_x(c1 + n + 2);
     let d2 = data8(Width::X8, 2);
     h.write(
-        Cmd::Wr { bg: 0, ba: 0, col: 8, ap: false, bc4: Some(false) },
+        Cmd::Wr {
+            bg: 0,
+            ba: 0,
+            col: 8,
+            ap: false,
+            bc4: Some(false),
+        },
         &d2,
         &WriteOpts::default(),
     );
@@ -101,11 +132,20 @@ fn writes_before_vref_settles_are_x() {
     h.assert_clean();
     h.take_reads();
     for col in [0u32, 8] {
-        h.tick(Cmd::Rd { bg: 0, ba: 0, col, ap: false, bc4: Some(false) });
+        h.tick(Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col,
+            ap: false,
+            bc4: Some(false),
+        });
         h.des(40);
     }
     let r = h.take_reads();
-    assert!(r[..8].iter().all(|x| x.1.unk == 0xff), "early write stored X");
+    assert!(
+        r[..8].iter().all(|x| x.1.unk == 0xff),
+        "early write stored X"
+    );
     for i in 0..8 {
         assert_eq!(r[8 + i].1, Bits::known(d2[i]));
     }
@@ -146,7 +186,16 @@ fn mpr_page2_reads_the_effective_vref() {
     h.until_x(c2 + n);
     h.mrs_set(3, |op| set(op, 3, "MPR Page", 2) | 1 << 2);
     h.take_reads();
-    let c = h.tick_ex(Cmd::Rd { bg: 0, ba: 1, col: 0, ap: false, bc4: Some(false) }, Ex::default());
+    let c = h.tick_ex(
+        Cmd::Rd {
+            bg: 0,
+            ba: 1,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        },
+        Ex::default(),
+    );
     h.until_x(c + h.dev.latency().rl() as u64 + 12);
     let r = h.take_reads();
     let mut v = 0u32;
@@ -154,5 +203,9 @@ fn mpr_page2_reads_the_effective_vref() {
         v |= (x.1.val & 1) << (7 - ui);
     }
     assert_eq!(v >> 7, 1, "range 2");
-    assert_eq!((v >> 1) & 0x3f, 0x2c, "value from the shadow, not the exit MRS");
+    assert_eq!(
+        (v >> 1) & 0x3f,
+        0x2c,
+        "value from the shadow, not the exit MRS"
+    );
 }

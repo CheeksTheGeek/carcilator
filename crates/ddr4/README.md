@@ -45,7 +45,7 @@ the model.
 | `ModeRegisters` | `op[7]` (bit n = An, A17 = bit 17), `written[7]`; typed accessors for every field the core uses (`burst_mode, interleave, cl, wr_rtp, dll_reset, dll_enable, al, al_nck, write_leveling, tdqs, cwl, write_crc, mpr, mpr_page, geardown, pda, fgr, max_power_down, tcr, cal, sr_abort, read_preamble, write_preamble, pl, dm, write_dbi, read_dbi, tccd_l, vref_*`), `decode(mr)` (every field with code and printed meaning), `reserved_fields(mr)`. `mr::field/encode_field/field_value/meaning` work on the generated Table 13-34 rows. |
 | `burst` | `read_order(start, interleave, bc4)`, `write_order(start, bc4)` (Table 37). |
 | `Memory` / `Addr` | Sparse rows; `read`, `write(addr, bits, mask)`, `backdoor_write`, `backdoor_read`, `rows()` (dump), `poison_row`, `clear`. |
-| `rules` | `Rule` (85 core + 43 feature-owned, each with `name()`, `src()`, `owner()`), `Violation { rule, t_ps, cycle, command, bank, detail, src }` (Display: `DDR4 tRCD violated at <t> ps (cycle n) by RDS8 to BG1 BA2: ... [JESD79-4C §...]`), `classify_param(name)` (every `timing.toml` parameter -> rule / latency / device output / clock statistic / refresh interval). |
+| `rules` | `Rule` (85 core + 54 feature-owned, each with `name()`, `src()`, `owner()`), `Violation { rule, t_ps, cycle, command, bank, detail, src }` (Display: `DDR4 tRCD violated at <t> ps (cycle n) by RDS8 to BG1 BA2: ... [JESD79-4C §...]`), `classify_param(name)` (every `timing.toml` parameter -> rule / latency / device output / clock statistic / refresh interval). |
 | `feature` | `Feature` trait, `Ctx`, `FrameAction`, `CommandAction`, `WriteAction` (see Extension points). |
 | `datapath` | `ReadBurst`, `WriteBurst`, `Beat` (the burst descriptors features can rewrite). |
 | `spec`, `generated` | The raw generated rows (`TIMING_ROWS` 1117, `SPEED_BINS` 24, `CWL_BANDS`, `COMMAND_ROWS` 27, `CKE_ROWS` 11, `MODE_REGISTER_ROWS` 7, `SOURCE_HASHES`). |
@@ -146,7 +146,50 @@ State the features read: `RankState::Mpr` / `WriteLeveling` (from MR3 A2 / MR1 A
 core), `ModeRegisters` accessors for every field. The rule registry already contains every feature-owned rule with its
 resolved limits (`Timings::t/frac/t_lat`), so a feature only implements the check and reports it.
 
+## Feature modules: CRC, CA parity, MPR, write leveling, VrefDQ, PDA, ODT
+
+`ddr4::features::add_all(&mut dev)` registers one composite [`FeatureSet`] (`dev.feature::<FeatureSet>()` for the state
+accessors, `dev.odt_state()` for the termination). It holds `crc`, `parity`, `mpr`, `wl`, `vref`, `pda`, `odt`
+(`src/features/{crc,ca_parity,mpr,write_leveling,vrefdq,pda,odt}.rs`); they share state (MPR page 1 reads the parity log
+and the CRC/parity status, page 2 the effective VrefDQ, ALERT_n is the OR of the CRC and parity pulses), which is why they
+are one registered feature. Register features that re-time the frame (CAL, gear-down) BEFORE `add_all`, so parity checks the
+frame the DRAM decodes. Each rule below is cited in `Rule::src()`; the module docs state every equation and table used.
+
+| Module | What it does | Rules (all tested in `tests/f_chk.rs`) |
+|---|---|---|
+| `crc` | Polynomial 0x07, 72-bit tree per x4/x8/x16 lane, `write_frame` (controller side), 10 UI bursts incl. BC4, CRC over the received data before DBI inversion, ALERT_n pulse (tCRC_ALERT from the end of UI9, CRC_ALERT_PW), MR5 A3, DM + CRC blocks the write (x16: failing byte or `mask_all_lanes`), no DM: the lane stores X | `CRC(error)`, tWR_CRC_DM, tWTR_S/L_CRC_DM, tCRC_ALERT, tCRC_ALERT_PW; MR3 A10:A9 (Table 24), CRC with PDA/MPR write (`MR(combination)`), tCCD of the 10 UI burst |
+| `ca_parity` | Even parity over ACT_n, A (A17 x4 only), BG (BG1 not x16), BA; PL in RL/WL; error: ignore (frame -> DES), log, MR5 A4, ALERT_n after PL nCK for the middle of tPAR_ALERT_PW, no command executed during the window, all banks closed at its end, checking off until MR5 A4 is written 0 (persistent mode A9 keeps it on) | `PARITY(error)`, tPAR_ALERT_RSP, tCKESR_PAR, tCKSRE_PAR, tPAR_ALERT_ON/PW and tPAR_UNKNOWN (produced); tMRD_PAR/tMOD_PAR/tXP_PAR are reported as tMRD/tMOD/tXP |
+| `mpr` | Pages 0-3, serial/parallel/staggered, BL8/BC4 fixed reads, BC4 A2 half, page-0 writes (tWR_MPR), REF, DBI ignored | tMPRR, tWR_MPR, `MPR(usage)`, STATE for forbidden commands, tCCD_L between page 1-3 reads |
+| `write_leveling` | MR1 A7: CK sampled at each DQS rising edge returned on every DQ of the byte lane (x16 per lane), Qoff, command restrictions | tWLMRD, tWLDQSEN (incl. the ODT form of Fig 16 note 8), tWLS, tWLH, tDQSH/tDQSL of the pulse, tWLO/tWLOE (produced) |
+| `vrefdq` | MR6 A7 training: range, value shadow (the exit MRS does not write A6:A0), 150 ns entry/exit, Vref_time, writes sampled before the reference settles are X | tVREFDQE, tVREFDQX, `Vref_time`, `VrefDQ(sequence)` |
+| `pda` | DQ0-qualified MRS held back by the core (`CommandAction::DeferMrs`) until the first falling DQS edge, then committed or discarded | tMRD_PDA, tMOD_PDA, tPDA_S, tPDA_H, tMOD between the enabling MRS and the first qualified MRS |
+| `odt` | Table 106 states, DODTLon/off, dynamic ODT (Table 111), read disable (Table 109), asynchronous ODT (DLL off), write leveling (DQS only), self refresh, buffer-disabled power-down; `Device::odt_state()` and `PinsOut::rtt_dq/rtt_dqs/rtt_tdqs` (ohms per byte lane, 0 = Hi-Z), the tADC/tAONAS/tAOFAS window of each change in `OdtState::transition` | `ODTH`, `ODT(MRS)`, `ODT(low)`, `ODT(power-down)`, tADC/tAONAS/tAOFAS (produced) |
+
+Core hooks added for these modules: `feature::Request` (`PrechargeAll`, `MrBits`, `CommitMrs`, `DiscardMrs`) through
+`Ctx::request`, `CommandAction::DeferMrs`, `Feature::on_input` (every input change, between CK edges) and
+`Feature::as_any`/`Device::feature`, MPR reads without an open row, `ODT`/`PAR` in the tIS/tIH checks, and a VrefDQ-setting
+MRS inside training mode with rows open.
+
+Rules produced by the device (ALERT_n pulses, write-leveling feedback, ODT transitions) cannot be violated by a controller;
+their tests check the produced waveform at the limits (listed in `DEVICE_RULES` of `tests/f_chk.rs` with the test covering
+each) and there is no negative case. All other feature rules have a negative one step inside and a positive at the limit.
+
 ## Resolved ambiguities (and how)
+
+0. **Feature modules** (the numbered list below is the core's): staggered MPR reads put the whole MPR register on each DQ
+   serially (Tables 52-54; `features.md` says "same value for all UIs"); MPR page 2 MPR2\[3\] is MR0 A12 (Table 25; Table 56
+   says RFU) and MPR3\[7:5\] are RTT_NOM A10:A8 (Table 56 prints A6); the BC4 CRC tree is the BL8 tree with transfers 4-7
+   forced to 1 and gives the same CRC for A2 = 0 and 1 (checked against both printed equation sets on p.76); tCRC_ALERT runs
+   from the CK edge that ends UI9 (Fig 51), ALERT_n goes low at the first CK crossing at least 3 ns later and stays 8 nCK
+   (middle of 6..10); a 10 UI write needs tCCD >= 5 (bus overlap; Figs 152-155); parity: commands in the tPAR_UNKNOWN window
+   are executed and PL is only part of RL/WL; MR5 A3/A4 are device-owned (only a 0 can be written); write leveling returns the
+   sample at the DQS edge (tWLO = 0) and a DQS edge within 0.13 tCK of a CK crossing returns X and is reported (a leveling sweep
+   crosses it by design); PDA samples DQ0 at the first falling DQS edge and discards an MRS without a DQS burst; Vref_time is
+   the 150 ns of Table 68 for every step; RTT_WR is on for MR2 A11:A9 != 000 (Table 20, code 100 = RZQ/3; §5.3.1 prints A9/A10);
+   ODTH is ODTH4 (5 with a 2 tCK preamble) for the pulse and ODTH8 from a BL8 write command inside it (no CRC adjustment is
+   given); ODT low "DODTLoff + 1 clocks before an MRS" means last high sample + DODTLoff + 2 <= MRS; tANPD = WL - 1.
+
+## Resolved ambiguities (and how), core
 
 1. **AC column at a slower clock.** The `timing.toml` column is the grade whose tCK(avg) range contains the application
    tCK (Table 169/170 note 34), DDR4-1600 below 1600 MT/s (note 36); speed-bin core timings come from the device's bin.

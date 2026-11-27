@@ -5,9 +5,9 @@
 #![allow(dead_code)]
 
 use super::*;
+use ddr4::PinsOut;
 use ddr4::features::ca_parity::compute_par;
 use ddr4::features::{self, FeatureSet};
-use ddr4::PinsOut;
 use std::cell::RefCell;
 
 thread_local! {
@@ -249,7 +249,7 @@ impl Harness {
         let tck = self.tck;
         let edge = |i: usize| {
             let r = self.rise_time(first_cycle + i as u64 / 2);
-            if i % 2 == 0 { r } else { r + tck / 2 }
+            if i.is_multiple_of(2) { r } else { r + tck / 2 }
         };
         let times: Vec<u64> = (0..n).map(edge).collect();
         let start = times[0] - pre * tck;
@@ -278,7 +278,9 @@ impl Harness {
                 p.bg.val,
                 p.ba.val,
             );
-        self.at((tr - setup).max(self.t), |pins| pins.par = Bits::known(par as u32));
+        self.at((tr - setup).max(self.t), |pins| {
+            pins.par = Bits::known(par as u32)
+        });
         self.write(c, data, o)
     }
 
@@ -301,11 +303,9 @@ pub fn crc_h(width: Width, dm: bool, dbi: bool, bin: &str) -> Harness {
         let need = h.dev.timings().t("tWR_CRC_DM").nck as u32;
         let code = (0..9)
             .find(|&c| {
-                let m = ddr4::mr::meaning(
-                    ddr4::mr::field(0, "WR and RTP"),
-                    set(0, 0, "WR and RTP", c),
-                )
-                .unwrap();
+                let m =
+                    ddr4::mr::meaning(ddr4::mr::field(0, "WR and RTP"), set(0, 0, "WR and RTP", c))
+                        .unwrap();
                 let wr: u32 = m[3..].split(',').next().unwrap().parse().unwrap();
                 wr >= need
             })

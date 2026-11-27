@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Per-DRAM addressability (JESD79-4C §4.14): DQ0-qualified MRS, selection, exit, tMRD_PDA/tMOD_PDA/tPDA_S/tPDA_H.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 use common::feat::*;
@@ -70,7 +71,14 @@ fn only_the_addressed_dram_executes_the_mrs() {
 #[test]
 fn only_mrs_is_allowed_in_pda_mode_and_a_missing_dqs_drops_the_mrs() {
     let mut h = pda_h(Width::X8);
-    h.tick_ex(Cmd::Act { bg: 0, ba: 0, row: 1 }, Ex::default());
+    h.tick_ex(
+        Cmd::Act {
+            bg: 0,
+            ba: 0,
+            row: 1,
+        },
+        Ex::default(),
+    );
     h.des_x(3);
     assert_eq!(h.rules(), [Rule::state].into());
     assert_eq!(h.dev.bank_state(0, 0), ddr4::BankState::Idle);

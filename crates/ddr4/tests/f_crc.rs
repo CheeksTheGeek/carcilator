@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Write CRC (JESD79-4C §4.16): KATs against the printed equations, frame layouts, scenarios, error handling.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 use common::feat::*;
@@ -9,14 +10,38 @@ use ddr4::{Bits, Rule, Width};
 
 /// The eight XOR equations NewCRC[7:0] of §4.16.1 p.71 (txt 4689-4729), as tap sets of D[71:0].
 const SPEC_TAPS: [&[u32]; 8] = [
-    &[0, 6, 7, 8, 12, 14, 16, 18, 19, 21, 23, 28, 30, 31, 34, 35, 39, 40, 43, 45, 48, 49, 50, 52, 53, 54, 56, 60, 63, 64, 66, 67, 68, 69],
-    &[0, 1, 6, 9, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 28, 29, 30, 32, 34, 36, 39, 41, 43, 44, 45, 46, 48, 51, 52, 55, 56, 57, 60, 61, 63, 65, 66, 70],
-    &[0, 1, 2, 6, 8, 10, 12, 13, 15, 17, 22, 24, 25, 28, 29, 33, 34, 37, 39, 42, 43, 44, 46, 47, 48, 50, 54, 57, 58, 60, 61, 62, 63, 68, 69, 71],
-    &[1, 2, 3, 7, 9, 11, 13, 14, 16, 18, 23, 25, 26, 29, 30, 34, 35, 38, 40, 43, 44, 45, 47, 48, 49, 51, 55, 58, 59, 61, 62, 63, 64, 69, 70],
-    &[2, 3, 4, 8, 10, 12, 14, 15, 17, 19, 24, 26, 27, 30, 31, 35, 36, 39, 41, 44, 45, 46, 48, 49, 50, 52, 56, 59, 60, 62, 63, 64, 65, 70, 71],
-    &[3, 4, 5, 9, 11, 13, 15, 16, 18, 20, 25, 27, 28, 31, 32, 36, 37, 40, 42, 45, 46, 47, 49, 50, 51, 53, 57, 60, 61, 63, 64, 65, 66, 71],
-    &[4, 5, 6, 10, 12, 14, 16, 17, 19, 21, 26, 28, 29, 32, 33, 37, 38, 41, 43, 46, 47, 48, 50, 51, 52, 54, 58, 61, 62, 64, 65, 66, 67],
-    &[5, 6, 7, 11, 13, 15, 17, 18, 20, 22, 27, 29, 30, 33, 34, 38, 39, 42, 44, 47, 48, 49, 51, 52, 53, 55, 59, 62, 63, 65, 66, 67, 68],
+    &[
+        0, 6, 7, 8, 12, 14, 16, 18, 19, 21, 23, 28, 30, 31, 34, 35, 39, 40, 43, 45, 48, 49, 50, 52,
+        53, 54, 56, 60, 63, 64, 66, 67, 68, 69,
+    ],
+    &[
+        0, 1, 6, 9, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 28, 29, 30, 32, 34, 36, 39, 41,
+        43, 44, 45, 46, 48, 51, 52, 55, 56, 57, 60, 61, 63, 65, 66, 70,
+    ],
+    &[
+        0, 1, 2, 6, 8, 10, 12, 13, 15, 17, 22, 24, 25, 28, 29, 33, 34, 37, 39, 42, 43, 44, 46, 47,
+        48, 50, 54, 57, 58, 60, 61, 62, 63, 68, 69, 71,
+    ],
+    &[
+        1, 2, 3, 7, 9, 11, 13, 14, 16, 18, 23, 25, 26, 29, 30, 34, 35, 38, 40, 43, 44, 45, 47, 48,
+        49, 51, 55, 58, 59, 61, 62, 63, 64, 69, 70,
+    ],
+    &[
+        2, 3, 4, 8, 10, 12, 14, 15, 17, 19, 24, 26, 27, 30, 31, 35, 36, 39, 41, 44, 45, 46, 48, 49,
+        50, 52, 56, 59, 60, 62, 63, 64, 65, 70, 71,
+    ],
+    &[
+        3, 4, 5, 9, 11, 13, 15, 16, 18, 20, 25, 27, 28, 31, 32, 36, 37, 40, 42, 45, 46, 47, 49, 50,
+        51, 53, 57, 60, 61, 63, 64, 65, 66, 71,
+    ],
+    &[
+        4, 5, 6, 10, 12, 14, 16, 17, 19, 21, 26, 28, 29, 32, 33, 37, 38, 41, 43, 46, 47, 48, 50,
+        51, 52, 54, 58, 61, 62, 64, 65, 66, 67,
+    ],
+    &[
+        5, 6, 7, 11, 13, 15, 17, 18, 20, 22, 27, 29, 30, 33, 34, 38, 39, 42, 44, 47, 48, 49, 51,
+        52, 53, 55, 59, 62, 63, 65, 66, 67, 68,
+    ],
 ];
 
 /// CRC by the printed equations.
@@ -49,13 +74,21 @@ fn crc_matches_the_spec_equations() {
     assert_eq!(crc8_d72(1 << 1), 0x0e);
     assert_eq!(crc8_d72(1 << 2), 0x1c);
     assert_eq!(crc8_d72(1 << 5), 0xe0);
-    assert_eq!(crc8_d72(1 << 6), 0xc7, "x^14 mod p = x^7 + x^6 + x^2 + x + 1");
+    assert_eq!(
+        crc8_d72(1 << 6),
+        0xc7,
+        "x^14 mod p = x^7 + x^6 + x^2 + x + 1"
+    );
     // Random vectors agree with the printed equations.
     let mut s = 0x1234_5678_9abc_def0u64;
     for _ in 0..2000 {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let lo = s as u128;
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let d = (lo | (s as u128) << 64) & ((1u128 << 72) - 1);
         assert_eq!(crc8_d72(d), spec_crc(d), "{d:#x}");
     }
@@ -76,7 +109,11 @@ fn bc4_trees_match_the_printed_bc4_equations() {
         let d = ones & !data.iter().fold(0u128, |a, &q| a | 1 << q) | 1 << p;
         let diff = crc8_d72(d) ^ base;
         for k in 0..8 {
-            assert_eq!(diff >> k & 1 == 1, SPEC_TAPS[k].contains(&p), "BC4 D[{p}] CRC[{k}]");
+            assert_eq!(
+                diff >> k & 1 == 1,
+                SPEC_TAPS[k].contains(&p),
+                "BC4 D[{p}] CRC[{k}]"
+            );
         }
     }
     // tree_input puts the BC4 transfers at those positions and ones elsewhere.
@@ -88,7 +125,10 @@ fn bc4_trees_match_the_printed_bc4_equations() {
         }
     }
     for ui in 0..8u32 {
-        assert_eq!(d >> (64 + ui) & 1 == 1, if ui < 4 { ui % 2 == 1 } else { true });
+        assert_eq!(
+            d >> (64 + ui) & 1 == 1,
+            if ui < 4 { ui % 2 == 1 } else { true }
+        );
     }
 }
 
@@ -127,7 +167,11 @@ fn frame_layouts() {
     let dm: Vec<u32> = (0..8).map(|i| (i as u32 * 5) & 1).collect();
     let f = write_frame(Width::X8, false, true, &dq8, &dm);
     assert_eq!(f[8].0, expect_crc(8, 8, true, &dq8, &dm, 0) as u32);
-    assert_ne!(f[8].0, expect_crc(8, 8, false, &dq8, &[], 0) as u32, "D[71:64] feed the tree");
+    assert_ne!(
+        f[8].0,
+        expect_crc(8, 8, false, &dq8, &[], 0) as u32,
+        "D[71:64] feed the tree"
+    );
     assert_eq!((f[8].1, f[9].1), (1, 1));
     // x4: 32-input tree, UI8 = CRC[3:0], UI9 = CRC[7:4].
     let dq4: Vec<u32> = (0..8).map(|i| (0xa ^ i) & 0xf).collect();
@@ -167,12 +211,17 @@ fn write_with_crc_every_width_burst_and_option() {
                 h.open(0, 0, 1);
                 let n = if bc4 { 4 } else { 8 };
                 let dq = data8(width, 1)[..n].to_vec();
-                let dmv: Vec<u32> = (0..n).map(|i| if dm { 3 } else { (i as u32 * 5 + 1) & 3 }).collect();
+                let dmv: Vec<u32> = (0..n)
+                    .map(|i| if dm { 3 } else { (i as u32 * 5 + 1) & 3 })
+                    .collect();
                 let dmu = dm || dbi;
                 crc_write(&mut h, bc4, dmu, &dq, &dmv, |_| {});
                 h.des(40);
                 h.assert_clean();
-                assert!(!h.dev.outputs().alert_oe, "no ALERT_n for a good CRC ({width:?} bc4 {bc4})");
+                assert!(
+                    !h.dev.outputs().alert_oe,
+                    "no ALERT_n for a good CRC ({width:?} bc4 {bc4})"
+                );
                 assert!(!h.fs().crc.error_status());
                 // Read back.
                 let got = read8(&mut h);
@@ -188,7 +237,11 @@ fn write_with_crc_every_width_burst_and_option() {
                             }
                         }
                     }
-                    assert_eq!(got[i], Bits::known(want & m), "{width:?} bc4 {bc4} dm {dm} dbi {dbi} beat {i}");
+                    assert_eq!(
+                        got[i],
+                        Bits::known(want & m),
+                        "{width:?} bc4 {bc4} dm {dm} dbi {dbi} beat {i}"
+                    );
                 }
                 if bc4 {
                     for g in &got[4..] {
@@ -210,7 +263,11 @@ fn alert_window(tr: &[(u64, bool, ddr4::PinsOut)]) -> Option<(u64, u64)> {
 
 #[test]
 fn crc_error_alert_pulse_status_and_clear() {
-    for (width, bin) in [(Width::X8, "DDR4-2400R"), (Width::X8, "DDR4-1600J"), (Width::X8, "DDR4-3200AA")] {
+    for (width, bin) in [
+        (Width::X8, "DDR4-2400R"),
+        (Width::X8, "DDR4-1600J"),
+        (Width::X8, "DDR4-3200AA"),
+    ] {
         let mut h = crc_h(width, false, false, bin);
         h.open(0, 0, 1);
         let dq = data8(width, 2);
@@ -225,9 +282,17 @@ fn crc_error_alert_pulse_status_and_clear() {
         let tm = h.dev.timings().clone();
         let lo = tm.t("tCRC_ALERT").ps as u64;
         let hi = ddr4::features::max_time(&tm, "tCRC_ALERT").unwrap().ps as u64;
-        assert!(a >= t_ref + lo && a <= t_ref + hi, "{bin}: tCRC_ALERT {} ps", a - t_ref);
+        assert!(
+            a >= t_ref + lo && a <= t_ref + hi,
+            "{bin}: tCRC_ALERT {} ps",
+            a - t_ref
+        );
         // First crossing at or after t_ref + min.
-        assert!(a - (t_ref + lo) < h.tck, "{bin}: asserted at the first crossing ({} ps late)", a - (t_ref + lo));
+        assert!(
+            a - (t_ref + lo) < h.tck,
+            "{bin}: asserted at the first crossing ({} ps late)",
+            a - (t_ref + lo)
+        );
         let nck = (r - a) as f64 / h.tck as f64;
         assert!((6.0..=10.0).contains(&nck), "{bin}: CRC_ALERT_PW {nck} nCK");
         assert_eq!(h.rules(), [Rule::crc_error].into(), "{}", h.fmt_viol());
@@ -240,7 +305,11 @@ fn crc_error_alert_pulse_status_and_clear() {
         assert_eq!(h.dev.mode_registers().op[5] >> 3 & 1, 0);
         // A 1 cannot be written.
         h.mrs_set(5, |op| op | 1 << 3);
-        assert_eq!(h.dev.mode_registers().op[5] >> 3 & 1, 0, "the DRAM blocks setting MR5 A3");
+        assert_eq!(
+            h.dev.mode_registers().op[5] >> 3 & 1,
+            0,
+            "the DRAM blocks setting MR5 A3"
+        );
     }
 }
 

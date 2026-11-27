@@ -75,7 +75,10 @@ impl Pda {
                     Rule::tMOD_PDA,
                     None,
                     cmd.bank(),
-                    format!("{} {have} nCK after the PDA exit MRS < tMOD_PDA {need} nCK", cmd.abbr()),
+                    format!(
+                        "{} {have} nCK after the PDA exit MRS < tMOD_PDA {need} nCK",
+                        cmd.abbr()
+                    ),
                 );
             } else {
                 self.exit_cycle = None;
@@ -141,7 +144,10 @@ impl Pda {
                     Rule::state,
                     None,
                     cmd.bank(),
-                    format!("{} is not allowed in PDA mode: only MRS (§4.14)", cmd.abbr()),
+                    format!(
+                        "{} is not allowed in PDA mode: only MRS (§4.14)",
+                        cmd.abbr()
+                    ),
                 );
                 CommandAction::Handled
             }
@@ -217,7 +223,10 @@ impl Pda {
                     Rule::tPDA_S,
                     Some("MRS"),
                     None,
-                    format!("DQ0/DQL0 changed {} ps before the first DQS rising edge < tPDA_S", t - c),
+                    format!(
+                        "DQ0/DQL0 changed {} ps before the first DQS rising edge < tPDA_S",
+                        t - c
+                    ),
                 );
             }
         }

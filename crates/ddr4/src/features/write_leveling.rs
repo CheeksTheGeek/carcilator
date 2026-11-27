@@ -154,21 +154,20 @@ impl WriteLeveling {
         }
         let (tlh, _) = ctx.timings.frac("tWLH");
         for l in 0..2 {
-            if let Some(td) = self.lanes[l].pending.take() {
-                if let Some(m) = tlh
-                    && Self::frac_lt(ctx, (t - td) as i64, m)
-                {
-                    self.lanes[l].val = None;
-                    ctx.report(
-                        Rule::tWLH,
-                        None,
-                        None,
-                        format!(
-                            "CK crosses {} ps after the DQS rising edge of lane {l} < tWLH: the sample is X",
-                            t - td
-                        ),
-                    );
-                }
+            if let Some(td) = self.lanes[l].pending.take()
+                && let Some(m) = tlh
+                && Self::frac_lt(ctx, (t - td) as i64, m)
+            {
+                self.lanes[l].val = None;
+                ctx.report(
+                    Rule::tWLH,
+                    None,
+                    None,
+                    format!(
+                        "CK crosses {} ps after the DQS rising edge of lane {l} < tWLH: the sample is X",
+                        t - td
+                    ),
+                );
             }
         }
     }

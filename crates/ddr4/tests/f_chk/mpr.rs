@@ -7,7 +7,10 @@ use ddr4::{Density, Rule, Width};
 
 fn mpr_h() -> Harness {
     let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup { bl: 0, ..MrSetup::default() });
+    h.init(&MrSetup {
+        bl: 0,
+        ..MrSetup::default()
+    });
     h
 }
 
@@ -16,7 +19,13 @@ fn enter(h: &mut Harness, page: u32) {
 }
 
 fn mrd(bg: u32, loc: u32, col: u32) -> Cmd {
-    Cmd::Rd { bg, ba: loc, col, ap: false, bc4: None }
+    Cmd::Rd {
+        bg,
+        ba: loc,
+        col,
+        ap: false,
+        bc4: None,
+    }
 }
 
 pub fn cases() -> Vec<FCase> {
@@ -35,14 +44,27 @@ pub fn cases() -> Vec<FCase> {
         let end = c + h.dev.latency().rl() as u64 + 4;
         let need = h.dev.timings().t("tMPRR").nck as u64;
         let op = h.dev.mode_registers().op[3] & !(1 << 2);
-        h.at_cycle_x(end + need - bad as u64, Cmd::Mrs { mr: 3, op }, Ex::default());
+        h.at_cycle_x(
+            end + need - bad as u64,
+            Cmd::Mrs { mr: 3, op },
+            Ex::default(),
+        );
         h.des_x(40);
         h
     });
     case!(Rule::tWR_MPR, &[], |bad| {
         let mut h = mpr_h();
         enter(&mut h, 0);
-        let c = h.tick_ex(Cmd::Wr { bg: 0, ba: 1, col: 0x5a, ap: false, bc4: None }, Ex::default());
+        let c = h.tick_ex(
+            Cmd::Wr {
+                bg: 0,
+                ba: 1,
+                col: 0x5a,
+                ap: false,
+                bc4: None,
+            },
+            Ex::default(),
+        );
         let need = h.dev.timings().t_lat("tWR_MPR", h.dev.latency()).nck as u64;
         h.at_cycle_x(c + need - bad as u64, mrd(0, 1, 0), Ex::default());
         h.des_x(40);

@@ -225,7 +225,7 @@ impl CaParity {
             frame.bg.val,
             frame.ba.val,
         ) + (frame.par.val & 1);
-        if !unknown && ones % 2 == 0 {
+        if !unknown && ones.is_multiple_of(2) {
             return;
         }
         self.error(ctx, frame, pl, unknown);
@@ -364,7 +364,11 @@ impl CaParity {
                             Rule::tXP,
                             None,
                             None,
-                            format!("{} {have} nCK after PDX < tXP_PAR = tXP + PL = {} nCK", cmd.abbr(), txp + pl),
+                            format!(
+                                "{} {have} nCK after PDX < tXP_PAR = tXP + PL = {} nCK",
+                                cmd.abbr(),
+                                txp + pl
+                            ),
                         );
                     }
                 }
@@ -387,7 +391,9 @@ impl CaParity {
                             Rule::tCKESR_PAR,
                             None,
                             None,
-                            format!("self refresh for {have} ps < tCKESR_PAR {par} ps (tCKE + 1 + PL)"),
+                            format!(
+                                "self refresh for {have} ps < tCKESR_PAR {par} ps (tCKE + 1 + PL)"
+                            ),
                         );
                     }
                 }

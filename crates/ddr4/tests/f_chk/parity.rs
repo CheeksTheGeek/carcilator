@@ -9,7 +9,11 @@ use ddr4::{Density, Rule, Width};
 fn par_h(bin: &str) -> Harness {
     let mut h = Harness::with_features(Width::X8, Density::Gb8, bin);
     h.init(&MrSetup::default());
-    let code = if Config::bin_tck_ps(bin).unwrap() >= 937 { 1 } else { 2 };
+    let code = if Config::bin_tck_ps(bin).unwrap() >= 937 {
+        1
+    } else {
+        2
+    };
     h.mrs_set(5, |op| set(op, 5, "C/A Parity Latency", code));
     h.assert_clean();
     h
@@ -36,7 +40,14 @@ pub fn cases() -> Vec<FCase> {
     case!(Rule::ca_parity_error, &[], |bad| {
         let mut h = par_h("DDR4-2400R");
         let ex = if bad { Ex::bad_par() } else { Ex::default() };
-        h.tick_ex(Cmd::Act { bg: 0, ba: 0, row: 9 }, ex);
+        h.tick_ex(
+            Cmd::Act {
+                bg: 0,
+                ba: 0,
+                row: 9,
+            },
+            ex,
+        );
         h.des_x(300);
         h
     });
@@ -46,13 +57,30 @@ pub fn cases() -> Vec<FCase> {
         let mut h = par_h("DDR4-2400R");
         h.mrs_set(5, |op| op | 1 << 9);
         let e = h.dev.cycle() + 1;
-        h.tick_ex(Cmd::Act { bg: 0, ba: 0, row: 9 }, Ex::bad_par());
+        h.tick_ex(
+            Cmd::Act {
+                bg: 0,
+                ba: 0,
+                row: 9,
+            },
+            Ex::bad_par(),
+        );
         h.clear();
-        let rsp = ddr4::features::max_time(h.dev.timings(), "tPAR_ALERT_RSP").unwrap().ps as u64;
+        let rsp = ddr4::features::max_time(h.dev.timings(), "tPAR_ALERT_RSP")
+            .unwrap()
+            .ps as u64;
         // ALERT_n goes low PL clocks after the error.
         let start = e + pl(&h);
         let k = rsp / h.tck + bad as u64;
-        h.at_cycle_x(start + k, Cmd::Act { bg: 1, ba: 0, row: 2 }, Ex::default());
+        h.at_cycle_x(
+            start + k,
+            Cmd::Act {
+                bg: 1,
+                ba: 0,
+                row: 2,
+            },
+            Ex::default(),
+        );
         h.des_x(300);
         h
     });
@@ -107,7 +135,15 @@ pub fn extended_cases() -> Vec<FCase> {
         h.init(&MrSetup::default());
         let m = enable(&mut h);
         let need = h.dev.timings().t("tMOD").nck as u64 + pl(&h);
-        h.at_cycle_x(m + need - bad as u64, Cmd::Act { bg: 0, ba: 0, row: 1 }, Ex::default());
+        h.at_cycle_x(
+            m + need - bad as u64,
+            Cmd::Act {
+                bg: 0,
+                ba: 0,
+                row: 1,
+            },
+            Ex::default(),
+        );
         h.des_x(5);
         h
     });
@@ -119,7 +155,15 @@ pub fn extended_cases() -> Vec<FCase> {
         h.cke = true;
         let x = h.tick_ex(Cmd::Des, Ex::default());
         let need = h.dev.timings().t("tXP").nck as u64 + pl(&h);
-        h.at_cycle_x(x + need - bad as u64, Cmd::Act { bg: 0, ba: 0, row: 1 }, Ex::default());
+        h.at_cycle_x(
+            x + need - bad as u64,
+            Cmd::Act {
+                bg: 0,
+                ba: 0,
+                row: 1,
+            },
+            Ex::default(),
+        );
         h.des_x(5);
         h
     });

@@ -43,7 +43,8 @@ pub fn cases() -> Vec<FCase> {
         let mut h = ready(true);
         let tck = h.tck;
         let lat = *h.dev.latency();
-        let need_ps = (lat.al + lat.cwl + lat.pl + 4) as u64 * tck - tck / 2 + h.dev.timings().t("tMRD_PDA").ps as u64;
+        let need_ps = (lat.al + lat.cwl + lat.pl + 4) as u64 * tck - tck / 2
+            + h.dev.timings().t("tMRD_PDA").ps as u64;
         let k = need_ps.div_ceil(tck) - bad as u64;
         let op = h.dev.mode_registers().op[1];
         let c = pda_mrs(&mut h, 1, op, true, tck / 2, tck / 2);
@@ -59,7 +60,15 @@ pub fn cases() -> Vec<FCase> {
         let op = h.dev.mode_registers().op[3] & !(1 << 4);
         let x = pda_mrs(&mut h, 3, op, false, tck / 2, tck / 2);
         let need = h.dev.timings().t("tMOD_PDA").nck as u64;
-        h.at_cycle_x(x + need - bad as u64, Cmd::Act { bg: 0, ba: 0, row: 1 }, Ex::default());
+        h.at_cycle_x(
+            x + need - bad as u64,
+            Cmd::Act {
+                bg: 0,
+                ba: 0,
+                row: 1,
+            },
+            Ex::default(),
+        );
         h.des_x(5);
         h
     });

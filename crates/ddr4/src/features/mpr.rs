@@ -98,14 +98,7 @@ impl Mpr {
     }
 
     /// The content of MPR location `loc` of `page` as the device would return it now.
-    pub fn byte(
-        &self,
-        ctx: &Ctx,
-        parity: &CaParity,
-        vref: &VrefDq,
-        page: u32,
-        loc: u32,
-    ) -> Mb {
+    pub fn byte(&self, ctx: &Ctx, parity: &CaParity, vref: &VrefDq, page: u32, loc: u32) -> Mb {
         let op = &ctx.mr.op;
         match page {
             0 => Mb::known(self.page0[loc as usize & 3]),
@@ -196,11 +189,7 @@ impl Mpr {
         };
         match *cmd {
             Command::Rd {
-                bg,
-                ba,
-                col,
-                burst,
-                ..
+                bg, ba, col, burst, ..
             } => {
                 let bc4 = match burst {
                     BurstSel::Otf4 => true,
@@ -222,12 +211,7 @@ impl Mpr {
                     bad.push("parallel/staggered formats are only allowed on page 0");
                 }
                 if !bad.is_empty() {
-                    ctx.report(
-                        Rule::mpr_usage,
-                        None,
-                        Some((bg, ba)),
-                        bad.join("; "),
-                    );
+                    ctx.report(Rule::mpr_usage, None, Some((bg, ba)), bad.join("; "));
                     self.bad_read = Some(now);
                 }
                 after_write(ctx, "RD", self.last_wr);
@@ -334,7 +318,10 @@ impl Mpr {
                     Rule::state,
                     cmd.bank().map(|_| "MPR"),
                     cmd.bank(),
-                    format!("{} is not allowed while MPR is enabled (§4.10.1)", cmd.abbr()),
+                    format!(
+                        "{} is not allowed while MPR is enabled (§4.10.1)",
+                        cmd.abbr()
+                    ),
                 );
                 CommandAction::Handled
             }

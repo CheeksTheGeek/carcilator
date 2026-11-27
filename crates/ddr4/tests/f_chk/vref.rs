@@ -29,7 +29,14 @@ pub fn cases() -> Vec<FCase> {
     case!(Rule::tVREFDQE, &[], |bad| {
         let (mut h, b, n) = ready();
         let c = mr6(&mut h, b | 1 << 7);
-        h.at_cycle_x(c + n - bad as u64, Cmd::Mrs { mr: 6, op: b | 1 << 7 | 5 }, Ex::default());
+        h.at_cycle_x(
+            c + n - bad as u64,
+            Cmd::Mrs {
+                mr: 6,
+                op: b | 1 << 7 | 5,
+            },
+            Ex::default(),
+        );
         h.des_x(10);
         h
     });
@@ -41,7 +48,15 @@ pub fn cases() -> Vec<FCase> {
         let c1 = mr6(&mut h, b | 1 << 7 | 5);
         h.until_x(c1 + n);
         let x = mr6(&mut h, b);
-        h.at_cycle_x(x + n - bad as u64, Cmd::Act { bg: 0, ba: 0, row: 1 }, Ex::default());
+        h.at_cycle_x(
+            x + n - bad as u64,
+            Cmd::Act {
+                bg: 0,
+                ba: 0,
+                row: 1,
+            },
+            Ex::default(),
+        );
         h.des_x(5);
         h
     });
@@ -51,7 +66,11 @@ pub fn cases() -> Vec<FCase> {
         let c = mr6(&mut h, b | 1 << 7);
         h.until_x(c + n);
         let c1 = mr6(&mut h, b | 1 << 7 | 5);
-        h.at_cycle_x(c1 + n - bad as u64, Cmd::Mrs { mr: 6, op: b }, Ex::default());
+        h.at_cycle_x(
+            c1 + n - bad as u64,
+            Cmd::Mrs { mr: 6, op: b },
+            Ex::default(),
+        );
         h.des_x(n + 2);
         h
     });

@@ -345,14 +345,16 @@ impl Odt {
                 let ch = cur ^ op;
                 let affects = match mr {
                     0 => ch & (1 << 12 | 1 << 6 | 1 << 5 | 1 << 4 | 1 << 2) != 0,
-                    1 => ch & (1 | 3 << 3 | 7 << 8 | 1 << 7) != 0 && (ch & 1 << 7 == 0 || cur >> 7 & 1 == 1),
+                    1 => {
+                        ch & (1 | 3 << 3 | 7 << 8 | 1 << 7) != 0
+                            && (ch & 1 << 7 == 0 || cur >> 7 & 1 == 1)
+                    }
                     2 => ch & (7 << 3) != 0,
                     3 => ch & (1 << 3) != 0,
                     5 => ch & 7 != 0,
                     _ => false,
                 };
-                let rtt_on = ctx.mr.rtt_nom() != 0
-                    || (mr == 1 && (op >> 8) & 7 != 0);
+                let rtt_on = ctx.mr.rtt_nom() != 0 || (mr == 1 && (op >> 8) & 7 != 0);
                 if affects && rtt_on {
                     let (_, loff) = Self::latencies(ctx);
                     let need = loff + 2;
@@ -447,15 +449,13 @@ impl Odt {
                     );
                 }
             }
-            2 => {
-                if !ctx.mr.dll_enable() && ctx.mr.rtt_wr() != 0 {
-                    ctx.report(
-                        Rule::mr_combination,
-                        None,
-                        None,
-                        "dynamic ODT (RTT_WR) is not supported with the DLL off (§5.3.1)".into(),
-                    );
-                }
+            2 if !ctx.mr.dll_enable() && ctx.mr.rtt_wr() != 0 => {
+                ctx.report(
+                    Rule::mr_combination,
+                    None,
+                    None,
+                    "dynamic ODT (RTT_WR) is not supported with the DLL off (§5.3.1)".into(),
+                );
             }
             _ => {}
         }
@@ -494,6 +494,8 @@ impl Odt {
         let t = ctx.t_ps;
         // Apply due ODT-pin events.
         let mut async_change = false;
+        // The ODT sampling edge of an asynchronous change (the window of tAONAS/tAOFAS starts there).
+        let mut since = t;
         let due: Vec<Event> = self
             .events
             .iter()
@@ -504,6 +506,9 @@ impl Odt {
         for e in due {
             self.active = e.level;
             async_change = e.asynchronous;
+            if e.asynchronous {
+                since = e.apply_t;
+            }
         }
         self.wr_win.retain(|&(_, b)| b + 1_000_000 > t);
         self.rd_win.retain(|&(_, b)| b + 1_000_000 > t);
@@ -542,9 +547,9 @@ impl Odt {
             new.transition = Some(OdtTransition {
                 from,
                 to,
-                since_ps: t,
-                earliest_ps: t + lo,
-                latest_ps: t + hi,
+                since_ps: since,
+                earliest_ps: since + lo,
+                latest_ps: since + hi,
             });
         }
         if let Some(tr) = new.transition

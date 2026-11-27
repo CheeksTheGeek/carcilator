@@ -14,6 +14,8 @@ use std::collections::BTreeSet;
 mod crc;
 #[path = "f_chk/mpr.rs"]
 mod mpr;
+#[path = "f_chk/odt.rs"]
+mod odt;
 #[path = "f_chk/parity.rs"]
 mod parity;
 #[path = "f_chk/pda.rs"]
@@ -31,6 +33,7 @@ fn all_cases() -> Vec<FCase> {
     v.extend(wl::cases());
     v.extend(vref::cases());
     v.extend(pda::cases());
+    v.extend(odt::cases());
     v
 }
 
@@ -41,6 +44,7 @@ fn extended_cases() -> Vec<FCase> {
     v.extend(mpr::extended_cases());
     v.extend(wl::extended_cases());
     v.extend(pda::extended_cases());
+    v.extend(odt::extended_cases());
     v
 }
 
@@ -51,13 +55,34 @@ fn mpr_page0_reads_at_tccd_s_are_clean() {
 
 /// Feature-owned rules produced by the device and the test (file::function) that checks the waveform at its limits.
 const DEVICE_RULES: &[(Rule, &str)] = &[
-    (Rule::tCRC_ALERT, "f_crc::crc_error_alert_pulse_status_and_clear"),
-    (Rule::tCRC_ALERT_PW, "f_crc::crc_error_alert_pulse_status_and_clear"),
+    (
+        Rule::tCRC_ALERT,
+        "f_crc::crc_error_alert_pulse_status_and_clear",
+    ),
+    (
+        Rule::tCRC_ALERT_PW,
+        "f_crc::crc_error_alert_pulse_status_and_clear",
+    ),
     (Rule::tPAR_ALERT_ON, "f_parity::parity_error_flow"),
     (Rule::tPAR_ALERT_PW, "f_parity::parity_error_flow"),
-    (Rule::tPAR_UNKNOWN, "f_parity::commands_in_the_unknown_window_are_executed"),
-    (Rule::tWLO, "f_wl::feedback_follows_the_ck_level_at_the_dqs_edge"),
-    (Rule::tWLOE, "f_wl::feedback_follows_the_ck_level_at_the_dqs_edge"),
+    (
+        Rule::tPAR_UNKNOWN,
+        "f_parity::commands_in_the_unknown_window_are_executed",
+    ),
+    (
+        Rule::tADC,
+        "f_odt::synchronous_latencies_and_the_tadc_window",
+    ),
+    (Rule::tAONAS, "f_odt::asynchronous_odt_with_the_dll_off"),
+    (Rule::tAOFAS, "f_odt::asynchronous_odt_with_the_dll_off"),
+    (
+        Rule::tWLO,
+        "f_wl::feedback_follows_the_ck_level_at_the_dqs_edge",
+    ),
+    (
+        Rule::tWLOE,
+        "f_wl::feedback_follows_the_ck_level_at_the_dqs_edge",
+    ),
 ];
 
 #[test]
@@ -89,6 +114,13 @@ fn implemented() -> BTreeSet<Rule> {
         tPAR_ALERT_RSP,
         tCKESR_PAR,
         tCKSRE_PAR,
+        odth,
+        odt_mrs,
+        odt_low,
+        odt_pd,
+        tADC,
+        tAONAS,
+        tAOFAS,
         tMRD_PDA,
         tMOD_PDA,
         tPDA_S,
@@ -119,9 +151,15 @@ fn every_implemented_feature_rule_has_a_check() {
     assert!(cases.is_disjoint(&device));
     let covered: BTreeSet<Rule> = cases.union(&device).copied().collect();
     let missing: Vec<&str> = impl_.difference(&covered).map(|r| r.name()).collect();
-    assert!(missing.is_empty(), "feature rules without a CHK case: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "feature rules without a CHK case: {missing:?}"
+    );
     let stray: Vec<&str> = covered.difference(&impl_).map(|r| r.name()).collect();
-    assert!(stray.is_empty(), "CHK cases for rules not listed as implemented: {stray:?}");
+    assert!(
+        stray.is_empty(),
+        "CHK cases for rules not listed as implemented: {stray:?}"
+    );
     for r in &impl_ {
         assert_eq!(r.owner(), Owner::Feature, "{}", r.name());
     }

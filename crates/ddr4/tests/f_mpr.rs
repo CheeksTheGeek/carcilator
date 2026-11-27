@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! MPR (JESD79-4C §4.10): the four pages, the three read formats, writes, refresh, mode entry/exit and the usage rules.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 use common::feat::*;
@@ -9,7 +10,10 @@ use ddr4::{Bits, Density, Rule, Width};
 /// MR0 burst length code: 0 BL8 fixed, 2 BC4 fixed (MPR reads are BL8 or BC4 fixed only).
 fn mpr_h(width: Width, bl: u32) -> Harness {
     let mut h = Harness::with_features(width, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup { bl, ..MrSetup::default() });
+    h.init(&MrSetup {
+        bl,
+        ..MrSetup::default()
+    });
     h
 }
 
@@ -26,7 +30,13 @@ fn leave(h: &mut Harness) {
 }
 
 fn mrd(loc: u32, col: u32) -> Cmd {
-    Cmd::Rd { bg: 0, ba: loc, col, ap: false, bc4: None }
+    Cmd::Rd {
+        bg: 0,
+        ba: loc,
+        col,
+        ap: false,
+        bc4: None,
+    }
 }
 
 /// Read one burst and return the DQ words.
@@ -118,19 +128,40 @@ fn bc4_reads_and_the_a2_half() {
 fn page0_write_then_read_in_every_format_and_read_only_pages_ignore_writes() {
     let mut h = mpr_h(Width::X8, 0);
     enter(&mut h, 0, 0);
-    h.tick_ex(Cmd::Wr { bg: 3, ba: 2, col: 0xa6, ap: false, bc4: None }, Ex::default());
+    h.tick_ex(
+        Cmd::Wr {
+            bg: 3,
+            ba: 2,
+            col: 0xa6,
+            ap: false,
+            bc4: None,
+        },
+        Ex::default(),
+    );
     let wr_mpr = h.dev.timings().t_lat("tWR_MPR", h.dev.latency()).nck as u64;
     let c = h.dev.cycle();
     h.until_x(c + wr_mpr);
     let g = read(&mut h, 2, 0);
-    for ui in 0..8 {
-        assert_eq!(g[ui], Bits::known(if 0xa6u8 >> (7 - ui) & 1 == 1 { 0xff } else { 0 }));
+    for (ui, x) in g.iter().enumerate().take(8) {
+        assert_eq!(
+            *x,
+            Bits::known(if 0xa6u8 >> (7 - ui) & 1 == 1 { 0xff } else { 0 })
+        );
     }
     h.assert_clean();
     // Writes to pages 1-3 are ignored (page 0 keeps its content).
     leave(&mut h);
     enter(&mut h, 3, 0);
-    h.tick_ex(Cmd::Wr { bg: 0, ba: 0, col: 0xff, ap: false, bc4: None }, Ex::default());
+    h.tick_ex(
+        Cmd::Wr {
+            bg: 0,
+            ba: 0,
+            col: 0xff,
+            ap: false,
+            bc4: None,
+        },
+        Ex::default(),
+    );
     let c = h.dev.cycle();
     h.until_x(c + wr_mpr);
     leave(&mut h);
@@ -160,7 +191,10 @@ fn page2_mode_register_readout_and_page3_mac() {
     assert_eq!((m1 >> 1) & 0x3f, (op[6] & 0x3f) as u8);
     // MPR2: CL = MR0 A6,A5,A4,A2 (A12 in [3]); CWL = MR2 A5:A3.
     let m2 = word(&mut h, 2);
-    let want_cl = (cl_code >> 3 & 1) << 7 | (cl_code >> 2 & 1) << 6 | (cl_code >> 1 & 1) << 5 | (cl_code & 1) << 4;
+    let want_cl = (cl_code >> 3 & 1) << 7
+        | (cl_code >> 2 & 1) << 6
+        | (cl_code >> 1 & 1) << 5
+        | (cl_code & 1) << 4;
     assert_eq!(m2 as u32 & 0xf0, want_cl, "CL {cl}");
     assert_eq!((m2 & 7) as u32, op[2] >> 3 & 7);
     // MPR3: RTT_NOM A10,A9,A8 / RTT_PARK A8:A6 / driver impedance A2:A1.
@@ -201,7 +235,10 @@ fn read_word(h: &mut Harness, loc: u32) -> u32 {
 #[test]
 fn page1_error_log_and_status() {
     let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup { bl: 0, ..MrSetup::default() });
+    h.init(&MrSetup {
+        bl: 0,
+        ..MrSetup::default()
+    });
     h.mrs_set(5, |op| set(op, 5, "C/A Parity Latency", 2));
     // Before any error the log bytes are unknown, the status bits are defined.
     enter(&mut h, 1, 0);
@@ -210,7 +247,14 @@ fn page1_error_log_and_status() {
     assert_eq!(read_word(&mut h, 3), (2 << 3), "CRC 0, parity 0, PL code 2");
     leave(&mut h);
     // An errant ACT BG1 BA2 row 0x1a5.
-    h.tick_ex(Cmd::Act { bg: 1, ba: 2, row: 0x1a5 }, Ex::bad_par());
+    h.tick_ex(
+        Cmd::Act {
+            bg: 1,
+            ba: 2,
+            row: 0x1a5,
+        },
+        Ex::bad_par(),
+    );
     h.des_x(400);
     assert_eq!(h.rules(), [Rule::ca_parity_error].into());
     h.clear();
@@ -220,7 +264,7 @@ fn page1_error_log_and_status() {
     assert_eq!(read_word(&mut h, 0), 0xa5);
     assert_eq!(read_word(&mut h, 1), 0x01, "A15:A8 of row 0x1a5");
     let m2 = read_word(&mut h, 2);
-    assert_eq!(m2 & 0x7e, (g.par as u32) << 7 | 0 | (1 << 4) /* BG0 */ | (1 << 3) /* BA1 */ & 0x7e, "{m2:#x}");
+    assert_eq!(m2 >> 7 & 1, g.par as u32, "PAR");
     assert_eq!(m2 >> 6 & 1, 0, "ACT_n is low for an ACT");
     assert_eq!(m2 >> 4 & 1, 1, "BG0");
     assert_eq!(m2 >> 2 & 3, 2, "BA1:BA0 = 10");
@@ -232,35 +276,60 @@ fn page1_error_log_and_status() {
 #[test]
 fn rules_and_ignored_commands() {
     // Usage rules (MPR(usage)): BC4 on the fly, A1:A0 != 0, BL8 with A2 = 1, parallel/staggered on pages 1-3.
-    let bad_reads: Vec<(&str, Box<dyn Fn(&mut Harness)>)> = vec![
-        ("a1a0", Box::new(|h: &mut Harness| { h.tick_ex(mrd(0, 1), Ex::default()); })),
-        ("a2 bl8", Box::new(|h: &mut Harness| { h.tick_ex(mrd(0, 4), Ex::default()); })),
-    ];
-    for (name, f) in bad_reads {
+    for (name, col) in [("a1a0", 1u32), ("a2 bl8", 4)] {
         let mut h = mpr_h(Width::X8, 0);
         enter(&mut h, 0, 0);
-        f(&mut h);
+        h.tick_ex(mrd(0, col), Ex::default());
         h.des_x(30);
-        assert_eq!(h.rules(), [Rule::mpr_usage].into(), "{name}\n{}", h.fmt_viol());
+        assert_eq!(
+            h.rules(),
+            [Rule::mpr_usage].into(),
+            "{name}\n{}",
+            h.fmt_viol()
+        );
     }
     let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
     h.init(&MrSetup::default()); // BC4/BL8 on the fly
     enter(&mut h, 0, 0);
-    h.tick_ex(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(true) }, Ex::default());
+    h.tick_ex(
+        Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(true),
+        },
+        Ex::default(),
+    );
     h.des_x(30);
     assert_eq!(h.rules(), [Rule::mpr_usage].into(), "BC4 on the fly");
     let mut h = mpr_h(Width::X8, 0);
     enter(&mut h, 1, 1);
     h.tick_ex(mrd(0, 0), Ex::default());
     h.des_x(30);
-    assert_eq!(h.rules(), [Rule::mpr_usage].into(), "parallel format on page 1");
+    assert_eq!(
+        h.rules(),
+        [Rule::mpr_usage].into(),
+        "parallel format on page 1"
+    );
     // Commands that are not allowed in MPR mode are STATE violations and are ignored.
     let mut h = mpr_h(Width::X8, 0);
     enter(&mut h, 0, 0);
-    h.tick_ex(Cmd::Act { bg: 0, ba: 0, row: 1 }, Ex::default());
+    h.tick_ex(
+        Cmd::Act {
+            bg: 0,
+            ba: 0,
+            row: 1,
+        },
+        Ex::default(),
+    );
     h.des_x(4);
     assert_eq!(h.rules(), [Rule::state].into());
-    assert_eq!(h.dev.bank_state(0, 0), ddr4::BankState::Idle, "the ACT was ignored");
+    assert_eq!(
+        h.dev.bank_state(0, 0),
+        ddr4::BankState::Idle,
+        "the ACT was ignored"
+    );
     // 1x refresh only; 2x is not allowed (fixed 2x refresh via MR3 A8:A6 = 001 first).
     let mut h = mpr_h(Width::X8, 0);
     h.mrs_set(3, |op| set(op, 3, "Fine Granularity", 1));
@@ -270,15 +339,32 @@ fn rules_and_ignored_commands() {
     assert!(h.rules().contains(&Rule::mpr_usage), "{}", h.fmt_viol());
     // RDA behaves as RD (no bank is touched), DBI is ignored in MPR mode.
     let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup { bl: 0, read_dbi: true, cl: Some(19), ..MrSetup::default() });
+    h.init(&MrSetup {
+        bl: 0,
+        read_dbi: true,
+        cl: Some(19),
+        ..MrSetup::default()
+    });
     enter(&mut h, 0, 0);
     h.take_reads();
-    let c = h.tick_ex(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: true, bc4: None }, Ex::default());
+    let c = h.tick_ex(
+        Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: true,
+            bc4: None,
+        },
+        Ex::default(),
+    );
     let rl = h.dev.latency().rl() as u64;
     h.until_x(c + rl + 12);
     let r = h.take_reads();
     assert_eq!(r.len(), 8);
-    assert!(r.iter().all(|x| x.2.val == 0 && x.2.unk == 0), "DBI_n is not driven with data in MPR mode");
+    assert!(
+        r.iter().all(|x| x.2.val == 0 && x.2.unk == 0),
+        "DBI_n is not driven with data in MPR mode"
+    );
     assert_eq!(r[0].1, Bits::known(0x00));
     assert_eq!(r[1].1, Bits::known(0xff), "no DBI inversion");
     h.assert_clean();

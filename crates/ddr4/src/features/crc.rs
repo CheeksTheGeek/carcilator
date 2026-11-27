@@ -92,7 +92,10 @@ pub fn write_frame(
     let all_dm = (1u32 << dm_lanes) - 1;
     let mut out: Vec<(u32, u32)> = (0..10).map(|_| (all_dq, all_dm)).collect();
     for ui in 0..ui_n as usize {
-        out[ui] = (data[ui] & all_dq, dm_n.get(ui).map_or(all_dm, |x| x & all_dm));
+        out[ui] = (
+            data[ui] & all_dq,
+            dm_n.get(ui).map_or(all_dm, |x| x & all_dm),
+        );
     }
     for lane in 0..lanes {
         let d = tree_input(
@@ -100,7 +103,7 @@ pub fn write_frame(
             ui_n,
             dm_used && dm_lanes > 0,
             |k, ui| data[ui as usize] >> (8 * lane + k) & 1 == 1,
-            |ui| dm_n.get(ui as usize).map_or(true, |x| x >> lane & 1 == 1),
+            |ui| dm_n.get(ui as usize).is_none_or(|x| x >> lane & 1 == 1),
         );
         let crc = crc8_d72(d) as u32;
         let set = |w: &mut u32, bit: u32, v: u32| *w = (*w & !(1 << bit)) | (v << bit);
@@ -125,7 +128,7 @@ struct Inflight {
 }
 
 /// The write-CRC module.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Crc {
     /// x16 with DM and CRC: mask all 16 DQ on a CRC error instead of only the failing byte lane (both valid, §4.16.8).
     pub mask_all_lanes: bool,
@@ -138,21 +141,6 @@ pub struct Crc {
     last_wr: Option<(u64, u32, i64)>,
     wr_end: [Option<u64>; 16],
     errors: u64,
-}
-
-impl Default for Crc {
-    fn default() -> Self {
-        Crc {
-            mask_all_lanes: false,
-            inflight: Vec::new(),
-            alerts: AlertPulses::default(),
-            last_rise_t: 0,
-            flag: false,
-            last_wr: None,
-            wr_end: [None; 16],
-            errors: 0,
-        }
-    }
 }
 
 impl Crc {
@@ -342,7 +330,11 @@ impl Crc {
 
     /// The burst was captured with its CRC beats: check, strip, signal.
     pub(crate) fn on_write_burst(&mut self, ctx: &mut Ctx, b: &mut WriteBurst) -> WriteAction {
-        let Some(i) = self.inflight.iter().position(|f| f.cmd_cycle == b.cmd_cycle) else {
+        let Some(i) = self
+            .inflight
+            .iter()
+            .position(|f| f.cmd_cycle == b.cmd_cycle)
+        else {
             return WriteAction::Commit;
         };
         let f = self.inflight.remove(i);
@@ -351,7 +343,10 @@ impl Crc {
         let lanes = b.beats.len();
         let nbits = if width == Width::X4 { 4 } else { 8 };
         let dm_used = (ctx.mr.dm() || ctx.mr.write_dbi()) && width != Width::X4;
-        let complete = b.beats.iter().all(|l| l.len() >= 10 && l.iter().all(|x| x.is_some()));
+        let complete = b
+            .beats
+            .iter()
+            .all(|l| l.len() >= 10 && l.iter().all(|x| x.is_some()));
         let mut bad_lane = vec![false; lanes];
         let mut detail = String::new();
         if complete {
@@ -359,7 +354,11 @@ impl Crc {
                 let beat = |ui: u32| b.beats[lane][ui as usize].unwrap();
                 let dq_of = |ui: u32| -> Bits { beat(ui).dq };
                 let dmbit = |ui: u32| -> Bits { beat(ui).dm_n };
-                let lane_shift = if width == Width::X16 { 8 * lane as u32 } else { 0 };
+                let lane_shift = if width == Width::X16 {
+                    8 * lane as u32
+                } else {
+                    0
+                };
                 let dm_pos = lane as u32;
                 let unk = std::cell::Cell::new(false);
                 let d = tree_input(
@@ -427,7 +426,8 @@ impl Crc {
                 for beat in l.iter_mut().flatten() {
                     if dm_on && width != Width::X4 {
                         // DM + CRC: the DRAM blocks the write (§4.16.8) -> DM_n low for the lane.
-                        beat.dm_n = Bits::new(beat.dm_n.val & !(1 << lane), beat.dm_n.unk & !(1 << lane));
+                        beat.dm_n =
+                            Bits::new(beat.dm_n.val & !(1 << lane), beat.dm_n.unk & !(1 << lane));
                     } else {
                         beat.setup_hold = true;
                     }
@@ -447,7 +447,8 @@ impl Crc {
             );
             let width_nck = ((pw_min + pw_max) / 2) as u64;
             // tCRC_ALERT runs from the end of the burst (the CK edge ending UI9, Fig 51).
-            self.alerts.schedule(self.last_rise_t + min, width_nck * tck);
+            self.alerts
+                .schedule(self.last_rise_t + min, width_nck * tck);
             ctx.report(
                 Rule::crc_error,
                 Some(if f.bc4 { "WRS4" } else { "WR" }),

@@ -212,7 +212,7 @@ def passthru(a, ports):
         L.append(f'  generate if (SLICE != 0) begin : g_{ch}')
         L.append(f'    amba_slice #(.W({tot})) u (.aclk(aclk), .aresetn(aresetn), .i_valid({i}{ch}valid), .i_ready({i}{ch}ready), '
                  f'.i_data({{{", ".join(i + n for n, _ in pay)}}}), .o_valid({o}{ch}valid), .o_ready({o}{ch}ready), .o_data({ch}_o));')
-        L.append('  end else begin : g_nos')
+        L.append(f'  end else begin : g_n_{ch}')
         L.append(f'    assign {o}{ch}valid = {i}{ch}valid;')
         L.append(f'    assign {i}{ch}ready = {o}{ch}ready;')
         L.append(f'    assign {ch}_o = {{{", ".join(i + n for n, _ in pay)}}};')

@@ -34,6 +34,6 @@ export TMPDIR=${TMPDIR:-/mnt/ssd/carc-ia/x1/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
-exec taskset -c "$CPUS" "$CARC" --binary --build -Mdir obj --top-module tb -Wno-MULTIDRIVEN \
+exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-MULTIDRIVEN -Wno-UNSIGNED \
   "$OUT/shell.sv" $FILES "$OUT/tb.sv" \
   --rust-dep amba-carc="$HERE/crates/amba-carc"

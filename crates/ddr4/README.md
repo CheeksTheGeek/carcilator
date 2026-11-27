@@ -35,10 +35,10 @@ the model.
 | Item | What |
 |---|---|
 | `Config { width, density, bin, tck_ps, options }` | `Config::new(width, density, "DDR4-3200AA", tck_ps)`; `with_options`; `bin_tck_ps(bin)`; `geometry()` (bank groups, rows, columns per §2.8 Tables 4-7); `ac_column()`. Errors: unknown bin, clock faster than 3200, clock not an operating point of the bin. |
-| `Options` | `check: CheckMode` (`Report` default, `Strict` = record the first violation in `Device::fatal()` for `+DDR4_STRICT`, `Panic` for Rust tests); `uninit: Uninit` (`X` default, `Zero`, `Pattern(u16)`); `trfc_option` (16 Gb tRFC default/optional-1/optional-2, note 51); `hot` (85-95 C: tREFI halved); `optional_bin_values` (parenthesised tAA/tRCD/tRP/tRC and optional CLs, §10.1 notes 5/13); the initialization waits `reset_power_up_ps` (200 us), `reset_pulse_ps` (tPW_RESET 1 us), `reset_to_cke_ps` (500 us), `cke_low_before_reset_ps` (10 ns). `Options::fast_init(reset, cke)` shortens the waits for simulation (the checks then use the shortened values). |
+| `Options` | `check: CheckMode` (`Report` default, `Strict` = record the first violation in `Device::fatal()` for `+DDR4_STRICT`, `Panic` for Rust tests); `uninit: Uninit` (`X` default, `Zero`, `Pattern(u16)`); `trfc_option` (16 Gb tRFC default/optional-1/optional-2, note 51); `hot` (85-95 C: tREFI halved); `optional_bin_values` (parenthesised tAA/tRCD/tRP/tRC and optional CLs, §10.1 notes 5/13); `read_dbi_cl: ReadDbiCl` (`ProgrammedDbiCl` default / `DeviceAddsTdbi`, see Resolved ambiguities 2); the initialization waits `reset_power_up_ps` (200 us), `reset_pulse_ps` (tPW_RESET 1 us), `reset_to_cke_ps` (500 us), `cke_low_before_reset_ps` (10 ns). `Options::fast_init(reset, cke)` shortens the waits for simulation (the checks then use the shortened values). |
 | `Timings` | `Timings::resolve(&cfg)`: every `timing.toml` row of the AC column, variant-selected (page size by width, density, tRFC option, temperature). `t(name) -> Time { nck, ps }` (§13.5 integer rounding), `frac(name) -> (min, max)` in millionths of tCK for tCK/UI-relative rows, `param(name)` for the raw `Value`s (`Time`, `Frac`, `Formula`, `Exclusive`, `Missing(NoLimit/Na/Blank/SeeNote)`), `core` (speed-bin tAA/tRCD/tRP/tRAS/tRAS(max)/tRC), `trfc(mode)`, `trefi(mode)`, `eval(formula, &Latency)` / `t_lat(name, &Latency)` for MR-dependent rows (tDAL, tWRPDEN, tWRAPDEN, tRDPDEN, tWR_MPR, tCKESR_PAR, PL, ...). `timing::nck_13_5(ps, tck)` is the rounding rule. |
 | `Latency` | `cl, cwl, al, pl, tdbi, wr, rtp, rpre, wpre`; `rl() = AL + CL + PL + tDBI`, `wl() = AL + CWL + PL`. `Device::latency()`. |
-| `speedbin` | `cl_row(cfg, cl)`, `legal_cls(cfg)`, `legal_cwls(cfg, wpre2)`, `tdbi(cfg, cl)`, `in_band`. |
+| `speedbin` | `cl_row(cfg, cl)`, `cl_dbi_row(cfg, cl)`, `cl_legal(cfg, cl, read_dbi)`, `legal_cls(cfg)`, `legal_cls_dbi(cfg)`, `legal_cwls(cfg, wpre2)`, `tdbi(cfg, cl)`, `in_band`. |
 | `Device` | `new(cfg)`, `eval(t_ps, &PinsIn) -> PinsOut`, `outputs()`, `violations()`, `take_violations()`, `fatal()`, `bank_state(bg, ba) -> BankState`, `rank_state() -> RankState`, `mode_registers()`, `latency()`, `timings()`, `config()`, `memory()` / `memory_mut()` (backdoor), `refresh_debt_ps()`, `cycle()`, `add_feature(Box<dyn Feature>)`. `Device: Clone` (snapshots, e.g. one post-initialization state per test). |
 | `PinsIn` / `PinsOut` / `Bits` | Four-state pin groups (`Bits { val, unk }`, unk = X or Z). `PinsIn`: `ck_t, ck_c, cke, cs_n, act_n, a` (A17..A0; bits 16/15/14 are RAS_n/CAS_n/WE_n), `bg, ba, c, par, odt, reset_n, ten, dq, dqs_t, dqs_c` (bit 0 = DQS/DQSL, bit 1 = DQSU), `dm_n` (DM_n/DBI_n per byte lane). `PinsOut`: `dq` + per-bit `dq_oe`, `dqs_t/dqs_c` + per-pair `dqs_oe`, `dm_n` (DBI_n) + `dm_oe`, `alert_n` + `alert_oe`, `tdqs_oe`. |
 | `command` | `CaFrame` (the pins registered at one CK rising crossing), `decode(&frame, DecodeCtx { cke_prev, otf, in_self_refresh }) -> Command` (Table 35 + Table 36; `Command::abbr()` gives the table abbreviation incl. RDS4/WRAS8/...), `undefined_pins`. |
@@ -130,11 +130,17 @@ The core runs a fixed pipeline per CK rising crossing; every registered `Feature
 3. `on_mrs(mr, old, new)`: after a mode register changed (the core has already recomputed latencies and checked legality).
 4. `on_read_burst(&mut ReadBurst)`: rewrite beats/DBI/preamble before scheduling (MPR serial/parallel/staggered formats,
    read preamble training, DLL-off latency).
-5. `on_write_burst(&mut WriteBurst) -> WriteAction`: before commit (`Drop` for MPR writes / write leveling; CRC removes
-   and checks its beats and drives ALERT_n; PDA lane selection).
-6. `on_edge(rising)` on every CK crossing and `drive(&mut PinsOut)` after the core drove its outputs: ALERT_n pulses,
+5. `on_write_command(&mut WriteBurst)`: when the WR is registered, before any DQS edge; a feature may change `nbeats`
+   (write CRC: 10 UI; the core then captures and finalizes that many beats) or mark the burst.
+6. `on_dqs_edge(lane, rising)`: every input DQS crossing (after the core's capture), followed by `drive`: write
+   leveling (sample CK at DQS rising, drive the result on DQ), PDA (DQ0 qualification).
+7. `on_write_burst(&mut WriteBurst) -> WriteAction`: captured, before commit (`Drop` for MPR writes / write leveling;
+   CRC checks and strips its beats and drives ALERT_n; PDA lane selection).
+8. `on_edge(rising)` on every CK crossing and `drive(&mut PinsOut)` after the core drove its outputs: ALERT_n pulses,
    TDQS, write-leveling feedback on DQ, MPR training patterns, ODT state (RTT recorded, not electrical).
-7. `on_reset()`.
+9. `on_reset()`.
+
+`tests/api.rs` exercises every hook (including a 10-UI write burst whose beats 8 and 9 are captured).
 
 State the features read: `RankState::Mpr` / `WriteLeveling` (from MR3 A2 / MR1 A7), `Latency.pl` (PL enters RL/WL in the
 core), `ModeRegisters` accessors for every field. The rule registry already contains every feature-owned rule with its
@@ -144,8 +150,13 @@ resolved limits (`Timings::t/frac/t_lat`), so a feature only implements the chec
 
 1. **AC column at a slower clock.** The `timing.toml` column is the grade whose tCK(avg) range contains the application
    tCK (Table 169/170 note 34), DDR4-1600 below 1600 MT/s (note 36); speed-bin core timings come from the device's bin.
-2. **Read DBI latency.** MR0 holds the base CL; with read DBI the device adds tDBI = cl_dbi - cl of the speed-bin row at
-   the operating clock (Fig 117 shows CL 11 with data at RL + tDBI); CL legality uses the same row.
+2. **Read DBI latency (genuinely ambiguous; selectable).** §10 Tables 144-150 list "Supported CL Settings with read
+   DBI" and tAA_DBI = tAA + 2/3/4 nCK, i.e. MR0 is programmed with the DBI CL (e.g. 19 instead of 16 at DDR4-2400R) and
+   RL = AL + CL + PL; Fig 117 instead annotates "CL = 11, Read DBI = Enable" with data at RL + tDBI, i.e. the device adds
+   tDBI to the normal CL. Both give the same first-data time for a consistent controller; they differ in which MR0
+   value is legal. Default `ReadDbiCl::ProgrammedDbiCl` (the normative table: MR0 legality against the cl_dbi column,
+   no adder); `ReadDbiCl::DeviceAddsTdbi` selects the figure reading (MR0 against the cl column, tDBI = cl_dbi - cl
+   added). Both are tested (`data_mask_and_dbi`).
 3. **2 tCK write preamble CWL.** The legal CWLs are MR2 Table 21's "2tCK" entries for the band's data rate (= prose: 1st
    set + 2, 2nd set unchanged); the figures' "+1" variant is not used. tWTR + 1 nCK and WR >= WRmin + 1 (§4.20.1 "one or
    two") are enforced; 2 tCK preambles are flagged below DDR4-2400.
@@ -183,6 +194,9 @@ resolved limits (`Timings::t/frac/t_lat`), so a feature only implements the chec
 
 * tCK(avg) over 200 cycles, tJIT(cc), tERR(nper) and duty-cycle averages are not checked (only per-edge absolutes).
 * Read data uses tDQSCK = 0; skew is the SV shell's job (DD2).
+* The read/write preamble shapes (Figs 75/79: differential high, then low for the last half clock) are verified only
+  between this crate's harness and device, not against an independent controller (E2E/LiteDRAM will).
+* The read-DBI CL reading (Resolved ambiguities 2) should be confirmed against a vendor datasheet or LiteDRAM.
 * 3DS (C2:C0, chip ID) is sampled into `CaFrame.c` and otherwise ignored (DD6 "later step").
 * MR6 tCCD_L lower than the AC value is MR(tCCD_L); the checker always uses the AC-table tCCD_L.
 * Temperature is a configuration option (`Options::hot`), not derived from MR2 LP ASR or MR4 TCR.
@@ -206,5 +220,11 @@ fails the generator.
   auto precharge, refresh incl. postpone 8 / pull-in 8 / FGR 2x, power-down, self refresh with a stopped clock, DM/DBI,
   X propagation, backdoor, Figures 98/100/137/141 and the RL 11/21/15 examples), `api.rs` (check modes, every feature
   hook, states).
+* `eval` contract stress: `every_scenario_under_eval_stress` and `chk_every_core_rule_under_eval_stress` rerun every
+  scenario and the whole CHK suite with CK_t/CK_c changed in separate calls, every call repeated (idempotence
+  asserted) and the outputs looped back onto DQ/DQS/DM_n as the resolved inout nets.
+* Table gates: `generated_tables_match_toml` (source TOML hashes), `generated_body_is_unmodified` (hash of the
+  generated body), `generator_check_passes` (runs `gen_tables.py --check` when python3 exists); each was mutation-tested
+  to fail.
 
 Build with `CARGO_TARGET_DIR` outside the repository; `cargo clippy -p ddr4 --all-targets -- -D warnings` is clean.

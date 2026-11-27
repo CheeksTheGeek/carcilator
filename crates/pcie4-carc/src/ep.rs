@@ -19,8 +19,8 @@ use std::rc::Rc;
 pub enum TxKind {
     /// A completion from CC.
     Cc,
-    /// A request from RQ with its `seq_num`.
-    Rq { seq: u8 },
+    /// A request from RQ with its `seq_num` (posted requests only: PG213 4.4 echoes posted requests).
+    Rq { seq: Option<u8> },
     /// An MSI memory write (`cfg_interrupt_msi_int`).
     Msi,
 }

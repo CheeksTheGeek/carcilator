@@ -20,7 +20,7 @@ python3 -I "$HERE/tools/pcie4/gen_shell.py" "$CFG" "$OUT/shell.sv"
 python3 -I "$HERE/tools/pcie4/gen_tb.py" "$CFG" "$APP" "$OUT/tb.sv"
 case "$APP" in
   pio) APP_SV="$HERE/rtl/pcie4_pio/pcie4_pio.sv" ;;
-  ref_ep) APP_SV="$HERE/rtl/pcie4_ref_ep/pcie4_ref_ep.sv" ;;
+  ref_ep) APP_SV="$HERE/rtl/pcie4_ref_ep/pcie4_ref_ep.sv"; set -- -Wno-MULTIDRIVEN "$@" ;;  # (initial-zeroed RAMs, as its run_tb.sh)
   *) echo "unknown app $APP"; exit 1 ;;
 esac
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native

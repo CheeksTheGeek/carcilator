@@ -496,7 +496,7 @@ impl Core {
         let done_tx: Vec<TxKind> = self.ep.borrow_mut().tx_done.drain(..).collect();
         for k in done_tx {
             match k {
-                TxKind::Rq { seq } => self.seq_reports.push_back(seq),
+                TxKind::Rq { seq } => self.seq_reports.extend(seq),
                 TxKind::Msi => {
                     self.msi_inflight = false;
                     o.msi_sent = true;
@@ -814,7 +814,7 @@ impl Core {
                 self.log.push(format!("pcie4: s_axis_rq reused outstanding tag {tag:#x}"));
             }
         }
-        self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload, kind: TxKind::Rq { seq: item.seq_num } });
+        self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload, kind: TxKind::Rq { seq: posted.then_some(item.seq_num) } });
         Ok(())
     }
 

@@ -28,6 +28,114 @@ pub fn nck_ceil(ps: i64, tck_ps: i64) -> i64 {
     }
 }
 
+/// A (min, max) pair of a tCK-relative row in millionths of tCK.
+pub type Frac = (Option<i64>, Option<i64>);
+
+/// The timing rows the device core reads per clock edge / command / pin change, resolved once by [`Timings::resolve`] (the string
+/// lookups of `Timings::t(name)` / `frac(name)` cost a linear scan of the ~1100 rows each). A row that is absent or not a time in
+/// the grade's column resolves to zero / `None` (the checks that use it then never fire, as when the lookup is skipped).
+#[derive(Clone, Debug, Default)]
+pub struct Hot {
+    pub trefi1: Time,
+    pub tzqinit: Time,
+    pub tcpded: Time,
+    pub tcksre: Time,
+    pub tckesr: Time,
+    pub tcksrx: Time,
+    pub tcke: Time,
+    pub tpd: Time,
+    pub txpr: Time,
+    pub tmod: Time,
+    pub tmrd: Time,
+    pub txs: Time,
+    pub txsdll: Time,
+    pub txs_fast: Time,
+    pub txs_abort: Time,
+    pub txp: Time,
+    pub trrd_s: Time,
+    pub trrd_l: Time,
+    pub tfaw: Time,
+    pub tccd_s: Time,
+    pub tccd_l: Time,
+    pub twtr_s: Time,
+    pub twtr_l: Time,
+    pub trtp: Time,
+    pub twr: Time,
+    pub tdllk: Time,
+    pub tis: Time,
+    pub tih: Time,
+    pub tipw: Time,
+    /// tJIT(per)_tot (min, max) in ps.
+    pub jit: (i64, i64),
+    pub f_tcl_abs: Frac,
+    pub f_tch_abs: Frac,
+    pub f_twpst: Frac,
+    pub f_twpre: Frac,
+    pub f_twpre2: Frac,
+    pub f_tdqss: Frac,
+    pub f_tdqss2: Frac,
+    pub f_tdss: Frac,
+    pub f_tdsh: Frac,
+    pub f_tdqsh: Frac,
+    pub f_tdqsl: Frac,
+}
+
+impl Hot {
+    fn resolve(t: &Timings) -> Hot {
+        let time = |n: &str| match t.param(n).map(|p| p.min) {
+            Some(Value::Time(x)) => x,
+            _ => Time::default(),
+        };
+        let jit = t.param("tJIT(per)_tot");
+        Hot {
+            trefi1: time("tREFI1"),
+            tzqinit: time("tZQinit"),
+            tcpded: time("tCPDED"),
+            tcksre: time("tCKSRE"),
+            tckesr: time("tCKESR"),
+            tcksrx: time("tCKSRX"),
+            tcke: time("tCKE"),
+            tpd: time("tPD"),
+            txpr: time("tXPR"),
+            tmod: time("tMOD"),
+            tmrd: time("tMRD"),
+            txs: time("tXS"),
+            txsdll: time("tXSDLL"),
+            txs_fast: time("tXS_FAST(min)"),
+            txs_abort: time("tXS_ABORT(min)"),
+            txp: time("tXP"),
+            trrd_s: time("tRRD_S"),
+            trrd_l: time("tRRD_L"),
+            tfaw: time("tFAW"),
+            tccd_s: time("tCCD_S"),
+            tccd_l: time("tCCD_L"),
+            twtr_s: time("tWTR_S"),
+            twtr_l: time("tWTR_L"),
+            trtp: time("tRTP"),
+            twr: time("tWR"),
+            tdllk: time("tDLLK"),
+            tis: time("tIS(Vref)"),
+            tih: time("tIH(Vref)"),
+            tipw: time("tIPW"),
+            jit: (
+                jit.and_then(|p| p.min.time()).map_or(0, |x| x.ps),
+                jit.and_then(|p| p.max.time()).map_or(0, |x| x.ps),
+            ),
+            f_tcl_abs: t.frac("tCL(abs)"),
+            f_tch_abs: t.frac("tCH(abs)"),
+            f_twpst: t.frac("tWPST"),
+            f_twpre: t.frac("tWPRE"),
+            f_twpre2: t.frac("tWPRE2"),
+            f_tdqss: t.frac("tDQSS"),
+            f_tdqss2: t.frac("tDQSS2"),
+            f_tdss: t.frac("tDSS"),
+            f_tdsh: t.frac("tDSH"),
+            f_tdqsh: t.frac("tDQSH"),
+            f_tdqsl: t.frac("tDQSL"),
+        }
+    }
+}
+
 /// A resolved time limit: clocks (for command spacing, §13.5 rounding) and the exact time in ps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Time {
@@ -170,6 +278,8 @@ pub struct Timings {
     pub tck_ps: i64,
     pub column: Grade,
     pub core: Core,
+    /// The rows the device core reads on every clock edge, command or pin change, resolved once (no name lookup on the hot path).
+    pub hot: Hot,
     /// One entry per parameter name present in the column (variant-selected: page size, density, tRFC option,
     /// temperature).
     pub params: Vec<Param>,
@@ -215,6 +325,7 @@ impl Timings {
             tck_ps: tck,
             column,
             core: Core::default(),
+            hot: Hot::default(),
             params: Vec::new(),
         };
         for r in &rows {
@@ -252,6 +363,7 @@ impl Timings {
             },
             trc: Time::from_ps(pick(b.trc_ps, b.trc_opt_ps), tck),
         };
+        t.hot = Hot::resolve(&t);
         t
     }
 

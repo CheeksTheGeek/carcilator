@@ -53,8 +53,10 @@
     fresh(1);
     mem_test("25 C", 2, 64'h7e1);
     // 85..95 C: temperature controlled refresh in the extended range (MR4 A3 = 1, A2 = 1), refresh at tREFI / 2
-    mrs(4, mrs_cur[4] | 18'hc);
-    temp_c = 8'd90;
+    if (HOT == 0) begin
+      mrs(4, mrs_cur[4] | 18'hc);
+      temp_c = 8'd90;
+    end                                                  // else the devices are built hot (HOT = 1: 90 C from power-up)
     thot = P_TREFI / 2;
     x = thot - t_rp - t_rfc - 40;
     for (int i = 0; i < 14; i++) begin
@@ -63,10 +65,12 @@
       c_ref(); idle(t_rfc + 4);
       if (i % 4 == 3) mem_test("90 C", 1, 64'h7e2 + i);
     end
-    temp_c = 8'd25;
-    mrs(4, mrs_cur[4] & ~18'hc);
-    refresh_now();
-    mem_test("back at 25 C", 2, 64'h7e3);
+    if (HOT == 0) begin
+      temp_c = 8'd255;
+      mrs(4, mrs_cur[4] & ~18'hc);
+      refresh_now();
+      mem_test("back at 25 C", 2, 64'h7e3);
+    end
     end_test("temperature");
   endtask
 

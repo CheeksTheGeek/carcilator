@@ -268,19 +268,26 @@
     bit ok [0:7][0:NS-1];
     int ncap;
     int best_len, best_lo, len, lo;
+    logic [7:0] pg0 [0:3];
     begin_test(4, "read_capture_training");
     mr_defaults();
     fresh(1);
     step = tck / NS;
-    mrs(3, mrs_cur[3] | 18'h4);                     // MPR on, page 0, serial: location 0 = 0x55 -> UI0..7 = 0 1 0 1 0 1 0 1
-    for (int s = 0; s < NS; s++) begin
-      for (int l = 0; l < 8; l++) cap_dly[l] = s * step;
-      mpr_read_loc(0, ncap);
-      for (int l = 0; l < 8; l++) begin
-        bit good;
-        good = (cap_n[l] == 8);
-        for (int i = 0; i < 8 && i < 16; i++) good = good && (cap_q[l][i] === ((i % 2) ? 8'hff : 8'h00));
-        ok[l][s] = good;
+    pg0[0] = 8'h55; pg0[1] = 8'h33; pg0[2] = 8'h0f; pg0[3] = 8'h00;
+    for (int l = 0; l < 8; l++) for (int s = 0; s < NS; s++) ok[l][s] = 1;
+    // MPR page 0, location 0 in two formats: serial (0x55: UI0..7 = 0 1 0 1 0 1 0 1 on every DQ) and staggered (DQ0..3 = MPR0..MPR3,
+    // repeated on DQ4..7): a delay passes only when every beat of every DQ of the lane is right in both formats
+    for (int fmt = 0; fmt <= 2; fmt += 2) begin
+      mrs(3, (mrs_cur[3] & ~(18'h3 << 11)) | 18'h4 | (fmt << 11));
+      for (int s = 0; s < NS; s++) begin
+        for (int l = 0; l < 8; l++) cap_dly[l] = s * step;
+        mpr_read_loc(0, ncap);
+        for (int l = 0; l < 8; l++) begin
+          bit good;
+          good = (cap_n[l] == 8);
+          for (int i = 0; i < 8; i++) good = good && (cap_q[l][i] === mpr_exp(fmt, 0, i, pg0));
+          ok[l][s] = ok[l][s] && good;
+        end
       end
     end
     for (int l = 0; l < 8; l++) begin
@@ -299,7 +306,7 @@
       chk(cap_dly[l] >= dqsq_of_lane(l) + tck / 4 - 2 * step && cap_dly[l] <= dqsq_of_lane(l) + tck / 4 + 2 * step,
           $sformatf("rd train lane %0d: delay %0d ps vs the centre of the eye %0d ps", l, cap_dly[l], dqsq_of_lane(l) + tck / 4));
     end
-    mrs(3, mrs_cur[3] & ~18'h4);
+    mrs(3, mrs_cur[3] & ~18'h4 & ~(18'h3 << 11));
     mem_test("after read training", 6, 64'h9191);
     end_test("read_capture_training");
   endtask

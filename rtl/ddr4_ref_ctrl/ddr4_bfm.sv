@@ -18,6 +18,7 @@ module ddr4_bfm #(
   parameter int RESET_PS = 2000000,
   parameter int CKE_PS = 2000000,
   parameter int TRACE = 0,
+  parameter int HOT = 0,              // the devices are built hot (Options::hot, 90 C): the temperature test only checks the hot refresh rate
   parameter int SKEW_BASE = 150,      // component c: CK/CA arrive SKEW_BASE + FLYBY * lane(c) ps late (lane(c) = byte lane of c)
   parameter int FLYBY = 6,
   parameter int DQSQ_BASE = 0,        // component c: DQ trails DQS by DQSQ_BASE + DQSQ_STEP * lane(c) ps on reads

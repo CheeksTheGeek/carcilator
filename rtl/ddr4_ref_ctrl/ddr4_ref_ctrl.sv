@@ -13,8 +13,8 @@
 //    transactions (when the controller is idle).
 //  * Scoreboard: every read burst is compared beat by beat (`!==`, so an X from the device fails) with the data written.
 //
-// NEG selects a deliberate timing violation of exactly one rule by one clock (negative E2E): 1 tRCD, 2 tRP, 3 tRAS,
-// 4 tRRD_L, 5 tCCD_L, 6 tWTR_L, 7 tRFC, 8 tFAW, 9 tWR, 10 tRTP.
+// NEG (parameter, or +NEG=<n> at run time) selects a deliberate timing violation of exactly one rule by one clock (negative E2E):
+// 1 tRCD, 2 tRP, 3 tRAS, 4 tRRD_L, 5 tCCD_L, 6 tWTR_L, 7 tRFC, 8 tFAW, 9 tWR, 10 tRTP (11..17 are the feature rules of ddr4_bfm.sv).
 `timescale 1ps/1ps
 module ddr4_ref_ctrl #(
   parameter int NTXN = 2000,
@@ -67,10 +67,12 @@ module ddr4_ref_ctrl #(
 
   // timing in effect (negative test: one rule one clock short); NEG is the parameter or the run-time plusarg +NEG=<n> (1..10)
   int neg = NEG;
+  int ntxn = NTXN;                      // +NTXN=<n> overrides the parameter at run time
   int T_RCD, T_RP, T_RAS, T_RRDL, T_CCDL, T_WTRL, T_RFC, T_FAW, T_WR, T_RTP;
   initial begin
     int v;
     if ($value$plusargs("NEG=%d", v)) neg = v;
+    if ($value$plusargs("NTXN=%d", v)) ntxn = v;
     T_RCD  = P_TRCD  - (neg == 1 ? 1 : 0);
     T_RP   = P_TRP   - (neg == 2 ? 1 : 0);
     T_RAS  = P_TRAS  - (neg == 3 ? 1 : 0);
@@ -360,7 +362,7 @@ module ddr4_ref_ctrl #(
       // ---------------- run
       S_RUN: begin
         // ---- generate a transaction when there is room
-        if (ev == E_NONE && gen_n < NTXN && q_n < QD && !ref_due && !(PD_EVERY != 0 && gen_n == ev_pd_at) &&
+        if (ev == E_NONE && gen_n < ntxn && q_n < QD && !ref_due && !(PD_EVERY != 0 && gen_n == ev_pd_at) &&
             !(SR_EVERY != 0 && gen_n == ev_sr_at)) begin : gen
           int sel, wr_i, rb, rri, rc, gi, ok, ncol, bk_pick;
           logic is_wr, is_bc4, is_ap;
@@ -421,8 +423,8 @@ module ddr4_ref_ctrl #(
         end
 
         // ---- events (power-down, self-refresh) and refresh
-        if (ev == E_NONE && !ref_due && q_n == 0 && ((PD_EVERY != 0 && gen_n == ev_pd_at && gen_n < NTXN + 1) ||
-                                                    (SR_EVERY != 0 && gen_n == ev_sr_at && gen_n < NTXN + 1))) begin
+        if (ev == E_NONE && !ref_due && q_n == 0 && ((PD_EVERY != 0 && gen_n == ev_pd_at && gen_n < ntxn + 1) ||
+                                                    (SR_EVERY != 0 && gen_n == ev_sr_at && gen_n < ntxn + 1))) begin
           ev = E_DRAIN;
           ev_next_sr = (SR_EVERY != 0 && gen_n == ev_sr_at);
         end
@@ -602,7 +604,7 @@ module ddr4_ref_ctrl #(
         end
 
         // ---- done
-        if (gen_n >= NTXN && q_n == 0 && rd_out == 0 && ev == E_NONE && !done && ex_pop == ex_push) begin
+        if (gen_n >= ntxn && q_n == 0 && rd_out == 0 && ev == E_NONE && !done && ex_pop == ex_push) begin
           wcnt = wcnt + 1;
           if (wcnt > 200) begin done = 1; ph = S_END; end
         end

@@ -98,7 +98,7 @@ module tb;
     .ck_t(ck_t), .ck_c(ck_c), .reset_n(phy_reset_n), .cke(phy_cke), .cs_n(phy_cs_n), .act_n(phy_act_n), .a(phy_a), .bg(phy_bg),
     .ba(phy_ba), .odt(phy_odt), .par(phy_par), .ten(phy_ten), .dq(dq), .dqs_t(dqs_t), .dqs_c(dqs_c), .dm_n(dm_n));
 
-  ddr4_bfm #(.WIDTH(P_DQ_BITS), .NCOMP(NCOMP), .RESET_PS(RESET_PS), .CKE_PS(CKE_PS), .TRACE(TRACE), .SKEW_BASE(SKB),
+  ddr4_bfm #(.WIDTH(P_DQ_BITS), .NCOMP(NCOMP), .RESET_PS(RESET_PS), .CKE_PS(CKE_PS), .TRACE(TRACE), .HOT(HOT), .SKEW_BASE(SKB),
             .FLYBY(FLYBY_PS), .DQSQ_BASE(DQSQ_BASE), .DQSQ_STEP(DQSQ_STEP)) bfm (
     .ck(ck), .start(bfm_en), .done(bfm_done), .n_checks(b_checks), .n_fail(b_fail), .n_tests(b_tests), .n_wr(b_wr), .n_rd(b_rd),
     .n_wl_sweeps(b_wls),

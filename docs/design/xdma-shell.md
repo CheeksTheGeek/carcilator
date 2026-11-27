@@ -87,3 +87,11 @@ The bypass BAR is a plain AXI4 master (`m_axib_*`): one 4-byte single-beat burst
 Descriptor bypass ports, AXI-bridge functional mode, SR-IOV/VFs, credit-mode C2H streams (`0x6000`), the performance counters, the
 `cfg_mgmt` interface, power management, `non_inc_mode`, multiple user clock domains. Config-block registers beyond those in
 `xdma-pg195.md` read 0.
+
+## Results (2026-11-27)
+* `tools/xdma/test.sh`: 12 Rust-level tests pass on the composed and on the fast path (`PCIE4_TEST_PATH=fast`).
+* `tools/xdma/run_all.sh <scratch> mm64 mm256 mm512 st64 st128 st256 st512` (mm128 run by hand): every Carcilator run `PCIE4: PASS` and
+  `CHK-TL: PASS, 0 violations`.
+* `tools/xdma/run_guest.sh`: AMD's unmodified driver (commit `a918c5196a09`) under QEMU: mm128 (MSI), mm128_msix (MSI-X, `PCI-MSIX`
+  vectors in `/proc/interrupts`), st128, 128 KB x 2, `interrupt_mode=2` (INTx), `poll_mode=1`, st 32 KB x 2: `GUEST: PASS`.
+* Bugs the driver found that the scripted programs did not: poll-mode write-back condition (section 7 of `xdma-pg195.md`).

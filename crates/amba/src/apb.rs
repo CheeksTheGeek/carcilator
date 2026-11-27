@@ -92,7 +92,9 @@ pub struct ApbS {
 /// X/Z flags of the signals (four-state simulators).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ApbXf {
+    /// `PSEL` is X/Z
     pub sel: bool,
+    /// `PENABLE` is X/Z
     pub enable: bool,
     pub ready: bool,
     /// address / control / (write) data driven by the Requester
@@ -150,11 +152,11 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::DataWidth, "CF-1", "E 2.1.2"),
     (Rule::FeatureVersion, "CF-2", "E 3.6.2, 3.7.1, 3.8.1"),
     (Rule::PnseNeedsPprot, "CF-3", "E 3.6.2"),
-    (Rule::XSel, "X-1", "hygiene"),
-    (Rule::XReady, "X-2", "hygiene"),
-    (Rule::XCtl, "X-3", "hygiene"),
-    (Rule::XRdata, "X-4", "hygiene"),
-    (Rule::XErr, "X-5", "hygiene"),
+    (Rule::XSel, "X-1", "E A.1"),
+    (Rule::XReady, "X-2", "E A.1"),
+    (Rule::XCtl, "X-3", "E A.1"),
+    (Rule::XRdata, "X-4", "E A.1"),
+    (Rule::XErr, "X-5", "E A.1, 3.4"),
     (Rule::Timeout, "SYS-1", "hygiene"),
     (Rule::OutstandingAtEnd, "SYS-2", "hygiene"),
 ];
@@ -274,8 +276,8 @@ impl Checker {
             self.v(Rule::ResetNotIdle, "PSEL or PENABLE HIGH at the first edge after reset");
         }
         self.in_reset = false;
-        if x.sel {
-            self.v(Rule::XSel, "PSEL or PENABLE is X/Z");
+        if x.sel || (m.psel && x.enable) {
+            self.v(Rule::XSel, "PSEL is X/Z, or PENABLE is X/Z while PSEL is HIGH");
         }
         let (setup, access) = (m.psel && !m.penable, m.psel && m.penable);
         let ready = self.ready(s);

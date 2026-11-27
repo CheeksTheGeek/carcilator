@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-//! AMBA AXI3 / AXI4 / AXI4-Lite / AXI5 and AXI4-Stream models, written from the Arm specifications
-//! (`docs/ref/axi/`, rule catalogue `docs/ref/axi/rules.md`). Pure Rust, simulator independent.
+//! AMBA AXI3 / AXI4 / AXI4-Lite / AXI5, AXI4-Stream, APB2-APB5 and AHB-Lite / AHB5 models, written from the Arm specifications
+//! (`docs/ref/axi/`, `docs/ref/apb/`, `docs/ref/ahb/`, rule catalogues `rules.md` in each). Pure Rust, simulator independent.
 //!
 //! * [`addr`]: burst addresses, byte lanes, 4 KB rule, atomic operators.
 //! * [`check`]: the protocol checker, one named [`check::Rule`] per normative rule.
 //! * [`mgr`]: the Manager model (configurable traffic, scoreboard). [`sub`]: the Subordinate model (memory with latency,
 //!   backpressure, reordering, interleaving, error injection, exclusive monitor, atomics).
 //! * [`lite`]: AXI4-Lite register-style Manager and Subordinate. [`stream`]: AXI4-Stream source, sink, checker, scoreboard.
+//! * [`apb`]: APB2-APB5 checker, Requester, Completer. [`ahb`]: AHB-Lite / AHB5 checker, Manager, Subordinate, interconnect.
+//!   [`bridge`]: AHB-to-APB, AXI4-Lite-to-APB, AXI4-to-AHB.
 //! * [`mem`]: sparse byte memory.
 //!
 //! Cycle contract: see [`types`].

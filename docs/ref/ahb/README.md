@@ -9,8 +9,8 @@ statement carries a source tag.
 | Tag | Document | File |
 |-----|----------|------|
 | `[C]` | AMBA AHB Protocol Specification, ARM IHI 0033 **Issue C** (2021, latest public found; AHB-Lite and AHB5, Manager / Subordinate terminology). Section numbers (`3.6`, `10.4`, ...) are those of this issue. Issue C adds signal width properties, write strobes (`HWSTRB`), user signals, parity. | `IHI0033C.pdf` |
-| `[B]` | AMBA 5 AHB Protocol Specification, ARM IHI 0033 **Issue B.b** (2015): the issue that introduced AHB5 (secure transfers, exclusive transfers, extended memory types, endianness property). Used for cross-checks. | `IHI0033Bb.pdf` |
-| `[A2]` | AMBA Specification Rev 2.0, ARM IHI 0011A (1999), chapter 3 "AMBA AHB": the full AHB with `HBUSREQx` / `HGRANTx` / `HLOCKx` arbitration and SPLIT / RETRY. **The only source of the arbitration signals**: AHB-Lite and AHB5 have no arbiter signals (a single Manager per interface; multi-Manager systems use an interconnect the specification does not define, [C 1.1.3, 4.1]). | `IHI0011A.pdf` |
+| `[B]` | AMBA 5 AHB Protocol Specification, ARM IHI 0033 **Issue B.b** (2015), the issue that introduced AHB5. Downloaded as a reference copy; **not read for this extraction** (nothing is cited to it). | `IHI0033Bb.pdf` |
+| `[A2]` | AMBA Specification Rev 2.0, ARM IHI 0011A (1999), chapter 3 "AMBA AHB" (only sections 3.11 arbitration, quoted below, were read; 3.9.5 / 3.12 SPLIT / RETRY are known from their titles and the text of 3.11 only): the full AHB with `HBUSREQx` / `HGRANTx` / `HLOCKx` arbitration and SPLIT / RETRY. **The only source of the arbitration signals**: AHB-Lite and AHB5 have no arbiter signals (a single Manager per interface; multi-Manager systems use an interconnect the specification does not define, [C 1.1.3, 4.1]). | `IHI0011A.pdf` |
 
 Rule of citation: [C] section numbers for everything AHB-Lite / AHB5; [A2] section numbers (`3.11.5`, ...) for the arbitration and
 SPLIT / RETRY material, tagged `A2`.

@@ -9,12 +9,10 @@ statement carries a source tag.
 | Tag | Document | File |
 |-----|----------|------|
 | `[E]` | AMBA APB Protocol Specification, ARM IHI 0024 **Issue E** (28 Feb 2023, latest public; RME support for APB5). Section numbers (`3.4`, `4.1`, ...) are those of this issue. Requester / Completer terminology. | `IHI0024E.pdf` |
-| `[D]` | Issue D (Apr 2021): introduced APB5 (wake-up, user signals, parity). | `IHI0024D.pdf` |
-| `[C]` | Issue C = APB v2.0 (2010): introduced PPROT and PSTRB (APB4). | `IHI0024C.pdf` |
-| `[B]` | Issue B = AMBA 3 APB v1.0 (2004): introduced PREADY and PSLVERR (APB3). | `IHI0024B.pdf` |
-| `[A2]` | AMBA Specification Rev 2.0, ARM IHI 0011A (1999), the APB chapter: APB2 (two-cycle transfers only). | `IHI0011A.pdf` |
+| `[D]`, `[C]`, `[B]` | Issues D (Apr 2021, APB5), C (APB v2.0, 2010, PPROT / PSTRB), B (AMBA 3 APB v1.0, 2004, PREADY / PSLVERR): downloaded for reference, **not read for this extraction**; what they introduced is taken from the revision statements and Appendix C of [E]. | `IHI0024{D,C,B}.pdf` |
+| `[A2]` | AMBA Specification Rev 2.0, ARM IHI 0011A (1999), APB chapter: the origin of APB2. **Not read for this extraction**; APB2 is described through [E] (Table B-1: APB2 has no PPROT, PSTRB, PREADY, PSLVERR). | `IHI0011A.pdf` |
 
-Issue E, section 1.2 ("revisions") gives the version split used throughout: **APB2** = PSEL, PENABLE, PWRITE, PADDR, PWDATA, PRDATA;
+Issue E's Preface ("APB Revisions"), Appendix B Table B-1 (signal list per version) and Appendix C (revisions) give the version split used throughout: **APB2** = PSEL, PENABLE, PWRITE, PADDR, PWDATA, PRDATA;
 **APB3** adds PREADY, PSLVERR; **APB4** adds PPROT, PSTRB; **APB5** adds PWAKEUP, PAUSER, PWUSER, PRUSER, PBUSER, parity check
 signals, and (Issue E) PNSE for RME.
 

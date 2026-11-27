@@ -2,7 +2,7 @@
 # APB signals
 
 Terminology of [E]: the bridge side is the **Requester**, the peripheral side the **Completer** (older issues: master / slave).
-A width of zero means the signal is absent ([E 2.1]).
+A width of zero means the signal is absent ([E 2.1]). Per-version presence is [E Table B-1] (APB2: no PPROT, PSTRB, PREADY, PSLVERR; APB3: PREADY, PSLVERR optional for outputs and mandatory as inputs, default PREADY = 1 and PSLVERR = 0; APB4: PPROT, PSTRB optional; APB5: PNSE, PWAKEUP, user signals, check signals conditional on their properties).
 
 | Signal | Source | Width | Since | Meaning | Source |
 |--------|--------|-------|-------|---------|--------|

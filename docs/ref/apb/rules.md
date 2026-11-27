@@ -5,7 +5,7 @@ One row per rule the checker implements. `ID` is stable; `Name` is the variant o
 (`crates/amba/tests/apb_rules.rs`, `catalogue_matches_checker`) parses this file and fails if a row has no `Rule`, a `Rule` has no
 row, or a `Rule` has no negative scenario; it prints the match counts. Versions: `all` = APB2..APB5, `3+` = has PREADY (APB3 and
 later), `4+` = has PPROT / PSTRB, `5` = APB5. Sources: see [README.md](README.md) (`E` = IHI0024 Issue E). "derived" rows are not
-literal statements of the specification but follow from its state machine; "hygiene" rows catch simulation-only defects.
+literal statements of the specification but follow from its state machine; "hygiene" rows (SYS-*) catch simulation-only defects; the X-* rows are the signal-validity rules of Appendix A.
 
 ## Checked rules
 
@@ -28,11 +28,11 @@ literal statements of the specification but follow from its state machine; "hygi
 | CF-1 | DataWidth | all | E 2.1.2 | the data bus is 8, 16 or 32 bits wide (configuration check, reported at the first sample) |
 | CF-2 | FeatureVersion | all | E 3.6.2, 3.7.1, 3.8.1 | `PWAKEUP`, user signals and `PNSE` are configured only on an APB5 interface (configuration check) |
 | CF-3 | PnseNeedsPprot | 5 | E 3.6.2 | an interface with `PNSE` also has `PPROT` (configuration check) |
-| X-1 | XSel | all | hygiene | `PSEL` and `PENABLE` are never X/Z after reset |
-| X-2 | XReady | 3+ | hygiene | `PREADY` is never X/Z during an ACCESS cycle |
-| X-3 | XCtl | all | hygiene | `PADDR`, `PWRITE`, `PPROT`, `PNSE`, `PSTRB` and (writes) `PWDATA` are not X/Z while `PSEL` is HIGH |
-| X-4 | XRdata | all | hygiene | `PRDATA` is not X/Z in the completing cycle of a read |
-| X-5 | XErr | 3+ | hygiene | `PSLVERR` is not X/Z in the completing cycle of a transfer (E 3.4: valid only then) |
+| X-1 | XSel | all | E A.1 | `PSEL` is never X/Z after reset, and `PENABLE` is not X/Z while `PSEL` is HIGH |
+| X-2 | XReady | 3+ | E A.1 | `PREADY` is never X/Z during an ACCESS cycle |
+| X-3 | XCtl | all | E A.1 | `PADDR`, `PWRITE`, `PPROT`, `PNSE`, `PSTRB` and (writes) `PWDATA` are not X/Z while `PSEL` is HIGH |
+| X-4 | XRdata | all | E A.1 | `PRDATA` is not X/Z in the completing cycle of a read |
+| X-5 | XErr | 3+ | E A.1, 3.4 | `PSLVERR` is not X/Z in the completing cycle of a transfer (valid only then) |
 | SYS-1 | Timeout | all | hygiene | an ACCESS phase lasts more than `timeout` cycles |
 | SYS-2 | OutstandingAtEnd | all | hygiene | at `finish()` a transfer is still in progress |
 

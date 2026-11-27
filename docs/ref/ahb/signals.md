@@ -51,3 +51,10 @@ Subordinate; Manager with / Subordinate without: compatible only if the Manager 
 * Valid during the data phase of a write: HWDATA, HWSTRB, HWUSER.
 * Valid in the data phase of a write when HREADY is HIGH and HRESP LOW: HEXOKAY, HBUSER. Of a read, same condition: HRDATA, HEXOKAY, HRUSER, HBUSER.
 * Signals that need not be valid may take any value (0 or X recommended); invalid byte lanes recommended 0 ([C 8.1]).
+
+## Signal matrix and defaults ([C Appendix A, Table A-2])
+
+Mandatory on both Manager and Subordinate: HCLK, HRESET(n), HADDR, HSIZE, HTRANS, HWDATA, HWRITE, HRDATA, HREADY, HRESP. Optional with the default to use for
+an undriven input: HBURST (default 0x1 = INCR), HMASTLOCK (0), HPROT (0x03). Conditional on a property: HNONSEC (`Secure_Transfers`, default 0), HEXCL / HMASTER (0) /
+HEXOKAY (`Exclusive_Transfers`), HWSTRB (`Write_Strobes`, default all ones). HREADYOUT and HSELx exist only on the Subordinate side. User signals are optional
+conditional on their width properties. Parity check signals (Table A-3) are conditional on `Check_Type`: not modelled.

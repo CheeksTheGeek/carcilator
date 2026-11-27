@@ -12,7 +12,7 @@
 * An interconnect can stall a Manager with HREADY (a Manager waiting for arbitration sees HREADY LOW), and can tie HSEL HIGH while forcing
   HTRANS to IDLE for unselected Subordinates ([C 4.4, Figure 4-3]).
 
-## Full-AHB arbitration (AMBA 2, [A2 3.11, 3.12, 3.20])
+## Full-AHB arbitration (AMBA 2, [A2 3.11])
 
 Used here only to shape the interconnect model's arbiter; not part of the AHB5 checker.
 
@@ -24,7 +24,7 @@ Used here only to shape the interconnect model's arbiter; not part of the AHB5 c
 | fixed-length bursts need not keep requesting; the arbiter counts beats from HBURST; undefined-length INCR keeps requesting until the last transfer starts | A2 3.11.2 |
 | the arbiter must not grant any other Manager during a locked sequence; after it, it keeps the Manager granted for one more transfer; an IDLE after a locked sequence is recommended | A2 3.11.5 |
 | a default Manager is granted when nobody requests; it only drives IDLE | A2 3.11.6 |
-| SPLIT / RETRY slave responses (HRESP 2 bits), `HSPLITx`, masking of Managers waiting for a SPLIT | A2 3.9.5, 3.12 |
+| SPLIT / RETRY slave responses, `HSPLITx`, masking of Managers waiting for a SPLIT: mentioned by A2 3.11.1 and 3.11.6 (`HSPLIT[15:0]`, "waiting for SPLIT transfers"); sections 3.9.5 / 3.12 themselves were not extracted: gap | A2 3.11.1, 3.11.6 |
 
 ## What the model implements (`ahb::ic`)
 

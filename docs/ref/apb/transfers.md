@@ -63,3 +63,9 @@ value in Setup and Access. `PRUSER` valid when `PSEL`, `PENABLE`, `PREADY` HIGH 
 [E 2.1] defines `PRESETn` as active LOW and "normally connected to the system bus reset" but does not state output levels in reset.
 The catalogue rule RST-1 (PSEL and PENABLE LOW in reset, IDLE at the first edge after) is therefore *derived* from the state
 machine's "IDLE is the default state" ([E 4.1]) and is marked as derived in `rules.md`.
+
+## Signal validity ([E Appendix A, A.1])
+
+Always valid: `PSEL`, `PWAKEUP`. Valid when `PSEL` is asserted: `PADDR`, `PPROT`, `PNSE`, `PENABLE`, `PWRITE`, `PAUSER`, `PSTRB`, `PWDATA` (active write
+data lanes only), `PWUSER` (write only). Valid when `PSEL` and `PENABLE` are asserted: `PREADY`. Valid when `PSEL`, `PENABLE` and `PREADY` are asserted:
+`PRDATA` (read only), `PSLVERR`, `PRUSER` (read only), `PBUSER`. Signals that need not be valid are recommended to be driven to zero.

@@ -6,7 +6,7 @@ One row per rule the checker implements. `ID` is stable; `Name` is the variant o
 or a `Rule` has no negative scenario; it prints the match counts. Sources: [README.md](README.md) (`C` = IHI0033 Issue C, `A2` = IHI0011A).
 Applicability: `all` = AHB-Lite and AHB5; `5` = needs an AHB5 property (named). Address-phase rules are evaluated when the address
 phase is *accepted* (HREADY HIGH at the edge); wait-state rules compare consecutive cycles with HREADY LOW. "hygiene" rows are not in the
-specification: they catch simulation-only defects.
+specification: they catch simulation-only defects. "derived" rows follow from the cited text without being a literal statement.
 
 ## Checked rules
 
@@ -30,7 +30,7 @@ specification: they catch simulation-only defects.
 | AD-6 | HprotInvalid | all | C 3.9 Table 3-7, 2.2 | HPROT[6:2] is one of the permitted memory-type combinations (Extended_Memory_Types), or HPROT has no bits above 3 |
 | WT-1 | WaitTransChange | all | C 3.7.1 | while HREADY is LOW HTRANS changes only IDLE to NONSEQ, BUSY to SEQ (fixed-length) or BUSY to anything (INCR), except after an ERROR started |
 | WT-2 | WaitAddrChange | all | C 3.7.2 | while HREADY is LOW HADDR is not changed unless the previous cycle was IDLE, a BUSY of an INCR burst began a new burst, or an ERROR started |
-| WT-3 | WaitCtlChange | all | C 3.7, 11.2 | while HREADY is LOW the control signals (HWRITE, HSIZE, HBURST, HPROT, HMASTLOCK, HNONSEC, HEXCL, HMASTER, HAUSER) follow the same freedom as HADDR |
+| WT-3 | WaitCtlChange | all | C 3.7, 11.2 (derived for the control signals; HAUSER is literal, C 11.2) | while HREADY is LOW the control signals (HWRITE, HSIZE, HBURST, HPROT, HMASTLOCK, HNONSEC, HEXCL, HMASTER, HAUSER) follow the same freedom as HADDR |
 | WT-4 | WdataUnstable | all | C 6.1.1, 3.5, 11.2 | HWDATA (active lanes), HWSTRB and HWUSER of a write in its data phase do not change while HREADY is LOW |
 | RS-1 | ErrorSingleCycle | all | C 5.1.3 | HRESP ERROR with HREADY HIGH is only the second cycle of an ERROR response |
 | RS-2 | ErrorIncomplete | all | C 5.1.3 | the cycle after ERROR with HREADY LOW is ERROR with HREADY HIGH |
@@ -42,9 +42,9 @@ specification: they catch simulation-only defects.
 | EX-5 | ExokayNotReady | 5 Exclusive_Transfers | C 10.3.1 | HEXOKAY is HIGH only in a cycle with HREADY HIGH |
 | EX-6 | ExokayNonExcl | 5 Exclusive_Transfers | C 10.3.1 | HEXOKAY is HIGH only in response to an exclusive transfer |
 | EX-7 | ExokayWithError | 5 Exclusive_Transfers | C 10.3.1 | HEXOKAY is LOW in a cycle with HRESP ERROR |
-| EX-8 | ExokayNoReservation | 5 Exclusive_Transfers | C 10.1, 10.4 | an exclusive write is only successful (HEXOKAY HIGH) if an exclusive read with the same HADDR, HSIZE, HPROT, HBURST, HMASTER, HNONSEC succeeded before it |
+| EX-8 | ExokayNoReservation | 5 Exclusive_Transfers | C 10.1, 10.4 (derived) | an exclusive write is only successful (HEXOKAY HIGH) if an exclusive read with the same HADDR, HSIZE, HPROT, HBURST, HMASTER, HNONSEC succeeded before it |
 | LK-1 | LockedRegion | all (needs configured regions) | C 3.3 | all transfers of a locked sequence are in the same Subordinate address region |
-| LK-2 | LockedMasterChange | all (needs HMASTER) | C 3.3; A2 3.11.5 | no transfer of a different HMASTER is accepted inside a locked sequence |
+| LK-2 | LockedMasterChange | all (needs HMASTER) | C 3.3; A2 3.11.5 (derived) | no transfer of a different HMASTER is accepted inside a locked sequence |
 | X-1 | XTrans | all | hygiene (C 8.2) | HTRANS is not X/Z after reset |
 | X-2 | XAddr | all | hygiene (C 8.2) | HADDR is not X/Z after reset |
 | X-3 | XReady | all | hygiene (C 8.2) | HREADY is not X/Z after reset |

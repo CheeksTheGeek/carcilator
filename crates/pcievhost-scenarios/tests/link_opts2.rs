@@ -82,6 +82,8 @@ struct Snap {
     eq_complete: bool,
     fallbacks: u32,
     eios_sent: u32,
+    /// LTSSM substate watchdogs that expired so far (a state that only ended by giving up).
+    watchdogs: u32,
     /// `LtssmObs::bw_events` taken since the previous snapshot.
     bw: u8,
     /// The memory writes of the partner arrived byte-exact.
@@ -159,6 +161,7 @@ fn snap(e: &Engine, traffic_ok: bool, accepted: bool) -> Snap {
         eq_complete: o.eq_complete.get(),
         fallbacks: o.speed_fallbacks.get(),
         eios_sent: o.eios_sent.get(),
+        watchdogs: o.watchdog_timeouts.get(),
         bw: o.bw_events.take(),
         traffic_ok,
         accepted,
@@ -313,7 +316,12 @@ fn run(c: &Cfg) -> Result2 {
             }
         }
         if last.iter().any(|o| o.control != Control::Run) {
-            return Result2 { snaps: [logs[0].borrow().snaps.clone(), logs[1].borrow().snaps.clone()], pins };
+            let snaps = [logs[0].borrow().snaps.clone(), logs[1].borrow().snaps.clone()];
+            // no run of this file may owe its training to an expired LTSSM watchdog
+            for (node, s) in snaps.iter().enumerate() {
+                assert!(s.iter().all(|x| x.watchdogs == 0), "node {node}: an LTSSM substate watchdog expired: {s:?}");
+            }
+            return Result2 { snaps, pins };
         }
     }
     panic!("no finish");
@@ -335,6 +343,7 @@ fn lanes_reversed_at_x4_x8_x16_still_carry_traffic() {
                 let s = s.last().unwrap();
                 assert_eq!((s.obs_width as u32, s.link_width as u32), (w, w), "gen{g} x{w} node {node}");
                 assert!(s.traffic_ok, "gen{g} x{w} node {node}: the partner's memory write did not arrive: {s:?}");
+                assert_eq!(s.watchdogs, 0, "gen{g} x{w} node {node}: Configuration converges on its own, not by a watchdog");
                 assert_eq!(s.lane_reversed, node == 1, "gen{g} x{w}: the upstream port (node 1) reverses its lanes, the downstream one does not: node {node}");
             }
         }
@@ -349,6 +358,7 @@ fn a_reversed_narrow_link_in_a_wide_port() {
         let s = s.last().unwrap();
         assert_eq!(s.obs_width, 4, "node {node}");
         assert!(s.traffic_ok, "node {node}: {s:?}");
+        assert_eq!(s.watchdogs, 0, "node {node}: no watchdog");
     }
     assert!(r.snaps[1][0].lane_reversed);
 }

@@ -188,6 +188,8 @@ pub struct LtssmObs {
     pub speed_fallbacks: Cell<u32>,
     /// `CONFIG_TL_SPEED_EI`: EIOS sequences sent by Recovery.Speed.
     pub eios_sent: Cell<u32>,
+    /// LTSSM substate watchdogs that expired (a training that only completed because a state gave up waiting).
+    pub watchdog_timeouts: Cell<u32>,
 }
 
 /// [`LtssmObs::bw_events`] bit: Link Bandwidth Management Status (Link Status bit 14).
@@ -207,6 +209,7 @@ impl Default for LtssmObs {
             lane_reversed: Cell::new(false),
             speed_fallbacks: Cell::new(0),
             eios_sent: Cell::new(0),
+            watchdog_timeouts: Cell::new(0),
         }
     }
 }
@@ -386,6 +389,8 @@ impl Engine {
     pub(crate) fn ltssm_watchdog(&mut self, count: &mut i32, limit: i32, substate: &str) -> i32 {
         *count += 1;
         if *count > limit {
+            let o = &self.ltssm_x.obs;
+            o.watchdog_timeouts.set(o.watchdog_timeouts.get() + 1);
             vprint!(
                 "LTSSM: ***Error --- {} TIMEOUT after {} cycles at node {} (spec 4.2.6: next state is Detect). Peer stopped responding; failing to Detect instead of hanging.\n",
                 substate,
@@ -733,6 +738,13 @@ impl Engine {
             }
         }
         self.reset_event_count(TS1_ID);
+        // CONFIG_TL_LANE_REVERSAL: with reversal the upstream port leaves Lanenum.Wait before the downstream one has accepted the
+        // reflected numbers, so either end may find the other already in Configuration.Complete: its TS2s end Lanenum.Accept too
+        // (the specification's exit of Lanenum.Accept is the receipt of TS2s)
+        let partner_ahead_ok = self.usrconf.lane_reversal != 0;
+        if partner_ahead_ok {
+            self.reset_event_count(TS2_ID);
+        }
         loop {
             self.send_ts(TS1_ID, ENABLE_LANENUMS, self.ltssm_linknum, self.ltssm_n_fts, self.ltssm_ts_ctl, is_gen2).await;
             for i in 0..lnkwidth {
@@ -743,7 +755,11 @@ impl Engine {
                     self.reset_event_count(TS1_ID);
                 }
             }
-            if !(ts1_count[0] < 2 && self.ltssm_watchdog(&mut wdog, LTSSM_SUBSTATE_TIMEOUT, "Configuration") == 0) {
+            let partner_ahead = partner_ahead_ok && {
+                self.read_event_count(TS2_ID, &mut ts2_count);
+                ts2_count[0] >= 2
+            };
+            if !(ts1_count[0] < 2 && !partner_ahead && self.ltssm_watchdog(&mut wdog, LTSSM_SUBSTATE_TIMEOUT, "Configuration") == 0) {
                 break;
             }
         }

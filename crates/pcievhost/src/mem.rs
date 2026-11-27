@@ -731,4 +731,40 @@ mod tests {
             assert_eq!(m, [0x0f, 0x0f, 0x00, 0xff]);
         });
     }
+
+    /// Write-1-to-clear bits (`write_config_space_w1c`, the Link Status bits 14 and 15 of the shell's PCI Express capability): a
+    /// masked write of 1 clears, of 0 leaves them, an internal (unmasked) write sets them, and a word without the marking is
+    /// unchanged from the C behaviour.
+    #[test]
+    fn config_space_write_one_to_clear_bits() {
+        with_engine(|e| {
+            // word 0x70: upper half is a status register: bits 29:16 read-only, 31:30 write-1-to-clear, the low half plain
+            e.write_config_space(0x70, 0x0000_0000);
+            e.write_config_space_mask(0x70, 0x3fff_0000);
+            e.write_config_space(0x74, 0x1111_1111);
+            e.write_config_space_mask(0x74, 0);
+            e.write_config_space_w1c(0x70, 0xc000_0000);
+            // the model sets the events itself (unmasked write)
+            e.write_config_space(0x70, 0xc000_1234);
+            let host = |e: &mut Engine, v: u32| {
+                let b: [PktData; 4] = v.to_le_bytes().map(PktData::from);
+                e.write_config_space_buf(0x70, &b, 0xf, 0xf, 4, true);
+            };
+            // a host write of 0 to the status bits leaves them, and writes the plain bits
+            host(e, 0x0000_00ab);
+            assert_eq!(e.read_config_space(0x70), 0xc000_00ab);
+            // a write of 1 to bit 30 clears that bit only; the read-only bits 29:16 do not change
+            host(e, 0x7fff_00ab);
+            assert_eq!(e.read_config_space(0x70), 0x8000_00ab);
+            host(e, 0xffff_0000);
+            assert_eq!(e.read_config_space(0x70), 0x0000_0000);
+            // a write of 1 never sets them
+            host(e, 0xc000_0000);
+            assert_eq!(e.read_config_space(0x70), 0x0000_0000);
+            // a word without the marking behaves as before
+            let b: [PktData; 4] = 0xffff_ffffu32.to_le_bytes().map(PktData::from);
+            e.write_config_space_buf(0x74, &b, 0xf, 0xf, 4, true);
+            assert_eq!(e.read_config_space(0x74), 0xffff_ffff, "an unmarked word with an all-writable mask takes the write");
+        });
+    }
 }

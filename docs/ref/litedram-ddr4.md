@@ -122,15 +122,93 @@ Options to run it, in order of effort:
 ## Build recipe
 
 ```
-tools/litedram/setup.sh                                               # venv, pinned installs, stage unisims into scratch
-tools/litedram/gen.sh tools/litedram/x16_usp_wb.yml /mnt/bulk/carc-scratch-models/litedram/gen_wb
-tools/litedram/patch_unisims.sh <scratch>/unisims <scratch>/unisims_p # Carcilator workarounds (F1, F2 below)
-TMPDIR=/mnt/ssd/carc-ia/x1/tmp CARCILATOR_CODEGEN=native CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/litedram-1 \
-  taskset -c 5-8 carcilator --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal \
-  tools/litedram/tb_wb_idle.sv tools/litedram/models/sip_serdes.v litedram_core.v unisims_p/*.v
+S=/mnt/bulk/carc-scratch-models/litedram
+tools/litedram/setup.sh                                                # venv, pinned installs, stage unisims into $S/unisims
+tools/litedram/gen.sh tools/litedram/x16_usp_wb.yml $S/gen_wb          # litedram_core.v + csr.csv + C headers
+tools/litedram/patch_unisims.sh $S/unisims $S/unisims_u                # Carcilator workarounds F1, F2, F3, F5
+mkdir -p $S/unisims_v && cp $S/unisims_u/*.v $S/unisims_v/ && rm $S/unisims_v/MMCME4_ADV.v   # F4: our MMCM instead
+CORES=1-4 EXTRA_MODELS=$PWD/tools/litedram/models/mmcm_sim.v \
+  tools/litedram/build_carc.sh $S/run_c6 tools/litedram/tb_wb_idle.sv $S/gen_wb/build/gateware/litedram_core.v $S/unisims_v
+$S/run_c6/obj/Vtb                                                      # ~2 min wall per 3 us of simulated time
 ```
+
+iverilog equivalent (slow, used as the oracle): `iverilog -g2012 -s tb tools/litedram/tb_wb_idle.sv
+tools/litedram/models/{sip_serdes,mmcm_sim}.v litedram_core.v $S/unisims_v/*.v` (stock unisims also work there).
 
 `tb_wb_idle.sv` instantiates `glbl glbl();` inside `tb` (so `glbl.GSR` resolves upward in every simulator), clocks the
 core at 100 MHz, leaves the DDR4 pins on plain nets, idles the user ports and does one CSR write/read pair.
 
-RESULTS_PLACEHOLDER
+## What builds where (state at the time of writing)
+
+| tool | result |
+|---|---|
+| iverilog | elaborates; with our SERDES stand-ins and either MMCM it locks at ~0.4-0.9 us and the Wishbone CSR bus answers; slow (800 MHz clocks, ~minutes of wall per us of simulated time) |
+| Verilator 5.032 | **does not elaborate the stock unisims**: `Unsupported: Verilog 1995 deassign` (FDCE, FDPE, IDELAYE3, ODELAYE3, BUFGCE_DIV, MMCME4_ADV), repro `tools/litedram/repro/v1_deassign_verilator_only.sv`; and `assign (weak1,strong0) glbl.PLL_LOCKG` (F2). Not pursued further |
+| Carcilator, stock unisims + stand-ins | frontend rejects (F1, F2); see findings |
+| Carcilator, patched scratch copies (`patch_unisims.sh`) + `mmcm_sim.v` | RUN_RESULT |
+
+## Carcilator findings (all reduced; none worked around inside Carcilator, nothing in /root/carcilator was edited)
+
+Repros are in `tools/litedram/repro/`; `run3.sh <name>` builds one with Carcilator, Verilator and iverilog,
+`run_with_files.sh <name> <extra .v files>` adds files.
+
+* **F1, z-literal test on an input makes the frontend call it a tristate IO.** `assign x = (CLR ^ inv) && (CLR !== 1'bz)`
+  (the idiom of FDCE/FDPE/BUFGCE/BUFGCE_DIV/OSERDESE3/MMCME4_ADV, ~80 sites) with the instance port tied to a constant
+  or an expression gives `%Error-UNSUPPORTED: tristate in top-level IO: 'CLR'` (also `'CE'`, `'PRE'`, `'T'`/`__pinNumber7`,
+  `'CLKIN1'`, `'RST'`, `'PWRDWN'`). Repro: `f1_z_compare_tristate.sv` (self-contained FDCE reduction). Real Verilator 5.032
+  reports the same class on a simpler form. LRM semantics to preserve: an *unconnected* input reads z, so the z test is
+  how the unisims detect unconnected pins; rewriting to constants (our first patch) broke MMCME4_ADV
+  (unconnected DCLK/DEN/DI became x). The patch now rewrites `!== 1'bz` to `(X===0||X===1||X===x)`, which the frontend accepts.
+* **F2, hierarchical strength-qualified driver of a tri net.** MMCME4_ADV has
+  `assign (weak1, strong0) glbl.PLL_LOCKG = ...`; Carcilator: `Unsupported tristate construct: hierarchical driver of
+  non-interface tri signal: 'PLL_LOCKG'`. Repro `f2_hier_strength_driver.sv` (Verilator: also unsupported; iverilog fine).
+  Workaround: delete the line (nothing reads PLL_LOCKG).
+* **F3, generated code size is per instance and `specify` blocks dominate it.** The native codegen emitted a
+  **46.6 MB** `main.rs` for this ~16K-line core + unisims; rustc (opt-level=3, 16 CGUs, a single crate) used >110 CPU-minutes
+  and had not finished after 46 min wall on 4 cores (killed by PID). An ODELAYE3 costs ~360 KB of Rust per instance
+  (`f3_size_odelaye3.sv`, N=1: 389 KB, N=16: 5.8 MB), an OSERDESE3 wrapper ~300 KB, while our own 30-line OSERDES core
+  costs 23 KB (`f3_size_oserdese3.sv`). Removing the `specify...endspecify` blocks from 16 x OSERDESE3 shrinks the Rust 5x
+  (4.8 MB -> 0.95 MB); stripping them from all unisims took the full core to 19.5 MB and a build that finishes (c4/c5:
+  ~35-40 min wall on 2-4 cores). `CARCILATOR_INLINE_HIER=0` changed nothing material (5.0 vs 5.8 MB for 16 ODELAYE3).
+  Ask: do not generate code for `specify` path delays/timing checks (or share one body per module), and stop duplicating a
+  module's code per instance.
+* **F4, a one-shot made of two NBAs in one process is mostly lost: LOCKED never rises on MMCME4_ADV.**
+  `always @(posedge c or negedge c) begin p <= 1; p <= #100 0; end` followed by `always @(posedge p) n = n + 1;`:
+  iverilog and Verilator see every pulse (9), Carcilator sees 1 (`f4_nba_pulse.sv`; a counter reset by `posedge p`
+  then runs unreset, cnt=7 vs 0). MMCME4_ADV's `clkfbin_p`/`clkin_p` use exactly this idiom, so its feedback-lost detector
+  (`clkfbstopped_out1`) fires, `pll_unlock` stays 1 and `LOCKED` stays 0 although CLKOUT0/1 toggle at the right rate
+  (1875/3749 edges in 5 us, same as iverilog; `f4_mmcm_lock_unisim.sv`). This is a wrong-simulation bug, not a
+  gap: the unisim MMCM cannot be used under Carcilator until it is fixed. Workaround: `tools/litedram/models/mmcm_sim.v`,
+  our own 40-line MMCM (frequency synthesis only, LOCKED 16 input clocks after RST falls; checked in iverilog:
+  400/800 edges per us for the LiteDRAM parameters).
+* Checked and fine (not findings): procedural `assign`/`deassign` (`v1`, `v2`: Carcilator matches iverilog; only Verilator
+  5.032 rejects it), `always @(d) q <= #delay d` transport delay (matches iverilog; used by IDELAYE3/ODELAYE3), `$realtime`
+  and real-valued delays in our stand-ins.
+* Frontend warnings worth knowing, not errors: `PINMISSING` for every unconnected unisim port (by design in the
+  generated core), `COMBDLY` ("`<=` in a combinational process is executed as blocking") at BUFGCE.v:325,
+  IDELAYE3.v:738, ODELAYE3.v:635. The latter two carry the programmable delay itself, `tap_out <= #delay_value data_mux`;
+  the transport delay was verified with the small probe above, but check the DQ/DQS tap delays with the real bench.
+
+RUN_DETAIL
+
+## What remains before it can be connected to the DRAM model
+
+1. A DDR4 component shell with the JEDEC pin names (docs/design/ddr4.md DD8, `gen_shell.py`) and a thin adapter to the core's names:
+   `ddram_clk_p/n` = CK_t/CK_c, `ddram_dqs_p/n` = DQS_t/DQS_c, `ddram_dm` = DM_n, `ddram_bg[0]`/`ba[1:0]`, `ddram_{ras,cas,we}_n` = A16/A15/A14
+   (the core drives them as three more plain pins, so with `act_n` low the model must read them as A16:A14, with `act_n`
+   high as RAS_n/CAS_n/WE_n). ALERT_n, PAR, TEN, ZQ and RESET_n polarity checks are on the shell side.
+2. A way to run the init: a testbench CSR driver (option A), ~40 writes for `init_sequence()` plus the leveling loops, or a RISC-V BIOS
+   (option B, needs a toolchain shim: LiteX has no clang path for RISC-V CPUs, so wrapper scripts named
+   `riscv64-unknown-elf-{gcc,ld,objcopy,objdump,gcc-ar}` over clang+mold would be needed; `uv pip install` of
+   `pythondata-cpu-serv`, `-software-picolibc`, `-software-compiler_rt` already works and is pinned below).
+3. Model-side features the calibration needs: write-leveling mode (MR1[7]) with DQ feedback, MPR page 0 reads, DLL reset
+   timing tolerance, and write/read at CL 11 / CWL 9 with BL8. CA parity and CRC are not exercised.
+4. Validate the SERDES stand-ins (read ordering and latency) against an authoritative reference; until then a calibration failure in
+   read leveling is as likely to be the stand-ins as the DRAM model. xsim (if it can run from the `/mnt/ct101` mount with the
+   encrypted models) would be a loopback oracle.
+5. A faster Carcilator path (F3) or a coarser PHY stand-in: a full build takes ~35-40 min wall even after the patches; one
+   calibration run (thousands of CSR writes at 800 MHz) is the next cost to measure.
+
+Pins for the optional CPU variant (not generated here): `pythondata-cpu-serv 111947d7ab652c28642d7ff0a528dae293ca4601`,
+`pythondata-software-picolibc 6a13ccce7c575b32c102dd9dc52178505b81fe39`,
+`pythondata-software-compiler_rt 6eb76609c9627bf26635e57c63fb22cda7115887`.

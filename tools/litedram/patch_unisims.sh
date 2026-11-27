@@ -9,6 +9,9 @@
 #   F3  `specify ... endspecify` blocks (pin-to-pin path delays and, under XIL_TIMING, timing checks): Carcilator's
 #       native codegen turns each into code per instance; stripping them shrinks the generated Rust 5x
 #       (16 x OSERDESE3: 4.8 MB -> 0.95 MB). Cost: the nominal 100 ps CLK=>OQ style path delays are lost.
+#   F5  startup race in BUFGCE_DIV.v: two `always @(trig_attr) begin #1; ...` blocks, the second reads what the first
+#       writes (BUFGCE_DIVIDE_BIN). iverilog runs them in source order, Carcilator and Verilator do not, so the
+#       first/second toggle counts stayed 1 and sys_clk came out undivided. The reader's delay is changed to #2.
 # usage: patch_unisims.sh <src_unisim_dir> <dst_dir>
 set -euo pipefail
 src=$1; dst=$2
@@ -22,4 +25,6 @@ for f in "$src"/*.v; do
     -e "/^[[:space:]]*specify[[:space:]]*\$/,/^[[:space:]]*endspecify/d" \
     "$f" > "$dst/$b"
 done
+perl -0pi -e 's/(always @ \(trig_attr\) begin\s+)#1;(\s+case \(BUFGCE_DIVIDE_BIN\))/$1#2;$2/' "$dst/BUFGCE_DIV.v"
+grep -q "#2;" "$dst/BUFGCE_DIV.v" || { echo "F5 patch did not apply"; exit 1; }
 echo "patched $(ls "$dst" | wc -l) files into $dst"

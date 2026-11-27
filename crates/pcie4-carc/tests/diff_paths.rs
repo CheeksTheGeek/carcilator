@@ -1046,6 +1046,29 @@ fn link_status_registers_report_the_trained_link() {
     assert_eq!([1u32, 2, 4, 8, 16].map(pcie4_carc::cfg::width_code_of), [0, 1, 2, 3, 4]);
 }
 
+/// Link Status 2 after training is the same on both paths: the equalization bits (0x1e) when the link settles at Gen3 or higher,
+/// 0 below (the fast path has no LTSSM; it writes the value the composed path's Recovery.Equalization sets).
+#[test]
+fn link_status2_matches_across_paths() {
+    for (speed, lw) in [(1u32, 1u32), (3, 4)] {
+        let mk = || CoreCfg { link_gen: speed, ..cfg_for(Width::W512, lw) };
+        let want = if speed >= 3 { 0x1e } else { 0 };
+        let mut seen = Vec::new();
+        for path in [Path::Composed, Path::Fast(FastCfg::default())] {
+            let fast = matches!(path, Path::Fast(_));
+            let r = run_prog_cfg(path, "quiet_status", mk(), false, false);
+            assert!(r.pass, "gen{speed} x{lw} fast={fast}: {:#?}", verdict_lines(&r));
+            for what in ["before", "after"] {
+                let (_, _, _, _, ls2) = status_line(&r, "quiet_status", what);
+                assert_eq!(ls2, want, "gen{speed} x{lw} fast={fast} {what}: Link Status 2");
+                seen.push((fast, what, ls2));
+            }
+        }
+        // (composed and fast, before and after: all four values equal)
+        assert!(seen.iter().all(|s| s.2 == seen[0].2), "gen{speed} x{lw}: Link Status 2 differs across paths: {seen:x?}");
+    }
+}
+
 /// A speed change started the way software does it: Target Link Speed in Link Control 2, then 1 in Link Control's Retrain Link bit
 /// (`Host::retrain_via_config`, two configuration writes). Both engines retrain; Link Status then shows the new current speed, the
 /// Link Bandwidth Management Status bit (write 1 to clear), Link Status 2 the equalization bits once a Gen3+ rate was equalized;

@@ -376,6 +376,10 @@ pub async fn endpoint_fast(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) 
     let mut e = Engine::new(port.clone());
     cfgspace::seed(&mut e, &cfg, 0);
     snapshot(&mut e, &mut mail.borrow_mut());
+    // Link Status 2 is written once the link is up (and again after a reset of the configuration space), with the equalization
+    // bits the composed path's LTSSM sets when the link settles at Gen3 or higher (Recovery.Equalization runs there)
+    let eq_done = cfg.negotiated_gen() >= 3;
+    let mut ls2_written = false;
     loop {
         {
             let mut mb = mail.borrow_mut();
@@ -385,6 +389,12 @@ pub async fn endpoint_fast(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) 
                 cfgspace::seed(&mut e, &cfg, mb.dsn);
                 mb.reseeded += 1;
                 mb.dsn_dirty = false;
+                ls2_written = false;
+                dirty = true;
+            }
+            if mb.link_up && !ls2_written {
+                cfgspace::write_link_status2(&mut e, eq_done);
+                ls2_written = true;
                 dirty = true;
             }
             if std::mem::take(&mut mb.dsn_dirty) && cfg.dsn_enabled {

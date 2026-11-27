@@ -184,12 +184,19 @@ pub fn sync_link_status(e: &mut Engine, seen: &mut (u32, bool)) -> bool {
             ls |= LNKSTA_LABS;
         }
         o.bw_events.set(0);
-        let lc2 = e.read_config_space(LINK_CTL2);
-        let ls2 = u32::from(e.get_link_status2()) | if o.eq_complete.get() { LNKSTA2_EQ_DONE } else { 0 };
-        e.write_config_space(LINK_CTL2, lc2 & 0xffff | ls2 << 16);
+        write_link_status2(e, o.eq_complete.get());
     }
     e.write_config_space(LINK_CTL, lc & 0xffff | ls << 16);
     true
+}
+
+/// Link Status 2 (the upper half of Link Control 2) at link-up: the Equalization bits when a Gen3+ rate was equalized (`eq_done`),
+/// and the Retimer bits the engine derives (`Engine::get_link_status2`). The composed path writes it from the LTSSM's
+/// `eq_complete`; the fast path, which has no LTSSM, passes `eq_done` from the settled rate.
+pub fn write_link_status2(e: &mut Engine, eq_done: bool) {
+    let lc2 = e.read_config_space(LINK_CTL2);
+    let ls2 = u32::from(e.get_link_status2()) | if eq_done { LNKSTA2_EQ_DONE } else { 0 };
+    e.write_config_space(LINK_CTL2, lc2 & 0xffff | ls2 << 16);
 }
 
 /// A write of 1 to Link Control's Retrain Link bit: clear it (it reads 0) and return the Target Link Speed of Link Control 2 (0 =

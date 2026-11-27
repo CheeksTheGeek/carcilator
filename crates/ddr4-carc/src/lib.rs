@@ -22,13 +22,16 @@ pub mod image;
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use ddr4::{
-    Bits, CheckMode, Config, Density, Device, Options, PinsIn, PinsOut, Uninit, Width, rules::Violation,
+    Bits, CheckMode, Config, Density, Device, Options, PinsIn, PinsOut, Rule, Uninit, Width, rules::Violation,
 };
 use ddr4::spec::RfcOption;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static LIVE: AtomicU64 = AtomicU64::new(0);
 static TOTAL_VIOLATIONS: AtomicU64 = AtomicU64::new(0);
+static TOTAL_WL_SWEEP: AtomicU64 = AtomicU64::new(0);
+static TOTAL_DET_CRC: AtomicU64 = AtomicU64::new(0);
+static TOTAL_DET_PAR: AtomicU64 = AtomicU64::new(0);
 static TOTAL_EVALS: AtomicU64 = AtomicU64::new(0);
 static TOTAL_DEV_EVALS: AtomicU64 = AtomicU64::new(0);
 
@@ -53,16 +56,20 @@ struct InPorts {
     dqs_t: usize,
     dqs_c: usize,
     dm_n: usize,
+    alert_n: usize,
+    temp_c: usize,
 }
 
 /// The outputs are packed into two two-state ports (every output of a foreign module costs a BitVec allocation and clone
 /// per evaluation in the generated model, so ten output ports were the largest cost of this crate):
 /// `po` = { dm_oe[1:0], dm_unk[1:0], dm_val[1:0], dqs_oe[1:0], dqs_c_unk[1:0], dqs_c_val[1:0], dqs_t_unk[1:0], dqs_t_val[1:0],
 ///          dq_oe[15:0], dq_unk[15:0], dq_val[15:0] } (64 bits, dq_val in bits 15:0),
-/// `po1` = { tdqs_oe, alert_oe, alert_unk, alert_val }.
+/// `po1` = { rtt_tdqs[15:0], tdqs_oe, alert_oe, alert_unk, alert_val } (20 bits),
+/// `po2` = { rtt_dqs[1], rtt_dqs[0], rtt_dq[1], rtt_dq[0] } (16 bits each, ohms per byte lane, 0 = Hi-Z).
 struct OutPorts {
     po: usize,
     po1: usize,
+    po2: usize,
 }
 
 /// One DDR4 component.
@@ -85,6 +92,11 @@ pub struct Ddr4Device {
     clock_checked: bool,
     prev_ck: Option<bool>,
     violations: u64,
+    /// tWLS / tWLH reports: a write-leveling DQS sweep crosses the CK edge by design (JESD79-4C 4.7); counted apart.
+    wl_sweep: u64,
+    det_crc: u64,
+    det_par: u64,
+    temp_c: Option<i64>,
     printed: u64,
     evals: u64,
     dev_evals: u64,
@@ -180,6 +192,9 @@ impl Foreign for Ddr4Device {
         let cfg = Config::with_options(width, density, &grade, tck_ps, o)
             .unwrap_or_else(|e| panic!("ddr4: {inst}: {e}"));
         let mut dev = Device::new(cfg);
+        // the whole feature set (re-timers first: CAL, gear-down; then CRC/parity/MPR/WL/VrefDQ/PDA/ODT; then MPSM, CT, PPR,
+        // DLL off, frequency change, temperature, read preamble training, equalization, TDQS)
+        ddr4::features::install(&mut dev);
         if let Some(a) = init.plusarg("DDR4_LOAD=") {
             let p = image_path(a, &inst);
             image::load(dev.memory_mut(), &p, width.dq_bits())
@@ -206,10 +221,13 @@ impl Foreign for Ddr4Device {
                 dqs_t: idx_in(init, "dqs_t"),
                 dqs_c: idx_in(init, "dqs_c"),
                 dm_n: idx_in(init, "dm_n"),
+                alert_n: idx_in(init, "alert_n"),
+                temp_c: idx_in(init, "temp_c"),
             },
             o: OutPorts {
                 po: idx_out(init, "po"),
                 po1: idx_out(init, "po1"),
+                po2: idx_out(init, "po2"),
             },
             unit_fs: init.param_int("TIME_UNIT_FS").unwrap_or(1000).max(1) as u64,
             tck_ps: tck_ps as u64,
@@ -224,6 +242,10 @@ impl Foreign for Ddr4Device {
             clock_checked: false,
             prev_ck: None,
             violations: 0,
+            wl_sweep: 0,
+            det_crc: 0,
+            det_par: 0,
+            temp_c: None,
             printed: 0,
             evals: 0,
             dev_evals: 0,
@@ -252,7 +274,20 @@ impl Foreign for Ddr4Device {
             dqs_t: plane0(io, i.dqs_t),
             dqs_c: plane0(io, i.dqs_c),
             dm_n: plane0(io, i.dm_n),
+            // the ALERT_n net is pulled up: undriven (Z) reads 1
+            alert_n: {
+                let b = plane0(io, i.alert_n);
+                if b.unk & 1 == 1 { Bits::known(1) } else { b }
+            },
         };
+        // simulation-control input: the case temperature in degrees C (changes are applied at once)
+        let tin = io.input(self.i.temp_c);
+        let tv = tin.val_plane().first().copied().unwrap_or(25) as i64;
+        let tunk = tin.unk_plane().first().copied().unwrap_or(0);
+        if tunk == 0 && tv != 255 && self.temp_c != Some(tv) {
+            self.temp_c = Some(tv);
+            self.dev.set_temperature_c(tv as i32);
+        }
         if self.last_in.as_ref() == Some(&pins)
             && let Some(out) = self.last_out
         {
@@ -306,13 +341,30 @@ impl Foreign for Ddr4Device {
 impl Ddr4Device {
     fn report(&mut self, io: &mut Io<'_>, vs: &[Violation]) {
         for v in vs {
+            if matches!(v.rule, Rule::tWLS | Rule::tWLH) {
+                self.wl_sweep += 1;
+                continue;
+            }
+            // errors the DRAM is SUPPOSED to detect when a test injects them (a CRC mismatch on a write, a CA parity error): counted
+            // apart and compared by the gate with the number of errors the directed tests injected
+            if matches!(v.rule, Rule::crc_error | Rule::ca_parity_error) {
+                if v.rule == Rule::crc_error {
+                    self.det_crc += 1;
+                } else {
+                    self.det_par += 1;
+                }
+                continue;
+            }
             self.violations += 1;
             if !self.quiet && self.printed < PRINT_LIMIT {
                 self.printed += 1;
                 io.print(&format!("DDR4 VIOLATION [{}] {}\n", self.name, v));
             }
         }
-        if self.strict && let Some(v) = self.dev.fatal() {
+        if self.strict
+            && let Some(v) = self.dev.fatal()
+            && !matches!(v.rule, Rule::tWLS | Rule::tWLH | Rule::crc_error | Rule::ca_parity_error)
+        {
             io.fatal(&format!("DDR4 FATAL [{}] (+DDR4_STRICT) {}", self.name, v));
         }
     }
@@ -335,9 +387,14 @@ impl Ddr4Device {
             | dmu << 60
             | (out.dm_oe as u64 & 3) << 62;
         let (av, au) = w(out.alert_n, 1);
-        let po1 = av | au << 1 | (out.alert_oe as u64) << 2 | (out.tdqs_oe as u64) << 3;
+        let po1 = av | au << 1 | (out.alert_oe as u64) << 2 | (out.tdqs_oe as u64) << 3 | (out.rtt_tdqs as u64) << 4;
+        let po2 = out.rtt_dq[0] as u64
+            | (out.rtt_dq[1] as u64) << 16
+            | (out.rtt_dqs[0] as u64) << 32
+            | (out.rtt_dqs[1] as u64) << 48;
         io.set_output(self.o.po, po);
         io.set_output(self.o.po1, po1);
+        io.set_output(self.o.po2, po2);
         self.last_out = Some(*out);
     }
 }
@@ -354,6 +411,9 @@ impl Drop for Ddr4Device {
             eprintln!("DDR4 [{}] +DDR4_DUMP {p}: {e}", self.name);
         }
         TOTAL_VIOLATIONS.fetch_add(self.violations, Ordering::SeqCst);
+        TOTAL_WL_SWEEP.fetch_add(self.wl_sweep, Ordering::SeqCst);
+        TOTAL_DET_CRC.fetch_add(self.det_crc, Ordering::SeqCst);
+        TOTAL_DET_PAR.fetch_add(self.det_par, Ordering::SeqCst);
         TOTAL_EVALS.fetch_add(self.evals, Ordering::SeqCst);
         TOTAL_DEV_EVALS.fetch_add(self.dev_evals, Ordering::SeqCst);
         if self.stats {
@@ -370,6 +430,8 @@ impl Drop for Ddr4Device {
                     TOTAL_DEV_EVALS.load(Ordering::SeqCst)
                 );
             }
+            println!("DDR4 DEVICE-DETECTED: CRC(error) {} PARITY(error) {}", TOTAL_DET_CRC.load(Ordering::SeqCst), TOTAL_DET_PAR.load(Ordering::SeqCst));
+            println!("DDR4 WL-SWEEP-EDGES: {} (tWLS/tWLH inside the DQS delay sweeps of write leveling, not violations)", TOTAL_WL_SWEEP.load(Ordering::SeqCst));
             println!("DDR4 VIOLATIONS: {}", TOTAL_VIOLATIONS.load(Ordering::SeqCst));
         }
     }

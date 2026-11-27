@@ -65,17 +65,23 @@ module ddr4_ref_ctrl #(
   localparam int POOL = 64;
   localparam int NEVER = -100000;
 
-  // timing in effect (negative test: one rule one clock short)
-  localparam int T_RCD  = P_TRCD  - (NEG == 1 ? 1 : 0);
-  localparam int T_RP   = P_TRP   - (NEG == 2 ? 1 : 0);
-  localparam int T_RAS  = P_TRAS  - (NEG == 3 ? 1 : 0);
-  localparam int T_RRDL = P_TRRD_L - (NEG == 4 ? 1 : 0);
-  localparam int T_CCDL = P_TCCD_L - (NEG == 5 ? 1 : 0);
-  localparam int T_WTRL = P_TWTR_L - (NEG == 6 ? 1 : 0);
-  localparam int T_RFC  = P_TRFC  - (NEG == 7 ? 1 : 0);
-  localparam int T_FAW  = P_TFAW  - (NEG == 8 ? 1 : 0);
-  localparam int T_WR   = P_TWR   - (NEG == 9 ? 1 : 0);
-  localparam int T_RTP  = P_TRTP  - (NEG == 10 ? 1 : 0);
+  // timing in effect (negative test: one rule one clock short); NEG is the parameter or the run-time plusarg +NEG=<n> (1..10)
+  int neg = NEG;
+  int T_RCD, T_RP, T_RAS, T_RRDL, T_CCDL, T_WTRL, T_RFC, T_FAW, T_WR, T_RTP;
+  initial begin
+    int v;
+    if ($value$plusargs("NEG=%d", v)) neg = v;
+    T_RCD  = P_TRCD  - (neg == 1 ? 1 : 0);
+    T_RP   = P_TRP   - (neg == 2 ? 1 : 0);
+    T_RAS  = P_TRAS  - (neg == 3 ? 1 : 0);
+    T_RRDL = P_TRRD_L - (neg == 4 ? 1 : 0);
+    T_CCDL = P_TCCD_L - (neg == 5 ? 1 : 0);
+    T_WTRL = P_TWTR_L - (neg == 6 ? 1 : 0);
+    T_RFC  = P_TRFC  - (neg == 7 ? 1 : 0);
+    T_FAW  = P_TFAW  - (neg == 8 ? 1 : 0);
+    T_WR   = P_TWR   - (neg == 9 ? 1 : 0);
+    T_RTP  = P_TRTP  - (neg == 10 ? 1 : 0);
+  end
 
   localparam int RST_CYC = (RESET_PS + P_TCK_PS - 1) / P_TCK_PS + 8;
   localparam int CKE_CYC = (CKE_PS + P_TCK_PS - 1) / P_TCK_PS + 8;

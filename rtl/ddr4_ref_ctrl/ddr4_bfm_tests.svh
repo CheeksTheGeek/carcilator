@@ -270,11 +270,13 @@
     int ncap, n0, n2;
     int best_len, best_lo, len, lo;
     logic [7:0] pg0 [0:3];
+    logic [7:0] ex_tab [0:1][0:7];          // expected lane byte per format (0 serial, 1 staggered) and UI
     begin_test(4, "read_capture_training");
     mr_defaults();
     fresh(1);
     step = tck / NS;
     pg0[0] = 8'h55; pg0[1] = 8'h33; pg0[2] = 8'h0f; pg0[3] = 8'h00;
+    for (int i = 0; i < 8; i++) begin ex_tab[0][i] = mpr_exp(0, 0, i, pg0); ex_tab[1][i] = mpr_exp(2, 0, i, pg0); end
     // MPR page 0, location 0 in two formats: serial (0x55: UI0..7 = 0 1 0 1 0 1 0 1 on every DQ) and staggered (DQ0..3 = MPR0..MPR3,
     // repeated on DQ4..7): a delay passes only when every beat of every DQ of the lane is right in both formats
     for (int fmt = 0; fmt <= 2; fmt += 2) begin
@@ -285,7 +287,7 @@
         for (int l = 0; l < 8; l++) begin
           bit good;
           good = (cap_n[l] == 8);
-          for (int i = 0; i < 8; i++) good = good && (cap_q[l][i] === mpr_exp(fmt, 0, i, pg0));
+          for (int i = 0; i < 8; i++) if (cap_q[l][i] !== ex_tab[fmt / 2][i]) good = 0;
           if (fmt == 0) ok0[l][s] = good; else ok2[l][s] = good;
         end
       end

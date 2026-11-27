@@ -603,10 +603,12 @@ module ddr4_bfm #(
 
   // ------------------------------------------------------------------ test bodies (see the end of the file)
   int tmask = -1;
+  bit dbg = 0;                         // +DBG: extra trace lines of the tests
   int neg = 0;                         // +NEG=<n>, n >= 11: one deliberate violation of the rule of feature test n (see ddr4_bfm_tests*.svh)
   initial begin
     if (!$value$plusargs("TESTMASK=%h", tmask)) tmask = -1;
     if (!$value$plusargs("NEG=%d", neg)) neg = 0;
+    dbg = $test$plusargs("DBG");
   end
 `include "ddr4_bfm_tests.svh"
 

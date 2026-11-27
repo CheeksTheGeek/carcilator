@@ -283,6 +283,8 @@ pub struct Timings {
     /// One entry per parameter name present in the column (variant-selected: page size, density, tRFC option,
     /// temperature).
     pub params: Vec<Param>,
+    /// Name -> index into `params` (first match), so `param(name)` is a hash lookup instead of a scan of the ~1100 rows.
+    index: std::collections::HashMap<&'static str, usize>,
 }
 
 fn variant_ok(v: Variant, cfg: &Config) -> bool {
@@ -327,6 +329,7 @@ impl Timings {
             core: Core::default(),
             hot: Hot::default(),
             params: Vec::new(),
+            index: std::collections::HashMap::new(),
         };
         for r in &rows {
             t.params.push(Param {
@@ -335,6 +338,9 @@ impl Timings {
                 max: Value::Missing(Missing::NoLimit),
                 row: r,
             });
+        }
+        for (i, p) in t.params.iter().enumerate() {
+            t.index.entry(p.name).or_insert(i);
         }
         // Two passes: plain values first, then formulas that reference other rows.
         for pass in 0..3 {
@@ -502,7 +508,7 @@ impl Timings {
 
     /// The parameter named `name` (as printed, e.g. "tRRD_S", "tRFC1(min)").
     pub fn param(&self, name: &str) -> Option<&Param> {
-        self.params.iter().find(|p| p.name == name)
+        self.index.get(name).map(|&i| &self.params[i])
     }
 
     /// The minimum of a time parameter; panics when the row is absent or not a time (a table bug caught by the KATs).

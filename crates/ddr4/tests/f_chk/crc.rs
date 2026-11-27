@@ -68,6 +68,15 @@ pub fn cases() -> Vec<FCase> {
         h.des(40);
         h
     });
+    // The CRC of the received data against the received CRC (UI8): one flipped bit is an error.
+    case!(Rule::crc_error, &[], |bad| {
+        let mut h = crc_h(Width::X8, false, false, "DDR4-2400R");
+        h.open(0, 0, 1);
+        let dq = data8(Width::X8, 1);
+        crc_write(&mut h, false, false, &dq, &[], |f| f[8].0 ^= bad as u32);
+        h.des_x(40);
+        h
+    });
     case!(Rule::tWTR_S_CRC_DM, &[], |bad| twtr(
         Rule::tWTR_S_CRC_DM,
         "tWTR_S_CRC_DM",

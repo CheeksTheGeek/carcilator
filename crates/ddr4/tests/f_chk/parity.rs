@@ -33,6 +33,13 @@ pub fn cases() -> Vec<FCase> {
             v.push(($rule, $shadow, Box::new($f)));
         };
     }
+    case!(Rule::ca_parity_error, &[], |bad| {
+        let mut h = par_h("DDR4-2400R");
+        let ex = if bad { Ex::bad_par() } else { Ex::default() };
+        h.tick_ex(Cmd::Act { bg: 0, ba: 0, row: 9 }, ex);
+        h.des_x(300);
+        h
+    });
     // Persistent mode: the controller must send DES within tPAR_ALERT_RSP of ALERT_n going low (commands in the window
     // are ignored; the errant frame itself is the expected parity error and is cleared).
     case!(Rule::tPAR_ALERT_RSP, &[], |bad| {

@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 
 #[path = "f_chk/crc.rs"]
 mod crc;
+#[path = "f_chk/mpr.rs"]
+mod mpr;
 #[path = "f_chk/parity.rs"]
 mod parity;
 
@@ -19,12 +21,21 @@ fn all_cases() -> Vec<FCase> {
     let mut v = Vec::new();
     v.extend(crc::cases());
     v.extend(parity::cases());
+    v.extend(mpr::cases());
     v
 }
 
-/// PL-extended forms of core rules (tMRD_PAR, tMOD_PAR, tXP_PAR): same harness, reported under the core rule.
+/// Extended forms of core rules (tMRD_PAR, tMOD_PAR, tXP_PAR, tCCD_L between MPR reads of pages 1-3): same harness,
+/// reported under the core rule.
 fn extended_cases() -> Vec<FCase> {
-    parity::extended_cases()
+    let mut v = parity::extended_cases();
+    v.extend(mpr::extended_cases());
+    v
+}
+
+#[test]
+fn mpr_page0_reads_at_tccd_s_are_clean() {
+    mpr::page0_tccd_s_is_clean().assert_clean();
 }
 
 /// Feature-owned rules produced by the device and the test (file::function) that checks the waveform at its limits.
@@ -65,6 +76,11 @@ fn implemented() -> BTreeSet<Rule> {
         tPAR_ALERT_RSP,
         tCKESR_PAR,
         tCKSRE_PAR,
+        tMPRR,
+        tWR_MPR,
+        mpr_usage,
+        crc_error,
+        ca_parity_error,
     ])
 }
 

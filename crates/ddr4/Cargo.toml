@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "ddr4"
+description = "JESD79-4C DDR4 SDRAM device model at the pins: event-driven pin interface, command decode, bank/rank state, mode registers, data path, memory and the full timing checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]

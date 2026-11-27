@@ -4,16 +4,20 @@
 // Probe runs the whole test: PIO over BAR0 RAM, then DMA runs of several lengths and source offsets, each completing via an
 // interrupt: MSI (default), MSI-X (msix=1: four vectors, each run raises another) or legacy INTx (intx=1). Optional parts:
 // flr=1 runs the whole test a second time after a function-level reset of the device (pci_reset_function: Device Control
-// bit 15) and checks that the reset cleared the registers; big_kib=N adds DMAs of 32 KiB until N KiB were moved. Prints
+// bit 15) and checks that the reset cleared the registers; big_kib=N adds DMAs of 32 KiB until N KiB were moved. With msix=1 a
+// vector masked by the guest (disable_irq) keeps its message pending (the PBA bit, read back from BAR0) until it is unmasked; with
+// intx=1 the Command register's Interrupt Disable bit keeps the asserted line from interrupting until it is cleared. Prints
 // exactly one result line:
 //   GUEST: PASS (carc_ref_drv: <n> checks, <m> MSIs)
 //   GUEST: FAIL (<reason>)
 #include <linux/completion.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
+#include <linux/irq.h>
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/pci.h>
+#include <linux/delay.h>
 #include <linux/slab.h>
 
 MODULE_LICENSE("GPL");
@@ -97,6 +101,162 @@ static irqreturn_t ref_isr_vec(int irq, void *data)
 }
 
 #define FAIL(...) do { snprintf(reason, sizeof(reason), __VA_ARGS__); return -EIO; } while (0)
+
+/* One 64-byte DMA run raising `ctl` (IRQ_CTRL), not waiting for the interrupt: the caller polls STATUS for DONE. */
+static int dma_start(struct drv *d, u32 ctl, u8 **buf, dma_addr_t *bus)
+{
+	struct device *dev = &d->pdev->dev;
+	u32 i;
+
+	*buf = dma_alloc_coherent(dev, 128, bus, GFP_KERNEL);
+	if (!*buf)
+		FAIL("dma_alloc_coherent(128)");
+	memset(*buf, 0, 128);
+	for (i = 0; i < 64; i++)
+		(*buf)[i] = (u8)(i * 3 + 7);
+	iowrite32(ST_DONE | ST_ERROR, d->bar + REG_STATUS);
+	iowrite32(ctl, d->bar + REG_IRQCTL);
+	iowrite32(lower_32_bits(*bus), d->bar + REG_SRC_LO);
+	iowrite32(upper_32_bits(*bus), d->bar + REG_SRC_HI);
+	iowrite32(64, d->bar + REG_LEN);
+	iowrite32(0x100, d->bar + REG_DST);
+	reinit_completion(&d->done);
+	iowrite32(1, d->bar + REG_CTRL);
+	return 0;
+}
+
+static int dma_wait_done(struct drv *d)
+{
+	int tries;
+
+	for (tries = 0; tries < dma_timeout_s * 100; tries++) {
+		u32 st = ioread32(d->bar + REG_STATUS);
+
+		if (st & ST_ERROR)
+			FAIL("DMA status %#x", st);
+		if (st & ST_DONE)
+			return 0;
+		msleep(10);
+	}
+	FAIL("DMA never completed (status %#x)", ioread32(d->bar + REG_STATUS));
+}
+
+/*
+ * MSI-X PBA: mask vector 0 in the guest, run a DMA that raises it: the endpoint's message reaches the (virtual) MSI-X table,
+ * finds the vector masked, and stays pending: PBA bit 0 reads 1 from BAR0 and no interrupt arrives; unmasking delivers it
+ * and the bit clears. (Behind QEMU the table and the PBA the guest sees are QEMU's emulation; the endpoint's own PBA is checked by
+ * the msix_pba host program and rtl/pcie4_ref_ep/tb.)
+ */
+static int pba_test(struct drv *d)
+{
+	int pos = pci_find_capability(d->pdev, PCI_CAP_ID_MSIX), irq0 = pci_irq_vector(d->pdev, 0);
+	u32 pw, pb;
+	dma_addr_t bus;
+	u8 *buf = NULL;
+	int ret;
+
+	if (!pos)
+		FAIL("no MSI-X capability");
+	pci_read_config_dword(d->pdev, pos + PCI_MSIX_PBA, &pw);
+	if ((pw & PCI_MSIX_PBA_BIR) != 0)
+		FAIL("PBA is in BAR%u, want BAR0", pw & PCI_MSIX_PBA_BIR);
+	pw &= ~PCI_MSIX_PBA_BIR;
+	pb = ioread32(d->bar + pw);
+	if (pb)
+		FAIL("PBA = %#x before the test, want 0", pb);
+	/* (a plain disable_irq() is lazy: the mask bit of the table is only written when the vector fires; UNLAZY masks it now) */
+	irq_set_status_flags(irq0, IRQ_DISABLE_UNLAZY);
+	disable_irq(irq0);
+	ret = dma_start(d, 1 | 0 << 8, &buf, &bus);
+	if (ret)
+		goto out;
+	ret = dma_wait_done(d);
+	if (ret)
+		goto out;
+	msleep(500);
+	if (completion_done(&d->done)) {
+		snprintf(reason, sizeof(reason), "MSI-X vector 0 interrupted while masked");
+		ret = -EIO;
+		goto out;
+	}
+	pb = ioread32(d->bar + pw);
+	if (!(pb & 1)) {
+		snprintf(reason, sizeof(reason), "PBA = %#x with vector 0 masked and its message sent, want bit 0 set", pb);
+		ret = -EIO;
+		goto out;
+	}
+	d->checks++;
+	enable_irq(irq0);
+	if (!wait_for_completion_timeout(&d->done, dma_timeout_s * HZ)) {
+		snprintf(reason, sizeof(reason), "no MSI-X interrupt after the unmask (PBA %#x)", ioread32(d->bar + pw));
+		ret = -EIO;
+		goto out_unmasked;
+	}
+	msleep(100);
+	pb = ioread32(d->bar + pw);
+	if (pb & 1) {
+		snprintf(reason, sizeof(reason), "PBA = %#x after the pending message was delivered, want bit 0 clear", pb);
+		ret = -EIO;
+	}
+	d->checks++;
+	goto out_unmasked;
+out:
+	enable_irq(irq0);
+out_unmasked:
+	irq_clear_status_flags(irq0, IRQ_DISABLE_UNLAZY);
+	iowrite32(ST_DONE | ST_ERROR, d->bar + REG_STATUS);
+	if (buf)
+		dma_free_coherent(&d->pdev->dev, 128, buf, bus);
+	return ret;
+}
+
+/*
+ * INTx Disable: with the Command register's Interrupt Disable bit set the asserted INTA line must not interrupt; clearing the bit
+ * delivers it (the endpoint keeps the line asserted until IRQ_STATUS is acknowledged).
+ */
+static int intx_dis_test(struct drv *d)
+{
+	u16 cmd;
+	dma_addr_t bus;
+	u8 *buf = NULL;
+	int ret;
+
+	pci_read_config_word(d->pdev, PCI_COMMAND, &cmd);
+	pci_write_config_word(d->pdev, PCI_COMMAND, cmd | PCI_COMMAND_INTX_DISABLE);
+	ret = dma_start(d, 2, &buf, &bus);
+	if (ret)
+		goto out;
+	ret = dma_wait_done(d);
+	if (ret)
+		goto out;
+	msleep(500);
+	if (completion_done(&d->done)) {
+		snprintf(reason, sizeof(reason), "INTx interrupted with Interrupt Disable set");
+		ret = -EIO;
+		goto out;
+	}
+	if (!(ioread32(d->bar + REG_IRQST) & 1)) {
+		snprintf(reason, sizeof(reason), "IRQ_STATUS clear: the endpoint did not raise INTA");
+		ret = -EIO;
+		goto out;
+	}
+	d->checks++;
+	pci_write_config_word(d->pdev, PCI_COMMAND, cmd & ~PCI_COMMAND_INTX_DISABLE);
+	if (!wait_for_completion_timeout(&d->done, dma_timeout_s * HZ)) {
+		snprintf(reason, sizeof(reason), "no INTx interrupt after Interrupt Disable was cleared");
+		ret = -EIO;
+		goto out;
+	}
+	d->checks++;
+	goto out_free;
+out:
+	pci_write_config_word(d->pdev, PCI_COMMAND, cmd & ~PCI_COMMAND_INTX_DISABLE);
+out_free:
+	iowrite32(ST_DONE | ST_ERROR, d->bar + REG_STATUS);
+	if (buf)
+		dma_free_coherent(&d->pdev->dev, 128, buf, bus);
+	return ret;
+}
 
 static u32 pio_pat(u32 o)
 {
@@ -310,7 +470,7 @@ static int flr_test(struct drv *d)
 static int ref_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	struct drv *d;
-	int ret, nv, i, run = 0, want = RUN_MSIS;
+	int ret, nv, i, run = 0, want = RUN_MSIS, extra = 0;
 	unsigned int flags = intx ? PCI_IRQ_INTX : msix ? PCI_IRQ_MSIX : PCI_IRQ_MSI;
 	unsigned int sx = 0;
 
@@ -368,6 +528,18 @@ static int ref_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	ret = run_tests(d, &run);
 	if (ret)
 		goto fail_irq;
+	if (msix) {
+		ret = pba_test(d);
+		if (ret)
+			goto fail_irq;
+		extra++;
+	}
+	if (intx) {
+		ret = intx_dis_test(d);
+		if (ret)
+			goto fail_irq;
+		extra++;
+	}
 	if (flr) {
 		ret = flr_test(d);
 		if (ret)
@@ -388,6 +560,7 @@ static int ref_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 			goto fail_irq;
 		want++;
 	}
+	want += extra;
 	if (atomic_read(&d->msis) != want) {
 		snprintf(reason, sizeof(reason), "interrupt count %d, want %d", atomic_read(&d->msis), want);
 		ret = -EIO;

@@ -4,7 +4,8 @@
 use crate::host::Host;
 
 /// Every program name.
-pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq"];
+pub const NAMES: &[&str] =
+    &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq", "retrain_cfg", "quiet_status"];
 
 /// A host program registered by another crate (the xdma shell's programs): the boxed future borrows the host.
 pub type ExtraFn = for<'a> fn(&'a mut Host) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + 'a>>;
@@ -42,6 +43,8 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "vfio_user" => crate::vfio::run(h).await,
         "retrain" => retrain(h).await,
         "retrain_seq" => retrain_seq(h).await,
+        "retrain_cfg" => retrain_cfg(h).await,
+        "quiet_status" => quiet_status(h).await,
         _ => Err(format!("no host program '{name}' (known: {})", NAMES.join(", "))),
     }
 }
@@ -184,6 +187,114 @@ async fn retrain_seq(h: &mut Host) -> Result<(), String> {
     Ok(())
 }
 
+/// Link Status and Link Status 2 of the PCI Express capability as software reads them: `(speed, width, LBMS, LABS, link training,
+/// Link Status 2)`, and the line the program prints for it (`PCIE4: <program>: <what> link status gen=.. width=.. lbms=.. labs=..
+/// training=.. ls2=..`).
+async fn read_link_status(h: &mut Host, prog: &str, what: &str) -> Result<(u32, u32, bool, bool), String> {
+    use crate::cfgspace::{LINK_CTL, LINK_CTL2};
+    let lc = h.cfg_read(LINK_CTL).await?;
+    let lc2 = h.cfg_read(LINK_CTL2).await?;
+    let (speed, width, training) = (lc >> 16 & 0xf, lc >> 20 & 0x3f, lc >> 27 & 1 != 0);
+    let (lbms, labs) = (lc >> 30 & 1 != 0, lc >> 31 & 1 != 0);
+    h.print(&format!(
+        "PCIE4: {prog}: {what} link status gen={speed} width={width} lbms={} labs={} training={} ls2={:04x}",
+        u8::from(lbms),
+        u8::from(labs),
+        u8::from(training),
+        lc2 >> 16
+    ));
+    Ok((speed, width, lbms, labs))
+}
+
+/// Clear Link Bandwidth Management Status and Link Autonomous Bandwidth Status by writing 1 to them (write-1-to-clear), the way
+/// software acknowledges them, and check both read back 0 and a write of 0 leaves them alone.
+async fn clear_link_status_bits(h: &mut Host) -> Result<(), String> {
+    use crate::cfgspace::LINK_CTL;
+    let lc = h.cfg_read(LINK_CTL).await?;
+    // a write of 0 to the status bits changes nothing
+    h.cfg_write(LINK_CTL, lc & 0xffff, 0xf).await?;
+    let same = h.cfg_read(LINK_CTL).await?;
+    h.check(same >> 30 == lc >> 30, "a write of 0 to the write-1-to-clear status bits leaves them set");
+    h.cfg_write(LINK_CTL, lc & 0xffff | 0xc000_0000, 0xf).await?;
+    let now = h.cfg_read(LINK_CTL).await?;
+    h.check(now >> 30 == 0, &format!("write 1 to clear: Link Status bits 15:14 read {:#x}", now >> 30));
+    h.check(now & 0x3fff_ffff == same & 0x3fff_ffff, "the rest of Link Control / Link Status is unchanged by the clear");
+    Ok(())
+}
+
+/// Speed changes started through the PCI Express capability: enumerate, BAR0 traffic, then for each generation of
+/// `+PCIE4_RETRAIN_SEQ` (`Host::retrain_via_config`: Target Link Speed in Link Control 2, then Retrain Link in Link Control) the
+/// change, the same traffic, and a print of Link Status (current speed, width, the Link Bandwidth Management / Autonomous Bandwidth
+/// bits, Link Status 2), whose write-1-to-clear bits are then cleared and checked.
+async fn retrain_cfg(h: &mut Host) -> Result<(), String> {
+    let seq = crate::host::retrain_seq();
+    if seq.is_empty() {
+        return Err("the retrain_cfg program needs +PCIE4_RETRAIN_SEQ=<generations 1..8, comma separated>".into());
+    }
+    let en = h.enumerate().await?;
+    let (base, size) = en.bars[0];
+    if size < 0x1000 * (seq.len() as u64 + 2) || en.bar_is_io[0] {
+        return Err("BAR0 is not a memory BAR of at least 4 KB per stage".into());
+    }
+    for stage in 0..=seq.len() {
+        if stage > 0 {
+            h.retrain_via_config(seq[stage - 1]).await?;
+            h.idle(2000).await;
+        }
+        for (k, len) in [4usize, 64, 1024].into_iter().enumerate() {
+            let data = pattern(stage as u64 * 100 + k as u64 + 1, len);
+            let off = base + 0x100 * (k as u64 + 1) + 0x1000 * stage as u64;
+            h.mem_write(off, &data).await?;
+            let got = h.mem_read(off, len).await?;
+            h.check(got == data, &format!("{len} bytes at stage {stage}: read back differs"));
+        }
+        read_link_status(h, "retrain_cfg", &format!("stage {stage}")).await?;
+        clear_link_status_bits(h).await?;
+    }
+    h.print(&format!("PCIE4: retrain_cfg: link retrained through Link Control to generations {seq:?}, traffic and Link Status checked at every stage"));
+    Ok(())
+}
+
+/// (`host::set_quiet_disable` sets Hardware Autonomous Speed / Width Disable first.) For changes the endpoint asks for on its own (`Core::request_autonomous_change` / `request_autonomous_width`, driven by the
+/// harness when it sees the "PCIE4: quiet" line): enumerate, traffic, Link Status, a long quiet period for the change, traffic again
+/// and Link Status again (with the bits that report the change), then the write-1-to-clear check.
+async fn quiet_status(h: &mut Host) -> Result<(), String> {
+    let en = h.enumerate().await?;
+    let (base, size) = en.bars[0];
+    if size < 0x4000 || en.bar_is_io[0] {
+        return Err("BAR0 is not a memory BAR of at least 16 KB".into());
+    }
+    let (no_speed, no_width) = crate::host::quiet_disable();
+    if no_speed {
+        let v = h.cfg_read(crate::cfgspace::LINK_CTL2).await?;
+        h.cfg_write(crate::cfgspace::LINK_CTL2, v & 0xffff | crate::cfgspace::LINKCTL2_HASD, 0x3).await?;
+    }
+    if no_width {
+        let v = h.cfg_read(crate::cfgspace::LINK_CTL).await?;
+        h.cfg_write(crate::cfgspace::LINK_CTL, v & 0xffff | crate::cfgspace::LINKCTL_HAWD, 0x3).await?;
+    }
+    for (phase, seed) in [("before", 1u64), ("after", 2)] {
+        if phase == "after" {
+            h.idle(400_000).await;
+        }
+        for (k, len) in [4usize, 64, 1024].into_iter().enumerate() {
+            let data = pattern(seed * 100 + k as u64, len);
+            let off = base + 0x100 * (k as u64 + 1) + 0x1000 * (seed - 1);
+            h.mem_write(off, &data).await?;
+            let got = h.mem_read(off, len).await?;
+            h.check(got == data, &format!("{len} bytes {phase} the change: read back differs"));
+        }
+        read_link_status(h, "quiet_status", phase).await?;
+        if phase == "before" {
+            h.print("PCIE4: quiet");
+        } else {
+            clear_link_status_bits(h).await?;
+        }
+    }
+    h.print("PCIE4: quiet_status: traffic and Link Status checked before and after");
+    Ok(())
+}
+
 /// Enumerate only (identification, BARs, MSI).
 async fn enum_only(h: &mut Host) -> Result<(), String> {
     let en = h.enumerate().await?;
@@ -233,10 +344,10 @@ async fn pio_smoke(h: &mut Host) -> Result<(), String> {
     let got = h.mem_read(base, size).await?;
     let mut bad = 0usize;
     for (i, s) in shadow.iter().enumerate() {
-        if let Some(b) = s {
-            if got[i] != *b {
-                bad += 1;
-            }
+        if let Some(b) = s
+            && got[i] != *b
+        {
+            bad += 1;
         }
     }
     h.check(bad == 0, &format!("full-BAR readback: {bad} byte(s) differ from the shadow"));

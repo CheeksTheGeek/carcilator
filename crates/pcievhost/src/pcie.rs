@@ -2504,6 +2504,12 @@ impl Engine {
                     self.usrconf.ts2_retimer_present,
                     self.usrconf.ts2_two_retimers,
                 );
+                // CONFIG_TL_LANE_REVERSAL: the upstream port's Lanenum.Wait reflects the lane numbers it received
+                let sym = if self.usrconf.lane_reversal != 0 && sequence == TS_LANE_NUM_SEQ && lane_num != PAD_I && modts_sym.is_none() && self.ltssm_x.tx_lane_map[l] >= 0 {
+                    self.ltssm_x.tx_lane_map[l] as PktData
+                } else {
+                    sym
+                };
                 self.pcie_x.ts_link_out[sequence][l] = sym;
 
                 let code = crate::codec::encode(
@@ -2984,6 +2990,11 @@ impl Engine {
                 self.usrconf.negotiate_width = b(value != 0);
                 self.codec.lane0_only_ts_track = value != 0;
             }
+            crate::link_opts::CONFIG_TL_LANE_REVERSAL => self.usrconf.lane_reversal = b(value != 0),
+            crate::link_opts::CONFIG_TL_X12 => self.usrconf.x12 = b(value != 0),
+            crate::link_opts::CONFIG_TL_SPEED_EI => self.usrconf.speed_ei = b(value != 0),
+            crate::link_opts::CONFIG_TL_AUTONOMOUS => self.usrconf.autonomous = value,
+            crate::link_opts::CONFIG_TL_FAIL_RATE => self.usrconf.fail_rate = value,
 
             CONFIG_ENABLE_SKIPS | CONFIG_DISABLE_SKIPS => {
                 self.usrconf.disable_skips = b(type_ == CONFIG_DISABLE_SKIPS);

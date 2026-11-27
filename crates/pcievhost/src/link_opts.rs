@@ -24,3 +24,75 @@ pub fn negotiated_width(usable: u32, max: i32) -> i32 {
     let contig = (!usable).trailing_zeros() as i32;
     [16, 8, 4, 2, 1].into_iter().find(|&w| w <= contig && w <= max).unwrap_or(1)
 }
+
+// ---- second batch (docs/design/pcie-downshift.md, section 4 on): every one is again a `configure_pcie` selector outside the
+// ---- C range, default off.
+
+/// `CONFIG_TL_LANE_REVERSAL` (value 1 = on): this end supports lane reversal. In Configuration.Lanenum.Wait an upstream port
+/// (node != 0; node 0 is the downstream port of the back-to-back bench) whose lane 0 receives lane number N-1 reflects the lane
+/// numbers it receives and, once Lanenum.Accept starts, reverses its logical lanes against the physical ones (the wrapper's
+/// [`LANE_REVERSE`] register), so every later symbol, scrambler seed and flit column uses the logical lane. 205 follows
+/// [`CONFIG_TL_NEGOTIATE_WIDTH`] (204, which it needs).
+pub const CONFIG_TL_LANE_REVERSAL: i32 = 205;
+
+/// `CONFIG_TL_X12` (value 1 = on): x12 joins the width ladder (x16, x12, x8, x4, x2, x1). Valid below the flit rates only: at
+/// Gen6 and above a flit does not divide into 12 lanes, so x12 settles at x8 there (the width is decided in Configuration at the
+/// rate the link was trained at, so this applies to the `Configuration` of a link trained at Gen6+ only).
+pub const CONFIG_TL_X12: i32 = 206;
+
+/// `CONFIG_TL_SPEED_EI` (value 1 = on): Recovery.Speed is modelled: after RcvrCfg of a speed change both ends send an EIOS
+/// sequence, stay in electrical idle for at least [`SPEED_EI_MIN_NS`] (counted in symbol times of the rate left), switch the
+/// rate and its coding, and run Recovery.RcvrLock and RcvrCfg again at the new rate, with a bounded RcvrLock
+/// ([`SPEED_LOCK_TIMEOUT`] engine clocks). A lock that fails returns both ends to the previous rate (EIOS, electrical idle,
+/// the old coding, RcvrLock and RcvrCfg at the old rate) and counts a fallback.
+pub const CONFIG_TL_SPEED_EI: i32 = 207;
+
+/// `CONFIG_TL_AUTONOMOUS` (value = byte offset of the PCI Express capability in this engine's configuration space, 0 = off): this
+/// end may request a speed or width change on its own ([`crate::node::Engine::ltssm_autonomous_change`],
+/// [`crate::node::Engine::ltssm_autonomous_width`]). It sets the Autonomous Change bit of its training sequences and refuses the
+/// request when the capability's Hardware Autonomous Speed Disable (Link Control 2 bit 5) or Hardware Autonomous Width Disable
+/// (Link Control bit 9) is set.
+pub const CONFIG_TL_AUTONOMOUS: i32 = 208;
+
+/// `CONFIG_TL_FAIL_RATE` (value = generation 1..8, 0 = off): fault injection for [`CONFIG_TL_SPEED_EI`]: when a speed change
+/// commits this generation this end drives nothing and ignores its receiver in the new rate's Recovery.RcvrLock (a lane failure
+/// at the new rate; lane 0 cannot be failed with `CONFIG_GEN6_LANE_FAIL`, so the knob fails the rate).
+pub const CONFIG_TL_FAIL_RATE: i32 = 209;
+
+/// Wrapper register (outside the C map, like `CONFIG_TL_*`): the width of the lane reversal, 0 = off. With a width W the model's
+/// lane l (< W) is the physical lane W-1-l, on the pins in and out and in the electrical idle bits.
+pub const LANE_REVERSE: u32 = 211;
+
+/// Minimum electrical idle of Recovery.Speed, nanoseconds: [recall] the specification asks for at least 800 ns after the EIOS
+/// before the rate change.
+pub const SPEED_EI_MIN_NS: u64 = 800;
+
+/// Engine clocks a speed change's RcvrLock at the new rate may take before the fallback (the specification's 24 ms is out of
+/// reach of a symbol-clocked model; this is a bound that keeps a failure test short).
+pub const SPEED_LOCK_TIMEOUT: i32 = 4096;
+
+/// Symbol times (engine clocks) in [`SPEED_EI_MIN_NS`] at TS data rate `rate` (the rate being left): one symbol is 10 bits at
+/// 2.5 and 5 GT/s (8b/10b), 8 bits at the 128b/130b rates and the model's higher ones, so 4 ns, 2 ns, 1 ns, 0.5 ns, 0.25 ns,
+/// 0.125 ns, 0.0625 ns and 0.03125 ns for Gen1..Gen8. Rounded up.
+pub fn speed_ei_ticks(rate: i32) -> i32 {
+    // symbol time in units of 1/32 ns: Gen1 128, Gen2 64, Gen3 32, Gen4 16, Gen5 8, Gen6 4, Gen7 2, Gen8 1
+    let unit_32 = match crate::ltssm_rate::ts_rate_to_gen(rate) {
+        crate::ltssm_rate::PcieGen::Gen1 => 128u64,
+        crate::ltssm_rate::PcieGen::Gen2 => 64,
+        crate::ltssm_rate::PcieGen::Gen3 => 32,
+        crate::ltssm_rate::PcieGen::Gen4 => 16,
+        crate::ltssm_rate::PcieGen::Gen5 => 8,
+        crate::ltssm_rate::PcieGen::Gen6 => 4,
+        crate::ltssm_rate::PcieGen::Gen7 => 2,
+        crate::ltssm_rate::PcieGen::Gen8 => 1,
+    };
+    (SPEED_EI_MIN_NS * 32).div_ceil(unit_32) as i32
+}
+
+/// [`negotiated_width`] with the options of the second batch: `x12` puts x12 between x16 and x8; `no_x12` at flit rates is the
+/// caller's decision (it passes `x12 = false`).
+pub fn negotiated_width_x12(usable: u32, max: i32, x12: bool) -> i32 {
+    let contig = (!usable).trailing_zeros() as i32;
+    let ladder: &[i32] = if x12 { &[16, 12, 8, 4, 2, 1] } else { &[16, 8, 4, 2, 1] };
+    ladder.iter().copied().find(|&w| w <= contig && w <= max).unwrap_or(1)
+}

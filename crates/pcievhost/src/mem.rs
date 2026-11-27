@@ -43,6 +43,8 @@ pub struct MemState {
     pub primary: Option<Vec<PrimaryEntry>>,
     pub cfg_space: Option<Vec<u8>>,
     pub cfg_mask: Option<Vec<u8>>,
+    /// Write-1-to-clear bits of the configuration space (`link_opts`: Link Status bits 14 and 15), `None` = none (the C behaviour).
+    pub cfg_w1c: Option<Vec<u8>>,
 }
 
 /// The byte-enable test shared by `WriteRamByteBlock` and `WriteConfigSpaceBuf`: first-DW enables for the first four bytes,
@@ -402,9 +404,23 @@ impl Engine {
             };
 
             if byte_enabled(idx, length, fbe, lbe) {
+                // write-1-to-clear bits (a masked write only): a 1 clears the bit, a 0 leaves it
+                let w1c: u8 = if use_mask { self.mem.cfg_w1c.as_ref().and_then(|m| m.get(at).copied()).unwrap_or(0) } else { 0 };
                 if let Some(b) = space.get_mut(at) {
-                    *b = (*b & !mask) | (byte_of(data, idx) & mask);
+                    *b = (*b & !(mask & !w1c)) | (byte_of(data, idx) & mask & !w1c);
+                    *b &= !(byte_of(data, idx) & w1c);
                 }
+            }
+        }
+    }
+
+    /// Mark the bits of the configuration word at `addr` that are write-1-to-clear (`mask` bit set) for masked (host) writes.
+    /// The bits must be writable in the read-only mask. Not in the C model.
+    pub fn write_config_space_w1c(&mut self, addr: u32, mask: u32) {
+        let m = self.mem.cfg_w1c.get_or_insert_with(|| vec![0u8; TABLESIZE]);
+        for (i, v) in mask.to_le_bytes().into_iter().enumerate() {
+            if let Some(b) = m.get_mut(addr as usize + i) {
+                *b = v;
             }
         }
     }
@@ -713,6 +729,42 @@ mod tests {
             let mut m: [PktData; 4] = [0; 4];
             e.read_config_space_mask_buf(0x40, &mut m, 4);
             assert_eq!(m, [0x0f, 0x0f, 0x00, 0xff]);
+        });
+    }
+
+    /// Write-1-to-clear bits (`write_config_space_w1c`, the Link Status bits 14 and 15 of the shell's PCI Express capability): a
+    /// masked write of 1 clears, of 0 leaves them, an internal (unmasked) write sets them, and a word without the marking is
+    /// unchanged from the C behaviour.
+    #[test]
+    fn config_space_write_one_to_clear_bits() {
+        with_engine(|e| {
+            // word 0x70: upper half is a status register: bits 29:16 read-only, 31:30 write-1-to-clear, the low half plain
+            e.write_config_space(0x70, 0x0000_0000);
+            e.write_config_space_mask(0x70, 0x3fff_0000);
+            e.write_config_space(0x74, 0x1111_1111);
+            e.write_config_space_mask(0x74, 0);
+            e.write_config_space_w1c(0x70, 0xc000_0000);
+            // the model sets the events itself (unmasked write)
+            e.write_config_space(0x70, 0xc000_1234);
+            let host = |e: &mut Engine, v: u32| {
+                let b: [PktData; 4] = v.to_le_bytes().map(PktData::from);
+                e.write_config_space_buf(0x70, &b, 0xf, 0xf, 4, true);
+            };
+            // a host write of 0 to the status bits leaves them, and writes the plain bits
+            host(e, 0x0000_00ab);
+            assert_eq!(e.read_config_space(0x70), 0xc000_00ab);
+            // a write of 1 to bit 30 clears that bit only; the read-only bits 29:16 do not change
+            host(e, 0x7fff_00ab);
+            assert_eq!(e.read_config_space(0x70), 0x8000_00ab);
+            host(e, 0xffff_0000);
+            assert_eq!(e.read_config_space(0x70), 0x0000_0000);
+            // a write of 1 never sets them
+            host(e, 0xc000_0000);
+            assert_eq!(e.read_config_space(0x70), 0x0000_0000);
+            // a word without the marking behaves as before
+            let b: [PktData; 4] = 0xffff_ffffu32.to_le_bytes().map(PktData::from);
+            e.write_config_space_buf(0x74, &b, 0xf, 0xf, 4, true);
+            assert_eq!(e.read_config_space(0x74), 0xffff_ffff, "an unmarked word with an all-writable mask takes the write");
         });
     }
 }

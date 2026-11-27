@@ -199,15 +199,15 @@ impl Pcie4Core {
                 }
             }
         }
-        if self.cq_valid {
-            if let Some(b) = x_bit(io, i.cq_tready, 1) {
-                return Some(format!("m_axis_cq_tready bit {b} (m_axis_cq_tvalid high)"));
-            }
+        if self.cq_valid
+            && let Some(b) = x_bit(io, i.cq_tready, 1)
+        {
+            return Some(format!("m_axis_cq_tready bit {b} (m_axis_cq_tvalid high)"));
         }
-        if self.rc_valid {
-            if let Some(b) = x_bit(io, i.rc_tready, 1) {
-                return Some(format!("m_axis_rc_tready bit {b} (m_axis_rc_tvalid high)"));
-            }
+        if self.rc_valid
+            && let Some(b) = x_bit(io, i.rc_tready, 1)
+        {
+            return Some(format!("m_axis_rc_tready bit {b} (m_axis_rc_tvalid high)"));
         }
         for (p, n, w) in [
             (i.cq_np_req, "pcie_cq_np_req", 2),
@@ -321,6 +321,21 @@ pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
         }
         if let Some(v) = flag("PCIE4_NEGOTIATE_WIDTH=") {
             cfg.negotiate_width = v;
+        }
+        if let Some(v) = flag("PCIE4_LANE_REVERSAL=") {
+            cfg.lane_reversal = v;
+        }
+        if let Some(v) = flag("PCIE4_X12=") {
+            cfg.x12 = v;
+        }
+        if let Some(v) = flag("PCIE4_SPEED_EI=") {
+            cfg.speed_ei = v;
+        }
+        if let Some(v) = flag("PCIE4_AUTONOMOUS=") {
+            cfg.autonomous = v;
+        }
+        if let Some(v) = init.plusarg("PCIE4_SPEED_FAIL=") {
+            cfg.speed_fail_rate = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_SPEED_FAIL={v}: not an integer", init.instance));
         }
         if let Some(v) = init.plusarg("PCIE4_RC_WIDTH=") {
             cfg.rc_link_width = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_RC_WIDTH={v}: not an integer", init.instance));

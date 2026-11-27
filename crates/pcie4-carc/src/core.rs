@@ -27,6 +27,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+/// Flow-control credits a TLP returns when it transfers: (class 0 P / 1 NP / 2 Cpl, header credits, data credits).
+type FcCredit = (usize, u32, u32);
+/// Stream beats, each with the credits of the TLPs that end in it.
+type BeatsWithCredits = VecDeque<(Beat, Vec<FcCredit>)>;
+
 /// One user-driven AXI4-Stream interface as sampled at the edge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StreamIn {
@@ -211,7 +216,7 @@ pub struct Core {
     cq_np: VecDeque<PendingCq>,
     arrival: u64,
     /// The CQ beats being driven, each with the credits of the TLPs that end in it (returned when it transfers).
-    cq_cur: VecDeque<(Beat, Vec<(usize, u32, u32)>)>,
+    cq_cur: BeatsWithCredits,
     np_credit: u8,
     // CC
     cc_unpacker: CcUnpacker,
@@ -228,8 +233,8 @@ pub struct Core {
     seq_reports: VecDeque<u8>,
     // RC
     rc_packer: RcPacker,
-    rc_q: VecDeque<(RcItem, (usize, u32, u32))>,
-    rc_cur: VecDeque<(Beat, Vec<(usize, u32, u32)>)>,
+    rc_q: VecDeque<(RcItem, FcCredit)>,
+    rc_cur: BeatsWithCredits,
     // cfg
     mgmt_busy: bool,
     mgmt_holdoff: bool,
@@ -288,14 +293,14 @@ fn request_bytes(dws: u32, fbe: u8, lbe: u8) -> u32 {
 /// same way on its own, so TLP j ends in the last beat of the prefix `..=j`).
 fn stream_ends<T: Clone>(
     items: &[T],
-    fcs: Vec<(usize, u32, u32)>,
+    fcs: Vec<FcCredit>,
     pack: impl Fn(&[T]) -> Result<Vec<Beat>, pcie4_axis::Error>,
-) -> Result<VecDeque<(Beat, Vec<(usize, u32, u32)>)>, pcie4_axis::Error> {
+) -> Result<BeatsWithCredits, pcie4_axis::Error> {
     if items.is_empty() {
         return Ok(VecDeque::new());
     }
     let beats = pack(items)?;
-    let mut out: VecDeque<(Beat, Vec<(usize, u32, u32)>)> = beats.into_iter().map(|b| (b, Vec::new())).collect();
+    let mut out: BeatsWithCredits = beats.into_iter().map(|b| (b, Vec::new())).collect();
     for (j, fc) in fcs.into_iter().enumerate() {
         let end = if j + 1 == items.len() { out.len() } else { pack(&items[..=j])?.len() };
         out[end - 1].1.push(fc);
@@ -679,7 +684,7 @@ impl Core {
         }
         let Some(obs) = self.ep.borrow().obs.clone() else { return (0, 0, 0) };
         let w = obs.width.get();
-        let width = if w == 0 { 0 } else { w.trailing_zeros() as u8 };
+        let width = if w == 0 { 0 } else { crate::cfg::width_code_of(u32::from(w)) as u8 };
         (obs.state.get(), width, code(gen_of_ts_rate(obs.rate.get())))
     }
 
@@ -703,6 +708,55 @@ impl Core {
         Ok(())
     }
 
+    /// The endpoint asks for a speed change to generation `to` on its own account (`CoreCfg::autonomous`): both engines run the change,
+    /// the endpoint's training sequences carry the Autonomous Change bit and Link Status shows Link Autonomous Bandwidth Status
+    /// afterwards (not Link Bandwidth Management Status). Refused when Link Control 2's Hardware Autonomous Speed Disable is set. Composed
+    /// path only; the link must be up and quiet.
+    pub fn request_autonomous_change(&mut self, to: u32) -> Result<(), String> {
+        if self.fast.is_some() {
+            return Err("pcie4: an autonomous speed change needs the composed path (the fast path has no LTSSM)".into());
+        }
+        if !self.cfg.autonomous {
+            return Err("pcie4: an autonomous speed change needs CoreCfg::autonomous (+PCIE4_AUTONOMOUS=1)".into());
+        }
+        if !(1..=8).contains(&to) {
+            return Err(format!("pcie4: rate change to generation {to}: not 1..8"));
+        }
+        if self.cfg_word(cfgspace::LINK_CTL2) & cfgspace::LINKCTL2_HASD != 0 {
+            return Err("pcie4: Hardware Autonomous Speed Disable is set: the endpoint does not change speed on its own".into());
+        }
+        let now = self.ep.borrow().obs.as_ref().map_or(1, |o| gen_of_ts_rate(o.rate.get()));
+        if to < now && !self.cfg.allow_downshift {
+            return Err(format!("pcie4: rate change from generation {now} down to {to} needs CoreCfg::allow_downshift (+PCIE4_ALLOW_DOWNSHIFT=1)"));
+        }
+        let ts = crate::cfg::rate_ids(to).1;
+        self.ep.borrow_mut().auto_req = Some(ts);
+        self.host.borrow_mut().rate_req = Some(ts);
+        Ok(())
+    }
+
+    /// The endpoint asks for a width change to at most `lanes` on its own account (needs `autonomous` and `negotiate_width`); refused
+    /// when Link Control's Hardware Autonomous Width Disable is set.
+    pub fn request_autonomous_width(&mut self, lanes: u32) -> Result<(), String> {
+        if self.fast.is_some() {
+            return Err("pcie4: an autonomous width change needs the composed path (the fast path has no LTSSM)".into());
+        }
+        if !self.cfg.autonomous || !self.cfg.negotiate_width {
+            return Err("pcie4: an autonomous width change needs CoreCfg::autonomous and negotiate_width".into());
+        }
+        if self.cfg_word(cfgspace::LINK_CTL) & cfgspace::LINKCTL_HAWD != 0 {
+            return Err("pcie4: Hardware Autonomous Width Disable is set: the endpoint does not change width on its own".into());
+        }
+        self.ep.borrow_mut().auto_width_req = Some(lanes as i32);
+        self.host.borrow_mut().width_req = Some(lanes as i32);
+        Ok(())
+    }
+
+    /// Width changes both engines have completed (`min` of the two).
+    pub fn width_changes(&self) -> u64 {
+        self.ep.borrow().width_changes.min(self.host.borrow().width_changes)
+    }
+
     /// The coding the endpoint engine runs now, `(128b/130b, flit mode)` (composed path; `(false, false)` before link-up).
     pub fn ep_coding(&self) -> (bool, bool) {
         self.ep.borrow().coding
@@ -723,19 +777,29 @@ impl Core {
         self.edges
     }
 
+    /// The lanes as the other end's pins see them: the board crosses the lowest `negotiated_width` lanes under
+    /// `CoreCfg::lane_reversal` (the root complex's lane i meets the endpoint's lane W-1-i).
+    fn cross(&self, mut l: [u16; 16]) -> [u16; 16] {
+        if self.cfg.lane_reversal {
+            let w = self.cfg.negotiated_width() as usize;
+            l[..w].reverse();
+        }
+        l
+    }
+
     fn step_link(&mut self, sys_reset_n: bool) -> Option<String> {
         self.edges += 1;
         self.clk.set(self.edges);
         let not_reset = sys_reset_n && self.edges > 3;
         let l = self.last;
         let out0 = self.runners[0].clock(PinsIn {
-            link_in: l[1].link_out,
+            link_in: self.cross(l[1].link_out),
             elec_idle_in: l[1].elec_idle_out & 1,
             rx_detect: 0,
             not_reset,
         });
         let out1 = self.runners[1].clock(PinsIn {
-            link_in: l[0].link_out,
+            link_in: self.cross(l[0].link_out),
             elec_idle_in: out0.elec_idle_out & 1,
             rx_detect: 0,
             not_reset,
@@ -834,7 +898,30 @@ impl Core {
             if let Some(r) = h.rate_to_ep.take() {
                 e.rate_req = Some(r);
             }
+            if let Some(w) = h.width_to_ep.take() {
+                e.width_req = Some(w);
+            }
             h.ep_rate_changes = e.rate_changes;
+            h.ep_width_changes = e.width_changes;
+        }
+        // Link Control's Retrain Link bit, written by the host through configuration space: both engines retrain toward the Target Link
+        // Speed of Link Control 2 (capped at the speed the endpoint's Link Capabilities give, and not below the current speed
+        // without `allow_downshift`)
+        let retrain = self.ep.borrow_mut().cfg_retrain.take();
+        if let Some(target) = retrain
+            && self.ep.borrow().link_up
+            && self.fast.is_none()
+        {
+            let now = self.ep.borrow().obs.as_ref().map_or(1, |o| gen_of_ts_rate(o.rate.get()));
+            let mut to = if target == 0 { now } else { target.min(self.cfg.link_gen) };
+            if to < now && !self.cfg.allow_downshift {
+                to = now;
+            }
+            if let Some(o) = self.ep.borrow().obs.as_ref() {
+                o.bw_events.set(o.bw_events.get() | pcievhost::ltssm::BW_MGMT);
+            }
+            // (cannot fail: composed path, 1..=8, a downshift only with the option)
+            let _ = self.request_rate_change(to);
         }
         // interrupts: each 0 -> 1 bit of cfg_interrupt_msi_int is one MSI request, a 0 -> 1 transition of
         // cfg_interrupt_msix_int one MSI-X request (address and data latched then), every change of a cfg_interrupt_int bit one
@@ -912,20 +999,18 @@ impl Core {
             self.mgmt_busy = false;
             self.mgmt_holdoff = true;
         }
-        if !self.irq_inflight && !o.msi_sent && !o.intx_sent {
-            if let Some(q) = self.irq_q.pop_front() {
-                let t = match q {
-                    Irq::Msi(v) => self.msi_tlp(v),
-                    Irq::Msix { addr, data } => self.msix_tlp(addr, data),
-                    Irq::Intx { assert, pin } => Some(self.intx_tlp(assert, pin)),
-                };
-                match t {
-                    Some(t) => {
-                        self.ep.borrow_mut().tx.push_back(t);
-                        self.irq_inflight = true;
-                    }
-                    None => o.msi_fail = true,
+        if !self.irq_inflight && !o.msi_sent && !o.intx_sent && let Some(q) = self.irq_q.pop_front() {
+            let t = match q {
+                Irq::Msi(v) => self.msi_tlp(v),
+                Irq::Msix { addr, data } => self.msix_tlp(addr, data),
+                Irq::Intx { assert, pin } => Some(self.intx_tlp(assert, pin)),
+            };
+            match t {
+                Some(t) => {
+                    self.ep.borrow_mut().tx.push_back(t);
+                    self.irq_inflight = true;
                 }
+                None => o.msi_fail = true,
             }
         }
         let devctl = self.cfg_word(cfgspace::DEV_CTL);
@@ -1277,7 +1362,7 @@ impl Core {
             t
         };
         if item.discontinue {
-            self.log.push(format!("pcie4: s_axis_rq request discontinued: dropped"));
+            self.log.push("pcie4: s_axis_rq request discontinued: dropped".to_string());
             if !posted && !self.cfg.client_tag {
                 self.free_tags.push_back(tag);
             }
@@ -1368,7 +1453,7 @@ impl Core {
             std::time::Duration::from_millis(1)
         } else {
             self.idle_run = 0;
-            if self.cycle % crate::vfio::POLL_EVERY != 0 {
+            if !self.cycle.is_multiple_of(crate::vfio::POLL_EVERY) {
                 return None;
             }
             std::time::Duration::ZERO

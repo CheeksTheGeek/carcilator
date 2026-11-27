@@ -20,7 +20,7 @@ use pcievhost::tl::{classify, tlp_fields, TlTlp, TlpClass};
 use std::collections::VecDeque;
 
 /// Fast-path configuration (`+PCIE4_FAST_*` plusargs).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FastCfg {
     /// One-way latency in `user_clk` cycles (may be fractional); `None`: the default for the link ([`FastCfg::default_latency`]).
     pub latency: Option<f64>,
@@ -32,12 +32,6 @@ pub struct FastCfg {
     pub host_credits: [(u32, u32); 3],
     /// `user_clk` cycles from `sys_reset` release to link-up; `None`: the default for the link ([`FastCfg::default_link_up`]).
     pub link_up_cycles: Option<u64>,
-}
-
-impl Default for FastCfg {
-    fn default() -> Self {
-        FastCfg { latency: None, bytes_per_cycle: None, ep_credits: [(0, 0); 3], host_credits: [(0, 0); 3], link_up_cycles: None }
-    }
 }
 
 /// Engine symbol clocks of fixed one-way TLP latency of the composed path beyond the serialization time (one: the engine's

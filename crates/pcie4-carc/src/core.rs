@@ -281,6 +281,11 @@ impl Core {
     /// The edge as the checker sees it: the sampled inputs and what the previous tick drove.
     fn check_edge(&mut self, i: &Inputs) {
         let Some(ch) = self.checker.as_mut() else { return };
+        // only while user_reset is low (the edges where the previous tick drove link-up): the application's registers
+        // are legitimately X until it has seen user_reset
+        if !self.last_out.lnk_up {
+            return;
+        }
         let w = self.cfg.width;
         let dwords = w.bits() / 64;
         let words = |ifc| tuser_width(ifc, w).div_ceil(64);

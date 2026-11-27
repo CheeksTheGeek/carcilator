@@ -128,7 +128,7 @@ tools/litedram/patch_unisims.sh $S/unisims $S/unisims_u                # Carcila
 mkdir -p $S/unisims_v && cp $S/unisims_u/*.v $S/unisims_v/ && rm $S/unisims_v/MMCME4_ADV.v   # F4: our MMCM instead
 CORES=1-4 EXTRA_MODELS=$PWD/tools/litedram/models/mmcm_sim.v \
   tools/litedram/build_carc.sh $S/run_c6 tools/litedram/tb_wb_idle.sv $S/gen_wb/build/gateware/litedram_core.v $S/unisims_v
-$S/run_c6/obj/Vtb                                                      # Carcilator model: 78 s wall for 9 us (the first-refresh stall, F6)
+$S/run_c6/obj/Vtb                                                      # Carcilator model: ~45 s wall for 12 us (iverilog: 6 s)
 ```
 
 iverilog equivalent (slow, used as the oracle): `iverilog -g2012 -s tb tools/litedram/tb_wb_idle.sv
@@ -145,7 +145,7 @@ core at 100 MHz, leaves the DDR4 pins on plain nets, idles the user ports and do
 | Verilator 5.032 | **does not elaborate the stock unisims**: `Unsupported: Verilog 1995 deassign` (FDCE, FDPE, IDELAYE3, ODELAYE3, BUFGCE_DIV, MMCME4_ADV), repro `tools/litedram/repro/v1_deassign_verilator_only.sv`; and `assign (weak1,strong0) glbl.PLL_LOCKG` (F2). Not pursued further |
 | Carcilator, stock unisims + stand-ins | frontend rejects (F1, F2); see findings |
 | Carcilator, patched scratch copies (`patch_unisims.sh`: F1, F2, F3, F5) + our `mmcm_sim.v` (F4) + `sip_serdes.v` | **builds** (rc=0, 19.2 MB of generated Rust, ~28-35 min wall on 4 shared cores) and **matches iverilog on every quantity compared** up to the first DRAM refresh (compared: lock time, `sys`/`sys4x`/`user` edge counts every us, three Wishbone CSR reads; the DDR pins were not compared): lock at 435 ns, `sys` = 200 edges/us, `sys4x` = 4 x `sys` (e.g. 73/292, 273/1092, ..., 873/3492 at 1..5 us), Wishbone CSR reads answer; then both simulators enter the same zero-delay loop at ~9.17 us (see F6) |
-| same, core regenerated with `with_refresh: False` | iverilog: clean to 12 us (`done:`); Carcilator build RESULT_C7 |
+| same, core regenerated with `with_refresh: False` (`x16_usp_wb_norefresh.yml`) | iverilog and Carcilator both run the bench to completion (12.016 us, `done:`) and print byte-identical non-warning output (all heartbeats, lock time, CSR reads). Speed on the same two cores: iverilog 6.3 s wall for 12 us, Carcilator native model 44.9 s wall (15.3 s CPU), i.e. Carcilator is ~7x slower than iverilog on this design (timing-heavy unisim threads), after a ~35 min build |
 
 ## Carcilator findings (all reduced; none worked around inside Carcilator, nothing in /root/carcilator was edited)
 

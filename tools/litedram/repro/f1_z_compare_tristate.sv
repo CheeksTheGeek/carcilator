@@ -1,6 +1,8 @@
 // R7: reduced from Xilinx FDCE.v (self-contained, no glbl). The z-test on CLR in a continuous assign
 // (`CLR !== 1'bz`) makes carcilator say "Unsupported: tristate in top-level IO: 'CLR'" when the instance port
 // is tied to a constant. Removing `&& (CLR !== 1'bz)` makes the build succeed.
+// Not fully isolated: smaller forms with the same z-test on a constant-tied port (no parameters / no `assign #100 Q`)
+// built fine, so something else in this module (the parameterised reg initialiser or the delayed output assign) takes part.
 `timescale 1ps/1ps
 module FDCEr #(parameter [0:0] INIT = 1'b0, parameter [0:0] IS_CLR_INVERTED = 1'b0)
  (output Q, input C, input CE, input CLR, input D);

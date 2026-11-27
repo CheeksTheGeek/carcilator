@@ -42,8 +42,7 @@ USDDRPHY (UltraScale, same RTL with `SIM_DEVICE = ULTRASCALE`) differs only in I
 
 ## Xilinx primitives in the generated core
 
-`BUFG`, `BUFGCE`, `BUFGCE_DIV`, `FDCE`, `FDPE`, `IDELAYCTRL`, `IDELAYE3` (16, DQ), `ODELAYE3` (46: CK, 3 x
-cmd/addr groups, DQ, DQS, DM), `IOBUF` (16, DQ), `IOBUFDSE3` (2, DQS), `ISERDESE3` (16, DQ), `MMCME4_ADV`, `OBUFDS` (CK),
+`BUFG`, `BUFGCE`, `BUFGCE_DIV`, `FDCE`, `FDPE`, `IDELAYCTRL`, `IDELAYE3` (16, DQ), `ODELAYE3` (46 = 1 CK + 25 cmd/addr + 16 DQ + 2 DQS + 2 DM), `IOBUF` (16, DQ), `IOBUFDSE3` (2, DQS), `ISERDESE3` (16, DQ), `MMCME4_ADV`, `OBUFDS` (CK),
 `OSERDESE3` (46). `tools/litedram/setup.sh` copies exactly these plus `glbl.v` into scratch.
 
 **The unisims are NOT all plain Verilog.** `OSERDESE3` and `ISERDESE3` are thin wrappers around IEEE-1735 encrypted
@@ -90,7 +89,7 @@ LiteDRAM's DDR4 bring-up is software: the BIOS (`litex/soc/software/liblitedram/
 1. Reset the PHY (`ddrphy_rst` CSR 0x800), take DFII to software control (`sdram_dfii_control` = 0).
 2. `init_sequence()` as generated for this config: release RESET_n (`DFII_CONTROL_ODT|RESET_N`), wait, CKE high, then
    MRS commands through `sdram_dfii_piX_{address,baddress,command,command_issue}` in the order MR3 (0), MR6 (0),
-   MR5 (A10, 0x400), MR4 (0), MR2 (0x200, CWL 9), MR1 (0x301 = DLL on, RTT_NOM 40, Ron 34 ... WL bit 7 clear, ID 0x301),
+   MR5 (A10, 0x400), MR4 (0), MR2 (0x200, CWL 9), MR1 (0x301: DLL enable, Ron 34 ohm, RTT_NOM 40 ohm; write leveling bit 7 clear),
    MR0 (0x310: CL 11, BL8, DLL reset 0x100), ZQCL (A10). The waits are CPU-cycle `cdelay`s (50 000 and 10 000 for
    reset and CKE, 200 after MR0 and ZQ); a model with strict JEDEC timers (tPW_RESET, tXPR, tMOD, tZQinit)
    must be tolerant or the harness must stretch them: LiteDRAM spaces MRS by CSR write latency, not by nCK.
@@ -129,7 +128,7 @@ tools/litedram/patch_unisims.sh $S/unisims $S/unisims_u                # Carcila
 mkdir -p $S/unisims_v && cp $S/unisims_u/*.v $S/unisims_v/ && rm $S/unisims_v/MMCME4_ADV.v   # F4: our MMCM instead
 CORES=1-4 EXTRA_MODELS=$PWD/tools/litedram/models/mmcm_sim.v \
   tools/litedram/build_carc.sh $S/run_c6 tools/litedram/tb_wb_idle.sv $S/gen_wb/build/gateware/litedram_core.v $S/unisims_v
-$S/run_c6/obj/Vtb                                                      # ~2 min wall per 3 us of simulated time
+$S/run_c6/obj/Vtb                                                      # Carcilator model: 78 s wall for 9 us (the first-refresh stall, F6)
 ```
 
 iverilog equivalent (slow, used as the oracle): `iverilog -g2012 -s tb tools/litedram/tb_wb_idle.sv
@@ -142,10 +141,10 @@ core at 100 MHz, leaves the DDR4 pins on plain nets, idles the user ports and do
 
 | tool | result |
 |---|---|
-| iverilog | elaborates; with our SERDES stand-ins and either MMCM it locks at ~0.4-0.9 us and the Wishbone CSR bus answers; slow (800 MHz clocks, ~minutes of wall per us of simulated time) |
+| iverilog | elaborates; with our SERDES stand-ins and either MMCM it locks at ~0.4-0.9 us and the Wishbone CSR bus answers; ~30 s wall for 9 us on one core when stdout is line-buffered (`stdbuf -oL`; piped vvp output is block-buffered and looks stuck) |
 | Verilator 5.032 | **does not elaborate the stock unisims**: `Unsupported: Verilog 1995 deassign` (FDCE, FDPE, IDELAYE3, ODELAYE3, BUFGCE_DIV, MMCME4_ADV), repro `tools/litedram/repro/v1_deassign_verilator_only.sv`; and `assign (weak1,strong0) glbl.PLL_LOCKG` (F2). Not pursued further |
 | Carcilator, stock unisims + stand-ins | frontend rejects (F1, F2); see findings |
-| Carcilator, patched scratch copies (`patch_unisims.sh`: F1, F2, F3, F5) + our `mmcm_sim.v` (F4) + `sip_serdes.v` | **builds** (rc=0, 19.2 MB of generated Rust, ~28-35 min wall on 4 shared cores) and **runs identically to iverilog** up to the first DRAM refresh: lock at 435 ns, `sys` = 200 edges/us, `sys4x` = 4 x `sys` (e.g. 73/292, 273/1092, ..., 873/3492 at 1..5 us), Wishbone CSR reads answer; then both simulators enter the same zero-delay loop at ~9.17 us (see F6) |
+| Carcilator, patched scratch copies (`patch_unisims.sh`: F1, F2, F3, F5) + our `mmcm_sim.v` (F4) + `sip_serdes.v` | **builds** (rc=0, 19.2 MB of generated Rust, ~28-35 min wall on 4 shared cores) and **matches iverilog on every quantity compared** up to the first DRAM refresh (compared: lock time, `sys`/`sys4x`/`user` edge counts every us, three Wishbone CSR reads; the DDR pins were not compared): lock at 435 ns, `sys` = 200 edges/us, `sys4x` = 4 x `sys` (e.g. 73/292, 273/1092, ..., 873/3492 at 1..5 us), Wishbone CSR reads answer; then both simulators enter the same zero-delay loop at ~9.17 us (see F6) |
 | same, core regenerated with `with_refresh: False` | iverilog: clean to 12 us (`done:`); Carcilator build RESULT_C7 |
 
 ## Carcilator findings (all reduced; none worked around inside Carcilator, nothing in /root/carcilator was edited)
@@ -168,7 +167,7 @@ Repros are in `tools/litedram/repro/`; `run3.sh <name>` builds one with Carcilat
   **46.6 MB** `main.rs` for this ~16K-line core + unisims; rustc (opt-level=3, 16 CGUs, a single crate) used >110 CPU-minutes
   and had not finished after 46 min wall on 4 cores (killed by PID). An ODELAYE3 costs ~360 KB of Rust per instance
   (`f3_size_odelaye3.sv`, N=1: 389 KB, N=16: 5.8 MB), an OSERDESE3 wrapper ~300 KB, while our own 30-line OSERDES core
-  costs 23 KB (`f3_size_oserdese3.sv`). Removing the `specify...endspecify` blocks from 16 x OSERDESE3 shrinks the Rust 5x
+  costs 23 KB (`tb_oserdes_core_probe.sv`; the Xilinx wrapper version is `f3_size_oserdese3.sv`). Removing the `specify...endspecify` blocks from 16 x OSERDESE3 shrinks the Rust 5x
   (4.8 MB -> 0.95 MB); stripping them from all unisims took the full core to 19.5 MB and a build that finishes (c4/c5:
   ~35-40 min wall on 2-4 cores). `CARCILATOR_INLINE_HIER=0` changed nothing material (5.0 vs 5.8 MB for 16 ODELAYE3).
   Ask: do not generate code for `specify` path delays/timing checks (or share one body per module), and stop duplicating a
@@ -195,7 +194,7 @@ Repros are in `tools/litedram/repro/`; `run3.sh <name>` builds one with Carcilat
   Verilator 5.032) do not, so the toggle counts stayed 1 and `sys_clk` was 800 MHz (sys == sys4x edge count, then a zero-delay
   storm). Repro `f5_same_time_wake_order.sv` (iverilog b=4, Carcilator and Verilator b=1) and the unisim-level
   `f5_bufgce_div.sv`. The LRM does not order such processes, so this is a unisim race that only some schedulers hide; the
-  patch changes the reader's delay to `#2`. Other unisims have the same `#1` attribute-latch pattern; none has bitten yet.
+  patch changes the reader's delay to `#2`. ODELAYE3 and IDELAYE3 have the same `#1` attribute-latch pattern; probe `f5b_delay_attr_race.sv` (DELAY_VALUE 312 ps TIME mode) gives identical results in iverilog and Carcilator (latched count 78, CNTVALUEOUT 78, measured delay 456 ps for ODELAYE3 and 439 ps for IDELAYE3), so those are not affected.
 
 ## Open: the first refresh hangs both iverilog and Carcilator (F6, not a Carcilator bug)
 
@@ -207,7 +206,7 @@ bisect, `tools/litedram/repro/refresh_loop_monitor.sv` is the probe); DQ/DQS pul
 regenerating the core with `with_refresh: False` runs clean to 12 us. A monitor shows the refresher FSM in state 2 (waiting for the
 sequencer) with `sequencer_done = 1`, `cmd_valid` toggling and the state register not advancing within one time step, i.e. a
 combinational glitch loop in the generated RTL (refresher `always @(*)` vs the multiplexer/sequencer handshake) under event
-semantics; Verilator-style levelised evaluation (what LiteX's own sim uses) would not see it. Not yet root-caused. Options: drive
+semantics. Hypothesis, untested: LiteX emits one multi-output `always @(*)` per FSM with defaults at the top and blocking assignments, so glitches inside a block are visible to event-driven simulators (levelised Verilator-style evaluation would hide them); this LiteX has no per-target emission switch. LiteX's combinational-cycle check (`comb_cycle_policy`) reported nothing at generation. Not yet root-caused. Options: drive
 the real init first (the refresher is meant to run in hardware control with calibrated state), generate with `with_refresh: False`
 for the PHY/init bring-up, or find and break the loop in the generated Verilog.
 

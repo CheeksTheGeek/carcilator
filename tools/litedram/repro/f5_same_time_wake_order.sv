@@ -1,6 +1,6 @@
 // F5: two processes woken by the same event and then by the same `#1` delay, the second reading what the first writes
 // (BUFGCE_DIV.v lines 202 and 465: `always @(trig_attr) begin #1; BIN = REG; end` ... `always @(trig_attr) begin #1; case (BIN) ...`).
-// The LRM leaves the order open, but every mainstream simulator runs them in source order; with that order b == 4.
+// The LRM leaves the order open; iverilog runs them in source order (b == 4), Verilator 5.032 and carcilator do not.
 // iverilog: b=4.   Verilator 5.032 and carcilator (native): b=1 (the second process ran first), so BUFGCE_DIV does not divide by 4.
 `timescale 1ps/1ps
 module m;

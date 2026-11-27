@@ -491,9 +491,17 @@ fn plusarg_name(
 }
 
 /// True when the design reads plusargs or memory files (`$value$plusargs`, `$test$plusargs`, `$readmemh/b`): its testbench needs
-/// inputs, and a bare run without them shows the design idle (see [`run`]).
+/// inputs, and a bare run without them shows the design idle (see [`run`]). A foreign module (`docs/design/foreign.md`) counts
+/// too: its Rust code can read plusargs and files that no SV call shows (the carc-models PCIe shell requires `+PCIE4_HOST`, and
+/// a training run without it stopped the model at once).
 pub(crate) fn reads_inputs(d: &carc_ir::Design) -> bool {
     use carc_ir::{Op, SysFn};
+    if d.imports
+        .iter()
+        .any(|i| carc_ir::foreign::reserved(i.name.as_str()).is_some())
+    {
+        return true;
+    }
     let find = |b: &carc_ir::Body| {
         b.values.iter().any(|v| {
             matches!(
@@ -737,7 +745,18 @@ fn train(
                 return if st.code().is_some() {
                     Ok((t0.elapsed(), st.code() == Some(CUT_EXIT), head()))
                 } else {
-                    Err(format!("the training run died on a signal ({st})"))
+                    // the model's last line says why (a Rust panic aborts, and inside the sandbox the model is PID 1 of its
+                    // namespace, which ignores SIGABRT: the abort ends as SIGSEGV, so the signal alone misleads)
+                    let out = head();
+                    let last = String::from_utf8_lossy(&out)
+                        .lines()
+                        .rev()
+                        .find(|l| {
+                            !l.trim().is_empty() && !l.starts_with("note: run with `RUST_BACKTRACE")
+                        })
+                        .map(|l| format!("; its last output: {}", l.trim()))
+                        .unwrap_or_default();
+                    Err(format!("the training run died on a signal ({st}){last}"))
                 };
             }
             Ok(None) if t0.elapsed() > hard => {

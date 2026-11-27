@@ -64,14 +64,32 @@ Verified end to end: `info pci` shows `Memory controller: PCI device 1234:5678`,
 writes `de ad be ef` into guest RAM through the server's mmap of the DMA_MAP memfd and QEMU's `xp /4xb` reads
 `00001000: 0xde 0xad 0xbe 0xef`; `quit` exits cleanly (exit 0).
 
+## What QEMU 11.0.0 sent for MSI and DMA with a real Linux guest (`tools/guest/run_bar_test.sh`, `CARC_TEST=drv`)
+
+`tools/guest/carc_ref_drv.c` (kernel module, PVE kernel 7.0.6-2-pve) drives the `rtl/pcie4_ref_ep` register map of the
+reference endpoint. The server's `GET_IRQ_INFO` reply advertises MSI with 1 vector, EVENTFD|MASKABLE. Observed MSI setup
+(hex), exactly one command and no MASK/UNMASK, no disable, no second SET_IRQS:
+
+```
+id=165 DEVICE_SET_IRQS size=36 fds=1 { argsz: 0x14, flags: 0x24 (DATA_EVENTFD|ACTION_TRIGGER), index: 1 (MSI), start: 0, count: 1 }
+```
+
+It arrives when the guest sets MSI-enable in the capability (after the config-space writes to the MSI control/address/data
+registers); before that QEMU only sent `index=3` (ERR) `SET_IRQS` at id=20. `Server::trigger(IrqType::Msi, 0)` then
+writes that eventfd and the guest takes the interrupt (16 MSIs for 16 runs). Guest memory arrives as the memfd
+`DMA_MAP` (flags 3, fd) at boot and is re-split by later `DMA_UNMAP`/`DMA_MAP` pairs (QEMU sent 18 DMA_MAPs in the run),
+so `dma_read`/`dma_write` go through the mmap path. The guest driver result: `GUEST: PASS (carc_ref_drv: 49 checks, 16 MSIs)`.
+
 ## Tests
 
 `cargo test -p vfio-user`: codec unit tests; `tests/protocol.rs` (hand-written client on a socketpair: version/caps,
 region/IRQ info, ENOSYS, config sizing + BAR RAM, deferred read, DMA map/unmap/mmap, DMA message fallback with a fake
 client, eventfd trigger/mask/disable, disconnect cleanup); `tests/qemu.rs` (skips if `/usr/bin/qemu-system-x86_64` is
 absent; scratch dir via `VFIOUSER_SCRATCH`, default `/mnt/bulk/carc-scratch-models/vfiouser`). The reference endpoint is
-`tests/common/mod.rs` (4 KiB BAR0 RAM, vendor 0x1234/device 0x5678, BAR sizing, 64-bit MSI capability) and is also served by
-`examples/ref_endpoint.rs`.
+`tests/common/mod.rs` (64 KiB BAR0 RAM with the `rtl/pcie4_ref_ep` DMA register window at 0xF000, vendor 0x1234/device
+0x5678, BAR sizing, 64-bit MSI capability; the owner of the `Server` calls `RefDevice::service` after each `poll` to run a
+pending DMA) and is also served by `examples/ref_endpoint.rs`. The guest end-to-end test is
+`CARC_TEST=drv tools/guest/run_bar_test.sh` (builds `tools/guest/carc_ref_drv.ko` via `tools/guest/Makefile`).
 
 ## Gaps
 
@@ -83,5 +101,5 @@ absent; scratch dir via `VFIOUSER_SCRATCH`, default `/mnt/bulk/carc-scratch-mode
 * `DEVICE_SET_IRQS` data-bool trigger and client-side trigger are accepted and ignored; MSI-X/INTx semantics beyond
   mask state and eventfd storage (e.g. INTx auto-masking, resampling) are not modelled.
 * Config space is entirely the device's responsibility (no PCI capability helpers).
-* Not exercised against a guest OS that enables MSI/uses BAR traffic (QEMU run is `-S`, firmware never executes);
-  deferred reads are tested against a hand-written client, not QEMU.
+* Deferred reads are tested against a hand-written client, not QEMU. The reference device performs its DMA in
+  `service()` after `poll` (not inside `bar_write`, which has no `Server` access), so BUSY is briefly observable.

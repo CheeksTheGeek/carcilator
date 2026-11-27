@@ -137,7 +137,7 @@ fn version_info_regions_irqs() {
             (DEVICE_FLAG_RESET | DEVICE_FLAG_PCI, 9, 5)
         );
 
-        for (idx, size, flags) in [(0u32, 4096u64, 3u32), (1, 0, 0), (7, 4096, 3), (8, 0, 0)] {
+        for (idx, size, flags) in [(0u32, 65536u64, 3u32), (1, 0, 0), (7, 4096, 3), (8, 0, 0)] {
             let mut r = Vec::new();
             for x in [32u32, 0, idx, 0] {
                 put32(&mut r, x);
@@ -232,7 +232,7 @@ fn region_io_config_sizing_and_bar_ram() {
         let (_, b) = c.recv();
         assert_eq!(
             &b[16..],
-            &0xffff_f000u32.to_le_bytes(),
+            &0xffff_0000u32.to_le_bytes(),
             "BAR0 sizing readback"
         );
         let mut w = RegionAccess {
@@ -248,7 +248,7 @@ fn region_io_config_sizing_and_bar_ram() {
         rd(c, 0, 0x20, 4);
         let (_, b) = c.recv();
         assert_eq!(&b[16..], &[1, 2, 3, 4]);
-        rd(c, 0, 0xffe, 4); // crosses end of the 4 KiB BAR
+        rd(c, 0, 0xfffe, 4); // crosses end of the 64 KiB BAR
         let (h, _) = c.recv();
         assert!(h.is_error() && h.error == 22);
         rd(c, 2, 0, 4); // absent BAR

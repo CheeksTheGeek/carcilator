@@ -19,6 +19,7 @@ fn main() -> std::io::Result<()> {
     let mut seen = false;
     loop {
         server.poll(&mut dev, Duration::from_millis(100))?;
+        dev.service(&mut server);
         if server.is_connected() {
             seen = true;
         } else if seen {

@@ -157,8 +157,8 @@ fn qemu_sees_reference_endpoint() {
     let last = hex(rest.split('[').nth(1).unwrap().trim_end_matches(']'));
     assert_eq!(
         last.wrapping_sub(base).wrapping_add(1),
-        0x1000,
-        "BAR0 must be 4 KiB: {bar}"
+        0x10000,
+        "BAR0 must be 64 KiB: {bar}"
     );
 
     // DMA: the pattern the server wrote into guest RAM through the mmap'd memfd must be visible to the guest.

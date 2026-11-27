@@ -16,6 +16,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod addr;
+pub mod ahb;
 pub mod apb;
 pub mod check;
 pub mod harness;

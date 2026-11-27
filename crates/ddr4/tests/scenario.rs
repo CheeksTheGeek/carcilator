@@ -1016,3 +1016,22 @@ fn figure_anchors() {
         assert_eq!(h.dev.latency().rl(), rl as i64);
     }
 }
+
+/// Every scenario again under the stressed `eval` contract (split CK legs, repeated calls, output loopback).
+#[test]
+fn every_scenario_under_eval_stress() {
+    set_stress(true);
+    read_write_every_width_grade_and_burst_mode();
+    additive_latency_and_preambles();
+    init_state_progression();
+    bank_group_interleaving_tccd_s_and_l();
+    auto_precharge();
+    refresh_postpone_and_pull_in();
+    power_down();
+    self_refresh_with_clock_stop();
+    data_mask_and_dbi();
+    x_propagation();
+    backdoor();
+    figure_anchors();
+    set_stress(false);
+}

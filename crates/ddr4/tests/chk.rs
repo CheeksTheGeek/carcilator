@@ -1233,6 +1233,18 @@ fn cases() -> Vec<Case> {
 
 #[test]
 fn chk_every_core_rule() {
+    run_chk();
+}
+
+/// The CHK suite again under the stressed `eval` contract (split CK legs, repeated calls, output loopback).
+#[test]
+fn chk_every_core_rule_under_eval_stress() {
+    set_stress(true);
+    run_chk();
+    set_stress(false);
+}
+
+fn run_chk() {
     let cases = cases();
     let mut failures = Vec::new();
     for (rule, shadow, f) in &cases {

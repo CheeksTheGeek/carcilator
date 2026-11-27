@@ -5,8 +5,20 @@
 #![allow(dead_code)]
 
 use ddr4::mr;
-use ddr4::{Bits, Config, Density, Device, Options, PinsIn, Rule, Width};
+use ddr4::{Bits, Config, Density, Device, Options, PinsIn, PinsOut, Rule, Width};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+
+thread_local! {
+    static STRESS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Stress the `eval` contract for harnesses created afterwards on this thread: CK_t and CK_c change in separate
+/// calls, every call is repeated (idempotence is asserted), and the device's outputs are looped back onto the
+/// DQ/DQS/DM_n inputs where enabled (as the resolved inout nets of the SV shell), re-evaluating until stable.
+pub fn set_stress(on: bool) {
+    STRESS.with(|s| s.set(on));
+}
 
 /// A controller command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +103,8 @@ pub struct Harness {
     /// Read beats captured at device DQS edges: (cycle, DQ, DBI_n).
     pub reads: Vec<(u64, Bits, Bits)>,
     last_dqs_out: Option<u32>,
+    stress: bool,
+    last_out: PinsOut,
     pub cl: u32,
     pub cwl: u32,
     pub wr: u32,
@@ -203,6 +217,8 @@ impl Harness {
             events: BTreeMap::new(),
             reads: Vec::new(),
             last_dqs_out: None,
+            stress: STRESS.with(|s| s.get()),
+            last_out: PinsOut::default(),
             cl: 0,
             cwl: 0,
             wr: 0,
@@ -264,8 +280,39 @@ impl Harness {
         }
     }
 
+    fn merge(&self, o: &PinsOut) -> PinsIn {
+        let mut n = self.pins;
+        let mix = |c: Bits, d: Bits, oe: u32| {
+            Bits::new((c.val & !oe) | (d.val & oe), (c.unk & !oe) | (d.unk & oe))
+        };
+        n.dq = mix(n.dq, o.dq, o.dq_oe);
+        n.dqs_t = mix(n.dqs_t, o.dqs_t, o.dqs_oe);
+        n.dqs_c = mix(n.dqs_c, o.dqs_c, o.dqs_oe);
+        n.dm_n = mix(n.dm_n, o.dm_n, o.dm_oe);
+        n
+    }
+
+    fn dev_eval(&mut self) -> PinsOut {
+        if !self.stress {
+            return self.dev.eval(self.t, &self.pins);
+        }
+        let mut out = self.last_out;
+        for _ in 0..4 {
+            let net = self.merge(&out);
+            let o1 = self.dev.eval(self.t, &net);
+            let o2 = self.dev.eval(self.t, &net);
+            assert_eq!(o1, o2, "eval is not idempotent at t = {}", self.t);
+            if o1 == out {
+                break;
+            }
+            out = o1;
+        }
+        self.last_out = out;
+        out
+    }
+
     fn eval(&mut self) {
-        let out = self.dev.eval(self.t, &self.pins);
+        let out = self.dev_eval();
         if out.dqs_oe != 0 {
             let s = out.dqs_t.val;
             if self.last_dqs_out != Some(s) && out.dq_oe != 0 {
@@ -408,6 +455,9 @@ impl Harness {
                 pins.cke = Bits::bit(cke);
             });
         }
+        if self.stress {
+            self.at(tr, |pins| pins.ck_t = Bits::known(1));
+        }
         self.at(tr, |pins| {
             pins.ck_t = Bits::known(1);
             pins.ck_c = Bits::known(0);
@@ -419,6 +469,9 @@ impl Harness {
             .shape_override
             .take()
             .unwrap_or((self.tck, self.tck / 2));
+        if self.stress {
+            self.at(tr + high, |pins| pins.ck_c = Bits::known(1));
+        }
         self.at(tr + high, |pins| {
             pins.ck_t = Bits::known(0);
             pins.ck_c = Bits::known(1);

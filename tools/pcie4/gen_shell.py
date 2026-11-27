@@ -204,9 +204,9 @@ def config(c):
         errs.append(f'axisten_if_width {w}')
     lw = int(str(c.get('PL_LINK_CAP_MAX_LINK_WIDTH', 'X1')).lstrip('Xx'))
     speed = str(c.get('PL_LINK_CAP_MAX_LINK_SPEED', '8.0_GT/s'))
-    # (the pcie4_uscale_plus block has 2.5..16 GT/s; 32/64/128 GT/s are accepted for forward use, the 2-bit cfg_current_speed
+    # (the pcie4_uscale_plus block has 2.5..16 GT/s; 32/64/128/256 GT/s are accepted for forward use, the 2-bit cfg_current_speed
     # port then saturates at 11)
-    gen = {'2.5_GT/s': 1, '5.0_GT/s': 2, '8.0_GT/s': 3, '16.0_GT/s': 4, '32.0_GT/s': 5, '64.0_GT/s': 6, '128.0_GT/s': 7}.get(speed)
+    gen = {'2.5_GT/s': 1, '5.0_GT/s': 2, '8.0_GT/s': 3, '16.0_GT/s': 4, '32.0_GT/s': 5, '64.0_GT/s': 6, '128.0_GT/s': 7, '256.0_GT/s': 8}.get(speed)
     if gen is None:
         errs.append(f'PL_LINK_CAP_MAX_LINK_SPEED {speed}')
         gen = 3
@@ -302,7 +302,7 @@ def generate(cfg_path, out_path, table=TABLE):
     if st & 16:
         st_txt += ' (RC 4-TLP)'
     L.append(f'// Straddle: {st_txt}.')
-    L.append(f'// Configuration: {w}-bit AXI4-Stream, x{lw} at {["", "2.5", "5.0", "8.0", "16.0", "32.0", "64.0", "128.0"][p["LINK_GEN"]]} GT/s, '
+    L.append(f'// Configuration: {w}-bit AXI4-Stream, x{lw} at {["", "2.5", "5.0", "8.0", "16.0", "32.0", "64.0", "128.0", "256.0"][p["LINK_GEN"]]} GT/s, '
              f'user_clk {p["USER_CLK_KHZ"] / 1000:g} MHz, CQ/CC {"address" if p["CQ_ALIGN_ADDR"] else "DWORD"}-aligned, '
              f'RQ/RC {"address" if p["RQ_ALIGN_ADDR"] else "DWORD"}-aligned, {"client" if p["CLIENT_TAG"] else "core"} tags.')
     L.append('// Behind the ports: crates/pcie4-carc (Pcie4Core, a Carcilator foreign module): the endpoint engine (the hard')

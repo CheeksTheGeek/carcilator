@@ -649,6 +649,9 @@ fn fast_default_timing_across_links() {
         (6, 250_000, Width::W512, 16),
         (7, 250_000, Width::W64, 1),
         (7, 250_000, Width::W512, 16),
+        // Gen8 (256 GT/s, the model's own definition: docs/design/pcie-gen8.md)
+        (8, 250_000, Width::W64, 1),
+        (8, 250_000, Width::W512, 16),
     ]);
     for (gn, khz, w, lw) in combos {
         for prog in ["enum_only", "pio_smoke", "dma_e2e"] {
@@ -770,7 +773,7 @@ fn ltssm_seq(r: &RunResult) -> Vec<u8> {
 /// width code as configured once the link is up; at every width and generation.
 #[test]
 fn cfg_status_follows_training() {
-    for (g, lw, want_speed) in [(1u32, 1u32, 0u8), (2, 4, 1), (3, 4, 2), (4, 16, 3), (3, 1, 2)] {
+    for (g, lw, want_speed) in [(1u32, 1u32, 0u8), (2, 4, 1), (3, 4, 2), (4, 16, 3), (3, 1, 2), (8, 4, 3)] {
         let r = run_prog_cfg(Path::Composed, "enum_only", CoreCfg { link_gen: g, ..cfg_for(Width::W512, lw) }, false, false);
         assert!(r.pass, "gen{g} x{lw}");
         let seq = ltssm_seq(&r);
@@ -784,7 +787,8 @@ fn cfg_status_follows_training() {
         if g >= 3 {
             want.extend([0x28, 0x29, 0x2a, 0x2b]);
         }
-        if g >= 2 {
+        if (2..8).contains(&g) {
+            // (at Gen8, 128 symbol clocks per `user_clk`, Recovery.Idle is shorter than one status sample)
             want.push(0x0e);
         }
         want.push(0x10);

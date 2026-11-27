@@ -253,15 +253,15 @@ impl Host {
         self.wait_until("the function-level reset to complete", move |h| h.flr_count() > n0).await
     }
 
-    /// Change the speed of the running link to generation `to` (1..=7): both engines run L0 -> Recovery -> L0 at the new rate
+    /// Change the speed of the running link to generation `to` (1..=8): both engines run L0 -> Recovery -> L0 at the new rate
     /// (`ltssm_change_rate`, the `uc_dyn_rate` sequence; Recovery.Equalization at Gen3+), and this returns when both are back at
     /// L0. The link must be idle (nothing in flight). Composed path only.
     pub async fn change_rate(&mut self, to: u32) -> Result<(), String> {
         if self.e.is_none() {
             return Err("a speed change needs the composed path (the fast path has no LTSSM)".into());
         }
-        if !(1..=7).contains(&to) {
-            return Err(format!("speed change to generation {to}: not 1..7"));
+        if !(1..=8).contains(&to) {
+            return Err(format!("speed change to generation {to}: not 1..8"));
         }
         let ts = crate::cfg::rate_ids(to).1;
         let n0 = {

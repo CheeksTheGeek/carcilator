@@ -683,8 +683,8 @@ impl Core {
         if self.fast.is_some() {
             return Err("pcie4: a rate change needs the composed path (the fast path has no LTSSM)".into());
         }
-        if !(1..=7).contains(&to) {
-            return Err(format!("pcie4: rate change to generation {to}: not 1..7"));
+        if !(1..=8).contains(&to) {
+            return Err(format!("pcie4: rate change to generation {to}: not 1..8"));
         }
         let ts = crate::cfg::rate_ids(to).1;
         self.ep.borrow_mut().rate_req = Some(ts);

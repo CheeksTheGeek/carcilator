@@ -108,7 +108,7 @@ pub fn data_credits(dws: usize) -> u32 {
     dws.div_ceil(4) as u32
 }
 
-/// Bring the link of `e` (one end, `host` the root complex) up to generation `speed` (1..=7) through the real LTSSM path, as the
+/// Bring the link of `e` (one end, `host` the root complex) up to generation `speed` (1..=8) through the real LTSSM path, as the
 /// `pcievhost-scenarios` `uc_gen*` programs do:
 ///
 /// * Gen1: `init_link_gen` at 2.5 GT/s (Detect, Polling, Configuration, L0);

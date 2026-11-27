@@ -26,10 +26,10 @@ pub struct CoreCfg {
     pub rq_align: Alignment,
     /// Lanes: 1, 2, 4, 8 or 16 (`PL_LINK_CAP_MAX_LINK_WIDTH`).
     pub link_width: u32,
-    /// 1..=7: 2.5, 5.0, 8.0, 16.0, 32.0, 64.0, 128.0 GT/s (`PL_LINK_CAP_MAX_LINK_SPEED`; the `pcie4_uscale_plus` block has
+    /// 1..=8: 2.5, 5.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0 GT/s (`PL_LINK_CAP_MAX_LINK_SPEED`; the `pcie4_uscale_plus` block has
     /// 1..=4, the rest is for forward use). The endpoint's capability: both engines train up to it.
     pub link_gen: u32,
-    /// The root complex's own speed capability, 1..=7, or 0 = the same as `link_gen` (`+PCIE4_RC_GEN`, `RC_LINK_GEN`). The link
+    /// The root complex's own speed capability, 1..=8, or 0 = the same as `link_gen` (`+PCIE4_RC_GEN`, `RC_LINK_GEN`). The link
     /// settles at the lower of the two.
     pub rc_link_gen: u32,
     /// `user_clk` in kHz (`axisten_freq` MHz x 1000).
@@ -113,7 +113,7 @@ impl Default for CoreCfg {
     }
 }
 
-/// Line rate of generation `g` in MT/s (1..=7: 2.5, 5, 8, 16, 32, 64, 128 GT/s).
+/// Line rate of generation `g` in MT/s (1..=8: 2.5, 5, 8, 16, 32, 64, 128, 256 GT/s).
 pub fn gt_mt(g: u32) -> u128 {
     match g {
         1 => 2500,
@@ -122,7 +122,8 @@ pub fn gt_mt(g: u32) -> u128 {
         4 => 16000,
         5 => 32000,
         6 => 64000,
-        _ => 128000,
+        7 => 128000,
+        _ => 256000,
     }
 }
 
@@ -131,7 +132,7 @@ pub fn gt_mt(g: u32) -> u128 {
 ///
 /// * Gen1, Gen2: 8b/10b, 8 data bits per 10 line bits (one 10-bit symbol per engine clock and lane).
 /// * Gen3, Gen4, Gen5: 128b/130b, 128 data bits per 130 line bits (a 16-byte block per lane per 130 UI).
-/// * Gen6, Gen7: flit mode (PAM4 FEC, 256-byte flits): every one of the 256 flit bytes (236 TL, 6 DLP, 8 CRC, 6 FEC) is a
+/// * Gen6, Gen7, Gen8: flit mode (PAM4 FEC, 256-byte flits): every one of the 256 flit bytes (236 TL, 6 DLP, 8 CRC, 6 FEC) is a
 ///   symbol the engine clocks, so the ratio is 1; the TL share (236/256) shows up as the engine's own flit packing.
 pub fn encoding(g: u32) -> (u128, u128) {
     match g {
@@ -153,7 +154,7 @@ pub fn symbol_ratio_at(g: u32, user_clk_khz: u64) -> (u128, u128) {
     (gt_mt(g) * 1000 * enc_num, enc_den * 8 * u128::from(user_clk_khz))
 }
 
-/// `CONFIG_DATA_RATE_GENn` and the TS data-rate identifier of generation `g` (1..=7).
+/// `CONFIG_DATA_RATE_GENn` and the TS data-rate identifier of generation `g` (1..=8; Gen8 from `pcievhost::gen8`).
 pub fn rate_ids(g: u32) -> (i32, i32) {
     use pcievhost::consts::*;
     match g {
@@ -163,11 +164,12 @@ pub fn rate_ids(g: u32) -> (i32, i32) {
         4 => (CONFIG_DATA_RATE_GEN4 as i32, TS_DATA_RATE_GEN4 as i32),
         5 => (CONFIG_DATA_RATE_GEN5 as i32, TS_DATA_RATE_GEN5 as i32),
         6 => (CONFIG_DATA_RATE_GEN6 as i32, TS_DATA_RATE_GEN6 as i32),
-        _ => (CONFIG_DATA_RATE_GEN7 as i32, TS_DATA_RATE_GEN7 as i32),
+        7 => (CONFIG_DATA_RATE_GEN7 as i32, TS_DATA_RATE_GEN7 as i32),
+        _ => (pcievhost::gen8::CONFIG_DATA_RATE_GEN8, pcievhost::gen8::TS_DATA_RATE_GEN8),
     }
 }
 
-/// The generation (1..=7) of a TS data-rate identifier.
+/// The generation (1..=8) of a TS data-rate identifier.
 pub fn gen_of_ts_rate(ts_rate: i32) -> u32 {
     pcievhost::ltssm_rate::ts_rate_to_gen(ts_rate) as u32
 }
@@ -269,11 +271,11 @@ impl CoreCfg {
         if ![1, 2, 4, 8, 16].contains(&self.link_width) {
             return e(format!("LINK_WIDTH {} is not 1/2/4/8/16", self.link_width));
         }
-        if !(1..=7).contains(&self.link_gen) {
-            return e(format!("LINK_GEN {} is not 1..7", self.link_gen));
+        if !(1..=8).contains(&self.link_gen) {
+            return e(format!("LINK_GEN {} is not 1..8", self.link_gen));
         }
-        if self.rc_link_gen > 7 {
-            return e(format!("RC_LINK_GEN {} is not 0..7", self.rc_link_gen));
+        if self.rc_link_gen > 8 {
+            return e(format!("RC_LINK_GEN {} is not 0..8", self.rc_link_gen));
         }
         if self.user_clk_khz == 0 {
             return e("USER_CLK_KHZ is 0".into());
@@ -415,13 +417,14 @@ mod tests {
         assert_eq!(at(5), 15753, "32 GT/s 128b/130b");
         assert_eq!(at(6), 32000, "64 GT/s flit: every flit byte is a symbol");
         assert_eq!(at(7), 64000, "128 GT/s flit");
+        assert_eq!(at(8), 128000, "256 GT/s flit");
         // exact fractions: 128/130 = 64/65
         let (n, d) = symbol_ratio_at(3, 250_000);
         assert_eq!((n * 65 * 4) % (d * 64 * 4), 0);
         assert_eq!(CoreCfg { link_gen: 4, rc_link_gen: 3, ..Default::default() }.negotiated_gen(), 3);
         assert_eq!(CoreCfg { link_gen: 2, rc_link_gen: 0, ..Default::default() }.negotiated_gen(), 2);
-        assert!(CoreCfg { link_gen: 8, ..Default::default() }.validate().is_err());
-        assert!(CoreCfg { link_gen: 7, rc_link_gen: 8, ..Default::default() }.validate().is_err());
+        assert!(CoreCfg { link_gen: 9, ..Default::default() }.validate().is_err());
+        assert!(CoreCfg { link_gen: 7, rc_link_gen: 9, ..Default::default() }.validate().is_err());
     }
 
     #[test]

@@ -106,7 +106,7 @@ async fn rq_echo(h: &mut Host) -> Result<(), String> {
 async fn retrain(h: &mut Host) -> Result<(), String> {
     let to = crate::host::retrain_to();
     if to == 0 {
-        return Err("the retrain program needs +PCIE4_RETRAIN_TO=<generation 1..7>".into());
+        return Err("the retrain program needs +PCIE4_RETRAIN_TO=<generation 1..8>".into());
     }
     let en = h.enumerate().await?;
     let (base, size) = en.bars[0];

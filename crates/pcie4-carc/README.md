@@ -122,14 +122,14 @@ in reset until the client's first config/BAR access, so the realize-time traffic
 ## Link training and speed
 
 Both engines train through the real LTSSM, to the speed and width of the configuration (`PL_LINK_CAP_MAX_LINK_SPEED` =
-`LINK_GEN` 1..7: 2.5, 5, 8, 16 GT/s of the block, and 32, 64, 128 GT/s accepted for forward use; `PL_LINK_CAP_MAX_LINK_WIDTH` =
+`LINK_GEN` 1..8: 2.5, 5, 8, 16 GT/s of the block, and 32, 64, 128, 256 GT/s accepted for forward use (256 GT/s is the model's own Gen8, `docs/design/pcie-gen8.md`); `PL_LINK_CAP_MAX_LINK_WIDTH` =
 `LINK_WIDTH`: that many lanes carry the symbols), as the `pcievhost-scenarios` `uc_gen*` programs do (`ep::train_link`):
 
 | target | sequence on both engines |
 |---|---|
 | Gen1 | `init_link_gen` at 2.5 GT/s: Detect, Polling, Configuration, L0 |
 | Gen2 | that, then `ltssm_change_rate`: L0 -> Recovery -> L0 at 5 GT/s (8b/10b stays) |
-| Gen3..Gen7 | `CONFIG_DATA_RATE_GENn` + `init_link_gen` at the target: Gen1 training, then one pass through Recovery: speed change, Recovery.Equalization phases 0..3, the switch to 128b/130b (flit mode, PAM4 FEC at Gen6/7); skip ordered sets every 20000 symbol times on the root complex |
+| Gen3..Gen8 | `CONFIG_DATA_RATE_GENn` (Gen8: `pcievhost::gen8::CONFIG_DATA_RATE_GEN8`) + `init_link_gen` at the target: Gen1 training, then one pass through Recovery: speed change, Recovery.Equalization phases 0..3, the switch to 128b/130b (flit mode, PAM4 FEC at Gen6/7); skip ordered sets every 20000 symbol times on the root complex |
 
 **Symbol clocks per `user_clk`.** Measured (`tests/diff_paths.rs::engine_clock_carries_one_byte_per_lane`: a TLP queued on an idle
 link reaches the other engine's TL `ceil(wire bytes / lanes) + 1` engine clocks later at x1, x4 and x16 for every rate Gen1-5):
@@ -138,9 +138,9 @@ link reaches the other engine's TL `ceil(wire bytes / lanes) + 1` engine clocks 
 the *period* of the symbol clock); in flit mode (Gen6/7) a clock moves one byte of the 256-byte flit, 236 of whose bytes are TL
 bytes (measured: a 292-byte TLP costs 24 clocks over its columns at x1, a 24-byte one 13). So
 
-`symbol clocks per user_clk = GT/s x 1e9 x enc / 8 / (user_clk_khz x 1e3)`, enc = 8/10 at Gen1-2, 128/130 at Gen3-5, 1 at Gen6-7
+`symbol clocks per user_clk = GT/s x 1e9 x enc / 8 / (user_clk_khz x 1e3)`, enc = 8/10 at Gen1-2, 128/130 at Gen3-5, 1 at Gen6-8 (flit)
 
-(`cfg::symbol_ratio_at`; at 250 MHz: Gen1 1, Gen2 2, Gen3 3.938, Gen4 7.877, Gen5 15.75, Gen6 32, Gen7 64). The core uses the
+(`cfg::symbol_ratio_at`; at 250 MHz: Gen1 1, Gen2 2, Gen3 3.938, Gen4 7.877, Gen5 15.75, Gen6 32, Gen7 64, Gen8 128). The core uses the
 ratio of the rate the link runs at now: Gen1 while it trains, the target's from Recovery.Speed on, so a run at Gen3 spends its
 Detect..Recovery part at 1 symbol clock per `user_clk` (250 MHz) and the rest at 3.94. Training takes longer in `user_clk`
 cycles than when the whole link ran at the configured ratio: Gen3 x1 at 250 MHz is up after 1579 cycles (it was 304), Gen4
@@ -152,7 +152,7 @@ x16 after 1469 (was 143).
 0B Recovery.RcvrLock, 0C Recovery.Speed, 0D Recovery.RcvrCfg, 0E Recovery.Idle, 10 L0, 17/18 L1, 20 Disabled, 21..23 Loopback,
 27 Hot_Reset, 28..2B Recovery.Equalization phases 0..3. A sub-state shorter than one `user_clk` is not seen (Recovery.Speed
 without an equalization after it, Detect.Active). The speed is 00/01/10/11 for 2.5/5/8/16 GT/s and saturates at 11 for the
-32/64/128 GT/s of the forward-use rates (the port is 2 bits); it changes at Recovery.Speed, before the equalization phases,
+32/64/128/256 GT/s of the forward-use rates (the port is 2 bits); it changes at Recovery.Speed, before the equalization phases,
 which run at the new rate. The width is the lane count once the link has reached L0 (x1 code before). The fast path has no
 LTSSM: 00 in reset, 02 from `sys_reset` release until the modelled link-up, then 10 with the settled speed and width.
 

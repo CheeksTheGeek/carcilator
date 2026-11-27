@@ -105,7 +105,12 @@ fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: 
 /// `np_pulse` 0: `pcie_cq_np_req` tied 11. Otherwise it is 00 except a one-cycle 01 every `np_pulse` cycles: one NP credit
 /// each, so every read waits for a pulse while writes keep flowing.
 fn run_np(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: u8, np_pulse: u64) -> bool {
-    let cfg = CoreCfg { width, link_width, straddle, ..Default::default() };
+    run_gen(width, link_width, jitter, corrupt, straddle, np_pulse, CoreCfg::default().link_gen)
+}
+
+/// [`run_np`] at link speed generation `gen` (1..=8).
+fn run_gen(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: u8, np_pulse: u64, link_gen: u32) -> bool {
+    let cfg = CoreCfg { width, link_width, straddle, link_gen, ..Default::default() };
     let (cqa, cca) = (cfg.axi(Interface::Cq), cfg.axi(Interface::Cc));
     let mut core = Core::new_path(cfg, "pio_smoke", path_under_test()).unwrap();
     core.tx_depth = 1;
@@ -192,6 +197,13 @@ fn pio_256_x8() {
 #[test]
 fn pio_detects_a_corrupted_byte() {
     assert!(!run_ex(Width::W64, 1, false, true, 0));
+}
+
+/// Gen8 (256 GT/s, flit mode PAM4 as modelled in docs/design/pcie-gen8.md) at the narrowest and the widest link.
+#[test]
+fn pio_gen8_x1_and_x16() {
+    assert!(run_gen(Width::W64, 1, true, false, 0, 0, 8));
+    assert!(run_gen(Width::W512, 16, true, false, 0, 0, 8));
 }
 
 #[test]

@@ -93,7 +93,8 @@ pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     }
     w(PCIE_CAP + 0x24, 0, 0xffff_ffff); // device capabilities 2
     w(PCIE_CAP + 0x28, 0, 0xffff_0000); // device control 2
-    w(PCIE_CAP + 0x2c, ((1u32 << c.link_gen) - 1) << 1, 0xffff_ffff); // link capabilities 2: supported speeds
+    // link capabilities 2: supported speeds (bits 7:1; the 256 GT/s of the model saturates there, bit 8 is Crosslink)
+    w(PCIE_CAP + 0x2c, (((1u32 << c.link_gen) - 1) << 1) & 0xfe, 0xffff_ffff);
     w(PCIE_CAP + 0x30, c.link_gen, 0xffff_0000); // link control 2: target speed
     w(PCIE_CAP + 0x34, 0, 0xffff_ffff);
     w(PCIE_CAP + 0x38, 0, 0xffff_ffff);

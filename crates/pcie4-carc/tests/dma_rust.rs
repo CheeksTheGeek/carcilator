@@ -31,7 +31,12 @@ fn run(width: Width, link_width: u32, client_tag: bool) {
 }
 
 fn run_st(width: Width, link_width: u32, client_tag: bool, straddle: u8) {
-    let cfg = CoreCfg { width, link_width, client_tag, straddle, ..Default::default() };
+    run_gen(width, link_width, client_tag, straddle, CoreCfg::default().link_gen);
+}
+
+/// [`run_st`] at link speed generation `link_gen` (1..=8).
+fn run_gen(width: Width, link_width: u32, client_tag: bool, straddle: u8, link_gen: u32) {
+    let cfg = CoreCfg { width, link_width, client_tag, straddle, link_gen, ..Default::default() };
     let (rqa, rca) = (cfg.axi(Interface::Rq), cfg.axi(Interface::Rc));
     let (vid, did) = (cfg.vendor_id, cfg.device_id);
     let mut core = Core::new_path(cfg, "rq_echo", path_under_test()).unwrap();
@@ -158,6 +163,13 @@ fn run_st(width: Width, link_width: u32, client_tag: bool, straddle: u8) {
         }
     }
     panic!("no result (step {step})");
+}
+
+/// Gen8 (256 GT/s): the requester path (RQ, RC, MSI) at the narrowest and the widest link.
+#[test]
+fn rq_gen8_x1_and_x16() {
+    run_gen(Width::W64, 1, false, 0, 8);
+    run_gen(Width::W512, 16, true, 0, 8);
 }
 
 #[test]

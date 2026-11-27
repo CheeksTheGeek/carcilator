@@ -6,6 +6,7 @@
 //! four wire bytes. Gaps against the sources are listed in README.md (KNOWN_GAPS).
 
 pub mod beats;
+pub mod check;
 pub mod bits;
 pub mod desc;
 pub mod reqtype;

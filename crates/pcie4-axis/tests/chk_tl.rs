@@ -1,0 +1,967 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! CHK-TL: the AXI4-Stream protocol checker (`pcie4_axis::check`). One positive test per interface and width (streams made
+//! with the crate's packers: zero violations, every alignment, parity on and off, random `tready` stalls) and one negative
+//! test per rule (a hand-broken stream triggers exactly that rule).
+
+use std::collections::BTreeSet;
+
+use pcie4_axis::bits::set_bits;
+use pcie4_axis::check::{AxisSample, Checker, CheckerConfig, Rule, Sample, Sideband};
+use pcie4_axis::tuser::field;
+use pcie4_axis::{
+    Alignment, AxiConfig, Beat, CcDesc, CcItem, CcPacker, CqItem, CqPacker, Error, Interface, RcDesc, RcItem, RcPacker,
+    RequestType, RqItem, RqPacker, Width, rc_descriptor_completion_timeout,
+};
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+fn cfg(w: Width, a: Alignment, parity: bool) -> AxiConfig {
+    AxiConfig { width: w, align: a, straddle: false, parity }
+}
+
+const BOTH: [Alignment; 2] = [Alignment::DwordAligned, Alignment::AddressAligned];
+const LENS: [usize; 11] = [1, 2, 3, 4, 5, 8, 9, 16, 17, 33, 64];
+
+// ------------------------------------------------------------------ bench
+
+struct Tb {
+    c: Checker,
+    side: Sideband,
+    rng: Rng,
+}
+
+impl Tb {
+    fn with(cfg: CheckerConfig) -> Tb {
+        Tb::with_np(cfg, 3)
+    }
+
+    /// `np_req` is driven from the first cycle (3 builds credit; 0 leaves the counter at 0).
+    fn with_np(cfg: CheckerConfig, np_req: u8) -> Tb {
+        let side = Sideband { pcie_cq_np_req: np_req, cfg_max_payload: 3, cfg_max_read_req: 5, ..Sideband::default() };
+        let mut tb = Tb { c: Checker::with_config(cfg).unwrap(), side, rng: Rng(0x1234_5678_9abc_def1) };
+        tb.gap(3);
+        tb
+    }
+
+    fn step(&mut self, f: impl FnOnce(&mut Sample)) {
+        let mut s = self.c.idle_sample();
+        s.side = self.side;
+        f(&mut s);
+        self.c.sample(&s);
+    }
+
+    fn gap(&mut self, n: usize) {
+        for _ in 0..n {
+            self.step(|_| {});
+        }
+    }
+
+    fn send(&mut self, i: Interface, beats: &[Beat]) {
+        for b in beats {
+            self.step(|s| *s.axis_mut(i) = AxisSample::with_beat(b, true));
+        }
+    }
+
+    /// As `send` with random `tready` back-pressure: the beat is presented until accepted.
+    fn send_stalled(&mut self, i: Interface, beats: &[Beat]) {
+        for b in beats {
+            loop {
+                let ready = self.rng.next() & 3 != 0;
+                self.step(|s| *s.axis_mut(i) = AxisSample::with_beat(b, ready));
+                if ready {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn rules(&self) -> BTreeSet<Rule> {
+        self.c.violations().iter().map(|v| v.rule).collect()
+    }
+
+    fn only(&self, r: Rule) {
+        assert_eq!(self.rules(), BTreeSet::from([r]), "{}\n{:#?}", self.c.summary(), self.c.violations());
+    }
+
+    fn clean(&self) {
+        assert!(self.c.violations().is_empty(), "{}\n{:#?}", self.c.summary(), self.c.violations());
+    }
+}
+
+// ------------------------------------------------------------------ packet builders
+
+fn mod_dw(w: Width) -> usize {
+    if w == Width::W512 { 4 } else { w.dws() }
+}
+
+/// CQ/RQ descriptor: DW0/1 address, DW2 count | type << 11 | requester, DW3 tag.
+fn req_desc(rt: u8, addr: u64, count: usize, tag: u8) -> [u32; 4] {
+    [addr as u32 & !3, (addr >> 32) as u32, count as u32 | u32::from(rt) << 11 | 0x0100 << 16, u32::from(tag)]
+}
+
+fn cq_pkt(c: AxiConfig, rt: RequestType, addr: u64, count: usize, payload: &[u32], first: u8, last: u8) -> Vec<Beat> {
+    let it = CqItem {
+        desc: req_desc(rt.bits(), addr, count, 0),
+        payload: payload.to_vec(),
+        first_be: first,
+        last_be: last,
+        ..CqItem::default()
+    };
+    CqPacker::new(c).unwrap().pack(&it).unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rq_pkt(
+    c: AxiConfig,
+    rt: RequestType,
+    addr: u64,
+    count: usize,
+    payload: &[u32],
+    first: u8,
+    last: u8,
+    tag: u8,
+    seq: u8,
+) -> Vec<Beat> {
+    let off = if c.align == Alignment::AddressAligned { ((addr >> 2) as usize % mod_dw(c.width)) as u8 } else { 0 };
+    let it = RqItem {
+        desc: req_desc(rt.bits(), addr, count, tag),
+        payload: payload.to_vec(),
+        first_be: first,
+        last_be: last,
+        addr_offset: off,
+        seq_num: seq,
+        ..RqItem::default()
+    };
+    RqPacker::new(c).unwrap().pack(&it).unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cc_pkt(c: AxiConfig, lower: u32, bc: u32, dc: usize, tag: u8, status: u8, payload: &[u32]) -> Vec<Beat> {
+    let d = CcDesc {
+        lower_addr: lower as u8,
+        byte_count: bc as u16,
+        dword_count: dc as u16,
+        status,
+        requester_id: 0x0100,
+        tag,
+        ..CcDesc::default()
+    };
+    CcPacker::new(c).unwrap().pack(&CcItem { desc: d.pack(), payload: payload.to_vec(), discontinue: false }).unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rc_pkt(c: AxiConfig, lower: u32, bc: u32, dc: usize, tag: u8, done: bool, err: u8, payload: &[u32]) -> Vec<Beat> {
+    let d = RcDesc {
+        lower_addr: lower as u16,
+        error_code: err,
+        byte_count: bc as u16,
+        dword_count: dc as u16,
+        request_completed: done,
+        requester_id: 0x0100,
+        tag,
+        ..RcDesc::default()
+    };
+    let off = if c.align == Alignment::AddressAligned { (lower as usize >> 2) % mod_dw(c.width) } else { 0 };
+    RcPacker::new(c)
+        .unwrap()
+        .pack(&RcItem { desc: d.pack(), payload: payload.to_vec(), payload_dw_offset: off, discontinue: false })
+        .unwrap()
+}
+
+/// Split completions of a read of `bytes` bytes at `addr`: (lower address, byte count, dword count), chunks stop at 64 B
+/// boundaries and are at most `max` bytes.
+fn splits(addr: u32, bytes: u32, max: u32) -> Vec<(u32, u32, usize)> {
+    let (mut a, mut rem, mut out) = (addr, bytes, Vec::new());
+    while rem > 0 {
+        let n = rem.min(max).min(64 - a % 64);
+        out.push((a & 0x7f, rem, ((a & 3) + n).div_ceil(4) as usize));
+        a += n;
+        rem -= n;
+    }
+    out
+}
+
+fn words(n: usize, seed: u32) -> Vec<u32> {
+    (0..n as u32).map(|i| seed.wrapping_mul(0x9E37_79B1).wrapping_add(i * 0x0101_0101 + 1)).collect()
+}
+
+fn bes(count: usize) -> (u8, u8) {
+    if count == 1 { (0xf, 0) } else { (0xf, 0xf) }
+}
+
+// ------------------------------------------------------------------ positive streams
+
+fn positive(iface: Interface, w: Width) {
+    for a in BOTH {
+        for parity in [false, true] {
+            let c = cfg(w, a, parity);
+            let mut tb = Tb::with(CheckerConfig::uniform(c));
+            let n_cycles = match iface {
+                Interface::Cq => pos_cq(&mut tb, c),
+                Interface::Cc => pos_cc(&mut tb, c),
+                Interface::Rq => pos_rq(&mut tb, c),
+                Interface::Rc => pos_rc(&mut tb, c),
+            };
+            assert!(n_cycles > 10, "stream too short");
+            tb.gap(2);
+            tb.c.finish();
+            tb.clean();
+            assert!(tb.c.summary().contains("PASS"));
+        }
+    }
+    // client-managed tags with reuse after the final completion
+    let mut cc = CheckerConfig::uniform(cfg(w, Alignment::DwordAligned, false));
+    cc.client_tags = true;
+    if iface == Interface::Rq {
+        let c = cc.rq;
+        let mut tb = Tb::with(cc);
+        for round in 0..3u8 {
+            for tag in 0..4u8 {
+                tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemRead, 0x2000, 8, &[], 0xf, 0xf, tag, 0));
+                tb.gap(1);
+            }
+            for tag in 0..4u8 {
+                let p = words(8, u32::from(tag) + u32::from(round));
+                tb.send(Interface::Rc, &rc_pkt(c, 0, 32, 8, tag, true, 0, &p));
+            }
+            tb.gap(1);
+        }
+        tb.c.finish();
+        tb.clean();
+    }
+}
+
+fn pos_cq(tb: &mut Tb, c: AxiConfig) -> u64 {
+    for (k, &n) in LENS.iter().enumerate() {
+        let addr = 0x1000 + 4 * (n as u64 % 7);
+        let p = words(n, n as u32);
+        let (f, l) = bes(n);
+        let (f, l) = if n >= 3 && k % 2 == 1 { (0b1100, 0b0011) } else { (f, l) };
+        tb.send_stalled(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, addr, n, &p, f, l));
+        tb.gap(k % 3);
+        tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, addr, n, &[], f, l));
+    }
+    // zero-length write (1-DW payload, byte enables 0) and a non-contiguous 2-DW request
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x40, 1, &[0x1234], 0, 0));
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x44, 2, &words(2, 9), 0b1010, 0b0101));
+    // atomic (all-ones enables) and a discontinued write (flag on the last beat)
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::FetchAdd, 0x80, 1, &[5], 0xf, 0xf));
+    let it = CqItem {
+        desc: req_desc(0, 0x100, 4, 0),
+        payload: vec![],
+        first_be: 0xf,
+        last_be: 0xf,
+        ..CqItem::default()
+    };
+    tb.send(Interface::Cq, &CqPacker::new(c).unwrap().pack(&it).unwrap());
+    let it = CqItem { desc: req_desc(1, 0x100, 4, 0), payload: words(4, 3), first_be: 0xf, last_be: 0xf, discontinue: true, ..CqItem::default() };
+    tb.send(Interface::Cq, &CqPacker::new(c).unwrap().pack(&it).unwrap());
+    tb.c.cycles()
+}
+
+fn pos_cc(tb: &mut Tb, c: AxiConfig) -> u64 {
+    for (k, &n) in LENS.iter().enumerate() {
+        // single completion
+        let p = words(n, n as u32);
+        tb.send_stalled(Interface::Cc, &cc_pkt(c, 0, n as u32 * 4, n, k as u8, 0, &p));
+        tb.gap(k % 2);
+    }
+    // split completions: 256 B read at 0x10 in 64 B pieces, and a read at an unaligned byte address
+    for (tag, (addr, bytes)) in [(0x10u32, 256u32), (0x22, 10), (0x7c, 200)].into_iter().enumerate() {
+        for (lower, bc, dc) in splits(addr, bytes, 128) {
+            let p = words(dc, lower);
+            tb.send(Interface::Cc, &cc_pkt(c, lower, bc, dc, 100 + tag as u8, 0, &p));
+        }
+    }
+    // no-data completion, UR and CA with the 5-DW header log
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 0, 1, 0, &[]));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 0, 2, 1, &words(5, 7)));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 0, 3, 4, &words(5, 8)));
+    tb.c.cycles()
+}
+
+fn pos_rq(tb: &mut Tb, c: AxiConfig) -> u64 {
+    for (k, &n) in LENS.iter().enumerate() {
+        let tag = k as u8;
+        let addr = 0x2000 + 4 * (n as u64 % 5);
+        let p = words(n, n as u32);
+        let (f, l) = bes(n);
+        tb.send_stalled(Interface::Rq, &rq_pkt(c, RequestType::MemWrite, addr, n, &p, f, l, 0, k as u8 + 1));
+        tb.step(|s| {
+            s.side.pcie_rq_seq_num_vld0 = true;
+            s.side.pcie_rq_seq_num0 = k as u8 + 1;
+        });
+        tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemRead, addr, n, &[], f, l, tag, 0));
+        tb.step(|s| {
+            s.side.pcie_rq_tag_vld0 = true;
+            s.side.pcie_rq_tag0 = tag;
+        });
+    }
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemWrite, 0x40, 1, &[1], 0, 0, 0, 0));
+    tb.c.cycles()
+}
+
+fn pos_rc(tb: &mut Tb, c: AxiConfig) -> u64 {
+    for (k, &n) in LENS.iter().enumerate() {
+        let addr = 0x100 + 4 * (n as u32 % 3);
+        for (lower, bc, dc) in splits(addr, n as u32 * 4, 128) {
+            let done = bc as usize <= dc * 4;
+            let p = words(dc, lower);
+            tb.send_stalled(Interface::Rc, &rc_pkt(c, lower, bc, dc, k as u8, done, 0, &p));
+        }
+        tb.gap(k % 2);
+    }
+    // unaligned small read, zero-length read completion (1-DW payload, 1 byte enabled), timeout, invalid-tag completion
+    tb.send(Interface::Rc, &rc_pkt(c, 2, 10, 3, 50, true, 0, &words(3, 4)));
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 1, 1, 51, true, 0, &[0xab]));
+    let d = rc_descriptor_completion_timeout(0, 52);
+    tb.send(Interface::Rc, &RcPacker::new(c).unwrap().pack(&RcItem { desc: d, ..RcItem::default() }).unwrap());
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 4, 0, 53, true, 6, &[]));
+    tb.c.cycles()
+}
+
+macro_rules! pos {
+    ($name:ident, $i:expr, $w:expr) => {
+        #[test]
+        fn $name() {
+            positive($i, $w);
+        }
+    };
+}
+pos!(positive_cq_w64, Interface::Cq, Width::W64);
+pos!(positive_cq_w128, Interface::Cq, Width::W128);
+pos!(positive_cq_w256, Interface::Cq, Width::W256);
+pos!(positive_cq_w512, Interface::Cq, Width::W512);
+pos!(positive_cc_w64, Interface::Cc, Width::W64);
+pos!(positive_cc_w128, Interface::Cc, Width::W128);
+pos!(positive_cc_w256, Interface::Cc, Width::W256);
+pos!(positive_cc_w512, Interface::Cc, Width::W512);
+pos!(positive_rq_w64, Interface::Rq, Width::W64);
+pos!(positive_rq_w128, Interface::Rq, Width::W128);
+pos!(positive_rq_w256, Interface::Rq, Width::W256);
+pos!(positive_rq_w512, Interface::Rq, Width::W512);
+pos!(positive_rc_w64, Interface::Rc, Width::W64);
+pos!(positive_rc_w128, Interface::Rc, Width::W128);
+pos!(positive_rc_w256, Interface::Rc, Width::W256);
+pos!(positive_rc_w512, Interface::Rc, Width::W512);
+
+// ------------------------------------------------------------------ negative tests
+
+fn w128() -> (Tb, AxiConfig) {
+    let c = cfg(Width::W128, Alignment::DwordAligned, false);
+    (Tb::with(CheckerConfig::uniform(c)), c)
+}
+
+/// CQ memory write of 4 DWs at 128 bits: two beats (descriptor, payload).
+fn cq_write4(c: AxiConfig) -> Vec<Beat> {
+    cq_pkt(c, RequestType::MemWrite, 0x1000, 4, &words(4, 1), 0xf, 0xf)
+}
+
+fn cq_read4(c: AxiConfig) -> Vec<Beat> {
+    cq_pkt(c, RequestType::MemRead, 0x1000, 4, &[], 0xf, 0xf)
+}
+
+fn rq_read4(c: AxiConfig, tag: u8) -> Vec<Beat> {
+    rq_pkt(c, RequestType::MemRead, 0x2000, 4, &[], 0xf, 0xf, tag, 0)
+}
+
+fn setf(b: &mut Beat, i: Interface, w: Width, name: &str, val: u64) {
+    let f = field(i, w, name).unwrap();
+    set_bits(&mut b.tuser, f.lo, f.width, val);
+}
+
+fn present(tb: &mut Tb, i: Interface, b: &Beat, ready: bool) {
+    tb.step(|s| *s.axis_mut(i) = AxisSample::with_beat(b, ready));
+}
+
+#[test]
+fn neg_tvalid_drop() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    present(&mut tb, Interface::Cq, &b[0], false);
+    tb.gap(1);
+    tb.only(Rule::TvalidDrop);
+}
+
+#[test]
+fn neg_tvalid_mid_packet() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    tb.send(Interface::Cq, &b[..1]);
+    tb.gap(1);
+    tb.only(Rule::TvalidMidPacket);
+}
+
+#[test]
+fn neg_stable_tdata() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    tb.send(Interface::Cq, &b[..1]);
+    let mut bad = b[1].clone();
+    bad.tdata[0] ^= 0xff;
+    present(&mut tb, Interface::Cq, &bad, false);
+    present(&mut tb, Interface::Cq, &b[1], true);
+    tb.only(Rule::StableTdata);
+}
+
+#[test]
+fn neg_stable_tkeep() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    tb.send(Interface::Cq, &b[..1]);
+    let mut bad = b[1].clone();
+    bad.tkeep = 0b0111;
+    present(&mut tb, Interface::Cq, &bad, false);
+    present(&mut tb, Interface::Cq, &b[1], true);
+    tb.only(Rule::StableTkeep);
+}
+
+#[test]
+fn neg_stable_tlast() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    tb.send(Interface::Cq, &b[..1]);
+    let mut bad = b[1].clone();
+    bad.tlast = false;
+    present(&mut tb, Interface::Cq, &bad, false);
+    present(&mut tb, Interface::Cq, &b[1], true);
+    tb.only(Rule::StableTlast);
+}
+
+#[test]
+fn neg_stable_tuser() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    tb.send(Interface::Cq, &b[..1]);
+    let mut bad = b[1].clone();
+    set_bits(&mut bad.tuser, 87, 1, 1); // undefined bit of the 88-bit port
+    present(&mut tb, Interface::Cq, &bad, false);
+    present(&mut tb, Interface::Cq, &b[1], true);
+    tb.only(Rule::StableTuser);
+}
+
+#[test]
+fn neg_x_tvalid() {
+    let (mut tb, _) = w128();
+    tb.step(|s| s.cq.has_x.tvalid = true);
+    tb.only(Rule::XTvalid);
+}
+
+#[test]
+fn neg_x_tready() {
+    let (mut tb, _) = w128();
+    tb.step(|s| s.rc.has_x.tready = true);
+    tb.only(Rule::XTready);
+}
+
+#[test]
+fn neg_x_payload_signals_only_while_tvalid() {
+    // X on the data signals of an idle interface is fine; with tvalid it is one rule per signal.
+    for rule in [Rule::XTdata, Rule::XTkeep, Rule::XTlast, Rule::XTuser] {
+        let (mut tb, c) = w128();
+        let b = cq_read4(c);
+        tb.step(|s| {
+            let mut a = AxisSample::idle(&c, Interface::Cq);
+            a.has_x.tdata = true;
+            a.has_x.tkeep = true;
+            a.has_x.tlast = true;
+            a.has_x.tuser = true;
+            s.cq = a;
+        });
+        tb.clean();
+        tb.step(|s| {
+            let mut a = AxisSample::with_beat(&b[0], true);
+            match rule {
+                Rule::XTdata => a.has_x.tdata = true,
+                Rule::XTkeep => a.has_x.tkeep = true,
+                Rule::XTlast => a.has_x.tlast = true,
+                _ => a.has_x.tuser = true,
+            }
+            s.cq = a;
+        });
+        tb.only(rule);
+    }
+}
+
+#[test]
+fn neg_x_sideband() {
+    let (mut tb, _) = w128();
+    tb.side.has_x.rq_tag_av = true;
+    tb.gap(1);
+    tb.only(Rule::XSideband);
+}
+
+#[test]
+fn neg_bad_sample_shape() {
+    let (mut tb, _) = w128();
+    tb.step(|s| {
+        s.cc.tdata.pop();
+    });
+    tb.only(Rule::BadSampleShape);
+}
+
+#[test]
+fn neg_tkeep_not_contiguous() {
+    let (mut tb, c) = w128();
+    let mut b = cq_write4(c);
+    b[1].tkeep = 0b1011;
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::TkeepNotContiguous);
+}
+
+#[test]
+fn neg_tkeep_above_width() {
+    let c = cfg(Width::W64, Alignment::DwordAligned, false);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = cq_pkt(c, RequestType::MemWrite, 0x1000, 1, &[1], 0xf, 0);
+    b[1].tkeep |= 0b100; // [7:2] must be driven 0 at 64 bits
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::TkeepAboveWidth);
+}
+
+#[test]
+fn neg_tkeep_partial_before_last() {
+    let (mut tb, c) = w128();
+    let mut b = cq_write4(c);
+    b[0].tkeep = 0b0111;
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::TkeepPartialBeforeLast);
+}
+
+#[test]
+fn neg_descriptor_truncated() {
+    let c = cfg(Width::W64, Alignment::DwordAligned, false);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = cq_pkt(c, RequestType::MemRead, 0x1000, 4, &[], 0xf, 0xf);
+    b[0].tlast = true; // 2 of 4 descriptor DWs
+    tb.send(Interface::Cq, &b[..1]);
+    tb.only(Rule::DescriptorTruncated);
+}
+
+#[test]
+fn neg_bad_request_type() {
+    let (mut tb, c) = w128();
+    let it = CqItem { desc: req_desc(15, 0x1000, 1, 0), ..CqItem::default() };
+    tb.send(Interface::Cq, &CqPacker::new(c).unwrap().pack(&it).unwrap());
+    tb.only(Rule::BadRequestType);
+}
+
+#[test]
+fn neg_bad_dword_count() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x1000, 0, &[], 0xf, 0xf));
+    tb.only(Rule::BadDwordCount);
+}
+
+#[test]
+fn neg_length_mismatch() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1000, 4, &words(3, 1), 0xf, 0xf));
+    tb.only(Rule::LengthMismatch);
+}
+
+#[test]
+fn neg_gap_not_null() {
+    let c = cfg(Width::W128, Alignment::AddressAligned, false);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    // address DW offset 1: descriptor beat, then [gap, payload DW0..2], payload DW3
+    let mut b = cq_pkt(c, RequestType::MemWrite, 0x1004, 4, &words(4, 1), 0xf, 0xf);
+    assert_eq!(b.len(), 3);
+    b[1].tdata[0] |= 1;
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::GapNotNull);
+}
+
+#[test]
+fn neg_addr_offset_range() {
+    let (mut tb, c) = w128();
+    let mut b = rq_read4(c, 1);
+    setf(&mut b[0], Interface::Rq, Width::W128, "addr_offset", 1); // must be 0 in Dword-aligned mode
+    tb.send(Interface::Rq, &b);
+    tb.only(Rule::AddrOffsetRange);
+    let c = cfg(Width::W128, Alignment::AddressAligned, false);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = rq_read4(c, 1);
+    setf(&mut b[0], Interface::Rq, Width::W128, "addr_offset", 5); // >= 4 DWs per beat
+    tb.send(Interface::Rq, &b);
+    tb.only(Rule::AddrOffsetRange);
+}
+
+#[test]
+fn neg_sop_mismatch() {
+    let (mut tb, c) = w128();
+    let mut b = cq_write4(c);
+    setf(&mut b[0], Interface::Cq, Width::W128, "sop", 0);
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::SopMismatch);
+}
+
+#[test]
+fn neg_eop_mismatch() {
+    let c = cfg(Width::W512, Alignment::DwordAligned, false);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = cq_read4(c);
+    setf(&mut b[0], Interface::Cq, Width::W512, "is_eop0_ptr", 9);
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::EopMismatch);
+}
+
+#[test]
+fn neg_straddle_field_non_zero() {
+    let c = cfg(Width::W512, Alignment::DwordAligned, false);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = cq_read4(c);
+    setf(&mut b[0], Interface::Cq, Width::W512, "is_sop1_ptr", 2);
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::StraddleFieldNonZero);
+}
+
+#[test]
+fn neg_tuser_unused_non_zero() {
+    let c = cfg(Width::W64, Alignment::DwordAligned, false);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = cq_pkt(c, RequestType::MemRead, 0x1000, 4, &[], 0xf, 0xf);
+    set_bits(&mut b[0].tuser, 8 + 20, 1, 1); // byte_en[20]: [31:8] fixed 0 at 64 bits
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::TuserUnusedNonZero);
+}
+
+#[test]
+fn neg_parity_error() {
+    let c = cfg(Width::W128, Alignment::DwordAligned, true);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = cq_write4(c);
+    let f = field(Interface::Cq, Width::W128, "parity").unwrap();
+    b[0].tuser[f.lo / 64] ^= 1 << (f.lo % 64);
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::ParityError);
+}
+
+#[test]
+fn neg_last_be_on_single_dw() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1000, 1, &[7], 0xf, 0xf));
+    tb.only(Rule::LastBeOnSingleDw);
+}
+
+#[test]
+fn neg_be_zero_on_multi_dw() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1000, 2, &words(2, 1), 0xf, 0));
+    tb.only(Rule::BeZeroOnMultiDw);
+}
+
+#[test]
+fn neg_be_not_contiguous() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemWrite, 0x2000, 3, &words(3, 1), 0b0101, 0xf, 0, 0));
+    tb.only(Rule::BeNotContiguous);
+}
+
+#[test]
+fn neg_atomic_msg_be_not_ones() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::FetchAdd, 0x1000, 1, &[1], 0xf, 0));
+    tb.only(Rule::AtomicMsgBeNotOnes);
+}
+
+#[test]
+fn neg_byte_en_on_non_payload() {
+    let (mut tb, c) = w128();
+    let mut b = cq_pkt(c, RequestType::MemWrite, 0x1000, 2, &words(2, 1), 0xf, 0xf);
+    setf(&mut b[0], Interface::Cq, Width::W128, "byte_en", 1); // descriptor byte 0
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::ByteEnOnNonPayload);
+    // byte_en beyond tkeep
+    let (mut tb, c) = w128();
+    let mut b = cq_pkt(c, RequestType::MemWrite, 0x1000, 2, &words(2, 1), 0xf, 0xf);
+    setf(&mut b[1], Interface::Cq, Width::W128, "byte_en", 0x00ff | 0x0f00); // payload DW2 not kept
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::ByteEnOnNonPayload);
+}
+
+#[test]
+fn neg_byte_en_not_contiguous() {
+    let (mut tb, c) = w128();
+    let mut b = cq_write4(c);
+    let f = field(Interface::Cq, Width::W128, "byte_en").unwrap();
+    b[1].tuser[0] &= !(1 << (f.lo + 5)); // hole in the payload byte enables
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::ByteEnNotContiguous);
+}
+
+#[test]
+fn neg_rq_read_too_large() {
+    let (mut tb, c) = w128();
+    tb.side.cfg_max_read_req = 0; // 128 B
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemRead, 0x2000, 64, &[], 0xf, 0xf, 1, 0));
+    tb.only(Rule::RqReadTooLarge);
+}
+
+#[test]
+fn neg_rq_write_too_large() {
+    let (mut tb, c) = w128();
+    tb.side.cfg_max_payload = 0; // 128 B
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemWrite, 0x2000, 40, &words(40, 1), 0xf, 0xf, 0, 0));
+    tb.only(Rule::RqWriteTooLarge);
+}
+
+#[test]
+fn neg_rq_4k_crossing() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemWrite, 0xff8, 4, &words(4, 1), 0xf, 0xf, 0, 0));
+    tb.only(Rule::Rq4kCrossing);
+}
+
+#[test]
+fn neg_cfg_encoding() {
+    let (mut tb, _) = w128();
+    tb.side.cfg_max_payload = 5;
+    tb.gap(1);
+    tb.only(Rule::CfgEncoding);
+    let (mut tb, _) = w128();
+    tb.side.cfg_max_read_req = 6;
+    tb.gap(1);
+    tb.only(Rule::CfgEncoding);
+}
+
+#[test]
+fn neg_cc_too_large() {
+    let (mut tb, c) = w128();
+    tb.side.cfg_max_payload = 0;
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 160, 40, 1, 0, &words(40, 1)));
+    tb.only(Rule::CcTooLarge);
+}
+
+#[test]
+fn neg_cpl_dword_count() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 4, 1, 0, &words(4, 1)));
+    tb.only(Rule::CplDwordCount);
+}
+
+#[test]
+fn neg_split_byte_count() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 128, 16, 9, 0, &words(16, 1)));
+    tb.send(Interface::Cc, &cc_pkt(c, 0x40, 100, 16, 9, 0, &words(16, 2))); // 64 B remain, not 100
+    tb.only(Rule::SplitByteCount);
+}
+
+#[test]
+fn neg_split_lower_addr() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 128, 16, 9, 0, &words(16, 1)));
+    tb.send(Interface::Cc, &cc_pkt(c, 0x20, 64, 16, 9, 0, &words(16, 2))); // next address is 0x40
+    tb.only(Rule::SplitLowerAddr);
+}
+
+#[test]
+fn neg_rc_request_completed() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 16, 4, 1, false, 0, &words(4, 1)));
+    tb.only(Rule::RcRequestCompleted);
+}
+
+#[test]
+fn neg_discontinue_not_last() {
+    let (mut tb, c) = w128();
+    let mut b = cq_write4(c);
+    setf(&mut b[0], Interface::Cq, Width::W128, "discontinue", 1);
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::DiscontinueNotLast);
+    let (mut tb, c) = w128();
+    let mut b = rc_pkt(c, 0, 16, 4, 1, true, 0, &words(4, 1));
+    setf(&mut b[0], Interface::Rc, Width::W128, "discontinue", 1);
+    tb.send(Interface::Rc, &b);
+    tb.only(Rule::DiscontinueNotLast);
+}
+
+#[test]
+fn neg_discontinue_no_payload() {
+    let (mut tb, c) = w128();
+    let mut b = cq_read4(c);
+    setf(&mut b[0], Interface::Cq, Width::W128, "discontinue", 1);
+    tb.send(Interface::Cq, &b);
+    tb.only(Rule::DiscontinueNoPayload);
+}
+
+#[test]
+fn neg_rq_discontinue_first_beat() {
+    let (mut tb, c) = w128();
+    let mut b = rq_pkt(c, RequestType::MemWrite, 0x2000, 4, &words(4, 1), 0xf, 0xf, 0, 0);
+    setf(&mut b[0], Interface::Rq, Width::W128, "discontinue", 1);
+    tb.send(Interface::Rq, &b);
+    tb.only(Rule::RqDiscontinueFirstBeat);
+}
+
+#[test]
+fn neg_rq_discontinue_non_posted() {
+    let (mut tb, c) = w128();
+    let mut b = rq_pkt(c, RequestType::IoWrite, 0x40, 1, &[1], 0xf, 0, 3, 0);
+    assert_eq!(b.len(), 2);
+    setf(&mut b[1], Interface::Rq, Width::W128, "discontinue", 1);
+    tb.send(Interface::Rq, &b);
+    tb.only(Rule::RqDiscontinueNonPosted);
+}
+
+#[test]
+fn neg_np_without_credit() {
+    let c = cfg(Width::W128, Alignment::DwordAligned, false);
+    let mut tb = Tb::with_np(CheckerConfig::uniform(c), 0);
+    tb.send(Interface::Cq, &cq_read4(c));
+    tb.only(Rule::NpWithoutCredit);
+}
+
+#[test]
+fn np_credit_counter_follows_the_pg213_text() {
+    // np_req = 01 adds one credit per idle cycle; each delivery with np_req = 00 consumes one.
+    let c = cfg(Width::W128, Alignment::DwordAligned, false);
+    let mut tb = Tb::with_np(CheckerConfig::uniform(c), 0);
+    tb.step(|s| s.side.pcie_cq_np_req = 1);
+    tb.send(Interface::Cq, &cq_read4(c)); // credit 1 at this beat, then 0
+    tb.clean();
+    tb.send(Interface::Cq, &cq_read4(c)); // credit 0
+    tb.only(Rule::NpWithoutCredit);
+    // posted traffic needs no credit
+    let mut tb = Tb::with_np(CheckerConfig::uniform(c), 0);
+    tb.send(Interface::Cq, &cq_write4(c));
+    tb.clean();
+}
+
+#[test]
+fn neg_np_req_count_range() {
+    let (mut tb, _) = w128();
+    tb.side.pcie_cq_np_req_count = 33;
+    tb.gap(1);
+    tb.only(Rule::NpReqCountRange);
+}
+
+#[test]
+fn neg_client_tag_reuse() {
+    let mut cc = CheckerConfig::uniform(cfg(Width::W128, Alignment::DwordAligned, false));
+    cc.client_tags = true;
+    let mut tb = Tb::with(cc);
+    tb.send(Interface::Rq, &rq_read4(cc.rq, 7));
+    tb.send(Interface::Rq, &rq_read4(cc.rq, 8));
+    tb.clean();
+    tb.send(Interface::Rq, &rq_read4(cc.rq, 7)); // no RC with request_completed in between
+    tb.only(Rule::ClientTagReuse);
+}
+
+#[test]
+fn neg_core_tag_reuse() {
+    let (mut tb, _) = w128();
+    tb.step(|s| {
+        s.side.pcie_rq_tag_vld0 = true;
+        s.side.pcie_rq_tag0 = 5;
+    });
+    tb.clean();
+    tb.step(|s| {
+        s.side.pcie_rq_tag_vld0 = true;
+        s.side.pcie_rq_tag0 = 5;
+    });
+    tb.only(Rule::CoreTagReuse);
+}
+
+#[test]
+fn neg_rq_np_while_tag_av_zero() {
+    let (mut tb, c) = w128();
+    tb.side.pcie_rq_tag_av = 0;
+    tb.send(Interface::Rq, &rq_read4(c, 1));
+    tb.only(Rule::RqNpWhileTagAvZero);
+}
+
+#[test]
+fn neg_tag_vld1_without_vld0() {
+    let (mut tb, _) = w128();
+    tb.step(|s| {
+        s.side.pcie_rq_tag_vld1 = true;
+        s.side.pcie_rq_tag1 = 9;
+    });
+    tb.only(Rule::TagVld1WithoutVld0);
+}
+
+#[test]
+fn neg_seq_num_unissued() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemWrite, 0x2000, 4, &words(4, 1), 0xf, 0xf, 0, 3));
+    tb.step(|s| {
+        s.side.pcie_rq_seq_num_vld0 = true;
+        s.side.pcie_rq_seq_num0 = 3;
+    });
+    tb.clean();
+    tb.step(|s| {
+        s.side.pcie_rq_seq_num_vld0 = true;
+        s.side.pcie_rq_seq_num0 = 3; // reported twice
+    });
+    tb.only(Rule::SeqNumUnissued);
+}
+
+#[test]
+fn neg_unterminated_packet() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    tb.send(Interface::Cq, &b[..1]);
+    tb.clean();
+    tb.c.finish();
+    tb.only(Rule::UnterminatedPacket);
+}
+
+// ------------------------------------------------------------------ API
+
+#[test]
+fn straddle_is_rejected() {
+    let mut c = cfg(Width::W512, Alignment::DwordAligned, false);
+    c.straddle = true;
+    assert_eq!(Checker::new(c).err(), Some(Error::StraddleUnsupported(Interface::Cq)));
+}
+
+#[test]
+fn summary_and_violation_fields() {
+    let (mut tb, c) = w128();
+    assert!(tb.c.summary().starts_with("CHK-TL: PASS"));
+    let b = cq_write4(c);
+    present(&mut tb, Interface::Cq, &b[0], false);
+    tb.gap(1);
+    let v = &tb.c.violations()[0];
+    assert_eq!((v.rule, v.interface, v.cycle, v.beat), (Rule::TvalidDrop, Interface::Cq, 4, 0));
+    let s = tb.c.summary();
+    assert!(s.contains("FAIL") && s.contains("TvalidDrop x1") && s.contains("cycle 4"), "{s}");
+}
+
+#[test]
+fn x_on_data_abandons_the_packet_and_the_next_one_is_clean() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    tb.send(Interface::Cq, &b[..1]);
+    tb.step(|s| {
+        let mut a = AxisSample::with_beat(&b[1], true);
+        a.has_x.tdata = true;
+        s.cq = a;
+    });
+    tb.send(Interface::Cq, &cq_write4(c));
+    tb.only(Rule::XTdata);
+}
+
+#[test]
+fn reset_forgets_open_packets_and_credit() {
+    let (mut tb, c) = w128();
+    let b = cq_write4(c);
+    tb.send(Interface::Cq, &b[..1]);
+    tb.c.reset();
+    tb.side.pcie_cq_np_req = 0;
+    tb.gap(1);
+    tb.c.finish();
+    tb.clean();
+    tb.send(Interface::Cq, &cq_read4(c));
+    tb.only(Rule::NpWithoutCredit);
+}

@@ -51,3 +51,21 @@ Deviations from the task's signatures: fallible functions return `Result<_, Erro
 13. **RC `byte_en`** is derived as bytes `[lower, lower + min(byte_count, 4*dwords - lower))` of the payload (also for
     zero-length reads: 1 byte); PG213 states only "contiguous 1s; set even for zero-length reads".
 14. **Tag-valid / sequence-number / `*_av` ports** are not part of this crate (TL5 shell logic).
+
+## `check` (CHK-TL)
+
+`check::Checker::new(AxiConfig)` (or `with_config(CheckerConfig)` for per-interface configs and client-managed tags) takes one
+`Sample` per clock edge (four `AxisSample`s with per-signal X flags, plus `Sideband`) and collects `Violation { rule, interface,
+cycle, beat, detail }`; `summary()` gives one line. Each `Rule` variant cites its PG213 source. Tests: `tests/chk_tl.rs`.
+Not expressible exactly from the sources (the checker accepts, never rejects, these):
+
+* RC payload offset in address-aligned mode (depends on the matching RQ address): any offset below the beat is accepted; RC
+  payload length is checked only for error codes 0/1. CC address-aligned accepts lane 0 or the lower-address lane (the checker
+  cannot tell memory-read completions from the others). CC UR/CA accept 5 or `dword_count` payload DWs (KNOWN_GAPS 12).
+* `pcie_cq_np_req` credit uses the PG213 4.1 text literally and the user-side input immediately (the core's own count lags by an
+  unspecified number of cycles), so it never false-flags but can miss a delivery just after credit was granted. `np_req_count`
+  is only range-checked (at most 32).
+* `pcie_rq_tag_av` is stale by 2-8 cycles (PG213 gives both): the rule fires only when the value at the packet's first beat is 0.
+* Not checked: RQ `addr_offset` equal to the address lane (units unsettled, KNOWN_GAPS 3), first-completion byte count against
+  the CQ request, tags and sequence numbers of the second TLP, and everything straddle (constructors reject it).
+* Per-beat rules run on transferred beats only; a beat stalled forever is covered by the handshake and X rules only.

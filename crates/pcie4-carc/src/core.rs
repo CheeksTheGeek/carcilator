@@ -316,7 +316,7 @@ impl Core {
     /// Build the core on transport `path`.
     pub fn new_path(cfg: CoreCfg, host: &str, path: Path) -> Result<Core, String> {
         cfg.validate().map_err(|e| e.0)?;
-        if !crate::host::names().contains(&host) {
+        if !crate::programs::is_known(host) {
             return Err(format!("no host program '{host}' (known: {})", crate::host::names().join(", ")));
         }
         let ep = Rc::new(RefCell::new(EpMail::default()));

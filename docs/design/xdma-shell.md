@@ -1,0 +1,97 @@
+# xdma-shaped DMA/Bridge shell (PLAN.md section 5.2, following `pcie-tl-shell.md`)
+
+Proprietary (owner, 2026-11-26). Reimplements the *behaviour* of AMD's DMA/Bridge Subsystem for PCI Express (`xdma`, PG195) ourselves;
+no vendor simulation model is used. Vivado was used only to learn the port lists (`docs/ref/xdma_ports.md`, `tools/xdma/ports.sh`).
+
+## What it is for
+
+A user's FPGA design instantiates `xdma` (module name chosen in Vivado, e.g. `xdma_0`) and talks to it through an AXI4 memory-mapped
+master (H2C/C2H by descriptors) or AXI4-Stream channels, an AXI4-Lite master (the PCIe-to-AXI-Lite BAR) and slave, `usr_irq_req/ack`,
+`axi_aclk/axi_aresetn`. The host runs AMD's Linux driver (`dma_ip_drivers` XDMA, GPL) against it. The shell is a drop-in replacement:
+same module name and ports, same register space and descriptor format as the driver sees them (`docs/ref/xdma-pg195.md`); behind it a
+Rust PCIe endpoint linked to a Rust root complex that runs either a scripted host program or a QEMU guest (vfio-user).
+
+## Ground truth
+* Ports and widths: `docs/ref/xdma_ports.md` (Vivado 2025.2, `xdma` v4.2, xcu250), 64/128/256/512-bit x AXI-MM / AXI-ST, AXI4-Lite master
+  and slave, bypass, MSI-X.
+* Registers, descriptor, write-back, interrupts: `docs/ref/xdma-pg195.md` (PG195 pages and the driver's own definitions, each cited).
+* The acceptance test is the **unmodified** driver: `tools/xdma/build_driver.sh` builds `xdma.ko` from a fresh clone against
+  `/lib/modules/7.0.6-2-pve/build` (the one `-I include` flag the driver's Makefile cannot resolve out of tree is passed as `KCFLAGS`) and the
+  `dma_to_device` / `dma_from_device` / `reg_rw` tools; `tools/guest/mkinitrd.sh` adds them to the guest initramfs.
+
+## Decisions
+
+**X1. Layering.** `xdma_carc::XdmaCore` (a Carcilator foreign module clocked on `axi_aclk`) owns one `pcie4_carc::core::Core` and one
+`dev::Xdma`. The `Core` is the endpoint pass-through transaction layer of `pcie-tl-shell.md`: it enumerates (IDs, BARs, MSI/MSI-X
+capabilities from the `.xci`), keeps link training, flow control and the Split Completion Table, and presents the PG213 CQ/CC/RQ/RC
+interfaces. `Xdma` is the *application* on those interfaces, exactly as RTL would be: it consumes CQ (BAR requests), produces CC
+(completions to BAR reads), RQ (descriptor fetch, data movement, write-back, poll-mode counters) and consumes RC. The core is
+configured with client tags, DWORD alignment and no straddle (the engine's own choice of internal interface, independent of the user-side
+AXI width, which is the IP's `axi_data_width`). The vendor shell's internal width equals `axi_data_width`, so throughput limits match.
+
+**X2. BARs.** In the order the driver's `identify_bars` expects: AXI4-Lite master BAR (if enabled), DMA register BAR (>= 32 KB; 64 KB
+with MSI-X so the MSI-X table at 0x8000 and PBA at 0x8FE0 fit), bypass BAR (if enabled). Role by BAR index; the CQ descriptor's BAR ID and
+aperture (from the core's BAR decode) give the offset.
+
+**X3. Register file (`dev.rs`).** Channel, SGDMA, IRQ, config blocks and the MSI-X table as in `xdma-pg195.md`. Reads of unmodelled
+offsets return 0, writes are ignored. The AXI4-Lite slave `s_axil_*` reaches the same register file (offsets = the BAR offsets).
+
+**X4. Channel engine (`engine.rs`), one per channel.** Run 0->1 (or a write with Run while idle) clears the RW1C status and the completed
+count and fetches descriptors: blocks of `Dsc_Adj + 1` (then the last descriptor's `Nxt_adj + 1`) in MRRS/4 KB-limited reads, the next
+block prefetched while the last descriptor of the current one executes. A descriptor with a bad magic logs `magic_stopped` (if enabled)
+and stops. Per descriptor:
+* *H2C MM*: host reads (up to 8 in flight, tagged) fill a byte FIFO; AXI4 INCR write bursts (<= 256 beats and never crossing 4 KB,
+  first/last beats with `wstrb` for unaligned addresses, `awid = channel`) drain it; the descriptor completes on the last `B`; `bresp` 2/3 set
+  write-error bits 15/14.
+* *C2H MM*: AXI4 read bursts fill the FIFO (`rresp` 2/3: error bits 10/9), MWr TLPs (<= MPS, not crossing 4 KB) drain it; completes when the
+  last write has been queued.
+* *H2C ST*: host reads -> stream beats on `m_axis_h2c_*`, `tkeep` marks the bytes of a short last beat, `tlast` on the last beat of a
+  descriptor with EOP.
+* *C2H ST*: `s_axis_c2h_*` beats fill the host buffer until it is full or `tlast`; then (unless control bit 27) the 8-byte metadata
+  write-back `{0x52B4_0000 | EOP, length}` goes to the descriptor's source address; a beat that overflows the buffer continues in the
+  next descriptor.
+After a descriptor: completed count++, `Completed` bit -> `descriptor_completed` (+ poll-mode write-back when enabled), `Stop` ->
+`descriptor_stopped`, Busy cleared and the engine halts; Run cleared -> halts after the current descriptor (`idle_stopped`). Error
+status bits are logged and stop the engine only when their control enable bits are set.
+
+**X5. Requester (`req.rs`).** One FIFO of RQ beats carries reads and writes in program order. Reads are DW-aligned, <= MRRS, inside one
+4 KB page, tagged from a pool of 32 client tags; RC completions are reassembled per tag (byte count, split completions, error codes ->
+read error). Writes are split at MPS and 4 KB, with first/last byte enables for unaligned heads/tails. `cfg_max_payload` /
+`cfg_max_read_req` follow the host's programming.
+
+**X6. Interrupts.** `request = source AND enable`; a source's 0 -> 1 transition queues one message (vector from the IRQ block vector
+registers). MSI-X (when the host enabled it): the entry is read from the table in BAR memory (the host or vfio-user bridge programs it
+through BAR writes the engine stores) and sent by the core's `cfg_interrupt_msix_*` path; masked entries and function-masked tables wait
+in the PBA. MSI: `cfg_interrupt_msi_int`. Legacy: `cfg_interrupt_int` level while any request is up. A message is issued only after the RQ
+FIFO has drained, so it cannot overtake the data it announces. `usr_irq_ack[i]` pulses when user interrupt i's request is accepted.
+FLR: `cfg_flr_in_process` resets the registers and engines and the engine reports `cfg_flr_done`.
+
+**X7. AXI4-Lite master (BAR) and bypass.** A BAR request becomes one AXI4-Lite access per DW with byte enables as `wstrb` (zero-strobe DWs
+skipped); reads wait for `rvalid` and are completed (<= 64-byte chunks on 64-byte boundaries); an `rresp` error returns a Completer Abort.
+The bypass BAR is a plain AXI4 master (`m_axib_*`): one 4-byte single-beat burst per DW on the byte lane of its address.
+
+**X8. Four-state.** An X/Z on a user-driven valid/ready/request while out of reset stops the simulation naming the port and cycle
+(TL7's rule applied to the xdma user ports).
+
+## Gates
+* Rust level (`tools/xdma/test.sh`): host programs drive the whole shell through the real endpoint core against the Rust user model
+  (`crates/xdma-carc/tests/model`: AXI4 memory with jittered ready/valid and 4 KB-crossing / `wlast` assertions, AXI4-Lite slave, stream
+  loopback): descriptor chains of different shapes (single page, odd lengths, unaligned, 4 KB crossing, 16 x 4 KB, >4 GB host address),
+  both directions, byte-for-byte; 64/128/256/512 bits; MM and ST; user interrupts and the AXI4-Lite BAR; composed and fast paths.
+* Carcilator (`tools/xdma/run_all.sh`): the generated shell + `rtl/xdma_ref` (BRAM, lite registers, stream loopback) with the same host
+  programs: H2C then C2H and every byte compared.
+* D8 (`tools/xdma/run_guest.sh`): a QEMU guest loads the unmodified `xdma.ko`, `dma_to_device` / `dma_from_device` move a random file
+  through the card memory (or the stream loopback) and `cmp` checks it.
+
+## Not modelled (documented gaps)
+Descriptor bypass ports, AXI-bridge functional mode, SR-IOV/VFs, credit-mode C2H streams (`0x6000`), the performance counters, the
+`cfg_mgmt` interface, power management, `non_inc_mode`, multiple user clock domains. Config-block registers beyond those in
+`xdma-pg195.md` read 0.
+
+## Results (2026-11-27)
+* `tools/xdma/test.sh`: 12 Rust-level tests pass on the composed and on the fast path (`PCIE4_TEST_PATH=fast`).
+* `tools/xdma/run_all.sh <scratch> mm64 mm256 mm512 st64 st128 st256 st512` (mm128 run by hand): every Carcilator run `PCIE4: PASS` and
+  `CHK-TL: PASS, 0 violations`.
+* `tools/xdma/run_guest.sh`: AMD's unmodified driver (commit `a918c5196a09`) under QEMU: mm128 (MSI), mm128_msix (MSI-X, `PCI-MSIX`
+  vectors in `/proc/interrupts`), st128, 128 KB x 2, `interrupt_mode=2` (INTx), `poll_mode=1`, st 32 KB x 2: `GUEST: PASS`.
+* Bugs the driver found that the scripted programs did not: poll-mode write-back condition (section 7 of `xdma-pg195.md`).

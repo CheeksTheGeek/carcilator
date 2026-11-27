@@ -13,3 +13,6 @@ tools/pcie4/__pycache__/
 spikes/*/obj/
 spikes/*/build.log
 tools/amba/__pycache__/
+crates/xdma-carc/Cargo.toml
+crates/xdma-carc/Cargo.lock
+tools/xdma/__pycache__/

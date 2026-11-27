@@ -19,6 +19,14 @@ for m in uio uio_pci_generic; do cp /lib/modules/$KVER/kernel/drivers/uio/$m.ko 
 make -s -C "$HERE" >/dev/null
 cp "${GUESTMOD:-/mnt/bulk/carc-scratch-models/guestmod}/carc_ref_drv.ko" "$R/lib/modules/"
 gcc -O2 -static -o "$R/bin/bar_test" "$HERE/bar_test.c"
+# AMD's dma_ip_drivers XDMA driver and its test tools, built unmodified by tools/xdma/build_driver.sh (optional: carc_test="xdma ...")
+XB=${XDMA_BUILD:-/mnt/bulk/carc-scratch-models/xdma/drvbuild}
+if [ -f "$XB/xdma/xdma.ko" ]; then
+  cp "$XB/xdma/xdma.ko" "$R/lib/modules/"
+  for t in dma_to_device dma_from_device reg_rw; do cp "$XB/tools/$t" "$R/bin/"; done
+  cp "$HERE/xdma_guest.sh" "$R/bin/xdma_guest.sh"; chmod +x "$R/bin/xdma_guest.sh"
+  for a in head tail wc grep cmp dd; do ln -sf busybox "$R/bin/$a"; done
+fi
 cat > "$R/init" <<'EOF'
 #!/bin/sh
 mount -t proc proc /proc
@@ -31,6 +39,7 @@ t=$(sed -n 's/.*carc_test="\([^"]*\)".*/\1/p' /proc/cmdline 2>/dev/null)
 echo "GUEST: running: $t"
 case "$t" in
   drv*) insmod /lib/modules/carc_ref_drv.ko $(echo "$t" | cut -s -d' ' -f2-) ;;
+  xdma*) /bin/sh /bin/xdma_guest.sh $(echo "$t" | cut -s -d' ' -f2-) ;;
   *) /bin/$t ;;
 esac
 echo "GUEST: done"

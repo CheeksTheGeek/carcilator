@@ -251,3 +251,17 @@ Counts: 359 tracked files at HEAD `3366363`. The rows below cover every tracked 
 
 * Generated Cargo manifests (`crates/pcievhost-carc/Cargo.toml`, `crates/pcie4-carc/Cargo.toml`) are gitignored; their `.in` templates are tracked.
 * `tools/pcie4_ports.sh` and `spikes/toy/obj/` are listed here but their status is not stated in the repo; `spikes/toy/build.log` is empty.
+
+## 4. Results verified by the lead (re-run in the integration worktree, 2026-11-27)
+
+| What | Command | Result |
+|---|---|---|
+| pcieVhost engine + scenarios | `cargo test --release -p pcievhost -p pcievhost-scenarios` | 286 passed, 0 failed (after the Gen8 and shell-speed merges) |
+| G3 vs C oracle | `oracle/g3.sh <name>` | PASS: usercode, usercodeGen3, usercodeGen6, usercodeGen6Degrade, usercodeGen7, usercodeGen7Pam4, usercodeDynRate, usercodeRetrain (b2b); 44/45 original scenarios under Carcilator earlier (Gen2 = LRM time-0 edge) |
+| Gen8 | `bash oracle/gen8.sh` | GEN8 VERDICT: PASS |
+| pcie4-axis | `cargo test -p pcie4-axis` | 132 passed, 0 failed |
+| vfio-user | `cargo test -p vfio-user` | 13 passed incl. the QEMU 11 integration test |
+| pcie4 shell | `tools/pcie4/test.sh`; `tools/pcie4/run_all.sh <dir> 64 512` (+ PCIE4_PATH=fast, STRADDLE=only) | test.sh rc 0; pio_smoke + dma_e2e PASS at 64/512 on both paths, straddled runs PASS, CHK-TL 0 violations |
+| Full system (D8) | `tools/guest/run_rtl_drv_test.sh 64`; `DRV_ARGS=flr=1 SIM_ARGS=+PCIE4_PATH=fast ...` | GUEST: PASS (carc_ref_drv: 49 checks, 16 MSIs); FLR on fast path: 99 checks, 32 MSIs, CHK-TL 0 violations |
+| DDR4 core | `cargo test --release -p ddr4`; clippy -D warnings | 41 passed, 0 failed; clippy clean |
+| DDR4 references | `python3 tools/ddr4/gen_timing.py <out>` vs docs/ref/ddr4/timing.toml | regenerates identically; tRRD_L/tFAW/tWR_MPR/tDAL/tPDA_S/tCAL/tWR_CRC_DM/tDLLK spot-checked against Table 170 |

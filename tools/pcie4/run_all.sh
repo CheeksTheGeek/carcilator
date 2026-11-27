@@ -10,7 +10,7 @@
 # Env: STRADDLE=1 adds the straddled runs (pcie4_w512_straddle_refep.json: CQ + RC 4-TLP straddle,
 #      pcie4_w512_straddle2_refep.json: CQ + RC 2-TLP + CC/RQ straddle, pcie4_w512_outstrad_refep.json: CC/RQ output straddle only,
 #      pcie4_w256_straddle_refep.json: RC 256 straddle; pio_smoke on pcie4_w512_straddle.json: CQ straddle decode, and on
-#      pcie4_w512_straddle2.json: CQ + CC straddle). Every job whose CC / RQ straddle is enabled must show beats with two TLP starts on
+#      pcie4_w512_straddle2.json: CQ + CC straddle). Every job whose CC / RQ straddle is enabled must show beats carrying two TLPs on
 #      that interface (the core's `PCIE4: straddle coverage:` line: CC / RQ > 0), or the run fails.
 #      STRADDLE=only runs only those. CPUS (default 1-2).
 #      PCIE4_PATH=fast|composed (default composed): the transport of decision TL2 (+PCIE4_PATH at run time, also for the
@@ -93,8 +93,8 @@ for t in "${JOBS[@]}"; do
     line=$(grep -E '^PCIE4: straddle coverage:' "$log" | tail -1)
     cc=$(sed -n 's/.* CC \([0-9]*\) RQ.*/\1/p' <<< "$line"); rq=$(sed -n 's/.* RQ \([0-9]*\).*/\1/p' <<< "$line")
     case "$cov" in
-      cc)   [ "${cc:-0}" -gt 0 ] || { echo "    (no CC beat started two TLPs: the output straddle was not exercised)"; fail=1; } ;;
-      ccrq) { [ "${cc:-0}" -gt 0 ] && [ "${rq:-0}" -gt 0 ]; } || { echo "    (CC/RQ beats with two TLP starts: CC ${cc:-0} RQ ${rq:-0}; both must be > 0)"; fail=1; } ;;
+      cc)   [ "${cc:-0}" -gt 0 ] || { echo "    (no CC beat carried two TLPs: the output straddle was not exercised)"; fail=1; } ;;
+      ccrq) { [ "${cc:-0}" -gt 0 ] && [ "${rq:-0}" -gt 0 ]; } || { echo "    (CC/RQ beats carrying two TLPs: CC ${cc:-0} RQ ${rq:-0}; both must be > 0)"; fail=1; } ;;
     esac
   fi
 done

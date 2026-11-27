@@ -37,3 +37,22 @@ time precision"). Verified: the same design under `1ns/1fs` reports times 1000x 
 * `inout` port connections must be a whole net or a constant part select written `[hi:lo]` (not `+:`) of constants (a `localparam`
   derived from the generate variable is fine); unconnected `inout` ports are refused, so the testbench ties them to dummy nets.
 * `Drop` of the instances runs at `$finish` (the summary lines and `+DDR4_DUMP` rely on it).
+
+## E2E-DDR4 (`tools/ddr4/run_all.sh <scratch>`)
+
+`rtl/ddr4_ref_ctrl/`: `ddr4_ref_ctrl.sv` (power-up per 3.3.1, MRS MR3,6,5,4,2,1,0, ZQCL, a 4-entry command queue with per-bank / per-bank-group
+ready times, BL8 / BC4 / OTF, auto precharge, refresh, power-down and self-refresh excursions, a scoreboard that compares every read burst
+with `!==`), `ddr4_phy.sv` (1N command timing launched on the CK falling edge, DQS generated from CK with the 1 tCK preamble and 0.5 tCK
+postamble, DQ centre-aligned through a tCK/4 delayed clock, reads captured on the device's DQS delayed by tCK/4 inside a window opened at RL),
+`tb_ddr4.sv` (eight x8 or four x16 components = a 64-bit channel). `tools/ddr4/build.sh <8|16> <grade> <out>` builds one configuration
+(about 10 minutes of rustc: the generated model is big; `-G NEG=<n>` selects a deliberate one-clock violation: 1 tRCD, 2 tRP, 3 tRAS,
+4 tRRD_L, 5 tCCD_L, 6 tWTR_L, 7 tRFC, 8 tFAW, 9 tWR, 10 tRTP). The timing numbers and MR opcodes of the controller are generated from the
+`ddr4` crate's own resolved tables (`ddr4_params`), so a misreading in those tables is shared by the controller; the independent third
+party controller (LiteDRAM) is the check against that.
+
+Not covered: write leveling and MPR read training (the device crate has no feature module for either yet, only the rank states), DM/DBI,
+CRC, CA parity, ODT, gear-down, 3DS.
+
+Findings: a model rule fixed by this run (SRX extra REF applied to PDE; JESD79-4C 4.27 only requires it before the next SRE); the foreign
+output rule above; a PRE/PREA before a pending auto precharge begins is a `STATE` violation in the model (4.23 allows a PRE to a bank that
+is already precharging; the controller simply waits).

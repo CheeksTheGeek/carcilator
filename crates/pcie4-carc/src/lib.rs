@@ -324,6 +324,21 @@ impl Foreign for Pcie4Core {
         if let Some(v) = flag("PCIE4_NEGOTIATE_WIDTH=") {
             cfg.negotiate_width = v;
         }
+        if let Some(v) = flag("PCIE4_LANE_REVERSAL=") {
+            cfg.lane_reversal = v;
+        }
+        if let Some(v) = flag("PCIE4_X12=") {
+            cfg.x12 = v;
+        }
+        if let Some(v) = flag("PCIE4_SPEED_EI=") {
+            cfg.speed_ei = v;
+        }
+        if let Some(v) = flag("PCIE4_AUTONOMOUS=") {
+            cfg.autonomous = v;
+        }
+        if let Some(v) = init.plusarg("PCIE4_SPEED_FAIL=") {
+            cfg.speed_fail_rate = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_SPEED_FAIL={v}: not an integer", init.instance));
+        }
         if let Some(v) = init.plusarg("PCIE4_RC_WIDTH=") {
             cfg.rc_link_width = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_RC_WIDTH={v}: not an integer", init.instance));
         }

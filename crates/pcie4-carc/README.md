@@ -177,6 +177,32 @@ failed lane carries nothing in either direction) give the widest of x16/x8/x4/x2
 configured link negotiated to x4 takes ceil(wire bytes / 4) + 1 engine clocks), `cfg_negotiated_width` and the Link Status
 register report it, and the fast path uses the same width. Off, the configured width is the link's. `docs/design/pcie-downshift.md`.
 
+**Speed changes through the PCI Express capability, and Link Status.** `Host::retrain_via_config(target)` (the `retrain_cfg`
+program, `+PCIE4_RETRAIN_SEQ=3,2,4`) writes the Target Link Speed of Link Control 2 and then 1 to Link Control's Retrain Link bit;
+the endpoint program sees the bit (it reads 0 afterwards), the core starts the change on both engines (the target is capped at
+`link_gen`; a lower target retrains at the current speed unless `allow_downshift`) and Link Status (current speed, negotiated width,
+Link Training while out of L0, Link Bandwidth Management Status, write-1-to-clear) and Link Status 2 (equalization bits, retimer
+bits) follow every training and retrain (`cfgspace::sync_link_status`). The capability is the endpoint's and stands for the link's
+registers; the fast path keeps the seeded values and refuses `retrain_via_config`. Rules: `docs/design/pcie-downshift.md`, section 3.
+
+**Recovery.Speed with electrical idle and a fallback (opt-in).** `CoreCfg::speed_ei` (`+PCIE4_SPEED_EI=1`, `SPEED_EI`): a speed change
+sends the Speed Change bit, EIOS, holds electrical idle for at least 800 ns of the rate it leaves (symbol times), switches the rate
+and coding, and runs RcvrLock/RcvrCfg again at the new rate with a bounded lock; a lock that fails returns both ends to the previous
+rate and raises Link Bandwidth Management Status. `speed_fail_rate` (`+PCIE4_SPEED_FAIL=<gen>`, `SPEED_FAIL_RATE`, endpoint only)
+injects the failure. Section 5 of the design note.
+
+**Autonomous changes (opt-in).** `CoreCfg::autonomous` (`+PCIE4_AUTONOMOUS=1`, `AUTONOMOUS`): `Core::request_autonomous_change(gen)` /
+`request_autonomous_width(lanes)` make the endpoint ask for a change on its own; both engines run it, the Autonomous Change bit goes
+out in the training sequences, Link Status shows Link Autonomous Bandwidth Status and Link Bandwidth Management Status afterwards.
+Hardware Autonomous Speed Disable (Link Control 2 bit 5) and Width Disable (Link Control bit 9) refuse the request (an error). A
+plain width change is `Host::change_width(lanes)`. Section 4.
+
+**Lane reversal and x12 (opt-in, need `negotiate_width`).** `CoreCfg::lane_reversal` (`+PCIE4_LANE_REVERSAL=1`): the board crosses the
+lowest `negotiated_width` lanes (root complex lane i meets endpoint lane W-1-i), the endpoint finds the reversal in Configuration and
+runs its logical lanes in reverse; `CoreCfg::x12` (`+PCIE4_X12=1`, `LINK_WIDTH` / `RC_LINK_WIDTH` may be 12; x16, x12, x8, ... in
+the ladder, not at Gen6 and above; `cfg_negotiated_width` code 5). Section 6. Known limitation W9 there: with 8b/10b and a very long
+skip interval a narrowed link's scramblers stay out of step until the next SKP.
+
 **Mismatched capabilities.** `CoreCfg::rc_link_gen` (`RC_LINK_GEN`, `+PCIE4_RC_GEN=<gen>`, 0 = the endpoint's) caps the root
 complex; the link settles at the lower of the two (`CoreCfg::negotiated_gen`) and `cfg_current_speed`, the symbol ratio, the
 Link Status register and the fast path's timing all use it. When both ends reach Gen3+ the engines negotiate it themselves (the
@@ -218,9 +244,15 @@ engine's `init_link_gen` has no way to hand a higher-capable end over to a partn
 * FLR: the application must pulse `cfg_flr_done` or the reset never ends (as on the block). Interrupts queued at the start of an FLR
   are dropped; completions still due after it reach the application as invalid-tag RC completions.
 * `sys_reset` assertion after link-up is not modelled (no re-training). Speed changes are requested by the application
-  (`Host::change_rate`), not by the endpoint or by Link Control 2 writes; downward changes need `allow_downshift` (see "Link
-  training and speed"). Recovery.Equalization carries payload without computing coefficients (engine behaviour). Width: without
-  `negotiate_width` the lane count is the configured one (`cfg_negotiated_width`, no downtraining); with it the width is negotiated
-  in Configuration only (a lane failure after L0, up-configuration, lane reversal and x12 are not modelled). The PCI Express capability's Link Status current speed is seeded with the settled speed and is not updated by a retrain.
+  (`Host::change_rate`), by Link Control 2 / Link Control writes (`Host::retrain_via_config`) or, opt-in, by the endpoint
+  (`Core::request_autonomous_change`); downward changes need `allow_downshift` (see "Link training and speed").
+  Recovery.Equalization carries payload without computing coefficients (engine behaviour). Width: without `negotiate_width` the
+  lane count is the configured one (`cfg_negotiated_width`, no downtraining); with it the width is negotiated in Configuration
+  (lane reversal and x12 are options of it) and can be changed on a running link by `Host::change_width` /
+  `Core::request_autonomous_width`; a lane failure after L0 is not acted on and nothing starts a width change by itself. Not
+  modelled: the retimer cases of Recovery.Speed, a failed lock at the previous rate after a fallback (the engine's watchdog to
+  Detect only), asymmetric (one-direction) lock failures, reversal together with failed lanes. The PCI Express capability sits in
+  the endpoint only (the model's root complex has no configuration space), so Retrain Link and the autonomous-disable bits are the
+  endpoint's; the retrain/width-change/autonomous APIs need the composed path and an idle link.
 * Fast path: the host program runs in user_clk ticks (one tick = the TL3 symbol-clock count in its engine-clock timeouts), no
   lane-level effects (replay, NAK, DLLP timing, ordering relaxations) exist there; TLPs are strict FIFO per direction.

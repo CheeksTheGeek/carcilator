@@ -418,6 +418,12 @@ fn run_prog(path: Path, prog: &str, width: Width, link_width: u32, jitter: bool,
 }
 
 fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: bool) -> RunResult {
+    run_prog_hook(path, prog, cfg, jitter, corrupt, &mut |_, _| {})
+}
+
+/// [`run_prog_cfg`] with `hook(core, outputs)` called after every `user_clk` tick (a harness acting on the core, e.g. the
+/// endpoint application asking for an autonomous change when the program says the link is quiet).
+fn run_prog_hook(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: bool, hook: &mut dyn FnMut(&mut Core, &Outputs)) -> RunResult {
     let mut ep = RefEp::new(&cfg, prog == "rq_echo", jitter);
     ep.corrupt = corrupt;
     let mut core = Core::new_path(cfg, prog, path).unwrap();
@@ -432,6 +438,7 @@ fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: boo
         inp.sys_reset_n = cyc > 2;
         ep.edge(&inp, &out);
         out = core.tick(&inp);
+        hook(&mut core, &out);
         assert!(out.fatal.is_none(), "{prog}: fatal: {:?}", out.fatal);
         lines.extend(out.log.iter().cloned());
         let st = (out.ltssm, out.neg_width, out.speed);
@@ -991,4 +998,203 @@ fn gen6_degrade_shows_in_cfg_negotiated_width() {
         let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
         assert!(!l0.is_empty() && l0.iter().all(|s| s.3 == want.trailing_zeros() as u8), "gen{g}: width in L0: {:x?}", r.status);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Link Status, speed changes through the PCI Express capability, autonomous changes, lane reversal, x12
+// (docs/design/pcie-downshift.md, section 4 on)
+// ---------------------------------------------------------------------------------------------------------------------------
+
+/// A Link Status line of a host program: `(speed, width, LBMS, LABS, Link Status 2)`.
+fn status_line(r: &RunResult, prog: &str, what: &str) -> (u32, u32, bool, bool, u32) {
+    let key = format!("PCIE4: {prog}: {what} link status ");
+    let l = r.lines.iter().find(|l| l.starts_with(&key)).unwrap_or_else(|| panic!("no '{key}' line in {:#?}", verdict_lines(r)));
+    let f = |name: &str| -> &str {
+        let at = l.find(name).unwrap_or_else(|| panic!("{name} missing in {l}")) + name.len();
+        l[at..].split_whitespace().next().unwrap()
+    };
+    (f("gen=").parse().unwrap(), f("width=").parse().unwrap(), f("lbms=") == "1", f("labs=") == "1", u32::from_str_radix(f("ls2="), 16).unwrap())
+}
+
+/// The harness hook of the autonomous tests: act on the core once, when the program says the link is quiet.
+fn when_quiet(asked: &mut Option<Result<(), String>>, core: &mut Core, out: &Outputs, ask: impl FnOnce(&mut Core) -> Result<(), String>) {
+    if asked.is_none() && out.log.iter().any(|l| l.starts_with("PCIE4: quiet") && !l.contains("quiet_status")) {
+        *asked = Some(ask(core));
+    }
+}
+
+/// Link Status and the status ports on a link that was only trained: speed and width are what the link negotiated, on both paths,
+/// and no bandwidth event is set.
+#[test]
+fn link_status_registers_report_the_trained_link() {
+    for (ep, rc, lw, rcw, neg, x12) in [(3u32, 0u32, 4u32, 0u32, false, false), (4, 2, 8, 0, false, false), (1, 0, 1, 0, false, false), (3, 0, 16, 4, true, false), (2, 0, 16, 12, true, true), (3, 0, 12, 0, true, true)] {
+        let mk = || CoreCfg { link_gen: ep, rc_link_gen: rc, negotiate_width: neg, rc_link_width: rcw, x12, ..cfg_for(Width::W512, lw) };
+        for path in [Path::Composed, Path::Fast(FastCfg::default())] {
+            let fast = matches!(path, Path::Fast(_));
+            let r = run_prog_cfg(path, "quiet_status", mk(), false, false);
+            assert!(r.pass, "gen{ep}/{rc} x{lw}/{rcw} fast={fast}: {:#?}", verdict_lines(&r));
+            for what in ["before", "after"] {
+                let (speed, width, lbms, labs, _) = status_line(&r, "quiet_status", what);
+                assert_eq!((speed, width), (mk().negotiated_gen(), mk().negotiated_width()), "gen{ep}/{rc} x{lw}/{rcw} fast={fast} {what}");
+                assert!(!lbms && !labs, "no bandwidth event on a link that only trained");
+            }
+            let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
+            assert!(l0.iter().all(|s| u64::from(s.3) == mk().width_code()), "gen{ep} x{lw}: cfg_negotiated_width code {}", mk().width_code());
+        }
+    }
+    assert_eq!(pcie4_carc::cfg::width_code_of(12), 5);
+    assert_eq!([1u32, 2, 4, 8, 16].map(pcie4_carc::cfg::width_code_of), [0, 1, 2, 3, 4]);
+}
+
+/// A speed change started the way software does it: Target Link Speed in Link Control 2, then 1 in Link Control's Retrain Link bit
+/// (`Host::retrain_via_config`, two configuration writes). Both engines retrain; Link Status then shows the new current speed, the
+/// Link Bandwidth Management Status bit (write 1 to clear), Link Status 2 the equalization bits once a Gen3+ rate was equalized;
+/// a target above the capability is capped, one below the current speed retrains at the current speed unless the downshift option
+/// is on. Traffic is checked at every stage.
+#[test]
+fn a_retrain_started_through_link_control_updates_link_status() {
+    pcie4_carc::host::set_retrain_seq(vec![3, 2, 3, 8, 1]);
+    let cfg = CoreCfg { link_gen: 3, rc_link_gen: 1, allow_downshift: true, ..cfg_for(Width::W512, 4) };
+    let r = run_prog_cfg(Path::Composed, "retrain_cfg", cfg, false, false);
+    assert!(r.pass, "{:#?}", verdict_lines(&r));
+    // (speed, LBMS) after stages 0.. : trained at Gen1 (the root complex is capped), then 3, 2, 3, 8 capped to 3, 1
+    for (stage, (speed, lbms)) in [(1u32, false), (3, true), (2, true), (3, true), (3, true), (1, true)].into_iter().enumerate() {
+        let (s, w, b, a, ls2) = status_line(&r, "retrain_cfg", &format!("stage {stage}"));
+        assert_eq!((s, w, b, a), (speed, 4, lbms, false), "stage {stage}");
+        // Equalization runs on the first change to a Gen3+ rate and is reported from then on (until the link goes down)
+        assert_eq!(ls2 & 0x1e, if stage >= 1 { 0x1e } else { 0 }, "stage {stage}: Link Status 2 {ls2:#x}");
+    }
+    assert_eq!(l0_speeds(&r), [0, 2, 1, 2, 0], "cfg_current_speed codes in L0 (the same-rate retrain shows no change)");
+    // without the option a downward target retrains at the current speed
+    pcie4_carc::host::set_retrain_seq(vec![3, 1]);
+    let cfg = CoreCfg { link_gen: 3, rc_link_gen: 1, ..cfg_for(Width::W512, 4) };
+    let r = run_prog_cfg(Path::Composed, "retrain_cfg", cfg, false, false);
+    assert!(r.pass, "{:#?}", verdict_lines(&r));
+    assert_eq!(status_line(&r, "retrain_cfg", "stage 2").0, 3, "a target below the current speed without allow_downshift keeps the speed");
+    // the fast path has no LTSSM
+    let cfg = CoreCfg { link_gen: 3, rc_link_gen: 1, ..cfg_for(Width::W512, 4) };
+    let f = run_prog_cfg(Path::Fast(FastCfg::default()), "retrain_cfg", cfg, false, false);
+    assert!(!f.pass && f.lines.iter().any(|l| l.contains("needs the composed path")), "{:#?}", f.lines);
+}
+
+/// Recovery.Speed with its electrical idle on the whole shell, and its fallback: the endpoint fails RcvrLock at Gen3, so a retrain
+/// to Gen3 through Link Control ends at the previous speed (Link Status shows Gen1, Link Bandwidth Management Status set, the
+/// traffic passes); with the failure on another generation, or none, the same retrain reaches Gen3.
+#[test]
+fn a_failed_lock_after_a_retrain_through_link_control_falls_back() {
+    pcie4_carc::host::set_retrain_seq(vec![3]);
+    for (fail, want) in [(3u32, 1u32), (4, 3), (0, 3)] {
+        let cfg = CoreCfg { link_gen: 3, rc_link_gen: 1, speed_ei: true, speed_fail_rate: fail, ..cfg_for(Width::W512, 4) };
+        let r = run_prog_cfg(Path::Composed, "retrain_cfg", cfg, false, false);
+        assert!(r.pass, "fail at gen{fail}: {:#?}", verdict_lines(&r));
+        let (s, w, lbms, labs, _) = status_line(&r, "retrain_cfg", "stage 1");
+        assert_eq!((s, w, lbms, labs), (want, 4, true, false), "fail at gen{fail}");
+    }
+    assert!(CoreCfg { speed_fail_rate: 3, ..cfg_for(Width::W512, 4) }.validate().is_err(), "the failure injection needs speed_ei");
+}
+
+/// The endpoint asks for a speed change on its own: Link Status afterwards shows the new speed and both Link Autonomous Bandwidth
+/// Status and Link Bandwidth Management Status; Hardware Autonomous Speed Disable (Link Control 2 bit 5, set by the host) makes
+/// the request fail and leaves the link where it was; without the option the request fails too.
+#[test]
+fn an_autonomous_speed_change_shows_in_link_status() {
+    for (from, to) in [(4u32, 2u32), (2, 3), (3, 4)] {
+        pcie4_carc::host::set_quiet_disable(false, false);
+        let cfg = CoreCfg { link_gen: from, allow_downshift: true, autonomous: true, speed_ei: true, ..cfg_for(Width::W512, 4) };
+        let mut asked = None;
+        let r = run_prog_hook(Path::Composed, "quiet_status", cfg, false, false, &mut |core, out| when_quiet(&mut asked, core, out, |c| c.request_autonomous_change(to)));
+        assert_eq!(asked, Some(Ok(())), "gen{from} -> gen{to}");
+        assert!(r.pass, "gen{from} -> gen{to}: {:#?}", verdict_lines(&r));
+        let b = status_line(&r, "quiet_status", "before");
+        let a = status_line(&r, "quiet_status", "after");
+        assert_eq!((b.0, b.2, b.3), (from, false, false));
+        assert_eq!((a.0, a.1, a.2, a.3), (to, 4, true, true), "gen{from} -> gen{to}: speed, width, LBMS, LABS");
+        assert_eq!(l0_speeds(&r).last(), Some(&((to.min(4) - 1) as u8)));
+    }
+    // Hardware Autonomous Speed Disable
+    pcie4_carc::host::set_quiet_disable(true, false);
+    let cfg = CoreCfg { link_gen: 3, autonomous: true, ..cfg_for(Width::W512, 4) };
+    let mut asked = None;
+    let r = run_prog_hook(Path::Composed, "quiet_status", cfg, false, false, &mut |core, out| when_quiet(&mut asked, core, out, |c| c.request_autonomous_change(2)));
+    assert!(matches!(&asked, Some(Err(e)) if e.contains("Hardware Autonomous Speed Disable")), "{asked:?}");
+    assert!(r.pass);
+    let a = status_line(&r, "quiet_status", "after");
+    assert_eq!((a.0, a.2, a.3), (3, false, false), "the link stayed where it was");
+    // option off
+    pcie4_carc::host::set_quiet_disable(false, false);
+    let mut asked = None;
+    let _ = run_prog_hook(Path::Composed, "quiet_status", CoreCfg { link_gen: 3, ..cfg_for(Width::W512, 4) }, false, false, &mut |core, out| {
+        when_quiet(&mut asked, core, out, |c| c.request_autonomous_change(2))
+    });
+    assert!(matches!(&asked, Some(Err(e)) if e.contains("CoreCfg::autonomous")), "{asked:?}");
+}
+
+/// The same for width: the endpoint narrows the link on its own (x8 -> x4, `cfg_negotiated_width` and Link Status follow, both
+/// bandwidth bits set, traffic passes), and Hardware Autonomous Width Disable (Link Control bit 9) refuses it.
+#[test]
+fn an_autonomous_width_change_shows_in_link_status_and_the_status_ports() {
+    pcie4_carc::host::set_quiet_disable(false, false);
+    let cfg = CoreCfg { link_gen: 3, negotiate_width: true, autonomous: true, ..cfg_for(Width::W512, 8) };
+    let mut asked = None;
+    let r = run_prog_hook(Path::Composed, "quiet_status", cfg, false, false, &mut |core, out| when_quiet(&mut asked, core, out, |c| c.request_autonomous_width(4)));
+    assert_eq!(asked, Some(Ok(())));
+    assert!(r.pass, "{:#?}", verdict_lines(&r));
+    let a = status_line(&r, "quiet_status", "after");
+    assert_eq!((a.0, a.1, a.2, a.3), (3, 4, true, true));
+    assert_eq!(status_line(&r, "quiet_status", "before").1, 8);
+    let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
+    assert_eq!((l0[0].3, l0.last().unwrap().3), (3, 2), "cfg_negotiated_width x8 then x4");
+    // Hardware Autonomous Width Disable
+    pcie4_carc::host::set_quiet_disable(false, true);
+    let cfg = CoreCfg { link_gen: 3, negotiate_width: true, autonomous: true, ..cfg_for(Width::W512, 8) };
+    let mut asked = None;
+    let r = run_prog_hook(Path::Composed, "quiet_status", cfg, false, false, &mut |core, out| when_quiet(&mut asked, core, out, |c| c.request_autonomous_width(4)));
+    assert!(matches!(&asked, Some(Err(e)) if e.contains("Hardware Autonomous Width Disable")), "{asked:?}");
+    assert_eq!(status_line(&r, "quiet_status", "after").1, 8);
+    pcie4_carc::host::set_quiet_disable(false, false);
+}
+
+/// Lane reversal on the whole shell: the board crosses the lanes over the negotiated width, the endpoint finds the reversal in
+/// Configuration, and the program's traffic passes at x4, x8 and x16 (and with a x16 root complex over a x4 endpoint).
+#[test]
+fn reversed_lanes_carry_the_program_traffic() {
+    for (g, lw, rcw) in [(1u32, 4u32, 0u32), (3, 8, 0), (3, 16, 0), (1, 4, 16), (3, 16, 4)] {
+        let cfg = CoreCfg { link_gen: g, negotiate_width: true, lane_reversal: true, rc_link_width: rcw, ..cfg_for(Width::W512, lw) };
+        let want = cfg.negotiated_width();
+        let r = run_prog_cfg(Path::Composed, "pio_smoke", cfg.clone(), false, false);
+        assert!(r.pass && r.violations == 0, "gen{g} x{lw}/{rcw}: {:#?}", verdict_lines(&r));
+        let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
+        assert!(!l0.is_empty() && l0.iter().all(|s| u64::from(s.3) == cfg.width_code()), "gen{g} x{lw}/{rcw}: x{want}: {:x?}", r.status);
+        // the traffic the host sees is the same as on the same link with straight lanes
+        let straight = run_prog_cfg(Path::Composed, "pio_smoke", CoreCfg { lane_reversal: false, ..cfg }, false, false);
+        assert_eq!(verdict_lines(&r), verdict_lines(&straight), "gen{g} x{lw}/{rcw}: reversed and straight lanes give the same program result");
+        // Configuration converges on its own: the link is up about as soon as the straight one (a state that gave up on an
+        // expired 20000-iteration watchdog would take over 300000 symbol clocks)
+        assert!(r.up_cycle <= straight.up_cycle + straight.up_cycle / 4 + 100, "gen{g} x{lw}/{rcw}: reversed link up at cycle {}, straight at {}", r.up_cycle, straight.up_cycle);
+    }
+    assert!(CoreCfg { lane_reversal: true, ..cfg_for(Width::W512, 4) }.validate().is_err(), "lane reversal needs negotiate_width");
+}
+
+/// x12: ports of 12 lanes (and x16 against x12) settle at x12, the program's traffic passes on both paths, `cfg_negotiated_width`
+/// has code 5 and Link Status says 12; without the option 12 is not a width, and x12 is refused at flit rates.
+#[test]
+fn x12_links() {
+    for (lw, rcw) in [(12u32, 0u32), (16, 12), (12, 16)] {
+        let cfg = CoreCfg { link_gen: 3, negotiate_width: true, x12: true, rc_link_width: rcw, ..cfg_for(Width::W512, lw) };
+        assert_eq!(cfg.negotiated_width(), 12);
+        for path in [Path::Composed, Path::Fast(FastCfg::default())] {
+            let fast = matches!(path, Path::Fast(_));
+            let r = run_prog_cfg(path, "pio_smoke", cfg.clone(), false, false);
+            assert!(r.pass && r.violations == 0, "x{lw}/{rcw} fast={fast}: {:#?}", verdict_lines(&r));
+            let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
+            assert!(!l0.is_empty() && l0.iter().all(|s| s.3 == 5), "x{lw}/{rcw} fast={fast}: cfg_negotiated_width code 5: {:x?}", r.status);
+            let path = if fast { Path::Fast(FastCfg::default()) } else { Path::Composed };
+            let q = run_prog_cfg(path, "quiet_status", cfg.clone(), false, false);
+            assert_eq!(status_line(&q, "quiet_status", "before").1, 12, "Link Status width, x{lw}/{rcw} fast={fast}");
+        }
+    }
+    assert!(CoreCfg { negotiate_width: true, ..cfg_for(Width::W512, 12) }.validate().is_err(), "x12 ports need the X12 option");
+    assert!(CoreCfg { x12: true, ..cfg_for(Width::W512, 12) }.validate().is_err(), "X12 needs NEGOTIATE_WIDTH");
+    assert!(CoreCfg { negotiate_width: true, x12: true, link_gen: 6, ..cfg_for(Width::W512, 12) }.validate().is_err(), "no x12 at flit rates");
+    assert_eq!(CoreCfg { negotiate_width: true, ..cfg_for(Width::W512, 16) }.negotiated_width(), 16);
 }

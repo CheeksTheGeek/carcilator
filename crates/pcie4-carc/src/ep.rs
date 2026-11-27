@@ -103,6 +103,18 @@ pub struct EpMail {
     pub rate_changes: u64,
     /// The coding the endpoint engine runs now: `(128b/130b, flit mode)`, refreshed every engine clock after link-up.
     pub coding: (bool, bool),
+    /// A speed change the endpoint asks for on its own account (TS data-rate identifier; `Core::request_autonomous_change`).
+    pub auto_req: Option<i32>,
+    /// A width change the endpoint asks for on its own account (`Core::request_autonomous_width`), and one the core asks it to run
+    /// as the partner of the root complex's (`Host::change_width`).
+    pub auto_width_req: Option<i32>,
+    pub width_req: Option<i32>,
+    /// Width changes the endpoint has completed.
+    pub width_changes: u64,
+    /// The Retrain Link bit of Link Control was written: the Target Link Speed of Link Control 2 (0 = none), for the core to pass on.
+    pub cfg_retrain: Option<u32>,
+    /// What the Link Status registers reflect: `(l0_entries, training)` (`cfgspace::sync_link_status`).
+    ls_seen: (u32, bool),
 }
 
 /// Data credits (16-byte units) of a TLP with `dws` payload DWs.
@@ -144,15 +156,31 @@ pub async fn train_link(e: &mut Engine, link_width: u32, own: u32, settled: u32,
 
 /// The opt-in link options of `cfg` on engine `e` (before training): downward speed changes and width negotiation with its failed
 /// lanes. Off by default: nothing is configured and the engine runs its C-exact path.
-pub fn apply_link_opts(e: &mut Engine, cfg: &CoreCfg) {
+pub fn apply_link_opts(e: &mut Engine, cfg: &CoreCfg, endpoint: bool) {
+    use pcievhost::link_opts as lo;
     if cfg.allow_downshift {
-        e.configure_pcie(pcievhost::link_opts::CONFIG_TL_ALLOW_DOWNSHIFT, 1);
+        e.configure_pcie(lo::CONFIG_TL_ALLOW_DOWNSHIFT, 1);
     }
     if cfg.negotiate_width {
-        e.configure_pcie(pcievhost::link_opts::CONFIG_TL_NEGOTIATE_WIDTH, 1);
+        e.configure_pcie(lo::CONFIG_TL_NEGOTIATE_WIDTH, 1);
         if cfg.lane_fail != 0 {
             e.configure_pcie(pcievhost::pcie::CONFIG_GEN6_LANE_FAIL, cfg.lane_fail as i32);
         }
+        if cfg.lane_reversal {
+            e.configure_pcie(lo::CONFIG_TL_LANE_REVERSAL, 1);
+        }
+        if cfg.x12 {
+            e.configure_pcie(lo::CONFIG_TL_X12, 1);
+        }
+    }
+    if cfg.speed_ei {
+        e.configure_pcie(lo::CONFIG_TL_SPEED_EI, 1);
+        if endpoint && cfg.speed_fail_rate != 0 {
+            e.configure_pcie(lo::CONFIG_TL_FAIL_RATE, cfg.speed_fail_rate as i32);
+        }
+    }
+    if endpoint && cfg.autonomous {
+        e.configure_pcie(lo::CONFIG_TL_AUTONOMOUS, cfgspace::PCIE_CAP as i32);
     }
 }
 
@@ -183,7 +211,7 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
     cfgspace::seed(&mut e, &cfg, 0);
     e.configure_pcie(CONFIG_TL_PASSTHROUGH, 1);
     e.configure_pcie(CONFIG_TL_FC_BY_CONSUMPTION, 1);
-    apply_link_opts(&mut e, &cfg);
+    apply_link_opts(&mut e, &cfg, true);
     loop {
         e.send_os(IDL as i32).await;
         if irq.get() != 0 {
@@ -206,6 +234,26 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
         if let Some(rate) = req {
             e.ltssm_change_rate(rate).await;
             mail.borrow_mut().rate_changes += 1;
+        }
+        let auto = mail.borrow_mut().auto_req.take();
+        if let Some(rate) = auto {
+            // (the core checked Hardware Autonomous Speed Disable; the engine does again)
+            if e.ltssm_autonomous_change(rate).await {
+                mail.borrow_mut().rate_changes += 1;
+            }
+        }
+        let (w, auto_w) = {
+            let mut mb = mail.borrow_mut();
+            (mb.width_req.take(), mb.auto_width_req.take())
+        };
+        if let Some(w) = w {
+            e.ltssm_change_width(w, false).await;
+            mail.borrow_mut().width_changes += 1;
+        }
+        if let Some(w) = auto_w
+            && e.ltssm_autonomous_width(w).await
+        {
+            mail.borrow_mut().width_changes += 1;
         }
         let next = mail.borrow_mut().tx.pop_front();
         if let Some(t) = next {
@@ -241,11 +289,19 @@ fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, 
         cfgspace::seed(e, cfg, mb.dsn);
         mb.reseeded += 1;
         mb.dsn_dirty = false;
+        mb.ls_seen = (u32::MAX, false); // the registers are back at their reset values: refresh Link Status
     }
     if std::mem::take(&mut mb.dsn_dirty) && cfg.dsn_enabled {
         for (o, v) in cfgspace::dsn_words(mb.dsn) {
             e.write_config_space(o, v);
         }
+    }
+    // Link Status follows the LTSSM; a write of 1 to Retrain Link starts a retraining (the core passes it on)
+    let mut seen = mb.ls_seen;
+    cfgspace::sync_link_status(e, &mut seen);
+    mb.ls_seen = seen;
+    if mb.cfg_retrain.is_none() && !seen.1 {
+        mb.cfg_retrain = cfgspace::take_retrain(e);
     }
     let np = FC_NONPOST as usize;
     let rx_h = e.flwcntl.rx_hdr_credits[0][np];

@@ -45,6 +45,23 @@ pub struct CoreCfg {
     /// Failed lanes (bit i = lane i; `+PCIE4_LANE_FAIL=<hex>`, `LANE_FAIL`): a failed lane carries nothing in either direction.
     /// Lane 0 cannot fail (lane reversal is not modelled).
     pub lane_fail: u32,
+    /// Opt-in (`+PCIE4_LANE_REVERSAL=1`, `LANE_REVERSAL`, needs `negotiate_width`): the board crosses the lanes (the root complex's lane
+    /// i meets the endpoint's lane W-1-i over the negotiated width W) and both ends support lane reversal
+    /// (`pcievhost::link_opts::CONFIG_TL_LANE_REVERSAL`): the endpoint finds the reversal in Configuration. Composed path only.
+    pub lane_reversal: bool,
+    /// Opt-in (`+PCIE4_X12=1`, `X12`, needs `negotiate_width`): x12 is a valid width (ports of 12 lanes, and x12 between x16 and x8 in
+    /// the ladder; not at the flit rates, Gen6 and above).
+    pub x12: bool,
+    /// Opt-in (`+PCIE4_SPEED_EI=1`, `SPEED_EI`): Recovery.Speed with its electrical-idle step and the fallback to the previous rate
+    /// when RcvrLock fails at the new one (`pcievhost::link_opts::CONFIG_TL_SPEED_EI`).
+    pub speed_ei: bool,
+    /// Fault injection (`+PCIE4_SPEED_FAIL=<1..8>`, `SPEED_FAIL_RATE`, needs `speed_ei`): the endpoint fails RcvrLock when a speed change
+    /// commits this generation (`CONFIG_TL_FAIL_RATE`).
+    pub speed_fail_rate: u32,
+    /// Opt-in (`+PCIE4_AUTONOMOUS=1`, `AUTONOMOUS`): the endpoint may request speed and width changes on its own
+    /// (`Core::request_autonomous_change`, `Core::request_autonomous_width`; `CONFIG_TL_AUTONOMOUS`), subject to the capability's
+    /// Hardware Autonomous Speed / Width Disable bits.
+    pub autonomous: bool,
     /// `user_clk` in kHz (`axisten_freq` MHz x 1000).
     pub user_clk_khz: u64,
     /// `axisten_if_enable_client_tag`.
@@ -104,6 +121,11 @@ impl Default for CoreCfg {
             negotiate_width: false,
             rc_link_width: 0,
             lane_fail: 0,
+            lane_reversal: false,
+            x12: false,
+            speed_ei: false,
+            speed_fail_rate: 0,
+            autonomous: false,
             user_clk_khz: 250_000,
             client_tag: false,
             vendor_id: 0x10ee,
@@ -191,6 +213,12 @@ pub fn gen_of_ts_rate(ts_rate: i32) -> u32 {
     pcievhost::ltssm_rate::ts_rate_to_gen(ts_rate) as u32
 }
 
+/// The `cfg_negotiated_width` code of a lane count: 0 x1, 1 x2, 2 x4, 3 x8, 4 x16 (PG213); x12 (not a width of the block) is
+/// 5, the next unused code of the 3-bit port.
+pub fn width_code_of(lanes: u32) -> u64 {
+    if lanes == 12 { 5 } else { u64::from(lanes.trailing_zeros()) }
+}
+
 /// Parameter names of the `Pcie4Core` foreign module (emitted by `tools/pcie4/gen_shell.py`).
 pub mod param {
     pub const AXI_WIDTH: &str = "AXI_WIDTH";
@@ -204,6 +232,11 @@ pub mod param {
     pub const NEGOTIATE_WIDTH: &str = "NEGOTIATE_WIDTH";
     pub const RC_LINK_WIDTH: &str = "RC_LINK_WIDTH";
     pub const LANE_FAIL: &str = "LANE_FAIL";
+    pub const LANE_REVERSAL: &str = "LANE_REVERSAL";
+    pub const X12: &str = "X12";
+    pub const SPEED_EI: &str = "SPEED_EI";
+    pub const SPEED_FAIL_RATE: &str = "SPEED_FAIL_RATE";
+    pub const AUTONOMOUS: &str = "AUTONOMOUS";
     pub const USER_CLK_KHZ: &str = "USER_CLK_KHZ";
     pub const CLIENT_TAG: &str = "CLIENT_TAG";
     pub const VENDOR_ID: &str = "VENDOR_ID";
@@ -264,6 +297,11 @@ impl CoreCfg {
             negotiate_width: g(param::NEGOTIATE_WIDTH, 0) != 0,
             rc_link_width: g(param::RC_LINK_WIDTH, 0) as u32,
             lane_fail: g(param::LANE_FAIL, 0) as u32,
+            lane_reversal: g(param::LANE_REVERSAL, 0) != 0,
+            x12: g(param::X12, 0) != 0,
+            speed_ei: g(param::SPEED_EI, 0) != 0,
+            speed_fail_rate: g(param::SPEED_FAIL_RATE, 0) as u32,
+            autonomous: g(param::AUTONOMOUS, 0) != 0,
             user_clk_khz: g(param::USER_CLK_KHZ, d.user_clk_khz as i64) as u64,
             client_tag: g(param::CLIENT_TAG, 0) != 0,
             vendor_id: g(param::VENDOR_ID, i64::from(d.vendor_id)) as u16,
@@ -293,8 +331,9 @@ impl CoreCfg {
 
     pub fn validate(&self) -> Result<(), CfgError> {
         let e = |s: String| Err(CfgError(s));
-        if ![1, 2, 4, 8, 16].contains(&self.link_width) {
-            return e(format!("LINK_WIDTH {} is not 1/2/4/8/16", self.link_width));
+        let widths: &[u32] = if self.x12 { &[1, 2, 4, 8, 12, 16] } else { &[1, 2, 4, 8, 16] };
+        if !widths.contains(&self.link_width) {
+            return e(format!("LINK_WIDTH {} is not 1/2/4/8/16 (12 with X12)", self.link_width));
         }
         if !(1..=8).contains(&self.link_gen) {
             return e(format!("LINK_GEN {} is not 1..8", self.link_gen));
@@ -302,8 +341,18 @@ impl CoreCfg {
         if self.rc_link_gen > 8 {
             return e(format!("RC_LINK_GEN {} is not 0..8", self.rc_link_gen));
         }
-        if ![0, 1, 2, 4, 8, 16].contains(&self.rc_link_width) {
-            return e(format!("RC_LINK_WIDTH {} is not 0/1/2/4/8/16", self.rc_link_width));
+        if self.rc_link_width != 0 && !widths.contains(&self.rc_link_width) {
+            return e(format!("RC_LINK_WIDTH {} is not 0/1/2/4/8/16 (12 with X12)", self.rc_link_width));
+        }
+        if (self.lane_reversal || self.x12) && !self.negotiate_width {
+            return e("LANE_REVERSAL and X12 need NEGOTIATE_WIDTH".into());
+        }
+        if self.x12 && (self.link_gen >= 6 || self.rc_gen() >= 6) {
+            // (a flit does not divide into 12 lanes, and the two ends decide the width before they know the rate)
+            return e("X12 is for links below Gen6 (LINK_GEN and RC_LINK_GEN under 6)".into());
+        }
+        if self.speed_fail_rate != 0 && !(self.speed_ei && (1..=8).contains(&self.speed_fail_rate)) {
+            return e(format!("SPEED_FAIL_RATE {} needs SPEED_EI and a generation 1..8", self.speed_fail_rate));
         }
         if !self.negotiate_width && (self.rc_link_width != 0 || self.lane_fail != 0) {
             return e("RC_LINK_WIDTH and LANE_FAIL need NEGOTIATE_WIDTH".into());
@@ -423,7 +472,7 @@ impl CoreCfg {
         }
         let w = if self.rc_link_width == 0 { self.link_width } else { self.link_width.min(self.rc_link_width) };
         let ok = (((1u32 << w) - 1) & 0xffff) & !self.lane_fail;
-        pcievhost::link_opts::negotiated_width(ok, w as i32) as u32
+        pcievhost::link_opts::negotiated_width_x12(ok, w as i32, self.x12) as u32
     }
 
     /// The root complex's lane count.
@@ -433,7 +482,7 @@ impl CoreCfg {
 
     /// `cfg_negotiated_width` encoding.
     pub fn width_code(&self) -> u64 {
-        u64::from(self.negotiated_width().trailing_zeros())
+        width_code_of(self.negotiated_width())
     }
 }
 

@@ -24,6 +24,21 @@ pub const SNAPSHOT_WORDS: usize = 64;
 /// Register offsets inside the PCI Express capability.
 pub const DEV_CTL: u32 = PCIE_CAP + 0x08;
 pub const LINK_CTL: u32 = PCIE_CAP + 0x10;
+/// Link Control 2 (Target Link Speed 3:0, Hardware Autonomous Speed Disable bit 5) and, in its upper half, Link Status 2.
+pub const LINK_CTL2: u32 = PCIE_CAP + 0x30;
+/// Link Control bit 5: Retrain Link (writes 1 to start a retraining; reads 0).
+pub const LINKCTL_RETRAIN: u32 = 1 << 5;
+/// Link Control bit 9: Hardware Autonomous Width Disable.
+pub const LINKCTL_HAWD: u32 = 1 << 9;
+/// Link Control 2 bit 5: Hardware Autonomous Speed Disable.
+pub const LINKCTL2_HASD: u32 = 1 << 5;
+/// Link Status (the upper half of Link Control) bits: Link Training 11, Link Bandwidth Management Status 14 (write 1 to clear), Link
+/// Autonomous Bandwidth Status 15 (write 1 to clear).
+pub const LNKSTA_TRAINING: u32 = 1 << 11;
+pub const LNKSTA_LBMS: u32 = 1 << 14;
+pub const LNKSTA_LABS: u32 = 1 << 15;
+/// Link Status 2 bits (the upper half of Link Control 2): Equalization 8.0 GT/s Complete and Phases 1..3 Successful (1..4).
+pub const LNKSTA2_EQ_DONE: u32 = 0x1e;
 /// Device Control bit 15: Initiate Function Level Reset (reads 0; the core runs the FLR sequence when it is written 1).
 pub const DEVCTL_FLR: u32 = 1 << 15;
 
@@ -87,7 +102,8 @@ pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     // link capabilities: max speed, max width
     w(PCIE_CAP + 0x0c, c.link_gen | c.link_width << 4, 0xffff_ffff);
     // link control writable; link status: current speed, negotiated width, DL active
-    w(LINK_CTL, (c.negotiated_gen() | c.negotiated_width() << 4 | 1 << 13) << 16, 0xffff_0000);
+    // (bits 14 and 15 of the status are write-1-to-clear: writable here, `seed` marks them)
+    w(LINK_CTL, (c.negotiated_gen() | c.negotiated_width() << 4 | 1 << 13) << 16, 0x3fff_0000);
     for o in [0x14, 0x18, 0x1c, 0x20] {
         w(PCIE_CAP + o, 0, 0xffff_ffff);
     }
@@ -131,11 +147,60 @@ pub fn seed(e: &mut Engine, c: &CoreCfg, dsn: u64) {
         e.write_config_space(o, val);
         e.write_config_space_mask(o, ro);
     }
+    e.write_config_space_w1c(LINK_CTL, (LNKSTA_LBMS | LNKSTA_LABS) << 16);
     if c.dsn_enabled {
         for (o, v) in dsn_words(dsn) {
             e.write_config_space(o, v);
         }
     }
+}
+
+/// Refresh the PCI Express capability's Link Status and Link Status 2 from the LTSSM window of the engine, after any training or
+/// retraining: Link Training (bit 11) while the LTSSM is out of L0; at L0 the current link speed (generation number, bits 3:0) and
+/// the negotiated width (lanes, bits 9:4), the Link Bandwidth Management / Autonomous Bandwidth Status bits the LTSSM raised
+/// (`LtssmObs::bw_events`), and in Link Status 2 the Equalization Complete / Phase bits once Recovery.Equalization ran and the
+/// Retimer Presence bits the engine tracks. `seen` is the `(l0_entries, training)` the registers reflect; nothing is written
+/// when it and the events are unchanged. Returns whether a register was written.
+pub fn sync_link_status(e: &mut Engine, seen: &mut (u32, bool)) -> bool {
+    let o = e.ltssm_x.obs.clone();
+    let training = o.state.get() != 0x10;
+    let bw = o.bw_events.get();
+    if (o.l0_entries.get(), training) == *seen && (bw == 0 || training) {
+        return false;
+    }
+    *seen = (o.l0_entries.get(), training);
+    let lc = e.read_config_space(LINK_CTL);
+    let mut ls = lc >> 16;
+    ls = (ls & !LNKSTA_TRAINING) | if training { LNKSTA_TRAINING } else { 0 };
+    if !training {
+        let lanes = u32::from(o.width.get());
+        if lanes != 0 {
+            ls = (ls & !0x3ff) | pcievhost::ltssm_rate::ts_rate_to_gen(o.rate.get()) as u32 | lanes << 4;
+        }
+        if bw & pcievhost::ltssm::BW_MGMT != 0 {
+            ls |= LNKSTA_LBMS;
+        }
+        if bw & pcievhost::ltssm::BW_AUTONOMOUS != 0 {
+            ls |= LNKSTA_LABS;
+        }
+        o.bw_events.set(0);
+        let lc2 = e.read_config_space(LINK_CTL2);
+        let ls2 = u32::from(e.get_link_status2()) | if o.eq_complete.get() { LNKSTA2_EQ_DONE } else { 0 };
+        e.write_config_space(LINK_CTL2, lc2 & 0xffff | ls2 << 16);
+    }
+    e.write_config_space(LINK_CTL, lc & 0xffff | ls << 16);
+    true
+}
+
+/// A write of 1 to Link Control's Retrain Link bit: clear it (it reads 0) and return the Target Link Speed of Link Control 2 (0 =
+/// none written / the reset value of a lower-than-capable link is the capability, so 0 only means "keep the speed").
+pub fn take_retrain(e: &mut Engine) -> Option<u32> {
+    let lc = e.read_config_space(LINK_CTL);
+    if lc & LINKCTL_RETRAIN == 0 {
+        return None;
+    }
+    e.write_config_space(LINK_CTL, lc & !LINKCTL_RETRAIN);
+    Some(e.read_config_space(LINK_CTL2) & 0xf)
 }
 
 /// The BAR decode of a request address against the configuration space as the host programmed it: `(bar id, aperture

@@ -56,6 +56,13 @@ pub struct HostMail {
     pub rate_to_ep: Option<i32>,
     /// Rate changes the endpoint has completed (set by the core).
     pub ep_rate_changes: u64,
+    /// A width change the core asks the root complex to run (`Core::request_autonomous_width`), and one the host program asks the
+    /// core to pass on to the endpoint ([`Host::change_width`]).
+    pub width_req: Option<i32>,
+    pub width_to_ep: Option<i32>,
+    /// Width changes the root complex has completed, and the endpoint's (set by the core).
+    pub width_changes: u64,
+    pub ep_width_changes: u64,
 }
 
 /// TLPs the host may have queued toward the modelled link (fast path) before its sends wait.
@@ -104,6 +111,21 @@ pub fn set_retrain_seq(seq: Vec<u32>) {
 /// The generations the `retrain_seq` program changes the link through (empty: not set).
 pub fn retrain_seq() -> Vec<u32> {
     RETRAIN_SEQ.with(|c| c.borrow().clone())
+}
+
+thread_local! {
+    static QUIET_DISABLE: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+}
+
+/// For the `quiet_status` program: set Hardware Autonomous Speed Disable (Link Control 2 bit 5) and/or Hardware Autonomous Width
+/// Disable (Link Control bit 9) before the quiet period.
+pub fn set_quiet_disable(speed: bool, width: bool) {
+    QUIET_DISABLE.with(|c| c.set((speed, width)));
+}
+
+/// What [`set_quiet_disable`] recorded.
+pub fn quiet_disable() -> (bool, bool) {
+    QUIET_DISABLE.with(|c| c.get())
 }
 
 /// The generation the `retrain` program changes the link to (0: not set).
@@ -298,6 +320,58 @@ impl Host {
         .await
     }
 
+    /// Change the speed of the running link through the PCI Express capability, as software does: write the Target Link Speed of
+    /// Link Control 2 and then 1 to the Retrain Link bit of Link Control (two configuration writes to the endpoint). The endpoint's
+    /// capability stands for the link's registers (the model's root complex has none): the core sees the Retrain Link bit and both
+    /// engines run L0 -> Recovery -> L0 toward the target (capped at what both ends support; a target below the current speed
+    /// retrains at the current speed unless `allow_downshift`). Returns when both are back at L0; Link Status then shows the new
+    /// speed and the Link Bandwidth Management Status bit. The link must be idle. Composed path only.
+    pub async fn retrain_via_config(&mut self, target: u32) -> Result<(), String> {
+        if self.e.is_none() {
+            return Err("a retrain through Link Control needs the composed path (the fast path has no LTSSM)".into());
+        }
+        if !(1..=8).contains(&target) {
+            return Err(format!("retrain to generation {target}: not 1..8"));
+        }
+        let lc2 = self.cfg_read(crate::cfgspace::LINK_CTL2).await?;
+        self.cfg_write(crate::cfgspace::LINK_CTL2, lc2 & 0xffff & !0xf | target, 0x3).await?;
+        let n0 = {
+            let m = self.mail.borrow();
+            (m.rate_changes, m.ep_rate_changes)
+        };
+        let lc = self.cfg_read(crate::cfgspace::LINK_CTL).await?;
+        // (the low half only: the byte enables keep the write-1-to-clear status bits out of it)
+        self.cfg_write(crate::cfgspace::LINK_CTL, lc & 0xffff | crate::cfgspace::LINKCTL_RETRAIN, 0x3).await?;
+        self.wait_until("the retrain to complete", move |h| {
+            let m = h.mail.borrow();
+            m.rate_changes > n0.0 && m.ep_rate_changes > n0.1
+        })
+        .await
+    }
+
+    /// Change the width of the running link to at most `lanes` (L0 -> Recovery -> Configuration -> L0 on both engines;
+    /// `CoreCfg::negotiate_width`). The link must be idle. Composed path only.
+    pub async fn change_width(&mut self, lanes: u32) -> Result<(), String> {
+        if self.e.is_none() {
+            return Err("a width change needs the composed path (the fast path has no LTSSM)".into());
+        }
+        if self.e.as_ref().is_some_and(|e| e.usrconf.negotiate_width == 0) {
+            return Err("a width change needs +PCIE4_NEGOTIATE_WIDTH=1 (CoreCfg::negotiate_width)".into());
+        }
+        let n0 = {
+            let mut m = self.mail.borrow_mut();
+            let n0 = (m.width_changes, m.ep_width_changes);
+            m.width_req = Some(lanes as i32);
+            m.width_to_ep = Some(lanes as i32);
+            n0
+        };
+        self.wait_until("the width change to complete", move |h| {
+            let m = h.mail.borrow();
+            m.width_changes > n0.0 && m.ep_width_changes > n0.1
+        })
+        .await
+    }
+
     fn alloc_tag(&mut self) -> u8 {
         // 5-bit tags (the endpoint may not enable extended tags), skipping any still pending
         for _ in 0..32 {
@@ -319,6 +393,11 @@ impl Host {
                     // the symmetric half of the endpoint's `ltssm_change_rate` (L0 -> Recovery -> L0 at the new rate)
                     e.ltssm_change_rate(rate).await;
                     self.mail.borrow_mut().rate_changes += 1;
+                }
+                let wreq = self.mail.borrow_mut().width_req.take();
+                if let Some(w) = wreq {
+                    e.ltssm_change_width(w, false).await;
+                    self.mail.borrow_mut().width_changes += 1;
                 }
                 e.send_idle(1).await
             }
@@ -996,7 +1075,7 @@ pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, cf
     port.register_irq(Box::new(move |v| i2.set(i2.get() | (v & 4))));
     e.pcie_seed(0);
     e.configure_pcie(CONFIG_TL_PASSTHROUGH, 1);
-    crate::ep::apply_link_opts(&mut e, &cfg);
+    crate::ep::apply_link_opts(&mut e, &cfg, false);
     loop {
         e.send_os(IDL as i32).await;
         if irq.get() != 0 {

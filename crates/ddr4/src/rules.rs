@@ -63,7 +63,7 @@ rules! {
     tREFI_postpone => ("tREFI(postpone)", Core, "JESD79-4C §4.26 Fig 158 (at most 8 REF postponed, 9 x tREFI); §13.2 Table 168"),
     tREFI_burst => ("tREFI(burst)", Core, "JESD79-4C §4.26 (at most 16 REF within 2 x tREFI; 32/4 x tREFI2; 64/8 x tREFI4)"),
     fgr_rate_change => ("FGR(rate change)", Core, "JESD79-4C §4.9.3 conditions 1-4 (even/multiple-of-four REF2x/REF4x)"),
-    srx_extra_ref => ("SRX(extra REF)", Core, "JESD79-4C §4.27 (one extra REF after SRX before SRE or PDE)"),
+    srx_extra_ref => ("SRX(extra REF)", Core, "JESD79-4C §4.27 (one extra REF after SRX before the next SRE)"),
     // ---- self refresh
     tXS => ("tXS", Core, "JESD79-4C §4.27 Fig 160; §13.4 Table 169/170 (tXS)"),
     tXS_FAST => ("tXS_FAST", Core, "JESD79-4C §4.27; §13.4 Table 169/170 (tXS_FAST(min))"),

@@ -16,3 +16,6 @@ tools/amba/__pycache__/
 crates/xdma-carc/Cargo.toml
 crates/xdma-carc/Cargo.lock
 tools/xdma/__pycache__/
+crates/ddr4-carc/Cargo.toml
+crates/ddr4-carc/Cargo.lock
+tools/ddr4/__pycache__/

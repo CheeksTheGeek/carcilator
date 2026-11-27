@@ -445,7 +445,10 @@ fn cases() -> Vec<Case> {
             h.at_cycle(x + nck(&h, "tXS"), Cmd::Ref { bg0: false });
             c = c.max(x + nck(&h, "tXS") + nck(&h, "tRFC1(min)"));
         }
-        pde(&mut h, c);
+        h.until(c);
+        h.cke = false;
+        h.tick(Cmd::Ref { bg0: false });
+        h.des(4);
         h
     });
     // ------------------------------------------------------------ self refresh

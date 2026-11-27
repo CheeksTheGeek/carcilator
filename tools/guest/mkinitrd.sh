@@ -1,0 +1,37 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#
+# Build the minimal Linux guest for the vfio-user bridge tests (PLAN.md D8): the host's PVE kernel + an initramfs holding
+# busybox (and the shared libraries it needs), the uio modules, and the static guest test programs. The guest's /init runs
+# the test named on the kernel command line (carc_test="bar_test 1234 5678 0 4096") and powers off.
+# Usage: tools/guest/mkinitrd.sh <out dir>   -> <out dir>/initrd.cpio.gz, <out dir>/vmlinuz
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+OUT=$1
+KVER=${KVER:-7.0.6-2-pve}
+R=$OUT/root
+rm -rf "$R" && mkdir -p "$R"/{bin,sbin,dev,proc,sys,tmp,lib/modules,lib64,usr/lib/x86_64-linux-gnu}
+cp /usr/bin/busybox "$R/bin/"
+for l in $(ldd /usr/bin/busybox | grep -o '/[^ ]*'); do mkdir -p "$R$(dirname $l)"; cp -L "$l" "$R$l"; done
+for a in sh mount poweroff insmod cat ls echo sleep mkdir; do ln -sf busybox "$R/bin/$a"; done
+for m in uio uio_pci_generic; do cp /lib/modules/$KVER/kernel/drivers/uio/$m.ko "$R/lib/modules/"; done
+gcc -O2 -static -o "$R/bin/bar_test" "$HERE/bar_test.c"
+cat > "$R/init" <<'EOF'
+#!/bin/sh
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+insmod /lib/modules/uio.ko 2>/dev/null
+insmod /lib/modules/uio_pci_generic.ko 2>/dev/null
+t=$(sed -n 's/.*carc_test="\([^"]*\)".*/\1/p' /proc/cmdline 2>/dev/null)
+[ -z "$t" ] && t=$(cat /proc/cmdline | tr ' ' '\n' | sed -n 's/^carc_test=//p' | tr ',' ' ')
+echo "GUEST: running: $t"
+/bin/$t
+echo "GUEST: done"
+poweroff -f
+EOF
+chmod +x "$R/init"
+ln -sf busybox "$R/bin/sed"; ln -sf busybox "$R/bin/tr"
+(cd "$R" && find . | cpio -o -H newc 2>/dev/null | gzip -9) > "$OUT/initrd.cpio.gz"
+cp /boot/vmlinuz-$KVER "$OUT/vmlinuz"
+ls -la "$OUT/initrd.cpio.gz" "$OUT/vmlinuz"

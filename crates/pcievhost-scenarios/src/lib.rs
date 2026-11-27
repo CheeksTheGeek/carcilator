@@ -42,6 +42,10 @@ mod uc_gen5_asym;
 mod uc_gen6;
 mod uc_gen6_degrade;
 mod uc_gen6_pam4;
+mod uc_gen7;
+mod uc_gen7_degrade;
+mod uc_gen7_flit;
+mod uc_gen7_pam4;
 mod uc_hot_reset;
 mod uc_l0s;
 mod uc_l2;
@@ -94,6 +98,10 @@ pub fn names() -> &'static [&'static str] {
         "usercodeGen6",
         "usercodeGen6Degrade",
         "usercodeGen6Pam4",
+        "usercodeGen7",
+        "usercodeGen7Degrade",
+        "usercodeGen7Flit",
+        "usercodeGen7Pam4",
         "usercodeHotReset",
         "usercodeL0s",
         "usercodeL2",
@@ -161,6 +169,10 @@ pub fn program(name: &str, node: u32) -> Option<Make> {
         "usercodeGen6" => Some(two(node, uc_gen6::host, uc_gen6::endpoint)),
         "usercodeGen6Degrade" => Some(two(node, uc_gen6_degrade::host, uc_gen6_degrade::endpoint)),
         "usercodeGen6Pam4" => Some(two(node, uc_gen6_pam4::host, uc_gen6_pam4::endpoint)),
+        "usercodeGen7" => Some(two(node, uc_gen7::host, uc_gen7::endpoint)),
+        "usercodeGen7Degrade" => Some(two(node, uc_gen7_degrade::host, uc_gen7_degrade::endpoint)),
+        "usercodeGen7Flit" => Some(two(node, uc_gen7_flit::host, uc_gen7_flit::endpoint)),
+        "usercodeGen7Pam4" => Some(two(node, uc_gen7_pam4::host, uc_gen7_pam4::endpoint)),
         "usercodeHotReset" => Some(two(node, uc_hot_reset::host, uc_hot_reset::endpoint)),
         "usercodeL0s" => Some(two(node, uc_l0s::host, uc_l0s::endpoint)),
         "usercodeL2" => Some(two(node, uc_l2::host, uc_l2::endpoint)),

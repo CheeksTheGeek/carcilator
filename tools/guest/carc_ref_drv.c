@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //
 // Guest test driver for the pcie4_ref_ep register map (rtl/pcie4_ref_ep/README.md) served over vfio-user (PLAN.md D8).
-// Probe runs the whole test: PIO over BAR0 RAM, then DMA runs of several lengths and source offsets, each completing via
-// MSI. Prints exactly one result line:
+// Probe runs the whole test: PIO over BAR0 RAM, then DMA runs of several lengths and source offsets, each completing via an
+// interrupt: MSI (default), MSI-X (msix=1: four vectors, each run raises another) or legacy INTx (intx=1). Optional parts:
+// flr=1 runs the whole test a second time after a function-level reset of the device (pci_reset_function: Device Control
+// bit 15) and checks that the reset cleared the registers; big_kib=N adds DMAs of 32 KiB until N KiB were moved. Prints
+// exactly one result line:
 //   GUEST: PASS (carc_ref_drv: <n> checks, <m> MSIs)
 //   GUEST: FAIL (<reason>)
 #include <linux/completion.h>
@@ -21,9 +24,23 @@ static unsigned int vendor = 0x1234;
 static unsigned int device = 0x5678;
 module_param(vendor, uint, 0444);
 module_param(device, uint, 0444);
-/* Seconds each DMA (and the LEN=0 error run) may take to raise its MSI; raise it for a simulated RTL endpoint. */
+/* Seconds each DMA (and the LEN=0 error run) may take to raise its interrupt; raise it for a simulated RTL endpoint. */
 static unsigned int dma_timeout_s = 5;
 module_param(dma_timeout_s, uint, 0444);
+/* Interrupt type: msix=1 uses MSI-X (up to MSIX_VECS vectors), intx=1 the legacy INTA line; neither: MSI. */
+static unsigned int msix;
+static unsigned int intx;
+module_param(msix, uint, 0444);
+module_param(intx, uint, 0444);
+/* flr=1: after the first full pass, reset the function (FLR) and pass again. */
+static unsigned int flr;
+module_param(flr, uint, 0444);
+/* ext=1: read the extended configuration space (0x100..0xFFF): the Device Serial Number capability the shell seeds. */
+static unsigned int ext;
+module_param(ext, uint, 0444);
+/* big_kib=N: also move N KiB in 32 KiB DMAs (each read from and written back to guest memory). */
+static unsigned int big_kib;
+module_param(big_kib, uint, 0444);
 
 #define REG_SRC_LO 0xF000
 #define REG_SRC_HI 0xF004
@@ -31,16 +48,22 @@ module_param(dma_timeout_s, uint, 0444);
 #define REG_DST    0xF00C
 #define REG_CTRL   0xF010
 #define REG_STATUS 0xF014
+#define REG_IRQCTL 0xF018 /* bit0 MSI-X, bit1 INTx, [15:8] MSI-X vector; reset: MSI */
+#define REG_IRQST  0xF01C /* bit0 interrupt pending, W1C (drives the INTx line) */
 #define ST_DONE  1
 #define ST_ERROR 2
 #define ST_BUSY  4
 #define BAR_SIZE 0x10000
+#define MSIX_VECS 4
 
 struct drv {
 	struct pci_dev *pdev;
 	void __iomem *bar;
 	struct completion done;
 	atomic_t msis;
+	atomic_t vec_hits[MSIX_VECS];
+	int nvec;
+	int cur_vec;
 	int checks;
 };
 
@@ -51,9 +74,26 @@ static irqreturn_t ref_isr(int irq, void *data)
 {
 	struct drv *d = data;
 
+	if (intx) {
+		/* shared legacy line: is it ours? acknowledge (this also deasserts the line) */
+		if (!(ioread32(d->bar + REG_IRQST) & 1))
+			return IRQ_NONE;
+		iowrite32(1, d->bar + REG_IRQST);
+	}
 	atomic_inc(&d->msis);
 	complete(&d->done);
 	return IRQ_HANDLED;
+}
+
+static irqreturn_t ref_isr_vec(int irq, void *data)
+{
+	struct drv *d = data;
+	int v;
+
+	for (v = 0; v < d->nvec; v++)
+		if (pci_irq_vector(d->pdev, v) == irq)
+			atomic_inc(&d->vec_hits[v]);
+	return ref_isr(irq, data);
 }
 
 #define FAIL(...) do { snprintf(reason, sizeof(reason), __VA_ARGS__); return -EIO; } while (0)
@@ -90,7 +130,22 @@ static int pio_check(struct drv *d)
 	return 0;
 }
 
-static int dma_run(struct drv *d, u32 len, u32 off, u32 dst, int run)
+/* Select what the next completion raises: the vector of run `run` for MSI-X, INTx, or MSI. */
+static void irq_select(struct drv *d, int run)
+{
+	u32 ctl = 0;
+
+	if (msix) {
+		d->cur_vec = run % d->nvec;
+		ctl = 1 | d->cur_vec << 8;
+	} else if (intx) {
+		ctl = 2;
+	}
+	iowrite32(ctl, d->bar + REG_IRQCTL);
+}
+
+/* quick: a long run (no per-dword BAR traffic; the guest-memory write-back is checked in full, BAR0 at a few places). */
+static int dma_run(struct drv *d, u32 len, u32 off, u32 dst, int run, bool quick)
 {
 	struct device *dev = &d->pdev->dev;
 	size_t sz = 2 * (size_t)len + off;
@@ -98,14 +153,17 @@ static int dma_run(struct drv *d, u32 len, u32 off, u32 dst, int run)
 	u8 *buf = dma_alloc_coherent(dev, sz, &bus, GFP_KERNEL);
 	u32 i, st;
 	int msis0 = atomic_read(&d->msis), ret = 0;
+	int hits0 = msix ? atomic_read(&d->vec_hits[run % d->nvec]) : 0;
 
 	if (!buf)
 		FAIL("dma_alloc_coherent(%zu)", sz);
 	memset(buf, 0, sz);
 	for (i = 0; i < len; i++)
 		buf[off + i] = (u8)(i * 7 + run * 13 + 1);
-	memset_io(d->bar + dst, 0xA5, len);
+	if (!quick)
+		memset_io(d->bar + dst, 0xA5, len);
 
+	irq_select(d, run);
 	iowrite32(lower_32_bits(bus + off), d->bar + REG_SRC_LO);
 	iowrite32(upper_32_bits(bus + off), d->bar + REG_SRC_HI);
 	iowrite32(len, d->bar + REG_LEN);
@@ -113,7 +171,7 @@ static int dma_run(struct drv *d, u32 len, u32 off, u32 dst, int run)
 	reinit_completion(&d->done);
 	iowrite32(1, d->bar + REG_CTRL);
 	if (!wait_for_completion_timeout(&d->done, dma_timeout_s * HZ)) {
-		snprintf(reason, sizeof(reason), "len=%u off=%u: no MSI in %u s (status %#x)", len, off, dma_timeout_s,
+		snprintf(reason, sizeof(reason), "len=%u off=%u: no interrupt in %u s (status %#x)", len, off, dma_timeout_s,
 			 ioread32(d->bar + REG_STATUS));
 		ret = -EIO;
 		goto out;
@@ -131,7 +189,7 @@ static int dma_run(struct drv *d, u32 len, u32 off, u32 dst, int run)
 		ret = -EIO;
 		goto out;
 	}
-	for (i = 0; i < len; i += 4) {
+	for (i = 0; i < len; i += quick ? len / 4 - 4 : 4) {
 		u32 want = le32_to_cpup((__le32 *)(buf + off + i)), got = ioread32(d->bar + dst + i);
 
 		if (got != want) {
@@ -152,7 +210,10 @@ static int dma_run(struct drv *d, u32 len, u32 off, u32 dst, int run)
 	}
 	d->checks++;
 	if (atomic_read(&d->msis) != msis0 + 1) {
-		snprintf(reason, sizeof(reason), "len=%u: %d MSIs for one run", len, atomic_read(&d->msis) - msis0);
+		snprintf(reason, sizeof(reason), "len=%u: %d interrupts for one run", len, atomic_read(&d->msis) - msis0);
+		ret = -EIO;
+	} else if (msix && atomic_read(&d->vec_hits[run % d->nvec]) != hits0 + 1) {
+		snprintf(reason, sizeof(reason), "len=%u: MSI-X vector %d did not fire for run %d", len, run % d->nvec, run);
 		ret = -EIO;
 	}
 out:
@@ -160,23 +221,24 @@ out:
 	return ret;
 }
 
-static int run_tests(struct drv *d)
+static int run_tests(struct drv *d, int *run)
 {
 	static const u32 lens[] = { 4, 64, 100, 4096, 16384 };
 	static const u32 offs[] = { 0, 4, 36 };
-	int i, j, run = 0, ret;
+	int i, j, ret;
 	u32 st;
 
 	ret = pio_check(d);
 	if (ret)
 		return ret;
-	/* Error path: LEN=0 must set ERROR and still raise an MSI. */
+	/* Error path: LEN=0 must set ERROR and still raise an interrupt. */
+	irq_select(d, (*run)++);
 	reinit_completion(&d->done);
 	iowrite32(0, d->bar + REG_LEN);
 	iowrite32(0, d->bar + REG_DST);
 	iowrite32(1, d->bar + REG_CTRL);
 	if (!wait_for_completion_timeout(&d->done, dma_timeout_s * HZ))
-		FAIL("LEN=0: no MSI");
+		FAIL("LEN=0: no interrupt");
 	st = ioread32(d->bar + REG_STATUS);
 	if (!(st & ST_ERROR))
 		FAIL("LEN=0: ERROR not set (status %#x)", st);
@@ -185,19 +247,72 @@ static int run_tests(struct drv *d)
 
 	for (i = 0; i < ARRAY_SIZE(lens); i++)
 		for (j = 0; j < ARRAY_SIZE(offs); j++) {
-			ret = dma_run(d, lens[i], offs[j], 0x100 + 0x40 * j, run++);
+			ret = dma_run(d, lens[i], offs[j], 0x100 + 0x40 * j, (*run)++, false);
 			if (ret)
 				return ret;
 		}
 	return 0;
 }
 
-#define EXPECT_MSIS (1 + 5 * 3)
+#define RUN_MSIS (1 + 5 * 3)
+
+/* The shell seeds a Device Serial Number capability at 0x100 (cfg_dsn = 0x0123456789ABCDEF, driven by the application). */
+static int ext_cfg_test(struct drv *d)
+{
+	u32 hdr, lo, hi, z, o;
+	int pos;
+
+	if (d->pdev->cfg_size < 4096)
+		FAIL("config space is %d bytes, want 4096", d->pdev->cfg_size);
+	pci_read_config_dword(d->pdev, 0x100, &hdr);
+	pci_read_config_dword(d->pdev, 0x104, &lo);
+	pci_read_config_dword(d->pdev, 0x108, &hi);
+	if (hdr != 0x00010003 || lo != 0x89ABCDEF || hi != 0x01234567)
+		FAIL("ext config 0x100: %#x %#x %#x, want 0x10003 0x89abcdef 0x1234567", hdr, lo, hi);
+	pos = pci_find_ext_capability(d->pdev, PCI_EXT_CAP_ID_DSN);
+	if (pos != 0x100)
+		FAIL("pci_find_ext_capability(DSN) = %#x, want 0x100", pos);
+	if (pci_get_dsn(d->pdev) != 0x0123456789ABCDEFull)
+		FAIL("pci_get_dsn = %#llx", (unsigned long long)pci_get_dsn(d->pdev));
+	/* the rest of the extended space reads 0 (and is read-only) */
+	for (o = 0x10c; o < 0x1000; o += 4) {
+		pci_write_config_dword(d->pdev, o, 0xffffffff);
+		pci_read_config_dword(d->pdev, o, &z);
+		if (z)
+			FAIL("ext config %#x = %#x, want 0", o, z);
+	}
+	d->checks++;
+	return 0;
+}
+
+/* The function-level reset: what the endpoint's registers hold must be gone afterwards, BAR0 RAM (memory) is kept. */
+static int flr_test(struct drv *d)
+{
+	int ret;
+
+	iowrite32(0x12345678, d->bar + REG_SRC_LO);
+	iowrite32(0x600, d->bar + 0x3F0);
+	if (ioread32(d->bar + REG_SRC_LO) != 0x12345678)
+		FAIL("FLR: SRC_LO write did not stick");
+	ret = pci_reset_function_locked(d->pdev);
+	if (ret)
+		FAIL("pci_reset_function_locked %d", ret);
+	if (ioread32(d->bar + REG_SRC_LO) != 0)
+		FAIL("FLR: SRC_LO = %#x after the reset, want 0", ioread32(d->bar + REG_SRC_LO));
+	if (ioread32(d->bar + REG_IRQCTL) != 0)
+		FAIL("FLR: IRQ_CTRL = %#x after the reset, want 0", ioread32(d->bar + REG_IRQCTL));
+	if (ioread32(d->bar + 0x3F0) != 0x600)
+		FAIL("FLR: BAR0 RAM = %#x after the reset, want 0x600", ioread32(d->bar + 0x3F0));
+	d->checks++;
+	return 0;
+}
 
 static int ref_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	struct drv *d;
-	int ret, nv;
+	int ret, nv, i, run = 0, want = RUN_MSIS;
+	unsigned int flags = intx ? PCI_IRQ_INTX : msix ? PCI_IRQ_MSIX : PCI_IRQ_MSI;
+	unsigned int sx = 0;
 
 	probed = 1;
 	d = devm_kzalloc(&pdev->dev, sizeof(*d), GFP_KERNEL);
@@ -230,29 +345,59 @@ static int ref_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		ret = -EIO;
 		goto fail_reg;
 	}
-	nv = pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_MSI);
+	nv = pci_alloc_irq_vectors(pdev, 1, msix ? MSIX_VECS : 1, flags);
 	if (nv < 1) {
-		snprintf(reason, sizeof(reason), "pci_alloc_irq_vectors(MSI) %d", nv);
+		snprintf(reason, sizeof(reason), "pci_alloc_irq_vectors(%s) %d", intx ? "INTx" : msix ? "MSI-X" : "MSI", nv);
 		ret = -EIO;
 		goto fail_unmap;
 	}
-	ret = request_irq(pci_irq_vector(pdev, 0), ref_isr, 0, "carc_ref_drv", d);
-	if (ret) {
-		snprintf(reason, sizeof(reason), "request_irq %d", ret);
-		goto fail_vec;
+	d->nvec = nv;
+	if (intx)
+		sx = IRQF_SHARED;
+	for (i = 0; i < nv; i++) {
+		ret = request_irq(pci_irq_vector(pdev, i), msix ? ref_isr_vec : ref_isr, sx, "carc_ref_drv", d);
+		if (ret) {
+			snprintf(reason, sizeof(reason), "request_irq %d (vector %d)", ret, i);
+			while (i--)
+				free_irq(pci_irq_vector(pdev, i), d);
+			goto fail_vec;
+		}
 	}
-	ret = run_tests(d);
+	printk(KERN_EMERG "GUEST: interrupts: %s, %d vector(s)%s%s\n", intx ? "INTx" : msix ? "MSI-X" : "MSI", nv,
+	       flr ? ", FLR between passes" : "", big_kib ? ", long DMA" : "");
+	ret = run_tests(d, &run);
 	if (ret)
 		goto fail_irq;
-	if (atomic_read(&d->msis) != EXPECT_MSIS) {
-		snprintf(reason, sizeof(reason), "MSI count %d, want %d", atomic_read(&d->msis), EXPECT_MSIS);
+	if (flr) {
+		ret = flr_test(d);
+		if (ret)
+			goto fail_irq;
+		ret = run_tests(d, &run);
+		if (ret)
+			goto fail_irq;
+		want *= 2;
+	}
+	if (ext) {
+		ret = ext_cfg_test(d);
+		if (ret)
+			goto fail_irq;
+	}
+	for (i = 0; i < big_kib / 32; i++) {
+		ret = dma_run(d, 32768, 4 * (i & 1), 0x100, run++, true);
+		if (ret)
+			goto fail_irq;
+		want++;
+	}
+	if (atomic_read(&d->msis) != want) {
+		snprintf(reason, sizeof(reason), "interrupt count %d, want %d", atomic_read(&d->msis), want);
 		ret = -EIO;
 		goto fail_irq;
 	}
 	printk(KERN_EMERG "GUEST: PASS (carc_ref_drv: %d checks, %d MSIs)\n", d->checks, atomic_read(&d->msis));
 	return 0;
 fail_irq:
-	free_irq(pci_irq_vector(pdev, 0), d);
+	for (i = 0; i < nv; i++)
+		free_irq(pci_irq_vector(pdev, i), d);
 fail_vec:
 	pci_free_irq_vectors(pdev);
 fail_unmap:

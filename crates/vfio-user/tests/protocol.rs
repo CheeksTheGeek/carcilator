@@ -277,7 +277,9 @@ fn deferred_reply_delivered_and_reset() {
         srv.poll(&mut dev, Duration::from_millis(5)).unwrap();
     }
     assert!(srv.read_pending(id));
+    assert_eq!(srv.pending_read_count(), 1);
     srv.complete_read(id, &[9, 8, 7, 6]).unwrap();
+    assert_eq!(srv.pending_read_count(), 0);
     let (h, b) = c.recv();
     assert_eq!(h.id, id);
     assert_eq!(&b[16..], &[9, 8, 7, 6]);
@@ -488,6 +490,45 @@ fn irq_eventfd_trigger_mask_and_disable() {
     c.recv_after(&mut srv, &mut dev);
     assert!(!srv.irq_armed(IrqType::Msi, 0));
     assert!(!srv.trigger(IrqType::Msi, 0).unwrap());
+}
+
+/// MSI-X (index 2: one eventfd per vector, a partial set of vectors armed) and INTx (index 0: the client masks the line after an
+/// interrupt and unmasks at its end of interrupt, which the bridge watches through `irq_masked`).
+#[test]
+fn msix_vectors_and_intx_mask_state() {
+    let (mut srv, mut c) = pair();
+    let mut dev = RefDevice::new();
+    let (e1, e3) = (evfd(), evfd());
+    let set = |flags: u32, index: u32, start: u32, count: u32| {
+        SetIrqs { argsz: 20, flags, index, start, count }.encode()
+    };
+    // vectors 0..4 with eventfds for 1 and 3 only would need -1 fds; arm vector 1 and vector 3 with two single-vector commands
+    for (v, e) in [(1u32, &e1), (3u32, &e3)] {
+        c.send(CMD_DEVICE_SET_IRQS, &set(IRQ_SET_DATA_EVENTFD | IRQ_SET_ACTION_TRIGGER, 2, v, 1), &[e.as_raw_fd()]);
+        let (h, _) = c.recv_after(&mut srv, &mut dev);
+        assert!(!h.is_error());
+    }
+    assert!(!srv.irq_armed(IrqType::Msix, 0) && srv.irq_armed(IrqType::Msix, 1) && srv.irq_armed(IrqType::Msix, 3));
+    assert!(!srv.trigger(IrqType::Msix, 0).unwrap(), "an unarmed vector signals nothing");
+    assert!(srv.trigger(IrqType::Msix, 3).unwrap());
+    assert_eq!(evfd_read(e3.as_raw_fd()), Some(1));
+    assert_eq!(evfd_read(e1.as_raw_fd()), None, "only vector 3 was signalled");
+    assert!(srv.trigger(IrqType::Msix, 99).is_err());
+    // INTx: signalled, then masked by the client (not masked before), then unmasked
+    let ei = evfd();
+    c.send(CMD_DEVICE_SET_IRQS, &set(IRQ_SET_DATA_EVENTFD | IRQ_SET_ACTION_TRIGGER, 0, 0, 1), &[ei.as_raw_fd()]);
+    c.recv_after(&mut srv, &mut dev);
+    assert!(!srv.irq_masked(IrqType::Intx, 0));
+    assert!(srv.trigger(IrqType::Intx, 0).unwrap());
+    assert_eq!(evfd_read(ei.as_raw_fd()), Some(1));
+    c.send(CMD_DEVICE_SET_IRQS, &set(IRQ_SET_DATA_NONE | IRQ_SET_ACTION_MASK, 0, 0, 1), &[]);
+    c.recv_after(&mut srv, &mut dev);
+    assert!(srv.irq_masked(IrqType::Intx, 0));
+    assert!(!srv.trigger(IrqType::Intx, 0).unwrap());
+    c.send(CMD_DEVICE_SET_IRQS, &set(IRQ_SET_DATA_NONE | IRQ_SET_ACTION_UNMASK, 0, 0, 1), &[]);
+    c.recv_after(&mut srv, &mut dev);
+    assert!(!srv.irq_masked(IrqType::Intx, 0));
+    assert!(srv.trigger(IrqType::Intx, 0).unwrap());
 }
 
 #[test]

@@ -777,6 +777,17 @@ impl Server {
         }
     }
 
+    /// Deferred reads (`Deferred` from the device) the client is still waiting for.
+    pub fn pending_read_count(&self) -> usize {
+        self.pending_reads.len()
+    }
+
+    /// Whether the client has masked the vector (`DEVICE_SET_IRQS` MASK; the vector of an INTx line is masked by the client
+    /// after each interrupt until its end-of-interrupt unmask).
+    pub fn irq_masked(&self, t: IrqType, vector: u32) -> bool {
+        self.irqs[t as usize].get(vector as usize).is_some_and(|s| s.masked)
+    }
+
     /// Whether an eventfd is currently registered for the vector.
     pub fn irq_armed(&self, t: IrqType, vector: u32) -> bool {
         self.irqs[t as usize]

@@ -14,4 +14,4 @@ cd "$HERE/crates/pcie4-carc"
 # everything on the composed path (default), then the Rust-level tests again on the fast path (the differential harness
 # tests/diff_paths.rs runs both paths itself)
 taskset -c "$CPUS" cargo test -j2 --release "$@"
-PCIE4_TEST_PATH=fast taskset -c "$CPUS" cargo test -j2 --release --test pio_rust --test dma_rust "$@"
+PCIE4_TEST_PATH=fast taskset -c "$CPUS" cargo test -j2 --release --test pio_rust --test dma_rust --test irq_rust "$@"

@@ -33,8 +33,15 @@
   "pf0_bar5_enabled": "false",
   "pf0_msi_enabled": "true",
   "PF0_MSI_CAP_MULTIMSGCAP": "1_vector",
-  "pf0_msix_enabled": "false",
+  "pf0_msix_enabled": "true",
   "pf0_dev_cap_max_payload": "1024_bytes",
   "extended_tag_field": "true",
-  "sys_reset_polarity": "ACTIVE_LOW"
+  "sys_reset_polarity": "ACTIVE_LOW",
+  "PF0_MSIX_CAP_TABLE_SIZE": "00F",
+  "PF0_MSIX_CAP_TABLE_BIR": "BAR_0",
+  "PF0_MSIX_CAP_TABLE_OFFSET": "0000E000",
+  "PF0_MSIX_CAP_PBA_BIR": "BAR_0",
+  "PF0_MSIX_CAP_PBA_OFFSET": "0000F800",
+  "PF0_INTERRUPT_PIN": "INTA",
+  "pf0_dsn_cap_enable": "true"
 }

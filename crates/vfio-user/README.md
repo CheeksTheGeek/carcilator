@@ -17,7 +17,10 @@ then shows the simulated RTL endpoint to a guest as a real PCI device (PLAN.md D
 * `Server::dma_read(iova, &mut [u8])` / `dma_write(iova, &[u8])`: mmap (or `pread`/`pwrite` for file-I/O mappings) when
   the covering region came with an fd, otherwise `DMA_READ`/`DMA_WRITE` messages to the client (chunked to the
   negotiated `max_data_xfer_size`; other client commands arriving meanwhile are queued for the next `poll`).
-* `Server::trigger(IrqType, vector)` writes the registered eventfd (`Ok(false)` if unarmed or masked).
+* `Server::trigger(IrqType, vector)` writes the registered eventfd (`Ok(false)` if unarmed or masked). `irq_masked(type, vector)`
+  tells whether the client has masked it (QEMU masks an INTx line after each interrupt and unmasks it at the guest's end of
+  interrupt: a device whose line is still asserted raises it again then); `pending_read_count()` counts deferred reads the client
+  is waiting for (a simulator uses it to know it is not idle).
 * `Server::command_log()` / `set_echo_log(true)` record every command received.
 * `msg` module: header and payload codecs (unit tested).
 
@@ -81,11 +84,24 @@ writes that eventfd and the guest takes the interrupt (16 MSIs for 16 runs). Gue
 `DMA_MAP` (flags 3, fd) at boot and is re-split by later `DMA_UNMAP`/`DMA_MAP` pairs (QEMU sent 18 DMA_MAPs in the run),
 so `dma_read`/`dma_write` go through the mmap path. The guest driver result: `GUEST: PASS (carc_ref_drv: 49 checks, 16 MSIs)`.
 
+## MSI-X and INTx with QEMU 11.0.0 (`tools/guest/run_rtl_drv_matrix.sh`, modes `msix`, `intx`)
+
+* MSI-X: `GET_IRQ_INFO` index 2 reports the table size (`Config::with_irq_count(Msix, n)`). QEMU's vfio-pci keeps the guest's MSI-X
+  table in QEMU (the table region never reaches the device) and sends only `DEVICE_SET_IRQS` for index 2 when the guest enables
+  MSI-X. Observed with the guest driver at `msix=1` (4 vectors): `index 0, count 0, DATA_NONE|TRIGGER` (INTx off), then
+  `index 2, start 0, count 1, DATA_EVENTFD|TRIGGER` with **no fd** (MSI-X mode on, no vector armed), then one command per vector
+  (`start` 0..3, `count 1`, one eventfd each). QEMU also arms INTx (`index 0` with an eventfd) and sends `DEVICE_RESET` at realize.
+  The server therefore cannot learn the message addresses: a
+  device that models the real table (the pcie4-carc bridge) writes its own table with a message per vector, as the host kernel
+  does for a vfio device, and maps the memory write it sees back to `trigger(Msix, vector)`.
+* INTx: index 0, one vector. The device signals the eventfd when it asserts the line; the client masks the line then and unmasks
+  it at the guest's end of interrupt, after which a still-asserted device must signal again (`irq_masked` observes this).
+
 ## Tests
 
 `cargo test -p vfio-user`: codec unit tests; `tests/protocol.rs` (hand-written client on a socketpair: version/caps,
 region/IRQ info, ENOSYS, config sizing + BAR RAM, deferred read, DMA map/unmap/mmap, DMA message fallback with a fake
-client, eventfd trigger/mask/disable, disconnect cleanup); `tests/qemu.rs` (skips if `/usr/bin/qemu-system-x86_64` is
+client, eventfd trigger/mask/disable, MSI-X vectors and INTx mask state, disconnect cleanup); `tests/qemu.rs` (skips if `/usr/bin/qemu-system-x86_64` is
 absent; scratch dir via `VFIOUSER_SCRATCH`, default `/mnt/bulk/carc-scratch-models/vfiouser`). The reference endpoint is
 `tests/common/mod.rs` (64 KiB BAR0 RAM with the `rtl/pcie4_ref_ep` DMA register window at 0xF000, vendor 0x1234/device
 0x5678, BAR sizing, 64-bit MSI capability; the owner of the `Server` calls `RefDevice::service` after each `poll` to run a

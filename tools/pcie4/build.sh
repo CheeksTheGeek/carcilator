@@ -4,7 +4,7 @@
 # (gen_tb.py) from an IP configuration, then compile them with the application RTL and crates/pcie4-carc as the foreign module.
 # Usage: tools/pcie4/build.sh <config.json|.xci> <pio|ref_ep> <out dir> [extra carcilator args...]
 # Run:   <out dir>/obj/Vtb +PCIE4_HOST=<program> +PCIE4_CHECK     (under `timeout`; the testbench also has a time limit)
-# Env: CARC (carcilator binary), CARC_SRC (the Carcilator source tree it was built from: its crates/carcilator-rt is the
+# Env: PCIE4_TARGET_ROOT (parent of the per-testbench Carcilator target dirs), CARC (carcilator binary), CARC_SRC (the Carcilator source tree it was built from: its crates/carcilator-rt is the
 #      runtime the generated model links, and pcie4-carc must name the same one), CPUS, CARCILATOR_TARGET_DIR, TMPDIR.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -26,7 +26,7 @@ esac
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
 # one target dir per testbench: a dir shared by different designs handed back another design's binary (2026-11-26: four
 # of eight run_all builds ran the dma_e2e 256-bit model)
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/pcie4core-carc/$(basename "$OUT")}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${PCIE4_TARGET_ROOT:-/mnt/bulk/carc-target/pcie4core-carc}/$(basename "$OUT")}
 export TMPDIR=${TMPDIR:-/mnt/ssd/carc-ia/x1/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"

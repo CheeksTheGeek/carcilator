@@ -43,6 +43,20 @@ pub struct CoreCfg {
     pub msi_enabled: bool,
     /// Multiple Message Capable: log2 of the vector count (0..=5).
     pub msi_mmc: u8,
+    /// MSI-X capability (`pf0_msix_enabled`): the table and PBA live in the user's BAR memory (the "external" interface:
+    /// the application drives `cfg_interrupt_msix_address/data/int`).
+    pub msix_enabled: bool,
+    /// Table size in vectors (the capability's Table Size field + 1), 1..=2048.
+    pub msix_table_size: u32,
+    /// BAR index and byte offset (8-byte aligned) of the table and of the PBA.
+    pub msix_table_bir: u8,
+    pub msix_table_off: u32,
+    pub msix_pba_bir: u8,
+    pub msix_pba_off: u32,
+    /// Interrupt Pin of the header: 0 = none, 1..=4 = INTA..INTD (`PF0_INTERRUPT_PIN`).
+    pub intx_pin: u8,
+    /// Device Serial Number extended capability at 0x100 (`pf0_dsn_cap_enable`); the value is the `cfg_dsn` port.
+    pub dsn_enabled: bool,
     /// Device Capabilities Max_Payload_Size Supported (0 = 128 B .. 3 = 1024 B).
     pub max_payload_cap: u8,
     /// `extended_tag_field`.
@@ -79,6 +93,14 @@ impl Default for CoreCfg {
             bars,
             msi_enabled: true,
             msi_mmc: 0,
+            msix_enabled: false,
+            msix_table_size: 1,
+            msix_table_bir: 0,
+            msix_table_off: 0,
+            msix_pba_bir: 0,
+            msix_pba_off: 0,
+            intx_pin: 0,
+            dsn_enabled: false,
             max_payload_cap: 3,
             ext_tag: true,
             straddle: 0,
@@ -107,6 +129,15 @@ pub mod param {
     pub const BAR_FLAGS: [&str; 6] = ["BAR0_FLAGS", "BAR1_FLAGS", "BAR2_FLAGS", "BAR3_FLAGS", "BAR4_FLAGS", "BAR5_FLAGS"];
     pub const MSI_ENABLE: &str = "MSI_ENABLE";
     pub const MSI_MMC: &str = "MSI_MMC";
+    pub const MSIX_ENABLE: &str = "MSIX_ENABLE";
+    /// Vectors (the capability field is this minus one).
+    pub const MSIX_TABLE_SIZE: &str = "MSIX_TABLE_SIZE";
+    pub const MSIX_TABLE_BIR: &str = "MSIX_TABLE_BIR";
+    pub const MSIX_TABLE_OFFSET: &str = "MSIX_TABLE_OFFSET";
+    pub const MSIX_PBA_BIR: &str = "MSIX_PBA_BIR";
+    pub const MSIX_PBA_OFFSET: &str = "MSIX_PBA_OFFSET";
+    pub const INTX_PIN: &str = "INTX_PIN";
+    pub const DSN_ENABLE: &str = "DSN_ENABLE";
     pub const MAX_PAYLOAD_CAP: &str = "MAX_PAYLOAD_CAP";
     pub const EXT_TAG: &str = "EXT_TAG";
 }
@@ -151,6 +182,14 @@ impl CoreCfg {
             bars,
             msi_enabled: g(param::MSI_ENABLE, 1) != 0,
             msi_mmc: g(param::MSI_MMC, 0) as u8,
+            msix_enabled: g(param::MSIX_ENABLE, 0) != 0,
+            msix_table_size: g(param::MSIX_TABLE_SIZE, 1) as u32,
+            msix_table_bir: g(param::MSIX_TABLE_BIR, 0) as u8,
+            msix_table_off: g(param::MSIX_TABLE_OFFSET, 0) as u32,
+            msix_pba_bir: g(param::MSIX_PBA_BIR, 0) as u8,
+            msix_pba_off: g(param::MSIX_PBA_OFFSET, 0) as u32,
+            intx_pin: g(param::INTX_PIN, 0) as u8,
+            dsn_enabled: g(param::DSN_ENABLE, 0) != 0,
             max_payload_cap: g(param::MAX_PAYLOAD_CAP, i64::from(d.max_payload_cap)) as u8,
             ext_tag: g(param::EXT_TAG, 1) != 0,
             straddle: g(param::STRADDLE, 0) as u8,
@@ -191,6 +230,26 @@ impl CoreCfg {
         }
         if self.msi_mmc > 5 {
             return e(format!("MSI_MMC {} above 5 (32 vectors)", self.msi_mmc));
+        }
+        if self.intx_pin > 4 {
+            return e(format!("INTX_PIN {} above 4 (INTD)", self.intx_pin));
+        }
+        if self.msix_enabled {
+            let n = self.msix_table_size;
+            if !(1..=2048).contains(&n) {
+                return e(format!("MSIX_TABLE_SIZE {n} is not 1..=2048"));
+            }
+            for (what, bir, off, len) in [
+                ("table", self.msix_table_bir, self.msix_table_off, 16 * u64::from(n)),
+                ("PBA", self.msix_pba_bir, self.msix_pba_off, 8 * u64::from(n.div_ceil(64))),
+            ] {
+                let b = self.bars.get(usize::from(bir)).copied().unwrap_or_default();
+                if b.size == 0 || b.io || off % 8 != 0 || u64::from(off) + len > b.size {
+                    return e(format!(
+                        "MSI-X {what}: BAR{bir} offset {off:#x} length {len:#x} is not 8-byte aligned inside a memory BAR"
+                    ));
+                }
+            }
         }
         if self.max_payload_cap > 3 {
             return e(format!("MAX_PAYLOAD_CAP {} above 3 (1024 bytes)", self.max_payload_cap));
@@ -270,6 +329,26 @@ mod tests {
         let (n, d) = c.symbol_ratio();
         assert_eq!(n % d, 0);
         assert_eq!(n / d, 4);
+    }
+
+    #[test]
+    fn msix_table_must_fit_a_memory_bar() {
+        let p = |off: i64, size: i64, bar0: i64| {
+            move |n: &str| match n {
+                param::MSIX_ENABLE => Some(1),
+                param::MSIX_TABLE_SIZE => Some(size),
+                param::MSIX_TABLE_OFFSET => Some(off),
+                param::MSIX_PBA_OFFSET => Some(0),
+                "BAR0_SIZE" => Some(bar0),
+                _ => None,
+            }
+        };
+        let ok = CoreCfg::from_params(&p(0xe000, 16, 0x10000)).unwrap();
+        assert!(ok.msix_enabled && ok.msix_table_size == 16 && ok.msix_table_off == 0xe000);
+        // 16 entries of 16 bytes from 0xff80 end at 0x10080: outside a 64 KB BAR
+        assert!(CoreCfg::from_params(&p(0xff80, 16, 0x10000)).unwrap_err().0.contains("MSI-X table"));
+        assert!(CoreCfg::from_params(&p(0xe004, 16, 0x10000)).unwrap_err().0.contains("8-byte"));
+        assert!(CoreCfg::from_params(&p(0, 4096, 0x10000)).unwrap_err().0.contains("MSIX_TABLE_SIZE"));
     }
 
     #[test]

@@ -43,6 +43,13 @@ struct InPorts {
     mgmt_read: usize,
     mgmt_debug: usize,
     msi_int: usize,
+    intx_int: usize,
+    flr_done: usize,
+    dsn: usize,
+    /// The MSI-X ports exist only when the IP has MSI-X enabled.
+    msix_addr: Option<usize>,
+    msix_data: Option<usize>,
+    msix_int: Option<usize>,
 }
 
 struct OutPorts {
@@ -76,6 +83,10 @@ struct OutPorts {
     msi_mmenable: usize,
     msi_sent: usize,
     msi_fail: usize,
+    intx_sent: usize,
+    flr_in_process: usize,
+    msix_enable: Option<usize>,
+    msix_mask: Option<usize>,
 }
 
 /// One shell core instance.
@@ -105,6 +116,10 @@ unsafe impl Send for Pcie4Core {}
 fn idx(init: &Init<'_>, out: bool, name: &str) -> usize {
     let r = if out { init.output_index(name) } else { init.input_index(name) };
     r.unwrap_or_else(|| panic!("pcie4: the core instance {} has no {} port `{name}`", init.instance, if out { "output" } else { "input" }))
+}
+
+fn opt_idx(init: &Init<'_>, out: bool, name: &str) -> Option<usize> {
+    if out { init.output_index(name) } else { init.input_index(name) }
 }
 
 fn stream(init: &Init<'_>, out: bool, p: &str) -> StreamPorts {
@@ -199,6 +214,8 @@ impl Pcie4Core {
             (i.mgmt_read, "cfg_mgmt_read", 1),
             (i.mgmt_write, "cfg_mgmt_write", 1),
             (i.msi_int, "cfg_interrupt_msi_int", 32),
+            (i.intx_int, "cfg_interrupt_int", 4),
+            (i.flr_done, "cfg_flr_done", 4),
         ] {
             if let Some(b) = x_bit(io, p, w) {
                 return Some(format!("{n} bit {b}"));
@@ -274,6 +291,14 @@ impl Pcie4Core {
         io.set_output(o.msi_mmenable, u64::from(out.msi_mmenable));
         io.set_output(o.msi_sent, u64::from(out.msi_sent));
         io.set_output(o.msi_fail, u64::from(out.msi_fail));
+        io.set_output(o.intx_sent, u64::from(out.intx_sent));
+        io.set_output(o.flr_in_process, u64::from(out.flr_in_process));
+        if let Some(p) = o.msix_enable {
+            io.set_output(p, u64::from(out.msix_enable));
+        }
+        if let Some(p) = o.msix_mask {
+            io.set_output(p, u64::from(out.msix_mask));
+        }
         self.lnk_up = out.lnk_up;
     }
 }
@@ -319,6 +344,7 @@ impl Foreign for Pcie4Core {
             p => die(format!("+PCIE4_PATH={p}: want fast or composed")),
         };
         let mut core = Core::new_path(cfg, host, path).unwrap_or_else(|e| panic!("pcie4: {}: {e}", init.instance));
+        core.hold_link = init.plusarg("PCIE4_VFIO_HOLD_LINK").is_some();
         // +PCIE4_CHECK (or +PCIE4_CHECK=1): the CHK-TL protocol checker; +PCIE4_CHECK=0 turns it off
         if init.plusarg("PCIE4_CHECK").is_some_and(|v| v != "=0") {
             core.enable_check().unwrap_or_else(|e| panic!("pcie4: {}: CHK-TL: {e}", init.instance));
@@ -337,6 +363,12 @@ impl Foreign for Pcie4Core {
             mgmt_read: idx(init, false, "cfg_mgmt_read"),
             mgmt_debug: idx(init, false, "cfg_mgmt_debug_access"),
             msi_int: idx(init, false, "cfg_interrupt_msi_int"),
+            intx_int: idx(init, false, "cfg_interrupt_int"),
+            flr_done: idx(init, false, "cfg_flr_done"),
+            dsn: idx(init, false, "cfg_dsn"),
+            msix_addr: opt_idx(init, false, "cfg_interrupt_msix_address"),
+            msix_data: opt_idx(init, false, "cfg_interrupt_msix_data"),
+            msix_int: opt_idx(init, false, "cfg_interrupt_msix_int"),
         };
         let o = OutPorts {
             user_lnk_up: idx(init, true, "user_lnk_up"),
@@ -369,6 +401,10 @@ impl Foreign for Pcie4Core {
             msi_mmenable: idx(init, true, "cfg_interrupt_msi_mmenable"),
             msi_sent: idx(init, true, "cfg_interrupt_msi_sent"),
             msi_fail: idx(init, true, "cfg_interrupt_msi_fail"),
+            intx_sent: idx(init, true, "cfg_interrupt_sent"),
+            flr_in_process: idx(init, true, "cfg_flr_in_process"),
+            msix_enable: opt_idx(init, true, "cfg_interrupt_msix_enable"),
+            msix_mask: opt_idx(init, true, "cfg_interrupt_msix_mask"),
         };
         Pcie4Core {
             core,
@@ -435,6 +471,12 @@ impl Foreign for Pcie4Core {
             mgmt_be: (io.input_u64(i.mgmt_be) & 0xf) as u8,
             mgmt_debug: io.input_u64(i.mgmt_debug) & 1 != 0,
             msi_int: io.input_u64(i.msi_int) as u32,
+            intx_int: (io.input_u64(i.intx_int) & 0xf) as u8,
+            msix_int: i.msix_int.is_some_and(|p| io.input_u64(p) & 1 != 0),
+            msix_addr: i.msix_addr.map_or(0, |p| io.input_u64(p)),
+            msix_data: i.msix_data.map_or(0, |p| io.input_u64(p) as u32),
+            flr_done: (io.input_u64(i.flr_done) & 0xf) as u8,
+            dsn: io.input_u64(i.dsn),
             x_cc: sx(io, &i.cc),
             x_rq: sx(io, &i.rq),
             x_cq_tready: io.input_has_x(i.cq_tready),

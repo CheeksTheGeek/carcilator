@@ -743,7 +743,19 @@ module ep_dma #(
   // MSI
   output logic [31:0]  msi_int,
   input  logic         msi_sent,
-  input  logic         msi_fail
+  input  logic         msi_fail,
+  // MSI-X (external table: the entry of vector `msix_vec`, {control, data, address[63:0]}, comes from the table mirror)
+  input  logic         msix_en,
+  input  logic         msix_fmask,
+  output logic [7:0]   msix_vec,
+  input  logic         msix_vec_ok,
+  input  logic [127:0] msix_entry,
+  output logic         msix_int,
+  output logic [63:0]  msix_addr,
+  output logic [31:0]  msix_data,
+  // legacy interrupt: level while the interrupt-pending bit is set and INTx is selected
+  output logic         intx_level,
+  output logic         irq_pending
 );
   localparam logic [2:0] D_IDLE = 3'd0, D_RD = 3'd1, D_WR_ISSUE = 3'd2, D_WR_WAIT = 3'd3,
                          D_SEQ = 3'd4, D_MSI_P = 3'd5, D_MSI_W = 3'd6;
@@ -753,6 +765,10 @@ module ep_dma #(
   logic [31:0] r_len, r_dst;
   logic        s_done, s_err, s_msifail;
   logic [3:0]  s_ec;
+  logic        irq_msix_sel, irq_intx_sel;   // IRQ_CTRL: 0 = MSI (default), MSI-X, or INTx
+  logic [7:0]  irq_vec;                      // MSI-X vector the completion raises
+  assign msix_vec    = irq_vec;
+  assign intx_level  = irq_pending && irq_intx_sel;
   logic        busy;
   assign busy = (st != D_IDLE);
 
@@ -767,6 +783,8 @@ module ep_dma #(
       4'd2:    reg_rdata = r_len;
       4'd3:    reg_rdata = r_dst;
       4'd5:    reg_rdata = {24'h0, s_ec, s_msifail, busy, s_err, s_done};
+      4'd6:    reg_rdata = {16'h0, irq_vec, 6'h0, irq_intx_sel, irq_msix_sel};
+      4'd7:    reg_rdata = {31'h0, irq_pending};
       default: reg_rdata = 32'h0;
     endcase
   end
@@ -872,6 +890,8 @@ module ep_dma #(
       retries <= '0; wcnt <= '0; seq_seen <= 1'b0; cur_seq <= '0;
       tx_start <= 1'b0; tx_hdr <= '0; tx_np <= '0; tx_base <= '0; tx_fbe <= '0; tx_lbe <= '0;
       msi_int <= '0;
+      irq_msix_sel <= 1'b0; irq_intx_sel <= 1'b0; irq_vec <= '0; irq_pending <= 1'b0;
+      msix_int <= 1'b0; msix_addr <= '0; msix_data <= '0;
     end else begin
       tx_start <= 1'b0;
 
@@ -883,9 +903,14 @@ module ep_dma #(
             4'd1: r_src[63:32] <= mrg(r_src[63:32], reg_wdata, reg_wbe);
             4'd2: r_len        <= mrg(r_len, reg_wdata, reg_wbe);
             4'd3: r_dst        <= mrg(r_dst, reg_wdata, reg_wbe);
+            4'd6: begin
+              if (reg_wbe[0]) begin irq_msix_sel <= reg_wdata[0]; irq_intx_sel <= reg_wdata[1]; end
+              if (reg_wbe[1]) irq_vec <= reg_wdata[15:8];
+            end
             default: ;
           endcase
         end
+        if (reg_waddr == 4'd7 && reg_wbe[0] && reg_wdata[0]) irq_pending <= 1'b0;   // IRQ_STATUS: write 1 to clear
         if (reg_waddr == 4'd5 && reg_wbe[0]) begin   // STATUS: write 1 to clear DONE / ERROR / MSI_FAIL
           if (reg_wdata[0]) s_done    <= 1'b0;
           if (reg_wdata[1]) begin s_err <= 1'b0; s_ec <= 4'h0; end
@@ -929,7 +954,7 @@ module ep_dma #(
       case (st)
         D_IDLE: begin
           if (go) begin
-            s_done <= 1'b0; s_err <= 1'b0; s_msifail <= 1'b0; s_ec <= 4'h0;
+            s_done <= 1'b0; s_err <= 1'b0; s_msifail <= 1'b0; s_ec <= 4'h0; irq_pending <= 1'b0;
             retries <= '0; rd_off <= '0; wr_off <= '0; wcnt <= '0;
             if (bad_cfg) begin
               s_err <= 1'b1; s_ec <= 4'hD;
@@ -985,12 +1010,29 @@ module ep_dma #(
           if (seq_seen || (seq_v0 && seq0 == cur_seq) || (seq_v1 && seq1 == cur_seq)) st <= D_MSI_P;
         end
         D_MSI_P: begin
-          s_done  <= 1'b1;
-          msi_int <= 32'h1;
-          st      <= D_MSI_W;
+          s_done      <= 1'b1;
+          irq_pending <= 1'b1;
+          if (irq_intx_sel) begin
+            st <= D_IDLE;                      // the level of cfg_interrupt_int follows irq_pending
+          end else if (irq_msix_sel) begin
+            // MSI-X: the entry is the one the host wrote into the table; masked (vector or function) or disabled: no message
+            if (msix_vec_ok && msix_en && !msix_fmask && !msix_entry[96]) begin
+              msix_addr <= msix_entry[63:0];
+              msix_data <= msix_entry[95:64];
+              msix_int  <= 1'b1;
+              st        <= D_MSI_W;
+            end else begin
+              s_msifail <= 1'b1;
+              st        <= D_IDLE;
+            end
+          end else begin
+            msi_int <= 32'h1;
+            st      <= D_MSI_W;
+          end
         end
         D_MSI_W: begin
-          msi_int <= 32'h0;
+          msi_int  <= 32'h0;
+          msix_int <= 1'b0;
           if (msi_sent) begin
             st <= D_IDLE;
           end else if (msi_fail) begin
@@ -1013,7 +1055,10 @@ module pcie4_ref_ep #(
   parameter bit USE_SEQ_NUM = 1'b0,       // wait for pcie_rq_seq_num echo before raising the MSI
   parameter bit CQ_STRADDLE = 1'b0,       // CQ input straddle (512 bits only): up to 2 TLPs per beat, tlast/tkeep ignored
   parameter bit RC_STRADDLE = 1'b0,       // RC input straddle (256: 2 TLPs, 512: up to 4); ignored at 64/128
-  parameter bit RC_4TLP     = 1'b0        // RC 512 4-TLP mode (the decode is the same as the 2-TLP mode; informational)
+  parameter bit RC_4TLP     = 1'b0,       // RC 512 4-TLP mode (the decode is the same as the 2-TLP mode; informational)
+  parameter int MSIX_NV      = 1,           // MSI-X table entries mirrored from BAR0 writes (the shell's table size, up to 256)
+  parameter int MSIX_TBL_OFF = 'hE000,      // byte offset of the MSI-X table in BAR0 (the shell's PF0_MSIX_CAP_TABLE_OFFSET)
+  parameter logic [63:0] DSN = 64'h0123_4567_89AB_CDEF  // cfg_dsn
 ) (
   input  logic                 user_clk,
   input  logic                 user_reset,
@@ -1086,7 +1131,20 @@ module pcie4_ref_ep #(
   output logic                 cfg_interrupt_msi_tph_present,
   output logic [1:0]           cfg_interrupt_msi_tph_type,
   output logic [7:0]           cfg_interrupt_msi_tph_st_tag,
-  output logic [7:0]           cfg_interrupt_msi_function_number
+  output logic [7:0]           cfg_interrupt_msi_function_number,
+
+  // legacy INTx (INTA), function-level reset, MSI-X (external table), device serial number
+  output logic [3:0]           cfg_interrupt_int,
+  output logic [3:0]           cfg_interrupt_pending,
+  input  logic                 cfg_interrupt_sent,
+  input  logic [3:0]           cfg_flr_in_process,
+  output logic [3:0]           cfg_flr_done,
+  input  logic [3:0]           cfg_interrupt_msix_enable,
+  input  logic [3:0]           cfg_interrupt_msix_mask,
+  output logic [63:0]          cfg_interrupt_msix_address,
+  output logic [31:0]          cfg_interrupt_msix_data,
+  output logic                 cfg_interrupt_msix_int,
+  output logic [63:0]          cfg_dsn
 );
   localparam int  W    = AXI_W;
   localparam int  DPB  = W / 32;
@@ -1099,8 +1157,26 @@ module pcie4_ref_ep #(
   // forced to Dword-aligned when AXI_W == 512 (README).
   localparam bit  ADDR_ALIGN = ((ALIGN == "ADDRESS") || (ALIGN == "ADDRESS_ALIGNED")) && !W512;
 
-  logic rst;
-  assign rst = user_reset;
+  // Function-level reset: while cfg_flr_in_process[0] is high every register and state machine of the function is reset
+  // (the RAM, being memory, is not); cfg_flr_done[0] pulses once per FLR, after 8 cycles in reset.
+  logic       rst;
+  logic [3:0] flr_cnt;
+  assign rst = user_reset | cfg_flr_in_process[0];
+  always_ff @(posedge user_clk) begin
+    if (user_reset) begin
+      flr_cnt <= 4'd0;
+      cfg_flr_done <= 4'b0000;
+    end else begin
+      cfg_flr_done <= 4'b0000;
+      if (cfg_flr_in_process[0]) begin
+        if (flr_cnt != 4'd8) flr_cnt <= flr_cnt + 4'd1;
+        if (flr_cnt == 4'd7) cfg_flr_done <= 4'b0001;
+      end else begin
+        flr_cnt <= 4'd0;
+      end
+    end
+  end
+  assign cfg_dsn = DSN;
 
   // ---------------- tie-offs ----------------
   assign pcie_cq_np_req = 2'b11;    // no selective non-posted backpressure
@@ -1135,6 +1211,23 @@ module pcie4_ref_ep #(
   always_ff @(posedge user_clk) begin
     if (wa_req)      ram[wa_addr] <= mrg(ram[wa_addr], wa_data, wa_be);
     else if (wb_req) ram[wb_addr] <= wb_data;
+  end
+
+  // MSI-X table mirror: the host writes the table through BAR0 (PIO writes to RAM); the mirror holds the entries the
+  // function raises MSI-X from, {vector control, data, address hi, address lo}. The PBA is not modelled.
+  localparam int TBL_DW = MSIX_TBL_OFF / 4;
+  logic [127:0] msix_tbl [0:MSIX_NV-1];
+  initial begin
+    for (int i = 0; i < MSIX_NV; i++) msix_tbl[i] = 128'h0;
+  end
+  logic [13:0] tbl_rel;
+  assign tbl_rel = wa_addr - 14'(TBL_DW);
+  always_ff @(posedge user_clk) begin
+    if (wa_req && wa_addr >= 14'(TBL_DW) && int'(tbl_rel) < 4 * MSIX_NV) begin
+      for (int b = 0; b < 4; b++) begin
+        if (wa_be[b]) msix_tbl[tbl_rel[13:2]][32 * int'(tbl_rel[1:0]) + 8 * b +: 8] <= wa_data[8 * b +: 8];
+      end
+    end
   end
 
   // read port: CC engine (overlay of the register window, priority) and RQ engine (raw RAM)
@@ -1305,6 +1398,15 @@ module pcie4_ref_ep #(
   logic [3:0]   rq_fbe, rq_lbe;
   logic [5:0]   rq_seq;
   logic [31:0]  msi_int_w;
+  logic [7:0]   msix_vec;
+  logic         intx_level, irq_pend;
+  logic         msix_int_w;
+  logic [63:0]  msix_addr_w;
+  logic [31:0]  msix_data_w;
+  logic [127:0] msix_entry;
+  logic         msix_vec_ok;
+  assign msix_vec_ok = int'(msix_vec) < MSIX_NV;
+  assign msix_entry  = msix_vec_ok ? msix_tbl[msix_vec[7:0] % MSIX_NV] : 128'h0;
 
   ep_dma #(.USE_SEQ_NUM(USE_SEQ_NUM)) u_dma (
     .clk(user_clk), .rst(rst), .cfg_mps(cfg_max_payload), .cfg_mrrs(cfg_max_read_req),
@@ -1316,9 +1418,17 @@ module pcie4_ref_ep #(
     .tx_start(rq_start), .tx_hdr(rq_hdr), .tx_np(rq_np), .tx_base(rq_base), .tx_fbe(rq_fbe), .tx_lbe(rq_lbe),
     .tx_seq(rq_seq), .tx_busy(rq_busy), .tx_done(rq_done),
     .seq0(pcie_rq_seq_num0), .seq_v0(pcie_rq_seq_num_vld0), .seq1(pcie_rq_seq_num1), .seq_v1(pcie_rq_seq_num_vld1),
-    .msi_int(msi_int_w), .msi_sent(cfg_interrupt_msi_sent), .msi_fail(cfg_interrupt_msi_fail)
+    .msi_int(msi_int_w), .msi_sent(cfg_interrupt_msi_sent), .msi_fail(cfg_interrupt_msi_fail),
+    .msix_en(cfg_interrupt_msix_enable[0]), .msix_fmask(cfg_interrupt_msix_mask[0]), .msix_vec(msix_vec),
+    .msix_vec_ok(msix_vec_ok), .msix_entry(msix_entry), .msix_int(msix_int_w), .msix_addr(msix_addr_w),
+    .msix_data(msix_data_w), .intx_level(intx_level), .irq_pending(irq_pend)
   );
   assign cfg_interrupt_msi_int = msi_int_w;
+  assign cfg_interrupt_msix_int     = msix_int_w;
+  assign cfg_interrupt_msix_address = msix_addr_w;
+  assign cfg_interrupt_msix_data    = msix_data_w;
+  assign cfg_interrupt_int          = {3'b000, intx_level};
+  assign cfg_interrupt_pending      = {3'b000, intx_level};
 
   logic [W-1:0]    rq_tdata;
   logic [DPB-1:0]  rq_tkeep;
@@ -1376,5 +1486,6 @@ module pcie4_ref_ep #(
   assign unused_ok = &{1'b0, user_lnk_up, pcie_rq_tag0, pcie_rq_tag1, pcie_rq_tag_av, pcie_rq_tag_vld0, pcie_rq_tag_vld1,
                        pcie_tfc_nph_av, pcie_tfc_npd_av, pcie_cq_np_req_count, cfg_interrupt_msi_enable,
                        cfg_interrupt_msi_mmenable, cfg_interrupt_msi_mask_update, cfg_interrupt_msi_data,
-                       cc_busy, RC_4TLP};
+                       cc_busy, RC_4TLP, cfg_interrupt_sent, cfg_flr_in_process[3:1],
+                       cfg_interrupt_msix_enable[3:1], cfg_interrupt_msix_mask[3:1]};
 endmodule

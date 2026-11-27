@@ -33,6 +33,12 @@ straight back; everything above (AXI adapters, CHK-TL, `cfg_mgmt`, host API, vfi
 * link-up `+PCIE4_FAST_LINKUP=<cycles>` after `sys_reset` release (default: the composed path's training time, see below); the endpoint's configuration space is the
   engine's (seeded by `cfgspace.rs`) without its link: Type-0 configuration requests are serviced there, completions made as
   the engine builds them. The run ends when the host program has ended and its last TLPs have been delivered (both paths).
+* The D8 bridge features all work on the fast path: `+PCIE4_HOST=vfio_user` (socket bound at time 0, `+PCIE4_VFIO_HOLD_LINK`
+  holds the modelled link-up too), the 4 KB configuration space (extended Type-0 requests reach the endpoint's configuration
+  space as on the composed path), the DSN capability (`cfg_dsn`), MSI-X and INTx (their TLPs go over the modelled link like any
+  endpoint TLP), and FLR / `DEVICE_RESET` (`cfg_flr_done` makes `endpoint_fast` re-seed the configuration space, as the engine
+  does). Quiescence (the vfio-user idle sleep) also waits for the fast path's queues and in-flight TLPs. Nothing is refused.
+  `tests/irq_rust.rs` runs on both paths (`PCIE4_TEST_PATH=fast`).
 
 ### Fast path timing (calibration against the composed path)
 
@@ -66,21 +72,50 @@ host memory; `tools/pcie4/test.sh` also reruns `pio_rust`/`dma_rust` on the fast
 
 ## QEMU as the host (`+PCIE4_HOST=vfio_user +PCIE4_VFIO_SOCK=<path>`)
 
-`src/vfio.rs` replaces the Rust test program with a QEMU guest (PLAN.md D8, full system). The RC enumerates the endpoint
-first (it owns the simulated BAR addresses), clears the command register and MSI enable, binds a `vfio-user` server on the
-socket and serves it while the clocks run (bind happens after link-up and enumeration, so start QEMU once the socket exists).
+`src/vfio.rs` replaces the Rust test program with a QEMU guest (PLAN.md D8, full system). The `Bridge` (vfio-user server, the
+guest's view of the device, interrupt state) is created with the core, so the socket is **bound at simulation time 0**, before
+the link trains; the core's clock edge serves it (`Core::pump_vfio` -> `Bridge::poll`). QEMU may be started before the link is
+up, after enumeration, or any time later (`QEMU_DELAY` in `tools/guest/run_bar_test.sh`; `+PCIE4_VFIO_HOLD_LINK` keeps the link
+in reset until the client's first config/BAR access, so the realize-time traffic provably arrives while it is down).
 
-* Config space: Type-0 CfgRd/CfgWr to the first 256 bytes (the rest reads 0: no extended capabilities); the BAR registers
-  0x10..0x28 are emulated for the guest (sizing, written values) and never forwarded. MSI capability and Device Control writes
-  are re-read so the bridge knows the MSI address/vector count and the MPS/MRRS the RC must honour.
-* BAR region offset -> MRd/MWr at (simulated BAR base + offset); reads are deferred (`ReadStatus::Deferred` +
-  `complete_read`) until the CplD returns.
+* Realize-time traffic (VERSION, DMA_MAP, region/IRQ info, ...) is answered by the server at once. Config reads and BAR accesses
+  are queued (their replies deferred, `ReadStatus::Deferred` + `complete_read`) until the root complex has enumerated the
+  endpoint, then executed in order. The run prints how many commands were answered before that
+  (`PCIE4: vfio_user: serving ... N client commands answered before the link was up ...`).
+* The RC enumerates the endpoint first (it owns the simulated BAR addresses and, as the host kernel does for a vfio device,
+  programs the endpoint's MSI-X table with `host::MSIX_ADDR` / `MSIX_DATA | vector`), clears the command register and MSI
+  enable, then serves the queue.
+* Config space: Type-0 CfgRd/CfgWr for the whole 4 KB (reads are pipelined, 16 outstanding); the BAR registers 0x10..0x28 are
+  emulated for the guest (sizing, written values) and never forwarded. MSI capability and Device Control writes are re-read so
+  the bridge knows the MSI address/vector count and the MPS/MRRS the RC must honour. Extended space: the shell seeds a Device
+  Serial Number capability at 0x100 (`pf0_dsn_cap_enable`, value = the `cfg_dsn` port); every other extended word reads 0 and is
+  read-only.
+* BAR region offset -> MRd/MWr at (simulated BAR base + offset); reads are deferred until the CplD returns.
 * Endpoint DMA: MRd -> `Server::dma_read` of guest memory (guest physical = PCIe address), CplDs split by the usual host path;
-  MWr -> `dma_write`; an MWr to the guest-programmed MSI address -> `Server::trigger(Msi, data & (2^MME-1))`.
-* Client disconnect ends the run (`PCIE4: PASS (vfio_user: <n> checks)` if no check failed). The simulation sleeps in `poll`
-  once the host has seen no TLP for 200 000 clocks. `PCIE4_VFIO_TRACE=1` (environment) logs every command and operation.
-* The testbench's time limit is simulated time and runs while the guest boots: build with `TB_ARGS="--limit-ns 100000000"`.
-* End to end: `tools/guest/run_rtl_drv_test.sh [widths]` (guest driver `carc_ref_drv`, `dma_timeout_s` module parameter).
+  MWr -> `dma_write`.
+* Interrupts: an MWr to the guest-programmed MSI address -> `Server::trigger(Msi, data & (2^MME-1))`; an MWr of
+  `MSIX_ADDR`/`MSIX_DATA | v` (the message the RC wrote into the endpoint's table) -> `trigger(Msix, v)` (QEMU keeps the guest's
+  MSI-X table itself and only sends the eventfds, as vfio-pci does); Assert_INTx / Deassert_INTx messages -> the INTx eventfd
+  (index 0): raised once per assertion, and raised again after the client's mask + unmask (its end of interrupt) while the
+  line is still asserted.
+* Function-level reset: a guest write of Device Control bit 15 (Linux `pcie_flr`) or `DEVICE_RESET` (QEMU sends one at realize)
+  starts the shell core's FLR sequence: `cfg_flr_in_process[0]` high to the application until it pulses `cfg_flr_done[0]`, then
+  the engine writes the seeded configuration space (values and masks) back. The RC then waits for that, re-programs the BARs,
+  MPS/MRRS, MSI and the MSI-X table, and hands the guest a fresh device (command register 0, MSI off), as after enumeration.
+* Client disconnect ends the run (`PCIE4: PASS (vfio_user: <n> checks)` if no check failed).
+* **Idle behaviour.** The simulation never sleeps while anything is open: a queued or running operation, a deferred read, a TLP
+  queued, in transmission or awaiting its completion in either engine or the core, an outstanding endpoint request, an interrupt
+  or FLR in progress, a beat on an AXI interface. Once all of that has been closed for `core::QUIET_TICKS` (8) `user_clk` cycles (a
+  TLP just handed to a lane needs that long to reach the other engine's callback) it sleeps in `poll` for up to 1 ms between
+  bursts of `vfio::IDLE_BURST` (16) cycles and wakes the moment the client sends something; while anything is open it polls
+  without waiting every `vfio::POLL_EVERY` (8) cycles. Simulated time is never frozen, so an application's internal activity that
+  shows nothing on a port still completes (at a few kHz in the worst case): there is no quiet-clock heuristic and no deadlock.
+* **Time limit.** The generated testbench's simulated-time limit (`gen_tb.py --limit-ns`, default 2 ms) is switched off when the
+  run has `+PCIE4_VFIO_SOCK=` (`$test$plusargs`): a guest runs as long as it needs; the wall-clock bound is the caller's
+  `timeout`. No `--limit-ns` is needed for guest runs.
+* `PCIE4_VFIO_TRACE=1` (environment) logs every command and operation.
+* End to end: `tools/guest/run_rtl_drv_test.sh [widths]` (guest driver `carc_ref_drv`, module parameters via `DRV_ARGS`:
+  `msix=1`, `intx=1`, `flr=1`, `ext=1`, `big_kib=1024`, `dma_timeout_s`); `tools/guest/run_rtl_drv_matrix.sh` runs every mode.
 
 ## Behaviour notes
 
@@ -104,7 +139,18 @@ socket and serves it while the clocks run (bind happens after link-up and enumer
 ## Open issues
 
 * `cfg_mgmt` accesses are serviced by the endpoint program, so they complete only after link-up.
-* `cfg_msg_transmit`, legacy INTx, MSI-X, power management, FLR, `cfg_fc_*` are tied off (list in the generated shell header).
+* `cfg_msg_transmit`, power management, `cfg_fc_*`, VF/SR-IOV, per-vector MSI masking, the PBA and the core-held MSI-X table
+  are not modelled (tied off; list in the generated shell header). The Command register's INTx Disable bit is not honoured by the
+  `cfg_interrupt_int` path.
+* MSI-X (`pf0_msix_enabled`): the external-table interface only (`cfg_interrupt_msix_address/data/int`, `..._enable/_mask`). The
+  Vivado-generated port table (`docs/ref/pcie4_uscale_plus_ports.md`, 137 ports) was made with MSI-X off; with it on, the shell
+  appends the PG213 5.6 MSI-X group (9 ports, `gen_shell.MSIX_ROWS`, from the PG213 text, not from a Vivado template).
+  `cfg_interrupt_msix_int` with MSI-X disabled in the capability fails (`cfg_interrupt_msi_fail`); the function mask is the
+  application's to honour. Parameters (`.xci` names): `pf0_msix_enabled`, `PF0_MSIX_CAP_TABLE_SIZE` (hex, vectors - 1),
+  `PF0_MSIX_CAP_TABLE_BIR` / `PF0_MSIX_CAP_PBA_BIR` (`BAR_0`..), `PF0_MSIX_CAP_TABLE_OFFSET` / `PF0_MSIX_CAP_PBA_OFFSET` (hex
+  bytes, 8-aligned). Also `PF0_INTERRUPT_PIN` (`INTA`..) and `pf0_dsn_cap_enable`.
+* FLR: the application must pulse `cfg_flr_done` or the reset never ends (as on the block). Interrupts queued at the start of an FLR
+  are dropped; completions still due after it reach the application as invalid-tag RC completions.
 * `sys_reset` assertion after link-up is not modelled (no re-training).
 * Fast path: the host program runs in user_clk ticks (one tick = the TL3 symbol-clock count in its engine-clock timeouts), no
   lane-level effects (replay, NAK, DLLP timing, ordering relaxations) exist there; TLPs are strict FIFO per direction.

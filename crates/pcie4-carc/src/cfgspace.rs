@@ -3,7 +3,9 @@
 //! the host's Type-0 configuration requests itself, TL4), and the BAR decode the CQ descriptor needs.
 //!
 //! Layout (offsets in bytes): header 0x00..0x40; PM capability 0x40; MSI capability 0x48 (64-bit, no per-vector masking);
-//! PCI Express capability 0x60..0x9C (endpoint, version 2). The engine's mask bytes are 1 = read-only.
+//! PCI Express capability 0x60..0x9C (endpoint, version 2); MSI-X capability 0xA0..0xAC (when enabled); extended capability
+//! space from 0x100: the Device Serial Number capability (when enabled), every other extended word read-only zero. The
+//! engine's mask bytes are 1 = read-only.
 
 use crate::cfg::CoreCfg;
 use pcievhost::node::Engine;
@@ -11,12 +13,19 @@ use pcievhost::node::Engine;
 pub const PM_CAP: u32 = 0x40;
 pub const MSI_CAP: u32 = 0x48;
 pub const PCIE_CAP: u32 = 0x60;
+pub const MSIX_CAP: u32 = 0xA0;
+/// Device Serial Number extended capability (header, lower DW, upper DW).
+pub const DSN_CAP: u32 = 0x100;
+/// Words of the whole 4 KB configuration space.
+pub const CFG_WORDS: usize = 1024;
 /// Words of configuration space mirrored into the shell each step (0x00..0x100).
 pub const SNAPSHOT_WORDS: usize = 64;
 
 /// Register offsets inside the PCI Express capability.
 pub const DEV_CTL: u32 = PCIE_CAP + 0x08;
 pub const LINK_CTL: u32 = PCIE_CAP + 0x10;
+/// Device Control bit 15: Initiate Function Level Reset (reads 0; the core runs the FLR sequence when it is written 1).
+pub const DEVCTL_FLR: u32 = 1 << 15;
 
 /// (offset, value, read-only mask) of every seeded word.
 pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
@@ -55,7 +64,7 @@ pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     w(0x30, 0, 0xffff_ffff);
     w(0x34, PM_CAP, 0xffff_ffff);
     w(0x38, 0, 0xffff_ffff);
-    w(0x3c, 0, 0xffff_ff00);
+    w(0x3c, u32::from(c.intx_pin) << 8, 0xffff_ff00);
     // PM: version 3; PMCSR power state writable
     let after_pm = if c.msi_enabled { MSI_CAP } else { PCIE_CAP };
     w(PM_CAP, 0x0003 << 16 | after_pm << 8 | 0x01, 0xffff_ffff);
@@ -69,9 +78,10 @@ pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
         w(MSI_CAP + 12, 0, 0xffff_0000);
     }
     // PCI Express capability: version 2, endpoint
-    w(PCIE_CAP, 0x0002 << 16 | 0x10, 0xffff_ffff);
-    // device capabilities: MPS supported, extended tag field supported, role-based error reporting
-    w(PCIE_CAP + 4, u32::from(c.max_payload_cap) | u32::from(c.ext_tag) << 5 | 1 << 15, 0xffff_ffff);
+    let after_pcie = if c.msix_enabled { MSIX_CAP } else { 0 };
+    w(PCIE_CAP, 0x0002 << 16 | after_pcie << 8 | 0x10, 0xffff_ffff);
+    // device capabilities: MPS supported, extended tag field supported, role-based error reporting, FLR capable
+    w(PCIE_CAP + 4, u32::from(c.max_payload_cap) | u32::from(c.ext_tag) << 5 | 1 << 15 | 1 << 28, 0xffff_ffff);
     // device control (reset: relaxed ordering, no snoop, MRRS 512 B, MPS 128 B); device status read-only here
     w(DEV_CTL, 0x2810, 0xffff_0000);
     // link capabilities: max speed, max width
@@ -87,14 +97,43 @@ pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     w(PCIE_CAP + 0x30, c.link_gen, 0xffff_0000); // link control 2: target speed
     w(PCIE_CAP + 0x34, 0, 0xffff_ffff);
     w(PCIE_CAP + 0x38, 0, 0xffff_ffff);
+    if c.msix_enabled {
+        // message control: table size - 1 (read-only); function mask (bit 14) and enable (bit 15) writable
+        let ctl = (c.msix_table_size - 1) & 0x7ff;
+        w(MSIX_CAP, ctl << 16 | 0x11, !(0xc000 << 16));
+        w(MSIX_CAP + 4, c.msix_table_off | u32::from(c.msix_table_bir), 0xffff_ffff);
+        w(MSIX_CAP + 8, c.msix_pba_off | u32::from(c.msix_pba_bir), 0xffff_ffff);
+    }
+    if c.dsn_enabled {
+        w(DSN_CAP, 0x0001_0003, 0xffff_ffff); // capability ID 3, version 1, end of the extended list
+        w(DSN_CAP + 4, 0, 0xffff_ffff);
+        w(DSN_CAP + 8, 0, 0xffff_ffff);
+    }
     v
 }
 
+/// The DSN capability's two data words for `dsn` (`cfg_dsn`: [31:0] at offset 4, [63:32] at offset 8).
+pub fn dsn_words(dsn: u64) -> [(u32, u32); 2] {
+    [(DSN_CAP + 4, dsn as u32), (DSN_CAP + 8, (dsn >> 32) as u32)]
+}
+
 /// Write the image (values and masks) into the engine's configuration space.
-pub fn seed(e: &mut Engine, c: &CoreCfg) {
-    for (o, val, ro) in image(c) {
+pub fn seed(e: &mut Engine, c: &CoreCfg, dsn: u64) {
+    let img = image(c);
+    // the extended space (0x100..0xFFF) is read-only everywhere the image does not define a register (the engine's mask
+    // default is writable)
+    for o in (0x100..4 * CFG_WORDS as u32).step_by(4) {
+        e.write_config_space(o, 0);
+        e.write_config_space_mask(o, 0xffff_ffff);
+    }
+    for (o, val, ro) in img {
         e.write_config_space(o, val);
         e.write_config_space_mask(o, ro);
+    }
+    if c.dsn_enabled {
+        for (o, v) in dsn_words(dsn) {
+            e.write_config_space(o, v);
+        }
     }
 }
 
@@ -117,4 +156,50 @@ pub fn bar_decode(c: &CoreCfg, cfg: &[u32], addr: u64, io: bool) -> Option<(u8, 
         i += step;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(img: &[(u32, u32, u32)], o: u32) -> (u32, u32) {
+        let (_, v, m) = *img.iter().find(|w| w.0 == o).unwrap_or_else(|| panic!("no word at {o:#x}"));
+        (v, m)
+    }
+
+    fn cfg() -> CoreCfg {
+        let mut c = CoreCfg { msix_enabled: true, msix_table_size: 16, msix_table_off: 0xe000, msix_pba_off: 0xf800, ..Default::default() };
+        c.bars[0].size = 0x10000;
+        c.intx_pin = 1;
+        c.dsn_enabled = true;
+        c
+    }
+
+    #[test]
+    fn capability_chain_msix_dsn_intx_flr() {
+        let img = image(&cfg());
+        // PM -> MSI -> PCI Express -> MSI-X -> end
+        assert_eq!(word(&img, PM_CAP).0 >> 8 & 0xff, MSI_CAP);
+        assert_eq!(word(&img, MSI_CAP).0 >> 8 & 0xff, PCIE_CAP);
+        assert_eq!(word(&img, PCIE_CAP).0 >> 8 & 0xff, MSIX_CAP);
+        let (m0, m0_ro) = word(&img, MSIX_CAP);
+        assert_eq!(m0 & 0xffff, 0x0011, "capability ID 0x11, next 0");
+        assert_eq!(m0 >> 16, 15, "table size field is vectors - 1");
+        assert_eq!(m0_ro >> 16, 0x3fff, "enable (bit 15) and function mask (bit 14) are the only writable bits");
+        assert_eq!(word(&img, MSIX_CAP + 4).0, 0xe000);
+        assert_eq!(word(&img, MSIX_CAP + 8).0, 0xf800);
+        assert_eq!(word(&img, DSN_CAP).0, 0x0001_0003);
+        assert_eq!(word(&img, 0x3c).0 >> 8 & 0xff, 1, "interrupt pin INTA");
+        assert_ne!(word(&img, PCIE_CAP + 4).0 & (1 << 28), 0, "device capabilities: FLR capable");
+        assert_eq!(word(&img, DEV_CTL).1 & DEVCTL_FLR, 0, "Initiate FLR is writable");
+        // without MSI-X the PCI Express capability ends the list and no MSI-X words exist
+        let plain = image(&CoreCfg { msix_enabled: false, ..cfg() });
+        assert_eq!(word(&plain, PCIE_CAP).0 >> 8 & 0xff, 0);
+        assert!(plain.iter().all(|w| w.0 != MSIX_CAP));
+    }
+
+    #[test]
+    fn dsn_words_are_lower_then_upper() {
+        assert_eq!(dsn_words(0x0123_4567_89ab_cdef), [(DSN_CAP + 4, 0x89ab_cdef), (DSN_CAP + 8, 0x0123_4567)]);
+    }
 }

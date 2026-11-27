@@ -35,6 +35,13 @@ pub struct HostMail {
     pub trace_rx_cfg: Option<Vec<(Vec<u32>, Vec<u32>)>>,
     /// Differential harness: FNV-1a digest of the host memory when the program ended.
     pub mem_digest: Option<u64>,
+    /// The host is inside `send_raw_tlp` (a TLP is being transmitted).
+    pub sending: bool,
+    /// The endpoint's function-level reset is in progress; `flr_count` counts the completed ones (set by the core).
+    pub flr_active: bool,
+    pub flr_count: u64,
+    /// The vfio-user bridge of the `vfio_user` program (created with the core so the socket is bound at time 0).
+    pub vfio: Option<Rc<RefCell<crate::vfio::Bridge>>>,
 }
 
 /// TLPs the host may have queued toward the modelled link (fast path) before its sends wait.
@@ -49,6 +56,8 @@ pub trait HostBackend {
     fn dma_write(&mut self, addr: u64, data: &[u8]) -> Result<(), String>;
     /// An endpoint 4-byte memory write of `data` to `addr`: `Some(result)` when it is an MSI (consumed), `None` otherwise.
     fn msi(&mut self, addr: u64, data: u32) -> Option<Result<(), String>>;
+    /// An Assert_INTx (`assert`) or Deassert_INTx message from the endpoint for pin `pin` (0 = INTA).
+    fn intx(&mut self, assert: bool, pin: u8) -> Result<(), String>;
 }
 
 thread_local! {
@@ -77,6 +86,10 @@ pub const EP_ID: u16 = 0x0100;
 /// The MSI address the enumeration programs (and the host recognises).
 pub const MSI_ADDR: u64 = 0xfee0_0000;
 pub const MSI_DATA: u16 = 0x4000;
+/// The MSI-X message the root complex programs into the endpoint's table, as the host kernel does for a vfio device: vector v
+/// is address `MSIX_ADDR`, data `MSIX_DATA | v` (the bridge turns an endpoint write of it into the vfio-user MSI-X interrupt).
+pub const MSIX_ADDR: u64 = 0xfee0_1000;
+pub const MSIX_DATA: u32 = 0x6000;
 
 #[derive(Clone, Debug)]
 struct ReadAcc {
@@ -99,6 +112,10 @@ pub struct Enumerated {
     pub bar_is_io: [bool; 6],
     pub msi_cap: Option<u32>,
     pub pcie_cap: Option<u32>,
+    /// The MSI-X capability: (offset, table size in vectors, table BAR, table byte offset).
+    pub msix: Option<(u32, u32, usize, u64)>,
+    /// The BAR registers as the endpoint reported them before assignment (type and prefetch bits, for restoring).
+    pub bar_flags: [u32; 6],
     /// Max payload and max read request size the host programmed (bytes).
     pub mps: usize,
     pub mrrs: usize,
@@ -118,6 +135,8 @@ pub struct Host {
     reads: HashMap<u8, ReadAcc>,
     cfg_cpl: HashMap<u8, Option<(u8, u32)>>,
     msis: VecDeque<(u64, u32)>,
+    /// Assert_INTx (true) / Deassert_INTx (false) messages received and the pin (0 = INTA), when no backend takes them.
+    pub intx_log: Vec<(bool, u8)>,
     pub checks: u64,
     pub errors: u64,
     /// Engine clocks a wait may take before it fails.
@@ -138,6 +157,8 @@ pub struct Host {
     pub activity: u64,
     /// When set, endpoint DMA and MSIs go here instead of the sparse host memory.
     pub backend: Option<Rc<RefCell<dyn HostBackend>>>,
+    /// `enumerate`/`restore` also program the endpoint's MSI-X table (the vfio-user bridge: the host kernel's job).
+    pub msix_table: bool,
 }
 
 fn dw0(fmt: u32, ty: u32, len_dw: usize) -> u32 {
@@ -189,6 +210,21 @@ impl Host {
         self.clocks
     }
 
+    /// Function-level resets of the endpoint completed so far (counted by the shell core).
+    pub fn flr_count(&self) -> u64 {
+        self.mail.borrow().flr_count
+    }
+
+    /// The vfio-user bridge the shell core bound at construction (the `vfio_user` program only).
+    pub fn vfio_bridge(&self) -> Option<Rc<RefCell<crate::vfio::Bridge>>> {
+        self.mail.borrow().vfio.clone()
+    }
+
+    /// Wait (at most [`Host::timeout`] engine clocks) for a function-level reset that completes after `n0` completed ones.
+    pub async fn wait_flr(&mut self, n0: u64) -> Result<(), String> {
+        self.wait_until("the function-level reset to complete", move |h| h.flr_count() > n0).await
+    }
+
     fn alloc_tag(&mut self) -> u8 {
         // 5-bit tags (the endpoint may not enable extended tags), skipping any still pending
         for _ in 0..32 {
@@ -227,7 +263,10 @@ impl Host {
         }
         match self.e.as_mut() {
             Some(e) => {
+                // (the shell core's quiescence check sees `sending`)
+                self.mail.borrow_mut().sending = true;
                 e.send_raw_tlp(h, p, false, false).await;
+                self.mail.borrow_mut().sending = false;
             }
             None => {
                 while self.mail.borrow().tx.len() >= HOST_TXQ {
@@ -363,7 +402,16 @@ impl Host {
                 self.served.1 += 1;
             }
             Some(TlpClass::Posted) => {
-                self.log(format!("PCIE4: {}: message code {:#04x} from the endpoint (ignored)", self.name, f.msg_code));
+                if let (Some(be), 0x20..=0x27) = (self.backend.clone(), f.msg_code) {
+                    let r = be.borrow_mut().intx(f.msg_code < 0x24, f.msg_code & 3);
+                    if let Err(e) = r {
+                        self.check(false, &format!("INTx message {:#04x}: {e}", f.msg_code));
+                    }
+                } else if (0x20..=0x27).contains(&f.msg_code) {
+                    self.intx_log.push((f.msg_code < 0x24, f.msg_code & 3));
+                } else {
+                    self.log(format!("PCIE4: {}: message code {:#04x} from the endpoint (ignored)", self.name, f.msg_code));
+                }
             }
             Some(TlpClass::NonPosted) if f.type_ == 0 => {
                 self.serve_read(&f, replies);
@@ -456,7 +504,8 @@ impl Host {
         (0..len).map(|i| self.mem_get(addr + i as u64)).collect()
     }
 
-    async fn wait_until(&mut self, what: &str, done: impl Fn(&Host) -> bool) -> Result<(), String> {
+    /// Tick until `done` holds, at most [`Host::timeout`] engine clocks (an error naming `what` otherwise).
+    pub async fn wait_until(&mut self, what: &str, done: impl Fn(&Host) -> bool) -> Result<(), String> {
         let t0 = self.clocks;
         while !done(self) {
             if self.clocks - t0 > self.timeout {
@@ -498,6 +547,45 @@ impl Host {
         self.cfg_access(reg, None).await
     }
 
+    /// Type-0 configuration reads of the DWs at `regs`, up to 16 requests outstanding (the endpoint's engine services them
+    /// itself and answers by tag).
+    pub async fn cfg_read_many(&mut self, regs: &[u32]) -> Result<Vec<u32>, String> {
+        let mut out = Vec::with_capacity(regs.len());
+        for chunk in regs.chunks(16) {
+            let mut tags = Vec::with_capacity(chunk.len());
+            for &reg in chunk {
+                let tag = self.alloc_tag();
+                self.cfg_cpl.insert(tag, None);
+                let h = vec![
+                    dw0(0, 0b00100, 1),
+                    u32::from(HOST_ID) << 16 | u32::from(tag) << 8 | 0xf,
+                    u32::from(EP_ID) << 16 | (reg & 0xffc),
+                ];
+                self.send_tlp(&h, &[]).await;
+                tags.push(tag);
+            }
+            let last = *tags.last().expect("chunk");
+            // (completions may arrive in any order: wait for every tag)
+            let t = tags.clone();
+            let r = self
+                .wait_until("configuration read completions", move |h| t.iter().all(|x| h.cfg_cpl.get(x).is_some_and(Option::is_some)))
+                .await;
+            let _ = last;
+            for (k, tag) in tags.iter().enumerate() {
+                let got = self.cfg_cpl.remove(tag).flatten();
+                if r.is_ok() {
+                    let (status, v) = got.unwrap_or((0xff, 0));
+                    if status != 0 {
+                        return Err(format!("configuration read at {:#x}: completion status {status}", chunk[k]));
+                    }
+                    out.push(v);
+                }
+            }
+            r?;
+        }
+        Ok(out)
+    }
+
     /// Type-0 configuration write of the DW at byte offset `reg` with byte enables `be`.
     pub async fn cfg_write(&mut self, reg: u32, v: u32, be: u8) -> Result<(), String> {
         self.cfg_access(reg, Some((v, be))).await.map(|_| ())
@@ -520,6 +608,7 @@ impl Host {
         while i < 6 {
             let reg = 0x10 + 4 * i as u32;
             let orig = self.cfg_read(reg).await?;
+            en.bar_flags[i] = orig;
             self.cfg_write(reg, 0xffff_ffff, 0xf).await?;
             let v = self.cfg_read(reg).await?;
             if v == 0 {
@@ -562,55 +651,20 @@ impl Host {
             match cap & 0xff {
                 0x05 => en.msi_cap = Some(ptr),
                 0x10 => en.pcie_cap = Some(ptr),
+                0x11 => {
+                    let ctl = cap >> 16;
+                    let tbl = self.cfg_read(ptr + 4).await?;
+                    let bir = (tbl & 7) as usize;
+                    en.msix = Some((ptr, (ctl & 0x7ff) + 1, bir, u64::from(tbl & !7)));
+                }
                 _ => {}
             }
             ptr = (cap >> 8) & 0xfc;
             guard += 1;
         }
-        if let Some(pc) = en.pcie_cap {
-            let devcap = self.cfg_read(pc + 4).await?;
-            let mps_code = (devcap & 7).min(match self.mps {
-                0..=128 => 0,
-                129..=256 => 1,
-                257..=512 => 2,
-                _ => 3,
-            });
-            let mps = 128usize << mps_code;
-            let mrrs = self.mrrs.min(mps).max(128);
-            let mrrs_code = mrrs.trailing_zeros() - 7;
-            let ctl = self.cfg_read(pc + 8).await? & 0xffff;
-            let ext = if devcap >> 5 & 1 != 0 { 1 << 8 } else { 0 };
-            let ctl = (ctl & !(0x7 << 5) & !(0x7 << 12) & !(1 << 8)) | mps_code << 5 | mrrs_code << 12 | ext;
-            self.cfg_write(pc + 8, ctl, 0x3).await?;
-            self.mps = mps;
-            self.mrrs = mrrs;
-            en.mps = mps;
-            en.mrrs = mrrs;
-        } else {
-            en.mps = 128;
-            en.mrrs = 128;
-            self.mps = 128;
-            self.mrrs = 128;
-        }
-        if let Some(mc) = en.msi_cap {
-            let ctl = self.cfg_read(mc).await? >> 16;
-            let mmc = (ctl >> 1) & 7;
-            let is64 = ctl >> 7 & 1 != 0;
-            self.cfg_write(mc + 4, MSI_ADDR as u32, 0xf).await?;
-            let data_reg = if is64 {
-                self.cfg_write(mc + 8, (MSI_ADDR >> 32) as u32, 0xf).await?;
-                mc + 12
-            } else {
-                mc + 8
-            };
-            self.cfg_write(data_reg, u32::from(MSI_DATA), 0x3).await?;
-            self.cfg_write(mc, ((mmc << 4) | 1) << 16, 0x4).await?;
-            en.msi_vectors = 1 << mmc;
-        }
-        let io_en = u32::from(en.bar_is_io.iter().any(|&b| b));
-        self.cfg_write(0x04, io_en | 0x2 | 0x4, 0x3).await?;
-        let cmd = self.cfg_read(0x04).await?;
-        self.check(cmd & 6 == 6, &format!("memory space + bus master enabled (command {cmd:#06x})"));
+        self.en = en;
+        self.program().await?;
+        let en = self.en.clone();
         let mut s = format!(
             "PCIE4: {}: enumerated {:04x}:{:04x}, MPS {} MRRS {}",
             self.name, en.vendor_id, en.device_id, en.mps, en.mrrs
@@ -626,6 +680,100 @@ impl Host {
         self.log(s);
         self.en = en.clone();
         Ok(en)
+    }
+
+    /// Program what the host owns after the BARs are assigned: max payload, max read request and extended tags in Device
+    /// Control, the MSI address/data with every capable vector enabled, memory space, I/O space (if any I/O BAR) and bus master
+    /// (and, with `msix_table`, the MSI-X table of the endpoint with the host-kernel messages of [`MSIX_ADDR`]).
+    async fn program(&mut self) -> Result<(), String> {
+        if let Some(pc) = self.en.pcie_cap {
+            let devcap = self.cfg_read(pc + 4).await?;
+            let mps_code = (devcap & 7).min(match self.mps {
+                0..=128 => 0,
+                129..=256 => 1,
+                257..=512 => 2,
+                _ => 3,
+            });
+            let mps = 128usize << mps_code;
+            let mrrs = self.mrrs.min(mps).max(128);
+            let mrrs_code = mrrs.trailing_zeros() - 7;
+            let ctl = self.cfg_read(pc + 8).await? & 0xffff;
+            let ext = if devcap >> 5 & 1 != 0 { 1 << 8 } else { 0 };
+            let ctl = (ctl & !(0x7 << 5) & !(0x7 << 12) & !(1 << 8) & !(1 << 15)) | mps_code << 5 | mrrs_code << 12 | ext;
+            self.cfg_write(pc + 8, ctl, 0x3).await?;
+            self.mps = mps;
+            self.mrrs = mrrs;
+            self.en.mps = mps;
+            self.en.mrrs = mrrs;
+        } else {
+            self.en.mps = 128;
+            self.en.mrrs = 128;
+            self.mps = 128;
+            self.mrrs = 128;
+        }
+        if let Some(mc) = self.en.msi_cap {
+            let ctl = self.cfg_read(mc).await? >> 16;
+            let mmc = (ctl >> 1) & 7;
+            let is64 = ctl >> 7 & 1 != 0;
+            self.cfg_write(mc + 4, MSI_ADDR as u32, 0xf).await?;
+            let data_reg = if is64 {
+                self.cfg_write(mc + 8, (MSI_ADDR >> 32) as u32, 0xf).await?;
+                mc + 12
+            } else {
+                mc + 8
+            };
+            self.cfg_write(data_reg, u32::from(MSI_DATA), 0x3).await?;
+            self.cfg_write(mc, ((mmc << 4) | 1) << 16, 0x4).await?;
+            self.en.msi_vectors = 1 << mmc;
+        }
+        let io_en = u32::from(self.en.bar_is_io.iter().any(|&b| b));
+        self.cfg_write(0x04, io_en | 0x2 | 0x4, 0x3).await?;
+        let cmd = self.cfg_read(0x04).await?;
+        self.check(cmd & 6 == 6, &format!("memory space + bus master enabled (command {cmd:#06x})"));
+        if self.msix_table {
+            if let Some((_, n, bir, off)) = self.en.msix {
+                let (base, size) = self.en.bars[bir];
+                if size == 0 || off + 16 * u64::from(n) > size {
+                    return Err(format!("MSI-X table of {n} vectors at BAR{bir}+{off:#x} is outside the BAR"));
+                }
+                let mut tbl = Vec::with_capacity(16 * n as usize);
+                for v in 0..n {
+                    for dw in [MSIX_ADDR as u32, (MSIX_ADDR >> 32) as u32, MSIX_DATA | v, 0] {
+                        tbl.extend_from_slice(&dw.to_le_bytes());
+                    }
+                }
+                self.mem_write(base + off, &tbl).await?;
+                // (a read after the writes: both go the same way, so they have reached the application before the command
+                // register is cleared again)
+                self.mem_read(base + off, 4).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore what [`Host::enumerate`] did after the endpoint's configuration space went back to its reset values (a
+    /// function-level reset): the BAR registers at the same addresses, then [`Host::program`].
+    pub async fn restore(&mut self) -> Result<(), String> {
+        let en = self.en.clone();
+        let mut i = 0usize;
+        while i < 6 {
+            let (base, size) = en.bars[i];
+            let reg = 0x10 + 4 * i as u32;
+            if size == 0 {
+                i += 1;
+            } else if en.bar_is_io[i] {
+                self.cfg_write(reg, base as u32 | 1, 0xf).await?;
+                i += 1;
+            } else if (en.bar_flags[i] >> 1) & 3 == 2 {
+                self.cfg_write(reg, base as u32 | (en.bar_flags[i] & 0xf), 0xf).await?;
+                self.cfg_write(reg + 4, (base >> 32) as u32, 0xf).await?;
+                i += 2;
+            } else {
+                self.cfg_write(reg, base as u32 | (en.bar_flags[i] & 0xf), 0xf).await?;
+                i += 1;
+            }
+        }
+        self.program().await
     }
 
     // ------------------------------------------------------------------ memory
@@ -793,6 +941,7 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         reads: HashMap::new(),
         cfg_cpl: HashMap::new(),
         msis: VecDeque::new(),
+        intx_log: Vec::new(),
         checks: 0,
         errors: 0,
         timeout: 200_000,
@@ -805,6 +954,7 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         served: (0, 0, 0),
         activity: 0,
         backend: None,
+        msix_table: false,
     };
     // a short settle so the endpoint's first UpdateFCs are in
     h.idle(64).await;

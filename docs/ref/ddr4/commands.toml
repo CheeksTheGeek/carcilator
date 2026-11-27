@@ -1,0 +1,682 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-4C for internal use; the specification itself is not reproduced.
+#
+# DDR4 command truth table (JESD79-4C §4.1 Table 35, printed p.29) and CKE truth table
+# (§4.2 Table 36, printed p.30). Printed page N = PDF page N+8; the "Page N" line in the
+# pdftotext output is the page HEADER (it precedes that page's content), not a footer.
+#
+# Value alphabet: H, L, X (don't care, may float), V (any defined level), BG, BA (bank group /
+# bank address), RA (row address), CA (column address), OP (opcode bits), RFU.
+# Global notes 1-4 apply to every row; note 5 applies to every RD/WR family row (header (b)).
+# Field `notes` = note numbers printed in the NOTE column for that row.
+
+[meta]
+src = "JESD79-4C §4.1 Table 35 (p.29); §4.2 Table 36 (p.30)"
+global_notes = [1, 2, 3, 4]
+rw_notes = [5]
+
+# ---------------------------------------------------------------------------
+[[command]]
+name = "Mode Register Set"
+abbr = "MRS"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "L"
+cas_n_a15 = "L"
+we_n_a14 = "L"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "OP code"
+a17_a13_a11 = "OP code"
+a10_ap = "OP code"
+a9_a0 = "OP code"
+notes = [12]
+
+[[command]]
+name = "Refresh"
+abbr = "REF"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "L"
+cas_n_a15 = "L"
+we_n_a14 = "H"
+bg = "V"
+ba = "V"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "V"
+a9_a0 = "V"
+notes = []
+
+[[command]]
+name = "Self Refresh Entry"
+abbr = "SRE"
+cke_prev = "H"
+cke_cur = "L"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "L"
+cas_n_a15 = "L"
+we_n_a14 = "H"
+bg = "V"
+ba = "V"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "V"
+a9_a0 = "V"
+notes = [7, 9]
+
+# Self Refresh Exit is printed as two sub-rows (both CKE L -> H); either form exits self refresh.
+[[command]]
+name = "Self Refresh Exit (deselect form)"
+abbr = "SRX"
+variant = "a"
+cke_prev = "L"
+cke_cur = "H"
+cs_n = "H"
+act_n = "X"
+ras_n_a16 = "X"
+cas_n_a15 = "X"
+we_n_a14 = "X"
+bg = "X"
+ba = "X"
+c2_c0 = "X"
+a12_bc_n = "X"
+a17_a13_a11 = "X"
+a10_ap = "X"
+a9_a0 = "X"
+notes = [7, 8, 9, 10]
+
+[[command]]
+name = "Self Refresh Exit (NOP form)"
+abbr = "SRX"
+variant = "b"
+cke_prev = "L"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "H"
+we_n_a14 = "H"
+bg = "V"
+ba = "V"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "V"
+a9_a0 = "V"
+notes = [7, 8, 9, 10]
+
+[[command]]
+name = "Single Bank Precharge"
+abbr = "PRE"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "L"
+cas_n_a15 = "H"
+we_n_a14 = "L"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "L"
+a9_a0 = "V"
+notes = []
+
+[[command]]
+name = "Precharge all Banks"
+abbr = "PREA"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "L"
+cas_n_a15 = "H"
+we_n_a14 = "L"
+bg = "V"
+ba = "V"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "H"
+a9_a0 = "V"
+notes = []
+
+# RFU: CS_n L, ACT_n H, RAS_n L, CAS_n H, WE_n H, all remaining columns printed "RFU".
+[[command]]
+name = "RFU"
+abbr = "RFU"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "L"
+cas_n_a15 = "H"
+we_n_a14 = "H"
+bg = "RFU"
+ba = "RFU"
+c2_c0 = "RFU"
+a12_bc_n = "RFU"
+a17_a13_a11 = "RFU"
+a10_ap = "RFU"
+a9_a0 = "RFU"
+notes = []
+
+# ACT: with ACT_n low the RAS_n/A16, CAS_n/A15, WE_n/A14 pins carry row address bits A16, A15, A14.
+[[command]]
+name = "Bank Activate"
+abbr = "ACT"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "L"
+ras_n_a16 = "RA (A16)"
+cas_n_a15 = "RA (A15)"
+we_n_a14 = "RA (A14)"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "RA (A12)"
+a17_a13_a11 = "RA (A17,A13,A11)"
+a10_ap = "RA (A10)"
+a9_a0 = "RA (A9-A0)"
+notes = []
+
+[[command]]
+name = "Write (Fixed BL8 or BC4)"
+abbr = "WR"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "L"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "L"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Write (BC4, on the Fly)"
+abbr = "WRS4"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "L"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "L"
+a17_a13_a11 = "V"
+a10_ap = "L"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Write (BL8, on the Fly)"
+abbr = "WRS8"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "L"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "H"
+a17_a13_a11 = "V"
+a10_ap = "L"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Write with Auto Precharge (Fixed BL8 or BC4)"
+abbr = "WRA"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "L"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "H"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Write with Auto Precharge (BC4, on the Fly)"
+abbr = "WRAS4"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "L"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "L"
+a17_a13_a11 = "V"
+a10_ap = "H"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Write with Auto Precharge (BL8, on the Fly)"
+abbr = "WRAS8"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "L"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "H"
+a17_a13_a11 = "V"
+a10_ap = "H"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Read (Fixed BL8 or BC4)"
+abbr = "RD"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "H"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "L"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Read (BC4, on the Fly)"
+abbr = "RDS4"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "H"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "L"
+a17_a13_a11 = "V"
+a10_ap = "L"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Read (BL8, on the Fly)"
+abbr = "RDS8"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "H"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "H"
+a17_a13_a11 = "V"
+a10_ap = "L"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Read with Auto Precharge (Fixed BL8 or BC4)"
+abbr = "RDA"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "H"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "H"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Read with Auto Precharge (BC4, on the Fly)"
+abbr = "RDAS4"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "H"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "L"
+a17_a13_a11 = "V"
+a10_ap = "H"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "Read with Auto Precharge (BL8, on the Fly)"
+abbr = "RDAS8"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "L"
+we_n_a14 = "H"
+bg = "BG"
+ba = "BA"
+c2_c0 = "V"
+a12_bc_n = "H"
+a17_a13_a11 = "V"
+a10_ap = "H"
+a9_a0 = "CA"
+notes = []
+notes_implied = [5]
+
+[[command]]
+name = "No Operation"
+abbr = "NOP"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "H"
+we_n_a14 = "H"
+bg = "V"
+ba = "V"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "V"
+a9_a0 = "V"
+notes = [10]
+
+[[command]]
+name = "Device Deselected"
+abbr = "DES"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "H"
+act_n = "X"
+ras_n_a16 = "X"
+cas_n_a15 = "X"
+we_n_a14 = "X"
+bg = "X"
+ba = "X"
+c2_c0 = "X"
+a12_bc_n = "X"
+a17_a13_a11 = "X"
+a10_ap = "X"
+a9_a0 = "X"
+notes = []
+
+[[command]]
+name = "Power Down Entry"
+abbr = "PDE"
+cke_prev = "H"
+cke_cur = "L"
+cs_n = "H"
+act_n = "X"
+ras_n_a16 = "X"
+cas_n_a15 = "X"
+we_n_a14 = "X"
+bg = "X"
+ba = "X"
+c2_c0 = "X"
+a12_bc_n = "X"
+a17_a13_a11 = "X"
+a10_ap = "X"
+a9_a0 = "X"
+notes = [6]
+
+[[command]]
+name = "Power Down Exit"
+abbr = "PDX"
+cke_prev = "L"
+cke_cur = "H"
+cs_n = "H"
+act_n = "X"
+ras_n_a16 = "X"
+cas_n_a15 = "X"
+we_n_a14 = "X"
+bg = "X"
+ba = "X"
+c2_c0 = "X"
+a12_bc_n = "X"
+a17_a13_a11 = "X"
+a10_ap = "X"
+a9_a0 = "X"
+notes = [6]
+
+[[command]]
+name = "ZQ calibration Long"
+abbr = "ZQCL"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "H"
+we_n_a14 = "L"
+bg = "V"
+ba = "V"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "H"
+a9_a0 = "V"
+notes = []
+
+[[command]]
+name = "ZQ calibration Short"
+abbr = "ZQCS"
+cke_prev = "H"
+cke_cur = "H"
+cs_n = "L"
+act_n = "H"
+ras_n_a16 = "H"
+cas_n_a15 = "H"
+we_n_a14 = "L"
+bg = "V"
+ba = "V"
+c2_c0 = "V"
+a12_bc_n = "V"
+a17_a13_a11 = "V"
+a10_ap = "L"
+a9_a0 = "V"
+notes = []
+
+# ---------------------------------------------------------------------------
+# Command-table notes (paraphrased).
+[notes]
+1 = "Commands are decoded from CS_n, ACT_n, RAS_n/A16, CAS_n/A15, WE_n/A14 and CKE at the rising clock edge. The MSBs of BG, BA, RA, CA depend on device density/configuration. ACT_n=H: the three pins act as RAS_n, CAS_n, WE_n. ACT_n=L: they act as address bits A16, A15, A14."
+2 = "RESET_n is an active-low asynchronous reset only; it must be held HIGH during any function."
+3 = "BG and BA select the bank within a bank group. For MRS, BG/BA select which mode register is written."
+4 = "V means H or L (a defined level); X means any level, defined or undefined (e.g. floating)."
+5 = "Burst reads/writes cannot be terminated or interrupted; fixed vs on-the-fly BL is set by MRS. (Header says note 5 applies to all Read/Write commands.)"
+6 = "Power-down mode performs no refresh."
+7 = "ODT state does not affect the table; the ODT function is unavailable during self refresh."
+8 = "The controller must guarantee that self refresh exit is synchronous."
+9 = "VPP and VREF (VrefCA) must be maintained during self refresh."
+10 = "NOP should be used when the DRAM is in Gear Down mode and for Max Power Saving mode exit."
+11 = "See the CKE truth table for CKE transitions."
+12 = "During MRS, A17 is reserved for future use and is density/configuration dependent."
+
+# ---------------------------------------------------------------------------
+# CKE truth table (Table 36). cmd_n is the command registered at edge N (RAS_n, CAS_n, WE_n, CS_n).
+[[cke_row]]
+current_state = "Power Down"
+cke_prev = "L"
+cke_cur = "L"
+cmd_n = "X"
+action_n = "Maintain Power-Down"
+notes = [14, 15]
+
+[[cke_row]]
+current_state = "Power Down"
+cke_prev = "L"
+cke_cur = "H"
+cmd_n = "DESELECT"
+action_n = "Power Down Exit"
+notes = [11, 14]
+
+[[cke_row]]
+current_state = "Self Refresh"
+cke_prev = "L"
+cke_cur = "L"
+cmd_n = "X"
+action_n = "Maintain Self Refresh"
+notes = [15, 16]
+
+[[cke_row]]
+current_state = "Self Refresh"
+cke_prev = "L"
+cke_cur = "H"
+cmd_n = "DESELECT"
+action_n = "Self Refresh Exit"
+notes = [8, 12, 16]
+
+[[cke_row]]
+current_state = "Bank(s) Active"
+cke_prev = "H"
+cke_cur = "L"
+cmd_n = "DESELECT"
+action_n = "Active Power Down Entry"
+notes = [11, 13, 14]
+
+[[cke_row]]
+current_state = "Reading"
+cke_prev = "H"
+cke_cur = "L"
+cmd_n = "DESELECT"
+action_n = "Power Down Entry"
+notes = [11, 13, 14, 17]
+
+[[cke_row]]
+current_state = "Writing"
+cke_prev = "H"
+cke_cur = "L"
+cmd_n = "DESELECT"
+action_n = "Power Down Entry"
+notes = [11, 13, 14, 17]
+
+[[cke_row]]
+current_state = "Precharging"
+cke_prev = "H"
+cke_cur = "L"
+cmd_n = "DESELECT"
+action_n = "Power Down Entry"
+notes = [11, 13, 14, 17]
+
+[[cke_row]]
+current_state = "Refreshing"
+cke_prev = "H"
+cke_cur = "L"
+cmd_n = "DESELECT"
+action_n = "Precharge Power Down Entry"
+notes = [11]
+
+[[cke_row]]
+current_state = "All Banks Idle"
+cke_prev = "H"
+cke_cur = "L"
+cmd_n = "DESELECT"
+action_n = "Precharge Power Down Entry"
+notes = [11, 13, 14, 18]
+
+[[cke_row]]
+current_state = "All Banks Idle"
+cke_prev = "H"
+cke_cur = "L"
+cmd_n = "REFRESH"
+action_n = "Self Refresh Entry"
+notes = [9, 13, 18]
+
+[cke_table_footer]
+text = "For more details with all signals see the Command Truth Table"
+notes = [10]
+
+[cke_notes]
+1 = "CKE(N) is CKE at clock edge N; CKE(N-1) is CKE at the previous edge."
+2 = "Current state = DRAM state immediately before edge N."
+3 = "COMMAND(N) is the command registered at edge N; ACTION(N) results from it; ODT is not covered."
+4 = "All states/sequences not shown are illegal or reserved unless described elsewhere."
+5 = "ODT state does not affect this table; ODT is unavailable in self refresh."
+6 = "At any CKE transition (H->L or L->H) the CKE level must be held until 1 nCK before tCKEmin is met, at which point CKE may change again."
+7 = "DESELECT and NOP are as defined in the Command Truth Table."
+8 = "On self refresh exit, DESELECT must be issued every clock edge during tXS; Read or ODT commands only after tXSDLL is met."
+9 = "Self refresh can be entered only from the All Banks Idle state."
+10 = "Must be a legal command per the Command Truth Table."
+11 = "Only DESELECT is a valid command for power-down entry and exit."
+12 = "Only DESELECT is valid for self refresh exit, except Gear Down mode and Max Power Saving exit, where NOP is also allowed."
+13 = "Self refresh cannot be entered during Read or Write operations; see sections 4.27 (Self-Refresh) and 4.28 (Power-Down) for the restriction list."
+14 = "Power-down performs no refresh."
+15 = "X means don't care (including floating around VREF) in self refresh and power-down; applies to address pins too."
+16 = "VPP and VREF (VrefCA) must be maintained during self refresh."
+17 = "If all banks are closed at the end of the read/write/precharge, Precharge Power-Down is entered; otherwise Active Power-Down."
+18 = "Idle state = all banks closed (tRP, tDAL etc. met), no data bursts in progress, CKE high, and all timings from previous operations met (tMRD, tMOD, tRFC, tZQinit, tZQoper, tZQCS etc.) including self refresh exit and power-down exit parameters (tXS, tXP etc.)."
+
+[unresolved]
+items = [
+  "Table 36 note numbers 4-7 and 10 are defined but (except 10 in the footer row) not referenced by any row; kept as printed.",
+  "Table 35 note column for REF has no note; PDE/PDX carry note 6 only. No unresolved garbling; Table 35 verified against PDF image p.29.",
+]

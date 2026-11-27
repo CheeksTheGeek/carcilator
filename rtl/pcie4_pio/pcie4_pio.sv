@@ -1,26 +1,28 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //
-// pcie4_pio: the shell smoke test's tiny PIO application on the pcie4_uscale_plus CQ/CC interfaces (64/128/256 bits,
+// pcie4_pio: the shell smoke test's tiny PIO application on the pcie4_uscale_plus CQ/CC interfaces (64/128/256/512 bits,
 // DWORD-aligned). BAR0 is a 4 KB RAM: a CQ memory write stores its bytes (first/last byte enables), a CQ memory read is
 // answered with one CplD on CC (the host keeps max read request <= max payload, so no completion splitting is needed).
 // Every other request is dropped. A packet is collected whole, processed in one cycle, and (for a read) the completion
 // is streamed from a buffer one beat per cycle.
 
 module pcie4_pio #(
-  parameter int W = 64
+  parameter int W = 64,
+  localparam int TU_CQ = (W == 512) ? 183 : 88,
+  localparam int TU_CC = (W == 512) ? 81 : 33
 ) (
   input  logic              user_clk,
   input  logic              user_reset,
   input  logic [W-1:0]      m_axis_cq_tdata,
   input  logic [W/32-1:0]   m_axis_cq_tkeep,
   input  logic              m_axis_cq_tlast,
-  input  logic [87:0]       m_axis_cq_tuser,
+  input  logic [TU_CQ-1:0]  m_axis_cq_tuser,
   input  logic              m_axis_cq_tvalid,
   output logic              m_axis_cq_tready,
   output logic [W-1:0]      s_axis_cc_tdata,
   output logic [W/32-1:0]   s_axis_cc_tkeep,
   output logic              s_axis_cc_tlast,
-  output logic [32:0]       s_axis_cc_tuser,
+  output logic [TU_CC-1:0]  s_axis_cc_tuser,
   output logic              s_axis_cc_tvalid,
   input  logic [3:0]        s_axis_cc_tready
 );
@@ -38,7 +40,7 @@ module pcie4_pio #(
 
   assign m_axis_cq_tready = (st == 2'd0) && !user_reset;
   assign s_axis_cc_tvalid = (st == 2'd2);
-  assign s_axis_cc_tuser  = 33'h0;
+  assign s_axis_cc_tuser  = '0;   // (512 without straddle: the core frames by tlast/tkeep)
   assign s_axis_cc_tlast  = (st == 2'd2) && (tx_p + N >= tx_n);
   always_comb begin
     for (int j = 0; j < N; j++) begin
@@ -83,7 +85,7 @@ module pcie4_pio #(
             if (m_axis_cq_tkeep[j] && wp + j < MAXDW) rx[wp + j] <= m_axis_cq_tdata[32*j +: 32];
           if (wp == 11'd0) begin
             fbe <= m_axis_cq_tuser[3:0];
-            lbe <= m_axis_cq_tuser[7:4];
+            lbe <= (W == 512) ? m_axis_cq_tuser[11:8] : m_axis_cq_tuser[7:4];
           end
           wp <= wp + 11'($countones(m_axis_cq_tkeep));
           if (m_axis_cq_tlast) st <= 2'd1;

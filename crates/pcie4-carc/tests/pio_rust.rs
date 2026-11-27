@@ -3,7 +3,7 @@
 //! reads answer with one CplD), with `m_axis_cq_tready` jittered and a one-TLP CC queue so the handshakes are exercised,
 //! running the `pio_smoke` host program at 64/128/256 bits.
 
-use pcie4_axis::{Alignment, AxiConfig, Beat, CcDesc, CcItem, CcPacker, CqUnpacker, Width};
+use pcie4_axis::{AxiConfig, Interface, Beat, CcDesc, CcItem, CcPacker, CqUnpacker, Width};
 use pcie4_carc::cfg::CoreCfg;
 use pcie4_carc::core::{Core, Inputs, StreamIn};
 use std::collections::VecDeque;
@@ -21,9 +21,8 @@ struct PioApp {
 }
 
 impl PioApp {
-    fn new(width: Width, align: Alignment) -> Self {
-        let c = AxiConfig::new(width, align);
-        PioApp { ram: vec![0; 4096], rx: CqUnpacker::new(c).unwrap(), cc: CcPacker::new(c).unwrap(), tx: VecDeque::new(), rng: 0x1234_5678, _width: width, corrupt: false, reads: 0 }
+    fn new(width: Width, cq: AxiConfig, cc: AxiConfig) -> Self {
+        PioApp { ram: vec![0; 4096], rx: CqUnpacker::new(cq).unwrap(), cc: CcPacker::new(cc).unwrap(), tx: VecDeque::new(), rng: 0x1234_5678, _width: width, corrupt: false, reads: 0 }
     }
 
     fn rand(&mut self) -> u64 {
@@ -88,15 +87,16 @@ impl PioApp {
 }
 
 fn run(width: Width, link_width: u32, jitter: bool) {
-    run_ex(width, link_width, jitter, false);
+    run_ex(width, link_width, jitter, false, 0);
 }
 
-fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool) -> bool {
-    let cfg = CoreCfg { width, link_width, ..Default::default() };
+fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: u8) -> bool {
+    let cfg = CoreCfg { width, link_width, straddle, ..Default::default() };
+    let (cqa, cca) = (cfg.axi(Interface::Cq), cfg.axi(Interface::Cc));
     let mut core = Core::new(cfg, "pio_smoke").unwrap();
     core.tx_depth = 1;
     core.enable_check().unwrap();
-    let mut app = PioApp::new(width, Alignment::DwordAligned);
+    let mut app = PioApp::new(width, cqa, cca);
     app.corrupt = corrupt;
     let words = width.bits() / 64;
     let mut out = core.tick(&Inputs::default());
@@ -115,7 +115,7 @@ fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool) -> bool {
         }
         if let Some(b) = out.cq.clone() {
             if cq_tready {
-                if let Some(it) = app.rx.push(&b).unwrap() {
+                for it in app.rx.push_all(&b).unwrap() {
                     app.handle(it);
                 }
             }
@@ -127,7 +127,10 @@ fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool) -> bool {
         }
         assert!(out.fatal.is_none(), "fatal: {:?}", out.fatal);
         if let Some(p) = out.done {
-            println!("{width:?} x{link_width}: {} user_clk cycles, {} symbol clocks", core.cycle(), core.symbol_clocks());
+            println!("{width:?} x{link_width}: {} user_clk cycles, {} symbol clocks, multi-TLP-end beats CQ/RC {:?}", core.cycle(), core.symbol_clocks(), core.multi_end_beats);
+            if straddle != 0 {
+                assert!(core.multi_end_beats[0] > 0, "CQ straddle never put two TLP ends in a beat");
+            }
             if corrupt {
                 assert!(!p && lines.iter().any(|l| l.starts_with("PCIE4: FAIL (pio_smoke:")));
                 return p;
@@ -157,5 +160,17 @@ fn pio_256_x8() {
 
 #[test]
 fn pio_detects_a_corrupted_byte() {
-    assert!(!run_ex(Width::W64, 1, false, true));
+    assert!(!run_ex(Width::W64, 1, false, true, 0));
+}
+
+#[test]
+fn pio_512_x16() {
+    run(Width::W512, 16, true);
+}
+
+/// CQ and CC straddled at 512 bits (the app answers through the straddle CC packer).
+#[test]
+fn pio_512_straddle_cq_cc() {
+    use pcie4_carc::cfg::{STRADDLE_CC, STRADDLE_CQ};
+    assert!(run_ex(Width::W512, 16, true, false, STRADDLE_CQ | STRADDLE_CC));
 }

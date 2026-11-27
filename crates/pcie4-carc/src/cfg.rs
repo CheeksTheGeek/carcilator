@@ -47,7 +47,16 @@ pub struct CoreCfg {
     pub max_payload_cap: u8,
     /// `extended_tag_field`.
     pub ext_tag: bool,
+    /// Straddle per interface, the `STRADDLE` parameter bits: [`STRADDLE_CQ`], [`STRADDLE_CC`], [`STRADDLE_RQ`] (512 bits),
+    /// [`STRADDLE_RC`] (256 or 512 bits), [`STRADDLE_RC4`] (RC 512 4-TLP mode).
+    pub straddle: u8,
 }
+
+pub const STRADDLE_CQ: u8 = 1;
+pub const STRADDLE_CC: u8 = 2;
+pub const STRADDLE_RQ: u8 = 4;
+pub const STRADDLE_RC: u8 = 8;
+pub const STRADDLE_RC4: u8 = 16;
 
 impl Default for CoreCfg {
     fn default() -> Self {
@@ -72,6 +81,7 @@ impl Default for CoreCfg {
             msi_mmc: 0,
             max_payload_cap: 3,
             ext_tag: true,
+            straddle: 0,
         }
     }
 }
@@ -117,13 +127,6 @@ impl CoreCfg {
             512 => Width::W512,
             w => return Err(CfgError(format!("AXI_WIDTH {w} is not 64/128/256/512"))),
         };
-        if g(param::STRADDLE, 0) != 0 {
-            return Err(CfgError(
-                "straddle is enabled in the IP configuration; the shell does not implement straddle (pcie4-axis README \
-                 KNOWN_GAPS 2): disable AXISTEN_IF_EXT_512_*_STRADDLE / AXISTEN_IF_RC_STRADDLE"
-                    .into(),
-            ));
-        }
         let al = |n: &str| if g(n, 0) != 0 { Alignment::AddressAligned } else { Alignment::DwordAligned };
         let mut bars = [BarCfg::default(); 6];
         for (i, b) in bars.iter_mut().enumerate() {
@@ -150,6 +153,7 @@ impl CoreCfg {
             msi_mmc: g(param::MSI_MMC, 0) as u8,
             max_payload_cap: g(param::MAX_PAYLOAD_CAP, i64::from(d.max_payload_cap)) as u8,
             ext_tag: g(param::EXT_TAG, 1) != 0,
+            straddle: g(param::STRADDLE, 0) as u8,
         };
         c.validate()?;
         Ok(c)
@@ -165,6 +169,25 @@ impl CoreCfg {
         }
         if self.user_clk_khz == 0 {
             return e("USER_CLK_KHZ is 0".into());
+        }
+        let st = self.straddle;
+        let w512 = self.width == Width::W512;
+        if st & !31 != 0 {
+            return e(format!("STRADDLE {st:#x}: unknown bits"));
+        }
+        if st & (STRADDLE_CQ | STRADDLE_CC | STRADDLE_RQ) != 0 && !w512 {
+            return e("CQ/CC/RQ straddle exists at 512 bits only".into());
+        }
+        if st & (STRADDLE_RC | STRADDLE_RC4) != 0 && !(w512 || self.width == Width::W256) {
+            return e("RC straddle exists at 256 and 512 bits only".into());
+        }
+        if st & STRADDLE_RC4 != 0 && !w512 {
+            return e("RC 4-TLP straddle exists at 512 bits only".into());
+        }
+        if (st & (STRADDLE_CQ | STRADDLE_CC) != 0 && self.cq_align == Alignment::AddressAligned)
+            || (st & (STRADDLE_RQ | STRADDLE_RC | STRADDLE_RC4) != 0 && self.rq_align == Alignment::AddressAligned)
+        {
+            return e("straddle works only with DWORD-aligned payloads".into());
         }
         if self.msi_mmc > 5 {
             return e(format!("MSI_MMC {} above 5 (32 vectors)", self.msi_mmc));
@@ -209,6 +232,23 @@ impl CoreCfg {
         (gt_mt * 1000 * enc_num, enc_den * 8 * u128::from(self.user_clk_khz))
     }
 
+    /// The AXI configuration of interface `i` (alignment pair, straddle).
+    pub fn axi(&self, i: pcie4_axis::Interface) -> pcie4_axis::AxiConfig {
+        use pcie4_axis::Interface as I;
+        let (al, bit) = match i {
+            I::Cq => (self.cq_align, STRADDLE_CQ),
+            I::Cc => (self.cq_align, STRADDLE_CC),
+            I::Rq => (self.rq_align, STRADDLE_RQ),
+            I::Rc => (self.rq_align, STRADDLE_RC | STRADDLE_RC4),
+        };
+        let mut a = pcie4_axis::AxiConfig::new(self.width, al);
+        a.straddle = self.straddle & bit != 0;
+        if i == I::Rc && self.straddle & STRADDLE_RC4 != 0 {
+            a.straddle_tlps = 4;
+        }
+        a
+    }
+
     /// `cfg_negotiated_width` encoding.
     pub fn width_code(&self) -> u64 {
         u64::from(self.link_width.trailing_zeros())
@@ -233,9 +273,15 @@ mod tests {
     }
 
     #[test]
-    fn straddle_is_refused() {
+    fn straddle_needs_512_or_rc256() {
         let r = CoreCfg::from_params(&|n| if n == param::STRADDLE { Some(1) } else { None });
-        assert!(r.unwrap_err().0.contains("straddle"));
+        assert!(r.unwrap_err().0.contains("512"));
+        let ok = CoreCfg::from_params(&|n| match n {
+            param::STRADDLE => Some(31),
+            param::AXI_WIDTH => Some(512),
+            _ => None,
+        });
+        assert_eq!(ok.unwrap().axi(pcie4_axis::Interface::Rc).straddle_tlps, 4);
         assert!(CoreCfg::from_params(&|_| None).is_ok());
     }
 }

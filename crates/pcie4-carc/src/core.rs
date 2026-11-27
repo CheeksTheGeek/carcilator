@@ -7,7 +7,7 @@
 //! FC-by-consumption mode, their lanes exchanged here each symbol clock exactly as `pcievhost-scenarios` `bin/b2b.rs` wires
 //! them, `ratio` symbol clocks per `user_clk` (TL3). The AXI side moves at most one beat per interface per tick.
 
-use crate::cfg::CoreCfg;
+use crate::cfg::{CoreCfg, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4};
 use crate::cfgspace::{self, bar_decode};
 use crate::ep::{data_credits, endpoint, EpMail, MgmtReq, TxKind, TxReq};
 use crate::host::{host_main, HostMail};
@@ -133,8 +133,8 @@ pub struct Core {
     cq_p: VecDeque<PendingCq>,
     cq_np: VecDeque<PendingCq>,
     arrival: u64,
-    cq_cur: VecDeque<Beat>,
-    cq_cur_fc: (usize, u32, u32),
+    /// The CQ beats being driven, each with the credits of the TLPs that end in it (returned when it transfers).
+    cq_cur: VecDeque<(Beat, Vec<(usize, u32, u32)>)>,
     np_credit: u8,
     // CC
     cc_unpacker: CcUnpacker,
@@ -151,9 +151,8 @@ pub struct Core {
     seq_reports: VecDeque<u8>,
     // RC
     rc_packer: RcPacker,
-    rc_q: VecDeque<(Vec<Beat>, (usize, u32, u32))>,
-    rc_cur: VecDeque<Beat>,
-    rc_cur_fc: (usize, u32, u32),
+    rc_q: VecDeque<(RcItem, (usize, u32, u32))>,
+    rc_cur: VecDeque<(Beat, Vec<(usize, u32, u32)>)>,
     // cfg
     mgmt_busy: bool,
     mgmt_holdoff: bool,
@@ -165,6 +164,8 @@ pub struct Core {
     /// CHK-TL (`+PCIE4_CHECK`): every interface and the sideband sampled each edge.
     checker: Option<Checker>,
     checked: usize,
+    /// CQ and RC beats that transferred the ends of two or more TLPs (straddle coverage).
+    pub multi_end_beats: [u64; 2],
     /// What the previous tick drove (the values present at this edge).
     last_out: Outputs,
 }
@@ -186,6 +187,25 @@ fn request_bytes(dws: u32, fbe: u8, lbe: u8) -> u32 {
     let lead = if fbe == 0 { 0 } else { fbe.trailing_zeros() };
     let trail = if lbe == 0 { 0 } else { lbe.leading_zeros() - 4 };
     4 * dws - lead - trail
+}
+
+/// Pack `items` as one stream and attach each TLP's credits to the beat it ends in (greedy packing places a prefix the
+/// same way on its own, so TLP j ends in the last beat of the prefix `..=j`).
+fn stream_ends<T: Clone>(
+    items: &[T],
+    fcs: Vec<(usize, u32, u32)>,
+    pack: impl Fn(&[T]) -> Result<Vec<Beat>, pcie4_axis::Error>,
+) -> Result<VecDeque<(Beat, Vec<(usize, u32, u32)>)>, pcie4_axis::Error> {
+    if items.is_empty() {
+        return Ok(VecDeque::new());
+    }
+    let beats = pack(items)?;
+    let mut out: VecDeque<(Beat, Vec<(usize, u32, u32)>)> = beats.into_iter().map(|b| (b, Vec::new())).collect();
+    for (j, fc) in fcs.into_iter().enumerate() {
+        let end = if j + 1 == items.len() { out.len() } else { pack(&items[..=j])?.len() };
+        out[end - 1].1.push(fc);
+    }
+    Ok(out)
 }
 
 fn first_byte_off(fbe: u8) -> u64 {
@@ -210,14 +230,13 @@ impl Core {
         let mut last = [PinsOut::default(), PinsOut::default()];
         last[0].elec_idle_out = 0xffff;
         last[1].elec_idle_out = 0xffff;
-        let ax = |a| AxiConfig::new(cfg.width, a);
         let e = |x: pcie4_axis::Error| x.to_string();
         Ok(Core {
             ratio: cfg.symbol_ratio(),
-            cq_packer: CqPacker::new(ax(cfg.cq_align)).map_err(e)?,
-            cc_unpacker: CcUnpacker::new(ax(cfg.cq_align)).map_err(e)?,
-            rq_unpacker: RqUnpacker::new(ax(cfg.rq_align)).map_err(e)?,
-            rc_packer: RcPacker::new(ax(cfg.rq_align)).map_err(e)?,
+            cq_packer: CqPacker::new(cfg.axi(Interface::Cq)).map_err(e)?,
+            cc_unpacker: CcUnpacker::new(cfg.axi(Interface::Cc)).map_err(e)?,
+            rq_unpacker: RqUnpacker::new(cfg.axi(Interface::Rq)).map_err(e)?,
+            rc_packer: RcPacker::new(cfg.axi(Interface::Rc)).map_err(e)?,
             cfg,
             runners: [r0, r1],
             last,
@@ -231,7 +250,6 @@ impl Core {
             cq_np: VecDeque::new(),
             arrival: 0,
             cq_cur: VecDeque::new(),
-            cq_cur_fc: (0, 0, 0),
             np_credit: 0,
             cc_tready: false,
             cc_mid: false,
@@ -244,7 +262,6 @@ impl Core {
             seq_reports: VecDeque::new(),
             rc_q: VecDeque::new(),
             rc_cur: VecDeque::new(),
-            rc_cur_fc: (0, 0, 0),
             mgmt_busy: false,
             mgmt_holdoff: false,
             msi_prev: 0,
@@ -254,6 +271,7 @@ impl Core {
             log: Vec::new(),
             checker: None,
             checked: 0,
+            multi_end_beats: [0; 2],
             last_out: Outputs::default(),
         })
     }
@@ -261,12 +279,11 @@ impl Core {
     /// Turn on the CHK-TL protocol checker (PG213 rules on all four interfaces + sideband, every edge). Each violation is
     /// printed as it happens; any violation fails the run.
     pub fn enable_check(&mut self) -> Result<(), String> {
-        let ax = |a| AxiConfig::new(self.cfg.width, a);
         let cc = CheckerConfig {
-            cq: ax(self.cfg.cq_align),
-            cc: ax(self.cfg.cq_align),
-            rq: ax(self.cfg.rq_align),
-            rc: ax(self.cfg.rq_align),
+            cq: self.cfg.axi(Interface::Cq),
+            cc: self.cfg.axi(Interface::Cc),
+            rq: self.cfg.axi(Interface::Rq),
+            rc: self.cfg.axi(Interface::Rc),
             client_tags: self.cfg.client_tag,
         };
         self.checker = Some(Checker::with_config(cc).map_err(|e| e.to_string())?);
@@ -409,50 +426,46 @@ impl Core {
 
         // ---- handshakes of this edge (with what the previous tick drove)
         if !self.cq_cur.is_empty() && i.cq_tready {
-            let b = self.cq_cur.pop_front().expect("current CQ beat");
-            if b.tlast {
-                let (t, h, d) = self.cq_cur_fc;
-                self.ep.borrow_mut().consume.push((t, h, d));
-            }
+            let (_, fcs) = self.cq_cur.pop_front().expect("current CQ beat");
+            self.multi_end_beats[0] += u64::from(fcs.len() >= 2);
+            self.ep.borrow_mut().consume.extend(fcs);
         }
         if !self.rc_cur.is_empty() && i.rc_tready {
-            let b = self.rc_cur.pop_front().expect("current RC beat");
-            if b.tlast {
-                let (t, h, d) = self.rc_cur_fc;
-                self.ep.borrow_mut().consume.push((t, h, d));
-            }
+            let (_, fcs) = self.rc_cur.pop_front().expect("current RC beat");
+            self.multi_end_beats[1] += u64::from(fcs.len() >= 2);
+            self.ep.borrow_mut().consume.extend(fcs);
         }
         if self.cc_tready && i.cc.tvalid {
             let b = Beat { tdata: i.cc.tdata.clone(), tkeep: i.cc.tkeep, tlast: i.cc.tlast, tuser: i.cc.tuser.clone() };
-            match self.cc_unpacker.push(&b) {
-                Ok(Some(item)) => {
-                    self.cc_mid = false;
-                    if let Err(e) = self.cc_complete(item) {
-                        fatal.get_or_insert(e);
+            match self.cc_unpacker.push_all(&b) {
+                Ok(items) => {
+                    for item in items {
+                        if let Err(e) = self.cc_complete(item) {
+                            fatal.get_or_insert(e);
+                        }
                     }
                 }
-                Ok(None) => self.cc_mid = true,
                 Err(e) => {
-                    self.cc_mid = false;
                     fatal.get_or_insert(format!("pcie4: s_axis_cc beat at cycle {}: {e}", self.cycle));
                 }
             }
+            self.cc_mid = !self.cc_unpacker.is_idle();
         }
         if self.rq_tready && i.rq.tvalid {
             let b = Beat { tdata: i.rq.tdata.clone(), tkeep: i.rq.tkeep, tlast: i.rq.tlast, tuser: i.rq.tuser.clone() };
-            match self.rq_unpacker.push(&b) {
-                Ok(Some(item)) => {
-                    self.rq_mid = false;
-                    if let Err(e) = self.rq_complete(item) {
-                        fatal.get_or_insert(e);
+            match self.rq_unpacker.push_all(&b) {
+                Ok(items) => {
+                    for item in items {
+                        if let Err(e) = self.rq_complete(item) {
+                            fatal.get_or_insert(e);
+                        }
                     }
                 }
-                Ok(None) => self.rq_mid = true,
                 Err(e) => {
-                    self.rq_mid = false;
                     fatal.get_or_insert(format!("pcie4: s_axis_rq beat at cycle {}: {e}", self.cycle));
                 }
             }
+            self.rq_mid = !self.rq_unpacker.is_idle();
         }
         // cfg_mgmt: one access at a time; requests are ignored the cycle after done (the user deasserts then)
         let holdoff = std::mem::take(&mut self.mgmt_holdoff);
@@ -527,40 +540,51 @@ impl Core {
         }
 
         // ---- CQ: next TLP (NP requests gated by the pcie_cq_np_req credit)
-        let mut np_delivered = false;
+        // with straddle every TLP pending now goes into one continuous stream; without, one TLP at a time
+        let mut np_delivered = 0u8;
         if self.cq_cur.is_empty() {
-            let hp = self.cq_p.front().map(|p| p.seq);
-            let hn = self.cq_np.front().map(|p| p.seq);
-            let take_np = match (hp, hn) {
-                (_, None) => false,
-                (None, Some(_)) => self.np_credit > 0,
-                (Some(p), Some(n)) => n < p && self.np_credit > 0,
-            };
-            let next = if take_np { self.cq_np.pop_front() } else { self.cq_p.pop_front() };
-            if let Some(p) = next {
-                match self.cq_packer.pack(&p.item) {
-                    Ok(beats) => {
-                        self.cq_cur = beats.into();
-                        self.cq_cur_fc = p.fc;
-                        np_delivered = take_np;
-                    }
-                    Err(e) => {
-                        fatal.get_or_insert(format!("pcie4: CQ pack: {e}"));
-                    }
+            let max = if self.cfg.straddle & STRADDLE_CQ != 0 { 8 } else { 1 };
+            let mut batch: Vec<PendingCq> = Vec::new();
+            while batch.len() < max {
+                let hp = self.cq_p.front().map(|p| p.seq);
+                let hn = self.cq_np.front().map(|p| p.seq);
+                let np_ok = self.np_credit > np_delivered;
+                let take_np = match (hp, hn) {
+                    (_, None) => false,
+                    (None, Some(_)) => np_ok,
+                    (Some(p), Some(n)) => n < p && np_ok,
+                };
+                let next = if take_np { self.cq_np.pop_front() } else { self.cq_p.pop_front() };
+                let Some(p) = next else { break };
+                np_delivered += u8::from(take_np);
+                batch.push(p);
+            }
+            let items: Vec<CqItem> = batch.iter().map(|p| p.item.clone()).collect();
+            let fcs: Vec<(usize, u32, u32)> = batch.iter().map(|p| p.fc).collect();
+            match stream_ends(&items, fcs, |x| self.cq_packer.pack_stream(x)) {
+                Ok(b) => self.cq_cur = b,
+                Err(e) => {
+                    fatal.get_or_insert(format!("pcie4: CQ pack: {e}"));
                 }
             }
         }
         if !lnk_up {
             self.np_credit = 0;
-        } else if i.cq_np_req != 0 && !np_delivered {
+        } else if i.cq_np_req != 0 && np_delivered == 0 {
             self.np_credit = (self.np_credit + if i.cq_np_req == 1 { 1 } else { 2 }).min(32);
-        } else if i.cq_np_req == 0 && np_delivered {
-            self.np_credit = self.np_credit.saturating_sub(1);
+        } else if i.cq_np_req == 0 {
+            self.np_credit = self.np_credit.saturating_sub(np_delivered);
         }
-        if self.rc_cur.is_empty() {
-            if let Some((b, fc)) = self.rc_q.pop_front() {
-                self.rc_cur = b.into();
-                self.rc_cur_fc = fc;
+        if self.rc_cur.is_empty() && !self.rc_q.is_empty() {
+            let n = if self.cfg.straddle & (STRADDLE_RC | STRADDLE_RC4) != 0 { 8 } else { 1 };
+            let batch: Vec<(RcItem, (usize, u32, u32))> = (0..n).map_while(|_| self.rc_q.pop_front()).collect();
+            let items: Vec<RcItem> = batch.iter().map(|b| b.0.clone()).collect();
+            let fcs = batch.iter().map(|b| b.1).collect();
+            match stream_ends(&items, fcs, |x| self.rc_packer.pack_stream(x)) {
+                Ok(b) => self.rc_cur = b,
+                Err(e) => {
+                    fatal.get_or_insert(format!("pcie4: RC pack: {e}"));
+                }
             }
         }
 
@@ -570,8 +594,8 @@ impl Core {
         self.rq_tready = lnk_up && (self.rq_mid || (txq < self.tx_depth && (self.cfg.client_tag || !self.free_tags.is_empty())));
         o.cc_tready = self.cc_tready;
         o.rq_tready = self.rq_tready;
-        o.cq = self.cq_cur.front().cloned();
-        o.rc = self.rc_cur.front().cloned();
+        o.cq = self.cq_cur.front().map(|b| b.0.clone());
+        o.rc = self.rc_cur.front().map(|b| b.0.clone());
         o.rq_tag0 = self.tag_reports.pop_front();
         o.rq_seq0 = self.seq_reports.pop_front();
         o.rq_tag_av = if self.cfg.client_tag { 15 } else { self.free_tags.len().min(15) as u8 };
@@ -738,8 +762,7 @@ impl Core {
             }
         };
         let item = RcItem { desc: rd.pack(), payload: wire(&t.payload), payload_dw_offset: off, discontinue: false };
-        let beats = self.rc_packer.pack(&item).map_err(|e| format!("pcie4: RC pack: {e}"))?;
-        self.rc_q.push_back((beats, fc));
+        self.rc_q.push_back((item, fc));
         if completed && self.outstanding.remove(&tag).is_some() && !self.cfg.client_tag {
             self.free_tags.push_back(tag);
         }

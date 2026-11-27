@@ -64,9 +64,9 @@ SV_OUTPUTS = {
 TIED = {
     'pci_exp_txn': 'the link is inside the core (two engines exchanging lanes in Rust)',
     'pci_exp_txp': 'the link is inside the core',
-    'pcie_rq_seq_num1': 'second sequence number: 512-bit straddle only (not supported)',
+    'pcie_rq_seq_num1': 'second echo of a cycle: the core reports every echo on seq_num0, one per cycle',
     'pcie_rq_seq_num_vld1': 'straddle only',
-    'pcie_rq_tag1': 'second tag: straddle only',
+    'pcie_rq_tag1': 'second tag of a cycle: the core reports every tag on tag0, one per cycle',
     'pcie_rq_tag_vld1': 'straddle only',
     'cfg_function_power_state': 'D0_uninitialized; power management is not modelled',
     'cfg_vf_status': 'no SR-IOV',
@@ -192,17 +192,16 @@ def config(c):
         errs.append(f'PL_LINK_CAP_MAX_LINK_SPEED {speed}')
         gen = 3
     freq = float(c.get('axisten_freq', 250))
-    straddle = []
+    # straddle bits of the Pcie4Core STRADDLE parameter: 1 CQ, 2 CC, 4 RQ (512 bits), 8 RC (256/512), 16 RC 4-TLP (512)
+    straddle = 0
     if w == 512:
-        for k in ('AXISTEN_IF_EXT_512_CQ_STRADDLE', 'AXISTEN_IF_EXT_512_CC_STRADDLE', 'AXISTEN_IF_EXT_512_RQ_STRADDLE',
-                  'AXISTEN_IF_EXT_512_RC_STRADDLE', 'AXISTEN_IF_EXT_512_RC_4TLP_STRADDLE'):
+        for k, b in (('AXISTEN_IF_EXT_512_CQ_STRADDLE', 1), ('AXISTEN_IF_EXT_512_CC_STRADDLE', 2),
+                     ('AXISTEN_IF_EXT_512_RQ_STRADDLE', 4), ('AXISTEN_IF_EXT_512_RC_STRADDLE', 8),
+                     ('AXISTEN_IF_EXT_512_RC_4TLP_STRADDLE', 8 | 16)):
             if truthy(c.get(k, 'false')):
-                straddle.append(k)
+                straddle |= b
     if w == 256 and truthy(c.get('AXISTEN_IF_RC_STRADDLE', 'false')):
-        straddle.append('AXISTEN_IF_RC_STRADDLE')
-    if straddle:
-        errs.append('straddle is enabled (' + ', '.join(straddle) + '): the shell does not implement straddle '
-                    '(crates/pcie4-axis README KNOWN_GAPS 2); disable it in the IP')
+        straddle |= 8
     if truthy(c.get('pf0_msix_enabled', 'false')):
         errs.append('pf0_msix_enabled: MSI-X is not modelled yet')
     al = lambda k: 1 if 'address' in str(c.get(k, 'DWORD_Aligned')).lower() else 0
@@ -215,7 +214,7 @@ def config(c):
     mps = int(str(c.get('pf0_dev_cap_max_payload', '1024_bytes')).split('_')[0])
     p = {
         'AXI_WIDTH': w, 'CQ_ALIGN_ADDR': al('AXISTEN_IF_CQ_ALIGNMENT_MODE'), 'RQ_ALIGN_ADDR': al('AXISTEN_IF_RQ_ALIGNMENT_MODE'),
-        'STRADDLE': 1 if straddle else 0, 'LINK_WIDTH': lw, 'LINK_GEN': gen, 'USER_CLK_KHZ': int(round(freq * 1000)),
+        'STRADDLE': straddle, 'LINK_WIDTH': lw, 'LINK_GEN': gen, 'USER_CLK_KHZ': int(round(freq * 1000)),
         'CLIENT_TAG': 1 if truthy(c.get('axisten_if_enable_client_tag', 'false')) else 0,
         'VENDOR_ID': hexv(c.get('vendor_id', c.get('PF0_VENDOR_ID')), 0x10ee), 'DEVICE_ID': hexv(c.get('PF0_DEVICE_ID'), 0x9031),
         'SUBSYS_VENDOR_ID': hexv(c.get('PF0_SUBSYSTEM_VENDOR_ID'), 0x10ee), 'SUBSYS_ID': hexv(c.get('PF0_SUBSYSTEM_ID'), 0x0007),
@@ -263,6 +262,11 @@ def generate(cfg_path, out_path, table=TABLE):
     L.append(f'// from {os.path.basename(cfg_path)}; do not edit. Copyright (c) 2026 Chaitanya Sharma. All rights reserved. '
              'Proprietary and confidential.')
     L.append('//')
+    st = p['STRADDLE']
+    st_txt = ', '.join(n for b, n in ((1, 'CQ'), (2, 'CC'), (4, 'RQ'), (8, 'RC')) if st & b) or 'none'
+    if st & 16:
+        st_txt += ' (RC 4-TLP)'
+    L.append(f'// Straddle: {st_txt}.')
     L.append(f'// Configuration: {w}-bit AXI4-Stream, x{lw} at {["", "2.5", "5.0", "8.0", "16.0"][p["LINK_GEN"]]} GT/s, '
              f'user_clk {p["USER_CLK_KHZ"] / 1000:g} MHz, CQ/CC {"address" if p["CQ_ALIGN_ADDR"] else "DWORD"}-aligned, '
              f'RQ/RC {"address" if p["RQ_ALIGN_ADDR"] else "DWORD"}-aligned, {"client" if p["CLIENT_TAG"] else "core"} tags.')

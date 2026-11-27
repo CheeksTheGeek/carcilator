@@ -165,6 +165,17 @@ pub enum Uninit {
     Pattern(u16),
 }
 
+/// How MR0 CL relates to read latency with read DBI (MR5 A12) — JESD79-4C is ambiguous (see README).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ReadDbiCl {
+    /// MR0 holds the "CL with read DBI" setting of the speed-bin tables (§10 Tables 144-150 "Supported CL Settings
+    /// with read DBI", tAA_DBI = tAA + tDBI): RL = AL + CL + PL, legality against the cl_dbi column. Default.
+    #[default]
+    ProgrammedDbiCl,
+    /// MR0 holds the normal CL and the device adds tDBI = cl_dbi - cl (Fig 117: "CL = 11", data at RL + tDBI).
+    DeviceAddsTdbi,
+}
+
 /// What happens on a violation (DD5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CheckMode {
@@ -189,6 +200,8 @@ pub struct Options {
     pub hot: bool,
     /// Use the optional (parenthesised) tAA/tRCD/tRP/tRC values of the bin and allow its optional CLs (§10.1 notes 5,13).
     pub optional_bin_values: bool,
+    /// Read-DBI latency interpretation.
+    pub read_dbi_cl: ReadDbiCl,
     /// RESET_n low time at power-up (§3.3.1 step 1: 200 us).
     pub reset_power_up_ps: u64,
     /// RESET_n pulse width with stable power (§8.6.1 Table 127 tPW_RESET: 1.0 us).
@@ -207,6 +220,7 @@ impl Default for Options {
             trfc_option: RfcOption::Default,
             hot: false,
             optional_bin_values: false,
+            read_dbi_cl: ReadDbiCl::ProgrammedDbiCl,
             reset_power_up_ps: 200_000_000,
             reset_pulse_ps: 1_000_000,
             reset_to_cke_ps: 500_000_000,

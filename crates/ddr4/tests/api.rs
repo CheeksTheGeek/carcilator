@@ -214,12 +214,24 @@ impl Feature for Crc10 {
         self.dqs_edges += 1;
     }
     fn on_write_burst(&mut self, ctx: &mut Ctx, b: &mut WriteBurst) -> WriteAction {
-        let beats: Vec<u32> = b.beats[0].iter().map(|x| x.map_or(u32::MAX, |x| x.dq.val)).collect();
+        let beats: Vec<u32> = b.beats[0]
+            .iter()
+            .map(|x| x.map_or(u32::MAX, |x| x.dq.val))
+            .collect();
         self.seen.push(beats.clone());
         if b.col == 32 && beats[8..] != [0xc8, 0xc9] {
-            ctx.report(Rule::tCRC_ALERT, None, None, format!("CRC beats not captured: {beats:?}"));
+            ctx.report(
+                Rule::tCRC_ALERT,
+                None,
+                None,
+                format!("CRC beats not captured: {beats:?}"),
+            );
         }
-        if b.col == 32 { WriteAction::Drop } else { WriteAction::Commit }
+        if b.col == 32 {
+            WriteAction::Drop
+        } else {
+            WriteAction::Commit
+        }
     }
     fn drive(&mut self, _ctx: &mut Ctx, out: &mut PinsOut) {
         // Visible proof that drive ran after DQS edges.
@@ -233,10 +245,24 @@ fn feature_extends_a_write_burst() {
     h.dev.add_feature(Box::new(Crc10::default()));
     h.init(&MrSetup::default());
     let tm = h.dev.timings().clone();
-    let a = h.tick(Cmd::Act { bg: 0, ba: 0, row: 0 });
+    let a = h.tick(Cmd::Act {
+        bg: 0,
+        ba: 0,
+        row: 0,
+    });
     h.until(a + tm.core.trcd.nck as u64);
     let data: Vec<u32> = (0..10).map(|i| 0xc0 + i).collect();
-    h.write(Cmd::Wr { bg: 0, ba: 0, col: 32, ap: false, bc4: Some(false) }, &data, &WriteOpts::default());
+    h.write(
+        Cmd::Wr {
+            bg: 0,
+            ba: 0,
+            col: 32,
+            ap: false,
+            bc4: Some(false),
+        },
+        &data,
+        &WriteOpts::default(),
+    );
     h.des(40);
     h.assert_clean();
     assert!(h.dev.outputs().alert_oe, "on_dqs_edge/drive ran");

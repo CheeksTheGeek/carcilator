@@ -6,7 +6,7 @@
 mod common;
 use common::*;
 use ddr4::burst::read_order;
-use ddr4::{BankState, Bits, Config, Density, Options, RankState, Rule, Uninit, Width};
+use ddr4::{BankState, Bits, Config, Density, Options, RankState, ReadDbiCl, Rule, Uninit, Width};
 use std::collections::HashMap;
 
 struct Rng(u64);
@@ -504,90 +504,111 @@ fn self_refresh_with_clock_stop() {
 /// DM masking, write DBI and read DBI on the pins (§4.11).
 #[test]
 fn data_mask_and_dbi() {
-    // DM + read DBI.
-    let mut h = Harness::fast(Width::X16, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup {
-        dm: true,
-        read_dbi: true,
-        ..MrSetup::default()
-    });
-    assert_eq!(h.dev.latency().tdbi, 3);
-    let tm = h.dev.timings().clone();
-    let a = h.tick(Cmd::Act {
-        bg: 0,
-        ba: 2,
-        row: 4,
-    });
-    h.until(a + tm.core.trcd.nck as u64);
-    let first: Vec<u32> = (0..8).map(|i| 0x0101 * i).collect();
-    h.write(
-        Cmd::Wr {
+    // DM + read DBI, under both readings of the read-DBI CL (README "Resolved ambiguities" 2): either way the first
+    // read data appears 19 clocks after RD at DDR4-2400R (CL 16 + tDBI 3 = the CL-with-DBI setting 19).
+    for mode in [ReadDbiCl::ProgrammedDbiCl, ReadDbiCl::DeviceAddsTdbi] {
+        let opts = Options {
+            read_dbi_cl: mode,
+            ..Options::fast_init(20_000, 20_000)
+        };
+        let mut h = Harness::new(
+            Config::with_options(Width::X16, Density::Gb8, "DDR4-2400R", 833, opts).unwrap(),
+        );
+        h.init(&MrSetup {
+            dm: true,
+            read_dbi: true,
+            ..MrSetup::default()
+        });
+        let lat = *h.dev.latency();
+        match mode {
+            ReadDbiCl::ProgrammedDbiCl => assert_eq!((lat.cl, lat.tdbi), (19, 0)),
+            ReadDbiCl::DeviceAddsTdbi => assert_eq!((lat.cl, lat.tdbi), (16, 3)),
+        }
+        assert_eq!(lat.rl(), 19);
+        let tm = h.dev.timings().clone();
+        let a = h.tick(Cmd::Act {
+            bg: 0,
+            ba: 2,
+            row: 4,
+        });
+        h.until(a + tm.core.trcd.nck as u64);
+        let first: Vec<u32> = (0..8).map(|i| 0x0101 * i).collect();
+        h.write(
+            Cmd::Wr {
+                bg: 0,
+                ba: 2,
+                col: 0,
+                ap: false,
+                bc4: None,
+            },
+            &first,
+            &WriteOpts::default(),
+        );
+        h.des(30);
+        let second: Vec<u32> = (0..8).map(|i| 0xff00 | i).collect();
+        // Beat 1: upper lane masked; beat 2: lower lane masked; beat 3: both.
+        let dm = vec![3, 1, 2, 0, 3, 3, 3, 3];
+        h.write(
+            Cmd::Wr {
+                bg: 0,
+                ba: 2,
+                col: 0,
+                ap: false,
+                bc4: None,
+            },
+            &second,
+            &WriteOpts {
+                dm_n: Some(dm),
+                ..WriteOpts::default()
+            },
+        );
+        h.des(40);
+        h.take_reads();
+        let rd = h.tick(Cmd::Rd {
             bg: 0,
             ba: 2,
             col: 0,
             ap: false,
             bc4: None,
-        },
-        &first,
-        &WriteOpts::default(),
-    );
-    h.des(30);
-    let second: Vec<u32> = (0..8).map(|i| 0xff00 | i).collect();
-    // Beat 1: upper lane masked; beat 2: lower lane masked; beat 3: both.
-    let dm = vec![3, 1, 2, 0, 3, 3, 3, 3];
-    h.write(
-        Cmd::Wr {
-            bg: 0,
-            ba: 2,
-            col: 0,
-            ap: false,
-            bc4: None,
-        },
-        &second,
-        &WriteOpts {
-            dm_n: Some(dm),
-            ..WriteOpts::default()
-        },
-    );
-    h.des(40);
-    h.take_reads();
-    let rd = h.tick(Cmd::Rd {
-        bg: 0,
-        ba: 2,
-        col: 0,
-        ap: false,
-        bc4: None,
-    });
-    h.des(40);
-    let r = h.take_reads();
-    let want = [
-        second[0],
-        (first[1] & 0xff00) | (second[1] & 0xff),
-        (second[2] & 0xff00) | (first[2] & 0xff),
-        first[3],
-        second[4],
-        second[5],
-        second[6],
-        second[7],
-    ];
-    for (k, (cyc, dq, dbi)) in r.iter().enumerate() {
-        let mut v = dq.val;
-        for l in 0..2 {
-            if dbi.val >> l & 1 == 0 {
-                v ^= 0xff << (8 * l);
+        });
+        h.des(40);
+        let r = h.take_reads();
+        let want = [
+            second[0],
+            (first[1] & 0xff00) | (second[1] & 0xff),
+            (second[2] & 0xff00) | (first[2] & 0xff),
+            first[3],
+            second[4],
+            second[5],
+            second[6],
+            second[7],
+        ];
+        for (k, (cyc, dq, dbi)) in r.iter().enumerate() {
+            let mut v = dq.val;
+            for l in 0..2 {
+                if dbi.val >> l & 1 == 0 {
+                    v ^= 0xff << (8 * l);
+                }
+            }
+            assert_eq!(v, want[k], "beat {k}");
+            // After DBI no lane has more than four zeros.
+            for l in 0..2 {
+                assert!(8 - ((dq.val >> (8 * l)) & 0xff).count_ones() <= 4);
+            }
+            if k == 0 {
+                assert_eq!(*cyc, rd + 19);
             }
         }
-        assert_eq!(v, want[k], "beat {k}");
-        // After DBI no lane has more than four zeros.
-        for l in 0..2 {
-            assert!(8 - ((dq.val >> (8 * l)) & 0xff).count_ones() <= 4);
-        }
-        if k == 0 {
-            // RL = AL + CL + PL + tDBI (Fig 117).
-            assert_eq!(*cyc, rd + h.dev.latency().rl() as u64);
-        }
+        h.assert_clean();
     }
-    h.assert_clean();
+    // The normal CL with read DBI is MR(CL) under the default reading.
+    let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
+    h.init(&MrSetup {
+        read_dbi: true,
+        cl: Some(16),
+        ..MrSetup::default()
+    });
+    assert_eq!(h.rules().into_iter().collect::<Vec<_>>(), vec![Rule::mr_cl]);
     // Write DBI: the controller sends inverted bytes with DBI_n low.
     let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
     h.init(&MrSetup {
@@ -599,7 +620,7 @@ fn data_mask_and_dbi() {
         ba: 0,
         row: 1,
     });
-    h.until(a + tm.core.trcd.nck as u64);
+    h.until(a + h.dev.timings().core.trcd.nck as u64);
     let data: Vec<u32> = (0..8).map(|i| 0x0f + i).collect();
     let sent: Vec<u32> = data.iter().map(|d| !d & 0xff).collect();
     h.write(

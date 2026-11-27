@@ -555,7 +555,14 @@ impl Harness {
     pub fn mr_values(&mut self, s: &MrSetup) -> [u32; 7] {
         let cfg = &self.cfg;
         let tm = self.dev.timings().clone();
-        let cl = s.cl.unwrap_or_else(|| ddr4::speedbin::legal_cls(cfg)[0]);
+        let dbi_cl = s.read_dbi && cfg.options.read_dbi_cl == ddr4::ReadDbiCl::ProgrammedDbiCl;
+        let cl = s.cl.unwrap_or_else(|| {
+            if dbi_cl {
+                ddr4::speedbin::legal_cls_dbi(cfg)[0]
+            } else {
+                ddr4::speedbin::legal_cls(cfg)[0]
+            }
+        });
         let cwl = s
             .cwl
             .unwrap_or_else(|| ddr4::speedbin::legal_cwls(cfg, s.wpre2)[0]);

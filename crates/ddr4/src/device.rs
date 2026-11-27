@@ -673,7 +673,10 @@ impl Device {
 
     fn recompute_latency(&mut self) {
         let cl = self.mr.cl().unwrap_or(0) as i64;
-        let tdbi = if self.mr.read_dbi() && self.cfg.width != Width::X4 {
+        let tdbi = if self.mr.read_dbi()
+            && self.cfg.width != Width::X4
+            && self.cfg.options.read_dbi_cl == crate::config::ReadDbiCl::DeviceAddsTdbi
+        {
             speedbin::tdbi(&self.cfg, cl as u32).unwrap_or(0) as i64
         } else {
             0
@@ -2199,15 +2202,20 @@ impl Device {
         match m {
             0 => {
                 if let Some(cl) = self.mr.cl()
-                    && speedbin::cl_row(cfg, cl).is_none()
+                    && !speedbin::cl_legal(cfg, cl, self.mr.read_dbi())
                 {
+                    let legal = if self.mr.read_dbi()
+                        && cfg.options.read_dbi_cl == crate::config::ReadDbiCl::ProgrammedDbiCl
+                    {
+                        speedbin::legal_cls_dbi(cfg)
+                    } else {
+                        speedbin::legal_cls(cfg)
+                    };
                     errs.push((
                         Rule::mr_cl,
                         format!(
-                            "CL {cl} not allowed by {} at tCK {} ps (legal {:?})",
-                            cfg.bin.name,
-                            cfg.tck_ps,
-                            speedbin::legal_cls(cfg)
+                            "CL {cl} not allowed by {} at tCK {} ps (legal {legal:?})",
+                            cfg.bin.name, cfg.tck_ps
                         ),
                     ));
                 }
@@ -2259,6 +2267,15 @@ impl Device {
                 }
             }
             5 => {
+                if self.mr.written[0]
+                    && let Some(cl) = self.mr.cl()
+                    && !speedbin::cl_legal(cfg, cl, self.mr.read_dbi())
+                {
+                    errs.push((
+                        Rule::mr_cl,
+                        format!("CL {cl} not legal with read DBI = {}", self.mr.read_dbi()),
+                    ));
+                }
                 if self.mr.dm() && self.mr.write_dbi() {
                     errs.push((
                         Rule::mr_combination,

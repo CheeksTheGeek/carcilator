@@ -22,6 +22,34 @@ pub fn cl_row(cfg: &Config, cl: u32) -> Option<&'static ClRow> {
     })
 }
 
+/// The CL row whose read-DBI CL (cl_dbi column) is `cl` at the configured clock.
+pub fn cl_dbi_row(cfg: &Config, cl: u32) -> Option<&'static ClRow> {
+    let tck = cfg.tck_ps as i64;
+    cfg.bin.cl_rows.iter().find(|r| {
+        !r.reserved
+            && r.cl_dbi == cl
+            && (!r.optional || cfg.options.optional_bin_values)
+            && in_band(tck, r.tck_min_ps, r.tck_max_ps, r.max_incl)
+    })
+}
+
+/// All legal read-DBI CL settings at the configured clock.
+pub fn legal_cls_dbi(cfg: &Config) -> Vec<u32> {
+    (9..=40).filter(|&c| cl_dbi_row(cfg, c).is_some()).collect()
+}
+
+/// Is `cl` a legal MR0 CL with read DBI `read_dbi` under the configured [`crate::ReadDbiCl`] reading?
+pub fn cl_legal(cfg: &Config, cl: u32, read_dbi: bool) -> bool {
+    if read_dbi
+        && cfg.options.read_dbi_cl == crate::ReadDbiCl::ProgrammedDbiCl
+        && cfg.width != crate::Width::X4
+    {
+        cl_dbi_row(cfg, cl).is_some()
+    } else {
+        cl_row(cfg, cl).is_some()
+    }
+}
+
 /// All legal CL values at the configured clock.
 pub fn legal_cls(cfg: &Config) -> Vec<u32> {
     let mut v: Vec<u32> = (9..=32).filter(|&c| cl_row(cfg, c).is_some()).collect();

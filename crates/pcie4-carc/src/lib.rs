@@ -14,6 +14,7 @@ pub mod core;
 pub mod ep;
 pub mod host;
 pub mod programs;
+pub mod vfio;
 
 use crate::core::{Core, Inputs, Outputs, StreamIn};
 use carcilator_rt::foreign::{Foreign, Init, Io};
@@ -286,6 +287,9 @@ impl Foreign for Pcie4Core {
             panic!("pcie4: {}: no host program: run with +PCIE4_HOST=<name> (known: {})", init.instance, host::names().join(", "))
         });
         let width = cfg.width;
+        if let Some(p) = init.plusarg("PCIE4_VFIO_SOCK=") {
+            host::set_vfio_sock(p.to_string());
+        }
         let mut core = Core::new(cfg, host).unwrap_or_else(|e| panic!("pcie4: {}: {e}", init.instance));
         // +PCIE4_CHECK (or +PCIE4_CHECK=1): the CHK-TL protocol checker; +PCIE4_CHECK=0 turns it off
         if init.plusarg("PCIE4_CHECK").is_some_and(|v| v != "=0") {

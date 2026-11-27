@@ -710,8 +710,7 @@ impl Server {
         let mut v = a.encode();
         v.resize(RegionAccess::LEN + a.count as usize, 0);
         let status = if a.region == region::CONFIG {
-            dev.config_read(a.offset, &mut v[RegionAccess::LEN..]);
-            ReadStatus::Done
+            dev.config_read_deferrable(a.offset, &mut v[RegionAccess::LEN..], m.hdr.id)
         } else {
             dev.bar_read(a.region, a.offset, &mut v[RegionAccess::LEN..], m.hdr.id)
         };

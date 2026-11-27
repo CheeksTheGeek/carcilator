@@ -15,6 +15,24 @@ TL5 integration, TL6, TL7) as a Carcilator foreign module, `pcie4_carc::Pcie4Cor
 * Shell: `tools/pcie4/gen_shell.py`; testbench: `tools/pcie4/gen_tb.py`; build: `tools/pcie4/build.sh`; everything:
   `tools/pcie4/run_all.sh <scratch> 64 128 256 512`; Rust-level tests: `tools/pcie4/test.sh`.
 
+## QEMU as the host (`+PCIE4_HOST=vfio_user +PCIE4_VFIO_SOCK=<path>`)
+
+`src/vfio.rs` replaces the Rust test program with a QEMU guest (PLAN.md D8, full system). The RC enumerates the endpoint
+first (it owns the simulated BAR addresses), clears the command register and MSI enable, binds a `vfio-user` server on the
+socket and serves it while the clocks run (bind happens after link-up and enumeration, so start QEMU once the socket exists).
+
+* Config space: Type-0 CfgRd/CfgWr to the first 256 bytes (the rest reads 0: no extended capabilities); the BAR registers
+  0x10..0x28 are emulated for the guest (sizing, written values) and never forwarded. MSI capability and Device Control writes
+  are re-read so the bridge knows the MSI address/vector count and the MPS/MRRS the RC must honour.
+* BAR region offset -> MRd/MWr at (simulated BAR base + offset); reads are deferred (`ReadStatus::Deferred` +
+  `complete_read`) until the CplD returns.
+* Endpoint DMA: MRd -> `Server::dma_read` of guest memory (guest physical = PCIe address), CplDs split by the usual host path;
+  MWr -> `dma_write`; an MWr to the guest-programmed MSI address -> `Server::trigger(Msi, data & (2^MME-1))`.
+* Client disconnect ends the run (`PCIE4: PASS (vfio_user: <n> checks)` if no check failed). The simulation sleeps in `poll`
+  once the host has seen no TLP for 200 000 clocks. `PCIE4_VFIO_TRACE=1` (environment) logs every command and operation.
+* The testbench's time limit is simulated time and runs while the guest boots: build with `TB_ARGS="--limit-ns 100000000"`.
+* End to end: `tools/guest/run_rtl_drv_test.sh [widths]` (guest driver `carc_ref_drv`, `dma_timeout_s` module parameter).
+
 ## Behaviour notes
 
 * TL3: symbol clocks per `user_clk` = per-lane symbol rate (GT/s x encoding / 8) / `user_clk` (Gen3 x16 at 250 MHz: 3.94),

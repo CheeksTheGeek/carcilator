@@ -18,6 +18,7 @@
 pub mod addr;
 pub mod ahb;
 pub mod apb;
+pub mod bridge;
 pub mod check;
 pub mod harness;
 pub mod lite;

@@ -73,6 +73,8 @@ pub struct MgrCfg {
     /// HBURST values the generator may use
     pub kinds: Vec<u8>,
     pub narrow: bool,
+    /// largest HSIZE the generator uses (capped at the bus width)
+    pub max_size: u8,
     pub write_pct: u32,
     /// probability (percent) of BUSY cycles before a beat / of a trailing BUSY on INCR
     pub busy_pct: u32,
@@ -114,6 +116,7 @@ impl MgrCfg {
             addr_hi: 0x1000,
             kinds: vec![SINGLE, INCR, WRAP4, INCR4, WRAP8, INCR8, WRAP16, INCR16],
             narrow: true,
+            max_size: 7,
             write_pct: 50,
             busy_pct: 0,
             gap_max: 2,
@@ -276,7 +279,7 @@ impl Manager {
     }
 
     fn gen_burst(&mut self, master_override: Option<u32>, write: Option<bool>) -> Burst {
-        let bus_sz = self.cfg.cfg.full_size();
+        let bus_sz = self.cfg.cfg.full_size().min(self.cfg.max_size);
         let size = if self.cfg.narrow { self.rng.below(u64::from(bus_sz) + 1) as u8 } else { bus_sz };
         let size = size.min(bus_sz);
         let kinds = self.cfg.kinds.clone();

@@ -1,0 +1,872 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The shell core, independent of any simulator: one [`Core::tick`] per `user_clk` rising edge, the sampled inputs in and
+//! the outputs for the next cycle out (the clocked-foreign contract: outputs apply like nonblocking assignments, so a
+//! handshake at this edge is the input sampled now AND the value driven by the previous tick).
+//!
+//! Inside (TL2, composed path): node 0 the root complex running the host program, node 1 the endpoint in pass-through +
+//! FC-by-consumption mode, their lanes exchanged here each symbol clock exactly as `pcievhost-scenarios` `bin/b2b.rs` wires
+//! them, `ratio` symbol clocks per `user_clk` (TL3). The AXI side moves at most one beat per interface per tick.
+
+use crate::cfg::{CoreCfg, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4};
+use crate::cfgspace::{self, bar_decode};
+use crate::ep::{data_credits, endpoint, EpMail, MgmtReq, TxKind, TxReq};
+use crate::host::{host_main, HostMail};
+use pcie4_axis::check::{AxisSample, AxisX, Checker, CheckerConfig, Sample, Sideband, SidebandX};
+use pcie4_axis::{
+    tuser_width, Alignment, Interface,
+    cq_descriptor_from_tlp, descriptor_request_type, rc_descriptor_from_tlp, rq_descriptor_tag, tlp_from_cc_descriptor,
+    tlp_from_rq_descriptor, AxiConfig, Beat, CcDesc, CcUnpacker, CqItem, CqPacker, RcDesc, RcErrorCode, RcItem, RcPacker,
+    RequestType, RqUnpacker, Width,
+};
+use pcievhost::bus::{Control, Params, PinsIn, PinsOut};
+use pcievhost::consts::PKT_STATUS_GOOD;
+use pcievhost::exec::Runner;
+use pcievhost::tl::{classify, tlp_fields, TlTlp, TlpClass};
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+
+/// One user-driven AXI4-Stream interface as sampled at the edge.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StreamIn {
+    pub tvalid: bool,
+    pub tdata: Vec<u64>,
+    pub tkeep: u32,
+    pub tlast: bool,
+    pub tuser: Vec<u64>,
+}
+
+/// The inputs the core reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inputs {
+    /// `sys_reset` deasserted (the shell converts its polarity).
+    pub sys_reset_n: bool,
+    pub cq_tready: bool,
+    pub rc_tready: bool,
+    pub cc: StreamIn,
+    pub rq: StreamIn,
+    pub cq_np_req: u8,
+    pub mgmt_addr: u16,
+    pub mgmt_write: bool,
+    pub mgmt_read: bool,
+    pub mgmt_wdata: u32,
+    pub mgmt_be: u8,
+    pub mgmt_debug: bool,
+    pub msi_int: u32,
+    /// Unknown (X/Z) bits seen on the inputs, for the CHK-TL checker (the glue fills these).
+    pub x_cc: AxisX,
+    pub x_rq: AxisX,
+    pub x_cq_tready: bool,
+    pub x_rc_tready: bool,
+    pub x_np_req: bool,
+}
+
+/// The outputs for the next cycle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outputs {
+    pub cq: Option<Beat>,
+    pub rc: Option<Beat>,
+    pub cc_tready: bool,
+    pub rq_tready: bool,
+    pub rq_tag0: Option<u8>,
+    pub rq_seq0: Option<u8>,
+    pub rq_tag_av: u8,
+    pub tfc_nph_av: u8,
+    pub tfc_npd_av: u8,
+    pub cq_np_req_count: u8,
+    pub lnk_up: bool,
+    pub phy_link_status: u8,
+    pub ltssm: u8,
+    pub neg_width: u8,
+    pub speed: u8,
+    pub max_payload: u8,
+    pub max_read_req: u8,
+    pub function_status: u16,
+    pub bus_number: u8,
+    pub rcb_status: u8,
+    pub mgmt_done: Option<u32>,
+    pub msi_enable: bool,
+    pub msi_mmenable: u8,
+    pub msi_sent: bool,
+    pub msi_fail: bool,
+    /// Lines to print (host program output, core diagnostics).
+    pub log: Vec<String>,
+    /// The host program ended: `Some(pass)`.
+    pub done: Option<bool>,
+    /// A protocol or model error: stop the simulation with this message.
+    pub fatal: Option<String>,
+}
+
+struct PendingCq {
+    seq: u64,
+    item: CqItem,
+    fc: (usize, u32, u32),
+}
+
+/// An outstanding non-posted request of the endpoint (the Split Completion Table).
+#[derive(Clone, Copy, Debug)]
+struct Outst {
+    /// Byte address of the first requested byte.
+    addr: u64,
+    /// Bytes requested.
+    total: u32,
+}
+
+/// TX queue depth (complete TLPs waiting for the endpoint engine) above which CC/RQ `tready` drops.
+pub const TX_DEPTH: usize = 4;
+
+/// The shell core.
+pub struct Core {
+    pub cfg: CoreCfg,
+    runners: [Runner; 2],
+    last: [PinsOut; 2],
+    edges: u64,
+    ep: Rc<RefCell<EpMail>>,
+    host: Rc<RefCell<HostMail>>,
+    ratio: (u128, u128),
+    acc: u128,
+    cycle: u64,
+    /// CC/RQ `tready` drops when this many TLPs wait for the engine.
+    pub tx_depth: usize,
+    // CQ
+    cq_packer: CqPacker,
+    cq_p: VecDeque<PendingCq>,
+    cq_np: VecDeque<PendingCq>,
+    arrival: u64,
+    /// The CQ beats being driven, each with the credits of the TLPs that end in it (returned when it transfers).
+    cq_cur: VecDeque<(Beat, Vec<(usize, u32, u32)>)>,
+    np_credit: u8,
+    // CC
+    cc_unpacker: CcUnpacker,
+    cc_tready: bool,
+    cc_mid: bool,
+    // RQ
+    rq_unpacker: RqUnpacker,
+    rq_tready: bool,
+    rq_mid: bool,
+    free_tags: VecDeque<u8>,
+    ext_tags_added: bool,
+    outstanding: HashMap<u8, Outst>,
+    tag_reports: VecDeque<u8>,
+    seq_reports: VecDeque<u8>,
+    // RC
+    rc_packer: RcPacker,
+    rc_q: VecDeque<(RcItem, (usize, u32, u32))>,
+    rc_cur: VecDeque<(Beat, Vec<(usize, u32, u32)>)>,
+    // cfg
+    mgmt_busy: bool,
+    mgmt_holdoff: bool,
+    msi_prev: u32,
+    msi_pending: VecDeque<u32>,
+    msi_inflight: bool,
+    done: bool,
+    log: Vec<String>,
+    /// CHK-TL (`+PCIE4_CHECK`): every interface and the sideband sampled each edge.
+    checker: Option<Checker>,
+    checked: usize,
+    /// CQ and RC beats that transferred the ends of two or more TLPs (straddle coverage).
+    pub multi_end_beats: [u64; 2],
+    /// What the previous tick drove (the values present at this edge).
+    last_out: Outputs,
+}
+
+fn wire(v: &[u32]) -> Vec<u32> {
+    v.iter().map(|d| d.swap_bytes()).collect()
+}
+
+/// Bytes a memory read requests (PCIe byte-count rules), for the RC Split Completion Table.
+fn request_bytes(dws: u32, fbe: u8, lbe: u8) -> u32 {
+    if dws == 1 {
+        if fbe == 0 {
+            return 1;
+        }
+        let lo = fbe.trailing_zeros();
+        let hi = 7 - fbe.leading_zeros();
+        return hi - lo + 1;
+    }
+    let lead = if fbe == 0 { 0 } else { fbe.trailing_zeros() };
+    let trail = if lbe == 0 { 0 } else { lbe.leading_zeros() - 4 };
+    4 * dws - lead - trail
+}
+
+/// Pack `items` as one stream and attach each TLP's credits to the beat it ends in (greedy packing places a prefix the
+/// same way on its own, so TLP j ends in the last beat of the prefix `..=j`).
+fn stream_ends<T: Clone>(
+    items: &[T],
+    fcs: Vec<(usize, u32, u32)>,
+    pack: impl Fn(&[T]) -> Result<Vec<Beat>, pcie4_axis::Error>,
+) -> Result<VecDeque<(Beat, Vec<(usize, u32, u32)>)>, pcie4_axis::Error> {
+    if items.is_empty() {
+        return Ok(VecDeque::new());
+    }
+    let beats = pack(items)?;
+    let mut out: VecDeque<(Beat, Vec<(usize, u32, u32)>)> = beats.into_iter().map(|b| (b, Vec::new())).collect();
+    for (j, fc) in fcs.into_iter().enumerate() {
+        let end = if j + 1 == items.len() { out.len() } else { pack(&items[..=j])?.len() };
+        out[end - 1].1.push(fc);
+    }
+    Ok(out)
+}
+
+fn first_byte_off(fbe: u8) -> u64 {
+    if fbe == 0 { 0 } else { u64::from(fbe.trailing_zeros()) }
+}
+
+impl Core {
+    /// Build the core: both engines and their programs (`host` names the node-0 program).
+    pub fn new(cfg: CoreCfg, host: &str) -> Result<Core, String> {
+        cfg.validate().map_err(|e| e.0)?;
+        if !crate::host::names().contains(&host) {
+            return Err(format!("no host program '{host}' (known: {})", crate::host::names().join(", ")));
+        }
+        let ep = Rc::new(RefCell::new(EpMail::default()));
+        let hm = Rc::new(RefCell::new(HostMail::default()));
+        let lw = cfg.link_width;
+        let params = |node| Params { node, link_width: lw, endpoint: node, disable_scrambling: 0, disable_8b10b: 0 };
+        let (h2, name) = (hm.clone(), host.to_string());
+        let r0 = Runner::new(params(0), move |port| host_main(port, h2, name, lw));
+        let (e2, c2) = (ep.clone(), cfg.clone());
+        let r1 = Runner::new(params(1), move |port| endpoint(port, e2, c2));
+        let mut last = [PinsOut::default(), PinsOut::default()];
+        last[0].elec_idle_out = 0xffff;
+        last[1].elec_idle_out = 0xffff;
+        let e = |x: pcie4_axis::Error| x.to_string();
+        Ok(Core {
+            ratio: cfg.symbol_ratio(),
+            cq_packer: CqPacker::new(cfg.axi(Interface::Cq)).map_err(e)?,
+            cc_unpacker: CcUnpacker::new(cfg.axi(Interface::Cc)).map_err(e)?,
+            rq_unpacker: RqUnpacker::new(cfg.axi(Interface::Rq)).map_err(e)?,
+            rc_packer: RcPacker::new(cfg.axi(Interface::Rc)).map_err(e)?,
+            cfg,
+            runners: [r0, r1],
+            last,
+            edges: 0,
+            ep,
+            host: hm,
+            acc: 0,
+            cycle: 0,
+            tx_depth: TX_DEPTH,
+            cq_p: VecDeque::new(),
+            cq_np: VecDeque::new(),
+            arrival: 0,
+            cq_cur: VecDeque::new(),
+            np_credit: 0,
+            cc_tready: false,
+            cc_mid: false,
+            rq_tready: false,
+            rq_mid: false,
+            free_tags: (0..32).collect(),
+            ext_tags_added: false,
+            outstanding: HashMap::new(),
+            tag_reports: VecDeque::new(),
+            seq_reports: VecDeque::new(),
+            rc_q: VecDeque::new(),
+            rc_cur: VecDeque::new(),
+            mgmt_busy: false,
+            mgmt_holdoff: false,
+            msi_prev: 0,
+            msi_pending: VecDeque::new(),
+            msi_inflight: false,
+            done: false,
+            log: Vec::new(),
+            checker: None,
+            checked: 0,
+            multi_end_beats: [0; 2],
+            last_out: Outputs::default(),
+        })
+    }
+
+    /// Turn on the CHK-TL protocol checker (PG213 rules on all four interfaces + sideband, every edge). Each violation is
+    /// printed as it happens; any violation fails the run.
+    pub fn enable_check(&mut self) -> Result<(), String> {
+        let cc = CheckerConfig {
+            cq: self.cfg.axi(Interface::Cq),
+            cc: self.cfg.axi(Interface::Cc),
+            rq: self.cfg.axi(Interface::Rq),
+            rc: self.cfg.axi(Interface::Rc),
+            client_tags: self.cfg.client_tag,
+        };
+        self.checker = Some(Checker::with_config(cc).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+
+    /// Violations the checker found so far.
+    pub fn violations(&self) -> usize {
+        self.checker.as_ref().map_or(0, |c| c.violations().len())
+    }
+
+    /// The edge as the checker sees it: the sampled inputs and what the previous tick drove.
+    fn check_edge(&mut self, i: &Inputs) {
+        let Some(ch) = self.checker.as_mut() else { return };
+        // only while user_reset is low (the edges where the previous tick drove link-up): the application's registers
+        // are legitimately X until it has seen user_reset
+        if !self.last_out.lnk_up {
+            return;
+        }
+        let w = self.cfg.width;
+        let dwords = w.bits() / 64;
+        let words = |ifc| tuser_width(ifc, w).div_ceil(64);
+        let fit = |v: &[u64], n: usize| {
+            let mut x = v.to_vec();
+            x.resize(n, 0);
+            x
+        };
+        let drv = |b: &Option<Beat>, ready: bool, ifc: Interface, x: bool| match b {
+            Some(b) => {
+                let mut s = AxisSample::with_beat(b, ready);
+                s.has_x.tready = x;
+                s
+            }
+            None => {
+                let mut s = AxisSample::idle(&AxiConfig::new(w, Alignment::DwordAligned), ifc);
+                s.tready = ready;
+                s.has_x.tready = x;
+                s
+            }
+        };
+        let usr = |s: &StreamIn, ready: bool, ifc: Interface, x: AxisX| AxisSample {
+            tvalid: s.tvalid,
+            tready: ready,
+            tdata: fit(&s.tdata, dwords),
+            tkeep: s.tkeep,
+            tlast: s.tlast,
+            tuser: fit(&s.tuser, words(ifc)),
+            has_x: x,
+        };
+        let lo = &self.last_out;
+        let side = Sideband {
+            pcie_cq_np_req: i.cq_np_req,
+            pcie_cq_np_req_count: lo.cq_np_req_count,
+            pcie_rq_tag_av: lo.rq_tag_av,
+            pcie_rq_tag0: lo.rq_tag0.unwrap_or(0),
+            pcie_rq_tag_vld0: lo.rq_tag0.is_some(),
+            pcie_rq_seq_num0: lo.rq_seq0.unwrap_or(0),
+            pcie_rq_seq_num_vld0: lo.rq_seq0.is_some(),
+            cfg_max_payload: lo.max_payload,
+            cfg_max_read_req: lo.max_read_req,
+            has_x: SidebandX { np_req: i.x_np_req, ..Default::default() },
+            ..Default::default()
+        };
+        let s = Sample {
+            cq: drv(&lo.cq, i.cq_tready, Interface::Cq, i.x_cq_tready),
+            cc: usr(&i.cc, lo.cc_tready, Interface::Cc, i.x_cc),
+            rq: usr(&i.rq, lo.rq_tready, Interface::Rq, i.x_rq),
+            rc: drv(&lo.rc, i.rc_tready, Interface::Rc, i.x_rc_tready),
+            side,
+        };
+        ch.sample(&s);
+        self.report_violations();
+    }
+
+    fn report_violations(&mut self) {
+        let Some(ch) = self.checker.as_ref() else { return };
+        for v in &ch.violations()[self.checked..] {
+            self.log.push(format!("CHK-TL: violation: {v}"));
+        }
+        self.checked = ch.violations().len();
+    }
+
+    /// `user_clk` cycles so far.
+    pub fn cycle(&self) -> u64 {
+        self.cycle
+    }
+
+    /// Engine symbol clocks so far.
+    pub fn symbol_clocks(&self) -> u64 {
+        self.edges
+    }
+
+    fn step_link(&mut self, sys_reset_n: bool) -> Option<String> {
+        self.edges += 1;
+        let not_reset = sys_reset_n && self.edges > 3;
+        let l = self.last;
+        let out0 = self.runners[0].clock(PinsIn {
+            link_in: l[1].link_out,
+            elec_idle_in: l[1].elec_idle_out & 1,
+            rx_detect: 0,
+            not_reset,
+        });
+        let out1 = self.runners[1].clock(PinsIn {
+            link_in: l[0].link_out,
+            elec_idle_in: out0.elec_idle_out & 1,
+            rx_detect: 0,
+            not_reset,
+        });
+        self.last = [out0, out1];
+        for (k, o) in self.last.iter().enumerate() {
+            if o.control != Control::Run {
+                return Some(format!(
+                    "pcie4: the {} engine stopped ({:?}) at symbol clock {}",
+                    if k == 0 { "root-complex" } else { "endpoint" },
+                    o.control,
+                    self.edges
+                ));
+            }
+        }
+        None
+    }
+
+    fn cpl_id(&self) -> u16 {
+        self.ep.borrow().cpl_id
+    }
+
+    fn cfg_word(&self, byte: u32) -> u32 {
+        self.ep.borrow().cfg.get((byte / 4) as usize).copied().unwrap_or(0)
+    }
+
+    /// One `user_clk` rising edge.
+    pub fn tick(&mut self, i: &Inputs) -> Outputs {
+        let mut o = Outputs::default();
+        self.cycle += 1;
+        if self.done {
+            return o;
+        }
+        self.check_edge(i);
+        let mut fatal: Option<String> = None;
+
+        // ---- handshakes of this edge (with what the previous tick drove)
+        if !self.cq_cur.is_empty() && i.cq_tready {
+            let (_, fcs) = self.cq_cur.pop_front().expect("current CQ beat");
+            self.multi_end_beats[0] += u64::from(fcs.len() >= 2);
+            self.ep.borrow_mut().consume.extend(fcs);
+        }
+        if !self.rc_cur.is_empty() && i.rc_tready {
+            let (_, fcs) = self.rc_cur.pop_front().expect("current RC beat");
+            self.multi_end_beats[1] += u64::from(fcs.len() >= 2);
+            self.ep.borrow_mut().consume.extend(fcs);
+        }
+        if self.cc_tready && i.cc.tvalid {
+            let b = Beat { tdata: i.cc.tdata.clone(), tkeep: i.cc.tkeep, tlast: i.cc.tlast, tuser: i.cc.tuser.clone() };
+            match self.cc_unpacker.push_all(&b) {
+                Ok(items) => {
+                    for item in items {
+                        if let Err(e) = self.cc_complete(item) {
+                            fatal.get_or_insert(e);
+                        }
+                    }
+                }
+                Err(e) => {
+                    fatal.get_or_insert(format!("pcie4: s_axis_cc beat at cycle {}: {e}", self.cycle));
+                }
+            }
+            self.cc_mid = !self.cc_unpacker.is_idle();
+        }
+        if self.rq_tready && i.rq.tvalid {
+            let b = Beat { tdata: i.rq.tdata.clone(), tkeep: i.rq.tkeep, tlast: i.rq.tlast, tuser: i.rq.tuser.clone() };
+            match self.rq_unpacker.push_all(&b) {
+                Ok(items) => {
+                    for item in items {
+                        if let Err(e) = self.rq_complete(item) {
+                            fatal.get_or_insert(e);
+                        }
+                    }
+                }
+                Err(e) => {
+                    fatal.get_or_insert(format!("pcie4: s_axis_rq beat at cycle {}: {e}", self.cycle));
+                }
+            }
+            self.rq_mid = !self.rq_unpacker.is_idle();
+        }
+        // cfg_mgmt: one access at a time; requests are ignored the cycle after done (the user deasserts then)
+        let holdoff = std::mem::take(&mut self.mgmt_holdoff);
+        if (i.mgmt_read || i.mgmt_write) && !self.mgmt_busy && !holdoff {
+            self.mgmt_busy = true;
+            self.ep.borrow_mut().mgmt = Some(MgmtReq {
+                addr: u32::from(i.mgmt_addr & 0x3ff) * 4,
+                write: if i.mgmt_write { Some((i.mgmt_wdata, i.mgmt_be)) } else { None },
+                debug: i.mgmt_debug,
+            });
+        }
+        // MSI: each 0 -> 1 bit of cfg_interrupt_msi_int is one request
+        let rise = i.msi_int & !self.msi_prev;
+        self.msi_prev = i.msi_int;
+        for v in 0..32 {
+            if rise >> v & 1 != 0 {
+                self.msi_pending.push_back(v);
+            }
+        }
+
+        // ---- the link: ratio symbol clocks
+        let (n, d) = self.ratio;
+        self.acc += n;
+        let steps = self.acc / d;
+        self.acc %= d;
+        for _ in 0..steps {
+            if let Some(e) = self.step_link(i.sys_reset_n) {
+                fatal.get_or_insert(e);
+                break;
+            }
+        }
+
+        // ---- what the engines produced
+        let lnk_up = self.ep.borrow().link_up;
+        let rx: Vec<TlTlp> = self.ep.borrow_mut().rx.drain(..).collect();
+        for t in rx {
+            if let Err(e) = self.receive(t) {
+                fatal.get_or_insert(e);
+            }
+        }
+        let done_tx: Vec<TxKind> = self.ep.borrow_mut().tx_done.drain(..).collect();
+        for k in done_tx {
+            match k {
+                TxKind::Rq { seq } => self.seq_reports.extend(seq),
+                TxKind::Msi => {
+                    self.msi_inflight = false;
+                    o.msi_sent = true;
+                }
+                TxKind::Cc => {}
+            }
+        }
+        if let Some(v) = self.ep.borrow_mut().mgmt_done.take() {
+            o.mgmt_done = Some(v);
+            self.mgmt_busy = false;
+            self.mgmt_holdoff = true;
+        }
+        if !self.msi_inflight && !o.msi_sent {
+            if let Some(v) = self.msi_pending.pop_front() {
+                match self.msi_tlp(v) {
+                    Some(t) => {
+                        self.ep.borrow_mut().tx.push_back(t);
+                        self.msi_inflight = true;
+                    }
+                    None => o.msi_fail = true,
+                }
+            }
+        }
+        let devctl = self.cfg_word(cfgspace::DEV_CTL);
+        if !self.ext_tags_added && devctl >> 8 & 1 != 0 {
+            self.ext_tags_added = true;
+            self.free_tags.extend(32..=255u8);
+        }
+
+        // ---- CQ: next TLP (NP requests gated by the pcie_cq_np_req credit)
+        // with straddle every TLP pending now goes into one continuous stream; without, one TLP at a time
+        let mut np_delivered = 0u8;
+        if self.cq_cur.is_empty() {
+            let max = if self.cfg.straddle & STRADDLE_CQ != 0 { 8 } else { 1 };
+            let mut batch: Vec<PendingCq> = Vec::new();
+            while batch.len() < max {
+                let hp = self.cq_p.front().map(|p| p.seq);
+                let hn = self.cq_np.front().map(|p| p.seq);
+                let np_ok = self.np_credit > np_delivered;
+                let take_np = match (hp, hn) {
+                    (_, None) => false,
+                    (None, Some(_)) => np_ok,
+                    (Some(p), Some(n)) => n < p && np_ok,
+                };
+                let next = if take_np { self.cq_np.pop_front() } else { self.cq_p.pop_front() };
+                let Some(p) = next else { break };
+                np_delivered += u8::from(take_np);
+                batch.push(p);
+            }
+            let items: Vec<CqItem> = batch.iter().map(|p| p.item.clone()).collect();
+            let fcs: Vec<(usize, u32, u32)> = batch.iter().map(|p| p.fc).collect();
+            match stream_ends(&items, fcs, |x| self.cq_packer.pack_stream(x)) {
+                Ok(b) => self.cq_cur = b,
+                Err(e) => {
+                    fatal.get_or_insert(format!("pcie4: CQ pack: {e}"));
+                }
+            }
+        }
+        if !lnk_up {
+            self.np_credit = 0;
+        } else if i.cq_np_req != 0 && np_delivered == 0 {
+            self.np_credit = (self.np_credit + if i.cq_np_req == 1 { 1 } else { 2 }).min(32);
+        } else if i.cq_np_req == 0 {
+            self.np_credit = self.np_credit.saturating_sub(np_delivered);
+        }
+        if self.rc_cur.is_empty() && !self.rc_q.is_empty() {
+            let n = if self.cfg.straddle & (STRADDLE_RC | STRADDLE_RC4) != 0 { 8 } else { 1 };
+            let batch: Vec<(RcItem, (usize, u32, u32))> = (0..n).map_while(|_| self.rc_q.pop_front()).collect();
+            let items: Vec<RcItem> = batch.iter().map(|b| b.0.clone()).collect();
+            let fcs = batch.iter().map(|b| b.1).collect();
+            match stream_ends(&items, fcs, |x| self.rc_packer.pack_stream(x)) {
+                Ok(b) => self.rc_cur = b,
+                Err(e) => {
+                    fatal.get_or_insert(format!("pcie4: RC pack: {e}"));
+                }
+            }
+        }
+
+        // ---- outputs for the next cycle
+        let txq = self.ep.borrow().tx.len();
+        self.cc_tready = lnk_up && (self.cc_mid || txq < self.tx_depth);
+        self.rq_tready = lnk_up && (self.rq_mid || (txq < self.tx_depth && (self.cfg.client_tag || !self.free_tags.is_empty())));
+        o.cc_tready = self.cc_tready;
+        o.rq_tready = self.rq_tready;
+        o.cq = self.cq_cur.front().map(|b| b.0.clone());
+        o.rc = self.rc_cur.front().map(|b| b.0.clone());
+        o.rq_tag0 = self.tag_reports.pop_front();
+        o.rq_seq0 = self.seq_reports.pop_front();
+        o.rq_tag_av = if self.cfg.client_tag { 15 } else { self.free_tags.len().min(15) as u8 };
+        let tc = self.ep.borrow().tx_credit;
+        let av = |x: Option<u32>| x.map_or(15, |v| v.min(15) as u8);
+        o.tfc_nph_av = if lnk_up { av(tc[1].hdr) } else { 0 };
+        o.tfc_npd_av = if lnk_up { av(tc[1].data) } else { 0 };
+        o.cq_np_req_count = self.np_credit;
+        o.lnk_up = lnk_up;
+        o.phy_link_status = if lnk_up {
+            3
+        } else if i.sys_reset_n {
+            1
+        } else {
+            0
+        };
+        o.ltssm = if lnk_up { 0x10 } else { 0 };
+        o.neg_width = self.cfg.width_code() as u8;
+        o.speed = (self.cfg.link_gen - 1) as u8;
+        o.max_payload = ((devctl >> 5) & 7).min(3) as u8;
+        o.max_read_req = ((devctl >> 12) & 7) as u8;
+        let cmd = self.cfg_word(0x04);
+        o.function_status = (cmd & 1 | (cmd >> 1 & 1) << 1 | (cmd >> 2 & 1) << 2 | (cmd >> 10 & 1) << 3) as u16;
+        o.bus_number = (self.cpl_id() >> 8) as u8;
+        o.rcb_status = (self.cfg_word(cfgspace::LINK_CTL) >> 3 & 1) as u8;
+        if self.cfg.msi_enabled {
+            let mc = self.cfg_word(cfgspace::MSI_CAP) >> 16;
+            o.msi_enable = mc & 1 != 0;
+            o.msi_mmenable = ((mc >> 4) & 7) as u8;
+        }
+        let host_done = {
+            let mut h = self.host.borrow_mut();
+            let lines: Vec<String> = h.log.drain(..).collect();
+            self.log.extend(lines);
+            h.done
+        };
+        if let Some(mut p) = host_done {
+            self.done = true;
+            if let Some(ch) = self.checker.as_mut() {
+                // one verdict line, after the checker's: the host's PASS becomes FAIL on any protocol violation
+                let verdict = self.log.iter().rposition(|l| l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL ("));
+                let verdict = verdict.map(|k| self.log.remove(k));
+                ch.finish();
+                self.report_violations();
+                let ch = self.checker.as_ref().expect("checker");
+                self.log.push(ch.summary());
+                let n = ch.violations().len();
+                match verdict {
+                    Some(v) if n > 0 && v.starts_with("PCIE4: PASS (") => {
+                        p = false;
+                        let inner = v.trim_start_matches("PCIE4: PASS (").trim_end_matches(')');
+                        self.log.push(format!("PCIE4: FAIL ({inner}, CHK-TL: {n} protocol violation(s))"));
+                    }
+                    Some(v) => self.log.push(v),
+                    None => {}
+                }
+            }
+            o.done = Some(p);
+        }
+        o.log = std::mem::take(&mut self.log);
+        if let Some(f) = fatal {
+            self.done = true;
+            o.fatal = Some(f);
+        }
+        self.last_out = Outputs { log: Vec::new(), ..o.clone() };
+        o
+    }
+
+    /// A TLP the endpoint engine received: to CQ (requests that hit a BAR), RC (completions), or handled here.
+    fn receive(&mut self, t: TlTlp) -> Result<(), String> {
+        let f = tlp_fields(&t.hdr);
+        let class = classify(f.fmt, f.type_);
+        let fc = |c: usize| (c, 1u32, data_credits(t.payload.len()));
+        if t.status != PKT_STATUS_GOOD as i32 {
+            self.log.push(format!("pcie4: dropped a received TLP with status {:#x}: {:08x?}", t.status, t.hdr));
+            let c = match class {
+                Some(TlpClass::Posted) => 0,
+                Some(TlpClass::NonPosted) => 1,
+                _ => 2,
+            };
+            self.ep.borrow_mut().consume.push(fc(c));
+            return Ok(());
+        }
+        match class {
+            Some(TlpClass::Completion) => self.completion(t),
+            Some(TlpClass::Posted) if f.type_ >> 3 == 0b10 => {
+                // messages: the receive-message interface is not enabled, so the core consumes them
+                self.ep.borrow_mut().consume.push(fc(0));
+                Ok(())
+            }
+            Some(c) => {
+                let np = c == TlpClass::NonPosted;
+                let io = f.type_ == 0b00010;
+                let rt = pcie4_axis::RequestType::from_fmt_type(f.fmt, f.type_, f.msg_code);
+                let hit = match rt {
+                    Some(r) if r.has_address() => {
+                        let cfg = self.ep.borrow().cfg.clone();
+                        bar_decode(&self.cfg, &cfg, f.address, io)
+                    }
+                    _ => None,
+                };
+                let Some((bar, aperture)) = hit else {
+                    self.log.push(format!(
+                        "pcie4: request {:08x?} hits no enabled BAR: {}",
+                        t.hdr,
+                        if np { "Unsupported Request completion" } else { "dropped" }
+                    ));
+                    self.ep.borrow_mut().consume.push(fc(if np { 1 } else { 0 }));
+                    if np {
+                        let h = vec![
+                            0x0a00_0000,
+                            u32::from(self.cpl_id()) << 16 | 1 << 13,
+                            u32::from(f.requester_id) << 16 | u32::from(f.tag & 0xff) << 8 | (f.address & 0x7f) as u32,
+                        ];
+                        self.ep.borrow_mut().tx.push_back(TxReq { hdr: h, payload: vec![], kind: TxKind::Cc });
+                    }
+                    return Ok(());
+                };
+                let desc = cq_descriptor_from_tlp(&t.hdr, bar, aperture, 0).map_err(|e| format!("pcie4: CQ descriptor: {e}"))?;
+                let item = CqItem {
+                    desc,
+                    payload: wire(&t.payload),
+                    first_be: f.first_be,
+                    last_be: f.last_be,
+                    tph: None,
+                    discontinue: false,
+                };
+                self.arrival += 1;
+                let p = PendingCq { seq: self.arrival, item, fc: fc(if np { 1 } else { 0 }) };
+                if np { self.cq_np.push_back(p) } else { self.cq_p.push_back(p) }
+                Ok(())
+            }
+            None => {
+                self.log.push(format!("pcie4: dropped an unclassifiable TLP {:08x?}", t.hdr));
+                Ok(())
+            }
+        }
+    }
+
+    /// A completion for one of the endpoint's requests: RC descriptor + payload (Split Completion Table match).
+    fn completion(&mut self, t: TlTlp) -> Result<(), String> {
+        let f = tlp_fields(&t.hdr);
+        let tag = f.tag as u8;
+        let fc = (2usize, 1u32, data_credits(t.payload.len()));
+        let remaining = if f.byte_count == 0 { 4096 } else { u32::from(f.byte_count) };
+        let (code, completed, lower) = match self.outstanding.get(&tag).copied() {
+            None => (RcErrorCode::InvalidTag, false, u16::from(f.lower_addr)),
+            Some(o) => {
+                let lower = ((o.addr + u64::from(o.total.saturating_sub(remaining))) & 0xfff) as u16;
+                if f.cpl_status != 0 {
+                    (RcErrorCode::UrCaCrs, true, lower)
+                } else if f.ep {
+                    let here = (4 * t.payload.len() as u32).saturating_sub(u32::from(f.lower_addr & 3));
+                    (RcErrorCode::Poisoned, here >= remaining, lower)
+                } else if t.payload.is_empty() {
+                    (RcErrorCode::NoDataOrByteCount, true, lower)
+                } else if remaining > o.total || u16::from(f.lower_addr) != lower & 0x7f {
+                    (if remaining > o.total { RcErrorCode::NoDataOrByteCount } else { RcErrorCode::AddressError }, true, lower)
+                } else {
+                    let here = (4 * t.payload.len() as u32).saturating_sub(u32::from(f.lower_addr & 3));
+                    (RcErrorCode::Normal, here >= remaining, lower)
+                }
+            }
+        };
+        let d = rc_descriptor_from_tlp(&t.hdr, code, completed).map_err(|e| format!("pcie4: RC descriptor: {e}"))?;
+        let mut rd = RcDesc::unpack(&d);
+        rd.lower_addr = lower;
+        let off = match self.cfg.rq_align {
+            pcie4_axis::Alignment::DwordAligned => 0,
+            pcie4_axis::Alignment::AddressAligned => {
+                let m = if self.cfg.width == Width::W512 { 4 } else { self.cfg.width.dws() };
+                usize::from(lower >> 2) % m
+            }
+        };
+        let item = RcItem { desc: rd.pack(), payload: wire(&t.payload), payload_dw_offset: off, discontinue: false };
+        self.rc_q.push_back((item, fc));
+        if completed && self.outstanding.remove(&tag).is_some() && !self.cfg.client_tag {
+            self.free_tags.push_back(tag);
+        }
+        Ok(())
+    }
+
+    /// A complete CC packet: the completion TLP to the engine.
+    fn cc_complete(&mut self, item: pcie4_axis::CcItem) -> Result<(), String> {
+        let hdr = tlp_from_cc_descriptor(&item.desc, self.cpl_id())
+            .map_err(|e| format!("pcie4: s_axis_cc descriptor at cycle {}: {e}", self.cycle))?;
+        let d = CcDesc::unpack(&item.desc);
+        let dc = usize::from(d.dword_count);
+        if item.payload.len() < dc {
+            return Err(format!(
+                "pcie4: s_axis_cc at cycle {}: Dword Count {dc} but {} payload DW(s)",
+                self.cycle,
+                item.payload.len()
+            ));
+        }
+        if item.discontinue {
+            self.log.push(format!("pcie4: s_axis_cc completion tag {:#x} discontinued: nullified", d.tag));
+            return Ok(());
+        }
+        let payload = wire(&item.payload[..dc]);
+        self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload, kind: TxKind::Cc });
+        Ok(())
+    }
+
+    /// A complete RQ packet: the request TLP to the engine (tag management, Split Completion Table entry).
+    fn rq_complete(&mut self, item: pcie4_axis::RqItem) -> Result<(), String> {
+        let rt = descriptor_request_type(&item.desc).map_err(|e| format!("pcie4: s_axis_rq descriptor: {e}"))?;
+        let posted = rt == RequestType::MemWrite || rt.is_message();
+        let dc = (item.desc[2] & 0x7ff) as usize;
+        let tag = if posted || self.cfg.client_tag {
+            rq_descriptor_tag(&item.desc)
+        } else {
+            let Some(t) = self.free_tags.pop_front() else {
+                return Err(format!("pcie4: s_axis_rq at cycle {}: no free tag (tready was high)", self.cycle));
+            };
+            self.tag_reports.push_back(t);
+            t
+        };
+        if item.discontinue {
+            self.log.push(format!("pcie4: s_axis_rq request discontinued: dropped"));
+            if !posted && !self.cfg.client_tag {
+                self.free_tags.push_back(tag);
+            }
+            return Ok(());
+        }
+        let hdr = tlp_from_rq_descriptor(&item.desc, self.cpl_id(), tag, item.first_be, item.last_be)
+            .map_err(|e| format!("pcie4: s_axis_rq descriptor at cycle {}: {e}", self.cycle))?;
+        let has_data = rt.carries_data() || (rt.is_message() && dc > 0);
+        let payload = if has_data {
+            if item.payload.len() < dc {
+                return Err(format!(
+                    "pcie4: s_axis_rq at cycle {}: Dword Count {dc} but {} payload DW(s)",
+                    self.cycle,
+                    item.payload.len()
+                ));
+            }
+            wire(&item.payload[..dc])
+        } else {
+            vec![]
+        };
+        if !posted {
+            let addr = (u64::from(item.desc[1]) << 32 | u64::from(item.desc[0] & !3)) + first_byte_off(item.first_be);
+            let total = match rt {
+                RequestType::MemRead | RequestType::LockedRead => request_bytes(dc as u32, item.first_be, item.last_be),
+                _ => 4,
+            };
+            if self.outstanding.insert(tag, Outst { addr, total }).is_some() {
+                self.log.push(format!("pcie4: s_axis_rq reused outstanding tag {tag:#x}"));
+            }
+        }
+        self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload, kind: TxKind::Rq { seq: posted.then_some(item.seq_num) } });
+        Ok(())
+    }
+
+    /// The MSI memory write for vector `v`, from the MSI capability the host programmed; `None` if MSI is disabled or the
+    /// vector is not enabled (`cfg_interrupt_msi_fail`).
+    fn msi_tlp(&self, v: u32) -> Option<TxReq> {
+        if !self.cfg.msi_enabled {
+            return None;
+        }
+        let b = cfgspace::MSI_CAP;
+        let ctl = self.cfg_word(b) >> 16;
+        let mme = (ctl >> 4) & 7;
+        if ctl & 1 == 0 || v >= 1 << mme {
+            return None;
+        }
+        let lo = self.cfg_word(b + 4) & !3;
+        let hi = self.cfg_word(b + 8);
+        let data = (self.cfg_word(b + 12) & 0xffff & !((1 << mme) - 1)) | v;
+        let dw1 = u32::from(self.cpl_id()) << 16 | 0xf;
+        let hdr = if hi != 0 { vec![0x6000_0001, dw1, hi, lo] } else { vec![0x4000_0001, dw1, lo] };
+        Some(TxReq { hdr, payload: vec![data.swap_bytes()], kind: TxKind::Msi })
+    }
+}

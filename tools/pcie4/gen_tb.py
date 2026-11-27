@@ -72,7 +72,11 @@ def main():
         L.append(f'  pcie4_pio #(.W({w})) app (')
     else:
         align = '"ADDRESS"' if p['CQ_ALIGN_ADDR'] else '"DWORD"'
-        L.append(f'  pcie4_ref_ep #(.AXI_W({w}), .ALIGN({align}), .USE_SEQ_NUM(1\'b1)) app (')
+        st = p['STRADDLE']
+        # input straddle options of the config: bit 1 CQ (512), bit 8 RC (256/512), bit 16 RC 4-TLP (512); the application never
+        # straddles its CC/RQ outputs (the block accepts both)
+        L.append(f"  pcie4_ref_ep #(.AXI_W({w}), .ALIGN({align}), .USE_SEQ_NUM(1'b1), .CQ_STRADDLE(1'b{st & 1}), "
+                 f".RC_STRADDLE(1'b{(st >> 3) & 1}), .RC_4TLP(1'b{(st >> 4) & 1})) app (")
     conn = {n: n for n in app}
     if x_ns is not None:
         # TL7 negative test: from x_ns on, s_axis_cc_tvalid is X (the core must stop with a protocol error)

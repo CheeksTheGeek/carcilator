@@ -6,7 +6,7 @@ Device-under-test for the end-to-end (G-TL) tests of the Rust model of the AMD U
 and `docs/ref/pg213-axis.md` (descriptors, tuser, alignment, handshake). Port names are the block's with the directions
 reversed: the block's `m_axis_cq_*` are this module's inputs, its `s_axis_rq_*` are this module's outputs, and so on.
 
-Files: `pcie4_ref_ep.sv` (module `pcie4_ref_ep` and its sub-modules `ep_rx_deser`, `ep_tx_pkt`, `ep_pio`, `ep_dma`),
+Files: `pcie4_ref_ep.sv` (module `pcie4_ref_ep` and its sub-modules `ep_rx_deser`, `ep_rx_strad`, `ep_tx_pkt`, `ep_pio`, `ep_dma`),
 `tb/tb_pcie4_ref_ep.sv`, `run_tb.sh`.
 
 ## Parameters
@@ -15,6 +15,9 @@ Files: `pcie4_ref_ep.sv` (module `pcie4_ref_ep` and its sub-modules `ep_rx_deser
 |---|---|---|
 | `AXI_W` | 64 | 64, 128, 256 or 512; sets tdata/tkeep/tuser widths exactly as the port table |
 | `ALIGN` | `"DWORD"` | CQ/CC alignment: `"DWORD"` or `"ADDRESS"` (`"ADDRESS_ALIGNED"` is accepted too). RQ/RC are always Dword-aligned (PG213 allows the pairs to be set separately). Forced to Dword-aligned when `AXI_W` = 512 |
+| `CQ_STRADDLE` | 0 | 1: the CQ input is a straddled stream (512 bits only, up to 2 TLPs per beat, `tlast`/`tkeep` ignored); set from `AXISTEN_IF_EXT_512_CQ_STRADDLE` |
+| `RC_STRADDLE` | 0 | 1: the RC input is a straddled stream (256 bits: 2 TLPs, 512 bits: up to 4); ignored at 64/128; set from `AXISTEN_IF_RC_STRADDLE` (256) / `AXISTEN_IF_EXT_512_RC_STRADDLE` (512) |
+| `RC_4TLP` | 0 | RC 512 four-TLP mode (`AXISTEN_IF_EXT_512_RC_4TLP_STRADDLE`). The decoder takes the start/end counts from `is_sop`/`is_eop` in either mode (STRADDLE.md S15), so the parameter changes no logic; it is accepted so the shell's generator can pass the option through |
 | `USE_SEQ_NUM` | 0 | 1: after the last write-back TLP wait for the matching `pcie_rq_seq_num*` echo before raising the MSI (PG213 3.6). Default 0 because a model that never drives the echo would hang the DMA. With 0 the MSI may overtake the last write-back MWr inside the block (PG213 3.6 ordering hazard); the testbench exercises the 1 path (config `64:0:1:1` etc.) |
 
 ## Ports
@@ -96,10 +99,26 @@ tries; on exhaustion MSI_FAIL is set). BUSY clears after `sent`. DONE precedes t
 | 64 | 88/33/62/75 | yes | yes | fully tested |
 | 128 | 88/33/62/75 | yes | yes | fully tested |
 | 256 | 88/33/62/75 | yes | yes | fully tested |
-| 512 | 183/81/137/161 | yes, straddle off | no (PG213 128-bit sub-beat rule not implemented; `ALIGN` is forced to Dword) | tested Dword-aligned |
+| 512 | 183/81/137/161 | yes, straddle on or off | no (PG213 128-bit sub-beat rule not implemented; `ALIGN` is forced to Dword) | tested Dword-aligned |
 
-Not supported at any width: straddle (CQ/CC/RQ 512, RC 256/512; the descriptors' `is_sop*`/`is_eop*` straddle fields are only driven for the single-TLP-per-beat case at 512),
-multi-function/VF, atomics, MSI-X, INTx, ECRC, TPH.
+Not supported at any width: multi-function/VF, atomics, MSI-X, INTx, ECRC, TPH.
+
+### Straddle
+
+Input straddle is implemented (`ep_rx_strad`, rules of `crates/pcie4-axis/STRADDLE.md`, PG213 3.4): the CQ stream at 512 bits
+(`CQ_STRADDLE`; `is_sop[1:0]`/`is_sop0_ptr`/`is_sop1_ptr`, `is_eop[1:0]`/`is_eop0_ptr`/`is_eop1_ptr`, per-slot `first_be`/`last_be`
+nibble k = k-th start of the beat, `discontinue` attached to the TLP that ends last in the beat), the RC stream at 256 bits
+(`is_sof_0/1`, `is_eof_0/1`; no start pointer: lane 0, or lane 16 behind a TLP that continues into the beat) and at 512 bits
+(`is_sop[3:0]` + 4 start pointers, `is_eop[3:0]` + 4 end pointers). With straddle the stream is continuous: `tkeep` and `tlast` are
+ignored and TLP boundaries come only from the markers (a TLP may continue over beats, gaps between TLPs are ignored). The decoder
+walks a beat one dword per cycle, so a straddled beat is still consumed at less than one beat per cycle (a correctness reference).
+RC `byte_en` is not used (payload validity comes from the descriptor dword count).
+
+**CC and RQ outputs are never straddled**, at any width and whatever the `*_CC_STRADDLE`/`*_RQ_STRADDLE` options say: one TLP per
+packet, `tlast`/`tkeep` framing plus the single-TLP markers at 512 (`is_sop` = 01 on the first beat, `is_eop` = 01 and the last-dword
+offset on the last beat). Every second-TLP field is driven 0 (`is_sop[1]`, `is_sop1_ptr`, `is_eop[1]`, `is_eop1_ptr`, RQ
+`first_be[7:4]`/`last_be[7:4]`/`seq_num1`/second `tph_*`); the block accepts both forms when straddle is enabled, and the testbench
+checks these fields. Output straddle is therefore the one remaining straddle gap (GAP 8).
 
 ## GAP list
 
@@ -113,8 +132,8 @@ Marked `// GAP:` in the source where applicable.
    In address-aligned mode the 5 trailing UR dwords (dword 4 + the 4 request descriptor dwords) are placed in a new beat at lane 0 after a null gap (PG213 3.1: non-read completions use lane 0; the doc only says "one packet of 8 Dwords"). The testbench uses the same placement rule, so it does not independently confirm it.
 5. CC descriptor bit 47 and RC descriptor bits 31 and 47 have no documented field: driven 0 / ignored.
 6. The byte count of a UR completion is 4 (PG213 lists 4 for I/O completions; for UR on a memory read the value is not specified).
-7. 512-bit RQ `is_eop0_ptr`, `is_sop` etc.: only the single-TLP-per-beat encodings are driven (`is_sop=01` on the first beat, `is_eop=01` and the last-dword offset on the last beat).
-8. Straddle (see above) and 128-bit address-aligned mode at 512 are not implemented.
+7. 512-bit CC/RQ `is_sop`, `is_eop`, pointers: only the single-TLP-per-packet encodings are driven (`is_sop=01` on the first beat, `is_eop=01` and the last-dword offset on the last beat); CC/RQ straddle is not implemented (see Straddle).
+8. CC/RQ output straddle and 128-bit address-aligned mode at 512 are not implemented. (CQ and RC input straddle are.) A discontinued straddled CQ TLP is flagged but, as in GAP 3, not rolled back.
 9. Core-managed tag mode (`pcie_rq_tag*`) is not used; the design needs the IP configured with client tags. Extended tags (> 32 tags) are not used.
 10. `cfg_function_status` (bus master enable), `cfg_rcb_status`, MSI enable/mask are not consulted: the DMA does not check Bus Master Enable and the MSI is raised even if `cfg_interrupt_msi_enable[0]` is low (a model that fails the MSI is retried up to 16 times).
 11. No completion timeout: a read whose completion never arrives and never produces an RC timeout descriptor (error code `1001`) hangs the DMA (BUSY stays set).
@@ -127,7 +146,8 @@ small length/alignment, reads crossing RCB boundaries at three max-payload setti
 requests, register window), per-packet CC parser with an independent split model, tkeep/tlast/tvalid-hold/stable-data checks on CC and RQ, and a
 behavioural root complex (host memory, completions in random sizes and order across tags, UR injection) driving seven DMA runs: 8 KiB with 128 B
 reads (more than 32 reads, so the tag pool stalls) crossing a 4 KiB boundary, unaligned sources, large MRRS, MSI `fail` then retry, a 16-byte run,
-an injected UR (ERROR, no write-back, one MSI), a rejected LEN = 0, and a clean run after an error. `run_tb.sh` builds and runs it under Verilator
-5 and iverilog -g2012 for every configuration (`W:ADDR_MODE[:BP[:USE_SEQ]]`; BP = 0 turns random backpressure off; USE_SEQ = 1 enables the
+an injected UR (ERROR, no write-back, one MSI), a rejected LEN = 0, and a clean run after an error. The testbench also queues TLPs and sends them as one stream (`enq_read`/`enq_write`/`batch_run`: two reads in one beat with different tags, byte-enable writes in each half, a long write ending in the lower half with the next TLP starting in the upper half, a dropped BAR2 write between reads, random batches); with `CQ_ST` they are packed by `st_pack` into straddled CQ beats, otherwise they go one packet at a time, so the expected values are validated on the non-straddled DUT too. With `RC_ST` the host model batches 1 to 4 completions per flush (also bursts of 1-dword completions, four per 512-bit beat) and packs them into straddled RC beats (256 bits: 2 TLPs, the lane-16 start of S9; 512: `RC_4` selects 2 or 4 TLPs); it counts beats with 2/3/4 starts and checks the counts are non-zero. It checks that CC/RQ never drive a second-TLP field.
+`run_tb.sh` builds and runs it under Verilator
+5 and iverilog -g2012 for every configuration (`W:ADDR_MODE[:BP[:USE_SEQ[:CQ_ST[:RC_ST[:RC_4]]]]]`; BP = 0 turns random backpressure off; USE_SEQ = 1 enables the
 sequence-number wait, with the testbench echoing `pcie_rq_seq_num0` for every write-back TLP and checking it equals the chunk index).
 Last line printed: `TB RESULT: PASS (...)`. Check counts differ slightly between simulators (shared random draw order); only PASS/FAIL is comparable.

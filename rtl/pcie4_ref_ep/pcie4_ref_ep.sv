@@ -113,6 +113,162 @@ module ep_rx_deser #(
 endmodule
 
 // ---------------------------------------------------------------------------------------------------
+// ep_rx_strad: straddled AXI4-Stream (continuous stream: tkeep all ones, tlast 0, both ignored) -> the same dword
+// stream as ep_rx_deser. TLP boundaries come only from the tuser start/end markers (crates/pcie4-axis/STRADDLE.md):
+//   MODE 0: CQ at 512 bits  is_sop 81:80, ptrs 83:82/85:84, is_eop 87:86, ptrs 91:88/95:92, first_be 7:0, last_be 15:8, disc 96
+//   MODE 1: RC at 256 bits  is_sof_0/1 = 32/33 (no pointer: lane 0, or lane 16 behind a TLP continuing into the beat),
+//                           is_eof_0/1 = 37:34/41:38 ({offset, valid}), disc 42
+//   MODE 2: RC at 512 bits  is_sop 67:64, ptrs 69:68..75:74, is_eop 79:76, ptrs 83:80..95:92, disc 96 (2- and 4-TLP decode alike)
+// One dword per cycle in ascending position order; every TLP ends with an o_done (held until o_done_ready).
+// ---------------------------------------------------------------------------------------------------
+module ep_rx_strad #(
+  parameter int W    = 512,
+  parameter int ND   = 4,            // descriptor dwords (CQ 4, RC 3)
+  parameter int MODE = 0,
+  parameter int TUW  = 183
+) (
+  input  logic            clk,
+  input  logic            rst,
+  input  logic [W-1:0]    s_tdata,
+  input  logic [TUW-1:0]  s_tuser,
+  input  logic            s_tvalid,
+  output logic            s_tready,
+  output logic            o_valid,
+  input  logic            o_ready,
+  output logic            o_pay,
+  output logic [11:0]     o_idx,
+  output logic [31:0]     o_data,
+  output logic            o_done,
+  input  logic            o_done_ready,
+  output logic [3:0]      o_fbe,
+  output logic [3:0]      o_lbe,
+  output logic            o_disc
+);
+  localparam int DPB = W / 32;
+
+  // ---- decode of the arriving beat ----
+  logic [DPB-1:0] n_sm, n_em, n_le;    // start / end / last-end position masks
+  logic [7:0]     n_fbe, n_lbe;
+  logic           n_disc;
+  logic           open_r;              // a TLP continues into the next beat
+
+  generate
+    if (MODE == 0) begin : g_dec
+      always_comb begin
+        n_sm = '0; n_em = '0;
+        if (s_tuser[80]) n_sm[{s_tuser[83:82], 2'b00}] = 1'b1;
+        if (s_tuser[81]) n_sm[{s_tuser[85:84], 2'b00}] = 1'b1;
+        if (s_tuser[86]) n_em[s_tuser[91:88]] = 1'b1;
+        if (s_tuser[87]) n_em[s_tuser[95:92]] = 1'b1;
+        n_fbe = s_tuser[7:0]; n_lbe = s_tuser[15:8]; n_disc = s_tuser[96];
+      end
+    end else if (MODE == 2) begin : g_dec
+      always_comb begin
+        n_sm = '0; n_em = '0;
+        if (s_tuser[64]) n_sm[{s_tuser[69:68], 2'b00}] = 1'b1;
+        if (s_tuser[65]) n_sm[{s_tuser[71:70], 2'b00}] = 1'b1;
+        if (s_tuser[66]) n_sm[{s_tuser[73:72], 2'b00}] = 1'b1;
+        if (s_tuser[67]) n_sm[{s_tuser[75:74], 2'b00}] = 1'b1;
+        if (s_tuser[76]) n_em[s_tuser[83:80]] = 1'b1;
+        if (s_tuser[77]) n_em[s_tuser[87:84]] = 1'b1;
+        if (s_tuser[78]) n_em[s_tuser[91:88]] = 1'b1;
+        if (s_tuser[79]) n_em[s_tuser[95:92]] = 1'b1;
+        n_fbe = 8'h00; n_lbe = 8'h00; n_disc = s_tuser[96];
+      end
+    end else begin : g_dec
+      always_comb begin
+        n_sm = '0; n_em = '0;
+        if (s_tuser[33]) begin                 // two starts: lane 0 and lane 16
+          n_sm[0] = 1'b1; n_sm[4] = 1'b1;
+        end else if (s_tuser[32]) begin        // one start: lane 16 behind a continuing TLP, else lane 0
+          if (open_r) n_sm[4] = 1'b1; else n_sm[0] = 1'b1;
+        end
+        if (s_tuser[34]) n_em[s_tuser[37:35]] = 1'b1;
+        if (s_tuser[38]) n_em[s_tuser[41:39]] = 1'b1;
+        n_fbe = 8'h00; n_lbe = 8'h00; n_disc = s_tuser[42];
+      end
+    end
+  endgenerate
+
+  always_comb begin
+    n_le = '0;                                 // the TLP that ends last in the beat (discontinue refers to it)
+    for (int p = 0; p < DPB; p++) begin
+      n_le[p] = n_em[p];
+      for (int q = p + 1; q < DPB; q++) if (n_em[q]) n_le[p] = 1'b0;
+    end
+  end
+
+  // ---- beat register and per-position walker ----
+  logic            beat_v, pend;
+  logic [W-1:0]    b_data;
+  logic [DPB-1:0]  b_sm, b_em, b_le;
+  logic [7:0]      b_fbe, b_lbe;
+  logic            b_disc;
+  logic [4:0]      slot;
+  logic [11:0]     tcnt;                     // index of the next dword of the open TLP
+  logic            start_here, end_here, last_here, active, item, k1;
+  logic [11:0]     cur_idx;
+  logic [W-1:0]    data_sh;
+
+  always_comb begin
+    start_here = 1'b0; end_here = 1'b0; last_here = 1'b0; k1 = 1'b0;
+    for (int i = 0; i < DPB; i++) begin
+      if (5'(i) == slot) begin
+        start_here = b_sm[i]; end_here = b_em[i]; last_here = b_le[i];
+      end
+      if (5'(i) < slot && b_sm[i]) k1 = 1'b1;   // an earlier start in this beat: this is the second
+    end
+    active  = open_r || start_here;
+    cur_idx = start_here ? 12'd0 : tcnt;
+    item    = beat_v && !pend && (slot < 5'(DPB)) && active;
+    data_sh = b_data >> (32 * int'(slot));
+  end
+
+  assign s_tready = !beat_v;
+  assign o_valid  = item;
+  assign o_pay    = (cur_idx >= 12'(ND));
+  assign o_idx    = (cur_idx >= 12'(ND)) ? (cur_idx - 12'(ND)) : cur_idx;
+  assign o_data   = data_sh[31:0];
+  assign o_done   = pend;
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      beat_v <= 1'b0; pend <= 1'b0; b_data <= '0; b_sm <= '0; b_em <= '0; b_le <= '0;
+      b_fbe <= '0; b_lbe <= '0; b_disc <= 1'b0; slot <= '0; tcnt <= '0; open_r <= 1'b0;
+      o_fbe <= '0; o_lbe <= '0; o_disc <= 1'b0;
+    end else begin
+      if (s_tvalid && s_tready) begin
+        beat_v <= 1'b1;
+        b_data <= s_tdata; b_sm <= n_sm; b_em <= n_em; b_le <= n_le;
+        b_fbe  <= n_fbe;   b_lbe <= n_lbe; b_disc <= n_disc;
+        slot   <= '0;
+      end else if (pend) begin
+        if (o_done_ready) pend <= 1'b0;
+      end else if (beat_v) begin
+        if (slot < 5'(DPB)) begin
+          if (!item || o_ready) slot <= slot + 5'd1;
+          if (item && o_ready) begin
+            if (start_here) begin
+              o_fbe  <= k1 ? b_fbe[7:4] : b_fbe[3:0];
+              o_lbe  <= k1 ? b_lbe[7:4] : b_lbe[3:0];
+              o_disc <= 1'b0;
+            end
+            if (end_here) begin
+              open_r <= 1'b0; tcnt <= '0; pend <= 1'b1;
+              o_disc <= (start_here ? 1'b0 : o_disc) | (b_disc && last_here);
+            end else begin
+              open_r <= 1'b1; tcnt <= cur_idx + 12'd1;
+            end
+          end
+        end else begin
+          beat_v <= 1'b0;
+        end
+      end
+    end
+  end
+endmodule
+
+// ---------------------------------------------------------------------------------------------------
 // ep_tx_pkt: builds one complete TLP packet in a buffer (header dwords, optional gap, payload dwords read
 // from the RAM or taken from an "extra" vector), then streams it at full rate with tvalid held.
 // ---------------------------------------------------------------------------------------------------
@@ -854,7 +1010,10 @@ endmodule
 module pcie4_ref_ep #(
   parameter int AXI_W = 64,
   parameter     ALIGN = "DWORD",          // CQ/CC data alignment: "DWORD" or "ADDRESS" (RQ/RC are always Dword-aligned)
-  parameter bit USE_SEQ_NUM = 1'b0        // wait for pcie_rq_seq_num echo before raising the MSI
+  parameter bit USE_SEQ_NUM = 1'b0,       // wait for pcie_rq_seq_num echo before raising the MSI
+  parameter bit CQ_STRADDLE = 1'b0,       // CQ input straddle (512 bits only): up to 2 TLPs per beat, tlast/tkeep ignored
+  parameter bit RC_STRADDLE = 1'b0,       // RC input straddle (256: 2 TLPs, 512: up to 4); ignored at 64/128
+  parameter bit RC_4TLP     = 1'b0        // RC 512 4-TLP mode (the decode is the same as the 2-TLP mode; informational)
 ) (
   input  logic                 user_clk,
   input  logic                 user_reset,
@@ -932,7 +1091,10 @@ module pcie4_ref_ep #(
   localparam int  W    = AXI_W;
   localparam int  DPB  = W / 32;
   localparam bit  W512 = (W == 512);
-  // Supported: 64, 128, 256, 512 (512 is Dword-aligned, straddle off only).
+  // Supported: 64, 128, 256, 512 (512 is Dword-aligned). Straddle: CQ at 512, RC at 256/512 (inputs only; CC/RQ outputs are
+  // never straddled: one TLP per beat, every straddle tuser field driven for that single TLP).
+  localparam bit  CQ_ST = CQ_STRADDLE && W512;
+  localparam bit  RC_ST = RC_STRADDLE && (W == 256 || W == 512);
   // GAP: address-aligned mode at 512 needs the 128-bit sub-beat rule of PG213 3.1; not implemented, so ALIGN is
   // forced to Dword-aligned when AXI_W == 512 (README).
   localparam bit  ADDR_ALIGN = ((ALIGN == "ADDRESS") || (ALIGN == "ADDRESS_ALIGNED")) && !W512;
@@ -1020,15 +1182,27 @@ module pcie4_ref_ep #(
   logic [3:0]  cq_o_fbe, cq_o_lbe, cq_poff;
   logic        cq_o_disc;
 
-  ep_rx_deser #(.W(W), .ND(4), .ADDR_ALIGN(ADDR_ALIGN)) u_cq (
-    .clk(user_clk), .rst(rst),
-    .s_tdata(m_axis_cq_tdata), .s_tkeep(m_axis_cq_tkeep), .s_tlast(m_axis_cq_tlast),
-    .s_tvalid(m_axis_cq_tvalid), .s_tready(m_axis_cq_tready),
-    .s_fbe(cq_fbe), .s_lbe(cq_lbe), .s_disc(cq_disc), .poff(cq_poff),
-    .o_valid(cq_o_valid), .o_ready(cq_o_ready), .o_pay(cq_o_pay), .o_idx(cq_o_idx), .o_data(cq_o_data),
-    .o_done(cq_o_done), .o_done_ready(cq_o_done_ready),
-    .o_fbe(cq_o_fbe), .o_lbe(cq_o_lbe), .o_disc(cq_o_disc)
-  );
+  generate
+    if (CQ_ST) begin : g_cq_st
+      ep_rx_strad #(.W(W), .ND(4), .MODE(0), .TUW(183)) u_cq (
+        .clk(user_clk), .rst(rst),
+        .s_tdata(m_axis_cq_tdata), .s_tuser(m_axis_cq_tuser), .s_tvalid(m_axis_cq_tvalid), .s_tready(m_axis_cq_tready),
+        .o_valid(cq_o_valid), .o_ready(cq_o_ready), .o_pay(cq_o_pay), .o_idx(cq_o_idx), .o_data(cq_o_data),
+        .o_done(cq_o_done), .o_done_ready(cq_o_done_ready),
+        .o_fbe(cq_o_fbe), .o_lbe(cq_o_lbe), .o_disc(cq_o_disc)
+      );
+    end else begin : g_cq_ns
+      ep_rx_deser #(.W(W), .ND(4), .ADDR_ALIGN(ADDR_ALIGN)) u_cq (
+        .clk(user_clk), .rst(rst),
+        .s_tdata(m_axis_cq_tdata), .s_tkeep(m_axis_cq_tkeep), .s_tlast(m_axis_cq_tlast),
+        .s_tvalid(m_axis_cq_tvalid), .s_tready(m_axis_cq_tready),
+        .s_fbe(cq_fbe), .s_lbe(cq_lbe), .s_disc(cq_disc), .poff(cq_poff),
+        .o_valid(cq_o_valid), .o_ready(cq_o_ready), .o_pay(cq_o_pay), .o_idx(cq_o_idx), .o_data(cq_o_data),
+        .o_done(cq_o_done), .o_done_ready(cq_o_done_ready),
+        .o_fbe(cq_o_fbe), .o_lbe(cq_o_lbe), .o_disc(cq_o_disc)
+      );
+    end
+  endgenerate
 
   // ---------------- PIO + CC ----------------
   logic         reg_we;
@@ -1102,15 +1276,27 @@ module pcie4_ref_ep #(
   logic [31:0] rc_o_data;
   logic [3:0]  rc_o_fbe_unused, rc_o_lbe_unused;
 
-  ep_rx_deser #(.W(W), .ND(3), .ADDR_ALIGN(1'b0)) u_rc (
-    .clk(user_clk), .rst(rst),
-    .s_tdata(m_axis_rc_tdata), .s_tkeep(m_axis_rc_tkeep), .s_tlast(m_axis_rc_tlast),
-    .s_tvalid(m_axis_rc_tvalid), .s_tready(m_axis_rc_tready),
-    .s_fbe(4'h0), .s_lbe(4'h0), .s_disc(rc_disc), .poff(4'h0),
-    .o_valid(rc_o_valid), .o_ready(rc_o_ready), .o_pay(rc_o_pay), .o_idx(rc_o_idx), .o_data(rc_o_data),
-    .o_done(rc_o_done), .o_done_ready(rc_o_done_ready),
-    .o_fbe(rc_o_fbe_unused), .o_lbe(rc_o_lbe_unused), .o_disc(rc_o_disc)
-  );
+  generate
+    if (RC_ST) begin : g_rc_st
+      ep_rx_strad #(.W(W), .ND(3), .MODE(W512 ? 2 : 1), .TUW(W512 ? 161 : 75)) u_rc (
+        .clk(user_clk), .rst(rst),
+        .s_tdata(m_axis_rc_tdata), .s_tuser(m_axis_rc_tuser), .s_tvalid(m_axis_rc_tvalid), .s_tready(m_axis_rc_tready),
+        .o_valid(rc_o_valid), .o_ready(rc_o_ready), .o_pay(rc_o_pay), .o_idx(rc_o_idx), .o_data(rc_o_data),
+        .o_done(rc_o_done), .o_done_ready(rc_o_done_ready),
+        .o_fbe(rc_o_fbe_unused), .o_lbe(rc_o_lbe_unused), .o_disc(rc_o_disc)
+      );
+    end else begin : g_rc_ns
+      ep_rx_deser #(.W(W), .ND(3), .ADDR_ALIGN(1'b0)) u_rc (
+        .clk(user_clk), .rst(rst),
+        .s_tdata(m_axis_rc_tdata), .s_tkeep(m_axis_rc_tkeep), .s_tlast(m_axis_rc_tlast),
+        .s_tvalid(m_axis_rc_tvalid), .s_tready(m_axis_rc_tready),
+        .s_fbe(4'h0), .s_lbe(4'h0), .s_disc(rc_disc), .poff(4'h0),
+        .o_valid(rc_o_valid), .o_ready(rc_o_ready), .o_pay(rc_o_pay), .o_idx(rc_o_idx), .o_data(rc_o_data),
+        .o_done(rc_o_done), .o_done_ready(rc_o_done_ready),
+        .o_fbe(rc_o_fbe_unused), .o_lbe(rc_o_lbe_unused), .o_disc(rc_o_disc)
+      );
+    end
+  endgenerate
 
   logic         rq_start, rq_busy, rq_done;
   logic [127:0] rq_hdr;
@@ -1190,5 +1376,5 @@ module pcie4_ref_ep #(
   assign unused_ok = &{1'b0, user_lnk_up, pcie_rq_tag0, pcie_rq_tag1, pcie_rq_tag_av, pcie_rq_tag_vld0, pcie_rq_tag_vld1,
                        pcie_tfc_nph_av, pcie_tfc_npd_av, pcie_cq_np_req_count, cfg_interrupt_msi_enable,
                        cfg_interrupt_msi_mmenable, cfg_interrupt_msi_mask_update, cfg_interrupt_msi_data,
-                       cc_busy};
+                       cc_busy, RC_4TLP};
 endmodule

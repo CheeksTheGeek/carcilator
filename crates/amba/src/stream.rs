@@ -286,6 +286,44 @@ impl StreamChecker {
     }
 }
 
+/// A reproducible random packet set for `cfg`: the same `(cfg, seed, n, sparse)` always gives the same packets, so a sink in another
+/// simulator instance can regenerate exactly what a source sends. `sparse` mixes position and null bytes in (where the interface
+/// can express them); without TKEEP every packet is a whole number of transfers (a short transfer would need null bytes).
+pub fn random_packets(cfg: &StreamCfg, seed: u64, n: usize, sparse: bool) -> Vec<Packet> {
+    let mut rng = Rng::new(seed);
+    (0..n)
+        .map(|_| {
+            let len = 1 + rng.below(4 * cfg.data_bytes as u64 + 3) as usize;
+            let id = rng.below(1 << cfg.id_bits.min(2)) as u32;
+            let dest = rng.below(1 << cfg.dest_bits.min(2)) as u32;
+            let mut elems: Vec<Elem> = Vec::new();
+            for _ in 0..len {
+                let kind = if !sparse {
+                    Kind::Data
+                } else {
+                    match rng.below(10) {
+                        0 | 1 if cfg.has_strb => Kind::Position,
+                        2 | 3 if cfg.has_keep => Kind::Null,
+                        _ => Kind::Data,
+                    }
+                };
+                elems.push(Elem { kind, val: rng.next_u64() as u8, user: rng.next_u64() as u8 });
+            }
+            if !cfg.has_keep {
+                elems.iter_mut().for_each(|e| e.kind = if cfg.has_strb && e.kind == Kind::Position { Kind::Position } else { Kind::Data });
+                let whole = elems.len().div_ceil(cfg.data_bytes) * cfg.data_bytes;
+                while elems.len() < whole {
+                    elems.push(Elem { kind: Kind::Data, val: rng.next_u64() as u8, user: 0 });
+                }
+            }
+            if cfg.continuous {
+                elems.iter_mut().for_each(|e| e.kind = Kind::Data);
+            }
+            Packet { id, dest, elems }
+        })
+        .collect()
+}
+
 // ---- source
 
 struct Stream {

@@ -108,7 +108,6 @@ impl LiteManager {
                 && self.rng.pct(self.valid_pct)
             {
                 self.sig.aw = self.req(a);
-                self.next_id -= 0;
                 self.sig.awvalid = true;
             } else {
                 self.sig.awvalid = false;
@@ -136,6 +135,94 @@ impl LiteManager {
         }
         self.sig.bready = self.rng.pct(self.ready_pct);
         self.sig.rready = self.rng.pct(self.ready_pct);
+    }
+}
+
+/// A self-checking Lite test: phase 1 writes registers with random byte strobes (including read-only registers and addresses past the
+/// block); phase 2 reads every register back. Expected results come from a shadow of the register block described by
+/// (`base`, `n_regs`, `ro_regs`): writes answer OKAY / SLVERR (read-only) / DECERR (outside), reads return the shadow (or DECERR).
+pub struct LiteDriver {
+    pub mgr: LiteManager,
+    bus: usize,
+    base: u64,
+    n_regs: usize,
+    expect_w: Vec<LiteResult>,
+    expect_r: Vec<LiteResult>,
+    phase: u8,
+}
+
+impl LiteDriver {
+    pub fn new(cfg: Cfg, seed: u64, base: u64, n_regs: usize, ro_regs: usize, writes: usize) -> Self {
+        let bus = cfg.data_bytes;
+        let mut mgr = LiteManager::new(cfg.clone(), seed);
+        let mut rng = Rng::new(seed ^ 0xA5A5);
+        let mut shadow = vec![vec![0u8; bus]; n_regs];
+        let mut expect_w = Vec::new();
+        for round in 0..writes {
+            let i = round % (n_regs + 2);
+            let addr = base + (i * bus) as u64;
+            let data: Vec<u8> = (0..bus).map(|_| rng.next_u64() as u8).collect();
+            let strb = if rng.pct(50) { cfg.strb_mask() } else { u128::from(rng.next_u64()) & cfg.strb_mask() };
+            mgr.push(LiteOp::Write { addr, data: data.clone(), strb });
+            let resp = if i >= n_regs {
+                DECERR
+            } else if i < ro_regs {
+                SLVERR
+            } else {
+                for l in 0..bus {
+                    if strb >> l & 1 != 0 {
+                        shadow[i][l] = data[l];
+                    }
+                }
+                OKAY
+            };
+            expect_w.push(LiteResult::Write { addr, resp });
+        }
+        let expect_r = (0..n_regs + 2)
+            .map(|i| {
+                let addr = base + (i * bus) as u64;
+                if i >= n_regs { LiteResult::Read { addr, data: vec![0; bus], resp: DECERR } } else { LiteResult::Read { addr, data: shadow[i].clone(), resp: OKAY } }
+            })
+            .collect();
+        LiteDriver { mgr, bus, base, n_regs, expect_w, expect_r, phase: 0 }
+    }
+
+    pub fn clock(&mut self, reset_n: bool, s: &SubSig) {
+        self.mgr.clock(reset_n, s);
+        // reads and writes are unordered: read back only after every write has completed
+        if reset_n && self.phase == 0 && self.mgr.done() {
+            self.phase = 1;
+            for i in 0..self.n_regs + 2 {
+                self.mgr.push(LiteOp::Read { addr: self.base + (i * self.bus) as u64 });
+            }
+        } else if reset_n && self.phase == 1 && self.mgr.done() {
+            self.phase = 2;
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        self.phase == 2
+    }
+
+    /// Scoreboard failures (empty = every response and read-back matched; writes and reads each complete in order).
+    pub fn errors(&self) -> Vec<String> {
+        let mut e = Vec::new();
+        let w: Vec<_> = self.mgr.results.iter().filter(|r| matches!(r, LiteResult::Write { .. })).collect();
+        let r: Vec<_> = self.mgr.results.iter().filter(|r| matches!(r, LiteResult::Read { .. })).collect();
+        if w.len() != self.expect_w.len() || r.len() != self.expect_r.len() {
+            e.push(format!("{} writes / {} reads completed, expected {} / {}", w.len(), r.len(), self.expect_w.len(), self.expect_r.len()));
+        }
+        for (g, x) in w.iter().zip(&self.expect_w) {
+            if *g != x {
+                e.push(format!("write: {g:?} expected {x:?}"));
+            }
+        }
+        for (g, x) in r.iter().zip(&self.expect_r) {
+            if *g != x {
+                e.push(format!("read: {g:?} expected {x:?}"));
+            }
+        }
+        e
     }
 }
 

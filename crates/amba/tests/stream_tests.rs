@@ -8,40 +8,7 @@ use amba::stream::*;
 use amba::*;
 
 fn packets(cfg: &StreamCfg, seed: u64, n: usize, sparse: bool) -> Vec<Packet> {
-    let mut rng = Rng::new(seed);
-    (0..n)
-        .map(|_| {
-            let len = 1 + rng.below(4 * cfg.data_bytes as u64 + 3) as usize;
-            let id = rng.below(1 << cfg.id_bits.min(2)) as u32;
-            let dest = rng.below(1 << cfg.dest_bits.min(2)) as u32;
-            let mut elems: Vec<Elem> = Vec::new();
-            for _ in 0..len {
-                let kind = if !sparse {
-                    Kind::Data
-                } else {
-                    match rng.below(10) {
-                        0 | 1 if cfg.has_strb => Kind::Position,
-                        2 | 3 if cfg.has_keep => Kind::Null,
-                        _ => Kind::Data,
-                    }
-                };
-                elems.push(Elem { kind, val: rng.next_u64() as u8, user: rng.next_u64() as u8 });
-            }
-            // without TKEEP/TSTRB the source cannot express nulls/positions; the packet must end in a data byte or be all data
-            if !cfg.has_keep {
-                // no TKEEP: every byte of every transfer is a data or position byte, so packets are whole transfers
-                elems.iter_mut().for_each(|e| e.kind = if cfg.has_strb && e.kind == Kind::Position { Kind::Position } else { Kind::Data });
-                let whole = elems.len().div_ceil(cfg.data_bytes) * cfg.data_bytes;
-                while elems.len() < whole {
-                    elems.push(Elem { kind: Kind::Data, val: rng.next_u64() as u8, user: 0 });
-                }
-            }
-            if cfg.continuous {
-                elems.iter_mut().for_each(|e| e.kind = Kind::Data);
-            }
-            Packet { id, dest, elems }
-        })
-        .collect()
+    random_packets(cfg, seed, n, sparse)
 }
 
 fn run(cfg: StreamCfg, seed: u64, n: usize, sparse: bool, vp: u32, rp: u32) -> StreamPair {
@@ -410,5 +377,40 @@ fn axi5_lite_registers_any_width_and_ids() {
         let mut cfg = Cfg::new(Proto::Axi5Lite, bus);
         cfg.id_bits = 4;
         lite_run(cfg, 40 + bus as u64, 70, 60, 4);
+    }
+}
+
+#[test]
+fn lite_driver_against_register_block() {
+    for (proto, bus) in [(Proto::Axi4Lite, 4usize), (Proto::Axi4Lite, 8), (Proto::Axi5Lite, 16)] {
+        let mut cfg = Cfg::new(proto, bus);
+        if proto == Proto::Axi5Lite {
+            cfg.id_bits = 3;
+        }
+        let mut drv = LiteDriver::new(cfg.clone(), 17, 0x100, 16, 3, 60);
+        drv.mgr.valid_pct = 60;
+        drv.mgr.ready_pct = 50;
+        let mut regs = LiteRegs::new(cfg.clone(), 0x100, 16, 5);
+        regs.ro_regs = 3;
+        regs.ready_pct = 70;
+        let mut ck = amba::check::Checker::new(cfg);
+        for _ in 0..3 {
+            ck.sample(false, &drv.mgr.sig, &regs.sig, &Xf::default());
+            drv.clock(false, &regs.sig);
+            regs.clock(false, &MgrSig::default());
+        }
+        for _ in 0..50_000 {
+            let (m, s) = (drv.mgr.sig.clone(), regs.sig.clone());
+            ck.sample(true, &m, &s, &Xf::default());
+            drv.clock(true, &s);
+            regs.clock(true, &m);
+            if drv.done() {
+                break;
+            }
+        }
+        ck.finish();
+        assert!(drv.done());
+        assert!(ck.violations.is_empty(), "{:?}", ck.violations.first().map(|v| v.to_string()));
+        assert!(drv.errors().is_empty(), "{:?}", drv.errors());
     }
 }

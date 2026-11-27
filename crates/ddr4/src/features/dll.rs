@@ -146,6 +146,20 @@ impl Feature for Dll {
                     self.check_clock = true;
                 }
             }
+            Command::Rd { .. } if ctx.mr.written[1] && !ctx.mr.dll_enable() => {
+                if ctx.mr.cl() != Some(10) || ctx.mr.cwl() != Some(9) {
+                    ctx.report(
+                        Rule::dll_off,
+                        Some(cmd.abbr()),
+                        cmd.bank(),
+                        format!(
+                            "read in DLL-off mode with CL = {:?}, CWL = {:?}: only CL = 10 with CWL = 9 is supported (§4.5)",
+                            ctx.mr.cl(),
+                            ctx.mr.cwl()
+                        ),
+                    );
+                }
+            }
             Command::Rd { .. } if self.needs_reset && ctx.mr.dll_enable() => {
                 ctx.report(
                     Rule::tDLLK,

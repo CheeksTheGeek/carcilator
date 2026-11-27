@@ -1621,7 +1621,9 @@ impl Device {
                 }
                 _ => false,
             };
-            if is_read {
+            // In DLL-off mode no command needs a locked DLL: reads wait tXS like the other commands.
+            let dll_off = self.mr.written[1] && !self.mr.dll_enable();
+            if is_read && !dll_off {
                 if since < txsdll {
                     self.report(
                         Rule::tXSDLL,
@@ -2307,9 +2309,10 @@ impl Device {
         // DLL-off mode (MR1 A0 = 0): only CL = 10 with CWL = 9 is supported, at any clock up to tCK(DLL_OFF)
         // (§4.5), so the speed-bin tables do not apply.
         let dll_off = self.mr.written[1] && !self.mr.dll_enable();
-        if dll_off && m <= 2 {
-            if m != 2
-                && self.mr.written[0]
+        // (The DLL-disable MRS itself may precede the CL/CWL update: §4.4.2 step 8 updates them after SRX; the
+        // DLL feature checks CL/CWL again at the first read.)
+        if dll_off && (m == 0 || m == 2) {
+            if m == 0
                 && let Some(cl) = self.mr.cl()
                 && cl != 10
             {
@@ -2318,8 +2321,7 @@ impl Device {
                     format!("DLL-off mode supports only CL = 10 (programmed CL {cl}, §4.5)"),
                 ));
             }
-            if m != 0
-                && self.mr.written[2]
+            if m == 2
                 && let Some(cwl) = self.mr.cwl()
                 && cwl != 9
             {

@@ -37,7 +37,9 @@ for m in $MODES; do
   env "${env_[@]}" "$HERE/tools/guest/run_rtl_drv_test.sh" "$W" > "$out" 2>&1
   rc=$?
   echo "[$m] exit $rc: $(grep -a '^GUEST:' "$out" | head -1)"
-  grep -a 'serving\|^    PCIE4: PASS\|^    PCIE4: FAIL\|^    CHK-TL' "$out" | sed 's/^/    /' | cut -c1-260
+  # (the serving line carries what arrived before the link was up; keep that part, not the BAR list)
+  grep -a 'serving\|function-level reset done\|^    PCIE4: PASS\|^    PCIE4: FAIL\|^    CHK-TL' "$out" |
+    sed -e 's/(bound at time 0; .*\]);//' -e 's/^/    /' | cut -c1-260
   [ $rc -eq 0 ] || fail=1
 done
 exit $fail

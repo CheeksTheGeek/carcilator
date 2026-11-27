@@ -87,8 +87,11 @@ so `dma_read`/`dma_write` go through the mmap path. The guest driver result: `GU
 ## MSI-X and INTx with QEMU 11.0.0 (`tools/guest/run_rtl_drv_matrix.sh`, modes `msix`, `intx`)
 
 * MSI-X: `GET_IRQ_INFO` index 2 reports the table size (`Config::with_irq_count(Msix, n)`). QEMU's vfio-pci keeps the guest's MSI-X
-  table in QEMU (the table region never reaches the device) and sends only `DEVICE_SET_IRQS` index 2 with the vector eventfds when
-  the guest enables MSI-X (and fewer/`-1` fds for unused vectors). The server therefore cannot learn the message addresses: a
+  table in QEMU (the table region never reaches the device) and sends only `DEVICE_SET_IRQS` for index 2 when the guest enables
+  MSI-X. Observed with the guest driver at `msix=1` (4 vectors): `index 0, count 0, DATA_NONE|TRIGGER` (INTx off), then
+  `index 2, start 0, count 1, DATA_EVENTFD|TRIGGER` with **no fd** (MSI-X mode on, no vector armed), then one command per vector
+  (`start` 0..3, `count 1`, one eventfd each). QEMU also arms INTx (`index 0` with an eventfd) and sends `DEVICE_RESET` at realize.
+  The server therefore cannot learn the message addresses: a
   device that models the real table (the pcie4-carc bridge) writes its own table with a message per vector, as the host kernel
   does for a vfio device, and maps the memory write it sees back to `trigger(Msix, vector)`.
 * INTx: index 0, one vector. The device signals the eventfd when it asserts the line; the client masks the line then and unmasks

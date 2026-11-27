@@ -89,16 +89,20 @@ pub enum BankState {
     Idle,
     /// ACT registered, tRCD not yet elapsed.
     Activating,
-    /// Row open.
+    /// Row open, no burst in progress.
     Active,
+    /// Row open, a read burst of this bank is in progress (command to last data beat).
+    Reading,
+    /// Row open, a write burst of this bank is in progress (command to the end of its data).
+    Writing,
     /// RDA/WRA registered: the internal precharge has not begun yet.
     AutoPrecharge,
     /// Precharge begun, tRP not yet elapsed.
     Precharging,
 }
 
-/// State of the rank (JESD79-4C §3.1 Figure 6; feature states such as MPR, write leveling, MPSM are reported by the
-/// feature modules on top).
+/// State of the rank (JESD79-4C §3.1 Figure 6). MPR and write-leveling modes are reported from the mode registers;
+/// their behaviour (and MPSM, PDA, ...) is implemented by the feature modules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RankState {
     /// Before the first RESET_n assertion.
@@ -113,6 +117,10 @@ pub enum RankState {
     Idle,
     /// At least one bank open, activating, or precharging.
     BanksActive,
+    /// MR3 A2 = 1: MPR access mode (§4.10).
+    Mpr,
+    /// MR1 A7 = 1: write leveling (§4.7).
+    WriteLeveling,
     /// REF in progress (tRFC).
     Refreshing,
     /// ZQCL/ZQCS in progress.
@@ -139,6 +147,9 @@ struct Bank {
     /// (first half-cycle, beats) of the last read burst (made X when a PRE violates tRTP).
     last_read_h: Option<(u64, u32)>,
     tras_max_reported: bool,
+    /// Cycle the last read / write burst of this bank ends on the bus.
+    rd_busy_until: u64,
+    wr_busy_until: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,6 +454,10 @@ impl Device {
                 .is_some_and(|a| now < a + self.tm.core.trcd.nck as u64)
             {
                 BankState::Activating
+            } else if now < b.rd_busy_until {
+                BankState::Reading
+            } else if now < b.wr_busy_until {
+                BankState::Writing
             } else {
                 BankState::Active
             }
@@ -469,7 +484,11 @@ impl Device {
             Rank::PowerDown { active: false, .. } => RankState::PrechargePowerDown,
             Rank::SelfRefresh { .. } => RankState::SelfRefresh,
             Rank::Active => {
-                if self.cyc < self.ref_until {
+                if self.mr.mpr() {
+                    RankState::Mpr
+                } else if self.mr.write_leveling() {
+                    RankState::WriteLeveling
+                } else if self.cyc < self.ref_until {
                     RankState::Refreshing
                 } else if self.zq.is_some_and(|(u, _)| self.cyc < u) {
                     RankState::ZqCalibration
@@ -1799,6 +1818,7 @@ impl Device {
         self.run_features(|f, ctx| f.on_read_burst(ctx, &mut rb));
         self.schedule_read(&rb);
         self.banks[i].last_read_h = Some((rb.start_half, rb.dq.len() as u32));
+        self.banks[i].rd_busy_until = now + rl as u64 + (rb.dq.len() as u64).div_ceil(2);
         self.bus_busy_until = self
             .bus_busy_until
             .max(now + rl as u64 + nbeats as u64 / 2 + 1);
@@ -1932,6 +1952,7 @@ impl Device {
         self.last_wr_bg[bg as usize] = Some(now);
         let b = &mut self.banks[i];
         b.last_wr_end = Some(end);
+        b.wr_busy_until = end;
         b.last_wr = Some((row, col, bc4));
         if ap && open {
             let core = self.tm.core;

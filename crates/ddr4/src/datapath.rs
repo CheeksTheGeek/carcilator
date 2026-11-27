@@ -44,7 +44,7 @@ pub struct WriteBurst {
     pub ba: u32,
     pub row: u32,
     pub col: u32,
-    /// Beats expected (8 = BL8, 4 = BC4; a feature may extend it, e.g. CRC).
+    /// Beats expected (8 = BL8, 4 = BC4; a feature may change it in `Feature::on_write_command`, e.g. CRC).
     pub nbeats: u32,
     /// MR0 BC4 fixed (internal write 2 clocks after WL instead of 4).
     pub bc4_fixed: bool,

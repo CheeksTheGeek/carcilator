@@ -9,9 +9,10 @@
 //! 2. [`Feature::on_command`]: the decoded command, after the core's legality/timing checks and before the core
 //!    executes it (MPR reads/writes, PDA-qualified MRS, write-leveling DQS sampling, ...).
 //! 3. [`Feature::on_mrs`]: after a mode register changed.
-//! 4. [`Feature::on_read_burst`] / [`Feature::on_write_burst`]: the burst descriptors (MPR data, CRC beats,
-//!    PDA lane masks).
-//! 5. [`Feature::on_edge`] every CK crossing and [`Feature::drive`] to compose ALERT_n, TDQS, write-leveling
+//! 4. [`Feature::on_read_burst`] / [`Feature::on_write_command`] (burst created, resizable) /
+//!    [`Feature::on_write_burst`] (captured, before commit): the burst descriptors (MPR data, CRC beats, PDA lane masks).
+//! 5. [`Feature::on_dqs_edge`]: every input DQS crossing (write leveling, PDA).
+//! 6. [`Feature::on_edge`] every CK crossing and [`Feature::drive`] to compose ALERT_n, TDQS, write-leveling
 //!    feedback on DQ, MPR training patterns.
 
 use crate::command::{CaFrame, Command};
@@ -91,6 +92,13 @@ pub trait Feature: FeatureClone + Send {
     }
     fn on_mrs(&mut self, _ctx: &mut Ctx, _mr: u32, _old: u32, _new: u32) {}
     fn on_read_burst(&mut self, _ctx: &mut Ctx, _burst: &mut ReadBurst) {}
+    /// A write command was registered and its burst created, before any DQS edge: a feature may change `nbeats`
+    /// (write CRC: 10 UI for BL8, CRC after BC4) or flag the burst; the core resizes the capture and the
+    /// finalize time accordingly.
+    fn on_write_command(&mut self, _ctx: &mut Ctx, _burst: &mut WriteBurst) {}
+    /// A DQS crossing on strobe `lane` while the device is not driving DQS (after the core captured any write beat):
+    /// write leveling samples CK here, PDA qualifies DQ0. `drive` runs right after.
+    fn on_dqs_edge(&mut self, _ctx: &mut Ctx, _lane: usize, _rising: bool) {}
     fn on_write_burst(&mut self, _ctx: &mut Ctx, _burst: &mut WriteBurst) -> WriteAction {
         WriteAction::Commit
     }

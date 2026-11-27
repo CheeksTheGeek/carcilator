@@ -1939,6 +1939,12 @@ impl Device {
             strobe_bad: false,
             duplicate: false,
         };
+        let mut w = w;
+        self.run_features(|f, ctx| f.on_write_command(ctx, &mut w));
+        let n = w.nbeats as usize;
+        for lane in w.beats.iter_mut() {
+            lane.resize(n, None);
+        }
         let end = w.internal_end_cycle();
         self.bus_busy_until = self.bus_busy_until.max(w.finalize_cycle());
         self.writes.push(w);
@@ -2564,6 +2570,14 @@ impl Device {
     }
 
     fn dqs_edge(&mut self, l: usize, rising: bool) {
+        self.capture_dqs(l, rising);
+        if !self.features.is_empty() {
+            self.run_features(|f, ctx| f.on_dqs_edge(ctx, l, rising));
+            self.drive_features();
+        }
+    }
+
+    fn capture_dqs(&mut self, l: usize, rising: bool) {
         let t = self.t;
         let tck = self.tck();
         self.lanes[l].last_edge_t = Some(t);

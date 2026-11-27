@@ -194,6 +194,54 @@ fn feature_hooks() {
     assert_eq!(snap.cycle(), h.dev.cycle());
 }
 
+/// A CRC-like feature: write bursts to column 32 carry 10 UI; the core must capture beats 8 and 9.
+#[derive(Clone, Default)]
+struct Crc10 {
+    seen: Vec<Vec<u32>>,
+    dqs_edges: u64,
+}
+
+impl Feature for Crc10 {
+    fn name(&self) -> &'static str {
+        "crc10"
+    }
+    fn on_write_command(&mut self, _ctx: &mut Ctx, b: &mut WriteBurst) {
+        if b.col == 32 {
+            b.nbeats = 10;
+        }
+    }
+    fn on_dqs_edge(&mut self, _ctx: &mut Ctx, _lane: usize, _rising: bool) {
+        self.dqs_edges += 1;
+    }
+    fn on_write_burst(&mut self, ctx: &mut Ctx, b: &mut WriteBurst) -> WriteAction {
+        let beats: Vec<u32> = b.beats[0].iter().map(|x| x.map_or(u32::MAX, |x| x.dq.val)).collect();
+        self.seen.push(beats.clone());
+        if b.col == 32 && beats[8..] != [0xc8, 0xc9] {
+            ctx.report(Rule::tCRC_ALERT, None, None, format!("CRC beats not captured: {beats:?}"));
+        }
+        if b.col == 32 { WriteAction::Drop } else { WriteAction::Commit }
+    }
+    fn drive(&mut self, _ctx: &mut Ctx, out: &mut PinsOut) {
+        // Visible proof that drive ran after DQS edges.
+        out.alert_oe = self.dqs_edges > 0;
+    }
+}
+
+#[test]
+fn feature_extends_a_write_burst() {
+    let mut h = Harness::new(cfg(CheckMode::Report));
+    h.dev.add_feature(Box::new(Crc10::default()));
+    h.init(&MrSetup::default());
+    let tm = h.dev.timings().clone();
+    let a = h.tick(Cmd::Act { bg: 0, ba: 0, row: 0 });
+    h.until(a + tm.core.trcd.nck as u64);
+    let data: Vec<u32> = (0..10).map(|i| 0xc0 + i).collect();
+    h.write(Cmd::Wr { bg: 0, ba: 0, col: 32, ap: false, bc4: Some(false) }, &data, &WriteOpts::default());
+    h.des(40);
+    h.assert_clean();
+    assert!(h.dev.outputs().alert_oe, "on_dqs_edge/drive ran");
+}
+
 #[test]
 fn bank_and_rank_states() {
     let mut h = Harness::new(cfg(CheckMode::Report));

@@ -3,7 +3,7 @@
 
 use pcie4_axis::bits::get_bits;
 use pcie4_axis::{
-    Alignment, AxiConfig, Beat, CcItem, CcPacker, CcUnpacker, CqItem, CqPacker, CqUnpacker, Error, RcItem, RcPacker,
+    Alignment, AxiConfig, Beat, CcItem, CcPacker, CcUnpacker, CqItem, CqPacker, CqUnpacker, Error, Interface, RcItem, RcPacker,
     RcUnpacker, RqItem, RqPacker, RqUnpacker, Tph, Width,
 };
 
@@ -21,7 +21,7 @@ impl Rng {
 }
 
 fn cfg(w: Width, a: Alignment, parity: bool) -> AxiConfig {
-    AxiConfig { width: w, align: a, straddle: false, parity }
+    AxiConfig { width: w, align: a, straddle: false, straddle_tlps: 2, parity }
 }
 
 fn dw(b: &Beat, j: usize) -> u32 {
@@ -329,12 +329,28 @@ fn rc_w128_byte_enables_zero_length_read_and_offset() {
 }
 
 #[test]
-fn straddle_is_a_clear_error() {
-    let c = AxiConfig { width: Width::W512, align: Alignment::DwordAligned, straddle: true, parity: false };
-    assert!(matches!(CqPacker::new(c), Err(Error::StraddleUnsupported(_))));
-    assert!(matches!(RcUnpacker::new(c), Err(Error::StraddleUnsupported(_))));
-    assert!(matches!(CcUnpacker::new(c), Err(Error::StraddleUnsupported(_))));
-    assert!(matches!(RqUnpacker::new(c), Err(Error::StraddleUnsupported(_))));
+fn straddle_where_pg213_has_no_form_is_a_clear_error() {
+    let st = |w, a, n| AxiConfig { width: w, align: a, straddle: true, straddle_tlps: n, parity: false };
+    // No straddle form: CQ/CC/RQ below 512 bits, RC below 256 bits.
+    for w in [Width::W64, Width::W128, Width::W256] {
+        let c = st(w, Alignment::DwordAligned, 2);
+        assert!(matches!(CqPacker::new(c), Err(Error::StraddleUnsupported(Interface::Cq))));
+        assert!(matches!(CcUnpacker::new(c), Err(Error::StraddleUnsupported(Interface::Cc))));
+        assert!(matches!(RqUnpacker::new(c), Err(Error::StraddleUnsupported(Interface::Rq))));
+    }
+    for w in [Width::W64, Width::W128] {
+        assert!(matches!(RcUnpacker::new(st(w, Alignment::DwordAligned, 2)), Err(Error::StraddleUnsupported(Interface::Rc))));
+    }
+    // Address-aligned with straddle (S1) and a bad TLP count (S3).
+    assert!(matches!(CqPacker::new(st(Width::W512, Alignment::AddressAligned, 2)), Err(Error::BadField(_))));
+    assert!(matches!(RcPacker::new(st(Width::W256, Alignment::AddressAligned, 2)), Err(Error::BadField(_))));
+    assert!(matches!(CqPacker::new(st(Width::W512, Alignment::DwordAligned, 4)), Err(Error::BadField(_))));
+    assert!(matches!(RcPacker::new(st(Width::W256, Alignment::DwordAligned, 4)), Err(Error::BadField(_))));
+    assert!(matches!(RcPacker::new(st(Width::W512, Alignment::DwordAligned, 3)), Err(Error::BadField(_))));
+    // The supported forms construct.
+    assert!(CqPacker::new(st(Width::W512, Alignment::DwordAligned, 2)).is_ok());
+    assert!(RcPacker::new(st(Width::W256, Alignment::DwordAligned, 2)).is_ok());
+    assert!(RcUnpacker::new(st(Width::W512, Alignment::DwordAligned, 4)).is_ok());
 }
 
 #[test]

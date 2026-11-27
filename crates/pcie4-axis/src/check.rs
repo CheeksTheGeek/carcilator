@@ -13,13 +13,16 @@
 //! fields, parity) run when a beat transfers (`tvalid && tready`); packet rules (descriptor, length, byte enables, limits,
 //! split completions, tags, credits) run when the `tlast` beat transfers. A beat that is never accepted is therefore only
 //! covered by the handshake and X rules. After a per-beat tkeep violation the packet is no longer interpreted (its
-//! packet-level rules are skipped) so one defect is reported once. Non-straddle only (README KNOWN_GAPS 2): the
-//! constructors reject `straddle = true` like the packers do.
+//! packet-level rules are skipped) so one defect is reported once. With `AxiConfig::straddle` an interface has no
+//! packets: a stream deframer (`straddle.rs`, rules S1-S15 of `STRADDLE.md`) cuts TLPs out of the beats using the
+//! `is_sop*`/`is_eop*` markers, the marker rules are the `Straddle*` [`Rule`]s, and the per-packet rules run when each TLP
+//! ends (reported at the beat it ends in).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::bits::{desc_bits, get_bits};
+use crate::straddle::{BadKind, Decoder};
 use crate::tuser::{field, tuser_width};
 use crate::{
     Alignment, AxiConfig, Beat, CcDesc, Error, Interface, RcDesc, RequestType, Width, payload_start, rq_descriptor_tag,
@@ -169,6 +172,37 @@ pub enum Rule {
     /// `pcie_rq_seq_num_vld*` reported a sequence number no outstanding posted RQ request carries (4.4: the core reports the
     /// number of a posted request it has accepted).
     SeqNumUnissued,
+    // ---- straddle (STRADDLE.md)
+    /// Straddle, CQ/RC (core-driven): `tkeep` not all ones or `tlast` set: "tkeep all 1s and tlast 0 (core-driven CQ/RC)"
+    /// (3.4; table 1.2 `m_axis_cq_tlast/tkeep`, 1.5 `m_axis_rc_tlast/tkeep`).
+    StraddleTkeepTlast,
+    /// Straddle: `is_sop` (CQ/CC/RQ: 10 prohibited; RC: other than 0000/0001/0011/0111/1111) or RC 256 `is_sof_1` without
+    /// `is_sof_0` and `is_eof_0[0]` (tables 1.2-1.5; 3.4).
+    StraddleSopEncoding,
+    /// Straddle: a start pointer outside its range: CQ/CC/RQ `is_sop*_ptr` 01/11 reserved and `is_sop1_ptr` = lane 32 only;
+    /// RC `is_sop1_ptr` >= 1, `is_sop2_ptr` >= 2, `is_sop3_ptr` = 3; pointers must ascend (tables 1.2-1.5; 3.4).
+    StraddleSopPointer,
+    /// Straddle: `is_eop` encoding as for [`Rule::StraddleSopEncoding`]; RC 256 `is_eof_1[0]` without `is_eof_0[0]` and
+    /// `is_sof_1` (tables 1.2-1.5; 3.4).
+    StraddleEopEncoding,
+    /// Straddle: an end pointer outside its range: CQ `is_eop1_ptr` 11..15, CC/RQ 10..15, RC 512 `is_eop1/2/3_ptr`
+    /// 6../10../14.., RC 256 `is_eof_1[3:1]` 6 or 7; pointers must ascend (3.4).
+    StraddleEopPointer,
+    /// Straddle: a TLP starts in the upper half (CQ/CC/RQ lane 32; RC 256 lane 16) without a TLP ending in the lower half
+    /// of the same beat: "A TLP starts at lane 32 only if the previous TLP ends in this beat" (3.4).
+    StraddleUpperStart,
+    /// Straddle: the markers are inconsistent with the stream: a TLP starts while the previous one is still open, or an end
+    /// is marked where no TLP is open (3.4 "continuous stream ... boundaries come only from `is_sop*`/`is_eop*`").
+    StraddleOrder,
+    /// Straddle: more TLP starts or ends in a beat than the configured mode allows (2, or 4 at RC 512; 3.4).
+    StraddleCount,
+    /// Straddle `discontinue`: no TLP ends in the beat, or a TLP starts after the terminated one in the same beat, or more
+    /// than one TLP starts in it (3.4 "no new TLP starts in the same beat in which a TLP is terminated by `discontinue`";
+    /// attribution to the last ending TLP is defined here, STRADDLE.md S14).
+    StraddleDiscontinue,
+    /// `pcie_rq_tag_vld0` and `vld1` together although RQ straddle is off: "`vld0`+`vld1` together (straddle only)", without
+    /// straddle "only `tag0` is used" (4.3). (`vld1` alone is [`Rule::TagVld1WithoutVld0`].)
+    TagVld1WithoutStraddle,
     // ---- end of run
     /// [`Checker::finish`] found a packet that never reached its `tlast` beat.
     UnterminatedPacket,
@@ -427,11 +461,20 @@ struct Chan {
     disc: bool,
     bad_framing: bool,
     snap: Snap,
+    /// Straddle: the stream deframer (None without straddle).
+    dec: Option<Decoder>,
+    /// Straddle: ordinal of the current TLP among the starts of its first beat.
+    slot: usize,
+    /// Straddle: sideband snapshot per beat, kept while a TLP started in that beat is open.
+    snaps: BTreeMap<usize, Snap>,
 }
 
 impl Chan {
-    fn new(cfg: AxiConfig, iface: Interface) -> Self {
+    fn new(cfg: AxiConfig, iface: Interface, dec: Option<Decoder>) -> Self {
         Chan {
+            dec,
+            slot: 0,
+            snaps: BTreeMap::new(),
             iface,
             cfg,
             prev: None,
@@ -481,19 +524,22 @@ pub struct Checker {
 }
 
 impl Checker {
-    /// One checker for four interfaces of the same configuration, core-managed tags. Fails on straddle (not implemented).
+    /// One checker for four interfaces of the same configuration, core-managed tags. With straddle the same constraints
+    /// as the packers apply (`Error::StraddleUnsupported` / `Error::BadField`); use [`Checker::with_config`] to enable
+    /// straddle only on the interfaces that have a form of it.
     pub fn new(cfg: AxiConfig) -> Result<Self, Error> {
         Self::with_config(CheckerConfig::uniform(cfg))
     }
 
     pub fn with_config(cfg: CheckerConfig) -> Result<Self, Error> {
+        let mut ch = Vec::new();
         for i in IFACES {
-            if cfg.axi(i).straddle {
-                return Err(Error::StraddleUnsupported(i));
-            }
+            let c = cfg.axi(i);
+            let dec = if c.straddle { Some(Decoder::new(&c, i)?) } else { None };
+            ch.push(Chan::new(c, i, dec));
         }
         Ok(Checker {
-            ch: IFACES.iter().map(|&i| Chan::new(cfg.axi(i), i)).collect(),
+            ch,
             cfg,
             cycle: 0,
             v: Vec::new(),
@@ -521,6 +567,10 @@ impl Checker {
         for c in &mut self.ch {
             c.prev = None;
             c.reset_packet();
+            c.snaps.clear();
+            if let Some(d) = c.dec.as_mut() {
+                d.reset();
+            }
         }
         self.np_credit = 0;
         self.outstanding.clear();
@@ -580,7 +630,7 @@ impl Checker {
         // RQ before RC: a tag released by the final RC beat cannot be reused in the same cycle.
         for i in IFACES {
             let c = self.cfg.axi(i);
-            let mut ch = std::mem::replace(&mut self.ch[idx(i)], Chan::new(c, i));
+            let mut ch = std::mem::replace(&mut self.ch[idx(i)], Chan::new(c, i, None));
             self.channel(&mut ch, s.axis(i), &s.side);
             self.ch[idx(i)] = ch;
         }
@@ -636,6 +686,10 @@ impl Checker {
             if s.tready {
                 // The beat's content is unknown: abandon the packet rather than guess at it.
                 ch.reset_packet();
+                ch.snaps.clear();
+                if let Some(d) = ch.dec.as_mut() {
+                    d.reset();
+                }
             }
             return;
         }
@@ -659,7 +713,99 @@ impl Checker {
     }
 
     /// A beat transfers (`tvalid && tready`).
+    fn snap_of(&self, side: &Sideband) -> Snap {
+        Snap {
+            mps: (!side.has_x.cfg_max_payload && side.cfg_max_payload <= 3).then(|| 128u32 << side.cfg_max_payload),
+            mrr: (!side.has_x.cfg_max_read_req && side.cfg_max_read_req <= 5).then(|| 128u32 << side.cfg_max_read_req),
+            tag_av: (!side.has_x.rq_tag_av).then_some(side.pcie_rq_tag_av),
+            credit: self.np_credit,
+        }
+    }
+
+    /// A beat of a straddle-enabled interface transfers: check the markers, cut TLPs out of the stream, and run the packet
+    /// rules on each TLP that ends in the beat (STRADDLE.md S2-S15).
+    fn transfer_straddle(&mut self, ch: &mut Chan, s: &AxisSample, side: &Sideband) {
+        let (i, w) = (ch.iface, ch.cfg.width);
+        let Some(mut dec) = ch.dec.take() else { return };
+        let (beat, dws) = (dec.beats_in(), w.dws());
+        let full = ((1u64 << dws) - 1) as u32;
+        if matches!(i, Interface::Cq | Interface::Rc) && (s.tkeep != full || s.tlast) {
+            self.report(
+                Rule::StraddleTkeepTlast,
+                i,
+                beat,
+                format!("tkeep {:#x}, tlast {} (want all ones and 0)", s.tkeep, s.tlast),
+            );
+        }
+        ch.snaps.insert(beat, self.snap_of(side));
+        if i == Interface::Rq && fv(i, w, &s.tuser, "addr_offset") != 0 {
+            self.report(Rule::AddrOffsetRange, i, beat, "addr_offset non-zero in Dword-aligned straddle mode".into());
+        }
+        let b = crate::Beat { tdata: s.tdata.clone(), tkeep: s.tkeep, tlast: s.tlast, tuser: s.tuser.clone() };
+        let res = dec.push(&b);
+        // ---- parity (all bytes, except RC bytes that are neither descriptor nor byte_en-valid, as in the packet path)
+        if ch.cfg.parity
+            && let Some(pf) = field(i, w, "parity")
+        {
+            let got = get_bits(&s.tuser, pf.lo, 4 * dws);
+            let be = field(i, w, "byte_en").map_or(0, |f| get_bits(&s.tuser, f.lo, 4 * dws));
+            let dmask = dec.desc_mask();
+            for b in 0..4 * dws {
+                if i == Interface::Rc && (dmask >> (b / 4)) & 1 == 0 && (be >> b) & 1 == 0 {
+                    continue;
+                }
+                let byte = (s.tdata[b / 8] >> (8 * (b % 8))) as u8;
+                if (got >> b) & 1 != u64::from(byte.count_ones().is_multiple_of(2)) {
+                    self.report(Rule::ParityError, i, beat, format!("parity bit for byte {b} of the beat is wrong"));
+                    break;
+                }
+            }
+        }
+        match res {
+            Err(bad) => {
+                let rule = match bad.kind {
+                    BadKind::SopEncoding => Rule::StraddleSopEncoding,
+                    BadKind::SopPointer => Rule::StraddleSopPointer,
+                    BadKind::EopEncoding => Rule::StraddleEopEncoding,
+                    BadKind::EopPointer => Rule::StraddleEopPointer,
+                    BadKind::UpperStart => Rule::StraddleUpperStart,
+                    BadKind::Order => Rule::StraddleOrder,
+                    BadKind::Count => Rule::StraddleCount,
+                    BadKind::Discontinue => Rule::StraddleDiscontinue,
+                };
+                self.report(rule, i, beat, bad.msg.to_string());
+                ch.snaps.clear();
+            }
+            Ok(closed) => {
+                for c in closed {
+                    ch.dws = c.dws;
+                    ch.bm = c.bm;
+                    ch.first_tuser = c.tuser;
+                    ch.slot = c.slot;
+                    ch.disc = c.disc;
+                    ch.bad_framing = false;
+                    ch.snap = ch.snaps.get(&c.start_beat).copied().unwrap_or_default();
+                    if i == Interface::Rq && c.disc && c.start_beat == c.end_beat {
+                        self.report(Rule::RqDiscontinueFirstBeat, i, beat, "discontinue in the TLP's only beat".into());
+                    }
+                    self.end_packet(ch, beat, side);
+                    ch.reset_packet();
+                }
+                let keep = dec.open_start_beat().unwrap_or(beat + 1);
+                ch.snaps.retain(|&k, _| k >= keep);
+            }
+        }
+        ch.slot = 0;
+        ch.beats = dec.beats_in();
+        ch.in_packet = dec.is_open();
+        ch.dec = Some(dec);
+    }
+
     fn transfer(&mut self, ch: &mut Chan, s: &AxisSample, side: &Sideband) {
+        if ch.dec.is_some() {
+            self.transfer_straddle(ch, s, side);
+            return;
+        }
         let (i, w) = (ch.iface, ch.cfg.width);
         let (dws, beat, first, wide) = (w.dws(), ch.beats, ch.beats == 0, w == Width::W512);
         let full = ((1u64 << dws) - 1) as u32;
@@ -1013,8 +1159,10 @@ impl Checker {
                 self.check_byte_en(ch, beat, start, plen, plen > 2);
             }
         }
-        let first = (fv(i, w, &ch.first_tuser, "first_be") & 0xf) as u8;
-        let last = (fv(i, w, &ch.first_tuser, "last_be") & 0xf) as u8;
+        let nib = |name: &str| {
+            field(i, w, name).map_or(0, |f| get_bits(&ch.first_tuser, f.lo + 4 * ch.slot, 4)) as u8
+        };
+        let (first, last) = (nib("first_be"), nib("last_be"));
         self.check_be(i, beat, rt, count, first, last);
 
         let np = !(rt == RequestType::MemWrite || rt.is_message());
@@ -1065,7 +1213,7 @@ impl Checker {
             }
         } else {
             let seq = if w == Width::W512 {
-                fv(i, w, &ch.first_tuser, "seq_num0")
+                fv(i, w, &ch.first_tuser, if ch.slot == 0 { "seq_num0" } else { "seq_num1" })
             } else {
                 fv(i, w, &ch.first_tuser, "seq_num_lo") | fv(i, w, &ch.first_tuser, "seq_num_hi") << 4
             };
@@ -1183,6 +1331,9 @@ impl Checker {
             let v1 = sd.pcie_rq_tag_vld1 && !x.rq_tag_vld1;
             if v1 && !v0 {
                 self.report(Rule::TagVld1WithoutVld0, Interface::Rq, 0, "pcie_rq_tag_vld1 without vld0".into());
+            }
+            if v1 && v0 && !self.cfg.rq.straddle {
+                self.report(Rule::TagVld1WithoutStraddle, Interface::Rq, 0, "pcie_rq_tag_vld1 with RQ straddle off".into());
             }
             for (v, t, xt) in [(v0, sd.pcie_rq_tag0, x.rq_tag0), (v1, sd.pcie_rq_tag1, x.rq_tag1)] {
                 if v && !xt && !self.outstanding.insert(t) {

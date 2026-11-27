@@ -8,7 +8,8 @@ block (PG213): decision TL5 of `docs/design/pcie-tl-shell.md`.
   `tlp_from_rq_descriptor` (+ `_ex`), `rq_descriptor_from_tlp`, `rc_descriptor_from_tlp`; `CcDesc`/`RcDesc` field structs.
 * `reqtype`: the Request Type[3:0] enum, both directions, plus TLP Fmt/Type mapping.
 * `beats`: `CqPacker`/`CqUnpacker`, `CcPacker`/`CcUnpacker`, `RqPacker`/`RqUnpacker`, `RcPacker`/`RcUnpacker` for
-  64/128/256/512 bits, DWORD_Aligned and Address_Aligned, non-straddle. `Beat { tdata: Vec<u64>, tkeep, tlast, tuser: Vec<u64> }`.
+  64/128/256/512 bits, DWORD_Aligned and Address_Aligned; with `AxiConfig::straddle` also continuous straddled streams
+  (`pack_stream` / `push_all`, see `STRADDLE.md`). `Beat { tdata: Vec<u64>, tkeep, tlast, tuser: Vec<u64> }`.
 * `tuser`: field maps per interface/width (`fields`, `tuser_width`).
 
 Sources: `docs/ref/pcie4_uscale_plus_ports.md` (widths), `docs/ref/pg213-axis.md` (bit maps, tags [A] v1.3 / [B] v1.1 / [C] PG156).
@@ -22,10 +23,16 @@ Deviations from the task's signatures: fallible functions return `Result<_, Erro
    (85 bits, same as PG156). The map defines 85 bits and nothing is invented for 87:85. Test
    `cq_narrow_tuser_map_covers_the_whole_port` (kat_tuser.rs) is `#[ignore]`d for this reason. Every other interface/width
    map sums to exactly its port width (CQ 183, CC 33/81, RQ 62/137, RC 75/161).
-2. **Straddle is not implemented** (CQ/CC/RQ 512-bit 2-TLP, RC 256-bit 2-TLP, RC 512-bit 2/4-TLP). The sources describe the
-   `is_sop*/is_eop*` pointer rules only as prose (the RC pointer ranges 6..15/10..15/14..15 are from a fetch tool's reading of
-   the page, not a printed table) and give no exact packing algorithm for the continuous stream. Setting
-   `AxiConfig::straddle = true` makes every packer/unpacker constructor return `Error::StraddleUnsupported`.
+2. **Straddle** (`STRADDLE.md`, `src/straddle.rs`) is implemented for CQ/CC/RQ 512-bit (2 TLPs), RC 256-bit (2) and RC 512-bit
+   (2 or 4; `AxiConfig::straddle_tlps`), Dword-aligned only, with greedy minimum-beat packers (`pack_stream`), unpackers
+   (`push_all`) and checker rules. PG213 describes the pointer rules as prose and gives no packing algorithm, so the packing
+   is defined here; `STRADDLE.md` marks every rule as sourced or "defined here". Remaining uncertainty, all on the "defined
+   here" side and to be settled by the G-TL differential against AMD's example design: the RC 512 2-TLP mode's encoding (S15),
+   `discontinue` attribution to the last-ending TLP of a beat (S14), the RC 256 literal `is_eof_1` => `is_sof_1` reading (S9),
+   gaps between straddled TLPs (legal in the decoder per the RC Figure 1 text, never produced by the packers beyond S11), and
+   the CQ/CC/RQ straddle pages of docs.amd.com, which were not reachable (rules taken from `pg213-axis.md` 3.4). The Figure 1
+   text of the RC page also puts COMPL 2 inside COMPL 1's span; that sentence is not modelled. Straddle with `AddressAligned`
+   or at a width with no straddle form is rejected by the constructors.
 3. **`addr_offset` units at 64/128/256 bits.** [B] says "byte lane (modulo 4 of this bus)"; the 512-bit text (docs.amd.com
    `Requester-Request-Interface`) says "in multiples of 4 bytes". Implemented as a DW offset at every width
    (`RqItem::addr_offset`, 3 bits narrow / 4 bits at 512, must be < DWs-per-beat, or < 4 at 512, and 0 when Dword-aligned).
@@ -67,5 +74,6 @@ Not expressible exactly from the sources (the checker accepts, never rejects, th
   is only range-checked (at most 32).
 * `pcie_rq_tag_av` is stale by 2-8 cycles (PG213 gives both): the rule fires only when the value at the packet's first beat is 0.
 * Not checked: RQ `addr_offset` equal to the address lane (units unsettled, KNOWN_GAPS 3), first-completion byte count against
-  the CQ request, tags and sequence numbers of the second TLP, and everything straddle (constructors reject it).
+  the CQ request. Straddle is checked (STRADDLE.md; second-TLP sequence numbers via `seq_num1`; tags only as far as
+  `vld1` needs `vld0` and RQ straddle); not checkable: which tag belongs to which TLP of a `vld0`+`vld1` pair.
 * Per-beat rules run on transferred beats only; a beat stalled forever is covered by the handshake and X rules only.

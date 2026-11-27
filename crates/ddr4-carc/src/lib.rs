@@ -55,17 +55,14 @@ struct InPorts {
     dm_n: usize,
 }
 
+/// The outputs are packed into two two-state ports (every output of a foreign module costs a BitVec allocation and clone
+/// per evaluation in the generated model, so ten output ports were the largest cost of this crate):
+/// `po` = { dm_oe[1:0], dm_unk[1:0], dm_val[1:0], dqs_oe[1:0], dqs_c_unk[1:0], dqs_c_val[1:0], dqs_t_unk[1:0], dqs_t_val[1:0],
+///          dq_oe[15:0], dq_unk[15:0], dq_val[15:0] } (64 bits, dq_val in bits 15:0),
+/// `po1` = { tdqs_oe, alert_oe, alert_unk, alert_val }.
 struct OutPorts {
-    dq: usize,
-    dq_oe: usize,
-    dqs_t: usize,
-    dqs_c: usize,
-    dqs_oe: usize,
-    dm: usize,
-    dm_oe: usize,
-    alert: usize,
-    alert_oe: usize,
-    tdqs_oe: usize,
+    po: usize,
+    po1: usize,
 }
 
 /// One DDR4 component.
@@ -211,16 +208,8 @@ impl Foreign for Ddr4Device {
                 dm_n: idx_in(init, "dm_n"),
             },
             o: OutPorts {
-                dq: idx_out(init, "dq_o"),
-                dq_oe: idx_out(init, "dq_oe"),
-                dqs_t: idx_out(init, "dqs_t_o"),
-                dqs_c: idx_out(init, "dqs_c_o"),
-                dqs_oe: idx_out(init, "dqs_oe"),
-                dm: idx_out(init, "dm_o"),
-                dm_oe: idx_out(init, "dm_oe"),
-                alert: idx_out(init, "alert_o"),
-                alert_oe: idx_out(init, "alert_oe"),
-                tdqs_oe: idx_out(init, "tdqs_oe"),
+                po: idx_out(init, "po"),
+                po1: idx_out(init, "po1"),
             },
             unit_fs: init.param_int("TIME_UNIT_FS").unwrap_or(1000).max(1) as u64,
             tck_ps: tck_ps as u64,
@@ -329,21 +318,26 @@ impl Ddr4Device {
     }
 
     fn drive(&mut self, io: &mut Io<'_>, out: &PinsOut) {
-        let o = &self.o;
-        let set = |io: &mut Io<'_>, port: usize, b: Bits| {
-            io.set_output_planes(port, &[b.val as u64], &[b.unk as u64]);
-        };
-        let two = |io: &mut Io<'_>, port: usize, v: u32| io.set_output(port, v as u64);
-        set(io, o.dq, out.dq);
-        two(io, o.dq_oe, out.dq_oe);
-        set(io, o.dqs_t, out.dqs_t);
-        set(io, o.dqs_c, out.dqs_c);
-        two(io, o.dqs_oe, out.dqs_oe);
-        set(io, o.dm, out.dm_n);
-        two(io, o.dm_oe, out.dm_oe);
-        set(io, o.alert, out.alert_n);
-        two(io, o.alert_oe, out.alert_oe as u32);
-        two(io, o.tdqs_oe, out.tdqs_oe as u32);
+        let w = |b: Bits, n: u32| (b.val as u64 & ((1 << n) - 1), b.unk as u64 & ((1 << n) - 1));
+        let (dqv, dqu) = w(out.dq, 16);
+        let (dtv, dtu) = w(out.dqs_t, 2);
+        let (dcv, dcu) = w(out.dqs_c, 2);
+        let (dmv, dmu) = w(out.dm_n, 2);
+        let po = dqv
+            | dqu << 16
+            | (out.dq_oe as u64 & 0xffff) << 32
+            | dtv << 48
+            | dtu << 50
+            | dcv << 52
+            | dcu << 54
+            | (out.dqs_oe as u64 & 3) << 56
+            | dmv << 58
+            | dmu << 60
+            | (out.dm_oe as u64 & 3) << 62;
+        let (av, au) = w(out.alert_n, 1);
+        let po1 = av | au << 1 | (out.alert_oe as u64) << 2 | (out.tdqs_oe as u64) << 3;
+        io.set_output(self.o.po, po);
+        io.set_output(self.o.po1, po1);
         self.last_out = Some(*out);
     }
 }

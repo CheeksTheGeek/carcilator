@@ -4,7 +4,7 @@
 use crate::host::Host;
 
 /// Every program name.
-pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq"];
+pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "intx_disable", "flr_only", "vfio_user", "retrain", "retrain_seq"];
 
 /// Run program `name` on `h`.
 pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
@@ -14,6 +14,8 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "rq_echo" => rq_echo(h).await,
         "enum_only" => enum_only(h).await,
         "irq_check" => irq_check(h).await,
+        "intx_disable" => intx_disable(h).await,
+        "flr_only" => flr_only(h).await,
         "vfio_user" => crate::vfio::run(h).await,
         "retrain" => retrain(h).await,
         "retrain_seq" => retrain_seq(h).await,
@@ -225,6 +227,43 @@ async fn pio_smoke(h: &mut Host) -> Result<(), String> {
 /// (`MSIX_ADDR + 0x10`, `MSIX_DATA | 7`), wait for its Assert and Deassert_INTx, then reset the function (Device Control bit 15)
 /// and check the writable configuration words went back to their seeded values and the DSN capability was re-applied; `restore`
 /// then puts the BARs and the host's programming back.
+/// The Command register's Interrupt Disable bit (bit 10) against an application that holds `cfg_interrupt_int[0]` high for the
+/// whole run: the Assert_INTx of the line, then (bit set) a Deassert_INTx, then (bit cleared, the application still asserting)
+/// an Assert_INTx again, then (bit set once more) a last Deassert.
+async fn intx_disable(h: &mut Host) -> Result<(), String> {
+    h.enumerate().await?;
+    let cmd = h.cfg_read(0x04).await? & 0xffff;
+    h.wait_until("Assert_INTx", |h| h.intx_log.len() >= 1).await?;
+    h.check(h.intx_log == [(true, 0)], &format!("INTx messages {:?}", h.intx_log));
+    h.cfg_write(0x04, cmd | 0x400, 0x3).await?;
+    h.wait_until("Deassert_INTx after Interrupt Disable", |h| h.intx_log.len() >= 2).await?;
+    h.check(h.intx_log == [(true, 0), (false, 0)], &format!("INTx messages with Interrupt Disable set: {:?}", h.intx_log));
+    h.cfg_write(0x04, cmd & !0x400, 0x3).await?;
+    h.wait_until("Assert_INTx after Interrupt Disable cleared", |h| h.intx_log.len() >= 3).await?;
+    h.check(h.intx_log[2] == (true, 0), &format!("INTx messages after the bit was cleared: {:?}", h.intx_log));
+    h.cfg_write(0x04, cmd | 0x400, 0x3).await?;
+    h.wait_until("second Deassert_INTx", |h| h.intx_log.len() >= 4).await?;
+    h.check(h.intx_log[3] == (false, 0), &format!("INTx messages: {:?}", h.intx_log));
+    // quiet while disabled: nothing more arrives
+    let t0 = h.clocks;
+    h.wait_until("a quiet interval", |h| h.clocks > t0 + 4000).await?;
+    h.check(h.intx_log.len() == 4, &format!("a message arrived while Interrupt Disable was set: {:?}", h.intx_log));
+    Ok(())
+}
+
+/// Enumerate, then reset the function (Device Control bit 15) and wait for the FLR to end: with an application that never pulses
+/// `cfg_flr_done` the shell's FLR guard stops the run (`CoreCfg::flr_timeout`).
+async fn flr_only(h: &mut Host) -> Result<(), String> {
+    let en = h.enumerate().await?;
+    let pc = en.pcie_cap.ok_or("the endpoint has no PCI Express capability")?;
+    let n0 = h.flr_count();
+    h.cfg_write(pc + 8, 1 << 15, 0b0010).await?;
+    h.wait_flr(n0).await?;
+    let cmd = h.cfg_read(0x04).await?;
+    h.check(cmd & 7 == 0, &format!("command register after the FLR: {cmd:#x}"));
+    Ok(())
+}
+
 async fn irq_check(h: &mut Host) -> Result<(), String> {
     use crate::host::{MSIX_ADDR, MSIX_DATA};
     let en = h.enumerate().await?;

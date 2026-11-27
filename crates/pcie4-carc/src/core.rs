@@ -242,6 +242,8 @@ pub struct Core {
     /// space after `cfg_flr_done`; `flr_restoring` is the endpoint's `reseeded` count when the restore was requested.
     flr_active: bool,
     flr_restoring: Option<u64>,
+    /// `user_clk` cycles the current FLR has been in process (the guard of [`CoreCfg::flr_timeout`]).
+    flr_cycles: u64,
     dsn_prev: Option<u64>,
     /// Consecutive quiet cycles (see [`QUIET_TICKS`]).
     quiet_ticks: u32,
@@ -413,6 +415,7 @@ impl Core {
             irq_inflight: false,
             flr_active: false,
             flr_restoring: None,
+            flr_cycles: 0,
             dsn_prev: None,
             quiet_ticks: 0,
             vfio,
@@ -838,7 +841,9 @@ impl Core {
         }
         // interrupts: each 0 -> 1 bit of cfg_interrupt_msi_int is one MSI request, a 0 -> 1 transition of
         // cfg_interrupt_msix_int one MSI-X request (address and data latched then), every change of a cfg_interrupt_int bit one
-        // Assert_INTx / Deassert_INTx message
+        // Assert_INTx / Deassert_INTx message. The Command register's Interrupt Disable bit (bit 10) masks the legacy path: the
+        // level the engine acts on is `cfg_interrupt_int` with it forced to 0, so setting the bit while a line is asserted sends
+        // Deassert_INTx and clearing it with the application still asserting sends Assert_INTx again (PCI 3.0 6.2.2).
         let rise = i.msi_int & !self.msi_prev;
         self.msi_prev = i.msi_int;
         for v in 0..32 {
@@ -850,13 +855,14 @@ impl Core {
             self.irq_q.push_back(Irq::Msix { addr: i.msix_addr, data: i.msix_data });
         }
         self.msix_prev = i.msix_int;
-        let chg = (i.intx_int ^ self.intx_prev) & 0xf;
+        let intx_eff = if self.cfg_word(cfgspace::COMMAND) & cfgspace::CMD_INTX_DISABLE != 0 { 0 } else { i.intx_int };
+        let chg = (intx_eff ^ self.intx_prev) & 0xf;
         for pin in 0..4u8 {
             if chg >> pin & 1 != 0 {
-                self.irq_q.push_back(Irq::Intx { assert: i.intx_int >> pin & 1 != 0, pin });
+                self.irq_q.push_back(Irq::Intx { assert: intx_eff >> pin & 1 != 0, pin });
             }
         }
-        self.intx_prev = i.intx_int;
+        self.intx_prev = intx_eff;
         if self.dsn_prev != Some(i.dsn) {
             self.dsn_prev = Some(i.dsn);
             let mut ep = self.ep.borrow_mut();
@@ -954,6 +960,20 @@ impl Core {
                 }
                 _ => {}
             }
+        }
+        // FLR guard: the application must pulse cfg_flr_done; a function that never does would hold the reset (and the host
+        // waiting on it) forever, so the run stops with the reason after `flr_timeout` cycles (0 = unbounded)
+        if self.flr_active {
+            self.flr_cycles += 1;
+            if self.cfg.flr_timeout != 0 && self.flr_cycles > self.cfg.flr_timeout {
+                fatal.get_or_insert(format!(
+                    "pcie4: FLR: the application did not pulse cfg_flr_done within {} user_clk cycles of cfg_flr_in_process rising \
+                     (cfg_flr_done is required to end the reset; +PCIE4_FLR_TIMEOUT / FLR_TIMEOUT sets the bound, 0 = unbounded)",
+                    self.cfg.flr_timeout
+                ));
+            }
+        } else {
+            self.flr_cycles = 0;
         }
         o.flr_in_process = self.flr_active;
         if !self.ext_tags_added && devctl >> 8 & 1 != 0 {

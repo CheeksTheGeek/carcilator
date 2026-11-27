@@ -81,7 +81,14 @@ pub struct CoreCfg {
     /// Straddle per interface, the `STRADDLE` parameter bits: [`STRADDLE_CQ`], [`STRADDLE_CC`], [`STRADDLE_RQ`] (512 bits),
     /// [`STRADDLE_RC`] (256 or 512 bits), [`STRADDLE_RC4`] (RC 512 4-TLP mode).
     pub straddle: u8,
+    /// FLR guard (`+PCIE4_FLR_TIMEOUT=<cycles>`, `FLR_TIMEOUT`): `user_clk` cycles the application may keep `cfg_flr_in_process`
+    /// high without pulsing `cfg_flr_done` before the run fails with the reason; 0 = unbounded. Default [`DEFAULT_FLR_TIMEOUT`].
+    pub flr_timeout: u64,
 }
+
+/// 100 000 `user_clk` cycles (400 us at 250 MHz): far above any application's FLR (the reference endpoint takes 8), below the
+/// generated testbench's 2 ms default limit so the reason is what is reported.
+pub const DEFAULT_FLR_TIMEOUT: u64 = 100_000;
 
 pub const STRADDLE_CQ: u8 = 1;
 pub const STRADDLE_CC: u8 = 2;
@@ -126,6 +133,7 @@ impl Default for CoreCfg {
             max_payload_cap: 3,
             ext_tag: true,
             straddle: 0,
+            flr_timeout: DEFAULT_FLR_TIMEOUT,
         }
     }
 }
@@ -197,6 +205,7 @@ pub mod param {
     pub const CQ_ALIGN_ADDR: &str = "CQ_ALIGN_ADDR";
     pub const RQ_ALIGN_ADDR: &str = "RQ_ALIGN_ADDR";
     pub const STRADDLE: &str = "STRADDLE";
+    pub const FLR_TIMEOUT: &str = "FLR_TIMEOUT";
     pub const LINK_WIDTH: &str = "LINK_WIDTH";
     pub const LINK_GEN: &str = "LINK_GEN";
     pub const RC_LINK_GEN: &str = "RC_LINK_GEN";
@@ -286,6 +295,7 @@ impl CoreCfg {
             max_payload_cap: g(param::MAX_PAYLOAD_CAP, i64::from(d.max_payload_cap)) as u8,
             ext_tag: g(param::EXT_TAG, 1) != 0,
             straddle: g(param::STRADDLE, 0) as u8,
+            flr_timeout: g(param::FLR_TIMEOUT, DEFAULT_FLR_TIMEOUT as i64) as u64,
         };
         c.validate()?;
         Ok(c)

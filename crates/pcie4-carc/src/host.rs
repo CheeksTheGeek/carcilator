@@ -190,7 +190,7 @@ pub struct Host {
     /// Read completion boundary for completions to the endpoint's reads.
     pub rcb: usize,
     pub en: Enumerated,
-    clocks: u64,
+    pub(crate) clocks: u64,
     /// Engine clocks one `tick` stands for (1 composed; the symbol clocks per `user_clk` on the fast path).
     step: u64,
     /// Endpoint requests served: (memory reads, memory writes, MSIs).

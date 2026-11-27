@@ -54,6 +54,25 @@ fn generated_tables_match_toml() {
     assert_eq!(MODE_REGISTER_ROWS.len(), 7);
 }
 
+/// The committed generated.rs body is exactly what the generator hashed (catches hand edits without Python).
+#[test]
+fn generated_body_is_unmodified() {
+    let text = include_str!("../src/generated.rs");
+    let marker = "// ---- BODY (hashed) ----\n";
+    let at = text.find(marker).expect("BODY marker") + marker.len();
+    assert_eq!(fnv1a64(text[at..].as_bytes()), ddr4::generated::BODY_HASH, "generated.rs edited by hand: regenerate it");
+}
+
+/// `gen_tables.py --check` (skipped when python3 is unavailable): a generator change without regeneration fails.
+#[test]
+fn generator_check_passes() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    match std::process::Command::new("python3").arg("tools/ddr4/gen_tables.py").arg("--check").current_dir(root).output() {
+        Ok(o) => assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)),
+        Err(e) => eprintln!("python3 unavailable ({e}): generator check skipped"),
+    }
+}
+
 /// §13.5 worked examples (real and integer math, tAA = 15 ns).
 #[test]
 fn rounding_examples_13_5() {

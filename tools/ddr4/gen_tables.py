@@ -69,6 +69,9 @@ FORMULAS = {
 }
 
 
+BODY_MARKER = "// ---- BODY (hashed) ----"
+
+
 def fnv1a64(data: bytes) -> int:
     h = 0xCBF29CE484222325
     for b in data:
@@ -279,15 +282,20 @@ def generate() -> str:
     for s in SOURCES:
         lines.append(f"    ({rs(s)}, 0x{hashes[s]:016x}),")
     lines.append("];")
+    body = [""]
+    body += gen_timing(data["timing.toml"])
+    body.append("")
+    body += gen_bins(data["speed_bins.toml"])
+    body.append("")
+    body += gen_commands(data["commands.toml"])
+    body.append("")
+    body += gen_mrs(data["mode_registers.toml"])
+    body_text = "\n".join(body) + "\n"
     lines.append("")
-    lines += gen_timing(data["timing.toml"])
-    lines.append("")
-    lines += gen_bins(data["speed_bins.toml"])
-    lines.append("")
-    lines += gen_commands(data["commands.toml"])
-    lines.append("")
-    lines += gen_mrs(data["mode_registers.toml"])
-    return "\n".join(lines) + "\n"
+    lines.append("/// FNV-1a 64 of everything after the BODY marker line (checked by `generated_body_is_unmodified`).")
+    lines.append(f"pub const BODY_HASH: u64 = 0x{fnv1a64(body_text.encode('utf-8')):016x};")
+    lines.append(BODY_MARKER)
+    return "\n".join(lines) + "\n" + body_text
 
 
 def main():

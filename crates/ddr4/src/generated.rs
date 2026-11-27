@@ -12,6 +12,10 @@ pub const SOURCE_HASHES: &[(&str, u64)] = &[
     ("mode_registers.toml", 0x2ce2ba02ecacc140),
 ];
 
+/// FNV-1a 64 of everything after the BODY marker line (checked by `generated_body_is_unmodified`).
+pub const BODY_HASH: u64 = 0x39584a26fd07630a;
+// ---- BODY (hashed) ----
+
 pub static TIMING_ROWS: &[TimingRow] = &[
     TimingRow { id: "tCK(DLL_OFF).DDR4-1600", name: "tCK(DLL_OFF)", group: "clock", grade: Some(0), variant: Variant::None, min: Lim::Value { milli: 8000, exclusive: false }, max: Lim::Value { milli: 20000, exclusive: false }, unit: Unit::Ns, notes: &[], src: "JESD79-4C 13.4 Table 169 (p.235)" },
     TimingRow { id: "tCK(DLL_OFF).DDR4-1866", name: "tCK(DLL_OFF)", group: "clock", grade: Some(1), variant: Variant::None, min: Lim::Value { milli: 8000, exclusive: false }, max: Lim::Value { milli: 20000, exclusive: false }, unit: Unit::Ns, notes: &[], src: "JESD79-4C 13.4 Table 169 (p.235)" },

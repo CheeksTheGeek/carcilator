@@ -120,6 +120,16 @@ pub struct UserConfig {
     pub allow_downshift: i32,
     /// `CONFIG_TL_NEGOTIATE_WIDTH` (link_opts.rs): Configuration negotiates the link width.
     pub negotiate_width: i32,
+    /// `CONFIG_TL_LANE_REVERSAL` (link_opts.rs): this end supports lane reversal.
+    pub lane_reversal: i32,
+    /// `CONFIG_TL_X12` (link_opts.rs): x12 is a valid width.
+    pub x12: i32,
+    /// `CONFIG_TL_SPEED_EI` (link_opts.rs): Recovery.Speed with electrical idle and the fallback.
+    pub speed_ei: i32,
+    /// `CONFIG_TL_AUTONOMOUS` (link_opts.rs): the PCI Express capability offset when this end may request changes (0 = off).
+    pub autonomous: i32,
+    /// `CONFIG_TL_FAIL_RATE` (link_opts.rs): the generation whose new-rate RcvrLock this end fails (0 = none).
+    pub fail_rate: i32,
     pub disable_ack: i32,
     pub disable_fc: i32,
     pub disable_skips: i32,
@@ -185,6 +195,11 @@ impl Default for UserConfig {
             tl_fc_by_consumption: 0,
             allow_downshift: 0,
             negotiate_width: 0,
+            lane_reversal: 0,
+            x12: 0,
+            speed_ei: 0,
+            autonomous: 0,
+            fail_rate: 0,
             disable_ack: 0,
             disable_fc: 0,
             disable_skips: 0,

@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use crate::bus::addr::{LINK_STATE, PVH_FATAL};
 use crate::gen6_nego::{gen6_alt_proto_negotiate, gen6_cxl_enabled, gen6_degrade, Gen6LinkConfig, ALTP_CXL_ALL, ALTP_CXL_CACHE, ALTP_CXL_IO, ALTP_CXL_MEM, ALTP_PCIE};
-use crate::ltssm_rate::{is_gen6_plus, ts_rate_id, ts_rate_to_gen, PcieGen, TS_DATA_RATE_GEN1, TS_DATA_RATE_GEN2, TS_DATA_RATE_GEN3, TS_DATA_RATE_GEN4, TS_DATA_RATE_GEN5, TS_DATA_RATE_GEN6, TS_DATA_RATE_GEN7, TS_DATA_RATE_GEN8, TS_DATA_RATE_MASK, TS_EQ_COEFF_MASK};
+use crate::ltssm_rate::{is_gen6_plus, ts_rate_id, ts_rate_to_gen, PcieGen, TS_DATA_RATE_CHANGE_AUTO, TS_DATA_RATE_GEN1, TS_DATA_RATE_GEN2, TS_DATA_RATE_GEN3, TS_DATA_RATE_GEN4, TS_DATA_RATE_GEN5, TS_DATA_RATE_GEN6, TS_DATA_RATE_GEN7, TS_DATA_RATE_GEN8, TS_DATA_RATE_MASK, TS_EQ_COEFF_MASK};
 use crate::mod_ts::{
     mod_ts_ap_build_ts1, mod_ts_ap_build_ts2, mod_ts_ap_details, mod_ts_ap_init, mod_ts_ap_observe_ts1, mod_ts_ap_observe_ts2, mod_ts_ap_resolve, mod_ts_decode, mod_ts_encode, ModTs,
     ModTsApOutcome, MODTS_APDETAILS_WIDTH, MODTS_RATE_FLIT_MODE_SUP, MODTS_USAGE_ALT_PROTOCOL,
@@ -133,11 +133,33 @@ pub struct LtssmState {
     pub cfg_stale_ts2_count0: u32,
     /// The lanes that received TS2s in the last Polling (`CONFIG_TL_NEGOTIATE_WIDTH` only: the C `LinkState()` loses them).
     pub polled_lanes: i32,
+    /// `CONFIG_TL_LANE_REVERSAL`: the lane number this end sends on physical lane l in Lanenum.Wait (reflecting the lane numbers it
+    /// receives); -1 = the lane's own index.
+    pub tx_lane_map: [i32; 16],
+    /// `Engine::ltssm_change_width`: the width the Configuration that follows may negotiate at most (0 = no cap) and whether that
+    /// Configuration is a re-negotiation of a link that is up (it keeps the rate the link runs at).
+    pub width_cap: i32,
+    pub reconfig: bool,
+    /// The change in progress was requested autonomously by this end (`Engine::ltssm_autonomous_change`): its training sequences
+    /// carry the Autonomous Change bit.
+    pub change_auto: bool,
+    /// The partner's training sequences of the change in progress carried the Autonomous Change bit.
+    pub partner_auto: bool,
 }
 
 impl Default for LtssmState {
     fn default() -> Self {
-        LtssmState { obs: Rc::new(LtssmObs::default()), altproto_adv_board: new_altproto_adv_board(), cfg_stale_ts2_count0: 0, polled_lanes: 0 }
+        LtssmState {
+            obs: Rc::new(LtssmObs::default()),
+            altproto_adv_board: new_altproto_adv_board(),
+            cfg_stale_ts2_count0: 0,
+            polled_lanes: 0,
+            tx_lane_map: [-1; 16],
+            width_cap: 0,
+            reconfig: false,
+            change_auto: false,
+            partner_auto: false,
+        }
     }
 }
 
@@ -156,11 +178,36 @@ pub struct LtssmObs {
     pub width: Cell<u8>,
     /// Times L0 was entered.
     pub l0_entries: Cell<u32>,
+    /// Link Status events the LTSSM has seen since the observer's reader last took them ([`BW_MGMT`], [`BW_AUTONOMOUS`]).
+    pub bw_events: Cell<u8>,
+    /// Recovery.Equalization ran since the link last came up from Detect (Link Status 2 "Equalization Complete").
+    pub eq_complete: Cell<bool>,
+    /// `CONFIG_TL_LANE_REVERSAL`: this end found its lanes reversed in Configuration.
+    pub lane_reversed: Cell<bool>,
+    /// `CONFIG_TL_SPEED_EI`: speed changes that fell back to the previous rate.
+    pub speed_fallbacks: Cell<u32>,
+    /// `CONFIG_TL_SPEED_EI`: EIOS sequences sent by Recovery.Speed.
+    pub eios_sent: Cell<u32>,
 }
+
+/// [`LtssmObs::bw_events`] bit: Link Bandwidth Management Status (Link Status bit 14).
+pub const BW_MGMT: u8 = 1;
+/// [`LtssmObs::bw_events`] bit: Link Autonomous Bandwidth Status (Link Status bit 15).
+pub const BW_AUTONOMOUS: u8 = 2;
 
 impl Default for LtssmObs {
     fn default() -> Self {
-        LtssmObs { state: Cell::new(0), rate: Cell::new(TS_DATA_RATE_GEN1), width: Cell::new(0), l0_entries: Cell::new(0) }
+        LtssmObs {
+            state: Cell::new(0),
+            rate: Cell::new(TS_DATA_RATE_GEN1),
+            width: Cell::new(0),
+            l0_entries: Cell::new(0),
+            bw_events: Cell::new(0),
+            eq_complete: Cell::new(false),
+            lane_reversed: Cell::new(false),
+            speed_fallbacks: Cell::new(0),
+            eios_sent: Cell::new(0),
+        }
     }
 }
 
@@ -363,6 +410,13 @@ impl Engine {
             // a (re)training starts from the full port; Configuration narrows it again
             self.link_width = self.port.params().link_width as i32;
         }
+        if self.usrconf.lane_reversal != 0 {
+            // CONFIG_TL_LANE_REVERSAL: a (re)training finds the lane order again
+            self.port.access_now(crate::link_opts::LANE_REVERSE, 0, true);
+            self.ltssm_x.tx_lane_map = [-1; 16];
+            self.ltssm_x.obs.lane_reversed.set(false);
+        }
+        self.ltssm_x.obs.eq_complete.set(false);
 
         // Quiet
         self.obs(0x00);
@@ -513,9 +567,16 @@ impl Engine {
         if self.usrconf.negotiate_width != 0 {
             // CONFIG_TL_NEGOTIATE_WIDTH (docs/design/pcie-downshift.md): the lanes that received TS2s in Polling, less this end's
             // failed lanes, give the widest valid width over the low contiguous lanes
-            let usable = (self.ltssm_x.polled_lanes & self.ltssm_max_link_mask & !(self.ltssm_gen6_lane_fail & !1)) as u32;
-            lnkwidth = crate::link_opts::negotiated_width(usable, self.ltssm_max_link_width);
+            let mut usable = (self.ltssm_x.polled_lanes & self.ltssm_max_link_mask & !(self.ltssm_gen6_lane_fail & !1)) as u32;
+            if self.ltssm_x.width_cap > 0 {
+                usable &= link_mask(self.ltssm_x.width_cap) as u32; // a width change (`ltssm_change_width`)
+            }
+            // CONFIG_TL_X12: x12 is a valid width, but not at the flit rates (a flit does not divide into 12 lanes)
+            lnkwidth = crate::link_opts::negotiated_width_x12(usable, self.ltssm_max_link_width, self.usrconf.x12 != 0 && !is_gen6_plus(gen_));
         }
+        // CONFIG_TL_LANE_REVERSAL: the upstream port reflects the lane numbers it receives (Lanenum.Wait) and so finds out
+        // whether its lanes are reversed
+        let reflect = self.usrconf.lane_reversal != 0 && self.usrconf.negotiate_width != 0 && node != 0 && lnkwidth > 1;
 
         // Linkwidth.Start
         self.obs(0x05);
@@ -585,6 +646,13 @@ impl Engine {
 
         self.reset_event_count(TS1_ID);
         loop {
+            if reflect {
+                // lane j sends the lane number received on lane j once the downstream port has numbered its lanes
+                for j in 0..lnkwidth {
+                    let rx = self.get_ts(j);
+                    self.ltssm_x.tx_lane_map[j as usize] = if rx.linknum == self.ltssm_linknum && (0..lnkwidth).contains(&rx.lanenum) { rx.lanenum } else { -1 };
+                }
+            }
             if self.get_mod_ts_alt_proto() != 0 {
                 self.ltssm_mod_ts_step(0).await;
             } else {
@@ -594,7 +662,8 @@ impl Engine {
             for i in 0..lnkwidth {
                 ts_status = self.get_ts(i);
                 self.read_event_count(TS1_ID, &mut ts1_count);
-                if ts_status.linknum != self.ltssm_linknum || ts_status.lanenum != i {
+                let lane_ok = if reflect { (0..lnkwidth).contains(&ts_status.lanenum) } else { ts_status.lanenum == i };
+                if ts_status.linknum != self.ltssm_linknum || !lane_ok {
                     ts1_count[0] = 0;
                     self.reset_event_count(TS1_ID);
                 }
@@ -649,6 +718,19 @@ impl Engine {
         self.obs(0x07);
         if self.ltssm_disp() {
             vprint!("---> Configuration Lanenum Accept (node {})\n", node);
+        }
+        if reflect {
+            // The lane numbers received are a reversal of the physical order: lane 0 carries N-1, lane j carries N-1-j. From here
+            // on logical lane k is physical lane N-1-k (the wrapper's LANE_REVERSE), so numbers and data run in logical order.
+            let rev = (0..lnkwidth).all(|j| self.get_ts(j).lanenum == lnkwidth - 1 - j);
+            self.ltssm_x.tx_lane_map = [-1; 16];
+            if rev {
+                self.port.access_now(crate::link_opts::LANE_REVERSE, lnkwidth as u32, true);
+                self.ltssm_x.obs.lane_reversed.set(true);
+                if self.ltssm_disp() {
+                    vprint!("---> Configuration: lanes reversed, logical lane k is physical lane {} - k (node {})\n", lnkwidth - 1, node);
+                }
+            }
         }
         self.reset_event_count(TS1_ID);
         loop {
@@ -735,7 +817,12 @@ impl Engine {
                 vprint!("---> Configuration: negotiated link width x{} of x{} (node {})\n", lnkwidth, self.ltssm_max_link_width, node);
             }
         }
-        self.obs_l0(if is_gen3_plus(gen_) { TS_DATA_RATE_GEN1 } else { crate::ltssm_rate::negotiate_rate(gen_, ts_status.datarate) });
+        if self.ltssm_x.reconfig {
+            // a width change of a link that is up: the rate does not change
+            self.obs_l0(self.ltssm_x.obs.rate.get());
+        } else {
+            self.obs_l0(if is_gen3_plus(gen_) { TS_DATA_RATE_GEN1 } else { crate::ltssm_rate::negotiate_rate(gen_, ts_status.datarate) });
+        }
         if self.ltssm_disp() {
             vprint!("---> Configuration exit to L0 (node {})\n", node);
         }
@@ -843,6 +930,21 @@ impl Engine {
                 }
             }
         }
+        self.downshift_flit_exit(committed_rate);
+        if self.ltssm_disp() {
+            vprint!(
+                "---> Recovery: downshift to data rate 0x{:02x}, {} (node {})\n",
+                (committed_rate & TS_DATA_RATE_MASK) as u32,
+                if g < PcieGen::Gen3 { "8b/10b" } else { "128b/130b" },
+                node
+            );
+        }
+    }
+
+    /// Leave flit mode when the committed rate is below Gen6 (and the SI sublayer's PAM4).
+    fn downshift_flit_exit(&mut self, committed_rate: i32) {
+        let node = self.ltssm_node();
+        let g = ts_rate_to_gen(committed_rate);
         if g < PcieGen::Gen6 && self.usrconf.flit_mode_enable != 0 {
             self.configure_pcie(crate::pcie::CONFIG_DISABLE_FLIT_MODE, 0);
             self.ltssm_flit_mode_nego = 0;
@@ -855,14 +957,17 @@ impl Engine {
                 vprint!("---> Recovery: left flit mode for data rate 0x{:02x} (node {})\n", (committed_rate & TS_DATA_RATE_MASK) as u32, node);
             }
         }
-        if self.ltssm_disp() {
-            vprint!(
-                "---> Recovery: downshift to data rate 0x{:02x}, {} (node {})\n",
-                (committed_rate & TS_DATA_RATE_MASK) as u32,
-                if g < PcieGen::Gen3 { "8b/10b" } else { "128b/130b" },
-                node
-            );
+    }
+
+    /// The coding part of a downshift at the Recovery.Speed switch of `CONFIG_TL_SPEED_EI` (both ends are in electrical idle, so
+    /// no TS2 handshake is needed to resynchronise the 8b/10b scrambler: the TS1 COMs of the new RcvrLock do it).
+    fn downshift_switch(&mut self, committed_rate: i32) {
+        if ts_rate_to_gen(committed_rate) < PcieGen::Gen3 {
+            self.commit_data_rate(committed_rate);
+            self.configure_pcie(CONFIG_TX_PRECODE_OFF, 0);
+            self.configure_pcie(CONFIG_RX_DEPRECODE_OFF, 0);
         }
+        self.downshift_flit_exit(committed_rate);
     }
 
     // C: ltssm.c:RecoveryEqualization
@@ -935,6 +1040,8 @@ impl Engine {
                 eqlane += 1;
             }
         }
+
+        self.ltssm_x.obs.eq_complete.set(true);
 
         // Commit the precoding PER DIRECTION (PCIe 6.0 §4.2.2.5, p.337): OUR TX precodes iff the PEER advertised its request
         // (the precode bit of its EQ TS, captured in the last-seen TS); OUR RX de-precodes iff WE requested. For Gen3 (no EQ
@@ -1022,6 +1129,175 @@ impl Engine {
         }
     }
 
+    /// A Recovery training sequence at `ts_rate`: `send_ts_gen` unless a Speed Change or Autonomous Change bit is to be set in the
+    /// data-rate symbol (the opt-in autonomous change and `CONFIG_TL_SPEED_EI`).
+    async fn send_ts_rec(&mut self, id: i32, ts_rate: i32, change_speed: bool, change_auto: bool) {
+        if !change_speed && !change_auto {
+            self.send_ts_gen(id, ENABLE_LANENUMS, self.ltssm_linknum, self.ltssm_n_fts, self.ltssm_ts_ctl, ts_rate).await;
+        } else {
+            self.send_ts_internal(id, ENABLE_LANENUMS, self.ltssm_linknum, self.ltssm_n_fts, self.ltssm_ts_ctl, ts_rate, i32::from(change_speed), i32::from(change_auto), None, None).await;
+        }
+    }
+
+    /// RcvrCfg of a speed change under `CONFIG_TL_SPEED_EI`: TS2 with the Speed Change bit (and the Autonomous Change bit when this
+    /// end asked for it) until 8 TS2 were received and 16 sent, or until the partner's EIOS arrives after 8 TS2 (the partner was
+    /// first to leave for Recovery.Speed, and the TS2 stream that would complete the count has stopped).
+    async fn rcvr_cfg_speed(&mut self, ts_rate: i32, auto: bool) {
+        let mut ts2_count = [0u32; MAX_LINK_WIDTH];
+        let mut idl_count = [0u32; MAX_LINK_WIDTH];
+        self.reset_event_count(IDL);
+        self.reset_event_count(TS2_ID);
+        let mut i = 0;
+        loop {
+            self.send_ts_rec(TS2_ID, ts_rate, true, auto).await;
+            self.read_event_count(TS2_ID, &mut ts2_count);
+            self.read_event_count(IDL, &mut idl_count);
+            if idl_count[0] != 0 && ts2_count[0] >= 8 {
+                break;
+            }
+            if idl_count[0] != 0 || ts2_count[0] == 0 {
+                i = 0;
+                self.reset_event_count(IDL);
+                self.reset_event_count(TS2_ID);
+            } else {
+                i += 1;
+            }
+            if !(ts2_count[0] < 8 || i < 16) {
+                break;
+            }
+        }
+    }
+
+    /// The EIOS sequence, electrical idle on every lane for `ticks` engine clocks, with `mid` run in the middle (the rate and coding
+    /// switch: both ends are silent then, so the switch needs no alignment tighter than half the idle time).
+    async fn speed_electrical_idle(&mut self, entry_rate: i32, ticks: i32, mid: impl FnOnce(&mut Self)) {
+        let o = &self.ltssm_x.obs;
+        o.eios_sent.set(o.eios_sent.get() + 1);
+        self.send_os(IDL).await;
+        if ts_rate_to_gen(entry_rate) == PcieGen::Gen2 {
+            self.send_os(IDL).await; // two EIOSs at 5.0 GT/s
+        }
+        self.port.access_now(LINK_STATE, 0xffff, true);
+        self.send_idle(ticks / 2).await;
+        mid(self);
+        self.send_idle(ticks - ticks / 2).await;
+    }
+
+    /// Recovery.Speed with electrical idle (`CONFIG_TL_SPEED_EI`, docs/design/pcie-downshift.md section 4): EIOS sequence,
+    /// electrical idle for at least 800 ns of the rate being left, the switch to the target rate (observed rate, and below Gen3 the
+    /// coding), then Recovery.RcvrLock and RcvrCfg at the new rate with a bounded lock. When the lock fails (nothing received within
+    /// `SPEED_LOCK_TIMEOUT` engine clocks) both ends return to the previous rate: EIOS, electrical idle, the old rate, RcvrLock and
+    /// RcvrCfg again. Returns the rate the link is at: `target`, or `entry_rate` after the fallback.
+    async fn recovery_speed(&mut self, entry_rate: i32, target: i32, ts_rate: i32) -> i32 {
+        use crate::link_opts::{speed_ei_ticks, SPEED_LOCK_TIMEOUT};
+        let node = self.ltssm_node();
+        let auto = self.ltssm_x.change_auto;
+        let ei = speed_ei_ticks(entry_rate);
+        let lanes_up = (!link_mask(self.link_width)) as u32 & 0xffff;
+        let dead = self.usrconf.fail_rate != 0 && ts_rate_to_gen(target) as i32 == self.usrconf.fail_rate;
+
+        self.obs(0x0c);
+        if self.ltssm_disp() {
+            vprint!("---> Recovery.Speed: EIOS, electrical idle {} clocks, data rate 0x{:02x} -> 0x{:02x} (node {})\n", ei, (entry_rate & TS_DATA_RATE_MASK) as u32, (target & TS_DATA_RATE_MASK) as u32, node);
+        }
+        self.speed_electrical_idle(entry_rate, ei, |s| {
+            s.ltssm_x.obs.rate.set(target);
+            if s.usrconf.allow_downshift != 0 && ts_rate_to_gen(target) < ts_rate_to_gen(entry_rate) {
+                s.downshift_switch(target);
+            }
+        })
+        .await;
+
+        // Recovery.RcvrLock at the new rate (a failed rate: this end stays silent and deaf)
+        if !dead {
+            self.port.access_now(LINK_STATE, lanes_up, true);
+        }
+        self.obs(0x0b);
+        self.reset_event_count(TS1_ID);
+        self.reset_event_count(TS2_ID);
+        let mut ts1_count = [0u32; MAX_LINK_WIDTH];
+        let mut ts2_count = [0u32; MAX_LINK_WIDTH];
+        let t0 = self.ticks_since_reset;
+        let mut locked = false;
+        loop {
+            if dead {
+                self.send_idle(1).await;
+            } else {
+                self.send_ts_rec(TS1_ID, ts_rate, false, auto).await;
+                self.read_event_count(TS1_ID, &mut ts1_count);
+                self.read_event_count(TS2_ID, &mut ts2_count);
+                if ts1_count[0] >= 8 || ts2_count[0] >= 8 {
+                    locked = true;
+                    break;
+                }
+            }
+            if self.ticks_since_reset.wrapping_sub(t0) > SPEED_LOCK_TIMEOUT as u32 {
+                break;
+            }
+        }
+        if locked {
+            self.obs(0x0d);
+            self.rcvr_cfg_new_rate(ts_rate, auto).await;
+            return target;
+        }
+
+        // Fallback: back to the previous rate
+        vprint!(
+            "---> Recovery.Speed: RcvrLock failed at data rate 0x{:02x}, falling back to data rate 0x{:02x} (node {})\n",
+            (target & TS_DATA_RATE_MASK) as u32,
+            (entry_rate & TS_DATA_RATE_MASK) as u32,
+            node
+        );
+        let o = &self.ltssm_x.obs;
+        o.speed_fallbacks.set(o.speed_fallbacks.get() + 1);
+        o.bw_events.set(o.bw_events.get() | crate::ltssm::BW_MGMT);
+        self.obs(0x0c);
+        self.speed_electrical_idle(entry_rate, ei, |s| {
+            // (the coding of a Gen3+ entry rate is re-committed by the equalization that follows in `recovery`)
+            s.ltssm_x.obs.rate.set(entry_rate);
+        })
+        .await;
+        self.port.access_now(LINK_STATE, lanes_up, true);
+        self.obs(0x0b);
+        self.reset_event_count(TS1_ID);
+        self.reset_event_count(TS2_ID);
+        loop {
+            self.send_ts_rec(TS1_ID, ts_rate, false, auto).await;
+            self.read_event_count(TS1_ID, &mut ts1_count);
+            self.read_event_count(TS2_ID, &mut ts2_count);
+            if ts1_count[0] >= 8 || ts2_count[0] >= 8 {
+                break;
+            }
+        }
+        self.obs(0x0d);
+        self.rcvr_cfg_new_rate(ts_rate, auto).await;
+        entry_rate
+    }
+
+    /// RcvrCfg after the Recovery.Speed switch: the ordinary exit (8 TS2 received, 16 sent).
+    async fn rcvr_cfg_new_rate(&mut self, ts_rate: i32, auto: bool) {
+        let mut ts2_count = [0u32; MAX_LINK_WIDTH];
+        let mut idl_count = [0u32; MAX_LINK_WIDTH];
+        self.reset_event_count(IDL);
+        self.reset_event_count(TS2_ID);
+        let mut i = 0;
+        loop {
+            self.send_ts_rec(TS2_ID, ts_rate, false, auto).await;
+            self.read_event_count(TS2_ID, &mut ts2_count);
+            self.read_event_count(IDL, &mut idl_count);
+            if idl_count[0] != 0 || ts2_count[0] == 0 {
+                i = 0;
+                self.reset_event_count(IDL);
+                self.reset_event_count(TS2_ID);
+            } else {
+                i += 1;
+            }
+            if !(ts2_count[0] < 8 || i < 16) {
+                break;
+            }
+        }
+    }
+
     // C: ltssm.c:Recovery
     /// Recovery (RcvrLock, RcvrCfg, the Gen3+ rate negotiation with Recovery.Equalization and the Gen6 link config, Idle);
     /// exits to L0.
@@ -1039,6 +1315,9 @@ impl Engine {
 
         // The rate the link runs at on entering Recovery (read only by the opt-in downshift below).
         let entry_rate = self.ltssm_x.obs.rate.get();
+        // Opt-in (CONFIG_TL_SPEED_EI, Engine::ltssm_autonomous_change): Recovery.Speed with electrical idle; the Autonomous Change bit
+        let ei = self.usrconf.speed_ei != 0;
+        let auto_flag = self.ltssm_x.change_auto;
 
         // --- RcvrLock ---
         self.obs(0x0b);
@@ -1056,7 +1335,11 @@ impl Engine {
         // Send TS1 ordered sets (no speed change for now) and look for TS1 or TS2 training sequences. Exit when seen at
         // least 8
         loop {
-            self.send_ts_gen(TS1_ID, ENABLE_LANENUMS, self.ltssm_linknum, self.ltssm_n_fts, self.ltssm_ts_ctl, ts_rate).await;
+            if auto_flag {
+                self.send_ts_rec(TS1_ID, ts_rate, false, true).await;
+            } else {
+                self.send_ts_gen(TS1_ID, ENABLE_LANENUMS, self.ltssm_linknum, self.ltssm_n_fts, self.ltssm_ts_ctl, ts_rate).await;
+            }
             self.read_event_count(TS1_ID, &mut ts1_count);
             self.read_event_count(TS2_ID, &mut ts2_count);
             if !((ts1_count[0] < 8) && (ts2_count[0] < 8)) {
@@ -1080,31 +1363,49 @@ impl Engine {
         // Send TS2 ordered sets and look for TS2 training sequemces. Exit when 8 consecutive TS's received, and at least 16
         // have been sent after first sequence without interruption from an EIOS.
         let mut i = 0;
-        loop {
-            self.send_ts_gen(TS2_ID, ENABLE_LANENUMS, self.ltssm_linknum, self.ltssm_n_fts, self.ltssm_ts_ctl, ts_rate).await;
-            self.read_event_count(TS2_ID, &mut ts2_count);
-            self.read_event_count(IDL, &mut idl_count);
-            if idl_count[0] != 0 || (ts2_count[0] == 0) {
-                i = 0;
-                self.reset_event_count(IDL);
-                self.reset_event_count(TS2_ID);
-            } else {
-                i += 1;
-            }
+        let speed_ahead = ei && {
+            let peek = self.get_ts(0);
+            crate::ltssm_rate::negotiate_rate(gen_, peek.datarate) != entry_rate
+        };
+        if speed_ahead {
+            self.rcvr_cfg_speed(ts_rate, auto_flag).await;
+        } else {
+            loop {
+                if auto_flag {
+                    self.send_ts_rec(TS2_ID, ts_rate, false, true).await;
+                } else {
+                    self.send_ts_gen(TS2_ID, ENABLE_LANENUMS, self.ltssm_linknum, self.ltssm_n_fts, self.ltssm_ts_ctl, ts_rate).await;
+                }
+                self.read_event_count(TS2_ID, &mut ts2_count);
+                self.read_event_count(IDL, &mut idl_count);
+                if idl_count[0] != 0 || (ts2_count[0] == 0) {
+                    i = 0;
+                    self.reset_event_count(IDL);
+                    self.reset_event_count(TS2_ID);
+                } else {
+                    i += 1;
+                }
 
-            if !((ts2_count[0] < 8) || (i < 16)) {
-                break;
+                if !((ts2_count[0] < 8) || (i < 16)) {
+                    break;
+                }
             }
         }
 
         let ts_status = self.get_ts(0);
         self.ltssm_tx_n_fts = ts_status.n_fts;
+        self.ltssm_x.partner_auto = ts_status.datarate & TS_DATA_RATE_CHANGE_AUTO != 0;
 
         // --- Gen3+ rate negotiation + Recovery.Equalization (additive) ---
         // Commit the slower (min) of our local target rate and the rate the remote advertised in its TS data-rate symbol.
         // Only when a Gen3+ rate is committed do we run the Equalization phases. For a committed Gen1/Gen2 rate this whole
         // block is a no-op (no extra TS, no prints, no state change).
-        let link_rate = crate::ltssm_rate::negotiate_rate(gen_, ts_status.datarate);
+        let mut link_rate = crate::ltssm_rate::negotiate_rate(gen_, ts_status.datarate);
+        let mut did_speed_ei = false;
+        if ei && link_rate != entry_rate {
+            link_rate = self.recovery_speed(entry_rate, link_rate, ts_rate).await;
+            did_speed_ei = true;
+        }
         if link_rate != self.ltssm_x.obs.rate.get() {
             // Recovery.Speed (the Gen3+ rates run Recovery.Equalization after it, at the new rate)
             self.obs(0x0c);
@@ -1192,7 +1493,7 @@ impl Engine {
 
         // Opt-in (CONFIG_TL_ALLOW_DOWNSHIFT, docs/design/pcie-downshift.md): a rate below the one the link entered Recovery at
         // also switches the coding back. Strictly a no-op for a same-rate or upward change, so every other path is unchanged.
-        if self.usrconf.allow_downshift != 0 && ts_rate_to_gen(link_rate) < ts_rate_to_gen(entry_rate) {
+        if self.usrconf.allow_downshift != 0 && ts_rate_to_gen(link_rate) < ts_rate_to_gen(entry_rate) && !did_speed_ei {
             self.downshift_commit(link_rate).await;
         }
 
@@ -1217,6 +1518,12 @@ impl Engine {
             }
         }
 
+        // Link Status events: a speed change this end or the partner asked for autonomously (Link Autonomous Bandwidth Status and
+        // Link Bandwidth Management Status). Observation only; the PCI Express capability's reader takes them.
+        if link_rate != entry_rate && (self.ltssm_x.change_auto || self.ltssm_x.partner_auto) {
+            let o = &self.ltssm_x.obs;
+            o.bw_events.set(o.bw_events.get() | crate::ltssm::BW_MGMT | crate::ltssm::BW_AUTONOMOUS);
+        }
         self.obs_l0(link_rate);
         if self.ltssm_disp() {
             vprint!("---> Leaving Recovery (node {})\n", node);
@@ -1523,6 +1830,92 @@ impl Engine {
 
         if self.ltssm_disp() {
             vprint!("---> LtssmChangeRate: back at L0 (node {})\n", node);
+        }
+    }
+
+    /// Why this end may not ask for an autonomous speed (`speed`) or width change now, `None` when it may (`CONFIG_TL_AUTONOMOUS`
+    /// is on and the capability's Hardware Autonomous Speed Disable (Link Control 2 bit 5) / Hardware Autonomous Width Disable
+    /// (Link Control bit 9) is clear). The capability is read from this engine's own configuration space.
+    pub fn autonomous_refusal(&mut self, speed: bool) -> Option<&'static str> {
+        let cap = self.usrconf.autonomous as u32;
+        if cap == 0 {
+            return Some("CONFIG_TL_AUTONOMOUS is off");
+        }
+        if speed && self.read_config_space(cap + 0x30) & (1 << 5) != 0 {
+            return Some("Hardware Autonomous Speed Disable is set");
+        }
+        if !speed && self.read_config_space(cap + 0x10) & (1 << 9) != 0 {
+            return Some("Hardware Autonomous Width Disable is set");
+        }
+        None
+    }
+
+    /// Opt-in (`CONFIG_TL_AUTONOMOUS`): this end asks for a speed change to `gen_` on its own account (bandwidth or power, not
+    /// reliability). Its training sequences carry the Autonomous Change bit and, when the rate changes, the Link Status events
+    /// of `LtssmObs::bw_events` (both ends) are Link Autonomous Bandwidth Status and Link Bandwidth Management Status. Refused
+    /// (returns false, nothing runs) when `autonomous_refusal` says so. The partner runs its half with `ltssm_change_rate` at the
+    /// same time, as for any speed change.
+    pub async fn ltssm_autonomous_change(&mut self, gen_: i32) -> bool {
+        if let Some(why) = self.autonomous_refusal(true) {
+            if self.ltssm_disp() {
+                vprint!("---> LtssmAutonomousChange: refused, {} (node {})\n", why, self.ltssm_node());
+            }
+            return false;
+        }
+        self.ltssm_x.change_auto = true;
+        self.ltssm_change_rate(gen_).await;
+        self.ltssm_x.change_auto = false;
+        true
+    }
+
+    /// Opt-in (`CONFIG_TL_AUTONOMOUS`, needs `CONFIG_TL_NEGOTIATE_WIDTH`): this end asks for a width change to `width` on its own
+    /// account. Refused when `autonomous_refusal` says so. The partner runs its half with `ltssm_change_width(width, false)`.
+    pub async fn ltssm_autonomous_width(&mut self, width: i32) -> bool {
+        if let Some(why) = self.autonomous_refusal(false) {
+            if self.ltssm_disp() {
+                vprint!("---> LtssmAutonomousWidth: refused, {} (node {})\n", why, self.ltssm_node());
+            }
+            return false;
+        }
+        self.ltssm_change_width(width, true).await;
+        true
+    }
+
+    /// Opt-in (`CONFIG_TL_NEGOTIATE_WIDTH`): change the width of the running link to at most `width` lanes (narrower, or wider
+    /// again up to the ports'): L0 -> Recovery -> Configuration -> L0 at the rate the link runs at. Both ends call it with the same
+    /// width. `autonomous` marks the training sequences with the Autonomous Change bit. The lanes outside the new width go to
+    /// electrical idle at the end of Configuration (`configuration`), as at the first training.
+    pub async fn ltssm_change_width(&mut self, width: i32, autonomous: bool) {
+        let node = self.ltssm_node();
+        if self.usrconf.negotiate_width == 0 {
+            vprint!("LtssmChangeWidth: ***Error --- a width change needs CONFIG_TL_NEGOTIATE_WIDTH at node {}\n", node);
+            self.port.stop(PVH_FATAL);
+            return;
+        }
+        if self.ltssm_disp() {
+            vprint!("---> LtssmChangeWidth: L0 -> Recovery -> Configuration -> L0, at most x{} (node {})\n", width, node);
+        }
+        self.ltssm_x.width_cap = width;
+        self.ltssm_x.reconfig = true;
+        self.ltssm_x.change_auto = autonomous;
+        // every lane of the port drives again for the re-negotiation
+        self.link_width = self.port.params().link_width as i32;
+        self.port.access_now(LINK_STATE, (!self.ltssm_max_link_mask as u32) & 0xffff, true);
+        let rate = self.ltssm_committed_rate;
+        let _ = self.recovery(rate, LTSSM_L0).await;
+        if self.port.stopped() {
+            return;
+        }
+        let _ = self.configuration(0, rate, LTSSM_L0).await;
+        if self.ltssm_x.change_auto || self.ltssm_x.partner_auto {
+            let o = &self.ltssm_x.obs;
+            o.bw_events.set(o.bw_events.get() | BW_MGMT | BW_AUTONOMOUS);
+        }
+        self.ltssm_x.width_cap = 0;
+        self.ltssm_x.reconfig = false;
+        self.ltssm_x.change_auto = false;
+        if self.ltssm_disp() {
+            vprint!("---> LtssmChangeWidth: back at L0, x{} (node {})\n", self.link_width, node);
         }
     }
 

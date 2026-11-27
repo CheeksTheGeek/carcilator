@@ -43,6 +43,8 @@ pub struct MemState {
     pub primary: Option<Vec<PrimaryEntry>>,
     pub cfg_space: Option<Vec<u8>>,
     pub cfg_mask: Option<Vec<u8>>,
+    /// Write-1-to-clear bits of the configuration space (`link_opts`: Link Status bits 14 and 15), `None` = none (the C behaviour).
+    pub cfg_w1c: Option<Vec<u8>>,
 }
 
 /// The byte-enable test shared by `WriteRamByteBlock` and `WriteConfigSpaceBuf`: first-DW enables for the first four bytes,
@@ -402,9 +404,23 @@ impl Engine {
             };
 
             if byte_enabled(idx, length, fbe, lbe) {
+                // write-1-to-clear bits (a masked write only): a 1 clears the bit, a 0 leaves it
+                let w1c: u8 = if use_mask { self.mem.cfg_w1c.as_ref().and_then(|m| m.get(at).copied()).unwrap_or(0) } else { 0 };
                 if let Some(b) = space.get_mut(at) {
-                    *b = (*b & !mask) | (byte_of(data, idx) & mask);
+                    *b = (*b & !(mask & !w1c)) | (byte_of(data, idx) & mask & !w1c);
+                    *b &= !(byte_of(data, idx) & w1c);
                 }
+            }
+        }
+    }
+
+    /// Mark the bits of the configuration word at `addr` that are write-1-to-clear (`mask` bit set) for masked (host) writes.
+    /// The bits must be writable in the read-only mask. Not in the C model.
+    pub fn write_config_space_w1c(&mut self, addr: u32, mask: u32) {
+        let m = self.mem.cfg_w1c.get_or_insert_with(|| vec![0u8; TABLESIZE]);
+        for (i, v) in mask.to_le_bytes().into_iter().enumerate() {
+            if let Some(b) = m.get_mut(addr as usize + i) {
+                *b = v;
             }
         }
     }

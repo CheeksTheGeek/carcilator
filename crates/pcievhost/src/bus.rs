@@ -82,6 +82,8 @@ pub struct Bus {
     invert_out: bool,
     reverse_in: bool,
     reverse_out: bool,
+    /// `link_opts::LANE_REVERSE`: the width of the lane reversal (0 = off).
+    lane_rev: u32,
     clk_count: u32,
     not_reset_last: bool,
     control: Control,
@@ -100,6 +102,7 @@ impl Bus {
             invert_out: false,
             reverse_in: false,
             reverse_out: false,
+            lane_rev: 0,
             clk_count: 0,
             not_reset_last: false,
             control: Control::Run,
@@ -133,8 +136,15 @@ impl Bus {
         }
     }
 
+    /// The lane reversal of `link_opts::LANE_REVERSE` (an involution; the identity while off).
+    fn rev(&self, l: usize) -> usize {
+        let w = self.lane_rev as usize;
+        if w > 1 && l < w { w - 1 - l } else { l }
+    }
+
     /// `In[lane]`: the lane as the model sees it (reversal, then inversion).
     pub fn lane_in(&self, lane: usize) -> u16 {
+        let lane = self.rev(lane);
         let src = if self.reverse_in { 15 - lane } else { lane };
         let v = self.pins_in.link_in[src] & 0x3ff;
         if self.invert_in { v ^ 0x3ff } else { v }
@@ -144,6 +154,7 @@ impl Bus {
     pub fn link_out(&self) -> [u16; 16] {
         let mut o = [0u16; 16];
         for (k, v) in o.iter_mut().enumerate() {
+            let k = self.rev(k);
             if (self.elec_idle_out >> k) & 1 != 0 {
                 *v = 0;
             } else {
@@ -180,6 +191,12 @@ impl Bus {
                     self.elec_idle_out = ((u32::from(self.elec_idle_out) & !mask) | (data & mask)) as u16;
                 }
                 (u32::from(self.pins_in.rx_detect) << 16) | u32::from(self.pins_in.elec_idle_in)
+            }
+            crate::link_opts::LANE_REVERSE => {
+                if we {
+                    self.lane_rev = data.min(16);
+                }
+                self.lane_rev
             }
             GEN2_CLK => {
                 if we {

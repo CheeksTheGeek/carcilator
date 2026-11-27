@@ -2175,7 +2175,10 @@ impl Device {
 
     fn cmd_mrs(&mut self, mr: u32, op: u32, bg1: bool, defer: bool) {
         let now = self.cyc;
-        if self.rank == Rank::Active {
+        // A VrefDQ-setting MRS inside training mode is legal with rows open (§4.13: ACT/WR/RD between value MRSs);
+        // entering and leaving the mode need the idle state.
+        let vref_value_mrs = mr == 6 && self.mr.vref_training() && (op >> 7) & 1 == 1;
+        if self.rank == Rank::Active && !vref_value_mrs {
             self.all_banks_idle_check("MRS");
             if now < self.bus_busy_until {
                 self.report(

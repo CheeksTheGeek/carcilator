@@ -16,12 +16,18 @@ mod crc;
 mod mpr;
 #[path = "f_chk/parity.rs"]
 mod parity;
+#[path = "f_chk/vref.rs"]
+mod vref;
+#[path = "f_chk/wl.rs"]
+mod wl;
 
 fn all_cases() -> Vec<FCase> {
     let mut v = Vec::new();
     v.extend(crc::cases());
     v.extend(parity::cases());
     v.extend(mpr::cases());
+    v.extend(wl::cases());
+    v.extend(vref::cases());
     v
 }
 
@@ -30,6 +36,7 @@ fn all_cases() -> Vec<FCase> {
 fn extended_cases() -> Vec<FCase> {
     let mut v = parity::extended_cases();
     v.extend(mpr::extended_cases());
+    v.extend(wl::extended_cases());
     v
 }
 
@@ -45,6 +52,8 @@ const DEVICE_RULES: &[(Rule, &str)] = &[
     (Rule::tPAR_ALERT_ON, "f_parity::parity_error_flow"),
     (Rule::tPAR_ALERT_PW, "f_parity::parity_error_flow"),
     (Rule::tPAR_UNKNOWN, "f_parity::commands_in_the_unknown_window_are_executed"),
+    (Rule::tWLO, "f_wl::feedback_follows_the_ck_level_at_the_dqs_edge"),
+    (Rule::tWLOE, "f_wl::feedback_follows_the_ck_level_at_the_dqs_edge"),
 ];
 
 #[test]
@@ -76,6 +85,16 @@ fn implemented() -> BTreeSet<Rule> {
         tPAR_ALERT_RSP,
         tCKESR_PAR,
         tCKSRE_PAR,
+        tVREFDQE,
+        tVREFDQX,
+        vref_time,
+        vref_seq,
+        tWLMRD,
+        tWLDQSEN,
+        tWLS,
+        tWLH,
+        tWLO,
+        tWLOE,
         tMPRR,
         tWR_MPR,
         mpr_usage,

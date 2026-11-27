@@ -555,7 +555,14 @@ module ddr4_ref_ctrl #(
             if (q_bc4[s0]) n_bc4 = n_bc4 + 1;
             if (q_ap[s0]) begin
               bk_open[b] = 0; n_ap = n_ap + 1;
-              bk_act_ok[b] = (bk_pre_ok[b] + T_RP > bk_act_ok[b]) ? bk_pre_ok[b] + T_RP : bk_act_ok[b];
+              // the next ACT is tRP (tDAL after a write) after the internal precharge; the one-clock-short rule of a negative run (NEG 2, 9,
+              // 10) applies to the explicit PRE / PREA only, so that every NEG id breaks exactly one rule
+              begin : ap_act
+                int pre_full;
+                pre_full = q_wr[s0] ? cyc + WL + 4 + P_TWR : cyc + P_TRTP;
+                if (bk_pre_ok[b] > pre_full) pre_full = bk_pre_ok[b];
+                if (pre_full + P_TRP > bk_act_ok[b]) bk_act_ok[b] = pre_full + P_TRP;
+              end
             end
             if (TRACE) $display("%0d %s b%0d row%0d col%0d%s%s", cyc, q_wr[s0] ? "WR" : "RD", b, q_ri[s0], q_col[s0], q_bc4[s0] ? " BC4" : "", q_ap[s0] ? " AP" : "");
             q_h = (q_h + 1) % QD; q_n = q_n - 1;

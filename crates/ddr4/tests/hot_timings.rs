@@ -25,9 +25,10 @@ fn hot_rows_and_the_param_index_match_a_scan() {
                     assert!(std::ptr::eq(q, scan(&t, p.name).unwrap()), "{} {}", bin.name, p.name);
                 }
                 assert!(t.param("no such row").is_none());
+                // every row of `Hot` is a resolved time in every configuration: a missing row would silently disable its check
                 let time = |name: &str| match scan(&t, name).map(|p| p.min) {
                     Some(Value::Time(x)) => x,
-                    _ => Time::default(),
+                    other => panic!("{} {width:?} {density:?}: {name} is not a resolved time: {other:?}", bin.name),
                 };
                 let h = &t.hot;
                 for (name, got) in [

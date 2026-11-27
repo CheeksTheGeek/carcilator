@@ -336,6 +336,14 @@ module tb_pcie4_ref_ep;
   logic [3:0]  b_fb   [0:SBMAX*2-1];
   logic [3:0]  b_lb   [0:SBMAX*2-1];
   int          st_nb  = 0;
+  bit          st_lock = 1'b0;           // the queue and beat arrays are shared by the CQ driver and the RC responder: one owner at a time
+  bit          cq_own  = 1'b0;           // the CQ driver holds the lock (from its first st_enq to the end of cq_flush)
+  task automatic st_acquire();
+    begin
+      while (st_lock) @(posedge clk);
+      st_lock = 1'b1;
+    end
+  endtask
   int          cv_ns2 [0:2];
   int          cv_ns3 [0:2];
   int          cv_ns4 [0:2];
@@ -398,11 +406,13 @@ module tb_pcie4_ref_ep;
       for (int i = 0; i < st_nb; i++) begin b_ns[i] = 0; b_ne[i] = 0; end
       for (int i = 0; i < st_nb*16; i++) sdw[i] = 32'h0;
       st_nb = 0; nq = 0;
+      st_lock = 1'b0;
     end
   endtask
 
   task automatic st_enq(input logic [127:0] desc, input int ndesc, input int pn, input logic [3:0] fbe, input logic [3:0] lbe);
     begin
+      if (!cq_own) begin st_acquire(); cq_own = 1'b1; end
       q_desc[nq] = desc; q_fb[nq] = fbe; q_lb[nq] = lbe; q_pn[nq] = pn; q_n[nq] = ndesc + pn;
       for (int i = 0; i < ndesc; i++) q_dw[nq*MAXDW + i] = desc[i*32 +: 32];
       for (int i = 0; i < pn; i++) q_dw[nq*MAXDW + ndesc + i] = pay[i];
@@ -450,7 +460,7 @@ module tb_pcie4_ref_ep;
         rc_tuser <= '0;
         st_clear();
         if (BP != 0) repeat (rndr(0, 3)) @(posedge clk);
-      end
+      end else st_lock = 1'b0;
     end
   endtask
 
@@ -554,6 +564,7 @@ module tb_pcie4_ref_ep;
           nb_ = rndr(1, 4);
           resp_tiny = (rndr(0, 3) == 0);
           if (resp_tiny) nb_ = 4;
+          st_acquire();
           for (int g = 0; g < nb_; g++) if (o_cnt > 0) resp_one();
           rc_flush();
         end else begin
@@ -634,6 +645,7 @@ module tb_pcie4_ref_ep;
           cq_tvalid <= 1'b0;
           cq_tuser <= '0;
           st_clear();
+          cq_own = 1'b0;
           if (BP != 0) repeat (rndr(0, 3)) @(posedge clk);
         end else begin
           int n_;
@@ -643,6 +655,7 @@ module tb_pcie4_ref_ep;
             for (int i = 0; i < q_pn[k]; i++) pay[i] = q_dw[k*MAXDW + 4 + i];
             cq_send_ns(q_desc[k], q_fb[k], q_lb[k], q_pn[k], int'(q_desc[k][63:2]));
           end
+          st_lock = 1'b0; cq_own = 1'b0;
         end
       end
     end

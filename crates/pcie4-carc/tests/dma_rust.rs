@@ -7,7 +7,7 @@ use pcie4_axis::{
     rq_descriptor_from_tlp, Beat, Interface, RcDesc, RcUnpacker, RqItem, RqPacker, Width,
 };
 use pcie4_carc::cfg::CoreCfg;
-use pcie4_carc::core::{Core, Inputs, StreamIn};
+use pcie4_carc::core::{Core, Inputs, Path, StreamIn};
 use pcie4_carc::programs::pattern;
 use std::collections::VecDeque;
 
@@ -15,6 +15,14 @@ fn stream(b: Option<&Beat>, words: usize) -> StreamIn {
     match b {
         Some(b) => StreamIn { tvalid: true, tdata: b.tdata.clone(), tkeep: b.tkeep, tlast: b.tlast, tuser: b.tuser.clone() },
         None => StreamIn { tvalid: false, tdata: vec![0; words], tkeep: 0, tlast: false, tuser: vec![0; 3] },
+    }
+}
+
+/// The transport under test: composed by default, the fast path with `PCIE4_TEST_PATH=fast` (tools/pcie4/test.sh runs both).
+fn path_under_test() -> Path {
+    match std::env::var("PCIE4_TEST_PATH").as_deref() {
+        Ok("fast") => Path::Fast(pcie4_carc::fast::FastCfg::default()),
+        _ => Path::Composed,
     }
 }
 
@@ -26,7 +34,7 @@ fn run_st(width: Width, link_width: u32, client_tag: bool, straddle: u8) {
     let cfg = CoreCfg { width, link_width, client_tag, straddle, ..Default::default() };
     let (rqa, rca) = (cfg.axi(Interface::Rq), cfg.axi(Interface::Rc));
     let (vid, did) = (cfg.vendor_id, cfg.device_id);
-    let mut core = Core::new(cfg, "rq_echo").unwrap();
+    let mut core = Core::new_path(cfg, "rq_echo", path_under_test()).unwrap();
     core.enable_check().unwrap();
     let rqp = RqPacker::new(rqa).unwrap();
     let mut rcu = RcUnpacker::new(rca).unwrap();

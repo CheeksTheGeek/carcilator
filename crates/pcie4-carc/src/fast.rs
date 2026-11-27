@@ -1,0 +1,267 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The fast path of decision TL2: no DL/PL. The host program's TLPs go straight to the endpoint-side transaction layer (the
+//! same [`TlTlp`] the endpoint engine's TL callback produces) and the endpoint's TLPs straight back, through two directed
+//! channels with
+//!
+//! * a fixed latency in `user_clk` cycles ([`FastCfg::latency`]),
+//! * a throughput in bytes per `user_clk` cycle, derived from the link width and speed (TL3: symbols per `user_clk` x lanes)
+//!   or overridden ([`FastCfg::bytes_per_cycle`]); a TLP costs its header, payload and 8 bytes of framing (STP, sequence,
+//!   LCRC, END), and the channel starts the next TLP once the previous one has left the wire,
+//! * credit flow control per direction and class (posted / non-posted / completion, header + data credits, 0 = infinite):
+//!   the endpoint's receive credits are consumed when a TLP is sent and returned when the RTL takes the TLP (the same
+//!   consumption events as the composed path), the host's when the host program has the TLP; returns reach the sender
+//!   `latency` cycles later (the UpdateFC DLLP).
+//!
+//! Order within a direction is strict FIFO (as the composed engine's transmit queue is), so the TLP sequence per direction
+//! is the same on both paths. The channel model is deterministic (one `f64` per direction, IEEE arithmetic).
+
+use crate::ep::{data_credits, TxCredit};
+use pcievhost::tl::{classify, tlp_fields, TlTlp, TlpClass};
+use std::collections::VecDeque;
+
+/// Fast-path configuration (`+PCIE4_FAST_*` plusargs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FastCfg {
+    /// One-way latency in `user_clk` cycles.
+    pub latency: u64,
+    /// Override of the link throughput in bytes per `user_clk` cycle (per direction).
+    pub bytes_per_cycle: Option<f64>,
+    /// Credits the endpoint advertises (what the host may send): [P, NP, Cpl] x (header, data); 0 = infinite.
+    pub ep_credits: [(u32, u32); 3],
+    /// Credits the host advertises (what the endpoint may send).
+    pub host_credits: [(u32, u32); 3],
+    /// `user_clk` cycles from `sys_reset` release to link-up.
+    pub link_up_cycles: u64,
+}
+
+impl Default for FastCfg {
+    fn default() -> Self {
+        FastCfg { latency: 24, bytes_per_cycle: None, ep_credits: [(0, 0); 3], host_credits: [(0, 0); 3], link_up_cycles: 64 }
+    }
+}
+
+impl FastCfg {
+    /// Parse `ph,pd,nph,npd,cplh,cpld` (0 = infinite).
+    pub fn parse_credits(s: &str) -> Result<[(u32, u32); 3], String> {
+        let v: Result<Vec<u32>, _> = s.split(',').map(|x| x.trim().parse::<u32>()).collect();
+        match v.as_deref() {
+            Ok([ph, pd, nph, npd, ch, cd]) => Ok([(*ph, *pd), (*nph, *npd), (*ch, *cd)]),
+            _ => Err(format!("credits '{s}': want ph,pd,nph,npd,cplh,cpld (6 integers, 0 = infinite)")),
+        }
+    }
+}
+
+/// Credit pool of one direction.
+#[derive(Clone, Debug)]
+pub struct Pool {
+    adv: [(u32, u32); 3],
+    used: [(u32, u32); 3],
+}
+
+impl Pool {
+    fn new(adv: [(u32, u32); 3]) -> Pool {
+        Pool { adv, used: [(0, 0); 3] }
+    }
+
+    /// Can a TLP of class `c` with `h` header and `d` data credits ever be sent (it fits the advertised total)?
+    fn possible(&self, c: usize, h: u32, d: u32) -> bool {
+        let (ah, ad) = self.adv[c];
+        (ah == 0 || h <= ah) && (ad == 0 || d <= ad)
+    }
+
+    fn fits(&self, c: usize, h: u32, d: u32) -> bool {
+        let (ah, ad) = self.adv[c];
+        (ah == 0 || self.used[c].0 + h <= ah) && (ad == 0 || self.used[c].1 + d <= ad)
+    }
+
+    fn take(&mut self, c: usize, h: u32, d: u32) {
+        self.used[c].0 += h;
+        self.used[c].1 += d;
+    }
+
+    fn give(&mut self, c: usize, h: u32, d: u32) {
+        self.used[c].0 = self.used[c].0.saturating_sub(h);
+        self.used[c].1 = self.used[c].1.saturating_sub(d);
+    }
+
+    /// Credits left in class `c`.
+    pub fn avail(&self, c: usize) -> TxCredit {
+        let (ah, ad) = self.adv[c];
+        TxCredit {
+            hdr: (ah != 0).then(|| ah.saturating_sub(self.used[c].0)),
+            data: (ad != 0).then(|| ad.saturating_sub(self.used[c].1)),
+        }
+    }
+}
+
+/// Flow-control class (0 P, 1 NP, 2 Cpl) and (header, data) credits of a TLP.
+pub fn cost(t: &TlTlp) -> (usize, u32, u32) {
+    let f = tlp_fields(&t.hdr);
+    let c = match classify(f.fmt, f.type_) {
+        Some(TlpClass::NonPosted) => 1,
+        Some(TlpClass::Completion) => 2,
+        _ => 0,
+    };
+    (c, 1, data_credits(t.payload.len()))
+}
+
+/// Bytes a TLP occupies on the wire (header, payload, STP + sequence + LCRC + END).
+fn wire_bytes(t: &TlTlp) -> usize {
+    4 * (t.hdr.len() + t.payload.len()) + 8
+}
+
+/// Which way a channel carries TLPs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    /// Root complex to endpoint.
+    ToEp,
+    /// Endpoint to root complex.
+    ToHost,
+}
+
+#[derive(Default)]
+struct Chan {
+    free_at: f64,
+    /// (arrival cycle, TLP), in order.
+    flight: VecDeque<(u64, TlTlp)>,
+}
+
+/// The two channels, their credit pools and the pending credit returns.
+pub struct FastLink {
+    pub cfg: FastCfg,
+    bpc: f64,
+    to_ep: Chan,
+    to_host: Chan,
+    /// Credits toward the endpoint (the endpoint's receive buffers).
+    pub ep_pool: Pool,
+    /// Credits toward the host.
+    pub host_pool: Pool,
+    /// (due cycle, to the endpoint pool, class, header, data).
+    returns: VecDeque<(u64, bool, usize, u32, u32)>,
+    /// TLPs / bytes sent per direction (diagnostics).
+    pub sent: [(u64, u64); 2],
+}
+
+impl FastLink {
+    /// `symbols_x_lanes`: symbol clocks per `user_clk` (TL3 ratio num/den) times the lane count.
+    pub fn new(cfg: FastCfg, ratio: (u128, u128), lanes: u32) -> FastLink {
+        let bpc = cfg.bytes_per_cycle.unwrap_or(ratio.0 as f64 * f64::from(lanes) / ratio.1 as f64);
+        FastLink {
+            bpc,
+            ep_pool: Pool::new(cfg.ep_credits),
+            host_pool: Pool::new(cfg.host_credits),
+            cfg,
+            to_ep: Chan::default(),
+            to_host: Chan::default(),
+            returns: VecDeque::new(),
+            sent: [(0, 0); 2],
+        }
+    }
+
+    /// Nothing in flight in either direction.
+    pub fn is_idle(&self) -> bool {
+        self.to_ep.flight.is_empty() && self.to_host.flight.is_empty()
+    }
+
+    /// Bytes per `user_clk` cycle per direction.
+    pub fn bytes_per_cycle(&self) -> f64 {
+        self.bpc
+    }
+
+    /// Schedule a credit return (`to_ep`: the endpoint pool, else the host pool), effective `latency` cycles after `now`.
+    pub fn give_credits(&mut self, now: u64, to_ep: bool, c: usize, h: u32, d: u32) {
+        self.returns.push_back((now + self.cfg.latency, to_ep, c, h, d));
+    }
+
+    /// Apply the returns due at `now`.
+    pub fn apply_returns(&mut self, now: u64) {
+        while self.returns.front().is_some_and(|r| r.0 <= now) {
+            let (_, to_ep, c, h, d) = self.returns.pop_front().expect("return");
+            if to_ep { self.ep_pool.give(c, h, d) } else { self.host_pool.give(c, h, d) }
+        }
+    }
+
+    /// Try to put `t` on the wire of `dir` at cycle `now`: it needs credits, and the wire free before the end of this cycle.
+    /// `charge` false skips the credit check (the engine's own completions). `Ok(false)`: not now. `Err`: it can never fit.
+    pub fn send(&mut self, now: u64, dir: Dir, t: &TlTlp, charge: bool) -> Result<bool, String> {
+        let (c, h, d) = cost(t);
+        let pool = if dir == Dir::ToEp { &mut self.ep_pool } else { &mut self.host_pool };
+        if charge {
+            if !pool.possible(c, h, d) {
+                return Err(format!(
+                    "pcie4 fast path: a {} TLP of {h} header and {d} data credits exceeds the advertised credits {:?}",
+                    ["posted", "non-posted", "completion"][c],
+                    pool.adv[c]
+                ));
+            }
+            if !pool.fits(c, h, d) {
+                return Ok(false);
+            }
+        }
+        let ch = if dir == Dir::ToEp { &mut self.to_ep } else { &mut self.to_host };
+        if ch.free_at >= (now + 1) as f64 {
+            return Ok(false);
+        }
+        let bytes = wire_bytes(t);
+        ch.free_at = ch.free_at.max(now as f64) + bytes as f64 / self.bpc;
+        let arrive = ch.free_at.ceil() as u64 + self.cfg.latency;
+        ch.flight.push_back((arrive, t.clone()));
+        if charge {
+            let pool = if dir == Dir::ToEp { &mut self.ep_pool } else { &mut self.host_pool };
+            pool.take(c, h, d);
+        }
+        let s = &mut self.sent[usize::from(dir == Dir::ToHost)];
+        s.0 += 1;
+        s.1 += bytes as u64;
+        Ok(true)
+    }
+
+    /// The TLPs that arrive at `dir`'s receiver by cycle `now`.
+    pub fn arrivals(&mut self, now: u64, dir: Dir) -> Vec<TlTlp> {
+        let ch = if dir == Dir::ToEp { &mut self.to_ep } else { &mut self.to_host };
+        let mut v = Vec::new();
+        while ch.flight.front().is_some_and(|f| f.0 <= now) {
+            v.push(ch.flight.pop_front().expect("flight").1);
+        }
+        v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mwr(dws: usize) -> TlTlp {
+        TlTlp { hdr: vec![0x4000_0000 | dws as u32, 0, 0x1000], payload: vec![0; dws], digest: None, status: 0 }
+    }
+
+    #[test]
+    fn latency_and_throughput() {
+        let cfg = FastCfg { latency: 10, bytes_per_cycle: Some(8.0), ..Default::default() };
+        let mut l = FastLink::new(cfg, (1, 1), 1);
+        // 12 header + 64 payload + 8 framing = 84 bytes at 8 B/cycle: 10.5 cycles on the wire, 10 cycles latency
+        assert_eq!(l.send(0, Dir::ToEp, &mwr(16), true), Ok(true));
+        assert_eq!(l.send(0, Dir::ToEp, &mwr(16), true), Ok(false), "the wire is busy for the rest of the cycle");
+        assert!(l.arrivals(20, Dir::ToEp).is_empty());
+        assert_eq!(l.arrivals(21, Dir::ToEp).len(), 1);
+        // the next one starts when the first has left the wire (cycle 10.5), so after cycle 10
+        assert_eq!(l.send(10, Dir::ToEp, &mwr(16), true), Ok(true));
+        assert_eq!(l.arrivals(30, Dir::ToEp).len(), 0);
+        assert_eq!(l.arrivals(31, Dir::ToEp).len(), 1);
+    }
+
+    #[test]
+    fn credits_gate_and_return_after_latency() {
+        let cfg = FastCfg { latency: 4, bytes_per_cycle: Some(1000.0), ep_credits: [(2, 8), (0, 0), (0, 0)], ..Default::default() };
+        let mut l = FastLink::new(cfg, (1, 1), 1);
+        assert_eq!(l.send(0, Dir::ToEp, &mwr(16), true), Ok(true)); // 1 header, 4 data credits
+        assert_eq!(l.send(1, Dir::ToEp, &mwr(16), true), Ok(true));
+        assert_eq!(l.send(2, Dir::ToEp, &mwr(4), true), Ok(false), "header credits exhausted");
+        l.give_credits(5, true, 0, 1, 4);
+        l.apply_returns(8);
+        assert_eq!(l.send(8, Dir::ToEp, &mwr(4), true), Ok(false), "the return is not due yet");
+        l.apply_returns(9);
+        assert_eq!(l.send(9, Dir::ToEp, &mwr(4), true), Ok(true));
+        assert!(l.send(9, Dir::ToEp, &mwr(64), true).is_err(), "bigger than the advertised data credits");
+    }
+}

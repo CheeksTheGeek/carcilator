@@ -5,7 +5,7 @@
 
 use pcie4_axis::{AxiConfig, Interface, Beat, CcDesc, CcItem, CcPacker, CqUnpacker, Width};
 use pcie4_carc::cfg::CoreCfg;
-use pcie4_carc::core::{Core, Inputs, StreamIn};
+use pcie4_carc::core::{Core, Inputs, Path, StreamIn};
 use std::collections::VecDeque;
 
 struct PioApp {
@@ -86,6 +86,14 @@ impl PioApp {
     }
 }
 
+/// The transport under test: composed by default, the fast path with `PCIE4_TEST_PATH=fast` (tools/pcie4/test.sh runs both).
+fn path_under_test() -> Path {
+    match std::env::var("PCIE4_TEST_PATH").as_deref() {
+        Ok("fast") => Path::Fast(pcie4_carc::fast::FastCfg::default()),
+        _ => Path::Composed,
+    }
+}
+
 fn run(width: Width, link_width: u32, jitter: bool) {
     run_ex(width, link_width, jitter, false, 0);
 }
@@ -99,7 +107,7 @@ fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: 
 fn run_np(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle: u8, np_pulse: u64) -> bool {
     let cfg = CoreCfg { width, link_width, straddle, ..Default::default() };
     let (cqa, cca) = (cfg.axi(Interface::Cq), cfg.axi(Interface::Cc));
-    let mut core = Core::new(cfg, "pio_smoke").unwrap();
+    let mut core = Core::new_path(cfg, "pio_smoke", path_under_test()).unwrap();
     core.tx_depth = 1;
     core.enable_check().unwrap();
     let mut app = PioApp::new(width, cqa, cca);

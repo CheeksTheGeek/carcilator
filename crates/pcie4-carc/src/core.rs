@@ -9,8 +9,9 @@
 
 use crate::cfg::{CoreCfg, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4};
 use crate::cfgspace::{self, bar_decode};
-use crate::ep::{data_credits, endpoint, EpMail, MgmtReq, TxKind, TxReq};
-use crate::host::{host_main, HostMail};
+use crate::ep::{data_credits, endpoint, endpoint_fast, is_cfg0, EpMail, MgmtReq, TxKind, TxReq};
+use crate::fast::{cost, Dir, FastCfg, FastLink};
+use crate::host::{host_main, host_main_fast, HostMail};
 use pcie4_axis::check::{AxisSample, AxisX, Checker, CheckerConfig, Sample, Sideband, SidebandX};
 use pcie4_axis::{
     tuser_width, Alignment, Interface,
@@ -115,8 +116,37 @@ struct Outst {
 /// TX queue depth (complete TLPs waiting for the endpoint engine) above which CC/RQ `tready` drops.
 pub const TX_DEPTH: usize = 4;
 
+/// Which transport connects the root complex and the endpoint (`+PCIE4_PATH=composed|fast`).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum Path {
+    /// Two pcieVhost engines exchanging lane symbols: DL/PL fully simulated (the default).
+    #[default]
+    Composed,
+    /// TLPs handed straight across, with modelled latency, bandwidth and credits ([`crate::fast`]).
+    Fast(FastCfg),
+}
+
+/// The TLP sequences of a run (header DWs, payload DWs), per direction, for the differential harness
+/// ([`Core::enable_trace`]): what the host sent, what the endpoint's transaction layer received from the link and turned into
+/// CQ/RC traffic (Type-0 configuration requests are serviced by the endpoint's configuration space and excluded), what the
+/// endpoint sent, and what the host received.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Trace {
+    pub host_tx: Vec<(Vec<u32>, Vec<u32>)>,
+    pub ep_rx: Vec<(Vec<u32>, Vec<u32>)>,
+    pub ep_tx: Vec<(Vec<u32>, Vec<u32>)>,
+    pub host_rx: Vec<(Vec<u32>, Vec<u32>)>,
+    /// The completions the host received for its configuration requests (made by the endpoint's configuration space).
+    pub host_rx_cfg: Vec<(Vec<u32>, Vec<u32>)>,
+    /// Digest of the host memory when the host program ended.
+    pub mem_digest: Option<u64>,
+}
+
 /// The shell core.
 pub struct Core {
+    fast: Option<FastLink>,
+    fast_reset_cycles: u64,
+    trace_ep_rx: Option<Vec<(Vec<u32>, Vec<u32>)>>,
     pub cfg: CoreCfg,
     runners: [Runner; 2],
     last: [PinsOut; 2],
@@ -168,6 +198,8 @@ pub struct Core {
     pub multi_end_beats: [u64; 2],
     /// What the previous tick drove (the values present at this edge).
     last_out: Outputs,
+    /// Ticks since the host program ended (the run ends once its last TLPs have been delivered).
+    drain: u64,
 }
 
 fn wire(v: &[u32]) -> Vec<u32> {
@@ -215,6 +247,11 @@ fn first_byte_off(fbe: u8) -> u64 {
 impl Core {
     /// Build the core: both engines and their programs (`host` names the node-0 program).
     pub fn new(cfg: CoreCfg, host: &str) -> Result<Core, String> {
+        Core::new_path(cfg, host, Path::Composed)
+    }
+
+    /// Build the core on transport `path`.
+    pub fn new_path(cfg: CoreCfg, host: &str, path: Path) -> Result<Core, String> {
         cfg.validate().map_err(|e| e.0)?;
         if !crate::host::names().contains(&host) {
             return Err(format!("no host program '{host}' (known: {})", crate::host::names().join(", ")));
@@ -224,14 +261,31 @@ impl Core {
         let lw = cfg.link_width;
         let params = |node| Params { node, link_width: lw, endpoint: node, disable_scrambling: 0, disable_8b10b: 0 };
         let (h2, name) = (hm.clone(), host.to_string());
-        let r0 = Runner::new(params(0), move |port| host_main(port, h2, name, lw));
         let (e2, c2) = (ep.clone(), cfg.clone());
-        let r1 = Runner::new(params(1), move |port| endpoint(port, e2, c2));
+        let (r0, r1, fast) = match path {
+            Path::Composed => (
+                Runner::new(params(0), move |port| host_main(port, h2, name, lw)),
+                Runner::new(params(1), move |port| endpoint(port, e2, c2)),
+                None,
+            ),
+            Path::Fast(fc) => {
+                let ratio = cfg.symbol_ratio();
+                let step = ratio.0.div_ceil(ratio.1) as u64;
+                (
+                    Runner::new(params(0), move |port| host_main_fast(port, h2, name, step)),
+                    Runner::new(params(1), move |port| endpoint_fast(port, e2, c2)),
+                    Some(FastLink::new(fc, ratio, lw)),
+                )
+            }
+        };
         let mut last = [PinsOut::default(), PinsOut::default()];
         last[0].elec_idle_out = 0xffff;
         last[1].elec_idle_out = 0xffff;
         let e = |x: pcie4_axis::Error| x.to_string();
         Ok(Core {
+            fast,
+            fast_reset_cycles: 0,
+            trace_ep_rx: None,
             ratio: cfg.symbol_ratio(),
             cq_packer: CqPacker::new(cfg.axi(Interface::Cq)).map_err(e)?,
             cc_unpacker: CcUnpacker::new(cfg.axi(Interface::Cc)).map_err(e)?,
@@ -273,6 +327,7 @@ impl Core {
             checked: 0,
             multi_end_beats: [0; 2],
             last_out: Outputs::default(),
+            drain: 0,
         })
     }
 
@@ -287,6 +342,127 @@ impl Core {
             client_tags: self.cfg.client_tag,
         };
         self.checker = Some(Checker::with_config(cc).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+
+    /// Record the TLP sequences of the run ([`Core::trace`]).
+    pub fn enable_trace(&mut self) {
+        self.trace_ep_rx = Some(Vec::new());
+        self.ep.borrow_mut().trace_tx = Some(Vec::new());
+        let mut h = self.host.borrow_mut();
+        h.trace_tx = Some(Vec::new());
+        h.trace_rx = Some(Vec::new());
+        h.trace_rx_cfg = Some(Vec::new());
+    }
+
+    /// The recorded TLP sequences (empty unless [`Core::enable_trace`] was called).
+    pub fn trace(&self) -> Trace {
+        let h = self.host.borrow();
+        Trace {
+            host_tx: h.trace_tx.clone().unwrap_or_default(),
+            ep_rx: self.trace_ep_rx.clone().unwrap_or_default(),
+            ep_tx: self.ep.borrow().trace_tx.clone().unwrap_or_default(),
+            host_rx: h.trace_rx.clone().unwrap_or_default(),
+            host_rx_cfg: h.trace_rx_cfg.clone().unwrap_or_default(),
+            mem_digest: h.mem_digest,
+        }
+    }
+
+    /// The fast path's link model (`None` on the composed path).
+    pub fn fast_link(&self) -> Option<&FastLink> {
+        self.fast.as_ref()
+    }
+
+    /// Return receive credits: when the RTL took a TLP's last beat (or the core consumed it itself).
+    fn give_credits(&mut self, fcs: impl IntoIterator<Item = (usize, u32, u32)>) {
+        match self.fast.as_mut() {
+            Some(f) => {
+                for (c, h, d) in fcs {
+                    f.give_credits(self.cycle, true, c, h, d);
+                }
+            }
+            None => self.ep.borrow_mut().consume.extend(fcs),
+        }
+    }
+
+    /// One `user_clk` of the fast path: the two programs, TLPs arriving, TLPs entering the channels.
+    fn fast_step(&mut self, sys_reset_n: bool) -> Result<(), String> {
+        let now = self.cycle;
+        let up = self.ep.borrow().link_up;
+        if !up {
+            self.fast_reset_cycles = if sys_reset_n { self.fast_reset_cycles + 1 } else { 0 };
+            let delay = self.fast.as_ref().map_or(0, |f| f.cfg.link_up_cycles);
+            if self.fast_reset_cycles > delay {
+                self.ep.borrow_mut().link_up = true;
+                self.host.borrow_mut().link_up = true;
+            }
+        }
+        let pins = PinsIn { not_reset: true, ..Default::default() };
+        for k in 0..2 {
+            let o = self.runners[k].clock(pins);
+            if o.control != Control::Run {
+                return Err(format!(
+                    "pcie4: the {} program stopped ({:?}) at cycle {now}",
+                    if k == 0 { "root-complex" } else { "endpoint" },
+                    o.control
+                ));
+            }
+        }
+        let f = self.fast.as_mut().expect("fast path");
+        f.apply_returns(now);
+        // arrivals at the endpoint: configuration requests go to its configuration space, the rest to the TL
+        for t in f.arrivals(now, Dir::ToEp) {
+            if is_cfg0(&t) {
+                let (c, h, d) = cost(&t);
+                f.give_credits(now, true, c, h, d);
+                self.ep.borrow_mut().cfg_req.push_back(t);
+            } else {
+                self.ep.borrow_mut().rx.push_back(t);
+            }
+        }
+        for t in f.arrivals(now, Dir::ToHost) {
+            let (c, h, d) = cost(&t);
+            f.give_credits(now, false, c, h, d);
+            self.host.borrow_mut().rx.push_back(t);
+        }
+        // entering the channels, in order
+        loop {
+            let Some(t) = self.host.borrow().tx.front().cloned() else { break };
+            if !f.send(now, Dir::ToEp, &t, true)? {
+                break;
+            }
+            self.host.borrow_mut().tx.pop_front();
+        }
+        loop {
+            let Some(t) = self.ep.borrow().cfg_cpl.front().cloned() else { break };
+            if !f.send(now, Dir::ToHost, &t, false)? {
+                break;
+            }
+            self.ep.borrow_mut().cfg_cpl.pop_front();
+        }
+        loop {
+            let Some(r) = self.ep.borrow().tx.front().map(|r| TlTlp {
+                hdr: r.hdr.clone(),
+                payload: r.payload.clone(),
+                digest: None,
+                status: PKT_STATUS_GOOD as i32,
+            }) else {
+                break;
+            };
+            if !f.send(now, Dir::ToHost, &r, true)? {
+                break;
+            }
+            let mut ep = self.ep.borrow_mut();
+            let q = ep.tx.pop_front().expect("tx front");
+            if let Some(tr) = ep.trace_tx.as_mut() {
+                tr.push((q.hdr, q.payload));
+            }
+            ep.tx_done.push_back(q.kind);
+        }
+        let mut ep = self.ep.borrow_mut();
+        for c in 0..3 {
+            ep.tx_credit[c] = f.host_pool.avail(c);
+        }
         Ok(())
     }
 
@@ -428,12 +604,12 @@ impl Core {
         if !self.cq_cur.is_empty() && i.cq_tready {
             let (_, fcs) = self.cq_cur.pop_front().expect("current CQ beat");
             self.multi_end_beats[0] += u64::from(fcs.len() >= 2);
-            self.ep.borrow_mut().consume.extend(fcs);
+            self.give_credits(fcs);
         }
         if !self.rc_cur.is_empty() && i.rc_tready {
             let (_, fcs) = self.rc_cur.pop_front().expect("current RC beat");
             self.multi_end_beats[1] += u64::from(fcs.len() >= 2);
-            self.ep.borrow_mut().consume.extend(fcs);
+            self.give_credits(fcs);
         }
         if self.cc_tready && i.cc.tvalid {
             let b = Beat { tdata: i.cc.tdata.clone(), tkeep: i.cc.tkeep, tlast: i.cc.tlast, tuser: i.cc.tuser.clone() };
@@ -487,14 +663,20 @@ impl Core {
         }
 
         // ---- the link: ratio symbol clocks
-        let (n, d) = self.ratio;
-        self.acc += n;
-        let steps = self.acc / d;
-        self.acc %= d;
-        for _ in 0..steps {
-            if let Some(e) = self.step_link(i.sys_reset_n) {
+        if self.fast.is_some() {
+            if let Err(e) = self.fast_step(i.sys_reset_n) {
                 fatal.get_or_insert(e);
-                break;
+            }
+        } else {
+            let (n, d) = self.ratio;
+            self.acc += n;
+            let steps = self.acc / d;
+            self.acc %= d;
+            for _ in 0..steps {
+                if let Some(e) = self.step_link(i.sys_reset_n) {
+                    fatal.get_or_insert(e);
+                    break;
+                }
             }
         }
 
@@ -632,6 +814,17 @@ impl Core {
             self.log.extend(lines);
             h.done
         };
+        // the host program has ended: let its last TLPs reach the endpoint first (so both paths deliver the same sequence)
+        let host_done = host_done.filter(|_| {
+            self.drain += 1;
+            if self.drain > 200_000 {
+                return true;
+            }
+            match self.fast.as_ref() {
+                Some(f) => self.drain > 2 && f.is_idle() && self.host.borrow().tx.is_empty() && self.ep.borrow().rx.is_empty(),
+                None => self.drain > 512,
+            }
+        });
         if let Some(mut p) = host_done {
             self.done = true;
             if let Some(ch) = self.checker.as_mut() {
@@ -666,6 +859,9 @@ impl Core {
 
     /// A TLP the endpoint engine received: to CQ (requests that hit a BAR), RC (completions), or handled here.
     fn receive(&mut self, t: TlTlp) -> Result<(), String> {
+        if let Some(tr) = self.trace_ep_rx.as_mut() {
+            tr.push((t.hdr.clone(), t.payload.clone()));
+        }
         let f = tlp_fields(&t.hdr);
         let class = classify(f.fmt, f.type_);
         let fc = |c: usize| (c, 1u32, data_credits(t.payload.len()));
@@ -676,14 +872,14 @@ impl Core {
                 Some(TlpClass::NonPosted) => 1,
                 _ => 2,
             };
-            self.ep.borrow_mut().consume.push(fc(c));
+            self.give_credits([fc(c)]);
             return Ok(());
         }
         match class {
             Some(TlpClass::Completion) => self.completion(t),
             Some(TlpClass::Posted) if f.type_ >> 3 == 0b10 => {
                 // messages: the receive-message interface is not enabled, so the core consumes them
-                self.ep.borrow_mut().consume.push(fc(0));
+                self.give_credits([fc(0)]);
                 Ok(())
             }
             Some(c) => {
@@ -703,7 +899,7 @@ impl Core {
                         t.hdr,
                         if np { "Unsupported Request completion" } else { "dropped" }
                     ));
-                    self.ep.borrow_mut().consume.push(fc(if np { 1 } else { 0 }));
+                    self.give_credits([fc(if np { 1 } else { 0 })]);
                     if np {
                         let h = vec![
                             0x0a00_0000,

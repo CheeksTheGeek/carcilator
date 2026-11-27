@@ -1,0 +1,574 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! D2 for the fast path of TL2: every host program (`pio_smoke`, `dma_e2e`, `rq_echo`, `enum_only`) runs on the composed path
+//! (two engines, DL/PL simulated) and on the fast path against the same RTL-side behaviour (a Rust model of
+//! `rtl/pcie4_ref_ep` driving the four AXI interfaces), and the transaction-level results must be identical: the TLP sequence
+//! per direction (headers and payloads, timing ignored) -- what the host sent, what reached CQ/RC, what the endpoint sent, what
+//! the host received -- the host-program output lines (verdict, check counts, scoreboard lines) and the host memory at the end.
+//! The checker CHK-TL is on in every run. A negative control shows the comparison can fail.
+
+use pcie4_axis::{
+    rq_descriptor_from_tlp, Beat, CcDesc, CcItem, CcPacker, CqItem, CqUnpacker, Interface, RcDesc, RcUnpacker, RqItem, RqPacker,
+    Width,
+};
+use pcie4_carc::cfg::{BarCfg, CoreCfg};
+use pcie4_carc::core::{Core, Inputs, Outputs, Path, StreamIn, Trace};
+use pcie4_carc::fast::FastCfg;
+use std::collections::{HashMap, VecDeque};
+
+const REG: u64 = 0xf000;
+
+struct Dma {
+    chunks: VecDeque<(u64, usize)>,
+    /// Next tag (round robin over the 32-entry pool: the RTL model's request tags do not depend on completion timing, so the
+    /// TLP sequences of two paths are comparable).
+    next_tag: u8,
+    /// tag -> (RAM pointer, bytes still expected)
+    tags: HashMap<u8, (usize, usize)>,
+    wb: VecDeque<(u64, Vec<u8>)>,
+    wb_built: bool,
+    wb_seq: u8,
+    error: bool,
+    msi: u8,
+    tries: u32,
+}
+
+/// The RTL side: BAR0 = 64 KB RAM with the reference endpoint's register window and DMA engine.
+struct RefEp {
+    ram: Vec<u8>,
+    cq: CqUnpacker,
+    rc: RcUnpacker,
+    cc: CcPacker,
+    rq: RqPacker,
+    cc_q: VecDeque<Beat>,
+    rq_q: VecDeque<Beat>,
+    src: u64,
+    len: u32,
+    dst: u32,
+    done: bool,
+    err: bool,
+    msi_fail: bool,
+    ec: u32,
+    busy: bool,
+    dma: Option<Dma>,
+    /// `rq_echo`: DMA by itself once bus master and MSI are enabled (read 256 B at 0x1000_0000, write them to 0x1000_2000).
+    echo: bool,
+    echo_started: bool,
+    wb_addr: Option<u64>,
+    rng: u64,
+    jitter: bool,
+    mgmt: u8,
+    mps: usize,
+    mrrs: usize,
+    corrupt: bool,
+    reads: u32,
+    did_vid: u32,
+    words: usize,
+}
+
+fn le_words(b: &[u8]) -> Vec<u32> {
+    b.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+impl RefEp {
+    fn new(cfg: &CoreCfg, echo: bool, jitter: bool) -> RefEp {
+        RefEp {
+            ram: vec![0; 1 << 16],
+            cq: CqUnpacker::new(cfg.axi(Interface::Cq)).unwrap(),
+            rc: RcUnpacker::new(cfg.axi(Interface::Rc)).unwrap(),
+            cc: CcPacker::new(cfg.axi(Interface::Cc)).unwrap(),
+            rq: RqPacker::new(cfg.axi(Interface::Rq)).unwrap(),
+            cc_q: VecDeque::new(),
+            rq_q: VecDeque::new(),
+            src: 0,
+            len: 0,
+            dst: 0,
+            done: false,
+            err: false,
+            msi_fail: false,
+            ec: 0,
+            busy: false,
+            dma: None,
+            echo,
+            echo_started: false,
+            wb_addr: None,
+            rng: 0x2545_f491_4f6c_dd1d,
+            jitter,
+            mgmt: 0,
+            mps: 128,
+            mrrs: 128,
+            corrupt: false,
+            reads: 0,
+            did_vid: u32::from(cfg.device_id) << 16 | u32::from(cfg.vendor_id),
+            words: cfg.width.bits() / 64,
+        }
+    }
+
+    fn rand(&mut self) -> u64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        self.rng
+    }
+
+    fn reg(&self, a: u64) -> u32 {
+        match (a - REG) / 4 {
+            0 => self.src as u32,
+            1 => (self.src >> 32) as u32,
+            2 => self.len,
+            3 => self.dst,
+            5 => u32::from(self.done) | u32::from(self.err) << 1 | u32::from(self.busy) << 2 | u32::from(self.msi_fail) << 3 | self.ec << 4,
+            _ => 0,
+        }
+    }
+
+    fn byte(&self, a: u64) -> u8 {
+        if (REG..REG + 0x40).contains(&a) { self.reg(a & !3).to_le_bytes()[(a & 3) as usize] } else { self.ram[(a & 0xffff) as usize] }
+    }
+
+    fn go(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.done = false;
+        self.err = false;
+        self.msi_fail = false;
+        self.ec = 0;
+        self.busy = true;
+        let ok = self.len != 0 && self.len % 4 == 0 && self.src % 4 == 0 && u64::from(self.dst) + u64::from(self.len) <= 0x10000;
+        let mut d = Dma { chunks: VecDeque::new(), next_tag: 0, tags: HashMap::new(), wb: VecDeque::new(), wb_built: false, wb_seq: 0, error: !ok, msi: 0, tries: 0 };
+        if !ok {
+            self.err = true;
+            self.ec = 0xd;
+        } else {
+            let (mut a, end) = (self.src, self.src + u64::from(self.len));
+            while a < end {
+                let lim = ((a / self.mrrs as u64) + 1) * self.mrrs as u64;
+                let lim = lim.min(((a >> 12) + 1) << 12).min(end);
+                d.chunks.push_back((a, (lim - a) as usize));
+                a = lim;
+            }
+        }
+        self.dma = Some(d);
+    }
+
+    fn cq_item(&mut self, it: CqItem) {
+        let d = it.desc;
+        let addr = (u64::from(d[1]) << 32 | u64::from(d[0] & !3)) & 0xffff;
+        let dc = (d[2] & 0x7ff) as usize;
+        match (d[2] >> 11) & 0xf {
+            1 => {
+                if (REG..REG + 0x40).contains(&addr) && dc == 1 && it.first_be == 0xf {
+                    let w = it.payload[0];
+                    match (addr - REG) / 4 {
+                        0 if !self.busy => self.src = self.src & !0xffff_ffff | u64::from(w),
+                        1 if !self.busy => self.src = self.src & 0xffff_ffff | u64::from(w) << 32,
+                        2 if !self.busy => self.len = w,
+                        3 if !self.busy => self.dst = w,
+                        4 if w & 1 != 0 => self.go(),
+                        5 => {
+                            self.done &= w & 1 == 0;
+                            if w & 2 != 0 {
+                                self.err = false;
+                                self.ec = 0;
+                            }
+                            self.msi_fail &= w & 8 == 0;
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                for k in 0..dc {
+                    let be = if k == 0 { it.first_be } else if k + 1 == dc { it.last_be } else { 0xf };
+                    for b in 0..4 {
+                        if be >> b & 1 != 0 {
+                            self.ram[(addr as usize + 4 * k + b) & 0xffff] = (it.payload[k] >> (8 * b)) as u8;
+                        }
+                    }
+                }
+            }
+            0 => {
+                let (fbe, lbe) = (it.first_be, it.last_be);
+                let total = if dc == 1 {
+                    if fbe == 0 { 1 } else { 8 - fbe.leading_zeros() - fbe.trailing_zeros() }
+                } else {
+                    4 * dc as u32 - if fbe == 0 { 0 } else { fbe.trailing_zeros() } - if lbe == 0 { 0 } else { lbe.leading_zeros() - 4 }
+                } as u64;
+                let start = addr + if fbe == 0 { 0 } else { u64::from(fbe.trailing_zeros()) };
+                let end = start + total;
+                let mut a = start;
+                while a < end {
+                    let b = end.min((a + self.mps as u64) / 64 * 64);
+                    let first = a & !3;
+                    let ndw = ((b + 3) / 4 * 4 - first) / 4;
+                    let mut payload: Vec<u32> = (0..ndw)
+                        .map(|k| {
+                            let mut w = [0u8; 4];
+                            for (j, x) in w.iter_mut().enumerate() {
+                                let p = first + 4 * k + j as u64;
+                                if p >= a && p < b {
+                                    *x = self.byte(p);
+                                }
+                            }
+                            u32::from_le_bytes(w)
+                        })
+                        .collect();
+                    self.reads += 1;
+                    if self.corrupt && self.reads == 8 {
+                        payload[0] ^= 1 << 9;
+                    }
+                    let desc = CcDesc {
+                        lower_addr: (a & 0x7f) as u8,
+                        byte_count: (end - a) as u16,
+                        dword_count: ndw as u16,
+                        requester_id: (d[2] >> 16) as u16,
+                        tag: d[3] as u8,
+                        tc: ((d[3] >> 25) & 7) as u8,
+                        attr: ((d[3] >> 28) & 7) as u8,
+                        ..Default::default()
+                    };
+                    let beats = self.cc.pack(&CcItem { desc: desc.pack(), payload, discontinue: false }).unwrap();
+                    self.cc_q.extend(beats);
+                    a = b;
+                }
+            }
+            rt => panic!("ref EP: unexpected request type {rt}"),
+        }
+    }
+
+    fn rc_item(&mut self, it: pcie4_axis::RcItem) {
+        let d = RcDesc::unpack(&it.desc);
+        let Some(dma) = self.dma.as_mut() else { return };
+        let Some(&(ptr, remaining)) = dma.tags.get(&d.tag) else {
+            dma.error = true;
+            self.err = true;
+            self.ec = 6;
+            return;
+        };
+        if d.error_code != 0 || d.status != 0 || d.poisoned {
+            dma.error = true;
+            self.err = true;
+            self.ec = u32::from(d.error_code).max(0xf);
+        }
+        let bytes: Vec<u8> = it.payload.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let off = usize::from(d.lower_addr & 3);
+        let n = (usize::from(d.dword_count) * 4 - off).min(remaining);
+        self.ram[ptr..ptr + n].copy_from_slice(&bytes[off..off + n]);
+        let rem = remaining - n;
+        dma.tags.insert(d.tag, (ptr + n, rem));
+        if d.request_completed {
+            if rem != 0 {
+                dma.error = true;
+                self.err = true;
+                self.ec = 0xe;
+            }
+            dma.tags.remove(&d.tag);
+        }
+    }
+
+    fn rq_req(&mut self, write: bool, addr: u64, payload: Vec<u32>, ndw: usize, tag: u8, seq: u8) {
+        let lbe = if ndw == 1 { 0 } else { 0xf };
+        let dw1 = lbe << 4 | 0xf | u32::from(tag) << 8;
+        let big = addr >= 1 << 32;
+        let dw0 = (if write { 2 } else { 0 } + u32::from(big)) << 29 | ndw as u32;
+        let h = if big { vec![dw0, dw1, (addr >> 32) as u32, addr as u32] } else { vec![dw0, dw1, addr as u32] };
+        let desc = rq_descriptor_from_tlp(&h, false, false).unwrap();
+        let item = RqItem { desc, payload, first_be: 0xf, last_be: lbe as u8, seq_num: seq, ..Default::default() };
+        self.rq_q.extend(self.rq.pack(&item).unwrap());
+    }
+
+    /// One cycle of the DMA engine (called while the RQ queue is empty).
+    fn dma_step(&mut self, out: &Outputs, msi_int: &mut u32) {
+        let Some(mut dma) = self.dma.take() else { return };
+        if self.rq_q.is_empty() {
+            if !dma.error && !dma.chunks.is_empty() && !dma.tags.contains_key(&dma.next_tag) {
+                let (a, n) = dma.chunks.pop_front().unwrap();
+                let tag = dma.next_tag;
+                dma.next_tag = (dma.next_tag + 1) % 32;
+                let ptr = self.dst as usize + (a - self.src) as usize;
+                dma.tags.insert(tag, (ptr, n));
+                self.rq_req(false, a, vec![], n.div_ceil(4), tag, 0);
+            } else if (dma.error || dma.chunks.is_empty()) && dma.tags.is_empty() && !dma.wb_built {
+                dma.wb_built = true;
+                if !dma.error {
+                    let (mut a, end) = (self.wb_addr.unwrap_or(self.src + u64::from(self.len)), self.wb_addr.unwrap_or(self.src + u64::from(self.len)) + u64::from(self.len));
+                    let mut off = self.dst as usize;
+                    while a < end {
+                        let lim = ((a / self.mps as u64) + 1) * self.mps as u64;
+                        let lim = lim.min(((a >> 12) + 1) << 12).min(end);
+                        let n = (lim - a) as usize;
+                        dma.wb.push_back((a, self.ram[off..off + n].to_vec()));
+                        off += n;
+                        a = lim;
+                    }
+                }
+            } else if dma.wb_built && !dma.wb.is_empty() {
+                let (a, data) = dma.wb.pop_front().unwrap();
+                let seq = dma.wb_seq;
+                dma.wb_seq = (dma.wb_seq + 1) % 64;
+                self.rq_req(true, a, le_words(&data), data.len() / 4, 0, seq);
+            } else if dma.wb_built && dma.wb.is_empty() && dma.msi == 0 {
+                self.done = !dma.error;
+                *msi_int = 1; // one-cycle pulse on vector 0
+                dma.msi = 1;
+            }
+        }
+        if dma.msi == 1 {
+            dma.msi = 2;
+        } else if dma.msi == 2 {
+            if out.msi_sent {
+                self.busy = false;
+                self.dma = None;
+                return;
+            }
+            if out.msi_fail {
+                dma.tries += 1;
+                if dma.tries >= 16 {
+                    self.msi_fail = true;
+                    self.busy = false;
+                    self.dma = None;
+                    return;
+                }
+                dma.msi = 0;
+            }
+        }
+        self.dma = Some(dma);
+    }
+
+    fn inputs(&mut self, out: &Outputs) -> Inputs {
+        self.mps = 128 << out.max_payload;
+        self.mrrs = 128 << out.max_read_req;
+        if self.echo && !self.echo_started && out.function_status & 4 != 0 && out.msi_enable {
+            self.echo_started = true;
+            (self.src, self.len, self.dst, self.wb_addr) = (0x1000_0000, 256, 0, Some(0x1000_2000));
+            self.go();
+        }
+        let mut msi_int = 0u32;
+        self.dma_step(out, &mut msi_int);
+        let cq_tready = self.cc_q.is_empty() && (!self.jitter || self.rand() % 3 != 0);
+        let rc_tready = !self.jitter || self.rand() % 4 != 0;
+        let words = self.words;
+        let s = |b: Option<&Beat>, nu: usize| match b {
+            Some(b) => StreamIn { tvalid: true, tdata: b.tdata.clone(), tkeep: b.tkeep, tlast: b.tlast, tuser: b.tuser.clone() },
+            None => StreamIn { tvalid: false, tdata: vec![0; words], tkeep: 0, tlast: false, tuser: vec![0; nu] },
+        };
+        let mgmt_read = out.lnk_up && self.mgmt == 0;
+        if self.mgmt == 0 && out.mgmt_done.is_some() {
+            assert_eq!(out.mgmt_done, Some(self.did_vid), "cfg_mgmt read of DW 0");
+            self.mgmt = 1;
+        }
+        Inputs {
+            cq_tready,
+            rc_tready,
+            cc: s(self.cc_q.front(), 1),
+            rq: s(self.rq_q.front(), 3),
+            cq_np_req: 3,
+            msi_int,
+            mgmt_read: mgmt_read && out.mgmt_done.is_none(),
+            ..Default::default()
+        }
+    }
+
+    fn edge(&mut self, inp: &Inputs, out: &Outputs) {
+        if inp.cc.tvalid && out.cc_tready {
+            self.cc_q.pop_front();
+        }
+        if inp.rq.tvalid && out.rq_tready {
+            self.rq_q.pop_front();
+        }
+        if let Some(b) = out.cq.as_ref().filter(|_| inp.cq_tready) {
+            for it in self.cq.push_all(b).unwrap() {
+                self.cq_item(it);
+            }
+        }
+        if let Some(b) = out.rc.as_ref().filter(|_| inp.rc_tready) {
+            for it in self.rc.push_all(b).unwrap() {
+                self.rc_item(it);
+            }
+        }
+    }
+}
+
+struct RunResult {
+    lines: Vec<String>,
+    trace: Trace,
+    cycles: u64,
+    pass: bool,
+    violations: usize,
+    fast_sent: Option<[(u64, u64); 2]>,
+}
+
+fn cfg_for(width: Width, link_width: u32) -> CoreCfg {
+    let mut cfg = CoreCfg { width, link_width, client_tag: true, ..Default::default() };
+    cfg.bars[0] = BarCfg { size: 1 << 16, ..Default::default() };
+    cfg
+}
+
+fn run_prog(path: Path, prog: &str, width: Width, link_width: u32, jitter: bool, corrupt: bool) -> RunResult {
+    let cfg = cfg_for(width, link_width);
+    let mut ep = RefEp::new(&cfg, prog == "rq_echo", jitter);
+    ep.corrupt = corrupt;
+    let mut core = Core::new_path(cfg, prog, path).unwrap();
+    core.enable_check().unwrap();
+    core.enable_trace();
+    let mut out = core.tick(&Inputs::default());
+    let mut lines = Vec::new();
+    for cyc in 0..30_000_000u64 {
+        let mut inp = ep.inputs(&out);
+        inp.sys_reset_n = cyc > 2;
+        ep.edge(&inp, &out);
+        out = core.tick(&inp);
+        assert!(out.fatal.is_none(), "{prog}: fatal: {:?}", out.fatal);
+        lines.extend(out.log.iter().cloned());
+        if let Some(pass) = out.done {
+            return RunResult {
+                lines,
+                trace: core.trace(),
+                cycles: core.cycle(),
+                pass,
+                violations: core.violations(),
+                fast_sent: core.fast_link().map(|f| f.sent),
+            };
+        }
+    }
+    panic!("{prog}: no result");
+}
+
+fn verdict_lines(r: &RunResult) -> Vec<String> {
+    r.lines.iter().filter(|l| l.starts_with("PCIE4:") || l.starts_with("CHK-TL: PASS") || l.starts_with("CHK-TL: FAIL")).map(|l| l.split(" in ").next().unwrap_or(l).to_string()).collect()
+}
+
+fn first_diff(a: &[(Vec<u32>, Vec<u32>)], b: &[(Vec<u32>, Vec<u32>)]) -> String {
+    for (i, (x, y)) in a.iter().zip(b).enumerate() {
+        if x != y {
+            return format!("TLP {i}: {x:08x?} vs {y:08x?}");
+        }
+    }
+    let tail = |v: &[(Vec<u32>, Vec<u32>)]| v.get(a.len().min(b.len())).map(|t| format!("{:08x?} +{} payload DWs", t.0, t.1.len()));
+    format!("lengths {} vs {}; first extra: {:?} / {:?}", a.len(), b.len(), tail(a), tail(b))
+}
+
+/// The comparison: `Ok(summary)` or the first difference.
+fn compare(c: &RunResult, f: &RunResult) -> Result<String, String> {
+    // (the host's configuration requests and its other TLPs interleave in a timing-dependent order when the application starts
+    // right after enumeration: compared as two sequences)
+    let split = |t: &Trace| {
+        let (cfg, rest): (Vec<_>, Vec<_>) =
+            t.host_tx.iter().cloned().partition(|(h, _)| pcievhost::tl::tlp_fields(h).type_ == 0b00100);
+        (cfg, rest)
+    };
+    let ((cc_, cr), (fc_, fr)) = (split(&c.trace), split(&f.trace));
+    for (name, a, b) in [
+        ("host -> endpoint (configuration requests sent by the host)", &cc_, &fc_),
+        ("host -> endpoint (memory requests and completions sent by the host)", &cr, &fr),
+        ("endpoint -> host (completions of the configuration requests)", &c.trace.host_rx_cfg, &f.trace.host_rx_cfg),
+        ("host -> AXI (CQ/RC TLPs)", &c.trace.ep_rx, &f.trace.ep_rx),
+        ("endpoint -> host (sent by the endpoint)", &c.trace.ep_tx, &f.trace.ep_tx),
+        ("endpoint -> host (received by the host)", &c.trace.host_rx, &f.trace.host_rx),
+    ] {
+        if a != b {
+            return Err(format!("{name}: composed and fast differ: {}", first_diff(a, b)));
+        }
+    }
+    if c.trace.mem_digest != f.trace.mem_digest {
+        return Err(format!("host memory digest {:?} vs {:?}", c.trace.mem_digest, f.trace.mem_digest));
+    }
+    if verdict_lines(c) != verdict_lines(f) {
+        return Err(format!("host-program output differs:\n{:#?}\nvs\n{:#?}", verdict_lines(c), verdict_lines(f)));
+    }
+    if c.pass != f.pass {
+        return Err("verdicts differ".into());
+    }
+    Ok(format!(
+        "{} TLPs to AXI, {} from the endpoint, {} host TLPs; composed {} cycles, fast {} cycles",
+        f.trace.ep_rx.len(),
+        f.trace.ep_tx.len(),
+        f.trace.host_tx.len(),
+        c.cycles,
+        f.cycles
+    ))
+}
+
+fn diff(prog: &str, width: Width, link_width: u32, jitter: bool, fast: FastCfg) {
+    let c = run_prog(Path::Composed, prog, width, link_width, jitter, false);
+    let f = run_prog(Path::Fast(fast), prog, width, link_width, jitter, false);
+    assert!(c.pass && f.pass, "{prog}: composed pass {} fast pass {}\n{:#?}\n{:#?}", c.pass, f.pass, verdict_lines(&c), verdict_lines(&f));
+    assert_eq!((c.violations, f.violations), (0, 0), "{prog}: CHK-TL");
+    assert!(!f.trace.host_tx.is_empty() && (prog == "enum_only" || !f.trace.ep_rx.is_empty()), "{prog}: empty trace");
+    match compare(&c, &f) {
+        Ok(s) => println!("{prog} {width:?} x{link_width}: identical; {s}; fast link sent {:?}", f.fast_sent),
+        Err(e) => panic!("{prog} {width:?} x{link_width}: {e}"),
+    }
+}
+
+#[test]
+fn enum_only_64() {
+    diff("enum_only", Width::W64, 1, false, FastCfg::default());
+}
+
+#[test]
+fn pio_smoke_64() {
+    diff("pio_smoke", Width::W64, 1, true, FastCfg::default());
+}
+
+#[test]
+fn pio_smoke_512() {
+    diff("pio_smoke", Width::W512, 16, true, FastCfg::default());
+}
+
+#[test]
+fn dma_e2e_64() {
+    diff("dma_e2e", Width::W64, 1, true, FastCfg::default());
+}
+
+#[test]
+fn dma_e2e_512() {
+    diff("dma_e2e", Width::W512, 16, false, FastCfg::default());
+}
+
+#[test]
+fn rq_echo_64() {
+    diff("rq_echo", Width::W64, 4, true, FastCfg::default());
+}
+
+#[test]
+fn rq_echo_512() {
+    diff("rq_echo", Width::W512, 16, false, FastCfg::default());
+}
+
+/// Tight credits both ways, a slow link and a long latency change timing only: the TLP sequences stay the same.
+#[test]
+fn dma_e2e_tight_credits_and_slow_link() {
+    let fc = FastCfg {
+        latency: 200,
+        bytes_per_cycle: Some(2.0),
+        // P 4 headers / 32 data credits, NP 2 / 4, Cpl 4 / 32 (a 256-byte MWr is 16 data credits)
+        ep_credits: FastCfg::parse_credits("4,32,2,4,4,32").unwrap(),
+        host_credits: FastCfg::parse_credits("3,32,2,4,3,32").unwrap(),
+        link_up_cycles: 300,
+    };
+    diff("dma_e2e", Width::W64, 1, true, fc.clone());
+    diff("pio_smoke", Width::W64, 1, true, fc);
+}
+
+/// The comparison can fail: one corrupted completion byte on the fast path (and nothing else) is caught as a verdict and a
+/// payload difference.
+#[test]
+fn the_differential_catches_a_corrupted_byte() {
+    let c = run_prog(Path::Composed, "pio_smoke", Width::W64, 1, false, false);
+    let f = run_prog(Path::Fast(FastCfg::default()), "pio_smoke", Width::W64, 1, false, true);
+    assert!(c.pass && !f.pass, "the corrupted run must fail its scoreboard");
+    let e = compare(&c, &f).expect_err("the traces must differ");
+    assert!(e.contains("differ"), "{e}");
+    println!("negative control: {e}");
+}
+
+/// The fast path is faster in user_clk cycles only through its model: with the default parameters a DMA run takes the same
+/// order of cycles (plausible timing), never zero latency.
+#[test]
+fn fast_timing_is_plausible() {
+    let c = run_prog(Path::Composed, "dma_e2e", Width::W64, 4, false, false);
+    let f = run_prog(Path::Fast(FastCfg::default()), "dma_e2e", Width::W64, 4, false, false);
+    let ratio = f.cycles as f64 / c.cycles as f64;
+    println!("dma_e2e 64/x4: composed {} cycles, fast {} cycles (fast/composed {ratio:.2})", c.cycles, f.cycles);
+    assert!((0.3..3.0).contains(&ratio), "fast path timing is off: {ratio}");
+}

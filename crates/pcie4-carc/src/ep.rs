@@ -7,7 +7,7 @@ use crate::cfg::CoreCfg;
 use crate::cfgspace;
 use pcievhost::bus::addr;
 use pcievhost::consts::*;
-use pcievhost::exec::Port;
+use pcievhost::exec::{Port, Tick};
 use pcievhost::node::Engine;
 use pcievhost::tl::{classify, tlp_fields, TlTlp, TlpClass, CONFIG_TL_FC_BY_CONSUMPTION, CONFIG_TL_PASSTHROUGH};
 use std::cell::{Cell, RefCell};
@@ -75,6 +75,11 @@ pub struct EpMail {
     pub clocks: u64,
     /// Non-posted credits of the TLPs the TL callback delivered (header, data), cumulative.
     np_delivered: (u32, u32),
+    /// Fast path: Type-0 configuration requests for the endpoint's configuration space, and the completions it made.
+    pub cfg_req: VecDeque<TlTlp>,
+    pub cfg_cpl: VecDeque<TlTlp>,
+    /// Differential harness: every TLP the endpoint transmitted (header, payload), when `Some`.
+    pub trace_tx: Option<Vec<(Vec<u32>, Vec<u32>)>>,
 }
 
 /// Data credits (16-byte units) of a TLP with `dws` payload DWs.
@@ -124,11 +129,26 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
         service(&mut e, &mail, &mut cfg_returned);
         let next = mail.borrow_mut().tx.pop_front();
         if let Some(t) = next {
+            if let Some(tr) = mail.borrow_mut().trace_tx.as_mut() {
+                tr.push((t.hdr.clone(), t.payload.clone()));
+            }
             e.send_raw_tlp(&t.hdr, &t.payload, false, false).await;
             mail.borrow_mut().tx_done.push_back(t.kind);
             service(&mut e, &mail, &mut cfg_returned);
         }
     }
+}
+
+fn mgmt_access(e: &mut Engine, mb: &mut EpMail) -> bool {
+    let Some(r) = mb.mgmt.take() else { return false };
+    let a = r.addr & 0xffc;
+    let old = e.read_config_space(a);
+    if let Some((v, be)) = r.write {
+        let bytes: Vec<pcievhost::types::PktData> = v.to_le_bytes().iter().map(|&b| b.into()).collect();
+        e.write_config_space_buf(a, &bytes, i32::from(be & 0xf), 0, 4, !r.debug);
+    }
+    mb.mgmt_done = Some(old);
+    r.write.is_some()
 }
 
 fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, u32)) {
@@ -146,15 +166,7 @@ fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, 
     for (t, h, d) in mb.consume.drain(..) {
         e.consume_credits(t, h, d);
     }
-    if let Some(r) = mb.mgmt.take() {
-        let a = r.addr & 0xffc;
-        let old = e.read_config_space(a);
-        if let Some((v, be)) = r.write {
-            let bytes: Vec<pcievhost::types::PktData> = v.to_le_bytes().iter().map(|&b| b.into()).collect();
-            e.write_config_space_buf(a, &bytes, i32::from(be & 0xf), 0, 4, !r.debug);
-        }
-        mb.mgmt_done = Some(old);
-    }
+    mgmt_access(e, &mut mb);
     mb.cfg.resize(cfgspace::SNAPSHOT_WORDS, 0);
     for i in 0..cfgspace::SNAPSHOT_WORDS {
         mb.cfg[i] = e.read_config_space(4 * i as u32);
@@ -169,4 +181,67 @@ fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, 
         };
     }
     mb.clocks += 1;
+}
+
+/// Is `t` a Type-0 configuration request (the engine services those itself)?
+pub fn is_cfg0(t: &TlTlp) -> bool {
+    let f = tlp_fields(&t.hdr);
+    f.type_ == 0b00100 && f.fmt & 1 == 0
+}
+
+fn snapshot(e: &mut Engine, mb: &mut EpMail) {
+    mb.cfg.resize(cfgspace::SNAPSHOT_WORDS, 0);
+    for i in 0..cfgspace::SNAPSHOT_WORDS {
+        mb.cfg[i] = e.read_config_space(4 * i as u32);
+    }
+    mb.cpl_id = e.cpl_id as u16;
+}
+
+/// The engine's servicing of one Type-0 configuration request, without DL/PL (`utils.rs` ProcessInput, endpoint branch):
+/// the completion as the engine builds it (a write's carries the completer ID from before the write). Returns the
+/// completion and whether the configuration space changed.
+fn cfg_serve(e: &mut Engine, t: &TlTlp) -> (TlTlp, bool) {
+    let f = tlp_fields(&t.hdr);
+    let addr = (f.address & 0xfff) as u32;
+    let tc = t.hdr[0] & 0x0070_0000;
+    let cid = (e.cpl_id as u32 & 0xffff) << 16;
+    let id = u32::from(f.requester_id) << 16 | (f.tag as u32 & 0xff) << 8;
+    if f.fmt & 2 == 0 {
+        let v = e.read_config_space(addr);
+        let hdr = vec![0x4a00_0001 | tc, cid | 4, id];
+        (TlTlp { hdr, payload: vec![v.swap_bytes()], digest: None, status: 0 }, false)
+    } else {
+        e.cpl_id = (t.hdr.get(2).copied().unwrap_or(0) >> 16) as i32;
+        let w = t.payload.first().copied().unwrap_or(0);
+        let bytes: Vec<pcievhost::types::PktData> = w.to_be_bytes().iter().map(|&b| b.into()).collect();
+        e.write_config_space_buf(addr, &bytes, i32::from(f.first_be), 0, 4, true);
+        (TlTlp { hdr: vec![0x0a00_0000 | tc, cid | 4, id], payload: vec![], digest: None, status: 0 }, true)
+    }
+}
+
+/// The endpoint program of the fast path: no link, only the configuration space (the engine's, seeded from the IP
+/// configuration) and the `cfg_mgmt` port, serviced once per `user_clk`.
+pub async fn endpoint_fast(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
+    let mut e = Engine::new(port.clone());
+    cfgspace::seed(&mut e, &cfg);
+    snapshot(&mut e, &mut mail.borrow_mut());
+    loop {
+        {
+            let mut mb = mail.borrow_mut();
+            let mut dirty = mgmt_access(&mut e, &mut mb);
+            while let Some(t) = mb.cfg_req.pop_front() {
+                let (cpl, changed) = cfg_serve(&mut e, &t);
+                dirty |= changed;
+                mb.cfg_cpl.push_back(cpl);
+            }
+            if dirty {
+                snapshot(&mut e, &mut mb);
+            }
+            mb.clocks += 1;
+        }
+        Tick::default().await;
+        if port.stopped() {
+            return;
+        }
+    }
 }

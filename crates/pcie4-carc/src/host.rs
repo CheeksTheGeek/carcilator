@@ -10,7 +10,7 @@
 
 use pcievhost::bus::addr;
 use pcievhost::consts::*;
-use pcievhost::exec::Port;
+use pcievhost::exec::{Port, Tick};
 use pcievhost::node::Engine;
 use pcievhost::tl::{classify, tlp_fields, TlTlp, TlpClass, CONFIG_TL_PASSTHROUGH};
 use std::cell::{Cell, RefCell};
@@ -27,7 +27,18 @@ pub struct HostMail {
     /// Set when the program has ended: `Some(pass)`.
     pub done: Option<bool>,
     pub link_up: bool,
+    /// Fast path: TLPs the host sent, waiting for the core to put them on the modelled link.
+    pub tx: VecDeque<TlTlp>,
+    /// Differential harness: every TLP the host sent / received (header, payload), when `Some`.
+    pub trace_tx: Option<Vec<(Vec<u32>, Vec<u32>)>>,
+    pub trace_rx: Option<Vec<(Vec<u32>, Vec<u32>)>>,
+    pub trace_rx_cfg: Option<Vec<(Vec<u32>, Vec<u32>)>>,
+    /// Differential harness: FNV-1a digest of the host memory when the program ended.
+    pub mem_digest: Option<u64>,
 }
+
+/// TLPs the host may have queued toward the modelled link (fast path) before its sends wait.
+const HOST_TXQ: usize = 4;
 
 /// A replacement for the host's sparse memory and MSI sink: the vfio-user bridge (`vfio.rs`) serves the endpoint's DMA from a
 /// QEMU guest's memory and turns its MSI writes into interrupts.
@@ -97,7 +108,8 @@ pub struct Enumerated {
 
 /// The root complex as a host program sees it.
 pub struct Host {
-    e: Engine,
+    /// The root complex's engine (composed path); `None` on the fast path.
+    e: Option<Engine>,
     port: Port,
     mail: Rc<RefCell<HostMail>>,
     pub name: String,
@@ -118,6 +130,8 @@ pub struct Host {
     pub rcb: usize,
     pub en: Enumerated,
     clocks: u64,
+    /// Engine clocks one `tick` stands for (1 composed; the symbol clocks per `user_clk` on the fast path).
+    step: u64,
     /// Endpoint requests served: (memory reads, memory writes, MSIs).
     pub served: (u64, u64, u64),
     /// TLPs received from the endpoint plus TLPs sent in answer to them (a liveness counter for the vfio-user bridge).
@@ -189,8 +203,11 @@ impl Host {
 
     /// One engine clock, then serve whatever the endpoint sent.
     pub async fn tick(&mut self) {
-        self.e.send_idle(1).await;
-        self.clocks += 1;
+        match self.e.as_mut() {
+            Some(e) => e.send_idle(1).await,
+            None => Tick::default().await,
+        }
+        self.clocks += self.step;
         let rx: Vec<TlTlp> = self.mail.borrow_mut().rx.drain(..).collect();
         let mut replies: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
         for t in rx {
@@ -198,20 +215,52 @@ impl Host {
             self.receive(t, &mut replies);
         }
         for (h, p) in replies {
-            self.e.send_raw_tlp(&h, &p, false, false).await;
+            self.send_tlp(&h, &p).await;
             self.activity += 1;
+        }
+    }
+
+    /// Send one TLP (header and payload DWs in wire order): through the engine, or onto the fast path's link.
+    async fn send_tlp(&mut self, h: &[u32], p: &[u32]) {
+        if let Some(t) = self.mail.borrow_mut().trace_tx.as_mut() {
+            t.push((h.to_vec(), p.to_vec()));
+        }
+        match self.e.as_mut() {
+            Some(e) => {
+                e.send_raw_tlp(h, p, false, false).await;
+            }
+            None => {
+                while self.mail.borrow().tx.len() >= HOST_TXQ {
+                    Tick::default().await;
+                    if self.port.stopped() {
+                        return;
+                    }
+                }
+                let t = TlTlp { hdr: h.to_vec(), payload: p.to_vec(), digest: None, status: PKT_STATUS_GOOD as i32 };
+                self.mail.borrow_mut().tx.push_back(t);
+            }
         }
     }
 
     /// Idle `n` engine clocks (serving the endpoint meanwhile).
     pub async fn idle(&mut self, n: u64) {
-        for _ in 0..n {
+        for _ in 0..n.div_ceil(self.step) {
             self.tick().await;
         }
     }
 
     fn receive(&mut self, t: TlTlp, replies: &mut Vec<(Vec<u32>, Vec<u32>)>) {
         let f = tlp_fields(&t.hdr);
+        {
+            // (the endpoint's own completions of the host's configuration requests are a separate sequence: they interleave
+            // with the application's TLPs in a timing-dependent order)
+            let is_cfg = classify(f.fmt, f.type_) == Some(TlpClass::Completion) && self.cfg_cpl.contains_key(&(f.tag as u8));
+            let mut m = self.mail.borrow_mut();
+            let tr = if is_cfg { m.trace_rx_cfg.as_mut() } else { m.trace_rx.as_mut() };
+            if let Some(tr) = tr {
+                tr.push((t.hdr.clone(), t.payload.clone()));
+            }
+        }
         if t.status != PKT_STATUS_GOOD as i32 {
             self.check(false, &format!("received a TLP with status {:#x}: {:08x?}", t.status, t.hdr));
             return;
@@ -432,7 +481,7 @@ impl Host {
             u32::from(HOST_ID) << 16 | u32::from(tag) << 8 | u32::from(be & 0xf),
             u32::from(EP_ID) << 16 | (reg & 0xffc),
         ];
-        self.e.send_raw_tlp(&h, &payload, false, false).await;
+        self.send_tlp(&h, &payload).await;
         let what = format!("the completion of a configuration {} at {reg:#x}", if write.is_some() { "write" } else { "read" });
         let r = self.wait_until(&what, |h| h.cfg_cpl.get(&tag).is_some_and(Option::is_some)).await;
         let got = self.cfg_cpl.remove(&tag).flatten();
@@ -599,7 +648,7 @@ impl Host {
             } else {
                 vec![dw0(2, 0, ndw), dw1, a as u32 & !3]
             };
-            self.e.send_raw_tlp(&h, &to_dws(&bytes), false, false).await;
+            self.send_tlp(&h, &to_dws(&bytes)).await;
             off += n;
         }
         Ok(())
@@ -626,7 +675,7 @@ impl Host {
                 } else {
                     vec![dw0(0, 0, ndw), dw1, a as u32 & !3]
                 };
-                self.e.send_raw_tlp(&h, &[], false, false).await;
+                self.send_tlp(&h, &[]).await;
                 pending.push((tag, off));
                 off += n;
             }
@@ -680,8 +729,19 @@ impl Host {
         } else {
             format!("PCIE4: FAIL ({}: {} error(s), {} checks)", self.name, self.errors.max(u64::from(!pass)), self.checks)
         };
+        let mut digest = 0xcbf2_9ce4_8422_2325u64;
+        let mut pages: Vec<_> = self.mem.iter().collect();
+        pages.sort_by_key(|p| *p.0);
+        for (k, pg) in pages {
+            for b in k.to_le_bytes().iter().chain(pg.iter()) {
+                digest = (digest ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
         let mut m = self.mail.borrow_mut();
         m.log.push(line);
+        if m.trace_tx.is_some() {
+            m.mem_digest = Some(digest);
+        }
         m.done = Some(pass);
     }
 }
@@ -707,6 +767,22 @@ pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, li
     e.init_link_gen(link_width as i32, TS_DATA_RATE_GEN1 as i32).await;
     e.init_fc().await;
     mail.borrow_mut().link_up = true;
+    run_program(Some(e), port, mail, name, 1).await;
+}
+
+/// The host program on the fast path: wait for the core's link-up, then run program `name`. `step` is the number of engine
+/// clocks one `user_clk` stands for (the engine-clock timeouts of the host API keep their meaning).
+pub async fn host_main_fast(port: Port, mail: Rc<RefCell<HostMail>>, name: String, step: u64) {
+    while !mail.borrow().link_up {
+        Tick::default().await;
+        if port.stopped() {
+            return;
+        }
+    }
+    run_program(None, port, mail, name, step.max(1)).await;
+}
+
+async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>, name: String, step: u64) {
     let mut h = Host {
         e,
         port: port.clone(),
@@ -725,6 +801,7 @@ pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, li
         rcb: 64,
         en: Enumerated::default(),
         clocks: 0,
+        step,
         served: (0, 0, 0),
         activity: 0,
         backend: None,

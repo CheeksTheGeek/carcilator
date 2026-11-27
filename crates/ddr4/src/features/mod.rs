@@ -10,6 +10,17 @@
 //! BEFORE [`add_all`] so CA parity checks the re-timed frame the DRAM actually decodes.
 
 pub mod ca_parity;
+pub mod cal;
+pub mod connectivity_test;
+pub mod dll;
+pub mod equalization;
+pub mod freq_change;
+pub mod gear_down;
+pub mod mpsm;
+pub mod ppr;
+pub mod read_preamble_training;
+pub mod tdqs;
+pub mod temperature;
 pub mod crc;
 pub mod mpr;
 pub mod odt;
@@ -213,3 +224,62 @@ impl Feature for FeatureSet {
         Some(self)
     }
 }
+
+// ---- device features: CAL, gear-down, MPSM, CT, PPR, DLL off, frequency change, temperature, RPT, TDQS --------------
+
+/// Register the frame re-timers (gear-down, then CAL) on `dev`. They must be registered BEFORE [`add_all`]: they
+/// decide which edges sample CS_n/CKE and delay CS_n by tCAL, so the CA parity check of [`add_all`] sees the frame
+/// the DRAM actually decodes (the command pins with the PAR pin of the same edge).
+pub fn add_retimers(dev: &mut Device) {
+    dev.add_feature(Box::new(gear_down::GearDown::default()));
+    dev.add_feature(Box::new(cal::Cal::default()));
+}
+
+/// Register the other device features (MPSM, CT, PPR, DLL off, frequency change, temperature, read preamble
+/// training, equalization, TDQS). Order against [`add_all`] does not matter.
+pub fn add_device_features(dev: &mut Device) {
+    dev.add_feature(Box::new(mpsm::Mpsm::default()));
+    dev.add_feature(Box::new(connectivity_test::ConnectivityTest::default()));
+    dev.add_feature(Box::new(ppr::Ppr::default()));
+    dev.add_feature(Box::new(dll::Dll::default()));
+    dev.add_feature(Box::new(freq_change::FreqChange::default()));
+    dev.add_feature(Box::new(temperature::Temperature::default()));
+    dev.add_feature(Box::new(read_preamble_training::ReadPreambleTraining::default()));
+    dev.add_feature(Box::new(equalization::Equalization::default()));
+    dev.add_feature(Box::new(tdqs::Tdqs::default()));
+}
+
+/// Everything of both sets in the required order: re-timers, the feature set of [`add_all`], the other device
+/// features.
+pub fn install(dev: &mut Device) {
+    add_retimers(dev);
+    add_all(dev);
+    add_device_features(dev);
+}
+
+/// A resolved `timing.toml` minimum as a [`Time`], `None` when the row is absent in the grade's column or blank
+/// (tGEAR_setup/tGEAR_hold at DDR4-2933, rows that exist only from DDR4-2666 up).
+pub(crate) fn tmin(t: &Timings, name: &str) -> Option<Time> {
+    t.param(name).and_then(|p| p.min.time())
+}
+
+/// Like [`tmin`] with a fallback in clocks.
+pub(crate) fn tmin_or(t: &Timings, name: &str, nck: i64) -> Time {
+    tmin(t, name).unwrap_or(Time {
+        nck,
+        ps: nck * t.tck_ps,
+    })
+}
+
+/// Implement the `Feature::as_any` pair for a concrete feature (state access through `Device::feature`).
+macro_rules! feature_any {
+    () => {
+        fn as_any(&self) -> Option<&dyn std::any::Any> {
+            Some(self)
+        }
+        fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+            Some(self)
+        }
+    };
+}
+pub(crate) use feature_any;

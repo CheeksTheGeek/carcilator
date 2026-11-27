@@ -73,6 +73,16 @@ pub enum Request {
 /// A violation reported by a feature: (rule, command, bank, detail).
 pub(crate) type Report = (Rule, Option<&'static str>, Option<(u32, u32)>, String);
 
+// ---- device-feature services (CAL, gear-down, MPSM, CT, PPR, DLL off, frequency change, temperature) -------------
+/// What a feature asks of the core; applied right after the hook that made the request returns.
+#[derive(Debug, Default)]
+pub struct Requests {
+    pub(crate) mr: Vec<(usize, u32)>,
+    pub(crate) dormant: Option<bool>,
+    pub(crate) tck: Option<(u32, u64)>,
+    pub(crate) hot: Option<bool>,
+}
+
 /// The context a feature sees: read access to the configuration and state, write access to the memory, and a
 /// violation reporter.
 pub struct Ctx<'a> {
@@ -84,7 +94,12 @@ pub struct Ctx<'a> {
     pub mr: &'a ModeRegisters,
     pub pins: &'a PinsIn,
     pub mem: &'a mut Memory,
+    /// The temperature source (`Device::set_temperature_c`), degrees Celsius.
+    pub temp_c: i32,
+    /// The highest temperature since the last self refresh entry (retention checks of LP ASR).
+    pub temp_peak_c: i32,
     pub(crate) reports: &'a mut Vec<Report>,
+    pub(crate) req: &'a mut Requests,
     pub(crate) requests: &'a mut Vec<Request>,
 }
 
@@ -102,6 +117,31 @@ impl Ctx<'_> {
         detail: String,
     ) {
         self.reports.push((rule, command, bank, detail));
+    }
+
+    /// Overwrite mode register `mr` with `op` without running the legality checks, the exemption bookkeeping or
+    /// [`Feature::on_mrs`] (the device changed it itself: MPSM exit clears MR4 A1, JESD79-4C §4.29.4).
+    pub fn set_mode_register(&mut self, mr: usize, op: u32) {
+        self.req.mr.push((mr, op));
+    }
+
+    /// Dormant: the clock is a don't care and no refresh is owed (maximum power saving mode §4.29, connectivity
+    /// test §4.30, the hPPR WR case §4.32.2). The core stops accruing refresh debt, checking tRAS(max) / tPD(max)
+    /// and the clock pulse quality while set.
+    pub fn set_dormant(&mut self, on: bool) {
+        self.req.dormant = Some(on);
+    }
+
+    /// The input clock changed frequency while in self refresh (§4.6): re-resolve every timing for period `ps` and
+    /// credit `stable_periods` good clock periods at the new rate (for tCKSRX).
+    pub fn set_clock_period(&mut self, ps: u32, stable_periods: u64) {
+        self.req.tck = Some((ps, stable_periods));
+    }
+
+    /// Select the refresh range used for tREFI (Table 168 note 6: 85-95 C = tREFI/2); `Options::hot` is the
+    /// initial value.
+    pub fn set_hot(&mut self, hot: bool) {
+        self.req.hot = Some(hot);
     }
 }
 
@@ -128,6 +168,13 @@ pub trait Feature: FeatureClone + Send {
     }
     /// Every CK crossing (`rising` = CK_t rising).
     fn on_edge(&mut self, _ctx: &mut Ctx, _rising: bool) {}
+    /// An input pin of any kind changed (not only at CK or DQS crossings: CKE and CS_n at MPSM exit, TEN and the
+    /// connectivity-test inputs); `prev` holds the pins before the change, `ctx.pins` the new ones. Called once
+    /// per change (repeated `eval` calls with unchanged pins do not call it), also while RESET_n is low. Return
+    /// true when the feature's outputs may have changed: [`Feature::drive`] then runs for every feature.
+    fn on_pins(&mut self, _ctx: &mut Ctx, _prev: &PinsIn) -> bool {
+        false
+    }
     /// Compose outputs after the core drove its own.
     fn drive(&mut self, _ctx: &mut Ctx, _out: &mut PinsOut) {}
     /// RESET_n asserted.
@@ -144,7 +191,8 @@ pub trait Feature: FeatureClone + Send {
     }
 }
 
-/// Clone support for boxed features (the device is `Clone` for snapshots).
+/// Clone support for boxed features (the device is `Clone` for snapshots) and access to the concrete type
+/// (`Device::feature`).
 pub trait FeatureClone {
     fn box_clone(&self) -> Box<dyn Feature>;
 }

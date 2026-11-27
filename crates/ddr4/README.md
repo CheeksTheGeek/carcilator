@@ -174,6 +174,25 @@ Rules produced by the device (ALERT_n pulses, write-leveling feedback, ODT trans
 their tests check the produced waveform at the limits (listed in `DEVICE_RULES` of `tests/f_chk.rs` with the test covering
 each) and there is no negative case. All other feature rules have a negative one step inside and a positive at the limit.
 
+## Device features: CAL, gear-down, MPSM, CT, PPR, DLL off, frequency change, temperature, RPT, equalization, TDQS
+
+`features::{cal, gear_down, mpsm, connectivity_test, ppr, dll, freq_change, temperature, read_preamble_training,
+equalization, tdqs}` (tests `feat_*.rs`; §4.19 is figures only and is the core's tCCD/tRRD/tFAW/tWTR/tRTP/tWR).
+Registration: `features::add_retimers` (gear-down, CAL) BEFORE `features::add_all`, then `add_device_features`
+(`features::install` does all three). Core services added for them: `Feature::on_pins` (any input change, also with the
+clock stopped; MPSM exit, CT), `Ctx::{set_mode_register, set_dormant, set_clock_period, set_hot}` (dormant = clock and
+refresh a don't care: MPSM, CT, hPPR WR case; skipped dormant clock periods count as cycles for the bank timers),
+`Device::{set_temperature_c, temperature_c, tck_ps}` (`Options::hot` = initial 90 C), `Memory::repair_row`/spare rows,
+`PinsIn::alert_n`, DLL-off read latency RL = AL + CL - 1 and CL = 10 / CWL = 9 legality, `Options::wpre2_cwl`.
+Decisions: CAL command = CS_n registered CAL edges earlier, RL from the command edge; gear-down 2N samples edges of the
+sync pulse's parity, tGEAR_setup/hold = command bus static around the MRS/sync CS_n pulse; MPSM data lost unless
+`Mpsm::retaining(true)`; hPPR tPGM = Table 102 (1000/2000 ms) by default, `Tpgm::Figure185` 200 ms, `Tpgm::Custom`; sPPR
+exit is the MR4 A5 write (prose over Fig 187); sPPR destroys the seed and Table 104 associated rows; frequency change only
+in self refresh (the text of §4.6; precharge power-down is not allowed); the two 2 tCK write-preamble CWL readings give
+the same legal CWLs on every grade that has a 2 tCK preamble. Registered but not violable: tSDO, tCT_IS, tCT_Valid
+(device outputs / zero minimum). Not modelled: tIS/tIH at the delayed CAL command edge, MPR page 2 temperature sensor
+bits (no encoding in the spec), asynchronous ODT in DLL-off (ODT set).
+
 ## Resolved ambiguities (and how)
 
 0. **Feature modules** (the numbered list below is the core's): staggered MPR reads put the whole MPR register on each DQ

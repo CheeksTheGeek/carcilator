@@ -189,6 +189,25 @@ rules! {
     tADC => ("tADC", Feature, T13_4),
     tCK_DLL_OFF => ("tCK(DLL_OFF)", Feature, T13_4),
     tRPRE_training => ("tSDO", Feature, "JESD79-4C §4.20.3 Table 77"),
+    // ---- device features beyond the timing tables (CAL, gear-down, MPSM, CT, PPR, DLL off, frequency change,
+    // temperature, read preamble training); checked by `features::{cal, gear_down, mpsm, connectivity_test, ppr,
+    // dll, freq_change, temperature, read_preamble_training}`
+    tMPX_HH => ("tMPX_HH", Feature, "JESD79-4C §4.29.3 Fig 176; §4.29.5 Table 90 (tMPX_HH = tXP(min))"),
+    tMPX_LH => ("tMPX_LH", Feature, "JESD79-4C §4.29.4 Fig 177; §4.29.5 Table 90 and note 1 (12 ns .. tXMP - 10 ns)"),
+    mpsm_seq => ("MPSM(sequence)", Feature, "JESD79-4C §4.29.2 (CAL/gear-down/CA parity disabled before entry; only DES until tMPED), §4.29.4 (CK stable tCKMPX; MPSM exit needs CS_n low at CKE rising)"),
+    tPGM => ("tPGM", Feature, "JESD79-4C §4.32.1 step 7, §4.32.5 Table 102 and Fig 185/186 (hPPR); §4.33 Table 103 (sPPR: WL + 4 tCK + tWR)"),
+    tPGM_Exit => ("tPGM_Exit", Feature, "JESD79-4C §4.32.5 Table 102 (15 ns); §4.33.1 step 8 (sPPR: 20 ns)"),
+    tPGMPST => ("tPGMPST", Feature, "JESD79-4C §4.32.5 Table 102 (50 us); §4.33.1 step 9 (sPPR: tMOD)"),
+    ppr_seq => ("PPR(sequence)", Feature, "JESD79-4C §4.32 Table 100 (guard key), §4.32.1-§4.32.2 steps 1-10, §4.33.1 steps 1-10, Table 103"),
+    tCT_Enable => ("tCT_Enable", Feature, "JESD79-4C §4.30.4 Table 94 (200 ns)"),
+    tCT_Valid => ("tCT_Valid", Feature, "JESD79-4C §4.30.4 Table 94 (200 ns)"),
+    tCT_IS => ("tCT_IS", Feature, "JESD79-4C §4.30.4 Table 94 and Fig 178 (>= 0 ns)"),
+    ct_mode => ("CT(mode)", Feature, "JESD79-4C §4.30.1, §4.30.4 (TEN after initialization, reset required after CT, test pin levels)"),
+    geardown_mr => ("GEARDOWN(MR)", Feature, "JESD79-4C §4.18 (MR settings for 1/4 rate, CAL and CA parity disabled around the MRS), Table 70 note 1 / Table 71 note 1 (not below DDR4-2666)"),
+    dll_off => ("DLL(off)", Feature, "JESD79-4C §4.4.2 step 1, §4.4.3 steps 6-7, §4.5 (CA parity not allowed, CL = 10 / CWL = 9)"),
+    freq_change => ("CK(frequency change)", Feature, "JESD79-4C §4.6 (only in self refresh, PL disabled, MR settings updated before leaving idle, grade frequency limits)"),
+    temp_range => ("TEMP(range)", Feature, "JESD79-4C §4.8.1-§4.8.2 (TCR ranges), §4.27.1 Tables 86-87 (LP ASR ranges)"),
+    rpt_mode => ("RPT(mode)", Feature, "JESD79-4C §4.20.3 (read preamble training only in MPR mode; no other command)"),
 }
 
 /// How a `timing.toml` parameter is used by the model.

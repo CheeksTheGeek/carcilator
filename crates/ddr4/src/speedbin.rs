@@ -92,6 +92,17 @@ pub fn legal_cwls(cfg: &Config, wpre2: bool) -> Vec<u32> {
             .filter(|c| cfg.bin.supported_cwl.contains(c))
             .collect();
     }
+    if cfg.options.wpre2_cwl == crate::Wpre2Cwl::OnePlus {
+        // Figures reading: lowest 1 tCK CWL of the band + 1 .. highest + 1, among the encodable CWLs.
+        let base = legal_cwls(cfg, false);
+        let (Some(&lo), Some(&hi)) = (base.iter().min(), base.iter().max()) else {
+            return Vec::new();
+        };
+        return [9u32, 10, 11, 12, 14, 16, 18, 20]
+            .into_iter()
+            .filter(|&c| c > lo && c <= hi + 1)
+            .collect();
+    }
     let Some(rate) = band_rate(tck) else {
         return Vec::new();
     };

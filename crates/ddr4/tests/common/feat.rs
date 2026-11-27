@@ -139,6 +139,9 @@ impl Harness {
         let hold = self.hold_override.take();
         let mut p = self.pins;
         self.encode(c, &mut p);
+        if self.cs_high {
+            p.cs_n = Bits::known(1);
+        }
         let pl = self.dev.mode_registers().pl().unwrap_or(0);
         let good = pl != 0
             && compute_par(

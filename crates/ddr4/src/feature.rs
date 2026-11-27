@@ -50,6 +50,9 @@ pub enum WriteAction {
     Drop,
 }
 
+/// A violation reported by a feature: (rule, command, bank, detail).
+pub(crate) type Report = (Rule, Option<&'static str>, Option<(u32, u32)>, String);
+
 /// The context a feature sees: read access to the configuration and state, write access to the memory, and a
 /// violation reporter.
 pub struct Ctx<'a> {
@@ -61,12 +64,18 @@ pub struct Ctx<'a> {
     pub mr: &'a ModeRegisters,
     pub pins: &'a PinsIn,
     pub mem: &'a mut Memory,
-    pub(crate) reports: &'a mut Vec<(Rule, Option<&'static str>, Option<(u32, u32)>, String)>,
+    pub(crate) reports: &'a mut Vec<Report>,
 }
 
 impl Ctx<'_> {
     /// Report a violation of `rule` (normally a [`crate::rules::Owner::Feature`] rule).
-    pub fn report(&mut self, rule: Rule, command: Option<&'static str>, bank: Option<(u32, u32)>, detail: String) {
+    pub fn report(
+        &mut self,
+        rule: Rule,
+        command: Option<&'static str>,
+        bank: Option<(u32, u32)>,
+        detail: String,
+    ) {
         self.reports.push((rule, command, bank, detail));
     }
 }

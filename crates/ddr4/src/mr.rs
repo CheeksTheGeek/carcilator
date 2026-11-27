@@ -17,18 +17,32 @@ pub fn mr_row(index: usize) -> &'static crate::spec::MrRow {
 
 /// Field `name` of MR `index` (first field whose name starts with `name`).
 pub fn field(index: usize, name: &str) -> &'static MrFieldRow {
-    mr_row(index).fields.iter().find(|f| f.name.starts_with(name)).unwrap_or_else(|| panic!("MR{index} field {name}"))
+    mr_row(index)
+        .fields
+        .iter()
+        .find(|f| f.name.starts_with(name))
+        .unwrap_or_else(|| panic!("MR{index} field {name}"))
 }
 
 /// The field's code from an opcode (bits MSB first as printed), as a value.
 pub fn field_value(f: &MrFieldRow, op: u32) -> u32 {
-    f.bits.iter().fold(0, |acc, b| (acc << 1) | pin_bit(b).map_or(0, |bit| (op >> bit) & 1))
+    f.bits.iter().fold(0, |acc, b| {
+        (acc << 1) | pin_bit(b).map_or(0, |bit| (op >> bit) & 1)
+    })
 }
 
 /// The code string ("0101") of a field value.
 pub fn code_string(f: &MrFieldRow, v: u32) -> String {
     let n = f.bits.len();
-    (0..n).map(|i| if (v >> (n - 1 - i)) & 1 == 1 { '1' } else { '0' }).collect()
+    (0..n)
+        .map(|i| {
+            if (v >> (n - 1 - i)) & 1 == 1 {
+                '1'
+            } else {
+                '0'
+            }
+        })
+        .collect()
 }
 
 /// Place a field value into an opcode.
@@ -53,7 +67,11 @@ pub fn meaning(f: &MrFieldRow, op: u32) -> Option<&'static str> {
 /// The leading integer after `prefix` in a meaning ("CL 12" -> 12, "WR=10, RTP=5" with "RTP=" -> 5).
 fn num_after(m: &str, prefix: &str) -> Option<u32> {
     let i = m.find(prefix)? + prefix.len();
-    let digits: String = m[i..].trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
+    let digits: String = m[i..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
     digits.parse().ok()
 }
 
@@ -139,7 +157,9 @@ impl ModeRegisters {
     }
     /// CAS latency; None = reserved/unlisted code.
     pub fn cl(&self) -> Option<u32> {
-        self.m(0, "CAS Latency").filter(|m| !reserved(m)).and_then(|m| num_after(m, "CL"))
+        self.m(0, "CAS Latency")
+            .filter(|m| !reserved(m))
+            .and_then(|m| num_after(m, "CL"))
     }
     /// Programmed (WR, RTP); None = reserved.
     pub fn wr_rtp(&self) -> Option<(u32, u32)> {
@@ -190,7 +210,8 @@ impl ModeRegisters {
 
     // ---- MR2
     pub fn cwl(&self) -> Option<u32> {
-        self.m(2, "CAS Write Latency").and_then(|m| num_after(m, "CWL"))
+        self.m(2, "CAS Write Latency")
+            .and_then(|m| num_after(m, "CWL"))
     }
     pub fn write_crc(&self) -> bool {
         self.bit(2, 12)
@@ -242,7 +263,7 @@ impl ModeRegisters {
         } else if reserved(m) {
             None
         } else {
-            m.trim().split_whitespace().next()?.parse().ok()
+            m.split_whitespace().next()?.parse().ok()
         }
     }
     pub fn sr_abort(&self) -> bool {
@@ -264,7 +285,13 @@ impl ModeRegisters {
     /// C/A parity latency PL in clocks (0 = disabled); None = reserved.
     pub fn pl(&self) -> Option<u32> {
         let m = self.m(5, "C/A Parity Latency")?;
-        if m.starts_with("Disable") { Some(0) } else if reserved(m) { None } else { num_after(m, "PL=") }
+        if m.starts_with("Disable") {
+            Some(0)
+        } else if reserved(m) {
+            None
+        } else {
+            num_after(m, "PL=")
+        }
     }
     pub fn dm(&self) -> bool {
         self.bit(5, 10)
@@ -285,7 +312,9 @@ impl ModeRegisters {
     // ---- MR6
     /// Programmed tCCD_L in clocks; None = reserved.
     pub fn tccd_l(&self) -> Option<u32> {
-        self.m(6, "tCCD_L").filter(|m| !reserved(m)).and_then(|m| num_after(m, "tCCD_L min"))
+        self.m(6, "tCCD_L")
+            .filter(|m| !reserved(m))
+            .and_then(|m| num_after(m, "tCCD_L min"))
     }
     pub fn vref_training(&self) -> bool {
         self.bit(6, 7)
@@ -303,7 +332,13 @@ impl ModeRegisters {
             .fields
             .iter()
             .filter(|f| f.bits.iter().all(|b| pin_bit(b).is_some()))
-            .map(|f| (f.name, code_string(f, field_value(f, self.op[index])), meaning(f, self.op[index])))
+            .map(|f| {
+                (
+                    f.name,
+                    code_string(f, field_value(f, self.op[index])),
+                    meaning(f, self.op[index]),
+                )
+            })
             .collect()
     }
 

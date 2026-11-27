@@ -13,14 +13,38 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Cmd {
     Des,
     Nop,
-    Act { bg: u32, ba: u32, row: u32 },
+    Act {
+        bg: u32,
+        ba: u32,
+        row: u32,
+    },
     /// `bc4`: None = fixed BL (A12 = 1), Some(true) = BC4 OTF (A12 = 0), Some(false) = BL8 OTF (A12 = 1).
-    Rd { bg: u32, ba: u32, col: u32, ap: bool, bc4: Option<bool> },
-    Wr { bg: u32, ba: u32, col: u32, ap: bool, bc4: Option<bool> },
-    Pre { bg: u32, ba: u32 },
+    Rd {
+        bg: u32,
+        ba: u32,
+        col: u32,
+        ap: bool,
+        bc4: Option<bool>,
+    },
+    Wr {
+        bg: u32,
+        ba: u32,
+        col: u32,
+        ap: bool,
+        bc4: Option<bool>,
+    },
+    Pre {
+        bg: u32,
+        ba: u32,
+    },
     Prea,
-    Ref { bg0: bool },
-    Mrs { mr: u32, op: u32 },
+    Ref {
+        bg0: bool,
+    },
+    Mrs {
+        mr: u32,
+        op: u32,
+    },
     Zqcl,
     Zqcs,
 }
@@ -80,6 +104,28 @@ pub struct Harness {
     pub shape_override: Option<(u64, u64)>,
 }
 
+/// Initialization knobs for the INIT CHK tests (defaults = the §3.3.1 sequence).
+#[derive(Clone, Debug, Default)]
+pub struct InitKnobs {
+    /// RESET_n low time from power-on (default Options::reset_power_up_ps).
+    pub reset_low_ps: Option<u64>,
+    /// CKE high during reset, going low this long before RESET_n de-asserts.
+    pub cke_low_before_reset: Option<u64>,
+    /// De-assert RESET_n 1 ps less than reset_to_cke_ps before the CKE-high edge.
+    pub reset_to_cke_short: bool,
+    /// Stop the clock so that only this many good periods precede the CKE-high edge.
+    pub stable_periods: Option<u64>,
+    /// First MRS at CKE high + tXPR + delta.
+    pub txpr_delta: i64,
+    pub order: Option<[u32; 7]>,
+    /// A command between the last MRS and ZQCL.
+    pub before_zqcl: Option<Cmd>,
+    pub stop_at_zqcl: bool,
+    pub stop_after_cke: bool,
+    /// Never assert RESET_n (CKE high from power-on).
+    pub no_reset: bool,
+}
+
 /// Mode-register setup for initialization.
 #[derive(Clone, Debug)]
 pub struct MrSetup {
@@ -123,7 +169,11 @@ impl Default for MrSetup {
 
 pub fn code_for(mr_i: usize, field: &str, pred: impl Fn(&str) -> bool) -> u32 {
     let f = mr::field(mr_i, field);
-    let (code, _) = f.encoding.iter().find(|(_, m)| pred(m)).unwrap_or_else(|| panic!("MR{mr_i} {field}: no code"));
+    let (code, _) = f
+        .encoding
+        .iter()
+        .find(|(_, m)| pred(m))
+        .unwrap_or_else(|| panic!("MR{mr_i} {field}: no code"));
     u32::from_str_radix(code, 2).unwrap()
 }
 
@@ -134,13 +184,15 @@ pub fn set(op: u32, mr_i: usize, field: &str, v: u32) -> u32 {
 impl Harness {
     pub fn new(cfg: Config) -> Harness {
         let tck = cfg.tck_ps as u64;
-        let mut pins = PinsIn::default();
-        pins.a = Bits::known(0);
-        pins.bg = Bits::known(0);
-        pins.ba = Bits::known(0);
-        pins.act_n = Bits::known(1);
-        pins.par = Bits::known(0);
-        pins.c = Bits::known(0);
+        let pins = PinsIn {
+            a: Bits::known(0),
+            bg: Bits::known(0),
+            ba: Bits::known(0),
+            act_n: Bits::known(1),
+            par: Bits::known(0),
+            c: Bits::known(0),
+            ..PinsIn::default()
+        };
         Harness {
             dev: Device::new(cfg.clone()),
             cfg,
@@ -189,18 +241,25 @@ impl Harness {
                         Some(h) => {
                             self.pins.dqs_t.unk &= !m;
                             self.pins.dqs_c.unk &= !m;
-                            self.pins.dqs_t.val = (self.pins.dqs_t.val & !m) | if h { m } else { 0 };
-                            self.pins.dqs_c.val = (self.pins.dqs_c.val & !m) | if h { 0 } else { m };
+                            self.pins.dqs_t.val =
+                                (self.pins.dqs_t.val & !m) | if h { m } else { 0 };
+                            self.pins.dqs_c.val =
+                                (self.pins.dqs_c.val & !m) | if h { 0 } else { m };
                         }
                     }
                 }
             }
             Ev::Dq { val, unk, mask } => {
-                self.pins.dq = Bits::new((self.pins.dq.val & !mask) | (val & mask), (self.pins.dq.unk & !mask) | (unk & mask));
+                self.pins.dq = Bits::new(
+                    (self.pins.dq.val & !mask) | (val & mask),
+                    (self.pins.dq.unk & !mask) | (unk & mask),
+                );
             }
             Ev::Dm { val, unk, mask } => {
-                self.pins.dm_n =
-                    Bits::new((self.pins.dm_n.val & !mask) | (val & mask), (self.pins.dm_n.unk & !mask) | (unk & mask));
+                self.pins.dm_n = Bits::new(
+                    (self.pins.dm_n.val & !mask) | (val & mask),
+                    (self.pins.dm_n.unk & !mask) | (unk & mask),
+                );
             }
         }
     }
@@ -246,7 +305,9 @@ impl Harness {
     }
 
     fn encode(&self, c: Cmd, p: &mut PinsIn) {
-        let bits = |ras: bool, cas: bool, we: bool| (ras as u32) << 16 | (cas as u32) << 15 | (we as u32) << 14;
+        let bits = |ras: bool, cas: bool, we: bool| {
+            (ras as u32) << 16 | (cas as u32) << 15 | (we as u32) << 14
+        };
         p.cs_n = Bits::known(if c == Cmd::Des { 1 } else { 0 });
         p.act_n = Bits::known(1);
         p.bg = Bits::known(0);
@@ -261,12 +322,27 @@ impl Harness {
                 p.ba = Bits::known(ba);
                 p.a = Bits::known(row & 0x3ffff);
             }
-            Cmd::Rd { bg, ba, col, ap, bc4 } | Cmd::Wr { bg, ba, col, ap, bc4 } => {
+            Cmd::Rd {
+                bg,
+                ba,
+                col,
+                ap,
+                bc4,
+            }
+            | Cmd::Wr {
+                bg,
+                ba,
+                col,
+                ap,
+                bc4,
+            } => {
                 let wr = matches!(c, Cmd::Wr { .. });
                 p.bg = Bits::known(bg);
                 p.ba = Bits::known(ba);
                 let a12 = !bc4.unwrap_or(false);
-                p.a = Bits::known(bits(true, false, !wr) | (col & 0x3ff) | (ap as u32) << 10 | (a12 as u32) << 12);
+                p.a = Bits::known(
+                    bits(true, false, !wr) | (col & 0x3ff) | (ap as u32) << 10 | (a12 as u32) << 12,
+                );
             }
             Cmd::Pre { bg, ba } => {
                 p.bg = Bits::known(bg);
@@ -308,15 +384,22 @@ impl Harness {
     pub fn tick_raw(&mut self, c: Cmd, f: impl FnOnce(&mut PinsIn)) -> u64 {
         let cyc = self.dev.cycle() + 1;
         let tr = self.rise_time(cyc);
-        let setup = self.setup_override.take().unwrap_or(self.tck - self.tck / 2);
+        let setup = self
+            .setup_override
+            .take()
+            .unwrap_or(self.tck - self.tck / 2);
         let hold = self.hold_override.take();
         let mut p = self.pins;
         self.encode(c, &mut p);
         f(&mut p);
         let cke = self.cke;
-        let changed = p.cs_n != self.pins.cs_n || p.a != self.pins.a || p.act_n != self.pins.act_n || p.bg != self.pins.bg || p.ba != self.pins.ba;
+        let changed = p.cs_n != self.pins.cs_n
+            || p.a != self.pins.a
+            || p.act_n != self.pins.act_n
+            || p.bg != self.pins.bg
+            || p.ba != self.pins.ba;
         if changed || self.pins.cke.level() != Some(cke) {
-            self.at(tr - setup, |pins| {
+            self.at((tr - setup).max(self.t), |pins| {
                 pins.cs_n = p.cs_n;
                 pins.act_n = p.act_n;
                 pins.bg = p.bg;
@@ -332,7 +415,10 @@ impl Harness {
         if let Some(h) = hold {
             self.at(tr + h, |pins| pins.cs_n = Bits::known(1));
         }
-        let (period, high) = self.shape_override.take().unwrap_or((self.tck, self.tck / 2));
+        let (period, high) = self
+            .shape_override
+            .take()
+            .unwrap_or((self.tck, self.tck / 2));
         self.at(tr + high, |pins| {
             pins.ck_t = Bits::known(0);
             pins.ck_c = Bits::known(1);
@@ -363,38 +449,106 @@ impl Harness {
 
     /// Power-up reset and initialization (§3.3.1): RESET_n, CKE, tXPR, MR3,6,5,4,2,1,0, ZQCL, tZQinit/tDLLK.
     pub fn init(&mut self, s: &MrSetup) {
+        self.init_with(s, &InitKnobs::default());
+        assert_eq!(
+            self.dev.rank_state(),
+            ddr4::RankState::Idle,
+            "init did not complete: {:?}",
+            self.dev.violations()
+        );
+    }
+
+    /// Initialization with CHK knobs. Returns the cycle of the ZQCL (or of the CKE-high edge with `stop_after_cke`).
+    pub fn init_with(&mut self, s: &MrSetup, k: &InitKnobs) -> u64 {
         let o = self.cfg.options.clone();
+        if k.cke_low_before_reset.is_some() {
+            self.pins.cke = Bits::known(1);
+            self.cke = true;
+        }
+        if k.no_reset {
+            self.pins.reset_n = Bits::known(1);
+            self.pins.cke = Bits::known(1);
+        }
         // Clock from t = 0 (power applied, RESET_n low).
         self.at(0, |_| {});
-        let reset_end = o.reset_power_up_ps;
-        while self.t < reset_end {
-            self.tick(Cmd::Des);
+        if k.no_reset {
+            self.cke = true;
+            self.des(3);
+            return 0;
         }
-        let t_rel = self.t + 1;
-        self.at(t_rel, |p| p.reset_n = Bits::known(1));
-        let cke_at = t_rel + o.reset_to_cke_ps;
-        while self.rise_time(self.dev.cycle() + 1) < cke_at + self.tck {
-            self.tick(Cmd::Des);
+        let mut release = k.reset_low_ps.unwrap_or(o.reset_power_up_ps).max(self.tck);
+        let need = o.reset_to_cke_ps;
+        // The CKE-high edge: the first rising edge at least `need` after the release (plus one clock).
+        let mut cke_cycle = self.dev.cycle() + 1;
+        while self.rise_time(cke_cycle) < release + need + self.tck {
+            cke_cycle += 1;
+        }
+        if k.reset_to_cke_short {
+            release = self.rise_time(cke_cycle) - need + 1;
+        }
+        if let Some(d) = k.cke_low_before_reset {
+            let t = self.clock_to(release - d);
+            self.at(t, |p| p.cke = Bits::known(0));
+            self.cke = false;
+        }
+        let release = self.clock_to(release);
+        self.at(release, |p| p.reset_n = Bits::known(1));
+        if let Some(n) = k.stable_periods {
+            self.until(cke_cycle - n);
+            self.stop_clock(3 * self.tck);
+            self.des(n);
+        } else {
+            self.until(cke_cycle);
         }
         self.cke = true;
         let c0 = self.tick(Cmd::Des);
+        if k.stop_after_cke {
+            return c0;
+        }
         let tm = self.dev.timings().clone();
-        self.until(c0 + tm.t("tXPR").nck as u64);
+        self.until((c0 as i64 + tm.t("tXPR").nck + k.txpr_delta) as u64);
         let ops = self.mr_values(s);
         let mrd = tm.t("tMRD").nck as u64;
-        for (k, mr_i) in [3u32, 6, 5, 4, 2, 1, 0].into_iter().enumerate() {
-            if k > 0 {
+        for (n, mr_i) in k
+            .order
+            .unwrap_or([3u32, 6, 5, 4, 2, 1, 0])
+            .into_iter()
+            .enumerate()
+        {
+            if n > 0 {
                 let next = self.dev.cycle() + mrd;
                 self.until(next);
             }
-            self.tick(Cmd::Mrs { mr: mr_i, op: ops[mr_i as usize] });
+            self.tick(Cmd::Mrs {
+                mr: mr_i,
+                op: ops[mr_i as usize],
+            });
         }
         let next = self.dev.cycle() + tm.t("tMOD").nck as u64;
         self.until(next);
+        if let Some(c) = k.before_zqcl {
+            self.tick(c);
+            self.des(tm.t("tMOD").nck as u64);
+        }
         let z = self.tick(Cmd::Zqcl);
+        if k.stop_at_zqcl {
+            return z;
+        }
         self.until(z + tm.t("tZQinit").nck as u64);
         self.des(1);
-        assert_eq!(self.dev.rank_state(), ddr4::RankState::Idle, "init did not complete: {:?}", self.dev.violations());
+        z
+    }
+
+    /// Clock DES until `t` can be applied between clocks; returns `t`, or the falling edge it was moved to when it
+    /// falls in a CK-high phase.
+    pub fn clock_to(&mut self, t: u64) -> u64 {
+        while self.next_rise + self.tck / 2 < t {
+            self.tick(Cmd::Des);
+        }
+        if self.next_rise <= t {
+            self.tick(Cmd::Des);
+        }
+        t.max(self.t)
     }
 
     /// Mode-register opcodes for `s` at this configuration.
@@ -402,12 +556,15 @@ impl Harness {
         let cfg = &self.cfg;
         let tm = self.dev.timings().clone();
         let cl = s.cl.unwrap_or_else(|| ddr4::speedbin::legal_cls(cfg)[0]);
-        let cwl = s.cwl.unwrap_or_else(|| ddr4::speedbin::legal_cwls(cfg, s.wpre2)[0]);
+        let cwl = s
+            .cwl
+            .unwrap_or_else(|| ddr4::speedbin::legal_cwls(cfg, s.wpre2)[0]);
         let wr_min = tm.t("tWR").nck as u32 + s.wpre2 as u32;
         let rtp_min = tm.t("tRTP").nck as u32;
         let wr_code = (0..9)
             .map(|c| {
-                let m = mr::meaning(mr::field(0, "WR and RTP"), set(0, 0, "WR and RTP", c)).unwrap();
+                let m =
+                    mr::meaning(mr::field(0, "WR and RTP"), set(0, 0, "WR and RTP", c)).unwrap();
                 let wr: u32 = m[3..].split(',').next().unwrap().parse().unwrap();
                 let rtp: u32 = m.rsplit('=').next().unwrap().parse().unwrap();
                 (c, wr, rtp)
@@ -421,12 +578,24 @@ impl Harness {
         let mut op = [0u32; 7];
         op[0] = set(op[0], 0, "Burst Length", s.bl);
         op[0] = set(op[0], 0, "Read Burst Type", s.interleave as u32);
-        op[0] = set(op[0], 0, "CAS Latency", code_for(0, "CAS Latency", |m| m == format!("CL {cl}")));
+        op[0] = set(
+            op[0],
+            0,
+            "CAS Latency",
+            code_for(0, "CAS Latency", |m| m == format!("CL {cl}")),
+        );
         op[0] = set(op[0], 0, "WR and RTP", wr_code.0);
         op[0] = set(op[0], 0, "DLL Reset", 1);
         op[1] = set(op[1], 1, "DLL Enable", s.dll_enable as u32);
         op[1] = set(op[1], 1, "Additive Latency", s.al);
-        op[2] = set(op[2], 2, "CAS Write Latency", code_for(2, "CAS Write Latency", |m| m.starts_with(&format!("CWL {cwl}:"))));
+        op[2] = set(
+            op[2],
+            2,
+            "CAS Write Latency",
+            code_for(2, "CAS Write Latency", |m| {
+                m.starts_with(&format!("CWL {cwl}:"))
+            }),
+        );
         op[3] = set(op[3], 3, "Fine Granularity", s.fgr);
         op[4] = set(op[4], 4, "Write Preamble", s.wpre2 as u32);
         op[4] = set(op[4], 4, "Read Preamble", s.rpre2 as u32);
@@ -436,7 +605,14 @@ impl Harness {
         op[5] = set(op[5], 5, "Data Mask", s.dm as u32);
         op[5] = set(op[5], 5, "C/A Parity Latency", s.pl);
         let tccd_l = tm.t("tCCD_L").nck as u32;
-        op[6] = set(op[6], 6, "tCCD_L", code_for(6, "tCCD_L", |m| m.starts_with(&format!("tCCD_L min {tccd_l} "))));
+        op[6] = set(
+            op[6],
+            6,
+            "tCCD_L",
+            code_for(6, "tCCD_L", |m| {
+                m.starts_with(&format!("tCCD_L min {tccd_l} "))
+            }),
+        );
         op
     }
 
@@ -459,7 +635,7 @@ impl Harness {
         let half = |i: usize| -> i64 {
             // Nominal time of DQS edge i (beat i): CK rising of first + i/2, + tCK/2 for odd beats.
             let r = self.rise_time(first + i as u64 / 2) as i64;
-            if i % 2 == 0 { r } else { r + tck / 2 }
+            if i.is_multiple_of(2) { r } else { r + tck / 2 }
         };
         let mut edge: Vec<i64> = (0..n).map(half).collect();
         for (i, e) in edge.iter_mut().enumerate() {
@@ -481,24 +657,80 @@ impl Harness {
         if !o.no_dqs {
             let pre = o.preamble_ps.unwrap_or(lat.wpre * tck);
             let start = edge[0] - pre;
-            self.schedule(start as u64, Ev::Dqs { lane_mask: lanes, state: Some(true) });
-            self.schedule((edge[0] - tck / 2).max(start + 1) as u64, Ev::Dqs { lane_mask: lanes, state: Some(false) });
+            self.schedule(
+                start as u64,
+                Ev::Dqs {
+                    lane_mask: lanes,
+                    state: Some(true),
+                },
+            );
+            self.schedule(
+                (edge[0] - tck / 2).max(start + 1) as u64,
+                Ev::Dqs {
+                    lane_mask: lanes,
+                    state: Some(false),
+                },
+            );
             for (i, &e) in edge.iter().enumerate() {
-                self.schedule(e as u64, Ev::Dqs { lane_mask: lanes, state: Some(i % 2 == 0) });
+                self.schedule(
+                    e as u64,
+                    Ev::Dqs {
+                        lane_mask: lanes,
+                        state: Some(i % 2 == 0),
+                    },
+                );
             }
             let post = o.postamble_ps.unwrap_or(tck - tck / 2);
-            self.schedule((edge[n - 1] + post) as u64, Ev::Dqs { lane_mask: lanes, state: None });
+            self.schedule(
+                (edge[n - 1] + post) as u64,
+                Ev::Dqs {
+                    lane_mask: lanes,
+                    state: None,
+                },
+            );
         }
         for (i, &d) in data.iter().enumerate() {
-            let at = if o.dq_at_edge == Some(i) { edge[i] } else { edge[i] - tck / 4 };
+            let at = if o.dq_at_edge == Some(i) {
+                edge[i]
+            } else {
+                edge[i] - tck / 4
+            };
             let unk = if o.x_beat == Some(i) { dqmask } else { 0 };
-            self.schedule(at as u64, Ev::Dq { val: d, unk, mask: dqmask });
+            self.schedule(
+                at as u64,
+                Ev::Dq {
+                    val: d,
+                    unk,
+                    mask: dqmask,
+                },
+            );
             let dm = o.dm_n.as_ref().map_or(dmmask, |v| v[i]);
-            self.schedule(at as u64, Ev::Dm { val: dm, unk: 0, mask: dmmask });
+            self.schedule(
+                at as u64,
+                Ev::Dm {
+                    val: dm,
+                    unk: 0,
+                    mask: dmmask,
+                },
+            );
         }
         let end = edge[n - 1] + tck / 4;
-        self.schedule(end as u64, Ev::Dq { val: 0, unk: dqmask, mask: dqmask });
-        self.schedule(end as u64, Ev::Dm { val: 0, unk: dmmask, mask: dmmask });
+        self.schedule(
+            end as u64,
+            Ev::Dq {
+                val: 0,
+                unk: dqmask,
+                mask: dqmask,
+            },
+        );
+        self.schedule(
+            end as u64,
+            Ev::Dm {
+                val: 0,
+                unk: dmmask,
+                mask: dmmask,
+            },
+        );
         self.tick(c)
     }
 
@@ -516,10 +748,18 @@ impl Harness {
     }
 
     pub fn assert_clean(&self) {
-        assert!(self.dev.violations().is_empty(), "unexpected violations:\n{}", self.fmt_viol());
+        assert!(
+            self.dev.violations().is_empty(),
+            "unexpected violations:\n{}",
+            self.fmt_viol()
+        );
     }
 
     pub fn fmt_viol(&self) -> String {
-        self.dev.violations().iter().map(|v| format!("  {v}\n")).collect()
+        self.dev
+            .violations()
+            .iter()
+            .map(|v| format!("  {v}\n"))
+            .collect()
     }
 }

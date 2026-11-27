@@ -15,6 +15,9 @@ pub struct Addr {
     pub col: u32,
 }
 
+/// One allocated row of a dump: (bank group, bank, row, values, unknown planes).
+pub type RowView<'a> = (u32, u32, u32, &'a [u16], &'a [u16]);
+
 #[derive(Clone, Debug)]
 struct Page {
     val: Vec<u16>,
@@ -32,15 +35,29 @@ pub struct Memory {
 
 impl Memory {
     pub fn new(cols: u32, dq_bits: u32, uninit: Uninit) -> Memory {
-        Memory { pages: HashMap::new(), cols, mask: ((1u32 << dq_bits) - 1) as u16, uninit }
+        Memory {
+            pages: HashMap::new(),
+            cols,
+            mask: ((1u32 << dq_bits) - 1) as u16,
+            uninit,
+        }
     }
 
     fn fresh(&self) -> Page {
         let n = self.cols as usize;
         match self.uninit {
-            Uninit::X => Page { val: vec![0; n], unk: vec![self.mask; n] },
-            Uninit::Zero => Page { val: vec![0; n], unk: vec![0; n] },
-            Uninit::Pattern(p) => Page { val: vec![p & self.mask; n], unk: vec![0; n] },
+            Uninit::X => Page {
+                val: vec![0; n],
+                unk: vec![self.mask; n],
+            },
+            Uninit::Zero => Page {
+                val: vec![0; n],
+                unk: vec![0; n],
+            },
+            Uninit::Pattern(p) => Page {
+                val: vec![p & self.mask; n],
+                unk: vec![0; n],
+            },
         }
     }
 
@@ -73,7 +90,13 @@ impl Memory {
     pub fn poison_row(&mut self, bg: u32, ba: u32, row: u32) {
         let n = self.cols as usize;
         let mask = self.mask;
-        self.pages.insert((bg, ba, row), Page { val: vec![0; n], unk: vec![mask; n] });
+        self.pages.insert(
+            (bg, ba, row),
+            Page {
+                val: vec![0; n],
+                unk: vec![mask; n],
+            },
+        );
     }
 
     /// Destructive reset (§8.6.1 Table 127 note 3): every cell reads X; allocated pages are dropped and the
@@ -100,12 +123,23 @@ impl Memory {
 
     /// Backdoor: read `n` consecutive columns.
     pub fn backdoor_read(&self, a: Addr, n: u32) -> Vec<Bits> {
-        (0..n).map(|i| self.read(Addr { col: a.col + i, ..a })).collect()
+        (0..n)
+            .map(|i| {
+                self.read(Addr {
+                    col: a.col + i,
+                    ..a
+                })
+            })
+            .collect()
     }
 
     /// Every allocated row (sorted), for dumps: (bg, ba, row, values, unknown planes).
-    pub fn rows(&self) -> Vec<(u32, u32, u32, &[u16], &[u16])> {
-        let mut v: Vec<_> = self.pages.iter().map(|(k, p)| (k.0, k.1, k.2, &p.val[..], &p.unk[..])).collect();
+    pub fn rows(&self) -> Vec<RowView<'_>> {
+        let mut v: Vec<_> = self
+            .pages
+            .iter()
+            .map(|(k, p)| (k.0, k.1, k.2, &p.val[..], &p.unk[..]))
+            .collect();
         v.sort_by_key(|x| (x.0, x.1, x.2));
         v
     }

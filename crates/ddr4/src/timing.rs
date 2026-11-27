@@ -21,7 +21,11 @@ pub fn nck_13_5(ps: i64, tck_ps: i64) -> i64 {
 
 /// Simple round-up `ceil(ps / tck)` (allowed for non-SPD parameters, §13.5; used for nothing by default).
 pub fn nck_ceil(ps: i64, tck_ps: i64) -> i64 {
-    if ps <= 0 { 0 } else { (ps + tck_ps - 1) / tck_ps }
+    if ps <= 0 {
+        0
+    } else {
+        (ps + tck_ps - 1) / tck_ps
+    }
 }
 
 /// A resolved time limit: clocks (for command spacing, §13.5 rounding) and the exact time in ps.
@@ -33,7 +37,10 @@ pub struct Time {
 
 impl Time {
     pub fn from_ps(ps: i64, tck: i64) -> Time {
-        Time { nck: nck_13_5(ps, tck), ps }
+        Time {
+            nck: nck_13_5(ps, tck),
+            ps,
+        }
     }
     pub fn from_nck(nck: i64, tck: i64) -> Time {
         Time { nck, ps: nck * tck }
@@ -42,13 +49,22 @@ impl Time {
     pub fn max_of(nck: i64, ps: i64, tck: i64) -> Time {
         let a = Time::from_nck(nck, tck);
         let b = Time::from_ps(ps, tck);
-        Time { nck: a.nck.max(b.nck), ps: a.ps.max(b.ps) }
+        Time {
+            nck: a.nck.max(b.nck),
+            ps: a.ps.max(b.ps),
+        }
     }
     pub fn plus(self, o: Time) -> Time {
-        Time { nck: self.nck + o.nck, ps: self.ps + o.ps }
+        Time {
+            nck: self.nck + o.nck,
+            ps: self.ps + o.ps,
+        }
     }
     pub fn plus_nck(self, n: i64, tck: i64) -> Time {
-        Time { nck: self.nck + n, ps: self.ps + n * tck }
+        Time {
+            nck: self.nck + n,
+            ps: self.ps + n * tck,
+        }
     }
 }
 
@@ -67,7 +83,9 @@ pub enum Missing {
 pub enum Value {
     Time(Time),
     /// A fraction of tCK(avg) in millionths (tCK, tCK(avg)/2 and UI units). May be negative (tDQSS min).
-    Frac { micro: i64 },
+    Frac {
+        micro: i64,
+    },
     /// Needs mode-register state: evaluate with [`Timings::eval`].
     Formula(Formula),
     /// tCK(avg) max printed "<x": exclusive bound in ps.
@@ -77,10 +95,18 @@ pub enum Value {
 
 impl Value {
     pub fn time(&self) -> Option<Time> {
-        if let Value::Time(t) = self { Some(*t) } else { None }
+        if let Value::Time(t) = self {
+            Some(*t)
+        } else {
+            None
+        }
     }
     pub fn frac_micro(&self) -> Option<i64> {
-        if let Value::Frac { micro } = self { Some(*micro) } else { None }
+        if let Value::Frac { micro } = self {
+            Some(*micro)
+        } else {
+            None
+        }
     }
 }
 
@@ -155,7 +181,12 @@ fn variant_ok(v: Variant, cfg: &Config) -> bool {
         Variant::Page(p) => p == cfg.width.page_size(),
         Variant::Density { gb, option } => {
             gb == cfg.density.gb()
-                && option == if cfg.density.gb() == 16 { cfg.options.trfc_option } else { RfcOption::Default }
+                && option
+                    == if cfg.density.gb() == 16 {
+                        cfg.options.trfc_option
+                    } else {
+                        RfcOption::Default
+                    }
         }
         Variant::Refresh { hot, .. } => hot == cfg.options.hot,
     }
@@ -180,9 +211,19 @@ impl Timings {
         } else {
             rows
         };
-        let mut t = Timings { tck_ps: tck, column, core: Core::default(), params: Vec::new() };
+        let mut t = Timings {
+            tck_ps: tck,
+            column,
+            core: Core::default(),
+            params: Vec::new(),
+        };
         for r in &rows {
-            t.params.push(Param { name: r.name, min: Value::Missing(Missing::NoLimit), max: Value::Missing(Missing::NoLimit), row: r });
+            t.params.push(Param {
+                name: r.name,
+                min: Value::Missing(Missing::NoLimit),
+                max: Value::Missing(Missing::NoLimit),
+                row: r,
+            });
         }
         // Two passes: plain values first, then formulas that reference other rows.
         for pass in 0..3 {
@@ -205,7 +246,10 @@ impl Timings {
             trcd: Time::from_ps(pick(b.trcd_ps, b.trcd_opt_ps), tck),
             trp: Time::from_ps(pick(b.trp_ps, b.trp_opt_ps), tck),
             tras: Time::from_ps(b.tras_min_ps, tck),
-            tras_max: Time { nck: 9 * trefi.ps / tck, ps: 9 * trefi.ps },
+            tras_max: Time {
+                nck: 9 * trefi.ps / tck,
+                ps: 9 * trefi.ps,
+            },
             trc: Time::from_ps(pick(b.trc_ps, b.trc_opt_ps), tck),
         };
         t
@@ -244,7 +288,10 @@ impl Timings {
                     _ => return None,
                 };
                 let jit = tm("tJIT(per)_tot")?.ps;
-                Time { nck: 1, ps: tmin + jit }
+                Time {
+                    nck: 1,
+                    ps: tmin + jit,
+                }
             }
             Formula::TckAvgMaxPlusJitMax => {
                 let p = self.params.iter().find(|p| p.name == "tCK(avg)")?;
@@ -256,11 +303,17 @@ impl Timings {
                     Value::Time(x) => x.ps,
                     _ => return None,
                 };
-                Time { nck: 1, ps: tmax + jmax }
+                Time {
+                    nck: 1,
+                    ps: tmax + jmax,
+                }
             }
             Formula::NineTrefi => {
                 let r = tm("tREFI1")?;
-                Time { nck: 9 * r.ps / tck, ps: 9 * r.ps }
+                Time {
+                    nck: 9 * r.ps / tck,
+                    ps: 9 * r.ps,
+                }
             }
             Formula::TrfcPlus10ns => Time::from_ps(tm("tRFC1(min)")?.ps + 10_000, tck),
             Formula::Trfc4Plus10ns => Time::from_ps(tm("tRFC4(min)")?.ps + 10_000, tck),
@@ -294,24 +347,41 @@ impl Timings {
                     Unit::Ps => Some(milli / 1000),
                     Unit::Us => Some(milli * 1000),
                     Unit::Nck => return Value::Time(Time::from_nck(milli / 1000, tck)),
-                    Unit::Tck => return Value::Frac { micro: milli * 1000 },
+                    Unit::Tck => {
+                        return Value::Frac {
+                            micro: milli * 1000,
+                        };
+                    }
                     Unit::HalfTck | Unit::Ui => return Value::Frac { micro: milli * 500 },
                     Unit::Blank => None,
                 };
                 let ps = ps.expect("generator rejects plain values with a blank unit");
-                if exclusive { Value::Exclusive(ps) } else { Value::Time(Time::from_ps(ps, tck)) }
+                if exclusive {
+                    Value::Exclusive(ps)
+                } else {
+                    Value::Time(Time::from_ps(ps, tck))
+                }
             }
             Lim::MaxNckNs { nck, ns_milli } => Value::Time(Time::max_of(nck as i64, ns_milli, tck)),
             Lim::MaxNckFormula { nck, formula } => match (pass, self.static_formula(formula)) {
                 (_, Some(Value::Time(f))) => {
                     let a = Time::from_nck(nck as i64, tck);
-                    Value::Time(Time { nck: a.nck.max(f.nck), ps: a.ps.max(f.ps) })
+                    Value::Time(Time {
+                        nck: a.nck.max(f.nck),
+                        ps: a.ps.max(f.ps),
+                    })
                 }
                 (_, Some(v)) => v,
                 (_, None) => Value::Missing(Missing::NoLimit),
             },
-            Lim::Formula(f) => self.static_formula(f).unwrap_or(Value::Missing(Missing::NoLimit)),
-            Lim::BasePlus { base, nck, ns_milli } => match self.need_time(base) {
+            Lim::Formula(f) => self
+                .static_formula(f)
+                .unwrap_or(Value::Missing(Missing::NoLimit)),
+            Lim::BasePlus {
+                base,
+                nck,
+                ns_milli,
+            } => match self.need_time(base) {
                 Some(b) => Value::Time(b.plus(Time::max_of(nck as i64, ns_milli, tck))),
                 None => Value::Missing(Missing::NoLimit),
             },
@@ -327,7 +397,10 @@ impl Timings {
     pub fn t(&self, name: &str) -> Time {
         match self.param(name).map(|p| p.min) {
             Some(Value::Time(t)) => t,
-            other => panic!("timing {name} is not a resolved time at {}: {other:?}", self.column.name()),
+            other => panic!(
+                "timing {name} is not a resolved time at {}: {other:?}",
+                self.column.name()
+            ),
         }
     }
 
@@ -351,8 +424,13 @@ impl Timings {
             Formula::RlPlus4Plus1 => n(lat.rl() + 4 + 1),
             Formula::ProgrammedWrPlusNrp => n(lat.wr + self.core.trp.nck),
             Formula::Pl => n(lat.pl),
-            Formula::PlPlusNs { ns_milli } => Time { nck: lat.pl + nck_13_5(ns_milli, tck), ps: lat.pl * tck + ns_milli },
-            Formula::MaxNckNsPlusPl { nck, ns_milli } => Time::max_of(nck as i64, ns_milli, tck).plus_nck(lat.pl, tck),
+            Formula::PlPlusNs { ns_milli } => Time {
+                nck: lat.pl + nck_13_5(ns_milli, tck),
+                ps: lat.pl * tck + ns_milli,
+            },
+            Formula::MaxNckNsPlusPl { nck, ns_milli } => {
+                Time::max_of(nck as i64, ns_milli, tck).plus_nck(lat.pl, tck)
+            }
             Formula::TerrNper { .. } => return None,
             other => return self.static_formula(other).and_then(|v| v.time()),
         })
@@ -362,7 +440,9 @@ impl Timings {
     pub fn t_lat(&self, name: &str, lat: &Latency) -> Time {
         match self.param(name).map(|p| p.min) {
             Some(Value::Time(t)) => t,
-            Some(Value::Formula(f)) => self.eval(f, lat).unwrap_or_else(|| panic!("{name}: formula not evaluable")),
+            Some(Value::Formula(f)) => self
+                .eval(f, lat)
+                .unwrap_or_else(|| panic!("{name}: formula not evaluable")),
             other => panic!("timing {name} unresolved: {other:?}"),
         }
     }

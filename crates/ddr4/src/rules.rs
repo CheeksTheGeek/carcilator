@@ -210,11 +210,11 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tXS_ABORT(min)" => rule(Rule::tXS_ABORT),
         "tXS_FAST(min)" => rule(Rule::tXS_FAST),
         "PL" => Some(Latency),
-        "tCK(avg)" | "tCH(avg)" | "tCL(avg)" | "tJIT(per)_tot" | "tJIT(per)_dj" | "tJIT(per,lck)" | "tJIT(cc)"
-        | "tJIT(cc,lck)" | "tERR(nper)" => Some(ClockStatistic),
+        "tCK(avg)" | "tCH(avg)" | "tCL(avg)" | "tJIT(per)_tot" | "tJIT(per)_dj"
+        | "tJIT(per,lck)" | "tJIT(cc)" | "tJIT(cc,lck)" | "tERR(nper)" => Some(ClockStatistic),
         n if n.starts_with("tERR(") => Some(ClockStatistic),
-        "tDQSQ" | "tQH" | "tDVWd" | "tDVWp" | "tLZ(DQ)" | "tHZ(DQ)" | "tRPRE" | "tRPRE2" | "tRPST" | "tQSH" | "tQSL"
-        | "tLZ(DQS)" | "tHZ(DQS)" => Some(DeviceOutput),
+        "tDQSQ" | "tQH" | "tDVWd" | "tDVWp" | "tLZ(DQ)" | "tHZ(DQ)" | "tRPRE" | "tRPRE2"
+        | "tRPST" | "tQSH" | "tQSL" | "tLZ(DQS)" | "tHZ(DQS)" => Some(DeviceOutput),
         n if n.starts_with("tDQSCK") => Some(DeviceOutput),
         n => Rule::by_name(n).map(ParamUse::Rule),
     }
@@ -239,7 +239,13 @@ pub struct Violation {
 
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "DDR4 {} violated at {} ps (cycle {})", self.rule.name(), self.t_ps, self.cycle)?;
+        write!(
+            f,
+            "DDR4 {} violated at {} ps (cycle {})",
+            self.rule.name(),
+            self.t_ps,
+            self.cycle
+        )?;
         if let Some(c) = self.command {
             write!(f, " by {c}")?;
         }

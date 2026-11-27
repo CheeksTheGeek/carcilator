@@ -19,7 +19,11 @@ impl Rng {
     }
 }
 
-const BINS: [(&str, u32); 3] = [("DDR4-1600K", 1250), ("DDR4-2400R", 833), ("DDR4-3200AA", 625)];
+const BINS: [(&str, u32); 3] = [
+    ("DDR4-1600K", 1250),
+    ("DDR4-2400R", 833),
+    ("DDR4-3200AA", 625),
+];
 
 /// Write bursts at several column groups and read them back from every start column, comparing against a model of
 /// Table 37.
@@ -44,7 +48,17 @@ fn roundtrip(width: Width, bin: &str, tck: u32, s: MrSetup) {
             // Start columns: BL8 ignores the low bits; BC4 uses A2 for the half.
             let col = 8 * g + if bc4 { 4 * (g & 1) + 3 } else { 5 };
             let data: Vec<u32> = (0..n).map(|_| rng.next() & mask).collect();
-            h.write(Cmd::Wr { bg, ba, col, ap: false, bc4: bc4sel }, &data, &WriteOpts::default());
+            h.write(
+                Cmd::Wr {
+                    bg,
+                    ba,
+                    col,
+                    ap: false,
+                    bc4: bc4sel,
+                },
+                &data,
+                &WriteOpts::default(),
+            );
             let order = ddr4::burst::write_order(col & 7, bc4);
             for (i, d) in data.iter().enumerate() {
                 model.insert((bg, ba, row, (col & !7) | order[i].unwrap()), *d);
@@ -56,7 +70,13 @@ fn roundtrip(width: Width, bin: &str, tck: u32, s: MrSetup) {
         for g in 0..4u32 {
             for start in [0u32, 1, 3, 4, 6, 7] {
                 let col = 8 * g + start;
-                h.tick(Cmd::Rd { bg, ba, col, ap: false, bc4: bc4sel });
+                h.tick(Cmd::Rd {
+                    bg,
+                    ba,
+                    col,
+                    ap: false,
+                    bc4: bc4sel,
+                });
                 h.des(60);
                 let got: Vec<Bits> = h.take_reads().iter().map(|x| x.1).collect();
                 let want: Vec<Bits> = read_order(start, s.interleave, bc4)
@@ -67,7 +87,15 @@ fn roundtrip(width: Width, bin: &str, tck: u32, s: MrSetup) {
                         None => Bits::x(width.dq_bits()),
                     })
                     .collect();
-                assert_eq!(got, want, "{} {bin} bl{} il{} bc4 {bc4} col {col}\n{}", width.name(), s.bl, s.interleave, h.fmt_viol());
+                assert_eq!(
+                    got,
+                    want,
+                    "{} {bin} bl{} il{} bc4 {bc4} col {col}\n{}",
+                    width.name(),
+                    s.bl,
+                    s.interleave,
+                    h.fmt_viol()
+                );
             }
         }
         h.tick(Cmd::Pre { bg, ba });
@@ -82,7 +110,16 @@ fn read_write_every_width_grade_and_burst_mode() {
         for (bin, tck) in BINS {
             for bl in [0, 1, 2] {
                 for interleave in [false, true] {
-                    roundtrip(width, bin, tck, MrSetup { bl, interleave, ..MrSetup::default() });
+                    roundtrip(
+                        width,
+                        bin,
+                        tck,
+                        MrSetup {
+                            bl,
+                            interleave,
+                            ..MrSetup::default()
+                        },
+                    );
                 }
             }
         }
@@ -91,9 +128,36 @@ fn read_write_every_width_grade_and_burst_mode() {
 
 #[test]
 fn additive_latency_and_preambles() {
-    roundtrip(Width::X8, "DDR4-2400R", 833, MrSetup { al: 1, ..MrSetup::default() });
-    roundtrip(Width::X16, "DDR4-2400R", 833, MrSetup { al: 2, rpre2: true, wpre2: true, ..MrSetup::default() });
-    roundtrip(Width::X4, "DDR4-3200AA", 625, MrSetup { rpre2: true, wpre2: true, ..MrSetup::default() });
+    roundtrip(
+        Width::X8,
+        "DDR4-2400R",
+        833,
+        MrSetup {
+            al: 1,
+            ..MrSetup::default()
+        },
+    );
+    roundtrip(
+        Width::X16,
+        "DDR4-2400R",
+        833,
+        MrSetup {
+            al: 2,
+            rpre2: true,
+            wpre2: true,
+            ..MrSetup::default()
+        },
+    );
+    roundtrip(
+        Width::X4,
+        "DDR4-3200AA",
+        625,
+        MrSetup {
+            rpre2: true,
+            wpre2: true,
+            ..MrSetup::default()
+        },
+    );
 }
 
 /// Full power-up with the JESD79-4C waits (200 us RESET_n, 500 us to CKE).
@@ -128,21 +192,42 @@ fn init_state_progression() {
 #[test]
 fn bank_group_interleaving_tccd_s_and_l() {
     let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup { bl: 0, ..MrSetup::default() });
+    h.init(&MrSetup {
+        bl: 0,
+        ..MrSetup::default()
+    });
     let tm = h.dev.timings().clone();
-    let (rrd_s, ccd_s, ccd_l) = (tm.t("tRRD_S").nck as u64, tm.t("tCCD_S").nck as u64, tm.t("tCCD_L").nck as u64);
+    let (rrd_s, ccd_s, ccd_l) = (
+        tm.t("tRRD_S").nck as u64,
+        tm.t("tCCD_S").nck as u64,
+        tm.t("tCCD_L").nck as u64,
+    );
     let mut c = h.dev.cycle() + 1;
     for bg in 0..4 {
         h.at_cycle(c, Cmd::Act { bg, ba: 0, row: 7 });
         c += rrd_s;
     }
     c += tm.core.trcd.nck as u64;
-    let data = |bg: u32, k: u32| (0..8).map(|i| (bg * 64 + k * 8 + i) & 0xff).collect::<Vec<u32>>();
+    let data = |bg: u32, k: u32| {
+        (0..8)
+            .map(|i| (bg * 64 + k * 8 + i) & 0xff)
+            .collect::<Vec<u32>>()
+    };
     // tCCD_S across groups (seamless bus), then a second burst to each group at tCCD_L after its first.
     for k in 0..2 {
         for bg in 0..4 {
             h.until(c);
-            h.write(Cmd::Wr { bg, ba: 0, col: 8 * k, ap: false, bc4: None }, &data(bg, k), &WriteOpts::default());
+            h.write(
+                Cmd::Wr {
+                    bg,
+                    ba: 0,
+                    col: 8 * k,
+                    ap: false,
+                    bc4: None,
+                },
+                &data(bg, k),
+                &WriteOpts::default(),
+            );
             c += ccd_s;
         }
         c = c.max(h.dev.cycle() + ccd_l);
@@ -152,21 +237,57 @@ fn bank_group_interleaving_tccd_s_and_l() {
     let mut c = h.dev.cycle() + 1;
     for k in 0..2 {
         for bg in 0..4 {
-            h.at_cycle(c, Cmd::Rd { bg, ba: 0, col: 8 * k, ap: false, bc4: None });
+            h.at_cycle(
+                c,
+                Cmd::Rd {
+                    bg,
+                    ba: 0,
+                    col: 8 * k,
+                    ap: false,
+                    bc4: None,
+                },
+            );
             c += ccd_s;
         }
     }
     h.des(40);
     let r = h.take_reads();
     let got: Vec<u32> = r.iter().map(|x| x.1.val).collect();
-    let want: Vec<u32> = (0..2).flat_map(|k| (0..4).flat_map(move |bg| data(bg, k))).collect();
-    assert_eq!(got, want, "{:?}\n{}", r.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), h.fmt_viol());
+    let want: Vec<u32> = (0..2)
+        .flat_map(|k| (0..4).flat_map(move |bg| data(bg, k)))
+        .collect();
+    assert_eq!(
+        got,
+        want,
+        "{:?}\n{}",
+        r.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(),
+        h.fmt_viol()
+    );
     // Seamless: 64 beats on 32 consecutive clocks.
-    assert_eq!(r.last().unwrap().0 - r[0].0, 31, "gapless read data at tCCD_S");
+    assert_eq!(
+        r.last().unwrap().0 - r[0].0,
+        31,
+        "gapless read data at tCCD_S"
+    );
     h.assert_clean();
     // Same bank group back-to-back at tCCD_L: clean.
-    let c = h.tick(Cmd::Rd { bg: 2, ba: 0, col: 0, ap: false, bc4: None });
-    h.at_cycle(c + ccd_l, Cmd::Rd { bg: 2, ba: 0, col: 8, ap: false, bc4: None });
+    let c = h.tick(Cmd::Rd {
+        bg: 2,
+        ba: 0,
+        col: 0,
+        ap: false,
+        bc4: None,
+    });
+    h.at_cycle(
+        c + ccd_l,
+        Cmd::Rd {
+            bg: 2,
+            ba: 0,
+            col: 8,
+            ap: false,
+            bc4: None,
+        },
+    );
     h.des(30);
     h.assert_clean();
 }
@@ -175,25 +296,62 @@ fn bank_group_interleaving_tccd_s_and_l() {
 #[test]
 fn auto_precharge() {
     let mut h = Harness::fast(Width::X16, Density::Gb4, "DDR4-2400R");
-    h.init(&MrSetup { bl: 0, ..MrSetup::default() });
+    h.init(&MrSetup {
+        bl: 0,
+        ..MrSetup::default()
+    });
     let tm = h.dev.timings().clone();
     let lat = *h.dev.latency();
-    let a = h.tick(Cmd::Act { bg: 1, ba: 3, row: 9 });
+    let a = h.tick(Cmd::Act {
+        bg: 1,
+        ba: 3,
+        row: 9,
+    });
     assert_eq!(h.dev.bank_state(1, 3), BankState::Activating);
     h.until(a + tm.core.trcd.nck as u64 + 1);
     assert_eq!(h.dev.bank_state(1, 3), BankState::Active);
-    let w = h.write(Cmd::Wr { bg: 1, ba: 3, col: 0, ap: true, bc4: None }, &[1, 2, 3, 4, 5, 6, 7, 8], &WriteOpts::default());
+    let w = h.write(
+        Cmd::Wr {
+            bg: 1,
+            ba: 3,
+            col: 0,
+            ap: true,
+            bc4: None,
+        },
+        &[1, 2, 3, 4, 5, 6, 7, 8],
+        &WriteOpts::default(),
+    );
     assert_eq!(h.dev.bank_state(1, 3), BankState::AutoPrecharge);
     let tdal = tm.t_lat("tDAL(min)", &lat).nck as u64;
     let act = w + lat.wl() as u64 + 4 + tdal;
     h.until(act - 1);
     assert_eq!(h.dev.bank_state(1, 3), BankState::Precharging);
-    h.at_cycle(act, Cmd::Act { bg: 1, ba: 3, row: 9 });
+    h.at_cycle(
+        act,
+        Cmd::Act {
+            bg: 1,
+            ba: 3,
+            row: 9,
+        },
+    );
     h.until(act + tm.core.trcd.nck as u64);
     h.take_reads();
-    let r = h.tick(Cmd::Rd { bg: 1, ba: 3, col: 0, ap: true, bc4: None });
+    let r = h.tick(Cmd::Rd {
+        bg: 1,
+        ba: 3,
+        col: 0,
+        ap: true,
+        bc4: None,
+    });
     let begin = (r + lat.al as u64 + lat.rtp as u64).max(act + tm.core.tras.nck as u64);
-    h.at_cycle(begin + tm.core.trp.nck as u64, Cmd::Act { bg: 1, ba: 3, row: 10 });
+    h.at_cycle(
+        begin + tm.core.trp.nck as u64,
+        Cmd::Act {
+            bg: 1,
+            ba: 3,
+            row: 10,
+        },
+    );
     h.des(30);
     let got: Vec<u32> = h.take_reads().iter().map(|x| x.1.val).collect();
     assert_eq!(got, vec![1, 2, 3, 4, 5, 6, 7, 8]);
@@ -233,7 +391,10 @@ fn refresh_postpone_and_pull_in() {
     h.assert_clean();
     // FGR fixed 2x: REF2x at tRFC2 / tREFI2.
     let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup { fgr: 1, ..MrSetup::default() });
+    h.init(&MrSetup {
+        fgr: 1,
+        ..MrSetup::default()
+    });
     let trfc2 = tm.t("tRFC2(min)").nck as u64;
     let c = h.tick(Cmd::Ref { bg0: false });
     h.at_cycle(c + trfc2, Cmd::Ref { bg0: false });
@@ -247,7 +408,11 @@ fn power_down() {
     let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
     h.init(&MrSetup::default());
     let tm = h.dev.timings().clone();
-    let a = h.tick(Cmd::Act { bg: 0, ba: 0, row: 1 });
+    let a = h.tick(Cmd::Act {
+        bg: 0,
+        ba: 0,
+        row: 1,
+    });
     h.until(a + tm.t("tACTPDEN").nck as u64);
     h.cke = false;
     let e = h.tick(Cmd::Des);
@@ -255,7 +420,10 @@ fn power_down() {
     h.until(e + tm.t("tPD").nck as u64);
     h.cke = true;
     let x = h.tick(Cmd::Des);
-    h.at_cycle((x + tm.t("tXP").nck as u64).max(a + tm.core.tras.nck as u64), Cmd::Pre { bg: 0, ba: 0 });
+    h.at_cycle(
+        (x + tm.t("tXP").nck as u64).max(a + tm.core.tras.nck as u64),
+        Cmd::Pre { bg: 0, ba: 0 },
+    );
     let p = h.dev.cycle();
     h.until(p + (tm.t("tPRPDEN").nck as u64).max(tm.t("tCKE").nck as u64));
     h.cke = false;
@@ -264,7 +432,14 @@ fn power_down() {
     h.des(50);
     h.cke = true;
     let x = h.tick(Cmd::Des);
-    h.at_cycle(x + tm.t("tXP").nck as u64, Cmd::Act { bg: 0, ba: 0, row: 2 });
+    h.at_cycle(
+        x + tm.t("tXP").nck as u64,
+        Cmd::Act {
+            bg: 0,
+            ba: 0,
+            row: 2,
+        },
+    );
     h.des(40);
     h.assert_clean();
 }
@@ -275,10 +450,24 @@ fn self_refresh_with_clock_stop() {
     let mut h = Harness::fast(Width::X16, Density::Gb8, "DDR4-3200AA");
     h.init(&MrSetup::default());
     let tm = h.dev.timings().clone();
-    let a = h.tick(Cmd::Act { bg: 1, ba: 1, row: 3 });
+    let a = h.tick(Cmd::Act {
+        bg: 1,
+        ba: 1,
+        row: 3,
+    });
     h.until(a + tm.core.trcd.nck as u64);
     let data: Vec<u32> = (0..8).map(|i| 0xa5a5 ^ i).collect();
-    h.write(Cmd::Wr { bg: 1, ba: 1, col: 16, ap: true, bc4: None }, &data, &WriteOpts::default());
+    h.write(
+        Cmd::Wr {
+            bg: 1,
+            ba: 1,
+            col: 16,
+            ap: true,
+            bc4: None,
+        },
+        &data,
+        &WriteOpts::default(),
+    );
     h.des(80);
     h.cke = false;
     let e = h.tick(Cmd::Ref { bg0: false });
@@ -292,10 +481,20 @@ fn self_refresh_with_clock_stop() {
     let r = h.at_cycle(x + tm.t("tXS").nck as u64, Cmd::Ref { bg0: false });
     h.until(r + tm.t("tRFC1(min)").nck as u64);
     h.until(x + tm.t("tXSDLL").nck as u64);
-    let a = h.tick(Cmd::Act { bg: 1, ba: 1, row: 3 });
+    let a = h.tick(Cmd::Act {
+        bg: 1,
+        ba: 1,
+        row: 3,
+    });
     h.until(a + tm.core.trcd.nck as u64);
     h.take_reads();
-    h.tick(Cmd::Rd { bg: 1, ba: 1, col: 16, ap: false, bc4: None });
+    h.tick(Cmd::Rd {
+        bg: 1,
+        ba: 1,
+        col: 16,
+        ap: false,
+        bc4: None,
+    });
     h.des(40);
     let got: Vec<u32> = h.take_reads().iter().map(|x| x.1.val).collect();
     assert_eq!(got, data);
@@ -307,24 +506,70 @@ fn self_refresh_with_clock_stop() {
 fn data_mask_and_dbi() {
     // DM + read DBI.
     let mut h = Harness::fast(Width::X16, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup { dm: true, read_dbi: true, ..MrSetup::default() });
+    h.init(&MrSetup {
+        dm: true,
+        read_dbi: true,
+        ..MrSetup::default()
+    });
     assert_eq!(h.dev.latency().tdbi, 3);
     let tm = h.dev.timings().clone();
-    let a = h.tick(Cmd::Act { bg: 0, ba: 2, row: 4 });
+    let a = h.tick(Cmd::Act {
+        bg: 0,
+        ba: 2,
+        row: 4,
+    });
     h.until(a + tm.core.trcd.nck as u64);
     let first: Vec<u32> = (0..8).map(|i| 0x0101 * i).collect();
-    h.write(Cmd::Wr { bg: 0, ba: 2, col: 0, ap: false, bc4: None }, &first, &WriteOpts::default());
+    h.write(
+        Cmd::Wr {
+            bg: 0,
+            ba: 2,
+            col: 0,
+            ap: false,
+            bc4: None,
+        },
+        &first,
+        &WriteOpts::default(),
+    );
     h.des(30);
     let second: Vec<u32> = (0..8).map(|i| 0xff00 | i).collect();
     // Beat 1: upper lane masked; beat 2: lower lane masked; beat 3: both.
     let dm = vec![3, 1, 2, 0, 3, 3, 3, 3];
-    h.write(Cmd::Wr { bg: 0, ba: 2, col: 0, ap: false, bc4: None }, &second, &WriteOpts { dm_n: Some(dm), ..WriteOpts::default() });
+    h.write(
+        Cmd::Wr {
+            bg: 0,
+            ba: 2,
+            col: 0,
+            ap: false,
+            bc4: None,
+        },
+        &second,
+        &WriteOpts {
+            dm_n: Some(dm),
+            ..WriteOpts::default()
+        },
+    );
     h.des(40);
     h.take_reads();
-    let rd = h.tick(Cmd::Rd { bg: 0, ba: 2, col: 0, ap: false, bc4: None });
+    let rd = h.tick(Cmd::Rd {
+        bg: 0,
+        ba: 2,
+        col: 0,
+        ap: false,
+        bc4: None,
+    });
     h.des(40);
     let r = h.take_reads();
-    let want = [second[0], (first[1] & 0xff00) | (second[1] & 0xff), (second[2] & 0xff00) | (first[2] & 0xff), first[3], second[4], second[5], second[6], second[7]];
+    let want = [
+        second[0],
+        (first[1] & 0xff00) | (second[1] & 0xff),
+        (second[2] & 0xff00) | (first[2] & 0xff),
+        first[3],
+        second[4],
+        second[5],
+        second[6],
+        second[7],
+    ];
     for (k, (cyc, dq, dbi)) in r.iter().enumerate() {
         let mut v = dq.val;
         for l in 0..2 {
@@ -345,15 +590,41 @@ fn data_mask_and_dbi() {
     h.assert_clean();
     // Write DBI: the controller sends inverted bytes with DBI_n low.
     let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
-    h.init(&MrSetup { write_dbi: true, ..MrSetup::default() });
-    let a = h.tick(Cmd::Act { bg: 3, ba: 0, row: 1 });
+    h.init(&MrSetup {
+        write_dbi: true,
+        ..MrSetup::default()
+    });
+    let a = h.tick(Cmd::Act {
+        bg: 3,
+        ba: 0,
+        row: 1,
+    });
     h.until(a + tm.core.trcd.nck as u64);
     let data: Vec<u32> = (0..8).map(|i| 0x0f + i).collect();
     let sent: Vec<u32> = data.iter().map(|d| !d & 0xff).collect();
-    h.write(Cmd::Wr { bg: 3, ba: 0, col: 8, ap: false, bc4: None }, &sent, &WriteOpts { dm_n: Some(vec![0; 8]), ..WriteOpts::default() });
+    h.write(
+        Cmd::Wr {
+            bg: 3,
+            ba: 0,
+            col: 8,
+            ap: false,
+            bc4: None,
+        },
+        &sent,
+        &WriteOpts {
+            dm_n: Some(vec![0; 8]),
+            ..WriteOpts::default()
+        },
+    );
     h.des(40);
     h.take_reads();
-    h.tick(Cmd::Rd { bg: 3, ba: 0, col: 8, ap: false, bc4: None });
+    h.tick(Cmd::Rd {
+        bg: 3,
+        ba: 0,
+        col: 8,
+        ap: false,
+        bc4: None,
+    });
     h.des(40);
     let got: Vec<u32> = h.take_reads().iter().map(|x| x.1.val).collect();
     assert_eq!(got, data);
@@ -366,25 +637,73 @@ fn x_propagation() {
     let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
     h.init(&MrSetup::default());
     let tm = h.dev.timings().clone();
-    let a = h.tick(Cmd::Act { bg: 0, ba: 0, row: 0 });
+    let a = h.tick(Cmd::Act {
+        bg: 0,
+        ba: 0,
+        row: 0,
+    });
     h.until(a + tm.core.trcd.nck as u64);
     h.take_reads();
-    h.tick(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) });
+    h.tick(Cmd::Rd {
+        bg: 0,
+        ba: 0,
+        col: 0,
+        ap: false,
+        bc4: Some(false),
+    });
     h.des(40);
-    assert!(h.take_reads().iter().all(|x| x.1.unk == 0xff), "never-written cells read X");
+    assert!(
+        h.take_reads().iter().all(|x| x.1.unk == 0xff),
+        "never-written cells read X"
+    );
     // A write with one X beat stores X in that column only.
     let data: Vec<u32> = (0..8).collect();
-    h.write(Cmd::Wr { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) }, &data, &WriteOpts { x_beat: Some(3), ..WriteOpts::default() });
+    h.write(
+        Cmd::Wr {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        },
+        &data,
+        &WriteOpts {
+            x_beat: Some(3),
+            ..WriteOpts::default()
+        },
+    );
     h.des(40);
-    assert_eq!(h.rules().into_iter().collect::<Vec<_>>(), vec![Rule::x_data]);
+    assert_eq!(
+        h.rules().into_iter().collect::<Vec<_>>(),
+        vec![Rule::x_data]
+    );
     h.clear();
-    h.tick(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) });
+    h.tick(Cmd::Rd {
+        bg: 0,
+        ba: 0,
+        col: 0,
+        ap: false,
+        bc4: Some(false),
+    });
     h.des(40);
     let r: Vec<Bits> = h.take_reads().iter().map(|x| x.1).collect();
     assert_eq!(r[3].unk, 0xff);
-    assert!(r.iter().enumerate().all(|(i, b)| i == 3 || (b.unk == 0 && b.val == i as u32)));
+    assert!(
+        r.iter()
+            .enumerate()
+            .all(|(i, b)| i == 3 || (b.unk == 0 && b.val == i as u32))
+    );
     // An X column address on a read: reported, data X.
-    h.tick_raw(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) }, |p| p.a.unk |= 0x7);
+    h.tick_raw(
+        Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        },
+        |p| p.a.unk |= 0x7,
+    );
     h.des(40);
     assert!(h.rules().contains(&Rule::x_cmd));
     assert!(h.take_reads().iter().all(|x| x.1.unk == 0xff));
@@ -392,25 +711,70 @@ fn x_propagation() {
     // A read violating tRCD returns X.
     let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
     h.init(&MrSetup::default());
-    let a = h.tick(Cmd::Act { bg: 2, ba: 0, row: 5 });
+    let a = h.tick(Cmd::Act {
+        bg: 2,
+        ba: 0,
+        row: 5,
+    });
     h.until(a + tm.core.trcd.nck as u64);
-    h.write(Cmd::Wr { bg: 2, ba: 0, col: 0, ap: true, bc4: Some(false) }, &data, &WriteOpts::default());
+    h.write(
+        Cmd::Wr {
+            bg: 2,
+            ba: 0,
+            col: 0,
+            ap: true,
+            bc4: Some(false),
+        },
+        &data,
+        &WriteOpts::default(),
+    );
     h.des(80);
-    let a = h.tick(Cmd::Act { bg: 2, ba: 0, row: 5 });
+    let a = h.tick(Cmd::Act {
+        bg: 2,
+        ba: 0,
+        row: 5,
+    });
     h.take_reads();
-    h.at_cycle(a + tm.core.trcd.nck as u64 - 1, Cmd::Rd { bg: 2, ba: 0, col: 0, ap: false, bc4: Some(false) });
+    h.at_cycle(
+        a + tm.core.trcd.nck as u64 - 1,
+        Cmd::Rd {
+            bg: 2,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        },
+    );
     h.des(40);
     assert_eq!(h.rules().into_iter().collect::<Vec<_>>(), vec![Rule::tRCD]);
     assert!(h.take_reads().iter().all(|x| x.1.unk == 0xff));
     // Uninitialised value options.
-    for (u, want) in [(Uninit::Zero, Bits::known(0)), (Uninit::Pattern(0x5a), Bits::known(0x5a))] {
-        let opts = Options { uninit: u, ..Options::fast_init(20_000, 20_000) };
-        let mut h = Harness::new(Config::with_options(Width::X8, Density::Gb8, "DDR4-2400R", 833, opts).unwrap());
+    for (u, want) in [
+        (Uninit::Zero, Bits::known(0)),
+        (Uninit::Pattern(0x5a), Bits::known(0x5a)),
+    ] {
+        let opts = Options {
+            uninit: u,
+            ..Options::fast_init(20_000, 20_000)
+        };
+        let mut h = Harness::new(
+            Config::with_options(Width::X8, Density::Gb8, "DDR4-2400R", 833, opts).unwrap(),
+        );
         h.init(&MrSetup::default());
-        let a = h.tick(Cmd::Act { bg: 0, ba: 0, row: 0 });
+        let a = h.tick(Cmd::Act {
+            bg: 0,
+            ba: 0,
+            row: 0,
+        });
         h.until(a + tm.core.trcd.nck as u64);
         h.take_reads();
-        h.tick(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) });
+        h.tick(Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        });
         h.des(40);
         assert!(h.take_reads().iter().all(|x| x.1 == want));
     }
@@ -420,13 +784,31 @@ fn x_propagation() {
 #[test]
 fn backdoor() {
     let mut h = Harness::fast(Width::X4, Density::Gb16, "DDR4-2400R");
-    h.dev.memory_mut().backdoor_write(ddr4::Addr { bg: 3, ba: 2, row: 0x3ffff, col: 8 }, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    h.dev.memory_mut().backdoor_write(
+        ddr4::Addr {
+            bg: 3,
+            ba: 2,
+            row: 0x3ffff,
+            col: 8,
+        },
+        &[1, 2, 3, 4, 5, 6, 7, 8],
+    );
     h.init(&MrSetup::default());
     let tm = h.dev.timings().clone();
-    let a = h.tick(Cmd::Act { bg: 3, ba: 2, row: 0x3ffff });
+    let a = h.tick(Cmd::Act {
+        bg: 3,
+        ba: 2,
+        row: 0x3ffff,
+    });
     h.until(a + tm.core.trcd.nck as u64);
     h.take_reads();
-    h.tick(Cmd::Rd { bg: 3, ba: 2, col: 8, ap: false, bc4: Some(false) });
+    h.tick(Cmd::Rd {
+        bg: 3,
+        ba: 2,
+        col: 8,
+        ap: false,
+        bc4: Some(false),
+    });
     h.des(40);
     let got: Vec<u32> = h.take_reads().iter().map(|x| x.1.val).collect();
     assert_eq!(got, vec![1, 2, 3, 4, 5, 6, 7, 8]);
@@ -439,7 +821,12 @@ fn backdoor() {
 /// Figure anchors from features.md (DDR4-1600, CL 11, CWL 9).
 #[test]
 fn figure_anchors() {
-    let setup = MrSetup { cl: Some(11), cwl: Some(9), bl: 1, ..MrSetup::default() };
+    let setup = MrSetup {
+        cl: Some(11),
+        cwl: Some(9),
+        bl: 1,
+        ..MrSetup::default()
+    };
     let fresh = |s: &MrSetup| {
         let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-1600K");
         h.init(s);
@@ -454,11 +841,32 @@ fn figure_anchors() {
     // Fig 98: READ T0 -> WRITE T8 (RL + BL/2 - WL + 2 = 11 + 4 - 9 + 2).
     for (gap, ok) in [(8, true), (7, false)] {
         let mut h = fresh(&setup);
-        let r = h.tick(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) });
+        let r = h.tick(Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        });
         h.until(r + gap);
-        h.write(Cmd::Wr { bg: 1, ba: 0, col: 0, ap: false, bc4: Some(false) }, &[0; 8], &WriteOpts::default());
+        h.write(
+            Cmd::Wr {
+                bg: 1,
+                ba: 0,
+                col: 0,
+                ap: false,
+                bc4: Some(false),
+            },
+            &[0; 8],
+            &WriteOpts::default(),
+        );
         h.des(30);
-        assert_eq!(h.rules().is_empty(), ok, "Fig 98 gap {gap}: {}", h.fmt_viol());
+        assert_eq!(
+            h.rules().is_empty(),
+            ok,
+            "Fig 98 gap {gap}: {}",
+            h.fmt_viol()
+        );
         if !ok {
             assert!(h.rules().contains(&Rule::tRTW));
         }
@@ -466,36 +874,121 @@ fn figure_anchors() {
     // Fig 100: BC4 read -> write at T6.
     for (gap, ok) in [(6, true), (5, false)] {
         let mut h = fresh(&setup);
-        let r = h.tick(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(true) });
+        let r = h.tick(Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(true),
+        });
         h.until(r + gap);
-        h.write(Cmd::Wr { bg: 1, ba: 0, col: 0, ap: false, bc4: Some(true) }, &[0; 4], &WriteOpts::default());
+        h.write(
+            Cmd::Wr {
+                bg: 1,
+                ba: 0,
+                col: 0,
+                ap: false,
+                bc4: Some(true),
+            },
+            &[0; 4],
+            &WriteOpts::default(),
+        );
         h.des(30);
-        assert_eq!(h.rules().is_empty(), ok, "Fig 100 gap {gap}: {}", h.fmt_viol());
+        assert_eq!(
+            h.rules().is_empty(),
+            ok,
+            "Fig 100 gap {gap}: {}",
+            h.fmt_viol()
+        );
     }
     // Fig 137: WRITE T0 -> READ (other bank group) T15 = CWL + 4 + tWTR_S(2).
     for (gap, ok) in [(15, true), (14, false)] {
         let mut h = fresh(&setup);
-        let w = h.write(Cmd::Wr { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) }, &[0; 8], &WriteOpts::default());
-        h.at_cycle(w + gap, Cmd::Rd { bg: 1, ba: 0, col: 0, ap: false, bc4: Some(false) });
+        let w = h.write(
+            Cmd::Wr {
+                bg: 0,
+                ba: 0,
+                col: 0,
+                ap: false,
+                bc4: Some(false),
+            },
+            &[0; 8],
+            &WriteOpts::default(),
+        );
+        h.at_cycle(
+            w + gap,
+            Cmd::Rd {
+                bg: 1,
+                ba: 0,
+                col: 0,
+                ap: false,
+                bc4: Some(false),
+            },
+        );
         h.des(30);
-        assert_eq!(h.rules().is_empty(), ok, "Fig 137 gap {gap}: {}", h.fmt_viol());
+        assert_eq!(
+            h.rules().is_empty(),
+            ok,
+            "Fig 137 gap {gap}: {}",
+            h.fmt_viol()
+        );
         if !ok {
-            assert_eq!(h.rules().into_iter().collect::<Vec<_>>(), vec![Rule::tWTR_S]);
+            assert_eq!(
+                h.rules().into_iter().collect::<Vec<_>>(),
+                vec![Rule::tWTR_S]
+            );
         }
     }
     // Fig 141: BC4 fixed: WRITE T0 -> READ T13 = CWL + 2 + tWTR_S.
     for (gap, ok) in [(13, true), (12, false)] {
-        let mut h = fresh(&MrSetup { bl: 2, ..setup.clone() });
-        let w = h.write(Cmd::Wr { bg: 0, ba: 0, col: 0, ap: false, bc4: None }, &[0; 4], &WriteOpts::default());
-        h.at_cycle(w + gap, Cmd::Rd { bg: 1, ba: 0, col: 0, ap: false, bc4: None });
+        let mut h = fresh(&MrSetup {
+            bl: 2,
+            ..setup.clone()
+        });
+        let w = h.write(
+            Cmd::Wr {
+                bg: 0,
+                ba: 0,
+                col: 0,
+                ap: false,
+                bc4: None,
+            },
+            &[0; 4],
+            &WriteOpts::default(),
+        );
+        h.at_cycle(
+            w + gap,
+            Cmd::Rd {
+                bg: 1,
+                ba: 0,
+                col: 0,
+                ap: false,
+                bc4: None,
+            },
+        );
         h.des(30);
-        assert_eq!(h.rules().is_empty(), ok, "Fig 141 gap {gap}: {}", h.fmt_viol());
+        assert_eq!(
+            h.rules().is_empty(),
+            ok,
+            "Fig 141 gap {gap}: {}",
+            h.fmt_viol()
+        );
     }
     // RL examples: CL 11 AL 0 -> 11; AL = CL-1 -> 21 (Fig 91); PL 4 -> 15 (Fig 118).
     for (al, pl, rl) in [(0, 0, 11), (1, 0, 21), (0, 1, 15)] {
-        let mut h = fresh(&MrSetup { al, pl, ..setup.clone() });
+        let mut h = fresh(&MrSetup {
+            al,
+            pl,
+            ..setup.clone()
+        });
         h.take_reads();
-        let r = h.tick(Cmd::Rd { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) });
+        let r = h.tick(Cmd::Rd {
+            bg: 0,
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        });
         h.des(40);
         let beats = h.take_reads();
         assert_eq!(beats[0].0 - r, rl, "AL code {al} PL code {pl}");

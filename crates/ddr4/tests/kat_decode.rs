@@ -2,9 +2,9 @@
 //! KAT-DDR4 (command decode, burst order): every Table 35 row with every V/X cell randomised, every Table 36 row,
 //! every unknown-pin case, and Table 37 transcribed independently of the implementation.
 
-use ddr4::command::{decode, CaFrame, Command, DecodeCtx};
-use ddr4::generated::{CKE_ROWS, COMMAND_ROWS};
 use ddr4::Bits;
+use ddr4::command::{CaFrame, Command, DecodeCtx, decode};
+use ddr4::generated::{CKE_ROWS, COMMAND_ROWS};
 
 struct Rng(u64);
 impl Rng {
@@ -77,8 +77,20 @@ fn every_truth_table_row_decodes() {
             // RD/WR with A12 = V are the fixed-BL forms; L/H the on-the-fly forms.
             let otf = row.a12_bc_n == "L" || row.a12_bc_n == "H";
             let in_sr = row.abbr == "SRX";
-            let cmd = decode(&f, DecodeCtx { cke_prev, otf, in_self_refresh: in_sr });
-            assert_eq!(cmd.abbr(), row.abbr, "row {} decoded as {cmd:?} from {f:?}", row.name);
+            let cmd = decode(
+                &f,
+                DecodeCtx {
+                    cke_prev,
+                    otf,
+                    in_self_refresh: in_sr,
+                },
+            );
+            assert_eq!(
+                cmd.abbr(),
+                row.abbr,
+                "row {} decoded as {cmd:?} from {f:?}",
+                row.name
+            );
             n += 1;
         }
     }
@@ -100,19 +112,53 @@ fn decoded_fields() {
         par: Bits::known(0),
         odt: Bits::known(0),
     };
-    let ctx = DecodeCtx { cke_prev: true, otf: true, in_self_refresh: false };
+    let ctx = DecodeCtx {
+        cke_prev: true,
+        otf: true,
+        in_self_refresh: false,
+    };
     // RDAS4: RAS=H CAS=L WE=H, A10=1, A12=0, col 0x2a5.
     let c = decode(&f(1 << 16 | 1 << 14 | 1 << 10 | 0x2a5, 1, 3), ctx);
-    assert_eq!(c, Command::Rd { bg: 1, ba: 3, col: 0x2a5, ap: true, burst: ddr4::BurstSel::Otf4 });
+    assert_eq!(
+        c,
+        Command::Rd {
+            bg: 1,
+            ba: 3,
+            col: 0x2a5,
+            ap: true,
+            burst: ddr4::BurstSel::Otf4
+        }
+    );
     // MRS to MR6 (BG0=1, BA=10) with opcode A13..A0 and A17.
     let c = decode(&f(1 << 17 | 0x2abc, 1, 2), ctx);
-    assert_eq!(c, Command::Mrs { mr: 6, op: 1 << 17 | 0x2abc, bg1: false });
+    assert_eq!(
+        c,
+        Command::Mrs {
+            mr: 6,
+            op: 1 << 17 | 0x2abc,
+            bg1: false
+        }
+    );
     let c = decode(&f(0, 3, 2), ctx);
-    assert!(matches!(c, Command::Mrs { mr: 6, bg1: true, .. }));
+    assert!(matches!(
+        c,
+        Command::Mrs {
+            mr: 6,
+            bg1: true,
+            ..
+        }
+    ));
     // ACT: RAS/CAS/WE are row A16..A14.
     let mut fa = f(0x3ffff, 0, 1);
     fa.act_n = Bits::known(0);
-    assert_eq!(decode(&fa, ctx), Command::Act { bg: 0, ba: 1, row: 0x3ffff });
+    assert_eq!(
+        decode(&fa, ctx),
+        Command::Act {
+            bg: 0,
+            ba: 1,
+            row: 0x3ffff
+        }
+    );
     // REF with BG0 (FGR on-the-fly select).
     assert_eq!(decode(&f(1 << 14, 1, 0), ctx), Command::Ref { bg0: true });
 }
@@ -132,7 +178,11 @@ fn unknown_and_illegal_encodings() {
         par: Bits::known(0),
         odt: Bits::known(0),
     };
-    let on = DecodeCtx { cke_prev: true, otf: false, in_self_refresh: false };
+    let on = DecodeCtx {
+        cke_prev: true,
+        otf: false,
+        in_self_refresh: false,
+    };
     let mut f = base;
     f.cs_n = Bits::x(1);
     assert_eq!(decode(&f, on), Command::Unknown { pin: "CS_n" });
@@ -156,12 +206,19 @@ fn unknown_and_illegal_encodings() {
     f.cke = Bits::known(0);
     f.act_n = Bits::known(0);
     assert!(matches!(decode(&f, on), Command::Illegal { .. }));
-    let off = DecodeCtx { cke_prev: false, otf: false, in_self_refresh: false };
+    let off = DecodeCtx {
+        cke_prev: false,
+        otf: false,
+        in_self_refresh: false,
+    };
     let mut f = base;
     f.a = Bits::known(1 << 16 | 1 << 14);
     assert!(matches!(decode(&f, off), Command::Illegal { .. }));
     assert!(matches!(decode(&base, off), Command::Illegal { .. }));
-    let sr = DecodeCtx { in_self_refresh: true, ..off };
+    let sr = DecodeCtx {
+        in_self_refresh: true,
+        ..off
+    };
     assert_eq!(decode(&base, sr), Command::Srx { nop: true });
     // RFU row.
     let mut f = base;
@@ -199,7 +256,14 @@ fn cke_truth_table_rows() {
         if row.cmd_n == "X" {
             f.cs_n = Bits::x(1);
         }
-        let c = decode(&f, DecodeCtx { cke_prev, otf: false, in_self_refresh: in_sr });
+        let c = decode(
+            &f,
+            DecodeCtx {
+                cke_prev,
+                otf: false,
+                in_self_refresh: in_sr,
+            },
+        );
         let want = match row.action_n {
             "Maintain Power-Down" | "Maintain Self Refresh" => "CKE_L",
             "Power Down Exit" => "PDX",
@@ -215,29 +279,67 @@ fn cke_truth_table_rows() {
 /// Table 37 transcribed from docs/ref/ddr4/burst.md (independent of the implementation's formula).
 #[test]
 fn burst_order_table_37() {
-    let bc4_read_seq = ["0123", "1230", "2301", "3012", "4567", "5674", "6745", "7456"];
-    let bc4_read_int = ["0123", "1032", "2301", "3210", "4567", "5476", "6745", "7654"];
-    let bl8_read_seq = ["01234567", "12305674", "23016745", "30127456", "45670123", "56741230", "67452301", "74563012"];
-    let bl8_read_int = ["01234567", "10325476", "23016745", "32107654", "45670123", "54761032", "67452301", "76543210"];
-    let digits = |s: &str| s.chars().map(|c| c.to_digit(10).unwrap()).collect::<Vec<u32>>();
+    let bc4_read_seq = [
+        "0123", "1230", "2301", "3012", "4567", "5674", "6745", "7456",
+    ];
+    let bc4_read_int = [
+        "0123", "1032", "2301", "3210", "4567", "5476", "6745", "7654",
+    ];
+    let bl8_read_seq = [
+        "01234567", "12305674", "23016745", "30127456", "45670123", "56741230", "67452301",
+        "74563012",
+    ];
+    let bl8_read_int = [
+        "01234567", "10325476", "23016745", "32107654", "45670123", "54761032", "67452301",
+        "76543210",
+    ];
+    let digits = |s: &str| {
+        s.chars()
+            .map(|c| c.to_digit(10).unwrap())
+            .collect::<Vec<u32>>()
+    };
     for start in 0..8u32 {
-        let got = |il: bool, bc4: bool| ddr4::burst::read_order(start, il, bc4).iter().flatten().copied().collect::<Vec<u32>>();
+        let got = |il: bool, bc4: bool| {
+            ddr4::burst::read_order(start, il, bc4)
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<Vec<u32>>()
+        };
         assert_eq!(got(false, true), digits(bc4_read_seq[start as usize]));
         assert_eq!(got(true, true), digits(bc4_read_int[start as usize]));
         assert_eq!(got(false, false), digits(bl8_read_seq[start as usize]));
         assert_eq!(got(true, false), digits(bl8_read_int[start as usize]));
-        assert!(ddr4::burst::read_order(start, false, true)[4..].iter().all(|x| x.is_none()), "BC4 beats 4-7 are T");
-        let w = |bc4: bool| ddr4::burst::write_order(start, bc4).iter().flatten().copied().collect::<Vec<u32>>();
+        assert!(
+            ddr4::burst::read_order(start, false, true)[4..]
+                .iter()
+                .all(|x| x.is_none()),
+            "BC4 beats 4-7 are T"
+        );
+        let w = |bc4: bool| {
+            ddr4::burst::write_order(start, bc4)
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<Vec<u32>>()
+        };
         assert_eq!(w(false), digits("01234567"));
-        assert_eq!(w(true), if start & 4 == 0 { digits("0123") } else { digits("4567") });
+        assert_eq!(
+            w(true),
+            if start & 4 == 0 {
+                digits("0123")
+            } else {
+                digits("4567")
+            }
+        );
     }
 }
 
 /// Read DBI rule (§4.11): more than four zeros in a byte -> invert, DBI_n low.
 #[test]
 fn read_dbi_rule() {
-    use ddr4::device::read_dbi_encode;
     use ddr4::Width;
+    use ddr4::device::read_dbi_encode;
     for v in 0..=255u32 {
         let (d, dbi) = read_dbi_encode(Bits::known(v), Width::X8);
         let zeros = 8 - v.count_ones();

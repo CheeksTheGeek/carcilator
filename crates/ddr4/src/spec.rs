@@ -42,9 +42,15 @@ pub enum RfcOption {
 pub enum Variant {
     None,
     Page(PageSize),
-    Density { gb: u32, option: RfcOption },
+    Density {
+        gb: u32,
+        option: RfcOption,
+    },
     /// tREFI rows: fine-granularity mode 1/2/4, `hot` = 85 C < Tcase <= 95 C.
-    Refresh { mode: u32, hot: bool },
+    Refresh {
+        mode: u32,
+        hot: bool,
+    },
 }
 
 /// A symbolic cell of `timing.toml`, one variant per distinct printed expression.
@@ -53,9 +59,13 @@ pub enum Formula {
     TmodPlusTcpded,
     TmodPlusTcal,
     /// WL + burst + WR + 1 (tWRAPDEN, tWRAPBC4DEN).
-    WlPlusBurstPlusWrPlus1 { burst: u32 },
+    WlPlusBurstPlusWrPlus1 {
+        burst: u32,
+    },
     /// WL + burst + roundup(tWR/tCK) (tWRPDEN, tWRPBC4DEN).
-    WlPlusBurstPlusTwr { burst: u32 },
+    WlPlusBurstPlusTwr {
+        burst: u32,
+    },
     Tmod,
     Txs,
     Txpr,
@@ -71,10 +81,17 @@ pub enum Formula {
     TckAvgMaxPlusJitMax,
     RlPlus4Plus1,
     ProgrammedWrPlusNrp,
-    TerrNper { max: bool },
+    TerrNper {
+        max: bool,
+    },
     Pl,
-    PlPlusNs { ns_milli: i64 },
-    MaxNckNsPlusPl { nck: u32, ns_milli: i64 },
+    PlPlusNs {
+        ns_milli: i64,
+    },
+    MaxNckNsPlusPl {
+        nck: u32,
+        ns_milli: i64,
+    },
     NineTrefi,
     TmodPlus4,
     TrfcPlus10ns,
@@ -89,14 +106,27 @@ pub enum Lim {
     /// Dash or not printed: no limit.
     Absent,
     /// A number in the row's unit, in thousandths (`exclusive` = printed with '<').
-    Value { milli: i64, exclusive: bool },
+    Value {
+        milli: i64,
+        exclusive: bool,
+    },
     /// max(nck nCK, ns ns).
-    MaxNckNs { nck: u32, ns_milli: i64 },
+    MaxNckNs {
+        nck: u32,
+        ns_milli: i64,
+    },
     /// max(nck nCK, formula).
-    MaxNckFormula { nck: u32, formula: Formula },
+    MaxNckFormula {
+        nck: u32,
+        formula: Formula,
+    },
     Formula(Formula),
     /// base + max(nck nCK, ns ns).
-    BasePlus { base: &'static str, nck: u32, ns_milli: i64 },
+    BasePlus {
+        base: &'static str,
+        nck: u32,
+        ns_milli: i64,
+    },
     Na,
     Blank,
     SeeNote(u16),

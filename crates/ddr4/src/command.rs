@@ -60,29 +60,60 @@ pub enum Command {
     Nop,
     /// MRS: `mr` = {BG0, BA1, BA0}, `op` = A17..A0 (A16..A14 are the opcode bits on RAS/CAS/WE pins: always 0 for
     /// an MRS, they are the command), `bg1` must be 0.
-    Mrs { mr: u32, op: u32, bg1: bool },
+    Mrs {
+        mr: u32,
+        op: u32,
+        bg1: bool,
+    },
     /// REF; `bg0` selects REF2x/4x in on-the-fly FGR modes (§4.9.1).
-    Ref { bg0: bool },
+    Ref {
+        bg0: bool,
+    },
     Sre,
     /// Self refresh exit; `nop` = the NOP form (row b).
-    Srx { nop: bool },
+    Srx {
+        nop: bool,
+    },
     Pde,
     Pdx,
     /// CKE held low (power-down / self refresh maintained; all other pins don't care).
     CkeLow,
-    Pre { bg: u32, ba: u32 },
+    Pre {
+        bg: u32,
+        ba: u32,
+    },
     Prea,
-    Act { bg: u32, ba: u32, row: u32 },
-    Rd { bg: u32, ba: u32, col: u32, ap: bool, burst: BurstSel },
-    Wr { bg: u32, ba: u32, col: u32, ap: bool, burst: BurstSel },
+    Act {
+        bg: u32,
+        ba: u32,
+        row: u32,
+    },
+    Rd {
+        bg: u32,
+        ba: u32,
+        col: u32,
+        ap: bool,
+        burst: BurstSel,
+    },
+    Wr {
+        bg: u32,
+        ba: u32,
+        col: u32,
+        ap: bool,
+        burst: BurstSel,
+    },
     Zqcl,
     Zqcs,
     /// RAS/CAS/WE = L,H,H with ACT_n high: reserved (Table 35 RFU row).
     Rfu,
     /// An encoding not in the truth tables (e.g. CKE H->L with a non-DES/REF command, PDX with a command).
-    Illegal { why: &'static str },
+    Illegal {
+        why: &'static str,
+    },
     /// A pin that selects the command was X/Z.
-    Unknown { pin: &'static str },
+    Unknown {
+        pin: &'static str,
+    },
 }
 
 impl Command {
@@ -102,18 +133,66 @@ impl Command {
             Command::Pre { .. } => "PRE",
             Command::Prea => "PREA",
             Command::Act { .. } => "ACT",
-            Command::Rd { ap: false, burst: Fixed, .. } => "RD",
-            Command::Rd { ap: false, burst: Otf4, .. } => "RDS4",
-            Command::Rd { ap: false, burst: Otf8, .. } => "RDS8",
-            Command::Rd { ap: true, burst: Fixed, .. } => "RDA",
-            Command::Rd { ap: true, burst: Otf4, .. } => "RDAS4",
-            Command::Rd { ap: true, burst: Otf8, .. } => "RDAS8",
-            Command::Wr { ap: false, burst: Fixed, .. } => "WR",
-            Command::Wr { ap: false, burst: Otf4, .. } => "WRS4",
-            Command::Wr { ap: false, burst: Otf8, .. } => "WRS8",
-            Command::Wr { ap: true, burst: Fixed, .. } => "WRA",
-            Command::Wr { ap: true, burst: Otf4, .. } => "WRAS4",
-            Command::Wr { ap: true, burst: Otf8, .. } => "WRAS8",
+            Command::Rd {
+                ap: false,
+                burst: Fixed,
+                ..
+            } => "RD",
+            Command::Rd {
+                ap: false,
+                burst: Otf4,
+                ..
+            } => "RDS4",
+            Command::Rd {
+                ap: false,
+                burst: Otf8,
+                ..
+            } => "RDS8",
+            Command::Rd {
+                ap: true,
+                burst: Fixed,
+                ..
+            } => "RDA",
+            Command::Rd {
+                ap: true,
+                burst: Otf4,
+                ..
+            } => "RDAS4",
+            Command::Rd {
+                ap: true,
+                burst: Otf8,
+                ..
+            } => "RDAS8",
+            Command::Wr {
+                ap: false,
+                burst: Fixed,
+                ..
+            } => "WR",
+            Command::Wr {
+                ap: false,
+                burst: Otf4,
+                ..
+            } => "WRS4",
+            Command::Wr {
+                ap: false,
+                burst: Otf8,
+                ..
+            } => "WRS8",
+            Command::Wr {
+                ap: true,
+                burst: Fixed,
+                ..
+            } => "WRA",
+            Command::Wr {
+                ap: true,
+                burst: Otf4,
+                ..
+            } => "WRAS4",
+            Command::Wr {
+                ap: true,
+                burst: Otf8,
+                ..
+            } => "WRAS8",
             Command::Zqcl => "ZQCL",
             Command::Zqcs => "ZQCS",
             Command::Rfu => "RFU",
@@ -152,7 +231,9 @@ fn lvl(b: Bits) -> Option<bool> {
 /// Decode one frame (Table 35 + Table 36). Only the pins that select the command are required to be known; the
 /// device checks the "V"/address pins of the decoded command for X separately.
 pub fn decode(f: &CaFrame, ctx: DecodeCtx) -> Command {
-    let Some(cke) = lvl(f.cke) else { return Command::Unknown { pin: "CKE" } };
+    let Some(cke) = lvl(f.cke) else {
+        return Command::Unknown { pin: "CKE" };
+    };
     match (ctx.cke_prev, cke) {
         (false, false) => return Command::CkeLow,
         (true, true) => {}
@@ -163,7 +244,9 @@ pub fn decode(f: &CaFrame, ctx: DecodeCtx) -> Command {
                 Some(true) => Command::Pde,
                 Some(false) => match core(f) {
                     Ok(Command::Ref { .. }) => Command::Sre,
-                    Ok(_) => Command::Illegal { why: "CKE H->L with a command other than DES (PDE) or REF (SRE)" },
+                    Ok(_) => Command::Illegal {
+                        why: "CKE H->L with a command other than DES (PDE) or REF (SRE)",
+                    },
                     Err(pin) => Command::Unknown { pin },
                 },
             };
@@ -180,7 +263,9 @@ pub fn decode(f: &CaFrame, ctx: DecodeCtx) -> Command {
                 }
                 Some(false) => match core(f) {
                     Ok(Command::Nop) if ctx.in_self_refresh => Command::Srx { nop: true },
-                    Ok(_) => Command::Illegal { why: "CKE L->H with a command other than DES (PDX/SRX) or NOP (SRX)" },
+                    Ok(_) => Command::Illegal {
+                        why: "CKE L->H with a command other than DES (PDX/SRX) or NOP (SRX)",
+                    },
                     Err(pin) => Command::Unknown { pin },
                 },
             };
@@ -190,8 +275,24 @@ pub fn decode(f: &CaFrame, ctx: DecodeCtx) -> Command {
         None => Command::Unknown { pin: "CS_n" },
         Some(true) => Command::Des,
         Some(false) => match core(f) {
-            Ok(Command::Rd { bg, ba, col, ap, .. }) => Command::Rd { bg, ba, col, ap, burst: burst_sel(f, ctx.otf) },
-            Ok(Command::Wr { bg, ba, col, ap, .. }) => Command::Wr { bg, ba, col, ap, burst: burst_sel(f, ctx.otf) },
+            Ok(Command::Rd {
+                bg, ba, col, ap, ..
+            }) => Command::Rd {
+                bg,
+                ba,
+                col,
+                ap,
+                burst: burst_sel(f, ctx.otf),
+            },
+            Ok(Command::Wr {
+                bg, ba, col, ap, ..
+            }) => Command::Wr {
+                bg,
+                ba,
+                col,
+                ap,
+                burst: burst_sel(f, ctx.otf),
+            },
             Ok(c) => c,
             Err(pin) => Command::Unknown { pin },
         },
@@ -216,7 +317,11 @@ fn core(f: &CaFrame) -> Result<Command, &'static str> {
     let ba = f.ba.val & 3;
     if !act {
         // ACT: RAS_n/CAS_n/WE_n are A16/A15/A14.
-        return Ok(Command::Act { bg, ba, row: f.a.val & 0x3ffff });
+        return Ok(Command::Act {
+            bg,
+            ba,
+            row: f.a.val & 0x3ffff,
+        });
     }
     let ras = f.a_bit(16).ok_or("RAS_n/A16")?;
     let cas = f.a_bit(15).ok_or("CAS_n/A15")?;
@@ -226,16 +331,34 @@ fn core(f: &CaFrame) -> Result<Command, &'static str> {
     Ok(match (ras, cas, we) {
         (false, false, false) => {
             let mr = ((f.bg.val & 1) << 2) | (f.ba.val & 3);
-            Command::Mrs { mr, op: f.a.val & !(7 << 14), bg1: (f.bg.val >> 1) & 1 == 1 }
+            Command::Mrs {
+                mr,
+                op: f.a.val & !(7 << 14),
+                bg1: (f.bg.val >> 1) & 1 == 1,
+            }
         }
-        (false, false, true) => Command::Ref { bg0: f.bg.val & 1 == 1 },
+        (false, false, true) => Command::Ref {
+            bg0: f.bg.val & 1 == 1,
+        },
         (false, true, false) => match a10.ok_or("A10/AP")? {
             false => Command::Pre { bg, ba },
             true => Command::Prea,
         },
         (false, true, true) => Command::Rfu,
-        (true, false, false) => Command::Wr { bg, ba, col, ap: a10.ok_or("A10/AP")?, burst: BurstSel::Fixed },
-        (true, false, true) => Command::Rd { bg, ba, col, ap: a10.ok_or("A10/AP")?, burst: BurstSel::Fixed },
+        (true, false, false) => Command::Wr {
+            bg,
+            ba,
+            col,
+            ap: a10.ok_or("A10/AP")?,
+            burst: BurstSel::Fixed,
+        },
+        (true, false, true) => Command::Rd {
+            bg,
+            ba,
+            col,
+            ap: a10.ok_or("A10/AP")?,
+            burst: BurstSel::Fixed,
+        },
         (true, true, false) => match a10.ok_or("A10/AP")? {
             true => Command::Zqcl,
             false => Command::Zqcs,
@@ -246,7 +369,12 @@ fn core(f: &CaFrame) -> Result<Command, &'static str> {
 
 /// The pins (mask per group) a decoded command requires to be at a defined level (Table 35 V/BG/BA/RA/CA/OP cells,
 /// note 4). Returns the names of the pin groups that are X/Z.
-pub fn undefined_pins(f: &CaFrame, cmd: &Command, bg_mask: u32, row_mask: u32) -> Vec<&'static str> {
+pub fn undefined_pins(
+    f: &CaFrame,
+    cmd: &Command,
+    bg_mask: u32,
+    row_mask: u32,
+) -> Vec<&'static str> {
     let mut v = Vec::new();
     let mut need = |name: &'static str, b: Bits, mask: u32| {
         if !b.is_known(mask) {
@@ -254,7 +382,11 @@ pub fn undefined_pins(f: &CaFrame, cmd: &Command, bg_mask: u32, row_mask: u32) -
         }
     };
     match cmd {
-        Command::Des | Command::CkeLow | Command::Pde | Command::Pdx | Command::Srx { nop: false } => {}
+        Command::Des
+        | Command::CkeLow
+        | Command::Pde
+        | Command::Pdx
+        | Command::Srx { nop: false } => {}
         Command::Unknown { .. } | Command::Illegal { .. } => {}
         Command::Act { .. } => {
             need("BG", f.bg, bg_mask);

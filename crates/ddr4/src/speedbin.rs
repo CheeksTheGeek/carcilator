@@ -45,7 +45,10 @@ fn band_rate(tck: i64) -> Option<u32> {
         (682, 750, 2933),
         (625, 682, 3200),
     ];
-    bands.iter().find(|(lo, hi, _)| tck >= *lo && tck < *hi).map(|b| b.2)
+    bands
+        .iter()
+        .find(|(lo, hi, _)| tck >= *lo && tck < *hi)
+        .map(|b| b.2)
 }
 
 /// Legal CWL values at the configured clock. `wpre2` = 2 tCK write preamble (MR4 A12).
@@ -61,16 +64,32 @@ pub fn legal_cwls(cfg: &Config, wpre2: bool) -> Vec<u32> {
             .filter(|c| cfg.bin.supported_cwl.contains(c))
             .collect();
     }
-    let Some(rate) = band_rate(tck) else { return Vec::new() };
-    let field = MODE_REGISTER_ROWS[2].fields.iter().find(|f| f.name.starts_with("CAS Write Latency")).expect("MR2 CWL");
+    let Some(rate) = band_rate(tck) else {
+        return Vec::new();
+    };
+    let field = MODE_REGISTER_ROWS[2]
+        .fields
+        .iter()
+        .find(|f| f.name.starts_with("CAS Write Latency"))
+        .expect("MR2 CWL");
     let mut out = Vec::new();
     for (_, meaning) in field.encoding {
-        let Some((head, rest)) = meaning.split_once(':') else { continue };
-        let cwl: u32 = head.trim_start_matches("CWL").trim().parse().expect("CWL n");
+        let Some((head, rest)) = meaning.split_once(':') else {
+            continue;
+        };
+        let cwl: u32 = head
+            .trim_start_matches("CWL")
+            .trim()
+            .parse()
+            .expect("CWL n");
         for entry in rest.split(';') {
             let e = entry.trim();
-            if let Some(rates) = e.strip_prefix("2tCK 1st set ").or_else(|| e.strip_prefix("2tCK 2nd set "))
-                && rates.split('/').any(|r| r.trim().parse::<u32>() == Ok(rate))
+            if let Some(rates) = e
+                .strip_prefix("2tCK 1st set ")
+                .or_else(|| e.strip_prefix("2tCK 2nd set "))
+                && rates
+                    .split('/')
+                    .any(|r| r.trim().parse::<u32>() == Ok(rate))
             {
                 out.push(cwl);
             }

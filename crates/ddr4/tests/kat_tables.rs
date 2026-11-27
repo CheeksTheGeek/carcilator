@@ -5,8 +5,8 @@
 use ddr4::generated::{MODE_REGISTER_ROWS, SOURCE_HASHES, SPEED_BINS, TIMING_ROWS};
 use ddr4::mr::{self, ModeRegisters};
 use ddr4::spec::{Lim, RfcOption, Variant};
-use ddr4::timing::{nck_13_5, Missing, Value};
-use ddr4::{speedbin, Config, Density, Grade, Options, Timings, Width};
+use ddr4::timing::{Missing, Value, nck_13_5};
+use ddr4::{Config, Density, Grade, Options, Timings, Width, speedbin};
 
 fn fnv1a64(b: &[u8]) -> u64 {
     let mut h: u64 = 0xCBF29CE484222325;
@@ -20,15 +20,31 @@ fn fnv1a64(b: &[u8]) -> u64 {
 #[test]
 fn generated_tables_match_toml() {
     let srcs: [(&str, &str); 4] = [
-        ("timing.toml", include_str!("../../../docs/ref/ddr4/timing.toml")),
-        ("speed_bins.toml", include_str!("../../../docs/ref/ddr4/speed_bins.toml")),
-        ("commands.toml", include_str!("../../../docs/ref/ddr4/commands.toml")),
-        ("mode_registers.toml", include_str!("../../../docs/ref/ddr4/mode_registers.toml")),
+        (
+            "timing.toml",
+            include_str!("../../../docs/ref/ddr4/timing.toml"),
+        ),
+        (
+            "speed_bins.toml",
+            include_str!("../../../docs/ref/ddr4/speed_bins.toml"),
+        ),
+        (
+            "commands.toml",
+            include_str!("../../../docs/ref/ddr4/commands.toml"),
+        ),
+        (
+            "mode_registers.toml",
+            include_str!("../../../docs/ref/ddr4/mode_registers.toml"),
+        ),
     ];
     assert_eq!(SOURCE_HASHES.len(), srcs.len());
     for (name, text) in srcs {
         let want = SOURCE_HASHES.iter().find(|(n, _)| *n == name).unwrap().1;
-        assert_eq!(fnv1a64(text.as_bytes()), want, "{name} changed: run python3 tools/ddr4/gen_tables.py");
+        assert_eq!(
+            fnv1a64(text.as_bytes()),
+            want,
+            "{name} changed: run python3 tools/ddr4/gen_tables.py"
+        );
     }
     // Row counts as stated in docs/ref/ddr4/README.md.
     assert_eq!(TIMING_ROWS.len(), 1117);
@@ -47,7 +63,13 @@ fn rounding_examples_13_5() {
         assert_eq!(real, nck);
     }
     // scaled_ratio column of the integer example: 15000*1000/tck truncated.
-    for (tck, ratio) in [(750, 20000), (833, 18007), (937, 16008), (1071, 14005), (1250, 12000)] {
+    for (tck, ratio) in [
+        (750, 20000),
+        (833, 18007),
+        (937, 16008),
+        (1071, 14005),
+        (1250, 12000),
+    ] {
         assert_eq!(15_000 * 1000 / tck, ratio);
     }
 }
@@ -61,12 +83,20 @@ fn configs() -> Vec<Config> {
             for d in Density::ALL {
                 for hot in [false, true] {
                     let opts: Vec<RfcOption> = if d == Density::Gb16 {
-                        vec![RfcOption::Default, RfcOption::Optional1, RfcOption::Optional2]
+                        vec![
+                            RfcOption::Default,
+                            RfcOption::Optional1,
+                            RfcOption::Optional2,
+                        ]
                     } else {
                         vec![RfcOption::Default]
                     };
                     for o in opts {
-                        let options = Options { hot, trfc_option: o, ..Options::default() };
+                        let options = Options {
+                            hot,
+                            trfc_option: o,
+                            ..Options::default()
+                        };
                         v.push(Config::with_options(w, d, bin.name, tck, options).unwrap());
                     }
                 }
@@ -85,7 +115,10 @@ fn every_timing_row_resolves_at_every_grade() {
         let t = Timings::resolve(&cfg);
         assert_eq!(t.column.rate(), cfg.bin.rate);
         for p in &t.params {
-            let idx = TIMING_ROWS.iter().position(|r| std::ptr::eq(r, p.row)).unwrap();
+            let idx = TIMING_ROWS
+                .iter()
+                .position(|r| std::ptr::eq(r, p.row))
+                .unwrap();
             used[idx] = true;
             for (lim, val) in [(p.row.min, p.min), (p.row.max, p.max)] {
                 match val {
@@ -108,9 +141,16 @@ fn every_timing_row_resolves_at_every_grade() {
             }
         }
     }
-    let unused: Vec<&str> = TIMING_ROWS.iter().zip(&used).filter(|(_, u)| !**u).map(|(r, _)| r.id).collect();
+    let unused: Vec<&str> = TIMING_ROWS
+        .iter()
+        .zip(&used)
+        .filter(|(_, u)| !**u)
+        .map(|(r, _)| r.id)
+        .collect();
     assert!(unused.is_empty(), "rows never selected: {unused:?}");
-    eprintln!("cells: {times} time, {fracs} tCK-fraction, {formulas} MR-formula, {excl} exclusive, {missing} no-value");
+    eprintln!(
+        "cells: {times} time, {fracs} tCK-fraction, {formulas} MR-formula, {excl} exclusive, {missing} no-value"
+    );
     assert!(times > 0 && fracs > 0 && formulas > 0);
 }
 
@@ -128,7 +168,12 @@ fn rounding_real_vs_integer_every_cell() {
                 _ => continue,
             };
             let real = ((ns_milli as f64 / 1000.0) / (tck as f64 / 1000.0) - 0.025).ceil() as i64;
-            assert_eq!(nck_13_5(ns_milli, tck), real.max(0), "{} at tCK {tck}", r.id);
+            assert_eq!(
+                nck_13_5(ns_milli, tck),
+                real.max(0),
+                "{} at tCK {tck}",
+                r.id
+            );
             n += 1;
         }
     }
@@ -172,7 +217,10 @@ fn timing_anchors() {
     assert_eq!(a.t("tREFI2").ps, 3_900_000);
     assert_eq!(a.t("tREFI4").ps, 1_950_000);
     assert_eq!(a.t("tPD").nck, 6);
-    assert_eq!(a.param("tPD").unwrap().max.time().unwrap().ps, 9 * 7_800_000);
+    assert_eq!(
+        a.param("tPD").unwrap().max.time().unwrap().ps,
+        9 * 7_800_000
+    );
     assert_eq!(a.frac("tDQSS"), (Some(-270_000), Some(270_000)));
     assert_eq!(a.frac("tDSS").0, Some(180_000));
     assert_eq!(a.frac("tDQSQ").1, Some(85_000)); // 0.17 tCK/2
@@ -188,13 +236,26 @@ fn timing_anchors() {
     assert_eq!(s.t("tFAW").nck, 16); // x4 1600: max(16, 20 ns = 16)
     assert_eq!(s.t("tRFC1(min)").nck, 128);
     // MR-dependent formulas.
-    let lat = ddr4::Latency { cl: 16, cwl: 12, al: 0, pl: 0, wr: 18, rtp: 9, rpre: 1, wpre: 1, tdbi: 0 };
+    let lat = ddr4::Latency {
+        cl: 16,
+        cwl: 12,
+        al: 0,
+        pl: 0,
+        wr: 18,
+        rtp: 9,
+        rpre: 1,
+        wpre: 1,
+        tdbi: 0,
+    };
     assert_eq!(a.t_lat("tDAL(min)", &lat).nck, 18 + 16);
     assert_eq!(a.t_lat("tWRPDEN", &lat).nck, 12 + 4 + 18);
     assert_eq!(a.t_lat("tWRAPDEN", &lat).nck, 12 + 4 + 18 + 1);
     assert_eq!(a.t_lat("tRDPDEN", &lat).nck, 16 + 5);
     assert_eq!(a.t_lat("tWR_MPR", &lat).nck, 24);
-    assert_eq!(a.t_lat("tCKESR_PAR", &ddr4::Latency { pl: 5, ..lat }).nck, 6 + 1 + 5);
+    assert_eq!(
+        a.t_lat("tCKESR_PAR", &ddr4::Latency { pl: 5, ..lat }).nck,
+        6 + 1 + 5
+    );
 }
 
 /// The minimum legal CL at the bin's own clock is the printed CL-nRCD-nRP, and nRCD/nRP round to it (§10, §13.5).
@@ -204,16 +265,35 @@ fn speed_bin_cl_nrcd_nrp() {
         let tck = Config::bin_tck_ps(b.name).unwrap();
         let cfg = Config::new(Width::X8, Density::Gb8, b.name, tck).unwrap();
         let tm = Timings::resolve(&cfg);
-        let want: Vec<i64> = b.cl_nrcd_nrp.split('-').map(|x| x.parse().unwrap()).collect();
+        let want: Vec<i64> = b
+            .cl_nrcd_nrp
+            .split('-')
+            .map(|x| x.parse().unwrap())
+            .collect();
         let cls = speedbin::legal_cls(&cfg);
-        assert_eq!(*cls.first().unwrap() as i64, want[0], "{}: legal {cls:?}", b.name);
+        assert_eq!(
+            *cls.first().unwrap() as i64,
+            want[0],
+            "{}: legal {cls:?}",
+            b.name
+        );
         assert_eq!(tm.core.trcd.nck, want[1], "{} nRCD", b.name);
         assert_eq!(tm.core.trp.nck, want[2], "{} nRP", b.name);
         // tAA: CL * tCK >= tAA(min) for every legal CL (rounding per note 2).
         for cl in cls {
-            assert!(cl as i64 >= tm.core.taa.nck, "{} CL{cl} < nAA {}", b.name, tm.core.taa.nck);
+            assert!(
+                cl as i64 >= tm.core.taa.nck,
+                "{} CL{cl} < nAA {}",
+                b.name,
+                tm.core.taa.nck
+            );
             // DBI adder by family (§10 read_dbi rule): 2 (1600/1866), 3 (2133-2666), 4 (2933/3200) at the bin clock.
-            assert_eq!(speedbin::tdbi(&cfg, cl), Some(b.dbi_add), "{} CL{cl}", b.name);
+            assert_eq!(
+                speedbin::tdbi(&cfg, cl),
+                Some(b.dbi_add),
+                "{} CL{cl}",
+                b.name
+            );
         }
     }
 }
@@ -221,16 +301,42 @@ fn speed_bin_cl_nrcd_nrp() {
 #[test]
 fn cwl_legality() {
     let c = |bin: &str, tck: u32| Config::new(Width::X8, Density::Gb8, bin, tck).unwrap();
-    assert_eq!(speedbin::legal_cwls(&c("DDR4-2400R", 833), false), vec![12, 16]);
-    assert_eq!(speedbin::legal_cwls(&c("DDR4-2400R", 833), true), vec![14, 16]);
-    assert_eq!(speedbin::legal_cwls(&c("DDR4-1600K", 1250), false), vec![9, 11]);
+    assert_eq!(
+        speedbin::legal_cwls(&c("DDR4-2400R", 833), false),
+        vec![12, 16]
+    );
+    assert_eq!(
+        speedbin::legal_cwls(&c("DDR4-2400R", 833), true),
+        vec![14, 16]
+    );
+    assert_eq!(
+        speedbin::legal_cwls(&c("DDR4-1600K", 1250), false),
+        vec![9, 11]
+    );
     assert!(speedbin::legal_cwls(&c("DDR4-1600K", 1250), true).is_empty());
-    assert_eq!(speedbin::legal_cwls(&c("DDR4-3200AA", 625), false), vec![16, 20]);
-    assert_eq!(speedbin::legal_cwls(&c("DDR4-3200AA", 625), true), vec![18, 20]);
-    assert_eq!(speedbin::legal_cwls(&c("DDR4-2666V", 750), true), vec![16, 18]);
+    assert_eq!(
+        speedbin::legal_cwls(&c("DDR4-3200AA", 625), false),
+        vec![16, 20]
+    );
+    assert_eq!(
+        speedbin::legal_cwls(&c("DDR4-3200AA", 625), true),
+        vec![18, 20]
+    );
+    assert_eq!(
+        speedbin::legal_cwls(&c("DDR4-2666V", 750), true),
+        vec![16, 18]
+    );
     // A 2400 part at 1600 speed: the 1600 band.
-    assert_eq!(speedbin::legal_cwls(&c("DDR4-2400R", 1250), false), vec![9, 11]);
-    assert_eq!(Config::new(Width::X8, Density::Gb8, "DDR4-1600K", 833).unwrap_err().to_string(), "tCK 833 ps is not an operating point of DDR4-1600K");
+    assert_eq!(
+        speedbin::legal_cwls(&c("DDR4-2400R", 1250), false),
+        vec![9, 11]
+    );
+    assert_eq!(
+        Config::new(Width::X8, Density::Gb8, "DDR4-1600K", 833)
+            .unwrap_err()
+            .to_string(),
+        "tCK 833 ps is not an operating point of DDR4-1600K"
+    );
 }
 
 /// Every field of every MR: every listed code encodes and decodes to its printed meaning; reserved codes are flagged.
@@ -256,10 +362,15 @@ fn mode_register_fields_encode_decode() {
                 let mut m = ModeRegisters::default();
                 m.op[i] = op;
                 let decoded = m.decode(i);
-                assert!(decoded.iter().any(|(name, c, mm)| *name == f.name && c == code && *mm == Some(*meaning)));
+                assert!(
+                    decoded
+                        .iter()
+                        .any(|(name, c, mm)| *name == f.name && c == code && *mm == Some(*meaning))
+                );
                 let flagged = m.reserved_fields(i).iter().any(|(name, _)| *name == f.name);
                 let l = meaning.to_ascii_lowercase();
-                let is_res = l.starts_with("reserved") || l.starts_with("rfu") || l.contains("reserved for");
+                let is_res =
+                    l.starts_with("reserved") || l.starts_with("rfu") || l.contains("reserved for");
                 if !f.name.starts_with("VrefDQ") {
                     assert_eq!(flagged, is_res, "MR{i} {} {code} {meaning}", f.name);
                 }
@@ -277,12 +388,29 @@ fn mode_register_typed_accessors() {
     let set = |m: &mut ModeRegisters, i: usize, name: &str, v: u32| {
         m.op[i] = mr::encode_field(mr::field(i, name), m.op[i], v);
     };
-    let cl_codes = [9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 23, 17, 19, 21, 25, 26, 27, 28, 0, 30, 0, 32, 0];
+    let cl_codes = [
+        9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 23, 17, 19, 21, 25, 26, 27, 28, 0, 30, 0,
+        32, 0,
+    ];
     for (code, &cl) in cl_codes.iter().enumerate() {
         set(&mut m, 0, "CAS Latency", code as u32);
-        assert_eq!(m.cl(), if cl == 0 { None } else { Some(cl) }, "CL code {code:05b}");
+        assert_eq!(
+            m.cl(),
+            if cl == 0 { None } else { Some(cl) },
+            "CL code {code:05b}"
+        );
     }
-    let wr = [(10, 5), (12, 6), (14, 7), (16, 8), (18, 9), (20, 10), (24, 12), (22, 11), (26, 13)];
+    let wr = [
+        (10, 5),
+        (12, 6),
+        (14, 7),
+        (16, 8),
+        (18, 9),
+        (20, 10),
+        (24, 12),
+        (22, 11),
+        (26, 13),
+    ];
     for (code, &p) in wr.iter().enumerate() {
         set(&mut m, 0, "WR and RTP", code as u32);
         assert_eq!(m.wr_rtp(), Some(p));
@@ -293,15 +421,51 @@ fn mode_register_typed_accessors() {
         set(&mut m, 2, "CAS Write Latency", code as u32);
         assert_eq!(m.cwl(), Some(*cwl));
     }
-    for (code, pl) in [Some(0), Some(4), Some(5), Some(6), Some(8), None, None, None].iter().enumerate() {
+    for (code, pl) in [
+        Some(0),
+        Some(4),
+        Some(5),
+        Some(6),
+        Some(8),
+        None,
+        None,
+        None,
+    ]
+    .iter()
+    .enumerate()
+    {
         set(&mut m, 5, "C/A Parity Latency", code as u32);
         assert_eq!(m.pl(), *pl);
     }
-    for (code, c) in [Some(4), Some(5), Some(6), Some(7), Some(8), None, None, None].iter().enumerate() {
+    for (code, c) in [
+        Some(4),
+        Some(5),
+        Some(6),
+        Some(7),
+        Some(8),
+        None,
+        None,
+        None,
+    ]
+    .iter()
+    .enumerate()
+    {
         set(&mut m, 6, "tCCD_L", code as u32);
         assert_eq!(m.tccd_l(), *c);
     }
-    for (code, cal) in [Some(0), Some(3), Some(4), Some(5), Some(6), Some(8), None, None].iter().enumerate() {
+    for (code, cal) in [
+        Some(0),
+        Some(3),
+        Some(4),
+        Some(5),
+        Some(6),
+        Some(8),
+        None,
+        None,
+    ]
+    .iter()
+    .enumerate()
+    {
         set(&mut m, 4, "CS to CMD", code as u32);
         assert_eq!(m.cal(), *cal, "CAL code {code}");
     }
@@ -313,11 +477,28 @@ fn mode_register_typed_accessors() {
     set(&mut m, 1, "Additive Latency", 3);
     assert_eq!(m.al_nck(), None);
     use ddr4::mr::{BurstMode, Fgr};
-    for (code, b) in [BurstMode::Bl8Fixed, BurstMode::Otf, BurstMode::Bc4Fixed, BurstMode::Reserved].iter().enumerate() {
+    for (code, b) in [
+        BurstMode::Bl8Fixed,
+        BurstMode::Otf,
+        BurstMode::Bc4Fixed,
+        BurstMode::Reserved,
+    ]
+    .iter()
+    .enumerate()
+    {
         set(&mut m, 0, "Burst Length", code as u32);
         assert_eq!(m.burst_mode(), *b);
     }
-    let f = [Fgr::Fixed1x, Fgr::Fixed2x, Fgr::Fixed4x, Fgr::Reserved, Fgr::Reserved, Fgr::Otf2x, Fgr::Otf4x, Fgr::Reserved];
+    let f = [
+        Fgr::Fixed1x,
+        Fgr::Fixed2x,
+        Fgr::Fixed4x,
+        Fgr::Reserved,
+        Fgr::Reserved,
+        Fgr::Otf2x,
+        Fgr::Otf4x,
+        Fgr::Reserved,
+    ];
     for (code, g) in f.iter().enumerate() {
         set(&mut m, 3, "Fine Granularity", code as u32);
         assert_eq!(m.fgr(), *g);
@@ -339,7 +520,17 @@ fn variant_selection() {
     let row = a.param("tRRD_S").unwrap().row;
     assert_eq!(row.variant, Variant::Page(ddr4::spec::PageSize::K2));
     let hot = Timings::resolve(
-        &Config::with_options(Width::X8, Density::Gb8, "DDR4-2400R", 833, Options { hot: true, ..Options::default() }).unwrap(),
+        &Config::with_options(
+            Width::X8,
+            Density::Gb8,
+            "DDR4-2400R",
+            833,
+            Options {
+                hot: true,
+                ..Options::default()
+            },
+        )
+        .unwrap(),
     );
     assert_eq!(hot.t("tREFI1").ps, 3_900_000);
     assert_eq!(hot.core.tras_max.ps, 9 * 3_900_000);

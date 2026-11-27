@@ -18,11 +18,13 @@ pub mod spec;
 pub mod speedbin;
 pub mod timing;
 
-pub use config::{CheckMode, Config, ConfigError, Density, Geometry, Grade, Options, Uninit, Width};
-pub use mr::ModeRegisters;
-pub use timing::{Latency, Time, Timings, Value};
 pub use command::{BurstSel, CaFrame, Command};
+pub use config::{
+    CheckMode, Config, ConfigError, Density, Geometry, Grade, Options, Uninit, Width,
+};
 pub use device::{BankState, Device, RankState};
 pub use memory::Addr;
+pub use mr::ModeRegisters;
 pub use pins::{Bits, PinsIn, PinsOut};
 pub use rules::{Owner, Rule, Violation};
+pub use timing::{Latency, Time, Timings, Value};

@@ -100,8 +100,15 @@ pub enum Grade {
 }
 
 impl Grade {
-    pub const ALL: [Grade; 7] =
-        [Grade::G1600, Grade::G1866, Grade::G2133, Grade::G2400, Grade::G2666, Grade::G2933, Grade::G3200];
+    pub const ALL: [Grade; 7] = [
+        Grade::G1600,
+        Grade::G1866,
+        Grade::G2133,
+        Grade::G2400,
+        Grade::G2666,
+        Grade::G2933,
+        Grade::G3200,
+    ];
     pub fn index(self) -> usize {
         self as usize
     }
@@ -109,7 +116,15 @@ impl Grade {
         [1600, 1866, 2133, 2400, 2666, 2933, 3200][self as usize]
     }
     pub fn name(self) -> &'static str {
-        ["DDR4-1600", "DDR4-1866", "DDR4-2133", "DDR4-2400", "DDR4-2666", "DDR4-2933", "DDR4-3200"][self as usize]
+        [
+            "DDR4-1600",
+            "DDR4-1866",
+            "DDR4-2133",
+            "DDR4-2400",
+            "DDR4-2666",
+            "DDR4-2933",
+            "DDR4-3200",
+        ][self as usize]
     }
     pub fn from_rate(rate: u32) -> Option<Grade> {
         Grade::ALL.into_iter().find(|g| g.rate() == rate)
@@ -203,7 +218,12 @@ impl Default for Options {
 impl Options {
     /// Options with the 200 us / 1 us / 500 us initialization waits scaled down to `reset_ps`/`cke_ps` (for fast tests).
     pub fn fast_init(reset_ps: u64, cke_ps: u64) -> Options {
-        Options { reset_power_up_ps: reset_ps, reset_pulse_ps: reset_ps.min(1_000_000), reset_to_cke_ps: cke_ps, ..Options::default() }
+        Options {
+            reset_power_up_ps: reset_ps,
+            reset_pulse_ps: reset_ps.min(1_000_000),
+            reset_to_cke_ps: cke_ps,
+            ..Options::default()
+        }
     }
 }
 
@@ -211,17 +231,28 @@ impl Options {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigError {
     UnknownBin(String),
-    ClockTooFast { tck_ps: u32 },
+    ClockTooFast {
+        tck_ps: u32,
+    },
     /// No speed-bin CL row of the bin covers this tCK (§10.1 note 1).
-    ClockNotInBin { tck_ps: u32, bin: &'static str },
+    ClockNotInBin {
+        tck_ps: u32,
+        bin: &'static str,
+    },
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConfigError::UnknownBin(b) => write!(f, "unknown speed bin {b} (expected e.g. DDR4-2400R)"),
-            ConfigError::ClockTooFast { tck_ps } => write!(f, "tCK {tck_ps} ps is faster than DDR4-3200"),
-            ConfigError::ClockNotInBin { tck_ps, bin } => write!(f, "tCK {tck_ps} ps is not an operating point of {bin}"),
+            ConfigError::UnknownBin(b) => {
+                write!(f, "unknown speed bin {b} (expected e.g. DDR4-2400R)")
+            }
+            ConfigError::ClockTooFast { tck_ps } => {
+                write!(f, "tCK {tck_ps} ps is faster than DDR4-3200")
+            }
+            ConfigError::ClockNotInBin { tck_ps, bin } => {
+                write!(f, "tCK {tck_ps} ps is not an operating point of {bin}")
+            }
         }
     }
 }
@@ -250,7 +281,12 @@ impl Eq for SpeedBinRow {}
 impl Config {
     /// `bin` is a speed-bin name as printed in §10 ("DDR4-2400R", "DDR4-3200AA", ...). `tck_ps` must lie in a CL row of
     /// that bin (the bin's own rate or a lower supported one).
-    pub fn new(width: Width, density: Density, bin: &str, tck_ps: u32) -> Result<Config, ConfigError> {
+    pub fn new(
+        width: Width,
+        density: Density,
+        bin: &str,
+        tck_ps: u32,
+    ) -> Result<Config, ConfigError> {
         Config::with_options(width, density, bin, tck_ps, Options::default())
     }
 
@@ -261,16 +297,30 @@ impl Config {
         tck_ps: u32,
         options: Options,
     ) -> Result<Config, ConfigError> {
-        let row = SPEED_BINS.iter().find(|b| b.name == bin).ok_or_else(|| ConfigError::UnknownBin(bin.to_string()))?;
+        let row = SPEED_BINS
+            .iter()
+            .find(|b| b.name == bin)
+            .ok_or_else(|| ConfigError::UnknownBin(bin.to_string()))?;
         let t = tck_ps as i64;
         if Grade::ac_column(t).is_none() {
             return Err(ConfigError::ClockTooFast { tck_ps });
         }
-        let covered = row.cl_rows.iter().any(|r| !r.reserved && crate::speedbin::in_band(t, r.tck_min_ps, r.tck_max_ps, r.max_incl));
+        let covered = row.cl_rows.iter().any(|r| {
+            !r.reserved && crate::speedbin::in_band(t, r.tck_min_ps, r.tck_max_ps, r.max_incl)
+        });
         if !covered {
-            return Err(ConfigError::ClockNotInBin { tck_ps, bin: row.name });
+            return Err(ConfigError::ClockNotInBin {
+                tck_ps,
+                bin: row.name,
+            });
         }
-        Ok(Config { width, density, bin: row, tck_ps, options })
+        Ok(Config {
+            width,
+            density,
+            bin: row,
+            tck_ps,
+            options,
+        })
     }
 
     /// The fastest standard clock of a bin (its own tCK(avg)min, e.g. 833 ps for DDR4-2400).

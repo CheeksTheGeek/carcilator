@@ -55,6 +55,15 @@ module tb;
   endtask
 
   reg [31:0] v;
+  integer n_sys = 0, n_sys4x = 0, n_user = 0;
+  always @(posedge dut.sys_clk) n_sys = n_sys + 1;
+  always @(posedge dut.sys4x_clk) n_sys4x = n_sys4x + 1;
+  always @(posedge user_clk) n_user = n_user + 1;
+  initial begin                         // progress heartbeat so a stuck bench is diagnosable
+    repeat (5) begin #1000;
+      $display("[%0t] hb: pll_locked=%b por_done=%b sys=%0d sys4x=%0d user=%0d", $time, pll_locked, dut.main_por_done, n_sys, n_sys4x, n_user);
+    end
+  end
   initial begin
     #200 rst = 0;
     wait (pll_locked);
@@ -69,5 +78,5 @@ module tb;
     $display("[%0t] done: ck=%b/%b cs_n=%b", $time, ck_t, ck_n, cs_n);
     $finish;
   end
-  initial begin #5_000_000; $display("TIMEOUT"); $finish; end
+  initial begin #200_000; $display("TIMEOUT pll_locked=%b sys=%0d sys4x=%0d", pll_locked, n_sys, n_sys4x); $finish; end
 endmodule

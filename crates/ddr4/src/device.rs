@@ -1065,6 +1065,14 @@ impl Device {
 
     fn ck_rise(&mut self) {
         let t = self.t;
+        // Dormant (MPSM, CT, the hPPR WR case): the clock may have stopped, but the bank timers counted in clocks
+        // (tRAS, tWR, tRC, ...) must see the time that passed: the skipped periods count as cycles.
+        if self.dormant
+            && let Some(pr) = self.rise_t
+            && t - pr > 2 * self.cfg.tck_ps as u64
+        {
+            self.cyc += (t - pr) / self.cfg.tck_ps as u64 - 1;
+        }
         self.cyc += 1;
         let tck = self.tck();
         let prev = self.rise_t;

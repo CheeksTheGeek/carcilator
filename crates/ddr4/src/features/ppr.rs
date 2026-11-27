@@ -116,11 +116,11 @@ enum Seq {
 
 #[derive(Clone, Debug)]
 pub struct Ppr {
-    pub tpgm: Tpgm,
-    pub associated: Associated,
+    tpgm: Tpgm,
+    associated: Associated,
     /// Override [`support`] (None = by density).
-    pub hard_supported: Option<bool>,
-    pub soft_supported: Option<bool>,
+    hard_supported: Option<bool>,
+    soft_supported: Option<bool>,
     seq: Seq,
     /// hPPR used per bank group (permanent).
     hard_used: [bool; 4],
@@ -152,6 +152,25 @@ const KEYS: [[bool; 5]; 4] = [
     [true, false, true, true, true],
     [false, false, true, true, true],
 ];
+
+impl Ppr {
+    /// The hPPR programming time to enforce (default [`Tpgm::Table102`]).
+    pub fn tpgm(mut self, t: Tpgm) -> Self {
+        self.tpgm = t;
+        self
+    }
+    /// Which rows an sPPR destroys (default [`Associated::Table104`]).
+    pub fn associated(mut self, a: Associated) -> Self {
+        self.associated = a;
+        self
+    }
+    /// Override the support by density ([`support`]): `Some(false)` makes the sequences of that kind ignored.
+    pub fn support_override(mut self, hard: Option<bool>, soft: Option<bool>) -> Self {
+        self.hard_supported = hard;
+        self.soft_supported = soft;
+        self
+    }
+}
 
 fn guard_key_ok(key: usize, op: u32, bg1: bool, width: Width, density: Density) -> bool {
     let k = KEYS[key];

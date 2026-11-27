@@ -131,11 +131,13 @@ pub struct LtssmState {
     /// What the oracle's `Configuration()` finds in its uninitialised `ts2_count[0]` (see `configuration`): the
     /// `rawsym[14]` of the `ts_status` the preceding `Polling()` call left in the same stack slot.
     pub cfg_stale_ts2_count0: u32,
+    /// The lanes that received TS2s in the last Polling (`CONFIG_TL_NEGOTIATE_WIDTH` only: the C `LinkState()` loses them).
+    pub polled_lanes: i32,
 }
 
 impl Default for LtssmState {
     fn default() -> Self {
-        LtssmState { obs: Rc::new(LtssmObs::default()), altproto_adv_board: new_altproto_adv_board(), cfg_stale_ts2_count0: 0 }
+        LtssmState { obs: Rc::new(LtssmObs::default()), altproto_adv_board: new_altproto_adv_board(), cfg_stale_ts2_count0: 0, polled_lanes: 0 }
     }
 }
 
@@ -261,7 +263,8 @@ impl Engine {
         let o = &self.ltssm_x.obs;
         o.state.set(0x10);
         o.rate.set(rate);
-        o.width.set(self.ltssm_max_link_width as u8);
+        // (CONFIG_TL_NEGOTIATE_WIDTH: the lanes the data path runs on, else the configured ones)
+        o.width.set(if self.usrconf.negotiate_width != 0 { self.link_width } else { self.ltssm_max_link_width } as u8);
         o.l0_entries.set(o.l0_entries.get() + 1);
     }
 
@@ -356,6 +359,10 @@ impl Engine {
 
         self.ltssm_max_link_width = link_width;
         self.ltssm_max_link_mask = link_mask(self.ltssm_max_link_width);
+        if self.usrconf.negotiate_width != 0 {
+            // a (re)training starts from the full port; Configuration narrows it again
+            self.link_width = self.port.params().link_width as i32;
+        }
 
         // Quiet
         self.obs(0x00);
@@ -479,6 +486,7 @@ impl Engine {
             al |= i32::from(c != 0) << k;
         }
         active_lanes[0] = al;
+        self.ltssm_x.polled_lanes = al;
         if self.ltssm_disp() {
             vprint!("---> Active lanes = 0x{:04x} (node {})\n", al as u32, node);
         }
@@ -501,7 +509,13 @@ impl Engine {
         let mut ts_status = Ts::default();
         let is_gen2 = gen_ & 0x4 != 0;
 
-        let lnkwidth = config_link_width(active_lanes);
+        let mut lnkwidth = config_link_width(active_lanes);
+        if self.usrconf.negotiate_width != 0 {
+            // CONFIG_TL_NEGOTIATE_WIDTH (docs/design/pcie-downshift.md): the lanes that received TS2s in Polling, less this end's
+            // failed lanes, give the widest valid width over the low contiguous lanes
+            let usable = (self.ltssm_x.polled_lanes & self.ltssm_max_link_mask & !(self.ltssm_gen6_lane_fail & !1)) as u32;
+            lnkwidth = crate::link_opts::negotiated_width(usable, self.ltssm_max_link_width);
+        }
 
         // Linkwidth.Start
         self.obs(0x05);
@@ -713,6 +727,14 @@ impl Engine {
 
         // (Gen1/Gen2: the link runs at the rate both ends advertised in their TS data-rate symbol; Gen3+ trains at Gen1
         // and switches in Recovery)
+        if self.usrconf.negotiate_width != 0 {
+            // the data path now runs on the negotiated lanes only; the others rest in electrical idle
+            self.link_width = lnkwidth;
+            self.port.access_now(LINK_STATE, !link_mask(lnkwidth) as u32 & 0xffff, true);
+            if self.ltssm_disp() {
+                vprint!("---> Configuration: negotiated link width x{} of x{} (node {})\n", lnkwidth, self.ltssm_max_link_width, node);
+            }
+        }
         self.obs_l0(if is_gen3_plus(gen_) { TS_DATA_RATE_GEN1 } else { crate::ltssm_rate::negotiate_rate(gen_, ts_status.datarate) });
         if self.ltssm_disp() {
             vprint!("---> Configuration exit to L0 (node {})\n", node);
@@ -1149,7 +1171,8 @@ impl Engine {
                         };
                         gen6_alt_proto_negotiate(local_adv as u8, remote_adv as u8)
                     };
-                    self.ltssm_gen6_nego_width = deg.width; // applied to link state
+                    // (CONFIG_TL_NEGOTIATE_WIDTH: Configuration already settled the width; a failure after it is not acted on)
+                    self.ltssm_gen6_nego_width = if self.usrconf.negotiate_width != 0 { deg.width.min(self.link_width) } else { deg.width }; // applied to link state
                     self.ltssm_gen6_altproto = i32::from(altp); // applied to link state
                     if self.ltssm_disp() {
                         // Print the ACTUAL negotiated CXL sub-protocols.

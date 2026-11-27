@@ -2517,6 +2517,8 @@ impl Engine {
                     0, // training sequence, not packet payload
                     self.usrconf.tx_precode_on,
                 );
+                // CONFIG_TL_NEGOTIATE_WIDTH: a failed lane (CONFIG_GEN6_LANE_FAIL) drives nothing (lane 0 cannot fail)
+                let code = if self.usrconf.negotiate_width != 0 && l != 0 && (self.ltssm_gen6_lane_fail >> l) & 1 != 0 { 0 } else { code };
                 link_in[l] = self.port.vwrite(LINKADDR0 + lanes as u32, code, lanes != self.link_width - 1).await;
 
                 // When the last TS symbol is being output, display the TS
@@ -2978,7 +2980,10 @@ impl Engine {
             crate::tl::CONFIG_TL_FC_BY_CONSUMPTION => self.usrconf.tl_fc_by_consumption = b(value != 0),
             // Opt-in link-model options (link_opts.rs): default off.
             crate::link_opts::CONFIG_TL_ALLOW_DOWNSHIFT => self.usrconf.allow_downshift = b(value != 0),
-            crate::link_opts::CONFIG_TL_NEGOTIATE_WIDTH => self.usrconf.negotiate_width = b(value != 0),
+            crate::link_opts::CONFIG_TL_NEGOTIATE_WIDTH => {
+                self.usrconf.negotiate_width = b(value != 0);
+                self.codec.lane0_only_ts_track = value != 0;
+            }
 
             CONFIG_ENABLE_SKIPS | CONFIG_DISABLE_SKIPS => {
                 self.usrconf.disable_skips = b(type_ == CONFIG_DISABLE_SKIPS);

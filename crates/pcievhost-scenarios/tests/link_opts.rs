@@ -218,3 +218,46 @@ fn selectors_collide_with_nothing() {
     }
     assert_ne!(CONFIG_TL_ALLOW_DOWNSHIFT, CONFIG_TL_NEGOTIATE_WIDTH);
 }
+
+fn width_cfg(widths: [u32; 2], fail: [i32; 2], train: u32, negotiate: bool) -> Cfg {
+    Cfg { widths, train: ts(train), seq: Vec::new(), downshift: false, negotiate, fail }
+}
+
+/// Width negotiation: both engines agree on the width, the observer reports it (`cfg_negotiated_width`) and the data path stripes
+/// over exactly those lanes, at a rate that trains in Configuration alone (Gen1), through a speed change (Gen3, 128b/130b) and
+/// through flit mode (Gen6, where the Gen6 degrade policy runs as well).
+#[test]
+fn the_link_negotiates_the_width_both_ends_can_run() {
+    // (port widths, failed lanes of each node, expected width)
+    let cases: [([u32; 2], [i32; 2], i32); 9] = [
+        ([16, 4], [0, 0], 4),
+        ([4, 16], [0, 0], 4),
+        ([16, 1], [0, 0], 1),
+        ([2, 8], [0, 0], 2),
+        ([16, 16], [0, 0], 16),
+        ([8, 8], [0xf0, 0xf0], 4),
+        ([8, 8], [0, 0xf0], 4),
+        ([16, 16], [0xff00, 0], 8),
+        ([16, 8], [0x08, 0], 2),
+    ];
+    for g in [1u32, 3, 6] {
+        for (widths, fail, want) in cases {
+            let logs = run(&width_cfg(widths, fail, g, true));
+            for (node, log) in logs.iter().enumerate() {
+                let s = log.last().unwrap();
+                assert_eq!((s.obs_width as i32, s.link_width), (want, want), "gen{g} widths {widths:?} fail {fail:x?}: node {node} {s:?}");
+            }
+        }
+    }
+}
+
+/// Negative control: without the option the configured width stays (`cfg_negotiated_width` is the configured one), so
+/// the x16 end of an x16/x4 link keeps striping over 16 lanes.
+#[test]
+fn without_the_option_the_width_is_the_configured_one() {
+    let logs = run(&width_cfg([16, 16], [0xff00, 0], 1, false));
+    for log in &logs {
+        let s = log.last().unwrap();
+        assert_eq!((s.obs_width, s.link_width), (16, 16), "{s:?}");
+    }
+}

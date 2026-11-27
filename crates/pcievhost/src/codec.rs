@@ -67,6 +67,10 @@ pub struct CodecState {
     pub ts_count: i32,
     /// `last_lane0_sym`.
     pub last_lane0_sym: i32,
+    /// `CONFIG_TL_NEGOTIATE_WIDTH` (link_opts.rs): `last_lane0_sym` is the symbol of lane 0 only. The C updates it on every lane,
+    /// so it holds the last lane's symbol, which equals lane 0's only while the partner drives every lane this end listens on;
+    /// with a narrower partner the empty lanes would hide the COM that starts a training sequence.
+    pub lane0_only_ts_track: bool,
     /// The node's transmit Gen3 scrambler bank (C `Gen3Lfsr`/`Gen3PrecodeBit` bank `GEN3_TX_BANK(node)`).
     pub gen3_tx: Gen3State,
     /// The node's receive Gen3 scrambler bank (C bank `GEN3_RX_BANK(node)`).
@@ -83,6 +87,7 @@ impl Default for CodecState {
             ts_active: false,
             ts_count: 0,
             last_lane0_sym: 0,
+            lane0_only_ts_track: false,
             gen3_tx: Gen3State::default(),
             gen3_rx: Gen3State::default(),
         }
@@ -322,7 +327,9 @@ pub fn decode(
         // rationale). Not strictly required here, the in_packet gate already excludes TS, which are never inside a
         // TLP/DLLP, but kept consistent so ts_active is always well defined.
         ts_track(st, lane, raw, control);
-        st.last_lane0_sym = raw;
+        if !st.lane0_only_ts_track || lane == 0 {
+            st.last_lane0_sym = raw;
+        }
 
         if in_packet != 0 && !st.ts_active && no_scramble == 0 && raw <= 0xff {
             // De-precode (Gen4/Gen5) before descrambling, the exact mirror of the TX scramble-then-precode order.
@@ -434,7 +441,9 @@ pub fn decode(
     // spans the Gen3+ Recovery.Equalization payload symbols (positions 7..13, whose values differ from the identifier) so
     // the unscrambled EQ TS is not corrupted by re-enabled descrambling mid-sequence.
     ts_track(st, lane, raw, control);
-    st.last_lane0_sym = raw;
+    if !st.lane0_only_ts_track || lane == 0 {
+        st.last_lane0_sym = raw;
+    }
 
     if !st.ts_active && no_scramble == 0 && raw <= 0xff {
         raw = (raw as u32 ^ BITREV8[((st.dlfsr & 0xff00) >> 8) as usize]) as i32;

@@ -919,3 +919,80 @@ fn a_downward_change_needs_the_option() {
     let r = run_prog_cfg(Path::Composed, "retrain_seq", cfg, false, false);
     assert!(!r.pass && r.lines.iter().any(|l| l.contains("needs +PCIE4_ALLOW_DOWNSHIFT")), "{:#?}", r.lines);
 }
+
+/// Median of (engine clocks a TLP queued on an idle link takes to reach the other end) - ceil(wire bytes / `lanes`).
+fn idle_overhead_med(r: &RunResult, lanes: u32) -> i64 {
+    let t = &r.trace;
+    let hx: Vec<usize> = t.host_tx.iter().enumerate().filter(|(_, (h, _))| pcievhost::tl::tlp_fields(h).type_ != 0b00100).map(|(i, _)| i).collect();
+    let mut over: Vec<i64> = Vec::new();
+    for (k, &i) in hx.iter().enumerate().take(t.ep_rx_clk.len()) {
+        let prev = if k == 0 { 0 } else { t.ep_rx_clk[k - 1] };
+        if t.host_tx_clk[i] > prev {
+            over.push((t.ep_rx_clk[k] - t.host_tx_clk[i]) as i64 - wire(&t.host_tx[i]).div_ceil(u64::from(lanes)) as i64);
+        }
+    }
+    assert!(over.len() > 100, "{} samples", over.len());
+    over.sort_unstable();
+    over[over.len() / 2]
+}
+
+/// Width negotiation (`CoreCfg::negotiate_width`, docs/design/pcie-downshift.md): the endpoint is configured `ep` lanes wide, the
+/// root complex `rc` lanes (0: the same), lanes in `fail` have failed. `cfg_negotiated_width` reports the real result in L0, the
+/// traffic of `pio_smoke` passes, and (composed path) the data path really runs on those lanes: a TLP queued on an idle link
+/// takes ceil(wire bytes / negotiated lanes) + 1 engine clocks, as on a link configured that wide. The fast path agrees on the
+/// reported width and runs the same program.
+#[test]
+fn width_is_negotiated_from_the_lanes_both_ends_can_run() {
+    for (ep, rc, fail, want) in [
+        (16u32, 4u32, 0u32, 4u32),
+        (4, 16, 0, 4),
+        (16, 16, 0, 16),
+        (16, 1, 0, 1),
+        (8, 2, 0, 2),
+        (8, 0, 0xf0, 4),
+        (16, 0, 0xff00, 8),
+        (16, 0, 0x0002, 1),
+        (16, 8, 0x0040, 4),
+        (16, 8, 0x0400, 8),
+    ] {
+        let mk = || CoreCfg { negotiate_width: true, rc_link_width: rc, lane_fail: fail, link_gen: 3, ..cfg_for(Width::W512, ep) };
+        assert_eq!(mk().negotiated_width(), want, "ep x{ep} rc x{rc} fail {fail:#x}: CoreCfg::negotiated_width");
+        let c = run_prog_cfg(Path::Composed, "pio_smoke", mk(), false, false);
+        assert!(c.pass, "ep x{ep} rc x{rc} fail {fail:#x}: {:#?}", verdict_lines(&c));
+        assert_eq!(c.violations, 0);
+        let l0: Vec<_> = c.status.iter().filter(|s| s.2 == 0x10).collect();
+        assert!(!l0.is_empty() && l0.iter().all(|s| s.3 == want.trailing_zeros() as u8), "ep x{ep} rc x{rc} fail {fail:#x}: width code in L0 is {}: {:x?}", want.trailing_zeros(), c.status);
+        let over = idle_overhead_med(&c, want);
+        assert_eq!(over, 1, "ep x{ep} rc x{rc} fail {fail:#x}: the data path runs on {want} lanes (engine clocks - ceil(wire/{want}))");
+        let f = run_prog_cfg(Path::Fast(FastCfg::default()), "pio_smoke", mk(), false, false);
+        assert!(f.pass, "fast: ep x{ep} rc x{rc} fail {fail:#x}");
+        let fl0: Vec<_> = f.status.iter().filter(|s| s.2 == 0x10).collect();
+        assert!(fl0.iter().all(|s| s.3 == want.trailing_zeros() as u8), "fast ep x{ep} rc x{rc} fail {fail:#x}: width code");
+        println!("NEGOTIATE ep x{ep} rc x{rc} fail {fail:#x}: x{want}, composed {} cycles (up at {}), fast {} cycles (up at {})", c.cycles, c.up_cycle, f.cycles, f.up_cycle);
+    }
+}
+
+/// Without the option nothing changes: a root complex narrower than the endpoint is refused by validation (it would
+/// have no effect), and the width reported is the configured one.
+#[test]
+fn width_options_need_negotiate_width() {
+    assert!(CoreCfg { rc_link_width: 4, ..cfg_for(Width::W512, 16) }.validate().is_err());
+    assert!(CoreCfg { lane_fail: 0x10, ..cfg_for(Width::W512, 16) }.validate().is_err());
+    assert!(CoreCfg { negotiate_width: true, lane_fail: 1, ..cfg_for(Width::W512, 16) }.validate().is_err(), "lane 0 cannot fail");
+    assert!(CoreCfg { negotiate_width: true, rc_link_width: 3, ..cfg_for(Width::W512, 16) }.validate().is_err());
+    assert_eq!(cfg_for(Width::W512, 16).negotiated_width(), 16);
+}
+
+/// The Gen6 degrade policy (the lane-fail mask at flit-mode rates, `usercodeGen6Degrade`), now visible in the status ports: an
+/// x16 link at Gen6 with lanes 8..15 failed trains at x8, `cfg_negotiated_width` says so, and the flit-mode traffic runs.
+/// Also the same at Gen8 and with the root complex at x4.
+#[test]
+fn gen6_degrade_shows_in_cfg_negotiated_width() {
+    for (g, rc, fail, want) in [(6u32, 0u32, 0xff00u32, 8u32), (8, 0, 0xff00, 8), (6, 4, 0, 4), (7, 0, 0xfff0, 4)] {
+        let cfg = CoreCfg { negotiate_width: true, rc_link_width: rc, lane_fail: fail, link_gen: g, ..cfg_for(Width::W512, 16) };
+        let r = run_prog_cfg(Path::Composed, "dma_e2e", cfg, false, false);
+        assert!(r.pass, "gen{g} rc x{rc} fail {fail:#x}: {:#?}", verdict_lines(&r));
+        let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
+        assert!(!l0.is_empty() && l0.iter().all(|s| s.3 == want.trailing_zeros() as u8), "gen{g}: width in L0: {:x?}", r.status);
+    }
+}

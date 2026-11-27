@@ -15,8 +15,12 @@ const BIN: &str = "DDR4-2666V";
 const TCK: u32 = 750;
 
 fn ppr_harness(ppr: Ppr) -> Harness {
+    ppr_harness_at(ppr, BIN, TCK)
+}
+
+fn ppr_harness_at(ppr: Ppr, bin: &str, tck: u32) -> Harness {
     let opts = Options::fast_init(20_000, 20_000);
-    let cfg = ddr4::Config::with_options(Width::X8, Density::Gb8, BIN, TCK, opts).unwrap();
+    let cfg = ddr4::Config::with_options(Width::X8, Density::Gb8, bin, tck, opts).unwrap();
     let mut h = Harness::new(cfg);
     h.dev.add_feature(Box::new(ppr));
     h.init(&MrSetup::default());
@@ -71,6 +75,9 @@ struct Flow {
     interrupt: Option<(usize, Cmd)>,
     /// Do not re-program MR0 at the end.
     skip_mr0: bool,
+    /// Shorten the last clock before the exit MRS / the MR0 re-programming by this many ps.
+    exit_shave_ps: u64,
+    post_shave_ps: u64,
 }
 
 impl Flow {
@@ -88,6 +95,8 @@ impl Flow {
             wrong_key: None,
             interrupt: None,
             skip_mr0: false,
+            exit_shave_ps: 0,
+            post_shave_ps: 0,
         }
     }
     fn soft() -> Flow {
@@ -97,6 +106,16 @@ impl Flow {
             ..Flow::hard()
         }
     }
+}
+
+/// `until(cycle)` with the clock period before `cycle` shortened by `shave` ps.
+fn until_shaved(h: &mut Harness, cycle: u64, shave: u64) {
+    if shave > 0 {
+        h.until(cycle - 1);
+        h.shape_override = Some((h.tck - shave, h.tck / 2));
+        h.tick(Cmd::Des);
+    }
+    h.until(cycle);
 }
 
 /// Run one PPR sequence; returns the cycle of the exit MRS (0 when the sequence stopped earlier).
@@ -150,7 +169,7 @@ fn run(h: &mut Harness, f: &Flow) -> u64 {
         ba: f.ba,
     });
     let exit_gap = f.exit_cycles.unwrap_or(if f.hard { 20 } else { 27 });
-    h.until((p as i64 + exit_gap) as u64);
+    until_shaved(h, (p as i64 + exit_gap) as u64, f.exit_shave_ps);
     let exit = mrs_with(h, 4, |op| op & !bit);
     let x = h.tick(exit);
     if f.skip_mr0 {
@@ -161,7 +180,7 @@ fn run(h: &mut Harness, f: &Flow) -> u64 {
     } else {
         tmod as i64
     });
-    h.until((x as i64 + post) as u64);
+    until_shaved(h, (x as i64 + post) as u64, f.post_shave_ps);
     h.tick(Cmd::Mrs {
         mr: 0,
         op: mr0 & !(1 << 8),
@@ -568,6 +587,127 @@ fn hppr_wra_ref_rules_and_wr_case_forbids_refresh() {
     h.tick(Cmd::Ref { bg0: false });
     h.des(4);
     assert!(h.rules().contains(&Rule::ppr_seq), "{}", h.fmt_viol());
+}
+
+/// sPPR: the PRE must come WL + 4 tCK + tWR after the WR (the soft tPGM), exactly at the limit and one clock early.
+#[test]
+fn sppr_tpgm_is_wl_plus_4_plus_twr() {
+    for bad in [false, true] {
+        let mut h = ppr_harness(ppr_default());
+        let twr = h.dev.timings().t("tWR").nck;
+        run(
+            &mut h,
+            &Flow {
+                tpgm_cycles: Some(twr - bad as i64),
+                ..Flow::soft()
+            },
+        );
+        h.des(8);
+        // One clock early the core's tWR is violated as well.
+        assert_eq!(h.rules().contains(&Rule::tPGM), bad, "{}", h.fmt_viol());
+        assert_eq!(h.rules().is_empty(), !bad, "{}", h.fmt_viol());
+    }
+}
+
+/// tPGM_Exit (15 ns hPPR / 20 ns sPPR) and tPGMPST (50 us hPPR / tMOD sPPR) to the picosecond. At 625 ps they are
+/// whole numbers of clocks (24 / 32 and 80000 / 24), so the positive sits exactly on the limit and the negative moves
+/// the last clock edge by one ps.
+#[test]
+fn ppr_exit_and_post_limits_to_the_ps() {
+    for hard in [true, false] {
+        for bad in [false, true] {
+            let tmod = {
+                let h = ppr_harness_at(Ppr::default(), "DDR4-3200AA", 625);
+                h.dev.timings().t("tMOD").nck
+            };
+            assert_eq!(tmod * 625, 15_000);
+            let ppr = || Ppr::default().tpgm(Tpgm::Custom(6000 * 625));
+            let base = if hard { Flow::hard() } else { Flow::soft() };
+            let exit_cycles = Some(if hard { 24 } else { 32 });
+            let post_cycles = Some(if hard { 80_000 } else { tmod });
+            let want = |rule: Rule| -> std::collections::BTreeSet<Rule> {
+                if bad {
+                    [rule].into_iter().collect()
+                } else {
+                    std::collections::BTreeSet::new()
+                }
+            };
+            // The exit MRS.
+            let mut h = ppr_harness_at(ppr(), "DDR4-3200AA", 625);
+            run(
+                &mut h,
+                &Flow {
+                    exit_cycles,
+                    exit_shave_ps: bad as u64,
+                    post_cycles,
+                    ..base.clone()
+                },
+            );
+            h.des(8);
+            assert_eq!(
+                h.rules(),
+                want(Rule::tPGM_Exit),
+                "hard {hard} bad {bad}: {}",
+                h.fmt_viol()
+            );
+            // The first command after the exit MRS.
+            let mut h = ppr_harness_at(ppr(), "DDR4-3200AA", 625);
+            run(
+                &mut h,
+                &Flow {
+                    exit_cycles,
+                    post_cycles,
+                    post_shave_ps: bad as u64,
+                    ..base
+                },
+            );
+            h.des(8);
+            assert_eq!(
+                h.rules(),
+                want(Rule::tPGMPST),
+                "hard {hard} bad {bad}: {}",
+                h.fmt_viol()
+            );
+        }
+    }
+}
+
+/// REFs in the hPPR WRA case are at least tREFI/4 apart (1.95 us = exactly 2600 clocks at 750 ps).
+#[test]
+fn hppr_refs_are_trefi_over_4_apart() {
+    for (bad, via_pre) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut h = ppr_harness(ppr_default());
+        let tm = h.dev.timings().clone();
+        let tmod = tm.t("tMOD").nck as u64;
+        let enter = mrs_with(&h, 4, |op| op | 1 << 13);
+        let mut last = h.tick(enter);
+        for n in 0..4 {
+            h.until(last + tmod);
+            last = h.tick(key(n));
+        }
+        h.until(last + tmod);
+        let a = h.tick(Cmd::Act {
+            bg: 0,
+            ba: 0,
+            row: 5,
+        });
+        h.until(a + h.dev.timings().core.trcd.nck as u64);
+        let w = h.write(wr(true), &[0; 8], &WriteOpts::default());
+        let lat = *h.dev.latency();
+        let need = lat.pl + lat.wl() + 4 + tm.t("tWR").nck + tm.core.trp.nck;
+        h.until((w as i64 + need) as u64);
+        let r = h.tick(Cmd::Ref { bg0: false });
+        assert_eq!(tm.t("tREFI1").ps as u64 / 4, 2600 * TCK as u64);
+        if via_pre {
+            // The second REF after the explicit PRE of the sequence is checked by the PRE state.
+            h.until(r + tm.t("tRFC1(min)").nck as u64);
+            h.tick(Cmd::Pre { bg: 0, ba: 0 });
+        }
+        until_shaved(&mut h, r + 2600, bad as u64);
+        h.tick(Cmd::Ref { bg0: false });
+        h.des(4);
+        assert_eq!(h.rules().contains(&Rule::ppr_seq), bad, "{}", h.fmt_viol());
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ CHK

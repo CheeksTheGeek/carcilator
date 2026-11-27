@@ -241,7 +241,10 @@ impl Feature for Mpsm {
                         // first valid command.
                         if let Some(h) = self.cs_high_t.take() {
                             let low = h.saturating_sub(cke_t);
-                            let limit = (el as u64).saturating_sub(TMPX_LH_MAX_SLACK_PS);
+                            let limit = (el as u64).saturating_sub(super::lit(
+                                "tMPX_LH.max_slack",
+                                TMPX_LH_MAX_SLACK_PS,
+                            ));
                             if low > limit {
                                 ctx.report(
                                     Rule::tMPX_LH,
@@ -276,7 +279,7 @@ impl Feature for Mpsm {
             {
                 self.cs_high_t = Some(t);
                 let low = t - cke_t;
-                if low < TMPX_LH_MIN_PS {
+                if low < super::lit("tMPX_LH.min", TMPX_LH_MIN_PS) {
                     ctx.report(
                         Rule::tMPX_LH,
                         None,
@@ -317,7 +320,8 @@ impl Feature for Mpsm {
         }
         match cs_now {
             Some(true) => {
-                self.hold_until = Some((t, t + ctx.timings.t("tXP").ps as u64));
+                self.hold_until =
+                    Some((t, t + super::lit("tMPX_HH", ctx.timings.t("tXP").ps as u64)));
             }
             Some(false) => {
                 // Exit.

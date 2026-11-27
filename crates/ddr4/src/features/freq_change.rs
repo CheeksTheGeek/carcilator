@@ -49,7 +49,7 @@ fn tol_ps(ctx: &Ctx, p: u64) -> u64 {
 fn stale_settings(ctx: &Ctx, cfg: &Config) -> Vec<String> {
     let mut v = Vec::new();
     let mr = ctx.mr;
-    let tm = Timings::resolve(cfg);
+    let tm = Timings::resolve_checker(cfg);
     let dll_off = mr.written[1] && !mr.dll_enable();
     if !dll_off {
         if let Some(cl) = mr.cl()
@@ -228,7 +228,7 @@ impl FreqChange {
             );
         }
         // The clock must have been stable tCKSRX at the new rate (counted by the core from `stable`).
-        let tcksrx = nck_13_5(10_000, ps as i64).max(5) as u64;
+        let tcksrx = super::lit("freq.tcksrx", nck_13_5(10_000, ps as i64).max(5) as u64);
         if stable >= tcksrx {
             ctx.set_clock_period(ps, stable);
         }

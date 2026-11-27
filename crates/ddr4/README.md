@@ -103,6 +103,10 @@ arithmetic (`ps * 10^6` vs `micro * tCK`), so "at the limit passes, one ps less 
 that violates them also violates tDQSS (or tDQSH); their negative tests expect {tDSS, tDQSS} / {tDSH, tDQSS}. tRC
 binds alone only where nRC > nRAS + nRP after rounding (DDR4-1866M @ 1544 ps, DDR4-2666V @ 1185 ps, DDR4-3200W @ 780 ps
 over all bins and clocks); its CHK runs DDR4-3200W at 780 ps. Elsewhere tRC is implied by tRAS + tRP and is still checked.
+tDQSS2 (the 2 tCK write preamble, +-0.5 tCK) can never fire alone: it equals the +-tCK/2 window in which a DQS edge is
+assigned to a beat, so a waveform beyond it has a missing / extra edge (`WR(strobe)`) instead, and one at the limit already
+violates tDSS / tDSH (0.18 tCK); it has no CHK case (mutation report E3). The tDSS / tDSH limits themselves are pinned by
+the {tDQSS} result exactly at the limit and {tDQSS, tDSS|tDSH} one ps beyond (`chk_boundary.rs`).
 
 **Data consequences** (DD4/DD5): a RD whose own checks fail (state, tRCD, tWTR, tDLLK, tXSDLL, quiet windows, X address),
 or of a row opened by a violating ACT, returns X on every beat; a WR in the same situation stores X; a write burst with a
@@ -285,6 +289,13 @@ fails the generator.
 * `eval` contract stress: `every_scenario_under_eval_stress` and `chk_every_core_rule_under_eval_stress` rerun every
   scenario and the whole CHK suite with CK_t/CK_c changed in separate calls, every call repeated (idempotence
   asserted) and the outputs looped back onto DQ/DQS/DM_n as the resolved inout nets.
+* Boundary pairs found by mutation testing: `chk_boundary.rs` (core limits pinned to the ps at tCK 625/750 ps, FGR 2x/4x
+  tRFC, REF4x burst weights, later-reset tPW_RESET, tDQSS min, tCK(abs) min, tWPRE2, ...) and `f_chk_boundary.rs`
+  (VrefDQ 150 ns, ODTH8, tANPD, ODT during ZQCL, PL extensions), plus single tests in `feat_dll_freq`, `feat_gear`,
+  `feat_mpsm`, `feat_ppr`, `f_odt`, `f_wl`.
+* Mutation testing of the checker: cargo feature `mutation` (off by default; `src/mutation.rs`) offsets one named limit of
+  the device checker by +-1 nCK/ps via `DDR4_MUTATE` while `Device::timings()` stays pristine; `tools/ddr4/mutate.sh`
+  runs the suites per mutant. Result and the list of equivalent mutants: `docs/ref/ddr4/mutation-report.md`.
 * Table gates: `generated_tables_match_toml` (source TOML hashes), `generated_body_is_unmodified` (hash of the
   generated body), `generator_check_passes` (runs `gen_tables.py --check` when python3 exists); each was mutation-tested
   to fail.

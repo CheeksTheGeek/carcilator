@@ -240,6 +240,10 @@ fn classify(b: &WriteBurst, lane_masks: &[u32]) -> Sel {
 
 impl Ppr {
     fn tpgm_ps(&self, width: Width) -> u64 {
+        super::lit("tPGM", self.tpgm_ps_raw(width))
+    }
+
+    fn tpgm_ps_raw(&self, width: Width) -> u64 {
         match self.tpgm {
             Tpgm::Table102 => {
                 if width == Width::X16 {
@@ -297,7 +301,7 @@ impl Ppr {
         }
         if let Some(l) = last_ref {
             let gap = ctx.t_ps - l;
-            let min = ctx.timings.t("tREFI1").ps as u64 / 4;
+            let min = super::lit("ppr.trefi4", ctx.timings.t("tREFI1").ps as u64 / 4);
             if gap < min {
                 ctx.report(
                     Rule::ppr_seq,
@@ -324,7 +328,7 @@ impl Ppr {
                 tpgm_ok,
                 ..
             } if hard == hard_bit => {
-                let exit_need = if hard { 15_000 } else { 20_000 };
+                let exit_need = super::lit("tPGM_Exit", if hard { 15_000 } else { 20_000 });
                 let since = ctx.t_ps - pre_t;
                 let mut ok = tpgm_ok;
                 if since < exit_need {
@@ -337,7 +341,7 @@ impl Ppr {
                     );
                 }
                 let tmod = ctx.timings.t("tMOD");
-                let post = if hard { 50_000_000 } else { tmod.ps as u64 };
+                let post = super::lit("tPGMPST", if hard { 50_000_000 } else { tmod.ps as u64 });
                 self.seq = Seq::Exited {
                     until: ctx.t_ps + post,
                 };
@@ -669,7 +673,7 @@ impl Feature for Ppr {
                     };
                     if let Some(l) = last_ref {
                         let gap = ctx.t_ps - l;
-                        let min = ctx.timings.t("tREFI1").ps as u64 / 4;
+                        let min = super::lit("ppr.trefi4", ctx.timings.t("tREFI1").ps as u64 / 4);
                         if gap < min {
                             ctx.report(
                                 Rule::ppr_seq,

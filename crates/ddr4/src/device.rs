@@ -246,6 +246,9 @@ pub struct Device {
     cfg: Config,
     geo: Geometry,
     tm: Timings,
+    /// Mutation hook: the pristine timings `timings()` hands to tests while `tm` carries the mutated limit.
+    #[cfg(feature = "mutation")]
+    tm_true: Timings,
     mr: ModeRegisters,
     lat: Latency,
     mem: Memory,
@@ -322,15 +325,30 @@ pub struct Device {
     pending_mrs: Option<(u32, u32, bool, u64)>,
 }
 
+/// A literal limit of the checker; with the `mutation` feature `DDR4_MUTATE=lit:<key>:+-1` offsets it by one.
+#[inline(always)]
+fn lit(_key: &str, v: i64) -> i64 {
+    #[cfg(feature = "mutation")]
+    {
+        v + crate::mutation::lit_delta(_key)
+    }
+    #[cfg(not(feature = "mutation"))]
+    v
+}
+
 impl Device {
     pub fn new(cfg: Config) -> Device {
         let geo = cfg.geometry();
-        let tm = Timings::resolve(&cfg);
+        let tm = Timings::resolve_checker(&cfg);
+        #[cfg(feature = "mutation")]
+        let tm_true = Timings::resolve(&cfg);
         let mem = Memory::new(geo.cols(), geo.dq_bits, cfg.options.uninit);
         let lanes = vec![Lane::default(); cfg.width.dqs_pairs() as usize];
         Device {
             geo,
             tm,
+            #[cfg(feature = "mutation")]
+            tm_true,
             mr: ModeRegisters::default(),
             lat: Latency {
                 rpre: 1,
@@ -413,6 +431,9 @@ impl Device {
         &self.cfg
     }
     pub fn timings(&self) -> &Timings {
+        #[cfg(feature = "mutation")]
+        return &self.tm_true;
+        #[cfg(not(feature = "mutation"))]
         &self.tm
     }
     pub fn latency(&self) -> &Latency {
@@ -573,6 +594,8 @@ impl Device {
         what: &str,
     ) -> bool {
         let Some(from) = from else { return true };
+        #[cfg(feature = "mutation")]
+        let need = need + crate::mutation::rule_delta(rule.name());
         let have = self.cyc as i64 - from as i64;
         if have < need {
             self.report(rule, bank, format!("{what}: {have} nCK < {need} nCK"));
@@ -648,7 +671,11 @@ impl Device {
             resolve = true;
         }
         if resolve {
-            self.tm = Timings::resolve(&self.cfg);
+            self.tm = Timings::resolve_checker(&self.cfg);
+            #[cfg(feature = "mutation")]
+            {
+                self.tm_true = Timings::resolve(&self.cfg);
+            }
             changed = true;
         }
         if changed {
@@ -959,9 +986,12 @@ impl Device {
     fn release_reset(&mut self, t: u64, since_t: u64, p: &PinsIn) {
         let first = self.resets == 0;
         let need = if first {
-            self.cfg.options.reset_power_up_ps
+            lit(
+                "init.reset_power_up",
+                self.cfg.options.reset_power_up_ps as i64,
+            ) as u64
         } else {
-            self.cfg.options.reset_pulse_ps
+            lit("init.reset_pulse", self.cfg.options.reset_pulse_ps as i64) as u64
         };
         if t - since_t < need {
             self.report(
@@ -975,7 +1005,12 @@ impl Device {
         } else {
             0
         };
-        if cke_low_for < self.cfg.options.cke_low_before_reset_ps {
+        if (cke_low_for as i64)
+            < lit(
+                "init.cke_low_before_reset",
+                self.cfg.options.cke_low_before_reset_ps as i64,
+            )
+        {
             self.report(
                 Rule::init_cke_before_reset,
                 None,
@@ -1323,7 +1358,7 @@ impl Device {
 
     fn cke_first_high(&mut self, release_t: u64, f: &CaFrame) {
         let t = self.t;
-        let need = self.cfg.options.reset_to_cke_ps;
+        let need = lit("init.reset_to_cke", self.cfg.options.reset_to_cke_ps as i64) as u64;
         if t - release_t < need {
             self.report(
                 Rule::init_reset_to_cke,
@@ -1339,7 +1374,9 @@ impl Device {
         } else {
             0
         };
-        if self.stable < 5 || stable_ps < 10_000 {
+        if self.stable < lit("init.clock_cycles", 5) as u64
+            || stable_ps < lit("init.clock_ps", 10_000) as u64
+        {
             self.report(
                 Rule::init_clock,
                 None,
@@ -1388,7 +1425,7 @@ impl Device {
         } = self.rank
             && !self.dormant
         {
-            let max = 9 * self.tm.t("tREFI1").ps as u64;
+            let max = lit("tPD_max", 9 * self.tm.t("tREFI1").ps) as u64;
             if self.t - entry_t > max {
                 self.rank = Rank::PowerDown {
                     entry_t,
@@ -1427,7 +1464,7 @@ impl Device {
         }
         self.refresh.last_t = t;
         let trefi = self.tm.t("tREFI1").ps;
-        if self.refresh.balance > 9 * trefi {
+        if self.refresh.balance > lit("tREFI_postpone", 9 * trefi) {
             if !self.refresh.postpone_reported {
                 self.refresh.postpone_reported = true;
                 self.report(
@@ -1873,7 +1910,7 @@ impl Device {
         let last = same_last.max(other_last);
         if pre2
             && let Some(l) = last
-            && now - l == 5
+            && (now - l) as i64 == lit("tCCD_pre2", 5)
         {
             self.report(
                 Rule::tCCD_pre2,
@@ -2216,7 +2253,7 @@ impl Device {
         let now = self.cyc;
         // Burst limit (weights in REF4x units).
         let w = 4 / mode;
-        let win = 2 * self.tm.t("tREFI1").ps as u64;
+        let win = lit("tREFI_burst_win", 2 * self.tm.t("tREFI1").ps) as u64;
         let t = self.t;
         while self
             .refresh
@@ -2228,7 +2265,7 @@ impl Device {
         }
         self.refresh.window.push_back((t, w));
         let sum: u32 = self.refresh.window.iter().map(|x| x.1).sum();
-        if sum > 64 {
+        if sum as i64 > lit("tREFI_burst", 64) {
             self.report(
                 Rule::tREFI_burst,
                 None,
@@ -2236,7 +2273,7 @@ impl Device {
             );
         }
         let trefi = self.tm.trefi(mode).ps;
-        let floor = -8 * self.tm.t("tREFI1").ps;
+        let floor = lit("refresh_floor", -8 * self.tm.t("tREFI1").ps);
         self.refresh.balance = (self.refresh.balance - trefi).max(floor);
         // FGR on-the-fly parity (§4.9.3 conditions 2 and 4).
         let fgr = self.mr.fgr();

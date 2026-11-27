@@ -78,7 +78,7 @@ impl VrefDq {
         let t = ctx.t_ps;
         if self.training {
             if let Some(e) = self.entry_t
-                && t < e + T_VREFDQE_PS
+                && t < e + super::lit("tVREFDQE", T_VREFDQE_PS)
             {
                 ctx.report(
                     Rule::tVREFDQE,
@@ -112,7 +112,7 @@ impl VrefDq {
                 );
             }
         } else if let Some(x) = self.exit_t {
-            if t < x + T_VREFDQX_PS {
+            if t < x + super::lit("tVREFDQX", T_VREFDQX_PS) {
                 ctx.report(
                     Rule::tVREFDQX,
                     None,
@@ -157,11 +157,11 @@ impl VrefDq {
                 }
                 self.shadow = Some((self.range2, new & 0x3f));
                 self.last_set_t = Some(t);
-                self.settle_until = t + VREF_TIME_PS;
+                self.settle_until = t + super::lit("Vref_time", VREF_TIME_PS);
             }
             (true, false) => {
                 if let Some(s) = self.last_set_t
-                    && t < s + VREF_TIME_PS
+                    && t < s + super::lit("Vref_time", VREF_TIME_PS)
                 {
                     ctx.report(
                         Rule::vref_time,

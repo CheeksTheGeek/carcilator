@@ -11,7 +11,9 @@ use crate::cfg::CoreCfg;
 use crate::cfgspace::{self, bar_decode};
 use crate::ep::{data_credits, endpoint, EpMail, MgmtReq, TxKind, TxReq};
 use crate::host::{host_main, HostMail};
+use pcie4_axis::check::{AxisSample, AxisX, Checker, CheckerConfig, Sample, Sideband, SidebandX};
 use pcie4_axis::{
+    tuser_width, Alignment, Interface,
     cq_descriptor_from_tlp, descriptor_request_type, rc_descriptor_from_tlp, rq_descriptor_tag, tlp_from_cc_descriptor,
     tlp_from_rq_descriptor, AxiConfig, Beat, CcDesc, CcUnpacker, CqItem, CqPacker, RcDesc, RcErrorCode, RcItem, RcPacker,
     RequestType, RqUnpacker, Width,
@@ -51,6 +53,12 @@ pub struct Inputs {
     pub mgmt_be: u8,
     pub mgmt_debug: bool,
     pub msi_int: u32,
+    /// Unknown (X/Z) bits seen on the inputs, for the CHK-TL checker (the glue fills these).
+    pub x_cc: AxisX,
+    pub x_rq: AxisX,
+    pub x_cq_tready: bool,
+    pub x_rc_tready: bool,
+    pub x_np_req: bool,
 }
 
 /// The outputs for the next cycle.
@@ -154,6 +162,11 @@ pub struct Core {
     msi_inflight: bool,
     done: bool,
     log: Vec<String>,
+    /// CHK-TL (`+PCIE4_CHECK`): every interface and the sideband sampled each edge.
+    checker: Option<Checker>,
+    checked: usize,
+    /// What the previous tick drove (the values present at this edge).
+    last_out: Outputs,
 }
 
 fn wire(v: &[u32]) -> Vec<u32> {
@@ -239,7 +252,96 @@ impl Core {
             msi_inflight: false,
             done: false,
             log: Vec::new(),
+            checker: None,
+            checked: 0,
+            last_out: Outputs::default(),
         })
+    }
+
+    /// Turn on the CHK-TL protocol checker (PG213 rules on all four interfaces + sideband, every edge). Each violation is
+    /// printed as it happens; any violation fails the run.
+    pub fn enable_check(&mut self) -> Result<(), String> {
+        let ax = |a| AxiConfig::new(self.cfg.width, a);
+        let cc = CheckerConfig {
+            cq: ax(self.cfg.cq_align),
+            cc: ax(self.cfg.cq_align),
+            rq: ax(self.cfg.rq_align),
+            rc: ax(self.cfg.rq_align),
+            client_tags: self.cfg.client_tag,
+        };
+        self.checker = Some(Checker::with_config(cc).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+
+    /// Violations the checker found so far.
+    pub fn violations(&self) -> usize {
+        self.checker.as_ref().map_or(0, |c| c.violations().len())
+    }
+
+    /// The edge as the checker sees it: the sampled inputs and what the previous tick drove.
+    fn check_edge(&mut self, i: &Inputs) {
+        let Some(ch) = self.checker.as_mut() else { return };
+        let w = self.cfg.width;
+        let dwords = w.bits() / 64;
+        let words = |ifc| tuser_width(ifc, w).div_ceil(64);
+        let fit = |v: &[u64], n: usize| {
+            let mut x = v.to_vec();
+            x.resize(n, 0);
+            x
+        };
+        let drv = |b: &Option<Beat>, ready: bool, ifc: Interface, x: bool| match b {
+            Some(b) => {
+                let mut s = AxisSample::with_beat(b, ready);
+                s.has_x.tready = x;
+                s
+            }
+            None => {
+                let mut s = AxisSample::idle(&AxiConfig::new(w, Alignment::DwordAligned), ifc);
+                s.tready = ready;
+                s.has_x.tready = x;
+                s
+            }
+        };
+        let usr = |s: &StreamIn, ready: bool, ifc: Interface, x: AxisX| AxisSample {
+            tvalid: s.tvalid,
+            tready: ready,
+            tdata: fit(&s.tdata, dwords),
+            tkeep: s.tkeep,
+            tlast: s.tlast,
+            tuser: fit(&s.tuser, words(ifc)),
+            has_x: x,
+        };
+        let lo = &self.last_out;
+        let side = Sideband {
+            pcie_cq_np_req: i.cq_np_req,
+            pcie_cq_np_req_count: lo.cq_np_req_count,
+            pcie_rq_tag_av: lo.rq_tag_av,
+            pcie_rq_tag0: lo.rq_tag0.unwrap_or(0),
+            pcie_rq_tag_vld0: lo.rq_tag0.is_some(),
+            pcie_rq_seq_num0: lo.rq_seq0.unwrap_or(0),
+            pcie_rq_seq_num_vld0: lo.rq_seq0.is_some(),
+            cfg_max_payload: lo.max_payload,
+            cfg_max_read_req: lo.max_read_req,
+            has_x: SidebandX { np_req: i.x_np_req, ..Default::default() },
+            ..Default::default()
+        };
+        let s = Sample {
+            cq: drv(&lo.cq, i.cq_tready, Interface::Cq, i.x_cq_tready),
+            cc: usr(&i.cc, lo.cc_tready, Interface::Cc, i.x_cc),
+            rq: usr(&i.rq, lo.rq_tready, Interface::Rq, i.x_rq),
+            rc: drv(&lo.rc, i.rc_tready, Interface::Rc, i.x_rc_tready),
+            side,
+        };
+        ch.sample(&s);
+        self.report_violations();
+    }
+
+    fn report_violations(&mut self) {
+        let Some(ch) = self.checker.as_ref() else { return };
+        for v in &ch.violations()[self.checked..] {
+            self.log.push(format!("CHK-TL: violation: {v}"));
+        }
+        self.checked = ch.violations().len();
     }
 
     /// `user_clk` cycles so far.
@@ -297,7 +399,7 @@ impl Core {
         if self.done {
             return o;
         }
-        let w = self.cfg.width;
+        self.check_edge(i);
         let mut fatal: Option<String> = None;
 
         // ---- handshakes of this edge (with what the previous tick drove)
@@ -495,20 +597,32 @@ impl Core {
             o.msi_enable = mc & 1 != 0;
             o.msi_mmenable = ((mc >> 4) & 7) as u8;
         }
-        o.log = std::mem::take(&mut self.log);
-        {
+        let host_done = {
             let mut h = self.host.borrow_mut();
-            o.log.extend(h.log.drain(..));
-            if let Some(p) = h.done {
-                o.done = Some(p);
-                self.done = true;
+            let lines: Vec<String> = h.log.drain(..).collect();
+            self.log.extend(lines);
+            h.done
+        };
+        if let Some(mut p) = host_done {
+            self.done = true;
+            if let Some(ch) = self.checker.as_mut() {
+                ch.finish();
+                self.report_violations();
+                let ch = self.checker.as_ref().expect("checker");
+                self.log.push(ch.summary());
+                if !ch.violations().is_empty() {
+                    p = false;
+                    self.log.push(format!("PCIE4: FAIL (CHK-TL: {} protocol violation(s))", ch.violations().len()));
+                }
             }
+            o.done = Some(p);
         }
+        o.log = std::mem::take(&mut self.log);
         if let Some(f) = fatal {
             self.done = true;
             o.fatal = Some(f);
         }
-        let _ = w;
+        self.last_out = Outputs { log: Vec::new(), ..o.clone() };
         o
     }
 

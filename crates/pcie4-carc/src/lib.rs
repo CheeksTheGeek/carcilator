@@ -282,7 +282,11 @@ impl Foreign for Pcie4Core {
             panic!("pcie4: {}: no host program: run with +PCIE4_HOST=<name> (known: {})", init.instance, host::names().join(", "))
         });
         let width = cfg.width;
-        let core = Core::new(cfg, host).unwrap_or_else(|e| panic!("pcie4: {}: {e}", init.instance));
+        let mut core = Core::new(cfg, host).unwrap_or_else(|e| panic!("pcie4: {}: {e}", init.instance));
+        // +PCIE4_CHECK (or +PCIE4_CHECK=1): the CHK-TL protocol checker; +PCIE4_CHECK=0 turns it off
+        if init.plusarg("PCIE4_CHECK").is_some_and(|v| v != "=0") {
+            core.enable_check().unwrap_or_else(|e| panic!("pcie4: {}: CHK-TL: {e}", init.instance));
+        }
         let i = InPorts {
             sys_reset_n: idx(init, false, "sys_reset_n"),
             cq_tready: idx(init, false, "m_axis_cq_tready"),
@@ -374,6 +378,14 @@ impl Foreign for Pcie4Core {
             tlast: io.input_u64(p.tlast) & 1 != 0,
             tuser: planes(io, p.tuser),
         };
+        let sx = |io: &Io<'_>, p: &StreamPorts| pcie4_axis::check::AxisX {
+            tvalid: io.input_has_x(p.tvalid),
+            tready: false,
+            tdata: io.input_has_x(p.tdata),
+            tkeep: io.input_has_x(p.tkeep),
+            tlast: io.input_has_x(p.tlast),
+            tuser: io.input_has_x(p.tuser),
+        };
         let inp = Inputs {
             sys_reset_n: io.input_u64(i.sys_reset_n) & 1 != 0,
             cq_tready: io.input_u64(i.cq_tready) & 1 != 0,
@@ -388,6 +400,11 @@ impl Foreign for Pcie4Core {
             mgmt_be: (io.input_u64(i.mgmt_be) & 0xf) as u8,
             mgmt_debug: io.input_u64(i.mgmt_debug) & 1 != 0,
             msi_int: io.input_u64(i.msi_int) as u32,
+            x_cc: sx(io, &i.cc),
+            x_rq: sx(io, &i.rq),
+            x_cq_tready: io.input_has_x(i.cq_tready),
+            x_rc_tready: io.input_has_x(i.rc_tready),
+            x_np_req: io.input_has_x(i.cq_np_req),
         };
         let out = self.core.tick(&inp);
         self.drive(io, &out);

@@ -95,6 +95,7 @@ fn run_ex(width: Width, link_width: u32, jitter: bool, corrupt: bool) -> bool {
     let cfg = CoreCfg { width, link_width, ..Default::default() };
     let mut core = Core::new(cfg, "pio_smoke").unwrap();
     core.tx_depth = 1;
+    core.enable_check().unwrap();
     let mut app = PioApp::new(width, Alignment::DwordAligned);
     app.corrupt = corrupt;
     let words = width.bits() / 64;

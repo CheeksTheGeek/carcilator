@@ -846,3 +846,24 @@ fn valid_in_reset_on_every_channel() {
         assert!(ck.violations.iter().any(|v| v.rule == Rule::ValidAfterResetEdge && v.chan == Some(chan)));
     }
 }
+
+/// B-2 is an AXI4/AXI5 rule (IHI0022 H A3.3.1: the write response also depends on the address handshake from AXI4 on).
+/// An AXI3 subordinate may respond once the last write-data beat has been taken, before AW: the checker must not flag it.
+#[test]
+fn axi3_early_write_response_is_legal() {
+    let r = rq(1, 0x100, 0, 3, INCR);
+    // AXI3: B before AW is legal
+    let mut t = Tb::new(Cfg::axi3(8));
+    let b = t.wbeats(&r).remove(0);
+    t.w(&b);
+    t.b(1, OKAY);
+    t.aw(&r);
+    assert!(!t.ck.fired(Rule::BBeforeAw), "AXI3 early BVALID was flagged as B-2");
+    // the same trace on AXI4 is a B-2 violation
+    let mut t = Tb::new(a4());
+    let b = t.wbeats(&r).remove(0);
+    t.w(&b);
+    t.b(1, OKAY);
+    t.aw(&r);
+    assert!(t.ck.fired(Rule::BBeforeAw), "AXI4 early BVALID was not flagged as B-2");
+}

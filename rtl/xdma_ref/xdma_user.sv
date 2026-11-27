@@ -119,7 +119,7 @@ module xdma_user_mm #(parameter DW = 128, parameter AW = 18) (
   end
 endmodule
 
-module xdma_user_st #(parameter DW = 128, parameter DEPTH = 256) (
+module xdma_user_st #(parameter DW = 128, parameter DEPTH = 8192) (
   input  wire          clk, input wire rstn,
   input  wire [DW-1:0] h2c_tdata, input wire h2c_tlast, input wire h2c_tvalid, output wire h2c_tready, input wire [DW/8-1:0] h2c_tkeep,
   output wire [DW-1:0] c2h_tdata, output wire c2h_tlast, output wire c2h_tvalid, input wire c2h_tready, output wire [DW/8-1:0] c2h_tkeep

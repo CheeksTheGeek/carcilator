@@ -70,6 +70,9 @@ pub struct GearDown {
     /// DLL-requiring commands wait until this cycle (sync pulse + tDLLK, after a self refresh exit).
     dll_ready: Option<u64>,
     srx_flow_sync: bool,
+    /// Self refresh entry at cycle `c`: the 1/4-rate command (CS_n low for two clocks) still finishes, the DRAM
+    /// is back in 1N from cycle `c + 2` on.
+    one_n_at: Option<u64>,
 }
 
 impl Default for GearDown {
@@ -85,6 +88,7 @@ impl Default for GearDown {
             pending: Vec::new(),
             dll_ready: None,
             srx_flow_sync: false,
+            one_n_at: None,
         }
     }
 }
@@ -157,13 +161,15 @@ impl GearDown {
     fn odd_settings(ctx: &Ctx) -> Vec<String> {
         let mut v = Vec::new();
         let mr = ctx.mr;
-        let cl = mr.cl();
+        // Registers not written yet (initialization writes MR3 first) have no setting to check.
+        let w = mr.written;
+        let cl = if w[0] { mr.cl() } else { None };
         if let Some(cl) = cl
             && cl % 2 != 0
         {
             v.push(format!("CL {cl} is odd"));
         }
-        if let Some((wr, rtp)) = mr.wr_rtp() {
+        if let Some((wr, rtp)) = mr.wr_rtp().filter(|_| w[0]) {
             if wr % 2 != 0 {
                 v.push(format!("WR {wr} is odd"));
             }
@@ -171,20 +177,20 @@ impl GearDown {
                 v.push(format!("RTP {rtp} is odd"));
             }
         }
-        if mr.al() == Al::ClMinus1 {
+        if w[1] && mr.al() == Al::ClMinus1 {
             v.push("AL = CL-1 (only 0 or CL-2 are allowed)".into());
         }
-        if let Some(cwl) = mr.cwl()
+        if let Some(cwl) = mr.cwl().filter(|_| w[2])
             && cwl % 2 != 0
         {
             v.push(format!("CWL {cwl} is odd"));
         }
-        if let Some(cal) = mr.cal()
+        if let Some(cal) = mr.cal().filter(|_| w[4])
             && cal % 2 != 0
         {
             v.push(format!("CAL {cal} is odd"));
         }
-        if let Some(pl) = mr.pl()
+        if let Some(pl) = mr.pl().filter(|_| w[5])
             && pl % 2 != 0
         {
             v.push(format!("CA parity latency {pl} is odd"));
@@ -221,6 +227,12 @@ impl Feature for GearDown {
         }
         if self.check_static_ca {
             self.static_checks(ctx, c);
+        }
+        if let Some(at) = self.one_n_at
+            && c >= at
+        {
+            self.one_n_at = None;
+            self.mode = Mode::OneN;
         }
         // First CKE high after reset opens the initialization window.
         let cke = frame.cke.level();
@@ -296,8 +308,12 @@ impl Feature for GearDown {
         let c = ctx.cycle;
         match cmd {
             Command::Sre => {
-                // Self refresh resets the DRAM to 1N (§4.18).
-                self.mode = Mode::OneN;
+                // Self refresh resets the DRAM to 1N (§4.18), after the second clock of the 1/4-rate SRE command.
+                if let Mode::TwoN { .. } = self.mode {
+                    self.one_n_at = Some(c + 2);
+                } else {
+                    self.mode = Mode::OneN;
+                }
                 self.window = None;
                 self.dll_ready = None;
                 self.srx_flow_sync = false;
@@ -352,8 +368,8 @@ impl Feature for GearDown {
         let c = ctx.cycle;
         let was = (old >> 3) & 1 == 1;
         let now = (new >> 3) & 1 == 1;
-        if mr == 3 && !was && now {
-            // The gear-down MRS.
+        if mr == 3 && now && matches!(self.mode, Mode::OneN) {
+            // The gear-down MRS (the register bit may still hold 1 from before a self refresh reset the DRAM to 1N).
             let g = ctx.cfg.bin_grade();
             if g < Grade::G2666 {
                 ctx.report(
@@ -438,7 +454,7 @@ impl Feature for GearDown {
             self.pending.push(c);
             return;
         }
-        if mr == 3 && was && !now {
+        if mr == 3 && was && !now && !matches!(self.mode, Mode::OneN) {
             ctx.report(
                 Rule::geardown_mr,
                 Some("MRS"),
@@ -494,5 +510,6 @@ impl Feature for GearDown {
         self.pending.clear();
         self.dll_ready = None;
         self.srx_flow_sync = false;
+        self.one_n_at = None;
     }
 }

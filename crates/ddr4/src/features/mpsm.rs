@@ -42,7 +42,7 @@ enum State {
 #[derive(Clone, Debug)]
 pub struct Mpsm {
     /// Keep the array through MPSM (default false: no data retention is guaranteed, §4.29.1).
-    pub retain_data: bool,
+    retain_data: bool,
     state: State,
     /// Rising edges since the entry MRS (clock validity for tCKMPE).
     edges_since_entry: u64,
@@ -84,6 +84,12 @@ fn period_good(ctx: &Ctx, period: u64) -> bool {
 }
 
 impl Mpsm {
+    /// Keep the array through MPSM instead of losing it (no retention is guaranteed by the specification).
+    pub fn retaining(mut self, keep: bool) -> Self {
+        self.retain_data = keep;
+        self
+    }
+
     /// The clock restarted: reset the stability count.
     fn note_edge(&mut self, ctx: &Ctx) -> bool {
         let t = ctx.t_ps;
@@ -232,7 +238,7 @@ impl Feature for Mpsm {
                         }
                         // tMPX_LH(max) = tXMP(actual) - 10 ns: CS_n must have gone high that long before this
                         // first valid command.
-                        if let Some(h) = self.cs_high_t {
+                        if let Some(h) = self.cs_high_t.take() {
                             let low = h.saturating_sub(cke_t);
                             let limit = (el as u64).saturating_sub(TMPX_LH_MAX_SLACK_PS);
                             if low > limit {
@@ -244,7 +250,9 @@ impl Feature for Mpsm {
                                 );
                             }
                         }
-                        self.state = State::Normal;
+                        if el >= txmpdll {
+                            self.state = State::Normal;
+                        }
                         FrameAction::Decode
                     }
                 }

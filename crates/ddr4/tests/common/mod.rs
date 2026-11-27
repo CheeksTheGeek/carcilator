@@ -116,6 +116,8 @@ pub struct Harness {
     pub next_rise: u64,
     /// (period, high time) of the next clock (CK(abs) tests).
     pub shape_override: Option<(u64, u64)>,
+    /// CAL tests: CS_n is forced high on every command edge (the CS_n pulse was given `CAL` clocks earlier).
+    pub cs_high: bool,
 }
 
 /// Initialization knobs for the INIT CHK tests (defaults = the §3.3.1 sequence).
@@ -226,6 +228,7 @@ impl Harness {
             hold_override: None,
             next_rise: tck,
             shape_override: None,
+            cs_high: false,
         }
     }
 
@@ -438,6 +441,9 @@ impl Harness {
         let hold = self.hold_override.take();
         let mut p = self.pins;
         self.encode(c, &mut p);
+        if self.cs_high {
+            p.cs_n = Bits::known(1);
+        }
         f(&mut p);
         let cke = self.cke;
         let changed = p.cs_n != self.pins.cs_n

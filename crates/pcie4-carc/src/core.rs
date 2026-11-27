@@ -7,7 +7,7 @@
 //! FC-by-consumption mode, their lanes exchanged here each symbol clock exactly as `pcievhost-scenarios` `bin/b2b.rs` wires
 //! them, `ratio` symbol clocks per `user_clk` (TL3). The AXI side moves at most one beat per interface per tick.
 
-use crate::cfg::{gen_of_ts_rate, symbol_ratio_at, CoreCfg, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4};
+use crate::cfg::{gen_of_ts_rate, symbol_ratio_at, CoreCfg, STRADDLE_CC, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4, STRADDLE_RQ};
 use crate::cfgspace::{self, bar_decode};
 use crate::ep::{data_credits, endpoint, endpoint_fast, is_cfg0, EpMail, MgmtReq, TxKind, TxReq};
 use crate::fast::{cost, Dir, FastCfg, FastLink};
@@ -265,8 +265,8 @@ pub struct Core {
     checked: usize,
     /// CQ and RC beats that transferred the ends of two or more TLPs (straddle coverage).
     pub multi_end_beats: [u64; 2],
-    /// CC and RQ beats that carried the ends of two TLPs (output straddle coverage: the application packed two TLPs in a beat).
-    pub out_multi_end_beats: [u64; 2],
+    /// CC and RQ beats with two TLP starts (`is_sop` = 11: output straddle coverage, the application packed two TLPs into a beat).
+    pub out_multi_start_beats: [u64; 2],
     /// What the previous tick drove (the values present at this edge).
     last_out: Outputs,
     /// Ticks since the host program ended (the run ends once its last TLPs have been delivered).
@@ -434,7 +434,7 @@ impl Core {
             checker: None,
             checked: 0,
             multi_end_beats: [0; 2],
-            out_multi_end_beats: [0; 2],
+            out_multi_start_beats: [0; 2],
             last_out: Outputs::default(),
             drain: 0,
         })
@@ -800,9 +800,12 @@ impl Core {
         }
         if self.cc_tready && i.cc.tvalid {
             let b = Beat { tdata: i.cc.tdata.clone(), tkeep: i.cc.tkeep, tlast: i.cc.tlast, tuser: i.cc.tuser.clone() };
+            // (512 bits: CC tuser `is_sop` is bits 1:0, thermometer coded: bit 1 = a second TLP starts in this beat)
+            if self.cfg.width == Width::W512 && self.cfg.straddle & STRADDLE_CC != 0 {
+                self.out_multi_start_beats[0] += u64::from(b.tuser[0] >> 1 & 1);
+            }
             match self.cc_unpacker.push_all(&b) {
                 Ok(items) => {
-                    self.out_multi_end_beats[0] += u64::from(items.len() >= 2);
                     for item in items {
                         if let Err(e) = self.cc_complete(item) {
                             fatal.get_or_insert(e);
@@ -817,9 +820,12 @@ impl Core {
         }
         if self.rq_tready && i.rq.tvalid {
             let b = Beat { tdata: i.rq.tdata.clone(), tkeep: i.rq.tkeep, tlast: i.rq.tlast, tuser: i.rq.tuser.clone() };
+            // (512 bits: RQ tuser `is_sop` is bits 21:20)
+            if self.cfg.width == Width::W512 && self.cfg.straddle & STRADDLE_RQ != 0 {
+                self.out_multi_start_beats[1] += u64::from(b.tuser[0] >> 21 & 1);
+            }
             match self.rq_unpacker.push_all(&b) {
                 Ok(items) => {
-                    self.out_multi_end_beats[1] += u64::from(items.len() >= 2);
                     for item in items {
                         if let Err(e) = self.rq_complete(item) {
                             fatal.get_or_insert(e);
@@ -1110,11 +1116,12 @@ impl Core {
                 self.log.push(format!("PCIE4: INTx Disable gated {} line change(s)", self.intx_gated));
             }
             if self.cfg.straddle != 0 {
-                // straddle coverage, one line: beats that ended two or more TLPs on each interface (CQ/RC are the core's, CC/RQ the
-                // application's: `tools/pcie4/run_all.sh` requires CC/RQ > 0 for configurations whose CC / RQ straddle is enabled)
+                // straddle coverage, one line: beats the core sent that ended two or more TLPs (CQ, RC) and beats the application sent
+                // that started two TLPs (CC, RQ): `tools/pcie4/run_all.sh` requires CC / RQ > 0 for configurations whose CC / RQ
+                // straddle is enabled and exercised
                 self.log.push(format!(
-                    "PCIE4: straddle coverage: beats with two or more TLP ends CQ {} RC {} CC {} RQ {}",
-                    self.multi_end_beats[0], self.multi_end_beats[1], self.out_multi_end_beats[0], self.out_multi_end_beats[1]
+                    "PCIE4: straddle coverage: CQ/RC beats with two or more TLP ends {} {}; CC/RQ beats with two TLP starts CC {} RQ {}",
+                    self.multi_end_beats[0], self.multi_end_beats[1], self.out_multi_start_beats[0], self.out_multi_start_beats[1]
                 ));
             }
             if let Some(ch) = self.checker.as_mut() {

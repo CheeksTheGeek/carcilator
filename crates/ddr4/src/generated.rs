@@ -9,7 +9,7 @@ pub const SOURCE_HASHES: &[(&str, u64)] = &[
     ("timing.toml", 0xc358e8d15291e176),
     ("speed_bins.toml", 0xc185abb8828f9412),
     ("commands.toml", 0xfc96496c94fcc179),
-    ("mode_registers.toml", 0x2ce2ba02ecacc140),
+    ("mode_registers.toml", 0x3575e861b0f49d71),
 ];
 
 /// FNV-1a 64 of everything after the BODY marker line (checked by `generated_body_is_unmodified`).

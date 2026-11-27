@@ -45,6 +45,7 @@ CORE_OUTPUTS = [
     'cfg_max_read_req', 'cfg_function_status', 'cfg_ltssm_state', 'cfg_rcb_status', 'cfg_bus_number',
     'cfg_mgmt_read_data', 'cfg_mgmt_read_write_done',
     'cfg_interrupt_msi_enable', 'cfg_interrupt_msi_mmenable', 'cfg_interrupt_msi_sent', 'cfg_interrupt_msi_fail',
+    'cfg_interrupt_sent', 'cfg_flr_in_process',
 ]
 # Inputs the core reads.
 CORE_INPUTS = [
@@ -54,7 +55,25 @@ CORE_INPUTS = [
     'pcie_cq_np_req',
     'cfg_mgmt_addr', 'cfg_mgmt_write', 'cfg_mgmt_write_data', 'cfg_mgmt_byte_enable', 'cfg_mgmt_read',
     'cfg_mgmt_debug_access', 'cfg_interrupt_msi_int',
+    'cfg_interrupt_int', 'cfg_flr_done', 'cfg_dsn',
 ]
+# The MSI-X external-table interface (PG213 section 5.6). The Vivado-generated port table has no MSI-X ports (it was generated with
+# MSI-X off), so the shell adds this group, in this order after the table's 137 ports, only when pf0_msix_enabled is true.
+MSIX_ROWS = [
+    ('cfg_interrupt_msix_enable', 'output', 4), ('cfg_interrupt_msix_mask', 'output', 4),
+    ('cfg_interrupt_msix_vf_enable', 'output', 252), ('cfg_interrupt_msix_vf_mask', 'output', 252),
+    ('cfg_interrupt_msix_address', 'input', 64), ('cfg_interrupt_msix_data', 'input', 32),
+    ('cfg_interrupt_msix_int', 'input', 1), ('cfg_interrupt_msix_vec_pending', 'input', 2),
+    ('cfg_interrupt_msix_vec_pending_status', 'output', 1),
+]
+MSIX_CORE_OUTPUTS = ['cfg_interrupt_msix_enable', 'cfg_interrupt_msix_mask']
+MSIX_CORE_INPUTS = ['cfg_interrupt_msix_address', 'cfg_interrupt_msix_data', 'cfg_interrupt_msix_int']
+MSIX_TIED = {
+    'cfg_interrupt_msix_vf_enable': 'no SR-IOV',
+    'cfg_interrupt_msix_vf_mask': 'no SR-IOV',
+    'cfg_interrupt_msix_vec_pending_status': 'the table and PBA are in the application (external interface): no pending bit in the core',
+}
+MSIX_UNREAD = {'cfg_interrupt_msix_vec_pending': 'the table and PBA are in the application (external interface)'}
 # Outputs generated in the shell's own SV.
 SV_OUTPUTS = {
     'user_clk': 'free-running at axisten_freq',
@@ -96,9 +115,7 @@ TIED = {
     'cfg_fc_cplh': 'flow-control status not modelled',
     'cfg_fc_cpld': 'flow-control status not modelled',
     'cfg_power_state_change_interrupt': 'power management not modelled',
-    'cfg_flr_in_process': 'FLR not modelled',
     'cfg_vf_flr_in_process': 'no SR-IOV',
-    'cfg_interrupt_sent': 'legacy INTx not modelled',
     'cfg_interrupt_msi_mask_update': 'MSI per-vector masking is not offered',
     'cfg_interrupt_msi_data': 'MSI per-vector masking is not offered: the mask register reads 0',
     'cfg_hot_reset_out': 'hot reset not modelled',
@@ -108,11 +125,11 @@ UNREAD = {
     'pci_exp_rxn': 'the link is inside the core', 'pci_exp_rxp': 'the link is inside the core',
     'sys_clk': 'user_clk is generated from axisten_freq', 'sys_clk_gt': 'no GT model',
     'cfg_msg_transmit': 'transmit-message interface not modelled', 'cfg_msg_transmit_type': '-',
-    'cfg_msg_transmit_data': '-', 'cfg_fc_sel': 'flow-control status not modelled', 'cfg_dsn': 'no DSN capability',
+    'cfg_msg_transmit_data': '-', 'cfg_fc_sel': 'flow-control status not modelled',
     'cfg_power_state_change_ack': 'power management not modelled', 'cfg_err_cor_in': 'AER not modelled',
-    'cfg_err_uncor_in': 'AER not modelled', 'cfg_flr_done': 'FLR not modelled', 'cfg_vf_flr_func_num': 'no SR-IOV',
+    'cfg_err_uncor_in': 'AER not modelled', 'cfg_vf_flr_func_num': 'no SR-IOV',
     'cfg_vf_flr_done': 'no SR-IOV', 'cfg_link_training_enable': 'the link always trains',
-    'cfg_interrupt_int': 'legacy INTx not modelled', 'cfg_interrupt_pending': 'legacy INTx not modelled',
+    'cfg_interrupt_pending': 'the Status register interrupt bit is not modelled',
     'cfg_interrupt_msi_select': 'no per-vector mask to select',
     'cfg_interrupt_msi_pending_status': 'no per-vector pending bits',
     'cfg_interrupt_msi_pending_status_data_enable': '-', 'cfg_interrupt_msi_pending_status_function_num': '-',
@@ -202,8 +219,8 @@ def config(c):
                 straddle |= b
     if w == 256 and truthy(c.get('AXISTEN_IF_RC_STRADDLE', 'false')):
         straddle |= 8
-    if truthy(c.get('pf0_msix_enabled', 'false')):
-        errs.append('pf0_msix_enabled: MSI-X is not modelled yet')
+    msix = truthy(c.get('pf0_msix_enabled', 'false'))
+    bir = lambda k: int(re.sub(r'\D', '', str(c.get(k, '0'))) or 0)
     al = lambda k: 1 if 'address' in str(c.get(k, 'DWORD_Aligned')).lower() else 0
     if 'PF0_CLASS_CODE' in c:
         cls = hexv(c['PF0_CLASS_CODE'], 0x058000)
@@ -221,6 +238,14 @@ def config(c):
         'CLASS_CODE': cls, 'REVISION_ID': hexv(c.get('PF0_REVISION_ID'), 0),
         'MSI_ENABLE': 1 if truthy(c.get('pf0_msi_enabled', 'true')) else 0,
         'MSI_MMC': int(mmc).bit_length() - 1 if mmc.isdigit() else 0,
+        # MSI-X (names as the IP's): PF0_MSIX_CAP_TABLE_SIZE is the capability's Table Size field (vectors - 1, hex);
+        # BIR is the BAR index (BAR_0 or 0), the offsets are hex byte offsets (8-byte aligned)
+        'MSIX_ENABLE': 1 if msix else 0,
+        'MSIX_TABLE_SIZE': hexv(c.get('PF0_MSIX_CAP_TABLE_SIZE'), 0) + 1,
+        'MSIX_TABLE_BIR': bir('PF0_MSIX_CAP_TABLE_BIR'), 'MSIX_TABLE_OFFSET': hexv(c.get('PF0_MSIX_CAP_TABLE_OFFSET'), 0),
+        'MSIX_PBA_BIR': bir('PF0_MSIX_CAP_PBA_BIR'), 'MSIX_PBA_OFFSET': hexv(c.get('PF0_MSIX_CAP_PBA_OFFSET'), 0),
+        'INTX_PIN': {'INTA': 1, 'INTB': 2, 'INTC': 3, 'INTD': 4}.get(str(c.get('PF0_INTERRUPT_PIN', 'NONE')).upper(), 0),
+        'DSN_ENABLE': 1 if truthy(c.get('pf0_dsn_cap_enable', 'false')) else 0,
         'MAX_PAYLOAD_CAP': {128: 0, 256: 1, 512: 2, 1024: 3}.get(mps, 3),
         'EXT_TAG': 1 if truthy(c.get('extended_tag_field', 'true')) else 0,
     }
@@ -247,14 +272,22 @@ def generate(cfg_path, out_path, table=TABLE):
             print(f'gen_shell: {cfg_path}: {e}', file=sys.stderr)
         raise SystemExit(2)
     rows = port_table(table)
+    msix = bool(p['MSIX_ENABLE'])
+    CORE_OUT, CORE_IN, TIED_, UNREAD_ = list(CORE_OUTPUTS), list(CORE_INPUTS), dict(TIED), dict(UNREAD)
+    if msix:
+        rows = rows + [(n, d, {k: wd for k in WIDTHS}) for n, d, wd in MSIX_ROWS]
+        CORE_OUT += MSIX_CORE_OUTPUTS
+        CORE_IN += MSIX_CORE_INPUTS
+        TIED_.update(MSIX_TIED)
+        UNREAD_.update(MSIX_UNREAD)
     width = {n: (lw if n.startswith('pci_exp_') else ws[w]) for n, _, ws in rows}
     dirs = {n: d for n, d, _ in rows}
     # every port is accounted for exactly once
     for n, d, _ in rows:
-        sets = [n in CORE_OUTPUTS, n in SV_OUTPUTS, n in TIED] if d == 'output' else [n in CORE_INPUTS, n in UNREAD, n in SV_INPUTS]
+        sets = [n in CORE_OUT, n in SV_OUTPUTS, n in TIED_] if d == 'output' else [n in CORE_IN, n in UNREAD_, n in SV_INPUTS]
         if sum(sets) != 1:
             raise SystemExit(f'gen_shell: port {n} ({d}) is {"unaccounted for" if sum(sets) == 0 else "claimed twice"}')
-    for n in CORE_OUTPUTS + CORE_INPUTS + list(TIED) + list(UNREAD) + list(SV_OUTPUTS) + list(SV_INPUTS):
+    for n in CORE_OUT + CORE_IN + list(TIED_) + list(UNREAD_) + list(SV_OUTPUTS) + list(SV_INPUTS):
         if n not in dirs:
             raise SystemExit(f'gen_shell: {n} is not a port of the table')
     L = []
@@ -274,17 +307,17 @@ def generate(cfg_path, out_path, table=TABLE):
     L.append('// block) linked to a root-complex engine running the host program chosen with +PCIE4_HOST=<name>.')
     L.append('//')
     L.append('// Outputs tied to their PG213 reset value (0):')
-    for n in [r[0] for r in rows if r[0] in TIED]:
-        L.append(f'//   {n:<34} {TIED[n]}')
+    for n in [r[0] for r in rows if r[0] in TIED_]:
+        L.append(f'//   {n:<34} {TIED_[n]}')
     L.append('// Inputs not read:')
-    for n in [r[0] for r in rows if r[0] in UNREAD]:
-        L.append(f'//   {n:<46} {UNREAD[n]}')
+    for n in [r[0] for r in rows if r[0] in UNREAD_]:
+        L.append(f'//   {n:<46} {UNREAD_[n]}')
     L.append('')
     L.append('`timescale 1ps/1ps')
     L.append('')
     core_ports = [('input', 'user_clk', 1), ('input', 'sys_reset_n', 1)]
-    core_ports += [('input', n, width[n]) for n in CORE_INPUTS]
-    core_ports += [('output', n, width[n]) for n in CORE_OUTPUTS]
+    core_ports += [('input', n, width[n]) for n in CORE_IN]
+    core_ports += [('output', n, width[n]) for n in CORE_OUT]
     L.append('(* carc_foreign = "pcie4_carc::Pcie4Core", carc_clock = "user_clk" *)')
     L.append(f'module {name}_core')
     L.append('#(')
@@ -319,7 +352,7 @@ def generate(cfg_path, out_path, table=TABLE):
         L.append(f'    .{n}({n})' + (',' if k + 1 < len(core_ports) else ''))
     L.append('  );')
     L.append('')
-    for n in [r[0] for r in rows if r[0] in TIED]:
+    for n in [r[0] for r in rows if r[0] in TIED_]:
         L.append(f'  assign {n} = {width[n]}\'d0;')
     L.append('endmodule')
     with open(out_path, 'w') as f:

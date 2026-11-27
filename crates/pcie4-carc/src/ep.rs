@@ -21,8 +21,10 @@ pub enum TxKind {
     Cc,
     /// A request from RQ with its `seq_num` (posted requests only: PG213 4.4 echoes posted requests).
     Rq { seq: Option<u8> },
-    /// An MSI memory write (`cfg_interrupt_msi_int`).
+    /// An MSI or MSI-X memory write (`cfg_interrupt_msi_int`, `cfg_interrupt_msix_int`).
     Msi,
+    /// An Assert_INTx / Deassert_INTx message (`cfg_interrupt_int`).
+    Intx,
 }
 
 /// A TLP for the engine to send.
@@ -73,6 +75,15 @@ pub struct EpMail {
     pub tx_credit: [TxCredit; 3],
     /// Engine symbol clocks since reset (the program's view).
     pub clocks: u64,
+    /// Function-level reset: the core sets this when the FLR sequence ends (`cfg_flr_done`); the program writes the seeded
+    /// configuration space (values and masks) back and counts it in `reseeded`.
+    pub reseed: bool,
+    pub reseeded: u64,
+    /// `cfg_dsn` as the application drives it; `dsn_dirty` asks the program to write the DSN capability's data words.
+    pub dsn: u64,
+    pub dsn_dirty: bool,
+    /// Symbol clocks during which the program was inside `send_raw_tlp` (a TLP being transmitted); set by the program.
+    pub sending: bool,
     /// Non-posted credits of the TLPs the TL callback delivered (header, data), cumulative.
     np_delivered: (u32, u32),
 }
@@ -101,7 +112,7 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
     let i2 = irq.clone();
     port.register_irq(Box::new(move |v| i2.set(i2.get() | (v & 4))));
     e.pcie_seed(1);
-    cfgspace::seed(&mut e, &cfg);
+    cfgspace::seed(&mut e, &cfg, 0);
     e.configure_pcie(CONFIG_TL_PASSTHROUGH, 1);
     e.configure_pcie(CONFIG_TL_FC_BY_CONSUMPTION, 1);
     loop {
@@ -121,18 +132,32 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
         if port.stopped() {
             return;
         }
-        service(&mut e, &mail, &mut cfg_returned);
+        service(&mut e, &mail, &mut cfg_returned, &cfg);
         let next = mail.borrow_mut().tx.pop_front();
         if let Some(t) = next {
+            mail.borrow_mut().sending = true;
             e.send_raw_tlp(&t.hdr, &t.payload, false, false).await;
-            mail.borrow_mut().tx_done.push_back(t.kind);
-            service(&mut e, &mail, &mut cfg_returned);
+            let mut mb = mail.borrow_mut();
+            mb.sending = false;
+            mb.tx_done.push_back(t.kind);
+            drop(mb);
+            service(&mut e, &mail, &mut cfg_returned, &cfg);
         }
     }
 }
 
-fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, u32)) {
+fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, u32), cfg: &CoreCfg) {
     let mut mb = mail.borrow_mut();
+    if std::mem::take(&mut mb.reseed) {
+        cfgspace::seed(e, cfg, mb.dsn);
+        mb.reseeded += 1;
+        mb.dsn_dirty = false;
+    }
+    if std::mem::take(&mut mb.dsn_dirty) && cfg.dsn_enabled {
+        for (o, v) in cfgspace::dsn_words(mb.dsn) {
+            e.write_config_space(o, v);
+        }
+    }
     let np = FC_NONPOST as usize;
     let rx_h = e.flwcntl.rx_hdr_credits[0][np];
     let rx_d = e.flwcntl.rx_data_credits[0][np];

@@ -18,6 +18,9 @@ Files: `pcie4_ref_ep.sv` (module `pcie4_ref_ep` and its sub-modules `ep_rx_deser
 | `CQ_STRADDLE` | 0 | 1: the CQ input is a straddled stream (512 bits only, up to 2 TLPs per beat, `tlast`/`tkeep` ignored); set from `AXISTEN_IF_EXT_512_CQ_STRADDLE` |
 | `RC_STRADDLE` | 0 | 1: the RC input is a straddled stream (256 bits: 2 TLPs, 512 bits: up to 4); ignored at 64/128; set from `AXISTEN_IF_RC_STRADDLE` (256) / `AXISTEN_IF_EXT_512_RC_STRADDLE` (512) |
 | `RC_4TLP` | 0 | RC 512 four-TLP mode (`AXISTEN_IF_EXT_512_RC_4TLP_STRADDLE`). The decoder takes the start/end counts from `is_sop`/`is_eop` in either mode (STRADDLE.md S15), so the parameter changes no logic; it is accepted so the shell's generator can pass the option through |
+| `MSIX_NV` | 1 | MSI-X table entries mirrored from BAR0 writes (the shell's table size; at most 256). The gen_tb generator passes `PF0_MSIX_CAP_TABLE_SIZE` + 1 |
+| `MSIX_TBL_OFF` | `'hE000` | byte offset of the MSI-X table in BAR0 (the shell's `PF0_MSIX_CAP_TABLE_OFFSET`; the testbench generator passes it) |
+| `DSN` | `64'h0123_4567_89AB_CDEF` | driven on `cfg_dsn` (the shell seeds the Device Serial Number capability from it) |
 | `USE_SEQ_NUM` | 0 | 1: after the last write-back TLP wait for the matching `pcie_rq_seq_num*` echo before raising the MSI (PG213 3.6). Default 0 because a model that never drives the echo would hang the DMA. With 0 the MSI may overtake the last write-back MWr inside the block (PG213 3.6 ordering hazard); the testbench exercises the 1 path (config `64:0:1:1` etc.) |
 
 ## Ports
@@ -27,8 +30,10 @@ Every CQ/CC/RQ/RC port of the block at width `AXI_W` (including the 4-bit `s_axi
 `pcie_rq_tag_av`, `pcie_tfc_nph_av`, `pcie_tfc_npd_av`, `pcie_cq_np_req` (driven `2'b11`: no selective backpressure),
 `pcie_cq_np_req_count`, `cfg_max_payload`, `cfg_max_read_req`, and the MSI group `cfg_interrupt_msi_{enable,mmenable,mask_update,data,
 select,int,pending_status,pending_status_data_enable,pending_status_function_num,sent,fail,attr,tph_present,tph_type,tph_st_tag,
-function_number}`. Everything else of the 137-port set (serial lanes, `cfg_mgmt_*`, `cfg_fc_*`, legacy INTx, MSI-X, power, FLR, ...) is
-not part of this application; a wrapper ties them off. Inputs read but not used: `user_lnk_up`, `pcie_rq_tag*`, `pcie_rq_tag_av`,
+function_number}`, the legacy interrupt (`cfg_interrupt_int`, `_pending`, `_sent`), MSI-X (`cfg_interrupt_msix_{enable,mask,address,
+data,int}`, external table), function-level reset (`cfg_flr_in_process`, `cfg_flr_done`) and `cfg_dsn`. Everything else of the
+137-port set (serial lanes, `cfg_mgmt_*`, `cfg_fc_*`, power, ...) is not part of this application; a wrapper ties them off. The
+MSI-X ports exist on the shell only when the IP has MSI-X enabled; the testbench generator ties them off otherwise. Inputs read but not used: `user_lnk_up`, `pcie_rq_tag*`, `pcie_rq_tag_av`,
 `pcie_tfc_*_av`, `pcie_cq_np_req_count`, `cfg_interrupt_msi_{enable,mmenable,mask_update,data}`.
 `user_reset` (active high) synchronously resets every register; RAM and the TX packet buffer are zeroed by `initial`
 (allowed for memories), so no X can propagate from reset.
@@ -47,6 +52,8 @@ touch the RAM beneath; PIO accesses at `0xF040..0xFFFF` are plain RAM. The DMA e
 | 0xF008 | LEN | RW | bytes, non-zero multiple of 4 |
 | 0xF00C | DST_OFFSET | RW | byte offset in BAR0 RAM, dword aligned, DST_OFFSET+LEN <= 0x10000 |
 | 0xF010 | CTRL | W | bit 0 = GO (self-clearing; ignored while BUSY; clears DONE/ERROR/MSI_FAIL/EC) |
+| 0xF018 | IRQ_CTRL | RW | what a completion raises: bit0 = MSI-X (vector in bits[15:8]), bit1 = INTx (INTA); both 0 = MSI vector 0 (reset value). Written only while not BUSY |
+| 0xF01C | IRQ_STATUS | RO / W1C | bit0 = interrupt pending: set with DONE when the completion raises its interrupt, cleared by writing 1 or by GO. With INTx selected it is the level of `cfg_interrupt_int[0]` |
 | 0xF014 | STATUS | RO / W1C | bit0 DONE, bit1 ERROR, bit2 BUSY, bit3 MSI_FAIL, bits[7:4] first error code (RC error code, `0x6` invalid tag, `0xD` bad configuration, `0xE` short or long completion, `0xF` poisoned/discontinue/excess data). Writing 1 to bit0/1/3 clears DONE/ERROR(+EC)/MSI_FAIL |
 
 SRC/LEN/DST writes are ignored while BUSY. Misaligned/zero LEN or an out-of-range destination sets ERROR (code 0xD) and goes straight
@@ -61,8 +68,24 @@ RAM at the tag's running pointer; the "Request Completed" bit frees the tag. Any
 discontinued completion, invalid tag, excess data, or short data at "Request Completed" sets ERROR and stops issuing new reads;
 outstanding reads are drained, the write-back is skipped. (3) write-back phase: the same RAM bytes are written to `SRC+LEN` as memory
 writes on RQ, split at `cfg_max_payload` and 4 KiB boundaries (sequence numbers = chunk index mod 64 in the RQ tuser); (4)
-DONE is set and one MSI is raised: `cfg_interrupt_msi_int[0]` is pulsed for one cycle, then `sent` or `fail` is awaited (up to 16
-tries; on exhaustion MSI_FAIL is set). BUSY clears after `sent`. DONE precedes the MSI TLP so a host that wakes on the interrupt sees it.
+DONE is set and one interrupt is raised, by IRQ_CTRL: MSI (`cfg_interrupt_msi_int[0]` pulsed for one cycle), MSI-X (the entry of the
+selected vector is read from the table mirror, `cfg_interrupt_msix_address/data` driven and `cfg_interrupt_msix_int` pulsed; skipped with
+MSI_FAIL set when MSI-X is disabled, the function mask is set, the vector's mask bit (entry control bit 0) is set or the vector is
+outside the table), or INTx (`cfg_interrupt_int[0]` held high until IRQ_STATUS is cleared; BUSY clears at once). For MSI and MSI-X
+`sent` or `fail` is awaited (up to 16 tries; on exhaustion MSI_FAIL is set); BUSY clears after `sent`. DONE precedes the interrupt so a
+host that wakes on it sees it.
+
+### MSI-X table
+
+The host writes the table through BAR0 (the PIO path writes the RAM); the endpoint also mirrors the writes to the table
+(`MSIX_TBL_OFF`, `MSIX_NV` entries of 16 bytes: address low/high, data, vector control) in a register array and raises MSI-X from the
+mirror. The PBA (`PF0_MSIX_CAP_PBA_OFFSET`, 0xF800 in the samples) is not modelled in the RTL. Behind QEMU the guest's table is
+QEMU's own; the vfio-user bridge's root complex writes the table the endpoint uses (`host::MSIX_ADDR`, `MSIX_DATA | vector`).
+
+### Function-level reset
+
+While `cfg_flr_in_process[0]` is high every register and state machine of the endpoint is held in reset (the RAM and the MSI-X
+mirror, being memory, keep their contents); `cfg_flr_done[0]` pulses once per FLR, 8 cycles after the reset starts.
 
 ## PIO target
 
@@ -101,7 +124,7 @@ tries; on exhaustion MSI_FAIL is set). BUSY clears after `sent`. DONE precedes t
 | 256 | 88/33/62/75 | yes | yes | fully tested |
 | 512 | 183/81/137/161 | yes, straddle on or off | no (PG213 128-bit sub-beat rule not implemented; `ALIGN` is forced to Dword) | tested Dword-aligned |
 
-Not supported at any width: multi-function/VF, atomics, MSI-X, INTx, ECRC, TPH.
+Not supported at any width: multi-function/VF, atomics, ECRC, TPH, the MSI-X PBA, per-vector MSI masking.
 
 ### Straddle
 
@@ -135,7 +158,7 @@ Marked `// GAP:` in the source where applicable.
 7. 512-bit CC/RQ `is_sop`, `is_eop`, pointers: only the single-TLP-per-packet encodings are driven (`is_sop=01` on the first beat, `is_eop=01` and the last-dword offset on the last beat); CC/RQ straddle is not implemented (see Straddle).
 8. CC/RQ output straddle and 128-bit address-aligned mode at 512 are not implemented. (CQ and RC input straddle are.) A discontinued straddled CQ TLP is flagged but, as in GAP 3, not rolled back.
 9. Core-managed tag mode (`pcie_rq_tag*`) is not used; the design needs the IP configured with client tags. Extended tags (> 32 tags) are not used.
-10. `cfg_function_status` (bus master enable), `cfg_rcb_status`, MSI enable/mask are not consulted: the DMA does not check Bus Master Enable and the MSI is raised even if `cfg_interrupt_msi_enable[0]` is low (a model that fails the MSI is retried up to 16 times).
+10. `cfg_function_status` (bus master enable), `cfg_rcb_status`, MSI enable/mask are not consulted (MSI-X enable and function mask are): the DMA does not check Bus Master Enable and the MSI is raised even if `cfg_interrupt_msi_enable[0]` is low (a model that fails the MSI is retried up to 16 times).
 11. No completion timeout: a read whose completion never arrives and never produces an RC timeout descriptor (error code `1001`) hangs the DMA (BUSY stays set).
 12. `s_axis_cc_tready` / `s_axis_rq_tready` are 4 bits wide in the generated ports; PG213 says all four are equal, so they are AND-reduced.
 

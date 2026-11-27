@@ -4,7 +4,7 @@
 use crate::host::Host;
 
 /// Every program name.
-pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "vfio_user"];
+pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user"];
 
 /// Run program `name` on `h`.
 pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
@@ -13,6 +13,7 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "dma_e2e" => dma_e2e(h).await,
         "rq_echo" => rq_echo(h).await,
         "enum_only" => enum_only(h).await,
+        "irq_check" => irq_check(h).await,
         "vfio_user" => crate::vfio::run(h).await,
         _ => Err(format!("no host program '{name}' (known: {})", NAMES.join(", "))),
     }
@@ -157,5 +158,54 @@ async fn pio_smoke(h: &mut Host) -> Result<(), String> {
     h.check(bad == 0, &format!("full-BAR readback: {bad} byte(s) differ from the shadow"));
     let compared = bytes + shadow.iter().filter(|s| s.is_some()).count() as u64;
     h.print(&format!("PCIE4: pio_smoke: {transfers} write/read transfers, {compared} bytes compared"));
+    Ok(())
+}
+
+/// MSI-X, INTx, the extended configuration space and the function-level reset against the application model of
+/// `tests/irq_rust.rs`: read the DSN capability at 0x100, enable MSI-X and wait for the message the application writes
+/// (`MSIX_ADDR + 0x10`, `MSIX_DATA | 7`), wait for its Assert and Deassert_INTx, then reset the function (Device Control bit 15)
+/// and check the writable configuration words went back to their seeded values and the DSN capability was re-applied; `restore`
+/// then puts the BARs and the host's programming back.
+async fn irq_check(h: &mut Host) -> Result<(), String> {
+    use crate::host::{MSIX_ADDR, MSIX_DATA};
+    let en = h.enumerate().await?;
+    let (mx, n, bir, off) = en.msix.ok_or("the endpoint has no MSI-X capability")?;
+    let pc = en.pcie_cap.ok_or("the endpoint has no PCI Express capability")?;
+    h.check(n == 4 && bir == 0 && off == 0xe000, &format!("MSI-X capability: {n} vectors, BAR{bir} + {off:#x}"));
+    let ext = [h.cfg_read(0x100).await?, h.cfg_read(0x104).await?, h.cfg_read(0x108).await?, h.cfg_read(0x10c).await?];
+    h.check(ext == [0x0001_0003, 0x5566_7788, 0x1122_3344, 0], &format!("extended config 0x100.. = {ext:08x?}"));
+    h.cfg_write(0x13c, 0xffff_ffff, 0xf).await?;
+    let rw = h.cfg_read(0x13c).await?;
+    h.check(rw == 0, &format!("extended config space is read-only: {rw:#x}"));
+    // MSI-X enable (message control bit 15, the upper half of the DW)
+    h.cfg_write(mx, 0x8000 << 16, 0xc).await?;
+    let (addr, data) = (MSIX_ADDR + 0x10, MSIX_DATA | 7);
+    h.wait_until("the application's MSI-X message", move |h| h.host_mem_read(addr, 4) == data.to_le_bytes()).await?;
+    h.wait_until("Assert and Deassert_INTx", |h| h.intx_log.len() >= 2).await?;
+    h.check(h.intx_log == [(true, 0), (false, 0)], &format!("INTx messages {:?}", h.intx_log));
+    // function-level reset
+    h.cfg_write(0x0c, 0x10, 0x1).await?; // cache line size: writable
+    let v = h.cfg_read(0x0c).await?;
+    h.check(v & 0xff == 0x10, &format!("cache line size {v:#x}"));
+    let n0 = h.flr_count();
+    h.cfg_write(pc + 8, 1 << 15, 0b0010).await?;
+    h.wait_flr(n0).await?;
+    let (cls, cmd, bar0, mc, devctl) = (
+        h.cfg_read(0x0c).await?,
+        h.cfg_read(0x04).await?,
+        h.cfg_read(0x10).await?,
+        h.cfg_read(mx).await?,
+        h.cfg_read(pc + 8).await?,
+    );
+    h.check(cls & 0xff == 0, &format!("cache line size after the FLR: {cls:#x}"));
+    h.check(cmd & 7 == 0, &format!("command register after the FLR: {cmd:#x}"));
+    h.check(bar0 & !0xf == 0, &format!("BAR0 after the FLR: {bar0:#x}"));
+    h.check(mc >> 31 == 0, &format!("MSI-X enable after the FLR: {mc:#x}"));
+    h.check(devctl >> 15 & 1 == 0 && devctl & 0xffff == 0x2810, &format!("Device Control after the FLR: {devctl:#x}"));
+    let dsn = [h.cfg_read(0x104).await?, h.cfg_read(0x108).await?];
+    h.check(dsn == [0x5566_7788, 0x1122_3344], &format!("DSN after the FLR: {dsn:08x?}"));
+    h.restore().await?;
+    let (bar0, cmd) = (h.cfg_read(0x10).await?, h.cfg_read(0x04).await?);
+    h.check(bar0 & !0xf == 0x8000_0000 && cmd & 6 == 6, &format!("restore: BAR0 {bar0:#x}, command {cmd:#x}"));
     Ok(())
 }

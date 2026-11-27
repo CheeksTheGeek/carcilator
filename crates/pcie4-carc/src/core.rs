@@ -53,6 +53,16 @@ pub struct Inputs {
     pub mgmt_be: u8,
     pub mgmt_debug: bool,
     pub msi_int: u32,
+    /// `cfg_interrupt_int` (legacy INTA..INTD levels).
+    pub intx_int: u8,
+    /// `cfg_interrupt_msix_int` with the address and data it latches on its 0 -> 1 transition.
+    pub msix_int: bool,
+    pub msix_addr: u64,
+    pub msix_data: u32,
+    /// `cfg_flr_done` (bit 0: PF0).
+    pub flr_done: u8,
+    /// `cfg_dsn`.
+    pub dsn: u64,
     /// Unknown (X/Z) bits seen on the inputs, for the CHK-TL checker (the glue fills these).
     pub x_cc: AxisX,
     pub x_rq: AxisX,
@@ -89,6 +99,11 @@ pub struct Outputs {
     pub msi_mmenable: u8,
     pub msi_sent: bool,
     pub msi_fail: bool,
+    pub intx_sent: bool,
+    pub msix_enable: bool,
+    pub msix_mask: bool,
+    /// `cfg_flr_in_process` bit 0.
+    pub flr_in_process: bool,
     /// Lines to print (host program output, core diagnostics).
     pub log: Vec<String>,
     /// The host program ended: `Some(pass)`.
@@ -111,6 +126,19 @@ struct Outst {
     /// Bytes requested.
     total: u32,
 }
+
+/// An interrupt request waiting for the transmit path (one in flight at a time, in request order).
+#[derive(Clone, Copy, Debug)]
+enum Irq {
+    Msi(u32),
+    Msix { addr: u64, data: u32 },
+    Intx { assert: bool, pin: u8 },
+}
+
+/// Consecutive quiet `user_clk` cycles (nothing open anywhere in the core, the engines' mailboxes or the host) before the core
+/// reports the system quiescent: the time a TLP that was just handed to a lane needs to reach the receiving engine's callback
+/// (one symbol clock of lane latency plus the framing; a few `user_clk` cycles at every supported ratio).
+pub const QUIET_TICKS: u32 = 8;
 
 /// TX queue depth (complete TLPs waiting for the endpoint engine) above which CC/RQ `tready` drops.
 pub const TX_DEPTH: usize = 4;
@@ -157,8 +185,24 @@ pub struct Core {
     mgmt_busy: bool,
     mgmt_holdoff: bool,
     msi_prev: u32,
-    msi_pending: VecDeque<u32>,
-    msi_inflight: bool,
+    intx_prev: u8,
+    msix_prev: bool,
+    irq_q: VecDeque<Irq>,
+    irq_inflight: bool,
+    /// FLR sequence of PF0: `flr_active` from the Device Control write until the engine has restored the configuration
+    /// space after `cfg_flr_done`; `flr_restoring` is the endpoint's `reseeded` count when the restore was requested.
+    flr_active: bool,
+    flr_restoring: Option<u64>,
+    dsn_prev: Option<u64>,
+    /// Consecutive quiet cycles (see [`QUIET_TICKS`]).
+    quiet_ticks: u32,
+    /// The vfio-user bridge of the `vfio_user` host program (bound at construction).
+    vfio: Option<Rc<RefCell<crate::vfio::Bridge>>>,
+    /// Idle cycles left in the current burst before the next sleeping poll.
+    idle_run: u32,
+    /// Test aid (`+PCIE4_VFIO_HOLD_LINK`): `sys_reset` stays asserted inside the core until the vfio-user client has sent its
+    /// first config or BAR access, so the realize-time traffic is guaranteed to arrive while the link is down.
+    pub hold_link: bool,
     done: bool,
     log: Vec<String>,
     /// CHK-TL (`+PCIE4_CHECK`): every interface and the sideband sampled each edge.
@@ -221,6 +265,14 @@ impl Core {
         }
         let ep = Rc::new(RefCell::new(EpMail::default()));
         let hm = Rc::new(RefCell::new(HostMail::default()));
+        let vfio = if host == "vfio_user" {
+            let path = crate::host::vfio_sock().ok_or("the vfio_user program needs +PCIE4_VFIO_SOCK=<socket path>")?;
+            let b = Rc::new(RefCell::new(crate::vfio::Bridge::new(&path, &cfg)?));
+            hm.borrow_mut().vfio = Some(b.clone());
+            Some(b)
+        } else {
+            None
+        };
         let lw = cfg.link_width;
         let params = |node| Params { node, link_width: lw, endpoint: node, disable_scrambling: 0, disable_8b10b: 0 };
         let (h2, name) = (hm.clone(), host.to_string());
@@ -265,8 +317,17 @@ impl Core {
             mgmt_busy: false,
             mgmt_holdoff: false,
             msi_prev: 0,
-            msi_pending: VecDeque::new(),
-            msi_inflight: false,
+            intx_prev: 0,
+            msix_prev: false,
+            irq_q: VecDeque::new(),
+            irq_inflight: false,
+            flr_active: false,
+            flr_restoring: None,
+            dsn_prev: None,
+            quiet_ticks: 0,
+            vfio,
+            idle_run: 0,
+            hold_link: false,
             done: false,
             log: Vec::new(),
             checker: None,
@@ -423,6 +484,9 @@ impl Core {
         }
         self.check_edge(i);
         let mut fatal: Option<String> = None;
+        if let Some(e) = self.pump_vfio() {
+            fatal.get_or_insert(e);
+        }
 
         // ---- handshakes of this edge (with what the previous tick drove)
         if !self.cq_cur.is_empty() && i.cq_tready {
@@ -477,13 +541,32 @@ impl Core {
                 debug: i.mgmt_debug,
             });
         }
-        // MSI: each 0 -> 1 bit of cfg_interrupt_msi_int is one request
+        // interrupts: each 0 -> 1 bit of cfg_interrupt_msi_int is one MSI request, a 0 -> 1 transition of
+        // cfg_interrupt_msix_int one MSI-X request (address and data latched then), every change of a cfg_interrupt_int bit one
+        // Assert_INTx / Deassert_INTx message
         let rise = i.msi_int & !self.msi_prev;
         self.msi_prev = i.msi_int;
         for v in 0..32 {
             if rise >> v & 1 != 0 {
-                self.msi_pending.push_back(v);
+                self.irq_q.push_back(Irq::Msi(v));
             }
+        }
+        if i.msix_int && !self.msix_prev {
+            self.irq_q.push_back(Irq::Msix { addr: i.msix_addr, data: i.msix_data });
+        }
+        self.msix_prev = i.msix_int;
+        let chg = (i.intx_int ^ self.intx_prev) & 0xf;
+        for pin in 0..4u8 {
+            if chg >> pin & 1 != 0 {
+                self.irq_q.push_back(Irq::Intx { assert: i.intx_int >> pin & 1 != 0, pin });
+            }
+        }
+        self.intx_prev = i.intx_int;
+        if self.dsn_prev != Some(i.dsn) {
+            self.dsn_prev = Some(i.dsn);
+            let mut ep = self.ep.borrow_mut();
+            ep.dsn = i.dsn;
+            ep.dsn_dirty = true;
         }
 
         // ---- the link: ratio symbol clocks
@@ -491,8 +574,9 @@ impl Core {
         self.acc += n;
         let steps = self.acc / d;
         self.acc %= d;
+        let held = self.hold_link && self.vfio.as_ref().is_some_and(|b| !b.borrow().seen_access());
         for _ in 0..steps {
-            if let Some(e) = self.step_link(i.sys_reset_n) {
+            if let Some(e) = self.step_link(i.sys_reset_n && !held) {
                 fatal.get_or_insert(e);
                 break;
             }
@@ -511,8 +595,12 @@ impl Core {
             match k {
                 TxKind::Rq { seq } => self.seq_reports.extend(seq),
                 TxKind::Msi => {
-                    self.msi_inflight = false;
+                    self.irq_inflight = false;
                     o.msi_sent = true;
+                }
+                TxKind::Intx => {
+                    self.irq_inflight = false;
+                    o.intx_sent = true;
                 }
                 TxKind::Cc => {}
             }
@@ -522,18 +610,50 @@ impl Core {
             self.mgmt_busy = false;
             self.mgmt_holdoff = true;
         }
-        if !self.msi_inflight && !o.msi_sent {
-            if let Some(v) = self.msi_pending.pop_front() {
-                match self.msi_tlp(v) {
+        if !self.irq_inflight && !o.msi_sent && !o.intx_sent {
+            if let Some(q) = self.irq_q.pop_front() {
+                let t = match q {
+                    Irq::Msi(v) => self.msi_tlp(v),
+                    Irq::Msix { addr, data } => self.msix_tlp(addr, data),
+                    Irq::Intx { assert, pin } => Some(self.intx_tlp(assert, pin)),
+                };
+                match t {
                     Some(t) => {
                         self.ep.borrow_mut().tx.push_back(t);
-                        self.msi_inflight = true;
+                        self.irq_inflight = true;
                     }
                     None => o.msi_fail = true,
                 }
             }
         }
         let devctl = self.cfg_word(cfgspace::DEV_CTL);
+        // function-level reset (PG213 `cfg_flr_in_process` / `cfg_flr_done`): Device Control bit 15 written 1 starts it; the
+        // application resets its function and pulses `cfg_flr_done`; the engine then writes the seeded configuration space
+        // back (which also clears the bit) and the in-process output falls
+        if !self.flr_active && lnk_up && devctl & cfgspace::DEVCTL_FLR != 0 {
+            self.flr_active = true;
+            self.flr_restoring = None;
+            self.irq_q.clear();
+            self.host.borrow_mut().flr_active = true;
+        }
+        if self.flr_active {
+            match self.flr_restoring {
+                None if i.flr_done & 1 != 0 => {
+                    let mut ep = self.ep.borrow_mut();
+                    ep.reseed = true;
+                    self.flr_restoring = Some(ep.reseeded);
+                }
+                Some(n) if self.ep.borrow().reseeded > n => {
+                    self.flr_active = false;
+                    self.flr_restoring = None;
+                    let mut h = self.host.borrow_mut();
+                    h.flr_active = false;
+                    h.flr_count += 1;
+                }
+                _ => {}
+            }
+        }
+        o.flr_in_process = self.flr_active;
         if !self.ext_tags_added && devctl >> 8 & 1 != 0 {
             self.ext_tags_added = true;
             self.free_tags.extend(32..=255u8);
@@ -626,6 +746,11 @@ impl Core {
             o.msi_enable = mc & 1 != 0;
             o.msi_mmenable = ((mc >> 4) & 7) as u8;
         }
+        if self.cfg.msix_enabled {
+            let mc = self.cfg_word(cfgspace::MSIX_CAP) >> 16;
+            o.msix_enable = mc >> 15 & 1 != 0;
+            o.msix_mask = mc >> 14 & 1 != 0;
+        }
         let host_done = {
             let mut h = self.host.borrow_mut();
             let lines: Vec<String> = h.log.drain(..).collect();
@@ -655,6 +780,8 @@ impl Core {
             }
             o.done = Some(p);
         }
+        let quiet = self.is_quiet(i, &o);
+        self.quiet_ticks = if quiet { self.quiet_ticks.saturating_add(1) } else { 0 };
         o.log = std::mem::take(&mut self.log);
         if let Some(f) = fatal {
             self.done = true;
@@ -850,6 +977,65 @@ impl Core {
         Ok(())
     }
 
+    /// Nothing is open anywhere: no TLP queued, in transmission or awaiting its completion in either engine, the core's queues
+    /// or the application's interfaces, and the bridge (if any) has no request open. See [`QUIET_TICKS`].
+    fn is_quiet(&self, i: &Inputs, o: &Outputs) -> bool {
+        let ep = self.ep.borrow();
+        let hm = self.host.borrow();
+        let bridge_idle = self.vfio.as_ref().is_none_or(|b| b.borrow().is_idle());
+        self.cq_p.is_empty()
+            && self.cq_np.is_empty()
+            && self.cq_cur.is_empty()
+            && self.rc_q.is_empty()
+            && self.rc_cur.is_empty()
+            && self.outstanding.is_empty()
+            && self.irq_q.is_empty()
+            && !self.irq_inflight
+            && !self.flr_active
+            && !self.cc_mid
+            && !self.rq_mid
+            && !self.mgmt_busy
+            && !i.cc.tvalid
+            && !i.rq.tvalid
+            && o.cq.is_none()
+            && o.rc.is_none()
+            && ep.tx.is_empty()
+            && ep.rx.is_empty()
+            && ep.tx_done.is_empty()
+            && ep.consume.is_empty()
+            && ep.mgmt.is_none()
+            && !ep.sending
+            && hm.rx.is_empty()
+            && !hm.sending
+            && bridge_idle
+    }
+
+    /// Serve the vfio-user socket from the clock edge. While anything is open the poll never waits (every
+    /// [`vfio::POLL_EVERY`] cycles); once [`QUIET_TICKS`] quiet cycles have passed it sleeps in `poll` for up to a millisecond,
+    /// so a guest that is thinking costs no CPU, and wakes the moment the client sends something. Simulated time is never
+    /// frozen: after each sleep [`vfio::IDLE_BURST`] cycles run, so an application's internal activity (a timer, a state
+    /// machine that shows nothing on a port) still completes.
+    fn pump_vfio(&mut self) -> Option<String> {
+        let b = self.vfio.clone()?;
+        let held = self.hold_link && !b.borrow().seen_access();
+        let sleep = held || (self.quiet_ticks >= QUIET_TICKS && b.borrow().ready());
+        let wait = if sleep {
+            if self.idle_run > 0 {
+                self.idle_run -= 1;
+                return None;
+            }
+            self.idle_run = crate::vfio::IDLE_BURST;
+            std::time::Duration::from_millis(1)
+        } else {
+            self.idle_run = 0;
+            if self.cycle % crate::vfio::POLL_EVERY != 0 {
+                return None;
+            }
+            std::time::Duration::ZERO
+        };
+        b.borrow_mut().poll(wait).err()
+    }
+
     /// The MSI memory write for vector `v`, from the MSI capability the host programmed; `None` if MSI is disabled or the
     /// vector is not enabled (`cfg_interrupt_msi_fail`).
     fn msi_tlp(&self, v: u32) -> Option<TxReq> {
@@ -868,5 +1054,25 @@ impl Core {
         let dw1 = u32::from(self.cpl_id()) << 16 | 0xf;
         let hdr = if hi != 0 { vec![0x6000_0001, dw1, hi, lo] } else { vec![0x4000_0001, dw1, lo] };
         Some(TxReq { hdr, payload: vec![data.swap_bytes()], kind: TxKind::Msi })
+    }
+
+    /// The MSI-X memory write the application asked for (`cfg_interrupt_msix_*`: the table is in its memory); `None` if MSI-X
+    /// is disabled (`cfg_interrupt_msi_fail`).
+    fn msix_tlp(&self, addr: u64, data: u32) -> Option<TxReq> {
+        if !self.cfg.msix_enabled || self.cfg_word(cfgspace::MSIX_CAP) >> 31 == 0 {
+            return None;
+        }
+        let dw1 = u32::from(self.cpl_id()) << 16 | 0xf;
+        let (hi, lo) = ((addr >> 32) as u32, addr as u32 & !3);
+        let hdr = if hi != 0 { vec![0x6000_0001, dw1, hi, lo] } else { vec![0x4000_0001, dw1, lo] };
+        Some(TxReq { hdr, payload: vec![data.swap_bytes()], kind: TxKind::Msi })
+    }
+
+    /// Assert_INTx (message code 0x20 + pin) or Deassert_INTx (0x24 + pin): a "local, terminate at receiver" message
+    /// (Fmt 001, Type 10100) from the endpoint.
+    fn intx_tlp(&self, assert: bool, pin: u8) -> TxReq {
+        let code = u32::from(if assert { 0x20 } else { 0x24 } + pin);
+        let hdr = vec![0x3400_0000, u32::from(self.cpl_id()) << 16 | code, 0, 0];
+        TxReq { hdr, payload: vec![], kind: TxKind::Intx }
     }
 }

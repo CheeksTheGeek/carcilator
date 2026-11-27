@@ -86,7 +86,10 @@ module tb_pcie4_ref_ep;
     .cfg_interrupt_msi_pending_status(), .cfg_interrupt_msi_pending_status_data_enable(),
     .cfg_interrupt_msi_pending_status_function_num(), .cfg_interrupt_msi_sent(msi_sent),
     .cfg_interrupt_msi_fail(msi_fail), .cfg_interrupt_msi_attr(), .cfg_interrupt_msi_tph_present(),
-    .cfg_interrupt_msi_tph_type(), .cfg_interrupt_msi_tph_st_tag(), .cfg_interrupt_msi_function_number()
+    .cfg_interrupt_msi_tph_type(), .cfg_interrupt_msi_tph_st_tag(), .cfg_interrupt_msi_function_number(),
+    .cfg_interrupt_int(), .cfg_interrupt_pending(), .cfg_interrupt_sent(1'b0), .cfg_flr_in_process(4'h0), .cfg_flr_done(),
+    .cfg_interrupt_msix_enable(4'h0), .cfg_interrupt_msix_mask(4'h0), .cfg_interrupt_msix_address(),
+    .cfg_interrupt_msix_data(), .cfg_interrupt_msix_int(), .cfg_dsn()
   );
 
   // ---------------- bookkeeping ----------------

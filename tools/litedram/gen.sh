@@ -16,3 +16,6 @@ n=$(grep -c "main_por_count = 32'd[0-9]*;" "$V")
 [ "$n" = 1 ] || { echo "por_count reset constant not found exactly once ($n)"; exit 1; }
 sed -i "s/main_por_count = 32'd[0-9]*;/main_por_count = 32'd${POR_CYCLES:-64};/" "$V"
 echo "patched POR to ${POR_CYCLES:-64} input-clock cycles"
+# Documented post-generation patch 2 (F6): shadow the outputs of every `always @(*)` so a refresher/multiplexer
+# handshake cannot ping-pong through intra-process glitches (zero-delay loop at the first refresh).
+python3 "$(dirname "$(readlink -f "$0")")/fix_comb_glitch.py" "$V"

@@ -589,6 +589,26 @@ fn hppr_wra_ref_rules_and_wr_case_forbids_refresh() {
     assert!(h.rules().contains(&Rule::ppr_seq), "{}", h.fmt_viol());
 }
 
+/// sPPR: the PRE must come WL + 4 tCK + tWR after the WR (the soft tPGM), exactly at the limit and one clock early.
+#[test]
+fn sppr_tpgm_is_wl_plus_4_plus_twr() {
+    for bad in [false, true] {
+        let mut h = ppr_harness(ppr_default());
+        let twr = h.dev.timings().t("tWR").nck;
+        run(
+            &mut h,
+            &Flow {
+                tpgm_cycles: Some(twr - bad as i64),
+                ..Flow::soft()
+            },
+        );
+        h.des(8);
+        // One clock early the core's tWR is violated as well.
+        assert_eq!(h.rules().contains(&Rule::tPGM), bad, "{}", h.fmt_viol());
+        assert_eq!(h.rules().is_empty(), !bad, "{}", h.fmt_viol());
+    }
+}
+
 /// tPGM_Exit (15 ns hPPR / 20 ns sPPR) and tPGMPST (50 us hPPR / tMOD sPPR) to the picosecond. At 625 ps they are
 /// whole numbers of clocks (24 / 32 and 80000 / 24), so the positive sits exactly on the limit and the negative moves
 /// the last clock edge by one ps.
@@ -655,7 +675,7 @@ fn ppr_exit_and_post_limits_to_the_ps() {
 /// REFs in the hPPR WRA case are at least tREFI/4 apart (1.95 us = exactly 2600 clocks at 750 ps).
 #[test]
 fn hppr_refs_are_trefi_over_4_apart() {
-    for bad in [false, true] {
+    for (bad, via_pre) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut h = ppr_harness(ppr_default());
         let tm = h.dev.timings().clone();
         let tmod = tm.t("tMOD").nck as u64;
@@ -678,6 +698,11 @@ fn hppr_refs_are_trefi_over_4_apart() {
         h.until((w as i64 + need) as u64);
         let r = h.tick(Cmd::Ref { bg0: false });
         assert_eq!(tm.t("tREFI1").ps as u64 / 4, 2600 * TCK as u64);
+        if via_pre {
+            // The second REF after the explicit PRE of the sequence is checked by the PRE state.
+            h.until(r + tm.t("tRFC1(min)").nck as u64);
+            h.tick(Cmd::Pre { bg: 0, ba: 0 });
+        }
         until_shaved(&mut h, r + 2600, bad as u64);
         h.tick(Cmd::Ref { bg0: false });
         h.des(4);

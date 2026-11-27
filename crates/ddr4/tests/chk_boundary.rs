@@ -348,3 +348,123 @@ fn core_boundary_pairs_under_eval_stress() {
     run(&cases());
     set_stress(false);
 }
+
+/// tDSS and tDSH are shadowed by tDQSS (README, Shadowed rules): a whole-burst shift that puts the falling edge exactly
+/// on their limit already violates tDQSS (0.32 tCK against 0.27 tCK), so the exact result there is {tDQSS}; one ps
+/// further the rule itself joins. This pins both limits from both sides.
+#[test]
+fn tdss_and_tdsh_limits_under_the_tdqss_shadow() {
+    for dss in [true, false] {
+        for more in [false, true] {
+            let mut h = ready_at(&d(), "DDR4-2400R", 833);
+            h.tick(act0());
+            let trcd = h.dev.timings().core.trcd.nck;
+            h.des(trcd as u64);
+            let tck = h.tck as i64;
+            let name = if dss { "tDSS" } else { "tDSH" };
+            let m = h.dev.timings().frac(name).0.unwrap();
+            let base = tck / 2 - frac_ceil(m, tck);
+            let s = if dss {
+                base + (tck - 2 * (tck / 2)) + more as i64
+            } else {
+                -base - more as i64
+            };
+            h.write(
+                wr(0, 0),
+                &[1, 2, 3, 4, 5, 6, 7, 8],
+                &WriteOpts {
+                    shift_all: s,
+                    ..WriteOpts::default()
+                },
+            );
+            h.des(30);
+            let rule = if dss { Rule::tDSS } else { Rule::tDSH };
+            let want: BTreeSet<Rule> = if more {
+                [Rule::tDQSS, rule].into_iter().collect()
+            } else {
+                [Rule::tDQSS].into_iter().collect()
+            };
+            assert_eq!(h.rules(), want, "{name} more {more}: {}", h.fmt_viol());
+        }
+    }
+}
+
+/// The DQS high / low pulse minimums of a write burst (`chk.rs` pins only the maxima of tDQSH / tDQSL; the minima were
+/// reached only through write leveling).
+#[test]
+fn write_dqs_pulse_minimums() {
+    for high in [true, false] {
+        for bad in [false, true] {
+            let mut h = ready_at(&d(), "DDR4-2400R", 833);
+            h.tick(act0());
+            let trcd = h.dev.timings().core.trcd.nck;
+            h.des(trcd as u64);
+            let tck = h.tck as i64;
+            let name = if high { "tDQSH" } else { "tDQSL" };
+            let m = h.dev.timings().frac(name).0.unwrap();
+            let width = frac_ceil(m, tck) - bad as i64;
+            let (from, nominal) = if high {
+                (1, tck / 2)
+            } else {
+                (2, tck - tck / 2)
+            };
+            h.write(
+                wr(0, 0),
+                &[1, 2, 3, 4, 5, 6, 7, 8],
+                &WriteOpts {
+                    shift_from: Some((from, width - nominal)),
+                    ..WriteOpts::default()
+                },
+            );
+            h.des(30);
+            let want: BTreeSet<Rule> = if bad {
+                [if high { Rule::tDQSH } else { Rule::tDQSL }]
+                    .into_iter()
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            assert_eq!(h.rules(), want, "{name} bad {bad}: {}", h.fmt_viol());
+        }
+    }
+}
+
+/// INIT: the initialization completes exactly tZQinit after the ZQCL: the clock before it the device is still in the
+/// initialization state, at the limit it is idle.
+#[test]
+fn initialization_completes_tzqinit_after_the_zqcl() {
+    for bad in [false, true] {
+        let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-2400R");
+        let z = h.init_with(
+            &d(),
+            &InitKnobs {
+                stop_at_zqcl: true,
+                ..InitKnobs::default()
+            },
+        );
+        let t = nck(&h, "tZQinit");
+        h.until(z + t - bad as u64);
+        h.tick(Cmd::Des);
+        let idle = h.dev.rank_state() == ddr4::RankState::Idle;
+        assert_eq!(idle, !bad, "{:?}", h.dev.rank_state());
+    }
+}
+
+/// PDE before tXSDLL after SRX is reported as tXSDLL ("CKE high for the whole tXSDLL").
+#[test]
+fn power_down_entry_waits_txsdll_after_srx() {
+    for bad in [false, true] {
+        let mut h = ready_at(&d(), "DDR4-2400R", 833);
+        h.cke = false;
+        let e = h.tick(Cmd::Ref { bg0: false });
+        h.until(e + nck(&h, "tCKESR") + 2);
+        h.cke = true;
+        let x = h.tick(Cmd::Des);
+        h.at_cycle(x + nck(&h, "tXS"), Cmd::Ref { bg0: false });
+        h.until(x + nck(&h, "tXSDLL") - bad as u64);
+        h.cke = false;
+        h.tick(Cmd::Des);
+        h.des(4);
+        assert_eq!(h.rules().contains(&Rule::tXSDLL), bad, "{}", h.fmt_viol());
+    }
+}

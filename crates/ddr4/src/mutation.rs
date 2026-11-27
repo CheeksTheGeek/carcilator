@@ -31,9 +31,15 @@ pub struct Spec {
 impl Spec {
     /// Does a lookup at `loc` see the mutated row?
     pub fn caller_ok(&self, loc: &std::panic::Location<'_>) -> bool {
-        self.caller
-            .as_ref()
-            .is_none_or(|c| format!("{}:{}", loc.file(), loc.line()).contains(c.as_str()))
+        self.caller.as_ref().is_none_or(|c| {
+            let at = format!("{}:{}", loc.file(), loc.line());
+            // With a line the text must end the location (`device.rs:242` is not `device.rs:2427`).
+            if c.contains(':') {
+                at.ends_with(c.as_str())
+            } else {
+                at.contains(c.as_str())
+            }
+        })
     }
 }
 

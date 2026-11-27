@@ -103,6 +103,10 @@ arithmetic (`ps * 10^6` vs `micro * tCK`), so "at the limit passes, one ps less 
 that violates them also violates tDQSS (or tDQSH); their negative tests expect {tDSS, tDQSS} / {tDSH, tDQSS}. tRC
 binds alone only where nRC > nRAS + nRP after rounding (DDR4-1866M @ 1544 ps, DDR4-2666V @ 1185 ps, DDR4-3200W @ 780 ps
 over all bins and clocks); its CHK runs DDR4-3200W at 780 ps. Elsewhere tRC is implied by tRAS + tRP and is still checked.
+tDQSS2 (the 2 tCK write preamble, +-0.5 tCK) can never fire alone: it equals the +-tCK/2 window in which a DQS edge is
+assigned to a beat, so a waveform beyond it has a missing / extra edge (`WR(strobe)`) instead, and one at the limit already
+violates tDSS / tDSH (0.18 tCK); it has no CHK case (mutation report E3). The tDSS / tDSH limits themselves are pinned by
+the {tDQSS} result exactly at the limit and {tDQSS, tDSS|tDSH} one ps beyond (`chk_boundary.rs`).
 
 **Data consequences** (DD4/DD5): a RD whose own checks fail (state, tRCD, tWTR, tDLLK, tXSDLL, quiet windows, X address),
 or of a row opened by a violating ACT, returns X on every beat; a WR in the same situation stores X; a write burst with a

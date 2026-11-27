@@ -91,6 +91,25 @@ for fn in sorted(os.listdir(fdir)):
         for side in ("min", "max"):
             add(f"use {fn}", side, f"param:{n}:{side}@features/{fn}")
 
+# Per-site targets (`@<file>:<line>`): every lookup of a row at one source line, for device.rs (all sites) and for the
+# feature files (rows looked up at two or more lines of the file), so the uses of one row inside a file are told apart.
+srcs = [("device.rs", os.path.join(root, "crates/ddr4/src/device.rs"), True)]
+srcs += [(f"features/{fn}", os.path.join(fdir, fn), False) for fn in sorted(os.listdir(fdir)) if fn.endswith(".rs") and fn != "mod.rs"]
+for label, path, all_sites in srcs:
+    sites = {}
+    for ln, line in enumerate(open(path).read().splitlines(), 1):
+        if line.lstrip().startswith("//"):
+            continue
+        for n in re.findall(r'"([^"\n]+)"', line):
+            if n in names and re.search(r"\.(t|t_lat|frac|param|trfc|trefi)\(|max_time\(|tmin\(|tmin_or\(", line):
+                sites.setdefault(n, []).append(ln)
+    for n, lines_ in sorted(sites.items()):
+        if not all_sites and len(set(lines_)) < 2:
+            continue
+        for ln in sorted(set(lines_)):
+            for side in ("min", "max"):
+                add(f"site {label}:{ln}", side, f"param:{n}:{side}@{label}:{ln}")
+
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mutation-targets.txt")
 with open(out, "w") as f:
     f.write("# label|sense of the +1 offset (min: +1 = tighter, max: +1 = looser)|DDR4_MUTATE spec without the delta\n")

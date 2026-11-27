@@ -278,3 +278,98 @@ fn pl_extensions_begin_at_the_core_limits() {
     h.des_x(20);
     assert!(h.rules().contains(&Rule::tCKESR_PAR), "{}", h.fmt_viol());
 }
+
+/// Write leveling with ODT (Fig 16 note 8): the model counts an ODT level toward the DQS wait only when it is sampled at
+/// least tMOD after the entry MRS. At 625 ps tMOD is exactly 24 clocks (15 000 ps): an ODT edge exactly on the limit
+/// counts, one 1 ps earlier it does not (the next edge, a clock later, counts instead).
+#[test]
+fn write_leveling_odt_counts_from_tmod_to_the_ps() {
+    for early in [false, true] {
+        let mut h = Harness::with_features_at(Width::X8, Density::Gb8, "DDR4-3200AA", 625);
+        h.init(&MrSetup::default());
+        h.mrs_set(1, |op| set(op, 1, "RTT_NOM", 2));
+        let c0 = h.dev.cycle() + 1;
+        let op = h.dev.mode_registers().op[1] | 1 << 7;
+        h.tick_ex(Cmd::Mrs { mr: 1, op }, Ex::default());
+        let tmod = h.dev.timings().t("tMOD");
+        assert_eq!(tmod.ps, tmod.nck * 625);
+        h.until_x(c0 + tmod.nck as u64 - 1);
+        if early {
+            h.shape_override = Some((h.tck - 1, h.tck / 2));
+        }
+        h.tick_ex(Cmd::Des, Ex::default());
+        let t_odt = h.next_rise;
+        h.tick_ex(Cmd::Des, Ex::odt(true));
+        h.des_x(4);
+        let tck = h.tck;
+        let lon = (h.dev.latency().wl() - 2) as u64;
+        let tadc = h.dev.timings().frac("tADC").1.unwrap() as u64;
+        let ok_at = t_odt + lon * tck + (tadc * tck).div_ceil(1_000_000);
+        // ODT stays high, so an ODT edge ignored for being 1 ps before tMOD is replaced by the next one, a clock later:
+        // DQS half a clock after the first edge's limit passes only if that first edge counted.
+        let t = ok_at + tck / 2;
+        h.dqs_script(1, &[(t, Some(false)), (t + 30 * tck, None)]);
+        h.des_x(lon + 50);
+        let want: std::collections::BTreeSet<Rule> = if early {
+            [Rule::tWLDQSEN].into_iter().collect()
+        } else {
+            Default::default()
+        };
+        assert_eq!(h.rules(), want, "early {early}: {}", h.fmt_viol());
+    }
+}
+
+/// ODT may be driven high again tMOD after an MRS that changes RTT_NOM (JESD79-4C §3.4.1); `f_chk` pins the other half
+/// of ODT(MRS) (ODT low DODTLoff + 1 before the MRS).
+#[test]
+fn odt_high_waits_tmod_after_an_rtt_nom_mrs() {
+    for bad in [false, true] {
+        let mut h = odt_h(false);
+        let op = set(h.dev.mode_registers().op[1], 1, "RTT_NOM", 3);
+        let m = h.tick_ex(Cmd::Mrs { mr: 1, op }, Ex::default());
+        let tmod = h.dev.timings().t("tMOD").nck as u64;
+        h.at_cycle_x(m + tmod - bad as u64, Cmd::Des, Ex::odt(true));
+        h.des_x(6);
+        h.tick_ex(Cmd::Des, Ex::odt(false));
+        h.des_x(20);
+        assert_eq!(h.rules().contains(&Rule::odt_mrs), bad, "{}", h.fmt_viol());
+    }
+}
+
+/// An MPR write needs tMPRR after the end of an MPR read burst, like the MRS that leaves MPR mode.
+#[test]
+fn mpr_write_waits_tmprr_after_a_read_burst() {
+    for bad in [false, true] {
+        let mut h = Harness::with_features(Width::X8, Density::Gb8, "DDR4-2400R");
+        h.init(&MrSetup {
+            bl: 0,
+            ..MrSetup::default()
+        });
+        h.mrs_set(3, |op| set(op, 3, "MPR Page", 0) | 1 << 2);
+        let c = h.tick_ex(
+            Cmd::Rd {
+                bg: 0,
+                ba: 0,
+                col: 0,
+                ap: false,
+                bc4: None,
+            },
+            Ex::default(),
+        );
+        let end = c + h.dev.latency().rl() as u64 + 4;
+        let need = h.dev.timings().t("tMPRR").nck as u64;
+        h.at_cycle_x(
+            end + need - bad as u64,
+            Cmd::Wr {
+                bg: 0,
+                ba: 1,
+                col: 0x5a,
+                ap: false,
+                bc4: None,
+            },
+            Ex::default(),
+        );
+        h.des_x(40);
+        assert_eq!(h.rules().contains(&Rule::tMPRR), bad, "{}", h.fmt_viol());
+    }
+}

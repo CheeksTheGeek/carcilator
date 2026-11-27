@@ -395,6 +395,25 @@ fn gear_down_after_self_refresh_waits_tdllk_before_a_read() {
     }
 }
 
+/// The sync pulse must be on an even clock boundary, so the CHK case at tSYNC_GEAR - 1 is reported by the evenness
+/// check even without the minimum; the minimum itself is probed one even step (2 nCK) early.
+#[test]
+fn sync_pulse_two_clocks_before_tsync_gear_is_reported() {
+    for bad in [false, true] {
+        let mut h = ready32();
+        let m = gd_mrs(&mut h, 2, 2);
+        let t = tsync(&h);
+        sync_pulse(&mut h, m + t - 2 * bad as u64, 2, 2);
+        h.des(30);
+        let want: std::collections::BTreeSet<Rule> = if bad {
+            [Rule::tSYNC_GEAR].into_iter().collect()
+        } else {
+            Default::default()
+        };
+        assert_eq!(h.rules(), want, "bad {bad}: {}", h.fmt_viol());
+    }
+}
+
 #[test]
 fn gear_down_not_below_2666() {
     let mut h = ready24();

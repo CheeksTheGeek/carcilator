@@ -6,7 +6,7 @@ mod common;
 mod featutil;
 use common::*;
 use ddr4::features::temperature::{LpAsr, lpasr, refresh_hot};
-use ddr4::{Addr, Density, Rule, Width, mr};
+use ddr4::{Addr, Bits, Density, Rule, Width, mr};
 use featutil::*;
 
 fn cl_code(cl: u32) -> u32 {
@@ -570,5 +570,31 @@ fn lp_asr_modes_decode_and_check_the_self_refresh_temperature() {
             "mode {mode:02b} at {peak} C: {}",
             h.fmt_viol()
         );
+    }
+}
+
+/// A RESET_n while the clock runs at a DLL-off period (8 ns): 10 ns of stable clock is one period there, so the
+/// "5 tCK" half of INIT(clock stable) binds: CKE high at the 5th clock after RESET_n is clean, at the 4th it is not.
+#[test]
+fn reset_with_a_slow_dll_off_clock_needs_five_stable_clocks() {
+    for bad in [false, true] {
+        let mut h = dll_off_flow(8000, false);
+        h.des(4);
+        h.assert_clean();
+        let t = h.clock_to(h.t + 200_000);
+        h.at(t, |p| p.cke = Bits::known(0));
+        h.cke = false;
+        let t = h.clock_to(t + 50_000);
+        h.at(t, |p| p.reset_n = Bits::known(0));
+        let t = h.clock_to(t + 100_000);
+        h.at(t, |p| p.reset_n = Bits::known(1));
+        let c = h.dev.cycle();
+        h.until(c + 4 + !bad as u64);
+        h.cke = true;
+        h.tick(Cmd::Des);
+        h.des(2);
+        let r = h.rules();
+        assert_eq!(r.contains(&Rule::init_clock), bad, "{}", h.fmt_viol());
+        assert!(!r.contains(&Rule::init_reset_to_cke), "{}", h.fmt_viol());
     }
 }

@@ -40,9 +40,14 @@ fn unset_mutation_is_inert() {
     assert_eq!(ddr4::mutation::lit_delta("tPD_max"), 0);
     let h = common::Harness::fast(ddr4::Width::X8, ddr4::Density::Gb8, "DDR4-2400R");
     let cfg = h.dev.config().clone();
+    // The checker's timings (`resolve_checker`) equal the pristine ones when no mutation is requested.
     let fresh = ddr4::Timings::resolve(&cfg);
+    let checker = ddr4::Timings::resolve_checker(&cfg);
+    assert_eq!(fresh.core, checker.core);
     for p in &fresh.params {
-        let q = h.dev.timings().param(p.name).expect("row");
+        let q = checker.param(p.name).expect("row");
         assert_eq!((p.min, p.max), (q.min, q.max), "{}", p.name);
+        let r = h.dev.timings().param(p.name).expect("row");
+        assert_eq!((p.min, p.max), (r.min, r.max), "{}", p.name);
     }
 }

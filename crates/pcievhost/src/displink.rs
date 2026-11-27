@@ -82,7 +82,7 @@ pub struct DispState {
 /// `IS_GEN3_PLUS(g)`: a data rate encoding selecting Gen3 or faster (set membership of the rate id, not magnitude).
 fn is_gen3_plus(g: i32) -> bool {
     let id = (g as i64) & TS_DATA_RATE_MASK;
-    id == TS_DATA_RATE_GEN3 || id == TS_DATA_RATE_GEN4 || id == TS_DATA_RATE_GEN5 || id == TS_DATA_RATE_GEN6 || id == TS_DATA_RATE_GEN7
+    id == TS_DATA_RATE_GEN3 || id == TS_DATA_RATE_GEN4 || id == TS_DATA_RATE_GEN5 || id == TS_DATA_RATE_GEN6 || id == TS_DATA_RATE_GEN7 || id == crate::gen8::TS_DATA_RATE_GEN8 as i64
 }
 
 /// `data[i]` of a packet as the C `int` it promotes to ([`PKT_TERMINATION`] past the end).
@@ -510,6 +510,7 @@ impl Engine {
                             6 => "GEN2+GEN1",
                             4 => "GEN2",
                             2 => "GEN1",
+                            0x37 => "GEN8",
                             _ => "GEN?",
                         },
                         if ts.datarate as i64 & TS_DATA_RATE_CHANGE_AUTO != 0 { "AutonomousChange" } else { "" },

@@ -4,13 +4,16 @@
 
 mod common;
 
-use common::Rng;
+use common::{is_gen8_rate, Rng};
 use pcievhost::skp_sched::*;
 use pcievhost_cref::skp_sched as c;
 
 #[test]
 fn encoding_kind_and_alternation_every_rate() {
     for rate in -2..=0x1FFi32 {
+        if is_gen8_rate(rate) {
+            continue; // Gen8 exists only in the Rust model
+        }
         assert_eq!(skp_encoding_for_rate(rate) as i32, unsafe { c::cref_SkpEncodingForRate(rate) }, "rate {rate:#x}");
         for flit in [0, 1, 2, -1] {
             assert_eq!(skp_os_alternates(rate, flit), unsafe { c::cref_SkpOsAlternates(rate, flit) }, "rate {rate:#x} flit {flit}");
@@ -26,6 +29,9 @@ fn encoding_kind_and_alternation_every_rate() {
     let mut r = Rng::new(0x05c9_0001);
     for _ in 0..50_000 {
         let (rate, flit, index) = (r.i32(), r.i32(), r.i32());
+        if is_gen8_rate(rate) {
+            continue;
+        }
         assert_eq!(skp_encoding_for_rate(rate) as i32, unsafe { c::cref_SkpEncodingForRate(rate) });
         assert_eq!(skp_os_alternates(rate, flit), unsafe { c::cref_SkpOsAlternates(rate, flit) });
         assert_eq!(skp_os_kind(rate, flit, index) as i32, unsafe { c::cref_SkpOsKind(rate, flit, index) });
@@ -35,6 +41,9 @@ fn encoding_kind_and_alternation_every_rate() {
 #[test]
 fn scheduling_interval_and_legality() {
     for rate in -2..=0x1FFi32 {
+        if is_gen8_rate(rate) {
+            continue;
+        }
         for sris in [0, 1, 2, -1] {
             assert_eq!(skp_sched_interval_symbols(rate, sris), unsafe { c::cref_SkpSchedIntervalSymbols(rate, sris) }, "rate {rate:#x} sris {sris}");
         }
@@ -56,6 +65,9 @@ fn scheduling_interval_and_legality() {
     let mut r = Rng::new(0x05c9_0002);
     for _ in 0..100_000 {
         let (rate, sris, interval) = (r.range(-2, 0x200), r.range(0, 2), r.i32());
+        if is_gen8_rate(rate) {
+            continue;
+        }
         assert_eq!(skp_sched_interval_legal(rate, sris, interval), unsafe { c::cref_SkpSchedIntervalLegal(rate, sris, interval) });
     }
 }
@@ -76,6 +88,9 @@ fn flit_interval_table_and_clock_mode() {
         }
     }
     for rate in -2..=0x1FFi32 {
+        if is_gen8_rate(rate) {
+            continue;
+        }
         for sris in [0, 1, 2, -1] {
             assert_eq!(skp_clock_mode_for(rate, sris) as i32, unsafe { c::cref_SkpClockModeFor(rate, sris) }, "rate {rate:#x} sris {sris}");
         }

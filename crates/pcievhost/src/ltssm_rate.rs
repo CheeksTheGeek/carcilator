@@ -30,6 +30,8 @@ pub const TS_DATA_RATE_GEN5: i32 = consts::TS_DATA_RATE_GEN5 as i32;
 pub const TS_DATA_RATE_GEN6: i32 = consts::TS_DATA_RATE_GEN6 as i32;
 /// `TS_DATA_RATE_GEN7` (beyond spec 6.0).
 pub const TS_DATA_RATE_GEN7: i32 = consts::TS_DATA_RATE_GEN7 as i32;
+/// `TS_DATA_RATE_GEN8` (256 GT/s; defined by this model, see gen8.rs).
+pub const TS_DATA_RATE_GEN8: i32 = crate::gen8::TS_DATA_RATE_GEN8;
 /// `TS_DATA_RATE_MASK`.
 pub const TS_DATA_RATE_MASK: i32 = consts::TS_DATA_RATE_MASK as i32;
 /// `TS_DATA_RATE_CHANGE_AUTO`.
@@ -44,7 +46,7 @@ pub const fn ts_rate_id(g: i32) -> i32 {
 
 /// `IS_GEN6_PLUS(g)`: does a TS data rate select Gen6 or faster (flit-mode rates)?
 pub const fn is_gen6_plus(g: i32) -> bool {
-    ts_rate_id(g) == TS_DATA_RATE_GEN6 || ts_rate_id(g) == TS_DATA_RATE_GEN7
+    ts_rate_id(g) == TS_DATA_RATE_GEN6 || ts_rate_id(g) == TS_DATA_RATE_GEN7 || ts_rate_id(g) == TS_DATA_RATE_GEN8
 }
 
 /// `PcieGen_t`: the canonical internal PCIe generation (ordered by speed).
@@ -65,6 +67,8 @@ pub enum PcieGen {
     Gen6,
     /// `PCIE_GEN7`.
     Gen7,
+    /// `PCIE_GEN8` (256 GT/s; defined by this model).
+    Gen8,
 }
 
 // C: pci_express.h:GenToTsRate
@@ -78,6 +82,7 @@ pub const fn gen_to_ts_rate(g: PcieGen) -> i32 {
         PcieGen::Gen5 => TS_DATA_RATE_GEN5,
         PcieGen::Gen6 => TS_DATA_RATE_GEN6,
         PcieGen::Gen7 => TS_DATA_RATE_GEN7,
+        PcieGen::Gen8 => TS_DATA_RATE_GEN8,
     }
 }
 
@@ -93,7 +98,36 @@ pub const fn ts_rate_to_gen(rate: i32) -> PcieGen {
         TS_DATA_RATE_GEN5 => PcieGen::Gen5,
         TS_DATA_RATE_GEN6 => PcieGen::Gen6,
         TS_DATA_RATE_GEN7 => PcieGen::Gen7,
+        TS_DATA_RATE_GEN8 => PcieGen::Gen8,
         _ => PcieGen::Gen1,
+    }
+}
+
+/// Display name of a generation ("Gen1".."Gen8").
+pub const fn pcie_gen_name(g: PcieGen) -> &'static str {
+    match g {
+        PcieGen::Gen1 => "Gen1",
+        PcieGen::Gen2 => "Gen2",
+        PcieGen::Gen3 => "Gen3",
+        PcieGen::Gen4 => "Gen4",
+        PcieGen::Gen5 => "Gen5",
+        PcieGen::Gen6 => "Gen6",
+        PcieGen::Gen7 => "Gen7",
+        PcieGen::Gen8 => "Gen8",
+    }
+}
+
+/// Line rate of a generation as text ("2.5 GT/s" .. "256 GT/s").
+pub const fn pcie_gen_rate_str(g: PcieGen) -> &'static str {
+    match g {
+        PcieGen::Gen1 => "2.5 GT/s",
+        PcieGen::Gen2 => "5 GT/s",
+        PcieGen::Gen3 => "8 GT/s",
+        PcieGen::Gen4 => "16 GT/s",
+        PcieGen::Gen5 => "32 GT/s",
+        PcieGen::Gen6 => "64 GT/s",
+        PcieGen::Gen7 => "128 GT/s",
+        PcieGen::Gen8 => "256 GT/s",
     }
 }
 

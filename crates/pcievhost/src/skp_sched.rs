@@ -10,7 +10,7 @@
 
 use crate::ltssm_rate::{
     ts_rate_id, TS_DATA_RATE_GEN1, TS_DATA_RATE_GEN2, TS_DATA_RATE_GEN3, TS_DATA_RATE_GEN4, TS_DATA_RATE_GEN5,
-    TS_DATA_RATE_GEN6, TS_DATA_RATE_GEN7,
+    TS_DATA_RATE_GEN6, TS_DATA_RATE_GEN7, TS_DATA_RATE_GEN8,
 };
 
 /// `SkpEncoding_e`: physical-layer encoding selected by a data rate (Table 4-1 / 4-2).
@@ -90,7 +90,7 @@ pub const K_SKP_FLIT_INTERVAL: [[i32; SKP_FLIT_TBL_WIDTHS]; SKP_CLK_NUM_MODES] =
 
 // C: skp_sched.h:SkpEncodingForRate
 /// Map a TS wire data-rate identifier onto its physical-layer encoding. Set-membership, not magnitude (the encodings are
-/// cumulative speed vectors). GEN7 is a beyond-spec extension treated as 1b/1b.
+/// cumulative speed vectors). GEN7 and GEN8 are beyond-spec extensions treated as 1b/1b.
 pub fn skp_encoding_for_rate(rate: i32) -> SkpEncoding {
     let id = ts_rate_id(rate);
 
@@ -98,7 +98,7 @@ pub fn skp_encoding_for_rate(rate: i32) -> SkpEncoding {
         return SkpEncoding::Enc8b10b;
     }
 
-    if id == TS_DATA_RATE_GEN6 || id == TS_DATA_RATE_GEN7 {
+    if id == TS_DATA_RATE_GEN6 || id == TS_DATA_RATE_GEN7 || id == TS_DATA_RATE_GEN8 {
         return SkpEncoding::Enc1b1b;
     }
 

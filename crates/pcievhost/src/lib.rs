@@ -71,5 +71,7 @@ pub mod displink;
 pub mod mem;
 /// The signal-integrity sublayer (behavioural Gen6/Gen7 PHY).
 pub mod si;
+/// PCIe Gen8 (256 GT/s) constants; no C counterpart (docs/design/pcie-gen8.md).
+pub mod gen8;
 /// Transaction-layer pass-through for the PCIe transaction-level shell (TL4); no C counterpart.
 pub mod tl;

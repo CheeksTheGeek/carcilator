@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "vfio-user"
+description = "Pure-Rust vfio-user protocol server library: lets a QEMU guest see a simulated PCIe endpoint as a real PCI device"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]

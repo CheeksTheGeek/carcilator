@@ -23,3 +23,7 @@ version = "0.1.0"
 dependencies = [
  "pcievhost",
 ]
+
+[[package]]
+name = "vfio-user"
+version = "0.1.0"

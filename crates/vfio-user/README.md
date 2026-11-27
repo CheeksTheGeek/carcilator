@@ -1,0 +1,87 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# vfio-user
+
+A from-scratch, dependency-free Rust **vfio-user server** (spec: QEMU `docs/interop/vfio-user.rst`). A simulator
+implements `Device`, owns a `Server`, and calls `Server::poll` between simulation steps; QEMU's `vfio-user-pci` device
+then shows the simulated RTL endpoint to a guest as a real PCI device (PLAN.md D8). Only `std` plus a handful of
+`extern "C"` libc declarations (`sendmsg`/`recvmsg` with `SCM_RIGHTS`, `mmap`, `poll`, `pread`/`pwrite`, eventfd `write`,
+`kill`) in `src/sys.rs`. Linux, 64-bit, host-endian only.
+
+## API
+
+* `Server::bind(path, Config)` / `Server::from_stream(UnixStream, Config)`; `poll(&mut dyn Device, Duration)`.
+* `trait Device { config_read, config_write, bar_read(bar, off, data, msg_id) -> ReadStatus, bar_write, reset }`.
+  `bar_read` may return `ReadStatus::Deferred`; the reply is withheld until `Server::complete_read(msg_id, data)`
+  (or `fail_read(msg_id, errno)`). `bar` is the vfio region index (0-5 BARs, 6 ROM, 8 VGA); config is region 7.
+* `Server::dma_read(iova, &mut [u8])` / `dma_write(iova, &[u8])`: mmap (or `pread`/`pwrite` for file-I/O mappings) when
+  the covering region came with an fd, otherwise `DMA_READ`/`DMA_WRITE` messages to the client (chunked to the
+  negotiated `max_data_xfer_size`; other client commands arriving meanwhile are queued for the next `poll`).
+* `Server::trigger(IrqType, vector)` writes the registered eventfd (`Ok(false)` if unarmed or masked).
+* `Server::command_log()` / `set_echo_log(true)` record every command received.
+* `msg` module: header and payload codecs (unit tested).
+
+## Implemented (section names from the spec)
+
+| Command | Status |
+|---|---|
+| `VERSION` | Replies major 0, minor min(client,1); capabilities `max_msg_fds` (clamped to the client's), `max_data_xfer_size`, `max_dma_maps`, `pgsizes`=4096. No `migration`, `twin_socket`, `write_multiple`, `sparse_mmap_fds`. |
+| `DMA_MAP` / `DMA_UNMAP` | Region table; mmap of the passed fd (unaligned file offsets handled), file-I/O mode, message mode. EEXIST on overlap, EINVAL if mmap/file-I/O requested without fd, ENOENT if UNMAP is not an exact match; UNMAP echoes the entry. |
+| `DEVICE_GET_INFO` | `RESET\|PCI`, 9 regions, 5 IRQ indices. |
+| `DEVICE_GET_REGION_INFO` | BAR0-5, ROM, CONFIG, VGA; sizes from `Config`; flags read/write, never mmap, no capabilities. |
+| `DEVICE_GET_IRQ_INFO` | INTx, MSI, MSI-X, ERR, REQ with configurable counts; EVENTFD (+MASKABLE for INTx/MSI). |
+| `DEVICE_SET_IRQS` | DATA_EVENTFD+TRIGGER stores eventfds (fewer fds than vectors de-assigns); MASK/UNMASK with NONE or BOOL data; start=count=0 with NONE disables all; invalid combinations/ranges give EINVAL. |
+| `REGION_READ` / `REGION_WRITE` | Bounds-checked (EINVAL), dispatched to `Device`; deferred reads supported. |
+| `DEVICE_RESET` | Calls `Device::reset`. |
+| `DMA_READ` / `DMA_WRITE` | Server-initiated, replies parsed (errors surface as `io::Error`). |
+| `GET_REGION_IO_FDS`, `REGION_WRITE_MULTI`, `DEVICE_FEATURE`, `MIG_DATA_*`, unknown | Error reply `ENOSYS`, never a panic. |
+
+## What QEMU 11.0.0 sent (integration test `tests/qemu.rs`)
+
+QEMU 11 wants the socket as an object: `-device '{"driver":"vfio-user-pci","socket":{"type":"unix","path":"..."}}'`
+(`socket=<path>` is rejected). Command line:
+`timeout 120 qemu-system-x86_64 -machine q35,accel=tcg,memory-backend=mem -nographic -nodefaults -m 256 -object
+memory-backend-memfd,id=mem,size=256M,share=on -device <json> -S -monitor stdio`. Observed sequence (numbers in hex
+from the `{:x?}` log; the test prints it with `--nocapture`):
+
+```
+id=0  VERSION v0.0 {"capabilities": {"pgsizes": 4096, "max_msg_fds": 16, "max_dma_maps": 65535,
+                    "max_data_xfer_size": 1048576, "migration": {...}, "write_multiple": true}}
+id=1  DMA_MAP fds=1 flags=3 addr=0 size=0x10000000      (whole RAM, memfd)
+id=2  DMA_MAP fds=0 flags=1 addr=0xfffc0000 size=0x40000 (ROM/BIOS, read-only, no fd -> message-based)
+id=3  DEVICE_GET_INFO
+id=4..9, 10  DEVICE_GET_REGION_INFO region=0..5, then 7 (QEMU skips ROM(6) and VGA(8))
+id=11 DEVICE_GET_IRQ_INFO index=3 (ERR)
+id=12 REGION_READ region=7 off=0 count=0x1000           (whole config space)
+id=13..19 config reads/writes (0x30 ROM BAR sizing, 0x10 BAR0, 0x42 MSI ctrl, 0x3d int pin)
+id=20 DEVICE_SET_IRQS index=3 DATA_EVENTFD|ACTION_TRIGGER count=1 fds=1  (ERR eventfd)
+id=21,22 command reg read/write; id=23 DEVICE_RESET; id=24..30 BAR sizing/zeroing writes
+id=31 DMA_UNMAP 0/0x10000000; id=32..35 DMA_MAP re-split around the VGA/ROM holes
+      (0/0xc0000 fd, 0xc0000 & 0xe0000 PAM windows no fd, 0x100000/0xff00000 fd at file offset 0x100000)
+```
+
+Verified end to end: `info pci` shows `Memory controller: PCI device 1234:5678`, `PCI subsystem 1234:5678`,
+`BAR0: 32 bit memory`; `info qtree` gives `bar 0: mem at 0xffffffffffffffff [0xffe]`, i.e. 4096 bytes; the test
+writes `de ad be ef` into guest RAM through the server's mmap of the DMA_MAP memfd and QEMU's `xp /4xb` reads
+`00001000: 0xde 0xad 0xbe 0xef`; `quit` exits cleanly (exit 0).
+
+## Tests
+
+`cargo test -p vfio-user`: codec unit tests; `tests/protocol.rs` (hand-written client on a socketpair: version/caps,
+region/IRQ info, ENOSYS, config sizing + BAR RAM, deferred read, DMA map/unmap/mmap, DMA message fallback with a fake
+client, eventfd trigger/mask/disable, disconnect cleanup); `tests/qemu.rs` (skips if `/usr/bin/qemu-system-x86_64` is
+absent; scratch dir via `VFIOUSER_SCRATCH`, default `/mnt/bulk/carc-scratch-models/vfiouser`). The reference endpoint is
+`tests/common/mod.rs` (4 KiB BAR0 RAM, vendor 0x1234/device 0x5678, BAR sizing, 64-bit MSI capability) and is also served by
+`examples/ref_endpoint.rs`.
+
+## Gaps
+
+* One client at a time; a second connection is dropped. Blocking send/receive after `poll` reports readiness
+  (a client that stalls mid-message stalls `poll`).
+* No migration, `twin_socket`, `write_multiple`/`REGION_WRITE_MULTI`, `sparse_mmap_fds`, region mmap (BARs are always
+  message-based) and no `GET_REGION_IO_FDS` (ioeventfd/ioregionfd). Requests to these get ENOSYS.
+* DMA table is a linear `Vec` (fine for tens of regions); no dirty-page tracking; DMA_UNMAP requires an exact match.
+* `DEVICE_SET_IRQS` data-bool trigger and client-side trigger are accepted and ignored; MSI-X/INTx semantics beyond
+  mask state and eventfd storage (e.g. INTx auto-masking, resampling) are not modelled.
+* Config space is entirely the device's responsibility (no PCI capability helpers).
+* Not exercised against a guest OS that enables MSI/uses BAR traffic (QEMU run is `-S`, firmware never executes);
+  deferred reads are tested against a hand-written client, not QEMU.

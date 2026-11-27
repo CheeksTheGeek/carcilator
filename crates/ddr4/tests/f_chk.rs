@@ -16,6 +16,8 @@ mod crc;
 mod mpr;
 #[path = "f_chk/parity.rs"]
 mod parity;
+#[path = "f_chk/pda.rs"]
+mod pda;
 #[path = "f_chk/vref.rs"]
 mod vref;
 #[path = "f_chk/wl.rs"]
@@ -28,6 +30,7 @@ fn all_cases() -> Vec<FCase> {
     v.extend(mpr::cases());
     v.extend(wl::cases());
     v.extend(vref::cases());
+    v.extend(pda::cases());
     v
 }
 
@@ -37,6 +40,7 @@ fn extended_cases() -> Vec<FCase> {
     let mut v = parity::extended_cases();
     v.extend(mpr::extended_cases());
     v.extend(wl::extended_cases());
+    v.extend(pda::extended_cases());
     v
 }
 
@@ -85,6 +89,10 @@ fn implemented() -> BTreeSet<Rule> {
         tPAR_ALERT_RSP,
         tCKESR_PAR,
         tCKSRE_PAR,
+        tMRD_PDA,
+        tMOD_PDA,
+        tPDA_S,
+        tPDA_H,
         tVREFDQE,
         tVREFDQX,
         vref_time,

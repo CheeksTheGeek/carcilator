@@ -324,7 +324,9 @@ impl Chan {
         self.completed_total += 1;
         if x.d.control & DESC_COMPLETED != 0 {
             self.log_status(ST_COMPLETED, CTRL_IE_COMPLETED);
-            if self.r.ctrl & CTRL_POLL_WB != 0 && self.r.ctrl & CTRL_IE_COMPLETED != 0 {
+            // (PG195 Poll-Mode asks for ie_descriptor_completed as well, but libxdma's poll mode sets only POLL_MODE_WB: the driver
+            // is the ground truth)
+            if self.r.ctrl & CTRL_POLL_WB != 0 {
                 let a = u64::from(self.r.wb_lo) | u64::from(self.r.wb_hi) << 32;
                 let w = self.r.cdc & 0x00ff_ffff | u32::from(self.r.status & !(ST_BUSY | ST_STOPPED | ST_COMPLETED | ST_IDLE) != 0) << 31;
                 env.req.write(a, &w.to_le_bytes());

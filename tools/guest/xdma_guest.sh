@@ -21,7 +21,14 @@ else
   /bin/dma_to_device -d /dev/xdma0_h2c_0 -f /tmp/in.bin -s "$size" -c "$count" || { echo "GUEST: FAIL (dma_to_device)"; exit 1; }
   /bin/dma_from_device -d /dev/xdma0_c2h_0 -f /tmp/out.bin -s "$size" -c "$count" || { echo "GUEST: FAIL (dma_from_device)"; exit 1; }
 fi
-cmp /tmp/in.bin /tmp/out.bin || { echo "GUEST: FAIL (data read back differs)"; exit 1; }
+echo "GUEST: xdma interrupts:"; grep -i -E "xdma|msi" /proc/interrupts
+# dma_from_device appends each of the `count` transfers to the output file: every copy must equal the input
+[ "$(wc -c < /tmp/out.bin)" -eq $((size * count)) ] || { echo "GUEST: FAIL (read back $(wc -c < /tmp/out.bin) bytes, want $((size * count)))"; exit 1; }
+k=0
+while [ $k -lt "$count" ]; do
+  tail -c +$((k * size + 1)) /tmp/out.bin | head -c "$size" | cmp - /tmp/in.bin || { echo "GUEST: FAIL (data read back differs, transfer $k)"; exit 1; }
+  k=$((k + 1))
+done
 # the AXI4-Lite user BAR (reference design: 0x00 scratch, 0x08 id)
 if [ -e /dev/xdma0_user ]; then
   /bin/reg_rw /dev/xdma0_user 0x8 w

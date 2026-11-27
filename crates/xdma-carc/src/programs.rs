@@ -22,15 +22,18 @@ fn irq_entry(h: &mut Host) -> Fut<'_> {
 fn regs_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(xdma_regs(h))
 }
+fn poll_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(xdma_poll(h))
+}
 
 /// Register the xdma host programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
-    for (n, f) in [("xdma_mm", mm_entry as ExtraFn), ("xdma_st", st_entry), ("xdma_irq", irq_entry), ("xdma_regs", regs_entry)] {
+    for (n, f) in [("xdma_mm", mm_entry as ExtraFn), ("xdma_st", st_entry), ("xdma_irq", irq_entry), ("xdma_regs", regs_entry), ("xdma_poll", poll_entry)] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs"];
+pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs", "xdma_poll"];
 
 const H2C: u32 = 0x0000;
 const C2H: u32 = 0x1000;
@@ -324,5 +327,49 @@ async fn xdma_irq(h: &mut Host) -> Result<(), String> {
     h.wait_msi(0, 4_000_000).await?;
     h.mem_write(user + 4, &w(0)).await?;
     h.print("PCIE4: xdma_irq: AXI4-Lite BAR and user interrupt ok");
+    Ok(())
+}
+
+/// Poll mode as libxdma runs it (`poll_mode=1`): no completion interrupts, control = RUN | POLL_MODE_WB | error enables, the completed
+/// descriptor count written to host memory at the write-back address, which the driver polls (bit 31 = error, 23:0 = count).
+async fn xdma_poll(h: &mut Host) -> Result<(), String> {
+    let d = Dma::find(h).await?;
+    let ctrl_poll: u32 = 1 | 1 << 3 | 1 << 4 | 1 << 26 | 0x1f << 9 | 0x1f << 19;
+    let wb = [0x1700_0000u64, 0x1700_0100];
+    let data = pattern(0xb011, 8192);
+    h.host_mem_write(0x1000_0000, &data);
+    let runs = [
+        (H2C, vec![(0x1000_0000u64, 0x2000u64, 4096u32), (0x1000_1000, 0x3000, 4096)]),
+        (C2H, vec![(0x2000, 0x1800_0000, 4096), (0x3000, 0x1800_1000, 4096)]),
+    ];
+    for (k, (blk, descs)) in runs.into_iter().enumerate() {
+        let at = 0x1100_0000 + 0x1000 * k as u64;
+        h.host_mem_write(wb[k], &0u32.to_le_bytes());
+        h.host_mem_write(at, &build_chain(&descs, at, None));
+        d.wr(h, blk + 0x88, wb[k] as u32).await?;
+        d.wr(h, blk + 0x8c, (wb[k] >> 32) as u32).await?;
+        d.wr(h, SG + blk + 0x80, at as u32).await?;
+        d.wr(h, SG + blk + 0x84, (at >> 32) as u32).await?;
+        d.wr(h, SG + blk + 0x88, next_adj(descs.len(), at)).await?;
+        d.wr(h, blk + 0x04, ctrl_poll).await?;
+        let mut count = 0;
+        for _ in 0..2000 {
+            h.idle(200).await;
+            let w = h.host_mem_read(wb[k], 4);
+            let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            if v & 0x00ff_ffff == descs.len() as u32 {
+                count = v;
+                break;
+            }
+        }
+        h.check(count == descs.len() as u32, &format!("poll write-back {count:#x}, want count {} and no error", descs.len()));
+        let st = d.rd(h, blk + 0x44).await?;
+        h.check(st & 1 == 0, &format!("Busy after the poll write-back: status {st:#x}"));
+        d.wr(h, blk + 0x04, ctrl_poll & !1).await?;
+    }
+    let got = h.host_mem_read(0x1800_0000, 8192);
+    let bad = (0..8192).filter(|&i| got[i] != data[i]).count();
+    h.check(bad == 0, &format!("{bad} byte(s) differ after H2C then C2H in poll mode"));
+    h.print("PCIE4: xdma_poll: 8 KB H2C then C2H in poll mode, count write-back checked");
     Ok(())
 }

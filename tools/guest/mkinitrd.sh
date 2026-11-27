@@ -25,7 +25,7 @@ if [ -f "$XB/xdma/xdma.ko" ]; then
   cp "$XB/xdma/xdma.ko" "$R/lib/modules/"
   for t in dma_to_device dma_from_device reg_rw; do cp "$XB/tools/$t" "$R/bin/"; done
   cp "$HERE/xdma_guest.sh" "$R/bin/xdma_guest.sh"; chmod +x "$R/bin/xdma_guest.sh"
-  for a in head wc grep cmp dd; do ln -sf busybox "$R/bin/$a"; done
+  for a in head tail wc grep cmp dd; do ln -sf busybox "$R/bin/$a"; done
 fi
 cat > "$R/init" <<'EOF'
 #!/bin/sh

@@ -71,3 +71,8 @@ fn irq_and_lite_64() {
 fn irq_and_lite_256_jitter() {
     check("xdma_irq", 256, false, true, 10_000_000);
 }
+
+#[test]
+fn poll_mode_128_jitter() {
+    check("xdma_poll", 128, false, true, 10_000_000);
+}

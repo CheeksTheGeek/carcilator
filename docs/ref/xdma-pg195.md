@@ -145,9 +145,11 @@ of a transfer (`transfer_init`) [drv libxdma.c].
 ## 7. Write-back and status formats
 * **Poll mode** [PG195 Poll-Mode]: a single 32-bit word at the write-back address: `Sts_err` (1 bit, the OR of the channel's error status
   bits), 7 reserved bits, `Compl_descriptor_count[23:0]` (the low 24 bits of the completed descriptor count). The page gives widths, not
-  positions; the driver's `WB_COUNT_MASK 0x00ffffff` / `WB_ERR_MASK (1 << 31)` fix them (bit 31 error, 23:0 count) [drv libxdma.h]. Written
-  when a descriptor with the Completed bit finishes and `ie_descriptor_completed` and `pollmode_wb_enable` are both set; the count is
-  the total of all descriptors completed since the engine was started.
+  positions; the driver's `WB_COUNT_MASK 0x00ffffff` / `WB_ERR_MASK (1 << 31)` fix them (bit 31 error, 23:0 count) [drv libxdma.h]. The page
+  says it is written when a descriptor with the Completed bit finishes and `ie_descriptor_completed` and `pollmode_wb_enable` are both
+  set; libxdma's poll mode, however, starts the engine with `POLL_MODE_WB` and *without* `IE_DESC_COMPLETED` (`engine_start_mode_config`)
+  and polls the word, so the model writes it whenever `pollmode_wb_enable` is set (the driver is the ground truth; found by running the
+  unmodified driver with `poll_mode=1`). The count is the total of all descriptors completed since the engine was started.
 * **C2H stream metadata** [PG195 C2H-Channel-Control-0x04: bit 27 "disables the metadata writeback"; PG195 Descriptors: "Src_adr ...
   metadata writeback address (C2H)"]: per descriptor the engine writes the driver's `struct xdma_result { u32 status; u32 length;
   u32 reserved_1[6]; }` at the descriptor's source address [drv libxdma.h]; `status` bit 0 is `RX_STATUS_EOP` (packet end received),

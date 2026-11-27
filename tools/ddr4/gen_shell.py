@@ -13,6 +13,10 @@ ballout is one port named with underscores (RAS_n_A16, A10_AP, A12_BC_n, DM_n_DB
   inout: DQ[w-1:0], DQS_t DQS_c (x16: DQSL_t DQSL_c DQSU_t DQSU_c), DM_n_DBI_n_TDQS_t (x4: none; x16: DMU_n_DBIU_n,
          DML_n_DBIL_n), TDQS_c (x8), ALERT_n
 
+Two simulation-control extras follow the JEDEC pins (they are not DRAM pins): `input [7:0] TEMP_C` (the case temperature in degrees C, 255 = not
+controlled, applied through `Device::set_temperature_c`) and `output [80:0] ODT_STATE` = {TDQS termination on, rtt_tdqs[15:0], rtt_dqs[1], rtt_dqs[0],
+rtt_dq[1], rtt_dq[0]} (the model's on-die termination state in ohms per byte lane, 0 = Hi-Z). ALERT_n is an inout: the core also reads the net (pulled up).
+
 `A` carries the address pins that are not multiplexed with a command function, in order: A[9:0] = A0..A9, A[10] = A11,
 A[11] = A13, and for the 16 Gb x4 component A[12] = A17 (RAS_n/A16, CAS_n/A15, WE_n/A14 are their own ports, A10 and A12 are
 A10_AP and A12_BC_n).
@@ -65,9 +69,11 @@ if not a.no_core:
     P(') (')
     P('  input ck_t, input ck_c, input cke, input cs_n, input act_n, input [17:0] a, input [1:0] bg, input [1:0] ba, input [2:0] c,')
     P('  input par, input odt, input reset_n, input ten, input [15:0] dq, input [1:0] dqs_t, input [1:0] dqs_c, input [1:0] dm_n,')
+    P('  input alert_n, input [7:0] temp_c,')
     P('  // outputs packed in two ports (see crates/ddr4-carc/src/lib.rs): po = {dm_oe, dm_unk, dm_val, dqs_oe, dqs_c_unk, dqs_c_val,')
-    P('  // dqs_t_unk, dqs_t_val (2 bits each), dq_oe, dq_unk, dq_val (16 bits each)}, po1 = {tdqs_oe, alert_oe, alert_unk, alert_val}')
-    P('  output [63:0] po, output [3:0] po1')
+    P('  // dqs_t_unk, dqs_t_val (2 bits each), dq_oe, dq_unk, dq_val (16 bits each)}, po1 = {rtt_tdqs[15:0], tdqs_oe, alert_oe, alert_unk,')
+    P('  // alert_val}, po2 = {rtt_dqs[1], rtt_dqs[0], rtt_dq[1], rtt_dq[0]} (16 bits each, ohms, 0 = Hi-Z)')
+    P('  output [63:0] po, output [19:0] po1, output [63:0] po2')
     P(');')
     P('endmodule')
     P('')
@@ -86,6 +92,8 @@ else:
     if w == 8:
         ports += ['inout DM_n_DBI_n_TDQS_t', 'inout TDQS_c']
 ports += ['input PAR', 'inout ALERT_n', 'input TEN']
+# simulation-control extras (not JEDEC pins): the case temperature (255 = not controlled) and the model's ODT state
+ports += ['input [7:0] TEMP_C', 'output [80:0] ODT_STATE']
 
 P(f'module {name} #(')
 P(f'  parameter string GRADE = "{a.grade}", parameter int TCK_PS = {tck}, parameter int TIME_UNIT_FS = 1000,')
@@ -106,7 +114,10 @@ P('')
 P('  wire [15:0] dq_i, dq_o, dq_oe;')
 P('  wire [1:0] dqs_t_i, dqs_c_i, dqs_t_o, dqs_c_o, dqs_oe, dm_i, dm_o, dm_oe;')
 P('  wire [63:0] po;')
-P('  wire [3:0] po1;')
+P('  wire [19:0] po1;')
+P('  wire [63:0] po2;')
+P('  // {tdqs termination on, rtt_tdqs, rtt_dqs[1], rtt_dqs[0], rtt_dq[1], rtt_dq[0]} (ohms per byte lane, 0 = Hi-Z)')
+P('  assign ODT_STATE = {po1[3], po1[19:4], po2};')
 P('  wire alert_o = po1[1] ? 1\'bx : po1[0];')
 P('  wire alert_oe = po1[2];')
 P('  wire tdqs_oe = po1[3];')
@@ -138,7 +149,7 @@ P('    .FAST_RESET_PS(FAST_RESET_PS), .FAST_CKE_PS(FAST_CKE_PS), .HOT(HOT), .OPT
 P('    .DBI_ADDS_TDBI(DBI_ADDS_TDBI), .TRFC_OPTION(TRFC_OPTION)) core (')
 P('    .ck_t(CK_t), .ck_c(CK_c), .cke(CKE), .cs_n(CS_n), .act_n(ACT_n), .a(a_core), .bg(bg_core), .ba(BA), .c(c_core), .par(PAR),')
 P('    .odt(ODT), .reset_n(RESET_n), .ten(TEN), .dq(dq_i), .dqs_t(dqs_t_i), .dqs_c(dqs_c_i), .dm_n(dm_i),')
-P('    .po(po), .po1(po1));')
+P('    .alert_n(ALERT_n), .temp_c(TEMP_C), .po(po), .po1(po1), .po2(po2));')
 P('')
 P('  // DD3: the inout pins are driven from the model\'s output + output enable; read skew as optional delays')
 P(f'  genvar i;')

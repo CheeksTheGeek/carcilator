@@ -170,6 +170,10 @@ fn page0_write_then_read_in_every_format_and_read_only_pages_ignore_writes() {
     assert_eq!(g[0], Bits::known(0xff), "MPR2 still 0xa6: UI0 = 1");
     assert_eq!(h.fs().mpr.page0, [0x55, 0x33, 0xa6, 0x00]);
     h.assert_clean();
+    // RESET_n restarts the device as a power-up does: the training pattern is back at its default (4.10.5, 3.3.2)
+    let t = h.t + 1_000;
+    h.at(t, |p| p.reset_n = Bits::known(0));
+    assert_eq!(h.fs().mpr.page0, [0x55, 0x33, 0x0f, 0x00], "page 0 is reset");
 }
 
 #[test]

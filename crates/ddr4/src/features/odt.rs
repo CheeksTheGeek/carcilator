@@ -496,18 +496,21 @@ impl Odt {
         let mut async_change = false;
         // The ODT sampling edge of an asynchronous change (the window of tAONAS/tAOFAS starts there).
         let mut since = t;
-        let due: Vec<Event> = self
-            .events
-            .iter()
-            .copied()
-            .filter(|e| e.apply_t <= t)
-            .collect();
-        self.events.retain(|e| e.apply_t > t);
-        for e in due {
-            self.active = e.level;
-            async_change = e.asynchronous;
-            if e.asynchronous {
-                since = e.apply_t;
+        // (no allocation on the clock edges without a due event: this runs on every edge of every component)
+        if self.events.iter().any(|e| e.apply_t <= t) {
+            let due: Vec<Event> = self
+                .events
+                .iter()
+                .copied()
+                .filter(|e| e.apply_t <= t)
+                .collect();
+            self.events.retain(|e| e.apply_t > t);
+            for e in due {
+                self.active = e.level;
+                async_change = e.asynchronous;
+                if e.asynchronous {
+                    since = e.apply_t;
+                }
             }
         }
         self.wr_win.retain(|&(_, b)| b + 1_000_000 > t);

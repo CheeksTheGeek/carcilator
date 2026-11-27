@@ -92,6 +92,10 @@ impl Default for Mpr {
 
 impl Mpr {
     pub(crate) fn on_reset(&mut self) {
+        // RESET_n restarts the device as a power-up does (JESD79-4C 3.3.2): the page 0 training pattern is back at its default value
+        // ("after power up, the content of MPR page 0 should have the default value", 4.10.5); found by the E2E run, where a test that had
+        // written MPR1 left it behind for the next initialization.
+        self.page0 = Mpr::default().page0;
         self.last_rd = None;
         self.last_wr = None;
         self.bad_read = None;

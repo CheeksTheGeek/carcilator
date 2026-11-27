@@ -17,9 +17,12 @@
 module ddr4_phy #(
   parameter int TCK_PS = 833,
   parameter int WL = 12,
-  parameter int RL = 16
+  parameter int RL = 16,
+  parameter int WD = 0,              // board delay of the write path (DQS, DQ): the coarse answer of write leveling (ps)
+  parameter int QR = 0               // read capture delay after the device's DQS edge (0 = tCK/4)
 ) (
   input  logic        ck,
+  input  logic        dm_drv,     // 1: drive DM_n high (no DM / DBI); 0: release the pins (the directed tests own them)
   // controller side (registered on CK rising edges)
   input  logic        c_reset_n,
   input  logic        c_cke,
@@ -56,13 +59,14 @@ module ddr4_phy #(
   inout  wire [7:0]   dm_n
 );
   localparam int Q = TCK_PS / 4;
+  localparam int QRD = (QR != 0) ? QR : Q;
 
   assign ck_t = ck;
   assign ck_c = ~ck;
   assign odt = 1'b0;
   assign par = 1'b0;
   assign ten = 1'b0;
-  assign dm_n = 8'hff;
+  assign dm_n = dm_drv ? 8'hff : 8'bz;
 
   // power-on pin state (known from t = 0)
   initial begin
@@ -97,10 +101,10 @@ module ddr4_phy #(
   wire dqs_val = tog & ck;
   genvar l;
   generate for (l = 0; l < 8; l++) begin : g_lane
-    assign dqs_t[l] = oe ? dqs_val : 1'bz;
-    assign dqs_c[l] = oe ? ~dqs_val : 1'bz;
+    assign #(WD) dqs_t[l] = oe ? dqs_val : 1'bz;
+    assign #(WD) dqs_c[l] = oe ? ~dqs_val : 1'bz;
   end endgenerate
-  assign dq = oe ? dq_reg : 64'bz;
+  assign #(WD) dq = oe ? dq_reg : 64'bz;
 
   always @(negedge ck) tog <= v_nx;
 
@@ -127,7 +131,7 @@ module ddr4_phy #(
 
   wire [7:0] dqs_dly;
   generate for (l = 0; l < 8; l++) begin : g_cap
-    assign #(Q) dqs_dly[l] = dqs_t[l];
+    assign #(QRD) dqs_dly[l] = dqs_t[l];
     always @(dqs_dly[l]) begin
       if (rwin && (dqs_dly[l] === 1'b1 || dqs_dly[l] === 1'b0)) begin
         if (dqs_dly[l] === 1'b1 && wp[l][0] != 1'b0) err_count = err_count + 1;  // a rising edge must be an even beat

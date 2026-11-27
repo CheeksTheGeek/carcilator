@@ -1038,8 +1038,8 @@ impl Device {
             self.rank,
             Rank::Active | Rank::Init | Rank::PowerDown { .. } | Rank::SelfRefresh { .. }
         );
-        let tih = self.tm.t("tIH(Vref)").ps as u64;
-        let tipw = self.tm.t("tIPW").ps as u64;
+        let tih = self.tm.hot.tih.ps as u64;
+        let tipw = self.tm.hot.tipw.ps as u64;
         let mut hold_bad: Option<u32> = None;
         let mut pw_bad: Option<u32> = None;
         for bit in 0..NCA as u32 {
@@ -1114,11 +1114,7 @@ impl Device {
     // ------------------------------------------------------------------ clock edges
 
     fn jitter(&self) -> (i64, i64) {
-        let p = self.tm.param("tJIT(per)_tot");
-        (
-            p.and_then(|p| p.min.time()).map_or(0, |x| x.ps),
-            p.and_then(|p| p.max.time()).map_or(0, |x| x.ps),
-        )
+        self.tm.hot.jit
     }
 
     fn period_good(&self, period: i64) -> bool {
@@ -1190,7 +1186,7 @@ impl Device {
                 && f > pr
             {
                 let low = (t - f) as i64;
-                if let (Some(m), _) = self.tm.frac("tCL(abs)")
+                if let (Some(m), _) = self.tm.hot.f_tcl_abs
                     && !self.frac_ge(low, m)
                 {
                     self.report(Rule::tCL_abs, None, format!("CK low {low} ps < tCL(abs)"));
@@ -1198,7 +1194,7 @@ impl Device {
             }
             if in_sr
                 && let Rank::SelfRefresh { entry_cycle, .. } = self.rank
-                && (self.cyc as i64 - entry_cycle as i64) <= self.tm.t("tCKSRE").nck
+                && (self.cyc as i64 - entry_cycle as i64) <= self.tm.hot.tcksre.nck
                 && !good
             {
                 self.report(
@@ -1281,7 +1277,7 @@ impl Device {
             && !self.dormant
         {
             let high = (t - r) as i64;
-            if let (Some(m), _) = self.tm.frac("tCH(abs)")
+            if let (Some(m), _) = self.tm.hot.f_tch_abs
                 && !self.frac_ge(high, m)
             {
                 self.report(Rule::tCH_abs, None, format!("CK high {high} ps < tCH(abs)"));
@@ -1334,7 +1330,7 @@ impl Device {
             mask |= 1 << B_ODT;
         }
         let t = self.t;
-        let tis = self.tm.t("tIS(Vref)").ps as u64;
+        let tis = self.tm.hot.tis.ps as u64;
         let mut bad: Option<u32> = None;
         for bit in 0..NCA as u32 {
             if (mask >> bit) & 1 == 0 {
@@ -1443,7 +1439,7 @@ impl Device {
         // Initialization completes.
         if self.rank == Rank::Init
             && let Some(z) = self.init.zqcl
-            && now >= z + self.tm.t("tZQinit").nck as u64
+            && now >= z + self.tm.hot.tzqinit.nck as u64
             && self.dll_lock.is_none_or(|d| now >= d)
         {
             self.rank = Rank::Active;
@@ -1486,7 +1482,7 @@ impl Device {
         let now = self.cyc;
         // tCPDED: DES on the edges after CKE goes low.
         if let Some(from) = self.cpded_from {
-            if (now as i64 - from as i64) <= self.tm.t("tCPDED").nck
+            if (now as i64 - from as i64) <= self.tm.hot.tcpded.nck
                 && matches!(cmd, Command::CkeLow)
             {
                 if f.cs_n.level() != Some(true) {
@@ -1604,7 +1600,7 @@ impl Device {
             }
             Command::Mrs { mr, .. } => {
                 let have = self.cyc as i64 - self.init.cke_high_cycle as i64;
-                let need = self.tm.t("tXPR").nck;
+                let need = self.tm.hot.txpr.nck;
                 if have < need {
                     self.report(
                         Rule::tXPR,
@@ -1688,7 +1684,7 @@ impl Device {
         }
         // tMOD: MRS to a non-MRS command.
         if !is_mrs && !self.mrs_mod_exempt {
-            let need = self.tm.t("tMOD").nck;
+            let need = self.tm.hot.tmod.nck;
             self.need(
                 Rule::tMOD,
                 self.last_mrs,
@@ -1700,10 +1696,10 @@ impl Device {
         // Self refresh exit.
         if let Some(s) = self.srx {
             let since = now as i64 - s as i64;
-            let txs = self.tm.t("tXS").nck;
-            let txsdll = self.tm.t("tXSDLL").nck;
-            let fast = self.tm.t("tXS_FAST(min)").nck;
-            let abort = self.tm.t("tXS_ABORT(min)").nck;
+            let txs = self.tm.hot.txs.nck;
+            let txsdll = self.tm.hot.txsdll.nck;
+            let fast = self.tm.hot.txs_fast.nck;
+            let abort = self.tm.hot.txs_abort.nck;
             let fast_ok = match cmd {
                 Command::Zqcl | Command::Zqcs => true,
                 Command::Mrs { mr, op, .. } => {
@@ -1753,7 +1749,7 @@ impl Device {
         }
         // Power-down exit.
         if self.pdx.is_some() {
-            let need = self.tm.t("tXP").nck;
+            let need = self.tm.hot.txp.nck;
             if self.need(Rule::tXP, self.pdx, need, cmd.bank(), "PDX to command") {
                 self.pdx = None;
             }
@@ -1792,8 +1788,8 @@ impl Device {
             "ACT to ACT (same bank)",
         );
         // tRRD_S (other bank group) / tRRD_L (same bank group).
-        let trrd_s = self.tm.t("tRRD_S").nck;
-        let trrd_l = self.tm.t("tRRD_L").nck;
+        let trrd_s = self.tm.hot.trrd_s.nck;
+        let trrd_l = self.tm.hot.trrd_l.nck;
         let other = (0..self.geo.bank_groups)
             .filter(|&g| g != bg)
             .filter_map(|g| self.last_act_bg[g as usize])
@@ -1815,7 +1811,7 @@ impl Device {
         );
         if self.faw.len() >= 4 {
             let oldest = self.faw[self.faw.len() - 4];
-            let need = self.tm.t("tFAW").nck;
+            let need = self.tm.hot.tfaw.nck;
             self.need(
                 Rule::tFAW,
                 Some(oldest),
@@ -1871,8 +1867,8 @@ impl Device {
     fn cas_checks(&mut self, bg: u32, ba: u32, write: bool) {
         let bank = Some((bg, ba));
         let now = self.cyc;
-        let tccd_s = self.tm.t("tCCD_S").nck;
-        let tccd_l = self.tm.t("tCCD_L").nck;
+        let tccd_s = self.tm.hot.tccd_s.nck;
+        let tccd_l = self.tm.hot.tccd_l.nck;
         let (same_last, other_last) = {
             let arr = if write {
                 &self.last_wr_bg
@@ -1928,9 +1924,9 @@ impl Device {
             // tWTR (Table 85): CWL + WBL/2 + tWTR_S/L (+1 with a 2 tCK write preamble, §4.20.1).
             let extra = if self.lat.wpre == 2 { 1 } else { 0 };
             let (rule, twtr) = if w.bg == bg {
-                (Rule::tWTR_L, self.tm.t("tWTR_L").nck)
+                (Rule::tWTR_L, self.tm.hot.twtr_l.nck)
             } else {
-                (Rule::tWTR_S, self.tm.t("tWTR_S").nck)
+                (Rule::tWTR_S, self.tm.hot.twtr_s.nck)
             };
             let need = self.lat.cwl + w.half + twtr + extra;
             self.need(rule, Some(w.cycle), need, bank, "WR to RD");
@@ -2199,7 +2195,7 @@ impl Device {
                     corrupt_row = true;
                 }
                 if let Some(r) = b.last_rd {
-                    let need = self.lat.al + self.tm.t("tRTP").nck;
+                    let need = self.lat.al + self.tm.hot.trtp.nck;
                     if !self.need(Rule::tRTP, Some(r), need, bank, "RD to PRE (AL + tRTP)")
                         && let Some((h0, n)) = b.last_read_h
                     {
@@ -2211,7 +2207,7 @@ impl Device {
                     }
                 }
                 if let Some(e) = b.last_wr_end {
-                    let need = self.tm.t("tWR").nck;
+                    let need = self.tm.hot.twr.nck;
                     if !self.need(Rule::tWR, Some(e), need, bank, "write data end to PRE")
                         && let (Some((row, col, bc4)), Some((bg, ba))) = (b.last_wr, bank)
                     {
@@ -2327,7 +2323,7 @@ impl Device {
             }
         }
         if !self.mrs_mrd_exempt {
-            let need = self.tm.t("tMRD").nck;
+            let need = self.tm.hot.tmrd.nck;
             self.need(Rule::tMRD, self.last_mrs, need, None, "MRS to MRS");
         }
         if bg1 {
@@ -2405,7 +2401,7 @@ impl Device {
         self.recompute_latency();
         self.mr_legality(m);
         if m == 0 && self.mr.dll_reset() {
-            self.dll_lock = Some(now + self.tm.t("tDLLK").nck as u64);
+            self.dll_lock = Some(now + self.tm.hot.tdllk.nck as u64);
         }
         self.run_features(|f, ctx| f.on_mrs(ctx, mr, old, op));
     }
@@ -2461,11 +2457,11 @@ impl Device {
                 }
                 if let Some((wr, _)) = self.mr.wr_rtp() {
                     let need =
-                        self.tm.t("tWR").nck + if self.mr.write_preamble() == 2 { 1 } else { 0 };
+                        self.tm.hot.twr.nck + if self.mr.write_preamble() == 2 { 1 } else { 0 };
                     if (wr as i64) < need {
                         errs.push((Rule::mr_wr, format!("WR {wr} < WRmin {need} nCK")));
                     }
-                    let rtp = self.tm.t("tRTP").nck;
+                    let rtp = self.tm.hot.trtp.nck;
                     if (self.lat.rtp) < rtp {
                         errs.push((
                             Rule::mr_wr,
@@ -2534,7 +2530,7 @@ impl Device {
             }
             6 => {
                 if let Some(c) = self.mr.tccd_l() {
-                    let need = self.tm.t("tCCD_L").nck;
+                    let need = self.tm.hot.tccd_l.nck;
                     if (c as i64) < need {
                         errs.push((Rule::mr_tccd_l, format!("MR6 tCCD_L {c} < {need} nCK")));
                     }
@@ -2633,7 +2629,7 @@ impl Device {
         self.cke_high_check_prev();
         if let Some(s) = self.srx {
             let since = self.cyc as i64 - s as i64;
-            let need = self.tm.t("tXSDLL").nck;
+            let need = self.tm.hot.txsdll.nck;
             if since < need {
                 self.report(
                     Rule::tXSDLL,
@@ -2658,7 +2654,7 @@ impl Device {
     /// tCKE for the high pulse that ends at this edge (the level registered at the previous edges).
     fn cke_high_check_prev(&mut self) {
         // cke_level_since_cycle was updated to this edge already; use the previous transition.
-        let need = self.tm.t("tCKE").nck;
+        let need = self.tm.hot.tcke.nck;
         if let Some(from) = self.cke_high_since() {
             let have = self.cyc as i64 - from as i64;
             if have < need {
@@ -2702,7 +2698,7 @@ impl Device {
             ..
         } = self.rank
         {
-            let need = self.tm.t("tPD").nck;
+            let need = self.tm.hot.tpd.nck;
             let have = self.cyc as i64 - entry_cycle as i64;
             if have < need {
                 self.report(
@@ -2729,7 +2725,7 @@ impl Device {
                 );
             }
             // Measured in time (the clock may stop in self refresh) against the clock count at the configured tCK.
-            let need = self.tm.t("tCKESR").nck * self.tck();
+            let need = self.tm.hot.tckesr.nck * self.tck();
             let have = self.t - entry_t;
             if (have as i64) < need {
                 self.report(
@@ -2738,7 +2734,7 @@ impl Device {
                     format!("self refresh for {have} ps < tCKESR {need} ps"),
                 );
             }
-            let sx = self.tm.t("tCKSRX").nck;
+            let sx = self.tm.hot.tcksrx.nck;
             if (self.stable as i64) < sx {
                 self.report(
                     Rule::tCKSRX,
@@ -2757,7 +2753,7 @@ impl Device {
             self.cke_high_from = Some(self.cyc);
             self.cpded_from = None;
             if self.mr.dll_enable() {
-                self.dll_lock = Some(self.cyc + self.tm.t("tXSDLL").nck as u64);
+                self.dll_lock = Some(self.cyc + self.tm.hot.txsdll.nck as u64);
             }
         }
     }
@@ -2781,7 +2777,7 @@ impl Device {
             // Postamble end / any DQS event after the last beat of a burst.
             if let Some((id, fall_t)) = self.lanes[l].post_watch.take() {
                 let gap = (t - fall_t) as i64;
-                if let (Some(m), _) = self.tm.frac("tWPST")
+                if let (Some(m), _) = self.tm.hot.f_twpst
                     && !self.frac_ge(gap, m)
                 {
                     if let Some(w) = self.writes.iter_mut().find(|w| w.cmd_cycle == id) {
@@ -2884,12 +2880,12 @@ impl Device {
                     .is_none_or(|e| self.lanes[l].driven_since > e);
                 if fresh {
                     let pre = (t - self.lanes[l].driven_since) as i64;
-                    let name = if self.lat.wpre == 2 {
-                        "tWPRE2"
+                    let (name, fr) = if self.lat.wpre == 2 {
+                        ("tWPRE2", self.tm.hot.f_twpre2)
                     } else {
-                        "tWPRE"
+                        ("tWPRE", self.tm.hot.f_twpre)
                     };
-                    if let (Some(m), _) = self.tm.frac(name)
+                    if let (Some(m), _) = fr
                         && !self.frac_ge(pre, m)
                     {
                         self.writes[wi].strobe_bad = true;
@@ -2914,15 +2910,15 @@ impl Device {
         let bank = Some((w.bg, w.ba));
         let n = w.nbeats as usize;
         // Strobe timing per lane.
-        let (dqss_min, dqss_max) = if self.lat.wpre == 2 && self.tm.frac("tDQSS2").0.is_some() {
-            self.tm.frac("tDQSS2")
+        let (dqss_min, dqss_max) = if self.lat.wpre == 2 && self.tm.hot.f_tdqss2.0.is_some() {
+            self.tm.hot.f_tdqss2
         } else {
-            self.tm.frac("tDQSS")
+            self.tm.hot.f_tdqss
         };
-        let (dss, _) = self.tm.frac("tDSS");
-        let (dsh, _) = self.tm.frac("tDSH");
-        let (qsh_min, qsh_max) = self.tm.frac("tDQSH");
-        let (qsl_min, qsl_max) = self.tm.frac("tDQSL");
+        let (dss, _) = self.tm.hot.f_tdss;
+        let (dsh, _) = self.tm.hot.f_tdsh;
+        let (qsh_min, qsh_max) = self.tm.hot.f_tdqsh;
+        let (qsl_min, qsl_max) = self.tm.hot.f_tdqsl;
         let mut errs: Vec<(Rule, String)> = Vec::new();
         for l in 0..w.beats.len() {
             let missing: Vec<usize> = (0..n).filter(|&i| w.beats[l][i].is_none()).collect();

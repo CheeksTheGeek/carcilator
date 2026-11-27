@@ -4,7 +4,7 @@
 
 use ddr4::generated::SPEED_BINS;
 use ddr4::timing::Value;
-use ddr4::{Config, Density, Time, Timings, Width};
+use ddr4::{Config, Density, Timings, Width};
 
 fn scan<'a>(t: &'a Timings, name: &str) -> Option<&'a ddr4::timing::Param> {
     t.params.iter().find(|p| p.name == name)
@@ -102,8 +102,10 @@ fn direct_mode_register_accessors_match_the_tables() {
     use ddr4::ModeRegisters;
     use ddr4::mr::{field, field_value};
     for op in 0..(1u32 << 14) {
-        let mut mr = ModeRegisters::default();
-        mr.op = [op, op, op, op, op, op, op];
+        let mr = ModeRegisters {
+            op: [op; 7],
+            ..ModeRegisters::default()
+        };
         assert_eq!(mr.rtt_nom(), field_value(field(1, "RTT_NOM"), op), "RTT_NOM {op:#x}");
         assert_eq!(mr.rtt_wr(), field_value(field(2, "RTT_WR"), op), "RTT_WR {op:#x}");
         assert_eq!(mr.mpr_page(), field_value(field(3, "MPR Page"), op), "MPR page {op:#x}");

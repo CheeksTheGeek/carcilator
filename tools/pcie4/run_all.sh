@@ -6,6 +6,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1; shift
+mkdir -p "$S"
 WIDTHS=${*:-64 128 256}
 fail=0
 for w in $WIDTHS; do

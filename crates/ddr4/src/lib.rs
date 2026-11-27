@@ -2,10 +2,18 @@
 //! JESD79-4C DDR4 SDRAM device model at the pins (docs/design/ddr4.md). See README.md for the public API, the
 //! `eval` contract, the rule registry and the extension points.
 
+pub mod burst;
+pub mod command;
 pub mod config;
+pub mod datapath;
+pub mod device;
+pub mod feature;
 #[rustfmt::skip]
 pub mod generated;
+pub mod memory;
 pub mod mr;
+pub mod pins;
+pub mod rules;
 pub mod spec;
 pub mod speedbin;
 pub mod timing;
@@ -13,3 +21,8 @@ pub mod timing;
 pub use config::{CheckMode, Config, ConfigError, Density, Geometry, Grade, Options, Uninit, Width};
 pub use mr::ModeRegisters;
 pub use timing::{Latency, Time, Timings, Value};
+pub use command::{BurstSel, CaFrame, Command};
+pub use device::{BankState, Device, RankState};
+pub use memory::Addr;
+pub use pins::{Bits, PinsIn, PinsOut};
+pub use rules::{Owner, Rule, Violation};

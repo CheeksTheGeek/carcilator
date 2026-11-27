@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Extension points for the features implemented on top of the core (CRC, CA parity, MPR formats, write leveling,
+//! VrefDQ, PDA, CAL, gear-down, MPSM, connectivity test, PPR, the ODT state machine, DLL-off, frequency change).
+//!
+//! The core runs a fixed pipeline per CK rising crossing and calls every registered [`Feature`] at each stage:
+//!
+//! 1. [`Feature::on_frame`]: the sampled command/address frame, before decode (CAL delays it, CA parity checks
+//!    it, gear-down re-times it, MPSM/CT swallow it).
+//! 2. [`Feature::on_command`]: the decoded command, after the core's legality/timing checks and before the core
+//!    executes it (MPR reads/writes, PDA-qualified MRS, write-leveling DQS sampling, ...).
+//! 3. [`Feature::on_mrs`]: after a mode register changed.
+//! 4. [`Feature::on_read_burst`] / [`Feature::on_write_burst`]: the burst descriptors (MPR data, CRC beats,
+//!    PDA lane masks).
+//! 5. [`Feature::on_edge`] every CK crossing and [`Feature::drive`] to compose ALERT_n, TDQS, write-leveling
+//!    feedback on DQ, MPR training patterns.
+
+use crate::command::{CaFrame, Command};
+use crate::config::Config;
+use crate::datapath::{ReadBurst, WriteBurst};
+use crate::memory::Memory;
+use crate::mr::ModeRegisters;
+use crate::pins::{PinsIn, PinsOut};
+use crate::rules::Rule;
+use crate::timing::{Latency, Timings};
+
+/// What the core does with a frame after [`Feature::on_frame`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameAction {
+    /// Decode and execute (default).
+    Decode,
+    /// The feature consumed the frame (no command this edge; CKE is still registered).
+    Consume,
+}
+
+/// What the core does with a command after [`Feature::on_command`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandAction {
+    /// The core executes the command (default).
+    Core,
+    /// The feature executed it; the core skips its own execution (its checks already ran).
+    Handled,
+}
+
+/// What the core does with a captured write burst after [`Feature::on_write_burst`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteAction {
+    /// Commit to the array (default).
+    Commit,
+    /// The feature consumed the data (MPR write, write-leveling, ...).
+    Drop,
+}
+
+/// The context a feature sees: read access to the configuration and state, write access to the memory, and a
+/// violation reporter.
+pub struct Ctx<'a> {
+    pub t_ps: u64,
+    pub cycle: u64,
+    pub cfg: &'a Config,
+    pub timings: &'a Timings,
+    pub latency: &'a Latency,
+    pub mr: &'a ModeRegisters,
+    pub pins: &'a PinsIn,
+    pub mem: &'a mut Memory,
+    pub(crate) reports: &'a mut Vec<(Rule, Option<&'static str>, Option<(u32, u32)>, String)>,
+}
+
+impl Ctx<'_> {
+    /// Report a violation of `rule` (normally a [`crate::rules::Owner::Feature`] rule).
+    pub fn report(&mut self, rule: Rule, command: Option<&'static str>, bank: Option<(u32, u32)>, detail: String) {
+        self.reports.push((rule, command, bank, detail));
+    }
+}
+
+/// A feature module. All methods have no-op defaults.
+pub trait Feature: FeatureClone + Send {
+    fn name(&self) -> &'static str;
+    fn on_frame(&mut self, _ctx: &mut Ctx, _frame: &mut CaFrame) -> FrameAction {
+        FrameAction::Decode
+    }
+    fn on_command(&mut self, _ctx: &mut Ctx, _cmd: &Command) -> CommandAction {
+        CommandAction::Core
+    }
+    fn on_mrs(&mut self, _ctx: &mut Ctx, _mr: u32, _old: u32, _new: u32) {}
+    fn on_read_burst(&mut self, _ctx: &mut Ctx, _burst: &mut ReadBurst) {}
+    fn on_write_burst(&mut self, _ctx: &mut Ctx, _burst: &mut WriteBurst) -> WriteAction {
+        WriteAction::Commit
+    }
+    /// Every CK crossing (`rising` = CK_t rising).
+    fn on_edge(&mut self, _ctx: &mut Ctx, _rising: bool) {}
+    /// Compose outputs after the core drove its own.
+    fn drive(&mut self, _ctx: &mut Ctx, _out: &mut PinsOut) {}
+    /// RESET_n asserted.
+    fn on_reset(&mut self) {}
+}
+
+/// Clone support for boxed features (the device is `Clone` for snapshots).
+pub trait FeatureClone {
+    fn box_clone(&self) -> Box<dyn Feature>;
+}
+
+impl<T: Feature + Clone + 'static> FeatureClone for T {
+    fn box_clone(&self) -> Box<dyn Feature> {
+        Box::new(self.clone())
+    }
+}
+
+impl Clone for Box<dyn Feature> {
+    fn clone(&self) -> Self {
+        self.box_clone()
+    }
+}

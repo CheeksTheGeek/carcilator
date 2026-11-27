@@ -1,0 +1,772 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// Self-contained testbench for pcie4_ref_ep. Plays the roles of the block's CQ/CC/RQ/RC interfaces, a host
+// memory + root-complex completion responder (out-of-order across tags, random split sizes) and the MSI path.
+// Packet building/parsing here is written independently of the DUT (straight from PG213 3.1 / 3.2).
+// Parameters: AXI_W (64/128/256/512), ADDR_MODE (0 = Dword-aligned CQ/CC, 1 = Address-aligned).
+`timescale 1ns/1ps
+
+module tb_pcie4_ref_ep;
+  parameter int AXI_W = 64;
+  parameter int ADDR_MODE = 0;
+  parameter int BP = 1;                 // 1: random backpressure / gaps, 0: none
+  parameter int USE_SEQ = 0;            // 1: DUT waits for the pcie_rq_seq_num echo before the MSI (echo is always driven)
+  localparam int DPB = AXI_W / 32;
+  localparam int HB3 = (3 + DPB - 1) / DPB;   // beats holding a 12-byte descriptor
+  localparam int HB4 = (4 + DPB - 1) / DPB;   // beats holding a 16-byte descriptor
+  localparam bit W512 = (AXI_W == 512);
+  localparam int CQ_TU = W512 ? 183 : 88;
+  localparam int CC_TU = W512 ? 81 : 33;
+  localparam int RQ_TU = W512 ? 137 : 62;
+  localparam int RC_TU = W512 ? 161 : 75;
+  localparam int MAXDW = 320;
+  localparam int NPK   = 64;
+  localparam logic [63:0] HBASE = 64'h0000_0002_0000_0000;
+
+  logic clk = 1'b0;
+  logic rst = 1'b1;
+  always #2 clk = ~clk;
+
+  initial begin
+    #40_000_000;
+    $display("TB RESULT: FAIL (timeout)");
+    $finish;
+  end
+
+  // ---------------- DUT ----------------
+  logic [AXI_W-1:0]    cq_tdata = '0;
+  logic [AXI_W/32-1:0] cq_tkeep = '0;
+  logic                cq_tlast = 1'b0, cq_tvalid = 1'b0, cq_tready;
+  logic [CQ_TU-1:0]    cq_tuser = '0;
+  logic [AXI_W-1:0]    cc_tdata;
+  logic [AXI_W/32-1:0] cc_tkeep;
+  logic                cc_tlast, cc_tvalid;
+  logic [3:0]          cc_tready = 4'hF;
+  logic [CC_TU-1:0]    cc_tuser;
+  logic [AXI_W-1:0]    rq_tdata;
+  logic [AXI_W/32-1:0] rq_tkeep;
+  logic                rq_tlast, rq_tvalid;
+  logic [3:0]          rq_tready = 4'hF;
+  logic [RQ_TU-1:0]    rq_tuser;
+  logic [AXI_W-1:0]    rc_tdata = '0;
+  logic [AXI_W/32-1:0] rc_tkeep = '0;
+  logic                rc_tlast = 1'b0, rc_tvalid = 1'b0, rc_tready;
+  logic [RC_TU-1:0]    rc_tuser = '0;
+  logic [1:0]          cfg_mps = 2'd0;
+  logic [2:0]          cfg_mrrs = 3'd0;
+  logic [31:0]         msi_int;
+  logic                msi_sent = 1'b0, msi_fail = 1'b0;
+  logic [1:0]          np_req;
+  logic [5:0]          seq_n0 = 6'h0;
+  logic                seq_v0 = 1'b0;
+
+  pcie4_ref_ep #(.AXI_W(AXI_W), .ALIGN(ADDR_MODE ? "ADDRESS" : "DWORD"), .USE_SEQ_NUM(USE_SEQ != 0)) dut (
+    .user_clk(clk), .user_reset(rst), .user_lnk_up(1'b1),
+    .m_axis_cq_tdata(cq_tdata), .m_axis_cq_tkeep(cq_tkeep), .m_axis_cq_tlast(cq_tlast),
+    .m_axis_cq_tready(cq_tready), .m_axis_cq_tuser(cq_tuser), .m_axis_cq_tvalid(cq_tvalid),
+    .s_axis_cc_tdata(cc_tdata), .s_axis_cc_tkeep(cc_tkeep), .s_axis_cc_tlast(cc_tlast),
+    .s_axis_cc_tready(cc_tready), .s_axis_cc_tuser(cc_tuser), .s_axis_cc_tvalid(cc_tvalid),
+    .s_axis_rq_tdata(rq_tdata), .s_axis_rq_tkeep(rq_tkeep), .s_axis_rq_tlast(rq_tlast),
+    .s_axis_rq_tready(rq_tready), .s_axis_rq_tuser(rq_tuser), .s_axis_rq_tvalid(rq_tvalid),
+    .m_axis_rc_tdata(rc_tdata), .m_axis_rc_tkeep(rc_tkeep), .m_axis_rc_tlast(rc_tlast),
+    .m_axis_rc_tready(rc_tready), .m_axis_rc_tuser(rc_tuser), .m_axis_rc_tvalid(rc_tvalid),
+    .pcie_rq_seq_num0(seq_n0), .pcie_rq_seq_num_vld0(seq_v0), .pcie_rq_seq_num1(6'h0), .pcie_rq_seq_num_vld1(1'b0),
+    .pcie_rq_tag0(8'h0), .pcie_rq_tag1(8'h0), .pcie_rq_tag_av(4'hF), .pcie_rq_tag_vld0(1'b0), .pcie_rq_tag_vld1(1'b0),
+    .pcie_tfc_nph_av(4'hF), .pcie_tfc_npd_av(4'hF), .pcie_cq_np_req(np_req), .pcie_cq_np_req_count(6'h0),
+    .cfg_max_payload(cfg_mps), .cfg_max_read_req(cfg_mrrs),
+    .cfg_interrupt_msi_enable(4'h1), .cfg_interrupt_msi_mmenable(12'h0), .cfg_interrupt_msi_mask_update(1'b0),
+    .cfg_interrupt_msi_data(32'h0), .cfg_interrupt_msi_select(), .cfg_interrupt_msi_int(msi_int),
+    .cfg_interrupt_msi_pending_status(), .cfg_interrupt_msi_pending_status_data_enable(),
+    .cfg_interrupt_msi_pending_status_function_num(), .cfg_interrupt_msi_sent(msi_sent),
+    .cfg_interrupt_msi_fail(msi_fail), .cfg_interrupt_msi_attr(), .cfg_interrupt_msi_tph_present(),
+    .cfg_interrupt_msi_tph_type(), .cfg_interrupt_msi_tph_st_tag(), .cfg_interrupt_msi_function_number()
+  );
+
+  // ---------------- bookkeeping ----------------
+  int errors = 0;
+  int checks = 0;
+  task automatic fail(input string msg);
+    begin
+      errors++;
+      if (errors <= 20) $display("CHECK FAIL @%0t: %s", $time, msg);
+    end
+  endtask
+  task automatic chk(input bit cond, input string msg);
+    begin
+      checks++;
+      if (!cond) fail(msg);
+    end
+  endtask
+
+  // deterministic xorshift (the generator is the same in every simulator; the draw order is shared by several
+  // processes, so check counts can differ slightly between simulators)
+  logic [31:0] xs = 32'h2545F491;
+  function automatic logic [31:0] rnd();
+    begin
+      xs = xs ^ (xs << 13);
+      xs = xs ^ (xs >> 17);
+      xs = xs ^ (xs << 5);
+      rnd = xs;
+    end
+  endfunction
+  function automatic int rndr(input int lo, input int hi);   // inclusive
+    logic [31:0] r;
+    begin
+      r = rnd();
+      rndr = lo + int'(r % 32'(hi - lo + 1));
+    end
+  endfunction
+
+  // ---------------- backpressure on CC / RQ ----------------
+  logic [31:0] bp_r1, bp_r2;
+  always @(posedge clk) begin
+    if (BP != 0) begin
+      bp_r1 = rnd();
+      bp_r2 = rnd();
+      cc_tready <= {4{bp_r1[3]}} | {4{bp_r1[7]}};
+      rq_tready <= {4{bp_r2[2]}} | {4{bp_r2[9]}};
+    end
+  end
+
+  // ---------------- CC monitor ----------------
+  logic [31:0] ccp [0:NPK*MAXDW-1];
+  int          ccp_n [0:NPK-1];
+  int          cc_npk = 0;
+  int          cc_cur = 0;
+  bit          cc_inpkt = 1'b0;
+  bit          cc_prev_stall = 1'b0;
+  logic [AXI_W-1:0] cc_prev_data;
+  logic [AXI_W/32-1:0] cc_prev_keep;
+  logic        cc_prev_last;
+  logic [CC_TU-1:0] cc_prev_user;
+  always @(posedge clk) begin
+    if (!rst) begin
+      if (cc_inpkt && !cc_tvalid) fail("CC: tvalid dropped inside a packet");
+      if (cc_prev_stall && cc_tvalid) begin
+        if (cc_tdata !== cc_prev_data || cc_tkeep !== cc_prev_keep || cc_tlast !== cc_prev_last || cc_tuser !== cc_prev_user)
+          fail("CC: payload changed while tready low");
+      end
+      if (cc_prev_stall && !cc_tvalid) fail("CC: tvalid dropped while tready low");
+      cc_prev_stall <= cc_tvalid && !(&cc_tready);
+      cc_prev_data <= cc_tdata; cc_prev_keep <= cc_tkeep; cc_prev_last <= cc_tlast; cc_prev_user <= cc_tuser;
+      if (cc_tvalid && (&cc_tready)) begin
+        if (^cc_tdata === 1'bx || ^cc_tkeep === 1'bx || ^cc_tuser === 1'bx) fail("CC: X on bus");
+        if ((cc_tkeep & (cc_tkeep + 1'b1)) != 0) fail("CC: tkeep not contiguous");
+        if (!cc_tlast && cc_tkeep != {(AXI_W/32){1'b1}}) fail("CC: tkeep not full in a non-last beat");
+        if (cc_tkeep[0] !== 1'b1) fail("CC: tkeep[0] clear");
+        for (int i = 0; i < DPB; i++) begin
+          if (cc_tkeep[i]) begin
+            ccp[cc_npk*MAXDW + cc_cur] = cc_tdata[i*32 +: 32];
+            cc_cur++;
+          end
+        end
+        if (cc_tlast) begin
+          ccp_n[cc_npk] = cc_cur;
+          cc_npk++;
+          cc_cur = 0;
+          cc_inpkt <= 1'b0;
+        end else begin
+          cc_inpkt <= 1'b1;
+        end
+      end
+    end
+  end
+
+  // ---------------- host memory, RQ monitor, RC responder ----------------
+  logic [7:0] hmem [0:65535];
+  int  rq_wr_pkts = 0, rq_rd_pkts = 0, rq_max_wr_bytes = 0, rq_max_rd_bytes = 0;
+  logic [31:0] rqp [0:MAXDW-1];
+  int          rq_cur = 0;
+  bit          rq_inpkt = 1'b0;
+  bit          rq_prev_stall = 1'b0;
+  logic [AXI_W-1:0] rq_prev_data;
+  logic [AXI_W/32-1:0] rq_prev_keep;
+  logic        rq_prev_last;
+  logic [RQ_TU-1:0] rq_prev_user;
+  logic [3:0]  rq_fbe_f, rq_lbe_f;
+  logic [5:0]  rq_seq_f;
+  int          wr_seq_exp = 0;        // expected seq_num of the next write-back chunk (reset per DMA run)
+  int          seq_cd = 0;
+  logic [5:0]  seq_pend;
+  int          seq_echo_cnt = 0;
+  int          rq_beat_no = 0;
+
+  // outstanding read requests (the responder's work list)
+  localparam int NOUT = 64;
+  bit          o_v   [0:NOUT-1];
+  logic [63:0] o_addr[0:NOUT-1];
+  int          o_tot [0:NOUT-1];    // dwords
+  int          o_pos [0:NOUT-1];    // dwords already completed
+  int          o_tag [0:NOUT-1];
+  int          o_cnt = 0;
+  bit          tag_out [0:255];
+  int          inject_ur_at = -1;    // 0-based index of the read request to answer with UR, -1 = none
+  int          rd_req_seen = 0;
+  int          comp_cnt_pkts = 0;
+
+  task automatic rq_packet_done();
+    logic [63:0] addr;
+    int          ndw, typ, tag;
+    int          slot;
+    int          nkept;
+    begin
+      nkept = rq_cur;
+      addr = {rqp[1], rqp[0][31:2], 2'b00};
+      ndw  = int'(rqp[2][10:0]);
+      typ  = int'(rqp[2][14:11]);
+      tag  = int'(rqp[3][7:0]);
+      if (typ == 0) begin
+        rq_rd_pkts++;
+        chk(nkept == 4, "RQ: memory read request must be a 4-dword packet");
+        chk(addr[63:0] >= HBASE && addr + 64'(ndw*4) <= HBASE + 64'h10000, "RQ: read address outside host window");
+        chk(ndw*4 + int'(addr[11:0]) <= 4096, "RQ: read crosses a 4 KiB boundary");
+        chk(ndw*4 <= (128 << cfg_mrrs), "RQ: read larger than max_read_req");
+        if (ndw*4 > rq_max_rd_bytes) rq_max_rd_bytes = ndw*4;
+        chk(tag < 32, "RQ: client tag out of the 32-entry pool");
+        chk(!tag_out[tag], "RQ: tag reused while outstanding");
+        tag_out[tag] = 1'b1;
+        chk((ndw == 1) ? (rq_lbe_f == 4'h0) : (rq_lbe_f == 4'hF), "RQ: read last_be");
+        chk(rq_fbe_f == 4'hF, "RQ: read first_be");
+        slot = -1;
+        for (int k = 0; k < NOUT; k++) if (!o_v[k] && slot < 0) slot = k;
+        if (slot < 0) fail("TB: responder list full");
+        else begin
+          o_v[slot] = 1'b1; o_addr[slot] = addr; o_tot[slot] = ndw; o_pos[slot] = 0; o_tag[slot] = tag;
+          o_cnt++;
+        end
+        rd_req_seen++;
+      end else if (typ == 1) begin
+        rq_wr_pkts++;
+        chk(nkept == 4 + ndw, "RQ: memory write packet length");
+        chk(addr >= HBASE && addr + 64'(ndw*4) <= HBASE + 64'h10000, "RQ: write address outside host window");
+        chk(ndw*4 + int'(addr[11:0]) <= 4096, "RQ: write crosses a 4 KiB boundary");
+        chk(ndw*4 <= (128 << cfg_mps), "RQ: write larger than max_payload");
+        if (ndw*4 > rq_max_wr_bytes) rq_max_wr_bytes = ndw*4;
+        chk(rq_fbe_f == 4'hF, "RQ: write first_be");
+        chk(int'(rq_seq_f) == (wr_seq_exp % 64), "RQ: write seq_num = chunk index");
+        wr_seq_exp++;
+        seq_pend = rq_seq_f;
+        seq_cd = 6;                    // echo the sequence number a few cycles after the packet
+        for (int k = 0; k < ndw; k++)
+          for (int b = 0; b < 4; b++)
+            hmem[int'(addr - HBASE) + k*4 + b] = rqp[4 + k][b*8 +: 8];
+      end else begin
+        fail("RQ: unexpected request type");
+      end
+    end
+  endtask
+
+  always @(posedge clk) begin
+    if (!rst) begin
+      if (rq_inpkt && !rq_tvalid) fail("RQ: tvalid dropped inside a packet");
+      if (rq_prev_stall && rq_tvalid) begin
+        if (rq_tdata !== rq_prev_data || rq_tkeep !== rq_prev_keep || rq_tlast !== rq_prev_last || rq_tuser !== rq_prev_user)
+          fail("RQ: payload changed while tready low");
+      end
+      if (rq_prev_stall && !rq_tvalid) fail("RQ: tvalid dropped while tready low");
+      rq_prev_stall <= rq_tvalid && !(&rq_tready);
+      rq_prev_data <= rq_tdata; rq_prev_keep <= rq_tkeep; rq_prev_last <= rq_tlast; rq_prev_user <= rq_tuser;
+      if (rq_tvalid && (&rq_tready)) begin
+        if (^rq_tdata === 1'bx || ^rq_tkeep === 1'bx || ^rq_tuser === 1'bx) fail("RQ: X on bus");
+        if ((rq_tkeep & (rq_tkeep + 1'b1)) != 0) fail("RQ: tkeep not contiguous");
+        if (!rq_tlast && rq_tkeep != {(AXI_W/32){1'b1}}) fail("RQ: tkeep not full in a non-last beat");
+        if (rq_beat_no == 0) begin
+          rq_seq_f = W512 ? rq_tuser[66:61] : {rq_tuser[61:60], rq_tuser[27:24]};
+          rq_fbe_f = rq_tuser[3:0];
+          rq_lbe_f = W512 ? rq_tuser[11:8] : rq_tuser[7:4];
+          if (W512) chk(rq_tuser[21:20] == 2'b01, "RQ: is_sop on first beat (512)");
+          if (W512) chk(rq_tuser[19:16] == 4'h0, "RQ: addr_offset must be 0 in Dword-aligned mode");
+          else      chk(rq_tuser[10:8] == 3'h0, "RQ: addr_offset must be 0 in Dword-aligned mode");
+        end
+        for (int i = 0; i < DPB; i++) begin
+          if (rq_tkeep[i]) begin
+            rqp[rq_cur] = rq_tdata[i*32 +: 32];
+            rq_cur++;
+          end
+        end
+        rq_beat_no++;
+        if (rq_tlast) begin
+          rq_packet_done();
+          rq_cur = 0;
+          rq_beat_no = 0;
+          rq_inpkt <= 1'b0;
+        end else begin
+          rq_inpkt <= 1'b1;
+        end
+      end
+    end
+  end
+
+  // RC driver: DWORD-aligned completion packet = 3-dword descriptor then payload
+  logic [31:0] rcs [0:MAXDW-1];
+  task automatic rc_send(input logic [95:0] desc, input int ndw, input int src_off);
+    int total, nb;
+    begin
+      total = 3 + ndw;
+      for (int i = 0; i < 3; i++) rcs[i] = desc[i*32 +: 32];
+      for (int i = 0; i < ndw; i++)
+        for (int b = 0; b < 4; b++)
+          rcs[3 + i][b*8 +: 8] = hmem[src_off + i*4 + b];
+      nb = (total + DPB - 1) / DPB;
+      for (int b = 0; b < nb; b++) begin
+        rc_tdata <= '0;
+        rc_tkeep <= '0;
+        for (int i = 0; i < DPB; i++) begin
+          if (b*DPB + i < total) begin
+            rc_tdata[i*32 +: 32] <= rcs[b*DPB + i];
+            rc_tkeep[i] <= 1'b1;
+          end
+        end
+        rc_tlast <= (b == nb - 1);
+        rc_tuser <= '0;
+        rc_tvalid <= 1'b1;
+        do @(posedge clk); while (!rc_tready);
+      end
+      rc_tvalid <= 1'b0;
+      rc_tlast <= 1'b0;
+      if (BP != 0) repeat (rndr(0, 3)) @(posedge clk);
+    end
+  endtask
+
+  bit resp_en = 1'b0;
+  int resp_maxdw = 24;
+  initial begin
+    for (int i = 0; i < NOUT; i++) begin o_v[i] = 1'b0; o_pos[i] = 0; o_tot[i] = 0; o_tag[i] = 0; o_addr[i] = '0; end
+    for (int i = 0; i < 256; i++) tag_out[i] = 1'b0;
+    forever begin
+      @(posedge clk);
+      if (resp_en && o_cnt > 0 && !rst) begin
+        int pick, seen, k, nth, ndw, rem_dw, lowaddr;
+        logic [63:0] a;
+        logic [95:0] d;
+        nth  = rndr(0, o_cnt - 1);
+        seen = 0; pick = -1;
+        for (k = 0; k < NOUT; k++) begin
+          if (o_v[k]) begin
+            if (seen == nth) pick = k;
+            seen++;
+          end
+        end
+        // UR injection: answer the inj'th read request (by arrival order of tag allocation) with UR
+        if (inject_ur_at >= 0 && o_tag[pick] == inject_ur_at) begin
+          d = '0;
+          d[11:0] = o_addr[pick][11:0] + 12'(o_pos[pick]*4);
+          d[15:12] = 4'b0010;                    // error code: request ended with UR/CA/CRS
+          d[28:16] = 13'(4);
+          d[30] = 1'b1;                          // request completed
+          d[45:43] = 3'b001;                     // UR
+          d[63:48] = 16'h0000;
+          d[71:64] = 8'(o_tag[pick]);
+          rc_send(d, 0, 0);
+          o_v[pick] = 1'b0; o_cnt--; tag_out[o_tag[pick]] = 1'b0;
+        end else begin
+          rem_dw = o_tot[pick] - o_pos[pick];
+          ndw = rndr(1, resp_maxdw);
+          if (ndw > rem_dw) ndw = rem_dw;
+          a = o_addr[pick] + 64'(o_pos[pick] * 4);
+          d = '0;
+          d[11:0]  = a[11:0];
+          d[28:16] = 13'(rem_dw * 4);
+          d[30]    = (ndw == rem_dw);
+          d[31:0]  = {1'b0, (ndw == rem_dw), 1'b0, 13'(rem_dw * 4), 4'h0, 12'(a[11:0])};
+          d[63:32] = {16'h0000, 1'b0, 1'b0, 1'b0, 3'b000, 11'(ndw)};   // reqid, poison=0, status=SC, dword count
+          d[95:64] = {24'h0, 8'(o_tag[pick])};
+          rc_send(d, ndw, int'(a - HBASE));
+          comp_cnt_pkts++;
+          o_pos[pick] += ndw;
+          if (o_pos[pick] == o_tot[pick]) begin
+            o_v[pick] = 1'b0; o_cnt--; tag_out[o_tag[pick]] = 1'b0;
+          end
+        end
+      end
+    end
+  end
+
+  // pcie_rq_seq_num echo
+  always @(posedge clk) begin
+    seq_v0 <= 1'b0;
+    if (seq_cd > 0) begin
+      seq_cd--;
+      if (seq_cd == 0) begin
+        seq_v0 <= 1'b1;
+        seq_n0 <= seq_pend;
+        seq_echo_cnt++;
+      end
+    end
+  end
+
+  // ---------------- MSI model ----------------
+  int msi_attempts = 0;
+  int msi_ok = 0;
+  bit msi_fail_next = 1'b0;
+  logic msi_prev = 1'b0;
+  int  msi_cd = 0;
+  always @(posedge clk) begin
+    msi_sent <= 1'b0;
+    msi_fail <= 1'b0;
+    if (!rst) begin
+      if (^msi_int === 1'bx) fail("MSI: X on cfg_interrupt_msi_int");
+      if (msi_int[31:1] != 0) fail("MSI: more than vector 0 raised");
+      if (msi_int[0] && !msi_prev) begin
+        msi_attempts++;
+        msi_cd = 5;
+      end else if (msi_cd > 0) begin
+        msi_cd--;
+        if (msi_cd == 0) begin
+          if (msi_fail_next) begin msi_fail <= 1'b1; msi_fail_next = 1'b0; end
+          else begin msi_sent <= 1'b1; msi_ok++; end
+        end
+      end
+      msi_prev <= msi_int[0];
+    end
+  end
+
+  // ---------------- CQ driver ----------------
+  logic [31:0] cqs [0:MAXDW-1];
+  logic [31:0] pay [0:1023];
+  task automatic cq_send(input logic [127:0] desc, input logic [3:0] fbe, input logic [3:0] lbe,
+                         input int ndw, input int addr_dw);
+    int ps, total, nb;
+    logic [CQ_TU-1:0] tu;
+    begin
+      for (int i = 0; i < MAXDW; i++) cqs[i] = 32'h0;
+      for (int i = 0; i < 4; i++) cqs[i] = desc[i*32 +: 32];
+      if (ndw == 0) begin
+        ps = 4; total = 4;
+      end else begin
+        ps = ADDR_MODE ? (HB4 * DPB + (addr_dw % DPB)) : 4;
+        total = ps + ndw;
+        for (int i = 0; i < ndw; i++) cqs[ps + i] = pay[i];
+      end
+      nb = (total + DPB - 1) / DPB;
+      for (int b = 0; b < nb; b++) begin
+        cq_tdata <= '0;
+        cq_tkeep <= '0;
+        for (int i = 0; i < DPB; i++) begin
+          if (b*DPB + i < total) begin
+            cq_tdata[i*32 +: 32] <= cqs[b*DPB + i];
+            cq_tkeep[i] <= 1'b1;
+          end
+        end
+        tu = '0;
+        tu[3:0] = fbe;
+        if (W512) tu[11:8] = lbe; else tu[7:4] = lbe;
+        if (b == 0) begin
+          if (W512) tu[80] = 1'b1; else tu[40] = 1'b1;
+        end
+        if (b == nb - 1 && W512) tu[86] = 1'b1;
+        cq_tuser <= tu;
+        cq_tlast <= (b == nb - 1);
+        cq_tvalid <= 1'b1;
+        do @(posedge clk); while (!cq_tready);
+      end
+      cq_tvalid <= 1'b0;
+      cq_tlast <= 1'b0;
+      if (BP != 0) repeat (rndr(0, 3)) @(posedge clk);
+    end
+  endtask
+
+  function automatic logic [127:0] mk_desc(input logic [63:0] byte_addr, input int ndw, input int typ,
+                                           input int tag, input int rid, input int bar);
+    logic [127:0] d;
+    begin
+      d = '0;
+      d[1:0]    = 2'b00;
+      d[63:2]   = byte_addr[63:2];
+      d[74:64]  = 11'(ndw);
+      d[78:75]  = 4'(typ);
+      d[95:80]  = 16'(rid);
+      d[103:96] = 8'(tag);
+      d[111:104]= 8'h00;
+      d[114:112]= 3'(bar);
+      d[120:115]= 6'd16;
+      d[123:121]= 3'd2;                 // TC (copied back)
+      d[126:124]= 3'd1;                 // attr (copied back)
+      mk_desc = d;
+    end
+  endfunction
+
+  // reference model of BAR0 RAM
+  logic [7:0] refram [0:65535];
+  initial for (int i = 0; i < 65536; i++) refram[i] = 8'h00;
+
+  task automatic pio_write(input int addr, input int ndw, input logic [3:0] fbe, input logic [3:0] lbe,
+                           input bit is_reg);
+    logic [3:0] be;
+    begin
+      cq_send(mk_desc(64'(addr), ndw, 1, 0, 16'h0100, 0), fbe, lbe, ndw, addr/4);
+      for (int k = 0; k < ndw; k++) begin
+        be = ((k == 0) ? fbe : 4'hF) & ((k == ndw - 1 && ndw > 1) ? lbe : 4'hF);
+        if (!is_reg)
+          for (int b = 0; b < 4; b++)
+            if (be[b]) refram[addr + k*4 + b] = pay[k][b*8 +: 8];
+      end
+    end
+  endtask
+
+  function automatic int ctz4(input logic [3:0] be);
+    begin ctz4 = be[0] ? 0 : be[1] ? 1 : be[2] ? 2 : 3; end
+  endfunction
+  function automatic int clz4(input logic [3:0] be);
+    begin clz4 = be[3] ? 0 : be[2] ? 1 : be[1] ? 2 : be[0] ? 3 : 0; end
+  endfunction
+
+  task automatic wait_cc(input int n, input int tmo);
+    int t;
+    begin
+      t = 0;
+      while (cc_npk < n && t < tmo) begin @(posedge clk); t++; end
+      if (cc_npk < n) fail("TB: timed out waiting for completions");
+      repeat (20) @(posedge clk);
+      if (cc_npk > n) fail("DUT: more completions than expected");
+    end
+  endtask
+
+  // read nbytes from RAM-space address `addr` (any alignment); check the whole CplD sequence
+  task automatic pio_read_check(input int addr, input int nbytes, input int tag, input bit use_ref,
+                                input logic [31:0] expect_reg0);
+    int a0, a1, adw, ndw, cur, nxt, lim, k, pk, ps, dwc, bc, gaps_ok, mps, nbad;
+    logic [3:0] fbe, lbe;
+    logic [31:0] w0, w1, w2, dwv;
+    logic [7:0] got;
+    begin
+      a0 = addr; a1 = addr + nbytes;
+      adw = a0 / 4;
+      ndw = (a1 + 3) / 4 - adw;
+      fbe = 4'hF << (a0 % 4);
+      lbe = (a1 % 4 == 0) ? 4'hF : 4'((1 << (a1 % 4)) - 1);
+      if (ndw == 1) begin fbe = fbe & lbe; lbe = 4'h0; end
+      cc_npk = 0; cc_cur = 0;
+      cq_send(mk_desc(64'(adw*4), ndw, 0, tag, 16'h0100, 0), fbe, lbe, 0, adw);
+      mps = 128 << cfg_mps;
+      cur = a0; pk = 0;
+      // expected completion count (independent of the DUT)
+      begin
+        int c2, n2, l2;
+        c2 = a0; n2 = 0;
+        while (c2 < a1) begin
+          l2 = c2 + mps; l2 = l2 - (l2 % 64);
+          c2 = (l2 < a1) ? l2 : a1;
+          n2++;
+        end
+        wait_cc(n2, 200000);
+      end
+      while (cur < a1 && pk < cc_npk) begin
+        lim = cur + mps; lim = lim - (lim % 64);
+        nxt = (lim < a1) ? lim : a1;
+        dwc = (nxt + 3) / 4 - cur / 4;
+        bc  = a1 - cur;
+        w0 = ccp[pk*MAXDW + 0]; w1 = ccp[pk*MAXDW + 1]; w2 = ccp[pk*MAXDW + 2];
+        ps = ADDR_MODE ? (HB3 * DPB + ((cur / 4) % DPB)) : 3;
+        chk(w0[6:0] == 7'(cur), "CplD: lower address");
+        chk(w0[28:16] == 13'(bc), "CplD: byte count");
+        chk(w0[9:8] == 2'b00 && w0[29] == 1'b0, "CplD: AT/locked");
+        chk(w1[10:0] == 11'(dwc), "CplD: dword count");
+        chk(w1[13:11] == 3'b000, "CplD: status SC");
+        chk(w1[31:16] == 16'h0100, "CplD: requester id");
+        chk(w2[7:0] == 8'(tag), "CplD: tag");
+        chk(w2[27:25] == 3'd2 && w2[30:28] == 3'd1, "CplD: TC/attr copied");
+        chk(w2[24] == 1'b0, "CplD: completer id enable must be 0 on an endpoint");
+        chk(ccp_n[pk] == ps + dwc, "CplD: packet dword count");
+        // null gap in address-aligned mode
+        gaps_ok = 1;
+        for (int g = 3; g < ps; g++) if (ccp[pk*MAXDW + g] !== 32'h0) gaps_ok = 0;
+        chk(gaps_ok == 1, "CplD: gap dwords must be null");
+        nbad = 0;
+        for (int x = cur; x < nxt; x++) begin
+          dwv = ccp[pk*MAXDW + ps + (x/4 - cur/4)];
+          got = dwv[(x%4)*8 +: 8];
+          checks++;
+          if (got !== refram[x]) begin
+            nbad++;
+            if (nbad == 1) fail($sformatf("CplD: data byte at %0d: got %02x exp %02x", x, got, refram[x]));
+          end
+        end
+        cur = nxt; pk++;
+      end
+      chk(cur == a1 && pk == cc_npk, "CplD: sequence covers the request exactly");
+    end
+  endtask
+
+  task automatic reg_write(input int idx, input logic [31:0] v);
+    begin
+      pay[0] = v;
+      pio_write(32'hF000 + idx*4, 1, 4'hF, 4'h0, 1'b1);
+    end
+  endtask
+
+  task automatic reg_read_expect(input int idx, input logic [31:0] v, input logic [31:0] mask);
+    logic [31:0] got;
+    begin
+      cc_npk = 0; cc_cur = 0;
+      cq_send(mk_desc(64'(32'hF000 + idx*4), 1, 0, 8'h55, 16'h0100, 0), 4'hF, 4'h0, 0, (32'hF000 + idx*4)/4);
+      wait_cc(1, 100000);
+      got = ccp[0*MAXDW + (ADDR_MODE ? HB3*DPB + (((32'hF000 + idx*4)/4) % DPB) : 3)];
+      chk((got & mask) == (v & mask), $sformatf("register %0d: got %08x exp %08x", idx, got, v));
+    end
+  endtask
+
+  // ---------------- DMA test ----------------
+  task automatic dma_run(input int src_off, input int len, input int dst, input bit expect_err, input bit pre_fail,
+                         input int inj_tag);
+    int t, msi0, att0, bad;
+    logic [31:0] xr;
+    begin
+      msi0 = msi_ok; att0 = msi_attempts;
+      for (int i = 0; i < 256; i++) tag_out[i] = 1'b0;
+      rd_req_seen = 0; rq_wr_pkts = 0; rq_rd_pkts = 0; wr_seq_exp = 0;
+      // random source data in the host window
+      for (int i = 0; i < len; i++) begin
+        xr = rnd();
+        hmem[src_off + i] = xr[7:0];
+      end
+      for (int i = 0; i < len; i++) hmem[src_off + len + i] = 8'hEE;
+      inject_ur_at = inj_tag;
+      msi_fail_next = pre_fail;
+      reg_write(0, HBASE[31:0] + 32'(src_off));
+      reg_write(1, HBASE[63:32]);
+      reg_write(2, 32'(len));
+      reg_write(3, 32'(dst));
+      resp_en = 1'b1;
+      reg_write(4, 32'h1);
+      t = 0;
+      while (msi_ok == msi0 && t < 3_000_000) begin @(posedge clk); t++; end
+      chk(msi_ok == msi0 + 1, "DMA: exactly one MSI delivered");
+      repeat (30) @(posedge clk);
+      chk(msi_ok == msi0 + 1, "DMA: no extra MSI");
+      chk(msi_attempts == att0 + 1 + (pre_fail ? 1 : 0), "DMA: MSI attempts (one, plus one retry after fail)");
+      resp_en = 1'b0;
+      reg_read_expect(5, expect_err ? 32'h0000_0003 : 32'h0000_0001, 32'h0000_000F);
+      if (!expect_err) begin
+        chk(rd_req_seen > 0, "DMA: issued reads");
+        bad = 0;
+        for (int i = 0; i < len; i++) if (hmem[src_off + len + i] !== hmem[src_off + i]) bad++;
+        chk(bad == 0, $sformatf("DMA: write-back differs in %0d bytes", bad));
+        // the RAM must hold the data at DST_OFFSET (read back through the PIO path)
+        for (int i = 0; i < len; i++) refram[dst + i] = hmem[src_off + i];
+        if (dst + len <= 32'hF000) begin
+          pio_read_check(dst, (len < 300) ? len : 300, 8'h21, 1'b1, 32'h0);
+          pio_read_check(dst + len - ((len < 300) ? len : 300), (len < 300) ? len : 300, 8'h22, 1'b1, 32'h0);
+        end
+      end else begin
+        chk(rq_wr_pkts == 0, "DMA error: no write-back must be issued");
+      end
+      // clear status
+      reg_write(5, 32'h0000_000B);
+      reg_read_expect(5, 32'h0, 32'hFFFF_FFFF);
+    end
+  endtask
+
+  // ---------------- main sequence ----------------
+  initial begin
+    for (int i = 0; i < 65536; i++) hmem[i] = 8'h00;
+    repeat (10) @(posedge clk);
+    rst <= 1'b0;
+    repeat (10) @(posedge clk);
+
+    // --- PIO: aligned write + read back (1 KiB), both MPS settings
+    for (int i = 0; i < 256; i++) pay[i] = rnd();
+    pio_write(32'h0100, 64, 4'hF, 4'hF, 1'b0);
+    cfg_mps = 2'd0;
+    pio_read_check(32'h0100, 256, 8'h11, 1'b1, 32'h0);
+    cfg_mps = 2'd1;
+    pio_read_check(32'h0100, 256, 8'h12, 1'b1, 32'h0);
+    cfg_mps = 2'd3;
+    pio_read_check(32'h0100, 256, 8'h13, 1'b1, 32'h0);
+
+    // --- PIO: partial byte enables
+    pay[0] = 32'hA1B2C3D4;
+    pio_write(32'h0300, 1, 4'b0101, 4'h0, 1'b0);
+    pay[0] = 32'h11223344; pay[1] = 32'h55667788;
+    pio_write(32'h0310, 2, 4'b1100, 4'b0011, 1'b0);
+    pay[0] = 32'hCAFEF00D; pay[1] = 32'h01020304; pay[2] = 32'h99887766;
+    pio_write(32'h0320, 3, 4'b1000, 4'b0001, 1'b0);
+    pay[0] = 32'hDEADBEEF;
+    pio_write(32'h0330, 1, 4'b0000, 4'h0, 1'b0);        // zero-length write: no effect
+    cfg_mps = 2'd0;
+    pio_read_check(32'h02F0, 96, 8'h14, 1'b1, 32'h0);
+
+    // --- PIO: reads of every small length and alignment
+    for (int a = 0; a < 8; a++) begin
+      for (int l = 1; l <= 9; l++) begin
+        pio_read_check(32'h0100 + 32'(a) + 32'(l)*3, l, 8'(32 + a), 1'b1, 32'h0);
+      end
+    end
+    // --- PIO: reads that cross RCB boundaries / split at MPS, unaligned
+    cfg_mps = 2'd0;
+    pio_read_check(32'h0137, 300, 8'h15, 1'b1, 32'h0);
+    cfg_mps = 2'd1;
+    pio_read_check(32'h0111, 700, 8'h16, 1'b1, 32'h0);
+    cfg_mps = 2'd2;
+    pio_read_check(32'h0103, 1000, 8'h17, 1'b1, 32'h0);
+    cfg_mps = 2'd0;
+
+    // --- unsupported requests
+    cc_npk = 0; cc_cur = 0;
+    cq_send(mk_desc(64'h0000_0040, 1, 2, 8'h66, 16'h0100, 0), 4'hF, 4'h0, 0, 16);      // IO read
+    wait_cc(1, 100000);
+    begin
+      int psu;
+      logic [127:0] ed;
+      psu = ADDR_MODE ? HB3 * DPB : 3;
+      chk(ccp_n[0] == psu + 5, "UR: error completion is 8 dwords (3 desc + 5)");
+      chk(ccp[1][13:11] == 3'b001, "UR: status field");
+      chk(ccp[1][10:0] == 11'd0, "UR: dword count 0");
+      chk(ccp[2][7:0] == 8'h66 && ccp[1][31:16] == 16'h0100, "UR: tag / requester id");
+      chk(ccp[0][28:16] == 13'd4, "UR: byte count");
+      chk(ccp[psu + 0][3:0] == 4'hF, "UR: dword 4 first_be copy");
+      ed = mk_desc(64'h40, 1, 2, 8'h66, 16'h0100, 0);
+      for (int q = 0; q < 4; q++) chk(ccp[psu + 1 + q] == ed[q*32 +: 32], "UR: request descriptor dword echoed");
+    end
+    cc_npk = 0; cc_cur = 0;
+    cq_send(mk_desc(64'h0000_0040, 1, 3, 8'h67, 16'h0100, 0), 4'hF, 4'h0, 1, 16);      // IO write (has payload)
+    wait_cc(1, 100000);
+    chk(ccp[1][13:11] == 3'b001, "UR for IO write");
+    cc_npk = 0; cc_cur = 0;
+    cq_send(mk_desc(64'h0000_0040, 1, 0, 8'h68, 16'h0100, 1), 4'hF, 4'h0, 0, 16);      // MRd to BAR1
+    wait_cc(1, 100000);
+    chk(ccp[1][13:11] == 3'b001, "UR for memory read to an unsupported BAR");
+    cc_npk = 0; cc_cur = 0;
+    pay[0] = 32'h5A5A5A5A;
+    cq_send(mk_desc(64'h0000_0040, 1, 1, 8'h69, 16'h0100, 2), 4'hF, 4'h0, 1, 16);      // MWr to BAR2: dropped
+    cq_send(mk_desc(64'h0000_0000, 0, 4'hC, 8'h6A, 16'h0100, 0), 4'hF, 4'hF, 0, 0);    // message: dropped
+    repeat (200) @(posedge clk);
+    chk(cc_npk == 0, "posted requests must not produce completions");
+    pio_read_check(32'h0040, 4, 8'h6B, 1'b1, 32'h0);                                  // dropped write did not land
+
+    // --- zero-length memory read: one completion, byte count 1, one dummy dword
+    cc_npk = 0; cc_cur = 0;
+    cq_send(mk_desc(64'h0000_0104, 1, 0, 8'h6C, 16'h0100, 0), 4'h0, 4'h0, 0, 65);
+    wait_cc(1, 100000);
+    chk(ccp[0][6:0] == 7'h04, "zero-length read completion: lower address");
+    chk(ccp[0][28:16] == 13'd1 && ccp[1][10:0] == 11'd1 && ccp[1][13:11] == 3'b000, "zero-length read completion");
+    chk(ccp[ADDR_MODE ? HB3*DPB : 3] == 32'h0, "zero-length read payload is null");
+
+    // --- register window
+    reg_write(2, 32'h0000_0123);
+    reg_read_expect(2, 32'h0000_0123, 32'hFFFF_FFFF);
+    reg_write(2, 32'h0);
+
+    // --- DMA runs
+    cfg_mps = 2'd1; cfg_mrrs = 3'd0;
+    dma_run(32'h0F00, 8192, 32'h0400, 1'b0, 1'b0, -1);
+    cfg_mps = 2'd0; cfg_mrrs = 3'd2;
+    dma_run(32'h5004, 3000, 32'h2008, 1'b0, 1'b0, -1);
+    cfg_mps = 2'd3; cfg_mrrs = 3'd5;
+    dma_run(32'h8010, 4096, 32'h4000, 1'b0, 1'b1, -1);          // MSI fail once, retry
+    cfg_mps = 2'd0; cfg_mrrs = 3'd0;
+    dma_run(32'hA000, 16, 32'h0020, 1'b0, 1'b0, -1);            // tiny
+    cfg_mps = 2'd0; cfg_mrrs = 3'd0;
+    dma_run(32'hB000, 4096, 32'h6000, 1'b1, 1'b0, 3);           // UR for tag 3
+    dma_run(32'hC000, 0, 32'h0100, 1'b1, 1'b0, -1);             // LEN = 0 is rejected
+    cfg_mps = 2'd1; cfg_mrrs = 3'd1;
+    dma_run(32'hD000, 2048, 32'h0800, 1'b0, 1'b0, -1);          // good again after an error
+
+    repeat (50) @(posedge clk);
+    $display("TB INFO: AXI_W=%0d ADDR_MODE=%0d BP=%0d checks=%0d errors=%0d rq_wr_pkts=%0d max_wr_bytes=%0d max_rd_bytes=%0d msi_ok=%0d",
+             AXI_W, ADDR_MODE, BP, checks, errors, rq_wr_pkts, rq_max_wr_bytes, rq_max_rd_bytes, msi_ok);
+    if (errors == 0) $display("TB RESULT: PASS (AXI_W=%0d ADDR_MODE=%0d BP=%0d checks=%0d)", AXI_W, ADDR_MODE, BP, checks);
+    else             $display("TB RESULT: FAIL (AXI_W=%0d ADDR_MODE=%0d errors=%0d)", AXI_W, ADDR_MODE, errors);
+    $finish;
+  end
+endmodule

@@ -729,15 +729,15 @@ notes = [
   "Each bit mirrors the listed MR bit (source MR.A-bit shown after each position).",
   "MPR0 [7] hPPR, [6] sPPR, [4:3] temperature sensor status have no source MR bit shown ('-'): they are status outputs.",
   "Temperature sensor status (MPR0 [4:3]) updates only while MR3 A5 = 1; data no older than 32 ms at the time of the MPR read. Encoding: 00 sub-1X refresh (> tREFI); 01 1X refresh (= tREFI); 10 2X refresh (1/2 tREFI); 11 reserved.",
-  "DISCREPANCY: Table 25 (§3.5) and Table 56 (§4.10.5) differ for MPR2. Table 25 maps [7:3] = CL as MR0 A6,A5,A4,A2,A12 and [2:0] = CWL as MR2 A5,A4,A3. Table 56 maps [7:4] = CL as MR0 A6,A5,A4,A2, [3] = RFU, [2:0] = CWL as MR2 A5,A4,A3. Both recorded; see UNRESOLVED.",
-  "Both tables label the RTT_NOM bits of MPR3 [7:5] as MR1 A10,A9,A6; RTT_NOM is A10,A9,A8 in MR1 (Table 16), so the 'A6' label looks like a typo in the source; recorded as printed.",
+  "DISCREPANCY: Table 25 (§3.5) and Table 56 (§4.10.5) differ for MPR2. Table 25 maps [7:3] = CL as MR0 A6,A5,A4,A2,A12 and [2:0] = CWL as MR2 A5,A4,A3. Table 56 maps [7:4] = CL as MR0 A6,A5,A4,A2, [3] = RFU, [2:0] = CWL as MR2 A5,A4,A3. Resolved: the model uses Table 25 (MPR2 [3] = MR0 A12); see unresolved_list comment.",
+  "Both tables label the RTT_NOM bits of MPR3 [7:5] as MR1 A10,A9,A6; RTT_NOM is A10,A9,A8 in MR1 (Table 16), so the 'A6' label is a misprint; the model uses A8.",
 ]
 locations = [
   {loc = "MPR0", bits_7_to_0 = "hPPR(-) sPPR(-) RTT_WR(MR2.A11) TempSensor(-) TempSensor(-) CRC_Write_Enable(MR2.A12) RTT_WR(MR2.A10) RTT_WR(MR2.A9)"},
   {loc = "MPR1", bits_7_to_0 = "VrefDQ_range(MR6.A6) VrefDQ_value(MR6.A5) VrefDQ_value(MR6.A4) VrefDQ_value(MR6.A3) VrefDQ_value(MR6.A2) VrefDQ_value(MR6.A1) VrefDQ_value(MR6.A0) Geardown_Enable(MR3.A3)"},
   {loc = "MPR2 per Table 25", bits_7_to_0 = "CL(MR0.A6) CL(MR0.A5) CL(MR0.A4) CL(MR0.A2) CL(MR0.A12) CWL(MR2.A5) CWL(MR2.A4) CWL(MR2.A3)"},
   {loc = "MPR2 per Table 56", bits_7_to_0 = "CL(MR0.A6) CL(MR0.A5) CL(MR0.A4) CL(MR0.A2) RFU CWL(MR2.A5) CWL(MR2.A4) CWL(MR2.A3)"},
-  {loc = "MPR3", bits_7_to_0 = "RTT_NOM(MR1.A10) RTT_NOM(MR1.A9) RTT_NOM(MR1.A6 as printed) RTT_PARK(MR5.A8) RTT_PARK(MR5.A7) RTT_PARK(MR5.A6) DriverImpedance(MR1.A2) DriverImpedance(MR1.A1)"},
+  {loc = "MPR3", bits_7_to_0 = "RTT_NOM(MR1.A10) RTT_NOM(MR1.A9) RTT_NOM(MR1.A8) RTT_PARK(MR5.A8) RTT_PARK(MR5.A7) RTT_PARK(MR5.A6) DriverImpedance(MR1.A2) DriverImpedance(MR1.A1)"},
 ]
 
 [[mpr_page]]
@@ -775,8 +775,7 @@ unresolved = ["Table 44 header/graphic is garbled in the text layer (A-bit posit
 
 [unresolved_list]
 items = [
-  "Table 25 (§3.5 p.24) vs Table 56 (§4.10.5 p.53): MPR page 2 MPR2 layout differs (CL includes A12 in [3] in Table 25; Table 56 marks [3] RFU). Not resolvable from the spec text; both are recorded.",
-  "MPR page 2 MPR3 [5] is labelled MR1.A6 in both tables though RTT_NOM occupies MR1 A10:A8; probable source typo; recorded as printed.",
+  # Resolved (confirmed by the DDR4 implementation, crates/ddr4): MPR2 [3] = MR0 A12 per Table 25 (p.24); Table 56 (p.53) prints RFU; the model uses Table 25. MPR3 [7:5] RTT_NOM = MR1 A10:A8; Tables 25/56 print A6 (misprint); the model uses A8.
   "MR1 table labels the 111 MR-select code RCW3 while the other MRs label it RCW1; treated as a labelling inconsistency (all mean 'ignored by the DRAM').",
   "MR0 CL codes 11001-11111 (A12=1, A6A5A4A2 above 1000) are not listed in Table 15.",
   "MR6 A13,A9,A8 are labelled RFU without a stated required programming value.",

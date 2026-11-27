@@ -23,7 +23,7 @@ The ODT mode has four states: data termination disable, RTT_WR, RTT_NOM, RTT_PAR
 |---|---|---|
 | RTT_NOM | MR1 A[10:8] | §5.3.1 p.172 (encodings in §3.5 MR1 table) |
 | RTT_PARK | MR5 A[8:6] | §5.3.1 p.172 (encodings in §3.5 MR5 table) |
-| RTT_WR | MR2 A[10:9] (dynamic ODT enabled when A9 or A10 of MR2 is 1) | §5.3.1 p.172 |
+| RTT_WR | MR2 A[11:9] (dynamic ODT enabled when A11:A9 != 000) | Table 20 p.21 (§5.3.1 p.172 prints "A[9] or A[10]", a misprint) |
 
 Supported effective RTT values: 240, 120, 80, 60, 48, 40, 34 ohm (§5.1 Table 107 text, p.168). Table 107 gives each as RZQ divided by 1 (240), 2 (120), 3 (80), 4 (60), 5 (48), 6 (40), 7 (34), with RZQ = 240 ohm +/-1 %, after ZQ calibration (Table 107, p.168). Voltage-point tolerance numbers (min/max in RZQ units at VOLdc/VOMdc/VOHdc) and the DQ-DQ mismatch limit (0 to 10 %, formula (RTTmax - RTTmin) / RTTnom x 100) are analog; not transcribed. The encoding of MR bits to resistance values is in the MR1/MR2/MR5 tables of §3.5 (not duplicated here).
 
@@ -101,13 +101,13 @@ Latency formulas (WL = CWL + AL + PL):
 
 ### 4.1 Functional description (§5.3.1, p.172)
 
-- Enabled when MR2 A[9] or A[10] is 1 (RTT_WR non-zero).
+- Enabled when MR2 A11:A9 != 000 (RTT_WR non-zero; Table 20 p.21). §5.3.1 p.172 prints "A[9] or A[10]", a misprint: MR2 A11 = 1 alone selects RZQ/3.
 - Without commands, termination is RTT_NOM or RTT_PARK: RTT_NOM on/off is governed by the ODT pin and DODTLon/DODTLoff; RTT_PARK is on when ODT is Low.
 - When a write command (WR, WRA, WRS4, WRS8, WRAS4, WRAS8) is registered and dynamic ODT is enabled:
   - a latency ODTLcnw after the write command, RTT_WR is selected;
   - a latency ODTLcwn8 (BL8, fixed or OTF) or ODTLcwn4 (BC4, fixed or OTF) after the write command, RTT_WR is deselected;
   - 1 or 2 clocks are added to or subtracted from ODTLcwn8/ODTLcwn4 depending on CRC and/or 2tCK preamble setting.
-- Dynamic ODT is not supported in DLL-off mode; the user must set RTT_WR off through MRS (MR2 {A10,A9} = {0,0}).
+- Dynamic ODT is not supported in DLL-off mode; the user must set RTT_WR off through MRS (MR2 {A11,A10,A9} = {0,0,0}, Table 20 p.21; the printed "{A10,A9}" is a misprint).
 
 ### 4.2 Table 110 - Dynamic ODT latencies, 1tCK preamble, CRC off (p.173)
 

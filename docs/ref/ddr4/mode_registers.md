@@ -172,9 +172,9 @@ MPR2[1] (A17) is don't care where A17 is unused; MPR3[2:0] (C2:C0) are don't car
 |---|---|
 | MPR0 | hPPR, sPPR, MR2.A11 (RTT_WR), temp sensor status [1] , temp sensor status [0], MR2.A12 (CRC write enable), MR2.A10, MR2.A9 (RTT_WR) |
 | MPR1 | MR6.A6 (VrefDQ range), MR6.A5, A4, A3, A2, A1, A0 (VrefDQ value), MR3.A3 (geardown) |
-| MPR2 (Table 56) | MR0.A6, A5, A4, A2 (CL), RFU, MR2.A5, A4, A3 (CWL) |
-| MPR2 (Table 25) | MR0.A6, A5, A4, A2, A12 (CL), MR2.A5, A4, A3 (CWL) |
-| MPR3 | MR1.A10, A9, A6(as printed) (RTT_NOM), MR5.A8, A7, A6 (RTT_PARK), MR1.A2, A1 (driver impedance) |
+| MPR2 (Table 56, p.53) | MR0.A6, A5, A4, A2 (CL), RFU, MR2.A5, A4, A3 (CWL) |
+| MPR2 (Table 25, p.24), used by the model | MR0.A6, A5, A4, A2, A12 (CL), MR2.A5, A4, A3 (CWL) |
+| MPR3 | MR1.A10, A9, A8 (RTT_NOM; Tables 25 and 56 print A6, a misprint; model uses A8), MR5.A8, A7, A6 (RTT_PARK), MR1.A2, A1 (driver impedance) |
 
 Temperature sensor status (MPR0 bits [4:3], valid when MR3 A5=1, data no older than 32 ms): 00 sub-1X refresh (> tREFI); 01 1X (= tREFI); 10 2X (1/2 tREFI); 11 reserved. hPPR/sPPR/temperature bits show "-" (no MR source) in the table.
 
@@ -188,10 +188,13 @@ MPR0-MPR2 all don't care (vendor specific). MPR3 [3:0] = MAC value, [7:4] don't 
 - Parallel: pattern bit [7..0] on DQ0..DQ7, repeated in every UI (x4: only bits [7:4] on DQ0-3; x16: same byte on DQ8-15). Example 0111_1111: DQ0=0, others 1. Page 0 only.
 - Staggered: read of MPR j drives DQ k with MPR((j+k) mod 4) for UI0-7; x8/x16 repeat the 4-lane pattern across each nibble. Back-to-back reads MPR0..3 produce a gap-free rotated stream. Page 0 only.
 
+## Resolved
+
+- MPR page 2 MPR2 bit [3]: Table 25 (p.24) gives MR0 A12; Table 56 (p.53) prints RFU there. The model uses MR0 A12 (Table 25). (confirmed by the DDR4 implementation, crates/ddr4)
+- MPR page 2 MPR3 bits [7:5] (RTT_NOM): MR1 A10:A8. Tables 25 (p.24) and 56 (p.53) print A6 for the third bit, a misprint. The model uses MR1 A8. (confirmed by the DDR4 implementation, crates/ddr4)
+
 ## UNRESOLVED
 
-- MPR page 2 MPR2: Table 25 (§3.5) and Table 56 (§4.10.5) disagree on bit [3] (CL A12 vs RFU); both recorded.
-- MPR page 2 MPR3 [5] is labelled MR1.A6 in both tables though RTT_NOM is MR1 A10:A8; recorded as printed.
 - MR1 labels select code 111 as RCW3 vs RCW1 elsewhere.
 - CL codes 11001-11111 not listed in Table 15; MR6 A13/A9/A8 have no stated value; no default values for MR0-MR6 stated except MR1 CTLE 000 and MPR page 0.
 - Table 44 (§4.10.2): the "x4/x8 only" footnote attachment is illegible in the text layer; Table 22 used as the MR3 layout.

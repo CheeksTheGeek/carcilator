@@ -15,7 +15,11 @@
 
 pub mod common;
 pub mod i2c;
+pub mod jtag;
 pub mod spi;
+pub mod uart;
 
 pub use i2c::{I2cController, I2cMonitor, I2cTarget};
+pub use jtag::{JtagDriver, JtagMonitor, JtagTap};
 pub use spi::{SpiController, SpiFlash, SpiMonitor};
+pub use uart::{UartLink, UartMonitor};

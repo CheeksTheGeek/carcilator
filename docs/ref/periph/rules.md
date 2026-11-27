@@ -44,7 +44,7 @@ SPI checker (`periph::spi::Rule`). SPI has no standard: every row is `defined he
 | SPI-T4 | Tshsl | W25Q128JV 9.6 tSHSL1 (10 ns, reads) / tSHSL2 (50 ns, erase, program, write) | chip select stays HIGH at least tSHSL between transfers |
 | SPI-T5 | Tdvch | W25Q128JV 9.6 tDVCH (1 ns) | a controller-driven lane is stable at least tDVCH before the sample edge |
 | SPI-T6 | Tchdx | W25Q128JV 9.6 tCHDX (2 ns) | a controller-driven lane does not change within tCHDX after the sample edge |
-| SPI-T7 | Tclqv | W25Q128JV 9.6 tCLQV (6 ns) | a target-driven lane is valid within tCLQV after the shift edge |
+| SPI-T7 | Tclqv | W25Q128JV 9.6 tCLQV (6 ns) | a target-driven lane changes only within tCLQV after the shift edge |
 | SPI-T8 | Tshqz | W25Q128JV 9.6 tSHQZ (7 ns), 4.1 | the target releases its lanes within tSHQZ after chip select rises |
 | SPI-T9 | MinPeriod | W25Q128JV 9.6 FR (133 MHz) | the SCLK period is at least 1 / FR |
 | SPI-T10 | Duty | W25Q128JV 9.6 tCLH, tCLL (45 % of the period) | SCLK HIGH and LOW times are each at least 45 % of the period |
@@ -64,3 +64,21 @@ UART line checker (`periph::uart::Rule`, R rules) and 16550 software-interface r
 | UART-S1 | ThrOverflow | TL16C550D 3 (THR / transmit FIFO), LSR bit 5 | a byte is not written to the transmitter holding register / FIFO while it is full |
 | UART-S2 | RbrUnderrun | TL16C550D LSR bit 0 (data ready) | the receiver buffer is not read while LSR bit 0 (data ready) is clear |
 | UART-S3 | DivisorZero | TL16C550D divisor latches (baud rate generator) | a character is not transmitted or received with a baud divisor of zero |
+
+## JTAG
+
+JTAG timing / TAP checker (`periph::jtag::Rule`). IEEE 1149.1 is not public: the source of each rule is the TI primer SSYA002C or `defined here`.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| JTAG-T1 | TmsSetup | defined here (TI primer p. 3-5: TMS sampled on the rising TCK edge) | TMS is stable at least tSU before the rising TCK edge |
+| JTAG-T2 | TmsHold | defined here (TI primer p. 3-5) | TMS does not change within tH after the rising TCK edge |
+| JTAG-T3 | TdiSetup | defined here (TI primer p. 3-5: TDI sampled on the rising TCK edge) | TDI is stable at least tSU before the rising TCK edge |
+| JTAG-T4 | TdiHold | defined here (TI primer p. 3-5) | TDI does not change within tH after the rising TCK edge |
+| JTAG-T5 | TdoDelay | defined here (TI primer p. 3-5: TDO changes on the falling TCK edge) | TDO (and its enable) change within tCO max after the falling TCK edge |
+| JTAG-T6 | TdoOnTckHigh | TI primer p. 3-5, p. 3-9: TDO changes on the falling edge | TDO and its enable do not change while TCK is HIGH |
+| JTAG-T7 | TckHigh | defined here | TCK stays HIGH at least tCH |
+| JTAG-T8 | TckLow | defined here | TCK stays LOW at least tCL |
+| JTAG-S1 | TdoEnable | defined here (widely documented: TDO is driven only in Shift-DR and Shift-IR) | TDO is driven exactly while the TAP is in Shift-DR or Shift-IR |
+| JTAG-S2 | IrCapture01 | TI primer p. 3-9: the two least significant IR bits capture 01 | the first two bits shifted out after Capture-IR are 1 then 0 |
+| JTAG-S3 | BypassDelay | TI primer p. 3-11, 3-12: BYPASS (all ones) selects a one-bit register capturing 0 | with BYPASS loaded in every device TDO is 0 for the first N clocks of a DR scan and then TDI delayed by N clocks |

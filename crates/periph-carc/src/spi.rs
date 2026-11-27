@@ -377,6 +377,11 @@ impl Foreign for SpiMonitor {
     fn eval(&mut self, io: &mut Io<'_>) {
         let w = bit(io, self.wake, false);
         self.tb.guard(io, "SPI monitor", w);
+        if io.input_has_x(self.sclk) || io.input_has_x(self.cs) {
+            // before the drivers' time-0 outputs are applied the lines are unknown: not an observation
+            io.set_output(self.o_viol, self.rep.total);
+            return;
+        }
         let t = self.tb.ps(io);
         let pins = Pins { sclk: bit(io, self.sclk, false), cs_n: bit(io, self.cs, true), io: (val(io, self.io) & 0xf) as u8 };
         self.ck.eval(t, &pins, (val(io, self.c_oe) & 0xf) as u8, (val(io, self.t_oe) & 0xf) as u8);

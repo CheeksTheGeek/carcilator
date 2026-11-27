@@ -22,7 +22,7 @@ rule_enum! {
         Tshsl => ("SPI-T4", "W25Q128JV 9.6 tSHSL1 (10 ns, reads) / tSHSL2 (50 ns, erase, program, write)", "chip select stays HIGH at least tSHSL between transfers"),
         Tdvch => ("SPI-T5", "W25Q128JV 9.6 tDVCH (1 ns)", "a controller-driven lane is stable at least tDVCH before the sample edge"),
         Tchdx => ("SPI-T6", "W25Q128JV 9.6 tCHDX (2 ns)", "a controller-driven lane does not change within tCHDX after the sample edge"),
-        Tclqv => ("SPI-T7", "W25Q128JV 9.6 tCLQV (6 ns)", "a target-driven lane is valid within tCLQV after the shift edge"),
+        Tclqv => ("SPI-T7", "W25Q128JV 9.6 tCLQV (6 ns)", "a target-driven lane changes only within tCLQV after the shift edge"),
         Tshqz => ("SPI-T8", "W25Q128JV 9.6 tSHQZ (7 ns), 4.1", "the target releases its lanes within tSHQZ after chip select rises"),
         MinPeriod => ("SPI-T9", "W25Q128JV 9.6 FR (133 MHz)", "the SCLK period is at least 1 / FR"),
         Duty => ("SPI-T10", "W25Q128JV 9.6 tCLH, tCLL (45 % of the period)", "SCLK HIGH and LOW times are each at least 45 % of the period"),
@@ -280,13 +280,6 @@ impl Checker {
             {
                 self.v(Rule::Tdvch, t, format!("lane {l} changed {} ps before the sample edge < min {} ps", t - c, cfg.tdvch));
             }
-            if self.t_oe & bit != 0
-                && let (Some(c), Some(s)) = (self.last_change[l as usize], self.last_shift)
-                && c > s + cfg.tclqv
-                && c < t
-            {
-                self.v(Rule::Tclqv, t, format!("lane {l} valid {} ps after the shift edge > max {} ps", c - s, cfg.tclqv));
-            }
         }
         if self.op_bits < 8 {
             self.op = (self.op << 1) | (pins.io & 1);
@@ -297,6 +290,13 @@ impl Checker {
 
     fn lane_event(&mut self, t: Ps, l: u32, pins: &Pins) {
         let cfg = self.cfg;
+        if !pins.cs_n
+            && self.t_oe >> l & 1 != 0
+            && let Some(s) = self.last_shift
+            && t.saturating_sub(s) > cfg.tclqv
+        {
+            self.v(Rule::Tclqv, t, format!("lane {l} changed {} ps after the shift edge > max {} ps", t - s, cfg.tclqv));
+        }
         if !pins.cs_n
             && self.c_oe >> l & 1 != 0
             && let Some(s) = self.last_sample

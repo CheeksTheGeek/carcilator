@@ -22,6 +22,7 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("SPI", "SPI checker (`periph::spi::Rule`). SPI has no standard: every row is `defined here` unless it names the W25Q128JV datasheet; the numbers of the T rules are its AC characteristics.", rows!(periph::spi::Rule)),
         ("UART", "UART line checker (`periph::uart::Rule`, R rules) and 16550 software-interface rules (S rules).", rows!(periph::uart::Rule)),
         //JTAG
+        ("JTAG", "JTAG timing / TAP checker (`periph::jtag::Rule`). IEEE 1149.1 is not public: the source of each rule is the TI primer SSYA002C or `defined here`.", rows!(periph::jtag::Rule)),
     ]
 }
 

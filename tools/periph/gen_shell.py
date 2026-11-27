@@ -15,6 +15,26 @@ COMMON = {'TIME_UNIT_FS': 1000, 'WAKE_PS': 0}
 
 # module name: (rust class, {param: default}, [(dir, port, width)])
 MODULES = {
+    'uart': {
+        'periph_uart_link': ('UartLink',
+            {'BIT_PS': 1000000, 'DATA_BITS': 8, 'PARITY': 0, 'STOP': 1, 'N': 40, 'SEED': 1, 'GAP_MAX': 3, 'PPM': 0, 'RX_PPM': 0, 'START_PS': 2000000},
+            [('input', 'wake', 1), ('input', 'rx', 1), ('input', 'errs', 8), ('output', 'tx', 1), ('output', 'done', 1), ('output', 'fail', 1)]),
+        'periph_uart_mon': ('UartMonitor',
+            {'BIT_PS': 1000000, 'DATA_BITS': 8, 'PARITY': 0, 'STOP': 1, 'ALLOW_BREAK': 0},
+            [('input', 'wake', 1), ('input', 'line', 1), ('output', 'viol', 32)]),
+    },
+    'jtag': {
+        'periph_jtag_drv': ('JtagDriver',
+            {'DEVICES': 1, 'ID0': 480837963, 'ID1': 727003255, 'BSR_IN': 166, 'HALF_PS': 50000, 'N': 8, 'SEED': 1, 'START_PS': 2000000},
+            [('input', 'wake', 1), ('input', 'tdo', 1), ('input', 'user_q', 32), ('input', 'bsr_out', 8), ('output', 'tck', 1), ('output', 'tms', 1),
+             ('output', 'tdi', 1), ('output', 'trst_n', 1), ('output', 'done', 1), ('output', 'fail', 1)]),
+        'periph_jtag_tap': ('JtagTap',
+            {'IDCODE': 727003255, 'TDO_DELAY_PS': 0},
+            [('input', 'wake', 1), ('input', 'tck', 1), ('input', 'tms', 1), ('input', 'tdi', 1), ('input', 'trst_n', 1), ('output', 'tdo', 1), ('output', 'tdo_oe', 1)]),
+        'periph_jtag_mon': ('JtagMonitor',
+            {'IR_TOTAL': 4, 'DEVICES': 1, 'TCO_MAX_PS': 10000},
+            [('input', 'wake', 1), ('input', 'tck', 1), ('input', 'tms', 1), ('input', 'tdi', 1), ('input', 'tdo', 1), ('input', 'tdo_oe', 1), ('output', 'viol', 32)]),
+    },
     'spi': {
         'periph_spi_ctrl': ('SpiController',
             {'MODE': 0, 'LSB': 0, 'HALF_PS': 50000, 'SCRIPT': 0, 'N': 40, 'SEED': 1, 'SIZE_LOG2': 20, 'START_PS': 2000000},

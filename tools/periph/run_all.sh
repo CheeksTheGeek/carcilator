@@ -6,6 +6,7 @@
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs (RTL and model fault
 # selection are plusargs, so a fault run needs no rebuild). Outcomes:
 #   PASS            the final "<P> E2E PASS" line, no VIOLATION line, no "E2E FAIL"
+#   PASSV:<RULE-ID> as PASS, and the stimulus-line monitor (tb.mon_in) reported that rule (the injected, expected defect)
 #   FAIL:<RULE-ID>  "<P> E2E FAIL" and a "VIOLATION [..] <RULE-ID>" line: the checker caught the injected fault by that rule
 #   FAILSB          "<P> E2E FAIL [" a scoreboard mismatch (the model compared the RTL against its reference and disagreed)
 # "FAIL and no PASS" alone is never enough for a fault run: a hang or an unrelated failure must not count as a catch.
@@ -30,6 +31,11 @@ CONFIGS=(
   "spi_m2|spi|-G MODE=2 -G N=40"
   "spi_m3|spi|-G MODE=3 -G N=40"
   "spi_flash|spi|-G MODE=0 -G TGT=1 -G SCRIPT=1 -G N=6 -G HALF_PS=20000"
+  "uart_n81|uart|-G DIV=160 -G DATA_BITS=8 -G PARITY=0 -G STOP=1 -G N=60 -G GAP_MAX=1"
+  "uart_e71|uart|-G DIV=160 -G DATA_BITS=7 -G PARITY=2 -G STOP=1 -G N=60 -G GAP_MAX=2"
+  "uart_o62|uart|-G DIV=96 -G DATA_BITS=6 -G PARITY=1 -G STOP=2 -G N=60 -G GAP_MAX=2"
+  "jtag_1|jtag|-G DEVICES=1 -G N=8"
+  "jtag_2|jtag|-G DEVICES=2 -G N=6"
 )
 
 # config | expect | plusargs
@@ -62,6 +68,25 @@ RUNS=(
   "spi_m2|PASS|"
   "spi_m3|PASS|"
   "spi_flash|PASS|"
+  "uart_n81|PASS|"
+  "uart_n81|PASS|+UART_PPM=25000"
+  "uart_n81|PASS|+UART_PPM=-25000"
+  "uart_n81|FAIL:UART-R4|+FAULT=2"
+  "uart_n81|FAIL:UART-R3|+FAULT=4"
+  "uart_n81|PASSV:UART-R5|+UART_FAULT=break"
+  "uart_e71|PASS|"
+  "uart_e71|PASSV:UART-R2|+UART_FAULT=parity"
+  "uart_e71|PASSV:UART-R1|+UART_FAULT=stop"
+  "uart_e71|FAIL:UART-R2|+FAULT=1"
+  "uart_e71|FAILSB|+FAULT=3"
+  "uart_o62|PASS|"
+  "jtag_1|PASS|"
+  "jtag_1|FAILSB|+FAULT=1"
+  "jtag_1|FAIL:JTAG-T6|+FAULT=2"
+  "jtag_1|FAIL:JTAG-S1|+FAULT=3"
+  "jtag_1|FAIL:JTAG-S3|+FAULT=4"
+  "jtag_1|FAIL:JTAG-S2|+FAULT=5"
+  "jtag_2|PASS|"
 )
 
 declare -A BUILT
@@ -104,9 +129,15 @@ for r in "${RUNS[@]}"; do
   (cd "$OUT_ROOT/$name" && taskset -c "$CPUS" timeout "$RUN_TIMEOUT" ./obj/Vtb $args) > "$log" 2>&1
   case "$expect" in
     PASS)
-      if grep -q "E2E PASS$" "$log" && ! grep -q "VIOLATION \[\|E2E FAIL" "$log"; then
+      # the violations of the stimulus-line monitor (tb.mon_in) are the injected defects of the stimulus: only the DUT counts
+      if grep -q "E2E PASS$" "$log" && ! grep -v "tb.mon_in" "$log" | grep -q "VIOLATION \[\|E2E FAIL"; then
         echo "ok   $tag [$args]: $(grep -m1 'E2E PASS \[' "$log" | cut -c1-120)" | tee -a "$SUMMARY"
       else echo "FAIL $tag [$args]: expected PASS (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+    PASSV:*)
+      rule=${expect#PASSV:}
+      if grep -q "E2E PASS$" "$log" && ! grep -v "tb.mon_in" "$log" | grep -q "VIOLATION \[\|E2E FAIL" && grep -q "VIOLATION \[tb.mon_in\] $rule " "$log"; then
+        echo "ok   $tag [$args]: the DUT dropped the defective characters (PASS) and the stimulus monitor saw $rule" | tee -a "$SUMMARY"
+      else echo "FAIL $tag [$args]: expected PASS with $rule on the stimulus line (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
     FAILSB)
       if grep -q "E2E FAIL \[" "$log" && ! grep -q "E2E PASS$" "$log"; then
         echo "ok   $tag [$args]: scoreboard caught it: $(grep -m1 'E2E FAIL \[' "$log" | cut -c1-140)" | tee -a "$SUMMARY"

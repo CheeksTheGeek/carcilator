@@ -74,6 +74,10 @@ pub struct Harness {
     pub setup_override: Option<u64>,
     /// Change CA back this long after the rising edge (default tCK/2: at the falling edge).
     pub hold_override: Option<u64>,
+    /// Time of the next CK rising edge.
+    pub next_rise: u64,
+    /// (period, high time) of the next clock (CK(abs) tests).
+    pub shape_override: Option<(u64, u64)>,
 }
 
 /// Mode-register setup for initialization.
@@ -152,6 +156,8 @@ impl Harness {
             wr: 0,
             setup_override: None,
             hold_override: None,
+            next_rise: tck,
+            shape_override: None,
         }
     }
 
@@ -284,18 +290,29 @@ impl Harness {
 
     /// Time of CK rising edge `cycle` (device cycle numbering; cycle 1 is the first rising edge at t = tCK).
     pub fn rise_time(&self, cycle: u64) -> u64 {
-        cycle * self.tck
+        self.next_rise + (cycle - (self.dev.cycle() + 1)) * self.tck
+    }
+
+    /// Stop the clock (CK_t low, CK_c high) for `ps`.
+    pub fn stop_clock(&mut self, ps: u64) {
+        self.next_rise += ps;
     }
 
     /// One clock: command pins set before the next rising edge, the rising edge, then the falling edge.
     /// Returns the device cycle at which the command was sampled.
     pub fn tick(&mut self, c: Cmd) -> u64 {
+        self.tick_raw(c, |_| {})
+    }
+
+    /// Like [`Harness::tick`], with `f` modifying the encoded command/address pins (X injection etc.).
+    pub fn tick_raw(&mut self, c: Cmd, f: impl FnOnce(&mut PinsIn)) -> u64 {
         let cyc = self.dev.cycle() + 1;
         let tr = self.rise_time(cyc);
         let setup = self.setup_override.take().unwrap_or(self.tck - self.tck / 2);
         let hold = self.hold_override.take();
         let mut p = self.pins;
         self.encode(c, &mut p);
+        f(&mut p);
         let cke = self.cke;
         let changed = p.cs_n != self.pins.cs_n || p.a != self.pins.a || p.act_n != self.pins.act_n || p.bg != self.pins.bg || p.ba != self.pins.ba;
         if changed || self.pins.cke.level() != Some(cke) {
@@ -315,10 +332,12 @@ impl Harness {
         if let Some(h) = hold {
             self.at(tr + h, |pins| pins.cs_n = Bits::known(1));
         }
-        self.at(tr + self.tck / 2, |pins| {
+        let (period, high) = self.shape_override.take().unwrap_or((self.tck, self.tck / 2));
+        self.at(tr + high, |pins| {
             pins.ck_t = Bits::known(0);
             pins.ck_c = Bits::known(1);
         });
+        self.next_rise = tr + period;
         cyc
     }
 
@@ -348,7 +367,7 @@ impl Harness {
         // Clock from t = 0 (power applied, RESET_n low).
         self.at(0, |_| {});
         let reset_end = o.reset_power_up_ps;
-        while self.dev.cycle() * self.tck + self.tck < reset_end {
+        while self.t < reset_end {
             self.tick(Cmd::Des);
         }
         let t_rel = self.t + 1;
@@ -439,7 +458,7 @@ impl Harness {
         let tck = self.tck as i64;
         let half = |i: usize| -> i64 {
             // Nominal time of DQS edge i (beat i): CK rising of first + i/2, + tCK/2 for odd beats.
-            let r = ((first + i as u64 / 2) * self.tck) as i64;
+            let r = self.rise_time(first + i as u64 / 2) as i64;
             if i % 2 == 0 { r } else { r + tck / 2 }
         };
         let mut edge: Vec<i64> = (0..n).map(half).collect();
@@ -467,7 +486,7 @@ impl Harness {
             for (i, &e) in edge.iter().enumerate() {
                 self.schedule(e as u64, Ev::Dqs { lane_mask: lanes, state: Some(i % 2 == 0) });
             }
-            let post = o.postamble_ps.unwrap_or(tck / 2);
+            let post = o.postamble_ps.unwrap_or(tck - tck / 2);
             self.schedule((edge[n - 1] + post) as u64, Ev::Dqs { lane_mask: lanes, state: None });
         }
         for (i, &d) in data.iter().enumerate() {

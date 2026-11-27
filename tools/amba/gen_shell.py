@@ -342,12 +342,14 @@ def apb_shell(a, sp):
     m_out = [(n, w) for n, s, w in sp if s == 'm']
     s_out = [(n, w) for n, s, w in sp if s == 's']
     allp = [(n, w) for n, s, w in sp]
+    # every declaration of one foreign class carries the same parameter names (the DPI signature is derived from them)
+    cmp_defaults = dict(apb_params(a), SEED=1, WAITS_LO=0, WAITS_HI=0, NOISE=0, ERR_LO=0, ERR_HI=0, MEM_BASE=0)
     S = [foreign('amba_apbreq', 'ApbRequester', with_extra(a, 'mgr', apb_params(a)), s_out, m_out + [('done', 1), ('fail', 1)]),
-         foreign('amba_apbcmp', 'ApbCompleter', with_extra(a, 'cmp', apb_params(a)), m_out, s_out)]
+         foreign('amba_apbcmp', 'ApbCompleter', with_extra(a, 'cmp', cmp_defaults), m_out, s_out)]
     for inst in ('mon', 'mon_p0', 'mon_p1'):
         S.append(foreign('amba_' + inst, 'ApbMonitor', with_extra(a, inst, apb_params(a)), allp + [('flush', 1)], [('violations', 32)]))
     # a second Completer model with its own parameters (--set cmp1.NAME=VALUE)
-    S.append(foreign('amba_apbcmp1', 'ApbCompleter', with_extra(a, 'cmp1', apb_params(a)), m_out, s_out))
+    S.append(foreign('amba_apbcmp1', 'ApbCompleter', with_extra(a, 'cmp1', cmp_defaults), m_out, s_out))
     return '\n'.join(S)
 
 

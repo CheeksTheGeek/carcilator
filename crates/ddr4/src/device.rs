@@ -6,7 +6,7 @@ use crate::burst::{read_order, write_order};
 use crate::command::{self, BurstSel, CaFrame, Command, DecodeCtx};
 use crate::config::{CheckMode, Config, Geometry, Width};
 use crate::datapath::{Beat, ReadBurst, WriteBurst};
-use crate::feature::{CommandAction, Ctx, Feature, FrameAction, WriteAction};
+use crate::feature::{CommandAction, Ctx, Feature, FrameAction, Request, WriteAction};
 use crate::memory::{Addr, Memory};
 use crate::mr::{BurstMode, Fgr, ModeRegisters};
 use crate::pins::{Bits, PinsIn, PinsOut};
@@ -314,6 +314,8 @@ pub struct Device {
     cmd_viol: Vec<Rule>,
     cur_cmd: Option<&'static str>,
     features: Vec<Box<dyn Feature>>,
+    /// An MRS held back by a feature (PDA): (MR, opcode, BG1, registration cycle).
+    pending_mrs: Option<(u32, u32, bool, u64)>,
 }
 
 impl Device {
@@ -393,6 +395,7 @@ impl Device {
             cmd_viol: Vec::new(),
             cur_cmd: None,
             features: Vec::new(),
+            pending_mrs: None,
             cfg,
         }
     }
@@ -444,6 +447,17 @@ impl Device {
     }
     pub fn add_feature(&mut self, f: Box<dyn Feature>) {
         self.features.push(f);
+    }
+    /// The registered feature of concrete type `T` (the feature must implement [`Feature::as_any`]).
+    pub fn feature<T: 'static>(&self) -> Option<&T> {
+        self.features
+            .iter()
+            .find_map(|f| f.as_any().and_then(|a| a.downcast_ref::<T>()))
+    }
+    pub fn feature_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        self.features
+            .iter_mut()
+            .find_map(|f| f.as_any_mut().and_then(|a| a.downcast_mut::<T>()))
     }
 
     pub fn bank_state(&self, bg: u32, ba: u32) -> BankState {
@@ -554,6 +568,7 @@ impl Device {
         }
         let mut feats = std::mem::take(&mut self.features);
         let mut reports = Vec::new();
+        let mut requests = Vec::new();
         let mut out = Vec::with_capacity(feats.len());
         for ft in feats.iter_mut() {
             let mut ctx = Ctx {
@@ -566,6 +581,7 @@ impl Device {
                 pins: &self.pins,
                 mem: &mut self.mem,
                 reports: &mut reports,
+                requests: &mut requests,
             };
             out.push(f(ft.as_mut(), &mut ctx));
         }
@@ -576,7 +592,40 @@ impl Device {
             self.report(rule, bank, d);
             self.cur_cmd = saved;
         }
+        for r in requests {
+            self.apply_request(r);
+        }
         out
+    }
+
+    fn apply_request(&mut self, r: Request) {
+        match r {
+            Request::PrechargeAll => {
+                let trp = self.tm.core.trp.nck as u64;
+                let done = self.cyc.saturating_sub(trp);
+                for b in &mut self.banks {
+                    b.row = None;
+                    b.pre = Some(done);
+                    b.pre_from_wra = false;
+                    b.poisoned = false;
+                    b.last_rd = None;
+                    b.last_wr_end = None;
+                }
+                self.last_pre = Some(done);
+            }
+            Request::MrBits { mr, mask, val } => {
+                let m = &mut self.mr.op[mr as usize];
+                *m = (*m & !mask) | (val & mask);
+            }
+            Request::CommitMrs => {
+                if let Some((mr, op, _bg1, cyc)) = self.pending_mrs.take() {
+                    self.mrs_apply(mr, op, cyc);
+                }
+            }
+            Request::DiscardMrs => {
+                self.pending_mrs = None;
+            }
+        }
     }
 
     // ------------------------------------------------------------------ helpers
@@ -736,7 +785,11 @@ impl Device {
         self.track_ca(t_ps, p);
         self.track_dq(t_ps, p);
         let old_ck = self.ck;
+        let prev_pins = self.pins;
         self.pins = *p;
+        if !self.features.is_empty() && prev_pins != *p {
+            self.run_features(|f, ctx| f.on_input(ctx, &prev_pins));
+        }
         match (p.ck_t.level(), p.ck_c.level()) {
             (Some(a), Some(b)) if a != b => {
                 self.ck = Some(a);
@@ -1142,7 +1195,14 @@ impl Device {
                 mask |= (self.a_mask() as u64) << B_A0;
                 mask |= (self.bg_mask() as u64) << B_BG0;
                 mask |= 3 << B_BA0;
+                if self.mr.pl().unwrap_or(0) != 0 {
+                    mask |= 1 << B_PAR;
+                }
             }
+        }
+        // ODT is sampled (tIS/tIH) whenever RTT_NOM is enabled; with RTT_NOM off the receiver is powered down.
+        if self.mr.rtt_nom() != 0 {
+            mask |= 1 << B_ODT;
         }
         let t = self.t;
         let tis = self.tm.t("tIS(Vref)").ps as u64;
@@ -1359,12 +1419,11 @@ impl Device {
         if !cmd.is_des() && cmd != Command::Pde {
             self.common_checks(&cmd);
         }
-        let handled = self
-            .run_features(|ft, ctx| ft.on_command(ctx, &cmd))
-            .contains(&CommandAction::Handled);
-        if handled {
+        let actions = self.run_features(|ft, ctx| ft.on_command(ctx, &cmd));
+        if actions.contains(&CommandAction::Handled) {
             return;
         }
+        let defer_mrs = actions.contains(&CommandAction::DeferMrs);
         match cmd {
             Command::Des | Command::CkeLow | Command::Nop => {}
             Command::Act { bg, ba, row } => self.cmd_act(bg, ba, row, x_addr),
@@ -1385,7 +1444,7 @@ impl Device {
             Command::Pre { bg, ba } => self.cmd_pre(Some((bg, ba))),
             Command::Prea => self.cmd_pre(None),
             Command::Ref { bg0 } => self.cmd_ref(bg0),
-            Command::Mrs { mr, op, bg1 } => self.cmd_mrs(mr, op, bg1),
+            Command::Mrs { mr, op, bg1 } => self.cmd_mrs(mr, op, bg1, defer_mrs),
             Command::Zqcl | Command::Zqcs => self.cmd_zq(matches!(cmd, Command::Zqcl)),
             Command::Pde => self.cmd_pde(),
             Command::Sre => self.cmd_sre(),
@@ -1770,7 +1829,10 @@ impl Device {
     fn cmd_rd(&mut self, bg: u32, ba: u32, col: u32, ap: bool, burst: BurstSel, x_addr: bool) {
         let i = self.bank_index(bg, ba);
         let (bg, ba) = ((i / 4) as u32, (i % 4) as u32);
-        let open = self.rw_bank_checks(i, false);
+        // MPR mode (§4.10): a read needs no open row (BA selects the MPR location); RDA acts as RD.
+        let mpr = self.mr.mpr();
+        let open = mpr || self.rw_bank_checks(i, false);
+        let ap = ap && !mpr;
         self.cas_checks(bg, ba, false);
         self.dll_check(Some((bg, ba)));
         let bc4 = self.burst_is_bc4(burst);
@@ -1913,6 +1975,7 @@ impl Device {
     }
 
     fn cmd_wr(&mut self, bg: u32, ba: u32, col: u32, ap: bool, burst: BurstSel, x_addr: bool) {
+        // (An MPR write is consumed by the MPR feature before it gets here: it has no data burst.)
         let i = self.bank_index(bg, ba);
         let (bg, ba) = ((i / 4) as u32, (i % 4) as u32);
         let open = self.rw_bank_checks(i, true);
@@ -2110,7 +2173,7 @@ impl Device {
         self.need_extra_ref = false;
     }
 
-    fn cmd_mrs(&mut self, mr: u32, op: u32, bg1: bool) {
+    fn cmd_mrs(&mut self, mr: u32, op: u32, bg1: bool, defer: bool) {
         let now = self.cyc;
         if self.rank == Rank::Active {
             self.all_banks_idle_check("MRS");
@@ -2133,6 +2196,16 @@ impl Device {
             // RCW / MR7: ignored by the DRAM (§3.5 p.28).
             return;
         }
+        if defer {
+            self.pending_mrs = Some((mr, op, bg1, now));
+            return;
+        }
+        self.mrs_apply(mr, op, now);
+    }
+
+    /// Update mode register `mr` with `op` for an MRS registered at cycle `now` (immediately, or released later by
+    /// [`Request::CommitMrs`]).
+    fn mrs_apply(&mut self, mr: u32, op: u32, now: u64) {
         let m = mr as usize;
         let old = self.mr.op[m];
         self.mr.op[m] = op;

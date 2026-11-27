@@ -133,4 +133,11 @@ pub struct PinsOut {
     pub alert_oe: bool,
     /// TDQS_t/TDQS_c (x8, MR1 A11; termination only, owned by the ODT/TDQS feature).
     pub tdqs_oe: bool,
+    /// Effective on-die termination (ODT module, JESD79-4C §5; informational, not an electrical output): resistance
+    /// in ohms per byte lane (index 0 = DQ[7:0]/DQS/DM of x4/x8 and DQL of x16, 1 = DQU), 0 = Hi-Z. The shell may
+    /// show it; the DQ and DQS groups differ in write leveling (DQS terminated, DQ not) and around reads.
+    pub rtt_dq: [u16; 2],
+    pub rtt_dqs: [u16; 2],
+    /// TDQS_t/TDQS_c termination (x8 with MR1 A11 = 1: the same as DQS).
+    pub rtt_tdqs: u16,
 }

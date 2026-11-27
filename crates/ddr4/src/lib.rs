@@ -8,6 +8,7 @@ pub mod config;
 pub mod datapath;
 pub mod device;
 pub mod feature;
+pub mod features;
 #[rustfmt::skip]
 pub mod generated;
 pub mod memory;

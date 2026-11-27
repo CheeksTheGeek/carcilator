@@ -26,7 +26,10 @@ NEG_NTXN=${NEG_NTXN:-3000}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1500}
 # negative runs of the random-traffic controller (+NEG=n of the x16 DDR4-2400R model) and of the feature tests (model, test mask)
 NEG_RULES=${NEG_RULES:-"1:tRCD 2:tRP 3:tRAS 4:tRRD_L 5:tCCD_L 6:tWTR_L 7:tRFC 8:tFAW 9:tWR 10:tRTP"}
-FEAT_NEG_RULES=${FEAT_NEG_RULES:-"11:tWR_CRC_DM:80 12:tPAR_ALERT_RSP:100 13:ODTH:200 14:tMOD_tCAL:400 15:tCMD_GEAR:10000 16:tXMP:1000 17:tPGM_Exit:8000"}
+# (NEG 15, gear-down, needs DDR4-2666 or faster: its model is the x16 DDR4-3200AA one; the others use the x16 DDR4-2400R model: at DDR4-3200 no WR code
+# of MR0 reaches tWR_CRC_DM, so the CRC + DM test does not run there)
+FEAT_NEG_RULES=${FEAT_NEG_RULES:-"11:tWR_CRC_DM:80 12:tPAR_ALERT_RSP:100 13:ODTH:200 14:tMOD_tCAL:400 16:tXMP:1000 17:tPGM_Exit:8000"}
+GEAR_NEG_RULES=${GEAR_NEG_RULES:-"15:tCMD_GEAR:10000"}
 fail=0
 COMMON=(-b "$BL" -G NTXN=$NTXN -G PD_EVERY=$PD_EVERY -G SR_EVERY=$SR_EVERY)
 
@@ -90,12 +93,17 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   if build "$d" 16 DDR4-2400R; then
     for r in $NEG_RULES; do n=${r%%:*}; rule=${r##*:}; run_neg "controller" "$d" "$n" "$rule" 0 "$NEG_NTXN"; done
   else echo "negative controller runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  d=$S/x16_2400R
+  for r in $FEAT_NEG_RULES; do
+    n=${r%%:*}; rest=${r#*:}; rule=${rest%%:*}; mask=${rest##*:}
+    run_neg "feature" "$d" "$n" "$rule" "$mask" 0
+  done
   d=$S/x16_3200AA
   if build "$d" 16 DDR4-3200AA; then
-    for r in $FEAT_NEG_RULES; do
+    for r in $GEAR_NEG_RULES; do
       n=${r%%:*}; rest=${r#*:}; rule=${rest%%:*}; mask=${rest##*:}
       run_neg "feature" "$d" "$n" "$rule" "$mask" 0
     done
-  else echo "negative feature runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  else echo "negative gear-down run: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 exit $fail

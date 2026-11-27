@@ -30,7 +30,7 @@
     kx = (P_TXMP_PS - tck / 2 + tck - 1) / tck - ((neg == 16) ? 1 : 0);
     idle(c0 + kx - 1 - cyc);
     c_act(2, 3, 18'h5);
-    idle(t_rcd + 2);
+    idle(P_TRAS + 4);
     c_pre(2, 3);
     idle(t_xs + t_xsdll + 16);
     mrs_cur[4] = mrs_cur[4] & ~18'h2;
@@ -66,7 +66,7 @@
       if (i % 4 == 3) mem_test("90 C", 1, 64'h7e2 + i);
     end
     if (HOT == 0) begin
-      temp_c = 8'd255;
+      temp_c = 8'd25;
       mrs(4, mrs_cur[4] & ~18'hc);
       refresh_now();
       mem_test("back at 25 C", 2, 64'h7e3);
@@ -236,6 +236,10 @@
 
   task automatic t_dlloff();
     begin_test(17, "dll_off");
+    if (tck != P_TCK_PS) begin
+      $display("DDR4 BFM TEST 17 dll_off: skipped (the clock was changed by the frequency-change test of this run: run it with +TESTMASK=20000)");
+      return;
+    end
     mr_defaults();
     fresh(1);
     mem_test("dll on", 2, 64'hd11);

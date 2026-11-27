@@ -265,8 +265,9 @@
   task automatic t_read_training();
     localparam int NS = 32;
     int step;
-    bit ok [0:7][0:NS-1];
-    int ncap;
+    bit ok0 [0:7][0:NS-1];
+    bit ok2 [0:7][0:NS-1];
+    int ncap, n0, n2;
     int best_len, best_lo, len, lo;
     logic [7:0] pg0 [0:3];
     begin_test(4, "read_capture_training");
@@ -274,7 +275,6 @@
     fresh(1);
     step = tck / NS;
     pg0[0] = 8'h55; pg0[1] = 8'h33; pg0[2] = 8'h0f; pg0[3] = 8'h00;
-    for (int l = 0; l < 8; l++) for (int s = 0; s < NS; s++) ok[l][s] = 1;
     // MPR page 0, location 0 in two formats: serial (0x55: UI0..7 = 0 1 0 1 0 1 0 1 on every DQ) and staggered (DQ0..3 = MPR0..MPR3,
     // repeated on DQ4..7): a delay passes only when every beat of every DQ of the lane is right in both formats
     for (int fmt = 0; fmt <= 2; fmt += 2) begin
@@ -286,20 +286,23 @@
           bit good;
           good = (cap_n[l] == 8);
           for (int i = 0; i < 8; i++) good = good && (cap_q[l][i] === mpr_exp(fmt, 0, i, pg0));
-          ok[l][s] = ok[l][s] && good;
+          if (fmt == 0) ok0[l][s] = good; else ok2[l][s] = good;
         end
       end
     end
     for (int l = 0; l < 8; l++) begin
       best_len = 0; best_lo = 0; len = 0; lo = 0;
+      n0 = 0; n2 = 0;
       for (int s = 0; s < NS; s++) begin
-        if (ok[l][s]) begin
+        if (ok0[l][s]) n0++;
+        if (ok2[l][s]) n2++;
+        if (ok0[l][s] && ok2[l][s]) begin
           if (len == 0) lo = s;
           len++;
           if (len > best_len) begin best_len = len; best_lo = lo; end
         end else len = 0;
       end
-      chk(best_len >= NS / 4, $sformatf("rd train lane %0d: passing window only %0d steps", l, best_len));
+      chk(best_len >= NS / 4, $sformatf("rd train lane %0d: passing window only %0d steps (serial %0d, staggered %0d)", l, best_len, n0, n2));
       cap_dly[l] = (best_lo + (best_len - 1) / 2) * step + step / 2;
       $display("DDR4 BFM rd train lane %0d: window steps %0d..%0d (step %0d ps), delay %0d ps (DQ trails DQS by %0d ps)",
                l, best_lo, best_lo + best_len - 1, step, cap_dly[l], dqsq_of_lane(l));
@@ -333,6 +336,7 @@
     if (tmask[14]) t_tdqs();
     if (tmask[15]) t_sppr();
     if (tmask[16]) t_gear();
-    if (tmask[17]) t_dlloff();
+    // the two tests that change the clock run last: they leave the clock at their new period
     if (tmask[18]) t_freq();
+    if (tmask[17]) t_dlloff();
   endtask

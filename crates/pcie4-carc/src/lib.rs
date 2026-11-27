@@ -199,15 +199,15 @@ impl Pcie4Core {
                 }
             }
         }
-        if self.cq_valid {
-            if let Some(b) = x_bit(io, i.cq_tready, 1) {
-                return Some(format!("m_axis_cq_tready bit {b} (m_axis_cq_tvalid high)"));
-            }
+        if self.cq_valid
+            && let Some(b) = x_bit(io, i.cq_tready, 1)
+        {
+            return Some(format!("m_axis_cq_tready bit {b} (m_axis_cq_tvalid high)"));
         }
-        if self.rc_valid {
-            if let Some(b) = x_bit(io, i.rc_tready, 1) {
-                return Some(format!("m_axis_rc_tready bit {b} (m_axis_rc_tvalid high)"));
-            }
+        if self.rc_valid
+            && let Some(b) = x_bit(io, i.rc_tready, 1)
+        {
+            return Some(format!("m_axis_rc_tready bit {b} (m_axis_rc_tvalid high)"));
         }
         for (p, n, w) in [
             (i.cq_np_req, "pcie_cq_np_req", 2),

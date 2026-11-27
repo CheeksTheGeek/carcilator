@@ -27,6 +27,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+/// Flow-control credits a TLP returns when it transfers: (class 0 P / 1 NP / 2 Cpl, header credits, data credits).
+type FcCredit = (usize, u32, u32);
+/// Stream beats, each with the credits of the TLPs that end in it.
+type BeatsWithCredits = VecDeque<(Beat, Vec<FcCredit>)>;
+
 /// One user-driven AXI4-Stream interface as sampled at the edge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StreamIn {
@@ -211,7 +216,7 @@ pub struct Core {
     cq_np: VecDeque<PendingCq>,
     arrival: u64,
     /// The CQ beats being driven, each with the credits of the TLPs that end in it (returned when it transfers).
-    cq_cur: VecDeque<(Beat, Vec<(usize, u32, u32)>)>,
+    cq_cur: BeatsWithCredits,
     np_credit: u8,
     // CC
     cc_unpacker: CcUnpacker,
@@ -228,8 +233,8 @@ pub struct Core {
     seq_reports: VecDeque<u8>,
     // RC
     rc_packer: RcPacker,
-    rc_q: VecDeque<(RcItem, (usize, u32, u32))>,
-    rc_cur: VecDeque<(Beat, Vec<(usize, u32, u32)>)>,
+    rc_q: VecDeque<(RcItem, FcCredit)>,
+    rc_cur: BeatsWithCredits,
     // cfg
     mgmt_busy: bool,
     mgmt_holdoff: bool,
@@ -288,14 +293,14 @@ fn request_bytes(dws: u32, fbe: u8, lbe: u8) -> u32 {
 /// same way on its own, so TLP j ends in the last beat of the prefix `..=j`).
 fn stream_ends<T: Clone>(
     items: &[T],
-    fcs: Vec<(usize, u32, u32)>,
+    fcs: Vec<FcCredit>,
     pack: impl Fn(&[T]) -> Result<Vec<Beat>, pcie4_axis::Error>,
-) -> Result<VecDeque<(Beat, Vec<(usize, u32, u32)>)>, pcie4_axis::Error> {
+) -> Result<BeatsWithCredits, pcie4_axis::Error> {
     if items.is_empty() {
         return Ok(VecDeque::new());
     }
     let beats = pack(items)?;
-    let mut out: VecDeque<(Beat, Vec<(usize, u32, u32)>)> = beats.into_iter().map(|b| (b, Vec::new())).collect();
+    let mut out: BeatsWithCredits = beats.into_iter().map(|b| (b, Vec::new())).collect();
     for (j, fc) in fcs.into_iter().enumerate() {
         let end = if j + 1 == items.len() { out.len() } else { pack(&items[..=j])?.len() };
         out[end - 1].1.push(fc);
@@ -912,20 +917,18 @@ impl Core {
             self.mgmt_busy = false;
             self.mgmt_holdoff = true;
         }
-        if !self.irq_inflight && !o.msi_sent && !o.intx_sent {
-            if let Some(q) = self.irq_q.pop_front() {
-                let t = match q {
-                    Irq::Msi(v) => self.msi_tlp(v),
-                    Irq::Msix { addr, data } => self.msix_tlp(addr, data),
-                    Irq::Intx { assert, pin } => Some(self.intx_tlp(assert, pin)),
-                };
-                match t {
-                    Some(t) => {
-                        self.ep.borrow_mut().tx.push_back(t);
-                        self.irq_inflight = true;
-                    }
-                    None => o.msi_fail = true,
+        if !self.irq_inflight && !o.msi_sent && !o.intx_sent && let Some(q) = self.irq_q.pop_front() {
+            let t = match q {
+                Irq::Msi(v) => self.msi_tlp(v),
+                Irq::Msix { addr, data } => self.msix_tlp(addr, data),
+                Irq::Intx { assert, pin } => Some(self.intx_tlp(assert, pin)),
+            };
+            match t {
+                Some(t) => {
+                    self.ep.borrow_mut().tx.push_back(t);
+                    self.irq_inflight = true;
                 }
+                None => o.msi_fail = true,
             }
         }
         let devctl = self.cfg_word(cfgspace::DEV_CTL);
@@ -1277,7 +1280,7 @@ impl Core {
             t
         };
         if item.discontinue {
-            self.log.push(format!("pcie4: s_axis_rq request discontinued: dropped"));
+            self.log.push("pcie4: s_axis_rq request discontinued: dropped".to_string());
             if !posted && !self.cfg.client_tag {
                 self.free_tags.push_back(tag);
             }
@@ -1368,7 +1371,7 @@ impl Core {
             std::time::Duration::from_millis(1)
         } else {
             self.idle_run = 0;
-            if self.cycle % crate::vfio::POLL_EVERY != 0 {
+            if !self.cycle.is_multiple_of(crate::vfio::POLL_EVERY) {
                 return None;
             }
             std::time::Duration::ZERO

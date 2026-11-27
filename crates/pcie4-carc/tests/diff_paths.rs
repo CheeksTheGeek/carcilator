@@ -137,7 +137,7 @@ impl RefEp {
         self.msi_fail = false;
         self.ec = 0;
         self.busy = true;
-        let ok = self.len != 0 && self.len % 4 == 0 && self.src % 4 == 0 && u64::from(self.dst) + u64::from(self.len) <= 0x10000;
+        let ok = self.len != 0 && self.len.is_multiple_of(4) && self.src.is_multiple_of(4) && u64::from(self.dst) + u64::from(self.len) <= 0x10000;
         let mut d = Dma { chunks: VecDeque::new(), next_tag: 0, tags: HashMap::new(), wb: VecDeque::new(), wb_built: false, wb_seq: 0, error: !ok, msi: 0, tries: 0 };
         if !ok {
             self.err = true;
@@ -202,7 +202,7 @@ impl RefEp {
                 while a < end {
                     let b = end.min((a + self.mps as u64) / 64 * 64);
                     let first = a & !3;
-                    let ndw = ((b + 3) / 4 * 4 - first) / 4;
+                    let ndw = (b.div_ceil(4) * 4 - first) / 4;
                     let mut payload: Vec<u32> = (0..ndw)
                         .map(|k| {
                             let mut w = [0u8; 4];
@@ -347,8 +347,8 @@ impl RefEp {
         }
         let mut msi_int = 0u32;
         self.dma_step(out, &mut msi_int);
-        let cq_tready = self.cc_q.is_empty() && (!self.jitter || self.rand() % 3 != 0);
-        let rc_tready = !self.jitter || self.rand() % 4 != 0;
+        let cq_tready = self.cc_q.is_empty() && (!self.jitter || !self.rand().is_multiple_of(3));
+        let rc_tready = !self.jitter || !self.rand().is_multiple_of(4);
         let words = self.words;
         let s = |b: Option<&Beat>, nu: usize| match b {
             Some(b) => StreamIn { tvalid: true, tdata: b.tdata.clone(), tkeep: b.tkeep, tlast: b.tlast, tuser: b.tuser.clone() },
@@ -400,8 +400,6 @@ struct RunResult {
     fast_sent: Option<[(u64, u64); 2]>,
     /// First cycle with `lnk_up` high.
     up_cycle: u64,
-    /// Engine symbol clocks at that cycle (composed path).
-    up_symbols: u64,
     /// Every change of `(cfg_ltssm_state, cfg_negotiated_width, cfg_current_speed)` with its `user_clk` cycle and engine
     /// symbol clock count: `(cycle, symbols, ltssm, width, speed)`.
     status: Vec<(u64, u64, u8, u8, u8)>,
@@ -427,7 +425,7 @@ fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: boo
     core.enable_trace();
     let mut out = core.tick(&Inputs::default());
     let mut lines = Vec::new();
-    let (mut up_cycle, mut up_symbols) = (0, 0);
+    let mut up_cycle = 0;
     let mut status: Vec<(u64, u64, u8, u8, u8)> = Vec::new();
     for cyc in 0..30_000_000u64 {
         let mut inp = ep.inputs(&out);
@@ -442,7 +440,6 @@ fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: boo
         }
         if out.lnk_up && up_cycle == 0 {
             up_cycle = core.cycle();
-            up_symbols = core.symbol_clocks();
         }
         if let Some(pass) = out.done {
             return RunResult {
@@ -453,7 +450,6 @@ fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: boo
                 violations: core.violations(),
                 fast_sent: core.fast_link().map(|f| f.sent),
                 up_cycle,
-                up_symbols,
                 status,
                 coding: core.ep_coding(),
             };
@@ -875,7 +871,7 @@ fn downshift_chain(ep: u32, rc: u32, seq: &[u32], speeds: &[u8]) {
     assert_eq!(r.violations, 0, "gen{ep} -> {seq:?}: checker violations");
     assert_eq!(l0_speeds(&r), speeds, "gen{ep} -> {seq:?}: cfg_current_speed in L0: {:x?}", r.status);
     let l0_entries = r.status.iter().filter(|s| s.2 == 0x10).count();
-    assert!(l0_entries >= seq.len() + 1, "gen{ep} -> {seq:?}: L0 is left and re-entered per change");
+    assert!(l0_entries > seq.len(), "gen{ep} -> {seq:?}: L0 is left and re-entered per change");
     assert!(r.lines.iter().any(|l| l.contains("traffic checked at every stage")), "gen{ep} -> {seq:?}: {:#?}", r.lines);
     // the coding the engine runs is the final rate's: 128b/130b from Gen3, flit mode from Gen6
     let fin = *seq.last().unwrap();

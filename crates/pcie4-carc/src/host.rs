@@ -481,10 +481,10 @@ impl Host {
                     self.served.2 += 1;
                     return;
                 }
-                for i in 0..4 * ndw {
+                for (i, &b) in bytes.iter().enumerate().take(4 * ndw) {
                     let be = if i < 4 { fbe } else if i >= 4 * (ndw - 1) { lbe } else { 0xf };
                     if be >> (i % 4) & 1 != 0 {
-                        self.mem_put(f.address + i as u64, bytes[i]);
+                        self.mem_put(f.address + i as u64, b);
                     }
                 }
                 self.served.1 += 1;
@@ -818,23 +818,23 @@ impl Host {
         self.cfg_write(0x04, io_en | 0x2 | 0x4, 0x3).await?;
         let cmd = self.cfg_read(0x04).await?;
         self.check(cmd & 6 == 6, &format!("memory space + bus master enabled (command {cmd:#06x})"));
-        if self.msix_table {
-            if let Some((_, n, bir, off)) = self.en.msix {
-                let (base, size) = self.en.bars[bir];
-                if size == 0 || off + 16 * u64::from(n) > size {
-                    return Err(format!("MSI-X table of {n} vectors at BAR{bir}+{off:#x} is outside the BAR"));
-                }
-                let mut tbl = Vec::with_capacity(16 * n as usize);
-                for v in 0..n {
-                    for dw in [MSIX_ADDR as u32, (MSIX_ADDR >> 32) as u32, MSIX_DATA | v, 0] {
-                        tbl.extend_from_slice(&dw.to_le_bytes());
-                    }
-                }
-                self.mem_write(base + off, &tbl).await?;
-                // (a read after the writes: both go the same way, so they have reached the application before the command
-                // register is cleared again)
-                self.mem_read(base + off, 4).await?;
+        if self.msix_table
+            && let Some((_, n, bir, off)) = self.en.msix
+        {
+            let (base, size) = self.en.bars[bir];
+            if size == 0 || off + 16 * u64::from(n) > size {
+                return Err(format!("MSI-X table of {n} vectors at BAR{bir}+{off:#x} is outside the BAR"));
             }
+            let mut tbl = Vec::with_capacity(16 * n as usize);
+            for v in 0..n {
+                for dw in [MSIX_ADDR as u32, (MSIX_ADDR >> 32) as u32, MSIX_DATA | v, 0] {
+                    tbl.extend_from_slice(&dw.to_le_bytes());
+                }
+            }
+            self.mem_write(base + off, &tbl).await?;
+            // (a read after the writes: both go the same way, so they have reached the application before the command
+            // register is cleared again)
+            self.mem_read(base + off, 4).await?;
         }
         Ok(())
     }

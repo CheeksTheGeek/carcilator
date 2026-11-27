@@ -123,7 +123,7 @@ fn run_gen(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle:
     let mut lines = Vec::new();
     for cyc in 0..20_000_000u64 {
         // the app's outputs for this cycle
-        let cq_tready = app.tx.is_empty() && (!jitter || app.rand() % 3 != 0);
+        let cq_tready = app.tx.is_empty() && (!jitter || !app.rand().is_multiple_of(3));
         let cc = match app.tx.front() {
             Some(b) => StreamIn { tvalid: true, tdata: b.tdata.clone(), tkeep: b.tkeep, tlast: b.tlast, tuser: b.tuser.clone() },
             None => StreamIn { tvalid: false, tdata: vec![0; words], tkeep: 0, tlast: false, tuser: vec![0; 1] },
@@ -145,11 +145,11 @@ fn run_gen(width: Width, link_width: u32, jitter: bool, corrupt: bool, straddle:
         if inp.cc.tvalid && out.cc_tready {
             app.tx.pop_front();
         }
-        if let Some(b) = out.cq.clone() {
-            if cq_tready {
-                for it in app.rx.push_all(&b).unwrap() {
-                    app.handle(it);
-                }
+        if let Some(b) = out.cq.clone()
+            && cq_tready
+        {
+            for it in app.rx.push_all(&b).unwrap() {
+                app.handle(it);
             }
         }
         out = core.tick(&inp);

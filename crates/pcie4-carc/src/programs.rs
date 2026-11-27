@@ -208,10 +208,10 @@ async fn pio_smoke(h: &mut Host) -> Result<(), String> {
     let got = h.mem_read(base, size).await?;
     let mut bad = 0usize;
     for (i, s) in shadow.iter().enumerate() {
-        if let Some(b) = s {
-            if got[i] != *b {
-                bad += 1;
-            }
+        if let Some(b) = s
+            && got[i] != *b
+        {
+            bad += 1;
         }
     }
     h.check(bad == 0, &format!("full-BAR readback: {bad} byte(s) differ from the shadow"));

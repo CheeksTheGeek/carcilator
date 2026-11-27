@@ -1,0 +1,172 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Node 1: the endpoint engine (the hard block's PL/DL/TL) in pass-through + FC-by-consumption mode (TL4), and the mailbox
+//! through which the shell core talks to it. The engine lives inside its program's future, so the core never touches it:
+//! it queues work in [`EpMail`] and the program services the mailbox between engine clocks.
+
+use crate::cfg::CoreCfg;
+use crate::cfgspace;
+use pcievhost::bus::addr;
+use pcievhost::consts::*;
+use pcievhost::exec::Port;
+use pcievhost::node::Engine;
+use pcievhost::tl::{classify, tlp_fields, TlTlp, TlpClass, CONFIG_TL_FC_BY_CONSUMPTION, CONFIG_TL_PASSTHROUGH};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// What a transmitted TLP was, for the report the core makes when the engine has issued it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxKind {
+    /// A completion from CC.
+    Cc,
+    /// A request from RQ with its `seq_num`.
+    Rq { seq: u8 },
+    /// An MSI memory write (`cfg_interrupt_msi_int`).
+    Msi,
+}
+
+/// A TLP for the engine to send.
+#[derive(Clone, Debug)]
+pub struct TxReq {
+    pub hdr: Vec<u32>,
+    /// Wire-order payload DWs (big-endian packing of the wire bytes, as `send_raw_tlp` takes them).
+    pub payload: Vec<u32>,
+    pub kind: TxKind,
+}
+
+/// A `cfg_mgmt` access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MgmtReq {
+    /// Byte address of the DW.
+    pub addr: u32,
+    pub write: Option<(u32, u8)>,
+    /// `cfg_mgmt_debug_access`: write read-only bits too.
+    pub debug: bool,
+}
+
+/// Transmit credit state of one class as the engine sees it: `None` = infinite.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TxCredit {
+    pub hdr: Option<u32>,
+    pub data: Option<u32>,
+}
+
+/// The shell core <-> endpoint program mailbox.
+#[derive(Default)]
+pub struct EpMail {
+    /// Received TLPs (everything except the Type-0 configuration requests the engine services itself).
+    pub rx: VecDeque<TlTlp>,
+    /// TLPs to transmit, in order.
+    pub tx: VecDeque<TxReq>,
+    /// Issued TLPs (in issue order).
+    pub tx_done: VecDeque<TxKind>,
+    /// Receive credits to return: (class 0 P / 1 NP / 2 Cpl, header, data).
+    pub consume: Vec<(usize, u32, u32)>,
+    pub link_up: bool,
+    /// The configuration space words 0x00..0x100, refreshed every engine clock after link-up.
+    pub cfg: Vec<u32>,
+    /// The completer/requester ID the engine captured from the host's configuration writes.
+    pub cpl_id: u16,
+    pub mgmt: Option<MgmtReq>,
+    pub mgmt_done: Option<u32>,
+    /// Transmit credits [P, NP, Cpl].
+    pub tx_credit: [TxCredit; 3],
+    /// Engine symbol clocks since reset (the program's view).
+    pub clocks: u64,
+    /// Non-posted credits of the TLPs the TL callback delivered (header, data), cumulative.
+    np_delivered: (u32, u32),
+}
+
+/// Data credits (16-byte units) of a TLP with `dws` payload DWs.
+pub fn data_credits(dws: usize) -> u32 {
+    dws.div_ceil(4) as u32
+}
+
+/// The endpoint program: bring the link up, then service the mailbox each engine clock.
+pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
+    let mut e = Engine::new(port.clone());
+    e.initialise_pcie(Some(Box::new(|_, _| {})));
+    let m = mail.clone();
+    e.register_tl_callback(Box::new(move |t: TlTlp| {
+        let f = tlp_fields(&t.hdr);
+        let mut mb = m.borrow_mut();
+        if classify(f.fmt, f.type_) == Some(TlpClass::NonPosted) {
+            mb.np_delivered.0 = mb.np_delivered.0.wrapping_add(1);
+            mb.np_delivered.1 = mb.np_delivered.1.wrapping_add(data_credits(t.payload.len()));
+        }
+        mb.rx.push_back(t);
+    }));
+    port.vwrite(addr::LINK_STATE, 0, false).await;
+    let irq = Rc::new(Cell::new(0u32));
+    let i2 = irq.clone();
+    port.register_irq(Box::new(move |v| i2.set(i2.get() | (v & 4))));
+    e.pcie_seed(1);
+    cfgspace::seed(&mut e, &cfg);
+    e.configure_pcie(CONFIG_TL_PASSTHROUGH, 1);
+    e.configure_pcie(CONFIG_TL_FC_BY_CONSUMPTION, 1);
+    loop {
+        e.send_os(IDL as i32).await;
+        if irq.get() != 0 {
+            break;
+        }
+    }
+    e.init_link_gen(cfg.link_width as i32, TS_DATA_RATE_GEN1 as i32).await;
+    e.init_fc().await;
+    // the engine counts received credits from 0; every NP credit it received that the TL callback did not deliver was a
+    // Type-0 configuration request it serviced itself: those are returned here, the rest when the RTL takes the TLP
+    let mut cfg_returned = (0u32, 0u32);
+    mail.borrow_mut().link_up = true;
+    loop {
+        e.send_idle(1).await;
+        if port.stopped() {
+            return;
+        }
+        service(&mut e, &mail, &mut cfg_returned);
+        let next = mail.borrow_mut().tx.pop_front();
+        if let Some(t) = next {
+            e.send_raw_tlp(&t.hdr, &t.payload, false, false).await;
+            mail.borrow_mut().tx_done.push_back(t.kind);
+            service(&mut e, &mail, &mut cfg_returned);
+        }
+    }
+}
+
+fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, u32)) {
+    let mut mb = mail.borrow_mut();
+    let np = FC_NONPOST as usize;
+    let rx_h = e.flwcntl.rx_hdr_credits[0][np];
+    let rx_d = e.flwcntl.rx_data_credits[0][np];
+    let extra_h = rx_h.wrapping_sub(mb.np_delivered.0).wrapping_sub(cfg_returned.0);
+    let extra_d = rx_d.wrapping_sub(mb.np_delivered.1).wrapping_sub(cfg_returned.1);
+    if extra_h != 0 || extra_d != 0 {
+        e.consume_credits(np, extra_h, extra_d);
+        cfg_returned.0 = cfg_returned.0.wrapping_add(extra_h);
+        cfg_returned.1 = cfg_returned.1.wrapping_add(extra_d);
+    }
+    for (t, h, d) in mb.consume.drain(..) {
+        e.consume_credits(t, h, d);
+    }
+    if let Some(r) = mb.mgmt.take() {
+        let a = r.addr & 0xffc;
+        let old = e.read_config_space(a);
+        if let Some((v, be)) = r.write {
+            let bytes: Vec<pcievhost::types::PktData> = v.to_le_bytes().iter().map(|&b| b.into()).collect();
+            e.write_config_space_buf(a, &bytes, i32::from(be & 0xf), 0, 4, !r.debug);
+        }
+        mb.mgmt_done = Some(old);
+    }
+    mb.cfg.resize(cfgspace::SNAPSHOT_WORDS, 0);
+    for i in 0..cfgspace::SNAPSHOT_WORDS {
+        mb.cfg[i] = e.read_config_space(4 * i as u32);
+    }
+    mb.cpl_id = e.cpl_id as u16;
+    let f = &e.flwcntl;
+    for t in 0..3 {
+        let (lh, ld) = (f.flow_cntl_hdr_credits[0][t], f.flow_cntl_data_credits[0][t]);
+        mb.tx_credit[t] = TxCredit {
+            hdr: if lh == 0 { None } else { Some(lh.wrapping_sub(f.tx_hdr_credits[0][t]) & 0xff) },
+            data: if ld == 0 { None } else { Some(ld.wrapping_sub(f.tx_data_credits[0][t]) & 0xfff) },
+        };
+    }
+    mb.clocks += 1;
+}

@@ -1,0 +1,241 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The shell configuration: what `tools/pcie4/gen_shell.py` reads from the user's `.xci` and passes to the `Pcie4Core`
+//! foreign instance as parameters (names below), plus the clock ratio of decision TL3.
+
+use pcie4_axis::{Alignment, Width};
+
+/// One base address register of PF0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BarCfg {
+    /// Size in bytes (a power of two, >= 16 for memory, >= 4 for I/O); 0 = disabled.
+    pub size: u64,
+    /// 64-bit memory BAR (occupies this BAR and the next).
+    pub is64: bool,
+    pub prefetch: bool,
+    /// I/O BAR instead of memory.
+    pub io: bool,
+}
+
+/// Everything the core needs from the IP configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoreCfg {
+    pub width: Width,
+    /// CQ and CC alignment (`AXISTEN_IF_CQ_ALIGNMENT_MODE`).
+    pub cq_align: Alignment,
+    /// RQ and RC alignment (`AXISTEN_IF_RQ_ALIGNMENT_MODE`).
+    pub rq_align: Alignment,
+    /// Lanes: 1, 2, 4, 8 or 16 (`PL_LINK_CAP_MAX_LINK_WIDTH`).
+    pub link_width: u32,
+    /// 1..=4: 2.5, 5.0, 8.0, 16.0 GT/s (`PL_LINK_CAP_MAX_LINK_SPEED`).
+    pub link_gen: u32,
+    /// `user_clk` in kHz (`axisten_freq` MHz x 1000).
+    pub user_clk_khz: u64,
+    /// `axisten_if_enable_client_tag`.
+    pub client_tag: bool,
+    pub vendor_id: u16,
+    pub device_id: u16,
+    pub subsys_vendor_id: u16,
+    pub subsys_id: u16,
+    /// 24-bit class code {base, sub, interface}.
+    pub class_code: u32,
+    pub revision_id: u8,
+    pub bars: [BarCfg; 6],
+    pub msi_enabled: bool,
+    /// Multiple Message Capable: log2 of the vector count (0..=5).
+    pub msi_mmc: u8,
+    /// Device Capabilities Max_Payload_Size Supported (0 = 128 B .. 3 = 1024 B).
+    pub max_payload_cap: u8,
+    /// `extended_tag_field`.
+    pub ext_tag: bool,
+}
+
+impl Default for CoreCfg {
+    fn default() -> Self {
+        let mut bars = [BarCfg::default(); 6];
+        bars[0] = BarCfg { size: 4096, ..Default::default() };
+        CoreCfg {
+            width: Width::W64,
+            cq_align: Alignment::DwordAligned,
+            rq_align: Alignment::DwordAligned,
+            link_width: 1,
+            link_gen: 3,
+            user_clk_khz: 250_000,
+            client_tag: false,
+            vendor_id: 0x10ee,
+            device_id: 0x9031,
+            subsys_vendor_id: 0x10ee,
+            subsys_id: 0x0007,
+            class_code: 0x05_80_00,
+            revision_id: 0,
+            bars,
+            msi_enabled: true,
+            msi_mmc: 0,
+            max_payload_cap: 3,
+            ext_tag: true,
+        }
+    }
+}
+
+/// Parameter names of the `Pcie4Core` foreign module (emitted by `tools/pcie4/gen_shell.py`).
+pub mod param {
+    pub const AXI_WIDTH: &str = "AXI_WIDTH";
+    pub const CQ_ALIGN_ADDR: &str = "CQ_ALIGN_ADDR";
+    pub const RQ_ALIGN_ADDR: &str = "RQ_ALIGN_ADDR";
+    pub const STRADDLE: &str = "STRADDLE";
+    pub const LINK_WIDTH: &str = "LINK_WIDTH";
+    pub const LINK_GEN: &str = "LINK_GEN";
+    pub const USER_CLK_KHZ: &str = "USER_CLK_KHZ";
+    pub const CLIENT_TAG: &str = "CLIENT_TAG";
+    pub const VENDOR_ID: &str = "VENDOR_ID";
+    pub const DEVICE_ID: &str = "DEVICE_ID";
+    pub const SUBSYS_VENDOR_ID: &str = "SUBSYS_VENDOR_ID";
+    pub const SUBSYS_ID: &str = "SUBSYS_ID";
+    pub const CLASS_CODE: &str = "CLASS_CODE";
+    pub const REVISION_ID: &str = "REVISION_ID";
+    /// `BAR<n>_SIZE` (bytes, 0 = disabled) and `BAR<n>_FLAGS` (bit 0 64-bit, bit 1 prefetchable, bit 2 I/O).
+    pub const BAR_SIZE: [&str; 6] = ["BAR0_SIZE", "BAR1_SIZE", "BAR2_SIZE", "BAR3_SIZE", "BAR4_SIZE", "BAR5_SIZE"];
+    pub const BAR_FLAGS: [&str; 6] = ["BAR0_FLAGS", "BAR1_FLAGS", "BAR2_FLAGS", "BAR3_FLAGS", "BAR4_FLAGS", "BAR5_FLAGS"];
+    pub const MSI_ENABLE: &str = "MSI_ENABLE";
+    pub const MSI_MMC: &str = "MSI_MMC";
+    pub const MAX_PAYLOAD_CAP: &str = "MAX_PAYLOAD_CAP";
+    pub const EXT_TAG: &str = "EXT_TAG";
+}
+
+/// Why a configuration is refused (at elaboration: the foreign instance's construction).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CfgError(pub String);
+
+impl CoreCfg {
+    /// Build from a parameter lookup (`Init::param_int`); a missing parameter keeps the default.
+    pub fn from_params(p: &dyn Fn(&str) -> Option<i64>) -> Result<CoreCfg, CfgError> {
+        let d = CoreCfg::default();
+        let g = |n: &str, dv: i64| p(n).unwrap_or(dv);
+        let width = match g(param::AXI_WIDTH, 64) {
+            64 => Width::W64,
+            128 => Width::W128,
+            256 => Width::W256,
+            512 => Width::W512,
+            w => return Err(CfgError(format!("AXI_WIDTH {w} is not 64/128/256/512"))),
+        };
+        if g(param::STRADDLE, 0) != 0 {
+            return Err(CfgError(
+                "straddle is enabled in the IP configuration; the shell does not implement straddle (pcie4-axis README \
+                 KNOWN_GAPS 2): disable AXISTEN_IF_EXT_512_*_STRADDLE / AXISTEN_IF_RC_STRADDLE"
+                    .into(),
+            ));
+        }
+        let al = |n: &str| if g(n, 0) != 0 { Alignment::AddressAligned } else { Alignment::DwordAligned };
+        let mut bars = [BarCfg::default(); 6];
+        for (i, b) in bars.iter_mut().enumerate() {
+            let size = g(param::BAR_SIZE[i], if i == 0 { 4096 } else { 0 }) as u64;
+            let fl = g(param::BAR_FLAGS[i], 0);
+            *b = BarCfg { size, is64: fl & 1 != 0, prefetch: fl & 2 != 0, io: fl & 4 != 0 };
+        }
+        let c = CoreCfg {
+            width,
+            cq_align: al(param::CQ_ALIGN_ADDR),
+            rq_align: al(param::RQ_ALIGN_ADDR),
+            link_width: g(param::LINK_WIDTH, i64::from(d.link_width)) as u32,
+            link_gen: g(param::LINK_GEN, i64::from(d.link_gen)) as u32,
+            user_clk_khz: g(param::USER_CLK_KHZ, d.user_clk_khz as i64) as u64,
+            client_tag: g(param::CLIENT_TAG, 0) != 0,
+            vendor_id: g(param::VENDOR_ID, i64::from(d.vendor_id)) as u16,
+            device_id: g(param::DEVICE_ID, i64::from(d.device_id)) as u16,
+            subsys_vendor_id: g(param::SUBSYS_VENDOR_ID, i64::from(d.subsys_vendor_id)) as u16,
+            subsys_id: g(param::SUBSYS_ID, i64::from(d.subsys_id)) as u16,
+            class_code: g(param::CLASS_CODE, i64::from(d.class_code)) as u32 & 0xff_ffff,
+            revision_id: g(param::REVISION_ID, 0) as u8,
+            bars,
+            msi_enabled: g(param::MSI_ENABLE, 1) != 0,
+            msi_mmc: g(param::MSI_MMC, 0) as u8,
+            max_payload_cap: g(param::MAX_PAYLOAD_CAP, i64::from(d.max_payload_cap)) as u8,
+            ext_tag: g(param::EXT_TAG, 1) != 0,
+        };
+        c.validate()?;
+        Ok(c)
+    }
+
+    pub fn validate(&self) -> Result<(), CfgError> {
+        let e = |s: String| Err(CfgError(s));
+        if ![1, 2, 4, 8, 16].contains(&self.link_width) {
+            return e(format!("LINK_WIDTH {} is not 1/2/4/8/16", self.link_width));
+        }
+        if !(1..=4).contains(&self.link_gen) {
+            return e(format!("LINK_GEN {} is not 1..4", self.link_gen));
+        }
+        if self.user_clk_khz == 0 {
+            return e("USER_CLK_KHZ is 0".into());
+        }
+        if self.msi_mmc > 5 {
+            return e(format!("MSI_MMC {} above 5 (32 vectors)", self.msi_mmc));
+        }
+        if self.max_payload_cap > 3 {
+            return e(format!("MAX_PAYLOAD_CAP {} above 3 (1024 bytes)", self.max_payload_cap));
+        }
+        let mut i = 0;
+        while i < 6 {
+            let b = self.bars[i];
+            if b.size != 0 {
+                if !b.size.is_power_of_two() || b.size < if b.io { 4 } else { 16 } {
+                    return e(format!("BAR{i} size {} is not a power of two >= 16 (4 for I/O)", b.size));
+                }
+                if b.is64 && (i == 5 || b.io) {
+                    return e(format!("BAR{i}: a 64-bit BAR must be a memory BAR below BAR5"));
+                }
+                if b.is64 && self.bars[i + 1].size != 0 {
+                    return e(format!("BAR{}: the upper half of 64-bit BAR{i} must be disabled", i + 1));
+                }
+                if !b.is64 && b.size > (1 << 31) {
+                    return e(format!("BAR{i}: a 32-bit BAR cannot be {} bytes", b.size));
+                }
+            }
+            i += if b.is64 { 2 } else { 1 };
+        }
+        Ok(())
+    }
+
+    /// TL3: engine symbol clocks per `user_clk` as the fraction `num / den`. One engine clock moves one symbol (byte) on
+    /// every lane, so the per-lane symbol rate (GT/s x encoding efficiency / 8) divided by `user_clk` gives the hard block's
+    /// throughput (lanes x symbols x user_clk = link bytes/s). The engines train at 2.5 GT/s internally (see README); only the
+    /// rate here follows the configured speed.
+    pub fn symbol_ratio(&self) -> (u128, u128) {
+        // symbols/s per lane = gt_mt * 1e6 * enc_num / (enc_den * 8); per user_clk: divide by user_clk_khz * 1e3
+        let (gt_mt, enc_num, enc_den): (u128, u128, u128) = match self.link_gen {
+            1 => (2500, 8, 10),
+            2 => (5000, 8, 10),
+            3 => (8000, 128, 130),
+            _ => (16000, 128, 130),
+        };
+        (gt_mt * 1000 * enc_num, enc_den * 8 * u128::from(self.user_clk_khz))
+    }
+
+    /// `cfg_negotiated_width` encoding.
+    pub fn width_code(&self) -> u64 {
+        u64::from(self.link_width.trailing_zeros())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ratio_matches_link_throughput() {
+        // Gen3 x16 at 250 MHz: 16 lanes x 984.6 MB/s = 64 bytes per user_clk x ~0.985: 3.94 symbol clocks per user_clk
+        let c = CoreCfg { link_gen: 3, link_width: 16, user_clk_khz: 250_000, ..Default::default() };
+        let (n, d) = c.symbol_ratio();
+        assert_eq!((n * 1000 / d), 3938);
+        // Gen1 at 62.5 MHz: exactly 4
+        let c = CoreCfg { link_gen: 1, user_clk_khz: 62_500, ..Default::default() };
+        let (n, d) = c.symbol_ratio();
+        assert_eq!(n % d, 0);
+        assert_eq!(n / d, 4);
+    }
+
+    #[test]
+    fn straddle_is_refused() {
+        let r = CoreCfg::from_params(&|n| if n == param::STRADDLE { Some(1) } else { None });
+        assert!(r.unwrap_err().0.contains("straddle"));
+        assert!(CoreCfg::from_params(&|_| None).is_ok());
+    }
+}

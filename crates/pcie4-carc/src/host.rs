@@ -1,0 +1,666 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Node 0: the root complex, and the async host-program API over its engine (pass-through mode: every TLP the endpoint
+//! sends reaches [`Host`]; nothing is serviced by the engine itself).
+//!
+//! A host program is an `async fn(&mut Host) -> Result<(), String>` registered by name in [`run`]; `+PCIE4_HOST=<name>`
+//! picks it. Every wait is bounded by [`Host::timeout`] engine clocks and fails the run when it expires; the run ends with
+//! the scoreboard line `PCIE4: PASS (<name>: <n> checks)` or `PCIE4: FAIL (<name>: <errors> error(s), <n> checks)`.
+//!
+//! Byte order: TLP payload DWs are wire order (byte 0 of the DW in bits 31:24); host memory and the API take byte slices.
+
+use pcievhost::bus::addr;
+use pcievhost::consts::*;
+use pcievhost::exec::Port;
+use pcievhost::node::Engine;
+use pcievhost::tl::{classify, tlp_fields, TlTlp, TlpClass, CONFIG_TL_PASSTHROUGH};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+
+/// The shell core <-> host program mailbox.
+#[derive(Default)]
+pub struct HostMail {
+    /// TLPs received from the endpoint (TL callback).
+    pub rx: VecDeque<TlTlp>,
+    /// Lines for the simulator's output (printed by the core through `Io::print`).
+    pub log: Vec<String>,
+    /// Set when the program has ended: `Some(pass)`.
+    pub done: Option<bool>,
+    pub link_up: bool,
+}
+
+/// The names `+PCIE4_HOST=` accepts.
+pub fn names() -> &'static [&'static str] {
+    crate::programs::NAMES
+}
+
+/// Bus/device/function of the root port (requester ID of the host's requests) and the endpoint (bus 1, device 0, fn 0).
+pub const HOST_ID: u16 = 0x0000;
+pub const EP_ID: u16 = 0x0100;
+
+/// The MSI address the enumeration programs (and the host recognises).
+pub const MSI_ADDR: u64 = 0xfee0_0000;
+pub const MSI_DATA: u16 = 0x4000;
+
+#[derive(Clone, Debug)]
+struct ReadAcc {
+    /// Byte address of the request.
+    addr: u64,
+    len: usize,
+    buf: Vec<u8>,
+    got: usize,
+    status: u8,
+    done: bool,
+}
+
+/// Results of enumeration.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Enumerated {
+    pub vendor_id: u16,
+    pub device_id: u16,
+    /// Assigned base address and size of each BAR (0 = absent; the upper half of a 64-bit BAR is 0).
+    pub bars: [(u64, u64); 6],
+    pub bar_is_io: [bool; 6],
+    pub msi_cap: Option<u32>,
+    pub pcie_cap: Option<u32>,
+    /// Max payload and max read request size the host programmed (bytes).
+    pub mps: usize,
+    pub mrrs: usize,
+    /// MSI vectors enabled.
+    pub msi_vectors: u32,
+}
+
+/// The root complex as a host program sees it.
+pub struct Host {
+    e: Engine,
+    port: Port,
+    mail: Rc<RefCell<HostMail>>,
+    pub name: String,
+    mem: HashMap<u64, Box<[u8; 4096]>>,
+    next_tag: u8,
+    reads: HashMap<u8, ReadAcc>,
+    cfg_cpl: HashMap<u8, Option<(u8, u32)>>,
+    msis: VecDeque<(u64, u32)>,
+    pub checks: u64,
+    pub errors: u64,
+    /// Engine clocks a wait may take before it fails.
+    pub timeout: u64,
+    /// Max payload size the host programs (bytes, <= the endpoint's capability) and uses for its writes.
+    pub mps: usize,
+    /// Max read request size the host uses for its reads (and programs in the endpoint).
+    pub mrrs: usize,
+    /// Read completion boundary for completions to the endpoint's reads.
+    pub rcb: usize,
+    pub en: Enumerated,
+    clocks: u64,
+    /// Endpoint requests served: (memory reads, memory writes, MSIs).
+    pub served: (u64, u64, u64),
+}
+
+fn dw0(fmt: u32, ty: u32, len_dw: usize) -> u32 {
+    (fmt << 29) | (ty << 24) | (len_dw as u32 & 0x3ff)
+}
+
+/// Wire-order payload DWs of `bytes` (a multiple of 4 long).
+fn to_dws(bytes: &[u8]) -> Vec<u32> {
+    bytes.chunks(4).map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+fn from_dws(dws: &[u32]) -> Vec<u8> {
+    dws.iter().flat_map(|d| d.to_be_bytes()).collect()
+}
+
+/// First/last DW byte enables of `len` bytes at `addr` (`len` >= 1).
+fn byte_enables(addr: u64, len: usize) -> (usize, u8, u8) {
+    let start = addr & !3;
+    let end = (addr + len as u64 + 3) & !3;
+    let ndw = ((end - start) / 4) as usize;
+    let fbe = (0xfu8 << (addr & 3)) & 0xf;
+    let lpad = (end - (addr + len as u64)) as u8;
+    let lbe = 0xfu8 >> lpad;
+    if ndw == 1 { (1, fbe & lbe, 0) } else { (ndw, fbe, lbe) }
+}
+
+impl Host {
+    fn log(&self, s: String) {
+        self.mail.borrow_mut().log.push(s);
+    }
+
+    /// Print a line through the simulator's output.
+    pub fn print(&self, s: &str) {
+        self.log(s.to_string());
+    }
+
+    /// Record a check: `ok` false counts an error and prints `what`.
+    pub fn check(&mut self, ok: bool, what: &str) -> bool {
+        self.checks += 1;
+        if !ok {
+            self.errors += 1;
+            self.log(format!("PCIE4: ***Error --- {}: {what}", self.name));
+        }
+        ok
+    }
+
+    /// Engine clocks since link-up.
+    pub fn clocks(&self) -> u64 {
+        self.clocks
+    }
+
+    fn alloc_tag(&mut self) -> u8 {
+        // 5-bit tags (the endpoint may not enable extended tags), skipping any still pending
+        for _ in 0..32 {
+            let t = self.next_tag;
+            self.next_tag = (self.next_tag + 1) % 32;
+            if !self.reads.contains_key(&t) && !self.cfg_cpl.contains_key(&t) {
+                return t;
+            }
+        }
+        self.next_tag
+    }
+
+    /// One engine clock, then serve whatever the endpoint sent.
+    pub async fn tick(&mut self) {
+        self.e.send_idle(1).await;
+        self.clocks += 1;
+        let rx: Vec<TlTlp> = self.mail.borrow_mut().rx.drain(..).collect();
+        let mut replies: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
+        for t in rx {
+            self.receive(t, &mut replies);
+        }
+        for (h, p) in replies {
+            self.e.send_raw_tlp(&h, &p, false, false).await;
+        }
+    }
+
+    /// Idle `n` engine clocks (serving the endpoint meanwhile).
+    pub async fn idle(&mut self, n: u64) {
+        for _ in 0..n {
+            self.tick().await;
+        }
+    }
+
+    fn receive(&mut self, t: TlTlp, replies: &mut Vec<(Vec<u32>, Vec<u32>)>) {
+        let f = tlp_fields(&t.hdr);
+        if t.status != PKT_STATUS_GOOD as i32 {
+            self.check(false, &format!("received a TLP with status {:#x}: {:08x?}", t.status, t.hdr));
+            return;
+        }
+        match classify(f.fmt, f.type_) {
+            Some(TlpClass::Completion) => {
+                let tag = f.tag as u8;
+                let bytes = from_dws(&t.payload);
+                if let Some(slot) = self.cfg_cpl.get_mut(&tag) {
+                    let v = bytes.get(..4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                    *slot = Some((f.cpl_status, v));
+                    return;
+                }
+                let Some(acc) = self.reads.get_mut(&tag) else {
+                    self.check(false, &format!("unexpected completion tag {tag:#x}: {:08x?}", t.hdr));
+                    return;
+                };
+                if f.cpl_status != 0 {
+                    acc.status = f.cpl_status;
+                    acc.done = true;
+                    return;
+                }
+                let remaining = if f.byte_count == 0 { 4096 } else { usize::from(f.byte_count) };
+                let pos = acc.len.saturating_sub(remaining);
+                let want_la = ((acc.addr + pos as u64) & 0x7f) as u8;
+                let off = usize::from(f.lower_addr & 3);
+                let n = remaining.min(bytes.len().saturating_sub(off));
+                let (la_ok, len_ok) = (f.lower_addr == want_la, remaining <= acc.len && pos + n <= acc.len);
+                let (addr, len) = (acc.addr, acc.len);
+                if la_ok && len_ok {
+                    acc.buf[pos..pos + n].copy_from_slice(&bytes[off..off + n]);
+                    acc.got += n;
+                    if n == remaining {
+                        acc.done = true;
+                    }
+                } else {
+                    acc.done = true;
+                    acc.status = 0xff;
+                }
+                if !la_ok || !len_ok {
+                    self.check(
+                        false,
+                        &format!(
+                            "completion tag {tag:#x} for {len} bytes at {addr:#x}: lower address {:#x} (want {want_la:#x}), \
+                             byte count {remaining}, {} payload bytes",
+                            f.lower_addr,
+                            bytes.len()
+                        ),
+                    );
+                }
+            }
+            Some(TlpClass::Posted) if f.type_ == 0 => {
+                // memory write from the endpoint: an MSI, or host memory
+                let (ndw, fbe, lbe) = (t.payload.len(), f.first_be, if t.payload.len() == 1 { f.first_be } else { f.last_be });
+                let bytes = from_dws(&t.payload);
+                if f.address == MSI_ADDR || f.address == self.en_msi_addr() {
+                    let v = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    self.msis.push_back((f.address, v));
+                    self.served.2 += 1;
+                    return;
+                }
+                for i in 0..4 * ndw {
+                    let be = if i < 4 { fbe } else if i >= 4 * (ndw - 1) { lbe } else { 0xf };
+                    if be >> (i % 4) & 1 != 0 {
+                        self.mem_put(f.address + i as u64, bytes[i]);
+                    }
+                }
+                self.served.1 += 1;
+            }
+            Some(TlpClass::Posted) => {
+                self.log(format!("PCIE4: {}: message code {:#04x} from the endpoint (ignored)", self.name, f.msg_code));
+            }
+            Some(TlpClass::NonPosted) if f.type_ == 0 => {
+                self.serve_read(&f, replies);
+                self.served.0 += 1;
+            }
+            _ => {
+                // anything else: Unsupported Request
+                let h = vec![
+                    dw0(0, 0b01010, 0),
+                    u32::from(HOST_ID) << 16 | 1 << 13,
+                    u32::from(f.requester_id) << 16 | u32::from(f.tag & 0xff) << 8,
+                ];
+                self.check(false, &format!("unsupported request from the endpoint: {:08x?}", t.hdr));
+                replies.push((h, vec![]));
+            }
+        }
+    }
+
+    fn en_msi_addr(&self) -> u64 {
+        MSI_ADDR
+    }
+
+    /// Answer an endpoint memory read from host memory: CplDs split at the RCB-aligned max-payload boundaries.
+    fn serve_read(&mut self, f: &pcievhost::tl::TlpFields, replies: &mut Vec<(Vec<u32>, Vec<u32>)>) {
+        let len_dw = f.length_dw as usize;
+        let fbe = f.first_be;
+        let lbe = if len_dw == 1 { fbe } else { f.last_be };
+        let first = if fbe == 0 { 0 } else { fbe.trailing_zeros() as u64 };
+        let last_hi = if lbe == 0 { 0 } else { 3 - u64::from(lbe.leading_zeros().saturating_sub(4)) };
+        let start = f.address + first;
+        let end = if len_dw == 1 && fbe == 0 { f.address + 1 } else { f.address + 4 * (len_dw as u64 - 1) + last_hi + 1 };
+        let total = (end - start) as usize;
+        let mut a = start;
+        let chunk = self.mps.max(self.rcb);
+        while a < end {
+            let lim = ((a / chunk as u64) + 1) * chunk as u64;
+            let b = lim.min(end);
+            let remaining = (end - a) as usize;
+            let dstart = a & !3;
+            let dend = (b + 3) & !3;
+            let mut bytes = vec![0u8; (dend - dstart) as usize];
+            for (i, x) in bytes.iter_mut().enumerate() {
+                *x = self.mem_get(dstart + i as u64);
+            }
+            let ndw = bytes.len() / 4;
+            let bc = if remaining == 4096 { 0 } else { remaining as u32 };
+            let h = vec![
+                dw0(2, 0b01010, ndw),
+                u32::from(HOST_ID) << 16 | (bc & 0xfff),
+                u32::from(f.requester_id) << 16 | u32::from(f.tag & 0xff) << 8 | (a & 0x7f) as u32,
+            ];
+            replies.push((h, to_dws(&bytes)));
+            a = b;
+        }
+        let _ = total;
+    }
+
+    fn mem_put(&mut self, a: u64, v: u8) {
+        self.mem.entry(a >> 12).or_insert_with(|| Box::new([0u8; 4096]))[(a & 0xfff) as usize] = v;
+    }
+
+    fn mem_get(&self, a: u64) -> u8 {
+        self.mem.get(&(a >> 12)).map_or(0, |p| p[(a & 0xfff) as usize])
+    }
+
+    /// Host memory (what the endpoint's DMA reads and writes): write `data` at `addr`.
+    pub fn host_mem_write(&mut self, addr: u64, data: &[u8]) {
+        for (i, &b) in data.iter().enumerate() {
+            self.mem_put(addr + i as u64, b);
+        }
+    }
+
+    /// Host memory: read `len` bytes at `addr` (never-written bytes read 0).
+    pub fn host_mem_read(&self, addr: u64, len: usize) -> Vec<u8> {
+        (0..len).map(|i| self.mem_get(addr + i as u64)).collect()
+    }
+
+    async fn wait_until(&mut self, what: &str, done: impl Fn(&Host) -> bool) -> Result<(), String> {
+        let t0 = self.clocks;
+        while !done(self) {
+            if self.clocks - t0 > self.timeout {
+                return Err(format!("timeout after {} engine clocks waiting for {what}", self.timeout));
+            }
+            self.tick().await;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ configuration
+
+    async fn cfg_access(&mut self, reg: u32, write: Option<(u32, u8)>) -> Result<u32, String> {
+        let tag = self.alloc_tag();
+        self.cfg_cpl.insert(tag, None);
+        let (fmt, be, payload) = match write {
+            Some((v, be)) => (2, be, vec![u32::from_be_bytes(v.to_le_bytes())]),
+            None => (0, 0xf, vec![]),
+        };
+        let h = vec![
+            dw0(fmt, 0b00100, 1),
+            u32::from(HOST_ID) << 16 | u32::from(tag) << 8 | u32::from(be & 0xf),
+            u32::from(EP_ID) << 16 | (reg & 0xffc),
+        ];
+        self.e.send_raw_tlp(&h, &payload, false, false).await;
+        let what = format!("the completion of a configuration {} at {reg:#x}", if write.is_some() { "write" } else { "read" });
+        let r = self.wait_until(&what, |h| h.cfg_cpl.get(&tag).is_some_and(Option::is_some)).await;
+        let got = self.cfg_cpl.remove(&tag).flatten();
+        r?;
+        let (status, v) = got.unwrap_or((0xff, 0));
+        if status != 0 {
+            return Err(format!("{what}: completion status {status}"));
+        }
+        Ok(v)
+    }
+
+    /// Type-0 configuration read of the DW at byte offset `reg`.
+    pub async fn cfg_read(&mut self, reg: u32) -> Result<u32, String> {
+        self.cfg_access(reg, None).await
+    }
+
+    /// Type-0 configuration write of the DW at byte offset `reg` with byte enables `be`.
+    pub async fn cfg_write(&mut self, reg: u32, v: u32, be: u8) -> Result<(), String> {
+        self.cfg_access(reg, Some((v, be))).await.map(|_| ())
+    }
+
+    /// Enumerate the endpoint: identify it, size and assign every BAR (32-bit memory from 0x8000_0000, 64-bit memory from
+    /// 0x1_0000_0000, I/O from 0x1000), program max payload (min of `mps` and the capability) and max read request (`mrrs`,
+    /// capped at the max payload so one completion per read is legal), the MSI address/data with every capable vector
+    /// enabled, then memory space, I/O space (if any I/O BAR) and bus master.
+    pub async fn enumerate(&mut self) -> Result<Enumerated, String> {
+        let mut en = Enumerated::default();
+        let id = self.cfg_read(0).await?;
+        en.vendor_id = id as u16;
+        en.device_id = (id >> 16) as u16;
+        if en.vendor_id == 0xffff || en.vendor_id == 0 {
+            return Err(format!("no endpoint: vendor/device {id:#010x}"));
+        }
+        let (mut m32, mut m64, mut io) = (0x8000_0000u64, 0x1_0000_0000u64, 0x1000u64);
+        let mut i = 0usize;
+        while i < 6 {
+            let reg = 0x10 + 4 * i as u32;
+            let orig = self.cfg_read(reg).await?;
+            self.cfg_write(reg, 0xffff_ffff, 0xf).await?;
+            let v = self.cfg_read(reg).await?;
+            if v == 0 {
+                i += 1;
+                continue;
+            }
+            if orig & 1 != 0 {
+                let size = u64::from(!(v & !0x3)).wrapping_add(1) & 0xffff_ffff;
+                let base = io.div_ceil(size) * size;
+                io = base + size;
+                self.cfg_write(reg, base as u32 | 1, 0xf).await?;
+                en.bars[i] = (base, size);
+                en.bar_is_io[i] = true;
+                i += 1;
+            } else if (orig >> 1) & 3 == 2 {
+                self.cfg_write(reg + 4, 0xffff_ffff, 0xf).await?;
+                let hi = self.cfg_read(reg + 4).await?;
+                let mask = (u64::from(hi) << 32) | u64::from(v & !0xf);
+                let size = (!mask).wrapping_add(1);
+                let base = m64.div_ceil(size) * size;
+                m64 = base + size;
+                self.cfg_write(reg, base as u32 | (orig & 0xf), 0xf).await?;
+                self.cfg_write(reg + 4, (base >> 32) as u32, 0xf).await?;
+                en.bars[i] = (base, size);
+                i += 2;
+            } else {
+                let size = u64::from(!(v & !0xf)).wrapping_add(1) & 0xffff_ffff;
+                let base = m32.div_ceil(size) * size;
+                m32 = base + size;
+                self.cfg_write(reg, base as u32 | (orig & 0xf), 0xf).await?;
+                en.bars[i] = (base, size);
+                i += 1;
+            }
+        }
+        // capability list
+        let mut ptr = self.cfg_read(0x34).await? & 0xfc;
+        let mut guard = 0;
+        while ptr != 0 && guard < 48 {
+            let cap = self.cfg_read(ptr).await?;
+            match cap & 0xff {
+                0x05 => en.msi_cap = Some(ptr),
+                0x10 => en.pcie_cap = Some(ptr),
+                _ => {}
+            }
+            ptr = (cap >> 8) & 0xfc;
+            guard += 1;
+        }
+        if let Some(pc) = en.pcie_cap {
+            let devcap = self.cfg_read(pc + 4).await?;
+            let mps_code = (devcap & 7).min(match self.mps {
+                0..=128 => 0,
+                129..=256 => 1,
+                257..=512 => 2,
+                _ => 3,
+            });
+            let mps = 128usize << mps_code;
+            let mrrs = self.mrrs.min(mps).max(128);
+            let mrrs_code = mrrs.trailing_zeros() - 7;
+            let ctl = self.cfg_read(pc + 8).await? & 0xffff;
+            let ext = if devcap >> 5 & 1 != 0 { 1 << 8 } else { 0 };
+            let ctl = (ctl & !(0x7 << 5) & !(0x7 << 12) & !(1 << 8)) | mps_code << 5 | mrrs_code << 12 | ext;
+            self.cfg_write(pc + 8, ctl, 0x3).await?;
+            self.mps = mps;
+            self.mrrs = mrrs;
+            en.mps = mps;
+            en.mrrs = mrrs;
+        } else {
+            en.mps = 128;
+            en.mrrs = 128;
+            self.mps = 128;
+            self.mrrs = 128;
+        }
+        if let Some(mc) = en.msi_cap {
+            let ctl = self.cfg_read(mc).await? >> 16;
+            let mmc = (ctl >> 1) & 7;
+            let is64 = ctl >> 7 & 1 != 0;
+            self.cfg_write(mc + 4, MSI_ADDR as u32, 0xf).await?;
+            let data_reg = if is64 {
+                self.cfg_write(mc + 8, (MSI_ADDR >> 32) as u32, 0xf).await?;
+                mc + 12
+            } else {
+                mc + 8
+            };
+            self.cfg_write(data_reg, u32::from(MSI_DATA), 0x3).await?;
+            self.cfg_write(mc, ((mmc << 4) | 1) << 16, 0x4).await?;
+            en.msi_vectors = 1 << mmc;
+        }
+        let io_en = u32::from(en.bar_is_io.iter().any(|&b| b));
+        self.cfg_write(0x04, io_en | 0x2 | 0x4, 0x3).await?;
+        let cmd = self.cfg_read(0x04).await?;
+        self.check(cmd & 6 == 6, &format!("memory space + bus master enabled (command {cmd:#06x})"));
+        let mut s = format!(
+            "PCIE4: {}: enumerated {:04x}:{:04x}, MPS {} MRRS {}",
+            self.name, en.vendor_id, en.device_id, en.mps, en.mrrs
+        );
+        for (k, (b, sz)) in en.bars.iter().enumerate() {
+            if *sz != 0 {
+                s.push_str(&format!(", BAR{k} {b:#x}/{sz:#x}{}", if en.bar_is_io[k] { " io" } else { "" }));
+            }
+        }
+        if en.msi_cap.is_some() {
+            s.push_str(&format!(", MSI x{}", en.msi_vectors));
+        }
+        self.log(s);
+        self.en = en.clone();
+        Ok(en)
+    }
+
+    // ------------------------------------------------------------------ memory
+
+    /// Memory write of `data` at `addr` (any length/alignment), split at the max payload size and at 4 KB boundaries.
+    pub async fn mem_write(&mut self, addr: u64, data: &[u8]) -> Result<(), String> {
+        let mut off = 0usize;
+        while off < data.len() {
+            let a = addr + off as u64;
+            let lim = ((a / self.mps as u64) + 1) * self.mps as u64;
+            let lim = lim.min(((a >> 12) + 1) << 12);
+            let n = ((lim - a) as usize).min(data.len() - off);
+            let (ndw, fbe, lbe) = byte_enables(a, n);
+            let mut bytes = vec![0u8; 4 * ndw];
+            bytes[(a & 3) as usize..(a & 3) as usize + n].copy_from_slice(&data[off..off + n]);
+            let tag = 0u32;
+            let dw1 = u32::from(HOST_ID) << 16 | tag << 8 | u32::from(lbe) << 4 | u32::from(fbe);
+            let h = if a + 4 * ndw as u64 > 1 << 32 {
+                vec![dw0(3, 0, ndw), dw1, (a >> 32) as u32, a as u32 & !3]
+            } else {
+                vec![dw0(2, 0, ndw), dw1, a as u32 & !3]
+            };
+            self.e.send_raw_tlp(&h, &to_dws(&bytes), false, false).await;
+            off += n;
+        }
+        Ok(())
+    }
+
+    /// Memory read of `len` bytes at `addr` (any length/alignment), split at the max read request size and at 4 KB
+    /// boundaries, up to 8 requests outstanding, completions reassembled by tag.
+    pub async fn mem_read(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, String> {
+        let mut out = vec![0u8; len];
+        let mut pending: Vec<(u8, usize)> = Vec::new();
+        let mut off = 0usize;
+        while off < len || !pending.is_empty() {
+            while off < len && pending.len() < 8 {
+                let a = addr + off as u64;
+                let lim = ((a / self.mrrs as u64) + 1) * self.mrrs as u64;
+                let lim = lim.min(((a >> 12) + 1) << 12);
+                let n = ((lim - a) as usize).min(len - off);
+                let (ndw, fbe, lbe) = byte_enables(a, n);
+                let tag = self.alloc_tag();
+                self.reads.insert(tag, ReadAcc { addr: a, len: n, buf: vec![0; n], got: 0, status: 0, done: false });
+                let dw1 = u32::from(HOST_ID) << 16 | u32::from(tag) << 8 | u32::from(lbe) << 4 | u32::from(fbe);
+                let h = if a + 4 * ndw as u64 > 1 << 32 {
+                    vec![dw0(1, 0, ndw), dw1, (a >> 32) as u32, a as u32 & !3]
+                } else {
+                    vec![dw0(0, 0, ndw), dw1, a as u32 & !3]
+                };
+                self.e.send_raw_tlp(&h, &[], false, false).await;
+                pending.push((tag, off));
+                off += n;
+            }
+            let (tag, at) = pending[0];
+            let r = self.wait_until(&format!("read completion tag {tag:#x}"), |h| h.reads.get(&tag).is_some_and(|a| a.done)).await;
+            if let Err(e) = r {
+                for (t, _) in &pending {
+                    self.reads.remove(t);
+                }
+                return Err(e);
+            }
+            let acc = self.reads.remove(&tag).expect("pending read");
+            pending.remove(0);
+            if acc.status != 0 {
+                for (t, _) in &pending {
+                    self.reads.remove(t);
+                }
+                return Err(format!("read of {} bytes at {:#x}: completion status {:#x}", acc.len, acc.addr, acc.status));
+            }
+            out[at..at + acc.len].copy_from_slice(&acc.buf);
+        }
+        Ok(out)
+    }
+
+    /// Wait for MSI vector `vector` (the data the enumeration programmed | vector), at most `timeout` engine clocks.
+    pub async fn wait_msi(&mut self, vector: u32, timeout: u64) -> Result<(), String> {
+        let want = u32::from(MSI_DATA) | vector;
+        let t0 = self.clocks;
+        loop {
+            if let Some(i) = self.msis.iter().position(|&(_, d)| d == want) {
+                self.msis.remove(i);
+                return Ok(());
+            }
+            if self.clocks - t0 > timeout {
+                return Err(format!("no MSI vector {vector} within {timeout} engine clocks (seen: {:x?})", self.msis));
+            }
+            self.tick().await;
+        }
+    }
+
+    /// MSIs received and not yet waited for (address, data).
+    pub fn pending_msis(&self) -> Vec<(u64, u32)> {
+        self.msis.iter().copied().collect()
+    }
+
+    /// End the run with the scoreboard line.
+    fn finish(&mut self) {
+        let pass = self.errors == 0 && self.checks > 0;
+        let line = if pass {
+            format!("PCIE4: PASS ({}: {} checks)", self.name, self.checks)
+        } else {
+            format!("PCIE4: FAIL ({}: {} error(s), {} checks)", self.name, self.errors.max(u64::from(!pass)), self.checks)
+        };
+        let mut m = self.mail.borrow_mut();
+        m.log.push(line);
+        m.done = Some(pass);
+    }
+}
+
+/// The host program of node 0: bring the link up, run program `name`, report.
+pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, link_width: u32) {
+    let mut e = Engine::new(port.clone());
+    e.initialise_pcie(Some(Box::new(|_, _| {})));
+    let m = mail.clone();
+    e.register_tl_callback(Box::new(move |t: TlTlp| m.borrow_mut().rx.push_back(t)));
+    port.vwrite(addr::LINK_STATE, 0, false).await;
+    let irq = Rc::new(Cell::new(0u32));
+    let i2 = irq.clone();
+    port.register_irq(Box::new(move |v| i2.set(i2.get() | (v & 4))));
+    e.pcie_seed(0);
+    e.configure_pcie(CONFIG_TL_PASSTHROUGH, 1);
+    loop {
+        e.send_os(IDL as i32).await;
+        if irq.get() != 0 {
+            break;
+        }
+    }
+    e.init_link_gen(link_width as i32, TS_DATA_RATE_GEN1 as i32).await;
+    e.init_fc().await;
+    mail.borrow_mut().link_up = true;
+    let mut h = Host {
+        e,
+        port: port.clone(),
+        mail: mail.clone(),
+        name: name.clone(),
+        mem: HashMap::new(),
+        next_tag: 0,
+        reads: HashMap::new(),
+        cfg_cpl: HashMap::new(),
+        msis: VecDeque::new(),
+        checks: 0,
+        errors: 0,
+        timeout: 200_000,
+        mps: 256,
+        mrrs: 256,
+        rcb: 64,
+        en: Enumerated::default(),
+        clocks: 0,
+        served: (0, 0, 0),
+    };
+    // a short settle so the endpoint's first UpdateFCs are in
+    h.idle(64).await;
+    let r = crate::programs::run(&name, &mut h).await;
+    if let Err(msg) = r {
+        h.errors += 1;
+        h.log(format!("PCIE4: ***Error --- {name}: {msg}"));
+    }
+    h.finish();
+    loop {
+        h.tick().await;
+        if h.port.stopped() {
+            return;
+        }
+    }
+}

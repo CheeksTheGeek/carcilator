@@ -40,10 +40,10 @@ build() {
   timeout 3000 "$HERE/tools/ddr4/build.sh" "$1" "$2" "$d" "${COMMON[@]}" "${@:3}" > "$d.build.log" 2>&1
 }
 
-# run_pass <label> <dir>: run all tests, check the PASS / VIOLATIONS / detected-vs-injected lines
+# run_pass <label> <dir> [test mask] [extra plusargs]: run the tests, check the PASS / VIOLATIONS / detected-vs-injected lines
 run_pass() {
-  local label=$1 d=$2 pass viol det exp
-  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +TESTMASK=$TESTS > "$d.run.log" 2>&1
+  local label=$1 d=$2 mask=${3:-$TESTS} pass viol det exp
+  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +TESTMASK=$mask ${4:-} > "$d.run.log" 2>&1
   pass=$(grep -m1 '^DDR4: PASS' "$d.run.log")
   viol=$(grep -m1 '^DDR4 VIOLATIONS:' "$d.run.log")
   det=$(grep -m1 '^DDR4 DEVICE-DETECTED:' "$d.run.log" | sed 's/^DDR4 DEVICE-DETECTED: //')
@@ -80,6 +80,10 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     # frequency change: DDR4-3200AA initialised at DDR4-2133 (938 ps), through self refresh to DDR4-3200 (625 ps)
     d=$S/x8_3200AA_freq
     if build "$d" 8 DDR4-3200AA -t 938 -t2 625; then run_pass "x8 DDR4-3200AA 2133->3200" "$d"; else echo "x8 freq: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    # devices built hot (Options::hot, 90 C from power-up: tREFI / 2): the temperature test refreshes at the hot rate (the 7.8 us refresh of the
+    # random traffic would be too slow for them, so the run is short)
+    d=$S/x8_2400R_hot
+    if build "$d" 8 DDR4-2400R -G HOT=1; then run_pass "x8 DDR4-2400R hot devices" "$d" 2000 "+NTXN=300"; else echo "x8 hot: BUILD FAILED (see $d.build.log)"; fail=1; fi
     # the controller with timing values typed in by hand from the spec for DDR4-2400R x8
     d=$S/x8_2400R_hand
     if build "$d" 8 DDR4-2400R -H "$HERE/tools/ddr4/hand_DDR4-2400R_x8.svh"; then

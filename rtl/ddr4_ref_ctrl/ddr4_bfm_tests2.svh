@@ -144,12 +144,12 @@
     close_row(2, 3);
     // CRC error status: MPR page 1 MPR3 bit 7 (MR5 A3), cleared by writing 0 to MR5 A3
     mpr_page_read(1, 3, ncap);
-    st = comp_mpr(0);
+    st = comp_mpr(5 / P_DQ_BITS);                              // the component whose byte lane carries the flipped bit (DQ5 of beat 3)
     chk(st[7] === 1'b1, $sformatf("crc: MPR page 1 MPR3 = %b, CRC error status (bit 7) must be set", st));
     mpr_off();
     mrs(5, mrs_cur[5]);                                        // A3 = 0: clear the status
     mpr_page_read(1, 3, ncap);
-    st = comp_mpr(0);
+    st = comp_mpr(5 / P_DQ_BITS);                              // the component whose byte lane carries the flipped bit (DQ5 of beat 3)
     chk(st[7] === 1'b0, $sformatf("crc: status cleared, MPR3 = %b", st));
     mpr_off();
     mem_test("crc after the errors", 4, 64'hc3c);

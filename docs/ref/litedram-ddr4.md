@@ -145,7 +145,8 @@ core at 100 MHz, leaves the DDR4 pins on plain nets, idles the user ports and do
 | iverilog | elaborates; with our SERDES stand-ins and either MMCM it locks at ~0.4-0.9 us and the Wishbone CSR bus answers; slow (800 MHz clocks, ~minutes of wall per us of simulated time) |
 | Verilator 5.032 | **does not elaborate the stock unisims**: `Unsupported: Verilog 1995 deassign` (FDCE, FDPE, IDELAYE3, ODELAYE3, BUFGCE_DIV, MMCME4_ADV), repro `tools/litedram/repro/v1_deassign_verilator_only.sv`; and `assign (weak1,strong0) glbl.PLL_LOCKG` (F2). Not pursued further |
 | Carcilator, stock unisims + stand-ins | frontend rejects (F1, F2); see findings |
-| Carcilator, patched scratch copies (`patch_unisims.sh`) + `mmcm_sim.v` | RUN_RESULT |
+| Carcilator, patched scratch copies (`patch_unisims.sh`: F1, F2, F3, F5) + our `mmcm_sim.v` (F4) + `sip_serdes.v` | **builds** (rc=0, 19.2 MB of generated Rust, ~28-35 min wall on 4 shared cores) and **runs identically to iverilog** up to the first DRAM refresh: lock at 435 ns, `sys` = 200 edges/us, `sys4x` = 4 x `sys` (e.g. 73/292, 273/1092, ..., 873/3492 at 1..5 us), Wishbone CSR reads answer; then both simulators enter the same zero-delay loop at ~9.17 us (see F6) |
+| same, core regenerated with `with_refresh: False` | iverilog: clean to 12 us (`done:`); Carcilator build RESULT_C7 |
 
 ## Carcilator findings (all reduced; none worked around inside Carcilator, nothing in /root/carcilator was edited)
 
@@ -189,7 +190,29 @@ Repros are in `tools/litedram/repro/`; `run3.sh <name>` builds one with Carcilat
   IDELAYE3.v:738, ODELAYE3.v:635. The latter two carry the programmable delay itself, `tap_out <= #delay_value data_mux`;
   the transport delay was verified with the small probe above, but check the DQ/DQS tap delays with the real bench.
 
-RUN_DETAIL
+* **F5, same-time wake order: BUFGCE_DIV came out undivided.** BUFGCE_DIV.v has two `always @(trig_attr) begin #1; ...`
+  blocks; the second reads `BUFGCE_DIVIDE_BIN` written by the first. iverilog runs them in source order, Carcilator (and
+  Verilator 5.032) do not, so the toggle counts stayed 1 and `sys_clk` was 800 MHz (sys == sys4x edge count, then a zero-delay
+  storm). Repro `f5_same_time_wake_order.sv` (iverilog b=4, Carcilator and Verilator b=1) and the unisim-level
+  `f5_bufgce_div.sv`. The LRM does not order such processes, so this is a unisim race that only some schedulers hide; the
+  patch changes the reader's delay to `#2`. Other unisims have the same `#1` attribute-latch pattern; none has bitten yet.
+
+## Open: the first refresh hangs both iverilog and Carcilator (F6, not a Carcilator bug)
+
+With the DRAM pins idle and nothing run through the CSRs, LiteDRAM's refresher fires after `timer_count1 = 1562` sys cycles
+(~9.17 us after sys starts). At that instant iverilog and Carcilator both stop advancing simulated time (100 % CPU; Carcilator
+reports `%Error-CARC-INTERP: time step at 9170625 exceeded 50000000 thread activations (zero-delay loop?)`). Established:
+the stall does not depend on IDELAYCTRL, BUFGCE_DIV, I/ODELAYE3, FDCE/FDPE or our SERDES stand-ins (each replaced by a stub in a
+bisect, `tools/litedram/repro/refresh_loop_monitor.sv` is the probe); DQ/DQS pulled instead of floating makes no difference;
+regenerating the core with `with_refresh: False` runs clean to 12 us. A monitor shows the refresher FSM in state 2 (waiting for the
+sequencer) with `sequencer_done = 1`, `cmd_valid` toggling and the state register not advancing within one time step, i.e. a
+combinational glitch loop in the generated RTL (refresher `always @(*)` vs the multiplexer/sequencer handshake) under event
+semantics; Verilator-style levelised evaluation (what LiteX's own sim uses) would not see it. Not yet root-caused. Options: drive
+the real init first (the refresher is meant to run in hardware control with calibrated state), generate with `with_refresh: False`
+for the PHY/init bring-up, or find and break the loop in the generated Verilog.
+
+Other observation: `ddrphy_half_sys8x_taps` reads X until `ddrphy_en_vtc` is cleared (the ODELAYE3 model returns X on CNTVALUEOUT while EN_VTC=1).
+This is by design in the unisim and identical in iverilog and Carcilator; the BIOS clears EN_VTC before reading.
 
 ## What remains before it can be connected to the DRAM model
 

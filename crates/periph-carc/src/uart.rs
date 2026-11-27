@@ -89,6 +89,10 @@ impl Foreign for UartLink {
                 _ => CharFault::None,
             };
             tx.push(Item::Char(d, f));
+            if f == CharFault::BadStop {
+                // a LOW stop bit directly followed by a start bit is one long LOW: give the line a mark before the next character
+                tx.push(Item::Gap(2 * bit_ps));
+            }
             if f == CharFault::None {
                 exp.push(d);
             } else {

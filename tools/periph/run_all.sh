@@ -73,7 +73,7 @@ RUNS=(
   "uart_n81|PASS|+UART_PPM=-25000"
   "uart_n81|FAIL:UART-R4|+FAULT=2"
   "uart_n81|FAIL:UART-R3|+FAULT=4"
-  "uart_n81|PASSV:UART-R5|+UART_FAULT=break"
+  "uart_n81|PASS|+UART_FAULT=break"
   "uart_e71|PASS|"
   "uart_e71|PASSV:UART-R2|+UART_FAULT=parity"
   "uart_e71|PASSV:UART-R1|+UART_FAULT=stop"

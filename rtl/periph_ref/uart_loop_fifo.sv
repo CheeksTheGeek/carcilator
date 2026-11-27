@@ -152,6 +152,7 @@ module uart_loop_fifo #(
   int unsigned bitlen;
   assign bitlen = (fault == 4'd4) ? DIV + (DIV * 6) / 100 : DIV;
   int unsigned ni;
+  logic just_ended;   // the shift register has just finished a character (fault 2 chains the next one at once)
 
   always_ff @(posedge clk) begin
     pop <= 1'b0;
@@ -162,11 +163,14 @@ module uart_loop_fifo #(
       blen <= 0;
       tb_i <= 0;
       tsh <= 0;
+      just_ended <= 1'b0;
     end else begin
       case (ts)
         T_IDLE: begin
           txd <= 1'b1;
-          if (cnt != 0 && !pop) begin
+          just_ended <= 1'b0;
+          // fault 2 sends characters in pairs (it waits for two in the FIFO) so that short stop bits are followed by a start bit
+          if (cnt >= ((fault == 4'd2 && !just_ended) ? 2 : 1) && !pop) begin
             tsh <= (fault == 4'd3) ? (pop_d ^ 8'h01) : pop_d;
             pop <= 1'b1;
             ts <= T_SEND;
@@ -194,6 +198,7 @@ module uart_loop_fifo #(
               // the stop bit(s) ended: idle, or straight into the next character
               ts <= T_IDLE;
               txd <= 1'b1;
+              just_ended <= 1'b1;
             end
           end else bcnt <= bcnt + 1;
         end

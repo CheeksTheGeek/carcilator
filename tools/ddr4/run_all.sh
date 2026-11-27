@@ -5,6 +5,7 @@
 # `DDR4 VIOLATIONS: 0`; the negative run must report exactly the violated rule. Exits non-zero otherwise.
 # Usage: tools/ddr4/run_all.sh <scratch dir> [widths...] (default: 8 16)
 # Env: GRADES (default "DDR4-1600K DDR4-2400R DDR4-3200AA"), NTXN, PD_EVERY, SR_EVERY, NEG_RULES (default "1:tRCD"), NEG_ONLY=1, SKIP_NEG=1,
+#      NEG_NTXN (transactions of a negative run, default 300; tRFC needs a refresh: ~1500),
 #      BL (0 BL8 | 1 OTF | 2 BC4, default 1), RUN_TIMEOUT (s, default 900), CPUS.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -39,7 +40,7 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   for r in $NEG_RULES; do
     n=${r%%:*}; rule=${r##*:}
     d=$S/neg_${rule}
-    if ! timeout 3000 "$HERE/tools/ddr4/build.sh" 16 DDR4-2400R "$d" -b "$BL" -G NTXN=300 -G NEG=$n > "$d.build.log" 2>&1; then
+    if ! timeout 3000 "$HERE/tools/ddr4/build.sh" 16 DDR4-2400R "$d" -b "$BL" -G NTXN=${NEG_NTXN:-300} -G NEG=$n > "$d.build.log" 2>&1; then
       echo "negative $rule: BUILD FAILED"; fail=1; continue
     fi
     timeout "$RUN_TIMEOUT" "$d/obj/Vtb" > "$d.run.log" 2>&1

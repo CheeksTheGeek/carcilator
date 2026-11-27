@@ -1,0 +1,1106 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-4C for internal use; the specification itself is not reproduced.
+#
+# DDR4 speed bins, JESD79-4C section 10 (Tables 144-150) and section 10.1 notes.
+# Page numbers cited are the printed "Page N" header of the page carrying the table
+# (in this PDF the "Page N" line is at the TOP of each page; PDF page index = N + 8).
+#
+# Schema conventions
+#  - [[bin]]: one per speed bin. Timing parameters are DLL-ON, valid from tCK(avg)min to tCK(avg)max (Note 12).
+#    * tAA_ns/tRCD_ns/tRP_ns/tRC_ns: primary (mandatory) min value. *_optional_min_ns = the lower value in
+#      parentheses in the table (Notes 5,12): used only when the device supports the "Optional" CL(s) of that bin.
+#    * *_value_note14 = true when the table prints superscript 14 on the primary value (CL=9 allowed iff the
+#      system meets tAA/tRCD/tRP/tRC min; Note 14).
+#    * tRAS_ns.max is the string "9*tREFI" (printed "9 x tREFI"). tRCD/tRP/tRC have no max (printed "-").
+#    * tAA_dbi_add_nck: read-DBI latency adder; tAA_DBI(min)=tAA(min)+add, tAA_DBI(max)=tAA(max)+add.
+#    * supported_cl / supported_cl_optional: normal CL; supported_cl_dbi / supported_cl_dbi_optional: CL with read
+#      DBI. "optional" = printed in parentheses (Note 13). Lists are AS PRINTED (anomalies flagged in `anomaly`).
+#  - bin.cl: array of inline tables, one per table row (equivalent to [[bin.cl]] entries):
+#      cwl      = CWL set of the row's tCK(avg) band (see [[cwl_rule]]); cl = normal CL; cl_dbi = CL with read DBI
+#      tck_min_ns / tck_max_ns = tCK(avg) range for that cell; tck_max is EXCLUSIVE ("<x" in the table) unless
+#                 max_incl=true (only the CWL=9 band, printed "1.6")
+#      reserved = true  -> cell printed "Reserved" (not allowed, Note 4); tck fields omitted
+#      optional = true  -> cell printed "(Optional)" (Note 5); default false
+#      notes    = NOTE column of that table row (same for every bin in the table)
+#  - Same (cl, cl_dbi) can appear in two rows with different cwl/tCK bands; the "Reserved" row listed first in a
+#    group (notes=[4]) is the row-pair for the lower-speed band of the SAME cl value where it is not allowed.
+
+[meta]
+source = "JESD79-4C section 10 Speed Bin (Tables 144-150) and 10.1 Speed Bin Table Notes"
+tables = "Table 144 DDR4-1600 (p.203); 145 DDR4-1866 (p.204); 146 DDR4-2133 (p.205); 147 DDR4-2400 (p.206); 148 DDR4-2666 (p.207); 149 DDR4-2933 (p.208); 150 DDR4-3200 (p.209); 10.1 notes (p.210)"
+conditions = "VDDQ = VDD = 1.20V +/-0.06V; VPP = 2.5V +0.25/-0.125V; values are the DLL ON case; DDR4-1600/1866/2133/2400 bin tables valid only with Geardown disabled (p.210, 10.1)"
+bins_present = ["1600J","1600K","1600L","1866L","1866M","1866N","2133N","2133P","2133R","2400P","2400R","2400T","2400U","2666T","2666U","2666V","2666W","2933V","2933W","2933Y","2933AA","3200W","3200AA","3200AC"]
+no_reduced_latency_or_Y_variants = "No separate reduced-latency bins exist in section 10; grades Y and AA appear only as 2933Y/2933AA and 3200AA/3200AC (names printed in the tables)."
+tck_values_valid = [1.6, 1.5, 1.25, 1.071, 0.937, 0.833, 0.75, 0.682, 0.625]
+tck_values_note = "Note 3 names 1.5/1.25/1.071/0.937/0.833 as valid speed-bin tCK values for rounding; 0.75, 0.682, 0.625 appear as band edges in the 2666/2933/3200 tables."
+
+# ---------------------------------------------------------------------------------------------
+# CWL selection rules
+# ---------------------------------------------------------------------------------------------
+
+[[cwl_rule]]
+id = "band_to_cwl_set"
+text = "Each tCK(avg) band maps to a pair of allowed CWL values (first = 1st set, second = 2nd set per MR2 Table 21, section 3.5 p.21; the 1st/2nd labels are not printed in section 10 itself). A table row group titled with a CWL pair is the band in which that pair of CWL values may be used."
+src = "JESD79-4C 10 Tables 144-150 (pp.203-209); 1st/2nd set cross-ref 3.5 Table 21 (p.21)"
+bands = [
+  {cwl=[9],     tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true,  note="max printed 1.6 (inclusive); 1st set only, no 2nd-set partner listed"},
+  {cwl=[9,11],  tck_min_ns=1.25,  tck_max_ns=1.5,   max_incl=false},
+  {cwl=[10,12], tck_min_ns=1.071, tck_max_ns=1.25,  max_incl=false},
+  {cwl=[11,14], tck_min_ns=0.937, tck_max_ns=1.071, max_incl=false},
+  {cwl=[12,16], tck_min_ns=0.833, tck_max_ns=0.937, max_incl=false},
+  {cwl=[14,18], tck_min_ns=0.75,  tck_max_ns=0.833, max_incl=false},
+  {cwl=[16,20], tck_min_ns=0.682, tck_max_ns=0.75,  max_incl=false},
+  {cwl=[16,20], tck_min_ns=0.625, tck_max_ns=0.682, max_incl=false, note="DDR4-3200 only; the group title repeats CWL = 16,20"},
+]
+
+[[cwl_rule]]
+id = "supported_cwl_per_family"
+text = "Supported CWL settings (nCK), identical for every bin of a speed family."
+src = "JESD79-4C 10 Tables 144-150 (pp.203-209)"
+by_family = [
+  {family="DDR4-1600", cwl=[9,11]},
+  {family="DDR4-1866", cwl=[9,10,11,12]},
+  {family="DDR4-2133", cwl=[9,10,11,12,14]},
+  {family="DDR4-2400", cwl=[9,10,11,12,14,16]},
+  {family="DDR4-2666", cwl=[9,10,11,12,14,16,18]},
+  {family="DDR4-2933", cwl=[9,10,11,12,14,16,18,20]},
+  {family="DDR4-3200", cwl=[9,10,11,12,14,16,18,20]},
+]
+
+[[cwl_rule]]
+id = "cl_and_cwl_both_constrain_tck"
+text = "A tCK(avg) selection must satisfy BOTH the tCK range of the chosen CL row and the tCK range of the CWL band; CL and CWL each yield tCK(avg)min and tCK(avg)max requirements."
+src = "JESD79-4C 10.1 NOTE 1 (p.210)"
+
+[[cwl_rule]]
+id = "tck_min_from_taa"
+text = "tCK(avg)min limits: since CAS latency is DLL-synchronised, not all intermediate frequencies are guaranteed; CL in clocks is derived from tAA using the rounding algorithm of section 13.5."
+src = "JESD79-4C 10.1 NOTE 2 (p.210)"
+
+[[cwl_rule]]
+id = "tck_max_from_taa"
+text = "tCK(avg)max for a selected CL: compute tAA.MAX / CL and round DOWN to the next valid speed-bin tCK value (1.5, 1.25, 1.071, 0.937, 0.833 ns, per the note); the result is tCK(avg)max for that CL."
+formula = "tck_avg_max(CL) = round_down_to_bin_tck( tAA_max / CL )"
+src = "JESD79-4C 10.1 NOTE 3 (p.210)"
+
+[[cwl_rule]]
+id = "reserved_not_allowed"
+text = "Cells printed Reserved are not allowed; the user must program a different value."
+src = "JESD79-4C 10.1 NOTE 4 (p.210)"
+
+[[cwl_rule]]
+id = "optional_cells"
+text = "Cells printed (Optional) are not mandatory; any combination of optional CLs is supported, and the associated optional tAA/tRCD/tRP/tRC values (the parenthesised lower values) must be adjusted to the CL combination actually supported (see supplier data sheet / DIMM SPD). CL numbers in parentheses in the Supported CL lines are optional."
+src = "JESD79-4C 10.1 NOTES 5, 13 (p.210)"
+
+[[cwl_rule]]
+id = "cl9_condition"
+text = "CL=9 is supported provided the system meets tAA(min), tRCD(min), tRP(min), tRC(min) (printed with superscript 14 on the primary value of the bins whose optional values are lower)."
+src = "JESD79-4C 10.1 NOTE 14 (p.210)"
+
+[[cwl_rule]]
+id = "lower_frequency_operation"
+text = "Every bin of a family also supports functional operation at the lower frequencies shown in its table; those are verified by design/characterisation, not production test. DDR4-1600 AC timing applies when the DRAM runs below 1600 MT/s."
+src = "JESD79-4C 10.1 NOTES 6,7,8,9,10,15,17 (functional low-frequency, per family 1866/2133/2400/2666/3200/2933/1600) and NOTE 11 (p.210)"
+
+[[cwl_rule]]
+id = "params_valid_range"
+text = "Table parameters apply from tCK(avg)min to tCK(avg)max at all standard JEDEC clock periods listed in the speed bin tables."
+src = "JESD79-4C 10.1 NOTE 12 (p.210)"
+
+[[cwl_rule]]
+id = "dll_off_and_geardown"
+text = "All section 10 values are the DLL ON case. Section 10 states no DLL-off CL/CWL rule. The 1600/1866/2133/2400 tables are valid only with Geardown Mode disabled; no statement for 2666/2933/3200 beyond that sentence."
+src = "JESD79-4C 10.1 'Absolute Specification' bullets (p.210)"
+
+[[cwl_rule]]
+id = "jedec_compliance"
+text = "Each bin lists timings needed for JEDEC compliance; compliance requires meeting at least one listed bin, not all bins of a speed."
+src = "JESD79-4C 10.1 NOTE 16 (p.210)"
+
+[[cwl_rule]]
+id = "read_dbi_cl"
+text = "Read-DBI latency: each table row pairs a normal CL with a read-DBI CL (cl_dbi), taken as printed per row (a normal CL may pair with different DBI CLs in different bands, e.g. 14->16 and 14->17). tAA_DBI = tAA + 2nCK (1600/1866), +3nCK (2133/2400/2666), +4nCK (2933/3200)."
+src = "JESD79-4C 10 Tables 144-150 (pp.203-209)"
+
+# ---------------------------------------------------------------------------------------------
+# Notes table (section 10.1, p.210), paraphrased. applies_to_rows/values: where the number is printed.
+# ---------------------------------------------------------------------------------------------
+
+[[note]]
+n = 1
+meaning = "CL and CWL settings both impose tCK(avg) min/max; selection must satisfy both."
+used_in = "CL rows (NOTE column)"
+[[note]]
+n = 2
+meaning = "tCK(avg)min limits: intermediate frequencies not guaranteed; CL in clocks derived from tAA per section 13.5 rounding."
+used_in = "CL rows"
+[[note]]
+n = 3
+meaning = "tCK(avg)max = round-down of tAA.MAX / selected CL to next valid bin tCK."
+used_in = "CL rows"
+[[note]]
+n = 4
+meaning = "Reserved settings are not allowed; program a different value."
+used_in = "CL rows containing Reserved cells (the pure-Reserved rows carry only note 4)"
+[[note]]
+n = 5
+meaning = "Optional setting: not mandatory; optional tAA/tRCD/tRP/tRC (parenthesised lower values) depend on supported optional CL combination."
+used_in = "parenthesised tAA/tRCD/tRP/tRC values and (Optional) cells"
+[[note]]
+n = 6
+meaning = "DDR4-1866 bins also support functional operation at lower frequencies shown (not production tested)."
+used_in = "DDR4-1866 CL rows (CWL 9 and 9,11 groups)"
+[[note]]
+n = 7
+meaning = "DDR4-2133 bins also support functional operation at lower frequencies shown (not production tested)."
+used_in = "DDR4-2133 CL rows"
+[[note]]
+n = 8
+meaning = "DDR4-2400 bins also support functional operation at lower frequencies shown (not production tested)."
+used_in = "DDR4-2400 CL rows"
+[[note]]
+n = 9
+meaning = "DDR4-2666 bins also support functional operation at lower frequencies shown (not production tested)."
+used_in = "DDR4-2666 CL rows"
+[[note]]
+n = 10
+meaning = "DDR4-3200 bins also support functional operation at lower frequencies shown (not production tested)."
+used_in = "DDR4-3200 CL rows"
+[[note]]
+n = 11
+meaning = "DDR4-1600 AC timing applies if the DRAM operates below 1600 MT/s."
+used_in = "CWL=9 band rows"
+[[note]]
+n = 12
+meaning = "Parameters apply from tCK(avg)min to tCK(avg)max at all standard JEDEC clock periods stated in the bin tables."
+used_in = "NOTE column of tAA/tAA_DBI/tRCD/tRP/tRAS/tRC rows; superscript on optional values"
+[[note]]
+n = 13
+meaning = "A CL number in parentheses is optional."
+used_in = "Supported CL Settings rows (1600/1866/2133/2400/2666/2933; 3200 prints none)"
+[[note]]
+n = 14
+meaning = "DDR4 supports CL=9 as long as the system meets tAA(min), tRCD(min), tRP(min), tRC(min)."
+used_in = "superscript on primary tAA/tRCD/tRP/tRC of 1600K, 1866M, 2133P; Supported CL Settings row of 1600 and 1866 (NOTE col 13,14); 1600K/1866M/2133P CL=9 cell"
+[[note]]
+n = 15
+meaning = "DDR4-2933 bins also support functional operation at lower frequencies shown (not production tested)."
+used_in = "DDR4-2933 CL rows"
+[[note]]
+n = 16
+meaning = "Each bin lists the timings needed for JEDEC compliance; compliance requires at least one listed bin, not all."
+used_in = "no table cell prints 16 (only the note exists)"
+[[note]]
+n = 17
+meaning = "DDR4-1600 bins also support functional operation at lower frequencies shown (not production tested)."
+used_in = "DDR4-1600 CWL=9 rows"
+
+# ---------------------------------------------------------------------------------------------
+# DDR4-1600 (Table 144, p.203)
+# ---------------------------------------------------------------------------------------------
+
+[[bin]]
+name = "DDR4-1600J"
+data_rate_mts = 1600
+cl_nrcd_nrp = "10-10-10"
+tAA_ns = {min=12.50, max=18.00}
+tAA_dbi_add_nck = 2
+tRCD_ns = 12.50
+tRP_ns = 12.50
+tRAS_ns = {min=35, max="9*tREFI"}
+tRC_ns = 47.5
+supported_cl = [10,11,12]
+supported_cl_optional = [9]
+supported_cl_dbi = [12,13,14]
+supported_cl_dbi_optional = [11]
+supported_cwl = [9,11]
+src = "JESD79-4C 10 Table 144 (p.203); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],    cl=9,  cl_dbi=11, tck_min_ns=1.5,  tck_max_ns=1.6, max_incl=true, optional=true, notes=[1,2,3,4,11,17]},
+  {cwl=[9],    cl=10, cl_dbi=12, tck_min_ns=1.5,  tck_max_ns=1.6, max_incl=true, notes=[1,2,3,4,11,17]},
+  {cwl=[9,11], cl=10, cl_dbi=12, tck_min_ns=1.25, tck_max_ns=1.5, notes=[1,2,3,4]},
+  {cwl=[9,11], cl=11, cl_dbi=13, tck_min_ns=1.25, tck_max_ns=1.5, notes=[1,2,3,4]},
+  {cwl=[9,11], cl=12, cl_dbi=14, tck_min_ns=1.25, tck_max_ns=1.5, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-1600K"
+data_rate_mts = 1600
+cl_nrcd_nrp = "11-11-11"
+tAA_ns = {min=13.75, max=18.00}
+tAA_optional_min_ns = 13.50
+tAA_value_note14 = true
+tAA_dbi_add_nck = 2
+tRCD_ns = 13.75
+tRCD_optional_min_ns = 13.50
+tRCD_value_note14 = true
+tRP_ns = 13.75
+tRP_optional_min_ns = 13.50
+tRP_value_note14 = true
+tRAS_ns = {min=35, max="9*tREFI"}
+tRC_ns = 48.75
+tRC_optional_min_ns = 48.50
+tRC_value_note14 = true
+supported_cl = [11,12]
+supported_cl_optional = [9]
+supported_cl_dbi = [13,14]
+supported_cl_dbi_optional = [11]
+supported_cwl = [9,11]
+src = "JESD79-4C 10 Table 144 (p.203); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],    cl=9,  cl_dbi=11, tck_min_ns=1.5,  tck_max_ns=1.6, max_incl=true, optional=true, cell_notes=[5,12,14], notes=[1,2,3,4,11,17]},
+  {cwl=[9],    cl=10, cl_dbi=12, reserved=true, notes=[1,2,3,4,11,17]},
+  {cwl=[9,11], cl=10, cl_dbi=12, reserved=true, notes=[1,2,3,4]},
+  {cwl=[9,11], cl=11, cl_dbi=13, tck_min_ns=1.25, tck_max_ns=1.5, notes=[1,2,3,4]},
+  {cwl=[9,11], cl=12, cl_dbi=14, tck_min_ns=1.25, tck_max_ns=1.5, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-1600L"
+data_rate_mts = 1600
+cl_nrcd_nrp = "12-12-12"
+tAA_ns = {min=15.00, max=18.00}
+tAA_dbi_add_nck = 2
+tRCD_ns = 15.00
+tRP_ns = 15.00
+tRAS_ns = {min=35, max="9*tREFI"}
+tRC_ns = 50
+supported_cl = [10,12]
+supported_cl_optional = []
+supported_cl_dbi = [11,14]
+supported_cl_dbi_optional = []
+supported_cwl = [9,11]
+anomaly = "Printed read-DBI list is 11,14; the table rows give CL=10 paired with DBI CL=12 (and 12 with 14), so 12,14 would be row-consistent. Recorded as printed."
+src = "JESD79-4C 10 Table 144 (p.203); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],    cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,11,17]},
+  {cwl=[9],    cl=10, cl_dbi=12, tck_min_ns=1.5, tck_max_ns=1.6, max_incl=true, notes=[1,2,3,4,11,17]},
+  {cwl=[9,11], cl=10, cl_dbi=12, reserved=true, notes=[1,2,3,4]},
+  {cwl=[9,11], cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4]},
+  {cwl=[9,11], cl=12, cl_dbi=14, tck_min_ns=1.25, tck_max_ns=1.5, notes=[1,2,3]},
+]
+
+# ---------------------------------------------------------------------------------------------
+# DDR4-1866 (Table 145, p.204)
+# ---------------------------------------------------------------------------------------------
+
+[[bin]]
+name = "DDR4-1866L"
+data_rate_mts = 1866
+cl_nrcd_nrp = "12-12-12"
+tAA_ns = {min=12.85, max=18.00}
+tAA_dbi_add_nck = 2
+tRCD_ns = 12.85
+tRP_ns = 12.85
+tRAS_ns = {min=34, max="9*tREFI"}
+tRC_ns = 46.85
+supported_cl = [10,12,13,14]
+supported_cl_optional = [9]
+supported_cl_dbi = [12,13,14,14,16]
+supported_cl_dbi_optional = [11]
+supported_cwl = [9,10,11,12]
+anomaly = "Printed read-DBI list is (11),12,13,14 ,14,16 (CL 14 appears twice; a stray comma/space precedes it). Row pairs give 9->11(opt),10->12,12->14,13->15,14->16, i.e. (11),12,14,15,16. Recorded as printed."
+src = "JESD79-4C 10 Table 145 (p.204); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,  max_incl=true, optional=true, notes=[1,2,3,4,6,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,  max_incl=true, notes=[1,2,3,4,6,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4,6]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,  notes=[1,2,3,6]},
+  {cwl=[10,12], cl=12, cl_dbi=14, tck_min_ns=1.071, tck_max_ns=1.25, notes=[1,2,3,4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25, notes=[1,2,3,4]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-1866M"
+data_rate_mts = 1866
+cl_nrcd_nrp = "13-13-13"
+tAA_ns = {min=13.92, max=18.00}
+tAA_optional_min_ns = 13.50
+tAA_value_note14 = true
+tAA_dbi_add_nck = 2
+tRCD_ns = 13.92
+tRCD_optional_min_ns = 13.50
+tRCD_value_note14 = true
+tRP_ns = 13.92
+tRP_optional_min_ns = 13.50
+tRP_value_note14 = true
+tRAS_ns = {min=34, max="9*tREFI"}
+tRC_ns = 47.92
+tRC_optional_min_ns = 47.50
+tRC_value_note14 = true
+supported_cl = [12,13,14]
+supported_cl_optional = [9,11]
+supported_cl_dbi = [14,15,16]
+supported_cl_dbi_optional = [11,13]
+supported_cwl = [9,10,11,12]
+src = "JESD79-4C 10 Table 145 (p.204); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,  max_incl=true, optional=true, cell_notes=[5,12,14], notes=[1,2,3,4,6,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, reserved=true, notes=[1,2,3,4,6,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,  optional=true, notes=[1,2,3,4,6]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,  notes=[1,2,3,6]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[1,2,3,4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25, notes=[1,2,3,4]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-1866N"
+data_rate_mts = 1866
+cl_nrcd_nrp = "14-14-14"
+tAA_ns = {min=15.00, max=18.00}
+tAA_dbi_add_nck = 2
+tRCD_ns = 15.00
+tRP_ns = 15.00
+tRAS_ns = {min=34, max="9*tREFI"}
+tRC_ns = 49.00
+supported_cl = [10,12,14]
+supported_cl_optional = []
+supported_cl_dbi = [12,14,16]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12]
+src = "JESD79-4C 10 Table 145 (p.204); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,6,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,  max_incl=true, notes=[1,2,3,4,6,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4,6]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,  notes=[1,2,3,6]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[1,2,3,4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, reserved=true, notes=[1,2,3,4]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25, notes=[1,2,3]},
+]
+
+# ---------------------------------------------------------------------------------------------
+# DDR4-2133 (Table 146, p.205)
+# ---------------------------------------------------------------------------------------------
+
+[[bin]]
+name = "DDR4-2133N"
+data_rate_mts = 2133
+cl_nrcd_nrp = "14-14-14"
+tAA_ns = {min=13.13, max=18.00}
+tAA_dbi_add_nck = 3
+tRCD_ns = 13.13
+tRP_ns = 13.13
+tRAS_ns = {min=33, max="9*tREFI"}
+tRC_ns = 46.13
+supported_cl = [10,12,14,15,16]
+supported_cl_optional = [9]
+supported_cl_dbi = [12,14,16,17,18,19]
+supported_cl_dbi_optional = [11]
+supported_cwl = [9,10,11,12,14]
+src = "JESD79-4C 10 Table 146 (p.205); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, optional=true, notes=[1,2,3,4,7,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,7,11]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4,7]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,7]},
+  {cwl=[10,12], cl=13, cl_dbi=15, reserved=true, notes=[1,2,3,4,7]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,7]},
+  {cwl=[11,14], cl=14, cl_dbi=17, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2133P"
+data_rate_mts = 2133
+cl_nrcd_nrp = "15-15-15"
+tAA_ns = {min=14.06, max=18.00}
+tAA_optional_min_ns = 13.50
+tAA_value_note14 = true
+tAA_dbi_add_nck = 3
+tRCD_ns = 14.06
+tRCD_optional_min_ns = 13.50
+tRCD_value_note14 = true
+tRP_ns = 14.06
+tRP_optional_min_ns = 13.50
+tRP_value_note14 = true
+tRAS_ns = {min=33, max="9*tREFI"}
+tRC_ns = 47.06
+tRC_optional_min_ns = 46.50
+tRC_value_note14 = true
+supported_cl = [12,14,15,16]
+supported_cl_optional = [9,11,13]
+supported_cl_dbi = [14,16,18,19]
+supported_cl_dbi_optional = [11,13,15]
+supported_cwl = [9,10,11,12,14]
+src = "JESD79-4C 10 Table 146 (p.205); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, optional=true, cell_notes=[5,12,14], notes=[1,2,3,4,7,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, reserved=true, notes=[1,2,3,4,7,11]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   optional=true, notes=[1,2,3,4,7]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,7]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  optional=true, notes=[1,2,3,4,7]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,7]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[1,2,3,4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2133R"
+data_rate_mts = 2133
+cl_nrcd_nrp = "16-16-16"
+tAA_ns = {min=15.00, max=18.00}
+tAA_dbi_add_nck = 3
+tRCD_ns = 15.00
+tRP_ns = 15.00
+tRAS_ns = {min=33, max="9*tREFI"}
+tRC_ns = 48.00
+supported_cl = [10,12,14,16]
+supported_cl_optional = []
+supported_cl_dbi = [12,14,16,19]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14]
+src = "JESD79-4C 10 Table 146 (p.205); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,7,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,7,11]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4,7]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,7]},
+  {cwl=[10,12], cl=13, cl_dbi=15, reserved=true, notes=[1,2,3,4,7]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,7]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[1,2,3,4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3]},
+]
+
+# ---------------------------------------------------------------------------------------------
+# DDR4-2400 (Table 147, p.206)
+# ---------------------------------------------------------------------------------------------
+
+[[bin]]
+name = "DDR4-2400P"
+data_rate_mts = 2400
+cl_nrcd_nrp = "15-15-15"
+tAA_ns = {min=12.50, max=18.00}
+tAA_dbi_add_nck = 3
+tRCD_ns = 12.50
+tRP_ns = 12.50
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 44.50
+supported_cl = [10,12,14,15,16,17,18]
+supported_cl_optional = [9]
+supported_cl_dbi = [12,14,16,18,19,20,21]
+supported_cl_dbi_optional = [11]
+supported_cwl = [9,10,11,12,14,16]
+src = "JESD79-4C 10 Table 147 (p.206); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, optional=true, notes=[1,2,3,4,8,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,8,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4,8]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,8]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, reserved=true, notes=[1,2,3,4,8]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,8]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4,8]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,8]},
+  {cwl=[12,16], cl=15, cl_dbi=18, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2400R"
+data_rate_mts = 2400
+cl_nrcd_nrp = "16-16-16"
+tAA_ns = {min=13.32, max=18.00}
+tAA_dbi_add_nck = 3
+tRCD_ns = 13.32
+tRP_ns = 13.32
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 45.32
+supported_cl = [11,12,13,14,15,16,17,18]
+supported_cl_optional = [9]
+supported_cl_dbi = [13,14,15,16,18,19,20,21]
+supported_cl_dbi_optional = [11]
+supported_cwl = [9,10,11,12,14,16]
+src = "JESD79-4C 10 Table 147 (p.206); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, optional=true, notes=[1,2,3,4,8,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, reserved=true, notes=[1,2,3,4,8,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,4,8]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,8]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,4,8]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,8]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4,8]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,8]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2400T"
+data_rate_mts = 2400
+cl_nrcd_nrp = "17-17-17"
+tAA_ns = {min=14.16, max=18.00}
+tAA_optional_min_ns = 13.75
+tAA_dbi_add_nck = 3
+tRCD_ns = 14.16
+tRCD_optional_min_ns = 13.75
+tRP_ns = 14.16
+tRP_optional_min_ns = 13.75
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 46.16
+tRC_optional_min_ns = 45.75
+supported_cl = [10,12,14,16,17,18]
+supported_cl_optional = [11,13,15]
+supported_cl_dbi = [12,14,16,19,20,21]
+supported_cl_dbi_optional = [13,15,18]
+supported_cwl = [9,10,11,12,14,16]
+src = "JESD79-4C 10 Table 147 (p.206); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,8,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,8,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   optional=true, notes=[1,2,3,4,8]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,8]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  optional=true, notes=[1,2,3,4,8]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,8]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, optional=true, notes=[1,2,3,4,8]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,8]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2400U"
+data_rate_mts = 2400
+cl_nrcd_nrp = "18-18-18"
+tAA_ns = {min=15.00, max=18.00}
+tAA_dbi_add_nck = 3
+tRCD_ns = 15.00
+tRP_ns = 15.00
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 47.00
+supported_cl = [10,12,14,16,18]
+supported_cl_optional = []
+supported_cl_dbi = [12,14,16,19,21]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16]
+src = "JESD79-4C 10 Table 147 (p.206); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,8,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,8,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4,8]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,8]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, reserved=true, notes=[1,2,3,4,8]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,8]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4,8]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,8]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=17, cl_dbi=20, reserved=true, notes=[1,2,3,4]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3]},
+]
+
+# ---------------------------------------------------------------------------------------------
+# DDR4-2666 (Table 148, p.207)
+# ---------------------------------------------------------------------------------------------
+
+[[bin]]
+name = "DDR4-2666T"
+data_rate_mts = 2666
+cl_nrcd_nrp = "17-17-17"
+tAA_ns = {min=12.75, max=18.00}
+tAA_dbi_add_nck = 3
+tRCD_ns = 12.75
+tRP_ns = 12.75
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 44.75
+supported_cl = [9,10,11,12,13,14,15,16,17,18,19,20]
+supported_cl_optional = []
+supported_cl_dbi = [11,12,13,14,15,16,18,19,20,21,22,23]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18]
+src = "JESD79-4C 10 Table 148 (p.207); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,9,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,9,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,4,9]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,9]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,4,9]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,9]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4,9]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,9]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,9]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,9]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,9]},
+  {cwl=[14,18], cl=17, cl_dbi=20, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=19, cl_dbi=22, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2666U"
+data_rate_mts = 2666
+cl_nrcd_nrp = "18-18-18"
+tAA_ns = {min=13.50, max=18.00}
+tAA_dbi_add_nck = 3
+tRCD_ns = 13.50
+tRP_ns = 13.50
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 45.5
+supported_cl = [9,10,11,12,13,14,15,16,17,18,19,20]
+supported_cl_optional = []
+supported_cl_dbi = [11,12,13,14,15,16,18,19,20,21,22,23]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18]
+src = "JESD79-4C 10 Table 148 (p.207); notes 10.1 (p.210). tRC printed as 45.5 (not 45.50)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,9,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,9,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,4,9]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,9]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,4,9]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,9]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4,9]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,9]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4,9]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,9]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,9]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=19, cl_dbi=22, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2666V"
+data_rate_mts = 2666
+cl_nrcd_nrp = "19-19-19"
+tAA_ns = {min=14.25, max=18.00}
+tAA_optional_min_ns = 13.75
+tAA_dbi_add_nck = 3
+tRCD_ns = 14.25
+tRCD_optional_min_ns = 13.75
+tRP_ns = 14.25
+tRP_optional_min_ns = 13.75
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 46.25
+tRC_optional_min_ns = 45.75
+supported_cl = [10,12,14,16,18,19,20]
+supported_cl_optional = [11,13,15,17]
+supported_cl_dbi = [12,14,17,19,21,22,23]
+supported_cl_dbi_optional = [13,15,18,20]
+supported_cwl = [9,10,11,12,14,16,18]
+anomaly = "Printed read-DBI list is 12,(13),14,(15),17,(18),19,(20),21,22,23. Row pairs give CL14->DBI 16 (CL14/17 is Reserved) and CL16->19, so the 17 would be expected to be 16. Recorded as printed."
+src = "JESD79-4C 10 Table 148 (p.207); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,9,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,9,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   optional=true, notes=[1,2,3,4,9]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,9]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  optional=true, notes=[1,2,3,4,9]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,9]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, optional=true, notes=[1,2,3,4,9]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,9]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4,9]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, optional=true, notes=[1,2,3,4,9]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,9]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, reserved=true, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=19, cl_dbi=22, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2666W"
+data_rate_mts = 2666
+cl_nrcd_nrp = "20-20-20"
+tAA_ns = {min=15.00, max=18.00}
+tAA_dbi_add_nck = 3
+tRCD_ns = 15.00
+tRP_ns = 15.00
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 47.00
+supported_cl = [10,12,14,16,18,20]
+supported_cl_optional = []
+supported_cl_dbi = [12,14,16,19,21,23]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18]
+src = "JESD79-4C 10 Table 148 (p.207); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,9,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,9,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4,9]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,9]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, reserved=true, notes=[1,2,3,4,9]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,9]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4,9]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,9]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4,9]},
+  {cwl=[12,16], cl=17, cl_dbi=20, reserved=true, notes=[1,2,3,4,9]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,9]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, reserved=true, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=19, cl_dbi=22, reserved=true, notes=[1,2,3,4]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3]},
+]
+
+# ---------------------------------------------------------------------------------------------
+# DDR4-2933 (Table 149, p.208)
+# ---------------------------------------------------------------------------------------------
+
+[[bin]]
+name = "DDR4-2933V"
+data_rate_mts = 2933
+cl_nrcd_nrp = "19-19-19"
+tAA_ns = {min=12.96, max=18.00}
+tAA_dbi_add_nck = 4
+tRCD_ns = 12.96
+tRP_ns = 12.96
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 44.96
+supported_cl = [9,10,11,12,13,14,15,16,17,18,19,20,21,22]
+supported_cl_optional = []
+supported_cl_dbi = [11,12,13,14,15,16,18,19,20,21,22,23,24,25,26]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18,20]
+src = "JESD79-4C 10 Table 149 (p.208); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,11,15]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,11,15]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[15]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,15]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,4,15]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,15]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4,15]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,15]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,15]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,15]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,15]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4,15]},
+  {cwl=[14,18], cl=19, cl_dbi=22, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4,15]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,15]},
+  {cwl=[16,20], cl=19, cl_dbi=23, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4]},
+  {cwl=[16,20], cl=20, cl_dbi=24, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4]},
+  {cwl=[16,20], cl=21, cl_dbi=25, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2933W"
+data_rate_mts = 2933
+cl_nrcd_nrp = "20-20-20"
+tAA_ns = {min=13.64, max=18.00}
+tAA_dbi_add_nck = 4
+tRCD_ns = 13.64
+tRP_ns = 13.64
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 45.64
+supported_cl = [10,11,12,13,14,15,16,17,18,19,20,21,22]
+supported_cl_optional = []
+supported_cl_dbi = [12,13,14,15,16,18,19,20,21,22,23,24,25,26]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18,20]
+src = "JESD79-4C 10 Table 149 (p.208); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,11,15]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,11,15]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[15]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,15]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,4,15]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,15]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4,15]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,15]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,15]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,15]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[14,18], cl=19, cl_dbi=22, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4,15]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,15]},
+  {cwl=[16,20], cl=19, cl_dbi=23, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=20, cl_dbi=24, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4]},
+  {cwl=[16,20], cl=21, cl_dbi=25, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2933Y"
+data_rate_mts = 2933
+cl_nrcd_nrp = "21-21-21"
+tAA_ns = {min=14.32, max=18.00}
+tAA_optional_min_ns = 13.75
+tAA_dbi_add_nck = 4
+tRCD_ns = 14.32
+tRCD_optional_min_ns = 13.75
+tRP_ns = 14.32
+tRP_optional_min_ns = 13.75
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 46.32
+tRC_optional_min_ns = 45.75
+supported_cl = [10,12,14,16,18,20,21,22]
+supported_cl_optional = [11,13,15,17,19]
+supported_cl_dbi = [12,14,16,19,21,23,25,26]
+supported_cl_dbi_optional = [13,15,18,20,22]
+supported_cwl = [9,10,11,12,14,16,18,20]
+src = "JESD79-4C 10 Table 149 (p.208); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,11,15]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,11,15]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   optional=true, notes=[15]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,15]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  optional=true, notes=[1,2,3,4,15]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,15]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, optional=true, notes=[1,2,3,4,15]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,15]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, optional=true, notes=[1,2,3,4,15]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,15]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[14,18], cl=19, cl_dbi=22, tck_min_ns=0.75,  tck_max_ns=0.833, optional=true, notes=[1,2,3,4,15]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,15]},
+  {cwl=[16,20], cl=19, cl_dbi=23, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=20, cl_dbi=24, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=21, cl_dbi=25, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-2933AA"
+data_rate_mts = 2933
+cl_nrcd_nrp = "22-22-22"
+tAA_ns = {min=15.00, max=18.00}
+tAA_dbi_add_nck = 4
+tRCD_ns = 15.00
+tRP_ns = 15.00
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 47.00
+supported_cl = [10,12,14,16,18,20,22]
+supported_cl_optional = []
+supported_cl_dbi = [12,14,16,19,21,23,26]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18,20]
+src = "JESD79-4C 10 Table 149 (p.208); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,11,15]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,11,15]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[15]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,15]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,15]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,15]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[12,16], cl=17, cl_dbi=20, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,15]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[14,18], cl=19, cl_dbi=22, reserved=true, notes=[1,2,3,4,15]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,15]},
+  {cwl=[16,20], cl=19, cl_dbi=23, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=20, cl_dbi=24, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=21, cl_dbi=25, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3]},
+]
+
+# ---------------------------------------------------------------------------------------------
+# DDR4-3200 (Table 150, p.209). No (Optional) cells, no parenthesised CLs, no note-14 values.
+# ---------------------------------------------------------------------------------------------
+
+[[bin]]
+name = "DDR4-3200W"
+data_rate_mts = 3200
+cl_nrcd_nrp = "20-20-20"
+tAA_ns = {min=12.50, max=18.00}
+tAA_dbi_add_nck = 4
+tRCD_ns = 12.50
+tRP_ns = 12.50
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 44.50
+supported_cl = [9,10,11,12,13,14,15,16,17,18,19,20,21,22,24]
+supported_cl_optional = []
+supported_cl_dbi = [11,12,13,14,15,16,18,19,20,21,22,23,24,25,26,28]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18,20]
+src = "JESD79-4C 10 Table 150 (p.209); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,4,10,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,10,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,4,10]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,10]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,4,10]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,10]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4,10]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,10]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,10]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,10]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,10]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4,10]},
+  {cwl=[14,18], cl=19, cl_dbi=22, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4,10]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,10]},
+  {cwl=[16,20], cl=20, cl_dbi=24, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4,10]},
+  {cwl=[16,20], cl=21, cl_dbi=25, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4,10]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,10]},
+  {cwl=[16,20], cl=24, cl_dbi=28, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,10]},
+  {cwl=[16,20], cl=20, cl_dbi=24, tck_min_ns=0.625, tck_max_ns=0.682, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.625, tck_max_ns=0.682, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=24, cl_dbi=28, tck_min_ns=0.625, tck_max_ns=0.682, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-3200AA"
+data_rate_mts = 3200
+cl_nrcd_nrp = "22-22-22"
+tAA_ns = {min=13.75, max=18.00}
+tAA_dbi_add_nck = 4
+tRCD_ns = 13.75
+tRP_ns = 13.75
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 45.75
+supported_cl = [10,11,12,13,14,15,16,17,18,19,20,21,22,24]
+supported_cl_optional = []
+supported_cl_dbi = [12,13,14,15,16,18,19,20,21,22,23,25,26,28]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18,20]
+src = "JESD79-4C 10 Table 150 (p.209); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,10,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,10,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,4,10]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,10]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,4,10]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,10]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,4,10]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,10]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[12,16], cl=17, cl_dbi=20, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,4,10]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,10]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[14,18], cl=19, cl_dbi=22, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,4,10]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,10]},
+  {cwl=[16,20], cl=20, cl_dbi=24, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[16,20], cl=21, cl_dbi=25, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,4,10]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,10]},
+  {cwl=[16,20], cl=24, cl_dbi=28, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,10]},
+  {cwl=[16,20], cl=20, cl_dbi=24, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.625, tck_max_ns=0.682, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=24, cl_dbi=28, tck_min_ns=0.625, tck_max_ns=0.682, notes=[1,2,3]},
+]
+
+[[bin]]
+name = "DDR4-3200AC"
+data_rate_mts = 3200
+cl_nrcd_nrp = "24-24-24"
+tAA_ns = {min=15.00, max=18.00}
+tAA_dbi_add_nck = 4
+tRCD_ns = 15.00
+tRP_ns = 15.00
+tRAS_ns = {min=32, max="9*tREFI"}
+tRC_ns = 47.00
+supported_cl = [10,12,14,16,18,20,22,24]
+supported_cl_optional = []
+supported_cl_dbi = [12,14,16,19,21,23,26,28]
+supported_cl_dbi_optional = []
+supported_cwl = [9,10,11,12,14,16,18,20]
+src = "JESD79-4C 10 Table 150 (p.209); notes 10.1 (p.210)"
+cl = [
+  {cwl=[9],     cl=9,  cl_dbi=11, reserved=true, notes=[1,2,3,4,10,11]},
+  {cwl=[9],     cl=10, cl_dbi=12, tck_min_ns=1.5,   tck_max_ns=1.6,   max_incl=true, notes=[1,2,3,10,11]},
+  {cwl=[9,11],  cl=10, cl_dbi=12, reserved=true, notes=[4]},
+  {cwl=[9,11],  cl=11, cl_dbi=13, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[9,11],  cl=12, cl_dbi=14, tck_min_ns=1.25,  tck_max_ns=1.5,   notes=[1,2,3,10]},
+  {cwl=[10,12], cl=12, cl_dbi=14, reserved=true, notes=[4]},
+  {cwl=[10,12], cl=13, cl_dbi=15, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[10,12], cl=14, cl_dbi=16, tck_min_ns=1.071, tck_max_ns=1.25,  notes=[1,2,3,10]},
+  {cwl=[11,14], cl=14, cl_dbi=17, reserved=true, notes=[4]},
+  {cwl=[11,14], cl=15, cl_dbi=18, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[11,14], cl=16, cl_dbi=19, tck_min_ns=0.937, tck_max_ns=1.071, notes=[1,2,3,10]},
+  {cwl=[12,16], cl=15, cl_dbi=18, reserved=true, notes=[4]},
+  {cwl=[12,16], cl=16, cl_dbi=19, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[12,16], cl=17, cl_dbi=20, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[12,16], cl=18, cl_dbi=21, tck_min_ns=0.833, tck_max_ns=0.937, notes=[1,2,3,10]},
+  {cwl=[14,18], cl=17, cl_dbi=20, reserved=true, notes=[4]},
+  {cwl=[14,18], cl=18, cl_dbi=21, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[14,18], cl=19, cl_dbi=22, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[14,18], cl=20, cl_dbi=23, tck_min_ns=0.75,  tck_max_ns=0.833, notes=[1,2,3,10]},
+  {cwl=[16,20], cl=20, cl_dbi=24, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[16,20], cl=21, cl_dbi=25, reserved=true, notes=[1,2,3,4,10]},
+  {cwl=[16,20], cl=22, cl_dbi=26, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,10]},
+  {cwl=[16,20], cl=24, cl_dbi=28, tck_min_ns=0.682, tck_max_ns=0.75,  notes=[1,2,3,10]},
+  {cwl=[16,20], cl=20, cl_dbi=24, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=22, cl_dbi=26, reserved=true, notes=[1,2,3,4]},
+  {cwl=[16,20], cl=24, cl_dbi=28, tck_min_ns=0.625, tck_max_ns=0.682, notes=[1,2,3]},
+]
+
+# ---------------------------------------------------------------------------------------------
+
+[unresolved]
+items = [
+  "Printed 'Supported CL Settings with read DBI' of DDR4-1600L is '11,14' but its table rows imply 12,14 (CL=10 pairs with DBI CL=12): spec inconsistency, kept as printed (Table 144 p.203).",
+  "Printed read-DBI list of DDR4-1866L is '(11),12,13,14 ,14,16' (CL14 twice, stray spacing); rows imply (11),12,14,15,16: kept as printed (Table 145 p.204).",
+  "Printed read-DBI list of DDR4-2666V has 17 where the rows imply 16 (Table 148 p.207): kept as printed.",
+  "Section 10 intro says 'notes for Tables 140 through 146' but the bin tables are numbered 144-150 (Tables 144-150 used here).",
+  "DDR4-2933 row CL=11/13 (CWL 9,11) prints only NOTE '15' (other rows print 1,2,3,4 etc.): recorded as printed.",
+  "DDR4-3200 second CWL=16,20 group (tCK 0.625-<0.682) rows print notes without 10 (1,2,3,4 / 1,2,3): recorded as printed. Rows of the 0.682-<0.75 group CL=24/28 appear with CL=24 but no 0.75-band reserved partner row: transcribed as printed.",
+  "Note 16 is never referenced by any table cell; Notes 6-10, 15, 17 are referenced only in NOTE columns as described in [[note]].",
+  "tck_max for the CWL=9 band is printed '1.6' (inclusive) while all faster bands print '<x'; assumed meaning is max inclusive vs exclusive as printed.",
+  "Diagrams: none in section 10. DLL-off CL/CWL rules and the 2 tCK write-preamble CWL adjustment are NOT in section 10 (the latter is at section 4.x near txt line 5936; not transcribed here).",
+]

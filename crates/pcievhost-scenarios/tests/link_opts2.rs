@@ -21,6 +21,8 @@ enum Step {
     Rate(u32),
     /// Node 1 asks autonomously (`ltssm_autonomous_change`), node 0 runs its half.
     RateAuto(u32),
+    /// Both ends retrain at the rate the link is at (`ltssm_retrain`).
+    Retrain,
     /// Both ends change the width (`ltssm_change_width`).
     Width(i32),
     /// Node 1 asks autonomously (`ltssm_autonomous_width`), node 0 runs its half.
@@ -239,6 +241,7 @@ async fn program(port: Port, node: u32, c: Cfg, log: Log) {
                     e.ltssm_change_rate(ts(g)).await;
                 }
             }
+            Step::Retrain => e.ltssm_retrain().await,
             Step::Width(n) => e.ltssm_change_width(n, false).await,
             Step::WidthAuto(n) => {
                 if node == 1 {
@@ -275,8 +278,19 @@ struct Result2 {
     pins: [Pins; 2],
 }
 
-/// Back-to-back wiring of `src/bin/b2b.rs` (same edge order), with the wires crossed over the lowest `wire_rev` lanes when asked.
+/// [`run_raw`] for a run that must train cleanly: no LTSSM substate watchdog may have expired in it (a state that only ended by
+/// giving up would otherwise pass for a trained link).
 fn run(c: &Cfg) -> Result2 {
+    let r = run_raw(c).unwrap_or_else(|e| panic!("{e}"));
+    for (node, s) in r.snaps.iter().enumerate() {
+        assert!(s.iter().all(|x| x.watchdogs == 0), "node {node}: an LTSSM substate watchdog expired: {s:?}");
+    }
+    r
+}
+
+/// Back-to-back wiring of `src/bin/b2b.rs` (same edge order), with the wires crossed over the lowest `wire_rev` lanes when asked.
+/// `Err` when the simulation does not finish.
+fn run_raw(c: &Cfg) -> Result<Result2, String> {
     let logs: [Log; 2] = [Rc::new(RefCell::new(Out::default())), Rc::new(RefCell::new(Out::default()))];
     let mk = |node: u32| {
         let (c, log) = (c.clone(), logs[node as usize].clone());
@@ -316,15 +330,11 @@ fn run(c: &Cfg) -> Result2 {
             }
         }
         if last.iter().any(|o| o.control != Control::Run) {
-            let snaps = [logs[0].borrow().snaps.clone(), logs[1].borrow().snaps.clone()];
-            // no run of this file may owe its training to an expired LTSSM watchdog
-            for (node, s) in snaps.iter().enumerate() {
-                assert!(s.iter().all(|x| x.watchdogs == 0), "node {node}: an LTSSM substate watchdog expired: {s:?}");
-            }
-            return Result2 { snaps, pins };
+            return Ok(Result2 { snaps: [logs[0].borrow().snaps.clone(), logs[1].borrow().snaps.clone()], pins });
         }
     }
-    panic!("no finish");
+    let wd: Vec<u32> = logs.iter().map(|l| l.borrow().obs.as_ref().map_or(0, |o| o.watchdog_timeouts.get())).collect();
+    Err(format!("no finish; LTSSM watchdogs expired: {wd:?}"))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -363,9 +373,9 @@ fn a_reversed_narrow_link_in_a_wide_port() {
     assert!(r.snaps[1][0].lane_reversed);
 }
 
-/// Negative controls: crossed wires without the option do not train (the wider ends never agree on lane numbers: the run would
-/// not finish), straight wires with the option on are not reversed, and the option is inert without it (nothing in the snapshot
-/// differs from a plain run).
+/// Negative controls: crossed wires with an upstream port that lacks the option do not train (both ends only leave Configuration
+/// by expired watchdogs and the run does not finish), straight wires with the option on are not reversed, and the option is inert
+/// there (nothing in the snapshot differs from a plain run).
 #[test]
 fn reversal_is_detected_not_assumed() {
     let straight = run(&Cfg { widths: [8, 8], reversal: [true, true], ..Cfg::default() });
@@ -375,8 +385,13 @@ fn reversal_is_detected_not_assumed() {
     assert_eq!(straight.snaps[1], plain.snaps[1]);
     // crossed wires, option off at the upstream port: Configuration never converges, so the traffic never starts
     let c = Cfg { widths: [8, 8], wire_rev: 8, reversal: [true, false], ..Cfg::default() };
-    let panicked = std::panic::catch_unwind(|| run(&c));
-    assert!(panicked.is_err(), "crossed wires without reversal support must not train");
+    // (what happens: both ends' Lanenum.Wait/Accept give up on the 20000-iteration watchdog, over and over, and the two programs
+    // never get a link that carries their traffic: the simulation does not finish)
+    let r = run_raw(&c);
+    match r {
+        Err(e) => assert!(e.starts_with("no finish; LTSSM watchdogs expired: [") && !e.contains("[0,") && !e.contains(", 0]"), "{e}"),
+        Ok(r) => panic!("crossed wires without reversal support trained: {:?}", r.snaps[1].last()),
+    }
 }
 
 /// x12 joins the ladder: x12/x12, x16/x12 and x12/x16 settle at x12 (and carry traffic at Gen1 and Gen3), and without the option
@@ -518,6 +533,32 @@ fn a_failed_lock_at_the_new_rate_falls_back_to_the_previous_one() {
     }
 }
 
+/// After a fallback the link is at the previous rate and what recovers "at the current rate" must know it: a plain retrain and
+/// width changes after the fallback keep that rate (the engine's record of the committed rate is the rate the link is at, not the
+/// target that failed), start no speed change (no further EIOS sequence) and fall back no further.
+#[test]
+fn after_a_fallback_a_retrain_and_width_changes_stay_at_the_rate_the_link_is_at() {
+    for (train, bad, who) in [(1u32, 3u32, 1usize), (3, 4, 0), (4, 2, 1), (5, 3, 0)] {
+        let mut fail_rate = [0; 2];
+        fail_rate[who] = bad as i32;
+        let steps = vec![Step::Rate(bad), Step::Retrain, Step::Width(4), Step::Retrain, Step::Width(8)];
+        let c = Cfg { widths: [8, 8], train, steps, downshift: true, speed_ei: true, fail_rate, ..Cfg::default() };
+        let r = run(&c);
+        for node in 0..2 {
+            let log = &r.snaps[node];
+            assert_eq!(log.len(), 6, "gen{train} -> gen{bad} node {node}");
+            assert_eq!(log[1].fallbacks, 1, "gen{train} -> gen{bad} node {node}: the change fell back");
+            for (i, w) in [(1usize, 8u8), (2, 8), (3, 4), (4, 4), (5, 8)] {
+                expect_coding(&log[i], train);
+                assert_eq!(log[i].obs_width, w, "gen{train} node {node} step {i}");
+                assert_eq!(log[i].fallbacks, 1, "gen{train} node {node} step {i}: no second fallback");
+                assert_eq!(log[i].eios_sent, log[1].eios_sent, "gen{train} node {node} step {i}: no further speed change, so no further EIOS");
+                assert!(log[i].traffic_ok, "gen{train} node {node} step {i}: {:?}", log[i]);
+            }
+        }
+    }
+}
+
 /// Negative control: the same failure injection without the option is not acted on (the option is what models the fallback), and
 /// a speed change that does not fail never falls back.
 #[test]
@@ -534,8 +575,8 @@ fn no_fallback_without_a_failure() {
 // autonomous speed and width changes
 // ---------------------------------------------------------------------------------------------------------------------------
 
-/// The endpoint asks for a speed change on its own: both ends see a Link Autonomous Bandwidth Status and Link Bandwidth Management
-/// Status event; a change the root complex asked for (the same steps through `Step::Rate`) raises none. Hardware Autonomous Speed
+/// The endpoint asks for a speed change on its own: both ends see a Link Autonomous Bandwidth Status event (and not Link Bandwidth
+/// Management Status, which is for a retrain started through Retrain Link and for changes that correct unreliable operation); a change the root complex asked for (the same steps through `Step::Rate`) raises none. Hardware Autonomous Speed
 /// Disable makes the endpoint refuse (the link stays where it was, no event).
 #[test]
 fn an_autonomous_speed_change_sets_the_bandwidth_events() {
@@ -544,7 +585,7 @@ fn an_autonomous_speed_change_sets_the_bandwidth_events() {
         let plain = run(&Cfg { train, steps: vec![Step::Rate(to)], downshift: true, speed_ei: true, autonomous: true, ..Cfg::default() });
         for node in 0..2 {
             let a = &auto.snaps[node][1];
-            assert_eq!(a.bw, BW_MGMT | BW_AUTONOMOUS, "gen{train} -> gen{to} node {node}");
+            assert_eq!(a.bw, BW_AUTONOMOUS, "an autonomous change raises Link Autonomous Bandwidth Status only: gen{train} -> gen{to} node {node}");
             expect_coding(a, to);
             assert!(a.traffic_ok && a.accepted);
             let p = &plain.snaps[node][1];
@@ -574,7 +615,7 @@ fn an_autonomous_width_change_narrows_and_widens_the_link() {
         for node in 0..2 {
             let log = &r.snaps[node];
             assert_eq!(log.len(), 4);
-            for (i, (w, bw)) in [(16u8, 0u8), (4, BW_MGMT | BW_AUTONOMOUS), (16, 0), (8, BW_MGMT | BW_AUTONOMOUS)].into_iter().enumerate() {
+            for (i, (w, bw)) in [(16u8, 0u8), (4, BW_AUTONOMOUS), (16, 0), (8, BW_AUTONOMOUS)].into_iter().enumerate() {
                 assert_eq!((log[i].obs_width, log[i].link_width), (w, i32::from(w)), "gen{g} step {i} node {node}: {:?}", log[i]);
                 assert_eq!(log[i].bw, if i == 0 { 0 } else { bw }, "gen{g} step {i} node {node}");
                 assert!(log[i].traffic_ok, "gen{g} step {i} node {node}: traffic at x{w} {:?}", log[i]);

@@ -193,7 +193,8 @@ injects the failure. Section 5 of the design note.
 
 **Autonomous changes (opt-in).** `CoreCfg::autonomous` (`+PCIE4_AUTONOMOUS=1`, `AUTONOMOUS`): `Core::request_autonomous_change(gen)` /
 `request_autonomous_width(lanes)` make the endpoint ask for a change on its own; both engines run it, the Autonomous Change bit goes
-out in the training sequences, Link Status shows Link Autonomous Bandwidth Status and Link Bandwidth Management Status afterwards.
+out in the training sequences, Link Status shows Link Autonomous Bandwidth Status (bit 15; Link Bandwidth Management Status, bit 14, is
+for retrains started through Retrain Link and for changes that correct unreliable operation, i.e. the speed fallback) afterwards.
 Hardware Autonomous Speed Disable (Link Control 2 bit 5) and Width Disable (Link Control bit 9) refuse the request (an error). A
 plain width change is `Host::change_width(lanes)`. Section 4.
 

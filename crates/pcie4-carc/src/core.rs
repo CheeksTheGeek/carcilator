@@ -709,8 +709,8 @@ impl Core {
     }
 
     /// The endpoint asks for a speed change to generation `to` on its own account (`CoreCfg::autonomous`): both engines run the change,
-    /// the endpoint's training sequences carry the Autonomous Change bit and Link Status shows Link Autonomous Bandwidth Status and
-    /// Link Bandwidth Management Status afterwards. Refused when Link Control 2's Hardware Autonomous Speed Disable is set. Composed
+    /// the endpoint's training sequences carry the Autonomous Change bit and Link Status shows Link Autonomous Bandwidth Status
+    /// afterwards (not Link Bandwidth Management Status). Refused when Link Control 2's Hardware Autonomous Speed Disable is set. Composed
     /// path only; the link must be up and quiet.
     pub fn request_autonomous_change(&mut self, to: u32) -> Result<(), String> {
         if self.fast.is_some() {

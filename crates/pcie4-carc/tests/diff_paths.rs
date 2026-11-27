@@ -1093,8 +1093,8 @@ fn a_failed_lock_after_a_retrain_through_link_control_falls_back() {
     assert!(CoreCfg { speed_fail_rate: 3, ..cfg_for(Width::W512, 4) }.validate().is_err(), "the failure injection needs speed_ei");
 }
 
-/// The endpoint asks for a speed change on its own: Link Status afterwards shows the new speed and both Link Autonomous Bandwidth
-/// Status and Link Bandwidth Management Status; Hardware Autonomous Speed Disable (Link Control 2 bit 5, set by the host) makes
+/// The endpoint asks for a speed change on its own: Link Status afterwards shows the new speed and Link Autonomous Bandwidth Status
+/// (and not Link Bandwidth Management Status); Hardware Autonomous Speed Disable (Link Control 2 bit 5, set by the host) makes
 /// the request fail and leaves the link where it was; without the option the request fails too.
 #[test]
 fn an_autonomous_speed_change_shows_in_link_status() {
@@ -1108,7 +1108,7 @@ fn an_autonomous_speed_change_shows_in_link_status() {
         let b = status_line(&r, "quiet_status", "before");
         let a = status_line(&r, "quiet_status", "after");
         assert_eq!((b.0, b.2, b.3), (from, false, false));
-        assert_eq!((a.0, a.1, a.2, a.3), (to, 4, true, true), "gen{from} -> gen{to}: speed, width, LBMS, LABS");
+        assert_eq!((a.0, a.1, a.2, a.3), (to, 4, false, true), "gen{from} -> gen{to}: speed, width, LBMS, LABS");
         assert_eq!(l0_speeds(&r).last(), Some(&((to.min(4) - 1) as u8)));
     }
     // Hardware Autonomous Speed Disable
@@ -1129,8 +1129,8 @@ fn an_autonomous_speed_change_shows_in_link_status() {
     assert!(matches!(&asked, Some(Err(e)) if e.contains("CoreCfg::autonomous")), "{asked:?}");
 }
 
-/// The same for width: the endpoint narrows the link on its own (x8 -> x4, `cfg_negotiated_width` and Link Status follow, both
-/// bandwidth bits set, traffic passes), and Hardware Autonomous Width Disable (Link Control bit 9) refuses it.
+/// The same for width: the endpoint narrows the link on its own (x8 -> x4, `cfg_negotiated_width` and Link Status follow, Link
+/// Autonomous Bandwidth Status set, traffic passes), and Hardware Autonomous Width Disable (Link Control bit 9) refuses it.
 #[test]
 fn an_autonomous_width_change_shows_in_link_status_and_the_status_ports() {
     pcie4_carc::host::set_quiet_disable(false, false);
@@ -1140,7 +1140,7 @@ fn an_autonomous_width_change_shows_in_link_status_and_the_status_ports() {
     assert_eq!(asked, Some(Ok(())));
     assert!(r.pass, "{:#?}", verdict_lines(&r));
     let a = status_line(&r, "quiet_status", "after");
-    assert_eq!((a.0, a.1, a.2, a.3), (3, 4, true, true));
+    assert_eq!((a.0, a.1, a.2, a.3), (3, 4, false, true), "speed, width, LBMS, LABS");
     assert_eq!(status_line(&r, "quiet_status", "before").1, 8);
     let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
     assert_eq!((l0[0].3, l0.last().unwrap().3), (3, 2), "cfg_negotiated_width x8 then x4");

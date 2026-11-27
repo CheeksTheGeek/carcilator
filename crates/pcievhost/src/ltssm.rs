@@ -145,6 +145,9 @@ pub struct LtssmState {
     pub change_auto: bool,
     /// The partner's training sequences of the change in progress carried the Autonomous Change bit.
     pub partner_auto: bool,
+    /// The speed change in progress fell back to the previous rate (`CONFIG_TL_SPEED_EI`): `ltssm_change_rate` then records the rate
+    /// the link is at, not the target that failed.
+    pub fell_back: bool,
 }
 
 impl Default for LtssmState {
@@ -159,6 +162,7 @@ impl Default for LtssmState {
             reconfig: false,
             change_auto: false,
             partner_auto: false,
+            fell_back: false,
         }
     }
 }
@@ -192,9 +196,11 @@ pub struct LtssmObs {
     pub watchdog_timeouts: Cell<u32>,
 }
 
-/// [`LtssmObs::bw_events`] bit: Link Bandwidth Management Status (Link Status bit 14).
+/// [`LtssmObs::bw_events`] bit: Link Bandwidth Management Status (Link Status bit 14): a retraining started through Retrain Link
+/// (raised by the shell), or a change made to correct unreliable operation (the speed fallback).
 pub const BW_MGMT: u8 = 1;
-/// [`LtssmObs::bw_events`] bit: Link Autonomous Bandwidth Status (Link Status bit 15).
+/// [`LtssmObs::bw_events`] bit: Link Autonomous Bandwidth Status (Link Status bit 15): a speed or width change indicated as
+/// autonomous, for a reason other than correcting unreliable operation. An autonomous change raises this bit only.
 pub const BW_AUTONOMOUS: u8 = 2;
 
 impl Default for LtssmObs {
@@ -1267,10 +1273,13 @@ impl Engine {
         let o = &self.ltssm_x.obs;
         o.speed_fallbacks.set(o.speed_fallbacks.get() + 1);
         o.bw_events.set(o.bw_events.get() | crate::ltssm::BW_MGMT);
+        self.ltssm_x.fell_back = true;
         self.obs(0x0c);
         self.speed_electrical_idle(entry_rate, ei, |s| {
             // (the coding of a Gen3+ entry rate is re-committed by the equalization that follows in `recovery`)
             s.ltssm_x.obs.rate.set(entry_rate);
+            // the target rate the application configured goes back to the rate the link is at
+            s.configure_pcie(data_rate_config(entry_rate), 0);
         })
         .await;
         self.port.access_now(LINK_STATE, lanes_up, true);
@@ -1516,29 +1525,34 @@ impl Engine {
         // If we're updating (C: `if (0 && change_config)`: never taken)
 
         // --- Idle ---
-        self.obs(0x0e);
-        if self.ltssm_disp() {
-            vprint!("---> Recovery Idle (node {})\n", node);
-        }
-        i = 0;
-        self.reset_event_count(0);
-        loop {
-            self.send_idle(1).await;
-            self.read_event_count(0, &mut ts2_count);
-
-            if ts2_count[0] != 0 {
-                i += 1;
+        // (not for a width change, `ltssm_change_width`: Recovery.RcvrCfg leads to Configuration, which does not wait for idle data
+        // the partner may already have stopped sending; the RcvrCfg exit depends on this end's own count of TS2s sent, so it needs no
+        // alignment with the partner)
+        if !self.ltssm_x.reconfig {
+            self.obs(0x0e);
+            if self.ltssm_disp() {
+                vprint!("---> Recovery Idle (node {})\n", node);
             }
-            if !(i < 16 || ts2_count[0] < 8) {
-                break;
+            i = 0;
+            self.reset_event_count(0);
+            loop {
+                self.send_idle(1).await;
+                self.read_event_count(0, &mut ts2_count);
+
+                if ts2_count[0] != 0 {
+                    i += 1;
+                }
+                if !(i < 16 || ts2_count[0] < 8) {
+                    break;
+                }
             }
         }
 
-        // Link Status events: a speed change this end or the partner asked for autonomously (Link Autonomous Bandwidth Status and
-        // Link Bandwidth Management Status). Observation only; the PCI Express capability's reader takes them.
+        // Link Status events: a speed change this end or the partner asked for autonomously (Link Autonomous Bandwidth Status).
+        // Observation only; the PCI Express capability's reader takes them.
         if link_rate != entry_rate && (self.ltssm_x.change_auto || self.ltssm_x.partner_auto) {
             let o = &self.ltssm_x.obs;
-            o.bw_events.set(o.bw_events.get() | crate::ltssm::BW_MGMT | crate::ltssm::BW_AUTONOMOUS);
+            o.bw_events.set(o.bw_events.get() | crate::ltssm::BW_AUTONOMOUS);
         }
         self.obs_l0(link_rate);
         if self.ltssm_disp() {
@@ -1841,8 +1855,9 @@ impl Engine {
             }
         }
 
-        // Record the now-committed rate so a later retrain/L1 recovers at this rate.
-        self.ltssm_committed_rate = gen_;
+        // Record the now-committed rate so a later retrain/L1 recovers at this rate. (A speed change that fell back under
+        // CONFIG_TL_SPEED_EI left the link at the rate it came from: that is the rate to recover at, not the failed target.)
+        self.ltssm_committed_rate = if std::mem::take(&mut self.ltssm_x.fell_back) { self.ltssm_x.obs.rate.get() } else { gen_ };
 
         if self.ltssm_disp() {
             vprint!("---> LtssmChangeRate: back at L0 (node {})\n", node);
@@ -1867,8 +1882,8 @@ impl Engine {
     }
 
     /// Opt-in (`CONFIG_TL_AUTONOMOUS`): this end asks for a speed change to `gen_` on its own account (bandwidth or power, not
-    /// reliability). Its training sequences carry the Autonomous Change bit and, when the rate changes, the Link Status events
-    /// of `LtssmObs::bw_events` (both ends) are Link Autonomous Bandwidth Status and Link Bandwidth Management Status. Refused
+    /// reliability). Its training sequences carry the Autonomous Change bit and, when the rate changes, the Link Status event
+    /// of `LtssmObs::bw_events` (both ends) is Link Autonomous Bandwidth Status (only). Refused
     /// (returns false, nothing runs) when `autonomous_refusal` says so. The partner runs its half with `ltssm_change_rate` at the
     /// same time, as for any speed change.
     pub async fn ltssm_autonomous_change(&mut self, gen_: i32) -> bool {
@@ -1925,7 +1940,7 @@ impl Engine {
         let _ = self.configuration(0, rate, LTSSM_L0).await;
         if self.ltssm_x.change_auto || self.ltssm_x.partner_auto {
             let o = &self.ltssm_x.obs;
-            o.bw_events.set(o.bw_events.get() | BW_MGMT | BW_AUTONOMOUS);
+            o.bw_events.set(o.bw_events.get() | BW_AUTONOMOUS);
         }
         self.ltssm_x.width_cap = 0;
         self.ltssm_x.reconfig = false;

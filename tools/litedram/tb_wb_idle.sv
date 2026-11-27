@@ -60,7 +60,7 @@ module tb;
   always @(posedge dut.sys4x_clk) n_sys4x = n_sys4x + 1;
   always @(posedge user_clk) n_user = n_user + 1;
   initial begin                         // progress heartbeat so a stuck bench is diagnosable
-    repeat (5) begin #1000;
+    repeat (14) begin #1000;
       $display("[%0t] hb: pll_locked=%b por_done=%b sys=%0d sys4x=%0d user=%0d", $time, pll_locked, dut.main_por_done, n_sys, n_sys4x, n_user);
     end
   end
@@ -74,7 +74,7 @@ module tb;
     $display("[%0t] half_sys8x_taps=%0d", $time, v);
     wb_read (32'h0000_0000, v);         // ddrctrl_init_done
     $display("[%0t] init_done csr=%0d", $time, v);
-    #20000;
+    #11000;
     $display("[%0t] done: ck=%b/%b cs_n=%b", $time, ck_t, ck_n, cs_n);
     $finish;
   end

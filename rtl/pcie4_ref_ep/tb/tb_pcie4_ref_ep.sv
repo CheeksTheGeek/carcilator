@@ -3,7 +3,10 @@
 // Self-contained testbench for pcie4_ref_ep. Plays the roles of the block's CQ/CC/RQ/RC interfaces, a host
 // memory + root-complex completion responder (out-of-order across tags, random split sizes) and the MSI path.
 // Packet building/parsing here is written independently of the DUT (straight from PG213 3.1 / 3.2).
-// Parameters: AXI_W (64/128/256/512), ADDR_MODE (0 = Dword-aligned CQ/CC, 1 = Address-aligned).
+// Parameters: AXI_W (64/128/256/512), ADDR_MODE (0 = Dword-aligned CQ/CC, 1 = Address-aligned), CQ_ST / RC_ST / RC_4
+// (straddled CQ at 512, straddled RC at 256/512, RC 512 four-TLP mode: the DUT parameters CQ_STRADDLE / RC_STRADDLE / RC_4TLP).
+// With a straddle option the CQ / RC inputs are a continuous stream (tkeep all ones, tlast 0) packed by st_pack() below
+// (greedy placement of up to 2 / 4 TLPs per beat, the rules of crates/pcie4-axis/STRADDLE.md S4-S9, S11).
 `timescale 1ns/1ps
 
 module tb_pcie4_ref_ep;
@@ -11,6 +14,9 @@ module tb_pcie4_ref_ep;
   parameter int ADDR_MODE = 0;
   parameter int BP = 1;                 // 1: random backpressure / gaps, 0: none
   parameter int USE_SEQ = 0;            // 1: DUT waits for the pcie_rq_seq_num echo before the MSI (echo is always driven)
+  parameter int CQ_ST = 0;              // 1: straddled CQ stream (512 bits only)
+  parameter int RC_ST = 0;              // 1: straddled RC stream (256 or 512 bits)
+  parameter int RC_4  = 0;              // 1: RC 512 four-TLP mode (else two TLPs per beat)
   localparam int DPB = AXI_W / 32;
   localparam int HB3 = (3 + DPB - 1) / DPB;   // beats holding a 12-byte descriptor
   localparam int HB4 = (4 + DPB - 1) / DPB;   // beats holding a 16-byte descriptor
@@ -60,7 +66,8 @@ module tb_pcie4_ref_ep;
   logic [5:0]          seq_n0 = 6'h0;
   logic                seq_v0 = 1'b0;
 
-  pcie4_ref_ep #(.AXI_W(AXI_W), .ALIGN(ADDR_MODE ? "ADDRESS" : "DWORD"), .USE_SEQ_NUM(USE_SEQ != 0)) dut (
+  pcie4_ref_ep #(.AXI_W(AXI_W), .ALIGN(ADDR_MODE ? "ADDRESS" : "DWORD"), .USE_SEQ_NUM(USE_SEQ != 0),
+                 .CQ_STRADDLE(CQ_ST != 0), .RC_STRADDLE(RC_ST != 0), .RC_4TLP(RC_4 != 0)) dut (
     .user_clk(clk), .user_reset(rst), .user_lnk_up(1'b1),
     .m_axis_cq_tdata(cq_tdata), .m_axis_cq_tkeep(cq_tkeep), .m_axis_cq_tlast(cq_tlast),
     .m_axis_cq_tready(cq_tready), .m_axis_cq_tuser(cq_tuser), .m_axis_cq_tvalid(cq_tvalid),
@@ -154,6 +161,10 @@ module tb_pcie4_ref_ep;
         if ((cc_tkeep & (cc_tkeep + 1'b1)) != 0) fail("CC: tkeep not contiguous");
         if (!cc_tlast && cc_tkeep != {(AXI_W/32){1'b1}}) fail("CC: tkeep not full in a non-last beat");
         if (cc_tkeep[0] !== 1'b1) fail("CC: tkeep[0] clear");
+        if (W512) begin   // never straddled: no second start / end, no second pointers
+          if (cc_tuser[1] !== 1'b0 || cc_tuser[5:4] !== 2'b00) fail("CC: second start field driven");
+          if (cc_tuser[7] !== 1'b0 || cc_tuser[15:12] !== 4'h0) fail("CC: second end field driven");
+        end
         for (int i = 0; i < DPB; i++) begin
           if (cc_tkeep[i]) begin
             ccp[cc_npk*MAXDW + cc_cur] = cc_tdata[i*32 +: 32];
@@ -270,6 +281,11 @@ module tb_pcie4_ref_ep;
         if (^rq_tdata === 1'bx || ^rq_tkeep === 1'bx || ^rq_tuser === 1'bx) fail("RQ: X on bus");
         if ((rq_tkeep & (rq_tkeep + 1'b1)) != 0) fail("RQ: tkeep not contiguous");
         if (!rq_tlast && rq_tkeep != {(AXI_W/32){1'b1}}) fail("RQ: tkeep not full in a non-last beat");
+        if (W512) begin   // never straddled: no second start / end, no second-TLP be / pointers
+          if (rq_tuser[21] !== 1'b0 || rq_tuser[25:24] !== 2'b00) fail("RQ: second start field driven");
+          if (rq_tuser[27] !== 1'b0 || rq_tuser[35:32] !== 4'h0) fail("RQ: second end field driven");
+          if (rq_tuser[7:4] !== 4'h0 || rq_tuser[15:12] !== 4'h0) fail("RQ: second-TLP byte enables driven");
+        end
         if (rq_beat_no == 0) begin
           rq_seq_f = W512 ? rq_tuser[66:61] : {rq_tuser[61:60], rq_tuser[27:24]};
           rq_fbe_f = rq_tuser[3:0];
@@ -297,8 +313,147 @@ module tb_pcie4_ref_ep;
     end
   end
 
+  logic [31:0] pay [0:1023];
+  // ---------------- straddled stream packer (CQ at 512, RC at 256/512) ----------------
+  // A queue of whole TLPs (dword arrays) is placed greedily: each TLP starts at the first start granule at or after the end of
+  // the previous one where the per-beat rules still hold (STRADDLE.md S4-S6, S9, S11), then the beats are driven with tkeep all
+  // ones, tlast 0 and the start/end markers in tuser. kind 0 = CQ 512 (granule 8 dwords, 2 TLPs), 1 = RC 512 (granule 4, 2 or
+  // 4 TLPs), 2 = RC 256 (granule 4, 2 TLPs). Dwords outside any TLP are driven 0.
+  localparam int NQMAX = 8;
+  localparam int SBMAX = 160;
+  logic [31:0] q_dw   [0:NQMAX*MAXDW-1];
+  logic [127:0] q_desc [0:NQMAX-1];
+  logic [3:0]  q_fb   [0:NQMAX-1];
+  logic [3:0]  q_lb   [0:NQMAX-1];
+  int          q_n    [0:NQMAX-1];       // TLP length in dwords
+  int          q_pn   [0:NQMAX-1];       // payload dwords (CQ)
+  int          nq = 0;
+  logic [31:0] sdw    [0:SBMAX*16-1];
+  int          b_ns   [0:SBMAX-1];
+  int          b_ne   [0:SBMAX-1];
+  int          b_sp   [0:SBMAX*4-1];
+  int          b_ep   [0:SBMAX*4-1];
+  logic [3:0]  b_fb   [0:SBMAX*2-1];
+  logic [3:0]  b_lb   [0:SBMAX*2-1];
+  int          st_nb  = 0;
+  int          cv_ns2 [0:2];
+  int          cv_ns3 [0:2];
+  int          cv_ns4 [0:2];
+  int          cv_lh  [0:2];            // a TLP starts in the same beat in which an earlier TLP ends (lower half end, upper half start)
+  int          cv_cont[0:2];            // ... and that earlier TLP began in a previous beat
+  initial begin
+    for (int i = 0; i < 3; i++) begin cv_ns2[i] = 0; cv_ns3[i] = 0; cv_ns4[i] = 0; cv_lh[i] = 0; cv_cont[i] = 0; end
+    for (int i = 0; i < SBMAX; i++) begin b_ns[i] = 0; b_ne[i] = 0; end
+    for (int i = 0; i < SBMAX*16; i++) sdw[i] = 32'h0;
+  end
+
+  task automatic st_pack(input int kind);
+    int dpb, gr, maxs, e, ps_, s, b, pos, endb, ok, n;
+    begin
+      dpb  = (kind == 2) ? 8 : 16;
+      gr   = (kind == 0) ? 8 : 4;
+      maxs = (kind == 1 && RC_4 != 0) ? 4 : 2;
+      e = -1; ps_ = -1000;
+      for (int k = 0; k < nq; k++) begin
+        n = q_n[k];
+        s = ((e + gr) / gr) * gr;
+        ok = 0;
+        while (!ok) begin
+          ok = 1;
+          b = s / dpb; pos = s % dpb; endb = (s + n - 1) / dpb;
+          if (b_ns[b] >= maxs) ok = 0;
+          if (b_ne[endb] >= maxs) ok = 0;
+          if (kind == 0 && pos != 0 && !(e >= 0 && e / dpb == b)) ok = 0;            // S6
+          if (kind == 2 && pos != 0) begin                                          // S9
+            if (!(e >= 0 && e / dpb == b)) ok = 0;
+            else if (ps_ / dpb != b && endb == b) ok = 0;
+          end
+          if (!ok) s = s + gr;
+        end
+        b = s / dpb; pos = s % dpb; endb = (s + n - 1) / dpb;
+        if (kind == 0) begin
+          b_fb[b*2 + b_ns[b]] = q_fb[k];
+          b_lb[b*2 + b_ns[b]] = q_lb[k];
+        end
+        b_sp[b*4 + b_ns[b]] = pos;
+        b_ns[b]++;
+        b_ep[endb*4 + b_ne[endb]] = (s + n - 1) % dpb;
+        b_ne[endb]++;
+        for (int i = 0; i < n; i++) sdw[s + i] = q_dw[k*MAXDW + i];
+        if (b_ns[b] == 2) cv_ns2[kind]++;
+        if (b_ns[b] == 3) cv_ns3[kind]++;
+        if (b_ns[b] == 4) cv_ns4[kind]++;
+        if (e >= 0 && e / dpb == b) begin
+          cv_lh[kind]++;
+          if (ps_ / dpb != b) cv_cont[kind]++;
+        end
+        e = s + n - 1; ps_ = s;
+      end
+      st_nb = e / dpb + 1;
+    end
+  endtask
+
+  task automatic st_clear();
+    begin
+      for (int i = 0; i < st_nb; i++) begin b_ns[i] = 0; b_ne[i] = 0; end
+      for (int i = 0; i < st_nb*16; i++) sdw[i] = 32'h0;
+      st_nb = 0; nq = 0;
+    end
+  endtask
+
+  task automatic st_enq(input logic [127:0] desc, input int ndesc, input int pn, input logic [3:0] fbe, input logic [3:0] lbe);
+    begin
+      q_desc[nq] = desc; q_fb[nq] = fbe; q_lb[nq] = lbe; q_pn[nq] = pn; q_n[nq] = ndesc + pn;
+      for (int i = 0; i < ndesc; i++) q_dw[nq*MAXDW + i] = desc[i*32 +: 32];
+      for (int i = 0; i < pn; i++) q_dw[nq*MAXDW + ndesc + i] = pay[i];
+      nq++;
+    end
+  endtask
+
   // RC driver: DWORD-aligned completion packet = 3-dword descriptor then payload
   logic [31:0] rcs [0:MAXDW-1];
+  // straddled RC: rc_send only queues the completion; rc_flush packs and drives the queue as one stream
+  task automatic rc_flush();
+    int dpb_, kind;
+    logic [RC_TU-1:0] tu;
+    begin
+      kind = W512 ? 1 : 2;
+      dpb_ = DPB;
+      if (nq > 0) begin
+        st_pack(kind);
+        for (int b = 0; b < st_nb; b++) begin
+          rc_tdata <= '0;
+          rc_tkeep <= {(AXI_W/32){1'b1}};
+          for (int i = 0; i < dpb_; i++) rc_tdata[i*32 +: 32] <= sdw[b*dpb_ + i];
+          tu = '0;
+          if (W512) begin
+            for (int j = 0; j < b_ns[b]; j++) begin
+              tu[64 + j] = 1'b1;
+              tu[68 + 2*j +: 2] = 2'(b_sp[b*4 + j] / 4);
+            end
+            for (int j = 0; j < b_ne[b]; j++) begin
+              tu[76 + j] = 1'b1;
+              tu[80 + 4*j +: 4] = 4'(b_ep[b*4 + j]);
+            end
+          end else begin
+            if (b_ns[b] >= 1) tu[32] = 1'b1;
+            if (b_ns[b] == 2) tu[33] = 1'b1;
+            if (b_ne[b] >= 1) tu[34 +: 4] = {3'(b_ep[b*4]), 1'b1};
+            if (b_ne[b] == 2) tu[38 +: 4] = {3'(b_ep[b*4 + 1]), 1'b1};
+          end
+          rc_tuser <= tu;
+          rc_tlast <= 1'b0;
+          rc_tvalid <= 1'b1;
+          do @(posedge clk); while (!rc_tready);
+        end
+        rc_tvalid <= 1'b0;
+        rc_tuser <= '0;
+        st_clear();
+        if (BP != 0) repeat (rndr(0, 3)) @(posedge clk);
+      end
+    end
+  endtask
+
   task automatic rc_send(input logic [95:0] desc, input int ndw, input int src_off);
     int total, nb;
     begin
@@ -307,6 +462,12 @@ module tb_pcie4_ref_ep;
       for (int i = 0; i < ndw; i++)
         for (int b = 0; b < 4; b++)
           rcs[3 + i][b*8 +: 8] = hmem[src_off + i*4 + b];
+      if (RC_ST != 0) begin
+        for (int i = 0; i < total; i++) q_dw[nq*MAXDW + i] = rcs[i];
+        q_n[nq] = total;
+        nq++;
+        total = 0;                         // nothing to drive now: rc_flush does it
+      end
       nb = (total + DPB - 1) / DPB;
       for (int b = 0; b < nb; b++) begin
         rc_tdata <= '0;
@@ -322,61 +483,81 @@ module tb_pcie4_ref_ep;
         rc_tvalid <= 1'b1;
         do @(posedge clk); while (!rc_tready);
       end
-      rc_tvalid <= 1'b0;
-      rc_tlast <= 1'b0;
-      if (BP != 0) repeat (rndr(0, 3)) @(posedge clk);
+      if (RC_ST == 0) begin
+        rc_tvalid <= 1'b0;
+        rc_tlast <= 1'b0;
+        if (BP != 0) repeat (rndr(0, 3)) @(posedge clk);
+      end
     end
   endtask
 
   bit resp_en = 1'b0;
   int resp_maxdw = 24;
+  bit resp_tiny = 1'b0;                 // straddle: this batch uses 1-dword completions only (4 TLPs fit a 512-bit beat)
+  task automatic resp_one();
+    int pick, seen, k, nth, ndw, rem_dw, lowaddr;
+    logic [63:0] a;
+    logic [95:0] d;
+    begin
+      nth  = rndr(0, o_cnt - 1);
+      seen = 0; pick = -1;
+      for (k = 0; k < NOUT; k++) begin
+        if (o_v[k]) begin
+          if (seen == nth) pick = k;
+          seen++;
+        end
+      end
+      // UR injection: answer the inj'th read request (by arrival order of tag allocation) with UR
+      if (inject_ur_at >= 0 && o_tag[pick] == inject_ur_at) begin
+        d = '0;
+        d[11:0] = o_addr[pick][11:0] + 12'(o_pos[pick]*4);
+        d[15:12] = 4'b0010;                    // error code: request ended with UR/CA/CRS
+        d[28:16] = 13'(4);
+        d[30] = 1'b1;                          // request completed
+        d[45:43] = 3'b001;                     // UR
+        d[63:48] = 16'h0000;
+        d[71:64] = 8'(o_tag[pick]);
+        rc_send(d, 0, 0);
+        o_v[pick] = 1'b0; o_cnt--; tag_out[o_tag[pick]] = 1'b0;
+      end else begin
+        rem_dw = o_tot[pick] - o_pos[pick];
+        ndw = rndr(1, resp_maxdw);
+        if (RC_ST != 0 && resp_tiny) ndw = 1;
+        else if (RC_ST != 0 && rndr(0, 1) == 0) ndw = rndr(1, 4);
+        if (ndw > rem_dw) ndw = rem_dw;
+        a = o_addr[pick] + 64'(o_pos[pick] * 4);
+        d = '0;
+        d[11:0]  = a[11:0];
+        d[28:16] = 13'(rem_dw * 4);
+        d[30]    = (ndw == rem_dw);
+        d[31:0]  = {1'b0, (ndw == rem_dw), 1'b0, 13'(rem_dw * 4), 4'h0, 12'(a[11:0])};
+        d[63:32] = {16'h0000, 1'b0, 1'b0, 1'b0, 3'b000, 11'(ndw)};   // reqid, poison=0, status=SC, dword count
+        d[95:64] = {24'h0, 8'(o_tag[pick])};
+        rc_send(d, ndw, int'(a - HBASE));
+        comp_cnt_pkts++;
+        o_pos[pick] += ndw;
+        if (o_pos[pick] == o_tot[pick]) begin
+          o_v[pick] = 1'b0; o_cnt--; tag_out[o_tag[pick]] = 1'b0;
+        end
+      end
+    end
+  endtask
+
   initial begin
     for (int i = 0; i < NOUT; i++) begin o_v[i] = 1'b0; o_pos[i] = 0; o_tot[i] = 0; o_tag[i] = 0; o_addr[i] = '0; end
     for (int i = 0; i < 256; i++) tag_out[i] = 1'b0;
     forever begin
       @(posedge clk);
       if (resp_en && o_cnt > 0 && !rst) begin
-        int pick, seen, k, nth, ndw, rem_dw, lowaddr;
-        logic [63:0] a;
-        logic [95:0] d;
-        nth  = rndr(0, o_cnt - 1);
-        seen = 0; pick = -1;
-        for (k = 0; k < NOUT; k++) begin
-          if (o_v[k]) begin
-            if (seen == nth) pick = k;
-            seen++;
-          end
-        end
-        // UR injection: answer the inj'th read request (by arrival order of tag allocation) with UR
-        if (inject_ur_at >= 0 && o_tag[pick] == inject_ur_at) begin
-          d = '0;
-          d[11:0] = o_addr[pick][11:0] + 12'(o_pos[pick]*4);
-          d[15:12] = 4'b0010;                    // error code: request ended with UR/CA/CRS
-          d[28:16] = 13'(4);
-          d[30] = 1'b1;                          // request completed
-          d[45:43] = 3'b001;                     // UR
-          d[63:48] = 16'h0000;
-          d[71:64] = 8'(o_tag[pick]);
-          rc_send(d, 0, 0);
-          o_v[pick] = 1'b0; o_cnt--; tag_out[o_tag[pick]] = 1'b0;
+        if (RC_ST != 0) begin
+          int nb_;
+          nb_ = rndr(1, 4);
+          resp_tiny = (rndr(0, 3) == 0);
+          if (resp_tiny) nb_ = 4;
+          for (int g = 0; g < nb_; g++) if (o_cnt > 0) resp_one();
+          rc_flush();
         end else begin
-          rem_dw = o_tot[pick] - o_pos[pick];
-          ndw = rndr(1, resp_maxdw);
-          if (ndw > rem_dw) ndw = rem_dw;
-          a = o_addr[pick] + 64'(o_pos[pick] * 4);
-          d = '0;
-          d[11:0]  = a[11:0];
-          d[28:16] = 13'(rem_dw * 4);
-          d[30]    = (ndw == rem_dw);
-          d[31:0]  = {1'b0, (ndw == rem_dw), 1'b0, 13'(rem_dw * 4), 4'h0, 12'(a[11:0])};
-          d[63:32] = {16'h0000, 1'b0, 1'b0, 1'b0, 3'b000, 11'(ndw)};   // reqid, poison=0, status=SC, dword count
-          d[95:64] = {24'h0, 8'(o_tag[pick])};
-          rc_send(d, ndw, int'(a - HBASE));
-          comp_cnt_pkts++;
-          o_pos[pick] += ndw;
-          if (o_pos[pick] == o_tot[pick]) begin
-            o_v[pick] = 1'b0; o_cnt--; tag_out[o_tag[pick]] = 1'b0;
-          end
+          resp_one();
         end
       end
     end
@@ -423,9 +604,65 @@ module tb_pcie4_ref_ep;
 
   // ---------------- CQ driver ----------------
   logic [31:0] cqs [0:MAXDW-1];
-  logic [31:0] pay [0:1023];
+  // straddled CQ stream: cq_flush packs and drives the queued TLPs; without CQ straddle it sends them one by one
+  task automatic cq_flush();
+    logic [CQ_TU-1:0] tu;
+    begin
+      if (nq > 0) begin
+        if (CQ_ST != 0) begin
+          st_pack(0);
+          for (int b = 0; b < st_nb; b++) begin
+            cq_tdata <= '0;
+            cq_tkeep <= {(AXI_W/32){1'b1}};
+            for (int i = 0; i < DPB; i++) cq_tdata[i*32 +: 32] <= sdw[b*DPB + i];
+            tu = '0;
+            for (int j = 0; j < b_ns[b]; j++) begin
+              tu[4*j +: 4]     = b_fb[b*2 + j];
+              tu[8 + 4*j +: 4] = b_lb[b*2 + j];
+              tu[80 + j]       = 1'b1;
+              tu[82 + 2*j +: 2] = 2'(b_sp[b*4 + j] / 4);
+            end
+            for (int j = 0; j < b_ne[b]; j++) begin
+              tu[86 + j]       = 1'b1;
+              tu[88 + 4*j +: 4] = 4'(b_ep[b*4 + j]);
+            end
+            cq_tuser <= tu;
+            cq_tlast <= 1'b0;
+            cq_tvalid <= 1'b1;
+            do @(posedge clk); while (!cq_tready);
+          end
+          cq_tvalid <= 1'b0;
+          cq_tuser <= '0;
+          st_clear();
+          if (BP != 0) repeat (rndr(0, 3)) @(posedge clk);
+        end else begin
+          int n_;
+          n_ = nq;
+          nq = 0;
+          for (int k = 0; k < n_; k++) begin
+            for (int i = 0; i < q_pn[k]; i++) pay[i] = q_dw[k*MAXDW + 4 + i];
+            cq_send_ns(q_desc[k], q_fb[k], q_lb[k], q_pn[k], int'(q_desc[k][63:2]));
+          end
+        end
+      end
+    end
+  endtask
+
   task automatic cq_send(input logic [127:0] desc, input logic [3:0] fbe, input logic [3:0] lbe,
                          input int ndw, input int addr_dw);
+    begin
+      if (CQ_ST != 0) begin
+        st_enq(desc, 4, ndw, fbe, lbe);
+        cq_flush();
+      end else begin
+        cq_send_ns(desc, fbe, lbe, ndw, addr_dw);
+      end
+    end
+  endtask
+
+  // one packet with tlast framing (no straddle)
+  task automatic cq_send_ns(input logic [127:0] desc, input logic [3:0] fbe, input logic [3:0] lbe,
+                            input int ndw, input int addr_dw);
     int ps, total, nb;
     logic [CQ_TU-1:0] tu;
     begin
@@ -522,13 +759,25 @@ module tb_pcie4_ref_ep;
     end
   endtask
 
-  // read nbytes from RAM-space address `addr` (any alignment); check the whole CplD sequence
-  task automatic pio_read_check(input int addr, input int nbytes, input int tag, input bit use_ref,
-                                input logic [31:0] expect_reg0);
-    int a0, a1, adw, ndw, cur, nxt, lim, k, pk, ps, dwc, bc, gaps_ok, mps, nbad;
-    logic [3:0] fbe, lbe;
-    logic [31:0] w0, w1, w2, dwv;
-    logic [7:0] got;
+  // completions the DUT must produce for a read of nbytes at addr (split at the read completion boundary, 64 B, and max payload)
+  function automatic int ncomp(input int a0, input int nbytes);
+    int c2, n2, l2, mps;
+    begin
+      mps = 128 << cfg_mps;
+      c2 = a0; n2 = 0;
+      while (c2 < a0 + nbytes) begin
+        l2 = c2 + mps; l2 = l2 - (l2 % 64);
+        c2 = (l2 < a0 + nbytes) ? l2 : a0 + nbytes;
+        n2++;
+      end
+      ncomp = n2;
+    end
+  endfunction
+
+  // read request descriptor fields for nbytes at RAM-space address addr (any alignment)
+  task automatic rd_fields(input int addr, input int nbytes, output int adw, output int ndw,
+                           output logic [3:0] fbe, output logic [3:0] lbe);
+    int a0, a1;
     begin
       a0 = addr; a1 = addr + nbytes;
       adw = a0 / 4;
@@ -536,21 +785,18 @@ module tb_pcie4_ref_ep;
       fbe = 4'hF << (a0 % 4);
       lbe = (a1 % 4 == 0) ? 4'hF : 4'((1 << (a1 % 4)) - 1);
       if (ndw == 1) begin fbe = fbe & lbe; lbe = 4'h0; end
-      cc_npk = 0; cc_cur = 0;
-      cq_send(mk_desc(64'(adw*4), ndw, 0, tag, 16'h0100, 0), fbe, lbe, 0, adw);
+    end
+  endtask
+
+  // check the CplD packets of one read, starting at captured packet pk0; pk1 = first packet after them
+  task automatic pio_read_verify(input int addr, input int nbytes, input int tag, input int pk0, output int pk1);
+    int a0, a1, cur, nxt, lim, pk, ps, dwc, bc, gaps_ok, mps, nbad;
+    logic [31:0] w0, w1, w2, dwv;
+    logic [7:0] got;
+    begin
+      a0 = addr; a1 = addr + nbytes;
       mps = 128 << cfg_mps;
-      cur = a0; pk = 0;
-      // expected completion count (independent of the DUT)
-      begin
-        int c2, n2, l2;
-        c2 = a0; n2 = 0;
-        while (c2 < a1) begin
-          l2 = c2 + mps; l2 = l2 - (l2 % 64);
-          c2 = (l2 < a1) ? l2 : a1;
-          n2++;
-        end
-        wait_cc(n2, 200000);
-      end
+      cur = a0; pk = pk0;
       while (cur < a1 && pk < cc_npk) begin
         lim = cur + mps; lim = lim - (lim % 64);
         nxt = (lim < a1) ? lim : a1;
@@ -584,7 +830,68 @@ module tb_pcie4_ref_ep;
         end
         cur = nxt; pk++;
       end
-      chk(cur == a1 && pk == cc_npk, "CplD: sequence covers the request exactly");
+      chk(cur == a1, "CplD: sequence covers the request exactly");
+      pk1 = pk;
+    end
+  endtask
+
+  // read nbytes from RAM-space address `addr` (any alignment); check the whole CplD sequence
+  task automatic pio_read_check(input int addr, input int nbytes, input int tag, input bit use_ref,
+                                input logic [31:0] expect_reg0);
+    int adw, ndw, pk;
+    logic [3:0] fbe, lbe;
+    begin
+      rd_fields(addr, nbytes, adw, ndw, fbe, lbe);
+      cc_npk = 0; cc_cur = 0;
+      cq_send(mk_desc(64'(adw*4), ndw, 0, tag, 16'h0100, 0), fbe, lbe, 0, adw);
+      wait_cc(ncomp(addr, nbytes), 200000);
+      pio_read_verify(addr, nbytes, tag, 0, pk);
+      chk(pk == cc_npk, "CplD: no extra packets");
+    end
+  endtask
+
+  // ---- batches: several TLPs queued and sent as one stream (one beat can carry two of them with CQ straddle) ----
+  int vr_a [0:15];
+  int vr_n [0:15];
+  int vr_t [0:15];
+  int nvr = 0;
+  task automatic enq_read(input int addr, input int nbytes, input int tag);
+    int adw, ndw;
+    logic [3:0] fbe, lbe;
+    begin
+      rd_fields(addr, nbytes, adw, ndw, fbe, lbe);
+      st_enq(mk_desc(64'(adw*4), ndw, 0, tag, 16'h0100, 0), 4, 0, fbe, lbe);
+      q_pn[nq-1] = 0;
+      vr_a[nvr] = addr; vr_n[nvr] = nbytes; vr_t[nvr] = tag; nvr++;
+    end
+  endtask
+  // memory write of pay[0..ndw-1] at byte address addr (dword aligned) to BAR `bar`; the reference RAM follows for BAR 0
+  task automatic enq_write(input int addr, input int ndw, input logic [3:0] fbe, input logic [3:0] lbe, input int bar);
+    logic [3:0] be;
+    begin
+      st_enq(mk_desc(64'(addr), ndw, 1, 0, 16'h0100, bar), 4, ndw, fbe, lbe);
+      if (bar == 0)
+        for (int k = 0; k < ndw; k++) begin
+          be = ((k == 0) ? fbe : 4'hF) & ((k == ndw - 1 && ndw > 1) ? lbe : 4'hF);
+          for (int b = 0; b < 4; b++)
+            if (be[b]) refram[addr + k*4 + b] = pay[k][b*8 +: 8];
+        end
+    end
+  endtask
+  // send the queue, wait for every queued read's completions and check them in request order
+  task automatic batch_run();
+    int tot, pk;
+    begin
+      tot = 0;
+      for (int i = 0; i < nvr; i++) tot += ncomp(vr_a[i], vr_n[i]);
+      cc_npk = 0; cc_cur = 0;
+      cq_flush();
+      if (tot > 0) wait_cc(tot, 400000);
+      else repeat (100) @(posedge clk);
+      pk = 0;
+      for (int i = 0; i < nvr; i++) pio_read_verify(vr_a[i], vr_n[i], vr_t[i], pk, pk);
+      chk(pk == cc_npk, "batch: completion count");
+      nvr = 0;
     end
   endtask
 
@@ -747,6 +1054,66 @@ module tb_pcie4_ref_ep;
     reg_read_expect(2, 32'h0000_0123, 32'hFFFF_FFFF);
     reg_write(2, 32'h0);
 
+    // --- batches of TLPs sent as one stream (with CQ straddle: two TLPs per beat, a TLP ending in the lower half and the next
+    //     starting in the upper half, back-to-back completions for different tags; otherwise the same TLPs one packet at a time)
+    cfg_mps = 2'd0;
+    for (int i = 0; i < 256; i++) pay[i] = rnd();
+    pio_write(32'h0100, 64, 4'hF, 4'hF, 1'b0);
+    // (a) two 4-dword reads: beat 0 holds dwords 0..3 and 8..11
+    enq_read(32'h0100, 16, 8'h71);
+    enq_read(32'h0110, 16, 8'h72);
+    batch_run();
+    // (b) two single-dword writes with different byte enables (second one in the upper half), then a read of both
+    pay[0] = 32'hA5A5A5A5; enq_write(32'h1200, 1, 4'b0101, 4'h0, 0);
+    pay[0] = 32'h5A5A5A5A; enq_write(32'h1204, 1, 4'b1010, 4'h0, 0);
+    enq_read(32'h1200, 8, 8'h73);
+    batch_run();
+    // (c) a 14-dword write (18-dword TLP: ends at dword 1 of the next beat), a read in the upper half, another read next beat
+    for (int i = 0; i < 14; i++) pay[i] = rnd();
+    enq_write(32'h1300, 14, 4'hF, 4'hF, 0);
+    enq_read(32'h1300, 56, 8'h74);
+    enq_read(32'h1310, 40, 8'h75);
+    batch_run();
+    // (d) a write that fills exactly one beat (12 payload dwords), a dropped write to BAR2, a read, a zero-length write, a read
+    for (int i = 0; i < 12; i++) pay[i] = rnd();
+    enq_write(32'h1400, 12, 4'hF, 4'hF, 0);
+    pay[0] = 32'h13572468; enq_write(32'h1440, 1, 4'hF, 4'h0, 2);
+    enq_read(32'h1400, 48, 8'h76);
+    pay[0] = 32'hDEADBEEF; enq_write(32'h1480, 1, 4'h0, 4'h0, 0);
+    enq_read(32'h1470, 32, 8'h77);
+    batch_run();
+    // (e) three small reads and a write in a row
+    pay[0] = 32'h0BADF00D; pay[1] = 32'hFEEDC0DE;
+    enq_read(32'h0104, 4, 8'h78);
+    enq_write(32'h1500, 2, 4'hF, 4'hF, 0);
+    enq_read(32'h1500, 8, 8'h79);
+    enq_read(32'h0108, 4, 8'h7A);
+    batch_run();
+    // (f) random batches of reads (region 0x100..0x1FF, unchanged here) and writes (region 0x1000..0x10FF)
+    for (int it = 0; it < 24; it++) begin
+      int nt, kk, la, ll, wn;
+      logic [3:0] f_, l_;
+      nt = rndr(1, 5);
+      for (int t = 0; t < nt; t++) begin
+        kk = rndr(0, 2);
+        if (kk == 0) begin
+          la = 32'h0100 + rndr(0, 100);
+          ll = rndr(1, 60);
+          enq_read(la, ll, 8'h80 + 8'(it*5 + t));
+        end else begin
+          wn = rndr(1, 20);
+          for (int i = 0; i < wn; i++) pay[i] = rnd();
+          f_ = 4'(rndr(0, 15)); l_ = 4'(rndr(0, 15));
+          if (rndr(0, 3) != 0) begin f_ = 4'hF; l_ = 4'hF; end
+          enq_write(32'h1000 + 4*rndr(0, 40), wn, f_, l_, 0);
+        end
+      end
+      batch_run();
+    end
+    pio_read_check(32'h1000, 256, 8'h7E, 1'b1, 32'h0);
+    pio_read_check(32'h1200, 256, 8'h7F, 1'b1, 32'h0);
+    pio_read_check(32'h1400, 256, 8'h7D, 1'b1, 32'h0);
+
     // --- DMA runs
     cfg_mps = 2'd1; cfg_mrrs = 3'd0;
     dma_run(32'h0F00, 8192, 32'h0400, 1'b0, 1'b0, -1);
@@ -763,6 +1130,23 @@ module tb_pcie4_ref_ep;
     dma_run(32'hD000, 2048, 32'h0800, 1'b0, 1'b0, -1);          // good again after an error
 
     repeat (50) @(posedge clk);
+    if (CQ_ST != 0) begin
+      chk(cv_ns2[0] > 0, "coverage: no CQ beat with two TLPs");
+      chk(cv_lh[0] > 0, "coverage: no CQ TLP started in the upper half after one ended in the lower half");
+      chk(cv_cont[0] > 0, "coverage: no CQ TLP ended in the lower half after starting in an earlier beat with the next one starting in the upper half");
+    end
+    if (RC_ST != 0) begin
+      chk(cv_ns2[W512 ? 1 : 2] > 0, "coverage: no RC beat with two TLPs");
+      chk(cv_lh[W512 ? 1 : 2] > 0, "coverage: no RC TLP started in a beat in which another ended");
+      if (W512 && RC_4 != 0) begin
+        chk(cv_ns3[1] > 0, "coverage: no RC beat with three TLPs");
+        chk(cv_ns4[1] > 0, "coverage: no RC beat with four TLPs");
+      end
+      if (W512 && RC_4 == 0) chk(cv_ns3[1] == 0 && cv_ns4[1] == 0, "RC 2-TLP mode: more than two TLPs in a beat");
+    end
+    $display("TB INFO: straddle coverage CQ(2,3,4 TLPs/beat; lh; cont)=%0d,%0d,%0d;%0d;%0d RC512=%0d,%0d,%0d;%0d;%0d RC256=%0d,%0d,%0d;%0d;%0d",
+             cv_ns2[0], cv_ns3[0], cv_ns4[0], cv_lh[0], cv_cont[0], cv_ns2[1], cv_ns3[1], cv_ns4[1], cv_lh[1], cv_cont[1],
+             cv_ns2[2], cv_ns3[2], cv_ns4[2], cv_lh[2], cv_cont[2]);
     $display("TB INFO: AXI_W=%0d ADDR_MODE=%0d BP=%0d checks=%0d errors=%0d rq_wr_pkts=%0d max_wr_bytes=%0d max_rd_bytes=%0d msi_ok=%0d",
              AXI_W, ADDR_MODE, BP, checks, errors, rq_wr_pkts, rq_max_wr_bytes, rq_max_rd_bytes, msi_ok);
     if (errors == 0) $display("TB RESULT: PASS (AXI_W=%0d ADDR_MODE=%0d BP=%0d checks=%0d)", AXI_W, ADDR_MODE, BP, checks);

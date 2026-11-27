@@ -15,6 +15,29 @@ TL5 integration, TL6, TL7) as a Carcilator foreign module, `pcie4_carc::Pcie4Cor
 * Shell: `tools/pcie4/gen_shell.py`; testbench: `tools/pcie4/gen_tb.py`; build: `tools/pcie4/build.sh`; everything:
   `tools/pcie4/run_all.sh <scratch> 64 128 256 512`; Rust-level tests: `tools/pcie4/test.sh`.
 
+## Fast path (TL2, `+PCIE4_PATH=fast`)
+
+`+PCIE4_PATH=composed` (default) is the path above. `fast` skips DL/PL: the host program's TLPs go straight to the endpoint's
+transaction layer (the same `TlTlp` the TL callback produces) and the endpoint's TLPs (completions, DMA requests, MSI writes)
+straight back; everything above (AXI adapters, CHK-TL, `cfg_mgmt`, host API, vfio_user) is shared code. `src/fast.rs`:
+
+* latency `+PCIE4_FAST_LATENCY=<user_clk cycles>` (default 24, one way); throughput in bytes per `user_clk` per direction =
+  symbols per `user_clk` x lanes (TL3: link width and speed), override `+PCIE4_FAST_BPC=<bytes>`; a TLP costs header + payload +
+  8 bytes of framing and the next one starts when it has left the wire;
+* credits (P/NP/Cpl header and data), `+PCIE4_FAST_CREDITS=ph,pd,nph,npd,cplh,cpld` = what the endpoint advertises (the host's
+  sends wait), `+PCIE4_FAST_HOST_CREDITS=...` = what the host advertises (0 = infinite, the default, as the composed engines);
+  receive credits return when the RTL takes the TLP's last beat (the composed path's consumption events), one latency later;
+  `pcie_tfc_nph_av/npd_av` report the host-side pool;
+* link-up `+PCIE4_FAST_LINKUP=<cycles>` after `sys_reset` release (default 64); the endpoint's configuration space is the
+  engine's (seeded by `cfgspace.rs`) without its link: Type-0 configuration requests are serviced there, completions made as
+  the engine builds them. The run ends when the host program has ended and its last TLPs have been delivered (both paths).
+
+D2 gate: `tests/diff_paths.rs` runs `pio_smoke`, `dma_e2e`, `rq_echo`, `enum_only` on both paths against the same Rust RTL
+model (`rtl/pcie4_ref_ep`'s register map and DMA) and requires identical TLP sequences per direction (host sent, delivered to
+CQ/RC, endpoint sent, host received; configuration traffic compared as its own sequence), identical host output lines and
+host memory; `tools/pcie4/test.sh` also reruns `pio_rust`/`dma_rust` on the fast path (`PCIE4_TEST_PATH=fast`).
+`PCIE4_PATH=fast tools/pcie4/run_all.sh <scratch> 64 512` runs the Carcilator tests on the fast path.
+
 ## QEMU as the host (`+PCIE4_HOST=vfio_user +PCIE4_VFIO_SOCK=<path>`)
 
 `src/vfio.rs` replaces the Rust test program with a QEMU guest (PLAN.md D8, full system). The RC enumerates the endpoint
@@ -57,4 +80,5 @@ socket and serves it while the clocks run (bind happens after link-up and enumer
 * `cfg_mgmt` accesses are serviced by the endpoint program, so they complete only after link-up.
 * `cfg_msg_transmit`, legacy INTx, MSI-X, power management, FLR, `cfg_fc_*` are tied off (list in the generated shell header).
 * `sys_reset` assertion after link-up is not modelled (no re-training).
-* The fast path of TL2 (TLPs injected without DL/PL) is not built.
+* Fast path: the host program runs in user_clk ticks (one tick = the TL3 symbol-clock count in its engine-clock timeouts), no
+  lane-level effects (replay, NAK, DLLP timing, ordering relaxations) exist there; TLPs are strict FIFO per direction.

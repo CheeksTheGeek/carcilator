@@ -47,6 +47,9 @@ module ahb_sram #(
   logic [1:0]        ph;       // 0 OK, 1 waiting, 2 ERROR first cycle, 3 ERROR second cycle
   logic [3:0]        wcnt;
   logic [15:0]       lfsr;
+  logic              hreadyout_q;
+  // HREADYOUT is HIGH while HRESETn is LOW (C 7.1.2): the register may still be unknown at the first reset edge
+  assign hreadyout = ~hresetn | hreadyout_q;
 
   wire [MEM_AW-1:0] a_lo = MEM_AW'(dp_addr);
   wire [MEM_AW-1:0] a_base = a_lo & ~MEM_AW'(NB - 1);
@@ -55,11 +58,13 @@ module ahb_sram #(
   always_comb for (int l = 0; l < NB; l++) rword[8*l +: 8] = mem[a_base + MEM_AW'(l)];
 
   // lane mask of the data-phase transfer
+  // (the offset is assigned, not initialised in its declaration: a declaration initialiser of a static variable runs once)
   logic [NB-1:0] lanes;
+  int            off;
   always_comb begin
     lanes = '0;
+    off   = int'(dp_addr[LSB-1:0]) & ~((1 << dp_size) - 1);
     for (int l = 0; l < NB; l++) begin
-      int off = int'(dp_addr[LSB-1:0]) & ~((1 << dp_size) - 1);
       if (l >= off && l < off + (1 << dp_size)) lanes[l] = 1'b1;
     end
     if (BUG == 2) lanes = '1;
@@ -80,7 +85,7 @@ module ahb_sram #(
       ph        <= 2'd0;
       wcnt      <= '0;
       lfsr      <= 16'hBEEF;
-      hreadyout <= 1'b1;
+      hreadyout_q <= 1'b1;
       hresp     <= 1'b0;
     end else begin
       lfsr <= {lfsr[14:0], lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10]};
@@ -97,20 +102,20 @@ module ahb_sram #(
         dp_size  <= hsize;
         dp_err   <= out_of_mem || in_err_win;
         ph        <= 2'd0;
-        hreadyout <= 1'b1;
+        hreadyout_q <= 1'b1;
         hresp     <= 1'b0;
         if (hsel && htrans[1]) begin
           if (WAIT_MAX != 0 && (4'(lfsr[3:0] % (WAIT_MAX + 1)) != 4'd0)) begin
             ph        <= 2'd1;
             wcnt      <= 4'(lfsr[3:0] % (WAIT_MAX + 1));
-            hreadyout <= 1'b0;
+            hreadyout_q <= 1'b0;
           end else if (out_of_mem || in_err_win) begin
             if (BUG == 1) begin
               ph <= 2'd3;
               hresp <= 1'b1;
             end else begin
               ph <= 2'd2;
-              hreadyout <= 1'b0;
+              hreadyout_q <= 1'b0;
               hresp <= 1'b1;
             end
           end
@@ -123,16 +128,16 @@ module ahb_sram #(
               if (dp_err) begin
                 ph <= (BUG == 1) ? 2'd3 : 2'd2;
                 hresp <= 1'b1;
-                hreadyout <= (BUG == 1);
+                hreadyout_q <= (BUG == 1);
               end else begin
                 ph <= 2'd0;
-                hreadyout <= 1'b1;
+                hreadyout_q <= 1'b1;
               end
             end
           end
           2'd2: begin
             ph        <= 2'd3;
-            hreadyout <= 1'b1;
+            hreadyout_q <= 1'b1;
           end
           default: ;
         endcase

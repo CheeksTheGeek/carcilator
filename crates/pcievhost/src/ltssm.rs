@@ -14,7 +14,7 @@
 
 #![allow(clippy::needless_return, clippy::collapsible_if, clippy::collapsible_else_if)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::bus::addr::{LINK_STATE, PVH_FATAL};
@@ -121,6 +121,9 @@ pub fn new_altproto_adv_board() -> AltProtoAdvBoard {
 /// fields here instead of editing `node.rs`; `Default` must equal the C initial values.
 #[derive(Clone, Debug)]
 pub struct LtssmState {
+    /// What the LTSSM is doing, readable from outside the engine's task ([`LtssmObs`]): the shell models of the
+    /// `pcie4_uscale_plus` family report it as `cfg_ltssm_state` / `cfg_current_speed` / `cfg_negotiated_width`.
+    pub obs: Rc<LtssmObs>,
     /// The process-global `ltssm_gen6_altproto_adv[]` (see the module doc); `Engine::ltssm_gen6_altproto_adv` is this node's
     /// entry and is kept equal to it.
     pub altproto_adv_board: AltProtoAdvBoard,
@@ -131,7 +134,30 @@ pub struct LtssmState {
 
 impl Default for LtssmState {
     fn default() -> Self {
-        LtssmState { altproto_adv_board: new_altproto_adv_board(), cfg_stale_ts2_count0: 0 }
+        LtssmState { obs: Rc::new(LtssmObs::default()), altproto_adv_board: new_altproto_adv_board(), cfg_stale_ts2_count0: 0 }
+    }
+}
+
+/// A window on one engine's LTSSM for code outside its task (the engine lives inside its program's future, so nothing else
+/// can read its fields). Purely observational: the engine only writes it, nothing in the model reads it back.
+#[derive(Debug)]
+pub struct LtssmObs {
+    /// The PG213 `cfg_ltssm_state` code (`docs/ref/pg213-axis.md` section 5.3) of the sub-state last entered: 0x00 Detect.Quiet,
+    /// 0x01 Detect.Active, 0x02 Polling.Active, 0x03 Polling.Compliance, 0x04 Polling.Configuration, 0x05..0x0a
+    /// Configuration.*, 0x0b..0x0e Recovery.*, 0x10 L0, 0x17/0x18 L1, 0x20 Disabled, 0x21..0x26 Loopback, 0x27 Hot_Reset,
+    /// 0x28..0x2b Recovery.Equalization phases 0..3.
+    pub state: Cell<u8>,
+    /// The TS data-rate identifier (`TS_DATA_RATE_GENn`) the link runs at: Gen1 until a rate is committed.
+    pub rate: Cell<i32>,
+    /// Lanes of the link, valid once L0 was reached (0 before).
+    pub width: Cell<u8>,
+    /// Times L0 was entered.
+    pub l0_entries: Cell<u32>,
+}
+
+impl Default for LtssmObs {
+    fn default() -> Self {
+        LtssmObs { state: Cell::new(0), rate: Cell::new(TS_DATA_RATE_GEN1), width: Cell::new(0), l0_entries: Cell::new(0) }
     }
 }
 
@@ -223,6 +249,20 @@ fn link_init_field(cur: i32, cfg: i32, mask: i32) -> i32 {
 }
 
 impl Engine {
+    /// Publish the PG213 `cfg_ltssm_state` code of the sub-state being entered ([`LtssmObs::state`]).
+    fn obs(&self, code: u8) {
+        self.ltssm_x.obs.state.set(code);
+    }
+
+    /// L0 reached: the observer shows L0, the lane count and the rate the link runs at (`rate`).
+    fn obs_l0(&self, rate: i32) {
+        let o = &self.ltssm_x.obs;
+        o.state.set(0x10);
+        o.rate.set(rate);
+        o.width.set(self.ltssm_max_link_width as u8);
+        o.l0_entries.set(o.l0_entries.get() + 1);
+    }
+
     /// The C `node` argument: this node's VProc node number.
     fn ltssm_node(&self) -> i32 {
         self.port.params().node as i32
@@ -316,6 +356,8 @@ impl Engine {
         self.ltssm_max_link_mask = link_mask(self.ltssm_max_link_width);
 
         // Quiet
+        self.obs(0x00);
+        self.ltssm_x.obs.width.set(0);
         if self.ltssm_disp() {
             vprint!("---> Detect Quiet (node {})\n", node);
         }
@@ -332,6 +374,7 @@ impl Engine {
         }
 
         // Active (If no rcvr detect, assume all 16 lanes are present)
+        self.obs(0x01);
         if self.ltssm_disp() {
             vprint!("---> Detect Active (node {})\n", node);
         }
@@ -364,6 +407,7 @@ impl Engine {
         if !self.polling_compliance
             && ((self.ltssm_force_tests & ENABLE_COMPLIANCE) != 0 || ((self.ltssm_enable_tests & ENABLE_COMPLIANCE) != 0 && self.pcie_rand().is_multiple_of(3)))
         {
+            self.obs(0x03);
             if self.ltssm_disp() {
                 vprint!("---> Polling Compliance (node {})\n", node);
             }
@@ -379,6 +423,7 @@ impl Engine {
         }
 
         // --- Active ---
+        self.obs(0x02);
         if self.ltssm_disp() {
             vprint!("---> Polling Active (node {})\n", node);
         }
@@ -402,6 +447,7 @@ impl Engine {
         }
 
         // --- Config ---
+        self.obs(0x04);
         if self.ltssm_disp() {
             vprint!("---> Polling Config (node {})\n", node);
         }
@@ -456,6 +502,7 @@ impl Engine {
         let lnkwidth = config_link_width(active_lanes);
 
         // Linkwidth.Start
+        self.obs(0x05);
         if self.ltssm_disp() {
             vprint!("---> Configuration Start (node {})\n", node);
         }
@@ -499,11 +546,13 @@ impl Engine {
         }
 
         // Linkwidth.Accept (fall through state)
+        self.obs(0x06);
         if self.ltssm_disp() {
             vprint!("---> Configuration Linkwidth Accept (node {})\n", node);
         }
 
         // Lanenum.Wait
+        self.obs(0x08);
         if self.ltssm_disp() {
             vprint!("---> Configuration Lanenum Wait (node {})\n", node);
         }
@@ -581,6 +630,7 @@ impl Engine {
         }
 
         // Lanenum.Accept
+        self.obs(0x07);
         if self.ltssm_disp() {
             vprint!("---> Configuration Lanenum Accept (node {})\n", node);
         }
@@ -601,6 +651,7 @@ impl Engine {
         }
 
         // Complete
+        self.obs(0x09);
         if self.ltssm_disp() {
             vprint!("---> Configuration Complete (node {})\n", node);
         }
@@ -640,6 +691,7 @@ impl Engine {
         self.ltssm_tx_n_fts = ts_status.n_fts;
 
         // Idle
+        self.obs(0x0a);
         if self.ltssm_disp() {
             vprint!("---> Configuration Idle (node {})\n", node);
         }
@@ -657,6 +709,9 @@ impl Engine {
             }
         }
 
+        // (Gen1/Gen2: the link runs at the rate both ends advertised in their TS data-rate symbol; Gen3+ trains at Gen1
+        // and switches in Recovery)
+        self.obs_l0(if is_gen3_plus(gen_) { TS_DATA_RATE_GEN1 } else { crate::ltssm_rate::negotiate_rate(gen_, ts_status.datarate) });
         if self.ltssm_disp() {
             vprint!("---> Configuration exit to L0 (node {})\n", node);
         }
@@ -717,6 +772,7 @@ impl Engine {
     /// tick and the post-L0 data stream stays bit-aligned.
     pub(crate) fn commit_data_rate(&mut self, committed_rate: i32) {
         let cfg = data_rate_config(committed_rate);
+        self.ltssm_x.obs.rate.set(committed_rate);
 
         // Record the committed target rate...
         self.configure_pcie(cfg, 0);
@@ -744,6 +800,7 @@ impl Engine {
         let precode_req = self.get_precode_request();
 
         for phase in 0..=3 {
+            self.obs(0x28 + phase as u8);
             if self.ltssm_disp() {
                 vprint!("---> Recovery.Equalization Phase {} (node {})\n", phase, node);
             }
@@ -897,6 +954,7 @@ impl Engine {
         let ts_rate = recovery_ts_rate(gen_);
 
         // --- RcvrLock ---
+        self.obs(0x0b);
         if self.ltssm_disp() {
             vprint!("---> Recovery Lock (node {})\n", node);
         }
@@ -925,6 +983,7 @@ impl Engine {
 
         // --- RcvrCfg ---
         // Clear TS  rx state
+        self.obs(0x0d);
         if self.ltssm_disp() {
             vprint!("---> Recovery RcvrCfg (node {})\n", node);
         }
@@ -958,8 +1017,14 @@ impl Engine {
         // Commit the slower (min) of our local target rate and the rate the remote advertised in its TS data-rate symbol.
         // Only when a Gen3+ rate is committed do we run the Equalization phases. For a committed Gen1/Gen2 rate this whole
         // block is a no-op (no extra TS, no prints, no state change).
+        let link_rate = crate::ltssm_rate::negotiate_rate(gen_, ts_status.datarate);
+        if link_rate != self.ltssm_x.obs.rate.get() {
+            // Recovery.Speed (the Gen3+ rates run Recovery.Equalization after it, at the new rate)
+            self.obs(0x0c);
+            self.ltssm_x.obs.rate.set(link_rate);
+        }
         {
-            let committed_rate = crate::ltssm_rate::negotiate_rate(gen_, ts_status.datarate);
+            let committed_rate = link_rate;
 
             // Flit Mode is negotiated iff BOTH ends advertised Flit Mode Supported (Symbol 4 bit 0): our committed rate
             // symbol AND the peer's advertised rate symbol. Observational.
@@ -972,6 +1037,10 @@ impl Engine {
             }
 
             if is_gen3_plus(committed_rate) {
+                // Recovery.Speed: the link changes speed here, so the equalization phases run at the new rate (the
+                // 128b/130b coding switch of the engine itself follows `commit_data_rate` after them)
+                self.obs(0x0c);
+                self.ltssm_x.obs.rate.set(committed_rate);
                 if self.ltssm_disp() {
                     vprint!("---> Recovery: negotiated data rate 0x{:02x} (node {})\n", (committed_rate & TS_DATA_RATE_MASK) as u32, node);
                 }
@@ -1036,6 +1105,7 @@ impl Engine {
         // If we're updating (C: `if (0 && change_config)`: never taken)
 
         // --- Idle ---
+        self.obs(0x0e);
         if self.ltssm_disp() {
             vprint!("---> Recovery Idle (node {})\n", node);
         }
@@ -1053,6 +1123,7 @@ impl Engine {
             }
         }
 
+        self.obs_l0(link_rate);
         if self.ltssm_disp() {
             vprint!("---> Leaving Recovery (node {})\n", node);
         }
@@ -1069,6 +1140,7 @@ impl Engine {
         let mut idl_count = [0u32; MAX_LINK_WIDTH];
         let is_gen2 = gen_ & 0x4 != 0;
 
+        self.obs(0x20);
         if self.ltssm_disp() {
             vprint!("---> Disabled (node {})\n", node);
         }
@@ -1119,6 +1191,7 @@ impl Engine {
         let mut ts_status: Ts;
         let is_gen2 = gen_ & 0x4 != 0;
 
+        self.obs(0x21);
         if self.ltssm_disp() {
             vprint!("---> Loopback (node {})\n", node);
         }
@@ -1141,6 +1214,7 @@ impl Engine {
         }
 
         // ---- Loopback.Active ----
+        self.obs(0x22);
         if self.ltssm_disp() {
             vprint!("---> Loopback.Active (node {})\n", node);
         }
@@ -1152,6 +1226,7 @@ impl Engine {
 
         // ---- Loopback.Exit ----
 
+        self.obs(0x23);
         if self.ltssm_disp() {
             vprint!("---> Loopback.Exit (node {})\n", node);
         }
@@ -1196,6 +1271,7 @@ impl Engine {
             loops = 2;
         }
 
+        self.obs(0x27);
         for _ in 0..loops {
             self.send_ts(TS1_ID, 0, self.ltssm_linknum, self.ltssm_n_fts, TS_CNTL_HOT_RESET, gen_ & 0x4 != 0).await;
         }
@@ -1223,7 +1299,9 @@ impl Engine {
         }
 
         // Spec 4.2.5.3 p.431: an EIOSQ must always precede Electrical Idle entry.
+        self.obs(0x17);
         self.send_eiosq().await;
+        self.obs(0x18);
 
         // Shut down the lanes
         self.port.access_now(LINK_STATE, 0xffff, true);

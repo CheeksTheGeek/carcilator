@@ -42,6 +42,20 @@ pub struct HostMail {
     pub flr_count: u64,
     /// The vfio-user bridge of the `vfio_user` program (created with the core so the socket is bound at time 0).
     pub vfio: Option<Rc<RefCell<crate::vfio::Bridge>>>,
+    /// The engine symbol clock the core is at (shared with the core).
+    pub clk: Option<Rc<Cell<u64>>>,
+    /// Differential harness: the engine symbol clock at which the host queued each TLP (`trace_tx` order).
+    pub trace_tx_clk: Option<Vec<u64>>,
+    /// The root complex engine's LTSSM window (composed path; set when the engine starts).
+    pub obs: Option<Rc<pcievhost::ltssm::LtssmObs>>,
+    /// A rate change the core asks the root complex to run (TS data-rate identifier; `Core::request_rate_change`).
+    pub rate_req: Option<i32>,
+    /// Rate changes the root complex has completed.
+    pub rate_changes: u64,
+    /// A rate change the host program asks the core to pass on to the endpoint ([`Host::change_rate`]).
+    pub rate_to_ep: Option<i32>,
+    /// Rate changes the endpoint has completed (set by the core).
+    pub ep_rate_changes: u64,
 }
 
 /// TLPs the host may have queued toward the modelled link (fast path) before its sends wait.
@@ -67,6 +81,20 @@ thread_local! {
 /// Record `+PCIE4_VFIO_SOCK=<path>` for the `vfio_user` host program (a simulation is one thread).
 pub fn set_vfio_sock(path: String) {
     VFIO_SOCK.with(|s| *s.borrow_mut() = Some(path));
+}
+
+thread_local! {
+    static RETRAIN_TO: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Record `+PCIE4_RETRAIN_TO=<generation>` for the `retrain` host program.
+pub fn set_retrain_to(g: u32) {
+    RETRAIN_TO.with(|c| c.set(g));
+}
+
+/// The generation the `retrain` program changes the link to (0: not set).
+pub fn retrain_to() -> u32 {
+    RETRAIN_TO.with(|c| c.get())
 }
 
 /// The vfio-user socket path, if given.
@@ -225,6 +253,31 @@ impl Host {
         self.wait_until("the function-level reset to complete", move |h| h.flr_count() > n0).await
     }
 
+    /// Change the speed of the running link to generation `to` (1..=7): both engines run L0 -> Recovery -> L0 at the new rate
+    /// (`ltssm_change_rate`, the `uc_dyn_rate` sequence; Recovery.Equalization at Gen3+), and this returns when both are back at
+    /// L0. The link must be idle (nothing in flight). Composed path only.
+    pub async fn change_rate(&mut self, to: u32) -> Result<(), String> {
+        if self.e.is_none() {
+            return Err("a speed change needs the composed path (the fast path has no LTSSM)".into());
+        }
+        if !(1..=7).contains(&to) {
+            return Err(format!("speed change to generation {to}: not 1..7"));
+        }
+        let ts = crate::cfg::rate_ids(to).1;
+        let n0 = {
+            let mut m = self.mail.borrow_mut();
+            let n0 = (m.rate_changes, m.ep_rate_changes);
+            m.rate_req = Some(ts);
+            m.rate_to_ep = Some(ts);
+            n0
+        };
+        self.wait_until("the speed change to complete", move |h| {
+            let m = h.mail.borrow();
+            m.rate_changes > n0.0 && m.ep_rate_changes > n0.1
+        })
+        .await
+    }
+
     fn alloc_tag(&mut self) -> u8 {
         // 5-bit tags (the endpoint may not enable extended tags), skipping any still pending
         for _ in 0..32 {
@@ -240,7 +293,15 @@ impl Host {
     /// One engine clock, then serve whatever the endpoint sent.
     pub async fn tick(&mut self) {
         match self.e.as_mut() {
-            Some(e) => e.send_idle(1).await,
+            Some(e) => {
+                let req = self.mail.borrow_mut().rate_req.take();
+                if let Some(rate) = req {
+                    // the symmetric half of the endpoint's `ltssm_change_rate` (L0 -> Recovery -> L0 at the new rate)
+                    e.ltssm_change_rate(rate).await;
+                    self.mail.borrow_mut().rate_changes += 1;
+                }
+                e.send_idle(1).await
+            }
             None => Tick::default().await,
         }
         self.clocks += self.step;
@@ -258,8 +319,15 @@ impl Host {
 
     /// Send one TLP (header and payload DWs in wire order): through the engine, or onto the fast path's link.
     async fn send_tlp(&mut self, h: &[u32], p: &[u32]) {
-        if let Some(t) = self.mail.borrow_mut().trace_tx.as_mut() {
-            t.push((h.to_vec(), p.to_vec()));
+        {
+            let mut m = self.mail.borrow_mut();
+            let now = m.clk.as_ref().map_or(0, |c| c.get());
+            if let Some(t) = m.trace_tx.as_mut() {
+                t.push((h.to_vec(), p.to_vec()));
+            }
+            if let Some(t) = m.trace_tx_clk.as_mut() {
+                t.push(now);
+            }
         }
         match self.e.as_mut() {
             Some(e) => {
@@ -895,8 +963,9 @@ impl Host {
 }
 
 /// The host program of node 0: bring the link up, run program `name`, report.
-pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, link_width: u32) {
+pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, link_width: u32, speed: u32, settled: u32) {
     let mut e = Engine::new(port.clone());
+    mail.borrow_mut().obs = Some(e.ltssm_x.obs.clone());
     e.initialise_pcie(Some(Box::new(|_, _| {})));
     let m = mail.clone();
     e.register_tl_callback(Box::new(move |t: TlTlp| m.borrow_mut().rx.push_back(t)));
@@ -912,7 +981,7 @@ pub async fn host_main(port: Port, mail: Rc<RefCell<HostMail>>, name: String, li
             break;
         }
     }
-    e.init_link_gen(link_width as i32, TS_DATA_RATE_GEN1 as i32).await;
+    crate::ep::train_link(&mut e, link_width, speed, settled, true).await;
     e.init_fc().await;
     mail.borrow_mut().link_up = true;
     run_program(Some(e), port, mail, name, 1).await;

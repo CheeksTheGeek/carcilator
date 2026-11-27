@@ -4,7 +4,7 @@
 use crate::host::Host;
 
 /// Every program name.
-pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user"];
+pub const NAMES: &[&str] = &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain"];
 
 /// Run program `name` on `h`.
 pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
@@ -15,6 +15,7 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "enum_only" => enum_only(h).await,
         "irq_check" => irq_check(h).await,
         "vfio_user" => crate::vfio::run(h).await,
+        "retrain" => retrain(h).await,
         _ => Err(format!("no host program '{name}' (known: {})", NAMES.join(", "))),
     }
 }
@@ -97,6 +98,34 @@ async fn rq_echo(h: &mut Host) -> Result<(), String> {
     h.check(bad == 0, &format!("write-back at 0x10002000: {bad} byte(s) differ"));
     // (let the endpoint side see cfg_interrupt_msi_sent: the engine reports the MSI issued after the host has it)
     h.idle(500).await;
+    Ok(())
+}
+
+/// A retrain: enumerate, a PIO round trip, then change the running link's speed to `+PCIE4_RETRAIN_TO` (L0 -> Recovery -> L0,
+/// `Host::change_rate`), then the same round trips again on the new link (BAR0 RAM).
+async fn retrain(h: &mut Host) -> Result<(), String> {
+    let to = crate::host::retrain_to();
+    if to == 0 {
+        return Err("the retrain program needs +PCIE4_RETRAIN_TO=<generation 1..7>".into());
+    }
+    let en = h.enumerate().await?;
+    let (base, size) = en.bars[0];
+    if size < 0x2000 || en.bar_is_io[0] {
+        return Err("BAR0 is not a memory BAR of at least 8 KB".into());
+    }
+    for (phase, seed) in [("before", 1u64), ("after", 2)] {
+        if phase == "after" {
+            h.change_rate(to).await?;
+        }
+        for (k, len) in [4usize, 64, 256, 1024].into_iter().enumerate() {
+            let data = pattern(seed * 100 + k as u64, len);
+            let off = base + 0x100 * (k as u64 + 1) + 0x1000 * (seed - 1);
+            h.mem_write(off, &data).await?;
+            let got = h.mem_read(off, len).await?;
+            h.check(got == data, &format!("{len} bytes {phase} the speed change: read back differs"));
+        }
+    }
+    h.print(&format!("PCIE4: retrain: link changed to generation {to} and traffic checked before and after"));
     Ok(())
 }
 

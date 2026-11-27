@@ -307,8 +307,18 @@ impl Foreign for Pcie4Core {
     const CLOCKED: bool = true;
 
     fn new(init: &Init<'_>) -> Self {
-        let cfg = cfg::CoreCfg::from_params(&|n| init.param_int(n))
+        let mut cfg = cfg::CoreCfg::from_params(&|n| init.param_int(n))
             .unwrap_or_else(|e| panic!("pcie4: {}: unsupported IP configuration: {}", init.instance, e.0));
+        // +PCIE4_RC_GEN=<1..7>: the root complex's own speed capability (default: the endpoint's); the link settles at the lower
+        // of the two. +PCIE4_RETRAIN_TO=<1..7>: the generation the `retrain` host program changes the running link to.
+        if let Some(v) = init.plusarg("PCIE4_RC_GEN=") {
+            cfg.rc_link_gen = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_RC_GEN={v}: not an integer", init.instance));
+            cfg.validate().unwrap_or_else(|e| panic!("pcie4: {}: +PCIE4_RC_GEN={v}: {}", init.instance, e.0));
+        }
+        if let Some(v) = init.plusarg("PCIE4_RETRAIN_TO=") {
+            let g = v.parse::<u32>().ok().filter(|g| (1..=7).contains(g));
+            host::set_retrain_to(g.unwrap_or_else(|| panic!("pcie4: {}: +PCIE4_RETRAIN_TO={v}: want 1..7", init.instance)));
+        }
         let host = init.plusarg("PCIE4_HOST=").unwrap_or_else(|| {
             panic!("pcie4: {}: no host program: run with +PCIE4_HOST=<name> (known: {})", init.instance, host::names().join(", "))
         });

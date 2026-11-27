@@ -7,7 +7,7 @@
 //! FC-by-consumption mode, their lanes exchanged here each symbol clock exactly as `pcievhost-scenarios` `bin/b2b.rs` wires
 //! them, `ratio` symbol clocks per `user_clk` (TL3). The AXI side moves at most one beat per interface per tick.
 
-use crate::cfg::{CoreCfg, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4};
+use crate::cfg::{gen_of_ts_rate, symbol_ratio_at, CoreCfg, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4};
 use crate::cfgspace::{self, bar_decode};
 use crate::ep::{data_credits, endpoint, endpoint_fast, is_cfg0, EpMail, MgmtReq, TxKind, TxReq};
 use crate::fast::{cost, Dir, FastCfg, FastLink};
@@ -176,6 +176,11 @@ pub struct Trace {
     /// recorded: the host program queueing the TLP, the endpoint's transaction layer receiving it, the endpoint queueing it
     /// (composed: its engine starting to send it), the host receiving it.
     pub stamps: [Vec<u64>; 5],
+    /// The engine symbol clock (`Core::symbol_clocks`) at which the host queued each entry of `host_tx` and at which the
+    /// endpoint's transaction layer received each entry of `ep_rx` (composed path; empty on the fast path): the exact
+    /// serialization time of a TLP in engine clocks, which `user_clk` stamps cannot resolve at the high rates.
+    pub host_tx_clk: Vec<u64>,
+    pub ep_rx_clk: Vec<u64>,
 }
 
 /// The shell core.
@@ -190,7 +195,12 @@ pub struct Core {
     edges: u64,
     ep: Rc<RefCell<EpMail>>,
     host: Rc<RefCell<HostMail>>,
+    /// The engine symbol clock, shared with the mailboxes (trace stamps).
+    clk: Rc<std::cell::Cell<u64>>,
+    /// Engine symbol clocks per `user_clk` at the rate the link runs at now (`cfg::symbol_ratio_at`).
     ratio: (u128, u128),
+    /// The generation `ratio` is for.
+    cur_gen: u32,
     acc: u128,
     cycle: u64,
     /// CC/RQ `tready` drops when this many TLPs wait for the engine.
@@ -323,22 +333,28 @@ impl Core {
         let params = |node| Params { node, link_width: lw, endpoint: node, disable_scrambling: 0, disable_8b10b: 0 };
         let (h2, name) = (hm.clone(), host.to_string());
         let (e2, c2) = (ep.clone(), cfg.clone());
+        let (rc_gen, settled) = (cfg.rc_gen(), cfg.negotiated_gen());
         let (r0, r1, fast) = match path {
             Path::Composed => (
-                Runner::new(params(0), move |port| host_main(port, h2, name, lw)),
+                Runner::new(params(0), move |port| host_main(port, h2, name, lw, rc_gen, settled)),
                 Runner::new(params(1), move |port| endpoint(port, e2, c2)),
                 None,
             ),
             Path::Fast(fc) => {
-                let ratio = cfg.symbol_ratio();
+                let speed = cfg.negotiated_gen();
+                let ratio = symbol_ratio_at(speed, cfg.user_clk_khz);
+                let link_up = crate::fast::FastCfg::default_link_up(speed, cfg.user_clk_khz, lw);
                 let step = ratio.0.div_ceil(ratio.1) as u64;
                 (
                     Runner::new(params(0), move |port| host_main_fast(port, h2, name, step)),
                     Runner::new(params(1), move |port| endpoint_fast(port, e2, c2)),
-                    Some(FastLink::new(fc, ratio, lw)),
+                    Some(FastLink::new(fc, ratio, lw, link_up)),
                 )
             }
         };
+        let clk = Rc::new(std::cell::Cell::new(0u64));
+        ep.borrow_mut().clk = Some(clk.clone());
+        hm.borrow_mut().clk = Some(clk.clone());
         let mut last = [PinsOut::default(), PinsOut::default()];
         last[0].elec_idle_out = 0xffff;
         last[1].elec_idle_out = 0xffff;
@@ -348,7 +364,10 @@ impl Core {
             fast_reset_cycles: 0,
             trace_ep_rx: None,
             stamps: Default::default(),
-            ratio: cfg.symbol_ratio(),
+            clk,
+            // the engines start at 2.5 GT/s (Gen1 training); `update_rate` follows the LTSSM from there
+            ratio: symbol_ratio_at(1, cfg.user_clk_khz),
+            cur_gen: 1,
             cq_packer: CqPacker::new(cfg.axi(Interface::Cq)).map_err(e)?,
             cc_unpacker: CcUnpacker::new(cfg.axi(Interface::Cc)).map_err(e)?,
             rq_unpacker: RqUnpacker::new(cfg.axi(Interface::Rq)).map_err(e)?,
@@ -419,9 +438,14 @@ impl Core {
     /// Record the TLP sequences of the run ([`Core::trace`]).
     pub fn enable_trace(&mut self) {
         self.trace_ep_rx = Some(Vec::new());
-        self.ep.borrow_mut().trace_tx = Some(Vec::new());
+        {
+            let mut e = self.ep.borrow_mut();
+            e.trace_tx = Some(Vec::new());
+            e.trace_rx_clk = Some(Vec::new());
+        }
         let mut h = self.host.borrow_mut();
         h.trace_tx = Some(Vec::new());
+        h.trace_tx_clk = Some(Vec::new());
         h.trace_rx = Some(Vec::new());
         h.trace_rx_cfg = Some(Vec::new());
     }
@@ -437,6 +461,8 @@ impl Core {
             host_rx_cfg: h.trace_rx_cfg.clone().unwrap_or_default(),
             mem_digest: h.mem_digest,
             stamps: self.stamps.clone(),
+            host_tx_clk: h.trace_tx_clk.clone().unwrap_or_default(),
+            ep_rx_clk: self.ep.borrow().trace_rx_clk.clone().unwrap_or_default(),
         }
     }
 
@@ -616,6 +642,61 @@ impl Core {
         self.checked = ch.violations().len();
     }
 
+    /// Follow the LTSSM's rate: the symbol clocks per `user_clk` change when both engines have committed a new rate (a
+    /// disagreement of a symbol clock or two while the second one gets there keeps the previous ratio).
+    fn update_rate(&mut self) {
+        let (Some(h), Some(e)) = (self.host.borrow().obs.clone(), self.ep.borrow().obs.clone()) else { return };
+        let (gh, ge) = (gen_of_ts_rate(h.rate.get()), gen_of_ts_rate(e.rate.get()));
+        if gh == ge && ge != self.cur_gen {
+            let old = self.ratio.1;
+            self.ratio = symbol_ratio_at(ge, self.cfg.user_clk_khz);
+            self.acc = self.acc * self.ratio.1 / old;
+            self.cur_gen = ge;
+        }
+    }
+
+    /// `(cfg_ltssm_state, cfg_negotiated_width, cfg_current_speed)` as PG213 encodes them (`docs/ref/pg213-axis.md` 5.3):
+    /// the endpoint engine's LTSSM sub-state, the lanes of the link once L0 was reached (x1 code before), and the rate the
+    /// link runs at now (00 2.5, 01 5.0, 10 8.0, 11 16.0 GT/s; the 32/64/128 GT/s rates of the model saturate at 11).
+    ///
+    /// The fast path has no LTSSM: Detect.Quiet in reset, Polling.Active from `sys_reset` release until the modelled link-up,
+    /// L0 at the settled rate and width from then on.
+    fn link_status(&self, sys_reset_n: bool) -> (u8, u8, u8) {
+        let code = |g: u32| (g.clamp(1, 4) - 1) as u8;
+        if self.fast.is_some() {
+            return if self.ep.borrow().link_up {
+                (0x10, self.cfg.width_code() as u8, code(self.cfg.negotiated_gen()))
+            } else {
+                (if sys_reset_n { 0x02 } else { 0x00 }, 0, 0)
+            };
+        }
+        let Some(obs) = self.ep.borrow().obs.clone() else { return (0, 0, 0) };
+        let w = obs.width.get();
+        let width = if w == 0 { 0 } else { w.trailing_zeros() as u8 };
+        (obs.state.get(), width, code(gen_of_ts_rate(obs.rate.get())))
+    }
+
+    /// Ask both engines to run a speed change to generation `to` now (L0 -> Recovery -> L0, `ltssm_change_rate`, as
+    /// `uc_dyn_rate` does): `cfg_ltssm_state` leaves L0 and `cfg_current_speed` follows. Composed path only; the link must be
+    /// up and quiet (the engines stop servicing the application while they retrain).
+    pub fn request_rate_change(&mut self, to: u32) -> Result<(), String> {
+        if self.fast.is_some() {
+            return Err("pcie4: a rate change needs the composed path (the fast path has no LTSSM)".into());
+        }
+        if !(1..=7).contains(&to) {
+            return Err(format!("pcie4: rate change to generation {to}: not 1..7"));
+        }
+        let ts = crate::cfg::rate_ids(to).1;
+        self.ep.borrow_mut().rate_req = Some(ts);
+        self.host.borrow_mut().rate_req = Some(ts);
+        Ok(())
+    }
+
+    /// Rate changes both engines have completed (`min` of the two).
+    pub fn rate_changes(&self) -> u64 {
+        self.ep.borrow().rate_changes.min(self.host.borrow().rate_changes)
+    }
+
     /// `user_clk` cycles so far.
     pub fn cycle(&self) -> u64 {
         self.cycle
@@ -628,6 +709,7 @@ impl Core {
 
     fn step_link(&mut self, sys_reset_n: bool) -> Option<String> {
         self.edges += 1;
+        self.clk.set(self.edges);
         let not_reset = sys_reset_n && self.edges > 3;
         let l = self.last;
         let out0 = self.runners[0].clock(PinsIn {
@@ -730,6 +812,14 @@ impl Core {
                 debug: i.mgmt_debug,
             });
         }
+        // speed changes: the host program asks, the endpoint program runs its half
+        {
+            let (mut h, mut e) = (self.host.borrow_mut(), self.ep.borrow_mut());
+            if let Some(r) = h.rate_to_ep.take() {
+                e.rate_req = Some(r);
+            }
+            h.ep_rate_changes = e.rate_changes;
+        }
         // interrupts: each 0 -> 1 bit of cfg_interrupt_msi_int is one MSI request, a 0 -> 1 transition of
         // cfg_interrupt_msix_int one MSI-X request (address and data latched then), every change of a cfg_interrupt_int bit one
         // Assert_INTx / Deassert_INTx message
@@ -765,6 +855,7 @@ impl Core {
                 fatal.get_or_insert(e);
             }
         } else {
+            self.update_rate();
             let (n, d) = self.ratio;
             self.acc += n;
             let steps = self.acc / d;
@@ -927,9 +1018,7 @@ impl Core {
         } else {
             0
         };
-        o.ltssm = if lnk_up { 0x10 } else { 0 };
-        o.neg_width = self.cfg.width_code() as u8;
-        o.speed = (self.cfg.link_gen - 1) as u8;
+        (o.ltssm, o.neg_width, o.speed) = self.link_status(i.sys_reset_n);
         o.max_payload = ((devctl >> 5) & 7).min(3) as u8;
         o.max_read_req = ((devctl >> 12) & 7) as u8;
         let cmd = self.cfg_word(0x04);

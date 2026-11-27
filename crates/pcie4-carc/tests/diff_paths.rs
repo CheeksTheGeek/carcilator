@@ -400,6 +400,11 @@ struct RunResult {
     fast_sent: Option<[(u64, u64); 2]>,
     /// First cycle with `lnk_up` high.
     up_cycle: u64,
+    /// Engine symbol clocks at that cycle (composed path).
+    up_symbols: u64,
+    /// Every change of `(cfg_ltssm_state, cfg_negotiated_width, cfg_current_speed)` with its `user_clk` cycle and engine
+    /// symbol clock count: `(cycle, symbols, ltssm, width, speed)`.
+    status: Vec<(u64, u64, u8, u8, u8)>,
 }
 
 fn cfg_for(width: Width, link_width: u32) -> CoreCfg {
@@ -420,7 +425,8 @@ fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: boo
     core.enable_trace();
     let mut out = core.tick(&Inputs::default());
     let mut lines = Vec::new();
-    let mut up_cycle = 0;
+    let (mut up_cycle, mut up_symbols) = (0, 0);
+    let mut status: Vec<(u64, u64, u8, u8, u8)> = Vec::new();
     for cyc in 0..30_000_000u64 {
         let mut inp = ep.inputs(&out);
         inp.sys_reset_n = cyc > 2;
@@ -428,8 +434,13 @@ fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: boo
         out = core.tick(&inp);
         assert!(out.fatal.is_none(), "{prog}: fatal: {:?}", out.fatal);
         lines.extend(out.log.iter().cloned());
+        let st = (out.ltssm, out.neg_width, out.speed);
+        if status.last().is_none_or(|l| (l.2, l.3, l.4) != st) {
+            status.push((core.cycle(), core.symbol_clocks(), st.0, st.1, st.2));
+        }
         if out.lnk_up && up_cycle == 0 {
             up_cycle = core.cycle();
+            up_symbols = core.symbol_clocks();
         }
         if let Some(pass) = out.done {
             return RunResult {
@@ -440,6 +451,8 @@ fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: boo
                 violations: core.violations(),
                 fast_sent: core.fast_link().map(|f| f.sent),
                 up_cycle,
+                up_symbols,
+                status,
             };
         }
     }
@@ -614,15 +627,30 @@ fn dir_timing(tx: &[(Vec<u32>, Vec<u32>)], ts: &[u64], tr: &[u64]) -> (Vec<u64>,
 /// run's total `user_clk` cycle count is within [`BAND`] of the composed path's (README "Fast path timing").
 #[test]
 fn fast_default_timing_across_links() {
-    for (gn, khz, w, lw) in [
-        (1u32, 250_000u64, Width::W64, 1u32),
+    // every generation the block has (Gen1-4) at every width (x1-x16), the engines really training at each (Gen1, then
+    // Recovery to the target rate with equalization at Gen3+), and a spread of `user_clk` frequencies
+    let mut combos: Vec<(u32, u64, Width, u32)> = Vec::new();
+    for gn in 1..=4u32 {
+        for (lw, w) in [(1u32, Width::W64), (2, Width::W128), (4, Width::W128), (8, Width::W256), (16, Width::W512)] {
+            combos.push((gn, 250_000, w, lw));
+        }
+    }
+    combos.extend([
         (1, 62_500, Width::W64, 1),
-        (2, 250_000, Width::W128, 4),
         (2, 125_000, Width::W64, 2),
-        (3, 250_000, Width::W256, 8),
-        (4, 250_000, Width::W512, 16),
+        (3, 62_500, Width::W128, 4),
+        (3, 500_000, Width::W512, 16),
         (4, 500_000, Width::W512, 8),
-    ] {
+        (4, 125_000, Width::W256, 4),
+        // the rates beyond the block, for forward use
+        (5, 250_000, Width::W64, 1),
+        (5, 250_000, Width::W512, 16),
+        (6, 250_000, Width::W64, 1),
+        (6, 250_000, Width::W512, 16),
+        (7, 250_000, Width::W64, 1),
+        (7, 250_000, Width::W512, 16),
+    ]);
+    for (gn, khz, w, lw) in combos {
         for prog in ["enum_only", "pio_smoke", "dma_e2e"] {
             let mk = || CoreCfg { link_gen: gn, user_clk_khz: khz, ..cfg_for(w, lw) };
             let c = run_prog_cfg(Path::Composed, prog, mk(), false, false);
@@ -681,5 +709,138 @@ fn measure_timing() {
             med(&mut l2),
             l2.iter().max().copied().unwrap_or(0),
         );
+    }
+}
+
+/// What one engine clock carries, measured: a TLP the host queues on an idle link reaches the endpoint's transaction layer
+/// `ceil(wire bytes / lanes) + 1` engine symbol clocks later at every rate with 8b/10b or 128b/130b (Gen1-5), at x1, x4 and x16:
+/// one data byte per lane per clock, the 130-bit block's sync header costing no clock of its own (the engine clocks the 128
+/// data bits; the encoding overhead is in the symbol clock's period, `cfg::symbol_ratio_at`). In flit mode (Gen6, Gen7) a clock
+/// carries one byte of the 256-byte flit, 236 of which are TL bytes, so a TLP takes its bytes x 256/236 plus a fixed part.
+#[test]
+fn engine_clock_carries_one_byte_per_lane() {
+    for g in 1..=7u32 {
+        for lw in [1u32, 4, 16] {
+            let cfg = CoreCfg { link_gen: g, ..cfg_for(Width::W512, lw) };
+            let r = run_prog_cfg(Path::Composed, "pio_smoke", cfg, false, false);
+            let t = &r.trace;
+            let hx: Vec<usize> =
+                t.host_tx.iter().enumerate().filter(|(_, (h, _))| pcievhost::tl::tlp_fields(h).type_ != 0b00100).map(|(i, _)| i).collect();
+            // (clocks, wire bytes) of every TLP queued on an idle link
+            let mut idle: Vec<(i64, u64)> = Vec::new();
+            for (k, &i) in hx.iter().enumerate().take(t.ep_rx_clk.len()) {
+                let prev = if k == 0 { 0 } else { t.ep_rx_clk[k - 1] };
+                if t.host_tx_clk[i] > prev {
+                    idle.push(((t.ep_rx_clk[k] - t.host_tx_clk[i]) as i64, wire(&t.host_tx[i])));
+                }
+            }
+            assert!(idle.len() > 100, "gen{g} x{lw}: {} samples", idle.len());
+            let mut over: Vec<i64> = idle.iter().map(|&(c, w)| c - w.div_ceil(u64::from(lw)) as i64).collect();
+            over.sort_unstable();
+            let med = over[over.len() / 2];
+            println!("CLOCKS gen{g} x{lw}: {} idle-link TLPs, engine clocks - ceil(wire/lanes): min {} med {med} max {}", over.len(), over[0], over[over.len() - 1]);
+            if g <= 5 {
+                assert_eq!(med, 1, "gen{g} x{lw}: one byte per lane per engine clock (+1 clock of pipeline)");
+                assert!(over[over.len() - 1] <= 12, "gen{g} x{lw}: worst case adds a skip ordered set at most");
+            } else {
+                // flit: the TL bytes ride in 236 of every 256 flit bytes, so the larger TLPs cost more than their column count
+                let (small, big): (Vec<_>, Vec<_>) = idle.iter().partition(|&&(_, w)| w < 64);
+                let mean = |v: &[&(i64, u64)]| v.iter().map(|&&(c, w)| (c - w.div_ceil(u64::from(lw)) as i64) as f64).sum::<f64>() / v.len().max(1) as f64;
+                let big: Vec<_> = big.into_iter().filter(|&&(_, w)| w >= 200).collect();
+                println!("CLOCKS gen{g} x{lw}: flit mode, extra clocks per TLP: {:.1} (< 64 wire bytes, {}), {:.1} (>= 200 wire bytes, {})", mean(&small), small.len(), mean(&big), big.len());
+                assert!((0..=40).contains(&med), "gen{g} x{lw}: flit-mode serialization within the flit overhead, got {med}");
+            }
+        }
+    }
+}
+
+/// The `cfg_ltssm_state` codes of a status log, in order of appearance, without repeats.
+fn ltssm_seq(r: &RunResult) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    for s in &r.status {
+        if v.last() != Some(&s.2) {
+            v.push(s.2);
+        }
+    }
+    v
+}
+
+/// `cfg_ltssm_state`, `cfg_negotiated_width` and `cfg_current_speed` are the model's LTSSM state, live: through Detect, Polling,
+/// Configuration, Recovery (with the equalization phases at Gen3+) to L0, with the speed code rising at Recovery.Speed and the
+/// width code as configured once the link is up; at every width and generation.
+#[test]
+fn cfg_status_follows_training() {
+    for (g, lw, want_speed) in [(1u32, 1u32, 0u8), (2, 4, 1), (3, 4, 2), (4, 16, 3), (3, 1, 2)] {
+        let r = run_prog_cfg(Path::Composed, "enum_only", CoreCfg { link_gen: g, ..cfg_for(Width::W512, lw) }, false, false);
+        assert!(r.pass, "gen{g} x{lw}");
+        let seq = ltssm_seq(&r);
+        // the states appear in LTSSM order (Lanenum.Wait 08 comes before Lanenum.Accept 07 in this engine)
+        let mut want: Vec<u8> = vec![0x00, 0x02, 0x04, 0x05, 0x08, 0x07, 0x09, 0x0a];
+        if g >= 2 {
+            // (Recovery.Speed, 0x0c, is entered and left within one engine clock when no equalization follows, and the status
+            // is sampled once per `user_clk`: it is not required to be seen)
+            want.extend([0x0b, 0x0d]);
+        }
+        if g >= 3 {
+            want.extend([0x28, 0x29, 0x2a, 0x2b]);
+        }
+        if g >= 2 {
+            want.push(0x0e);
+        }
+        want.push(0x10);
+        let mut it = seq.iter();
+        for w in &want {
+            assert!(it.any(|s| s == w), "gen{g} x{lw}: state {w:#04x} missing or out of order in {seq:02x?}");
+        }
+        assert_eq!(seq.last(), Some(&0x10), "gen{g} x{lw}: ends in L0");
+        let last = r.status.last().unwrap();
+        assert_eq!((last.3, last.4), (lw.trailing_zeros() as u8, want_speed), "gen{g} x{lw}: width and speed code at L0");
+        // the speed code is 0 (2.5 GT/s) while the link trains and only rises at Recovery.Speed (0x0c) or, at Gen2, in Recovery
+        assert!(r.status.iter().take_while(|s| s.2 < 0x0b).all(|s| s.4 == 0), "gen{g} x{lw}: speed before Recovery");
+        // the rates change when the LTSSM says so: every status entry in L0 has the final speed
+        assert!(r.status.iter().filter(|s| s.2 == 0x10).all(|s| s.4 == want_speed), "gen{g} x{lw}: speed in L0");
+        println!("STATUS gen{g} x{lw}: {seq:02x?}, up at cycle {}, speed code {want_speed}, width code {}", r.up_cycle, lw.trailing_zeros());
+    }
+}
+
+/// A retrain: the link runs at 2.5 GT/s (the root complex is capped at Gen1), then the `retrain` host program changes it to
+/// Gen3 while the core is running. The status ports leave L0 for Recovery and the equalization phases, `cfg_current_speed` goes
+/// 00 -> 10, the symbol clocks per `user_clk` follow, and traffic is checked on both sides of it.
+#[test]
+fn cfg_status_follows_a_retrain() {
+    pcie4_carc::host::set_retrain_to(3);
+    let cfg = CoreCfg { link_gen: 3, rc_link_gen: 1, ..cfg_for(Width::W512, 4) };
+    let r = run_prog_cfg(Path::Composed, "retrain", cfg, false, false);
+    assert!(r.pass, "{:#?}", verdict_lines(&r));
+    let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
+    assert!(l0.len() >= 2, "L0 is left and re-entered: {:x?}", r.status);
+    assert_eq!((l0[0].4, l0.last().unwrap().4), (0, 2), "speed code in L0 before and after");
+    let first_l0 = r.status.iter().position(|s| s.2 == 0x10).unwrap();
+    let after: Vec<u8> = r.status[first_l0..].iter().map(|s| s.2).collect();
+    for w in [0x0bu8, 0x0d, 0x28, 0x29, 0x2a, 0x2b, 0x0e, 0x10] {
+        assert!(after.contains(&w), "retrain state {w:#04x} missing from {after:02x?}");
+    }
+    assert!(r.status[first_l0..].iter().any(|s| s.2 == 0x28 && s.4 == 2), "the equalization runs at the new rate");
+    println!("RETRAIN status: {:02x?}", r.status);
+    // the same retrain on the fast path is refused (no LTSSM): the program reports it
+    let f = run_prog_cfg(Path::Fast(FastCfg::default()), "retrain", CoreCfg { link_gen: 3, rc_link_gen: 1, ..cfg_for(Width::W512, 4) }, false, false);
+    assert!(!f.pass && f.lines.iter().any(|l| l.contains("needs the composed path")), "{:#?}", f.lines);
+}
+
+/// A root complex capped below the endpoint: the link settles at the lower rate and `cfg_current_speed` shows it, on both
+/// paths (and the other way round: an endpoint capped below the root complex).
+#[test]
+fn gen_mismatch_settles_at_the_lower_rate() {
+    for (ep, rc, want) in [(4u32, 3u32, 2u8), (3, 1, 0), (4, 2, 1), (2, 4, 1), (1, 3, 0), (3, 3, 2), (4, 4, 3)] {
+        for path in [Path::Composed, Path::Fast(FastCfg::default())] {
+            let fast = matches!(path, Path::Fast(_));
+            let cfg = CoreCfg { link_gen: ep, rc_link_gen: rc, ..cfg_for(Width::W128, 4) };
+            let r = run_prog_cfg(path, "pio_smoke", cfg, false, false);
+            assert!(r.pass, "ep gen{ep} rc gen{rc}: {:#?}", verdict_lines(&r));
+            let l0: Vec<_> = r.status.iter().filter(|s| s.2 == 0x10).collect();
+            assert!(!l0.is_empty() && l0.iter().all(|s| s.4 == want), "ep gen{ep} rc gen{rc} fast={fast}: speed in L0 is {want}: {:x?}", r.status);
+            assert!(r.status.iter().all(|s| s.4 <= want), "ep gen{ep} rc gen{rc} fast={fast}: never above the lower rate: {:x?}", r.status);
+            println!("MISMATCH ep gen{ep} rc gen{rc} fast={fast}: cfg_current_speed {want}, link up at cycle {}, {} cycles", r.up_cycle, r.cycles);
+        }
     }
 }

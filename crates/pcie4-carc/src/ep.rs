@@ -91,6 +91,16 @@ pub struct EpMail {
     pub cfg_cpl: VecDeque<TlTlp>,
     /// Differential harness: every TLP the endpoint transmitted (header, payload), when `Some`.
     pub trace_tx: Option<Vec<(Vec<u32>, Vec<u32>)>>,
+    /// The engine symbol clock the core is at (shared with the core; the engines run inside it).
+    pub clk: Option<Rc<Cell<u64>>>,
+    /// Differential harness: the engine symbol clock at which the transaction layer received each TLP (`trace_ep_rx` order).
+    pub trace_rx_clk: Option<Vec<u64>>,
+    /// The endpoint engine's LTSSM window (composed path; set when the engine starts).
+    pub obs: Option<Rc<pcievhost::ltssm::LtssmObs>>,
+    /// A rate change the core asks the endpoint to run (TS data-rate identifier; `Core::request_rate_change`).
+    pub rate_req: Option<i32>,
+    /// Rate changes the endpoint has completed.
+    pub rate_changes: u64,
 }
 
 /// Data credits (16-byte units) of a TLP with `dws` payload DWs.
@@ -98,9 +108,42 @@ pub fn data_credits(dws: usize) -> u32 {
     dws.div_ceil(4) as u32
 }
 
+/// Bring the link of `e` (one end, `host` the root complex) up to generation `speed` (1..=7) through the real LTSSM path, as the
+/// `pcievhost-scenarios` `uc_gen*` programs do:
+///
+/// * Gen1: `init_link_gen` at 2.5 GT/s (Detect, Polling, Configuration, L0);
+/// * Gen2: that, then `ltssm_change_rate` (L0 -> Recovery -> L0 at 5 GT/s; 8b/10b stays);
+/// * Gen3 and up: `CONFIG_DATA_RATE_GENn` and `init_link_gen` at the target rate, which trains at Gen1 and diverts once
+///   through Recovery: speed change, Recovery.Equalization phases 0..3 and the switch to 128b/130b (flit mode at Gen6+).
+///
+/// The skip-ordered-set interval is 20000 symbol times at Gen3+ on the root complex, as `uc_gen3`/`uc_gen4` configure it.
+///
+/// `own` is this end's speed capability and `settled` the lower of the two ends' (`CoreCfg::negotiated_gen`), which is where
+/// the link settles. When both ends reach Gen3 the engines negotiate it themselves (each advertises its own rate in the TS data-rate
+/// symbol and commits the minimum in Recovery). Below Gen3 the engine's `init_link_gen` has no speed change to hand a
+/// higher-capable end over to (it would wait in Recovery for a partner that never comes), so both ends train as `settled`.
+pub async fn train_link(e: &mut Engine, link_width: u32, own: u32, settled: u32, host: bool) {
+    let speed = if settled >= 3 { own } else { settled };
+    let (config, ts) = crate::cfg::rate_ids(speed);
+    let w = link_width as i32;
+    if speed >= 3 {
+        if host {
+            e.configure_pcie(CONFIG_ENABLE_SKIPS as i32, 20000);
+        }
+        e.configure_pcie(config, 0);
+        e.init_link_gen(w, ts).await;
+    } else {
+        e.init_link_gen(w, TS_DATA_RATE_GEN1 as i32).await;
+        if speed == 2 {
+            e.ltssm_change_rate(ts).await;
+        }
+    }
+}
+
 /// The endpoint program: bring the link up, then service the mailbox each engine clock.
 pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
     let mut e = Engine::new(port.clone());
+    mail.borrow_mut().obs = Some(e.ltssm_x.obs.clone());
     e.initialise_pcie(Some(Box::new(|_, _| {})));
     let m = mail.clone();
     e.register_tl_callback(Box::new(move |t: TlTlp| {
@@ -109,6 +152,10 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
         if classify(f.fmt, f.type_) == Some(TlpClass::NonPosted) {
             mb.np_delivered.0 = mb.np_delivered.0.wrapping_add(1);
             mb.np_delivered.1 = mb.np_delivered.1.wrapping_add(data_credits(t.payload.len()));
+        }
+        let now = mb.clk.as_ref().map_or(0, |c| c.get());
+        if let Some(v) = mb.trace_rx_clk.as_mut() {
+            v.push(now);
         }
         mb.rx.push_back(t);
     }));
@@ -126,7 +173,7 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
             break;
         }
     }
-    e.init_link_gen(cfg.link_width as i32, TS_DATA_RATE_GEN1 as i32).await;
+    train_link(&mut e, cfg.link_width, cfg.link_gen, cfg.negotiated_gen(), false).await;
     e.init_fc().await;
     // the engine counts received credits from 0; every NP credit it received that the TL callback did not deliver was a
     // Type-0 configuration request it serviced itself: those are returned here, the rest when the RTL takes the TLP
@@ -138,6 +185,11 @@ pub async fn endpoint(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) {
             return;
         }
         service(&mut e, &mail, &mut cfg_returned, &cfg);
+        let req = mail.borrow_mut().rate_req.take();
+        if let Some(rate) = req {
+            e.ltssm_change_rate(rate).await;
+            mail.borrow_mut().rate_changes += 1;
+        }
         let next = mail.borrow_mut().tx.pop_front();
         if let Some(t) = next {
             if let Some(tr) = mail.borrow_mut().trace_tx.as_mut() {

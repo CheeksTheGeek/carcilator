@@ -53,16 +53,18 @@ cycles per direction) made a polled read cost 48 cycles instead of ~2, so `pio_s
 * latency: `LATENCY_SYMBOLS / symbols-per-user_clk` = 1 engine symbol clock (0.25 `user_clk` at Gen3/250 MHz); delivered in the
   cycle the last byte arrives, so a small TLP at Gen3 x16 is delivered the cycle it is sent and a round trip costs ~2 cycles as on
   the composed path; credit returns come `ceil(latency)` cycles later;
-* link-up: the engines' training takes `1088 + 110 / lanes` symbol clocks from `sys_reset` release (measured x1 1198, x2 1143, x4 1111,
-  x8 1102, x16 1095 over Gen1-4 and 62.5-500 MHz), so `round((1088 + 110/lanes) / symbols-per-user_clk) - 5` cycles (5 = the
-  reset sequence and the core's counter);
+* link-up (`FastCfg::default_link_up`), from the composed path's measured training (`explore`d at x1-x16, 62.5-500 MHz, Gen1-7):
+  Gen1: `1088 + 110/lanes` symbol clocks from `sys_reset` release (x1 1188, x2 1128, x4 1098, x8/x16 1083 at 250 MHz); Gen2 and
+  up: 1384 symbol clocks at the Gen1 rate to Recovery.Speed (every width), then `base + 110/lanes` at the target rate with base 128
+  at Gen2 and 660 at Gen3-7 (Gen3 x1 768, x16 665 symbol clocks; Gen2 x1 240, x16 136); each part divided by its own
+  symbols-per-`user_clk`, less 5 cycles (the reset sequence and the core's counter);
 * both paths run `END_DRAIN` = 512 `user_clk` after the host program ended (the composed path needs it to deliver the last TLPs;
   the fast path keeps the same minimum so a run ends alike on both).
 
 Result (total `user_clk` cycles, fast/composed): `tests/diff_paths.rs` prints `CYCLES ...` for every differential run and
 asserts [0.9, 1.1] (default timing only; the tight-credit/slow-link test changes the timing on purpose), and
-`fast_default_timing_across_links` asserts the same for Gen1-4, 62.5-500 MHz, x1-x16 (`enum_only`, `pio_smoke`, `dma_e2e`).
-Observed range 0.96-1.07. Not modelled (composed neither exposes them as latency): replay, ACK/NAK and UpdateFC DLLP timing.
+`fast_default_timing_across_links` asserts the same for Gen1-4 at every width x1-x16 with the engines really training at each
+(and Gen5-7 at x1 and x16), 62.5-500 MHz (`enum_only`, `pio_smoke`, `dma_e2e`). Observed range 0.946-1.039. Not modelled (composed neither exposes them as latency): replay, ACK/NAK and UpdateFC DLLP timing.
 
 D2 gate: `tests/diff_paths.rs` runs `pio_smoke`, `dma_e2e`, `rq_echo`, `enum_only` on both paths against the same Rust RTL
 model (`rtl/pcie4_ref_ep`'s register map and DMA) and requires identical TLP sequences per direction (host sent, delivered to
@@ -117,12 +119,61 @@ in reset until the client's first config/BAR access, so the realize-time traffic
 * End to end: `tools/guest/run_rtl_drv_test.sh [widths]` (guest driver `carc_ref_drv`, module parameters via `DRV_ARGS`:
   `msix=1`, `intx=1`, `flr=1`, `ext=1`, `big_kib=1024`, `dma_timeout_s`); `tools/guest/run_rtl_drv_matrix.sh` runs every mode.
 
+## Link training and speed
+
+Both engines train through the real LTSSM, to the speed and width of the configuration (`PL_LINK_CAP_MAX_LINK_SPEED` =
+`LINK_GEN` 1..7: 2.5, 5, 8, 16 GT/s of the block, and 32, 64, 128 GT/s accepted for forward use; `PL_LINK_CAP_MAX_LINK_WIDTH` =
+`LINK_WIDTH`: that many lanes carry the symbols), as the `pcievhost-scenarios` `uc_gen*` programs do (`ep::train_link`):
+
+| target | sequence on both engines |
+|---|---|
+| Gen1 | `init_link_gen` at 2.5 GT/s: Detect, Polling, Configuration, L0 |
+| Gen2 | that, then `ltssm_change_rate`: L0 -> Recovery -> L0 at 5 GT/s (8b/10b stays) |
+| Gen3..Gen7 | `CONFIG_DATA_RATE_GENn` + `init_link_gen` at the target: Gen1 training, then one pass through Recovery: speed change, Recovery.Equalization phases 0..3, the switch to 128b/130b (flit mode, PAM4 FEC at Gen6/7); skip ordered sets every 20000 symbol times on the root complex |
+
+**Symbol clocks per `user_clk`.** Measured (`tests/diff_paths.rs::engine_clock_carries_one_byte_per_lane`: a TLP queued on an idle
+link reaches the other engine's TL `ceil(wire bytes / lanes) + 1` engine clocks later at x1, x4 and x16 for every rate Gen1-5):
+**one engine clock moves one data byte on every lane at every rate.** At 8b/10b that byte is one 10-bit symbol; at 128b/130b the
+16-byte block's 2-bit sync header costs no clock of its own (the engine clocks the 128 data bits; the 130/128 overhead is in
+the *period* of the symbol clock); in flit mode (Gen6/7) a clock moves one byte of the 256-byte flit, 236 of whose bytes are TL
+bytes (measured: a 292-byte TLP costs 24 clocks over its columns at x1, a 24-byte one 13). So
+
+`symbol clocks per user_clk = GT/s x 1e9 x enc / 8 / (user_clk_khz x 1e3)`, enc = 8/10 at Gen1-2, 128/130 at Gen3-5, 1 at Gen6-7
+
+(`cfg::symbol_ratio_at`; at 250 MHz: Gen1 1, Gen2 2, Gen3 3.938, Gen4 7.877, Gen5 15.75, Gen6 32, Gen7 64). The core uses the
+ratio of the rate the link runs at now: Gen1 while it trains, the target's from Recovery.Speed on, so a run at Gen3 spends its
+Detect..Recovery part at 1 symbol clock per `user_clk` (250 MHz) and the rest at 3.94. Training takes longer in `user_clk`
+cycles than when the whole link ran at the configured ratio: Gen3 x1 at 250 MHz is up after 1579 cycles (it was 304), Gen4
+x16 after 1469 (was 143).
+
+**`cfg_current_speed`, `cfg_negotiated_width`, `cfg_ltssm_state`** report the endpoint engine's LTSSM live (`pcievhost`'s
+`LtssmObs`, written by the engine at every sub-state, read by the core each `user_clk`): the PG213 section 5.3 encodings
+00 Detect.Quiet, 01 Detect.Active, 02 Polling.Active, 03 Polling.Compliance, 04 Polling.Configuration, 05..0A Configuration.*,
+0B Recovery.RcvrLock, 0C Recovery.Speed, 0D Recovery.RcvrCfg, 0E Recovery.Idle, 10 L0, 17/18 L1, 20 Disabled, 21..23 Loopback,
+27 Hot_Reset, 28..2B Recovery.Equalization phases 0..3. A sub-state shorter than one `user_clk` is not seen (Recovery.Speed
+without an equalization after it, Detect.Active). The speed is 00/01/10/11 for 2.5/5/8/16 GT/s and saturates at 11 for the
+32/64/128 GT/s of the forward-use rates (the port is 2 bits); it changes at Recovery.Speed, before the equalization phases,
+which run at the new rate. The width is the lane count once the link has reached L0 (x1 code before). The fast path has no
+LTSSM: 00 in reset, 02 from `sys_reset` release until the modelled link-up, then 10 with the settled speed and width.
+
+**A retrain** runs from a host program: `Host::change_rate(gen)` (the `retrain` program, `+PCIE4_RETRAIN_TO=<gen>`) makes both
+engines run L0 -> Recovery -> L0 at the new rate (`ltssm_change_rate`), `Core::request_rate_change` does the same from a
+harness; the status ports leave L0, pass Recovery and the equalization phases and come back with the new speed, and the symbol
+ratio follows (composed path only). The link stays "up" (`user_lnk_up`) through it; the engines do not serve the application
+while they retrain, so it must be idle.
+
+**Mismatched capabilities.** `CoreCfg::rc_link_gen` (`RC_LINK_GEN`, `+PCIE4_RC_GEN=<gen>`, 0 = the endpoint's) caps the root
+complex; the link settles at the lower of the two (`CoreCfg::negotiated_gen`) and `cfg_current_speed`, the symbol ratio, the
+Link Status register and the fast path's timing all use it. When both ends reach Gen3+ the engines negotiate it themselves (the
+TS data-rate symbols and the minimum in Recovery); when one end is capped below Gen3 both train as the lower rate, because the
+engine's `init_link_gen` has no way to hand a higher-capable end over to a partner that never enters Recovery.
+
 ## Behaviour notes
 
 * TL3: symbol clocks per `user_clk` = per-lane symbol rate (GT/s x encoding / 8) / `user_clk` (Gen3 x16 at 250 MHz: 3.94),
   so lanes x symbols per cycle equals the hard block's link bytes per cycle. The design doc's example ratio (1 for Gen3
-  x16/512) is the ratio of link to AXI throughput, not engine clocks per `user_clk`. The engines always train at 2.5 GT/s
-  internally (8b/10b framing); only the clock ratio and `cfg_current_speed` follow the configured speed.
+  x16/512) is the ratio of link to AXI throughput, not engine clocks per `user_clk`. See "Link training and speed" below
+  for how the engines reach the configured speed and for the per-rate formula.
 * Endpoint Type-0 configuration requests are serviced by the engine; their NP credits are returned from the engine's received
   count minus what the TL callback delivered. Everything else returns credits when the RTL takes the TLP's last beat.
 * Requests that hit no enabled BAR: Unsupported Request completion (non-posted) or dropped (posted). Received messages are
@@ -151,6 +202,11 @@ in reset until the client's first config/BAR access, so the realize-time traffic
   bytes, 8-aligned). Also `PF0_INTERRUPT_PIN` (`INTA`..) and `pf0_dsn_cap_enable`.
 * FLR: the application must pulse `cfg_flr_done` or the reset never ends (as on the block). Interrupts queued at the start of an FLR
   are dropped; completions still due after it reach the application as invalid-tag RC completions.
-* `sys_reset` assertion after link-up is not modelled (no re-training).
+* `sys_reset` assertion after link-up is not modelled (no re-training). Speed changes are requested by the application
+  (`Host::change_rate`), not by the endpoint or by Link Control 2 writes; only upward changes were exercised (the engine's Recovery
+  does not switch 128b/130b back off for a rate below Gen3). Recovery.Equalization carries payload without computing
+  coefficients (engine behaviour). The engine negotiates only the lane count its `Params::link_width` gives it (the Configuration
+  state's width ladder is fixed at x1 in the model): `cfg_negotiated_width` is the configured width, there is no downtraining.
+  The PCI Express capability's Link Status current speed is seeded with the settled speed and is not updated by a retrain.
 * Fast path: the host program runs in user_clk ticks (one tick = the TL3 symbol-clock count in its engine-clock timeouts), no
   lane-level effects (replay, NAK, DLLP timing, ordering relaxations) exist there; TLPs are strict FIFO per direction.

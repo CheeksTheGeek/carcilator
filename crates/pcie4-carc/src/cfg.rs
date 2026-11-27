@@ -26,8 +26,12 @@ pub struct CoreCfg {
     pub rq_align: Alignment,
     /// Lanes: 1, 2, 4, 8 or 16 (`PL_LINK_CAP_MAX_LINK_WIDTH`).
     pub link_width: u32,
-    /// 1..=4: 2.5, 5.0, 8.0, 16.0 GT/s (`PL_LINK_CAP_MAX_LINK_SPEED`).
+    /// 1..=7: 2.5, 5.0, 8.0, 16.0, 32.0, 64.0, 128.0 GT/s (`PL_LINK_CAP_MAX_LINK_SPEED`; the `pcie4_uscale_plus` block has
+    /// 1..=4, the rest is for forward use). The endpoint's capability: both engines train up to it.
     pub link_gen: u32,
+    /// The root complex's own speed capability, 1..=7, or 0 = the same as `link_gen` (`+PCIE4_RC_GEN`, `RC_LINK_GEN`). The link
+    /// settles at the lower of the two.
+    pub rc_link_gen: u32,
     /// `user_clk` in kHz (`axisten_freq` MHz x 1000).
     pub user_clk_khz: u64,
     /// `axisten_if_enable_client_tag`.
@@ -82,6 +86,7 @@ impl Default for CoreCfg {
             rq_align: Alignment::DwordAligned,
             link_width: 1,
             link_gen: 3,
+            rc_link_gen: 0,
             user_clk_khz: 250_000,
             client_tag: false,
             vendor_id: 0x10ee,
@@ -108,6 +113,65 @@ impl Default for CoreCfg {
     }
 }
 
+/// Line rate of generation `g` in MT/s (1..=7: 2.5, 5, 8, 16, 32, 64, 128 GT/s).
+pub fn gt_mt(g: u32) -> u128 {
+    match g {
+        1 => 2500,
+        2 => 5000,
+        3 => 8000,
+        4 => 16000,
+        5 => 32000,
+        6 => 64000,
+        _ => 128000,
+    }
+}
+
+/// Physical-layer coding of a generation: the efficiency `(num, den)` of data bits on the wire, which is what turns the line
+/// rate into engine symbol clocks (see [`symbol_ratio_at`]).
+///
+/// * Gen1, Gen2: 8b/10b, 8 data bits per 10 line bits (one 10-bit symbol per engine clock and lane).
+/// * Gen3, Gen4, Gen5: 128b/130b, 128 data bits per 130 line bits (a 16-byte block per lane per 130 UI).
+/// * Gen6, Gen7: flit mode (PAM4 FEC, 256-byte flits): every one of the 256 flit bytes (236 TL, 6 DLP, 8 CRC, 6 FEC) is a
+///   symbol the engine clocks, so the ratio is 1; the TL share (236/256) shows up as the engine's own flit packing.
+pub fn encoding(g: u32) -> (u128, u128) {
+    match g {
+        1 | 2 => (8, 10),
+        3..=5 => (128, 130),
+        _ => (1, 1),
+    }
+}
+
+/// TL3: engine symbol clocks per `user_clk` at generation `g` as the fraction `num / den`. One engine clock moves one data
+/// byte (8 data bits, `encoding` accounts for the line overhead) on every lane, measured in `tests/diff_paths.rs`
+/// (`engine_clock_carries_one_byte_per_lane`), so
+///
+/// `symbol clocks per user_clk = GT/s x 1e9 x enc / 8 / (user_clk_khz x 1e3)`
+///
+/// and lanes x symbol clocks per `user_clk` is the link's data bytes per `user_clk`.
+pub fn symbol_ratio_at(g: u32, user_clk_khz: u64) -> (u128, u128) {
+    let (enc_num, enc_den) = encoding(g);
+    (gt_mt(g) * 1000 * enc_num, enc_den * 8 * u128::from(user_clk_khz))
+}
+
+/// `CONFIG_DATA_RATE_GENn` and the TS data-rate identifier of generation `g` (1..=7).
+pub fn rate_ids(g: u32) -> (i32, i32) {
+    use pcievhost::consts::*;
+    match g {
+        1 => (CONFIG_DATA_RATE_GEN1 as i32, TS_DATA_RATE_GEN1 as i32),
+        2 => (CONFIG_DATA_RATE_GEN2 as i32, TS_DATA_RATE_GEN2 as i32),
+        3 => (CONFIG_DATA_RATE_GEN3 as i32, TS_DATA_RATE_GEN3 as i32),
+        4 => (CONFIG_DATA_RATE_GEN4 as i32, TS_DATA_RATE_GEN4 as i32),
+        5 => (CONFIG_DATA_RATE_GEN5 as i32, TS_DATA_RATE_GEN5 as i32),
+        6 => (CONFIG_DATA_RATE_GEN6 as i32, TS_DATA_RATE_GEN6 as i32),
+        _ => (CONFIG_DATA_RATE_GEN7 as i32, TS_DATA_RATE_GEN7 as i32),
+    }
+}
+
+/// The generation (1..=7) of a TS data-rate identifier.
+pub fn gen_of_ts_rate(ts_rate: i32) -> u32 {
+    pcievhost::ltssm_rate::ts_rate_to_gen(ts_rate) as u32
+}
+
 /// Parameter names of the `Pcie4Core` foreign module (emitted by `tools/pcie4/gen_shell.py`).
 pub mod param {
     pub const AXI_WIDTH: &str = "AXI_WIDTH";
@@ -116,6 +180,7 @@ pub mod param {
     pub const STRADDLE: &str = "STRADDLE";
     pub const LINK_WIDTH: &str = "LINK_WIDTH";
     pub const LINK_GEN: &str = "LINK_GEN";
+    pub const RC_LINK_GEN: &str = "RC_LINK_GEN";
     pub const USER_CLK_KHZ: &str = "USER_CLK_KHZ";
     pub const CLIENT_TAG: &str = "CLIENT_TAG";
     pub const VENDOR_ID: &str = "VENDOR_ID";
@@ -171,6 +236,7 @@ impl CoreCfg {
             rq_align: al(param::RQ_ALIGN_ADDR),
             link_width: g(param::LINK_WIDTH, i64::from(d.link_width)) as u32,
             link_gen: g(param::LINK_GEN, i64::from(d.link_gen)) as u32,
+            rc_link_gen: g(param::RC_LINK_GEN, 0) as u32,
             user_clk_khz: g(param::USER_CLK_KHZ, d.user_clk_khz as i64) as u64,
             client_tag: g(param::CLIENT_TAG, 0) != 0,
             vendor_id: g(param::VENDOR_ID, i64::from(d.vendor_id)) as u16,
@@ -203,8 +269,11 @@ impl CoreCfg {
         if ![1, 2, 4, 8, 16].contains(&self.link_width) {
             return e(format!("LINK_WIDTH {} is not 1/2/4/8/16", self.link_width));
         }
-        if !(1..=4).contains(&self.link_gen) {
-            return e(format!("LINK_GEN {} is not 1..4", self.link_gen));
+        if !(1..=7).contains(&self.link_gen) {
+            return e(format!("LINK_GEN {} is not 1..7", self.link_gen));
+        }
+        if self.rc_link_gen > 7 {
+            return e(format!("RC_LINK_GEN {} is not 0..7", self.rc_link_gen));
         }
         if self.user_clk_khz == 0 {
             return e("USER_CLK_KHZ is 0".into());
@@ -276,19 +345,20 @@ impl CoreCfg {
         Ok(())
     }
 
-    /// TL3: engine symbol clocks per `user_clk` as the fraction `num / den`. One engine clock moves one symbol (byte) on
-    /// every lane, so the per-lane symbol rate (GT/s x encoding efficiency / 8) divided by `user_clk` gives the hard block's
-    /// throughput (lanes x symbols x user_clk = link bytes/s). The engines train at 2.5 GT/s internally (see README); only the
-    /// rate here follows the configured speed.
+    /// TL3: engine symbol clocks per `user_clk` at the configured (maximum) speed, as the fraction `num / den`
+    /// ([`symbol_ratio_at`]).
     pub fn symbol_ratio(&self) -> (u128, u128) {
-        // symbols/s per lane = gt_mt * 1e6 * enc_num / (enc_den * 8); per user_clk: divide by user_clk_khz * 1e3
-        let (gt_mt, enc_num, enc_den): (u128, u128, u128) = match self.link_gen {
-            1 => (2500, 8, 10),
-            2 => (5000, 8, 10),
-            3 => (8000, 128, 130),
-            _ => (16000, 128, 130),
-        };
-        (gt_mt * 1000 * enc_num, enc_den * 8 * u128::from(self.user_clk_khz))
+        symbol_ratio_at(self.link_gen, self.user_clk_khz)
+    }
+
+    /// The speed the root complex end trains up to.
+    pub fn rc_gen(&self) -> u32 {
+        if self.rc_link_gen == 0 { self.link_gen } else { self.rc_link_gen }
+    }
+
+    /// The speed the link settles at: the lower of the two ends' capabilities.
+    pub fn negotiated_gen(&self) -> u32 {
+        self.link_gen.min(self.rc_gen())
     }
 
     /// The AXI configuration of interface `i` (alignment pair, straddle).
@@ -329,6 +399,29 @@ mod tests {
         let (n, d) = c.symbol_ratio();
         assert_eq!(n % d, 0);
         assert_eq!(n / d, 4);
+    }
+
+    #[test]
+    fn symbol_clocks_per_user_clk_follow_the_encoding() {
+        // symbol clocks per user_clk x 1000 at 250 MHz: GT/s x enc / 8 / 0.25 GHz
+        let at = |g: u32| {
+            let (n, d) = symbol_ratio_at(g, 250_000);
+            n * 1000 / d
+        };
+        assert_eq!(at(1), 1000, "2.5 GT/s 8b/10b: 250 Msymbols/s per lane = 1 per user_clk");
+        assert_eq!(at(2), 2000, "5 GT/s 8b/10b");
+        assert_eq!(at(3), 3938, "8 GT/s 128b/130b: 8 x 128/130 / 8 / 0.25");
+        assert_eq!(at(4), 7876, "16 GT/s 128b/130b");
+        assert_eq!(at(5), 15753, "32 GT/s 128b/130b");
+        assert_eq!(at(6), 32000, "64 GT/s flit: every flit byte is a symbol");
+        assert_eq!(at(7), 64000, "128 GT/s flit");
+        // exact fractions: 128/130 = 64/65
+        let (n, d) = symbol_ratio_at(3, 250_000);
+        assert_eq!((n * 65 * 4) % (d * 64 * 4), 0);
+        assert_eq!(CoreCfg { link_gen: 4, rc_link_gen: 3, ..Default::default() }.negotiated_gen(), 3);
+        assert_eq!(CoreCfg { link_gen: 2, rc_link_gen: 0, ..Default::default() }.negotiated_gen(), 2);
+        assert!(CoreCfg { link_gen: 8, ..Default::default() }.validate().is_err());
+        assert!(CoreCfg { link_gen: 7, rc_link_gen: 8, ..Default::default() }.validate().is_err());
     }
 
     #[test]

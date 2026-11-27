@@ -6,9 +6,10 @@
 #   hold-link   +PCIE4_VFIO_HOLD_LINK: QEMU's realize-time traffic arrives while the link is down (config reads deferred)
 #   qemu-late   QEMU starts 15 s after the simulation has bound its socket, linked up, enumerated and gone idle
 #   msix        MSI-X: four vectors, each run raises another (table programmed by the RC, eventfds per vector); plus a masked-vector
-#               check: the guest masks vector 0 (IRQ_DISABLE_UNLAZY + disable_irq), a DMA raises it, PBA bit 0 reads 1 and no interrupt
-#               arrives, the unmask delivers it and the bit clears (the table and PBA the guest sees are QEMU's emulation; the
-#               endpoint's own PBA is checked by the msix_pba host program and the testbench)
+#               check: the guest masks vector 0 (IRQ_DISABLE_UNLAZY + disable_irq; the table control reads back masked), a DMA raises
+#               it, no interrupt arrives while it is masked, the unmask delivers it (QEMU's pending bit: the PBA read at the PBA
+#               offset reaches the endpoint, not QEMU, and the endpoint's table is the root complex's, so it is not what is
+#               checked; the endpoint's own PBA is checked by the msix_pba host program and the testbench)
 #   intx        legacy INTA: Assert/Deassert_INTx messages <-> the INTx eventfd, level re-raised after unmask; plus INTx Disable: with
 #               the Command register's Interrupt Disable bit set the asserted line does not interrupt, clearing it delivers it. This
 #               mode additionally REQUIRES the core's "PCIE4: INTx Disable gated N line change(s)" line (N >= 1): QEMU gates its

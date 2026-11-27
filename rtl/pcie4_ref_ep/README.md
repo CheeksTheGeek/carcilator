@@ -93,10 +93,12 @@ over the vectors delivers every pending vector that is unmasked (per-vector mask
 `cfg_interrupt_msix_mask[0]`, enable `cfg_interrupt_msix_enable[0]`) with `cfg_interrupt_msix_int` and the entry's address / data, and
 clears the bit when `cfg_interrupt_msi_sent` answers (the shell core answers MSI and MSI-X on the same port); on `fail` the message is
 retried up to 16 times. Unmasking (a BAR0 write of the entry's control dword) therefore delivers a pending message. Behind QEMU the
-guest's table and PBA are QEMU's own (the guest never reaches the endpoint's; `tools/guest/carc_ref_drv.c` checks QEMU's behaviour);
-the vfio-user bridge's root complex writes the table the endpoint uses (`host::MSIX_ADDR`, `MSIX_DATA | vector`). The endpoint's own
-PBA is checked by the `msix_pba` host program (`tools/pcie4/run_all.sh`, the table written through BAR0 by the root complex) and by the
-testbench.
+guest's table is QEMU's own (accesses to the table range of BAR0 never reach the endpoint); QEMU keeps its own PBA region disabled
+for this device, so a guest read at the PBA offset does reach the endpoint's PBA, which stays 0 there: the endpoint's table is
+programmed by the vfio-user bridge's root complex (`host::MSIX_ADDR`, `MSIX_DATA | vector`), not by the guest, and is never masked
+(`tools/guest/carc_ref_drv.c` therefore checks QEMU's masked-vector behaviour: no interrupt while the guest has the vector masked,
+delivery on unmask). The endpoint's own PBA is checked by the `msix_pba` host program (`tools/pcie4/run_all.sh`, the table written
+through BAR0 by the root complex) and by the testbench.
 
 ### Function-level reset
 

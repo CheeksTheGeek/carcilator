@@ -5,7 +5,7 @@
 // interrupt: MSI (default), MSI-X (msix=1: four vectors, each run raises another) or legacy INTx (intx=1). Optional parts:
 // flr=1 runs the whole test a second time after a function-level reset of the device (pci_reset_function: Device Control
 // bit 15) and checks that the reset cleared the registers; big_kib=N adds DMAs of 32 KiB until N KiB were moved. With msix=1 a
-// vector masked by the guest (disable_irq) keeps its message pending (the PBA bit, read back from BAR0) until it is unmasked; with
+// vector masked by the guest (disable_irq) keeps its message pending (in QEMU) until it is unmasked; with
 // intx=1 the Command register's Interrupt Disable bit keeps the asserted line from interrupting until it is cleared. Prints
 // exactly one result line:
 //   GUEST: PASS (carc_ref_drv: <n> checks, <m> MSIs)
@@ -142,18 +142,21 @@ static int dma_wait_done(struct drv *d)
 }
 
 /*
- * MSI-X PBA: mask vector 0 in the guest, run a DMA that raises it: the endpoint's message reaches the (virtual) MSI-X table,
- * finds the vector masked, and stays pending: PBA bit 0 reads 1 from BAR0 and no interrupt arrives; unmasking delivers it
- * and the bit clears. (Behind QEMU the table and the PBA the guest sees are QEMU's emulation; the endpoint's own PBA is checked by
- * the msix_pba host program and rtl/pcie4_ref_ep/tb.)
+ * MSI-X masked vector: mask vector 0 in the guest (the table the guest writes is QEMU's emulation), run a DMA that raises it:
+ * the endpoint's message reaches QEMU, finds the vector masked and stays pending there; no interrupt may arrive while it is
+ * masked, and unmasking delivers it. The pending bit the guest reads at the PBA offset is NOT QEMU's here (QEMU leaves its PBA
+ * region disabled for this device: the read goes to the endpoint), so it is the endpoint's own PBA, which stays 0: the
+ * endpoint's table is programmed by the simulation's root complex, not by the guest, so for the endpoint the vector is not
+ * masked. The endpoint's own pending bits, mask handling and delivery on unmask are checked by the msix_pba host program and
+ * the testbench of rtl/pcie4_ref_ep, where the table is written through BAR0.
  */
 static int pba_test(struct drv *d)
 {
 	int pos = pci_find_capability(d->pdev, PCI_CAP_ID_MSIX), irq0 = pci_irq_vector(d->pdev, 0);
-	u32 pw, pb;
+	u32 pw, pb, tw, ctl;
 	dma_addr_t bus;
 	u8 *buf = NULL;
-	int ret;
+	int ret, tries;
 
 	if (!pos)
 		FAIL("no MSI-X capability");
@@ -167,23 +170,27 @@ static int pba_test(struct drv *d)
 	/* (a plain disable_irq() is lazy: the mask bit of the table is only written when the vector fires; UNLAZY masks it now) */
 	irq_set_status_flags(irq0, IRQ_DISABLE_UNLAZY);
 	disable_irq(irq0);
+	pci_read_config_dword(d->pdev, pos + PCI_MSIX_TABLE, &tw);
+	ctl = ioread32(d->bar + (tw & ~PCI_MSIX_TABLE_BIR) + 12);
+	if (!(ctl & 1)) {
+		snprintf(reason, sizeof(reason), "MSI-X table control of vector 0 = %#x after the mask, want bit 0 set", ctl);
+		ret = -EIO;
+		goto out;
+	}
 	ret = dma_start(d, 1 | 0 << 8, &buf, &bus);
 	if (ret)
 		goto out;
 	ret = dma_wait_done(d);
 	if (ret)
 		goto out;
-	msleep(500);
-	if (completion_done(&d->done)) {
-		snprintf(reason, sizeof(reason), "MSI-X vector 0 interrupted while masked");
-		ret = -EIO;
-		goto out;
-	}
-	pb = ioread32(d->bar + pw);
-	if (!(pb & 1)) {
-		snprintf(reason, sizeof(reason), "PBA = %#x with vector 0 masked and its message sent, want bit 0 set", pb);
-		ret = -EIO;
-		goto out;
+	/* the message goes through the simulation's link: give it time, then no interrupt may have arrived */
+	for (tries = 0; tries < 40; tries++) {
+		msleep(50);
+		if (completion_done(&d->done)) {
+			snprintf(reason, sizeof(reason), "MSI-X vector 0 interrupted while masked");
+			ret = -EIO;
+			goto out;
+		}
 	}
 	d->checks++;
 	enable_irq(irq0);
@@ -191,12 +198,6 @@ static int pba_test(struct drv *d)
 		snprintf(reason, sizeof(reason), "no MSI-X interrupt after the unmask (PBA %#x)", ioread32(d->bar + pw));
 		ret = -EIO;
 		goto out_unmasked;
-	}
-	msleep(100);
-	pb = ioread32(d->bar + pw);
-	if (pb & 1) {
-		snprintf(reason, sizeof(reason), "PBA = %#x after the pending message was delivered, want bit 0 clear", pb);
-		ret = -EIO;
 	}
 	d->checks++;
 	goto out_unmasked;

@@ -95,11 +95,18 @@ for fn in sorted(os.listdir(fdir)):
 # feature files (rows looked up at two or more lines of the file), so the uses of one row inside a file are told apart.
 srcs = [("device.rs", os.path.join(root, "crates/ddr4/src/device.rs"), True)]
 srcs += [(f"features/{fn}", os.path.join(fdir, fn), False) for fn in sorted(os.listdir(fdir)) if fn.endswith(".rs") and fn != "mod.rs"]
+# The device core reads its hot rows through `self.tm.hot.<accessor>()`; the accessor -> row table is the `hot_rows!` call in timing.rs.
+tsrc = open(os.path.join(root, "crates/ddr4/src/timing.rs")).read()
+hot_map = dict(re.findall(r'(\w+) => "([^"]+)"', tsrc[tsrc.index("hot_rows! {"):]))
+hot_map["jit"] = "tJIT(per)_tot"
 for label, path, all_sites in srcs:
     sites = {}
     for ln, line in enumerate(open(path).read().splitlines(), 1):
         if line.lstrip().startswith("//"):
             continue
+        for acc in re.findall(r"\bhot\.(\w+)\(\)", line):
+            if acc in hot_map and hot_map[acc] in names:
+                sites.setdefault(hot_map[acc], []).append(ln)
         for n in re.findall(r'"([^"\n]+)"', line):
             if n in names and re.search(r"\.(t|t_lat|frac|param|trfc|trefi)\(|max_time\(|tmin\(|tmin_or\(", line):
                 sites.setdefault(n, []).append(ln)

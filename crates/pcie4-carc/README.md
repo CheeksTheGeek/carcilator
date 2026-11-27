@@ -162,6 +162,21 @@ harness; the status ports leave L0, pass Recovery and the equalization phases an
 ratio follows (composed path only). The link stays "up" (`user_lnk_up`) through it; the engines do not serve the application
 while they retrain, so it must be idle.
 
+**Downward speed changes (opt-in).** `CoreCfg::allow_downshift` (`+PCIE4_ALLOW_DOWNSHIFT=1`, `ALLOW_DOWNSHIFT`) makes
+`Host::change_rate` / `Core::request_rate_change` / the `retrain` and `retrain_seq` (`+PCIE4_RETRAIN_SEQ=3,2,4`) programs accept
+a lower target: Recovery.Speed then also leaves 128b/130b for 8b/10b (below Gen3), leaves flit mode (below Gen6) and re-runs the
+TS2 handshake in the new coding so the 8b/10b scrambler resynchronises. Without it a lower target is refused with an error
+(the engine's Recovery only supported upward changes). Rules and what is the model's own definition:
+`docs/design/pcie-downshift.md`.
+
+**Width negotiation (opt-in).** `CoreCfg::negotiate_width` (`+PCIE4_NEGOTIATE_WIDTH=1`) makes the LTSSM's Configuration state
+negotiate the width from the lanes that work at both ends: `rc_link_width` (`+PCIE4_RC_WIDTH=<1|2|4|8|16>`, the root complex's
+own port width, default the endpoint's) and `lane_fail` (`+PCIE4_LANE_FAIL=<hex lane mask>`, the `CONFIG_GEN6_LANE_FAIL` bitmap, a
+failed lane carries nothing in either direction) give the widest of x16/x8/x4/x2/x1 over the lowest contiguous good lanes
+(`CoreCfg::negotiated_width`). The engines' data path then stripes over exactly those lanes (measured: a TLP on an idle x16-
+configured link negotiated to x4 takes ceil(wire bytes / 4) + 1 engine clocks), `cfg_negotiated_width` and the Link Status
+register report it, and the fast path uses the same width. Off, the configured width is the link's. `docs/design/pcie-downshift.md`.
+
 **Mismatched capabilities.** `CoreCfg::rc_link_gen` (`RC_LINK_GEN`, `+PCIE4_RC_GEN=<gen>`, 0 = the endpoint's) caps the root
 complex; the link settles at the lower of the two (`CoreCfg::negotiated_gen`) and `cfg_current_speed`, the symbol ratio, the
 Link Status register and the fast path's timing all use it. When both ends reach Gen3+ the engines negotiate it themselves (the
@@ -203,10 +218,9 @@ engine's `init_link_gen` has no way to hand a higher-capable end over to a partn
 * FLR: the application must pulse `cfg_flr_done` or the reset never ends (as on the block). Interrupts queued at the start of an FLR
   are dropped; completions still due after it reach the application as invalid-tag RC completions.
 * `sys_reset` assertion after link-up is not modelled (no re-training). Speed changes are requested by the application
-  (`Host::change_rate`), not by the endpoint or by Link Control 2 writes; only upward changes were exercised (the engine's Recovery
-  does not switch 128b/130b back off for a rate below Gen3). Recovery.Equalization carries payload without computing
-  coefficients (engine behaviour). The engine negotiates only the lane count its `Params::link_width` gives it (the Configuration
-  state's width ladder is fixed at x1 in the model): `cfg_negotiated_width` is the configured width, there is no downtraining.
-  The PCI Express capability's Link Status current speed is seeded with the settled speed and is not updated by a retrain.
+  (`Host::change_rate`), not by the endpoint or by Link Control 2 writes; downward changes need `allow_downshift` (see "Link
+  training and speed"). Recovery.Equalization carries payload without computing coefficients (engine behaviour). Width: without
+  `negotiate_width` the lane count is the configured one (`cfg_negotiated_width`, no downtraining); with it the width is negotiated
+  in Configuration only (a lane failure after L0, up-configuration, lane reversal and x12 are not modelled). The PCI Express capability's Link Status current speed is seeded with the settled speed and is not updated by a retrain.
 * Fast path: the host program runs in user_clk ticks (one tick = the TL3 symbol-clock count in its engine-clock timeouts), no
   lane-level effects (replay, NAK, DLLP timing, ordering relaxations) exist there; TLPs are strict FIFO per direction.

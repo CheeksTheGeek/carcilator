@@ -133,6 +133,18 @@ rules! {
     tWPST => ("tWPST", Core, "JESD79-4C §4.21.2, §4.25.4; §13.4 Table 169/170 (tWPST)"),
     wr_strobe => ("WR(strobe)", Core, "JESD79-4C §4.25.7 (DQS edges of a write burst missing or extra)"),
     dq_setup_hold => ("DQ(setup/hold)", Core, "JESD79-4C §13.6 Rx mask (TdiVW), §4.25.7 (DQ/DM changes at its DQS edge)"),
+    // ---- feature-owned rules without a timing.toml parameter (modules crc, ca_parity, mpr, vrefdq, odt)
+    crc_error => ("CRC(error)", Feature, "JESD79-4C §4.16.1 (polynomial), §4.16.6 (a write whose received CRC differs from the CRC of the received data)"),
+    ca_parity_error => ("PARITY(error)", Feature, "JESD79-4C §4.17 (even parity over ACT_n, RAS_n/CAS_n/WE_n, A, BG, BA, C and PAR)"),
+    mpr_usage => ("MPR(usage)", Feature, "JESD79-4C §4.10.3-§4.10.5 (MPR read/write/format restrictions)"),
+    tVREFDQE => ("tVREFDQE", Feature, "JESD79-4C §4.13 Fig 31, Table 67 (enter VrefDQ training to the first valid command, 150 ns)"),
+    tVREFDQX => ("tVREFDQX", Feature, "JESD79-4C §4.13 Fig 31, Table 67 (exit VrefDQ training to the first valid command, 150 ns)"),
+    vref_time => ("Vref_time", Feature, "JESD79-4C §4.13 Fig 30, Table 68 (Vref_time 150 ns after each VrefDQ-setting MRS, also before leaving training mode)"),
+    vref_seq => ("VrefDQ(sequence)", Feature, "JESD79-4C §4.13 (entry/value/exit MRS sequence, legal commands in training mode)"),
+    odth => ("ODTH", Feature, "JESD79-4C §5.2.2 Table 109 (ODT high for at least ODTH4/ODTH8)"),
+    odt_mrs => ("ODT(MRS)", Feature, "JESD79-4C §3.4.1 (ODT low DODTLoff+1 before an MRS changing RTT_NOM/DLL/AL/CL/CWL/parity/gear-down, until tMOD)"),
+    odt_low => ("ODT(low)", Feature, "JESD79-4C §4.7.3 (write-leveling exit), §4.12 Fig 27, §4.27 (tXSDLL), §5.5 (power-down exit)"),
+    odt_pd => ("ODT(power-down)", Feature, "JESD79-4C §5.5 (ODT driven from tDODToff+1 before CKE low until tCPDED after, buffer-disabled mode)"),
     // ---- feature-owned (limits resolved here; checks live in the feature modules)
     tPAR_UNKNOWN => ("tPAR_UNKNOWN", Feature, T13_4),
     tPAR_ALERT_ON => ("tPAR_ALERT_ON", Feature, T13_4),

@@ -40,6 +40,10 @@ pub enum CommandAction {
     Core,
     /// The feature executed it; the core skips its own execution (its checks already ran).
     Handled,
+    /// MRS only: the core runs its registration-time checks (idle, tMRD) but holds the register update until the
+    /// feature sends [`Request::CommitMrs`] or [`Request::DiscardMrs`] (per-DRAM addressability: DQ0 qualifies the MRS
+    /// WL later).
+    DeferMrs,
 }
 
 /// What the core does with a captured write burst after [`Feature::on_write_burst`].
@@ -49,6 +53,21 @@ pub enum WriteAction {
     Commit,
     /// The feature consumed the data (MPR write, write-leveling, ...).
     Drop,
+}
+
+/// A change a feature asks the core to make to state it owns (applied right after the hook returns, before the
+/// frame of the same edge is decoded).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// The device closes every bank by itself (CA parity error recovery, §4.17): all rows closed, precharge long
+    /// complete (the controller may ACT at once).
+    PrechargeAll,
+    /// Overwrite device-owned bits of a mode-register opcode (MR5 A3 CRC error, MR5 A4 CA parity error status).
+    MrBits { mr: u32, mask: u32, val: u32 },
+    /// Execute the MRS held back by [`CommandAction::DeferMrs`] (as if registered at its own edge).
+    CommitMrs,
+    /// Drop the MRS held back by [`CommandAction::DeferMrs`] (PDA: the DRAM was not selected).
+    DiscardMrs,
 }
 
 /// A violation reported by a feature: (rule, command, bank, detail).
@@ -66,9 +85,14 @@ pub struct Ctx<'a> {
     pub pins: &'a PinsIn,
     pub mem: &'a mut Memory,
     pub(crate) reports: &'a mut Vec<Report>,
+    pub(crate) requests: &'a mut Vec<Request>,
 }
 
 impl Ctx<'_> {
+    /// Ask the core to change state a feature cannot touch directly.
+    pub fn request(&mut self, r: Request) {
+        self.requests.push(r);
+    }
     /// Report a violation of `rule` (normally a [`crate::rules::Owner::Feature`] rule).
     pub fn report(
         &mut self,
@@ -108,6 +132,16 @@ pub trait Feature: FeatureClone + Send {
     fn drive(&mut self, _ctx: &mut Ctx, _out: &mut PinsOut) {}
     /// RESET_n asserted.
     fn on_reset(&mut self) {}
+    /// Any input pin changed (`prev` = the pins before this call; `ctx.pins` = the new ones), at `ctx.t_ps`: lets a
+    /// feature timestamp changes between CK edges (PDA DQ0 setup/hold).
+    fn on_input(&mut self, _ctx: &mut Ctx, _prev: &PinsIn) {}
+    /// Downcast support for [`crate::Device::feature`].
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
 }
 
 /// Clone support for boxed features (the device is `Clone` for snapshots).

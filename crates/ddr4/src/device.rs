@@ -6,7 +6,7 @@ use crate::burst::{read_order, write_order};
 use crate::command::{self, BurstSel, CaFrame, Command, DecodeCtx};
 use crate::config::{CheckMode, Config, Geometry, Width};
 use crate::datapath::{Beat, ReadBurst, WriteBurst};
-use crate::feature::{CommandAction, Ctx, Feature, FrameAction, WriteAction};
+use crate::feature::{CommandAction, Ctx, Feature, FrameAction, Requests, WriteAction};
 use crate::memory::{Addr, Memory};
 use crate::mr::{BurstMode, Fgr, ModeRegisters};
 use crate::pins::{Bits, PinsIn, PinsOut};
@@ -314,6 +314,10 @@ pub struct Device {
     cmd_viol: Vec<Rule>,
     cur_cmd: Option<&'static str>,
     features: Vec<Box<dyn Feature>>,
+    // device-feature services (see `feature::Requests`)
+    temp_c: i32,
+    temp_peak_c: i32,
+    dormant: bool,
 }
 
 impl Device {
@@ -393,6 +397,9 @@ impl Device {
             cmd_viol: Vec::new(),
             cur_cmd: None,
             features: Vec::new(),
+            temp_c: if cfg.options.hot { 90 } else { 25 },
+            temp_peak_c: if cfg.options.hot { 90 } else { 25 },
+            dormant: false,
             cfg,
         }
     }
@@ -444,6 +451,25 @@ impl Device {
     }
     pub fn add_feature(&mut self, f: Box<dyn Feature>) {
         self.features.push(f);
+    }
+    /// The registered feature of concrete type `T` (its state, e.g. `features::gear_down::GearDown::mode`).
+    pub fn feature<T: Feature + 'static>(&self) -> Option<&T> {
+        self.features
+            .iter()
+            .find_map(|f| f.as_any().downcast_ref::<T>())
+    }
+    /// The temperature source (degrees Celsius; `Options::hot` starts it at 90, else 25). The temperature
+    /// feature (`features::temperature`) derives the refresh range and the retention checks from it.
+    pub fn set_temperature_c(&mut self, celsius: i32) {
+        self.temp_c = celsius;
+        self.temp_peak_c = self.temp_peak_c.max(celsius);
+    }
+    pub fn temperature_c(&self) -> i32 {
+        self.temp_c
+    }
+    /// The clock period the timings are currently resolved for (changes with a §4.6 frequency change).
+    pub fn tck_ps(&self) -> u32 {
+        self.cfg.tck_ps
     }
 
     pub fn bank_state(&self, bg: u32, ba: u32) -> BankState {
@@ -554,6 +580,7 @@ impl Device {
         }
         let mut feats = std::mem::take(&mut self.features);
         let mut reports = Vec::new();
+        let mut req = Requests::default();
         let mut out = Vec::with_capacity(feats.len());
         for ft in feats.iter_mut() {
             let mut ctx = Ctx {
@@ -565,7 +592,10 @@ impl Device {
                 mr: &self.mr,
                 pins: &self.pins,
                 mem: &mut self.mem,
+                temp_c: self.temp_c,
+                temp_peak_c: self.temp_peak_c,
                 reports: &mut reports,
+                req: &mut req,
             };
             out.push(f(ft.as_mut(), &mut ctx));
         }
@@ -576,7 +606,41 @@ impl Device {
             self.report(rule, bank, d);
             self.cur_cmd = saved;
         }
+        self.apply_requests(req);
         out
+    }
+
+    /// Apply what features asked for (`feature::Requests`).
+    fn apply_requests(&mut self, req: Requests) {
+        let mut changed = !req.mr.is_empty();
+        for (m, op) in req.mr {
+            if m < 7 {
+                self.mr.op[m] = op;
+            }
+        }
+        if let Some(d) = req.dormant {
+            self.dormant = d;
+        }
+        let mut resolve = false;
+        if let Some((ps, stable)) = req.tck {
+            self.cfg.tck_ps = ps;
+            self.stable = stable;
+            self.stable_since = self.t.saturating_sub(stable * ps as u64);
+            resolve = true;
+        }
+        if let Some(h) = req.hot
+            && h != self.cfg.options.hot
+        {
+            self.cfg.options.hot = h;
+            resolve = true;
+        }
+        if resolve {
+            self.tm = Timings::resolve(&self.cfg);
+            changed = true;
+        }
+        if changed {
+            self.recompute_latency();
+        }
     }
 
     // ------------------------------------------------------------------ helpers
@@ -682,6 +746,13 @@ impl Device {
             0
         };
         let (wr, rtp) = self.mr.wr_rtp().unwrap_or((0, 0));
+        // DLL-off mode (MR1 A0 = 0 once written): tDQSCK starts (AL + CL - 1) cycles after the read command, so the
+        // read latency is AL + CL - 1 (§4.5 Fig 14). AL = CL-1 still derives from the programmed CL.
+        let cl = if self.mr.written[1] && !self.mr.dll_enable() && cl > 0 {
+            cl - 1
+        } else {
+            cl
+        };
         self.lat = Latency {
             cl,
             cwl: self.mr.cwl().unwrap_or(0) as i64,
@@ -736,6 +807,7 @@ impl Device {
         self.track_ca(t_ps, p);
         self.track_dq(t_ps, p);
         let old_ck = self.ck;
+        let prev_pins = self.pins;
         self.pins = *p;
         match (p.ck_t.level(), p.ck_c.level()) {
             (Some(a), Some(b)) if a != b => {
@@ -746,6 +818,7 @@ impl Device {
             _ => {
                 if !self.ck_x_reported
                     && self.cke_prev
+                    && !self.dormant
                     && matches!(self.rank, Rank::Active | Rank::Init)
                 {
                     self.ck_x_reported = true;
@@ -761,7 +834,8 @@ impl Device {
             if (old_ck, self.ck) == (Some(false), Some(true)) {
                 // Count edges and clock stability while in reset (§3.3.1 step 3 needs a stable clock before CKE).
                 self.clock_edge_only();
-                if matches!(self.rank, Rank::PowerOn) && p.cke.level() == Some(true) {
+                if matches!(self.rank, Rank::PowerOn) && p.cke.level() == Some(true) && !self.dormant
+                {
                     self.report(
                         Rule::init_no_reset,
                         None,
@@ -770,6 +844,7 @@ impl Device {
                 }
             }
             self.out = PinsOut::default();
+            self.pin_event(&prev_pins);
             return self.out;
         }
         match (old_ck, self.ck) {
@@ -778,7 +853,20 @@ impl Device {
             _ => {}
         }
         self.track_dqs(p);
+        self.pin_event(&prev_pins);
         self.out
+    }
+
+    /// Feature hook for an input pin change at any time (not only at clock or strobe crossings).
+    fn pin_event(&mut self, prev: &PinsIn) {
+        if self.features.is_empty() || *prev == self.pins {
+            return;
+        }
+        let prev = *prev;
+        let redrive = self.run_features(|f, ctx| f.on_pins(ctx, &prev));
+        if redrive.contains(&true) {
+            self.drive_features();
+        }
     }
 
     fn enter_reset(&mut self, t: u64) {
@@ -788,6 +876,7 @@ impl Device {
         }
         self.rank = Rank::Reset { since_t: t };
         self.mr = ModeRegisters::default();
+        self.dormant = false;
         self.recompute_latency();
         for b in &mut self.banks {
             *b = Bank::default();
@@ -994,7 +1083,8 @@ impl Device {
             let checked = matches!(
                 self.rank,
                 Rank::Active | Rank::Init | Rank::PowerDown { .. }
-            ) && self.stable > 0;
+            ) && self.stable > 0
+                && !self.dormant;
             if !good && checked {
                 self.report(
                     Rule::tCK_abs,
@@ -1053,11 +1143,12 @@ impl Device {
         // Sample the command/address frame.
         let mut frame = CaFrame::sample(t, self.cyc, &self.pins);
         let cke_prev = self.cke_prev;
-        let cke = frame.cke.level();
         self.setup_check(cke_prev, &frame);
         self.run_features(|f, ctx| f.on_edge(ctx, true));
         let actions = self.run_features(|f, ctx| f.on_frame(ctx, &mut frame));
         let consumed = actions.contains(&FrameAction::Consume);
+        // CKE as registered after the features (gear-down samples CKE only on even edges).
+        let cke = frame.cke.level();
         if let Some(c) = cke
             && c != self.cke_prev
         {
@@ -1065,7 +1156,7 @@ impl Device {
         }
         match self.rank {
             Rank::WaitCke { release_t } => {
-                if cke == Some(true) {
+                if cke == Some(true) && !self.dormant {
                     self.cke_first_high(release_t, &frame);
                     self.cke_prev = true;
                 }
@@ -1097,6 +1188,7 @@ impl Device {
                 Rank::Active | Rank::Init | Rank::PowerDown { .. }
             )
             && self.stable > 0
+            && !self.dormant
         {
             let high = (t - r) as i64;
             if let (Some(m), _) = self.tm.frac("tCH(abs)")
@@ -1212,7 +1304,10 @@ impl Device {
         let tras_max = self.tm.core.tras_max.nck as u64;
         for i in 0..self.banks.len() {
             let b = &self.banks[i];
-            if b.row.is_some() && !b.tras_max_reported && b.act.is_some_and(|a| now > a + tras_max)
+            if b.row.is_some()
+                && !self.dormant
+                && !b.tras_max_reported
+                && b.act.is_some_and(|a| now > a + tras_max)
             {
                 self.banks[i].tras_max_reported = true;
                 self.report(
@@ -1229,6 +1324,7 @@ impl Device {
             entry_cycle,
             active,
         } = self.rank
+            && !self.dormant
         {
             let max = 9 * self.tm.t("tREFI1").ps as u64;
             if self.t - entry_t > max {
@@ -1261,8 +1357,9 @@ impl Device {
     }
 
     fn refresh_tick(&mut self, t: u64) {
-        let accrue =
-            self.refresh.accrue && matches!(self.rank, Rank::Active | Rank::PowerDown { .. });
+        let accrue = self.refresh.accrue
+            && !self.dormant
+            && matches!(self.rank, Rank::Active | Rank::PowerDown { .. });
         if accrue {
             self.refresh.balance += (t - self.refresh.last_t) as i64;
         }
@@ -2199,9 +2296,35 @@ impl Device {
     fn mr_legality(&mut self, m: usize) {
         let cfg = &self.cfg;
         let mut errs: Vec<(Rule, String)> = Vec::new();
+        // DLL-off mode (MR1 A0 = 0): only CL = 10 with CWL = 9 is supported, at any clock up to tCK(DLL_OFF)
+        // (§4.5), so the speed-bin tables do not apply.
+        let dll_off = self.mr.written[1] && !self.mr.dll_enable();
+        if dll_off && m <= 2 {
+            if m != 2
+                && self.mr.written[0]
+                && let Some(cl) = self.mr.cl()
+                && cl != 10
+            {
+                errs.push((
+                    Rule::mr_cl,
+                    format!("DLL-off mode supports only CL = 10 (programmed CL {cl}, §4.5)"),
+                ));
+            }
+            if m != 0
+                && self.mr.written[2]
+                && let Some(cwl) = self.mr.cwl()
+                && cwl != 9
+            {
+                errs.push((
+                    Rule::mr_cwl,
+                    format!("DLL-off mode supports only CWL = 9 (programmed CWL {cwl}, §4.5)"),
+                ));
+            }
+        }
         match m {
             0 => {
                 if let Some(cl) = self.mr.cl()
+                    && !dll_off
                     && !speedbin::cl_legal(cfg, cl, self.mr.read_dbi())
                 {
                     let legal = if self.mr.read_dbi()
@@ -2237,6 +2360,7 @@ impl Device {
             2 | 4 => {
                 if let Some(cwl) = self.mr.cwl()
                     && self.mr.written[2]
+                    && !dll_off
                 {
                     let legal = speedbin::legal_cwls(cfg, self.mr.write_preamble() == 2);
                     if !legal.contains(&cwl) {
@@ -2453,6 +2577,7 @@ impl Device {
             entry_cycle: self.cyc,
             entry_t: self.t,
         };
+        self.temp_peak_c = self.temp_c;
         self.refresh.accrue = false;
         self.cpded_from = Some(self.cyc);
         self.srx = None;
@@ -2885,7 +3010,7 @@ pub fn read_dbi_encode(d: Bits, w: Width) -> (Bits, Bits) {
 }
 
 /// Bits whose change exempts an MRS from (tMOD, tMRD) (§3.4.1).
-fn mrs_exemptions(mr: u32) -> (u32, u32) {
+pub(crate) fn mrs_exemptions(mr: u32) -> (u32, u32) {
     match mr {
         0 => (1 << 8, 0),
         1 => (1, 0),

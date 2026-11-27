@@ -176,6 +176,19 @@ pub enum ReadDbiCl {
     DeviceAddsTdbi,
 }
 
+/// How the CWL of a 2 tCK write preamble (MR4 A12) relates to the 1 tCK CWL (§4.20.1) - JESD79-4C is inconsistent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Wpre2Cwl {
+    /// MR2 Table 21 and the §4.20.1 prose: the legal CWLs are the table's "2tCK" entries for the band's data rate
+    /// (1st set + 2 nCK, 2nd set unchanged). Default.
+    #[default]
+    Table21,
+    /// The figures (Figs 99, 101, 103, 109, 111, 131, 133, 135, 155): "CWL must be at least 1 clock greater than
+    /// the lowest CWL setting supported in the applicable tCK range; CWL = 9 is not allowed": every encodable CWL
+    /// from the band's lowest 1 tCK CWL + 1 up to its highest + 1.
+    OnePlus,
+}
+
 /// What happens on a violation (DD5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CheckMode {
@@ -202,6 +215,8 @@ pub struct Options {
     pub optional_bin_values: bool,
     /// Read-DBI latency interpretation.
     pub read_dbi_cl: ReadDbiCl,
+    /// 2 tCK write-preamble CWL reading (README "Resolved ambiguities" 3).
+    pub wpre2_cwl: Wpre2Cwl,
     /// RESET_n low time at power-up (§3.3.1 step 1: 200 us).
     pub reset_power_up_ps: u64,
     /// RESET_n pulse width with stable power (§8.6.1 Table 127 tPW_RESET: 1.0 us).
@@ -221,6 +236,7 @@ impl Default for Options {
             hot: false,
             optional_bin_values: false,
             read_dbi_cl: ReadDbiCl::ProgrammedDbiCl,
+            wpre2_cwl: Wpre2Cwl::Table21,
             reset_power_up_ps: 200_000_000,
             reset_pulse_ps: 1_000_000,
             reset_to_cke_ps: 500_000_000,

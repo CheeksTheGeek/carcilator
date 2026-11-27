@@ -24,6 +24,10 @@ struct Page {
     unk: Vec<u16>,
 }
 
+/// Spare rows (post package repair, §4.32/§4.33) live under row numbers at and above this value, outside the row
+/// address space of every density.
+pub const SPARE_ROW_BASE: u32 = 0x8000_0000;
+
 /// The cell array.
 #[derive(Clone, Debug)]
 pub struct Memory {
@@ -31,6 +35,9 @@ pub struct Memory {
     cols: u32,
     mask: u16,
     uninit: Uninit,
+    /// hPPR (permanent) and sPPR (volatile) row repairs: (bank group, bank, failed row) -> spare row number.
+    hard: HashMap<(u32, u32, u32), u32>,
+    soft: HashMap<(u32, u32, u32), u32>,
 }
 
 impl Memory {
@@ -40,7 +47,67 @@ impl Memory {
             cols,
             mask: ((1u32 << dq_bits) - 1) as u16,
             uninit,
+            hard: HashMap::new(),
+            soft: HashMap::new(),
         }
+    }
+
+    /// The storage key of an address: a repaired row resolves to its spare row.
+    fn key(&self, bg: u32, ba: u32, row: u32) -> (u32, u32, u32) {
+        let k = (bg, ba, row);
+        match self.soft.get(&k).or_else(|| self.hard.get(&k)) {
+            Some(&s) => (bg, ba, s),
+            None => k,
+        }
+    }
+
+    /// Repair row `row` of bank (bg, ba): every access to it now reaches the spare row `spare` (>=
+    /// [`SPARE_ROW_BASE`]), which starts uninitialised. `hard` = hPPR (survives reset), else sPPR (lost at the next
+    /// destructive reset, [`Memory::destroy`]). A second repair of the same row replaces the first.
+    pub fn repair_row(&mut self, bg: u32, ba: u32, row: u32, spare: u32, hard: bool) {
+        let t = if hard { &mut self.hard } else { &mut self.soft };
+        t.insert((bg, ba, row), spare);
+        self.pages.remove(&(bg, ba, spare));
+    }
+
+    /// Drop the repair of `row` (sPPR replaced by a later sPPR of the same bank group).
+    pub fn unrepair_row(&mut self, bg: u32, ba: u32, row: u32, hard: bool) {
+        let t = if hard { &mut self.hard } else { &mut self.soft };
+        t.remove(&(bg, ba, row));
+    }
+
+    /// The spare row a repaired row resolves to.
+    pub fn row_repair(&self, bg: u32, ba: u32, row: u32) -> Option<u32> {
+        let k = (bg, ba, row);
+        self.soft.get(&k).or_else(|| self.hard.get(&k)).copied()
+    }
+
+    /// Make row `row` X only if it holds written data (an sPPR associated row whose content is lost, §4.33).
+    pub fn poison_row_if_written(&mut self, bg: u32, ba: u32, row: u32) {
+        if self.pages.contains_key(&self.key(bg, ba, row)) {
+            self.poison_row(bg, ba, row);
+        }
+    }
+
+    /// Retention lost in bank (bg, ba): every allocated row reads X (hPPR WRA case, §4.32.1).
+    pub fn poison_bank(&mut self, bg: u32, ba: u32) {
+        let n = self.cols as usize;
+        let mask = self.mask;
+        for (k, p) in self.pages.iter_mut() {
+            if k.0 == bg && k.1 == ba {
+                *p = Page {
+                    val: vec![0; n],
+                    unk: vec![mask; n],
+                };
+            }
+        }
+    }
+
+    /// Retention lost everywhere (hPPR WR case, MPSM, connectivity test): every allocated row reads X and so do
+    /// never-written cells. Repairs are kept.
+    pub fn lose_contents(&mut self) {
+        self.pages.clear();
+        self.uninit = Uninit::X;
     }
 
     fn fresh(&self) -> Page {
@@ -63,7 +130,7 @@ impl Memory {
 
     /// Read one column.
     pub fn read(&self, a: Addr) -> Bits {
-        match self.pages.get(&(a.bg, a.ba, a.row)) {
+        match self.pages.get(&self.key(a.bg, a.ba, a.row)) {
             Some(p) => Bits::new(p.val[a.col as usize] as u32, p.unk[a.col as usize] as u32),
             None => match self.uninit {
                 Uninit::X => Bits::x(16).masked(self.mask as u32),
@@ -80,7 +147,8 @@ impl Memory {
             return;
         }
         let fresh = self.fresh();
-        let p = self.pages.entry((a.bg, a.ba, a.row)).or_insert(fresh);
+        let key = self.key(a.bg, a.ba, a.row);
+        let p = self.pages.entry(key).or_insert(fresh);
         let c = a.col as usize;
         p.val[c] = (p.val[c] & !m) | (d.val as u16 & m);
         p.unk[c] = (p.unk[c] & !m) | (d.unk as u16 & m);
@@ -90,8 +158,9 @@ impl Memory {
     pub fn poison_row(&mut self, bg: u32, ba: u32, row: u32) {
         let n = self.cols as usize;
         let mask = self.mask;
+        let key = self.key(bg, ba, row);
         self.pages.insert(
-            (bg, ba, row),
+            key,
             Page {
                 val: vec![0; n],
                 unk: vec![mask; n],
@@ -100,10 +169,12 @@ impl Memory {
     }
 
     /// Destructive reset (§8.6.1 Table 127 note 3): every cell reads X; allocated pages are dropped and the
-    /// uninitialised value becomes X until [`Memory::clear`].
+    /// uninitialised value becomes X until [`Memory::clear`]. Soft repairs (sPPR) are lost, hard repairs (hPPR)
+    /// stay.
     pub fn destroy(&mut self) {
         self.pages.clear();
         self.uninit = Uninit::X;
+        self.soft.clear();
     }
 
     /// Drop every page (cells read the configured uninitialised value again).

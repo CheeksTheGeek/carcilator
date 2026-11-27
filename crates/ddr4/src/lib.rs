@@ -8,6 +8,7 @@ pub mod config;
 pub mod datapath;
 pub mod device;
 pub mod feature;
+pub mod features;
 #[rustfmt::skip]
 pub mod generated;
 pub mod memory;
@@ -21,6 +22,7 @@ pub mod timing;
 pub use command::{BurstSel, CaFrame, Command};
 pub use config::{
     CheckMode, Config, ConfigError, Density, Geometry, Grade, Options, ReadDbiCl, Uninit, Width,
+    Wpre2Cwl,
 };
 pub use device::{BankState, Device, RankState};
 pub use memory::Addr;

@@ -88,6 +88,9 @@ pub struct PinsIn {
     pub dqs_c: Bits,
     /// DM_n/DBI_n per byte lane: bit 0 = DM_n (x8) / DML_n (x16), bit 1 = DMU_n.
     pub dm_n: Bits,
+    /// The ALERT_n net as an input (the wired line the controller and other DRAMs drive; pulled to VDD). Only the
+    /// connectivity test mode reads it (test input C, §4.30.2 Table 91).
+    pub alert_n: Bits,
 }
 
 impl Default for PinsIn {
@@ -111,6 +114,7 @@ impl Default for PinsIn {
             dqs_t: Bits::x(2),
             dqs_c: Bits::x(2),
             dm_n: Bits::x(2),
+            alert_n: Bits::known(1),
         }
     }
 }

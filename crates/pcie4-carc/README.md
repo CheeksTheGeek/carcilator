@@ -21,16 +21,42 @@ TL5 integration, TL6, TL7) as a Carcilator foreign module, `pcie4_carc::Pcie4Cor
 transaction layer (the same `TlTlp` the TL callback produces) and the endpoint's TLPs (completions, DMA requests, MSI writes)
 straight back; everything above (AXI adapters, CHK-TL, `cfg_mgmt`, host API, vfio_user) is shared code. `src/fast.rs`:
 
-* latency `+PCIE4_FAST_LATENCY=<user_clk cycles>` (default 24, one way); throughput in bytes per `user_clk` per direction =
+* latency `+PCIE4_FAST_LATENCY=<user_clk cycles>` (one way, may be fractional; default `1 / symbols-per-user_clk`, i.e. one engine
+  symbol clock, see "Fast path timing"); throughput in bytes per `user_clk` per direction =
   symbols per `user_clk` x lanes (TL3: link width and speed), override `+PCIE4_FAST_BPC=<bytes>`; a TLP costs header + payload +
-  8 bytes of framing and the next one starts when it has left the wire;
+  8 bytes of framing, rounded up to whole symbol columns (lane count), and the next one starts when it has left the wire; a TLP
+  is delivered in the `user_clk` cycle its last byte arrives (floor of send time + wire time + latency);
 * credits (P/NP/Cpl header and data), `+PCIE4_FAST_CREDITS=ph,pd,nph,npd,cplh,cpld` = what the endpoint advertises (the host's
   sends wait), `+PCIE4_FAST_HOST_CREDITS=...` = what the host advertises (0 = infinite, the default, as the composed engines);
   receive credits return when the RTL takes the TLP's last beat (the composed path's consumption events), one latency later;
   `pcie_tfc_nph_av/npd_av` report the host-side pool;
-* link-up `+PCIE4_FAST_LINKUP=<cycles>` after `sys_reset` release (default 64); the endpoint's configuration space is the
+* link-up `+PCIE4_FAST_LINKUP=<cycles>` after `sys_reset` release (default: the composed path's training time, see below); the endpoint's configuration space is the
   engine's (seeded by `cfgspace.rs`) without its link: Type-0 configuration requests are serviced there, completions made as
   the engine builds them. The run ends when the host program has ended and its last TLPs have been delivered (both paths).
+
+### Fast path timing (calibration against the composed path)
+
+Measured on the composed path (`tests/diff_paths.rs::measure_timing`, `MEASURE_FAST=1` for the fast path; TLP queued -> TLP
+received, per direction): the composed path has no fixed link latency beyond serialization (the engines run inside the tick, no
+DL/PL delay model): a TLP is received `ceil(wire bytes / lanes)` symbol columns after it was queued, i.e. 0-1 `user_clk`
+at Gen3 x16 and 5-6 at Gen3 x1 for a 24-byte TLP; back-to-back TLPs sustain the link rate (3.7-3.95 B/`user_clk` at Gen3 x1,
+14.7-15.7 at x4, 28-30 at x8, 47-56 at x16 against a nominal 63: whole-column rounding and framing). The old default (24
+cycles per direction) made a polled read cost 48 cycles instead of ~2, so `pio_smoke` took 3-4x the composed cycles. Defaults now:
+
+* throughput: symbols per `user_clk` x lanes bytes/cycle, a TLP rounded up to whole symbol columns (`lanes` bytes);
+* latency: `LATENCY_SYMBOLS / symbols-per-user_clk` = 1 engine symbol clock (0.25 `user_clk` at Gen3/250 MHz); delivered in the
+  cycle the last byte arrives, so a small TLP at Gen3 x16 is delivered the cycle it is sent and a round trip costs ~2 cycles as on
+  the composed path; credit returns come `ceil(latency)` cycles later;
+* link-up: the engines' training takes `1088 + 110 / lanes` symbol clocks from `sys_reset` release (measured x1 1198, x2 1143, x4 1111,
+  x8 1102, x16 1095 over Gen1-4 and 62.5-500 MHz), so `round((1088 + 110/lanes) / symbols-per-user_clk) - 5` cycles (5 = the
+  reset sequence and the core's counter);
+* both paths run `END_DRAIN` = 512 `user_clk` after the host program ended (the composed path needs it to deliver the last TLPs;
+  the fast path keeps the same minimum so a run ends alike on both).
+
+Result (total `user_clk` cycles, fast/composed): `tests/diff_paths.rs` prints `CYCLES ...` for every differential run and
+asserts [0.9, 1.1] (default timing only; the tight-credit/slow-link test changes the timing on purpose), and
+`fast_default_timing_across_links` asserts the same for Gen1-4, 62.5-500 MHz, x1-x16 (`enum_only`, `pio_smoke`, `dma_e2e`).
+Observed range 0.96-1.07. Not modelled (composed neither exposes them as latency): replay, ACK/NAK and UpdateFC DLLP timing.
 
 D2 gate: `tests/diff_paths.rs` runs `pio_smoke`, `dma_e2e`, `rq_echo`, `enum_only` on both paths against the same Rust RTL
 model (`rtl/pcie4_ref_ep`'s register map and DMA) and requires identical TLP sequences per direction (host sent, delivered to

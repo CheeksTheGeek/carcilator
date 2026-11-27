@@ -17,6 +17,9 @@ use std::collections::{HashMap, VecDeque};
 
 const REG: u64 = 0xf000;
 
+/// Allowed fast/composed ratio of total `user_clk` cycles with the default fast-path timing.
+const BAND: std::ops::RangeInclusive<f64> = 0.9..=1.1;
+
 struct Dma {
     chunks: VecDeque<(u64, usize)>,
     /// Next tag (round robin over the 32-entry pool: the RTL model's request tags do not depend on completion timing, so the
@@ -395,6 +398,8 @@ struct RunResult {
     pass: bool,
     violations: usize,
     fast_sent: Option<[(u64, u64); 2]>,
+    /// First cycle with `lnk_up` high.
+    up_cycle: u64,
 }
 
 fn cfg_for(width: Width, link_width: u32) -> CoreCfg {
@@ -404,7 +409,10 @@ fn cfg_for(width: Width, link_width: u32) -> CoreCfg {
 }
 
 fn run_prog(path: Path, prog: &str, width: Width, link_width: u32, jitter: bool, corrupt: bool) -> RunResult {
-    let cfg = cfg_for(width, link_width);
+    run_prog_cfg(path, prog, cfg_for(width, link_width), jitter, corrupt)
+}
+
+fn run_prog_cfg(path: Path, prog: &str, cfg: CoreCfg, jitter: bool, corrupt: bool) -> RunResult {
     let mut ep = RefEp::new(&cfg, prog == "rq_echo", jitter);
     ep.corrupt = corrupt;
     let mut core = Core::new_path(cfg, prog, path).unwrap();
@@ -412,6 +420,7 @@ fn run_prog(path: Path, prog: &str, width: Width, link_width: u32, jitter: bool,
     core.enable_trace();
     let mut out = core.tick(&Inputs::default());
     let mut lines = Vec::new();
+    let mut up_cycle = 0;
     for cyc in 0..30_000_000u64 {
         let mut inp = ep.inputs(&out);
         inp.sys_reset_n = cyc > 2;
@@ -419,6 +428,9 @@ fn run_prog(path: Path, prog: &str, width: Width, link_width: u32, jitter: bool,
         out = core.tick(&inp);
         assert!(out.fatal.is_none(), "{prog}: fatal: {:?}", out.fatal);
         lines.extend(out.log.iter().cloned());
+        if out.lnk_up && up_cycle == 0 {
+            up_cycle = core.cycle();
+        }
         if let Some(pass) = out.done {
             return RunResult {
                 lines,
@@ -427,6 +439,7 @@ fn run_prog(path: Path, prog: &str, width: Width, link_width: u32, jitter: bool,
                 pass,
                 violations: core.violations(),
                 fast_sent: core.fast_link().map(|f| f.sent),
+                up_cycle,
             };
         }
     }
@@ -489,6 +502,7 @@ fn compare(c: &RunResult, f: &RunResult) -> Result<String, String> {
 }
 
 fn diff(prog: &str, width: Width, link_width: u32, jitter: bool, fast: FastCfg) {
+    let fast_is_default = fast == FastCfg::default();
     let c = run_prog(Path::Composed, prog, width, link_width, jitter, false);
     let f = run_prog(Path::Fast(fast), prog, width, link_width, jitter, false);
     assert!(c.pass && f.pass, "{prog}: composed pass {} fast pass {}\n{:#?}\n{:#?}", c.pass, f.pass, verdict_lines(&c), verdict_lines(&f));
@@ -497,6 +511,13 @@ fn diff(prog: &str, width: Width, link_width: u32, jitter: bool, fast: FastCfg) 
     match compare(&c, &f) {
         Ok(s) => println!("{prog} {width:?} x{link_width}: identical; {s}; fast link sent {:?}", f.fast_sent),
         Err(e) => panic!("{prog} {width:?} x{link_width}: {e}"),
+    }
+    // the cycle ratio is reported for every run; it is a gate with the default timing (non-default latency, throughput,
+    // credits or link-up change the timing on purpose)
+    let ratio = f.cycles as f64 / c.cycles as f64;
+    println!("CYCLES {prog} {width:?} x{link_width}: composed {} fast {} fast/composed {ratio:.3}", c.cycles, f.cycles);
+    if fast_is_default {
+        assert!(BAND.contains(&ratio), "{prog} {width:?} x{link_width}: fast/composed cycles {ratio:.3} outside {BAND:?}");
     }
 }
 
@@ -539,12 +560,12 @@ fn rq_echo_512() {
 #[test]
 fn dma_e2e_tight_credits_and_slow_link() {
     let fc = FastCfg {
-        latency: 200,
+        latency: Some(200.0),
         bytes_per_cycle: Some(2.0),
         // P 4 headers / 32 data credits, NP 2 / 4, Cpl 4 / 32 (a 256-byte MWr is 16 data credits)
         ep_credits: FastCfg::parse_credits("4,32,2,4,4,32").unwrap(),
         host_credits: FastCfg::parse_credits("3,32,2,4,3,32").unwrap(),
-        link_up_cycles: 300,
+        link_up_cycles: Some(300),
     };
     diff("dma_e2e", Width::W64, 1, true, fc.clone());
     diff("pio_smoke", Width::W64, 1, true, fc);
@@ -562,13 +583,103 @@ fn the_differential_catches_a_corrupted_byte() {
     println!("negative control: {e}");
 }
 
-/// The fast path is faster in user_clk cycles only through its model: with the default parameters a DMA run takes the same
-/// order of cycles (plausible timing), never zero latency.
+/// Wire bytes of a TLP (header, payload, framing), as the fast path counts them.
+fn wire(t: &(Vec<u32>, Vec<u32>)) -> u64 {
+    4 * (t.0.len() + t.1.len()) as u64 + 8
+}
+
+/// Per-direction timing of one run, from the trace stamps: the latency of the TLPs that found an idle link, and the sustained
+/// bytes per cycle over back-to-back TLPs (and the largest TLP seen back to back). `tx` are the TLPs, `ts` the cycles they
+/// were queued, `tr` the cycles the same TLPs were received.
+fn dir_timing(tx: &[(Vec<u32>, Vec<u32>)], ts: &[u64], tr: &[u64]) -> (Vec<u64>, f64, u64) {
+    let n = tx.len().min(tr.len());
+    let mut idle = Vec::new();
+    let (mut bytes, mut span) = (0u64, 0u64);
+    let mut maxb = 0;
+    for i in 0..n {
+        let prev_arr = if i == 0 { 0 } else { tr[i - 1] };
+        if ts[i] > prev_arr {
+            idle.push(tr[i] - ts[i]);
+        } else {
+            // queued while the previous was still in flight: the gap between arrivals is this TLP's serialization
+            bytes += wire(&tx[i]);
+            span += tr[i] - prev_arr;
+            maxb = maxb.max(wire(&tx[i]));
+        }
+    }
+    (idle, if span == 0 { 0.0 } else { bytes as f64 / span as f64 }, maxb)
+}
+
+/// The fast path's default timing tracks the composed path's across link generations, widths and `user_clk` frequencies: the
+/// run's total `user_clk` cycle count is within [`BAND`] of the composed path's (README "Fast path timing").
 #[test]
-fn fast_timing_is_plausible() {
-    let c = run_prog(Path::Composed, "dma_e2e", Width::W64, 4, false, false);
-    let f = run_prog(Path::Fast(FastCfg::default()), "dma_e2e", Width::W64, 4, false, false);
-    let ratio = f.cycles as f64 / c.cycles as f64;
-    println!("dma_e2e 64/x4: composed {} cycles, fast {} cycles (fast/composed {ratio:.2})", c.cycles, f.cycles);
-    assert!((0.3..3.0).contains(&ratio), "fast path timing is off: {ratio}");
+fn fast_default_timing_across_links() {
+    for (gn, khz, w, lw) in [
+        (1u32, 250_000u64, Width::W64, 1u32),
+        (1, 62_500, Width::W64, 1),
+        (2, 250_000, Width::W128, 4),
+        (2, 125_000, Width::W64, 2),
+        (3, 250_000, Width::W256, 8),
+        (4, 250_000, Width::W512, 16),
+        (4, 500_000, Width::W512, 8),
+    ] {
+        for prog in ["enum_only", "pio_smoke", "dma_e2e"] {
+            let mk = || CoreCfg { link_gen: gn, user_clk_khz: khz, ..cfg_for(w, lw) };
+            let c = run_prog_cfg(Path::Composed, prog, mk(), false, false);
+            let f = run_prog_cfg(Path::Fast(FastCfg::default()), prog, mk(), false, false);
+            assert!(c.pass && f.pass, "{prog} gen{gn} {khz} kHz {w:?} x{lw}: verdict");
+            let ratio = f.cycles as f64 / c.cycles as f64;
+            println!("CYCLES {prog} gen{gn} {khz}kHz {w:?} x{lw}: composed {} fast {} fast/composed {ratio:.3}", c.cycles, f.cycles);
+            assert!(BAND.contains(&ratio), "{prog} gen{gn} {khz} kHz {w:?} x{lw}: fast/composed cycles {ratio:.3} outside {BAND:?}");
+        }
+    }
+}
+
+fn med(v: &mut [u64]) -> u64 {
+    v.sort_unstable();
+    v.get(v.len() / 2).copied().unwrap_or(0)
+}
+
+/// Measurement (not a gate): a path's TLP latency and sustained throughput per direction per configuration
+/// (`MEASURE_FAST=1`: the fast path).
+#[test]
+fn measure_timing() {
+    let fast = std::env::var("MEASURE_FAST").is_ok();
+    for (prog, w, lw) in [
+        ("pio_smoke", Width::W64, 1),
+        ("pio_smoke", Width::W128, 4),
+        ("pio_smoke", Width::W256, 8),
+        ("pio_smoke", Width::W512, 16),
+        ("dma_e2e", Width::W64, 1),
+        ("dma_e2e", Width::W128, 4),
+        ("dma_e2e", Width::W256, 8),
+        ("dma_e2e", Width::W512, 16),
+    ] {
+        let p = if fast { Path::Fast(FastCfg::default()) } else { Path::Composed };
+        let r = run_prog(p, prog, w, lw, false, false);
+        let t = &r.trace;
+        // the host's non-configuration TLPs, in order, against what reached CQ/RC (ep_rx excludes Type-0 configuration)
+        let (hs, hx): (Vec<usize>, Vec<_>) = t
+            .host_tx
+            .iter()
+            .enumerate()
+            .filter(|(_, (h, _))| pcievhost::tl::tlp_fields(h).type_ != 0b00100)
+            .map(|(i, x)| (i, x.clone()))
+            .unzip();
+        let hts: Vec<u64> = hs.iter().map(|&i| t.stamps[0][i]).collect();
+        let (mut l1, b1, m1) = dir_timing(&hx, &hts, &t.stamps[1]);
+        let (mut l2, b2, m2) = dir_timing(&t.ep_tx, &t.stamps[2], &t.stamps[3]);
+        println!(
+            "MEASURE {prog} {w:?} x{lw}: cycles {}; to-ep: {} TLPs idle-latency min {} med {} max {}, back-to-back {b1:.2} B/cyc (max TLP {m1} B); to-host: {} TLPs idle-latency min {} med {} max {}, back-to-back {b2:.2} B/cyc (max TLP {m2} B)",
+            r.cycles,
+            hx.len(),
+            l1.iter().min().copied().unwrap_or(0),
+            med(&mut l1),
+            l1.iter().max().copied().unwrap_or(0),
+            t.ep_tx.len(),
+            l2.iter().min().copied().unwrap_or(0),
+            med(&mut l2),
+            l2.iter().max().copied().unwrap_or(0),
+        );
+    }
 }

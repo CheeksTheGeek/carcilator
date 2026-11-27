@@ -22,25 +22,47 @@ use std::collections::VecDeque;
 /// Fast-path configuration (`+PCIE4_FAST_*` plusargs).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FastCfg {
-    /// One-way latency in `user_clk` cycles.
-    pub latency: u64,
+    /// One-way latency in `user_clk` cycles (may be fractional); `None`: the default for the link ([`FastCfg::default_latency`]).
+    pub latency: Option<f64>,
     /// Override of the link throughput in bytes per `user_clk` cycle (per direction).
     pub bytes_per_cycle: Option<f64>,
     /// Credits the endpoint advertises (what the host may send): [P, NP, Cpl] x (header, data); 0 = infinite.
     pub ep_credits: [(u32, u32); 3],
     /// Credits the host advertises (what the endpoint may send).
     pub host_credits: [(u32, u32); 3],
-    /// `user_clk` cycles from `sys_reset` release to link-up.
-    pub link_up_cycles: u64,
+    /// `user_clk` cycles from `sys_reset` release to link-up; `None`: the default for the link ([`FastCfg::default_link_up`]).
+    pub link_up_cycles: Option<u64>,
 }
 
 impl Default for FastCfg {
     fn default() -> Self {
-        FastCfg { latency: 24, bytes_per_cycle: None, ep_credits: [(0, 0); 3], host_credits: [(0, 0); 3], link_up_cycles: 64 }
+        FastCfg { latency: None, bytes_per_cycle: None, ep_credits: [(0, 0); 3], host_credits: [(0, 0); 3], link_up_cycles: None }
     }
 }
 
+/// Engine symbol clocks of fixed one-way TLP latency of the composed path beyond the serialization time (one: the engine's
+/// pipeline); measured as <= 1 symbol clock, see README "Fast path timing".
+pub const LATENCY_SYMBOLS: f64 = 1.0;
+/// Engine symbol clocks from `sys_reset` release to link-up of the composed path (LTSSM + flow-control init): `BASE + X1 / lanes`
+/// (measured at x1 1198, x2 1143, x4 1111, x8 1102, x16 1095), less [`RESET_SKEW`] user_clk cycles the testbench's reset
+/// sequence and the core's own counter take.
+pub const LINK_UP_SYMBOLS_BASE: f64 = 1088.0;
+pub const LINK_UP_SYMBOLS_X1: f64 = 110.0;
+pub const RESET_SKEW: u64 = 5;
+
 impl FastCfg {
+    /// Default one-way latency in `user_clk` cycles for `sym_per_clk` symbol clocks per `user_clk` (TL3 ratio): the composed
+    /// path's fixed latency is a constant number of symbol clocks.
+    pub fn default_latency(sym_per_clk: f64) -> f64 {
+        LATENCY_SYMBOLS / sym_per_clk
+    }
+
+    /// Default `sys_reset` release to link-up in `user_clk` cycles.
+    pub fn default_link_up(sym_per_clk: f64, lanes: u32) -> u64 {
+        let sym = LINK_UP_SYMBOLS_BASE + LINK_UP_SYMBOLS_X1 / f64::from(lanes);
+        ((sym / sym_per_clk).round() as u64).saturating_sub(RESET_SKEW)
+    }
+
     /// Parse `ph,pd,nph,npd,cplh,cpld` (0 = infinite).
     pub fn parse_credits(s: &str) -> Result<[(u32, u32); 3], String> {
         let v: Result<Vec<u32>, _> = s.split(',').map(|x| x.trim().parse::<u32>()).collect();
@@ -130,6 +152,12 @@ struct Chan {
 pub struct FastLink {
     pub cfg: FastCfg,
     bpc: f64,
+    /// Resolved one-way latency, `user_clk` cycles.
+    pub latency: f64,
+    /// Resolved `sys_reset` release to link-up, `user_clk` cycles.
+    pub link_up_cycles: u64,
+    /// The wire moves whole symbol columns of this many bytes (the lane count; 1 when the throughput is overridden).
+    quantum: u64,
     to_ep: Chan,
     to_host: Chan,
     /// Credits toward the endpoint (the endpoint's receive buffers).
@@ -145,9 +173,13 @@ pub struct FastLink {
 impl FastLink {
     /// `symbols_x_lanes`: symbol clocks per `user_clk` (TL3 ratio num/den) times the lane count.
     pub fn new(cfg: FastCfg, ratio: (u128, u128), lanes: u32) -> FastLink {
-        let bpc = cfg.bytes_per_cycle.unwrap_or(ratio.0 as f64 * f64::from(lanes) / ratio.1 as f64);
+        let sym = ratio.0 as f64 / ratio.1 as f64;
+        let bpc = cfg.bytes_per_cycle.unwrap_or(sym * f64::from(lanes));
         FastLink {
             bpc,
+            latency: cfg.latency.unwrap_or_else(|| FastCfg::default_latency(sym)),
+            link_up_cycles: cfg.link_up_cycles.unwrap_or_else(|| FastCfg::default_link_up(sym, lanes)),
+            quantum: if cfg.bytes_per_cycle.is_some() { 1 } else { u64::from(lanes) },
             ep_pool: Pool::new(cfg.ep_credits),
             host_pool: Pool::new(cfg.host_credits),
             cfg,
@@ -168,9 +200,9 @@ impl FastLink {
         self.bpc
     }
 
-    /// Schedule a credit return (`to_ep`: the endpoint pool, else the host pool), effective `latency` cycles after `now`.
+    /// Schedule a credit return (`to_ep`: the endpoint pool, else the host pool), effective `latency` (rounded up) cycles after `now`.
     pub fn give_credits(&mut self, now: u64, to_ep: bool, c: usize, h: u32, d: u32) {
-        self.returns.push_back((now + self.cfg.latency, to_ep, c, h, d));
+        self.returns.push_back((now + self.latency.ceil() as u64, to_ep, c, h, d));
     }
 
     /// Apply the returns due at `now`.
@@ -202,9 +234,10 @@ impl FastLink {
         if ch.free_at >= (now + 1) as f64 {
             return Ok(false);
         }
-        let bytes = wire_bytes(t);
+        let bytes = wire_bytes(t).div_ceil(self.quantum as usize) * self.quantum as usize;
         ch.free_at = ch.free_at.max(now as f64) + bytes as f64 / self.bpc;
-        let arrive = ch.free_at.ceil() as u64 + self.cfg.latency;
+        // the receiver has it in the cycle (tick) in which its last byte arrives
+        let arrive = (ch.free_at + self.latency).floor() as u64;
         ch.flight.push_back((arrive, t.clone()));
         if charge {
             let pool = if dir == Dir::ToEp { &mut self.ep_pool } else { &mut self.host_pool };
@@ -237,13 +270,13 @@ mod tests {
 
     #[test]
     fn latency_and_throughput() {
-        let cfg = FastCfg { latency: 10, bytes_per_cycle: Some(8.0), ..Default::default() };
+        let cfg = FastCfg { latency: Some(10.0), bytes_per_cycle: Some(8.0), ..Default::default() };
         let mut l = FastLink::new(cfg, (1, 1), 1);
         // 12 header + 64 payload + 8 framing = 84 bytes at 8 B/cycle: 10.5 cycles on the wire, 10 cycles latency
         assert_eq!(l.send(0, Dir::ToEp, &mwr(16), true), Ok(true));
         assert_eq!(l.send(0, Dir::ToEp, &mwr(16), true), Ok(false), "the wire is busy for the rest of the cycle");
-        assert!(l.arrivals(20, Dir::ToEp).is_empty());
-        assert_eq!(l.arrivals(21, Dir::ToEp).len(), 1);
+        assert!(l.arrivals(19, Dir::ToEp).is_empty());
+        assert_eq!(l.arrivals(20, Dir::ToEp).len(), 1, "delivered in the cycle its last byte arrives (20.5)");
         // the next one starts when the first has left the wire (cycle 10.5), so after cycle 10
         assert_eq!(l.send(10, Dir::ToEp, &mwr(16), true), Ok(true));
         assert_eq!(l.arrivals(30, Dir::ToEp).len(), 0);
@@ -252,7 +285,7 @@ mod tests {
 
     #[test]
     fn credits_gate_and_return_after_latency() {
-        let cfg = FastCfg { latency: 4, bytes_per_cycle: Some(1000.0), ep_credits: [(2, 8), (0, 0), (0, 0)], ..Default::default() };
+        let cfg = FastCfg { latency: Some(4.0), bytes_per_cycle: Some(1000.0), ep_credits: [(2, 8), (0, 0), (0, 0)], ..Default::default() };
         let mut l = FastLink::new(cfg, (1, 1), 1);
         assert_eq!(l.send(0, Dir::ToEp, &mwr(16), true), Ok(true)); // 1 header, 4 data credits
         assert_eq!(l.send(1, Dir::ToEp, &mwr(16), true), Ok(true));

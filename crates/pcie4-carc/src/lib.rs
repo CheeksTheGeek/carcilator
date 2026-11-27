@@ -292,7 +292,7 @@ impl Foreign for Pcie4Core {
             host::set_vfio_sock(p.to_string());
         }
         let die = |e: String| -> ! { panic!("pcie4: {}: {e}", init.instance) };
-        // +PCIE4_PATH=fast|composed (default composed); fast: +PCIE4_FAST_LATENCY=<user_clk cycles>, +PCIE4_FAST_BPC=<bytes
+        // +PCIE4_PATH=fast|composed (default composed); fast: +PCIE4_FAST_LATENCY=<user_clk cycles, default from the link>, +PCIE4_FAST_BPC=<bytes
         // per user_clk per direction, default from the link width and speed>, +PCIE4_FAST_CREDITS=ph,pd,nph,npd,cplh,cpld
         // (the endpoint's advertised receive credits), +PCIE4_FAST_HOST_CREDITS=... (the host's), 0 = infinite,
         // +PCIE4_FAST_LINKUP=<cycles from sys_reset release to link-up>
@@ -301,8 +301,10 @@ impl Foreign for Pcie4Core {
             "fast" => {
                 let mut fc = fast::FastCfg::default();
                 let num = |n: &str| init.plusarg(n).map(|v| v.parse::<u64>().unwrap_or_else(|_| die(format!("+{n}{v}: not an integer"))));
-                fc.latency = num("PCIE4_FAST_LATENCY=").unwrap_or(fc.latency);
-                fc.link_up_cycles = num("PCIE4_FAST_LINKUP=").unwrap_or(fc.link_up_cycles);
+                fc.latency = init
+                    .plusarg("PCIE4_FAST_LATENCY=")
+                    .map(|v| v.parse::<f64>().unwrap_or_else(|_| die(format!("+PCIE4_FAST_LATENCY={v}: not a number"))));
+                fc.link_up_cycles = num("PCIE4_FAST_LINKUP=");
                 fc.bytes_per_cycle = init
                     .plusarg("PCIE4_FAST_BPC=")
                     .map(|v| v.parse::<f64>().unwrap_or_else(|_| die(format!("+PCIE4_FAST_BPC={v}: not a number"))));

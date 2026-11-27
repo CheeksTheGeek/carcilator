@@ -113,6 +113,10 @@ struct Outst {
     total: u32,
 }
 
+/// `user_clk` cycles the core runs on after the host program has ended, on both paths (the composed path's last TLPs
+/// need that long to reach the endpoint; the fast path keeps the same minimum so the two end alike).
+pub const END_DRAIN: u64 = 512;
+
 /// TX queue depth (complete TLPs waiting for the endpoint engine) above which CC/RQ `tready` drops.
 pub const TX_DEPTH: usize = 4;
 
@@ -140,6 +144,10 @@ pub struct Trace {
     pub host_rx_cfg: Vec<(Vec<u32>, Vec<u32>)>,
     /// Digest of the host memory when the host program ended.
     pub mem_digest: Option<u64>,
+    /// `user_clk` cycle at which each entry of `host_tx`, `ep_rx`, `ep_tx`, `host_rx` and `host_rx_cfg` (in that order) was
+    /// recorded: the host program queueing the TLP, the endpoint's transaction layer receiving it, the endpoint queueing it
+    /// (composed: its engine starting to send it), the host receiving it.
+    pub stamps: [Vec<u64>; 5],
 }
 
 /// The shell core.
@@ -147,6 +155,7 @@ pub struct Core {
     fast: Option<FastLink>,
     fast_reset_cycles: u64,
     trace_ep_rx: Option<Vec<(Vec<u32>, Vec<u32>)>>,
+    stamps: [Vec<u64>; 5],
     pub cfg: CoreCfg,
     runners: [Runner; 2],
     last: [PinsOut; 2],
@@ -286,6 +295,7 @@ impl Core {
             fast,
             fast_reset_cycles: 0,
             trace_ep_rx: None,
+            stamps: Default::default(),
             ratio: cfg.symbol_ratio(),
             cq_packer: CqPacker::new(cfg.axi(Interface::Cq)).map_err(e)?,
             cc_unpacker: CcUnpacker::new(cfg.axi(Interface::Cc)).map_err(e)?,
@@ -365,6 +375,7 @@ impl Core {
             host_rx: h.trace_rx.clone().unwrap_or_default(),
             host_rx_cfg: h.trace_rx_cfg.clone().unwrap_or_default(),
             mem_digest: h.mem_digest,
+            stamps: self.stamps.clone(),
         }
     }
 
@@ -391,7 +402,7 @@ impl Core {
         let up = self.ep.borrow().link_up;
         if !up {
             self.fast_reset_cycles = if sys_reset_n { self.fast_reset_cycles + 1 } else { 0 };
-            let delay = self.fast.as_ref().map_or(0, |f| f.cfg.link_up_cycles);
+            let delay = self.fast.as_ref().map_or(0, |f| f.link_up_cycles);
             if self.fast_reset_cycles > delay {
                 self.ep.borrow_mut().link_up = true;
                 self.host.borrow_mut().link_up = true;
@@ -410,21 +421,6 @@ impl Core {
         }
         let f = self.fast.as_mut().expect("fast path");
         f.apply_returns(now);
-        // arrivals at the endpoint: configuration requests go to its configuration space, the rest to the TL
-        for t in f.arrivals(now, Dir::ToEp) {
-            if is_cfg0(&t) {
-                let (c, h, d) = cost(&t);
-                f.give_credits(now, true, c, h, d);
-                self.ep.borrow_mut().cfg_req.push_back(t);
-            } else {
-                self.ep.borrow_mut().rx.push_back(t);
-            }
-        }
-        for t in f.arrivals(now, Dir::ToHost) {
-            let (c, h, d) = cost(&t);
-            f.give_credits(now, false, c, h, d);
-            self.host.borrow_mut().rx.push_back(t);
-        }
         // entering the channels, in order
         loop {
             let Some(t) = self.host.borrow().tx.front().cloned() else { break };
@@ -458,6 +454,23 @@ impl Core {
                 tr.push((q.hdr, q.payload));
             }
             ep.tx_done.push_back(q.kind);
+        }
+        // (after the sends: a TLP short enough to leave the wire within this cycle is delivered in it, as the composed
+        // path's engines run within the tick)
+        // arrivals at the endpoint: configuration requests go to its configuration space, the rest to the TL
+        for t in f.arrivals(now, Dir::ToEp) {
+            if is_cfg0(&t) {
+                let (c, h, d) = cost(&t);
+                f.give_credits(now, true, c, h, d);
+                self.ep.borrow_mut().cfg_req.push_back(t);
+            } else {
+                self.ep.borrow_mut().rx.push_back(t);
+            }
+        }
+        for t in f.arrivals(now, Dir::ToHost) {
+            let (c, h, d) = cost(&t);
+            f.give_credits(now, false, c, h, d);
+            self.host.borrow_mut().rx.push_back(t);
         }
         let mut ep = self.ep.borrow_mut();
         for c in 0..3 {
@@ -821,8 +834,8 @@ impl Core {
                 return true;
             }
             match self.fast.as_ref() {
-                Some(f) => self.drain > 2 && f.is_idle() && self.host.borrow().tx.is_empty() && self.ep.borrow().rx.is_empty(),
-                None => self.drain > 512,
+                Some(f) => self.drain > END_DRAIN && f.is_idle() && self.host.borrow().tx.is_empty() && self.ep.borrow().rx.is_empty(),
+                None => self.drain > END_DRAIN,
             }
         });
         if let Some(mut p) = host_done {
@@ -854,7 +867,28 @@ impl Core {
             o.fatal = Some(f);
         }
         self.last_out = Outputs { log: Vec::new(), ..o.clone() };
+        if self.trace_ep_rx.is_some() {
+            self.stamp_trace();
+        }
         o
+    }
+
+    /// Stamp the trace entries recorded during this tick with the current cycle.
+    fn stamp_trace(&mut self) {
+        let lens = {
+            let h = self.host.borrow();
+            let n = |v: &Option<Vec<_>>| v.as_ref().map_or(0, Vec::len);
+            [
+                n(&h.trace_tx),
+                self.trace_ep_rx.as_ref().map_or(0, Vec::len),
+                self.ep.borrow().trace_tx.as_ref().map_or(0, Vec::len),
+                n(&h.trace_rx),
+                n(&h.trace_rx_cfg),
+            ]
+        };
+        for (s, l) in self.stamps.iter_mut().zip(lens) {
+            s.resize(l, self.cycle);
+        }
     }
 
     /// A TLP the endpoint engine received: to CQ (requests that hit a BAR), RC (completions), or handled here.

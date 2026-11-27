@@ -95,3 +95,28 @@ fn hot_rows_and_the_param_index_match_a_scan() {
     }
     assert!(n >= 24 * 3, "{n} configurations checked");
 }
+
+/// The accessors that read their bits directly agree with the table-driven decode of the mode-register rows for every opcode.
+#[test]
+fn direct_mode_register_accessors_match_the_tables() {
+    use ddr4::ModeRegisters;
+    use ddr4::mr::{field, field_value};
+    for op in 0..(1u32 << 14) {
+        let mut mr = ModeRegisters::default();
+        mr.op = [op, op, op, op, op, op, op];
+        assert_eq!(mr.rtt_nom(), field_value(field(1, "RTT_NOM"), op), "RTT_NOM {op:#x}");
+        assert_eq!(mr.rtt_wr(), field_value(field(2, "RTT_WR"), op), "RTT_WR {op:#x}");
+        assert_eq!(mr.mpr_page(), field_value(field(3, "MPR Page"), op), "MPR page {op:#x}");
+        assert_eq!(mr.mpr_format(), field_value(field(3, "MPR Read Format"), op), "MPR format {op:#x}");
+        let fgr = field_value(field(3, "Fine Granularity"), op);
+        let want = match fgr {
+            0 => ddr4::mr::Fgr::Fixed1x,
+            1 => ddr4::mr::Fgr::Fixed2x,
+            2 => ddr4::mr::Fgr::Fixed4x,
+            5 => ddr4::mr::Fgr::Otf2x,
+            6 => ddr4::mr::Fgr::Otf4x,
+            _ => ddr4::mr::Fgr::Reserved,
+        };
+        assert_eq!(mr.fgr(), want, "FGR {op:#x}");
+    }
+}

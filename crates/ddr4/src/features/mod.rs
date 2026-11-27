@@ -32,7 +32,7 @@ pub fn add_all(dev: &mut Device) {
 }
 
 /// The max of a timing row as a resolved time (`None` = no limit / not a time).
-pub(crate) fn max_time(tm: &Timings, name: &str) -> Option<Time> {
+pub fn max_time(tm: &Timings, name: &str) -> Option<Time> {
     match tm.param(name)?.max {
         Value::Time(t) => Some(t),
         _ => None,

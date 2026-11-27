@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! CHK for the feature modules: for every feature-owned rule a negative test one nCK (or one ps step) inside the limit
+//! that reports exactly that rule, and a positive test at the limit that reports nothing. Rules that are produced by
+//! the device (ALERT_n pulses, the write-leveling feedback, ODT transitions) cannot be violated by a controller: their
+//! tests check the produced waveform at its limits and are listed in `DEVICE_RULES` with the test that covers them.
+
+mod common;
+use common::feat::*;
+use common::*;
+use ddr4::{Owner, Rule};
+use std::collections::BTreeSet;
+
+#[path = "f_chk/crc.rs"]
+mod crc;
+
+fn all_cases() -> Vec<FCase> {
+    let mut v = Vec::new();
+    v.extend(crc::cases());
+    v
+}
+
+/// Feature-owned rules produced by the device and the test (file::function) that checks the waveform at its limits.
+const DEVICE_RULES: &[(Rule, &str)] = &[
+    (Rule::tCRC_ALERT, "f_crc::crc_error_alert_pulse_status_and_clear"),
+    (Rule::tCRC_ALERT_PW, "f_crc::crc_error_alert_pulse_status_and_clear"),
+];
+
+#[test]
+fn feature_chk_every_rule() {
+    run_fchk(&all_cases());
+}
+
+#[test]
+fn feature_chk_under_eval_stress() {
+    set_stress(true);
+    run_fchk(&all_cases());
+    set_stress(false);
+}
+
+/// Feature-owned rules this crate implements (the other feature set's rules are not listed here).
+fn implemented() -> BTreeSet<Rule> {
+    use Rule::*;
+    BTreeSet::from([
+        tWR_CRC_DM,
+        tWTR_S_CRC_DM,
+        tWTR_L_CRC_DM,
+        tCRC_ALERT,
+        tCRC_ALERT_PW,
+    ])
+}
+
+#[test]
+fn every_implemented_feature_rule_has_a_check() {
+    let cases: BTreeSet<Rule> = all_cases().iter().map(|c| c.0).collect();
+    let device: BTreeSet<Rule> = DEVICE_RULES.iter().map(|d| d.0).collect();
+    let impl_: BTreeSet<Rule> = implemented();
+    assert!(cases.is_disjoint(&device));
+    let covered: BTreeSet<Rule> = cases.union(&device).copied().collect();
+    let missing: Vec<&str> = impl_.difference(&covered).map(|r| r.name()).collect();
+    assert!(missing.is_empty(), "feature rules without a CHK case: {missing:?}");
+    let stray: Vec<&str> = covered.difference(&impl_).map(|r| r.name()).collect();
+    assert!(stray.is_empty(), "CHK cases for rules not listed as implemented: {stray:?}");
+    for r in &impl_ {
+        assert_eq!(r.owner(), Owner::Feature, "{}", r.name());
+    }
+}

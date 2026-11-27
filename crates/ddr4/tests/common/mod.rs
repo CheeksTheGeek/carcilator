@@ -9,6 +9,8 @@ use ddr4::{Bits, Config, Density, Device, Options, PinsIn, PinsOut, Rule, Width}
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod feat;
+
 thread_local! {
     static STRESS: Cell<bool> = const { Cell::new(false) };
 }

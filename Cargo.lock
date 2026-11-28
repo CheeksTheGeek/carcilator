@@ -11,6 +11,21 @@ name = "ddr4"
 version = "0.1.0"
 
 [[package]]
+name = "ddr4-dfi"
+version = "0.1.0"
+dependencies = [
+ "ddr4",
+]
+
+[[package]]
+name = "ddr4-mig"
+version = "0.1.0"
+dependencies = [
+ "ddr4",
+ "ddr4-dfi",
+]
+
+[[package]]
 name = "pcie4-axis"
 version = "0.1.0"
 

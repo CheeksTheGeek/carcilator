@@ -97,3 +97,62 @@ fn msix_intx_flr_extended_config() {
     }
     panic!("no result (step {step}): {lines:?}");
 }
+
+/// Drive `prog` with an application model that holds `cfg_interrupt_int[0]` high from the start (`intx_hold`) and answers an FLR
+/// after 8 cycles unless `answer_flr` is false. Returns (log lines, fatal error, host program result).
+fn run_app(cfg: CoreCfg, prog: &str, intx_hold: bool, answer_flr: bool, max_cycles: u64) -> (Vec<String>, Option<String>, Option<bool>) {
+    let mut core = Core::new_path(cfg, prog, path_under_test()).unwrap();
+    core.enable_check().unwrap();
+    let mut out = core.tick(&Inputs::default());
+    let idle = StreamIn { tvalid: false, tdata: vec![0; 1], tkeep: 0, tlast: false, tuser: vec![0; 3] };
+    let (mut flr_cycles, mut lines) = (0u32, Vec::new());
+    for cyc in 0..max_cycles {
+        let mut inp = Inputs {
+            sys_reset_n: cyc > 2,
+            cq_tready: true,
+            rc_tready: true,
+            cq_np_req: 3,
+            cc: idle.clone(),
+            rq: idle.clone(),
+            dsn: DSN,
+            intx_int: u8::from(intx_hold),
+            ..Default::default()
+        };
+        if out.flr_in_process {
+            flr_cycles += 1;
+            inp.flr_done = u8::from(answer_flr && flr_cycles == 8);
+        } else {
+            flr_cycles = 0;
+        }
+        out = core.tick(&inp);
+        lines.extend(out.log.iter().cloned());
+        if out.fatal.is_some() || out.done.is_some() {
+            return (lines, out.fatal.clone(), out.done);
+        }
+    }
+    (lines, None, None)
+}
+
+/// The Command register's Interrupt Disable bit gates `cfg_interrupt_int`: the host program `intx_disable` sets and clears it
+/// while the application holds INTA asserted and counts the Assert/Deassert_INTx messages that reach it.
+#[test]
+fn intx_disable_gates_cfg_interrupt_int() {
+    let (lines, fatal, done) = run_app(cfg(), "intx_disable", true, true, 3_000_000);
+    assert!(fatal.is_none(), "fatal: {fatal:?}");
+    assert_eq!(done, Some(true), "host program failed: {lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("PCIE4: PASS (intx_disable:")), "{lines:?}");
+}
+
+/// FLR guard: an application that never pulses `cfg_flr_done` ends the run with a reason instead of hanging.
+#[test]
+fn flr_without_done_times_out_with_a_reason() {
+    let c = CoreCfg { flr_timeout: 2000, ..cfg() };
+    let (lines, fatal, done) = run_app(c, "flr_only", false, false, 3_000_000);
+    let f = fatal.unwrap_or_else(|| panic!("no failure: done {done:?}, lines {lines:?}"));
+    assert!(f.contains("cfg_flr_done") && f.contains("2000"), "{f}");
+    // the same bound with an application that answers (8 cycles of FLR): the run passes
+    let c = CoreCfg { flr_timeout: 2000, ..cfg() };
+    let (lines, fatal, done) = run_app(c, "flr_only", false, true, 3_000_000);
+    assert!(fatal.is_none(), "{fatal:?}");
+    assert_eq!(done, Some(true), "{lines:?}");
+}

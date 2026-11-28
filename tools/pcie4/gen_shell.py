@@ -229,6 +229,12 @@ def config(c):
     else:
         cls = (hexv(c.get('pf0_class_code_base'), 0x05) << 16 | hexv(c.get('pf0_class_code_sub'), 0x80) << 8
                | hexv(c.get('pf0_class_code_interface'), 0))
+    # straddle works only with Dword-aligned payloads (PG213 3.4): CQ/CC straddle needs the CQ/CC pair Dword-aligned, RQ/RC straddle
+    # the RQ/RC pair
+    if straddle & (1 | 2) and al('AXISTEN_IF_CQ_ALIGNMENT_MODE'):
+        errs.append('CQ/CC straddle needs AXISTEN_IF_CQ_ALIGNMENT_MODE = DWORD_Aligned (PG213 3.4: straddle works only in Dword-aligned mode)')
+    if straddle & (4 | 8 | 16) and al('AXISTEN_IF_RQ_ALIGNMENT_MODE'):
+        errs.append('RQ/RC straddle needs AXISTEN_IF_RQ_ALIGNMENT_MODE = DWORD_Aligned (PG213 3.4: straddle works only in Dword-aligned mode)')
     mmc = str(c.get('PF0_MSI_CAP_MULTIMSGCAP', '1_vector')).split('_')[0]
     mps = int(str(c.get('pf0_dev_cap_max_payload', '1024_bytes')).split('_')[0])
     p = {
@@ -250,6 +256,8 @@ def config(c):
         'DSN_ENABLE': 1 if truthy(c.get('pf0_dsn_cap_enable', 'false')) else 0,
         'MAX_PAYLOAD_CAP': {128: 0, 256: 1, 512: 2, 1024: 3}.get(mps, 3),
         'EXT_TAG': 1 if truthy(c.get('extended_tag_field', 'true')) else 0,
+        # FLR guard (user_clk cycles cfg_flr_in_process may stay high without cfg_flr_done; 0 = unbounded); not an IP parameter
+        'FLR_TIMEOUT': int(c.get('FLR_TIMEOUT', 100000)),
     }
     for i in range(6):
         s, f = bar(c, i)
@@ -359,6 +367,14 @@ def generate(cfg_path, out_path, table=TABLE):
     L.append('endmodule')
     with open(out_path, 'w') as f:
         f.write('\n'.join(L) + '\n')
+    # re-check the generated text against the ports table (tie-offs, unread inputs, core port directions/widths)
+    sys.path.insert(0, HERE)   # (python3 -I: the script's own directory is not on the path)
+    from check_ports import check_ties
+    bad = check_ties(out_path, w, lw, msix)
+    if bad:
+        for e in bad:
+            print(f'gen_shell: {out_path}: tie-off check: {e}', file=sys.stderr)
+        raise SystemExit(2)
     return name, w
 
 

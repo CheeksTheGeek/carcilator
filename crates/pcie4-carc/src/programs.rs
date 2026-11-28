@@ -4,8 +4,9 @@
 use crate::host::Host;
 
 /// Every program name.
-pub const NAMES: &[&str] =
-    &["pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq", "retrain_cfg", "quiet_status"];
+pub const NAMES: &[&str] = &[
+    "pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq", "retrain_cfg", "quiet_status", "intx_disable", "flr_only", "msix_pba",
+];
 
 /// A host program registered by another crate (the xdma shell's programs): the boxed future borrows the host.
 pub type ExtraFn = for<'a> fn(&'a mut Host) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + 'a>>;
@@ -40,6 +41,9 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "rq_echo" => rq_echo(h).await,
         "enum_only" => enum_only(h).await,
         "irq_check" => irq_check(h).await,
+        "intx_disable" => intx_disable(h).await,
+        "flr_only" => flr_only(h).await,
+        "msix_pba" => msix_pba(h).await,
         "vfio_user" => crate::vfio::run(h).await,
         "retrain" => retrain(h).await,
         "retrain_seq" => retrain_seq(h).await,
@@ -353,6 +357,137 @@ async fn pio_smoke(h: &mut Host) -> Result<(), String> {
     h.check(bad == 0, &format!("full-BAR readback: {bad} byte(s) differ from the shadow"));
     let compared = bytes + shadow.iter().filter(|s| s.is_some()).count() as u64;
     h.print(&format!("PCIE4: pio_smoke: {transfers} write/read transfers, {compared} bytes compared"));
+    Ok(())
+}
+
+/// The Command register's Interrupt Disable bit (bit 10) against an application that holds `cfg_interrupt_int[0]` high for the
+/// whole run: the Assert_INTx of the line, then (bit set) a Deassert_INTx, then (bit cleared, the application still asserting)
+/// an Assert_INTx again, then (bit set once more) a last Deassert.
+async fn intx_disable(h: &mut Host) -> Result<(), String> {
+    h.enumerate().await?;
+    let cmd = h.cfg_read(0x04).await? & 0xffff;
+    h.wait_until("Assert_INTx", |h| h.intx_log.len() >= 1).await?;
+    h.check(h.intx_log == [(true, 0)], &format!("INTx messages {:?}", h.intx_log));
+    h.cfg_write(0x04, cmd | 0x400, 0x3).await?;
+    h.wait_until("Deassert_INTx after Interrupt Disable", |h| h.intx_log.len() >= 2).await?;
+    h.check(h.intx_log == [(true, 0), (false, 0)], &format!("INTx messages with Interrupt Disable set: {:?}", h.intx_log));
+    h.cfg_write(0x04, cmd & !0x400, 0x3).await?;
+    h.wait_until("Assert_INTx after Interrupt Disable cleared", |h| h.intx_log.len() >= 3).await?;
+    h.check(h.intx_log[2] == (true, 0), &format!("INTx messages after the bit was cleared: {:?}", h.intx_log));
+    h.cfg_write(0x04, cmd | 0x400, 0x3).await?;
+    h.wait_until("second Deassert_INTx", |h| h.intx_log.len() >= 4).await?;
+    h.check(h.intx_log[3] == (false, 0), &format!("INTx messages: {:?}", h.intx_log));
+    // quiet while disabled: nothing more arrives
+    let t0 = h.clocks;
+    h.wait_until("a quiet interval", |h| h.clocks > t0 + 4000).await?;
+    h.check(h.intx_log.len() == 4, &format!("a message arrived while Interrupt Disable was set: {:?}", h.intx_log));
+    Ok(())
+}
+
+/// Enumerate, then reset the function (Device Control bit 15) and wait for the FLR to end: with an application that never pulses
+/// `cfg_flr_done` the shell's FLR guard stops the run (`CoreCfg::flr_timeout`).
+async fn flr_only(h: &mut Host) -> Result<(), String> {
+    let en = h.enumerate().await?;
+    let pc = en.pcie_cap.ok_or("the endpoint has no PCI Express capability")?;
+    let n0 = h.flr_count();
+    h.cfg_write(pc + 8, 1 << 15, 0b0010).await?;
+    h.wait_flr(n0).await?;
+    let cmd = h.cfg_read(0x04).await?;
+    h.check(cmd & 7 == 0, &format!("command register after the FLR: {cmd:#x}"));
+    Ok(())
+}
+
+/// MSI-X pending bit array of `rtl/pcie4_ref_ep` (BAR0 register window at 0xF000, MSI-X table and PBA from the capability): a
+/// DMA completion that raises a vector whose table entry is masked sets the vector's PBA bit and sends nothing (no MSI_FAIL); the
+/// message goes out when the host unmasks the vector, and the bit clears; the same with the function mask (message control bit 14);
+/// with MSI-X disabled the run ends with MSI_FAIL and no pending bit. The table is written through BAR0 like a driver does.
+async fn msix_pba(h: &mut Host) -> Result<(), String> {
+    use crate::host::{MSIX_ADDR, MSIX_DATA};
+    let en = h.enumerate().await?;
+    let (bar, size) = en.bars[0];
+    if size < 0x10000 {
+        return Err(format!("BAR0 is {size:#x} bytes; the reference endpoint needs 64 KB"));
+    }
+    let (mx, n, bir, tbl) = en.msix.ok_or("the endpoint has no MSI-X capability")?;
+    if bir != 0 || n < 8 {
+        return Err(format!("MSI-X capability: {n} vectors in BAR{bir}: the test needs at least 8 vectors in BAR0"));
+    }
+    let pba = u64::from(h.cfg_read(mx + 8).await? & !7);
+    let u32le = |b: Vec<u8>| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    // MSI-X enabled, function not masked
+    h.cfg_write(mx, 0x8000 << 16, 0xc).await?;
+    let entry = |v: u64| (MSIX_ADDR + 0x40 * v, MSIX_DATA | v as u32);
+    for v in [2u64, 5] {
+        let (a, d) = entry(v);
+        let ctrl = u32::from(v == 5); // vector 5 is masked
+        for (k, w) in [a as u32, (a >> 32) as u32, d, ctrl].into_iter().enumerate() {
+            h.mem_write(bar + tbl + 16 * v + 4 * k as u64, &w.to_le_bytes()).await?;
+        }
+    }
+    h.host_mem_write(0x1000_0000, &pattern(0x9ba, 16));
+    // a 16-byte DMA run whose completion raises MSI-X vector `v`; returns STATUS once DONE / ERROR is set
+    async fn run(h: &mut Host, bar: u64, v: u64) -> Result<u32, String> {
+        const REG: u64 = 0xf000;
+        let wr = |x: u32| x.to_le_bytes();
+        h.mem_write(bar + REG + 20, &wr(0xb)).await?;
+        for (off, w) in [(0u64, 0x1000_0000u32), (4, 0), (8, 16), (12, 0x20), (24, 1 | (v as u32) << 8), (16, 1)] {
+            h.mem_write(bar + REG + off, &wr(w)).await?;
+        }
+        for _ in 0..4000 {
+            let st = u32::from_le_bytes(h.mem_read(bar + REG + 20, 4).await?[..4].try_into().expect("4 bytes"));
+            if st & 3 != 0 {
+                h.idle(300).await;
+                return Ok(st);
+            }
+            h.idle(50).await;
+        }
+        Err("the DMA run never completed".into())
+    }
+    let got = |h: &Host, a: u64| u32::from_le_bytes(h.host_mem_read(a, 4)[..4].try_into().expect("4 bytes"));
+    // (1) an unmasked vector: the message of its table entry, no pending bit left
+    let (a2, d2) = entry(2);
+    let st = run(h, bar, 2).await?;
+    h.check(st & 0xb == 1, &format!("unmasked vector: STATUS {st:#x} (want DONE only)"));
+    h.wait_until("the message of vector 2", move |h| got(h, a2) == d2).await?;
+    let p = u32le(h.mem_read(bar + pba, 4).await?);
+    h.check(p == 0, &format!("PBA after a delivered message: {p:#x}"));
+    // (2) a masked vector: pending, nothing sent, no MSI_FAIL; the unmask delivers it and clears the bit
+    let (a5, d5) = entry(5);
+    let st = run(h, bar, 5).await?;
+    h.check(st & 0xb == 1, &format!("masked vector: STATUS {st:#x} (want DONE, no MSI_FAIL)"));
+    h.idle(2000).await;
+    h.check(got(h, a5) == 0, "a message was sent for a masked vector");
+    let p = u32le(h.mem_read(bar + pba, 4).await?);
+    h.check(p == 1 << 5, &format!("PBA with vector 5 pending: {p:#x}"));
+    h.mem_write(bar + tbl + 16 * 5 + 12, &0u32.to_le_bytes()).await?;
+    h.wait_until("the message of vector 5 after the unmask", move |h| got(h, a5) == d5).await?;
+    h.idle(500).await;
+    let p = u32le(h.mem_read(bar + pba, 4).await?);
+    h.check(p == 0, &format!("PBA after the unmask delivery: {p:#x}"));
+    // (3) function mask (message control bit 14)
+    h.host_mem_write(a2, &[0; 4]);
+    h.cfg_write(mx, 0xc000 << 16, 0xc).await?;
+    let st = run(h, bar, 2).await?;
+    h.check(st & 0xb == 1, &format!("function masked: STATUS {st:#x}"));
+    h.idle(2000).await;
+    h.check(got(h, a2) == 0, "a message was sent while the function was masked");
+    let p = u32le(h.mem_read(bar + pba, 4).await?);
+    h.check(p == 1 << 2, &format!("PBA with the function masked: {p:#x}"));
+    h.cfg_write(mx, 0x8000 << 16, 0xc).await?;
+    h.wait_until("the message of vector 2 after the function unmask", move |h| got(h, a2) == d2).await?;
+    h.idle(500).await;
+    let p = u32le(h.mem_read(bar + pba, 4).await?);
+    h.check(p == 0, &format!("PBA after the function unmask: {p:#x}"));
+    // (4) MSI-X disabled: the run fails its interrupt (MSI_FAIL), nothing pending, nothing sent
+    h.host_mem_write(a2, &[0; 4]);
+    h.cfg_write(mx, 0, 0xc).await?;
+    let st = run(h, bar, 2).await?;
+    h.check(st & 0x8 != 0, &format!("MSI-X disabled: STATUS {st:#x} (want MSI_FAIL)"));
+    h.idle(1000).await;
+    h.check(got(h, a2) == 0, "a message was sent with MSI-X disabled");
+    let p = u32le(h.mem_read(bar + pba, 4).await?);
+    h.check(p == 0, &format!("PBA with MSI-X disabled: {p:#x}"));
+    h.print("PCIE4: msix_pba: unmasked, masked (pending, delivered on unmask), function-masked and disabled cases checked");
     Ok(())
 }
 

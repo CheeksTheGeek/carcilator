@@ -204,8 +204,10 @@ impl ModeRegisters {
     pub fn qoff(&self) -> bool {
         self.bit(1, 12)
     }
+    /// RTT_NOM (MR1 A10:A8). The accessors read on every clock edge (RTT_NOM, RTT_WR, MPR page and format, FGR) extract their bits
+    /// directly; `tests/hot_timings.rs` checks them against the table-driven decode for every opcode.
     pub fn rtt_nom(&self) -> u32 {
-        self.v(1, "RTT_NOM")
+        (self.op[1] >> 8) & 7
     }
 
     // ---- MR2
@@ -217,12 +219,12 @@ impl ModeRegisters {
         self.bit(2, 12)
     }
     pub fn rtt_wr(&self) -> u32 {
-        self.v(2, "RTT_WR")
+        (self.op[2] >> 9) & 7
     }
 
     // ---- MR3
     pub fn mpr_page(&self) -> u32 {
-        self.v(3, "MPR Page")
+        self.op[3] & 3
     }
     pub fn mpr(&self) -> bool {
         self.bit(3, 2)
@@ -235,7 +237,7 @@ impl ModeRegisters {
         self.bit(3, 4)
     }
     pub fn fgr(&self) -> Fgr {
-        match self.v(3, "Fine Granularity") {
+        match (self.op[3] >> 6) & 7 {
             0 => Fgr::Fixed1x,
             1 => Fgr::Fixed2x,
             2 => Fgr::Fixed4x,
@@ -245,7 +247,7 @@ impl ModeRegisters {
         }
     }
     pub fn mpr_format(&self) -> u32 {
-        self.v(3, "MPR Read Format")
+        (self.op[3] >> 11) & 3
     }
 
     // ---- MR4

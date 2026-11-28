@@ -3,7 +3,8 @@
 // pcie4_ref_ep: reference endpoint application (PIO target + DMA engine) for the user interface of the
 // AMD UltraScale+ Integrated Block for PCI Express (pcie4_uscale_plus, PG213). Port names are the block's
 // with directions reversed (the block's m_axis_cq_* are this module's inputs, and so on).
-// See README.md for the register map, the supported widths and the GAP list.
+// See README.md for the register map, the supported widths and the GAP list. The straddle helper modules (ep_rx_strad,
+// ep_tx_strad) are in ep_strad.sv: compile it together with this file.
 //
 // Style: one beat register + dword iterator on the receive side (CQ, RC), a whole-packet buffer on the
 // transmit side (CC, RQ) so that tvalid is never dropped inside a packet (PG213: a user-driven interface
@@ -57,7 +58,9 @@ module ep_rx_deser #(
 
   always_comb begin
     sdw      = 16'(b_no) * 16'(DPB) + 16'(slot);
-    pstart   = ADDR_ALIGN ? (16'(HB * DPB) + 16'(poff)) : 16'(ND);
+    // address-aligned (PG213 3.1): below 512 bits the payload starts in the beat after the descriptor, at dword `poff`; at 512
+    // bits (128-bit address-aligned) it starts in the same beat, after the descriptor's 128-bit sub-beat, at 4 + poff
+    pstart   = ADDR_ALIGN ? ((W == 512) ? (16'd4 + 16'(poff)) : (16'(HB * DPB) + 16'(poff))) : 16'(ND);
     is_hdr   = (sdw < 16'(ND));
     is_pay   = !is_hdr && (sdw >= pstart);
     keep_sh  = b_keep >> slot;
@@ -113,162 +116,6 @@ module ep_rx_deser #(
 endmodule
 
 // ---------------------------------------------------------------------------------------------------
-// ep_rx_strad: straddled AXI4-Stream (continuous stream: tkeep all ones, tlast 0, both ignored) -> the same dword
-// stream as ep_rx_deser. TLP boundaries come only from the tuser start/end markers (crates/pcie4-axis/STRADDLE.md):
-//   MODE 0: CQ at 512 bits  is_sop 81:80, ptrs 83:82/85:84, is_eop 87:86, ptrs 91:88/95:92, first_be 7:0, last_be 15:8, disc 96
-//   MODE 1: RC at 256 bits  is_sof_0/1 = 32/33 (no pointer: lane 0, or lane 16 behind a TLP continuing into the beat),
-//                           is_eof_0/1 = 37:34/41:38 ({offset, valid}), disc 42
-//   MODE 2: RC at 512 bits  is_sop 67:64, ptrs 69:68..75:74, is_eop 79:76, ptrs 83:80..95:92, disc 96 (2- and 4-TLP decode alike)
-// One dword per cycle in ascending position order; every TLP ends with an o_done (held until o_done_ready).
-// ---------------------------------------------------------------------------------------------------
-module ep_rx_strad #(
-  parameter int W    = 512,
-  parameter int ND   = 4,            // descriptor dwords (CQ 4, RC 3)
-  parameter int MODE = 0,
-  parameter int TUW  = 183
-) (
-  input  logic            clk,
-  input  logic            rst,
-  input  logic [W-1:0]    s_tdata,
-  input  logic [TUW-1:0]  s_tuser,
-  input  logic            s_tvalid,
-  output logic            s_tready,
-  output logic            o_valid,
-  input  logic            o_ready,
-  output logic            o_pay,
-  output logic [11:0]     o_idx,
-  output logic [31:0]     o_data,
-  output logic            o_done,
-  input  logic            o_done_ready,
-  output logic [3:0]      o_fbe,
-  output logic [3:0]      o_lbe,
-  output logic            o_disc
-);
-  localparam int DPB = W / 32;
-
-  // ---- decode of the arriving beat ----
-  logic [DPB-1:0] n_sm, n_em, n_le;    // start / end / last-end position masks
-  logic [7:0]     n_fbe, n_lbe;
-  logic           n_disc;
-  logic           open_r;              // a TLP continues into the next beat
-
-  generate
-    if (MODE == 0) begin : g_dec
-      always_comb begin
-        n_sm = '0; n_em = '0;
-        if (s_tuser[80]) n_sm[{s_tuser[83:82], 2'b00}] = 1'b1;
-        if (s_tuser[81]) n_sm[{s_tuser[85:84], 2'b00}] = 1'b1;
-        if (s_tuser[86]) n_em[s_tuser[91:88]] = 1'b1;
-        if (s_tuser[87]) n_em[s_tuser[95:92]] = 1'b1;
-        n_fbe = s_tuser[7:0]; n_lbe = s_tuser[15:8]; n_disc = s_tuser[96];
-      end
-    end else if (MODE == 2) begin : g_dec
-      always_comb begin
-        n_sm = '0; n_em = '0;
-        if (s_tuser[64]) n_sm[{s_tuser[69:68], 2'b00}] = 1'b1;
-        if (s_tuser[65]) n_sm[{s_tuser[71:70], 2'b00}] = 1'b1;
-        if (s_tuser[66]) n_sm[{s_tuser[73:72], 2'b00}] = 1'b1;
-        if (s_tuser[67]) n_sm[{s_tuser[75:74], 2'b00}] = 1'b1;
-        if (s_tuser[76]) n_em[s_tuser[83:80]] = 1'b1;
-        if (s_tuser[77]) n_em[s_tuser[87:84]] = 1'b1;
-        if (s_tuser[78]) n_em[s_tuser[91:88]] = 1'b1;
-        if (s_tuser[79]) n_em[s_tuser[95:92]] = 1'b1;
-        n_fbe = 8'h00; n_lbe = 8'h00; n_disc = s_tuser[96];
-      end
-    end else begin : g_dec
-      always_comb begin
-        n_sm = '0; n_em = '0;
-        if (s_tuser[33]) begin                 // two starts: lane 0 and lane 16
-          n_sm[0] = 1'b1; n_sm[4] = 1'b1;
-        end else if (s_tuser[32]) begin        // one start: lane 16 behind a continuing TLP, else lane 0
-          if (open_r) n_sm[4] = 1'b1; else n_sm[0] = 1'b1;
-        end
-        if (s_tuser[34]) n_em[s_tuser[37:35]] = 1'b1;
-        if (s_tuser[38]) n_em[s_tuser[41:39]] = 1'b1;
-        n_fbe = 8'h00; n_lbe = 8'h00; n_disc = s_tuser[42];
-      end
-    end
-  endgenerate
-
-  always_comb begin
-    n_le = '0;                                 // the TLP that ends last in the beat (discontinue refers to it)
-    for (int p = 0; p < DPB; p++) begin
-      n_le[p] = n_em[p];
-      for (int q = p + 1; q < DPB; q++) if (n_em[q]) n_le[p] = 1'b0;
-    end
-  end
-
-  // ---- beat register and per-position walker ----
-  logic            beat_v, pend;
-  logic [W-1:0]    b_data;
-  logic [DPB-1:0]  b_sm, b_em, b_le;
-  logic [7:0]      b_fbe, b_lbe;
-  logic            b_disc;
-  logic [4:0]      slot;
-  logic [11:0]     tcnt;                     // index of the next dword of the open TLP
-  logic            start_here, end_here, last_here, active, item, k1;
-  logic [11:0]     cur_idx;
-  logic [W-1:0]    data_sh;
-
-  always_comb begin
-    start_here = 1'b0; end_here = 1'b0; last_here = 1'b0; k1 = 1'b0;
-    for (int i = 0; i < DPB; i++) begin
-      if (5'(i) == slot) begin
-        start_here = b_sm[i]; end_here = b_em[i]; last_here = b_le[i];
-      end
-      if (5'(i) < slot && b_sm[i]) k1 = 1'b1;   // an earlier start in this beat: this is the second
-    end
-    active  = open_r || start_here;
-    cur_idx = start_here ? 12'd0 : tcnt;
-    item    = beat_v && !pend && (slot < 5'(DPB)) && active;
-    data_sh = b_data >> (32 * int'(slot));
-  end
-
-  assign s_tready = !beat_v;
-  assign o_valid  = item;
-  assign o_pay    = (cur_idx >= 12'(ND));
-  assign o_idx    = (cur_idx >= 12'(ND)) ? (cur_idx - 12'(ND)) : cur_idx;
-  assign o_data   = data_sh[31:0];
-  assign o_done   = pend;
-
-  always_ff @(posedge clk) begin
-    if (rst) begin
-      beat_v <= 1'b0; pend <= 1'b0; b_data <= '0; b_sm <= '0; b_em <= '0; b_le <= '0;
-      b_fbe <= '0; b_lbe <= '0; b_disc <= 1'b0; slot <= '0; tcnt <= '0; open_r <= 1'b0;
-      o_fbe <= '0; o_lbe <= '0; o_disc <= 1'b0;
-    end else begin
-      if (s_tvalid && s_tready) begin
-        beat_v <= 1'b1;
-        b_data <= s_tdata; b_sm <= n_sm; b_em <= n_em; b_le <= n_le;
-        b_fbe  <= n_fbe;   b_lbe <= n_lbe; b_disc <= n_disc;
-        slot   <= '0;
-      end else if (pend) begin
-        if (o_done_ready) pend <= 1'b0;
-      end else if (beat_v) begin
-        if (slot < 5'(DPB)) begin
-          if (!item || o_ready) slot <= slot + 5'd1;
-          if (item && o_ready) begin
-            if (start_here) begin
-              o_fbe  <= k1 ? b_fbe[7:4] : b_fbe[3:0];
-              o_lbe  <= k1 ? b_lbe[7:4] : b_lbe[3:0];
-              o_disc <= 1'b0;
-            end
-            if (end_here) begin
-              open_r <= 1'b0; tcnt <= '0; pend <= 1'b1;
-              o_disc <= (start_here ? 1'b0 : o_disc) | (b_disc && last_here);
-            end else begin
-              open_r <= 1'b1; tcnt <= cur_idx + 12'd1;
-            end
-          end
-        end else begin
-          beat_v <= 1'b0;
-        end
-      end
-    end
-  end
-endmodule
-
-// ---------------------------------------------------------------------------------------------------
 // ep_tx_pkt: builds one complete TLP packet in a buffer (header dwords, optional gap, payload dwords read
 // from the RAM or taken from an "extra" vector), then streams it at full rate with tvalid held.
 // ---------------------------------------------------------------------------------------------------
@@ -290,6 +137,7 @@ module ep_tx_pkt #(
   input  logic [3:0]      mf,           // byte mask applied to the first payload dword
   input  logic [3:0]      ml,           // byte mask applied to the last payload dword
   output logic            busy,
+  output logic            accept,       // `start` is taken this cycle (idle)
   output logic            done,         // one-cycle pulse, the cycle after the last beat transferred
   output logic            rd_req,
   output logic [13:0]     rd_addr,
@@ -355,6 +203,7 @@ module ep_tx_pkt #(
   endfunction
 
   assign busy    = (st != S_IDLE);
+  assign accept  = start && (st == S_IDLE);
   assign rd_req  = (st == S_REQ);
   assign rd_addr = r_base + 14'(p);
 
@@ -380,7 +229,9 @@ module ep_tx_pkt #(
   logic [11:0] hb_c, ps_c, total_c;
   always_comb begin
     hb_c    = (12'(r_nd) + 12'(DPB) - 12'd1) / 12'(DPB);
-    ps_c    = (r_np == 11'd0) ? 12'(r_nd) : (ADDR_ALIGN ? (hb_c * 12'(DPB) + 12'(r_poff)) : 12'(r_nd));
+    // address-aligned payload start: next beat + offset below 512 bits, DW 4 + offset (same beat) at 512 bits
+    ps_c    = (r_np == 11'd0) ? 12'(r_nd) :
+              (ADDR_ALIGN ? ((W == 512) ? (12'd4 + 12'(r_poff)) : (hb_c * 12'(DPB) + 12'(r_poff))) : 12'(r_nd));
     total_c = (r_np == 11'd0) ? 12'(r_nd) : (ps_c + 12'(r_np));
   end
 
@@ -468,7 +319,7 @@ endmodule
 // ep_pio: CQ request consumer (BAR0 memory writes, memory reads -> CC completion jobs, UR for the rest).
 // ---------------------------------------------------------------------------------------------------
 module ep_pio #(
-  parameter int DPB = 2,
+  parameter int OFFM = 2,              // payload offsets of address-aligned mode are taken modulo this many dwords (DPB; 4 at 512)
   parameter bit ADDR_ALIGN = 1'b0
 ) (
   input  logic         clk,
@@ -508,9 +359,10 @@ module ep_pio #(
   output logic [13:0]  tx_base,
   output logic [3:0]   tx_mf,
   output logic [3:0]   tx_ml,
+  input  logic         tx_busy,
   input  logic         tx_done
 );
-  localparam int LDPB = (DPB > 1) ? $clog2(DPB) : 1;
+  localparam int LDPB = (OFFM > 1) ? $clog2(OFFM) : 1;
   localparam logic [3:0] T_MRD = 4'd0, T_MWR = 4'd1;
 
   function automatic logic [2:0] ctz4(input logic [3:0] be);
@@ -534,27 +386,38 @@ module ep_pio #(
   assign poff = ADDR_ALIGN ? 4'(d0[2 +: LDPB]) : 4'd0;
 
   // ---- memory write path ----
-  logic        is_wr, in_win, last_dw;
+  // A memory write is buffered until its TLP ends and committed only if it was not discontinued (PG213: `discontinue` on the
+  // last beat nullifies the TLP): the payload dwords go into wbuf as they arrive; when the TLP is complete and not discontinued
+  // they are replayed, one dword per cycle with the byte enables, into the RAM / the register window (so a discontinued write to
+  // the register window cannot start a DMA either). i_done_ready stays low until the replay is over, so the next TLP is not
+  // consumed meanwhile (the deserialisers hold first_be/last_be/discontinue until then).
+  logic [31:0] wbuf [0:255];
+  initial begin
+    for (int i = 0; i < 256; i++) wbuf[i] = 32'h0;
+  end
+  logic        rp_run, rp_fin, is_wr, wr_job, in_win, last_dw;
+  logic [11:0] r_idx;
   logic [13:0] waddr;
   logic [3:0]  be;
   always_comb begin
     is_wr   = (rtype == T_MWR) && (bar == 3'd0);
-    waddr   = addr_dw[13:0] + 14'(i_idx);
+    wr_job  = is_wr && !i_disc;
+    waddr   = addr_dw[13:0] + 14'(r_idx);
     in_win  = (waddr[13:4] == 10'h3C0);
-    last_dw = (12'(ndw) == i_idx + 12'd1);
-    be      = ((i_idx == 12'd0) ? i_fbe : 4'hF) & ((last_dw && ndw != 11'd1) ? i_lbe : 4'hF);
+    last_dw = (12'(ndw) <= r_idx + 12'd1) || (r_idx >= 12'd255);
+    be      = ((r_idx == 12'd0) ? i_fbe : 4'hF) & ((last_dw && ndw != 11'd1) ? i_lbe : 4'hF);
   end
   logic pay_wr;
-  assign pay_wr    = i_valid && i_pay && is_wr && (be != 4'h0);
+  assign pay_wr    = rp_run && (be != 4'h0);
   assign wr_req    = pay_wr && !in_win;
   assign wr_addr   = waddr;
-  assign wr_data   = i_data;
+  assign wr_data   = wbuf[r_idx[7:0]];
   assign wr_be     = be;
   assign reg_we    = pay_wr && in_win;
   assign reg_waddr = waddr[3:0];
-  assign reg_wdata = i_data;
+  assign reg_wdata = wbuf[r_idx[7:0]];
   assign reg_wbe   = be;
-  assign i_ready   = !wr_req || wr_gnt;
+  assign i_ready   = 1'b1;
 
   // ---- completion job ----
   logic need_rd, need_ur;
@@ -566,7 +429,7 @@ module ep_pio #(
 
   localparam logic [1:0] C_IDLE = 2'd0, C_START = 2'd1, C_WAIT = 2'd2;
   logic [1:0]  c_st;
-  assign i_done_ready = !(need_rd || need_ur) || (c_st == C_IDLE);
+  assign i_done_ready = wr_job ? rp_fin : (!(need_rd || need_ur) || (c_st == C_IDLE));
 
   // byte extent of the request (first_be/last_be)
   logic        zero_len;
@@ -623,7 +486,8 @@ module ep_pio #(
     cw2 = {1'b0, j_attr, j_tc, 1'b0, 8'h00, j_func, j_tag};
   end
 
-  assign tx_start     = (c_st == C_START);
+  // the job is offered until the packet engine takes it (a straddling engine is busy while it streams)
+  assign tx_start     = (c_st == C_START) && !tx_busy;
   assign tx_nd        = 4'd3;
   assign tx_hdr       = {32'h0, cw2, cw1, cw0};
   assign tx_use_extra = j_ur;
@@ -644,6 +508,7 @@ module ep_pio #(
       j_ur   <= 1'b0; j_zero <= 1'b0; j_addr <= '0; j_rem <= '0; j_rid <= '0;
       j_tag  <= '0; j_func <= '0; j_tc <= '0; j_attr <= '0; j_at <= '0;
       j_fbe  <= '0; j_lbe <= '0; j_d0 <= '0; j_d1 <= '0; j_d2 <= '0; j_d3 <= '0;
+      rp_run <= 1'b0; rp_fin <= 1'b0; r_idx <= '0;
     end else begin
       if (i_valid && i_ready && !i_pay) begin
         case (i_idx[1:0])
@@ -652,6 +517,17 @@ module ep_pio #(
           2'd2: d2 <= i_data;
           default: d3 <= i_data;
         endcase
+      end
+      // write buffer and its replay
+      if (i_valid && i_pay && is_wr) wbuf[i_idx[7:0]] <= i_data;
+      rp_fin <= 1'b0;
+      if (rp_run) begin
+        if (!wr_req || wr_gnt) begin
+          r_idx <= r_idx + 12'd1;
+          if (last_dw) begin rp_run <= 1'b0; rp_fin <= 1'b1; end
+        end
+      end else if (i_done && wr_job && !rp_fin && c_st == C_IDLE) begin   // (not while an earlier read is still filling its completion from the RAM)
+        rp_run <= 1'b1; r_idx <= 12'd0;
       end
       case (c_st)
         C_IDLE: begin
@@ -672,7 +548,7 @@ module ep_pio #(
             c_st   <= C_START;
           end
         end
-        C_START: c_st <= C_WAIT;
+        C_START: if (!tx_busy) c_st <= C_WAIT;
         C_WAIT: begin
           if (tx_done) begin
             if (j_ur || (c_len == j_rem)) begin
@@ -688,9 +564,81 @@ module ep_pio #(
       endcase
     end
   end
+endmodule
 
-  logic unused_ok;
-  assign unused_ok = &{1'b0, i_disc};
+// ---------------------------------------------------------------------------------------------------
+// ep_msix: MSI-X pending bit array (PBA) and message delivery. A request sets the vector's pending bit; a scan over the vectors
+// delivers every pending vector whose table entry is unmasked (vector control bit 0 clear), with MSI-X enabled and the function
+// mask clear: cfg_interrupt_msix_int pulses with the entry's address / data and the bit is cleared when the message is sent
+// (`sent`); on `fail` the message is retried up to 16 times, then given up (the bit is cleared, `give_up` pulses). A masked
+// vector or function keeps its bit set until it is unmasked, which is when the scan delivers it (PCI 3.0 6.8.2: PBA).
+// ---------------------------------------------------------------------------------------------------
+module ep_msix #(
+  parameter int NV = 16
+) (
+  input  logic         clk,
+  input  logic         rst,
+  input  logic         en,
+  input  logic         fmask,
+  input  logic         req,
+  input  logic [7:0]   req_vec,
+  output logic [255:0] pba,
+  output logic [7:0]   scan_vec,        // the table entry of this vector is read from `scan_entry` {control, data, addr hi, addr lo}
+  input  logic [127:0] scan_entry,
+  output logic         msix_int,
+  output logic [63:0]  msix_addr,
+  output logic [31:0]  msix_data,
+  input  logic         sent,
+  input  logic         fail,
+  output logic         give_up
+);
+  localparam logic [1:0] M_SCAN = 2'd0, M_PULSE = 2'd1, M_WAIT = 2'd2;
+  logic [1:0] st;
+  logic [7:0] sc;
+  logic [3:0] retries;
+  assign scan_vec = sc;
+  logic deliverable;
+  assign deliverable = pba[sc] && en && !fmask && !scan_entry[96];
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      st <= M_SCAN; sc <= '0; retries <= '0; pba <= '0; msix_int <= 1'b0; msix_addr <= '0; msix_data <= '0; give_up <= 1'b0;
+    end else begin
+      msix_int <= 1'b0;
+      give_up  <= 1'b0;
+      case (st)
+        M_SCAN: begin
+          if (deliverable) begin
+            msix_addr <= scan_entry[63:0];
+            msix_data <= scan_entry[95:64];
+            msix_int  <= 1'b1;
+            retries   <= '0;
+            st        <= M_WAIT;
+          end else begin
+            sc <= (int'(sc) + 1 >= NV) ? 8'd0 : sc + 8'd1;
+          end
+        end
+        M_PULSE: begin
+          msix_int <= 1'b1;
+          st       <= M_WAIT;
+        end
+        M_WAIT: begin
+          if (sent) begin
+            pba[sc] <= 1'b0;
+            st      <= M_SCAN;
+          end else if (fail) begin
+            if (retries == 4'd15) begin
+              pba[sc] <= 1'b0; give_up <= 1'b1; st <= M_SCAN;
+            end else begin
+              retries <= retries + 4'd1; st <= M_PULSE;
+            end
+          end
+        end
+        default: st <= M_SCAN;
+      endcase
+      if (req && int'(req_vec) < NV) pba[req_vec] <= 1'b1;   // (wins over a clear of the same bit in this cycle)
+    end
+  end
 endmodule
 
 // ---------------------------------------------------------------------------------------------------
@@ -698,7 +646,8 @@ endmodule
 // reassembly with a 32-entry client tag pool, and the single-vector MSI.
 // ---------------------------------------------------------------------------------------------------
 module ep_dma #(
-  parameter bit USE_SEQ_NUM = 1'b0
+  parameter bit USE_SEQ_NUM = 1'b0,
+  parameter int OFFM = 2               // RQ address-aligned: payload offset of a write = (host address >> 2) mod OFFM
 ) (
   input  logic         clk,
   input  logic         rst,
@@ -733,7 +682,11 @@ module ep_dma #(
   output logic [3:0]   tx_fbe,
   output logic [3:0]   tx_lbe,
   output logic [5:0]   tx_seq,
+  output logic [3:0]   tx_poff,
   input  logic         tx_busy,
+  input  logic         tx_idle,
+  input  logic         tx_acc,        // the packet engine took the job (tx_start is held until then: a straddling engine can leave
+                                      // its held-open beat for the stream in the very cycle a registered pulse would arrive)
   input  logic         tx_done,
   // sequence number echo
   input  logic [5:0]   seq0,
@@ -744,21 +697,20 @@ module ep_dma #(
   output logic [31:0]  msi_int,
   input  logic         msi_sent,
   input  logic         msi_fail,
-  // MSI-X (external table: the entry of vector `msix_vec`, {control, data, address[63:0]}, comes from the table mirror)
-  input  logic         msix_en,
-  input  logic         msix_fmask,
+  // MSI-X: a completion raises a request for vector `msix_vec` (one pulse); ep_msix owns the pending bit, the table lookup, the
+  // vector / function mask and the message (a masked vector stays pending in the PBA until it is unmasked). `msix_ok` = MSI-X is
+  // enabled and the vector is in the table (otherwise MSI_FAIL); `msix_fail` pulses when a message is given up after retries.
+  output logic         msix_req,
   output logic [7:0]   msix_vec,
-  input  logic         msix_vec_ok,
-  input  logic [127:0] msix_entry,
-  output logic         msix_int,
-  output logic [63:0]  msix_addr,
-  output logic [31:0]  msix_data,
+  input  logic         msix_ok,
+  input  logic         msix_fail,
   // legacy interrupt: level while the interrupt-pending bit is set and INTx is selected
   output logic         intx_level,
   output logic         irq_pending
 );
   localparam logic [2:0] D_IDLE = 3'd0, D_RD = 3'd1, D_WR_ISSUE = 3'd2, D_WR_WAIT = 3'd3,
-                         D_SEQ = 3'd4, D_MSI_P = 3'd5, D_MSI_W = 3'd6;
+                         D_SEQ = 3'd4, D_MSI_P = 3'd5, D_MSI_W = 3'd6, D_FLUSH = 3'd7;
+  localparam int LOFF = (OFFM > 1) ? $clog2(OFFM) : 1;
 
   logic [2:0]  st;
   logic [63:0] r_src;
@@ -891,9 +843,11 @@ module ep_dma #(
       tx_start <= 1'b0; tx_hdr <= '0; tx_np <= '0; tx_base <= '0; tx_fbe <= '0; tx_lbe <= '0;
       msi_int <= '0;
       irq_msix_sel <= 1'b0; irq_intx_sel <= 1'b0; irq_vec <= '0; irq_pending <= 1'b0;
-      msix_int <= 1'b0; msix_addr <= '0; msix_data <= '0;
+      msix_req <= 1'b0; tx_poff <= '0;
     end else begin
-      tx_start <= 1'b0;
+      tx_start <= tx_start && !tx_acc;
+      msix_req <= 1'b0;
+      if (msix_fail) s_msifail <= 1'b1;
 
       // ---------------- register file ----------------
       if (reg_we) begin
@@ -973,6 +927,7 @@ module ep_dma #(
             tx_hdr   <= {24'h0, 3'b000, free_idx, 8'h00, 8'h00, 1'b0, 4'b0000, rd_ndw, rd_addr_c[63:32], rd_addr_c[31:2], 2'b00};
             tx_np    <= 11'd0;
             tx_base  <= '0;
+            tx_poff  <= 4'd0;
             tx_fbe   <= 4'hF;
             tx_lbe   <= (rd_ndw == 11'd1) ? 4'h0 : 4'hF;
             tx_start <= 1'b1;
@@ -988,6 +943,7 @@ module ep_dma #(
             tx_hdr   <= {32'h0, 8'h00, 8'h00, 1'b0, 4'b0001, wr_ndw, wr_addr_c[63:32], wr_addr_c[31:2], 2'b00};
             tx_np    <= wr_ndw;
             tx_base  <= 14'((r_dst + wr_off) >> 2);
+            tx_poff  <= 4'(wr_addr_c[2 +: LOFF]);   // address-aligned RQ: payload offset = host address dword mod OFFM
             tx_fbe   <= 4'hF;
             tx_lbe   <= (wr_ndw == 11'd1) ? 4'h0 : 4'hF;
             tx_start <= 1'b1;
@@ -1002,9 +958,13 @@ module ep_dma #(
           if (tx_done) begin
             wr_off <= wr_off + wr_clen_q;
             wcnt   <= wcnt + 6'd1;
-            if (wr_off + wr_clen_q >= r_len) st <= USE_SEQ_NUM ? D_SEQ : D_MSI_P;
+            if (wr_off + wr_clen_q >= r_len) st <= USE_SEQ_NUM ? D_SEQ : D_FLUSH;
             else                              st <= D_WR_ISSUE;
           end
+        end
+        D_FLUSH: begin
+          // no sequence-number echo to wait for: the interrupt follows the last write-back once the packet engine has sent it all
+          if (tx_idle && !tx_start) st <= D_MSI_P;
         end
         D_SEQ: begin
           if (seq_seen || (seq_v0 && seq0 == cur_seq) || (seq_v1 && seq1 == cur_seq)) st <= D_MSI_P;
@@ -1015,16 +975,11 @@ module ep_dma #(
           if (irq_intx_sel) begin
             st <= D_IDLE;                      // the level of cfg_interrupt_int follows irq_pending
           end else if (irq_msix_sel) begin
-            // MSI-X: the entry is the one the host wrote into the table; masked (vector or function) or disabled: no message
-            if (msix_vec_ok && msix_en && !msix_fmask && !msix_entry[96]) begin
-              msix_addr <= msix_entry[63:0];
-              msix_data <= msix_entry[95:64];
-              msix_int  <= 1'b1;
-              st        <= D_MSI_W;
-            end else begin
-              s_msifail <= 1'b1;
-              st        <= D_IDLE;
-            end
+            // MSI-X: ep_msix takes the request (its pending bit is set; the message goes out as soon as the vector and the function
+            // are unmasked); MSI-X disabled or the vector outside the table: MSI_FAIL
+            if (msix_ok) msix_req <= 1'b1;
+            else         s_msifail <= 1'b1;
+            st <= D_IDLE;
           end else begin
             msi_int <= 32'h1;
             st      <= D_MSI_W;
@@ -1032,7 +987,6 @@ module ep_dma #(
         end
         D_MSI_W: begin
           msi_int  <= 32'h0;
-          msix_int <= 1'b0;
           if (msi_sent) begin
             st <= D_IDLE;
           end else if (msi_fail) begin
@@ -1051,13 +1005,17 @@ endmodule
 // ---------------------------------------------------------------------------------------------------
 module pcie4_ref_ep #(
   parameter int AXI_W = 64,
-  parameter     ALIGN = "DWORD",          // CQ/CC data alignment: "DWORD" or "ADDRESS" (RQ/RC are always Dword-aligned)
+  parameter     ALIGN = "DWORD",          // CQ/CC data alignment: "DWORD" or "ADDRESS" (at 512 bits: 128-bit address-aligned)
+  parameter     RQ_ALIGN = "DWORD",       // RQ/RC data alignment: "DWORD" or "ADDRESS" (PG213 lets the two pairs differ)
   parameter bit USE_SEQ_NUM = 1'b0,       // wait for pcie_rq_seq_num echo before raising the MSI
   parameter bit CQ_STRADDLE = 1'b0,       // CQ input straddle (512 bits only): up to 2 TLPs per beat, tlast/tkeep ignored
+  parameter bit CC_STRADDLE = 1'b0,       // CC output straddle (512 bits only): TLPs share beats, tkeep all ones / tlast 0
+  parameter bit RQ_STRADDLE = 1'b0,       // RQ output straddle (512 bits only)
   parameter bit RC_STRADDLE = 1'b0,       // RC input straddle (256: 2 TLPs, 512: up to 4); ignored at 64/128
   parameter bit RC_4TLP     = 1'b0,       // RC 512 4-TLP mode (the decode is the same as the 2-TLP mode; informational)
   parameter int MSIX_NV      = 1,           // MSI-X table entries mirrored from BAR0 writes (the shell's table size, up to 256)
   parameter int MSIX_TBL_OFF = 'hE000,      // byte offset of the MSI-X table in BAR0 (the shell's PF0_MSIX_CAP_TABLE_OFFSET)
+  parameter int MSIX_PBA_OFF = 0,           // byte offset of the MSI-X PBA in BAR0 (PF0_MSIX_CAP_PBA_OFFSET); 0 = no PBA window
   parameter logic [63:0] DSN = 64'h0123_4567_89AB_CDEF  // cfg_dsn
 ) (
   input  logic                 user_clk,
@@ -1149,13 +1107,22 @@ module pcie4_ref_ep #(
   localparam int  W    = AXI_W;
   localparam int  DPB  = W / 32;
   localparam bit  W512 = (W == 512);
-  // Supported: 64, 128, 256, 512 (512 is Dword-aligned). Straddle: CQ at 512, RC at 256/512 (inputs only; CC/RQ outputs are
-  // never straddled: one TLP per beat, every straddle tuser field driven for that single TLP).
+  // Supported: 64, 128, 256, 512. Straddle (512 bits: CQ, CC, RQ; 256/512: RC) needs Dword-aligned payloads (PG213 3.4): an
+  // interface with straddle enabled whose pair is address-aligned is a configuration error.
   localparam bit  CQ_ST = CQ_STRADDLE && W512;
+  localparam bit  CC_ST = CC_STRADDLE && W512;
+  localparam bit  RQ_ST = RQ_STRADDLE && W512;
   localparam bit  RC_ST = RC_STRADDLE && (W == 256 || W == 512);
-  // GAP: address-aligned mode at 512 needs the 128-bit sub-beat rule of PG213 3.1; not implemented, so ALIGN is
-  // forced to Dword-aligned when AXI_W == 512 (README).
-  localparam bit  ADDR_ALIGN = ((ALIGN == "ADDRESS") || (ALIGN == "ADDRESS_ALIGNED")) && !W512;
+  // address-aligned pairs: CQ/CC and RQ/RC (at 512 bits: 128-bit address-aligned, the payload follows the descriptor's
+  // 128-bit sub-beat in the same beat; below 512 bits it starts in the next beat; the offset is taken modulo OFFM dwords)
+  localparam bit  ADDR_ALIGN = (ALIGN == "ADDRESS") || (ALIGN == "ADDRESS_ALIGNED");
+  localparam bit  RQ_ADDR_ALIGN = (RQ_ALIGN == "ADDRESS") || (RQ_ALIGN == "ADDRESS_ALIGNED");
+  localparam int  OFFM = W512 ? 4 : DPB;
+  localparam int  LOFF = $clog2(OFFM);
+  if ((CQ_ST || CC_ST) && ADDR_ALIGN) $fatal(1, "pcie4_ref_ep: CQ/CC straddle needs DWORD alignment (PG213 3.4)");
+  if ((RQ_ST || RC_ST) && RQ_ADDR_ALIGN) $fatal(1, "pcie4_ref_ep: RQ/RC straddle needs DWORD alignment (PG213 3.4)");
+  localparam int  PBA_DW  = MSIX_PBA_OFF / 4;
+  localparam int  PBA_N   = (MSIX_NV + 31) / 32;       // PBA dwords
 
   // Function-level reset: while cfg_flr_in_process[0] is high every register and state machine of the function is reset
   // (the RAM, being memory, is not); cfg_flr_done[0] pulses once per FLR, after 8 cycles in reset.
@@ -1208,9 +1175,15 @@ module pcie4_ref_ep #(
   assign wa_gnt = wa_req;
   assign wb_gnt = wb_req && !wa_req;
 
+  // the PBA window (BAR0 + MSIX_PBA_OFF) is read only: PIO writes there are dropped
+  logic pba_wr;
+  assign pba_wr = (MSIX_PBA_OFF != 0) && (wa_addr >= 14'(PBA_DW)) && (wa_addr < 14'(PBA_DW + PBA_N));
   always_ff @(posedge user_clk) begin
-    if (wa_req)      ram[wa_addr] <= mrg(ram[wa_addr], wa_data, wa_be);
-    else if (wb_req) ram[wb_addr] <= wb_data;
+    if (wa_req) begin
+      if (!pba_wr) ram[wa_addr] <= mrg(ram[wa_addr], wa_data, wa_be);
+    end else if (wb_req) begin
+      ram[wb_addr] <= wb_data;
+    end
   end
 
   // MSI-X table mirror: the host writes the table through BAR0 (PIO writes to RAM); the mirror holds the entries the
@@ -1240,13 +1213,20 @@ module pcie4_ref_ep #(
   assign rq_rd_gnt  = rq_rd_req && !cc_rd_req;
   assign rd_sel     = cc_rd_req ? cc_rd_addr : rq_rd_addr;
   assign rd_overlay = cc_rd_req && (cc_rd_addr[13:4] == 10'h3C0);
+  logic        rd_pba;
+  logic [255:0] pba_bits;
+  logic [31:0] pba_dw;
+  assign rd_pba = cc_rd_req && (MSIX_PBA_OFF != 0) && (cc_rd_addr >= 14'(PBA_DW)) && (cc_rd_addr < 14'(PBA_DW + PBA_N));
+  always_comb begin
+    pba_dw = pba_bits[32 * int'(cc_rd_addr - 14'(PBA_DW)) +: 32];
+  end
   always_ff @(posedge user_clk) begin
     if (rst) begin
       rd_data_r <= 32'h0;
       cc_rd_vld <= 1'b0;
       rq_rd_vld <= 1'b0;
     end else begin
-      rd_data_r <= rd_overlay ? reg_rdata : ram[rd_sel];
+      rd_data_r <= rd_overlay ? reg_rdata : rd_pba ? pba_dw : ram[rd_sel];
       cc_rd_vld <= cc_rd_gnt;
       rq_rd_vld <= rq_rd_gnt;
     end
@@ -1308,7 +1288,7 @@ module pcie4_ref_ep #(
   logic [159:0] cc_extra;
   logic [13:0]  cc_base;
 
-  ep_pio #(.DPB(DPB), .ADDR_ALIGN(ADDR_ALIGN)) u_pio (
+  ep_pio #(.OFFM(OFFM), .ADDR_ALIGN(ADDR_ALIGN)) u_pio (
     .clk(user_clk), .rst(rst), .cfg_mps(cfg_max_payload),
     .i_valid(cq_o_valid), .i_ready(cq_o_ready), .i_pay(cq_o_pay), .i_idx(cq_o_idx), .i_data(cq_o_data),
     .i_done(cq_o_done), .i_done_ready(cq_o_done_ready), .i_fbe(cq_o_fbe), .i_lbe(cq_o_lbe), .i_disc(cq_o_disc),
@@ -1317,7 +1297,7 @@ module pcie4_ref_ep #(
     .reg_we(reg_we), .reg_waddr(reg_waddr), .reg_wdata(reg_wdata), .reg_wbe(reg_wbe),
     .tx_start(cc_start), .tx_nd(cc_nd), .tx_np(cc_np), .tx_poff(cc_poff), .tx_hdr(cc_hdr),
     .tx_extra(cc_extra), .tx_use_extra(cc_use_extra), .tx_base(cc_base), .tx_mf(cc_mf), .tx_ml(cc_ml),
-    .tx_done(cc_done)
+    .tx_busy(cc_busy), .tx_done(cc_done)
   );
 
   logic [W-1:0]    cc_tdata;
@@ -1326,27 +1306,58 @@ module pcie4_ref_ep #(
   logic [3:0]      cc_eop;
   assign cc_tready = &s_axis_cc_tready;
 
-  ep_tx_pkt #(.W(W), .ADDR_ALIGN(ADDR_ALIGN)) u_cc (
-    .clk(user_clk), .rst(rst), .start(cc_start), .nd(cc_nd), .np(cc_np), .poff(cc_poff), .hdr(cc_hdr),
-    .extra(cc_extra), .use_extra(cc_use_extra), .base_dw(cc_base), .mf(cc_mf), .ml(cc_ml),
-    .busy(cc_busy), .done(cc_done),
-    .rd_req(cc_rd_req), .rd_addr(cc_rd_addr), .rd_gnt(cc_rd_gnt), .rd_vld(cc_rd_vld), .rd_data(rd_data_r),
-    .m_tdata(cc_tdata), .m_tkeep(cc_tkeep), .m_tlast(cc_tlast), .m_tvalid(cc_tvalid), .m_tready(cc_tready),
-    .m_first(cc_first), .m_eop_ptr(cc_eop)
-  );
+  logic [1:0] cc_sn, cc_sp0, cc_sp1, cc_en;
+  logic [3:0] cc_ep0, cc_ep1;
+  generate
+    if (CC_ST) begin : g_cc_st
+      logic [7:0] cc_fbe_unused, cc_lbe_unused;
+      logic [5:0] cc_sq0_unused, cc_sq1_unused;
+      ep_tx_strad u_cc (
+        .clk(user_clk), .rst(rst), .start(cc_start), .nd(cc_nd), .np(cc_np), .hdr(cc_hdr),
+        .extra(cc_extra), .use_extra(cc_use_extra), .base_dw(cc_base), .mf(cc_mf), .ml(cc_ml),
+        .j_fbe(4'h0), .j_lbe(4'h0), .j_seq(6'h0),
+        .busy(cc_busy), .idle(), .accept(), .done(cc_done),
+        .rd_req(cc_rd_req), .rd_addr(cc_rd_addr), .rd_gnt(cc_rd_gnt), .rd_vld(cc_rd_vld), .rd_data(rd_data_r),
+        .m_tdata(cc_tdata), .m_tkeep(cc_tkeep), .m_tlast(cc_tlast), .m_tvalid(cc_tvalid), .m_tready(cc_tready),
+        .m_sn(cc_sn), .m_sp0(cc_sp0), .m_sp1(cc_sp1), .m_en(cc_en), .m_ep0(cc_ep0), .m_ep1(cc_ep1),
+        .m_fbe(cc_fbe_unused), .m_lbe(cc_lbe_unused), .m_seq0(cc_sq0_unused), .m_seq1(cc_sq1_unused)
+      );
+      assign cc_first = 1'b0;
+      assign cc_eop   = 4'd0;
+    end else begin : g_cc_pkt
+      assign {cc_sn, cc_sp0, cc_sp1, cc_en, cc_ep0, cc_ep1} = '0;
+      ep_tx_pkt #(.W(W), .ADDR_ALIGN(ADDR_ALIGN)) u_cc (
+        .clk(user_clk), .rst(rst), .start(cc_start), .nd(cc_nd), .np(cc_np), .poff(cc_poff), .hdr(cc_hdr),
+        .extra(cc_extra), .use_extra(cc_use_extra), .base_dw(cc_base), .mf(cc_mf), .ml(cc_ml),
+        .busy(cc_busy), .accept(), .done(cc_done),
+        .rd_req(cc_rd_req), .rd_addr(cc_rd_addr), .rd_gnt(cc_rd_gnt), .rd_vld(cc_rd_vld), .rd_data(rd_data_r),
+        .m_tdata(cc_tdata), .m_tkeep(cc_tkeep), .m_tlast(cc_tlast), .m_tvalid(cc_tvalid), .m_tready(cc_tready),
+        .m_first(cc_first), .m_eop_ptr(cc_eop)
+      );
+    end
+  endgenerate
   assign s_axis_cc_tdata  = cc_tdata;
   assign s_axis_cc_tkeep  = cc_tkeep;
   assign s_axis_cc_tlast  = cc_tlast;
   assign s_axis_cc_tvalid = cc_tvalid;
-  // CC tuser: discontinue = 0, parity = 0. 512: is_sop/is_eop for the non-straddle case.
+  // CC tuser: discontinue = 0, parity = 0. 512: is_sop/is_eop (a single TLP per packet, or the markers of the straddled stream).
   // GAP: parity bits are not generated (PG213: held 0 when core parity checking is off); CC descriptor bit 47 is undocumented, driven 0.
   generate
     if (W512) begin : g_cc_tuser512
       always_comb begin
         s_axis_cc_tuser = '0;
-        s_axis_cc_tuser[1:0]  = cc_first ? 2'b01 : 2'b00;
-        s_axis_cc_tuser[7:6]  = cc_tlast ? 2'b01 : 2'b00;
-        s_axis_cc_tuser[11:8] = cc_tlast ? cc_eop : 4'd0;
+        if (CC_ST) begin
+          s_axis_cc_tuser[1:0]   = {cc_sn == 2'd2, cc_sn != 2'd0};
+          s_axis_cc_tuser[3:2]   = cc_sp0;
+          s_axis_cc_tuser[5:4]   = cc_sp1;
+          s_axis_cc_tuser[7:6]   = {cc_en == 2'd2, cc_en != 2'd0};
+          s_axis_cc_tuser[11:8]  = cc_ep0;
+          s_axis_cc_tuser[15:12] = cc_ep1;
+        end else begin
+          s_axis_cc_tuser[1:0]  = cc_first ? 2'b01 : 2'b00;
+          s_axis_cc_tuser[7:6]  = cc_tlast ? 2'b01 : 2'b00;
+          s_axis_cc_tuser[11:8] = cc_tlast ? cc_eop : 4'd0;
+        end
       end
     end else begin : g_cc_tuser
       assign s_axis_cc_tuser = '0;
@@ -1365,6 +1376,14 @@ module pcie4_ref_ep #(
   endgenerate
 
   logic        rc_o_valid, rc_o_ready, rc_o_pay, rc_o_done, rc_o_done_ready, rc_o_disc;
+  logic [3:0]  rc_poff;
+  logic [31:0] rc_d0;       // first descriptor dword of the completion being received: lower address in bits 11:0
+  always_ff @(posedge user_clk) begin
+    if (rst) rc_d0 <= 32'h0;
+    else if (rc_o_valid && rc_o_ready && !rc_o_pay && rc_o_idx == 12'd0) rc_d0 <= rc_o_data;
+  end
+  // address-aligned RC: the payload sits at the offset of the completion's lower address (dword, modulo OFFM)
+  assign rc_poff = RQ_ADDR_ALIGN ? 4'(rc_d0[2 +: LOFF]) : 4'd0;
   logic [11:0] rc_o_idx;
   logic [31:0] rc_o_data;
   logic [3:0]  rc_o_fbe_unused, rc_o_lbe_unused;
@@ -1379,11 +1398,11 @@ module pcie4_ref_ep #(
         .o_fbe(rc_o_fbe_unused), .o_lbe(rc_o_lbe_unused), .o_disc(rc_o_disc)
       );
     end else begin : g_rc_ns
-      ep_rx_deser #(.W(W), .ND(3), .ADDR_ALIGN(1'b0)) u_rc (
+      ep_rx_deser #(.W(W), .ND(3), .ADDR_ALIGN(RQ_ADDR_ALIGN)) u_rc (
         .clk(user_clk), .rst(rst),
         .s_tdata(m_axis_rc_tdata), .s_tkeep(m_axis_rc_tkeep), .s_tlast(m_axis_rc_tlast),
         .s_tvalid(m_axis_rc_tvalid), .s_tready(m_axis_rc_tready),
-        .s_fbe(4'h0), .s_lbe(4'h0), .s_disc(rc_disc), .poff(4'h0),
+        .s_fbe(4'h0), .s_lbe(4'h0), .s_disc(rc_disc), .poff(rc_poff),
         .o_valid(rc_o_valid), .o_ready(rc_o_ready), .o_pay(rc_o_pay), .o_idx(rc_o_idx), .o_data(rc_o_data),
         .o_done(rc_o_done), .o_done_ready(rc_o_done_ready),
         .o_fbe(rc_o_fbe_unused), .o_lbe(rc_o_lbe_unused), .o_disc(rc_o_disc)
@@ -1400,15 +1419,23 @@ module pcie4_ref_ep #(
   logic [31:0]  msi_int_w;
   logic [7:0]   msix_vec;
   logic         intx_level, irq_pend;
-  logic         msix_int_w;
+  logic         msix_int_w, msix_req, msix_ok, msix_giveup;
   logic [63:0]  msix_addr_w;
   logic [31:0]  msix_data_w;
   logic [127:0] msix_entry;
-  logic         msix_vec_ok;
-  assign msix_vec_ok = int'(msix_vec) < MSIX_NV;
-  assign msix_entry  = msix_vec_ok ? msix_tbl[msix_vec[7:0] % MSIX_NV] : 128'h0;
+  logic [7:0]   scan_vec;
+  logic [3:0]   rq_poff;
+  logic         rq_idle, rq_acc;
+  assign msix_ok    = cfg_interrupt_msix_enable[0] && (int'(msix_vec) < MSIX_NV);
+  assign msix_entry = msix_tbl[scan_vec % MSIX_NV];
+  ep_msix #(.NV(MSIX_NV)) u_msix (
+    .clk(user_clk), .rst(rst), .en(cfg_interrupt_msix_enable[0]), .fmask(cfg_interrupt_msix_mask[0]),
+    .req(msix_req), .req_vec(msix_vec), .pba(pba_bits), .scan_vec(scan_vec), .scan_entry(msix_entry),
+    .msix_int(msix_int_w), .msix_addr(msix_addr_w), .msix_data(msix_data_w),
+    .sent(cfg_interrupt_msi_sent), .fail(cfg_interrupt_msi_fail), .give_up(msix_giveup)
+  );
 
-  ep_dma #(.USE_SEQ_NUM(USE_SEQ_NUM)) u_dma (
+  ep_dma #(.USE_SEQ_NUM(USE_SEQ_NUM), .OFFM(OFFM)) u_dma (
     .clk(user_clk), .rst(rst), .cfg_mps(cfg_max_payload), .cfg_mrrs(cfg_max_read_req),
     .reg_we(reg_we), .reg_waddr(reg_waddr), .reg_wdata(reg_wdata), .reg_wbe(reg_wbe),
     .reg_raddr(cc_rd_addr[3:0]), .reg_rdata(reg_rdata),
@@ -1416,12 +1443,11 @@ module pcie4_ref_ep #(
     .i_done(rc_o_done), .i_done_ready(rc_o_done_ready), .i_disc(rc_o_disc),
     .wr_req(wb_req), .wr_addr(wb_addr), .wr_data(wb_data), .wr_gnt(wb_gnt),
     .tx_start(rq_start), .tx_hdr(rq_hdr), .tx_np(rq_np), .tx_base(rq_base), .tx_fbe(rq_fbe), .tx_lbe(rq_lbe),
-    .tx_seq(rq_seq), .tx_busy(rq_busy), .tx_done(rq_done),
+    .tx_seq(rq_seq), .tx_poff(rq_poff), .tx_busy(rq_busy), .tx_idle(rq_idle), .tx_acc(rq_acc), .tx_done(rq_done),
     .seq0(pcie_rq_seq_num0), .seq_v0(pcie_rq_seq_num_vld0), .seq1(pcie_rq_seq_num1), .seq_v1(pcie_rq_seq_num_vld1),
     .msi_int(msi_int_w), .msi_sent(cfg_interrupt_msi_sent), .msi_fail(cfg_interrupt_msi_fail),
-    .msix_en(cfg_interrupt_msix_enable[0]), .msix_fmask(cfg_interrupt_msix_mask[0]), .msix_vec(msix_vec),
-    .msix_vec_ok(msix_vec_ok), .msix_entry(msix_entry), .msix_int(msix_int_w), .msix_addr(msix_addr_w),
-    .msix_data(msix_data_w), .intx_level(intx_level), .irq_pending(irq_pend)
+    .msix_req(msix_req), .msix_vec(msix_vec), .msix_ok(msix_ok), .msix_fail(msix_giveup),
+    .intx_level(intx_level), .irq_pending(irq_pend)
   );
   assign cfg_interrupt_msi_int = msi_int_w;
   assign cfg_interrupt_msix_int     = msix_int_w;
@@ -1436,45 +1462,84 @@ module pcie4_ref_ep #(
   logic [3:0]      rq_eop;
   assign rq_tready = &s_axis_rq_tready;
 
-  ep_tx_pkt #(.W(W), .ADDR_ALIGN(1'b0)) u_rq (
-    .clk(user_clk), .rst(rst), .start(rq_start), .nd(4'd4), .np(rq_np), .poff(4'd0), .hdr(rq_hdr),
-    .extra(160'h0), .use_extra(1'b0), .base_dw(rq_base), .mf(4'hF), .ml(4'hF),
-    .busy(rq_busy), .done(rq_done),
-    .rd_req(rq_rd_req), .rd_addr(rq_rd_addr), .rd_gnt(rq_rd_gnt), .rd_vld(rq_rd_vld), .rd_data(rd_data_r),
-    .m_tdata(rq_tdata), .m_tkeep(rq_tkeep), .m_tlast(rq_tlast), .m_tvalid(rq_tvalid), .m_tready(rq_tready),
-    .m_first(rq_first), .m_eop_ptr(rq_eop)
-  );
+  logic [1:0] rq_sn, rq_sp0, rq_sp1, rq_en;
+  logic [3:0] rq_ep0, rq_ep1;
+  logic [7:0] rq_mfbe, rq_mlbe;
+  logic [5:0] rq_sq0, rq_sq1;
+  generate
+    if (RQ_ST) begin : g_rq_st
+      ep_tx_strad u_rq (
+        .clk(user_clk), .rst(rst), .start(rq_start), .nd(4'd4), .np(rq_np), .hdr(rq_hdr),
+        .extra(160'h0), .use_extra(1'b0), .base_dw(rq_base), .mf(4'hF), .ml(4'hF),
+        .j_fbe(rq_fbe), .j_lbe(rq_lbe), .j_seq(rq_seq),
+        .busy(rq_busy), .idle(rq_idle), .accept(rq_acc), .done(rq_done),
+        .rd_req(rq_rd_req), .rd_addr(rq_rd_addr), .rd_gnt(rq_rd_gnt), .rd_vld(rq_rd_vld), .rd_data(rd_data_r),
+        .m_tdata(rq_tdata), .m_tkeep(rq_tkeep), .m_tlast(rq_tlast), .m_tvalid(rq_tvalid), .m_tready(rq_tready),
+        .m_sn(rq_sn), .m_sp0(rq_sp0), .m_sp1(rq_sp1), .m_en(rq_en), .m_ep0(rq_ep0), .m_ep1(rq_ep1),
+        .m_fbe(rq_mfbe), .m_lbe(rq_mlbe), .m_seq0(rq_sq0), .m_seq1(rq_sq1)
+      );
+      assign rq_first = 1'b0;
+      assign rq_eop   = 4'd0;
+    end else begin : g_rq_pkt
+      assign {rq_sn, rq_sp0, rq_sp1, rq_en, rq_ep0, rq_ep1, rq_mfbe, rq_mlbe, rq_sq0, rq_sq1} = '0;
+      ep_tx_pkt #(.W(W), .ADDR_ALIGN(RQ_ADDR_ALIGN)) u_rq (
+        .clk(user_clk), .rst(rst), .start(rq_start), .nd(4'd4), .np(rq_np), .poff(rq_poff), .hdr(rq_hdr),
+        .extra(160'h0), .use_extra(1'b0), .base_dw(rq_base), .mf(4'hF), .ml(4'hF),
+        .busy(rq_busy), .accept(rq_acc), .done(rq_done),
+        .rd_req(rq_rd_req), .rd_addr(rq_rd_addr), .rd_gnt(rq_rd_gnt), .rd_vld(rq_rd_vld), .rd_data(rd_data_r),
+        .m_tdata(rq_tdata), .m_tkeep(rq_tkeep), .m_tlast(rq_tlast), .m_tvalid(rq_tvalid), .m_tready(rq_tready),
+        .m_first(rq_first), .m_eop_ptr(rq_eop)
+      );
+      assign rq_idle = !rq_busy;
+    end
+  endgenerate
   assign s_axis_rq_tdata  = rq_tdata;
   assign s_axis_rq_tkeep  = rq_tkeep;
   assign s_axis_rq_tlast  = rq_tlast;
   assign s_axis_rq_tvalid = rq_tvalid;
 
-  // The RQ sequence number and byte enables are constant for the whole packet.
+  // The RQ sequence number and byte enables are constant for the whole (non-straddled) packet; addr_offset (address-aligned RQ)
+  // is the payload offset of the packet, constant as well.
   logic [5:0] rq_seq_l;
-  logic [3:0] rq_fbe_l, rq_lbe_l;
+  logic [3:0] rq_fbe_l, rq_lbe_l, rq_poff_l;
   always_ff @(posedge user_clk) begin
     if (rst) begin
-      rq_seq_l <= 6'h0; rq_fbe_l <= 4'h0; rq_lbe_l <= 4'h0;
+      rq_seq_l <= 6'h0; rq_fbe_l <= 4'h0; rq_lbe_l <= 4'h0; rq_poff_l <= 4'h0;
     end else if (rq_start) begin
-      rq_seq_l <= rq_seq; rq_fbe_l <= rq_fbe; rq_lbe_l <= rq_lbe;
+      rq_seq_l <= rq_seq; rq_fbe_l <= rq_fbe; rq_lbe_l <= rq_lbe; rq_poff_l <= RQ_ADDR_ALIGN ? rq_poff : 4'h0;
     end
   end
   generate
     if (W512) begin : g_rq_tuser512
       always_comb begin
         s_axis_rq_tuser = '0;
-        s_axis_rq_tuser[3:0]    = rq_fbe_l;
-        s_axis_rq_tuser[11:8]   = rq_lbe_l;
-        s_axis_rq_tuser[21:20]  = rq_first ? 2'b01 : 2'b00;
-        s_axis_rq_tuser[27:26]  = rq_tlast ? 2'b01 : 2'b00;
-        s_axis_rq_tuser[31:28]  = rq_tlast ? rq_eop : 4'd0;
-        s_axis_rq_tuser[66:61]  = rq_seq_l;
+        if (RQ_ST) begin
+          s_axis_rq_tuser[7:0]    = rq_mfbe;
+          s_axis_rq_tuser[15:8]   = rq_mlbe;
+          s_axis_rq_tuser[21:20]  = {rq_sn == 2'd2, rq_sn != 2'd0};
+          s_axis_rq_tuser[23:22]  = rq_sp0;
+          s_axis_rq_tuser[25:24]  = rq_sp1;
+          s_axis_rq_tuser[27:26]  = {rq_en == 2'd2, rq_en != 2'd0};
+          s_axis_rq_tuser[31:28]  = rq_ep0;
+          s_axis_rq_tuser[35:32]  = rq_ep1;
+          s_axis_rq_tuser[66:61]  = rq_sq0;
+          s_axis_rq_tuser[72:67]  = rq_sq1;
+        end else begin
+          s_axis_rq_tuser[3:0]    = rq_fbe_l;
+          s_axis_rq_tuser[11:8]   = rq_lbe_l;
+          s_axis_rq_tuser[19:16]  = rq_poff_l;
+          s_axis_rq_tuser[21:20]  = rq_first ? 2'b01 : 2'b00;
+          s_axis_rq_tuser[27:26]  = rq_tlast ? 2'b01 : 2'b00;
+          s_axis_rq_tuser[31:28]  = rq_tlast ? rq_eop : 4'd0;
+          s_axis_rq_tuser[66:61]  = rq_seq_l;
+        end
       end
     end else begin : g_rq_tuser
       always_comb begin
         s_axis_rq_tuser = '0;
         s_axis_rq_tuser[3:0]    = rq_fbe_l;
         s_axis_rq_tuser[7:4]    = rq_lbe_l;
+        s_axis_rq_tuser[10:8]   = rq_poff_l[2:0];
         s_axis_rq_tuser[27:24]  = rq_seq_l[3:0];
         s_axis_rq_tuser[61:60]  = rq_seq_l[5:4];
       end

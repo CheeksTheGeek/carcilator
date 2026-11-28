@@ -337,6 +337,10 @@ pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
         if let Some(v) = init.plusarg("PCIE4_SPEED_FAIL=") {
             cfg.speed_fail_rate = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_SPEED_FAIL={v}: not an integer", init.instance));
         }
+        // +PCIE4_FLR_TIMEOUT=<user_clk cycles>: the FLR guard (0 = unbounded); the shell's FLR_TIMEOUT parameter is the default
+        if let Some(v) = init.plusarg("PCIE4_FLR_TIMEOUT=") {
+            cfg.flr_timeout = v.parse::<u64>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_FLR_TIMEOUT={v}: not an integer", init.instance));
+        }
         if let Some(v) = init.plusarg("PCIE4_RC_WIDTH=") {
             cfg.rc_link_width = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_RC_WIDTH={v}: not an integer", init.instance));
         }
@@ -544,6 +548,7 @@ impl Foreign for Pcie4Core {
         }
         if let Some(f) = &out.fatal {
             self.stopped = true;
+            io.print(&format!("PCIE4: FAIL ({f}, instance {})\n", self.instance));
             io.fatal(&format!("{f} (instance {})", self.instance));
         } else if let Some(pass) = out.done {
             self.stopped = true;

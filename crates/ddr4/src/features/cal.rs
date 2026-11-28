@@ -127,8 +127,11 @@ impl Feature for Cal {
         // tMOD + tCAL with the new setting; never below tCAL(min).
         let tcal = (l.cal as i64).max(ctx.timings.t("tCAL").nck);
         let need = ctx.timings.t("tMOD").nck + tcal;
+        let need_mrd = need + crate::features::lit_i("tMRD_tCAL");
+        let need_mod = need + crate::features::lit_i("tMOD_tCAL");
         let have = (ctx.cycle - l.cycle) as i64;
         if matches!(cmd, Command::Mrs { .. }) {
+            let need = need_mrd;
             if (l.changed_cal || !l.mrd_exempt) && have < need {
                 ctx.report(
                     Rule::tMRD_tCAL,
@@ -137,7 +140,8 @@ impl Feature for Cal {
                     format!("MRS {have} nCK after the previous MRS < tMRD_CAL = tMOD + tCAL = {need} nCK"),
                 );
             }
-        } else if !l.mod_exempt && have < need {
+        } else if !l.mod_exempt && have < need_mod {
+            let need = need_mod;
             ctx.report(
                 Rule::tMOD_tCAL,
                 Some(cmd.abbr()),

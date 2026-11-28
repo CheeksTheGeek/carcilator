@@ -28,6 +28,114 @@ pub fn nck_ceil(ps: i64, tck_ps: i64) -> i64 {
     }
 }
 
+/// A (min, max) pair of a tCK-relative row in millionths of tCK.
+pub type Frac = (Option<i64>, Option<i64>);
+
+/// The timing rows the device core reads per clock edge / command / pin change, resolved once by [`Timings::resolve`] (the string
+/// lookups of `Timings::t(name)` / `frac(name)` cost a linear scan of the ~1100 rows each). A row that is absent or not a time in
+/// the grade's column resolves to zero / `None` (the checks that use it then never fire, as when the lookup is skipped).
+#[derive(Clone, Debug, Default)]
+pub struct Hot {
+    pub trefi1: Time,
+    pub tzqinit: Time,
+    pub tcpded: Time,
+    pub tcksre: Time,
+    pub tckesr: Time,
+    pub tcksrx: Time,
+    pub tcke: Time,
+    pub tpd: Time,
+    pub txpr: Time,
+    pub tmod: Time,
+    pub tmrd: Time,
+    pub txs: Time,
+    pub txsdll: Time,
+    pub txs_fast: Time,
+    pub txs_abort: Time,
+    pub txp: Time,
+    pub trrd_s: Time,
+    pub trrd_l: Time,
+    pub tfaw: Time,
+    pub tccd_s: Time,
+    pub tccd_l: Time,
+    pub twtr_s: Time,
+    pub twtr_l: Time,
+    pub trtp: Time,
+    pub twr: Time,
+    pub tdllk: Time,
+    pub tis: Time,
+    pub tih: Time,
+    pub tipw: Time,
+    /// tJIT(per)_tot (min, max) in ps.
+    pub jit: (i64, i64),
+    pub f_tcl_abs: Frac,
+    pub f_tch_abs: Frac,
+    pub f_twpst: Frac,
+    pub f_twpre: Frac,
+    pub f_twpre2: Frac,
+    pub f_tdqss: Frac,
+    pub f_tdqss2: Frac,
+    pub f_tdss: Frac,
+    pub f_tdsh: Frac,
+    pub f_tdqsh: Frac,
+    pub f_tdqsl: Frac,
+}
+
+impl Hot {
+    fn resolve(t: &Timings) -> Hot {
+        let time = |n: &str| match t.param(n).map(|p| p.min) {
+            Some(Value::Time(x)) => x,
+            _ => Time::default(),
+        };
+        let jit = t.param("tJIT(per)_tot");
+        Hot {
+            trefi1: time("tREFI1"),
+            tzqinit: time("tZQinit"),
+            tcpded: time("tCPDED"),
+            tcksre: time("tCKSRE"),
+            tckesr: time("tCKESR"),
+            tcksrx: time("tCKSRX"),
+            tcke: time("tCKE"),
+            tpd: time("tPD"),
+            txpr: time("tXPR"),
+            tmod: time("tMOD"),
+            tmrd: time("tMRD"),
+            txs: time("tXS"),
+            txsdll: time("tXSDLL"),
+            txs_fast: time("tXS_FAST(min)"),
+            txs_abort: time("tXS_ABORT(min)"),
+            txp: time("tXP"),
+            trrd_s: time("tRRD_S"),
+            trrd_l: time("tRRD_L"),
+            tfaw: time("tFAW"),
+            tccd_s: time("tCCD_S"),
+            tccd_l: time("tCCD_L"),
+            twtr_s: time("tWTR_S"),
+            twtr_l: time("tWTR_L"),
+            trtp: time("tRTP"),
+            twr: time("tWR"),
+            tdllk: time("tDLLK"),
+            tis: time("tIS(Vref)"),
+            tih: time("tIH(Vref)"),
+            tipw: time("tIPW"),
+            jit: (
+                jit.and_then(|p| p.min.time()).map_or(0, |x| x.ps),
+                jit.and_then(|p| p.max.time()).map_or(0, |x| x.ps),
+            ),
+            f_tcl_abs: t.frac("tCL(abs)"),
+            f_tch_abs: t.frac("tCH(abs)"),
+            f_twpst: t.frac("tWPST"),
+            f_twpre: t.frac("tWPRE"),
+            f_twpre2: t.frac("tWPRE2"),
+            f_tdqss: t.frac("tDQSS"),
+            f_tdqss2: t.frac("tDQSS2"),
+            f_tdss: t.frac("tDSS"),
+            f_tdsh: t.frac("tDSH"),
+            f_tdqsh: t.frac("tDQSH"),
+            f_tdqsl: t.frac("tDQSL"),
+        }
+    }
+}
+
 /// A resolved time limit: clocks (for command spacing, §13.5 rounding) and the exact time in ps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Time {
@@ -170,9 +278,16 @@ pub struct Timings {
     pub tck_ps: i64,
     pub column: Grade,
     pub core: Core,
+    /// The rows the device core reads on every clock edge, command or pin change, resolved once (no name lookup on the hot path).
+    pub hot: Hot,
     /// One entry per parameter name present in the column (variant-selected: page size, density, tRFC option,
     /// temperature).
     pub params: Vec<Param>,
+    /// Mutation hook (feature `mutation`): the mutated copy of one row, as the device's checker sees it.
+    #[cfg(feature = "mutation")]
+    mutated: Option<(Param, bool, i64, i64)>,
+    /// Name -> index into `params` (first match), so `param(name)` is a hash lookup instead of a scan of the ~1100 rows.
+    index: std::collections::HashMap<&'static str, usize>,
 }
 
 fn variant_ok(v: Variant, cfg: &Config) -> bool {
@@ -215,7 +330,11 @@ impl Timings {
             tck_ps: tck,
             column,
             core: Core::default(),
+            hot: Hot::default(),
             params: Vec::new(),
+            #[cfg(feature = "mutation")]
+            mutated: None,
+            index: std::collections::HashMap::new(),
         };
         for r in &rows {
             t.params.push(Param {
@@ -224,6 +343,9 @@ impl Timings {
                 max: Value::Missing(Missing::NoLimit),
                 row: r,
             });
+        }
+        for (i, p) in t.params.iter().enumerate() {
+            t.index.entry(p.name).or_insert(i);
         }
         // Two passes: plain values first, then formulas that reference other rows.
         for pass in 0..3 {
@@ -252,6 +374,7 @@ impl Timings {
             },
             trc: Time::from_ps(pick(b.trc_ps, b.trc_opt_ps), tck),
         };
+        t.hot = Hot::resolve(&t);
         t
     }
 
@@ -388,12 +511,111 @@ impl Timings {
         }
     }
 
+    /// [`Timings::resolve`] for the device's own checks: identical, except that with the `mutation` feature and a
+    /// `DDR4_MUTATE` environment variable one limit is offset (see `crate::mutation`).
+    pub fn resolve_checker(cfg: &Config) -> Timings {
+        #[allow(unused_mut)]
+        let mut t = Timings::resolve(cfg);
+        #[cfg(feature = "mutation")]
+        t.apply_mutation();
+        t
+    }
+
+    #[cfg(feature = "mutation")]
+    fn apply_mutation(&mut self) {
+        let Some(s) = crate::mutation::spec() else {
+            return;
+        };
+        let tck = self.tck_ps;
+        let d = s.delta;
+        match s.kind.as_str() {
+            "core" => {
+                let c = &mut self.core;
+                let f = match s.name.as_str() {
+                    "taa" => &mut c.taa,
+                    "trcd" => &mut c.trcd,
+                    "trp" => &mut c.trp,
+                    "tras" => &mut c.tras,
+                    "tras_max" => &mut c.tras_max,
+                    "trc" => &mut c.trc,
+                    n => panic!("unknown core timing {n}"),
+                };
+                f.nck += d;
+                f.ps += d;
+                crate::mutation::hit();
+            }
+            "param" | "paramk" => {
+                // `param`: 1 ps / 1 nCK; `paramk`: whole clocks.
+                let k = s.kind == "paramk";
+                let (dn, dps, dmicro) = if k {
+                    (d, d * tck, d * 1_000_000)
+                } else {
+                    (d, d, d * ((1_000_000 + tck - 1) / tck))
+                };
+                let Some(p) = self.params.iter().find(|p| p.name == s.name).copied() else {
+                    return;
+                };
+                let cur = if s.max { p.max } else { p.min };
+                if matches!(cur, Value::Missing(_)) {
+                    return;
+                }
+                crate::mutation::hit();
+                let bump = |v: Value| match v {
+                    Value::Time(t) => Value::Time(Time {
+                        nck: t.nck + dn,
+                        ps: t.ps + dps,
+                    }),
+                    Value::Frac { micro: x } => Value::Frac { micro: x + dmicro },
+                    Value::Exclusive(x) => Value::Exclusive(x + dps),
+                    other => other,
+                };
+                let mut m = p;
+                if s.max {
+                    m.max = bump(p.max);
+                } else {
+                    m.min = bump(p.min);
+                }
+                let (fn_, fp) = if matches!(cur, Value::Formula(_)) {
+                    (dn, dps)
+                } else {
+                    (0, 0)
+                };
+                self.mutated = Some((m, s.max, fn_, fp));
+            }
+            _ => {}
+        }
+    }
+
     /// The parameter named `name` (as printed, e.g. "tRRD_S", "tRFC1(min)").
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn param(&self, name: &str) -> Option<&Param> {
-        self.params.iter().find(|p| p.name == name)
+        #[cfg(feature = "mutation")]
+        {
+            let loc = std::panic::Location::caller();
+            if let Some((m, _, _, _)) = &self.mutated
+                && m.name == name
+                && crate::mutation::spec().is_some_and(|s| s.caller_ok(loc))
+            {
+                return Some(m);
+            }
+        }
+        self.param_raw(name)
+    }
+
+    fn param_raw(&self, name: &str) -> Option<&Param> {
+        self.index.get(name).map(|&i| &self.params[i])
+    }
+
+    /// Un-mutated `t` (formulas inside `eval` must not see a mutated leaf).
+    fn t_raw(&self, name: &str) -> Time {
+        match self.param_raw(name).map(|p| p.min) {
+            Some(Value::Time(t)) => t,
+            other => panic!("timing {name} is not a resolved time: {other:?}"),
+        }
     }
 
     /// The minimum of a time parameter; panics when the row is absent or not a time (a table bug caught by the KATs).
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn t(&self, name: &str) -> Time {
         match self.param(name).map(|p| p.min) {
             Some(Value::Time(t)) => t,
@@ -405,6 +627,7 @@ impl Timings {
     }
 
     /// Fractional (tCK-relative) min and max of a parameter in millionths of tCK.
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn frac(&self, name: &str) -> (Option<i64>, Option<i64>) {
         match self.param(name) {
             Some(p) => (p.min.frac_micro(), p.max.frac_micro()),
@@ -418,9 +641,11 @@ impl Timings {
         let n = |x: i64| Time::from_nck(x, tck);
         Some(match f {
             Formula::WlPlusBurstPlusWrPlus1 { burst } => n(lat.wl() + burst as i64 + lat.wr + 1),
-            Formula::WlPlusBurstPlusTwr { burst } => n(lat.wl() + burst as i64 + self.t("tWR").nck),
-            Formula::TmodPlusAlPlusPl => self.t("tMOD").plus_nck(lat.al + lat.pl, tck),
-            Formula::TckePlus1PlusPl => self.t("tCKE").plus_nck(1 + lat.pl, tck),
+            Formula::WlPlusBurstPlusTwr { burst } => {
+                n(lat.wl() + burst as i64 + self.t_raw("tWR").nck)
+            }
+            Formula::TmodPlusAlPlusPl => self.t_raw("tMOD").plus_nck(lat.al + lat.pl, tck),
+            Formula::TckePlus1PlusPl => self.t_raw("tCKE").plus_nck(1 + lat.pl, tck),
             Formula::RlPlus4Plus1 => n(lat.rl() + 4 + 1),
             Formula::ProgrammedWrPlusNrp => n(lat.wr + self.core.trp.nck),
             Formula::Pl => n(lat.pl),
@@ -437,17 +662,33 @@ impl Timings {
     }
 
     /// Minimum of `name`, evaluating a formula against `lat` when needed.
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn t_lat(&self, name: &str, lat: &Latency) -> Time {
+        #[cfg(feature = "mutation")]
+        let loc = std::panic::Location::caller();
         match self.param(name).map(|p| p.min) {
             Some(Value::Time(t)) => t,
-            Some(Value::Formula(f)) => self
-                .eval(f, lat)
-                .unwrap_or_else(|| panic!("{name}: formula not evaluable")),
+            Some(Value::Formula(f)) => {
+                #[allow(unused_mut)]
+                let mut v = self
+                    .eval(f, lat)
+                    .unwrap_or_else(|| panic!("{name}: formula not evaluable"));
+                #[cfg(feature = "mutation")]
+                if let Some((m, false, dn, dp)) = &self.mutated
+                    && m.name == name
+                    && crate::mutation::spec().is_some_and(|s| s.caller_ok(loc))
+                {
+                    v.nck += dn;
+                    v.ps += dp;
+                }
+                v
+            }
             other => panic!("timing {name} unresolved: {other:?}"),
         }
     }
 
     /// tRFC for a refresh of fine-granularity mode 1, 2 or 4.
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn trfc(&self, mode: u32) -> Time {
         self.t(match mode {
             2 => "tRFC2(min)",
@@ -457,6 +698,7 @@ impl Timings {
     }
 
     /// tREFI for fine-granularity mode 1, 2 or 4 at the configured temperature.
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn trefi(&self, mode: u32) -> Time {
         self.t(match mode {
             2 => "tREFI2",

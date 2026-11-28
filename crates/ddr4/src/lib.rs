@@ -13,6 +13,8 @@ pub mod features;
 pub mod generated;
 pub mod memory;
 pub mod mr;
+#[cfg(feature = "mutation")]
+pub mod mutation;
 pub mod pins;
 pub mod rules;
 pub mod spec;

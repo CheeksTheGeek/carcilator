@@ -156,7 +156,7 @@ pub const T_CT_IS_PS: u64 = 0;
 impl ConnectivityTest {
     fn active(&self, ctx: &Ctx) -> bool {
         self.ten
-            && ctx.t_ps - self.ten_t >= T_CT_ENABLE_PS
+            && ctx.t_ps - self.ten_t >= super::lit("tCT_Enable", T_CT_ENABLE_PS)
             && ctx.pins.cs_n.level() == Some(false)
             && ctx.pins.reset_n.level() == Some(true)
     }
@@ -225,7 +225,7 @@ impl Feature for ConnectivityTest {
         if self.ten
             && ctx.pins.cs_n.level() == Some(false)
             && prev.cs_n.level() != Some(false)
-            && t - self.ten_t < T_CT_ENABLE_PS
+            && t - self.ten_t < super::lit("tCT_Enable", T_CT_ENABLE_PS)
         {
             ctx.report(
                 Rule::tCT_Enable,

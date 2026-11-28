@@ -7,7 +7,7 @@
 //! FC-by-consumption mode, their lanes exchanged here each symbol clock exactly as `pcievhost-scenarios` `bin/b2b.rs` wires
 //! them, `ratio` symbol clocks per `user_clk` (TL3). The AXI side moves at most one beat per interface per tick.
 
-use crate::cfg::{gen_of_ts_rate, symbol_ratio_at, CoreCfg, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4};
+use crate::cfg::{gen_of_ts_rate, symbol_ratio_at, CoreCfg, STRADDLE_CC, STRADDLE_CQ, STRADDLE_RC, STRADDLE_RC4, STRADDLE_RQ};
 use crate::cfgspace::{self, bar_decode};
 use crate::ep::{data_credits, endpoint, endpoint_fast, is_cfg0, EpMail, MgmtReq, TxKind, TxReq};
 use crate::fast::{cost, Dir, FastCfg, FastLink};
@@ -247,6 +247,12 @@ pub struct Core {
     /// space after `cfg_flr_done`; `flr_restoring` is the endpoint's `reseeded` count when the restore was requested.
     flr_active: bool,
     flr_restoring: Option<u64>,
+    /// `user_clk` cycles the current FLR has been in process (the guard of [`CoreCfg::flr_timeout`]).
+    flr_cycles: u64,
+    /// Command register Interrupt Disable seen last tick, and how many times it toggled while the application held a line high
+    /// (each toggle changes the level the engine acts on: a Deassert / Assert_INTx the application did not ask for).
+    intx_dis_prev: bool,
+    pub intx_gated: u64,
     dsn_prev: Option<u64>,
     /// Consecutive quiet cycles (see [`QUIET_TICKS`]).
     quiet_ticks: u32,
@@ -264,6 +270,9 @@ pub struct Core {
     checked: usize,
     /// CQ and RC beats that transferred the ends of two or more TLPs (straddle coverage).
     pub multi_end_beats: [u64; 2],
+    /// CC and RQ beats that carry dwords of two TLPs (a TLP that was open ends in the beat and another starts in it, or two start
+    /// in it: output straddle coverage, the application really packed two TLPs into a beat).
+    pub out_multi_tlp_beats: [u64; 2],
     /// What the previous tick drove (the values present at this edge).
     last_out: Outputs,
     /// Ticks since the host program ended (the run ends once its last TLPs have been delivered).
@@ -418,6 +427,9 @@ impl Core {
             irq_inflight: false,
             flr_active: false,
             flr_restoring: None,
+            flr_cycles: 0,
+            intx_dis_prev: false,
+            intx_gated: 0,
             dsn_prev: None,
             quiet_ticks: 0,
             vfio,
@@ -428,6 +440,7 @@ impl Core {
             checker: None,
             checked: 0,
             multi_end_beats: [0; 2],
+            out_multi_tlp_beats: [0; 2],
             last_out: Outputs::default(),
             drain: 0,
         })
@@ -852,6 +865,11 @@ impl Core {
         }
         if self.cc_tready && i.cc.tvalid {
             let b = Beat { tdata: i.cc.tdata.clone(), tkeep: i.cc.tkeep, tlast: i.cc.tlast, tuser: i.cc.tuser.clone() };
+            // (512 bits: CC tuser `is_sop` is bits 1:0, thermometer coded)
+            if self.cfg.width == Width::W512 && self.cfg.straddle & STRADDLE_CC != 0 {
+                let sop = b.tuser[0] & 3;
+                self.out_multi_tlp_beats[0] += u64::from(sop == 3 || (self.cc_mid && sop != 0));
+            }
             match self.cc_unpacker.push_all(&b) {
                 Ok(items) => {
                     for item in items {
@@ -868,6 +886,11 @@ impl Core {
         }
         if self.rq_tready && i.rq.tvalid {
             let b = Beat { tdata: i.rq.tdata.clone(), tkeep: i.rq.tkeep, tlast: i.rq.tlast, tuser: i.rq.tuser.clone() };
+            // (512 bits: RQ tuser `is_sop` is bits 21:20)
+            if self.cfg.width == Width::W512 && self.cfg.straddle & STRADDLE_RQ != 0 {
+                let sop = b.tuser[0] >> 20 & 3;
+                self.out_multi_tlp_beats[1] += u64::from(sop == 3 || (self.rq_mid && sop != 0));
+            }
             match self.rq_unpacker.push_all(&b) {
                 Ok(items) => {
                     for item in items {
@@ -925,7 +948,9 @@ impl Core {
         }
         // interrupts: each 0 -> 1 bit of cfg_interrupt_msi_int is one MSI request, a 0 -> 1 transition of
         // cfg_interrupt_msix_int one MSI-X request (address and data latched then), every change of a cfg_interrupt_int bit one
-        // Assert_INTx / Deassert_INTx message
+        // Assert_INTx / Deassert_INTx message. The Command register's Interrupt Disable bit (bit 10) masks the legacy path: the
+        // level the engine acts on is `cfg_interrupt_int` with it forced to 0, so setting the bit while a line is asserted sends
+        // Deassert_INTx and clearing it with the application still asserting sends Assert_INTx again (PCI 3.0 6.2.2).
         let rise = i.msi_int & !self.msi_prev;
         self.msi_prev = i.msi_int;
         for v in 0..32 {
@@ -937,13 +962,19 @@ impl Core {
             self.irq_q.push_back(Irq::Msix { addr: i.msix_addr, data: i.msix_data });
         }
         self.msix_prev = i.msix_int;
-        let chg = (i.intx_int ^ self.intx_prev) & 0xf;
+        let intx_dis = self.cfg_word(cfgspace::COMMAND) & cfgspace::CMD_INTX_DISABLE != 0;
+        if intx_dis != self.intx_dis_prev && i.intx_int & 0xf != 0 {
+            self.intx_gated += 1;
+        }
+        self.intx_dis_prev = intx_dis;
+        let intx_eff = if intx_dis { 0 } else { i.intx_int };
+        let chg = (intx_eff ^ self.intx_prev) & 0xf;
         for pin in 0..4u8 {
             if chg >> pin & 1 != 0 {
-                self.irq_q.push_back(Irq::Intx { assert: i.intx_int >> pin & 1 != 0, pin });
+                self.irq_q.push_back(Irq::Intx { assert: intx_eff >> pin & 1 != 0, pin });
             }
         }
-        self.intx_prev = i.intx_int;
+        self.intx_prev = intx_eff;
         if self.dsn_prev != Some(i.dsn) {
             self.dsn_prev = Some(i.dsn);
             let mut ep = self.ep.borrow_mut();
@@ -1039,6 +1070,20 @@ impl Core {
                 }
                 _ => {}
             }
+        }
+        // FLR guard: the application must pulse cfg_flr_done; a function that never does would hold the reset (and the host
+        // waiting on it) forever, so the run stops with the reason after `flr_timeout` cycles (0 = unbounded)
+        if self.flr_active {
+            self.flr_cycles += 1;
+            if self.cfg.flr_timeout != 0 && self.flr_cycles > self.cfg.flr_timeout {
+                fatal.get_or_insert(format!(
+                    "pcie4: FLR: the application did not pulse cfg_flr_done within {} user_clk cycles of cfg_flr_in_process rising \
+                     (cfg_flr_done is required to end the reset; +PCIE4_FLR_TIMEOUT / FLR_TIMEOUT sets the bound, 0 = unbounded)",
+                    self.cfg.flr_timeout
+                ));
+            }
+        } else {
+            self.flr_cycles = 0;
         }
         o.flr_in_process = self.flr_active;
         if !self.ext_tags_added && devctl >> 8 & 1 != 0 {
@@ -1155,6 +1200,18 @@ impl Core {
         });
         if let Some(mut p) = host_done {
             self.done = true;
+            if self.intx_gated > 0 {
+                self.log.push(format!("PCIE4: INTx Disable gated {} line change(s)", self.intx_gated));
+            }
+            if self.cfg.straddle != 0 {
+                // straddle coverage, one line: beats the core sent that ended two or more TLPs (CQ, RC) and beats the application sent
+                // that carry dwords of two TLPs (CC, RQ): `tools/pcie4/run_all.sh` requires CC / RQ > 0 for configurations whose
+                // CC / RQ straddle is enabled and exercised
+                self.log.push(format!(
+                    "PCIE4: straddle coverage: CQ/RC beats with two or more TLP ends {} {}; CC/RQ beats with two TLPs CC {} RQ {}",
+                    self.multi_end_beats[0], self.multi_end_beats[1], self.out_multi_tlp_beats[0], self.out_multi_tlp_beats[1]
+                ));
+            }
             if let Some(ch) = self.checker.as_mut() {
                 // one verdict line, after the checker's: the host's PASS becomes FAIL on any protocol violation
                 let verdict = self.log.iter().rposition(|l| l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL ("));

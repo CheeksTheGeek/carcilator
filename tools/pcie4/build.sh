@@ -19,8 +19,8 @@ OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/pcie4/gen_shell.py" "$CFG" "$OUT/shell.sv"
 python3 -I "$HERE/tools/pcie4/gen_tb.py" "$CFG" "$APP" "$OUT/tb.sv" ${TB_ARGS:-}  # (TB_ARGS: e.g. --x-cc-tvalid-ns 20000)
 case "$APP" in
-  pio) APP_SV="$HERE/rtl/pcie4_pio/pcie4_pio.sv" ;;
-  ref_ep) APP_SV="$HERE/rtl/pcie4_ref_ep/pcie4_ref_ep.sv"; set -- -Wno-MULTIDRIVEN "$@" ;;  # (initial-zeroed RAMs, as its run_tb.sh)
+  pio) APP_SV="$HERE/rtl/pcie4_pio/pcie4_pio.sv $HERE/rtl/pcie4_ref_ep/ep_strad.sv"; set -- -Wno-MULTIDRIVEN "$@" ;;   # (ep_strad.sv: the shared straddle helpers; initial-zeroed arrays)
+  ref_ep) APP_SV="$HERE/rtl/pcie4_ref_ep/pcie4_ref_ep.sv $HERE/rtl/pcie4_ref_ep/ep_strad.sv"; set -- -Wno-MULTIDRIVEN "$@" ;;  # (initial-zeroed RAMs, as its run_tb.sh)
   *) echo "unknown app $APP"; exit 1 ;;
 esac
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
@@ -31,5 +31,5 @@ export TMPDIR=${TMPDIR:-/mnt/ssd/carc-ia/x1/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 exec taskset -c "$CPUS" "$CARC" --binary --build -Mdir obj --top-module tb "$@" \
-  "$OUT/shell.sv" "$APP_SV" "$OUT/tb.sv" \
+  "$OUT/shell.sv" $APP_SV "$OUT/tb.sv" \
   --rust-dep pcie4-carc="$HERE/crates/pcie4-carc"

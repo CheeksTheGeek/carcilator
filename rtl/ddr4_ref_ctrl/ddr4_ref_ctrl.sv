@@ -13,8 +13,8 @@
 //    transactions (when the controller is idle).
 //  * Scoreboard: every read burst is compared beat by beat (`!==`, so an X from the device fails) with the data written.
 //
-// NEG selects a deliberate timing violation of exactly one rule by one clock (negative E2E): 1 tRCD, 2 tRP, 3 tRAS,
-// 4 tRRD_L, 5 tCCD_L, 6 tWTR_L, 7 tRFC, 8 tFAW, 9 tWR, 10 tRTP.
+// NEG (parameter, or +NEG=<n> at run time) selects a deliberate timing violation of exactly one rule by one clock (negative E2E):
+// 1 tRCD, 2 tRP, 3 tRAS, 4 tRRD_L, 5 tCCD_L, 6 tWTR_L, 7 tRFC, 8 tFAW, 9 tWR, 10 tRTP (11..17 are the feature rules of ddr4_bfm.sv).
 `timescale 1ps/1ps
 module ddr4_ref_ctrl #(
   parameter int NTXN = 2000,
@@ -65,17 +65,25 @@ module ddr4_ref_ctrl #(
   localparam int POOL = 64;
   localparam int NEVER = -100000;
 
-  // timing in effect (negative test: one rule one clock short)
-  localparam int T_RCD  = P_TRCD  - (NEG == 1 ? 1 : 0);
-  localparam int T_RP   = P_TRP   - (NEG == 2 ? 1 : 0);
-  localparam int T_RAS  = P_TRAS  - (NEG == 3 ? 1 : 0);
-  localparam int T_RRDL = P_TRRD_L - (NEG == 4 ? 1 : 0);
-  localparam int T_CCDL = P_TCCD_L - (NEG == 5 ? 1 : 0);
-  localparam int T_WTRL = P_TWTR_L - (NEG == 6 ? 1 : 0);
-  localparam int T_RFC  = P_TRFC  - (NEG == 7 ? 1 : 0);
-  localparam int T_FAW  = P_TFAW  - (NEG == 8 ? 1 : 0);
-  localparam int T_WR   = P_TWR   - (NEG == 9 ? 1 : 0);
-  localparam int T_RTP  = P_TRTP  - (NEG == 10 ? 1 : 0);
+  // timing in effect (negative test: one rule one clock short); NEG is the parameter or the run-time plusarg +NEG=<n> (1..10)
+  int neg = NEG;
+  int ntxn = NTXN;                      // +NTXN=<n> overrides the parameter at run time
+  int T_RCD, T_RP, T_RAS, T_RRDL, T_CCDL, T_WTRL, T_RFC, T_FAW, T_WR, T_RTP;
+  initial begin
+    int v;
+    if ($value$plusargs("NEG=%d", v)) neg = v;
+    if ($value$plusargs("NTXN=%d", v)) ntxn = v;
+    T_RCD  = P_TRCD  - (neg == 1 ? 1 : 0);
+    T_RP   = P_TRP   - (neg == 2 ? 1 : 0);
+    T_RAS  = P_TRAS  - (neg == 3 ? 1 : 0);
+    T_RRDL = P_TRRD_L - (neg == 4 ? 1 : 0);
+    T_CCDL = P_TCCD_L - (neg == 5 ? 1 : 0);
+    T_WTRL = P_TWTR_L - (neg == 6 ? 1 : 0);
+    T_RFC  = P_TRFC  - (neg == 7 ? 1 : 0);
+    T_FAW  = P_TFAW  - (neg == 8 ? 1 : 0);
+    T_WR   = P_TWR   - (neg == 9 ? 1 : 0);
+    T_RTP  = P_TRTP  - (neg == 10 ? 1 : 0);
+  end
 
   localparam int RST_CYC = (RESET_PS + P_TCK_PS - 1) / P_TCK_PS + 8;
   localparam int CKE_CYC = (CKE_PS + P_TCK_PS - 1) / P_TCK_PS + 8;
@@ -354,7 +362,7 @@ module ddr4_ref_ctrl #(
       // ---------------- run
       S_RUN: begin
         // ---- generate a transaction when there is room
-        if (ev == E_NONE && gen_n < NTXN && q_n < QD && !ref_due && !(PD_EVERY != 0 && gen_n == ev_pd_at) &&
+        if (ev == E_NONE && gen_n < ntxn && q_n < QD && !ref_due && !(PD_EVERY != 0 && gen_n == ev_pd_at) &&
             !(SR_EVERY != 0 && gen_n == ev_sr_at)) begin : gen
           int sel, wr_i, rb, rri, rc, gi, ok, ncol, bk_pick;
           logic is_wr, is_bc4, is_ap;
@@ -415,8 +423,8 @@ module ddr4_ref_ctrl #(
         end
 
         // ---- events (power-down, self-refresh) and refresh
-        if (ev == E_NONE && !ref_due && q_n == 0 && ((PD_EVERY != 0 && gen_n == ev_pd_at && gen_n < NTXN + 1) ||
-                                                    (SR_EVERY != 0 && gen_n == ev_sr_at && gen_n < NTXN + 1))) begin
+        if (ev == E_NONE && !ref_due && q_n == 0 && ((PD_EVERY != 0 && gen_n == ev_pd_at && gen_n < ntxn + 1) ||
+                                                    (SR_EVERY != 0 && gen_n == ev_sr_at && gen_n < ntxn + 1))) begin
           ev = E_DRAIN;
           ev_next_sr = (SR_EVERY != 0 && gen_n == ev_sr_at);
         end
@@ -547,7 +555,14 @@ module ddr4_ref_ctrl #(
             if (q_bc4[s0]) n_bc4 = n_bc4 + 1;
             if (q_ap[s0]) begin
               bk_open[b] = 0; n_ap = n_ap + 1;
-              bk_act_ok[b] = (bk_pre_ok[b] + T_RP > bk_act_ok[b]) ? bk_pre_ok[b] + T_RP : bk_act_ok[b];
+              // the next ACT is tRP (tDAL after a write) after the internal precharge; the one-clock-short rule of a negative run (NEG 2, 9,
+              // 10) applies to the explicit PRE / PREA only, so that every NEG id breaks exactly one rule
+              begin : ap_act
+                int pre_full;
+                pre_full = q_wr[s0] ? cyc + WL + 4 + P_TWR : cyc + P_TRTP;
+                if (bk_pre_ok[b] > pre_full) pre_full = bk_pre_ok[b];
+                if (pre_full + P_TRP > bk_act_ok[b]) bk_act_ok[b] = pre_full + P_TRP;
+              end
             end
             if (TRACE) $display("%0d %s b%0d row%0d col%0d%s%s", cyc, q_wr[s0] ? "WR" : "RD", b, q_ri[s0], q_col[s0], q_bc4[s0] ? " BC4" : "", q_ap[s0] ? " AP" : "");
             q_h = (q_h + 1) % QD; q_n = q_n - 1;
@@ -596,7 +611,7 @@ module ddr4_ref_ctrl #(
         end
 
         // ---- done
-        if (gen_n >= NTXN && q_n == 0 && rd_out == 0 && ev == E_NONE && !done && ex_pop == ex_push) begin
+        if (gen_n >= ntxn && q_n == 0 && rd_out == 0 && ev == E_NONE && !done && ex_pop == ex_push) begin
           wcnt = wcnt + 1;
           if (wcnt > 200) begin done = 1; ph = S_END; end
         end

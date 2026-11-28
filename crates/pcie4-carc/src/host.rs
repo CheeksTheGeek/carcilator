@@ -212,7 +212,7 @@ pub struct Host {
     /// Read completion boundary for completions to the endpoint's reads.
     pub rcb: usize,
     pub en: Enumerated,
-    clocks: u64,
+    pub(crate) clocks: u64,
     /// Engine clocks one `tick` stands for (1 composed; the symbol clocks per `user_clk` on the fast path).
     step: u64,
     /// Endpoint requests served: (memory reads, memory writes, MSIs).
@@ -286,7 +286,7 @@ impl Host {
 
     /// Wait (at most [`Host::timeout`] engine clocks) for a function-level reset that completes after `n0` completed ones.
     pub async fn wait_flr(&mut self, n0: u64) -> Result<(), String> {
-        self.wait_until("the function-level reset to complete", move |h| h.flr_count() > n0).await
+        self.wait_until("the function-level reset to complete (the application must pulse cfg_flr_done)", move |h| h.flr_count() > n0).await
     }
 
     /// Change the speed of the running link to generation `to` (1..=8): both engines run L0 -> Recovery -> L0 at the new rate

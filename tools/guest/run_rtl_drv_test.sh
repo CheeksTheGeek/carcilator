@@ -29,7 +29,7 @@ fail=0
 for w in $WIDTHS; do
   cfg=$HERE/tools/pcie4/samples/pcie4_w${w}_refep.json
   d=$S/rtl$w
-  if [ ! -x "$d/obj/Vtb" ] || [ -n "${REBUILD:-}" ] || [ -n "$(find "$HERE/crates/pcie4-carc/src" "$HERE/crates/vfio-user/src" "$HERE/rtl/pcie4_ref_ep/pcie4_ref_ep.sv" "$HERE"/tools/pcie4/*.py "$cfg" -newer "$d/obj/Vtb" 2>/dev/null | head -1)" ]; then
+  if [ ! -x "$d/obj/Vtb" ] || [ -n "${REBUILD:-}" ] || [ -n "$(find "$HERE/crates/pcie4-carc/src" "$HERE/crates/vfio-user/src" "$HERE/rtl/pcie4_ref_ep/pcie4_ref_ep.sv" "$HERE/rtl/pcie4_ref_ep/ep_strad.sv" "$HERE"/tools/pcie4/*.py "$cfg" -newer "$d/obj/Vtb" 2>/dev/null | head -1)" ]; then
     if ! CARCILATOR_TARGET_DIR=${TARGET_PREFIX:-/mnt/bulk/carc-target/d8-w}$w \
          timeout 3000 "$HERE/tools/pcie4/build.sh" "$cfg" ref_ep "$d" --self-profile-args +PCIE4_HOST=dma_e2e > "$d.build.log" 2>&1; then
       echo "[$w] BUILD FAILED (see $d.build.log)"; fail=1; continue

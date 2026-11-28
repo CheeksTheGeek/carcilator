@@ -106,6 +106,7 @@ rules! {
     state => ("STATE", Core, "JESD79-4C §3.1 Fig 6; §4.22-§4.28 (command not legal in the bank/rank state)"),
     cmd_illegal => ("CMD(illegal)", Core, "JESD79-4C §4.1 Table 35, §4.2 Table 36 (encoding not in the truth tables)"),
     cmd_rfu => ("CMD(RFU)", Core, "JESD79-4C §4.1 Table 35 (RFU row)"),
+    nop_use => ("NOP(use)", Core, "JESD79-4C §4.1 Table 35 note 10 (NOP should be used in Gear Down mode and Max Power Saving mode exit), §4.2 Table 36 note 12 (SRX with NOP only for those 2 modes)"),
     x_cmd => ("X(command/address)", Core, "DD4; JESD79-4C §4.1 Table 35 note 4 (V = defined level)"),
     x_clock => ("X(clock)", Core, "DD4; JESD79-4C §2.7 Table 3 (CK_t/CK_c, RESET_n)"),
     x_data => ("X(write data)", Core, "DD4; JESD79-4C §4.25 (DQ/DM_n/DBI_n/DQS in a write burst)"),

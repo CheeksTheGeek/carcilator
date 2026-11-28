@@ -925,10 +925,17 @@ fn cases() -> Vec<Case> {
         h.des(10);
         h
     });
+    case!(Rule::nop_use, &[], |bad| {
+        // NOP outside Gear Down / MPSM exit is reported; DES is the idle command.
+        let mut h = ready(&d());
+        h.tick(if bad { Cmd::Nop } else { Cmd::Des });
+        h.des(4);
+        h
+    });
     case!(Rule::cmd_rfu, &[], |bad| {
         let mut h = ready(&d());
         // RAS_n/CAS_n/WE_n = L,H,H.
-        h.tick_raw(Cmd::Nop, |p| {
+        h.tick_raw(if bad { Cmd::Nop } else { Cmd::Des }, |p| {
             if bad {
                 p.a.val &= !(1 << 16);
             }
@@ -1063,7 +1070,7 @@ fn cases() -> Vec<Case> {
         let mut h = ready(&d());
         let tis = h.dev.timings().t("tIS(Vref)").ps as u64;
         h.setup_override = Some(tis - bad as u64);
-        h.tick(Cmd::Nop);
+        h.tick(Cmd::Prea);
         h.des(4);
         h
     });
@@ -1071,7 +1078,7 @@ fn cases() -> Vec<Case> {
         let mut h = ready(&d());
         let tih = h.dev.timings().t("tIH(Vref)").ps as u64;
         h.hold_override = Some(tih - bad as u64);
-        h.tick(Cmd::Nop);
+        h.tick(Cmd::Prea);
         h.des(4);
         h
     });
@@ -1082,7 +1089,7 @@ fn cases() -> Vec<Case> {
         let setup = tis + 20;
         h.setup_override = Some(setup);
         h.hold_override = Some(tipw - setup - bad as u64);
-        h.tick(Cmd::Nop);
+        h.tick(Cmd::Prea);
         h.des(4);
         h
     });

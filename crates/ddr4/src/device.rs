@@ -323,6 +323,8 @@ pub struct Device {
     dormant: bool,
     /// An MRS held back by a feature (PDA): (MR, opcode, BG1, registration cycle).
     pending_mrs: Option<(u32, u32, bool, u64)>,
+    /// Debug trace of decoded commands, committed writes and scheduled reads (`enable_trace`), drained by `take_trace`.
+    trace: Option<Vec<String>>,
 }
 
 /// A literal limit of the checker; with the `mutation` feature `DDR4_MUTATE=lit:<key>:+-1` offsets it by one.
@@ -421,11 +423,31 @@ impl Device {
             temp_peak_c: if cfg.options.hot { 90 } else { 25 },
             dormant: false,
             pending_mrs: None,
+            trace: None,
             cfg,
         }
     }
 
     // ------------------------------------------------------------------ public accessors
+
+    /// Start recording a debug trace (commands, committed write bursts, read bursts): a diagnosis aid, no effect on behaviour.
+    pub fn enable_trace(&mut self) {
+        self.trace.get_or_insert_with(Vec::new);
+    }
+
+    /// The trace lines recorded since the last call.
+    pub fn take_trace(&mut self) -> Vec<String> {
+        self.trace.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn trace_line(&mut self, f: impl FnOnce() -> String) {
+        if self.trace.is_some() {
+            let l = format!("t={} cyc={} {}", self.t, self.cyc, f());
+            if let Some(t) = self.trace.as_mut() {
+                t.push(l);
+            }
+        }
+    }
 
     pub fn config(&self) -> &Config {
         &self.cfg
@@ -683,7 +705,6 @@ impl Device {
         }
     }
 
-
     fn apply_request(&mut self, r: Request) {
         match r {
             Request::PrechargeAll => {
@@ -908,7 +929,9 @@ impl Device {
             if (old_ck, self.ck) == (Some(false), Some(true)) {
                 // Count edges and clock stability while in reset (§3.3.1 step 3 needs a stable clock before CKE).
                 self.clock_edge_only();
-                if matches!(self.rank, Rank::PowerOn) && p.cke.level() == Some(true) && !self.dormant
+                if matches!(self.rank, Rank::PowerOn)
+                    && p.cke.level() == Some(true)
+                    && !self.dormant
                 {
                     self.report(
                         Rule::init_no_reset,
@@ -1528,10 +1551,35 @@ impl Device {
                 format!("{} X/Z for {}", undef.join(", "), cmd.abbr()),
             );
         }
+        if !cmd.is_des() && !matches!(cmd, Command::Nop) {
+            let (a, bg, ba) = (f.a, f.bg, f.ba);
+            self.trace_line(|| {
+                format!(
+                    "CMD {} bg={:?} ba={:?} a=val {:#x} unk {:#x} x_addr={}",
+                    cmd.abbr(),
+                    (bg.val, bg.unk),
+                    (ba.val, ba.unk),
+                    a.val,
+                    a.unk,
+                    x_addr
+                )
+            });
+        }
+        // NOP is not a command for any spacing rule (tRFC, tMOD, tXS, tXP, init completion, ...): Table 35 defines it as a
+        // "No Operation" and Figure 157 etc. draw DES in those windows, but nothing forbids NOP there. Its use outside
+        // Gear Down and Max Power Saving exit is reported apart (`nop_use`).
+        let is_nop = matches!(cmd, Command::Nop);
+        if is_nop && !self.mr.geardown() {
+            self.report(
+                Rule::nop_use,
+                None,
+                "NOP outside Gear Down mode / Max Power Saving exit / SRX with NOP (Table 35 note 10: NOP should be used in those cases; use DES)".into(),
+            );
+        }
         // Rank-level gating.
         match self.rank {
             Rank::Init => {
-                if !self.init_command(&cmd) {
+                if !is_nop && !self.init_command(&cmd) {
                     return;
                 }
             }
@@ -1548,7 +1596,7 @@ impl Device {
             _ => {}
         }
         // PDE is CKE low with DES: it is checked by its own entry rules (tACTPDEN, ..., tXSDLL), not as a command.
-        if !cmd.is_des() && cmd != Command::Pde {
+        if !cmd.is_des() && !is_nop && cmd != Command::Pde {
             self.common_checks(&cmd);
         }
         let actions = self.run_features(|ft, ctx| ft.on_command(ctx, &cmd));
@@ -2001,6 +2049,19 @@ impl Device {
                 *d = nd;
                 dbi_n[k] = nb;
             }
+        }
+        if self.trace.is_some() {
+            let d: Vec<String> = dq
+                .iter()
+                .map(|b| format!("{:04x}/{:04x}", b.val & 0xffff, b.unk & 0xffff))
+                .collect();
+            let why = (x_addr, self.cmd_viol.len(), self.banks[i].poisoned, open);
+            self.trace_line(|| {
+                format!(
+                    "READ bg={bg} ba={ba} row={row} col={col} bad={bad} (x_addr,cmd_viol,bank_poisoned,open)={why:?} beats(val/unk)={}",
+                    d.join(" ")
+                )
+            });
         }
         let mut rb = ReadBurst {
             cmd_cycle: now,
@@ -2726,7 +2787,7 @@ impl Device {
         if let Rank::SelfRefresh { entry_t, .. } = self.rank {
             if nop && !self.mr.geardown() {
                 self.report(
-                    Rule::cmd_illegal,
+                    Rule::nop_use,
                     None,
                     "SRX with NOP outside gear-down / MPSM exit (Table 36 note 12)".into(),
                 );
@@ -3040,6 +3101,43 @@ impl Device {
     }
 
     fn commit_write(&mut self, w: &WriteBurst) {
+        if self.trace.is_some() {
+            let beats: Vec<String> = w
+                .beats
+                .iter()
+                .enumerate()
+                .map(|(l, lane)| {
+                    let v: Vec<String> = lane
+                        .iter()
+                        .map(|b| match b {
+                            None => "--".to_string(),
+                            Some(b) => format!(
+                                "{:04x}/{:04x}{}dm_n={:x}/{:x}",
+                                b.dq.val & 0xffff,
+                                b.dq.unk & 0xffff,
+                                if b.setup_hold { "!" } else { "" },
+                                b.dm_n.val,
+                                b.dm_n.unk
+                            ),
+                        })
+                        .collect();
+                    format!("lane{l}[{}]", v.join(" "))
+                })
+                .collect();
+            self.trace_line(|| {
+                format!(
+                    "WRITE-COMMIT bg={} ba={} row={} col={} poisoned={} strobe_bad={} duplicate={} {}",
+                    w.bg,
+                    w.ba,
+                    w.row,
+                    w.col,
+                    w.poisoned,
+                    w.strobe_bad,
+                    w.duplicate,
+                    beats.join(" ")
+                )
+            });
+        }
         let bc4 = w.nbeats == 4;
         let order = write_order(w.col & 7, bc4);
         let base = w.col & 0x3f8;

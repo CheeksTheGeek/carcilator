@@ -46,7 +46,7 @@ simulation-only defects.
 | ST-2 | EvictStart | ACE | bus | H Tables D4-28, D4-29; E C4-28, C4-29 | WriteEvict only from a line that can be UniqueClean, Evict only from UC or SC |
 | ST-3 | CmoStart | ACE | bus | H D4.3.4; E C4.3.4 | CleanShared is not issued from a line that is certainly Dirty; CleanInvalid and MakeInvalid are not issued from a line that is certainly valid |
 | ST-4 | WriteUniqueStart | ACE | bus | H Tables D4-22, D4-23; E C4-22, C4-23 | WriteUnique / WriteLineUnique start only from I, UC or SC |
-| ST-5 | PassDirtyFromClean | ACE | bus | H D5.2, Table D5-5; E C5-5 | PassDirty in a snoop response from a line that cannot be Dirty |
+| ST-5 | RespVsState | ACE | bus | H D5.2, Table D5-5; E C5-5 | the snoop response bits fit some state the line may be in: PassDirty only from a line that can be Dirty, IsShared set only if a valid end state exists (no response that fits none of Table D5-5 for the possible states) |
 | ST-6 | ReadEndState | ACE | report | H Tables D4-1 .. D4-19; E C4 | after a read-channel transaction the reported end state is a legal end state for (transaction, start state, IsShared / PassDirty, snoop filter configuration) |
 | ST-7 | SnoopEndState | ACE | report | H Tables D5-4, D5-5, D5-7 .. D5-12; E C5 | the reported snoop transition is a permitted (initial, end) pair for the snoop type and the CRRESP IsShared / PassDirty are those of Table D5-5 |
 | ST-8 | WriteEndState | ACE | report | H Tables D4-20 .. D4-29; E C4 | after a write-channel transaction the reported end state is a legal end state |

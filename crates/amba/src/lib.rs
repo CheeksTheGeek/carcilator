@@ -17,10 +17,12 @@
 // iterator forms would obscure them.
 #![allow(clippy::needless_range_loop)]
 
+pub mod ace;
 pub mod addr;
 pub mod ahb;
 pub mod apb;
 pub mod bridge;
+pub mod chi;
 pub mod check;
 pub mod harness;
 pub mod lite;

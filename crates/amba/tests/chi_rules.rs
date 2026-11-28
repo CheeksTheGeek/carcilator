@@ -1,0 +1,549 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! One negative test per CHI checker rule. Each scenario is a legal trace (`mutate = false`: zero violations) plus exactly one
+//! mutation (`mutate = true`: must trigger the named rule). The catalogue gate compares `docs/ref/chi/rules.md` with the `Rule` enum
+//! in both directions and prints its match counts.
+
+#![allow(clippy::type_complexity)]
+
+use amba::chi::op::*;
+use amba::chi::*;
+
+const RN: u16 = 1;
+const RN2: u16 = 2;
+const HN: u16 = 10;
+const A: u64 = 0x1000;
+const B: u64 = 0x2000;
+const FULL: u64 = 0xFFFF_FFFF;
+
+/// Link 0: RN (A side) to HN (B side), REQ flows A to B; link 1: HN to SN.
+struct Tb {
+    ck: Checker,
+    c: u64,
+}
+
+fn req_dir() -> Dir {
+    Dir::AtoB
+}
+
+impl Tb {
+    /// Links in RUN with no credits.
+    fn up() -> Tb {
+        let mut t = Tb::raw();
+        for l in 0..2 {
+            for d in [Dir::AtoB, Dir::BtoA] {
+                t.ev(Ev::Active { link: l, dir: d, req: true, ack: false });
+                t.ev(Ev::Active { link: l, dir: d, req: true, ack: true });
+            }
+        }
+        t
+    }
+    fn raw() -> Tb {
+        Tb { ck: Checker::new(ChiCfg::new(vec![LinkCfg { req_dir: req_dir() }, LinkCfg { req_dir: req_dir() }], 32)), c: 0 }
+    }
+    fn ev(&mut self, e: Ev) {
+        self.c += 1;
+        self.ck.event(self.c, e);
+    }
+    fn same(&mut self, e: Ev) {
+        self.ck.event(self.c, e);
+    }
+    /// A flit on link 0 with its own fresh L-credit.
+    fn send(&mut self, dir: Dir, f: Flit) {
+        self.ev(Ev::Lcrd { link: 0, dir, ch: f.ch });
+        self.ev(Ev::Flit { link: 0, dir, flit: f });
+    }
+    fn put_hn(&mut self, f: Flit) {
+        self.send(Dir::AtoB, f);
+    }
+    fn put_rn(&mut self, f: Flit) {
+        self.send(Dir::BtoA, f);
+    }
+    fn state(&mut self, node: u16, addr: u64, from: St, to: St, why: Why) {
+        self.ev(Ev::State { node, addr, from, to, why });
+    }
+    fn done(mut self) -> Checker {
+        self.ck.finish();
+        self.ck
+    }
+
+    // ----- flows ------------------------------------------------------------------------------------------------------------
+    fn read(&mut self, f: Flit, dbid: u16, resp: u8) {
+        let (src, txn, ack) = (f.src, f.txn, f.exp_ack);
+        self.put_hn(f);
+        self.data(src, txn, dbid, COMP_DATA, resp, [0, 2]);
+        if ack {
+            self.put_hn(Flit { ch: Ch::Rsp, src, tgt: HN, txn: dbid, opcode: COMP_ACK, ..Default::default() });
+        }
+    }
+    fn data(&mut self, tgt: u16, txn: u16, dbid: u16, opcode: u8, resp: u8, ids: [u8; 2]) {
+        for id in ids {
+            self.put_rn(Flit { ch: Ch::Dat, src: HN, tgt, txn, opcode, resp, dbid, data_id: id, ..Default::default() });
+        }
+    }
+    fn dataless(&mut self, f: Flit, dbid: u16, resp: u8) {
+        let (src, txn, ack) = (f.src, f.txn, f.exp_ack);
+        self.put_hn(f);
+        self.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: src, txn, opcode: COMP, resp, dbid, ..Default::default() });
+        if ack {
+            self.put_hn(Flit { ch: Ch::Rsp, src, tgt: HN, txn: dbid, opcode: COMP_ACK, ..Default::default() });
+        }
+    }
+    fn wdata(&mut self, src: u16, dbid: u16, opcode: u8, resp: u8, be: u64) {
+        for id in [0u8, 2] {
+            self.put_hn(Flit { ch: Ch::Dat, src, tgt: HN, txn: dbid, opcode, resp, data_id: id, be, ..Default::default() });
+        }
+    }
+    fn write_cb(&mut self, f: Flit, dbid: u16, resp: u8) {
+        let (src, txn) = (f.src, f.txn);
+        self.put_hn(f);
+        self.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: src, txn, opcode: COMP_DBID_RESP, dbid, ..Default::default() });
+        self.wdata(src, dbid, COPY_BACK_WR_DATA, resp, FULL);
+    }
+    fn snoop(&mut self, txn: u16, opc: u8, addr: u64, resp_opc: u8, resp: u8) {
+        self.put_rn(Flit { ch: Ch::Snp, src: HN, tgt: RN, txn, opcode: opc, addr, ..Default::default() });
+        self.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn, opcode: resp_opc, resp, ..Default::default() });
+    }
+}
+
+/// A well formed request of the given opcode.
+fn rq(opc: u8, src: u16, txn: u16, addr: u64) -> Flit {
+    let nosnp = matches!(opc, READ_NO_SNP | WRITE_NO_SNP_FULL | WRITE_NO_SNP_PTL);
+    let need_ack = matches!(opc, READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE);
+    Flit {
+        ch: Ch::Req,
+        src,
+        tgt: HN,
+        txn,
+        opcode: opc,
+        addr,
+        size: if matches!(opc, WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL) { 5 } else { 6 },
+        allow_retry: true,
+        mem_attr: 0b0101,
+        snp_attr: !nosnp,
+        exp_ack: need_ack,
+        ..Default::default()
+    }
+}
+
+fn lflit(ch: Ch) -> Flit {
+    Flit { ch, opcode: 0, ..Default::default() }
+}
+
+type Scenario = fn(bool) -> Checker;
+
+fn scenarios() -> Vec<(Rule, Scenario)> {
+    use Rule::*;
+    let mut v: Vec<(Rule, Scenario)> = Vec::new();
+    // ----- link layer ----------------------------------------------------------------------------------------------------------
+    v.push((NoCredit, |m| {
+        let mut t = Tb::up();
+        if !m {
+            t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+        }
+        t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Req) });
+        t.done()
+    }));
+    v.push((CreditOverflow, |m| {
+        let mut t = Tb::up();
+        let n = if m { 16 } else { 15 };
+        for _ in 0..n {
+            t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Dat });
+        }
+        for _ in 0..n {
+            t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Dat) });
+        }
+        t.done()
+    }));
+    v.push((CreditSameCycle, |m| {
+        let mut t = Tb::up();
+        t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Rsp });
+        if m {
+            t.same(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Rsp) });
+        } else {
+            t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Rsp) });
+        }
+        t.done()
+    }));
+    v.push((FlitInactive, |m| {
+        let mut t = if m { Tb::raw() } else { Tb::up() };
+        t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+        t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Req) });
+        t.done()
+    }));
+    v.push((CreditInactive, |m| {
+        let mut t = Tb::raw();
+        t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: true, ack: false });
+        if m {
+            t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+            t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: true, ack: true });
+            t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Req) });
+        } else {
+            t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: true, ack: true });
+            t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+            t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Req) });
+        }
+        t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: false, ack: true });
+        t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: false, ack: false });
+        t.done()
+    }));
+    v.push((CreditLeak, |m| {
+        let mut t = Tb::up();
+        for _ in 0..2 {
+            t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+        }
+        t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Req) });
+        t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: false, ack: true });
+        if !m {
+            t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Req) });
+        }
+        t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: false, ack: false });
+        t.done()
+    }));
+    v.push((LinkStateSeq, |m| {
+        let mut t = Tb::raw();
+        if !m {
+            t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: true, ack: false });
+        }
+        t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: true, ack: true });
+        t.done()
+    }));
+    // ----- opcodes and request fields -------------------------------------------------------------------------------------------
+    v.push((ReservedOpcode, |m| {
+        let mut t = Tb::up();
+        t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, opcode: if m { 0x06 } else { PREFETCH_TGT }, size: 6, ..Default::default() });
+        t.done()
+    }));
+    v.push((ReqSize, |m| {
+        let mut t = Tb::up();
+        let mut f = rq(READ_SHARED, RN, 1, A);
+        if m {
+            f.size = 5;
+        }
+        t.read(f, 7, 0b001);
+        t.done()
+    }));
+    v.push((ReqAttrs, |m| {
+        let mut t = Tb::up();
+        let mut f = rq(READ_SHARED, RN, 1, A);
+        f.exp_ack = !m;
+        t.read(f, 7, 0b001);
+        t.done()
+    }));
+    v.push((AllowRetryFirst, |m| {
+        let mut t = Tb::up();
+        let mut f = rq(READ_SHARED, RN, 1, A);
+        f.allow_retry = !m;
+        t.read(f, 7, 0b001);
+        t.done()
+    }));
+    v.push((ResendBeforeCredit, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(READ_ONCE, RN, 1, A));
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: RETRY_ACK, pcrd: 3, ..Default::default() });
+        if !m {
+            t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, opcode: PCRD_GRANT, pcrd: 3, ..Default::default() });
+        }
+        let mut r = rq(READ_ONCE, RN, 2, A);
+        r.allow_retry = false;
+        r.pcrd = 3;
+        t.read(r, 7, 0b000);
+        t.done()
+    }));
+    v.push((ResendFields, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(READ_ONCE, RN, 1, A));
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: RETRY_ACK, pcrd: 3, ..Default::default() });
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, opcode: PCRD_GRANT, pcrd: 3, ..Default::default() });
+        let mut r = rq(READ_ONCE, RN, 2, A);
+        r.allow_retry = false;
+        r.pcrd = if m { 2 } else { 3 };
+        t.read(r, 7, 0b000);
+        t.done()
+    }));
+    v.push((TxnIdBusy, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(READ_ONCE, RN, 1, A));
+        t.put_hn(rq(READ_ONCE, RN, if m { 1 } else { 2 }, B));
+        let (a, b) = (1u16, if m { 1u16 } else { 2 });
+        for (txn, dbid) in [(a, 7u16), (b, 8)] {
+            t.data(RN, txn, dbid, COMP_DATA, 0, [0, 2]);
+        }
+        t.done()
+    }));
+    v.push((MaxOutstanding, |m| {
+        let mut t = Tb::up();
+        let n: u16 = if m { 1025 } else { 1024 };
+        for i in 0..n {
+            t.put_hn(rq(READ_ONCE, RN, i, A));
+        }
+        for i in 0..n {
+            t.data(RN, i, i, COMP_DATA, 0, [0, 2]);
+        }
+        t.done()
+    }));
+    v.push((PCrdReturnNoCredit, |m| {
+        let mut t = Tb::up();
+        if !m {
+            t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, opcode: PCRD_GRANT, pcrd: 2, ..Default::default() });
+        }
+        t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, opcode: PCRD_RETURN, pcrd: 2, ..Default::default() });
+        t.done()
+    }));
+    v.push((StartState, |m| {
+        let mut t = Tb::up();
+        let why = Why::Req { opc: READ_SHARED, resp: 0b001 };
+        t.state(RN, if m { A } else { B }, St::I, St::SC, why);
+        t.read(rq(READ_SHARED, RN, 1, A), 7, 0b001);
+        t.state(RN, A, if m { St::SC } else { St::I }, St::SC, why);
+        t.done()
+    }));
+    // ----- responses --------------------------------------------------------------------------------------------------------------
+    v.push((UnexpectedResp, |m| {
+        let mut t = Tb::up();
+        t.read(rq(READ_ONCE, RN, 1, A), 7, 0);
+        if m {
+            t.data(RN, 9, 9, COMP_DATA, 0, [0, 2]);
+        }
+        t.done()
+    }));
+    v.push((RespNotForReq, |m| {
+        let mut t = Tb::up();
+        if m {
+            t.put_hn(rq(READ_SHARED, RN, 1, A));
+            t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP, dbid: 7, ..Default::default() });
+        } else {
+            t.read(rq(READ_SHARED, RN, 1, A), 7, 0b001);
+        }
+        t.done()
+    }));
+    v.push((DuplicateResp, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(CLEAN_UNIQUE, RN, 1, A));
+        for _ in 0..if m { 2 } else { 1 } {
+            t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP, resp: 0b010, dbid: 7, ..Default::default() });
+        }
+        t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 7, opcode: COMP_ACK, ..Default::default() });
+        t.done()
+    }));
+    v.push((ReadRespState, |m| {
+        let mut t = Tb::up();
+        t.read(rq(READ_CLEAN, RN, 1, A), 7, if m { 0b110 } else { 0b010 });
+        t.done()
+    }));
+    v.push((DatalessRespState, |m| {
+        let mut t = Tb::up();
+        t.dataless(rq(MAKE_UNIQUE, RN, 1, A), 7, if m { 0b010 } else { 0b110 });
+        t.done()
+    }));
+    v.push((CompAckMissing, |m| {
+        let mut t = Tb::up();
+        let f = rq(READ_SHARED, RN, 1, A);
+        if m {
+            t.put_hn(f);
+            t.data(RN, 1, 7, COMP_DATA, 0b001, [0, 2]);
+        } else {
+            t.read(f, 7, 0b001);
+        }
+        t.done()
+    }));
+    v.push((CompAckUnexpected, |m| {
+        let mut t = Tb::up();
+        let f = rq(WRITE_UNIQUE_FULL, RN, 1, A);
+        t.put_hn(f);
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP_DBID_RESP, dbid: 5, ..Default::default() });
+        t.wdata(RN, 5, if m { NCB_WR_DATA_COMP_ACK } else { NON_COPY_BACK_WR_DATA }, 0, FULL);
+        t.done()
+    }));
+    v.push((CopyBackCombined, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(WRITE_BACK_FULL, RN, 1, A));
+        if m {
+            t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: DBID_RESP, dbid: 5, ..Default::default() });
+        } else {
+            t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP_DBID_RESP, dbid: 5, ..Default::default() });
+            t.wdata(RN, 5, COPY_BACK_WR_DATA, 0b110, FULL);
+        }
+        t.done()
+    }));
+    v.push((WriteDataId, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(WRITE_UNIQUE_FULL, RN, 1, A));
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP_DBID_RESP, dbid: 5, ..Default::default() });
+        t.wdata(RN, if m { 6 } else { 5 }, NON_COPY_BACK_WR_DATA, 0, FULL);
+        t.done()
+    }));
+    v.push((DbidUnique, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(WRITE_UNIQUE_FULL, RN, 1, A));
+        t.put_hn(rq(WRITE_UNIQUE_FULL, RN, 2, B));
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP_DBID_RESP, dbid: 5, ..Default::default() });
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 2, opcode: COMP_DBID_RESP, dbid: if m { 5 } else { 6 }, ..Default::default() });
+        t.wdata(RN, 5, NON_COPY_BACK_WR_DATA, 0, FULL);
+        if !m {
+            t.wdata(RN, 6, NON_COPY_BACK_WR_DATA, 0, FULL);
+        }
+        t.done()
+    }));
+    v.push((CompDbidSame, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(WRITE_UNIQUE_FULL, RN, 1, A));
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP, dbid: 5, ..Default::default() });
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: DBID_RESP, dbid: if m { 6 } else { 5 }, ..Default::default() });
+        t.wdata(RN, if m { 6 } else { 5 }, NON_COPY_BACK_WR_DATA, 0, FULL);
+        t.done()
+    }));
+    v.push((WriteDataState, |m| {
+        let mut t = Tb::up();
+        t.write_cb(rq(WRITE_BACK_FULL, RN, 1, A), 5, if m { 0b010 } else { 0b110 });
+        t.done()
+    }));
+    v.push((ByteEnables, |m| {
+        let mut t = Tb::up();
+        t.put_hn(rq(WRITE_UNIQUE_FULL, RN, 1, A));
+        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP_DBID_RESP, dbid: 5, ..Default::default() });
+        t.wdata(RN, 5, NON_COPY_BACK_WR_DATA, 0, if m { 0xFFFF } else { FULL });
+        t.done()
+    }));
+    v.push((DataBeats, |m| {
+        let mut t = Tb::up();
+        let f = rq(READ_ONCE, RN, 1, A);
+        t.put_hn(f);
+        t.data(RN, 1, 7, COMP_DATA, 0, if m { [0, 0] } else { [0, 2] });
+        if m {
+            t.data(RN, 1, 7, COMP_DATA, 0, [2, 2]);
+        }
+        t.done()
+    }));
+    // ----- snoops ----------------------------------------------------------------------------------------------------------------
+    v.push((SnpRespUnexpected, |m| {
+        let mut t = Tb::up();
+        if m {
+            t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 3, opcode: SNP_RESP, ..Default::default() });
+        } else {
+            t.snoop(3, SNP_UNIQUE, A, SNP_RESP, 0);
+        }
+        t.done()
+    }));
+    v.push((SnpRespKind, |m| {
+        let mut t = Tb::up();
+        t.snoop(3, SNP_UNIQUE, A, SNP_RESP, if m { 0b001 } else { 0 });
+        t.done()
+    }));
+    v.push((SnpTransition, |m| {
+        let mut t = Tb::up();
+        t.state(RN, A, St::I, St::UC, Why::Req { opc: READ_CLEAN, resp: 0b010 });
+        t.snoop(3, SNP_UNIQUE, A, SNP_RESP, 0);
+        t.state(RN, A, St::UC, if m { St::SC } else { St::I }, Why::Snoop { opc: SNP_UNIQUE, dat: false, resp: 0, dngsd: false });
+        t.done()
+    }));
+    v.push((SnpTxnIdBusy, |m| {
+        let mut t = Tb::up();
+        t.put_rn(Flit { ch: Ch::Snp, src: HN, tgt: RN, txn: 3, opcode: SNP_UNIQUE, addr: A, ..Default::default() });
+        t.put_rn(Flit { ch: Ch::Snp, src: HN, tgt: RN, txn: if m { 3 } else { 4 }, opcode: SNP_UNIQUE, addr: B, ..Default::default() });
+        t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 3, opcode: SNP_RESP, ..Default::default() });
+        if !m {
+            t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 4, opcode: SNP_RESP, ..Default::default() });
+        }
+        t.done()
+    }));
+    // ----- state reports ---------------------------------------------------------------------------------------------------------
+    v.push((UniqueNotExclusive, |m| {
+        let mut t = Tb::up();
+        t.state(RN, A, St::I, St::UC, Why::Req { opc: READ_UNIQUE, resp: 0b010 });
+        t.state(RN2, if m { A } else { B }, St::I, St::SC, Why::Req { opc: READ_SHARED, resp: 0b001 });
+        t.done()
+    }));
+    v.push((TwoDirtyOwners, |m| {
+        let mut t = Tb::up();
+        t.state(RN, A, St::I, St::SD, Why::Req { opc: READ_SHARED, resp: 0b111 });
+        t.state(RN2, if m { A } else { B }, St::I, St::SD, Why::Req { opc: READ_SHARED, resp: 0b111 });
+        t.done()
+    }));
+    v.push((ReqEndState, |m| {
+        let mut t = Tb::up();
+        t.state(RN, A, St::I, if m { St::UD } else { St::UC }, Why::Req { opc: READ_CLEAN, resp: 0b010 });
+        t.done()
+    }));
+    v.push((OutstandingAtEnd, |m| {
+        let mut t = Tb::up();
+        if m {
+            t.put_hn(rq(READ_ONCE, RN, 1, A));
+        } else {
+            t.read(rq(READ_ONCE, RN, 1, A), 7, 0);
+        }
+        t.done()
+    }));
+    v
+}
+
+#[test]
+fn every_rule_has_a_clean_trace_and_a_triggering_mutation() {
+    let sc = scenarios();
+    for (rule, f) in &sc {
+        let clean = f(false);
+        assert!(clean.violations.is_empty(), "{rule:?}: the unmutated trace is not clean: {}", clean.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" | "));
+        let dirty = f(true);
+        assert!(dirty.fired(*rule), "{rule:?} ({}): mutation did not trigger it; got {:?}", rule.id(), dirty.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn scenario_table_covers_every_rule_exactly_once() {
+    let sc = scenarios();
+    let mut seen = std::collections::HashSet::new();
+    for (r, _) in &sc {
+        assert!(seen.insert(*r), "{r:?} has two scenarios");
+    }
+    for r in Rule::all() {
+        assert!(seen.contains(&r), "{r:?} has no negative scenario");
+    }
+    assert_eq!(seen.len(), Rule::all().count());
+}
+
+#[test]
+fn rule_ids_are_unique_and_cited() {
+    let mut ids = std::collections::HashSet::new();
+    for r in Rule::all() {
+        assert!(ids.insert(r.id()), "duplicate id {}", r.id());
+        assert!(!r.cite().is_empty() && r.id() != "?");
+    }
+}
+
+/// Parse a rules.md: (checked rows as (ID, Name), not-checkable rows as (ID, shortest cell length)).
+pub fn parse_catalogue(path: &str) -> (Vec<(String, String)>, Vec<(String, usize)>) {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let mut rows = Vec::new();
+    let mut nc = Vec::new();
+    for line in text.lines() {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() < 5 {
+            continue;
+        }
+        let id = cells[1];
+        let is_id = id.split_once('-').is_some_and(|(p, n)| !p.is_empty() && p.chars().all(|c| c.is_ascii_uppercase()) && n.parse::<u32>().is_ok());
+        if !is_id {
+            continue;
+        }
+        if id.starts_with("NC-") {
+            nc.push((id.to_string(), cells[2].len().min(cells[4].len())));
+        } else {
+            rows.push((id.to_string(), cells[2].to_string()));
+        }
+    }
+    (rows, nc)
+}
+
+#[test]
+fn catalogue_matches_checker() {
+    let (rows, nc) = parse_catalogue(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/chi/rules.md"));
+    let mut a = rows.clone();
+    let mut b: Vec<(String, String)> = Rule::all().map(|r| (r.id().to_string(), format!("{r:?}"))).collect();
+    a.sort();
+    b.sort();
+    assert_eq!(a, b, "docs/ref/chi/rules.md and the chi::Rule enum disagree (id, name)");
+    assert!(!rows.is_empty() && nc.len() >= 8);
+    for (id, len) in &nc {
+        assert!(*len >= 8, "{id}: a not-checkable row needs its statement and the reason");
+    }
+    eprintln!("chi catalogue: {} checked rules matched against {} Rule variants, {} not-checkable rows", rows.len(), Rule::all().count(), nc.len());
+}

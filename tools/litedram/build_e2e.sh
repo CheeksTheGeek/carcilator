@@ -8,7 +8,7 @@
 set -u
 S=/mnt/bulk/carc-scratch-models/litedram
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
-R=$1; CORE=${2:-$S/gen_wb/build/gateware/litedram_core.v}; U=${3:-$S/unisims_v}
+R=$1; CORE=${2:-$S/gen_f7/build/gateware/litedram_core.v}; U=${3:-$S/unisims_v}
 CARC=${CARC:-/mnt/bulk/carc-target/models-bin-e97c/release/carcilator}
 CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
 export PATH=/root/.cargo/bin:$PATH TMPDIR=/mnt/ssd/carc-ia/x1/tmp CARCILATOR_CODEGEN=native

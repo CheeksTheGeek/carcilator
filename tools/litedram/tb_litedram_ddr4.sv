@@ -78,12 +78,23 @@ module tb;
 `endif
 
   // ---- pin tracer (diagnosis): +PINTRACE_FROM=<ns> +PINTRACE_TO=<ns> prints every command at CK_t rising and every DQ/DQS/DM change ----
+  // (+define+PINDBG adds the component's output enables/values and the PHY's DQ tri-state and IDELAY nets)
   integer pt_from = -1, pt_to = -1; reg pt_en = 0;
   initial if ($value$plusargs("PINTRACE_FROM=%d", pt_from) && $value$plusargs("PINTRACE_TO=%d", pt_to)) pt_en = 1;
-  wire pt_on = pt_en && ($time >= pt_from * 1000) && ($time <= pt_to * 1000);
-  always @(posedge ck_t) if (pt_on && cs_n !== 1'b1)
+  function automatic bit pt_win(input integer dummy);
+    pt_win = pt_en && ($time >= pt_from) && ($time <= pt_to);
+  endfunction
+  always @(posedge ck_t) if (pt_win(0) && cs_n !== 1'b1)
     $display("[%0t] PIN CMD cs_n=%b act_n=%b ras=%b cas=%b we=%b a=%b ba=%b bg=%b odt=%b dm=%b", $time, cs_n, act_n, ras_n, cas_n, we_n, a, ba, bg, odt, dm);
-  always @(dq or dqs_p or dqs_n or dm) if (pt_on) $display("[%0t] PIN DQ=%b dqs_p=%b dqs_n=%b dm=%b", $time, dq, dqs_p, dqs_n, dm);
+`ifdef PINDBG
+ `ifdef JEDEC
+  always @(dq or dqs_p or dqs_n or dm or ddr4.dq_oe or ddr4.dq_o or dut.main_uspddrphy_dq_t0 or dut.main_uspddrphy_dq_t1 or dut.main_uspddrphy_dq_i_delayed0)
+    if (pt_win(0)) $display("[%0t] PIN dq=%b dqs_p=%b dqs_n=%b dm=%b | model oe=%b o=%b | phy t0=%b t1=%b dly0=%b", $time, dq, dqs_p, dqs_n, dm,
+                            ddr4.dq_oe, ddr4.dq_o, dut.main_uspddrphy_dq_t0, dut.main_uspddrphy_dq_t1, dut.main_uspddrphy_dq_i_delayed0);
+ `endif
+`else
+  always @(dq or dqs_p or dqs_n or dm) if (pt_win(0)) $display("[%0t] PIN dq=%b dqs_p=%b dqs_n=%b dm=%b", $time, dq, dqs_p, dqs_n, dm);
+`endif
 
   // ---- CSR driver (BIOS port) ----
   `include "cal_driver.svh"

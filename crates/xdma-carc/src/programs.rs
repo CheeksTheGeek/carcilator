@@ -26,17 +26,52 @@ fn poll_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(xdma_poll(h))
 }
 
+fn dsc_mm_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::dsc_programs::xdma_dsc_mm(h))
+}
+fn dsc_st_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::dsc_programs::xdma_dsc_st(h))
+}
+fn multi_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::misc_programs::xdma_multi(h))
+}
+fn perf_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::misc_programs::xdma_perf(h))
+}
+fn mgmt_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::misc_programs::xdma_mgmt(h))
+}
+fn noninc_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::misc_programs::xdma_noninc(h))
+}
+fn bridge_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::bridge_programs::xdma_bridge(h))
+}
+
 /// Register the xdma host programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
-    for (n, f) in [("xdma_mm", mm_entry as ExtraFn), ("xdma_st", st_entry), ("xdma_irq", irq_entry), ("xdma_regs", regs_entry), ("xdma_poll", poll_entry)] {
+    for (n, f) in [
+        ("xdma_mm", mm_entry as ExtraFn),
+        ("xdma_st", st_entry),
+        ("xdma_irq", irq_entry),
+        ("xdma_regs", regs_entry),
+        ("xdma_poll", poll_entry),
+        ("xdma_dsc_mm", dsc_mm_entry),
+        ("xdma_dsc_st", dsc_st_entry),
+        ("xdma_bridge", bridge_entry),
+        ("xdma_multi", multi_entry),
+        ("xdma_perf", perf_entry),
+        ("xdma_noninc", noninc_entry),
+        ("xdma_mgmt", mgmt_entry),
+    ] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs", "xdma_poll"];
+pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st", "xdma_bridge", "xdma_multi", "xdma_perf", "xdma_mgmt", "xdma_noninc"];
 
-const H2C: u32 = 0x0000;
-const C2H: u32 = 0x1000;
+pub(crate) const H2C: u32 = 0x0000;
+pub(crate) const C2H: u32 = 0x1000;
 const IRQ: u32 = 0x2000;
 const SG: u32 = 0x4000;
 
@@ -46,8 +81,8 @@ const D_COMPLETED: u32 = 2;
 const D_EOP: u32 = 0x10;
 
 /// The driver's control value to start an engine (IE bits for errors, stopped, completed + RUN).
-const CTRL_START: u32 = 1 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 0x1f << 9 | 0x1f << 19;
-const CTRL_STOP: u32 = CTRL_START & !1;
+pub(crate) const CTRL_START: u32 = 1 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 0x1f << 9 | 0x1f << 19;
+pub(crate) const CTRL_STOP: u32 = CTRL_START & !1;
 
 pub struct Dma {
     pub cfg: u64,
@@ -119,6 +154,7 @@ fn build_chain(descs: &[(u64, u64, u32)], at: u64, c2h_wb: Option<u64>) -> Vec<u
 }
 
 /// One engine run: descriptors at `at`, channel `ch` of block `blk` (H2C / C2H), wait for the MSI, read back status.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_engine(h: &mut Host, d: &Dma, blk: u32, ch: u32, chain: &[u8], at: u64, n: usize, timeout: u64) -> Result<(u32, u32), String> {
     let reg = blk + ch * 0x100;
     h.host_mem_write(at, chain);
@@ -127,8 +163,6 @@ pub async fn run_engine(h: &mut Host, d: &Dma, blk: u32, ch: u32, chain: &[u8], 
     d.wr(h, sg + 0x84, (at >> 32) as u32).await?;
     d.wr(h, sg + 0x88, next_adj(n, at)).await?;
     d.wr(h, reg + 0x90, CTRL_START & !1).await?; // interrupt enable mask: the same bits as the control IE bits
-    let bit = (ch + if blk == C2H { 1 } else { 0 }) as u32;
-    let _ = bit;
     d.wr(h, reg + 0x04, CTRL_START).await?;
     h.wait_msi(0, timeout).await?;
     let st = d.rd(h, reg + 0x44).await?; // status, read-clear (as libxdma engine_status_read(clear))
@@ -138,7 +172,7 @@ pub async fn run_engine(h: &mut Host, d: &Dma, blk: u32, ch: u32, chain: &[u8], 
 }
 
 /// Enable the channel interrupts the way libxdma does (channel_interrupts_enable) for `mask`.
-async fn irq_on(h: &mut Host, d: &Dma, mask: u32) -> Result<(), String> {
+pub(crate) async fn irq_on(h: &mut Host, d: &Dma, mask: u32) -> Result<(), String> {
     d.wr(h, IRQ + 0x14, mask).await
 }
 
@@ -173,6 +207,7 @@ async fn xdma_mm(h: &mut Host) -> Result<(), String> {
     let d = Dma::find(h).await?;
     irq_on(h, &d, 0x3).await?; // H2C0 = bit 0, C2H0 = bit 1
     // (host source, card address, length) of each descriptor of each transfer: unaligned, page-crossing, short, big
+    #[allow(clippy::type_complexity)]
     let cases: [(&str, Vec<(u64, u64, u32)>); 5] = [
         ("one 4 KB page", vec![(0x1000_0000, 0x0, 4096)]),
         ("three descriptors, odd lengths", vec![(0x1000_2003, 0x1000, 100), (0x1000_4000, 0x1064, 4000), (0x1000_9ff1, 0x2004, 17)]),

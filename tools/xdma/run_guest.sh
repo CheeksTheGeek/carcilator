@@ -7,7 +7,8 @@
 # program, so the guest's config / BAR accesses become TLPs and the DMA engine's reads, writes and MSIs go to the guest's memory and
 # interrupt controller.
 # Usage: tools/xdma/run_guest.sh [config...]   (default: mm128). A config is tools/xdma/samples/xdma_<name>.json; mm* runs the
-#        memory-mapped test (H2C then C2H through the card's BRAM), st* the stream loopback.
+#        memory-mapped test (H2C then C2H through the card's BRAM), st* the stream loopback; a name with _<n>ch (mm128_4ch) runs
+#        every channel at once.
 # Env: S (scratch, default /mnt/bulk/carc-scratch-models/xdma/d8), CPUS (default 1-2), SIZE (bytes per transfer, default 4096), COUNT
 #      (default 1), QEMU_TIMEOUT (default 3600), SIM_TIMEOUT (default 3500), GUEST_ARGS (xdma.ko module parameters, e.g. interrupt_mode=1
 #      for MSI, 2 for legacy), SIM_ARGS (extra plusargs), REBUILD=1.
@@ -34,6 +35,7 @@ for c in $CFGS; do
     fi
   fi
   case $c in st*) mode=st ;; *) mode=mm ;; esac
+  nch=$(echo "$c" | sed -n 's/.*_\([0-9]\)ch.*/\1/p'); [ -n "$nch" ] && mode=$mode$nch
   ids=$(python3 -I -c "import json,sys; c=json.load(open(sys.argv[1])); print(c['pf0_device_id'].lower())" "$cfg")
   W=$S/run_$c; mkdir -p "$W"; cp "$G"/initrd.cpio.gz "$G"/vmlinuz "$W"/
   start=$(date +%s)

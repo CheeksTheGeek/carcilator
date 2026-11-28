@@ -2,6 +2,7 @@
 //! The xdma device: the DMA application on the endpoint core's CQ/CC/RQ/RC interfaces plus the user-side AXI ports.
 //! `Xdma::tick(&UserIn) -> UserOut` is called once per `axi_aclk` rising edge and has no simulator dependency.
 
+use crate::bridge::{Bridge, LinkInfo, INT_MST_DECERR, INT_MST_SLVERR};
 use crate::cfg::{XdmaCfg, MSIX_PBA_OFF, MSIX_TABLE_OFF, MSIX_VECTORS};
 use crate::engine::*;
 use crate::io::*;
@@ -26,7 +27,6 @@ fn stream(b: Option<&Beat>, words: usize, uw: usize) -> StreamIn {
 struct Job {
     lite: bool,
     write: bool,
-    base: u64,
     dc: usize,
     fbe: u8,
     lbe: u8,
@@ -38,6 +38,15 @@ struct Job {
     expect: usize,
     results: Vec<(u32, u8)>,
     err: bool,
+    /// AXI Bridge: the read bursts still to come back and what has.
+    br: Option<BrJob>,
+}
+
+/// The state of a PCIe -> AXI request in AXI Bridge mode (`bridge.rs`).
+struct BrJob {
+    chunks: VecDeque<(usize, usize)>,
+    cur: Vec<u8>,
+    rbytes: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -81,6 +90,8 @@ pub struct Xdma {
     flr_done: bool,
     out: UserOut,
     s_state: SState,
+    pub br: Option<Bridge>,
+    mgmt_rdata: u32,
     pub violations: Vec<String>,
     pub cycle: u64,
     /// Count of bytes the DMA moved to/from the host (statistics for the run's end line).
@@ -106,10 +117,10 @@ impl Xdma {
         let uw = |i| tuser_width(i, c.width).div_ceil(64);
         let mut chans = Vec::new();
         for i in 0..cfg.h2c {
-            chans.push(Chan::new(false, i, cfg.st));
+            chans.push(Chan::new(false, i, cfg.st, cfg.dsc_byp_h2c >> i & 1 != 0));
         }
         for i in 0..cfg.c2h {
-            chans.push(Chan::new(true, i, cfg.st));
+            chans.push(Chan::new(true, i, cfg.st, cfg.dsc_byp_c2h >> i & 1 != 0));
         }
         let mut x = Xdma {
             core,
@@ -135,6 +146,8 @@ impl Xdma {
             flr_done: false,
             out: UserOut::default(),
             s_state: SState::default(),
+            br: None,
+            mgmt_rdata: 0,
             violations: Vec::new(),
             cycle: 0,
             stats: (0, 0),
@@ -144,11 +157,18 @@ impl Xdma {
         for v in 0..MSIX_VECTORS as usize {
             x.msix_tbl[v * 4 + 3] = 1;
         }
+        if let Some(b) = x.cfg.bridge.clone() {
+            x.br = Some(Bridge::new(b, x.cfg.beat_bytes()));
+            // the bridge has no IRQ block: the one user interrupt is always enabled and goes to vector 0
+            x.irq.user_en = !0;
+        }
         let n = x.cfg.engines();
         x.out.h2c = vec![None; x.cfg.h2c];
         x.out.c2h_ready = vec![false; x.cfg.c2h];
         x.out.h2c_sts = vec![0; x.cfg.h2c];
         x.out.c2h_sts = vec![0; x.cfg.c2h];
+        x.out.h2c_byp_ready = vec![false; x.cfg.h2c];
+        x.out.c2h_byp_ready = vec![false; x.cfg.c2h];
         let _ = n;
         x.next_in = x.idle_inputs();
         Ok(x)
@@ -186,9 +206,20 @@ impl Xdma {
         }
     }
 
+    /// Bridge-mode register read (the AXI4-Lite control port): the bridge registers of PG194 Table 19.
+    fn br_read(&self, off: u32) -> u32 {
+        let c = &self.cfg.core;
+        let link = LinkInfo { up: self.core_out.lnk_up, speed: c.link_gen, width: c.link_width, bus: self.core_out.bus_number };
+        let ids = (u32::from(c.device_id) << 16 | u32::from(c.vendor_id), c.class_code << 8 | u32::from(c.revision_id));
+        self.br.as_ref().map_or(0, |b| b.reg_read(off, link, ids))
+    }
+
     pub fn reg_read(&mut self, off: u32) -> u32 {
         let off = off & !3;
-        if off >= MSIX_TABLE_OFF && off < MSIX_TABLE_OFF + MSIX_VECTORS * 16 {
+        if self.br.is_some() {
+            return self.br_read(off);
+        }
+        if (MSIX_TABLE_OFF..MSIX_TABLE_OFF + MSIX_VECTORS * 16).contains(&off) {
             return self.msix_tbl[((off - MSIX_TABLE_OFF) / 4) as usize];
         }
         if off == MSIX_PBA_OFF {
@@ -221,7 +252,11 @@ impl Xdma {
                 0x88 => c.r.wb_lo,
                 0x8c => c.r.wb_hi,
                 0x90..=0x98 => c.r.ie_mask,
-                0xc0..=0xdc => c.r.perf[((rel - 0xc0) / 4) as usize],
+                0xc0 => c.r.pmon & 5,
+                0xc4 => c.cyc as u32,
+                0xc8 => (c.cyc >> 32) as u32 & 0x3ff | u32::from(c.cyc >> 42 != 0) << 16,
+                0xcc => c.dat as u32,
+                0xd0 => (c.dat >> 32) as u32 & 0x3ff | u32::from(c.dat >> 42 != 0) << 16,
                 _ => 0,
             };
         }
@@ -230,10 +265,46 @@ impl Xdma {
             3 => self.cfg_read(off & 0xfff),
             6 => match off & 0xfff {
                 0 => 0x1fc6_0000 | VERSION,
-                0x20..=0x28 => 0,
+                0x10..=0x18 => self.common_bits(|c| c.halt),
+                0x20..=0x28 => self.common_bits(|c| c.credit_en),
                 _ => 0,
             },
             _ => 0,
+        }
+    }
+
+    /// A per-channel flag of the SGDMA common block as its register: bits 3:0 H2C channels, 19:16 C2H channels.
+    fn common_bits(&self, f: impl Fn(&Chan) -> bool) -> u32 {
+        let mut v = 0;
+        for (k, c) in self.chans.iter().enumerate() {
+            let bit = if c.c2h { 16 + c.idx } else { c.idx };
+            let _ = k;
+            v |= u32::from(f(c)) << bit;
+        }
+        v
+    }
+
+    /// Write one of the SGDMA common block's flag registers: `base` = the RW register, +4 the W1S, +8 the W1C.
+    fn common_write(&mut self, rel: u32, v: u32, halt: bool) {
+        let base = if halt { 0x10 } else { 0x20 };
+        let cur = self.common_bits(|c| if halt { c.halt } else { c.credit_en });
+        let new = match rel - base {
+            0 => v,
+            4 => cur | v,
+            _ => cur & !v,
+        };
+        for c in self.chans.iter_mut() {
+            let bit = if c.c2h { 16 + c.idx } else { c.idx };
+            let on = new >> bit & 1 != 0;
+            if halt {
+                c.halt = on;
+            } else {
+                if !on {
+                    // credits clear when credit mode is disabled for the channel
+                    c.r.credits = 0;
+                }
+                c.credit_en = on;
+            }
         }
     }
 
@@ -269,7 +340,11 @@ impl Xdma {
 
     pub fn reg_write(&mut self, off: u32, v: u32) {
         let off = off & !3;
-        if off >= MSIX_TABLE_OFF && off < MSIX_TABLE_OFF + MSIX_VECTORS * 16 {
+        if let Some(b) = self.br.as_mut() {
+            b.reg_write(off, v);
+            return;
+        }
+        if (MSIX_TABLE_OFF..MSIX_TABLE_OFF + MSIX_VECTORS * 16).contains(&off) {
             self.msix_tbl[((off - MSIX_TABLE_OFF) / 4) as usize] = v;
             return;
         }
@@ -283,7 +358,9 @@ impl Xdma {
                     0x80 => c.r.desc_lo = v,
                     0x84 => c.r.desc_hi = v,
                     0x88 => c.r.adj = v,
-                    0x8c => c.r.credits = v,
+                    // PG195 Descriptor Credits (0x8C): writes add credits; they clear when Run falls or credit mode is disabled. libxdma
+                    // writes them before it enables credit mode, so they accumulate in either state ([I])
+                    0x8c => c.r.credits = (c.r.credits + (v & 0x3ff)).min(0x3ff),
                     _ => {}
                 }
                 return;
@@ -298,7 +375,23 @@ impl Xdma {
                 0x90 => c.r.ie_mask = v,
                 0x94 => c.r.ie_mask |= v,
                 0x98 => c.r.ie_mask &= !v,
-                0xc0..=0xdc => c.r.perf[((rel - 0xc0) / 4) as usize] = v,
+                0xc0 => {
+                    // PG195 H2C/C2H Performance Monitor Control (0xC0): bit 2 run, bit 1 clear (write-only), bit 0 auto
+                    c.r.pmon = v & 5;
+                    if v & 2 != 0 {
+                        c.cyc = 0;
+                        c.dat = 0;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if off >> 12 == 6 {
+            let rel = off & 0xfff;
+            match rel {
+                0x10..=0x18 => self.common_write(rel, v, true),
+                0x20..=0x28 => self.common_write(rel, v, false),
                 _ => {}
             }
             return;
@@ -333,6 +426,9 @@ impl Xdma {
     // ------------------------------------------------------------------ CQ requests
 
     fn bar_role(&self, bar: usize) -> Option<&'static str> {
+        if self.br.is_some() {
+            return (self.cfg.core.bars.get(bar).is_some_and(|b| b.size != 0)).then_some("bridge");
+        }
         if bar == self.cfg.dma_bar {
             Some("dma")
         } else if Some(bar) == self.cfg.lite_bar {
@@ -397,11 +493,30 @@ impl Xdma {
                     self.complete(rid, tag, tc, attr, off, dc, it.first_be, it.last_be, data);
                 }
             }
+            Some("bridge") => {
+                let it = self.cq_q.pop_front().expect("cq item");
+                let br = self.br.as_ref().expect("bridge");
+                let mr = br.master_request(bar, off, is_write, dc, it.first_be, it.last_be, &it.payload);
+                let mut job = Job { lite: false, write: is_write, dc, fbe: it.first_be, lbe: it.last_be, rid, tag, tc, attr, addr: off, expect: 0, results: Vec::new(), err: false, br: None };
+                job.br = Some(BrJob { chunks: mr.chunks, cur: Vec::new(), rbytes: Vec::new() });
+                if is_write {
+                    job.expect = mr.writes.len();
+                    for (aw, beats) in mr.writes {
+                        self.byp.write_burst(aw, beats);
+                    }
+                } else {
+                    job.expect = dc;
+                    for ar in mr.reads {
+                        self.byp.read_burst(ar);
+                    }
+                }
+                self.job = Some(job);
+            }
             Some(r) => {
                 let it = self.cq_q.pop_front().expect("cq item");
                 let lite = r == "lite";
                 let beat = self.cfg.beat_bytes();
-                let mut job = Job { lite, write: is_write, base: off, dc, fbe: it.first_be, lbe: it.last_be, rid, tag, tc, attr, addr: off, expect: 0, results: Vec::new(), err: false };
+                let mut job = Job { lite, write: is_write, dc, fbe: it.first_be, lbe: it.last_be, rid, tag, tc, attr, addr: off, expect: 0, results: Vec::new(), err: false, br: None };
                 for k in 0..dc {
                     let be = Self::be_of(&it, k, dc);
                     let a = off + 4 * k as u64;
@@ -457,7 +572,7 @@ impl Xdma {
     #[allow(clippy::too_many_arguments)]
     fn complete_status(&mut self, rid: u16, tag: u8, tc: u8, attr: u8, addr: u64, dc: usize, fbe: u8, lbe: u8, data: Vec<u32>, status: u8) {
         let lead = if fbe == 0 { 0 } else { fbe.trailing_zeros() as usize };
-        let pad = if dc == 1 { 0 } else if lbe == 0 { 0 } else { (lbe.leading_zeros() - 4) as usize };
+        let pad = if dc == 1 || lbe == 0 { 0 } else { (lbe.leading_zeros() - 4) as usize };
         let total = if dc == 1 {
             if fbe == 0 { 1 } else { (8 - fbe.leading_zeros() - fbe.trailing_zeros()) as usize }
         } else {
@@ -652,8 +767,42 @@ impl Xdma {
         self.req.set_limits(out.max_payload, out.max_read_req);
         // lite / bypass jobs
         let mut finished = false;
+        let mut flags = 0u32;
         if let Some(j) = self.job.as_mut() {
-            if j.lite {
+            if let (Some(brj), true) = (j.br.as_mut(), j.write) {
+                // AXI Bridge write: one B per burst
+                while let Some(resp) = self.byp.b[0].pop_front() {
+                    j.err |= resp != 0;
+                    if resp != 0 {
+                        flags |= if resp == 3 { INT_MST_DECERR } else { INT_MST_SLVERR };
+                    }
+                    j.results.push((0, resp));
+                }
+                let _ = brj;
+            } else if let Some(brj) = j.br.as_mut() {
+                // AXI Bridge read: R beats of each burst, whole bus width, cut to the wanted bytes
+                while let Some((data, resp, last)) = self.byp.r[0].pop_front() {
+                    if resp != 0 {
+                        j.err = true;
+                        flags |= if resp == 3 { INT_MST_DECERR } else { INT_MST_SLVERR };
+                    }
+                    brj.cur.extend_from_slice(&data);
+                    if last {
+                        if let Some((off, n)) = brj.chunks.pop_front() {
+                            let end = (off + n).min(brj.cur.len());
+                            brj.rbytes.extend_from_slice(&brj.cur[off.min(end)..end]);
+                        }
+                        brj.cur.clear();
+                    }
+                }
+                if brj.chunks.is_empty() && j.results.is_empty() {
+                    brj.rbytes.resize(j.dc * 4, 0);
+                    for k in 0..j.dc {
+                        let b = &brj.rbytes[4 * k..4 * k + 4];
+                        j.results.push((u32::from_le_bytes([b[0], b[1], b[2], b[3]]), 0));
+                    }
+                }
+            } else if j.lite {
                 while let Some(r) = self.lite.done.pop_front() {
                     j.err |= r.1 != 0;
                     j.results.push(r);
@@ -674,11 +823,19 @@ impl Xdma {
             }
             finished = j.results.len() >= j.expect;
         }
+        if flags != 0
+            && let Some(b) = self.br.as_mut() {
+                b.flag(flags);
+            }
         if finished {
             self.finish_job();
         }
         // ---- link / reset
         let lnk = out.lnk_up;
+        let mut axi_s = AxiSOut::default();
+        if let Some(b) = self.br.as_mut() {
+            b.note_link(lnk);
+        }
         let mut run = lnk;
         if out.flr_in_process {
             // function-level reset: the application resets its state, then reports done
@@ -699,9 +856,16 @@ impl Xdma {
                 let (c2h, idx) = (self.chans[k].c2h, self.chans[k].idx);
                 let ready = if c2h { false } else { u.h2c_ready.get(idx).copied().unwrap_or(false) };
                 let beat_in = if c2h { u.c2h.get(idx).and_then(|b| b.as_ref()) } else { None };
-                self.chans[k].step(&mut env, ready, beat_in);
+                let byp_in = if c2h { u.c2h_byp.get(idx) } else { u.h2c_byp.get(idx) }.and_then(|b| b.as_ref());
+                self.chans[k].step(&mut env, ready, beat_in, byp_in);
+                if let Some(v) = self.chans[k].violation.take() {
+                    self.violations.push(v);
+                }
             }
             let _ = ncfg;
+            if let Some(b) = self.br.as_mut() {
+                axi_s = b.tick_slave(&u.axi_s, &mut self.req);
+            }
             self.req.pump();
         }
         // ---- interrupts
@@ -724,6 +888,12 @@ impl Xdma {
             msix_data,
             intx_int: intx,
             flr_done: u8::from(self.flr_done),
+            mgmt_addr: (u.mgmt.addr & 0x3ff) as u16,
+            mgmt_debug: u.mgmt.addr >> 18 & 1 != 0,
+            mgmt_read: u.mgmt.read,
+            mgmt_write: u.mgmt.write,
+            mgmt_wdata: u.mgmt.wdata,
+            mgmt_be: u.mgmt.be,
             ..Default::default()
         };
         let _ = self.cq_rdy;
@@ -741,6 +911,13 @@ impl Xdma {
             msi_vector_width: self.core_out.msi_mmenable,
             ..Default::default()
         };
+        if let Some(v) = self.core_out.mgmt_done {
+            self.mgmt_rdata = v;
+        }
+        o.mgmt_done = self.core_out.mgmt_done.is_some();
+        o.mgmt_rdata = self.mgmt_rdata;
+        o.axi_s = axi_s;
+        o.interrupt_out = self.br.as_ref().is_some_and(|b| b.interrupt_out());
         o.mm = self.mm.drive().clone();
         o.bypass = self.byp.drive().clone();
         o.lite_m = self.lite.drive().clone();
@@ -749,6 +926,8 @@ impl Xdma {
         o.c2h_ready = (0..self.cfg.c2h).map(|i| self.chans[self.cfg.h2c + i].c2h_rdy).collect();
         o.h2c_sts = (0..self.cfg.h2c).map(|i| u8::from(self.chans[i].busy)).collect();
         o.c2h_sts = (0..self.cfg.c2h).map(|i| u8::from(self.chans[self.cfg.h2c + i].busy)).collect();
+        o.h2c_byp_ready = (0..self.cfg.h2c).map(|i| self.chans[i].byp_rdy).collect();
+        o.c2h_byp_ready = (0..self.cfg.c2h).map(|i| self.chans[self.cfg.h2c + i].byp_rdy).collect();
         o.log = std::mem::take(&mut self.core_out.log);
         o.done = self.core_out.done;
         o.fatal = self.core_out.fatal.clone();
@@ -765,9 +944,13 @@ impl Xdma {
     /// FLR: every register and engine back to reset.
     fn reset_state(&mut self) {
         for c in self.chans.iter_mut() {
-            *c = Chan::new(c.c2h, c.idx, c.st);
+            *c = Chan::new(c.c2h, c.idx, c.st, c.byp);
         }
         self.irq = IrqBlock::default();
+        if let Some(b) = self.br.as_mut() {
+            b.reset();
+            self.irq.user_en = !0;
+        }
         for v in 0..MSIX_VECTORS as usize {
             self.msix_tbl[v * 4..v * 4 + 4].copy_from_slice(&[0, 0, 0, 1]);
         }

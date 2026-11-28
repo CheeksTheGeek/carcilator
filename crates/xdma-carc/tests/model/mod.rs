@@ -12,6 +12,8 @@ use pcie4_carc::cfg::{BarCfg, CoreCfg};
 use pcie4_carc::core::{Core, Path};
 use pcie4_axis::Width;
 
+pub mod bridge;
+
 pub struct Rng(u64);
 
 impl Rng {
@@ -29,7 +31,59 @@ impl Rng {
     }
 }
 
+/// The descriptor injector of the reference user design (rtl/xdma_ref `xdma_user_dsc`), register map at the AXI4-Lite user BAR:
+/// H2C channel i at 0x20 + 0x20 i, C2H channel i at 0xA0 + 0x20 i: +0 SRC_LO, +4 SRC_HI, +8 DST_LO, +C DST_HI, +0x10 LEN, +0x14 CTL,
+/// +0x18 PUSH (any write queues the descriptor), +0x1C COUNT (descriptors presented on the bypass port, read-only).
+#[derive(Default)]
+pub struct Inj {
+    regs: [u32; 6],
+    q: VecDeque<BypDesc>,
+    cur: Option<BypDesc>,
+    pub count: u32,
+}
+
+impl Inj {
+    fn write(&mut self, rel: u32, v: u32) {
+        match rel {
+            0..=0x14 => self.regs[(rel / 4) as usize] = v,
+            0x18 => {
+                let r = &self.regs;
+                self.q.push_back(BypDesc { src: u64::from(r[0]) | u64::from(r[1]) << 32, dst: u64::from(r[2]) | u64::from(r[3]) << 32, len: r[4], ctl: r[5] as u16 });
+            }
+            _ => {}
+        }
+    }
+    fn read(&self, rel: u32) -> u32 {
+        match rel {
+            0..=0x14 => self.regs[(rel / 4) as usize],
+            0x1c => self.count,
+            _ => 0,
+        }
+    }
+    /// One cycle: the load registered last cycle goes out now; a new one is decided from the ready seen now.
+    fn step(&mut self, ready: bool) -> Option<BypDesc> {
+        let out = self.cur.take();
+        if out.is_some() {
+            self.count += 1;
+        }
+        if ready {
+            self.cur = self.q.pop_front();
+        }
+        out
+    }
+}
+
 pub struct UserModel {
+    /// AXI Bridge mode: the BAR-side memory is on the bridge's `m_axib_*` master (`UserOut::bypass`) and `br` is the user's AXI master.
+    pub bridge: bool,
+    pub br: bridge::BrUser,
+    /// cfg_mgmt driver (the Rust twin of `xdma_user_mgmt`): ADDR, WDATA, CTL, RDATA registers at lite 0x10..0x1F.
+    mg: [u32; 4],
+    mg_busy: bool,
+    mg_fin: bool,
+    taps: Vec<(u64, u32)>,
+    pub inj_h2c: [Inj; 4],
+    pub inj_c2h: [Inj; 4],
     pub beat: usize,
     pub mem: Vec<u8>,
     pub jitter: bool,
@@ -47,8 +101,9 @@ pub struct UserModel {
     lite_b: bool,
     lite_r: Option<u32>,
     pub lite_regs: [u32; 4],
-    pub st: VecDeque<(Vec<u8>, bool)>,
-    st_hold: Option<StBeat>,
+    /// One loopback FIFO per channel pair: H2C channel k's stream comes back on C2H channel k.
+    pub st: Vec<VecDeque<(Vec<u8>, bool)>>,
+    st_hold: Vec<Option<StBeat>>,
     pub bresp_err: Option<u64>,
     pub stats_w: u64,
     pub stats_r: u64,
@@ -59,6 +114,12 @@ pub const MEM: usize = 1 << 20;
 impl UserModel {
     pub fn new(beat: usize, jitter: bool, seed: u64) -> UserModel {
         UserModel {
+            bridge: false,
+            br: Default::default(),
+            mg: [0; 4],
+            mg_busy: false,
+            mg_fin: false,
+            taps: Vec::new(),
             beat,
             mem: vec![0; MEM],
             jitter,
@@ -76,8 +137,10 @@ impl UserModel {
             lite_b: false,
             lite_r: None,
             lite_regs: [0; 4],
-            st: VecDeque::new(),
-            st_hold: None,
+            inj_h2c: Default::default(),
+            inj_c2h: Default::default(),
+            st: vec![VecDeque::new(); 4],
+            st_hold: vec![None; 4],
             bresp_err: None,
             stats_w: 0,
             stats_r: 0,
@@ -91,25 +154,33 @@ impl UserModel {
     /// One cycle: what the user drives now, given what the subsystem drives now (`o`, set at the previous edge).
     pub fn step(&mut self, o: &UserOut, sys_reset_n: bool) -> UserIn {
         let mut u = UserIn { sys_reset_n, ..Default::default() };
+        let mo = if self.bridge { &o.bypass } else { &o.mm };
+        let mut um = MmIn::default();
         // ---- AXI4 slave: AW, W
         let aw_ready = self.aw.len() < 4 && self.ok();
         let w_ready = self.cur_aw.is_some() && self.ok();
-        u.mm.aw_ready = aw_ready;
-        u.mm.w_ready = w_ready;
-        if let (Some(a), true) = (&o.mm.aw, aw_ready) {
+        um.aw_ready = aw_ready;
+        um.w_ready = w_ready;
+        if let (Some(a), true) = (&mo.aw, aw_ready) {
             assert!(a.burst == 1 && 1usize << a.size == self.beat, "AW size/burst {a:?}");
             let base = a.addr & !(self.beat as u64 - 1);
             let end = base + (u64::from(a.len) + 1) * self.beat as u64;
             assert!(base / 4096 == (end - 1) / 4096, "AW burst crosses 4 KB: {a:?}");
             self.aw.push_back(a.clone());
         }
-        if self.cur_aw.is_none() {
-            if let Some(a) = self.aw.pop_front() {
+        if self.cur_aw.is_none()
+            && let Some(a) = self.aw.pop_front() {
                 self.cur_aw = Some((a, 0));
             }
-        }
-        if let (Some(w), true, Some((a, k))) = (&o.mm.w, w_ready, self.cur_aw.as_mut()) {
+        if let (Some(w), true, Some((a, k))) = (&mo.w, w_ready, self.cur_aw.as_mut()) {
             let base = (a.addr & !(self.beat as u64 - 1)) + *k as u64 * self.beat as u64;
+            if self.bridge {
+                for j in (0..self.beat).step_by(4) {
+                    if w.strb >> j & 0xf == 0xf {
+                        self.taps.push((base + j as u64, u32::from_le_bytes([w.data[j], w.data[j + 1], w.data[j + 2], w.data[j + 3]])));
+                    }
+                }
+            }
             for j in 0..self.beat {
                 if w.strb >> j & 1 != 0 {
                     let at = (base as usize + j) % MEM;
@@ -127,43 +198,48 @@ impl UserModel {
         }
         // B
         if let Some(&(id, resp)) = self.b.front() {
-            u.mm.b_valid = true;
-            u.mm.b_id = id;
-            u.mm.b_resp = resp;
-            if o.mm.b_ready {
+            um.b_valid = true;
+            um.b_id = id;
+            um.b_resp = resp;
+            if mo.b_ready {
                 self.b.pop_front();
             }
         }
         // ---- AXI4 slave: AR, R
         let ar_ready = self.ar.len() < 4 && self.ok();
-        u.mm.ar_ready = ar_ready;
-        if let (Some(a), true) = (&o.mm.ar, ar_ready) {
-            assert!(a.burst == 1 && 1usize << a.size == self.beat, "AR size/burst {a:?}");
+        um.ar_ready = ar_ready;
+        if let (Some(a), true) = (&mo.ar, ar_ready) {
+            assert!(a.burst <= 1 && 1usize << a.size == self.beat, "AR size/burst {a:?}");
+            assert!(a.burst == 1 || a.len < 16, "FIXED burst of more than 16 beats: {a:?}");
             self.ar.push_back(a.clone());
         }
-        if self.r.is_empty() {
-            if let Some(a) = self.ar.pop_front() {
+        if self.r.is_empty()
+            && let Some(a) = self.ar.pop_front() {
                 let base = a.addr & !(self.beat as u64 - 1);
                 for k in 0..=usize::from(a.len) {
-                    let at = base as usize + k * self.beat;
+                    let at = base as usize + if a.burst == 0 { 0 } else { k * self.beat };
                     let data: Vec<u8> = (0..self.beat).map(|j| self.mem[(at + j) % MEM]).collect();
                     self.r.push_back((data, 0, k == usize::from(a.len), a.id));
                 }
             }
-        }
         let rv = !self.r.is_empty() && self.ok();
         if let (true, Some((d, resp, last, id))) = (rv, self.r.front()) {
-            u.mm.r_valid = true;
-            u.mm.r_data = d.clone();
-            u.mm.r_resp = *resp;
-            u.mm.r_last = *last;
-            u.mm.r_id = *id;
-            if o.mm.r_ready {
+            um.r_valid = true;
+            um.r_data = d.clone();
+            um.r_resp = *resp;
+            um.r_last = *last;
+            um.r_id = *id;
+            if mo.r_ready {
                 self.stats_r += self.beat as u64;
                 self.r.pop_front();
             }
         } else {
-            u.mm.r_data = vec![0; self.beat];
+            um.r_data = vec![0; self.beat];
+        }
+        if self.bridge {
+            u.bypass = um;
+        } else {
+            u.mm = um;
         }
         // ---- AXI4-Lite slave: regs at 0 scratch, 4 irq control, 8 id, 12 counter of writes
         let l = &o.lite_m;
@@ -176,15 +252,38 @@ impl UserModel {
             self.lite_w = Some(w);
         }
         if let (Some(a), Some((d, s))) = (self.lite_aw, self.lite_w) {
-            let reg = (a >> 2) & 3;
+            let a = a & 0x1ff;
+            if (0x10..0x20).contains(&a) && s == 0xf {
+                match (a - 0x10) / 4 {
+                    0 => self.mg[0] = d & 0x7_ffff,
+                    1 => self.mg[1] = d,
+                    2 if !self.mg_busy => {
+                        self.mg[2] = d;
+                        self.mg_busy = true;
+                        self.mg_fin = false;
+                    }
+                    _ => {}
+                }
+            }
+            if a >= 0x20 && s == 0xf {
+                let (blk, rel) = ((a - 0x20) / 0x20, a & 0x1f);
+                if blk < 4 {
+                    self.inj_h2c[blk as usize].write(rel, d);
+                } else if blk < 8 {
+                    self.inj_c2h[blk as usize - 4].write(rel, d);
+                }
+            }
+            let reg = if a < 0x10 { (a >> 2) & 3 } else { 3 };
             let mut v = self.lite_regs[reg as usize];
             for b in 0..4 {
                 if s >> b & 1 != 0 {
                     v = v & !(0xff << (8 * b)) | (d & (0xff << (8 * b)));
                 }
             }
-            self.lite_regs[reg as usize] = v;
-            if reg == 1 {
+            if a < 0x10 {
+                self.lite_regs[reg as usize] = v;
+            }
+            if reg == 1 && a < 0x10 {
                 self.irq_req = v & 1;
             }
             self.lite_aw = None;
@@ -199,8 +298,26 @@ impl UserModel {
         }
         u.lite_m.ar_ready = self.lite_r.is_none() && self.ok();
         if let (Some(a), true) = (l.ar, u.lite_m.ar_ready) {
+            let a = a & 0x1ff;
             let reg = ((a >> 2) & 3) as usize;
-            self.lite_r = Some(if reg == 2 { 0x5d0a_0001 } else { self.lite_regs[reg] });
+            self.lite_r = Some(if a >= 0x20 {
+                let (blk, rel) = ((a - 0x20) / 0x20, a & 0x1f);
+                match blk {
+                    0..=3 => self.inj_h2c[blk as usize].read(rel),
+                    4..=7 => self.inj_c2h[blk as usize - 4].read(rel),
+                    _ => 0,
+                }
+            } else if a >= 0x10 {
+                match (a - 0x10) / 4 {
+                    0 | 1 => self.mg[((a - 0x10) / 4) as usize],
+                    2 => u32::from(self.mg_busy) | u32::from(self.mg_fin) << 1,
+                    _ => self.mg[3],
+                }
+            } else if reg == 2 {
+                0x5d0a_0001
+            } else {
+                self.lite_regs[reg]
+            });
         }
         if let Some(d) = self.lite_r {
             u.lite_m.r_valid = true;
@@ -210,31 +327,51 @@ impl UserModel {
             }
         }
         u.usr_irq_req = self.irq_req;
+        if self.mg_busy {
+            if o.mgmt_done {
+                self.mg[3] = o.mgmt_rdata;
+                self.mg_busy = false;
+                self.mg_fin = true;
+            } else {
+                u.mgmt = MgmtIn { addr: self.mg[0], read: self.mg[2] & 1 != 0, write: self.mg[2] & 2 != 0, wdata: self.mg[1], be: (self.mg[2] >> 4 & 0xf) as u8 };
+            }
+        }
+        for (k, rdy) in o.h2c_byp_ready.iter().enumerate() {
+            u.h2c_byp.push(self.inj_h2c[k].step(*rdy));
+        }
+        for (k, rdy) in o.c2h_byp_ready.iter().enumerate() {
+            u.c2h_byp.push(self.inj_c2h[k].step(*rdy));
+        }
         // ---- AXI4-Stream loopback: H2C beats into a FIFO, C2H beats out of it
         for (k, b) in o.h2c.iter().enumerate() {
-            let _ = k;
-            let rdy = self.st.len() < 64 && self.ok();
+            let rdy = self.st[k].len() < 64 && self.ok();
             u.h2c_ready.push(rdy);
             if let (Some(b), true) = (b, rdy) {
                 let n = b.keep.count_ones() as usize;
                 assert!(b.keep == if n >= 64 { u64::MAX } else { (1u64 << n) - 1 }, "H2C tkeep not contiguous: {:#x}", b.keep);
-                self.st.push_back((b.data[..n].to_vec(), b.last));
+                self.st[k].push_back((b.data[..n].to_vec(), b.last));
             }
         }
         for (k, rdy) in o.c2h_ready.iter().enumerate() {
-            let _ = k;
-            if self.st_hold.is_none() && self.ok() {
-                if let Some((d, last)) = self.st.pop_front() {
+            if self.st_hold[k].is_none() && self.ok()
+                && let Some((d, last)) = self.st[k].pop_front() {
                     let n = d.len();
                     let mut data = d;
                     data.resize(self.beat, 0);
-                    self.st_hold = Some(StBeat { data, keep: if n >= 64 { u64::MAX } else { (1u64 << n) - 1 }, last });
+                    self.st_hold[k] = Some(StBeat { data, keep: if n >= 64 { u64::MAX } else { (1u64 << n) - 1 }, last });
                 }
+            u.c2h.push(self.st_hold[k].clone());
+            if *rdy && self.st_hold[k].is_some() {
+                self.st_hold[k] = None;
             }
-            u.c2h.push(self.st_hold.clone());
-            if *rdy && self.st_hold.is_some() {
-                self.st_hold = None;
+        }
+        if self.bridge {
+            for (a, v) in std::mem::take(&mut self.taps) {
+                self.br.tap(a, v);
             }
+            let beat = self.beat;
+            self.br.step(o, &mut u, &mut self.mem, beat);
+            u.usr_irq_req = u32::from(self.br.irq);
         }
         u
     }
@@ -250,7 +387,25 @@ pub fn mk_cfg(bits: usize, st: bool, h2c: usize, c2h: usize, usr_irq: usize) -> 
     let mut core = CoreCfg { width, link_width: 4, link_gen: 3, device_id: 0x9038, class_code: 0x070001, msi_enabled: true, ..Default::default() };
     core.bars[0] = BarCfg { size: 1 << 20, ..Default::default() };
     core.bars[1] = BarCfg { size: 1 << 16, ..Default::default() };
-    let mut c = XdmaCfg { core, st, h2c, c2h, usr_irq, lite_bar: Some(0), dma_bar: 1, byp_bar: None };
+    let mut c = XdmaCfg { core, st, h2c, c2h, usr_irq, lite_bar: Some(0), dma_bar: 1, byp_bar: None, dsc_byp_h2c: 0, dsc_byp_c2h: 0, bridge: None };
+    c.normalise();
+    c
+}
+
+/// AXI Bridge configuration of `tools/xdma/samples/xdma_bridge128.json` at the given AXI width: BAR0 128 KB -> AXI 0x0, BAR1 64 KB ->
+/// AXI 0x1000_0000; AXI BAR 0 = 0x4000_0000..=0x4000_FFFF (translation 0 until programmed), AXI BAR 1 = 0x5000_0000..=0x5000_0FFF ->
+/// PCIe 0x1_2000_0000.
+pub fn mk_bridge_cfg(bits: usize) -> XdmaCfg {
+    let mut c = mk_cfg(bits, false, 0, 0, 1);
+    c.core.bars[0] = BarCfg { size: 1 << 17, ..Default::default() };
+    c.core.bars[1] = BarCfg { size: 1 << 16, ..Default::default() };
+    c.lite_bar = None;
+    c.dma_bar = 255;
+    let mut b = xdma_carc::cfg::BridgeCfg::default();
+    b.pcie2axi[1] = 0x1000_0000;
+    b.axibars.push(xdma_carc::cfg::AxiBar { base: 0x4000_0000, high: 0x4000_ffff, to_pcie: 0 });
+    b.axibars.push(xdma_carc::cfg::AxiBar { base: 0x5000_0000, high: 0x5000_0fff, to_pcie: 0x1_2000_0000 });
+    c.bridge = Some(b);
     c.normalise();
     c
 }
@@ -275,6 +430,7 @@ pub fn run_program(cfg: XdmaCfg, program: &str, jitter: bool, max_cycles: u64) -
     let beat = cfg.beat_bytes();
     let mut dev = Xdma::new(cfg, core).expect("xdma");
     let mut user = UserModel::new(beat, jitter, 0x5eed);
+    user.bridge = dev.cfg.bridge.is_some();
     let mut o = UserOut::default();
     let mut lines = Vec::new();
     let mut done = None;

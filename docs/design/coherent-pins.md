@@ -49,5 +49,10 @@ AceManager x N  (cache, AR/AW/W/R/B, AC/CR/CD, RACK/WACK)      ace_lite_dma (RTL
   exclusives, DVM, ACE5 / barriers are not modelled at the pins either.
 * No four-state handling on the ACE / CHI pins: an X on a control input reads as 0 (the DDR4 MIG AXI slave has `MIG-X-2`; there is no
   equivalent for these two protocols yet).
-* The existing 30-odd Carcilator end-to-end builds of `tools/amba/run_all.sh` / `run_apb_ahb.sh` link the extended `amba-carc`; see the
-  commit message for how many of them were rebuilt and run.
+* SNP flits are packed / unpacked and unit-tested but never cross a pin (no RN-F is at the pins); of the six CHI fault runs only
+  `+RNI_FAULT=1` (LNK-1) is injected at the pins, the five `+AMBA_FAULT` ones are injected and caught inside the fabric (the pin monitor
+  and the link monitor stay clean for them, as they should).
+* Part-B follow-ups: the ACE DMA's `checked` output is not wired to the verdict (the ACE PASS line proves RTL operations completed and the
+  RTL compared lines only through `err`), and `FLITPEND` is driven in the same cycle as `FLITV` (no checker rule looks at it).
+* Regression with the extended `amba-carc` (`CPUS=2-3`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings`
+  for `amba` and `amba-carc`), `tools/amba/run_all.sh` 12 of 12, `tools/amba/run_apb_ahb.sh` 18 of 18, `tools/amba/run_coh.sh` 16 of 16.

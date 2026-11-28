@@ -229,7 +229,7 @@ impl Foreign for ChiFabricF {
         if self.debug && rn && self.cyc == 100_000 {
             io.print(&format!("CHI-DBG {} | pins: rni txreq {} rxack {} credits tx-req/rsp/dat from fab {:?}; fab rxreq {} txack {}\n", self.fab.describe(), rni.txlinkactivereq as u8, rni.rxlinkactiveack as u8, self.fab.out.tx_lcrdv, self.fab.out.rxlinkactivereq as u8, self.fab.out.txlinkactiveack as u8));
         }
-        if self.debug && rn && self.cyc % 20_000 == 0 {
+        if self.debug && rn && self.cyc.is_multiple_of(20_000) {
             io.print(&format!("CHI-DBG cycle {} rnf_ops {} rtl_ops {} rtl_done {} pin_flits {} phase_done {} stalled {:?}\n", self.cyc, self.fab.sys.stats.ops, rd(io, self.rtl_ops), done_in, self.fab.rni_flits, self.fab.done(), self.fab.stalled));
         }
         if !rn {

@@ -102,6 +102,9 @@ fn evaluation_order_does_not_matter() {
         let (a, b) = (bench_dir(seed, None, 5000, false), bench_dir(seed, None, 5000, true));
         assert!(b.all_done() && b.mon.violations() == 0, "seed {seed} reversed: {}", report(&b));
         assert_eq!(a.w.lock().unwrap().ops, b.w.lock().unwrap().ops, "seed {seed}: same traffic in both orders");
+        // the whole bus history is the same, not just the operation counts: same cycle count, same number of events, same coverage
+        assert_eq!((a.cycle, a.mon.n_events), (b.cycle, b.mon.n_events), "seed {seed}: the two evaluation orders diverged");
+        assert_eq!(a.mon.ck.counts, b.mon.ck.counts, "seed {seed}: the two evaluation orders saw different transactions");
     }
     let bad = bench_dir(5, Some(PinFault::IllegalState), 3000, true);
     assert!(bad.mon.ck.fired(Rule::ReadEndState), "{}", report(&bad));

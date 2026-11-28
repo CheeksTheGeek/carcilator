@@ -90,6 +90,9 @@ E2E: `tb_mig_axi.sv` `+MISUSE=1..5` (fault runs) and `+XDATA=1` (carry). Never-w
   control port is a stub. `app_autoprecharge` (a Vivado option, absent in the generated configurations) is not modelled.
 * ECC `wr_bytes` read-modify-write serializes the interface while it runs (`app_rdy` low). AXI writes with partial strobes on the x72
   channel become `wr_bytes`.
+* `MIG-X-2` gating ("the channel is treated as idle for the cycle") lives in the Carcilator glue (`ddr4-mig-carc`); the Rust tests assert the
+  report and the carry of `s_axi_wdata` unknowns through `AxiAdapter`, the Carcilator runs (`+MISUSE=1..5`) assert the report, but nothing
+  asserts the channel really stays idle (a run that loses a handshake to an X ends by the testbench's own misuse timer, not by a check).
 * The x16-part (`mig_x64_x16part`) and single-ended-clock (`mig_x64_se`) configurations are port-checked but not simulated with x16
   devices.
 * `ddr4_dfi_phy` (the attach-at-DFI shell) is exercised only through our own controller; no third-party controller has driven it.

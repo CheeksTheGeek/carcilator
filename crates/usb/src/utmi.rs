@@ -16,11 +16,10 @@ use crate::line::{self, Edge, Line, Speed, Src, TxOpts};
 use crate::pkt::{Packet, Parsed, Pid, parse};
 use crate::utmi_rules::UtmiRule;
 use periph::Violation;
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 /// X flags of [`UtmiIn::x`]: which input groups carried X / Z bits when sampled.
@@ -211,27 +210,27 @@ struct Shared {
 
 /// The host's [`Bus`] on the UTMI PHY: every call is a future that pends until the simulated clock has advanced far enough.
 pub struct PhyBus {
-    sh: Rc<RefCell<Shared>>,
+    sh: Arc<Mutex<Shared>>,
 }
 
 impl Bus for PhyBus {
     fn now(&self) -> Ps {
-        self.sh.borrow().now
+        self.sh.lock().unwrap().now
     }
 
     fn speed(&self) -> Speed {
-        self.sh.borrow().speed
+        self.sh.lock().unwrap().speed
     }
 
     async fn send(&mut self, req: TxReq) -> Ps {
         {
-            let mut s = self.sh.borrow_mut();
+            let mut s = self.sh.lock().unwrap();
             s.tx_req = Some(req);
             s.tx_end = None;
         }
         let sh = self.sh.clone();
         poll_fn(move |_| {
-            let s = sh.borrow();
+            let s = sh.lock().unwrap();
             match s.tx_end {
                 Some(e) if s.now >= e => Poll::Ready(e),
                 _ => Poll::Pending,
@@ -243,11 +242,11 @@ impl Bus for PhyBus {
     async fn recv(&mut self, timeout_bits: f64) -> Option<RxMsg> {
         let sh = self.sh.clone();
         let deadline = {
-            let s = sh.borrow();
+            let s = sh.lock().unwrap();
             s.last_tx_end + (s.speed.bits_ps(1000) as f64 * timeout_bits / 1000.0) as Ps
         };
         poll_fn(move |_| {
-            let mut s = sh.borrow_mut();
+            let mut s = sh.lock().unwrap();
             let now = s.now;
             if let Some(m) = s.rx_msgs.front() {
                 if m.sop >= deadline && now >= deadline {
@@ -272,7 +271,7 @@ impl Bus for PhyBus {
     async fn idle_bits(&mut self, bits: f64) {
         let sh = self.sh.clone();
         poll_fn(move |_| {
-            let s = sh.borrow();
+            let s = sh.lock().unwrap();
             let t = s.last_activity + (s.speed.bits_ps(1000) as f64 * bits / 1000.0) as Ps;
             if s.now >= t { Poll::Ready(()) } else { Poll::Pending }
         })
@@ -281,24 +280,24 @@ impl Bus for PhyBus {
 
     async fn sleep_until(&mut self, t: Ps) {
         let sh = self.sh.clone();
-        poll_fn(move |_| if sh.borrow().now >= t { Poll::Ready(()) } else { Poll::Pending }).await
+        poll_fn(move |_| if sh.lock().unwrap().now >= t { Poll::Ready(()) } else { Poll::Pending }).await
     }
 
     async fn drive(&mut self, st: Line) {
-        self.sh.borrow_mut().drive_req = Some(st);
+        self.sh.lock().unwrap().drive_req = Some(st);
         // applied by the PHY at the end of this clock: the next poll sees the effect (speed after the end of reset)
         let sh = self.sh.clone();
-        poll_fn(move |_| if sh.borrow().drive_req.is_none() { Poll::Ready(()) } else { Poll::Pending }).await
+        poll_fn(move |_| if sh.lock().unwrap().drive_req.is_none() { Poll::Ready(()) } else { Poll::Pending }).await
     }
 
     fn line(&self) -> Line {
-        self.sh.borrow().line_now
+        self.sh.lock().unwrap().line_now
     }
 
     async fn line_change(&mut self, t: Ps) -> Option<Line> {
         let sh = self.sh.clone();
         poll_fn(move |_| {
-            let mut s = sh.borrow_mut();
+            let mut s = sh.lock().unwrap();
             if s.line_now != s.line_seen {
                 s.line_seen = s.line_now;
                 return Poll::Ready(Some(s.line_now));
@@ -309,7 +308,7 @@ impl Bus for PhyBus {
     }
 
     async fn set_speed(&mut self, s: Speed) {
-        self.sh.borrow_mut().set_speed_req = Some(s);
+        self.sh.lock().unwrap().set_speed_req = Some(s);
     }
 }
 
@@ -357,7 +356,7 @@ pub struct Phy {
     pub cfg: PhyCfg,
     cyc: u64,
     out: UtmiOut,
-    sh: Rc<RefCell<Shared>>,
+    sh: Arc<Mutex<Shared>>,
     host_drive: Line,
     in_reset: bool,
     dev_chirp: bool,
@@ -382,7 +381,7 @@ fn units_per_clk(speed: Speed, w16: bool) -> i64 {
 }
 
 impl Phy {
-    fn new(cfg: PhyCfg, sh: Rc<RefCell<Shared>>, chk: Checker) -> Phy {
+    fn new(cfg: PhyCfg, sh: Arc<Mutex<Shared>>, chk: Checker) -> Phy {
         Phy {
             cfg,
             cyc: 0,
@@ -432,7 +431,7 @@ impl Phy {
 
     fn set_line_now(&mut self) {
         let l = self.resolved();
-        self.sh.borrow_mut().line_now = l;
+        self.sh.lock().unwrap().line_now = l;
     }
 
     fn plan_for(&self, req: &TxReq, sop: Ps) -> RxPlan {
@@ -549,7 +548,7 @@ impl Phy {
                         self.chk.line(t_now, Line::K, Src::Device);
                         self.set_line_now();
                     } else {
-                        self.sh.borrow_mut().dev_sop = Some(t0);
+                        self.sh.lock().unwrap().dev_sop = Some(t0);
                     }
                 }
                 let chirp_tx = self.tx.as_ref().is_some_and(|t| t.chirp);
@@ -622,7 +621,7 @@ impl Phy {
         }
         self.last_end = self.last_end.max(w.end);
         self.log.push(format!("dev {:?} sop={} end={}", parse(&tx.bytes), sop, w.end));
-        let mut s = self.sh.borrow_mut();
+        let mut s = self.sh.lock().unwrap();
         s.dev_sop = None;
         s.last_activity = s.last_activity.max(w.end);
         s.rx_msgs.push_back(RxMsg { parsed: parse(&tx.bytes), bytes: tx.bytes.clone(), sop, end: w.end, line_error: false });
@@ -633,20 +632,20 @@ impl Phy {
         let w16 = self.w16();
         let t_now = cyc_ps(self.cyc, w16);
         let (req, drive, spd) = {
-            let mut s = self.sh.borrow_mut();
+            let mut s = self.sh.lock().unwrap();
             (s.tx_req.take(), s.drive_req.take(), s.set_speed_req.take())
         };
         if let Some(sp) = spd {
             self.speed = sp;
             self.chk.set_speed(sp);
-            self.sh.borrow_mut().speed = sp;
+            self.sh.lock().unwrap().speed = sp;
         }
         if let Some(st) = drive {
             self.drive(st, t_now);
         }
         if let Some(r) = req {
             let gap = (self.speed.bits_ps(1000) as f64 * r.gap_bits / 1000.0) as Ps;
-            let sop = (self.last_end + gap).max(t_now).max(self.sh.borrow().last_activity + gap.min(1));
+            let sop = (self.last_end + gap).max(t_now);
             let plan = self.plan_for(&r, sop);
             for (t, st) in &plan.edges {
                 self.chk.line(*t, *st, Src::Host);
@@ -654,7 +653,7 @@ impl Phy {
             let end = plan.end;
             self.last_end = end;
             self.log.push(format!("host {} sop={} end={}", r.note, sop, end));
-            let mut s = self.sh.borrow_mut();
+            let mut s = self.sh.lock().unwrap();
             s.tx_end = Some(end);
             s.last_tx_end = end;
             s.last_activity = s.last_activity.max(end);
@@ -674,7 +673,7 @@ impl Phy {
                     self.in_reset = true;
                     self.speed = Speed::Fs;
                     self.chk.set_speed(Speed::Fs);
-                    self.sh.borrow_mut().speed = Speed::Fs;
+                    self.sh.lock().unwrap().speed = Speed::Fs;
                 }
                 self.host_drive = Line::Se0;
                 self.chk.line(t, Line::Se0, Src::Host);
@@ -690,9 +689,9 @@ impl Phy {
                     let sp = if self.last_in.xcvr == 0 && !self.last_in.term { Speed::Hs } else if self.last_in.xcvr == 2 { Speed::Ls } else { Speed::Fs };
                     self.speed = sp;
                     self.chk.set_speed(sp);
-                    self.sh.borrow_mut().speed = sp;
+                    self.sh.lock().unwrap().speed = sp;
                     self.last_end = t;
-                    self.sh.borrow_mut().last_activity = t;
+                    self.sh.lock().unwrap().last_activity = t;
                 }
                 self.host_drive = self.idle_line();
                 let l = self.idle_line();
@@ -708,12 +707,12 @@ impl Phy {
 // -------------------------------------------------------------------------------------------------------------------------------
 
 /// What a host program reports at the end.
-pub type HostProgram = Pin<Box<dyn Future<Output = Result<String, String>>>>;
+pub type HostProgram = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
 /// The PHY + the host running `program`, clocked once per rising CLK edge. This is what the Carcilator foreign module wraps.
 pub struct UtmiBench {
     pub phy: Phy,
-    sh: Rc<RefCell<Shared>>,
+    sh: Arc<Mutex<Shared>>,
     program: Option<HostProgram>,
     /// `Some` once the host program ended: Ok(summary) or Err(failure).
     pub result: Option<Result<String, String>>,
@@ -722,7 +721,7 @@ pub struct UtmiBench {
 impl UtmiBench {
     /// `make` receives the bus port and returns the host program (typically `enumerate`, transfers, checks).
     pub fn new(cfg: PhyCfg, chk_cfg: CheckerCfg, make: impl FnOnce(PhyBus) -> HostProgram) -> UtmiBench {
-        let sh = Rc::new(RefCell::new(Shared {
+        let sh = Arc::new(Mutex::new(Shared {
             now: 0,
             speed: Speed::Fs,
             line_now: Line::J,
@@ -757,8 +756,11 @@ impl UtmiBench {
         let w16 = self.phy.w16();
         let mut o = self.phy.edge(i);
         // the host runs at the time of the next cycle (the edge has happened; `o` is being decided)
-        self.sh.borrow_mut().now = cyc_ps(self.phy.cyc, w16);
-        if let Some(p) = &mut self.program {
+        self.sh.lock().unwrap().now = cyc_ps(self.phy.cyc, w16);
+        // the host program waits while the link is held in reset (its first poll is the first cycle after reset)
+        if !i.reset
+            && let Some(p) = &mut self.program
+        {
             let mut cx = Context::from_waker(Waker::noop());
             if let Poll::Ready(r) = p.as_mut().poll(&mut cx) {
                 self.result = Some(r);
@@ -791,7 +793,7 @@ impl UtmiBench {
     }
 
     pub fn finish(&mut self) {
-        let t = self.sh.borrow().now;
+        let t = self.sh.lock().unwrap().now;
         self.phy.chk.finish(t);
     }
 }

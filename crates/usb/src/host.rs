@@ -392,6 +392,12 @@ impl<B: Bus> Host<B> {
                         self.tog.insert((ep, true), !bit);
                         return Ok(data);
                     }
+                    // a repeated packet is dropped; a device that never advances its toggle ends the transfer with an error
+                    tries += 1;
+                    self.stat_retry += 1;
+                    if tries > self.cfg.retries {
+                        return Err(XferError::Protocol("data toggle never advanced".into()));
+                    }
                 }
                 Resp::Hs(Pid::Nak) => {
                     naks += 1;

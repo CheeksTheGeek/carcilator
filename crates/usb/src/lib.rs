@@ -13,6 +13,7 @@ pub mod checker;
 pub mod crc;
 pub mod desc;
 pub mod device;
+pub mod e2e;
 pub mod host;
 pub mod line;
 pub mod link;

@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //
 // pipe_mac: a minimal PIPE MAC written in SystemVerilog for the PIPE shell's end-to-end test (docs/ref/pipe, Intel PIPE Rev 7.1).
-// One lane, 8-bit data path, PCLK 500 MHz, PCIe mode, original PIPE architecture (8b/10b), PCLK as PHY input or output.
+// One lane, PCLK 500 MHz, PCIe mode, original PIPE architecture (8b/10b), PCLK as PHY input or output. The MAC itself works on one symbol
+// per symbol time; WSYM = 2 or 4 only changes what it tells the PHY (the Width encoding) and aligns the electrical idle ordered set to
+// a word boundary (PIPE 8.19); a width adapter (pipe_width_adapter.sv) packs / unpacks the symbols into 16 / 32-bit words.
 //
 //   * reset, receiver detect, power-up (Rev 7.1 sections 8.2, 8.3.1, 8.7),
 //   * the LTSSM of the PCIe Base Specification as a downstream port: Polling.Active/Configuration, Configuration (link number 0,
@@ -13,7 +15,7 @@
 //
 // TxDataValid cadence: 2.5 GT/s = 1 in 2 PCLKs, 5.0 GT/s = every PCLK (Rev 7.1 Table 3-1 rows 500 MHz x 8 bit).
 // `fault` selects a deliberate PIPE violation for the checker's fault runs (0 = none, see the list at the bottom).
-module pipe_mac #(parameter MAX_RATE = 1)
+module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1)
 (
   input             pclk,
   output reg        reset_n,
@@ -47,7 +49,7 @@ module pipe_mac #(parameter MAX_RATE = 1)
   output reg  [7:0] final_rate,
   output reg        mb_ok
 );
-  assign width = 3'd0;               // 8-bit data path
+  assign width = (WSYM == 1) ? 3'd0 : (WSYM == 2) ? 3'd1 : 3'd2;   // 8 / 16 / 32-bit data path
   assign pclk_rate = 5'd3;           // 500 MHz
   assign rx_termination = 1'b1;
 
@@ -118,6 +120,8 @@ module pipe_mac #(parameter MAX_RATE = 1)
   reg [7:0]  u_id;
   reg        u_link_pad, u_lane_pad, u_speed;
   reg [15:0] tx_lfsr, rx_lfsr;
+  reg [1:0]  sympos;                     // symbols produced since Reset# was released, modulo 4 (the adapter's word position)
+  reg        eios_pend;                  // an electrical idle ordered set waits for a word boundary
   // packets to send
   reg [7:0]  pb [0:31];
   reg [5:0]  pb_len;
@@ -171,6 +175,7 @@ module pipe_mac #(parameter MAX_RATE = 1)
     st = S_RSTA; cnt = 0; waitc = 0; cad = 0; sub = 0; rate_cur = 0; ps_prev = 0;
     s_reset = 0; s_idle = 1; s_detect = 0; s_standby = 1; s_comp = 0; s_valid = 1; s_power = 4'd2; s_rate = 0;
     u_kind = U_NONE; u_idx = 0; u_len = 0; u_id = 0; u_link_pad = 1; u_lane_pad = 1; u_speed = 0;
+    sympos = 0; eios_pend = 0;
     tx_lfsr = 16'hffff; rx_lfsr = 16'hffff; pb_len = 0; pb_tlp = 0; txcrc32 = 0; txcrc16 = 0;
     tcnt1 = 0; tcnt2 = 0; sent_ts = 0; idle_rx = 0; idle_tx = 0; first_rx_ts2 = 0; speed_change = 0; peer_speed = 0; l0_ts1 = 0;
     new_rate = 0; r_prev_com = 0; r_ts_on = 0; r_os_on = 0; r_ts_idx = 0; r_link = 0; r_lane = 0; r_rate = 0; r_id = 0; r_os_left = 0;
@@ -478,7 +483,7 @@ module pipe_mac #(parameter MAX_RATE = 1)
           if (peer_speed && MAX_RATE >= 1 && !rate_cur) speed_change = 1;
           if (tcnt2 >= 8 && sent_ts >= 16) begin
             if (speed_change && MAX_RATE >= 1 && !rate_cur) begin
-              goto_state(S_RSPD); new_rate = 4'd1; u_kind = U_EIOS; u_idx = 0; u_len = 4;
+              goto_state(S_RSPD); new_rate = 4'd1; eios_pend = 1; u_kind = U_IDLE; u_idx = 0; u_len = 0;
             end else goto_state(S_RIDLE);
           end
         end
@@ -487,6 +492,12 @@ module pipe_mac #(parameter MAX_RATE = 1)
       endcase
       sending = ~s_idle;
       if (u_idx >= u_len && sending && st != S_RSPD) pick_unit;
+      // PIPE 8.19: a 16- or 32-bit interface needs COM of the electrical idle ordered set on the low-order lanes: logical idle up to
+      // the next word boundary (all of this is a no-op at 8 bits)
+      if (st == S_RSPD && eios_pend && u_idx >= u_len) begin
+        if ((sympos & (WSYM - 1)) == 0) begin u_kind = U_EIOS; u_idx = 0; u_len = 4; eios_pend = 0; end
+        else begin u_kind = U_IDLE; u_idx = 0; u_len = 1; end
+      end
       // the symbol
       cur_b = 8'h00; cur_k = 1'b0; cur_scr = 1'b0;
       if (u_idx < u_len && (sending || st == S_RSPD)) begin
@@ -527,7 +538,7 @@ module pipe_mac #(parameter MAX_RATE = 1)
           default: ;
         endcase
         u_idx = u_idx + 1;
-        if (u_idx >= u_len && st == S_RSPD) u_kind = U_NONE;
+        if (u_idx >= u_len && st == S_RSPD && !eios_pend) u_kind = U_NONE;
         // transmit scrambler: COM resets, SKP holds, everything else advances
         key = bitrev8(tx_lfsr[15:8]);
         if (cur_scr && !cur_k) cur_b = cur_b ^ key;
@@ -535,6 +546,7 @@ module pipe_mac #(parameter MAX_RATE = 1)
         else if (!(cur_k && cur_b == K_SKP)) tx_lfsr = scr_next(tx_lfsr);
       end
       tx_data <= cur_b; tx_data_k <= cur_k;
+      sympos = s_reset ? sympos + 2'd1 : 2'd0;
       skp_timer = skp_timer + 1;
     end
 

@@ -270,6 +270,9 @@ impl Drop for PipePhyCore {
             let n: usize = self.chk.iter().map(|c| c.violations.len()).sum();
             let compl: u64 = self.chk.iter().map(|c| c.completions).sum();
             eprintln!("pcie-pipe: checker: {n} violation(s), {} X report(s), {compl} PhyStatus completions over {} PCLK edges", self.x_reports, self.edges);
+            // symbols carried per byte position of the data-path word (all lanes): a byte position above 0 that stays 0 never carried one
+            let (p, _) = (&self.phy, ());
+            eprintln!("pcie-pipe: bytes tx_sym={:?} tx_k={:?} rx_sym={:?} rx_k={:?}", p.tx_sym, p.tx_k, p.rx_sym, p.rx_k);
         }
     }
 }

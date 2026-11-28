@@ -62,14 +62,26 @@ the model's), which is not built here (gap list below).
    8.27), the equalization message-bus flows (RxEqEval, LocalFS/LF, GetLocalPresetCoefficients, TxDeemph presets) and rules PIPE-EQ-*/PIPE-BLK-*. The signals
    exist in the structures and the shells (tied), the rules are extracted in `rules.md` with status `extracted`.
 2. SerDes architecture (required for 64/128 GT/s): not modelled.
-3. Not modelled: loopback, beacon, P2 asynchronous mode (P2 is modelled as a one-pulse PhyStatus state), L1 substates and the DeepPM/Restore signals,
+3. Not modelled: the elastic-buffer SKP add / remove knob at 16 / 32 bit (it needs a look-ahead the word delivery does not have; `skp_adjust` is ignored when the data path is wider than 8 bit), loopback, beacon, P2 asynchronous mode (P2 is modelled as a one-pulse PhyStatus state), L1 substates and the DeepPM/Restore signals,
    RxStandby timing of a real PHY, elastic buffer overflow/underflow and drift (the SKP add/remove is a test knob, no clock-offset model), margining,
    multi-lane skew, polarity inversion at the lane (RxPolarity is a register that inverts the received code groups).
-4. The message bus serves lane 0 only; the other lanes' buses read 0 (PIPE has one per lane).
-5. Both MACs (Rust and SystemVerilog) are 8-bit at 500 MHz PCLK. **The 16/32-bit data path of the PHY (`slot()` with w = 2/4, multi-bit
-   RxDataK, COM alignment) has never carried a symbol**: only the shells for those widths are elaborated and run with the MAC side tied. The Rust MAC
-   trains x1, x4 and x8 (8-bit); x16 is shell-only.
-5b. The PHY reads every common control (PowerDown, Rate, Width, reset) from lane 0 only; per-lane differences are not modelled.
+4. (done) Every lane has its own message bus (decoder, sender, register file, RxPolarity). `tests/lanes.rs` writes different values to the
+   same address on four lanes and reads them back per lane.
+5. (done) The 16- and 32-bit data paths carry real traffic. The Rust `RefMac` is width-generic (`MacCfg::with_width`: symbol 0 in the low byte,
+   TxDataK bit i for byte i, the state machine runs per symbol time, a word is W rows, the electrical idle ordered set is aligned to a word
+   boundary as PIPE 8.19 asks) and `tests/widths.rs` links up every width x PCLK x rate (Gen1 / Gen2) x lane count (x1, x4; x8 at 16 / 32 bit):
+   500 MHz at every width, 250 MHz at 16 bit and 125 MHz at 32 bit (the slowest PCLK at which Gen2 strobes every PCLK), with the checker clean
+   on every lane, the memory write / read payloads equal to the 8-bit run's, and symbols and K characters counted on every byte position of the
+   word (`Phy::tx_sym`, `rx_sym`, `tx_k`, `rx_k`). The SystemVerilog MAC stays 8-bit and runs behind `rtl/pipe_ref/pipe_width_adapter.sv` (packs W
+   symbols into a word, splits received words; `tools/pipe/run_widths.sh`: 16-bit, 32-bit with PCLK as input and 32-bit with PCLK as output,
+   Gen1 -> Gen2). x16 is shell-only. What the wide path exposed: the MAC re-anchored its TxDataValid cadence at "now" when a rate change
+   completed, so the first pulses were 2 PCLK apart where Table 3-1 says N = 4 (32 bit, Gen2, 500 MHz): the cadence is now anchored on the
+   last pulse; and a partner electrical idle that arrived in the middle of a word dropped the symbols already queued (the end of an
+   electrical idle ordered set): they are now delivered, padded with logical idle, before RxElecIdle shows.
+5b. (done) PowerDown, receiver detect (TxDetectRx and its RxStatus), TxElecIdle, TxCompliance, RxStandby / RxStandbyStatus, RxPolarity and
+   the PhyStatus pulses of those requests are per lane (Table 10-1); Rate, Width, Reset#, the TxDataValid qualifier and PclkChangeAck
+   (all lanes must acknowledge) are shared and read from lane 0 (a MAC drives them alike on every lane; a per-lane difference is not
+   judged). Per-lane faults of the PHY (`PhyFaults`) apply to every lane. Not modelled: independent per-lane Rate / Width.
 5c. Width/PCLK Rate strapped while Reset# is asserted are the initial configuration (a change afterwards is a request).
 6. Rule coverage: MB-01..06 are proven by unit negatives only (the SystemVerilog MAC does not misuse the message bus); the other 24 are also caught in
    the Carcilator fault matrix.

@@ -3,7 +3,8 @@
 # (rtl/pipe_ref/pipe_mac.sv) and the testbench, with crates/pcie-pipe-carc as the foreign module.
 # Usage: tools/pipe/build.sh <out dir> <max rate 0|1> <pclk mode in|out> [extra carcilator args...]
 # Run:   <out dir>/obj/Vtb [+PIPE_MAC_FAULT=<n>] [+PIPE_PHY_FAULT=<name>] [+PIPE_SKP_ADJUST=<-1|1>]
-# Env: CARC (carcilator binary), CARC_SRC (the Carcilator source tree it was built from: its crates/carcilator-rt is the runtime the
+# Env: PIPE_WIDTH (PHY data path 8|16|32, default 8: at 16 / 32 bits rtl/pipe_ref/pipe_width_adapter.sv packs the 8-bit MAC's symbols into words),
+#      CARC (carcilator binary), CARC_SRC (the Carcilator source tree it was built from: its crates/carcilator-rt is the runtime the
 #      generated model links, and pcie-pipe-carc must name the same one), CPUS, PIPE_TARGET_ROOT, TMPDIR.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -15,8 +16,8 @@ CPUS=${CPUS:-2-3}
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie-pipe-carc/Cargo.toml.in" > "$HERE/crates/pcie-pipe-carc/Cargo.toml"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-python3 -I "$HERE/tools/pipe/gen_shell.py" --lanes 1 --width 8 --pclk-mode "$MODE" --max-rate "$MAXR" "$OUT/pipe_phy.sv"
-DEFS="+define+MAXR=$MAXR"
+python3 -I "$HERE/tools/pipe/gen_shell.py" --lanes 1 --width "${PIPE_WIDTH:-8}" --pclk-mode "$MODE" --max-rate "$MAXR" "$OUT/pipe_phy.sv"
+DEFS="+define+MAXR=$MAXR +define+WIDTH=${PIPE_WIDTH:-8}"
 [ "$MODE" = out ] && DEFS="$DEFS +define+PCLK_OUT"
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${PIPE_TARGET_ROOT:-/mnt/bulk/carc-target/pipe-e2e}/$(basename "$OUT")}
@@ -25,5 +26,5 @@ mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb $DEFS "$@" \
-  "$OUT/pipe_phy.sv" "$HERE/rtl/pipe_ref/pipe_mac.sv" "$HERE/rtl/pipe_ref/tb.sv" \
+  "$OUT/pipe_phy.sv" "$HERE/rtl/pipe_ref/pipe_width_adapter.sv" "$HERE/rtl/pipe_ref/pipe_mac.sv" "$HERE/rtl/pipe_ref/tb.sv" \
   --rust-dep pcie-pipe-carc="$HERE/crates/pcie-pipe-carc"

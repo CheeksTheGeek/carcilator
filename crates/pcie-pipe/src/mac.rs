@@ -2,8 +2,11 @@
 //! Reference MAC: a PIPE MAC (PCIe base specification LTSSM, 8b/10b rates) that trains a link over PIPE against the pcieVhost
 //! partner, for the PHY's and the checker's self-tests. It is a downstream port (root complex side): it assigns link number 0 and
 //! lane numbers, speed-changes when the partner asks, brings up the data link layer (flow-control initialisation, Ack) and sends
-//! memory requests. One symbol per data-path word (8-bit interface), PCLK 500 MHz: Table 3-1 rows "2.5 GT/s 500 MHz 8 bit 1 in 2"
-//! and "5.0 GT/s 500 MHz 8 bit". Scrambling lives here, as PIPE places it in the MAC (Rev 7.1 Figure 2-1 p.17).
+//! memory requests. The data path is 8, 16 or 32 bits wide (`MacCfg::width`, Width encoding 0 / 1 / 2: one, two or four symbols per
+//! word, symbol 0 in the low byte, TxDataK bit i for byte i); PCLK 500 MHz by default: Table 3-1 rows "2.5 GT/s 500 MHz 8 bit 1 in 2",
+//! "5.0 GT/s 500 MHz 8 bit", and for the wider interfaces 1 in 4 / 1 in 2 (16 bit) and 1 in 8 / 1 in 4 (32 bit); any `pclk_mhz` for which
+//! Table 3-1's N is an integer works. The state machine runs per symbol time (one row of the lane stream); a word is `W` rows.
+//! Scrambling lives here, as PIPE places it in the MAC (Rev 7.1 Figure 2-1 p.17).
 
 use crate::enc::k;
 use crate::mbus::{Dec, Msg};
@@ -59,11 +62,20 @@ pub struct MacCfg {
     pub mem_test: bool,
     /// Exercise the message bus once (write TxDeemph, read it back).
     pub mb_test: bool,
+    /// Width encoding (0: 8 bit, 1: 16 bit, 2: 32 bit data path).
+    pub width: u8,
 }
 
 impl MacCfg {
     pub fn new(lanes: usize, max_rate: u8) -> Self {
-        MacCfg { lanes, pclk_mhz: 500, max_rate, faults: MacFaults::default(), mem_test: true, mb_test: true }
+        MacCfg { lanes, pclk_mhz: 500, max_rate, faults: MacFaults::default(), mem_test: true, mb_test: true, width: 0 }
+    }
+
+    /// The same MAC on a 16-bit (`width` 1) or 32-bit (2) data path at `pclk_mhz`.
+    pub fn with_width(mut self, width: u8, pclk_mhz: u32) -> Self {
+        self.width = width;
+        self.pclk_mhz = pclk_mhz;
+        self
     }
 }
 
@@ -155,7 +167,12 @@ pub struct RefMac {
     rx_scr: Scr,
     rx: Vec<RxLane>,
     cols: VecDeque<Vec<(u8, bool)>>,
-    cur_word: Vec<(u8, bool)>,
+    /// The symbols of the word being built, per lane (`w()` rows), and the position of the next row inside its word.
+    cur_rows: Vec<Vec<(u8, bool)>>,
+    /// PCLK of the last TxDataValid pulse, and a request to re-anchor the strobe cadence after a rate change.
+    last_valid_cycle: u64,
+    reanchor: bool,
+    row_pos: usize,
     // training
     cnt: u32,
     sent_ts: u32,
@@ -172,6 +189,8 @@ pub struct RefMac {
     sub: u8,
     // DLL
     pub dll: DllStats,
+    /// Electrical idle ordered sets (COM, IDL) received on lane 0, whole or at least their first two symbols.
+    pub eios_seen: u32,
     pkt: Option<(bool, Vec<u8>)>,
     fc_sent1: u32,
     fc_sent2: u32,
@@ -218,7 +237,10 @@ impl RefMac {
             rx_scr: Scr { lfsr: 0xffff },
             rx: vec![RxLane::default(); l],
             cols: VecDeque::new(),
-            cur_word: vec![(0, false); l],
+            cur_rows: vec![vec![(0, false); 4]; l],
+            last_valid_cycle: 0,
+            reanchor: false,
+            row_pos: 0,
             cnt: 0,
             sent_ts: 0,
             rx_ts: vec![None; l],
@@ -233,6 +255,7 @@ impl RefMac {
             wait: 0,
             sub: 0,
             dll: DllStats::default(),
+            eios_seen: 0,
             pkt: None,
             fc_sent1: 0,
             fc_sent2: 0,
@@ -284,7 +307,12 @@ impl RefMac {
     }
 
     fn n(&self) -> u32 {
-        n_or_1(self.cfg.pclk_mhz, 0, self.rate)
+        n_or_1(self.cfg.pclk_mhz, self.cfg.width, self.rate)
+    }
+
+    /// Symbols per data-path word.
+    fn w(&self) -> usize {
+        width_bytes(self.cfg.width).unwrap_or(1) as usize
     }
 
     /// Queue a committed message-bus write for the PHY.
@@ -308,7 +336,10 @@ impl RefMac {
         }
         let n = self.n();
         if (n == 1 || p0.rx_data_valid) && p0.rx_valid {
-            self.cols.push_back((0..lanes).map(|l| (phy[l].rx_data as u8, phy[l].rx_data_k & 1 != 0)).collect());
+            // one column per symbol of the word, symbol 0 in the low byte (RxDataK bit i is byte i)
+            for i in 0..self.w() {
+                self.cols.push_back((0..lanes).map(|l| ((phy[l].rx_data >> (8 * i)) as u8, phy[l].rx_data_k >> i & 1 != 0)).collect());
+            }
         }
         let strobe = self.cad % n == 0;
         self.cad = self.cad.wrapping_add(1);
@@ -321,9 +352,12 @@ impl RefMac {
         self.sigs.pclk_change_ack = p0.pclk_change_ok;
         self.sigs.tx_compliance = f.compliance_in_p1 && self.st == St::Quiet && self.cnt == 3;
 
+        self.sigs.width = self.cfg.width;
         self.ctl(phy, ps_edge, strobe);
         if strobe {
-            self.symbol_time();
+            for row in 0..self.w() {
+                self.symbol_time(row);
+            }
         }
         // TxDataValid
         let n = self.n();
@@ -340,11 +374,22 @@ impl RefMac {
         }
         self.prev_idle = self.sigs.tx_elec_idle;
         self.sigs.tx_data_valid = valid;
+        if valid {
+            self.last_valid_cycle = self.cycle;
+        }
+        if std::mem::take(&mut self.reanchor) {
+            // The strobe cadence changed with the rate. TxDataValid is spaced exactly N PCLKs (Table 3-1) from the last pulse of the
+            // old cadence too, so the next strobe is N PCLKs after it (at least the next cycle), not "now".
+            let n = u64::from(self.n());
+            let since = self.cycle + 1 - self.last_valid_cycle;
+            let r = n.saturating_sub(since);
+            self.cad = ((n - r % n) % n) as u32;
+        }
         let mut out = Vec::with_capacity(lanes);
         for l in 0..lanes {
             let mut s = self.sigs;
-            s.tx_data = u32::from(self.cur_word[l].0);
-            s.tx_data_k = u8::from(self.cur_word[l].1);
+            s.tx_data = (0..self.w()).fold(0u32, |a, i| a | u32::from(self.cur_rows[l][i].0) << (8 * i));
+            s.tx_data_k = (0..self.w()).fold(0u8, |a, i| a | u8::from(self.cur_rows[l][i].1) << i);
             out.push(s);
         }
         out
@@ -492,6 +537,7 @@ impl RefMac {
                 if ps_edge || (f.reserved_rate && self.wait > 60) || (f.rate_change_no_wait && self.wait > 60) {
                     self.rate = self.new_rate;
                     self.cad = 0;
+                    self.reanchor = true;
                     self.lg(format!("rate -> {}", self.rate));
                     self.sub = 3;
                     self.wait = 0;
@@ -563,6 +609,9 @@ impl RefMac {
                         rl.os_left = 2;
                         if rl.os == 1 && l == 0 {
                             self.dll.skps += 1;
+                        }
+                        if rl.os == 2 && l == 0 {
+                            self.eios_seen += 1;
                         }
                         continue;
                     }
@@ -767,6 +816,12 @@ impl RefMac {
     }
 
     fn enq_eios(&mut self) {
+        // PIPE 8.19: on a 16- or 32-bit interface the MAC aligns the electrical idle ordered set so that COM is on the low-order lanes
+        // (symbol 0 of a word): pad with logical idle up to the next word boundary
+        let pad = (self.w() - (self.row_pos + self.txq[0].len()) % self.w()) % self.w();
+        for _ in 0..pad {
+            self.enq_idle();
+        }
         for l in 0..self.cfg.lanes {
             let q = &mut self.txq[l];
             q.push_back((k::COM, true, false));
@@ -834,7 +889,7 @@ impl RefMac {
     }
 
     /// One symbol time: receive, run the state transitions, then produce the next transmit word.
-    fn symbol_time(&mut self) {
+    fn symbol_time(&mut self, row: usize) {
         self.rx_columns();
         self.rx_ts_update();
         self.transitions();
@@ -846,8 +901,9 @@ impl RefMac {
         let key = self.tx_scr.key();
         for l in 0..self.cfg.lanes {
             let (b, kk, scr) = self.txq[l].pop_front().unwrap_or((0, false, false));
-            self.cur_word[l] = (if scr && !kk { b ^ key } else { b }, kk);
+            self.cur_rows[l][row] = (if scr && !kk { b ^ key } else { b }, kk);
         }
+        self.row_pos = (self.row_pos + 1) % self.w();
         if sending {
             self.tx_words += 1;
             if raw0.1 && raw0.0 == k::COM {

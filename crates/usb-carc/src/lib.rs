@@ -10,7 +10,8 @@
 //! `term_select`, `suspend_m`, `op_mode[1:0]`, `tx_valid`, `tx_valid_h`, `data_in[15:0]`, `databus16_8`; outputs `data_out[15:0]`,
 //! `rx_valid`, `rx_valid_h`, `rx_active`, `rx_error`, `tx_ready`, `line_state[1:0]`. Parameters: `WIDTH16` (0: 8-bit data path at
 //! 60 MHz, 1: 16-bit at 30 MHz), `HS` (the host runs the chirp handshake), `ADDR`, `SEED`, `EXTRA` (control requests after
-//! enumeration). Plusargs: `+USB_SIZES=1,9,64` (bulk loopback sizes), `+USB_SEED=n`, `+USB_QUIET`.
+//! enumeration). Plusargs: `+USB_SIZES=1,9,64` (bulk loopback sizes), `+USB_SEED=n`, `+USB_QUIET`, `+USB_NOFEAT` (skip the feature phase), `+USB_SUSPEND` (run the
+//! suspend / resume / remote wakeup / reset-from-high-speed phase), `+USB_HFAULT=n` (host defect of that phase: 1 short resume, 2 early access).
 //!
 //! Output lines: `USB VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` and `UTMI VIOLATION [<instance>] ...` per checker
 //! violation (at most 40 printed per checker, all counted); at the end `USB E2E PASS [<instance>] <summary>` or
@@ -80,6 +81,9 @@ impl Foreign for UtmiHost {
             addr: init.param_int("ADDR").unwrap_or(5) as u8,
             seed: init.plusarg("USB_SEED=").and_then(|v| v.parse().ok()).unwrap_or(init.param_int("SEED").unwrap_or(1) as u64),
             extra_control: init.param_int("EXTRA").unwrap_or(1) != 0,
+            features: !init.test_plusarg("USB_NOFEAT"),
+            suspend: init.test_plusarg("USB_SUSPEND"),
+            hfault: init.plusarg("USB_HFAULT=").and_then(|v| v.parse().ok()).unwrap_or(0),
             ..Default::default()
         };
         if let Some(s) = init.plusarg("USB_SIZES=") {
@@ -200,7 +204,11 @@ impl UtmiHost {
         ids.sort_unstable();
         ids.dedup();
         match self.bench.result.clone() {
-            Some(Ok(s)) if np == 0 && nu == 0 => io.print(&format!("USB E2E PASS [{}] {s} cycles={} protocol_violations=0 utmi_violations=0\n", self.name, self.bench.cycles())),
+            Some(Ok(s)) if np == 0 && nu == 0 => {
+                let (rh, rd) = (self.bench.phy.chk.resumes_host, self.bench.phy.chk.resumes_dev);
+                let wi = self.bench.phy.chk.wake_idle_ps.map_or(0, |p| p / 1_000_000);
+                io.print(&format!("USB E2E PASS [{}] {s} resume_k_host={rh} resume_k_dev={rd} wake_idle_us={wi} cycles={} protocol_violations=0 utmi_violations=0\n", self.name, self.bench.cycles()))
+            }
             Some(Ok(s)) => io.print(&format!("USB E2E FAIL [{}]: the host program passed ({s}) but the checkers reported {np} protocol and {nu} UTMI violations\n", self.name)),
             Some(Err(e)) => io.print(&format!("USB E2E FAIL [{}]: {e} (protocol violations {np}, UTMI violations {nu})\n", self.name)),
             None => {}

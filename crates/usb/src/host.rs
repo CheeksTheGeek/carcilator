@@ -42,11 +42,20 @@ pub struct HostCfg {
     pub resp_hs: f64,
     /// Reset length (spec value 10 ms, TDRST).
     pub reset_ps: Ps,
+    /// Host resume signalling (K) length (spec minimum 20 ms, TDRSMDN; shortened only to make USB-L17 fail).
+    pub resume_ps: Ps,
+    /// Time the host leaves the device alone after the end of resume (spec minimum 10 ms, TRSMRCY; shortened only to make USB-L20 fail).
+    pub resume_recovery_ps: Ps,
+    /// How long the host lets the device drive resume K before it takes over (the device drives 1 ms .. 15 ms, TDRSMUP).
+    pub takeover_ps: Ps,
+    /// After a selective suspend the SOFs continue on the frame grid they had before (Phase-locked SOFs ECN, 7.1.7.7 / 10.2.3); false
+    /// restarts the grid at the end of resume (a defect, for the negative run of rule USB-L10).
+    pub sof_lock: bool,
 }
 
 impl Default for HostCfg {
     fn default() -> HostCfg {
-        HostCfg { retries: 3, nak_limit: 400, hs_capable: true, sof: true, gap_fs: 4.0, gap_hs: 100.0, resp_fs: 4.0, resp_hs: 24.0, reset_ps: 10 * MS }
+        HostCfg { retries: 3, nak_limit: 400, hs_capable: true, sof: true, gap_fs: 4.0, gap_hs: 100.0, resp_fs: 4.0, resp_hs: 24.0, reset_ps: 10 * MS, resume_ps: 22 * MS, resume_recovery_ps: 10 * MS + 100 * US, takeover_ps: 2 * MS, sof_lock: true }
     }
 }
 
@@ -75,6 +84,19 @@ pub struct Host<B: Bus> {
     pub stat_nak: u64,
     pub stat_ping: u64,
     pub stat_sof: u64,
+    pub stat_nyet: u64,
+    /// STALL handshakes received on a non-control endpoint.
+    pub stat_stall: u64,
+    /// SET_FEATURE(ENDPOINT_HALT) requests issued.
+    pub stat_halt: u64,
+    pub stat_suspend: u64,
+    pub stat_resume: u64,
+    pub stat_wakeup: u64,
+    /// Bytes written by control OUT data stages.
+    pub stat_ctl_w: u64,
+    pub stat_intr: u64,
+    pub stat_iso_out: u64,
+    pub stat_iso_in: u64,
 }
 
 impl<B: Bus> Host<B> {
@@ -95,6 +117,16 @@ impl<B: Bus> Host<B> {
             stat_nak: 0,
             stat_ping: 0,
             stat_sof: 0,
+            stat_nyet: 0,
+            stat_stall: 0,
+            stat_halt: 0,
+            stat_suspend: 0,
+            stat_resume: 0,
+            stat_wakeup: 0,
+            stat_ctl_w: 0,
+            stat_intr: 0,
+            stat_iso_out: 0,
+            stat_iso_in: 0,
         }
     }
 
@@ -171,6 +203,24 @@ impl<B: Bus> Host<B> {
         self.bus.sleep_until(t0).await;
         self.sof_t0 = Some(t0);
         self.sof_n = 0;
+        self.send_sof().await;
+    }
+
+    /// Restart the SOFs after a selective suspend on the old frame grid: the first SOF at the first grid point after the inter-packet
+    /// gap, with the frame number the grid gives it (the frame counter kept running).
+    async fn resume_sof(&mut self) {
+        let Some(t0) = self.sof_t0 else {
+            self.start_sof().await;
+            return;
+        };
+        if !self.cfg.sof {
+            return;
+        }
+        let per = self.sof_period();
+        let earliest = self.bus.now() + self.speed().bits_ps(self.gap() as u64 + 1);
+        let n = earliest.saturating_sub(t0).div_ceil(per);
+        self.sof_n = n;
+        self.bus.sleep_until(t0 + n * per).await;
         self.send_sof().await;
     }
 
@@ -295,7 +345,7 @@ impl<B: Bus> Host<B> {
         Err(XferError::Timeout)
     }
 
-    async fn ping_until_ack(&mut self, ep: u8) -> Result<(), XferError> {
+    pub async fn ping_until_ack(&mut self, ep: u8) -> Result<(), XferError> {
         let mut naks = 0;
         let mut tries = 0;
         loop {
@@ -309,9 +359,8 @@ impl<B: Bus> Host<B> {
                     if naks > self.cfg.nak_limit {
                         return Err(XferError::Nak);
                     }
-                    // let some bus time pass between polls (a microframe)
-                    let t = self.bus.now() + 125 * US;
-                    self.bus.sleep_until(t).await;
+                    // let some bus time pass between polls (a microframe), keeping the SOFs going
+                    self.run(125 * US).await;
                 }
                 Resp::Hs(Pid::Stall) => return Err(XferError::Stall),
                 _ => {
@@ -347,6 +396,7 @@ impl<B: Bus> Host<B> {
                 }
                 Resp::Hs(Pid::Nyet) => {
                     // accepted, but the next packet needs a PING first (8.5.1)
+                    self.stat_nyet += 1;
                     self.tog.insert((ep, false), !bit);
                     self.tog.insert((ep | 0x40, false), true);
                     return Ok(());
@@ -363,7 +413,10 @@ impl<B: Bus> Host<B> {
                         self.bus.sleep_until(t).await;
                     }
                 }
-                Resp::Hs(Pid::Stall) => return Err(XferError::Stall),
+                Resp::Hs(Pid::Stall) => {
+                    self.stat_stall += u64::from(ep != 0);
+                    return Err(XferError::Stall);
+                }
                 _ => {
                     tries += 1;
                     self.stat_retry += 1;
@@ -408,7 +461,10 @@ impl<B: Bus> Host<B> {
                     let t = self.bus.now() + self.speed().bits_ps(if self.speed() == Speed::Hs { 1000 } else { 200 });
                     self.bus.sleep_until(t).await;
                 }
-                Resp::Hs(Pid::Stall) => return Err(XferError::Stall),
+                Resp::Hs(Pid::Stall) => {
+                    self.stat_stall += u64::from(ep != 0);
+                    return Err(XferError::Stall);
+                }
                 _ => {
                     tries += 1;
                     self.stat_retry += 1;
@@ -442,6 +498,7 @@ impl<B: Bus> Host<B> {
             } else {
                 for c in out.chunks(mps) {
                     self.out_packet(0, c).await?;
+                    self.stat_ctl_w += c.len() as u64;
                 }
             }
         }
@@ -493,7 +550,76 @@ impl<B: Bus> Host<B> {
         if e.ty != EpType::Interrupt {
             return Err(XferError::Protocol("not an interrupt endpoint".into()));
         }
+        self.stat_intr += 1;
         self.in_packet(ep, usize::from(e.max_packet)).await
+    }
+
+    /// Write full-size packets to bulk OUT `ep` until the device stops accepting them (NAK, and at high speed the PING that follows a
+    /// NYET is NAKed): returns the bytes accepted, which hold the pattern `(i as u8) ^ 0x5a`. The NAK limit is lowered meanwhile.
+    pub async fn bulk_fill(&mut self, ep: u8) -> Result<Vec<u8>, XferError> {
+        let mps = self.ep(ep, false).map(|e| usize::from(e.max_packet)).ok_or(XferError::Protocol("no such endpoint".into()))?;
+        let limit = std::mem::replace(&mut self.cfg.nak_limit, 2);
+        let mut sent = Vec::new();
+        let r = loop {
+            let c: Vec<u8> = (0..mps).map(|i| ((sent.len() + i) as u8) ^ 0x5a).collect();
+            match self.out_packet(ep, &c).await {
+                Ok(()) => sent.extend_from_slice(&c),
+                Err(XferError::Nak) => break Ok(()),
+                Err(e) => break Err(e),
+            }
+            if sent.len() > 64 * 1024 {
+                break Err(XferError::Protocol("the device never stops accepting data".into()));
+            }
+        };
+        self.cfg.nak_limit = limit;
+        r.map(|()| sent)
+    }
+
+    /// One bulk IN poll with a low NAK limit: `Err(Nak)` when the endpoint has nothing to send.
+    pub async fn bulk_in_nak(&mut self, ep: u8) -> Result<Vec<u8>, XferError> {
+        let limit = std::mem::replace(&mut self.cfg.nak_limit, 2);
+        let r = self.bulk_in(ep, 1).await;
+        self.cfg.nak_limit = limit;
+        r
+    }
+
+    /// SET_FEATURE(ENDPOINT_HALT) on endpoint address `ep` (bit 7 = IN).
+    pub async fn set_halt(&mut self, ep: u8) -> Result<(), XferError> {
+        self.stat_halt += 1;
+        self.control(Setup::new(0x02, 3, 0, u16::from(ep), 0), &[]).await.map(|_| ())
+    }
+
+    /// CLEAR_FEATURE(ENDPOINT_HALT): the endpoint's data toggle is reset to DATA0 on both sides (9.4.1, 5.8.5).
+    pub async fn clear_halt(&mut self, ep: u8) -> Result<(), XferError> {
+        self.control(Setup::new(0x02, 1, 0, u16::from(ep), 0), &[]).await?;
+        self.tog.remove(&(ep & 0xF, ep & 0x80 != 0));
+        Ok(())
+    }
+
+    /// GET_STATUS of an endpoint (bit 0 = halted).
+    pub async fn endpoint_status(&mut self, ep: u8) -> Result<u16, XferError> {
+        let d = self.control(Setup::new(0x82, 0, 0, u16::from(ep), 2), &[]).await?;
+        if d.len() != 2 {
+            return Err(XferError::Protocol("GET_STATUS length".into()));
+        }
+        Ok(u16::from(d[0]) | (u16::from(d[1]) << 8))
+    }
+
+    /// SET_INTERFACE(0, alt): the data toggles of the interface's endpoints are initialised (9.1.1.5).
+    pub async fn set_interface(&mut self, alt: u8) -> Result<(), XferError> {
+        self.control(Setup::new(0x01, 11, u16::from(alt), 0, 0), &[]).await?;
+        self.tog.retain(|(ep, _), _| *ep & 0x3F == 0);
+        Ok(())
+    }
+
+    /// Write `data` to the device's vendor register file (control OUT data stage, vendor request 0x10).
+    pub async fn vendor_write(&mut self, data: &[u8]) -> Result<(), XferError> {
+        self.control(Setup::new(0x40, 0x10, 0, 0, data.len() as u16), data).await.map(|_| ())
+    }
+
+    /// Read `len` bytes of the vendor register file back (control IN data stage, vendor request 0x11).
+    pub async fn vendor_read(&mut self, len: usize) -> Result<Vec<u8>, XferError> {
+        self.control(Setup::new(0xC0, 0x11, 0, 0, len as u16), &[]).await
     }
 
     /// An isochronous OUT transaction: token and DATA0, no handshake, no retry (8.5.5).
@@ -501,6 +627,7 @@ impl<B: Bus> Host<B> {
         self.token(Pid::Out, ep, self.need_bits(data.len())).await;
         let d = Packet::data(Pid::Data0, data);
         self.send_pkt(&d, self.gap()).await;
+        self.stat_iso_out += 1;
     }
 
     /// An isochronous IN transaction: the data (None if the endpoint did not answer or the packet was corrupted).
@@ -508,9 +635,68 @@ impl<B: Bus> Host<B> {
         let mps = self.ep(ep, true).map(|e| usize::from(e.max_packet)).unwrap_or(64);
         self.token(Pid::In, ep, self.need_bits(mps)).await;
         match self.get_resp().await {
-            Resp::Data { data, .. } => Some(data),
+            Resp::Data { data, .. } => {
+                self.stat_iso_in += 1;
+                Some(data)
+            }
             _ => None,
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // suspend and resume (7.1.7.6, 7.1.7.7)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// Suspend: stop the SOFs and leave the bus idle for `dur` (a device enters the suspended state after 3 ms of idle).
+    pub async fn suspend(&mut self, dur: Ps) {
+        // the frame timer keeps running (Phase-locked SOFs ECN): `sof_t0` stays, the SOFs just stop
+        if !self.cfg.sof_lock {
+            self.sof_t0 = None;
+        }
+        self.stat_suspend += 1;
+        let t = self.bus.now() + dur;
+        self.bus.sleep_until(t).await;
+    }
+
+    /// Host-initiated resume: K for `resume_ps` (>= 20 ms), then the end of resume.
+    pub async fn resume(&mut self) {
+        self.bus.drive(Line::K).await;
+        let t = self.bus.now() + self.cfg.resume_ps;
+        self.bus.sleep_until(t).await;
+        self.end_resume().await;
+    }
+
+    /// The end of resume signalling: a low-speed EOP (SE0 for two low-speed bit times), then idle (a high-speed device returns to
+    /// high speed); the SOFs restart at once and the host leaves the device alone for TRSMRCY.
+    async fn end_resume(&mut self) {
+        self.bus.drive_resume_eop().await;
+        let t = self.bus.now() + Speed::Ls.bits_ps(2);
+        self.bus.sleep_until(t).await;
+        self.bus.drive(Line::Idle).await;
+        self.stat_resume += 1;
+        self.resume_sof().await;
+        let dur = self.cfg.resume_recovery_ps;
+        self.run(dur).await;
+    }
+
+    /// Wait until `deadline` for the device to drive resume K (remote wakeup). When it does, let it drive for `takeover_ps`, then
+    /// drive K itself for `resume_ps` and end the resume. Returns whether the device woke the bus.
+    pub async fn wait_remote_wakeup(&mut self, deadline: Ps) -> bool {
+        loop {
+            match self.bus.line_change(deadline).await {
+                Some(Line::K) => break,
+                Some(_) => continue,
+                None => return false,
+            }
+        }
+        self.stat_wakeup += 1;
+        let t = self.bus.now() + self.cfg.takeover_ps;
+        self.bus.sleep_until(t).await;
+        self.bus.drive(Line::K).await;
+        let t = self.bus.now() + self.cfg.resume_ps;
+        self.bus.sleep_until(t).await;
+        self.end_resume().await;
+        true
     }
 
     /// Enumerate (9.1.2): reset, GET_DESCRIPTOR, SET_ADDRESS, GET_DESCRIPTOR x3, SET_CONFIGURATION.

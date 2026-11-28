@@ -24,7 +24,8 @@ fn cfg(sp: Speed) -> CheckerCfg {
     let iso_in = EpDesc { address: 0x83, ty: EpType::Isochronous, max_packet: 64, interval: 1 };
     let bulk_out = EpDesc { address: 0x01, ty: EpType::Bulk, max_packet: if sp == Speed::Hs { 512 } else { 64 }, interval: 0 };
     let bulk_in = EpDesc { address: 0x81, ..bulk_out };
-    c.eps = vec![iso_out, iso_in, bulk_out, bulk_in];
+    let int_out = EpDesc { address: 0x02, ty: EpType::Interrupt, max_packet: 8, interval: 4 };
+    c.eps = vec![iso_out, iso_in, bulk_out, bulk_in, int_out];
     c
 }
 
@@ -438,4 +439,50 @@ fn a_turnaround_inside_the_timeout_is_late_not_missing() {
     // a response 12 FS bit times after the packet (limit 7.5, timeout 16..18): USB-L8, and neither X1 nor L21
     let w = scenario(Rule::IpdResponse, true);
     assert_eq!(rules_of(&w), vec![Rule::IpdResponse]);
+}
+
+#[test]
+fn nyet_belongs_to_high_speed_bulk_and_control_endpoints_only() {
+    // 8.5.1, 8.5.2: NYET after OUT data on a bulk or control endpoint; 8.5.4: an interrupt endpoint answers ACK / NAK / STALL
+    for (ep, want) in [(1u8, vec![]), (0, vec![]), (2, vec![Rule::HandshakeKind])] {
+        let mut t = T::new(Speed::Hs);
+        if ep == 0 {
+            t.setup(Setup::new(0x40, 0x10, 0, 0, 4), Pid::Data0, Pid::Ack);
+        }
+        t.out(ep, if ep == 0 { Pid::Data1 } else { Pid::Data0 }, &[1, 2, 3, 4], Some(Pid::Nyet));
+        let w = t.finish();
+        assert_eq!(w.chk.rules(), want, "endpoint {ep}: {}", fmt(w.chk.violations()));
+    }
+}
+
+/// Each field of Tables 9-10, 9-13 and 9-14 that the descriptor rules look at, broken one at a time in the 83-byte configuration
+/// descriptor of the full-speed function (configuration 0..9, interface alt 0 9..18, endpoints 18..39, interface alt 1 39..48,
+/// endpoints 48..83; interrupt endpoint 2 at 32, isochronous OUT 3 at 69).
+#[test]
+fn descriptor_field_defects_are_d2_or_d3() {
+    let good = usb::device::Device::new(Descriptors::bulk_loopback(64, false), false).desc.configuration();
+    assert_eq!(good.len(), 83);
+    let run = |tweak: &dyn Fn(&mut Vec<u8>)| {
+        let mut c = good.clone();
+        tweak(&mut c);
+        let mut t = T::new(Speed::Fs);
+        t.ctl_read(Setup::get_descriptor(dtype::CONFIGURATION, 0, 255), &c, 8);
+        t.finish().chk.rules()
+    };
+    assert_eq!(run(&|_| {}), vec![], "the unmodified descriptor is clean");
+    type Tweak = Box<dyn Fn(&mut Vec<u8>)>;
+    let cases: [(&str, Rule, Tweak); 9] = [
+        ("bmAttributes D7 clear", Rule::ConfigTotalLength, Box::new(|c| c[7] = 0x20)),
+        ("bmAttributes D0 set", Rule::ConfigTotalLength, Box::new(|c| c[7] = 0x81)),
+        ("interrupt endpoint with bmAttributes bit 2", Rule::EndpointDescriptor, Box::new(|c| c[35] |= 0x04)),
+        ("bmAttributes bit 6", Rule::EndpointDescriptor, Box::new(|c| c[35] |= 0x40)),
+        ("full-speed interrupt bInterval 0", Rule::EndpointDescriptor, Box::new(|c| c[38] = 0)),
+        ("isochronous bInterval 17", Rule::EndpointDescriptor, Box::new(|c| c[75] = 17)),
+        ("wMaxPacketSize bits 12..11 at full speed", Rule::EndpointDescriptor, Box::new(|c| c[37] |= 0x08)),
+        ("wMaxPacketSize bits 15..13", Rule::EndpointDescriptor, Box::new(|c| c[37] |= 0x20)),
+        ("isochronous endpoints with a payload in the default alternate setting", Rule::EndpointDescriptor, Box::new(|c| c[42] = 0)),
+    ];
+    for (what, want, tweak) in cases {
+        assert_eq!(run(&*tweak), vec![want], "{what}");
+    }
 }

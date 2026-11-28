@@ -3,7 +3,8 @@
 // E2E-USB testbench: the UTMI PHY + USB host (usb_utmi_host, a Carcilator foreign module of crates/usb-carc) <-> the RTL device
 // controller over UTMI (usb_dev_utmi.sv). The host enumerates the device and runs bulk loopback traffic; the USB 2.0 protocol checker
 // (line, packet, transaction, descriptor rules) and the UTMI interface checker run on the bus and the pins.
-//   +FAULT=n         RTL fault (see usb_dev_utmi.sv): 1 bad CRC16, 2 stuck toggle, 3 no handshake, 4 bad PID check bits, 5 late handshake, 6 DataIn not held while TXReady is low
+//   +FAULT=n         RTL fault (see usb_dev_utmi.sv): 1 bad CRC16, 2 stuck toggle, 3 no handshake, 4 bad PID check bits, 5 late handshake, 6 DataIn not held while TXReady is low,
+//                    7 wake-up K too short (L18), 8 wake-up after 4 ms of idle (L19)
 //   +USB_SIZES=a,b   bulk loopback sizes   +USB_SEED=n   +USB_QUIET
 // Output: "USB E2E PASS" or "USB E2E FAIL ..." (printed by the foreign module, which then calls $finish), "USB RULES" (the set of
 // violated rule IDs), and a watchdog failure if nothing ends the run.
@@ -12,7 +13,7 @@
 module tb;
   parameter int WIDTH16 = 0;   // 0: 8-bit UTMI at 60 MHz, 1: 16-bit at 30 MHz
   parameter int HS = 0;        // 1: high-speed capable host and device (chirp handshake)
-  parameter longint WATCH_US = 200000;
+  parameter longint WATCH_US = 800000;
   localparam int HALF = WIDTH16 ? 16667 : 8333;
 
   logic clk = 1'b0;

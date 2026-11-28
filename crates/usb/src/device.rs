@@ -3,7 +3,7 @@
 //! (OUT 1 / IN 1 share a FIFO, "mass-storage-like"), an interrupt IN endpoint (2) and an isochronous loopback (OUT 3 / IN 3).
 //! Configurable descriptors; optional faults for the negative tests.
 
-use crate::desc::{Descriptors, EpType, Setup, dtype, req};
+use crate::desc::{Descriptors, EpDesc, EpType, Setup, dtype, req};
 use crate::line::Speed;
 use crate::pkt::{Fault, Packet, Parsed, Pid};
 use std::collections::VecDeque;
@@ -39,7 +39,9 @@ pub struct Reply {
 
 #[derive(Clone, Debug, Default)]
 struct Ep {
+    /// ENDPOINT_HALT of the OUT direction (and of endpoint 0); `halt_in` is the IN direction (the address bit 7 selects, 9.4.5).
     halt: bool,
+    halt_in: bool,
     /// Expected PID bit of the next OUT data.
     rx_toggle: bool,
     /// PID bit of the next IN data.
@@ -55,6 +57,8 @@ struct Control {
     data: Vec<u8>,
     sent: usize,
     out_len: usize,
+    /// Data received in an OUT data stage.
+    out_data: Vec<u8>,
     stage: Stage,
     stall: bool,
 }
@@ -92,6 +96,14 @@ pub struct Device {
     tok: Tok,
     last_in_ep: Option<u8>,
     pending_addr: Option<u8>,
+    /// Alternate setting of the interface (1 carries the isochronous endpoints).
+    pub alt: u8,
+    /// DEVICE_REMOTE_WAKEUP feature (9.4.1, 9.4.5).
+    pub remote_wakeup: bool,
+    /// Vendor request 0x13: the device may request remote wakeup once suspended (a test hook of the UTMI link models).
+    pub wake_armed: bool,
+    /// The vendor register file of the control write test (OUT request 0x10 writes it, IN request 0x11 reads it back).
+    pub vendor: Vec<u8>,
     /// Statistics.
     pub stat_out_bytes: u64,
     pub stat_in_bytes: u64,
@@ -102,10 +114,10 @@ impl Device {
         desc.max_packet0 = if hs_capable { 64 } else { desc.max_packet0.max(8) };
         // the interrupt and isochronous endpoints of the function
         let mps = desc.endpoints.first().map(|e| e.max_packet).unwrap_or(64);
-        use crate::desc::EpDesc;
         desc.endpoints.push(EpDesc { address: 0x82, ty: EpType::Interrupt, max_packet: 8, interval: 4 });
-        desc.endpoints.push(EpDesc { address: 0x03, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 });
-        desc.endpoints.push(EpDesc { address: 0x83, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 });
+        // isochronous endpoints with a payload are not part of the default interface setting (5.6.3): alternate setting 1
+        desc.alt1.push(EpDesc { address: 0x03, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 });
+        desc.alt1.push(EpDesc { address: 0x83, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 });
         Device {
             desc,
             speed: Speed::Fs,
@@ -122,6 +134,10 @@ impl Device {
             tok: Tok::None,
             last_in_ep: None,
             pending_addr: None,
+            alt: 0,
+            remote_wakeup: false,
+            wake_armed: false,
+            vendor: Vec::new(),
             stat_out_bytes: 0,
             stat_in_bytes: 0,
         }
@@ -142,18 +158,20 @@ impl Device {
         self.tok = Tok::None;
         self.last_in_ep = None;
         self.pending_addr = None;
+        self.alt = 0;
+        self.remote_wakeup = false;
+        self.wake_armed = false;
+    }
+
+    fn ep_desc(&self, ep: u8, in_dir: bool) -> Option<EpDesc> {
+        self.desc.endpoints.iter().chain(&self.desc.alt1).copied().find(|e| e.number() == ep && e.is_in() == in_dir)
     }
 
     fn mps(&self, ep: u8, in_dir: bool) -> usize {
         if ep == 0 {
             return usize::from(self.desc.max_packet0);
         }
-        self.desc
-            .endpoints
-            .iter()
-            .find(|e| e.number() == ep && e.is_in() == in_dir)
-            .map(|e| usize::from(e.max_packet))
-            .unwrap_or(64)
+        self.ep_desc(ep, in_dir).map(|e| usize::from(e.max_packet)).unwrap_or(64)
     }
 
     fn delay(&self) -> f64 {
@@ -247,7 +265,7 @@ impl Device {
         // SETUP re-initialises the control endpoint (8.6.1)
         self.eps[0] = Ep { rx_toggle: true, tx_toggle: true, ..Default::default() };
         self.last_in_ep = None;
-        let mut c = Control { setup: s, data: Vec::new(), sent: 0, out_len: 0, stage: Stage::Data, stall: false };
+        let mut c = Control { setup: s, data: Vec::new(), sent: 0, out_len: 0, out_data: Vec::new(), stage: Stage::Data, stall: false };
         self.control_request(&mut c);
         if s.w_length == 0 || (!s.dir_in() && !c.stall) {
             c.stage = if s.w_length == 0 { Stage::Status } else { Stage::Data };
@@ -261,8 +279,20 @@ impl Device {
 
     fn control_request(&mut self, c: &mut Control) {
         let s = c.setup;
-        let std = s.kind() == 0;
-        if !std {
+        if s.kind() == 2 && s.recipient() == 0 {
+            // the vendor requests of the control write test: 0x10 OUT stores the data stage, 0x11 IN returns it
+            match (s.b_request, s.dir_in()) {
+                (0x10, false) => {}
+                (0x13, false) => self.wake_armed = s.w_value & 1 != 0,
+                (0x11, true) => {
+                    c.data = self.vendor.clone();
+                    c.data.truncate(usize::from(s.w_length));
+                }
+                _ => c.stall = true,
+            }
+            return;
+        }
+        if s.kind() != 0 {
             c.stall = true;
             return;
         }
@@ -309,29 +339,54 @@ impl Device {
                     c.stall = true;
                 } else {
                     self.config = v;
+                    self.alt = 0;
                     for e in self.eps.iter_mut().skip(1) {
                         *e = Ep::default();
                     }
                 }
             }
             (req::GET_CONFIGURATION, 0) if s.dir_in() => c.data = vec![self.config],
-            (req::GET_STATUS, _) if s.dir_in() => {
-                c.data = vec![0, 0];
+            (req::GET_STATUS, r) if s.dir_in() => {
+                // 9.4.5: device: D1 remote wakeup; endpoint: D0 halt
+                let b0 = match r {
+                    0 => u8::from(self.remote_wakeup) << 1,
+                    2 => u8::from(self.eps.get((s.w_index & 0xF) as usize).is_some_and(|e| if s.w_index & 0x80 != 0 { e.halt_in } else { e.halt })),
+                    _ => 0,
+                };
+                c.data = vec![b0, 0];
                 c.data.truncate(usize::from(s.w_length));
             }
-            (req::GET_INTERFACE, 1) if s.dir_in() => c.data = vec![0],
-            (req::SET_INTERFACE, 1) => {}
-            (req::CLEAR_FEATURE, 2) | (req::SET_FEATURE, 2) if s.w_value == 0 => {
-                let ep = (s.w_index & 0xF) as usize;
-                if ep < 4 {
-                    self.eps[ep].halt = s.b_request == req::SET_FEATURE;
-                    if s.b_request == req::CLEAR_FEATURE {
-                        self.eps[ep].rx_toggle = false;
-                        self.eps[ep].tx_toggle = false;
+            (req::GET_INTERFACE, 1) if s.dir_in() => c.data = vec![self.alt],
+            (req::SET_INTERFACE, 1) => {
+                // 9.4.10: alternate setting 0 or 1; the data toggle of the interface's endpoints is initialised (9.1.1.5)
+                if s.w_value > 1 || (s.w_value == 1 && self.desc.alt1.is_empty()) {
+                    c.stall = true;
+                } else {
+                    self.alt = s.w_value as u8;
+                    for e in self.eps.iter_mut().skip(1) {
+                        *e = Ep::default();
                     }
                 }
             }
-            (req::CLEAR_FEATURE, _) | (req::SET_FEATURE, _) => {}
+            (req::CLEAR_FEATURE, 0) | (req::SET_FEATURE, 0) if s.w_value == 1 => self.remote_wakeup = s.b_request == req::SET_FEATURE,
+            (req::CLEAR_FEATURE, 2) | (req::SET_FEATURE, 2) if s.w_value == 0 => {
+                let ep = (s.w_index & 0xF) as usize;
+                if ep < 4 {
+                    let set = s.b_request == req::SET_FEATURE;
+                    if s.w_index & 0x80 != 0 {
+                        self.eps[ep].halt_in = set;
+                        if !set {
+                            self.eps[ep].tx_toggle = false;
+                        }
+                    } else {
+                        self.eps[ep].halt = set;
+                        if !set {
+                            self.eps[ep].rx_toggle = false;
+                        }
+                    }
+                }
+            }
+            (req::CLEAR_FEATURE, _) | (req::SET_FEATURE, _) => c.stall = true,
             _ => c.stall = true,
         }
     }
@@ -349,8 +404,12 @@ impl Device {
                 self.eps[0].rx_toggle = !self.eps[0].rx_toggle;
                 if c.stage == Stage::Data && !c.setup.dir_in() {
                     c.out_len += data.len();
+                    c.out_data.extend_from_slice(data);
                     if c.out_len >= usize::from(c.setup.w_length) || data.len() < self.mps(0, false) {
                         c.stage = Stage::Status;
+                        if c.setup.kind() == 2 && c.setup.b_request == 0x10 {
+                            self.vendor = c.out_data.clone();
+                        }
                     }
                 } else {
                     // status stage of a read (zero-length OUT)
@@ -361,8 +420,9 @@ impl Device {
             self.ctl = Some(c);
             return r;
         }
-        match self.desc.endpoints.iter().find(|e| e.number() == ep && !e.is_in()).map(|e| e.ty) {
+        match self.ep_desc(ep, false).map(|e| e.ty) {
             None => None,
+            Some(EpType::Isochronous) if self.alt != 1 => None,
             Some(EpType::Isochronous) => {
                 self.iso_buf = data.to_vec();
                 None
@@ -411,9 +471,12 @@ impl Device {
             self.ctl = Some(c);
             return r;
         }
-        let ty = self.desc.endpoints.iter().find(|e| e.number() == ep && e.is_in())?.ty;
+        let ty = self.ep_desc(ep, true)?.ty;
+        if ty == EpType::Isochronous && self.alt != 1 {
+            return None;
+        }
         let mps = self.mps(ep, true);
-        if self.eps[epu].halt {
+        if self.eps[epu].halt_in {
             return self.reply(Packet::Handshake(Pid::Stall));
         }
         match (ep, ty) {

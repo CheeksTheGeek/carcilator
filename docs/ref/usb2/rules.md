@@ -32,11 +32,11 @@ Every row has a negative test (`tests/negatives.rs`) that must report exactly th
 | USB-X6 | IsoPid | USB 2.0 8.5.5 note | a full-speed isochronous data packet is DATA0 (a single-transaction high-speed isochronous endpoint also sends DATA0 only) |
 | USB-X7 | SetupData | USB 2.0 8.5.3, 8.6.1, 9.3 | the data phase of a SETUP transaction is a DATA0 packet with exactly eight data bytes |
 | USB-X8 | SetupHandshake | USB 2.0 8.4.6.4 | a function answers the data of a SETUP transaction with ACK only (never NAK or STALL) |
-| USB-X9 | HandshakeKind | USB 2.0 8.4.5, 8.4.6, Tables 8-4 to 8-6, 8.5.1 | the handshake is one the sender may return in that phase: function after OUT data ACK, NAK, STALL (NYET at high speed); after PING ACK, NAK, STALL; after IN token data, NAK, STALL; host after IN data ACK only |
+| USB-X9 | HandshakeKind | USB 2.0 8.4.5, 8.4.6, Tables 8-4 to 8-6, 8.5.1, 8.5.2, 8.5.4 | the handshake is one the sender may return in that phase: function after OUT data ACK, NAK, STALL, and NYET only at high speed on a bulk or control endpoint (not an interrupt endpoint); after PING ACK, NAK, STALL (PING and NYET exist at high speed only); after IN token data, NAK, STALL; host after IN data ACK only |
 | USB-X10 | StatusStage | USB 2.0 8.5.3, Table 8-7 | the status stage of a control transfer is a zero-length DATA1 packet in the direction opposite to the data stage (device to host when there is no data stage) |
 | USB-D1 | DeviceDescriptor | USB 2.0 9.6.1, Table 9-8 | a device descriptor is 18 bytes long with bDescriptorType 1 and bMaxPacketSize0 of 8, 16, 32 or 64 (64 at high speed) |
-| USB-D2 | ConfigTotalLength | USB 2.0 9.6.3, Table 9-10 | a configuration descriptor has bLength 9, bDescriptorType 2 and a wTotalLength equal to the length of the descriptor set the device returns |
-| USB-D3 | EndpointDescriptor | USB 2.0 9.6.6, Table 9-13 | an endpoint descriptor has bLength 7, bDescriptorType 5, bEndpointAddress with bits 6..4 zero and a bmAttributes transfer type |
+| USB-D2 | ConfigTotalLength | USB 2.0 9.6.3, Table 9-10 | a configuration descriptor has bLength 9, bDescriptorType 2, bmAttributes with D7 set and D4..0 clear, and a wTotalLength equal to the length of the descriptor set the device returns |
+| USB-D3 | EndpointDescriptor | USB 2.0 9.6.6, Tables 9-13 and 9-14, 5.6.3 | an endpoint descriptor has bLength 7, bDescriptorType 5, bEndpointAddress with bits 6..4 zero, bmAttributes with bits 7..6 zero (bits 5..2 zero unless isochronous; usage type 11 reserved), wMaxPacketSize with bits 15..13 zero and bits 12..11 (additional transactions, Table 9-14) only on a high-speed isochronous or interrupt endpoint, bInterval 1..16 for isochronous and high-speed interrupt endpoints and 1..255 for full-/low-speed interrupt endpoints, and no isochronous endpoint with a non-zero wMaxPacketSize in alternate setting 0 (5.6.3) |
 | USB-D4 | GetDescriptorLength | USB 2.0 9.4.3 | the data returned to a GET_DESCRIPTOR request is the descriptor truncated to wLength bytes (never longer than wLength) |
 | USB-D5 | SetAddressStatus | USB 2.0 9.4.6 | a SET_ADDRESS request has wValue (the device address) of at most 127, wIndex 0 and wLength 0 (no data stage) |
 | USB-L1 | Sync | USB 2.0 7.1.10 | a packet starts with the SYNC pattern: KJKJKJKK (low- and full-speed) or fifteen KJ pairs and KK (high-speed, 32 symbols as sent by the source) |
@@ -48,7 +48,7 @@ Every row has a negative test (`tests/negatives.rs`) that must report exactly th
 | USB-L7 | IpdMin | USB 2.0 7.1.18.1, 7.1.18.2 | inter-packet delay at least 2 bit times (low-/full-speed, from the EOP J to the next SYNC) or 8 bit times (high-speed) between packets |
 | USB-L8 | IpdResponse | USB 2.0 7.1.18.1, 7.1.18.2 | a response (function or host) starts within 6.5 bit times (full-/low-speed function), 7.5 bit times (host) or 192 bit times (high-speed) after the packet it answers |
 | USB-L9 | IpdHostPair | USB 2.0 7.1.18.2 (THSIPDSD) | a high-speed host sending two packets in a row leaves at least 88 bit times between them |
-| USB-L10 | SofInterval | USB 2.0 7.1.12 | SOF packets are 1.000 ms +- 500 ns (full-speed) or 125.0 us +- 62.5 ns (high-speed) apart, measured SYNC start to SYNC start |
+| USB-L10 | SofInterval | USB 2.0 7.1.12; Phase-locked SOFs ECN (7.1.7.7, 10.2.3) | SOF packets are 1.000 ms +- 500 ns (full-speed) or 125.0 us +- 62.5 ns (high-speed) apart, measured SYNC start to SYNC start; after a selective suspend the SOFs resume on the same frame grid (the gap is a whole number of intervals, each allowed its +- tolerance) |
 | USB-L11 | ResetLength | USB 2.0 7.1.7.5 (TDRST) | reset signalling (SE0) lasts at least 10 ms |
 | USB-L12 | DeviceChirp | USB 2.0 7.1.7.5 step 4 (TUCH, TUCHEND) | the device chirp K lasts at least 1.0 ms and ends at most 7.0 ms after the start of reset |
 | USB-L13 | HostChirpWidth | USB 2.0 7.1.7.5 step 6 (TDCHBIT) | each host chirp K and J lasts 40 to 60 us, with no idle state between them |
@@ -56,7 +56,7 @@ Every row has a negative test (`tests/negatives.rs`) that must report exactly th
 | USB-L15 | HostChirpEnd | USB 2.0 7.1.7.5 step 6 (TDCHSE0) | the host chirp sequence ends 100 to 500 us before the end of reset |
 | USB-L16 | ResetRecovery | USB 2.0 7.1.7.5 (TRSTRCY), 9.2.6.2 | the host does not address the device (non-SOF packet) until 10 ms after the end of reset |
 | USB-L17 | ResumeHost | USB 2.0 7.1.7.7 (TDRSMDN) | host resume signalling (K) lasts at least 20 ms |
-| USB-L18 | ResumeDevice | USB 2.0 7.1.7.7 (TDRSMUP) | device remote-wakeup resume signalling lasts 1 to 15 ms |
+| USB-L18 | ResumeDevice | USB 2.0 7.1.7.7 (TDRSMUP) | device remote-wakeup resume signalling (K) lasts 1 to 15 ms, until the host takes over or it ends |
 | USB-L19 | WakeIdle | USB 2.0 7.1.7.7 (TWTRSM) | a device generates remote-wakeup resume only after the bus has been idle for 5 ms |
 | USB-L20 | ResumeRecovery | USB 2.0 7.1.7.7 (TRSMRCY), 9.2.6.2 | the host does not address the device until 10 ms after the end of resume signalling |
 | USB-L21 | HostGaveUp | USB 2.0 7.1.19.1, 7.1.19.2, 8.7.2 | after a packet that expects a response the host waits at least 18 bit times (full-/low-speed) or 736 bit times (high-speed) before it sends anything else |

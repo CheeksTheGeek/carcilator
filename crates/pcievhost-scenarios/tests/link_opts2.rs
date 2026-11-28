@@ -304,9 +304,8 @@ fn run_raw(c: &Cfg) -> Result<Result2, String> {
     let w = c.wire_rev as usize;
     let cross = |o: &PinsOut| {
         let mut l = o.link_out;
-        for i in 0..w {
-            l[i] = o.link_out[w - 1 - i];
-        }
+        l[..w].copy_from_slice(&o.link_out[..w]);
+        l[..w].reverse();
         l
     };
     let mut pins = [Pins::default(), Pins::default()];
@@ -317,7 +316,7 @@ fn run_raw(c: &Cfg) -> Result<Result2, String> {
         let out1 = n[1].clock(PinsIn { link_in: cross(&out0), elec_idle_in: out0.elec_idle_out & 1, rx_detect: 0, not_reset });
         last = [out0, out1];
         for k in 0..2 {
-            let up = logs[k].borrow().snaps.len() > 0;
+            let up = !logs[k].borrow().snaps.is_empty();
             let mask = if c.widths[k] >= 16 { 0xffffu16 } else { (1u16 << c.widths[k]) - 1 };
             if up && last[k].elec_idle_out & mask == mask {
                 run[k] += 1;

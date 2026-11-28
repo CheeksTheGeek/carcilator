@@ -57,11 +57,13 @@ pub struct MacCfg {
     pub faults: MacFaults,
     /// Send a memory write and a memory read once the data link is up.
     pub mem_test: bool,
+    /// Exercise the message bus once (write TxDeemph, read it back).
+    pub mb_test: bool,
 }
 
 impl MacCfg {
     pub fn new(lanes: usize, max_rate: u8) -> Self {
-        MacCfg { lanes, pclk_mhz: 500, max_rate, faults: MacFaults::default(), mem_test: true }
+        MacCfg { lanes, pclk_mhz: 500, max_rate, faults: MacFaults::default(), mem_test: true, mb_test: true }
     }
 }
 
@@ -168,8 +170,6 @@ pub struct RefMac {
     peer_speed: bool,
     wait: u32,
     sub: u8,
-    detect_ok: bool,
-    quiet: u32,
     // DLL
     pub dll: DllStats,
     pkt: Option<(bool, Vec<u8>)>,
@@ -194,6 +194,8 @@ pub struct RefMac {
     pub final_rate: u8,
     l0_ts1: bool,
     last_logged: Option<Ts>,
+    mb_state: u8,
+    pub mb_read_back: Option<u8>,
 }
 
 impl RefMac {
@@ -230,8 +232,6 @@ impl RefMac {
             peer_speed: false,
             wait: 0,
             sub: 0,
-            detect_ok: false,
-            quiet: 0,
             dll: DllStats::default(),
             pkt: None,
             fc_sent1: 0,
@@ -254,6 +254,8 @@ impl RefMac {
             final_rate: 0,
             l0_ts1: false,
             last_logged: None,
+            mb_state: 0,
+            mb_read_back: None,
             cfg,
         }
     }
@@ -315,6 +317,7 @@ impl RefMac {
         let f = self.cfg.faults.clone();
 
         self.sigs.m2p = if matches!(self.st, St::ResetAssert | St::ResetWait) { 0 } else { self.mb.next() };
+        self.mb_script();
         self.sigs.tx_compliance = f.compliance_in_p1 && self.st == St::Quiet && self.cnt == 3;
 
         self.ctl(phy, ps_edge, strobe);
@@ -322,6 +325,7 @@ impl RefMac {
             self.symbol_time();
         }
         // TxDataValid
+        let n = self.n();
         let valid = if n == 1 {
             true
         } else if f.bad_cadence && self.cycle % 11 == 0 {
@@ -343,6 +347,31 @@ impl RefMac {
             out.push(s);
         }
         out
+    }
+
+    /// The message-bus exercise: WriteC TxDeemph[5:0], wait for write_ack, Read it back, wait for the completion.
+    fn mb_script(&mut self) {
+        if !self.cfg.mb_test || !matches!(self.st, St::PollActive | St::PollConfig) {
+            return;
+        }
+        match self.mb_state {
+            0 => {
+                self.mb.send(Msg::WriteU { addr: 0x403, data: 0x2a });
+                self.mb.send(Msg::WriteC { addr: 0x402, data: 0x15 });
+                self.mb_state = 1;
+            }
+            1 if self.mb_log.iter().any(|m| *m == Msg::WriteAck) => {
+                self.mb.send(Msg::Read { addr: 0x402 });
+                self.mb_state = 2;
+            }
+            2 => {
+                if let Some(Msg::ReadCpl { data }) = self.mb_log.last().copied() {
+                    self.mb_read_back = Some(data);
+                    self.mb_state = 3;
+                }
+            }
+            _ => {}
+        }
     }
 
     /// PIPE-level control: reset, detect, power, rate change. Signals that qualify with TxDataValid change on strobes only.
@@ -367,7 +396,7 @@ impl RefMac {
             }
             St::Quiet => {
                 self.cnt += 1;
-                if f.idle_low_in_p1 && self.cnt == 2 && strobe {
+                if f.idle_low_in_p1 && self.cnt >= 2 && self.cnt < 8 && strobe {
                     self.sigs.tx_elec_idle = false;
                 }
                 if self.cnt > 40 {
@@ -406,11 +435,7 @@ impl RefMac {
                 if f.power_while_pending && self.cnt == 2 {
                     self.sigs.power_down = pd::P1;
                 }
-                if ps_edge && strobe || (ps_edge && self.sigs.tx_data_valid) {
-                    self.sigs.rx_standby = false;
-                    self.sigs.tx_elec_idle = false;
-                    self.goto(St::PollActive);
-                } else if ps_edge {
+                if ps_edge {
                     self.wait = 1;
                 }
                 if self.wait == 1 && strobe {
@@ -458,7 +483,7 @@ impl RefMac {
                     // fault: a second request before PhyStatus
                     self.sigs.rate = 0;
                 }
-                if f.idle_drop_before_status && self.wait == 2 && strobe {
+                if f.idle_drop_before_status && self.wait >= 2 && strobe {
                     self.sigs.tx_elec_idle = false;
                 }
                 self.wait += 1;
@@ -842,7 +867,6 @@ impl RefMac {
     }
 
     fn transitions(&mut self) {
-        let lanes = self.cfg.lanes;
         let t1_8 = self.all(&self.tcnt1, 8);
         let t2_8 = self.all(&self.tcnt2, 8);
         match self.st {

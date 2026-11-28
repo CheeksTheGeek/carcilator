@@ -33,6 +33,7 @@ pub fn endpoint_to(node: u32, lanes: u32, change_to: Option<i32>) -> Make {
             // Lanenum.Accept on the TS2s of a peer that is already ahead (link_opts.rs CONFIG_TL_LANE_REVERSAL)
             pcie.configure_pcie(pcievhost::link_opts::CONFIG_TL_NEGOTIATE_WIDTH, 1);
             pcie.configure_pcie(pcievhost::link_opts::CONFIG_TL_LANE_REVERSAL, 1);
+            pcie.configure_pcie(CONFIG_ENABLE_SKIPS as i32, 1500);
             loop {
                 pcie.send_os(IDL as i32).await;
                 if interrupt.get() != 0 {

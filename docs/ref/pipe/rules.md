@@ -25,8 +25,8 @@ the code, a rule in the code has no `checked` row, a rule has no negative test, 
 | PIPE-DET-03 | PHY | A receiver detect completes with PhyStatus and RxStatus 011 (present) or 000 (absent) | §8.7 Fig 8-19 p.131 | checked |
 | PIPE-EI-01 | MAC | TxDataValid is 1 in every PCLK in which TxElecIdle changes (it qualifies the sample) | Table 6-5 sheet 2 p.50, §8.19 p.143 | checked |
 | PIPE-DV-01 | MAC | TxDataValid strobes exactly once every N PCLKs (N from PCLK, width, rate: Table 3-1) and is constantly 1 when N=1 | Table 3-1 p.28, §8.27 p.156 | checked |
-| PIPE-DV-02 | PHY | RxDataValid is never asserted while RxValid=0 | Table 6-20 RxDataValid p.73 | checked |
-| PIPE-DV-03 | PHY | RxDataValid strobes at the 1-in-N rate of the mode (constantly 1 when N=1) | Table 3-1 p.28, Table 6-20 p.73 | checked |
+| PIPE-DV-02 | PHY | In modes that use the strobe (N > 1) RxDataValid is never asserted while RxValid=0 | Table 6-20 RxDataValid p.73 | checked |
+| PIPE-DV-03 | PHY | RxDataValid strobes at the 1-in-N rate of the mode while RxValid is high (constantly 1 when N=1 in active P0) | Table 3-1 p.28, Table 6-20 p.73 | checked |
 | PIPE-RX-01 | PHY | RxStatus 001 (SKP added) and 010 (SKP removed) are single-cycle values | §8.14 p.135 | checked |
 | PIPE-RX-02 | PHY | RxValid is not asserted while RxElecIdle is asserted (no symbol lock without a signal) | Table 6-8 RxValid, RxElecIdle p.64 | checked |
 | PIPE-RX-03 | PHY | RxStandbyStatus equals RxStandby once RxStandby has been stable for 8 PCLKs (in P0/P0s) | Table 6-6 p.63 | checked |

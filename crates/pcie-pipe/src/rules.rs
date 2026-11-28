@@ -1,0 +1,951 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The PIPE protocol checker: every rule of `docs/ref/pipe/rules.md` marked `checked`, named by its stable ID and cited to Rev 7.1.
+//! One [`Checker`] watches one lane (message-bus rules only on lane 0). Feed it, every PCLK, the MAC's signals of the cycle and
+//! the PHY's signals visible in the same cycle (the PHY's registered outputs of the previous edge).
+
+use crate::mbus::{self, Dec, Msg};
+use crate::pipe::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Mac,
+    Phy,
+    Both,
+}
+
+pub struct RuleInfo {
+    pub id: &'static str,
+    pub side: Side,
+    pub cite: &'static str,
+    pub text: &'static str,
+}
+
+macro_rules! rules {
+    ($(($id:expr, $side:ident, $cite:expr, $text:expr)),* $(,)?) => {
+        pub const RULES: &[RuleInfo] = &[$(RuleInfo { id: $id, side: Side::$side, cite: $cite, text: $text }),*];
+    };
+}
+
+rules![
+    ("PIPE-RST-01", Mac, "Rev 7.1 8.2 p.116", "reset values: TxDetectRx=0, TxElecIdle=1, TxCompliance=0, P1, 2.5 GT/s"),
+    ("PIPE-RST-02", Mac, "8.2 p.116, Table 6-8", "no operation after Reset# deasserts until PhyStatus deasserts"),
+    ("PIPE-STA-01", Phy, "8.3.1 p.116, 8.4.1 p.126, 8.7 p.130", "PhyStatus completion is a single-PCLK pulse"),
+    ("PIPE-STA-02", Phy, "Table 6-8 p.64", "PhyStatus only as the completion of a request"),
+    ("PIPE-STA-03", Phy, "Table 6-8 p.64, 8.22 Table 8-4", "every request completes within the advertised latency"),
+    ("PIPE-PWR-01", Mac, "8.3.1 p.118", "legal PowerDown transitions"),
+    ("PIPE-PWR-02", Mac, "8.3.1 p.117", "no new request while one waits for PhyStatus"),
+    ("PIPE-PWR-03", Mac, "8.23 Table 8-5 p.153", "TxElecIdle asserted in P0s/P1"),
+    ("PIPE-PWR-04", Mac, "8.23 p.152", "TxCompliance only in P0"),
+    ("PIPE-RATE-01", Mac, "8.4.1 p.126", "rate/width change only in P0/P1 with TxElecIdle=1 (and RxStandby=1 in P0)"),
+    ("PIPE-RATE-02", Mac, "Table 6-5 sheets 9, 11", "defined Rate/Width encodings the PHY supports"),
+    ("PIPE-RATE-03", Mac, "8.4.1 p.126", "TxElecIdle/RxStandby held until the rate change's PhyStatus"),
+    ("PIPE-DET-01", Mac, "8.7 p.130, Table 8-5 p.153", "receiver detect only in P1/P2 with TxElecIdle=1"),
+    ("PIPE-DET-02", Mac, "8.7 p.130", "TxDetectRx held until PhyStatus"),
+    ("PIPE-DET-03", Phy, "8.7 Fig 8-19 p.131", "receiver detect result RxStatus 011 or 000"),
+    ("PIPE-EI-01", Mac, "Table 6-5 sheet 2 p.50, 8.19 p.143", "TxDataValid=1 when TxElecIdle changes"),
+    ("PIPE-DV-01", Mac, "Table 3-1 p.28, 8.27 p.156", "TxDataValid cadence 1 in N"),
+    ("PIPE-DV-02", Phy, "Table 6-20 p.73", "no RxDataValid while RxValid=0"),
+    ("PIPE-DV-03", Phy, "Table 3-1 p.28, Table 6-20 p.73", "RxDataValid cadence 1 in N"),
+    ("PIPE-RX-01", Phy, "8.14 p.135", "RxStatus SKP add/remove are single-cycle"),
+    ("PIPE-RX-02", Phy, "Table 6-8 p.64", "no RxValid during RxElecIdle"),
+    ("PIPE-RX-03", Phy, "Table 6-6 p.63", "RxStandbyStatus follows RxStandby"),
+    ("PIPE-MB-01", Both, "6.1.4.1 Table 6-10, 6.1.4.2 pp.66-68", "idle zero, defined commands"),
+    ("PIPE-MB-02", Both, "8.29.1 p.158", "no write before the write_ack of a write_committed"),
+    ("PIPE-MB-03", Both, "8.29.1 p.158", "reads and writes are not mixed"),
+    ("PIPE-MB-04", Both, "8.29.1 p.158", "one read outstanding per direction"),
+    ("PIPE-MB-05", Both, "6.1.4.1 p.67", "at most 4 write_uncommitted before a write_committed"),
+    ("PIPE-MB-06", Both, "8.29.1 p.158", "bus idle during reset and until PhyStatus deasserts"),
+    ("PIPE-MB-07", Phy, "8.29.1 p.158, Table 6-10", "write_ack / read completion within the bound"),
+    ("PIPE-MB-08", Both, "Table 6-10 p.67", "write_ack / read completion only in answer to a request"),
+];
+
+pub fn rule_index(id: &str) -> usize {
+    RULES.iter().position(|r| r.id == id).unwrap_or_else(|| panic!("unknown PIPE rule {id}"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Violation {
+    pub rule: &'static str,
+    pub cycle: u64,
+    pub lane: usize,
+    pub msg: String,
+}
+
+impl std::fmt::Display for Violation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let r = &RULES[rule_index(self.rule)];
+        write!(f, "PIPE VIOLATION {} lane {} cycle {}: {} [{}; {}]", self.rule, self.lane, self.cycle, self.msg, r.text, r.cite)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CheckCfg {
+    pub pclk_mhz: u32,
+    /// Highest Rate encoding the PHY supports.
+    pub max_rate: u8,
+    /// PIPE-STA-03: PCLKs a request may take.
+    pub status_bound: u64,
+    /// PIPE-MB-07: PCLKs a write_ack / read completion may take.
+    pub mb_bound: u64,
+    pub lane: usize,
+}
+
+impl CheckCfg {
+    pub fn new(pclk_mhz: u32, max_rate: u8, lane: usize) -> Self {
+        CheckCfg { pclk_mhz, max_rate, status_bound: 1024, mb_bound: 256, lane }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pend {
+    Power,
+    Rate,
+    Detect,
+}
+
+/// Message-bus monitor of one direction (`init` = the side that sends this direction's bytes).
+#[derive(Default, Clone)]
+struct Mon {
+    dec: mbus::Decoder,
+    wc_out: Option<u64>,
+    rd_out: Option<u64>,
+    uncommitted: u32,
+}
+
+pub struct Checker {
+    cfg: CheckCfg,
+    pub violations: Vec<Violation>,
+    cycle: u64,
+    latched: Vec<bool>,
+    prev_m: Option<MacSigs>,
+    prev_p: PhySigs,
+    in_reset: bool,
+    await_reset: Option<u64>,
+    pend: Option<(Pend, u64)>,
+    ps_run: u32,
+    last_valid: Option<u64>,
+    last_rxdv: Option<u64>,
+    rx_valid_run: u32,
+    standby_run: u32,
+    prev_status: u8,
+    m2p: Mon,
+    p2m: Mon,
+    /// Count of PhyStatus pulses seen and requests made, for statistics.
+    pub completions: u64,
+}
+
+impl Checker {
+    pub fn new(cfg: CheckCfg) -> Self {
+        Checker {
+            cfg,
+            violations: Vec::new(),
+            cycle: 0,
+            latched: vec![false; RULES.len()],
+            prev_m: None,
+            prev_p: PhySigs::default(),
+            in_reset: true,
+            await_reset: None,
+            pend: None,
+            ps_run: 0,
+            last_valid: None,
+            last_rxdv: None,
+            rx_valid_run: 0,
+            standby_run: 0,
+            prev_status: 0,
+            m2p: Mon::default(),
+            p2m: Mon::default(),
+            completions: 0,
+        }
+    }
+
+    /// Report `rule` when `cond` becomes true (once per episode).
+    fn check(&mut self, rule: &'static str, cond: bool, msg: impl FnOnce() -> String) {
+        let i = rule_index(rule);
+        if cond && !self.latched[i] {
+            self.latched[i] = true;
+            self.violations.push(Violation { rule, cycle: self.cycle, lane: self.cfg.lane, msg: msg() });
+        } else if !cond {
+            self.latched[i] = false;
+        }
+    }
+
+    /// Report `rule` unconditionally (an event, not a level).
+    fn event(&mut self, rule: &'static str, msg: String) {
+        self.violations.push(Violation { rule, cycle: self.cycle, lane: self.cfg.lane, msg });
+    }
+
+    fn n(&self, m: &MacSigs) -> Option<u32> {
+        strobe_n(self.cfg.pclk_mhz, m.width, m.rate)
+    }
+
+    /// One PCLK. `m`: the MAC's signals this cycle; `p`: the PHY's signals visible this cycle.
+    pub fn step(&mut self, m: &MacSigs, p: &PhySigs) {
+        self.cycle += 1;
+        let pm = self.prev_m.unwrap_or(*m);
+        let mut pend_done = false;
+
+        // ---- reset
+        if !m.reset_n {
+            self.in_reset = true;
+            self.await_reset = None;
+            self.pend = None;
+            self.last_valid = None;
+            self.last_rxdv = None;
+            self.m2p = Mon::default();
+            self.p2m = Mon::default();
+            let bad = m.tx_detect_rx || !m.tx_elec_idle || m.tx_compliance || m.power_down != pd::P1 || m.rate != 0;
+            self.check("PIPE-RST-01", bad, || {
+                format!(
+                    "during Reset#: TxDetectRx={} TxElecIdle={} TxCompliance={} PowerDown={} Rate={}",
+                    m.tx_detect_rx as u8, m.tx_elec_idle as u8, m.tx_compliance as u8, m.power_down, m.rate
+                )
+            });
+        } else {
+            self.check("PIPE-RST-01", false, String::new);
+            if self.in_reset {
+                self.in_reset = false;
+                self.await_reset = Some(self.cycle);
+            }
+        }
+
+        // ---- the wait for PhyStatus after reset
+        if let Some(t0) = self.await_reset {
+            let operating = m.tx_detect_rx || !m.tx_elec_idle || m.power_down != pd::P1 || m.rate != 0 || m.width != 0;
+            self.check("PIPE-RST-02", operating && p.phy_status, || "operation requested while PhyStatus is still asserted after Reset#".into());
+            if !p.phy_status {
+                self.await_reset = None;
+            } else if self.cycle - t0 > self.cfg.status_bound {
+                self.event("PIPE-STA-03", format!("PhyStatus still asserted {} PCLK after Reset# deasserted", self.cycle - t0));
+                self.await_reset = None;
+            }
+        }
+        let quiet_phase = self.in_reset || self.await_reset.is_some();
+
+        // ---- PhyStatus pulse shape
+        if p.phy_status {
+            self.ps_run += 1;
+        } else {
+            self.ps_run = 0;
+        }
+        self.check("PIPE-STA-01", self.ps_run >= 2 && !quiet_phase && !self.in_reset_edge(), || "PhyStatus held for more than one PCLK".into());
+
+        // ---- requests
+        if !quiet_phase {
+            let pwr_changed = m.power_down != pm.power_down;
+            let rate_changed = (m.rate, m.width) != (pm.rate, pm.width);
+            let det_rise = m.tx_detect_rx && !pm.tx_detect_rx;
+            if pwr_changed {
+                if self.pend.is_some() {
+                    self.event("PIPE-PWR-02", format!("PowerDown {} -> {} while a request waits for PhyStatus", pm.power_down, m.power_down));
+                }
+                let (o, n) = (pm.power_down, m.power_down);
+                let legal = (o == pd::P0 && matches!(n, pd::P0S | pd::P1 | pd::P2)) || (n == pd::P0 && matches!(o, pd::P0S | pd::P1 | pd::P2)) || o > 3 || n > 3;
+                if !legal {
+                    self.event("PIPE-PWR-01", format!("illegal PowerDown transition {o} -> {n}"));
+                }
+                self.pend = Some((Pend::Power, self.cycle));
+            }
+            if rate_changed {
+                let defined = rate_width_defined(m.rate, m.width) && m.rate <= self.cfg.max_rate;
+                if !defined {
+                    self.event("PIPE-RATE-02", format!("Rate {} / Width {} not supported", m.rate, m.width));
+                }
+                if self.pend.is_some() && !pwr_changed {
+                    self.event("PIPE-PWR-02", "Rate/Width changed while a request waits for PhyStatus".into());
+                }
+                let okp = pm.power_down == pd::P0 || pm.power_down == pd::P1;
+                let ok_state = okp && m.tx_elec_idle && (pm.power_down != pd::P0 || m.rx_standby);
+                if !ok_state {
+                    self.event(
+                        "PIPE-RATE-01",
+                        format!("rate change in power state {} with TxElecIdle={} RxStandby={}", pm.power_down, m.tx_elec_idle as u8, m.rx_standby as u8),
+                    );
+                }
+                self.pend = Some((Pend::Rate, self.cycle));
+                self.last_valid = None;
+            }
+            if det_rise {
+                let legal_detect = (m.power_down == pd::P1 || m.power_down == pd::P2) && m.tx_elec_idle;
+                let loopback = m.power_down == pd::P0 && !m.tx_elec_idle;
+                if !legal_detect && !loopback {
+                    self.event("PIPE-DET-01", format!("TxDetectRx in power state {} with TxElecIdle={}", m.power_down, m.tx_elec_idle as u8));
+                }
+                if legal_detect {
+                    if self.pend.is_some() {
+                        self.event("PIPE-PWR-02", "TxDetectRx asserted while a request waits for PhyStatus".into());
+                    }
+                    self.pend = Some((Pend::Detect, self.cycle));
+                }
+            }
+            // held-until-PhyStatus rules
+            if let Some((kind, _)) = self.pend {
+                if kind == Pend::Detect && !m.tx_detect_rx && pm.tx_detect_rx && !p.phy_status {
+                    self.event("PIPE-DET-02", "TxDetectRx dropped before PhyStatus".into());
+                }
+                if kind == Pend::Rate && ((pm.tx_elec_idle && !m.tx_elec_idle) || (pm.rx_standby && !m.rx_standby)) && !p.phy_status {
+                    self.event("PIPE-RATE-03", "TxElecIdle/RxStandby deasserted before the rate change's PhyStatus".into());
+                }
+            }
+        }
+
+        // ---- completions
+        if p.phy_status && !self.prev_p.phy_status && !quiet_phase {
+            self.completions += 1;
+            match self.pend.take() {
+                None => self.event("PIPE-STA-02", "PhyStatus pulse with no request outstanding".into()),
+                Some((kind, _)) => {
+                    pend_done = true;
+                    if kind == Pend::Detect {
+                        let ok = p.rx_status == rxs::OK || p.rx_status == rxs::DETECTED;
+                        self.check("PIPE-DET-03", !ok, || format!("receiver detect completed with RxStatus {:03b}", p.rx_status));
+                    }
+                    self.last_valid = None;
+                    self.last_rxdv = None;
+                }
+            }
+        }
+        if let Some((kind, t0)) = self.pend {
+            if self.cycle - t0 > self.cfg.status_bound {
+                self.event("PIPE-STA-03", format!("{kind:?} request not completed after {} PCLK", self.cycle - t0));
+                self.pend = None;
+            }
+        }
+        let _ = pend_done;
+
+        // ---- power state / electrical idle legality (level rules)
+        if !self.in_reset {
+            self.check(
+                "PIPE-PWR-03",
+                !m.tx_elec_idle && (m.power_down == pd::P0S || m.power_down == pd::P1),
+                || format!("TxElecIdle=0 in power state {}", m.power_down),
+            );
+            self.check("PIPE-PWR-04", m.tx_compliance && m.power_down != pd::P0, || format!("TxCompliance in power state {}", m.power_down));
+            self.check("PIPE-EI-01", m.tx_elec_idle != pm.tx_elec_idle && !m.tx_data_valid, || "TxElecIdle changed while TxDataValid=0".into());
+        }
+
+        // ---- TxDataValid cadence
+        let in_rate_change = matches!(self.pend, Some((Pend::Rate, _)));
+        if !quiet_phase && !in_rate_change {
+            if let Some(n) = self.n(m) {
+                if n == 1 {
+                    self.check("PIPE-DV-01", !m.tx_data_valid, || "TxDataValid low in a mode that needs it constantly high".into());
+                } else if m.tx_data_valid {
+                    if let Some(l) = self.last_valid {
+                        let gap = self.cycle - l;
+                        self.check("PIPE-DV-01", gap != u64::from(n), || format!("TxDataValid spaced {gap} PCLK, expected {n}"));
+                    }
+                    self.last_valid = Some(self.cycle);
+                } else if let Some(l) = self.last_valid {
+                    let gap = self.cycle - l;
+                    if gap > u64::from(n) {
+                        self.event("PIPE-DV-01", format!("TxDataValid missing for {gap} PCLK, expected every {n}"));
+                        self.last_valid = Some(self.cycle - 1);
+                    }
+                }
+            }
+        }
+
+        // ---- receive side
+        if !quiet_phase {
+            if p.rx_valid {
+                self.rx_valid_run += 1;
+            } else {
+                self.rx_valid_run = 0;
+                self.last_rxdv = None;
+            }
+            self.check("PIPE-RX-02", p.rx_valid && p.rx_elec_idle, || "RxValid asserted during RxElecIdle".into());
+            if let (false, Some(n)) = (in_rate_change, self.n(m)) {
+                self.check("PIPE-DV-02", n > 1 && p.rx_data_valid && !p.rx_valid, || "RxDataValid asserted while RxValid=0".into());
+                if n == 1 {
+                    let active = m.power_down == pd::P0 && !m.rx_standby && self.pend.is_none();
+                    self.check("PIPE-DV-03", active && self.cycle > 4 && !p.rx_data_valid && self.settled(m), || "RxDataValid not constantly high".into());
+                } else if p.rx_data_valid && p.rx_valid {
+                    if let Some(l) = self.last_rxdv {
+                        let gap = self.cycle - l;
+                        self.check("PIPE-DV-03", gap != u64::from(n), || format!("RxDataValid spaced {gap} PCLK, expected {n}"));
+                    }
+                    self.last_rxdv = Some(self.cycle);
+                }
+            }
+            self.check(
+                "PIPE-RX-01",
+                (p.rx_status == rxs::SKP_ADDED || p.rx_status == rxs::SKP_REMOVED) && self.prev_status == p.rx_status,
+                || format!("RxStatus {} held for more than one PCLK", p.rx_status),
+            );
+            self.prev_status = p.rx_status;
+            if m.rx_standby == pm.rx_standby {
+                self.standby_run += 1;
+            } else {
+                self.standby_run = 0;
+            }
+            self.check(
+                "PIPE-RX-03",
+                self.standby_run >= 8 && p.rx_standby_status != m.rx_standby && (m.power_down == pd::P0 || m.power_down == pd::P0S),
+                || "RxStandbyStatus does not follow RxStandby".into(),
+            );
+        }
+
+        // ---- message bus (lane 0)
+        if self.cfg.lane == 0 {
+            self.mbus(m, p, quiet_phase);
+        }
+
+        self.prev_m = Some(*m);
+        self.prev_p = *p;
+    }
+
+    fn in_reset_edge(&self) -> bool {
+        false
+    }
+
+    /// The receive path has had time to settle after the last request (RxDataValid is defined once a word has been delivered).
+    fn settled(&self, _m: &MacSigs) -> bool {
+        self.rx_valid_run > 4
+    }
+
+    fn mbus(&mut self, m: &MacSigs, p: &PhySigs, quiet: bool) {
+        let cyc = self.cycle;
+        // bus activity during reset / until PhyStatus deasserts
+        self.check("PIPE-MB-06", quiet && (m.m2p != 0 || p.p2m != 0), || "message bus active during reset / before PhyStatus deasserted".into());
+        if quiet {
+            self.m2p = Mon::default();
+            self.p2m = Mon::default();
+            return;
+        }
+        for dir in 0..2 {
+            let (b, init_is_mac) = if dir == 0 { (m.m2p, true) } else { (p.p2m, false) };
+            let mon = if dir == 0 { &mut self.m2p } else { &mut self.p2m };
+            let in_frame = mon.dec.in_frame();
+            let d = mon.dec.push(b);
+            let mut evs: Vec<(&'static str, String)> = Vec::new();
+            if !in_frame && b != 0 && b >> 4 == 0 {
+                evs.push(("PIPE-MB-01", format!("NOP command with non-zero byte {b:#04x}")));
+            }
+            match d {
+                Dec::Reserved(c) => evs.push(("PIPE-MB-01", format!("reserved command {c:#x}"))),
+                Dec::Msg(Msg::WriteU { .. }) => {
+                    if mon.wc_out.is_some() {
+                        evs.push(("PIPE-MB-02", "write issued before the write_ack".into()));
+                    }
+                    if mon.rd_out.is_some() {
+                        evs.push(("PIPE-MB-03", "write issued with a read outstanding".into()));
+                    }
+                    mon.uncommitted += 1;
+                    if mon.uncommitted > 4 {
+                        evs.push(("PIPE-MB-05", format!("{} write_uncommitted without a write_committed", mon.uncommitted)));
+                    }
+                }
+                Dec::Msg(Msg::WriteC { .. }) => {
+                    if mon.wc_out.is_some() {
+                        evs.push(("PIPE-MB-02", "write issued before the write_ack".into()));
+                    }
+                    if mon.rd_out.is_some() {
+                        evs.push(("PIPE-MB-03", "write issued with a read outstanding".into()));
+                    }
+                    mon.uncommitted = 0;
+                    mon.wc_out = Some(cyc);
+                }
+                Dec::Msg(Msg::Read { .. }) => {
+                    if mon.rd_out.is_some() {
+                        evs.push(("PIPE-MB-04", "second read while one is outstanding".into()));
+                    }
+                    if mon.wc_out.is_some() || mon.uncommitted > 0 {
+                        evs.push(("PIPE-MB-03", "read issued with a write outstanding".into()));
+                    }
+                    mon.rd_out = Some(cyc);
+                }
+                Dec::Msg(Msg::WriteAck) | Dec::Msg(Msg::ReadCpl { .. }) | Dec::None => {}
+            }
+            let _ = init_is_mac;
+            // responses travel in the opposite direction
+            let resp = d;
+            for (r, mm) in evs {
+                self.event(r, mm);
+            }
+            let other = if dir == 0 { &mut self.p2m } else { &mut self.m2p };
+            match resp {
+                Dec::Msg(Msg::WriteAck) => {
+                    if other.wc_out.take().is_none() {
+                        self.event("PIPE-MB-08", "write_ack without an outstanding write_committed".into());
+                    }
+                }
+                Dec::Msg(Msg::ReadCpl { .. }) => {
+                    if other.rd_out.take().is_none() {
+                        self.event("PIPE-MB-08", "read completion without an outstanding read".into());
+                    }
+                }
+                _ => {}
+            }
+        }
+        // the PHY must answer MAC requests within the bound
+        let bound = self.cfg.mb_bound;
+        let late = [self.m2p.wc_out, self.m2p.rd_out].iter().flatten().any(|&t| cyc - t > bound);
+        if late {
+            self.event("PIPE-MB-07", format!("no write_ack / read completion within {bound} PCLK"));
+            self.m2p.wc_out = None;
+            self.m2p.rd_out = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A trace builder: drives the checker with a MAC and a PHY the test steers by hand.
+    struct Tb {
+        c: Checker,
+        m: MacSigs,
+        p: PhySigs,
+        auto_valid: bool,
+        cyc: u64,
+    }
+
+    impl Tb {
+        fn new() -> Self {
+            let mut m = MacSigs::default();
+            m.reset_n = false;
+            Tb { c: Checker::new(CheckCfg::new(500, 1, 0)), m, p: PhySigs { phy_status: true, rx_elec_idle: true, rx_standby_status: true, ..Default::default() }, auto_valid: true, cyc: 0 }
+        }
+        fn tick(&mut self) {
+            self.cyc += 1;
+            if self.auto_valid {
+                let n = n_or_1(500, self.m.width, self.m.rate) as u64;
+                self.m.tx_data_valid = self.cyc % n == 0;
+            }
+            self.c.step(&self.m, &self.p);
+        }
+        fn ticks(&mut self, n: u32) {
+            for _ in 0..n {
+                self.tick();
+            }
+        }
+        /// Reset, release, PhyStatus deasserts: parked in P1 at 2.5 GT/s, TxElecIdle=1.
+        fn boot(&mut self) {
+            self.ticks(4);
+            self.m.reset_n = true;
+            self.tick();
+            self.ticks(2);
+            self.p.phy_status = false;
+            self.ticks(3);
+        }
+        fn pulse(&mut self) {
+            self.p.phy_status = true;
+            self.tick();
+            self.p.phy_status = false;
+            self.tick();
+        }
+        fn power(&mut self, to: u8) {
+            self.m.power_down = to;
+            self.tick();
+            self.pulse();
+            self.ticks(2);
+        }
+        fn to_p0(&mut self) {
+            self.power(pd::P0);
+            self.align(true);
+            self.m.rx_standby = false;
+            self.m.tx_elec_idle = false;
+            self.ticks(2);
+        }
+        fn to_p0_idle(&mut self) {
+            self.power(pd::P0);
+            self.ticks(2);
+        }
+        /// Tick until the next cycle is one with (strobe = true) / without TxDataValid at N=2.
+        fn align(&mut self, strobe: bool) {
+            while ((self.cyc + 1) % 2 == 0) != strobe {
+                self.tick();
+            }
+        }
+        fn rules(&self) -> Vec<&'static str> {
+            let mut v: Vec<&'static str> = self.c.violations.iter().map(|x| x.rule).collect();
+            v.dedup();
+            v
+        }
+    }
+
+    #[test]
+    fn a_legal_session_is_clean() {
+        let mut t = Tb::new();
+        t.boot();
+        // detect
+        t.m.tx_detect_rx = true;
+        t.tick();
+        t.p.rx_status = rxs::DETECTED;
+        t.pulse();
+        t.m.tx_detect_rx = false;
+        t.p.rx_status = 0;
+        t.ticks(2);
+        t.to_p0();
+        // rate change 2.5 -> 5.0: idle + standby, rate, wait PhyStatus, resume
+        t.align(true);
+        t.m.tx_elec_idle = true;
+        t.m.rx_standby = true;
+        t.ticks(2);
+        t.m.rate = 1;
+        t.tick();
+        t.ticks(5);
+        t.pulse();
+        t.ticks(2);
+        t.align(true);
+        t.m.tx_elec_idle = false;
+        t.m.rx_standby = false;
+        t.ticks(6);
+        assert!(t.c.violations.is_empty(), "{:?}", t.c.violations);
+        assert!(t.c.completions >= 3);
+    }
+
+    fn expect(rule: &str, f: impl FnOnce(&mut Tb)) {
+        let mut t = Tb::new();
+        f(&mut t);
+        let got = t.rules();
+        assert_eq!(got, vec![rule_name(rule)], "rule {rule}: {:?}", t.c.violations);
+    }
+
+    fn rule_name(r: &str) -> &'static str {
+        RULES[rule_index(r)].id
+    }
+
+    /// Every rule has a case here (the catalogue gate checks that the list covers RULES).
+    pub const CASES: &[&str] = &[
+        "PIPE-RST-01", "PIPE-RST-02", "PIPE-STA-01", "PIPE-STA-02", "PIPE-STA-03", "PIPE-PWR-01", "PIPE-PWR-02", "PIPE-PWR-03",
+        "PIPE-PWR-04", "PIPE-RATE-01", "PIPE-RATE-02", "PIPE-RATE-03", "PIPE-DET-01", "PIPE-DET-02", "PIPE-DET-03", "PIPE-EI-01",
+        "PIPE-DV-01", "PIPE-DV-02", "PIPE-DV-03", "PIPE-RX-01", "PIPE-RX-02", "PIPE-RX-03", "PIPE-MB-01", "PIPE-MB-02",
+        "PIPE-MB-03", "PIPE-MB-04", "PIPE-MB-05", "PIPE-MB-06", "PIPE-MB-07", "PIPE-MB-08",
+    ];
+
+    #[test]
+    fn negative_rst_01() {
+        expect("PIPE-RST-01", |t| {
+            t.m.power_down = pd::P0;
+            t.ticks(3);
+        });
+    }
+    #[test]
+    fn negative_rst_02() {
+        expect("PIPE-RST-02", |t| {
+            t.ticks(4);
+            t.m.reset_n = true;
+            t.tick();
+            t.m.power_down = pd::P0; // PhyStatus still high
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_sta_01() {
+        expect("PIPE-STA-01", |t| {
+            t.boot();
+            t.m.power_down = pd::P0;
+            t.tick();
+            t.p.phy_status = true;
+            t.ticks(3);
+        });
+    }
+    #[test]
+    fn negative_sta_02() {
+        expect("PIPE-STA-02", |t| {
+            t.boot();
+            t.pulse();
+        });
+    }
+    #[test]
+    fn negative_sta_03() {
+        expect("PIPE-STA-03", |t| {
+            t.boot();
+            t.m.power_down = pd::P0;
+            t.ticks(1100);
+        });
+    }
+    #[test]
+    fn negative_pwr_01() {
+        expect("PIPE-PWR-01", |t| {
+            t.boot();
+            t.power(pd::P2);
+        });
+    }
+    #[test]
+    fn negative_pwr_02() {
+        expect("PIPE-PWR-02", |t| {
+            t.boot();
+            t.m.power_down = pd::P0;
+            t.tick();
+            t.m.power_down = pd::P0S; // a second request before PhyStatus
+            t.tick();
+            t.pulse();
+        });
+    }
+    #[test]
+    fn negative_pwr_03() {
+        expect("PIPE-PWR-03", |t| {
+            t.boot();
+            t.align(true);
+            t.m.tx_elec_idle = false; // in P1, on a TxDataValid cycle
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_pwr_04() {
+        expect("PIPE-PWR-04", |t| {
+            t.boot();
+            t.m.tx_compliance = true;
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_rate_01() {
+        expect("PIPE-RATE-01", |t| {
+            t.boot();
+            t.to_p0(); // TxElecIdle=0
+            t.m.rate = 1;
+            t.tick();
+            t.pulse();
+        });
+    }
+    #[test]
+    fn negative_rate_02() {
+        expect("PIPE-RATE-02", |t| {
+            t.boot();
+            t.m.rate = 9;
+            t.tick();
+            t.pulse();
+        });
+    }
+    #[test]
+    fn negative_rate_03() {
+        expect("PIPE-RATE-03", |t| {
+            t.boot();
+            t.to_p0_idle();
+            t.m.rx_standby = true;
+            t.m.rate = 1;
+            t.tick();
+            t.m.tx_elec_idle = false;
+            t.auto_valid = false;
+            t.m.tx_data_valid = true;
+            t.tick();
+            t.pulse();
+        });
+    }
+    #[test]
+    fn negative_det_01() {
+        expect("PIPE-DET-01", |t| {
+            t.boot();
+            t.m.tx_detect_rx = true;
+            t.m.power_down = pd::P1;
+            t.to_p0_idle();
+            t.m.tx_detect_rx = false;
+            t.tick();
+            t.m.tx_detect_rx = true; // P0 with TxElecIdle=1: illegal combination
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_det_02() {
+        expect("PIPE-DET-02", |t| {
+            t.boot();
+            t.m.tx_detect_rx = true;
+            t.ticks(2);
+            t.m.tx_detect_rx = false;
+            t.tick();
+            t.pulse();
+        });
+    }
+    #[test]
+    fn negative_det_03() {
+        expect("PIPE-DET-03", |t| {
+            t.boot();
+            t.m.tx_detect_rx = true;
+            t.tick();
+            t.p.rx_status = 5;
+            t.pulse();
+        });
+    }
+    #[test]
+    fn negative_ei_01() {
+        expect("PIPE-EI-01", |t| {
+            t.boot();
+            t.to_p0_idle();
+            t.m.rx_standby = false;
+            t.align(false);
+            t.m.tx_elec_idle = false; // toggles in a cycle without TxDataValid
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_dv_01() {
+        expect("PIPE-DV-01", |t| {
+            t.boot();
+            t.auto_valid = false;
+            t.ticks(6);
+            t.m.tx_data_valid = true; // n=2 expected; strobe on every cycle after a long gap
+            t.tick();
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_dv_02() {
+        expect("PIPE-DV-02", |t| {
+            t.boot();
+            t.p.rx_data_valid = true; // 2.5 GT/s, 500 MHz, 8 bit: N=2, RxValid low
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_dv_03() {
+        expect("PIPE-DV-03", |t| {
+            t.boot();
+            t.p.rx_valid = true;
+            t.p.rx_elec_idle = false;
+            for i in 0..12 {
+                t.p.rx_data_valid = i % 3 == 0; // spaced 3, expected 2
+                t.tick();
+            }
+        });
+    }
+    #[test]
+    fn negative_rx_01() {
+        expect("PIPE-RX-01", |t| {
+            t.boot();
+            t.p.rx_status = rxs::SKP_REMOVED;
+            t.ticks(3);
+        });
+    }
+    #[test]
+    fn negative_rx_02() {
+        expect("PIPE-RX-02", |t| {
+            t.boot();
+            t.p.rx_elec_idle = true;
+            t.p.rx_valid = true;
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_rx_03() {
+        expect("PIPE-RX-03", |t| {
+            t.boot();
+            t.to_p0_idle();
+            t.m.rx_standby = true;
+            t.p.rx_standby_status = false;
+            t.ticks(12);
+        });
+    }
+
+    fn mb_send(t: &mut Tb, to_phy: bool, m: Msg) {
+        for b in m.bytes() {
+            if to_phy {
+                t.m.m2p = b;
+            } else {
+                t.p.p2m = b;
+            }
+            t.tick();
+        }
+        t.m.m2p = 0;
+        t.p.p2m = 0;
+        t.tick();
+    }
+
+    #[test]
+    fn negative_mb_01() {
+        expect("PIPE-MB-01", |t| {
+            t.boot();
+            t.m.m2p = 0xf0; // reserved command
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_mb_02() {
+        expect("PIPE-MB-02", |t| {
+            t.boot();
+            mb_send(t, true, Msg::WriteC { addr: 3, data: 2 });
+            mb_send(t, true, Msg::WriteC { addr: 3, data: 0 });
+            mb_send(t, false, Msg::WriteAck);
+        });
+    }
+    #[test]
+    fn negative_mb_03() {
+        expect("PIPE-MB-03", |t| {
+            t.boot();
+            mb_send(t, true, Msg::WriteU { addr: 3, data: 2 });
+            mb_send(t, true, Msg::Read { addr: 3 });
+            mb_send(t, false, Msg::ReadCpl { data: 0 });
+        });
+    }
+    #[test]
+    fn negative_mb_04() {
+        expect("PIPE-MB-04", |t| {
+            t.boot();
+            mb_send(t, true, Msg::Read { addr: 3 });
+            mb_send(t, true, Msg::Read { addr: 4 });
+            mb_send(t, false, Msg::ReadCpl { data: 0 });
+        });
+    }
+    #[test]
+    fn negative_mb_05() {
+        expect("PIPE-MB-05", |t| {
+            t.boot();
+            for i in 0..5 {
+                mb_send(t, true, Msg::WriteU { addr: 0x400 + i, data: 1 });
+            }
+            mb_send(t, true, Msg::WriteC { addr: 0x404, data: 1 });
+            mb_send(t, false, Msg::WriteAck);
+        });
+    }
+    #[test]
+    fn negative_mb_06() {
+        expect("PIPE-MB-06", |t| {
+            t.ticks(2);
+            t.m.m2p = 0x30; // a read while Reset# is asserted
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_mb_07() {
+        expect("PIPE-MB-07", |t| {
+            t.boot();
+            mb_send(t, true, Msg::WriteC { addr: 3, data: 2 });
+            t.ticks(300);
+        });
+    }
+    #[test]
+    fn negative_mb_08() {
+        expect("PIPE-MB-08", |t| {
+            t.boot();
+            mb_send(t, false, Msg::WriteAck);
+        });
+    }
+
+    /// The catalogue gate: `docs/ref/pipe/rules.md` and the code agree, every rule has a citation and a negative test.
+    #[test]
+    fn catalogue() {
+        let md = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/pipe/rules.md")).expect("rules.md");
+        let mut checked = Vec::new();
+        let mut extracted = 0;
+        for line in md.lines() {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            if cells.len() >= 7 && cells[1].starts_with("PIPE-") {
+                assert!(!cells[4].is_empty(), "{}: no citation", cells[1]);
+                match cells[5] {
+                    "checked" => checked.push(cells[1].to_string()),
+                    "extracted" => extracted += 1,
+                    s => panic!("{}: status {s}", cells[1]),
+                }
+            }
+        }
+        assert!(extracted > 0);
+        let mut code: Vec<String> = RULES.iter().map(|r| r.id.to_string()).collect();
+        code.sort();
+        checked.sort();
+        assert_eq!(checked, code, "rules.md `checked` rows and RULES differ");
+        for r in RULES {
+            assert!(!r.cite.is_empty(), "{}", r.id);
+            assert!(CASES.contains(&r.id), "{}: no negative test registered", r.id);
+        }
+        assert_eq!(CASES.len(), RULES.len());
+        // the negative tests exist by name
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/rules.rs")).unwrap();
+        for r in RULES {
+            let f = format!("fn negative_{}()", r.id.trim_start_matches("PIPE-").to_lowercase().replace('-', "_"));
+            assert!(src.contains(&f), "{}: no test function {f}", r.id);
+        }
+    }
+}

@@ -102,6 +102,8 @@ struct RxLane {
     locked: bool,
     q: VecDeque<(u8, bool, u8)>,
     idle: bool,
+    adj_done: bool,
+    pend_status: u8,
 }
 
 pub struct Phy {
@@ -131,7 +133,6 @@ pub struct Phy {
     standby_status: bool,
     standby_hist: u8,
     skp_hold: u32,
-    last_skp_status: u8,
     // message bus
     mb_dec: mbus::Decoder,
     mb_tx: mbus::Sender,
@@ -177,7 +178,6 @@ impl Phy {
             standby_status: true,
             standby_hist: 0,
             skp_hold: 0,
-            last_skp_status: 0,
             mb_dec: mbus::Decoder::default(),
             mb_tx: mbus::Sender::default(),
             mb_wbuf: Vec::new(),
@@ -371,18 +371,20 @@ impl Phy {
                     let slow = f.rxdv_wrong_rate && (self.cycle / u64::from(n)) % 2 == 1;
                     o.rx_valid && !slow || (f.rxdv_without_rxvalid && !o.rx_valid)
                 };
-                if f.rxvalid_in_idle && self.rx[l].idle {
-                    o.rx_valid = true;
-                }
+
             } else {
                 o.rx_data_valid = n == 1;
                 if n > 1 {
                     o.rx_data_valid = false;
                 }
-                o.rx_status = if f.skp_status_two_cycles && o.rx_status != 0 && o.rx_status < 3 && self.skp_hold > 0 { o.rx_status } else { 0 };
+                o.rx_status = if f.skp_status_two_cycles && (1..=2).contains(&o.rx_status) { o.rx_status } else { 0 };
             }
             if let Some(r) = self.detect_result {
                 o.rx_status = if self.cfg.rx_present >> l & 1 != 0 { r } else { 0 };
+            }
+            if f.rxvalid_in_idle && l == 0 && self.cycle > 300 && self.cycle % 50 == 0 {
+                o.rx_elec_idle = true;
+                o.rx_valid = true;
             }
         }
         self.skp_hold = if rx_word.is_some() && self.out[0].rx_status != 0 { 1 } else { 0 };
@@ -427,6 +429,7 @@ impl Phy {
                 if pidle || code == 0 && !rl.locked && pidle {
                     rl.idle = true;
                     rl.locked = false;
+                    rl.q.clear();
                     self.dec[l].reset();
                     continue;
                 }
@@ -453,20 +456,25 @@ impl Phy {
                     }
                 }
             }
-            // elastic buffer test knob (one symbol data path only)
+            // elastic buffer test knob (one-symbol data path only): once per SKP ordered set
             let rl = &mut self.rx[l];
-            let mut status_override = 0;
-            if self.cfg.skp_adjust != 0 && w == 1 && rl.q.len() >= 2 && rl.q[0].0 == k::COM && rl.q[0].1 && rl.q[1].0 == k::SKP && rl.q[1].1 {
+            if !(rl.q.front().is_some_and(|x| x.0 == k::COM && x.1 || x.0 == k::SKP && x.1)) {
+                rl.adj_done = false;
+            }
+            if self.cfg.skp_adjust != 0 && w == 1 && !rl.adj_done && rl.q.len() >= 2 && rl.q[0].0 == k::COM && rl.q[0].1 && rl.q[1].0 == k::SKP && rl.q[1].1 {
                 if self.cfg.skp_adjust < 0 && rl.q.len() >= 4 {
                     rl.q.remove(1);
-                    status_override = rxs::SKP_REMOVED;
+                    rl.pend_status = rxs::SKP_REMOVED;
+                    rl.adj_done = true;
                 } else if self.cfg.skp_adjust > 0 {
                     rl.q.insert(1, (k::SKP, true, 0));
-                    status_override = rxs::SKP_ADDED;
+                    rl.pend_status = rxs::SKP_ADDED;
+                    rl.adj_done = true;
                 }
             }
             // deliver a word if enough symbols are queued
-            if rl.q.len() >= w {
+            let need = w + if self.cfg.skp_adjust != 0 { 3 } else { 0 };
+            if rl.q.len() >= need {
                 let (mut d, mut kk, mut st) = (0u32, 0u8, 0u8);
                 for i in 0..w {
                     let (b, k2, s) = rl.q.pop_front().unwrap();
@@ -476,8 +484,9 @@ impl Phy {
                         st = s;
                     }
                 }
-                if status_override != 0 {
-                    st = status_override;
+                if rl.pend_status != 0 && d & 0xff == u32::from(k::COM) && kk & 1 != 0 {
+                    st = rl.pend_status;
+                    rl.pend_status = 0;
                 }
                 res.push((d, kk, st, true));
             } else {

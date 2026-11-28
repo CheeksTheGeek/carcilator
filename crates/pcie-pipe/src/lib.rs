@@ -4,11 +4,26 @@
 //! their own MAC/controller RTL attach at PIPE; this crate is the PHY and the link partner.
 //!
 //! GPL-3.0-or-later: it links the GPL pcieVhost crates (PLAN.md section 7).
-#![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+// Style lints the register-transfer shape of this code trips on purpose (signal structs assigned field by field, explicit modulo
+// arithmetic on cycle counters that mirrors the specification's "1 in N" wording).
+#![allow(
+    clippy::too_many_arguments,
+    clippy::needless_range_loop,
+    clippy::field_reassign_with_default,
+    clippy::manual_is_multiple_of,
+    clippy::should_implement_trait,
+    clippy::collapsible_match,
+    clippy::manual_contains,
+    clippy::collapsible_if,
+    clippy::needless_bool_assign,
+    clippy::wrong_self_convention
+)]
 
 pub mod enc;
+pub mod harness;
 pub mod mac;
 pub mod mbus;
 pub mod partner;
 pub mod phy;
 pub mod pipe;
+pub mod rules;

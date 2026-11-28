@@ -188,3 +188,19 @@ fn tx_elec_idle_is_per_lane_on_the_line() {
     let idle: Vec<bool> = r.phy.link_tx.iter().map(|x| x.1).collect();
     assert_eq!(idle, vec![false, true, false, true]);
 }
+
+#[test]
+fn rx_standby_and_its_status_are_per_lane() {
+    let mut r = Rig::new(0xf);
+    // the MAC releases RxStandby on lanes 1 and 2 only
+    r.mac[1].rx_standby = false;
+    r.mac[2].rx_standby = false;
+    r.ticks(4);
+    let st: Vec<bool> = r.out.iter().map(|o| o.rx_standby_status).collect();
+    assert_eq!(st, vec![true, false, false, true], "RxStandbyStatus follows each lane's RxStandby");
+    r.mac[1].rx_standby = true;
+    r.mac[3].rx_standby = false;
+    r.ticks(4);
+    let st: Vec<bool> = r.out.iter().map(|o| o.rx_standby_status).collect();
+    assert_eq!(st, vec![true, true, false, false]);
+}

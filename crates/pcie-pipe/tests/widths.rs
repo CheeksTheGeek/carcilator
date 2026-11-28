@@ -63,11 +63,11 @@ fn every_width_rate_and_lane_count_links_up_and_carries_symbols_on_every_byte_la
 }
 
 #[test]
-fn x8_at_16_and_32_bits() {
+fn x8_at_every_width_and_both_rates() {
     // more lanes than the x4 matrix: the same traffic, one byte-lane check
-    for (width, pclk) in [(1u8, 250u32), (2, 125)] {
-        let b = link(0, 8, width, pclk);
+    for (rate, width, pclk) in [(0u8, 1u8, 250u32), (0, 2, 125), (1, 0, 500), (1, 1, 250), (1, 2, 125)] {
+        let b = link(rate, 8, width, pclk);
         assert!(b.violations().is_empty());
-        assert!(b.phy.tx_sym[width as usize * 2 - 1] > 0 && b.phy.rx_sym[width as usize * 2 - 1] > 0);
+        assert!(b.phy.tx_sym[(width as usize * 2).max(1) - 1] > 0 && b.phy.rx_sym[(width as usize * 2).max(1) - 1] > 0);
     }
 }

@@ -119,6 +119,17 @@ pub async fn feature_phase<B: Bus>(host: &mut Host<B>) -> Result<(), String> {
     if a.len() != 8 || b[0] != a[0].wrapping_add(1) || c[0] != b[0].wrapping_add(1) {
         return Err(format!("interrupt reports {a:?} {b:?} {c:?}"));
     }
+    // ---- SET_INTERFACE resets the Halt feature and the toggles of the interface's endpoints (9.4.5, 9.1.1.5)
+    host.set_halt(0x01).await.map_err(|e| format!("SET_FEATURE(halt, OUT 1): {e:?}"))?;
+    host.set_interface(0).await.map_err(|e| format!("SET_INTERFACE(0): {e:?}"))?;
+    if host.endpoint_status(0x01).await.map_err(|e| format!("GET_STATUS: {e:?}"))? & 1 != 0 {
+        return Err("SET_INTERFACE did not reset the Halt feature".into());
+    }
+    loopback(host, 6, 7, "after SET_INTERFACE").await?;
+    match host.endpoint_status(0x07).await {
+        Err(XferError::Stall) => {}
+        other => return Err(format!("GET_STATUS of an endpoint that does not exist must STALL, got {other:?}")),
+    }
     // ---- isochronous OUT 3 / IN 3 in alternate setting 1 (not in the default setting, 5.6.3)
     host.set_interface(1).await.map_err(|e| format!("SET_INTERFACE(1): {e:?}"))?;
     for (n, salt) in [(5usize, 1u8), (64, 2), (0, 3), (33, 4)] {

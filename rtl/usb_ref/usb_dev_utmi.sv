@@ -471,6 +471,8 @@ module usb_dev_utmi #(
               end else if (r_bm == 8'h81 && r_req == 8'd0) begin
                 c_sel <= 4'd4; c_total <= (r_len < 2) ? r_len[10:0] : 11'd2; c_stage <= (r_len == 0) ? 3'd3 : 3'd1;
               end else if (r_bm == 8'h82 && r_req == 8'd0) begin
+                // GET_STATUS of an endpoint that does not exist (9.4.5): request error
+                if (r_idx[3:0] > 4'd3) c_stall <= 1'b1;
                 c_sel <= 4'd8; c_total <= (r_len < 2) ? r_len[10:0] : 11'd2; c_stage <= (r_len == 0) ? 3'd3 : 3'd1;
               end else if (r_bm == 8'h02 && (r_req == 8'd1 || r_req == 8'd3) && r_val == 16'd0) begin
                 // ENDPOINT_HALT: set, or clear with the data toggle of that endpoint reset to DATA0 (9.4.1, 5.8.5)
@@ -482,9 +484,10 @@ module usb_dev_utmi #(
               end else if (r_bm == 8'h00 && (r_req == 8'd1 || r_req == 8'd3) && r_val == 16'd1) begin
                 rwake_en <= (r_req == 8'd3); c_stage <= 3'd2;
               end else if (r_bm == 8'h01 && r_req == 8'd11) begin
-                // SET_INTERFACE: alternate setting 0 or 1, the toggles of the interface's endpoints are initialised (9.1.1.5)
-                if (r_val > 16'd1) c_stall <= 1'b1;
-                else begin alt <= r_val[0]; b_out_exp <= 1'b0; b_in_tog <= 1'b0; int_tog <= 1'b0; end
+                // SET_INTERFACE: interface 0, alternate setting 0 or 1; the toggles of the interface's endpoints are initialised
+                // (9.1.1.5) and the Halt feature is reset (9.4.5)
+                if (r_val > 16'd1 || r_idx != 16'd0) c_stall <= 1'b1;
+                else begin alt <= r_val[0]; b_out_exp <= 1'b0; b_in_tog <= 1'b0; int_tog <= 1'b0; halt_o1 <= 1'b0; halt_i1 <= 1'b0; end
                 c_stage <= 3'd2;
               end else if (r_bm == 8'h81 && r_req == 8'd10) begin
                 c_sel <= 4'd6; c_total <= (r_len < 1) ? r_len[10:0] : 11'd1; c_stage <= (r_len == 0) ? 3'd3 : 3'd1;

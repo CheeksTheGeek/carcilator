@@ -119,7 +119,7 @@ fn feature_phase_runs_clean_at_full_and_high_speed() {
         block_on(host.run(2_000_000_000));
         host.bus.wire.chk.finish(host.bus.now());
         assert!(host.bus.violations().is_empty(), "hs={hs}: {}", fmt_viol(&host.bus.wire.chk));
-        assert!(host.stat_nak > 0 && host.stat_stall >= 2 && host.stat_halt == 2 && host.stat_ctl_w >= 171 && host.stat_intr == 3, "hs={hs}");
+        assert!(host.stat_nak > 0 && host.stat_stall >= 2 && host.stat_halt == 3 && host.stat_ctl_w >= 171 && host.stat_intr == 3, "hs={hs}");
         assert!(host.stat_iso_out == 4 && host.stat_iso_in == 4);
         if hs {
             assert!(host.stat_ping > 0 && host.stat_nyet > 0, "ping {} nyet {}", host.stat_ping, host.stat_nyet);

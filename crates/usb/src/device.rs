@@ -346,6 +346,7 @@ impl Device {
                 }
             }
             (req::GET_CONFIGURATION, 0) if s.dir_in() => c.data = vec![self.config],
+            (req::GET_STATUS, 2) if s.dir_in() && (s.w_index & 0xF) > 3 => c.stall = true, // an endpoint that does not exist (9.4.5)
             (req::GET_STATUS, r) if s.dir_in() => {
                 // 9.4.5: device: D1 remote wakeup; endpoint: D0 halt
                 let b0 = match r {
@@ -359,7 +360,7 @@ impl Device {
             (req::GET_INTERFACE, 1) if s.dir_in() => c.data = vec![self.alt],
             (req::SET_INTERFACE, 1) => {
                 // 9.4.10: alternate setting 0 or 1; the data toggle of the interface's endpoints is initialised (9.1.1.5)
-                if s.w_value > 1 || (s.w_value == 1 && self.desc.alt1.is_empty()) {
+                if s.w_value > 1 || (s.w_value == 1 && self.desc.alt1.is_empty()) || s.w_index != 0 {
                     c.stall = true;
                 } else {
                     self.alt = s.w_value as u8;

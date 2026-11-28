@@ -253,6 +253,9 @@ fn negatives() -> Vec<(&'static str, BTreeSet<&'static str>, Seq)> {
     s.c[20].wrlvl_en = true;
     s.c[20].rdlvl_en = true;
     add("DFI-TRN-5", &[], s);
+    let mut s = Seq::new(40);
+    s.c[20].ctl_unknown = true;
+    add("DFI-X-1", &[], s);
     v
 }
 

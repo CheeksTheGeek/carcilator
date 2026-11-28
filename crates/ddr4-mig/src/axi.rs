@@ -40,6 +40,7 @@ pub struct AxiOut {
     pub rvalid: bool,
     pub rid: u32,
     pub rdata: [u8; WORD],
+    pub rdata_x: [u8; WORD],
     pub rresp: u8,
     pub rlast: bool,
 }
@@ -88,6 +89,7 @@ impl Default for AxiOut {
             rvalid: false,
             rid: 0,
             rdata: [0; WORD],
+            rdata_x: [0; WORD],
             rresp: 0,
             rlast: false,
         }
@@ -133,7 +135,7 @@ pub struct AxiAdapter {
     ar: VecDeque<Burst>,
     b: VecDeque<u32>,
     r_tags: VecDeque<(u32, bool)>,
-    r_out: VecDeque<([u8; WORD], u32, bool)>,
+    r_out: VecDeque<([u8; WORD], [u8; WORD], u32, bool)>,
     // the native command / data being presented
     cmd: Option<(bool, u64)>,
     data: Option<([u8; WORD], u64)>,
@@ -194,7 +196,7 @@ impl AxiAdapter {
         }
         if nat.rd_valid {
             if let Some((id, last)) = self.r_tags.pop_front() {
-                self.r_out.push_back((nat.rd_data, id, last));
+                self.r_out.push_back((nat.rd_data, nat.rd_x, id, last));
             }
             self.outstanding_reads -= 1;
         }
@@ -253,9 +255,10 @@ impl AxiAdapter {
             out.bvalid = true;
             out.bid = id;
         }
-        if let Some(&(d, id, last)) = self.r_out.front() {
+        if let Some(&(d, dx, id, last)) = self.r_out.front() {
             out.rvalid = true;
             out.rdata = d;
+            out.rdata_x = dx;
             out.rid = id;
             out.rlast = last;
         }

@@ -16,6 +16,9 @@ integration notes). Consequences, stated once:
   (`DFI <interface>`) and carries the marker `[verify]` where the exact wording, a timing value or a phase convention must be
   re-checked against the PDF. `rules.md` is the single place to fix when the owner supplies the PDF (drop it in
   `/mnt/ssd/carc-models-specs/dfi/` and re-verify the `[verify]` rows).
+* Unofficial third-party mirrors of older versions exist (DFI 2.1, 3.0, 3.1, and the 4.0 preliminary addendum, on file-sharing sites such as
+  pdfcoffee.com, chinaaet.com and eetop mirrors); they were NOT downloaded (the DFI Group distributes the specification to registered
+  users, and a mirror is an unauthorised copy). The owner decides whether to register at ddr-phy.org (free) or to allow a mirror copy.
 * DFI 6.0 removed DDR4 (it keeps DFI 5.2 for DDR/LPDDR up to DDR5/LPDDR5); DDR4 is therefore a DFI 4.0 to 5.2 target, which is
   what is modelled.
 

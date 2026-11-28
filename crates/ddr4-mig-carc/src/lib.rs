@@ -22,7 +22,7 @@ use ddr4_dfi::{DfiChecker, DramParams, PhyCycle};
 use ddr4_mig::app::{AppChecker, AppIn, AppOut, WORD};
 use ddr4_mig::axi::{AxiAdapter, AxiIn, AxiOut};
 use ddr4_mig::{Controller, MigCfg};
-use dfi_io::{Idx, bytes, read_ctl, read_rsp, set_bytes, word, write_ctl, write_rsp};
+use dfi_io::{Idx, bytes, bytes_x, has_x, read_ctl, read_rsp, set_bytes_x, word, write_ctl, write_rsp};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static MIG_VIOL: AtomicU64 = AtomicU64::new(0);
@@ -111,7 +111,7 @@ fn set_app_out(io: &mut Io<'_>, o: &AppOutPorts, a: &AppOut) {
     io.set_output(o.wdf_rdy, a.wdf_rdy as u64);
     io.set_output(o.rd_valid, a.rd_valid as u64);
     io.set_output(o.rd_end, a.rd_end as u64);
-    set_bytes(io, o.rd_data, &a.rd_data);
+    set_bytes_x(io, o.rd_data, &a.rd_data, &a.rd_x);
     io.set_output(o.calib, a.calib_complete as u64);
     io.set_output(o.ref_ack, a.ref_ack as u64);
     io.set_output(o.zq_ack, a.zq_ack as u64);
@@ -151,6 +151,7 @@ pub struct MigMc {
     quiet: bool,
     strict: bool,
     printed: u64,
+    fault: Fault,
 }
 
 impl Foreign for MigMc {
@@ -158,11 +159,13 @@ impl Foreign for MigMc {
 
     fn new(init: &Init<'_>) -> Self {
         let (cfg, _) = configs(init);
+        let cfg_ecc = cfg.ecc;
         LIVE.fetch_add(1, Ordering::SeqCst);
         MigMc {
+            fault: Fault::new(init),
             mc: Controller::new(cfg.clone()),
             cfg,
-            chk: AppChecker::default(),
+            chk: AppChecker::new(cfg_ecc),
             a: AppPorts {
                 en: pin(init, "app_en"),
                 hi_pri: pin(init, "app_hi_pri"),
@@ -211,14 +214,24 @@ impl Foreign for MigMc {
             self.reset(io);
             return;
         }
+        // D4: an unknown on a control input is a reported error (MIG-X-1); the request is then not issued (never read as 0)
+        let en_x = has_x(io, self.a.en);
+        let en = !en_x && word(io, self.a.en, 1) == 1;
+        let wr_x = has_x(io, self.a.wren) || has_x(io, self.a.wend);
+        let wren = !wr_x && word(io, self.a.wren, 1) == 1;
+        let ctl_x = en_x || wr_x || (en && (has_x(io, self.a.cmd) || has_x(io, self.a.addr)));
+        let (wd, wx) = bytes_x(io, self.a.wdata, WORD);
+        let (wd, wx): ([u8; WORD], [u8; WORD]) = (wd.try_into().unwrap(), wx.try_into().unwrap());
         let app = AppIn {
-            en: word(io, self.a.en, 1) == 1,
+            x_ctrl: ctl_x,
+            en: en && !has_x(io, self.a.cmd) && !has_x(io, self.a.addr),
             cmd: word(io, self.a.cmd, 3) as u8,
             addr: word(io, self.a.addr, 32),
             hi_pri: word(io, self.a.hi_pri, 1) == 1,
-            wdf_wren: word(io, self.a.wren, 1) == 1,
-            wdf_end: word(io, self.a.wend, 1) == 1,
-            wdf_data: bytes(io, self.a.wdata, WORD).try_into().unwrap(),
+            wdf_wren: wren,
+            wdf_end: !wr_x && word(io, self.a.wend, 1) == 1,
+            wdf_data: wd,
+            wdf_x: wx,
             wdf_mask: word(io, self.a.wmask, 64),
             ref_req: word(io, self.a.ref_req, 1) == 1,
             zq_req: word(io, self.a.zq_req, 1) == 1,
@@ -227,7 +240,8 @@ impl Foreign for MigMc {
         let rsp = read_rsp(io, &self.rsp);
         let vs = self.chk.check(&app, self.mc.out());
         report(io, &self.name, &mut self.printed, self.quiet, self.strict, vs);
-        let (out, ctl) = self.mc.cycle(&app, &rsp);
+        let (out, mut ctl) = self.mc.cycle(&app, &rsp);
+        self.fault.apply(&mut ctl);
         set_app_out(io, &self.o, &out);
         write_ctl(io, &self.ctl, &ctl);
     }
@@ -297,6 +311,7 @@ pub struct MigAxiMc {
     name: String,
     quiet: bool,
     printed: u64,
+    fault: Fault,
 }
 
 fn set_axi_out(io: &mut Io<'_>, o: &AxiOutPorts, x: &AxiOut, calib: bool) {
@@ -308,7 +323,7 @@ fn set_axi_out(io: &mut Io<'_>, o: &AxiOutPorts, x: &AxiOut, calib: bool) {
     io.set_output(o.arready, x.arready as u64);
     io.set_output(o.rvalid, x.rvalid as u64);
     io.set_output(o.rid, x.rid as u64);
-    set_bytes(io, o.rdata, &x.rdata);
+    set_bytes_x(io, o.rdata, &x.rdata, &x.rdata_x);
     io.set_output(o.rresp, x.rresp as u64);
     io.set_output(o.rlast, x.rlast as u64);
     io.set_output(o.calib, calib as u64);
@@ -321,11 +336,12 @@ impl Foreign for MigAxiMc {
         let (cfg, _) = configs(init);
         LIVE.fetch_add(1, Ordering::SeqCst);
         MigAxiMc {
+            fault: Fault::new(init),
             mc: Controller::new(cfg.clone()),
             cfg,
             ad: AxiAdapter::new(),
             app_prev: AppIn::default(),
-            chk: AppChecker::default(),
+            chk: AppChecker::new(false),
             a: AxiPorts {
                 awvalid: pin(init, "s_axi_awvalid"),
                 awid: pin(init, "s_axi_awid"),
@@ -409,7 +425,8 @@ impl Foreign for MigAxiMc {
         // the adapter drives the native interface correctly by construction; the checker guards that
         let vs = self.chk.check(&self.app_prev, &before);
         report(io, &self.name, &mut self.printed, self.quiet, false, vs);
-        let (out, ctl) = self.mc.cycle(&self.app_prev, &rsp);
+        let (out, mut ctl) = self.mc.cycle(&self.app_prev, &rsp);
+        self.fault.apply(&mut ctl);
         self.app_prev = app;
         set_axi_out(io, &self.o, &xo, out.calib_complete);
         write_ctl(io, &self.ctl, &ctl);
@@ -475,8 +492,10 @@ impl Foreign for DfiPhyF {
         let fast = init.plusarg("DDR4_PATH=") == Some("fast");
         let uninit = match init.plusarg("DDR4_UNINIT=") {
             Some("x") | Some("X") => Uninit::X,
-            Some(h) if h != "zero" && h != "0" => Uninit::Pattern(u16::from_str_radix(h.trim_start_matches("0x"), 16).unwrap_or(0)),
-            _ => Uninit::Zero,
+            Some("zero") | Some("0") => Uninit::Zero,
+            Some(h) => Uninit::Pattern(u16::from_str_radix(h.trim_start_matches("0x"), 16).unwrap_or(0)),
+            // as the device model: never-written cells read X
+            None => Uninit::X,
         };
         DfiPhyF {
             back: if fast { Back::Fast(Box::new(DfiMem::new(dfi, uninit))) } else { Back::Pins(Box::new(DfiPhy::new(dfi))) },
@@ -635,6 +654,11 @@ pub struct DfiMon {
     quiet: bool,
     printed: u64,
     total: u64,
+    cycles: u64,
+    cmds: u64,
+    wr_en: u64,
+    rd_en: u64,
+    rd_valid: u64,
 }
 
 impl Foreign for DfiMon {
@@ -651,12 +675,24 @@ impl Foreign for DfiMon {
             quiet: init.test_plusarg("DFI_QUIET"),
             printed: 0,
             total: 0,
+            cycles: 0,
+            cmds: 0,
+            wr_en: 0,
+            rd_en: 0,
+            rd_valid: 0,
         }
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
         let c = read_ctl(io, &self.ctl);
         let r = read_rsp(io, &self.rsp);
+        self.cycles += 1;
+        for p in 0..4 {
+            self.cmds += (!matches!(c.ph[p].cmd.decode(), ddr4_dfi::DramCmd::Des)) as u64;
+            self.wr_en += c.ph[p].wrdata_en as u64;
+            self.rd_en += c.ph[p].rddata_en as u64;
+            self.rd_valid += r.ph[p].rddata_valid as u64;
+        }
         for v in self.chk.check(&c, &r) {
             self.total += 1;
             DFI_VIOL.fetch_add(1, Ordering::SeqCst);
@@ -670,8 +706,67 @@ impl Foreign for DfiMon {
 
 impl Drop for DfiMon {
     fn drop(&mut self) {
+        println!(
+            "DFI STATS [{}]: {} cycles, {} commands, {} wrdata_en phases, {} rddata_en phases, {} rddata_valid phases",
+            self.name, self.cycles, self.cmds, self.wr_en, self.rd_en, self.rd_valid
+        );
         if MON_LIVE.fetch_sub(1, Ordering::SeqCst) == 1 {
             println!("DFI VIOLATIONS: {}", DFI_VIOL.load(Ordering::SeqCst));
+        }
+    }
+}
+
+/// `+MIG_DFI_FAULT=<n>` makes the controller break the DFI protocol on purpose (the monitor must name the rule):
+/// 1 delays every write data enable (and its data) by one memory clock (DFI-WR-1), 2 drops the last clock of every read data
+/// enable (DFI-RD-3).
+struct Fault {
+    kind: u32,
+    carry: Option<ddr4_dfi::PhaseCtl>,
+    run: u32,
+}
+
+impl Fault {
+    fn new(init: &Init<'_>) -> Fault {
+        Fault {
+            kind: init.plusarg("MIG_DFI_FAULT=").and_then(|s| s.parse().ok()).unwrap_or(0),
+            carry: None,
+            run: 0,
+        }
+    }
+
+    fn apply(&mut self, c: &mut CtlCycle) {
+        match self.kind {
+            1 => {
+                let mut prev = self.carry.take();
+                for p in 0..4 {
+                    let cur = c.ph[p];
+                    let had = prev.take();
+                    let (en, cs, data, mask) = match had {
+                        Some(h) if h.wrdata_en => (true, h.wrdata_cs_n, h.wrdata, h.wrdata_mask),
+                        _ => (false, true, cur.wrdata, 0),
+                    };
+                    c.ph[p].wrdata_en = en;
+                    c.ph[p].wrdata_cs_n = cs;
+                    c.ph[p].wrdata = data;
+                    c.ph[p].wrdata_mask = mask;
+                    prev = Some(cur);
+                }
+                self.carry = prev;
+            }
+            2 => {
+                for p in 0..4 {
+                    if c.ph[p].rddata_en {
+                        self.run += 1;
+                        if self.run == 4 {
+                            c.ph[p].rddata_en = false;
+                            self.run = 0;
+                        }
+                    } else {
+                        self.run = 0;
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

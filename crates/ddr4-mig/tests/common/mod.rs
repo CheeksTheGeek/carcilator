@@ -67,8 +67,8 @@ type Run<'a> = &'a mut dyn FnMut(u64, &mut dyn FnMut(u64, &PhyCycle) -> CtlCycle
 fn drive(cfg: &MigCfg, map: AddrMap, o: &Opts, run: Run) -> (Controller, AppBfm, usize, Option<u64>) {
     let mut mc = Controller::new(cfg.clone());
     let mut bfm = AppBfm::new(map, o.seed, o.ntxn, 24);
-    bfm.allow_mask = !o.ecc;
-    let mut chk = AppChecker::default();
+    bfm.ecc = o.ecc;
+    let mut chk = AppChecker::new(o.ecc);
     let mut prev_rsp = PhyCycle::default();
     let mut app_prev = AppIn::default();
     let mut viol = 0usize;

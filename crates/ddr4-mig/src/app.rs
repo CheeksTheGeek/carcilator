@@ -15,11 +15,15 @@ pub struct AppIn {
     pub wdf_wren: bool,
     pub wdf_end: bool,
     pub wdf_data: [u8; WORD],
+    /// Unknown (X/Z) bits of `wdf_data`: they travel to the DRAM pins as unknowns.
+    pub wdf_x: [u8; WORD],
     /// One bit per byte, 1 = byte not written.
     pub wdf_mask: u64,
     pub ref_req: bool,
     pub zq_req: bool,
     pub correct_en: bool,
+    /// An unknown (X/Z) bit on a sampled control input of this cycle (set by the simulator glue, D4).
+    pub x_ctrl: bool,
 }
 
 impl Default for AppIn {
@@ -32,10 +36,12 @@ impl Default for AppIn {
             wdf_wren: false,
             wdf_end: false,
             wdf_data: [0; WORD],
+            wdf_x: [0; WORD],
             wdf_mask: 0,
             ref_req: false,
             zq_req: false,
             correct_en: true,
+            x_ctrl: false,
         }
     }
 }
@@ -48,6 +54,8 @@ pub struct AppOut {
     pub rd_valid: bool,
     pub rd_end: bool,
     pub rd_data: [u8; WORD],
+    /// Unknown (X) bits of `rd_data` (reads of never-written or corrupted cells).
+    pub rd_x: [u8; WORD],
     pub calib_complete: bool,
     pub ref_ack: bool,
     pub zq_ack: bool,
@@ -64,6 +72,7 @@ impl Default for AppOut {
             rd_valid: false,
             rd_end: false,
             rd_data: [0; WORD],
+            rd_x: [0; WORD],
             calib_complete: false,
             ref_ack: false,
             zq_ack: false,
@@ -77,6 +86,8 @@ impl Default for AppOut {
 /// `app_cmd` codes.
 pub const CMD_WRITE: u8 = 0;
 pub const CMD_READ: u8 = 1;
+/// Write with byte mask on an ECC channel: read-modify-write (PG150 Table 4-12).
+pub const CMD_WR_BYTES: u8 = 3;
 
 /// The address map `ROW_COLUMN_BANK` of the model (one unit = one 64-bit beat; a BL8 burst moves 8 units):
 /// `{row, col[col_bits-1:3], ba[1:0], bg, col[2:0]}`, LSB last. So consecutive bursts walk the bank groups first.
@@ -136,11 +147,12 @@ pub struct AppRule {
 }
 
 pub const APP_RULES: &[AppRule] = &[
-    AppRule { id: "MIG-CAL-1", text: "command or write data presented before c0_init_calib_complete" },
     AppRule { id: "MIG-CMD-1", text: "app_en dropped or the request changed before app_rdy accepted it" },
-    AppRule { id: "MIG-CMD-2", text: "reserved app_cmd code" },
-    AppRule { id: "MIG-CMD-4", text: "app_addr not aligned to a BL8 burst (low three column bits set)" },
+    AppRule { id: "MIG-CMD-2", text: "app_cmd code other than write (000), read (001) or, with ECC, wr_bytes (011)" },
     AppRule { id: "MIG-WR-1", text: "app_wdf_wren without app_wdf_end (a 4:1 write word is one burst)" },
+    AppRule { id: "MIG-WR-2", text: "write data presented more than two clocks after its write command was accepted" },
+    AppRule { id: "MIG-WR-3", text: "app_wdf_wren dropped or the write data changed before app_wdf_rdy accepted it" },
+    AppRule { id: "MIG-X-1", text: "X or Z on a sampled application control input (app_en, app_cmd, app_addr, app_wdf_wren, app_wdf_end)" },
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,38 +171,71 @@ impl std::fmt::Display for AppViolation {
 /// Checks the user logic's behaviour on the native interface, once per `ui_clk` cycle.
 #[derive(Clone, Debug, Default)]
 pub struct AppChecker {
+    pub ecc: bool,
     cycle: u64,
     held: Option<(u8, u64, bool)>,
+    held_wd: Option<([u8; WORD], u64)>,
+    wr_cmds: u64,
+    wr_data: u64,
+    /// The write-command count of the last three cycles.
+    wr_hist: [u64; 3],
+    wr_reported: u64,
 }
 
 impl AppChecker {
+    pub fn new(ecc: bool) -> AppChecker {
+        AppChecker {
+            ecc,
+            ..AppChecker::default()
+        }
+    }
+
     /// `app` as driven during the cycle, `out` the controller's outputs during the same cycle.
     pub fn check(&mut self, app: &AppIn, out: &AppOut) -> Vec<AppViolation> {
         let mut v = Vec::new();
         let n = self.cycle;
         let mut add = |rule: &'static str, detail: String| v.push(AppViolation { rule, cycle: n, detail });
-        if (app.en || app.wdf_wren) && !out.calib_complete {
-            add("MIG-CAL-1", "presented before c0_init_calib_complete".into());
+        if app.x_ctrl {
+            add("MIG-X-1", "unknown bit on a control input".into());
         }
         if let Some(h) = self.held.take()
             && !(app.en && (app.cmd, app.addr, app.hi_pri) == h)
         {
             add("MIG-CMD-1", "request dropped or changed before app_rdy".into());
         }
+        let cmd_ok = app.cmd == CMD_WRITE || app.cmd == CMD_READ || (self.ecc && app.cmd == CMD_WR_BYTES);
         if app.en {
-            if app.cmd > CMD_READ {
+            if !cmd_ok {
                 add("MIG-CMD-2", format!("app_cmd = {}", app.cmd));
-            }
-            if app.addr & 7 != 0 {
-                add("MIG-CMD-4", format!("app_addr = {:#x}", app.addr));
             }
             if !out.rdy {
                 self.held = Some((app.cmd, app.addr, app.hi_pri));
+            } else if app.cmd == CMD_WRITE || app.cmd == CMD_WR_BYTES {
+                self.wr_cmds += 1;
             }
         }
-        if app.wdf_wren && !app.wdf_end {
-            add("MIG-WR-1", "app_wdf_wren without app_wdf_end".into());
+        if let Some(h) = self.held_wd.take()
+            && !(app.wdf_wren && (app.wdf_data, app.wdf_mask) == h)
+        {
+            add("MIG-WR-3", "write data dropped or changed before app_wdf_rdy".into());
         }
+        if app.wdf_wren {
+            if !app.wdf_end {
+                add("MIG-WR-1", "app_wdf_wren without app_wdf_end".into());
+            }
+            if out.wdf_rdy {
+                self.wr_data += 1;
+            } else {
+                self.held_wd = Some((app.wdf_data, app.wdf_mask));
+            }
+        }
+        // a write accepted at cycle j needs its data presented (accepted, or being offered) by cycle j + 2
+        let presented = self.wr_data + (app.wdf_wren && !out.wdf_rdy) as u64;
+        if self.wr_hist[1] > presented && self.wr_hist[1] > self.wr_reported {
+            self.wr_reported = self.wr_hist[1];
+            add("MIG-WR-2", format!("{} write commands accepted by two clocks ago, {} data words presented", self.wr_hist[1], presented));
+        }
+        self.wr_hist = [self.wr_cmds, self.wr_hist[0], self.wr_hist[1]];
         self.cycle += 1;
         v
     }

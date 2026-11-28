@@ -11,7 +11,7 @@
 //!   (read-after-write and write-after-write order is kept); read data returns to the user in request order.
 //! * Refresh every tREFI (precharge all, REF) and a ZQCS every `zq_every` refreshes.
 
-use crate::app::{AddrMap, AppIn, AppOut, CMD_READ, WORD};
+use crate::app::{AddrMap, AppIn, AppOut, CMD_READ, CMD_WR_BYTES, WORD};
 use crate::ecc;
 use ddr4_dfi::dfi::{Cmd, CtlCycle, Data, DfiCfg, MAX_PH, PhyCycle};
 use ddr4_dfi::params::DramParams;
@@ -60,8 +60,20 @@ struct Req {
     row: u32,
     col: u32,
     app_addr: u64,
+    /// Memory clock the request arrived (a CAS to a row that was already open then is a row hit).
+    t_acc: i64,
     /// Write data index (writes) in acceptance order.
     didx: u64,
+}
+
+type ReadDone = ([u8; WORD], [u8; WORD], u8, u8, u64);
+
+#[derive(Clone, Copy, Debug)]
+struct Rmw {
+    didx: u64,
+    d: crate::app::DramAddr,
+    app_addr: u64,
+    old: Option<[u8; WORD]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,12 +117,16 @@ pub struct Controller {
     queue: Vec<Req>,
     seq: u64,
     wdf: HashMap<u64, ([u8; WORD], u64)>,
+    wdf_x: HashMap<u64, [u8; WORD]>,
     wdf_in: u64,
     wr_accepted: u64,
     rd_order: VecDeque<u64>,
     rd_inflight: VecDeque<(u64, u64)>,
     rd_acc: Vec<Data>,
-    rd_ready: HashMap<u64, ([u8; WORD], u8, u8, u64)>,
+    rd_ready: HashMap<u64, ReadDone>,
+    /// A wr_bytes read-modify-write in progress: (write data index, DRAM address, the old word once it has been read, mask).
+    rmw: Option<Rmw>,
+    rmw_seq: u64,
     // timing state
     banks: [[Bank; 4]; 4],
     acts: VecDeque<i64>,
@@ -172,12 +188,15 @@ impl Controller {
             queue: Vec::new(),
             seq: 0,
             wdf: HashMap::new(),
+            wdf_x: HashMap::new(),
             wdf_in: 0,
             wr_accepted: 0,
             rd_order: VecDeque::new(),
             rd_inflight: VecDeque::new(),
             rd_acc: Vec::new(),
             rd_ready: HashMap::new(),
+            rmw: None,
+            rmw_seq: u64::MAX,
             banks: [[b; 4]; 4],
             acts: VecDeque::new(),
             last_act: (NEVER, 0),
@@ -397,12 +416,16 @@ impl Controller {
         let t = self.cfg.dfi.timing;
         let bg = q.bg as usize;
         let bank = &mut self.banks[bg][q.ba as usize];
+        if bank.act < q.t_acc {
+            self.stats.row_hits += 1;
+        }
         if q.write {
             bank.last_wr = g;
             self.last_wr_bg[bg] = g;
             self.last_wr_any = g;
             self.stats.writes += 1;
             let (word, mask) = self.wdf.remove(&q.didx).unwrap();
+            let wx = self.wdf_x.remove(&q.didx).unwrap_or([0; WORD]);
             for i in 0..self.cfg.dfi.burst_clocks() as usize {
                 let mut d = Data::default();
                 let mut m = 0u32;
@@ -412,6 +435,7 @@ impl Controller {
                     for l in 0..8 {
                         let v = word[beat * 8 + l];
                         d.v[Data::idx(b, l)] = v;
+                        d.x[Data::idx(b, l)] = wx[beat * 8 + l];
                         data64 |= (v as u64) << (8 * l);
                         if !self.cfg.ecc && (mask >> (beat * 8 + l)) & 1 == 1 {
                             m |= 1 << Data::idx(b, l);
@@ -464,31 +488,42 @@ impl Controller {
         if self.phase == Phase::Run {
             if app.en && self.out.rdy {
                 let d = self.map.decode(app.addr);
-                let write = app.cmd != CMD_READ;
-                let didx = if write {
+                let rmw_cmd = self.cfg.ecc && app.cmd == CMD_WR_BYTES;
+                let write = app.cmd != CMD_READ && !rmw_cmd;
+                let didx = if write || rmw_cmd {
                     self.wr_accepted += 1;
                     self.wr_accepted - 1
                 } else {
                     0
                 };
-                self.queue.push(Req {
-                    seq: self.seq,
-                    write,
-                    bg: d.bg,
-                    ba: d.ba,
-                    row: d.row,
-                    col: d.col,
-                    app_addr: app.addr & !7,
-                    didx,
-                });
-                if !write {
-                    self.rd_order.push_back(self.seq);
+                if rmw_cmd {
+                    // read-modify-write: an internal read now, the merged write when both the old word and the new data are here
+                    self.rmw = Some(Rmw { didx, d, app_addr: app.addr & !7, old: None });
+                    self.rmw_seq = self.seq;
+                    self.queue.push(Req { seq: self.seq, write: false, bg: d.bg, ba: d.ba, row: d.row, col: d.col, app_addr: app.addr & !7, t_acc: now as i64, didx: 0 });
+                    self.seq += 1;
+                } else {
+                    self.queue.push(Req {
+                        seq: self.seq,
+                        write,
+                        bg: d.bg,
+                        ba: d.ba,
+                        row: d.row,
+                        col: d.col,
+                        app_addr: app.addr & !7,
+                        t_acc: now as i64,
+                        didx,
+                    });
+                    if !write {
+                        self.rd_order.push_back(self.seq);
+                    }
+                    self.seq += 1;
                 }
-                self.seq += 1;
                 self.stats.max_queue = self.stats.max_queue.max(self.queue.len() as u64);
             }
             if app.wdf_wren && app.wdf_end && self.out.wdf_rdy {
                 self.wdf.insert(self.wdf_in, (app.wdf_data, app.wdf_mask));
+                self.wdf_x.insert(self.wdf_in, app.wdf_x);
                 self.wdf_in += 1;
             }
         }
@@ -499,6 +534,7 @@ impl Controller {
                 self.rd_acc.push(rsp.ph[p].rddata);
                 if self.rd_acc.len() == self.cfg.dfi.burst_clocks() as usize {
                     let mut word = [0u8; WORD];
+                    let mut xw = [0u8; WORD];
                     let (mut single, mut multi) = (0u8, 0u8);
                     for (i, d) in self.rd_acc.iter().enumerate() {
                         for b in 0..2usize {
@@ -524,28 +560,52 @@ impl Controller {
                             }
                             for l in 0..8 {
                                 word[beat * 8 + l] = (data64 >> (8 * l)) as u8;
+                                xw[beat * 8 + l] = d.x[Data::idx(b, l)];
                             }
                         }
                     }
                     self.rd_acc.clear();
                     if let Some((seq, addr)) = self.rd_inflight.pop_front() {
-                        self.rd_ready.insert(seq, (word, single, multi, addr));
+                        if seq == self.rmw_seq {
+                            if let Some(r) = self.rmw.as_mut() {
+                                r.old = Some(word);
+                            }
+                        } else {
+                            self.rd_ready.insert(seq, (word, xw, single, multi, addr));
+                        }
                     }
                 }
             }
         }
         if let Some(&front) = self.rd_order.front()
-            && let Some((word, s, m, addr)) = self.rd_ready.remove(&front)
+            && let Some((word, xw, s, m, addr)) = self.rd_ready.remove(&front)
         {
             self.rd_order.pop_front();
             out.rd_valid = true;
             out.rd_end = true;
             out.rd_data = word;
+            out.rd_x = xw;
             out.ecc_single = s;
             out.ecc_multiple = m;
             if s != 0 || m != 0 {
                 out.ecc_err_addr = addr;
             }
+        }
+
+        // --- wr_bytes: merge the old word with the new data under the byte mask, then write it
+        if let Some(r) = self.rmw
+            && let Some(old) = r.old
+            && let Some(&(new, mask)) = self.wdf.get(&r.didx)
+        {
+            let mut merged = [0u8; WORD];
+            for (i, m) in merged.iter_mut().enumerate() {
+                *m = if (mask >> i) & 1 == 1 { old[i] } else { new[i] };
+            }
+            self.wdf.insert(r.didx, (merged, 0));
+            self.queue.push(Req { seq: self.seq, write: true, bg: r.d.bg, ba: r.d.ba, row: r.d.row, col: r.d.col, app_addr: r.app_addr, t_acc: now as i64, didx: r.didx });
+            self.seq += 1;
+            self.rmw = None;
+            self.rmw_seq = u64::MAX;
         }
 
         // --- state machine
@@ -634,7 +694,7 @@ impl Controller {
         // --- outputs for the next cycle
         if self.phase == Phase::Run {
             out.calib_complete = true;
-            out.rdy = self.queue.len() < QDEPTH && self.ref_state == 0;
+            out.rdy = self.queue.len() < QDEPTH && self.ref_state == 0 && self.rmw.is_none();
             out.wdf_rdy = self.wdf.len() < WDF_DEPTH;
         } else {
             out.calib_complete = false;

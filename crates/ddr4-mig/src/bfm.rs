@@ -2,7 +2,7 @@
 //! A user-logic stand-in for the native interface (traffic generator + scoreboard), used by the Rust tests. It follows the
 //! registered-interface convention of `Controller::cycle`: `step` sees the outputs visible before the clock edge.
 
-use crate::app::{AddrMap, AppIn, AppOut, CMD_READ, CMD_WRITE, DramAddr, WORD};
+use crate::app::{AddrMap, AppIn, AppOut, CMD_READ, CMD_WR_BYTES, CMD_WRITE, DramAddr, WORD};
 use ddr4_dfi::traffic::Rng;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -20,18 +20,18 @@ pub struct AppBfm {
     pub remaining: u64,
     pool: Vec<u64>,
     cmd_q: VecDeque<Cmd>,
-    wdata_q: VecDeque<([u8; WORD], u64)>,
     cur_cmd: Option<Cmd>,
     cur_wd: Option<([u8; WORD], u64)>,
     model: HashMap<u64, [u8; WORD]>,
     written: HashSet<u64>,
     expect: VecDeque<[u8; WORD]>,
     last: AppIn,
-    /// Percent of cycles in which a new command is offered / write data is offered.
+    /// Percent of cycles in which a new command is offered.
     pub cmd_rate: u64,
-    pub data_rate: u64,
     /// Allow byte masks on writes to already written words (off for the ECC channel).
     pub allow_mask: bool,
+    /// ECC channel: masked writes use `wr_bytes` (read-modify-write).
+    pub ecc: bool,
     pub reads_checked: u64,
     pub writes_done: u64,
     pub errors: u64,
@@ -58,7 +58,6 @@ impl AppBfm {
             remaining: ntxn,
             pool: pool_addrs,
             cmd_q: VecDeque::new(),
-            wdata_q: VecDeque::new(),
             cur_cmd: None,
             cur_wd: None,
             model: HashMap::new(),
@@ -66,8 +65,8 @@ impl AppBfm {
             expect: VecDeque::new(),
             last: AppIn::default(),
             cmd_rate: 70,
-            data_rate: 70,
             allow_mask: true,
+            ecc: false,
             reads_checked: 0,
             writes_done: 0,
             errors: 0,
@@ -79,7 +78,6 @@ impl AppBfm {
         self.remaining == 0
             && self.cmd_q.is_empty()
             && self.cur_cmd.is_none()
-            && self.wdata_q.is_empty()
             && self.cur_wd.is_none()
             && self.expect.is_empty()
     }
@@ -105,7 +103,8 @@ impl AppBfm {
         }
         self.cmd_q.push_back(Cmd { write, addr, data, mask });
         if write {
-            self.wdata_q.push_back((data, mask));
+            // the write data is presented with the command (never later: PG150 allows at most two clocks after it)
+            self.cur_wd = Some((data, mask));
         }
         self.remaining -= 1;
     }
@@ -137,7 +136,7 @@ impl AppBfm {
             match self.expect.pop_front() {
                 Some(w) => {
                     self.reads_checked += 1;
-                    if out.rd_data != w {
+                    if out.rd_data != w || out.rd_x != [0; WORD] {
                         let bad = (0..WORD).find(|&i| out.rd_data[i] != w[i]).unwrap();
                         self.fail(format!("read data mismatch at byte {bad}: got {:#04x} want {:#04x}", out.rd_data[bad], w[bad]));
                     }
@@ -147,7 +146,7 @@ impl AppBfm {
         }
         let mut app = AppIn::default();
         if out.calib_complete {
-            if self.cmd_q.is_empty() && self.cur_cmd.is_none() && self.remaining > 0 && self.rng.below(100) < self.cmd_rate {
+            if self.cmd_q.is_empty() && self.cur_cmd.is_none() && self.cur_wd.is_none() && self.remaining > 0 && self.rng.below(100) < self.cmd_rate {
                 self.next_txn();
             }
             if self.cur_cmd.is_none()
@@ -155,12 +154,15 @@ impl AppBfm {
             {
                 self.cur_cmd = Some(c);
             }
-            if self.cur_wd.is_none() && !self.wdata_q.is_empty() && self.rng.below(100) < self.data_rate {
-                self.cur_wd = self.wdata_q.pop_front();
-            }
             if let Some(c) = self.cur_cmd {
                 app.en = true;
-                app.cmd = if c.write { CMD_WRITE } else { CMD_READ };
+                app.cmd = if !c.write {
+                    CMD_READ
+                } else if self.ecc && c.mask != 0 {
+                    CMD_WR_BYTES
+                } else {
+                    CMD_WRITE
+                };
                 app.addr = c.addr;
             }
             if let Some((d, m)) = self.cur_wd {

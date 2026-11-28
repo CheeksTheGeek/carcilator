@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 // E2E testbench of the MIG-shaped shell on the native application interface: user-style random traffic (writes with byte masks,
-// reads, back to back, data before/after the command) against a scoreboard, instantiating the shell exactly like the AMD IP
+// reads, write data with the command or before it (PG150 allows up to two clocks after it too)) against a scoreboard, instantiating the shell exactly like the AMD IP
 // (module ddr4_0 from tools/mig/gen_shell.py). The DRAM side is eight (nine with -DECC) DDR4 component models (module ddr4_comp,
 // tools/ddr4/gen_shell.py) on the shell's c0_ddr4_* pins; with +DDR4_PATH=fast the pins are not used (the devices stay idle).
 //
 // Prints   MIG: PASS (<reads> reads checked, <writes> writes, <ui cycles> ui cycles)   or   MIG: FAIL ...
-// Plusargs: +NTXN=<n>, +SEED=<n>, +MIG_NEG=<1..10> (controller timing bug), +MISUSE=<1..5> (application protocol misuse: 1 unaligned
-//   address, 2 request withdrawn, 3 reserved app_cmd, 4 command before calibration, 5 write data without app_wdf_end).
+// Plusargs: +NTXN=<n>, +SEED=<n>, +MIG_NEG=<1..10> (controller timing bug), +MISUSE=<1..5> (application protocol misuse, PG150 rules
+//   of docs/ref/mig_ddr4_ports.md: 1 reserved app_cmd MIG-CMD-2, 2 request withdrawn MIG-CMD-1, 3 write data without app_wdf_end
+//   MIG-WR-1, 4 write data 8 clocks after its command MIG-WR-2, 5 unknown app_addr MIG-X-1).
 `timescale 1ps/1ps
 module tb;
   parameter int NTXN = 2000;
@@ -97,7 +98,8 @@ module tb;
   int cur_p = 0;
   logic [511:0] cur_d;
   logic [63:0] cur_m;
-  logic wd_v = 0;
+  logic wd_v = 0, wd_pend = 0;
+  int wd_hold = 0;
   int issued = 0, n_reads = 0, n_writes = 0, errs = 0, ui_cycles = 0;
   int misused = 0;
   logic done = 0;
@@ -149,8 +151,8 @@ module tb;
         n_reads++;
       end
     end
-    // next command
-    if (!cur_v && issued < ntxn && calib && (rnd() % 100) < 70) begin
+    // next command: a write presents its data with the command (or, once, late for the MISUSE=4 run)
+    if (!cur_v && !wd_v && !wd_pend && issued < ntxn && calib && (rnd() % 100) < 70) begin
       int p;
       p = rnd() % NP;
       cur_p = p;
@@ -160,40 +162,42 @@ module tb;
       cur_d = {rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd()};
       cur_m = 64'h0;
       if (cur_wr && pool_valid[p] && (rnd() % 4) == 0) cur_m = {rnd(), rnd()} & {rnd(), rnd()};
-`ifdef ECC
-      cur_m = 64'h0;
-`endif
       if (cur_wr) begin
-        wq_d[wq_t % 64] = cur_d;
-        wq_m[wq_t % 64] = cur_m;
-        wq_t++;
+        wd_pend = 1;
+        wd_hold = (misuse == 4 && misused == 0 && issued > 20) ? 8 : 0;
+        if (wd_hold != 0) misused = ui_cycles;
+      end
+    end
+    if (wd_pend && !wd_v) begin
+      if (wd_hold > 0) wd_hold--;
+      else begin
+        wdf_data <= cur_d;
+        wdf_mask <= cur_m;
+        wd_v = 1;
+        wd_pend = 0;
       end
     end
     app_en <= cur_v;
+`ifdef ECC
+    app_cmd <= !cur_wr ? 3'd1 : (cur_m != 64'h0) ? 3'd3 : 3'd0;   // wr_bytes: read-modify-write of the masked bytes
+`else
     app_cmd <= cur_wr ? 3'd0 : 3'd1;
+`endif
     app_addr <= pool[cur_p];
-    // write data: independent of the command (before, with or after it)
-    if (!wd_v && wq_h != wq_t && (rnd() % 100) < 70) begin
-      wdf_data <= wq_d[wq_h % 64];
-      wdf_mask <= wq_m[wq_h % 64];
-      wq_h++;
-      wd_v = 1;
-    end
-    wdf_wren <= wd_v;
-    wdf_end <= wd_v;
+    wdf_wren <= wd_v && !wd_pend;
+    wdf_end <= wd_v && !wd_pend;
     // application protocol misuse (fault runs): once, after the traffic has started; the run then goes on for 300 cycles
     if (misuse != 0 && misused == 0) begin
       case (misuse)
-        1: if (issued > 20) begin misused = ui_cycles; app_en <= 1; app_cmd <= 3'd1; app_addr <= pool[0] | 29'd1; end
+        1: if (issued > 20) begin misused = ui_cycles; app_en <= 1; app_cmd <= 3'd5; app_addr <= pool[2]; end
         2: if (issued > 20 && app_en && !app_rdy) begin misused = ui_cycles; app_en <= 0; end
-        3: if (issued > 20) begin misused = ui_cycles; app_en <= 1; app_cmd <= 3'd5; app_addr <= pool[2]; end
-        4: if (!calib && ui_cycles == 50) begin misused = ui_cycles; app_en <= 1; app_cmd <= 3'd1; app_addr <= 0; end
-        5: if (issued > 20) begin misused = ui_cycles; wdf_wren <= 1; wdf_end <= 0; wdf_data <= 0; end
+        3: if (issued > 20) begin misused = ui_cycles; wdf_wren <= 1; wdf_end <= 0; wdf_data <= 0; end
+        5: if (issued > 20) begin misused = ui_cycles; app_en <= 1; app_cmd <= 3'd1; app_addr <= 29'bx; end
         default: ;
       endcase
     end
     // finish
-    if (issued == ntxn && !cur_v && wq_h == wq_t && !wd_v && eq_h == eq_t && !done && misuse == 0) begin
+    if (issued == ntxn && !cur_v && !wd_v && !wd_pend && eq_h == eq_t && !done && misuse == 0) begin
       done = 1;
       if (errs == 0 && n_reads > 0 && n_writes > 0)
         $display("MIG: PASS (%0d reads checked, %0d writes, %0d ui cycles)", n_reads, n_writes, ui_cycles);

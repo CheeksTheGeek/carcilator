@@ -49,6 +49,7 @@ pub const RULES: &[RuleInfo] = &[
     RuleInfo { id: "DFI-TRN-3", side: P, text: "dfi_rdlvl_resp set while no read leveling enable is high" },
     RuleInfo { id: "DFI-TRN-4", side: C, text: "data enable while a leveling enable is asserted" },
     RuleInfo { id: "DFI-TRN-5", side: C, text: "more than one leveling enable asserted" },
+    RuleInfo { id: "DFI-X-1", side: C, text: "unknown (X or Z) bit on a DFI control signal" },
 ];
 
 /// Is `id` a registered rule?

@@ -62,18 +62,31 @@ Application rules `MIG-CAL-1, MIG-CMD-1, MIG-CMD-2, MIG-CMD-4, MIG-WR-1` are che
 
 | gate | command |
 |---|---|
-| DFI catalogue + negatives (30 rules) | `cargo test -p ddr4-dfi --test catalogue` |
+| DFI catalogue + negatives (31 rules) | `cargo test -p ddr4-dfi --test catalogue` |
 | composed vs fast differential | `cargo test -p ddr4-dfi --test diff` |
 | controller on both paths, ECC, AXI, injected bugs | `cargo test -p ddr4-mig --release` |
 | ports of the six generated shells | `tools/mig/check_ports.py` (run by `tools/mig/run_all.sh`) |
 | Carcilator E2E | `tools/mig/run_all.sh <scratch>` |
 
+## Four-state (D4)
+
+Read data carries X from the device (never-written or corrupted cells) through `DfiPhy` / `DfiMem`, the controller and out on
+`app_rd_data` / `s_axi_rdata`; the application's write data X bits travel to the DRAM pins as X. An X or Z on a control
+input is never read as 0: on the application interface it is reported as `MIG-X-1` and the request is not issued, on the DFI
+control bundle the phase is deselected and `DFI-X-1` is reported. Never-written cells read X on both paths
+(`+DDR4_UNINIT=x|zero|<hex>`, default X, applies to the devices and to the fast path alike).
+
 ## Known gaps
 
-* DFI spec text unverified (login-gated): `[verify]` rows of docs/ref/dfi/rules.md. Single rank, no 3DS, no DBI/CRC/parity
-  movement, instant-success training only (no real leveling at the pins).
-* PG150 behaviour is from the public summary; the exact address-map bit order of `ROW_COLUMN_BANK`, the write-data skew limit
-  and ECC register behaviour are the model's reading (`[verify]` in docs/ref/mig_ddr4_ports.md). The AXI4-Lite control port is a stub.
-* `c0_ddr4_app_wdf_data` X bits are read as 0 by the controller (the DFI path carries X, the application interface does not).
-* ECC: partial-word writes (byte masks) are not supported on the x72 channel (no read-modify-write).
-* The x16-part configuration is port-checked but not simulated with x16 devices; `mig_x64_se` likewise.
+* **DFI spec not on disk**: the DFI PDF is login-gated (ddr-phy.org account); nothing could be downloaded. docs/ref/dfi/ has no
+  section citations, its rule set (31) is written from public DFI 4.0/5.x knowledge and marked `[verify]`; the owner must supply the PDF
+  at `/mnt/ssd/carc-models-specs/dfi/` to close it. Single rank, no 3DS, no DBI/CRC/parity movement, instant-success training only
+  (no real leveling at the pins).
+* PG150: read from the public v7.1 PDF (2015) at `/mnt/ssd/carc-models-specs/pg150/`; the current 1.4 guide on docs.amd.com could
+  not be read (JavaScript site). The AXI4 slave details and the ECC / AXI4-Lite control registers are `[verify]`/`[newer?]` rows; the
+  control port is a stub. `app_autoprecharge` (a Vivado option, absent in the generated configurations) is not modelled.
+* ECC `wr_bytes` read-modify-write serializes the interface while it runs (`app_rdy` low); AXI writes with partial strobes on the x72
+  channel are not converted to `wr_bytes`.
+* The x16-part (`mig_x64_x16part`) and single-ended-clock (`mig_x64_se`) configurations are port-checked but not simulated with x16
+  devices.
+* `ddr4_dfi_phy` (the attach-at-DFI shell) is exercised only through our own controller; no third-party controller has driven it.

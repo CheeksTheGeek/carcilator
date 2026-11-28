@@ -120,6 +120,8 @@ pub struct CtlCycle {
     pub wrlvl_strobe: bool,
     pub rdlvl_en: bool,
     pub rdlvl_gate_en: bool,
+    /// An unknown (X/Z) bit on a control signal of this cycle (set by the simulator glue, PLAN.md D4).
+    pub ctl_unknown: bool,
 }
 
 impl CtlCycle {
@@ -136,6 +138,7 @@ impl CtlCycle {
             wrlvl_strobe: false,
             rdlvl_en: false,
             rdlvl_gate_en: false,
+            ctl_unknown: false,
         }
     }
 }

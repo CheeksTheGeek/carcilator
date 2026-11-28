@@ -39,5 +39,6 @@ the PDF. `Side`: who must obey the rule (`C` controller, `P` PHY). The table is 
 | DFI-TRN-3 | P | `dfi_rdlvl_resp` must not be set while neither `dfi_rdlvl_en` nor `dfi_rdlvl_gate_en` is high | DFI training interface |
 | DFI-TRN-4 | C | no data enable (`dfi_wrdata_en`, `dfi_rddata_en`) while any leveling enable is asserted | DFI training interface [verify] |
 | DFI-TRN-5 | C | at most one of `dfi_wrlvl_en`, `dfi_rdlvl_en`, `dfi_rdlvl_gate_en` asserted at a time | DFI training interface [verify] |
+| DFI-X-1 | C | no unknown (X or Z) bit on a DFI control signal (command, enable, status or update signals) in a cycle: the model never reads an X as 0 (PLAN.md D4) | model rule, not in the DFI spec |
 
-30 rules.
+31 rules.

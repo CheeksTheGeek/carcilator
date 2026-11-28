@@ -141,6 +141,27 @@ pub fn read_ctl(io: &Io<'_>, ix: &Idx) -> CtlCycle {
             ph.wrdata.x[i] = x as u8;
         }
     }
+    // an unknown bit on a control signal is never read as 0: the phase is deselected and the cycle flagged (DFI-X-1)
+    let mut unk = false;
+    for p in 0..P {
+        let mut u = 0u64;
+        for (k, w) in [(0usize, 18usize), (1, 2), (2, 2), (8, 3), (14, 18)] {
+            u |= get(io, ix.c2p[k], w * p, w).1;
+        }
+        for k in [3usize, 4, 5, 6, 7, 9, 10, 11, 12, 15, 16] {
+            u |= get(io, ix.c2p[k], p, 1).1;
+        }
+        if u != 0 {
+            unk = true;
+            c.ph[p].cmd.cs_n = true;
+            c.ph[p].wrdata_en = false;
+            c.ph[p].rddata_en = false;
+        }
+    }
+    for k in 17..=26usize {
+        unk |= get(io, ix.c2p[k], 0, if k == 22 { 4 } else { 1 }).1 != 0;
+    }
+    c.ctl_unknown = unk;
     c.init_start = g(17, 0, 1) == 1;
     c.ctrlupd_req = g(18, 0, 1) == 1;
     c.phyupd_ack = g(19, 0, 1) == 1;
@@ -268,6 +289,34 @@ pub fn bytes(io: &Io<'_>, port: usize, n: usize) -> Vec<u8> {
 /// Read up to 64 bits of an input.
 pub fn word(io: &Io<'_>, port: usize, n: usize) -> u64 {
     get(io, port, 0, n).0
+}
+
+/// Read a wide input as bytes and their unknown bits.
+pub fn bytes_x(io: &Io<'_>, port: usize, n: usize) -> (Vec<u8>, Vec<u8>) {
+    let mut v = Vec::with_capacity(n);
+    let mut x = Vec::with_capacity(n);
+    for i in 0..n {
+        let (a, b) = get(io, port, 8 * i, 8);
+        v.push(a as u8);
+        x.push(b as u8);
+    }
+    (v, x)
+}
+
+/// Is any bit of the port unknown?
+pub fn has_x(io: &Io<'_>, port: usize) -> bool {
+    io.input_has_x(port)
+}
+
+/// Set a wide output from bytes and their unknown bits.
+pub fn set_bytes_x(io: &mut Io<'_>, port: usize, data: &[u8], x: &[u8]) {
+    let limbs = data.len().div_ceil(8).max(1);
+    set_bits(io, port, limbs, |v, u| {
+        for (i, b) in data.iter().enumerate() {
+            put(v, 8 * i, 8, *b as u64);
+            put(u, 8 * i, 8, x[i] as u64);
+        }
+    });
 }
 
 /// Set a wide output from bytes.

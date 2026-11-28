@@ -163,6 +163,9 @@ impl DfiChecker {
         let bc = self.cfg.burst_clocks() as u64;
         let v = |rule: &'static str, phase: usize, detail: String| Violation { rule, cycle: n, phase, detail };
 
+        if c.ctl_unknown {
+            out.push(v("DFI-X-1", 0, "unknown bit on a DFI control signal".into()));
+        }
         // status interface
         if r.init_complete && !self.started && !c.init_start {
             out.push(v("DFI-INIT-1", 0, "dfi_init_complete without dfi_init_start".into()));

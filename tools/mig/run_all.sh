@@ -40,7 +40,15 @@ run() { # <label> <dir> <expected PASS prefix> <args...> ; prints the summary an
   local p dv fv mv
   p=$(grep -m1 "^$pass" "$d.run.log"); dv=$(grep -m1 '^DDR4 VIOLATIONS:' "$d.run.log"); fv=$(grep -m1 '^DFI VIOLATIONS:' "$d.run.log"); mv=$(grep -m1 '^MIG VIOLATIONS:' "$d.run.log")
   if [ -n "$p" ] && [ "$dv" = "DDR4 VIOLATIONS: 0" ] && [ "$fv" = "DFI VIOLATIONS: 0" ] && [ "$mv" = "MIG VIOLATIONS: 0" ]; then
-    say "$label: $p; $dv; $fv; $mv; wall ${LAST_WALL}s"
+    # the DFI monitor must have seen real traffic (a monitor that never ran would also print 0 violations)
+    local st cm we re
+    st=$(grep -m1 '^DFI STATS' "$d.run.log")
+    cm=$(echo "$st" | sed -n 's/.* \([0-9]*\) commands.*/\1/p'); we=$(echo "$st" | sed -n 's/.* \([0-9]*\) wrdata_en.*/\1/p'); re=$(echo "$st" | sed -n 's/.* \([0-9]*\) rddata_en.*/\1/p')
+    if [ "${cm:-0}" -gt 100 ] && [ "${we:-0}" -gt 100 ] && [ "${re:-0}" -gt 100 ]; then
+      say "$label: $p; $dv; $fv ($cm commands, $we wrdata_en, $re rddata_en phases monitored); $mv; wall ${LAST_WALL}s"
+    else
+      say "$label: FAILED: the DFI monitor saw no traffic ($st)"; fail=1
+    fi
   else
     say "$label: FAILED: ${p:-no PASS line}; $dv; $fv; $mv (see $d.run.log)"; fail=1
   fi
@@ -68,12 +76,20 @@ if [ -x "$S/n64/obj/Vtb" ]; then
 fi
 
 say "== application protocol misuse (+MISUSE): the MIG rule must be reported"
-IDS=(MIG-CMD-4 MIG-CMD-1 MIG-CMD-2 MIG-CAL-1 MIG-WR-1)
+IDS=(MIG-CMD-2 MIG-CMD-1 MIG-WR-1 MIG-WR-2 MIG-X-1)
 if [ -x "$S/n64/obj/Vtb" ]; then
   for i in 1 2 3 4 5; do
     id=${IDS[$((i - 1))]}
     timeout 900 taskset -c "$CPUS" "$S/n64/obj/Vtb" +NTXN=2000 +MISUSE=$i +DDR4_PATH=fast > "$S/n64.misuse$i.log" 2>&1
     if grep -q "MIG VIOLATION .* $id violated" "$S/n64.misuse$i.log"; then say "MISUSE $i: $id reported"; else say "MISUSE $i: $id NOT reported"; fail=1; fi
+  done
+fi
+say "== DFI protocol faults injected by the controller (+MIG_DFI_FAULT): the DFI monitor must name the rule"
+if [ -x "$S/n64/obj/Vtb" ]; then
+  for pair in "1 DFI-WR-1" "2 DFI-RD-3"; do
+    set -- $pair
+    timeout 900 taskset -c "$CPUS" "$S/n64/obj/Vtb" +NTXN=1500 +MIG_DFI_FAULT=$1 +DDR4_PATH=fast > "$S/n64.dfifault$1.log" 2>&1
+    if grep -q "DFI VIOLATION .* $2 violated" "$S/n64.dfifault$1.log"; then say "DFI FAULT $1: $2 reported ($(grep -c 'DFI VIOLATION' "$S/n64.dfifault$1.log") lines)"; else say "DFI FAULT $1: $2 NOT reported"; fail=1; fi
   done
 fi
 [ $fail = 0 ] && say "ALL PASS" || say "SOME FAILED"

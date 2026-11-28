@@ -57,9 +57,12 @@ task center_module(input integer mi, input integer rst_act, input integer inc_ac
 endtask
 
 // ---- Write leveling ----------------------------------------------------------------------------------------------------
+integer WL_SETTLE = 350;   // sys cycles (1.75 us) between the write-leveling MRS and the first strobe: the BIOS's cdelay(100) is ~350 CPU cycles; the scaled
+                           // cdelay (14 cycles) put the first DQS 31 ns after the MRS and the model rightly reported tWLMRD (40 nCK = 50 ns) and tWLDQSEN
 task write_leveling_on; begin
   mode_register_write(DDRX_MR_WRLVL_ADDRESS, DDRX_MR_WRLVL_RESET ^ (1 << DDRX_MR_WRLVL_BIT));
   csr_wr(CSR_WLEVEL_EN, 1);
+  repeat (WL_SETTLE) @(posedge user_clk);
 end endtask
 task write_leveling_off; begin
   mode_register_write(DDRX_MR_WRLVL_ADDRESS, DDRX_MR_WRLVL_RESET);

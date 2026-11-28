@@ -289,7 +289,7 @@ Findings against our DDR4 model (classification of the V rows; counts of the PAS
 | V7 | `tREFI_postpone` | 1 | software control (leveling) runs ~70 us without REF (the BIOS flow takes milliseconds) | LiteDRAM: more than 8 postponed refreshes (§4.26 Fig 158); harmless for training data |
 | V8 | `tRFC` (RESOLVED, model changed) | 837 before, 0 now | the controller issues NOP (CS_n low) after REF; the model counted a NOP as a command inside tRFC | JESD79-4C Table 35 defines NOP as a command encoding and note 10 says it "should be used" in Gear Down and Max Power Saving exit; Fig 157 draws DES in tRFC but nothing forbids NOP there. A NOP is therefore no longer a command for tRFC, tMOD, tXS/tXP, init completion, tCMD_GEAR, tPGMPST or tMOD_tCAL (`device.rs`, `features/{gear_down,ppr,cal}.rs`; tests `crates/ddr4/tests/f_nop.rs`, chk case `NOP(use)`) |
 | V8b | `nop_use` (NEW rule `NOP(use)`) | 17 193 | LiteDRAM idles with NOP, not DES, outside gear-down | reported apart from every spacing rule: Table 35 note 10 (NOP should be used in Gear Down / MPSM exit) and Table 36 note 12 (SRX with NOP only for those two modes). "Should" makes it a controller-quality finding, not a timing violation; it is still counted in `DDR4 VIOLATIONS` so the gate sees it |
-| V9 | `x_cmd` | 2045 (2043 NOPs counted on the pins by the iverilog monitor + 2 in the init window; 0 on ACT/RD/WR/PRE/REF/MRS) | NOP with X address bits in hardware control | classified: a VIOLATION by the truth table. Table 35 shows `V` in the BG, BA, C and A12/A13/A10/A0-A9 cells of the NOP row, and note 4 defines V as "H or L (but a defined logic level)". The X is produced by the PHY/bench (unisim ODELAYE3 outputs X until EN_VTC is cleared, F8), i.e. a controller/bench finding, not a model bug; the model keeps reporting it (test `nop_with_an_undefined_address_is_still_an_x_cmd_violation`) |
+| V9 | `x_cmd` | 2045 (the iverilog pin monitor with `ddr4_mini` counted 2 043 X-address NOPs and 0 on ACT/RD/WR/PRE/REF/MRS; the other 2 of the model's count are not identified) | NOP with X address bits in hardware control | classified: a VIOLATION by the truth table. Table 35 shows `V` in the BG, BA, C and A12/A13/A10/A0-A9 cells of the NOP row, and note 4 defines V as "H or L (but a defined logic level)". The X is produced by the PHY/bench (unisim ODELAYE3 outputs X until EN_VTC is cleared, F8), i.e. a controller/bench finding, not a model bug; the model keeps reporting it (test `nop_with_an_undefined_address_is_still_an_x_cmd_violation`) |
 | M1 | (model bug, FIXED) `mr_combination` at MR2 | 1 per init | JEDEC init order loads MR2 (RTT_WR) before MR1; the model treated an unwritten MR1 as "DLL off" | model bug: `crates/ddr4/src/features/odt.rs` now requires MR1 written; test `rtt_wr_in_mr2_before_mr1_is_not_a_dll_off_violation` (fails without the fix) |
 | M2 | (ddr4-carc bug, FIXED) `PinsIn.alert_n` missing | build | lead's `ddr4-carc` lib.rs predates the `alert_n` field; superseded by lead's own fix, merged | |
 
@@ -302,7 +302,7 @@ No tMRD/tMOD/tXPR/tZQinit violations: the DFII CSR spacing (120 ns between MRS =
   re-verified, the full flow was not re-run with the final mini model/core).
 * Our DDR4 model under Carcilator, `+FAST_CAL +WDLY=128` (taps of the debug model for read bitslip 4 / delay 256, write delay 128 = the transition
   the real model's write leveling found): **`LITEDRAM: PASS (4096 bytes checked)`** after the shell fix below (before it: `FAIL (ok=0 bad=4096)`, every beat X).
-  Violations of that run (239 us, 20 311 counted): `NOP(use)` 17 193, `X(command/address)` 2 045, `ODT(low)` 1 023, `ODT(MRS)` 48, `MR(tCCD_L)` 1,
+  Violations of that run (264 us simulated, 20 311 counted): `NOP(use)` 17 193, `X(command/address)` 2 045, `ODT(low)` 1 023, `ODT(MRS)` 48, `MR(tCCD_L)` 1,
   `tREFI(postpone)` 1; no tRFC, no write/read-timing, no INIT rule (the `dram_pwr` gate removes V1-V3).
 
 **Root cause of the X reads (F9, evidence in order; a bench/shell defect, NOT the device model).**
@@ -324,7 +324,10 @@ No tMRD/tMOD/tXPR/tZQinit violations: the DFII CSR spacing (120 ns between MRS =
    (plain `assign` when the delay is 0, so the run_all shells are unchanged in structure). No model change was needed or made for this.
 Ruled out on evidence: untrained read taps (the stand-in's taps work with the real model once the pads carry data), a read-path gap in the model (trace), X
 addresses on RD/WR (monitor), IDELAYE3 mishandling a 625 ps stream under Carcilator (`tools/litedram/repro/f10_idelaye3_stream.sv`: MATCH in both). Side finding:
-the build recipe's `gen_wb` core is stale (no F6/F8 fixes: zero-delay loop at 9.17 us under both simulators); `build_e2e.sh` now defaults to the `gen_f7` core.
+the `gen_wb` core of the build recipe is stale (generated before the F6/F8 patches of `gen.sh`: zero-delay loop at 9.17 us under both simulators); `build_e2e.sh` now defaults to
+`$S/gen_f7` = `gen.sh tools/litedram/x16_usp_wb.yml $S/gen_f7` (refresh on, F6/F8 patched); regenerate `gen_wb` the same way (the `tb_wb_idle` recipe above should use the same core).
+Carcilator finding F9b (`tools/litedram/repro/f9b_assign_delay_plain_wire.sv`): `assign #2000` on a plain single-driver wire is a TRANSPORT delay in Carcilator (16 changes) but inertial in iverilog and
+the LRM (0); on an inout port with a second driver Carcilator is inertial (F9). The two cases disagree inside one tool.
 
 Pins for the optional CPU variant (not generated here): `pythondata-cpu-serv 111947d7ab652c28642d7ff0a528dae293ca4601`,
 `pythondata-software-picolibc 6a13ccce7c575b32c102dd9dc52178505b81fe39`,

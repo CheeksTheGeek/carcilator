@@ -123,6 +123,10 @@ pub struct Controller {
     next_ref: i64,
     refs_since_zq: u32,
     ref_state: u8,
+    user_ref: bool,
+    user_zq: bool,
+    ref_ack: bool,
+    zq_ack: bool,
     // DFI scheduling
     wr_sched: BTreeMap<u64, (Data, u32)>,
     rd_sched: std::collections::BTreeSet<u64>,
@@ -185,6 +189,10 @@ impl Controller {
             next_ref: 0,
             refs_since_zq: 0,
             ref_state: 0,
+            user_ref: false,
+            user_zq: false,
+            ref_ack: false,
+            zq_ack: false,
             wr_sched: BTreeMap::new(),
             rd_sched: Default::default(),
             stats: MigStats::default(),
@@ -295,6 +303,13 @@ impl Controller {
                     self.ref_done = g + self.p.trfc as i64;
                     self.stats.refreshes += 1;
                     self.refs_since_zq += 1;
+                    if self.user_ref {
+                        self.user_ref = false;
+                        self.ref_ack = true;
+                    }
+                    if self.user_zq {
+                        self.refs_since_zq = self.refs_since_zq.max(self.cfg.zq_every.max(1));
+                    }
                     self.ref_state = if self.cfg.zq_every != 0 && self.refs_since_zq >= self.cfg.zq_every { 2 } else { 0 };
                     return Some(Cmd::refresh());
                 }
@@ -317,6 +332,10 @@ impl Controller {
                 self.refs_since_zq = 0;
                 self.ref_state = 0;
                 self.stats.zqcs += 1;
+                if self.user_zq {
+                    self.user_zq = false;
+                    self.zq_ack = true;
+                }
                 return Some(Cmd::zq(false));
             }
             return None;
@@ -427,6 +446,20 @@ impl Controller {
             ..AppOut::default()
         };
 
+        // --- user refresh / ZQ requests (held by the application until acknowledged)
+        if self.phase == Phase::Run {
+            if app.ref_req && !self.user_ref {
+                self.user_ref = true;
+                self.next_ref = self.next_ref.min(now as i64);
+            }
+            if app.zq_req && !self.user_zq {
+                self.user_zq = true;
+                self.next_ref = self.next_ref.min(now as i64);
+            }
+        }
+        out.ref_ack = std::mem::take(&mut self.ref_ack);
+        out.zq_ack = std::mem::take(&mut self.zq_ack);
+
         // --- accept application inputs (against the outputs of the previous cycle)
         if self.phase == Phase::Run {
             if app.en && self.out.rdy {
@@ -458,7 +491,6 @@ impl Controller {
                 self.wdf.insert(self.wdf_in, (app.wdf_data, app.wdf_mask));
                 self.wdf_in += 1;
             }
-            out.ref_ack = false;
         }
 
         // --- DFI read data

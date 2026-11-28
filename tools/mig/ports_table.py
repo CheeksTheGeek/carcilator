@@ -52,5 +52,5 @@ for n in order:
     out.append(f"| `{n}` | {r['dir']} | " + ' | '.join(str(r.get(c, '-')) for c in used) + ' |')
 proto = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'protocol.md')).read()
 open(outp, 'w').write('\n'.join(out) + '\n' + proto)
-json.dump({'configs': used, 'ports': rows, 'order': order}, open(f'{base}/ports.json', 'w'), indent=1)
+json.dump({'configs': used, 'ports': rows, 'order': order, 'props': {c: {k[7:]: v for k, v in keys[c].items() if k.startswith('CONFIG.')} for c in used}}, open(os.path.splitext(outp)[0] + '.json', 'w'), indent=1)
 print(len(order), 'ports,', len(used), 'configs')

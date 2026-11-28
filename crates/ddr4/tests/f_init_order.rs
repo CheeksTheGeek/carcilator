@@ -45,11 +45,11 @@ fn standard_init_with_crc_and_dm_is_clean_at_every_grade() {
         let tm = h.dev.timings();
         let twr = tm.t("tWR").nck;
         let twr_crc_dm = tm.t("tWR_CRC_DM").nck;
-        assert!(h.dev.latency().wr as i64 >= twr, "{bin}: WR code covers tWR");
+        assert!(h.dev.latency().wr >= twr, "{bin}: WR code covers tWR");
         if tm.column.rate() >= 2933 {
             // The case the old MR(WR) check could never satisfy: no WR code of Table 14 (max 26) reaches tWR_CRC_DM.
             assert!(twr_crc_dm > 26, "{bin}: tWR_CRC_DM {twr_crc_dm}");
-            assert!((h.dev.latency().wr as i64) < twr_crc_dm, "{bin}");
+            assert!(h.dev.latency().wr < twr_crc_dm, "{bin}");
         }
     }
 }

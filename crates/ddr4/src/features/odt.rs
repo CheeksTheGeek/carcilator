@@ -445,15 +445,10 @@ impl Odt {
     }
 
     pub(crate) fn on_mrs(&mut self, ctx: &mut Ctx, mr: u32, old: u32, new: u32) {
-        match mr {
-            1 => {
-                if (old >> 7) & 1 == 0 && (new >> 7) & 1 == 1 {
-                    self.wl_guard = Some(ctx.cycle + ctx.timings.t("tMOD").nck as u64);
-                }
-                // RTT_WR with the DLL off is judged where dynamic ODT takes effect (a write command, `on_command`), not at
-                // this MRS: the §3.3.1 order writes MR2 (RTT_WR) before MR1 (DLL enable).
-            }
-            _ => {}
+        // RTT_WR with the DLL off is judged where dynamic ODT takes effect (a write command, `on_command`), not at an MRS:
+        // the §3.3.1 order writes MR2 (RTT_WR) before MR1 (DLL enable).
+        if mr == 1 && (old >> 7) & 1 == 0 && (new >> 7) & 1 == 1 {
+            self.wl_guard = Some(ctx.cycle + ctx.timings.t("tMOD").nck as u64);
         }
     }
 

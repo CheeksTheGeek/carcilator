@@ -1,0 +1,497 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! A USB 2.0 device model at packet level: default control endpoint with the standard requests, and a function with a bulk loopback
+//! (OUT 1 / IN 1 share a FIFO, "mass-storage-like"), an interrupt IN endpoint (2) and an isochronous loopback (OUT 3 / IN 3).
+//! Configurable descriptors; optional faults for the negative tests.
+
+use crate::desc::{Descriptors, EpType, Setup, dtype, req};
+use crate::line::Speed;
+use crate::pkt::{Fault, Packet, Parsed, Pid};
+use std::collections::VecDeque;
+
+/// Deliberate device defects (each one is caught by one named rule).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DevFaults {
+    /// Data packets sent by the device carry a wrong CRC16 (USB-P9).
+    pub bad_crc_in: bool,
+    /// The device sends DATA0 on every IN transaction (USB-X4 after the first ACK).
+    pub stuck_toggle: bool,
+    /// No handshake after OUT data (USB-X1).
+    pub no_handshake: bool,
+    /// Handshakes carry broken PID check bits (USB-P1).
+    pub bad_pid_check: bool,
+    /// The response starts this many bit times after the packet (default: 4 FS/LS, 24 HS) (USB-L8 if above the limit).
+    pub response_delay_bits: Option<f64>,
+    /// wTotalLength of the configuration descriptor is wrong (USB-D2).
+    pub total_length_error: i32,
+    /// Send this many bytes more than wLength to GET_DESCRIPTOR (USB-D4).
+    pub extra_descriptor_bytes: usize,
+    /// The status stage of control writes is a one-byte DATA1 packet instead of a zero-length one (USB-X10).
+    pub bad_status_stage: bool,
+}
+
+/// One response of the device.
+#[derive(Clone, Debug)]
+pub struct Reply {
+    pub pkt: Packet,
+    pub fault: Fault,
+    pub delay_bits: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Ep {
+    halt: bool,
+    /// Expected PID bit of the next OUT data.
+    rx_toggle: bool,
+    /// PID bit of the next IN data.
+    tx_toggle: bool,
+    /// Length of the IN data sent and not yet acknowledged.
+    inflight: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+struct Control {
+    setup: Setup,
+    /// Data to return (IN data stage).
+    data: Vec<u8>,
+    sent: usize,
+    out_len: usize,
+    stage: Stage,
+    stall: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Data,
+    Status,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Tok {
+    None,
+    Out(u8),
+    Setup,
+    In,
+    Ping,
+}
+
+/// The device.
+pub struct Device {
+    pub desc: Descriptors,
+    pub speed: Speed,
+    pub hs_capable: bool,
+    pub faults: DevFaults,
+    pub addr: u8,
+    pub config: u8,
+    eps: [Ep; 4],
+    /// Loopback FIFO shared by bulk OUT 1 / IN 1.
+    pub fifo: VecDeque<u8>,
+    fifo_cap: usize,
+    iso_buf: Vec<u8>,
+    int_seq: u8,
+    ctl: Option<Control>,
+    tok: Tok,
+    last_in_ep: Option<u8>,
+    pending_addr: Option<u8>,
+    /// Statistics.
+    pub stat_out_bytes: u64,
+    pub stat_in_bytes: u64,
+}
+
+impl Device {
+    pub fn new(mut desc: Descriptors, hs_capable: bool) -> Device {
+        desc.max_packet0 = if hs_capable { 64 } else { desc.max_packet0.max(8) };
+        // the interrupt and isochronous endpoints of the function
+        let mps = desc.endpoints.first().map(|e| e.max_packet).unwrap_or(64);
+        use crate::desc::EpDesc;
+        desc.endpoints.push(EpDesc { address: 0x82, ty: EpType::Interrupt, max_packet: 8, interval: 4 });
+        desc.endpoints.push(EpDesc { address: 0x03, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 });
+        desc.endpoints.push(EpDesc { address: 0x83, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 });
+        Device {
+            desc,
+            speed: Speed::Fs,
+            hs_capable,
+            faults: DevFaults::default(),
+            addr: 0,
+            config: 0,
+            eps: Default::default(),
+            fifo: VecDeque::new(),
+            fifo_cap: 1024,
+            iso_buf: Vec::new(),
+            int_seq: 0,
+            ctl: None,
+            tok: Tok::None,
+            last_in_ep: None,
+            pending_addr: None,
+            stat_out_bytes: 0,
+            stat_in_bytes: 0,
+        }
+    }
+
+    /// A bulk loopback device (bulk endpoints of `mps` bytes: 64 at full speed, 512 at high speed).
+    pub fn bulk_loopback(hs_capable: bool) -> Device {
+        Device::new(Descriptors::bulk_loopback(if hs_capable { 512 } else { 64 }, hs_capable), hs_capable)
+    }
+
+    /// Bus reset: default state, address 0, unconfigured (9.1.1).
+    pub fn bus_reset(&mut self, speed: Speed) {
+        self.speed = speed;
+        self.addr = 0;
+        self.config = 0;
+        self.eps = Default::default();
+        self.ctl = None;
+        self.tok = Tok::None;
+        self.last_in_ep = None;
+        self.pending_addr = None;
+    }
+
+    fn mps(&self, ep: u8, in_dir: bool) -> usize {
+        if ep == 0 {
+            return usize::from(self.desc.max_packet0);
+        }
+        self.desc
+            .endpoints
+            .iter()
+            .find(|e| e.number() == ep && e.is_in() == in_dir)
+            .map(|e| usize::from(e.max_packet))
+            .unwrap_or(64)
+    }
+
+    fn delay(&self) -> f64 {
+        self.faults.response_delay_bits.unwrap_or(if self.speed == Speed::Hs { 24.0 } else { 4.0 })
+    }
+
+    fn reply(&self, pkt: Packet) -> Option<Reply> {
+        let fault = match &pkt {
+            Packet::Data { .. } if self.faults.bad_crc_in => Fault::BadCrc,
+            Packet::Handshake(_) if self.faults.bad_pid_check => Fault::BadPidCheck,
+            _ => Fault::None,
+        };
+        Some(Reply { pkt, fault, delay_bits: self.delay() })
+    }
+
+    /// A packet arrived (already decoded: a corrupted packet is `Parsed::*`, which the device ignores, 8.7.1). Returns the response.
+    pub fn rx(&mut self, p: &Parsed) -> Option<Reply> {
+        let Parsed::Ok(pkt) = p else {
+            // a corrupted packet is ignored, and so is the rest of its transaction
+            self.tok = Tok::None;
+            return None;
+        };
+        match pkt {
+            Packet::Sof { .. } => None,
+            Packet::Token { pid, addr, ep } => {
+                if *addr != self.addr || *ep > 3 {
+                    self.tok = Tok::None;
+                    return None;
+                }
+                let ep = *ep;
+                match pid {
+                    Pid::Setup => {
+                        self.tok = if ep == 0 { Tok::Setup } else { Tok::None };
+                        None
+                    }
+                    Pid::Out => {
+                        self.tok = Tok::Out(ep);
+                        None
+                    }
+                    Pid::In => {
+                        self.tok = Tok::In;
+                        self.on_in(ep)
+                    }
+                    Pid::Ping => {
+                        self.tok = Tok::Ping;
+                        if self.speed != Speed::Hs {
+                            return None;
+                        }
+                        self.on_ping(ep)
+                    }
+                    _ => None,
+                }
+            }
+            Packet::Data { pid, data } => {
+                let tok = self.tok;
+                self.tok = Tok::None;
+                match tok {
+                    Tok::Setup => self.on_setup_data(*pid, data),
+                    Tok::Out(ep) => self.on_out_data(ep, *pid, data),
+                    _ => None,
+                }
+            }
+            Packet::Handshake(h) => {
+                if *h == Pid::Ack
+                    && let Some(ep) = self.last_in_ep.take()
+                {
+                    self.in_acked(ep);
+                }
+                self.tok = Tok::None;
+                None
+            }
+        }
+    }
+
+    fn on_ping(&mut self, ep: u8) -> Option<Reply> {
+        if self.eps[usize::from(ep)].halt {
+            return self.reply(Packet::Handshake(Pid::Stall));
+        }
+        let space = self.fifo_cap - self.fifo.len() >= self.mps(1, false);
+        if ep == 1 && !space {
+            return self.reply(Packet::Handshake(Pid::Nak));
+        }
+        self.reply(Packet::Handshake(Pid::Ack))
+    }
+
+    fn on_setup_data(&mut self, pid: Pid, data: &[u8]) -> Option<Reply> {
+        if pid != Pid::Data0 {
+            return None;
+        }
+        let s = Setup::parse(data)?;
+        // SETUP re-initialises the control endpoint (8.6.1)
+        self.eps[0] = Ep { rx_toggle: true, tx_toggle: true, ..Default::default() };
+        self.last_in_ep = None;
+        let mut c = Control { setup: s, data: Vec::new(), sent: 0, out_len: 0, stage: Stage::Data, stall: false };
+        self.control_request(&mut c);
+        if s.w_length == 0 || (!s.dir_in() && !c.stall) {
+            c.stage = if s.w_length == 0 { Stage::Status } else { Stage::Data };
+        }
+        if s.dir_in() && c.data.is_empty() && !c.stall {
+            c.stage = Stage::Status;
+        }
+        self.ctl = Some(c);
+        self.reply(Packet::Handshake(Pid::Ack))
+    }
+
+    fn control_request(&mut self, c: &mut Control) {
+        let s = c.setup;
+        let std = s.kind() == 0;
+        if !std {
+            c.stall = true;
+            return;
+        }
+        match (s.b_request, s.recipient()) {
+            (req::GET_DESCRIPTOR, 0) if s.dir_in() => {
+                let ty = (s.w_value >> 8) as u8;
+                let idx = s.w_value as u8;
+                let mut d = match ty {
+                    dtype::OTHER_SPEED if self.hs_capable => {
+                        let mut v = self.desc.configuration();
+                        v[1] = dtype::OTHER_SPEED;
+                        Some(v)
+                    }
+                    _ => self.desc.get(ty, idx),
+                };
+                if ty == dtype::CONFIGURATION && self.faults.total_length_error != 0 {
+                    let mut v = self.desc.configuration();
+                    let t = (v.len() as i32 + self.faults.total_length_error) as u16;
+                    v[2] = t as u8;
+                    v[3] = (t >> 8) as u8;
+                    d = Some(v);
+                }
+                match d {
+                    Some(mut v) => {
+                        v.truncate(usize::from(s.w_length));
+                        // fault: ignore wLength and send more (a padded copy of the descriptor)
+                        if self.faults.extra_descriptor_bytes > 0 {
+                            let n = self.faults.extra_descriptor_bytes;
+                            v.extend(std::iter::repeat_n(0u8, n));
+                        }
+                        c.data = v;
+                    }
+                    None => c.stall = true,
+                }
+            }
+            (req::SET_ADDRESS, 0) => {
+                self.pending_addr = Some((s.w_value & 0x7F) as u8);
+            }
+            (req::SET_CONFIGURATION, 0) => {
+                let v = (s.w_value & 0xFF) as u8;
+                if v > 1 {
+                    c.stall = true;
+                } else {
+                    self.config = v;
+                    for e in self.eps.iter_mut().skip(1) {
+                        *e = Ep::default();
+                    }
+                }
+            }
+            (req::GET_CONFIGURATION, 0) if s.dir_in() => c.data = vec![self.config],
+            (req::GET_STATUS, _) if s.dir_in() => {
+                c.data = vec![0, 0];
+                c.data.truncate(usize::from(s.w_length));
+            }
+            (req::GET_INTERFACE, 1) if s.dir_in() => c.data = vec![0],
+            (req::SET_INTERFACE, 1) => {}
+            (req::CLEAR_FEATURE, 2) | (req::SET_FEATURE, 2) if s.w_value == 0 => {
+                let ep = (s.w_index & 0xF) as usize;
+                if ep < 4 {
+                    self.eps[ep].halt = s.b_request == req::SET_FEATURE;
+                    if s.b_request == req::CLEAR_FEATURE {
+                        self.eps[ep].rx_toggle = false;
+                        self.eps[ep].tx_toggle = false;
+                    }
+                }
+            }
+            (req::CLEAR_FEATURE, _) | (req::SET_FEATURE, _) => {}
+            _ => c.stall = true,
+        }
+    }
+
+    fn on_out_data(&mut self, ep: u8, pid: Pid, data: &[u8]) -> Option<Reply> {
+        let bit = pid == Pid::Data1;
+        let epu = usize::from(ep);
+        if ep == 0 {
+            let Some(mut c) = self.ctl.take() else { return None };
+            let r = if c.stall {
+                self.reply(Packet::Handshake(Pid::Stall))
+            } else if bit != self.eps[0].rx_toggle {
+                self.reply(Packet::Handshake(Pid::Ack))
+            } else {
+                self.eps[0].rx_toggle = !self.eps[0].rx_toggle;
+                if c.stage == Stage::Data && !c.setup.dir_in() {
+                    c.out_len += data.len();
+                    if c.out_len >= usize::from(c.setup.w_length) || data.len() < self.mps(0, false) {
+                        c.stage = Stage::Status;
+                    }
+                } else {
+                    // status stage of a read (zero-length OUT)
+                    c.stage = Stage::Status;
+                }
+                self.reply(Packet::Handshake(Pid::Ack))
+            };
+            self.ctl = Some(c);
+            return r;
+        }
+        match self.desc.endpoints.iter().find(|e| e.number() == ep && !e.is_in()).map(|e| e.ty) {
+            None => None,
+            Some(EpType::Isochronous) => {
+                self.iso_buf = data.to_vec();
+                None
+            }
+            Some(_) => {
+                if self.eps[epu].halt {
+                    return self.reply(Packet::Handshake(Pid::Stall));
+                }
+                if self.faults.no_handshake {
+                    return None;
+                }
+                if bit != self.eps[epu].rx_toggle {
+                    return self.reply(Packet::Handshake(Pid::Ack)); // a retransmission after a lost ACK
+                }
+                if self.fifo_cap - self.fifo.len() < data.len() {
+                    return self.reply(Packet::Handshake(Pid::Nak));
+                }
+                self.fifo.extend(data.iter().copied());
+                self.stat_out_bytes += data.len() as u64;
+                self.eps[epu].rx_toggle = !self.eps[epu].rx_toggle;
+                let full = self.fifo_cap - self.fifo.len() < self.mps(1, false);
+                if self.speed == Speed::Hs && full {
+                    return self.reply(Packet::Handshake(Pid::Nyet));
+                }
+                self.reply(Packet::Handshake(Pid::Ack))
+            }
+        }
+    }
+
+    fn data_reply(&self, ep: usize, data: Vec<u8>) -> Option<Reply> {
+        let pid = if self.faults.stuck_toggle {
+            Pid::Data0
+        } else if self.eps[ep].tx_toggle {
+            Pid::Data1
+        } else {
+            Pid::Data0
+        };
+        self.reply(Packet::Data { pid, data })
+    }
+
+    fn on_in(&mut self, ep: u8) -> Option<Reply> {
+        let epu = usize::from(ep);
+        if ep == 0 {
+            let Some(c) = self.ctl.take() else { return None };
+            let r = self.on_in_ep0(&c);
+            self.ctl = Some(c);
+            return r;
+        }
+        let ty = self.desc.endpoints.iter().find(|e| e.number() == ep && e.is_in())?.ty;
+        let mps = self.mps(ep, true);
+        if self.eps[epu].halt {
+            return self.reply(Packet::Handshake(Pid::Stall));
+        }
+        match (ep, ty) {
+            (1, _) => {
+                if self.fifo.is_empty() {
+                    return self.reply(Packet::Handshake(Pid::Nak));
+                }
+                let n = self.eps[epu].inflight.unwrap_or_else(|| self.fifo.len().min(mps));
+                self.eps[epu].inflight = Some(n);
+                self.last_in_ep = Some(ep);
+                let d: Vec<u8> = self.fifo.iter().take(n).copied().collect();
+                self.data_reply(epu, d)
+            }
+            (2, _) => {
+                self.eps[epu].inflight = Some(8);
+                self.last_in_ep = Some(ep);
+                let d: Vec<u8> = (0..8).map(|i| self.int_seq.wrapping_add(i)).collect();
+                self.data_reply(epu, d)
+            }
+            (3, EpType::Isochronous) => {
+                // isochronous IN: data (possibly zero length), no handshake, no toggle (8.5.5)
+                self.reply(Packet::Data { pid: Pid::Data0, data: self.iso_buf.clone() })
+            }
+            _ => None,
+        }
+    }
+
+    fn on_in_ep0(&mut self, c: &Control) -> Option<Reply> {
+        if c.stall {
+            return self.reply(Packet::Handshake(Pid::Stall));
+        }
+        let s = c.setup;
+        let mps = self.mps(0, true);
+        if c.stage == Stage::Status && (s.w_length == 0 || !s.dir_in()) {
+            // status stage of a no-data or write request: zero-length DATA1 (8.5.3)
+            self.last_in_ep = Some(0);
+            let d = if self.faults.bad_status_stage { vec![0u8] } else { Vec::new() };
+            return self.reply(Packet::Data { pid: Pid::Data1, data: d });
+        }
+        if s.dir_in() && c.stage == Stage::Data {
+            let remaining = c.data.len() - c.sent;
+            let n = remaining.min(mps);
+            let chunk = c.data[c.sent..c.sent + n].to_vec();
+            self.eps[0].inflight = Some(n);
+            self.last_in_ep = Some(0);
+            return self.data_reply(0, chunk);
+        }
+        self.reply(Packet::Handshake(Pid::Nak))
+    }
+
+    /// The host acknowledged the last IN data.
+    fn in_acked(&mut self, ep: u8) {
+        let epu = usize::from(ep);
+        let n = self.eps[epu].inflight.take().unwrap_or(0);
+        self.eps[epu].tx_toggle = !self.eps[epu].tx_toggle;
+        self.stat_in_bytes += n as u64;
+        match ep {
+            0 => {
+                if let Some(mut c) = self.ctl.take() {
+                    if c.stage == Stage::Status && (c.setup.w_length == 0 || !c.setup.dir_in()) {
+                        if let Some(a) = self.pending_addr.take() {
+                            self.addr = a;
+                        }
+                        self.ctl = None;
+                        return;
+                    }
+                    c.sent += n;
+                    if n < self.mps(0, true) || c.sent >= usize::from(c.setup.w_length) {
+                        c.stage = Stage::Status;
+                    }
+                    self.ctl = Some(c);
+                }
+            }
+            1 => {
+                for _ in 0..n {
+                    self.fifo.pop_front();
+                }
+            }
+            2 => self.int_seq = self.int_seq.wrapping_add(1),
+            _ => {}
+        }
+    }
+}

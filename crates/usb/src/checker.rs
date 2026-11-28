@@ -491,6 +491,9 @@ impl Checker {
                 }
             }
         }
+        if pid == Some(Pid::Pre) && !defect {
+            return; // a PRE packet is addressed to the hub, not part of a transaction
+        }
         match parsed {
             Parsed::Ok(pkt) if !defect => self.txn_packet(pkt, &rx),
             _ => self.txn_corrupt(&rx),

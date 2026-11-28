@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the SV shells and the end-to-end testbench of an AMBA configuration (crates/amba-carc).
 
-Usage: gen_shell.py --topology {bram,passthru,lite,litemodel,stream} --out-dir DIR [options]
+Usage: gen_shell.py --topology {bram,passthru,lite,litemodel,stream,apbreg,ahbsram,ahbapb,ahbapbmodel} --out-dir DIR [options]
 
 Writes DIR/shell.sv (the Carcilator foreign-module declarations for the configured interface, plus the generated RTL that depends
 on the port list: the pass-through / stream register slice) and DIR/tb.sv (the testbench of the topology).
@@ -16,7 +16,10 @@ The interface (protocol, widths, optional signals) comes from the options; the p
 Topologies: bram (manager model -> rtl/amba_ref/axi4_bram.sv, monitor), passthru (manager model -> generated RTL pass-through ->
 subordinate model, monitors on both sides), lite (Lite driver -> rtl/amba_ref/axil_regs.sv, monitor), litemodel (Lite driver ->
 Rust register block), stream (source -> generated RTL register slice -> sink, monitors on both sides).
-Model parameters: --set INST.NAME=VALUE (INST one of mgr sub mon mon_u mon_d src sink drv regs).
+APB / AHB topologies (the foreign modules of crates/amba-carc/src/apb.rs and ahb.rs, RTL in rtl/amba_ref): apbreg (APB requester model ->
+apb_regs RTL, monitor), ahbsram (AHB manager model -> ahb_sram RTL, monitor), ahbapb (AHB manager model -> ahb2apb RTL bridge -> N apb_regs
+RTL, monitors on the AHB side and on each APB Completer), ahbapbmodel (the same with APB Completer models behind the RTL bridge).
+Model parameters: --set INST.NAME=VALUE (INST one of mgr sub mon mon_u mon_d mon_a mon_p0 mon_p1 cmp cmp1 src sink drv regs).
 """
 import argparse
 import os
@@ -295,9 +298,170 @@ def tb_text(a, topo, ports, parts, mon_names, done_sig, fail_sig, label, limit_n
     return '\n'.join(L) + '\n'
 
 
+def apb_ports(a):
+    """[(name, source 'm'|'s', width)] of the configured APB interface ('m' Requester, 's' Completer)."""
+    v = a.apb_version
+    db = a.apb_data_bytes
+    p = [('psel', 'm', 1), ('penable', 'm', 1), ('pwrite', 'm', 1), ('paddr', 'm', a.addr_bits), ('pwdata', 'm', 8 * db)]
+    if v >= 4:
+        p += [('pstrb', 'm', db), ('pprot', 'm', 3)]
+    if v >= 3:
+        p += [('pready', 's', 1)]
+    p += [('prdata', 's', 8 * db)]
+    if v >= 3:
+        p += [('pslverr', 's', 1)]
+    return p
+
+
+def apb_params(a):
+    return {'VERSION': a.apb_version, 'DATA_BYTES': a.apb_data_bytes, 'ADDR_BITS': a.addr_bits}
+
+
+def ahb_ports(a):
+    """[(name, source 'm'|'s', width)] of the AHB interface: Manager-driven ('m') and the bus response ('s': hrdata, hresp)."""
+    db = a.data_bytes
+    p = [('haddr', 'm', a.addr_bits), ('htrans', 'm', 2), ('hwrite', 'm', 1), ('hsize', 'm', 3), ('hburst', 'm', 3), ('hprot', 'm', 7 if a.ahb_ext_mem else 4),
+         ('hmastlock', 'm', 1)]
+    if a.ahb_secure:
+        p.append(('hnonsec', 'm', 1))
+    if a.ahb_excl:
+        p += [('hexcl', 'm', 1), ('hmaster', 'm', max(a.hmaster_bits, 1))]
+    p += [('hwdata', 'm', 8 * db), ('hwstrb', 'm', db), ('hrdata', 's', 8 * db), ('hresp', 's', 1)]
+    if a.ahb_excl:
+        p.append(('hexokay', 's', 1))
+    return p
+
+
+def ahb_params(a):
+    return {'DATA_BYTES': a.data_bytes, 'ADDR_BITS': a.addr_bits, 'EXT_MEM': int(a.ahb_ext_mem), 'SECURE': int(a.ahb_secure), 'EXCL': int(a.ahb_excl),
+            'WSTRB': 1, 'ENDIAN': a.ahb_endian, 'HMASTER_BITS': a.hmaster_bits if a.ahb_excl else 0}
+
+
+def apb_shell(a, sp):
+    """Foreign declarations of the APB models (`amba_apbreq`, `amba_apbcmp`, `amba_apbmon`)."""
+    m_out = [(n, w) for n, s, w in sp if s == 'm']
+    s_out = [(n, w) for n, s, w in sp if s == 's']
+    allp = [(n, w) for n, s, w in sp]
+    # every declaration of one foreign class carries the same parameter names (the DPI signature is derived from them)
+    cmp_defaults = dict(apb_params(a), SEED=1, WAITS_LO=0, WAITS_HI=0, NOISE=0, ERR_LO=0, ERR_HI=0, MEM_BASE=0)
+    S = [foreign('amba_apbreq', 'ApbRequester', with_extra(a, 'mgr', apb_params(a)), s_out, m_out + [('done', 1), ('fail', 1)]),
+         foreign('amba_apbcmp', 'ApbCompleter', with_extra(a, 'cmp', cmp_defaults), m_out, s_out)]
+    for inst in ('mon', 'mon_p0', 'mon_p1'):
+        S.append(foreign('amba_' + inst, 'ApbMonitor', with_extra(a, inst, apb_params(a)), allp + [('flush', 1)], [('violations', 32)]))
+    # a second Completer model with its own parameters (--set cmp1.NAME=VALUE)
+    S.append(foreign('amba_apbcmp1', 'ApbCompleter', with_extra(a, 'cmp1', cmp_defaults), m_out, s_out))
+    return '\n'.join(S)
+
+
+def ahb_shell(a, hp):
+    """Foreign declarations of the AHB models (`amba_ahbmgr`, `amba_ahbsub`, `amba_ahbmon`, `amba_ahbmon_a`)."""
+    m_out = [(n, w) for n, s, w in hp if s == 'm']
+    s_out = [(n, w) for n, s, w in hp if s == 's']
+    allp = [(n, w) for n, s, w in hp]
+    S = [foreign('amba_ahbmgr', 'AhbManager', with_extra(a, 'mgr', ahb_params(a)), s_out + [('hready', 1)], m_out + [('done', 1), ('fail', 1)]),
+         foreign('amba_ahbsub', 'AhbSubordinate', with_extra(a, 'sub', ahb_params(a)), m_out + [('hsel', 1), ('hready', 1)], s_out + [('hreadyout', 1)])]
+    for inst in ('mon', 'mon_a'):
+        S.append(foreign('amba_ahb' + inst, 'AhbMonitor', with_extra(a, inst, ahb_params(a)), allp + [('hready', 1), ('flush', 1)], [('violations', 32)]))
+    return '\n'.join(S)
+
+
+def conn_list(names, prefix=''):
+    return ',\n'.join(f'    .{n}({prefix}{n})' for n in names)
+
+
+def ahb_tb_parts(a, hp, rtl):
+    """Common wires and the Manager of the AHB topologies."""
+    parts = [wires(hp, ''), '  wire hready, hreadyout;', '  wire mgr_done, mgr_fail;']
+    parts.append('  amba_ahbmgr u_mgr (.aclk(aclk), .aresetn(aresetn),\n' + conn(hp, '') + ',\n    .hready(hready),\n    .done(mgr_done), .fail(mgr_fail));')
+    return parts
+
+
+def ahb_gen(a, topo):
+    """(shell text, tb text) of the AHB / APB topologies: apbreg, ahbsram, ahbapb, ahbapbmodel."""
+    if topo == 'apbreg':
+        sp = apb_ports(a)
+        shell = apb_shell(a, sp)
+        db = a.apb_data_bytes
+        pstrb = '.pstrb(pstrb)' if a.apb_version >= 4 else f'.pstrb({{{db}{{pwrite}}}})'
+        pprot = '.pprot(pprot)' if a.apb_version >= 4 else ".pprot(3'b000)"
+        m_names = [n for n, s, w in sp if s == 'm']
+        s_names = [n for n, s, w in sp if s == 's']
+        parts = [wires(sp, ''), '  wire mgr_done, mgr_fail;', '  wire [31:0] viol;',
+                 '  amba_apbreq u_mgr (.aclk(aclk), .aresetn(aresetn),\n' + conn_list(m_names + s_names) + ',\n    .done(mgr_done), .fail(mgr_fail));',
+                 f'  apb_regs #(.DATA_W({8 * db}), .ADDR_W({a.addr_bits}), .N_REGS({a.n_regs}), .RO_REGS({a.ro_regs}), .RSV_LO({a.rsv_lo}), .RSV_HI({a.rsv_hi}), .WAIT_MAX({a.wait_max}), .BUG({a.bug})) u_dut ('
+                 f'.pclk(aclk), .presetn(aresetn), .psel(psel), .penable(penable), .pwrite(pwrite), .paddr(paddr), {pprot}, .pwdata(pwdata), {pstrb}, '
+                 f'.pready({"pready" if a.apb_version >= 3 else ""}), .prdata(prdata), .pslverr({"pslverr" if a.apb_version >= 3 else ""}));',
+                 '  amba_mon u_mon (.aclk(aclk), .aresetn(aresetn),\n' + conn_list(m_names + s_names) + ',\n    .flush(flush), .violations(viol));']
+        tb = tb_text(a, topo, sp, parts, ['viol'], 'mgr_done', 'mgr_fail', f'APB{a.apb_version} requester model -> RTL apb_regs (BUG={a.bug}), checker + read-back scoreboard', a.limit_ns)
+        return shell, tb
+    hp = ahb_ports(a)
+    if topo == 'ahbsram':
+        shell = ahb_shell(a, hp)
+        m_names = [n for n, s, w in hp if s == 'm']
+        parts = ahb_tb_parts(a, hp, True)
+        parts += [f'  ahb_sram #(.DATA_W({8 * a.data_bytes}), .ADDR_W({a.addr_bits}), .MEM_AW({a.sram_aw}), .WAIT_MAX({a.wait_max}), .ERR_LO({a.err_lo}), .ERR_HI({a.err_hi}), .BUG({a.bug})) u_dut ('
+                  '.hclk(aclk), .hresetn(aresetn), .hsel(1\'b1), .haddr(haddr), .htrans(htrans), .hwrite(hwrite), .hsize(hsize), .hwdata(hwdata), .hwstrb(hwstrb), '
+                  '.hready(hready), .hreadyout(hreadyout), .hresp(hresp), .hrdata(hrdata));',
+                  '  assign hready = hreadyout;',
+                  '  wire [31:0] viol;',
+                  '  amba_ahbmon u_mon (.aclk(aclk), .aresetn(aresetn),\n' + conn_list([n for n, s, w in hp]) + ',\n    .hready(hready), .flush(flush), .violations(viol));']
+        tb = tb_text(a, topo, hp, parts, ['viol'], 'mgr_done', 'mgr_fail', f'AHB {8 * a.data_bytes}-bit manager model -> RTL ahb_sram (BUG={a.bug}, waits<={a.wait_max}), checker + scoreboard', a.limit_ns)
+        return shell, tb
+    if topo == 'ahbmodel':
+        shell = ahb_shell(a, hp)
+        parts = ahb_tb_parts(a, hp, False)
+        m_names = [n for n, s, w in hp if s == 'm']
+        s_names = [n for n, s, w in hp if s == 's']
+        parts += ['  wire [31:0] viol;',
+                  '  amba_ahbsub u_sub (.aclk(aclk), .aresetn(aresetn),\n' + conn_list(m_names) + ',\n    .hsel(1\'b1), .hready(hready),\n' + conn_list(s_names) + ',\n    .hreadyout(hreadyout));',
+                  '  assign hready = hreadyout;',
+                  '  amba_ahbmon u_mon (.aclk(aclk), .aresetn(aresetn),\n' + conn_list([n for n, s, w in hp]) + ',\n    .hready(hready), .flush(flush), .violations(viol));']
+        feats = ' '.join(f for f, on in (('excl', a.ahb_excl), ('secure', a.ahb_secure), ('ext-mem', a.ahb_ext_mem), (f'endian{a.ahb_endian}', a.ahb_endian)) if on) or 'lite'
+        tb = tb_text(a, topo, hp, parts, ['viol'], 'mgr_done', 'mgr_fail', f'AHB {8 * a.data_bytes}-bit manager model -> subordinate model ({feats}), checker + scoreboard', a.limit_ns)
+        return shell, tb
+    # ahbapb / ahbapbmodel: AHB manager model -> RTL ahb2apb -> two APB Completers (RTL apb_regs or Rust models)
+    a.apb_version = 4
+    a.apb_data_bytes = 4
+    sp = apb_ports(a)
+    shell = ahb_shell(a, hp) + '\n' + apb_shell(a, sp)
+    region = 1 << a.region_log2
+    parts = ahb_tb_parts(a, hp, True)
+    parts += [f'  wire [{a.n_sel - 1}:0] bpsel;', '  wire bpenable, bpwrite, pready, pslverr;', f'  wire [{a.addr_bits - 1}:0] bpaddr;', '  wire [2:0] bpprot;', '  wire [31:0] bpwdata, prdata;', '  wire [3:0] bpstrb;',
+              '  wire [31:0] viol_a, viol_p0, viol_p1;']
+    # the bridge's hrdata / hresp are the bus response
+    parts += [f'  ahb2apb #(.ADDR_W({a.addr_bits}), .N_SEL({a.n_sel}), .REGION_LOG2({a.region_log2}), .BASE(32\'h0), .BUG({a.bug})) u_dut ('
+              '.hclk(aclk), .hresetn(aresetn), .hsel(1\'b1), .haddr(haddr), .htrans(htrans), .hwrite(hwrite), .hsize(hsize), .hprot(hprot), .hwdata(hwdata), .hwstrb(hwstrb), '
+              '.hready(hready), .hreadyout(hreadyout), .hresp(hresp), .hrdata(hrdata), .psel(bpsel), .penable(bpenable), .pwrite(bpwrite), .paddr(bpaddr), .pprot(bpprot), '
+              '.pwdata(bpwdata), .pstrb(bpstrb), .pready(pready), .prdata(prdata), .pslverr(pslverr));',
+              '  assign hready = hreadyout;']
+    for i in range(a.n_sel):
+        parts += [f'  wire pr{i}, pe{i}; wire [31:0] prd{i}; wire pse{i};', f'  wire pen{i} = bpenable & bpsel[{i}];']
+    for i in range(a.n_sel):
+        if topo == 'ahbapb':
+            rsv = f'.RSV_LO({a.rsv_lo}), .RSV_HI({a.rsv_hi})' if i == 0 else '.RSV_LO(0), .RSV_HI(0)'
+            parts.append(f'  apb_regs #(.DATA_W(32), .ADDR_W({a.addr_bits}), .N_REGS({region // 4}), .RO_REGS(0), {rsv}, .WAIT_MAX({a.wait_max}), .BASE(32\'h{i * region:x})) u_regs{i} ('
+                         f'.pclk(aclk), .presetn(aresetn), .psel(bpsel[{i}]), .penable(bpenable), .pwrite(bpwrite), .paddr(bpaddr), .pprot(bpprot), .pwdata(bpwdata), .pstrb(bpstrb), '
+                         f'.pready(pr{i}), .prdata(prd{i}), .pslverr(pse{i}));')
+        else:
+            mod = 'amba_apbcmp' if i == 0 else 'amba_apbcmp1'
+            parts.append(f'  {mod} u_cmp{i} (.aclk(aclk), .aresetn(aresetn), .psel(bpsel[{i}]), .penable(bpenable), .pwrite(bpwrite), .paddr(bpaddr), .pwdata(bpwdata), .pstrb(bpstrb), .pprot(bpprot), '
+                         f'.pready(pr{i}), .prdata(prd{i}), .pslverr(pse{i}));')
+    parts += [f'  assign pready = {" : ".join([f"bpsel[{i}] ? pr{i}" for i in range(a.n_sel)] + ["1\'b1"])};',
+              f'  assign prdata = {" : ".join([f"bpsel[{i}] ? prd{i}" for i in range(a.n_sel)] + ["32\'h0"])};',
+              f'  assign pslverr = {" : ".join([f"bpsel[{i}] ? pse{i}" for i in range(a.n_sel)] + ["1\'b0"])};']
+    parts += ['  amba_ahbmon u_mon (.aclk(aclk), .aresetn(aresetn),\n' + conn_list([n for n, s, w in hp]) + ',\n    .hready(hready), .flush(flush), .violations(viol_a));']
+    for i in range(a.n_sel):
+        parts.append(f'  amba_mon_p{i} u_mon_p{i} (.aclk(aclk), .aresetn(aresetn), .psel(bpsel[{i}]), .penable(pen{i}), .pwrite(bpwrite), .paddr(bpaddr), .pwdata(bpwdata), .pstrb(bpstrb), .pprot(bpprot), '
+                     f'.pready(pr{i}), .prdata(prd{i}), .pslverr(pse{i}), .flush(flush), .violations(viol_p{i}));')
+    mons = ['viol_a'] + [f'viol_p{i}' for i in range(a.n_sel)]
+    what = 'RTL apb_regs' if topo == 'ahbapb' else 'APB Completer models'
+    tb = tb_text(a, topo, hp, parts, mons, 'mgr_done', 'mgr_fail', f'AHB manager model -> RTL ahb2apb (BUG={a.bug}) -> {a.n_sel} x {what}, checkers on AHB and APB sides', a.limit_ns)
+    return shell, tb
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--topology', required=True, choices=['bram', 'passthru', 'lite', 'litemodel', 'stream'])
+    ap.add_argument('--topology', required=True, choices=['bram', 'passthru', 'lite', 'litemodel', 'stream', 'apbreg', 'ahbsram', 'ahbmodel', 'ahbapb', 'ahbapbmodel'])
     ap.add_argument('--out-dir', required=True)
     ap.add_argument('--proto', default='axi4', choices=list(PROTO))
     ap.add_argument('--data-bytes', type=int, default=8)
@@ -313,6 +477,22 @@ def main():
     ap.add_argument('--ro-regs', type=int, default=3)
     ap.add_argument('--limit-ns', type=int, default=20_000_000)
     ap.add_argument('--set', action='append', metavar='INST.NAME=VALUE')
+    # APB / AHB
+    ap.add_argument('--apb-version', type=int, default=4, choices=[2, 3, 4, 5])
+    ap.add_argument('--apb-data-bytes', type=int, default=4)
+    ap.add_argument('--ahb-secure', action='store_true')
+    ap.add_argument('--ahb-excl', action='store_true')
+    ap.add_argument('--ahb-ext-mem', action='store_true')
+    ap.add_argument('--ahb-endian', type=int, default=0, choices=[0, 1, 2], help='0 little-endian, 1 BE8, 2 BE32')
+    ap.add_argument('--hmaster-bits', type=int, default=4)
+    ap.add_argument('--sram-aw', type=int, default=16, help='address bits of the AHB SRAM')
+    ap.add_argument('--wait-max', type=int, default=0, help='RTL Subordinate / Completer: 0..N random wait states')
+    ap.add_argument('--err-lo', type=int, default=0)
+    ap.add_argument('--err-hi', type=int, default=0)
+    ap.add_argument('--rsv-lo', type=int, default=0, help='apb_regs reserved range (PSLVERR), byte offsets')
+    ap.add_argument('--rsv-hi', type=int, default=0)
+    ap.add_argument('--n-sel', type=int, default=2, help='APB Completers behind the AHB-to-APB bridge')
+    ap.add_argument('--region-log2', type=int, default=10, help='log2 bytes of each Completer region')
     # stream
     ap.add_argument('--dest-bits', type=int, default=4)
     ap.add_argument('--user-per-byte', type=int, default=1)
@@ -326,6 +506,13 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     hdr = '// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.\n// GENERATED by tools/amba/gen_shell.py %s: do not edit.\n`timescale 1ns/1ps\n\n' % ' '.join(sys.argv[1:])
 
+    if topo in ('apbreg', 'ahbsram', 'ahbmodel', 'ahbapb', 'ahbapbmodel'):
+        shell_txt, tb_txt = ahb_gen(a, topo)
+        with open(os.path.join(a.out_dir, 'shell.sv'), 'w') as f:
+            f.write(hdr + shell_txt + '\n')
+        with open(os.path.join(a.out_dir, 'tb.sv'), 'w') as f:
+            f.write(hdr + tb_txt)
+        return
     if topo == 'stream':
         sp = axis_ports(a)
         base = {'DATA_BYTES': a.data_bytes, 'ID_BITS': a.id_bits, 'DEST_BITS': a.dest_bits, 'USER_PER_BYTE': a.user_per_byte, 'CONTINUOUS': int(a.continuous)}

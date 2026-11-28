@@ -55,15 +55,19 @@ fn each_rule_is_reported_by_its_negative() {
     assert_eq!(run(false, &[(cmd(1, 8), out(false, true)), (idle, r)]), vec!["MIG-CMD-1"]);
     assert_eq!(run(false, &[(cmd(1, 8), out(false, true)), (cmd(1, 16), r)]), vec!["MIG-CMD-1"]);
     assert_eq!(run(false, &[(cmd(5, 8), r)]), vec!["MIG-CMD-2"]);
-    assert_eq!(run(false, &[(cmd(3, 8), r)]), vec!["MIG-CMD-2"], "wr_bytes without ECC");
+    // an ECC write with a non-zero mask must be wr_bytes: plain write -> MIG-WR-4, wr_bytes -> clean
+    let masked = AppIn { wdf_mask: 0xff, ..data(1) };
+    assert_eq!(run(true, &[(AppIn { en: true, cmd: 0, addr: 8, ..masked }, r), (idle, r)]), vec!["MIG-WR-4"]);
+    assert!(run(true, &[(AppIn { en: true, cmd: 3, addr: 8, ..masked }, r), (idle, r)]).is_empty());
+    assert!(run(false, &[(AppIn { en: true, cmd: 0, addr: 8, ..masked }, r), (idle, r)]).is_empty(), "masked plain write without ECC");
     assert_eq!(run(false, &[(AppIn { wdf_wren: true, wdf_end: false, ..idle }, r)]), vec!["MIG-WR-1"]);
     assert_eq!(run(false, &[(cmd(0, 8), r), (idle, r), (idle, r), (idle, r)]), vec!["MIG-WR-2"]);
     assert_eq!(run(false, &[(data(1), out(true, false)), (idle, r)]), vec!["MIG-WR-3"]);
     assert_eq!(run(false, &[(data(1), out(true, false)), (data(2), r), (idle, r)]), vec!["MIG-WR-3"]);
     assert_eq!(run(false, &[(AppIn { x_ctrl: true, ..cmd(1, 8) }, r), (idle, r)]), vec!["MIG-X-1"]);
     let got: std::collections::BTreeSet<&str> = APP_RULES.iter().map(|r| r.id).collect();
-    for id in ["MIG-CMD-1", "MIG-CMD-2", "MIG-WR-1", "MIG-WR-2", "MIG-WR-3", "MIG-X-1"] {
+    for id in ["MIG-CMD-1", "MIG-CMD-2", "MIG-WR-1", "MIG-WR-2", "MIG-WR-3", "MIG-WR-4", "MIG-X-1"] {
         assert!(got.contains(id), "{id} not registered");
     }
-    assert_eq!(got.len(), 6);
+    assert_eq!(got.len(), 7);
 }

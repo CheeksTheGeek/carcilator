@@ -4,7 +4,7 @@
 //! reads the whole word, the master finds the beat in its lanes). Read data returns in order (a single internal tag stream,
 //! so reads with different IDs are not reordered, which AXI permits); the write response follows the last accepted beat.
 
-use crate::app::{AppIn, AppOut, CMD_READ, CMD_WRITE, WORD};
+use crate::app::{AppIn, AppOut, CMD_READ, CMD_WR_BYTES, CMD_WRITE, WORD};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug)]
@@ -130,6 +130,9 @@ pub fn beat_addrs(addr: u64, len: u8, size: u8, burst: u8) -> Vec<u64> {
 
 #[derive(Debug, Default)]
 pub struct AxiAdapter {
+    /// x72 channel: a write with partial strobes is issued as `wr_bytes` (read-modify-write).
+    ecc: bool,
+    cmd_bytes: bool,
     aw: VecDeque<Burst>,
     w: VecDeque<([u8; WORD], u64, bool)>,
     ar: VecDeque<Burst>,
@@ -148,8 +151,11 @@ pub struct AxiAdapter {
 }
 
 impl AxiAdapter {
-    pub fn new() -> AxiAdapter {
-        AxiAdapter::default()
+    pub fn new(ecc: bool) -> AxiAdapter {
+        AxiAdapter {
+            ecc,
+            ..AxiAdapter::default()
+        }
     }
 
     /// One `ui_clk`: `axi` as driven by the master (against the outputs of the previous cycle), `nat` the controller's outputs
@@ -212,6 +218,7 @@ impl AxiAdapter {
                 let a = b.addrs[b.done];
                 self.cmd = Some((true, (a >> 3) & !7));
                 self.data = Some((d, !strb));
+                self.cmd_bytes = self.ecc && strb != u64::MAX;
                 b.done += 1;
                 self.cmd_last = b.done == b.addrs.len();
                 if self.cmd_last {
@@ -234,7 +241,13 @@ impl AxiAdapter {
         let mut app = AppIn { correct_en: true, ..AppIn::default() };
         if let Some((write, a)) = self.cmd {
             app.en = true;
-            app.cmd = if write { CMD_WRITE } else { CMD_READ };
+            app.cmd = if !write {
+                CMD_READ
+            } else if self.cmd_bytes {
+                CMD_WR_BYTES
+            } else {
+                CMD_WRITE
+            };
             app.addr = a;
         }
         if let Some((d, m)) = self.data {

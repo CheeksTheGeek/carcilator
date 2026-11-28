@@ -148,10 +148,11 @@ pub struct AppRule {
 
 pub const APP_RULES: &[AppRule] = &[
     AppRule { id: "MIG-CMD-1", text: "app_en dropped or the request changed before app_rdy accepted it" },
-    AppRule { id: "MIG-CMD-2", text: "app_cmd code other than write (000), read (001) or, with ECC, wr_bytes (011)" },
+    AppRule { id: "MIG-CMD-2", text: "app_cmd code other than write (000), read (001) or wr_bytes (011)" },
     AppRule { id: "MIG-WR-1", text: "app_wdf_wren without app_wdf_end (a 4:1 write word is one burst)" },
     AppRule { id: "MIG-WR-2", text: "write data presented more than two clocks after its write command was accepted" },
     AppRule { id: "MIG-WR-3", text: "app_wdf_wren dropped or the write data changed before app_wdf_rdy accepted it" },
+    AppRule { id: "MIG-WR-4", text: "ECC channel: a write with a non-zero app_wdf_mask issued as write (000) instead of wr_bytes (011)" },
     AppRule { id: "MIG-X-1", text: "X or Z on a sampled application control input (app_en, app_cmd, app_addr, app_wdf_wren, app_wdf_end)" },
 ];
 
@@ -180,6 +181,9 @@ pub struct AppChecker {
     /// The write-command count of the last three cycles.
     wr_hist: [u64; 3],
     wr_reported: u64,
+    /// ECC: per accepted write command whether it was a plain write, per accepted data word whether it carried a mask.
+    plain: std::collections::VecDeque<bool>,
+    masked: std::collections::VecDeque<bool>,
 }
 
 impl AppChecker {
@@ -203,7 +207,7 @@ impl AppChecker {
         {
             add("MIG-CMD-1", "request dropped or changed before app_rdy".into());
         }
-        let cmd_ok = app.cmd == CMD_WRITE || app.cmd == CMD_READ || (self.ecc && app.cmd == CMD_WR_BYTES);
+        let cmd_ok = app.cmd == CMD_WRITE || app.cmd == CMD_READ || app.cmd == CMD_WR_BYTES;
         if app.en {
             if !cmd_ok {
                 add("MIG-CMD-2", format!("app_cmd = {}", app.cmd));
@@ -212,6 +216,7 @@ impl AppChecker {
                 self.held = Some((app.cmd, app.addr, app.hi_pri));
             } else if app.cmd == CMD_WRITE || app.cmd == CMD_WR_BYTES {
                 self.wr_cmds += 1;
+                self.plain.push_back(app.cmd == CMD_WRITE);
             }
         }
         if let Some(h) = self.held_wd.take()
@@ -225,9 +230,20 @@ impl AppChecker {
             }
             if out.wdf_rdy {
                 self.wr_data += 1;
+                self.masked.push_back(app.wdf_mask != 0);
             } else {
                 self.held_wd = Some((app.wdf_data, app.wdf_mask));
             }
+        }
+        while self.ecc && !self.plain.is_empty() && !self.masked.is_empty() {
+            let (p, m) = (self.plain.pop_front().unwrap(), self.masked.pop_front().unwrap());
+            if p && m {
+                add("MIG-WR-4", "ECC write with a non-zero app_wdf_mask must be wr_bytes (011)".into());
+            }
+        }
+        if !self.ecc {
+            self.plain.clear();
+            self.masked.clear();
         }
         // a write accepted at cycle j needs its data presented (accepted, or being offered) by cycle j + 2
         let presented = self.wr_data + (app.wdf_wren && !out.wdf_rdy) as u64;

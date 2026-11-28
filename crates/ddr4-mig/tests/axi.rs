@@ -223,11 +223,11 @@ struct Res {
     done: Option<u64>,
 }
 
-fn run_axi(composed_path: bool, ops: u32, seed: u64, cycles: u64) -> Res {
-    let (cfg, _map) = setup(&Opts::new(0, 0, 0));
+fn run_axi(composed_path: bool, ecc: bool, ops: u32, seed: u64, cycles: u64) -> Res {
+    let (cfg, _map) = setup(&Opts { ecc, ..Opts::new(0, 0, 0) });
     let cfg: MigCfg = cfg;
     let mut mc = Controller::new(cfg.clone());
-    let mut ad = AxiAdapter::new();
+    let mut ad = AxiAdapter::new(ecc);
     let mut m = Master::new(seed, ops);
     let mut prev_rsp = PhyCycle::default();
     let mut app_prev = AppIn::default();
@@ -262,7 +262,7 @@ fn run_axi(composed_path: bool, ops: u32, seed: u64, cycles: u64) -> Res {
 
 #[test]
 fn axi_fast_path() {
-    let r = run_axi(false, 400, 3, 400_000);
+    let r = run_axi(false, false, 400, 3, 400_000);
     eprintln!("axi fast: bursts {} read beats {} errors {} first {:?} done {:?}", r.m.bursts, r.m.beats, r.m.errors, r.m.first, r.done);
     assert!(r.done.is_some(), "master did not finish");
     assert_eq!(r.m.errors, 0, "{:?}", r.m.first);
@@ -272,10 +272,23 @@ fn axi_fast_path() {
 
 #[test]
 fn axi_composed_path() {
-    let r = run_axi(true, 150, 8, 300_000);
+    let r = run_axi(true, false, 150, 8, 300_000);
     eprintln!("axi composed: bursts {} read beats {} errors {} first {:?} done {:?}", r.m.bursts, r.m.beats, r.m.errors, r.m.first, r.done);
     assert!(r.done.is_some(), "master did not finish");
     assert_eq!(r.m.errors, 0, "{:?}", r.m.first);
     assert!(r.log.dfi_violations.is_empty());
     assert!(r.log.device_violations.is_empty());
+}
+
+/// x72 channel: partial write strobes must not overwrite the unstrobed bytes (wr_bytes: read-modify-write).
+#[test]
+fn axi_ecc_partial_strobes_fast_and_composed() {
+    for composed in [false, true] {
+        let r = run_axi(composed, true, if composed { 120 } else { 300 }, 12, 400_000);
+        eprintln!("axi ecc composed={composed}: bursts {} read beats {} errors {} first {:?} done {:?}", r.m.bursts, r.m.beats, r.m.errors, r.m.first, r.done);
+        assert!(r.done.is_some(), "master did not finish");
+        assert_eq!(r.m.errors, 0, "{:?}", r.m.first);
+        assert!(r.log.dfi_violations.is_empty());
+        assert!(r.log.device_violations.is_empty());
+    }
 }

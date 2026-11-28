@@ -210,7 +210,7 @@ impl Foreign for MigMc {
     fn eval(&mut self, io: &mut Io<'_>) {
         if word(io, self.rst, 1) == 1 {
             self.mc = Controller::new(self.cfg.clone());
-            self.chk = AppChecker::default();
+            self.chk = AppChecker::new(self.cfg.ecc);
             self.reset(io);
             return;
         }
@@ -334,14 +334,15 @@ impl Foreign for MigAxiMc {
 
     fn new(init: &Init<'_>) -> Self {
         let (cfg, _) = configs(init);
+        let cfg_ecc = cfg.ecc;
         LIVE.fetch_add(1, Ordering::SeqCst);
         MigAxiMc {
             fault: Fault::new(init),
             mc: Controller::new(cfg.clone()),
             cfg,
-            ad: AxiAdapter::new(),
+            ad: AxiAdapter::new(cfg_ecc),
             app_prev: AppIn::default(),
-            chk: AppChecker::new(false),
+            chk: AppChecker::new(cfg_ecc),
             a: AxiPorts {
                 awvalid: pin(init, "s_axi_awvalid"),
                 awid: pin(init, "s_axi_awid"),
@@ -393,7 +394,7 @@ impl Foreign for MigAxiMc {
     fn eval(&mut self, io: &mut Io<'_>) {
         if word(io, self.rst, 1) == 1 {
             self.mc = Controller::new(self.cfg.clone());
-            self.ad = AxiAdapter::new();
+            self.ad = AxiAdapter::new(self.cfg.ecc);
             self.app_prev = AppIn::default();
             self.reset(io);
             return;

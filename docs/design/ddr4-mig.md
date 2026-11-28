@@ -55,7 +55,7 @@ per-bank / bank-group / global ready time resolved by `ddr4` (`DramParams`), ref
 or follow its command), read data returned in request order (reorder buffer, deadlock-free), SECDED(72,64) for x72,
 AXI4 slave adapter (FIXED/INCR/WRAP, 8..64 byte beats, strobes as byte masks).
 
-Application rules `MIG-CAL-1, MIG-CMD-1, MIG-CMD-2, MIG-CMD-4, MIG-WR-1` are checked in the controller foreign module.
+Application rules `MIG-CMD-1, MIG-CMD-2, MIG-WR-1, MIG-WR-2, MIG-WR-3, MIG-WR-4, MIG-X-1` (docs/ref/mig_ddr4_ports.md, from PG150 v7.1) are checked in the controller foreign module.
 `+MIG_NEG=<1..10>` shaves one controller timing value by one clock (the device must report that rule).
 
 ## Gates
@@ -70,10 +70,11 @@ Application rules `MIG-CAL-1, MIG-CMD-1, MIG-CMD-2, MIG-CMD-4, MIG-WR-1` are che
 
 ## Four-state (D4)
 
-Read data carries X from the device (never-written or corrupted cells) through `DfiPhy` / `DfiMem`, the controller and out on
-`app_rd_data` / `s_axi_rdata`; the application's write data X bits travel to the DRAM pins as X. An X or Z on a control
+On the native interface: read data carries X from the device (never-written or corrupted cells) through `DfiPhy` / `DfiMem`, the controller and out on
+`app_rd_data` / `s_axi_rdata`; the application's write data X bits (native interface) travel to the DRAM pins as X. An X or Z on a control
 input is never read as 0: on the application interface it is reported as `MIG-X-1` and the request is not issued, on the DFI
-control bundle the phase is deselected and `DFI-X-1` is reported. Never-written cells read X on both paths
+control bundle the phase is deselected and `DFI-X-1` is reported. The AXI4 slave inputs are NOT treated this way yet (an X on an AXI
+control input or on `s_axi_wdata` reads as 0): see the gaps. Never-written cells read X on both paths
 (`+DDR4_UNINIT=x|zero|<hex>`, default X, applies to the devices and to the fast path alike).
 
 ## Known gaps
@@ -85,8 +86,9 @@ control bundle the phase is deselected and `DFI-X-1` is reported. Never-written 
 * PG150: read from the public v7.1 PDF (2015) at `/mnt/ssd/carc-models-specs/pg150/`; the current 1.4 guide on docs.amd.com could
   not be read (JavaScript site). The AXI4 slave details and the ECC / AXI4-Lite control registers are `[verify]`/`[newer?]` rows; the
   control port is a stub. `app_autoprecharge` (a Vivado option, absent in the generated configurations) is not modelled.
-* ECC `wr_bytes` read-modify-write serializes the interface while it runs (`app_rdy` low); AXI writes with partial strobes on the x72
-  channel are not converted to `wr_bytes`.
+* ECC `wr_bytes` read-modify-write serializes the interface while it runs (`app_rdy` low). AXI writes with partial strobes on the x72
+  channel become `wr_bytes`.
+* D4 on the AXI4 slave: X on AXI control inputs and write data is read as 0 (no `MIG-X-1` equivalent yet).
 * The x16-part (`mig_x64_x16part`) and single-ended-clock (`mig_x64_se`) configurations are port-checked but not simulated with x16
   devices.
 * `ddr4_dfi_phy` (the attach-at-DFI shell) is exercised only through our own controller; no third-party controller has driven it.

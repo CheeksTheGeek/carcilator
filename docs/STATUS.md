@@ -23,7 +23,7 @@ Beyond the PLAN.md phases (not phased in PLAN.md):
 | Track | Status | Basis |
 |---|---|---|
 | DDR4 device model (JESD79-4C) | in progress | `crates/ddr4`; clippy clean per its README; no test count stated |
-| DDR4 DFI layer + MIG-shaped shell (PG150) | in progress | `docs/design/ddr4-mig.md`; `crates/ddr4-dfi` (30 DFI rules), `crates/ddr4-mig`, `crates/ddr4-mig-carc`, `rtl/ddr4_mig`, `tools/mig/run_all.sh` |
+| DDR4 DFI layer + MIG-shaped shell (PG150) | in progress | `docs/design/ddr4-mig.md`; `crates/ddr4-dfi` (31 DFI rules), `crates/ddr4-mig`, `crates/ddr4-mig-carc`, `rtl/ddr4_mig`, `tools/mig/run_all.sh` |
 | pcie4_uscale_plus TL shell (PG213) | in progress | `crates/pcie4-axis` KNOWN_GAPS 1-14 open; `crates/pcie4-carc` fast-path ratio 0.946 to 1.039 |
 | vfio-user server and QEMU guest (D8) | done for the MSI/MSI-X/INTx/FLR/ext matrix | `GUEST: PASS (carc_ref_drv: 49 checks, 16 MSIs)` |
 | PCIe Gen7 scenarios (extra, 4) | done | `oracle/README.md`: all four SCOREBOARD PASS, G3 2279/2279 edges |

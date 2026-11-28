@@ -13,7 +13,8 @@ Ports (per lane L, suffix _L; widths for the chosen data width W):
           rx_standby_status_L p2m_message_bus_L[7:0] pclk_change_ok_L rx_start_block_L rx_sync_header_L[3:0] (tied 0)
 common:   reset_n; pclk (input in mode `in`: PCLK as PHY input; output in mode `out`: PCLK as PHY output, generated here at
           --pclk-mhz); chk_violations[31:0] (PIPE checker violations so far), chk_edges[31:0].
-Only lane 0's message bus is served; the other lanes' P2M buses read 0.
+Every lane has its own message bus and register file in the model (P2M_L answers M2P_L); Rate, Width, Reset# and the TxDataValid
+qualifier are shared signals read from lane 0, PowerDown / TxDetectRx / TxElecIdle / TxCompliance / RxStandby are served per lane.
 """
 import argparse
 

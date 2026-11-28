@@ -44,6 +44,8 @@ pub trait Bus {
     async fn sleep_until(&mut self, t: Ps);
     /// Drive the line (reset, chirp, resume): `Idle` releases it.
     async fn drive(&mut self, st: Line);
+    /// Drive SE0 as the end of resume signalling (a low-speed EOP): unlike `drive(Se0)` this is not a bus reset.
+    async fn drive_resume_eop(&mut self);
     /// The line state the host sees now.
     fn line(&self) -> Line;
     /// Wait for the next change of the resolved line state, at most until `t`.

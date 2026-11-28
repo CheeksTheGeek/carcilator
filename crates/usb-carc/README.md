@@ -18,9 +18,14 @@ it and runs bulk loopback traffic with the USB protocol checker on the bus and t
 
 Interface: 8-bit (60 MHz, `WIDTH16=0`) and 16-bit (30 MHz, `WIDTH16=1`) data paths, FS and, with `HS=1`, HS with the chirp handshake
 (UTMI+ XcvrSelect[1:0], TermSelect, OpMode, TXValid/TXReady, RXValid/RXActive/RXError, LineState). **CLK is an input** the testbench
-generates (defined here; a real PHY drives it). Not modelled: LS (UTMI+ Level 2/3), suspend / resume at the pins, ULPI, VBUS / ID.
+generates (defined here; a real PHY drives it). Suspend (SuspendM low after 3.1 ms of idle), host resume, remote wakeup and a bus reset from the high-speed state with a new chirp handshake are
+modelled at the pins (README section 7.12 of `docs/ref/usb2`). Not modelled: LS (UTMI+ Level 2/3), ULPI, VBUS / ID, LPM (L1).
 
-Plusargs: `+USB_SIZES=1,9,64` (loopback sizes), `+USB_SEED=n`, `+USB_QUIET`; RTL faults `+FAULT=n` are read by the testbench
+Plusargs: `+USB_SIZES=1,9,64` (loopback sizes), `+USB_SEED=n`, `+USB_QUIET`, `+USB_NOFEAT` (skip the feature phase: NAK / PING / NYET flow
+control, endpoint halt, a control write with an OUT data stage, an interrupt and an isochronous endpoint), `+USB_SUSPEND` (add the suspend,
+resume, remote wakeup and reset-from-high-speed phase), `+USB_HFAULT=n` (host defect of that phase: 1 resume K of 15 ms, 2 access 2 ms after
+resume, 3 SOF grid restarted after resume); the PASS line prints the counters the gate asserts (`nak ping nyet stall halts ctlw intr iso_out
+iso_in suspend resume wakeup rechirp resume_k_host resume_k_dev`); RTL faults `+FAULT=n` are read by the testbench
 (see the header of `rtl/usb_ref/usb_dev_utmi.sv`). Output lines: `USB VIOLATION [..] <rule id> ...`, `UTMI VIOLATION [..] ...`,
 `USB E2E PASS|FAIL [..]`, `USB RULES [..] <sorted ids>`, then `$finish`.
 

@@ -156,7 +156,11 @@ pub struct Descriptors {
     pub vid: u16,
     pub pid: u16,
     pub bcd_device: u16,
+    /// Endpoints of alternate setting 0 of the interface (the default setting).
     pub endpoints: Vec<EpDesc>,
+    /// Endpoints alternate setting 1 adds to those of setting 0 (isochronous endpoints with a payload are not allowed in the default
+    /// setting, 5.6.3); empty: the interface has no alternate setting.
+    pub alt1: Vec<EpDesc>,
     /// Interface class / subclass / protocol of the single interface.
     pub if_class: [u8; 3],
     pub strings: Vec<String>,
@@ -178,6 +182,7 @@ impl Descriptors {
                 EpDesc { address: 0x01, ty: EpType::Bulk, max_packet, interval: 0 },
                 EpDesc { address: 0x81, ty: EpType::Bulk, max_packet, interval: 0 },
             ],
+            alt1: Vec::new(),
             if_class: [0xFF, 0, 0],
             strings: vec!["carc-models".into(), "usb bulk loopback".into()],
             total_length_error: 0,
@@ -208,22 +213,21 @@ impl Descriptors {
     }
 
     pub fn configuration(&self) -> Vec<u8> {
-        let mut body: Vec<u8> = vec![
-            9,
-            dtype::INTERFACE,
-            0,
-            0,
-            self.endpoints.len() as u8,
-            self.if_class[0],
-            self.if_class[1],
-            self.if_class[2],
-            0,
-        ];
+        let mut body: Vec<u8> = Vec::new();
+        let iface = |alt: u8, n: usize, c: [u8; 3]| vec![9, dtype::INTERFACE, 0, alt, n as u8, c[0], c[1], c[2], 0];
+        body.extend(iface(0, self.endpoints.len(), self.if_class));
         for e in &self.endpoints {
             body.extend_from_slice(&e.bytes());
         }
+        if !self.alt1.is_empty() {
+            body.extend(iface(1, self.endpoints.len() + self.alt1.len(), self.if_class));
+            for e in self.endpoints.iter().chain(&self.alt1) {
+                body.extend_from_slice(&e.bytes());
+            }
+        }
         let total = (9 + body.len()) as i32 + self.total_length_error;
-        let mut v = vec![9, dtype::CONFIGURATION, total as u8, (total >> 8) as u8, 1, 1, 0, 0x80, 50];
+        // bmAttributes 0xA0: bus powered, remote wakeup supported (Table 9-10: D7 set, D5 remote wakeup)
+        let mut v = vec![9, dtype::CONFIGURATION, total as u8, (total >> 8) as u8, 1, 1, 0, 0xA0, 50];
         v.extend(body);
         v
     }

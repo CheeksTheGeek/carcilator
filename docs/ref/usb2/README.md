@@ -8,7 +8,7 @@ What `crates/usb` is written from. Rule catalogue (stable IDs, one row per check
 
 | Short name | Document | Status |
 |---|---|---|
-| USB 2.0 | `usb_20.pdf` from usb.org `usb_20_20250603.zip` (Universal Serial Bus Specification Revision 2.0, 2000-04-27, the base text; text copy `usb_20.txt`). The errata and ECNs are separate PDFs in the same zip and are **not** folded into it (8.5.1 still says a PING is answered "with a NAK or an ACK handshake"). Applied here: errata-092800 (a PING may also be answered STALL: rule USB-X9) and 2002_05_28 (bcdUSB 0200 also for full-/low-speed-only devices, 9.6.1: the device models, and a full-speed device answers GET_DESCRIPTOR(device_qualifier) with a request error). The other errata and ECNs were not read | primary, cited by section / table / figure |
+| USB 2.0 | `usb_20.pdf` from usb.org `usb_20_20250603.zip` (Universal Serial Bus Specification Revision 2.0, 2000-04-27, the base text; text copy `usb_20.txt`). The errata and ECNs are separate PDFs in the same zip and are **not** folded into it (8.5.1 still says a PING is answered "with a NAK or an ACK handshake"). Applied here: errata-092800 (a PING may also be answered STALL: rule USB-X9) and 2002_05_28 (bcdUSB 0200 also for full-/low-speed-only devices, 9.6.1: the device models, and a full-speed device answers GET_DESCRIPTOR(device_qualifier) with a request error). Folded in this pass (section 8 lists everything that was read and what each changed): the Phase-locked SOFs ECN (rule USB-L10). | primary, cited by section / table / figure |
 | LPM ECN | `USB2_LinkPowerMangement_ECN[final].pdf` (in the same zip) | read for PID 0000B only: the LPM ECN names the one remaining reserved PID **EXT** (0000B, 2.1.1 / Table 2-1), so this library treats 0000B as a valid, unsupported PID and has **no** "reserved PID" rule |
 | UTMI 1.05 | USB 2.0 Transceiver Macrocell Interface (UTMI) Specification v1.05, Intel, 2001-03-29 (`utmi.pdf`) | primary for the UTMI signals, 8/16-bit data path, LineState, OpMode, inter-packet budgets |
 | USB3500 | Microchip / SMSC USB3500 datasheet DS00002103A (`usb3500.pdf`) | **secondary**, UTMI+ additions: 2-bit XcvrSelect, OpMode table, UTMI+ levels 0-3, chirp / reset / suspend sequences with UTMI+ signal settings (Tables 5-1, 6-3 to 6-7) |
@@ -163,8 +163,8 @@ The spec PDF's text extraction garbles figures; every number below comes from ru
 Checked: everything in `rules.md`. **Not checked / not modelled (gaps):** split transactions and transaction translators (TT) as sequences
 (8.4.2, 8.5, ch. 11); hubs and their repeater / babble / LOA behaviour (7.1.14, 8.7.4, 11.2.5); electrical characteristics (7.1.1-7.1.7.3,
 7.3: rise / fall times, eye masks, DC levels, TDDIS / TDCNN connect and disconnect timing, test modes 7.1.20); high-bandwidth isochronous
-DATA2 / MDATA sequencing (5.9.1, only the PID speed rule); LPM / EXT transactions; suspend and resume (the checker has the signalling-time rules USB-L17 to L20, tested with synthetic edges; the host / device / PHY models do
-not generate suspend, resume or remote wakeup, and there is no reset from the high-speed state); the 50 ms / 500 ms request-processing limits (9.2.6, models respond
+DATA2 / MDATA sequencing (5.9.1, only the PID speed rule); LPM / EXT transactions; LPM (L1) and the global-suspend / VBUS power states (the selective suspend, host and remote-wakeup resume and a bus reset from the
+high-speed state are modelled and checked, section 7.12); the 50 ms / 500 ms request-processing limits (9.2.6, models respond
 immediately); root-port 50 ms total reset (TDRSTR); receiver tolerances (dribble, 82 ns SE0).
 
 ## 7. Defined here (choices the specification leaves open)
@@ -187,12 +187,51 @@ immediately); root-port 50 ms total reset (TDRSTR); receiver tolerances (dribble
    timeline, so RXValid has gaps where bits were stuffed; TXReady is low while the serializer holds more than 8 bits (the SYNC and the
    stuffed bits), so the link sees realistic stalls; LineState: J at FS idle, SE0 in reset and at HS idle, J while an HS packet is on the
    wire, the waveform (2 CLKs late) during an FS packet, K / J during chirps. CLK is an input of the foreign module.
-9. The device functions: the Rust `Device` has a bulk loopback (OUT 1 -> 1 KiB FIFO -> IN 1), an interrupt IN endpoint (2, an 8-byte
-   counter) and an isochronous loopback (OUT 3 / IN 3); a CDC-ACM-like echo function was not built. The RTL device controller has
-   control endpoint 0 and the bulk loopback (2 KiB FIFO, takes a packet only when it has room for a maximum-size one) and never
-   answers NYET.
+9. The device functions: the Rust `Device` and the RTL device controller (`rtl/usb_ref/usb_dev_utmi.sv`) have the same function: a bulk
+   loopback (OUT 1 -> FIFO -> IN 1: 1 KiB in the Rust model, 2 KiB in the RTL; NAK when full / empty, at high speed PING and NYET), an
+   interrupt IN endpoint (2, an 8-byte counter that advances with every acknowledged poll), an isochronous loopback (OUT 3 / IN 3, only
+   in alternate setting 1 of the interface: 5.6.3 forbids isochronous endpoints with a payload in the default setting), per-direction
+   endpoint halt with the toggle reset of CLEAR_FEATURE, GET_STATUS of the device (remote wakeup) and of an endpoint (halt),
+   SET_FEATURE(DEVICE_REMOTE_WAKEUP), SET / GET_INTERFACE, and a vendor register file (OUT request 0x10 with a multi-packet data stage,
+   IN request 0x11 reads it back; vendor request 0x13 arms the remote wakeup). The RTL FIFO takes a packet only when it has room for a
+   maximum-size one plus the two CRC bytes it writes speculatively and answers NYET at high speed when it no longer has room for the
+   next one; a CDC-ACM-like echo function was not built.
 10. Host model gaps (defined here): FS 4 bit times between host packets and before the host's ACK; HS 100 bit times between host packets
     (>= 88) and 24 before the ACK; 3 retries on timeout / corrupted response; 400 NAKs per transaction; the host waits 18 FS / 816 HS bit
     times for a response (the maxima); the 20 us start-up pause of the E2E program.
 11. The reference link's reset / chirp timing (`RustLink`, the RTL): reset recognised after 3 us of SE0, chirp K 120 us later for 1.5 ms,
     listens 2 ms for K-J-K-J-K-J, full-speed fallback otherwise.
+12. Suspend and resume (7.1.7.6, 7.1.7.7): the host stops its SOFs and leaves the bus idle (the frame timer keeps running); the devices
+    (the Rust `RustLink`, the RTL) suspend after 3.1 ms of idle: a high-speed device first reverts to full speed (TWTREV 3.0 - 3.125 ms) and
+    samples the line 100 us later (J: suspend, SE0: reset); SuspendM goes low. Host resume: K for 22 ms (>= 20 ms), a low-speed EOP
+    (SE0 for two low-speed bit times), then idle (a high-speed device returns to the HS termination at the end of K), the SOFs restart on
+    the old grid and the host leaves the device alone for 10.1 ms. Remote wakeup (enabled by SET_FEATURE, armed by vendor request 0x13):
+    after 6 ms of idle the device drives K for 3 ms (the chirp-K mechanism of UTMI: XcvrSelect 00, TermSelect 1, OpMode 10, TXValid with
+    DataIn 0; UTMI-U5 accepts this combination) and the host takes over after 2 ms of it, driving K for 22 ms; so rules L17 (host K >= 20 ms),
+    L18 (device K 1 - 15 ms), L19 (idle >= 5 ms before the wake K) and L20 (10 ms recovery) run on generated signalling; the checker counts
+    the K segments it judged (`resumes_host`, `resumes_dev`) and the end-to-end runs print them. A K segment of 20 us or more outside a bus
+    reset is resume signalling (no packet has a K state longer than a 7-bit run). The reset from the high-speed state needs the 3.1 ms of
+    idle before the device chirps (chirp start 3.22 ms after the reset began, still before the 7.0 ms limit of L12).
+13. The `Phy` presents HS idle as SE0 only while the link has the HS configuration (XcvrSelect 00 and TermSelect 0); after the link
+    reverted to full speed for a suspend it reads J.
+
+## 8. Errata and ECNs of the 2025-06-03 package: what was read and what it changed
+
+The zip holds the base text (`usb_20.pdf`) and separate errata / ECN PDFs, none folded into the base text. Every PDF below was converted
+with `pdftotext -layout` and read (the summary and the specification-change section); "changes a rule" means a checker rule, a model or
+this reference changed because of it.
+
+| Document | Subject | Changes a rule? |
+|---|---|---|
+| `errata-092800-1207001.pdf` | PING may be answered STALL (8.5.1); a NAK to an OUT is "unusual" while a NAK to a PING is not (8.5.1.1); Figure 8-27 corrected; hub-class bInterval values | yes, before this pass: USB-X9 allows STALL after PING. The 8.5.1.1 clarification: no rule (the NAK rate limit of a bInterval is not checked, README section 6) |
+| `2002_05_28_errata.pdf` | bcdUSB 0200 for full-/low-speed-only devices; a full-speed device answers GET_DESCRIPTOR(device_qualifier) with a request error (9.6.1); bulk / control OUT bInterval is the maximum NAK rate (Table 9-13); hub / TT items | yes, before this pass: the device models. USB-D3 does not check the HS bulk OUT bInterval (0 .. 255, any value) |
+| `USB 2.0 Phase-Locked SOFs ECN.pdf` | after a selective suspend the SOFs continue on the frame grid they had before (7.1.7.7, 10.2.3); not required across a global suspend | **yes: USB-L10** now also checks that the gap between the last SOF before a suspend and the first after it is a whole number of intervals (each interval allowed its tolerance); the host model keeps its frame timer running across `suspend()` / `resume()`; a bus reset restarts the grid (the checker forgets the SOF history at the end of reset) |
+| `USB2_LinkPowerMangement_ECN[final].pdf`, `USB2-LPM-Errata-final.pdf` | LPM: EXT token (PID 0000B), L1 sleep / resume, BESL, the USB 2.0 Extension descriptor | PID 0000B is valid and unsupported (README section 0); L1 itself is not modelled (gap, section 6) |
+| `USB 2.0 Double Isochronous IN ECN.pdf` | directly connected inbox eUSB2 devices: up to 6 transactions per microframe on a high-bandwidth isochronous IN endpoint, DATA2 / DATA1 / DATA0 sequencing | no: eUSB2 only; high-bandwidth DATA2 / MDATA sequencing is not modelled (section 6) |
+| `InterfaceAssociationDescriptor_ecn.pdf` | descriptor type 0BH, device class EF / 02 / 01 | no: the descriptor walk of USB-D2 accepts any descriptor length, no IAD is generated |
+| `ECN for Core Spec TEST_MODE selector values.pdf` | TEST_MODE selectors 06H, 07H (OTG / embedded host) | no: test modes are not modelled (section 6) |
+| `UnicodeECN.pdf` | string descriptors are UTF-16LE | no: the device models use UTF-16LE (`Descriptors::string`), string contents are not checked |
+| `Suspend Current ECN.pdf`, `Connect Timing ECN.pdf`, `USB 2.0 DCR ECN.pdf`, `5V Short Circuit Withstand ECN.pdf`, `USB 2.0 ECN VBUS Max Limit.pdf`, `Device Capacitance ECN.pdf`, `resistor_ecn.pdf`, `USB 2 0 Material Change ECN.pdf` | electrical limits, attach timing, suspend current (2.5 mA), cable / connector materials | no: electrical; the models have no analog layer (section 6) |
+| `ecn1-usb20-miniB-revd.pdf`, `rnd_chmfr_ECNFINAL.pdf`, `Micro-USB_final/*` | mini-B / micro connectors and cables | no: mechanical |
+| `HSIC_ECN_21May2012.pdf`, `Disconnect_Supplement_HSIC_v1.0_18Sep2013.pdf`, `High Speed Inter-Chip_1_0 final.pdf`, `Inter-Chip USB Supplement to the USB 2.0 Specification_1.0.pdf`, `USB 2.0 eUSB2 Repeater ECN.pdf` | HSIC, IC_USB, eUSB2 repeaters: other physical layers | no: out of scope (UTMI+ Level 0 USB 2.0 only) |
+| `USB OTG and Embedded Host/*` | OTG 2.0 / embedded host supplements | no: not modelled |

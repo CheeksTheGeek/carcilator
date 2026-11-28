@@ -33,9 +33,11 @@ fn bulk_run(speed_kind: DevKind, hs: bool) -> (Host<LineBus>, Speed) {
     let b = block_on(host.interrupt_in(2)).unwrap();
     assert_eq!(a.len(), 8);
     assert_eq!(b[0], a[0].wrapping_add(1));
-    // isochronous loopback: OUT then IN (no handshake, no retry)
+    // isochronous loopback: OUT then IN (no handshake, no retry); the isochronous endpoints are in alternate setting 1 (5.6.3)
+    block_on(host.set_interface(1)).expect("SET_INTERFACE");
     block_on(host.iso_out(3, &[1, 2, 3, 4, 5]));
     assert_eq!(block_on(host.iso_in(3)), Some(vec![1, 2, 3, 4, 5]));
+    block_on(host.set_interface(0)).expect("SET_INTERFACE");
     block_on(host.run(2_000_000_000));
     (host, sp)
 }
@@ -100,4 +102,70 @@ fn a_stuck_device_ends_with_an_error_not_a_hang() {
     block_on(host.enumerate(5)).unwrap();
     let r = block_on(host.bulk_out(1, &[1, 2, 3]));
     assert_eq!(r, Err(XferError::Timeout));
+}
+
+fn enumerated(kind: DevKind, hs: bool) -> Host<LineBus> {
+    let bus = LineBus::new(Device::bulk_loopback(hs), kind);
+    let mut host = Host::new(bus, HostCfg { hs_capable: hs, ..Default::default() });
+    block_on(host.enumerate(5)).expect("enumeration");
+    host
+}
+
+#[test]
+fn feature_phase_runs_clean_at_full_and_high_speed() {
+    for (kind, hs) in [(DevKind::Fs, false), (DevKind::HsCapable, true)] {
+        let mut host = enumerated(kind, hs);
+        block_on(usb::e2e::feature_phase(&mut host)).unwrap_or_else(|e| panic!("hs={hs}: {e}"));
+        block_on(host.run(2_000_000_000));
+        host.bus.wire.chk.finish(host.bus.now());
+        assert!(host.bus.violations().is_empty(), "hs={hs}: {}", fmt_viol(&host.bus.wire.chk));
+        assert!(host.stat_nak > 0 && host.stat_stall >= 2 && host.stat_halt == 3 && host.stat_ctl_w >= 171 && host.stat_intr == 3, "hs={hs}");
+        assert!(host.stat_iso_out == 4 && host.stat_iso_in == 4);
+        if hs {
+            assert!(host.stat_ping > 0 && host.stat_nyet > 0, "ping {} nyet {}", host.stat_ping, host.stat_nyet);
+        } else {
+            assert!(host.stat_ping == 0 && host.stat_nyet == 0, "PING and NYET exist at high speed only");
+        }
+    }
+}
+
+#[test]
+fn suspend_resume_remote_wakeup_and_reset_from_high_speed_are_clean_and_checked() {
+    for (kind, hs) in [(DevKind::Fs, false), (DevKind::HsCapable, true)] {
+        let mut host = enumerated(kind, hs);
+        let s = block_on(usb::e2e::suspend_phase(&mut host, 5, hs)).unwrap_or_else(|e| panic!("hs={hs}: {e}"));
+        block_on(host.run(2_000_000_000));
+        host.bus.wire.chk.finish(host.bus.now());
+        assert!(host.bus.violations().is_empty(), "hs={hs}: {}", fmt_viol(&host.bus.wire.chk));
+        // rules L17 - L20 ran on generated signalling: the host resume, the device's wake K, the host's takeover
+        let c = &host.bus.wire.chk;
+        assert_eq!((c.resumes_host, c.resumes_dev), (2, 1), "hs={hs}: {s}");
+        assert_eq!((host.stat_suspend, host.stat_resume, host.stat_wakeup), (2, 2, 1));
+        assert_eq!(host.bus.speed(), if hs { Speed::Hs } else { Speed::Fs });
+        eprintln!("hs={hs}: {s}");
+    }
+}
+
+/// Each resume rule fails on generated traffic with its own ID (and nothing else).
+#[test]
+fn resume_defects_are_caught_by_their_own_rule() {
+    use usb::Rule;
+    type Tweak = fn(&mut Host<LineBus>);
+    let cases: [(&str, Rule, Tweak); 5] = [
+        ("SOFs restart on a new frame grid after the resume", Rule::SofInterval, |h| h.cfg.sof_lock = false),
+        ("host K of 15 ms", Rule::ResumeHost, |h| h.cfg.resume_ps = 15_000_000_000),
+        ("device K of 0.5 ms", Rule::ResumeDevice, |h| h.bus.wake_len = 500_000_000),
+        ("device K after 4 ms of idle", Rule::WakeIdle, |h| h.bus.wake_idle = 4_000_000_000),
+        ("host addresses the device 2 ms after the resume", Rule::ResumeRecovery, |h| h.cfg.resume_recovery_ps = 2_000_000_000),
+    ];
+    for (what, want, tweak) in cases {
+        for (kind, hs) in [(DevKind::Fs, false), (DevKind::HsCapable, true)] {
+            let mut host = enumerated(kind, hs);
+            tweak(&mut host);
+            block_on(usb::e2e::suspend_phase(&mut host, 5, hs)).unwrap_or_else(|e| panic!("{what} hs={hs}: {e}"));
+            block_on(host.run(2_000_000_000));
+            host.bus.wire.chk.finish(host.bus.now());
+            assert_eq!(host.bus.wire.chk.rules(), vec![want], "{what} hs={hs}: {}", fmt_viol(&host.bus.wire.chk));
+        }
+    }
 }

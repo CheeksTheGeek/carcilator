@@ -202,6 +202,7 @@ struct Shared {
     tx_end: Option<Ps>,
     drive_req: Option<Line>,
     set_speed_req: Option<Speed>,
+    eop_req: bool,
     last_tx_end: Ps,
     last_activity: Ps,
     rx_msgs: VecDeque<RxMsg>,
@@ -288,6 +289,12 @@ impl Bus for PhyBus {
         // applied by the PHY at the end of this clock: the next poll sees the effect (speed after the end of reset)
         let sh = self.sh.clone();
         poll_fn(move |_| if sh.lock().unwrap().drive_req.is_none() { Poll::Ready(()) } else { Poll::Pending }).await
+    }
+
+    async fn drive_resume_eop(&mut self) {
+        self.sh.lock().unwrap().eop_req = true;
+        let sh = self.sh.clone();
+        poll_fn(move |_| if sh.lock().unwrap().eop_req { Poll::Pending } else { Poll::Ready(()) }).await
     }
 
     fn line(&self) -> Line {
@@ -407,7 +414,13 @@ impl Phy {
     }
 
     fn resolved(&self) -> Line {
-        if self.dev_chirp && self.host_drive == Line::Se0 { Line::K } else { self.host_drive }
+        // the link's K (chirp, or resume signalling after a suspend) wins over the host's SE0 / idle
+        if self.dev_chirp && matches!(self.host_drive, Line::Se0 | Line::J | Line::Idle) { Line::K } else { self.host_drive }
+    }
+
+    /// Is the link in the high-speed configuration (HS transceiver, HS termination)? Then the bus idle reads SE0.
+    fn link_hs(&self) -> bool {
+        self.last_in.xcvr == 0 && !self.last_in.term
     }
 
     fn idle_line(&self) -> Line {
@@ -420,7 +433,8 @@ impl Phy {
             Line::K => LS_K,
             Line::Se0 => LS_SE0,
             Line::Idle => {
-                if self.speed == Speed::Hs {
+                // high-speed idle reads SE0 while the link has the HS termination; a link that reverted to full speed (suspend) sees J
+                if self.speed == Speed::Hs && self.link_hs() {
                     LS_SE0
                 } else {
                     LS_J
@@ -545,7 +559,9 @@ impl Phy {
                     self.tx = Some(TxState { bytes: Vec::new(), t0, queued: if chirp { 0 } else { sync * 40 }, ones: 1, chirp });
                     if chirp {
                         self.dev_chirp = true;
-                        self.chk.line(t_now, Line::K, Src::Device);
+                        if self.host_drive != Line::K {
+                            self.chk.line(t_now, Line::K, Src::Device);
+                        }
                         self.set_line_now();
                     } else {
                         self.sh.lock().unwrap().dev_sop = Some(t0);
@@ -606,8 +622,11 @@ impl Phy {
         let tx = self.tx.take().unwrap_or(TxState { bytes: vec![], t0: 0, queued: 0, ones: 0, chirp: false });
         if tx.chirp {
             self.dev_chirp = false;
-            let l = self.resolved();
-            self.chk.line(t_now, l, if l == Line::K { Src::Device } else { Src::Host });
+            // a host that took over the K keeps the line: the checker saw its K already
+            if self.host_drive != Line::K {
+                let l = self.resolved();
+                self.chk.line(t_now, l, Src::Host);
+            }
             self.set_line_now();
             return;
         }
@@ -631,10 +650,16 @@ impl Phy {
     fn apply_host(&mut self) {
         let w16 = self.w16();
         let t_now = cyc_ps(self.cyc, w16);
-        let (req, drive, spd) = {
+        let (req, drive, spd, eop) = {
             let mut s = self.sh.lock().unwrap();
-            (s.tx_req.take(), s.drive_req.take(), s.set_speed_req.take())
+            (s.tx_req.take(), s.drive_req.take(), s.set_speed_req.take(), std::mem::take(&mut s.eop_req))
         };
+        if eop {
+            // the end of resume: SE0 without a bus reset
+            self.host_drive = Line::Se0;
+            self.chk.line(t_now, Line::Se0, Src::Host);
+            self.set_line_now();
+        }
         if let Some(sp) = spd {
             self.speed = sp;
             self.chk.set_speed(sp);
@@ -683,19 +708,25 @@ impl Phy {
                 self.chk.line(t, st, Src::Host);
             }
             Line::Idle => {
+                let mut reset_ended = false;
                 if self.in_reset {
                     self.in_reset = false;
                     // the end of reset: the link has chosen HS (HS transceiver, HS termination) or stayed at FS
                     let sp = if self.last_in.xcvr == 0 && !self.last_in.term { Speed::Hs } else if self.last_in.xcvr == 2 { Speed::Ls } else { Speed::Fs };
                     self.speed = sp;
-                    self.chk.set_speed(sp);
                     self.sh.lock().unwrap().speed = sp;
                     self.last_end = t;
                     self.sh.lock().unwrap().last_activity = t;
+                    reset_ended = true;
                 }
                 self.host_drive = self.idle_line();
                 let l = self.idle_line();
+                // the end of the reset's SE0 reaches the checker first (it evaluates the reset when the SE0 ends), then the new speed
                 self.chk.line(t, l, Src::Host);
+                if reset_ended {
+                    let sp = self.speed;
+                    self.chk.set_speed(sp);
+                }
             }
         }
         self.set_line_now();
@@ -730,6 +761,7 @@ impl UtmiBench {
             tx_end: None,
             drive_req: None,
             set_speed_req: None,
+            eop_req: false,
             last_tx_end: 0,
             last_activity: 0,
             rx_msgs: VecDeque::new(),
@@ -817,6 +849,12 @@ enum LinkPhase {
     Hs,
     /// Waiting for the end of a reset the link will not answer.
     WaitEnd,
+    /// Suspended (SuspendM low).
+    Susp,
+    /// Remote wakeup: the link drives K.
+    Wake,
+    /// Waiting for the end of a resume.
+    Rsm,
 }
 
 /// A UTMI link around the [`Device`] model: the reference for the PHY model and for the RTL device controller.
@@ -844,6 +882,17 @@ pub struct RustLink {
     seg_len: u64,
     chirp_seq: Vec<u8>,
     hs: bool,
+    suspend_m: bool,
+    /// CLKs of bus idle (J at full speed, SE0 at high speed, nothing received or transmitted).
+    idle: u64,
+    /// CLKs after the revert to full speed during which the line state still shows the high-speed idle (the idle count is held).
+    settle: u32,
+    /// Counts the resumes and wake-ups the link went through (statistics).
+    pub suspends: u32,
+    pub wakeups: u32,
+    /// Remote wakeup after this many us of idle (6000; below 5000 breaks rule USB-L19) and K for `wake_len_us` (3000; outside 1000 .. 15000 breaks USB-L18).
+    pub wake_idle_us: u64,
+    pub wake_len_us: u64,
 }
 
 impl RustLink {
@@ -871,7 +920,19 @@ impl RustLink {
             seg_len: 0,
             chirp_seq: Vec::new(),
             hs: false,
+            suspend_m: true,
+            idle: 0,
+            settle: 0,
+            suspends: 0,
+            wakeups: 0,
+            wake_idle_us: 6_000,
+            wake_len_us: 3_000,
         }
+    }
+
+    /// CLKs in `us` microseconds.
+    fn us(&self, us: u64) -> u64 {
+        us * if self.width16 { 30 } else { 60 }
     }
 
     /// One CLK edge: the PHY outputs presented in the cycle that just ended; returns the link outputs for the next cycle.
@@ -918,8 +979,23 @@ impl RustLink {
                 if self.phase == LinkPhase::Fs && o.line_state == LS_SE0 && self.seg_len >= 200 && !o.rx_active {
                     self.phase = LinkPhase::Se0Count;
                     self.cnt = 0;
+                    self.hs = false;
                     self.dev.bus_reset(Speed::Fs);
                     self.tx_bytes.clear();
+                    self.idle = 0;
+                } else if self.phase == LinkPhase::Fs && self.idle >= self.us(3_100) {
+                    // 3.1 ms of idle at full speed: suspend
+                    self.suspend_m = false;
+                    self.suspends += 1;
+                    self.phase = LinkPhase::Susp;
+                } else if self.phase == LinkPhase::Hs && self.idle >= self.us(3_100) {
+                    // the high-speed idle that lasted 3.1 ms: revert to full speed and look at the line 100 us later (7.1.7.6)
+                    self.xcvr = 1;
+                    self.term = true;
+                    self.phase = LinkPhase::Fs;
+                    self.seg_len = 0;
+                    self.idle = self.us(3_100) - self.us(100);
+                    self.settle = 8;
                 }
             }
             LinkPhase::Se0Count => {
@@ -981,8 +1057,67 @@ impl RustLink {
             LinkPhase::WaitEnd => {
                 if o.line_state != LS_SE0 {
                     self.phase = LinkPhase::Fs;
+                    self.idle = 0;
                 }
             }
+            LinkPhase::Susp => {
+                if self.dev.wake_armed && self.dev.remote_wakeup && self.idle >= self.us(self.wake_idle_us) {
+                    self.phase = LinkPhase::Wake;
+                    self.cnt = 0;
+                } else if o.line_state == LS_K && self.seg_len >= self.us(2) {
+                    self.suspend_m = true;
+                    self.phase = LinkPhase::Rsm;
+                    self.cnt = 0;
+                } else if o.line_state == LS_SE0 && self.seg_len >= self.us(3) {
+                    self.suspend_m = true;
+                    self.phase = LinkPhase::Fs;
+                }
+            }
+            LinkPhase::Wake => {
+                self.cnt += 1;
+                let len = self.us(self.wake_len_us);
+                if self.cnt == 1 {
+                    self.suspend_m = true;
+                    self.xcvr = 0;
+                    self.term = true;
+                    self.opmode = 2;
+                    self.wakeups += 1;
+                }
+                self.tx_on = self.cnt >= 3 && self.cnt < len;
+                if self.cnt >= len + 2 {
+                    self.opmode = 0;
+                    self.xcvr = 1;
+                    self.dev.wake_armed = false;
+                    self.phase = LinkPhase::Rsm;
+                    self.cnt = 0;
+                }
+            }
+            LinkPhase::Rsm => {
+                self.cnt += 1;
+                if o.line_state != LS_K && self.cnt >= 4 {
+                    self.idle = 0;
+                    if self.hs {
+                        self.xcvr = 0;
+                        self.term = false;
+                        self.phase = LinkPhase::Hs;
+                    } else {
+                        self.phase = LinkPhase::Fs;
+                    }
+                }
+            }
+        }
+        let tx_busy = self.tx_on || !self.tx_bytes.is_empty() || self.tx_presented;
+        let idle_line = match self.phase {
+            LinkPhase::Hs => o.line_state == LS_SE0,
+            LinkPhase::Fs | LinkPhase::Susp => o.line_state == LS_J,
+            _ => false,
+        };
+        if self.settle > 0 {
+            self.settle -= 1;
+        } else if idle_line && !o.rx_active && !tx_busy {
+            self.idle += 1;
+        } else {
+            self.idle = 0;
         }
         if self.phase == LinkPhase::Se0Count && !self.dev.hs_capable && o.line_state != LS_SE0 {
             self.phase = LinkPhase::Fs;
@@ -991,7 +1126,7 @@ impl RustLink {
         let mut data = 0u16;
         let mut valid_h = false;
         let mut tx_valid = false;
-        if self.phase == LinkPhase::Chirp || self.phase == LinkPhase::ChirpWait {
+        if matches!(self.phase, LinkPhase::Chirp | LinkPhase::ChirpWait | LinkPhase::Wake) {
             tx_valid = self.tx_on;
         } else {
             // the bytes presented in the cycle that ended were taken if TXReady was high
@@ -1027,7 +1162,7 @@ impl RustLink {
             reset: false,
             xcvr: self.xcvr,
             term: self.term,
-            suspend_m: true,
+            suspend_m: self.suspend_m,
             opmode: self.opmode,
             tx_valid: tx_valid_out,
             tx_valid_h: valid_h && tx_valid_out,

@@ -23,8 +23,15 @@ impl Bench {
         let mut pc = PhyCfg::new(lanes, 500);
         pc.faults = pf;
         pc.skp_adjust = skp_adjust;
+        Bench::with_cfg(mc, pc)
+    }
+
+    /// A bench with the given MAC and PHY configurations (width, PCLK, lanes, faults); the checkers use the PHY's PCLK.
+    pub fn with_cfg(mc: MacCfg, pc: PhyCfg) -> Self {
+        let (max_rate, lanes) = (mc.max_rate, mc.lanes);
+        let pclk = pc.pclk_mhz;
         let phy = Phy::new(pc, partner::endpoint(1, lanes as u32, max_rate >= 1));
-        let chk = (0..lanes).map(|l| Checker::new(CheckCfg::new(500, 1, l))).collect();
+        let chk = (0..lanes).map(|l| Checker::new(CheckCfg::new(pclk, 1, l))).collect();
         Bench {
             mac: RefMac::new(mc),
             phy,

@@ -135,6 +135,11 @@ pub struct Checker {
     pub packets: u64,
     /// Number of transactions that completed with ACK from either side.
     pub acked: u64,
+    /// Resume signalling segments evaluated by rules USB-L17 / L18 / L19 (a rule that never ran proves nothing).
+    pub resumes_host: u32,
+    pub resumes_dev: u32,
+    /// The idle time (ps) before the last device-driven resume K, as rule USB-L19 measured it.
+    pub wake_idle_ps: Option<Ps>,
 }
 
 impl Checker {
@@ -166,6 +171,9 @@ impl Checker {
             mps0: 0,
             packets: 0,
             acked: 0,
+            resumes_host: 0,
+            resumes_dev: 0,
+            wake_idle_ps: None,
             cfg,
         };
         for e in c.cfg.eps.clone() {
@@ -287,32 +295,37 @@ impl Checker {
                     self.host_chirps.push((t0, t1));
                 }
             }
-            Line::K | Line::J if dur >= MS => {
+            Line::K if dur >= 20 * US => {
+                // resume signalling (K) after suspend: no packet has a K state this long (the longest is a 7-bit run)
                 self.pk = None;
-                // resume signalling (K) after suspend
-                if state == Line::K {
-                    match src {
-                        Src::Host => {
-                            if dur < 20 * MS {
-                                self.viol(Rule::ResumeHost, t0, format!("host resume lasts {dur} ps"));
-                            }
-                        }
-                        Src::Device => {
-                            if !(MS..=15 * MS).contains(&dur) {
-                                self.viol(Rule::ResumeDevice, t0, format!("device resume lasts {dur} ps"));
-                            }
-                            if t0.saturating_sub(self.idle_since) < 5 * MS {
-                                self.viol(Rule::WakeIdle, t0, format!("device resume after {} ps idle", t0.saturating_sub(self.idle_since)));
-                            }
+                match src {
+                    Src::Host => {
+                        self.resumes_host += 1;
+                        if dur < 20 * MS {
+                            self.viol(Rule::ResumeHost, t0, format!("host resume lasts {dur} ps"));
                         }
                     }
-                    if next == Line::Se0 {
-                        self.resume_pending = true;
-                    } else {
-                        self.quiet_until(t1, Rule::ResumeRecovery);
-                        self.idle_since = t1;
+                    Src::Device => {
+                        self.resumes_dev += 1;
+                        if !(MS..=15 * MS).contains(&dur) {
+                            self.viol(Rule::ResumeDevice, t0, format!("device resume lasts {dur} ps"));
+                        }
+                        self.wake_idle_ps = Some(t0.saturating_sub(self.idle_since));
+                        if t0.saturating_sub(self.idle_since) < 5 * MS {
+                            self.viol(Rule::WakeIdle, t0, format!("device resume after {} ps idle", t0.saturating_sub(self.idle_since)));
+                        }
                     }
                 }
+                if next == Line::Se0 {
+                    self.resume_pending = true;
+                } else if next != Line::K {
+                    // (K to K is the host taking over the device's resume: the recovery interval starts when the signalling ends)
+                    self.quiet_until(t1, Rule::ResumeRecovery);
+                    self.idle_since = t1;
+                }
+            }
+            Line::J if dur >= MS => {
+                self.pk = None;
             }
             _ => {}
         }
@@ -342,6 +355,12 @@ impl Checker {
                 }
             }
         }
+        // the device is in its default state again: address 0, data toggles initialised, no control transfer in flight
+        self.dev_addr = 0;
+        self.tog.clear();
+        self.ctl = None;
+        // a bus reset restarts the host's frame timer: no phase relation to the SOFs before it
+        self.last_sof = None;
         self.quiet_until(t_end, Rule::ResetRecovery);
         self.idle_since = t_end;
         self.prev = None;
@@ -512,6 +531,15 @@ impl Checker {
         let tol = if sp == Speed::Hs { 62_500 } else { 500_000 };
         if let Some((t_prev, f_prev, run)) = self.last_sof {
             let dt = rx.sop - t_prev;
+            if dt >= nominal + nominal / 2 {
+                // a gap (a selective suspend): the host kept its frame timer running, so the SOFs after it are phase-locked to those
+                // before it (Phase-locked SOFs ECN, 7.1.7.7 / 10.2.3): the gap is a whole number of intervals
+                let k = (dt + nominal / 2) / nominal;
+                let dev = dt.abs_diff(k * nominal);
+                if dev > tol * k {
+                    self.viol(Rule::SofInterval, rx.sop, format!("SOF after a gap of {dt} ps is {dev} ps off the frame grid of the SOFs before the gap"));
+                }
+            }
             if dt < nominal + nominal / 2 && dt.abs_diff(nominal) > tol {
                 self.viol(Rule::SofInterval, rx.sop, format!("SOF interval {dt} ps"));
             }
@@ -746,7 +774,8 @@ impl Checker {
                         self.viol(Rule::SetupHandshake, t, format!("{} to SETUP data", h.name()));
                     }
                 } else {
-                    let ok = matches!(h, Pid::Ack | Pid::Nak | Pid::Stall) || (hs && h == Pid::Nyet);
+                    // NYET belongs to high-speed bulk and control OUT endpoints (8.5.1, 8.5.2); an interrupt endpoint answers ACK / NAK / STALL (8.5.4)
+                    let ok = matches!(h, Pid::Ack | Pid::Nak | Pid::Stall) || (hs && h == Pid::Nyet && ty != EpType::Interrupt);
                     if !ok {
                         self.viol(Rule::HandshakeKind, t, format!("{} after OUT data", h.name()));
                     }
@@ -866,6 +895,9 @@ impl Checker {
                 if d[0] != 9 || d[1] != dtype::CONFIGURATION {
                     self.viol(Rule::ConfigTotalLength, t, format!("configuration descriptor bLength {} type {}", d[0], d[1]));
                 }
+                if d.len() >= 8 && (d[7] & 0x80 == 0 || d[7] & 0x1F != 0) {
+                    self.viol(Rule::ConfigTotalLength, t, format!("configuration bmAttributes {:#04x}: D7 must be set, D4..0 clear", d[7]));
+                }
                 let expect = total.min(usize::from(s.w_length));
                 if d.len() != expect {
                     self.viol(Rule::ConfigTotalLength, t, format!("wTotalLength {total}, wLength {}, {} bytes returned", s.w_length, d.len()));
@@ -886,10 +918,18 @@ impl Checker {
                     }
                     if let Some(eps) = parse_endpoints(d) {
                         let mut j = 0;
+                        let mut alt = 0u8;
                         while j < d.len() {
                             let l = usize::from(d[j]);
-                            if d[j + 1] == dtype::ENDPOINT && (l != 7 || d[j + 2] & 0x70 != 0) {
-                                self.viol(Rule::EndpointDescriptor, t, format!("endpoint descriptor bLength {l} address {:#x}", d[j + 2]));
+                            if d[j + 1] == dtype::INTERFACE && l >= 4 {
+                                alt = d[j + 3];
+                            }
+                            if d[j + 1] == dtype::ENDPOINT {
+                                if l != 7 || d[j + 2] & 0x70 != 0 {
+                                    self.viol(Rule::EndpointDescriptor, t, format!("endpoint descriptor bLength {l} address {:#x}", d[j + 2]));
+                                } else if let Some(m) = ep_desc_defect(&d[j..j + 7], self.speed, alt) {
+                                    self.viol(Rule::EndpointDescriptor, t, format!("endpoint {:#x}: {m}", d[j + 2]));
+                                }
                             }
                             j += l.max(2);
                         }
@@ -902,4 +942,41 @@ impl Checker {
             _ => {}
         }
     }
+}
+
+/// Table 9-13 / 9-14 and 5.6.3 checks of one 7-byte endpoint descriptor read at `speed`, in alternate setting `alt`.
+fn ep_desc_defect(d: &[u8], speed: Speed, alt: u8) -> Option<String> {
+    let (attr, mps, itv) = (d[3], u16::from(d[4]) | (u16::from(d[5]) << 8), d[6]);
+    let ty = EpType::from_bits(attr);
+    if ty != EpType::Isochronous && attr & 0x3C != 0 {
+        return Some(format!("bmAttributes {attr:#04x}: bits 5..2 are reserved except for isochronous endpoints"));
+    }
+    if attr & 0xC0 != 0 {
+        return Some(format!("bmAttributes {attr:#04x}: bits 7..6 are reserved"));
+    }
+    if ty == EpType::Isochronous && (attr >> 4) & 3 == 3 {
+        return Some(format!("bmAttributes {attr:#04x}: usage type 11 is reserved"));
+    }
+    if mps & 0xE000 != 0 {
+        return Some(format!("wMaxPacketSize {mps:#06x}: bits 15..13 are reserved"));
+    }
+    let mult = (mps >> 11) & 3;
+    let size = mps & 0x7FF;
+    if mult != 0 {
+        let ok_ty = matches!(ty, EpType::Isochronous | EpType::Interrupt);
+        let ok_size = (mult == 1 && (513..=1024).contains(&size)) || (mult == 2 && (683..=1024).contains(&size));
+        if speed != Speed::Hs || !ok_ty || !ok_size {
+            return Some(format!("wMaxPacketSize {mps:#06x}: additional transactions only for high-speed isochronous / interrupt endpoints with a size from Table 9-14"));
+        }
+    }
+    match ty {
+        EpType::Isochronous if speed != Speed::Ls && !(1..=16).contains(&itv) => return Some(format!("isochronous bInterval {itv} is not 1..16")),
+        EpType::Interrupt if speed == Speed::Hs && !(1..=16).contains(&itv) => return Some(format!("high-speed interrupt bInterval {itv} is not 1..16")),
+        EpType::Interrupt if speed != Speed::Hs && itv == 0 => return Some("full-/low-speed interrupt bInterval is 0 (1..255)".into()),
+        _ => {}
+    }
+    if ty == EpType::Isochronous && alt == 0 && size != 0 {
+        return Some(format!("isochronous endpoint with wMaxPacketSize {size} in the default alternate setting (5.6.3)"));
+    }
+    None
 }

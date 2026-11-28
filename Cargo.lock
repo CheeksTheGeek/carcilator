@@ -26,6 +26,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pcie-pipe"
+version = "0.1.0"
+dependencies = [
+ "pcievhost",
+ "pcievhost-scenarios",
+]
+
+[[package]]
 name = "pcie4-axis"
 version = "0.1.0"
 

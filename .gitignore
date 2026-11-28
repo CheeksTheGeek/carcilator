@@ -26,3 +26,6 @@ crates/ddr4-mig-carc/Cargo.toml
 crates/ddr4-mig-carc/Cargo.lock
 crates/usb-carc/Cargo.toml
 crates/usb-carc/Cargo.lock
+crates/pcie-pipe-carc/Cargo.toml
+crates/pcie-pipe-carc/Cargo.lock
+tools/pipe/__pycache__/

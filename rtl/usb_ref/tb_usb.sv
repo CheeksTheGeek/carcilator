@@ -3,7 +3,7 @@
 // E2E-USB testbench: the UTMI PHY + USB host (usb_utmi_host, a Carcilator foreign module of crates/usb-carc) <-> the RTL device
 // controller over UTMI (usb_dev_utmi.sv). The host enumerates the device and runs bulk loopback traffic; the USB 2.0 protocol checker
 // (line, packet, transaction, descriptor rules) and the UTMI interface checker run on the bus and the pins.
-//   +FAULT=n         RTL fault (see usb_dev_utmi.sv): 1 bad CRC16, 2 stuck toggle, 3 no handshake, 4 bad PID check bits, 5 late handshake
+//   +FAULT=n         RTL fault (see usb_dev_utmi.sv): 1 bad CRC16, 2 stuck toggle, 3 no handshake, 4 bad PID check bits, 5 late handshake, 6 DataIn not held while TXReady is low
 //   +USB_SIZES=a,b   bulk loopback sizes   +USB_SEED=n   +USB_QUIET
 // Output: "USB E2E PASS" or "USB E2E FAIL ..." (printed by the foreign module, which then calls $finish), "USB RULES" (the set of
 // violated rule IDs), and a watchdog failure if nothing ends the run.

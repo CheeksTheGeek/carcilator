@@ -24,3 +24,5 @@ crates/periph-carc/Cargo.lock
 tools/periph/__pycache__/
 crates/ddr4-mig-carc/Cargo.toml
 crates/ddr4-mig-carc/Cargo.lock
+crates/usb-carc/Cargo.toml
+crates/usb-carc/Cargo.lock

@@ -15,6 +15,7 @@
 //   3 no handshake after bulk OUT data              (USB-X1)
 //   4 handshake after bulk OUT data has broken PID check bits (USB-P1)
 //   5 handshake after bulk OUT data comes late (between the maximum response delay and the timeout) (USB-L8)
+//   6 DataIn changes while TXReady is low (the data must be held)      (UTMI-U1)
 `timescale 1ps/1ps
 
 module usb_dev_utmi #(
@@ -229,7 +230,9 @@ module usb_dev_utmi #(
     end
   end
   wire chirp_now = (sstate == S_CHIRP);
-  assign tx_data    = chirp_now ? 16'h0000 : {b1, b0};
+  // fault 6: DataIn changes while TXReady is low (it must be held)
+  wire hold_bad = (fault == 4'd6) && tx_valid && !tx_ready;
+  assign tx_data    = chirp_now ? 16'h0000 : (hold_bad ? ~{b1, b0} : {b1, b0});
   assign tx_valid_h = tx_valid & b1_ok & ~chirp_now;
 
   // ---------------------------------------------------------------------------------------------------------------------------

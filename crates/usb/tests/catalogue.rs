@@ -18,7 +18,7 @@ macro_rules! rows {
 
 fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
     vec![
-        ("USB 2.0 protocol rules", "`usb::Rule`: P = packet fields, X = transactions and data toggle, D = standard requests and descriptors, L = line signalling and timing. Source: `usb_20.pdf` (USB 2.0 with all ECNs, 2025-06-03 package) by section / table; `defined here` marks a choice the specification leaves open.", rows!(usb::Rule)),
+        ("USB 2.0 protocol rules", "`usb::Rule`: P = packet fields, X = transactions and data toggle, D = standard requests and descriptors, L = line signalling and timing. Source: `usb_20.pdf` (USB 2.0 base text, 2025-06-03 package; errata applied: README section 0) by section / table; `defined here` marks a choice the specification leaves open.", rows!(usb::Rule)),
         ("UTMI / UTMI+ interface rules", "`usb::UtmiRule`: checked at the pins between link and PHY. Source: UTMI 1.05 (public); UTMI+ additions from the USB3500 datasheet (secondary; the UTMI+ and ULPI specifications were not obtainable).", rows!(usb::UtmiRule)),
     ]
 }

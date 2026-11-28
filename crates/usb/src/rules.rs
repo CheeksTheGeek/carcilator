@@ -3,8 +3,9 @@
 //! (8.4.6, 8.5, 8.6). `D` rules: standard requests and descriptors (ch. 9). `L` rules: line signalling and timing (ch. 7).
 //! `docs/ref/usb2/rules.md` is generated from this enum by `tests/catalogue.rs` and gated against it.
 //!
-//! "USB 2.0" below is `usb_20.pdf` of the 2025-06-03 USB-IF package (revision 2.0 with every ECN and erratum folded in), cited by
-//! section / table; "defined here" marks a number or a choice the specification leaves open.
+//! "USB 2.0" below is `usb_20.pdf` of the 2025-06-03 USB-IF package (revision 2.0 of 2000-04-27, the base text; the errata applied are
+//! listed in `docs/ref/usb2/README.md` section 0), cited by section / table; "defined here" marks a number or a choice the
+//! specification leaves open.
 
 use periph::rule_enum;
 
@@ -46,7 +47,7 @@ rule_enum! {
         Sync => ("USB-L1", "USB 2.0 7.1.10", "a packet starts with the SYNC pattern: KJKJKJKK (low- and full-speed) or fifteen KJ pairs and KK (high-speed, 32 symbols as sent by the source)"),
         DataRate => ("USB-L2", "USB 2.0 7.1.11", "the data rate measured over the SYNC pattern is within the tolerance of the nominal rate: 1.5 Mb/s, 12 Mb/s, 480 Mb/s (tolerances defined here, see README)"),
         BitStuff => ("USB-L3", "USB 2.0 7.1.9, 7.1.9.1, 7.1.9.2", "no more than six consecutive ones in the NRZ data of a packet (a zero is stuffed after six), except in the high-speed EOP"),
-        FsEop => ("USB-L4", "USB 2.0 7.1.7.4.1, 7.1.13.2.1", "a low-/full-speed EOP is SE0 of 160 to 175 ns (full-speed) or 1.25 to 1.5 us (low-speed) followed by J for one bit time"),
+        FsEop => ("USB-L4", "USB 2.0 7.1.13.2.1", "the SE0 of a low-/full-speed EOP lasts 160 to 175 ns (full-speed) or 1.25 to 1.5 us (low-speed); the J bit after it is not checked"),
         HsEop => ("USB-L5", "USB 2.0 7.1.13.2.2", "a high-speed EOP is eight identical symbols (NRZ 01111111, no stuffing), forty for an SOF, then the high-speed idle state"),
         ByteAlign => ("USB-L6", "USB 2.0 8.1, 8.3.4", "a packet contains a whole number of bytes after the stuffed bits are removed"),
         IpdMin => ("USB-L7", "USB 2.0 7.1.18.1, 7.1.18.2", "inter-packet delay at least 2 bit times (low-/full-speed, from the EOP J to the next SYNC) or 8 bit times (high-speed) between packets"),

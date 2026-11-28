@@ -846,6 +846,8 @@ impl Checker {
     }
 
     fn check_descriptor(&mut self, s: &Setup, d: &[u8]) {
+        // bytes beyond wLength are rule USB-D4's business: the descriptor rules look at the part that was asked for
+        let d = &d[..d.len().min(usize::from(s.w_length))];
         let ty = (s.w_value >> 8) as u8;
         let t = self.cur_t;
         match ty {

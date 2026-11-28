@@ -276,6 +276,8 @@ impl Device {
                         v[1] = dtype::OTHER_SPEED;
                         Some(v)
                     }
+                    // 9.6.1 erratum (2002-05-28): a full-speed-only device answers device_qualifier with a request error
+                    dtype::DEVICE_QUALIFIER if !self.hs_capable => None,
                     _ => self.desc.get(ty, idx),
                 };
                 if ty == dtype::CONFIGURATION && self.faults.total_length_error != 0 {

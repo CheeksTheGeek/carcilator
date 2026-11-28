@@ -32,7 +32,7 @@ impl Wire {
 
     /// Place raw packet bytes `gap_bits` bit times after the end of the last packet; returns (sop, end).
     pub fn send_bytes(&mut self, src: Src, bytes: &[u8], gap_bits: f64, opts: &TxOpts, note: &str) -> (Ps, Ps) {
-        let gap = (self.speed.bits_ps(1000) as f64 * gap_bits / 1000.0) as Ps;
+        let gap = self.speed.bits_f(gap_bits);
         let sop = (self.last_end + gap).max(self.t);
         let is_sof = bytes.first() == Some(&Pid::Sof.byte());
         let w = encode(self.speed, sop, bytes, is_sof, opts);

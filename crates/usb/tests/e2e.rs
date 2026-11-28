@@ -57,7 +57,7 @@ fn high_speed_chirp_enumeration_and_all_transfers_are_clean() {
     host.bus.wire.chk.finish(host.bus.now());
     assert!(host.bus.violations().is_empty(), "{}", fmt_viol(&host.bus.wire.chk));
     assert!(host.stat_sof > 100);
-    assert!(host.stat_ping > 0 || host.stat_nak == 0);
+    assert!(host.stat_ping > 0, "the PING / NYET path was not exercised");
 }
 
 #[test]
@@ -83,6 +83,10 @@ fn low_speed_control_and_interrupt_behind_a_hub() {
     assert_eq!(block_on(host.enumerate(3)).unwrap(), Speed::Ls);
     assert!(host.bus.violations().is_empty(), "{}", fmt_viol(&host.bus.wire.chk));
     assert_eq!(host.dev_desc.len(), 18);
+    // an interrupt IN poll (8 bytes, the low-speed maximum) behind the hub
+    let a = block_on(host.interrupt_in(2)).unwrap();
+    assert_eq!(a.len(), 8);
+    assert!(host.bus.violations().is_empty(), "{}", fmt_viol(&host.bus.wire.chk));
 }
 
 #[test]

@@ -32,6 +32,11 @@ impl Speed {
         (base as i128 * (1_000_000 + i128::from(ppm)) / 1_000_000) as Ps
     }
 
+    /// `bits` (possibly fractional, to 1/1000) bit times: one rounding of the exact rational, so `bits_f(18.0) == bits_ps(18)`.
+    pub fn bits_f(self, bits: f64) -> Ps {
+        (u128::from((bits * 1000.0).round() as u64) * 1_000_000_000 / u128::from(self.rate_hz())) as Ps
+    }
+
     /// The largest data payload of a packet (8.4.4).
     pub fn max_payload(self) -> usize {
         match self {

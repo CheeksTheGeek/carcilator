@@ -8,7 +8,7 @@ What `crates/usb` is written from. Rule catalogue (stable IDs, one row per check
 
 | Short name | Document | Status |
 |---|---|---|
-| USB 2.0 | `usb_20.pdf` from usb.org `usb_20_20250603.zip` (Universal Serial Bus Specification Revision 2.0, 2000-04-27, with all ECNs and errata folded in; the zip also holds the individual ECN PDFs); text copy `usb_20.txt` | primary, cited by section / table / figure |
+| USB 2.0 | `usb_20.pdf` from usb.org `usb_20_20250603.zip` (Universal Serial Bus Specification Revision 2.0, 2000-04-27, the base text; text copy `usb_20.txt`). The errata and ECNs are separate PDFs in the same zip and are **not** folded into it (8.5.1 still says a PING is answered "with a NAK or an ACK handshake"). Applied here: errata-092800 (a PING may also be answered STALL: rule USB-X9) and 2002_05_28 (bcdUSB 0200 also for full-/low-speed-only devices, 9.6.1: the device models, and a full-speed device answers GET_DESCRIPTOR(device_qualifier) with a request error). The other errata and ECNs were not read | primary, cited by section / table / figure |
 | LPM ECN | `USB2_LinkPowerMangement_ECN[final].pdf` (in the same zip) | read for PID 0000B only: the LPM ECN names the one remaining reserved PID **EXT** (0000B, 2.1.1 / Table 2-1), so this library treats 0000B as a valid, unsupported PID and has **no** "reserved PID" rule |
 | UTMI 1.05 | USB 2.0 Transceiver Macrocell Interface (UTMI) Specification v1.05, Intel, 2001-03-29 (`utmi.pdf`) | primary for the UTMI signals, 8/16-bit data path, LineState, OpMode, inter-packet budgets |
 | USB3500 | Microchip / SMSC USB3500 datasheet DS00002103A (`usb3500.pdf`) | **secondary**, UTMI+ additions: 2-bit XcvrSelect, OpMode table, UTMI+ levels 0-3, chirp / reset / suspend sequences with UTMI+ signal settings (Tables 5-1, 6-3 to 6-7) |
@@ -145,11 +145,17 @@ The spec PDF's text extraction garbles figures; every number below comes from ru
   XcvrSelect/TermSelect go to FS then, for the chirp, XcvrSelect = HS, TermSelect = FS, OpMode = 10, TXValid with DataIn 0x00 for the chirp K
   (the link counts 66000 CLKs for 1 ms at 60 MHz); chirp K-J-K-J-K-J seen as LineState alternating K / J; then TermSelect = HS and OpMode =
   normal. A host PHY in HS mode drives chirp K / J with OpMode 10 and TXValid.
+* Interface timing of the PHY pins (USB3500 Table 4-6, secondary): output delay (DATA, RXValid, RXActive, RXError, LineState, TXReady) 2-5 ns
+  after the rising CLK, setup of the link outputs before the edge 5 ns (minimum), hold 0 ns. The models are cycle-based and do not simulate
+  these analog-style delays.
 * Interface rules for the pins are `UTMI-U*` in `rules.md`.
 * **ULPI** (USB3300 datasheet 6.1.5, 6.1.6, secondary): 12 pins (CLK, DATA[7:0], DIR, NXT, STP); the link sends TXD CMD bytes (Table 6.4):
   00 idle, 01 + 00PPPP transmit with PID PPPP (NOPID 01000000), 10 + addr register write, 11 + addr register read; the PHY sends RXD CMD (Table
   6.5: [1:0] LineState, [3:2] VBUS state, [5:4] RxActive/RxError, [6] ID) when DIR is low and LineState changes, or during receive when NXT is
-  low. **The ULPI attach was not delivered** (optional; the ULPI specification could not be obtained, the datasheet above is the only
+  low. USB3300 Table 6.1 (ULPI signals): CLKOUT (PHY output, 60 MHz), DATA[7:0] (bidirectional, owner set by DIR), DIR (PHY output: high = the PHY
+  drives DATA), NXT (PHY output: throttles TX data / marks RX data), STP (link input, one cycle: end of a transmit, or stop); each DIR change
+  inserts one turn-around cycle. Table 6.2 timing: setup (control, data in) 5.0 ns, hold 0 ns, output delay 2.0-5.0 ns, all to the rising
+  CLKOUT. **The ULPI attach was not delivered** (optional; the ULPI specification could not be obtained, the datasheet above is the only
   source and was only read for the command encodings).
 
 ## 6. What is checked, and what is not
@@ -157,8 +163,8 @@ The spec PDF's text extraction garbles figures; every number below comes from ru
 Checked: everything in `rules.md`. **Not checked / not modelled (gaps):** split transactions and transaction translators (TT) as sequences
 (8.4.2, 8.5, ch. 11); hubs and their repeater / babble / LOA behaviour (7.1.14, 8.7.4, 11.2.5); electrical characteristics (7.1.1-7.1.7.3,
 7.3: rise / fall times, eye masks, DC levels, TDDIS / TDCNN connect and disconnect timing, test modes 7.1.20); high-bandwidth isochronous
-DATA2 / MDATA sequencing (5.9.1, only the PID speed rule); LPM / EXT transactions; device power states and the 3 ms suspend entry (the
-models implement suspend / resume signalling timing rules only); the 50 ms / 500 ms request-processing limits (9.2.6, models respond
+DATA2 / MDATA sequencing (5.9.1, only the PID speed rule); LPM / EXT transactions; suspend and resume (the checker has the signalling-time rules USB-L17 to L20, tested with synthetic edges; the host / device / PHY models do
+not generate suspend, resume or remote wakeup, and there is no reset from the high-speed state); the 50 ms / 500 ms request-processing limits (9.2.6, models respond
 immediately); root-port 50 ms total reset (TDRSTR); receiver tolerances (dribble, 82 ns SE0).
 
 ## 7. Defined here (choices the specification leaves open)

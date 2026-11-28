@@ -200,7 +200,7 @@ impl Bus for LineBus {
     }
 
     async fn recv(&mut self, timeout_bits: f64) -> Option<RxMsg> {
-        let deadline = self.last_tx_end + (self.speed.bits_ps(1000) as f64 * timeout_bits / 1000.0) as Ps;
+        let deadline = self.last_tx_end + self.speed.bits_f(timeout_bits);
         match self.pend.take() {
             Some(m) if m.sop < deadline => {
                 self.now = m.end;
@@ -219,7 +219,7 @@ impl Bus for LineBus {
     }
 
     async fn idle_bits(&mut self, bits: f64) {
-        let t = self.wire.last_end + (self.speed.bits_ps(1000) as f64 * bits / 1000.0) as Ps;
+        let t = self.wire.last_end + self.speed.bits_f(bits);
         self.now = self.now.max(t);
     }
 

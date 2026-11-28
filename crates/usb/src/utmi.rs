@@ -243,7 +243,7 @@ impl Bus for PhyBus {
         let sh = self.sh.clone();
         let deadline = {
             let s = sh.lock().unwrap();
-            s.last_tx_end + (s.speed.bits_ps(1000) as f64 * timeout_bits / 1000.0) as Ps
+            s.last_tx_end + s.speed.bits_f(timeout_bits)
         };
         poll_fn(move |_| {
             let mut s = sh.lock().unwrap();
@@ -272,7 +272,7 @@ impl Bus for PhyBus {
         let sh = self.sh.clone();
         poll_fn(move |_| {
             let s = sh.lock().unwrap();
-            let t = s.last_activity + (s.speed.bits_ps(1000) as f64 * bits / 1000.0) as Ps;
+            let t = s.last_activity + s.speed.bits_f(bits);
             if s.now >= t { Poll::Ready(()) } else { Poll::Pending }
         })
         .await
@@ -644,7 +644,7 @@ impl Phy {
             self.drive(st, t_now);
         }
         if let Some(r) = req {
-            let gap = (self.speed.bits_ps(1000) as f64 * r.gap_bits / 1000.0) as Ps;
+            let gap = self.speed.bits_f(r.gap_bits);
             let sop = (self.last_end + gap).max(t_now);
             let plan = self.plan_for(&r, sop);
             for (t, st) in &plan.edges {

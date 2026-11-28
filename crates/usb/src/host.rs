@@ -191,7 +191,7 @@ impl<B: Bus> Host<B> {
     /// Make room for a transaction of about `bits` bit times before the next SOF (sending SOFs that are due).
     async fn ensure_sof(&mut self, bits: f64) {
         let Some(t0) = self.sof_t0 else { return };
-        let need = (self.speed().bits_ps(1000) as f64 * (bits + 2.0 * self.gap()) / 1000.0) as Ps;
+        let need = self.speed().bits_f(bits + 2.0 * self.gap());
         loop {
             let due = t0 + self.sof_n * self.sof_period();
             let now = self.bus.now();

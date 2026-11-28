@@ -7,7 +7,7 @@ Every row has a negative test (`tests/negatives.rs`) that must report exactly th
 
 ## USB 2.0 protocol rules
 
-`usb::Rule`: P = packet fields, X = transactions and data toggle, D = standard requests and descriptors, L = line signalling and timing. Source: `usb_20.pdf` (USB 2.0 with all ECNs, 2025-06-03 package) by section / table; `defined here` marks a choice the specification leaves open.
+`usb::Rule`: P = packet fields, X = transactions and data toggle, D = standard requests and descriptors, L = line signalling and timing. Source: `usb_20.pdf` (USB 2.0 base text, 2025-06-03 package; errata applied: README section 0) by section / table; `defined here` marks a choice the specification leaves open.
 
 | ID | Name | Source | Rule |
 |----|------|--------|------|
@@ -42,7 +42,7 @@ Every row has a negative test (`tests/negatives.rs`) that must report exactly th
 | USB-L1 | Sync | USB 2.0 7.1.10 | a packet starts with the SYNC pattern: KJKJKJKK (low- and full-speed) or fifteen KJ pairs and KK (high-speed, 32 symbols as sent by the source) |
 | USB-L2 | DataRate | USB 2.0 7.1.11 | the data rate measured over the SYNC pattern is within the tolerance of the nominal rate: 1.5 Mb/s, 12 Mb/s, 480 Mb/s (tolerances defined here, see README) |
 | USB-L3 | BitStuff | USB 2.0 7.1.9, 7.1.9.1, 7.1.9.2 | no more than six consecutive ones in the NRZ data of a packet (a zero is stuffed after six), except in the high-speed EOP |
-| USB-L4 | FsEop | USB 2.0 7.1.7.4.1, 7.1.13.2.1 | a low-/full-speed EOP is SE0 of 160 to 175 ns (full-speed) or 1.25 to 1.5 us (low-speed) followed by J for one bit time |
+| USB-L4 | FsEop | USB 2.0 7.1.13.2.1 | the SE0 of a low-/full-speed EOP lasts 160 to 175 ns (full-speed) or 1.25 to 1.5 us (low-speed); the J bit after it is not checked |
 | USB-L5 | HsEop | USB 2.0 7.1.13.2.2 | a high-speed EOP is eight identical symbols (NRZ 01111111, no stuffing), forty for an SOF, then the high-speed idle state |
 | USB-L6 | ByteAlign | USB 2.0 8.1, 8.3.4 | a packet contains a whole number of bytes after the stuffed bits are removed |
 | USB-L7 | IpdMin | USB 2.0 7.1.18.1, 7.1.18.2 | inter-packet delay at least 2 bit times (low-/full-speed, from the EOP J to the next SYNC) or 8 bit times (high-speed) between packets |

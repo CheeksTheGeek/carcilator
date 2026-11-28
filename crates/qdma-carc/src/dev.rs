@@ -29,10 +29,11 @@ pub struct QdmaCfg {
 }
 
 impl QdmaCfg {
-    /// 512-bit MM + ST, 4 PFs, no SR-IOV; format 0 = color at bit 0? No: color bit 0 / error bit 1 of an 8 B entry (the Vivado defaults
-    /// `c2h_stream_cpl_col_bit_pos0 = 1`, `err_bit_pos0 = 2` count from 1 in the IDE: [I] the model uses the bit offsets 0 and 1).
+    /// 512-bit MM + ST, 4 PFs, no SR-IOV; completion format 0 = color at bit 1, error at bit 2 of an 8 B entry: the Vivado defaults
+    /// `c2h_stream_cpl_col_bit_pos0 = 1`, `err_bit_pos0 = 2` are bit offsets, and the Linux driver parses exactly these positions
+    /// (`F_C2H_CMPT_ENTRY_F_COLOR` = bit 1, `_ERR` = bit 2, desc_used bit 3, length [19:4], bit 0 = format).
     pub fn new(width: usize) -> Self {
-        QdmaCfg { queues: 512, pfs: 4, vfs: [0; PF_MAX], st: true, mm: true, width, cmpt_fmt: [(0, 1), (0, 0xffff), (0xffff, 1), (0, 0), (0, 0), (0, 0), (0, 0)] }
+        QdmaCfg { queues: 512, pfs: 4, vfs: [0; PF_MAX], st: true, mm: true, width, cmpt_fmt: [(1, 2), (0, 0xffff), (0xffff, 1), (0, 0), (0, 0), (0, 0), (0, 0)] }
     }
 
     pub fn with_vfs(mut self, per_pf: u16) -> Self {
@@ -336,11 +337,16 @@ impl Qdma {
             },
             0x20 => 0,
             0x100 => 0x1fd7_0001,
+            // [I] not in the PG302 register map; the Linux driver reads them (eqdma_get_device_attributes counts the PFs from the
+            // non-zero 6-bit fields of 0x104; eqdma_get_user_bar takes the AXI4-Lite master BAR of its PF from 0x10C): BAR0 holds the
+            // DMA registers and BAR2 is the AXI4-Lite master BAR of every PF (PG302 BAR layout)
+            0x104 => (0..c.pfs as u32).map(|p| 1 << (6 * p)).sum(),
+            0x10c => (0..c.pfs as u32).map(|p| 4 << (6 * p)).sum(),
             0x114 | 0x118 => u32::from(c.st) << 17 | u32::from(c.st) << 16 | u32::from(c.mm) << 8 | u32::from(c.mm),
             0x11c => u32::from(c.st) << 17 | u32::from(c.st) << 16,
             0x120 => u32::from(c.queues) - 1,
             // [I] the version word the driver decodes (qdma_fetch_version_details): device 0 soft, release 0x0, ip type 2 (QDMA 5.x), rtl 0
-            0x134 => 2 << 20,
+            0x134 => 2 << 20 | 3, // device 0 (soft), ip type 2; misc_cap: [0] mailbox_en, [1] flr_present (eqdma_get_device_attributes)
             0x804..=0x820 => self.ind_data[((off - 0x804) / 4) as usize],
             0x824..=0x840 => self.ind_mask[((off - 0x824) / 4) as usize],
             0x844 => self.ind_cmd & !1, // never busy: contexts are accessed in zero time
@@ -623,6 +629,8 @@ impl Qdma {
             0x0c => u32::from(m.target),
             0x10 => u32::from(m.int_en),
             0x14 => 0x1fd3_0000 | 0x20,
+            // EQDMA_OFFSET_VF_USER_BAR (0x5018): the driver shifts it by 6 x its parent PF like the PF register 0x10C
+            0x18 if is_vf => 4 << (6 * self.cfg.vf_parent(func).map_or(0, |(pf, _)| u32::from(pf))),
             0x20..=0x3c if !is_vf => m.ack[((rel - 0x20) / 4) as usize],
             0x100 => u32::from(m.flr),
             0x800..=0x87f => {

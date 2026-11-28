@@ -186,7 +186,7 @@ impl UserModel {
         }
         if let Lb::Cmpt = self.lb {
             let mut cd = vec![0u8; 8];
-            cd[2..6].copy_from_slice(&(self.plen as u32).to_le_bytes());
+            cd.copy_from_slice(&((self.plen as u64) << 4 | 8).to_le_bytes()); // the driver's entry format: desc_used, length [19:4]
             u.cmpt = Some(CmptBeat { data: cd, size: 0, qid: self.qid, cmpt_type: 3, wait_pld_pkt_id: self.pkt_id, user_trig: true, col_idx: 0, err_idx: 7, ..Default::default() });
             if o.cmpt_ready {
                 self.pkt.clear();

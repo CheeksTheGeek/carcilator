@@ -227,9 +227,9 @@ async fn qdma_st(h: &mut Host, aggr: bool) -> Result<(), String> {
             int_cidx(&mut r, Q_BASE_PF, qid, 1, ring_c);
             qd.apply(h, &r).await?;
         }
-        // the completion entry: {16 bits color/err, 32 bits length, ...}
+        // the completion entry in the driver's format: [1] color, [2] error stamped by the DMA, [3] desc_used, [19:4] length
         let ent = u64::from_le_bytes(h.host_mem_read(cmpt_ring + 8 * u64::from(cidx), 8).try_into().unwrap());
-        h.check(ent >> 16 & 0xffff_ffff == *len as u64, &format!("packet {k}: completion entry {ent:#x} for {len} bytes"));
+        h.check(ent >> 3 & 1 == 1 && ent >> 4 & 0xffff == *len as u64 && ent >> 1 & 1 == 1, &format!("packet {k}: completion entry {ent:#x} for {len} bytes"));
         let mut got = Vec::new();
         for b in 0..nbuf {
             got.extend(h.host_mem_read(0x70_0000 + 0x1000 * (used + b), (*len - got.len()).min(4096)));

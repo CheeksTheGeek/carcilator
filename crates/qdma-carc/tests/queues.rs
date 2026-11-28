@@ -276,7 +276,7 @@ fn c2h_stream_packets_use_buffers_and_complete_with_color() {
     assert_eq!(c.r.h.get(0x70_3000, 100), &p2[..]);
     // CMPT ring: 8 B entries, color bit 0 = 1 on the first pass, length in bytes 2..6
     let e0 = c.r.h.u64_at(c.cmpt);
-    assert_eq!(e0 & 1, 1, "color");
+    assert_eq!(e0 >> 1 & 1, 1, "color (bit 1, the position the Linux driver parses)");
     assert_eq!(e0 >> 16 & 0xffff_ffff, 1300);
     assert_eq!(c.r.h.u64_at(c.cmpt + 8) >> 16 & 0xffff_ffff, 100);
     let cm = c.r.d.cmpt[4];
@@ -748,6 +748,22 @@ fn pre_flr_through_the_mailbox_register_waits_for_the_user_logic() {
     assert_eq!(r.d.mmio_read(vf, 0x5100), 1, "the VF's own FLR register (MB_base + 0x100)");
     r.d.usr_flr_done(vf);
     assert_eq!(r.d.mmio_read(vf, 0x5100), 0);
+}
+
+/// What `qdma_device_open` of the Linux driver (eqdma_soft_access.c) reads while it probes the PF and the VF.
+#[test]
+fn probe_registers_the_driver_reads() {
+    let mut r = Rig::new(2);
+    let user_bar = r.d.mmio_read(0, 0x10c);
+    for pf in 0..4 {
+        assert_eq!(user_bar >> (6 * pf) & 0x3f, 4, "PF{pf}: the AXI4-Lite master BAR is BAR2");
+        assert_eq!(r.d.mmio_read(0, 0x104) >> (6 * pf) & 0x3f, 1, "PF{pf} counted by eqdma_get_device_attributes");
+    }
+    let misc = r.d.mmio_read(0, 0x134);
+    assert_eq!((misc >> 20 & 0xf, misc & 3), (2, 3), "ip type 2 -> EQDMA_SOFT_IP, mailbox_en + flr_present");
+    let vf = r.d.cfg.vf_func(1, 0);
+    assert_eq!(r.d.mmio_read(vf, 0x5018), 4 << 6, "VF user BAR register, shifted by the parent PF");
+    assert_eq!(r.d.mmio_read(vf, 0x5014) >> 4 & 0xf, 2, "VF version word: ip type 2");
 }
 
 #[test]

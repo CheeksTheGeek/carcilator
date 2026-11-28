@@ -76,3 +76,38 @@ fn irq_and_lite_256_jitter() {
 fn poll_mode_128_jitter() {
     check("xdma_poll", 128, false, true, 10_000_000);
 }
+
+fn check_cfg(cfg: xdma_carc::cfg::XdmaCfg, program: &str, jitter: bool, cycles: u64) -> Run {
+    let r = run_program(cfg, program, jitter, cycles);
+    let errs: Vec<&String> = r.lines.iter().filter(|l| l.contains("***Error") || l.contains("ERROR")).collect();
+    assert!(errs.is_empty(), "{program}: {errs:#?}");
+    assert_eq!(r.done, Some(true), "{program}: the host program did not finish");
+    assert!(r.lines.iter().any(|l| l.contains("PCIE4: PASS")), "{program}: no PASS line: {:#?}", r.lines);
+    r
+}
+
+fn dsc(mut cfg: xdma_carc::cfg::XdmaCfg) -> xdma_carc::cfg::XdmaCfg {
+    cfg.dsc_byp_h2c = 1;
+    cfg.dsc_byp_c2h = 1;
+    cfg
+}
+
+#[test]
+fn dsc_bypass_mm_128_jitter() {
+    check_cfg(dsc(mk_cfg(128, false, 1, 1, 1)), "xdma_dsc_mm", true, 40_000_000);
+}
+
+#[test]
+fn dsc_bypass_mm_512() {
+    check_cfg(dsc(mk_cfg(512, false, 1, 1, 1)), "xdma_dsc_mm", false, 40_000_000);
+}
+
+#[test]
+fn dsc_bypass_st_64_jitter() {
+    check_cfg(dsc(mk_cfg(64, true, 1, 1, 1)), "xdma_dsc_st", true, 40_000_000);
+}
+
+#[test]
+fn dsc_bypass_st_256() {
+    check_cfg(dsc(mk_cfg(256, true, 1, 1, 1)), "xdma_dsc_st", false, 40_000_000);
+}

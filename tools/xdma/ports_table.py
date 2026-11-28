@@ -1,7 +1,7 @@
 """Port table of the xdma instantiation templates (see tools/xdma/ports.sh): argv = <ip dir> <out .md>."""
 import glob, os, re, sys
 base, outp = sys.argv[1], sys.argv[2]
-VARS = ['mm64', 'mm128', 'mm256', 'mm512', 'mm64_min', 'mm128_bypass', 'mm128_msix', 'st64', 'st128', 'st256', 'st512', 'st64_min']
+VARS = ['mm64', 'mm128', 'mm256', 'mm512', 'mm64_min', 'mm128_bypass', 'mm128_msix', 'st64', 'st128', 'st256', 'st512', 'st64_min', 'mm128_dscbyp', 'st128_dscbyp', 'mm128_4ch', 'st128_4ch', 'bridge128']
 rows, order, got = {}, [], []
 for v in VARS:
     f = f'{base}/xdma_{v}/xdma_{v}.veo'
@@ -26,7 +26,7 @@ for v in got:
             break
 out = ['# xdma (DMA/Bridge Subsystem for PCI Express, PG195) user-side ports (generated from the Vivado 2025.2 IP)', '',
        'Ground truth for the port-exact SystemVerilog shell: Vivado 2025.2 generated the AMD `xdma` IP (v4.2) for `xcu250-figd2104-2L-e`',
-       "in the variants below (Advanced mode, DMA functional mode); this table is each instantiation template's port list (name, direction,",
+       "in the variants below (Advanced mode; DMA functional mode, `bridge*` = AXI_Bridge functional mode); this table is each instantiation template's port list (name, direction,",
        'width; `-` = the port does not exist in that variant). Regenerate with `tools/xdma/ports.sh`.', '',
        '| variant | AXI data width | interface | link | AXI-Lite master | AXI-Stream bypass | AXI-Lite slave |', '|---|---|---|---|---|---|---|']
 for v in got:

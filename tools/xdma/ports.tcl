@@ -28,3 +28,11 @@ mk xdma_st256 [concat $common {CONFIG.pl_link_cap_max_link_speed 8.0_GT/s CONFIG
 mk xdma_st512 [concat $common {CONFIG.pl_link_cap_max_link_speed 8.0_GT/s CONFIG.pl_link_cap_max_link_width X16 CONFIG.axi_data_width 512_bit CONFIG.axisten_freq 250 CONFIG.xdma_axi_intf_mm AXI_Stream} $mm_lite]
 mk xdma_st64_min [concat $common {CONFIG.pl_link_cap_max_link_speed 5.0_GT/s CONFIG.pl_link_cap_max_link_width X1 CONFIG.axi_data_width 64_bit CONFIG.axisten_freq 250 CONFIG.xdma_axi_intf_mm AXI_Stream}]
 mk xdma_mm128_msix [concat $common {CONFIG.pl_link_cap_max_link_speed 8.0_GT/s CONFIG.pl_link_cap_max_link_width X4 CONFIG.axi_data_width 128_bit CONFIG.axisten_freq 250 CONFIG.xdma_axi_intf_mm AXI_Memory_Mapped CONFIG.pf0_msix_enabled true CONFIG.pf0_msix_cap_table_size 01F CONFIG.xdma_num_usr_irq 4} $mm_lite]
+# descriptor bypass (dsc_bypass_rd = H2C channels, dsc_bypass_wr = C2H channels, one bit per channel), four channels, bridge mode
+set mm128 {CONFIG.pl_link_cap_max_link_speed 8.0_GT/s CONFIG.pl_link_cap_max_link_width X4 CONFIG.axi_data_width 128_bit CONFIG.axisten_freq 250 CONFIG.xdma_axi_intf_mm AXI_Memory_Mapped}
+set st128 {CONFIG.pl_link_cap_max_link_speed 8.0_GT/s CONFIG.pl_link_cap_max_link_width X4 CONFIG.axi_data_width 128_bit CONFIG.axisten_freq 250 CONFIG.xdma_axi_intf_mm AXI_Stream}
+mk xdma_mm128_dscbyp [concat $common $mm128 {CONFIG.dsc_bypass_rd 0001 CONFIG.dsc_bypass_wr 0001} $mm_lite]
+mk xdma_st128_dscbyp [concat $common $st128 {CONFIG.dsc_bypass_rd 0001 CONFIG.dsc_bypass_wr 0001} $mm_lite]
+mk xdma_mm128_4ch [concat $common $mm128 {CONFIG.xdma_rnum_chnl 4 CONFIG.xdma_wnum_chnl 4 CONFIG.dsc_bypass_rd 0011 CONFIG.dsc_bypass_wr 0101} $mm_lite]
+mk xdma_st128_4ch [concat $common $st128 {CONFIG.xdma_rnum_chnl 4 CONFIG.xdma_wnum_chnl 4} $mm_lite]
+mk xdma_bridge128 {CONFIG.mode_selection Advanced CONFIG.functional_mode AXI_Bridge CONFIG.pf0_device_id 9038 CONFIG.pl_link_cap_max_link_speed 8.0_GT/s CONFIG.pl_link_cap_max_link_width X4 CONFIG.axi_data_width 128_bit CONFIG.axisten_freq 250}

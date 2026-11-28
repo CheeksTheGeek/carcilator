@@ -4,7 +4,7 @@
 //! descriptors from host memory through the requester, moves data between host memory and the user's AXI4 / AXI4-Stream
 //! ports, and sets the status bits the driver reads.
 
-use crate::io::{Ar, Aw, StBeat, W};
+use crate::io::{Ar, Aw, BypDesc, StBeat, W};
 use crate::mm::MmMaster;
 use crate::req::Requester;
 use std::collections::VecDeque;
@@ -64,7 +64,8 @@ pub struct ChanRegs {
     pub desc_hi: u32,
     pub adj: u32,
     pub credits: u32,
-    pub perf: [u32; 8],
+    /// Performance monitor control (0xC0): bit 2 run, bit 0 auto. Counters live in `Chan` (`cyc`, `dat`).
+    pub pmon: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -118,7 +119,6 @@ struct Xfer {
     // host writes (C2H)
     host_wr: u64,
     eop: bool,
-    err: u32,
     wb_sent: bool,
 }
 
@@ -139,7 +139,24 @@ pub struct Chan {
     pub c2h_rdy: bool,
     pub st_out: Option<StBeat>,
     pub completed_total: u64,
+    /// Descriptor bypass: descriptors come from the user's `*_dsc_byp_*` port into `q`.
+    pub byp: bool,
+    pub byp_rdy: bool,
+    /// One more load is tolerated after ready fell (PG195: "one additional descriptor can be written").
+    byp_slack: bool,
+    /// SGDMA common block (0x6000): descriptor-fetch halt and credit mode for this channel.
+    pub halt: bool,
+    pub credit_en: bool,
+    /// Performance monitor counters (cycles and data beats while `pmon` run is set and the engine is running).
+    pub cyc: u64,
+    pub dat: u64,
+    /// Set when the user broke a protocol rule; the device turns it into a fatal.
+    pub violation: Option<String>,
 }
+
+/// Depth of the descriptor buffer behind a bypass port: ready is high below `BYP_READY_BELOW`, a load is tolerated up to this many.
+pub const BYP_DEPTH: usize = 8;
+const BYP_READY_BELOW: usize = 2;
 
 pub struct Env<'a> {
     pub req: &'a mut Requester,
@@ -148,7 +165,7 @@ pub struct Env<'a> {
 }
 
 impl Chan {
-    pub fn new(c2h: bool, idx: usize, st: bool) -> Chan {
+    pub fn new(c2h: bool, idx: usize, st: bool, byp: bool) -> Chan {
         Chan {
             c2h,
             idx,
@@ -165,6 +182,14 @@ impl Chan {
             c2h_rdy: false,
             st_out: None,
             completed_total: 0,
+            byp,
+            byp_rdy: false,
+            byp_slack: false,
+            halt: false,
+            credit_en: false,
+            cyc: 0,
+            dat: 0,
+            violation: None,
         }
     }
 
@@ -180,7 +205,12 @@ impl Chan {
     /// A write to the control register (also the w1s / w1c forms, already combined into the new value).
     pub fn write_ctrl(&mut self, v: u32) {
         self.r.ctrl = v & CTRL_MASK;
+        let was = self.run;
         self.run = v & CTRL_RUN != 0;
+        if was && !self.run {
+            // PG195 SGDMA Descriptor Credits (0x8C): credits are cleared on the falling edge of Run
+            self.r.credits = 0;
+        }
         if self.run && !self.busy {
             self.start();
         }
@@ -191,7 +221,14 @@ impl Chan {
         self.halted = false;
         self.r.status &= !ST_W1C;
         self.r.cdc = 0;
-        self.q.clear();
+        if self.r.pmon & 1 != 0 {
+            // PG195 0xC0 Auto: the counters also clear when the Control register Run bit is set
+            self.cyc = 0;
+            self.dat = 0;
+        }
+        if !self.byp {
+            self.q.clear();
+        }
         self.fetch = None;
         self.xfer = None;
         self.next_ptr = Some((u64::from(self.r.desc_lo) | u64::from(self.r.desc_hi) << 32, self.r.adj & 0x3f));
@@ -206,7 +243,10 @@ impl Chan {
     fn stop(&mut self) {
         self.busy = false;
         self.fetch = None;
-        self.q.clear();
+        if !self.byp {
+            // (a bypass channel's descriptor buffer survives: "all descriptors written to the channel are processed")
+            self.q.clear();
+        }
         self.xfer = None;
         self.st_out = None;
         self.c2h_rdy = false;
@@ -222,18 +262,48 @@ impl Chan {
     }
 
     /// Advance one `axi_aclk` cycle. `st_ready`: the user's tready for this H2C stream now.
-    pub fn step(&mut self, env: &mut Env, st_ready: bool, c2h_beat: Option<&StBeat>) {
+    pub fn step(&mut self, env: &mut Env, st_ready: bool, c2h_beat: Option<&StBeat>, byp_in: Option<&BypDesc>) {
+        // performance monitor: cycles while armed and the engine runs
+        if self.r.pmon & 4 != 0 && self.busy {
+            self.cyc += 1;
+        }
         // stream handshakes of the cycle
         if self.st_out.is_some() && st_ready {
             self.st_out = None;
+            self.dat += 1;
         }
-        if let Some(b) = c2h_beat {
-            if self.c2h_rdy {
+        if let Some(b) = c2h_beat
+            && self.c2h_rdy {
                 self.c2h_in.push_back(b.clone());
+                self.dat += 1;
+            }
+        // descriptor bypass: a load is accepted when ready was high at the last edge, or as the one extra after it fell
+        if let Some(d) = byp_in {
+            if !self.byp {
+                self.violation = Some(format!("xdma: descriptor loaded on channel {} which has no descriptor bypass", self.idx));
+            } else if !(self.byp_rdy || self.byp_slack) || self.q.len() >= BYP_DEPTH {
+                self.violation = Some(format!(
+                    "xdma: {}_dsc_byp_load on channel {} while the descriptor buffer is full (ready low, the extra load already used)",
+                    if self.c2h { "c2h" } else { "h2c" },
+                    self.idx
+                ));
+            } else {
+                self.q.push_back(Desc {
+                    control: DESC_MAGIC << 16 | u32::from(d.ctl) & 0x1f,
+                    len: d.len & 0x0fff_ffff,
+                    src: d.src,
+                    dst: d.dst,
+                    next: 0,
+                });
+                if !self.byp_rdy {
+                    self.byp_slack = false;
+                }
             }
         }
         if !self.busy {
             self.c2h_rdy = false;
+            self.byp_rdy = false;
+            self.byp_slack = false;
             return;
         }
         if !self.run && self.xfer.is_none() {
@@ -242,9 +312,11 @@ impl Chan {
             self.stop();
             return;
         }
-        self.step_fetch(env);
-        if self.xfer.is_none() && self.run {
-            if let Some(d) = self.q.pop_front() {
+        if !self.byp {
+            self.step_fetch(env);
+        }
+        if self.xfer.is_none() && self.run
+            && let Some(d) = self.q.pop_front() {
                 if d.control >> 16 != DESC_MAGIC {
                     self.log_status(ST_MAGIC, CTRL_IE_MAGIC);
                     self.stop();
@@ -264,24 +336,31 @@ impl Chan {
                     burst_got: 0,
                     host_wr: 0,
                     eop: false,
-                    err: 0,
                     wb_sent: false,
                 });
             }
-        }
         if self.xfer.is_some() {
             self.step_xfer(env);
         }
+        let rdy = self.byp && self.busy && self.run && self.q.len() < BYP_READY_BELOW;
+        self.byp_slack = (self.byp_rdy && !rdy) || (self.byp_slack && !rdy && self.q.len() < BYP_DEPTH);
+        self.byp_rdy = rdy;
         self.c2h_rdy = self.busy && self.c2h && self.st && self.xfer.as_ref().is_some_and(|x| x.total.is_none()) && self.c2h_in.len() < 3;
     }
 
     fn step_fetch(&mut self, env: &mut Env) {
-        if self.fetch.is_none() && self.q.is_empty() && !self.halted && self.run {
-            if let Some((addr, adj)) = self.next_ptr {
+        if self.fetch.is_none() && self.q.is_empty() && !self.halted && self.run && !self.halt
+            && let Some((addr, adj)) = self.next_ptr {
                 let n = adj as usize + 1;
+                if self.credit_en {
+                    // PG195 SGDMA Descriptor Credit Mode: fetch only as many descriptors as credits were written ([I]: whole blocks)
+                    if (self.r.credits as usize) < n {
+                        return;
+                    }
+                    self.r.credits -= n as u32;
+                }
                 self.fetch = Some(Fetch { reads: Vec::new(), next: 0, data: Vec::new(), err: 0, total: 32 * n, addr, issued: 0 });
             }
-        }
         let Some(f) = &mut self.fetch else { return };
         // issue reads (aligned: descriptors are 32-byte aligned)
         while f.issued < f.total && env.req.reads_open() < 4 {
@@ -333,6 +412,10 @@ impl Chan {
             }
         }
         if x.d.control & DESC_STOP != 0 {
+            if self.r.pmon & 1 != 0 {
+                // PG195 0xC0 Auto: stop the counters when a descriptor with the stop bit completes
+                self.r.pmon &= !4;
+            }
             self.log_status(ST_STOPPED, CTRL_IE_STOPPED);
             self.halted = true;
             self.stop();
@@ -401,7 +484,8 @@ impl Chan {
                         x.issued += n as u64;
                     }
                     while let Some(resp) = env.mm.b[usize::from(id)].pop_front() {
-                        let (n, _, _) = x.bursts.pop_front().expect("B without a burst");
+                        let (n, _, nb) = x.bursts.pop_front().expect("B without a burst");
+                        self.dat += nb as u64;
                         x.confirmed += n as u64;
                         if resp == 3 {
                             fail = Some((ST_H2C_WR_DECODE, CTRL_IE_WRITE));
@@ -442,6 +526,7 @@ impl Chan {
                 }
                 while let Some((data, resp, _last)) = env.mm.r[usize::from(id)].pop_front() {
                     let Some(&(n, off, _)) = x.bursts.front() else { break };
+                    self.dat += 1;
                     let lo = if x.burst_got == 0 { off } else { 0 };
                     let cnt = (beat - lo).min(n - x.burst_got);
                     x.fifo.extend(data[lo..lo + cnt].iter().copied());
@@ -510,8 +595,8 @@ impl Chan {
                     }
                 }
                 drain_to_host(x, env);
-                if let Some(t) = x.total {
-                    if x.host_wr == t && !x.wb_sent {
+                if let Some(t) = x.total
+                    && x.host_wr == t && !x.wb_sent {
                         x.wb_sent = true;
                         if self.r.ctrl & CTRL_NO_ST_WB == 0 {
                             let mut w = [0u8; 8];
@@ -520,7 +605,6 @@ impl Chan {
                             env.req.write(x.d.src, &w);
                         }
                     }
-                }
             }
         }
         let fin = match (c2h, st) {

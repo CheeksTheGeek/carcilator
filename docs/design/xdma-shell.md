@@ -73,6 +73,19 @@ The bypass BAR is a plain AXI4 master (`m_axib_*`): one 4-byte single-beat burst
 **X8. Four-state.** An X/Z on a user-driven valid/ready/request while out of reset stops the simulation naming the port and cycle
 (TL7's rule applied to the xdma user ports).
 
+**X9. Descriptor bypass** (PG195 "Descriptor Bypass Mode", Tables 35 / 36; Vivado `dsc_bypass_rd` = H2C channels, `dsc_bypass_wr` =
+C2H channels, one bit per channel, LSB = channel 0; the ports are `h2c_dsc_byp_{ready,load,src_addr,dst_addr,len,ctl}_<n>` and the
+`c2h_` twins, confirmed by Vivado for 1 and 4 channels, `docs/ref/xdma_ports.md`). A bypass channel never fetches: `step_fetch` is
+skipped and a load (`*_dsc_byp_load` with `src_addr` / `dst_addr` / `len` / `ctl`) pushes a descriptor into the channel's buffer
+(8 deep). `ready` is high while the channel is running (Control Run set: "the Control register 'Run' bit must be asserted before the
+channel accepts descriptors") and the buffer holds fewer than 2; after it falls exactly one more load is accepted ("one additional
+descriptor can be written"); a load beyond that, or on a channel without bypass, is a fatal protocol error naming the channel.
+`ctl[0]` Stop, `ctl[1]` Completed, `ctl[4]` EOP are the descriptor control bits; "NextDescriptorAddress, NextAdjacentCount and Magic
+are not used". The buffer survives a Stop, so descriptors written after a Stop descriptor run at the next Run. Everything after the
+descriptor is the normal engine (status, completed count, interrupts, poll-mode write-back). The user design `xdma_user_dsc`
+(`rtl/xdma_ref`) is the injector: registers in the AXI4-Lite user BAR (H2C channel i at 0x20 + 0x20 i, C2H at 0xA0 + 0x20 i) queue
+descriptors and a registered `load` follows each `ready` seen, so the "one more" rule is exercised.
+
 ## Gates
 * Rust level (`tools/xdma/test.sh`): host programs drive the whole shell through the real endpoint core against the Rust user model
   (`crates/xdma-carc/tests/model`: AXI4 memory with jittered ready/valid and 4 KB-crossing / `wlast` assertions, AXI4-Lite slave, stream
@@ -84,7 +97,7 @@ The bypass BAR is a plain AXI4 master (`m_axib_*`): one 4-byte single-beat burst
   through the card memory (or the stream loopback) and `cmp` checks it.
 
 ## Not modelled (documented gaps)
-Descriptor bypass ports, AXI-bridge functional mode, SR-IOV/VFs, credit-mode C2H streams (`0x6000`), the performance counters, the
+SR-IOV/VFs (not in XDMA), the
 `cfg_mgmt` interface, power management, `non_inc_mode`, multiple user clock domains. Config-block registers beyond those in
 `xdma-pg195.md` read 0.
 

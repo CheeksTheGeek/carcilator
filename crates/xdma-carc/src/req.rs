@@ -86,7 +86,7 @@ impl Requester {
     /// Queue a read of `len` bytes at DW-aligned `addr` (`len` a multiple of 4, inside one 4 KB page, <= MRRS: use
     /// [`Self::plan_read`]); the data comes back whole, completions reassembled.
     pub fn read(&mut self, addr: u64, len: usize) -> u64 {
-        assert!(addr & 3 == 0 && len % 4 == 0 && len > 0, "requester read: DW-aligned whole DWs only");
+        assert!(addr & 3 == 0 && len.is_multiple_of(4) && len > 0, "requester read: DW-aligned whole DWs only");
         let h = self.next_handle;
         self.next_handle += 1;
         self.rd_q.push_back((h, addr, len));
@@ -129,6 +129,7 @@ impl Requester {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn hdr(&self, fmt64: bool, write: bool, dws: usize, tag: u8, fbe: u8, lbe: u8, addr: u64) -> Vec<u32> {
         let dw0 = ((u32::from(write) << 1 | u32::from(fmt64)) << 29) & 0xe000_0000 | (dws as u32 & 0x3ff);
         let dw1 = u32::from(tag) << 8 | u32::from(lbe) << 4 | u32::from(fbe);

@@ -9,6 +9,7 @@ pub mod dev;
 pub mod engine;
 pub mod io;
 pub mod mm;
+pub mod dsc_programs;
 pub mod programs;
 pub mod req;
 
@@ -116,6 +117,16 @@ struct StPorts {
     c_sts: Option<usize>,
 }
 
+/// One descriptor-bypass port group (`h2c_dsc_byp_*_<n>` / `c2h_dsc_byp_*_<n>`, PG195 tables 35 / 36).
+struct DscPorts {
+    ready: usize,
+    load: usize,
+    src: usize,
+    dst: usize,
+    len: usize,
+    ctl: usize,
+}
+
 pub struct XdmaCore {
     dev: Xdma,
     sys_rst_n: usize,
@@ -132,6 +143,8 @@ pub struct XdmaCore {
     lite_s: Option<LiteSPorts>,
     h2c: Vec<Option<StPorts>>,
     c2h: Vec<Option<StPorts>>,
+    h2c_dsc: Vec<Option<DscPorts>>,
+    c2h_dsc: Vec<Option<DscPorts>>,
     beat: usize,
     instance: String,
     lnk: bool,
@@ -389,6 +402,22 @@ impl Foreign for XdmaCore {
         if !cfg.st && mm.is_none() {
             panic!("xdma: {}: memory-mapped configuration without m_axi_* ports", init.instance);
         }
+        let dsc = |dir: &str, mask: u8, n: usize| -> Vec<Option<DscPorts>> {
+            (0..n)
+                .map(|i| {
+                    (mask >> i & 1 != 0).then(|| DscPorts {
+                        ready: need(init, true, &format!("{dir}_dsc_byp_ready_{i}")),
+                        load: need(init, false, &format!("{dir}_dsc_byp_load_{i}")),
+                        src: need(init, false, &format!("{dir}_dsc_byp_src_addr_{i}")),
+                        dst: need(init, false, &format!("{dir}_dsc_byp_dst_addr_{i}")),
+                        len: need(init, false, &format!("{dir}_dsc_byp_len_{i}")),
+                        ctl: need(init, false, &format!("{dir}_dsc_byp_ctl_{i}")),
+                    })
+                })
+                .collect()
+        };
+        let h2c_dsc = dsc("h2c", cfg.dsc_byp_h2c, cfg.h2c);
+        let c2h_dsc = dsc("c2h", cfg.dsc_byp_c2h, cfg.c2h);
         let dev = Xdma::new(cfg, core).unwrap_or_else(|e| panic!("xdma: {}: {e}", init.instance));
         XdmaCore {
             dev,
@@ -406,6 +435,8 @@ impl Foreign for XdmaCore {
             lite_s,
             h2c,
             c2h,
+            h2c_dsc,
+            c2h_dsc,
             beat,
             instance: init.instance.to_string(),
             lnk: false,
@@ -451,6 +482,13 @@ impl Foreign for XdmaCore {
         for (k, p) in self.c2h.iter().enumerate() {
             if let Some(p) = p {
                 add(p.c_tvalid, &format!("s_axis_c2h_tvalid_{k}"));
+            }
+        }
+        for (dir, v) in [("h2c", &self.h2c_dsc), ("c2h", &self.c2h_dsc)] {
+            for (k, p) in v.iter().enumerate() {
+                if let Some(p) = p {
+                    add(p.load, &format!("{dir}_dsc_byp_load_{k}"));
+                }
             }
         }
         let w = Wiring { ctl };
@@ -508,6 +546,19 @@ impl Foreign for XdmaCore {
                 Some(StBeat { data: bytes_of(io, p.c_tdata, beat), keep: mask_bits(keep, beat), last: io.input_u64(p.c_tlast) & 1 != 0 })
             })
             .collect();
+        let rd_dsc = |v: &Vec<Option<DscPorts>>| -> Vec<Option<BypDesc>> {
+            v.iter()
+                .map(|p| {
+                    let p = p.as_ref()?;
+                    if io.input_u64(p.load) & 1 == 0 {
+                        return None;
+                    }
+                    Some(BypDesc { src: io.input_u64(p.src), dst: io.input_u64(p.dst), len: io.input_u64(p.len) as u32, ctl: io.input_u64(p.ctl) as u16 })
+                })
+                .collect()
+        };
+        u.h2c_byp = rd_dsc(&self.h2c_dsc);
+        u.c2h_byp = rd_dsc(&self.c2h_dsc);
         let out = self.dev.tick(&u);
         self.drive(io, &out);
         for l in &out.log {
@@ -598,6 +649,14 @@ impl XdmaCore {
             }
             if let Some(s) = p.h_sts {
                 io.set_output(s, u64::from(o.h2c_sts.get(k).copied().unwrap_or(0)));
+            }
+        }
+        for (dir, v, rdy) in [("h2c", &self.h2c_dsc, &o.h2c_byp_ready), ("c2h", &self.c2h_dsc, &o.c2h_byp_ready)] {
+            let _ = dir;
+            for (k, p) in v.iter().enumerate() {
+                if let Some(p) = p {
+                    io.set_output(p.ready, u64::from(rdy.get(k).copied().unwrap_or(false)));
+                }
             }
         }
         for (k, p) in self.c2h.iter().enumerate() {

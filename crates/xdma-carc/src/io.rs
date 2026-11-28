@@ -104,12 +104,61 @@ pub struct LiteSOut {
     pub r_resp: u8,
 }
 
+/// What the user's AXI4 master drives into the bridge's AXI4 slave port (`s_axib_*`, AXI Bridge mode).
+#[derive(Clone, Debug, Default)]
+pub struct AxiSIn {
+    pub aw_valid: bool,
+    pub aw_id: u8,
+    pub aw_addr: u64,
+    pub aw_len: u8,
+    pub aw_size: u8,
+    pub aw_burst: u8,
+    pub w_valid: bool,
+    pub w_data: Vec<u8>,
+    pub w_strb: u64,
+    pub w_last: bool,
+    pub b_ready: bool,
+    pub ar_valid: bool,
+    pub ar_id: u8,
+    pub ar_addr: u64,
+    pub ar_len: u8,
+    pub ar_size: u8,
+    pub ar_burst: u8,
+    pub r_ready: bool,
+}
+
+/// What the bridge's AXI4 slave port drives back.
+#[derive(Clone, Debug, Default)]
+pub struct AxiSOut {
+    pub aw_ready: bool,
+    pub w_ready: bool,
+    pub b_valid: bool,
+    pub b_id: u8,
+    pub b_resp: u8,
+    pub ar_ready: bool,
+    pub r_valid: bool,
+    pub r_id: u8,
+    pub r_data: Vec<u8>,
+    pub r_resp: u8,
+    pub r_last: bool,
+}
+
 /// One AXI4-Stream beat; `keep` bit k = byte k.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StBeat {
     pub data: Vec<u8>,
     pub keep: u64,
     pub last: bool,
+}
+
+/// One descriptor offered on a descriptor-bypass port (`h2c_dsc_byp_*` / `c2h_dsc_byp_*`, PG195 tables 35 / 36): `ctl[0]` Stop,
+/// `ctl[1]` Completed, `ctl[4]` EOP.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BypDesc {
+    pub src: u64,
+    pub dst: u64,
+    pub len: u32,
+    pub ctl: u16,
 }
 
 /// Everything the user logic drives into the subsystem.
@@ -126,6 +175,11 @@ pub struct UserIn {
     /// AXI-ST: the user's tready on `m_axis_h2c` (one H2C stream per channel) and the C2H stream beats the user offers.
     pub h2c_ready: Vec<bool>,
     pub c2h: Vec<Option<StBeat>>,
+    /// Descriptor-bypass loads (`*_dsc_byp_load` high with its descriptor) per channel; empty or `None` = not loading.
+    pub h2c_byp: Vec<Option<BypDesc>>,
+    pub c2h_byp: Vec<Option<BypDesc>>,
+    /// AXI Bridge mode: the user's AXI4 master on `s_axib_*`.
+    pub axi_s: AxiSIn,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -145,6 +199,12 @@ pub struct UserOut {
     /// h2c_sts / c2h_sts (one byte per channel): bit 0 = engine busy ... (PG195 "Status Ports").
     pub h2c_sts: Vec<u8>,
     pub c2h_sts: Vec<u8>,
+    /// `h2c_dsc_byp_ready` / `c2h_dsc_byp_ready` per channel.
+    pub h2c_byp_ready: Vec<bool>,
+    pub c2h_byp_ready: Vec<bool>,
+    /// AXI Bridge mode: the AXI4 slave port `s_axib_*` and `interrupt_out`.
+    pub axi_s: AxiSOut,
+    pub interrupt_out: bool,
     /// Lines to print and the run's end (host program ended) / failure.
     pub log: Vec<String>,
     pub done: Option<bool>,

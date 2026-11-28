@@ -1,0 +1,72 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# CHI rule catalogue
+
+One row per rule `amba::chi::Checker` implements. `ID` is stable; `Name` is the variant of `amba::chi::Rule`. A test
+(`crates/amba/tests/chi_rules.rs`, `catalogue_matches_checker`) parses this file and fails if a row has no `Rule`, a `Rule` has no
+row, or a `Rule` has no negative scenario; it prints the match counts. `Issue`: the CHI issue the rule is taken from: `pre-E` = present
+before Issue E and unchanged in E.b, `E` = introduced or changed by Issue E (E.b). Everything is cited to
+IHI0050 **Issue E.b** (`[E.b]`, see [README.md](README.md)); Issue G could not be obtained, so no row is from it. `Needs`: `flit` = decidable
+from the flits, credits and link signals alone, `report` = needs a cache-state report (`Ev::State`). "hygiene" rows catch simulation-only defects.
+The flow rules apply to the transaction subset listed in README.md section 10 (E-only requests are decoded and checked for opcodes only).
+
+## Checked rules
+
+| ID | Name | Issue | Needs | Source | Rule |
+|----|------|-------|-------|--------|------|
+| LNK-1 | NoCredit | pre-E | flit | E.b 14.2.1 | a flit is transferred on a channel with no L-credit available |
+| LNK-2 | CreditOverflow | pre-E | flit | E.b 14.2.1 | a Receiver has issued more than 15 outstanding L-credits on a channel |
+| LNK-3 | CreditSameCycle | pre-E | flit | E.b 14.2.1 note | an L-credit is used in the cycle in which it is received |
+| LNK-4 | FlitInactive | pre-E | flit | E.b 14.5.1 Table 14-2 | a flit is transferred while the link direction is not in RUN |
+| LNK-5 | CreditInactive | pre-E | flit | E.b 14.5.1 Table 14-2 | an L-credit is sent while the link direction is in STOP or ACTIVATE |
+| LNK-6 | CreditLeak | pre-E | flit | E.b 14.5.1 Table 14-2, 14.2 | when a direction reaches STOP (and at `finish()` of a stopped link) the Receiver holds all its credits: every credit it issued came back by use or by a link flit |
+| LNK-7 | LinkStateSeq | pre-E | flit | E.b 14.5.1 Fig 14-3, 14.1.3 | `LINKACTIVEREQ` / `LINKACTIVEACK` follow STOP -> ACTIVATE -> RUN -> DEACTIVATE -> STOP, `ACK` never leads `REQ` in activation, both low during reset |
+| OPC-1 | ReservedOpcode | pre-E | flit | E.b Tables 13-12 .. 13-16 | a flit carries a Reserved opcode of its channel |
+| REQ-1 | ReqSize | pre-E | flit | E.b Tables 4-1, 4-7, 4-13 | `Size` is 64 B for line-sized requests and at most 64 B for the partial forms |
+| REQ-2 | ReqAttrs | pre-E | flit | E.b Tables 4-1, 4-7, 4-13 | `SnpAttr`, Cacheable `MemAttr`, `Order`, `ExpCompAck`, `Excl` are in the permitted set for the request opcode |
+| REQ-3 | AllowRetryFirst | pre-E | flit | E.b 2.11 | the first attempt of a request has `AllowRetry` = 1 and `PCrdType` = 0 |
+| REQ-4 | ResendBeforeCredit | pre-E | flit | E.b 2.11.3 | a retried request is sent before both its `RetryAck` and a `PCrdGrant` of that type were received |
+| REQ-5 | ResendFields | pre-E | flit | E.b 2.11, 2.11.2 | a retried request has `AllowRetry` = 0, `PCrdType` = the RetryAck's and otherwise the fields of the original (except QoS, TgtID, TxnID) |
+| REQ-6 | TxnIdBusy | pre-E | flit | E.b 2.5.2 | a request reuses a `TxnID` (per SrcID) that is still outstanding (reuse is legal after all responses or right after `RetryAck`) |
+| REQ-7 | MaxOutstanding | pre-E | flit | E.b 2.11 | more than 1024 transactions outstanding for one Requester |
+| REQ-8 | PCrdReturnNoCredit | pre-E | flit | E.b 2.11.1 | `PCrdReturn` of a credit type for which the Requester holds no `PCrdGrant` |
+| REQ-9 | StartState | pre-E | report | E.b Tables 4-4, 4-10, 4-16 | the requester cache state at the time a request is sent is a permitted initial state of the request |
+| RSP-1 | UnexpectedResp | pre-E | flit | E.b 2.5, 4.5 | a response or data flit whose (SrcID/TgtID, TxnID) matches no outstanding transaction |
+| RSP-2 | RespNotForReq | pre-E | flit | E.b 4.5.1, 4.5.2 | the response or data opcode is not a valid message of the transaction class (read, dataless, non-copyback write, copyback write) |
+| RSP-3 | DuplicateResp | pre-E | flit | E.b 4.5.1 | a second completion, a second `DBIDResp`, or a second `CompAck` for one transaction |
+| RSP-4 | ReadRespState | pre-E | flit | E.b 4.5.1 Tables 4-5, 4-25 | the `Resp` of CompData / RespSepData / DataSepResp is a permitted state for the read opcode, PassDirty only where allowed, and IsShared / Unique not used for ReadNoSnp / ReadOnce* |
+| RSP-5 | DatalessRespState | pre-E | flit | E.b 4.5.1 Tables 4-11, 4-26; 4.5.1 | the `Resp` of Comp is a permitted final state for CleanUnique, MakeUnique, Evict; zero for write completions |
+| RSP-6 | CompAckMissing | pre-E | flit | E.b 5.1, 4.2 | a transaction with `ExpCompAck` = 1 never receives its `CompAck` (checked at `finish()`; the transaction stays outstanding) |
+| RSP-7 | CompAckUnexpected | pre-E | flit | E.b 5.1 | a `CompAck` (or `NCBWrDataCompAck`) for a transaction with `ExpCompAck` = 0 |
+| RSP-8 | CopyBackCombined | pre-E | flit | E.b 4.5.1 | a CopyBack request is answered with `DBIDResp` / `Comp` instead of `CompDBIDResp` |
+| RSP-9 | WriteDataId | pre-E | flit | E.b 2.5.9, 4.5.2 | write data is sent before the `DBIDResp` / `CompDBIDResp`, or its `TxnID` differs from the DBID, or it is sent twice |
+| RSP-10 | DbidUnique | pre-E | flit | E.b 2.5.9 | a Completer hands the same DBID to one Requester for two live write transactions |
+| RSP-11 | CompDbidSame | pre-E | flit | E.b 2.5.9 | a `Comp` sent separately from `DBIDResp` for a write carries a different DBID |
+| RSP-12 | WriteDataState | pre-E | flit | E.b 4.5.2 Table 4-27, Table 4-16 | the `Resp` of the write data is a permitted state for the request: copy-back from the dirty states or I, WriteEvictFull from UC or I, non-copy-back I |
+| RSP-13 | ByteEnables | pre-E | flit | E.b 4.2.3, 4.5.2 | `*Full` writes assert all byte enables (except `CopyBackWrData_I`) and `WriteDataCancel` none |
+| RSP-14 | DataBeats | pre-E | flit | E.b 2.10 | the data beats of a transfer have distinct, complete `DataID`s (two beats on a 256-bit channel) and one `Resp`, `TxnID`, `DBID` |
+| SNP-1 | SnpRespUnexpected | pre-E | flit | E.b 4.5.3 | a `SnpResp*` (RSP or DAT) with no outstanding snoop of that `TxnID` |
+| SNP-2 | SnpRespKind | pre-E | flit | E.b 4.3, 4.5.3 Tables 4-28 .. 4-40, 4.8 | the snoop response form and `Resp` fit the snoop: PassDirty only with data, no data for SnpMakeInvalid / stash / SnpQuery, final state is I for the invalidating snoops, never Unique for SnpClean / SnpShared / SnpNotSharedDirty, never Dirty for SnpCleanShared |
+| SNP-3 | SnpTransition | pre-E | report | E.b 4.8 Tables 4-41 .. 4-44 | the snoopee's (initial state, snoop, final state, response opcode) is a row of the table, with data for every Dirty line (except SnpMakeInvalid) |
+| SNP-4 | SnpTxnIdBusy | pre-E | flit | E.b 2.5.2, 4.5.3 | a second snoop with the `TxnID` of an unanswered snoop to the same Request Node |
+| ST-1 | UniqueNotExclusive | pre-E | report | E.b 4.1 | a line in a Unique state is in no other cache; a line in several caches is Shared in all |
+| ST-2 | TwoDirtyOwners | pre-E | report | E.b 4.1 | at most one cache holds a line in a Dirty state (SD or UD, UDP) |
+| ST-3 | ReqEndState | pre-E | report | E.b 4.2 Tables 4-5, 4-11 | at completion of a transaction the requester's reported state is a permitted final state of the request, given the response |
+| SYS-1 | OutstandingAtEnd | pre-E | flit | hygiene | at `finish()` a request, snoop, write-data or credit-return is still outstanding |
+
+## Not passively checkable (or not checked)
+
+| ID | Statement | Source | Why not checked |
+|----|-----------|--------|-----------------|
+| NC-1 | transaction ordering between requests of one Requester (Order, ReadReceipt, request order endpoint order), `DBIDRespOrd` | E.b 2.8 | gap: needs per-address completion order semantics; the models do not reorder requests with Order set |
+| NC-2 | hazard handling at the Requester (snoop between request and completion, 4.11, 5.6) | E.b 4.11 | behavioural; the cache-state reports (REQ-9, SNP-3, ST-3) catch the resulting illegal states |
+| NC-3 | exclusive accesses, monitors, `Excl` pairing | E.b 6 | gap: not modelled |
+| NC-4 | cache stashing, DataPull, StashOnce, Write*Stash | E.b 5.5, 7 | gap: not modelled |
+| NC-5 | DVM operations, SnpDVMOp, DVMOp payload and Sync | E.b 8 | gap: not modelled; DVM opcodes are decoded by OPC-1 only |
+| NC-6 | direct transfers (DCT forwarding snoops, DMT, DWT) and the FwdState / ReturnNID / ReturnTxnID rules | E.b 2.5.3, 2.5.4, 4.8.3, 5 | gap: the models use the Home-mediated flow; Forwarding snoop opcodes are accepted by OPC-1 only |
+| NC-7 | errors, poison, data check, parity (`RespErr`, `Poison`, `DataCheck`) | E.b 9 | gap: not modelled |
+| NC-8 | QoS value use, MPAM, trace tag, CBusy, SLC replacement hint | E.b 10, 11 | implementation defined or performance only |
+| NC-9 | memory tagging (`TagOp`, `TagMatch`, TagGroupID) | E.b 12 | gap: E-only feature, not modelled |
+| NC-10 | Combined Write requests with CMO, persistent CMO flows, WriteEvictOrEvict, ReadPreferUnique, MakeReadUnique, WriteUnique/NoSnp Zero | E.b 4.2.4, 4.2.1 | gap: E-only requests are not modelled; their opcodes are decoded by OPC-1 only |
+| NC-11 | atomic transaction semantics and AtomicStore / Load flows | E.b 4.2.5, 5.4 | gap: not modelled |
+| NC-12 | the snoop type chosen for a request is one of the permitted alternatives (Table 4-24) | E.b 4.4.2 | needs the request-snoop association inside the Home; the system scoreboard catches a missing snoop |
+| NC-13 | `LinkActive` interaction between the Tx and Rx handshake pairs, low power and clock gating, System Coherency Interface | E.b 14.3 - 14.7, 15 | gap: only the single-direction handshake and credit rules of section 8 are checked |

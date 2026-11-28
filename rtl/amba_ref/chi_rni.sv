@@ -241,7 +241,7 @@ module chi_rni #(
           state <= S_REQ;
         end else lfsr <= r[0];
         S_REQ: if (cr_req != 5'd0) begin
-          txreqflit <= req_flit(r_op, r_txn, BASE + 48'(r_line) * 48'd64, r_ptl ? 3'd5 : 3'd6, r_allow_retry, r_pcrd, !r_nosnp);
+          txreqflit <= req_flit(r_op, r_txn, BASE + 48'(r_line) * 48'd64 + ((r_ptl && r_id0 == 2'd2) ? 48'h20 : 48'h0), r_ptl ? 3'd5 : 3'd6, r_allow_retry, r_pcrd, !r_nosnp);
           txreqflitv <= 1'b1; txreqflitpend <= 1'b1;
           send_req = 1'b1;
           state <= S_WAIT;

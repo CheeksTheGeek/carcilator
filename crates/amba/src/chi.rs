@@ -945,11 +945,15 @@ impl Checker {
     }
 
     /// Track one data beat; returns `Some(complete)` or `None` on a beat error.
-    fn data_beat(&mut self, link: usize, mask: &mut u8, resp: &mut Option<u8>, f: &Flit, size: u8) -> Option<bool> {
+    fn data_beat(&mut self, link: usize, mask: &mut u8, resp: &mut Option<u8>, f: &Flit, size: u8, addr: Option<u64>) -> Option<bool> {
         let bytes = 1usize << size.min(6);
         let nbeats = (bytes / self.cfg.data_bytes).max(1);
         let id_ok = match nbeats {
-            1 => f.data_id == 0 || f.data_id == 2,
+            // a transfer of one packet: DataID is Addr[5:4] of the packet's lowest byte (E.b 2.10.4, Table 2-15)
+            1 => match addr {
+                Some(a) => usize::from(f.data_id) == ((a as usize >> 4) & 3) & !(self.cfg.data_bytes / 16 - 1),
+                None => f.data_id == 0 || f.data_id == 2,
+            },
             _ => f.data_id & 1 == 0 && usize::from(f.data_id >> 1) < nbeats,
         };
         let bit = 1u8 << (f.data_id >> 1).min(7);
@@ -982,7 +986,7 @@ impl Checker {
         }
         if f.ch == Ch::Dat {
             let (mut mask, mut resp) = (tx.data_mask, tx.data_resp);
-            if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size) {
+            if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size, Some(tx.flit.addr)) {
                 tx.data_mask = mask;
                 tx.data_resp = resp;
                 if done {
@@ -1080,8 +1084,17 @@ impl Checker {
         if !be_ok {
             self.viol(Rule::ByteEnables, Some(link), format!("{name}: byte enables {:#x} on {:#x}", f.be, f.opcode));
         }
+        // E.b 2.10.3: byte enables outside the data window of Addr and Size (the Size-aligned container of Addr) must be deasserted
+        if f.opcode != COPY_BACK_WR_DATA && tx.flit.size < 6 {
+            let (sz, db) = (1u64 << tx.flit.size, self.cfg.data_bytes as u64);
+            let (lo, beat) = (tx.flit.addr & !(sz - 1), (tx.flit.addr & !63) + u64::from(f.data_id >> 1) * db);
+            let bad = (0..db.min(64)).any(|k| f.be >> k & 1 != 0 && !(lo..lo + sz).contains(&(beat + k)));
+            if bad {
+                self.viol(Rule::ByteEnables, Some(link), format!("{name}: byte enables {:#x} outside the window of Addr {:#x} Size {}", f.be, tx.flit.addr, tx.flit.size));
+            }
+        }
         let (mut mask, mut resp) = (tx.wdata_mask, None);
-        if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size) {
+        if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size, Some(tx.flit.addr)) {
             tx.wdata_mask = mask;
             if done {
                 tx.wdata_done = true;
@@ -1145,7 +1158,7 @@ impl Checker {
         if dat {
             let mut mask = s.data_mask;
             let mut resp = None;
-            let done = self.data_beat(link, &mut mask, &mut resp, &f, 6);
+            let done = self.data_beat(link, &mut mask, &mut resp, &f, 6, None);
             if done == Some(false) {
                 if let Some(e) = self.snoops.get_mut(&(link, f.txn)) {
                     e.data_mask = mask;

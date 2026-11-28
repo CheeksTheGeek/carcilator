@@ -452,7 +452,11 @@ impl ChiRni {
     fn start(&mut self, op: u8, line: usize, store: Option<(u8, Line)>) {
         let txn = self.txn_ctr;
         self.txn_ctr = (txn + 1) & 0x3FF;
-        let flit = self.mkreq(op, line, txn);
+        let mut flit = self.mkreq(op, line, txn);
+        if let (WRITE_UNIQUE_PTL, Some((mask, _))) = (op, store) {
+            // E.b 2.10.4: DataID = Addr[5:4] of the packet; the upper half of the line is addressed at +0x20
+            flit.addr += if mask & 0xF0 != 0 { 0x20 } else { 0 };
+        }
         self.q[Ch::Req as usize].push_back(flit.clone());
         self.op = Some(ROp { op, line, txn, flit, store, dbid: None, dbid_src: HN, comp: false, wdata_sent: false, beats: 0, data: [0; 8], retry: None });
     }

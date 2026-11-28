@@ -2163,7 +2163,14 @@ impl Device {
         if ap && open {
             let core = self.tm.core;
             let act = b.act.unwrap_or(now);
-            let begin = (end as i64 + self.lat.wr).max(act as i64 + core.tras.nck) as u64;
+            // The device's own internal precharge waits the programmed WR after the last data, and with write CRC and DM
+            // both enabled tWR_CRC_DM "is used in place of tWR" (Table 170 notes 9 / 28): the later of the two. The MR0 WR
+            // code itself is only held to WRmin of tWR (Table 13 note 2) and cannot reach tWR_CRC_DM at DDR4-2933/3200.
+            let mut wr_rec = self.lat.wr;
+            if self.mr.write_crc() && self.mr.dm() {
+                wr_rec = wr_rec.max(self.tm.t("tWR_CRC_DM").nck);
+            }
+            let begin = (end as i64 + wr_rec).max(act as i64 + core.tras.nck) as u64;
             b.row = None;
             b.pre = Some(begin);
             b.pre_from_wra = true;

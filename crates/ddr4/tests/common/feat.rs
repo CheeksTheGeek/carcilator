@@ -293,38 +293,17 @@ impl Harness {
     }
 }
 
-/// A harness with the feature set, initialised, with write CRC (and DM/DBI) enabled; for CRC + DM the recovery
-/// settings of §3.5 Table 24 and tWR_CRC_DM are programmed first.
+/// A harness with the feature set, initialised in the §3.3.1 order with write CRC (and DM/DBI) enabled; with CRC + DM the
+/// MR3 write command latency of §3.5 Table 24 is part of the same initialization. MR0 WR is the plain WRmin of tWR
+/// (Table 13 note 2): tWR_CRC_DM is a time between data and PRE, not an MR0 requirement.
 pub fn crc_h(width: Width, dm: bool, dbi: bool, bin: &str) -> Harness {
     let mut h = Harness::with_features(width, Density::Gb8, bin);
     h.init(&MrSetup {
         dm,
         write_dbi: dbi,
+        crc: true,
         ..MrSetup::default()
     });
-    if dm && width != Width::X4 {
-        let need = h.dev.timings().t("tWR_CRC_DM").nck as u32;
-        let code = (0..9)
-            .find(|&c| {
-                let m =
-                    ddr4::mr::meaning(ddr4::mr::field(0, "WR and RTP"), set(0, 0, "WR and RTP", c))
-                        .unwrap();
-                let wr: u32 = m[3..].split(',').next().unwrap().parse().unwrap();
-                wr >= need
-            })
-            .unwrap();
-        h.mrs_set(0, |op| set(op, 0, "WR and RTP", code) & !(1 << 8));
-        let rate = h.dev.timings().column.rate();
-        let wcl = if rate <= 1600 {
-            0
-        } else if rate <= 2666 {
-            1
-        } else {
-            2
-        };
-        h.mrs_set(3, |op| op & !(3 << 9) | wcl << 9);
-    }
-    h.mrs_set(2, |op| op | 1 << 12);
     h.assert_clean();
     h
 }

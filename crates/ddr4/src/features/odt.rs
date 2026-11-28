@@ -315,6 +315,16 @@ impl Odt {
                     };
                     self.pulse_write = Some((cyc, bc4));
                 }
+                // §5.3.1: "The Dynamic ODT feature is not supported at DLL-off mode": a write with RTT_WR selected while the
+                // DLL is off (MR1 written with A0 = 0) is the combination in effect.
+                if ctx.mr.rtt_wr() != 0 && !wl_mode && ctx.mr.written[1] && !ctx.mr.dll_enable() {
+                    ctx.report(
+                        Rule::mr_combination,
+                        None,
+                        None,
+                        "write with dynamic ODT (RTT_WR) selected while the DLL is off: set MR2 A11:A9 = 000 (§5.3.1)".into(),
+                    );
+                }
                 if ctx.mr.rtt_wr() != 0 && !wl_mode && ctx.mr.dll_enable() {
                     let bc4 = match burst {
                         BurstSel::Otf4 => true,
@@ -440,22 +450,8 @@ impl Odt {
                 if (old >> 7) & 1 == 0 && (new >> 7) & 1 == 1 {
                     self.wl_guard = Some(ctx.cycle + ctx.timings.t("tMOD").nck as u64);
                 }
-                if (new & 1) == 0 && ctx.mr.rtt_wr() != 0 {
-                    ctx.report(
-                        Rule::mr_combination,
-                        None,
-                        None,
-                        "dynamic ODT (RTT_WR) is not supported with the DLL off: set MR2 A11:A9 = 000 (§5.3.1)".into(),
-                    );
-                }
-            }
-            2 if !ctx.mr.dll_enable() && ctx.mr.rtt_wr() != 0 => {
-                ctx.report(
-                    Rule::mr_combination,
-                    None,
-                    None,
-                    "dynamic ODT (RTT_WR) is not supported with the DLL off (§5.3.1)".into(),
-                );
+                // RTT_WR with the DLL off is judged where dynamic ODT takes effect (a write command, `on_command`), not at
+                // this MRS: the §3.3.1 order writes MR2 (RTT_WR) before MR1 (DLL enable).
             }
             _ => {}
         }

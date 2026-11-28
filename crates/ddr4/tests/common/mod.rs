@@ -166,6 +166,10 @@ pub struct MrSetup {
     pub cl: Option<u32>,
     pub cwl: Option<u32>,
     pub dll_enable: bool,
+    /// MR2 A12 write CRC, in the §3.3.1 order (MR2 before MR0). With `dm` the MR3 A10:A9 write command latency of Table 24 is set too.
+    pub crc: bool,
+    /// MR2 RTT_WR code (0 = dynamic ODT off).
+    pub rtt_wr: u32,
 }
 
 impl Default for MrSetup {
@@ -185,6 +189,8 @@ impl Default for MrSetup {
             cl: None,
             cwl: None,
             dll_enable: true,
+            crc: false,
+            rtt_wr: 0,
         }
     }
 }
@@ -676,7 +682,21 @@ impl Harness {
                 m.starts_with(&format!("CWL {cwl}:"))
             }),
         );
+        op[2] = set(op[2], 2, "Write CRC", s.crc as u32);
+        op[2] = set(op[2], 2, "RTT_WR", s.rtt_wr);
         op[3] = set(op[3], 3, "Fine Granularity", s.fgr);
+        if s.crc && s.dm {
+            // Table 24: the write command latency of CRC + DM by speed grade.
+            let rate = tm.column.rate();
+            let wcl = if rate <= 1600 {
+                0
+            } else if rate <= 2666 {
+                1
+            } else {
+                2
+            };
+            op[3] = set(op[3], 3, "Write CMD Latency", wcl);
+        }
         op[4] = set(op[4], 4, "Write Preamble", s.wpre2 as u32);
         op[4] = set(op[4], 4, "Read Preamble", s.rpre2 as u32);
         op[4] = set(op[4], 4, "Self Refresh Abort", s.sr_abort as u32);

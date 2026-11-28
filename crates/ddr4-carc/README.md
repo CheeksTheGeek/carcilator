@@ -21,7 +21,7 @@ DDR4 component, COMBINATIONAL (no `carc_clock`): Carcilator evaluates it on ever
 
 `WIDTH` 4/8/16, `DENSITY_GB`, `GRADE` (a speed bin as printed in section 10, `DDR4-2400R`), `TCK_PS`, `TIME_UNIT_FS`, `FAST_RESET_PS` /
 `FAST_CKE_PS` (shortened power-up waits for simulation, 0 = 200 us / 500 us), `HOT`, `OPTIONAL_BIN`, `DBI_ADDS_TDBI`, `TRFC_OPTION`. The shell
-adds `tDQSCK_PS` / `tDQSQ_PS`, `#` delays on the read outputs (DQS and DQ from the clock edge; DQ/DM further from DQS).
+adds `tDQSCK_PS` / `tDQSQ_PS`, transport delays on the read outputs (DQS and DQ from the clock edge; DQ/DM further from DQS). They are NOT `assign #d`: that delay is inertial (IEEE 1800 10.3.3) and removes every pulse shorter than the delay, which made all LiteDRAM reads X with a 2000 ps board round trip; the shell delays the enable and the value with non-blocking assignments instead.
 
 ## Time unit
 
@@ -33,7 +33,7 @@ time precision"). Verified: the same design under `1ns/1fs` reports times 1000x 
 
 `+DDR4_STRICT` (first violation fatal), `+DDR4_FAST_INIT=<reset_ps>,<cke_ps>` (overrides the parameters), `+DDR4_UNINIT=x|zero|<hex>`,
 `+DDR4_LOAD=<file>` / `+DDR4_DUMP=<file>` (the instance name is appended as `<file>.<instance>`, or replaces `%m` in the argument),
-`+DDR4_STATS` (evaluation counters), `+DDR4_QUIET` (count violations, do not print each; at most 40 per instance are printed anyway).
+`+DDR4_STATS` (evaluation counters), `+DDR4_QUIET` (count violations, do not print each; at most 400 per instance are printed anyway, 3 per rule unless `+DDR4_PRINT_PER_RULE=<n>`), `+DDR4_TRACE=<from_ps>,<to_ps>` (debug trace of decoded commands except NOP, committed write bursts with the captured DQ/DM_n, and read bursts with the beats scheduled, as `DDR4 TRACE [<instance>] t=.. cyc=.. ...`; the diagnosis aid that located the LiteDRAM X reads in the shell, docs/ref/litedram-ddr4.md F9).
 
 ## Foreign-module facts learned here
 
@@ -156,6 +156,11 @@ Model / spec findings of the feature runs (each in a test of the directory above
    They are counted apart (`DDR4 WL-SWEEP-EDGES`, `DDR4 DEVICE-DETECTED`) and the gate compares the detected errors with the number injected.
 6. tPDA_S / tPDA_H are exact: 0.25 tCK = 208.25 ps at 833 ps, so a DQ0 level changed at tCK/4 trips them by a quarter of a picosecond (the model compares exactly); the PDA
    test holds DQ0 from a clock before the first strobe edge to half a clock after the last.
+7. **NOP is not a command for any spacing rule** (model change, tests `crates/ddr4/tests/f_nop.rs` + CHK case `NOP(use)`): LiteDRAM idles with NOP (CS_n low, RAS/CAS/WE high) after REF and everywhere else, and the
+   model counted that as a command inside tRFC (837 `tRFC` reports per run). JESD79-4C Table 35 defines NOP as an encoding and note 10 says it "should be used" in Gear Down and Max Power Saving exit;
+   Fig 157 draws DES in tRFC, but nothing forbids NOP there, so it no longer counts for tRFC, tMOD, tXS/tXP, init completion, tCMD_GEAR, tPGMPST or tMOD_tCAL. Its use outside Gear Down /
+   MPSM exit / SRX-with-NOP (Table 36 note 12) is reported as the separate rule `NOP(use)` (still counted in `DDR4 VIOLATIONS`). A NOP with an undefined BG/BA/A level stays `X(command/address)`:
+   the NOP row of Table 35 has `V` in those cells and note 4 defines V as a defined level.
 
 ### Gaps
 

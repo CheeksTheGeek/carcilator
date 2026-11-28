@@ -233,3 +233,83 @@ pub async fn xdma_perf(h: &mut Host) -> Result<(), String> {
     h.print("PCIE4: xdma_perf: performance counters, descriptor halt and descriptor credits ok");
     Ok(())
 }
+
+/// One cfg_mgmt access through the reference design's `xdma_user_mgmt` block (user BAR 0x10..0x1F).
+async fn mgmt(h: &mut Host, user: u64, dw: u32, write: Option<(u32, u8)>) -> Result<u32, String> {
+    let w = |v: u32| v.to_le_bytes();
+    h.mem_write(user + 0x10, &w(dw)).await?;
+    let ctl = match write {
+        Some((v, be)) => {
+            h.mem_write(user + 0x14, &w(v)).await?;
+            2 | u32::from(be) << 4
+        }
+        None => 1,
+    };
+    h.mem_write(user + 0x18, &w(ctl)).await?;
+    for _ in 0..200 {
+        let s = h.mem_read(user + 0x18, 4).await?;
+        if s[0] & 2 != 0 {
+            let r = h.mem_read(user + 0x1c, 4).await?;
+            return Ok(u32::from_le_bytes([r[0], r[1], r[2], r[3]]));
+        }
+        h.idle(20).await;
+    }
+    Err(format!("cfg_mgmt access of DW {dw:#x} never completed"))
+}
+
+/// The configuration management interface (`cfg_mgmt_*`): read the IDs, write the interrupt-line byte with a byte enable and compare
+/// with what the host's own configuration reads see.
+pub async fn xdma_mgmt(h: &mut Host) -> Result<(), String> {
+    let d = Dma::find(h).await?;
+    let user = d.user.ok_or("no user (AXI4-Lite) BAR")?;
+    for dw in [0u32, 2, 0xb] {
+        let m = mgmt(h, user, dw, None).await?;
+        let c = h.cfg_read(dw * 4).await?;
+        h.check(m == c, &format!("cfg_mgmt read of DW {dw:#x} = {m:#x}, the host's configuration read = {c:#x}"));
+    }
+    let before = mgmt(h, user, 0xf, None).await?;
+    mgmt(h, user, 0xf, Some((0x0000_005a, 0x1))).await?;
+    let after = mgmt(h, user, 0xf, None).await?;
+    let host = h.cfg_read(0x3c).await?;
+    h.check(after & 0xff == 0x5a && after >> 8 == before >> 8, &format!("interrupt line through cfg_mgmt: {before:#x} -> {after:#x}"));
+    h.check(host == after, &format!("host configuration read {host:#x} differs from cfg_mgmt {after:#x}"));
+    mgmt(h, user, 0xf, Some((0xffff_ff77, 0x1))).await?;
+    let again = mgmt(h, user, 0xf, None).await?;
+    h.check(again & 0xff == 0x77 && again >> 8 == before >> 8, &format!("byte enable: only byte 0 may change, got {again:#x}"));
+    h.print("PCIE4: xdma_mgmt: cfg_mgmt reads and a byte-enabled write agree with the host's configuration space");
+    Ok(())
+}
+
+/// `non_inc_mode` (Control bit 25) on a memory-mapped C2H channel: every AXI read beat is at the same address, so the host buffer is
+/// the bus-width word at the source address repeated.
+pub async fn xdma_noninc(h: &mut Host) -> Result<(), String> {
+    let d = Dma::find(h).await?;
+    irq_on(h, &d, 0x3).await?;
+    let data = pattern(0x1c, 256);
+    h.host_mem_write(0x1000_0000, &data);
+    let at = 0x1100_0000u64;
+    h.host_mem_write(at, &chain_flat(&[(0x1000_0000, 0x4000, 256)], at));
+    start(h, &d, H2C, 0, at, CTRL_START).await?;
+    h.wait_msi(0, 8_000_000).await?;
+    d.wr(h, H2C + 0x04, CTRL_STOP).await?;
+    let dst = 0x1800_0000u64;
+    h.host_mem_write(dst, &[0xa5; 128]);
+    let at2 = 0x1200_0000u64;
+    h.host_mem_write(at2, &chain_flat(&[(0x4000, dst, 128)], at2));
+    start(h, &d, C2H, 0, at2, CTRL_START | 1 << 25).await?;
+    h.wait_msi(0, 8_000_000).await?;
+    let st = d.rd(h, C2H + 0x44).await?;
+    h.check(st & 0x7 == 0x6 && st & !0x7 == 0, &format!("non_inc C2H status {st:#x}"));
+    let got = h.host_mem_read(dst, 128);
+    let period = [8usize, 16, 32, 64].into_iter().find(|&p| (0..128).all(|i| got[i] == data[i % p]));
+    h.check(period.is_some(), &format!("non_inc read: host buffer is not one bus word repeated: {:x?}", &got[..32]));
+    // an incrementing read of the same source is the data itself
+    d.wr(h, C2H + 0x04, CTRL_STOP).await?;
+    h.host_mem_write(dst, &[0xa5; 128]);
+    start(h, &d, C2H, 0, at2, CTRL_START).await?;
+    h.wait_msi(0, 8_000_000).await?;
+    let got = h.host_mem_read(dst, 128);
+    h.check(got == data[..128], "the same read without non_inc_mode must return the 128 bytes in order");
+    h.print(&format!("PCIE4: xdma_noninc: non_inc_mode reads one {}-byte word repeatedly, incrementing reads return the data", period.unwrap_or(0)));
+    Ok(())
+}

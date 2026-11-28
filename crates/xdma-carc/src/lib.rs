@@ -155,6 +155,17 @@ struct AxiSPorts {
     rvalid: usize,
 }
 
+/// The configuration management port group (`cfg_mgmt_*`).
+struct MgmtPorts {
+    addr: usize,
+    be: usize,
+    read: usize,
+    write: usize,
+    wdata: usize,
+    rdata: usize,
+    done: usize,
+}
+
 /// One descriptor-bypass port group (`h2c_dsc_byp_*_<n>` / `c2h_dsc_byp_*_<n>`, PG195 tables 35 / 36).
 struct DscPorts {
     ready: usize,
@@ -187,6 +198,7 @@ pub struct XdmaCore {
     interrupt_out: Option<usize>,
     ltssm: Option<usize>,
     ctl_aresetn: Option<usize>,
+    mgmt: Option<MgmtPorts>,
     beat: usize,
     instance: String,
     lnk: bool,
@@ -521,6 +533,15 @@ impl Foreign for XdmaCore {
             interrupt_out: find(init, true, "interrupt_out"),
             ltssm: find(init, true, "cfg_ltssm_state"),
             ctl_aresetn: find(init, true, "axi_ctl_aresetn"),
+            mgmt: find(init, false, "cfg_mgmt_read").map(|_| MgmtPorts {
+                addr: need(init, false, "cfg_mgmt_addr"),
+                be: need(init, false, "cfg_mgmt_byte_enable"),
+                read: need(init, false, "cfg_mgmt_read"),
+                write: need(init, false, "cfg_mgmt_write"),
+                wdata: need(init, false, "cfg_mgmt_write_data"),
+                rdata: need(init, true, "cfg_mgmt_read_data"),
+                done: need(init, true, "cfg_mgmt_read_write_done"),
+            }),
             beat,
             instance: init.instance.to_string(),
             lnk: false,
@@ -574,6 +595,10 @@ impl Foreign for XdmaCore {
                     add(p.load, &format!("{dir}_dsc_byp_load_{k}"));
                 }
             }
+        }
+        if let Some(p) = &self.mgmt {
+            add(p.read, "cfg_mgmt_read");
+            add(p.write, "cfg_mgmt_write");
         }
         if let Some(p) = &self.axi_s {
             for (i, n) in [(p.awvalid, "awvalid"), (p.wvalid, "wvalid"), (p.arvalid, "arvalid"), (p.bready, "bready"), (p.rready, "rready")] {
@@ -668,6 +693,15 @@ impl Foreign for XdmaCore {
                 r_ready: io.input_u64(p.rready) & 1 != 0,
             };
         }
+        if let Some(p) = &self.mgmt {
+            u.mgmt = MgmtIn {
+                addr: io.input_u64(p.addr) as u32 & 0x7_ffff,
+                read: io.input_u64(p.read) & 1 != 0,
+                write: io.input_u64(p.write) & 1 != 0,
+                wdata: io.input_u64(p.wdata) as u32,
+                be: io.input_u64(p.be) as u8 & 0xf,
+            };
+        }
         u.h2c_byp = rd_dsc(&self.h2c_dsc);
         u.c2h_byp = rd_dsc(&self.c2h_dsc);
         let out = self.dev.tick(&u);
@@ -695,6 +729,10 @@ impl XdmaCore {
         self.lnk = o.lnk_up;
         io.set_output(self.lnk_up, u64::from(o.lnk_up));
         io.set_output(self.aresetn, u64::from(o.aresetn));
+        if let Some(p) = &self.mgmt {
+            io.set_output(p.rdata, u64::from(o.mgmt_rdata));
+            io.set_output(p.done, u64::from(o.mgmt_done));
+        }
         if let Some(p) = self.ctl_aresetn {
             io.set_output(p, u64::from(o.aresetn));
         }

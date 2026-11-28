@@ -161,6 +161,18 @@ pub struct BypDesc {
     pub ctl: u16,
 }
 
+/// The configuration management interface (`cfg_mgmt_*`, PG195 Table 34): one access at a time, `read` / `write` held until
+/// `cfg_mgmt_read_write_done`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MgmtIn {
+    /// 19 bits: [9:0] DW address of the configuration register, [17:10] function number, [18] debug access ([I]: PG213's layout).
+    pub addr: u32,
+    pub read: bool,
+    pub write: bool,
+    pub wdata: u32,
+    pub be: u8,
+}
+
 /// Everything the user logic drives into the subsystem.
 #[derive(Clone, Debug, Default)]
 pub struct UserIn {
@@ -180,6 +192,7 @@ pub struct UserIn {
     pub c2h_byp: Vec<Option<BypDesc>>,
     /// AXI Bridge mode: the user's AXI4 master on `s_axib_*`.
     pub axi_s: AxiSIn,
+    pub mgmt: MgmtIn,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -205,6 +218,8 @@ pub struct UserOut {
     /// AXI Bridge mode: the AXI4 slave port `s_axib_*` and `interrupt_out`.
     pub axi_s: AxiSOut,
     pub interrupt_out: bool,
+    pub mgmt_rdata: u32,
+    pub mgmt_done: bool,
     /// Lines to print and the run's end (host program ended) / failure.
     pub log: Vec<String>,
     pub done: Option<bool>,

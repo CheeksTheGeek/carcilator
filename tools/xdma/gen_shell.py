@@ -238,21 +238,16 @@ def ports_for(cf, variants, order, rows):
 
 # ports the foreign module reads or drives: everything under these prefixes plus the named ones
 CORE_PREFIX = ('s_axib_', 'h2c_dsc_byp_', 'c2h_dsc_byp_', 'm_axi_', 'm_axib_', 'm_axil_', 's_axil_', 'm_axis_h2c_', 's_axis_c2h_', 'h2c_sts_', 'c2h_sts_')
-CORE_OUT_NAMED = {'cfg_ltssm_state', 'axi_ctl_aresetn', 'interrupt_out', 'user_lnk_up', 'axi_aresetn', 'usr_irq_ack', 'msi_enable', 'msix_enable', 'msi_vector_width'}
-CORE_IN_NAMED = {'sys_rst_n', 'usr_irq_req'}
+CORE_OUT_NAMED = {'cfg_mgmt_read_data', 'cfg_mgmt_read_write_done', 'cfg_ltssm_state', 'axi_ctl_aresetn', 'interrupt_out', 'user_lnk_up', 'axi_aresetn', 'usr_irq_ack', 'msi_enable', 'msix_enable', 'msi_vector_width'}
+CORE_IN_NAMED = {'cfg_mgmt_addr', 'cfg_mgmt_byte_enable', 'cfg_mgmt_read', 'cfg_mgmt_write', 'cfg_mgmt_write_data', 'sys_rst_n', 'usr_irq_req'}
 SV_OUTPUTS = {'axi_aclk': 'free-running at axisten_freq'}
 TIED = {
     'pci_exp_txn': 'the link is inside the core (two engines exchanging lanes in Rust)',
     'pci_exp_txp': 'the link is inside the core',
-    'cfg_mgmt_read_data': 'the cfg_mgmt interface is not modelled (reads 0)',
-    'cfg_mgmt_read_write_done': 'the cfg_mgmt interface is not modelled (an access never completes: do not use it)',
 }
 UNREAD = {
     'sys_clk': 'axi_aclk is generated from axisten_freq', 'sys_clk_gt': 'no GT model',
     'pci_exp_rxn': 'the link is inside the core', 'pci_exp_rxp': 'the link is inside the core',
-    'cfg_mgmt_addr': 'cfg_mgmt not modelled', 'cfg_mgmt_write': 'cfg_mgmt not modelled',
-    'cfg_mgmt_write_data': 'cfg_mgmt not modelled', 'cfg_mgmt_byte_enable': 'cfg_mgmt not modelled',
-    'cfg_mgmt_read': 'cfg_mgmt not modelled',
 }
 
 

@@ -62,11 +62,20 @@ def main():
         conn = ', '.join(f'.{u}(m_axil_{p})' for p, u in lite)
         L.append('  wire sb_we; wire [8:0] sb_addr; wire [31:0] sb_wdata; wire [8:0] sb_raddr;')
         L += [f'  wire [31:0] sb_rdata_{dr}{i};' for dr, i in dsc]
-        rd = ' | '.join(f'sb_rdata_{dr}{i}' for dr, i in dsc) or "32'd0"
+        mgmt = 'cfg_mgmt_read' in d
+        if mgmt:
+            L.append('  wire [31:0] sb_rdata_mgmt;')
+            L.append('  wire [18:0] mg_addr; wire [3:0] mg_be; wire mg_read; wire mg_write; wire [31:0] mg_wdata;')
+        rd = ' | '.join([f'sb_rdata_{dr}{i}' for dr, i in dsc] + (['sb_rdata_mgmt'] if mgmt else [])) or "32'd0"
         L.append(f'  wire [31:0] sb_rdata = {rd};')
         user.append(f'  xdma_user_lite lite (.clk(axi_aclk), .rstn(axi_aresetn), {conn}, .irq_req(irq0), .sb_we(sb_we), .sb_addr(sb_addr), '
                     '.sb_wdata(sb_wdata), .sb_raddr(sb_raddr), .sb_rdata(sb_rdata));')
         used |= {f'm_axil_{p}' for p, _ in lite}
+        if mgmt:
+            user.append('  xdma_user_mgmt mgmt_user (.clk(axi_aclk), .rstn(axi_aresetn), .sb_we(sb_we), .sb_addr(sb_addr), .sb_wdata(sb_wdata), '
+                        '.sb_raddr(sb_raddr), .sb_rdata(sb_rdata_mgmt), .addr(cfg_mgmt_addr), .be(cfg_mgmt_byte_enable), .read(cfg_mgmt_read), '
+                        '.write(cfg_mgmt_write), .wdata(cfg_mgmt_write_data), .rdata(cfg_mgmt_read_data), .done(cfg_mgmt_read_write_done));')
+            used |= {'cfg_mgmt_addr', 'cfg_mgmt_byte_enable', 'cfg_mgmt_read', 'cfg_mgmt_write', 'cfg_mgmt_write_data'}
     elif not bridge:
         user.append("  assign irq0 = 1'b0;")
     for dr, i in dsc:

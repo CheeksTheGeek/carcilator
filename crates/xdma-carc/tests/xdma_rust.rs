@@ -126,6 +126,26 @@ fn perf_halt_credits_512_jitter() {
     check_cfg(mk_cfg(512, false, 1, 1, 1), "xdma_perf", true, 80_000_000);
 }
 
+#[test]
+fn cfg_mgmt_64() {
+    check_cfg(mk_cfg(64, false, 1, 1, 1), "xdma_mgmt", false, 20_000_000);
+}
+
+#[test]
+fn cfg_mgmt_256_jitter() {
+    check_cfg(mk_cfg(256, false, 1, 1, 1), "xdma_mgmt", true, 20_000_000);
+}
+
+#[test]
+fn non_inc_mode_64() {
+    check_cfg(mk_cfg(64, false, 1, 1, 1), "xdma_noninc", false, 20_000_000);
+}
+
+#[test]
+fn non_inc_mode_512_jitter() {
+    check_cfg(mk_cfg(512, false, 1, 1, 1), "xdma_noninc", true, 20_000_000);
+}
+
 fn dsc(mut cfg: xdma_carc::cfg::XdmaCfg) -> xdma_carc::cfg::XdmaCfg {
     cfg.dsc_byp_h2c = 1;
     cfg.dsc_byp_c2h = 1;

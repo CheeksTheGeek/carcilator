@@ -77,6 +77,10 @@ pub struct UserModel {
     /// AXI Bridge mode: the BAR-side memory is on the bridge's `m_axib_*` master (`UserOut::bypass`) and `br` is the user's AXI master.
     pub bridge: bool,
     pub br: bridge::BrUser,
+    /// cfg_mgmt driver (the Rust twin of `xdma_user_mgmt`): ADDR, WDATA, CTL, RDATA registers at lite 0x10..0x1F.
+    mg: [u32; 4],
+    mg_busy: bool,
+    mg_fin: bool,
     taps: Vec<(u64, u32)>,
     pub inj_h2c: [Inj; 4],
     pub inj_c2h: [Inj; 4],
@@ -112,6 +116,9 @@ impl UserModel {
         UserModel {
             bridge: false,
             br: Default::default(),
+            mg: [0; 4],
+            mg_busy: false,
+            mg_fin: false,
             taps: Vec::new(),
             beat,
             mem: vec![0; MEM],
@@ -202,14 +209,15 @@ impl UserModel {
         let ar_ready = self.ar.len() < 4 && self.ok();
         um.ar_ready = ar_ready;
         if let (Some(a), true) = (&mo.ar, ar_ready) {
-            assert!(a.burst == 1 && 1usize << a.size == self.beat, "AR size/burst {a:?}");
+            assert!(a.burst <= 1 && 1usize << a.size == self.beat, "AR size/burst {a:?}");
+            assert!(a.burst == 1 || a.len < 16, "FIXED burst of more than 16 beats: {a:?}");
             self.ar.push_back(a.clone());
         }
         if self.r.is_empty()
             && let Some(a) = self.ar.pop_front() {
                 let base = a.addr & !(self.beat as u64 - 1);
                 for k in 0..=usize::from(a.len) {
-                    let at = base as usize + k * self.beat;
+                    let at = base as usize + if a.burst == 0 { 0 } else { k * self.beat };
                     let data: Vec<u8> = (0..self.beat).map(|j| self.mem[(at + j) % MEM]).collect();
                     self.r.push_back((data, 0, k == usize::from(a.len), a.id));
                 }
@@ -245,6 +253,18 @@ impl UserModel {
         }
         if let (Some(a), Some((d, s))) = (self.lite_aw, self.lite_w) {
             let a = a & 0x1ff;
+            if (0x10..0x20).contains(&a) && s == 0xf {
+                match (a - 0x10) / 4 {
+                    0 => self.mg[0] = d & 0x7_ffff,
+                    1 => self.mg[1] = d,
+                    2 if !self.mg_busy => {
+                        self.mg[2] = d;
+                        self.mg_busy = true;
+                        self.mg_fin = false;
+                    }
+                    _ => {}
+                }
+            }
             if a >= 0x20 && s == 0xf {
                 let (blk, rel) = ((a - 0x20) / 0x20, a & 0x1f);
                 if blk < 4 {
@@ -288,7 +308,11 @@ impl UserModel {
                     _ => 0,
                 }
             } else if a >= 0x10 {
-                0
+                match (a - 0x10) / 4 {
+                    0 | 1 => self.mg[((a - 0x10) / 4) as usize],
+                    2 => u32::from(self.mg_busy) | u32::from(self.mg_fin) << 1,
+                    _ => self.mg[3],
+                }
             } else if reg == 2 {
                 0x5d0a_0001
             } else {
@@ -303,6 +327,15 @@ impl UserModel {
             }
         }
         u.usr_irq_req = self.irq_req;
+        if self.mg_busy {
+            if o.mgmt_done {
+                self.mg[3] = o.mgmt_rdata;
+                self.mg_busy = false;
+                self.mg_fin = true;
+            } else {
+                u.mgmt = MgmtIn { addr: self.mg[0], read: self.mg[2] & 1 != 0, write: self.mg[2] & 2 != 0, wdata: self.mg[1], be: (self.mg[2] >> 4 & 0xf) as u8 };
+            }
+        }
         for (k, rdy) in o.h2c_byp_ready.iter().enumerate() {
             u.h2c_byp.push(self.inj_h2c[k].step(*rdy));
         }

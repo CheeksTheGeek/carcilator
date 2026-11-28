@@ -52,7 +52,9 @@ accessed using 32-bit (PCI DWORD) read/writes").
 | 0x4C | alignments | `[23:16]` address alignment bytes, `[15:8]` length granularity bytes, `[7:0]` address bits; 0 = "unspecified" and the driver then uses 1/1/64 ([drv libxdma.c engine_alignments]). We report 0: any alignment and length |
 | 0x88 / 0x8C | poll mode write-back address lo / hi | [PG195 H2C-Channel-Registers-0x0] |
 | 0x90 / 0x94 / 0x98 | interrupt enable mask / w1s / w1c | the same bit positions as the control `ie_*` bits [PG195 H2C-Channel-Control-0x04: "The interrupt only fires if the matching mask is set in ... (0x90)"; drv engine_init_regs] |
-| 0xC0..0xD0 | performance monitor control / cycle / data count | stored, not counted ([I]) |
+| 0xC0 | performance monitor control | bit 2 Run (arm), bit 1 Clear (write 1 clears the counters, reads 0), bit 0 Auto (stop on a Stop descriptor, clear when Control Run is set) [PG195 H2C-Channel-Performance-Monitor-Control-0xC0] |
+| 0xC4 / 0xC8 | cycle count [31:0] / [41:32] + bit 16 maxed | read-only, "increments once per clock while running" [PG195 ...-Cycle-Count-0xC4 / 0xC8]; running = armed and the engine busy ([I]) |
+| 0xCC / 0xD0 | data count [31:0] / [41:32] + bit 16 maxed | "increments for each valid read data beat while running" [PG195 ...-Data-Count-0xCC / 0xD0]; counted here as AXI data beats moved (H2C: W beats of completed bursts, C2H: R beats, ST: stream beats) ([I]) |
 
 ### Control (0x04) [PG195 H2C-Channel-Control-0x04, C2H-Channel-Control-0x04]
 | bits | field | meaning |
@@ -93,8 +95,13 @@ All status bits but Busy are RW1C and "cleared when the Control register Run bit
 
 ## 3. SGDMA registers (H2C 0x4000, C2H 0x5000 + ch*0x100) [drv libxdma.h `struct engine_sgdma_regs`]
 `0x00` identifier (target 4/5), `0x80` first descriptor address lo, `0x84` hi, `0x88` first descriptor adjacent count (`Dsc_Adj`, 6
-bits), `0x8C` credits (C2H stream credit mode). Common block `0x6000`: `0x20` credit_mode_enable, `0x24` w1s, `0x28` w1c (bit 16+ch for
-C2H channel ch; credit mode is off by default in the driver, `enable_st_c2h_credit = 0`, and not modelled).
+bits), `0x8C` credits (C2H stream credit mode). Common block `0x6000` [PG195 SGDMA-Descriptor-Control-Register-0x10/0x14/0x18, SGDMA-Descriptor-Credit-Mode-Enable-0x20, SG-Descriptor-Mode-Enable-Register-0x24/0x28]:
+`0x10` descriptor halt (`h2c_dsc_halt` [3:0], `c2h_dsc_halt` [19:16]: "set to one to halt descriptor fetches"), `0x14` w1s, `0x18` w1c; `0x20` credit
+mode enable (`h2c_dsc_credit_enable` [3:0], `c2h_dsc_credit_enable` [19:16]: the fetch engine limits the descriptors fetched to the credits
+written), `0x24` w1s, `0x28` w1c. SGDMA `0x8C` Descriptor Credits [9:0]: "writes add descriptor credits ... credits are automatically cleared on the
+falling edge of the channel's Run bit or if credit mode is disabled; readable for the remaining credits" [PG195 H2C-SGDMA-Descriptor-Credits-0x8C].
+Modelled: a block of `Nxt_adj + 1` descriptors is fetched only when that many credits are left ([I]); libxdma writes the credits before it
+enables credit mode (`enable_st_c2h_credit=1`, C2H streams) so writes accumulate in either state ([I], found by reading the driver).
 
 ## 4. IRQ block (0x2000) [drv libxdma.h `struct interrupt_regs`; PG195 IRQ-Block-*]
 | off | register |
@@ -184,3 +191,14 @@ of a transfer (`transfer_init`) [drv libxdma.c].
   (the driver re-arms a channel by disabling and re-enabling its mask), in order, after every posted write the engine queued earlier;
   a masked MSI-X vector (vector control bit 0) or a function-masked table stays pending (PBA bit) until unmasked. Legacy: the INTx
   line is asserted while any request is set.
+
+## 10. Descriptor bypass [PG195 Descriptor Bypass, Descriptor Bypass Mode Tables 35 / 36; Vivado `dsc_bypass_rd` / `dsc_bypass_wr`]
+Per channel (`dsc_bypass_rd` = H2C, `dsc_bypass_wr` = C2H, bit k = channel k): ports `h2c_dsc_byp_{ready,load,src_addr[63:0],dst_addr[63:0],len[27:0],
+ctl[15:0]}_<k>` and the `c2h_` twins. "A channel with descriptor bypass enabled accepts descriptors from its bypass bus. Before the channel accepts
+descriptors, the Control register Run bit must be set. The NextDescriptorAddress and NextAdjacentCount, and Magic descriptor fields are not
+used." `ready`: "after ready is deasserted, one additional descriptor can be written". `ctl`: [0] Stop, [1] Completed, [4] EOP, rest reserved.
+Source / destination are as in the descriptor (C2H stream: `src` is the metadata write-back address).
+
+## 11. AXI Bridge mode
+PG195 covers DMA mode only ("for details about PCIe AXI Bridge mode operation, see PG194"); the bridge register map, address translation and
+AXI to PCIe rules are PG194 (v3.0) Tables 19 - 25, 41 - 42 and the "BAR and Address Translation" examples: `docs/design/xdma-shell.md` X10.

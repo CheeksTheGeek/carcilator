@@ -114,18 +114,19 @@ module xdma_user_mm #(parameter DW = 128, parameter AW = 18, parameter AXW = 64)
   reg [63:0] raddr;
   reg [8:0]  rleft;
   reg [3:0]  rid_q;
+  reg        rfixed;
   always @(posedge clk) begin
     if (!rstn) begin
-      arready <= 0; rvalid <= 0; rlast <= 0; rdata <= 0; rid <= 0; ractive <= 0; raddr <= 0; rleft <= 0; rid_q <= 0;
+      arready <= 0; rvalid <= 0; rlast <= 0; rdata <= 0; rid <= 0; ractive <= 0; raddr <= 0; rleft <= 0; rid_q <= 0; rfixed <= 0;
     end else begin
       arready <= !ractive && !(arvalid && arready);
-      if (arvalid && arready) begin ractive <= 1; raddr <= 64'(araddr); rleft <= arlen + 1; rid_q <= arid; end
+      if (arvalid && arready) begin ractive <= 1; raddr <= 64'(araddr); rleft <= arlen + 1; rid_q <= arid; rfixed <= (arburst == 2'd0); end
       if (ractive && (!rvalid || rready)) begin
         rvalid <= 1;
         rdata <= mem[(raddr >> LB) % DEPTH];
         rid <= rid_q;
         rlast <= (rleft == 1);
-        raddr <= (raddr & ~(B - 1)) + B;
+        if (!rfixed) raddr <= (raddr & ~(B - 1)) + B;
         rleft <= rleft - 1;
         if (rleft == 1) ractive <= 0;
       end else if (rvalid && rready) rvalid <= 0;
@@ -489,6 +490,44 @@ module xdma_user_bridge #(parameter DW = 128, parameter AXW = 32) (
         end
         default: state <= S_IDLE;
       endcase
+    end
+  end
+endmodule
+
+// cfg_mgmt (PG195 Table 34) driver on the lite sideband block 0x10..0x1F: +0x10 ADDR (19 bits), +0x14 WDATA, +0x18 CTL (write: [0] read,
+// [1] write, [7:4] byte enables; read: [0] busy, [1] finished), +0x1C RDATA of the last access. read / write are held until done.
+module xdma_user_mgmt (
+  input  wire        clk, input wire rstn,
+  input  wire        sb_we, input wire [8:0] sb_addr, input wire [31:0] sb_wdata, input wire [8:0] sb_raddr, output reg [31:0] sb_rdata,
+  output reg  [18:0] addr, output reg [3:0] be, output reg read, output reg write, output reg [31:0] wdata,
+  input  wire [31:0] rdata, input wire done
+);
+  reg [31:0] r_data;
+  reg        busy, fin;
+  always @* begin
+    sb_rdata = 32'd0;
+    if (sb_raddr[8:4] == 5'h01) begin
+      case (sb_raddr[3:2])
+        2'd0: sb_rdata = {13'd0, addr};
+        2'd1: sb_rdata = wdata;
+        2'd2: sb_rdata = {30'd0, fin, busy};
+        default: sb_rdata = r_data;
+      endcase
+    end
+  end
+  always @(posedge clk) begin
+    if (!rstn) begin
+      addr <= 0; be <= 0; read <= 0; write <= 0; wdata <= 0; r_data <= 0; busy <= 0; fin <= 0;
+    end else begin
+      if (sb_we && sb_addr[8:4] == 5'h01) begin
+        case (sb_addr[3:2])
+          2'd0: addr <= sb_wdata[18:0];
+          2'd1: wdata <= sb_wdata;
+          2'd2: if (!busy) begin read <= sb_wdata[0]; write <= sb_wdata[1]; be <= sb_wdata[7:4]; busy <= 1; fin <= 0; end
+          default: ;
+        endcase
+      end
+      if (busy && done) begin read <= 0; write <= 0; busy <= 0; fin <= 1; r_data <= rdata; end
     end
   end
 endmodule

@@ -91,6 +91,7 @@ pub struct Xdma {
     out: UserOut,
     s_state: SState,
     pub br: Option<Bridge>,
+    mgmt_rdata: u32,
     pub violations: Vec<String>,
     pub cycle: u64,
     /// Count of bytes the DMA moved to/from the host (statistics for the run's end line).
@@ -146,6 +147,7 @@ impl Xdma {
             out: UserOut::default(),
             s_state: SState::default(),
             br: None,
+            mgmt_rdata: 0,
             violations: Vec::new(),
             cycle: 0,
             stats: (0, 0),
@@ -886,6 +888,12 @@ impl Xdma {
             msix_data,
             intx_int: intx,
             flr_done: u8::from(self.flr_done),
+            mgmt_addr: (u.mgmt.addr & 0x3ff) as u16,
+            mgmt_debug: u.mgmt.addr >> 18 & 1 != 0,
+            mgmt_read: u.mgmt.read,
+            mgmt_write: u.mgmt.write,
+            mgmt_wdata: u.mgmt.wdata,
+            mgmt_be: u.mgmt.be,
             ..Default::default()
         };
         let _ = self.cq_rdy;
@@ -903,6 +911,11 @@ impl Xdma {
             msi_vector_width: self.core_out.msi_mmenable,
             ..Default::default()
         };
+        if let Some(v) = self.core_out.mgmt_done {
+            self.mgmt_rdata = v;
+        }
+        o.mgmt_done = self.core_out.mgmt_done.is_some();
+        o.mgmt_rdata = self.mgmt_rdata;
         o.axi_s = axi_s;
         o.interrupt_out = self.br.as_ref().is_some_and(|b| b.interrupt_out());
         o.mm = self.mm.drive().clone();

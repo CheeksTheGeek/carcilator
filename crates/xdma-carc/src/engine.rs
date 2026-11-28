@@ -515,12 +515,19 @@ impl Chan {
             }
             // ---- user -> host, memory mapped: AXI reads fill the FIFO, host writes drain it
             (true, false) => {
+                // non_inc_mode (Control bit 25, "applies to m_axi_araddr"): every read beat is at the same, bus-aligned address, so the
+                // reads are FIXED bursts (AXI4 limits those to 16 beats); the data lands in host memory incrementing as usual ([I])
+                let non_inc = self.r.ctrl & CTRL_NON_INC != 0;
                 while x.issued < len && env.mm.ar_pending() < 4 && x.fifo.len() < 32 * 1024 {
-                    let a = x.d.src + x.issued;
+                    let a = if non_inc { x.d.src & !(beat as u64 - 1) } else { x.d.src + x.issued };
                     let off = (a % beat as u64) as usize;
-                    let n = ((4096 - (a % 4096)) as usize).min(256 * beat - off).min((len - x.issued) as usize);
+                    let n = if non_inc {
+                        ((len - x.issued) as usize).min(16 * beat)
+                    } else {
+                        ((4096 - (a % 4096)) as usize).min(256 * beat - off).min((len - x.issued) as usize)
+                    };
                     let nbeats = (off + n).div_ceil(beat);
-                    env.mm.read_burst(Ar { addr: a, len: (nbeats - 1) as u8, size: beat.trailing_zeros() as u8, burst: 1, id });
+                    env.mm.read_burst(Ar { addr: a, len: (nbeats - 1) as u8, size: beat.trailing_zeros() as u8, burst: u8::from(!non_inc), id });
                     x.bursts.push_back((n, off, nbeats));
                     x.issued += n as u64;
                 }

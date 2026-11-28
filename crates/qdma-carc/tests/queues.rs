@@ -730,6 +730,27 @@ fn contexts_read_back_and_flr_resets_the_function() {
 }
 
 #[test]
+fn pre_flr_through_the_mailbox_register_waits_for_the_user_logic() {
+    let mut r = Rig::new(1);
+    let vf = r.d.cfg.vf_func(0, 0);
+    mm_queue(3, false, 0x10000).enable(&mut r.p());
+    assert_eq!(r.d.sw[0][3].get(sw::QEN), 1);
+    r.d.mmio_write(0, 0x2_2500, 1);
+    assert_eq!(r.d.sw[0][3].get(sw::QEN), 0, "pre-FLR cleared the queue context");
+    assert_eq!(r.d.mmio_read(0, 0x2_2500), 1, "held until the user logic is done");
+    let sets: Vec<_> = r.d.events.iter().filter(|e| matches!(e, Event::FlrSet { .. })).collect();
+    assert_eq!(sets.len(), 2, "PF0 and its VF");
+    assert!(r.d.events.contains(&Event::FlrSet { func: 0 }) && r.d.events.contains(&Event::FlrSet { func: vf }));
+    r.d.mmio_write(0, 0x2_2500, 0);
+    assert_eq!(r.d.mmio_read(0, 0x2_2500), 1, "software cannot clear it");
+    r.d.usr_flr_done(0);
+    assert_eq!(r.d.mmio_read(0, 0x2_2500), 0);
+    assert_eq!(r.d.mmio_read(vf, 0x5100), 1, "the VF's own FLR register (MB_base + 0x100)");
+    r.d.usr_flr_done(vf);
+    assert_eq!(r.d.mmio_read(vf, 0x5100), 0);
+}
+
+#[test]
 fn mm_engine_not_running_drops_descriptors() {
     let mut r = Rig::new(0);
     r.p().wr(H2C_MM_CTRL, 0);

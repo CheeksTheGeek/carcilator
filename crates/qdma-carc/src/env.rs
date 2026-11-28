@@ -81,6 +81,8 @@ pub enum Event {
     UsrIrqAck { func: u16, vec: u16 },
     /// `usr_irq_out_fail`.
     UsrIrqFail { func: u16, vec: u16 },
+    /// `usr_flr_set` + `usr_flr_fnc`: the user logic resets what belongs to the function and answers with `usr_flr_done_*`.
+    FlrSet { func: u16 },
 }
 
 /// A descriptor on the bypass-out interface (`h2c_byp_out_*` / `c2h_byp_out_*`, Tables 75-76).

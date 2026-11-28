@@ -624,7 +624,7 @@ impl Qdma {
             0x10 => u32::from(m.int_en),
             0x14 => 0x1fd3_0000 | 0x20,
             0x20..=0x3c if !is_vf => m.ack[((rel - 0x20) / 4) as usize],
-            0x100 if !is_vf => u32::from(m.flr),
+            0x100 => u32::from(m.flr),
             0x800..=0x87f => {
                 let i = ((rel - 0x800) / 4) as usize;
                 // a PF reads the message of the source on the top of its event queue [I]
@@ -658,7 +658,13 @@ impl Qdma {
                 let i = ((rel - 0x20) / 4) as usize;
                 self.mbox[func as usize].ack[i] &= !v;
             }
-            0x100 if !is_vf => self.mbox[func as usize].flr = v & 1 != 0,
+            0x100 => {
+                // PG302 Table 36 / 98: writing 1 starts pre-FLR; the bit stays set until the hardware (and the user logic,
+                // `usr_flr_done_*`) finished; software cannot clear it
+                if v & 1 != 0 && !self.mbox[func as usize].flr {
+                    self.pre_flr(func);
+                }
+            }
             0x800..=0x87f => self.mbox[func as usize].inbox[((rel - 0x800) / 4) as usize] = v,
             0xc00..=0xc7f => {
                 let m = &mut self.mbox[func as usize];
@@ -723,13 +729,43 @@ impl Qdma {
         }
     }
 
-    /// Function-level reset of one function: its queues are disabled and their contexts cleared, the mailbox and MSI-X state reset
-    /// ([I]: the FMAP entry stays so the PF driver can re-enable; the PF driver reprograms the contexts).
+    /// Pre-FLR (PG302 p. 103): resets every QDMA context structure, the mailbox and the MSI-X state of the function and tells the user
+    /// logic (`usr_flr_set`: one `Event::FlrSet` per function); the FLR control/status bit stays 1 until [`Self::usr_flr_done`] for the
+    /// function. A PF's FLR resets its VFs too ("all resources of the PF, including that of its associated VFs").
+    pub fn pre_flr(&mut self, func: u16) {
+        let mut funcs = vec![func];
+        if !QdmaCfg::is_vf(func) {
+            funcs.extend((0..self.cfg.vfs.get(func as usize).copied().unwrap_or(0)).map(|k| self.cfg.vf_func(func, k)));
+        }
+        for f in funcs {
+            self.flr(f);
+            if let Some(m) = self.mbox.get_mut(f as usize) {
+                m.flr = true;
+            }
+            self.events.push_back(Event::FlrSet { func: f });
+        }
+    }
+
+    /// `usr_flr_done_vld` / `usr_flr_done_fnc`: the user logic finished the function's FLR; the control bit clears.
+    pub fn usr_flr_done(&mut self, func: u16) {
+        if let Some(m) = self.mbox.get_mut(func as usize) {
+            m.flr = false;
+        }
+    }
+
+    /// Function-level reset of one function: its queue contexts (enabled or not), interrupt rings, mailbox and MSI-X state are
+    /// cleared. The FMAP entry stays [I]: PG302 only says it must also be programmed in the mailbox "for the FLR procedure", i.e. the
+    /// hardware walks the function's queue range, so the PF driver does not have to re-map the function.
     pub fn flr(&mut self, func: u16) {
         let f = func;
+        for c in self.intr.iter_mut() {
+            if c.get(intr::FUNC) == u64::from(f) {
+                *c = Ctx::default();
+            }
+        }
         for q in 0..self.cfg.queues as usize {
             for d in 0..2 {
-                if self.sw[d][q].get(sw::FNC_ID) == u64::from(f) && self.sw[d][q].flag(sw::QEN) {
+                if self.sw[d][q].get(sw::FNC_ID) == u64::from(f) {
                     self.sw[d][q] = Ctx::default();
                     self.hw[d][q] = Ctx::default();
                     self.cr[d][q] = Ctx::default();

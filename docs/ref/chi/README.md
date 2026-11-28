@@ -101,7 +101,8 @@ Initial states at the Requester (Tables 4-4, 4-10, 4-16; `Y` permitted):
 Permitted final Requester states (Tables 4-5, 4-11, 4-26 text): ReadNoSnp, ReadOnce* -> I; ReadClean -> UC, SC; ReadNotSharedDirty -> UD, UC,
 SC; ReadShared -> UD, UC, SD, SC; ReadUnique -> UD, UC; MakeReadUnique -> UD, UC (non-exclusive); CleanUnique -> UD, UC, UCE; MakeUnique
 -> UD; Evict, StashOnce* -> I; CleanShared* -> UC, SC, I (unchanged state); CleanInvalid, MakeInvalid -> I; every Write -> I except
-WriteCleanFull -> UC or SC. Peer states at completion (Tables 4-6, 4-12): ReadClean / NotSharedDirty / Shared / PreferUnique leave peers in SD, SC or I;
+WriteCleanFull -> UC or SC (I when a snoop took the line first and the data is sent as `CopyBackWrData_I`, E.b 2.11 / 4.5.2). Evict is sent only from I: the
+Requester drops the line first (Table 4-10). Peer states at completion (Tables 4-6, 4-12): ReadClean / NotSharedDirty / Shared / PreferUnique leave peers in SD, SC or I;
 ReadUnique, MakeReadUnique, CleanUnique, MakeUnique, CleanInvalid, MakeInvalid, WriteUnique* leave peers I; CleanShared* leave peers UC, SC or I;
 ReadOnce* any; ReadNoSnp / WriteNoSnp / CopyBack not applicable.
 

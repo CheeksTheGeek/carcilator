@@ -326,7 +326,8 @@ pub fn final_ok(opc: u8, s: St, resp: u8) -> bool {
         op::MAKE_UNIQUE => s == UD,
         op::CLEAN_SHARED => matches!(s, UC | SC | I),
         op::CLEAN_INVALID | op::MAKE_INVALID | op::EVICT => s == I,
-        op::WRITE_CLEAN_FULL => matches!(s, UC | SC),
+        // I: a snoop took the line before the data was sent (CopyBackWrData_I)
+        op::WRITE_CLEAN_FULL => matches!(s, UC | SC | I),
         op::WRITE_NO_SNP_PTL | op::WRITE_NO_SNP_FULL | op::WRITE_UNIQUE_PTL | op::WRITE_UNIQUE_FULL | op::WRITE_BACK_FULL | op::WRITE_BACK_PTL | op::WRITE_EVICT_FULL => s == I,
         _ => true,
     }
@@ -460,6 +461,8 @@ pub struct Flit {
     pub excl: bool,
     pub ret_to_src: bool,
     pub dngsd: bool,
+    /// Data payload of this beat (32 bytes as four words); not interpreted by the checker.
+    pub data: [u64; 4],
 }
 
 /// Why a cache line changed state (cause of an [`Ev::State`]).
@@ -772,8 +775,8 @@ impl Checker {
             self.viol(Rule::AllowRetryFirst, Some(link), format!("first attempt with PCrdType {}", f.pcrd));
         }
 
-        // requester state (only when the model / monitor reports cache states)
-        if self.saw_state {
+        // requester state (only when the model / monitor reports cache states); a resend after RetryAck may find the line gone (E.b 2.11)
+        if self.saw_state && f.allow_retry {
             let s = self.reported.get(&(f.src, f.addr >> 6)).copied().unwrap_or(St::I);
             if !start_ok(f.opcode, s) {
                 self.viol(Rule::StartState, Some(link), format!("{} from state {s:?}", req_name(f.opcode)));

@@ -29,7 +29,7 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | REQ-6 | TxnIdBusy | pre-E | flit | E.b 2.5.2 | a request reuses a `TxnID` (per SrcID) that is still outstanding (reuse is legal after all responses or right after `RetryAck`) |
 | REQ-7 | MaxOutstanding | pre-E | flit | E.b 2.11 | more than 1024 transactions outstanding for one Requester |
 | REQ-8 | PCrdReturnNoCredit | pre-E | flit | E.b 2.11.1 | `PCrdReturn` of a credit type for which the Requester holds no `PCrdGrant` |
-| REQ-9 | StartState | pre-E | report | E.b Tables 4-4, 4-10, 4-16 | the requester cache state at the time a request is sent is a permitted initial state of the request |
+| REQ-9 | StartState | pre-E | report | E.b Tables 4-4, 4-10, 4-16; 2.11 | the requester cache state at the time a first attempt is sent is a permitted initial state of the request (a resend after RetryAck is exempt: the line may have been taken by a snoop meanwhile) |
 | RSP-1 | UnexpectedResp | pre-E | flit | E.b 2.5, 4.5 | a response or data flit whose (SrcID/TgtID, TxnID) matches no outstanding transaction |
 | RSP-2 | RespNotForReq | pre-E | flit | E.b 4.5.1, 4.5.2 | the response or data opcode is not a valid message of the transaction class (read, dataless, non-copyback write, copyback write) |
 | RSP-3 | DuplicateResp | pre-E | flit | E.b 4.5.1 | a second completion, a second `DBIDResp`, or a second `CompAck` for one transaction |

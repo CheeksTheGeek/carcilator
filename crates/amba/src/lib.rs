@@ -24,6 +24,7 @@ pub mod ahb;
 pub mod apb;
 pub mod bridge;
 pub mod chi;
+pub mod chi_sys;
 pub mod check;
 pub mod harness;
 pub mod lite;

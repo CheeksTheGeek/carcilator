@@ -47,6 +47,7 @@ def main():
     ap.add_argument('--pclk-mhz', type=int, default=500)
     ap.add_argument('--max-rate', type=int, default=1, choices=[0, 1])
     ap.add_argument('--name', default='pipe_phy')
+    ap.add_argument('--tie-tb', help='also write a testbench that ties the MAC side to reset-state values (shell elaboration check)')
     ap.add_argument('out')
     a = ap.parse_args()
     ins, outs, tied = [], [], []
@@ -97,6 +98,39 @@ def main():
     L.append('  // tx_start_block / tx_sync_header (128b/130b) are accepted and ignored at the 8b/10b rates')
     L.append('endmodule')
     open(a.out, 'w').write('\n'.join(L) + '\n')
+    if a.tie_tb:
+        write_tie_tb(a, a.tie_tb)
+
+
+def write_tie_tb(a, path):
+    """A testbench for the shell alone: the MAC side held at its reset-state values (P1, 2.5 GT/s, electrical idle) with a TxDataValid
+    strobe of the right 1-in-N for the width and PCLK, so the PIPE checker inside must stay silent."""
+    wb = a.width // 8
+    n = max(1, a.pclk_mhz * wb // 250)
+    width_pin = {8: 0, 16: 1, 32: 2}[a.width]
+    L = ['`timescale 1ps/1ps', 'module shell_tb;', '  wire pclk;', '  reg reset_n = 1\'b0;', '  integer cnt = 0;', '  wire [31:0] viol, edges;']
+    if a.pclk_mode == 'in':
+        L += ['  reg clk = 1\'b0;', f'  always #{1_000_000 // (2 * a.pclk_mhz)} clk = ~clk;', '  assign pclk = clk;']
+    L += [f'  wire valid = (cnt % {n}) == 0;']
+    conns = ['.pclk(pclk)', '.reset_n(reset_n)']
+    for l in range(a.lanes):
+        k = a.width // 8
+        L += [f'  wire [{a.width - 1}:0] rx_data_{l}; wire [{k - 1}:0] rx_data_k_{l}; wire [2:0] rx_status_{l}; wire [7:0] p2m_{l}; wire [3:0] sh_{l};',
+              f'  wire rx_valid_{l}, rx_data_valid_{l}, rx_elec_idle_{l}, phy_status_{l}, rx_standby_status_{l}, pclk_change_ok_{l}, sb_{l};']
+        conns += [f'.tx_data_{l}({a.width}\'d0)', f'.tx_data_k_{l}({k}\'d0)', f'.tx_data_valid_{l}(valid)', f'.tx_elec_idle_{l}(1\'b1)',
+                  f'.tx_detect_rx_{l}(1\'b0)', f'.tx_compliance_{l}(1\'b0)', f'.power_down_{l}(4\'d2)', f'.rate_{l}(4\'d0)',
+                  f'.width_{l}(3\'d{width_pin})', f'.pclk_rate_{l}(5\'d0)', f'.rx_standby_{l}(1\'b1)', f'.rx_termination_{l}(1\'b1)',
+                  f'.m2p_message_bus_{l}(8\'d0)', f'.pclk_change_ack_{l}(1\'b0)', f'.tx_start_block_{l}(1\'b0)', f'.tx_sync_header_{l}(4\'d0)',
+                  f'.rx_data_{l}(rx_data_{l})', f'.rx_data_k_{l}(rx_data_k_{l})', f'.rx_valid_{l}(rx_valid_{l})',
+                  f'.rx_data_valid_{l}(rx_data_valid_{l})', f'.rx_status_{l}(rx_status_{l})', f'.rx_elec_idle_{l}(rx_elec_idle_{l})',
+                  f'.phy_status_{l}(phy_status_{l})', f'.rx_standby_status_{l}(rx_standby_status_{l})', f'.p2m_message_bus_{l}(p2m_{l})',
+                  f'.pclk_change_ok_{l}(pclk_change_ok_{l})', f'.rx_start_block_{l}(sb_{l})', f'.rx_sync_header_{l}(sh_{l})']
+    conns += ['.chk_violations(viol)', '.chk_edges(edges)']
+    L += [f'  {a.name} dut (', '    ' + ',\n    '.join(conns), '  );']
+    L += ['  always @(posedge pclk) begin', '    cnt <= cnt + 1;', '    if (cnt == 20) reset_n <= 1\'b1;', '    if (cnt == 3000) begin',
+          f'      $display("SHELL TB {a.lanes} lane(s) {a.width}-bit {a.pclk_mode}: %0d PCLK, %0d checker violation(s)", edges, viol);',
+          '      $finish;', '    end', '  end', 'endmodule']
+    open(path, 'w').write('\n'.join(L) + '\n')
 
 
 if __name__ == '__main__':

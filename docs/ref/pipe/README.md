@@ -17,7 +17,7 @@ extraction in our words, not a copy; `rules.md` holds the testable statements.
 * **SerDes architecture** (§4.2, Fig 4-8/4-9): the PHY is only a serializer/deserializer; `TxData` is 10/20/40/80/160 bits of
   already-encoded line data, `RxCLK` is the recovered clock, loopback and elastic buffer live in the MAC. Required for PCIe 64/128 GT/s
   (Table 3-1 lists those rows with SerDes widths only).
-* **Scrambling is in the MAC in both architectures** (the PIPE block diagrams of §2.1 place "Scrambling/Descrambling" in the MAC
+* **Scrambling is in the MAC in both architectures** (Figure 2-1, p.17, partitioning of the PHY layer for PCIe, places "Scrambling/Descrambling" in the MAC
   layer): the PHY never scrambles or descrambles PCIe data. `TxData` carries already-scrambled bytes. (Consequence here: the PHY
   model only encodes and decodes; the MAC model owns the scrambler.)
 

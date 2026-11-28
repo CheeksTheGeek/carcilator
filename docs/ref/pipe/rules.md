@@ -12,7 +12,7 @@ the code, a rule in the code has no `checked` row, a rule has no negative test, 
 | PIPE-RST-02 | MAC | After Reset# deasserts the MAC starts no operation (power or rate change, receiver detect, TxElecIdle deassertion) until PhyStatus has pulsed and deasserted | §8.2 p.116, Table 6-8 PhyStatus | checked |
 | PIPE-STA-01 | PHY | PhyStatus for a power, rate or detect completion is a single PCLK pulse | §8.3.1 p.116, §8.4.1 p.126, §8.7 p.130 | checked |
 | PIPE-STA-02 | PHY | PhyStatus asserts only as the completion of a request (reset deassertion, PowerDown change, Rate/Width change, TxDetectRx) | Table 6-8 PhyStatus p.64 | checked |
-| PIPE-STA-03 | PHY | The PHY completes every request within its advertised latency (default bound 1024 PCLK; a PHY that fails to assert PhyStatus is a PHY error) | Table 6-8 PhyStatus p.64, §8.22 Table 8-4 | checked |
+| PIPE-STA-03 | PHY | The PHY completes every request within its advertised latency (model bound: default 1024 PCLK, the specification leaves it to the datasheet; a PHY that fails to assert PhyStatus is a PHY error) | Table 6-8 PhyStatus p.64, §8.22 Table 8-4 | checked |
 | PIPE-PWR-01 | MAC | The only legal PowerDown requests are P0 to P0s, P0 to P1, P0 to P2 and back to P0 (PHY-specific states aside) | §8.3.1 p.118 | checked |
 | PIPE-PWR-02 | MAC | The MAC changes PowerDown, Rate/Width, or asserts TxDetectRx only when no earlier request still waits for its PhyStatus | §8.3.1 p.117 | checked |
 | PIPE-PWR-03 | MAC | In P0s, P1 and P2 the MAC keeps TxElecIdle asserted (beacon in P2 aside); TxElecIdle=0 in P0s/P1 is illegal | §8.23 Table 8-5 p.153 | checked |
@@ -28,15 +28,15 @@ the code, a rule in the code has no `checked` row, a rule has no negative test, 
 | PIPE-DV-02 | PHY | In modes that use the strobe (N > 1) RxDataValid is never asserted while RxValid=0 | Table 6-20 RxDataValid p.73 | checked |
 | PIPE-DV-03 | PHY | RxDataValid strobes at the 1-in-N rate of the mode while RxValid is high (constantly 1 when N=1 in active P0) | Table 3-1 p.28, Table 6-20 p.73 | checked |
 | PIPE-RX-01 | PHY | RxStatus 001 (SKP added) and 010 (SKP removed) are single-cycle values | §8.14 p.135 | checked |
-| PIPE-RX-02 | PHY | RxValid is not asserted while RxElecIdle is asserted (no symbol lock without a signal) | Table 6-8 RxValid, RxElecIdle p.64 | checked |
-| PIPE-RX-03 | PHY | RxStandbyStatus equals RxStandby once RxStandby has been stable for 8 PCLKs (in P0/P0s) | Table 6-6 p.63 | checked |
+| PIPE-RX-02 | PHY | MODEL INVARIANT (not a sentence of the specification: Table 6-8 calls RxElecIdle asynchronous and, at 5 GT/s and above, not to be relied on): this PHY model never asserts RxValid while its RxElecIdle is asserted | Table 6-8 RxValid, RxElecIdle p.64 (context) | checked |
+| PIPE-RX-03 | PHY | RxStandbyStatus equals RxStandby once RxStandby has been stable for 8 PCLKs (model bound) (in P0/P0s) | Table 6-6 p.63 | checked |
 | PIPE-MB-01 | both | The message bus is all zeroes when idle; a transaction occupies the cycles its command needs, contiguously; reserved commands are not used | §6.1.4.1 Table 6-10, §6.1.4.2 pp.66-68 | checked |
 | PIPE-MB-02 | both | After a write_committed the initiator sends no write until the write_ack | §8.29.1 p.158 | checked |
 | PIPE-MB-03 | both | Reads and writes are not mixed: no read while a write is outstanding, no write while a read is outstanding | §8.29.1 p.158 | checked |
 | PIPE-MB-04 | both | One read outstanding per direction; a read completion answers a read | §8.29.1 p.158 | checked |
 | PIPE-MB-05 | both | At most 4 write_uncommitted before the write_committed (the minimum write buffer holds 5) | §6.1.4.1 p.67 | checked |
-| PIPE-MB-06 | both | The bus is idle while Reset# is asserted and until Reset# is deasserted and PhyStatus has deasserted | §8.29.1 p.158 | checked |
-| PIPE-MB-07 | PHY | The PHY returns the write_ack of a write_committed (and the completion of a read) within the bound (default 256 PCLK) | §8.29.1 p.158, Table 6-10 | checked |
+| PIPE-MB-06 | both | The bus is idle while Reset# is asserted and until Reset# is deasserted and PhyStatus has deasserted (the spec's exception, PHY LocalFS/LF updates, is not modelled and not exempted) | §8.29.1 p.158 | checked |
+| PIPE-MB-07 | PHY | The PHY returns the write_ack of a write_committed (and the completion of a read) within the bound (model bound: default 256 PCLK, datasheet-defined in the specification) | §8.29.1 p.158, Table 6-10 | checked |
 | PIPE-MB-08 | both | write_ack and read completion are only sent in answer to an outstanding write_committed / read | Table 6-10 p.67 | checked |
 | PIPE-TS-01 | PHY | In loopback / compliance: TxCompliance sets negative disparity for one byte only | §8.18 p.142 | extracted |
 | PIPE-EQ-01 | MAC | RxEqEval stays set until the PHY's feedback write unless aborted; cleared before the next evaluation | §8.21 p.145 | extracted |

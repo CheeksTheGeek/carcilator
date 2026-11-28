@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! 8b/10b as the PIPE PHY does it (no scrambling: PIPE puts scrambling in the MAC, Rev 7.1 section 2.1). The tables are the
+//! 8b/10b as the PIPE PHY does it (no scrambling: PIPE puts scrambling in the MAC, Rev 7.1 Figure 2-1 p.17). The tables are the
 //! pcieVhost codec's (`pcievhost::codec::encode` with scrambling off); decoding is a lookup table built from the encoder, which
 //! also yields decode errors (RxStatus 100) and disparity errors (RxStatus 111).
 

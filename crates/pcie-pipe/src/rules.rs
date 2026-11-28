@@ -210,7 +210,7 @@ impl Checker {
 
         // ---- the wait for PhyStatus after reset
         if let Some(t0) = self.await_reset {
-            let operating = m.tx_detect_rx || !m.tx_elec_idle || m.power_down != pd::P1 || m.rate != 0 || m.width != 0;
+            let operating = m.tx_detect_rx || !m.tx_elec_idle || m.power_down != pd::P1 || m.rate != 0;
             self.check("PIPE-RST-02", operating && p.phy_status, || "operation requested while PhyStatus is still asserted after Reset#".into());
             if !p.phy_status {
                 self.await_reset = None;

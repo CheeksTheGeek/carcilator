@@ -29,6 +29,10 @@ fn clean_gen1_x4() {
     clean(0, 4);
 }
 #[test]
+fn clean_gen1_x8() {
+    clean(0, 8);
+}
+#[test]
 fn clean_gen2_x4() {
     clean(1, 4);
 }

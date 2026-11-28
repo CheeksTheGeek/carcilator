@@ -243,6 +243,11 @@ impl Phy {
                 self.reset_state();
             }
             self.in_reset = true;
+            // Width (and the PCLK rate) strapped while Reset# is asserted is the initial configuration, not a request
+            if width_bytes(m0.width).is_some() {
+                self.width = m0.width;
+                self.seen_rate = (m0.rate, m0.width);
+            }
             self.reset_left = self.cfg.reset_cycles;
             self.phy_status = true;
         } else if self.in_reset {

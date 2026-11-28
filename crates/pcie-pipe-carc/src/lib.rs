@@ -243,10 +243,8 @@ impl Foreign for PipePhyCore {
         }
         io.set_output(self.out_violations, self.reported as u64 + self.x_reports);
         io.set_output(self.out_edges, self.edges);
-        if let Some(t) = self.stop_at {
-            if self.edges >= t {
-                io.finish();
-            }
+        if self.stop_at.is_some_and(|t| self.edges >= t) {
+            io.finish();
         }
     }
 }

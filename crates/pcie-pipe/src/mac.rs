@@ -3,7 +3,7 @@
 //! partner, for the PHY's and the checker's self-tests. It is a downstream port (root complex side): it assigns link number 0 and
 //! lane numbers, speed-changes when the partner asks, brings up the data link layer (flow-control initialisation, Ack) and sends
 //! memory requests. One symbol per data-path word (8-bit interface), PCLK 500 MHz: Table 3-1 rows "2.5 GT/s 500 MHz 8 bit 1 in 2"
-//! and "5.0 GT/s 500 MHz 8 bit". Scrambling lives here, as PIPE places it in the MAC (Rev 7.1 section 2.1).
+//! and "5.0 GT/s 500 MHz 8 bit". Scrambling lives here, as PIPE places it in the MAC (Rev 7.1 Figure 2-1 p.17).
 
 use crate::enc::k;
 use crate::mbus::{Dec, Msg};

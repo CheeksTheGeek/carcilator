@@ -19,7 +19,7 @@ to its end:
 
 | family | generations | layers (see section 3) |
 |---|---|---|
-| PCIe | Gen1 - Gen8, flit mode, CXL later | lane symbols / SerDes, PIPE, transaction (TLP AXI-stream, XDMA/QDMA-shaped, P-tile/R-tile-shaped) |
+| PCIe | Gen1 - Gen8, flit mode, CXL later | lane symbols / SerDes, PIPE (`crates/pcie-pipe`, `docs/design/pcie-pipe.md`: Gen1/Gen2 done, Gen3+ open), transaction (TLP AXI-stream, XDMA/QDMA-shaped, P-tile/R-tile-shaped) |
 | DDR | DDR, DDR2, DDR3, DDR4, DDR5, DDR6 | DRAM pins (device), DFI (PHY + DRAM), controller ports (AXI / MIG- and EMIF-shaped) |
 | LPDDR | LPDDR2 - LPDDR6 | as DDR |
 | GDDR | GDDR, GDDR2 ... GDDR7, GDDR7X/8 as published | as DDR |

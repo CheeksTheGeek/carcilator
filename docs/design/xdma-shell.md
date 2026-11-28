@@ -119,10 +119,29 @@ Translation", "AXI Bridge Operations" and the Bridge register map, Table 19). Po
 * D8 (`tools/xdma/run_guest.sh`): a QEMU guest loads the unmodified `xdma.ko`, `dma_to_device` / `dma_from_device` move a random file
   through the card memory (or the stream loopback) and `cmp` checks it.
 
+**X11. Other PG195 features.**
+* Performance monitor (0xC0 / 0xC4 / 0xC8 / 0xCC / 0xD0): per channel, Run arms, Clear zeroes, Auto stops at a Stop descriptor and clears when
+  Control Run is set; cycles count while armed and the engine is busy, data counts AXI beats moved (`xdma_perf`).
+* SGDMA common block (0x6000): descriptor halt (0x10 / 0x14 / 0x18) stops fetching for a channel; descriptor credit mode (0x20 / 0x24 /
+  0x28) with SGDMA 0x8C credits limits fetching to the credits written (whole `Nxt_adj + 1` blocks), credits clear on Run falling or credit
+  mode off; they accumulate before credit mode is enabled because libxdma writes them first (`enable_st_c2h_credit=1`).
+* 1..4 H2C and C2H channels at once: identifiers, interrupt bits (H2C first, then C2H), per-channel stream loopbacks (`xdma_multi`).
+* `non_inc_mode` (Control bit 25) on C2H memory mapped: FIXED read bursts of <= 16 beats at the bus-aligned source address.
+* `cfg_mgmt_*` (PG195 Table 34): passes to the core's configuration management port (DW address [9:0], debug access [18], [I]); the user
+  design `xdma_user_mgmt` drives it from the lite BAR.
+* Interrupt modes MSI / MSI-X / INTx for channel and user interrupts were already modelled (X6) and are exercised by the unmodified driver.
+
+**SR-IOV.** XDMA has no SR-IOV: PG195 lists "SR-IOV" under "Unsupported Features" of the DMA/Bridge subsystem (SR-IOV is QDMA /
+the MQDMA subsystem). Nothing is built for it; the Vivado property dump still contains `PF*_SRIOV_*` / `SRIOV_CAP_ENABLE = false` parameters
+because the same `xdma` v4.2 IP wrapper hosts the MQDMA flavours.
+
 ## Not modelled (documented gaps)
-SR-IOV/VFs (not in XDMA), the
-`cfg_mgmt` interface, power management, `non_inc_mode`, multiple user clock domains. Config-block registers beyond those in
-`xdma-pg195.md` read 0.
+SR-IOV / VFs (not in XDMA), power management, multiple user clock domains, the Root Port flavour of the bridge (received INTx / MSI,
+error FIFO, registers 0x148..0x15C read 0, no `interrupt_out_msi_vec*` pins), the bridge's configuration-header mirror beyond the ID and
+class words, PG194's ordering rules between AXI reads and PCIe writes (the bridge serves one transaction per direction at a time), more
+than the one `usr_irq` bit in bridge mode, Vivado port columns for bridge widths other than 128 (the data / strobe ports of the other widths are
+scaled from the 128-bit column), the performance monitor's "maxed" flags (a 42-bit counter never gets there), the credit-mode C2H stream
+semantics beyond fetch limiting (what the driver needs). Config-block registers beyond those in `xdma-pg195.md` read 0.
 
 ## Results (2026-11-27)
 * `tools/xdma/test.sh`: 12 Rust-level tests pass on the composed and on the fast path (`PCIE4_TEST_PATH=fast`).
@@ -131,3 +150,17 @@ SR-IOV/VFs (not in XDMA), the
 * `tools/xdma/run_guest.sh`: AMD's unmodified driver (commit `a918c5196a09`) under QEMU: mm128 (MSI), mm128_msix (MSI-X, `PCI-MSIX`
   vectors in `/proc/interrupts`), st128, 128 KB x 2, `interrupt_mode=2` (INTx), `poll_mode=1`, st 32 KB x 2: `GUEST: PASS`.
 * Bugs the driver found that the scripted programs did not: poll-mode write-back condition (section 7 of `xdma-pg195.md`).
+
+## Results (2026-11-28, gap-closing pass)
+* `tools/xdma/test.sh`: 28 Rust-level tests pass on the composed and on the fast path; new: descriptor bypass (MM 128 / 512, ST 64 / 256),
+  AXI Bridge (64 / 128 / 512 bit, jittered), 4 x 4 channels MM and ST, 2 x 3 MM, performance counters + descriptor halt + credits (128 / 512),
+  cfg_mgmt (64 / 256), `non_inc_mode` (64 / 512). A mutated translation in the bridge fails the bridge test (checked).
+* `tools/xdma/run_all.sh` (Carcilator, rtl/xdma_ref): mm128 {regs, mm, irq, perf, mgmt, noninc}, mm64 (the same), st128 {st, irq},
+  mm128_4ch + st128_4ch {multi}, mm128_dsc {dsc_mm}, st128_dsc {dsc_st}, bridge128 {bridge}: every run `PCIE4: PASS` and
+  `CHK-TL: PASS, 0 violations`.
+* D8, AMD's unmodified driver (commit `a918c5196a09`) in the QEMU guest, `GUEST: PASS` for: mm128 (auto = MSI), st128, mm128 16 KB x 2,
+  `interrupt_mode=2` (INTx, 3 INTx asserts), `poll_mode=1`, st128 with `enable_st_c2h_credit=1` (descriptor credits written before credit
+  mode, as libxdma does), mm128_4ch and st128_4ch (all four H2C then all four C2H channels at once, every file compared), mm128_msix
+  (MSI-X vectors in `/proc/interrupts`), plus the user interrupt through `/dev/xdma0_events_0` and the AXI4-Lite user BAR in every MM run.
+  The driver has no descriptor-bypass or bridge mode (it needs host-memory descriptors and the DMA BAR), so those two are checked only by
+  the host programs (Rust + Carcilator).

@@ -57,7 +57,7 @@ pub mod sw {
     pub const WBI_CHK: F = (34, 1);
     pub const WBI_INTVL_EN: F = (35, 1);
     pub const AT: F = (36, 1);
-    pub const FETCH_MAX: F = (37, 3);
+    pub const FETCH_MAX: F = (37, 4);
     pub const RNG_SZ: F = (44, 4);
     pub const DSC_SZ: F = (48, 2);
     pub const BYPASS: F = (50, 1);

@@ -471,7 +471,7 @@ fn fmap_limits_each_function_to_its_queues() {
     r.run();
     assert_eq!(&r.u.mem[0x800..0x840], &[0u8; 64][..]);
     assert!(r.d.log.iter().any(|l| l.contains("outside its FMAP range")));
-    assert_eq!(r.p().rd(0x264) & 2, 2, "TRQ error status: qid out of range");
+    assert_eq!(r.p().rd(0x264) >> 5 & 1, 1, "TRQ error status: qid_range");
     // the right access works
     {
         let mut v0 = Direct { d: &mut r.d, func: vf0 };
@@ -738,4 +738,24 @@ fn mm_engine_not_running_drops_descriptors() {
     h2c_pidx(&mut r.p(), Q_BASE_PF, 0, 1, false);
     r.run();
     assert!(r.d.log.iter().any(|l| l.contains("not running")));
+}
+
+#[test]
+fn int_cidx_of_a_foreign_ring_is_dropped() {
+    let mut c = c2h_st_rig(1, true, true, true); // ring 1 owned by PF0
+    let mut r = c.r;
+    let vf = r.d.cfg.vf_func(0, 0);
+    let _ = vf;
+    r.d.cfg.vfs = [1, 0, 0, 0];
+    send_c2h(&mut r, 4, pattern(8, 1), false, 1);
+    assert_eq!(r.d.intr[1].get(intr::INT_ST), 1);
+    let mut f1 = Direct { d: &mut r.d, func: 1 }; // PF1 is not the owner
+    int_cidx(&mut f1, Q_BASE_PF, 0, 1, 1);
+    assert_eq!(r.d.intr[1].get(intr::INT_ST), 1, "ISR state untouched");
+    assert!(r.d.log.iter().any(|l| l.contains("INTR-OWN")));
+    assert_eq!(r.d.mmio_read(0, 0x264) >> 5 & 1, 1);
+    // the owner may
+    let mut f0 = Direct { d: &mut r.d, func: 0 };
+    int_cidx(&mut f0, Q_BASE_PF, 0, 1, 1);
+    assert_eq!(r.d.intr[1].get(intr::INT_ST), 0);
 }

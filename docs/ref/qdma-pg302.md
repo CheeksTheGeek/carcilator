@@ -14,10 +14,7 @@ the CSV mailbox offsets 0x2400.. are the guide's 0x22400.. (the guide adds the 0
 
 * **Functions.** 4 PFs (PF0..PF3) and, with SR-IOV, up to 252 VFs in the Vivado IP (`PFn_SRIOV_CAP_INITIAL_VF` per PF, default 4; the
   properties `PFn_SRIOV_FIRST_VF_OFFSET` = 1, 4, 7, 10 and `PFn_SRIOV_VF_DEVICE_ID` = A03F, A13F, A23F, A33F in the Vivado dump;
-  PF device IDs 903F, 913F, 923F, 933F, vendor 10EE). Function numbers: PF0..3 = 0..3; VF numbers follow the PCIe routing-ID arithmetic
-  of the SR-IOV capability, `VF_RID = PF_RID + First_VF_Offset + (k-1)*VF_Stride` ([I]: the model uses a flat function number space
-  PF 0..3, VF = 4 + 4*(vf-1)... as in the mailbox function numbering; the driver gets the function id from the mailbox `hello` message
-  ([I], section 7).
+  PF device IDs 903F, 913F, 923F, 933F, vendor 10EE). Function numbers: PF0..3 = 0..3; the model numbers the VFs after them, PF0's first ([I]: PG302 gives the VF routing-ID arithmetic of the SR-IOV capability, not a flat QDMA function number; the Vivado dump of the SR-IOV variant sets `PFn_SRIOV_FIRST_VF_OFFSET` / `VF_DEVICE_ID` as above; the real numbering reaches the model as the CQ requester function).
 * **BARs** (Vivado dump, defaults): PF BAR0 = DMA register space (64-bit, 256 KB with the MSI-X table in it at 0x30000), BAR2 = AXI4-Lite master (4 KB),
   optional AXI bridge master BAR. VF: `pf0_sriov_bar0_type = DMA` (32 KB, VF DMA space), `sriov_bar2 = AXI_Lite_Master` (4 KB) (CSV `pfN_sriov_barX_*`).
 * **Queues.** Up to 2048 queues (`QDMA_GLBL2_CHANNEL_QDMA_CAP.multiq_max` = queues - 1, CSV 0x120; Vivado `num_queues` 512 default, max 2048).
@@ -47,7 +44,7 @@ All contexts are written/read through the indirect registers (section 4). Bit po
 word masks agree (checked for SW, CMPT, prefetch, HW, credit, interrupt and FMAP).
 
 **Software descriptor context** (sel 0 = C2H, 1 = H2C; 256 bits, Table 6 p. 33-34): `[15:0]` pidx, `[16]` irq_arm, `[24:17]` fnc_id, `[32]` qen, `[33]` fcrd_en
-(fetch credit; 1 for C2H ST), `[34]` wbi_chk, `[35]` wbi_intvl_en, `[36]` at, `[40:37]` fetch_max (driver: 3 bits `[39:37]`), `[47:44]` rng_sz, `[49:48]` dsc_sz (0 8B, 1 16B,
+(fetch credit; 1 for C2H ST), `[34]` wbi_chk, `[35]` wbi_intvl_en, `[36]` at, `[40:37]` fetch_max (max outstanding fetches; not modelled: descriptors per fetch come from `GLBL_DSC_CFG.Max_dsc_fetch`), `[47:44]` rng_sz, `[49:48]` dsc_sz (0 8B, 1 16B,
 2 32B, 3 64B), `[50]` bypass, `[51]` mm_chn (0), `[52]` wbk_en, `[53]` irq_en, `[56:54]` port_id, `[57]` irq_no_last, `[59:58]` err (bit 1 dma, bit 0 dsc),
 `[60]` err_wb_sent, `[61]` irq_req, `[62]` mrkr_dis, `[63]` is_mm, `[127:64]` dsc_base (4 KB aligned), `[138:128]` vec, `[139]` int_aggr.
 **Hardware descriptor context** (sel 2 C2H, 3 H2C; Table 7 p. 35): `[15:0]` cidx, `[31:16]` crd_use, `[40]` dsc_pnd, `[41]` idl_stp_b (set when enabled),
@@ -78,9 +75,11 @@ here while the CIDX register encodes 2 User_Count and 5 User_Timer_Count, Table 
 * **MM engines.** Two MM engines per direction (MM0 / MM1; Vivado dump `mm_chn` ...); a queue's `mm_chn` context bit is 0 (modelled: MM0). Descriptors reach an engine only while its `run` bit is set ("Any descriptor sent to an MM engine that is not running will be dropped", p. 41).
 * **Direct queue registers** (Table 85-89, p. 141-144): per queue q at `0x18000 + 16 q` (PF, absolute qid) or `0x3000 + 16 q` (VF, function-relative qid): `+0` INT_CIDX (`[23:16]` ring_idx, `[15:0]` sw_cidx), `+4` H2C_DSC_PIDX (`[16]` irq_arm, `[15:0]`),
   `+8` C2H_DSC_PIDX, `+0xC` CMPT_CIDX (`[28]` irq_en, `[27]` en_sts_desc, `[26:24]` trigger_mode: 0 disabled, 1 every, 2 user_count, 3 user, 4 user_timer, 5 user_timer_count, `[23:20]` timer index, `[19:16]` counter index, `[15:0]` cidx).
-  These update the context's pidx / irq_arm / cidx directly. An update to a queue outside the function's FMAP range is dropped and logged (`QDMA_GLBL_TRQ_ERR_STS` bit 1 qid range, p. 95/Table 35).
+  These update the context's pidx / irq_arm / cidx directly. An update to a queue outside the function's FMAP range is dropped and logged (`QDMA_GLBL_TRQ_ERR_STS` bit 5 `qid_range`, CSV; bit 1 is `vf_access_err`: a VF touching global registers or the function map).
 * **MSI-X.** PF: table at 0x30000 (16 B per vector, up to 2K), PBA 0x34000; VF: table at 0x4000, PBA 0x4800, 32 vectors (Table 102). Each function has 8 vectors in the user-interrupt interface (p. 138); vectors of the queue contexts index the function's own table range ([I]: the model indexes `function * 8 + vec`
   for the user interface and the context `vec` is the absolute table index for queue interrupts, which is what the driver programs).
+
+**Interrupt-ring ownership (INT_CIDX), rule INTR-OWN [I].** PG302 says nothing about who may write `QDMA_DMAP_SEL_INT_CIDX` for a ring. The model isolates: the write is accepted only if the ring context's `func` is the writer or the writer is that VF's parent PF; otherwise it is dropped, logged as `INTR-OWN` and `TRQ_ERR_STS.qid_range` is set (the closest documented bit).
 
 ## 5. Function map (FMAP) and QID-to-function
 

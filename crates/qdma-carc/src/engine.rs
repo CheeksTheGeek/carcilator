@@ -140,7 +140,7 @@ impl Qdma {
                 return progressed;
             }
         }
-        let max = 8u64 << s.get(sw::FETCH_MAX).min(4);
+        let max = 8u64 << (self.csr[0x250 / 4] >> 3 & 7); // GLBL_DSC_CFG.Max_dsc_fetch: descriptors per fetch request
         n = n.min(max).min(wrap - cidx);
         let dsz = DSC_BYTES[s.get(sw::DSC_SZ) as usize];
         let func = s.get(sw::FNC_ID) as u16;

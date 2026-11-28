@@ -207,6 +207,7 @@ impl Qdma {
         for i in 0..16 {
             self.csr[csr_idx(0x204) + i] = 511;
         }
+        self.csr[csr_idx(0x250)] = 6 << 3; // Max_dsc_fetch reset 6
     }
 
     pub fn func_count(&self) -> usize {
@@ -250,7 +251,7 @@ impl Qdma {
         let max = f.get(fmap::QID_MAX) as u32;
         let phys = if rel { if q < max { base + q } else { u32::MAX } } else if q >= base && q < base + max { q } else { u32::MAX };
         if phys >= u32::from(self.cfg.queues) {
-            self.csr[csr_idx(0x264)] |= 2; // GLBL_TRQ_ERR_STS bit 1: qid out of range
+            self.csr[csr_idx(0x264)] |= 1 << 5; // GLBL_TRQ_ERR_STS bit 5 qid_range (CSV)
             self.log.push(format!("qdma: function {func}: queue {q} outside its FMAP range (base {base}, max {max}): access dropped"));
             return None;
         }
@@ -504,9 +505,17 @@ impl Qdma {
     fn queue_write(&mut self, func: u16, off: u32, v: u32, rel: bool) {
         let (q, reg) = (off / 16, (off % 16) / 4);
         if reg == 0 {
-            // INT_CIDX is per interrupt ring, not per queue: the ring index is in the data; the queue slot only addresses the register
-            let _ = (func, q);
+            // INT_CIDX is per interrupt ring: the ring index is in the data. Rule INTR-OWN [I] (PG302 is silent): the ring's context `func`
+            // must be the writer, or the writer's parent PF; otherwise the write is dropped and logged as qid_range in TRQ_ERR_STS.
+            let _ = q;
             let ring = (v >> 16 & 0xff) as usize;
+            let owner = self.intr.get(ring).map_or(0, |c| c.get(intr::FUNC) as u16);
+            let ok = owner == func || self.cfg.vf_parent(owner).is_some_and(|(pf, _)| pf == func);
+            if !ok {
+                self.csr[csr_idx(0x264)] |= 1 << 5;
+                self.log.push(format!("qdma: INTR-OWN: function {func} wrote INT_CIDX of ring {ring} owned by function {owner}: dropped"));
+                return;
+            }
             self.int_cidx_update(ring, (v & 0xffff) as u16);
             return;
         }

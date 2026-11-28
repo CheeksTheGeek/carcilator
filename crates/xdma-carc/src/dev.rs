@@ -356,11 +356,9 @@ impl Xdma {
                     0x80 => c.r.desc_lo = v,
                     0x84 => c.r.desc_hi = v,
                     0x88 => c.r.adj = v,
-                    // PG195 Descriptor Credits (0x8C): writes add credits (only while credit mode is on for the channel)
-                    0x8c
-                        if c.credit_en => {
-                            c.r.credits = (c.r.credits + (v & 0x3ff)).min(0x3ff);
-                        }
+                    // PG195 Descriptor Credits (0x8C): writes add credits; they clear when Run falls or credit mode is disabled. libxdma
+                    // writes them before it enables credit mode, so they accumulate in either state ([I])
+                    0x8c => c.r.credits = (c.r.credits + (v & 0x3ff)).min(0x3ff),
                     _ => {}
                 }
                 return;

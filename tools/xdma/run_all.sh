@@ -3,7 +3,7 @@
 # xdma under Carcilator: build each configuration (shell + rtl/xdma_ref user design) and run the host programs on it, printing the
 # PCIE4 result lines and exiting non-zero unless every run passed.
 # Usage: tools/xdma/run_all.sh <scratch dir> [configs...]   (default: mm64 mm128 mm256 mm512 st64 st128 st256 st512)
-# A config name is tools/xdma/samples/xdma_<name>.json. Programs: mm* -> xdma_regs xdma_mm xdma_irq; st* -> xdma_st xdma_irq.
+# A config name is tools/xdma/samples/xdma_<name>.json. Programs: mm* -> xdma_regs xdma_mm xdma_irq xdma_perf; st* -> xdma_st xdma_irq; *_4ch -> xdma_multi; *_dsc -> xdma_dsc_mm / xdma_dsc_st; bridge* -> xdma_bridge.
 # Env: CPUS (default 1-2), PCIE4_PATH=fast|composed, EXTRA_RUN (more plusargs).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -16,7 +16,14 @@ for c in $CFGS; do
   if ! timeout 3000 "$HERE/tools/xdma/build.sh" "$HERE/tools/xdma/samples/xdma_$c.json" "$d" > "$d.build.log" 2>&1; then
     echo "[$c] BUILD FAILED (see $d.build.log)"; fail=1; continue
   fi
-  case $c in st*) progs="xdma_st xdma_irq" ;; *) progs="xdma_regs xdma_mm xdma_irq" ;; esac
+  case $c in
+    bridge*) progs="xdma_bridge" ;;
+    st*_dsc) progs="xdma_dsc_st" ;;
+    mm*_dsc) progs="xdma_dsc_mm" ;;
+    *_4ch) progs="xdma_multi" ;;
+    st*) progs="xdma_st xdma_irq" ;;
+    *) progs="xdma_regs xdma_mm xdma_irq xdma_perf" ;;
+  esac
   for p in $progs; do
     (cd "$d" && timeout 1800 taskset -c "${CPUS:-1-2}" ./obj/Vtb +PCIE4_HOST=$p +PCIE4_CHECK +PCIE4_PATH=${PCIE4_PATH:-composed} ${EXTRA_RUN:-} > run_$p.log 2>&1)
     rc=$?

@@ -101,6 +101,31 @@ fn bridge_512_jitter() {
     check_cfg(mk_bridge_cfg(512), "xdma_bridge", true, 60_000_000);
 }
 
+#[test]
+fn multi_channel_mm_4x4_jitter() {
+    check_cfg(mk_cfg(128, false, 4, 4, 1), "xdma_multi", true, 80_000_000);
+}
+
+#[test]
+fn multi_channel_mm_2x3_64() {
+    check_cfg(mk_cfg(64, false, 2, 3, 1), "xdma_multi", false, 80_000_000);
+}
+
+#[test]
+fn multi_channel_st_4x4_jitter() {
+    check_cfg(mk_cfg(128, true, 4, 4, 1), "xdma_multi", true, 80_000_000);
+}
+
+#[test]
+fn perf_halt_credits_128() {
+    check_cfg(mk_cfg(128, false, 1, 1, 1), "xdma_perf", false, 80_000_000);
+}
+
+#[test]
+fn perf_halt_credits_512_jitter() {
+    check_cfg(mk_cfg(512, false, 1, 1, 1), "xdma_perf", true, 80_000_000);
+}
+
 fn dsc(mut cfg: xdma_carc::cfg::XdmaCfg) -> xdma_carc::cfg::XdmaCfg {
     cfg.dsc_byp_h2c = 1;
     cfg.dsc_byp_c2h = 1;

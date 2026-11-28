@@ -10,6 +10,7 @@ pub mod cfg;
 pub mod dev;
 pub mod engine;
 pub mod io;
+pub mod misc_programs;
 pub mod mm;
 pub mod dsc_programs;
 pub mod programs;

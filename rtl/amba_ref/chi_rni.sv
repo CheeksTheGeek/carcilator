@@ -195,7 +195,7 @@ module chi_rni #(
         endcase
       end
       if (rxdatflitv) begin
-        n_pdat = n_pdat + 5'd1;
+        if (dat_opc != 7'd0) n_pdat = n_pdat + 5'd1;
         if (dat_opc == 7'd4) begin                                                         // CompData
           for (int w = 0; w < 4; w++) rbuf[(rxdatflit[68:67] >> 1) * 4 + w] <= rxdatflit[114 + 64*w +: 64];
           beats_got <= beats_got | (2'b01 << (rxdatflit[68:67] >> 1));

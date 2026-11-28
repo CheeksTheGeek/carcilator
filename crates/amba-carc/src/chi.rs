@@ -163,6 +163,8 @@ pub struct ChiFabricF {
     printed_e: usize,
     announced: bool,
     cyc: u64,
+    debug: bool,
+    last_dbg: String,
 }
 
 impl Foreign for ChiFabricF {
@@ -194,6 +196,8 @@ impl Foreign for ChiFabricF {
             printed_e: 0,
             announced: false,
             cyc: 0,
+            debug: init.test_plusarg("CHI_DEBUG"),
+            last_dbg: String::new(),
         }
     }
 
@@ -210,6 +214,24 @@ impl Foreign for ChiFabricF {
         let done_in = bit(io, self.rtl_done);
         let rtl_err = bit(io, self.rtl_err);
         self.fab.clock(rn, &rni, done_in);
+        if self.debug && rn {
+            let d = format!(
+                "rni: txreq={} rxack={} flits[{}{}{}] lcrd[{}{}] | fab: rxreq={} txack={} rx[{}{}] lcrd[{}{}{}] done_in={}",
+                rni.txlinkactivereq as u8, rni.rxlinkactiveack as u8, rni.tx[0].v as u8, rni.tx[1].v as u8, rni.tx[3].v as u8, rni.rx_lcrdv[1] as u8, rni.rx_lcrdv[3] as u8,
+                self.fab.out.rxlinkactivereq as u8, self.fab.out.txlinkactiveack as u8, self.fab.out.rx[1].v as u8, self.fab.out.rx[3].v as u8,
+                self.fab.out.tx_lcrdv[0] as u8, self.fab.out.tx_lcrdv[1] as u8, self.fab.out.tx_lcrdv[3] as u8, done_in as u8
+            );
+            if d != self.last_dbg && self.cyc < 400 {
+                io.print(&format!("CHI-DBG {} {d}\n", self.cyc));
+            }
+            self.last_dbg = d;
+        }
+        if self.debug && rn && self.cyc == 100_000 {
+            io.print(&format!("CHI-DBG {} | pins: rni txreq {} rxack {} credits tx-req/rsp/dat from fab {:?}; fab rxreq {} txack {}\n", self.fab.describe(), rni.txlinkactivereq as u8, rni.rxlinkactiveack as u8, self.fab.out.tx_lcrdv, self.fab.out.rxlinkactivereq as u8, self.fab.out.txlinkactiveack as u8));
+        }
+        if self.debug && rn && self.cyc % 20_000 == 0 {
+            io.print(&format!("CHI-DBG cycle {} rnf_ops {} rtl_ops {} rtl_done {} pin_flits {} phase_done {} stalled {:?}\n", self.cyc, self.fab.sys.stats.ops, rd(io, self.rtl_ops), done_in, self.fab.rni_flits, self.fab.done(), self.fab.stalled));
+        }
         if !rn {
             self.reset(io);
             return;

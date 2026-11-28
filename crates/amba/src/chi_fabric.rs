@@ -170,6 +170,11 @@ impl ChiFabric {
         self.finished
     }
 
+    /// A one-line state description (debugging aid).
+    pub fn describe(&self) -> String {
+        format!("phase {:?} up {} a_up {} drain {} quiet_for {} idle {} sys:\n{}", self.phase, self.up, self.a_up, self.drain, self.quiet_for, self.idle, self.sys.dump())
+    }
+
     /// Scoreboard errors plus checker violations.
     pub fn violations(&self) -> usize {
         self.sys.ck.violations.len() + self.sys.errors.len()

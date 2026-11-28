@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Unit + Rust-level end-to-end tests of crates/pcie4-carc (no simulator): generate its Cargo.toml, cargo test.
 # Usage: tools/pcie4/test.sh [cargo test args...]
-# Env: PCIE4_TEST_PATH=fast (set by this script for its second run), CARC_SRC (Carcilator source tree; its crates/carcilator-rt is linked), CARGO_TARGET_DIR, CPUS.
+# Env: JOBS (cargo -j, default 2), PCIE4_TEST_PATH=fast (set by this script for its second run), CARC_SRC (Carcilator source tree; its crates/carcilator-rt is linked), CARGO_TARGET_DIR, CPUS.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
@@ -16,5 +16,5 @@ python3 -I "$HERE/tools/pcie4/test_check_ports.py" "${PCIE4_TMPDIR:-${TMPDIR:-/m
 cd "$HERE/crates/pcie4-carc"
 # everything on the composed path (default), then the Rust-level tests again on the fast path (the differential harness
 # tests/diff_paths.rs runs both paths itself)
-taskset -c "$CPUS" cargo test -j2 --release "$@"
-PCIE4_TEST_PATH=fast taskset -c "$CPUS" cargo test -j2 --release --test pio_rust --test dma_rust --test irq_rust "$@"
+taskset -c "$CPUS" cargo test -j${JOBS:-2} --release "$@"
+PCIE4_TEST_PATH=fast taskset -c "$CPUS" cargo test -j${JOBS:-2} --release --test pio_rust --test dma_rust --test irq_rust "$@"

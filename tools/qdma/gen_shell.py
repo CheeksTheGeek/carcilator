@@ -95,7 +95,9 @@ def config(c):
         errs.append(f'axisten_freq {freq} MHz: half period {half_ps} ps is not a whole number of ps')
     queues = int(c.get('num_queues', 512))
     vfs = [int(c.get(f'pf{i}_sriov_cap_initial_vf', 4)) if sriov else 0 for i in range(4)]
-    npf = int(c.get('num_pfs', 4))
+    npf = int(c.get('num_pfs', 1))
+    if not 1 <= npf <= 4:
+        errs.append(f'num_pfs {npf}')
     # PG302 default BARs of PF0: BAR0 = DMA registers (64-bit, 256 KB with the MSI-X table at 0x30000), BAR2 = AXI4-Lite master (4 KB)
     p = {
         'AXI_WIDTH': bits, 'CQ_ALIGN_ADDR': 0, 'RQ_ALIGN_ADDR': 0, 'STRADDLE': 0, 'LINK_WIDTH': lw, 'LINK_GEN': gen,
@@ -104,13 +106,18 @@ def config(c):
         'SUBSYS_VENDOR_ID': hexv(c.get('pf0_subsystem_vendor_id'), 0x10ee), 'SUBSYS_ID': hexv(c.get('pf0_subsystem_id'), 0x0007),
         'CLASS_CODE': hexv(c.get('pf0_class_code'), 0x058000), 'REVISION_ID': hexv(c.get('pf0_revision_id'), 0),
         'MSI_ENABLE': 0, 'MSIX_ENABLE': 1, 'INTX_PIN': 1, 'MAX_PAYLOAD_CAP': 3, 'EXT_TAG': 1,
-        'NUM_QUEUES': queues, 'QDMA_ST': int(st), 'QDMA_MM': int(mm), 'DSC_BYP': int(byp), 'SRIOV': int(sriov), 'NUM_PFS': npf,
+        'NUM_QUEUES': queues, 'QDMA_ST': int(st), 'QDMA_MM': int(mm), 'DSC_BYP': int(byp), 'SRIOV': int(sriov),
         'DMA_BAR': 0, 'LITE_BAR': 2,
         'BAR0_SIZE': 0x40000, 'BAR0_FLAGS': 1, 'BAR1_SIZE': 0, 'BAR1_FLAGS': 0, 'BAR2_SIZE': 0x1000, 'BAR2_FLAGS': 0,
         'BAR3_SIZE': 0, 'BAR3_FLAGS': 0, 'BAR4_SIZE': 0, 'BAR4_FLAGS': 0, 'BAR5_SIZE': 0, 'BAR5_FLAGS': 0,
     }
-    for i in range(4):
-        p[f'VFS_{i}'] = vfs[i]
+    if npf > 1 or sriov:
+        # multi-function core: PFs with ARI, SR-IOV VFs (PG302: VF BAR0 = 32 KB DMA registers incl. the MSI-X table, BAR2 = 4 KB AXI4-Lite)
+        p['FUNCS'] = npf
+        for i in range(4):
+            p[f'VF_COUNT_{i}'] = vfs[i] if i < npf else 0
+        p.update({'VF_DEVICE_ID': hexv(c.get('pf0_sriov_vf_device_id'), 0xa03f), 'VF_BAR0_SIZE': 0x8000, 'VF_BAR0_FLAGS': 1, 'VF_BAR2_SIZE': 0x1000,
+                  'VF_MSIX_TABLE_SIZE': 32, 'VF_MSIX_TABLE_OFFSET': 0x4000, 'VF_MSIX_PBA_OFFSET': 0x4800})
     if not 1 <= queues <= 2048:
         errs.append(f'num_queues {queues}')
     return dict(name=str(name), bits=bits, mm=mm, st=st, sriov=sriov, byp=byp, lw=lw, half=int(round(half_ps)), freq=freq, gen=gen, p=p, queues=queues), errs

@@ -14,12 +14,8 @@ pub mod param {
     pub const MM: &str = "QDMA_MM";
     /// 1 = descriptor bypass interface (`dsc_byp_mode`).
     pub const DSC_BYP: &str = "DSC_BYP";
-    /// Number of PFs (1..=4) and VFs per PF (`PFn_SRIOV_CAP_INITIAL_VF`): `VFS_0` .. `VFS_3`. SR-IOV adds the `usr_flr_*` ports.
-    pub const PFS: &str = "NUM_PFS";
+    /// SR-IOV (adds the `usr_flr_*` ports). The PFs and VFs are the core's `FUNCS` and `VF_COUNT_<p>`.
     pub const SRIOV: &str = "SRIOV";
-    pub fn vfs(pf: usize) -> String {
-        format!("VFS_{pf}")
-    }
     /// BAR index of the DMA register BAR and the AXI4-Lite master BAR (PG302: BAR0 64-bit 256 KB, BAR2 4 KB), 255 = absent.
     pub const DMA_BAR: &str = "DMA_BAR";
     pub const LITE_BAR: &str = "LITE_BAR";
@@ -48,12 +44,15 @@ impl ShellCfg {
         q.queues = g(param::QUEUES, 512) as u16;
         q.st = g(param::ST, 1) != 0;
         q.mm = g(param::MM, 1) != 0;
-        q.pfs = g(param::PFS, 4) as u8;
-        let sriov = g(param::SRIOV, 0) != 0;
-        if sriov {
-            for pf in 0..crate::dev::PF_MAX {
-                q.vfs[pf] = g(&param::vfs(pf), 4) as u16;
+        // the function layout is the core's (FUNCS physical functions, VF_COUNT_<p> VFs each): the engines follow it
+        let mut sriov = g(param::SRIOV, 0) != 0;
+        match &core.multi {
+            Some(m) => {
+                q.pfs = m.pfs;
+                q.vfs = m.vfs;
+                sriov |= m.total_vfs() != 0;
             }
+            None => q.pfs = 1,
         }
         let bar = |n: &str, d: i64| {
             let v = g(n, d);

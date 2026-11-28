@@ -27,13 +27,17 @@ pub struct Requester {
     pk: RqPacker,
     /// RQ beats in order; the front is what is presented (or next to be).
     pub tx: VecDeque<Beat>,
-    rd_q: VecDeque<(u64, u64, usize)>,
+    rd_q: VecDeque<(u64, u8, u64, usize)>,
     pend: HashMap<u8, Pend>,
     done: HashMap<u64, RdResult>,
     next_handle: u64,
     free: Vec<u8>,
     pub mps: usize,
     pub mrrs: usize,
+    /// Multi-function core: every request carries its function's routing ID (`bus`, ARI function number) explicitly (RQ descriptor
+    /// Requester ID Enable); a single-function core leaves the ID to the core.
+    pub explicit_id: bool,
+    pub bus: u8,
     pub reads: u64,
     pub writes: u64,
 }
@@ -59,6 +63,8 @@ impl Requester {
             free: (0..TAGS).rev().collect(),
             mps: 128,
             mrrs: 128,
+            explicit_id: false,
+            bus: 0,
             reads: 0,
             writes: 0,
         }
@@ -85,11 +91,11 @@ impl Requester {
 
     /// Queue a read of `len` bytes at DW-aligned `addr` (`len` a multiple of 4, inside one 4 KB page, <= MRRS: use
     /// [`Self::plan_read`]); the data comes back whole, completions reassembled.
-    pub fn read(&mut self, addr: u64, len: usize) -> u64 {
+    pub fn read(&mut self, func: u8, addr: u64, len: usize) -> u64 {
         assert!(addr & 3 == 0 && len.is_multiple_of(4) && len > 0, "requester read: DW-aligned whole DWs only");
         let h = self.next_handle;
         self.next_handle += 1;
-        self.rd_q.push_back((h, addr, len));
+        self.rd_q.push_back((h, func, addr, len));
         h
     }
 
@@ -118,12 +124,12 @@ impl Requester {
     }
 
     /// Queue a posted write of `data` at `addr` (split at MPS and 4 KB pages).
-    pub fn write(&mut self, addr: u64, data: &[u8]) {
+    pub fn write(&mut self, func: u8, addr: u64, data: &[u8]) {
         let mut a = addr;
         let mut rest = data;
         while !rest.is_empty() {
             let n = self.max_write(a).min(rest.len());
-            self.write_tlp(a, &rest[..n]);
+            self.write_tlp(func, a, &rest[..n]);
             a += n as u64;
             rest = &rest[n..];
         }
@@ -136,26 +142,37 @@ impl Requester {
         if fmt64 { vec![dw0, dw1, (addr >> 32) as u32, addr as u32 & !3] } else { vec![dw0, dw1, addr as u32 & !3] }
     }
 
-    fn write_tlp(&mut self, addr: u64, data: &[u8]) {
+    fn write_tlp(&mut self, func: u8, addr: u64, data: &[u8]) {
         let (ndw, fbe, lbe) = byte_enables(addr, data.len());
         let mut bytes = vec![0u8; ndw * 4];
         bytes[(addr & 3) as usize..(addr & 3) as usize + data.len()].copy_from_slice(data);
         let payload: Vec<u32> = bytes.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         let h = self.hdr(addr >> 32 != 0, true, ndw, 0, fbe, lbe, addr);
-        let desc = rq_descriptor_from_tlp(&h, false, false).expect("MWr descriptor");
+        let mut desc = rq_descriptor_from_tlp(&h, false, false).expect("MWr descriptor");
+        self.stamp_id(&mut desc, func);
         let beats = self.pk.pack(&RqItem { desc, payload, first_be: fbe, last_be: lbe, ..Default::default() }).expect("MWr beats");
         self.tx.extend(beats);
         self.writes += 1;
     }
 
+    /// The requester's routing ID in the RQ descriptor (PG213): bus in `desc[2]` bits 31:24, function in bits 23:16, with Requester ID
+    /// Enable in `desc[3]` bit 24.
+    fn stamp_id(&self, desc: &mut [u32; 4], func: u8) {
+        if self.explicit_id {
+            desc[2] = desc[2] & 0x0000_ffff | u32::from(func) << 16 | u32::from(self.bus) << 24;
+            desc[3] |= 1 << 24;
+        }
+    }
+
     /// Turn queued reads into MRd TLPs while tags and queue room allow.
     pub fn pump(&mut self) {
         while self.tx_room() && !self.free.is_empty() {
-            let Some((h, addr, len)) = self.rd_q.pop_front() else { break };
+            let Some((h, func, addr, len)) = self.rd_q.pop_front() else { break };
             let tag = self.free.pop().expect("a free tag");
             let (ndw, fbe, lbe) = byte_enables(addr, len);
             let hd = self.hdr(addr >> 32 != 0, false, ndw, tag, fbe, lbe, addr);
-            let desc = rq_descriptor_from_tlp(&hd, false, false).expect("MRd descriptor");
+            let mut desc = rq_descriptor_from_tlp(&hd, false, false).expect("MRd descriptor");
+            self.stamp_id(&mut desc, func);
             let beats = self.pk.pack(&RqItem { desc, payload: vec![], first_be: fbe, last_be: lbe, ..Default::default() }).expect("MRd beats");
             self.tx.extend(beats);
             self.pend.insert(tag, Pend { handle: h, len, buf: Vec::new(), err: false });

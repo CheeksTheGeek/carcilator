@@ -27,7 +27,7 @@ fn stream(b: Option<&Beat>, words: usize, uw: usize) -> StreamIn {
 enum Origin {
     None,
     /// A BAR read: completions for these DWs.
-    Read { rid: u16, tag: u8, tc: u8, attr: u8, addr: u64, dc: usize, fbe: u8, lbe: u8 },
+    Read { rid: u16, tag: u8, tc: u8, attr: u8, addr: u64, dc: usize, fbe: u8, lbe: u8, func: u8 },
     /// A C2H packet: its status is on `axis_c2h_status`, and the stream may continue.
     C2hPkt,
 }
@@ -58,6 +58,7 @@ struct LiteJob {
     dc: usize,
     fbe: u8,
     lbe: u8,
+    func: u8,
 }
 
 pub struct QdmaDev {
@@ -98,12 +99,14 @@ pub struct QdmaDev {
     c2h_ctrl: Option<C2hBeat>,
     c2h_busy: bool,
     // interrupts toward the core
-    msix_out: VecDeque<(u64, u32)>,
+    msix_out: VecDeque<(u8, u64, u32)>,
     pulse_gap: bool,
     intx: bool,
     flr_done: bool,
     flr_in: bool,
-    fnc: (bool, bool, bool),
+    fnc: Vec<(bool, bool, bool)>,
+    fn_flr_done: u64,
+    bus: u8,
     timers: bool,
     tick_acc: u32,
     // rdy outputs of the previous cycle (handshakes are taken at the edge)
@@ -165,7 +168,9 @@ impl QdmaDev {
             intx: false,
             flr_done: false,
             flr_in: false,
-            fnc: (false, false, false),
+            fnc: Vec::new(),
+            fn_flr_done: 0,
+            bus: 0,
             timers: false,
             tick_acc: 0,
             prev_byp_rdy: [false; 4],
@@ -211,6 +216,7 @@ impl QdmaDev {
         let Some(it) = self.cq_q.front() else { return };
         let d = it.desc;
         let (dc, rt, rid) = ((d[2] & 0x7ff) as usize, (d[2] >> 11) & 0xf, (d[2] >> 16) as u16);
+        let func = (d[3] >> 8 & 0xff) as u8;
         let (tag, bar, ap) = ((d[3] & 0xff) as u8, ((d[3] >> 16) & 7) as usize, (d[3] >> 19) & 0x3f);
         let tc = ((d[3] >> 25) & 7) as u8;
         let attr = ((d[3] >> 28) & 7) as u8;
@@ -226,13 +232,13 @@ impl QdmaDev {
         if bar == self.cfg.dma_bar {
             if is_write {
                 let ops = (0..dc).filter_map(|k| (Self::be_of(&it, k, dc) != 0).then(|| (off as u32 + 4 * k as u32, Some((it.payload[k], Self::be_of(&it, k, dc)))))).collect();
-                self.cmdq.push_back((Cmd::Mmio { func: 0, ops }, Origin::None));
+                self.cmdq.push_back((Cmd::Mmio { func: u16::from(func), ops }, Origin::None));
             } else {
                 let ops = (0..dc).map(|k| (off as u32 + 4 * k as u32, None)).collect();
-                self.cmdq.push_back((Cmd::Mmio { func: 0, ops }, Origin::Read { rid, tag, tc, attr, addr: off, dc, fbe: it.first_be, lbe: it.last_be }));
+                self.cmdq.push_back((Cmd::Mmio { func: u16::from(func), ops }, Origin::Read { rid, tag, tc, attr, addr: off, dc, fbe: it.first_be, lbe: it.last_be, func }));
             }
         } else if Some(bar) == self.cfg.lite_bar {
-            let mut job = LiteJob { write: is_write, expect: 0, results: Vec::new(), rid, tag, tc, attr, addr: off, dc, fbe: it.first_be, lbe: it.last_be };
+            let mut job = LiteJob { write: is_write, expect: 0, results: Vec::new(), rid, tag, tc, attr, addr: off, dc, fbe: it.first_be, lbe: it.last_be, func };
             for k in 0..dc {
                 let be = Self::be_of(&it, k, dc);
                 if is_write && be == 0 {
@@ -251,7 +257,7 @@ impl QdmaDev {
     // ------------------------------------------------------------------ CC: completions
 
     #[allow(clippy::too_many_arguments)]
-    fn complete(&mut self, rid: u16, tag: u8, tc: u8, attr: u8, addr: u64, dc: usize, fbe: u8, lbe: u8, data: Vec<u32>, status: u8) {
+    fn complete(&mut self, rid: u16, tag: u8, tc: u8, attr: u8, addr: u64, dc: usize, fbe: u8, lbe: u8, data: Vec<u32>, status: u8, func: u8) {
         let lead = if fbe == 0 { 0 } else { fbe.trailing_zeros() as usize };
         let pad = if dc == 1 || lbe == 0 { 0 } else { (lbe.leading_zeros() - 4) as usize };
         let total = if dc == 1 {
@@ -273,7 +279,13 @@ impl QdmaDev {
                 nbytes -= pad;
             }
             let la = if k == 0 { (a & 0x7c) as u8 | lead as u8 } else { (a & 0x7c) as u8 };
-            let desc = CcDesc { lower_addr: la, byte_count: remaining as u16, dword_count: room as u16, status, requester_id: rid, tag, tc, attr, ..Default::default() };
+            let mut desc = CcDesc { lower_addr: la, byte_count: remaining as u16, dword_count: room as u16, status, requester_id: rid, tag, tc, attr, ..Default::default() };
+            if self.cfg.core.multi.is_some() {
+                // the completer is the function the request targeted
+                desc.completer_id_enable = true;
+                desc.completer_bus = self.bus;
+                desc.target_function = func;
+            }
             let payload = if status == 0 { data[k..k + room].to_vec() } else { vec![] };
             let desc = if status != 0 { CcDesc { dword_count: 0, ..desc } } else { desc };
             let beats = self.ccp.pack(&CcItem { desc: desc.pack(), payload, discontinue: false }).expect("CC beats");
@@ -357,12 +369,12 @@ impl QdmaDev {
     fn handle_up(&mut self, mut up: Up) {
         loop {
             match up {
-                Up::HostWrite { addr, data, .. } => {
-                    self.req.write(addr, &data);
+                Up::HostWrite { func, addr, data } => {
+                    self.req.write(func as u8, addr, &data);
                     up = self.task.next();
                 }
-                Up::Msix { addr, data, .. } => {
-                    self.msix_out.push_back((addr, data));
+                Up::Msix { func, addr, data } => {
+                    self.msix_out.push_back((func as u8, addr, data));
                     up = self.task.next();
                 }
                 Up::Intx { level, .. } => {
@@ -373,12 +385,12 @@ impl QdmaDev {
                     self.push_h2c(p);
                     up = self.task.next();
                 }
-                Up::HostRead { addr, len, .. } => {
+                Up::HostRead { func, addr, len } => {
                     let mut chunks = Vec::new();
                     let (mut a, mut left) = (addr, len as u64);
                     while left > 0 {
                         let (start, span, skip, take) = self.req.plan_read(a, left);
-                        chunks.push((self.req.read(start, span), skip, take));
+                        chunks.push((self.req.read(func as u8, start, span), skip, take));
                         a += take as u64;
                         left -= take as u64;
                     }
@@ -458,7 +470,7 @@ impl QdmaDev {
         }
         match cur.origin {
             Origin::None => {}
-            Origin::Read { rid, tag, tc, attr, addr, dc, fbe, lbe } => self.complete(rid, tag, tc, attr, addr, dc, fbe, lbe, r.reads, 0),
+            Origin::Read { rid, tag, tc, attr, addr, dc, fbe, lbe, func } => self.complete(rid, tag, tc, attr, addr, dc, fbe, lbe, r.reads, 0, func),
             Origin::C2hPkt => self.c2h_busy = false,
         }
     }

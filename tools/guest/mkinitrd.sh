@@ -35,7 +35,7 @@ if [ -f "$QB/qdma-pf.ko" ]; then
   [ -f "$QB/qdma-vf.ko" ] && cp "$QB/qdma-vf.ko" "$R/lib/modules/"
   for t in dma-ctl dma-to-device dma-from-device; do cp "$QB/$t" "$R/bin/"; done
   cp "$HERE/qdma_guest.sh" "$R/bin/qdma_guest.sh"; chmod +x "$R/bin/qdma_guest.sh"
-  for a in head tail wc grep cmp dd cat printf; do ln -sf busybox "$R/bin/$a"; done
+  for a in head tail wc grep cmp dd cat printf rm; do ln -sf busybox "$R/bin/$a"; done
 fi
 cat > "$R/init" <<'EOF'
 #!/bin/sh

@@ -9,9 +9,11 @@
 # Usage: tools/qdma/run_guest.sh [mode...]   mode = mm, st or both (default: both), run on the config mm_st512.
 # Env: S (scratch, default /mnt/bulk/carc-scratch-models/qdmi/d8), CPUS (default 1: the simulation AND QEMU), SIZE (bytes per transfer,
 #      default 4096), COUNT (default 1), QEMU_TIMEOUT (default 3600), SIM_TIMEOUT (default 3500), GUEST_ARGS (qdma-pf.ko module
-#      parameters, e.g. mode=1), SIM_ARGS (extra plusargs), REBUILD=1, CFG (config name, default mm_st512).
+#      parameters, e.g. mode=1), SIM_ARGS (extra plusargs), REBUILD=1, CFG (config name, default mm_st512), QEMU_EXTRA (default "-cpu max":
+#      the driver times with RDTSCP, which the default qemu64 TCG CPU does not have: #UD in its interrupt handler).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
+export QEMU_EXTRA=${QEMU_EXTRA:--cpu max}
 S=${S:-/mnt/bulk/carc-scratch-models/qdmi/d8}
 CPUS=${CPUS:-1}
 MODES=${*:-both}

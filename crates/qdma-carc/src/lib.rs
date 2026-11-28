@@ -16,6 +16,7 @@ pub mod env;
 pub mod foreign;
 pub mod ports;
 pub mod programs;
+pub mod programs_sriov;
 pub mod req;
 pub mod shell;
 pub mod task;

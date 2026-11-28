@@ -4,7 +4,7 @@
 //! assertions, AXI4-Stream loopback with completions, and with `byp` the descriptor-bypass echo).
 
 use pcie4_axis::Width;
-use pcie4_carc::cfg::{BarCfg, CoreCfg};
+use pcie4_carc::cfg::{BarCfg, CoreCfg, MultiCfg};
 use pcie4_carc::core::{Core, Path};
 use qdma_carc::axi::{Ar, Aw, MmIn};
 use qdma_carc::cfg::ShellCfg;
@@ -250,9 +250,27 @@ fn path_under_test() -> Path {
     }
 }
 
+/// Two PFs, two VFs of PF0 (ARI function numbers 2 and 3), VF BAR0 32 KB (64-bit), BAR2 4 KB.
+fn mk_cfg_multi(bits: usize) -> ShellCfg {
+    let mut c = mk_cfg(bits, false);
+    let mut vf_bars = [BarCfg::default(); 6];
+    vf_bars[0] = BarCfg { size: 0x8000, is64: true, ..Default::default() };
+    vf_bars[2] = BarCfg { size: 0x1000, ..Default::default() };
+    c.core.multi = Some(MultiCfg { pfs: 2, vfs: [2, 0, 0, 0], vf_device_id: 0xa03f, vf_bars, vf_msix_table_size: 32, vf_msix_table_off: 0x4000, vf_msix_pba_off: 0x4800 });
+    c.q.pfs = 2;
+    c.q.vfs = [2, 0, 0, 0];
+    c.sriov = true;
+    c.normalise();
+    c
+}
+
 fn run(program: &str, bits: usize, jitter: bool, byp: bool, max_cycles: u64) -> Vec<String> {
+    run_cfg(mk_cfg(bits, byp), program, jitter, max_cycles)
+}
+
+fn run_cfg(cfg: ShellCfg, program: &str, jitter: bool, max_cycles: u64) -> Vec<String> {
+    let (bits, byp) = (cfg.beat_bytes() * 8, cfg.dsc_byp);
     qdma_carc::programs::register_all();
-    let cfg = mk_cfg(bits, byp);
     let core = Core::new_path(cfg.core.clone(), program, path_under_test()).expect("core");
     let beat = cfg.beat_bytes();
     let mut dev = QdmaDev::new(cfg, core).expect("qdma");
@@ -314,4 +332,14 @@ fn st_aggregated_interrupts() {
 #[test]
 fn descriptor_bypass() {
     run("qdma_byp", 512, true, true, 40_000_000);
+}
+
+#[test]
+fn sriov_two_pfs_and_vfs() {
+    run_cfg(mk_cfg_multi(512), "qdma_sriov", false, 80_000_000);
+}
+
+#[test]
+fn sriov_jitter_128() {
+    run_cfg(mk_cfg_multi(128), "qdma_sriov", true, 80_000_000);
 }

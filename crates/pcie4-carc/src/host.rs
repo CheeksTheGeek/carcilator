@@ -40,6 +40,8 @@ pub struct HostMail {
     /// The endpoint's function-level reset is in progress; `flr_count` counts the completed ones (set by the core).
     pub flr_active: bool,
     pub flr_count: u64,
+    /// Functions other than 0 of a multi-function core: configuration accesses to them are served here, not as TLPs.
+    pub multi: Option<Rc<RefCell<crate::multifn::MultiFn>>>,
     /// The vfio-user bridge of the `vfio_user` program (created with the core so the socket is bound at time 0).
     pub vfio: Option<Rc<RefCell<crate::vfio::Bridge>>>,
     /// The engine symbol clock the core is at (shared with the core).
@@ -187,6 +189,13 @@ pub struct Enumerated {
     pub msi_vectors: u32,
 }
 
+/// One enabled SR-IOV virtual function as [`Host::sriov_enable`] leaves it: its function number and the address and size of its BARs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VfInfo {
+    pub func: u8,
+    pub bars: [(u64, u64); 6],
+}
+
 /// The root complex as a host program sees it.
 pub struct Host {
     /// The root complex's engine (composed path); `None` on the fast path.
@@ -223,6 +232,10 @@ pub struct Host {
     pub backend: Option<Rc<RefCell<dyn HostBackend>>>,
     /// `enumerate`/`restore` also program the endpoint's MSI-X table (the vfio-user bridge: the host kernel's job).
     pub msix_table: bool,
+    /// The function configuration accesses address (0 = the endpoint engine's, over the link; 1.. = [`crate::multifn::MultiFn`]).
+    pub cfg_fn: u8,
+    /// Next free addresses of the enumeration: 32-bit memory, 64-bit memory, I/O (shared by every function enumerated).
+    alloc: (u64, u64, u64),
 }
 
 fn dw0(fmt: u32, ty: u32, len_dw: usize) -> u32 {
@@ -686,6 +699,16 @@ impl Host {
     // ------------------------------------------------------------------ configuration
 
     async fn cfg_access(&mut self, reg: u32, write: Option<(u32, u8)>) -> Result<u32, String> {
+        if self.cfg_fn != 0 {
+            // a function the endpoint engine does not serve: no TLP, the core model answers (crate::multifn)
+            let m = self.mail.borrow().multi.clone().ok_or_else(|| format!("configuration access to function {}: the core has one function", self.cfg_fn))?;
+            let f = usize::from(self.cfg_fn);
+            let what = format!("configuration {} of function {f} at {reg:#x}", if write.is_some() { "write" } else { "read" });
+            return match write {
+                Some((v, be)) => m.borrow_mut().cfg_write(f, reg & 0xffc, v, be).then_some(0).ok_or(format!("{what}: Unsupported Request (no such function)")),
+                None => m.borrow_mut().cfg_read(f, reg & 0xffc).ok_or(format!("{what}: Unsupported Request (no such function)")),
+            };
+        }
         let tag = self.alloc_tag();
         self.cfg_cpl.insert(tag, None);
         let (fmt, be, payload) = match write {
@@ -717,6 +740,13 @@ impl Host {
     /// Type-0 configuration reads of the DWs at `regs`, up to 16 requests outstanding (the endpoint's engine services them
     /// itself and answers by tag).
     pub async fn cfg_read_many(&mut self, regs: &[u32]) -> Result<Vec<u32>, String> {
+        if self.cfg_fn != 0 {
+            let mut out = Vec::with_capacity(regs.len());
+            for &r in regs {
+                out.push(self.cfg_read(r).await?);
+            }
+            return Ok(out);
+        }
         let mut out = Vec::with_capacity(regs.len());
         for chunk in regs.chunks(16) {
             let mut tags = Vec::with_capacity(chunk.len());
@@ -763,6 +793,110 @@ impl Host {
     /// capped at the max payload so one completion per read is legal), the MSI address/data with every capable vector
     /// enabled, then memory space, I/O space (if any I/O BAR) and bus master.
     pub async fn enumerate(&mut self) -> Result<Enumerated, String> {
+        self.cfg_fn = 0;
+        self.enumerate_inner().await
+    }
+
+    /// [`Self::enumerate`] for function `f` of a multi-function core (PF 1..): the same sequence on that function's configuration
+    /// space, BARs allocated after the ones enumerated before; the `en` of function 0 is left as it was.
+    pub async fn enumerate_fn(&mut self, f: u8) -> Result<Enumerated, String> {
+        if f == 0 {
+            return self.enumerate().await;
+        }
+        let saved = self.en.clone();
+        self.cfg_fn = f;
+        let r = self.enumerate_inner().await;
+        self.cfg_fn = 0;
+        self.en = saved;
+        r
+    }
+
+    /// Enable `n` VFs of PF `pf` (a multi-function core with SR-IOV): size and place the VF BARs after the addresses handed out so
+    /// far, write NumVFs, VF Enable and VF Memory Space Enable, then enable bus mastering and MSI-X in each VF. Returns the VFs.
+    pub async fn sriov_enable(&mut self, pf: u8, n: u16) -> Result<Vec<VfInfo>, String> {
+        let multi = self.mail.borrow().multi.clone().ok_or("sriov_enable: the core has one function")?;
+        let mc = multi.borrow().multi().clone();
+        let saved = self.cfg_fn;
+        self.cfg_fn = pf;
+        let r = self.sriov_enable_inner(pf, n, &mc).await;
+        self.cfg_fn = saved;
+        r
+    }
+
+    async fn sriov_enable_inner(&mut self, pf: u8, n: u16, mc: &crate::cfg::MultiCfg) -> Result<Vec<VfInfo>, String> {
+        let (mut off, mut sr, mut guard) = (0x100u32, None, 0);
+        while off != 0 && guard < 16 {
+            let h = self.cfg_read(off).await?;
+            if h & 0xffff == 0x0010 {
+                sr = Some(off);
+                break;
+            }
+            off = (h >> 20) & 0xffc;
+            guard += 1;
+        }
+        let sr = sr.ok_or_else(|| format!("PF{pf} has no SR-IOV capability"))?;
+        let total = u64::from(self.cfg_read(sr + 0x0c).await? >> 16);
+        if u64::from(n) > total {
+            return Err(format!("PF{pf}: {n} VFs asked, TotalVFs is {total}"));
+        }
+        let (mut m32, mut m64, io) = self.alloc;
+        let mut bars = [(0u64, 0u64); 6];
+        let mut i = 0usize;
+        while i < 6 {
+            let reg = sr + 0x24 + 4 * i as u32;
+            let orig = self.cfg_read(reg).await?;
+            self.cfg_write(reg, 0xffff_ffff, 0xf).await?;
+            let v = self.cfg_read(reg).await?;
+            if v == 0 {
+                i += 1;
+                continue;
+            }
+            if (orig >> 1) & 3 == 2 {
+                self.cfg_write(reg + 4, 0xffff_ffff, 0xf).await?;
+                let hi = self.cfg_read(reg + 4).await?;
+                let size = (!((u64::from(hi) << 32) | u64::from(v & !0xf))).wrapping_add(1);
+                let region = (size * total).next_power_of_two();
+                let base = m64.div_ceil(region) * region;
+                m64 = base + region;
+                self.cfg_write(reg, base as u32 | (orig & 0xf), 0xf).await?;
+                self.cfg_write(reg + 4, (base >> 32) as u32, 0xf).await?;
+                bars[i] = (base, size);
+                i += 2;
+            } else {
+                let size = u64::from(!(v & !0xf)).wrapping_add(1) & 0xffff_ffff;
+                let region = (size * total).next_power_of_two();
+                let base = m32.div_ceil(region) * region;
+                m32 = base + region;
+                self.cfg_write(reg, base as u32 | (orig & 0xf), 0xf).await?;
+                bars[i] = (base, size);
+                i += 1;
+            }
+        }
+        self.alloc = (m32, m64, io);
+        self.cfg_write(sr + 0x10, u32::from(n), 0x3).await?;
+        self.cfg_write(sr + 0x20, 1, 0xf).await?;
+        self.cfg_write(sr + 0x08, 1 | 1 << 3, 0x3).await?; // VF Enable, VF Memory Space Enable
+        // the VFs appear once the core has seen the capability (it mirrors PF0's words every clock)
+        let last = mc.vf_func(usize::from(pf), usize::from(n).saturating_sub(1));
+        self.wait_until("the VFs to appear", move |h| h.mail.borrow().multi.as_ref().is_some_and(|m| m.borrow().exists(last))).await?;
+        let mut out = Vec::new();
+        for k in 0..usize::from(n) {
+            let func = mc.vf_func(usize::from(pf), k) as u8;
+            self.cfg_fn = func;
+            self.cfg_write(0x04, 0x4, 0x3).await?; // bus master (memory space follows the PF's VF MSE)
+            let ctl = self.cfg_read(crate::cfgspace::MSIX_CAP).await? >> 16;
+            self.cfg_write(crate::cfgspace::MSIX_CAP, (ctl | 0x8000) << 16, 0xc).await?;
+            let mut vb = bars;
+            for b in vb.iter_mut().filter(|b| b.1 != 0) {
+                b.0 += k as u64 * b.1;
+            }
+            out.push(VfInfo { func, bars: vb });
+            self.cfg_fn = pf;
+        }
+        Ok(out)
+    }
+
+    async fn enumerate_inner(&mut self) -> Result<Enumerated, String> {
         let mut en = Enumerated::default();
         let id = self.cfg_read(0).await?;
         en.vendor_id = id as u16;
@@ -770,7 +904,7 @@ impl Host {
         if en.vendor_id == 0xffff || en.vendor_id == 0 {
             return Err(format!("no endpoint: vendor/device {id:#010x}"));
         }
-        let (mut m32, mut m64, mut io) = (0x8000_0000u64, 0x1_0000_0000u64, 0x1000u64);
+        let (mut m32, mut m64, mut io) = self.alloc;
         let mut i = 0usize;
         while i < 6 {
             let reg = 0x10 + 4 * i as u32;
@@ -810,6 +944,7 @@ impl Host {
                 i += 1;
             }
         }
+        self.alloc = (m32, m64, io);
         // capability list
         let mut ptr = self.cfg_read(0x34).await? & 0xfc;
         let mut guard = 0;
@@ -1125,6 +1260,8 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         activity: 0,
         backend: None,
         msix_table: false,
+        cfg_fn: 0,
+        alloc: (0x8000_0000, 0x1_0000_0000, 0x1000),
     };
     // a short settle so the endpoint's first UpdateFCs are in
     h.idle(64).await;

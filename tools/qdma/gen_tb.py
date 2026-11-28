@@ -7,7 +7,8 @@ Usage: gen_tb.py <shell.sv> <out.sv> [--limit-ns N]
 
 The port list is read back from the generated shell, so the testbench always matches it. `qdma_user` (512-bit, AXI-MM + AXI-ST) uses
 the IP's own port names, so it is connected by name. Every other input is tied 0, other outputs are left open. A simulated-time limit
-(--limit-ns, default 5 ms) prints `PCIE4: FAIL (testbench time limit ...)` and stops with $fatal.
+(--limit-ns, default 5 ms) prints `PCIE4: FAIL (testbench time limit ...)` and stops with $fatal; it is not armed when the run has
++PCIE4_VFIO_SOCK= (the vfio_user host: a QEMU guest runs as long as it needs).
 """
 import re
 import sys
@@ -60,7 +61,7 @@ def main():
             continue
         L.append(f'  wire {"[" + str(w - 1) + ":0] " if w > 1 else ""}{n};')
     L += ['  reg sys_clk = 1\'b0; always #5000 sys_clk = ~sys_clk;', '  wire sys_clk_gt = sys_clk;', "  reg sys_rst_n = 1'b0;", "  initial #100000 sys_rst_n = 1'b1;",
-          f'  initial begin #({limit_ns}000); $display("PCIE4: FAIL (testbench time limit {limit_ns} ns)"); $fatal(1); end']
+          f'  initial if (!$test$plusargs("PCIE4_VFIO_SOCK")) begin #({limit_ns}000); $display("PCIE4: FAIL (testbench time limit {limit_ns} ns)"); $fatal(1); end']
     used = {'sys_clk', 'sys_clk_gt', 'sys_rst_n', 'axi_aclk', 'axi_aresetn', 'pci_exp_rxp', 'pci_exp_rxn'}
     user = []
     missing = [p for p in up if p not in d and p not in ('axi_aclk', 'axi_aresetn')]

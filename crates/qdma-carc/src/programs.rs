@@ -24,18 +24,21 @@ fn st_entry(h: &mut Host) -> Fut<'_> {
 fn st_aggr_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_st(h, true))
 }
+fn sriov_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::programs_sriov::qdma_sriov(h))
+}
 fn byp_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_byp(h))
 }
 
 /// Register the qdma host programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
-    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry)] {
+    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_sriov", sriov_entry)] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp"];
+pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_sriov"];
 
 /// A recording register port: the driver sequences write into it, the program replays them through PCIe.
 #[derive(Default)]
@@ -58,7 +61,7 @@ pub struct Qd {
 
 pub const RING: u32 = 64;
 pub const BUFS: [u32; 4] = [256, 512, 1024, 4096];
-const TIMEOUT: u64 = 3_000_000;
+pub(crate) const TIMEOUT: u64 = 3_000_000;
 
 impl Qd {
     /// Enumerate, enable MSI-X (the table is in BAR0 at 0x30000, the host's messages are the MSI address / data of the pcie4 host),
@@ -116,7 +119,7 @@ pub fn mm_desc(src: u64, len: u32, dst: u64) -> Vec<u8> {
     d
 }
 
-fn mm_queue(qid: u32, c2h: bool, base: u64, irq: bool, vec: u64) -> Queue {
+pub(crate) fn mm_queue(qid: u32, c2h: bool, base: u64, irq: bool, vec: u64) -> Queue {
     Queue { qid, func: 0, c2h, mm: true, ring_idx: 0, ring_base: base, dsc_sz: 2, wbk: true, wbi_chk: true, irq_en: irq, vec, ..Default::default() }
 }
 

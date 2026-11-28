@@ -750,6 +750,26 @@ fn pre_flr_through_the_mailbox_register_waits_for_the_user_logic() {
     assert_eq!(r.d.mmio_read(vf, 0x5100), 0);
 }
 
+#[test]
+fn int_cidx_of_a_pf_ring_written_by_a_vf_is_dropped() {
+    let mut r = Rig::new(2);
+    let vf = r.d.cfg.vf_func(0, 0);
+    intr_ring(&mut r.p(), 1, 0, 0x6_0000, 6, 0); // ring 1 owned by PF0 with an interrupt pending
+    r.d.intr[1].set(intr::INT_ST, 1);
+    let mut v = Direct { d: &mut r.d, func: vf };
+    int_cidx(&mut v, Q_BASE_VF, 0, 1, 1);
+    assert_eq!(r.d.intr[1].get(intr::INT_ST), 1, "ISR state untouched by the VF");
+    assert!(r.d.log.iter().any(|l| l.contains("INTR-OWN") && l.contains(&format!("function {vf}"))));
+    assert_eq!(r.d.mmio_read(0, 0x264) >> 5 & 1, 1);
+    // a ring owned by the VF itself, and its PF's right over it
+    r.d.intr[2] = r.d.intr[1];
+    r.d.intr[2].set(intr::FUNC, u64::from(vf));
+    r.d.intr[2].set(intr::PIDX, 1);
+    let mut v = Direct { d: &mut r.d, func: vf };
+    int_cidx(&mut v, Q_BASE_VF, 0, 2, 1);
+    assert_eq!(r.d.intr[2].get(intr::INT_ST), 0, "the owning VF may");
+}
+
 /// What `qdma_device_open` of the Linux driver (eqdma_soft_access.c) reads while it probes the PF and the VF.
 #[test]
 fn probe_registers_the_driver_reads() {
@@ -759,6 +779,7 @@ fn probe_registers_the_driver_reads() {
         assert_eq!(user_bar >> (6 * pf) & 0x3f, 4, "PF{pf}: the AXI4-Lite master BAR is BAR2");
         assert_eq!(r.d.mmio_read(0, 0x104) >> (6 * pf) & 0x3f, 1, "PF{pf} counted by eqdma_get_device_attributes");
     }
+    assert_eq!((r.d.mmio_read(0, 0x12c), r.d.mmio_read(2, 0x12c)), (0, 2), "qdma_get_function_number");
     let misc = r.d.mmio_read(0, 0x134);
     assert_eq!((misc >> 20 & 0xf, misc & 3), (2, 3), "ip type 2 -> EQDMA_SOFT_IP, mailbox_en + flr_present");
     let vf = r.d.cfg.vf_func(1, 0);

@@ -345,6 +345,8 @@ impl Qdma {
             0x114 | 0x118 => u32::from(c.st) << 17 | u32::from(c.st) << 16 | u32::from(c.mm) << 8 | u32::from(c.mm),
             0x11c => u32::from(c.st) << 17 | u32::from(c.st) << 16,
             0x120 => u32::from(c.queues) - 1,
+            // QDMA_GLBL2_CHANNEL_FUNC_RET: the function number of the accessing function (qdma_get_function_number)
+            0x12c => u32::from(func),
             // [I] the version word the driver decodes (qdma_fetch_version_details): device 0 soft, release 0x0, ip type 2 (QDMA 5.x), rtl 0
             0x134 => 2 << 20 | 3, // device 0 (soft), ip type 2; misc_cap: [0] mailbox_en, [1] flr_present (eqdma_get_device_attributes)
             0x804..=0x820 => self.ind_data[((off - 0x804) / 4) as usize],
@@ -370,7 +372,7 @@ impl Qdma {
             return;
         }
         match off {
-            0x00 | 0x100 | 0x114 | 0x118 | 0x11c | 0x120 | 0x134 => {}
+            0x00 | 0x100 | 0x104 | 0x10c | 0x114 | 0x118 | 0x11c | 0x120 | 0x12c | 0x134 => {}
             0x804..=0x820 => self.ind_data[((off - 0x804) / 4) as usize] = v,
             0x824..=0x840 => self.ind_mask[((off - 0x824) / 4) as usize] = v,
             0x844 => {

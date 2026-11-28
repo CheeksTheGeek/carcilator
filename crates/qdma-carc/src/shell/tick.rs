@@ -67,7 +67,7 @@ impl QdmaDev {
         {
             let err = j.results.iter().any(|r| r.1 != 0);
             let data: Vec<u32> = (0..j.dc).map(|k| if err { 0xffff_ffff } else { j.results.get(k).map_or(0, |r| r.0) }).collect();
-            self.complete(j.rid, j.tag, j.tc, j.attr, j.addr, j.dc, j.fbe, j.lbe, data, if err { 4 } else { 0 });
+            self.complete(j.rid, j.tag, j.tc, j.attr, j.addr, j.dc, j.fbe, j.lbe, data, if err { 4 } else { 0 }, j.func);
         }
         // ---- link / reset / function state
         let lnk = out.lnk_up;
@@ -84,10 +84,34 @@ impl QdmaDev {
             self.flr_in = false;
             self.flr_done = false;
         }
-        let fnc = (out.function_status >> 2 & 1 != 0, out.msix_enable, out.msix_mask);
-        if fnc != self.fnc {
-            self.fnc = fnc;
-            self.cmdq.push_back((Cmd::SetFn { func: 0, bme: fnc.0, msix: fnc.1, fmask: fnc.2 }, Origin::None));
+        self.bus = out.bus_number;
+        self.req.bus = out.bus_number;
+        if self.cfg.core.multi.is_some() {
+            self.req.explicit_id = true;
+            // per function: bus master enable and the MSI-X capability state
+            let n = out.fn_status.len();
+            if self.fnc.len() != n {
+                self.fnc.resize(n, (false, false, false));
+            }
+            for f in 0..n {
+                let st = (out.fn_status[f] >> 2 & 1 != 0, out.fn_msix_enable[f], out.fn_msix_mask[f]);
+                if st != self.fnc[f] {
+                    self.fnc[f] = st;
+                    self.cmdq.push_back((Cmd::SetFn { func: f as u16, bme: st.0, msix: st.1, fmask: st.2 }, Origin::None));
+                }
+            }
+            // FLR of the functions other than 0: the core raises their bit, the application (this model) resets them and reports done
+            let active = out.flr_fn & !1;
+            for f in (1..64).filter(|f| (active & !self.fn_flr_done) >> f & 1 != 0) {
+                self.cmdq.push_back((Cmd::Flr(f as u16), Origin::None));
+            }
+            self.fn_flr_done = active;
+        } else {
+            let fnc = (out.function_status >> 2 & 1 != 0, out.msix_enable, out.msix_mask);
+            if self.fnc.first() != Some(&fnc) {
+                self.fnc = vec![fnc];
+                self.cmdq.push_back((Cmd::SetFn { func: 0, bme: fnc.0, msix: fnc.1, fmask: fnc.2 }, Origin::None));
+            }
         }
         let mut o = UserOut::default();
         if run {
@@ -106,13 +130,14 @@ impl QdmaDev {
         self.prev_crdt_rdy = o.crdt_rdy;
         self.prev_byp_rdy = o.byp_in_rdy;
         // ---- interrupts toward the core: one message at a time, after every posted write queued before it went out
-        let (mut msix_int, mut addr, mut data) = (false, 0u64, 0u32);
+        let (mut msix_int, mut addr, mut data, mut msix_func) = (false, 0u64, 0u32, 0u8);
         if self.pulse_gap {
             self.pulse_gap = false;
         } else if self.req.tx.is_empty()
             && run
-            && let Some((a, d)) = self.msix_out.pop_front()
+            && let Some((f, a, d)) = self.msix_out.pop_front()
         {
+            msix_func = f;
             msix_int = true;
             addr = a;
             data = d;
@@ -135,6 +160,8 @@ impl QdmaDev {
             msix_data: data,
             intx_int: intx,
             flr_done: u8::from(self.flr_done),
+            msix_func,
+            flr_done_mask: self.fn_flr_done | u64::from(self.flr_done),
             ..Default::default()
         };
         let prev = std::mem::replace(&mut self.next_in, inp);

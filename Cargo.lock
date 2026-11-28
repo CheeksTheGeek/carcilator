@@ -33,5 +33,9 @@ dependencies = [
 ]
 
 [[package]]
+name = "periph"
+version = "0.1.0"
+
+[[package]]
 name = "vfio-user"
 version = "0.1.0"

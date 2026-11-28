@@ -1,0 +1,152 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run every periph end-to-end testbench under Carcilator and check the outcome lines.
+# Usage: tools/periph/run_all.sh [config-or-run-name ...]      (default: all)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/periph/out), CPUS (default 1-2), RUN_TIMEOUT (per run, default 300 s)
+# One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs (RTL and model fault
+# selection are plusargs, so a fault run needs no rebuild). Outcomes:
+#   PASS            the final "<P> E2E PASS" line, no VIOLATION line, no "E2E FAIL"
+#   PASSV:<RULE-ID> as PASS, and the stimulus-line monitor (tb.mon_in) reported that rule (the injected, expected defect)
+#   FAIL:<RULE-ID>  "<P> E2E FAIL" and a "VIOLATION [..] <RULE-ID>" line: the checker caught the injected fault by that rule
+#   FAILSB          "<P> E2E FAIL [" a scoreboard mismatch (the model compared the RTL against its reference and disagreed)
+# "FAIL and no PASS" alone is never enough for a fault run: a hang or an unrelated failure must not count as a catch.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/periph/out}
+RUN_TIMEOUT=${RUN_TIMEOUT:-300}
+CPUS=${CPUS:-1-2}
+mkdir -p "$OUT_ROOT"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+# name | protocol | build-time parameters
+CONFIGS=(
+  "i2c_rtl|i2c|-G MODE=1 -G HZ=400000 -G N=60"
+  "i2c_rtl_std|i2c|-G MODE=0 -G HZ=100000 -G N=30 -G GC=1 -G STRETCH_CYC=2000"
+  "i2c_multi|i2c|-G MODE=2 -G HZ=1000000 -G NCTRL=2 -G N=40"
+  "i2c_eeprom|i2c|-G MODE=1 -G TGT=2 -G SCRIPT=1 -G N=10"
+  "i2c_model|i2c|-G MODE=1 -G TGT=1 -G N=40 -G GC=1 -G STRETCH_PS=4000000"
+  "spi_m0|spi|-G MODE=0 -G N=60"
+  "spi_m1|spi|-G MODE=1 -G N=40"
+  "spi_m2|spi|-G MODE=2 -G N=40"
+  "spi_m3|spi|-G MODE=3 -G N=40"
+  "spi_flash|spi|-G MODE=0 -G TGT=1 -G SCRIPT=1 -G N=6 -G HALF_PS=20000"
+  "uart_n81|uart|-G DIV=160 -G DATA_BITS=8 -G PARITY=0 -G STOP=1 -G N=60 -G GAP_MAX=1"
+  "uart_e71|uart|-G DIV=160 -G DATA_BITS=7 -G PARITY=2 -G STOP=1 -G N=60 -G GAP_MAX=2"
+  "uart_o62|uart|-G DIV=96 -G DATA_BITS=6 -G PARITY=1 -G STOP=2 -G N=60 -G GAP_MAX=2"
+  "jtag_1|jtag|-G DEVICES=1 -G N=8"
+  "jtag_2|jtag|-G DEVICES=2 -G N=6"
+)
+
+# config | expect | plusargs
+RUNS=(
+  "i2c_rtl|PASS|"
+  "i2c_rtl|FAILSB|+FAULT=1"
+  "i2c_rtl|FAILSB|+FAULT=2"
+  "i2c_rtl|FAIL:I2C-T8|+FAULT=3"
+  "i2c_rtl|FAIL:I2C-T3|+I2C_FAULT=tlow"
+  "i2c_rtl|FAIL:I2C-T4|+I2C_FAULT=thigh"
+  "i2c_rtl|FAIL:I2C-T2|+I2C_FAULT=thdsta"
+  "i2c_rtl|FAIL:I2C-T1|+I2C_FAULT=tsusta"
+  "i2c_rtl|FAIL:I2C-T9|+I2C_FAULT=tsusto"
+  "i2c_rtl|FAIL:I2C-T10|+I2C_FAULT=tbuf"
+  "i2c_rtl|FAIL:I2C-T5|+I2C_FAULT=tsudat"
+  "i2c_rtl_std|PASS|"
+  "i2c_multi|PASS|"
+  "i2c_multi|PASS|+I2C_SEED=5"
+  "i2c_eeprom|PASS|"
+  "i2c_model|PASS|"
+  "spi_m0|PASS|"
+  "spi_m0|FAILSB|+FAULT=1"
+  "spi_m0|FAIL:SPI-T7|+FAULT=2"
+  "spi_m0|FAIL:SPI-T8|+FAULT=3"
+  "spi_m0|FAIL:SPI-T1|+SPI_FAULT=tslch"
+  "spi_m0|FAIL:SPI-T3|+SPI_FAULT=tchsh"
+  "spi_m0|FAIL:SPI-T4|+SPI_FAULT=tshsl"
+  "spi_m0|FAIL:SPI-S1|+SPI_FAULT=cpol"
+  "spi_m1|PASS|"
+  "spi_m2|PASS|"
+  "spi_m3|PASS|"
+  "spi_flash|PASS|"
+  "uart_n81|PASS|"
+  "uart_n81|PASS|+UART_PPM=25000"
+  "uart_n81|PASS|+UART_PPM=-25000"
+  "uart_n81|FAIL:UART-R4|+FAULT=2"
+  "uart_n81|FAIL:UART-R3|+FAULT=4"
+  "uart_n81|PASS|+UART_FAULT=break"
+  "uart_e71|PASS|"
+  "uart_e71|PASSV:UART-R2|+UART_FAULT=parity"
+  "uart_e71|PASSV:UART-R1|+UART_FAULT=stop"
+  "uart_e71|FAIL:UART-R2|+FAULT=1"
+  "uart_e71|FAILSB|+FAULT=3"
+  "uart_o62|PASS|"
+  "jtag_1|PASS|"
+  "jtag_1|FAILSB|+FAULT=1"
+  "jtag_1|FAIL:JTAG-T6|+FAULT=2"
+  "jtag_1|FAIL:JTAG-S1|+FAULT=3"
+  "jtag_1|FAIL:JTAG-S3|+FAULT=4"
+  "jtag_1|FAIL:JTAG-S2|+FAULT=5"
+  "jtag_2|PASS|"
+)
+
+declare -A BUILT
+rc=0
+want() { # does the filter select config $1 / run $2 ?
+  [ $# -ge 0 ] || true
+  if [ "${#FILTER[@]}" -eq 0 ]; then return 0; fi
+  for f in "${FILTER[@]}"; do [ "$f" = "$1" ] || [ "$f" = "$2" ] && return 0; done
+  return 1
+}
+FILTER=("$@")
+
+build() {
+  local name=$1
+  [ -n "${BUILT[$name]:-}" ] && return "${BUILT[$name]}"
+  local c proto opts
+  for c in "${CONFIGS[@]}"; do
+    IFS='|' read -r n p o <<< "$c"
+    [ "$n" = "$name" ] && { proto=$p; opts=$o; }
+  done
+  # shellcheck disable=SC2086
+  if "$HERE/tools/periph/build.sh" "$proto" "$name" "$OUT_ROOT/$name" $opts > "$OUT_ROOT/$name.build.log" 2>&1; then
+    BUILT[$name]=0
+  else
+    echo "BUILD FAILED  $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"
+    BUILT[$name]=1
+  fi
+  return "${BUILT[$name]}"
+}
+
+i=0
+for r in "${RUNS[@]}"; do
+  IFS='|' read -r name expect args <<< "$r"
+  i=$((i + 1))
+  tag="$name.$i"
+  want "$name" "$tag" || continue
+  if ! build "$name"; then rc=1; continue; fi
+  log="$OUT_ROOT/$tag.run.log"
+  # shellcheck disable=SC2086
+  (cd "$OUT_ROOT/$name" && taskset -c "$CPUS" timeout "$RUN_TIMEOUT" ./obj/Vtb $args) > "$log" 2>&1
+  case "$expect" in
+    PASS)
+      # the violations of the stimulus-line monitor (tb.mon_in) are the injected defects of the stimulus: only the DUT counts
+      if grep -q "E2E PASS$" "$log" && ! grep -v "tb.mon_in" "$log" | grep -q "VIOLATION \[\|E2E FAIL"; then
+        echo "ok   $tag [$args]: $(grep -m1 'E2E PASS \[' "$log" | cut -c1-120)" | tee -a "$SUMMARY"
+      else echo "FAIL $tag [$args]: expected PASS (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+    PASSV:*)
+      rule=${expect#PASSV:}
+      if grep -q "E2E PASS$" "$log" && ! grep -v "tb.mon_in" "$log" | grep -q "VIOLATION \[\|E2E FAIL" && grep -q "VIOLATION \[tb.mon_in\] $rule " "$log"; then
+        echo "ok   $tag [$args]: the DUT dropped the defective characters (PASS) and the stimulus monitor saw $rule" | tee -a "$SUMMARY"
+      else echo "FAIL $tag [$args]: expected PASS with $rule on the stimulus line (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+    FAILSB)
+      if grep -q "E2E FAIL \[" "$log" && ! grep -q "E2E PASS$" "$log"; then
+        echo "ok   $tag [$args]: scoreboard caught it: $(grep -m1 'E2E FAIL \[' "$log" | cut -c1-140)" | tee -a "$SUMMARY"
+      else echo "FAIL $tag [$args]: the scoreboard mismatch did not appear (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+    FAIL:*)
+      rule=${expect#FAIL:}
+      if grep -q "E2E FAIL" "$log" && grep -q "VIOLATION \[[^]]*\] $rule " "$log" && ! grep -q "E2E PASS$" "$log"; then
+        echo "ok   $tag [$args]: $rule caught: $(grep -m1 "VIOLATION \[[^]]*\] $rule " "$log" | cut -c1-140)" | tee -a "$SUMMARY"
+      else echo "FAIL $tag [$args]: $rule was NOT reported (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+  esac
+done
+exit $rc

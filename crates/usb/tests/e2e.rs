@@ -17,8 +17,7 @@ fn fmt_viol(c: &Checker) -> String {
 fn bulk_run(speed_kind: DevKind, hs: bool) -> (Host<LineBus>, Speed) {
     let dev = Device::bulk_loopback(hs);
     let bus = LineBus::new(dev, speed_kind);
-    let mut cfg = HostCfg::default();
-    cfg.hs_capable = hs;
+    let cfg = HostCfg { hs_capable: hs, ..Default::default() };
     let mut host = Host::new(bus, cfg);
     let sp = block_on(host.enumerate(5)).expect("enumeration");
     let mut rng = Rng::new(11);
@@ -65,8 +64,7 @@ fn high_speed_chirp_enumeration_and_all_transfers_are_clean() {
 fn hs_capable_device_falls_back_to_full_speed_without_a_chirping_host() {
     let dev = Device::bulk_loopback(true);
     let bus = LineBus::new(dev, DevKind::HsCapable);
-    let mut cfg = HostCfg::default();
-    cfg.hs_capable = false;
+    let cfg = HostCfg { hs_capable: false, ..Default::default() };
     let mut host = Host::new(bus, cfg);
     assert_eq!(block_on(host.enumerate(9)).unwrap(), Speed::Fs);
     assert!(host.bus.violations().is_empty(), "{}", fmt_viol(&host.bus.wire.chk));
@@ -80,9 +78,7 @@ fn low_speed_control_and_interrupt_behind_a_hub() {
     let mut dev = Device::new(desc, false);
     dev.desc.max_packet0 = 8;
     let bus = LineBus::new(dev, DevKind::Ls).with_ls_hub();
-    let mut cfg = HostCfg::default();
-    cfg.hs_capable = false;
-    cfg.sof = false; // a low-speed device does not see SOF
+    let cfg = HostCfg { hs_capable: false, sof: false, ..Default::default() }; // a low-speed device does not see SOF
     let mut host = Host::new(bus, cfg);
     assert_eq!(block_on(host.enumerate(3)).unwrap(), Speed::Ls);
     assert!(host.bus.violations().is_empty(), "{}", fmt_viol(&host.bus.wire.chk));
@@ -95,8 +91,7 @@ fn a_stuck_device_ends_with_an_error_not_a_hang() {
     let mut dev = Device::bulk_loopback(false);
     dev.faults.no_handshake = true;
     let bus = LineBus::new(dev, DevKind::Fs);
-    let mut cfg = HostCfg::default();
-    cfg.hs_capable = false;
+    let cfg = HostCfg { hs_capable: false, ..Default::default() };
     let mut host = Host::new(bus, cfg);
     block_on(host.enumerate(5)).unwrap();
     let r = block_on(host.bulk_out(1, &[1, 2, 3]));

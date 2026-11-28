@@ -81,7 +81,7 @@ impl T {
         self.setup(s, Pid::Data0, Pid::Ack);
         let mut bit = true;
         let mut chunks: Vec<&[u8]> = resp.chunks(mps).collect();
-        if resp.len() % mps == 0 {
+        if resp.len().is_multiple_of(mps) {
             chunks.push(&[]);
         }
         for c in chunks {
@@ -116,14 +116,12 @@ impl Reset {
 fn do_reset(w: &mut Wire, r: &Reset) {
     let t0 = w.t;
     w.edge(H, Line::Se0);
-    let mut t = t0;
     if let Some((start, len)) = r.dev_chirp {
         w.t = t0 + start;
         w.edge(D, Line::K);
         w.t += len;
         w.edge(H, Line::Se0);
-        t = w.t;
-        w.t = t + r.host_first_delay;
+        w.t += r.host_first_delay;
         let stop = t0 + r.total - r.end_margin;
         let mut st = Line::K;
         while w.t + r.host_width <= stop {

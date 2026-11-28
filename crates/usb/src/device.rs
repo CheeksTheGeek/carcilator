@@ -338,7 +338,7 @@ impl Device {
         let bit = pid == Pid::Data1;
         let epu = usize::from(ep);
         if ep == 0 {
-            let Some(mut c) = self.ctl.take() else { return None };
+            let mut c = self.ctl.take()?;
             let r = if c.stall {
                 self.reply(Packet::Handshake(Pid::Stall))
             } else if bit != self.eps[0].rx_toggle {
@@ -404,7 +404,7 @@ impl Device {
     fn on_in(&mut self, ep: u8) -> Option<Reply> {
         let epu = usize::from(ep);
         if ep == 0 {
-            let Some(c) = self.ctl.take() else { return None };
+            let c = self.ctl.take()?;
             let r = self.on_in_ep0(&c);
             self.ctl = Some(c);
             return r;

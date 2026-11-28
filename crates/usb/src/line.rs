@@ -295,7 +295,7 @@ pub fn decode(speed: Speed, src: Src, edges: &[Edge], j_hold_ps: Option<Ps>) -> 
         let sync = &out[..sync_len];
         rx.sync_ok = sync[..sync_len - 1].iter().all(|b| !b) && sync[sync_len - 1];
         let payload = &out[sync_len..];
-        rx.partial_byte = payload.len() % 8 != 0;
+        rx.partial_byte = !payload.len().is_multiple_of(8);
         for ch in payload.chunks_exact(8) {
             let mut v = 0u8;
             for (k, b) in ch.iter().enumerate() {

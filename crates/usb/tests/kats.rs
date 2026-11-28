@@ -110,7 +110,7 @@ fn bit_stuffing_after_six_ones_counting_the_sync_one() {
     // a zero is stuffed even at the very end of the packet (7.1.9)
     let bits = packet_bits(Speed::Fs, &[0xFC], &TxOpts::default());
     // FC = 1111 1100, LSb first 0 0 1 1 1 1 1 1: six ones at the end of the packet: the stuffed zero is the last bit
-    assert_eq!(*bits.last().unwrap(), false);
+    assert!(!*bits.last().unwrap());
     assert_eq!(bits.len(), 8 + 8 + 1);
 }
 

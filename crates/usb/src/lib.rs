@@ -18,6 +18,7 @@ pub mod line;
 pub mod link;
 pub mod pkt;
 pub mod rules;
+pub mod utmi;
 pub mod utmi_rules;
 pub mod wire;
 

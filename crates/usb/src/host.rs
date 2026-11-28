@@ -209,18 +209,15 @@ impl<B: Bus> Host<B> {
     pub async fn run(&mut self, dur: Ps) {
         let end = self.bus.now() + dur;
         loop {
-            match self.sof_t0 {
-                Some(t0) => {
-                    let due = t0 + self.sof_n * self.sof_period();
-                    if due <= end {
-                        if self.bus.now() < due {
-                            self.bus.sleep_until(due).await;
-                        }
-                        self.send_sof().await;
-                        continue;
+            if let Some(t0) = self.sof_t0 {
+                let due = t0 + self.sof_n * self.sof_period();
+                if due <= end {
+                    if self.bus.now() < due {
+                        self.bus.sleep_until(due).await;
                     }
+                    self.send_sof().await;
+                    continue;
                 }
-                None => {}
             }
             break;
         }

@@ -22,7 +22,7 @@ for c in $CFGS; do
   python3 -I "$HERE/tools/pipe/gen_shell.py" --lanes "$L" --width "$W" --pclk-mode "$M" --pclk-mhz "$P" --tie-tb "$D/tb.sv" "$D/pipe_phy.sv"
   (cd "$D" && CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/pipe-shell-${L}x${W}-$M taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module shell_tb \
       "$D/pipe_phy.sv" "$D/tb.sv" --rust-dep pcie-pipe-carc="$HERE/crates/pcie-pipe-carc" > build.log 2>&1) || { echo "FAIL  $c: build (see $D/build.log)"; bad=$((bad + 1)); continue; }
-  out=$(cd "$D" && timeout 300 ./obj/Vshell_tb 2>&1 | grep 'SHELL TB' || true)
+  out=$(cd "$D" && taskset -c "${CPUS:-2-3}" timeout 300 ./obj/Vshell_tb 2>&1 | grep 'SHELL TB' || true)
   case "$out" in
     *" 0 checker violation(s)"*) echo "PASS  $c: $out" ;;
     *) echo "FAIL  $c: $out"; bad=$((bad + 1)) ;;

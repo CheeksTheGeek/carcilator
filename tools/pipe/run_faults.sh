@@ -10,7 +10,7 @@ fail=0
 run() { # name, expected rule, args...
   local name=$1 want=$2; shift 2
   local out first
-  out=$(cd "$B" && timeout 600 "$VTB" "$@" 2>&1)
+  out=$(cd "$B" && taskset -c "${CPUS:-2-3}" timeout 600 "$VTB" "$@" 2>&1)
   first=$(printf '%s\n' "$out" | grep -o 'PIPE VIOLATION PIPE-[A-Z]*-[0-9]* lane [0-9]* cycle [0-9]*' | head -1)
   all=$(printf '%s\n' "$out" | grep -o 'PIPE VIOLATION PIPE-[A-Z]*-[0-9]*' | awk '{print $3}' | sort -u | tr '\n' ' ')
   if printf '%s\n' "$out" | grep -q 'E2E TIMEOUT'; then
@@ -21,10 +21,10 @@ run() { # name, expected rule, args...
     echo "FAIL  $name: expected $want, got: ${all:-none}"; fail=$((fail + 1))
   fi
 }
-out=$(cd "$B" && timeout 600 "$VTB" 2>&1)
+out=$(cd "$B" && taskset -c "${CPUS:-2-3}" timeout 600 "$VTB" 2>&1)
 if printf '%s\n' "$out" | grep -q 'PIPE E2E PASS'; then echo "PASS  clean: $(printf '%s\n' "$out" | grep 'PIPE E2E PASS')"; else echo "FAIL  clean run"; printf '%s\n' "$out" | tail -5; fail=$((fail + 1)); fi
 for sk in -1 1; do
-  out=$(cd "$B" && timeout 600 "$VTB" +PIPE_SKP_ADJUST=$sk 2>&1)
+  out=$(cd "$B" && taskset -c "${CPUS:-2-3}" timeout 600 "$VTB" +PIPE_SKP_ADJUST=$sk 2>&1)
   if printf '%s\n' "$out" | grep -q 'PIPE E2E PASS'; then echo "PASS  elastic buffer SKP adjust $sk: clean"; else echo "FAIL  elastic buffer SKP adjust $sk"; fail=$((fail + 1)); fi
 done
 # MAC-side faults (SystemVerilog MAC, +PIPE_MAC_FAULT=<n>)

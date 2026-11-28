@@ -111,3 +111,12 @@ fn clean_elastic_buffer_removes_skp() {
 fn clean_elastic_buffer_adds_skp() {
     clean_eb(1);
 }
+
+#[test]
+fn clean_gen2_with_pclk_as_phy_input_handshake() {
+    let mut b = Bench::new(1, 1, MacFaults::default(), PhyFaults::default(), 0);
+    b.phy.cfg.pclk_input = true;
+    assert!(b.run(1_000_000));
+    assert!(b.violations().is_empty(), "{:?}", b.violations());
+    assert_eq!(b.mac.final_rate, 1);
+}

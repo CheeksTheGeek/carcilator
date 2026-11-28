@@ -62,6 +62,8 @@ pub struct PhyCfg {
     pub mb_ack_latency: u32,
     /// Elastic buffer test knob: on every SKP OS the PHY removes (-1) or adds (+1) one SKP symbol and reports it (0: never).
     pub skp_adjust: i8,
+    /// PCLK is an input of the PHY: a rate change then runs the PclkChangeOk / PclkChangeAck handshake (section 8.4.1).
+    pub pclk_input: bool,
     pub faults: PhyFaults,
 }
 
@@ -78,6 +80,7 @@ impl PhyCfg {
             detect_latency: 12,
             mb_ack_latency: 3,
             skp_adjust: 0,
+            pclk_input: false,
             faults: PhyFaults::default(),
         }
     }
@@ -144,6 +147,7 @@ pub struct Phy {
     rxdv_phase: u32,
     pub underruns: u64,
     pub words_sent: u64,
+    pclk_ok: bool,
 }
 
 impl Phy {
@@ -187,6 +191,7 @@ impl Phy {
             rxdv_phase: 0,
             underruns: 0,
             words_sent: 0,
+            pclk_ok: false,
             cfg,
         }
     }
@@ -215,6 +220,7 @@ impl Phy {
             *r = RxLane { idle: true, ..Default::default() };
         }
         self.polarity = false;
+        self.pclk_ok = false;
         self.detect_result = None;
         self.mb_dec.reset();
         self.mb_tx.reset();
@@ -270,7 +276,14 @@ impl Phy {
             self.seen_detect = m0.tx_detect_rx;
 
             // ---- the oldest request counts down
-            if let Some((req, left)) = self.pending.front_mut() {
+            let mut hold_for_ack = false;
+            if let Some((Req::Rate(..), 0 | 1)) = self.pending.front() {
+                if self.cfg.pclk_input {
+                    self.pclk_ok = true;
+                    hold_for_ack = !m0.pclk_change_ack;
+                }
+            }
+            if let (false, Some((req, left))) = (hold_for_ack, self.pending.front_mut()) {
                 if *left > 0 {
                     *left -= 1;
                 }
@@ -289,6 +302,7 @@ impl Phy {
                             self.tx_q.clear();
                             self.rxdv_phase = 0;
                             pulse = !self.cfg.faults.no_phystatus_rate;
+                            self.pclk_ok = false;
                         }
                         Req::Detect => {
                             let bad = self.cfg.faults.detect_bad_rxstatus;
@@ -353,6 +367,7 @@ impl Phy {
         for l in 0..self.cfg.lanes {
             let o = &mut self.out[l];
             o.phy_status = self.phy_status;
+            o.pclk_change_ok = self.pclk_ok;
             o.rx_standby_status = self.standby_status;
             o.p2m = if l == 0 { self.mb_tx.next() } else { 0 };
             if let Some(w) = &rx_word {

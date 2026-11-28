@@ -318,6 +318,7 @@ impl RefMac {
 
         self.sigs.m2p = if matches!(self.st, St::ResetAssert | St::ResetWait) { 0 } else { self.mb.next() };
         self.mb_script();
+        self.sigs.pclk_change_ack = p0.pclk_change_ok;
         self.sigs.tx_compliance = f.compliance_in_p1 && self.st == St::Quiet && self.cnt == 3;
 
         self.ctl(phy, ps_edge, strobe);

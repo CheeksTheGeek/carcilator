@@ -42,6 +42,8 @@ pub struct MacSigs {
     pub tx_start_block: bool,
     pub tx_sync_header: u8,
     pub m2p: u8,
+    /// PCLK-as-PHY-input mode: the MAC's acknowledge of PclkChangeOk (Table 6-7).
+    pub pclk_change_ack: bool,
 }
 
 impl Default for MacSigs {
@@ -64,6 +66,7 @@ impl Default for MacSigs {
             tx_start_block: false,
             tx_sync_header: 0,
             m2p: 0,
+            pclk_change_ack: false,
         }
     }
 }
@@ -82,6 +85,8 @@ pub struct PhySigs {
     pub rx_start_block: bool,
     pub rx_sync_header: u8,
     pub p2m: u8,
+    /// PCLK-as-PHY-input mode: the PHY is ready for the PCLK / rate change (Table 6-8).
+    pub pclk_change_ok: bool,
 }
 
 /// Number of symbols on the data path for a Width encoding (original PIPE: 0 = 8 bit, 1 = 16, 2 = 32).

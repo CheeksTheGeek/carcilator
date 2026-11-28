@@ -14,6 +14,9 @@
 `ifndef DW
  `define DW 8
 `endif
+`ifndef SKEW
+ `define SKEW 0              // CLKDIV edge offset vs CLK in ps (+: CLKDIV later)
+`endif
 `ifndef SIMDEV
  `define SIMDEV "ULTRASCALE_PLUS"
 `endif
@@ -22,7 +25,7 @@ module tb;
   reg [7:0] d = 0; reg sd = 0; reg tin = 0;
   wire oq, tq; wire [7:0] q;
   initial begin #625 forever begin clk = 1; #625 clk = 0; #625; end end                 // posedge at 625 + 1250 n
-  initial begin #625 forever begin clkdiv = 1; #2500 clkdiv = 0; #2500; end end        // posedge at 625 + 5000 n
+  initial begin #(625 + `SKEW) forever begin clkdiv = 1; #2500 clkdiv = 0; #2500; end end        // posedge at 625 + 5000 n
 
   OSERDESE3 #(.DATA_WIDTH(`DW), .INIT(1'b0), .IS_CLKDIV_INVERTED(1'b0), .IS_CLK_INVERTED(1'b0), .IS_RST_INVERTED(1'b0),
               .SIM_DEVICE(`SIMDEV)) o (.CLK(clk), .CLKDIV(clkdiv), .D(d), .RST(rst), .OQ(oq), .T(tin), .T_OUT(tq));

@@ -23,7 +23,7 @@ def parse(path):
     return od, os_, ib, iq, rs, marks
 
 def tick(t):
-    return (t - 625) // 625
+    return (t - 625 + 312) // 625
 
 def summarize(dw, path):
     od, os_, ib, iq, rs, marks = parse(path)

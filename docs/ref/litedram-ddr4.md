@@ -196,19 +196,25 @@ Repros are in `tools/litedram/repro/`; `run3.sh <name>` builds one with Carcilat
   `f5_bufgce_div.sv`. The LRM does not order such processes, so this is a unisim race that only some schedulers hide; the
   patch changes the reader's delay to `#2`. ODELAYE3 and IDELAYE3 have the same `#1` attribute-latch pattern; probe `f5b_delay_attr_race.sv` (DELAY_VALUE 312 ps TIME mode) gives identical results in iverilog and Carcilator (latched count 78, CNTVALUEOUT 78, measured delay 456 ps for ODELAYE3 and 439 ps for IDELAYE3), so those are not affected.
 
-## Open: the first refresh hangs both iverilog and Carcilator (F6, not a Carcilator bug)
+## F6 (resolved): the first refresh sent every event-driven simulator into a zero-delay loop
 
-With the DRAM pins idle and nothing run through the CSRs, LiteDRAM's refresher fires after `timer_count1 = 1562` sys cycles
-(~9.17 us after sys starts). At that instant iverilog and Carcilator both stop advancing simulated time (100 % CPU; Carcilator
-reports `%Error-CARC-INTERP: time step at 9170625 exceeded 50000000 thread activations (zero-delay loop?)`). Established:
-the stall does not depend on IDELAYCTRL, BUFGCE_DIV, I/ODELAYE3, FDCE/FDPE or our SERDES stand-ins (each replaced by a stub in a
-bisect, `tools/litedram/repro/refresh_loop_monitor.sv` is the probe); DQ/DQS pulled instead of floating makes no difference;
-regenerating the core with `with_refresh: False` runs clean to 12 us. A monitor shows the refresher FSM in state 2 (waiting for the
-sequencer) with `sequencer_done = 1`, `cmd_valid` toggling and the state register not advancing within one time step, i.e. a
-combinational glitch loop in the generated RTL (refresher `always @(*)` vs the multiplexer/sequencer handshake) under event
-semantics. Hypothesis, untested: LiteX emits one multi-output `always @(*)` per FSM with defaults at the top and blocking assignments, so glitches inside a block are visible to event-driven simulators (levelised Verilator-style evaluation would hide them); this LiteX has no per-target emission switch. LiteX's combinational-cycle check (`comb_cycle_policy`) reported nothing at generation. Not yet root-caused. Options: drive
-the real init first (the refresher is meant to run in hardware control with calibrated state), generate with `with_refresh: False`
-for the PHY/init bring-up, or find and break the loop in the generated Verilog.
+Root cause, proven in iverilog with change counters on the handshake signals (`tools/litedram` scratch `mon.sv`): LiteX emits each
+combinational FSM as ONE `always @(*)` block that assigns a default to each output first and overrides it later, all with blocking
+assignments (`main_cmd_ready = 1'd0; ... main_cmd_ready = 1'd1;`). Every blocking assignment is a separate value change, so an output
+whose final value equals its previous one still goes 1 -> 0 -> 1 inside one evaluation, and every process sensitive to it wakes up.
+The refresher FSM (`main_cmd_valid`/`main_cmd_last` out, `main_cmd_ready` in) and the multiplexer FSM (`main_cmd_last` in,
+`main_cmd_ready` out) read each other's glitching outputs: at 9 170 625 ps (refresher state 2, multiplexer state 2, `cmd_ready = 1`,
+`cmd_last = 1`, both state registers unchanged) the counters showed `cmd_last` 2000 changes, `cmd_ready` 2001, `cmd_valid` 2004 and the
+multiplexer's `next_state` 2002 without simulation time advancing (the loop ran until the bench stopped it). Verilator and hardware
+never see the intermediate values (levelised evaluation / no glitches), which is why LiteDRAM works there. It is not a simulator bug
+and not specific to our stand-ins or unisims (the earlier bisect found no dependence on them).
+
+Fix (a post-generation patch, `tools/litedram/fix_comb_glitch.py`, applied by `gen.sh`): inside every `always @(*)` block that assigns
+a variable more than once, each whole-variable output `X` is replaced by a shadow `X_cmb` and `X = X_cmb;` is executed once at the end of
+the block, so each output changes at most once per evaluation. 537 outputs in 241 blocks of this core; blocks whose outputs are only
+indexed (`x[i] = ...`) are left alone. RTL semantics are unchanged (the final values are identical); the shadows are plain module-level
+regs declared right before their block. Result with refresh ENABLED (`x16_usp_wb.yml`): iverilog runs the bench to 12.016 us and the
+refresher runs; Carcilator: see the status table.
 
 Other observation: `ddrphy_half_sys8x_taps` reads X until `ddrphy_en_vtc` is cleared (the ODELAYE3 model returns X on CNTVALUEOUT while EN_VTC=1).
 This is by design in the unisim and identical in iverilog and Carcilator; the BIOS clears EN_VTC before reading.

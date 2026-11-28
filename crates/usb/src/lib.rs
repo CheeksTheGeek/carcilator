@@ -1,9 +1,21 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! USB 2.0 models written from the specification (docs: `docs/ref/usb2/README.md`, rule catalogue `docs/ref/usb2/rules.md`).
 //! Pure Rust, simulator independent.
+//!
+//! * [`crc`], [`pkt`]: CRC5 / CRC16, PIDs and the packet codec.
+//! * [`line`]: speeds, NRZI, bit stuffing, SYNC / EOP as timed line edges and the edge decoder.
+//! * [`checker`]: the line / packet / transaction protocol checker with named rules; [`wire`]: a timed bus recorder feeding it.
+//! * [`desc`]: standard requests and descriptors. [`device`], [`host`], [`link`]: the device model, the (async) host controller
+//!   model and the model-to-model bus at LS / FS / HS. [`utmi`]: the UTMI+ PHY + host model and the UTMI interface checker.
 
+pub mod checker;
+pub mod crc;
+pub mod desc;
+pub mod line;
+pub mod pkt;
 pub mod rules;
 pub mod utmi_rules;
+pub mod wire;
 
 pub use periph::{Ps, Violation};
 pub use rules::Rule;

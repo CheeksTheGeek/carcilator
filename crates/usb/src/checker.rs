@@ -1,0 +1,898 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The USB 2.0 protocol checker: line level (edges: SYNC, rate, stuffing, EOP, inter-packet delay, reset / chirp / resume timing),
+//! packet level (PID, CRC, lengths, directions) and transaction level (handshakes, data toggle, control stage, descriptors).
+//! Every violation carries its own rule ID (`docs/ref/usb2/rules.md`).
+//!
+//! Input: line edges `(t, Line, Src)` in time order (`Checker::line`), where `Src` is whoever drives the line. The checker finds
+//! packets itself; a packet that has any line-level or packet-level defect is "ignored by the receiver" (8.7.1) and does not move
+//! the transaction state, as a real receiver would see it.
+
+use crate::Ps;
+use crate::desc::{EpDesc, EpType, Setup, dtype, parse_endpoints, req};
+use crate::line::{Line, PacketDecoder, RxPacket, Speed, Src};
+use crate::pkt::{Group, Packet, Parsed, Pid, parse};
+use crate::rules::Rule;
+use periph::Violation;
+use std::collections::HashMap;
+
+const US: Ps = 1_000_000;
+const MS: Ps = 1_000_000_000;
+
+/// Checker configuration.
+#[derive(Clone, Debug)]
+pub struct CheckerCfg {
+    pub speed: Speed,
+    /// The address of the one device the checker follows (0 until SET_ADDRESS completes).
+    pub dev_addr: u8,
+    /// Endpoints known in advance (otherwise learned from the configuration descriptor the device returns).
+    pub eps: Vec<EpDesc>,
+    /// A low-speed device behind a full-speed hub: downstream LS packets need PRE (8.6.5).
+    pub ls_via_hub: bool,
+    /// Allowed rate error in ppm over the SYNC pattern (defined here: HS 500, FS 2500, LS 15000 when `None`).
+    pub rate_tol_ppm: Option<f64>,
+}
+
+impl CheckerCfg {
+    pub fn new(speed: Speed) -> CheckerCfg {
+        CheckerCfg { speed, dev_addr: 0, eps: Vec::new(), ls_via_hub: false, rate_tol_ppm: None }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Prev {
+    src: Src,
+    end: Ps,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    In,
+    Out,
+    Setup,
+    Ping,
+}
+
+#[derive(Clone, Debug)]
+struct Cur {
+    kind: Kind,
+    ep: u8,
+    /// Data packet of this transaction (PID bit, payload) once seen.
+    data: Option<(bool, Vec<u8>)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pend {
+    responder: Src,
+    since: Ps,
+    rule: Rule,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Tog {
+    last: Option<bool>,
+    acked: bool,
+}
+
+impl Tog {
+    fn expected(self) -> bool {
+        match self.last {
+            None => false,
+            Some(l) => {
+                if self.acked {
+                    !l
+                } else {
+                    l
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Data,
+    Status,
+    Done,
+}
+
+#[derive(Clone, Debug)]
+struct Ctl {
+    setup: Setup,
+    stage: Stage,
+    bytes: Vec<u8>,
+    out_len: usize,
+}
+
+/// The checker.
+pub struct Checker {
+    cfg: CheckerCfg,
+    speed: Speed,
+    v: Vec<Violation<Rule>>,
+    // line state
+    cur_state: Line,
+    cur_t: Ps,
+    cur_src: Src,
+    pk: Option<PacketDecoder>,
+    in_reset: bool,
+    reset_t0: Ps,
+    dev_chirp: Option<(Ps, Ps)>,
+    host_chirps: Vec<(Ps, Ps)>,
+    resume_pending: bool,
+    idle_since: Ps,
+    quiet: Option<(Ps, Rule)>,
+    prev: Option<Prev>,
+    prev_pre_end: Option<Ps>,
+    last_sof: Option<(Ps, u16, u32)>,
+    // transaction state
+    dev_addr: u8,
+    cur: Option<Cur>,
+    pend: Option<Pend>,
+    tog: HashMap<(u8, bool), Tog>,
+    eps: HashMap<(u8, bool), EpDesc>,
+    ctl: Option<Ctl>,
+    mps0: usize,
+    /// Number of packets seen (a sanity statistic).
+    pub packets: u64,
+    /// Number of transactions that completed with ACK from either side.
+    pub acked: u64,
+}
+
+impl Checker {
+    pub fn new(cfg: CheckerCfg) -> Checker {
+        let speed = cfg.speed;
+        let mut c = Checker {
+            speed,
+            v: Vec::new(),
+            cur_state: if speed == Speed::Hs { Line::Idle } else { Line::J },
+            cur_t: 0,
+            cur_src: Src::Host,
+            pk: None,
+            in_reset: false,
+            reset_t0: 0,
+            dev_chirp: None,
+            host_chirps: Vec::new(),
+            resume_pending: false,
+            idle_since: 0,
+            quiet: None,
+            prev: None,
+            prev_pre_end: None,
+            last_sof: None,
+            dev_addr: cfg.dev_addr,
+            cur: None,
+            pend: None,
+            tog: HashMap::new(),
+            eps: HashMap::new(),
+            ctl: None,
+            mps0: 0,
+            packets: 0,
+            acked: 0,
+            cfg,
+        };
+        for e in c.cfg.eps.clone() {
+            c.eps.insert((e.number(), e.is_in()), e);
+        }
+        c
+    }
+
+    pub fn violations(&self) -> &[Violation<Rule>] {
+        &self.v
+    }
+
+    pub fn rules(&self) -> Vec<Rule> {
+        let mut r: Vec<Rule> = self.v.iter().map(|x| x.rule).collect();
+        r.sort();
+        r.dedup();
+        r
+    }
+
+    pub fn speed(&self) -> Speed {
+        self.speed
+    }
+
+    /// The bus changed signalling speed (after the chirp handshake, or between a PRE packet and a low-speed packet).
+    pub fn set_speed(&mut self, s: Speed) {
+        self.speed = s;
+        if self.pk.is_none() && !self.in_reset {
+            self.cur_state = if s == Speed::Hs { Line::Idle } else { Line::J };
+        }
+    }
+
+    fn viol(&mut self, rule: Rule, t: Ps, msg: String) {
+        self.v.push(Violation { rule, t, msg });
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // line level
+    // ------------------------------------------------------------------------------------------------------------------
+
+    /// One line-state change at time `t` driven by `src`.
+    pub fn line(&mut self, t: Ps, st: Line, src: Src) {
+        let (prev_st, prev_t, prev_src) = (self.cur_state, self.cur_t, self.cur_src);
+        self.on_segment(prev_st, prev_t, t, prev_src, st);
+        self.step_packet(prev_st, prev_t, t, st, src);
+        self.cur_state = st;
+        self.cur_t = t;
+        self.cur_src = src;
+    }
+
+    fn step_packet(&mut self, prev_st: Line, prev_t: Ps, t: Ps, st: Line, src: Src) {
+        let sp = self.speed;
+        match self.pk.take() {
+            None => {
+                if self.in_reset {
+                    return;
+                }
+                let start = match sp {
+                    Speed::Hs => prev_st == Line::Idle && matches!(st, Line::J | Line::K),
+                    _ => prev_st == Line::J && st == Line::K,
+                };
+                if start {
+                    self.pk = Some(PacketDecoder::new(sp, src, (t, st)));
+                }
+            }
+            Some(mut d) => {
+                let dt = t - prev_t;
+                let long = sp != Speed::Hs && prev_st != Line::Se0 && dt > sp.bits_ps(9);
+                let long_hs = sp == Speed::Hs && matches!(prev_st, Line::J | Line::K) && dt > sp.bits_ps(48);
+                if long || long_hs {
+                    return; // not a packet: a resume, chirp or other long state
+                }
+                d.push((t, st));
+                let done = match sp {
+                    Speed::Hs => st == Line::Idle,
+                    _ => prev_st == Line::Se0 && st == Line::J,
+                };
+                if done {
+                    let rx = d.finish(None);
+                    self.on_packet(rx);
+                } else {
+                    self.pk = Some(d);
+                }
+            }
+        }
+    }
+
+    fn quiet_until(&mut self, t: Ps, rule: Rule) {
+        self.quiet = Some((t + 10 * MS, rule));
+    }
+
+    fn on_segment(&mut self, state: Line, t0: Ps, t1: Ps, src: Src, next: Line) {
+        let dur = t1 - t0;
+        match state {
+            Line::Se0 => {
+                if dur >= 2_500_000 || self.in_reset {
+                    if !self.in_reset {
+                        self.in_reset = true;
+                        self.reset_t0 = t0;
+                        self.dev_chirp = None;
+                        self.host_chirps.clear();
+                        self.pk = None;
+                    }
+                    if next != Line::K {
+                        self.end_reset(t1);
+                    }
+                } else if self.resume_pending {
+                    self.resume_pending = false;
+                    self.quiet_until(t1, Rule::ResumeRecovery);
+                    self.idle_since = t1;
+                }
+            }
+            Line::K | Line::J if self.in_reset => {
+                if state == Line::K && self.dev_chirp.is_none() && src == Src::Device {
+                    self.dev_chirp = Some((t0, t1));
+                } else {
+                    if !(40 * US..=60 * US).contains(&dur) {
+                        self.viol(Rule::HostChirpWidth, t0, format!("host chirp {state:?} lasts {dur} ps"));
+                    }
+                    self.host_chirps.push((t0, t1));
+                }
+            }
+            Line::K | Line::J if dur >= MS && self.pk.is_none() => {
+                // resume signalling (K) after suspend
+                if state == Line::K {
+                    match src {
+                        Src::Host => {
+                            if dur < 20 * MS {
+                                self.viol(Rule::ResumeHost, t0, format!("host resume lasts {dur} ps"));
+                            }
+                        }
+                        Src::Device => {
+                            if !(MS..=15 * MS).contains(&dur) {
+                                self.viol(Rule::ResumeDevice, t0, format!("device resume lasts {dur} ps"));
+                            }
+                            if t0.saturating_sub(self.idle_since) < 5 * MS {
+                                self.viol(Rule::WakeIdle, t0, format!("device resume after {} ps idle", t0.saturating_sub(self.idle_since)));
+                            }
+                        }
+                    }
+                    if next == Line::Se0 {
+                        self.resume_pending = true;
+                    } else {
+                        self.quiet_until(t1, Rule::ResumeRecovery);
+                        self.idle_since = t1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end_reset(&mut self, t_end: Ps) {
+        self.in_reset = false;
+        let len = t_end - self.reset_t0;
+        let t0 = self.reset_t0;
+        if len < 10 * MS {
+            self.viol(Rule::ResetLength, t_end, format!("reset lasts {len} ps"));
+        }
+        if let Some((a, b)) = self.dev_chirp {
+            if b - a < MS {
+                self.viol(Rule::DeviceChirp, a, format!("device chirp K lasts {} ps", b - a));
+            }
+            if b - t0 > 7 * MS {
+                self.viol(Rule::DeviceChirp, b, format!("device chirp ends {} ps after reset start", b - t0));
+            }
+            if let (Some(&(h0, _)), Some(&(_, h1))) = (self.host_chirps.first(), self.host_chirps.last()) {
+                if h0 - b > 100 * US {
+                    self.viol(Rule::HostChirpStart, h0, format!("host chirp starts {} ps after the device chirp", h0 - b));
+                }
+                let before_end = t_end - h1;
+                if !(100 * US..=500 * US).contains(&before_end) {
+                    self.viol(Rule::HostChirpEnd, h1, format!("host chirp ends {before_end} ps before the end of reset"));
+                }
+            }
+        }
+        self.quiet_until(t_end, Rule::ResetRecovery);
+        self.idle_since = t_end;
+        self.prev = None;
+        self.cur = None;
+        self.pend = None;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // packet level
+    // ------------------------------------------------------------------------------------------------------------------
+
+    fn on_packet(&mut self, rx: RxPacket) {
+        self.packets += 1;
+        let sp = rx.speed;
+        let sop = rx.sop;
+        let mut defect = false;
+        if !rx.sync_ok {
+            self.viol(Rule::Sync, sop, "SYNC pattern wrong".into());
+            defect = true;
+        }
+        let nominal = sp.bits_ps(1) as f64;
+        if let Some(m) = rx.measured_bit_ps {
+            let tol = self.cfg.rate_tol_ppm.unwrap_or(match sp {
+                Speed::Hs => 500.0,
+                Speed::Fs => 2500.0,
+                Speed::Ls => 15000.0,
+            });
+            let ppm = (m / nominal - 1.0).abs() * 1e6;
+            if ppm > tol {
+                self.viol(Rule::DataRate, sop, format!("bit time {m:.1} ps is {ppm:.0} ppm off {nominal:.1} ps"));
+            }
+        }
+        if rx.stuff_error {
+            self.viol(Rule::BitStuff, sop, "more than six consecutive ones".into());
+            defect = true;
+        }
+        if rx.partial_byte {
+            self.viol(Rule::ByteAlign, sop, "packet is not a whole number of bytes".into());
+            defect = true;
+        }
+        let is_sof = rx.bytes.first() == Some(&Pid::Sof.byte());
+        if sp == Speed::Hs {
+            let want = if is_sof { 40 } else { 8 };
+            if rx.eop_syms != want {
+                self.viol(Rule::HsEop, rx.end, format!("HS EOP is {} symbols, expected {want}", rx.eop_syms));
+            }
+        } else {
+            let (lo, hi) = if sp == Speed::Fs { (160_000, 175_000) } else { (1_250_000, 1_500_000) };
+            // a 2-bit SE0 is 166.7 ns (FS) / 1.333 us (LS); allow the rounding of the ps time base (1 ps)
+            if rx.se0_ps + 1 < lo || rx.se0_ps > hi + 1 {
+                self.viol(Rule::FsEop, rx.end, format!("SE0 of the EOP lasts {} ps", rx.se0_ps));
+            }
+        }
+        // inter-packet delay
+        if let Some(p) = self.prev {
+            let gap = sop.saturating_sub(p.end);
+            if sp == Speed::Hs && p.src == Src::Host && rx.src == Src::Host {
+                if gap + 1 < sp.bits_ps(88) {
+                    self.viol(Rule::IpdHostPair, sop, format!("host packets {gap} ps apart"));
+                }
+            } else {
+                let min = if sp == Speed::Hs { sp.bits_ps(8) } else { sp.bits_ps(2) };
+                if gap + 1 < min {
+                    self.viol(Rule::IpdMin, sop, format!("inter-packet delay {gap} ps"));
+                }
+            }
+        }
+        if let Some((until, rule)) = self.quiet
+            && rx.src == Src::Host
+            && !is_sof
+            && sop < until
+        {
+            self.viol(rule, sop, format!("host packet {} ps before the recovery interval ends", until - sop));
+        }
+        if is_sof && rx.src == Src::Host {
+            self.check_sof_interval(&rx);
+        }
+        // PRE
+        let first = rx.bytes.first().copied();
+        let pid = first.filter(|b| b & 0xF == (!b >> 4) & 0xF).map(|b| Pid::from_nibble(b & 0xF));
+        if self.cfg.ls_via_hub && sp == Speed::Ls && rx.src == Src::Host {
+            match self.prev_pre_end {
+                None => self.viol(Rule::PreambleMissing, sop, "low-speed packet without PRE".into()),
+                Some(e) => {
+                    if sop.saturating_sub(e) < Speed::Fs.bits_ps(4) {
+                        self.viol(Rule::PreambleGap, sop, format!("hub setup interval {} ps", sop.saturating_sub(e)));
+                    }
+                }
+            }
+        }
+        self.prev_pre_end = if pid == Some(Pid::Pre) && sp == Speed::Fs && rx.src == Src::Host { Some(rx.end) } else { None };
+        self.prev = Some(Prev { src: rx.src, end: rx.end });
+        self.idle_since = rx.end;
+        // PID level
+        let parsed = parse(&rx.bytes);
+        match &parsed {
+            Parsed::PidCheck | Parsed::Empty => {
+                self.viol(Rule::PidCheck, sop, "PID check bits are not the complement".into());
+                defect = true;
+            }
+            Parsed::TokenLength(n) => {
+                self.viol(Rule::TokenLength, sop, format!("token packet of {n} bytes"));
+                defect = true;
+            }
+            Parsed::BadCrc5(p) => {
+                self.viol(Rule::Crc5, sop, format!("{} CRC5 wrong", p.name()));
+                defect = true;
+            }
+            Parsed::HandshakeLength(n) => {
+                self.viol(Rule::HandshakeLength, sop, format!("handshake packet of {n} bytes"));
+                defect = true;
+            }
+            Parsed::DataLength(n) => {
+                self.viol(Rule::DataLength, sop, format!("data packet of {n} bytes"));
+                defect = true;
+            }
+            Parsed::BadCrc16(p) => {
+                self.viol(Rule::Crc16, sop, format!("{} CRC16 wrong", p.name()));
+                defect = true;
+            }
+            Parsed::Unsupported(_) | Parsed::Ok(_) => {}
+        }
+        if let Some(p) = pid {
+            if p.hs_only() && sp != Speed::Hs {
+                self.viol(Rule::PidSpeed, sop, format!("{} at {}", p.name(), sp.name()));
+            }
+            if rx.src == Src::Device && (p.is_token() || p == Pid::Split) {
+                self.viol(Rule::TokenFromDevice, sop, format!("device sent {}", p.name()));
+            }
+            if rx.src == Src::Host && matches!(p, Pid::Nak | Pid::Stall | Pid::Nyet) {
+                self.viol(Rule::HostNakStall, sop, format!("host sent {}", p.name()));
+            }
+            if p.group() == Group::Data && rx.bytes.len() >= 3 {
+                let len = rx.bytes.len() - 3;
+                let mut limit = sp.max_payload();
+                if let Some(c) = &self.cur
+                    && let Some(e) = self.eps.get(&(c.ep, c.kind == Kind::In))
+                {
+                    limit = limit.min(usize::from(e.max_packet & 0x7FF));
+                } else if let Some(c) = &self.cur
+                    && c.ep == 0
+                    && self.mps0 != 0
+                {
+                    limit = limit.min(self.mps0);
+                }
+                if len > limit {
+                    self.viol(Rule::MaxPayload, sop, format!("{len} byte payload, limit {limit}"));
+                }
+            }
+        }
+        match parsed {
+            Parsed::Ok(pkt) if !defect => self.txn_packet(pkt, &rx),
+            _ => self.txn_corrupt(&rx),
+        }
+    }
+
+    fn check_sof_interval(&mut self, rx: &RxPacket) {
+        let frame = match parse(&rx.bytes) {
+            Parsed::Ok(Packet::Sof { frame }) => Some(frame),
+            _ => None,
+        };
+        let sp = rx.speed;
+        let nominal = if sp == Speed::Hs { 125 * US } else { MS };
+        let tol = if sp == Speed::Hs { 62_500 } else { 500_000 };
+        if let Some((t_prev, f_prev, run)) = self.last_sof {
+            let dt = rx.sop - t_prev;
+            if dt < nominal + nominal / 2 && dt.abs_diff(nominal) > tol {
+                self.viol(Rule::SofInterval, rx.sop, format!("SOF interval {dt} ps"));
+            }
+            if let Some(f) = frame {
+                let ok = if sp == Speed::Hs {
+                    if run >= 8 { f == (f_prev + 1) & 0x7FF } else { f == f_prev || f == (f_prev + 1) & 0x7FF }
+                } else {
+                    f == (f_prev + 1) & 0x7FF
+                };
+                // an interval of a missed SOF (two intervals) cannot be judged
+                if !ok && dt < nominal + nominal / 2 {
+                    self.viol(Rule::SofNumber, rx.sop, format!("frame {f} after {f_prev} (run {run})"));
+                }
+                let new_run = if f == f_prev { run + 1 } else { 1 };
+                self.last_sof = Some((rx.sop, f, new_run));
+                return;
+            }
+        }
+        if let Some(f) = frame {
+            self.last_sof = Some((rx.sop, f, 1));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // transaction level
+    // ------------------------------------------------------------------------------------------------------------------
+
+    fn window(&self) -> Ps {
+        if self.speed == Speed::Hs { Speed::Hs.bits_ps(816) } else { self.speed.bits_ps(18) }
+    }
+
+    fn min_wait(&self) -> Ps {
+        if self.speed == Speed::Hs { Speed::Hs.bits_ps(736) } else { self.speed.bits_ps(18) }
+    }
+
+    /// Settle the pending response expectation against a packet that starts at `sop` from `src`. Returns true if it is a response.
+    fn resolve_pending(&mut self, src: Src, sop: Ps) -> bool {
+        let Some(p) = self.pend.take() else { return false };
+        let gap = sop.saturating_sub(p.since);
+        let win = self.window();
+        if src == p.responder && gap < win {
+            let sp = self.speed;
+            let max = if sp == Speed::Hs {
+                sp.bits_ps(192)
+            } else if src == Src::Device {
+                sp.bits_ps(13) / 2
+            } else {
+                sp.bits_ps(15) / 2
+            };
+            if gap > max {
+                self.viol(Rule::IpdResponse, sop, format!("response {gap} ps after the packet (limit {max} ps)"));
+            }
+            true
+        } else {
+            if gap >= win {
+                self.viol(p.rule, sop, format!("no response within {win} ps (next packet after {gap} ps)"));
+            } else if src == Src::Host && gap < self.min_wait() {
+                self.viol(Rule::HostGaveUp, sop, format!("host sent a packet {gap} ps after one that expects a response"));
+            }
+            false
+        }
+    }
+
+    /// Call at the end of the run to settle an outstanding response expectation.
+    pub fn finish(&mut self, t: Ps) {
+        if let Some(p) = self.pend.take()
+            && t.saturating_sub(p.since) >= self.window()
+        {
+            self.viol(p.rule, t, "no response before the end of the run".into());
+        }
+    }
+
+    fn txn_corrupt(&mut self, rx: &RxPacket) {
+        // a corrupted packet from the expected responder still is a response (it started); anything else drops the transaction
+        self.resolve_pending(rx.src, rx.sop);
+        self.cur = None;
+    }
+
+    fn ep_type(&self, ep: u8, dir_in: bool) -> EpType {
+        if ep == 0 {
+            return EpType::Control;
+        }
+        self.eps.get(&(ep, dir_in)).map(|e| e.ty).unwrap_or(EpType::Bulk)
+    }
+
+    fn txn_packet(&mut self, pkt: Packet, rx: &RxPacket) {
+        let (sop, end, src) = (rx.sop, rx.end, rx.src);
+        self.resolve_pending(src, sop);
+        match pkt {
+            Packet::Sof { .. } => {}
+            Packet::Token { pid, addr, ep } => {
+                if addr != self.dev_addr || src != Src::Host {
+                    self.cur = None;
+                    return;
+                }
+                let kind = match pid {
+                    Pid::In => Kind::In,
+                    Pid::Out => Kind::Out,
+                    Pid::Setup => Kind::Setup,
+                    Pid::Ping => Kind::Ping,
+                    _ => {
+                        self.cur = None;
+                        return;
+                    }
+                };
+                self.cur = Some(Cur { kind, ep, data: None });
+                match kind {
+                    Kind::In => self.pend = Some(Pend { responder: Src::Device, since: end, rule: Rule::MissingData }),
+                    Kind::Ping => self.pend = Some(Pend { responder: Src::Device, since: end, rule: Rule::MissingHandshake }),
+                    _ => {}
+                }
+            }
+            Packet::Data { pid, data } => {
+                let Some(mut c) = self.cur.take() else { return };
+                let bit = pid == Pid::Data1;
+                match (c.kind, src) {
+                    (Kind::Setup, Src::Host) | (Kind::Out, Src::Host) if c.data.is_none() => {
+                        self.host_data(&c, pid, bit, &data, rx);
+                        c.data = Some((bit, data));
+                        self.cur = Some(c);
+                    }
+                    (Kind::In, Src::Device) if c.data.is_none() => {
+                        self.device_data(&c, pid, bit, &data, rx);
+                        c.data = Some((bit, data));
+                        self.cur = Some(c);
+                    }
+                    _ => {}
+                }
+            }
+            Packet::Handshake(h) => {
+                let Some(c) = self.cur.take() else { return };
+                self.handshake(&c, h, src, sop);
+            }
+        }
+    }
+
+    fn toggle_check(&mut self, ep: u8, dir_in: bool, bit: bool, t: Ps) {
+        let st = self.tog.entry((ep, dir_in)).or_default();
+        let exp = st.expected();
+        if bit != exp {
+            let m = format!("ep {ep} {} data PID DATA{} where DATA{} is due", if dir_in { "IN" } else { "OUT" }, u8::from(bit), u8::from(exp));
+            self.viol(Rule::DataToggle, t, m);
+        }
+        let st = self.tog.entry((ep, dir_in)).or_default();
+        st.last = Some(bit);
+        st.acked = false;
+    }
+
+    fn host_data(&mut self, c: &Cur, pid: Pid, bit: bool, data: &[u8], rx: &RxPacket) {
+        let (ep, end, sop) = (c.ep, rx.end, rx.sop);
+        if c.kind == Kind::Setup {
+            if pid != Pid::Data0 || data.len() != 8 {
+                self.viol(Rule::SetupData, sop, format!("SETUP data {} len {}", pid.name(), data.len()));
+            }
+            // a SETUP initialises both sequence bits: the data stage starts with DATA1 (8.6.1)
+            for dir in [false, true] {
+                self.tog.insert((ep, dir), Tog { last: Some(false), acked: true });
+            }
+            if let Some(s) = Setup::parse(data) {
+                if s.b_request == req::SET_ADDRESS && s.kind() == 0 && (s.w_length != 0 || s.w_value > 127 || s.w_index != 0) {
+                    self.viol(Rule::SetAddressStatus, sop, format!("SET_ADDRESS {s:?}"));
+                }
+                self.ctl = Some(Ctl { setup: s, stage: if s.w_length == 0 { Stage::Status } else { Stage::Data }, bytes: Vec::new(), out_len: 0 });
+            }
+            self.pend = Some(Pend { responder: Src::Device, since: end, rule: Rule::MissingHandshake });
+            return;
+        }
+        let ty = self.ep_type(ep, false);
+        if ty == EpType::Isochronous {
+            if self.speed == Speed::Fs && pid != Pid::Data0 {
+                self.viol(Rule::IsoPid, sop, format!("FS isochronous OUT data {}", pid.name()));
+            }
+            return;
+        }
+        if ep == 0 {
+            self.status_check(false, pid, data.len(), sop);
+        }
+        self.toggle_check(ep, false, bit, sop);
+        self.pend = Some(Pend { responder: Src::Device, since: end, rule: Rule::MissingHandshake });
+    }
+
+    fn device_data(&mut self, c: &Cur, pid: Pid, bit: bool, data: &[u8], rx: &RxPacket) {
+        let (ep, end, sop) = (c.ep, rx.end, rx.sop);
+        let ty = self.ep_type(ep, true);
+        if ty == EpType::Isochronous {
+            if self.speed == Speed::Fs && pid != Pid::Data0 {
+                self.viol(Rule::IsoPid, sop, format!("FS isochronous IN data {}", pid.name()));
+            }
+            return;
+        }
+        if ep == 0 {
+            self.status_check(true, pid, data.len(), sop);
+            if let Some(ctl) = &self.ctl
+                && ctl.stage == Stage::Data
+                && ctl.setup.dir_in()
+                && ctl.setup.b_request == req::GET_DESCRIPTOR
+                && ctl.bytes.len() + data.len() > usize::from(ctl.setup.w_length)
+            {
+                self.viol(Rule::GetDescriptorLength, sop, format!("{} bytes returned for wLength {}", ctl.bytes.len() + data.len(), ctl.setup.w_length));
+            }
+        }
+        self.toggle_check(ep, true, bit, sop);
+        self.pend = Some(Pend { responder: Src::Host, since: end, rule: Rule::HostNoAck });
+    }
+
+    /// X10: a control status stage packet is a zero-length DATA1.
+    fn status_check(&mut self, dir_in: bool, pid: Pid, len: usize, t: Ps) {
+        let Some(ctl) = &self.ctl else { return };
+        let data_dir_in = ctl.setup.dir_in();
+        let is_status = match ctl.stage {
+            Stage::Done => false,
+            Stage::Status => dir_in == (ctl.setup.w_length == 0 || !data_dir_in),
+            Stage::Data => dir_in != data_dir_in,
+        };
+        if is_status && (len != 0 || pid != Pid::Data1) {
+            self.viol(Rule::StatusStage, t, format!("status stage {} len {len}", pid.name()));
+        }
+    }
+
+    fn handshake(&mut self, c: &Cur, h: Pid, src: Src, t: Ps) {
+        let ty = self.ep_type(c.ep, c.kind == Kind::In);
+        let iso = ty == EpType::Isochronous;
+        let hs = self.speed == Speed::Hs;
+        match (c.kind, src) {
+            (Kind::Out | Kind::Setup, Src::Device) if c.data.is_some() => {
+                if iso {
+                    self.viol(Rule::IsoHandshake, t, format!("{} after isochronous OUT data", h.name()));
+                    return;
+                }
+                if c.kind == Kind::Setup {
+                    if h != Pid::Ack {
+                        self.viol(Rule::SetupHandshake, t, format!("{} to SETUP data", h.name()));
+                    }
+                } else {
+                    let ok = matches!(h, Pid::Ack | Pid::Nak | Pid::Stall) || (hs && h == Pid::Nyet);
+                    if !ok {
+                        self.viol(Rule::HandshakeKind, t, format!("{} after OUT data", h.name()));
+                    }
+                }
+                if matches!(h, Pid::Ack | Pid::Nyet) {
+                    self.acked += 1;
+                    self.tog.entry((c.ep, false)).or_default().acked = true;
+                    self.data_acked(c, false);
+                }
+            }
+            (Kind::Ping, Src::Device) => {
+                if !matches!(h, Pid::Ack | Pid::Nak | Pid::Stall) {
+                    self.viol(Rule::HandshakeKind, t, format!("{} after PING", h.name()));
+                }
+            }
+            (Kind::In, Src::Device) if c.data.is_none() => {
+                if !matches!(h, Pid::Nak | Pid::Stall) {
+                    self.viol(Rule::HandshakeKind, t, format!("{} to an IN token", h.name()));
+                }
+            }
+            (Kind::In, Src::Host) if c.data.is_some() => {
+                if iso {
+                    self.viol(Rule::IsoHandshake, t, format!("{} after isochronous IN data", h.name()));
+                    return;
+                }
+                if h != Pid::Ack {
+                    self.viol(Rule::HandshakeKind, t, format!("host answered IN data with {}", h.name()));
+                } else {
+                    self.acked += 1;
+                    self.tog.entry((c.ep, true)).or_default().acked = true;
+                    self.data_acked(c, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Control-transfer bookkeeping when a data packet of endpoint 0 was acknowledged.
+    fn data_acked(&mut self, c: &Cur, dir_in: bool) {
+        if c.ep != 0 {
+            return;
+        }
+        let Some((_, data)) = &c.data else { return };
+        if c.kind == Kind::Setup {
+            return;
+        }
+        let data = data.clone();
+        let mps0 = if self.mps0 == 0 { 8 } else { self.mps0 };
+        let Some(mut ctl) = self.ctl.take() else { return };
+        let data_dir_in = ctl.setup.dir_in();
+        match ctl.stage {
+            Stage::Data if dir_in == data_dir_in => {
+                if dir_in {
+                    ctl.bytes.extend_from_slice(&data);
+                } else {
+                    ctl.out_len += data.len();
+                }
+                let total = if dir_in { ctl.bytes.len() } else { ctl.out_len };
+                if total >= usize::from(ctl.setup.w_length) || data.len() < mps0 {
+                    ctl.stage = Stage::Status;
+                    if dir_in && ctl.setup.b_request == req::GET_DESCRIPTOR {
+                        let (s, b) = (ctl.setup, ctl.bytes.clone());
+                        self.check_descriptor(&s, &b);
+                    }
+                }
+            }
+            Stage::Data | Stage::Status => {
+                // a status packet: the transfer is over
+                if ctl.stage == Stage::Data && dir_in && ctl.setup.b_request == req::GET_DESCRIPTOR {
+                    // early status of a read: the descriptor is whatever came
+                }
+                self.finish_control(&ctl);
+                ctl.stage = Stage::Done;
+            }
+            Stage::Done => {}
+        }
+        self.ctl = Some(ctl);
+    }
+
+    fn finish_control(&mut self, ctl: &Ctl) {
+        let s = ctl.setup;
+        if s.kind() != 0 {
+            return;
+        }
+        match s.b_request {
+            req::SET_ADDRESS => self.dev_addr = (s.w_value & 0x7F) as u8,
+            req::SET_CONFIGURATION | req::SET_INTERFACE => {
+                self.tog.retain(|(ep, _), _| *ep == 0);
+            }
+            req::CLEAR_FEATURE if s.recipient() == 2 && s.w_value == 0 => {
+                let ep = (s.w_index & 0xF) as u8;
+                let dir_in = s.w_index & 0x80 != 0;
+                self.tog.remove(&(ep, dir_in));
+            }
+            _ => {}
+        }
+    }
+
+    fn check_descriptor(&mut self, s: &Setup, d: &[u8]) {
+        let ty = (s.w_value >> 8) as u8;
+        let t = self.cur_t;
+        match ty {
+            dtype::DEVICE if d.len() >= 8 => {
+                let mps = usize::from(d[7]);
+                if d[0] != 18 || d[1] != dtype::DEVICE || ![8, 16, 32, 64].contains(&mps) || (self.speed == Speed::Hs && mps != 64) {
+                    self.viol(Rule::DeviceDescriptor, t, format!("device descriptor bLength {} type {} bMaxPacketSize0 {}", d[0], d[1], mps));
+                }
+                self.mps0 = mps;
+                if d.len() >= 18 && d.len() != 18 {
+                    self.viol(Rule::DeviceDescriptor, t, format!("device descriptor of {} bytes", d.len()));
+                }
+            }
+            dtype::CONFIGURATION if d.len() >= 9 => {
+                let total = usize::from(d[2]) | (usize::from(d[3]) << 8);
+                if d[0] != 9 || d[1] != dtype::CONFIGURATION {
+                    self.viol(Rule::ConfigTotalLength, t, format!("configuration descriptor bLength {} type {}", d[0], d[1]));
+                }
+                let expect = total.min(usize::from(s.w_length));
+                if d.len() != expect {
+                    self.viol(Rule::ConfigTotalLength, t, format!("wTotalLength {total}, wLength {}, {} bytes returned", s.w_length, d.len()));
+                } else if d.len() == total {
+                    // the whole set: walk it
+                    let mut i = 0;
+                    let mut ok = true;
+                    while i < d.len() {
+                        let l = usize::from(d[i]);
+                        if l < 2 || i + l > d.len() {
+                            ok = false;
+                            break;
+                        }
+                        i += l;
+                    }
+                    if !ok || i != total {
+                        self.viol(Rule::ConfigTotalLength, t, format!("the descriptors do not add up to wTotalLength {total}"));
+                    }
+                    if let Some(eps) = parse_endpoints(d) {
+                        let mut j = 0;
+                        while j < d.len() {
+                            let l = usize::from(d[j]);
+                            if d[j + 1] == dtype::ENDPOINT && (l != 7 || d[j + 2] & 0x70 != 0) {
+                                self.viol(Rule::EndpointDescriptor, t, format!("endpoint descriptor bLength {l} address {:#x}", d[j + 2]));
+                            }
+                            j += l.max(2);
+                        }
+                        for e in eps {
+                            self.eps.insert((e.number(), e.is_in()), e);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

@@ -41,7 +41,7 @@ rule_enum! {
         ConfigTotalLength => ("USB-D2", "USB 2.0 9.6.3, Table 9-10", "a configuration descriptor has bLength 9, bDescriptorType 2 and a wTotalLength equal to the length of the descriptor set the device returns"),
         EndpointDescriptor => ("USB-D3", "USB 2.0 9.6.6, Table 9-13", "an endpoint descriptor has bLength 7, bDescriptorType 5, bEndpointAddress with bits 6..4 zero and a bmAttributes transfer type"),
         GetDescriptorLength => ("USB-D4", "USB 2.0 9.4.3", "the data returned to a GET_DESCRIPTOR request is the descriptor truncated to wLength bytes (never longer than wLength)"),
-        SetAddressStatus => ("USB-D5", "USB 2.0 9.4.6, 9.2.6.3", "a SET_ADDRESS request has no data stage (wLength 0) and a device address of at most 127; the function answers its status stage at the old address"),
+        SetAddressStatus => ("USB-D5", "USB 2.0 9.4.6", "a SET_ADDRESS request has wValue (the device address) of at most 127, wIndex 0 and wLength 0 (no data stage)"),
         // ---- L: line signalling and timing -----------------------------------------------------------------------------
         Sync => ("USB-L1", "USB 2.0 7.1.10", "a packet starts with the SYNC pattern: KJKJKJKK (low- and full-speed) or fifteen KJ pairs and KK (high-speed, 32 symbols as sent by the source)"),
         DataRate => ("USB-L2", "USB 2.0 7.1.11", "the data rate measured over the SYNC pattern is within the tolerance of the nominal rate: 1.5 Mb/s, 12 Mb/s, 480 Mb/s (tolerances defined here, see README)"),

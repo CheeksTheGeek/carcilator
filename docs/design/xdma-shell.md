@@ -86,6 +86,29 @@ descriptor is the normal engine (status, completed count, interrupts, poll-mode 
 (`rtl/xdma_ref`) is the injector: registers in the AXI4-Lite user BAR (H2C channel i at 0x20 + 0x20 i, C2H at 0xA0 + 0x20 i) queue
 descriptors and a registered `load` follows each `ready` seen, so the "one more" rule is exercised.
 
+**X10. AXI Bridge mode** (`functional_mode AXI_Bridge`; PG195 only says "see PG194", so the behaviour is PG194's "BAR and Address
+Translation", "AXI Bridge Operations" and the Bridge register map, Table 19). Ports from Vivado (`xdma_bridge128` column): `m_axib_*`
+(AXI4 master, PCIe to AXI), `s_axib_*` (AXI4 slave, AXI to PCIe, with `awregion`), `s_axil_*` (AXI4-Lite slave = the bridge registers),
+`interrupt_out`, `usr_irq_req/ack` (1 bit), `cfg_ltssm_state`, `axi_ctl_aresetn`; no DMA channels, no DMA BAR (`crates/xdma-carc/src/bridge.rs`).
+* PCIe to AXI: a memory request to BAR n becomes INCR bursts on `m_axib_*` at `PCIEBAR2AXIBAR_n + offset`, full bus width ("the size of the
+  data burst on the Master AXI interface will always equal the width of the AXI data bus"), first/last byte enables as `wstrb`, bursts
+  <= 256 beats and never across 4 KB; reads become AXI reads cut to the DWs asked and returned as 64-byte-chunk completions; SLVERR /
+  DECERR give a Completer Abort completion and Interrupt Decode bits 27 / 26.
+* AXI to PCIe: a burst inside AXI BAR n (`axibar_n ..= axibar_highaddr_n`, a power-of-two window >= 4 KB) goes to
+  `(AXIBAR2PCIEBAR_n & ~mask) | (addr & mask)`; writes become MWr runs of contiguous strobed bytes (MPS / 4 KB split, 32- or 64-bit
+  header by address), reads MRd split at MRRS / 4 KB with the completions reassembled and returned as R beats. Outside every window,
+  or a non-INCR burst (Interrupt Decode bit 25), is SLVERR. Narrow bursts are placed by address lane.
+* Registers (AXI4-Lite, offsets of PG194 Table 19): 0x130 Bridge Info (Gen2 / Gen3 capable), 0x134 Status/Control (Global Disable bit 8),
+  0x138 Interrupt Decode (RW1C), 0x13C Interrupt Mask (EP-writable bits only), 0x140 Bus Location, 0x144 PHY Status, 0x208..0x234
+  AXIBAR2PCIEBAR_nU/L (read/write, reset = the parameter). `interrupt_out = decode & mask != 0 && !Global Disable`. 0x00 / 0x08 read the
+  ID and class words ([I]; the rest of the configuration header mirror and the Root Port registers read 0). The one user interrupt
+  (`usr_irq_req` / `ack`, [I]: PG194's `intx_msi_*` handshake is the Gen3 bridge's, the xdma bridge variant has the usr_irq pair) is MSI
+  vector 0 or INTx.
+* Reference user design: `xdma_user_bridge` (`rtl/xdma_ref`): the m_axib memory (BAR0) plus a command block in BAR1 (AXI address bit
+  28) that makes an AXI4 master and an AXI4-Lite master on the bridge do a scripted run (program AXIBAR2PCIEBAR_0, write a pattern,
+  read it back and compare, FIXED burst, interrupt_out sequence) and report in the BAR0 memory; the Rust twin is
+  `tests/model/bridge.rs`; the host program is `xdma_bridge` (`bridge_programs.rs`).
+
 ## Gates
 * Rust level (`tools/xdma/test.sh`): host programs drive the whole shell through the real endpoint core against the Rust user model
   (`crates/xdma-carc/tests/model`: AXI4 memory with jittered ready/valid and 4 KB-crossing / `wlast` assertions, AXI4-Lite slave, stream

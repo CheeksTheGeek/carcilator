@@ -96,7 +96,7 @@ module xdma_user_mm #(parameter DW = 128, parameter AW = 18, parameter AXW = 64)
     end else begin
       tap_we <= 0;
       awready <= !wactive && !bvalid && !(awvalid && awready);
-      if (awvalid && awready) begin wactive <= 1; waddr <= awaddr; wid <= awid; end
+      if (awvalid && awready) begin wactive <= 1; waddr <= 64'(awaddr); wid <= awid; end
       wready <= wactive && !(wvalid && wready && wlast);
       if (wvalid && wready && wactive) begin
         for (i = 0; i < B; i = i + 1)
@@ -119,7 +119,7 @@ module xdma_user_mm #(parameter DW = 128, parameter AW = 18, parameter AXW = 64)
       arready <= 0; rvalid <= 0; rlast <= 0; rdata <= 0; rid <= 0; ractive <= 0; raddr <= 0; rleft <= 0; rid_q <= 0;
     end else begin
       arready <= !ractive && !(arvalid && arready);
-      if (arvalid && arready) begin ractive <= 1; raddr <= araddr; rleft <= arlen + 1; rid_q <= arid; end
+      if (arvalid && arready) begin ractive <= 1; raddr <= 64'(araddr); rleft <= arlen + 1; rid_q <= arid; end
       if (ractive && (!rvalid || rready)) begin
         rvalid <= 1;
         rdata <= mem[(raddr >> LB) % DEPTH];
@@ -361,8 +361,8 @@ module xdma_user_bridge #(parameter DW = 128, parameter AXW = 32) (
               a = c_axi + pos;
               nbeats <= ((a % B) + chunk + B - 1) / B;
               beat_k <= 0;
-              awaddr <= a; awid <= 4'd1; awsize <= LB; awburst <= 2'd1; awvalid <= 1;
-              awlen <= ((a % B) + chunk + B - 1) / B - 1;
+              awaddr <= a; awid <= 4'd1; awsize <= 3'(LB); awburst <= 2'd1; awvalid <= 1;
+              awlen <= 8'(((a % B) + chunk + B - 1) / B - 1);
               sub <= 2;
             end
             2: begin
@@ -414,8 +414,8 @@ module xdma_user_bridge #(parameter DW = 128, parameter AXW = 32) (
               a = c_axi + pos;
               nbeats <= ((a % B) + chunk + B - 1) / B;
               beat_k <= 0;
-              araddr <= a; arid <= 4'd2; arsize <= LB; arburst <= c_cmd[5] ? 2'd0 : 2'd1; arvalid <= 1;
-              arlen <= ((a % B) + chunk + B - 1) / B - 1;
+              araddr <= a; arid <= 4'd2; arsize <= 3'(LB); arburst <= c_cmd[5] ? 2'd0 : 2'd1; arvalid <= 1;
+              arlen <= 8'(((a % B) + chunk + B - 1) / B - 1);
               rready <= 1;
               sub <= 2;
             end

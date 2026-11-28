@@ -12,6 +12,8 @@ use pcie4_carc::cfg::{BarCfg, CoreCfg};
 use pcie4_carc::core::{Core, Path};
 use pcie4_axis::Width;
 
+pub mod bridge;
+
 pub struct Rng(u64);
 
 impl Rng {
@@ -72,6 +74,10 @@ impl Inj {
 }
 
 pub struct UserModel {
+    /// AXI Bridge mode: the BAR-side memory is on the bridge's `m_axib_*` master (`UserOut::bypass`) and `br` is the user's AXI master.
+    pub bridge: bool,
+    pub br: bridge::BrUser,
+    taps: Vec<(u64, u32)>,
     pub inj_h2c: [Inj; 4],
     pub inj_c2h: [Inj; 4],
     pub beat: usize,
@@ -104,6 +110,9 @@ pub const MEM: usize = 1 << 20;
 impl UserModel {
     pub fn new(beat: usize, jitter: bool, seed: u64) -> UserModel {
         UserModel {
+            bridge: false,
+            br: Default::default(),
+            taps: Vec::new(),
             beat,
             mem: vec![0; MEM],
             jitter,
@@ -138,12 +147,14 @@ impl UserModel {
     /// One cycle: what the user drives now, given what the subsystem drives now (`o`, set at the previous edge).
     pub fn step(&mut self, o: &UserOut, sys_reset_n: bool) -> UserIn {
         let mut u = UserIn { sys_reset_n, ..Default::default() };
+        let mo = if self.bridge { &o.bypass } else { &o.mm };
+        let mut um = MmIn::default();
         // ---- AXI4 slave: AW, W
         let aw_ready = self.aw.len() < 4 && self.ok();
         let w_ready = self.cur_aw.is_some() && self.ok();
-        u.mm.aw_ready = aw_ready;
-        u.mm.w_ready = w_ready;
-        if let (Some(a), true) = (&o.mm.aw, aw_ready) {
+        um.aw_ready = aw_ready;
+        um.w_ready = w_ready;
+        if let (Some(a), true) = (&mo.aw, aw_ready) {
             assert!(a.burst == 1 && 1usize << a.size == self.beat, "AW size/burst {a:?}");
             let base = a.addr & !(self.beat as u64 - 1);
             let end = base + (u64::from(a.len) + 1) * self.beat as u64;
@@ -154,8 +165,15 @@ impl UserModel {
             && let Some(a) = self.aw.pop_front() {
                 self.cur_aw = Some((a, 0));
             }
-        if let (Some(w), true, Some((a, k))) = (&o.mm.w, w_ready, self.cur_aw.as_mut()) {
+        if let (Some(w), true, Some((a, k))) = (&mo.w, w_ready, self.cur_aw.as_mut()) {
             let base = (a.addr & !(self.beat as u64 - 1)) + *k as u64 * self.beat as u64;
+            if self.bridge {
+                for j in (0..self.beat).step_by(4) {
+                    if w.strb >> j & 0xf == 0xf {
+                        self.taps.push((base + j as u64, u32::from_le_bytes([w.data[j], w.data[j + 1], w.data[j + 2], w.data[j + 3]])));
+                    }
+                }
+            }
             for j in 0..self.beat {
                 if w.strb >> j & 1 != 0 {
                     let at = (base as usize + j) % MEM;
@@ -173,17 +191,17 @@ impl UserModel {
         }
         // B
         if let Some(&(id, resp)) = self.b.front() {
-            u.mm.b_valid = true;
-            u.mm.b_id = id;
-            u.mm.b_resp = resp;
-            if o.mm.b_ready {
+            um.b_valid = true;
+            um.b_id = id;
+            um.b_resp = resp;
+            if mo.b_ready {
                 self.b.pop_front();
             }
         }
         // ---- AXI4 slave: AR, R
         let ar_ready = self.ar.len() < 4 && self.ok();
-        u.mm.ar_ready = ar_ready;
-        if let (Some(a), true) = (&o.mm.ar, ar_ready) {
+        um.ar_ready = ar_ready;
+        if let (Some(a), true) = (&mo.ar, ar_ready) {
             assert!(a.burst == 1 && 1usize << a.size == self.beat, "AR size/burst {a:?}");
             self.ar.push_back(a.clone());
         }
@@ -198,17 +216,22 @@ impl UserModel {
             }
         let rv = !self.r.is_empty() && self.ok();
         if let (true, Some((d, resp, last, id))) = (rv, self.r.front()) {
-            u.mm.r_valid = true;
-            u.mm.r_data = d.clone();
-            u.mm.r_resp = *resp;
-            u.mm.r_last = *last;
-            u.mm.r_id = *id;
-            if o.mm.r_ready {
+            um.r_valid = true;
+            um.r_data = d.clone();
+            um.r_resp = *resp;
+            um.r_last = *last;
+            um.r_id = *id;
+            if mo.r_ready {
                 self.stats_r += self.beat as u64;
                 self.r.pop_front();
             }
         } else {
-            u.mm.r_data = vec![0; self.beat];
+            um.r_data = vec![0; self.beat];
+        }
+        if self.bridge {
+            u.bypass = um;
+        } else {
+            u.mm = um;
         }
         // ---- AXI4-Lite slave: regs at 0 scratch, 4 irq control, 8 id, 12 counter of writes
         let l = &o.lite_m;
@@ -309,6 +332,14 @@ impl UserModel {
                 self.st_hold[k] = None;
             }
         }
+        if self.bridge {
+            for (a, v) in std::mem::take(&mut self.taps) {
+                self.br.tap(a, v);
+            }
+            let beat = self.beat;
+            self.br.step(o, &mut u, &mut self.mem, beat);
+            u.usr_irq_req = u32::from(self.br.irq);
+        }
         u
     }
 }
@@ -324,6 +355,24 @@ pub fn mk_cfg(bits: usize, st: bool, h2c: usize, c2h: usize, usr_irq: usize) -> 
     core.bars[0] = BarCfg { size: 1 << 20, ..Default::default() };
     core.bars[1] = BarCfg { size: 1 << 16, ..Default::default() };
     let mut c = XdmaCfg { core, st, h2c, c2h, usr_irq, lite_bar: Some(0), dma_bar: 1, byp_bar: None, dsc_byp_h2c: 0, dsc_byp_c2h: 0, bridge: None };
+    c.normalise();
+    c
+}
+
+/// AXI Bridge configuration of `tools/xdma/samples/xdma_bridge128.json` at the given AXI width: BAR0 128 KB -> AXI 0x0, BAR1 64 KB ->
+/// AXI 0x1000_0000; AXI BAR 0 = 0x4000_0000..=0x4000_FFFF (translation 0 until programmed), AXI BAR 1 = 0x5000_0000..=0x5000_0FFF ->
+/// PCIe 0x1_2000_0000.
+pub fn mk_bridge_cfg(bits: usize) -> XdmaCfg {
+    let mut c = mk_cfg(bits, false, 0, 0, 1);
+    c.core.bars[0] = BarCfg { size: 1 << 17, ..Default::default() };
+    c.core.bars[1] = BarCfg { size: 1 << 16, ..Default::default() };
+    c.lite_bar = None;
+    c.dma_bar = 255;
+    let mut b = xdma_carc::cfg::BridgeCfg::default();
+    b.pcie2axi[1] = 0x1000_0000;
+    b.axibars.push(xdma_carc::cfg::AxiBar { base: 0x4000_0000, high: 0x4000_ffff, to_pcie: 0 });
+    b.axibars.push(xdma_carc::cfg::AxiBar { base: 0x5000_0000, high: 0x5000_0fff, to_pcie: 0x1_2000_0000 });
+    c.bridge = Some(b);
     c.normalise();
     c
 }
@@ -348,6 +397,7 @@ pub fn run_program(cfg: XdmaCfg, program: &str, jitter: bool, max_cycles: u64) -
     let beat = cfg.beat_bytes();
     let mut dev = Xdma::new(cfg, core).expect("xdma");
     let mut user = UserModel::new(beat, jitter, 0x5eed);
+    user.bridge = dev.cfg.bridge.is_some();
     let mut o = UserOut::default();
     let mut lines = Vec::new();
     let mut done = None;

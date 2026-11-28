@@ -86,6 +86,21 @@ fn check_cfg(cfg: xdma_carc::cfg::XdmaCfg, program: &str, jitter: bool, cycles: 
     r
 }
 
+#[test]
+fn bridge_128_jitter() {
+    check_cfg(mk_bridge_cfg(128), "xdma_bridge", true, 60_000_000);
+}
+
+#[test]
+fn bridge_64() {
+    check_cfg(mk_bridge_cfg(64), "xdma_bridge", false, 60_000_000);
+}
+
+#[test]
+fn bridge_512_jitter() {
+    check_cfg(mk_bridge_cfg(512), "xdma_bridge", true, 60_000_000);
+}
+
 fn dsc(mut cfg: xdma_carc::cfg::XdmaCfg) -> xdma_carc::cfg::XdmaCfg {
     cfg.dsc_byp_h2c = 1;
     cfg.dsc_byp_c2h = 1;

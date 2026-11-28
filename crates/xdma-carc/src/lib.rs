@@ -4,6 +4,8 @@
 //! `pcie4_carc::core::Core` (the endpoint engine in pass-through mode linked to a root-complex engine running the host
 //! program) and [`dev::Xdma`], our DMA engine on its CQ/CC/RQ/RC interfaces.
 
+pub mod bridge;
+pub mod bridge_programs;
 pub mod cfg;
 pub mod dev;
 pub mod engine;
@@ -117,6 +119,41 @@ struct StPorts {
     c_sts: Option<usize>,
 }
 
+/// The bridge's AXI4 slave port (`s_axib_*`, AXI Bridge mode).
+struct AxiSPorts {
+    // inputs
+    awid: usize,
+    awaddr: usize,
+    awlen: usize,
+    awsize: usize,
+    awburst: usize,
+    awvalid: usize,
+    wdata: usize,
+    wstrb: usize,
+    wlast: usize,
+    wvalid: usize,
+    bready: usize,
+    arid: usize,
+    araddr: usize,
+    arlen: usize,
+    arsize: usize,
+    arburst: usize,
+    arvalid: usize,
+    rready: usize,
+    // outputs
+    awready: usize,
+    wready: usize,
+    bid: usize,
+    bresp: usize,
+    bvalid: usize,
+    arready: usize,
+    rid: usize,
+    rdata: usize,
+    rresp: usize,
+    rlast: usize,
+    rvalid: usize,
+}
+
 /// One descriptor-bypass port group (`h2c_dsc_byp_*_<n>` / `c2h_dsc_byp_*_<n>`, PG195 tables 35 / 36).
 struct DscPorts {
     ready: usize,
@@ -145,6 +182,10 @@ pub struct XdmaCore {
     c2h: Vec<Option<StPorts>>,
     h2c_dsc: Vec<Option<DscPorts>>,
     c2h_dsc: Vec<Option<DscPorts>>,
+    axi_s: Option<AxiSPorts>,
+    interrupt_out: Option<usize>,
+    ltssm: Option<usize>,
+    ctl_aresetn: Option<usize>,
     beat: usize,
     instance: String,
     lnk: bool,
@@ -399,7 +440,45 @@ impl Foreign for XdmaCore {
         } else {
             (Vec::new(), Vec::new())
         };
-        if !cfg.st && mm.is_none() {
+        let axi_s = find(init, false, "s_axib_awvalid").map(|_| {
+            let i = |n: &str| need(init, false, &format!("s_axib_{n}"));
+            let o = |n: &str| need(init, true, &format!("s_axib_{n}"));
+            AxiSPorts {
+                awid: i("awid"),
+                awaddr: i("awaddr"),
+                awlen: i("awlen"),
+                awsize: i("awsize"),
+                awburst: i("awburst"),
+                awvalid: i("awvalid"),
+                wdata: i("wdata"),
+                wstrb: i("wstrb"),
+                wlast: i("wlast"),
+                wvalid: i("wvalid"),
+                bready: i("bready"),
+                arid: i("arid"),
+                araddr: i("araddr"),
+                arlen: i("arlen"),
+                arsize: i("arsize"),
+                arburst: i("arburst"),
+                arvalid: i("arvalid"),
+                rready: i("rready"),
+                awready: o("awready"),
+                wready: o("wready"),
+                bid: o("bid"),
+                bresp: o("bresp"),
+                bvalid: o("bvalid"),
+                arready: o("arready"),
+                rid: o("rid"),
+                rdata: o("rdata"),
+                rresp: o("rresp"),
+                rlast: o("rlast"),
+                rvalid: o("rvalid"),
+            }
+        });
+        if cfg.bridge.is_some() != axi_s.is_some() {
+            panic!("xdma: {}: the AXI Bridge configuration and the s_axib_* ports disagree", init.instance);
+        }
+        if !cfg.st && mm.is_none() && cfg.bridge.is_none() {
             panic!("xdma: {}: memory-mapped configuration without m_axi_* ports", init.instance);
         }
         let dsc = |dir: &str, mask: u8, n: usize| -> Vec<Option<DscPorts>> {
@@ -437,6 +516,10 @@ impl Foreign for XdmaCore {
             c2h,
             h2c_dsc,
             c2h_dsc,
+            axi_s,
+            interrupt_out: find(init, true, "interrupt_out"),
+            ltssm: find(init, true, "cfg_ltssm_state"),
+            ctl_aresetn: find(init, true, "axi_ctl_aresetn"),
             beat,
             instance: init.instance.to_string(),
             lnk: false,
@@ -489,6 +572,11 @@ impl Foreign for XdmaCore {
                 if let Some(p) = p {
                     add(p.load, &format!("{dir}_dsc_byp_load_{k}"));
                 }
+            }
+        }
+        if let Some(p) = &self.axi_s {
+            for (i, n) in [(p.awvalid, "awvalid"), (p.wvalid, "wvalid"), (p.arvalid, "arvalid"), (p.bready, "bready"), (p.rready, "rready")] {
+                add(i, &format!("s_axib_{n}"));
             }
         }
         let w = Wiring { ctl };
@@ -557,6 +645,28 @@ impl Foreign for XdmaCore {
                 })
                 .collect()
         };
+        if let Some(p) = &self.axi_s {
+            u.axi_s = AxiSIn {
+                aw_valid: io.input_u64(p.awvalid) & 1 != 0,
+                aw_id: io.input_u64(p.awid) as u8 & 0xf,
+                aw_addr: io.input_u64(p.awaddr),
+                aw_len: io.input_u64(p.awlen) as u8,
+                aw_size: io.input_u64(p.awsize) as u8 & 7,
+                aw_burst: io.input_u64(p.awburst) as u8 & 3,
+                w_valid: io.input_u64(p.wvalid) & 1 != 0,
+                w_data: bytes_of(io, p.wdata, beat),
+                w_strb: mask_bits(io.input_u64(p.wstrb), beat),
+                w_last: io.input_u64(p.wlast) & 1 != 0,
+                b_ready: io.input_u64(p.bready) & 1 != 0,
+                ar_valid: io.input_u64(p.arvalid) & 1 != 0,
+                ar_id: io.input_u64(p.arid) as u8 & 0xf,
+                ar_addr: io.input_u64(p.araddr),
+                ar_len: io.input_u64(p.arlen) as u8,
+                ar_size: io.input_u64(p.arsize) as u8 & 7,
+                ar_burst: io.input_u64(p.arburst) as u8 & 3,
+                r_ready: io.input_u64(p.rready) & 1 != 0,
+            };
+        }
         u.h2c_byp = rd_dsc(&self.h2c_dsc);
         u.c2h_byp = rd_dsc(&self.c2h_dsc);
         let out = self.dev.tick(&u);
@@ -584,6 +694,30 @@ impl XdmaCore {
         self.lnk = o.lnk_up;
         io.set_output(self.lnk_up, u64::from(o.lnk_up));
         io.set_output(self.aresetn, u64::from(o.aresetn));
+        if let Some(p) = self.ctl_aresetn {
+            io.set_output(p, u64::from(o.aresetn));
+        }
+        if let Some(p) = self.ltssm {
+            // L0 is 6'h10 in the UltraScale+ block's LTSSM encoding ([I])
+            io.set_output(p, if o.lnk_up { 0x10 } else { 0 });
+        }
+        if let Some(p) = self.interrupt_out {
+            io.set_output(p, u64::from(o.interrupt_out));
+        }
+        if let Some(p) = &self.axi_s {
+            let s = &o.axi_s;
+            io.set_output(p.awready, u64::from(s.aw_ready));
+            io.set_output(p.wready, u64::from(s.w_ready));
+            io.set_output(p.bid, u64::from(s.b_id));
+            io.set_output(p.bresp, u64::from(s.b_resp));
+            io.set_output(p.bvalid, u64::from(s.b_valid));
+            io.set_output(p.arready, u64::from(s.ar_ready));
+            io.set_output(p.rid, u64::from(s.r_id));
+            set_bytes(io, p.rdata, &s.r_data, beat);
+            io.set_output(p.rresp, u64::from(s.r_resp));
+            io.set_output(p.rlast, u64::from(s.r_last));
+            io.set_output(p.rvalid, u64::from(s.r_valid));
+        }
         if let Some(p) = self.usr_irq_ack {
             io.set_output(p, u64::from(o.usr_irq_ack));
         }

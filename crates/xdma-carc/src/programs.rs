@@ -32,6 +32,9 @@ fn dsc_mm_entry(h: &mut Host) -> Fut<'_> {
 fn dsc_st_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(crate::dsc_programs::xdma_dsc_st(h))
 }
+fn bridge_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::bridge_programs::xdma_bridge(h))
+}
 
 /// Register the xdma host programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
@@ -43,12 +46,13 @@ pub fn register_all() {
         ("xdma_poll", poll_entry),
         ("xdma_dsc_mm", dsc_mm_entry),
         ("xdma_dsc_st", dsc_st_entry),
+        ("xdma_bridge", bridge_entry),
     ] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st"];
+pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st", "xdma_bridge"];
 
 pub(crate) const H2C: u32 = 0x0000;
 pub(crate) const C2H: u32 = 0x1000;

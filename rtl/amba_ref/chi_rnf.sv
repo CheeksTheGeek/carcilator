@@ -18,7 +18,7 @@
 //   rep_from / rep_to: 0 I, 1 UC, 2 UD, 3 SC, 4 SD, 5 UCE; rep_data: the 512-bit line after the event.
 // Memory line l starts with the 64-bit words 0x10000000 + 8 l + w. done: N_OPS operations finished.
 // FAULT (or +RNF_FAULT=n), once after 20 operations: 1 a ReadShared answered SC is installed UC (ST-3); 2 a snoop that needs the dirty data is answered
-// without it (SNP-2); 3 the second beat of a CopyBackWrData carries DataID 1 (RSP-14); 4 a CompAck is sent twice (RSP-3).
+// without it (SNP-3); 3 the second beat of a CopyBackWrData carries DataID 1 (RSP-14); 4 a CompAck is sent twice (RSP-1).
 module chi_rnf #(
   parameter int ID = 1,
   parameter int HN_ID = 10,
@@ -357,7 +357,7 @@ module chi_rnf #(
       // ---- snoop processing: one snoop per cycle, once the own request flit has left the pins; not in the cycles that complete a transaction
       busy = 1'b0; snoop_ok = 1'b0;
       ln = 8'd0; sopc = 5'd0; rnd = r[3];
-      if (cnt != 3'd0 && !txreqv_i && !txreqflitv && (state == S_IDLE || state == S_WAIT) && tx_run && rx_run) begin
+      if (sq_cnt != 3'd0 && !txreqv_i && !txreqflitv && (state == S_IDLE || state == S_WAIT) && tx_run && rx_run) begin
         logic [47:0] a;
         a = sq_addr[hd];
         ln = 8'((a - BASE) >> 6);
@@ -450,9 +450,9 @@ module chi_rnf #(
           else if (r_op == 7'h0B && comp) begin busy = 1'b1; state <= S_C1; end
           else if (r_op == 7'h0D && comp) begin busy = 1'b1; n_done <= n_done + 32'd1; state <= S_IDLE; end
           else if (r_op == 7'h1B && comp && dbid_v && !db_act) begin
+            logic [2:0] c2, rs;
             busy = 1'b1;
             // CompDBIDResp: send the line (or CopyBackWrData_I when a snoop took it) and end Invalid
-            logic [2:0] c2, rs;
             c2 = cst[r_line];
             case (c2)
               ST_UD: rs = 3'b110;

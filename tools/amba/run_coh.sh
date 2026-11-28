@@ -53,9 +53,9 @@ CONFIGS=(
   "bug_chi_rni_nocredit;FAIL:VIOLATION CHI LNK-1;;twin:chi_rni_rtl;+RNI_FAULT=1"
   "bug_chi_rni_x;FAIL:VIOLATION CHI X-1;;twin:chi_rni_rtl;+RNI_FAULT=2"
   "bug_chi_rnf_state;FAIL:VIOLATION CHI ST-3;;twin:chi_rnf_rtl;+RNF_FAULT=1"
-  "bug_chi_rnf_snpdata;FAIL:VIOLATION CHI SNP-2;;twin:chi_rnf_rtl;+RNF_FAULT=2"
+  "bug_chi_rnf_snpdata;FAIL:VIOLATION CHI SNP-3;;twin:chi_rnf_rtl;+RNF_FAULT=2"
   "bug_chi_rnf_dataid;FAIL:VIOLATION CHI RSP-14;;twin:chi_rnf_rtl;+RNF_FAULT=3"
-  "bug_chi_rnf_dupack;FAIL:VIOLATION CHI RSP-3;;twin:chi_rnf_rtl;+RNF_FAULT=4"
+  "bug_chi_rnf_dupack;FAIL:VIOLATION CHI RSP-1;;twin:chi_rnf_rtl;+RNF_FAULT=4"
 )
 
 rc=0

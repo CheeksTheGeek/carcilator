@@ -54,7 +54,7 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
 * WriteUniquePtl packetization (E.b 2.10.3 / 2.10.4): the upper half of a line is a 32-byte write addressed at line + 0x20 (DataID = Addr[5:4]); the checker
   flags a DataID that is not Addr[5:4] and byte enables outside the Size window (RSP-14 / RSP-13).
 * Faults (`+AMBA_FAULT`): 1 stale data (Home), 2 illegal state (RN-F 0), 3 missing snoop (Home), 4 credit leak (RN-F 0 transmitter), 5 missing CompAck,
-  6 FLITV without FLITPEND (Home); `+RNI_FAULT` 1 no credit (LNK-1), 2 X on FLITV (X-1); `+RNF_FAULT` (RTL RN-F) 1 ST-3, 2 SNP-2, 3 RSP-14, 4 RSP-3.
+  6 FLITV without FLITPEND (Home); `+RNI_FAULT` 1 no credit (LNK-1), 2 X on FLITV (X-1); `+RNF_FAULT` (RTL RN-F) 1 ST-3, 2 SNP-3, 3 RSP-14, 4 RSP-1.
 * Four state: an X / Z on `FLITV`, `FLITPEND`, `LCRDV`, `LINKACTIVE*` or a field of a valid flit is rule X-1 (CHI and ACE; model rule of PLAN.md D4): the
   channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
   back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data is read as 0 (gap).

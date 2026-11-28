@@ -52,5 +52,12 @@ name = "periph"
 version = "0.1.0"
 
 [[package]]
+name = "usb"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "vfio-user"
 version = "0.1.0"

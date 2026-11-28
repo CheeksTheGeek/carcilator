@@ -9,6 +9,8 @@
 //! * [`lite`]: AXI4-Lite register-style Manager and Subordinate. [`stream`]: AXI4-Stream source, sink, checker, scoreboard.
 //! * [`apb`]: APB2-APB5 checker, Requester, Completer. [`ahb`]: AHB-Lite / AHB5 checker, Manager, Subordinate, interconnect.
 //!   [`bridge`]: AHB-to-APB, AXI4-Lite-to-APB, AXI4-to-AHB.
+//! * [`ace`], [`ace_sys`]: ACE / ACE-Lite / ACE5-Lite checker and coherent system model; [`chi`], [`chi_sys`]: CHI Issue E.b flit checker and coherent system model
+//!   (`docs/ref/ace/`, `docs/ref/chi/`).
 //! * [`mem`]: sparse byte memory.
 //!
 //! Cycle contract: see [`types`].

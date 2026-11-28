@@ -788,3 +788,10 @@ impl Qdma {
         self.qs[usize::from(c2h)].entry(q).or_default()
     }
 }
+
+impl Qdma {
+    /// Completion timers are running (the shell keeps sending ticks while this holds).
+    pub fn timers_active(&self) -> bool {
+        !self.timers.is_empty()
+    }
+}

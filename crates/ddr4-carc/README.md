@@ -92,7 +92,7 @@ tWLS/tWLH reports inside a write-leveling sweep (`DDR4 WL-SWEEP-EDGES`, they are
 ### Run matrix (`run_all.sh`)
 
 * `x8` and `x16` at DDR4-1600K / 2400R / 3200AA: random traffic (3000 transactions, power-down every 700, self refresh every 1100) then every directed test
-  that the grade allows (gear-down from DDR4-2666, the 2 tCK read preamble from DDR4-2400, CRC + DM only where a WR code of MR0 reaches tWR_CRC_DM).
+  that the grade allows (gear-down from DDR4-2666, the 2 tCK read preamble from DDR4-2400, CRC + DM at every grade).
 * `x4` DDR4-2400R: sixteen x4 components (DM/DBI/TDQS do not exist on x4: those tests skip).
 * `x8` DDR4-3200AA initialised at DDR4-2133 (938 ps) with the second operating point DDR4-3200 (625 ps): the frequency-change test.
 * `x8` DDR4-2400R with the controller's timing values typed in by hand (`tools/ddr4/hand_DDR4-2400R_x8.svh`, every value cites its table and page of
@@ -145,15 +145,13 @@ Model / spec findings of the feature runs (each in a test of the directory above
 1. **MPR page 0 survived RESET_n** (model bug, fixed in `features/mpr.rs`, unit test in `tests/f_mpr.rs`): test 2 writes MPR1 = 0xA5, the next test re-initializes the
    device and still read 0xA5 (staggered read training failed). JESD79-4C 4.10.5: "after power up, the content of MPR page 0 should have the default value"; RESET_n
    restarts the device like a power-up (3.3.2). `Mpr::on_reset` now restores the defaults.
-2. **MR(WR) in the mandated initialization order** (model strictness, documented, not changed): enabling CRC (MR2) and DM (MR5) in the order of 3.3.1 reports
-   `MR(WR)` (programmed WR below tWR_CRC_DM) because MR0 is written last and still holds its reset value. A controller that wants DM + CRC programs MR0 (WR) and MR3
-   A10:A9 (Table 24) after the initialization and enables CRC last (what the CRC test does).
-3. **MR(combination) for RTT_WR in the initialization order** (model strictness, documented, not changed): MR2 (RTT_WR) is written before MR1 (DLL enable), and the model
-   reports "dynamic ODT is not supported with the DLL off (5.3.1)" for it, although MR1 A0 = 1 follows in the same sequence. This reads as a model false positive
-   (the DLL-off check should look at the state after the initialization); RTT_WR is programmed after the initialization in the ODT test.
-4. **tWR_CRC_DM above the largest WR code** (spec ambiguity): at DDR4-2933/3200 tWR_CRC_DM = tWR + 6 nCK = 30 nCK, the largest WR code of MR0 (Table 14) is 26, and Table 13
-   note 2 (WR programmed >= WRmin) with Table 170 note 9 (tWR_CRC_DM replaces tWR) can then not be met: the model reports MR(WR), so CRC + DM runs only where a code
-   reaches the limit (DDR4-2666 and below).
+2. **MR(WR) in the mandated initialization order** (model false positive, FIXED): enabling CRC (MR2) and DM (MR5) in the order of 3.3.1 reported `MR(WR)` against
+   tWR_CRC_DM because MR0 is written last. The model now holds MR0 WR only to WRmin of tWR (Table 13 note 2); the CRC + DM test initializes the device with CRC, DM and
+   the Table 24 MR3 latency in the standard order.
+3. **MR(combination) for RTT_WR in the initialization order** (model false positive, FIXED): MR2 (RTT_WR) is written before MR1 (DLL enable). The combination is now
+   judged on a write command with RTT_WR selected and the DLL off (5.3.1), not at the MRS.
+4. **tWR_CRC_DM above the largest WR code** (FIXED): at DDR4-2933/3200 tWR_CRC_DM = 30 nCK > 26 (largest WR code). tWR_CRC_DM is now checked as a time (data end to PRE, and
+   to the internal precharge of WRA), not as an MR0 code, so CRC + DM runs at every grade. Reasoning and citations: docs/ref/ddr4/README.md (Resolved).
 5. **tWLS / tWLH, CRC(error), PARITY(error)** are reports of events the tests provoke on purpose (the DQS sweep crosses a CK edge; injected CRC and parity errors).
    They are counted apart (`DDR4 WL-SWEEP-EDGES`, `DDR4 DEVICE-DETECTED`) and the gate compares the detected errors with the number injected.
 6. tPDA_S / tPDA_H are exact: 0.25 tCK = 208.25 ps at 833 ps, so a DQ0 level changed at tCK/4 trips them by a quarter of a picosecond (the model compares exactly); the PDA
@@ -164,7 +162,7 @@ Model / spec findings of the feature runs (each in a test of the directory above
 * 3DS (C2:C0): the device model samples the chip ID and ignores it (a monolithic die), so no 2H shell build is run (`gen_shell.py --3ds` emits the pins only).
 * Not exercised end to end: hPPR (tPGM of 1000 / 2000 ms; the sPPR path is), connectivity test (TEN), MPR page 3 content, read DBI with the figure reading of the CL (`DBI_ADDS_TDBI`),
   CAL together with CA parity, fine granularity refresh modes, MR4 A9 self-refresh abort, the 2 tCK write preamble, x16 PDA through DQU, write leveling with ODT.
-* The CRC + DM combination does not run at DDR4-2933 / 3200 (finding 4); gear-down needs DDR4-2666 or faster (DDR4-1600K / 2400R runs skip it); the DLL-off test skips in the
+* Gear-down needs DDR4-2666 or faster (DDR4-1600K / 2400R runs skip it); the DLL-off test skips in the
   frequency-change build (that test leaves the clock at its new period; the two clock tests run last).
 * The random-traffic controller still runs with every option off; the options run in the directed tests (their own scoreboard), not in the 3000-transaction traffic.
 * Timing values of the directed tests are generous (tMOD + 16 and the like) except at the one limit each negative test shortens by one step.

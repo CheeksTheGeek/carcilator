@@ -93,19 +93,8 @@ fn main() {
         code_for(6, "tCCD_L", |m| m.starts_with(&format!("tCCD_L min {tccd_l} "))),
     );
     let geo = cfg.geometry();
-    // write CRC with DM: tWR_CRC_DM needs a larger programmed WR (MR0 A13,A11:A9)
-    let wr_crc_dm = tm.t("tWR_CRC_DM").nck as u32;
-    let wr_code_crc = (0..9)
-        .map(|c| {
-            let m = mr::meaning(mr::field(0, "WR and RTP"), set(0, 0, "WR and RTP", c)).unwrap();
-            let wr: u32 = m[3..].split(',').next().unwrap().parse().unwrap();
-            (c, wr)
-        })
-        .filter(|&(_, wr)| wr >= wr_crc_dm && wr >= wr_code.1)
-        .min_by_key(|x| x.1)
-        .map(|x| x.0)
-        .unwrap_or(wr_code.0);
-    let op0_crcdm = set(op[0], 0, "WR and RTP", wr_code_crc);
+    // write CRC with DM: MR0 keeps the plain WRmin of tWR (Table 13 note 2); tWR_CRC_DM is a time, not an MR0 code
+    let op0_crcdm = op[0];
     // read DBI: MR0 is programmed with the CL of the "supported CL settings with read DBI" list (Resolved ambiguities 2)
     let cl_dbi = *ddr4::speedbin::legal_cls_dbi(&cfg).first().unwrap_or(&cl);
     let op0_dbi = set(

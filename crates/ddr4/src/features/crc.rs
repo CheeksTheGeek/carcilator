@@ -266,8 +266,7 @@ impl Crc {
         self.wr_end[bank] = None;
     }
 
-    /// Mode-register checks: the CRC/DM/PDA/write-command-latency combinations (§4.16.9, Table 24) and the programmed
-    /// WR against tWR_CRC_DM.
+    /// Mode-register checks: the CRC/DM/PDA/write-command-latency combinations (§4.16.9, Table 24).
     pub(crate) fn on_mrs(&mut self, ctx: &mut Ctx, mr: u32, _old: u32, new: u32) {
         if mr == 5 {
             // MR5 A3: only a 0 can be written (the DRAM blocks a 1).
@@ -314,17 +313,10 @@ impl Crc {
                     ),
                 );
             }
-            if let (Some((wr, _)), true) = (ctx.mr.wr_rtp(), matches!(mr, 0 | 2 | 5)) {
-                let need = ctx.timings.t("tWR_CRC_DM").nck;
-                if (wr as i64) < need {
-                    ctx.report(
-                        Rule::mr_wr,
-                        None,
-                        None,
-                        format!("WR {wr} < tWR_CRC_DM {need} nCK (CRC and DM both enabled)"),
-                    );
-                }
-            }
+            // The programmed MR0 WR is NOT judged against tWR_CRC_DM here: Table 13 note 2 ties WR to WRmin of tWR (checked
+            // by the core at the MR0 write), MR0 is written last by the §3.3.1 order (MR2 / MR5 enable CRC / DM first), and
+            // no WR code reaches tWR_CRC_DM at DDR4-2933/3200. tWR_CRC_DM is a time: write data end to PRE (`check_twr`)
+            // and to the device's own internal precharge of WRA (`Device::cmd_wr`). See docs/ref/ddr4/README.md (Resolved).
         }
     }
 

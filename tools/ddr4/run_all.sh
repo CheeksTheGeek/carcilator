@@ -26,8 +26,7 @@ NEG_NTXN=${NEG_NTXN:-3000}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1500}
 # negative runs of the random-traffic controller (+NEG=n of the x16 DDR4-2400R model) and of the feature tests (model, test mask)
 NEG_RULES=${NEG_RULES:-"1:tRCD 2:tRP 3:tRAS 4:tRRD_L 5:tCCD_L 6:tWTR_L 7:tRFC 8:tFAW 9:tWR 10:tRTP"}
-# (NEG 15, gear-down, needs DDR4-2666 or faster: its model is the x16 DDR4-3200AA one; the others use the x16 DDR4-2400R model: at DDR4-3200 no WR code
-# of MR0 reaches tWR_CRC_DM, so the CRC + DM test does not run there)
+# (NEG 15, gear-down, needs DDR4-2666 or faster: its model is the x16 DDR4-3200AA one; the others use the x16 DDR4-2400R model)
 FEAT_NEG_RULES=${FEAT_NEG_RULES:-"11:tWR_CRC_DM:80 12:tPAR_ALERT_RSP:100 13:ODTH:200 14:tMOD_tCAL:400 16:tXMP:1000 17:tPGM_Exit:8000"}
 GEAR_NEG_RULES=${GEAR_NEG_RULES:-"15:tCMD_GEAR:10000"}
 fail=0

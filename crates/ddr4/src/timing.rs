@@ -31,109 +31,120 @@ pub fn nck_ceil(ps: i64, tck_ps: i64) -> i64 {
 /// A (min, max) pair of a tCK-relative row in millionths of tCK.
 pub type Frac = (Option<i64>, Option<i64>);
 
-/// The timing rows the device core reads per clock edge / command / pin change, resolved once by [`Timings::resolve`] (the string
-/// lookups of `Timings::t(name)` / `frac(name)` cost a linear scan of the ~1100 rows each). A row that is absent or not a time in
-/// the grade's column resolves to zero / `None` (the checks that use it then never fire, as when the lookup is skipped).
-#[derive(Clone, Debug, Default)]
-pub struct Hot {
-    pub trefi1: Time,
-    pub tzqinit: Time,
-    pub tcpded: Time,
-    pub tcksre: Time,
-    pub tckesr: Time,
-    pub tcksrx: Time,
-    pub tcke: Time,
-    pub tpd: Time,
-    pub txpr: Time,
-    pub tmod: Time,
-    pub tmrd: Time,
-    pub txs: Time,
-    pub txsdll: Time,
-    pub txs_fast: Time,
-    pub txs_abort: Time,
-    pub txp: Time,
-    pub trrd_s: Time,
-    pub trrd_l: Time,
-    pub tfaw: Time,
-    pub tccd_s: Time,
-    pub tccd_l: Time,
-    pub twtr_s: Time,
-    pub twtr_l: Time,
-    pub trtp: Time,
-    pub twr: Time,
-    pub tdllk: Time,
-    pub tis: Time,
-    pub tih: Time,
-    pub tipw: Time,
-    /// tJIT(per)_tot (min, max) in ps.
-    pub jit: (i64, i64),
-    pub f_tcl_abs: Frac,
-    pub f_tch_abs: Frac,
-    pub f_twpst: Frac,
-    pub f_twpre: Frac,
-    pub f_twpre2: Frac,
-    pub f_tdqss: Frac,
-    pub f_tdqss2: Frac,
-    pub f_tdss: Frac,
-    pub f_tdsh: Frac,
-    pub f_tdqsh: Frac,
-    pub f_tdqsl: Frac,
+/// Time-valued cell (min) of a row, zero when the row is absent or not a time in the grade's column.
+fn hot_time(p: Option<&Param>) -> Time {
+    match p.map(|p| p.min) {
+        Some(Value::Time(x)) => x,
+        _ => Time::default(),
+    }
 }
 
-impl Hot {
-    fn resolve(t: &Timings) -> Hot {
-        let time = |n: &str| match t.param(n).map(|p| p.min) {
-            Some(Value::Time(x)) => x,
-            _ => Time::default(),
-        };
-        let jit = t.param("tJIT(per)_tot");
-        Hot {
-            trefi1: time("tREFI1"),
-            tzqinit: time("tZQinit"),
-            tcpded: time("tCPDED"),
-            tcksre: time("tCKSRE"),
-            tckesr: time("tCKESR"),
-            tcksrx: time("tCKSRX"),
-            tcke: time("tCKE"),
-            tpd: time("tPD"),
-            txpr: time("tXPR"),
-            tmod: time("tMOD"),
-            tmrd: time("tMRD"),
-            txs: time("tXS"),
-            txsdll: time("tXSDLL"),
-            txs_fast: time("tXS_FAST(min)"),
-            txs_abort: time("tXS_ABORT(min)"),
-            txp: time("tXP"),
-            trrd_s: time("tRRD_S"),
-            trrd_l: time("tRRD_L"),
-            tfaw: time("tFAW"),
-            tccd_s: time("tCCD_S"),
-            tccd_l: time("tCCD_L"),
-            twtr_s: time("tWTR_S"),
-            twtr_l: time("tWTR_L"),
-            trtp: time("tRTP"),
-            twr: time("tWR"),
-            tdllk: time("tDLLK"),
-            tis: time("tIS(Vref)"),
-            tih: time("tIH(Vref)"),
-            tipw: time("tIPW"),
-            jit: (
-                jit.and_then(|p| p.min.time()).map_or(0, |x| x.ps),
-                jit.and_then(|p| p.max.time()).map_or(0, |x| x.ps),
-            ),
-            f_tcl_abs: t.frac("tCL(abs)"),
-            f_tch_abs: t.frac("tCH(abs)"),
-            f_twpst: t.frac("tWPST"),
-            f_twpre: t.frac("tWPRE"),
-            f_twpre2: t.frac("tWPRE2"),
-            f_tdqss: t.frac("tDQSS"),
-            f_tdqss2: t.frac("tDQSS2"),
-            f_tdss: t.frac("tDSS"),
-            f_tdsh: t.frac("tDSH"),
-            f_tdqsh: t.frac("tDQSH"),
-            f_tdqsl: t.frac("tDQSL"),
-        }
+fn hot_frac(p: Option<&Param>) -> Frac {
+    match p {
+        Some(p) => (p.min.frac_micro(), p.max.frac_micro()),
+        None => (None, None),
     }
+}
+
+/// tJIT(per)_tot (min, max) in ps.
+fn hot_jit(p: Option<&Param>) -> (i64, i64) {
+    (
+        p.and_then(|p| p.min.time()).map_or(0, |x| x.ps),
+        p.and_then(|p| p.max.time()).map_or(0, |x| x.ps),
+    )
+}
+
+/// Declares [`Hot`]: the struct of resolved rows (`pub` fields = the pristine values) and one accessor per field, named like
+/// the field, that the device core calls. Without the `mutation` feature an accessor is an inlined field read. With it the
+/// accessor is `#[track_caller]` and returns the mutated row (`DDR4_MUTATE=param:<row>...`, `@device.rs:<line>` per-site
+/// filter) exactly as the `Timings::t` / `frac` lookups it replaced did, so the hot cache cannot hide a limit from the
+/// mutation run. `tools/ddr4/gen_mutation_targets.py` reads this table to map an accessor to its row.
+macro_rules! hot_rows {
+    (time: [$($tf:ident => $tn:literal),* $(,)?], frac: [$($ff:ident => $fnm:literal),* $(,)?]) => {
+        /// The timing rows the device core reads per clock edge / command / pin change, resolved once by
+        /// [`Timings::resolve`] (a name lookup costs a hash probe each). A row that is absent or not a time in the
+        /// grade's column resolves to zero / `None` (the checks that use it then never fire).
+        #[derive(Clone, Debug, Default)]
+        pub struct Hot {
+            $(pub $tf: Time,)*
+            /// tJIT(per)_tot (min, max) in ps.
+            pub jit: (i64, i64),
+            $(pub $ff: Frac,)*
+            /// Mutation hook: the mutated copy of one row (see `crate::mutation`).
+            #[cfg(feature = "mutation")]
+            mutated: Option<Param>,
+        }
+
+        impl Hot {
+            fn resolve(t: &Timings) -> Hot {
+                Hot {
+                    $($tf: hot_time(t.param_raw($tn)),)*
+                    jit: hot_jit(t.param_raw("tJIT(per)_tot")),
+                    $($ff: hot_frac(t.param_raw($fnm)),)*
+                    #[cfg(feature = "mutation")]
+                    mutated: None,
+                }
+            }
+
+            /// The mutated row when it is `name` and the caller location passes the per-site filter.
+            #[cfg(feature = "mutation")]
+            fn mutated_for(&self, name: &str, loc: &std::panic::Location<'_>) -> Option<&Param> {
+                self.mutated
+                    .as_ref()
+                    .filter(|m| m.name == name && crate::mutation::spec().is_some_and(|s| s.caller_ok(loc)))
+            }
+
+            $(
+                #[cfg_attr(feature = "mutation", track_caller)]
+                #[inline(always)]
+                pub fn $tf(&self) -> Time {
+                    #[cfg(feature = "mutation")]
+                    if let Some(m) = self.mutated_for($tn, std::panic::Location::caller()) {
+                        return hot_time(Some(m));
+                    }
+                    self.$tf
+                }
+            )*
+
+            #[cfg_attr(feature = "mutation", track_caller)]
+            #[inline(always)]
+            pub fn jit(&self) -> (i64, i64) {
+                #[cfg(feature = "mutation")]
+                if let Some(m) = self.mutated_for("tJIT(per)_tot", std::panic::Location::caller()) {
+                    return hot_jit(Some(m));
+                }
+                self.jit
+            }
+
+            $(
+                #[cfg_attr(feature = "mutation", track_caller)]
+                #[inline(always)]
+                pub fn $ff(&self) -> Frac {
+                    #[cfg(feature = "mutation")]
+                    if let Some(m) = self.mutated_for($fnm, std::panic::Location::caller()) {
+                        return hot_frac(Some(m));
+                    }
+                    self.$ff
+                }
+            )*
+        }
+    };
+}
+
+hot_rows! {
+    time: [
+        trefi1 => "tREFI1", tzqinit => "tZQinit", tcpded => "tCPDED", tcksre => "tCKSRE", tckesr => "tCKESR",
+        tcksrx => "tCKSRX", tcke => "tCKE", tpd => "tPD", txpr => "tXPR", tmod => "tMOD", tmrd => "tMRD", txs => "tXS",
+        txsdll => "tXSDLL", txs_fast => "tXS_FAST(min)", txs_abort => "tXS_ABORT(min)", txp => "tXP",
+        trrd_s => "tRRD_S", trrd_l => "tRRD_L", tfaw => "tFAW", tccd_s => "tCCD_S", tccd_l => "tCCD_L",
+        twtr_s => "tWTR_S", twtr_l => "tWTR_L", trtp => "tRTP", twr => "tWR", tdllk => "tDLLK", tis => "tIS(Vref)",
+        tih => "tIH(Vref)", tipw => "tIPW",
+    ],
+    frac: [
+        f_tcl_abs => "tCL(abs)", f_tch_abs => "tCH(abs)", f_twpst => "tWPST", f_twpre => "tWPRE", f_twpre2 => "tWPRE2",
+        f_tdqss => "tDQSS", f_tdqss2 => "tDQSS2", f_tdss => "tDSS", f_tdsh => "tDSH", f_tdqsh => "tDQSH",
+        f_tdqsl => "tDQSL",
+    ]
 }
 
 /// A resolved time limit: clocks (for command spacing, §13.5 rounding) and the exact time in ps.
@@ -580,6 +591,7 @@ impl Timings {
                 } else {
                     (0, 0)
                 };
+                self.hot.mutated = Some(m);
                 self.mutated = Some((m, s.max, fn_, fp));
             }
             _ => {}

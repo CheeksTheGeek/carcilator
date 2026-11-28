@@ -154,16 +154,15 @@
     mpr_off();
     mem_test("crc after the errors", 4, 64'hc3c);
     // ---- CRC with DM (x8 / x16): the failing byte lane's write is blocked
-    if (!X4 && P_TWR_CRC_DM <= 26) begin      // (above 26 nCK no WR code of MR0 reaches tWR_CRC_DM: DDR4-2933/3200, see the README)
-      // DM and CRC together need WR >= tWR_CRC_DM and the write command latency of MR3 A10:A9 (Table 24): programmed after the
-      // initialization (the MRS order of 3.3.1 enables DM before MR0 is written), CRC last
+    if (!X4) begin
+      // DM and CRC together, enabled by the initialization itself in the order of 3.3.1 (MR3 write command latency of Table 24, DM in
+      // MR5, CRC in MR2, MR0 last with the plain WRmin of tWR: tWR_CRC_DM is a time between data and PRE, also at DDR4-2933 / 3200)
       mr_defaults();
+      mrv[3] = P_MR3 | (((P_RATE <= 1600) ? 18'd0 : (P_RATE <= 2666) ? 18'd1 : 18'd2) << 9);
       mrv[5] = P_MR5 | (18'h1 << 10);
+      mrv[2] = P_MR2 | (18'h1 << 12);
       fresh(1);
       dm_on = 1;
-      mrs(0, P_MR0_CRCDM & ~18'h100);
-      mrs(3, mrs_cur[3] | (((P_RATE <= 1600) ? 18'd0 : (P_RATE <= 2666) ? 18'd1 : 18'd2) << 9));
-      mrs(2, mrs_cur[2] | (18'h1 << 12));
       crc_on = 1;
       open_row(3, 2, 18'h1e1);
       fill_data(64'hd1, 8);

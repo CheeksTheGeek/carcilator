@@ -177,6 +177,6 @@ fn defects_are_seen_by_the_decoder() {
     assert!(rx.stuff_error);
     let w = encode(Speed::Fs, 0, &bytes, false, &TxOpts { bad_sync: true, ..Default::default() });
     assert!(!decode(Speed::Fs, Src::Host, &w.edges, None).sync_ok);
-    let w = encode(Speed::Fs, 0, &bytes, false, &TxOpts { drop_bit: true, ..Default::default() });
+    let w = encode(Speed::Fs, 0, &bytes, false, &TxOpts { extra_bit: true, ..Default::default() });
     assert!(decode(Speed::Fs, Src::Host, &w.edges, None).partial_byte);
 }

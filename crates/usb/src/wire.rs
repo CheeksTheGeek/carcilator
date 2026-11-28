@@ -45,6 +45,14 @@ impl Wire {
         (sop, w.end)
     }
 
+    /// Place a packet so that its SYNC starts at `sop` exactly.
+    pub fn send_at(&mut self, src: Src, p: &Packet, sop: Ps) -> (Ps, Ps) {
+        self.t = self.t.max(self.last_end);
+        self.last_end = sop;
+        self.t = 0;
+        self.send_bytes(src, &p.to_bytes(), 0.0, &TxOpts::default(), &p.describe())
+    }
+
     pub fn send(&mut self, src: Src, p: &Packet, gap_bits: f64) -> (Ps, Ps) {
         self.send_bytes(src, &p.to_bytes(), gap_bits, &TxOpts::default(), &p.describe())
     }

@@ -84,6 +84,8 @@ pub struct TxOpts {
     pub hs_eop_syms: Option<u64>,
     /// Drop one data bit (a packet that is not a whole number of bytes).
     pub drop_bit: bool,
+    /// Append one extra bit after the last byte (whole bytes plus one bit).
+    pub extra_bit: bool,
 }
 
 /// An encoded packet: the edges, the SOP time, and the two end times.
@@ -112,6 +114,9 @@ pub fn packet_bits(speed: Speed, bytes: &[u8], opts: &TxOpts) -> Vec<bool> {
     }
     if opts.drop_bit {
         data.pop();
+    }
+    if opts.extra_bit {
+        data.push(false);
     }
     for bit in data {
         bits.push(bit);

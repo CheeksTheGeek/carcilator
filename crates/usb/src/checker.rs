@@ -232,7 +232,7 @@ impl Checker {
             }
             Some(mut d) => {
                 let dt = t - prev_t;
-                let long = sp != Speed::Hs && prev_st != Line::Se0 && dt > sp.bits_ps(9);
+                let long = sp != Speed::Hs && prev_st != Line::Se0 && dt > sp.bits_ps(32);
                 let long_hs = sp == Speed::Hs && matches!(prev_st, Line::J | Line::K) && dt > sp.bits_ps(48);
                 if long || long_hs {
                     return; // not a packet: a resume, chirp or other long state
@@ -287,7 +287,8 @@ impl Checker {
                     self.host_chirps.push((t0, t1));
                 }
             }
-            Line::K | Line::J if dur >= MS && self.pk.is_none() => {
+            Line::K | Line::J if dur >= MS => {
+                self.pk = None;
                 // resume signalling (K) after suspend
                 if state == Line::K {
                     match src {
@@ -401,7 +402,8 @@ impl Checker {
                 if gap + 1 < sp.bits_ps(88) {
                     self.viol(Rule::IpdHostPair, sop, format!("host packets {gap} ps apart"));
                 }
-            } else {
+            } else if !(sp == Speed::Ls && self.prev_pre_end.is_some()) {
+                // (the gap between PRE and a low-speed packet is the hub setup interval of rule USB-P12)
                 let min = if sp == Speed::Hs { sp.bits_ps(8) } else { sp.bits_ps(2) };
                 if gap + 1 < min {
                     self.viol(Rule::IpdMin, sop, format!("inter-packet delay {gap} ps"));

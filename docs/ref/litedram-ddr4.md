@@ -272,20 +272,36 @@ BIOS's own exhaustive scorer.
 **Verified result (iverilog/xsim, `ddr4_mini`, vendor SecureIP under xsim):** write leveling finds the DQS/CK transition at tap 80 on both modules
 (longest 1-window 176 taps = tCK/2 at 312 taps/tCK), MPR read leveling `m0/m1: bitslip 4, delay 256 +- 64 taps`.
 
-**Our device model, Carcilator.** `run_e2e` (build: `tools/litedram/build_e2e.sh`): the bench with refresh ENABLED runs past the first
-refresh (9.17 us, F6) to 65.6 us with `+INIT_ONLY` (JEDEC init, hardware control, ~5 refresh intervals), 75 s wall.
+**Our device model, Carcilator** (`build_e2e.sh`, ~45 min on 2 cores; run: `taskset -c 1-2 obj/Vtb [+INIT_ONLY|+FAST_CAL] +DDR4_FAST_INIT=500000,20000000`).
+Refresh stays ENABLED: the first refresh (9.17 us, F6) and every later one run without a loop. Modes: default = full CSR calibration (hours under
+Carcilator: ~16 ms of simulated time at ~1.2 s per us), `+FAST_CAL` = JEDEC init + the training results of the debug-model run written through the
+same CSRs (write delay 80 taps, read bitslip 4 / delay 256) + traffic, `+INIT_ONLY` = init + 40 us of hardware control.
+The bench holds RESET_n/CKE low (board pull-downs) until the driver has put RESET_n high with CKE low (`dram_pwr`), see V1-V4.
 
-Findings against our DDR4 model, init sequence (LiteDRAM behaviour, JESD79-4C):
+Findings against our DDR4 model (counts from one `+FAST_CAL` run of 239 us; the reporter prints the first 3 per rule and a count table):
 
-| # | model report | cause | verdict |
-|---|---|---|---|
-| V1 | `INIT(CKE low before RESET_n)` 0 ps < 10 ns, §3.3.1 step 1 / §3.3.3 | the PHY's OSERDES releases RESET_n (constant `dfi.reset_n = 1` on phases) and CKE at power-up as soon as it is out of reset, ~665 ns after t=0, with CKE rising 625 ps later | LiteDRAM/PHY behaviour the spec forbids at power-up (software then re-sequences RESET_n/CKE via DFII, but the first edge is out of spec) |
-| V2 | `INIT(RESET_n to CKE)`, 625 ps < 500 us (20 us shortened), §3.3.1 step 2 | same | same |
-| V3 | `INIT(clock stable)` 0 cycles before CKE high, §3.3.1 step 3 | CK starts toggling together with CKE | same |
-| V4 | `X(command/address)` NOP with A X/Z, `INIT(incomplete)` NOP before init completes, §4.1 Table 35 note 4 / §3.3.1 steps 6-15 | between PHY start and the first MRS the idle command bus carries NOP (CS_n low) with undefined address bits (X from the ODELAYE3 outputs until written) and the device counts them as commands before MRS; 78 585 reports, one per CK, until the init MRS at ~24 us | simulation artifact (X) + LiteDRAM idle NOPs with CS_n low during init; DES (CS_n high) is what the spec requires before init completes (§3.3.1 step 6-8) |
+| # | rule (model) | count | what the controller does | verdict, JESD79-4C |
+|---|---|---|---|---|
+| V1-V3 | `INIT(CKE low before RESET_n)`, `INIT(RESET_n to CKE)`, `INIT(clock stable)` (only WITHOUT the `dram_pwr` gate) | 3 | the PHY's OSERDES outputs RESET_n and CKE high at 0.67 us, and again when `ddrphy_rst` is released at 1.7 us (pins seen: reset_n=1 cke=1 cs_n=1, then 0/0/0 during the PHY reset, then 1/1 again), CKE falls only at the DFII write 2.3 us | LiteDRAM/PHY: spec-forbidden power-up edges (§3.3.1 steps 1-3, §3.3.3); a board needs pull-downs |
+| V4 | `INIT(incomplete)` + `X(command/address)` NOP | 24 + 13 before the gate | between PHY release and the first MRS the idle bus is NOP with CS_n low and undefined A | LiteDRAM idles with NOP (CS_n low) instead of DES (§3.3.1 steps 6-8); the X address is a unisim ODELAYE3 artifact until EN_VTC |
+| V5 | `mr_tccd_l` | 1 | MR6 written with tCCD_L code 0 (4 nCK) | LiteDRAM: DDR4-1600 needs tCCD_L >= 5 nCK (§3.5 Table 32) |
+| V6 | `odt_mrs`, `odt_low` | 48, 1023 | DFII control keeps ODT high during MRS to MR0/MR1 (RTT_NOM/DLL change) and during ZQCL | LiteDRAM: ODT must be low DODTLoff+1 before such an MRS and during ZQ (§3.4.1, §4.12 Fig 27) |
+| V7 | `tREFI_postpone` | 1 | software control (leveling) runs ~70 us without REF (the BIOS flow takes milliseconds) | LiteDRAM: more than 8 postponed refreshes (§4.26 Fig 158); harmless for training data |
+| V8 | `tRFC` | 837 | the controller issues NOP (CS_n low) after REF; the model counts a NOP as a command inside tRFC (device.rs `common_checks`: "only DES until tRFC") | UNRESOLVED: JESD79-4C Table 35 defines NOP as a valid command, Fig 157 shows DES; needs the owner's spec reading (not changed) |
+| V9 | `x_cmd` | 2043 | NOP with X address bits in hardware control | simulation artifact (X from the PHY's comb outputs), see F8 for the related init bug |
+| M1 | (model bug, FIXED) `mr_combination` at MR2 | 1 per init | JEDEC init order loads MR2 (RTT_WR) before MR1; the model treated an unwritten MR1 as "DLL off" | model bug: `crates/ddr4/src/features/odt.rs` now requires MR1 written; test `rtt_wr_in_mr2_before_mr1_is_not_a_dll_off_violation` (fails without the fix) |
+| M2 | (ddr4-carc bug, FIXED) `PinsIn.alert_n` missing | build | lead's `ddr4-carc` lib.rs predates the `alert_n` field; superseded by lead's own fix, merged | |
 
-The reporter prints the first 40 per model instance, so later rules in that run (tMRD/tMOD/tXPR-class timing of the back-to-back DFII MRS writes,
-refresh) are counted but not listed; see the section below for the run with the final bench.
+No tMRD/tMOD/tXPR/tZQinit violations: the DFII CSR spacing (120 ns between MRS = 96 nCK) is far above the minima.
+
+**Traffic result.**
+* iverilog (and xsim with the vendor SecureIP, full calibration) + `ddr4_mini`: with FAST_CAL `LITEDRAM: PASS (4096 bytes checked)` (128 words x 2 passes
+  over 8 banks, native port, refresh on). The full calibration under xsim (vendor SecureIP) printed `CALIBRATION: PASS` (WL tap 80, MPR m0/m1 bitslip 4
+  delay 256, write latency 0), then traffic failed only because the then mini model dropped overlapping writes (fixed afterwards; FAST_CAL
+  re-verified, the full flow was not re-run with the final mini model/core).
+* Our DDR4 model under Carcilator: `CALIBRATION: PASS` is the driver's flag only (FAST_CAL applies the mini-model taps), traffic `LITEDRAM: FAIL (ok=0 bad=4096)`:
+  every read returns X. The training values come from the debug model, so this is expected until write leveling / MPR training is run against
+  the real model (hours under Carcilator, not done), and may also expose gaps in the model's write-leveling/MPR features. Not diagnosed further.
 
 Pins for the optional CPU variant (not generated here): `pythondata-cpu-serv 111947d7ab652c28642d7ff0a528dae293ca4601`,
 `pythondata-software-picolibc 6a13ccce7c575b32c102dd9dc52178505b81fe39`,

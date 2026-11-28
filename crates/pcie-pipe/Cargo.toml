@@ -1,0 +1,12 @@
+[package]
+name = "pcie-pipe"
+description = "PIPE (Rev 7.1) layer for the PCIe model stack: PHY model, checker, reference MAC; link partner = the Rust pcieVhost"
+# GPL because it links the GPL-3.0-or-later pcievhost crates (PLAN.md section 7): the PHY model drives a pcievhost Node as the
+# link partner. Nothing in here may be copied into a proprietary crate.
+license = "GPL-3.0-or-later"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pcievhost = { path = "../pcievhost" }
+pcievhost-scenarios = { path = "../pcievhost-scenarios" }

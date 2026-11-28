@@ -24,6 +24,8 @@ pub struct AppIn {
     pub correct_en: bool,
     /// An unknown (X/Z) bit on a sampled control input of this cycle (set by the simulator glue, D4).
     pub x_ctrl: bool,
+    /// The AXI4 slave front end saw an unknown (X/Z) bit on a sampled AXI control input in this cycle (`MIG-X-2`).
+    pub x_axi: bool,
 }
 
 impl Default for AppIn {
@@ -42,6 +44,7 @@ impl Default for AppIn {
             zq_req: false,
             correct_en: true,
             x_ctrl: false,
+            x_axi: false,
         }
     }
 }
@@ -153,6 +156,7 @@ pub const APP_RULES: &[AppRule] = &[
     AppRule { id: "MIG-WR-2", text: "write data presented more than two clocks after its write command was accepted" },
     AppRule { id: "MIG-WR-3", text: "app_wdf_wren dropped or the write data changed before app_wdf_rdy accepted it" },
     AppRule { id: "MIG-WR-4", text: "ECC channel: a write with a non-zero app_wdf_mask issued as write (000) instead of wr_bytes (011)" },
+    AppRule { id: "MIG-X-2", text: "X or Z on a sampled AXI4 slave control input (a valid / ready, or the address-channel fields, wstrb, wlast of a valid channel); the channel is treated as idle" },
     AppRule { id: "MIG-X-1", text: "X or Z on a sampled application control input (app_en, app_cmd, app_addr, app_wdf_wren, app_wdf_end)" },
 ];
 
@@ -201,6 +205,9 @@ impl AppChecker {
         let mut add = |rule: &'static str, detail: String| v.push(AppViolation { rule, cycle: n, detail });
         if app.x_ctrl {
             add("MIG-X-1", "unknown bit on a control input".into());
+        }
+        if app.x_axi {
+            add("MIG-X-2", "unknown bit on an AXI4 slave control input".into());
         }
         if let Some(h) = self.held.take()
             && !(app.en && (app.cmd, app.addr, app.hi_pri) == h)

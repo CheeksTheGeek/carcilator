@@ -15,11 +15,11 @@ use crate::chi::*;
 use crate::types::Rng;
 
 pub const WORDS: usize = 8;
-const BASE: u64 = 0x4000_0000;
-const HN: u16 = 10;
-const SN: u16 = 20;
+pub const BASE: u64 = 0x4000_0000;
+pub const HN: u16 = 10;
+pub const SN: u16 = 20;
 const TRACKERS: usize = 8;
-const CAP: u32 = 4;
+pub const CAP: u32 = 4;
 const FULLBE: u64 = 0xFFFF_FFFF;
 type Line = [u64; WORDS];
 
@@ -48,11 +48,15 @@ pub struct ChiSysCfg {
     pub issue_pct: u32,
     /// Probability (percent) that the Home answers a request with `RetryAck` even though it has room.
     pub retry_pct: u32,
+    /// The RN-I (needs `rni`) is not modelled: its link is brought out to pins (see the `ext_*` functions).
+    pub ext_rni: bool,
+    /// The RN-Fs store only to lines `0..rnf_store_lines` (the others are written by the RN-I only); `usize::MAX` = all.
+    pub rnf_store_lines: usize,
 }
 
 impl ChiSysCfg {
     pub fn new(n_rnf: usize, rni: bool, n_lines: usize, seed: u64) -> Self {
-        ChiSysCfg { n_rnf, rni, n_lines, seed, fault: None, issue_pct: 20, retry_pct: 4 }
+        ChiSysCfg { n_rnf, rni, n_lines, seed, fault: None, issue_pct: 20, retry_pct: 4, ext_rni: false, rnf_store_lines: usize::MAX }
     }
 }
 
@@ -219,6 +223,11 @@ pub struct ChiSystem {
     quiesce: bool,
     fault_armed: bool,
     leak_chan: Option<(usize, usize, usize)>,
+    /// The link brought out to pins (RN-I), and the flits / credit pulses crossing it.
+    ext: Option<usize>,
+    ext_out: [VecDeque<Flit>; 4],
+    ext_lcrd_out: [u32; 4],
+    ext_lcrd_in: [u32; 4],
     /// Data / coherence errors found by the scoreboard.
     pub errors: Vec<String>,
     pub stats: ChiStats,
@@ -284,6 +293,10 @@ impl ChiSystem {
             quiesce: false,
             fault_armed: false,
             leak_chan: leak,
+            ext: (cfg.ext_rni && cfg.rni).then_some(n_rn - 1),
+            ext_out: Default::default(),
+            ext_lcrd_out: [0; 4],
+            ext_lcrd_in: [0; 4],
             errors: Vec::new(),
             stats: ChiStats::default(),
             trace: false,
@@ -372,6 +385,10 @@ impl ChiSystem {
             if !self.links[l].run {
                 continue;
             }
+            if Some(l) == self.ext {
+                self.pump_ext(l);
+                continue;
+            }
             for d in [Dir::AtoB, Dir::BtoA] {
                 for c in Ch::ALL {
                     let (dd, cc) = (di(d), ci(c));
@@ -408,14 +425,159 @@ impl ChiSystem {
         }
     }
 
+    /// The link to the pins: flits from the RN-I are queued as received by the Home, flits for the RN-I leave through `ext_out`, the
+    /// Home's credits for the RN-I are pulses in `ext_lcrd_out`, the RN-I's credits come in through `ext_credit`. The checker events
+    /// of this link are the pin monitor's, not the model's.
+    fn pump_ext(&mut self, l: usize) {
+        for c in Ch::ALL {
+            let cc = ci(c);
+            // RN-I -> Home: the Home returns credits
+            let a = &mut self.links[l].ch[0][cc];
+            if a.to_issue > 0 {
+                a.to_issue -= 1;
+                self.ext_lcrd_out[cc] += 1;
+            }
+            // Home -> RN-I
+            let b = &mut self.links[l].ch[1][cc];
+            b.credits += b.newc;
+            b.newc = self.ext_lcrd_in[cc];
+            self.ext_lcrd_in[cc] = 0;
+            if b.credits > 0
+                && let Some(f) = b.q.pop_front()
+            {
+                b.credits -= 1;
+                self.stats.flits += 1;
+                self.ext_out[cc].push_back(f);
+            }
+        }
+    }
+
+    /// A flit the RN-I drove (link flits with opcode 0 are not protocol content and are dropped here).
+    pub fn ext_flit_in(&mut self, f: Flit) {
+        if f.opcode != 0
+            && let Some(l) = self.ext
+        {
+            self.links[l].ch[0][ci(f.ch)].rx.push_back(f);
+        }
+    }
+
+    /// The next flit of each channel for the RN-I (one per channel per cycle).
+    pub fn ext_flit_out(&mut self) -> [Option<Flit>; 4] {
+        let mut o: [Option<Flit>; 4] = Default::default();
+        for c in 0..4 {
+            o[c] = self.ext_out[c].pop_front();
+        }
+        o
+    }
+
+    /// An `LCRDV` pulse of the RN-I on channel `ch` (a credit for the Home's transmitter).
+    pub fn ext_credit(&mut self, ch: Ch) {
+        self.ext_lcrd_in[ci(ch)] += 1;
+    }
+
+    /// The `LCRDV` pulses the Home gives the RN-I this cycle (one per channel).
+    pub fn ext_lcrd(&mut self) -> [bool; 4] {
+        let mut o = [false; 4];
+        for c in 0..4 {
+            if self.ext_lcrd_out[c] > 0 {
+                self.ext_lcrd_out[c] -= 1;
+                o[c] = true;
+            }
+        }
+        o
+    }
+
+    /// Bring the pin link up (both directions in RUN): the Home issues its initial credits.
+    pub fn ext_run(&mut self) {
+        if let Some(l) = self.ext {
+            for c in [Ch::Req, Ch::Rsp, Ch::Dat] {
+                self.links[l].ch[0][ci(c)].to_issue = CAP;
+            }
+            self.links[l].run = true;
+        }
+    }
+
+    /// Check the data the Home sent the RN-I against the golden snapshot of its transaction.
+    pub fn ext_check_read(&mut self, txn: u16, data: &Line) {
+        let Some(l) = self.ext else { return };
+        if let Some(snap) = self.snaps.remove(&(l, txn)) {
+            if *data != snap {
+                self.error(format!("rn-i (pins) read txn {txn} received stale data {data:x?}, golden {snap:x?}"));
+            }
+        } else {
+            self.error(format!("rn-i (pins) data for txn {txn} without a Home snapshot"));
+        }
+    }
+
+    /// True when nothing but link bookkeeping is in flight.
+    pub fn quiet(&self) -> bool {
+        self.idle() && self.ext_out.iter().all(VecDeque::is_empty)
+    }
+
+    /// Deactivation of the pin link, Home to RN-I direction: queue one link flit per credit still held (one per channel and cycle). True
+    /// when nothing is left to return.
+    pub fn ext_return_credits(&mut self) -> bool {
+        let Some(l) = self.ext else { return true };
+        let mut left = false;
+        for c in [Ch::Rsp, Ch::Dat] {
+            let cc = ci(c);
+            let b = &mut self.links[l].ch[1][cc];
+            if b.credits > 0 && b.q.is_empty() && self.ext_out[cc].is_empty() {
+                b.q.push_back(Flit { ch: c, opcode: 0, ..Default::default() });
+            }
+            let b = &self.links[l].ch[1][cc];
+            left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_empty() || self.ext_lcrd_in[cc] > 0;
+        }
+        !left
+    }
+
+    /// The pin link is down.
+    pub fn ext_stop(&mut self) {
+        if let Some(l) = self.ext {
+            self.links[l].run = false;
+        }
+    }
+
+    /// Stop issuing new operations.
+    pub fn set_quiesce(&mut self, q: bool) {
+        self.quiesce = q;
+    }
+
+    pub fn arm_faults(&mut self) {
+        if self.cfg.fault.is_some() {
+            self.fault_armed = true;
+        }
+    }
+
+    /// Bring up the internal links.
+    pub fn activate_internal(&mut self) {
+        self.activate_links(false);
+    }
+
+    /// Link-return sequence and shut down of the internal links (the pin link is shut down at the pins first).
+    pub fn deactivate_internal(&mut self) {
+        self.deactivate();
+    }
+
     fn activate(&mut self) {
+        self.activate_links(true);
+    }
+
+    fn activate_links(&mut self, all: bool) {
+        let ext = if all { None } else { self.ext };
         for l in 0..self.links.len() {
+            if Some(l) == ext {
+                continue;
+            }
             for d in [Dir::AtoB, Dir::BtoA] {
                 self.emit(Ev::Active { link: l, dir: d, req: true, ack: false });
             }
         }
         self.now += 1;
         for l in 0..self.links.len() {
+            if Some(l) == ext {
+                continue;
+            }
             for d in [Dir::AtoB, Dir::BtoA] {
                 self.emit(Ev::Active { link: l, dir: d, req: true, ack: true });
                 for c in 0..4 {
@@ -430,6 +592,9 @@ impl ChiSystem {
         // return every credit with link flits, then DEACTIVATE and STOP
         for _ in 0..200 {
             for l in 0..self.links.len() {
+                if Some(l) == self.ext {
+                    continue;
+                }
                 for d in [Dir::AtoB, Dir::BtoA] {
                     for c in Ch::ALL {
                         let ch = &self.links[l].ch[di(d)][ci(c)];
@@ -443,6 +608,9 @@ impl ChiSystem {
             self.now += 1;
             self.pump();
             for l in 0..self.links.len() {
+                if Some(l) == self.ext {
+                    continue;
+                }
                 for d in [Dir::AtoB, Dir::BtoA] {
                     for c in 0..4 {
                         let ch = &mut self.links[l].ch[di(d)][c];
@@ -456,12 +624,18 @@ impl ChiSystem {
             }
         }
         for l in 0..self.links.len() {
+            if Some(l) == self.ext {
+                continue;
+            }
             for d in [Dir::AtoB, Dir::BtoA] {
                 self.emit(Ev::Active { link: l, dir: d, req: false, ack: true });
             }
         }
         self.now += 1;
         for l in 0..self.links.len() {
+            if Some(l) == self.ext {
+                continue;
+            }
             for d in [Dir::AtoB, Dir::BtoA] {
                 self.emit(Ev::Active { link: l, dir: d, req: false, ack: false });
             }
@@ -535,7 +709,9 @@ impl ChiSystem {
         self.sn_step();
         self.hn_step();
         for i in 0..self.n_rn {
-            self.rn_step(i);
+            if Some(i) != self.ext {
+                self.rn_step(i);
+            }
         }
         self.pump();
         self.check_touched();
@@ -615,7 +791,7 @@ impl ChiSystem {
         let line = self.rng.below(self.cfg.n_lines as u64) as usize;
         let st = self.rns[i].st[line];
         let r = self.rng.below(100);
-        if r < 38 {
+        if r < 38 || (line >= self.cfg.rnf_store_lines && r < 74) {
             return self.rn_load(i, line);
         }
         if r < 74 {

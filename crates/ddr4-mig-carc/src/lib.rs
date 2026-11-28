@@ -22,7 +22,7 @@ use ddr4_dfi::{DfiChecker, DramParams, PhyCycle};
 use ddr4_mig::app::{AppChecker, AppIn, AppOut, WORD};
 use ddr4_mig::axi::{AxiAdapter, AxiIn, AxiOut};
 use ddr4_mig::{Controller, MigCfg};
-use dfi_io::{Idx, bytes, bytes_x, has_x, read_ctl, read_rsp, set_bytes_x, word, write_ctl, write_rsp};
+use dfi_io::{Idx, bytes_x, has_x, read_ctl, read_rsp, set_bytes_x, word, write_ctl, write_rsp};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static MIG_VIOL: AtomicU64 = AtomicU64::new(0);
@@ -224,6 +224,7 @@ impl Foreign for MigMc {
         let (wd, wx): ([u8; WORD], [u8; WORD]) = (wd.try_into().unwrap(), wx.try_into().unwrap());
         let app = AppIn {
             x_ctrl: ctl_x,
+            x_axi: false,
             en: en && !has_x(io, self.a.cmd) && !has_x(io, self.a.addr),
             cmd: word(io, self.a.cmd, 3) as u8,
             addr: word(io, self.a.addr, 32),
@@ -400,25 +401,40 @@ impl Foreign for MigAxiMc {
             return;
         }
         let a = &self.a;
+        // D4: an unknown bit on a valid / ready (or on the fields of a channel whose valid is set) is reported as MIG-X-2 and
+        // the channel is treated as idle for the cycle; it is never read as 0. Unknown write data bits are carried.
+        let flag = |p: usize| has_x(io, p);
+        let (aw_vx, w_vx, ar_vx) = (flag(a.awvalid), flag(a.wvalid), flag(a.arvalid));
+        let (b_rx, r_rx) = (flag(a.bready), flag(a.rready));
+        let aw_v = !aw_vx && word(io, a.awvalid, 1) == 1;
+        let w_v = !w_vx && word(io, a.wvalid, 1) == 1;
+        let ar_v = !ar_vx && word(io, a.arvalid, 1) == 1;
+        let aw_fx = aw_v && [a.awid, a.awaddr, a.awlen, a.awsize, a.awburst].into_iter().any(flag);
+        let w_fx = w_v && (flag(a.wstrb) || flag(a.wlast));
+        let ar_fx = ar_v && [a.arid, a.araddr, a.arlen, a.arsize, a.arburst].into_iter().any(flag);
+        let x_ctrl = aw_vx || w_vx || ar_vx || b_rx || r_rx || aw_fx || w_fx || ar_fx;
+        let (wd, wx) = bytes_x(io, a.wdata, WORD);
         let axi = AxiIn {
-            awvalid: word(io, a.awvalid, 1) == 1,
+            awvalid: aw_v && !aw_fx,
             awid: word(io, a.awid, 4) as u32,
             awaddr: word(io, a.awaddr, 32),
             awlen: word(io, a.awlen, 8) as u8,
             awsize: word(io, a.awsize, 3) as u8,
             awburst: word(io, a.awburst, 2) as u8,
-            wvalid: word(io, a.wvalid, 1) == 1,
-            wdata: bytes(io, a.wdata, WORD).try_into().unwrap(),
+            wvalid: w_v && !w_fx,
+            wdata: wd.try_into().unwrap(),
+            wdata_x: wx.try_into().unwrap(),
             wstrb: word(io, a.wstrb, 64),
             wlast: word(io, a.wlast, 1) == 1,
-            bready: word(io, a.bready, 1) == 1,
-            arvalid: word(io, a.arvalid, 1) == 1,
+            bready: !b_rx && word(io, a.bready, 1) == 1,
+            arvalid: ar_v && !ar_fx,
             arid: word(io, a.arid, 4) as u32,
             araddr: word(io, a.araddr, 32),
             arlen: word(io, a.arlen, 8) as u8,
             arsize: word(io, a.arsize, 3) as u8,
             arburst: word(io, a.arburst, 2) as u8,
-            rready: word(io, a.rready, 1) == 1,
+            rready: !r_rx && word(io, a.rready, 1) == 1,
+            x_ctrl,
         };
         let rsp = read_rsp(io, &self.rsp);
         let before = *self.mc.out();

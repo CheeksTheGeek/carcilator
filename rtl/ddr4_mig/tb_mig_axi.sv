@@ -4,7 +4,10 @@
 // Run with +DDR4_UNINIT=zero (the model's never-written bytes are 0). The DRAM side is eight x8 DDR4 components (ddr4_comp); with
 // +DDR4_PATH=fast the pins are not used.
 // Prints   AXI: PASS (<bursts> bursts, <beats> read beats, <ui cycles> ui cycles)   or   AXI: FAIL ...
-// Plusargs: +NOPS=<n>, +SEED=<n>, +MIG_NEG=<1..10>.
+// Plusargs: +NOPS=<n>, +SEED=<n>, +MIG_NEG=<1..10>, +MISUSE=<1..5> (fault runs, once after the traffic has started: an X on arvalid, awaddr
+// of a valid write address, wstrb of a valid beat, bready, rready; the slave must report MIG-X-2 and the run ends 300 cycles later with
+// "AXI: MISUSE run <n> finished"), +XDATA=1 (random unknown bytes in the write data: they must be carried through the DRAM and read back
+// as X, the byte model is four-state and compared with !==; run with +DDR4_UNINIT=zero as usual).
 `timescale 1ps/1ps
 module tb;
   parameter int NOPS = 300;
@@ -86,13 +89,17 @@ module tb;
   int state = 0;       // 0 idle, 1 aw, 2 w, 3 b, 4 ar, 5 r
   int id = 0, len = 0, size = 6, burst = 1, beat = 0;
   logic [31:0] base = 0;
+  int xbytes = 0;
   int bursts = 0, beats = 0, errs = 0, ui_cycles = 0, ops_left = 0;
   logic done = 0;
+  int misuse = 0, misused = 0, xdata = 0;
 
   initial begin
     int v;
     if ($value$plusargs("NOPS=%d", v)) nops = v;
     if ($value$plusargs("SEED=%d", v)) xs = 32'h2545f491 ^ v;
+    if ($value$plusargs("MISUSE=%d", v)) misuse = v;
+    if ($value$plusargs("XDATA=%d", v)) xdata = v;
     ops_left = nops;
     for (int i = 0; i < 32768; i++) bm[i] = 8'h00;
   end
@@ -148,6 +155,7 @@ module tb;
         st = (ad % 64 > lo) ? ad % 64 : lo;
         hi = lo + (1 << size);
         for (int i = 0; i < 64; i++) if (i >= st && i < hi) begin
+          if ($isunknown(bm[((ad / 64) * 64 + i) % 32768])) xbytes++;
           if (rdata[8*i +: 8] !== bm[((ad / 64) * 64 + i) % 32768]) begin
             errs++;
             if (errs < 5) $display("AXI: FAIL read beat %0d byte %0d: got %h want %h", beat, i, rdata[8*i +: 8], bm[((ad / 64) * 64 + i) % 32768]);
@@ -189,7 +197,7 @@ module tb;
         hi = lo + (1 << size);
         d = 0; s = 0;
         for (int i = 0; i < 64; i++) if (i >= st && i < hi) begin
-          d[8*i +: 8] = rnd();
+          d[8*i +: 8] = (xdata != 0 && (rnd() % 5) == 0) ? 8'bx : rnd();
           if ((rnd() % 4) != 0) s[i] = 1;
         end
         if (s == 0) s[st] = 1;
@@ -200,9 +208,25 @@ module tb;
       5: rready <= ((rnd() % 4) != 0);
       default: ;
     endcase
-    if (ops_left == 0 && state == 0 && !done) begin
+    // application protocol misuse (fault runs): once, after the traffic has started
+    if (misuse != 0 && misused == 0 && bursts > 8) begin
+      case (misuse)
+        1: if (state == 4) begin misused = ui_cycles; arvalid <= 1'bx; end
+        2: if (state == 1) begin misused = ui_cycles; awaddr <= 32'bx; end
+        3: if (state == 2) begin misused = ui_cycles; wstrb <= 64'bx; end
+        4: if (state == 3) begin misused = ui_cycles; bready <= 1'bx; end
+        5: if (state == 5) begin misused = ui_cycles; rready <= 1'bx; end
+        default: ;
+      endcase
+    end
+    if (misuse != 0 && misused != 0 && ui_cycles > misused + 300 && !done) begin
       done = 1;
-      if (errs == 0 && beats > 0) $display("AXI: PASS (%0d bursts, %0d read beats, %0d ui cycles)", bursts, beats, ui_cycles);
+      $display("AXI: MISUSE run %0d finished (%0d ui cycles)", misuse, ui_cycles);
+      $finish;
+    end
+    if (ops_left == 0 && state == 0 && !done && misuse == 0) begin
+      done = 1;
+      if (errs == 0 && beats > 0) $display("AXI: PASS (%0d bursts, %0d read beats, %0d unknown bytes read back as X, %0d ui cycles)", bursts, beats, xbytes, ui_cycles);
       else $display("AXI: FAIL (%0d errors, %0d read beats)", errs, beats);
       $finish;
     end

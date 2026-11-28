@@ -20,12 +20,15 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod ace;
+pub mod ace_pin;
 pub mod ace_sys;
 pub mod addr;
 pub mod ahb;
 pub mod apb;
 pub mod bridge;
 pub mod chi;
+pub mod chi_fabric;
+pub mod chi_pin;
 pub mod chi_sys;
 pub mod check;
 pub mod harness;

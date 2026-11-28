@@ -55,7 +55,7 @@ per-bank / bank-group / global ready time resolved by `ddr4` (`DramParams`), ref
 or follow its command), read data returned in request order (reorder buffer, deadlock-free), SECDED(72,64) for x72,
 AXI4 slave adapter (FIXED/INCR/WRAP, 8..64 byte beats, strobes as byte masks).
 
-Application rules `MIG-CMD-1, MIG-CMD-2, MIG-WR-1, MIG-WR-2, MIG-WR-3, MIG-WR-4, MIG-X-1` (docs/ref/mig_ddr4_ports.md, from PG150 v7.1) are checked in the controller foreign module.
+Application rules `MIG-CMD-1, MIG-CMD-2, MIG-WR-1, MIG-WR-2, MIG-WR-3, MIG-WR-4, MIG-X-1, MIG-X-2` (docs/ref/mig_ddr4_ports.md, from PG150 v7.1) are checked in the controller foreign module.
 `+MIG_NEG=<1..10>` shaves one controller timing value by one clock (the device must report that rule).
 
 ## Gates
@@ -73,8 +73,10 @@ Application rules `MIG-CMD-1, MIG-CMD-2, MIG-WR-1, MIG-WR-2, MIG-WR-3, MIG-WR-4,
 On the native interface: read data carries X from the device (never-written or corrupted cells) through `DfiPhy` / `DfiMem`, the controller and out on
 `app_rd_data` / `s_axi_rdata`; the application's write data X bits (native interface) travel to the DRAM pins as X. An X or Z on a control
 input is never read as 0: on the application interface it is reported as `MIG-X-1` and the request is not issued, on the DFI
-control bundle the phase is deselected and `DFI-X-1` is reported. The AXI4 slave inputs are NOT treated this way yet (an X on an AXI
-control input or on `s_axi_wdata` reads as 0): see the gaps. Never-written cells read X on both paths
+control bundle the phase is deselected and `DFI-X-1` is reported. On the AXI4 slave an X or Z on a valid / ready, or on the fields of a
+valid channel (address, id, len, size, burst, `wstrb`, `wlast`), is reported as `MIG-X-2` and the channel is treated as idle for that
+cycle; unknown `s_axi_wdata` bits are carried (to the DRAM pins as X, read back as X on `s_axi_rdata`) and are not an error.
+E2E: `tb_mig_axi.sv` `+MISUSE=1..5` (fault runs) and `+XDATA=1` (carry). Never-written cells read X on both paths
 (`+DDR4_UNINIT=x|zero|<hex>`, default X, applies to the devices and to the fast path alike).
 
 ## Known gaps
@@ -88,7 +90,9 @@ control input or on `s_axi_wdata` reads as 0): see the gaps. Never-written cells
   control port is a stub. `app_autoprecharge` (a Vivado option, absent in the generated configurations) is not modelled.
 * ECC `wr_bytes` read-modify-write serializes the interface while it runs (`app_rdy` low). AXI writes with partial strobes on the x72
   channel become `wr_bytes`.
-* D4 on the AXI4 slave: X on AXI control inputs and write data is read as 0 (no `MIG-X-1` equivalent yet).
+* `MIG-X-2` gating ("the channel is treated as idle for the cycle") lives in the Carcilator glue (`ddr4-mig-carc`); the Rust tests assert the
+  report and the carry of `s_axi_wdata` unknowns through `AxiAdapter`, the Carcilator runs (`+MISUSE=1..5`) assert the report, but nothing
+  asserts the channel really stays idle (a run that loses a handshake to an X ends by the testbench's own misuse timer, not by a check).
 * The x16-part (`mig_x64_x16part`) and single-ended-clock (`mig_x64_se`) configurations are port-checked but not simulated with x16
   devices.
 * `ddr4_dfi_phy` (the attach-at-DFI shell) is exercised only through our own controller; no third-party controller has driven it.

@@ -292,3 +292,32 @@ fn axi_ecc_partial_strobes_fast_and_composed() {
         assert!(r.log.device_violations.is_empty());
     }
 }
+
+/// D4 on the AXI4 slave: unknown write-data bits are carried to the native interface; an unknown control input is flagged for
+/// `MIG-X-2` and the adapter must not see the channel as valid.
+#[test]
+fn axi_unknown_data_is_carried_and_control_x_is_flagged() {
+    let mut ad = AxiAdapter::new(false);
+    let nat = ddr4_mig::app::AppOut { calib_complete: true, rdy: true, wdf_rdy: true, ..ddr4_mig::app::AppOut::default() };
+    let mut dx = [0u8; WORD];
+    dx[3] = 0x0f;
+    let aw = AxiIn { awvalid: true, awlen: 0, awsize: 6, awburst: 1, ..AxiIn::default() };
+    let mut seen = None;
+    let mut flagged = 0;
+    for i in 0..40 {
+        // the adapter samples a handshake against the ready it drove the cycle before: one valid cycle at i == 1 (ready at i == 0)
+        let a = if i == 1 { AxiIn { awvalid: true, wvalid: true, wdata_x: dx, ..AxiIn { awlen: 0, awsize: 6, awburst: 1, wlast: true, wstrb: u64::MAX, ..aw } } } else { AxiIn::default() };
+        let (_, app) = ad.step(&a, &nat);
+        if app.wdf_wren {
+            seen = Some(app.wdf_x);
+        }
+        flagged += app.x_axi as u32;
+    }
+    assert_eq!(seen.expect("write data reached the native interface")[3], 0x0f, "X bits of s_axi_wdata are carried");
+    assert_eq!(flagged, 0, "no control X, no MIG-X-2");
+    let (_, app) = ad.step(&AxiIn { x_ctrl: true, ..AxiIn::default() }, &nat);
+    assert!(app.x_axi, "x_ctrl is flagged to the checker");
+    let mut chk = ddr4_mig::app::AppChecker::new(false);
+    let r = chk.check(&app, &nat);
+    assert_eq!(r.iter().map(|v| v.rule).collect::<Vec<_>>(), vec!["MIG-X-2"]);
+}

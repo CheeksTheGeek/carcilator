@@ -45,18 +45,43 @@ USDDRPHY (UltraScale, same RTL with `SIM_DEVICE = ULTRASCALE`) differs only in I
 `BUFG`, `BUFGCE`, `BUFGCE_DIV`, `FDCE`, `FDPE`, `IDELAYCTRL`, `IDELAYE3` (16, DQ), `ODELAYE3` (46 = 1 CK + 25 cmd/addr + 16 DQ + 2 DQS + 2 DM), `IOBUF` (16, DQ), `IOBUFDSE3` (2, DQS), `ISERDESE3` (16, DQ), `MMCME4_ADV`, `OBUFDS` (CK),
 `OSERDESE3` (46). `tools/litedram/setup.sh` copies exactly these plus `glbl.v` into scratch.
 
-**The unisims are NOT all plain Verilog.** `OSERDESE3` and `ISERDESE3` are thin wrappers around IEEE-1735 encrypted
-SecureIP blocks (`SIP_OSERDESE3_D1`, `SIP_OSERDESE3_K2`, `SIP_ISERDESE3_D1`, `SIP_ISERDESE3`;
-`data/secureip/*/*.vp`, all `pragma protect`-encrypted). Neither Carcilator, Verilator nor iverilog can read them, for
-both PHYs. We did not attempt to decrypt them. `tools/litedram/models/sip_serdes.v` (ours, written from the
-plaintext port lists and the documented behaviour) provides those four SIP module names with identical ports, so the
-real Xilinx wrappers are used unchanged. Modelled: DATA_WIDTH 8 and 4, DDR, D[0] first on the wire (usddrphy packs
-`D[n]` = DDR slot n), Q[0] first received, word loaded/published on the rising CLKDIV edge, T registered by CLKDIV or
-bypassed. Not modelled: FIFO mode, ODDR_MODE TRUE, IDDR, TBYTE_CTL. **Unvalidated against silicon or the encrypted
-model**: absolute latency (zero here; the PHY's `read_latency = cl_sys_latency + 5` and `write_latency` were tuned on
-real SERDES latency; `SERDES_RD_EXTRA` is the tuning knob) and the sampling slot order within the ISERDES word.
-Bitslip absorbs a slot rotation but not a reversed order or a whole-cycle latency error, so this must be re-checked as
-soon as read data is observed (xsim, if it can run from the mount, is the oracle for an OSERDES-to-ISERDES loopback).
+**The unisims are NOT all plain Verilog.** `OSERDESE3` and `ISERDESE3` are thin wrappers around IEEE-1735 encrypted SecureIP blocks
+(`SIP_OSERDESE3_D1/_K2`, `SIP_ISERDESE3_D1/`, `SIP_ISERDESE3`; `data/secureip`). No open simulator can read them; we did not decrypt them.
+`tools/litedram/models/sip_serdes.v` provides those four module names with identical ports so the real wrappers are used unchanged.
+
+### SERDES stand-in validation (`tools/litedram/serdes_check/run_check.sh`)
+
+The same bench (`tb_serdes.sv`: OSERDESE3 and ISERDESE3, DATA_WIDTH 8 and 4, CK 800 MHz, CLKDIV = CK/4 edge-aligned) runs under
+xsim from the Vivado 2025.2 mount (the vendor models as a black-box oracle; stimulus in, waveforms out) and under iverilog with the
+stand-ins; `serdes_cmp.py` extracts bit order, latency and reset recovery and compares. Result: `SERDES-MATCH` for DATA_WIDTH 8 and 4;
+raw OQ/Q/T_OUT change times differ only in same-time event order. Whole-core check: the MPR scan of the generated core gives the same
+result under xsim with the vendor SecureIP and under iverilog with the stand-ins.
+
+| property | UG571 v1.9 | vendor model (xsim) | stand-in (after fix) |
+|---|---|---|---|
+| OSERDES bit order | D0 is the first bit transmitted (Ch.2 OSERDESE3 TIP; Table 2-8: D7..D0 for DDR 8:1) | D[0] first | D[0] first |
+| ISERDES bit order | first serial bit received is Q0 (Ch.2 ISERDESE3 TIP, Table 2-5) | Q[0] oldest | same |
+| OSERDES latency | Figure 2-14: first OQ bit appears 6 DDR slots (3 CK) after the CLKDIV edge that samples D (DW 8) | 6 slots, OQ moves 100 ps after the CLK edge | was 0, now 6 slots + 100 ps (was WRONG) |
+| ISERDES word | Q registered, no figure for FIFO_ENABLE=FALSE | word at CLKDIV edge E holds the 8 samples up to and including a sample coincident with E, Q 100 ps after E (also with CLKDIV 1 ps early/late) | same (was: coincident sample in the next word; no 100 ps) |
+| T to T_OUT | Table 2-9: combinational 3-state path | combinational | was registered by CLKDIV (WRONG), now combinational |
+| RST | "deassert synchronously for best results" (Tables 2-6, 2-9) | OQ/Q cleared at once; the first 3 CLKDIV words after RST falls are lost | now identical (was: no recovery time) |
+
+`SERDES_RD_EXTRA` no longer exists (the old tuning knob; the stand-ins are now vendor-exact).
+
+### F7: LiteDRAM needs a non-zero FPGA-IO + board round trip (zero-delay bench: read data arrives too early)
+
+With vendor-exact SERDES and a DRAM that answers at exactly CL after the command, the MPR read data lands 1 DDR slot before the earliest
+window the PHY's read bitslip can reach (`litedram.common.BitSlip`: window `r[v+1:v+9]` of {previous, current} ISERDES words; read_latency =
+cl_sys_latency + 5 = 8 sys cycles), so no (bitslip, delay) point is clean (and an unaligned burst edge reads X). A real board adds
+the output buffer, trace and input buffer delays (>1.25 ns round trip). The bench therefore delays the DRAM's read data/DQS by
+`BOARD_RT_PS` = 2000 ps (`tDQSCK_PS` of the shell; `DLY` of `ddr4_mini`). With it, vendor xsim and stand-ins both find MPR windows of ~150
+taps at bitslips 2-5 (this is the PHY's design assumption, not a model bug).
+
+### Driver bug worth knowing (mine, fixed): `cdelay`
+
+A DFII read returns data `read_latency` = 8 sys cycles after the command; BIOS `cdelay(15)` is ~50 CPU cycles but a naive
+`n/10`-cycle wait returned the PREVIOUS read's data (symptom: only the first neg-edge byte of the first read after each pattern
+change was stale). `cal_driver.svh` waits at least `CD_MIN` = 14 cycles.
 
 ## Pin list of the generated core against JESD79-4C
 
@@ -219,23 +244,40 @@ refresher runs; Carcilator: see the status table.
 Other observation: `ddrphy_half_sys8x_taps` reads X until `ddrphy_en_vtc` is cleared (the ODELAYE3 model returns X on CNTVALUEOUT while EN_VTC=1).
 This is by design in the unisim and identical in iverilog and Carcilator; the BIOS clears EN_VTC before reading.
 
-## What remains before it can be connected to the DRAM model
+## E2E bench: CSR driver, our DDR4 model, traffic (state)
 
-1. A DDR4 component shell with the JEDEC pin names (docs/design/ddr4.md DD8, `gen_shell.py`) and a thin adapter to the core's names:
-   `ddram_clk_p/n` = CK_t/CK_c, `ddram_dqs_p/n` = DQS_t/DQS_c, `ddram_dm` = DM_n, `ddram_bg[0]`/`ba[1:0]`, `ddram_{ras,cas,we}_n` = A16/A15/A14
-   (the core drives them as three more plain pins, so with `act_n` low the model must read them as A16:A14, with `act_n`
-   high as RAS_n/CAS_n/WE_n). ALERT_n, PAR, TEN, ZQ and RESET_n polarity checks are on the shell side.
-2. A way to run the init: a testbench CSR driver (option A), ~40 writes for `init_sequence()` plus the leveling loops, or a RISC-V BIOS
-   (option B, needs a toolchain shim: LiteX has no clang path for RISC-V CPUs, so wrapper scripts named
-   `riscv64-unknown-elf-{gcc,ld,objcopy,objdump,gcc-ar}` over clang+mold would be needed; `uv pip install` of
-   `pythondata-cpu-serv`, `-software-picolibc`, `-software-compiler_rt` already works and is pinned below).
-3. Model-side features the calibration needs: write-leveling mode (MR1[7]) with DQ feedback, MPR page 0 reads, DLL reset
-   timing tolerance, and write/read at CL 11 / CWL 9 with BL8. CA parity and CRC are not exercised.
-4. Validate the SERDES stand-ins (read ordering and latency) against an authoritative reference; until then a calibration failure in
-   read leveling is as likely to be the stand-ins as the DRAM model. xsim (if it can run from the `/mnt/ct101` mount with the
-   encrypted models) would be a loopback oracle.
-5. A faster Carcilator path (F3) or a coarser PHY stand-in: a full build takes ~35-40 min wall even after the patches; one
-   calibration run (thousands of CSR writes at 800 MHz) is the next cost to measure.
+Files (all under `tools/litedram/`): `cal_driver.svh` + `cal_levels.svh` (the driver, included in `tb_litedram_ddr4.sv`),
+`models/ddr4_mini.sv` (debug-only behavioural DRAM for iverilog/xsim), `build_e2e.sh` (Carcilator build with our `crates/ddr4-carc` model behind
+the `tools/ddr4/gen_shell.py 16 8 DDR4-1600K` shell), `fix_comb_glitch.py` (F6), `serdes_check/`.
+
+**Driver (option A).** An SV Wishbone master performing what `litex/soc/software/liblitedram/sdram.c` + `accessors.c` do (litex
+`cb7527b6`, with this core's generated `init_sequence()`): `sdram_init()` (RDPHASE/WRPHASE, `sdram_software_control_on` incl. EN_VTC=0,
+`ddrphy_rst`, `init_sequence`), `sdram_leveling()` = per-module delay/bitslip reset (`write_rst_delay`: the US PHY wraps the DQ delay round to
+512), `sdram_write_leveling` (data scan with DQ feedback, fast final pass + `validate_delays`), `sdram_read_leveling_mpr` (MR3 MPR, fast
+bitslip candidates, `sdram_leveling_center_module`), `sdram_write_latency_calibration` (fast path), final `sdram_read_leveling`, then
+`sdram_software_control_off` and `ddrctrl_init_done`. `memtest()` is replaced by the scoreboarded native-port traffic phase.
+Deviations (parameters in `cal_driver.svh`): tap stride `TS` = 16 (BIOS: 1; its own fast paths use 8) because a BIOS-exact scan is hours
+of simulated time; the CK/command-delay scan is skipped (`_sdram_write_leveling_cmd_scan = 0`, a BIOS-supported path); `cdelay` scaled
+(see above); validation loop counts reduced (16 fast / 32 deep instead of 16 / 128); ties between equally wide MPR windows fall to the
+BIOS's own exhaustive scorer.
+
+**Verified result (iverilog/xsim, `ddr4_mini`, vendor SecureIP under xsim):** write leveling finds the DQS/CK transition at tap 80 on both modules
+(longest 1-window 176 taps = tCK/2 at 312 taps/tCK), MPR read leveling `m0/m1: bitslip 4, delay 256 +- 64 taps`.
+
+**Our device model, Carcilator.** `run_e2e` (build: `tools/litedram/build_e2e.sh`): the bench with refresh ENABLED runs past the first
+refresh (9.17 us, F6) to 65.6 us with `+INIT_ONLY` (JEDEC init, hardware control, ~5 refresh intervals), 75 s wall.
+
+Findings against our DDR4 model, init sequence (LiteDRAM behaviour, JESD79-4C):
+
+| # | model report | cause | verdict |
+|---|---|---|---|
+| V1 | `INIT(CKE low before RESET_n)` 0 ps < 10 ns, §3.3.1 step 1 / §3.3.3 | the PHY's OSERDES releases RESET_n (constant `dfi.reset_n = 1` on phases) and CKE at power-up as soon as it is out of reset, ~665 ns after t=0, with CKE rising 625 ps later | LiteDRAM/PHY behaviour the spec forbids at power-up (software then re-sequences RESET_n/CKE via DFII, but the first edge is out of spec) |
+| V2 | `INIT(RESET_n to CKE)`, 625 ps < 500 us (20 us shortened), §3.3.1 step 2 | same | same |
+| V3 | `INIT(clock stable)` 0 cycles before CKE high, §3.3.1 step 3 | CK starts toggling together with CKE | same |
+| V4 | `X(command/address)` NOP with A X/Z, `INIT(incomplete)` NOP before init completes, §4.1 Table 35 note 4 / §3.3.1 steps 6-15 | between PHY start and the first MRS the idle command bus carries NOP (CS_n low) with undefined address bits (X from the ODELAYE3 outputs until written) and the device counts them as commands before MRS; 78 585 reports, one per CK, until the init MRS at ~24 us | simulation artifact (X) + LiteDRAM idle NOPs with CS_n low during init; DES (CS_n high) is what the spec requires before init completes (§3.3.1 step 6-8) |
+
+The reporter prints the first 40 per model instance, so later rules in that run (tMRD/tMOD/tXPR-class timing of the back-to-back DFII MRS writes,
+refresh) are counted but not listed; see the section below for the run with the final bench.
 
 Pins for the optional CPU variant (not generated here): `pythondata-cpu-serv 111947d7ab652c28642d7ff0a528dae293ca4601`,
 `pythondata-software-picolibc 6a13ccce7c575b32c102dd9dc52178505b81fe39`,

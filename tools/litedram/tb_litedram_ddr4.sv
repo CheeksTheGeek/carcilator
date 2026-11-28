@@ -120,7 +120,7 @@ module tb;
     chk_i = chk_i + 1;
   end
 
-  integer init_ok;
+  integer init_ok, wdly;
   initial begin
     bytes_ok = 0; bytes_bad = 0;
     #200 rst = 0;
@@ -153,6 +153,19 @@ module tb;
       #40000;                                          // 40 us: several refresh intervals (tREFI 7.8 us) under hardware control
       $display("INIT_ONLY done at %0t", $time); $finish;
     end
+    if ($test$plusargs("FAST_CAL")) begin         // training results of the full run applied directly through the same CSRs (taps from the log below)
+      csr_wr(CSR_RDPHASE, SDRAM_PHY_RDPHASE); csr_wr(CSR_WRPHASE, SDRAM_PHY_WRPHASE);
+      software_control_on; csr_wr(CSR_PHY_RST, 1); cdelay(1000); csr_wr(CSR_PHY_RST, 0); cdelay(1000);
+      init_sequence;
+      wdly = 80; void'($value$plusargs("WDLY=%d", wdly));
+      for (ti = 0; ti < MODULES; ti = ti + 1) begin
+        act_do(ti, A_WRITE_RST_DELAY); act_rep(ti, A_WRITE_INC_DELAY, wdly);          // write leveling result: 80 taps
+        act_do(ti, A_WRITE_RST_BS);                                                  // write latency calibration result: bitslip 0
+        act_do(ti, A_READ_RST_BS); act_rep(ti, A_READ_INC_BS, 4);                    // read leveling result: bitslip 4
+        act_do(ti, A_READ_RST_DLY); act_rep(ti, A_READ_INC_DLY, 256);                //   delay 256 taps
+      end
+      software_control_off; csr_wr(CSR_INIT_DONE, 1); init_ok = 1; lvl_fail = 0; wlc_bitslip[0] = 0; wlc_bitslip[1] = 0;
+    end else
     sdram_init(init_ok);
     $display("CALIBRATION: %0s (bitslips: write-latency m0=%0d m1=%0d; leveling failures %0d)", init_ok ? "PASS" : "FAIL",
              wlc_bitslip[0], wlc_bitslip[1], lvl_fail);

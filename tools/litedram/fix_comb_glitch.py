@@ -17,6 +17,8 @@ Two such blocks that read each other's outputs (refresher: cmd_ready in, cmd_val
 in, cmd_ready out) then ping-pong in zero time forever (LiteDRAM refresh, 9.17 us after sys_clk starts; iverilog and
 Carcilator both hang). Hardware and levelised simulators (Verilator) never see the intermediate values.
 
+F8 (same script, second part): all `always @(*)` become `always_comb` so they run at time 0.
+
 The fix keeps the RTL semantics and removes the glitch: inside any block that assigns a variable more than once, every
 assigned variable `X` is replaced by a block-private shadow `X_cmb`, and `X = X_cmb;` is executed once at the end, so each
 output changes at most once per evaluation. Blocks with indexed left-hand sides (`x[i] = ...`) keep those variables as they
@@ -68,5 +70,11 @@ while i < len(lines):
     out.append("end")
     nblocks += 1; nvars += len(names)
     i = j + 1
-open(path, "w").write("\n".join(out))
-print(f"fix_comb_glitch: shadowed {nvars} outputs in {nblocks} always @(*) blocks")
+# Second part (F8): `always @(*)` is NOT evaluated at time 0, so every combinational output keeps its register initialiser (LiteX's
+# reset value, e.g. dqspattern_o = 8'd0 where the logic says 8'h55) until the first input event; synthesis sees plain combinational
+# logic. `always_comb` is evaluated once at time 0 (IEEE 1800 9.2.2.2) and has the same sensitivity otherwise.
+text = "\n".join(out)
+nall = text.count("always @(*) begin")
+text = text.replace("always @(*) begin", "always_comb begin")
+open(path, "w").write(text)
+print(f"fix_comb_glitch: shadowed {nvars} outputs in {nblocks} always @(*) blocks; {nall} blocks turned into always_comb")

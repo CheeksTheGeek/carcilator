@@ -36,48 +36,51 @@ module ddr4_mini #(parameter integer CL = 11, parameter integer CWL = 9, paramet
   wire [2:0] bank = {bg, ba};
   initial begin rd_pend = 0; wr_pend = 0; end
 
+  integer oe_cnt = 0;                      // overlapping read bursts keep the bus driven
+  task automatic do_read(input [18:0] addr, input [2:0] mprsel, input mpr);
+    reg [15:0] beats [0:7]; reg [7:0] pat; integer j;
+    begin
+      for (j = 0; j < 8; j = j + 1) begin
+        if (mpr) begin
+          pat = (mprsel[1:0] == 0) ? 8'h55 : (mprsel[1:0] == 1) ? 8'h33 : 8'h0f;
+          beats[j] = {16{pat[7 - j]}}; n_mpr = n_mpr + 1;
+        end else beats[j] = mem[{addr, j[2:0]}];
+      end
+      #(CL * TCK - TCK + DLY);
+      dqs_oe = 1; dqs_o = 2'b00; oe_cnt = oe_cnt + 1;
+      #(TCK);
+      dq_oe = 1;
+      for (j = 0; j < 8; j = j + 1) begin
+        dq_o = beats[j]; dqs_o = (j % 2 == 0) ? 2'b11 : 2'b00;
+        #(TCK / 2);
+      end
+      #(TCK / 2);
+      oe_cnt = oe_cnt - 1; if (oe_cnt == 0) begin dq_oe = 0; dqs_oe = 0; end
+    end
+  endtask
+  // writes: a table of pending bursts; every DQS_t edge belongs to the burst whose ideal first-edge time t0 = cmd + CWL*TCK it is within
+  // half a beat of; beat j = round((T - t0)/(TCK/2)); DQ is sampled at the edge (centre-aligned write data)
+  reg [18:0] wr_ad [0:15]; time wr_t0 [0:15]; reg wr_v [0:15]; integer wr_k = 0, wi;
+  initial for (wi = 0; wi < 16; wi = wi + 1) wr_v[wi] = 0;
+  integer dbgn = 0;
+  always @(dqs_t[0]) if (!dq_oe) begin : wsample
+    integer k, j; time d;
+    if (dbgn < 40 && n_wr > 0) begin dbgn = dbgn + 1; $display("MINI dqs0=%b at %0t dq=%h wr_t0[0]=%0t", dqs_t[0], $time, dq, wr_t0[0]); end
+    for (k = 0; k < 16; k = k + 1) if (wr_v[k]) begin
+      d = $time - wr_t0[k] + TCK / 4;
+      if ($time + TCK / 4 >= wr_t0[k] && d < 4 * TCK + TCK / 4) begin
+        j = (($time + TCK / 4 - wr_t0[k]) * 2) / TCK;
+        if (j >= 0 && j < 8) mem[{wr_ad[k], j[2:0]}] = dq;
+      end else if ($time > wr_t0[k] + 5 * TCK) wr_v[k] = 0;
+    end
+  end
   always @(posedge ck_t) if (reset_n && cke && !cs_n) begin
     if (!act_n) begin row[bank] <= a[8:0]; n_act = n_act + 1; end
     else case ({ras_n, cas_n, we_n})
       3'b000: begin mr[{bg, ba}] <= {2'b00, a}; n_mrs = n_mrs + 1; end            // MRS: BG0/BA select MRn
-      3'b100: begin wr_addr <= {bank, row[bank], a[9:3]}; wr_pend <= 1; n_wr = n_wr + 1; end   // WR
-      3'b101: begin rd_addr <= {bank, row[bank], a[9:3]}; rd_mpr <= {bg, ba}; rd_pend <= 1; n_rd = n_rd + 1; end   // RD
+      3'b100: begin n_wr = n_wr + 1; wr_ad[wr_k] = {bank, row[bank], a[9:3]}; wr_t0[wr_k] = $time + CWL * TCK; wr_v[wr_k] = 1; wr_k = (wr_k + 1) % 16; end   // WR
+      3'b101: begin n_rd = n_rd + 1; fork do_read({bank, row[bank], a[9:3]}, {bg, ba}, mpr_mode); join_none end   // RD
       default: ;
     endcase
-  end
-
-  // reads: data beats at CK edges CL after the command
-  always @(posedge rd_pend) begin : rd
-    reg [15:0] beats [0:7]; reg [15:0] bit_pat;
-    integer j; reg [7:0] pat;
-    #1 rd_pend = 0;
-    for (j = 0; j < 8; j = j + 1) begin
-      if (mpr_mode) begin
-        pat = (rd_mpr[1:0] == 0) ? 8'h55 : (rd_mpr[1:0] == 1) ? 8'h33 : 8'h0f;
-        beats[j] = {16{pat[7 - j]}}; n_mpr = n_mpr + 1;
-      end else beats[j] = mem[{rd_addr, j[2:0]}];
-    end
-    #(CL * TCK - TCK - 1 + DLY);                    // DLY: FPGA IO + board round-trip not present in a zero-delay bench
-    dqs_oe = 1; dqs_o = 2'b00;
-    #(TCK);
-    dq_oe = 1;
-    for (j = 0; j < 8; j = j + 1) begin
-      dq_o = beats[j]; dqs_o = (j % 2 == 0) ? 2'b11 : 2'b00;
-      #(TCK / 2);
-    end
-    dq_oe = 0;
-    #(TCK / 2); dqs_oe = 0;
-  end
-
-  // writes: DQ sampled at each of the 8 DQS_t edges starting CWL after the command
-  always @(posedge wr_pend) begin : wr
-    integer j; reg [18:0] ad;
-    #1 wr_pend = 0; ad = wr_addr;
-    #(CWL * TCK - TCK / 2 - 1);
-    for (j = 0; j < 8; j = j + 1) begin
-      if (j == 0) @(posedge dqs_t[0]); else @(dqs_t[0]);
-      w[j] = dq;
-    end
-    for (j = 0; j < 8; j = j + 1) mem[{ad, j[2:0]}] = w[j];
   end
 endmodule

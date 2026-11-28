@@ -299,9 +299,11 @@ No tMRD/tMOD/tXPR/tZQinit violations: the DFII CSR spacing (120 ns between MRS =
   over 8 banks, native port, refresh on). The full calibration under xsim (vendor SecureIP) printed `CALIBRATION: PASS` (WL tap 80, MPR m0/m1 bitslip 4
   delay 256, write latency 0), then traffic failed only because the then mini model dropped overlapping writes (fixed afterwards; FAST_CAL
   re-verified, the full flow was not re-run with the final mini model/core).
-* Our DDR4 model under Carcilator: `CALIBRATION: PASS` is the driver's flag only (FAST_CAL applies the mini-model taps), traffic `LITEDRAM: FAIL (ok=0 bad=4096)`:
-  every read returns X. The training values come from the debug model, so this is expected until write leveling / MPR training is run against
-  the real model (hours under Carcilator, not done), and may also expose gaps in the model's write-leveling/MPR features. Not diagnosed further.
+* Our DDR4 model under Carcilator, full CSR flow (partial, stopped after write leveling for time): `tCK equivalent taps: 312`, write leveling against the
+  REAL model finds the DQS/CK transition at tap 128 on both modules (1-window of 5 probes = 80 taps; the debug model gave 80), so the model's write-leveling
+  mode (MR1[7], DQ feedback) answers. `+FAST_CAL` (training values of the debug model, with +WDLY=128 for the write delay) still reads X on every beat
+  (`LITEDRAM: FAIL (ok=0 bad=4096)`; `CALIBRATION: PASS` there is only the driver's flag): the read side (MPR / read leveling against the real model,
+  ~5 h of Carcilator time) was NOT run, so it is undiagnosed whether the X comes from untrained read taps or from a gap in the model's read path.
 
 Pins for the optional CPU variant (not generated here): `pythondata-cpu-serv 111947d7ab652c28642d7ff0a528dae293ca4601`,
 `pythondata-software-picolibc 6a13ccce7c575b32c102dd9dc52178505b81fe39`,

@@ -378,3 +378,22 @@ fn tdodt_rules_are_reported_for_an_mrs_with_odt_high() {
     h.des_x(40);
     assert!(h.rules().contains(&Rule::odt_mrs), "{}", h.fmt_viol());
 }
+
+/// JESD79-4C §3.3.1 loads MR2 (RTT_WR 120 ohm) before MR1 (DLL enable): an MR1 that was never written is not "DLL off" (found by the
+/// LiteDRAM E2E run, whose init follows the JEDEC order and was flagged at MR2).
+#[test]
+fn rtt_wr_in_mr2_before_mr1_is_not_a_dll_off_violation() {
+    use ddr4::rules::Rule;
+    let mut h = Harness::with_features(Width::X16, Density::Gb8, "DDR4-1600K");
+    let c0 = h.init_with(&MrSetup::default(), &InitKnobs { stop_after_cke: true, ..Default::default() });
+    let tm = h.dev.timings().clone();
+    h.until((c0 as i64 + tm.t("tXPR").nck) as u64);
+    h.tick(Cmd::Mrs { mr: 3, op: 0 });
+    h.des(tm.t("tMRD").nck as u64);
+    h.tick(Cmd::Mrs { mr: 2, op: 1 << 9 }); // RTT_WR = 120 ohm, MR1 not written yet
+    assert!(
+        !h.dev.violations().iter().any(|v| v.rule == Rule::mr_combination),
+        "{}",
+        h.fmt_viol()
+    );
+}

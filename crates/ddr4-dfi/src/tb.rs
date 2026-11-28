@@ -234,6 +234,12 @@ impl PinBench {
 
     /// Run `cycles` DFI cycles with the controller `player`.
     pub fn run(&mut self, cycles: u64, player: &mut Player) {
+        self.run_with(cycles, &mut |_, rsp| player.cycle(rsp));
+    }
+
+    /// Run `cycles` DFI cycles; `ctl(n, rsp)` gives the controller's signals of cycle `n` (`rsp` is the PHY's signals of the
+    /// same cycle: a registered controller hands the previous one to its logic).
+    pub fn run_with(&mut self, cycles: u64, ctl: &mut dyn FnMut(u64, &PhyCycle) -> CtlCycle) {
         let r = self.phy.cfg().nph as u64;
         let tck = self.tck;
         for n in 0..cycles {
@@ -244,7 +250,7 @@ impl PinBench {
                 self.eval(t0);
                 if p == 0 {
                     let rsp = self.phy.cycle_begin();
-                    let ctl = player.cycle(&rsp);
+                    let ctl = ctl(n, &rsp);
                     self.log.dfi_violations.extend(self.chk.check(&ctl, &rsp));
                     for q in 0..self.phy.cfg().nph {
                         if rsp.ph[q].rddata_valid {
@@ -289,10 +295,14 @@ impl FastBench {
     }
 
     pub fn run(&mut self, cycles: u64, cfg: &DfiCfg, player: &mut Player) {
+        self.run_with(cycles, cfg, &mut |_, rsp| player.cycle(rsp));
+    }
+
+    pub fn run_with(&mut self, cycles: u64, cfg: &DfiCfg, ctl: &mut dyn FnMut(u64, &PhyCycle) -> CtlCycle) {
         let r = cfg.nph as u64;
         for n in 0..cycles {
             let rsp = self.mem.cycle_begin();
-            let ctl = player.cycle(&rsp);
+            let ctl = ctl(n, &rsp);
             self.log.dfi_violations.extend(self.chk.check(&ctl, &rsp));
             for q in 0..cfg.nph {
                 if rsp.ph[q].rddata_valid {

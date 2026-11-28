@@ -46,6 +46,8 @@ pub struct DfiMem {
     ret: HashMap<u64, Data>,
     /// Current DFI cycle number (cycles latched so far).
     n: u64,
+    /// Test hook: at this DFI cycle XOR `mask` into byte lane `lane` of every stored beat (a data error everywhere).
+    pub corrupt_at: Option<(u64, usize, u8)>,
     pub stats: FastStats,
 }
 
@@ -63,6 +65,7 @@ impl DfiMem {
             rd_cur: None,
             ret: HashMap::new(),
             n: 0,
+            corrupt_at: None,
             stats: FastStats::default(),
         }
     }
@@ -85,6 +88,12 @@ impl DfiMem {
     /// The PHY signals of the cycle that starts now (call once per DFI cycle before [`DfiMem::latch`]).
     pub fn cycle_begin(&mut self) -> PhyCycle {
         let r = self.cfg.nph as u64;
+        if let Some((c, l, m)) = self.corrupt_at
+            && c == self.n
+        {
+            self.corrupt_at = None;
+            self.corrupt_all(l, m);
+        }
         let mut out = PhyCycle::default();
         self.status.fill(&mut out);
         for p in 0..self.cfg.nph {
@@ -188,6 +197,13 @@ impl DfiMem {
             }
         }
         self.n += 1;
+    }
+
+    /// Test hook: XOR `mask` into byte lane `lane` of every stored beat (inject a data error everywhere).
+    fn corrupt_all(&mut self, lane: usize, mask: u8) {
+        for (v, _) in self.store.values_mut() {
+            v[lane] ^= mask;
+        }
     }
 
     /// Backdoor: the stored beat (lane bytes, unknown mask) at a DRAM address.

@@ -1,0 +1,614 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The memory controller behind the MIG-shaped native interface. One call to [`Controller::cycle`] is one `ui_clk` (= DFI)
+//! cycle: it samples the user's `app_*` signals and the PHY's DFI response and produces the new `app_*` outputs and the DFI
+//! control cycle.
+//!
+//! * Initialization: `dfi_init_start`, DRAM power-up (RESET_n, CKE, MR3 MR6 MR5 MR4 MR2 MR1 MR0, ZQCL), the DFI leveling
+//!   handshakes (write leveling, read gate, read data eye: instant success in the model PHY), then `init_calib_complete`.
+//! * Scheduling: a request queue (8 deep); per request the next command (ACT / PRE / RD / WR) is picked oldest first with
+//!   row hits first (open-page policy), one command per memory clock phase, every DRAM timing a per-bank / per-bank-group /
+//!   global ready time taken from `DramParams`. Younger requests may pass older ones except to the same burst address
+//!   (read-after-write and write-after-write order is kept); read data returns to the user in request order.
+//! * Refresh every tREFI (precharge all, REF) and a ZQCS every `zq_every` refreshes.
+
+use crate::app::{AddrMap, AppIn, AppOut, CMD_READ, WORD};
+use crate::ecc;
+use ddr4_dfi::dfi::{Cmd, CtlCycle, Data, DfiCfg, MAX_PH, PhyCycle};
+use ddr4_dfi::params::DramParams;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+const NEVER: i64 = -1_000_000;
+const QDEPTH: usize = 8;
+const WDF_DEPTH: usize = 8;
+const RD_INFLIGHT: usize = 16;
+
+#[derive(Clone, Debug)]
+pub struct MigCfg {
+    pub p: DramParams,
+    pub dfi: DfiCfg,
+    /// 72-bit channel with SECDED ECC (lane 8 carries the check byte).
+    pub ecc: bool,
+    /// Memory clocks of RESET_n low at power-up and of CKE low after RESET_n (the devices' fast-init waits).
+    pub reset_clks: u64,
+    pub cke_clks: u64,
+    /// A deliberate timing bug of exactly one rule (1 tRCD, 2 tRP, 3 tRAS, 4 tRRD_L, 5 tCCD_L, 6 tWTR_L, 7 tRFC, 8 tFAW,
+    /// 9 tWR, 10 tRTP): the controller shaves that value by one clock.
+    pub neg: u32,
+    /// ZQCS after every this many refreshes (0 = never).
+    pub zq_every: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MigStats {
+    pub reads: u64,
+    pub writes: u64,
+    pub activates: u64,
+    pub row_hits: u64,
+    pub refreshes: u64,
+    pub zqcs: u64,
+    pub max_queue: u64,
+    pub ecc_corrected: u64,
+    pub ecc_uncorrectable: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Req {
+    seq: u64,
+    write: bool,
+    bg: u8,
+    ba: u8,
+    row: u32,
+    col: u32,
+    app_addr: u64,
+    /// Write data index (writes) in acceptance order.
+    didx: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Bank {
+    open: Option<u32>,
+    act: i64,
+    pre: i64,
+    last_rd: i64,
+    last_wr: i64,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Evt {
+    Levels(bool, bool),
+    Cmd(Cmd),
+    Train,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    WaitPhy,
+    Script,
+    Train(u8, u32),
+    Run,
+}
+
+pub struct Controller {
+    cfg: MigCfg,
+    p: DramParams,
+    map: AddrMap,
+    r: u64,
+    lane_mask: u16,
+    cyc: u64,
+    phase: Phase,
+    t0: u64,
+    evts: VecDeque<(u64, Evt)>,
+    reset_n: bool,
+    cke: bool,
+    out: AppOut,
+    // queue
+    queue: Vec<Req>,
+    seq: u64,
+    wdf: HashMap<u64, ([u8; WORD], u64)>,
+    wdf_in: u64,
+    wr_accepted: u64,
+    rd_order: VecDeque<u64>,
+    rd_inflight: VecDeque<(u64, u64)>,
+    rd_acc: Vec<Data>,
+    rd_ready: HashMap<u64, ([u8; WORD], u8, u8, u64)>,
+    // timing state
+    banks: [[Bank; 4]; 4],
+    acts: VecDeque<i64>,
+    last_act: (i64, u8),
+    last_rd_bg: [i64; 4],
+    last_rd_any: i64,
+    last_wr_bg: [i64; 4],
+    last_wr_any: i64,
+    ref_done: i64,
+    next_ref: i64,
+    refs_since_zq: u32,
+    ref_state: u8,
+    // DFI scheduling
+    wr_sched: BTreeMap<u64, (Data, u32)>,
+    rd_sched: std::collections::BTreeSet<u64>,
+    pub stats: MigStats,
+}
+
+impl Controller {
+    pub fn new(cfg: MigCfg) -> Controller {
+        let mut p = cfg.p.clone();
+        match cfg.neg {
+            1 => p.trcd -= 1,
+            2 => p.trp -= 1,
+            3 => p.tras -= 1,
+            4 => p.trrd_l -= 1,
+            5 => p.tccd_l -= 1,
+            6 => p.twtr_l -= 1,
+            7 => p.trfc -= 1,
+            8 => p.tfaw -= 1,
+            9 => p.wr -= 1,
+            10 => p.rtp -= 1,
+            _ => {}
+        }
+        let map = AddrMap::new(p.bank_groups, p.row_bits, p.col_bits);
+        let b = Bank {
+            open: None,
+            act: NEVER,
+            pre: NEVER,
+            last_rd: NEVER,
+            last_wr: NEVER,
+        };
+        Controller {
+            r: cfg.dfi.nph as u64,
+            lane_mask: ((1u32 << cfg.dfi.lanes) - 1) as u16,
+            map,
+            p,
+            cyc: 0,
+            phase: Phase::WaitPhy,
+            t0: 0,
+            evts: VecDeque::new(),
+            reset_n: false,
+            cke: false,
+            out: AppOut::default(),
+            queue: Vec::new(),
+            seq: 0,
+            wdf: HashMap::new(),
+            wdf_in: 0,
+            wr_accepted: 0,
+            rd_order: VecDeque::new(),
+            rd_inflight: VecDeque::new(),
+            rd_acc: Vec::new(),
+            rd_ready: HashMap::new(),
+            banks: [[b; 4]; 4],
+            acts: VecDeque::new(),
+            last_act: (NEVER, 0),
+            last_rd_bg: [NEVER; 4],
+            last_rd_any: NEVER,
+            last_wr_bg: [NEVER; 4],
+            last_wr_any: NEVER,
+            ref_done: NEVER,
+            next_ref: 0,
+            refs_since_zq: 0,
+            ref_state: 0,
+            wr_sched: BTreeMap::new(),
+            rd_sched: Default::default(),
+            stats: MigStats::default(),
+            cfg,
+        }
+    }
+
+    pub fn out(&self) -> &AppOut {
+        &self.out
+    }
+
+    fn build_script(&mut self) {
+        let p = &self.cfg.p;
+        let mut t = 0u64;
+        let mut e: Vec<(u64, Evt)> = vec![(0, Evt::Levels(false, false))];
+        t += self.cfg.reset_clks;
+        e.push((t, Evt::Levels(true, false)));
+        t += self.cfg.cke_clks;
+        e.push((t, Evt::Levels(true, true)));
+        let cke = t;
+        t += p.txpr as u64 + 2;
+        for mri in [3usize, 6, 5, 4, 2, 1, 0] {
+            e.push((t, Evt::Cmd(Cmd::mrs(mri as u32, p.mr[mri]))));
+            t += p.tmrd.max(8) as u64 + 2;
+        }
+        t += p.tmod.max(24) as u64 + 2;
+        e.push((t, Evt::Cmd(Cmd::zq(true))));
+        t += p.tzqinit as u64 + 4;
+        t = t.max(cke + p.tdllk as u64 + 4096);
+        e.push((t, Evt::Train));
+        self.evts = e.into_iter().collect();
+    }
+
+    /// Earliest memory clock the next ACT may issue (bank-independent part).
+    fn act_ok(&self, g: i64, bg: u8) -> bool {
+        let rrd = if self.last_act.1 == bg { self.p.trrd_l } else { self.p.trrd_s } as i64;
+        if g < self.last_act.0 + rrd || g < self.ref_done {
+            return false;
+        }
+        if self.acts.len() >= 4 && g < self.acts[self.acts.len() - 4] + self.p.tfaw as i64 {
+            return false;
+        }
+        true
+    }
+
+    fn can_act(&self, g: i64, bg: u8, ba: u8) -> bool {
+        let b = &self.banks[bg as usize][ba as usize];
+        b.open.is_none() && g >= b.pre + self.p.trp as i64 && g >= b.act + self.p.trc as i64 && self.act_ok(g, bg)
+    }
+
+    fn can_pre(&self, g: i64, bg: u8, ba: u8) -> bool {
+        let b = &self.banks[bg as usize][ba as usize];
+        let wl = self.p.wl() as i64;
+        b.open.is_some()
+            && g >= b.act + self.p.tras as i64
+            && g >= b.last_rd + self.p.rtp as i64
+            && g >= b.last_wr + wl + 4 + self.p.wr as i64
+    }
+
+    fn can_cas(&self, g: i64, q: &Req) -> bool {
+        let b = &self.banks[q.bg as usize][q.ba as usize];
+        if b.open != Some(q.row) || g < b.act + self.p.trcd as i64 || g < self.ref_done {
+            return false;
+        }
+        let (wl, rl) = (self.p.wl() as i64, self.p.rl() as i64);
+        let bg = q.bg as usize;
+        if q.write {
+            g >= self.last_wr_bg[bg] + self.p.tccd_l as i64
+                && g >= self.last_wr_any + self.p.tccd_s as i64
+                && g >= self.last_rd_any + rl - wl + 4 + 2
+        } else {
+            g >= self.last_rd_bg[bg] + self.p.tccd_l as i64
+                && g >= self.last_rd_any + self.p.tccd_s as i64
+                && g >= self.last_wr_bg[bg] + wl + 4 + self.p.twtr_l as i64
+                && g >= self.last_wr_any + wl + 4 + self.p.twtr_s as i64
+        }
+    }
+
+    /// Does an older (or other) queued request to the same burst address forbid issuing queue entry `i` first?
+    fn hazard(&self, i: usize) -> bool {
+        let q = &self.queue[i];
+        self.queue[..i].iter().any(|o| {
+            (o.bg, o.ba, o.row, o.col) == (q.bg, q.ba, q.row, q.col) && (o.write || q.write)
+        })
+    }
+
+    /// Is the row a bank has open wanted by any queued request?
+    fn row_wanted(&self, bg: u8, ba: u8, row: u32) -> bool {
+        self.queue.iter().any(|q| q.bg == bg && q.ba == ba && q.row == row)
+    }
+
+    /// Pick the command for memory clock `g`: returns the pins and updates the timing state.
+    fn pick(&mut self, g: i64) -> Option<Cmd> {
+        // refresh sequence
+        let due = g >= self.next_ref;
+        if due && self.ref_state == 0 {
+            self.ref_state = 1;
+        }
+        if self.ref_state == 1 {
+            let open: Vec<(u8, u8)> = (0..4u8)
+                .flat_map(|bg| (0..4u8).map(move |ba| (bg, ba)))
+                .filter(|&(bg, ba)| self.banks[bg as usize][ba as usize].open.is_some())
+                .collect();
+            if open.is_empty() {
+                let ready = self.banks.iter().flatten().all(|b| g >= b.pre + self.p.trp as i64) && g >= self.ref_done;
+                if ready {
+                    self.next_ref += self.p.trefi as i64;
+                    self.ref_done = g + self.p.trfc as i64;
+                    self.stats.refreshes += 1;
+                    self.refs_since_zq += 1;
+                    self.ref_state = if self.cfg.zq_every != 0 && self.refs_since_zq >= self.cfg.zq_every { 2 } else { 0 };
+                    return Some(Cmd::refresh());
+                }
+                return None;
+            }
+            if open.iter().all(|&(bg, ba)| self.can_pre(g, bg, ba)) {
+                for b in self.banks.iter_mut().flatten() {
+                    if b.open.is_some() {
+                        b.open = None;
+                    }
+                    b.pre = g;
+                }
+                return Some(Cmd::prea());
+            }
+            return None;
+        }
+        if self.ref_state == 2 {
+            if g >= self.ref_done {
+                self.ref_done = g + self.p.tzqcs as i64;
+                self.refs_since_zq = 0;
+                self.ref_state = 0;
+                self.stats.zqcs += 1;
+                return Some(Cmd::zq(false));
+            }
+            return None;
+        }
+        // CAS of a row hit (oldest first)
+        let rd_buf = self.rd_inflight.len() + self.rd_ready.len();
+        for i in 0..self.queue.len() {
+            let q = self.queue[i];
+            if !self.can_cas(g, &q) || self.hazard(i) {
+                continue;
+            }
+            if q.write {
+                if !self.wdf.contains_key(&q.didx) {
+                    continue;
+                }
+            } else if rd_buf >= RD_INFLIGHT && self.rd_order.front() != Some(&q.seq) {
+                continue;
+            }
+            self.queue.remove(i);
+            self.issue_cas(g, q);
+            return Some(if q.write {
+                Cmd::wr(q.bg, q.ba, q.col, false)
+            } else {
+                Cmd::rd(q.bg, q.ba, q.col, false)
+            });
+        }
+        // ACT / PRE for the oldest requests that need one
+        for i in 0..self.queue.len().min(QDEPTH) {
+            let q = self.queue[i];
+            let b = self.banks[q.bg as usize][q.ba as usize];
+            match b.open {
+                None => {
+                    if self.can_act(g, q.bg, q.ba) {
+                        let bank = &mut self.banks[q.bg as usize][q.ba as usize];
+                        bank.open = Some(q.row);
+                        bank.act = g;
+                        self.last_act = (g, q.bg);
+                        self.acts.push_back(g);
+                        if self.acts.len() > 8 {
+                            self.acts.pop_front();
+                        }
+                        self.stats.activates += 1;
+                        return Some(Cmd::act(q.bg, q.ba, q.row));
+                    }
+                }
+                Some(row) if row != q.row && !self.row_wanted(q.bg, q.ba, row) && self.can_pre(g, q.bg, q.ba) => {
+                    let bank = &mut self.banks[q.bg as usize][q.ba as usize];
+                    bank.open = None;
+                    bank.pre = g;
+                    return Some(Cmd::pre(q.bg, q.ba));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn issue_cas(&mut self, g: i64, q: Req) {
+        let t = self.cfg.dfi.timing;
+        let bg = q.bg as usize;
+        let bank = &mut self.banks[bg][q.ba as usize];
+        if q.write {
+            bank.last_wr = g;
+            self.last_wr_bg[bg] = g;
+            self.last_wr_any = g;
+            self.stats.writes += 1;
+            let (word, mask) = self.wdf.remove(&q.didx).unwrap();
+            for i in 0..self.cfg.dfi.burst_clocks() as usize {
+                let mut d = Data::default();
+                let mut m = 0u32;
+                for b in 0..2usize {
+                    let beat = 2 * i + b;
+                    let mut data64 = 0u64;
+                    for l in 0..8 {
+                        let v = word[beat * 8 + l];
+                        d.v[Data::idx(b, l)] = v;
+                        data64 |= (v as u64) << (8 * l);
+                        if !self.cfg.ecc && (mask >> (beat * 8 + l)) & 1 == 1 {
+                            m |= 1 << Data::idx(b, l);
+                        }
+                    }
+                    if self.cfg.ecc {
+                        d.v[Data::idx(b, 8)] = ecc::encode(data64);
+                    }
+                }
+                self.wr_sched.insert((g + t.tphy_wrlat as i64) as u64 + i as u64, (d, m));
+            }
+        } else {
+            bank.last_rd = g;
+            self.last_rd_bg[bg] = g;
+            self.last_rd_any = g;
+            self.stats.reads += 1;
+            for i in 0..self.cfg.dfi.burst_clocks() as u64 {
+                self.rd_sched.insert((g + t.trddata_en as i64) as u64 + i);
+            }
+            self.rd_inflight.push_back((q.seq, q.app_addr));
+        }
+    }
+
+    /// Sample the application interface and the PHY, produce the next outputs and the DFI control cycle.
+    pub fn cycle(&mut self, app: &AppIn, rsp: &PhyCycle) -> (AppOut, CtlCycle) {
+        let r = self.r;
+        let mut c = CtlCycle::idle(self.reset_n, self.cke);
+        let now = self.cyc * r;
+        c.init_start = true;
+        let mut out = AppOut {
+            ecc_err_addr: self.out.ecc_err_addr,
+            ..AppOut::default()
+        };
+
+        // --- accept application inputs (against the outputs of the previous cycle)
+        if self.phase == Phase::Run {
+            if app.en && self.out.rdy {
+                let d = self.map.decode(app.addr);
+                let write = app.cmd != CMD_READ;
+                let didx = if write {
+                    self.wr_accepted += 1;
+                    self.wr_accepted - 1
+                } else {
+                    0
+                };
+                self.queue.push(Req {
+                    seq: self.seq,
+                    write,
+                    bg: d.bg,
+                    ba: d.ba,
+                    row: d.row,
+                    col: d.col,
+                    app_addr: app.addr & !7,
+                    didx,
+                });
+                if !write {
+                    self.rd_order.push_back(self.seq);
+                }
+                self.seq += 1;
+                self.stats.max_queue = self.stats.max_queue.max(self.queue.len() as u64);
+            }
+            if app.wdf_wren && app.wdf_end && self.out.wdf_rdy {
+                self.wdf.insert(self.wdf_in, (app.wdf_data, app.wdf_mask));
+                self.wdf_in += 1;
+            }
+            out.ref_ack = false;
+        }
+
+        // --- DFI read data
+        for p in 0..self.cfg.dfi.nph {
+            if rsp.ph[p].rddata_valid {
+                self.rd_acc.push(rsp.ph[p].rddata);
+                if self.rd_acc.len() == self.cfg.dfi.burst_clocks() as usize {
+                    let mut word = [0u8; WORD];
+                    let (mut single, mut multi) = (0u8, 0u8);
+                    for (i, d) in self.rd_acc.iter().enumerate() {
+                        for b in 0..2usize {
+                            let beat = 2 * i + b;
+                            let mut data64 = 0u64;
+                            for l in 0..8 {
+                                data64 |= (d.v[Data::idx(b, l)] as u64) << (8 * l);
+                            }
+                            if self.cfg.ecc {
+                                let (fixed, st) = ecc::decode(data64, d.v[Data::idx(b, 8)]);
+                                match st {
+                                    ecc::Status::Ok => {}
+                                    ecc::Status::Corrected => {
+                                        single |= 1 << beat;
+                                        self.stats.ecc_corrected += 1;
+                                    }
+                                    ecc::Status::Uncorrectable => {
+                                        multi |= 1 << beat;
+                                        self.stats.ecc_uncorrectable += 1;
+                                    }
+                                }
+                                data64 = if app.correct_en { fixed } else { data64 };
+                            }
+                            for l in 0..8 {
+                                word[beat * 8 + l] = (data64 >> (8 * l)) as u8;
+                            }
+                        }
+                    }
+                    self.rd_acc.clear();
+                    if let Some((seq, addr)) = self.rd_inflight.pop_front() {
+                        self.rd_ready.insert(seq, (word, single, multi, addr));
+                    }
+                }
+            }
+        }
+        if let Some(&front) = self.rd_order.front()
+            && let Some((word, s, m, addr)) = self.rd_ready.remove(&front)
+        {
+            self.rd_order.pop_front();
+            out.rd_valid = true;
+            out.rd_end = true;
+            out.rd_data = word;
+            out.ecc_single = s;
+            out.ecc_multiple = m;
+            if s != 0 || m != 0 {
+                out.ecc_err_addr = addr;
+            }
+        }
+
+        // --- state machine
+        match self.phase {
+            Phase::WaitPhy => {
+                if rsp.init_complete {
+                    self.phase = Phase::Script;
+                    self.t0 = now;
+                    self.build_script();
+                }
+            }
+            Phase::Script | Phase::Train(..) | Phase::Run => {}
+        }
+
+        // --- per phase
+        for p in 0..self.cfg.dfi.nph {
+            let g = now + p as u64;
+            // levels in effect for this phase
+            let mut cmd: Option<Cmd> = None;
+            if self.phase == Phase::Script {
+                while let Some(&(t, e)) = self.evts.front() {
+                    if self.t0 + t > g {
+                        break;
+                    }
+                    self.evts.pop_front();
+                    match e {
+                        Evt::Levels(rst, ck) => {
+                            self.reset_n = rst;
+                            self.cke = ck;
+                        }
+                        Evt::Cmd(cm) => cmd = Some(cm),
+                        Evt::Train => self.phase = Phase::Train(0, 0),
+                    }
+                }
+            }
+            if self.phase == Phase::Run && cmd.is_none() {
+                cmd = self.pick(g as i64);
+            }
+            let ph = &mut c.ph[p];
+            ph.cmd = match cmd {
+                Some(cm) => Cmd { reset_n: self.reset_n, cke: self.cke, ..cm },
+                None => Cmd::idle(self.reset_n, self.cke),
+            };
+            if let Some((d, m)) = self.wr_sched.remove(&g) {
+                ph.wrdata_en = true;
+                ph.wrdata_cs_n = false;
+                ph.wrdata = d;
+                ph.wrdata_mask = m;
+            }
+            if self.rd_sched.remove(&g) {
+                ph.rddata_en = true;
+                ph.rddata_cs_n = false;
+            }
+        }
+        for p in self.cfg.dfi.nph..MAX_PH {
+            c.ph[p] = c.ph[0];
+            c.ph[p].cmd = Cmd::idle(self.reset_n, self.cke);
+            c.ph[p].wrdata_en = false;
+            c.ph[p].rddata_en = false;
+        }
+        for p in 0..MAX_PH {
+            c.ph[p].cmd.reset_n = self.reset_n;
+            c.ph[p].cmd.cke = self.cke;
+        }
+
+        // --- training handshakes (after the init script)
+        if let Phase::Train(step, cnt) = self.phase {
+            let mask = self.lane_mask;
+            let (en_w, en_g, en_r) = (step == 0, step == 1, step == 2);
+            c.wrlvl_en = en_w;
+            c.wrlvl_strobe = en_w && cnt >= 2;
+            c.rdlvl_gate_en = en_g;
+            c.rdlvl_en = en_r;
+            let done = (en_w && rsp.wrlvl_resp == mask) || ((en_g || en_r) && rsp.rdlvl_resp == mask);
+            self.phase = if done {
+                if step == 2 { Phase::Run } else { Phase::Train(step + 1, 0) }
+            } else {
+                Phase::Train(step, cnt + 1)
+            };
+            if self.phase == Phase::Run {
+                self.next_ref = (now + 2 * r + self.p.trefi as u64) as i64;
+                // all banks idle: timing state starts clean (the init script ended with tZQinit)
+            }
+        }
+
+        // --- outputs for the next cycle
+        if self.phase == Phase::Run {
+            out.calib_complete = true;
+            out.rdy = self.queue.len() < QDEPTH && self.ref_state == 0;
+            out.wdf_rdy = self.wdf.len() < WDF_DEPTH;
+        } else {
+            out.calib_complete = false;
+        }
+        self.out = out;
+        self.cyc += 1;
+        (out, c)
+    }
+}

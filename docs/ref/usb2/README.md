@@ -100,9 +100,15 @@ The spec PDF's text extraction garbles figures; every number below comes from ru
   data stage (8.6.1).
 * **Error recovery** (8.7): corrupted packets are ignored and cause a timeout at the other end; after a corrupted FS data packet the host
   waits 16 bit times for idle (false EOP, 8.7.3).
-* **Split transactions** (8.4.2, ch. 11): token formats and the transaction-translator (TT) rules are recorded for reference only (SPLIT
-  token 8.4.2.2: PID 1000B, hub address 7, SC, port 7, S, E, ET 2, CRC5; the start-split / complete-split sequences of 8.5 and 11.17-11.21).
-  They are **not modelled and not checked** (gap).
+* **Split transactions** (8.4.2, ch. 11), recorded as rules only: a SPLIT special token (PID 1000B, 8.4.2) precedes the normal token of the
+  full-/low-speed transaction and has fields Hub Addr (7 bits, the hub's USB address), SC (0 start-split SSPLIT, 1 complete-split CSPLIT),
+  Port (7 bits), S (0 full speed, 1 low speed; for full-speed isochronous OUT start-splits S and E give Table 8-2: 10 beginning, 00 middle,
+  01 end, 11 all of the payload), E / U (E must be 0 for bulk / control / interrupt and isochronous IN; U is reserved zero in a CSPLIT),
+  ET (2 bits, Table 8-3: 00 control, 01 isochronous, 10 bulk, 11 interrupt), CRC5 (Figures 8-10 to 8-12). Rules a split checker would
+  hold (not implemented): the SPLIT token is followed by a token with the full-/low-speed device address and endpoint; a CSPLIT follows
+  an SSPLIT of the same hub / port / ET in a later microframe; ERR is returned only by a high-speed hub; NYET is the hub's answer while the
+  full-/low-speed transaction is not complete; MDATA marks a split data packet that continues. They are **not modelled and not checked**
+  (gap): the PIDs SPLIT / ERR / MDATA are decoded (SPLIT as "unsupported") and only the high-speed-only PID rule USB-P2 applies.
 
 ## 4. Standard requests and descriptors (chapter 9)
 
@@ -143,7 +149,8 @@ The spec PDF's text extraction garbles figures; every number below comes from ru
 * **ULPI** (USB3300 datasheet 6.1.5, 6.1.6, secondary): 12 pins (CLK, DATA[7:0], DIR, NXT, STP); the link sends TXD CMD bytes (Table 6.4):
   00 idle, 01 + 00PPPP transmit with PID PPPP (NOPID 01000000), 10 + addr register write, 11 + addr register read; the PHY sends RXD CMD (Table
   6.5: [1:0] LineState, [3:2] VBUS state, [5:4] RxActive/RxError, [6] ID) when DIR is low and LineState changes, or during receive when NXT is
-  low. The ULPI attach is optional in this delivery; see STATUS in the commit log.
+  low. **The ULPI attach was not delivered** (optional; the ULPI specification could not be obtained, the datasheet above is the only
+  source and was only read for the command encodings).
 
 ## 6. What is checked, and what is not
 
@@ -165,10 +172,21 @@ immediately); root-port 50 ms total reset (TDRSTR); receiver tolerances (dribble
    waits 18 FS / 816 HS bit times; X1 / X2 use the 18 / 816 maximum (the response window): a response between the minimum and maximum
    bound is a late response (L8), not a missing one.
 5. Rule L8's 6.5 bit time (function) / 7.5 (host) / 192 (HS) are measured at the connector of a directly attached device (no cable, no hubs).
-6. Reset / chirp / suspend timing parameters have the spec values as defaults; shortened values exist only as explicit parameters (the
-   `fast_reset` knob of the models) and every run that uses them says so: see the run report in the commit log.
+6. No timer is shortened: reset is 10 ms (TDRST), the device chirp 1.5 ms (>= 1.0 ms), the host chirps 50 us (40-60 us), the host's reset
+   recovery 10 ms (TRSTRCY), SET_ADDRESS recovery 2 ms: every run reports the spec values (the Carcilator E2E runs ~25 ms of bus time).
 7. The checker's address tracking: it follows SET_ADDRESS (status stage ACKed) of the one device it watches; tokens to other addresses are
-   ignored.
-8. PHY model timing (UTMI): HS TX start delay 2 CLKs, RX end delay 4 CLKs, FS TX start delay 2 CLKs, RX end delay 3 CLKs, TXReady
-   low for stuffed bits (one CLK per stuffed bit in FS, none in HS 8-bit; see `utmi.rs`).
-9. The mass-storage-like function is a bulk loopback (OUT data is returned by IN) with a 1 KiB FIFO; the CDC-ACM-like function echoes.
+   ignored. It also learns endpoint types and wMaxPacketSize from the configuration descriptor it sees.
+8. PHY model timing (UTMI, `utmi.rs`): TX start delay 2 CLKs at 60 MHz (1 CLK at 30 MHz); RXActive rises 3 CLKs after the SYNC has ended
+   and falls 4 CLKs (HS, 60 MHz) / 2 CLKs (HS 30 MHz, FS) after the end of the packet; RXValid per byte (word) from the exact stuffed bit
+   timeline, so RXValid has gaps where bits were stuffed; TXReady is low while the serializer holds more than 8 bits (the SYNC and the
+   stuffed bits), so the link sees realistic stalls; LineState: J at FS idle, SE0 in reset and at HS idle, J while an HS packet is on the
+   wire, the waveform (2 CLKs late) during an FS packet, K / J during chirps. CLK is an input of the foreign module.
+9. The device functions: the Rust `Device` has a bulk loopback (OUT 1 -> 1 KiB FIFO -> IN 1), an interrupt IN endpoint (2, an 8-byte
+   counter) and an isochronous loopback (OUT 3 / IN 3); a CDC-ACM-like echo function was not built. The RTL device controller has
+   control endpoint 0 and the bulk loopback (2 KiB FIFO, takes a packet only when it has room for a maximum-size one) and never
+   answers NYET.
+10. Host model gaps (defined here): FS 4 bit times between host packets and before the host's ACK; HS 100 bit times between host packets
+    (>= 88) and 24 before the ACK; 3 retries on timeout / corrupted response; 400 NAKs per transaction; the host waits 18 FS / 816 HS bit
+    times for a response (the maxima); the 20 us start-up pause of the E2E program.
+11. The reference link's reset / chirp timing (`RustLink`, the RTL): reset recognised after 3 us of SE0, chirp K 120 us later for 1.5 ms,
+    listens 2 ms for K-J-K-J-K-J, full-speed fallback otherwise.

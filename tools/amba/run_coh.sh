@@ -1,0 +1,79 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run the coherent-system (ACE, CHI) end-to-end testbenches under Carcilator and check the outcome lines.
+# Usage: tools/amba/run_coh.sh [name ...]      (default: all)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/amba/out-coh), CPUS (default 1-2, also used for the run), RUN_TIMEOUT,
+#      AMBA_TARGET_ROOT / AMBA_TARGET_PREFIX / TMPDIR / CARC / CARC_SRC (see build.sh).
+# A clean run passes when "AMBA E2E PASS" is present, no VIOLATION / SCOREBOARD / "AMBA E2E FAIL" / STALLED line is, and the NEED
+# pattern (the monitor's CLEAN line says the RTL manager completed operations: rtl_ops > 0) is. A fault run is its clean twin's binary plus
+# one flag (+AMBA_FAULT=n) and passes only when "AMBA E2E FAIL" is present, "AMBA E2E PASS" is absent AND the expected rule ID /
+# scoreboard line of that defect is in the log; a run that ends in a timeout does not count as "caught". Fault runs need their twin
+# built first (the default order does that; with names given, list the twin too).
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/amba/out-coh}
+RUN_TIMEOUT=${RUN_TIMEOUT:-600}
+CPUS=${CPUS:-1-2}
+mkdir -p "$OUT_ROOT"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+ACE_RTL="--topology acesys --n-cached 3 --n-lite 2 --n-lines 8 --store-lines 5 --n-ops 3000"
+ACE_MODEL="--topology acemodel --n-cached 3 --n-lite 2 --n-lines 8 --store-lines 5 --n-ops 3000"
+ACE_HOT="--topology acesys --n-cached 4 --n-lite 1 --n-lines 5 --store-lines 3 --n-ops 3000 --issue-pct 60 --set mgr0.SEED=99"
+CHI_RTL="--topology chisys --n-cached 3 --n-lines 9 --store-lines 6 --n-ops 3000"
+CHI_2="--topology chisys --n-cached 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set fab.SEED=5 --set rni.SEED=11"
+
+# name ; PASS or FAIL:<extended regex of the defect's own signature that must be in the log> ; NEED regex of a PASS log ;
+#   gen_shell.py options (or twin:<name>, the binary of that clean run) ; plusargs of the run
+CONFIGS=(
+  "ace_rtl_dma;PASS;rtl_ops=[1-9][0-9]*;$ACE_RTL;"
+  "ace_rtl_dma_hot;PASS;rtl_ops=[1-9][0-9]*;$ACE_HOT;"
+  "ace_model_lite;PASS;events=[1-9][0-9]*;$ACE_MODEL;"
+  "bug_ace_stale;FAIL:SCOREBOARD.*stale;;twin:ace_rtl_dma;+AMBA_FAULT=1"
+  "bug_ace_illegal_state;FAIL:VIOLATION ACE ST-6;;twin:ace_rtl_dma;+AMBA_FAULT=2"
+  "bug_ace_missing_snoop;FAIL:SCOREBOARD.*single-writer|VIOLATION ACE ST-10;;twin:ace_rtl_dma;+AMBA_FAULT=3"
+  "bug_ace_missing_rack;FAIL:VIOLATION ACE ACK-4;;twin:ace_rtl_dma;+AMBA_FAULT=4"
+  "chi_rni_rtl;PASS;rtl_ops=[1-9][0-9]*;$CHI_RTL;"
+  "chi_rni_rtl_2rnf;PASS;rtl_ops=[1-9][0-9]*;$CHI_2;"
+  "bug_chi_stale;FAIL:SCOREBOARD.*stale;;twin:chi_rni_rtl;+AMBA_FAULT=1"
+  "bug_chi_illegal_state;FAIL:VIOLATION CHI ST-3;;twin:chi_rni_rtl;+AMBA_FAULT=2"
+  "bug_chi_missing_snoop;FAIL:SCOREBOARD.*single-writer|VIOLATION CHI ST-1;;twin:chi_rni_rtl;+AMBA_FAULT=3"
+  "bug_chi_credit_leak;FAIL:VIOLATION CHI LNK-6;;twin:chi_rni_rtl;+AMBA_FAULT=4"
+  "bug_chi_missing_compack;FAIL:VIOLATION CHI RSP-6;;twin:chi_rni_rtl;+AMBA_FAULT=5"
+  "bug_chi_rni_nocredit;FAIL:VIOLATION CHI LNK-1;;twin:chi_rni_rtl;+RNI_FAULT=1"
+)
+
+rc=0
+for c in "${CONFIGS[@]}"; do
+  IFS=';' read -r name expect need opts runargs <<< "$c"
+  pat=${expect#FAIL:}
+  if [ $# -gt 0 ]; then case " $* " in *" $name "*) ;; *) continue ;; esac; fi
+  out="$OUT_ROOT/$name"
+  bin="$out/obj/Vtb"
+  if [ "${opts#twin:}" != "$opts" ]; then
+    bin="$OUT_ROOT/${opts#twin:}/obj/Vtb"
+    if [ ! -x "$bin" ]; then echo "FAIL $name: the clean twin ${opts#twin:} has no binary (run it first)" | tee -a "$SUMMARY"; rc=1; continue; fi
+  else
+    # shellcheck disable=SC2086
+    if ! "$HERE/tools/amba/build.sh" "$name" "$out" $opts > "$out.build.log" 2>&1; then
+      echo "BUILD FAILED  $name (see $out.build.log)" | tee -a "$SUMMARY"; rc=1; continue
+    fi
+  fi
+  # shellcheck disable=SC2086
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$bin" $runargs > "$out.run.log" 2>&1
+  if [ "$expect" = PASS ]; then
+    if grep -q "^AMBA E2E PASS" "$out.run.log" && ! grep -q "VIOLATION\|SCOREBOARD\|AMBA E2E FAIL\|STALLED" "$out.run.log" && grep -qE "${need:-.}" "$out.run.log"; then
+      echo "ok   $name: $(grep '^AMBA E2E PASS' "$out.run.log" | cut -c1-90); $(grep -m1 -o 'CLEAN cycles=[0-9]*' "$out.run.log"); $(grep -m1 -o 'rtl_ops=[0-9]*' "$out.run.log")" | tee -a "$SUMMARY"
+    else
+      echo "FAIL $name: expected PASS with /${need:-.}/ (see $out.run.log)" | tee -a "$SUMMARY"; rc=1
+    fi
+  else
+    if grep -q "^AMBA E2E FAIL" "$out.run.log" && ! grep -q "^AMBA E2E PASS" "$out.run.log" && grep -qE "$pat" "$out.run.log" && ! grep -q "timeout, no completion" "$out.run.log"; then
+      echo "ok   $name: fault caught ($pat): $(grep -m1 -E "$pat" "$out.run.log" | cut -c1-170)" | tee -a "$SUMMARY"
+    else
+      echo "FAIL $name: the injected fault was NOT caught by '$pat' (see $out.run.log)" | tee -a "$SUMMARY"; rc=1
+    fi
+  fi
+done
+exit $rc

@@ -15,3 +15,15 @@ Foreign-module parameters: `PROTO` (0 AXI3, 1 AXI4, 2 AXI5, 3 AXI4-Lite, 4 AXI5-
 `UNIQUE_ID`, `WID_DEPTH`; traffic and memory knobs (`SEED`, `N_TXNS`, `STRESS`, `FEATURES`, `ERR_LO/HI/RESP`, ...) are read in
 `src/axi.rs`; plusargs `+AMBA_SEED=`, `+AMBA_TXNS=`. The monitor's `violations` output counts checker violations, its `flush`
 input runs the end-of-test outstanding check.
+
+## Coherent systems (ACE, CHI)
+
+`AceManager` (caching manager: cache, snoop channels AC / CR / CD, RACK / WACK), `AceLiteManager` (the Rust twin of the RTL DMA),
+`AceInterconnect` (N ports, snoop filter, memory), `AceMonitor` (pin-to-event adapter for `amba::ace`: AR / AW / R / B / RACK / WACK / AC /
+CR / CD handshakes become `Ev`s, the managers' cache-state reports travel in the shared `World` of `amba::ace_pin`, golden-data and
+single-writer scoreboard, end-of-run verdict, stall detector) and, for CHI, `ChiFabricF` (RN-F caches + HN-F + SN-F behind one RN-I
+interface, pin monitor, run sequencing), `ChiLinkMonitor` (independent flit / L-credit / `LINKACTIVE` monitor with its own checker).
+Topologies `acesys` / `acemodel` (`tools/amba/gen_coh.py`) and `chisys` (`tools/amba/gen_chi.py`); RTL in `rtl/amba_ref/ace_lite_dma.sv`
+(ACE-Lite DMA: ReadOnce, WriteUnique, WriteLineUnique, compares its own lines byte by byte) and `rtl/amba_ref/chi_rni.sv` (CHI RN-I:
+ReadOnce, WriteUniquePtl / Full, ReadNoSnp, WriteNoSnpFull, Request Retry, L-credits, `LINKACTIVE`, link flits at shutdown).
+`tools/amba/run_coh.sh` builds and runs them; a fault run is the clean run's binary plus `+AMBA_FAULT=n` (`+RNI_FAULT=1`).

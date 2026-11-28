@@ -30,8 +30,11 @@ case " $* " in
   *" ahbmodel "*)  FILES="" ;;
   *" ahbapb "*)    FILES="$RTL/ahb2apb.sv $RTL/apb_regs.sv" ;;
   *" ahbapbmodel "*) FILES="$RTL/ahb2apb.sv" ;;
+  *" acesys "*)     FILES="$RTL/ace_lite_dma.sv" ;;
+  *" acemodel "*)   FILES="" ;;
+  *" chisys "*)     FILES="$RTL/chi_rni.sv" ;;
   *" stream "*)    FILES="$RTL/amba_slice.sv" ;;
-  *) echo "gen_shell.py options must contain --topology bram|passthru|lite|litemodel|stream|apbreg|ahbsram|ahbmodel|ahbapb|ahbapbmodel"; exit 1 ;;
+  *) echo "gen_shell.py options must contain --topology bram|passthru|lite|litemodel|stream|apbreg|ahbsram|ahbmodel|ahbapb|ahbapbmodel|acesys|acemodel|chisys"; exit 1 ;;
 esac
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
 # one target dir per testbench: a dir shared by different designs handed back another design's binary (the pcie4 lesson)

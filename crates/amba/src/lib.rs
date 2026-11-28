@@ -18,6 +18,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod ace;
+pub mod ace_sys;
 pub mod addr;
 pub mod ahb;
 pub mod apb;

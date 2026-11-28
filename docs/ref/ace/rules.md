@@ -7,7 +7,7 @@ row, or a `Rule` has no negative scenario; it prints the match counts. `Class`: 
 `5L` = ACE5-Lite, `all`. `Needs`: `bus` = decidable from the handshakes alone (the possible-state set the checker maintains per
 manager and line counts as bus evidence), `report` = needs the model's / monitor's state report (`Ev::Trans`). Sources: see
 [README.md](README.md): `H` = IHI0022 Issue H.c (Part D = ACE, Part F = ACE5), `E` = Issue E (same tables, Part C), `L` = Issue L.
-All tables used were compared between `H` and `E` and are identical; both numbers are given where a table is cited. "hygiene" rows catch
+The tables were spot-compared between `H` and `E` (they agree; the chapter 3 numbers differ by one from Table C3-11 on, see README.md); both numbers are given where a table is cited. "hygiene" rows catch
 simulation-only defects.
 
 ## Checked rules
@@ -17,11 +17,11 @@ simulation-only defects.
 | REQ-1 | ReadCombReserved | all | bus | H D3.1.3 Table D3-7; E C3-7 | an `ARBAR[0]` / `ARDOMAIN` / `ARSNOOP` combination not listed in the read table is Reserved |
 | REQ-2 | WriteCombReserved | all | bus | H D3.1.3 Table D3-8; E C3-8 | an `AWBAR[0]` / `AWDOMAIN` / `AWSNOOP` combination not listed in the write table is Reserved |
 | REQ-3 | DomainVsMemType | all | bus | H D3.1.1 Tables D3-2, D3-3; E C3.1.1 | a Device access (`AxCACHE[1]=0`) uses System, a Cacheable access (`AxCACHE[3:2]!=0`) never uses System |
-| REQ-4 | LineShape | ACE, 5L | bus | H D3.1.6 Tables D3-10, D3-11; E C3.1.6 | cache-line-size transactions have `LEN` in 1,2,4,8,16, `SIZE` = bus width, are not FIXED, INCR is line aligned, WRAP is size aligned |
-| REQ-5 | LineAttrs | ACE, 5L | bus | H D3.1.6 Table D3-10; E C3-10 | cache-line-size transactions are Modifiable, normal (`AxBAR[0]=0`), use Inner or Outer (CleanShared, CleanInvalid, MakeInvalid, WriteEvict also Non-shareable) and `AxLOCK=0` except for ReadClean, ReadShared, CleanUnique |
-| REQ-6 | OnceUniqueAttrs | all | bus | H D3.1.6 Table D3-12; E C3-12 | ReadOnce and WriteUnique are INCR or WRAP, Modifiable, normal access and use Inner or Outer |
-| REQ-7 | WbWithinLine | ACE | bus | H D3.1.6 Table D3-13; E C3-13 | WriteBack and WriteClean are not FIXED, stay inside one cache line, use a legal WRAP, are Modifiable, normal, never System |
-| REQ-8 | BarrierFields | all | bus | H D3.1.6 Table D3-13/D3-14; E C3-14 | a barrier has address 0, INCR, `LEN` 0, `SIZE` = bus width, Normal Non-cacheable, `AxLOCK` normal, `AxSNOOP` 0 |
+| REQ-4 | LineShape | ACE, 5L | bus | H D3.1.5, D3.1.6 Table D3-10; E C3-10, C3-11 | cache-line-size transactions have `LEN` in 1,2,4,8,16, `SIZE` = bus width, are not FIXED, INCR is line aligned, WRAP is size aligned |
+| REQ-5 | LineAttrs | ACE, 5L | bus | H D3.1.6 Table D3-10; E C3-11 | cache-line-size transactions are Modifiable, normal (`AxBAR[0]=0`), use Inner or Outer (CleanShared, CleanInvalid, MakeInvalid, WriteEvict also Non-shareable) and `AxLOCK=0` except for ReadClean, ReadShared, CleanUnique |
+| REQ-6 | OnceUniqueAttrs | all | bus | H D3.1.6 Table D3-11; E C3-12 | ReadOnce and WriteUnique are INCR or WRAP, Modifiable, normal access and use Inner or Outer |
+| REQ-7 | WbWithinLine | ACE | bus | H D3.1.6 Table D3-12; E C3-13 | WriteBack and WriteClean are not FIXED, stay inside one cache line, use a legal WRAP, are Modifiable, normal, never System |
+| REQ-8 | BarrierFields | all | bus | H D3.1.6 Table D3-13; E C3-14 | a barrier has address 0, INCR, `LEN` 0, `SIZE` = bus width, Normal Non-cacheable, `AxLOCK` normal, `AxSNOOP` 0 |
 | REQ-9 | AwUniqueValue | ACE | bus | H D3.1.4 Table D3-9; E C3-9 | `AWUNIQUE` is asserted for WriteEvict and deasserted for WriteClean |
 | LITE-1 | LiteTxnSubset | Lite, 5L | bus | H D11.2 Tables D11-1, D11-2; E C11-1, C11-2 | an ACE-Lite interface issues only ReadNoSnoop, ReadOnce, CleanShared, CleanInvalid, MakeInvalid, barriers (reads) and WriteNoSnoop, WriteUnique, WriteLineUnique, barriers (writes) |
 | LITE-2 | LiteRespBits | Lite, 5L | bus | H D11.1; E C11.1 | `RRESP[3:2]` is zero on an ACE-Lite interface (no additional response bits) |
@@ -69,7 +69,7 @@ simulation-only defects.
 | NC-1 | interconnect must snoop all caches that can hold the line until a copy is obtained / WasUnique / all snooped | H D6.3 Table D6-1 | needs the sharer set (an interconnect-internal fact); the system model's single-writer / data scoreboard catches the missing snoop |
 | NC-2 | a manager with a snoop in progress must not wait for its own WriteUnique / WriteLineUnique | H D5.2.5; E C5.2.5 | a liveness property of the manager; seen as a timeout, not as a pin rule |
 | NC-3 | a store after CleanUnique completes atomically with the response | H D4.6.1 | internal action of the manager |
-| NC-4 | DVM message formats, Sync / Complete pairing, DVMv7 / DVMv8 conversion | H D12 | gap: only the DVM encodings of REQ-1 are checked, no DVM message payload model |
+| NC-4 | DVM message formats, Sync / Complete pairing, DVMv7 / DVMv8 conversion | H D13; E C12 | gap: only the DVM encodings of REQ-1 are checked, no DVM message payload model |
 | NC-5 | exclusive access monitoring and `EXOKAY` pairing for CleanUnique / ReadClean / ReadShared | H D9 | gap: the AXI exclusive checker covers WriteNoSnoop / ReadNoSnoop; the coherent exclusive pairing is not modelled |
 | NC-6 | external snoop filter allocation / eviction notification (Evict is mandatory for clean drops) | H D10 | the filter lives in the interconnect; with `snoop_filter` set, ST-6 / ST-8 enforce that clean lines are not dropped silently |
 | NC-7 | after a barrier, later transactions are not issued before both barrier responses | H D8.4.1 | needs the manager's program order; BAR-1..3 check the pair mechanics |

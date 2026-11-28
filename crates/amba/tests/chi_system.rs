@@ -44,9 +44,9 @@ fn many_seeds_clean() {
     let mut cov: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut st = ChiStats::default();
     for seed in 0..40u64 {
-        let s = run(cfg_for(seed), 50_000);
+        let s = run(cfg_for(seed), 100_000);
         assert!(s.errors.is_empty() && s.ck.violations.is_empty(), "seed {seed}: {}", report(&s));
-        assert!(s.stats.ops >= 50_000, "seed {seed}: only {} ops in {} cycles", s.stats.ops, s.now);
+        assert!(s.stats.ops >= 100_000, "seed {seed}: only {} ops in {} cycles", s.stats.ops, s.now);
         total += s.stats.ops;
         for (k, v) in &s.ck.counts {
             *cov.entry(k).or_insert(0) += v;
@@ -60,7 +60,7 @@ fn many_seeds_clean() {
     }
     eprintln!("chi system: {total} operations over 40 seeds, checker + scoreboard clean; {st:?}");
     eprintln!("chi coverage (flits): {cov:?}");
-    assert!(total >= 2_000_000);
+    assert!(total >= 4_000_000);
     for k in [
         "ReadShared",
         "ReadClean",
@@ -142,4 +142,5 @@ fn injected_missing_compack_is_caught_by_rsp6() {
     assert!(bad.fault_consumed(), "the fault never triggered");
     assert!(bad.ck.fired(Rule::CompAckMissing), "{}", report(&bad));
 }
+
 

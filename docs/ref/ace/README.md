@@ -9,11 +9,13 @@ specifications (no copied passages or figures); every statement carries a source
 | Tag | Document | File |
 |-----|----------|------|
 | `[H]` | AMBA AXI and ACE Protocol Specification, ARM IHI 0022 **Issue H.c** (2021): the latest issue that still contains ACE and ACE-Lite (Part D), plus ACE5 / ACE5-Lite (Part F, Appendix E1.2 cache stashing). Section and table numbers are this issue's (`D3.1.3`, `Table D4-9`). | `IHI0022Hc.pdf` |
-| `[E]` | the same document, **Issue E** (2013; ACE is Part C there: `C3.1.3`, `Table C4-9`). Every table used here was compared with `[H]` and is identical; Issue E numbers are given as the cross reference (`H D4-9 / E C4-9`). | `IHI0022E.pdf` |
+| `[E]` | the same document, **Issue E** (2013; ACE is Part C there: `C3.1.3`, `Table C4-9`). The tables used here (D3-7, D3-8, D3-15, D3-22, D4-1 .. D4-29, D5-1 .. D5-12, D6-1, D6-2, D11-1, D11-2) were spot-compared with `[H]` and agree; Issue E numbers are given as the cross reference (`H D4-9 / E C4-9`). | `IHI0022E.pdf` |
 | `[L]` | **Issue L** (27 Aug 2025, current). ACE and ACE5 content is removed; ACE5-Lite is defined as an AXI5 interface class constrained by properties (`B2.1.2`) with new request opcodes (`A7.2`, Table A7.3). Used for the ACE5-Lite subset (A5L-* rules). | `IHI0022L.pdf` |
 
-Table number mapping `[E]` -> `[H]`: `C<n>` chapters become `D<n>`; tables keep their index except `E C3-23` (response meanings) which is
-`H D3-22`. `[L]` has no snoop channels: ACE5 (cached) and ACE-Lite DVM-snoop details are only in `[H]`.
+Number mapping `[E]` -> `[H]` (checked against the captions of `IHI0022Hc.txt`): chapters C1 .. C10 become D1 .. D10, C11 (ACE-Lite) D11, C13 (interface
+control) D12, C12 (DVM) D13, C14 D14. Tables of chapters 1, 2, 4, 5, 6 keep their index; in chapter 3 `E C3-1 .. C3-9` keep theirs, `E C3-10` (minimum / maximum
+line sizes) has no table in `[H]` (text of D3.1.5), and `E C3-n` for n >= 11 is `H D3-(n-1)` (C3-11 cache-line constraints = D3-10, C3-12 ReadOnce / WriteUnique = D3-11,
+C3-13 WriteBack / WriteClean = D3-12, C3-14 barrier = D3-13, C3-16 permitted responses = D3-15, C3-20 ACSNOOP = D3-19, C3-23 CRRESP meanings = D3-22). `[L]` has no snoop channels: ACE5 (cached) and ACE-Lite DVM-snoop details are only in `[H]`.
 
 ## 1. Interface classes
 
@@ -36,13 +38,13 @@ Table number mapping `[E]` -> `[H]`: `C<n>` chapters become `D<n>`; tables keep 
 | R | `RACK` | 1 | manager; one cycle, not before the cycle after the `RVALID/RREADY` handshake of the last beat (H D3.3, Table D3-16) |
 | B | `WACK` | 1 | manager; one cycle, not before the cycle after the `BVALID/BREADY` handshake (H D3.5, Table D3-17) |
 | AC | `ACVALID/ACREADY`, `ACADDR`, `ACSNOOP[3:0]`, `ACPROT[2:0]` | | interconnect to manager (H D3.6.2, Table D3-18) |
-| CR | `CRVALID/CRREADY`, `CRRESP[4:0]` = `{WasUnique, IsShared, PassDirty, Error, DataTransfer}` | | manager (H D3.7, Table D3-21) |
+| CR | `CRVALID/CRREADY`, `CRRESP[4:0]` = `{WasUnique, IsShared, PassDirty, Error, DataTransfer}` | | manager (H D3.7, Tables D3-20, D3-21) |
 | CD | `CDVALID/CDREADY`, `CDDATA`, `CDLAST` | | manager; no strobes (H D3.8) |
 
 `AxDOMAIN`: `00` Non-shareable, `01` Inner Shareable, `10` Outer Shareable, `11` System (Table D3-2). A Device access (`AxCACHE[1]=0`)
 must be System; a Cacheable access (`AxCACHE[3:2]!=0`) must not be System (D3.1.1, Table D3-3).
 
-## 3. Cache states (H D1.2.3, Table D1-2)
+## 3. Cache states (H D1.2.3, Table D1-1; E C1.2.3, Table C1-2)
 
 Characteristics: Valid/Invalid, Unique/Shared, Clean/Dirty. States: **I**, **UC** (unique, clean), **UD** (unique, dirty: this cache must
 write back), **SC** (shared, not responsible for memory), **SD** (shared, dirty: responsible for memory). Rules: a Unique line is in one
@@ -79,19 +81,19 @@ WriteUniqueFullStash (domains 01, 10), 1100 StashOnceShared, 1101 StashOnceUniqu
 cache-line sized for the Full / StashOnce forms. `[L]` Table A7.3 re-encodes the same operations on a 5-bit `AWSNOOP`
 (`0b01000`..`0b01101`, domains NSH / SH); the Shareable domain there is the Outer one.
 
-### Constraints (H D3.1.5-D3.1.6, Tables D3-9 .. D3-13; E C3.1.4-C3.1.6)
+### Constraints (H D3.1.4-D3.1.6, Tables D3-9 .. D3-13; E C3.1.4-C3.1.6, Tables C3-9 .. C3-14)
 
 * **Cache line size**: ReadClean, ReadNotSharedDirty, ReadShared, ReadUnique, CleanUnique, MakeUnique, CleanShared, CleanInvalid,
   MakeInvalid, WriteLineUnique, WriteEvict, Evict must be one cache line: `AxLEN` in {1,2,4,8,16}, `AxSIZE` = data bus width, INCR
   aligned to the line, WRAP aligned to the size, FIXED not supported; domain Inner or Outer (CleanShared, CleanInvalid, MakeInvalid,
   WriteEvict also Non-shareable); `AxBAR` normal; `AxCACHE` Modifiable; `AxLOCK` 0, except ReadClean, ReadShared, CleanUnique which may
   be exclusive (Table D3-10). Data-less ones (CleanUnique .. Evict) still carry the line length. WriteLineUnique has every strobe set.
-  Minimum line = max(16 B, bus width); maximum = min(2048 B, 16 x bus width) (Table D3-11).
-* **ReadOnce / WriteUnique**: domain Inner or Outer, burst INCR or WRAP, Modifiable, normal access (Table D3-12); sparse strobes allowed
+  Minimum line = max(16 B, bus width); maximum = min(2048 B, 16 x bus width) (H D3.1.5 text; E Table C3-10).
+* **ReadOnce / WriteUnique**: domain Inner or Outer, burst INCR or WRAP, Modifiable, normal access (Table D3-11); sparse strobes allowed
   for WriteUnique.
 * **WriteBack / WriteClean**: not FIXED; WRAP needs 2/4/8/16 beats aligned to bus width and not above a line; INCR at most 16 beats and
-  must stay inside one cache line; domain not System; normal access; Modifiable; sparse strobes allowed (Table D3-13).
-* **Barrier**: address 0, INCR, `LEN` 0, `SIZE` = bus width, Normal Non-cacheable, normal lock, `AxSNOOP` 0 (Table D3-14 / H D3-13).
+  must stay inside one cache line; domain not System; normal access; Modifiable; sparse strobes allowed (Table D3-12).
+* **Barrier**: address 0, INCR, `LEN` 0, `SIZE` = bus width, Normal Non-cacheable, normal lock, `AxSNOOP` 0 (Table D3-13).
 * **AWUNIQUE** (Table D3-9): WriteEvict must assert it; WriteClean must deassert it; WriteUnique / WriteLineUnique must deassert when the
   manager keeps a copy; WriteBack asserts only from a Unique line.
 
@@ -215,8 +217,8 @@ complete snoops before any of its AR requests or WriteUnique / WriteLineUnique c
   same order on AR and AW (not necessarily in the same cycle); barrier IDs differ from non-barrier IDs unless the older one completed; an
   ACE master has at most 256 outstanding barriers; transactions after the barrier wait for both barrier responses. Barriers are not
   supported on ACE5 / ACE5-Lite (H F5.2; the Barrier_Transactions property in L).
-* DVM (H D12): DVM Message / DVM Complete on AR (domain 01 or 10) with one R response, DVM Sync needs a later DVM Complete from the
-  snooped side. Treated as encodings only here (see rules.md NC rows).
+* DVM (H D13; E C12): DVM Message / DVM Complete on AR (domain 01 or 10) with one R response, DVM Sync needs a later DVM Complete from the
+  snooped side. Treated as encodings only here (see [dvm.md](dvm.md) and the rules.md NC rows).
 * ACE5 / ACE5-Lite: Inner Shareable (01) is deprecated, use Outer (H F5.1, Table F5-1). `AWSNOOP` is 4 bits on the Lite classes from Issue G (F5.3).
 
 ## 10. Modelling conventions of this repository

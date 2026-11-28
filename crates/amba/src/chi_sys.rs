@@ -934,6 +934,11 @@ impl ChiSystem {
             (WRITE_CLEAN_FULL, St::UD) => (0b110, if self.rng.pct(70) { St::UC } else { St::SC }),
             (WRITE_CLEAN_FULL, St::SD) => (0b111, St::SC),
             (WRITE_EVICT_FULL, St::UC) => (0b010, St::I),
+            // a snoop kept a clean copy: the data goes with the state it has now (Table 4-27 `_UC` / `_SC`)
+            (WRITE_BACK_FULL | WRITE_EVICT_FULL, St::SC) => (0b001, St::I),
+            (WRITE_BACK_FULL, St::UC) => (0b010, St::I),
+            (WRITE_CLEAN_FULL, St::UC) => (0b010, St::UC),
+            (WRITE_CLEAN_FULL, St::SC) => (0b001, St::SC),
             _ => (0b000, St::I),
         };
         let payload = if resp == 0 { [0; WORDS] } else { data };
@@ -1462,10 +1467,17 @@ impl ChiSystem {
                 e.0 |= 1 << (f.data_id >> 1);
                 if e.0 == 0b11 {
                     let (_, data) = t.snp_partial.remove(&key).unwrap();
-                    if f.resp & 4 != 0 {
+                    // Dirty data of a request that never hands the line on goes to memory at once: the snoopee may keep a Unique copy and
+                    // write newer data back before this request finishes, which must reach memory after this older data
+                    let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID);
+                    let line = t.line;
+                    if f.resp & 4 != 0 && !write_now {
                         t.pd = Some(data);
                     } else {
                         t.any = Some(data);
+                    }
+                    if write_now {
+                        self.hn_background_write(line, data);
                     }
                     self.hn_snoop_resp(l, f);
                 }
@@ -1503,10 +1515,8 @@ impl ChiSystem {
         if resp == 0 {
             return;
         }
-        if t.op != WRITE_EVICT_FULL {
-            // dirty data goes to memory
-            let sid = (0..TRACKERS).find(|&k| self.htx[k].is_none());
-            let _ = sid;
+        if resp & 4 != 0 {
+            // PassDirty: the dirty data goes to memory
             self.hn_background_write(t.line, t.wdata);
         }
     }

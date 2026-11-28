@@ -87,9 +87,9 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::CompDbidSame, "RSP-11", "E.b 2.5.9"),
     (Rule::WriteDataState, "RSP-12", "E.b 4.5.2 Table 4-27, Table 4-16"),
     (Rule::ByteEnables, "RSP-13", "E.b 4.2.3, 4.5.2"),
-    (Rule::DataBeats, "RSP-14", "E.b 2.10"),
+    (Rule::DataBeats, "RSP-14", "E.b 2.10.4 Table 2-15"),
     (Rule::SnpRespUnexpected, "SNP-1", "E.b 4.5.3"),
-    (Rule::SnpRespKind, "SNP-2", "E.b 4.3, 4.5.3 Tables 4-28 .. 4-40, 4.8"),
+    (Rule::SnpRespKind, "SNP-2", "E.b 4.3, 4.5.3 Tables 4-28 .. 4-31, 4.8 Tables 4-41 .. 4-45"),
     (Rule::SnpTransition, "SNP-3", "E.b 4.8 Tables 4-41 .. 4-44"),
     (Rule::SnpTxnIdBusy, "SNP-4", "E.b 2.5.2, 4.5.3"),
     (Rule::UniqueNotExclusive, "ST-1", "E.b 4.1"),
@@ -776,7 +776,7 @@ impl Checker {
         }
 
         // requester state (only when the model / monitor reports cache states); a resend after RetryAck may find the line gone (E.b 2.11)
-        if self.saw_state && f.allow_retry {
+        if self.saw_state && (f.allow_retry || class != RClass::WriteCb) {
             let s = self.reported.get(&(f.src, f.addr >> 6)).copied().unwrap_or(St::I);
             if !start_ok(f.opcode, s) {
                 self.viol(Rule::StartState, Some(link), format!("{} from state {s:?}", req_name(f.opcode)));
@@ -1060,8 +1060,8 @@ impl Checker {
         // state / byte enables
         let state_ok = match f.opcode {
             COPY_BACK_WR_DATA => match o {
-                WRITE_EVICT_FULL => matches!(f.resp & 7, 0b000 | 0b010),
-                _ => matches!(f.resp & 7, 0b000 | 0b110 | 0b111),
+                WRITE_EVICT_FULL => matches!(f.resp & 7, 0b000..=0b010),
+                _ => matches!(f.resp & 7, 0b000 | 0b001 | 0b010 | 0b110 | 0b111),
             },
             _ => f.resp & 7 == 0,
         };

@@ -394,7 +394,7 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
     }));
     v.push((WriteDataState, |m| {
         let mut t = Tb::up();
-        t.write_cb(rq(WRITE_BACK_FULL, RN, 1, A), 5, if m { 0b010 } else { 0b110 });
+        t.write_cb(rq(WRITE_BACK_FULL, RN, 1, A), 5, if m { 0b011 } else { 0b110 });
         t.done()
     }));
     v.push((ByteEnables, |m| {

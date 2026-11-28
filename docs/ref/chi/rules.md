@@ -29,7 +29,7 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | REQ-6 | TxnIdBusy | pre-E | flit | E.b 2.5.2 | a request reuses a `TxnID` (per SrcID) that is still outstanding (reuse is legal after all responses or right after `RetryAck`) |
 | REQ-7 | MaxOutstanding | pre-E | flit | E.b 2.11 | more than 1024 transactions outstanding for one Requester |
 | REQ-8 | PCrdReturnNoCredit | pre-E | flit | E.b 2.11.1 | `PCrdReturn` of a credit type for which the Requester holds no `PCrdGrant` |
-| REQ-9 | StartState | pre-E | report | E.b Tables 4-4, 4-10, 4-16; 2.11 | the requester cache state at the time a first attempt is sent is a permitted initial state of the request (a resend after RetryAck is exempt: the line may have been taken by a snoop meanwhile) |
+| REQ-9 | StartState | pre-E | report | E.b Tables 4-4, 4-10, 4-16; 2.11 | the requester cache state at the time a first attempt is sent is a permitted initial state of the request (a resend of a copy-back request after RetryAck is exempt: a snoop may have taken the line meanwhile, E.b 2.11) |
 | RSP-1 | UnexpectedResp | pre-E | flit | E.b 2.5, 4.5 | a response or data flit whose (SrcID/TgtID, TxnID) matches no outstanding transaction |
 | RSP-2 | RespNotForReq | pre-E | flit | E.b 4.5.1, 4.5.2 | the response or data opcode is not a valid message of the transaction class (read, dataless, non-copyback write, copyback write) |
 | RSP-3 | DuplicateResp | pre-E | flit | E.b 4.5.1 | a second completion, a second `DBIDResp`, or a second `CompAck` for one transaction |
@@ -41,11 +41,11 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | RSP-9 | WriteDataId | pre-E | flit | E.b 2.5.9, 4.5.2 | write data is sent before the `DBIDResp` / `CompDBIDResp`, or its `TxnID` differs from the DBID, or it is sent twice |
 | RSP-10 | DbidUnique | pre-E | flit | E.b 2.5.9 | a Completer hands the same DBID to one Requester for two live write transactions |
 | RSP-11 | CompDbidSame | pre-E | flit | E.b 2.5.9 | a `Comp` sent separately from `DBIDResp` for a write carries a different DBID |
-| RSP-12 | WriteDataState | pre-E | flit | E.b 4.5.2 Table 4-27, Table 4-16 | the `Resp` of the write data is a permitted state for the request: copy-back from the dirty states or I, WriteEvictFull from UC or I, non-copy-back I |
+| RSP-12 | WriteDataState | pre-E | flit | E.b 4.5.2 Table 4-27, Table 4-16 | the `Resp` of the write data is a row of Table 4-27 permitted for the request: WriteBackFull / WriteCleanFull `_I`, `_SC`, `_UC`, `_UD_PD`, `_SD_PD`; WriteEvictFull `_I`, `_SC`, `_UC`; non-copy-back `0b000` |
 | RSP-13 | ByteEnables | pre-E | flit | E.b 4.2.3, 4.5.2 | `*Full` writes assert all byte enables (except `CopyBackWrData_I`) and `WriteDataCancel` none |
-| RSP-14 | DataBeats | pre-E | flit | E.b 2.10 | the data beats of a transfer have distinct, complete `DataID`s (two beats on a 256-bit channel) and one `Resp`, `TxnID`, `DBID` |
+| RSP-14 | DataBeats | pre-E | flit | E.b 2.10.4 Table 2-15 | the data beats of a transfer have distinct, complete `DataID`s (two beats on a 256-bit channel) and one `Resp`, `TxnID`, `DBID` |
 | SNP-1 | SnpRespUnexpected | pre-E | flit | E.b 4.5.3 | a `SnpResp*` (RSP or DAT) with no outstanding snoop of that `TxnID` |
-| SNP-2 | SnpRespKind | pre-E | flit | E.b 4.3, 4.5.3 Tables 4-28 .. 4-40, 4.8 | the snoop response form and `Resp` fit the snoop: PassDirty only with data, no data for SnpMakeInvalid / stash / SnpQuery, final state is I for the invalidating snoops, never Unique for SnpClean / SnpShared / SnpNotSharedDirty, never Dirty for SnpCleanShared |
+| SNP-2 | SnpRespKind | pre-E | flit | E.b 4.3, 4.5.3 Tables 4-28 .. 4-31, 4.8 Tables 4-41 .. 4-45 | the snoop response form and `Resp` fit the snoop: PassDirty only with data, no data for SnpMakeInvalid / stash / SnpQuery, final state is I for the invalidating snoops, never Unique for SnpClean / SnpShared / SnpNotSharedDirty, never Dirty for SnpCleanShared |
 | SNP-3 | SnpTransition | pre-E | report | E.b 4.8 Tables 4-41 .. 4-44 | the snoopee's (initial state, snoop, final state, response opcode) is a row of the table, with data for every Dirty line (except SnpMakeInvalid) |
 | SNP-4 | SnpTxnIdBusy | pre-E | flit | E.b 2.5.2, 4.5.3 | a second snoop with the `TxnID` of an unanswered snoop to the same Request Node |
 | ST-1 | UniqueNotExclusive | pre-E | report | E.b 4.1 | a line in a Unique state is in no other cache; a line in several caches is Shared in all |

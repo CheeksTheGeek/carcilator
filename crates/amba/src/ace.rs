@@ -73,11 +73,11 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::ReadCombReserved, "REQ-1", "H D3.1.3 Table D3-7; E C3-7"),
     (Rule::WriteCombReserved, "REQ-2", "H D3.1.3 Table D3-8; E C3-8"),
     (Rule::DomainVsMemType, "REQ-3", "H D3.1.1 Tables D3-2, D3-3; E C3.1.1"),
-    (Rule::LineShape, "REQ-4", "H D3.1.6 Tables D3-10, D3-11; E C3.1.6"),
-    (Rule::LineAttrs, "REQ-5", "H D3.1.6 Table D3-10; E C3-10"),
-    (Rule::OnceUniqueAttrs, "REQ-6", "H D3.1.6 Table D3-12; E C3-12"),
-    (Rule::WbWithinLine, "REQ-7", "H D3.1.6 Table D3-13; E C3-13"),
-    (Rule::BarrierFields, "REQ-8", "H D3.1.6 Table D3-14; E C3-14"),
+    (Rule::LineShape, "REQ-4", "H D3.1.5, D3.1.6 Table D3-10; E C3-10, C3-11"),
+    (Rule::LineAttrs, "REQ-5", "H D3.1.6 Table D3-10; E C3-11"),
+    (Rule::OnceUniqueAttrs, "REQ-6", "H D3.1.6 Table D3-11; E C3-12"),
+    (Rule::WbWithinLine, "REQ-7", "H D3.1.6 Table D3-12; E C3-13"),
+    (Rule::BarrierFields, "REQ-8", "H D3.1.6 Table D3-13; E C3-14"),
     (Rule::AwUniqueValue, "REQ-9", "H D3.1.4 Table D3-9; E C3-9"),
     (Rule::LiteTxnSubset, "LITE-1", "H D11.2 Tables D11-1, D11-2; E C11-1, C11-2"),
     (Rule::LiteRespBits, "LITE-2", "H D11.1; E C11.1"),
@@ -137,7 +137,7 @@ impl Rule {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // cache states
 
-/// ACE cache states (H D1.2.3 Table D1-2).
+/// ACE cache states (H D1.2.3 Table D1-1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum St {
     I,
@@ -1281,11 +1281,12 @@ impl Checker {
         for mgr in 0..self.m.len() {
             let m = &self.m[mgr];
             let (nr, nw, ns, nb) = (m.rd.len(), m.wr.len(), m.snoops.len(), m.rbar.len() + m.wbar.len());
-            let pending_ack = m.racks.len() + m.wacks.len();
+            // responses that completed but were never acknowledged (a response still in progress is SYS-1, not ACK-4)
+            let pending_ack = m.racks.iter().chain(m.wacks.iter()).filter(|a| a.done_cycle.is_some()).count();
             if nr + nw + ns + nb > 0 {
                 self.viol(Rule::OutstandingAtEnd, Some(mgr), format!("{nr} reads, {nw} writes, {ns} snoops, {nb} unpaired barriers outstanding"));
             }
-            if pending_ack > 0 && nr + nw == 0 {
+            if pending_ack > 0 {
                 self.viol(Rule::AckMissing, Some(mgr), format!("{pending_ack} responses never acknowledged"));
             }
         }

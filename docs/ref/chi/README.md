@@ -40,7 +40,7 @@ FwdNID (Table 3-1). A snoop carries no target ID (IMPLEMENTATION DEFINED routing
 | SNP | HN -> RN | snoops (Table 13-8): SrcID, TxnID, FwdNID, FwdTxnID, Opcode[4:0], Addr[.. :3], NS, DoNotGoToSD, RetToSrc, TraceTag |
 | DAT | both | data (Table 13-9): TgtID, SrcID, TxnID, HomeNID, Opcode[3:0], RespErr, Resp[2:0], DataID, CCID, DBID, BE, Data, ... |
 
-`Size` encodes 1 .. 64 bytes (`0b110` = 64). `Order`: `00` none, `01` request order / read-EWA, `10` request accepted, `11` endpoint order (Table 13-23).
+`Size` encodes 1 .. 64 bytes (`0b110` = 64). `Order[1:0]` (Table 13-23): `00` none, `01` request accepted (HN to SN only), `10` Request Order / Ordered Write Observation (RN to HN), `11` Endpoint Order.
 `MemAttr[3:0]` = {Allocate, Cacheable, Device, EWA} per `ACDE` in the attribute tables; `SnpAttr` 1 = Snoopable.
 
 ### Opcodes (Tables 13-12 .. 13-16)
@@ -152,7 +152,7 @@ cache state (+ PassDirty); data (SnpRespData*) is returned for dirty lines, is o
 | SnpMakeInvalid | any | I, no data (Dirty data discarded) |
 | SnpQuery (E+), stash snoops | any | state unchanged; no data |
 
-Response forms (4.5.3, Tables 4-28 .. 4-40): `SnpResp` on RSP (no data); `SnpRespData` / `SnpRespDataPtl` on DAT (data to Home); `*Fwded` for
+Response forms (4.5.3, Tables 4-28 .. 4-31): `SnpResp` on RSP (no data); `SnpRespData` / `SnpRespDataPtl` on DAT (data to Home); `*Fwded` for
 forwarding snoops (DCT, not modelled here). `Resp[2:0]` = {PassDirty, state bits}: `000` I, `001` SC, `010` UC (also UD in a no-data response),
 `011` SD, `110` UD_PD, `111` SD_PD. PassDirty is only valid in a response with data.
 
@@ -163,7 +163,7 @@ forwarding snoops (DCT, not modelled here). `Resp[2:0]` = {PassDirty, state bits
 | Read | `CompData` on DAT, or `RespSepData` (RSP) + `DataSepResp` (DAT); optional `ReadReceipt` (RSP) when Order requests it | `Resp`: `000` I, `001` SC, `010` UC, `110` UD_PD, `111` SD_PD (Table 4-25); the Requester then sends `CompAck` (RSP) when `ExpCompAck` was set |
 | Dataless (CleanUnique, MakeUnique, Evict, CMO, MakeReadUnique) | `Comp` (RSP) | `Resp` is the permitted final state (CMOs: ignored); CompAck when `ExpCompAck` |
 | Write, Non-CopyBack (WriteNoSnp*, WriteUnique*) | `CompDBIDResp`, or `DBIDResp` / `DBIDRespOrd` + `Comp` (same DBID in both), then `NonCopyBackWrData` (`NCBWrDataCompAck` combines the CompAck) or `WriteDataCancel` | data TxnID = the DBID; `Comp` Resp = 0 |
-| Write, CopyBack (WriteBack*, WriteClean*, WriteEvict*) | `CompDBIDResp` only (all CopyBack must use the combined form), then `CopyBackWrData` | the data flit's Resp carries the line state when sent (Table 4-27): `000` I (data invalid), `010` UC, `001` SC, `110` UD_PD, `111` SD_PD; WriteBack / WriteClean from UD, SD (or I if a snoop took the line), WriteEvictFull from UC |
+| Write, CopyBack (WriteBack*, WriteClean*, WriteEvict*) | `CompDBIDResp` only (all CopyBack must use the combined form), then `CopyBackWrData` | the data flit's Resp carries the line state when sent (Table 4-27): `000` I (data invalid), `010` UC, `001` SC, `110` UD_PD, `111` SD_PD; WriteBack / WriteClean are sent from UD, SD; if a snoop intervened the state when the data is sent is `_SC`, `_UC` or `_I` (E.b 4.5.2), WriteEvictFull from UC |
 | any request | `RetryAck` (+ later `PCrdGrant`) instead of the completion when AllowRetry was 1 | 2.11 |
 
 `DBID` must be unique per Requester among live DBIDResp / CompDBIDResp (2.5.9). Byte enables are all ones for `*Full` writes (except a
@@ -191,7 +191,7 @@ reset all `TX*FLITV`, `TX*LCRDV` and `TXLINKACTIVEREQ`, `RXLINKACTIVEACK` are lo
 
 ## 9. Ordering and hazards, DVM, exclusives, stash, memory tagging, errors
 
-Out of scope for the checker (listed as `NC-` rows in rules.md): transaction ordering classes (2.8, `Order` semantics), hazard handling
+Extracted in [atomic-dvm-ordering.md](atomic-dvm-ordering.md) (atomics, DVM, ordering) but out of scope for the checker (listed as `NC-` rows in rules.md): transaction ordering classes (2.8, `Order` semantics), hazard handling
 (4.11), exclusive monitors (6), stashing (7), DVM (8), error / poison / data check (9), QoS (10), MPAM / trace (11), memory tagging (12),
 DCT / DMT / DWT forwarding, atomics beyond the flow shape, and the System Coherency Interface (15).
 

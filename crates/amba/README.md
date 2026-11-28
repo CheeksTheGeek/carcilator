@@ -35,6 +35,6 @@ Bridge gaps (deliberate): AXI4-to-AHB does not bridge unaligned starts, atomics,
 generator is configured off those); AHB-to-APB supports word-or-narrower transfers on an APB4 target only for sub-word writes (APB2 / APB3 have no
 `PSTRB`: use word accesses); AXI4-Lite-to-APB is 32-bit only, one transaction at a time.
 
-Coherence: `tests/ace_system.rs` and `tests/chi_system.rs` run 4M ACE and 2M CHI random coherent operations (40 seeds each, varied topology and contention) with the
+Coherence: `tests/ace_system.rs` and `tests/chi_system.rs` run 4M ACE and 4M CHI random coherent operations (40 seeds each, varied topology and contention) with the
 checker and the golden scoreboard clean, and show that each injected bug (stale data, illegal state, missing snoop, missing acknowledge / credit leak) is caught by its expected rule
 or scoreboard line while the same seed without the fault is clean. Not done: Carcilator foreign modules for ACE / CHI, DVM, CHI DCT / atomics / stash / exclusives.

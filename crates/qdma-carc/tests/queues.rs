@@ -742,7 +742,7 @@ fn mm_engine_not_running_drops_descriptors() {
 
 #[test]
 fn int_cidx_of_a_foreign_ring_is_dropped() {
-    let mut c = c2h_st_rig(1, true, true, true); // ring 1 owned by PF0
+    let c = c2h_st_rig(1, true, true, true); // ring 1 owned by PF0
     let mut r = c.r;
     let vf = r.d.cfg.vf_func(0, 0);
     let _ = vf;

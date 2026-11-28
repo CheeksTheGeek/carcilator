@@ -17,6 +17,8 @@ pub struct AxiIn {
     pub awburst: u8,
     pub wvalid: bool,
     pub wdata: [u8; WORD],
+    /// Unknown (X/Z) bits of `wdata`: carried to the DRAM pins as unknowns (never read as 0).
+    pub wdata_x: [u8; WORD],
     pub wstrb: u64,
     pub wlast: bool,
     pub bready: bool,
@@ -27,6 +29,10 @@ pub struct AxiIn {
     pub arsize: u8,
     pub arburst: u8,
     pub rready: bool,
+    /// An unknown (X/Z) bit on a sampled AXI control input of this cycle (a valid / ready, or the address-channel fields, wstrb
+    /// or wlast of a channel whose valid is set; set by the simulator glue, D4). Reported as `MIG-X-2`; the affected channel
+    /// is then treated as idle (never read as 0).
+    pub x_ctrl: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +69,7 @@ impl Default for AxiIn {
             awburst: 0,
             wvalid: false,
             wdata: [0; WORD],
+            wdata_x: [0; WORD],
             wstrb: 0,
             wlast: false,
             bready: false,
@@ -73,6 +80,7 @@ impl Default for AxiIn {
             arsize: 0,
             arburst: 0,
             rready: false,
+            x_ctrl: false,
         }
     }
 }
@@ -134,14 +142,14 @@ pub struct AxiAdapter {
     ecc: bool,
     cmd_bytes: bool,
     aw: VecDeque<Burst>,
-    w: VecDeque<([u8; WORD], u64, bool)>,
+    w: VecDeque<([u8; WORD], [u8; WORD], u64, bool)>,
     ar: VecDeque<Burst>,
     b: VecDeque<u32>,
     r_tags: VecDeque<(u32, bool)>,
     r_out: VecDeque<([u8; WORD], [u8; WORD], u32, bool)>,
     // the native command / data being presented
     cmd: Option<(bool, u64)>,
-    data: Option<([u8; WORD], u64)>,
+    data: Option<([u8; WORD], [u8; WORD], u64)>,
     cmd_last: bool,
     cmd_last_id: u32,
     last: AppIn,
@@ -170,7 +178,7 @@ impl AxiAdapter {
             });
         }
         if axi.wvalid && self.last_out.wready {
-            self.w.push_back((axi.wdata, axi.wstrb, axi.wlast));
+            self.w.push_back((axi.wdata, axi.wdata_x, axi.wstrb, axi.wlast));
         }
         if axi.arvalid && self.last_out.arready {
             self.ar.push_back(Burst {
@@ -214,10 +222,10 @@ impl AxiAdapter {
                 && !self.w.is_empty()
                 && let Some(b) = self.aw.front_mut()
             {
-                let (d, strb, _) = self.w.pop_front().unwrap();
+                let (d, dx, strb, _) = self.w.pop_front().unwrap();
                 let a = b.addrs[b.done];
                 self.cmd = Some((true, (a >> 3) & !7));
-                self.data = Some((d, !strb));
+                self.data = Some((d, dx, !strb));
                 self.cmd_bytes = self.ecc && strb != u64::MAX;
                 b.done += 1;
                 self.cmd_last = b.done == b.addrs.len();
@@ -250,12 +258,14 @@ impl AxiAdapter {
             };
             app.addr = a;
         }
-        if let Some((d, m)) = self.data {
+        if let Some((d, dx, m)) = self.data {
             app.wdf_wren = true;
             app.wdf_end = true;
             app.wdf_data = d;
+            app.wdf_x = dx;
             app.wdf_mask = m;
         }
+        app.x_axi = axi.x_ctrl;
         self.last = app;
 
         let mut out = AxiOut {

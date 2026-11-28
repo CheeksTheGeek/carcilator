@@ -65,9 +65,10 @@ fn each_rule_is_reported_by_its_negative() {
     assert_eq!(run(false, &[(data(1), out(true, false)), (idle, r)]), vec!["MIG-WR-3"]);
     assert_eq!(run(false, &[(data(1), out(true, false)), (data(2), r), (idle, r)]), vec!["MIG-WR-3"]);
     assert_eq!(run(false, &[(AppIn { x_ctrl: true, ..cmd(1, 8) }, r), (idle, r)]), vec!["MIG-X-1"]);
+    assert_eq!(run(false, &[(AppIn { x_axi: true, ..idle }, r), (idle, r)]), vec!["MIG-X-2"]);
     let got: std::collections::BTreeSet<&str> = APP_RULES.iter().map(|r| r.id).collect();
-    for id in ["MIG-CMD-1", "MIG-CMD-2", "MIG-WR-1", "MIG-WR-2", "MIG-WR-3", "MIG-WR-4", "MIG-X-1"] {
+    for id in ["MIG-CMD-1", "MIG-CMD-2", "MIG-WR-1", "MIG-WR-2", "MIG-WR-3", "MIG-WR-4", "MIG-X-1", "MIG-X-2"] {
         assert!(got.contains(id), "{id} not registered");
     }
-    assert_eq!(got.len(), 7);
+    assert_eq!(got.len(), 8);
 }

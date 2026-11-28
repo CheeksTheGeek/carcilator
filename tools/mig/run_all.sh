@@ -84,6 +84,26 @@ if [ -x "$S/n64/obj/Vtb" ]; then
     if grep -q "MIG VIOLATION .* $id violated" "$S/n64.misuse$i.log"; then say "MISUSE $i: $id reported"; else say "MISUSE $i: $id NOT reported"; fail=1; fi
   done
 fi
+say "== AXI4 slave: X on control inputs (+MISUSE): MIG-X-2 must be reported; X write data is carried (+XDATA)"
+if [ -x "$S/a64/obj/Vtb" ]; then
+  NAMES_AXI=(arvalid awaddr wstrb bready rready)
+  for i in 1 2 3 4 5; do
+    timeout 900 taskset -c "$CPUS" "$S/a64/obj/Vtb" +NOPS=300 +MISUSE=$i +DDR4_UNINIT=zero +DDR4_PATH=fast > "$S/a64.misuse$i.log" 2>&1
+    if grep -q "MIG VIOLATION .* MIG-X-2 violated" "$S/a64.misuse$i.log" && grep -q "AXI: MISUSE run $i finished" "$S/a64.misuse$i.log" && ! grep -q "AXI: PASS" "$S/a64.misuse$i.log"; then
+      say "AXI MISUSE $i (X on ${NAMES_AXI[$((i - 1))]}): MIG-X-2 reported"
+    else
+      say "AXI MISUSE $i (X on ${NAMES_AXI[$((i - 1))]}): MIG-X-2 NOT reported (see $S/a64.misuse$i.log)"; fail=1
+    fi
+  done
+  # X write data is carried: the byte model (four-state, compared with !==) reads it back as X on both paths, and on the composed path the
+  # DRAM device model reports its own rule DD4 ("DDR4 X(write data)") for the X it sees on DQ: the unknowns reached the pins, not 0s
+  timeout 900 taskset -c "$CPUS" "$S/a64/obj/Vtb" +NOPS=300 +XDATA=1 +DDR4_UNINIT=zero +DDR4_PATH=fast > "$S/a64.xdata.fast.log" 2>&1
+  if grep -q "^AXI: PASS.* [1-9][0-9]* unknown bytes read back as X" "$S/a64.xdata.fast.log" && grep -q "^MIG VIOLATIONS: 0" "$S/a64.xdata.fast.log"; then say "AXI XDATA fast: X write data read back as X: $(grep -m1 '^AXI: PASS' "$S/a64.xdata.fast.log")"; else say "AXI XDATA fast: FAILED (see $S/a64.xdata.fast.log)"; fail=1; fi
+  timeout 900 taskset -c "$CPUS" "$S/a64/obj/Vtb" +NOPS=300 +XDATA=1 +DDR4_UNINIT=zero > "$S/a64.xdata.composed.log" 2>&1
+  if grep -q "^AXI: PASS.* [1-9][0-9]* unknown bytes read back as X" "$S/a64.xdata.composed.log" && grep -q "^MIG VIOLATIONS: 0" "$S/a64.xdata.composed.log" && grep -q "DDR4 X(write data) violated" "$S/a64.xdata.composed.log"; then
+    say "AXI XDATA composed: X reached the DRAM pins (device rule DD4: $(grep -c 'DDR4 X(write data) violated' "$S/a64.xdata.composed.log") lines) and read back as X: $(grep -m1 '^AXI: PASS' "$S/a64.xdata.composed.log")"
+  else say "AXI XDATA composed: FAILED (see $S/a64.xdata.composed.log)"; fail=1; fi
+fi
 say "== DFI protocol faults injected by the controller (+MIG_DFI_FAULT): the DFI monitor must name the rule"
 if [ -x "$S/n64/obj/Vtb" ]; then
   for pair in "1 DFI-WR-1" "2 DFI-RD-3"; do

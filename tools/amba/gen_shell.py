@@ -502,6 +502,8 @@ def main():
     ap.add_argument('--store-lines', type=int, default=5, help='lines the caching managers may store to; the rest are owned by the I/O managers')
     ap.add_argument('--n-ops', type=int, default=3000, help='operations per manager')
     ap.add_argument('--issue-pct', type=int, default=30)
+    ap.add_argument('--n-rtl-rnf', type=int, default=0, help='chisys: RTL RN-F (rtl/amba_ref/chi_rnf.sv) instances next to the --n-cached RN-F models')
+    ap.add_argument('--xdata', action='store_true', help='chisys: the RTL RN-I writes data words with unknown bits (they must come back unchanged)')
     # stream
     ap.add_argument('--dest-bits', type=int, default=4)
     ap.add_argument('--user-per-byte', type=int, default=1)

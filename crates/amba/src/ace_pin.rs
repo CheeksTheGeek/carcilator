@@ -1628,6 +1628,8 @@ pub struct AceMon {
     classes: Vec<Class>,
     pub rtl_ops: Vec<u64>,
     pub n_events: u64,
+    /// Unknown values reported so far.
+    pub n_unknown: u64,
 }
 
 impl AceMon {
@@ -1635,7 +1637,7 @@ impl AceMon {
         let mut c = AceCfg::new(classes.clone(), DB, LINE_BYTES);
         c.snoop_filter = true;
         let n = classes.len();
-        AceMon { ck: Checker::new(c), w, cyc: 0, classes, rtl_ops: vec![0; n], n_events: 0 }
+        AceMon { ck: Checker::new(c), w, cyc: 0, classes, rtl_ops: vec![0; n], n_events: 0, n_unknown: 0 }
     }
 
     pub fn clock(&mut self, reset_n: bool, m: &[AceM], s: &[AceS]) {
@@ -1696,6 +1698,12 @@ impl AceMon {
             }
         }
         lock(&self.w).check_touched(c);
+    }
+
+    /// An unknown (X / Z) value on `what` of port `port` in the current cycle (found by the pin adapter; rule X-1).
+    pub fn unknown(&mut self, port: usize, what: String) {
+        self.ck.event(self.cyc, Ev::Unknown { mgr: port, what });
+        self.n_unknown += 1;
     }
 
     pub fn finish(&mut self) {

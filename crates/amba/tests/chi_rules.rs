@@ -397,6 +397,24 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         t.write_cb(rq(WRITE_BACK_FULL, RN, 1, A), 5, if m { 0b011 } else { 0b110 });
         t.done()
     }));
+    v.push((FlitPend, |m| {
+        let mut t = Tb::up();
+        t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+        t.ev(Ev::Pend { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+        if m {
+            // FLITPEND of another channel only, then the request flit one cycle later than its own FLITPEND
+            t.ev(Ev::Pend { link: 0, dir: Dir::AtoB, ch: Ch::Rsp });
+        }
+        t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Req) });
+        t.done()
+    }));
+    v.push((UnknownCtl, |m| {
+        let mut t = Tb::up();
+        if m {
+            t.ev(Ev::Unknown { link: 0, what: "txreqflitv".into() });
+        }
+        t.done()
+    }));
     v.push((ByteEnables, |m| {
         let mut t = Tb::up();
         t.put_hn(rq(WRITE_UNIQUE_FULL, RN, 1, A));

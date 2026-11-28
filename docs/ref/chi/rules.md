@@ -20,6 +20,8 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | LNK-5 | CreditInactive | pre-E | flit | E.b 14.5.1 Table 14-2 | an L-credit is sent while the link direction is in STOP or ACTIVATE |
 | LNK-6 | CreditLeak | pre-E | flit | E.b 14.5.1 Table 14-2, 14.2 | when a direction reaches STOP (and at `finish()` of a stopped link) the Receiver holds all its credits: every credit it issued came back by use or by a link flit |
 | LNK-7 | LinkStateSeq | pre-E | flit | E.b 14.5.1 Fig 14-3, 14.1.3 | `LINKACTIVEREQ` / `LINKACTIVEACK` follow STOP -> ACTIVATE -> RUN -> DEACTIVATE -> STOP, `ACK` never leads `REQ` in activation, both low during reset |
+| LNK-8 | FlitPend | E | flit | E.b 14.4 | a flit is sent in a cycle whose previous cycle did not have the channel's `FLITPEND` asserted ("asserted exactly one cycle before a flit is sent"); checked once a trace reports `FLITPEND` (`Ev::Pend`) |
+| X-1 | UnknownCtl | defined here | flit | PLAN.md D4 (defined here); E.b 14.2, 14.5 | an X or Z on a link control signal (`FLITV`, `FLITPEND`, `LCRDV`, `LINKACTIVEREQ` / `ACK`) or on a field of a flit whose `FLITV` is set; the monitor reports it (`Ev::Unknown`), treats the channel as idle for the cycle and never reads the X as 0. Unknown data bits of a valid flit are carried, not an error |
 | OPC-1 | ReservedOpcode | pre-E | flit | E.b Tables 13-12 .. 13-16 | a flit carries a Reserved opcode of its channel |
 | REQ-1 | ReqSize | pre-E | flit | E.b Tables 4-1, 4-7, 4-13 | `Size` is 64 B for line-sized requests and at most 64 B for the partial forms |
 | REQ-2 | ReqAttrs | pre-E | flit | E.b Tables 4-1, 4-7, 4-13 | `SnpAttr`, Cacheable `MemAttr`, `Order`, `ExpCompAck`, `Excl` are in the permitted set for the request opcode |

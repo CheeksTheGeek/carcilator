@@ -552,6 +552,13 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         t.ev(Ev::B { mgr: 3, id: 1, resp: 0 });
         t.done()
     }));
+    v.push((UnknownCtl, |m| {
+        let mut t = Tb::new();
+        if m {
+            t.ev(Ev::Unknown { mgr: 0, what: "p0 arvalid".into() });
+        }
+        t.done()
+    }));
     v.push((OutstandingAtEnd, |m| {
         let mut t = Tb::new();
         if m {

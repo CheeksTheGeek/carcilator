@@ -65,6 +65,7 @@ pub enum Rule {
     InnerDeprecated,
     BarrierNotSupported,
     StashShape,
+    UnknownCtl,
     OutstandingAtEnd,
 }
 
@@ -116,6 +117,7 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::InnerDeprecated, "A5L-1", "H F5.1 Table F5-1"),
     (Rule::BarrierNotSupported, "A5L-2", "H F5.2; L Barrier_Transactions"),
     (Rule::StashShape, "A5L-3", "H E1.2.2 Table E1-4; L A7.2"),
+    (Rule::UnknownCtl, "X-1", "PLAN.md D4 (defined here); H A3.2.1"),
     (Rule::OutstandingAtEnd, "SYS-1", "hygiene"),
 ];
 
@@ -442,6 +444,9 @@ pub enum Ev {
     Cr { mgr: usize, resp: u8 },
     /// CD beat handshake.
     Cd { mgr: usize, last: bool },
+    /// An unknown (X / Z) bit on a valid / ready / acknowledge signal of port `mgr`, or on a field of a channel whose valid is set, in this cycle
+    /// ([`Rule::UnknownCtl`]); `what` names the signal. The monitor treats the channel as idle for the cycle.
+    Unknown { mgr: usize, what: String },
     /// Cache state report (optional).
     Trans { mgr: usize, addr: u64, from: St, to: St, why: Why },
 }
@@ -814,6 +819,7 @@ impl Checker {
             Ev::Cr { mgr, resp } => self.on_cr(mgr, resp),
             Ev::Cd { mgr, last } => self.on_cd(mgr, last),
             Ev::Trans { mgr, addr, from, to, why } => self.on_trans(mgr, addr, from, to, why),
+            Ev::Unknown { mgr, what } => self.viol(Rule::UnknownCtl, Some(mgr), format!("unknown value on {what}")),
         }
     }
 

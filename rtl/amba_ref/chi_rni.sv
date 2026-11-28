@@ -9,7 +9,12 @@
 // Request Retry (RetryAck, PCrdGrant, resend with AllowRetry = 0 and the granted PCrdType) is handled.
 // Owned lines (OWN_LO .. N_LINES-1 and the two above) are written by this node only: it keeps the content it wrote and compares every read
 // of one of them (its own scoreboard). Memory line l starts with the 64-bit words 0x10000000 + 8 l + w.
-// FAULT = 1: once, after 20 operations, one request-channel link flit more than the credits held is sent (rule LNK-1 at the pins).
+// FLITPEND is driven in the cycle before FLITV (IHI0050 E.b 14.4): a flit is chosen (and its credit spent) in one cycle, FLITPEND is high in that
+// cycle and FLITV with the flit follows in the next.
+// FAULT = 1 (or +RNI_FAULT=1): once, after 20 operations, one request-channel link flit more than the credits held is sent (rule LNK-1 at the pins).
+// FAULT = 2 (+RNI_FAULT=2): once, after 20 operations, FLITV of a request flit is driven as X (the model rule X-1 of the pin monitor).
+// XDATA = 1: byte 0 of word 2 of every payload written carries unknown bits (4'bx): the read-back comparison is 4-state exact (!==), so the
+// line only reads back clean when the unknown bits travelled through Home and memory unchanged.
 // done: all N_OPS operations finished; err: sticky read-back mismatch; checked: owned-line read-backs compared.
 module chi_rni #(
   parameter int ID = 3,
@@ -20,6 +25,7 @@ module chi_rni #(
   parameter int SEED = 1,
   parameter int ISSUE_PCT = 30,
   parameter int FAULT = 0,
+  parameter int XDATA = 0,
   parameter logic [47:0] BASE = 48'h4000_0000
 ) (
   input  logic         aclk,
@@ -67,6 +73,11 @@ module chi_rni #(
   logic        tx_run, rx_run, deact, fault_done, fault_burst;
   logic [4:0]  cr_req, cr_rsp, cr_dat;
   logic [4:0]  pend_rsp, pend_dat;
+  // the flit chosen this cycle (internal) and the output stage that drives it one cycle later
+  logic        txreqv_i, txrspv_i, txdatv_i, xfault_done;
+  logic [134:0] txreq_i;
+  logic [64:0]  txrsp_i;
+  logic [369:0] txdat_i;
   logic [3:0]  fault_n;
 
   // ---- operation
@@ -138,9 +149,10 @@ module chi_rni #(
       cyc <= 32'd0;
       tx_run <= 1'b0; rx_run <= 1'b0; deact <= 1'b0; fault_done <= 1'b0; fault_burst <= 1'b0; fault_n <= 4'd0;
       cr_req <= 5'd0; cr_rsp <= 5'd0; cr_dat <= 5'd0; pend_rsp <= 5'd0; pend_dat <= 5'd0;
-      txreqflitv <= 1'b0; txreqflitpend <= 1'b0; txreqflit <= '0;
-      txrspflitv <= 1'b0; txrspflitpend <= 1'b0; txrspflit <= '0;
-      txdatflitv <= 1'b0; txdatflitpend <= 1'b0; txdatflit <= '0;
+      txreqflitv <= 1'b0; txreqflitpend <= 1'b0; txreqflit <= '0; txreqv_i <= 1'b0; txreq_i <= '0;
+      txrspflitv <= 1'b0; txrspflitpend <= 1'b0; txrspflit <= '0; txrspv_i <= 1'b0; txrsp_i <= '0;
+      txdatflitv <= 1'b0; txdatflitpend <= 1'b0; txdatflit <= '0; txdatv_i <= 1'b0; txdat_i <= '0;
+      xfault_done <= 1'b0;
       rxrsplcrdv <= 1'b0; rxdatlcrdv <= 1'b0;
       txlinkactivereq <= 1'b0; rxlinkactiveack <= 1'b0;
       lfsr <= 32'h2545_f491 ^ SEED;
@@ -160,9 +172,14 @@ module chi_rni #(
       n_prsp = pend_rsp;
       n_pdat = pend_dat;
       send_req = 1'b0; send_rsp = 1'b0; send_dat = 1'b0;
-      txreqflitv <= 1'b0; txreqflitpend <= 1'b0;
-      txrspflitv <= 1'b0; txrspflitpend <= 1'b0;
-      txdatflitv <= 1'b0; txdatflitpend <= 1'b0;
+      txreqv_i <= 1'b0; txreqflitpend <= 1'b0;
+      txrspv_i <= 1'b0; txrspflitpend <= 1'b0;
+      txdatv_i <= 1'b0; txdatflitpend <= 1'b0;
+      // output stage: the flit chosen in the previous cycle (its FLITPEND was high then)
+      txreqflitv <= txreqv_i; txreqflit <= txreq_i;
+      txrspflitv <= txrspv_i; txrspflit <= txrsp_i;
+      txdatflitv <= txdatv_i; txdatflit <= txdat_i;
+      if (fault_arg == 2 && !xfault_done && txreqv_i && n_done >= 20) begin txreqflitv <= 1'bx; xfault_done <= 1'b1; end
       rxrsplcrdv <= 1'b0; rxdatlcrdv <= 1'b0;
 
       // ---- link handshakes
@@ -230,8 +247,11 @@ module chi_rni #(
           // data words and the expected content after the write
           for (int w = 0; w < 8; w++) begin
             if (wm[w]) begin
-              r_pay[w] <= tok + 64'(w) + 64'd1;
-              exp_mem[opl * 8 + w] <= tok + 64'(w) + 64'd1;
+              logic [63:0] tv;
+              tv = tok + 64'(w) + 64'd1;
+              if (XDATA != 0 && w == 2) tv[7:0] = 8'bx;
+              r_pay[w] <= tv;
+              exp_mem[opl * 8 + w] <= tv;
             end else r_pay[w] <= 64'd0;
           end
           tok <= tok + 64'd9;
@@ -241,8 +261,8 @@ module chi_rni #(
           state <= S_REQ;
         end else lfsr <= r[0];
         S_REQ: if (cr_req != 5'd0) begin
-          txreqflit <= req_flit(r_op, r_txn, BASE + 48'(r_line) * 48'd64 + ((r_ptl && r_id0 == 2'd2) ? 48'h20 : 48'h0), r_ptl ? 3'd5 : 3'd6, r_allow_retry, r_pcrd, !r_nosnp);
-          txreqflitv <= 1'b1; txreqflitpend <= 1'b1;
+          txreq_i <= req_flit(r_op, r_txn, BASE + 48'(r_line) * 48'd64 + ((r_ptl && r_id0 == 2'd2) ? 48'h20 : 48'h0), r_ptl ? 3'd5 : 3'd6, r_allow_retry, r_pcrd, !r_nosnp);
+          txreqv_i <= 1'b1; txreqflitpend <= 1'b1;
           send_req = 1'b1;
           state <= S_WAIT;
         end
@@ -270,15 +290,15 @@ module chi_rni #(
             n_done <= n_done + 32'd1;
             state <= S_IDLE;
           end
-          else if (r_is_write && dsent && comp && !txdatflitv) begin n_done <= n_done + 32'd1; state <= S_IDLE; end
+          else if (r_is_write && dsent && comp && !txdatv_i && !txdatflitv) begin n_done <= n_done + 32'd1; state <= S_IDLE; end
         end
         S_DATA: if (cr_dat != 5'd0) begin
           logic [1:0] did;
           did = r_ptl ? r_id0 : (dbeat == 2'd0 ? 2'd0 : 2'd2);
-          txdatflit <= dat_flit(dbid_src, dbid, 12'd0, did, r_be,
+          txdat_i <= dat_flit(dbid_src, dbid, 12'd0, did, r_be,
                                 {r_pay[(did >> 1) * 4 + 3], r_pay[(did >> 1) * 4 + 2], r_pay[(did >> 1) * 4 + 1], r_pay[(did >> 1) * 4 + 0]});
           // NonCopyBackWrData is opcode 3: dat_flit sets it
-          txdatflitv <= 1'b1; txdatflitpend <= 1'b1;
+          txdatv_i <= 1'b1; txdatflitpend <= 1'b1;
           send_dat = 1'b1;
           if (dbeat + 2'd1 >= r_nbeats) begin dsent <= 1'b1; state <= S_WAIT; end
           else dbeat <= dbeat + 2'd1;
@@ -289,17 +309,17 @@ module chi_rni #(
       // ---- shutdown: when everything is done and every credit is back, return them with link flits, then drop the request
       if (n_done >= N_OPS && state == S_IDLE && tx_run && !deact && cr_req == 5'(CAP) && cr_rsp == 5'(CAP) && cr_dat == 5'(CAP)) deact <= 1'b1;
       if (deact) begin
-        if (n_req != 5'd0 && !send_req && !txreqflitv) begin txreqflit <= '0; txreqflitv <= 1'b1; txreqflitpend <= 1'b1; send_req = 1'b1; end
-        if (n_rsp != 5'd0 && !txrspflitv) begin txrspflit <= '0; txrspflitv <= 1'b1; txrspflitpend <= 1'b1; send_rsp = 1'b1; end
-        if (n_dat != 5'd0 && !send_dat && !txdatflitv) begin txdatflit <= '0; txdatflitv <= 1'b1; txdatflitpend <= 1'b1; send_dat = 1'b1; end
-        if (cr_req == 5'd0 && cr_rsp == 5'd0 && cr_dat == 5'd0 && !txreqflitv && !txrspflitv && !txdatflitv) txlinkactivereq <= 1'b0;
+        if (n_req != 5'd0 && !send_req && !txreqv_i) begin txreq_i <= '0; txreqv_i <= 1'b1; txreqflitpend <= 1'b1; send_req = 1'b1; end
+        if (n_rsp != 5'd0 && !txrspv_i) begin txrsp_i <= '0; txrspv_i <= 1'b1; txrspflitpend <= 1'b1; send_rsp = 1'b1; end
+        if (n_dat != 5'd0 && !send_dat && !txdatv_i) begin txdat_i <= '0; txdatv_i <= 1'b1; txdatflitpend <= 1'b1; send_dat = 1'b1; end
+        if (cr_req == 5'd0 && cr_rsp == 5'd0 && cr_dat == 5'd0 && !txreqv_i && !txrspv_i && !txdatv_i && !txreqflitv && !txrspflitv && !txdatflitv && !send_req && !send_rsp && !send_dat) txlinkactivereq <= 1'b0;
       end
       // ---- fault: one request-channel link flit more than the credits held
-      if (fault_arg == 1 && !fault_done && tx_run && n_done >= 20 && state == S_IDLE && !txreqflitv) begin
+      if (fault_arg == 1 && !fault_done && tx_run && n_done >= 20 && state == S_IDLE && !txreqv_i && !txreqflitv) begin
         fault_done <= 1'b1; fault_burst <= 1'b1; fault_n <= 4'(cr_req) + 4'd1;
       end
-      if (fault_burst && fault_n != 4'd0 && !send_req && !txreqflitv) begin
-        txreqflit <= '0; txreqflitv <= 1'b1; txreqflitpend <= 1'b1; send_req = 1'b1; fault_n <= fault_n - 4'd1;
+      if (fault_burst && fault_n != 4'd0 && !send_req && !txreqv_i) begin
+        txreq_i <= '0; txreqv_i <= 1'b1; txreqflitpend <= 1'b1; send_req = 1'b1; fault_n <= fault_n - 4'd1;
         if (fault_n == 4'd1) fault_burst <= 1'b0;
       end
       // credit registers

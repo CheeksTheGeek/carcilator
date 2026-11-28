@@ -9,6 +9,7 @@
 // caching managers of the system never store to owned lines, so a read-back mismatch is a real coherence or data-path fault.
 // Memory line l starts with the 64-bit words 0x10000000 + 8 l + w (the interconnect's initial memory pattern).
 // done: all N_OPS operations finished; err: sticky, a read-back mismatch; checked: number of owned-line read-backs compared.
+// +DMA_FAULT=1: once, after 20 operations, ARVALID is driven as X in the first cycle of an address phase (the pin monitor reports rule X-1).
 module ace_lite_dma #(
   parameter int N_LINES = 8,
   parameter int OWN_LO = 4,
@@ -120,7 +121,14 @@ module ace_lite_dma #(
   assign wdata = wbuf[beat];
   assign wstrb = sbuf[beat];
   assign wlast = (beat == 2'd3);
-  assign arvalid = (state == S_AR);
+  int fault_arg;
+  logic xf_done;
+  initial begin
+    fault_arg = 0;
+    if ($value$plusargs("DMA_FAULT=%d", fault_arg)) ;
+  end
+  wire xnow = (fault_arg == 1) && !xf_done && (n_ops_done >= 20) && (state == S_AR);
+  assign arvalid = (state == S_AR) ? (xnow ? 1'bx : 1'b1) : 1'b0;
   assign awvalid = (state == S_AW);
   assign wvalid = (state == S_W);
   assign rready = (state == S_R);
@@ -148,7 +156,9 @@ module ace_lite_dma #(
       err <= 1'b0;
       checked <= 32'd0;
       awsn <= 4'd0;
+      xf_done <= 1'b0;
     end else begin
+      if (xnow) xf_done <= 1'b1;
       case (state)
         S_IDLE: begin
           if (n_ops_done < N_OPS && (r[0] % 100) < ISSUE_PCT) begin

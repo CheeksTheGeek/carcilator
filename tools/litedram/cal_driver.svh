@@ -120,6 +120,7 @@ task init_sequence;
     pix_address_write(0, 0); pix_baddress_write(0, 0);                       // Release reset
     csr_wr(CSR_DFII_CONTROL, DFII_CONTROL_ODT | DFII_CONTROL_RESET_N);
     if (verbose) $display("[%0t]   RESET_n released", $time);
+    repeat (10) @(posedge user_clk); dram_pwr = 1;                            // bench: board pull-downs let go once RESET_n is high with CKE low
     repeat (INIT_WAIT_RESET) @(posedge user_clk);                            // cdelay(50000)
     pix_address_write(0, 0); pix_baddress_write(0, 0);                       // Bring CKE high
     csr_wr(CSR_DFII_CONTROL, DFII_CONTROL_CKE | DFII_CONTROL_ODT | DFII_CONTROL_RESET_N);

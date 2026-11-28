@@ -68,6 +68,14 @@ result under xsim with the vendor SecureIP and under iverilog with the stand-ins
 
 `SERDES_RD_EXTRA` no longer exists (the old tuning knob; the stand-ins are now vendor-exact).
 
+### F8 (resolved): `always @(*)` is not evaluated at time 0
+
+LiteX registers every combinational output with a reset initialiser (`reg [7:0] dqspattern_o = 8'd0`) and drives it from an `always @(*)`
+block, which (IEEE 1800 9.2.2.2) does NOT run at time 0: the output keeps 8'd0 where the logic says 8'h55 until the first input event.
+Visible effect: after a CSR-only bring-up that never exercised the write-leveling path, every write burst had NO DQS toggles (DQS low
+preamble, then Z; `LITEDRAM: FAIL`), while the full leveling flow happened to trigger the block. `fix_comb_glitch.py` therefore also turns
+every `always @(*)` into `always_comb` (evaluated at time 0). Verified: FAST_CAL (below) FAILs 0/4096 bytes before and passes 4096/4096 after.
+
 ### F7: LiteDRAM needs a non-zero FPGA-IO + board round trip (zero-delay bench: read data arrives too early)
 
 With vendor-exact SERDES and a DRAM that answers at exactly CL after the command, the MPR read data lands 1 DDR slot before the earliest

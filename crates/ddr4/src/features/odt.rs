@@ -449,7 +449,8 @@ impl Odt {
                     );
                 }
             }
-            2 if !ctx.mr.dll_enable() && ctx.mr.rtt_wr() != 0 => {
+            // JESD79-4C §3.3.1 loads MR2 BEFORE MR1 (the DLL enable): only an MR1 that was actually written with A0 = 0 means "DLL off"
+            2 if ctx.mr.written[1] && !ctx.mr.dll_enable() && ctx.mr.rtt_wr() != 0 => {
                 ctx.report(
                     Rule::mr_combination,
                     None,

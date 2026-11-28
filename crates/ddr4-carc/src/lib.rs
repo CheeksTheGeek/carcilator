@@ -35,8 +35,10 @@ static TOTAL_DET_PAR: AtomicU64 = AtomicU64::new(0);
 static TOTAL_EVALS: AtomicU64 = AtomicU64::new(0);
 static TOTAL_DEV_EVALS: AtomicU64 = AtomicU64::new(0);
 
-/// Most violations printed per instance (all are counted).
-const PRINT_LIMIT: u64 = 40;
+/// Most violations printed per instance (all are counted), and per rule (a flood of one rule must not hide the others; a per-rule
+/// count table is printed at the end).
+const PRINT_LIMIT: u64 = 400;
+const PRINT_PER_RULE: u64 = 3;
 
 struct InPorts {
     ck_t: usize,
@@ -98,6 +100,7 @@ pub struct Ddr4Device {
     det_par: u64,
     temp_c: Option<i64>,
     printed: u64,
+    by_rule: std::collections::BTreeMap<String, (u64, u64)>,
     evals: u64,
     dev_evals: u64,
     finished: bool,
@@ -247,6 +250,7 @@ impl Foreign for Ddr4Device {
             det_par: 0,
             temp_c: None,
             printed: 0,
+            by_rule: std::collections::BTreeMap::new(),
             evals: 0,
             dev_evals: 0,
             finished: false,
@@ -356,7 +360,10 @@ impl Ddr4Device {
                 continue;
             }
             self.violations += 1;
-            if !self.quiet && self.printed < PRINT_LIMIT {
+            let e = self.by_rule.entry(format!("{:?}", v.rule)).or_insert((0, 0));
+            e.0 += 1;
+            if !self.quiet && self.printed < PRINT_LIMIT && e.1 < PRINT_PER_RULE {
+                e.1 += 1;
                 self.printed += 1;
                 io.print(&format!("DDR4 VIOLATION [{}] {}\n", self.name, v));
             }
@@ -409,6 +416,9 @@ impl Drop for Ddr4Device {
             && let Err(e) = image::dump(self.dev.memory(), p, self.dev.config().width.dq_bits())
         {
             eprintln!("DDR4 [{}] +DDR4_DUMP {p}: {e}", self.name);
+        }
+        for (rule, (n, _)) in &self.by_rule {
+            println!("DDR4 RULE-COUNT [{}] {}: {}", self.name, rule, n);
         }
         TOTAL_VIOLATIONS.fetch_add(self.violations, Ordering::SeqCst);
         TOTAL_WL_SWEEP.fetch_add(self.wl_sweep, Ordering::SeqCst);

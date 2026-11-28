@@ -105,15 +105,15 @@ tWLS/tWLH reports inside a write-leveling sweep (`DDR4 WL-SWEEP-EDGES`, they are
   `DDR4 VIOLATIONS: 0`, see the gate lines.
 
 
-### Last run of `tools/ddr4/run_all.sh` (the log of one run over a matrix directory: every model was built from this branch, the x8 and x16 ones before the final commits that only touch the controller's negative-run bookkeeping, the x4 CRC status check, per-edge accessors and docs; the x8 DDR4-2400R line was rebuilt at the final commit as a check, see below)
+### Last run of `tools/ddr4/run_all.sh` (2026-11-28, every model built from the commit that made NOP a non-command and the shell delays transport; nothing else changed: 0 violations, every negative run reports exactly its rule)
 
 ```
 x8 DDR4-1600K: DDR4: PASS (1282 reads checked, 2042 writes, 5 refreshes, 19 feature tests, 2028 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 16)
 x8 DDR4-2400R: DDR4: PASS (1283 reads checked, 2042 writes, 5 refreshes, 19 feature tests, 2046 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 16)
-x8 DDR4-3200AA: DDR4: PASS (1288 reads checked, 2046 writes, 5 refreshes, 19 feature tests, 2027 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 2 PARITY(error) 16)
+x8 DDR4-3200AA: DDR4: PASS (1291 reads checked, 2050 writes, 5 refreshes, 19 feature tests, 2103 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 16)
 x16 DDR4-1600K: DDR4: PASS (1297 reads checked, 2021 writes, 6 refreshes, 19 feature tests, 1969 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 8)
 x16 DDR4-2400R: DDR4: PASS (1298 reads checked, 2021 writes, 5 refreshes, 19 feature tests, 1987 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 8)
-x16 DDR4-3200AA: DDR4: PASS (1303 reads checked, 2025 writes, 5 refreshes, 19 feature tests, 1968 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 2 PARITY(error) 8)
+x16 DDR4-3200AA: DDR4: PASS (1306 reads checked, 2029 writes, 5 refreshes, 19 feature tests, 2044 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 8)
 x4 DDR4-2400R: DDR4: PASS (1271 reads checked, 2029 writes, 5 refreshes, 18 feature tests, 1914 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 2 PARITY(error) 32)
 x8 DDR4-3200AA 2133->3200: DDR4: PASS (1285 reads checked, 2045 writes, 5 refreshes, 19 feature tests, 2050 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 16)
 x8 DDR4-2400R hot devices: DDR4: PASS (104 reads checked, 206 writes, 0 refreshes, 1 feature tests, 41 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 0 PARITY(error) 0)
@@ -129,7 +129,7 @@ negative controller NEG=7 tRFC: reported exactly tRFC (device): DDR4 VIOLATION [
 negative controller NEG=8 tFAW: reported exactly tFAW (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tFAW violated at 5322610 ps (cycle 6390) by ACT to BG0 BA0: fifth ACT within tFAW: 35 nCK < 36 nCK [JESD79-4C §13.4 Table 169/170 (tFAW); §4.19 Fig 72]
 negative controller NEG=9 tWR: reported exactly tWR (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tWR violated at 5495041 ps (cycle 6597) by PRE to BG1 BA1: write data end to PRE: 17 nCK < 18 nCK [JESD79-4C §13.4 Table 169/170 (tWR, note 1); §4.25.5
 negative controller NEG=10 tRTP: reported exactly tRTP (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tRTP violated at 5460888 ps (cycle 6556) by PRE to BG0 BA0: RD to PRE (AL + tRTP): 8 nCK < 9 nCK [JESD79-4C §13.4 Table 169/170 (tRTP); §4.24.3]
-negative feature NEG=11 tWR_CRC_DM: reported exactly tWR_CRC_DM (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tWR_CRC_DM violated at 18760566 ps (cycle 22522) by PRE to BG0 BA1: write data end to PRE 22 nCK < tWR_CRC_DM 23 nCK [JESD79-4C §13.4 Table 169/170]
+negative feature NEG=11 tWR_CRC_DM: reported exactly tWR_CRC_DM (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tWR_CRC_DM violated at 18658107 ps (cycle 22399) by PRE to BG0 BA1: write data end to PRE 22 nCK < tWR_CRC_DM 23 nCK [JESD79-4C §13.4 Table 169/170]
 negative feature NEG=12 tPAR_ALERT_RSP: reported exactly tPAR_ALERT_RSP (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tPAR_ALERT_RSP violated at 12690495 ps (cycle 15235): command 54145 ps after ALERT_n went low (> tPAR_ALERT_RSP 53312 ps): the controller must send DES [
 negative feature NEG=13 ODTH: reported exactly ODTH (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 ODTH violated at 11359361 ps (cycle 13637): ODT high for 3 nCK < ODTH 4 nCK [JESD79-4C §5.2.2 Table 109 (ODT high for at least ODTH4/ODTH8)]
 negative feature NEG=14 tMOD_tCAL: reported exactly tMOD_tCAL (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tMOD_tCAL violated at 11202757 ps (cycle 13449) by ACT to BG0 BA1: ACT 28 nCK after an MRS < tMOD_CAL = tMOD + tCAL = 29 nCK [JESD79-4C §13.4 Table 169/

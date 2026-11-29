@@ -71,7 +71,7 @@ register's Interrupt Disable bit gates it as on the hardware), FLR is `flr_rcvd_
 * 10-bit tags (guide 4.4.8): the bridge strips T9/T8 of a request (the inner tag is 8 bits; the guide forbids sharing the low 8 bits of 8- and 10-bit tags, so
   the low byte identifies the request) and restores them on its completions; `p0_10bits_tag_req_en_o[0]` follows Device Control 2 bit 12. Prefixes: accepted and
   counted, dropped (the inner link carries none). Rules PT-ID-05 (completion carries T9/T8), PT-ID-06 (T9/T8 only while the port is high).
-* 2x8 / 4x4 multi-port, SR-IOV, the RX flow control interface, CII, hot plug, PRS, hard-IP reconfiguration are not modelled. The LTSSM output is coarse. Link-up is
+* 2x8 / 4x4 multi-port, SR-IOV, the RX flow control interface, CII, hot plug, PRS, hard-IP reconfiguration are not modelled; what multi-port, SR-IOV and CII need is written down in `rtile-shell.md` (Gaps), the P-tile differences being the `tl_cfg` sweep over the functions (checker rule PT-CF-01 already covers it), `p0_rx_st_func_num_o` / `_vf_active_o` / `_vf_num_o` and the `tx_st_hdr_i[95:80]` routing fields (ptile-axis already carries them), and the VF FLR ports. The LTSSM output is coarse. Link-up is
   reported 128 cycles after the inner link (an `[I]` choice).
 * `ptile_ref` waits 48 cycles (a tl_cfg sweep and a half) before it looks at the MSI/MSI-X enable and mask bits, because `tl_cfg` is time-multiplexed; its
   MSI vector is `IRQ_CTRL[23:16]`.

@@ -50,11 +50,31 @@ reconfiguration reader (cap-list walk, 17-byte sweep; a DMA start and an interru
 * `tools/rtile/test.sh`: port table freshness, generator output re-checked against the table with 7 mutations per sample, the generated reference
   application current, rtile-axis tests and clippy `-D warnings`, rtile-carc clippy.
 * `tools/rtile/run_all.sh`: the programs of the P-tile run plus 10-bit tags and prefixes, all modes, composed and fast, TX jitter; the fault runs by rule ID.
+* `tools/rtile/run_guest.sh [x8|x16|x16w]` and `run_guest_matrix.sh` (guest through vfio-user, as `tools/ptile/run_guest.sh`): a Linux guest under QEMU
+  `vfio-user-pci` drives `rtl/rtile_ref` inside the generated R-tile shell with `tools/guest/carc_ref_drv.c` (vendor / device `1172:e010` from the configuration); the
+  simulation's root complex runs `vfio_user`, so the guest's config / BAR accesses are TLPs into the shell and the application's DMA and MSI / MSI-X reach the guest's memory.
+  x8, all nine modes of `tools/guest/run_rtl_drv_matrix.sh` (default, hold-link, qemu-late, msix, intx, flr, ext, big, combined): every one `GUEST: PASS`,
+  `PCIE4: PASS (vfio_user: 28624 .. 59079 checks)`, `RTILE-CHK: PASS (42 rules, 0 violation(s))`; `default`: 49 checks, 16 MSIs, 109 config reads, 28 config writes,
+  18062 BAR reads, 10421 BAR writes, 1 FLR, endpoint DMA 253 reads / 133 writes, 18466 TLPs from the application, 28768 to it, 375228 cycles, 19 s wall; `intx` also shows the core
+  gating the INTx line by Interrupt Disable (1 line change); `flr` / `combined` two function-level resets with the reference application's reset handling (the `flr_rcvd_pf_o`
+  two-cycle pulse answered by `flr_completed_pf_i`) and 32 / 33 MSIs.
 
 ## Gaps
 
-* CII (`cii_*`): not modelled (the guide's own recommended replacement for `tl_cfg`; it needs per-write events of the configuration engine, which means an
-  edit of `pcie4-carc`); 2x8 / 4x4 bifurcation, ports 1..3, SR-IOV VFs, the parity ports, PM / error interfaces, the "PCIe Header format" (little-endian) option.
+* **Not done (this round): 2x8 / 4x4 bifurcation, SR-IOV VFs, CII.** What each needs, so that the next round does not start from zero:
+  * Bifurcation: every port is its own link and configuration space, so one `ptile_carc::bridge::Bridge` (one pcie4 `Core`, one host program) per port behind one foreign
+    module; the port table has Port 0 only (`ports.py`: `p1_` .. `p3_` rows with the widths of the x8 / x4 cores, per-mode lists of which ports exist), `gen_shell.py` /
+    `gen_tb.py` / `check_ports.py` generate and re-check N port groups, the checker runs per port, the reference application is instantiated once per port (its ports renamed,
+    as `mk_rtile_ref.py` already derives the R-tile one from the P-tile one), and the host programs run per port (`+PCIE4_HOST` per port; vfio-user: one socket per port).
+    No single piece is hard; together they touch every file of the shell and each mode is a Carcilator build of its own.
+  * SR-IOV: `CoreCfg::multi` and `MultiFn` exist (QDMA uses them); on the R-tile shape the CQ target function must become the function / VF fields of the header, the TX
+    requester ID carry the function, the FLR handshake become per function (`flr_rcvd_pf_num_o` / `_vf_` ports exist in the table and are tied), `hip_reconfig` serve every
+    function's space, and `rtile_ref` needs a function-aware register file.
+  * CII (`cii_*`): the guide's recommended replacement for `tl_cfg`, one event per configuration write. Per-write events are available without touching `pcievhost`: every
+    configuration write of every host program (and of the vfio-user bridge) passes `pcie4_carc::host::Host::cfg_access`, which is also the one place that knows the function,
+    offset, data and byte enables, and since `Host` sends the access of a function other than 0 as a TLP (see `pcie4-shell` notes in `docs/design/qdma-shell.md` Q3) the core sees
+    them all. What is missing is the port rows, the checker rules for `cii_*`, and an application that consumes them.
+  * Also open: the parity ports, PM / error interfaces, the "PCIe Header format" (little-endian) option.
 * Gen5 runs as Gen4 `[I]`; the `slow_clk` domain is collapsed onto `coreclkout_hip`.
 * TLP prefixes are accepted and dropped (the inner link carries none); an RX prefix is never presented.
 * RX flow control halts delivery at the granted credits only; the "below 32 credits the IP halts" note is a rule on the application's grants (RT-CR-04, `[I]`).

@@ -222,7 +222,7 @@ module usb3_dev_pipe #(
   integer      sg_n [0:31];
   logic        sg_on [0:31];
   integer      sg_tag [0:31];
-  logic        sg_cur_on, end_scd_due, lbpm_open, cap_g2, hold_on, rate_wait, warm_ph;
+  logic        sg_cur_on, end_scd_due, lbpm_open, cap_g2, hold_on, own_q_on, rate_wait, warm_ph;
   logic [3:0]  sc_win;
   integer      sc_n, sc_since, sc_prev, scd1c, scd2c, scd_tx_units, scd_tx_after_rx, scd2_tx_after_rx;
   integer      lb_n;
@@ -1560,7 +1560,7 @@ module usb3_dev_pipe #(
       sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0; sg_cur_on = 0;
       sc_n = 0; sc_since = 0; sc_prev = -1; sc_win = 4'b0; scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0;
       end_scd_due = 0; lbpm_open = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; cap_g2 = (CAP2 != 0);
-      pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0; hold_on = 0; neg_msgs = 0; rate_wait = 0;
+      pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0; hold_on = 0; own_q_on = 0; neg_msgs = 0; rate_wait = 0;
       plain_mode = 0; plain_tx = 0; neg_rxb = 0;
       ng = (fault == 6'd32) ? 1 : 0;   // fault 32: SCD2 (Polling.LFPSPlus) before any SCD of the partner was received
     end
@@ -1745,7 +1745,7 @@ module usb3_dev_pipe #(
         2: begin
           if (end_scd_due) begin end_scd_due = 0; push_end_scd(); end
           if (pm_rx_match >= 2 && pm_tx_after >= 4 && sg_cnt == 0 && sg_left == 0) begin
-            cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0; hold_on = 0; lbpm_open = 0; ng = 3;
+            cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0; hold_on = 0; own_q_on = 0; lbpm_open = 0; ng = 3;
           end else begin
             if (sg_cnt == 0 && sg_left == 0) begin
               cb = cap_g2 ? 8'h04 : 8'h00;
@@ -1760,7 +1760,9 @@ module usb3_dev_pipe #(
         3: begin
           if (!hold_on && cfg_rx_run >= 2 && cfg_tx_after >= 4) begin hold_on = 1; hold_t = cyc; cfg_extra = 4; end
           if (hold_on && cfg_extra == 0 && sg_cnt == 0 && sg_left == 0) begin
-            // four more PHY Ready LBPMs sent, quiet: Polling.RxEQ at the matched rate once the line has been quiet for 60 us in both directions
+            // four more PHY Ready LBPMs sent, quiet: Polling.RxEQ at the matched rate once the line has been quiet for 60 us in both directions: counted from the end of the
+            // own last LBPM (hold_t is moved there) and from the end of the partner's, so that both ports leave at the same instant whatever the phase of their LBPM trains
+            if (!own_q_on) begin own_q_on = 1; hold_t = cyc; end
             if (cyc - hold_t >= 30000 && lf_idle_len >= 30000) begin
               if (cap_g2) begin o_rate = 4'd1; rate_wait = 1; ng = 4; end
               else begin
@@ -1819,7 +1821,7 @@ module usb3_dev_pipe #(
     g2 = 0; o_rate = 0; o_sb = 0; o_dv = 1; o_sh = 4'b0011; skp_int = 354; smask = 7; t_scr = G2_SEED; r_scr = G2_SEED; blk_pos = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
     tx_dc = 0; tx_bal = 0; ts_since_sync = 32; tseq_since_sync = 16384; sds_sent = 0; tx_abort = 0; rep_len = 0; rg_idx = 0; rg_kind = 0; rg_ctl = 0;
     dpp_len = 0; dpp_need = 0; dpp_known = 0; rxh_dph = 0; lf_rx_start = 0; lf_idle_len = 0; lfps_thr = 150; ng = 0; sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0; sg_tagnow = 0;
-    neg_msgs = 0; hold_t = 0; ph_pend = 0; sg_cur_on = 0; end_scd_due = 0; lbpm_open = 0; cap_g2 = 0; hold_on = 0; rate_wait = 0; warm_ph = 0; sc_win = 0; sc_n = 0; sc_since = 0; sc_prev = -1;
+    neg_msgs = 0; hold_t = 0; ph_pend = 0; sg_cur_on = 0; end_scd_due = 0; lbpm_open = 0; cap_g2 = 0; hold_on = 0; own_q_on = 0; rate_wait = 0; warm_ph = 0; sc_win = 0; sc_n = 0; sc_since = 0; sc_prev = -1;
     scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0;
     remote_credit1 = 0; local_free1 = 4; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_cred1 = 0;
     fault25_done = 0; fault26_done = 0; fault27_done = 0; fault30_done = 0; fault31_done = 0; fault33_done = 0; fault34_done = 0; fault35_done = 0; fault20_done = 0; fault23_done = 0; fault24_done = 0; fault28_done = 0;

@@ -459,6 +459,8 @@ pub struct Mac {
     cfg_tx_after: u32,
     cfg_extra: u32,
     hold_since: Option<u64>,
+    /// First tick at which the port's own PHY Ready train had ended (after the extra messages): the 60 us of quiet count from there and from the partner's last burst.
+    own_quiet: Option<u64>,
     lf: Lf,
     ux_entry_t: u64,
     ping_next: u64,
@@ -578,6 +580,7 @@ impl Mac {
             cfg_tx_after: 0,
             cfg_extra: 0,
             hold_since: None,
+            own_quiet: None,
             lf: Lf::None,
             ux_entry_t: 0,
             ping_next: 0,
@@ -1532,6 +1535,7 @@ impl Mac {
         self.end_scd_due = false;
         self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
         self.hold_since = None;
+        self.own_quiet = None;
     }
 
     /// One tick of the script (or electrical idle when it is empty), counting the segments it starts.
@@ -1709,6 +1713,7 @@ impl Mac {
             self.cfg_tx_after = 0;
             self.cfg_extra = 0;
             self.hold_since = None;
+            self.own_quiet = None;
             self.lbpm_open = false;
             self.set(L::PollPortConfig);
             return Item::Idle;
@@ -1734,7 +1739,9 @@ impl Mac {
         if let Some(h) = self.hold_since {
             if self.cfg_extra == 0 && self.script.is_empty() {
                 let q = self.cfg.ns(60_000);
-                if self.now - h >= q && self.lfps_idle_len >= q {
+                let own = *self.own_quiet.get_or_insert(self.now);
+                let _ = h;
+                if self.now - own >= q && self.lfps_idle_len >= q {
                     self.tseq_sent = 0;
                     let g2 = self.cap_gen2;
                     self.switch_rate(g2);

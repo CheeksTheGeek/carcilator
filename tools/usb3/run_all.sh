@@ -110,6 +110,7 @@ RUNS=(
   "g2comp|FAIL:U3-T5|+USB3_COMPLIANCE +FAULT=40"
   "acto|PASS|+FAULT=47 +USB3_SIZES=64|$NEED,train_dev>=2"
   "acto|FAIL:U3-T6|+FAULT=48 +USB3_SIZES=64"
+  "g2acto|PASS|+FAULT=47 +USB3_SIZES=64|$NEED2,train_dev>=2"
   "g2acto|FAIL:U3-T6|+FAULT=48 +USB3_SIZES=64"
   "ssfb|PASS|+USB3_SIZES=64,300|$NEED,scd_dev"
   "g2dpm|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,u1_entries,u2_entries,u3_entries,dev_ux_entries,dev_exits,notifs,neg,gen2"

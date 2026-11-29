@@ -913,7 +913,18 @@ impl Checker {
     }
 
     fn end_burst(&mut self, dir: usize, t: u64) {
-        let Some(s) = self.d[dir].lfps_start.take() else { return };
+        let Some(mut s) = self.d[dir].lfps_start.take() else { return };
+        let mut t = t;
+        if self.cfg.auto && self.cfg.gen2 && self.ux.is_none() && self.warm.is_none() && self.warm_echo.is_none() && !self.d[1 - dir].prev_code && t - s < self.cfg.warm_class {
+            // A short LFPS burst at 10 GT/s outside a low power state and a Warm Reset is Polling.LFPS of a new attempt: a Polling timeout (7.5.4, Table 7-12) sent both ports
+            // through Rx.Detect, and a PHY in Rx.Detect is back at 5 GT/s (PIPE: Rate = 0 in P2). Like after a Warm Reset the checker believes Gen 1 again and the next
+            // negotiation decides the rate. The burst is measured in the tick of the rate it was sent at, so the conversion happens before its length is judged.
+            let old = self.tick_ps();
+            self.follow_warm_reset(t);
+            let new = self.tick_ps();
+            s = s * old / new;
+            t = t * old / new;
+        }
         let len = t - s;
         if self.cfg.compliance && self.comp_burst(dir, s, len) {
             return;

@@ -39,3 +39,9 @@ crates/rtile-carc/Cargo.toml
 crates/rtile-carc/Cargo.lock
 tools/rtile/__pycache__/
 tools/ptile/__pycache__/
+crates/wishbone-carc/Cargo.toml
+crates/wishbone-carc/Cargo.lock
+tools/wishbone/__pycache__/
+crates/avalon-carc/Cargo.toml
+crates/avalon-carc/Cargo.lock
+tools/avalon/__pycache__/

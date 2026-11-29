@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+"""Generate the SV shell and the end-to-end testbench of a Wishbone configuration (crates/wishbone-carc).
+
+Usage: gen_shell.py --topology {mem,model} --out-dir DIR [options]
+
+Writes DIR/shell.sv (the Carcilator foreign-module declarations for the configured interface) and DIR/tb.sv (the testbench).
+Topologies: mem (Master model -> rtl/wishbone_ref/wb_mem.sv, monitor on the bus, read-back scoreboard in the Master), model (Master model ->
+Slave model, monitor). The port list is generated from one table (`wb_ports`), exactly the names and widths crates/wishbone-carc resolves.
+Model parameters: --set INST.NAME=VALUE (INST one of mst slv mon).
+Outcome lines: "WB E2E PASS: ..." / "WB E2E FAIL: ..." (the testbench), "WB-MON ...: VIOLATION WB <rule ID> ..." (the checker), "WB-MST ...: SCOREBOARD ...".
+"""
+import argparse
+import os
+import sys
+
+
+def wb_ports(a):
+    """[(name, source 'm'|'s', width)]: 'm' driven by the Master, 's' by the Slave."""
+    db = a.data_bytes
+    p = [('cyc', 'm', 1), ('stb', 'm', 1), ('we', 'm', 1), ('adr', 'm', a.adr_bits), ('sel', 'm', db), ('dat_w', 'm', 8 * db), ('dat_r', 's', 8 * db), ('ack', 's', 1)]
+    if a.err:
+        p.append(('err', 's', 1))
+    if a.rty:
+        p.append(('rty', 's', 1))
+    if a.pipelined:
+        p.append(('stall', 's', 1))
+    if a.cti:
+        p += [('cti', 'm', 3), ('bte', 'm', 2)]
+    if a.tga:
+        p.append(('tga', 'm', a.tga))
+    if a.tgd:
+        p += [('tgd_w', 'm', a.tgd), ('tgd_r', 's', a.tgd)]
+    if a.tgc:
+        p.append(('tgc', 'm', a.tgc))
+    return p
+
+
+def decl(direction, width, name):
+    w = f'[{width - 1}:0] ' if width > 1 else ''
+    return f'{direction} {w}{name}'
+
+
+def params_text(pdict):
+    return ',\n'.join(f'  parameter longint {k} = {v}' for k, v in pdict.items())
+
+
+def foreign(module, cls, pdict, ins, outs):
+    L = [f'(* carc_foreign = "wishbone_carc::{cls}", carc_clock = "clk_i" *)', f'module {module}']
+    if pdict:
+        L += ['#(', params_text(pdict), ')']
+    ports = [('input', 'clk_i', 1), ('input', 'rst_i', 1)] + [('input', n, w) for n, w in ins] + [('output', n, w) for n, w in outs]
+    L.append('(')
+    L.append(',\n'.join('  ' + decl(d, w, n) for d, n, w in ports))
+    L += [');', 'endmodule', '']
+    return '\n'.join(L)
+
+
+def kv(a, inst):
+    out = {}
+    for s in a.set or []:
+        lhs, val = s.split('=', 1)
+        i, n = lhs.split('.', 1)
+        if i == inst:
+            out[n] = val
+    return out
+
+
+def core_params(a):
+    return {'DATA_BYTES': a.data_bytes, 'ADR_BITS': a.adr_bits, 'PIPELINED': int(a.pipelined), 'ERR': int(a.err), 'RTY': int(a.rty), 'CTI': int(a.cti),
+            'TGA': a.tga, 'TGD': a.tgd, 'TGC': a.tgc}
+
+
+def with_extra(a, inst, base):
+    d = dict(base)
+    d.update(kv(a, inst))
+    return d
+
+
+def wires(ports):
+    return '\n'.join(f'  wire {"[%d:0] " % (w - 1) if w > 1 else ""}{n};' for n, _, w in ports)
+
+
+def conn(ports, names=None):
+    return ',\n'.join(f'    .{n}({n})' for n, _, _ in ports if names is None or n in names)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--topology', required=True, choices=['mem', 'model'])
+    ap.add_argument('--out-dir', required=True)
+    ap.add_argument('--data-bytes', type=int, default=4, choices=[1, 2, 4, 8])
+    ap.add_argument('--adr-bits', type=int, default=16)
+    ap.add_argument('--pipelined', action='store_true')
+    ap.add_argument('--no-err', dest='err', action='store_false')
+    ap.add_argument('--no-rty', dest='rty', action='store_false')
+    ap.add_argument('--no-cti', dest='cti', action='store_false')
+    ap.add_argument('--tga', type=int, default=0)
+    ap.add_argument('--tgd', type=int, default=0)
+    ap.add_argument('--tgc', type=int, default=0)
+    ap.add_argument('--wait-max', type=int, default=0, help='RTL Slave: 0..N random wait states / request latency')
+    ap.add_argument('--depth', type=int, default=4, help='RTL pipelined Slave request FIFO depth')
+    ap.add_argument('--no-anticipate', dest='anticipate', action='store_false')
+    ap.add_argument('--err-lo', type=int, default=0)
+    ap.add_argument('--err-hi', type=int, default=0)
+    ap.add_argument('--mem-aw', type=int, default=10)
+    ap.add_argument('--bug', type=int, default=0, help='defect injected into the RTL Slave (see rtl/wishbone_ref/wb_mem.sv)')
+    ap.add_argument('--limit-ns', type=int, default=20_000_000)
+    ap.add_argument('--set', action='append', metavar='INST.NAME=VALUE')
+    a = ap.parse_args()
+    os.makedirs(a.out_dir, exist_ok=True)
+    ports = wb_ports(a)
+    m_out = [(n, w) for n, s, w in ports if s == 'm']
+    s_out = [(n, w) for n, s, w in ports if s == 's']
+    allp = [(n, w) for n, s, w in ports]
+    hdr = '// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.\n// GENERATED by tools/wishbone/gen_shell.py %s: do not edit.\n`timescale 1ns/1ps\n\n' % ' '.join(sys.argv[1:])
+    cp = core_params(a)
+    mst_defaults = dict(cp, SEED=1, N_CYCLES=200, ADR_LO=0, ADR_HI=0x400, FAULT=0)
+    slv_defaults = dict(cp, SEED=1, WAITS_LO=0, WAITS_HI=2, ERR_LO=0, ERR_HI=0)
+    S = [foreign('wb_mst', 'WbMaster', with_extra(a, 'mst', dict(mst_defaults, ERR_LO=a.err_lo, ERR_HI=a.err_hi)), s_out, m_out + [('done', 1), ('fail', 1)]),
+         foreign('wb_slv', 'WbSlave', with_extra(a, 'slv', dict(slv_defaults, ERR_LO=a.err_lo, ERR_HI=a.err_hi)), m_out, s_out),
+         foreign('wb_mon', 'WbMonitor', with_extra(a, 'mon', cp), allp + [('flush', 1)], [('violations', 32)])]
+    shell = hdr + '\n'.join(S)
+    T = ['`timescale 1ns/1ps', 'module tb;', "  reg clk_i = 1'b0;", '  always #5 clk_i = ~clk_i;', "  reg rst_i = 1'b1;", "  initial #97 rst_i = 1'b0;", wires(ports),
+         '  wire mst_done, mst_fail;', '  wire [31:0] viol;',
+         '  wb_mst u_mst (.clk_i(clk_i), .rst_i(rst_i),\n' + conn(ports) + ',\n    .done(mst_done), .fail(mst_fail));']
+    if a.topology == 'mem':
+        ins = {'cyc', 'stb', 'we', 'adr', 'sel', 'dat_w', 'cti', 'bte'}
+        T.append(f'  wb_mem #(.DATA_W({8 * a.data_bytes}), .ADR_W({a.adr_bits}), .MEM_AW({a.mem_aw}), .PIPELINED({int(a.pipelined)}), .ERR_EN({int(a.err)}), .CTI_EN({int(a.cti)}), '
+                 f'.ANTICIPATE({int(a.anticipate)}), .WAIT_MAX({a.wait_max}), .DEPTH({a.depth}), .ERR_LO({a.err_lo}), .ERR_HI({a.err_hi}), .BUG({a.bug})) u_dut (.clk_i(clk_i), .rst_i(rst_i), '
+                 '.cyc(cyc), .stb(stb), .we(we), .adr(adr), .sel(sel), .dat_w(dat_w), '
+                 + ('.cti(cti), .bte(bte), ' if a.cti else ".cti(3'b000), .bte(2'b00), ")
+                 + '.dat_r(dat_r), .ack(ack), '
+                 + ('.err(err), ' if a.err else '.err(), ')
+                 + ('.stall(stall));' if a.pipelined else '.stall());'))
+        if a.rty:
+            T.append("  assign rty = 1'b0;")
+        what = f'RTL wb_mem (BUG={a.bug}, wait<={a.wait_max})'
+    else:
+        T.append('  wb_slv u_dut (.clk_i(clk_i), .rst_i(rst_i),\n' + conn(ports, {n for n, _ in m_out}) + ',\n' + conn(ports, {n for n, _ in s_out}) + ');')
+        what = 'Slave model'
+    T.append('  wb_mon u_mon (.clk_i(clk_i), .rst_i(rst_i),\n' + conn(ports) + ',\n    .flush(flush), .violations(viol));')
+    mode = 'pipelined' if a.pipelined else 'standard'
+    label = f'Wishbone {8 * a.data_bytes}-bit {mode} Master model -> {what}, checker + read-back scoreboard'
+    T += ["  reg flush = 1'b0;", "  reg finished = 1'b0;", '  integer drain = 0;',
+          "  always @(posedge clk_i) if (!rst_i && !finished && (mst_done === 1'b1 || mst_fail === 1'b1)) begin finished <= 1'b1; flush <= 1'b1; end",
+          '  always @(posedge clk_i) if (flush) begin', '    drain <= drain + 1;', '    if (drain == 10) begin',
+          f"      if (mst_fail === 1'b0 && viol === 32'd0) $display(\"WB E2E PASS: {label}\");",
+          f'      else $display("WB E2E FAIL: {label} (fail=%0d, monitor violations: %0d)", mst_fail, viol);',
+          '      $finish;', '    end', '  end',
+          f'  initial begin #({a.limit_ns}); $display("WB E2E FAIL: {label} (timeout, no completion)"); $finish; end', 'endmodule']
+    with open(os.path.join(a.out_dir, 'shell.sv'), 'w') as f:
+        f.write(shell + '\n')
+    with open(os.path.join(a.out_dir, 'tb.sv'), 'w') as f:
+        f.write(hdr + '\n'.join(T) + '\n')
+
+
+if __name__ == '__main__':
+    main()

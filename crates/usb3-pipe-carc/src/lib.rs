@@ -148,6 +148,7 @@ impl Foreign for Usb3PipeHost {
                 host.jobs.push_back(Job::BulkIn { expect: data });
             }
         }
+        host.fault_retry_nrdy = init.test_plusarg("USB3_HOSTFAULT");
         let pm = init.param_int("PM").unwrap_or(0);
         if pm == 3 {
             // inband reset scenario: a Hot Reset in the middle of a flow-controlled IN, the device enumerated again, a Warm Reset, enumerated again

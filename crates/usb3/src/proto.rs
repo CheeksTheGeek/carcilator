@@ -460,7 +460,7 @@ pub struct HostStats {
 #[derive(Clone, Debug)]
 enum Cur {
     Ctl { setup: [u8; 8], out: Vec<u8>, st: CtlSt, rx: Vec<u8>, seq: u8 },
-    Out { data: Vec<u8>, off: usize, seq: u8, inflight: bool, waiting_erdy: bool },
+    Out { data: Vec<u8>, off: usize, seq: u8, inflight: bool, waiting_erdy: bool, sent_off: usize },
     In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool, ux_nrdy: Option<Ux>, reset_nrdy: bool },
     Ux(Ux),
     Delay(u64),
@@ -494,6 +494,8 @@ pub struct Host {
     bulk_out_seq: u8,
     bulk_in_seq: u8,
     pub send_itps: bool,
+    /// Host defect for fault runs: answer an NRDY of a bulk IN endpoint with another ACK TP that has the Retry bit set (rule U3-X10).
+    pub fault_retry_nrdy: bool,
     /// Give up on a job after this many ticks without progress.
     pub job_timeout: u64,
 }
@@ -517,6 +519,7 @@ impl Host {
             bulk_out_seq: 0,
             bulk_in_seq: 0,
             send_itps: true,
+            fault_retry_nrdy: false,
             job_timeout: ms(30) * 2000 / cfg_tick,
         }
     }
@@ -658,10 +661,12 @@ impl Host {
                 }
                 _ => {}
             },
-            Some(Cur::Out { waiting_erdy, inflight, .. }) => match t.sub {
+            Some(Cur::Out { waiting_erdy, inflight, off, sent_off, .. }) => match t.sub {
                 SUB_ACK if t.ep == 1 && !t.dir_in => {
                     if t.rty {
+                        // the device asks for the packet again (a payload error): send it again from the start of the packet (8.12.1.3)
                         self.stats.retries += 1;
+                        *off = *sent_off;
                     }
                     *inflight = false;
                     self.bulk_out_seq = t.seq;
@@ -673,6 +678,8 @@ impl Host {
                     self.stats.nrdy += 1;
                     *waiting_erdy = true;
                     *inflight = false;
+                    // the packet was not accepted: it is sent again after the ERDY
+                    *off = *sent_off;
                 }
                 SUB_ERDY if t.ep == 1 && !t.dir_in => {
                     self.stats.erdy += 1;
@@ -680,11 +687,14 @@ impl Host {
                 }
                 _ => {}
             },
-            Some(Cur::In { waiting_erdy, requested, ux_nrdy, reset_nrdy, .. }) => match t.sub {
+            Some(Cur::In { waiting_erdy, requested, ux_nrdy, reset_nrdy, seq, .. }) => match t.sub {
                 SUB_NRDY if t.ep == 1 && t.dir_in => {
                     self.stats.nrdy += 1;
                     *waiting_erdy = true;
                     *requested = false;
+                    if self.fault_retry_nrdy {
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: 1, dir_in: true, seq: *seq, nump: 1, rty: true, ..Default::default() }), None);
+                    }
                     if let Some(u) = ux_nrdy.take() {
                         self.mac.request_ux(u);
                     }
@@ -787,7 +797,7 @@ impl Host {
                 }
                 Job::BulkOut(data) => {
                     self.stats.bulk_out_bytes += data.len() as u64;
-                    self.cur = Some(Cur::Out { data, off: 0, seq: self.bulk_out_seq, inflight: false, waiting_erdy: false });
+                    self.cur = Some(Cur::Out { data, off: 0, seq: self.bulk_out_seq, inflight: false, waiting_erdy: false, sent_off: 0 });
                 }
                 Job::BulkIn { expect } => {
                     self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: None, reset_nrdy: false });
@@ -823,7 +833,7 @@ impl Host {
         }
         let addr = self.addr;
         match self.cur.as_mut().unwrap() {
-            Cur::Out { data, off, seq, inflight, waiting_erdy } => {
+            Cur::Out { data, off, seq, inflight, waiting_erdy, sent_off } => {
                 if *inflight || *waiting_erdy || self.mac.tx_backlog() > 1 {
                     return;
                 }
@@ -839,6 +849,7 @@ impl Host {
                 let d = Dph { addr, seq: *seq, ep: 1, dir_in: false, len: n as u16, pp: *off + n < total, ..Default::default() };
                 let payload = data[*off..*off + n].to_vec();
                 // wait for the ACK before sending the next (burst size 1); the next call sees `inflight` clear and the ACK's sequence number
+                *sent_off = *off;
                 *off += if n == 0 { 1 } else { n };
                 *inflight = true;
                 self.mac.send(Pkt::Dp(d), Some(payload));

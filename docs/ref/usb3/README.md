@@ -258,6 +258,10 @@ devices, 9.2.5.4). Device-initiated U1 / U2 entry (the device sends LGO_Ux; conc
 U3 suspend with remote wakeup (device LFPS wakeup >= 80 us, FUNCTION_WAKE notification after U0) run in the Rust models (`Device::auto_ux`, `echo_delay`, `remote_wake`; host jobs `WaitLink`,
 `WaitU0`, `WaitNotification`, `BulkInUx`; `tests/pm.rs`, Gen 1x1 and Gen 2x1) and in the RTL / Carcilator `dpm` configuration (`crates/usb3-pipe-carc/README.md`).
 
+### 7.4 Protocol additions (`U3-X10`)
+`X10` after an NRDY of an IN endpoint the host's next ACK TP does not carry the Retry bit (ECN NRDY ERDY Behavior). Host retransmission of an OUT data packet after the device's ACK with Retry (payload error) and
+after an NRDY rewinds to the start of the packet (`tests/proto2.rs`, Gen 1x1 and Gen 2x1).
+
 ### 7.3 Inband reset additions (`U3-T4`, `U3-X9`, `U3-P10`, `U3-P11`)
 `T4` each port sends at least 16 TS2 with the Reset bit before de-asserting it (7.5.12.3.1), `X9` after a Hot Reset a device sends packets only to address 0 or to the address of a later SET_ADDRESS,
 `P10` a Warm Reset is an LFPS burst of 80..120 ms from the downstream port (bursts above 10 ms are read as Warm Reset), `P11` the upstream port declares the detection 18..50 ms after the start by
@@ -291,17 +295,23 @@ handshake response from the Warm Reset echo while the link is in U3 (gap).
     the full length is a partially nullified DPP (invalid CRC-32 required, ECN).
 
 ## 9. Not modelled / gaps
-Gen 1x2 / Gen 2x2 lane bonding (lane-to-lane skew, striping), Gen 2 PHY / PIPE block mode and RTL, LFPSPlus, PortMatch, PortConfig, SCD / LBPM signalling, Gen 2 scrambling disable, Compliance Mode, Loopback (and BERT), Warm Reset detection delay, hubs (route string, deferred, DL propagation), isochronous and stream protocols, PTM / LDM, LTM,
+Not done in this work (time ran out; each needs the spec text read and a model + rule + negative + fault run): Gen 1x2 / Gen 2x2 lane bonding (lane-to-lane skew, striping, 6.13, the Gen 1x2 SKP rule of the ECN), the Gen 2
+PHY / PIPE block mode (TxStartBlock, TxSyncHeader, TxDataValid, Rate) and the Gen 2 RTL / Carcilator run (so rules `U3-G6..G9` and the Gen 2 forms of the link rules have negatives and model-to-model runs but no Carcilator fault
+run), Compliance Mode (7.5.5, patterns CP0..CP16), Loopback and BERT (7.5.11, 6.8.4, ECN passthrough loopback), isochronous transfers (8.12.6; only the host's ITPs and their `U3-X7` timing exist), stream protocol (8.12.1.4:
+Stream ID fields are encoded and carried, no SPSM / stream NRDY / ERDY), PTM / LDM / LTM, Warm Reset out of U3 / Ux (Figure 6-34: the checker cannot tell the exit handshake response from the Warm Reset echo there), the `U3-X10` rule
+has no Carcilator fault run through the RTL (the host model injects it, `+USB3_HOSTFAULT`), LFPSPlus, PortMatch, PortConfig, SCD / LBPM signalling, Gen 2 scrambling disable, hubs (route string, deferred, DL propagation),
 device notifications other than FUNCTION_WAKE (LTM, BUS_INTERVAL_ADJUSTMENT, HOST_ROLE_REQUEST, SUBLINK_SPEED are only validated, no behaviour), USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
 configuration lane. The Gen 2 scrambler has no specification known-answer sequence (2.2).
 
 ## 10. Where the models and gates are
 * `crates/usb3`: `code` (8b/10b, Gen 1 scrambler, CRCs), `hdr` (header packets, link control word, link commands), `sym` (symbol serializer / parser), `mac` (Gen 1x1 LTSSM + link layer),
-  `proto` (host controller + device with bulk loopback), `checker` (41 Gen 1 rules), `gen2` (Gen 2 codecs + 5-rule block-stream checker), `sim` / `bench` (model-to-model benches).
-  `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`), model-to-model link and e2e tests, live fault tests.
+  `proto` (host controller + device with bulk loopback, power management, resets), `checker` (57 rules; Gen 1x1 and Gen 2x1), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
+  `sim` / `bench` (model-to-model benches). `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`, Gen 2 forms in `tests/negatives2.rs`), model-to-model link and e2e
+  tests (`link.rs`, `link2.rs`, `e2e.rs`, `e2e2.rs`, `pm.rs`, `reset.rs`, `proto2.rs`), live fault tests.
 * `crates/usb3-pipe`: PIPE USB-mode PHY and 8-rule PIPE checker (`pipe_rules.md`), one negative per rule.
 * `crates/usb3-pipe-carc`, `rtl/usb3_ref`, `tools/usb3`: the Carcilator end-to-end (our RTL device controller behind PIPE enumerated by the host model through the PHY, bulk
-  loopback, U1 and U2 entry / exit, five fault runs, each reported by exactly its own rule ID; `tools/usb3/run_all.sh`, README in `crates/usb3-pipe-carc`).
+  loopback, U1 and U2 entry / exit, fault runs each reported by exactly its own rule ID: five in `quick`, six in `dpm` (device-initiated power management, remote wakeup), three in `rst` (Hot / Warm Reset);
+  `tools/usb3/run_all.sh`, README in `crates/usb3-pipe-carc`).
 * Additional "defined here" choices of the RTL / bench: the `quick` Carcilator configuration scales Rx.Detect.Quiet (12 ms -> 100 cycles) and the TSEQ count (65536 -> 64) on the host
   model, the RTL and the checker; the `spec` configuration runs the specification values; PCLK is generated by the testbench; a fault run ends 20000 cycles after its first violation.
 

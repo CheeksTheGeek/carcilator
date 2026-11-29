@@ -215,6 +215,8 @@ pub struct Checker {
     func_wake_en: bool,
     post_reset: bool,
     allowed_addr: Vec<u8>,
+    /// IN endpoints (index = ep) in flow control after an NRDY (ECN NRDY ERDY Behavior).
+    in_fc: [bool; 16],
     /// The warm reset LFPS of the downstream port in progress or just ended: (start, end).
     warm: Option<(u64, Option<u64>)>,
     warm_echo: Option<u64>,
@@ -235,7 +237,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, post_reset: false, allowed_addr: Vec::new(), warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
+        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, post_reset: false, allowed_addr: Vec::new(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1082,6 +1084,16 @@ impl Checker {
                     self.flag(Rule::TpDirection, t0, format!("TP sub-type {} from the {} / direction bit {}", t.sub, ["host", "device"][dir], t.dir_in));
                 }
                 let e = (t.ep & 15) as usize;
+                if dir == 1 && t.dir_in {
+                    match t.sub {
+                        SUB_NRDY => self.in_fc[e] = true,
+                        SUB_ERDY => self.in_fc[e] = false,
+                        _ => {}
+                    }
+                }
+                if dir == 0 && t.sub == SUB_ACK && t.dir_in && t.rty && self.in_fc[e] {
+                    self.flag(Rule::RetryAfterNrdy, t0, format!("ACK TP with Retry to IN endpoint {e} after its NRDY"));
+                }
                 if dir == 0 {
                     if t.sub == SUB_ACK && t.nump > 0 {
                         self.d[0].in_expect[e] = Some(t.seq);
@@ -1150,6 +1162,7 @@ impl Checker {
                 if dir == 0 {
                     self.d[0].reqs.push_back(Req { t1, start: t0 });
                 } else {
+                    self.in_fc[e] = false;
                     match self.d[0].in_expect[e] {
                         Some(x) if x == d.seq => {}
                         Some(x) => self.flag(Rule::DataSeq, t0, format!("IN data packet seq {} on ep {e}, requested {x}", d.seq)),

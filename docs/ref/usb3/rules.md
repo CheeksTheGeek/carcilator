@@ -54,6 +54,7 @@ Every row has a negative test (`crates/usb3/tests/negatives.rs`) that must repor
 | U3-X6 | ResponseTime | USB3 Table 8-36 (tDPResponse, tACKResponse, tNRDYorSTALLResponse 400 ns; tHostACKResponse 3 us) | a device answers an ACK TP, a data packet or a STATUS TP within 400 ns of its last symbol (the host answers a data packet within 3 us) |
 | U3-X8 | FunctionWake | USB3 8.5.6, 8.5.6.1, 9.2.5.4, Table 9-7 | a device notification has type 1..5; FUNCTION_WAKE carries only the interface number and is sent only after the host enabled function remote wake (SET_FEATURE FUNCTION_SUSPEND with wIndex bit 9) |
 | U3-X9 | StaleAddress | USB3 7.4.2, 8.5, 9.4.6 | after a Hot Reset a device sends packets addressed only to address 0, or to the address assigned by a SET_ADDRESS since the reset |
+| U3-X10 | RetryAfterNrdy | USB3 8.12.1.2, 8.12.1.4.2.6 and ECN NRDY ERDY Behavior | after an NRDY of an IN endpoint the host's next ACK TP to it does not have the Retry bit set (the retry attempt is discarded; the endpoint is in flow control until its ERDY or a data packet) |
 | U3-X7 | ItpInterval | USB3 8.7, Table 8-36 (tTimestampWindow, tIsochronousTimestampStart) | the host sends an isochronous timestamp packet every 125 us bus interval (+-8 us) once the link is in U0, the first within 250 us |
 | U3-G1 | BlockHeader | USB3 6.3.2.2 | a 128b/132b block header is 0011b (data block) or 1100b (control block) |
 | U3-G2 | SyncInterval | USB3 6.4.1.2.1 rules 3, 4 | a SYNC ordered set is sent every 32 TS1/TS2 ordered sets and every 16384 TSEQ ordered sets in Gen 2 training |

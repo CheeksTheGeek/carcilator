@@ -414,6 +414,16 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.ack(1, s);
             w.end()
         }
+        Rule::RetryAfterNrdy => {
+            w.to_u0();
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_NRDY, addr: 1, ep: 1, dir_in: true, ..Default::default() }));
+            w.ack(1, s);
+            w.flush();
+            // the host retries although the endpoint answered NRDY
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 1, dir_in: true, nump: 1, seq: 0, rty: true, ..Default::default() }));
+            w.ack(0, s);
+            w.end()
+        }
         Rule::ItpInterval => {
             w.to_u0();
             let s = w.hp(0, Pkt::Itp { ts: 1, corr: 0 });

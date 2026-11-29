@@ -1,0 +1,310 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! PHY behaviour tests (reset, power states, receiver detect, LFPS, data path, symbol lock, polarity) with the PIPE checker running on every cycle (it must stay
+//! silent on a correct MAC) and one negative test per PIPE rule (`neg` is an exhaustive match over `PipeRule`).
+
+use usb3::checker::LineItem;
+use usb3::code::*;
+use usb3_pipe::checker::PipeChecker;
+use usb3_pipe::phy::*;
+use usb3_pipe::pipe::*;
+use usb3_pipe::PipeRule;
+
+struct H {
+    phy: Phy,
+    chk: PipeChecker,
+    m: MacSigs,
+    line_in: LineItem,
+    far: bool,
+    out: PhySigs,
+    line_out: LineItem,
+}
+
+impl H {
+    fn new(fault: PhyFault) -> H {
+        let mut phy = Phy::new(PhyTiming::default());
+        phy.fault = fault;
+        H { phy, chk: PipeChecker::default(), m: MacSigs::default(), line_in: LineItem::Idle, far: true, out: PhySigs::default(), line_out: LineItem::Idle }
+    }
+    fn step(&mut self) {
+        let (p, lo) = self.phy.tick(&self.m, self.line_in, self.far);
+        self.chk.cycle(&self.m, &p, self.line_in, lo, self.far);
+        self.out = p;
+        self.line_out = lo;
+    }
+    fn run(&mut self, n: u32) {
+        for _ in 0..n {
+            self.step();
+        }
+    }
+    /// Cycles until PhyStatus is seen (returns the number of cycles it stayed high).
+    fn wait_status(&mut self) -> u32 {
+        for _ in 0..200 {
+            self.step();
+            if self.out.phy_status {
+                let mut n = 1;
+                loop {
+                    self.step();
+                    if !self.out.phy_status {
+                        return n;
+                    }
+                    n += 1;
+                    if n > 300 {
+                        return n;
+                    }
+                }
+            }
+        }
+        panic!("no PhyStatus");
+    }
+    /// Reset sequence: hold Reset#, release it, wait for PhyStatus to drop.
+    fn reset(&mut self) {
+        self.m = MacSigs::default();
+        self.run(5);
+        self.m.reset_n = true;
+        self.run(1);
+        for _ in 0..100 {
+            self.step();
+            if !self.out.phy_status {
+                return;
+            }
+        }
+        panic!("PhyStatus stuck after reset");
+    }
+    fn power(&mut self, p: u8) -> u32 {
+        self.m.power_down = p;
+        self.wait_status()
+    }
+}
+
+#[test]
+fn reset_and_power_states_with_one_phystatus_pulse_each() {
+    let mut h = H::new(PhyFault::None);
+    h.reset();
+    assert_eq!(h.phy.power_state(), pd::P2);
+    assert_eq!(h.power(pd::P0), 1);
+    assert_eq!(h.phy.power_state(), pd::P0);
+    assert_eq!(h.power(pd::P1), 1);
+    assert_eq!(h.power(pd::P0), 1);
+    assert_eq!(h.power(pd::P2), 1);
+    assert_eq!(h.power(pd::P3), 1);
+    assert_eq!(h.power(pd::P2), 1);
+    assert_eq!(h.power(pd::P0), 1);
+    h.run(10);
+    assert!(h.chk.v.is_empty(), "{:?}", h.chk.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+}
+
+#[test]
+fn receiver_detect_in_p2_and_p3() {
+    let mut h = H::new(PhyFault::None);
+    h.reset();
+    for (state, far) in [(pd::P2, true), (pd::P2, false), (pd::P3, true), (pd::P3, false)] {
+        if h.phy.power_state() != state {
+            h.m.tx_detect_rx = false;
+            h.power(state);
+        }
+        h.far = far;
+        h.m.tx_detect_rx = true;
+        h.m.tx_elec_idle = true;
+        h.step();
+        let mut seen = None;
+        for _ in 0..100 {
+            if h.out.phy_status {
+                seen = Some(h.out.rx_status);
+                break;
+            }
+            h.step();
+        }
+        assert_eq!(seen, Some(if far { rxs::DETECTED } else { rxs::OK }), "detect in P{state} far {far}");
+        if state == pd::P3 {
+            // PhyStatus and the result are held until TxDetectRx drops (8.7)
+            h.run(10);
+            assert!(h.out.phy_status && h.out.rx_status == seen.unwrap());
+        } else {
+            h.step();
+            assert!(!h.out.phy_status, "a single pulse in P2");
+        }
+        h.m.tx_detect_rx = false;
+        h.run(3);
+        assert!(!h.out.phy_status);
+    }
+    assert!(h.chk.v.is_empty(), "{:?}", h.chk.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+}
+
+#[test]
+fn lfps_transmit_in_p0_and_p1_and_receive_reflection() {
+    let mut h = H::new(PhyFault::None);
+    h.reset();
+    h.power(pd::P0);
+    // P0: TxElecIdle + TxDetectRx = LFPS
+    h.m.tx_elec_idle = true;
+    h.m.tx_detect_rx = true;
+    h.run(PhyTiming::default().tx_latency as u32 + 2);
+    assert_eq!(h.line_out, LineItem::Lfps);
+    h.run(500);
+    assert_eq!(h.line_out, LineItem::Lfps);
+    h.m.tx_detect_rx = false;
+    h.run(5);
+    assert_eq!(h.line_out, LineItem::Idle);
+    // P1: TxElecIdle deasserted = LFPS
+    h.power(pd::P1);
+    h.m.tx_elec_idle = false;
+    h.run(5);
+    assert_eq!(h.line_out, LineItem::Lfps);
+    h.m.tx_elec_idle = true;
+    h.run(5);
+    assert_eq!(h.line_out, LineItem::Idle);
+    // receive: a burst on the line appears on RxElecIdle (delayed, same length)
+    h.line_in = LineItem::Lfps;
+    let mut low = 0;
+    for _ in 0..60 {
+        h.step();
+        if !h.out.rx_elec_idle {
+            low += 1;
+        }
+    }
+    h.line_in = LineItem::Idle;
+    for _ in 0..40 {
+        h.step();
+        if !h.out.rx_elec_idle {
+            low += 1;
+        }
+    }
+    assert_eq!(low, 60, "RxElecIdle low for the length of the burst");
+    assert!(h.chk.v.is_empty(), "{:?}", h.chk.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+}
+
+/// Run two PHYs back to back (line crossed, one tick), MAC 1 sends `syms`, collect what MAC 2 receives.
+fn crossover(syms: &[(u8, bool)], polarity: bool, corrupt_at: Option<usize>) -> Vec<(u8, bool, u8)> {
+    let mut a = Phy::new(PhyTiming::default());
+    let mut b = Phy::new(PhyTiming::default());
+    let mut ma = MacSigs { reset_n: true, power_down: pd::P0, tx_elec_idle: true, rx_termination: true, ..Default::default() };
+    let mb = MacSigs { reset_n: true, power_down: pd::P0, tx_elec_idle: true, rx_termination: true, rx_polarity: polarity, ..Default::default() };
+    let (mut la, mut lb) = (LineItem::Idle, LineItem::Idle);
+    let mut got = Vec::new();
+    let mut i = 0;
+    let mut n_tx = 0usize;
+    for cyc in 0..2000 {
+        if cyc == 40 {
+            ma.tx_elec_idle = false;
+        }
+        if cyc >= 40 && i < syms.len() {
+            ma.tx_data = syms[i].0;
+            ma.tx_data_k = syms[i].1;
+            i += 1;
+        } else if cyc >= 40 {
+            ma.tx_elec_idle = true;
+        }
+        let (_pa, mut oa) = a.tick(&ma, lb, true);
+        let (pb, ob) = b.tick(&mb, la, true);
+        if let LineItem::Code(_) = oa {
+            if Some(n_tx) == corrupt_at {
+                oa = LineItem::Code(0);
+            }
+            n_tx += 1;
+        }
+        if pb.rx_valid {
+            got.push((pb.rx_data, pb.rx_data_k, pb.rx_status));
+        }
+        la = oa;
+        lb = ob;
+    }
+    got
+}
+
+#[test]
+fn data_path_symbol_lock_polarity_and_errors() {
+    let mut syms = vec![(0x11u8, false), (0x22, false), (COM, true)];
+    syms.extend((0..32u8).map(|i| (i.wrapping_mul(9), false)));
+    syms.push((SKP, true));
+    syms.push((SHP, true));
+    let got = crossover(&syms, false, None);
+    // symbols before the first COM are dropped (lock = first COM, defined here), everything after arrives in order with RxStatus OK
+    let want: Vec<(u8, bool, u8)> = syms[2..].iter().map(|&(d, k)| (d, k, rxs::OK)).collect();
+    assert_eq!(got, want);
+    // an inverted receive polarity is corrected by RxPolarity on the receiving side: sending through an inverting channel is modelled by the MAC setting rx_polarity
+    // on a stream that was inverted on the line; here both sides agree, so inverting the receive side alone breaks decoding (status decode error or no lock)
+    let bad = crossover(&syms, true, None);
+    assert_ne!(bad, want);
+    // a corrupted code group is reported with RxStatus 100b and the substitute K28.4
+    let got = crossover(&syms, false, Some(10));
+    assert!(got.iter().any(|&(d, k, s)| d == SUB && k && s == rxs::DECODE_ERR), "{got:?}");
+}
+
+/// The negative for one PIPE rule: the reported rule IDs.
+fn neg(rule: PipeRule) -> Vec<&'static str> {
+    let mut h = H::new(match rule {
+        PipeRule::LfpsLatency => PhyFault::LfpsRxLate,
+        PipeRule::DetectResult => PhyFault::DetectAlwaysPresent,
+        _ => PhyFault::None,
+    });
+    match rule {
+        PipeRule::PowerMove => {
+            h.reset();
+            h.power(pd::P1); // P2 -> P1 is not a legal move
+        }
+        PipeRule::PowerWait => {
+            h.reset();
+            h.m.power_down = pd::P0;
+            h.run(2);
+            h.m.power_down = pd::P3; // before PhyStatus of the P2 -> P0 change
+            h.run(60);
+        }
+        PipeRule::IdleOnMove => {
+            h.reset();
+            h.power(pd::P0);
+            h.m.tx_elec_idle = false;
+            h.run(3);
+            h.m.power_down = pd::P1; // leaving P0 while transmitting
+            h.run(40);
+        }
+        PipeRule::NoDataLowPower => {
+            h.reset();
+            h.m.tx_elec_idle = false; // in P2
+            h.run(5);
+        }
+        PipeRule::DetectHandshake => {
+            h.reset();
+            h.m.tx_detect_rx = true;
+            h.run(3);
+            h.m.tx_detect_rx = false; // dropped before PhyStatus
+            h.run(40);
+        }
+        PipeRule::ResetState => {
+            h.m = MacSigs { power_down: pd::P0, ..Default::default() };
+            h.run(4);
+        }
+        PipeRule::LfpsLatency => {
+            h.reset();
+            h.power(pd::P0);
+            h.line_in = LineItem::Lfps;
+            h.run(300);
+        }
+        PipeRule::DetectResult => {
+            h.reset();
+            h.far = false;
+            h.m.tx_detect_rx = true;
+            h.run(60);
+        }
+    }
+    h.chk.rule_set()
+}
+
+#[test]
+fn every_pipe_rule_has_a_negative_that_reports_exactly_its_own_id() {
+    for r in PipeRule::ALL {
+        assert_eq!(neg(*r), vec![r.id()], "{r:?}");
+    }
+}
+
+#[test]
+fn catalogue_matches_the_pipe_rule_enum() {
+    let mut s = String::from("<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->\n# PIPE USB-mode rule catalogue\n\nGenerated from `usb3_pipe::PipeRule` by `crates/usb3-pipe/tests/phy.rs` (`USB3_WRITE_CATALOGUE=1`). `PIPE n` = PIPE Revision 7.1 section / table. Every row has a negative test in the same file.\n\n| ID | Name | Source | Rule |\n|----|------|--------|------|\n");
+    for r in PipeRule::ALL {
+        s.push_str(&format!("| {} | {:?} | {} | {} |\n", r.id(), r, r.cite(), r.text()));
+    }
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/usb3/pipe_rules.md");
+    if std::env::var_os("USB3_WRITE_CATALOGUE").is_some() {
+        std::fs::write(path, &s).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).expect("docs/ref/usb3/pipe_rules.md (USB3_WRITE_CATALOGUE=1)"), s);
+}

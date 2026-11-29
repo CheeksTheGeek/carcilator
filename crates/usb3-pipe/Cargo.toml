@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Proprietary sibling of the (GPL) pcie-pipe crate: nothing here is derived from pcie-pipe; it is written from PIPE 7.1 (USB mode) and the USB 3.2 specification and
+# depends only on the proprietary `usb3` and `periph` crates (PLAN.md section 7).
+[package]
+name = "usb3-pipe"
+description = "PIPE 7.1 USB mode: Gen 1 (5 GT/s, 8-bit, one symbol per PCLK) PHY model with LFPS, receiver detect and power states P0-P3, and a PIPE protocol checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+usb3 = { path = "../usb3" }

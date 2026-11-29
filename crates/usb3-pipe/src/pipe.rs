@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The PIPE signals of one lane, USB mode, 5.0 GT/s, 8-bit interface, PCLK = symbol clock (500 MHz class, PIPE Table 3-3), original PIPE architecture
+//! (Rev 7.1 Tables 6-1..6-22; USB columns).
+
+/// PowerDown encodings, USB mode (Table 6-5 sheet 4).
+pub mod pd {
+    pub const P0: u8 = 0;
+    pub const P1: u8 = 1;
+    pub const P2: u8 = 2;
+    pub const P3: u8 = 3;
+}
+
+/// RxStatus codes (Table 6-8).
+pub mod rxs {
+    pub const OK: u8 = 0;
+    pub const SKP_ADDED: u8 = 1;
+    pub const SKP_REMOVED: u8 = 2;
+    pub const DETECTED: u8 = 3;
+    pub const DECODE_ERR: u8 = 4;
+    pub const EB_OVERFLOW: u8 = 5;
+    pub const EB_UNDERFLOW: u8 = 6;
+    pub const DISP_ERR: u8 = 7;
+}
+
+/// What the MAC drives (PHY inputs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MacSigs {
+    pub reset_n: bool,
+    pub power_down: u8,
+    pub tx_data: u8,
+    pub tx_data_k: bool,
+    pub tx_elec_idle: bool,
+    /// `TxDetectRx/Loopback`.
+    pub tx_detect_rx: bool,
+    pub rx_termination: bool,
+    pub rx_polarity: bool,
+    pub rx_eidetect_disable: bool,
+}
+
+impl Default for MacSigs {
+    /// What a MAC drives during reset (section 8.2): P2, electrical idle, no detect.
+    fn default() -> Self {
+        MacSigs { reset_n: false, power_down: pd::P2, tx_data: 0, tx_data_k: false, tx_elec_idle: true, tx_detect_rx: false, rx_termination: false, rx_polarity: false, rx_eidetect_disable: false }
+    }
+}
+
+/// What the PHY drives (PHY outputs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhySigs {
+    pub phy_status: bool,
+    pub rx_valid: bool,
+    pub rx_data: u8,
+    pub rx_data_k: bool,
+    pub rx_elec_idle: bool,
+    pub rx_status: u8,
+}

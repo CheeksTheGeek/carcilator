@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The USB 3.x rule catalogue. `C`: coding, scrambling, SKP (USB 3.2 ch. 6.3, 6.4.3). `T`: training sequences (6.4.1, 7.5.4). `F`: packet / link command framing (7.2.1, 7.2.2,
+//! 7.3.4). `K`: packet integrity and fields (7.2.1, 8.3, 8.6). `L`: link layer flow control, retry, keep-alive (7.2.4.1, 7.5.6). `P`: low-power states and LFPS (6.9, 7.2.4.2, 7.5.7-7.5.9).
+//! `X`: protocol layer (ch. 8). `G`: Gen 2 block stream (6.3.2, 6.4.1.2, 6.4.3.3). `docs/ref/usb3/rules.md` is generated from this enum by `tests/catalogue.rs`
+//! and gated against it. "USB3 n" below is the USB 3.2 Specification Revision 1.1 (June 2022), cited by section / table; "defined here" marks a number or a choice the
+//! specification leaves open (README section 8).
+
+use periph::rule_enum;
+
+rule_enum! {
+    /// A USB 3.x protocol rule.
+    pub enum Rule {
+        // ---- C: coding ------------------------------------------------------------------------------------------------
+        DecodeError => ("U3-C1", "USB3 6.3.1.2, 6.3.1.4, 7.3.11", "every Gen 1 code group on the line is a valid 8b/10b code group of the running disparity (no decode error, no disparity error)"),
+        IdleScramble => ("U3-C2", "USB3 6.3.1.3, 7.2.3, App. B.1", "every data symbol outside a packet, link command or training set is logical idle: 00h scrambled with the Gen 1 LFSR (seed FFFFh, reset by COM, no advance on SKP)"),
+        SkpInPacket => ("U3-C3", "USB3 6.4.3.1, 7.2.2.3, Table 6-12", "a SKP ordered set is exactly two SKP symbols and is never inserted inside a header packet, a link command or a data packet payload"),
+        SkpInterval => ("U3-C4", "USB3 6.4.3.1; defined here (limit)", "outside training sets SKP ordered sets follow each other at most 2 x 354 symbols apart plus one maximum data packet (1808 symbols, defined here: the specification states only the transmitter algorithm Y/354)"),
+        TseqSkp => ("U3-C5", "USB3 6.4.1.1.1", "no SKP ordered set is transmitted during the TSEQ ordered sets of Polling.RxEQ"),
+        // ---- T: training ----------------------------------------------------------------------------------------------
+        TsFormat => ("U3-T1", "USB3 Tables 6-4, 6-5, 6-6", "a TS1 / TS2 ordered set is COM x4, D0.0, a link function symbol (bits 1, 6, 7 zero; bits 0 and 2 not both set) and ten D10.2 (TS1) or D5.2 (TS2) symbols"),
+        TseqFormat => ("U3-T2", "USB3 Table 6-3", "a TSEQ ordered set is COM, the fifteen symbols FFh 17h C0h 14h B2h E7h 02h 82h 72h 6Eh 28h A6h BEh 6Dh BFh and sixteen D10.2"),
+        TseqCount => ("U3-T3", "USB3 6.4.1.1.3, 7.5.4.7.2", "Polling.RxEQ sends exactly 65,536 consecutive TSEQ ordered sets before the first TS1"),
+        // ---- F: framing -----------------------------------------------------------------------------------------------
+        FramingSet => ("U3-F1", "USB3 7.2.1.1.1, 7.2.1.2.1, 7.2.2.1, Tables 7-9, 7-10", "a framing ordered set is exactly three equal framing symbols (SHP, SDP, END, EDB or SLC) followed by EPF as transmitted"),
+        HeaderLength => ("U3-F2", "USB3 7.2.1.1, Figure 7-3", "a header packet is HPSTART followed by exactly 16 data symbols (12 header bytes, CRC-16, link control word) and a link command by 4 data symbols (no K symbol inside)"),
+        DppFollowsDph => ("U3-F3", "USB3 7.2.1.2.3, Figure 7-11", "a data packet payload follows its data packet header immediately (no symbol between them) and ends with END or EDB framing; a payload without a header is not allowed"),
+        LcWords => ("U3-F4", "USB3 7.2.2.1, 7.3.5", "the two link command words of a SuperSpeed link command are identical"),
+        // ---- K: integrity ---------------------------------------------------------------------------------------------
+        Crc16 => ("U3-K1", "USB3 7.2.1.1.2, Table 7-1", "the CRC-16 of a header packet (polynomial 100Bh, init FFFFh, complemented, reflected into the field) is correct"),
+        Crc5Lcw => ("U3-K2", "USB3 7.2.1.1.3", "the CRC-5 of the link control word of a header packet (polynomial 00101b, init 11111b, complemented) is correct"),
+        Crc5Lc => ("U3-K3", "USB3 7.2.2.2", "the CRC-5 of both words of a link command is correct"),
+        Crc32 => ("U3-K4", "USB3 7.2.1.2.2, Table 7-2", "the CRC-32 of a data packet payload (polynomial 04C11DB7h, init FFFFFFFFh, complemented, reflected) is correct, except in a payload ended by EDB"),
+        Reserved => ("U3-K5", "USB3 8.3.1.1, 8.3.1.2, Table 7-4, Table 8-12", "type and sub-type are defined values, reserved fields of a header packet, link control word and link command are zero, link command encodings are defined"),
+        DataLength => ("U3-K6", "USB3 8.6, Table 8-25, 7.2.1.2.2", "the Data Length field of a data packet header equals the number of payload bytes and is at most 1024"),
+        // ---- L: link layer --------------------------------------------------------------------------------------------
+        HeaderSeq => ("U3-L1", "USB3 7.2.4.1.2, 7.2.4.1.3", "header packets are sent with header sequence numbers 0..7 in order; a re-sent packet keeps its number"),
+        AckSeq => ("U3-L2", "USB3 7.2.4.1.2, 7.2.4.1.5", "LGOOD_n acknowledges header packets in order (n = number of the oldest unacknowledged packet) and is sent only for a packet received"),
+        CreditIndex => ("U3-L3", "USB3 7.2.4.1.2, 7.2.4.1.7", "LCRD_x letters are sent in the order A, B, C, D, A, ... starting at A on each entry to U0"),
+        CreditOverrun => ("U3-L4", "USB3 7.2.4.1.1, 7.2.4.1.3", "a header packet is sent for the first time after entering U0 only while a remote Rx header buffer credit is available (credits are the LCRD received since entering U0)"),
+        CreditOverflow => ("U3-L5", "USB3 7.2.4.1.1, 7.2.4.1.7", "a port returns at most four header buffer credits: LCRD received minus header packets sent never exceeds 4"),
+        Advertisement => ("U3-L6", "USB3 7.2.4.1.1, 7.3.7, 7.3.8", "after entering U0 a port first sends LGOOD (Header Sequence Number Advertisement) and the LCRD advertisement, and sends no header packet or LGO_Ux before it has sent them and received the partner's advertisement"),
+        Retry => ("U3-L7", "USB3 7.2.4.1.3, 7.2.4.1.12", "LBAD is followed by one LRTY before any header packet is re-sent, LRTY is sent only after LBAD, and a re-sent header packet has the delayed (DL) bit set"),
+        AckLatency => ("U3-L8", "USB3 7.5.6.1 (tDHPResponse), Table 7-7", "a header packet is answered by LGOOD or LBAD within 2540 ns of its first symbol (Gen 1x1), counted on the line"),
+        LinkAlive => ("U3-L9", "USB3 7.5.6.1 (tU0LTimeout), Table 7-5", "in U0 a downstream port sends LDN and an upstream port LUP (not the other) at least every 10 us (+50 % = 15 us, defined here) when nothing else is sent"),
+        // ---- P: power management and LFPS -----------------------------------------------------------------------------
+        PmHandshake => ("U3-P1", "USB3 7.2.4.2.3, 7.2.4.2.4, Table 7-8", "LGO_Ux is answered by one LAU or LXU within PM_LC_TIMER (4 us), LAU is answered by one LPMA, nothing is sent by the requester after LGO_Ux (no packets) and by either port after LAU / LPMA"),
+        PmPrecondition => ("U3-P2", "USB3 7.2.4.2.2", "LGO_U1/U2/U3 is sent only when every header packet is acknowledged, every credit is returned, nothing is pending and both advertisements are done"),
+        LfpsPolling => ("U3-P3", "USB3 Table 6-30 (Polling.LFPS)", "Polling.LFPS bursts last 0.6..1.4 us and repeat every 6..14 us"),
+        LfpsExit => ("U3-P4", "USB3 Table 6-30 (U1 exit, U2 exit, U3 wakeup), 6.9.2", "an LFPS exit burst lasts at least 900 ns in U1 and at least 80 us in U2 and U3 (and at most 2 ms / 2 ms / 10 ms)"),
+        LfpsPing => ("U3-P5", "USB3 Table 6-30 (Ping.LFPS), 7.5.7.1", "a Ping.LFPS burst lasts 40..200 ns and repeats every 160..240 ms"),
+        ExitResponse => ("U3-P6", "USB3 6.9.2, Table 6-31 (tNoLFPSResponseTimeout)", "the partner answers an LFPS exit burst with its own LFPS within 2 ms (U1, U2) or 10 ms (U3)"),
+        UxSilence => ("U3-P7", "USB3 7.5.7..7.5.9, 6.9", "in U1, U2 and U3 the line carries only LFPS: no symbol is sent after LPMA until an LFPS exit handshake has started"),
+        // ---- X: protocol layer ----------------------------------------------------------------------------------------
+        LmpFormat => ("U3-X1", "USB3 8.4.1, 8.4.5, Table 8-7", "a Port Capability LMP reports speed bit 0 only, four header packet buffers and at least one direction bit"),
+        PortConfigTime => ("U3-X2", "USB3 8.4.5, Table 8-36 (tPortConfiguration)", "each port sends its Port Capability LMP within 20 ms of entering U0 from Polling"),
+        DataSeq => ("U3-X3", "USB3 8.12.1.2, 8.12.1.3, 8.12.2, Table 8-25", "data packet sequence numbers (5 bits) per endpoint and direction increment by one modulo 32 (start at 0 after SETUP for control endpoints), a retry restarts at the number in the ACK TP that requested it"),
+        TpDirection => ("U3-X4", "USB3 8.5, 8.5.2..8.5.8, 8.6", "NRDY, ERDY, STALL, PING_RESPONSE and DEV_NOTIFICATION are sent by devices only; STATUS, PING and the Setup bit of a data packet by the host only; control endpoint packets carry direction 0"),
+        SetupPacket => ("U3-X5", "USB3 8.11.4, 8.12.2", "a SETUP data packet is addressed to a control endpoint with sequence number 0 and data length 8"),
+        ResponseTime => ("U3-X6", "USB3 Table 8-36 (tDPResponse, tACKResponse, tNRDYorSTALLResponse 400 ns; tHostACKResponse 3 us)", "a device answers an ACK TP, a data packet or a STATUS TP within 400 ns of its last symbol (the host answers a data packet within 3 us)"),
+        ItpInterval => ("U3-X7", "USB3 8.7, Table 8-36 (tTimestampWindow, tIsochronousTimestampStart)", "the host sends an isochronous timestamp packet every 125 us bus interval (+-8 us) once the link is in U0, the first within 250 us"),
+        // ---- G: Gen 2 block stream ------------------------------------------------------------------------------------
+        BlockHeader => ("U3-G1", "USB3 6.3.2.2", "a 128b/132b block header is 0011b (data block) or 1100b (control block)"),
+        SyncInterval => ("U3-G2", "USB3 6.4.1.2.1 rules 3, 4", "a SYNC ordered set is sent every 32 TS1/TS2 ordered sets and every 16384 TSEQ ordered sets in Gen 2 training"),
+        TsSymbols => ("U3-G3", "USB3 Tables 6-7..6-11, 6.4.1.2.2", "TS1 / TS2 / TSEQ / SYNC / SDS blocks carry their identifier symbols; symbols 14 and 15 are the identifier or a DC-balance pair (DFh F7h / 20h 08h) chosen by the running DC-balance algorithm"),
+        SkpBlock => ("U3-G4", "USB3 Table 6-13, 6.4.3.3", "a SKP ordered set block is 4N SKP symbols (CCh), SKPEND (33h) and three scrambler-seed symbols carrying the transmitter LFSR state"),
+        SdsOrder => ("U3-G5", "USB3 6.4.1.2.2 (SDS), 7.5.4.10.1", "an SDS ordered set is sent once, directly before the first data block of a data stream, and is followed by a data block"),
+    }
+}

@@ -1,0 +1,279 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# USB 3.x (Enhanced SuperSpeed): cited extraction
+
+Source: **Universal Serial Bus 3.2 Specification, Revision 1.1, June 2022** (USB 3.0 Promoter Group; package `usb_32_202206.zip` from
+`https://www.usb.org/document-library/usb-32-revision-11-june-2022`, saved in `/mnt/ssd/carc-models-specs/usb3/`; the file read is
+`USB 3.2 Revision 1.1.pdf`, 569 pages, text extracted with `pdftotext -layout`). It folds in the ECNs of the package (Gen 1 SSCdf/dt, UFP exit
+condition, Gen 1 SKP OS correction, NRDY/ERDY behaviour, ... ; the ECN PDFs were not read one by one). PHY side: **PIPE 7.1** (Intel, ref. 643108,
+`/mnt/ssd/carc-models-specs/pipe/pipe71.pdf`), USB mode (Tables 3-3, 6-5, 8-6, section 8.3.2, 8.7, 8.9, 8.12). Citations are `USB3 <section>` /
+`USB3 Table n-m` and `PIPE <section>`. **"defined here"** marks a number or a choice the specifications leave open.
+
+Extraction traps found (all verified against the rendered PDF pages, not the text dump): the dump drops the micro sign (`0.6 s` is 0.6 us in
+Tables 6-30, 6-31, 6-33, 7-8, 8-36); Table 7-4 and Figures 7-3 / 7-7 / 7-13 / D-1 / D-2 / 6-12 are pictures; Figure D-3 draws a Gen 2 SKP ordered set of
+28 symbols while 6.3.2.2 and 6.4.3.3 say a transmitted SKP OS is 24 symbols (192-bit payload; read here as 20 SKP + SKPEND + 3 seed symbols, N=5).
+
+Layout of this directory: `README.md` (this file), `rules.md` (generated from `crates/usb3/src/rules.rs` by `tests/catalogue.rs`, gated),
+`table_a.txt` (Appendix A Tables A-1, A-2: the 256 D codes and 12 K codes with both disparities, parsed from the PDF text), `kat_lfsr.txt`,
+`kat_scrambled_zero.txt` (Appendix B.1 known answers).
+
+## 1. Scope and "what is a Gen"
+
+Gen 1x1 = SuperSpeed (5 GT/s, 8b/10b, 3-bit header sequence numbers, 4 header buffers, LCRD_A..D); Gen 1x2, Gen 2x1 (10 GT/s, 128b/132b) and Gen 2x2 are
+SuperSpeedPlus (4-bit sequence numbers, Type 1 / Type 2 buffer credits LCRD1_x / LCRD2_x, TT field in ACK/DPH, length-field replica in the Gen 2
+non-deferred DPH, up to 7 buffers in Gen 2x2) (USB3 7.1.1, 7.2.2.2, 7.2.4.1). The models, the PHY and the RTL of this work are **Gen 1x1 only**;
+Gen 2 / x2 are covered by this extraction, by the codecs (`usb3::gen2`: 128b/132b blocks, scrambler, ordered sets, DC balance, SKP) and by the
+Gen 2 block-stream checker; the Gen 2 and x2 link layers, LBPM and port-match are not modelled (section 9).
+
+## 2. Physical layer: coding and scrambling (USB3 ch. 6)
+
+### 2.1 Gen 1 (6.3.1)
+* 8b/10b exactly as ANSI X3.230 clause 11 (`abcdei fghj`, bit `a` first); initial disparity free after electrical idle, receiver disparity starts at
+  the first symbol that gives symbol lock; decode / disparity errors are reported to the link layer, the decoder substitutes K28.4 (SUB) for an
+  invalid group and does not by itself cause Recovery (6.3.1.2, 6.3.1.4, 7.3.11). Tables A-1 / A-2 are in `table_a.txt`; the KAT in
+  `crates/usb3/tests/kats.rs` encodes and decodes all 256 D + 12 K codes against them for both running disparities.
+* Special symbols (Table 6-2), Gen 1 / Gen 2: SKP K28.1 / CCh, SKPEND - / 33h, SDP K28.2 / 96h, EDB K28.3 / 69h, SUB K28.4, COM K28.5 /
+  (none), SHP K27.7 / 9Ah, DPHP - / 95h, END K29.7 / 65h, SLC K30.7 / 4Bh, EPF K23.7 / 36h, SDS - / E1h.
+* Scrambling (6.3.1.3, App. B.1): 16-bit LFSR, `G(X) = X^16 + X^5 + X^4 + X^3 + 1`, seed FFFFh, reset by every COM sent or received (also BRST),
+  advanced 8 shifts per symbol except SKP, XOR with data bit `D0 ^ LFSR D15` ... `D7 ^ D8`; K codes are not scrambled but do advance the LFSR; the D
+  codes inside TS1/TS2/TSEQ are not scrambled; logical idle = scrambled 00h. App. B.1 C code is the normative reference; its first 128 LFSR states and
+  first 304 scrambled-zero bytes are `kat_lfsr.txt` / `kat_scrambled_zero.txt` (Table 6-3 symbols 1..15 of TSEQ equal bytes 0..14 of that sequence).
+  Lane 1 of Gen 1x2 uses seed 8000h (6.13.5).
+* Scrambling can be disabled by the Disable Scrambling bit of the TS2 link function (6.4.1.1.2); how is implementation specific (**defined here**:
+  the models keep scrambling on, the bit is encoded and decoded but never asserted).
+
+### 2.2 Gen 2 (6.3.2)
+* 128b/132b: 4-bit block header 0011b (data block) or 1100b (control block), 128-bit payload (16 symbols), SKP control block has a 192-bit payload (24
+  symbols). Control blocks: TS1, TS2, TSEQ, SYNC, SKP, SDS; everything else is data blocks (Idle symbol 5Ah, packets, link commands). Single-bit header
+  errors are corrected (Soft Error Count), two-bit errors force Recovery (6.3.2.2, 6.3.2.4, 7.3.12). Bits go LSB first (Figure 6-10).
+* Scrambler (6.3.2.3, Figure 6-12): 23-bit LFSR `G(X) = X^23 + X^21 + X^16 + X^8 + X^5 + X^2 + 1`, seed 1DBFBCh (lane 0; 0607BBh lane 1), a Galois
+  LFSR: output `D22`, feedback `D22` into `D0, D2, D5, D8, D16, D21` (read from the rendered Figure 6-12); data bit LSB first XOR `D22`. Block headers
+  bypass and do not advance; TS1/2/TSEQ: symbol 0 bypasses and advances, 1..13 scrambled, 14/15 bypass+advance when used as DC-balance symbols else
+  scrambled; SKP OS bypass and do not advance (and no symbol of a block whose symbol 0 is SKP / SKPEND advances the receiver LFSR); SDS bypasses but
+  advances; SYNC bypasses and the LFSR is re-seeded after its last symbol; all data-block symbols scramble and advance; a SYNC OS every 16384 TSEQ and
+  every 32 TS1/TS2 in Gen 2 training.
+* Ordered sets (Tables 6-7..6-11): TS1 symbols 0-3 / 6-13 = 1Eh, 4 = 00h, 5 = link function; TS2 identifier 2Dh; TSEQ identifier 87h, symbols 4-5 = 00h;
+  symbols 14-15 are the identifier or a DC-balance pair (DFh / F7h or 20h / 08h; algorithm 6.4.1.2.2: running balance > 31 at the end of symbol 11 ->
+  both symbols, > 15 -> symbol 15 only; the balance counter saturates at +-511); SYNC = 00h FFh repeated 8 times; SDS = E1h x4 then 55h x12; SKP OS =
+  `4N` x CCh, 33h (SKPEND), then three seed symbols (`~LFSR[22]:LFSR[22:16]`, `LFSR[15:8]`, `LFSR[7:0]`), receivers may see 4..36 SKP symbols (6.4.3.3).
+  TSEQ count 524,288, SKP average spacing 40 blocks, elasticity buffer 11 symbols.
+* **No known-answer scrambler sequence exists in the USB 3.2 text for Gen 2** (searched; the Gen 2 compliance pattern CP9 is "SYNC then 00h scrambled",
+  Table 6-15, without bytes). The Gen 2 scrambler is therefore tested by properties (maximal period 2^23-1, SKP seed round trip, TS/SKP/data bypass rules) and
+  pinned against a regression value; it is **not** claimed as a spec KAT (gaps, section 9).
+
+### 2.3 Training sets, SKP, polarity (6.4)
+* Gen 1 TS1 = COM x4, D0.0 (reserved), link function, D10.2 x10; TS2 identical with D5.2 x10; TSEQ = COM + the 15 bytes of Table 6-3 + D10.2 x16 (32
+  symbols), 65,536 repeated in Polling.RxEQ with **no SKP** inside (6.4.1.1.1). TS1/TS2 may be interrupted only between sets by SKP OS.
+* Link function symbol (Table 6-6): bit0 Reset (host only; Hot Reset), bit2 Loopback, bit3 Disable Scrambling, bit4 local loopback in repeater,
+  bit5 retimer Tx compliance; bits 0 and 2 never both set (receivers ignore all bits if they are); bits 1, 6, 7 reserved zero.
+* Gen 1 SKP OS = K28.1 K28.1 (Table 6-12); a transmitter keeps `Y` = symbols since the last SKP OS and sends `floor(Y/354)` SKP OSs after each TS1/TS2,
+  LMP, DPP or logical idle, never inside a packet; remainder carried; `Y` resets on entering Polling.Active (6.4.3.1). Elasticity buffer 8 symbols.
+* Polarity inversion: Gen 1 D10.2 arrives as D21.5 (6.4.2.1); Gen 2 SYNC arrives as FFh instead of 00h (6.4.2.2).
+* Compliance patterns CP0..CP16 (Table 6-14): CP0 = scrambled D0.0 without SKP, CP1 D10.2, CP2 D24.3, CP3 K28.5, CP4 LFPS, CP5/6 K28.7, CP7/8 50-250
+  ones/zeros, CP9 Gen 2 pseudo-random 65536 symbols; the pattern advances on Ping.LFPS.
+
+### 2.4 LFPS and receiver detection (6.9, 6.11)
+Tables read from the rendered pages. `tBurst` / `tRepeat`:
+
+| Signal (Table 6-30, 6-31, 6-32) | tBurst | tRepeat |
+|---|---|---|
+| Polling.LFPS | 0.6 / 1.0 / 1.4 us (min/typ/max) | 6 / 10 / 14 us |
+| Ping.LFPS, Gen 1x1 | 40 ns .. 200 ns, at least 2 LFPS cycles | 160 / 200 / 240 ms |
+| Ping.LFPS, SuperSpeedPlus | 40 ns .. 160 ns, at least 2 cycles | 160 / 200 / 240 ms |
+| Warm Reset (tReset) | 80 / 100 / 120 ms | - |
+| U1 exit | 900 ns .. 2 ms (a receiver still detects 300 ns) | - |
+| U2 / Loopback exit | 80 us .. 2 ms | - |
+| U3 wakeup | 80 us .. 10 ms | - |
+
+`tPeriod` 20..100 ns (20..80 ns SSP), duty 40..60 %. SCD1 = `0010`, SCD2 = `1101` sent LSb first as `tRepeat` 6..9 us (0) / 11..14 us (1), 9..11 us
+illegal, ended by a >28 us burst then idle >= 2 x 14 us (6.9.4); LBPM: `tPWM` 2.0..2.4 us, logic 0 = 1/3 LFPS, 1 = 2/3 LFPS (6.9.5, Table 6-33).
+Exit handshake (6.9.2, Table 6-31, `t10` initiator starts, `t11` responder starts, `t12` initiator exit, `t13` responder exit): U1 `t11-t10` 0.3 us..2 us
+(2 ms with the U2 inactivity timer on), `t13-t10` >= 1.2 us, `t12-t11` 0.6..2 us, `t13-t11` 0.9..1.2 us, `t12-t10` >= 0.9 us; U2/Loopback: `t11-t10` 0.3 us..2
+ms, `t12-t11` 0.6 us..2 ms, `t13-t11` 80 us..2 ms, `t12-t10` 80 us..2 ms; U3: `t11-t10` 0.3 us..10 ms, `t13-t10` <= 20 ms, `t12-t11` 0.6 us..10 ms, 80 us
+minimum bursts; `tNoLFPSResponseTimeout` 2 ms (U1, U2), 10 ms (U3). Gap between the last LFPS cycle and the first SuperSpeed symbol <= 20 ns. A
+successful exit handshake leads both ports to **Recovery** (7.2.4.2.7). Warm Reset detection `tResetDelay` 18..50 ms, de-assertion synchronous (6.9.3).
+Receiver detection (6.11): the transmitter shifts the common mode positive only and measures the charge time; terminations are present in U1/U2/U3 and
+absent in SS.Disabled; `Rx.Detect.Active` repeats each 12..120 ms (downstream) / 12 ms (upstream); a peripheral gives up after 8 detections (7.5.3).
+
+## 3. Link layer (USB3 ch. 7)
+
+### 3.1 Framing, packets, CRCs (7.2.1)
+* Symbols are little-endian (7.1). Header packet = HPSTART (SHP SHP SHP EPF) + 12 header bytes + CRC-16 (2) + Link Control Word (2) = 20 symbols (Gen 1;
+  also all Gen 2 header packets except the non-deferred DPH, which uses DPHSTART = DPHP x3 + EPF and appends two copies of the 16-bit length). DPP = SDP x3 EPF
+  + 0..1024 data bytes + CRC-32 (4) + END x3 EPF (or EDB x3 EPF = DPPABORT, nullified). No gap between a DPH and its DPP. Any single corrupt symbol of a
+  four-symbol framing OS is tolerated by receivers (>= 3 of 4 valid in order, Tables 7-9, 7-10); transmitters send all four.
+* **CRC-16**: polynomial 100Bh, init FFFFh over the 12 header bytes bit 0 first, remainder complemented, result bit `k` is field bit `15-k` (Table 7-1), residual
+  F6AAh. **CRC-5**: polynomial 00101b, init 11111b over the 11 LCW (or link command) bits 0..10, complemented, MSb to bit 11 .. LSb to bit 15, residual 01100b.
+  **CRC-32**: polynomial 04C11DB7h, init FFFFFFFFh over the DPP bytes bit 0 first, complemented, result bit `k` is field bit `31-k` (Table 7-2), residual
+  C704DD7Bh. The three KATs of Appendix D (Figures D-1 / D-2: a sample ERDY TP and a 9-byte sample DP with their CRC-16, CRC-5 and CRC-32) are in
+  `tests/kats.rs`.
+* Link Control Word (7.2.1.1.3, Table 8-2): bits 2:0 header sequence number (3 bits SS, 4 bits SSP using bit 3), 5:3 reserved (2 bits SSP: 5:4), 8:6 hub
+  depth, 9 DL (delayed), 10 DF (deferred), 15:11 CRC-5.
+* Link command (7.2.2): LCSTART (SLC x3, EPF) + 16-bit word + the same word again; word = 11 bits + CRC-5 in bits 15:11 (Table 7-4): bits 10:9 class, 8:7
+  type, 6:4 reserved, 3:0 sub-type.
+  `00/00` LGOOD_n (n in 2:0 SS, 3:0 SSP), `00/01` LCRD_x (b3 reserved, b2 credit series, b1:0 index A..D; SSP: b2=0 LCRD1_x, b2=1 LCRD2_x; Gen 2x2: b3 series,
+  b2:0 index A..G), `00/10` LRTY, `00/11` LBAD, `01/00` LGO_U1 (sub-type 0001) / LGO_U2 (0010) / LGO_U3 (0011), `01/01` LAU, `01/10` LXU, `01/11` LPMA,
+  `10/00` LUP, `10/11` LDN, everything else reserved. A SuperSpeed receiver accepts a link command only if both words are equal and their CRC-5 is good; a
+  SuperSpeedPlus receiver accepts one good word when the other is bad (7.3.5). Link commands never sit inside a header packet, a DPP or between a DPH and
+  its DPP; all scheduled SKP OSs go first (7.2.2.3).
+* Logical idle: Gen 1 symbol 00h (scrambled), Gen 2 5Ah (7.2.3).
+
+### 3.2 Header flow control, retry (7.2.4.1)
+Each port keeps a Tx header sequence number, an ACK Tx header sequence number (expected LGOOD), an Rx header sequence number, up to four unacknowledged Tx
+header buffers, four Rx header buffers (SS) and the Local / Remote Rx Header Buffer Credit counts.
+* **Entry to U0** (7.2.4.1.1): start PENDING_HP_TIMER and CREDIT_HP_TIMER; send the **Header Sequence Number Advertisement** `LGOOD_(Rx seq - 1)` (Rx seq =
+  0 from Polling / Hot Reset, the next expected one from Recovery; Tx seq = 0 or unchanged); then the **credit advertisement** `LCRD_A .. LCRD_(count)` with the
+  credit index restarting at A and the remote count at 0 (local count 4 from Polling / Hot Reset); no header packet is sent before the advertisement is
+  received and a remote credit is available; the peer's advertised `n` sets ACK Tx seq = n + 1 and flushes every Tx buffer with a sequence number <= n (all of
+  them from Polling / Hot Reset); no low-power request before both advertisements are done.
+* **Receiving a header packet** (7.2.4.1.5): check CRC-5, CRC-16, sequence number == Rx seq, a free Rx buffer. Good: one `LGOOD_n`, Rx seq + 1 (mod 8 / 16),
+  consume a buffer. CRC error: one `LBAD`, ignore every later header packet until `LRTY` (or Recovery); third consecutive failure: go to Recovery without a third
+  LBAD. Sequence mismatch or no buffer: Recovery. `LCRD_x` is sent when the packet has been processed (the buffer is free again), x advancing A,B,C,D,A..;
+  LCRD is still sent after an LBAD.
+* **Receiving LGOOD_n** (7.2.4.1.10): flush the Tx buffer with that number and advance ACK Tx seq; `n != ACK Tx seq` (not an advertisement) -> Recovery.
+  **LCRD_x**: remote credit + 1; out of alphabetical order -> Recovery. **LBAD**: send one LRTY, then resend all unacknowledged header packets unchanged except
+  DL = 1 (CRC-5 recomputed, CRC-16 unchanged, DPP re-sent by the host/device); retries consume no credit and keep their sequence numbers (7.2.4.1.3,
+  7.2.4.1.12). Credits: a header packet sent for the first time after entering U0 (including after Recovery) consumes a remote credit; none is sent at zero.
+* Timers (Tables 7-7, 7-8, 7-12): PENDING_HP_TIMER 10 us (Recovery on expiry), CREDIT_HP_TIMER 5000 us, `tDHPResponse` (LGOOD/LBAD within 2540 ns of the first
+  bit of the header packet, Gen 1x1; 1610 ns Gen 2x1, 2270 ns Gen 1x2, 1355 ns Gen 2x2), a link command is processed within 200 ns, PM_LC_TIMER 4 us (x1) / 8 us
+  (x2), PM_ENTRY_TIMER 8 / 16 us, Ux_EXIT_TIMER 6000 us, U1_MIN_RESIDENCY_TIMER 3 us, `tU0RecoveryTimeout` 1 ms (no link command), `tU0LTimeout` 10 us.
+  All timers have 0..+50 % tolerance (7.5).
+* Power management (7.2.4.2): LGO_Ux only when every packet received was answered by LGOOD + LCRD, every packet sent was answered, nothing is queued, both
+  advertisements are done, and the higher layer directs it; the peer answers LAU (all those conditions, or Force_LinkPM_Accept) or LXU; after sending LGO_Ux
+  no packet is sent until LXU; a missing LAU/LXU within PM_LC_TIMER -> Recovery; LAU is followed by one LPMA, nothing more is sent after LAU / LPMA; LAU sender
+  enters Ux on LPMA, or at PM_ENTRY_TIMER expiry when neither LPMA nor TS1 arrived, goes to Recovery on TS1. U3: only a downstream port requests, an upstream
+  port never rejects, three failed attempts -> eSS.Inactive. Concurrent requests: a downstream port that sent LGO and receives LGO_U1/U2 sends LXU; the
+  upstream port waits for LXU then answers. Exit: LFPS handshake (2.4) -> Recovery; U1 exit not before U1_MIN_RESIDENCY_TIMER; a U1/U2 exit that does not
+  reach U0 within Ux_EXIT_TIMER or tNoLFPSResponseTimeout -> eSS.Inactive; U3 wakeup retried after 100 ms.
+* Error classes (7.3, Table 7-11): the Link Error Count (up to 65,535) counts U0 -> Recovery transitions caused by missing framing, Rx / ACK Tx sequence
+  errors, advertisement errors; header packet CRC errors, invalid link commands, 8b/10b errors and single-bit Gen 2 errors only bump the Soft Error Count. Missing
+  LGOOD / LCRD (or timer expiry), LGO_Ux without LAU/LXU, missing LUP/LDN -> Recovery.
+
+### 3.3 LTSSM (7.5, Table 7-12)
+States: eSS.Disabled, eSS.Inactive (.Quiet 12 ms, .Disconnect.Detect), Rx.Detect (.Reset, .Active, .Quiet), Polling (.LFPS, .LFPSPlus, .PortMatch, .PortConfig,
+.RxEQ, .Active, .Configuration, .Idle), Compliance Mode, U0, U1, U2, U3, Recovery (.Active, .Configuration, .Idle), Loopback (.Active, .Exit), Hot Reset (.Active,
+.Exit). Timeouts: `tPollingLFPSTimeout` 360 ms, `tPollingSCDLFPSTimeout` 60 us, `tPollingLBPMLFPSTimeout` 12 ms, `tPollingActive/ConfigurationTimeout` 12 ms (24 ms x2),
+`tPollingIdleTimeout` 2 ms, `tU0RecoveryTimeout` 1 ms, `tU0LTimeout` 10 us, `tU1PingTimeout` 300 ms, `tRecoveryActiveTimeout` 12 ms,
+`tRecoveryConfigurationTimeout` 6 ms, `tRecoveryIdleTimeout` 2 ms, `tLoopbackExitTimeout` 2 ms, `tHotResetActiveTimeout` 12 ms, `tHotResetExitTimeout` 2 ms,
+`tU3WakeupRetryDelay`, `tU2RxdetDelay`, `tU3RxdetDelay` 100 ms. `cPollingTimeout` counts consecutive Polling -> Rx.Detect timeouts (saturates at 2, then
+eSS.Inactive for a downstream port; a peripheral goes to eSS.Disabled).
+* **Polling.LFPS**: Gen 1x1 ports send Polling.LFPS; exit to Polling.RxEQ after >= 16 bursts sent, 2 consecutive bursts received and 4 consecutive bursts sent
+  after receiving one; never-succeeded 360 ms timeout -> Compliance Mode (upstream always, downstream when enabled). SSP ports first send SCD1 and fall
+  back to plain Polling.LFPS after 4 SCD1 (7.5.4.3-7.5.4.4; LFPSPlus, PortMatch (Tables 7-13..7-15 rank Gen 2x2 > 2x1 > 1x2 > 1x1), PortConfig with PHY
+  Ready LBPM: not modelled).
+* **Polling.RxEQ**: send TSEQ (65,536 sets Gen 1 / 524,288 Gen 2), polarity detection on, then -> Polling.Active. **Polling.Active**: send TS1, -> Configuration
+  on 8 consecutive identical TS1 or TS2 received; 12 ms timeout. **Polling.Configuration**: send TS2 (link function: Reset when directed, Loopback,
+  Disable Scrambling), -> Idle after 8 consecutive identical TS2 received AND 16 TS2 sent after the first of them. **Polling.Idle**: decode the received TS2
+  (Loopback -> Loopback slave; Reset -> Hot Reset on an upstream port), enable scrambling, send idle symbols (Gen 2: one SDS first), -> U0 after 8 consecutive
+  idle symbols received and 16 sent after the first received one; 2 ms timeout.
+* **U0**: LFPS receiver on, `tU0RecoveryTimeout` 1 ms (downstream: no link command -> Recovery; upstream: no link command or packet), `tU0LTimeout` 10 us ->
+  a downstream port sends LDN, an upstream port LUP when nothing else went out; Port Capability LMPs within `tPortConfiguration` (20 ms, Table 8-36)
+  else downstream -> eSS.Inactive / upstream -> eSS.Disabled; TS1 received on any lane -> Recovery; fourth consecutive PENDING_HP_TIMER expiry ->
+  eSS.Inactive.
+* **U1**: Tx common mode within spec, termination on, LFPS exit detector on, U2 inactivity timer (-> U2 when it expires and no exit LFPS arrived), the upstream port sends
+  Ping.LFPS (160..240 ms) and a downstream port restarts `tU1PingTimeout` (300 ms) on every Ping.LFPS (expiry -> Rx.Detect); exit by LFPS handshake -> Recovery.
+  **U2**: like U1 without common-mode and Ping rules; a downstream port runs receiver detection every 100 ms (a high-impedance far end -> Rx.Detect). **U3**: Ping
+  detection off, wakeup detect on, same 100 ms receiver detection; 10 ms response timeout, retry after 100 ms.
+* **Recovery** (7.5.10): Recovery.Active sends TS1 (12 ms) until 8 consecutive identical TS1/TS2 are received; .Configuration sends TS2 (6 ms) until 8 TS2 received
+  and 16 sent after the first; .Idle (2 ms) decodes the link function (Loopback, Hot Reset when the Reset bit was set by the downstream port) and exchanges
+  idle symbols as in Polling.Idle -> U0 with the advertisement rules of 3.2; equalizers are kept. Timeout: downstream -> eSS.Inactive (-> Rx.Detect when
+  the Recovery was an attempt for Hot Reset), upstream -> eSS.Inactive.
+* **Hot Reset** (7.5.12, 7.4.2): the downstream port sends >= 16 TS2 with Reset=1 on entry, keeps sending until the upstream port has gone to Reset=0, leaves
+  .Active when >= 16 Reset TS2 were sent, 2 consecutive Reset=0 TS2 received and 4 consecutive Reset=0 TS2 sent after the first received; .Exit exchanges idle
+  symbols (2 ms) -> U0 (Link Error Count, PM timers and U1/U2 timeouts reset, port configuration kept). A Hot Reset TS2 overrides Loopback.
+* **Loopback** (7.5.11): the master sets the Loopback bit; the slave retransmits received 10b groups (Gen 1) with SKP adjustment; exit by Loopback LFPS exit
+  (80 us..2 ms) -> Rx.Detect, 2 ms. BERT ordered sets BRST (COM K28.7), BDAT, BERC, BCNT (6.8.4.1) in Gen 1x1.
+* **Warm Reset** (7.4.2): tReset LFPS from a downstream port in any state but eSS.Disabled; upstream detects within 18..50 ms -> Rx.Detect; port configuration reset.
+
+## 4. Protocol layer (USB3 ch. 8)
+
+* Header formats (DWORD:bit as in the tables). DWORD0: Type [4:0] (00000 LMP, 00100 TP, 01000 DPH, 01100 ITP, others reserved), route string / reserved [24:5]
+  (20 bits), device address [31:25]. TP DWORD1: SubType [3:0] (1 ACK, 2 NRDY, 3 ERDY, 4 STATUS, 5 STALL, 6 DEV_NOTIFICATION, 7 PING, 8 PING_RESPONSE), rty [6],
+  D [7] (1 = device to host), Ept Num [11:8], TT [14:12] (SSP: 100 control, 101 isochronous, 110 bulk, 111 interrupt, 000 unknown), HE [15], NumP [20:16], Seq Num
+  [25:21], TPF [31]; DWORD2: Stream ID [15:0], PP [27] (host only), SSI/WPA/DBI/NBI deprecated reserved. NRDY: NumP and rty reserved; ERDY: only NumP;
+  STATUS / STALL / PING: reserved after Ept Num; PING_RESPONSE echoes D and Ept Num (Tables 8-13..8-24). DPH DWORD1: Seq Num [4:0], EOB/LPF [6], D [7], Ept Num
+  [11:8], TT [14:12], Setup [15], Data Length [31:16]; DWORD2 as above (Table 8-25). ITP: Isochronous Timestamp [31:5] (bus interval counter [13:0], delta
+  [26:14]), DWORD1 correction [20:7] (Table 8-26), multicast, within `tTimestampWindow` 8 us of each 125 us bus interval boundary when the link is in U0, first one
+  within 250 us of entering U0; DL set -> timestamp unreliable. Receivers ignore reserved fields; transmitters send them as zero; a packet with a defined field at a
+  reserved value is ignored but still acknowledged and its credit returned (8.3.1.1).
+* LMP (8.4): SubType [8:5] (1 Set Link Function, 2 U2 Inactivity Timeout, 3 Vendor Device Test, 4 Port Capability, 5 Port Configuration, 6 Port Configuration Response,
+  7 PTM); Port Capability: link speed bits [15:9] (bit 0 = Gen 1), num HP buffers DW1[7:0] = 4, direction DW1[17:16] (bit0 can be downstream, bit1 can be upstream),
+  OTG DW1[18], tiebreaker DW1[23:20] (Table 8-8: the higher tiebreaker value is the downstream port, equal -> exchange again with new random values); Port
+  Configuration and its Response (response bit 0 = accepted). `tPortConfiguration` 20 ms.
+* Responses: device to a TP requesting data (Table 8-27): invalid TP (wrong address, endpoint, sequence number) ignored; halted -> STALL; not ready -> NRDY; ready ->
+  DPs starting at the requested sequence number; deferred bit set -> ERDY. Host to a DP (Table 8-28): bad DPH ignored; DPP error -> ACK with rty and the sequence
+  number of the failed DP (HE if the host could not take it); good -> ACK with the next expected sequence number and NumP. Device to an OUT DP (Table 8-29): bad
+  DPH ignored; halted -> STALL; no buffer -> NRDY; DPP error with buffer -> ACK rty with the expected number; good -> ACK next number + NumP. SETUP DP (Table 8-30):
+  Setup = 1, Data Length 8, sequence number 0, endpoint control -> ACK with sequence number 1 (NumP = 0 flow-controls the next stage; ERDY later); DPP error -> ACK seq 0
+  rty NumP 1.
+* **Bulk** (8.12.1): sequence numbers per endpoint and direction, 5 bits, start at 0 after Set Configuration / Set Interface / ClearFeature(ENDPOINT_HALT) and wrap 31 -> 0;
+  IN: the host sends ACK TP (next sequence number, NumP = packets it will take, <= bMaxBurst), the device answers DPs, the last of a short burst has EOB = 1; every
+  valid DP is acknowledged by an ACK TP; retry = ACK with rty and the sequence number to resend; OUT: DPs bursted up to NumP, a device ACK per DP with the next number and its NumP.
+  Short packet (< wMaxPacketSize) ends a transfer. Flow control (8.10.1): IN endpoint = NRDY or EOB; OUT endpoint = NRDY or ACK with NumP 0; ERDY returns it to the active
+  state (only after the last DP is ACKed for IN); the host ignores ERDY from an endpoint not in flow control. Streams (8.12.1.4): Stream ID in DPH / ACK / NRDY / ERDY,
+  NoStream FFFFh, Prime FFFEh, valid 1..FFFDh, SPSM states Disabled / Prime Pipe / Idle / Start Stream / Move Data.
+* **Control** (8.12.2): SETUP DP (8 bytes, seq 0), data stage (DP with direction 0 in the Direction field always, seq starts at 0, all INs or all OUTs, burst 1), then STATUS TP
+  (host) answered by ACK (NumP 0) / STALL / NRDY. A protocol STALL lasts until the next SETUP. Variable-length data stage ends at a short packet or a zero-length DP.
+* Interrupt: as bulk with host-scheduled service interval. Isochronous (8.12.6): no handshakes, burst of DPs per service interval, LPF marks the last, PING /
+  PING_RESPONSE (400 ns) wake the path first (`tPingTimeout` 2 service intervals); not modelled.
+* Timing (Table 8-36): `tPortConfiguration` 20 ms, `tPingResponse` / `tNRDYorSTALLResponse` / `tDPResponse` / `tACKResponse` 400 ns (last framing symbol received to first framing
+  symbol sent), `tHostACKResponse` 3 us, `tERDYTimeout` 500 ms, `tNotification` 2500 ms, `tMaxBurstInterval` 100 ns (Gen 1), `tGen2MaxBurstInterval` 50 ns, `tTimestampWindow` 0..8 us,
+  `tIsochronousTimestampStart` 250 us, `tHostTransactionTimeout` max 25 ms (the lower bound printed in the table is unreadable in the text: **defined here** 2 ms is not enforced),
+  `tHostTPFTimeout` 25 ms, `tDeviceTPFNotification` 400 ns.
+
+## 5. PIPE 7.1, USB mode (`PIPE <section>`)
+* Rates (Table 6-5, Rate): 0 = 5.0 GT/s, 1 = 10.0 GT/s. PCLK / width for 5 GT/s (Table 3-3): 125 MHz x 32 (40) bits, 250 MHz x 16 (20), 500 MHz x 8 (10);
+  10 GT/s: 312.5 MHz x 32, 625 MHz x 16, 1250 MHz x 8; 8b/10b rates use TxData / TxDataK, 128b/132b uses TxStartBlock / TxSyncHeader.
+* PowerDown (Table 6-5): P0 0000b normal (the only state that transmits or receives USB signalling and LFPS, Tx and Rx), P1 0001b (PCLK on, Tx LFPS / Rx LFPS,
+  U1), P2 0010b (PCLK on, Tx common mode off, Rx LFPS, remote receiver detect; U2, Rx.Detect, SS.Inactive), P3 0011b (PCLK off, asynchronous; SS.Disabled and U3;
+  receive LFPS, receiver detect). Legal moves (8.3.2): P0->P1, P0->P2, P0->P3, P1->P0, P2->P0, P2->P3, P3->P0, P3->P2, P1->P2. P0/P1/P2 changes complete with one
+  cycle of PhyStatus; the MAC starts nothing new until it. P1 only while transmitting and receiving idle; P2 only when both directions idle. U1 exit latency: PHY
+  reflects LFPS on RxElecIdle within 120 ns, P1 -> P0 within 300 ns, LFPS transmit latency 100 ns (Figure 8-11).
+* Control decode (Table 8-6): P0: `TxDetectRx/Loopback`=0 `TxElecIdle`=0 transmit data; 0/1 electrical idle; 1/0 loopback; **1/1 LFPS**. P1: TxElecIdle=0 -> LFPS (TxDetectRx
+  ignored), 1 -> electrical idle. P2/P3: TxElecIdle must be 1; TxDetectRx 1 -> **receiver detection**, 0 idle. The MAC holds TxDetectRx until PhyStatus; the PHY pulses
+  PhyStatus for one clock with RxStatus = 011b (receiver present) or 000b (absent) and keeps both while the MAC holds TxDetectRx in P3; the MAC drops TxDetectRx before the
+  next detect, power change or rate change (8.7). LFPS: the PHY finishes a whole LFPS period before data (8.9).
+* LFPS receive (8.12): RxElecIdle is low for as long as LFPS is present (two cycles or less of Ping LFPS -> low for at most 200 ns); the PHY takes <= 120 ns in P0..P2,
+  up to 10 us in P3; `RxEIDetectDisable` disables the detector. RxStatus (Table 6-8): 000b ok, 001b SKP OS added, 010b SKP OS removed, 011b receiver detected, 100b
+  decode error, 101b / 110b elastic buffer over / underflow, 111b disparity error (Gen 2: SKP corrected). RxValid = symbol lock. RXTermination 1 = terminations present.
+  The elastic buffer adds / removes whole SKP ordered sets (5 GT/s) or multiples of four SKP symbols (10 GT/s) (8.14). `TxOnesZeros` (PHY Tx Control register 401h bit 0)
+  drives CP7/CP8. `RxPolarity` inverts the receive polarity (P0).
+
+## 6. Layering used by the models (**defined here**, see 8)
+`Mac` (scrambler, framing, link layer, LTSSM, one Gen 1 symbol per tick) <-> PIPE (8-bit, 500 MHz class: one symbol per PCLK) <-> PHY (8b/10b, LFPS envelope,
+receiver detect, power states) <-> **line** (one 10-bit code group, electrical idle or LFPS burst per 2 ns symbol time) <-> PHY <-> PIPE <-> `Mac`. Header packet buffers hold
+their serialized 12 bytes so a resend is byte-identical except DL / CRC-5.
+
+## 7. Rule catalogue
+`rules.md` (generated). `U3-C*` coding / scrambling / SKP, `U3-F*` framing, `U3-K*` packet integrity, `U3-L*` link flow control, `U3-P*` power / LFPS timing / training,
+`U3-X*` protocol layer, `U3-G*` Gen 2 block stream, `U3-PIPE-*` PIPE USB mode. Every rule has a negative test that must report exactly that ID.
+
+## 8. "Defined here" choices
+1. One symbol per tick (PCLK 500 MHz class, 8-bit PIPE, `Rate` 0): not a data-width generic like `pcie-pipe`; the symbol time is 2000 ps.
+2. The line carries the LFPS **burst envelope** (on/off per tick); `tPeriod`, amplitude, duty cycle and common mode are not modelled. A receiver detect is an instantaneous
+   query answered by the termination state of the far end.
+3. Scrambling is in the MAC (the PIPE PHY does only 8b/10b), as in the other PIPE modes.
+4. Elasticity buffer: both ends run the same clock; RxStatus add / remove codes exist in the PHY but the model never needs them. SKP spacing 354 symbols; the checker
+   enforces "not more than 2 x 354 symbols between SKP OSs outside packets" (a tolerance for packet lengths; the spec states only the transmitter algorithm).
+5. Checker timing limits: header packet acknowledgement `tDHPResponse` 2540 ns, `tNRDYorSTALLResponse`/`tDPResponse`/`tACKResponse` 400 ns counted from the last symbol of the
+   request to the first symbol of the response (the spec text says "framing symbol"); LUP/LDN spacing limit 15 us = 10 us + 50 % tolerance.
+6. Timer scaling in the models: the models take every long timer from a `Timing` struct whose default is the specification value; the Carcilator runs scale
+   `tRxDetectQuiet` (12 ms), `tTSEQ` count and the U2 inactivity timer (documented per run); the checker always uses the specification values.
+7. U0 entry: both models accept the peer's advertisement in any order; credit and sequence tracking in the checker re-bases at every U0 entry.
+8. Compliance Mode and Loopback are not entered by the models (the LTSSM leaves the transition to Compliance disabled, as the default for a downstream port allows).
+9. The Gen 2 SKP OS is 24 symbols (20 SKP, SKPEND, 3 seed).
+
+## 9. Not modelled / gaps
+Gen 2 and x2 link layers (4-bit sequence numbers, Type 1/2 credits, DPH length replica, SDS, SKP/SYNC scheduling in a running link), LFPSPlus, PortMatch, PortConfig, SCD / LBPM
+signalling, Compliance Mode, Loopback (and BERT), Warm Reset detection delay, hubs (route string, deferred, DL propagation), isochronous and stream protocols, PTM / LDM, LTM,
+device notifications other than FUNCTION_WAKE encoding, USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
+configuration lane. The Gen 2 scrambler has no specification known-answer sequence (2.2).
+
+## 10. Where the models and gates are
+* `crates/usb3`: `code` (8b/10b, Gen 1 scrambler, CRCs), `hdr` (header packets, link control word, link commands), `sym` (symbol serializer / parser), `mac` (Gen 1x1 LTSSM + link layer),
+  `proto` (host controller + device with bulk loopback), `checker` (41 Gen 1 rules), `gen2` (Gen 2 codecs + 5-rule block-stream checker), `sim` / `bench` (model-to-model benches).
+  `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`), model-to-model link and e2e tests, live fault tests.
+* `crates/usb3-pipe`: PIPE USB-mode PHY and 8-rule PIPE checker (`pipe_rules.md`), one negative per rule.
+* `crates/usb3-pipe-carc`, `rtl/usb3_ref`, `tools/usb3`: the Carcilator end-to-end (our RTL device controller behind PIPE enumerated by the host model through the PHY, bulk
+  loopback, U1 and U2 entry / exit, five fault runs, each reported by exactly its own rule ID; `tools/usb3/run_all.sh`, README in `crates/usb3-pipe-carc`).
+* Additional "defined here" choices of the RTL / bench: the `quick` Carcilator configuration scales Rx.Detect.Quiet (12 ms -> 100 cycles) and the TSEQ count (65536 -> 64) on the host
+  model, the RTL and the checker; the `spec` configuration runs the specification values; PCLK is generated by the testbench; a fault run ends 20000 cycles after its first violation.

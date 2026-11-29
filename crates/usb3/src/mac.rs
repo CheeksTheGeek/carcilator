@@ -1,0 +1,1437 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The Gen 1x1 MAC: LTSSM (USB 3.2 7.5) and link layer (7.2) of one port, one symbol per tick (2000 ps). The same code is the downstream (host) and the upstream
+//! (device) port. Interface to the line: per tick one [`Item`] each way (electrical idle, an LFPS tick, or one 8b/10b-decoded symbol, scrambling done here);
+//! `far_term` is the receiver-detect answer. Interface to the protocol layer: [`Mac::send`], [`Mac::poll_rx`], [`Mac::request_ux`].
+//! Not modelled (README section 9): Compliance Mode, Loopback, Warm Reset, SuperSpeedPlus.
+
+use crate::code::*;
+use crate::hdr::*;
+use crate::sym::*;
+use std::collections::VecDeque;
+
+/// Symbol time: 10 bits at 5 Gb/s (ps).
+pub const TICK_PS: u64 = 2000;
+/// Convert nanoseconds / microseconds / milliseconds to ticks.
+pub const fn us(n: u64) -> u64 {
+    n * 500
+}
+pub const fn ms(n: u64) -> u64 {
+    n * 500_000
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Down,
+    Up,
+}
+
+/// What is on the line during one symbol time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Idle,
+    Lfps,
+    Sym(Sym),
+}
+
+/// Link states (7.5). Substates of Polling / Recovery / Hot Reset are separate variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum L {
+    Disabled,
+    Inactive,
+    RxDetectQuiet,
+    RxDetectActive,
+    PollLfps,
+    PollRxEq,
+    PollActive,
+    PollConfig,
+    PollIdle,
+    U0,
+    U1,
+    U2,
+    U3,
+    RecActive,
+    RecConfig,
+    RecIdle,
+    HotActive,
+    HotExit,
+}
+
+/// A low-power link state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ux {
+    U1,
+    U2,
+    U3,
+}
+
+/// All timer values in ticks; the default is the specification value (Tables 6-30, 7-7, 7-8, 7-12).
+#[derive(Clone, Debug)]
+pub struct Timing {
+    pub rxdetect_quiet: u64,
+    pub polling_lfps_timeout: u64,
+    pub tseq_sets: u32,
+    pub active_timeout: u64,
+    pub config_timeout: u64,
+    pub idle_timeout: u64,
+    pub rec_active_timeout: u64,
+    pub rec_config_timeout: u64,
+    pub rec_idle_timeout: u64,
+    pub hot_active_timeout: u64,
+    pub hot_exit_timeout: u64,
+    pub u0_recovery: u64,
+    pub u0l: u64,
+    pub pending_hp: u64,
+    pub credit_hp: u64,
+    pub pm_lc: u64,
+    pub pm_entry: u64,
+    pub u1_min_residency: u64,
+    pub ux_exit: u64,
+    pub no_lfps_resp: u64,
+    pub u3_no_lfps_resp: u64,
+    /// U1 -> U2 inactivity timeout (0 = disabled).
+    pub u2_inactivity: u64,
+    pub ping_repeat: u64,
+    pub u1_ping_timeout: u64,
+    pub polling_burst: u64,
+    pub polling_repeat: u64,
+    pub u1_exit_burst: u64,
+    pub u2_exit_burst: u64,
+    pub skp_interval: u32,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing {
+            rxdetect_quiet: ms(12),
+            polling_lfps_timeout: ms(360),
+            tseq_sets: 65536,
+            active_timeout: ms(12),
+            config_timeout: ms(12),
+            idle_timeout: ms(2),
+            rec_active_timeout: ms(12),
+            rec_config_timeout: ms(6),
+            rec_idle_timeout: ms(2),
+            hot_active_timeout: ms(12),
+            hot_exit_timeout: ms(2),
+            u0_recovery: ms(1),
+            u0l: us(10),
+            pending_hp: us(10),
+            credit_hp: us(5000),
+            pm_lc: us(4),
+            pm_entry: us(8),
+            u1_min_residency: us(3),
+            ux_exit: us(6000),
+            no_lfps_resp: ms(2),
+            u3_no_lfps_resp: ms(10),
+            u2_inactivity: 0,
+            ping_repeat: ms(200),
+            u1_ping_timeout: ms(300),
+            polling_burst: 500,
+            polling_repeat: 5000,
+            u1_exit_burst: 480,
+            u2_exit_burst: 40_500,
+            skp_interval: 354,
+        }
+    }
+}
+
+/// Faults the MAC can inject (nth occurrence, counted from 1), for the model-to-model negative runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Fault {
+    #[default]
+    None,
+    /// Corrupt the CRC-16 of the nth first-time header packet sent.
+    BadCrc16(u32),
+    /// Corrupt the CRC-5 of the nth link control word.
+    BadCrc5Lcw(u32),
+    /// Send the nth header packet with a skipped sequence number.
+    SeqSkip(u32),
+    /// Send an extra LCRD after the nth credit return (credit count overflows).
+    ExtraLcrd(u32),
+    /// Skip a letter in the nth LCRD.
+    LcrdSkip(u32),
+    /// Send a TS2 with a TS1 identifier symbol as the nth training set.
+    WrongTs(u32),
+    /// Corrupt the CRC-32 of the nth data packet payload.
+    BadCrc32(u32),
+    /// Send the nth header packet without a remote credit.
+    NoCredit(u32),
+    /// Skip the SKP ordered sets entirely.
+    NoSkp,
+}
+
+/// A packet received from the link partner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RxPkt {
+    pub pkt: Pkt,
+    /// Payload of a data packet: bytes and whether the payload is bad (CRC-32 error, aborted, missing, length mismatch).
+    pub dpp: Option<(Vec<u8>, bool)>,
+    pub dl: bool,
+}
+
+/// Counters the testbenches print.
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub u0_entries: u32,
+    pub recoveries: u32,
+    pub hp_tx: u32,
+    pub hp_rx: u32,
+    pub lbad_tx: u32,
+    pub retries: u32,
+    pub u1_entries: u32,
+    pub u2_entries: u32,
+    pub u3_entries: u32,
+    pub ux_exits: u32,
+    pub lup_ldn_tx: u32,
+    pub skp_tx: u32,
+}
+
+#[derive(Clone, Debug)]
+struct Slot {
+    seq: u8,
+    dw: [u32; 3],
+    dpp: Option<Vec<u8>>,
+    resent: bool,
+    sent_u0: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pm {
+    Idle,
+    /// LGO_Ux sent, waiting for LAU / LXU (deadline).
+    Requested(Ux, u64),
+    /// LAU sent, waiting for LPMA (deadline).
+    Accepted(Ux, u64),
+    /// LAU received, LPMA queued: enter Ux when it is on the wire.
+    Entering(Ux),
+}
+
+/// One LFPS-handshake / burst driver state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lf {
+    None,
+    /// Exit initiated by us: `start` of our burst.
+    Init { start: u64, min: u64 },
+    /// Responding: our burst started at `start`.
+    Resp { start: u64, min: u64 },
+}
+
+pub struct Mac {
+    pub role: Role,
+    pub cfg: Timing,
+    pub fault: Fault,
+    pub st: L,
+    pub now: u64,
+    t_st: u64,
+    tx: SymTx,
+    rx: SymRx,
+    pub stats: Stats,
+    pub term_on: bool,
+    // training
+    tx_linkfn: u8,
+    rx_linkfn: u8,
+    ts_consec: u32,
+    ts_last: Option<(bool, u8)>,
+    first_seen: bool,
+    after_first: u32,
+    sent_units: u32,
+    tseq_sent: u32,
+    idle_consec: u32,
+    hot_reset_attempt: bool,
+    reset_clean_seen: u32,
+    reset_sent: u32,
+    // lfps
+    lfps_tx_burst: u32,
+    lfps_rx_bursts: u32,
+    lfps_rx_len: u64,
+    lfps_rx_prev: bool,
+    lfps_sent_at_first_rx: u32,
+    burst_phase: u64,
+    lf: Lf,
+    ux_entry_t: u64,
+    ping_next: u64,
+    ping_left: u64,
+    last_ping_rx: u64,
+    poll_timeout_count: u32,
+    // skp
+    skp_y: u32,
+    // link layer
+    tx_pending: VecDeque<(Pkt, Option<Vec<u8>>)>,
+    txbuf: VecDeque<Slot>,
+    next_tx_idx: usize,
+    tx_seq: u8,
+    ack_seq: u8,
+    rx_seq: u8,
+    remote_credit: u8,
+    tx_cred_idx: u8,
+    rx_cred_idx: u8,
+    local_free: u8,
+    got_adv: bool,
+    got_cred: bool,
+    rx_q: VecDeque<RxPkt>,
+    pre_u0: VecDeque<Ev>,
+    awaiting_dpp: Option<(Pkt, bool)>,
+    lc_q: VecDeque<Lc>,
+    rx_bad: bool,
+    hp_fail: u32,
+    pm: Pm,
+    pm_req: Option<Ux>,
+    pm_pending_go: Option<Ux>,
+    force_pm_accept: bool,
+    pend_deadline: Option<u64>,
+    pend_fail: u32,
+    cred_deadline: Option<u64>,
+    rx_activity: u64,
+    last_tx_unit: u64,
+    pub last_traffic: u64,
+    want_recovery: Option<&'static str>,
+    pub link_errors: u32,
+    // fault counters
+    n_hp: u32,
+    n_lcw: u32,
+    n_cred: u32,
+    n_ts: u32,
+    n_dpp: u32,
+    pub rx_hold: bool,
+    pub log: Vec<String>,
+    pub verbose: bool,
+}
+
+impl Mac {
+    pub fn new(role: Role, cfg: Timing) -> Mac {
+        let mut m = Mac {
+            role,
+            cfg,
+            fault: Fault::None,
+            st: L::RxDetectQuiet,
+            now: 0,
+            t_st: 0,
+            tx: SymTx::default(),
+            rx: SymRx::default(),
+            stats: Stats::default(),
+            term_on: true,
+            tx_linkfn: 0,
+            rx_linkfn: 0,
+            ts_consec: 0,
+            ts_last: None,
+            first_seen: false,
+            after_first: 0,
+            sent_units: 0,
+            tseq_sent: 0,
+            idle_consec: 0,
+            hot_reset_attempt: false,
+            reset_clean_seen: 0,
+            reset_sent: 0,
+            lfps_tx_burst: 0,
+            lfps_rx_bursts: 0,
+            lfps_rx_len: 0,
+            lfps_rx_prev: false,
+            lfps_sent_at_first_rx: 0,
+            burst_phase: 0,
+            lf: Lf::None,
+            ux_entry_t: 0,
+            ping_next: 0,
+            ping_left: 0,
+            last_ping_rx: 0,
+            poll_timeout_count: 0,
+            skp_y: 0,
+            tx_pending: VecDeque::new(),
+            txbuf: VecDeque::new(),
+            next_tx_idx: 0,
+            tx_seq: 0,
+            ack_seq: 0,
+            rx_seq: 0,
+            remote_credit: 0,
+            tx_cred_idx: 0,
+            rx_cred_idx: 0,
+            local_free: 4,
+            got_adv: false,
+            got_cred: false,
+            rx_q: VecDeque::new(),
+            pre_u0: VecDeque::new(),
+            awaiting_dpp: None,
+            lc_q: VecDeque::new(),
+            rx_bad: false,
+            hp_fail: 0,
+            pm: Pm::Idle,
+            pm_req: None,
+            pm_pending_go: None,
+            force_pm_accept: false,
+            pend_deadline: None,
+            pend_fail: 0,
+            cred_deadline: None,
+            rx_activity: 0,
+            last_tx_unit: 0,
+            last_traffic: 0,
+            want_recovery: None,
+            link_errors: 0,
+            n_hp: 0,
+            n_lcw: 0,
+            n_cred: 0,
+            n_ts: 0,
+            n_dpp: 0,
+            rx_hold: false,
+            log: Vec::new(),
+            verbose: false,
+        };
+        m.set(L::RxDetectQuiet);
+        m
+    }
+
+    fn set(&mut self, s: L) {
+        if self.verbose {
+            self.log.push(format!("t={} {:?} {:?} -> {:?}", self.now, self.role, self.st, s));
+        }
+        self.st = s;
+        self.t_st = self.now;
+        self.ts_consec = 0;
+        self.ts_last = None;
+        self.first_seen = false;
+        self.after_first = 0;
+        self.sent_units = 0;
+        self.idle_consec = 0;
+        self.tx.clear();
+        self.lf = Lf::None;
+    }
+
+    pub fn in_u0(&self) -> bool {
+        self.st == L::U0
+    }
+
+    /// Ticks since the last header packet / data packet moved in either direction.
+    pub fn idle_for(&self) -> u64 {
+        self.now.saturating_sub(self.last_traffic)
+    }
+
+    /// Queue a header packet (and a payload for a data packet header). `false` when the queue is full.
+    pub fn send(&mut self, p: Pkt, dpp: Option<Vec<u8>>) -> bool {
+        if self.tx_pending.len() >= 8 {
+            return false;
+        }
+        self.tx_pending.push_back((p, dpp));
+        true
+    }
+
+    pub fn tx_backlog(&self) -> usize {
+        self.tx_pending.len() + self.txbuf.len()
+    }
+
+    /// Take one received packet; its Rx buffer is released and the credit is returned to the partner.
+    pub fn poll_rx(&mut self) -> Option<RxPkt> {
+        if self.rx_hold {
+            return None;
+        }
+        let p = self.rx_q.front()?;
+        if let Pkt::Dp(_) = p.pkt {
+            if p.dpp.is_none() {
+                return None;
+            }
+        }
+        let p = self.rx_q.pop_front()?;
+        self.local_free += 1;
+        let mut x = self.tx_cred_idx;
+        if self.fault == Fault::LcrdSkip(self.n_cred + 1) {
+            x = (x + 1) & 3;
+            self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+        }
+        self.n_cred += 1;
+        self.lc_q.push_back(Lc::Lcrd(x));
+        self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+        if self.fault == Fault::ExtraLcrd(self.n_cred) {
+            // one more credit than there are buffers, in the right letter order: the partner's credit count would exceed four
+            self.lc_q.push_back(Lc::Lcrd(self.tx_cred_idx));
+            self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+        }
+        Some(p)
+    }
+
+    /// Ask for a low-power link state; done when the entry conditions hold (7.2.4.2.2).
+    pub fn request_ux(&mut self, u: Ux) {
+        self.pm_req = Some(u);
+    }
+
+    /// Direct the port to Recovery (and to a Hot Reset attempt when `hot`).
+    pub fn request_recovery(&mut self, hot: bool) {
+        self.hot_reset_attempt = hot;
+        self.want_recovery = Some("directed");
+    }
+
+    /// True while a packet or link-layer exchange is still in flight (all packets acknowledged, all credits back).
+    pub fn quiescent(&self) -> bool {
+        self.txbuf.is_empty()
+            && self.tx_pending.is_empty()
+            && self.rx_q.is_empty()
+            && self.lc_q.is_empty()
+            && self.local_free == 4
+            && self.remote_credit == 4
+            && self.got_adv
+            && self.got_cred
+            && self.awaiting_dpp.is_none()
+            && self.tx.is_empty()
+    }
+
+    pub fn ux_state(&self) -> Option<Ux> {
+        match self.st {
+            L::U1 => Some(Ux::U1),
+            L::U2 => Some(Ux::U2),
+            L::U3 => Some(Ux::U3),
+            _ => None,
+        }
+    }
+
+    /// Wake from U1/U2/U3 (the protocol layer has something to send).
+    pub fn request_exit(&mut self) {
+        if self.ux_state().is_some() && self.lf == Lf::None {
+            let (min, _) = self.exit_params();
+            self.lf = Lf::Init { start: self.now, min };
+        }
+    }
+
+    fn exit_params(&self) -> (u64, u64) {
+        match self.st {
+            L::U1 => (self.cfg.u1_exit_burst, self.cfg.no_lfps_resp),
+            L::U2 => (self.cfg.u2_exit_burst, self.cfg.no_lfps_resp),
+            _ => (self.cfg.u2_exit_burst, self.cfg.u3_no_lfps_resp),
+        }
+    }
+
+    fn recovery(&mut self, why: &'static str) {
+        if self.verbose {
+            self.log.push(format!("t={} {:?} recovery: {}", self.now, self.role, why));
+        }
+        self.stats.recoveries += 1;
+        if self.st == L::U0 {
+            self.link_errors += 1;
+        }
+        self.pm = Pm::Idle;
+        self.set(L::RecActive);
+        self.tx_linkfn = if self.hot_reset_attempt && self.role == Role::Down { 1 } else { 0 };
+        self.reset_sent = 0;
+    }
+
+    fn enter_u0(&mut self, from_recovery: bool) {
+        self.stats.u0_entries += 1;
+        self.set(L::U0);
+        self.rx_activity = self.now;
+        self.last_tx_unit = self.now;
+        self.last_traffic = self.now;
+        if !from_recovery {
+            self.tx_seq = 0;
+            self.ack_seq = 0;
+            self.rx_seq = 0;
+            self.txbuf.clear();
+            self.rx_q.clear();
+            self.awaiting_dpp = None;
+            self.local_free = 4;
+        }
+        self.next_tx_idx = 0;
+        for s in &mut self.txbuf {
+            s.sent_u0 = false;
+            s.resent = true;
+        }
+        self.tx_cred_idx = 0;
+        self.rx_cred_idx = 0;
+        self.remote_credit = 0;
+        self.got_adv = false;
+        self.got_cred = false;
+        self.rx_bad = false;
+        self.hp_fail = 0;
+        self.pm = Pm::Idle;
+        self.pm_pending_go = None;
+        self.lc_q.clear();
+        self.lc_q.push_back(Lc::Good(self.rx_seq.wrapping_sub(1) & 7));
+        for i in 0..self.local_free {
+            self.lc_q.push_back(Lc::Lcrd(i));
+        }
+        self.tx_cred_idx = self.local_free & 3;
+        self.pend_deadline = Some(self.now + self.cfg.pending_hp);
+        self.cred_deadline = Some(self.now + self.cfg.credit_hp);
+        self.hot_reset_attempt = false;
+        self.pend_fail = 0;
+        self.poll_timeout_count = 0;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------------
+    /// One tick: consume the item received this tick, produce the item to transmit.
+    pub fn tick(&mut self, rx: Item, far_term: bool) -> Item {
+        self.now += 1;
+        // receive side
+        match rx {
+            Item::Sym(s) => {
+                self.lfps_rx_note(false);
+                self.rx.push(s, self.now);
+            }
+            Item::Lfps => {
+                self.lfps_rx_note(true);
+                self.rx.reset();
+            }
+            Item::Idle => {
+                self.lfps_rx_note(false);
+                self.rx.reset();
+            }
+        }
+        while let Some(e) = self.rx.out.pop_front() {
+            self.on_ev(e);
+        }
+        self.run(far_term)
+    }
+
+    fn lfps_rx_note(&mut self, on: bool) {
+        if on {
+            self.lfps_rx_len += 1;
+        } else if self.lfps_rx_prev {
+            // a burst ended
+            if self.st == L::PollLfps && (us(0) + 100..=us(3)).contains(&self.lfps_rx_len) {
+                if self.lfps_rx_bursts == 0 {
+                    self.lfps_sent_at_first_rx = self.lfps_tx_burst;
+                }
+                self.lfps_rx_bursts += 1;
+            }
+            self.lfps_rx_len = 0;
+        }
+        if !on && !self.lfps_rx_prev {
+            self.lfps_rx_len = 0;
+        }
+        self.lfps_rx_prev = on;
+    }
+
+    // ---------------- receive events ----------------
+    fn on_ev(&mut self, e: Ev) {
+        match self.st {
+            L::PollActive | L::PollConfig | L::RecActive | L::RecConfig | L::HotActive => {
+                if let RxEv::Ts { two, linkfn, ok } = e.ev {
+                    self.on_ts(two, linkfn, ok);
+                }
+            }
+            L::PollIdle | L::RecIdle | L::HotExit => match e.ev {
+                RxEv::Idle => {
+                    self.idle_consec += 1;
+                    if self.idle_consec == 1 {
+                        self.first_seen = true;
+                    }
+                }
+                RxEv::Ts { .. } => {
+                    self.idle_consec = 0;
+                    self.first_seen = false;
+                }
+                RxEv::Lc { .. } | RxEv::Hp(_) => {
+                    // the partner is already in U0: its advertisement may arrive before we get there; U0 entry replays it
+                    if self.idle_consec >= 8 || self.first_seen {
+                        self.pre_u0.push_back(e);
+                    }
+                }
+                _ => {}
+            },
+            L::U0 => self.on_u0_ev(e),
+            _ => {}
+        }
+    }
+
+    fn on_ts(&mut self, two: bool, linkfn: u8, ok: bool) {
+        if !ok {
+            self.ts_consec = 0;
+            return;
+        }
+        let key = if matches!(self.st, L::PollActive | L::RecActive) { (false, linkfn) } else { (two, linkfn) };
+        if matches!(self.st, L::PollConfig | L::RecConfig | L::HotActive) && !two {
+            // TS1 in Configuration: not counted towards the eight TS2
+            if self.st == L::HotActive {
+                self.ts_consec = 0;
+            }
+            return;
+        }
+        if self.ts_last == Some(key) {
+            self.ts_consec += 1;
+        } else {
+            self.ts_consec = 1;
+            self.ts_last = Some(key);
+            if self.st != L::HotActive {
+                self.first_seen = true;
+                self.after_first = 0;
+            }
+        }
+        if two {
+            self.rx_linkfn = linkfn;
+        }
+        if self.st == L::HotActive {
+            // count TS2 with the Reset bit de-asserted (the upstream port finished the reset)
+            if linkfn & 1 == 0 {
+                self.reset_clean_seen += 1;
+                if self.reset_clean_seen == 1 {
+                    self.after_first = 0;
+                }
+            } else {
+                self.reset_clean_seen = 0;
+            }
+        }
+    }
+
+    fn on_u0_ev(&mut self, e: Ev) {
+        let skip_missing = matches!(e.ev, RxEv::Dpp { .. } | RxEv::Err(_) | RxEv::Hp(_));
+        match e.ev {
+            RxEv::Ts { .. } | RxEv::Tseq { .. } => {
+                if self.want_recovery.is_none() {
+                    self.want_recovery = Some("TS1 received in U0");
+                }
+            }
+            RxEv::Lc { w0, w1 } => {
+                if w0 != w1 {
+                    return;
+                }
+                if let Ok(c) = Lc::from_word(w0) {
+                    self.rx_activity = self.now;
+                    self.on_lc(c);
+                }
+            }
+            RxEv::Hp(b) => {
+                self.rx_activity = self.now;
+                self.on_hp(*b, e.t1);
+            }
+            RxEv::Dpp { data, crc_ok, abort, short } => {
+                if let Some((pkt, ok)) = self.awaiting_dpp.take() {
+                    if let Pkt::Dp(d) = pkt {
+                        let bad = !crc_ok || abort || short || d.len as usize != data.len() || !ok;
+                        if let Some(q) = self.rx_q.back_mut() {
+                            if q.dpp.is_none() {
+                                q.dpp = Some((data, bad));
+                            }
+                        }
+                    }
+                }
+            }
+            RxEv::Err(RxErr::Framing) | RxEv::Err(_) | RxEv::Idle | RxEv::Skp => {}
+        }
+        if !skip_missing {
+            // anything between a data packet header and its payload is a missing payload
+            self.awaiting_dpp_missing();
+        }
+    }
+
+    fn awaiting_dpp_missing(&mut self) {
+        if let Some((_, _)) = self.awaiting_dpp.take() {
+            if let Some(q) = self.rx_q.back_mut() {
+                if q.dpp.is_none() {
+                    q.dpp = Some((Vec::new(), true));
+                }
+            }
+        }
+    }
+
+    fn on_hp(&mut self, b: HpBody, _t1: u64) {
+        self.awaiting_dpp_missing();
+        self.stats.hp_rx += 1;
+        let p = b.p;
+        if !p.crc16_ok || !p.crc5_ok {
+            if self.rx_bad {
+                return;
+            }
+            self.hp_fail += 1;
+            if self.hp_fail >= 3 {
+                self.want_recovery = Some("three header packet errors");
+                return;
+            }
+            self.stats.lbad_tx += 1;
+            self.lc_q.push_back(Lc::Lbad);
+            self.rx_bad = true;
+            return;
+        }
+        if self.rx_bad {
+            return;
+        }
+        if !self.got_adv && self.lc_q.iter().all(|c| !matches!(c, Lc::Good(_))) {
+            // a header packet before our advertisement went out: Header Sequence Number Advertisement error (7.3.7)
+        }
+        if p.lcw.seq != self.rx_seq {
+            self.want_recovery = Some("Rx header sequence number mismatch");
+            return;
+        }
+        if self.local_free == 0 {
+            self.want_recovery = Some("no Rx header buffer");
+            return;
+        }
+        self.hp_fail = 0;
+        self.last_traffic = self.now;
+        self.lc_q.push_back(Lc::Good(self.rx_seq));
+        self.rx_seq = (self.rx_seq + 1) & 7;
+        self.local_free -= 1;
+        match Pkt::from_dw(p.dw) {
+            Ok(pkt) => {
+                let is_dp = matches!(pkt, Pkt::Dp(_));
+                self.rx_q.push_back(RxPkt { pkt, dpp: None, dl: p.lcw.dl });
+                if is_dp {
+                    self.awaiting_dpp = Some((pkt, true));
+                } else if let Pkt::Lmp(_) | Pkt::Itp { .. } = pkt {
+                    // consumed at once
+                }
+            }
+            Err(_) => {
+                // reserved type / sub-type: acknowledge, drop, return the credit (8.3.1.1)
+                self.local_free += 1;
+                self.lc_q.push_back(Lc::Lcrd(self.tx_cred_idx));
+                self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+            }
+        }
+    }
+
+    fn pm_conditions(&self) -> bool {
+        self.got_adv && self.got_cred && self.remote_credit == 4 && self.txbuf.is_empty() && self.tx_pending.is_empty() && self.local_free == 4 && self.rx_q.is_empty() && self.awaiting_dpp.is_none()
+            && self.lc_q.iter().all(|c| !matches!(c, Lc::Good(_) | Lc::Lcrd(_) | Lc::Lbad | Lc::Lrty))
+    }
+
+    fn on_lc(&mut self, c: Lc) {
+        self.awaiting_dpp_missing();
+        match c {
+            Lc::Good(n) => {
+                if !self.got_adv {
+                    // Header Sequence Number Advertisement
+                    self.got_adv = true;
+                    let oldest = self.txbuf.front().map(|s| s.seq).unwrap_or(self.tx_seq);
+                    let cnt = (n.wrapping_add(1).wrapping_sub(oldest) & 7) as usize;
+                    if cnt <= self.txbuf.len() {
+                        for _ in 0..cnt {
+                            self.txbuf.pop_front();
+                        }
+                    }
+                    self.ack_seq = (n + 1) & 7;
+                    self.next_tx_idx = 0;
+                    self.pend_deadline = if self.txbuf.is_empty() { None } else { Some(self.now + self.cfg.pending_hp) };
+                    self.pend_fail = 0;
+                } else if self.txbuf.is_empty() || n != self.ack_seq {
+                    self.want_recovery = Some("LGOOD out of order");
+                } else {
+                    self.txbuf.pop_front();
+                    self.next_tx_idx = self.next_tx_idx.saturating_sub(1);
+                    self.ack_seq = (self.ack_seq + 1) & 7;
+                    self.pend_fail = 0;
+                    self.pend_deadline = if self.txbuf.is_empty() { None } else { Some(self.now + self.cfg.pending_hp) };
+                }
+            }
+            Lc::Lcrd(x) => {
+                if !self.got_adv {
+                    self.want_recovery = Some("LCRD before advertisement");
+                } else if x != self.rx_cred_idx {
+                    self.want_recovery = Some("LCRD out of order");
+                } else {
+                    self.rx_cred_idx = (x + 1) & 3;
+                    self.got_cred = true;
+                    self.remote_credit = (self.remote_credit + 1).min(4);
+                    self.cred_deadline = if self.remote_credit < 4 { Some(self.now + self.cfg.credit_hp) } else { None };
+                }
+            }
+            Lc::Lbad => {
+                self.lc_q.push_front(Lc::Lrty);
+                self.stats.retries += 1;
+                for s in &mut self.txbuf {
+                    s.resent = true;
+                }
+                self.next_tx_idx = 0;
+                self.pend_deadline = None;
+            }
+            Lc::Lrty => {
+                self.rx_bad = false;
+            }
+            Lc::GoU1 | Lc::GoU2 | Lc::GoU3 => {
+                let ux = match c {
+                    Lc::GoU1 => Ux::U1,
+                    Lc::GoU2 => Ux::U2,
+                    _ => Ux::U3,
+                };
+                match self.pm {
+                    Pm::Requested(mine, _) => {
+                        // concurrent requests (7.2.4.2.5)
+                        if self.role == Role::Down {
+                            self.lc_q.push_back(Lc::Lxu);
+                        } else {
+                            self.pm_pending_go = Some(ux);
+                            let _ = mine;
+                        }
+                    }
+                    Pm::Idle => self.answer_go(ux),
+                    _ => {}
+                }
+            }
+            Lc::Lau => {
+                if let Pm::Requested(ux, _) = self.pm {
+                    self.lc_q.push_back(Lc::Lpma);
+                    self.pm = Pm::Entering(ux);
+                }
+            }
+            Lc::Lxu => {
+                if let Pm::Requested(..) = self.pm {
+                    self.pm = Pm::Idle;
+                    if let Some(u) = self.pm_pending_go.take() {
+                        self.answer_go(u);
+                    }
+                }
+            }
+            Lc::Lpma => {
+                if let Pm::Accepted(ux, _) = self.pm {
+                    self.enter_ux(ux);
+                }
+            }
+            Lc::Lup | Lc::Ldn => {}
+        }
+    }
+
+    fn answer_go(&mut self, ux: Ux) {
+        let can = self.force_pm_accept && ux != Ux::U3 || self.pm_conditions() || ux == Ux::U3;
+        if can {
+            self.lc_q.clear();
+            self.lc_q.push_back(Lc::Lau);
+            self.pm = Pm::Accepted(ux, self.now + self.cfg.pm_entry);
+        } else {
+            self.lc_q.push_back(Lc::Lxu);
+        }
+    }
+
+    fn enter_ux(&mut self, ux: Ux) {
+        self.pm = Pm::Idle;
+        self.lc_q.clear();
+        match ux {
+            Ux::U1 => {
+                self.stats.u1_entries += 1;
+                self.set(L::U1);
+            }
+            Ux::U2 => {
+                self.stats.u2_entries += 1;
+                self.set(L::U2);
+            }
+            Ux::U3 => {
+                self.stats.u3_entries += 1;
+                self.set(L::U3);
+            }
+        }
+        self.ux_entry_t = self.now;
+        self.ping_next = self.now + self.cfg.ping_repeat / 2;
+        self.last_ping_rx = self.now;
+    }
+
+    // ---------------- per-tick state machine / transmit ----------------
+    fn run(&mut self, far_term: bool) -> Item {
+        let age = self.now - self.t_st;
+        match self.st {
+            L::Disabled | L::Inactive => {
+                self.term_on = self.st == L::Inactive;
+                Item::Idle
+            }
+            L::RxDetectQuiet => {
+                if age >= self.cfg.rxdetect_quiet {
+                    self.set(L::RxDetectActive);
+                }
+                Item::Idle
+            }
+            L::RxDetectActive => {
+                if far_term {
+                    self.lfps_tx_burst = 0;
+                    self.lfps_rx_bursts = 0;
+                    self.lfps_sent_at_first_rx = 0;
+                    self.burst_phase = 0;
+                    self.set(L::PollLfps);
+                } else {
+                    self.set(L::RxDetectQuiet);
+                }
+                Item::Idle
+            }
+            L::PollLfps => self.run_poll_lfps(age),
+            L::PollRxEq => {
+                if self.tx.is_empty() {
+                    if self.tseq_sent >= self.cfg.tseq_sets {
+                        self.set(L::PollActive);
+                        self.skp_y = 0;
+                        return self.run(far_term);
+                    }
+                    self.tx.tseq();
+                    self.tseq_sent += 1;
+                }
+                self.tx_pop()
+            }
+            L::PollActive => {
+                if self.ts_consec >= 8 && self.tx.is_empty() {
+                    self.tx_linkfn = 0;
+                    self.set(L::PollConfig);
+                    return self.run(far_term);
+                }
+                if age >= self.cfg.active_timeout {
+                    self.poll_fail();
+                    return Item::Idle;
+                }
+                self.train_tx(false);
+                self.tx_pop()
+            }
+            L::PollConfig => {
+                if self.ts_consec >= 8 && self.after_first >= 16 && self.tx.is_empty() {
+                    self.rx_linkfn = self.ts_last.map(|k| k.1).unwrap_or(0);
+                    self.set(L::PollIdle);
+                    return self.run(far_term);
+                }
+                if age >= self.cfg.config_timeout {
+                    self.poll_fail();
+                    return Item::Idle;
+                }
+                self.train_tx(true);
+                self.tx_pop()
+            }
+            L::PollIdle => {
+                if self.idle_exit(false) {
+                    return self.run(far_term);
+                }
+                if age >= self.cfg.idle_timeout {
+                    self.poll_fail();
+                    return Item::Idle;
+                }
+                self.idle_tx();
+                self.tx_pop()
+            }
+            L::RecActive => {
+                if self.ts_consec >= 8 && self.tx.is_empty() {
+                    self.set(L::RecConfig);
+                    return self.run(far_term);
+                }
+                if age >= self.cfg.rec_active_timeout {
+                    self.set(L::Inactive);
+                    return Item::Idle;
+                }
+                self.train_tx(false);
+                self.tx_pop()
+            }
+            L::RecConfig => {
+                if self.ts_consec >= 8 && self.after_first >= 16 && self.tx.is_empty() {
+                    self.set(L::RecIdle);
+                    return self.run(far_term);
+                }
+                if age >= self.cfg.rec_config_timeout {
+                    self.set(L::Inactive);
+                    return Item::Idle;
+                }
+                self.train_tx(true);
+                self.tx_pop()
+            }
+            L::RecIdle => {
+                if self.idle_exit(true) {
+                    return self.run(far_term);
+                }
+                if age >= self.cfg.rec_idle_timeout {
+                    self.set(L::Inactive);
+                    return Item::Idle;
+                }
+                self.idle_tx();
+                self.tx_pop()
+            }
+            L::HotActive => self.run_hot_active(age),
+            L::HotExit => {
+                if self.idle_exit(false) {
+                    return self.run(far_term);
+                }
+                if age >= self.cfg.hot_exit_timeout {
+                    self.set(L::Inactive);
+                    return Item::Idle;
+                }
+                self.idle_tx();
+                self.tx_pop()
+            }
+            L::U0 => self.run_u0(),
+            L::U1 | L::U2 | L::U3 => self.run_ux(),
+        }
+    }
+
+    fn poll_fail(&mut self) {
+        self.poll_timeout_count += 1;
+        let c = self.poll_timeout_count;
+        if self.role == Role::Down && c >= 2 {
+            self.set(L::Inactive);
+        } else {
+            self.set(L::RxDetectQuiet);
+        }
+    }
+
+    fn run_poll_lfps(&mut self, age: u64) -> Item {
+        // Polling.LFPS: bursts of polling_burst ticks every polling_repeat ticks (Table 6-30 typical 1 us / 10 us)
+        let ph = self.burst_phase;
+        self.burst_phase = (self.burst_phase + 1) % self.cfg.polling_repeat;
+        let on = ph < self.cfg.polling_burst;
+        if ph == self.cfg.polling_burst {
+            self.lfps_tx_burst += 1;
+        }
+        let ready = self.lfps_tx_burst >= 16 && self.lfps_rx_bursts >= 2 && self.lfps_tx_burst >= self.lfps_sent_at_first_rx + 4;
+        if ready && !on {
+            self.tseq_sent = 0;
+            self.set(L::PollRxEq);
+            return Item::Idle;
+        }
+        if age >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        if on { Item::Lfps } else { Item::Idle }
+    }
+
+    fn run_hot_active(&mut self, age: u64) -> Item {
+        // Hot Reset.Active: downstream sends TS2 with Reset=1 until the upstream sends Reset=0; the upstream sends Reset=1 for at least 16 sets, then 0.
+        let done = self.reset_sent >= 16 && self.reset_clean_seen >= 2 && self.after_first >= 4 && self.tx.is_empty();
+        if done {
+            self.reset_clean_seen = 0;
+            self.set(L::HotExit);
+            return self.run(false);
+        }
+        if age >= self.cfg.hot_active_timeout {
+            self.set(L::Inactive);
+            return Item::Idle;
+        }
+        if self.tx.is_empty() {
+            let reset = match self.role {
+                Role::Down => self.reset_clean_seen == 0,
+                Role::Up => self.reset_sent < 16 + 2,
+            };
+            if reset {
+                self.reset_sent += 1;
+            } else if self.reset_clean_seen > 0 || self.role == Role::Up {
+                self.after_first += (self.reset_clean_seen > 0) as u32;
+            }
+            self.tx.ts(true, if reset { 1 } else { 0 });
+            self.skp_after_unit(false);
+        }
+        self.tx_pop()
+    }
+
+    fn train_tx(&mut self, two: bool) {
+        if !self.tx.is_empty() {
+            return;
+        }
+        let mut wrong = false;
+        self.n_ts += 1;
+        if self.fault == Fault::WrongTs(self.n_ts) {
+            wrong = true;
+        }
+        if wrong {
+            // a TS2 whose identifier symbols are TS1's D10.2
+            self.tx.ts(false, self.tx_linkfn);
+            // overwrite: simplest is to push a malformed set: change nothing else
+        } else {
+            self.tx.ts(two, self.tx_linkfn);
+        }
+        if self.first_seen {
+            self.after_first += 1;
+        }
+        self.sent_units += 1;
+        self.skp_after_unit(false);
+    }
+
+    fn idle_tx(&mut self) {
+        if !self.tx.is_empty() {
+            return;
+        }
+        self.tx.idle();
+        if self.first_seen {
+            self.after_first += 1;
+        }
+        self.skp_after_unit(true);
+    }
+
+    fn idle_exit(&mut self, from_rec: bool) -> bool {
+        if self.idle_consec >= 8 && self.after_first >= 16 && self.tx.is_empty() {
+            let lf = self.rx_linkfn;
+            if self.st == L::HotExit {
+                self.enter_u0(false);
+                self.replay_pre_u0();
+                return true;
+            }
+            if lf & 1 == 1 && self.role == Role::Up {
+                self.set(L::HotActive);
+                self.reset_sent = 0;
+                self.reset_clean_seen = 0;
+                return true;
+            }
+            if from_rec && self.hot_reset_attempt && self.role == Role::Down {
+                self.set(L::HotActive);
+                self.reset_sent = 0;
+                self.reset_clean_seen = 0;
+                return true;
+            }
+            self.enter_u0(from_rec);
+            self.replay_pre_u0();
+            return true;
+        }
+        false
+    }
+
+    fn replay_pre_u0(&mut self) {
+        let evs: Vec<Ev> = self.pre_u0.drain(..).collect();
+        for e in evs {
+            self.on_u0_ev(e);
+        }
+    }
+
+    /// SKP insertion after a unit (7.4.3.1): `floor(Y/354)` SKP ordered sets, remainder carried.
+    fn skp_after_unit(&mut self, _idle: bool) {
+        if self.fault == Fault::NoSkp {
+            return;
+        }
+        let n = self.skp_y / self.cfg.skp_interval;
+        for _ in 0..n {
+            self.tx.skp();
+            self.stats.skp_tx += 1;
+        }
+        self.skp_y -= n * self.cfg.skp_interval;
+    }
+
+    fn tx_pop(&mut self) -> Item {
+        match self.tx.pop() {
+            Some(s) => {
+                if !(s.k && s.d == SKP) {
+                    self.skp_y += 1;
+                }
+                Item::Sym(s)
+            }
+            None => Item::Idle,
+        }
+    }
+
+    // ---------------- U0 ----------------
+    fn run_u0(&mut self) -> Item {
+        if self.tx.is_empty() {
+            if let Some(w) = self.want_recovery.take() {
+                self.recovery(w);
+                return Item::Idle;
+            }
+            // timers
+            if self.now - self.rx_activity > self.cfg.u0_recovery {
+                self.recovery("tU0RecoveryTimeout");
+                return Item::Idle;
+            }
+            if let Some(d) = self.pend_deadline {
+                if self.now > d {
+                    self.pend_fail += 1;
+                    self.recovery("PENDING_HP_TIMER");
+                    return Item::Idle;
+                }
+            }
+            if let Some(d) = self.cred_deadline {
+                if self.now > d {
+                    self.recovery("CREDIT_HP_TIMER");
+                    return Item::Idle;
+                }
+            }
+            if let Pm::Requested(_, d) = self.pm {
+                if self.now > d {
+                    self.recovery("PM_LC_TIMER");
+                    return Item::Idle;
+                }
+            }
+            if let Pm::Accepted(ux, d) = self.pm {
+                if self.now > d {
+                    self.enter_ux(ux);
+                    return Item::Idle;
+                }
+            }
+            self.u0_next_unit();
+        }
+        self.tx_pop()
+    }
+
+    fn u0_next_unit(&mut self) {
+        // SKP first (7.2.2.3: link commands wait for scheduled SKPs)
+        let n = if self.fault == Fault::NoSkp { 0 } else { self.skp_y / self.cfg.skp_interval };
+        if n > 0 {
+            for _ in 0..n {
+                self.tx.skp();
+                self.stats.skp_tx += 1;
+            }
+            self.skp_y -= n * self.cfg.skp_interval;
+            return;
+        }
+        if let Pm::Entering(ux) = self.pm {
+            if self.lc_q.is_empty() {
+                self.enter_ux(ux);
+                return;
+            }
+        }
+        if let Some(c) = self.lc_q.pop_front() {
+            if let Lc::Lpma = c {
+                self.push_lc(c);
+                self.pm = Pm::Entering(match self.pm {
+                    Pm::Entering(u) => u,
+                    _ => Ux::U1,
+                });
+                return;
+            }
+            self.push_lc(c);
+            if let Lc::Lau = c {
+                // nothing further is sent after LAU until LPMA
+            }
+            return;
+        }
+        let blocked = matches!(self.pm, Pm::Requested(..) | Pm::Accepted(..) | Pm::Entering(_));
+        if !blocked && self.try_send_hp() {
+            return;
+        }
+        // power management request
+        if let Some(ux) = self.pm_req {
+            if self.pm == Pm::Idle && self.pm_conditions() && self.lc_q.is_empty() {
+                self.pm_req = None;
+                self.pm = Pm::Requested(ux, self.now + self.cfg.pm_lc + 20);
+                self.push_lc(match ux {
+                    Ux::U1 => Lc::GoU1,
+                    Ux::U2 => Lc::GoU2,
+                    Ux::U3 => Lc::GoU3,
+                });
+                return;
+            }
+        }
+        if self.now - self.last_tx_unit >= self.cfg.u0l && !blocked {
+            self.stats.lup_ldn_tx += 1;
+            self.push_lc(if self.role == Role::Down { Lc::Ldn } else { Lc::Lup });
+            return;
+        }
+        self.tx.idle();
+        self.skp_after_idle();
+    }
+
+    fn skp_after_idle(&mut self) {}
+
+    fn push_lc(&mut self, c: Lc) {
+        let mut w = c.word();
+        self.n_lcw += 1;
+        if self.fault == Fault::BadCrc5Lcw(self.n_lcw) {
+            w ^= 0x8000;
+        }
+        self.tx.lc(w);
+        self.last_tx_unit = self.now;
+    }
+
+    fn try_send_hp(&mut self) -> bool {
+        if !self.got_adv {
+            return false;
+        }
+        // a slot to (re)send
+        if self.next_tx_idx >= self.txbuf.len() {
+            if self.txbuf.len() >= 4 {
+                return false;
+            }
+            let Some((pkt, dpp)) = self.tx_pending.pop_front() else { return false };
+            let mut seq = self.tx_seq;
+            self.n_hp += 1;
+            if self.fault == Fault::SeqSkip(self.n_hp) {
+                seq = (seq + 1) & 7;
+            }
+            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp, resent: false, sent_u0: false });
+            self.tx_seq = (seq + 1) & 7;
+        }
+        let i = self.next_tx_idx;
+        let need_credit = !self.txbuf[i].sent_u0;
+        if need_credit && self.remote_credit == 0 && self.fault != Fault::NoCredit(self.n_hp) {
+            return false;
+        }
+        if need_credit && self.remote_credit > 0 {
+            self.remote_credit -= 1;
+            if self.cred_deadline.is_none() {
+                self.cred_deadline = Some(self.now + self.cfg.credit_hp);
+            }
+        }
+        self.txbuf[i].sent_u0 = true;
+        self.next_tx_idx += 1;
+        let s = self.txbuf[i].clone();
+        let lcw = Lcw { seq: s.seq, hub: 0, dl: s.resent, df: false };
+        let mut b = hp_bytes(s.dw, lcw);
+        if !s.resent {
+            if self.fault == Fault::BadCrc16(self.n_hp) {
+                b[12] ^= 0xff;
+            }
+            self.n_lcw += 1;
+            if self.fault == Fault::BadCrc5Lcw(self.n_lcw) {
+                b[15] ^= 0x80;
+            }
+        }
+        self.tx.hp(&b);
+        if let Some(d) = &s.dpp {
+            self.n_dpp += 1;
+            let mut crc = crc32(d);
+            if self.fault == Fault::BadCrc32(self.n_dpp) && !s.resent {
+                crc ^= 0xdead_beef;
+            }
+            self.tx.dpp(d, crc, false);
+        }
+        self.stats.hp_tx += 1;
+        self.last_tx_unit = self.now;
+        self.last_traffic = self.now;
+        if self.pend_deadline.is_none() {
+            self.pend_deadline = Some(self.now + self.cfg.pending_hp);
+        }
+        true
+    }
+
+    // ---------------- U1 / U2 / U3 ----------------
+    fn run_ux(&mut self) -> Item {
+        let age = self.now - self.t_st;
+        let ux = self.ux_state().unwrap();
+        // own exit when the protocol layer has traffic (after U1 minimum residency)
+        if self.lf == Lf::None && !self.tx_pending.is_empty() && (ux != Ux::U1 || age >= self.cfg.u1_min_residency) {
+            self.request_exit();
+        }
+        let (min, timeout) = self.exit_params();
+        match self.lf {
+            Lf::None => {
+                // receive: LFPS longer than 300 ns (150 ticks) = exit; shorter = Ping (U1)
+                if self.lfps_rx_prev && self.lfps_rx_len >= 150 {
+                    self.lf = Lf::Resp { start: self.now, min: min.max(if ux == Ux::U1 { 600 } else { min }) };
+                    return Item::Lfps;
+                }
+                // U1: the upstream port sends Ping.LFPS, the downstream port expects it (7.5.7.1)
+                if ux == Ux::U1 {
+                    if self.role == Role::Up {
+                        if self.ping_left > 0 {
+                            self.ping_left -= 1;
+                            return Item::Lfps;
+                        }
+                        if self.now >= self.ping_next {
+                            self.ping_next = self.now + self.cfg.ping_repeat;
+                            self.ping_left = 60;
+                        }
+                    } else {
+                        if self.lfps_rx_prev && self.lfps_rx_len == 1 {
+                            self.last_ping_rx = self.now;
+                        }
+                        if self.now - self.last_ping_rx > self.cfg.u1_ping_timeout {
+                            self.set(L::RxDetectQuiet);
+                            return Item::Idle;
+                        }
+                    }
+                    if self.cfg.u2_inactivity != 0 && age >= self.cfg.u2_inactivity {
+                        self.stats.u2_entries += 1;
+                        self.set(L::U2);
+                        self.ux_entry_t = self.now;
+                    }
+                }
+                Item::Idle
+            }
+            Lf::Init { start, min } => {
+                let len = self.now - start;
+                let rx_on = self.lfps_rx_prev;
+                if len >= min && rx_on && self.lfps_rx_len >= 60 {
+                    self.stats.ux_exits += 1;
+                    self.recover_from_ux();
+                    return Item::Idle;
+                }
+                if len > timeout {
+                    self.set(L::Inactive);
+                    return Item::Idle;
+                }
+                Item::Lfps
+            }
+            Lf::Resp { start, min } => {
+                let len = self.now - start;
+                if len >= min && self.now - start >= 1 {
+                    self.stats.ux_exits += 1;
+                    self.recover_from_ux();
+                    return Item::Idle;
+                }
+                Item::Lfps
+            }
+        }
+    }
+
+    fn recover_from_ux(&mut self) {
+        self.set(L::RecActive);
+        self.tx_linkfn = 0;
+        self.reset_sent = 0;
+    }
+}

@@ -39,3 +39,5 @@ crates/rtile-carc/Cargo.toml
 crates/rtile-carc/Cargo.lock
 tools/rtile/__pycache__/
 tools/ptile/__pycache__/
+crates/usb3-pipe-carc/Cargo.toml
+crates/usb3-pipe-carc/Cargo.lock

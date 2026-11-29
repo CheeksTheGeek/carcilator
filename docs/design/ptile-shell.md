@@ -58,7 +58,7 @@ register's Interrupt Disable bit gates it as on the hardware), FLR is `flr_rcvd_
 
 * `tools/ptile/run_all.sh` (x16 and x8, composed and fast, RX readyLatency 27 and 0, TX ready jitter): `pio_smoke`, `dma_e2e`, `msix_pba`, the interrupt / reset
   programs of `crates/ptile-carc/src/programs.rs` (`ptile_intx`, `ptile_flr`, `ptile_msix_vec`, `ptile_msi_off`, multi-vector `ptile_msi` on `ptile_x8_mv`) and
-  `ptile_tag10` (10-bit tags T8 and T9, a PASID prefix on the write-back) PASS with `PTILE-CHK: PASS`; 17 fault / guard runs end with their own rule ID
+  `ptile_tag10` (10-bit tags T8 and T9, a PASID prefix on the write-back) PASS with `PTILE-CHK: PASS`; 15 fault / guard runs end with their own rule ID
   (PT-FR-12, PT-FR-07, PT-RD-01, PT-RD-02, PT-ID-03, PT-ID-02, PT-ID-01, PT-IN-01, PT-IN-02 x2, PT-IN-04, PT-FL-03, PT-ID-06, PT-FR-08) or the FLR guard.
 * **Guest run (`tools/ptile/run_guest.sh x8`, `run_guest_matrix.sh`)**: the first guest run reported `timeout ... waiting for read completion tag 0x1a`. Cause
   (found with `+PTILE_TRACE`): the application of the P-tile guide pulses `flr_completed_pf_i` once, but `ptile_ref` held it while `flr_rcvd_pf_o` was high and

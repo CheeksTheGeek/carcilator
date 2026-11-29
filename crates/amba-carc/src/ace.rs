@@ -302,6 +302,8 @@ impl Foreign for AceLiteManager {
             issue_pct: param(init, "ISSUE_PCT", 30) as u32,
             n_ops: init.plusarg("AMBA_TXNS=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(param(init, "N_OPS", 2000) as u64),
             xdata: param(init, "XDATA", 0) != 0,
+            barrier_pct: init.plusarg("ACE_BAR=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(100),
+            bar_fault: init.plusarg("ACE_BARFAULT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0),
         };
         AceLiteManager { p: Ports::resolve(init, "", Side::Mgr), m: AceLiteMgr::new(cfg, world(init)), aresetn: port_in(init, "aresetn"), done: init.output_index("done") }
     }
@@ -536,7 +538,7 @@ impl Foreign for AceMonitor {
                 io.print(&format!("AMBA-ACE {}: UNCHECKED an RTL DMA compared no read-back line (rtl_checked per DMA {rtl_checked:?})\n", self.name));
             }
             if self.mon.ck.violations.is_empty() && g.errors.is_empty() && self.stuck.is_none() && !rtl_err && !unchecked {
-                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} x_beats(w,r,cd)={:?} excl={}/{} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, self.mon.x_beats, g.excl[0], g.excl[1], {
+                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} x_beats(w,r,cd)={:?} excl={}/{} bar={} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, self.mon.x_beats, g.excl[0], g.excl[1], g.bars, {
                     let mut c: Vec<_> = self.mon.ck.counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
                     c.sort();
                     c.join(",")

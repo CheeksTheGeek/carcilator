@@ -23,6 +23,7 @@ ACE_MODEL="--topology acemodel --n-cached 3 --n-lite 2 --n-lines 8 --store-lines
 ACE_HOT="--topology acesys --n-cached 4 --n-lite 1 --n-lines 5 --store-lines 3 --n-ops 3000 --issue-pct 60 --set mgr0.SEED=99"
 ACE_X="--topology acesys --n-cached 3 --n-lite 2 --n-lines 8 --store-lines 5 --n-ops 3000 --xdata"
 ACE_XNEED='rtl_ops=[1-9][0-9]*.*rtl_checked=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*x_beats\(w,r,cd\)=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*\]'
+ACE_BARNEED='events=[1-9][0-9]*.*bar=[1-9][0-9]*'
 ACE_EXNEED='rtl_ops=[1-9][0-9]*.*rtl_checked=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*excl=[1-9][0-9]*/[1-9][0-9]*'
 CHI_NEED_DMT='dmt=[1-9][0-9]* dct=[0-9]+ dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 CHI_NEED_DCT='dmt=[0-9]+ dct=[1-9][0-9]* dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
@@ -53,6 +54,9 @@ CONFIGS=(
   "ace_excl;PASS;$ACE_EXNEED;twin:ace_rtl_dma;+ACE_EXCL=30"
   "bug_ace_excl_monitor;FAIL:VIOLATION ACE EXC-2;;twin:ace_rtl_dma;+ACE_EXCL=30 +AMBA_FAULT=6"
   "bug_ace_excl_okay;FAIL:VIOLATION ACE EXC-1;;twin:ace_rtl_dma;+ACE_EXCL=30 +AMBA_FAULT=7"
+  "ace_barrier;PASS;$ACE_BARNEED;twin:ace_model_lite;+ACE_BAR=25"
+  "bug_ace_barrier_pair;FAIL:VIOLATION ACE BAR-2;;twin:ace_model_lite;+ACE_BAR=25 +ACE_BARFAULT=1"
+  "bug_ace_barrier_id;FAIL:VIOLATION ACE BAR-3;;twin:ace_model_lite;+ACE_BAR=25 +ACE_BARFAULT=2"
   "chi_rni_rtl;PASS;$CHI_NEED;$CHI_RTL;"
   "chi_rni_rtl_2rnf;PASS;$CHI_NEED;$CHI_2;"
   "chi_xdata;PASS;$CHI_NEED;$CHI_X;"

@@ -172,8 +172,9 @@ pub struct World {
     pub errors: Vec<String>,
     pub done: Vec<bool>,
     pub ops: Vec<u64>,
-    /// Exclusive Stores that passed / failed.
+    /// Exclusive Stores that passed / failed; barrier pairs completed.
     pub excl: [u64; 2],
+    pub bars: u64,
     touched: Vec<usize>,
 }
 
@@ -194,6 +195,7 @@ impl World {
             done: vec![false; n_ports],
             ops: vec![0; n_ports],
             excl: [0; 2],
+            bars: 0,
             touched: Vec::new(),
         }))
     }
@@ -972,6 +974,10 @@ pub struct LiteCfg {
     pub n_ops: u64,
     /// Every write carries unknown bits (the low nibble of byte 16 of the line): they must read back unchanged.
     pub xdata: bool,
+    /// Percent of the cycles in which a barrier pair (read + write barrier, H D8) is issued when none is in flight; `bar_fault` 1: the write barrier uses another
+    /// domain (BAR-2), 2: the pair takes the ID of the transaction in flight (BAR-3).
+    pub barrier_pct: u32,
+    pub bar_fault: u8,
 }
 
 pub struct AceLiteMgr {
@@ -985,7 +991,20 @@ pub struct AceLiteMgr {
     exp: Vec<Line>,
     exp_x: Vec<Line>,
     next_id: u32,
+    bar: Option<LBar>,
+    bar_ctr: u32,
+    bar_fault_done: bool,
     pub errors: Vec<String>,
+}
+
+/// A barrier pair in flight: its ID and which halves were issued / answered.
+struct LBar {
+    id: u32,
+    ar_sent: bool,
+    aw_sent: bool,
+    r_done: bool,
+    b_done: bool,
+    dom_aw: u8,
 }
 
 struct LOp {
@@ -1007,7 +1026,7 @@ impl AceLiteMgr {
         let exp = (0..cfg.n_lines).map(init_line).collect();
         let rng = Rng::new(cfg.seed);
         let exp_x = vec![[0; WORDS]; cfg.n_lines];
-        AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 0, exp, exp_x, next_id: 0, errors: Vec::new() }
+        AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 0, exp, exp_x, next_id: 0, bar: None, bar_ctr: 0, bar_fault_done: false, errors: Vec::new() }
     }
 
     pub fn done(&self) -> bool {
@@ -1025,10 +1044,29 @@ impl AceLiteMgr {
             return;
         }
         let prev = self.sig.clone();
+        if let Some(b) = self.bar.as_mut() {
+            // the halves of the barrier pair (barrier requests are the ones with AxBAR[0] set) and their responses
+            if prev.arvalid && prev.arbar & 1 == 1 && s.arready {
+                b.ar_sent = true;
+            }
+            if prev.awvalid && prev.awbar & 1 == 1 && s.awready {
+                b.aw_sent = true;
+            }
+            if s.rvalid && prev.rready && s.rid == b.id && b.ar_sent && self.op.as_ref().is_none_or(|o| o.write || o.id != b.id) {
+                b.r_done = true;
+            }
+            if s.bvalid && prev.bready && s.bid == b.id && b.aw_sent && self.op.as_ref().is_none_or(|o| !o.write || o.id != b.id) {
+                b.b_done = true;
+            }
+            if b.r_done && b.b_done {
+                self.bar = None;
+                lock(&self.w).bars += 1;
+            }
+        }
         if let Some(mut op) = self.op.take() {
             match op.ph {
                 Ph::Addr => {
-                    if (!op.write && prev.arvalid && s.arready) || (op.write && prev.awvalid && s.awready) {
+                    if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write && prev.awvalid && prev.awbar & 1 == 0 && s.awready) {
                         op.ph = if op.write { Ph::WData } else { Ph::Resp };
                         op.beat = 0;
                     }
@@ -1042,7 +1080,7 @@ impl AceLiteMgr {
                     }
                 }
                 Ph::Resp if !op.write => {
-                    if s.rvalid && prev.rready {
+                    if s.rvalid && prev.rready && s.rid == op.id {
                         op.buf[op.beat * DB..(op.beat + 1) * DB].copy_from_slice(&s.rdata);
                         op.buf_x[op.beat * DB..(op.beat + 1) * DB].copy_from_slice(&s.rxd);
                         op.beat += 1;
@@ -1055,7 +1093,7 @@ impl AceLiteMgr {
                     }
                 }
                 Ph::Resp => {
-                    if s.bvalid && prev.bready {
+                    if s.bvalid && prev.bready && s.bid == op.id {
                         self.op = None;
                         self.ops_done += 1;
                         return self.fin(&prev);
@@ -1068,7 +1106,27 @@ impl AceLiteMgr {
         if self.op.is_none() && self.ops_done < self.cfg.n_ops && self.rng.pct(self.cfg.issue_pct) {
             self.issue();
         }
+        if self.bar.is_none() && self.cfg.barrier_pct > 0 && self.ops_done < self.cfg.n_ops && self.rng.pct(self.cfg.barrier_pct) {
+            self.start_barrier();
+        }
         self.fin(&prev);
+    }
+
+    /// A barrier pair: a read barrier on AR and a write barrier on AW with the same ID, domain and protection (H D8.4.1), IDs from 0x80 up (normal IDs are below).
+    fn start_barrier(&mut self) {
+        let mut id = 0x80 + (self.bar_ctr & 0x3F);
+        self.bar_ctr += 1;
+        let mut dom_aw = 2;
+        if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self.op.as_ref().is_some_and(|o| o.write) {
+            // the pair takes the ID of the write in flight (BAR-3); the read barrier is accepted while the write is outstanding
+            self.bar_fault_done = true;
+            id = self.op.as_ref().unwrap().id;
+        }
+        if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {
+            self.bar_fault_done = true;
+            dom_aw = 1;
+        }
+        self.bar = Some(LBar { id, ar_sent: false, aw_sent: false, r_done: false, b_done: false, dom_aw });
     }
 
     fn fin(&mut self, _prev: &AceM) {
@@ -1111,12 +1169,40 @@ impl AceLiteMgr {
                 _ => {}
             }
         }
+        if let Some(b) = &self.bar {
+            if !b.ar_sent && !m.arvalid {
+                m.arvalid = true;
+                m.arid = b.id;
+                m.araddr = 0;
+                m.arlen = 0;
+                m.arsize = DB.trailing_zeros() as u8;
+                m.arburst = INCR;
+                m.arcache = 0b0010;
+                m.ardomain = 2;
+                m.arsnoop = 0;
+                m.arbar = 1;
+            }
+            if !b.aw_sent && !m.awvalid {
+                m.awvalid = true;
+                m.awid = b.id;
+                m.awaddr = 0;
+                m.awlen = 0;
+                m.awsize = DB.trailing_zeros() as u8;
+                m.awburst = INCR;
+                m.awcache = 0b0010;
+                m.awdomain = b.dom_aw;
+                m.awsnoop = 0;
+                m.awbar = 1;
+            }
+            m.rready |= b.ar_sent && !b.r_done;
+            m.bready |= b.aw_sent && !b.b_done;
+        }
         self.sig = m;
     }
 
     fn issue(&mut self) {
         let id = self.next_id;
-        self.next_id = (id + 1) & 0xFF;
+        self.next_id = (id + 1) & if self.cfg.barrier_pct > 0 { 0x7F } else { 0xFF };
         let mine: Vec<usize> = (0..self.cfg.n_lines).filter(|&l| self.owns(l)).collect();
         let r = self.rng.below(100);
         let any = self.rng.below(self.cfg.n_lines as u64) as usize;
@@ -1203,6 +1289,8 @@ enum Stage {
     WbData,
     BDrive,
     WaitWack,
+    /// A barrier: answered once its turn comes (no data, no snoops).
+    Barrier,
 }
 
 #[derive(Clone, Debug)]
@@ -1359,7 +1447,8 @@ impl AceIc {
             lock(&self.w).error(c, format!("interconnect: undecodable request from port {p}: snoop {snoop:#x} domain {domain}"));
             return;
         };
-        let line = addr_line(addr);
+        let barrier = kind.is_barrier();
+        let line = if barrier { 0 } else { addr_line(addr) };
         let jid = self.next_job;
         self.next_job += 1;
         let direct = matches!(kind, Kind::WriteClean | Kind::WriteBack | Kind::WriteEvict | Kind::Evict);
@@ -1368,7 +1457,7 @@ impl AceIc {
             kind,
             line,
             id,
-            stage: if direct { Stage::WbData } else { Stage::Queued },
+            stage: if direct { Stage::WbData } else if barrier { Stage::Barrier } else { Stage::Queued },
             wake: self.cyc + self.rng.range(1, 3),
             targets: Vec::new(),
             ti: 0,
@@ -1423,7 +1512,7 @@ impl AceIc {
                 _ => {}
             }
         }
-        if !direct {
+        if !direct && !barrier {
             self.queue[line].push_back(jid);
         }
         self.jobs.insert(jid, job);
@@ -1522,6 +1611,20 @@ impl AceIc {
                     }
                 }
             }
+            Stage::Barrier => {
+                // the barrier of a port is answered in the order the port's other jobs finished: after the jobs that arrived before it (H D8.4.3)
+                let older = self.jobs.iter().any(|(jid, j)| j.port == port && *jid < id && !j.kind.is_barrier() && j.kind.is_write() == self.jobs[&id].kind.is_write());
+                if !older {
+                    let j = self.jobs.get_mut(&id).unwrap();
+                    j.wake = self.cyc + 1;
+                    if j.kind.is_write() {
+                        j.stage = Stage::BDrive;
+                    } else {
+                        j.n_beats = 1;
+                        j.stage = Stage::RBeat { beat: 0 };
+                    }
+                }
+            }
             Stage::Respond => self.respond(id),
             Stage::RBeat { beat } => {
                 if prev[port].rvalid && m[port].rready {
@@ -1574,7 +1677,7 @@ impl AceIc {
                     if matches!(kind, Kind::WriteBack | Kind::WriteEvict | Kind::Evict) {
                         self.sf[line] &= !bit(port);
                     }
-                    if ace && matches!(kind, Kind::WriteBack | Kind::WriteClean | Kind::WriteEvict | Kind::Evict) {
+                    if ace && matches!(kind, Kind::WriteBack | Kind::WriteClean | Kind::WriteEvict | Kind::Evict | Kind::WriteBarrier) {
                         self.jobs.get_mut(&id).unwrap().stage = Stage::WaitWack;
                     } else {
                         self.finish(id);
@@ -1813,7 +1916,7 @@ impl AceIc {
             s[p].arready = self.rd_job[p].is_none();
             s[p].awready = self.wr_job[p].is_none();
             if let Some(j) = self.wr_job[p].and_then(|id| self.jobs.get(&id)) {
-                s[p].wready = j.kind != Kind::Evict && j.wgot < BEATS;
+                s[p].wready = j.kind != Kind::Evict && !j.kind.is_barrier() && j.wgot < BEATS;
             }
         }
         for (jid, j) in self.jobs.iter() {
@@ -1989,7 +2092,7 @@ impl AceBench {
             .map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 + i as u64, issue_pct, n_ops, fault: if mgr_fault && i == 0 { fault } else { None }, fault_at: 2000, excl_pct: 0 }, w.clone()))
             .collect();
         let lites = (0..n_lite)
-            .map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lines, own_stride: n_lite, own_off: i, seed: seed * 77 + i as u64, issue_pct, n_ops, xdata: false }, w.clone()))
+            .map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lines, own_stride: n_lite, own_off: i, seed: seed * 77 + i as u64, issue_pct, n_ops, xdata: false, barrier_pct: 0, bar_fault: 0 }, w.clone()))
             .collect();
         let ic = AceIc::new(IcCfg { classes: classes.clone(), n_lines, seed: seed * 13 + 5, fault: if mgr_fault { None } else { fault }, fault_at: 2000 }, w.clone());
         let mon = AceMon::new(classes, w.clone());
@@ -2029,6 +2132,15 @@ impl AceBench {
     pub fn with_xdata(mut self) -> Self {
         for l in &mut self.lites {
             l.cfg.xdata = true;
+        }
+        self
+    }
+
+    /// Every ACE-Lite manager issues barrier pairs (`pct` percent of the cycles in which none is in flight); `fault` as in [`LiteCfg::bar_fault`].
+    pub fn with_barriers(mut self, pct: u32, fault: u8) -> Self {
+        for l in &mut self.lites {
+            l.cfg.barrier_pct = pct;
+            l.cfg.bar_fault = fault;
         }
         self
     }

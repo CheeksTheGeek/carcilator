@@ -134,6 +134,40 @@ fn lost_unknown_bits_are_caught_by_the_data_scoreboard() {
     assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("X-MASK MISMATCH")), "{}", report(&bad));
 }
 
+fn bar_bench(seed: u64, bar_fault: u8, ops: u64) -> AceBench {
+    let mut b = AceBench::new(2, 2, 8, 5, seed, ops, 40, None).with_barriers(25, bar_fault);
+    b.run(ops * 400 + 50_000);
+    b
+}
+
+/// Barrier pairs (H D8): the ACE-Lite managers issue a read barrier on AR and a write barrier on AW with one ID, the interconnect answers each without data or
+/// snoops once the earlier transactions of the port are done; BAR-1 .. BAR-3 and RSP-3 / ACK rules stay clean.
+#[test]
+fn barrier_pairs_are_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..8u64 {
+        let b = bar_bench(seed, 0, 3000);
+        assert!(b.all_done(), "seed {seed}: {}", report(&b));
+        assert_eq!(b.mon.violations(), 0, "seed {seed}: {}", report(&b));
+        n += b.w.lock().unwrap().bars;
+    }
+    assert!(n > 100, "too few barrier pairs: {n}");
+}
+
+#[test]
+fn barrier_pair_with_two_domains_is_caught_by_bar2() {
+    let (bad, good) = (bar_bench(2, 1, 3000), bar_bench(2, 0, 3000));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.mon.ck.fired(Rule::PairFields), "{}", report(&bad));
+}
+
+#[test]
+fn barrier_id_of_a_transaction_in_flight_is_caught_by_bar3() {
+    let (bad, good) = (bar_bench(3, 2, 3000), bar_bench(3, 0, 3000));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.mon.ck.fired(Rule::IdReuse), "{}", report(&bad));
+}
+
 fn xl_bench(seed: u64, fault: Option<PinFault>, ops: u64, reverse: bool) -> AceBench {
     let mut b = AceBench::new(3, 2, 8, 5, seed, ops, 40, fault).with_excl(30);
     b.reverse = reverse;

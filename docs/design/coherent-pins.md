@@ -33,6 +33,10 @@ AceManager x N  (cache, AR/AW/W/R/B, AC/CR/CD, RACK/WACK)      ace_lite_dma (RTL
   that passes (EXOKAY, others invalidated) or fails (OKAY, nothing propagated: the sequence restarts); the monitor is reset by a snoop to Invalid, an eviction, or an OKAY. The interconnect
   keeps the minimum PoS exclusive monitor of H D9.3.1 (registered per port at receipt of an Exclusive Load / Store; a pass resets every other registration). Rules EXC-1, EXC-2 (the checker
   keeps the same monitor from the bus); faults 6 (no registration), 7 (EXOKAY without ARLOCK). CLEAN line: `excl=pass/fail`.
+* Barriers (`+ACE_BAR=n`, the `acemodel` topology: the Rust ACE-Lite twin): the manager issues a barrier pair (read barrier on AR, write barrier on AW, IDs from 0x80, same ID / domain /
+  protection, `ARBAR` / `AWBAR` bit 0, address 0, one beat, `ARCACHE` 0b0010) on n percent of the cycles in which none is in flight, also while one of its own transactions is outstanding; the
+  interconnect answers each barrier (one `R` beat without data, one `B`) when no earlier job of the same port and channel is left, with `RACK` / `WACK` for ACE ports (H D8.4.3). BAR-1 .. BAR-3
+  and the response-shape rules check the pairs at the pins (`+ACE_BARFAULT=1` a pair with two domains: BAR-2; `2` a pair that takes the ID of the write in flight: BAR-3). CLEAN line: `bar=`.
 * Faults (`+AMBA_FAULT=n`, armed at cycle 2000): 1 stale data (interconnect answers from memory over dirty snoop data) caught by the data
   scoreboard, 2 illegal state (manager installs UniqueClean after a shared ReadShared) ST-6, 3 missing snoop single-writer scoreboard / ST-10,
   4 missing RACK ACK-4 at the end-of-run check, 5 lost unknown bits (the interconnect hands a line with unknown bits back as known: the `X-MASK MISMATCH`

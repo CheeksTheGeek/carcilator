@@ -251,6 +251,13 @@ their serialized 12 bytes so a resend is byte-identical except DL / CRC-5.
 than once per 128 TSEQ). The Gen 2 link checker (`CheckCfg::gen2()`) shares the Gen 1 upper half: the same IDs apply with 4-bit sequence numbers, per-class (Type 1 / Type 2) credits and
 tick = 825 ps; negatives of the Gen 2 forms are in `tests/negatives2.rs`, the Gen 2 stream writer in `tests/gen2neg/mod.rs`.
 
+### 7.2 Power management additions (`U3-P8`, `U3-P9`, `U3-X8`)
+`P8` only a downstream port requests U3 and an upstream port never answers LGO_U3 with LXU (7.2.4.2.4), `P9` U1 exit no earlier than U1_MIN_RESIDENCY_TIMER (3 us) after the LPMA (7.2.4.2.7),
+`X8` device notification types 1..5, FUNCTION_WAKE only after SET_FEATURE(FUNCTION_SUSPEND) with function remote wake enabled (wIndex bit 9; DEVICE_REMOTE_WAKEUP is ignored by Enhanced SuperSpeed
+devices, 9.2.5.4). Device-initiated U1 / U2 entry (the device sends LGO_Ux; concurrent requests resolved as in 7.2.4.2.5), device-initiated exit (an ERDY after a flow-controlled IN wakes the link) and
+U3 suspend with remote wakeup (device LFPS wakeup >= 80 us, FUNCTION_WAKE notification after U0) run in the Rust models (`Device::auto_ux`, `echo_delay`, `remote_wake`; host jobs `WaitLink`,
+`WaitU0`, `WaitNotification`, `BulkInUx`; `tests/pm.rs`, Gen 1x1 and Gen 2x1) and in the RTL / Carcilator `dpm` configuration (`crates/usb3-pipe-carc/README.md`).
+
 ## 8. "Defined here" choices
 1. One symbol per tick (PCLK 500 MHz class, 8-bit PIPE, `Rate` 0): not a data-width generic like `pcie-pipe`; the symbol time is 2000 ps.
 2. The line carries the LFPS **burst envelope** (on/off per tick); `tPeriod`, amplitude, duty cycle and common mode are not modelled. A receiver detect is an instantaneous
@@ -276,7 +283,7 @@ tick = 825 ps; negatives of the Gen 2 forms are in `tests/negatives2.rs`, the Ge
 
 ## 9. Not modelled / gaps
 Gen 1x2 / Gen 2x2 lane bonding (lane-to-lane skew, striping), Gen 2 PHY / PIPE block mode and RTL, LFPSPlus, PortMatch, PortConfig, SCD / LBPM signalling, Gen 2 scrambling disable, Compliance Mode, Loopback (and BERT), Warm Reset detection delay, hubs (route string, deferred, DL propagation), isochronous and stream protocols, PTM / LDM, LTM,
-device notifications other than FUNCTION_WAKE encoding, USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
+device notifications other than FUNCTION_WAKE (LTM, BUS_INTERVAL_ADJUSTMENT, HOST_ROLE_REQUEST, SUBLINK_SPEED are only validated, no behaviour), USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
 configuration lane. The Gen 2 scrambler has no specification known-answer sequence (2.2).
 
 ## 10. Where the models and gates are

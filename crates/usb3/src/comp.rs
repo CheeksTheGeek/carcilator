@@ -53,7 +53,7 @@ impl Cp0 {
         self.scr = Scr1::default();
     }
     /// The next symbol of CP0.
-    pub fn next(&mut self) -> u8 {
+    pub fn next_sym(&mut self) -> u8 {
         self.scr.step(0, false, true)
     }
 }

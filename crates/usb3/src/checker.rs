@@ -834,7 +834,7 @@ impl Checker {
                 self.comp.cp0.restart();
                 self.comp.cp0_locked = true;
             }
-            cur_ok = dec.is_some_and(|(d, _)| d == self.comp.cp0.next());
+            cur_ok = dec.is_some_and(|(d, _)| d == self.comp.cp0.next_sym());
         }
         if cur_ok {
             self.comp.seen |= 1 << idx;

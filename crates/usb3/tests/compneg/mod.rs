@@ -67,7 +67,7 @@ impl Gen {
             0 => {
                 self.cp0.restart();
                 for _ in 0..n {
-                    let d = self.cp0.next();
+                    let d = self.cp0.next_sym();
                     self.sym(d, false);
                 }
             }

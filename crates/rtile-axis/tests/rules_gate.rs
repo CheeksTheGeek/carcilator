@@ -215,6 +215,21 @@ fn doc_ids() -> BTreeSet<String> {
     t.lines().filter_map(|l| l.strip_prefix("| ").and_then(|r| r.split(' ').next()).filter(|id| id.starts_with("RT-")).map(String::from)).collect()
 }
 
+/// RT-FR-10, second half: a segment skipped inside a TLP (slot 0 in segment 0, slot 1 in segment 2).
+#[test]
+fn a_skipped_segment_inside_a_tlp_is_a_gap() {
+    let (mut s, cfg) = baseline();
+    let sl = tlp_slots(&mwr(0x5000, 16));
+    s[150].tx.0[0] = {
+        let mut a = sl[0].clone();
+        a.eop = false;
+        a
+    };
+    s[150].tx.0[2] = sl[1].clone();
+    let c = run(&s, cfg);
+    assert!(fired(&c, "RT-FR-10"), "{:?}", c.violations());
+}
+
 #[test]
 fn baseline_is_clean() {
     let (s, cfg) = baseline();

@@ -475,7 +475,12 @@ module ptile_ref #(
           else if (r_irq_ctrl[0]) begin
             if (!msix_en || r_irq_ctrl[15:8] >= MSIX_NV) st_msifail <= 1'b1;
             else pba_bits[r_irq_ctrl[15:8]] <= 1'b1;
-          end else begin irq_go <= 1'b1; irq_vec <= r_irq_ctrl[23:16]; end
+          end else begin
+            // the refusal is decided here, with DONE (a host that reads STATUS right after DONE must see MSI_FAIL too)
+            irq_vec <= r_irq_ctrl[23:16];
+            if ((!msi_en && FAULT != 15) || ({8'h0, r_irq_ctrl[23:16]} > {1'b0, msi_vmask[14:0]} && FAULT != 13)) st_msifail <= 1'b1;   // FAULT 15: an MSI while MSI is disabled; FAULT 13: a vector beyond the enabled ones
+            else irq_go <= 1'b1;
+          end
           d_state <= D_IDLE;
         end
         default: d_state <= D_IDLE;
@@ -483,8 +488,7 @@ module ptile_ref #(
 
       // ---- MSI write (vector 0), built from the configuration output; it goes behind everything the DMA queued
       if (irq_go && !pushed && o_room) begin
-        if ((!msi_en && FAULT != 15) || ({8'h0, irq_vec} > {1'b0, msi_vmask[14:0]} && FAULT != 13)) st_msifail <= 1'b1;   // FAULT 15: an MSI while MSI is disabled; FAULT 13: a vector beyond the enabled ones
-        else begin
+        begin
           h = 128'h0;
           h[127:96] = dw0((|msi_hi) ? 3'b011 : 3'b010, 5'b00000, 10'd1);
           h[95:64]  = {16'h0, 8'h0, 4'h0, 4'hf};

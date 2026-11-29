@@ -35,3 +35,7 @@ tools/qdma/__pycache__/
 crates/ptile-carc/Cargo.toml
 crates/ptile-carc/Cargo.lock
 tools/ptile/__pycache__/
+crates/rtile-carc/Cargo.toml
+crates/rtile-carc/Cargo.lock
+tools/rtile/__pycache__/
+tools/ptile/__pycache__/

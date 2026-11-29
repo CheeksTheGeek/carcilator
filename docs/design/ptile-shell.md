@@ -20,7 +20,7 @@ transaction core (endpoint engine + root complex + the existing host programs), 
 
 ## Decisions
 
-**PS1. The seam.** The shell does not reimplement the link, the root complex or the host programs: `PtileCore` wraps `pcie4_carc::Core`
+**PS1. The seam.** The shell does not reimplement the link, the root complex or the host programs: `PtileCore` wraps `pcie4_carc::Core` through `ptile_carc::bridge::Bridge`
 (as `xdma-carc` does) and converts between the P-tile's Avalon-ST interface and the PG213 CQ/CC/RQ/RC streams of an inner core configured
 Dword-aligned, no straddle, client tags (so the application owns tags, as on the P-tile). pcie4-carc received three additive accessors
 only (`Core::tx_fc`, `Core::cfg_word`, `Core::cpl_id`, plus the `EpMail::tx_fc` counters they read): single-function behaviour is unchanged.
@@ -56,14 +56,23 @@ register's Interrupt Disable bit gates it as on the hardware), FLR is `flr_rcvd_
 
 ## Status and known gaps (2026-11-29)
 
-* `tools/ptile/run_all.sh` (x16 and x8, composed and fast, RX readyLatency 27 and 0, TX ready jitter): 26 runs of `pio_smoke`, `dma_e2e`, `msix_pba`
-  PASS with `PTILE-CHK: PASS`; 8 fault / guard runs end with their own rule (PT-FR-12 X on tx_st_valid_i, PT-FR-07, PT-RD-01, PT-RD-02, PT-ID-03,
-  PT-ID-02, PT-ID-01) or the FLR guard. `irq_check` (a 4-vector Xilinx-layout program) and `intx_disable` are not run: not adapted to the reference.
-* **Guest run not achieved**: `tools/ptile/run_guest.sh x8` (QEMU vfio-user guest with `tools/guest/carc_ref_drv.c`) enumerated the device in the
-  simulation but QEMU's first configuration read timed out; the simulation reported `timeout ... waiting for read completion tag 0x1a` with 1
-  TLP from the application. Not debugged (the host-initiated read that got no completion is the first thing to look at: `rtl/ptile_ref` read
-  completions for unusual request shapes, or the vfio bridge's request mix).
-* The R-tile has documents only. 2x8 / 4x4 multi-port, SR-IOV, 10-bit tags, prefixes, RX flow control interface, CII, hot plug, PRS, hard-IP reconfiguration
-  are not modelled. The LTSSM output is coarse. Link-up is reported 128 cycles after the inner link (an `[I]` choice).
-* The `rtl/pcie4_ref_ep` MSI-X / INTx / FLR behaviours were rebuilt, not shared; `ptile_ref` waits 48 cycles (a tl_cfg sweep and a half) before it looks
-  at the MSI/MSI-X enable and mask bits, because `tl_cfg` is time-multiplexed.
+* `tools/ptile/run_all.sh` (x16 and x8, composed and fast, RX readyLatency 27 and 0, TX ready jitter): `pio_smoke`, `dma_e2e`, `msix_pba`, the interrupt / reset
+  programs of `crates/ptile-carc/src/programs.rs` (`ptile_intx`, `ptile_flr`, `ptile_msix_vec`, `ptile_msi_off`, multi-vector `ptile_msi` on `ptile_x8_mv`) and
+  `ptile_tag10` (10-bit tags T8 and T9, a PASID prefix on the write-back) PASS with `PTILE-CHK: PASS`; 17 fault / guard runs end with their own rule ID
+  (PT-FR-12, PT-FR-07, PT-RD-01, PT-RD-02, PT-ID-03, PT-ID-02, PT-ID-01, PT-IN-01, PT-IN-02 x2, PT-IN-04, PT-FL-03, PT-ID-06, PT-FR-08) or the FLR guard.
+* **Guest run (`tools/ptile/run_guest.sh x8`, `run_guest_matrix.sh`)**: the first guest run reported `timeout ... waiting for read completion tag 0x1a`. Cause
+  (found with `+PTILE_TRACE`): the application of the P-tile guide pulses `flr_completed_pf_i` once, but `ptile_ref` held it while `flr_rcvd_pf_o` was high and
+  the shell re-armed the inner core's FLR completion on every cycle of that hold, so `flr_rcvd_pf_o` never fell; QEMU's device reset (an FLR) was followed by
+  the restore of the MSI-X table and a read, and the reference dropped every request that arrived while `flr_rcvd_pf_o` was high (`q_rp <= q_wp`). Fixed on both
+  sides: the shell counts the first completion pulse of an FLR only and drops `flr_rcvd_pf_o` when the inner core has finished (rules PT-FL-03 one-cycle
+  pulse, PT-FL-04 the output falls); the reference acts on the rising edge, flushes its queued TX TLPs and resets every register. The DSN
+  capability (guide Tbl 99: `dsn_enabled`, `dsn_dw1`, `dsn_dw2`) is a static configuration. All nine modes of `tools/guest/run_rtl_drv_matrix.sh`
+  (default, hold-link, qemu-late, msix, intx, flr, ext, big, combined) pass on x8 with the checker clean.
+* 10-bit tags (guide 4.4.8): the bridge strips T9/T8 of a request (the inner tag is 8 bits; the guide forbids sharing the low 8 bits of 8- and 10-bit tags, so
+  the low byte identifies the request) and restores them on its completions; `p0_10bits_tag_req_en_o[0]` follows Device Control 2 bit 12. Prefixes: accepted and
+  counted, dropped (the inner link carries none). Rules PT-ID-05 (completion carries T9/T8), PT-ID-06 (T9/T8 only while the port is high).
+* 2x8 / 4x4 multi-port, SR-IOV, the RX flow control interface, CII, hot plug, PRS, hard-IP reconfiguration are not modelled. The LTSSM output is coarse. Link-up is
+  reported 128 cycles after the inner link (an `[I]` choice).
+* `ptile_ref` waits 48 cycles (a tl_cfg sweep and a half) before it looks at the MSI/MSI-X enable and mask bits, because `tl_cfg` is time-multiplexed; its
+  MSI vector is `IRQ_CTRL[23:16]`.
+* The R-tile shell is in `rtile-shell.md`; the inner half is shared (`ptile_carc::bridge`).

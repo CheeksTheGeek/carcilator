@@ -23,7 +23,7 @@ pub const RULES: &[(&str, &str)] = &[
 ];
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["RT-FR-03", "RT-CR-03", "RT-CR-04", "RT-CR-08", "RT-RD-02", "RT-FL-02", "RT-FL-03", "RT-FL-04", "RT-ID-04"];
+pub const INFERRED: &[&str] = &["RT-FR-03", "RT-FR-10", "RT-CR-03", "RT-CR-04", "RT-CR-08", "RT-RD-02", "RT-FL-02", "RT-FL-03", "RT-FL-04", "RT-ID-04"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -152,6 +152,7 @@ pub struct Checker {
     pub tx_done: Vec<Tlp>,
     pub rx_done: Vec<Tlp>,
     tx_low: u64,
+    tx_high: u64,
     rx_ready_seen: bool,
     // credits
     rx_ack_prev: [bool; 6],
@@ -201,6 +202,7 @@ impl Checker {
             tx_done: Vec::new(),
             rx_done: Vec::new(),
             tx_low: 0,
+            tx_high: 0,
             rx_ready_seen: false,
             rx_ack_prev: [false; 6],
             rx_init_prev: [false; 6],
@@ -253,9 +255,9 @@ impl Checker {
         if s.x_tx_ctl {
             self.v("RT-FR-08", "X/Z on a valid/sop/eop or (with sop) header bit of the TX interface".into());
         }
+        self.ready(s);
         self.direction(s, false);
         self.direction(s, true);
-        self.ready(s);
         self.rx_credits(s);
         self.tx_credits(s);
         self.irq(s);
@@ -316,6 +318,8 @@ impl Checker {
                 continue;
             } else if rx && k != st.next_seg {
                 self.v("RT-RX-01", format!("rx_st{k} carries the next slot of the TLP in progress; segment {} was expected (process in segment order)", st.next_seg));
+            } else if !rx && k != st.next_seg {
+                self.v("RT-FR-10", format!("tx_st{k} carries the next slot of the TLP in progress; segment {} was expected (a segment was skipped inside the TLP)", st.next_seg));
             }
             let Some(t) = st.open.as_mut() else { continue };
             let hd = has_data(t.hdr[0]);
@@ -359,7 +363,7 @@ impl Checker {
             self.v("RT-FR-09", format!("{sops} sop in one RX cycle (at most three, Tbl 57)"));
         }
         // RT-FR-10: no idle cycle inside a TX TLP while the IP is ready
-        if !rx && started_open && !cyc.any_valid() && s.tx_ready {
+        if !rx && started_open && !cyc.any_valid() && self.tx_high >= 3 {
             self.v("RT-FR-10", "tx: no valid segment between sop and eop in a cycle with tx_st_ready_o high".into());
         }
         *(if rx { &mut self.rx } else { &mut self.tx }) = st;
@@ -467,8 +471,10 @@ impl Checker {
         // RT-RD-01: valid drops within 16 cycles of ready falling
         if s.tx_ready {
             self.tx_low = 0;
+            self.tx_high += 1;
         } else {
             self.tx_low += 1;
+            self.tx_high = 0;
         }
         if s.tx.any_valid() && self.tx_low > 16 {
             self.v("RT-RD-01", format!("a TX segment valid {} cycles after tx_st_ready_o fell (at most 16)", self.tx_low));
@@ -604,13 +610,14 @@ impl Checker {
                 self.v("RT-FL-02", format!("flr_rcvd_pf_o[{f}] high for more than {} cycles: it is a pulse", self.cfg.flr_pulse_max));
             }
             if done {
-                if !was_done(self.flr_done_since[i]) {
+                let first = !was_done(self.flr_done_since[i]);
+                if first {
                     self.flr_done_since[i] = self.cycle;
                 }
                 if self.cycle - self.flr_done_since[i] >= self.cfg.flr_done_max {
                     self.v("RT-FL-03", format!("flr_completed_pf_i[{f}] high for more than {} cycles: a one-cycle pulse", self.cfg.flr_done_max));
                 }
-                if !self.flr_open[i] {
+                if first && !self.flr_open[i] {
                     self.v("RT-FL-04", format!("flr_completed_pf_i[{f}] without a pending FLR"));
                 }
                 self.flr_open[i] = false;

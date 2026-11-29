@@ -40,6 +40,7 @@ CONFIGS=(
   "ic_shared_prio;PASS;WB-IC-MON.*CLEAN.*locked_cycles=[1-9][0-9]*;--topology ic_shared --no-rr --slice 1 --set mst0.SEED=9;"
   "ic_xbar;PASS;WB-IC-MON.*CLEAN.*parallel_cycles=[1-9][0-9]*;--topology ic_xbar --slice 1;"
   "ic_shared_rtl;PASS;WB-IC-MON.*CLEAN.*locked_cycles=[1-9][0-9]* handovers=[1-9][0-9]*;--topology ic_shared_rtl --slice 1;"
+  "bug_ic_lock_no_cyc;FAIL:WB-IC-MON.*VIOLATION WB LCK-1;;twin:ic_shared;+WB_FAULT=5"
   "bug_ic_steal_lock;FAIL:WB-IC-MON.*VIOLATION WB ARB-1;;twin:ic_shared;+IC_FAULT=1"
   "bug_ic_term_to_waiter;FAIL:WB-IC-MON.*VIOLATION WB ARB-2;;twin:ic_shared;+IC_FAULT=2"
   "bug_ic_route;FAIL:WB-IC-MON.*VIOLATION WB ARB-3;;twin:ic_xbar;+IC_FAULT=3"

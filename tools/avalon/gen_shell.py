@@ -273,11 +273,11 @@ def gen_cr(a, hdr):
         T.append(f'  avcr_buf #(.SYMBOLS({a.symbols}), .MAX_CREDIT({a.max_credit}), .CB({a.max_credit.bit_length()}), .EMPTY_W({eb}), .BUG({a.bug})) u_dut (.clk(clk), .reset_n(reset_n), '
                  '.in_valid(u_valid), .in_data(u_data), '
                  + ('.in_sop(u_sop), .in_eop(u_eop), ' if a.packets else ".in_sop(1'b0), .in_eop(1'b0), ")
-                 + (f'.in_empty(u_empty), ' if a.empty_bits else f".in_empty({eb}'d0), ")
+                 + (f'.in_empty(u_empty), ' if (a.packets and a.empty_bits) else f".in_empty({eb}'d0), ")
                  + '.in_return_credit(u_return_credit), .out_update(u_update), .out_credit(u_credit), '
                  + '.out_valid(d_valid), .out_data(d_data), '
                  + ('.out_sop(d_sop), .out_eop(d_eop), ' if a.packets else '.out_sop(), .out_eop(), ')
-                 + ('.out_empty(d_empty), ' if a.empty_bits else '.out_empty(), ')
+                 + ('.out_empty(d_empty), ' if (a.packets and a.empty_bits) else '.out_empty(), ')
                  + '.out_ready(d_ready));')
         T += ['  avst_snk u_snk (.clk(clk), .reset_n(reset_n),\n' + conn(dn, prefix='d_') + ',\n    .done(snk_done), .fail(snk_fail));',
               '  avcr_mon u_mon_u (.clk(clk), .reset_n(reset_n),\n' + conn(up, prefix='u_') + ',\n    .flush(flush), .violations(viol_u));',

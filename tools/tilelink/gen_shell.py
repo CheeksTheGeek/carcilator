@@ -120,11 +120,11 @@ def gen_uncached(a, hdr):
     T = tb_head() + [wires(ports), '  wire mst_done, mst_fail;', '  wire [31:0] viol;',
                      '  tl_mst u_mst (.clock(clock), .reset(reset),\n' + conn(ports) + ',\n    .done(mst_done), .fail(mst_fail));']
     if a.topology.endswith('mem'):
-        T.append(f'  tl_mem #(.DATA_W({8 * a.data_bytes}), .ADDR_W({a.addr_bits}), .MEM_AW({a.mem_aw}), .SRC_W({a.source_bits}), .SIZE_W(3), .UH({level}), .WAIT_MAX({a.wait_max}), .BUG({a.bug})) u_dut ('
+        T.append(f'  {"tl_mem_q" if a.queue else "tl_mem"} #(.DATA_W({8 * a.data_bytes}), .ADDR_W({a.addr_bits}), .MEM_AW({a.mem_aw}), .SRC_W({a.source_bits}), .SIZE_W(3), .UH({level}), .WAIT_MAX({a.wait_max}), .BUG({a.bug})' + (f', .QDEPTH({a.queue})' if a.queue else '') + ') u_dut ('
                  '.clock(clock), .reset(reset), .a_valid(a_valid), .a_ready(a_ready), .a_opcode(a_opcode), .a_param(a_param), .a_size(a_size), .a_source(a_source), .a_address(a_address), '
                  '.a_mask(a_mask), .a_data(a_data), .a_corrupt(a_corrupt), .d_valid(d_valid), .d_ready(d_ready), .d_opcode(d_opcode), .d_param(d_param), .d_size(d_size), '
                  '.d_source(d_source), .d_denied(d_denied), .d_data(d_data), .d_corrupt(d_corrupt));')
-        what = f'RTL tl_mem (BUG={a.bug}, wait<={a.wait_max})'
+        what = f'RTL {"tl_mem_q (request queue " + str(a.queue) + " beats)" if a.queue else "tl_mem"} (BUG={a.bug}, wait<={a.wait_max})'
     else:
         T.append('  tl_slv u_dut (.clock(clock), .reset(reset),\n' + conn(ports) + ');')
         what = 'Slave model'
@@ -204,6 +204,7 @@ def main():
     ap.add_argument('--deny-hi', type=int, default=0)
     ap.add_argument('--corrupt-lo', type=int, default=0)
     ap.add_argument('--corrupt-hi', type=int, default=0)
+    ap.add_argument('--queue', type=int, default=0, help='RTL slave: tl_mem_q with an N-beat request FIFO (several requests outstanding)')
     ap.add_argument('--wait-max', type=int, default=3, help='RTL slave: 0..N wait cycles before a response')
     ap.add_argument('--mem-aw', type=int, default=10)
     ap.add_argument('--n-cached', type=int, default=3, help='coherent topologies: caching client models')

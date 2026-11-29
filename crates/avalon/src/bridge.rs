@@ -196,7 +196,7 @@ impl AvmToAxi {
                     self.axi.rready = false;
                     self.transfers += 1;
                     self.st = A2X::Idle;
-                } else if a.r.last {
+                } else if a.r.last && !self.chunks.is_empty() {
                     self.start_read_chunk();
                 }
             }

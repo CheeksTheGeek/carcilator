@@ -13,8 +13,10 @@
 // LINEWRAP = 1 (linewrapBursts, AV 3.5.5.3): a burst of n words (a power of two) wraps inside its n-word aligned line: the beat after the last word of the
 // line is the first word of the line, so the requested word comes first. Write bursts are `burstcount` consecutive write beats; the Agent takes address and burstcount from the first beat. No writeresponsevalid / response.
 //
-// BUG: 4 LINEWRAP is ignored (the burst increments past the line: read-back scoreboard), 1 every read burst returns one beat too many (RD-1: more responses than reads), 2 the allowance is one command too generous: `waitrequest` stays LOW one entry
-// too long and the FIFO overflows its oldest command away (scoreboard), 3 fixed latency: data arrives one cycle late (scoreboard / checker count).
+// BUG: 4 LINEWRAP is ignored (the burst increments past the line: read-back scoreboard), 1 every read burst is followed by one more readdatavalid (the extra
+// response lands on the next outstanding read, RD-2 ReadTooEarly, and the Host reports a response with no read outstanding), 2 a command accepted during a
+// `waitrequest` run (the allowance path) loses its byteenable: every lane is written (read-back scoreboard), 3 fixed latency: data arrives one cycle late
+// (scoreboard).
 module avm_pipe #(
   parameter int DATA_W    = 32,
   parameter int ADDR_W    = 16,
@@ -77,7 +79,7 @@ module avm_pipe #(
       logic [BURST_W-1:0]  f_bc   [0:D-1];
       logic                f_rd   [0:D-1];
       int                  wp, rp, count, cmdrun;
-      wire                 accept = cmd && (!waitrequest || (ALLOWANCE > 0 && cmdrun < ALLOWANCE + (BUG == 2 ? 1 : 0)));
+      wire                 accept = cmd && (!waitrequest || (ALLOWANCE > 0 && cmdrun < ALLOWANCE));
 
       // ---- pop side
       logic                rd_busy;
@@ -113,7 +115,7 @@ module avm_pipe #(
           cmdrun <= waitrequest ? (cmd ? cmdrun + 1 : cmdrun) : 0;
           waitrequest <= free_wait || rnd_wait;
           if (accept) begin
-            f_addr[wp] <= address; f_data[wp] <= writedata; f_be[wp] <= byteenable; f_bc[wp] <= burstcount; f_rd[wp] <= read;
+            f_addr[wp] <= address; f_data[wp] <= writedata; f_be[wp] <= (BUG == 2 && waitrequest) ? {NB{1'b1}} : byteenable; f_bc[wp] <= burstcount; f_rd[wp] <= read;
             wp <= (wp + 1) % D;
           end
           count <= int'(count_next);

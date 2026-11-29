@@ -6,8 +6,8 @@
 //     the whole MAX_CREDIT is handed out. `out_update` / `out_credit` are registered.
 //   * Downstream (ST source): the head of the FIFO is moved into an output register, `out_valid` is held until `out_ready` (readyLatency 0), and the credit of
 //     an entry is released when it enters the output register.
-// BUG: 1 MAX_CREDIT + 1 credits are handed out after reset (CR-2: more credit outstanding than maxCredit), 2 `in_return_credit` is ignored: the credit a Source
-// gives back is never handed out again (it leaks; with returns the Source starves: CSYS-1).
+// BUG: 1 MAX_CREDIT + 1 credits are handed out after reset (CR-2: more credit outstanding than maxCredit), 2 the credit of an end-of-packet beat is never handed
+// back (it leaks: after MAX_CREDIT packets the Source holds none and starves: CSYS-1).
 module avcr_buf #(
   parameter int SYMBOLS    = 4,
   parameter int MAX_CREDIT = 8,
@@ -40,7 +40,8 @@ module avcr_buf #(
   wire head_v   = (count > 0);
   wire load_out = head_v && (!out_valid || out_ready);       // FIFO head moves into the output register
   wire [W-1:0] head = fifo[rp];
-  wire [31:0] freed = (load_out ? 1 : 0) + ((in_return_credit && BUG != 2) ? 1 : 0);
+  wire        head_eop = head[8*SYMBOLS + 1];
+  wire [31:0] freed = ((load_out && !(BUG == 2 && head_eop)) ? 1 : 0) + (in_return_credit ? 1 : 0);
   wire [31:0] pend_n = pending + freed;
 
   always_ff @(posedge clk) begin

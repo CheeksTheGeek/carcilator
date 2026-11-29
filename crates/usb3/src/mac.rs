@@ -324,6 +324,10 @@ pub struct Stats {
     pub skp_tx: u32,
     pub sync_tx: u32,
     pub sds_tx: u32,
+    /// LGO_Ux link commands this port sent (low power entries it initiated).
+    pub lgo_tx: u32,
+    /// LFPS exit / wakeup handshakes this port initiated.
+    pub exits_initiated: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -630,7 +634,16 @@ impl Mac {
 
     /// Ask for a low-power link state; done when the entry conditions hold (7.2.4.2.2).
     pub fn request_ux(&mut self, u: Ux) {
+        // only a downstream port can initiate U3 entry (7.2.4.2.4)
+        if u == Ux::U3 && self.role == Role::Up {
+            return;
+        }
         self.pm_req = Some(u);
+    }
+
+    /// Ticks since this port entered its present link state.
+    pub fn state_age(&self) -> u64 {
+        self.now - self.t_st
     }
 
     /// Direct the port to Recovery (and to a Hot Reset attempt when `hot`).
@@ -666,6 +679,7 @@ impl Mac {
     pub fn request_exit(&mut self) {
         if self.ux_state().is_some() && self.lf == Lf::None {
             let (min, _) = self.exit_params();
+            self.stats.exits_initiated += 1;
             self.lf = Lf::Init { start: self.now, min };
         }
     }
@@ -1506,6 +1520,7 @@ impl Mac {
         if let Some(ux) = self.pm_req {
             if self.pm == Pm::Idle && self.pm_conditions() && self.lc_q.is_empty() {
                 self.pm_req = None;
+                self.stats.lgo_tx += 1;
                 self.pm = Pm::Requested(ux, self.now + self.cfg.pm_lc + self.cfg.ns(40));
                 self.push_lc(match ux {
                     Ux::U1 => Lc::GoU1,

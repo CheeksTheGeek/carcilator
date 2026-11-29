@@ -172,3 +172,33 @@ fn g2_tx_block_alignment() {
     }
     assert_eq!((n, ctl), (56, 24), "20 header symbols, 12 idle padding, then a 24-symbol SKP block");
 }
+
+#[test]
+fn an_upstream_port_does_not_reject_u3() {
+    let mut w = common::W::new();
+    w.to_u0();
+    w.lc(0, Lc::GoU3);
+    w.flush();
+    w.lc(1, Lc::Lxu);
+    assert_eq!(w.end(), vec!["U3-P8"]);
+}
+
+#[test]
+fn function_wake_after_enabling_is_clean_and_bad_types_are_reported() {
+    // enabled by SET_FEATURE(FUNCTION_SUSPEND) with wIndex bit 9: clean
+    let mut w = common::W::new();
+    w.to_u0();
+    let setup = [0x01u8, 3, 0, 0, 0, 2, 0, 0];
+    let s = w.dp(0, Dph { setup: true, addr: 1, ep: 0, len: 8, pp: true, ..Default::default() }, &setup);
+    w.ack(0, s);
+    w.flush();
+    let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_DEVNOTIF, addr: 1, ntype: NOTIF_FUNCTION_WAKE, ..Default::default() }));
+    w.ack(1, s);
+    assert_eq!(w.end(), Vec::<&str>::new());
+    // a reserved notification type
+    let mut w = common::W::new();
+    w.to_u0();
+    let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_DEVNOTIF, addr: 1, ntype: 9, ..Default::default() }));
+    w.ack(1, s);
+    assert_eq!(w.end(), vec!["U3-X8"]);
+}

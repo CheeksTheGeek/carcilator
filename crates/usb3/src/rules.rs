@@ -49,6 +49,8 @@ rule_enum! {
         LfpsExit => ("U3-P4", "USB3 Table 6-30 (U1 exit, U2 exit, U3 wakeup), 6.9.2", "an LFPS exit burst lasts at least 900 ns in U1 and at least 80 us in U2 and U3 (and at most 2 ms / 2 ms / 10 ms)"),
         LfpsPing => ("U3-P5", "USB3 Table 6-30 (Ping.LFPS), 7.5.7.1", "a Ping.LFPS burst lasts 40..200 ns and repeats every 160..240 ms"),
         ExitResponse => ("U3-P6", "USB3 6.9.2, Table 6-31 (tNoLFPSResponseTimeout)", "the partner answers an LFPS exit burst with its own LFPS within 2 ms (U1, U2) or 10 ms (U3)"),
+        U3Entry => ("U3-P8", "USB3 7.2.4.2.4", "only a downstream port sends LGO_U3, and an upstream port answers it with LAU, never LXU"),
+        U1MinResidency => ("U3-P9", "USB3 7.2.4.2.1, 7.2.4.2.7 (U1_MIN_RESIDENCY_TIMER)", "a U1 exit LFPS burst starts no earlier than 3 us after the LPMA that entered U1"),
         UxSilence => ("U3-P7", "USB3 7.5.7..7.5.9, 6.9", "in U1, U2 and U3 the line carries only LFPS: no symbol is sent after LPMA until an LFPS exit handshake has started"),
         // ---- X: protocol layer ----------------------------------------------------------------------------------------
         LmpFormat => ("U3-X1", "USB3 8.4.1, 8.4.5, Table 8-7", "a Port Capability LMP reports (Gen 1x1) speed bit 0 only and four header packet buffers, (otherwise) zero speed and zero buffers (reserved), and at least one direction bit"),
@@ -57,6 +59,7 @@ rule_enum! {
         TpDirection => ("U3-X4", "USB3 8.5, 8.5.2..8.5.8, 8.6", "NRDY, ERDY, STALL, PING_RESPONSE and DEV_NOTIFICATION are sent by devices only; STATUS, PING and the Setup bit of a data packet by the host only; control endpoint packets carry direction 0"),
         SetupPacket => ("U3-X5", "USB3 8.11.4, 8.12.2", "a SETUP data packet is addressed to a control endpoint with sequence number 0 and data length 8"),
         ResponseTime => ("U3-X6", "USB3 Table 8-36 (tDPResponse, tACKResponse, tNRDYorSTALLResponse 400 ns; tHostACKResponse 3 us)", "a device answers an ACK TP, a data packet or a STATUS TP within 400 ns of its last symbol (the host answers a data packet within 3 us)"),
+        FunctionWake => ("U3-X8", "USB3 8.5.6, 8.5.6.1, 9.2.5.4, Table 9-7", "a device notification has type 1..5; FUNCTION_WAKE carries only the interface number and is sent only after the host enabled function remote wake (SET_FEATURE FUNCTION_SUSPEND with wIndex bit 9)"),
         ItpInterval => ("U3-X7", "USB3 8.7, Table 8-36 (tTimestampWindow, tIsochronousTimestampStart)", "the host sends an isochronous timestamp packet every 125 us bus interval (+-8 us) once the link is in U0, the first within 250 us"),
         // ---- G: Gen 2 block stream ------------------------------------------------------------------------------------
         BlockHeader => ("U3-G1", "USB3 6.3.2.2", "a 128b/132b block header is 0011b (data block) or 1100b (control block)"),

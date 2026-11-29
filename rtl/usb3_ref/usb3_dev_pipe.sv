@@ -8,7 +8,10 @@
 // ("defined here"): one header packet outstanding at a time, an Rx queue of four header packets (four credits), one data payload buffer on the OUT side, a response is
 // queued the cycle after the request is processed, loopback depth, descriptor contents, LFPS burst lengths (Polling 1 us / 10 us; exit answer 1.2 us from U1, 81 us from
 // U2 / U3), PHY sequencing (P0 for every LFPS and for training; U1 = P1, U2 = P2, U3 = P3; the host always initiates low power entry and exit).
-// Not implemented: Hot Reset, Warm Reset, Loopback, Compliance, streams, isochronous, device-initiated Ux entry / exit, DPP abort.
+// Device-initiated power management (build-time parameters, all off by default): DEV_PM_IDLE (one LGO_U1 / LGO_U2 request after this many idle cycles once the host
+// enabled function remote wake), ECHO_DELAY (loopback echo available this many cycles after its OUT packet), DEV_WAKE (leave U1 / U2 by LFPS when the echo is ready, the
+// ERDY then follows in U0), U3_WAKE (remote wakeup from U3 after this many cycles: LFPS wakeup, then a FUNCTION_WAKE device notification).
+// Not implemented: Hot Reset, Warm Reset, Loopback, Compliance, streams, isochronous, DPP abort.
 //
 // fault[3:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh):
 //   1 the first bulk IN data packet header carries a wrong CRC-16        U3-K1
@@ -16,12 +19,22 @@
 //   3 a data packet header is sent with a skipped sequence number         U3-L1
 //   4 the LFPS answer to a U1 exit lasts 400 ns instead of 1.2 us         U3-P4
 //   5 the second TS2 of Polling.Configuration has TS1 identifier symbols   U3-T1
+//   6 the device-initiated entry is LGO_U3 (an upstream port never requests U3)       U3-P8   (needs DEV_PM_IDLE)
+//   7 the device leaves U1 at once, without the U1 minimum residency time            U3-P9   (needs DEV_PM_IDLE and DEV_WAKE)
+//   8 the U3 wakeup LFPS lasts 40 us instead of 81 us                                  U3-P4   (needs U3_WAKE)
+//   9 a FUNCTION_WAKE notification although function remote wake is not enabled        U3-X8   (needs U3_WAKE)
+//  10 LGO_U1 requested while a header packet is not yet acknowledged                   U3-P2   (needs DEV_PM_IDLE)
 `timescale 1ps/1ps
 
 module usb3_dev_pipe #(
   parameter integer TSEQ_SETS = 65536,
   parameter integer QUIET     = 6000000,   // Rx.Detect.Quiet in PCLK cycles (12 ms)
-  parameter integer U2_TIMEOUT = 0         // U1 -> U2 inactivity timer in cycles (0 = off)
+  parameter integer U2_TIMEOUT = 0,        // U1 -> U2 inactivity timer in cycles (0 = off)
+  parameter integer DEV_PM_IDLE = 0,       // device-initiated U1 / U2 entry after this many idle cycles (0 = off)
+  parameter integer DEV_PM_UX = 1,         // 1: LGO_U1, 2: LGO_U2
+  parameter integer ECHO_DELAY = 0,        // cycles from a stored OUT packet to its echo being available on IN
+  parameter integer DEV_WAKE = 0,          // leave U1 / U2 by LFPS when the echo is ready
+  parameter integer U3_WAKE = 0            // remote wakeup from U3 after this many cycles (0 = off)
 ) (
   input  logic        pclk,
   // PIPE: MAC to PHY
@@ -47,6 +60,7 @@ module usb3_dev_pipe #(
   localparam integer S_RST = 0, S_RXD_Q = 1, S_RXD_A = 2, S_POLL_LFPS = 4, S_POLL_EQ = 5, S_POLL_ACT = 6, S_POLL_CFG = 7, S_POLL_IDLE = 8, S_U0 = 9,
                      S_UX = 10, S_REC_ACT = 11, S_REC_CFG = 12, S_REC_IDLE = 13, S_INACT = 14, S_UX_ENTER = 15, S_UX_EXIT = 17;
   localparam integer U_NONE = 0, U_IDLE = 1, U_TS1 = 2, U_TS2 = 3, U_TSEQ = 4, U_SKP = 5, U_LC = 6, U_HP = 7, U_DPP = 8;
+  localparam [10:0] LC_GO1 = 11'h201, LC_LPMA = 11'h380;
   localparam [10:0] LC_GOOD0 = 11'h000, LC_LCRD0 = 11'h080, LC_LRTY = 11'h100, LC_LBAD = 11'h180, LC_LAU = 11'h280, LC_LXU = 11'h300, LC_LUP = 11'h400;
 
   // ---- state (all declared before use) ----
@@ -91,6 +105,9 @@ module usb3_dev_pipe #(
   logic [10:0] lcq [0:7];
   integer rx_act_t, last_tx_t, pend_t;
   integer pm_state, pm_ux, pm_t;
+  integer traffic_t, lb_ready_t, pend_go_ux;
+  logic   pend_go, func_wake_en, wake_init, exit_peer_seen, wake_notif_pend, dev_pm_done, dev_pm_armed;
+  logic   fault6_done, fault7_done, fault8_done, fault9_done, fault10_done;
   logic [10:0] lc_info;
   logic [15:0] lcw_w;
   // rx header queue
@@ -449,6 +466,7 @@ module usb3_dev_pipe #(
           lb_wr = (lb_wr + 1) & 3;
           lb_cnt = lb_cnt + 1;
           lb_wptr = (lb_wptr + n) & 4095;
+          lb_ready_t = cyc + ECHO_DELAY;
           out_expect = out_expect + 5'd1;
           if (lb_cnt >= 4) out_nrdy = 1;
           queue_tp(4'd1, 1, 0, (lb_cnt >= 4) ? 5'd0 : 5'd1, out_expect, 0);
@@ -465,7 +483,7 @@ module usb3_dev_pipe #(
         end else begin
           if (in_inflight && seq == in_inflight_seq + 5'd1) in_inflight = 0;
           if (nump != 0 && seq == in_next && !in_inflight) begin
-            if (lb_cnt != 0) begin
+            if (lb_cnt != 0 && cyc >= lb_ready_t) begin
               send_in_dp(seq, 0);
               in_next = seq + 5'd1;
             end else begin
@@ -538,6 +556,10 @@ module usb3_dev_pipe #(
               configured = (wval[7:0] != 0);
               out_expect = 0; in_next = 0; in_inflight = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; out_nrdy = 0; in_nrdy = 0;
             end else if (rx_dpp[0] == 8'h00 && (req == 8'h30 || req == 8'h31)) begin
+            end else if (rx_dpp[0] == 8'h01 && req == 8'd3 && wval == 16'h0) begin
+              // SET_FEATURE(FUNCTION_SUSPEND): wIndex bit 9 = function remote wake enable
+              func_wake_en = rx_dpp[5][1];
+              if (func_wake_en) dev_pm_armed = 1;
             end else ok = 0;
             if (!ok) begin
               ctl_stage = 0;
@@ -576,7 +598,8 @@ module usb3_dev_pipe #(
       st = S_U0;
       t_st = cyc;
       u_len = 0; u_idx = 0;
-      rx_act_t = cyc; last_tx_t = cyc; pend_t = cyc;
+      rx_act_t = cyc; last_tx_t = cyc; pend_t = cyc; traffic_t = cyc;
+      pend_go = 0; wake_init = 0;
       if (!rec) begin
         tx_seq = 0; rx_seq = 0; out_valid = 0; q_rd = 0; q_wr = 0; q_n = 0; local_free = 4; ctl_stage = 0; in_inflight = 0; tx_pend = 0; need_tx = 0;
       end
@@ -604,6 +627,7 @@ module usb3_dev_pipe #(
       crc5_ok = (w[15:11] == crc5_field(w[10:0]));
       seq = w[2:0];
       rx_act_t = cyc;
+      traffic_t = cyc;
       if (!crc16_ok || !crc5_ok) begin
         if (!rx_bad) begin
           hp_fail = hp_fail + 1;
@@ -648,6 +672,16 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // answer an LGO_U1 / LGO_U2 / LGO_U3 of the host: LAU when every packet is acknowledged and nothing is pending, else LXU (7.2.4.2.2, 7.2.4.2.4)
+  task automatic answer_go(input [1:0] ux);
+    begin
+      if (ux == 2'd3 || (q_n == 0 && !out_valid && !tx_pend && local_free == 4 && remote_credit == 4 && got_adv && got_cred && lcq_n == 0)) begin
+        push_lc(LC_LAU);
+        pm_state = 1; pm_t = cyc; pm_ux = ux;
+      end else push_lc(LC_LXU);
+    end
+  endtask
+
   task automatic on_lc();
     logic [15:0] w;
     logic [10:0] info;
@@ -685,11 +719,26 @@ module usb3_dev_pipe #(
           push_lc_front(LC_LRTY);
           if (out_valid) begin need_tx = 1; out_resent = 1; end
         end else if (cls == 1 && ty == 0) begin
-          if (pm_state == 0) begin
-            if (q_n == 0 && !out_valid && !tx_pend && local_free == 4 && remote_credit == 4 && got_adv && got_cred && lcq_n == 0) begin
-              push_lc(LC_LAU);
-              pm_state = 1; pm_t = cyc; pm_ux = info[1:0];
-            end else push_lc(LC_LXU);
+          if (pm_state == 0) answer_go(info[1:0]);
+          else if (pm_state == 4) begin
+            // concurrent requests: the upstream port waits for the LXU of the downstream port and then answers (7.2.4.2.5)
+            pend_go = 1; pend_go_ux = info[1:0];
+          end
+        end else if (cls == 1 && ty == 1) begin
+          // LAU: our device-initiated request is accepted; one LPMA, then the low power state
+          if (pm_state == 4) begin
+            push_lc(LC_LPMA);
+            pm_state = 5;
+          end
+        end else if (cls == 1 && ty == 2) begin
+          // LXU: our request is rejected
+          if (pm_state == 4) begin
+            pm_state = 0;
+            traffic_t = cyc;
+            if (pend_go) begin
+              pend_go = 0;
+              answer_go(pend_go_ux[1:0]);
+            end
           end
         end else if (cls == 1 && ty == 3) begin
           if (pm_state == 1) pm_state = 3;
@@ -804,14 +853,25 @@ module usb3_dev_pipe #(
           lc_lo = lcw_w[7:0]; lc_hi = lcw_w[15:8];
           nxt = U_LC;
           last_tx_t = cyc;
-        end else if (pm_state == 3) begin
-          // LPMA received: enter the low power state
+        end else if (pm_state == 3 || pm_state == 5) begin
+          // LPMA received (responder) or sent (initiator): enter the low power state
           pm_state = 0;
           ux_kind = pm_ux;
           st = S_UX_ENTER; t_st = cyc; pd_wait = 0; u_len = 0; u_idx = 0;
           nxt = U_IDLE;
         end else if (pm_state == 1) begin
           if (cyc - pm_t > 4000) pm_state = 3;   // PM_ENTRY_TIMER: LPMA lost, enter anyway
+        end else if (pm_state == 0 && dev_pm_armed && !dev_pm_done && DEV_PM_IDLE != 0 && configured
+                     && ((q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && local_free == 4 && remote_credit == 4 && got_adv && got_cred && cyc - traffic_t >= DEV_PM_IDLE)
+                         || (fault == 4'd10 && !fault10_done && out_valid && got_adv && lcq_n == 0))) begin
+          // device-initiated low power entry request (7.2.4.2.2); fault 10 asks while a header packet is still unacknowledged, fault 6 asks for U3
+          if (fault == 4'd10) fault10_done = 1;
+          dev_pm_done = 1;
+          pm_ux = (fault == 4'd6) ? 3 : (fault == 4'd10) ? 1 : DEV_PM_UX;
+          push_lc(LC_GO1 + pm_ux - 1);
+          pm_state = 4; pm_t = cyc;
+        end else if (pm_state == 4) begin
+          if (cyc - pm_t > 3000) want_rec = 1;   // PM_LC_TIMER
         end else if (got_adv && !out_valid && tx_pend && (remote_credit > 0)) begin
           sq = tx_seq;
           if (fault == 4'd3 && !fault3_done && configured && out_dw0[4:0] == 5'b01000) begin
@@ -863,6 +923,8 @@ module usb3_dev_pipe #(
     remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;
+    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; dev_pm_armed = 0;
+    fault6_done = 0; fault7_done = 0; fault8_done = 0; fault9_done = 0; fault10_done = 0;
   end
 
   // ---- main sequential logic ----
@@ -1011,9 +1073,18 @@ module usb3_dev_pipe #(
           if (u_idx >= u_len) begin
             if (cyc - rx_act_t > 500000) want_rec = 1;
             if (out_valid && cyc - pend_t > 5000) want_rec = 1;
-            if (q_n > 0 && q_ready[q_rd] && !tx_pend && !out_valid) proto_one();
+            if (wake_notif_pend && got_adv && got_cred && !tx_pend && !out_valid && q_n == 0 && pm_state == 0) begin
+              // FUNCTION_WAKE device notification TP (Table 8-19): sub-type DEV_NOTIFICATION, type 1, interface 0
+              wake_notif_pend = 0;
+              out_dw0 = {dev_addr, 20'h0, 5'b00100};
+              out_dw1 = 32'h0;
+              out_dw1[3:0] = 4'd6; out_dw1[7:4] = 4'd1;
+              out_dw2 = 32'h0;
+              out_has_dpp = 0;
+              tx_pend = 1;
+            end else if (q_n > 0 && q_ready[q_rd] && !tx_pend && !out_valid) proto_one();
             else if (!tx_pend && !out_valid && q_n == 0 && lcq_n == 0 && pm_state == 0) begin
-              if (in_nrdy && lb_cnt != 0) begin
+              if (in_nrdy && lb_cnt != 0 && cyc >= lb_ready_t) begin
                 in_nrdy = 0;
                 queue_tp(4'd3, 1, 1, 1, 0, 0);
               end else if (out_nrdy && lb_cnt < 4) begin
@@ -1050,19 +1121,31 @@ module usb3_dev_pipe #(
         if (pd_wait && phy_status) begin
           pd_wait = 0;
           if (o_pd == 4'd0) begin
-            st = S_UX_EXIT; t_st = cyc;
-            ux_exit_len = (ux_kind == 1) ? ((fault == 4'd4 && !fault4_done) ? 200 : 600) : 40500;
+            st = S_UX_EXIT; t_st = cyc; exit_peer_seen = 0;
+            ux_exit_len = (ux_kind == 1) ? ((fault == 4'd4 && !fault4_done) ? 200 : 600) : (wake_init && fault == 4'd8) ? 20000 : 40500;
             if (ux_kind == 1 && fault == 4'd4) fault4_done = 1;
           end
         end
         if (U2_TIMEOUT != 0 && ux_kind == 1 && cyc - ux_t >= U2_TIMEOUT && !pd_wait && !lfps_now) begin
           o_pd = 4'd2; pd_wait = 1; ux_kind = 2;
         end
+        // device-initiated exit / wakeup: P0 first, then the LFPS handshake as initiator (7.2.4.2.7)
+        if (!pd_wait && !lfps_now && !wake_init && o_pd != 4'd0) begin
+          if ((DEV_WAKE != 0 && ux_kind != 3 && in_nrdy && lb_cnt != 0 && cyc >= lb_ready_t && (ux_kind != 1 || cyc - ux_t >= 1500))
+              || (fault == 4'd7 && !fault7_done && DEV_WAKE != 0 && ux_kind == 1)) begin
+            if (fault == 4'd7) fault7_done = 1;
+            o_pd = 4'd0; pd_wait = 1; wake_init = 1;
+          end else if (U3_WAKE != 0 && ux_kind == 3 && (func_wake_en || fault == 4'd9) && cyc - ux_t >= U3_WAKE) begin
+            o_pd = 4'd0; pd_wait = 1; wake_init = 1; wake_notif_pend = 1;
+          end
+        end
       end
       S_UX_EXIT: begin
         o_txei = 1; o_txdet = 1;
-        if (cyc - t_st >= ux_exit_len) begin
+        if (lfps_now) exit_peer_seen = 1;
+        if (cyc - t_st >= ux_exit_len && (!wake_init || exit_peer_seen)) begin
           o_txdet = 0; o_txei = 0;
+          wake_init = 0;
           skp_y = 0;
           go_state(S_REC_ACT);
           emit(U_TS1);

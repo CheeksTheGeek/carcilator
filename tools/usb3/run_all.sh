@@ -21,6 +21,7 @@ SUMMARY="$OUT_ROOT/summary.txt"
 CONFIGS=(
   "quick|-G TSEQ_SETS=64 -G QUIET=100"
   "spec|"
+  "dpm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=1 -G DEV_PM_IDLE=20000 -G ECHO_DELAY=40000 -G DEV_WAKE=1 -G U3_WAKE=30000"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -34,6 +35,12 @@ RUNS=(
   "quick|FAIL:U3-P4|+FAULT=4"
   "quick|FAIL:U3-T1|+FAULT=5"
   "spec|PASS||$NEED"
+  "dpm|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,u1_entries,u2_entries,u3_entries,dev_ux_entries,dev_exits,notifs"
+  "dpm|FAIL:U3-P8|+FAULT=6 +USB3_SIZES=64"
+  "dpm|FAIL:U3-P9|+FAULT=7 +USB3_SIZES=64"
+  "dpm|FAIL:U3-P4|+FAULT=8 +USB3_SIZES=64"
+  "dpm|FAIL:U3-X8|+FAULT=9 +USB3_SIZES=64 +USB3_NOWAKE_ENABLE"
+  "dpm|FAIL:U3-P2|+FAULT=10 +USB3_SIZES=64"
 )
 
 want=("$@")

@@ -17,7 +17,8 @@
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use usb3::checker::{CheckCfg, Checker, Encoder, LineItem};
 use usb3::code::{Dec, Rd, SUB, decode};
-use usb3::mac::{Item, Timing, Ux};
+use usb3::hdr::NOTIF_FUNCTION_WAKE;
+use usb3::mac::{Item, L, Timing, Ux};
 use usb3::proto::{Host, Job};
 use usb3::sym::Sym;
 use usb3_pipe::checker::PipeChecker;
@@ -141,6 +142,35 @@ impl Foreign for Usb3PipeHost {
                 host.jobs.push_back(Job::BulkOut(data.clone()));
                 host.jobs.push_back(Job::BulkIn { expect: data });
             }
+        }
+        let pm = init.param_int("PM").unwrap_or(0);
+        if pm != 0 {
+            // device-initiated power management scenario (the RTL needs DEV_PM_IDLE / ECHO_DELAY / DEV_WAKE / U3_WAKE): enable function remote wake, let the device request U1,
+            // leave U1 / U2 by the device's ERDY, suspend to U3 and let the device wake the link and send FUNCTION_WAKE. PM 2 (or +USB3_NOWAKE_ENABLE) does not enable remote wake.
+            let nowake = pm == 2 || init.test_plusarg("USB3_NOWAKE_ENABLE");
+            let data: Vec<u8> = (0..300u32).map(|i| (i * 3) as u8).collect();
+            let idx: u16 = if nowake { 0x0100 } else { 0x0200 };
+            let mut s = [0x01u8, 3, 0, 0, 0, 0, 0, 0];
+            s[4..6].copy_from_slice(&idx.to_le_bytes());
+            host.jobs.push_back(Job::Control { setup: s, out: Vec::new() });
+            if !nowake {
+                host.jobs.push_back(Job::WaitLink(L::U1));
+                host.jobs.push_back(Job::Delay(4000));
+                host.jobs.push_back(Job::BulkOut(data.clone()));
+                host.jobs.push_back(Job::BulkIn { expect: data.clone() });
+                for ux in [Ux::U1, Ux::U2] {
+                    host.jobs.push_back(Job::BulkOut(data.clone()));
+                    host.jobs.push_back(Job::BulkInUx { expect: data.clone(), ux });
+                }
+            }
+            host.jobs.push_back(Job::GoUx(Ux::U3));
+            if !nowake {
+                host.jobs.push_back(Job::WaitNotification(NOTIF_FUNCTION_WAKE));
+            }
+            host.jobs.push_back(Job::WaitU0);
+            host.jobs.push_back(Job::BulkOut(data.clone()));
+            host.jobs.push_back(Job::BulkIn { expect: data });
+            host.job_timeout = 500_000_000;
         }
         Usb3PipeHost {
             p: Ports {
@@ -273,8 +303,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} cycles={} link_violations=0 pipe_violations=0\n",
-                self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8, self.cyc
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} cycles={} link_violations=0 pipe_violations=0\n",
+                self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

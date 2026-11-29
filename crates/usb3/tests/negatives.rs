@@ -254,7 +254,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::LfpsExit => {
             w.to_u0();
             w.enter_u1();
-            w.t += 200;
+            w.t += 2000;
             w.burst(0, 200);
             w.end()
         }
@@ -268,9 +268,36 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::ExitResponse => {
             w.to_u0();
             w.enter_u1();
-            w.t += 200;
+            w.t += 2000;
             w.burst(0, 600);
             w.c.advance(w.t + 1_100_000);
+            w.end()
+        }
+        Rule::U3Entry => {
+            w.to_u0();
+            // an upstream port requests U3 (the rest of the handshake is clean)
+            w.lc(1, Lc::GoU3);
+            w.flush();
+            w.lc(0, Lc::Lau);
+            w.flush();
+            w.fill = [false; 2];
+            w.lc(1, Lc::Lpma);
+            w.flush();
+            w.end()
+        }
+        Rule::U1MinResidency => {
+            w.to_u0();
+            w.enter_u1();
+            w.t += 100;
+            w.burst(0, 600);
+            w.t += 600;
+            w.burst(1, 600);
+            w.end()
+        }
+        Rule::FunctionWake => {
+            w.to_u0();
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_DEVNOTIF, addr: 1, ntype: NOTIF_FUNCTION_WAKE, ..Default::default() }));
+            w.ack(1, s);
             w.end()
         }
         Rule::UxSilence => {

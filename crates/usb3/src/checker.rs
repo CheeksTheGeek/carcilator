@@ -201,6 +201,8 @@ pub struct Checker {
     d: [Dir; 2],
     ux: Option<UxK>,
     silent_after: Option<u64>,
+    lpma_t: Option<u64>,
+    func_wake_en: bool,
     exit_t10: Option<(usize, u64)>,
     now: u64,
     /// Number of 10-bit codes seen per direction.
@@ -217,7 +219,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
+        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -448,7 +450,14 @@ impl Checker {
                         UxK::U3 => (self.k(us(80)), self.k(ms(10))),
                     };
                     if len < min || len > max {
-                        self.flag(Rule::LfpsExit, s, format!("{ux:?} exit LFPS burst of {} ns", len * 2));
+                        self.flag(Rule::LfpsExit, s, format!("{ux:?} exit LFPS burst of {} ns", len * self.tick_ps() / 1000));
+                    }
+                    if ux == UxK::U1 {
+                        if let Some(l) = self.lpma_t {
+                            if s < l + self.k(us(3)) {
+                                self.flag(Rule::U1MinResidency, s, format!("U1 exit LFPS {} ns after the LPMA", (s - l) * self.tick_ps() / 1000));
+                            }
+                        }
                     }
                 }
             }
@@ -630,6 +639,7 @@ impl Checker {
             d.reqs.clear();
             d.y = 0;
             if fresh {
+                self.func_wake_en = false;
                 d.seen_ok = [false; 16];
                 d.next_seq = 0;
                 d.unacked.clear();
@@ -891,6 +901,9 @@ impl Checker {
                     Lc::GoU2 => UxK::U2,
                     _ => UxK::U3,
                 };
+                if k == UxK::U3 && dir == 1 {
+                    self.flag(Rule::U3Entry, t0, "LGO_U3 sent by the upstream port".into());
+                }
                 let n = self.ncls();
                 let ok = self.d[dir].unacked.is_empty()
                     && self.d[o].unacked.is_empty()
@@ -916,7 +929,10 @@ impl Checker {
             }
             Lc::Lxu => {
                 match self.d[o].go.take() {
-                    Some((_, tg)) => {
+                    Some((k, tg)) => {
+                        if k == UxK::U3 && dir == 1 {
+                            self.flag(Rule::U3Entry, t0, "LXU in answer to LGO_U3 (an upstream port does not reject U3)".into());
+                        }
                         if t0 - tg > self.k(2000) {
                             self.flag(Rule::PmHandshake, t0, format!("LXU {} ns after LGO_Ux", (t0 - tg) * 2));
                         }
@@ -928,6 +944,7 @@ impl Checker {
                 // LPMA answers LAU
                 if let Some((k, _)) = self.d[dir].go {
                     if self.d[o].lau_t.is_some() {
+                        self.lpma_t = Some(t1);
                         self.ux = Some(k);
                         self.silent_after = Some(t1);
                         self.d[dir].done_silent = true;
@@ -971,6 +988,13 @@ impl Checker {
                 }
             }
             Pkt::Tp(t) => {
+                if t.sub == SUB_DEVNOTIF && dir == 1 {
+                    if !(NOTIF_FUNCTION_WAKE..=NOTIF_SUBLINK_SPEED).contains(&t.ntype) || (t.ntype == NOTIF_FUNCTION_WAKE && t.dnp >> 8 != 0) {
+                        self.flag(Rule::FunctionWake, t0, format!("device notification type {} payload {:03x}", t.ntype, t.dnp));
+                    } else if t.ntype == NOTIF_FUNCTION_WAKE && !self.func_wake_en {
+                        self.flag(Rule::FunctionWake, t0, "FUNCTION_WAKE although function remote wake was not enabled".into());
+                    }
+                }
                 let host_only = matches!(t.sub, SUB_STATUS | SUB_PING);
                 let dev_only = matches!(t.sub, SUB_NRDY | SUB_ERDY | SUB_STALL | SUB_PINGRESP | SUB_DEVNOTIF);
                 if (host_only && dir == 1) || (dev_only && dir == 0) || (t.ep == 0 && t.dir_in && matches!(t.sub, SUB_ACK | SUB_STATUS | SUB_NRDY | SUB_ERDY | SUB_STALL)) {
@@ -1015,7 +1039,14 @@ impl Checker {
                 } else if d.ep == 0 && d.dir_in {
                     self.flag(Rule::TpDirection, t0, "control endpoint packet with direction 1".into());
                 }
-                let _ = dpp;
+                if d.setup && dir == 0 {
+                    if let Some(sd) = &dpp {
+                        if sd.len() == 8 && sd[0] == 0x01 && sd[1] == 3 && sd[2] == 0 && sd[3] == 0 {
+                            // SET_FEATURE(FUNCTION_SUSPEND): bit 9 of wIndex enables function remote wake
+                            self.func_wake_en = u16::from_le_bytes([sd[4], sd[5]]) & 0x200 != 0;
+                        }
+                    }
+                }
                 if dir == 0 && !d.setup {
                     let exp = self.d[0].out_next[e];
                     if let Some(x) = exp {

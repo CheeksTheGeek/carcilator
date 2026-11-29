@@ -84,7 +84,16 @@ pub struct Tp {
     pub ntype: u8,
     /// Transfer type (SuperSpeedPlus, ACK only; zero in SuperSpeed): 100 control, 101 isochronous, 110 bulk, 111 interrupt (Table 8-13).
     pub tt: u8,
+    /// Device notification payload, DW1[19:8]: the interface number of FUNCTION_WAKE (bits 7:0), the BELT of a latency tolerance message (12 bits) (Tables 8-19, 8-20).
+    pub dnp: u16,
 }
+
+/// Device notification types (Table 8-18).
+pub const NOTIF_FUNCTION_WAKE: u8 = 1;
+pub const NOTIF_LTM: u8 = 2;
+pub const NOTIF_BUS_INTERVAL_ADJUSTMENT: u8 = 3;
+pub const NOTIF_HOST_ROLE_REQUEST: u8 = 4;
+pub const NOTIF_SUBLINK_SPEED: u8 = 5;
 
 /// A data packet header (Table 8-25).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,7 +189,7 @@ impl Pkt {
                     SUB_ERDY => dw1 |= ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8) | ((t.nump as u32 & 31) << 16),
                     SUB_STATUS | SUB_STALL | SUB_PING => dw1 |= ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8),
                     SUB_PINGRESP => dw1 |= ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8),
-                    SUB_DEVNOTIF => dw1 |= (t.ntype as u32 & 15) << 4,
+                    SUB_DEVNOTIF => dw1 |= ((t.ntype as u32 & 15) << 4) | ((t.dnp as u32 & 0xfff) << 8),
                     _ => {}
                 }
                 let dw2 = match t.sub {
@@ -240,7 +249,10 @@ impl Pkt {
                         t.dir_in = (dw[1] >> 7) & 1 == 1;
                         t.ep = ((dw[1] >> 8) & 15) as u8;
                     }
-                    _ => t.ntype = ((dw[1] >> 4) & 15) as u8,
+                    _ => {
+                        t.ntype = ((dw[1] >> 4) & 15) as u8;
+                        t.dnp = ((dw[1] >> 8) & 0xfff) as u16;
+                    }
                 }
                 Ok(Pkt::Tp(t))
             }

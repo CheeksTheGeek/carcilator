@@ -41,6 +41,10 @@ pub struct DevStats {
     pub retries_requested: u32,
     pub address: u8,
     pub configured: bool,
+    /// Device notification TPs sent.
+    pub notifications: u32,
+    /// FUNCTION_SUSPEND with function remote wake enabled has been set.
+    pub func_wake_enabled: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,6 +79,9 @@ pub struct Device {
     pub echo_delay: u64,
     /// Optional device-initiated low power entry after this many idle ticks.
     pub auto_ux: Option<(u64, Ux)>,
+    /// Remote wakeup: this many ticks after the link entered U3 the device wakes it (LFPS) and sends a FUNCTION_WAKE notification (needs function remote wake enabled).
+    pub remote_wake: Option<u64>,
+    wake_sent: bool,
 }
 
 impl Device {
@@ -99,6 +106,8 @@ impl Device {
             fifo_cap: 4,
             echo_delay: 0,
             auto_ux: None,
+            remote_wake: None,
+            wake_sent: false,
         }
     }
 
@@ -119,6 +128,18 @@ impl Device {
         if let Some((idle, ux)) = self.auto_ux {
             if self.mac.in_u0() && self.mac.idle_for() > idle && self.mac.quiescent() {
                 self.mac.request_ux(ux);
+            }
+        }
+        if let Some(delay) = self.remote_wake {
+            // a suspended function with remote wakeup enabled: wake the link (the queued packet makes the MAC start the LFPS wakeup), then say which function (9.2.5.4, 8.5.6.1)
+            if self.mac.st == L::U3 && self.stats.func_wake_enabled && !self.wake_sent && self.mac.state_age() >= delay {
+                self.wake_sent = true;
+                self.stats.notifications += 1;
+                self.send(Pkt::Tp(Tp { sub: SUB_DEVNOTIF, addr: self.addr, ntype: NOTIF_FUNCTION_WAKE, dnp: 0, ..Default::default() }));
+            }
+            if self.wake_sent && self.mac.in_u0() && self.mac.tx_backlog() == 0 && self.mac.state_age() > 100 {
+                self.wake_sent = false;
+                self.remote_wake = None;
             }
         }
         out
@@ -213,6 +234,11 @@ impl Device {
                 self.fifo.clear();
             }
             (0x00, 0x31) | (0x00, 0x30) => {}
+            // SET_FEATURE(FUNCTION_SUSPEND): wIndex bit 8 = function suspend, bit 9 = function remote wake enable (9.2.5.4, Table 9-7)
+            (0x01, 3) if wval == 0 => {
+                let idx = u16::from_le_bytes([data[4], data[5]]);
+                self.stats.func_wake_enabled = idx & 0x200 != 0;
+            }
             _ => ok = false,
         }
         if !ok {
@@ -366,6 +392,14 @@ pub enum Job {
     GoUx(Ux),
     /// Idle for this many ticks.
     Delay(u64),
+    /// Wait until the link is in this state (entered at the device's request, for example).
+    WaitLink(L),
+    /// Wait until the link is in U0 and idle again (the device woke it).
+    WaitU0,
+    /// Wait for a device notification of this type.
+    WaitNotification(u8),
+    /// Bulk IN as `BulkIn`, but when the device answers NRDY the host puts the link into this low power state and waits for the device's ERDY (which wakes the link).
+    BulkInUx { expect: Vec<u8>, ux: Ux },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -381,15 +415,20 @@ pub struct HostStats {
     pub done: bool,
     pub failed: Option<String>,
     pub got_descriptor: Vec<u8>,
+    /// Device notifications received: (type, payload).
+    pub notifications: Vec<(u8, u16)>,
 }
 
 #[derive(Clone, Debug)]
 enum Cur {
     Ctl { setup: [u8; 8], out: Vec<u8>, st: CtlSt, rx: Vec<u8>, seq: u8 },
     Out { data: Vec<u8>, off: usize, seq: u8, inflight: bool, waiting_erdy: bool },
-    In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool },
+    In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool, ux_nrdy: Option<Ux> },
     Ux(Ux),
     Delay(u64),
+    WaitLink(L),
+    WaitU0,
+    WaitNotification(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -515,8 +554,10 @@ impl Host {
     }
 
     fn on_tp(&mut self, t: Tp) {
-        let now = self.mac.now;
-        let _ = now;
+        if t.sub == SUB_DEVNOTIF {
+            self.stats.notifications.push((t.ntype, t.dnp));
+            return;
+        }
         let addr = self.addr;
         match self.cur.as_mut() {
             Some(Cur::Ctl { st, setup, out, seq, rx }) => match (t.sub, *st) {
@@ -589,11 +630,14 @@ impl Host {
                 }
                 _ => {}
             },
-            Some(Cur::In { waiting_erdy, requested, .. }) => match t.sub {
+            Some(Cur::In { waiting_erdy, requested, ux_nrdy, .. }) => match t.sub {
                 SUB_NRDY if t.ep == 1 && t.dir_in => {
                     self.stats.nrdy += 1;
                     *waiting_erdy = true;
                     *requested = false;
+                    if let Some(u) = ux_nrdy.take() {
+                        self.mac.request_ux(u);
+                    }
                 }
                 SUB_ERDY if t.ep == 1 && t.dir_in => {
                     self.stats.erdy += 1;
@@ -691,8 +735,14 @@ impl Host {
                     self.cur = Some(Cur::Out { data, off: 0, seq: self.bulk_out_seq, inflight: false, waiting_erdy: false });
                 }
                 Job::BulkIn { expect } => {
-                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false });
+                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: None });
                 }
+                Job::BulkInUx { expect, ux } => {
+                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: Some(ux) });
+                }
+                Job::WaitLink(l) => self.cur = Some(Cur::WaitLink(l)),
+                Job::WaitU0 => self.cur = Some(Cur::WaitU0),
+                Job::WaitNotification(n) => self.cur = Some(Cur::WaitNotification(n)),
                 Job::GoUx(u) => {
                     self.mac.request_ux(u);
                     self.cur = Some(Cur::Ux(u));
@@ -748,6 +798,21 @@ impl Host {
             }
             Cur::Delay(t) => {
                 if now >= *t {
+                    self.cur = None;
+                }
+            }
+            Cur::WaitLink(l) => {
+                if self.mac.st == *l {
+                    self.cur = None;
+                }
+            }
+            Cur::WaitU0 => {
+                if self.mac.in_u0() && self.mac.quiescent() {
+                    self.cur = None;
+                }
+            }
+            Cur::WaitNotification(n) => {
+                if self.stats.notifications.iter().any(|x| x.0 == *n) {
                     self.cur = None;
                 }
             }

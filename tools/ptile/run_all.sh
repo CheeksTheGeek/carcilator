@@ -53,10 +53,21 @@ for m in $MODES; do
         run "$l" "$m" "$prog" +PCIE4_PATH=$path +PTILE_RX_LAT=$lat; expect_pass "$l"
       done
     done
+    # interrupts and resets as a driver drives them (crates/ptile-carc/src/programs.rs)
+    for prog in ptile_intx ptile_flr ptile_msix_vec ptile_msi_off; do
+      l="$m-$prog-$path"
+      run "$l" "$m" "$prog" +PCIE4_PATH=$path; expect_pass "$l"
+    done
     l="$m-dma_e2e-$path-stall"
     run "$l" "$m" dma_e2e +PCIE4_PATH=$path +PTILE_TX_STALL=7,3; expect_pass "$l"
   done
 done
+# multi-vector MSI (Multiple Message Capable 4): its own configuration
+if [[ " $MODES " == *" x8 "* ]]; then
+  build mv "$HERE/tools/ptile/samples/ptile_x8_mv.json" && for path in composed fast; do
+    l="mv-ptile_msi-$path"; run "$l" mv ptile_msi +PCIE4_PATH=$path; expect_pass "$l"
+  done
+fi
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
   cfg=$HERE/tools/ptile/samples/ptile_x8.json
   # TL7: X on the application's tx_st_valid_i
@@ -66,7 +77,7 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
   # protocol faults of the application: each ends with its own rule ID (the reference application's +PTILE_FAULT=<n>, tools/ptile/faults.py; the x8 binary)
   for f in $(python3 -I "$HERE/tools/ptile/faults.py" --list); do
     tag=fault-$f
-    { run "$tag" x8 dma_e2e $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")"; }
+    { run "$tag" x8 "$(python3 -I "$HERE/tools/ptile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")"; }
   done
 fi
 exit $fail

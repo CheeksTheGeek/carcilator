@@ -9,6 +9,7 @@
 
 pub mod conv;
 pub mod core;
+pub mod programs;
 
 use crate::core::{PtileCfg, PtileCore as Shell, PtileIn, PtileOut};
 use carcilator_rt::foreign::{Foreign, Init, Io};
@@ -190,6 +191,7 @@ impl Foreign for PtileCore {
     const CLOCKED: bool = true;
 
     fn new(init: &Init<'_>) -> Self {
+        programs::register_all();
         let mode = if init.param_int("X16").unwrap_or(1) != 0 { Mode::X16 } else { Mode::X8 };
         let base = CoreCfg::from_params(&|n| init.param_int(n))
             .unwrap_or_else(|e| panic!("ptile: {}: unsupported IP configuration: {}", init.instance, e.0));

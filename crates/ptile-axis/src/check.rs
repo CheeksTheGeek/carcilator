@@ -17,13 +17,13 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-CR-01", "M"), ("PT-CR-02", "M"), ("PT-CR-03", "M"), ("PT-CR-04", "M"), ("PT-CR-05", "A"), ("PT-CR-06", "A"), ("PT-CR-07", "A"),
     ("PT-ID-01", "A"), ("PT-ID-02", "A"), ("PT-ID-03", "A"), ("PT-ID-04", "M"),
     ("PT-TE-01", "A"),
-    ("PT-IN-01", "A"), ("PT-IN-02", "A"), ("PT-IN-03", "A"),
+    ("PT-IN-01", "A"), ("PT-IN-02", "A"), ("PT-IN-03", "A"), ("PT-IN-04", "A"),
     ("PT-CF-01", "M"), ("PT-CF-02", "M"), ("PT-ST-01", "M"), ("PT-ST-02", "M"),
-    ("PT-FL-01", "A"), ("PT-FL-02", "M"), ("PT-ER-01", "A"),
+    ("PT-FL-01", "A"), ("PT-FL-02", "M"), ("PT-FL-03", "A"), ("PT-FL-04", "M"), ("PT-ER-01", "A"),
 ];
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-CF-01", "PT-ST-01"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-CF-01", "PT-ST-01", "PT-FL-04"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -117,6 +117,8 @@ pub struct CheckCfg {
     pub cpl_hdr_depth: u32,
     /// `coreclkout_hip` cycles of the 100 ms FLR limit.
     pub flr_limit: u64,
+    /// PT-FL-04 [I]: cycles after the completion pulse within which `flr_rcvd_pf_o` must have fallen.
+    pub flr_drop_limit: u64,
     /// The TDM must visit every counter within this many cycles (the guide does not give it: `[I]`).
     pub tdm_period: u64,
     /// Cycles within which `dl_timer_update_o` must follow a change of speed/width/MPS (`[I]`).
@@ -138,6 +140,7 @@ impl CheckCfg {
             infinite_cpl: true,
             cpl_hdr_depth: 1144,
             flr_limit: 25_000_000,
+            flr_drop_limit: 1024,
             tdm_period: 64,
             dl_timer_window: 64,
             credit_slack: [0, 0],
@@ -185,6 +188,8 @@ pub struct Checker {
     int_since: [u64; 8],
     flr_wait: [Option<u64>; 8],
     flr_prev: u8,
+    flr_done_prev: u8,
+    flr_drop_wait: [Option<u64>; 8],
     reported: HashSet<(&'static str, u64)>,
     link_up_since: Option<u64>,
 }
@@ -236,6 +241,8 @@ impl Checker {
             int_since: [0; 8],
             flr_wait: [None; 8],
             flr_prev: 0,
+            flr_done_prev: 0,
+            flr_drop_wait: [None; 8],
             reported: HashSet::new(),
             link_up_since: None,
         }
@@ -529,6 +536,13 @@ impl Checker {
         if !en {
             self.v("PT-IN-02", format!("an MSI write to {addr:#x} while MSI is not enabled (tl_cfg 0x0C bit 0)"));
         }
+        // PT-IN-04: the data is the base data of tl_cfg 0x0D with the vector in the low Multiple Message Enable bits
+        let mme = u32::from(self.tlv(0, 0x0c).unwrap_or(0) >> 2 & 7);
+        let base = u32::from(self.tlv(0, 0x0d).unwrap_or(0));
+        let vec_mask = (1u32 << mme) - 1;
+        if (t.data[0] ^ base) & 0xffff & !vec_mask != 0 {
+            self.v("PT-IN-04", format!("an MSI write with data {:#x}: outside the {} vector(s) enabled the data differs from the base data {base:#x}", t.data[0], 1u32 << mme));
+        }
         if (hi == 0) != (t.hdr.len() == 3) {
             self.v("PT-IN-03", format!("an MSI write with a {}-DW header although the upper address is {hi:#x}", t.hdr.len()));
         }
@@ -708,7 +722,23 @@ impl Checker {
                 }
             }
             if done {
+                if self.flr_wait[usize::from(f)].is_some() {
+                    self.flr_drop_wait[usize::from(f)] = Some(self.cycle);
+                }
                 self.flr_wait[usize::from(f)] = None;
+            }
+            // PT-FL-03: a one-cycle pulse
+            if done && bit(u32::from(self.flr_done_prev), u32::from(f)) {
+                self.v("PT-FL-03", format!("flr_completed_pf_i[{f}] high for more than one cycle (the guide: a one-cycle pulse)"));
+            }
+            // PT-FL-04 [I]: the output drops once the completion was seen
+            if let Some(c) = self.flr_drop_wait[usize::from(f)] {
+                if !rcvd {
+                    self.flr_drop_wait[usize::from(f)] = None;
+                } else if self.cycle - c > self.cfg.flr_drop_limit {
+                    self.v("PT-FL-04", format!("flr_rcvd_pf_o[{f}] still high {} cycles after the completion pulse", self.cfg.flr_drop_limit));
+                    self.flr_drop_wait[usize::from(f)] = None;
+                }
             }
             if let Some(c) = self.flr_wait[usize::from(f)] && rcvd && self.cycle - c > self.cfg.flr_limit {
                 self.v("PT-FL-01", format!("PF {f} FLR not completed within {} cycles of flr_rcvd_pf_o", self.cfg.flr_limit));
@@ -716,6 +746,7 @@ impl Checker {
             }
         }
         self.flr_prev = s.flr_rcvd_pf;
+        self.flr_done_prev = s.flr_completed_pf;
         if s.x_err && s.err_valid {
             self.v("PT-ER-01", "X/Z on app_err_info_i / app_err_func_num_i with app_err_valid_i".into());
         }

@@ -19,8 +19,8 @@ G=$S/guest
 [ -f "$G/initrd.cpio.gz" ] && [ "$G/initrd.cpio.gz" -nt "$HERE/tools/guest/carc_ref_drv.c" ] || "$HERE/tools/guest/mkinitrd.sh" "$G" > "$S/mkinitrd.log" 2>&1 || { echo "mkinitrd failed (see $S/mkinitrd.log)"; exit 1; }
 cfg=$HERE/tools/ptile/samples/ptile_$M.json
 d=$S/ptile_$M
-if [ ! -x "$d/obj/Vtb" ] || [ -n "${REBUILD:-}" ]; then
-  if ! CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/ptl-guest-$M timeout 3000 "$HERE/tools/ptile/build.sh" "$cfg" "$d" > "$d.build.log" 2>&1; then
+if [ ! -x "$d/obj/Vtb" ] || [ -n "${REBUILD:-}" ] || [ -n "$(find "$HERE/crates/ptile-carc/src" "$HERE/crates/pcie4-carc/src" "$HERE/crates/ptile-axis/src" "$HERE/crates/vfio-user/src" "$HERE/rtl/ptile_ref/ptile_ref.sv" "$HERE"/tools/ptile/*.py "$cfg" -newer "$d/obj/Vtb" 2>/dev/null | head -1)" ]; then
+  if ! CARCILATOR_TARGET_DIR=${PTILE_BUILD_TARGET:-/mnt/bulk/carc-target/ptl}-guest-$M timeout 3000 "$HERE/tools/ptile/build.sh" "$cfg" "$d" > "$d.build.log" 2>&1; then
     echo "[$M] BUILD FAILED (see $d.build.log)"; exit 1
   fi
 fi

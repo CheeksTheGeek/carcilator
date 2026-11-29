@@ -292,7 +292,15 @@ impl LaneRx {
     /// Align on the first COM / SKP of each lane: the symbols before it are dropped (idle on an unaligned link carries no information the models need).
     fn try_align(&mut self) -> bool {
         let pos = |f: &VecDeque<(Sym, u8, u64)>| f.iter().position(|(s, _, _)| os_start(*s));
-        let (Some(p0), Some(p1)) = (pos(&self.fifo[0]), pos(&self.fifo[1])) else { return false };
+        let (Some(p0), Some(p1)) = (pos(&self.fifo[0]), pos(&self.fifo[1])) else {
+            // a lane that never delivers a COM / SKP (a failed lane): keep a window longer than any legal skew instead of growing without bound
+            for f in &mut self.fifo {
+                while f.len() > 256 {
+                    f.pop_front();
+                }
+            }
+            return false;
+        };
         for _ in 0..p0 {
             self.fifo[0].pop_front();
         }

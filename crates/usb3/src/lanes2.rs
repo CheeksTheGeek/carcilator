@@ -262,6 +262,7 @@ pub struct LaneRx2 {
     aligned: bool,
     prev_k0: bool,
     hdr_bad: bool,
+    solo_on: bool,
     pub lane_ev: Vec<LaneEv>,
     /// Symbol pairs merged.
     pub merged: u64,
@@ -289,6 +290,7 @@ impl LaneRx2 {
             aligned: false,
             prev_k0: false,
             hdr_bad: false,
+            solo_on: false,
             lane_ev: Vec::new(),
             merged: 0,
         }
@@ -308,6 +310,21 @@ impl LaneRx2 {
     }
     pub fn pop_ev(&mut self) -> Option<Ev> {
         self.lane[0].out.pop_front()
+    }
+    /// A symbol of lane 0 while lane 1 is silent and the lanes are not aligned (the line checker watching a port whose lane 1 failed): the control blocks are still decoded on lane 0
+    /// (SYNC, training sets, SKP), data symbols are descrambled in step and dropped (lane 1 carries half of them).
+    pub fn solo(&mut self, s: Sym, t: u64) {
+        if self.aligned {
+            return;
+        }
+        if !self.solo_on {
+            // the lone symbols queued so far are the start of the stream: decode them first so that the block grid is the stream's own
+            self.solo_on = true;
+            while let Some((q, tq)) = self.fifo[0].pop_front() {
+                let _ = self.lane[0].push_layer(q, tq);
+            }
+        }
+        let _ = self.lane[0].push_layer(s, t);
     }
     pub fn pending_events(&self) -> usize {
         self.lane[0].out.len()
@@ -356,7 +373,15 @@ impl LaneRx2 {
     /// Align on the first control symbol of each lane: the symbols before it are dropped (data symbols before the first block of a stream carry nothing the models need).
     fn try_align(&mut self) -> bool {
         let pos = |f: &VecDeque<(Sym, u64)>| f.iter().position(|(s, _)| s.k);
-        let (Some(p0), Some(p1)) = (pos(&self.fifo[0]), pos(&self.fifo[1])) else { return false };
+        let (Some(p0), Some(p1)) = (pos(&self.fifo[0]), pos(&self.fifo[1])) else {
+            // a lane that never delivers a control block (a failed lane): keep a window longer than any legal skew instead of growing without bound
+            for f in &mut self.fifo {
+                while f.len() > 256 {
+                    f.pop_front();
+                }
+            }
+            return false;
+        };
         for _ in 0..p0 {
             self.fifo[0].pop_front();
         }
@@ -421,17 +446,20 @@ mod tests {
     /// Run `n` ticks through the lanes with lane 1 delayed by `skew` ticks (lane 1 is silent during the delay).
     fn run(tx: &mut LaneTx2, n: usize, skew: usize) -> LaneRx2 {
         let mut rx = LaneRx2::new();
-        let mut l1: Vec<Sym> = Vec::new();
-        for i in 0..n {
-            let [a, b] = tx.pop();
-            rx.push(0, a, i as u64);
-            l1.push(b);
+        let mut l1: std::collections::VecDeque<Sym> = std::collections::VecDeque::new();
+        for i in 0..n + skew {
+            if i < n {
+                let [a, b] = tx.pop();
+                rx.push(0, a, i as u64);
+                l1.push_back(b);
+            }
+            if i >= skew {
+                if let Some(b) = l1.pop_front() {
+                    rx.push(1, b, i as u64);
+                }
+            }
             rx.step();
         }
-        for (j, b) in l1.into_iter().enumerate() {
-            rx.push(1, b, (j + skew) as u64);
-        }
-        rx.step();
         rx
     }
 
@@ -493,6 +521,38 @@ mod tests {
         assert_eq!(lanes[0][16].d, lanes[1][16].d);
         assert_ne!(lanes[0][17].d, lanes[1][17].d);
         assert_ne!(lanes[0][0].d, lanes[1][0].d);
+    }
+
+    #[test]
+    fn a_silent_lane_1_leaves_the_control_blocks_of_lane_0_decodable() {
+        let mut tx = LaneTx2::new();
+        tx.sync();
+        for _ in 0..5 {
+            tx.tseq();
+        }
+        tx.ts(false, 0);
+        tx.skp();
+        tx.ts(true, 0);
+        let mut rx = LaneRx2::new();
+        let mut lone = 0;
+        let mut evs = Vec::new();
+        for i in 0..tx.len() + 4 {
+            let [a, _] = tx.pop();
+            lone += 1;
+            if lone > 16 {
+                rx.solo(a, i as u64);
+            } else {
+                rx.push(0, a, i as u64);
+                rx.step();
+            }
+            while let Some(e) = rx.pop_ev() {
+                evs.push(e.ev);
+            }
+        }
+        assert_eq!(evs.iter().filter(|e| matches!(e, RxEv::Tseq { ok: true })).count(), 5, "{evs:?}");
+        assert!(evs.iter().any(|e| matches!(e, RxEv::Ts { two: false, ok: true, .. })), "{evs:?}");
+        assert!(evs.iter().any(|e| matches!(e, RxEv::Ts { two: true, ok: true, .. })), "{evs:?}");
+        assert!(evs.iter().any(|e| matches!(e, RxEv::Skp)), "{evs:?}");
     }
 
     #[test]

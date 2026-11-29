@@ -221,6 +221,8 @@ struct Dir {
     hot_seen: bool,
     y: u32,
     y_flagged: bool,
+    /// Gen 2x2: consecutive lane ticks with a symbol on lane 0 only.
+    lone: u32,
     expect_dpp: Option<(u64, Dph, bool)>,
     // flow tracking with this direction as the sender
     adv_sent: bool,
@@ -283,6 +285,7 @@ impl Dir {
             hot_seen: false,
             y: 0,
             y_flagged: false,
+            lone: 0,
             expect_dpp: None,
             adv_sent: false,
             next_seq: 0,
@@ -659,13 +662,24 @@ impl Checker {
                 self.lane_events(dir, t);
             }
             LineItem::Sym22(a, b) => {
+                self.d[dir].lone = 0;
                 self.sym22_common(dir, t);
                 self.d[dir].rx.push2(a, b, t);
                 self.sym22_events(dir, t);
             }
             LineItem::Sym22One(l, s) => {
                 self.sym22_common(dir, t);
-                self.d[dir].rx.push_lane(l as usize, s, t);
+                if l == 0 {
+                    self.d[dir].lone += 1;
+                } else {
+                    self.d[dir].lone = 0;
+                }
+                if l == 0 && self.d[dir].lone > 16 && !self.d[dir].rx.lr2.aligned() {
+                    // lane 1 has been silent for longer than any legal skew (7 lane ticks) and the lanes never aligned: a failed lane, the control blocks of lane 0 are still checked
+                    self.d[dir].rx.lr2.solo(s, t);
+                } else {
+                    self.d[dir].rx.push_lane(l as usize, s, t);
+                }
                 self.sym22_events(dir, t);
             }
             LineItem::LfpsBoth => unreachable!("mapped to Lfps above"),
@@ -749,6 +763,10 @@ impl Checker {
     fn leave_active(&mut self, dir: usize, t: u64) {
         let d = &mut self.d[dir];
         d.phase = Ph::Quiet;
+        // the SKP count Y restarts with each stream (6.4.3.1, 6.4.3.3: Y is reset when the transmitter enters Polling.Active)
+        d.y = 0;
+        d.y_flagged = false;
+        d.lone = 0;
         d.act0 = None;
         d.act_flagged = false;
         d.ack_q.clear();
@@ -1143,7 +1161,7 @@ impl Checker {
     fn end_burst(&mut self, dir: usize, t: u64) {
         let Some(mut s) = self.d[dir].lfps_start.take() else { return };
         let mut t = t;
-        if self.cfg.auto && self.cfg.gen2 && self.ux.is_none() && self.warm.is_none() && self.warm_echo.is_none() && !self.d[1 - dir].prev_code && t - s < self.cfg.warm_class {
+        if self.cfg.auto && (self.cfg.gen2 || self.cfg.x2) && self.ux.is_none() && self.warm.is_none() && self.warm_echo.is_none() && !self.d[1 - dir].prev_code && t - s < self.cfg.warm_class {
             // A short LFPS burst at 10 GT/s outside a low power state and a Warm Reset is Polling.LFPS of a new attempt: a Polling timeout (7.5.4, Table 7-12) sent both ports
             // through Rx.Detect, and a PHY in Rx.Detect is back at 5 GT/s (PIPE: Rate = 0 in P2). Like after a Warm Reset the checker believes Gen 1 again and the next
             // negotiation decides the rate. The burst is measured in the tick of the rate it was sent at, so the conversion happens before its length is judged.
@@ -1304,7 +1322,9 @@ impl Checker {
                     let now = t0 * tp;
                     let a0 = *self.d[dir].act0.get_or_insert(now);
                     // Table 7-12: tPollingActiveTimeout is 12 ms (x1) and 24 ms (x2); the checker applies the Polling value to Recovery.Active too (an upper bound)
-                    let lim = (self.cfg.act_timeout * self.pm_factor() * 3 / 2 + self.k(us(20))) * tp;
+                    // `act_timeout` counts the ticks of the line rate (2000 ps at Gen 1 whatever the width, 825 ps at Gen 2)
+                    let unit_ps = if self.cfg.gen2 { G2_TICK_PS } else { TICK_PS };
+                    let lim = (self.cfg.act_timeout * self.pm_factor() * 3 / 2) * unit_ps + 20_000_000;
                     if !self.d[dir].act_flagged && now - a0 > lim {
                         self.d[dir].act_flagged = true;
                         self.flag(Rule::ActiveTimeout, t0, format!("TS1 ordered sets of the {} port for {} us without a TS2 (limit 1.5 x tPollingActiveTimeout)", ["downstream", "upstream"][dir], (now - a0) / 1_000_000));
@@ -2417,6 +2437,13 @@ impl Checker {
         next.alt = Some(Box::new(std::mem::take(&mut self.cfg)));
         self.cfg = *next;
         self.cfg.gen2 = gen2;
+        // the configuration of the other rate was parked with the width it had then: a new negotiation decides the width afresh (`set_x2`)
+        if self.cfg.x2 {
+            self.cfg.x2 = false;
+            if !gen2 {
+                self.cfg.skp_limit = 1808;
+            }
+        }
         self.restart(gen2, t_ps);
     }
 
@@ -2475,7 +2502,7 @@ impl Checker {
         ev.sort_by_key(|e| e.0);
         let mut enc = [Encoder::default(), Encoder::default()];
         for (t, dir, it) in ev {
-            if matches!(it, Some(Item::Sym(_) | Item::Sym2(..))) {
+            if matches!(it, Some(Item::Sym(_) | Item::Sym2(..) | Item::Sym2One(..))) {
                 self.pre_symbol(t);
             }
             let e = &mut enc[dir];

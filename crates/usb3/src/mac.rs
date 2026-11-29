@@ -295,6 +295,9 @@ pub struct Timing {
     /// Dual-lane (x2) operation from the start (Gen 1x2: the lane layer of `lanes.rs`, one lane tick = one `Item::Sym2`, LFPS on lane 0 only). Without `ssp` this is a fixed
     /// configuration of the model-to-model benches; with `ssp` the width is negotiated (`cap_x2`).
     pub x2: bool,
+    /// A negotiating port that fails Polling.Active / Configuration / Idle goes to Polling.PortMatch and advertises the next PHY capability of Table 7-15 (7.5.4.8.1, 7.3.10)
+    /// instead of Rx.Detect (**defined here**: off by default, the plain-timeout behaviour of the earlier runs; the fallback runs turn it on at both ports).
+    pub fb: bool,
 }
 
 impl Timing {
@@ -344,6 +347,7 @@ impl Timing {
             cap_x2: false,
             alt: None,
             x2: false,
+            fb: false,
         }
     }
 }
@@ -401,6 +405,7 @@ impl Default for Timing {
             cap_x2: false,
             alt: None,
             x2: false,
+            fb: false,
         }
     }
 }
@@ -438,6 +443,8 @@ pub enum Fault {
     LaneLfps(u32),
     /// Gen 2x2: the header of the `n`th data block of lane 1 reads "control" while lane 0 sends "data" (rule `U3-W5`).
     LaneHeader(u32),
+    /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
+    LaneDead,
 }
 
 /// A packet received from the link partner.
@@ -477,6 +484,8 @@ pub struct Stats {
     pub hot_resets: u32,
     /// Warm Resets signalled (downstream) or detected (upstream).
     pub warm_resets: u32,
+    /// Polling.Active / Configuration / Idle failures that sent the port to Polling.PortMatch with the next PHY capability (Table 7-15).
+    pub fallbacks: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -603,6 +612,8 @@ pub struct Mac {
     local_free: [u8; 2],
     /// Rx buffers per credit class and the credit letters in use: 4 (A..D), 7 (A..G) in Gen 2x2 (7.2.4.1, Table 7-5).
     ncred: u8,
+    /// `Timing::fb` of the port as built (the timing set in `cfg` is exchanged at each rate change).
+    fb: bool,
     got_adv: bool,
     got_cred: [bool; 2],
     /// Header sequence number mask (7 SuperSpeed, 15 SuperSpeedPlus).
@@ -730,6 +741,7 @@ impl Mac {
             rx_cred_idx: [0; 2],
             local_free: [4; 2],
             ncred: 4,
+            fb: false,
             got_adv: false,
             got_cred: [false; 2],
             smask: if gen2 { 15 } else { 7 },
@@ -769,6 +781,7 @@ impl Mac {
         m.neg = neg;
         m.alt = alt;
         m.cap_gen2 = cap_gen2 && m.alt.is_some();
+        m.fb = m.cfg.fb;
         m.ncred = if m.cfg.gen2 && x2 { 7 } else { 4 };
         m.local_free = [m.ncred; 2];
         m.set(L::RxDetectQuiet);
@@ -1621,7 +1634,7 @@ impl Mac {
                     return self.run(far_term);
                 }
                 if age >= self.cfg.active_timeout * self.x2f() {
-                    self.poll_fail();
+                    self.poll_train_fail();
                     return Item::Idle;
                 }
                 self.train_tx(false);
@@ -1634,7 +1647,7 @@ impl Mac {
                     return self.run(far_term);
                 }
                 if age >= self.cfg.config_timeout * self.x2f() {
-                    self.poll_fail();
+                    self.poll_train_fail();
                     return Item::Idle;
                 }
                 self.train_tx(true);
@@ -1645,7 +1658,7 @@ impl Mac {
                     return self.run(far_term);
                 }
                 if age >= self.cfg.idle_timeout {
-                    self.poll_fail();
+                    self.poll_train_fail();
                     return Item::Idle;
                 }
                 self.idle_tx();
@@ -1940,6 +1953,31 @@ impl Mac {
         self.script_tick()
     }
 
+    /// A Training Sequence error in Polling (7.3.10): a SuperSpeedPlus port goes to Polling.PortMatch to negotiate the next PHY capability (7.5.4.8.2, Table 7-15: Gen 2x2 -> Gen 2x1
+    /// -> Gen 1x2 -> Gen 1x1, "operate on the Configuration Lane" when a lane count is dropped); with `fb` unset, or below Gen 1x1, the plain timeout of `poll_fail` applies.
+    fn poll_train_fail(&mut self) {
+        if self.fb && self.neg {
+            if let Some((g2, x2)) = fallback((self.cap_gen2, self.cap_x2)) {
+                self.stats.fallbacks += 1;
+                if self.verbose {
+                    self.log.push(format!("t={} {:?} fallback {:?} -> {:?}", self.now, self.role, (self.cap_gen2, self.cap_x2), (g2, x2)));
+                }
+                self.switch_rate(false, false);
+                self.cap_gen2 = g2 && self.alt.is_some();
+                self.cap_x2 = x2;
+                self.pm_rx_match = 0;
+                self.pm_tx_after = 0;
+                self.lbpm_t0 = self.now;
+                self.lbpm_rx.reset();
+                self.lbpm_open = false;
+                self.end_scd_due = false;
+                self.set(L::PollPortMatch);
+                return;
+            }
+        }
+        self.poll_fail();
+    }
+
     fn poll_fail(&mut self) {
         self.poll_timeout_count += 1;
         let c = self.poll_timeout_count;
@@ -2119,6 +2157,13 @@ impl Mac {
                     return Item::Lfps2;
                 }
             }
+        }
+        if self.fault == Fault::LaneDead {
+            return match out {
+                Item::Sym2(a, _) if self.cfg.gen2 => Item::Sym2One(0, a),
+                Item::Sym2(a, _) => Item::Sym2(a, Sym::d(0)),
+                other => other,
+            };
         }
         if let Fault::LaneSkew(k) = self.fault {
             let g2 = self.cfg.gen2;

@@ -140,13 +140,14 @@ impl Golden {
         Vec::new()
     }
 
-    /// Bytes a write-back (ProbeAckData / ReleaseData) of an agent that does not report its stores carried: words in `own` are what that agent
-    /// last stored (the golden learns them); every other word must equal the golden. Returns the words that differ.
-    pub fn observe_writeback(&self, line: usize, data: &Line, own: std::ops::Range<usize>) -> Vec<usize> {
+    /// Bytes a write-back (ProbeAckData / ReleaseData) of an agent that does not report its data carried. With `learn` the words in `own` are what
+    /// that agent last stored (the golden learns them); otherwise (the agent's stores are reported with [`Golden::store`]) every word must equal
+    /// the golden. Returns the words that differ.
+    pub fn observe_writeback(&self, line: usize, data: &Line, own: std::ops::Range<usize>, learn: bool) -> Vec<usize> {
         let mut g = self.0.lock().expect("golden");
         let mut bad = Vec::new();
         for w in 0..WORDS {
-            if own.contains(&w) {
+            if learn && own.contains(&w) {
                 if g.lines[line][w] != data[w] {
                     g.lines[line][w] = data[w];
                     g.stores += 1;

@@ -427,6 +427,10 @@ struct Tap {
     own: std::ops::Range<usize>,
     c_rx: Vec<Beat>,
     d_rx: Vec<Beat>,
+    /// address of the Acquire of each source in flight (a Grant carries no address)
+    acquires: std::collections::HashMap<u32, u64>,
+    /// the client reports its stores (`st_valid` / `st_line` / `st_val` pins): its words are compared everywhere, not learned
+    st: Option<(usize, usize, usize)>,
     perms: Vec<Perm>,
     errors: Vec<String>,
     writebacks: u64,
@@ -449,29 +453,43 @@ impl Tap {
         (rx.len() == need).then(|| std::mem::take(rx))
     }
 
+    /// A store the client reported (one pulse per store): the golden's value of its word.
+    fn store(&mut self, line: usize, v: u64) {
+        if line < self.n_lines {
+            self.golden.store(line, self.own.start, v);
+        }
+    }
+
     fn sample(&mut self, ck: &Checker, link: &Link) {
         let cfg = ck.cfg().clone();
+        if link.a.fire() && matches!(link.a.beat.opcode, tilelink::A_ACQUIRE_BLOCK | tilelink::A_ACQUIRE_PERM) {
+            self.acquires.insert(link.a.beat.source, link.a.beat.address);
+        }
         if let Some(m) = Self::collect(&mut self.c_rx, &cfg, Chan::C, &link.c)
             && matches!(m[0].opcode, tilelink::C_PROBE_ACK_DATA | tilelink::C_RELEASE_DATA)
             && let Some(line) = self.line_of(m[0].address)
         {
             let bytes: Vec<u8> = m.iter().flat_map(|b| b.data.clone()).collect();
             let data = line_from_bytes(&bytes);
-            let bad = self.golden.observe_writeback(line, &data, self.own.clone());
+            let bad = self.golden.observe_writeback(line, &data, self.own.clone(), self.st.is_none());
             self.writebacks += 1;
             for w in bad {
                 self.errors.push(format!("client {} wrote back line {line} with word {w} = {:#x}, golden {:#x}", self.client, data[w], self.golden.word(line, w)));
             }
         }
         if let Some(m) = Self::collect(&mut self.d_rx, &cfg, Chan::D, &link.d)
-            && m[0].opcode == tilelink::D_GRANT_DATA
-            && let Some(line) = self.line_of(m[0].address)
+            && matches!(m[0].opcode, tilelink::D_GRANT | tilelink::D_GRANT_DATA)
         {
+            let addr = self.acquires.remove(&m[0].source);
+            if m[0].opcode == tilelink::D_GRANT_DATA
+                && let Some(line) = addr.and_then(|a| self.line_of(a))
+            {
             let bytes: Vec<u8> = m.iter().flat_map(|b| b.data.clone()).collect();
             let l = line_from_bytes(&bytes);
             self.grants_checked += 1;
             if let Some(w) = (0..WORDS).find(|&w| l[w] != self.golden.word(line, w)) {
                 self.errors.push(format!("GrantData into client {} for line {line} has word {w} = {:#x}, golden {:#x}", self.client, l[w], self.golden.word(line, w)));
+            }
             }
         }
         for line in 0..self.n_lines {
@@ -500,6 +518,8 @@ impl Foreign for TlMonitor {
             own: param(init, "TAP_OWN_LO", 4) as usize..param(init, "TAP_OWN_HI", 8) as usize,
             c_rx: Vec::new(),
             d_rx: Vec::new(),
+            acquires: std::collections::HashMap::new(),
+            st: init.input_index("st_valid").zip(init.input_index("st_line")).zip(init.input_index("st_val")).map(|((a, b), c)| (a, b, c)),
             perms: vec![Perm::N; n_lines],
             errors: Vec::new(),
             writebacks: 0,
@@ -522,6 +542,13 @@ impl Foreign for TlMonitor {
         if let Some(t) = &mut self.tap {
             if !rst {
                 let before = t.errors.len();
+                if let Some((v, l, d)) = t.st
+                    && rd(io, Some(v)) & 1 != 0
+                    && !rd_x(io, Some(v))
+                {
+                    let (line, val) = (rd(io, Some(l)) as usize, rd(io, Some(d)));
+                    t.store(line, val);
+                }
                 t.sample(&self.ck, &link);
                 for e in &t.errors[before..] {
                     io.print(&format!("TL-TAP {}: SCOREBOARD {e}\n", self.name));
@@ -886,7 +913,7 @@ impl Foreign for TlHubC {
             }
             if errs.is_empty() && self.h.errors.is_empty() {
                 let st = &self.h.stats;
-                io.print(&format!("TL-HUB {}: CLEAN acquires={} probes={} probe_ack_data={} grants={} grant_data={} release_acks={} exclusive_grants={} max_active={} waits_on_line={} accesses={} probed_for_access={} forwards={} forward_fallbacks={} hints={} golden_stores={}\n", self.name, st.acquires, st.probes, st.probe_ack_data, st.grants, st.grant_data, st.release_acks, st.exclusive_grants, st.max_active, st.waits_on_line, st.accesses, st.probed_for_access, st.forwards, st.forward_fallbacks, st.hints, self.golden.stores()));
+                io.print(&format!("TL-HUB {}: CLEAN acquires={} probes={} probe_ack_data={} grants={} grant_data={} release_acks={} exclusive_grants={} max_active={} waits_on_line={} accesses={} probed_for_access={} forwards={} forward_fallbacks={} hints={} fwd_ops={:?} golden_stores={}\n", self.name, st.acquires, st.probes, st.probe_ack_data, st.grants, st.grant_data, st.release_acks, st.exclusive_grants, st.max_active, st.waits_on_line, st.accesses, st.probed_for_access, st.forwards, st.forward_fallbacks, st.hints, st.fwd_ops, self.golden.stores()));
             }
         }
         if self.h.errors.len() > self.reported {

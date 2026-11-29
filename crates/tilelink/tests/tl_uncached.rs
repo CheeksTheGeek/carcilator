@@ -97,12 +97,40 @@ fn golden_covers_the_words_of_an_agent_that_reports_nothing() {
     use tilelink::cache::{Golden, WORDS, init_line};
     let g = Golden::with_words(2, 2, WORDS);
     let mut l = init_line(1);
-    assert!(g.observe_writeback(1, &l, 4..5).is_empty());
+    assert!(g.observe_writeback(1, &l, 4..5, true).is_empty());
     l[4] = 0xdead_beef;
-    assert!(g.observe_writeback(1, &l, 4..5).is_empty());
+    assert!(g.observe_writeback(1, &l, 4..5, true).is_empty());
     assert_eq!(g.word(1, 4), 0xdead_beef, "the golden learned the client's word");
     l[0] ^= 1;
-    assert_eq!(g.observe_writeback(1, &l, 4..5), vec![0], "a word the client does not own differs from the golden");
+    assert_eq!(g.observe_writeback(1, &l, 4..5, true), vec![0], "a word the client does not own differs from the golden");
+    // with the client's stores reported to the golden, its own word is compared too
+    g.store(1, 4, 0x1111);
+    let mut m = g.line(1);
+    assert!(g.observe_writeback(1, &m, 4..5, false).is_empty());
+    m[4] = 0x2222;
+    assert_eq!(g.observe_writeback(1, &m, 4..5, false), vec![4], "a write-back that lost the client's last store");
     assert!(g.report_perm(0, 1, Perm::T).is_empty());
     assert!(!g.report_perm(1, 1, Perm::B).is_empty(), "a Branch copy next to a Trunk copy violates single-writer");
+}
+
+#[test]
+fn forwarded_accesses_cover_every_opcode_and_survive_a_release_crossing() {
+    // fwd 95%: a Trunk owner that released the block while a request was on its way answers "not performed"; for a write the hub then probes the
+    // copy the owner kept (Release TtoB) down to None before it writes the memory
+    let (mut ops, mut fallbacks, mut not_performed, mut reprobes) = ([0u64; 6], 0u64, 0u64, 0u64);
+    for seed in 60..140u64 {
+        let mut cfg = mixed(8 + 8 * (seed as usize % 2), 3, 2, 2, seed, 95);
+        cfg.n_ops = 500;
+        cfg.uncached_ops = 500;
+        let (r, s) = run(cfg);
+        assert!(r.clean(), "seed {seed}: {}", show(&r));
+        for (k, v) in s.hub.stats.fwd_ops.iter().enumerate() {
+            ops[k] += v;
+        }
+        fallbacks += s.hub.stats.forward_fallbacks;
+        reprobes += s.hub.stats.forward_reprobes;
+        not_performed += s.caches.iter().map(|c| c.stats.updates_not_performed).sum::<u64>();
+    }
+    assert!(ops.iter().all(|&n| n > 0), "forwards per opcode (PutFull, PutPartial, Arith, Logic, Get, Intent): {ops:?}");
+    assert!(fallbacks > 0 && not_performed > 0 && reprobes > 0, "no release crossing was exercised: fallbacks {fallbacks}, not performed {not_performed}, re-probed writes {reprobes}");
 }

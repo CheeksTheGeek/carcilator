@@ -61,7 +61,7 @@ CONFIGS=(
   "bug_av2axi_strobe;FAIL:AV-HOST.*SCOREBOARD;;twin:av2axi32;+BR_FAULT=1"
   "bug_av2axi_awlen;FAIL:AMBA-MON.*VIOLATION AXI W-1;;twin:av2axi32;+BR_FAULT=2"
   "bug_axi2tl_rlast;FAIL:AMBA-MON.*VIOLATION AXI R-2;;twin:axi2tl32;+BR_FAULT=1"
-  "bug_axi2tl_mask;FAIL:TL-MON.*VIOLATION TL A-5|AMBA-MGR.*SCOREBOARD read id;;twin:axi2tl32;+BR_FAULT=2"
+  "bug_axi2tl_mask;FAIL:TL-MON.*VIOLATION TL A-6|AMBA-MGR.*SCOREBOARD read id;;twin:axi2tl32;+BR_FAULT=2"
   "bug_tl2axi_strobe;FAIL:TL-MST.*SCOREBOARD;;twin:tl2axi32;+BR_FAULT=1"
   "bug_tl2axi_awlen;FAIL:AMBA-MON.*VIOLATION AXI W-1;;twin:tl2axi32;+BR_FAULT=2"
   "bug_wb_rtl_sel;FAIL:AMBA-MGR.*SCOREBOARD read id;;--topology axi2wb --bug 3 --wait-max 3;"

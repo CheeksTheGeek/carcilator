@@ -26,6 +26,7 @@ NEED_COH='probes=[1-9][0-9]* probe_ack_data=[1-9][0-9]*'
 NEED_XB='matched\(A,B,C,D,E\)=\[[1-9][0-9]*, 0, 0, [1-9]'
 NEED_HIER='matched\(A,B,C,D,E\)=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9]'
 NEED_UNC='accesses=[1-9][0-9]* probed_for_access=[1-9][0-9]* forwards=[1-9]'
+NEED_FWD='forwards=[1-9][0-9]* forward_fallbacks=[0-9]+ hints=[1-9][0-9]* fwd_ops=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9]'
 
 # name ; PASS or FAIL:<extended regex of the defect's own signature> ; NEED regex of a PASS log ; gen_shell.py options (or twin:<name>) ; plusargs
 CONFIGS=(
@@ -37,8 +38,8 @@ CONFIGS=(
   "uh_model;PASS;denied=[1-9][0-9]* corrupt=[1-9][0-9]*;--topology uh_model --data-bytes 8 $DENY --set mst.N_OPS=600 --set mst.MAX_OUT=12;"
   "coh_model3;PASS;$NEED_COH;$COH;"
   "coh_model_hot;PASS;$NEED_COH;--topology coh_model --n-cached 4 --n-lines 2 --data-bytes 32 --n-ops 400 --set cache.ISSUE_PCT=80;"
-  "coh_rtl1;PASS;$NEED_COH;$COH_RTL;"
-  "coh_rtl2;PASS;tap_writebacks=[1-9][0-9]* tap_grants_checked=[1-9][0-9]*;--topology coh_rtl --n-cached 1 --n-rtl 2 --n-lines 4 --data-bytes 64 --n-ops 300;"
+  "coh_rtl1;PASS;tap_writebacks=[1-9][0-9]* tap_grants_checked=[1-9][0-9]*;$COH_RTL;"
+  "coh_rtl2;PASS;$NEED_COH;--topology coh_rtl --n-cached 1 --n-rtl 2 --n-lines 4 --data-bytes 64 --n-ops 300;"
   "xbar_ul32;PASS;$NEED_XB;--topology xbar_ul --data-bytes 4 --n-masters 2 --n-slaves 2 --n-ops 300;"
   "xbar_uh64;PASS;$NEED_XB;--topology xbar_uh --data-bytes 8 --n-masters 3 --n-slaves 3 --n-ops 300;"
   "xbar_uh128;PASS;$NEED_XB;--topology xbar_uh --data-bytes 16 --n-masters 4 --n-slaves 2 --n-ops 300 --seed 5;"
@@ -46,7 +47,7 @@ CONFIGS=(
   "hier_cu;PASS;$NEED_UNC;--topology coh_hier --data-bytes 8 --n-cached 2 --n-uncached 2 --n-hubs 2 --n-lines 3 --fwd-pct 60 --n-ops 300;"
   "hier_cu_wide;PASS;$NEED_HIER;--topology coh_hier --data-bytes 32 --n-cached 3 --n-uncached 1 --n-hubs 3 --n-lines 2 --n-ops 300;"
   "coh_unc_probe;PASS;accesses=[1-9][0-9]* probed_for_access=[1-9][0-9]* forwards=0;--topology coh_model --n-cached 3 --n-uncached 2 --n-lines 4 --data-bytes 16 --n-ops 300;"
-  "coh_unc_fwd;PASS;$NEED_UNC;--topology coh_model --n-cached 3 --n-uncached 2 --n-lines 3 --data-bytes 8 --fwd-pct 70 --n-ops 300;"
+  "coh_unc_fwd;PASS;$NEED_FWD;--topology coh_model --n-cached 3 --n-uncached 2 --n-lines 3 --data-bytes 8 --fwd-pct 70 --n-ops 300;"
   "uh_memq64;PASS;max_inflight=([4-9]|[1-9][0-9]);--topology uh_mem --queue 8 --data-bytes 8 --wait-max 2 --set mst.N_OPS=400 --set mst.MAX_OUT=8;"
   "ul_memq32;PASS;max_inflight=([3-9]|[1-9][0-9]);--topology ul_mem --queue 6 --data-bytes 4 --wait-max 1 --set mst.N_OPS=300 --set mst.MAX_OUT=8 --set mst.SEED=7;"
   "bug_tlq_source;FAIL:TL-MON.*VIOLATION TL D-[34];;--topology uh_mem --queue 8 --bug 1 --data-bytes 8 --set mst.N_OPS=300 --set mst.MAX_OUT=8;"
@@ -71,7 +72,7 @@ CONFIGS=(
   "bug_rtlc_lost_probe_data;FAIL:SCOREBOARD;;$COH_RTL --bug 3;"
   "bug_rtlc_lost_release_data;FAIL:SCOREBOARD;;$COH_RTL --bug 4;"
   "bug_rtlc_foreign_word;FAIL:TL-TAP.*SCOREBOARD client [0-9]+ wrote back line [0-9]+ with word 0;;$COH_RTL --bug 5;"
-  "bug_hub_stale_rtlword;FAIL:SCOREBOARD.*word [4-7];;$COH_RTL --set hub.FAULT_AGENT=2;+TL_HFAULT=1"
+  "bug_hub_stale_rtlword;FAIL:TL-(CACHE|TAP|HUB).*SCOREBOARD.*word [4-7];;$COH_RTL --set hub.FAULT_AGENT=2;+TL_HFAULT=1"
   "bug_xbar_misroute;FAIL:TL-NET.*VIOLATION TL N-1;;twin:xbar_uh64;+TL_XFAULT=1"
   "bug_xbar_source;FAIL:TL-NET.*VIOLATION TL N-2;;twin:xbar_uh64;+TL_XFAULT=2"
   "bug_xbar_altered;FAIL:TL-NET.*VIOLATION TL N-3;;twin:xbar_uh64;+TL_XFAULT=3"

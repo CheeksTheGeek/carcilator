@@ -84,6 +84,10 @@ pub struct HubStats {
     pub forwards: u64,
     pub forward_fallbacks: u64,
     pub hints: u64,
+    /// forwards by opcode (PutFull, PutPartial, Arith, Logic, Get, Intent)
+    pub fwd_ops: [u64; 6],
+    /// forwarded writes that found the owner gone: the copies left are probed to None before the memory is written
+    pub forward_reprobes: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -339,6 +343,7 @@ impl Hub {
             let msgs: Vec<Beat> = beats.iter().map(|b| Beat { source: src, corrupt: false, ..b.clone() }).collect();
             h.links[to / h.cfg.agents_per_link].b_q.push_back(Msg { beats: msgs, next: 0 });
             h.stats.forwards += 1;
+            h.stats.fwd_ops[first.opcode as usize] += 1;
         };
         if first.opcode == A_INTENT {
             // a hint changes nothing: acknowledged by the hub, or forwarded to the one agent that holds the block
@@ -386,6 +391,25 @@ impl Hub {
         let n = if resp_op == D_ACCESS_ACK_DATA { c.beats(first.size, true) as usize } else { 1 };
         let mut data: Vec<Vec<u8>> = Vec::new();
         let owner_performed = forwarded.is_some_and(|h| self.dir[line][h] == Perm::T);
+        let writes = matches!(first.opcode, A_PUT_FULL | A_PUT_PARTIAL | A_ARITH | A_LOGIC);
+        if forwarded.is_some() && !owner_performed && writes && first.opcode != A_INTENT {
+            // the owner released the block while the request was on its way and did not perform it; a copy it kept (Release TtoB) or any other copy
+            // must be invalidated before the memory is written: probe the holders down to None, then execute on the memory
+            let holders: Vec<usize> = (0..self.cfg.n_agents()).filter(|&j| self.dir[line][j] != Perm::N).collect();
+            if !holders.is_empty() {
+                let mut waiting = HashSet::new();
+                for j in holders {
+                    let m = self.probe_msg(j, false, Perm::N, self.line_addr(line));
+                    self.links[j / self.cfg.agents_per_link].b_q.push_back(m);
+                    self.stats.probes += 1;
+                    waiting.insert(j);
+                }
+                self.stats.forward_fallbacks += 1;
+                self.stats.forward_reprobes += 1;
+                self.active.insert(line, Txn { link: t.link, agent: t.agent, source: t.source, kind: Kind::Access { beats, forwarded: None, owner_resp: Vec::new() }, stage: Stage::Probing { waiting } });
+                return;
+            }
+        }
         if first.opcode == A_INTENT {
             self.stats.hints += 1;
         } else if forwarded.is_some() && owner_performed {
@@ -398,7 +422,9 @@ impl Hub {
             if forwarded.is_some() {
                 // the owner released the block while the request was on its way: it did not perform the access; the memory (which the Release
                 // brought up to date) is authoritative
-                self.stats.forward_fallbacks += 1;
+                if !writes {
+                    self.stats.forward_fallbacks += 1;
+                }
                 if resp_op == D_ACCESS_ACK_DATA && !owner_resp.iter().all(|b| b.corrupt) {
                     self.errors.push(format!("cycle {}: hub: line {line} is no longer held in Trunk yet the owner's answer to the forwarded access is not marked as not performed", self.cycle));
                 }

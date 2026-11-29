@@ -73,7 +73,12 @@ module tl_c_cache #(
   input  logic                e_ready,
   output logic [SINK_W-1:0]   e_sink,
   output logic                done,
-  output logic                fail
+  output logic                fail,
+  // store events (one pulse per store, one cycle after the copy changed): the line and the new value of this client's word. The golden
+  // scoreboard's tap on the link feeds them to the golden, so that the words of this client are checked like the words of the model clients.
+  output logic                st_valid,
+  output logic [7:0]          st_line,
+  output logic [63:0]         st_val
 );
   localparam int BEATS = 512 / DATA_W;
 
@@ -175,7 +180,9 @@ module tl_c_cache #(
       st <= S_IDLE; ret <= S_IDLE; ln <= 0; kind <= '0; want_t <= 1'b0; ops <= '0; counter <= 48'd1; sink_q <= '0; gbuf <= '0; beat <= 0; keep <= 1'b0;
       pb_valid <= 1'b0; pb_op <= '0; pb_param <= '0; pb_src <= '0; pb_line <= 0; pb_new <= '0; pb_cur <= '0; pb_data <= 1'b0; pb_c_param <= '0; pb_buf <= '0;
       rel_out <= 1'b0; rel_new <= '0; rel_param <= '0; rel_data <= 1'b0; rel_buf <= '0; errs <= '0;
+      st_valid <= 1'b0; st_line <= '0; st_val <= '0;
     end else begin
+      st_valid <= 1'b0;
       // latch a Probe
       if (b_valid && b_ready) begin
         pb_valid <= 1'b1; pb_op <= b_opcode; pb_param <= b_param; pb_src <= b_source; pb_line <= int'(bline_off >> 6);
@@ -208,6 +215,7 @@ module tl_c_cache #(
               kind <= 2'd1; want_t <= 1'b1;
               if (perm[l] == 2'd2) begin
                 ldata[l][WORD*64 +: 64] <= val_new; expw[l] <= val_new; dirty[l] <= 1'b1; counter <= counter + 48'd1; ops <= ops + 1;
+                st_valid <= 1'b1; st_line <= 8'(l); st_val <= val_new;
               end else st <= S_A;
             end else begin
               kind <= 2'd2;
@@ -276,6 +284,7 @@ module tl_c_cache #(
               expw[ln] <= val_new;
               dirty[ln] <= 1'b1;
               counter <= counter + 48'd1;
+              st_valid <= 1'b1; st_line <= 8'(ln); st_val <= val_new;
             end
             ops <= ops + 1;
             st <= S_IDLE;

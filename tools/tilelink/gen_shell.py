@@ -205,7 +205,7 @@ def gen_coherent(a, hdr):
     mon_cp = mon_params(a, cp, a.n_lines, nc)
     S = [foreign('tl_cache', 'TlCacheC', with_extra(a, 'cache', cache_cp), s_out, m_out + [('done', 1), ('fail', 1)]),
          foreign('tl_hub', 'TlHubC', with_extra(a, 'hub', hub_cp), hub_ins + [('flush', 1)], hub_outs + [('fail', 1)]),
-         foreign('tl_mon', 'TlMonitor', with_extra(a, 'mon', mon_cp), allp + [('flush', 1)], [('violations', 32)])]
+         foreign('tl_mon', 'TlMonitor', with_extra(a, 'mon', mon_cp), allp + [('flush', 1)] + ([('st_valid', 1), ('st_line', 8), ('st_val', 64)] if n_rtl else []), [('violations', 32)])]
     if n_unc:
         S += [foreign('tl_mst', 'TlMaster', with_extra(a, 'mst', dict(umaster_params(a, dict(cp, LEVEL=1, MAX_SIZE=6), 0, a.n_lines))), su_out, mu_out + [('done', 1), ('fail', 1)]),
               foreign('tl_mon_u', 'TlMonitorB', with_extra(a, 'mon', dict(mon_cp, LEVEL=1, MAX_SIZE=6)), allp1 + [('flush', 1)], [('violations', 32)])]
@@ -223,9 +223,11 @@ def gen_coherent(a, hdr):
     for j in range(n_rtl):
         i = n_rust + j
         ports_i = lp(i, f'_{i}')
-        T.append(f'  wire r{j}_done, r{j}_fail;')
+        T.append(f'  wire r{j}_done, r{j}_fail, r{j}_stv;')
+        T.append(f'  wire [7:0] r{j}_stl;')
+        T.append(f'  wire [63:0] r{j}_stw;')
         T.append(f'  tl_c_cache #(.DATA_W({8 * w}), .ADDR_W({a.addr_bits}), .N_LINES({a.n_lines}), .ID({10 + j}), .WORD({4 + j % 4}), .N_OPS({a.n_ops}), .SRC_W({a.source_bits}), .SINK_W({a.sink_bits}), .BUG({a.bug if j == 0 else 0})) u_rtlc{j} (.clock(clock), .reset(reset),\n'
-                 + conn(ports_i, strip=f'_{i}') + f',\n    .done(r{j}_done), .fail(r{j}_fail));')
+                 + conn(ports_i, strip=f'_{i}') + f',\n    .done(r{j}_done), .fail(r{j}_fail), .st_valid(r{j}_stv), .st_line(r{j}_stl), .st_val(r{j}_stw));')
         done_terms.append(f'r{j}_done')
         fail_terms.append(f'r{j}_fail')
     for u in range(n_unc):
@@ -249,7 +251,10 @@ def gen_coherent(a, hdr):
         if n_rtl and i >= n_rust:
             j = i - n_rust
             over = {'TAP_CLIENT': i, 'TAP_OWN_LO': 4 + j % 4, 'TAP_OWN_HI': 5 + j % 4}
-        T.append(f'  {mod}{inst_params(a, f"mon{i}", over)} u_mon{i} (.clock(clock), .reset(reset),\n' + conn(ports_i, strip=f'_{i}') + f',\n    .flush(flush), .violations(viol_{i}));')
+        stc = ''
+        if n_rtl and i < nc:
+            stc = f',\n    .st_valid(r{i - n_rust}_stv), .st_line(r{i - n_rust}_stl), .st_val(r{i - n_rust}_stw)' if i >= n_rust else ",\n    .st_valid(1'b0), .st_line(8'd0), .st_val(64'd0)"
+        T.append(f'  {mod}{inst_params(a, f"mon{i}", over)} u_mon{i} (.clock(clock), .reset(reset),\n' + conn(ports_i, strip=f'_{i}') + stc + f',\n    .flush(flush), .violations(viol_{i}));')
     done_expr = ' && '.join(done_terms)
     fail_expr = ' | '.join(fail_terms)
     what = f'{n_rust} caching client model(s)' + (f' + {n_rtl} RTL client(s) (BUG={a.bug})' if n_rtl else '') + (f' + {n_unc} uncached TL-UH master(s)' if n_unc else '') + ' -> hub model'

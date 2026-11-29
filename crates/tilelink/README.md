@@ -33,8 +33,10 @@ Carcilator: `crates/tilelink-carc` (`TlMaster`, `TlSlave`, `TlMonitor` (with the
   released the block while the request was on its way answers "not performed" (AccessAckData with every beat corrupt, AccessAck, HintAck) and the hub executes the access on the memory.
 * The crossbar sends a request whose address no window covers to outer link 0 (counted in `XbarStats::unmapped`); there is no decode-error response. The crossbar has no combinational path and one FIFO per input
   and channel; arbitration is round-robin per output.
-* Hierarchical topologies are trees (one crossbar level); a hub does not itself act as a caching agent towards an outer level (no cache-above-cache), and the golden tap covers write-backs and Grants of an RTL client
-  but cannot see stores that are never written back (an RTL ProbeAck that loses dirty data is found by the client's own record, as before).
+* Hierarchical topologies are trees (one crossbar level); a hub does not itself act as a caching agent towards an outer level (no cache-above-cache).
+* In the `coh_rtl` runs the RTL clients own one word each (words 4..7), the model clients words 0..3. The golden covers all eight words: a tap in the `TlMonitor` on each RTL link feeds the store events the RTL
+  client reports (`st_valid` / `st_line` / `st_val`) to the golden, compares every word of each of its write-backs and of each GrantData it receives with the golden, and reports its permissions to the
+  single-writer check; the RTL client still checks its own word against its own record. The tap sees an RTL store one cycle after it happened (nobody else can read the block meanwhile: the client holds Trunk).
 * The bridges are Carcilator foreign modules `TlToAxiF` / `AxiToTlF` (`tools/bridges/`: `axil2tl`, `axi2tl`, `tl2axil`, `tl2axi`, `tl2axi5`); they have no legacy-bus timeout (TL 4.4);
   `AxiToTl` does not bridge FIXED / WRAP / narrow / unaligned AXI transfers. `TlToAxi` carries TL-UH atomics as AXI5 atomic transactions (`with_axi5_atomics`) or as a
   read-modify-write on an AXI4 subordinate (atomic only with respect to the bridge itself).

@@ -4,7 +4,7 @@
 Source: **Universal Serial Bus 3.2 Specification, Revision 1.1, June 2022** (USB 3.0 Promoter Group; package `usb_32_202206.zip` from
 `https://www.usb.org/document-library/usb-32-revision-11-june-2022`, saved in `/mnt/ssd/carc-models-specs/usb3/`; the file read is
 `USB 3.2 Revision 1.1.pdf`, 569 pages, text extracted with `pdftotext -layout`). It folds in the ECNs of the package (Gen 1 SSCdf/dt, UFP exit
-condition, Gen 1 SKP OS correction, NRDY/ERDY behaviour, ... ; the ECN PDFs were not read one by one). PHY side: **PIPE 7.1** (Intel, ref. 643108,
+condition, Gen 1 SKP OS correction, NRDY/ERDY behaviour, ... ). All 19 ECN PDFs of the package (`USB 3.2 ECNs/`) were read (section 11): the ones that change a rule are folded in. PHY side: **PIPE 7.1** (Intel, ref. 643108,
 `/mnt/ssd/carc-models-specs/pipe/pipe71.pdf`), USB mode (Tables 3-3, 6-5, 8-6, section 8.3.2, 8.7, 8.9, 8.12). Citations are `USB3 <section>` /
 `USB3 Table n-m` and `PIPE <section>`. **"defined here"** marks a number or a choice the specifications leave open.
 
@@ -20,9 +20,8 @@ Layout of this directory: `README.md` (this file), `rules.md` (generated from `c
 
 Gen 1x1 = SuperSpeed (5 GT/s, 8b/10b, 3-bit header sequence numbers, 4 header buffers, LCRD_A..D); Gen 1x2, Gen 2x1 (10 GT/s, 128b/132b) and Gen 2x2 are
 SuperSpeedPlus (4-bit sequence numbers, Type 1 / Type 2 buffer credits LCRD1_x / LCRD2_x, TT field in ACK/DPH, length-field replica in the Gen 2
-non-deferred DPH, up to 7 buffers in Gen 2x2) (USB3 7.1.1, 7.2.2.2, 7.2.4.1). The models, the PHY and the RTL of this work are **Gen 1x1 only**;
-Gen 2 / x2 are covered by this extraction, by the codecs (`usb3::gen2`: 128b/132b blocks, scrambler, ordered sets, DC balance, SKP) and by the
-Gen 2 block-stream checker; the Gen 2 and x2 link layers, LBPM and port-match are not modelled (section 9).
+non-deferred DPH, up to 7 buffers in Gen 2x2) (USB3 7.1.1, 7.2.2.2, 7.2.4.1). The Rust MAC / host / device models and the link checker cover **Gen 1x1 and Gen 2x1**
+(`Timing::gen2()`, `CheckCfg::gen2()`, `usb3::sym2`); the PHY, the RTL and the Carcilator runs are Gen 1x1; Gen 1x2 / Gen 2x2 bonding, LBPM and port-match are not modelled (section 9).
 
 ## 2. Physical layer: coding and scrambling (USB3 ch. 6)
 
@@ -247,6 +246,33 @@ their serialized 12 bytes so a resend is byte-identical except DL / CRC-5.
 `rules.md` (generated). `U3-C*` coding / scrambling / SKP, `U3-F*` framing, `U3-K*` packet integrity, `U3-L*` link flow control, `U3-P*` power / LFPS timing / training,
 `U3-X*` protocol layer, `U3-G*` Gen 2 block stream, `U3-PIPE-*` PIPE USB mode. Every rule has a negative test that must report exactly that ID.
 
+### 7.1 Gen 2x1 additions (`U3-G6`..`U3-G9`, generalised wording of `C3 C4 K5 L1 L3 L4 L5 L8 X1`)
+`G6` DphReplica (DPHSTART + two copies of the length), `G7` NullCrc (partially nullified DPP, ECN), `G8` BlockAlign (control / data block mixing), `G9` SkpRxEq (ECN: SKP in Polling.RxEQ no more often
+than once per 128 TSEQ). The Gen 2 link checker (`CheckCfg::gen2()`) shares the Gen 1 upper half: the same IDs apply with 4-bit sequence numbers, per-class (Type 1 / Type 2) credits and
+tick = 825 ps; negatives of the Gen 2 forms are in `tests/negatives2.rs`, the Gen 2 stream writer in `tests/gen2neg/mod.rs`.
+
+### 7.2 Power management additions (`U3-P8`, `U3-P9`, `U3-X8`)
+`P8` only a downstream port requests U3 and an upstream port never answers LGO_U3 with LXU (7.2.4.2.4), `P9` U1 exit no earlier than U1_MIN_RESIDENCY_TIMER (3 us) after the LPMA (7.2.4.2.7),
+`X8` device notification types 1..5, FUNCTION_WAKE only after SET_FEATURE(FUNCTION_SUSPEND) with function remote wake enabled (interface recipient, bmRequestType 01h, wValue = selector 0, wIndex MSB bit 1 =
+Function Remote Wake Enable, i.e. wIndex bit 9, LSB = the first interface; 9.4.9, Table 9-9; DEVICE_REMOTE_WAKEUP is ignored by Enhanced SuperSpeed devices, 9.2.5.4; the RTL device accepts it only when
+configured, which the host program ensures). The RTL device initiates U1 / U2 entry only after SET_FEATURE(U1_ENABLE / U2_ENABLE) (device recipient, selectors 48 / 49, 9.4.9); no rule checks that
+the enable preceded an LGO from a device (gap). Device-initiated U1 / U2 entry (the device sends LGO_Ux; concurrent requests resolved as in 7.2.4.2.5), device-initiated exit (an ERDY after a flow-controlled IN wakes the link) and
+U3 suspend with remote wakeup (device LFPS wakeup >= 80 us, FUNCTION_WAKE notification after U0) run in the Rust models (`Device::auto_ux`, `echo_delay`, `remote_wake`; host jobs `WaitLink`,
+`WaitU0`, `WaitNotification`, `BulkInUx`; `tests/pm.rs`, Gen 1x1 and Gen 2x1) and in the RTL / Carcilator `dpm` configuration (`crates/usb3-pipe-carc/README.md`).
+
+### 7.4 Protocol additions (`U3-X10`)
+`X10` after an NRDY of an IN endpoint the host's next ACK TP does not carry the Retry bit (ECN NRDY ERDY Behavior). Host retransmission of an OUT data packet after the device's ACK with Retry (payload error) and
+after an NRDY rewinds to the start of the packet (`tests/proto2.rs`, Gen 1x1 and Gen 2x1).
+
+### 7.3 Inband reset additions (`U3-T4`, `U3-X9`, `U3-P10`, `U3-P11`)
+`T4` each port sends at least 16 TS2 with the Reset bit before de-asserting it (7.5.12.3.1), `X9` after a Hot Reset a device sends packets only to address 0 or to the address of a later SET_ADDRESS,
+`P10` a Warm Reset is an LFPS burst of 80..120 ms from the downstream port (bursts above 10 ms are read as Warm Reset), `P11` the upstream port declares the detection 18..50 ms after the start by
+asserting LFPS itself and keeps asserting it until the downstream LFPS ends (6.9.3: "shall continue to assert the Warm Reset until it no longer receives any LFPS"; the 2 us slack is defined here).
+Models: `Job::HotReset`, `Job::BulkInHotReset`, `Job::WarmReset` (host), the device returns to the default state on either reset and redoes the Port Capability exchange after a Warm Reset
+(`tests/reset.rs`, Gen 1x1 and Gen 2x1; Warm Reset with scaled `Timing::t_reset` / `warm_detect` and checker `warm_class` / `treset` / `treset_delay`, all defined here). The Hot Reset downstream port
+sends at least 16 Reset TS2 even if the partner de-asserts early (7.5.12.3.2 condition 1). Warm Reset out of a low power state (Figure 6-34) is not covered: the checker cannot yet tell the exit
+handshake response from the Warm Reset echo while the link is in U3 (gap).
+
 ## 8. "Defined here" choices
 1. One symbol per tick (PCLK 500 MHz class, 8-bit PIPE, `Rate` 0): not a data-width generic like `pcie-pipe`; the symbol time is 2000 ps.
 2. The line carries the LFPS **burst envelope** (on/off per tick); `tPeriod`, amplitude, duty cycle and common mode are not modelled. A receiver detect is an instantaneous
@@ -261,19 +287,45 @@ their serialized 12 bytes so a resend is byte-identical except DL / CRC-5.
 7. U0 entry: both models accept the peer's advertisement in any order; credit and sequence tracking in the checker re-bases at every U0 entry.
 8. Compliance Mode and Loopback are not entered by the models (the LTSSM leaves the transition to Compliance disabled, as the default for a downstream port allows).
 9. The Gen 2 SKP OS is 24 symbols (20 SKP, SKPEND, 3 seed).
+10. Gen 2x1 symbol time is 825 ps (132 bits per 16-symbol block at 10 Gb/s); one symbol per tick; `Item::Sym{d,k}` with `k` = the symbol is in a control block (header 1100b). Ordered sets
+    start on a block boundary: a unit that ends mid-block is padded with idle symbols (5Ah) to the boundary before a SYNC / SDS / SKP / training set (the specification states only that ordered
+    sets are blocks; packets may start at any symbol and cross blocks, 7.2.1.3). The SKP interval is Y/40 with Y counted in symbols / 16.
+11. Gen 2 training shortcut: both ports are Gen 2 capable, so SCD1/SCD2, Polling.LFPSPlus, PortMatch and PortConfig (LBPM) are skipped: Polling.LFPS -> Polling.RxEQ (SYNC then 524,288 TSEQ, SYNC
+    every 16384) -> Active -> Configuration (a SYNC every 32 TS1/TS2) -> Idle (one SDS, then idle symbols) -> U0. Receivers do not check TS symbols 14 / 15 (ECN); the checker's G3 still checks
+    transmitters. Port Capability LMPs of a Gen 2 port carry zero speed and zero buffers, and the Port Configuration LMP a zero link speed (Tables 8-7, 8-9 reserve them when not at Gen 1x1). Appendix D Figure D-4 (read) confirms the Gen 2 DPH layout
+    (DPHP x3 EPF, 12 header bytes, CRC-16, link control word, four length field replica bytes, SDP x3 EPF directly after) and idle symbols between packets; the idle padding up to a block boundary before an ordered set is not shown there
+    and stays "defined here".
+12. Gen 2 data packet payloads end at the length given by the header (7.2.4.1.6, 7.2.1.2.2), found from the header, or from the replica when both copies agree and the header is bad; DPPABORT after
+    the full length is a partially nullified DPP (invalid CRC-32 required, ECN).
 
 ## 9. Not modelled / gaps
-Gen 2 and x2 link layers (4-bit sequence numbers, Type 1/2 credits, DPH length replica, SDS, SKP/SYNC scheduling in a running link), LFPSPlus, PortMatch, PortConfig, SCD / LBPM
-signalling, Compliance Mode, Loopback (and BERT), Warm Reset detection delay, hubs (route string, deferred, DL propagation), isochronous and stream protocols, PTM / LDM, LTM,
-device notifications other than FUNCTION_WAKE encoding, USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
+Not done in this work (time ran out; each needs the spec text read and a model + rule + negative + fault run): Gen 1x2 / Gen 2x2 lane bonding (lane-to-lane skew, striping, 6.13, the Gen 1x2 SKP rule of the ECN), the Gen 2
+RTL / Carcilator run (the PHY model has the PIPE 10 GT/s block mode, rules `U3-PIPE-9..11`, but no MAC or RTL drives it end to end, so rules `U3-G6..G9` and the Gen 2 forms of the link rules have negatives and
+model-to-model runs but no Carcilator fault run), Compliance Mode (7.5.5, patterns CP0..CP16), Loopback and BERT (7.5.11, 6.8.4, ECN passthrough loopback), isochronous transfers (8.12.6; only the host's ITPs and their `U3-X7` timing exist), stream protocol (8.12.1.4:
+Stream ID fields are encoded and carried, no SPSM / stream NRDY / ERDY), PTM / LDM / LTM, Warm Reset out of U3 / Ux (Figure 6-34: the checker cannot tell the exit handshake response from the Warm Reset echo there), the `U3-X10` rule
+and `U3-P10` have Carcilator fault runs injected by the host model (`+USB3_HOSTFAULT`, `+USB3_WARMSHORT`), `U3-PIPE-9..11` have no Carcilator run (only the PHY model implements the 10 GT/s signals), LFPSPlus, PortMatch, PortConfig, SCD / LBPM signalling, Gen 2 scrambling disable, hubs (route string, deferred, DL propagation),
+device notifications other than FUNCTION_WAKE (LTM, BUS_INTERVAL_ADJUSTMENT, HOST_ROLE_REQUEST, SUBLINK_SPEED are only validated, no behaviour), USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
 configuration lane. The Gen 2 scrambler has no specification known-answer sequence (2.2).
 
 ## 10. Where the models and gates are
 * `crates/usb3`: `code` (8b/10b, Gen 1 scrambler, CRCs), `hdr` (header packets, link control word, link commands), `sym` (symbol serializer / parser), `mac` (Gen 1x1 LTSSM + link layer),
-  `proto` (host controller + device with bulk loopback), `checker` (41 Gen 1 rules), `gen2` (Gen 2 codecs + 5-rule block-stream checker), `sim` / `bench` (model-to-model benches).
-  `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`), model-to-model link and e2e tests, live fault tests.
-* `crates/usb3-pipe`: PIPE USB-mode PHY and 8-rule PIPE checker (`pipe_rules.md`), one negative per rule.
+  `proto` (host controller + device with bulk loopback, power management, resets), `checker` (58 rules; Gen 1x1 and Gen 2x1), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
+  `sim` / `bench` (model-to-model benches). `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`, Gen 2 forms in `tests/negatives2.rs`), model-to-model link and e2e
+  tests (`link.rs`, `link2.rs`, `e2e.rs`, `e2e2.rs`, `pm.rs`, `reset.rs`, `proto2.rs`), live fault tests.
+* `crates/usb3-pipe`: PIPE USB-mode PHY (5 GT/s 8b/10b and 10 GT/s 128b/132b block mode: `Rate`, `TxStartBlock`, `TxSyncHeader`, `TxDataValid`, `RxStartBlock`, `RxSyncHeader`, `RxDataValid`; one byte per PCLK,
+  "defined here": PCLK = the 825 ps symbol time, so no `TxDataValid` throttling is needed; a rate change takes 8 cycles and one PhyStatus pulse) and 11-rule PIPE checker (`pipe_rules.md`), one negative per rule, a
+  two-PHY round trip of a Gen 2 stream (SYNC, TSEQ, TS1, SDS, idle blocks, SKP ordered set) in `tests/phy.rs`.
 * `crates/usb3-pipe-carc`, `rtl/usb3_ref`, `tools/usb3`: the Carcilator end-to-end (our RTL device controller behind PIPE enumerated by the host model through the PHY, bulk
-  loopback, U1 and U2 entry / exit, five fault runs, each reported by exactly its own rule ID; `tools/usb3/run_all.sh`, README in `crates/usb3-pipe-carc`).
+  loopback, U1 and U2 entry / exit, fault runs each reported by exactly its own rule ID: five in `quick`, six in `dpm` (device-initiated power management, remote wakeup), three in `rst` (Hot / Warm Reset);
+  `tools/usb3/run_all.sh`, README in `crates/usb3-pipe-carc`).
 * Additional "defined here" choices of the RTL / bench: the `quick` Carcilator configuration scales Rx.Detect.Quiet (12 ms -> 100 cycles) and the TSEQ count (65536 -> 64) on the host
   model, the RTL and the checker; the `spec` configuration runs the specification values; PCLK is generated by the testbench; a fault run ends 20000 cycles after its first violation.
+
+## 11. ECNs of the package (`USB 3.2 ECNs/`, 19 PDFs: the seven that touch the link or protocol layer were read in full, the other twelve from their title and brief description)
+Folded in: *Gen 2 SKP OS Insertion in Polling.RxEQ* (rule `U3-G9`; a SKP OS is optional there, never more often than once per 128 TSEQ), *SSP partially nullified DPP CRC-32* (`U3-G7`), *TSx Symbols 14 & 15
+No Check* (receivers of the models do not check symbols 14 / 15), *Gen 1x2 SKP OS Correction* (SKP after HP / DP / link command / idle; up to 8 idle symbols may precede a scheduled SKP; Gen 1x2 count is
+Y/354 x (1 + retimers): noted for the bonding gap), *NRDY ERDY Behavior* (a retry request answered with NRDY or a deferred ERDY is discarded and the next transaction has no retry bit: item 4 of the
+protocol work), *Gen1 Passthrough Loopback* (a loopback slave retransmits the decoded 8b symbols, invalid groups replaced by K28.4, or the 10b groups unchanged; Gen 2 retransmits whole blocks),
+*UFP Exit Condition Clarification* (eSS.Disabled -> Rx.Detect for an upstream port when directed or VBUS valid: no VBUS in the models). No change to a rule: *VCM & TXDetect*, *TxEQ Equalization
+Settings*, *Remove WiMax Friendly SSC*, *Gen1 SSCdf/dt Limit*, *Retimer Gen1 Clock Switch SSCdf/dt*, *Retimer tPollingSCDLFPSTimeout* (two ECNs: they redefine the timer of the SCD / LFPSPlus handshake for retimers and faulty Gen 1 devices; that handshake is not modelled, gap), *RetimerEditorial*, *System RFI spec add CP0*, *BLR JTF
+Jitter Gain limit*, *USB FW Update* (electrical / retimer / chapter 9 firmware update, outside the link and protocol layers), *Updated Appendix E redline* (retimer).

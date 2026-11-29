@@ -147,6 +147,12 @@ pub enum RxErr {
     Babble,
     /// An unexpected K symbol outside a packet.
     UnknownK,
+    /// Gen 2: a framing ordered set with one corrupt symbol of four (tolerated, 7.3.4; counts towards the Soft Error Count).
+    FramingTolerated,
+    /// Gen 2: a control block symbol inside a data block or the reverse (the block alignment is lost).
+    BlockAlign,
+    /// Gen 2: a SKP ordered set that is not 4N SKP symbols, SKPEND and the three seed symbols of the LFSR state.
+    SkpMalformed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,6 +162,9 @@ pub enum RxEv {
     /// TSEQ; `ok` = all 32 symbols correct.
     Tseq { ok: bool },
     Skp,
+    /// Gen 2 SYNC / SDS ordered sets (`ok` = the pattern is correct).
+    Sync { ok: bool },
+    Sds { ok: bool },
     Idle,
     Hp(Box<HpBody>),
     /// A link command: the two received words.
@@ -170,6 +179,8 @@ pub enum RxEv {
 pub struct HpBody {
     pub bytes: [u8; 16],
     pub p: HpParse,
+    /// Gen 2 non-deferred data packet header: the two copies of the data length that follow the link control word.
+    pub rep: Option<(u16, u16)>,
 }
 
 /// An event with the time of its first and last symbol (caller units).
@@ -319,7 +330,7 @@ impl SymRx {
                 }
                 let bytes: [u8; 16] = buf.try_into().unwrap();
                 let p = crate::hdr::parse_hp(&bytes);
-                self.emit(t0, now, RxEv::Hp(Box::new(HpBody { bytes, p })));
+                self.emit(t0, now, RxEv::Hp(Box::new(HpBody { bytes, p, rep: None })));
             }
             St::Lcb { mut buf, t0 } => {
                 if s.k {

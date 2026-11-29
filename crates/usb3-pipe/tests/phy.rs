@@ -4,6 +4,8 @@
 
 use usb3::checker::LineItem;
 use usb3::code::*;
+use usb3::sym::Sym;
+use usb3::sym2::SymTx2;
 use usb3_pipe::checker::PipeChecker;
 use usb3_pipe::phy::*;
 use usb3_pipe::pipe::*;
@@ -235,6 +237,7 @@ fn neg(rule: PipeRule) -> Vec<&'static str> {
     let mut h = H::new(match rule {
         PipeRule::LfpsLatency => PhyFault::LfpsRxLate,
         PipeRule::DetectResult => PhyFault::DetectAlwaysPresent,
+        PipeRule::RxBlock => PhyFault::RxStartEveryByte,
         _ => PhyFault::None,
     });
     match rule {
@@ -285,6 +288,35 @@ fn neg(rule: PipeRule) -> Vec<&'static str> {
             h.m.tx_detect_rx = true;
             h.run(60);
         }
+        PipeRule::BlockStart => {
+            h.reset();
+            h.power(pd::P0);
+            h.m.rate = 1;
+            h.wait_status();
+            h.m.tx_elec_idle = false;
+            // TxStartBlock again after five bytes of a 16-byte block
+            for i in 0..12u8 {
+                h.m.tx_data = i;
+                h.m.tx_start_block = i == 0 || i == 5;
+                h.m.tx_sync_header = 0b0011;
+                h.step();
+            }
+        }
+        PipeRule::RateChange => {
+            h.reset();
+            h.m.rate = 1; // in P2
+            h.run(40);
+        }
+        PipeRule::RxBlock => {
+            h.reset();
+            h.power(pd::P0);
+            h.m.rate = 1;
+            h.wait_status();
+            for i in 0..20u8 {
+                h.line_in = LineItem::Sym2(Sym { d: i, k: false });
+                h.step();
+            }
+        }
     }
     h.chk.rule_set()
 }
@@ -307,4 +339,115 @@ fn catalogue_matches_the_pipe_rule_enum() {
         std::fs::write(path, &s).unwrap();
     }
     assert_eq!(std::fs::read_to_string(path).expect("docs/ref/usb3/pipe_rules.md (USB3_WRITE_CATALOGUE=1)"), s);
+}
+
+/// Two PHYs at 10 GT/s back to back (the line carries one block symbol per PCLK): MAC 1 sends a Gen 2 stream (SYNC, TSEQ, TS1, SDS, idle data blocks, a SKP ordered set), MAC 2 receives it
+/// with RxStartBlock / RxSyncHeader at every block boundary; both PIPE checkers stay silent.
+#[test]
+fn block_mode_round_trip_at_10gt() {
+    let mut a = Phy::new(PhyTiming::default());
+    let mut b = Phy::new(PhyTiming::default());
+    let (mut ca, mut cb) = (PipeChecker::default(), PipeChecker::default());
+    let mut ma = MacSigs::default();
+    let mut mb = MacSigs { rx_termination: true, ..MacSigs::default() };
+    ma.rx_termination = true;
+    let (mut la, mut lb) = (LineItem::Idle, LineItem::Idle);
+    let mut tx = SymTx2::default();
+    tx.sync();
+    tx.tseq();
+    tx.ts(false, 0);
+    tx.sds();
+    for _ in 0..40 {
+        tx.idle();
+    }
+    tx.skp();
+    for _ in 0..20 {
+        tx.idle();
+    }
+    let mut sent: Vec<(u8, bool)> = Vec::new();
+    let mut starts_sent = 0usize;
+    let mut got: Vec<(u8, bool, bool, u8)> = Vec::new();
+    let step = |ma: &MacSigs, mb: &MacSigs, a: &mut Phy, b: &mut Phy, ca: &mut PipeChecker, cb: &mut PipeChecker, la: &mut LineItem, lb: &mut LineItem| -> (PhySigs, PhySigs) {
+        let (pa, oa) = a.tick(ma, *lb, true);
+        let (pb, ob) = b.tick(mb, *la, true);
+        ca.cycle(ma, &pa, *lb, oa, true);
+        cb.cycle(mb, &pb, *la, ob, true);
+        *la = oa;
+        *lb = ob;
+        (pa, pb)
+    };
+    let mut cyc = 0;
+    let mut reset_done = false;
+    let (mut power_done, mut rate_done) = (false, false);
+    let mut blk_pos = 0usize;
+    let mut skp = false;
+    let mut skp_end: Option<usize> = None;
+    let mut out_of_data = false;
+    while cyc < 3000 && !(out_of_data && cyc > 0 && got.len() >= sent.len() && !sent.is_empty()) {
+        cyc += 1;
+        if cyc == 5 {
+            ma.reset_n = true;
+            mb.reset_n = true;
+        }
+        let (pa, pb) = step(&ma, &mb, &mut a, &mut b, &mut ca, &mut cb, &mut la, &mut lb);
+        if cyc > 6 && !reset_done && !pa.phy_status && !pb.phy_status {
+            reset_done = true;
+            ma.power_down = pd::P0;
+            mb.power_down = pd::P0;
+        } else if reset_done && !power_done && a.power_state() == pd::P0 && b.power_state() == pd::P0 {
+            power_done = true;
+            ma.rate = 1;
+            mb.rate = 1;
+        } else if power_done && !rate_done && a.rate() == 1 && b.rate() == 1 && !pa.phy_status && !pb.phy_status {
+            rate_done = true;
+        }
+        if pb.rx_valid {
+            got.push((pb.rx_data, pb.rx_data_valid, pb.rx_start_block, pb.rx_sync_header));
+        }
+        if rate_done && !out_of_data {
+            match tx.pop() {
+                Some(s) => {
+                    ma.tx_elec_idle = false;
+                    ma.tx_data = s.d;
+                    ma.tx_data_valid = true;
+                    let start = blk_pos == 0;
+                    ma.tx_start_block = start;
+                    ma.tx_sync_header = if s.k { 0b1100 } else { 0b0011 };
+                    if start {
+                        skp = s.k && s.d == 0xcc;
+                        skp_end = None;
+                        starts_sent += 1;
+                    }
+                    blk_pos += 1;
+                    let done = if skp {
+                        if skp_end.is_none() && s.d == 0x33 {
+                            skp_end = Some(blk_pos + 3);
+                        }
+                        skp_end.is_some_and(|e| blk_pos >= e)
+                    } else {
+                        blk_pos == 16
+                    };
+                    if done {
+                        blk_pos = 0;
+                    }
+                    sent.push((s.d, s.k));
+                }
+                None => {
+                    out_of_data = true;
+                    ma.tx_elec_idle = true;
+                }
+            }
+        }
+    }
+    assert!(rate_done && out_of_data, "rate change / stream did not complete");
+    assert_eq!(got.len(), sent.len());
+    for (i, (g, s)) in got.iter().zip(&sent).enumerate() {
+        assert_eq!((g.0, g.1), (s.0, true), "byte {i}");
+    }
+    assert_eq!(got.iter().filter(|g| g.2).count(), starts_sent, "one RxStartBlock per block");
+    for g in got.iter().filter(|g| g.2) {
+        assert!(g.3 == 0b0011 || g.3 == 0b1100);
+    }
+    assert!(got.iter().any(|g| g.2 && g.3 == 0b1100) && got.iter().any(|g| g.2 && g.3 == 0b0011));
+    assert!(ca.v.is_empty() && cb.v.is_empty(), "{:?} {:?}", ca.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>(), cb.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
 }

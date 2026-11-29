@@ -47,6 +47,17 @@ impl Lcw {
     pub fn word(&self) -> u16 {
         self.info() | (crc5(self.info()) << 11)
     }
+    /// SuperSpeedPlus (Gen 2) information bits: 4-bit header sequence number (bit 3 used), reserved bits 5:4.
+    pub fn info_ssp(&self) -> u16 {
+        (self.seq as u16 & 15) | ((self.hub as u16 & 7) << 6) | ((self.dl as u16) << 9) | ((self.df as u16) << 10)
+    }
+    pub fn word_ssp(&self) -> u16 {
+        self.info_ssp() | (crc5(self.info_ssp()) << 11)
+    }
+    pub fn parse_ssp(w: u16) -> (Lcw, bool, bool) {
+        let l = Lcw { seq: (w & 15) as u8, hub: ((w >> 6) & 7) as u8, dl: (w >> 9) & 1 == 1, df: (w >> 10) & 1 == 1 };
+        (l, (w >> 11) == crc5(w & 0x7ff), (w >> 4) & 3 == 0)
+    }
     /// Parse a word: the decoded fields, whether the CRC-5 is good, and whether reserved bits 5:3 are zero.
     pub fn parse(w: u16) -> (Lcw, bool, bool) {
         let l = Lcw { seq: (w & 7) as u8, hub: ((w >> 6) & 7) as u8, dl: (w >> 9) & 1 == 1, df: (w >> 10) & 1 == 1 };
@@ -71,7 +82,18 @@ pub struct Tp {
     pub tpf: bool,
     /// Notification type (DEV_NOTIFICATION only).
     pub ntype: u8,
+    /// Transfer type (SuperSpeedPlus, ACK only; zero in SuperSpeed): 100 control, 101 isochronous, 110 bulk, 111 interrupt (Table 8-13).
+    pub tt: u8,
+    /// Device notification payload, DW1[19:8]: the interface number of FUNCTION_WAKE (bits 7:0), the BELT of a latency tolerance message (12 bits) (Tables 8-19, 8-20).
+    pub dnp: u16,
 }
+
+/// Device notification types (Table 8-18).
+pub const NOTIF_FUNCTION_WAKE: u8 = 1;
+pub const NOTIF_LTM: u8 = 2;
+pub const NOTIF_BUS_INTERVAL_ADJUSTMENT: u8 = 3;
+pub const NOTIF_HOST_ROLE_REQUEST: u8 = 4;
+pub const NOTIF_SUBLINK_SPEED: u8 = 5;
 
 /// A data packet header (Table 8-25).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,7 +108,15 @@ pub struct Dph {
     pub len: u16,
     pub pp: bool,
     pub sid: u16,
+    /// Transfer type (SuperSpeedPlus only; zero in SuperSpeed), as `Tp::tt`.
+    pub tt: u8,
 }
+
+/// Transfer type encodings (SuperSpeedPlus, Tables 8-13, 8-25).
+pub const TT_CONTROL: u8 = 4;
+pub const TT_ISO: u8 = 5;
+pub const TT_BULK: u8 = 6;
+pub const TT_INT: u8 = 7;
 
 /// A link management packet: sub-type and the three payload words in raw form (`w0` holds bits 31:9 of DWORD 0 shifted down).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,8 +132,19 @@ impl Lmp {
     pub fn port_cap(dir: u8, tiebreak: u8) -> Lmp {
         Lmp { sub: LMP_PORT_CAP, w0: 1, dw1: 4 | ((dir as u32 & 3) << 16) | ((tiebreak as u32 & 15) << 20), dw2: 0 }
     }
+    /// Port Capability LMP of a port that is not operating at Gen 1x1: link speed and number of header buffers are reserved (zero) (Table 8-7).
+    pub fn port_cap_ssp(dir: u8, tiebreak: u8) -> Lmp {
+        Lmp { sub: LMP_PORT_CAP, w0: 0, dw1: ((dir as u32 & 3) << 16) | ((tiebreak as u32 & 15) << 20), dw2: 0 }
+    }
+    pub fn port_cap_gen(dir: u8, tiebreak: u8, gen2: bool) -> Lmp {
+        if gen2 { Lmp::port_cap_ssp(dir, tiebreak) } else { Lmp::port_cap(dir, tiebreak) }
+    }
     pub fn port_cfg() -> Lmp {
         Lmp { sub: LMP_PORT_CFG, w0: 1, dw1: 0, dw2: 0 }
+    }
+    /// Port Configuration LMP: the link speed field is reserved (zero) when not operating at Gen 1x1 (Table 8-9).
+    pub fn port_cfg_gen(gen2: bool) -> Lmp {
+        Lmp { sub: LMP_PORT_CFG, w0: if gen2 { 0 } else { 1 }, dw1: 0, dw2: 0 }
     }
     pub fn port_cfg_resp(accepted: bool) -> Lmp {
         Lmp { sub: LMP_PORT_CFG_RESP, w0: accepted as u32, dw1: 0, dw2: 0 }
@@ -146,13 +187,13 @@ impl Pkt {
                 let mut dw1 = (t.sub as u32 & 15) | ((t.tpf as u32) << 31);
                 match t.sub {
                     SUB_ACK => {
-                        dw1 |= ((t.rty as u32) << 6) | ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8) | ((t.he as u32) << 15) | ((t.nump as u32 & 31) << 16) | ((t.seq as u32 & 31) << 21);
+                        dw1 |= ((t.rty as u32) << 6) | ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8) | ((t.tt as u32 & 7) << 12) | ((t.he as u32) << 15) | ((t.nump as u32 & 31) << 16) | ((t.seq as u32 & 31) << 21);
                     }
                     SUB_NRDY => dw1 |= ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8),
                     SUB_ERDY => dw1 |= ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8) | ((t.nump as u32 & 31) << 16),
                     SUB_STATUS | SUB_STALL | SUB_PING => dw1 |= ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8),
                     SUB_PINGRESP => dw1 |= ((t.dir_in as u32) << 7) | ((t.ep as u32 & 15) << 8),
-                    SUB_DEVNOTIF => dw1 |= (t.ntype as u32 & 15) << 4,
+                    SUB_DEVNOTIF => dw1 |= ((t.ntype as u32 & 15) << 4) | ((t.dnp as u32 & 0xfff) << 8),
                     _ => {}
                 }
                 let dw2 = match t.sub {
@@ -164,7 +205,7 @@ impl Pkt {
             }
             Pkt::Dp(d) => {
                 let dw0 = TYPE_DP | ((d.route & 0xf_ffff) << 5) | ((d.addr as u32 & 0x7f) << 25);
-                let dw1 = (d.seq as u32 & 31) | ((d.eob as u32) << 6) | ((d.dir_in as u32) << 7) | ((d.ep as u32 & 15) << 8) | ((d.setup as u32) << 15) | ((d.len as u32) << 16);
+                let dw1 = (d.seq as u32 & 31) | ((d.eob as u32) << 6) | ((d.dir_in as u32) << 7) | ((d.ep as u32 & 15) << 8) | ((d.tt as u32 & 7) << 12) | ((d.setup as u32) << 15) | ((d.len as u32) << 16);
                 let dw2 = d.sid as u32 | ((d.pp as u32) << 27);
                 [dw0, dw1, dw2]
             }
@@ -195,6 +236,7 @@ impl Pkt {
                         t.rty = (dw[1] >> 6) & 1 == 1;
                         t.dir_in = (dw[1] >> 7) & 1 == 1;
                         t.ep = ((dw[1] >> 8) & 15) as u8;
+                        t.tt = ((dw[1] >> 12) & 7) as u8;
                         t.he = (dw[1] >> 15) & 1 == 1;
                         t.nump = ((dw[1] >> 16) & 31) as u8;
                         t.seq = ((dw[1] >> 21) & 31) as u8;
@@ -211,7 +253,10 @@ impl Pkt {
                         t.dir_in = (dw[1] >> 7) & 1 == 1;
                         t.ep = ((dw[1] >> 8) & 15) as u8;
                     }
-                    _ => t.ntype = ((dw[1] >> 4) & 15) as u8,
+                    _ => {
+                        t.ntype = ((dw[1] >> 4) & 15) as u8;
+                        t.dnp = ((dw[1] >> 8) & 0xfff) as u16;
+                    }
                 }
                 Ok(Pkt::Tp(t))
             }
@@ -222,6 +267,7 @@ impl Pkt {
                 eob: (dw[1] >> 6) & 1 == 1,
                 dir_in: (dw[1] >> 7) & 1 == 1,
                 ep: ((dw[1] >> 8) & 15) as u8,
+                tt: ((dw[1] >> 12) & 7) as u8,
                 setup: (dw[1] >> 15) & 1 == 1,
                 len: (dw[1] >> 16) as u16,
                 pp: (dw[2] >> 27) & 1 == 1,
@@ -253,6 +299,18 @@ pub fn hp_bytes(dw: [u32; 3], lcw: Lcw) -> [u8; 16] {
     b
 }
 
+/// The 16 wire bytes of a SuperSpeedPlus header packet (4-bit sequence number in the link control word).
+pub fn hp_bytes_ssp(dw: [u32; 3], lcw: Lcw) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    for i in 0..3 {
+        b[4 * i..4 * i + 4].copy_from_slice(&dw[i].to_le_bytes());
+    }
+    let c = crc16(&b[..12]);
+    b[12..14].copy_from_slice(&c.to_le_bytes());
+    b[14..16].copy_from_slice(&lcw.word_ssp().to_le_bytes());
+    b
+}
+
 /// A header packet taken apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HpParse {
@@ -270,11 +328,21 @@ pub fn parse_hp(b: &[u8; 16]) -> HpParse {
     HpParse { dw, crc16_ok: c == crc16(&b[..12]), lcw, crc5_ok, lcw_rsvd_ok }
 }
 
-/// Link commands (Table 7-4, Gen 1x1): `Lcrd(x)` with x = 0..3 for A..D.
+pub fn parse_hp_ssp(b: &[u8; 16]) -> HpParse {
+    let mut p = parse_hp(b);
+    let (lcw, crc5_ok, rsvd) = Lcw::parse_ssp(u16::from_le_bytes([b[14], b[15]]));
+    p.lcw = lcw;
+    p.crc5_ok = crc5_ok;
+    p.lcw_rsvd_ok = rsvd;
+    p
+}
+
+/// Link commands (Table 7-4): `Lcrd(x)` with x = 0..3 for A..D (LCRD_x in SuperSpeed, LCRD1_x = Type 1 in SuperSpeedPlus), `Lcrd2(x)` LCRD2_x (Type 2, SuperSpeedPlus).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lc {
     Good(u8),
     Lcrd(u8),
+    Lcrd2(u8),
     Lrty,
     Lbad,
     GoU1,
@@ -291,8 +359,9 @@ impl Lc {
     /// The 11 information bits: class b10:9, type b8:7, b6:4 reserved, sub-type b3:0.
     pub fn info(&self) -> u16 {
         match *self {
-            Lc::Good(n) => n as u16 & 7,
+            Lc::Good(n) => n as u16 & 15,
             Lc::Lcrd(x) => (1 << 7) | (x as u16 & 3),
+            Lc::Lcrd2(x) => (1 << 7) | 4 | (x as u16 & 3),
             Lc::Lrty => 2 << 7,
             Lc::Lbad => 3 << 7,
             Lc::GoU1 => (1 << 9) | 1,
@@ -310,13 +379,18 @@ impl Lc {
     }
     /// Decode an 11-bit information field (Gen 1x1); `None` = reserved / invalid (b3 of LGOOD and LCRD reserved, b6:4 zero).
     pub fn from_info(i: u16) -> Option<Lc> {
+        Lc::from_info_gen(i, false)
+    }
+    /// Decode an 11-bit information field; `ssp`: SuperSpeedPlus (4-bit LGOOD_n, LCRD1_x / LCRD2_x).
+    pub fn from_info_gen(i: u16, ssp: bool) -> Option<Lc> {
         if (i >> 4) & 7 != 0 {
             return None;
         }
         let (class, ty, sub) = (i >> 9, (i >> 7) & 3, i & 15);
         match (class, ty) {
-            (0, 0) if sub < 8 => Some(Lc::Good(sub as u8)),
+            (0, 0) if sub < 8 || ssp => Some(Lc::Good(sub as u8)),
             (0, 1) if sub < 4 => Some(Lc::Lcrd(sub as u8)),
+            (0, 1) if ssp && (4..8).contains(&sub) => Some(Lc::Lcrd2((sub & 3) as u8)),
             (0, 2) if sub == 0 => Some(Lc::Lrty),
             (0, 3) if sub == 0 => Some(Lc::Lbad),
             (1, 0) => match sub {
@@ -335,9 +409,12 @@ impl Lc {
     }
     /// Decode a word: `Ok` = valid command with a good CRC-5; `Err(true)` = good CRC-5 but reserved content, `Err(false)` = bad CRC-5.
     pub fn from_word(w: u16) -> Result<Lc, bool> {
+        Lc::from_word_gen(w, false)
+    }
+    pub fn from_word_gen(w: u16, ssp: bool) -> Result<Lc, bool> {
         if (w >> 11) != crc5(w & 0x7ff) {
             return Err(false);
         }
-        Lc::from_info(w & 0x7ff).ok_or(true)
+        Lc::from_info_gen(w & 0x7ff, ssp).ok_or(true)
     }
 }

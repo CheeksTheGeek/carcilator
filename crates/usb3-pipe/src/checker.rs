@@ -24,6 +24,56 @@ pub struct PipeChecker {
     detect_start: Option<u64>,
     last_term: bool,
     pub max_wait: u64,
+    // 10 GT/s block mode: the transmitted and the received byte stream
+    rate_open: bool,
+    tx_blk: Blk,
+    rx_blk: Blk,
+}
+
+/// Block framing of one byte stream (16-byte blocks, SKP ordered set until three bytes after SKPEND).
+#[derive(Default, Clone, Copy)]
+struct Blk {
+    pos: usize,
+    ctl: bool,
+    skp: bool,
+    skp_end: Option<usize>,
+}
+
+impl Blk {
+    /// One byte; returns `Err(text)` for a framing violation.
+    fn byte(&mut self, start: bool, header: u8, d: u8) -> Result<(), String> {
+        if start {
+            if self.pos != 0 {
+                return Err(format!("TxStartBlock / RxStartBlock after {} bytes of a block", self.pos));
+            }
+            if header & 15 != 0b0011 && header & 15 != 0b1100 {
+                return Err(format!("sync header {:04b}", header & 15));
+            }
+            self.ctl = header & 15 == 0b1100;
+            self.skp = self.ctl && d == 0xcc;
+            self.skp_end = None;
+        } else if self.pos == 0 {
+            return Err("byte outside a block (no start of block)".into());
+        }
+        self.pos += 1;
+        let done = if self.skp {
+            match self.skp_end {
+                None => {
+                    if d == 0x33 {
+                        self.skp_end = Some(self.pos + 3);
+                    }
+                    false
+                }
+                Some(e) => self.pos >= e,
+            }
+        } else {
+            self.pos == 16
+        };
+        if done {
+            self.pos = 0;
+        }
+        Ok(())
+    }
 }
 
 impl Default for PipeChecker {
@@ -45,6 +95,9 @@ impl Default for PipeChecker {
             detect_start: None,
             last_term: false,
             max_wait: 1000,
+            rate_open: false,
+            tx_blk: Blk::default(),
+            rx_blk: Blk::default(),
         }
     }
 }
@@ -208,6 +261,45 @@ impl PipeChecker {
         // an LFPS request while a detect is open
         if lfps_req && self.detect_open {
             self.flag(PipeRule::DetectHandshake, "LFPS requested before the receiver detect completed".into());
+        }
+        // ---- 10 GT/s block mode ----
+        if m.rate != prev.rate {
+            if !((m.power_down == pd::P0 || m.power_down == pd::P1) && m.tx_elec_idle) {
+                self.flag(PipeRule::RateChange, format!("Rate {} -> {} with PowerDown {} TxElecIdle {}", prev.rate, m.rate, m.power_down, m.tx_elec_idle));
+            }
+            self.rate_open = true;
+            self.tx_blk = Blk::default();
+            self.rx_blk = Blk::default();
+        }
+        if self.rate_open {
+            if p.phy_status {
+                self.rate_open = false;
+            } else if !m.tx_elec_idle {
+                self.flag(PipeRule::RateChange, "data sent at the new rate before the PhyStatus of the rate change".into());
+                self.rate_open = false;
+            }
+        }
+        if m.rate == 1 && !self.rate_open {
+            if m.power_down == pd::P0 && !m.tx_elec_idle && !m.tx_detect_rx && !self.pending_pd {
+                if m.tx_data_valid {
+                    if let Err(e) = self.tx_blk.byte(m.tx_start_block, m.tx_sync_header, m.tx_data) {
+                        self.flag(PipeRule::BlockStart, e);
+                        self.tx_blk = Blk::default();
+                    }
+                }
+            } else {
+                self.tx_blk = Blk::default();
+            }
+            if p.rx_valid {
+                if !p.rx_data_valid {
+                    self.flag(PipeRule::RxBlock, "RxValid without RxDataValid at 10 GT/s".into());
+                } else if let Err(e) = self.rx_blk.byte(p.rx_start_block, p.rx_sync_header, p.rx_data) {
+                    self.flag(PipeRule::RxBlock, e);
+                    self.rx_blk = Blk::default();
+                }
+            } else {
+                self.rx_blk = Blk::default();
+            }
         }
         self.prev = Some(*m);
         self.prev_rx_idle = p.rx_elec_idle;

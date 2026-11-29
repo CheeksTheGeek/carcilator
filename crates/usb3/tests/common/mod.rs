@@ -24,6 +24,8 @@ pub struct W {
     pub cred: [u8; 2],
     /// Replace the next code group sent on a direction by this one (an invalid group).
     pub corrupt: [Option<u16>; 2],
+    /// Send LFPS on a direction instead of symbols (a Warm Reset burst while the other direction runs).
+    pub force_lfps: [bool; 2],
 }
 
 pub const TSEQ_SETS: u32 = 3;
@@ -42,6 +44,7 @@ impl W {
             rx_seq: [0; 2],
             cred: [0; 2],
             corrupt: [None; 2],
+            force_lfps: [false; 2],
         }
     }
 
@@ -69,7 +72,7 @@ impl W {
                     self.y[d] += 1;
                 }
             }
-            let mut li = self.enc[d].enc(it);
+            let mut li = if self.force_lfps[d] { LineItem::Lfps } else { self.enc[d].enc(it) };
             if let (Some(g), LineItem::Code(_)) = (self.corrupt[d], li) {
                 li = LineItem::Code(g);
                 self.corrupt[d] = None;

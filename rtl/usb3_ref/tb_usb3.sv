@@ -3,7 +3,9 @@
 // E2E-USB3 testbench: the PIPE PHY + USB 3 host (usb3_pipe_host, a Carcilator foreign module of crates/usb3-pipe-carc) <-> the RTL device controller behind PIPE
 // (usb3_dev_pipe.sv). The host enumerates the device and runs bulk loopback traffic and U1 / U2 entry and exit; the USB 3 link / protocol checker watches the line, the
 // PIPE checker the PIPE pins.
-//   +FAULT=n         RTL fault (see usb3_dev_pipe.sv): 1 bad CRC-16 header, 2 extra LCRD, 3 skipped header sequence number, 4 short U1 exit LFPS answer, 5 wrong TS2
+//   +FAULT=n         RTL fault (see usb3_dev_pipe.sv): 1 bad CRC-16 header, 2 extra LCRD, 3 skipped header sequence number, 4 short U1 exit LFPS answer, 5 wrong TS2,
+//                    6..10 device-initiated power management faults (LGO_U3, no U1 residency, short U3 wakeup, FUNCTION_WAKE not enabled, LGO with unacknowledged packet),
+//                    11..13 inband reset faults (device keeps its address after a Hot Reset, Hot Reset with only four Reset TS2, Warm Reset detected too late)
 //   +USB3_SIZES=a,b  bulk loopback sizes   +USB3_SEED=n   +USB3_QUIET   +USB3_NOUX   +USB3_SETTLE=n
 // Output: "USB3 E2E PASS" or "USB3 E2E FAIL ..." (printed by the foreign module, which then calls $finish), "USB3 RULES" (the set of violated rule IDs), and a watchdog
 // failure if nothing ends the run.
@@ -13,6 +15,14 @@ module tb;
   parameter integer TSEQ_SETS = 65536;     // TSEQ ordered sets in Polling.RxEQ (specification: 65536)
   parameter integer QUIET     = 6000000;   // Rx.Detect.Quiet in PCLK cycles (specification: 12 ms)
   parameter integer UX        = 1;         // run the U1 / U2 phase
+  parameter integer PM        = 0;         // host program of the device-initiated power management scenario (1), without enabling remote wake (2)
+  parameter integer DEV_PM_IDLE = 0;       // RTL: device-initiated U1 / U2 entry after this many idle cycles
+  parameter integer DEV_PM_UX = 1;
+  parameter integer ECHO_DELAY = 0;
+  parameter integer DEV_WAKE  = 0;
+  parameter integer U3_WAKE   = 0;
+  parameter integer WARM      = 0;         // host: Warm Reset LFPS length in cycles (0: not used; specification 100 ms = 50,000,000)
+  parameter integer WARM_DET  = 0;         // RTL: Warm Reset detection time in cycles
   parameter longint WATCH_CYC = 400000000; // watchdog, PCLK cycles
 
   logic pclk = 1'b0;
@@ -32,12 +42,12 @@ module tb;
   wire [7:0] rx_data;
   wire [2:0] rx_status;
 
-  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX)) host (
+  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM)) host (
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .phy_status(phy_status), .rx_valid(rx_valid), .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(rx_status));
 
-  usb3_dev_pipe #(.TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET)) dut (
+  usb3_dev_pipe #(.TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .DEV_PM_IDLE(DEV_PM_IDLE), .DEV_PM_UX(DEV_PM_UX), .ECHO_DELAY(ECHO_DELAY), .DEV_WAKE(DEV_WAKE), .U3_WAKE(U3_WAKE), .WARM_DET(WARM_DET)) dut (
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .phy_status(phy_status), .rx_valid(rx_valid), .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(rx_status),

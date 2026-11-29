@@ -8,6 +8,7 @@ use crate::pipe::*;
 use std::collections::VecDeque;
 use usb3::checker::LineItem;
 use usb3::code::*;
+use usb3::sym::Sym;
 
 /// Fixed latencies in PCLK cycles (1 cycle = 2 ns). All are well inside the PIPE limits (LFPS reflect 120 ns = 60 cycles, P1 -> P0 300 ns, LFPS transmit 100 ns).
 #[derive(Clone, Copy, Debug)]
@@ -41,6 +42,10 @@ pub enum PhyFault {
     DetectAlwaysPresent,
     /// Receiver detect never raises PhyStatus.
     DetectNoStatus,
+    /// 10 GT/s: RxSyncHeader of a control block reads 0101b (neither block header).
+    RxBadSyncHeader,
+    /// 10 GT/s: RxStartBlock is asserted on every byte.
+    RxStartEveryByte,
 }
 
 pub struct Phy {
@@ -62,6 +67,13 @@ pub struct Phy {
     lock: bool,
     lfps_rx_n: u32,
     pub term_out: bool,
+    // 10 GT/s block mode
+    rate: u8,
+    rate_pending: Option<(u8, u32)>,
+    tx_ctl: bool,
+    rx_pos: usize,
+    rx_ctl: bool,
+    rx_skp_end: Option<usize>,
 }
 
 impl Phy {
@@ -83,6 +95,12 @@ impl Phy {
             lock: false,
             lfps_rx_n: 0,
             term_out: false,
+            rate: 0,
+            rate_pending: None,
+            tx_ctl: false,
+            rx_pos: 0,
+            rx_ctl: false,
+            rx_skp_end: None,
         };
         p.reset_queues();
         p
@@ -95,6 +113,11 @@ impl Phy {
 
     pub fn power_state(&self) -> u8 {
         self.pd
+    }
+
+    /// The signalling rate in force (0: 5 GT/s, 1: 10 GT/s).
+    pub fn rate(&self) -> u8 {
+        self.rate
     }
 
     /// One PCLK: the MAC's signals and the line input (and the far end's termination) in, the PHY's signals and the line output out.
@@ -136,6 +159,22 @@ impl Phy {
             let lat = if target == pd::P3 || self.pd == pd::P3 { self.t.p3_change } else { self.t.power_change };
             self.pending = Some((target, lat));
         }
+        // rate change (PIPE 8.2 "Changing signaling rate"): the MAC asserts TxElecIdle in P0, changes Rate, and waits for one PhyStatus pulse
+        if let Some((r, left)) = self.rate_pending {
+            if m.rate != r {
+                self.rate_pending = Some((m.rate, 8));
+            } else if left <= 1 {
+                self.rate = r;
+                self.rate_pending = None;
+                status = true;
+                self.lock = false;
+                self.rx_pos = 0;
+            } else {
+                self.rate_pending = Some((r, left - 1));
+            }
+        } else if m.rate != self.rate {
+            self.rate_pending = Some((m.rate, 8));
+        }
         // receiver detection (P2 / P3, TxElecIdle and TxDetectRx asserted)
         let detect_req = m.tx_detect_rx && m.tx_elec_idle && (self.pd == pd::P2 || self.pd == pd::P3) && self.pending.is_none();
         if detect_req {
@@ -167,6 +206,13 @@ impl Phy {
         }
         // transmit
         let tx_item = match self.pd {
+            pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1 => {
+                // 128b/132b: the byte goes on the line as a block symbol; the header type is read at TxStartBlock
+                if m.tx_start_block {
+                    self.tx_ctl = m.tx_sync_header & 15 == 0b1100;
+                }
+                if m.tx_data_valid { LineItem::Sym2(Sym { d: m.tx_data, k: self.tx_ctl }) } else { LineItem::Idle }
+            }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx => {
                 let (g, rd) = encode(m.tx_data, m.tx_data_k, self.rd_tx).unwrap_or((0, self.rd_tx));
                 self.rd_tx = rd;
@@ -190,12 +236,56 @@ impl Phy {
                     self.lock = false;
                     self.rd_free = true;
                     self.lfps_rx_n = 0;
+                    self.rx_pos = 0;
                 }
                 LineItem::Lfps => {
                     self.lock = false;
                     self.rd_free = true;
                     self.lfps_rx_n += 1;
                     r.rx_elec_idle = self.fault == PhyFault::LfpsRxLate && self.lfps_rx_n <= 200;
+                }
+                LineItem::Sym2(s) if self.rate == 1 => {
+                    self.lfps_rx_n = 0;
+                    r.rx_elec_idle = false;
+                    // block framing: 16 symbols per block, a SKP ordered set (control block starting with CCh) ends 3 symbols after its SKPEND
+                    if self.rx_pos == 0 {
+                        self.rx_ctl = s.k;
+                        self.rx_skp_end = None;
+                        r.rx_start_block = true;
+                        r.rx_sync_header = if s.k { 0b1100 } else { 0b0011 };
+                        if self.fault == PhyFault::RxBadSyncHeader && s.k {
+                            r.rx_sync_header = 0b0101;
+                        }
+                    }
+                    if self.fault == PhyFault::RxStartEveryByte {
+                        r.rx_start_block = true;
+                    }
+                    r.rx_valid = true;
+                    r.rx_data_valid = true;
+                    r.rx_data = s.d;
+                    self.rx_pos += 1;
+                    if self.rx_ctl && self.rx_skp_end.is_none() && self.rx_pos == 1 && s.d == 0xcc {
+                        self.rx_skp_end = Some(usize::MAX);
+                    }
+                    let done = match self.rx_skp_end {
+                        Some(usize::MAX) => {
+                            if s.d == 0x33 {
+                                self.rx_skp_end = Some(self.rx_pos + 3);
+                            }
+                            false
+                        }
+                        Some(e) => self.rx_pos >= e,
+                        None => self.rx_pos == 16,
+                    };
+                    if done {
+                        self.rx_pos = 0;
+                    }
+                }
+                LineItem::Sym2(_) => {
+                    // a 128b/132b symbol arriving at a PHY running at 5.0 GT/s (Rate 0): not decodable, the receiver sees activity but no valid symbol
+                    self.lfps_rx_n = 0;
+                    r.rx_elec_idle = false;
+                    self.lock = false;
                 }
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;

@@ -3,6 +3,7 @@
 //! `Rule`, so a rule without a negative test cannot exist.
 
 mod common;
+mod gen2neg;
 
 use common::*;
 use usb3::code::*;
@@ -88,6 +89,36 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             v.extend(TSEQ_BODY.iter().enumerate().map(|(i, &b)| raw(if i == 4 { b ^ 1 } else { b })));
             v.extend((0..16).map(|_| raw(D10_2)));
             w.raw(0, &v);
+            w.end()
+        }
+        Rule::HotResetEntry => {
+            w.to_u0();
+            for _ in 0..5 {
+                w.tx[0].ts(true, 1);
+            }
+            w.tx[0].ts(true, 0);
+            w.end()
+        }
+        Rule::StaleAddress => {
+            w.to_u0();
+            // a clean Hot Reset (18 TS2 with Reset, then 6 without, idle) ...
+            for d in 0..2 {
+                for _ in 0..18 {
+                    w.tx[d].ts(true, 1);
+                }
+                for _ in 0..6 {
+                    w.tx[d].ts(true, 0);
+                }
+                for _ in 0..24 {
+                    w.tx[d].idle();
+                }
+            }
+            w.flush();
+            w.seq = [0; 2];
+            w.advertise();
+            // ... after which the device still answers with its old address (1; the reset device has address 0)
+            let s = w.hp(1, tp(SUB_ACK, 1, true));
+            w.ack(1, s);
             w.end()
         }
         Rule::TseqCount => {
@@ -253,7 +284,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::LfpsExit => {
             w.to_u0();
             w.enter_u1();
-            w.t += 200;
+            w.t += 2000;
             w.burst(0, 200);
             w.end()
         }
@@ -267,9 +298,69 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::ExitResponse => {
             w.to_u0();
             w.enter_u1();
-            w.t += 200;
+            w.t += 2000;
             w.burst(0, 600);
             w.c.advance(w.t + 1_100_000);
+            w.end()
+        }
+        Rule::U3Entry => {
+            w.to_u0();
+            // an upstream port requests U3 (the rest of the handshake is clean)
+            w.lc(1, Lc::GoU3);
+            w.flush();
+            w.lc(0, Lc::Lau);
+            w.flush();
+            w.fill = [false; 2];
+            w.lc(1, Lc::Lpma);
+            w.flush();
+            w.end()
+        }
+        Rule::U1MinResidency => {
+            w.to_u0();
+            w.enter_u1();
+            w.t += 100;
+            w.burst(0, 600);
+            w.t += 600;
+            w.burst(1, 600);
+            w.end()
+        }
+        Rule::FunctionWake => {
+            w.to_u0();
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_DEVNOTIF, addr: 1, ntype: NOTIF_FUNCTION_WAKE, ..Default::default() }));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::WarmResetLfps => {
+            // scaled limits (defined here): class 1000 ticks, tReset 2000..3000 ticks, detection 500 ticks
+            w.c.cfg.warm_class = 1000;
+            w.c.cfg.treset = (2000, 3000);
+            w.c.cfg.treset_delay = (1100, 1300);
+            w.to_u0();
+            w.flush();
+            w.fill = [false; 2];
+            // the downstream burst (1500 ticks) is too short; the upstream port answers in time (at 1200 ticks) and ends with it
+            w.force_lfps[0] = true;
+            w.run(1200);
+            w.force_lfps[1] = true;
+            w.run(300);
+            w.force_lfps[0] = false;
+            w.run(2);
+            w.force_lfps[1] = false;
+            w.run(10);
+            w.end()
+        }
+        Rule::WarmResetDetect => {
+            w.c.cfg.warm_class = 1000;
+            w.c.cfg.treset = (2000, 3000);
+            w.c.cfg.treset_delay = (1100, 1300);
+            w.to_u0();
+            w.flush();
+            // the downstream port signals a Warm Reset of the right length, the upstream port never declares its detection
+            w.fill = [false; 2];
+            w.force_lfps[0] = true;
+            w.run(2500);
+            w.force_lfps[0] = false;
+            w.run(10);
             w.end()
         }
         Rule::UxSilence => {
@@ -323,6 +414,16 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.ack(1, s);
             w.end()
         }
+        Rule::RetryAfterNrdy => {
+            w.to_u0();
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_NRDY, addr: 1, ep: 1, dir_in: true, ..Default::default() }));
+            w.ack(1, s);
+            w.flush();
+            // the host retries although the endpoint answered NRDY
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 1, dir_in: true, nump: 1, seq: 0, rty: true, ..Default::default() }));
+            w.ack(0, s);
+            w.end()
+        }
         Rule::ItpInterval => {
             w.to_u0();
             let s = w.hp(0, Pkt::Itp { ts: 1, corr: 0 });
@@ -334,6 +435,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.end()
         }
         Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
+        Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq => return (gen2neg::neg2(rule), w),
     };
     (ids, w)
 }

@@ -6,7 +6,7 @@
 
 use crate::code::*;
 use crate::hdr::*;
-use crate::mac::{Item, TICK_PS, ms, us};
+use crate::mac::{G2_TICK_PS, Item, RxAny, TICK_PS, ms, us};
 use crate::rules::Rule;
 use crate::sym::*;
 use periph::Violation;
@@ -18,19 +18,28 @@ pub enum LineItem {
     Idle,
     Lfps,
     Code(u16),
+    /// Gen 2: one symbol of a 128b/132b block stream (`k` = symbol of a control block).
+    Sym2(Sym),
 }
 
 /// 8b/10b encoder with running disparity: turns the MAC-domain items into line items.
 #[derive(Default)]
 pub struct Encoder {
     rd: Rd,
+    gen2: bool,
 }
 
 impl Encoder {
+    /// An encoder for a Gen 2 line (no 8b/10b: symbols pass through as block-stream symbols).
+    pub fn new_gen2() -> Encoder {
+        Encoder { rd: Rd::Minus, gen2: true }
+    }
+
     pub fn enc(&mut self, it: Item) -> LineItem {
         match it {
             Item::Idle => LineItem::Idle,
             Item::Lfps => LineItem::Lfps,
+            Item::Sym(s) if self.gen2 => LineItem::Sym2(s),
             Item::Sym(s) => {
                 let (g, rd) = encode(s.d, s.k, self.rd).unwrap_or((0, self.rd));
                 self.rd = rd;
@@ -47,11 +56,29 @@ pub struct CheckCfg {
     pub skp_limit: u32,
     /// tPortConfiguration in ticks (20 ms; unit tests shorten it).
     pub portcap_timeout: u64,
+    /// SuperSpeedPlus Gen 2x1 line (128b/132b, 825 ps symbol time, 4-bit sequence numbers, Type 1 / Type 2 credits); `tseq_sets` 524,288 and
+    /// `skp_limit` 2352 symbols (2 x 40 blocks plus one maximum data packet, defined here) apply.
+    pub gen2: bool,
+    /// Warm Reset (ticks): bursts of at least `warm_class` from the downstream port are Warm Resets; their length must be in `treset` (80..120 ms); the upstream port stops
+    /// transmitting within `treset_delay` (50 ms) of the start. Scaled runs (documented per run) lower them; the defaults are the specification values.
+    pub warm_class: u64,
+    pub treset: (u64, u64),
+    /// tResetDelay: the upstream port's detection time window (18..50 ms) and the slack of its de-assertion after the downstream LFPS ended (2 us, defined here).
+    pub treset_delay: (u64, u64),
+    pub treset_end_slack: u64,
+}
+
+impl CheckCfg {
+    /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
+    pub fn gen2() -> CheckCfg {
+        let k = |v: u64| v * TICK_PS / G2_TICK_PS;
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)) }
+    }
 }
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, portcap_timeout: ms(20) }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2) }
     }
 }
 
@@ -79,7 +106,7 @@ struct Req {
 struct Dir {
     rd: Rd,
     rd_free: bool,
-    rx: SymRx,
+    rx: RxAny,
     phase: Ph,
     prev_code: bool,
     lfps_start: Option<u64>,
@@ -95,10 +122,17 @@ struct Dir {
     adv_sent: bool,
     next_seq: u8,
     unacked: VecDeque<u8>,
-    consumed: [bool; 8],
-    seen_ok: [bool; 8],
-    credits: i32,
-    cred_next: u8,
+    consumed: [bool; 16],
+    seen_ok: [bool; 16],
+    credits: [i32; 2],
+    cred_next: [u8; 2],
+    // Gen 2 ordered sets
+    ts_since_sync: u32,
+    tseq_since_sync: u32,
+    tseq_since_skp: u32,
+    after_sds: bool,
+    saw_sds: bool,
+    reset_run: u32,
     last_good: Option<u8>,
     lbad_t: Option<u64>,
     bad_t: Option<u64>,
@@ -121,11 +155,11 @@ struct Dir {
 }
 
 impl Dir {
-    fn new() -> Dir {
+    fn new(gen2: bool) -> Dir {
         Dir {
             rd: Rd::Minus,
             rd_free: true,
-            rx: SymRx::default(),
+            rx: RxAny::new(gen2),
             phase: Ph::Quiet,
             prev_code: false,
             lfps_start: None,
@@ -140,10 +174,16 @@ impl Dir {
             adv_sent: false,
             next_seq: 0,
             unacked: VecDeque::new(),
-            consumed: [false; 8],
-            seen_ok: [false; 8],
-            credits: 0,
-            cred_next: 0,
+            consumed: [false; 16],
+            seen_ok: [false; 16],
+            credits: [0; 2],
+            cred_next: [0; 2],
+            ts_since_sync: 0,
+            tseq_since_sync: 0,
+            tseq_since_skp: 0,
+            after_sds: false,
+            saw_sds: false,
+            reset_run: 0,
             last_good: None,
             lbad_t: None,
             bad_t: None,
@@ -171,6 +211,16 @@ pub struct Checker {
     d: [Dir; 2],
     ux: Option<UxK>,
     silent_after: Option<u64>,
+    lpma_t: Option<u64>,
+    func_wake_en: bool,
+    post_reset: bool,
+    allowed_addr: Vec<u8>,
+    /// IN endpoints (index = ep) in flow control after an NRDY (ECN NRDY ERDY Behavior).
+    in_fc: [bool; 16],
+    /// The warm reset LFPS of the downstream port in progress or just ended: (start, end).
+    warm: Option<(u64, Option<u64>)>,
+    warm_echo: Option<u64>,
+    warm_echo_end: Option<u64>,
     exit_t10: Option<(usize, u64)>,
     now: u64,
     /// Number of 10-bit codes seen per direction.
@@ -180,13 +230,14 @@ pub struct Checker {
     next_adv: u64,
 }
 
-fn ps(t: u64) -> u64 {
-    t * TICK_PS
+fn ps_of(t: u64, tick_ps: u64) -> u64 {
+    t * tick_ps
 }
 
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
-        Checker { cfg, v: Vec::new(), d: [Dir::new(), Dir::new()], ux: None, silent_after: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
+        let g = cfg.gen2;
+        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, post_reset: false, allowed_addr: Vec::new(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -197,7 +248,37 @@ impl Checker {
     }
 
     fn flag(&mut self, r: Rule, t: u64, msg: String) {
-        self.v.push(Violation { rule: r, t: ps(t), msg });
+        let tp = self.tick_ps();
+        self.v.push(Violation { rule: r, t: ps_of(t, tp), msg });
+    }
+
+    fn tick_ps(&self) -> u64 {
+        if self.cfg.gen2 { G2_TICK_PS } else { TICK_PS }
+    }
+
+    /// A time given in Gen 1 symbol times (2000 ps), converted to this line's ticks.
+    fn k(&self, g1_ticks: u64) -> u64 {
+        g1_ticks * TICK_PS / self.tick_ps()
+    }
+
+    /// tDHPResponse in ticks: 2540 ns at Gen 1x1 (Table 7-7), 1610 ns at Gen 2x1; the checker allows the latter plus the same 0.4 us settling margin.
+    fn t_dhp(&self) -> u64 {
+        if self.cfg.gen2 { self.k(1270) * 1610 / 2540 } else { 1270 }
+    }
+
+    fn smask(&self) -> u8 {
+        if self.cfg.gen2 { 15 } else { 7 }
+    }
+
+    fn ncls(&self) -> usize {
+        if self.cfg.gen2 { 2 } else { 1 }
+    }
+
+    fn class_of(&self, p: &Result<Pkt, BadHdr>) -> usize {
+        match p {
+            Ok(Pkt::Dp(d)) if self.cfg.gen2 && d.tt != TT_ISO && d.tt != TT_INT => 1,
+            _ => 0,
+        }
     }
 
     /// Feed one tick of direction `dir`.
@@ -209,6 +290,33 @@ impl Checker {
         self.now = t;
         let was_code = self.d[dir].prev_code;
         match it {
+            LineItem::Sym2(sym) => {
+                self.symbols[dir] += 1;
+                if self.d[dir].lfps_start.is_some() {
+                    self.end_burst(dir, t);
+                }
+                if let Some(t0) = self.silent_after {
+                    if t > t0 + self.k(50) && self.ux.is_some() {
+                        self.flag(Rule::UxSilence, t, format!("symbol on the {} line after LPMA, before any LFPS exit", ["downstream", "upstream"][dir]));
+                        self.silent_after = None;
+                    }
+                }
+                self.d[dir].prev_code = true;
+                if self.d[dir].phase == Ph::Quiet {
+                    self.d[dir].phase = Ph::Train;
+                }
+                if self.d[dir].phase != Ph::Tseq {
+                    self.d[dir].y += 1;
+                    if self.d[dir].y > self.cfg.skp_limit && !self.d[dir].y_flagged {
+                        self.d[dir].y_flagged = true;
+                        self.flag(Rule::SkpInterval, t, format!("{} symbols without a SKP ordered set", self.d[dir].y));
+                    }
+                }
+                self.d[dir].rx.push(sym, t);
+                while let Some(e) = self.d[dir].rx.pop_ev() {
+                    self.on_ev(dir, e);
+                }
+            }
             LineItem::Code(g) => {
                 self.symbols[dir] += 1;
                 if self.d[dir].lfps_start.is_some() {
@@ -257,7 +365,7 @@ impl Checker {
                     }
                 }
                 self.d[dir].rx.push(sym, t);
-                while let Some(e) = self.d[dir].rx.out.pop_front() {
+                while let Some(e) = self.d[dir].rx.pop_ev() {
                     self.on_ev(dir, e);
                 }
             }
@@ -304,13 +412,22 @@ impl Checker {
 
     // ---------------- LFPS ----------------
     fn begin_burst(&mut self, dir: usize, t: u64) {
+        if dir == 1 {
+            if let Some(s0) = self.d[0].lfps_start {
+                if t - s0 >= self.cfg.warm_class {
+                    self.warm_echo = Some(t);
+                    self.warm_echo_end = None;
+                    return;
+                }
+            }
+        }
         if self.ux.is_some() {
             self.silent_after = None;
             if self.exit_t10.is_none() {
                 self.exit_t10 = Some((dir, t));
             } else if let Some((d0, t10)) = self.exit_t10 {
                 if d0 != dir {
-                    let lim = if self.ux == Some(UxK::U3) { ms(10) } else { ms(2) };
+                    let lim = if self.ux == Some(UxK::U3) { self.k(ms(10)) } else { self.k(ms(2)) };
                     if t - t10 > lim {
                         self.flag(Rule::ExitResponse, t, format!("LFPS answer {} ticks after the exit burst", t - t10));
                     }
@@ -323,29 +440,71 @@ impl Checker {
     fn end_burst(&mut self, dir: usize, t: u64) {
         let Some(s) = self.d[dir].lfps_start.take() else { return };
         let len = t - s;
+        if dir == 0 && len >= self.cfg.warm_class {
+            // Warm Reset (6.9.3): the length is tReset; the upstream port answers by asserting LFPS itself 18..50 ms after the start
+            let (lo, hi) = self.cfg.treset;
+            if len < lo || len > hi {
+                self.flag(Rule::WarmResetLfps, s, format!("Warm Reset LFPS of {} us", len * self.tick_ps() / 1_000_000));
+            }
+            self.warm = Some((s, Some(t)));
+            let (dmin, dmax) = self.cfg.treset_delay;
+            match self.warm_echo {
+                None => self.flag(Rule::WarmResetDetect, t, "the upstream port did not declare the detection of the Warm Reset".into()),
+                Some(e) => {
+                    if e < s + dmin || e > s + dmax {
+                        self.flag(Rule::WarmResetDetect, e, format!("the upstream port declared the Warm Reset {} us after its start (18..50 ms allowed)", (e.saturating_sub(s)) * self.tick_ps() / 1_000_000));
+                    }
+                    if let Some(te) = self.warm_echo_end.take() {
+                        // the upstream port stopped asserting before the downstream LFPS ended
+                        if te + self.cfg.treset_end_slack < t {
+                            self.flag(Rule::WarmResetDetect, te, "the upstream port stopped asserting the Warm Reset before the downstream LFPS ended".into());
+                        }
+                        self.warm_echo = None;
+                    }
+                }
+            }
+            self.exit_t10 = None;
+            self.silent_after = None;
+            return;
+        }
+        if dir == 1 && self.warm_echo == Some(s) {
+            // the upstream burst that answers a Warm Reset
+            if self.d[0].lfps_start.is_some() {
+                self.warm_echo_end = Some(t);
+            } else {
+                if let Some((_, Some(we))) = self.warm {
+                    if t > we + self.cfg.treset_end_slack {
+                        self.flag(Rule::WarmResetDetect, t, "the upstream port's Warm Reset LFPS ends after the downstream LFPS".into());
+                    }
+                }
+                self.warm_echo = None;
+                self.warm = None;
+            }
+            return;
+        }
         match self.ux {
             None => {
                 // Polling.LFPS (Table 6-30): 0.6..1.4 us bursts, repeat 6..14 us
-                if !(300..=700).contains(&len) {
-                    self.flag(Rule::LfpsPolling, s, format!("Polling.LFPS burst of {} ns", len * 2));
+                if !(self.k(300)..=self.k(700)).contains(&len) {
+                    self.flag(Rule::LfpsPolling, s, format!("Polling.LFPS burst of {} ns (direction {dir})", len * 2));
                 }
                 if let Some(p) = self.d[dir].lfps_last_start {
                     let rep = s - p;
-                    if rep <= us(20) && !(us(6)..=us(14)).contains(&rep) {
+                    if rep <= self.k(us(20)) && !(self.k(us(6))..=self.k(us(14))).contains(&rep) {
                         self.flag(Rule::LfpsPolling, s, format!("Polling.LFPS repeat {} ns", rep * 2));
                     }
                 }
                 self.d[dir].lfps_last_start = Some(s);
             }
             Some(ux) => {
-                if ux == UxK::U1 && dir == 1 && len < 150 {
+                if ux == UxK::U1 && dir == 1 && len < self.k(150) {
                     // Ping.LFPS: 40..200 ns, repeat 160..240 ms
-                    if !(20..=100).contains(&len) {
+                    if !(self.k(20)..=self.k(100)).contains(&len) {
                         self.flag(Rule::LfpsPing, s, format!("Ping.LFPS burst of {} ns", len * 2));
                     }
                     if let Some(p) = self.d[dir].ping_last_start {
                         let rep = s - p;
-                        if !(ms(160)..=ms(240)).contains(&rep) {
+                        if !(self.k(ms(160))..=self.k(ms(240))).contains(&rep) {
                             self.flag(Rule::LfpsPing, s, format!("Ping.LFPS repeat {} us", rep / 500));
                         }
                     }
@@ -355,12 +514,19 @@ impl Checker {
                     }
                 } else {
                     let (min, max) = match ux {
-                        UxK::U1 => (450, ms(2)),
-                        UxK::U2 => (us(80), ms(2)),
-                        UxK::U3 => (us(80), ms(10)),
+                        UxK::U1 => (self.k(450), self.k(ms(2))),
+                        UxK::U2 => (self.k(us(80)), self.k(ms(2))),
+                        UxK::U3 => (self.k(us(80)), self.k(ms(10))),
                     };
                     if len < min || len > max {
-                        self.flag(Rule::LfpsExit, s, format!("{ux:?} exit LFPS burst of {} ns", len * 2));
+                        self.flag(Rule::LfpsExit, s, format!("{ux:?} exit LFPS burst of {} ns", len * self.tick_ps() / 1000));
+                    }
+                    if ux == UxK::U1 {
+                        if let Some(l) = self.lpma_t {
+                            if s < l + self.k(us(3)) {
+                                self.flag(Rule::U1MinResidency, s, format!("U1 exit LFPS {} ns after the LPMA", (s - l) * self.tick_ps() / 1000));
+                            }
+                        }
                     }
                 }
             }
@@ -375,23 +541,68 @@ impl Checker {
             self.flag(Rule::DppFollowsDph, t0, "data packet header without its payload".into());
         }
         match ev {
+            RxEv::Sync { ok } => {
+                self.d[dir].ts_since_sync = 0;
+                self.d[dir].tseq_since_sync = 0;
+                if !ok {
+                    self.flag(Rule::TsSymbols, t0, "malformed SYNC ordered set".into());
+                }
+                self.after_ctl(dir, t0);
+            }
+            RxEv::Sds { ok } => {
+                if !ok {
+                    self.flag(Rule::TsSymbols, t0, "malformed SDS ordered set".into());
+                }
+                if self.d[dir].phase == Ph::Active && self.d[dir].saw_sds {
+                    self.flag(Rule::SdsOrder, t0, "SDS ordered set in a running data stream".into());
+                }
+                self.d[dir].saw_sds = true;
+                self.d[dir].after_sds = true;
+            }
             RxEv::Ts { two, linkfn, ok } => {
+                if self.cfg.gen2 {
+                    let d = &mut self.d[dir];
+                    d.ts_since_sync += 1;
+                    if d.ts_since_sync > 32 {
+                        d.ts_since_sync = 0;
+                        self.flag(Rule::SyncInterval, t0, "more than 32 TS1/TS2 ordered sets without SYNC".into());
+                    }
+                    self.after_ctl(dir, t0);
+                }
                 self.on_training(dir, t0);
                 if !ok || linkfn & 0b1100_0010 != 0 || (linkfn & 1 == 1 && linkfn & 4 == 4) {
                     self.flag(Rule::TsFormat, t0, format!("malformed {} (link function {linkfn:02x})", if two { "TS2" } else { "TS1" }));
                 }
                 if two && linkfn & 1 == 1 {
                     self.d[dir].hot_seen = true;
+                    self.d[dir].reset_run += 1;
+                } else if two && self.d[dir].reset_run > 0 {
+                    let n = self.d[dir].reset_run;
+                    self.d[dir].reset_run = 0;
+                    if n < 16 {
+                        self.flag(Rule::HotResetEntry, t0, format!("{n} TS2 ordered sets with the Reset bit before it was de-asserted"));
+                    }
                 }
             }
             RxEv::Tseq { ok } => {
+                let g2 = self.cfg.gen2;
                 let d = &mut self.d[dir];
                 if d.phase != Ph::Tseq {
                     d.phase = Ph::Tseq;
                     d.tseq_n = 0;
                     d.tseq_seen = true;
+                    d.tseq_since_skp = 128;
                 }
                 d.tseq_n += 1;
+                d.tseq_since_skp += 1;
+                if g2 {
+                    d.tseq_since_sync += 1;
+                    if d.tseq_since_sync > 16384 {
+                        d.tseq_since_sync = 0;
+                        self.flag(Rule::SyncInterval, t0, "more than 16384 TSEQ ordered sets without SYNC".into());
+                    }
+                    self.after_ctl(dir, t0);
+                }
                 if !ok {
                     self.flag(Rule::TseqFormat, t0, "malformed TSEQ ordered set".into());
                 }
@@ -400,22 +611,35 @@ impl Checker {
                 let d = &mut self.d[dir];
                 d.y = 0;
                 d.y_flagged = false;
-                if d.phase == Ph::Tseq {
+                if self.cfg.gen2 {
+                    // ECN "Gen 2 SKP OS Insertion in Polling.RxEQ": a SKP ordered set no more often than once every 128 TSEQ ordered sets
+                    if d.phase == Ph::Tseq {
+                        let n = d.tseq_since_skp;
+                        d.tseq_since_skp = 0;
+                        if n < 128 {
+                            self.flag(Rule::SkpRxEq, t0, format!("SKP ordered set {n} TSEQ ordered sets after the previous one"));
+                        }
+                    }
+                    self.after_ctl(dir, t0);
+                } else if d.phase == Ph::Tseq {
                     self.flag(Rule::TseqSkp, t0, "SKP ordered set during TSEQ".into());
                 }
             }
             RxEv::Idle => {
+                self.d[dir].after_sds = false;
                 if self.d[dir].phase != Ph::Active {
                     self.enter_active(dir, t0);
                 }
             }
             RxEv::Hp(b) => {
+                self.d[dir].after_sds = false;
                 if self.d[dir].phase != Ph::Active {
                     self.enter_active(dir, t0);
                 }
                 self.on_hp(dir, t0, t1, *b);
             }
             RxEv::Lc { w0, w1 } => {
+                self.d[dir].after_sds = false;
                 if self.d[dir].phase != Ph::Active {
                     self.enter_active(dir, t0);
                 }
@@ -429,13 +653,24 @@ impl Checker {
                     self.flag(Rule::IdleScramble, t0, "data symbol that is not scrambled idle outside a packet".into());
                 }
                 RxErr::SkpSingle | RxErr::SkpInPacket => self.flag(Rule::SkpInPacket, t0, format!("{er:?}")),
+                RxErr::SkpMalformed => self.flag(Rule::SkpBlock, t0, "SKP ordered set is not 4N SKP symbols, SKPEND and the LFSR seed".into()),
+                RxErr::BlockAlign => self.flag(Rule::BlockAlign, t0, "ordered set inside a data block / data symbol inside a control block".into()),
                 RxErr::Babble => self.flag(Rule::DataLength, t0, "data packet payload longer than the maximum".into()),
-                RxErr::UnknownK => {}
+                RxErr::UnknownK | RxErr::FramingTolerated => {}
             },
         }
     }
 
+    /// A control block (ordered set) other than SDS right after an SDS: the block after an SDS is a data block (6.4.1.2.2).
+    fn after_ctl(&mut self, dir: usize, t0: u64) {
+        if self.d[dir].after_sds {
+            self.d[dir].after_sds = false;
+            self.flag(Rule::SdsOrder, t0, "ordered set directly after an SDS ordered set".into());
+        }
+    }
+
     fn on_training(&mut self, dir: usize, t0: u64) {
+        self.d[dir].saw_sds = false;
         let want = self.cfg.tseq_sets;
         let d = &mut self.d[dir];
         if d.phase == Ph::Tseq {
@@ -458,15 +693,19 @@ impl Checker {
         }
         self.u0_entries += 1;
         let fresh = self.d[0].tseq_seen || self.d[1].tseq_seen || self.d[0].hot_seen || self.d[1].hot_seen;
+        if self.d[0].hot_seen || self.d[1].hot_seen {
+            self.post_reset = true;
+            self.allowed_addr = vec![0];
+        }
         self.ux = None;
         self.silent_after = None;
         self.exit_t10 = None;
         for i in 0..2 {
             let d = &mut self.d[i];
             d.adv_sent = false;
-            d.consumed = [false; 8];
-            d.credits = 0;
-            d.cred_next = 0;
+            d.consumed = [false; 16];
+            d.credits = [0; 2];
+            d.cred_next = [0; 2];
             d.last_good = None;
             d.lbad_t = None;
             d.ack_q.clear();
@@ -480,7 +719,8 @@ impl Checker {
             d.reqs.clear();
             d.y = 0;
             if fresh {
-                d.seen_ok = [false; 8];
+                self.func_wake_en = false;
+                d.seen_ok = [false; 16];
                 d.next_seq = 0;
                 d.unacked.clear();
                 d.entry_t = t;
@@ -511,6 +751,27 @@ impl Checker {
         if pkt.is_err() || Pkt::reserved_set(p.dw) || !p.lcw_rsvd_ok {
             self.flag(Rule::Reserved, t0, format!("reserved type / sub-type / field in header {:08x?}", p.dw));
         }
+        let class = self.class_of(&pkt);
+        if !self.cfg.gen2 && matches!(pkt, Ok(Pkt::Dp(Dph { tt, .. })) | Ok(Pkt::Tp(Tp { tt, .. })) if tt != 0) {
+            self.flag(Rule::Reserved, t0, "transfer type field set in a SuperSpeed header packet (reserved)".into());
+        }
+        if self.cfg.gen2 {
+            // non-deferred data packet header: DPHSTART and two copies of the data length (7.2.1.1, Figure 7-4); a deferred one (DF = 1) uses HPSTART and has none
+            let is_dp = p.dw[0] & 31 == TYPE_DP;
+            let len = (p.dw[1] >> 16) as u16;
+            match b.rep {
+                Some((x, y)) => {
+                    if !is_dp || x != len || y != len {
+                        self.flag(Rule::DphReplica, t0, format!("data length {len} but copies {x} / {y} (data packet header: {is_dp})"));
+                    }
+                }
+                None => {
+                    if is_dp && !p.lcw.df {
+                        self.flag(Rule::DphReplica, t0, "non-deferred data packet header without DPHSTART and the length field replica".into());
+                    }
+                }
+            }
+        }
         // power management: nothing from a port after LAU or LPMA, no packets after LGO_Ux until it is answered
         if self.d[dir].lau_t.is_some() || self.d[dir].done_silent {
             self.flag(Rule::PmHandshake, t0, "header packet after LAU / LPMA".into());
@@ -524,10 +785,11 @@ impl Checker {
         // sequence / retry / credits
         let seq = p.lcw.seq;
         if let Some(lt) = self.d[dir].lbad_t {
-            if t0 >= lt + 100 {
+            if t0 >= lt + self.k(100) {
                 self.flag(Rule::Retry, t0, "header packet sent between LBAD and LRTY".into());
             }
         }
+        let m = self.smask();
         let d = &mut self.d[dir];
         if d.unacked.contains(&seq) {
             if !p.lcw.dl {
@@ -539,14 +801,14 @@ impl Checker {
             }
             let d = &mut self.d[dir];
             d.unacked.push_back(seq);
-            d.next_seq = (seq + 1) & 7;
+            d.next_seq = (seq + 1) & m;
         }
         let d = &mut self.d[dir];
         if !d.consumed[seq as usize] {
             d.consumed[seq as usize] = true;
-            d.credits -= 1;
-            if d.credits < 0 {
-                d.credits = 0;
+            d.credits[class] -= 1;
+            if d.credits[class] < 0 {
+                d.credits[class] = 0;
                 self.flag(Rule::CreditOverrun, t0, "header packet sent without a credit".into());
             }
         }
@@ -562,9 +824,9 @@ impl Checker {
         // packets sent while the partner is ignoring them (after the bad one, until LRTY) are not received and will be sent again
         let good = good && self.d[dir].lbad_t.is_none();
         // a packet that was received correctly before and is sent again (Recovery, retry) is not a new request / answer for the protocol checks
-        let resend = good && self.d[dir].seen_ok[(seq & 7) as usize] && p.lcw.dl;
+        let resend = good && self.d[dir].seen_ok[(seq & m) as usize] && p.lcw.dl;
         if good {
-            self.d[dir].seen_ok[(seq & 7) as usize] = true;
+            self.d[dir].seen_ok[(seq & m) as usize] = true;
         }
         let good = good && !resend;
         if let Ok(k) = pkt {
@@ -581,6 +843,10 @@ impl Checker {
             self.flag(Rule::DppFollowsDph, t0, "data packet payload without a header".into());
             return;
         };
+        if self.cfg.gen2 && abort && crc_ok && data.len() == dph.len as usize {
+            // partially nullified DPP: the CRC-32 field shall be invalidated (ECN "SSP partially nullified DPP CRC-32", 7.2.1.2.2)
+            self.flag(Rule::NullCrc, t0, "partially nullified data packet payload with a valid CRC-32".into());
+        }
         if t0 != hp_t1 + 1 {
             self.flag(Rule::DppFollowsDph, t0, "gap between the data packet header and its payload".into());
         }
@@ -609,7 +875,7 @@ impl Checker {
         if w0 != w1 {
             self.flag(Rule::LcWords, t0, "link command words differ".into());
         }
-        let (r0, r1) = (Lc::from_word(w0), Lc::from_word(w1));
+        let (r0, r1) = (Lc::from_word_gen(w0, self.cfg.gen2), Lc::from_word_gen(w1, self.cfg.gen2));
         for r in [r0, r1] {
             match r {
                 Err(false) => self.flag(Rule::Crc5Lc, t0, "link command CRC-5".into()),
@@ -639,12 +905,13 @@ impl Checker {
                     self.d[dir].adv_sent = true;
                     self.d[dir].last_good = Some(n);
                     // flush the partner's unacknowledged packets up to n
+                    let m = self.smask();
                     let fresh_expect = self.d[o].unacked.is_empty() && self.d[o].next_seq == 0;
-                    if fresh_expect && n != 7 {
-                        self.flag(Rule::Advertisement, t0, format!("first LGOOD after entering U0 carries {n}, want 7"));
+                    if fresh_expect && n != m {
+                        self.flag(Rule::Advertisement, t0, format!("first LGOOD after entering U0 carries {n}, want {m}"));
                     }
                     let oldest = self.d[o].unacked.front().copied().unwrap_or(self.d[o].next_seq);
-                    let cnt = (n.wrapping_add(1).wrapping_sub(oldest) & 7) as usize;
+                    let cnt = (n.wrapping_add(1).wrapping_sub(oldest) & m) as usize;
                     if cnt <= self.d[o].unacked.len() {
                         for _ in 0..cnt {
                             if let Some(s) = self.d[o].unacked.pop_front() {
@@ -654,7 +921,7 @@ impl Checker {
                         }
                     }
                 } else {
-                    let exp = self.d[dir].last_good.map(|x| (x + 1) & 7);
+                    let exp = self.d[dir].last_good.map(|x| (x + 1) & self.smask());
                     let front = self.d[o].unacked.front().copied();
                     if Some(n) != exp || front != Some(n) {
                         self.flag(Rule::AckSeq, t0, format!("LGOOD_{n}: expected {:?}, oldest unacknowledged {:?}", exp, front));
@@ -666,8 +933,8 @@ impl Checker {
                     }
                     self.d[dir].last_good = Some(n);
                     if let Some(t) = self.d[o].ack_q.pop_front() {
-                        if t0 - t > 1270 {
-                            self.flag(Rule::AckLatency, t0, format!("LGOOD {} ns after the header packet", (t0 - t) * 2));
+                        if t0 - t > self.t_dhp() {
+                            self.flag(Rule::AckLatency, t0, format!("LGOOD {} ns after the header packet", (t0 - t) * self.tick_ps() / 1000));
                         }
                     }
                 }
@@ -679,14 +946,15 @@ impl Checker {
             }
         }
         match c {
-            Lc::Lcrd(x) => {
-                if x != self.d[dir].cred_next {
-                    self.flag(Rule::CreditIndex, t0, format!("LCRD_{} where LCRD_{} was due", (b'A' + x) as char, (b'A' + self.d[dir].cred_next) as char));
+            Lc::Lcrd(x) | Lc::Lcrd2(x) => {
+                let c = matches!(c, Lc::Lcrd2(_)) as usize;
+                if x != self.d[dir].cred_next[c] {
+                    self.flag(Rule::CreditIndex, t0, format!("LCRD{}_{} where LCRD{0}_{} was due", c + 1, (b'A' + x) as char, (b'A' + self.d[dir].cred_next[c]) as char));
                 }
-                self.d[dir].cred_next = (x + 1) & 3;
-                self.d[o].credits += 1;
-                if self.d[o].credits > 4 {
-                    self.d[o].credits = 4;
+                self.d[dir].cred_next[c] = (x + 1) & 3;
+                self.d[o].credits[c] += 1;
+                if self.d[o].credits[c] > 4 {
+                    self.d[o].credits[c] = 4;
                     self.flag(Rule::CreditOverflow, t0, "more than four header buffer credits returned".into());
                 }
             }
@@ -696,8 +964,8 @@ impl Checker {
                     self.d[o].reqs.retain(|r| r.start < b);
                 }
                 if let Some(t) = self.d[o].ack_q.pop_front() {
-                    if t0 - t > 1270 {
-                        self.flag(Rule::AckLatency, t0, format!("LBAD {} ns after the header packet", (t0 - t) * 2));
+                    if t0 - t > self.t_dhp() {
+                        self.flag(Rule::AckLatency, t0, format!("LBAD {} ns after the header packet", (t0 - t) * self.tick_ps() / 1000));
                     }
                 }
                 self.d[o].ack_q.clear();
@@ -713,16 +981,25 @@ impl Checker {
                     Lc::GoU2 => UxK::U2,
                     _ => UxK::U3,
                 };
-                let ok = self.d[dir].unacked.is_empty() && self.d[o].unacked.is_empty() && self.d[dir].credits == 4 && self.d[o].credits == 4 && self.d[dir].adv_sent && self.d[o].adv_sent;
+                if k == UxK::U3 && dir == 1 {
+                    self.flag(Rule::U3Entry, t0, "LGO_U3 sent by the upstream port".into());
+                }
+                let n = self.ncls();
+                let ok = self.d[dir].unacked.is_empty()
+                    && self.d[o].unacked.is_empty()
+                    && self.d[dir].credits[..n].iter().all(|&c| c == 4)
+                    && self.d[o].credits[..n].iter().all(|&c| c == 4)
+                    && self.d[dir].adv_sent
+                    && self.d[o].adv_sent;
                 if !ok {
-                    self.flag(Rule::PmPrecondition, t0, format!("LGO_Ux while packets or credits are outstanding (unacked {}/{}, credits {}/{}, adv {}/{})", self.d[dir].unacked.len(), self.d[o].unacked.len(), self.d[dir].credits, self.d[o].credits, self.d[dir].adv_sent, self.d[o].adv_sent));
+                    self.flag(Rule::PmPrecondition, t0, format!("LGO_Ux while packets or credits are outstanding (unacked {}/{}, credits {:?}/{:?}, adv {}/{})", self.d[dir].unacked.len(), self.d[o].unacked.len(), self.d[dir].credits, self.d[o].credits, self.d[dir].adv_sent, self.d[o].adv_sent));
                 }
                 self.d[dir].go = Some((k, t1));
             }
             Lc::Lau => {
                 match self.d[o].go {
                     Some((_, tg)) => {
-                        if t0 - tg > 2000 {
+                        if t0 - tg > self.k(2000) {
                             self.flag(Rule::PmHandshake, t0, format!("LAU {} ns after LGO_Ux", (t0 - tg) * 2));
                         }
                     }
@@ -732,8 +1009,11 @@ impl Checker {
             }
             Lc::Lxu => {
                 match self.d[o].go.take() {
-                    Some((_, tg)) => {
-                        if t0 - tg > 2000 {
+                    Some((k, tg)) => {
+                        if k == UxK::U3 && dir == 1 {
+                            self.flag(Rule::U3Entry, t0, "LXU in answer to LGO_U3 (an upstream port does not reject U3)".into());
+                        }
+                        if t0 - tg > self.k(2000) {
                             self.flag(Rule::PmHandshake, t0, format!("LXU {} ns after LGO_Ux", (t0 - tg) * 2));
                         }
                     }
@@ -744,6 +1024,7 @@ impl Checker {
                 // LPMA answers LAU
                 if let Some((k, _)) = self.d[dir].go {
                     if self.d[o].lau_t.is_some() {
+                        self.lpma_t = Some(t1);
                         self.ux = Some(k);
                         self.silent_after = Some(t1);
                         self.d[dir].done_silent = true;
@@ -765,7 +1046,9 @@ impl Checker {
             Pkt::Lmp(l) => {
                 if l.sub == LMP_PORT_CAP {
                     self.d[dir].portcap = true;
-                    let bad = (l.w0 & 0x7f) != 1 || (l.dw1 & 0xff) != 4 || l.dir() == 0;
+                    // Gen 1x1: speed bit 0 and four buffers; otherwise both fields are reserved (zero) (Table 8-7)
+                    let (speed, bufs) = if self.cfg.gen2 { (0, 0) } else { (1, 4) };
+                    let bad = (l.w0 & 0x7f) != speed || (l.dw1 & 0xff) != bufs || l.dir() == 0;
                     if bad {
                         self.flag(Rule::LmpFormat, t0, format!("Port Capability LMP speed {:02x} buffers {} direction {}", l.w0 & 0x7f, l.dw1 & 0xff, l.dir()));
                     }
@@ -777,7 +1060,7 @@ impl Checker {
                 } else {
                     if let Some(p) = self.d[0].last_itp {
                         let dt = t0 - p;
-                        if !(us(125) - 4000..=us(125) + 4000).contains(&dt) {
+                        if !(self.k(us(125) - 4000)..=self.k(us(125) + 4000)).contains(&dt) {
                             self.flag(Rule::ItpInterval, t0, format!("ITP {} us after the previous one", dt / 500));
                         }
                     }
@@ -785,12 +1068,32 @@ impl Checker {
                 }
             }
             Pkt::Tp(t) => {
+                if t.sub == SUB_DEVNOTIF && dir == 1 {
+                    if !(NOTIF_FUNCTION_WAKE..=NOTIF_SUBLINK_SPEED).contains(&t.ntype) || (t.ntype == NOTIF_FUNCTION_WAKE && t.dnp >> 8 != 0) {
+                        self.flag(Rule::FunctionWake, t0, format!("device notification type {} payload {:03x}", t.ntype, t.dnp));
+                    } else if t.ntype == NOTIF_FUNCTION_WAKE && !self.func_wake_en {
+                        self.flag(Rule::FunctionWake, t0, "FUNCTION_WAKE although function remote wake was not enabled".into());
+                    }
+                }
+                if self.post_reset && dir == 1 && !self.allowed_addr.contains(&t.addr) {
+                    self.flag(Rule::StaleAddress, t0, format!("device packet to address {} after a Hot Reset", t.addr));
+                }
                 let host_only = matches!(t.sub, SUB_STATUS | SUB_PING);
                 let dev_only = matches!(t.sub, SUB_NRDY | SUB_ERDY | SUB_STALL | SUB_PINGRESP | SUB_DEVNOTIF);
                 if (host_only && dir == 1) || (dev_only && dir == 0) || (t.ep == 0 && t.dir_in && matches!(t.sub, SUB_ACK | SUB_STATUS | SUB_NRDY | SUB_ERDY | SUB_STALL)) {
                     self.flag(Rule::TpDirection, t0, format!("TP sub-type {} from the {} / direction bit {}", t.sub, ["host", "device"][dir], t.dir_in));
                 }
                 let e = (t.ep & 15) as usize;
+                if dir == 1 && t.dir_in {
+                    match t.sub {
+                        SUB_NRDY => self.in_fc[e] = true,
+                        SUB_ERDY => self.in_fc[e] = false,
+                        _ => {}
+                    }
+                }
+                if dir == 0 && t.sub == SUB_ACK && t.dir_in && t.rty && self.in_fc[e] {
+                    self.flag(Rule::RetryAfterNrdy, t0, format!("ACK TP with Retry to IN endpoint {e} after its NRDY"));
+                }
                 if dir == 0 {
                     if t.sub == SUB_ACK && t.nump > 0 {
                         self.d[0].in_expect[e] = Some(t.seq);
@@ -801,7 +1104,7 @@ impl Checker {
                     // host ACK within 3 us of a device data packet
                     if t.sub == SUB_ACK {
                         if let Some(r) = self.d[1].reqs.pop_front() {
-                            if t0 - r.t1 > 1500 {
+                            if t0 - r.t1 > self.k(1500) {
                                 self.flag(Rule::ResponseTime, t0, format!("host ACK {} ns after the device data packet", (t0 - r.t1) * 2));
                             }
                         }
@@ -816,6 +1119,16 @@ impl Checker {
                 }
             }
             Pkt::Dp(d) => {
+                if self.post_reset && dir == 1 && !self.allowed_addr.contains(&d.addr) {
+                    self.flag(Rule::StaleAddress, t0, format!("device data packet to address {} after a Hot Reset", d.addr));
+                }
+                if d.setup && dir == 0 {
+                    if let Some(sd) = &dpp {
+                        if sd.len() == 8 && sd[0] == 0x00 && sd[1] == 5 {
+                            self.allowed_addr.push(sd[2] & 0x7f);
+                        }
+                    }
+                }
                 let e = (d.ep & 15) as usize;
                 if d.setup {
                     if dir == 1 {
@@ -829,7 +1142,14 @@ impl Checker {
                 } else if d.ep == 0 && d.dir_in {
                     self.flag(Rule::TpDirection, t0, "control endpoint packet with direction 1".into());
                 }
-                let _ = dpp;
+                if d.setup && dir == 0 {
+                    if let Some(sd) = &dpp {
+                        if sd.len() == 8 && sd[0] == 0x01 && sd[1] == 3 && sd[2] == 0 && sd[3] == 0 {
+                            // SET_FEATURE(FUNCTION_SUSPEND): bit 9 of wIndex enables function remote wake
+                            self.func_wake_en = u16::from_le_bytes([sd[4], sd[5]]) & 0x200 != 0;
+                        }
+                    }
+                }
                 if dir == 0 && !d.setup {
                     let exp = self.d[0].out_next[e];
                     if let Some(x) = exp {
@@ -842,6 +1162,7 @@ impl Checker {
                 if dir == 0 {
                     self.d[0].reqs.push_back(Req { t1, start: t0 });
                 } else {
+                    self.in_fc[e] = false;
                     match self.d[0].in_expect[e] {
                         Some(x) if x == d.seq => {}
                         Some(x) => self.flag(Rule::DataSeq, t0, format!("IN data packet seq {} on ep {e}, requested {x}", d.seq)),
@@ -858,14 +1179,14 @@ impl Checker {
     /// A device response (TP or data packet) to the oldest host request: within 400 ns of the request's last symbol.
     fn respond(&mut self, t0: u64, _kind: u8) {
         while let Some(r) = self.d[0].reqs.front() {
-            if t0.saturating_sub(r.start) > us(30) {
+            if t0.saturating_sub(r.start) > self.k(us(30)) {
                 self.d[0].reqs.pop_front();
             } else {
                 break;
             }
         }
         if let Some(r) = self.d[0].reqs.pop_front() {
-            if t0 > r.t1 && t0 - r.t1 > 200 {
+            if t0 > r.t1 && t0 - r.t1 > self.k(200) {
                 self.flag(Rule::ResponseTime, t0, format!("device response {} ns after the request (request ticks {}..{}, response at {}, kind {_kind})", (t0 - r.t1) * 2, r.start, r.t1, t0));
             }
         }
@@ -876,7 +1197,7 @@ impl Checker {
         self.now = t;
         for dir in 0..2 {
             if self.d[dir].phase == Ph::Active {
-                if t > self.d[dir].last_act + 7500 {
+                if t > self.d[dir].last_act + self.k(7500) {
                     let la = self.d[dir].last_act;
                     self.flag(Rule::LinkAlive, t, format!("no link command or packet from the {} port for {} us", ["downstream", "upstream"][dir], (t - la) / 500));
                     self.d[dir].last_act = t;
@@ -886,18 +1207,18 @@ impl Checker {
                     self.flag(Rule::PortConfigTime, t, "no Port Capability LMP within 20 ms of entering U0".into());
                 }
                 if let Some((_, tg)) = self.d[dir].go {
-                    if t > tg + 2400 {
+                    if t > tg + self.k(2400) {
                         self.d[dir].go = None;
                         self.flag(Rule::PmHandshake, t, "no LAU / LXU within PM_LC_TIMER".into());
                     }
                 }
-                if dir == 0 && !self.d[0].itp_flagged && self.d[0].last_itp.is_none() && t > self.d[0].u0_t + us(250) + 200 && self.d[0].u0_t != 0 {
+                if dir == 0 && !self.d[0].itp_flagged && self.d[0].last_itp.is_none() && t > self.d[0].u0_t + self.k(us(250) + 200) && self.d[0].u0_t != 0 {
                     self.d[0].itp_flagged = true;
                     self.flag(Rule::ItpInterval, t, "no ITP within 250 us of entering U0".into());
                 }
                 if dir == 0 {
                     if let Some(p) = self.d[0].last_itp {
-                        if t > p + us(125) + 4000 + 500 && !self.d[0].itp_flagged {
+                        if t > p + self.k(us(125) + 4000 + 500) && !self.d[0].itp_flagged {
                             self.d[0].itp_flagged = true;
                             self.flag(Rule::ItpInterval, t, "ITP missing for a bus interval".into());
                         }
@@ -905,7 +1226,7 @@ impl Checker {
                 }
                 if let Some(&a) = self.d[1 - dir].ack_q.front() {
                     // header packets of the other direction awaiting LGOOD / LBAD from this port
-                    if t > a + 2540 && self.d[1 - dir].lbad_t.is_none() && self.d[dir].phase == Ph::Active {
+                    if t > a + self.t_dhp() * 2 && self.d[1 - dir].lbad_t.is_none() && self.d[dir].phase == Ph::Active {
                         self.d[1 - dir].ack_q.pop_front();
                         self.flag(Rule::AckLatency, t, "header packet never acknowledged".into());
                     }
@@ -913,7 +1234,7 @@ impl Checker {
             }
         }
         if let Some((_, t10)) = self.exit_t10 {
-            let lim = if self.ux == Some(UxK::U3) { ms(10) } else { ms(2) };
+            let lim = if self.ux == Some(UxK::U3) { self.k(ms(10)) } else { self.k(ms(2)) };
             if t > t10 + lim {
                 self.exit_t10 = None;
                 self.flag(Rule::ExitResponse, t, "no LFPS answer to the exit burst".into());
@@ -934,7 +1255,7 @@ impl Checker {
     pub fn feed_taps(&mut self, down: &[(u64, Item)], up: &[(u64, Item)], end: u64) {
         let mut ev: Vec<(u64, usize, LineItem)> = Vec::with_capacity(down.len() + up.len() + 1024);
         for (dir, items) in [(0usize, down), (1usize, up)] {
-            let mut enc = Encoder::default();
+            let mut enc = if self.cfg.gen2 { Encoder::new_gen2() } else { Encoder::default() };
             let mut last_t = 0u64;
             let mut last_idle = true;
             for &(t, it) in items {

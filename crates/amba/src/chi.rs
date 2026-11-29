@@ -65,6 +65,9 @@ pub enum Rule {
     WriteDataTarget,
     ExclOkay,
     ExclDirect,
+    AtomicReq,
+    AtomicResp,
+    AtomicData,
 }
 
 /// (rule, catalogue ID, citation)
@@ -119,6 +122,9 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::WriteDataTarget, "DWT-2", "E.b Table 3-1 (WriteData), 2.6.2"),
     (Rule::ExclOkay, "EXC-1", "E.b 6.3.1, 13.10.47"),
     (Rule::ExclDirect, "EXC-2", "E.b 6.3.1"),
+    (Rule::AtomicReq, "ATM-1", "E.b 2.10.5 Table 2-16, 4.2.5"),
+    (Rule::AtomicResp, "ATM-2", "E.b 2.3.3, 4.2.5, 4.7.4 Table 4-40"),
+    (Rule::AtomicData, "ATM-3", "E.b 2.10.5, 4.2.5"),
     (Rule::FwdRespRow, "DCT-3", "E.b 4.5.3 Tables 4-29, 4-31, 4.8.3 Tables 4-53, 4-54, 13.10.45"),
 ];
 
@@ -218,8 +224,10 @@ pub enum RClass {
     Dataless,
     WriteNcb,
     WriteCb,
-    /// Atomics, DVM, stash, E-only requests: decoded, flow not checked.
+    /// DVM, stash, E-only requests: decoded, flow not checked.
     Ext,
+    /// AtomicStore / Load / Swap / Compare (E.b 4.2.5).
+    Atomic,
     PCrdReturn,
     Prefetch,
 }
@@ -236,7 +244,8 @@ pub fn req_class(opc: u8) -> Option<RClass> {
         0x01 | 0x02 | 0x03 | 0x04 | 0x07 | 0x26 | 0x24 | 0x25 | 0x11 => Read,
         0x08..=0x0D | 0x13 | 0x27 => Dataless,
         0x05 => PCrdReturn,
-        0x14 | 0x20..=0x23 | 0x28..=0x39 => Ext,
+        0x28..=0x39 => Atomic,
+        0x14 | 0x20..=0x23 => Ext,
         0x15 | 0x17 | 0x1A | 0x1B => WriteCb,
         0x18 | 0x19 | 0x1C | 0x1D => WriteNcb,
         0x3A => Prefetch,
@@ -244,9 +253,31 @@ pub fn req_class(opc: u8) -> Option<RClass> {
     })
 }
 
+/// AtomicStore / AtomicLoad / AtomicSwap / AtomicCompare (REQ opcodes 0x28 .. 0x39, E.b Table 13-12).
+pub fn is_atomic(opc: u8) -> bool {
+    (0x28..=0x39).contains(&opc)
+}
+
+pub fn is_atomic_store(opc: u8) -> bool {
+    (0x28..=0x2F).contains(&opc)
+}
+
+/// (inbound bytes, outbound bytes, data beat and first lane of the inbound value, data beat and first lane of the outbound window) of an atomic request on a 32-byte data
+/// channel (E.b 2.10.5): the outbound window is `Size` bytes aligned to `Size`; AtomicCompare returns half of it, at the addressed byte.
+pub fn atomic_geom(opc: u8, addr: u64, size: u8) -> (usize, usize, (usize, usize), (usize, usize)) {
+    let n_out = 1usize << size.min(5);
+    let n_in = if opc == 0x39 { (n_out / 2).max(1) } else { n_out };
+    let (wo, wi) = ((addr as usize & 63) & !(n_out - 1), (addr as usize & 63) & !(n_in - 1));
+    (n_in, n_out, (wi / 32, wi % 32), (wo / 32, wo % 32))
+}
+
 /// Name of a REQ opcode (coverage reports).
 pub fn req_name(opc: u8) -> &'static str {
     match opc {
+        0x28..=0x2F => "AtomicStore",
+        0x30..=0x37 => "AtomicLoad",
+        0x38 => "AtomicSwap",
+        0x39 => "AtomicCompare",
         0x01 => "ReadShared",
         0x02 => "ReadClean",
         0x03 => "ReadOnce",
@@ -893,6 +924,9 @@ impl Checker {
         }
         self.check_req_fields(link, &f);
         self.check_return_fields(link, &f);
+        if class == RClass::Atomic {
+            self.check_atomic_req(link, &f);
+        }
 
         // retry protocol
         if !f.allow_retry {
@@ -956,7 +990,7 @@ impl Checker {
         use op::*;
         let o = f.opcode;
         let sn = self.cfg.links[link].sn_link;
-        let applicable = sn && (matches!(o, READ_NO_SNP | 0x11) || (matches!(o, WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL) && f.snp_attr));
+        let applicable = sn && (matches!(o, READ_NO_SNP | 0x11) || is_atomic(o) || (matches!(o, WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL) && f.snp_attr));
         if !applicable {
             if f.ret_nid != 0 || f.ret_txn != 0 {
                 self.viol(Rule::RetFields, Some(link), format!("{} with ReturnNID {} / ReturnTxnID {:#x}: inapplicable, must be zero", req_name(o), f.ret_nid, f.ret_txn));
@@ -964,6 +998,13 @@ impl Checker {
             return;
         }
         let home = f.ret_nid == f.src && f.ret_txn == f.txn;
+        // E.b 2.5.3 / 2.5.4: the data of a non-store atomic comes back to the Home with the Home's TxnID; an AtomicStore may carry any value
+        if is_atomic(o) {
+            if !is_atomic_store(o) && !home {
+                self.viol(Rule::RetFields, Some(link), format!("{}: ReturnNID {} / ReturnTxnID {:#x} must be the Home's own SrcID / TxnID", req_name(o), f.ret_nid, f.ret_txn));
+            }
+            return;
+        }
         let requester = self.active.iter().any(|(k, t)| k.0 != link && k.1 == f.ret_nid && k.2 == f.ret_txn && matches!(t.class, RClass::Read | RClass::WriteNcb));
         let excl_req = !home && self.active.iter().any(|(k, t)| k.0 != link && k.1 == f.ret_nid && k.2 == f.ret_txn && t.flit.excl);
         if excl_req {
@@ -974,19 +1015,47 @@ impl Checker {
         }
     }
 
+    /// ATM-1: the Size of an atomic is 1, 2, 4 or 8 bytes (AtomicCompare: 2 .. 32), its address is aligned to the data size (AtomicCompare: to half of Size, the
+    /// compare value), and it has no `ExpCompAck` (E.b 2.10.5 Table 2-16, 4.2.5).
+    fn check_atomic_req(&mut self, link: usize, f: &Flit) {
+        let o = f.opcode;
+        let cmp = o == 0x39;
+        let (lo, hi) = if cmp { (1, 5) } else { (0, 3) };
+        let mut bad = Vec::new();
+        if f.size < lo || f.size > hi {
+            bad.push(format!("Size {} bytes", 1u32 << f.size.min(7)));
+        } else {
+            let al = if cmp { 1u64 << (f.size - 1) } else { 1u64 << f.size };
+            if f.addr & (al - 1) != 0 {
+                bad.push(format!("address {:#x} not aligned to {al} bytes", f.addr));
+            }
+        }
+        if f.exp_ack {
+            bad.push("ExpCompAck set".to_string());
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::AtomicReq, Some(link), format!("{}: {}", req_name(o), bad.join("; ")));
+        }
+    }
+
     fn check_req_fields(&mut self, link: usize, f: &Flit) {
         use op::*;
         let o = f.opcode;
-        let line_sized = !matches!(o, READ_NO_SNP | WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL | WRITE_BACK_PTL | 0x11);
+        let atomic = is_atomic(o);
+        let line_sized = !atomic && !matches!(o, READ_NO_SNP | WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL | WRITE_BACK_PTL | 0x11);
         if f.size > 6 || (line_sized && f.size != 6) {
             self.viol(Rule::ReqSize, Some(link), format!("{} Size {}", req_name(o), f.size));
         }
-        let snoopable = !matches!(o, READ_NO_SNP | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL | CLEAN_SHARED | CLEAN_INVALID | MAKE_INVALID | 0x11 | 0x13 | 0x27);
+        // an atomic from the Home to a Subordinate has SnpAttr 0 (E.b 2.9.4)
+        let snoopable = !matches!(o, READ_NO_SNP | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL | CLEAN_SHARED | CLEAN_INVALID | MAKE_INVALID | 0x11 | 0x13 | 0x27) && !(atomic && self.cfg.links[link].sn_link);
         let mut bad = Vec::new();
         // the SnpAttr bit of a write from Home to Subordinate is DoDWT (E.b 13.10.24)
         let dodwt = self.cfg.links[link].sn_link && matches!(o, WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL);
         if matches!(o, READ_NO_SNP | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL) && f.snp_attr && !dodwt {
             bad.push("SnpAttr=1 on a non-snoopable request");
+        }
+        if atomic && self.cfg.links[link].sn_link && f.snp_attr {
+            bad.push("SnpAttr=1 on an atomic to a Subordinate");
         }
         if snoopable && !f.snp_attr {
             bad.push("SnpAttr=0 on a snoopable request");
@@ -999,7 +1068,8 @@ impl Checker {
         if (need_ack && !f.exp_ack) || (no_ack && f.exp_ack) {
             bad.push("ExpCompAck not as the request requires");
         }
-        let excl_ok = matches!(o, READ_NO_SNP | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | CLEAN_UNIQUE | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL);
+        // the bit of Excl is SnoopMe in an atomic
+        let excl_ok = atomic || matches!(o, READ_NO_SNP | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | CLEAN_UNIQUE | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL);
         if f.excl && !excl_ok {
             bad.push("Excl on a request that does not take it");
         }
@@ -1062,10 +1132,12 @@ impl Checker {
                 self.on_write_completion(link, &mut tx, &f, name);
             }
             (Ch::Rsp, RESP_SEP_DATA) | (Ch::Dat, COMP_DATA) | (Ch::Dat, DATA_SEP_RESP) => {
-                if tx.class != RClass::Read && tx.class != RClass::Ext {
+                if tx.class != RClass::Read && tx.class != RClass::Ext && !(tx.class == RClass::Atomic && f.ch == Ch::Dat) {
                     self.viol(Rule::RespNotForReq, Some(link), format!("{:?} opcode {:#x} for {name}", f.ch, f.opcode));
                 } else if tx.class == RClass::Read {
                     self.on_read_data(link, &mut tx, &f, name);
+                } else if tx.class == RClass::Atomic {
+                    self.on_atomic_data(link, &mut tx, &f, name);
                 }
             }
             _ => {
@@ -1077,6 +1149,31 @@ impl Checker {
         if keep {
             self.settle(key, tx);
         }
+    }
+
+    /// ATM-2: the data of AtomicLoad / Swap / Compare: CompData_I (the value is not cached), one packet carrying the original value, byte enables on exactly that
+    /// value at the position the address gives it (E.b 2.10.5, 4.2.5, 4.7.4 Table 4-40).
+    fn on_atomic_data(&mut self, link: usize, tx: &mut Tx, f: &Flit, name: &str) {
+        let o = tx.flit.opcode;
+        let mut bad = Vec::new();
+        if is_atomic_store(o) {
+            bad.push("CompData for an AtomicStore".to_string());
+        }
+        if f.resp & 7 != 0 {
+            bad.push(format!("CompData with Resp {:#b}, the atomic's data is not cached (I)", f.resp & 7));
+        }
+        let (n_in, _, (beat, lane), _) = atomic_geom(o, tx.flit.addr, tx.flit.size);
+        let want = ((1u64 << n_in) - 1) << lane;
+        if f.be != want || usize::from(f.data_id) != 2 * beat {
+            bad.push(format!("DataID {} BE {:#x}, expected DataID {} BE {want:#x} for the {n_in}-byte value", f.data_id, f.be, 2 * beat));
+        }
+        if tx.comp {
+            bad.push("second CompData".to_string());
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::AtomicResp, Some(link), format!("{name}: {}", bad.join("; ")));
+        }
+        tx.comp = true;
     }
 
     /// DMT-2: a response the Subordinate sends to the node named by `ReturnNID`: SrcID is the request's target, `HomeNID` / `DBID` are the
@@ -1113,9 +1210,13 @@ impl Checker {
         let is_comp = matches!(f.opcode, COMP | COMP_DBID_RESP);
         let has_dbid = matches!(f.opcode, DBID_RESP | DBID_RESP_ORD | COMP_DBID_RESP);
         let ok_class = match f.opcode {
-            COMP => matches!(class, RClass::Dataless | RClass::WriteNcb),
-            _ => matches!(class, RClass::WriteNcb | RClass::WriteCb),
+            COMP => matches!(class, RClass::Dataless | RClass::WriteNcb | RClass::Atomic),
+            _ => matches!(class, RClass::WriteNcb | RClass::WriteCb | RClass::Atomic),
         };
+        // ATM-2: AtomicStore completes with Comp, the other atomics with CompData (E.b 2.3.3)
+        if class == RClass::Atomic && is_comp && !is_atomic_store(tx.flit.opcode) {
+            self.viol(Rule::AtomicResp, Some(link), format!("{name} completed with Comp / CompDBIDResp instead of CompData"));
+        }
         if class == RClass::WriteCb && matches!(f.opcode, COMP | DBID_RESP | DBID_RESP_ORD) {
             self.viol(Rule::CopyBackCombined, Some(link), format!("{name} answered with opcode {:#x} instead of CompDBIDResp", f.opcode));
             return;
@@ -1276,7 +1377,7 @@ impl Checker {
         use op::*;
         let o = tx.flit.opcode;
         let cb = tx.class == RClass::WriteCb;
-        let ok_op = if cb { f.opcode == COPY_BACK_WR_DATA } else { tx.class == RClass::WriteNcb && matches!(f.opcode, NON_COPY_BACK_WR_DATA | WRITE_DATA_CANCEL | NCB_WR_DATA_COMP_ACK) };
+        let ok_op = if cb { f.opcode == COPY_BACK_WR_DATA } else if tx.class == RClass::Atomic { f.opcode == NON_COPY_BACK_WR_DATA } else { tx.class == RClass::WriteNcb && matches!(f.opcode, NON_COPY_BACK_WR_DATA | WRITE_DATA_CANCEL | NCB_WR_DATA_COMP_ACK) };
         if !ok_op {
             self.viol(Rule::RespNotForReq, Some(link), format!("write data opcode {:#x} for {name}", f.opcode));
             return;
@@ -1309,6 +1410,14 @@ impl Checker {
         if !state_ok {
             self.viol(Rule::WriteDataState, Some(link), format!("{name}: {:#x} with Resp {:#b}", f.opcode, f.resp));
         }
+        // ATM-3: the byte enables of an atomic's data are exactly its outbound window (all valid data, E.b 2.10.5, 4.2.5)
+        if tx.class == RClass::Atomic {
+            let (_, n_out, _, (beat, lane)) = atomic_geom(o, tx.flit.addr, tx.flit.size);
+            let want = ((1u64 << n_out) - 1) << lane;
+            if f.be != want || usize::from(f.data_id) != 2 * beat {
+                self.viol(Rule::AtomicData, Some(link), format!("{name}: DataID {} BE {:#x}, expected DataID {} BE {want:#x} for the {n_out}-byte window", f.data_id, f.be, 2 * beat));
+            }
+        }
         let beat_mask = if self.cfg.data_bytes >= 64 { u64::MAX } else { (1u64 << self.cfg.data_bytes) - 1 };
         let full = matches!(o, WRITE_NO_SNP_FULL | WRITE_UNIQUE_FULL | WRITE_BACK_FULL | WRITE_CLEAN_FULL | WRITE_EVICT_FULL);
         let be_ok = if f.opcode == WRITE_DATA_CANCEL {
@@ -1335,6 +1444,13 @@ impl Checker {
             tx.wdata_mask = mask;
             if done {
                 tx.wdata_done = true;
+                // the data of an atomic is in: the DBID is free again (its CompData may still be on its way, E.b 2.5.9)
+                if tx.class == RClass::Atomic
+                    && let Some(k) = tx.dbid_key.take()
+                {
+                    self.dbids.remove(&k);
+                    tx.dbid = None;
+                }
             }
         }
     }
@@ -1346,6 +1462,7 @@ impl Checker {
             RClass::Dataless => tx.comp && (!tx.flit.exp_ack || tx.acked),
             RClass::WriteNcb => tx.comp && tx.dbid_resp && tx.wdata_done && (!tx.flit.exp_ack || tx.acked),
             RClass::WriteCb => tx.comp && tx.wdata_done,
+            RClass::Atomic => tx.comp && tx.dbid_resp && tx.wdata_done,
             _ => false,
         };
         if done {

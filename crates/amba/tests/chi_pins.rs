@@ -334,6 +334,56 @@ fn exclusive_sequences_are_clean_and_pass_and_fail() {
     assert!(pass > 50 && fail > 20, "exclusive stores that passed / failed: {pass} / {fail}");
 }
 
+/// Atomics (E.b 4.2.5), near (the Home executes on its copy) and far (the Subordinate executes): every returned value and every memory update is compared with the
+/// golden model, and the checker follows the flows.
+#[test]
+fn atomics_are_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..10u64 {
+        let b = bench_w(seed, 0, 3000, (0, 30, 0));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        n += b.w.stats.atomics;
+        let c = run(build_w(seed, 0, 3000, 0, false, 0, false, (40, 40, 40), (15, 25, 0)), 3000);
+        assert!(c.clean(), "seed {seed} (all transfers, exclusives, atomics): {}", c.report());
+    }
+    assert!(n > 300, "too few atomics: {n}");
+}
+
+#[test]
+fn misaligned_atomic_is_caught_by_atm1() {
+    let (bad, good) = (bench_w(3, fault::ATM_ALIGN, 3000, (0, 30, 0)), bench_w(3, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::AtomicReq), "{}", bad.report());
+}
+
+#[test]
+fn cached_state_in_atomic_data_is_caught_by_atm2() {
+    let (bad, good) = (bench_w(4, fault::ATM_RESP, 3000, (0, 30, 0)), bench_w(4, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::AtomicResp), "{}", bad.report());
+}
+
+#[test]
+fn byte_enable_outside_the_atomic_window_is_caught_by_atm3() {
+    let (bad, good) = (bench_w(5, fault::ATM_BE, 3000, (0, 30, 0)), bench_w(5, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::AtomicData), "{}", bad.report());
+}
+
+#[test]
+fn a_wrong_atomic_result_is_caught_by_the_data_scoreboard() {
+    let (bad, good) = (bench_w(6, fault::ATM_WRONG, 3000, (0, 30, 0)), bench_w(6, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("stale") || e.contains("atomic") || e.contains("holds")), "{}", bad.report());
+}
+
+#[test]
+fn a_wrong_atomic_return_value_is_caught_by_the_returned_value_scoreboard() {
+    let (bad, good) = (bench_w(7, fault::ATM_BAD_RETURN, 3000, (0, 30, 0)), bench_w(7, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("atomic returned value")), "{}", bad.report());
+}
+
 #[test]
 fn exclusive_okay_without_excl_is_caught_by_exc1() {
     let (bad, good) = (bench_w(3, fault::EXCL_OKAY, 3000, (30, 0, 0)), bench_w(3, 0, 3000, (30, 0, 0)));

@@ -65,6 +65,17 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
   channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
   back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data bits are carried like CHI's (`chi_xdata`, `ace_xdata` runs).
 
+### Atomics (`+CHI_ATOMIC=n`)
+
+* A Rust RN-F issues AtomicStore / AtomicLoad (any of the eight operators) / AtomicSwap / AtomicCompare of 1 .. 8 bytes (Compare: 2 .. 16) on a line it does not hold. The Home snoops every
+  copy with `SnpUnique` (Table 4-24), writes dirty snoop data to the Subordinate first, then executes the atomic itself (near: reads the line from the Subordinate, `DBIDResp`,
+  operand `NonCopyBackWrData`, new line to the Subordinate, `Comp` / single-packet `CompData_I` with the original value) or forwards it (far: request with `ReturnNID` = Home to the SN-F,
+  its `DBIDResp`, the operand passed on, the SN-F executes and returns `CompData` / `Comp` to the Home, which answers the Requester). Atomics never use DMT or DWT. The golden line is
+  updated at the ordering point by `CWorld::atomic_order` (128-bit arithmetic, coded apart from `atomic_exec` of the nodes); it hands back the original value, which the monitor
+  compares with the data it sees at the pins (`atomic returned value:`), and the executing node compares its own copy with the golden one. Rules ATM-1 .. ATM-3; faults 17 (RN-F 0:
+  misaligned address), 18 (Home: `CompData_UC`), 19 (RN-F 0: byte enable outside the window), 20 (Home / SN-F: the atomic changes nothing: stale-data scoreboard), 21 (returned value
+  flipped). CLEAN line: `atm=`.
+
 ### Exclusive accesses (`+CHI_EXCL=n`)
 
 * A Rust RN-F runs exclusive sequences (n percent of its operations): an Exclusive Load (`ReadClean` / `ReadNotSharedDirty` / `ReadShared` with `Excl`) of a line it does not hold,
@@ -107,7 +118,7 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
 
 ## Gaps (honest list)
 
-* Atomics, stash, DVM, ACE5 / barriers are not modelled at the pins (DMT, DCT, DWT and snoopable exclusives are, see below).
+* Stash, DVM, ACE5 / barriers are not modelled at the pins (DMT, DCT, DWT, snoopable exclusives and atomics are, see below).
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
 * Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
   configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

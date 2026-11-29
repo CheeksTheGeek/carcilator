@@ -222,6 +222,22 @@ fn excl_flow(bad: u8) -> Checker {
     t.done()
 }
 
+/// An AtomicLoad (ADD, 8 bytes at +8) completed by the Home. `bad`: 0 clean, 1 misaligned address (ATM-1), 2 CompData with a cached state (ATM-2), 3 byte enables outside
+/// the window of the operand (ATM-3).
+fn atomic_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    let addr = A + if bad == 1 { 9 } else { 8 };
+    t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 5, opcode: ATOMIC_LOAD_ADD, addr, size: 3, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 5, opcode: DBID_RESP, dbid: 3, ..Default::default() });
+    let be = if bad == 3 { 0x1_FF00u64 } else { 0xFF00 };
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 3, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be, ..Default::default() });
+    let resp = if bad == 2 { 0b010 } else { 0 };
+    t.put_rn(Flit { ch: Ch::Dat, src: HN, tgt: RN, txn: 5, opcode: COMP_DATA, resp, dbid: 3, home_nid: HN, data_id: 0, be: 0xFF00, ..Default::default() });
+    t.done()
+}
+
+const ATOMIC_LOAD_ADD: u8 = 0x30;
+
 fn lflit(ch: Ch) -> Flit {
     Flit { ch, opcode: 0, ..Default::default() }
 }
@@ -592,6 +608,10 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
     v.push((RetFields, |m| dmt_flow(u8::from(m))));
     v.push((DirectIds, |m| dmt_flow(if m { 2 } else { 0 })));
     v.push((CompAckTarget, |m| dmt_flow(if m { 3 } else { 0 })));
+    // ----- atomics ------------------------------------------------------------------------------------------------------------
+    v.push((AtomicReq, |m| atomic_flow(u8::from(m))));
+    v.push((AtomicResp, |m| atomic_flow(if m { 2 } else { 0 })));
+    v.push((AtomicData, |m| atomic_flow(if m { 3 } else { 0 })));
     // ----- exclusive accesses ----------------------------------------------------------------------------------------------------
     v.push((ExclOkay, |m| excl_flow(u8::from(m))));
     v.push((ExclDirect, |m| dmt_flow(if m { 4 } else { 0 })));

@@ -21,11 +21,59 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::chi::op::*;
 use crate::chi::*;
+use crate::ace_pin::{bytes_to_line, line_to_bytes};
 use crate::chi_link::*;
 use crate::chi_sys::{BASE, ChiStats, HN, SN, WORDS};
 use crate::types::Rng;
 
 pub type Line = [u64; WORDS];
+
+use crate::chi::{atomic_geom, is_atomic, is_atomic_store};
+
+fn beat_bytes(data: &[u64; 4]) -> [u8; 32] {
+    let mut b = [0u8; 32];
+    for (i, w) in data.iter().enumerate() {
+        b[8 * i..8 * i + 8].copy_from_slice(&w.to_le_bytes());
+    }
+    b
+}
+
+fn beat_words(b: &[u8; 32]) -> [u64; 4] {
+    let mut w = [0u64; 4];
+    for (i, x) in w.iter_mut().enumerate() {
+        *x = u64::from_le_bytes(b[8 * i..8 * i + 8].try_into().unwrap());
+    }
+    w
+}
+
+/// The new value of an atomic: `old` is the value at the addressed location (`n` bytes); `operand` is the data of the request (AtomicCompare: compare value, then swap value).
+fn atomic_exec(op: u8, old: &[u8], operand: &[u8]) -> Vec<u8> {
+    use crate::addr::{AtomicOp, atomic_apply};
+    let n = old.len();
+    match op {
+        0x38 => operand[..n].to_vec(),
+        0x39 => {
+            if old == &operand[..n] {
+                operand[n..2 * n].to_vec()
+            } else {
+                old.to_vec()
+            }
+        }
+        _ => {
+            let aop = match op & 7 {
+                0 => AtomicOp::Add,
+                1 => AtomicOp::Clr,
+                2 => AtomicOp::Eor,
+                3 => AtomicOp::Set,
+                4 => AtomicOp::Smax,
+                5 => AtomicOp::Smin,
+                6 => AtomicOp::Umax,
+                _ => AtomicOp::Umin,
+            };
+            atomic_apply(aop, false, old, &operand[..n])
+        }
+    }
+}
 const TRACKERS: usize = 8;
 const FULLBE: u64 = 0xFFFF_FFFF;
 /// Cycle (after reset) at which an injected fault is armed.
@@ -65,6 +113,16 @@ pub mod fault {
     pub const EXCL_DMT: u32 = 15;
     /// Home: an Exclusive Load is answered Exclusive Okay but sets no reservation (the exclusive scoreboard).
     pub const EXCL_NO_SET: u32 = 16;
+    /// RN-F 0: an atomic request carries a misaligned address (rule ATM-1).
+    pub const ATM_ALIGN: u32 = 17;
+    /// Home: the CompData of an atomic carries a cached state (rule ATM-2).
+    pub const ATM_RESP: u32 = 18;
+    /// RN-F 0: the byte enables of an atomic's data cover a byte outside its window (rule ATM-3).
+    pub const ATM_BE: u32 = 19;
+    /// Home / SN-F: an atomic leaves the old value in memory (the golden line and later reads show it).
+    pub const ATM_WRONG: u32 = 20;
+    /// Home / SN-F: an atomic returns the original value with a bit flipped (the returned-value scoreboard).
+    pub const ATM_BAD_RETURN: u32 = 21;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -88,6 +146,10 @@ pub struct CWorld {
     /// Unknown planes of the RN-F cache data (data bits that arrived as X / Z travel on unchanged).
     pub xd: Vec<Vec<Line>>,
     pub touched: Vec<usize>,
+    /// The value an atomic must return, by the Requester's (link, TxnID): set at the ordering point, compared with the CompData at the pins.
+    pub atomic_exp: HashMap<(usize, u16), Vec<u8>>,
+    /// The same for a far atomic, by the Home's request to the Subordinate (SrcID, TxnID), until the Home maps it to its Requester.
+    pub atomic_sn: HashMap<(u16, u16), Vec<u8>>,
     reports: Vec<Report>,
     seq: u64,
     pub errors: Vec<String>,
@@ -117,6 +179,8 @@ impl CWorld {
             data: vec![vec![[0; WORDS]; total]; n_rnf],
             xd: vec![vec![[0; WORDS]; total]; n_rnf],
             touched: Vec::new(),
+            atomic_exp: HashMap::new(),
+            atomic_sn: HashMap::new(),
             reports: Vec::new(),
             seq: 0,
             errors: Vec::new(),
@@ -127,6 +191,47 @@ impl CWorld {
             deact_at: u64::MAX,
             epilogue_done_at: u64::MAX,
         }
+    }
+
+    /// The ordering point of an atomic (E.b 4.2.5): the golden line takes the new value and the original value is returned. Coded separately from the nodes'
+    /// `atomic_exec` (128-bit arithmetic here, `addr::atomic_apply` there). `n` <= 8 bytes at `off` in the line; `operand` as for `atomic_exec`.
+    pub fn atomic_order(&mut self, line: usize, opc: u8, off: usize, n: usize, operand: &[u8]) -> Vec<u8> {
+        let mut bytes = [0u8; 64];
+        for (i, x) in self.golden[line].iter().enumerate() {
+            bytes[8 * i..8 * i + 8].copy_from_slice(&x.to_le_bytes());
+        }
+        let old = bytes[off..off + n].to_vec();
+        let val = |b: &[u8]| b.iter().rev().fold(0u128, |a, x| (a << 8) | u128::from(*x));
+        let (o, d) = (val(&old), val(&operand[..n]));
+        let (bits, mask) = (8 * n as u32, (1u128 << (8 * n as u32)) - 1);
+        let sx = |v: u128| -> i128 { ((v << (128 - bits)) as i128) >> (128 - bits) };
+        let new = match opc {
+            0x38 => d,
+            0x39 => {
+                if o == d {
+                    val(&operand[n..2 * n])
+                } else {
+                    o
+                }
+            }
+            _ => match opc & 7 {
+                0 => (o + d) & mask,
+                1 => o & !d & mask,
+                2 => o ^ d,
+                3 => o | d,
+                4 => if sx(o) >= sx(d) { o } else { d },
+                5 => if sx(o) <= sx(d) { o } else { d },
+                6 => o.max(d),
+                _ => o.min(d),
+            },
+        };
+        for (k, b) in bytes[off..off + n].iter_mut().enumerate() {
+            *b = (new >> (8 * k)) as u8;
+        }
+        for (i, x) in self.golden[line].iter_mut().enumerate() {
+            *x = u64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap());
+        }
+        old
     }
 
     /// An RN-F operation completed at edge `cycle`.
@@ -266,6 +371,9 @@ struct RTx {
     dsrc: u16,
     /// `RespErr` of the data.
     resp_err: u8,
+    /// An atomic: the outbound window (payload bytes in address order) and whether it was sent.
+    atm: Option<Vec<u8>>,
+    atm_sent: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -301,8 +409,12 @@ pub struct RnF {
     epi: bool,
     /// The local exclusive monitor: the line of the exclusive sequence in progress.
     lmon: Option<usize>,
+    /// Address of the next atomic.
+    atomic_addr: u64,
     /// The next request carries `Excl`.
     pending_excl: bool,
+    /// The next request is this atomic: (Size encoding, outbound window payload).
+    pending_atomic: Option<(u8, Vec<u8>)>,
     pub out: LinkOut,
 }
 
@@ -326,7 +438,9 @@ impl RnF {
             armed: false,
             epi: false,
             lmon: None,
+            atomic_addr: 0,
             pending_excl: false,
+            pending_atomic: None,
             out: LinkOut::default(),
             cfg,
         }
@@ -396,11 +510,19 @@ impl RnF {
         self.txn_ctr = (txn + 1) & 0x3FF;
         let mut flit = self.mkreq(op, line, txn);
         flit.excl = std::mem::take(&mut self.pending_excl);
+        if let Some((size, _)) = &self.pending_atomic {
+            // an atomic: the address is the byte the operation starts at (set by `rn_atomic`), Size is the outbound size, no CompAck
+            flit.size = *size;
+            flit.addr = self.atomic_addr;
+            if (if op == 0x39 { flit.size > 1 } else { flit.size > 0 }) && self.fault(fault::ATM_ALIGN) {
+                flit.addr += 1;
+            }
+        }
         if self.fault(fault::RET_ON_REQ) {
             flit.ret_nid = SN;
             flit.ret_txn = 0x2a5;
         }
-        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0, xdat: [0; WORDS], home: HN, dsrc: HN, resp_err: 0 });
+        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0, xdat: [0; WORDS], home: HN, dsrc: HN, resp_err: 0, atm: self.pending_atomic.take().map(|(_, p)| p), atm_sent: false });
         self.ep.send(flit);
     }
 
@@ -472,7 +594,71 @@ impl RnF {
         true
     }
 
+    fn rand_bytes(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.rng.next_u64() as u8).collect()
+    }
+
+    /// An atomic (E.b 4.2.5) on a line this node does not hold: AtomicStore / Load with a random operator, AtomicSwap, AtomicCompare (compare value equal to the
+    /// current value half of the time), 1 .. 8 bytes (Compare: 2 .. 16 outbound) at a random aligned offset.
+    fn rn_atomic(&mut self, w: &mut CWorld) -> bool {
+        let i = self.cfg.idx;
+        let lines: Vec<usize> = (0..self.cfg.store_lines.min(self.cfg.n_lines)).filter(|&l| w.st[i][l] == St::I).collect();
+        if lines.is_empty() {
+            return false;
+        }
+        let line = lines[self.rng.below(lines.len() as u64) as usize];
+        let n_in = 1usize << self.rng.below(4);
+        let (op, n_out) = match self.rng.below(4) {
+            0 => (0x28 + self.rng.below(8) as u8, n_in),
+            1 => (0x30 + self.rng.below(8) as u8, n_in),
+            2 => (0x38, n_in),
+            _ => (0x39, 2 * n_in),
+        };
+        let off = (self.rng.below(64) as usize) & !(n_in - 1);
+        let payload: Vec<u8> = if op == 0x39 {
+            // the compare value at the addressed byte, the swap value in the other half of the window (E.b 2.10.5)
+            let mut g = [0u8; 64];
+            for (k, x) in w.golden[line].iter().enumerate() {
+                g[8 * k..8 * k + 8].copy_from_slice(&x.to_le_bytes());
+            }
+            let cmp = if self.rng.pct(50) { g[off..off + n_in].to_vec() } else { self.rand_bytes(n_in) };
+            let swp = self.rand_bytes(n_in);
+            let pc = off & (n_out - 1);
+            let mut p = vec![0u8; n_out];
+            p[pc..pc + n_in].copy_from_slice(&cmp);
+            p[pc ^ n_in..(pc ^ n_in) + n_in].copy_from_slice(&swp);
+            p
+        } else {
+            self.rand_bytes(n_in)
+        };
+        self.pending_atomic = Some((n_out.trailing_zeros() as u8, payload));
+        self.atomic_addr = addr_of(line) + off as u64;
+        self.rn_start(op, line, None);
+        true
+    }
+
+    /// The operand of the atomic goes to the node that sent the DBIDResp (E.b Table 3-1, WriteData).
+    fn rn_atomic_data(&mut self, f: &Flit) {
+        let t = self.tx.as_mut().unwrap();
+        let payload = t.atm.clone().unwrap();
+        let (_, n_out, _, (beat, lane)) = atomic_geom(t.op, t.flit.addr, t.flit.size);
+        let mut b = [0u8; 32];
+        b[lane..lane + n_out].copy_from_slice(&payload);
+        let mut be = ((1u64 << n_out) - 1) << lane;
+        t.atm_sent = true;
+        t.dbid = Some(f.dbid);
+        let (src, txn) = (self.id, f.dbid);
+        if lane + n_out < 32 && self.fault(fault::ATM_BE) {
+            be |= 1 << (lane + n_out);
+        }
+        let fl = Flit { ch: Ch::Dat, src, tgt: f.src, txn, opcode: NON_COPY_BACK_WR_DATA, data_id: 2 * beat as u8, be, data: beat_words(&b), ..Default::default() };
+        self.ep.send(fl);
+    }
+
     fn rn_issue(&mut self, w: &mut CWorld) {
+        if self.cfg.atomic_pct > 0 && self.rng.pct(self.cfg.atomic_pct) && self.rn_atomic(w) {
+            return;
+        }
         if self.cfg.excl_pct > 0 && self.rng.pct(self.cfg.excl_pct) && self.rn_excl(w) {
             return;
         }
@@ -627,6 +813,18 @@ impl RnF {
                     t.comp = true;
                     t.resp = f.resp;
                 }
+                if is_atomic(op) {
+                    if f.opcode != COMP {
+                        self.rn_atomic_data(&f);
+                    }
+                    let t = self.tx.as_mut().unwrap();
+                    if is_atomic_store(op) && t.comp && t.atm_sent {
+                        t.stage = RS::Done;
+                        w.stats.atomics += 1;
+                        w.op(self.cyc);
+                    }
+                    return;
+                }
                 match op {
                     WRITE_BACK_FULL | WRITE_CLEAN_FULL | WRITE_EVICT_FULL => self.rn_copyback(w),
                     _ => self.rn_dataless_done(w, f),
@@ -641,6 +839,13 @@ impl RnF {
             return;
         }
         let Some(t) = self.tx.as_mut() else { return };
+        if is_atomic(t.op) {
+            // the original value of an atomic: nothing is cached; the scoreboard compares it at the pins
+            t.stage = RS::Done;
+            w.stats.atomics += 1;
+            w.op(self.cyc);
+            return;
+        }
         let half = usize::from(f.data_id >> 1) * 4;
         t.data[half..half + 4].copy_from_slice(&f.data);
         t.xdat[half..half + 4].copy_from_slice(&f.xd);
@@ -977,6 +1182,11 @@ struct HTx {
     excl: bool,
     resp_err: u8,
     xfail: bool,
+    /// An atomic: its address and Size, executed at the Subordinate (far) or at the Home (near), the DBID the Subordinate gave the Home.
+    addr: u64,
+    size: u8,
+    far: bool,
+    sn_slot: Option<u16>,
     /// The snooped RN-F forwarded the data (DCT): the `FwdState` of its response.
     fwded: Option<u8>,
     /// Direct Write-data Transfer: the `DBID` the Subordinate handed the Requester (its write data is routed by it).
@@ -1216,6 +1426,10 @@ impl HnF {
             excl: f.excl,
             resp_err: 0,
             xfail: false,
+            addr: f.addr,
+            size: f.size,
+            far: false,
+            sn_slot: None,
             fwded: None,
             dwt: false,
             dwt_dbid: None,
@@ -1256,6 +1470,8 @@ impl HnF {
             CLEAN_INVALID => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
             WRITE_UNIQUE_FULL => (if alt { pick(&mut self.rng, &[SNP_UNIQUE, SNP_CLEAN_INVALID]) } else { SNP_MAKE_INVALID }, false),
             WRITE_UNIQUE_PTL => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
+            // E.b Table 4-24: an atomic snoops every copy with SnpUnique
+            0x28..=0x39 => (SNP_UNIQUE, false),
             _ => return None,
         })
     }
@@ -1285,8 +1501,13 @@ impl HnF {
                     self.xmon[line] = 0;
                 }
             }
-            READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE | WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL | CLEAN_INVALID | MAKE_INVALID => self.xmon[line] = 0,
+            READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE | WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL | CLEAN_INVALID | MAKE_INVALID | 0x28..=0x39 => self.xmon[line] = 0,
             _ => {}
+        }
+        if is_atomic(op) {
+            // executed at the Home (near) or forwarded to the Subordinate (far)
+            let far = self.rng.pct(50);
+            self.htx[id].as_mut().unwrap().far = far;
         }
         let snoop = if self.htx[id].as_ref().unwrap().xfail { None } else { self.snoop_for(op) };
         if snoop.is_some() {
@@ -1396,6 +1617,7 @@ impl HnF {
         let needs_sn_read = match op {
             READ_NO_SNP => true,
             READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | WRITE_UNIQUE_PTL => have.is_none(),
+            0x28..=0x39 => !t.far && have.is_none(),
             _ => false,
         };
         if needs_sn_read {
@@ -1557,8 +1779,124 @@ impl HnF {
                     self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: opc, dbid: id as u16, ..Default::default() });
                 }
             }
+            0x28..=0x39 => {
+                if self.htx[id].as_ref().unwrap().sent_dbid {
+                    return;
+                }
+                if self.htx[id].as_ref().unwrap().far {
+                    return self.hn_atomic_far(w, id);
+                }
+                // near: the Home executes it; the Requester gets a DBIDResp (AtomicStore: or CompDBIDResp) for its operand
+                let comb = is_atomic_store(op) && self.rng.pct(50);
+                let t = self.htx[id].as_mut().unwrap();
+                t.sent_dbid = true;
+                t.combined = comb;
+                t.phase = Ph::WaitData;
+                let (txn, opc) = (t.txn, if comb { COMP_DBID_RESP } else { DBID_RESP });
+                let rid = self.rid(link);
+                self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: opc, dbid: id as u16, ..Default::default() });
+            }
             _ => {}
         }
+    }
+
+    /// A far atomic: the request goes on to the Subordinate (the Home is its Requester: `ReturnNID` / `ReturnTxnID` are the Home's, E.b 2.5.3, 2.5.4).
+    fn hn_atomic_far(&mut self, _w: &mut CWorld, id: usize) {
+        let (op, addr, size) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.op, t.addr, t.size)
+        };
+        let s = self.sn_txn(id);
+        let t = self.htx[id].as_mut().unwrap();
+        t.sent_dbid = true;
+        t.phase = Ph::SnWr;
+        self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn: s, opcode: op, addr, size, allow_retry: true, mem_attr: 0b0101, ret_nid: HN, ret_txn: s, ..Default::default() });
+    }
+
+    /// The operand of an atomic arrived at the Home: forward it (far) or execute the atomic on the Home's copy of the line (near), order it in the golden
+    /// model, answer the Requester and write the line to the Subordinate.
+    fn hn_atomic_data(&mut self, w: &mut CWorld, id: usize, f: Flit) {
+        let (op, line, link, txn, far, addr, size, slot, combined) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.op, t.line, t.link, t.txn, t.far, t.addr, t.size, t.sn_slot, t.combined)
+        };
+        if far {
+            if let Some(slot) = slot {
+                let mut g = f;
+                g.src = HN;
+                g.tgt = SN;
+                g.txn = slot;
+                self.send_sn(g);
+            }
+            return;
+        }
+        let (n_in, n_out, (bi, li), (_, lo)) = atomic_geom(op, addr, size);
+        let bytes = beat_bytes(&f.data);
+        let payload = &bytes[lo..lo + n_out];
+        let operand: Vec<u8> = if op == 0x39 {
+            let pc = (addr as usize & (n_out - 1)) & !(n_in - 1);
+            [&payload[pc..pc + n_in], &payload[pc ^ n_in..(pc ^ n_in) + n_in]].concat()
+        } else {
+            payload.to_vec()
+        };
+        let off = addr as usize & 63 & !(n_in - 1);
+        let (base, mem_x) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.mem.unwrap_or([0; WORDS]), t.mem_x)
+        };
+        let mut lb = line_to_bytes(&base);
+        let old = lb[off..off + n_in].to_vec();
+        let expected = w.atomic_order(line, op, off, n_in, &operand);
+        if old != expected {
+            w.error(self.cyc, format!("atomic {} line {line}: the Home's copy {old:x?} differs from the golden value {expected:x?}", req_name(op)));
+        }
+        let new = if self.fault(fault::ATM_WRONG) { old.clone() } else { atomic_exec(op, &old, &operand) };
+        lb[off..off + n_in].copy_from_slice(&new);
+        let merged = bytes_to_line(&lb);
+        let rid = self.rid(link);
+        if is_atomic_store(op) {
+            if !combined {
+                self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: COMP, dbid: id as u16, ..Default::default() });
+            }
+        } else {
+            let mut ret = expected.clone();
+            if self.fault(fault::ATM_BAD_RETURN) {
+                ret[0] ^= 1;
+            }
+            let mut b = [0u8; 32];
+            b[li..li + n_in].copy_from_slice(&ret);
+            let resp = if self.fault(fault::ATM_RESP) { 0b010 } else { 0 };
+            self.send_rn(link, Flit { ch: Ch::Dat, src: HN, tgt: rid, txn, opcode: COMP_DATA, resp, dbid: id as u16, home_nid: HN, data_id: 2 * bi as u8, be: ((1u64 << n_in) - 1) << li, data: beat_words(&b), ..Default::default() });
+            w.atomic_exp.insert((link, txn), expected);
+        }
+        let tm = self.htx[id].as_mut().unwrap();
+        tm.phase = Ph::SnWr;
+        tm.pending_pd_write = false;
+        self.sn_write(id, line, merged, mem_x);
+    }
+
+    /// The Subordinate's answer to a far atomic: its original value goes to the Requester as a CompData of the Home's own.
+    fn hn_atomic_return(&mut self, w: &mut CWorld, id: usize, f: Flit) {
+        let (link, txn) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.link, t.txn)
+        };
+        let rid = self.rid(link);
+        if let Some(exp) = w.atomic_sn.remove(&(HN, f.dbid)) {
+            w.atomic_exp.insert((link, txn), exp);
+        }
+        let mut g = f.clone();
+        g.src = HN;
+        g.tgt = rid;
+        g.txn = txn;
+        g.dbid = id as u16;
+        g.home_nid = HN;
+        if self.fault(fault::ATM_RESP) {
+            g.resp = 0b010;
+        }
+        self.send_rn(link, g);
+        self.sn_map.remove(&f.txn);
+        self.hn_done(id);
     }
 
     /// Send the response of a read / dataless request. `pass` = the requester receives the dirty line.
@@ -1686,6 +2024,7 @@ impl HnF {
             return;
         }
         match f.opcode {
+            NON_COPY_BACK_WR_DATA if usize::from(f.txn) < TRACKERS && self.htx[usize::from(f.txn)].as_ref().is_some_and(|t| is_atomic(t.op)) => self.hn_atomic_data(w, usize::from(f.txn), f),
             SNP_RESP_DATA | SNP_RESP_DATA_FWDED => {
                 let key = (l, f.txn);
                 let Some(&id) = self.snp_map.get(&key) else { return };
@@ -1710,7 +2049,7 @@ impl HnF {
                     }
                     // Dirty data of a request that never hands the line on goes to memory at once: the snoopee may keep a Unique copy and
                     // write newer data back before this request finishes, which must reach memory after this older data
-                    let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID);
+                    let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID | 0x28..=0x39);
                     let line = t.line;
                     if f.resp & 4 != 0 && !write_now {
                         t.pd = Some(data);
@@ -1805,6 +2144,22 @@ impl HnF {
     // ----- responses from the SN ---------------------------------------------------------------------------------------------------
 
     fn hn_sn_rsp(&mut self, w: &mut CWorld, f: Flit) {
+        // a far atomic: the Subordinate's DBIDResp to the Home; the Requester gets one of the Home's own for its operand
+        if f.opcode == DBID_RESP && f.tgt == HN {
+            if let Some(&id) = self.sn_map.get(&f.txn)
+                && id != usize::MAX
+            {
+                let (link, txn) = {
+                    let t = self.htx[id].as_mut().unwrap();
+                    t.sn_slot = Some(f.dbid);
+                    t.phase = Ph::WaitData;
+                    (t.link, t.txn)
+                };
+                let rid = self.rid(link);
+                self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: DBID_RESP, dbid: id as u16, ..Default::default() });
+            }
+            return;
+        }
         // Direct Write-data Transfer: the Subordinate's DBIDResp for the Requester is routed (the Home notes the DBID its data will carry); its Comp ends the write
         if f.tgt != HN && matches!(f.opcode, DBID_RESP | COMP_DBID_RESP) {
             let l = usize::from(f.tgt).wrapping_sub(1);
@@ -1854,7 +2209,7 @@ impl HnF {
             self.htx[id].as_mut().unwrap().pd = None;
             // the write of the dirty data is on its way: the Home answers the requester
             self.hn_reply(w, id, false);
-        } else if matches!(op, WRITE_UNIQUE_FULL | WRITE_UNIQUE_PTL | WRITE_NO_SNP_FULL | WRITE_NO_SNP_PTL) {
+        } else if matches!(op, WRITE_UNIQUE_FULL | WRITE_UNIQUE_PTL | WRITE_NO_SNP_FULL | WRITE_NO_SNP_PTL) || is_atomic(op) {
             self.hn_done(id);
         }
     }
@@ -1882,6 +2237,9 @@ impl HnF {
             return;
         }
         let Some(&id) = self.sn_map.get(&f.txn) else { return };
+        if self.htx[id].as_ref().unwrap().far && is_atomic(self.htx[id].as_ref().unwrap().op) {
+            return self.hn_atomic_return(w, id, f);
+        }
         let t = self.htx[id].as_mut().unwrap();
         let mem = t.mem.get_or_insert([0; WORDS]);
         let h = usize::from(f.data_id >> 1) * 4;
@@ -1914,6 +2272,10 @@ struct SnTx {
     ret_txn: u16,
     /// DoDWT: the write data comes straight from the Requester and the Subordinate orders it (golden line) and answers the Home with `Comp`.
     dwt: bool,
+    /// An atomic: address, Size, the operand packet (data, byte enables, DataID) once it arrived.
+    addr: u64,
+    size: u8,
+    operand: Option<([u64; 4], u64, u8)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1937,6 +2299,52 @@ pub struct SnF {
 }
 
 impl SnF {
+    fn sn_fault(&mut self, code: u32) -> bool {
+        if self.cfg.fault == code && self.armed {
+            self.armed = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Execute an atomic on the memory line (the Subordinate is its point of execution), order it in the golden model, answer the Home.
+    fn sn_atomic(&mut self, w: &mut CWorld, slot: usize, t: &SnTx) {
+        let (n_in, n_out, (bi, li), (_, lo)) = atomic_geom(t.kind, t.addr, t.size);
+        let (data, _, _) = t.operand.unwrap();
+        let bytes = beat_bytes(&data);
+        let payload = &bytes[lo..lo + n_out];
+        let operand: Vec<u8> = if t.kind == 0x39 {
+            let pc = (t.addr as usize & (n_out - 1)) & !(n_in - 1);
+            [&payload[pc..pc + n_in], &payload[pc ^ n_in..(pc ^ n_in) + n_in]].concat()
+        } else {
+            payload.to_vec()
+        };
+        let off = t.addr as usize & 63 & !(n_in - 1);
+        let mut lb = line_to_bytes(&self.mem[t.line]);
+        let old = lb[off..off + n_in].to_vec();
+        let expected = w.atomic_order(t.line, t.kind, off, n_in, &operand);
+        if old != expected {
+            w.error(self.cyc, format!("atomic {} line {}: the Subordinate's memory {old:x?} differs from the golden value {expected:x?}", req_name(t.kind), t.line));
+        }
+        let new = if self.sn_fault(fault::ATM_WRONG) { old.clone() } else { atomic_exec(t.kind, &old, &operand) };
+        lb[off..off + n_in].copy_from_slice(&new);
+        self.mem[t.line] = bytes_to_line(&lb);
+        if is_atomic_store(t.kind) {
+            self.ep.send(Flit { ch: Ch::Rsp, src: SN, tgt: t.from, txn: t.src_txn, opcode: COMP, dbid: slot as u16, ..Flit::default() });
+        } else {
+            let mut ret = expected.clone();
+            if self.sn_fault(fault::ATM_BAD_RETURN) {
+                ret[0] ^= 1;
+            }
+            let mut b = [0u8; 32];
+            b[li..li + n_in].copy_from_slice(&ret);
+            w.atomic_sn.insert((t.from, t.src_txn), expected);
+            let resp = if self.sn_fault(fault::ATM_RESP) { 0b010 } else { 0 };
+            self.ep.send(Flit { ch: Ch::Dat, src: SN, tgt: t.ret_nid, txn: t.ret_txn, opcode: COMP_DATA, resp, dbid: t.src_txn, home_nid: t.from, data_id: 2 * bi as u8, be: ((1u64 << n_in) - 1) << li, data: beat_words(&b), ..Flit::default() });
+        }
+    }
+
     pub fn new(cfg: SnFCfg) -> SnF {
         let total = cfg.n_lines + 2;
         SnF {
@@ -1987,11 +2395,18 @@ impl SnF {
                 }
             }
             let delay = self.cyc + 1 + self.rng.below(4);
-            self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORDS], x: [0; WORDS], delay, from: f.src, ret_nid: f.ret_nid, ret_txn: f.ret_txn, dwt });
+            self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORDS], x: [0; WORDS], delay, from: f.src, ret_nid: f.ret_nid, ret_txn: f.ret_txn, dwt, addr: f.addr, size: f.size, operand: None });
+            if is_atomic(kind) {
+                // the Subordinate takes the operand: DBIDResp to the request's SrcID (E.b Table 3-1)
+                self.ep.send(Flit { ch: Ch::Rsp, src: SN, tgt: f.src, txn: f.txn, opcode: DBID_RESP, dbid: slot as u16, ..Flit::default() });
+            }
         }
         if let Some(f) = self.ep.pop(Ch::Dat) {
             let slot = usize::from(f.txn);
             if let Some(t) = self.tx.get_mut(slot).and_then(Option::as_mut) {
+                if is_atomic(t.kind) {
+                    t.operand = Some((f.data, f.be, f.data_id));
+                }
                 let h = usize::from(f.data_id >> 1) * 4;
                 t.data[h..h + 4].copy_from_slice(&f.data);
                 t.x[h..h + 4].copy_from_slice(&f.xd);
@@ -2028,6 +2443,14 @@ impl SnF {
                     f.home_nid = t.from;
                     self.ep.send(f);
                 }
+                self.tx[slot] = None;
+            }
+        }
+        // atomics (wait for older writes to the line)
+        for slot in 0..self.tx.len() {
+            let Some(t) = self.tx[slot].clone() else { continue };
+            if is_atomic(t.kind) && t.operand.is_some() && self.cyc >= t.delay && self.pending_w[t.line] == 0 {
+                self.sn_atomic(w, slot, &t);
                 self.tx[slot] = None;
             }
         }
@@ -2210,7 +2633,15 @@ impl ChiMon {
             }
             // the data scoreboard at the pins: what the Home sent a requester is the golden snapshot of its read
             let d = &b.tx[Ch::Dat as usize];
-            if l < n_rn && d.v && d.flit.opcode == COMP_DATA {
+            if l < n_rn && d.v && d.flit.opcode == COMP_DATA && w.atomic_exp.contains_key(&(l, d.flit.txn)) {
+                // the value an atomic returns is the golden value at its ordering point
+                let exp = w.atomic_exp.remove(&(l, d.flit.txn)).unwrap();
+                let bytes = beat_bytes(&d.flit.data);
+                let got: Vec<u8> = (0..32).filter(|k| d.flit.be >> k & 1 != 0).map(|k| bytes[k]).collect();
+                if got != exp {
+                    w.error(c, format!("atomic returned value: link {l} txn {} got {got:x?}, golden {exp:x?}", d.flit.txn));
+                }
+            } else if l < n_rn && d.v && d.flit.opcode == COMP_DATA {
                 let e = self.reads.entry((l, d.flit.txn)).or_insert((0, [0; WORDS]));
                 let half = usize::from(d.flit.data_id >> 1) * 4;
                 e.1[half..half + 4].copy_from_slice(&d.flit.data);

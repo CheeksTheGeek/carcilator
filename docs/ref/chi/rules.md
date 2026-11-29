@@ -53,7 +53,7 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | ST-1 | UniqueNotExclusive | pre-E | report | E.b 4.1 | a line in a Unique state is in no other cache; a line in several caches is Shared in all |
 | ST-2 | TwoDirtyOwners | pre-E | report | E.b 4.1 | at most one cache holds a line in a Dirty state (SD or UD, UDP) |
 | ST-3 | ReqEndState | pre-E | report | E.b 4.2 Tables 4-5, 4-11 | at completion of a transaction the requester's reported state is a permitted final state of the request, given the response |
-| DMT-1 | RetFields | pre-E | flit | E.b 2.5.3, 2.5.4 | `ReturnNID` / `ReturnTxnID` are zero in every request except `ReadNoSnp` (and the other requests that use them) from Home to Subordinate; there they name the Home (the request's own SrcID / TxnID) or an original Requester whose request is outstanding at another link |
+| DMT-1 | RetFields | pre-E | flit | E.b 2.5.3, 2.5.4 | `ReturnNID` / `ReturnTxnID` are zero in every request except `ReadNoSnp`, a `WriteNoSnp*` with `DoDWT` and the atomics from Home to Subordinate; there they name the Home (the request's own SrcID / TxnID) or an original Requester whose request is outstanding at another link, and a non-store atomic names the Home |
 | DMT-2 | DirectIds | pre-E | flit | E.b 2.6.1 Figure 2-23, Table 3-1, 4.7.1 (Table 4-33 note) | a response the Subordinate sends to the `ReturnNID` of a request (Direct Memory Transfer): SrcID is the Subordinate the request went to, `HomeNID` is the request's SrcID, `DBID` is the request's TxnID, and `CompData` carries `Resp` UC |
 | DMT-3 | CompAckTarget | pre-E | flit | E.b 2.6.1, Table 3-1 | the `CompAck` of a read is sent to the `HomeNID` of the data it acknowledges (also when the data came directly from the Subordinate) |
 | DCT-1 | FwdSnoopFields | pre-E | flit | E.b 2.6.1 Figure 2-25, 4.3, 4.8.3 (SnpUniqueFwd), Table 4-24 | a Forwarding snoop names, by `FwdNID` / `FwdTxnID`, an outstanding read of another Request Node (not exclusive) and is the only Forwarding snoop of that read; a non-forwarding snoop has both fields zero; `SnpUniqueFwd` has `RetToSrc` 0 |
@@ -63,6 +63,9 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | DWT-2 | WriteDataTarget | pre-E | flit | E.b Table 3-1 (WriteData), 2.6.2 | write data is sent to the node that sent the `DBIDResp` / `CompDBIDResp` (its `SrcID`): the Subordinate in a Direct Write-data Transfer, the Home otherwise |
 | EXC-1 | ExclOkay | pre-E | flit | E.b 6.3.1, 13.10.47 | `RespErr` Exclusive Okay is only given in a response to a request with `Excl` set |
 | EXC-2 | ExclDirect | pre-E | flit | E.b 6.3.1 | the data of an Exclusive read that does not fail is not sent directly: no DMT (the Subordinate answering the Requester) and no DCT (a Forwarding snoop) |
+| ATM-1 | AtomicReq | pre-E | flit | E.b 2.10.5 Table 2-16, 4.2.5 | an atomic request has `Size` 1, 2, 4 or 8 bytes (AtomicCompare: 2 .. 32), an address aligned to the data size (AtomicCompare: to half of `Size`, the compare value) and `ExpCompAck` 0 |
+| ATM-2 | AtomicResp | pre-E | flit | E.b 2.3.3, 4.2.5, 4.7.4 Table 4-40 | AtomicStore completes with `Comp` / `CompDBIDResp`, AtomicLoad / Swap / Compare with a single `CompData_I` carrying the original value (AtomicCompare: half of `Size`), `DataID` and byte enables of exactly that value at its address |
+| ATM-3 | AtomicData | pre-E | flit | E.b 2.10.5, 4.2.5 | the `NonCopyBackWrData` of an atomic has byte enables on exactly its outbound window (`Size` bytes aligned to `Size`) in the `DataID` the address selects |
 | SYS-1 | OutstandingAtEnd | pre-E | flit | hygiene | at `finish()` a request, snoop, write-data or credit-return is still outstanding |
 
 ## Not passively checkable (or not checked)
@@ -79,6 +82,6 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | NC-8 | QoS value use, MPAM, trace tag, CBusy, SLC replacement hint | E.b 10, 11 | implementation defined or performance only |
 | NC-9 | memory tagging (`TagOp`, `TagMatch`, TagGroupID) | E.b 12 | gap: E-only feature, not modelled |
 | NC-10 | Combined Write requests with CMO, persistent CMO flows, WriteEvictOrEvict, ReadPreferUnique, MakeReadUnique, WriteUnique/NoSnp Zero | E.b 4.2.4, 4.2.1 | gap: E-only requests are not modelled; their opcodes are decoded by OPC-1 only |
-| NC-11 | atomic transaction semantics and AtomicStore / Load flows | E.b 4.2.5, 5.4 | gap: not modelled |
+| NC-11 | atomic operator semantics (ADD, CLR, EOR, SET, SMAX, SMIN, UMAX, UMIN, swap, compare), big-endian atomics, tags | E.b 4.2.5, 5.4 | the value an atomic returns and the line it leaves are computed from the golden line by the exclusive / atomic scoreboard (`atomic returned value:` lines, `ChiMon`); the checker does not evaluate operators; Endian = 0 only |
 | NC-12 | the snoop type chosen for a request is one of the permitted alternatives (Table 4-24) | E.b 4.4.2 | needs the request-snoop association inside the Home; the system scoreboard catches a missing snoop |
 | NC-13 | `LinkActive` interaction between the Tx and Rx handshake pairs, low power and clock gating, System Coherency Interface | E.b 14.3 - 14.7, 15 | gap: only the single-direction handshake and credit rules of section 8 are checked |

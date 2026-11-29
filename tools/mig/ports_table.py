@@ -10,7 +10,7 @@ import re
 import sys
 
 base, outp = sys.argv[1], sys.argv[2]
-cfgs = ['mig_x64_native', 'mig_x72_native', 'mig_x64_axi', 'mig_x72_axi', 'mig_x64_x16part', 'mig_x64_se']
+cfgs = ['mig_x64_native', 'mig_x72_native', 'mig_x64_axi', 'mig_x72_axi', 'mig_x64_x16part', 'mig_x64_se', 'mig_x64_dual', 'mig_x72_rdimm', 'mig_x72_quad']
 rows, order, keys = {}, [], {}
 for c in cfgs:
     p = f'{base}/ip/{c}/{c}.veo'

@@ -23,3 +23,11 @@ mk mig_x72_axi [concat $base [list CONFIG.C0.DDR4_DataWidth 72 CONFIG.C0.DDR4_Ec
 mk mig_x64_x16part [list CONFIG.C0.DDR4_MemoryPart MT40A256M16GE-075E CONFIG.C0.DDR4_DataWidth 64 CONFIG.C0.DDR4_UserRefresh_ZQCS true]
 # single-ended system clock, no user refresh, x64 native
 mk mig_x64_se [concat $base [list CONFIG.C0.DDR4_DataWidth 64 CONFIG.System_Clock No_Buffer]]
+# multi-rank options (PG150: one cs_n, cke, odt per rank): the DIMM memory types are valid at 833..1600 ps only
+set mr [list CONFIG.C0.DDR4_TimePeriod 1071 CONFIG.C0.DDR4_InputClockPeriod 9996]
+# two UDIMM slots: 2 ranks, x64
+mk mig_x64_dual [concat $mr [list CONFIG.C0.DDR4_MemoryType UDIMMs CONFIG.C0.DDR4_Slot Dual CONFIG.C0.DDR4_DataWidth 64 CONFIG.C0.DDR4_AxiSelection false]]
+# dual rank RDIMM with ECC: 2 ranks, x72
+mk mig_x72_rdimm [concat $mr [list CONFIG.C0.DDR4_MemoryType RDIMMs CONFIG.C0.DDR4_DataWidth 72 CONFIG.C0.DDR4_Ecc true CONFIG.C0.DDR4_AxiSelection false]]
+# two LRDIMM slots: 4 ranks, x72 ECC
+mk mig_x72_quad [concat $mr [list CONFIG.C0.DDR4_MemoryType LRDIMMs CONFIG.C0.DDR4_Slot Dual CONFIG.C0.DDR4_DataWidth 72 CONFIG.C0.DDR4_Ecc true CONFIG.C0.DDR4_AxiSelection false]]

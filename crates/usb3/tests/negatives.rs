@@ -1,0 +1,403 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! One negative test per rule: a deliberately defective stream must be reported by exactly that rule's ID and by nothing else. `neg` is an exhaustive `match` over
+//! `Rule`, so a rule without a negative test cannot exist.
+
+mod common;
+
+use common::*;
+use usb3::code::*;
+use usb3::gen2::*;
+use usb3::hdr::*;
+use usb3::sym::*;
+use usb3::{Rule, checker::LineItem};
+
+fn tp(sub: u8, ep: u8, dir_in: bool) -> Pkt {
+    Pkt::Tp(Tp { sub, addr: 1, ep, dir_in, nump: 0, seq: 0, ..Default::default() })
+}
+
+fn dph(ep: u8, seq: u8, len: u16) -> Dph {
+    Dph { addr: 1, ep, seq, len, ..Default::default() }
+}
+
+fn k(d: u8) -> (Sym, bool) {
+    (Sym::k(d), false)
+}
+
+fn dat(d: u8) -> (Sym, bool) {
+    (Sym::d(d), true)
+}
+
+fn raw(d: u8) -> (Sym, bool) {
+    (Sym::d(d), false)
+}
+
+fn framing(s: u8) -> Vec<(Sym, bool)> {
+    vec![k(s), k(s), k(s), k(EPF)]
+}
+
+/// Run the negative for `rule`; returns the rule IDs the checker reported.
+fn neg(rule: Rule) -> (Vec<&'static str>, W) {
+    let mut w = W::new();
+    let ids = match rule {
+        Rule::DecodeError => {
+            w.to_u0();
+            w.corrupt[0] = Some(0);
+            w.run(20);
+            w.end()
+        }
+        Rule::IdleScramble => {
+            w.to_u0();
+            w.tx[0].push_raw(Sym::d(0x55), true);
+            w.run(20);
+            w.end()
+        }
+        Rule::SkpInPacket => {
+            w.to_u0();
+            let b = hp_bytes(tp(SUB_ACK, 1, true).to_dw(), Lcw::default());
+            let mut v = framing(SHP);
+            v.extend(b[..4].iter().map(|&x| dat(x)));
+            v.push(k(SKP));
+            v.push(k(SKP));
+            v.extend(b[4..].iter().map(|&x| dat(x)));
+            w.raw(0, &v);
+            w.flush();
+            w.ack(0, 0);
+            w.end()
+        }
+        Rule::SkpInterval => {
+            w.auto_skp = false;
+            w.to_u0();
+            w.run(2000);
+            w.end()
+        }
+        Rule::TseqSkp => {
+            w.tx[0].tseq();
+            w.tx[0].tseq();
+            w.tx[0].skp();
+            w.tx[0].tseq();
+            w.end()
+        }
+        Rule::TsFormat => {
+            let mut v = vec![k(COM), k(COM), k(COM), k(COM), raw(0), raw(0)];
+            v.extend((0..10).map(|i| raw(if i == 3 { D10_2 } else { D5_2 })));
+            w.raw(0, &v);
+            w.end()
+        }
+        Rule::TseqFormat => {
+            let mut v = vec![k(COM)];
+            v.extend(TSEQ_BODY.iter().enumerate().map(|(i, &b)| raw(if i == 4 { b ^ 1 } else { b })));
+            v.extend((0..16).map(|_| raw(D10_2)));
+            w.raw(0, &v);
+            w.end()
+        }
+        Rule::TseqCount => {
+            w.tx[0].tseq();
+            w.tx[0].tseq();
+            w.tx[0].ts(false, 0);
+            w.end()
+        }
+        Rule::FramingSet => {
+            w.to_u0();
+            w.raw(0, &[k(SHP), k(SHP), k(SLC), k(EPF)]);
+            w.end()
+        }
+        Rule::HeaderLength => {
+            w.to_u0();
+            let mut v = framing(SHP);
+            v.extend((0..5).map(|i| dat(i as u8)));
+            v.push(k(BRST));
+            w.raw(0, &v);
+            w.end()
+        }
+        Rule::DppFollowsDph => {
+            w.to_u0();
+            let s = w.hp(0, Pkt::Dp(dph(1, 0, 4)));
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::LcWords => {
+            w.to_u0();
+            let mut v = framing(SLC);
+            for x in Lc::Lup.word().to_le_bytes().into_iter().chain(Lc::Ldn.word().to_le_bytes()) {
+                v.push(dat(x));
+            }
+            w.raw(1, &v);
+            w.end()
+        }
+        Rule::Crc16 => {
+            w.to_u0();
+            let mut b = hp_bytes(tp(SUB_ACK, 1, true).to_dw(), Lcw::default());
+            b[12] ^= 0xff;
+            w.tx[0].hp(&b);
+            w.ack(0, 0);
+            w.end()
+        }
+        Rule::Crc5Lcw => {
+            w.to_u0();
+            let mut b = hp_bytes(tp(SUB_ACK, 1, true).to_dw(), Lcw::default());
+            b[15] ^= 0x80;
+            w.tx[0].hp(&b);
+            w.ack(0, 0);
+            w.end()
+        }
+        Rule::Crc5Lc => {
+            w.to_u0();
+            w.tx[1].lc(Lc::Lup.word() ^ 0x8000);
+            w.end()
+        }
+        Rule::Crc32 => {
+            w.to_u0();
+            let b = hp_bytes(Pkt::Dp(dph(1, 0, 4)).to_dw(), Lcw::default());
+            w.tx[0].hp(&b);
+            w.tx[0].dpp(&[1, 2, 3, 4], crc32(&[1, 2, 3, 4]) ^ 1, false);
+            w.ack(0, 0);
+            w.end()
+        }
+        Rule::Reserved => {
+            w.to_u0();
+            let mut dw = tp(SUB_ACK, 1, true).to_dw();
+            dw[1] |= 1 << 5;
+            let b = hp_bytes(dw, Lcw::default());
+            w.tx[0].hp(&b);
+            w.ack(0, 0);
+            w.end()
+        }
+        Rule::DataLength => {
+            w.to_u0();
+            let s = w.dp(0, dph(1, 0, 5), &[1, 2, 3, 4]);
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::HeaderSeq => {
+            w.to_u0();
+            let s = w.hp(0, tp(SUB_ACK, 1, true));
+            w.ack(0, s);
+            w.flush();
+            w.hp_seq(0, tp(SUB_ACK, 1, true), 2, false);
+            w.end()
+        }
+        Rule::AckSeq => {
+            w.to_u0();
+            w.hp(0, tp(SUB_ACK, 1, true));
+            w.flush();
+            w.lc(1, Lc::Good(3));
+            w.end()
+        }
+        Rule::CreditIndex => {
+            w.to_u0();
+            let s = w.hp(0, tp(SUB_ACK, 1, true));
+            w.flush();
+            w.lc(1, Lc::Good(s));
+            w.lc(1, Lc::Lcrd(1));
+            w.end()
+        }
+        Rule::CreditOverrun => {
+            w.to_u0();
+            for _ in 0..5 {
+                w.hp(0, tp(SUB_ACK, 1, true));
+            }
+            w.end()
+        }
+        Rule::CreditOverflow => {
+            w.to_u0();
+            w.lc(1, Lc::Lcrd(0));
+            w.end()
+        }
+        Rule::Advertisement => {
+            w.to_idle();
+            w.lc(0, Lc::Good(7));
+            for x in 0..4 {
+                w.lc(0, Lc::Lcrd(x));
+                w.lc(1, Lc::Lcrd(x));
+            }
+            w.flush();
+            w.hp(0, tp(SUB_ACK, 1, true));
+            w.end()
+        }
+        Rule::Retry => {
+            w.to_u0();
+            w.lc(0, Lc::Lrty);
+            w.end()
+        }
+        Rule::AckLatency => {
+            w.to_u0();
+            let s = w.hp(0, tp(SUB_ACK, 1, true));
+            w.flush();
+            w.run(1500);
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::LinkAlive => {
+            w.to_u0();
+            w.run(8000);
+            w.end()
+        }
+        Rule::PmHandshake => {
+            w.to_u0();
+            w.lc(0, Lc::GoU1);
+            w.flush();
+            w.run(3000);
+            w.end()
+        }
+        Rule::PmPrecondition => {
+            w.to_u0();
+            w.hp(0, tp(SUB_ACK, 1, true));
+            w.flush();
+            w.enter_u1();
+            w.end()
+        }
+        Rule::LfpsPolling => {
+            w.burst(0, 100);
+            w.end()
+        }
+        Rule::LfpsExit => {
+            w.to_u0();
+            w.enter_u1();
+            w.t += 200;
+            w.burst(0, 200);
+            w.end()
+        }
+        Rule::LfpsPing => {
+            w.to_u0();
+            w.enter_u1();
+            w.t += 200;
+            w.burst(1, 120);
+            w.end()
+        }
+        Rule::ExitResponse => {
+            w.to_u0();
+            w.enter_u1();
+            w.t += 200;
+            w.burst(0, 600);
+            w.c.advance(w.t + 1_100_000);
+            w.end()
+        }
+        Rule::UxSilence => {
+            w.to_u0();
+            w.enter_u1();
+            w.run(100);
+            w.tx[0].ts(false, 0);
+            w.end()
+        }
+        Rule::LmpFormat => {
+            w.to_u0();
+            let l = Lmp { sub: LMP_PORT_CAP, w0: 1, dw1: 2 << 16, dw2: 0 };
+            let s = w.hp(1, Pkt::Lmp(l));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::PortConfigTime => {
+            w.c.cfg.portcap_timeout = 20_000;
+            w.to_u0();
+            w.run_alive(21_000);
+            w.end()
+        }
+        Rule::DataSeq => {
+            w.to_u0();
+            let s = w.dp(0, dph(1, 0, 4), &[1, 2, 3, 4]);
+            w.ack(0, s);
+            w.flush();
+            let s = w.dp(0, dph(1, 2, 4), &[1, 2, 3, 4]);
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::TpDirection => {
+            w.to_u0();
+            let s = w.hp(1, tp(SUB_STATUS, 0, false));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::SetupPacket => {
+            w.to_u0();
+            let s = w.dp(0, Dph { setup: true, ..dph(0, 0, 4) }, &[1, 2, 3, 4]);
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::ResponseTime => {
+            w.to_u0();
+            let s = w.hp(0, tp(SUB_STATUS, 0, false));
+            w.ack(0, s);
+            w.flush();
+            w.run(600);
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::ItpInterval => {
+            w.to_u0();
+            let s = w.hp(0, Pkt::Itp { ts: 1, corr: 0 });
+            w.ack(0, s);
+            w.flush();
+            w.run(5000);
+            let s = w.hp(0, Pkt::Itp { ts: 2, corr: 0 });
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
+    };
+    (ids, w)
+}
+
+/// Gen 2 negatives on the block-stream checker.
+fn gen2_neg(rule: Rule) -> Vec<&'static str> {
+    let mut tx = Gen2Tx::new(SEED_LANE0);
+    let mut c = Gen2Checker::new(SEED_LANE0);
+    let feed = |c: &mut Gen2Checker, b: Block| c.block(b.hdr, &b.sym);
+    match rule {
+        Rule::BlockHeader => {
+            let b = tx.data(&[0; 16]);
+            c.block(0b0101, &b.sym);
+        }
+        Rule::SyncInterval => {
+            for _ in 0..40 {
+                let b = tx.ts1(0);
+                feed(&mut c, b);
+            }
+        }
+        Rule::TsSymbols => {
+            let mut b = tx.ts1(0);
+            b.sym[7] ^= 0x10;
+            feed(&mut c, b);
+        }
+        Rule::SkpBlock => {
+            let mut b = tx.skp(5);
+            b.sym[22] ^= 0x04;
+            feed(&mut c, b);
+        }
+        Rule::SdsOrder => {
+            let b = tx.sds();
+            feed(&mut c, b);
+            let b = tx.ts2(0);
+            feed(&mut c, b);
+        }
+        _ => unreachable!(),
+    }
+    c.rule_set()
+}
+
+#[test]
+fn every_rule_has_a_negative_that_reports_exactly_its_own_id() {
+    let mut n = 0;
+    for r in Rule::ALL {
+        let (ids, w) = neg(*r);
+        if ids != vec![r.id()] {
+            w.show();
+        }
+        assert_eq!(ids, vec![r.id()], "{r:?}: a defect of this rule must be reported by this ID and no other");
+        n += 1;
+    }
+    eprintln!("{n} negative tests, every rule reported by its own ID alone");
+    assert_eq!(n, Rule::ALL.len());
+}
+
+#[test]
+fn a_clean_stream_reports_nothing() {
+    let mut w = W::new();
+    w.to_u0();
+    let s = w.hp(0, tp(SUB_ACK, 1, true));
+    w.ack(0, s);
+    w.flush();
+    w.run_alive(3000);
+    assert_eq!(w.end(), Vec::<&str>::new());
+    let _ = LineItem::Idle;
+}

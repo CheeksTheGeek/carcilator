@@ -29,3 +29,7 @@ pub mod rules;
 
 pub use periph::{Ps, Violation};
 pub use rules::Rule;
+pub mod bench;
+pub mod proto;
+pub mod checker;
+pub mod gen2;

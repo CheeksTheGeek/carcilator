@@ -292,7 +292,6 @@ pub struct Mac {
     n_cred: u32,
     n_ts: u32,
     n_dpp: u32,
-    extra_lcrd_pending: bool,
     pub rx_hold: bool,
     pub log: Vec<String>,
     pub verbose: bool,
@@ -371,7 +370,6 @@ impl Mac {
             n_cred: 0,
             n_ts: 0,
             n_dpp: 0,
-            extra_lcrd_pending: false,
             rx_hold: false,
             log: Vec::new(),
             verbose: false,
@@ -438,10 +436,12 @@ impl Mac {
         }
         self.n_cred += 1;
         self.lc_q.push_back(Lc::Lcrd(x));
-        if self.fault == Fault::ExtraLcrd(self.n_cred) {
-            self.extra_lcrd_pending = true;
-        }
         self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+        if self.fault == Fault::ExtraLcrd(self.n_cred) {
+            // one more credit than there are buffers, in the right letter order: the partner's credit count would exceed four
+            self.lc_q.push_back(Lc::Lcrd(self.tx_cred_idx));
+            self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+        }
         Some(p)
     }
 
@@ -774,7 +774,7 @@ impl Mac {
     }
 
     fn pm_conditions(&self) -> bool {
-        self.got_adv && self.got_cred && self.txbuf.is_empty() && self.tx_pending.is_empty() && self.local_free == 4 && self.rx_q.is_empty() && self.awaiting_dpp.is_none()
+        self.got_adv && self.got_cred && self.remote_credit == 4 && self.txbuf.is_empty() && self.tx_pending.is_empty() && self.local_free == 4 && self.rx_q.is_empty() && self.awaiting_dpp.is_none()
             && self.lc_q.iter().all(|c| !matches!(c, Lc::Good(_) | Lc::Lcrd(_) | Lc::Lbad | Lc::Lrty))
     }
 
@@ -1237,12 +1237,6 @@ impl Mac {
                 self.stats.skp_tx += 1;
             }
             self.skp_y -= n * self.cfg.skp_interval;
-            return;
-        }
-        if self.extra_lcrd_pending {
-            self.extra_lcrd_pending = false;
-            let x = self.tx_cred_idx.wrapping_sub(1) & 3;
-            self.push_lc(Lc::Lcrd(x));
             return;
         }
         if let Pm::Entering(ux) = self.pm {

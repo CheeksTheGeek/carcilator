@@ -46,17 +46,16 @@
 //  22 the Gen 1 form of the Port Capability LMP (speed bit, four buffers) at Gen 2        U3-X1   (NEG, Gen 2)
 //  23 the first Gen 2 data packet header carries a wrong length replica                  U3-G6   (Gen 2)
 //  24 the first Gen 2 bulk IN payload ends in DPPABORT although its CRC-32 is good        U3-G7   (Gen 2)
-//  25 a SKP ordered set starts in the middle of a data block                              U3-G8   (Gen 2)
 //  26 two SKP ordered sets within 128 TSEQ in Polling.RxEQ                                U3-G9   (Gen 2)
 //  27 an extra TxStartBlock in the middle of a data block                                  U3-PIPE-9 (Gen 2)
 //  28 TxElecIdle is deasserted before the PhyStatus of the rate change                    U3-PIPE-10
 //  30 an SCD1 unit of three logic values                                                  U3-N1   (NEG)
-//  31 an end-of-SCD burst of 20 us                                                        U3-N2
+//  31 10 us of idle after an end-of-SCD burst                                                       U3-N2
 //  32 SCD2 before any SCD of the partner was received                                     U3-N3
 //  33 a logic 0 LBPM burst of 0.3 us                                                      U3-N4
 //  34 a reserved bit set in the PHY Capability LBPM                                       U3-N5
 //  35 the last PHY Capability announcement is Gen 1 although the first was Gen 2         U3-N6
-// (U3-N7 and U3-PIPE-11 come from the testbench / PHY model: +PCLK_FIXED keeps PCLK at 2000 ps at 10 GT/s, +USB3_PHYFAULT=1 a bad RxSyncHeader.)
+// (U3-N7, U3-G8 and U3-PIPE-11 come from the testbench / PHY model: +PCLK_FIXED keeps PCLK at 2000 ps at 10 GT/s, +USB3_PHYFAULT=3 marks one symbol of a data block as a control symbol on the line, +USB3_PHYFAULT=1 a bad RxSyncHeader.)
 `timescale 1ps/1ps
 
 module usb3_dev_pipe #(
@@ -219,7 +218,7 @@ module usb3_dev_pipe #(
   logic [7:0]  lb_acc;
   logic        lb_synced;
   integer      pm_rx_match, pm_tx_after, cfg_rx_run, cfg_tx_after, cfg_extra;
-  logic        fault25_done, fault26_done, fault27_done, fault30_done, fault31_done, fault33_done, fault34_done, fault35_done, fault20_done, fault23_done, fault24_done;
+  logic        fault25_done, fault26_done, fault27_done, fault30_done, fault31_done, fault33_done, fault34_done, fault35_done, fault20_done, fault23_done, fault24_done, fault28_done;
 
   // ---- helper functions ----
   function automatic [15:0] lfsr_adv(input [15:0] l);
@@ -626,11 +625,10 @@ module usb3_dev_pipe #(
         end
         first = need_sync ? U_SYNC : nx;
         second = need_sync ? nx : U_NONE;
-        if (is_os(first) && blk_pos != 0 && !(fault == 6'd25 && !fault25_done && first == U_SKP && st == S_U0)) begin
+        if (is_os(first) && blk_pos != 0) begin
           u_ch0 = first; u_ch1 = second;
           u_type = U_PAD;
         end else begin
-          if (fault == 6'd25 && !fault25_done && first == U_SKP && st == S_U0 && blk_pos != 0) fault25_done = 1;
           u_ch0 = second; u_ch1 = U_NONE;
           u_type = first;
         end
@@ -1588,9 +1586,9 @@ module usb3_dev_pipe #(
 
   task automatic push_end_scd();
     begin
-      if (fault == 6'd31 && !fault31_done) begin sg_push(1'b1, 10000, 0); fault31_done = 1; end   // fault 31: end-of-SCD burst of 20 us (limit: more than 28 us)
-      else sg_push(1'b1, 15000, 0);
-      sg_push(1'b0, 15000, 0);
+      sg_push(1'b1, 15000, 0);
+      if (fault == 6'd31 && !fault31_done) begin sg_push(1'b0, 5000, 0); fault31_done = 1; end   // fault 31: only 10 us of idle after the end-of-SCD burst (at least 28 us)
+      else sg_push(1'b0, 15000, 0);
     end
   endtask
 
@@ -1734,7 +1732,8 @@ module usb3_dev_pipe #(
         end
         4: begin
           // Rate = 1 requested: TxElecIdle stays asserted until the PHY's PhyStatus pulse (fault 28 drops it early)
-          o_txei = (fault == 6'd28) ? 1'b0 : 1'b1;
+          if (fault == 6'd28 && !fault28_done) begin o_txei = 1'b0; tx_data_valid <= 1'b0; fault28_done = 1; end   // fault 28: TxElecIdle low for one cycle (no byte valid) before PhyStatus
+          else o_txei = 1'b1;
           if (phy_status && rate_wait) begin
             rate_wait = 0;
             g2 = 1; skp_int = 640; smask = 15;
@@ -1776,7 +1775,7 @@ module usb3_dev_pipe #(
     neg_msgs = 0; hold_t = 0; ph_pend = 0; sg_cur_on = 0; end_scd_due = 0; lbpm_open = 0; cap_g2 = 0; hold_on = 0; rate_wait = 0; warm_ph = 0; sc_win = 0; sc_n = 0; sc_since = 0; sc_prev = -1;
     scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0;
     remote_credit1 = 0; local_free1 = 4; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_cred1 = 0;
-    fault25_done = 0; fault26_done = 0; fault27_done = 0; fault30_done = 0; fault31_done = 0; fault33_done = 0; fault34_done = 0; fault35_done = 0; fault20_done = 0; fault23_done = 0; fault24_done = 0;
+    fault25_done = 0; fault26_done = 0; fault27_done = 0; fault30_done = 0; fault31_done = 0; fault33_done = 0; fault34_done = 0; fault35_done = 0; fault20_done = 0; fault23_done = 0; fault24_done = 0; fault28_done = 0;
   end
 
   // ---- main sequential logic ----
@@ -1923,7 +1922,7 @@ module usb3_dev_pipe #(
             enter_u0(st == S_REC_IDLE);
             emit_u0();
           end
-        end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
+        end else if (u_idx >= u_len && skp_y >= skp_int && !(g2 && u_type == U_SDS)) begin skp_y = skp_y - skp_int; emit(U_SKP); end   // no ordered set directly after the SDS (U3-G5)
         else if (u_idx >= u_len && g2 && !sds_sent) begin sds_sent = 1; emit(U_SDS); end
         else begin
           if (u_idx >= u_len && first_seen) after_first = after_first + 1;

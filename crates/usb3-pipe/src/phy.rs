@@ -46,6 +46,10 @@ pub enum PhyFault {
     RxBadSyncHeader,
     /// 10 GT/s: RxStartBlock is asserted on every byte.
     RxStartEveryByte,
+    /// 10 GT/s: one symbol of a data block is put on the line as a control symbol (the 2000th data symbol transmitted) (rule U3-G8 of the link checker).
+    TxBlockMix,
+    /// 10 GT/s: one symbol of a control block (the 55th control symbol transmitted: inside the TSEQ stream) is put on the line as a data symbol (rule U3-G8 of the link checker).
+    TxBlockMixCtl,
 }
 
 pub struct Phy {
@@ -76,6 +80,8 @@ pub struct Phy {
     rx_skp_end: Option<usize>,
     /// 10 GT/s: symbols that arrived while the PHY was not yet at 10 GT/s (symbol lock holds them, in order, until the rate change completes).
     rx2: VecDeque<Sym>,
+    tx_data_syms: u64,
+    tx_ctl_syms: u64,
 }
 
 impl Phy {
@@ -104,6 +110,8 @@ impl Phy {
             rx_ctl: false,
             rx_skp_end: None,
             rx2: VecDeque::new(),
+            tx_data_syms: 0,
+            tx_ctl_syms: 0,
         };
         p.reset_queues();
         p
@@ -262,7 +270,23 @@ impl Phy {
                 if m.tx_start_block {
                     self.tx_ctl = m.tx_sync_header & 15 == 0b1100;
                 }
-                if m.tx_data_valid { LineItem::Sym2(Sym { d: m.tx_data, k: self.tx_ctl }) } else { LineItem::Idle }
+                if m.tx_data_valid {
+                    let mut k = self.tx_ctl;
+                    if !k {
+                        self.tx_data_syms += 1;
+                        if self.fault == PhyFault::TxBlockMix && self.tx_data_syms == 2000 {
+                            k = true;
+                        }
+                    } else {
+                        self.tx_ctl_syms += 1;
+                        if self.fault == PhyFault::TxBlockMixCtl && self.tx_ctl_syms == 55 {
+                            k = false;
+                        }
+                    }
+                    LineItem::Sym2(Sym { d: m.tx_data, k })
+                } else {
+                    LineItem::Idle
+                }
             }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx => {
                 let (g, rd) = encode(m.tx_data, m.tx_data_k, self.rd_tx).unwrap_or((0, self.rd_tx));

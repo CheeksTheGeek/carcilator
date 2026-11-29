@@ -33,9 +33,12 @@ module tb;
   logic pclk = 1'b0;
   wire  phy_g2;
   // PCLK = the symbol clock of the PHY's rate: 2000 ps at 5 GT/s (500 MHz class), 825 ps at 10 GT/s (one symbol per cycle, defined here); the PHY model's phy_g2 output selects it
+  // +PCLK_FIXED (fault run for U3-N7): PCLK stays at 2000 ps although the PHY runs at 10 GT/s, so the symbols leave the PHY at the wrong pitch
+  logic pclk_fixed;
+  initial pclk_fixed = $test$plusargs("PCLK_FIXED");
   always begin
-    #(phy_g2 ? 412 : 1000) pclk = 1'b1;
-    #(phy_g2 ? 413 : 1000) pclk = 1'b0;
+    #((phy_g2 && !pclk_fixed) ? 412 : 1000) pclk = 1'b1;
+    #((phy_g2 && !pclk_fixed) ? 413 : 1000) pclk = 1'b0;
   end
 
   logic [5:0] fault;

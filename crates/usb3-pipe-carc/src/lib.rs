@@ -4,10 +4,10 @@
 //! `Usb3PipeHost` is CLOCKED (`carc_clock = "pclk"`): on each rising edge of PCLK it takes the MAC's PIPE signals (the user's device-controller RTL), steps the PHY model,
 //! decodes what the PHY puts on the line for the host model, steps the host (enumeration over the default control pipe, bulk loopback, U1 / U2 entry and exit, ITPs) and
 //! encodes the host's line output for the PHY. The link checker (`usb3::checker`) watches both directions of the line, the PIPE checker (`usb3_pipe::checker`) the
-//! PIPE pins. PCLK is an input the testbench generates ("defined here": a real PHY drives it); one PCLK is one symbol time (2 ns, 500 MHz class, 8-bit PIPE).
+//! PIPE pins. PCLK is an input the testbench generates ("defined here": a real PHY drives it); one PCLK is one symbol time (2 ns, 500 MHz class, 8-bit PIPE; 825 ps at 10 GT/s, the testbench follows the `phy_g2` output).
 //!
 //! Parameters: `ADDR` (device address the host assigns), `SEED`, `TSEQ_SETS` (TSEQ ordered sets in Polling.RxEQ, spec 65536), `QUIET` (Rx.Detect.Quiet in cycles, spec 6000000),
-//! `UX` (1: run the U1 / U2 phase after the bulk transfers). Plusargs: `+USB3_SIZES=1,64,1024,3000` (bulk loopback sizes), `+USB3_SEED=n`, `+USB3_SETTLE=n` (cycles to run
+//! `UX` (1: run the U1 / U2 phase after the bulk transfers), `NEG` / `HCAP2` (the host negotiates SuperSpeedPlus: SCD / LBPM, Gen 2x1 capable unless `HCAP2` is 0). Plusargs: `+USB3_SIZES=1,64,1024,3000` (bulk loopback sizes), `+USB3_SEED=n`, `+USB3_SETTLE=n` (cycles to run
 //! after the first violation before ending a fault run, default 20000), `+USB3_QUIET` (do not print each violation), `+USB3_NOUX`.
 //!
 //! Output lines: `USB3 VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` and `PIPE VIOLATION [..] ...` per violation (at most 40 printed per checker);
@@ -127,11 +127,11 @@ impl LWire {
     }
 
     fn sample(&mut self, t: u64) -> LineItem {
-        if let Some(&(s, it)) = self.syms.front() {
-            if s < t {
-                self.syms.pop_front();
-                return it;
-            }
+        if let Some(&(s, it)) = self.syms.front()
+            && s < t
+        {
+            self.syms.pop_front();
+            return it;
         }
         match self.item {
             Some(it) if t > self.start && t <= self.start + self.period => it,
@@ -157,6 +157,9 @@ pub struct Usb3PipeHost {
     g2_out: bool,
     now_ps: u64,
     trace: bool,
+    host_delay: u64,
+    neg: bool,
+    g2_seen: bool,
     trace_log: Vec<String>,
     ring: VecDeque<(u64, u8, bool)>,
     last_st: L,
@@ -309,6 +312,8 @@ impl Foreign for Usb3PipeHost {
                 p.fault = match init.plusarg("USB3_PHYFAULT=").and_then(|v| v.parse::<u8>().ok()) {
                     Some(1) => PhyFault::RxBadSyncHeader,
                     Some(2) => PhyFault::RxStartEveryByte,
+                    Some(3) => PhyFault::TxBlockMix,
+                    Some(4) => PhyFault::TxBlockMixCtl,
                     _ => PhyFault::None,
                 };
                 p
@@ -341,6 +346,9 @@ impl Foreign for Usb3PipeHost {
             g2_out: false,
             now_ps: 0,
             trace: init.test_plusarg("USB3_TRACE"),
+            host_delay: init.plusarg("USB3_HOSTDELAY=").and_then(|v| v.parse().ok()).unwrap_or(0),
+            neg,
+            g2_seen: false,
             trace_log: Vec::new(),
             ring: VecDeque::new(),
             last_st: L::Disabled,
@@ -378,22 +386,23 @@ impl Foreign for Usb3PipeHost {
             rx_termination: !io.input_has_x(p.rx_termination) && io.input_u64(p.rx_termination) & 1 != 0,
             rx_polarity: !io.input_has_x(p.rx_polarity) && io.input_u64(p.rx_polarity) & 1 != 0,
             rx_eidetect_disable: false,
-            ..Default::default()
         };
         let _ = x;
         self.cyc += 1;
         let t = io.time();
         // the host runs once the MAC is out of reset (its link starts when the device terminates); it ticks at its own period (2000 ps, 825 ps once it negotiated Gen 2) and
         // samples the PHY's output at its own instants, before this edge's PHY output is put on the wire
-        if !reset_n {
+        // +USB3_HOSTDELAY=n: the host keeps silent for n cycles after Reset# (a partner that is late: fault run for U3-N3)
+        let host_on = reset_n && self.cyc > self.host_delay;
+        if !host_on {
             self.host_next = t;
         }
-        while reset_n && self.host_next < t {
+        while host_on && self.host_next < t {
             self.host_step();
         }
         // the PHY samples the host's line at this edge before a host tick at this very instant puts its output (a receiver sees what was put strictly before its instant)
         let line_in = self.h2d.sample(t);
-        while reset_n && self.host_next <= t {
+        while host_on && self.host_next <= t {
             self.host_step();
         }
         let far = self.host.mac.term_on;
@@ -410,6 +419,7 @@ impl Foreign for Usb3PipeHost {
         }
         self.now_ps = t;
         self.g2_out = self.phy.rate() == 1;
+        self.g2_seen |= self.g2_out;
         self.out = ph;
         self.report(io);
         self.drive(io);
@@ -422,12 +432,12 @@ impl Usb3PipeHost {
         let th = self.host_next;
         let rx_line = self.d2h.sample(th);
         let rx_item = self.dec.dec(rx_line);
-        if self.trace {
-            if let Item::Sym(sy) = rx_item {
-                self.ring.push_back((th, sy.d, sy.k));
-                if self.ring.len() > 60 {
-                    self.ring.pop_front();
-                }
+        if self.trace
+            && let Item::Sym(sy) = rx_item
+        {
+            self.ring.push_back((th, sy.d, sy.k));
+            if self.ring.len() > 60 {
+                self.ring.pop_front();
             }
         }
         let hp = self.host.mac.cfg.tick_ps;
@@ -513,9 +523,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} neg={} gen2={} gen1={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

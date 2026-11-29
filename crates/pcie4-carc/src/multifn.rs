@@ -3,10 +3,12 @@
 //! virtual functions (a space each, present while the PF's `VF Enable` is set and the VF is below `NumVFs`). Function 0 stays in the
 //! endpoint engine (`ep.rs`); the core mirrors its SR-IOV words into [`MultiFn::sync_pf0`] so the VF map follows the host's writes.
 //!
-//! Function numbers are ARI function numbers (`crate::cfg::MultiCfg`). Configuration accesses to functions other than 0 do not travel
-//! as TLPs: the host (`host.rs`) calls [`MultiFn::cfg_read`] / [`MultiFn::cfg_write`] directly (the engine pair of pcievhost serves only
-//! one configuration space and cannot be changed), on both paths alike. Everything the application sees of a function (command bits,
-//! MSI-X enable / mask, FLR) comes out of [`MultiFn::state`] and [`MultiFn::take_flr`].
+//! Function numbers are ARI function numbers (`crate::cfg::MultiCfg`). Configuration accesses to functions other than 0 travel as TLPs
+//! (`Host::cfg_access`): a Type 0 request whose completer ID carries the function number on the fast path, a Type 1 request on the
+//! composed path (the pcievhost endpoint engine answers every Type 0 request from function 0's space and cannot be changed; in
+//! pass-through mode it hands a Type 1 request to the core), and the core (`core.rs` `serve_fn_cfg`) calls [`MultiFn::cfg_read`] /
+//! [`MultiFn::cfg_write`] and sends the completion. Everything the application sees of a function (command bits, MSI-X enable / mask,
+//! FLR) comes out of [`MultiFn::state`] and [`MultiFn::take_flr`].
 
 use crate::cfg::{CoreCfg, MultiCfg};
 use crate::cfgspace::{self, bar_decode, image_pf, sriov_cap, DEV_CTL, DEVCTL_FLR, MSIX_CAP, PCIE_CAP};

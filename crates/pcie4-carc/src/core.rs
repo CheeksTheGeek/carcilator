@@ -199,6 +199,36 @@ pub struct Trace {
     pub ep_rx_clk: Vec<u64>,
 }
 
+/// A configuration request (Type 0, or Type 1 on the composed path, see `Host::cfg_access`) for function `f` != 0 of a multi-function
+/// core, served from `MultiFn`: the completion (CplD with the register, or a Cpl without data for a write; Unsupported Request when the
+/// function does not exist). The completer ID is the core's bus with the ARI function number.
+fn serve_fn_cfg(multi: &Rc<RefCell<crate::multifn::MultiFn>>, cpl_id: u16, t: &TlTlp, f: usize) -> TlTlp {
+    let fl = tlp_fields(&t.hdr);
+    let off = (fl.address & 0xffc) as u32;
+    let cid = u32::from(cpl_id & 0xff00 | f as u16) << 16;
+    let id = u32::from(fl.requester_id) << 16 | (fl.tag as u32 & 0xff) << 8;
+    let tc = t.hdr[0] & 0x0070_0000;
+    let (hdr, payload) = if fl.fmt & 2 == 0 {
+        match multi.borrow_mut().cfg_read(f, off) {
+            Some(v) => (vec![0x4a00_0001 | tc, cid | 4, id], vec![v.swap_bytes()]),
+            None => (vec![0x0a00_0000 | tc, cid | 1 << 13, id], vec![]),
+        }
+    } else {
+        let v = t.payload.first().copied().unwrap_or(0).swap_bytes();
+        if multi.borrow_mut().cfg_write(f, off, v, fl.first_be) {
+            (vec![0x0a00_0000 | tc, cid | 4, id], vec![])
+        } else {
+            (vec![0x0a00_0000 | tc, cid | 1 << 13, id], vec![])
+        }
+    };
+    TlTlp { hdr, payload, digest: None, status: 0 }
+}
+
+/// The function a configuration request addresses (the ARI function number, the low byte of its completer ID).
+fn cfg_target_fn(t: &TlTlp) -> usize {
+    usize::from(tlp_fields(&t.hdr).completer_id & 0xff)
+}
+
 /// The shell core.
 pub struct Core {
     fast: Option<FastLink>,
@@ -554,6 +584,8 @@ impl Core {
                 ));
             }
         }
+        let multi = self.multi.clone();
+        let cpl_id = self.ep.borrow().cpl_id;
         let f = self.fast.as_mut().expect("fast path");
         f.apply_returns(now);
         // entering the channels, in order
@@ -597,7 +629,13 @@ impl Core {
             if is_cfg0(&t) {
                 let (c, h, d) = cost(&t);
                 f.give_credits(now, true, c, h, d);
-                self.ep.borrow_mut().cfg_req.push_back(t);
+                match &multi {
+                    Some(m) if cfg_target_fn(&t) != 0 => {
+                        let cpl = serve_fn_cfg(m, cpl_id, &t, cfg_target_fn(&t));
+                        self.ep.borrow_mut().cfg_cpl.push_back(cpl);
+                    }
+                    _ => self.ep.borrow_mut().cfg_req.push_back(t),
+                }
             } else {
                 self.ep.borrow_mut().rx.push_back(t);
             }
@@ -1265,6 +1303,12 @@ impl Core {
             if self.intx_gated > 0 {
                 self.log.push(format!("PCIE4: INTx Disable gated {} line change(s)", self.intx_gated));
             }
+            if let Some(m) = &self.multi {
+                let n = m.borrow().accesses;
+                if n > 0 {
+                    self.log.push(format!("PCIE4: {n} configuration TLP(s) served for functions other than 0"));
+                }
+            }
             if self.cfg.straddle != 0 {
                 // straddle coverage, one line: beats the core sent that ended two or more TLPs (CQ, RC) and beats the application sent
                 // that carry dwords of two TLPs (CC, RQ): `tools/pcie4/run_all.sh` requires CC / RQ > 0 for configurations whose
@@ -1347,6 +1391,14 @@ impl Core {
         }
         match class {
             Some(TlpClass::Completion) => self.completion(t),
+            Some(TlpClass::NonPosted) if f.type_ == 0b00101 && self.multi.is_some() => {
+                // a configuration request for a function other than 0 (the composed path's encoding, see `Host::cfg_access`)
+                self.give_credits([fc(1)]);
+                let m = self.multi.clone().expect("multi");
+                let cpl = serve_fn_cfg(&m, self.cpl_id(), &t, cfg_target_fn(&t));
+                self.ep.borrow_mut().tx.push_back(TxReq { hdr: cpl.hdr, payload: cpl.payload, kind: TxKind::Cc });
+                Ok(())
+            }
             Some(TlpClass::Posted) if f.type_ >> 3 == 0b10 => {
                 // messages: the receive-message interface is not enabled, so the core consumes them
                 self.give_credits([fc(0)]);

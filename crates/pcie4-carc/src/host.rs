@@ -40,7 +40,7 @@ pub struct HostMail {
     /// The endpoint's function-level reset is in progress; `flr_count` counts the completed ones (set by the core).
     pub flr_active: bool,
     pub flr_count: u64,
-    /// Functions other than 0 of a multi-function core: configuration accesses to them are served here, not as TLPs.
+    /// Functions other than 0 of a multi-function core: their configuration spaces (the core serves the configuration TLPs addressed to them from here).
     pub multi: Option<Rc<RefCell<crate::multifn::MultiFn>>>,
     /// The vfio-user bridge of the `vfio_user` program (created with the core so the socket is bound at time 0).
     pub vfio: Option<Rc<RefCell<crate::vfio::Bridge>>>,
@@ -699,15 +699,8 @@ impl Host {
     // ------------------------------------------------------------------ configuration
 
     async fn cfg_access(&mut self, reg: u32, write: Option<(u32, u8)>) -> Result<u32, String> {
-        if self.cfg_fn != 0 {
-            // a function the endpoint engine does not serve: no TLP, the core model answers (crate::multifn)
-            let m = self.mail.borrow().multi.clone().ok_or_else(|| format!("configuration access to function {}: the core has one function", self.cfg_fn))?;
-            let f = usize::from(self.cfg_fn);
-            let what = format!("configuration {} of function {f} at {reg:#x}", if write.is_some() { "write" } else { "read" });
-            return match write {
-                Some((v, be)) => m.borrow_mut().cfg_write(f, reg & 0xffc, v, be).then_some(0).ok_or(format!("{what}: Unsupported Request (no such function)")),
-                None => m.borrow_mut().cfg_read(f, reg & 0xffc).ok_or(format!("{what}: Unsupported Request (no such function)")),
-            };
+        if self.cfg_fn != 0 && self.mail.borrow().multi.is_none() {
+            return Err(format!("configuration access to function {}: the core has one function", self.cfg_fn));
         }
         let tag = self.alloc_tag();
         self.cfg_cpl.insert(tag, None);
@@ -715,10 +708,16 @@ impl Host {
             Some((v, be)) => (2, be, vec![u32::from_be_bytes(v.to_le_bytes())]),
             None => (0, 0xf, vec![]),
         };
+        // a function other than 0 (multi-function core, ARI: the completer ID's low byte is the function number): the pcievhost
+        // endpoint engine of the composed path answers every Type 0 request from function 0's configuration space and cannot be
+        // changed, so there the request goes out as a Type 1 configuration TLP, which the engine passes to the core ([I]: a Type 1
+        // request to an endpoint is not what a root complex sends; the core serves it from `MultiFn`). On the fast path it is the
+        // Type 0 request of the ARI function.
+        let ty = if self.cfg_fn != 0 && self.e.is_some() { 0b00101 } else { 0b00100 };
         let h = vec![
-            dw0(fmt, 0b00100, 1),
+            dw0(fmt, ty, 1),
             u32::from(HOST_ID) << 16 | u32::from(tag) << 8 | u32::from(be & 0xf),
-            u32::from(EP_ID) << 16 | (reg & 0xffc),
+            u32::from(EP_ID | u16::from(self.cfg_fn)) << 16 | (reg & 0xffc),
         ];
         self.send_tlp(&h, &payload).await;
         let what = format!("the completion of a configuration {} at {reg:#x}", if write.is_some() { "write" } else { "read" });

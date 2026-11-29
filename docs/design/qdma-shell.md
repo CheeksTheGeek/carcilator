@@ -74,7 +74,7 @@ of the same code.
 * Order of effects per queue is that of `engine.rs` (payload before completion entry before aggregation-ring entry; MSI-X after the RQ FIFO
   drained). Late completions of a request whose queue was invalidated are collected by the requester and dropped.
 
-**Q3. Multi-function core (`crates/pcie4-carc`: `cfg.rs` `MultiCfg`, `cfgspace.rs` `image_pf`, `multifn.rs`, `host.rs`).** A core with
+**Q3. Multi-function core (`crates/pcie4-carc`: `cfg.rs` `MultiCfg`, `cfgspace.rs` `image_pf`, `multifn.rs`, `host.rs`, `core.rs`).** A core with
 `CoreCfg::multi = Some(..)` (parameters `FUNCS`, `VF_COUNT_<p>`, `VF_BAR<n>_*`, `VF_DEVICE_ID`, `VF_MSIX_*`) models four PF slots and the SR-IOV VFs
 with ARI function numbers: PF `p` is function `p` (PF slots absent from `FUNCS` answer UR), VF `k` of PF `p` is function `4 + sum(vfs[..p]) + k`
 (= `QdmaCfg::vf_func`; SR-IOV `First VF Offset` = that number - `p`, `VF Stride` 1 [I]: the Vivado dump's `PFn_SRIOV_FIRST_VF_OFFSET` 1, 4, 7, 10
@@ -82,10 +82,16 @@ would collide with the PF routing IDs under any ARI reading, so the flat numberi
 engine (its configuration space gains an ARI capability and, with VFs, an SR-IOV capability after the DSN capability); PFs 1.. get a space
 seeded from the same image (device ID + 0x100 x p); a VF space exists while its PF has `VF Enable` set and the VF is below `NumVFs`: Vendor ID
 reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at base + k x size), PCI Express capability with FLR, MSI-X capability.
-* **No TLPs for functions other than 0.** The pcieVhost engines serve exactly one configuration space and cannot change (`crates/pcievhost` is
-  untouched), so the host program's configuration accesses to function `f` != 0 (`Host::cfg_fn`, `enumerate_fn`, `sriov_enable`) are served by
-  `MultiFn` directly, on the composed and the fast path alike; memory traffic of every function is ordinary TLPs routed by the core's BAR
-  decode (`MultiFn::decode` after PF0's) into the CQ descriptor's target function; the RQ requester ID is the function's.
+* **Configuration accesses to functions other than 0 are TLPs** (`Host::cfg_access`, `Core` `serve_fn_cfg`; `crates/pcievhost` untouched). The host program's accesses to function `f` != 0
+  (`Host::cfg_fn`, `enumerate_fn`, `sriov_enable`) go out as configuration requests whose completer ID is the core's bus with the ARI function number `f` (`EP_ID | f`),
+  and the core answers from `MultiFn` (CplD with the register, a Cpl for a write, Unsupported Request for a function that does not exist: an absent PF slot, a VF beyond `NumVFs` or
+  while `VF Enable` is clear). On the **fast path** that is the Type 0 request, intercepted where the core hands Type 0 requests to the endpoint's configuration space (`is_cfg0`, a
+  completer-ID function number other than 0 goes to `MultiFn`). On the **composed path** it cannot be a Type 0 request: the pcievhost endpoint engine services every Type 0 request itself
+  from its single configuration space (`utils.rs` `TL_CFGRD0` / `TL_CFGWR0`, no look at the function number), before the core sees it, and the crate may not change. So there the request is a
+  **Type 1** configuration request (`[I]`: not what a root complex sends to an endpoint; Type 1 is not an endpoint request type, so the engine in pass-through mode
+  (`CONFIG_TL_PASSTHROUGH`) hands it to the core's TLP callback instead of answering Unsupported Request), which the core recognises in `receive` (multi-function cores only), answers from `MultiFn`
+  and returns its non-posted credit. Memory traffic of every function is ordinary TLPs routed by the core's BAR decode (`MultiFn::decode` after PF0's) into the CQ descriptor's
+  target function; the RQ requester ID is the function's. The core prints `PCIE4: N configuration TLP(s) served for functions other than 0` at the end of the run.
 * Per function the core reports command bits, MSI-X enable / mask, existence and FLR (`Outputs::fn_*`, `flr_fn`); the application answers FLR
   with `Inputs::flr_done_mask` and issues MSI-X with `msix_func`. FLR of a VF resets its space, of a PF also its VFs; a PF0 FLR is the engine's.
 * Single-function configurations are unchanged: `multi = None` takes none of the new paths (every `pcie4` / `xdma` test passes).
@@ -164,7 +170,7 @@ it from the generated shell's ports. What it does with what the shell offers:
 * The reference user design has no descriptor-bypass stream side (`h2c_byp_in_st_*` / `c2h_byp_in_st_csh_*` are tied 0): the bypass design
   (`qdma_user_byp.sv`) serves the memory-mapped queues, at 128 / 256 / 512 bit.
 * PF MSI-X table: 64 vectors (the engines' `MSIX_VECS`; the real table has up to 2K); VF 32.
-* Multi-function: configuration accesses to functions other than 0 are not TLPs (Q3); the SR-IOV `First VF Offset` / `Stride` follow the flat
+* Multi-function: the composed path's configuration requests for functions other than 0 are Type 1 `[I]` (Q3); the SR-IOV `First VF Offset` / `Stride` follow the flat
   numbering [I]; ATS / PASID / VF migration / ACS are absent; MPS / MRRS of all functions follow PF0's Device Control.
 * vfio-user: PFs 1.. and VFs cannot be given to the guest (Q3), so the VF driver (`qdma-vf.ko`) is built but not run; the VF mailbox and queues are
   exercised by the host programs against the PF model.
@@ -234,3 +240,14 @@ it from the generated shell's ports. What it does with what the shell offers:
 * `rtl/qdma_ref/tb_qdma_user.sv` (iverilog) PASS at W = 128, 256, 512.
 * `tools/qdma/test.sh` (CPUS=3): engines 28 + concurrency 6 + shell 15 unchanged, clippy `-D warnings` clean on `qdma-carc` (all targets). Guest (`tools/qdma/run_guest.sh both multi`, AMD's
   unmodified driver, 4096 B): `GUEST: PASS` for both, `PCIE4: PASS (vfio_user: 9188 / 9504 checks)`, `CHK-TL: PASS, 0 violations` with the new user design.
+
+## Results (2026-11-29, configuration accesses to functions other than 0 as TLPs)
+* `mm_st512_sriov` {regs, mm, st, sriov (25 checks)} on both core paths (`PCIE4_PATH=composed` / `fast`): `PCIE4: PASS`, `CHK-TL: PASS, 0 violations` (sriov 5153 / 5147 cycles; before the change 3354: the
+  45 configuration accesses of `qdma_sriov` now cost link time), `PCIE4: 45 configuration TLP(s) served for functions other than 0`. The absent-PF3 probe of `qdma_sriov` now checks the completion
+  status (`completion status 1` = Unsupported Request), not a model-side error string.
+* Single-function behaviour unchanged: `tools/pcie4/run_all.sh <dir> 64 512` (composed path, 9 jobs, built `--no-self-profile`) on `main` and on this tree: the sorted `PCIE4: ...` and
+  `CHK-TL: ...` lines (27 each, the cycle counts of every `CHK-TL` line included) are identical (`diff` empty). The fast path's one changed branch (`is_cfg0` with `multi == None`) takes the old
+  `cfg_req` route; it was not diffed separately.
+* `tools/pcie4/test.sh` (31 + 8 + 8 + 6 + 3 + 3 + 9 ...), `tools/xdma/test.sh` (28), `tools/qdma/test.sh` on both paths (28 + 6 + 15 + 2), `tools/ptile/test.sh`, `tools/rtile/test.sh` green with
+  `-D warnings` clippy on `pcie4-carc` and `qdma-carc` clean.
+* R-tile guest (`tools/rtile/run_guest_matrix.sh`, nine modes) re-run on the tree with this change (the run rebuilt the model): all `GUEST: PASS`.

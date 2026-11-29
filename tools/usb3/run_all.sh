@@ -28,6 +28,7 @@ CONFIGS=(
   "g2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1"
   "g1f|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G CAP2=0"
   "g2rst|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=3 -G ECHO_DELAY=40000 -G WARM=400000 -G WARM_DET=250000 -G NEG=1"
+  "g2full|-G TSEQ_SETS=524288 -G QUIET=100 -G NEG=1"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -90,6 +91,7 @@ RUNS=(
   "g2|FAIL:U3-N6|+FAULT=35 +USB3_SIZES=64"
   "g2|FAIL:U3-N7|+PCLK_FIXED +USB3_SIZES=64"
   "g1f|PASS|+USB3_SIZES=64,300|$NEED1"
+  "g2full|PASS|+USB3_SIZES=64|$NEED2"
   "g2rst|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,neg,gen2,hot_resets,warm_resets"
 )
 

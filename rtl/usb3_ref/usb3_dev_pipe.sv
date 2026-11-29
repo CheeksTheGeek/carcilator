@@ -16,7 +16,11 @@
 // answers it with LFPS until the downstream LFPS ends, resets the port configuration and starts again at Rx.Detect.
 // Endpoint 2 IN (bulk with streams, active streams named by vendor request 51h, device IN Stream Protocol State Machine of 8.12.1.4.2) and endpoint 3 IN
 // (isochronous, 64 byte packets, PING / PING_RESPONSE, one or two data packets per service interval) are implemented; the Rust host drives them.
-// Not implemented: Loopback, Compliance, isochronous OUT, stream OUT, DPP abort.
+// SuperSpeedPlus (NEG = 1): Polling.LFPS with SCD1, Polling.LFPSPlus with SCD2, Polling.PortMatch / PortConfig with PHY Capability / PHY Ready LBPMs (7.5.4), then the matched rate:
+// Gen 2x1 (CAP2 = 1 and a Gen 2 partner) switches the PHY to 10 GT/s (PIPE Rate, TxStartBlock / TxSyncHeader, one byte per PCLK of 825 ps) and uses the 128b/132b symbol layer: the
+// 23-bit scrambler, SYNC / TSEQ / TS1 / TS2 / SDS / SKP ordered sets on block boundaries with the DC-balance symbols, idle symbols 5Ah, DPHSTART with the length replica, DPPABORT
+// framing (END -> EDB), 4-bit header sequence numbers, Type 1 / Type 2 header buffer credits (LCRD1_x / LCRD2_x). The LTSSM, the link layer and the function are shared with Gen 1.
+// Not implemented: Loopback, Compliance, isochronous OUT, stream OUT, a SuperSpeed (non-SSP) partner in NEG mode, Gen 2 isochronous / streams.
 //
 // fault[3:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh):
 //   1 the first bulk IN data packet header carries a wrong CRC-16        U3-K1
@@ -38,6 +42,21 @@
 //  17 the last isochronous data packet of a service interval has LPF 0                  U3-I4
 //  18 a stream data packet carries Stream ID 0                                          U3-S1   (stream program)
 //  19 a stream data packet is sent in Idle instead of the ERDY proposing a stream        U3-S2   (stream program)
+//  20 one LCRD letter is skipped                                                          U3-L3
+//  22 the Gen 1 form of the Port Capability LMP (speed bit, four buffers) at Gen 2        U3-X1   (NEG, Gen 2)
+//  23 the first Gen 2 data packet header carries a wrong length replica                  U3-G6   (Gen 2)
+//  24 the first Gen 2 bulk IN payload ends in DPPABORT although its CRC-32 is good        U3-G7   (Gen 2)
+//  25 a SKP ordered set starts in the middle of a data block                              U3-G8   (Gen 2)
+//  26 two SKP ordered sets within 128 TSEQ in Polling.RxEQ                                U3-G9   (Gen 2)
+//  27 an extra TxStartBlock in the middle of a data block                                  U3-PIPE-9 (Gen 2)
+//  28 TxElecIdle is deasserted before the PhyStatus of the rate change                    U3-PIPE-10
+//  30 an SCD1 unit of three logic values                                                  U3-N1   (NEG)
+//  31 an end-of-SCD burst of 20 us                                                        U3-N2
+//  32 SCD2 before any SCD of the partner was received                                     U3-N3
+//  33 a logic 0 LBPM burst of 0.3 us                                                      U3-N4
+//  34 a reserved bit set in the PHY Capability LBPM                                       U3-N5
+//  35 the last PHY Capability announcement is Gen 1 although the first was Gen 2         U3-N6
+// (U3-N7 and U3-PIPE-11 come from the testbench / PHY model: +PCLK_FIXED keeps PCLK at 2000 ps at 10 GT/s, +USB3_PHYFAULT=1 a bad RxSyncHeader.)
 `timescale 1ps/1ps
 
 module usb3_dev_pipe #(
@@ -49,7 +68,9 @@ module usb3_dev_pipe #(
   parameter integer ECHO_DELAY = 0,        // cycles from a stored OUT packet to its echo being available on IN
   parameter integer DEV_WAKE = 0,          // leave U1 / U2 by LFPS when the echo is ready
   parameter integer U3_WAKE = 0,           // remote wakeup from U3 after this many cycles (0 = off)
-  parameter integer WARM_DET = 0           // Warm Reset detection time in cycles (0 = no detection)
+  parameter integer WARM_DET = 0,          // Warm Reset detection time in cycles (0 = no detection)
+  parameter integer NEG      = 0,          // 1: SuperSpeedPlus port: Polling runs SCD1 / SCD2 / LBPM (7.5.4) and trains at the matched rate; 0: Gen 1x1 only, plain Polling.LFPS
+  parameter integer CAP2     = 1           // with NEG: highest PHY capability is Gen 2x1 (0: Gen 1x1, falls back to Gen 1)
 ) (
   input  logic        pclk,
   // PIPE: MAC to PHY
@@ -61,6 +82,10 @@ module usb3_dev_pipe #(
   output logic        tx_detect_rx,
   output logic        rx_termination,
   output logic        rx_polarity,
+  output logic [3:0]  rate,
+  output logic        tx_start_block,
+  output logic [3:0]  tx_sync_header,
+  output logic        tx_data_valid,
   // PIPE: PHY to MAC
   input  logic        phy_status,
   input  logic        rx_valid,
@@ -68,14 +93,21 @@ module usb3_dev_pipe #(
   input  logic        rx_data_k,
   input  logic        rx_elec_idle,
   input  logic [2:0]  rx_status,
+  input  logic        rx_start_block,
+  input  logic [3:0]  rx_sync_header,
+  input  logic        rx_data_valid,
   input  logic [5:0]  fault
 );
   // ---- constants ----
   localparam [7:0] K_COM = 8'hBC, K_SKP = 8'h3C, K_SDP = 8'h5C, K_EDB = 8'h7C, K_SHP = 8'hFB, K_END = 8'hFD, K_SLC = 8'hFE, K_EPF = 8'hF7;
   localparam integer S_RST = 0, S_RXD_Q = 1, S_RXD_A = 2, S_POLL_LFPS = 4, S_POLL_EQ = 5, S_POLL_ACT = 6, S_POLL_CFG = 7, S_POLL_IDLE = 8, S_U0 = 9,
                      S_UX = 10, S_REC_ACT = 11, S_REC_CFG = 12, S_REC_IDLE = 13, S_INACT = 14, S_UX_ENTER = 15, S_UX_EXIT = 17,
-                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20;
-  localparam integer U_NONE = 0, U_IDLE = 1, U_TS1 = 2, U_TS2 = 3, U_TSEQ = 4, U_SKP = 5, U_LC = 6, U_HP = 7, U_DPP = 8;
+                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21;
+  localparam integer U_NONE = 0, U_IDLE = 1, U_TS1 = 2, U_TS2 = 3, U_TSEQ = 4, U_SKP = 5, U_LC = 6, U_HP = 7, U_DPP = 8,
+                     U_SYNC = 9, U_SDS = 10, U_PAD = 11, U_DPH = 12;   // Gen 2 units
+  // Gen 2 symbol modes (scrambler handling of one symbol): scrambled, bypass, bypass + advance, TS symbol 14 / 15, last SYNC symbol (reseed), SKP seed symbols
+  localparam integer M_DATA = 0, M_RAW = 1, M_RAWADV = 2, M_TS14 = 3, M_TS15 = 4, M_SYNCLAST = 5, M_SEED0 = 6, M_SEED1 = 7, M_SEED2 = 8;
+  localparam [22:0] G2_SEED = 23'h1DBFBC;
   localparam [10:0] LC_GO1 = 11'h201, LC_LPMA = 11'h380;
   localparam [10:0] LC_GOOD0 = 11'h000, LC_LCRD0 = 11'h080, LC_LRTY = 11'h100, LC_LBAD = 11'h180, LC_LAU = 11'h280, LC_LXU = 11'h300, LC_LUP = 11'h400;
 
@@ -111,14 +143,15 @@ module usb3_dev_pipe #(
   integer rx_dpp_n;
   logic   ev_hp, ev_lc, ev_dpp, rx_dpp_end_ok;
   // link layer
-  logic [2:0] tx_seq, rx_seq, out_seq;
+  logic [3:0] tx_seq, rx_seq, out_seq;
   logic   out_valid, out_has_dpp, out_resent, out_taken, need_tx, dpp_follow, tx_pend;
   logic [31:0] out_dw0, out_dw1, out_dw2;
-  integer remote_credit, local_free, hp_fail;
-  logic [1:0] tx_cred_idx, rx_cred_idx;
-  logic   got_adv, got_cred, rx_bad, want_rec, ever_u0;
+  integer remote_credit, local_free, hp_fail;      // credit class 0 (Gen 1: the only class; Gen 2: Type 1)
+  integer remote_credit1, local_free1;             // Gen 2: Type 2 (asynchronous data packets)
+  logic [1:0] tx_cred_idx, rx_cred_idx, tx_cred_idx1, rx_cred_idx1;
+  logic   got_adv, got_cred, got_cred1, rx_bad, want_rec, ever_u0;
   integer lcq_n;
-  logic [10:0] lcq [0:7];
+  logic [10:0] lcq [0:15];
   integer rx_act_t, last_tx_t, pend_t;
   integer pm_state, pm_ux, pm_t;
   integer traffic_t, lb_ready_t, pend_go_ux;
@@ -129,12 +162,13 @@ module usb3_dev_pipe #(
   logic [10:0] lc_info;
   logic [15:0] lcw_w;
   // rx header queue
-  logic [31:0] q0 [0:3];
-  logic [31:0] q1 [0:3];
-  logic [31:0] q2 [0:3];
-  logic        q_dp [0:3];
-  logic        q_ready [0:3];
-  logic        q_bad [0:3];
+  logic [31:0] q0 [0:7];
+  logic [31:0] q1 [0:7];
+  logic [31:0] q2 [0:7];
+  logic        q_dp [0:7];
+  logic        q_ready [0:7];
+  logic        q_bad [0:7];
+  logic        q_cls [0:7];
   integer q_rd, q_wr, q_n, p_i;
   // function state
   logic [6:0] dev_addr, new_addr;
@@ -154,6 +188,38 @@ module usb3_dev_pipe #(
   logic       fault1_done, fault2_done, fault3_done, fault4_done, fault5_done;
   logic [3:0] o_pd;
   logic       o_txei, o_txdet, o_term, o_rst;
+  // ---- SuperSpeedPlus: negotiation, Gen 2 symbol layer ----
+  integer      st_prev, ng_prev;
+  logic        dbg;
+  logic        g2;                       // the PHY runs at 10 GT/s (128b/132b); the MAC uses the Gen 2 symbol layer, 4-bit sequence numbers, two credit classes
+  logic [3:0]  o_rate;
+  logic        o_sb, o_dv;
+  logic [3:0]  o_sh;
+  integer      skp_int, smask;
+  logic [22:0] t_scr, r_scr;
+  integer      blk_pos, u_ch0, u_ch1, tx_dc, tx_bal, ts_since_sync, tseq_since_sync;
+  logic        sds_sent, tx_abort;
+  logic [15:0] rep_len;
+  integer      rg_idx, rg_kind;
+  logic        rg_ctl;
+  logic [7:0]  tp [0:15];
+  logic [7:0]  rxrep [0:3];
+  integer      dpp_len, dpp_need;
+  logic        dpp_known, rxh_dph;
+  integer      lf_rx_start, lf_idle_len, lfps_thr;
+  // negotiation (7.5.4): segment queue of the LFPS transmit script, SCD / LBPM receivers, handshake counters
+  integer      ng, sg_h, sg_t, sg_cnt, sg_left, sg_tagnow, neg_msgs, hold_t, ph_pend;
+  integer      sg_n [0:31];
+  logic        sg_on [0:31];
+  integer      sg_tag [0:31];
+  logic        sg_cur_on, end_scd_due, lbpm_open, cap_g2, hold_on, rate_wait, warm_ph;
+  logic [3:0]  sc_win;
+  integer      sc_n, sc_since, sc_prev, scd1c, scd2c, scd_tx_units, scd_tx_after_rx, scd2_tx_after_rx;
+  integer      lb_n;
+  logic [7:0]  lb_acc;
+  logic        lb_synced;
+  integer      pm_rx_match, pm_tx_after, cfg_rx_run, cfg_tx_after, cfg_extra;
+  logic        fault25_done, fault26_done, fault27_done, fault30_done, fault31_done, fault33_done, fault34_done, fault35_done, fault20_done, fault23_done, fault24_done;
 
   // ---- helper functions ----
   function automatic [15:0] lfsr_adv(input [15:0] l);
@@ -327,10 +393,148 @@ module usb3_dev_pipe #(
     end
   endfunction
 
+
+  // ---- Gen 2 (128b/132b) helpers ----
+  function automatic [22:0] scr2_step(input [22:0] x);
+    begin
+      scr2_step = {x[21:0], 1'b0} ^ (x[22] ? 23'h210125 : 23'h0);
+    end
+  endfunction
+  function automatic [22:0] scr2_adv8(input [22:0] x);
+    integer i;
+    logic [22:0] r;
+    begin
+      r = x;
+      for (i = 0; i < 8; i = i + 1) r = scr2_step(r);
+      scr2_adv8 = r;
+    end
+  endfunction
+  function automatic [7:0] scr2_mask(input [22:0] x);
+    integer i;
+    logic [22:0] r;
+    logic [7:0] m;
+    begin
+      r = x;
+      for (i = 0; i < 8; i = i + 1) begin
+        m[i] = r[22];
+        r = scr2_step(r);
+      end
+      scr2_mask = m;
+    end
+  endfunction
+  function automatic integer omz(input [7:0] b);
+    integer i, n;
+    begin
+      n = 0;
+      for (i = 0; i < 8; i = i + 1) if (b[i]) n = n + 1;
+      omz = 2 * n - 8;
+    end
+  endfunction
+  function automatic is_os(input integer ut);
+    begin
+      is_os = (ut == U_SKP || ut == U_SYNC || ut == U_SDS || ut == U_TS1 || ut == U_TS2 || ut == U_TSEQ);
+    end
+  endfunction
+  // credit class of a header packet (Gen 2: Type 2 = control / bulk data packets, Type 1 = everything else)
+  function automatic pkt_cls(input [31:0] d0, input [31:0] d1);
+    begin
+      pkt_cls = g2 && d0[4:0] == 5'b01000 && d1[14:12] != 3'b101 && d1[14:12] != 3'b111;
+    end
+  endfunction
+  // a received header packet in rxh: CRC-16 and CRC-5 good
+  function automatic rxh_good(input integer dummy);
+    logic [15:0] c, w;
+    integer k;
+    begin
+      c = 16'hffff;
+      for (k = 0; k < 12; k = k + 1) c = crc16_byte(c, rxh[k]);
+      w = {rxh[15], rxh[14]};
+      rxh_good = ({rxh[13], rxh[12]} == rev16(~c)) && (w[15:11] == crc5_field(w[10:0]));
+    end
+  endfunction
+  // all credit classes in use are fully returned / all buffers free (power management preconditions)
+  function automatic cred_full(input integer dummy);
+    begin
+      cred_full = (local_free == 4 && remote_credit == 4 && got_cred) && (!g2 || (local_free1 == 4 && remote_credit1 == 4 && got_cred1));
+    end
+  endfunction
+
+  // the Gen 2 symbol {ctl, mode, d} of unit `ut` at index `idx`
+  function automatic [12:0] unit_sym2(input integer ut, input integer idx);
+    logic [7:0] d, id;
+    logic ctl;
+    integer md, j;
+    begin
+      d = 8'h5a; ctl = 1'b0; md = M_DATA; id = 8'h00;
+      case (ut)
+        U_SKP: begin
+          ctl = 1'b1; md = M_RAW;
+          if (idx < 20) d = 8'hcc;
+          else if (idx == 20) d = 8'h33;
+          else begin d = 8'h00; md = M_SEED0 + (idx - 21); end
+        end
+        U_SYNC: begin ctl = 1'b1; md = (idx == 15) ? M_SYNCLAST : M_RAW; d = (idx % 2 == 0) ? 8'h00 : 8'hff; end
+        U_SDS: begin ctl = 1'b1; md = M_RAWADV; d = (idx < 4) ? 8'he1 : 8'h55; end
+        U_TS1, U_TS2, U_TSEQ: begin
+          ctl = 1'b1;
+          id = (ut == U_TS1) ? 8'h1e : (ut == U_TS2) ? 8'h2d : 8'h87;
+          d = id;
+          if (idx == 0) md = M_RAWADV;
+          else if (idx == 4) d = 8'h00;
+          else if (idx == 5) d = (ut == U_TSEQ) ? 8'h00 : tx_linkfn;
+          else if (idx == 14) md = M_TS14;
+          else if (idx == 15) md = M_TS15;
+          if (ut == U_TS2 && tx_ts_bad && idx == 8) d = 8'h1e;
+        end
+        U_LC: begin
+          if (idx < 3) d = 8'h4b;
+          else if (idx == 3) d = 8'h36;
+          else d = (idx == 4 || idx == 6) ? lc_lo : lc_hi;
+        end
+        U_HP: begin
+          if (idx < 3) d = 8'h9a;
+          else if (idx == 3) d = 8'h36;
+          else d = hp_b[idx - 4];
+        end
+        U_DPH: begin
+          if (idx < 3) d = 8'h95;
+          else if (idx == 3) d = 8'h36;
+          else if (idx < 20) d = hp_b[idx - 4];
+          else d = (idx % 2 == 0) ? rep_len[7:0] : rep_len[15:8];
+        end
+        U_DPP: begin
+          if (idx < 3) d = 8'h96;
+          else if (idx == 3) d = 8'h36;
+          else if (idx < 4 + tx_dpp_len) d = tx_dpp[idx - 4];
+          else if (idx < 8 + tx_dpp_len) begin j = idx - 4 - tx_dpp_len; d = tx_dpp_crc >> (8 * j); end
+          else if (idx < 11 + tx_dpp_len) d = tx_abort ? 8'h69 : 8'h65;
+          else d = 8'h36;
+        end
+        default: d = 8'h5a;
+      endcase
+      unit_sym2 = {ctl, md[3:0], d};
+    end
+  endfunction
+
+  function automatic integer unit_len2(input integer ut);
+    begin
+      case (ut)
+        U_SKP: unit_len2 = 24;
+        U_TS1, U_TS2, U_TSEQ, U_SYNC, U_SDS: unit_len2 = 16;
+        U_PAD: unit_len2 = (16 - blk_pos) % 16;
+        U_LC: unit_len2 = 8;
+        U_HP: unit_len2 = 20;
+        U_DPH: unit_len2 = 24;
+        U_DPP: unit_len2 = 12 + tx_dpp_len;
+        default: unit_len2 = 1;
+      endcase
+    end
+  endfunction
+
   // ---- tasks ----
   task automatic push_lc(input [10:0] info);
     begin
-      if (lcq_n < 8) begin
+      if (lcq_n < 16) begin
         lcq[lcq_n] = info;
         lcq_n = lcq_n + 1;
       end
@@ -339,21 +543,21 @@ module usb3_dev_pipe #(
   task automatic push_lc_front(input [10:0] info);
     integer k;
     begin
-      for (k = 7; k > 0; k = k - 1) lcq[k] = lcq[k - 1];
+      for (k = 15; k > 0; k = k - 1) lcq[k] = lcq[k - 1];
       lcq[0] = info;
-      if (lcq_n < 8) lcq_n = lcq_n + 1;
+      if (lcq_n < 16) lcq_n = lcq_n + 1;
     end
   endtask
   task automatic pop_lc();
     integer k;
     begin
       lc_info = lcq[0];
-      for (k = 0; k < 7; k = k + 1) lcq[k] = lcq[k + 1];
+      for (k = 0; k < 15; k = k + 1) lcq[k] = lcq[k + 1];
       lcq_n = lcq_n - 1;
     end
   endtask
 
-  task automatic build_hp(input [31:0] d0, input [31:0] d1, input [31:0] d2, input [2:0] seq, input dl, input badcrc);
+  task automatic build_hp(input [31:0] d0, input [31:0] d1, input [31:0] d2, input [3:0] seq, input dl, input badcrc);
     integer k;
     logic [15:0] c, f, w;
     logic [10:0] info;
@@ -369,15 +573,15 @@ module usb3_dev_pipe #(
       if (badcrc) f = f ^ 16'h00ff;
       hp_b[12] = f[7:0];
       hp_b[13] = f[15:8];
-      info = {1'b0, dl, 3'b000, 3'b000, seq};
+      info = {1'b0, dl, 3'b000, 2'b00, seq};
       w = {crc5_field(info), info};
       hp_b[14] = w[7:0];
       hp_b[15] = w[15:8];
     end
   endtask
 
-  // emit one symbol of the current unit (starting `next` when the current one is finished); scrambles it
-  task automatic emit(input integer next);
+  // emit one Gen 1 symbol of the current unit (starting `next` when the current one is finished); scrambles it
+  task automatic emit1(input integer next);
     logic [9:0] s;
     logic [7:0] o;
     begin
@@ -401,11 +605,98 @@ module usb3_dev_pipe #(
     end
   endtask
 
+
+  // emit one Gen 2 symbol of the current unit (starting `next` when the current one is finished): ordered sets start on a block boundary (idle symbols pad the data block
+  // first), a SYNC ordered set precedes the first TS1 / TS2 of a state and every 32nd (every 16384th TSEQ), the 23-bit scrambler and the DC-balance symbols of 6.4.1.2.2
+  task automatic emit2(input integer next);
+    logic [12:0] sy;
+    logic [7:0] d, w;
+    logic ctl, sb, tsl, need_sync;
+    integer md, nx, first, second;
+    begin
+      if (u_idx >= u_len) begin
+        nx = next;
+        need_sync = 1'b0;
+        if (nx == U_TS1 || nx == U_TS2) begin
+          if (ts_since_sync >= 32) begin need_sync = 1'b1; ts_since_sync = 0; end
+          ts_since_sync = ts_since_sync + 1;
+        end else if (nx == U_TSEQ) begin
+          if (tseq_since_sync >= 16384) begin need_sync = 1'b1; tseq_since_sync = 0; end
+          tseq_since_sync = tseq_since_sync + 1;
+        end
+        first = need_sync ? U_SYNC : nx;
+        second = need_sync ? nx : U_NONE;
+        if (is_os(first) && blk_pos != 0 && !(fault == 6'd25 && !fault25_done && first == U_SKP && st == S_U0)) begin
+          u_ch0 = first; u_ch1 = second;
+          u_type = U_PAD;
+        end else begin
+          if (fault == 6'd25 && !fault25_done && first == U_SKP && st == S_U0 && blk_pos != 0) fault25_done = 1;
+          u_ch0 = second; u_ch1 = U_NONE;
+          u_type = first;
+        end
+        u_idx = 0;
+        u_len = unit_len2(u_type);
+      end
+      sy = unit_sym2(u_type, u_idx);
+      ctl = sy[12]; md = sy[11:8]; d = sy[7:0];
+      tsl = (u_type == U_TS1 || u_type == U_TS2 || u_type == U_TSEQ);
+      if (u_type == U_SDS && u_idx == 0) tx_dc = 0;
+      w = d;
+      case (md)
+        M_DATA: begin w = d ^ scr2_mask(t_scr); t_scr = scr2_adv8(t_scr); end
+        M_RAW: w = d;
+        M_RAWADV: begin w = d; t_scr = scr2_adv8(t_scr); end
+        M_TS14: begin
+          if (tx_bal > 31) begin w = 8'h20; t_scr = scr2_adv8(t_scr); end
+          else if (tx_bal < -31) begin w = 8'hdf; t_scr = scr2_adv8(t_scr); end
+          else begin w = d ^ scr2_mask(t_scr); t_scr = scr2_adv8(t_scr); end
+        end
+        M_TS15: begin
+          if (tx_bal > 31 || (tx_bal > 15)) begin w = 8'h08; t_scr = scr2_adv8(t_scr); end
+          else if (tx_bal < -31 || (tx_bal < -15)) begin w = 8'hf7; t_scr = scr2_adv8(t_scr); end
+          else begin w = d ^ scr2_mask(t_scr); t_scr = scr2_adv8(t_scr); end
+        end
+        M_SYNCLAST: begin w = d; t_scr = G2_SEED; end
+        M_SEED0: w = {~t_scr[22], t_scr[22:16]};
+        M_SEED1: w = t_scr[15:8];
+        M_SEED2: w = t_scr[7:0];
+        default: w = d;
+      endcase
+      if (tsl) begin
+        tx_dc = tx_dc + omz(w);
+        if (tx_dc > 511) tx_dc = 511;
+        if (tx_dc < -511) tx_dc = -511;
+        if (u_idx == 11) tx_bal = tx_dc;
+      end
+      sb = ctl ? (u_idx == 0) : (blk_pos == 0);
+      if (fault == 6'd27 && !fault27_done && st == S_U0 && !ctl && blk_pos == 5) begin sb = 1'b1; fault27_done = 1; end
+      if (!ctl) blk_pos = (blk_pos + 1) % 16;
+      tx_data <= w;
+      tx_data_k <= 1'b0;
+      tx_start_block <= sb;
+      tx_sync_header <= ctl ? 4'b1100 : 4'b0011;
+      if (u_type != U_SKP) skp_y = skp_y + 1;
+      u_idx = u_idx + 1;
+      if (u_idx >= u_len && u_ch0 != U_NONE) begin
+        u_type = u_ch0; u_ch0 = u_ch1; u_ch1 = U_NONE;
+        u_idx = 0;
+        u_len = unit_len2(u_type);
+      end
+    end
+  endtask
+
+  task automatic emit(input integer next);
+    begin
+      if (g2) emit2(next); else emit1(next);
+    end
+  endtask
+
   task automatic go_state(input integer s);
     begin
       st = s;
       t_st = cyc;
       u_len = 0; u_idx = 0;
+      u_ch0 = U_NONE; u_ch1 = U_NONE; ts_since_sync = 32; tseq_since_sync = 16384; sds_sent = 0;
       ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0; ts_seen_any = 0;
     end
   endtask
@@ -442,6 +733,7 @@ module usb3_dev_pipe #(
       out_dw0 = {dev_addr, 20'h0, 5'b01000};
       out_dw1 = 32'h0;
       out_dw1[4:0] = seq; out_dw1[6] = eob; out_dw1[7] = dir_in; out_dw1[11:8] = ep; out_dw1[31:16] = len;
+      if (g2 && ep == 3) out_dw1[14:12] = 3'b101;
       out_dw2 = 32'h0;
       out_has_dpp = 1;
       tx_dpp_len = len;
@@ -602,8 +894,9 @@ module usb3_dev_pipe #(
     integer     k, plen, off;
     logic [15:0] wlen, wval;
     logic [7:0] req;
+    logic       cl;
     begin
-      d0 = q0[q_rd]; d1 = q1[q_rd]; d2 = q2[q_rd];
+      d0 = q0[q_rd]; d1 = q1[q_rd]; d2 = q2[q_rd]; cl = q_cls[q_rd];
       ty = d0[4:0]; a = d0[31:25];
       sub = d1[3:0]; ep = d1[11:8]; dir = d1[7]; rty = d1[6]; nump = d1[20:16]; seq = d1[25:21];
       setup = d1[15];
@@ -689,15 +982,26 @@ module usb3_dev_pipe #(
           bulk_out(d1, bad);
         end
       end
-      q_rd = (q_rd + 1) & 3;
+      q_rd = (q_rd + 1) & 7;
       q_n = q_n - 1;
-      local_free = local_free + 1;
-      push_lc(LC_LCRD0 | tx_cred_idx);
-      tx_cred_idx = tx_cred_idx + 2'd1;
-      if (fault == 6'd2 && !fault2_done && configured) begin
-        fault2_done = 1;
+      if (cl) begin
+        local_free1 = local_free1 + 1;
+        push_lc(LC_LCRD0 | 11'h4 | tx_cred_idx1);
+        tx_cred_idx1 = tx_cred_idx1 + 2'd1;
+      end else begin
+        local_free = local_free + 1;
+        if (fault == 6'd20 && !fault20_done && configured) begin
+          // defect: an LCRD letter is skipped (the credit index is not in the order A, B, C, D)
+          fault20_done = 1;
+          tx_cred_idx = tx_cred_idx + 2'd1;
+        end
         push_lc(LC_LCRD0 | tx_cred_idx);
         tx_cred_idx = tx_cred_idx + 2'd1;
+        if (fault == 6'd2 && !fault2_done && configured) begin
+          fault2_done = 1;
+          push_lc(LC_LCRD0 | tx_cred_idx);
+          tx_cred_idx = tx_cred_idx + 2'd1;
+        end
       end
     end
   endtask
@@ -705,22 +1009,33 @@ module usb3_dev_pipe #(
   // ---- link layer ----
   task automatic enter_u0(input rec);
     integer k;
+    logic [3:0] lg;
     begin
       st = S_U0;
       t_st = cyc;
-      u_len = 0; u_idx = 0;
+      u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
       rx_act_t = cyc; last_tx_t = cyc; pend_t = cyc; traffic_t = cyc;
       pend_go = 0; wake_init = 0;
       if (!rec) begin
-        tx_seq = 0; rx_seq = 0; out_valid = 0; q_rd = 0; q_wr = 0; q_n = 0; local_free = 4; ctl_stage = 0; in_inflight = 0; tx_pend = 0; need_tx = 0;
+        tx_seq = 0; rx_seq = 0; out_valid = 0; q_rd = 0; q_wr = 0; q_n = 0; local_free = 4; local_free1 = 4; ctl_stage = 0; in_inflight = 0; tx_pend = 0; need_tx = 0;
       end
-      remote_credit = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; hp_fail = 0; pm_state = 0; want_rec = 0;
+      remote_credit = 0; remote_credit1 = 0; tx_cred_idx = 0; rx_cred_idx = 0; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_adv = 0; got_cred = 0; got_cred1 = 0;
+      rx_bad = 0; hp_fail = 0; pm_state = 0; want_rec = 0;
       dpp_follow = 0; out_taken = 0;
       lcq_n = 0;
-      push_lc(LC_GOOD0 | {8'h00, (rx_seq - 3'd1)});
+      lg = (rx_seq - 4'd1) & smask[3:0];
+      push_lc(LC_GOOD0 | {7'h00, lg});
       for (k = 0; k < local_free; k = k + 1) push_lc(LC_LCRD0 | k);
       tx_cred_idx = local_free;
-      if (!ever_u0) queue_lmp(4'd4, 23'h1, 32'h0002_0004);   // Port Capability: Gen 1, 4 header buffers, upstream-capable only
+      if (g2) begin
+        for (k = 0; k < local_free1; k = k + 1) push_lc(LC_LCRD0 | 11'h4 | k);
+        tx_cred_idx1 = local_free1;
+      end
+      if (!ever_u0) begin
+        // Port Capability: Gen 1x1: speed bit 0 and four header buffers; otherwise both reserved (zero) (Table 8-7); upstream-capable only. Fault 22: the Gen 1 form at Gen 2.
+        if (g2 && fault != 6'd22) queue_lmp(4'd4, 23'h0, 32'h0002_0000);
+        else queue_lmp(4'd4, 23'h1, 32'h0002_0004);
+      end
       ever_u0 = 1;
     end
   endtask
@@ -728,15 +1043,16 @@ module usb3_dev_pipe #(
   task automatic on_hp();
     logic [15:0] c, w;
     integer k;
-    logic crc16_ok, crc5_ok;
-    logic [2:0] seq;
+    logic crc16_ok, crc5_ok, cls;
+    logic [3:0] seq;
     begin
       c = 16'hffff;
       for (k = 0; k < 12; k = k + 1) c = crc16_byte(c, rxh[k]);
       crc16_ok = ({rxh[13], rxh[12]} == rev16(~c));
       w = {rxh[15], rxh[14]};
       crc5_ok = (w[15:11] == crc5_field(w[10:0]));
-      seq = w[2:0];
+      seq = g2 ? w[3:0] : {1'b0, w[2:0]};
+      cls = pkt_cls({rxh[3], rxh[2], rxh[1], rxh[0]}, {rxh[7], rxh[6], rxh[5], rxh[4]});
       rx_act_t = cyc;
       traffic_t = cyc;
       if (!crc16_ok || !crc5_ok) begin
@@ -746,19 +1062,20 @@ module usb3_dev_pipe #(
           else begin push_lc(LC_LBAD); rx_bad = 1; end
         end
       end else if (!rx_bad) begin
-        if (seq != rx_seq || local_free == 0 || q_n >= 4) want_rec = 1;
+        if (seq != rx_seq || (cls ? local_free1 : local_free) == 0 || q_n >= 8) want_rec = 1;
         else begin
           hp_fail = 0;
-          push_lc(LC_GOOD0 | {8'h00, rx_seq});
-          rx_seq = rx_seq + 3'd1;
-          local_free = local_free - 1;
+          push_lc(LC_GOOD0 | {7'h00, rx_seq});
+          rx_seq = (rx_seq + 4'd1) & smask[3:0];
+          if (cls) local_free1 = local_free1 - 1; else local_free = local_free - 1;
           q0[q_wr] = {rxh[3], rxh[2], rxh[1], rxh[0]};
           q1[q_wr] = {rxh[7], rxh[6], rxh[5], rxh[4]};
           q2[q_wr] = {rxh[11], rxh[10], rxh[9], rxh[8]};
           q_dp[q_wr] = (rxh[0][4:0] == 5'b01000);
           q_ready[q_wr] = !(rxh[0][4:0] == 5'b01000);
           q_bad[q_wr] = 0;
-          q_wr = (q_wr + 1) & 3;
+          q_cls[q_wr] = cls;
+          q_wr = (q_wr + 1) & 7;
           q_n = q_n + 1;
         end
       end
@@ -769,7 +1086,7 @@ module usb3_dev_pipe #(
     integer k, n;
     logic [31:0] c;
     begin
-      p_i = (q_wr + 3) & 3;
+      p_i = (q_wr + 7) & 7;
       if (q_n > 0 && q_dp[p_i] && !q_ready[p_i]) begin
         q_ready[p_i] = 1;
         n = rx_dpp_n - 4;
@@ -798,7 +1115,7 @@ module usb3_dev_pipe #(
   // answer an LGO_U1 / LGO_U2 / LGO_U3 of the host: LAU when every packet is acknowledged and nothing is pending, else LXU (7.2.4.2.2, 7.2.4.2.4)
   task automatic answer_go(input [1:0] ux);
     begin
-      if (ux == 2'd3 || (q_n == 0 && !out_valid && !tx_pend && local_free == 4 && remote_credit == 4 && got_adv && got_cred && lcq_n == 0)) begin
+      if (ux == 2'd3 || (q_n == 0 && !out_valid && !tx_pend && cred_full(0) && got_adv && lcq_n == 0)) begin
         push_lc(LC_LAU);
         pm_state = 1; pm_t = cyc; pm_ux = ux;
       end else push_lc(LC_LXU);
@@ -806,18 +1123,26 @@ module usb3_dev_pipe #(
   endtask
 
   task automatic on_lc();
-    logic [15:0] w;
+    logic [15:0] w, w1;
     logic [10:0] info;
-    logic [2:0] n;
+    logic [3:0] n;
+    logic valid, rcls;
     integer cls, ty;
     begin
       w = {rxl[1], rxl[0]};
-      if ({rxl[3], rxl[2]} == w && w[15:11] == crc5_field(w[10:0]) && w[6:4] == 3'b000) begin
+      w1 = {rxl[3], rxl[2]};
+      if (g2) begin
+        // SuperSpeedPlus: one good word is enough (7.3.5)
+        if (!(w[15:11] == crc5_field(w[10:0]) && w[6:4] == 3'b000)) w = w1;
+        valid = (w[15:11] == crc5_field(w[10:0]) && w[6:4] == 3'b000);
+      end else valid = (w1 == w && w[15:11] == crc5_field(w[10:0]) && w[6:4] == 3'b000);
+      if (valid) begin
         info = w[10:0];
         cls = info[10:9]; ty = info[8:7];
         rx_act_t = cyc;
+        if (dbg) $display("DBG cyc=%0d lc %03x pm_state=%0d", cyc, info, pm_state);
         if (cls == 0 && ty == 0) begin
-          n = info[2:0];
+          n = g2 ? info[3:0] : {1'b0, info[2:0]};
           if (!got_adv) begin
             got_adv = 1;
             if (out_valid) begin
@@ -829,9 +1154,14 @@ module usb3_dev_pipe #(
             out_valid = 0;
           end else want_rec = 1;
         end else if (cls == 0 && ty == 1) begin
+          rcls = g2 && info[2];
           if (!got_adv) want_rec = 1;
-          else if (info[1:0] != rx_cred_idx) want_rec = 1;
-          else begin
+          else if (info[1:0] != (rcls ? rx_cred_idx1 : rx_cred_idx)) want_rec = 1;
+          else if (rcls) begin
+            rx_cred_idx1 = rx_cred_idx1 + 2'd1;
+            got_cred1 = 1;
+            if (remote_credit1 < 4) remote_credit1 = remote_credit1 + 1;
+          end else begin
             rx_cred_idx = rx_cred_idx + 2'd1;
             got_cred = 1;
             if (remote_credit < 4) remote_credit = remote_credit + 1;
@@ -870,11 +1200,169 @@ module usb3_dev_pipe #(
     end
   endtask
 
+
+  // a training set was received (Gen 1: eight identical TS1 / TS2 counted for the Polling / Recovery / Hot Reset handshakes; same bookkeeping in Gen 2)
+  task automatic ts_event(input is_ts2, input [7:0] lf);
+    logic act_state;
+    begin
+      act_state = (st == S_POLL_ACT || st == S_REC_ACT);
+      if (ts_seen_any && ts_last_lf == lf && (act_state || ts_last_two == is_ts2)) ts_consec = ts_consec + 1;
+      else begin ts_consec = 1; first_seen = 1; after_first = 0; end
+      if ((st == S_POLL_CFG || st == S_REC_CFG) && !is_ts2) begin ts_consec = 0; first_seen = 0; end
+      if (st == S_HOT_ACT && is_ts2) begin
+        if (lf[0] == 1'b0) hot_clean_seen = hot_clean_seen + 1;
+        else hot_clean_seen = 0;
+      end
+      ts_seen_any = 1; ts_last_lf = lf; ts_last_two = is_ts2;
+      idle_consec = 0;
+      if (st == S_U0) want_rec = 1;
+    end
+  endtask
+
+  // Gen 2 hunt state: logical idle symbols (5Ah) and the start of a header packet, data packet header or link command
+  task automatic hunt2(input [7:0] dv);
+    begin
+      if (dv == 8'h5a) begin
+        if (st == S_POLL_IDLE || st == S_REC_IDLE || st == S_HOT_EXIT) begin
+          idle_consec = idle_consec + 1;
+          if (idle_consec == 1) begin first_seen = 1; after_first = 0; end
+        end
+      end else if (dv == 8'h9a || dv == 8'h95 || dv == 8'h4b) begin rp_st = 1; rp_cnt = 1; rp_kind = dv; end
+    end
+  endtask
+
+  // Gen 2 data-block symbol (descrambled): packet parser. Framing symbols are ordinary data bytes (Table 6-2); the payload ends at the length of the header (7.2.1.2.2)
+  task automatic parse2(input [7:0] dv);
+    integer hl;
+    begin
+      case (rp_st)
+        0: hunt2(dv);
+        1: begin
+          if ((rp_cnt < 3 && dv == rp_kind) || (rp_cnt == 3 && dv == 8'h36)) begin
+            rp_cnt = rp_cnt + 1;
+            if (rp_cnt == 4) begin
+              rp_cnt = 0;
+              if (rp_kind == 8'h4b) rp_st = 3;
+              else begin rp_st = 2; rxh_dph = (rp_kind == 8'h95); end
+            end
+          end else rp_st = 0;
+        end
+        2: begin
+          rxh[rp_cnt] = dv;
+          rp_cnt = rp_cnt + 1;
+          if (rp_cnt == 16) begin
+            ev_hp = 1;
+            rp_cnt = 0;
+            rp_st = rxh_dph ? 7 : 0;
+          end
+        end
+        3: begin
+          rxl[rp_cnt] = dv;
+          rp_cnt = rp_cnt + 1;
+          if (rp_cnt == 4) begin ev_lc = 1; rp_st = 0; end
+        end
+        7: begin
+          rxrep[rp_cnt] = dv;
+          rp_cnt = rp_cnt + 1;
+          if (rp_cnt == 4) begin
+            // the length comes from the header when its CRCs are good, otherwise from the replica when both copies agree (7.2.4.1.6)
+            hl = {rxh[7], rxh[6]};
+            dpp_known = 1;
+            if (rxh_good(0) && hl <= 1024) dpp_len = hl;
+            else if ({rxrep[1], rxrep[0]} == {rxrep[3], rxrep[2]} && {rxrep[1], rxrep[0]} <= 1024) dpp_len = {rxrep[1], rxrep[0]};
+            else dpp_known = 0;
+            rp_st = 8; rp_cnt = 0;
+          end
+        end
+        8: begin
+          if (dv == 8'h96 || dv == 8'h69) begin rp_st = 9; rp_cnt = 1; rp_kind = dv; end
+          else begin rp_st = 0; hunt2(dv); end
+        end
+        9: begin
+          if ((rp_cnt < 3 && dv == rp_kind) || (rp_cnt == 3 && dv == 8'h36)) begin
+            rp_cnt = rp_cnt + 1;
+            if (rp_cnt == 4) begin
+              rp_cnt = 0;
+              if (rp_kind == 8'h96 && dpp_known) begin rp_st = 10; rx_dpp_n = 0; dpp_need = dpp_len + 4; end
+              else begin
+                // DPPABORT directly after the header (nullified) or an unknown length
+                rp_st = 0;
+                if (rp_kind == 8'h69) begin rx_dpp_n = 0; rx_dpp_end_ok = 0; ev_dpp = 1; end
+              end
+            end
+          end else rp_st = 0;
+        end
+        10: begin
+          if (rx_dpp_n < 1028) rx_dpp[rx_dpp_n] = dv;
+          rx_dpp_n = rx_dpp_n + 1;
+          if (rx_dpp_n == dpp_need) begin rp_st = 11; rp_cnt = 0; end
+        end
+        11: begin
+          if (dv == 8'h65 || dv == 8'h69) begin rp_st = 12; rp_cnt = 1; rp_kind = dv; end
+          else rp_st = 0;
+        end
+        12: begin
+          if ((rp_cnt < 3 && dv == rp_kind) || (rp_cnt == 3 && dv == 8'h36)) begin
+            rp_cnt = rp_cnt + 1;
+            if (rp_cnt == 4) begin ev_dpp = 1; rx_dpp_end_ok = (rp_kind == 8'h65); rp_st = 0; end
+          end else rp_st = 0;
+        end
+        default: rp_st = 0;
+      endcase
+    end
+  endtask
+
+  // one received Gen 2 symbol: block framing from the PHY (RxStartBlock / RxSyncHeader), control blocks (SYNC reseeds the descrambler, SDS, training sets, SKP), data blocks
+  task automatic rx_symbol2(input [7:0] d, input sb, input [3:0] sh);
+    logic [7:0] dv;
+    logic ok, tseq;
+    integer j;
+    begin
+      if (sb) begin rg_ctl = (sh == 4'b1100); rg_idx = 0; end
+      if (rg_ctl) begin
+        if (rg_idx == 0) begin
+          rg_kind = d;
+          if (d != 8'hcc) rp_st = 0;   // a SKP ordered set may interrupt a packet; any other ordered set ends it
+        end
+        if (rg_kind == 8'h1e || rg_kind == 8'h2d || rg_kind == 8'h87) begin
+          if (rg_idx == 0) begin tp[0] = d; r_scr = scr2_adv8(r_scr); end
+          else if (rg_idx < 16) begin dv = d ^ scr2_mask(r_scr); r_scr = scr2_adv8(r_scr); tp[rg_idx] = dv; end
+          if (rg_idx == 15) begin
+            tseq = (rg_kind == 8'h87);
+            ok = 1;
+            for (j = 0; j < 4; j = j + 1) if (tp[j] != rg_kind[7:0]) ok = 0;
+            for (j = 6; j < 14; j = j + 1) if (tp[j] != rg_kind[7:0]) ok = 0;
+            if (tp[4] != 8'h00) ok = 0;
+            if (tseq && tp[5] != 8'h00) ok = 0;
+            if (tseq) begin
+              idle_consec = 0;
+              if (st == S_U0) want_rec = 1;
+            end else if (ok) ts_event(rg_kind == 8'h2d, tp[5]);
+            else begin ts_consec = 0; idle_consec = 0; if (st == S_U0) want_rec = 1; end
+          end
+        end else if (rg_kind == 8'h00) begin
+          if (rg_idx == 15) begin
+            r_scr = G2_SEED;
+            if (st == S_U0) want_rec = 1;
+          end
+        end else if (rg_kind == 8'he1) begin
+          r_scr = scr2_adv8(r_scr);
+          if (rg_idx == 15 && st == S_U0) want_rec = 1;
+        end
+        rg_idx = rg_idx + 1;
+      end else begin
+        dv = d ^ scr2_mask(r_scr);
+        r_scr = scr2_adv8(r_scr);
+        parse2(dv);
+      end
+    end
+  endtask
+
   // one received symbol: descramble, training-set detection, packet parser
   task automatic rx_symbol(input k, input [7:0] d);
     logic [7:0] dv;
     integer j;
-    logic is_ts1, is_ts2, act_state;
+    logic is_ts1, is_ts2;
     begin
       for (j = 0; j < 15; j = j + 1) tsr[j] = tsr[j + 1];
       tsr[15] = {k, d};
@@ -891,19 +1379,7 @@ module usb3_dev_pipe #(
         if (tsr[j] != {1'b0, 8'h4a}) is_ts1 = 0;
         if (tsr[j] != {1'b0, 8'h45}) is_ts2 = 0;
       end
-      if (is_ts1 || is_ts2) begin
-        act_state = (st == S_POLL_ACT || st == S_REC_ACT);
-        if (ts_seen_any && ts_last_lf == tsr[5][7:0] && (act_state || ts_last_two == is_ts2)) ts_consec = ts_consec + 1;
-        else begin ts_consec = 1; first_seen = 1; after_first = 0; end
-        if ((st == S_POLL_CFG || st == S_REC_CFG) && !is_ts2) begin ts_consec = 0; first_seen = 0; end
-        if (st == S_HOT_ACT && is_ts2) begin
-          if (tsr[5][0] == 1'b0) hot_clean_seen = hot_clean_seen + 1;
-          else hot_clean_seen = 0;
-        end
-        ts_seen_any = 1; ts_last_lf = tsr[5][7:0]; ts_last_two = is_ts2;
-        idle_consec = 0;
-        if (st == S_U0) want_rec = 1;
-      end
+      if (is_ts1 || is_ts2) ts_event(is_ts2, tsr[5][7:0]);
       case (rp_st)
         0: begin
           if (k) begin
@@ -962,17 +1438,19 @@ module usb3_dev_pipe #(
 
   // U0: pick and emit the next unit
   task automatic emit_u0();
-    integer nxt;
-    logic bad;
-    logic [2:0] sq;
+    integer nxt, rcc;
+    logic bad, cl;
+    logic [3:0] sq;
     begin
       nxt = U_IDLE;
+      cl = pkt_cls(out_dw0, out_dw1);
+      rcc = cl ? remote_credit1 : remote_credit;
       if (u_idx >= u_len) begin
         if (dpp_follow) begin
           dpp_follow = 0;
           nxt = U_DPP;
-        end else if (skp_y >= 354) begin
-          skp_y = skp_y - 354;
+        end else if (skp_y >= skp_int) begin
+          skp_y = skp_y - skp_int;
           nxt = U_SKP;
         end else if (lcq_n > 0) begin
           pop_lc();
@@ -984,12 +1462,12 @@ module usb3_dev_pipe #(
           // LPMA received (responder) or sent (initiator): enter the low power state
           pm_state = 0;
           ux_kind = pm_ux;
-          st = S_UX_ENTER; t_st = cyc; pd_wait = 0; u_len = 0; u_idx = 0;
+          st = S_UX_ENTER; t_st = cyc; pd_wait = 0; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
           nxt = U_IDLE;
         end else if (pm_state == 1) begin
           if (cyc - pm_t > 4000) pm_state = 3;   // PM_ENTRY_TIMER: LPMA lost, enter anyway
         end else if (pm_state == 0 && (((DEV_PM_UX == 2) ? u2_en : u1_en) || fault == 6'd14) && !dev_pm_done && DEV_PM_IDLE != 0 && configured
-                     && ((q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && local_free == 4 && remote_credit == 4 && got_adv && got_cred && cyc - traffic_t >= DEV_PM_IDLE)
+                     && ((q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && cred_full(0) && got_adv && cyc - traffic_t >= DEV_PM_IDLE)
                          || (fault == 6'd10 && !fault10_done && out_valid && got_adv && lcq_n == 0))) begin
           // device-initiated low power entry request (7.2.4.2.2); fault 10 asks while a header packet is still unacknowledged, fault 6 asks for U3
           if (fault == 6'd10) fault10_done = 1;
@@ -1004,28 +1482,34 @@ module usb3_dev_pipe #(
           iso_make_dp(1);
         end else if (sp_erdy_due && sp_state == 1 && !tx_pend && !out_valid && got_adv && remote_credit > 0) begin
           stream_propose();
-        end else if (got_adv && !out_valid && tx_pend && (remote_credit > 0)) begin
+        end else if (got_adv && !out_valid && tx_pend && (rcc > 0)) begin
           sq = tx_seq;
           if (fault == 6'd3 && !fault3_done && configured && out_dw0[4:0] == 5'b01000) begin
-            sq = sq + 3'd1;
+            sq = (sq + 4'd1) & smask[3:0];
             fault3_done = 1;
           end
           out_seq = sq;
-          tx_seq = sq + 3'd1;
+          tx_seq = (sq + 4'd1) & smask[3:0];
           out_valid = 1; out_resent = 0; out_taken = 1;
-          remote_credit = remote_credit - 1;
+          if (cl) remote_credit1 = remote_credit1 - 1; else remote_credit = remote_credit - 1;
           tx_pend = 0;
           bad = (fault == 6'd1 && !fault1_done && configured && out_dw0[4:0] == 5'b01000 && out_dw1[7]);
           if (bad) fault1_done = 1;
           build_hp(out_dw0, out_dw1, out_dw2, sq, 1'b0, bad);
-          nxt = U_HP;
+          rep_len = out_dw1[31:16];
+          if (fault == 6'd23 && !fault23_done && g2 && out_dw0[4:0] == 5'b01000 && configured) begin rep_len = rep_len + 16'd1; fault23_done = 1; end
+          tx_abort = 0;
+          if (fault == 6'd24 && !fault24_done && g2 && out_has_dpp && configured && out_dw1[7]) begin tx_abort = 1; fault24_done = 1; end
+          nxt = (g2 && out_dw0[4:0] == 5'b01000) ? U_DPH : U_HP;
           last_tx_t = cyc; pend_t = cyc;
           dpp_follow = out_has_dpp;
-        end else if (got_adv && out_valid && need_tx && (out_taken || remote_credit > 0)) begin
-          if (!out_taken) begin remote_credit = remote_credit - 1; out_taken = 1; end
+        end else if (got_adv && out_valid && need_tx && (out_taken || rcc > 0)) begin
+          if (!out_taken) begin if (cl) remote_credit1 = remote_credit1 - 1; else remote_credit = remote_credit - 1; out_taken = 1; end
           need_tx = 0;
           build_hp(out_dw0, out_dw1, out_dw2, out_seq, 1'b1, 1'b0);
-          nxt = U_HP;
+          rep_len = out_dw1[31:16];
+          tx_abort = 0;
+          nxt = (g2 && out_dw0[4:0] == 5'b01000) ? U_DPH : U_HP;
           last_tx_t = cyc; pend_t = cyc;
           dpp_follow = out_has_dpp;
         end else if (cyc - last_tx_t >= 5000) begin
@@ -1036,6 +1520,233 @@ module usb3_dev_pipe #(
         end
       end
       emit(nxt);
+    end
+  endtask
+
+
+  // ---- SuperSpeedPlus capability negotiation (USB 3.2 6.9.4, 6.9.5, 7.5.4.3..7.5.4.6; the same constants as crates/usb3/src/neg.rs at the 2000 ps pitch) ----
+  task automatic neg_init();
+    begin
+      sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0; sg_cur_on = 0;
+      sc_n = 0; sc_since = 0; sc_prev = -1; sc_win = 4'b0; scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0;
+      end_scd_due = 0; lbpm_open = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; cap_g2 = (CAP2 != 0);
+      pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0; hold_on = 0; neg_msgs = 0; rate_wait = 0;
+      ng = (fault == 6'd32) ? 1 : 0;   // fault 32: SCD2 (Polling.LFPSPlus) before any SCD of the partner was received
+    end
+  endtask
+
+  task automatic sg_push(input on, input integer n, input integer tag);
+    begin
+      sg_on[sg_t] = on; sg_n[sg_t] = (n < 1) ? 1 : n; sg_tag[sg_t] = tag;
+      sg_t = (sg_t + 1) & 31;
+      sg_cnt = sg_cnt + 1;
+    end
+  endtask
+
+  // one tick of the transmit script: the level goes to TxDetectRx (LFPS in P0 with TxElecIdle); segment tags count the units and messages started
+  task automatic sg_play();
+    begin
+      sg_tagnow = 0;
+      if (sg_left == 0 && sg_cnt > 0) begin
+        sg_left = sg_n[sg_h]; sg_cur_on = sg_on[sg_h]; sg_tagnow = sg_tag[sg_h];
+        sg_h = (sg_h + 1) & 31;
+        sg_cnt = sg_cnt - 1;
+        if (sg_tagnow == 2) begin
+          scd_tx_units = scd_tx_units + 1;
+          if (ng == 0 && (scd1c + scd2c) > 0) scd_tx_after_rx = scd_tx_after_rx + 1;
+          if (ng == 1 && scd2c > 0) scd2_tx_after_rx = scd2_tx_after_rx + 1;
+        end
+        if (sg_tagnow == 3) begin
+          if (ng == 2 && pm_rx_match >= 2) pm_tx_after = pm_tx_after + 1;
+          if (ng == 3) begin
+            if (cfg_rx_run >= 2) cfg_tx_after = cfg_tx_after + 1;
+            if (hold_on || cfg_extra > 0) cfg_extra = (cfg_extra > 0) ? cfg_extra - 1 : 0;
+          end
+        end
+      end
+      if (sg_left > 0) begin
+        sg_left = sg_left - 1;
+        o_txdet = sg_cur_on;
+      end else o_txdet = 1'b0;
+    end
+  endtask
+
+  // the four logic values of one SCD as bursts (6.9.4.2): 1 us LFPS, tRepeat 7.5 us (0) / 12.5 us (1); the last burst of a unit is tagged
+  task automatic push_scd(input kind2);
+    integer i, nb;
+    logic [3:0] bits;
+    begin
+      bits = kind2 ? 4'b1101 : 4'b0010;   // SCD1 = 0010b, SCD2 = 1101b, LSb first
+      nb = 4;
+      if (fault == 6'd30 && !fault30_done && !kind2) begin nb = 3; fault30_done = 1; end   // fault 30: an SCD1 unit of three logic values
+      for (i = 0; i < nb; i = i + 1) begin
+        sg_push(1'b1, 500, (i == nb - 1) ? 2 : 0);
+        sg_push(1'b0, (bits[i] ? 6250 : 3750) - 500, 0);
+      end
+    end
+  endtask
+
+  task automatic push_end_scd();
+    begin
+      if (fault == 6'd31 && !fault31_done) begin sg_push(1'b1, 10000, 0); fault31_done = 1; end   // fault 31: end-of-SCD burst of 20 us (limit: more than 28 us)
+      else sg_push(1'b1, 15000, 0);
+      sg_push(1'b0, 15000, 0);
+    end
+  endtask
+
+  // one LBPM byte, LSb first, tPWM 2.2 us: logic 0 = 0.73 us LFPS, 1 = 1.47 us; the shared delimiter opens the stream
+  task automatic push_lbpm(input [7:0] byt);
+    integer i, on;
+    begin
+      if (!lbpm_open) begin
+        lbpm_open = 1;
+        sg_push(1'b1, 1100, 0); sg_push(1'b0, 1100, 0);
+      end
+      for (i = 0; i < 8; i = i + 1) begin
+        on = byt[i] ? 733 : 367;
+        if (fault == 6'd33 && !fault33_done && i == 0 && !byt[0]) begin on = 150; fault33_done = 1; end   // fault 33: a logic 0 burst of 0.3 us (limit 0.5 us)
+        sg_push(1'b1, on, (i == 7) ? 3 : 0);
+        sg_push(1'b0, 1100 - on, 0);
+      end
+      sg_push(1'b1, 1100, 0); sg_push(1'b0, 1100, 0);
+    end
+  endtask
+
+  task automatic on_lbpm(input [7:0] b);
+    logic isbad, iscap, g2v;
+    begin
+      isbad = 0; iscap = 0; g2v = 0;
+      if (dbg) $display("DBG cyc=%0d lbpm %02x ng=%0d match=%0d txafter=%0d cfgrx=%0d cfgtx=%0d", cyc, b, ng, pm_rx_match, pm_tx_after, cfg_rx_run, cfg_tx_after);
+      if (b[1:0] == 2'b00) begin
+        if (b[3:2] > 2'd1 || b[5:4] != 2'b00 || b[7]) isbad = 1;
+        else if (b[6]) isbad = 1;     // dual lane: not modelled, never matches
+        else begin iscap = 1; g2v = (b[3:2] == 2'd1); end
+      end else if (b[1:0] == 2'b01) begin
+        if (b[5:2] != 4'b0000) isbad = 1;
+      end else isbad = 1;
+      if (ng == 2) begin
+        if (iscap) begin
+          if (g2v == cap_g2) pm_rx_match = pm_rx_match + 1;
+          else begin
+            if (cap_g2 && !g2v) begin cap_g2 = 0; pm_tx_after = 0; end
+            pm_rx_match = 0;
+          end
+        end else if (!isbad) pm_rx_match = pm_rx_match + 1;   // PHY Ready
+        else pm_rx_match = 0;
+      end else if (ng == 3) begin
+        if (!isbad && !iscap) cfg_rx_run = cfg_rx_run + 1; else cfg_rx_run = 0;
+      end
+    end
+  endtask
+
+  // a received LFPS burst of `len` cycles that started at cycle `start`: SCD trains (Polling.LFPS / LFPSPlus) or LBPM bits (PortMatch / PortConfig)
+  task automatic neg_burst(input integer start, input integer len);
+    integer iv;
+    logic bv, known;
+    begin
+      if (ng == 0 || ng == 1) begin
+        if (sc_prev >= 0) begin
+          iv = start - sc_prev;
+          known = 0; bv = 0;
+          if (iv >= 3000 && iv <= 4500) begin known = 1; bv = 0; end
+          else if (iv >= 5500 && iv <= 7000) begin known = 1; bv = 1; end
+          if (!known) begin sc_n = 0; sc_since = 0; end
+          else begin
+            sc_win = {sc_win[2:0], bv};
+            if (sc_n < 4) sc_n = sc_n + 1;
+            if (sc_since < 4) sc_since = sc_since + 1;
+            if (sc_n == 4 && sc_since >= 4) begin
+              if (sc_win == 4'b0100) begin sc_since = 0; scd1c = scd1c + 1; end
+              else if (sc_win == 4'b1011) begin sc_since = 0; scd2c = scd2c + 1; end
+            end
+          end
+        end
+        sc_prev = start;
+        if (len > 14000) begin sc_n = 0; sc_since = 0; sc_prev = -1; end
+      end else if (ng == 2 || ng == 3) begin
+        if (len >= 975 && len <= 1300) begin
+          if (lb_synced && lb_n == 8) on_lbpm(lb_acc);
+          lb_synced = 1; lb_n = 0; lb_acc = 8'h00;
+        end else if (lb_synced && lb_n < 8 && ((len >= 225 && len <= 425) || (len >= 640 && len <= 925))) begin
+          if (len >= 640) lb_acc[lb_n] = 1'b1;
+          lb_n = lb_n + 1;
+        end else begin lb_synced = 0; lb_n = 0; lb_acc = 8'h00; end
+      end
+    end
+  endtask
+
+  // one cycle of Polling.LFPS .. Polling.PortConfig of a SuperSpeedPlus port (7.5.4.3..7.5.4.6)
+  task automatic neg_cycle();
+    logic [7:0] cb;
+    begin
+      o_txei = 1; o_txdet = 0;
+      case (ng)
+        0: begin
+          if ((scd1c + scd2c) > 0 && scd_tx_after_rx >= 2 && sg_cnt == 0 && sg_left == 0) begin
+            end_scd_due = 1; ng = 1;
+          end else begin
+            if (sg_cnt == 0 && sg_left == 0) push_scd(1'b0);
+            sg_play();
+          end
+        end
+        1: begin
+          if (end_scd_due) begin end_scd_due = 0; push_end_scd(); end
+          if (scd2c > 0 && scd2_tx_after_rx >= 2 && sg_cnt == 0 && sg_left == 0) begin
+            end_scd_due = 1; cap_g2 = (CAP2 != 0); pm_rx_match = 0; pm_tx_after = 0; lb_synced = 0; lb_n = 0; lbpm_open = 0; ng = 2;
+          end else begin
+            if (sg_cnt == 0 && sg_left == 0) push_scd(1'b1);
+            sg_play();
+          end
+        end
+        2: begin
+          if (end_scd_due) begin end_scd_due = 0; push_end_scd(); end
+          if (pm_rx_match >= 2 && pm_tx_after >= 4 && sg_cnt == 0 && sg_left == 0) begin
+            cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0; hold_on = 0; lbpm_open = 0; ng = 3;
+          end else begin
+            if (sg_cnt == 0 && sg_left == 0) begin
+              cb = cap_g2 ? 8'h04 : 8'h00;
+              if (fault == 6'd34 && !fault34_done) begin cb = cb | 8'h20; fault34_done = 1; end        // fault 34: a reserved bit set in the PHY Capability LBPM
+              if (fault == 6'd35 && !fault35_done && neg_msgs == 1) begin cb = 8'h00; fault35_done = 1; end // fault 35: the last announcement is Gen 1 although the first was Gen 2
+              push_lbpm(cb);
+              neg_msgs = neg_msgs + 1;
+            end
+            sg_play();
+          end
+        end
+        3: begin
+          if (!hold_on && cfg_rx_run >= 2 && cfg_tx_after >= 4) begin hold_on = 1; hold_t = cyc; cfg_extra = 4; end
+          if (hold_on && cfg_extra == 0 && sg_cnt == 0 && sg_left == 0) begin
+            // four more PHY Ready LBPMs sent, quiet: Polling.RxEQ at the matched rate once the line has been quiet for 60 us in both directions
+            if (cyc - hold_t >= 30000 && lf_idle_len >= 30000) begin
+              if (cap_g2) begin o_rate = 4'd1; rate_wait = 1; ng = 4; end
+              else begin
+                skp_int = 354; smask = 7;
+                go_state(S_POLL_EQ);
+                tseq_n = 1;
+                o_txei = 0;
+                emit(U_TSEQ);
+              end
+            end
+          end else begin
+            if (sg_cnt == 0 && sg_left == 0) push_lbpm(8'h01);
+            sg_play();
+          end
+        end
+        4: begin
+          // Rate = 1 requested: TxElecIdle stays asserted until the PHY's PhyStatus pulse (fault 28 drops it early)
+          o_txei = (fault == 6'd28) ? 1'b0 : 1'b1;
+          if (phy_status && rate_wait) begin
+            rate_wait = 0;
+            g2 = 1; skp_int = 640; smask = 15;
+            t_scr = G2_SEED; tx_dc = 0; tx_bal = 0; blk_pos = 0;
+            go_state(S_POLL_EQ);
+            tseq_n = 1;
+            o_txei = 0;
+            emit(U_TSEQ);
+          end
+        end
+        default: ng = 0;
+      endcase
     end
   endtask
 
@@ -1059,28 +1770,41 @@ module usb3_dev_pipe #(
     traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0;
     fault6_done = 0; fault7_done = 0; fault8_done = 0; fault9_done = 0; fault10_done = 0;
     hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0; warm_armed = 1;
+    g2 = 0; o_rate = 0; o_sb = 0; o_dv = 1; o_sh = 4'b0011; skp_int = 354; smask = 7; t_scr = G2_SEED; r_scr = G2_SEED; blk_pos = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
+    tx_dc = 0; tx_bal = 0; ts_since_sync = 32; tseq_since_sync = 16384; sds_sent = 0; tx_abort = 0; rep_len = 0; rg_idx = 0; rg_kind = 0; rg_ctl = 0;
+    dpp_len = 0; dpp_need = 0; dpp_known = 0; rxh_dph = 0; lf_rx_start = 0; lf_idle_len = 0; lfps_thr = 150; ng = 0; sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0; sg_tagnow = 0;
+    neg_msgs = 0; hold_t = 0; ph_pend = 0; sg_cur_on = 0; end_scd_due = 0; lbpm_open = 0; cap_g2 = 0; hold_on = 0; rate_wait = 0; warm_ph = 0; sc_win = 0; sc_n = 0; sc_since = 0; sc_prev = -1;
+    scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0;
+    remote_credit1 = 0; local_free1 = 4; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_cred1 = 0;
+    fault25_done = 0; fault26_done = 0; fault27_done = 0; fault30_done = 0; fault31_done = 0; fault33_done = 0; fault34_done = 0; fault35_done = 0; fault20_done = 0; fault23_done = 0; fault24_done = 0;
   end
 
   // ---- main sequential logic ----
-  integer st_prev;
-  logic dbg;
-  initial begin st_prev = -1; dbg = $test$plusargs("DBG"); end
+  initial begin st_prev = -1; ng_prev = -1; dbg = $test$plusargs("DBG"); end
   always @(posedge pclk) begin
     cyc = cyc + 1;
     if (dbg && st != st_prev) begin $display("DBG cyc=%0d st %0d -> %0d pd=%0d ux=%0d", cyc, st_prev, st, o_pd, ux_kind); st_prev = st; end
+    if (dbg && st == S_PNEG && ng != ng_prev) begin $display("DBG cyc=%0d neg ng %0d -> %0d scd=%0d/%0d units=%0d", cyc, ng_prev, ng, scd1c, scd2c, scd_tx_units); ng_prev = ng; end
     ev_hp = 0; ev_lc = 0; ev_dpp = 0;
     lfps_now = !rx_elec_idle && !rx_valid;
-    if (lfps_now) lf_rx_len = lf_rx_len + 1;
-    else begin
+    if (lfps_now) begin
+      if (!lf_rx_prev) lf_rx_start = cyc;
+      lf_rx_len = lf_rx_len + 1;
+      lf_idle_len = 0;
+    end else begin
+      lf_idle_len = lf_idle_len + 1;
       if (lf_rx_prev && st == S_POLL_LFPS && lf_rx_len >= 100 && lf_rx_len <= 1500) begin
         if (lf_rx_n == 0) lf_sent_at_first = lf_tx_n;
         lf_rx_n = lf_rx_n + 1;
       end
+      if (lf_rx_prev && st == S_PNEG) neg_burst(lf_rx_start, lf_rx_len);
       lf_rx_len = 0;
     end
     lf_rx_prev = lfps_now;
-    if (rx_valid) rx_symbol(rx_data_k, rx_data);
-    else rp_st = 0;
+    if (rx_valid) begin
+      if (g2) rx_symbol2(rx_data, rx_start_block, rx_sync_header);
+      else rx_symbol(rx_data_k, rx_data);
+    end else rp_st = 0;
     if (ev_dpp) on_dpp_event();
     if (!lfps_now) warm_armed = 1;
     else if (WARM_DET != 0 && warm_armed && lf_rx_len >= ((fault == 6'd13) ? WARM_DET * 8 : WARM_DET)
@@ -1090,10 +1814,13 @@ module usb3_dev_pipe #(
       warm_armed = 0;
       reset_function();
       ever_u0 = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0; pm_state = 0; want_rec = 0;
-      st = S_WARM; t_st = cyc; u_len = 0; u_idx = 0; pd_wait = 0;
+      st = S_WARM; t_st = cyc; u_len = 0; u_idx = 0; pd_wait = 0; warm_ph = 0; rate_wait = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
     end
     tx_data <= 8'h00;
     tx_data_k <= 1'b0;
+    tx_start_block <= 1'b0;
+    tx_sync_header <= 4'b0011;
+    tx_data_valid <= 1'b1;
     case (st)
       S_RST: begin
         o_rst = (cyc >= 16);
@@ -1116,11 +1843,13 @@ module usb3_dev_pipe #(
           4: begin st = S_RXD_Q; t_st = cyc; end
           5: if (phy_status) begin
                lf_tx_n = 0; lf_rx_n = 0; lf_sent_at_first = 0; lf_ph = 0;
-               go_state(S_POLL_LFPS);
+               if (NEG != 0) begin neg_init(); go_state(S_PNEG); end
+               else go_state(S_POLL_LFPS);
              end
           default: ;
         endcase
       end
+      S_PNEG: neg_cycle();
       S_POLL_LFPS: begin
         o_txei = 1;
         o_txdet = (lf_ph < 500);
@@ -1141,6 +1870,10 @@ module usb3_dev_pipe #(
         if (u_idx >= u_len && tseq_n >= TSEQ_SETS) begin
           go_state(S_POLL_ACT); skp_y = 0;
           emit(U_TS1);
+        end else if (u_idx >= u_len && g2 && fault == 6'd26 && (tseq_n == 8 || tseq_n == 10) && ph_pend != tseq_n) begin
+          // fault 26: a SKP ordered set after TSEQ 8 and after TSEQ 10 (at most one per 128 TSEQ is allowed)
+          ph_pend = tseq_n;
+          emit(U_SKP);
         end else begin
           if (u_idx >= u_len) tseq_n = tseq_n + 1;
           emit(U_TSEQ);
@@ -1152,7 +1885,7 @@ module usb3_dev_pipe #(
         if (u_idx >= u_len && ts_consec >= 8) begin
           go_state(S_POLL_CFG);
           emit(U_TS2);
-        end else if (u_idx >= u_len && skp_y >= 354) begin skp_y = skp_y - 354; emit(U_SKP); end
+        end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
         else emit(U_TS1);
       end
       S_POLL_CFG: begin
@@ -1160,8 +1893,8 @@ module usb3_dev_pipe #(
         tx_linkfn = 0;
         if (u_idx >= u_len && ts_consec >= 8 && after_first >= 16) begin
           go_state(S_POLL_IDLE);
-          emit(U_IDLE);
-        end else if (u_idx >= u_len && skp_y >= 354) begin skp_y = skp_y - 354; emit(U_SKP); end
+          if (g2) begin sds_sent = 1; emit(U_SDS); end else emit(U_IDLE);
+        end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
         else begin
           if (u_idx >= u_len) begin
             n_ts2 = n_ts2 + 1;
@@ -1190,7 +1923,8 @@ module usb3_dev_pipe #(
             enter_u0(st == S_REC_IDLE);
             emit_u0();
           end
-        end else if (u_idx >= u_len && skp_y >= 354) begin skp_y = skp_y - 354; emit(U_SKP); end
+        end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
+        else if (u_idx >= u_len && g2 && !sds_sent) begin sds_sent = 1; emit(U_SDS); end
         else begin
           if (u_idx >= u_len && first_seen) after_first = after_first + 1;
           emit(U_IDLE);
@@ -1200,8 +1934,8 @@ module usb3_dev_pipe #(
         o_txei = 0; o_txdet = 0;
         if (u_idx >= u_len && hot_sent >= 16 && hot_clean_seen >= 2 && hot_clean_sent >= 4) begin
           go_state(S_HOT_EXIT);
-          emit(U_IDLE);
-        end else if (u_idx >= u_len && skp_y >= 354) begin skp_y = skp_y - 354; emit(U_SKP); end
+          if (g2) begin sds_sent = 1; emit(U_SDS); end else emit(U_IDLE);
+        end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
         else begin
           if (u_idx >= u_len) begin
             // TS2 ordered sets with the Reset bit while the reset is performed, then without (fault 12: only four with)
@@ -1214,11 +1948,18 @@ module usb3_dev_pipe #(
       end
       S_WARM: begin
         // Warm Reset: keep asserting LFPS until the downstream LFPS ends, then Rx.Detect (6.9.3)
-        o_txei = 1; o_txdet = !pd_wait;
-        if (!pd_wait && !lfps_now && cyc - t_st > 8) begin
-          o_txdet = 0; o_pd = 4'd2; pd_wait = 1;
-        end
-        if (pd_wait && phy_status) begin
+        o_txei = 1; o_txdet = !pd_wait && !warm_ph;
+        if (!pd_wait && !warm_ph && !lfps_now && cyc - t_st > 8) begin
+          o_txdet = 0;
+          if (g2) begin o_rate = 4'd0; rate_wait = 1; warm_ph = 1; end
+          else begin o_pd = 4'd2; pd_wait = 1; end
+        end else if (warm_ph) begin
+          o_txdet = 0;
+          if (rate_wait && phy_status) begin
+            // back at 5 GT/s: the Warm Reset returns the port to Rx.Detect at Gen 1 (a new negotiation follows)
+            rate_wait = 0; warm_ph = 0; g2 = 0; skp_int = 354; smask = 7; o_pd = 4'd2; pd_wait = 1;
+          end
+        end else if (pd_wait && phy_status) begin
           pd_wait = 0;
           st = S_RXD_Q; t_st = cyc;
         end
@@ -1229,7 +1970,7 @@ module usb3_dev_pipe #(
         if (u_idx >= u_len && ts_consec >= 8) begin
           go_state(S_REC_CFG);
           emit(U_TS2);
-        end else if (u_idx >= u_len && skp_y >= 354) begin skp_y = skp_y - 354; emit(U_SKP); end
+        end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
         else emit(U_TS1);
       end
       S_REC_CFG: begin
@@ -1237,8 +1978,8 @@ module usb3_dev_pipe #(
         tx_linkfn = 0;
         if (u_idx >= u_len && ts_consec >= 8 && after_first >= 16) begin
           go_state(S_REC_IDLE);
-          emit(U_IDLE);
-        end else if (u_idx >= u_len && skp_y >= 354) begin skp_y = skp_y - 354; emit(U_SKP); end
+          if (g2) begin sds_sent = 1; emit(U_SDS); end else emit(U_IDLE);
+        end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
         else begin
           if (u_idx >= u_len && first_seen) after_first = after_first + 1;
           emit(U_TS2);
@@ -1281,12 +2022,13 @@ module usb3_dev_pipe #(
         end
       end
       S_UX_ENTER: begin
+        u_ch0 = U_NONE; u_ch1 = U_NONE;
         // electrical idle first, then the PowerDown change (PIPE: TxElecIdle before leaving P0, receiver idle before P2)
         o_txei = 1; o_txdet = 0;
-        if (!pd_wait && lfps_now && lf_rx_len >= 150) begin
+        if (!pd_wait && lfps_now && lf_rx_len >= (g2 ? 364 : 150)) begin
           // the host's exit LFPS arrived before the PHY left P0: answer at once (the link is logically in Ux)
           st = S_UX_EXIT; t_st = cyc;
-          ux_exit_len = (ux_kind == 1) ? 600 : 40500;
+          ux_exit_len = (ux_kind == 1) ? (g2 ? 1456 : 600) : (g2 ? 98200 : 40500);
         end else if (!pd_wait && cyc - t_st >= 4 && rx_elec_idle) begin
           o_pd = (ux_kind == 1) ? 4'd1 : (ux_kind == 2) ? 4'd2 : 4'd3;
           pd_wait = 1;
@@ -1298,7 +2040,7 @@ module usb3_dev_pipe #(
       end
       S_UX: begin
         o_txei = 1; o_txdet = 0;
-        if (!pd_wait && lfps_now && lf_rx_len >= 150) begin
+        if (!pd_wait && lfps_now && lf_rx_len >= (g2 ? 364 : 150)) begin
           // exit LFPS from the host: P0 first (LFPS and training are sent in P0), then answer
           o_pd = 4'd0; pd_wait = 1;
         end
@@ -1306,7 +2048,7 @@ module usb3_dev_pipe #(
           pd_wait = 0;
           if (o_pd == 4'd0) begin
             st = S_UX_EXIT; t_st = cyc; exit_peer_seen = 0;
-            ux_exit_len = (ux_kind == 1) ? ((fault == 6'd4 && !fault4_done) ? 200 : 600) : (wake_init && fault == 6'd8) ? 20000 : 40500;
+            ux_exit_len = (ux_kind == 1) ? ((fault == 6'd4 && !fault4_done) ? (g2 ? 485 : 200) : (g2 ? 1456 : 600)) : (wake_init && fault == 6'd8) ? (g2 ? 48485 : 20000) : (g2 ? 98200 : 40500);
             if (ux_kind == 1 && fault == 6'd4) fault4_done = 1;
           end
         end
@@ -1339,11 +2081,13 @@ module usb3_dev_pipe #(
         o_txei = 1; o_txdet = 0;
       end
     endcase
+    if (o_txei) blk_pos = 0;   // the next stream starts on a block boundary
     reset_n <= o_rst;
     power_down <= o_pd;
     tx_elec_idle <= o_txei;
     tx_detect_rx <= o_txdet;
     rx_termination <= o_term;
     rx_polarity <= 1'b0;
+    rate <= o_rate;
   end
 endmodule

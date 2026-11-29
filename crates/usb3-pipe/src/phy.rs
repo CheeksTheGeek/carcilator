@@ -74,6 +74,8 @@ pub struct Phy {
     rx_pos: usize,
     rx_ctl: bool,
     rx_skp_end: Option<usize>,
+    /// 10 GT/s: symbols that arrived while the PHY was not yet at 10 GT/s (symbol lock holds them, in order, until the rate change completes).
+    rx2: VecDeque<Sym>,
 }
 
 impl Phy {
@@ -101,6 +103,7 @@ impl Phy {
             rx_pos: 0,
             rx_ctl: false,
             rx_skp_end: None,
+            rx2: VecDeque::new(),
         };
         p.reset_queues();
         p
@@ -120,6 +123,44 @@ impl Phy {
         self.rate
     }
 
+
+    /// One received 128b/132b symbol at 10 GT/s: block framing (16 symbols per block, a SKP ordered set ends 3 symbols after its SKPEND), RxStartBlock / RxSyncHeader / RxDataValid.
+    fn rx_sym2(&mut self, s: Sym, r: &mut PhySigs) {
+        if self.rx_pos == 0 {
+            self.rx_ctl = s.k;
+            self.rx_skp_end = None;
+            r.rx_start_block = true;
+            r.rx_sync_header = if s.k { 0b1100 } else { 0b0011 };
+            if self.fault == PhyFault::RxBadSyncHeader && s.k {
+                r.rx_sync_header = 0b0101;
+            }
+        }
+        if self.fault == PhyFault::RxStartEveryByte {
+            r.rx_start_block = true;
+        }
+        r.rx_valid = true;
+        r.rx_elec_idle = false;
+        r.rx_data_valid = true;
+        r.rx_data = s.d;
+        self.rx_pos += 1;
+        if self.rx_ctl && self.rx_skp_end.is_none() && self.rx_pos == 1 && s.d == 0xcc {
+            self.rx_skp_end = Some(usize::MAX);
+        }
+        let done = match self.rx_skp_end {
+            Some(usize::MAX) => {
+                if s.d == 0x33 {
+                    self.rx_skp_end = Some(self.rx_pos + 3);
+                }
+                false
+            }
+            Some(e) => self.rx_pos >= e,
+            None => self.rx_pos == 16,
+        };
+        if done {
+            self.rx_pos = 0;
+        }
+    }
+
     /// One PCLK: the MAC's signals and the line input (and the far end's termination) in, the PHY's signals and the line output out.
     pub fn tick(&mut self, m: &MacSigs, line_in: LineItem, far_term: bool) -> (PhySigs, LineItem) {
         let mut status = false;
@@ -132,6 +173,7 @@ impl Phy {
             self.detect_done = false;
             self.lock = false;
             self.rd_free = true;
+            self.rx2.clear();
             self.reset_queues();
             self.term_out = m.rx_termination;
             let out = PhySigs { phy_status: true, rx_elec_idle: true, ..Default::default() };
@@ -169,6 +211,13 @@ impl Phy {
                 status = true;
                 self.lock = false;
                 self.rx_pos = 0;
+                // defined here: the receiver locks to the block grid of the stream that is already arriving; whole blocks that came in before the rate change completed are dropped (a
+                // real receiver would not have seen them either), the partial block at the front keeps the grid. Without it the delay of the partner's earlier start would stay as a
+                // permanent receive latency of the model.
+                let keep = self.rx2.len() % 16;
+                while self.rx2.len() > keep {
+                    self.rx2.pop_front();
+                }
             } else {
                 self.rate_pending = Some((r, left - 1));
             }
@@ -206,6 +255,8 @@ impl Phy {
         }
         // transmit
         let tx_item = match self.pd {
+            // the transmitter is off while the signalling rate changes (PIPE 8.2): nothing goes on the line
+            pd::P0 if self.rate_pending.is_some() && !m.tx_elec_idle => LineItem::Idle,
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1 => {
                 // 128b/132b: the byte goes on the line as a block symbol; the header type is read at TxStartBlock
                 if m.tx_start_block {
@@ -230,62 +281,40 @@ impl Phy {
         let line_out = self.txq.pop_front().unwrap_or(LineItem::Idle);
         // receive
         let mut r = PhySigs { rx_elec_idle: true, ..Default::default() };
-        if !m.rx_eidetect_disable {
+        // 10 GT/s: symbols that are still in the PHY's receive path when the line goes idle are delivered before RxElecIdle (the PHY's pipeline drains)
+        let drain = self.rate == 1 && self.rate_pending.is_none() && !self.rx2.is_empty() && !matches!(line_in, LineItem::Sym2(_) | LineItem::Code(_));
+        if drain {
+            if let Some(s) = self.rx2.pop_front() {
+                self.rx_sym2(s, &mut r);
+            }
+        } else if !m.rx_eidetect_disable {
             match line_in {
                 LineItem::Idle => {
+                    self.rx2.clear();
                     self.lock = false;
                     self.rd_free = true;
                     self.lfps_rx_n = 0;
                     self.rx_pos = 0;
                 }
                 LineItem::Lfps => {
+                    self.rx2.clear();
                     self.lock = false;
                     self.rd_free = true;
                     self.lfps_rx_n += 1;
                     r.rx_elec_idle = self.fault == PhyFault::LfpsRxLate && self.lfps_rx_n <= 200;
                 }
-                LineItem::Sym2(s) if self.rate == 1 => {
+                LineItem::Sym2(s) => {
                     self.lfps_rx_n = 0;
-                    r.rx_elec_idle = false;
-                    // block framing: 16 symbols per block, a SKP ordered set (control block starting with CCh) ends 3 symbols after its SKPEND
-                    if self.rx_pos == 0 {
-                        self.rx_ctl = s.k;
-                        self.rx_skp_end = None;
-                        r.rx_start_block = true;
-                        r.rx_sync_header = if s.k { 0b1100 } else { 0b0011 };
-                        if self.fault == PhyFault::RxBadSyncHeader && s.k {
-                            r.rx_sync_header = 0b0101;
+                    // defined here: a 10 GT/s stream is not LFPS (the receiver's LFPS detector is frequency qualified), so a PHY that is not (yet) at 10 GT/s reports electrical idle
+                    r.rx_elec_idle = !(self.rate == 1 && self.rate_pending.is_none());
+                    self.rx2.push_back(s);
+                    if self.rate == 1 && self.rate_pending.is_none() {
+                        if let Some(s) = self.rx2.pop_front() {
+                            self.rx_sym2(s, &mut r);
                         }
+                    } else {
+                        self.lock = false;
                     }
-                    if self.fault == PhyFault::RxStartEveryByte {
-                        r.rx_start_block = true;
-                    }
-                    r.rx_valid = true;
-                    r.rx_data_valid = true;
-                    r.rx_data = s.d;
-                    self.rx_pos += 1;
-                    if self.rx_ctl && self.rx_skp_end.is_none() && self.rx_pos == 1 && s.d == 0xcc {
-                        self.rx_skp_end = Some(usize::MAX);
-                    }
-                    let done = match self.rx_skp_end {
-                        Some(usize::MAX) => {
-                            if s.d == 0x33 {
-                                self.rx_skp_end = Some(self.rx_pos + 3);
-                            }
-                            false
-                        }
-                        Some(e) => self.rx_pos >= e,
-                        None => self.rx_pos == 16,
-                    };
-                    if done {
-                        self.rx_pos = 0;
-                    }
-                }
-                LineItem::Sym2(_) => {
-                    // a 128b/132b symbol arriving at a PHY running at 5.0 GT/s (Rate 0): not decodable, the receiver sees activity but no valid symbol
-                    self.lfps_rx_n = 0;
-                    r.rx_elec_idle = false;
-                    self.lock = false;
                 }
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;

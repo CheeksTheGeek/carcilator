@@ -39,6 +39,8 @@ pub struct PtileCfg {
     pub tx_backlog: usize,
     /// `+PTILE_TRACE`: log every TLP at the Avalon-ST boundary (cycle, direction, header, data DWs).
     pub trace: bool,
+    /// Device Serial Number (guide Tbl 99: DW2 << 32 | DW1), served when the DSN capability is enabled.
+    pub dsn: u64,
 }
 
 impl PtileCfg {
@@ -51,7 +53,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0 }
     }
 }
 
@@ -429,6 +431,7 @@ impl PtileCore {
             cc: stream(self.cc_q.front(), self.words, self.uwords[0]),
             rq: stream(self.rq_q.front(), self.words, self.uwords[1]),
             intx_int: i.app_int & 1,
+            dsn: self.cfg.dsn,
             flr_done: u8::from(flr_done),
             ..Default::default()
         };

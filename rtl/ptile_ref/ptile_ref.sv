@@ -497,6 +497,8 @@ module ptile_ref #(
       if (flr_rcvd_pf[0] && !flr_prev) begin   // one reset and one completed pulse per FLR, on the rising edge of flr_rcvd_pf_o
         d_state <= D_IDLE; st_busy <= 1'b0; tg_act <= 32'h0; cg_busy <= 1'b0; q_rp <= q_wp;
         irq_status <= 1'b0; app_int <= 8'h0; pba_bits <= 256'h0; irq_go <= 1'b0;
+        r_src_lo <= 32'h0; r_src_hi <= 32'h0; r_len <= 32'h0; r_dst <= 32'h0; r_irq_ctrl <= 32'h0;   // every register; the RAM (memory) is kept
+        st_done <= 1'b0; st_err <= 1'b0; st_msifail <= 1'b0; st_ec <= 4'h0; d_err <= 1'b0;
         flr_completed_pf <= 8'h1;
       end
     end

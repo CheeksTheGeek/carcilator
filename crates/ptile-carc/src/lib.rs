@@ -204,6 +204,7 @@ impl Foreign for PtileCore {
             let (a, b) = v.split_once(',').unwrap_or_else(|| panic!("ptile: {}: +PTILE_TX_STALL={v}: want <period>,<low>", init.instance));
             cfg.tx_stall = (a.parse().expect("period"), b.parse().expect("low"));
         }
+        cfg.dsn = (init.param_int("DSN_DW2").unwrap_or(0) as u64 & 0xffff_ffff) << 32 | (init.param_int("DSN_DW1").unwrap_or(0) as u64 & 0xffff_ffff);
         cfg.check = init.plusarg("PTILE_CHECK").is_some_and(|v| v != "=0");
         cfg.trace = init.plusarg("PTILE_TRACE").is_some_and(|v| v != "=0");
         cfg.infer_warn = init.plusarg("PTILE_INFER_WARN").is_some_and(|v| v != "=0");

@@ -96,6 +96,7 @@ struct Dir {
     next_seq: u8,
     unacked: VecDeque<u8>,
     consumed: [bool; 8],
+    seen_ok: [bool; 8],
     credits: i32,
     cred_next: u8,
     last_good: Option<u8>,
@@ -140,6 +141,7 @@ impl Dir {
             next_seq: 0,
             unacked: VecDeque::new(),
             consumed: [false; 8],
+            seen_ok: [false; 8],
             credits: 0,
             cred_next: 0,
             last_good: None,
@@ -478,6 +480,7 @@ impl Checker {
             d.reqs.clear();
             d.y = 0;
             if fresh {
+                d.seen_ok = [false; 8];
                 d.next_seq = 0;
                 d.unacked.clear();
                 d.entry_t = t;
@@ -558,6 +561,12 @@ impl Checker {
         }
         // packets sent while the partner is ignoring them (after the bad one, until LRTY) are not received and will be sent again
         let good = good && self.d[dir].lbad_t.is_none();
+        // a packet that was received correctly before and is sent again (Recovery, retry) is not a new request / answer for the protocol checks
+        let resend = good && self.d[dir].seen_ok[(seq & 7) as usize] && p.lcw.dl;
+        if good {
+            self.d[dir].seen_ok[(seq & 7) as usize] = true;
+        }
+        let good = good && !resend;
         if let Ok(k) = pkt {
             match k {
                 Pkt::Dp(dph) => self.d[dir].expect_dpp = Some((t1, dph, good)),
@@ -640,6 +649,7 @@ impl Checker {
                         for _ in 0..cnt {
                             if let Some(s) = self.d[o].unacked.pop_front() {
                                 self.d[o].consumed[s as usize] = false;
+                                self.d[o].seen_ok[s as usize] = false;
                             }
                         }
                     }
@@ -652,6 +662,7 @@ impl Checker {
                     if front == Some(n) {
                         self.d[o].unacked.pop_front();
                         self.d[o].consumed[n as usize] = false;
+                        self.d[o].seen_ok[n as usize] = false;
                     }
                     self.d[dir].last_good = Some(n);
                     if let Some(t) = self.d[o].ack_q.pop_front() {
@@ -913,9 +924,8 @@ impl Checker {
     /// End of run: close open bursts and evaluate timeouts at `t`.
     pub fn finish(&mut self, t: u64) {
         for dir in 0..2 {
-            if self.d[dir].lfps_start.is_some() {
-                self.end_burst(dir, t);
-            }
+            // a burst still running at the end of the run is not evaluated (its length is not known)
+            self.d[dir].lfps_start = None;
         }
         self.advance(t);
     }

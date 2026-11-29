@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// E2E-USB3 testbench: the PIPE PHY + USB 3 host (usb3_pipe_host, a Carcilator foreign module of crates/usb3-pipe-carc) <-> the RTL device controller behind PIPE
+// (usb3_dev_pipe.sv). The host enumerates the device and runs bulk loopback traffic and U1 / U2 entry and exit; the USB 3 link / protocol checker watches the line, the
+// PIPE checker the PIPE pins.
+//   +FAULT=n         RTL fault (see usb3_dev_pipe.sv): 1 bad CRC-16 header, 2 extra LCRD, 3 skipped header sequence number, 4 short U1 exit LFPS answer, 5 wrong TS2
+//   +USB3_SIZES=a,b  bulk loopback sizes   +USB3_SEED=n   +USB3_QUIET   +USB3_NOUX   +USB3_SETTLE=n
+// Output: "USB3 E2E PASS" or "USB3 E2E FAIL ..." (printed by the foreign module, which then calls $finish), "USB3 RULES" (the set of violated rule IDs), and a watchdog
+// failure if nothing ends the run.
+`timescale 1ps/1ps
+
+module tb;
+  parameter integer TSEQ_SETS = 65536;     // TSEQ ordered sets in Polling.RxEQ (specification: 65536)
+  parameter integer QUIET     = 6000000;   // Rx.Detect.Quiet in PCLK cycles (specification: 12 ms)
+  parameter integer UX        = 1;         // run the U1 / U2 phase
+  parameter longint WATCH_CYC = 400000000; // watchdog, PCLK cycles
+
+  logic pclk = 1'b0;
+  always #1000 pclk = ~pclk;   // 500 MHz class PCLK: one symbol per cycle
+
+  logic [3:0] fault;
+  integer fv;
+  initial begin
+    fault = 4'd0;
+    if ($value$plusargs("FAULT=%d", fv)) fault = fv[3:0];
+  end
+
+  wire reset_n, tx_data_k, tx_elec_idle, tx_detect_rx, rx_termination, rx_polarity;
+  wire [3:0] power_down;
+  wire [7:0] tx_data;
+  wire phy_status, rx_valid, rx_data_k, rx_elec_idle;
+  wire [7:0] rx_data;
+  wire [2:0] rx_status;
+
+  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX)) host (
+    .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
+    .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
+    .phy_status(phy_status), .rx_valid(rx_valid), .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(rx_status));
+
+  usb3_dev_pipe #(.TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET)) dut (
+    .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
+    .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
+    .phy_status(phy_status), .rx_valid(rx_valid), .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(rx_status),
+    .fault(fault));
+
+  longint cycles = 0;
+  always @(posedge pclk) begin
+    cycles <= cycles + 1;
+    if (cycles == WATCH_CYC) begin
+      $display("USB3 E2E FAIL: watchdog (%0d cycles) without the host program ending", WATCH_CYC);
+      $finish;
+    end
+  end
+endmodule

@@ -16,6 +16,7 @@
 // Byte-lane loops index several equally long per-lane arrays by lane number; iterator forms would obscure them.
 #![allow(clippy::needless_range_loop)]
 
+pub mod access;
 pub mod bridge;
 pub mod cache;
 pub mod check;

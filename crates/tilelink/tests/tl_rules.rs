@@ -386,6 +386,24 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         t.send(Chan::E, Beat { sink: if m { 3 } else { 2 }, ..Default::default() }, true);
         t.ck
     }));
+    v.push((UpdateRespOpcode, |m| {
+        // a Get forwarded on B (TL 8.4.1) is answered with AccessAckData; AccessAck is the answer to a Put
+        let mut t = Tb::new(blk());
+        let g = Beat { opcode: A_GET, size: 3, address: 0x40, mask: 0xff, data: vec![0; 64], ..Default::default() };
+        t.send(Chan::B, g, true);
+        let a = Beat { opcode: if m { C_ACCESS_ACK } else { C_ACCESS_ACK_DATA }, size: 3, address: 0x40, data: vec![0; 64], ..Default::default() };
+        t.send(Chan::C, a, true);
+        t.ck
+    }));
+    v.push((UpdateRespSize, |m| {
+        // a PutFullData forwarded on B (TL 8.4.2) is answered with AccessAck of the same size
+        let mut t = Tb::new(blk());
+        let p = Beat { opcode: A_PUT_FULL, size: 3, address: 0x40, mask: 0xff, data: vec![0; 64], ..Default::default() };
+        t.send(Chan::B, p, true);
+        let a = Beat { opcode: C_ACCESS_ACK, size: if m { 2 } else { 3 }, address: 0x40, data: vec![0; 64], ..Default::default() };
+        t.send(Chan::C, a, true);
+        t.ck
+    }));
     v.push((XValid, |m| {
         let mut t = Tb::new(blk());
         t.x.ch[0].valid = m;

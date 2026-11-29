@@ -70,10 +70,12 @@ reconfiguration reader (cap-list walk, 17-byte sweep; a DMA start and an interru
   * SR-IOV: `CoreCfg::multi` and `MultiFn` exist (QDMA uses them); on the R-tile shape the CQ target function must become the function / VF fields of the header, the TX
     requester ID carry the function, the FLR handshake become per function (`flr_rcvd_pf_num_o` / `_vf_` ports exist in the table and are tied), `hip_reconfig` serve every
     function's space, and `rtile_ref` needs a function-aware register file.
-  * CII (`cii_*`): the guide's recommended replacement for `tl_cfg`, one event per configuration write. Per-write events are available without touching `pcievhost`: every
-    configuration write of every host program (and of the vfio-user bridge) passes `pcie4_carc::host::Host::cfg_access`, which is also the one place that knows the function,
-    offset, data and byte enables, and since `Host` sends the access of a function other than 0 as a TLP (see `pcie4-shell` notes in `docs/design/qdma-shell.md` Q3) the core sees
-    them all. What is missing is the port rows, the checker rules for `cii_*`, and an application that consumes them.
+  * CII (`cii_*`): the guide's recommended replacement for `tl_cfg`, one event per configuration write. `[I]` Per-write events do **not** come out of pcie4-carc's configuration
+    engine: on the composed path the pcievhost endpoint engine serves function 0's writes internally (`utils.rs` `TL_CFGWR0`) and the core only sees a snapshot of the words each cycle
+    (a diff of snapshots gives changed words, not writes with byte enables and order). The one place that knows every write with function, offset, data and byte enables is the root-complex
+    side, `pcie4_carc::host::Host::cfg_access` (every host program and the vfio-user bridge call `cfg_read` / `cfg_write`; `crates/qdma-carc` / `pcie4-carc` already route
+    functions other than 0 through it as TLPs). A host-side event queue drained by the core would give per-write CII events on both paths without touching `pcievhost`, with the event
+    time = the completion's arrival; what is missing is that queue, the port rows, the checker rules for `cii_*`, and an application that consumes them. Not done.
   * Also open: the parity ports, PM / error interfaces, the "PCIe Header format" (little-endian) option.
 * Gen5 runs as Gen4 `[I]`; the `slow_clk` domain is collapsed onto `coreclkout_hip`.
 * TLP prefixes are accepted and dropped (the inner link carries none); an RX prefix is never presented.

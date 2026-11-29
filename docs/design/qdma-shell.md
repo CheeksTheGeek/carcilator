@@ -250,4 +250,7 @@ it from the generated shell's ports. What it does with what the shell offers:
   `cfg_req` route; it was not diffed separately.
 * `tools/pcie4/test.sh` (31 + 8 + 8 + 6 + 3 + 3 + 9 ...), `tools/xdma/test.sh` (28), `tools/qdma/test.sh` on both paths (28 + 6 + 15 + 2), `tools/ptile/test.sh`, `tools/rtile/test.sh` green with
   `-D warnings` clippy on `pcie4-carc` and `qdma-carc` clean.
-* R-tile guest (`tools/rtile/run_guest_matrix.sh`, nine modes) re-run on the tree with this change (the run rebuilt the model): all `GUEST: PASS`.
+* Per path, from separate logs of the same `mm_st512_sriov` binary (`+PCIE4_PATH=composed` / `fast`): `PCIE4: PASS (qdma_sriov: 25 checks)`, `PCIE4: 45 configuration TLP(s) served for
+  functions other than 0`, `CHK-TL: PASS, 0 violations in 5153 / 5147 cycles`.
+* Guests on the model built from this change (`REBUILD=1`: the binary was rebuilt, its cycle counts differ from the earlier runs): QDMA `both` / `multi` (AMD's driver, 4096 B) `GUEST: PASS`,
+  `PCIE4: PASS (vfio_user: 9188 / 9505 checks)`, `CHK-TL: PASS`; R-tile x8 `default` / `intx` / `flr` / `combined` `GUEST: PASS`, `RTILE-CHK: PASS (42 rules, 0 violation(s))`.

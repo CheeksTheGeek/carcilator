@@ -20,7 +20,7 @@ use usb3::checker::{CheckCfg, Checker, Encoder, LineItem};
 use usb3::code::{Dec, Rd, SUB, decode};
 use usb3::hdr::NOTIF_FUNCTION_WAKE;
 use usb3::mac::{G2_TICK_PS, Item, L, TICK_PS, Timing, Ux};
-use usb3::proto::{EP_ISO, EP_ISO_OUT, EP_STREAM, Host, ISO_MPS, Job};
+use usb3::proto::{EP_ISO, EP_ISO_OUT, EP_STREAM, EP_STREAM_OUT, Host, ISO_MPS, Job};
 use usb3::sym::Sym;
 use usb3_pipe::checker::PipeChecker;
 use usb3_pipe::phy::{Phy, PhyFault, PhyTiming};
@@ -259,6 +259,7 @@ impl Foreign for Usb3PipeHost {
         // +USB3_ISOOUTFAULT=1 / 2: the isochronous OUT packets carry sequence number 2 / the last one has LPF 0 (U3-I5 / U3-I6)
         host.fault_iso_out = init.plusarg("USB3_ISOOUTFAULT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
         let iso = init.param_int("ISO").unwrap_or(0) != 0;
+        let hub = iso && !init.test_plusarg("USB3_NOHUB");
         if iso {
             // bulk IN streams (device-started streams, then a rejected proposal followed by a host initiated Move Data) and isochronous IN service intervals (PING first)
             host.streams_program(3, false);
@@ -266,6 +267,10 @@ impl Foreign for Usb3PipeHost {
             host.jobs.push_back(Job::IsoIn { intervals: 6 });
             // isochronous OUT service intervals (no PING, no handshake) and the device's report of what it accepted
             host.iso_out_program(6);
+            // bulk OUT streams (README 7.12): three streams with a burst end and a retry, then two with a rejected proposal (NoStream, host initiated Move Data) whose Prime is a deferred
+            // data packet header (the stand-in for a hub, so the checker is told there is one; +USB3_NOHUB tells it there is none: fault run for U3-S6)
+            host.streams_out_program(3, false, false);
+            host.streams_out_program(2, true, true);
         }
         let pm = init.param_int("PM").unwrap_or(0);
         if pm == 3 {
@@ -362,6 +367,8 @@ impl Foreign for Usb3PipeHost {
                 let mk = |mut c: CheckCfg, ticks_ps: u64| {
                     c.tseq_sets = tseq;
                     c.stream_eps = 1 << EP_STREAM;
+                    c.stream_out_eps = 1 << EP_STREAM_OUT;
+                    c.hub = hub;
                     c.iso_eps = 1 << EP_ISO;
                     c.iso_out_eps = 1 << EP_ISO_OUT;
                     c.iso_mps = ISO_MPS as u16;
@@ -599,9 +606,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} neg={} gen2={} gen1={} scd_dev={} comp_pats={} train_dev={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} scd_dev={} comp_pats={} train_dev={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

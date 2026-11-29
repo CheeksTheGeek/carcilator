@@ -76,6 +76,10 @@ pub struct CheckCfg {
     /// Endpoint numbers (bit n) of bulk IN endpoints with streams and of isochronous IN endpoints (the device's endpoint descriptors; defined here: the harness tells the checker),
     /// and the MaxPacketSize of the isochronous endpoints.
     pub stream_eps: u16,
+    /// Endpoint numbers (bit n) of bulk OUT endpoints with streams (defined here, as `stream_eps`), and whether a hub is part of the topology (only a hub sets the Deferred bit, 8.3; defined
+    /// here: the harness tells the checker; the models have no hub, the Deferred stand-in of `Mac::df_next` declares one).
+    pub stream_out_eps: u16,
+    pub hub: bool,
     /// Endpoint numbers (bit n) of isochronous OUT endpoints (defined here, as `iso_eps`).
     pub iso_out_eps: u16,
     pub iso_eps: u16,
@@ -93,7 +97,7 @@ impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
     }
 }
 
@@ -106,8 +110,21 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
     }
+}
+
+/// The checker's view of the device OUT Stream Protocol State Machine of one endpoint (8.12.1.4.3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Spo {
+    Disabled,
+    /// DP(Prime) seen, NRDY(Prime) due.
+    Prime,
+    Idle,
+    Start(u16),
+    /// DP(NoStream) seen, NRDY(NoStream) due.
+    StartEnd,
+    Move(u16),
 }
 
 /// The checker's view of the device IN Stream Protocol State Machine of one endpoint (8.12.1.4.2).
@@ -296,6 +313,10 @@ pub struct Checker {
     /// Stream Protocol State Machine of each stream IN endpoint, isochronous interval state (next expected sequence number of an open interval), PINGs answered since the
     /// last isochronous ACK TP, the PING waiting for its response.
     sp: [Sps; 16],
+    /// OUT stream endpoints: the state machine, the data packets of Move Data not yet answered (sequence number, PP), the sequence number of the last data packet.
+    so: [Spo; 16],
+    so_q: [Vec<(u8, bool)>; 16],
+    so_last_seq: [u8; 16],
     iso_open: [Option<u8>; 16],
     /// Isochronous OUT endpoints: next expected sequence number of an open service interval.
     iso_out_open: [Option<u8>; 16],
@@ -350,7 +371,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1241,6 +1262,8 @@ impl Checker {
                 self.cfg_get = None;
                 self.ux_en = [false; 2];
                 self.sp = [Sps::Disabled; 16];
+                self.so = [Spo::Disabled; 16];
+                self.so_q = Default::default();
                 self.iso_open = [None; 16];
                 self.iso_pinged = [false; 16];
                 self.ping_pend = None;
@@ -1356,6 +1379,12 @@ impl Checker {
         let good = good && !resend;
         if let Ok(k) = pkt {
             match k {
+                Pkt::Dp(dph) if p.lcw.df => {
+                    // a deferred data packet header has no payload (8.12.1.4.3)
+                    if good {
+                        self.on_deferred(dir, t0, &dph);
+                    }
+                }
                 Pkt::Dp(dph) => self.d[dir].expect_dpp = Some((t1, dph, good)),
                 _ if good => self.on_pkt(dir, t0, t1, k, None),
                 _ => {}
@@ -1779,6 +1808,9 @@ impl Checker {
                 self.flag(Rule::IsoSeq, t0, format!("isochronous ACK TP with sequence number {}", t.seq));
             }
         }
+        if dir == 1 && !t.dir_in && self.cfg.stream_out_eps >> e & 1 == 1 && matches!(t.sub, SUB_ACK | SUB_NRDY | SUB_ERDY) {
+            return self.stream_out_tp(t0, t);
+        }
         if !t.dir_in || !matches!(t.sub, SUB_ACK | SUB_NRDY | SUB_ERDY) {
             return;
         }
@@ -1904,6 +1936,111 @@ impl Checker {
         }
     }
 
+    /// The Device OUT Stream Protocol State Machine on the line (8.12.1.4.3, Figures 8-41, 8-42): a data packet of the host on a bulk OUT stream endpoint.
+    fn stream_out_dp(&mut self, t0: u64, d: &Dph) {
+        let e = (d.ep & 15) as usize;
+        let st = self.so[e];
+        self.so_last_seq[e] = d.seq;
+        match d.sid {
+            SID_PRIME | SID_NOSTREAM => {
+                let name = if d.sid == SID_PRIME { "Prime" } else { "NoStream" };
+                if d.len != 0 || d.pp {
+                    self.flag(Rule::StreamOutFields, t0, format!("DP({name}) with {} data bytes and PP {}: a zero-length data packet with PP 0", d.len, d.pp));
+                }
+                match (d.sid, st) {
+                    (SID_PRIME, Spo::Disabled | Spo::Idle | Spo::Start(_)) => self.so[e] = Spo::Prime,
+                    (SID_NOSTREAM, Spo::Start(_)) => self.so[e] = Spo::StartEnd,
+                    _ => self.flag(Rule::StreamOutState, t0, format!("DP({name}) in {st:?}")),
+                }
+            }
+            s if (1..=SID_MAX).contains(&s) => {
+                match st {
+                    Spo::Idle | Spo::Start(_) => self.so[e] = Spo::Move(s),
+                    Spo::Move(c) if c == s => {}
+                    _ => self.flag(Rule::StreamOutState, t0, format!("DP(Stream {s}) in {st:?}")),
+                }
+                if matches!(self.so[e], Spo::Move(_)) {
+                    self.so_q[e].push((d.seq, d.pp));
+                }
+            }
+            s => self.flag(Rule::StreamId, t0, format!("data packet with Stream ID {s:04x} on stream OUT endpoint {e}")),
+        }
+    }
+
+    /// A DPH with the Deferred bit (a hub deferred the packet: the port it leads to is in U1 / U2; no payload follows): Deferred Prime Pipe / Idle (8.12.1.4.3.1, .4, .5) or an exit from Move Data.
+    fn on_deferred(&mut self, dir: usize, t0: u64, dph: &Dph) {
+        if !self.cfg.hub {
+            self.flag(Rule::DeferredBit, t0, "Deferred bit set in a link with no hub (only a hub may set it, 8.3)".into());
+        }
+        let e = (dph.ep & 15) as usize;
+        if dir == 0 && !dph.dir_in && self.cfg.stream_out_eps >> e & 1 == 1 {
+            self.so[e] = Spo::Idle;
+            self.so_q[e].clear();
+        }
+    }
+
+    /// A TP of the device on a bulk OUT stream endpoint.
+    fn stream_out_tp(&mut self, t0: u64, t: &Tp) {
+        let e = (t.ep & 15) as usize;
+        let st = self.so[e];
+        let valid = |s: u16| (1..=SID_MAX).contains(&s);
+        match t.sub {
+            SUB_NRDY => match (st, t.sid) {
+                (Spo::Prime, SID_PRIME) | (Spo::StartEnd, SID_NOSTREAM) => {
+                    self.so[e] = Spo::Idle;
+                    self.d[0].out_next[e] = Some(self.so_last_seq[e]);
+                }
+                (Spo::Move(c), s) if s == c => {
+                    self.so[e] = Spo::Idle;
+                    if !self.so_q[e].is_empty() {
+                        self.so_q[e].remove(0);
+                    }
+                    self.d[0].out_next[e] = Some(self.so_last_seq[e]);
+                }
+                _ => self.flag(Rule::StreamOutState, t0, format!("NRDY(Stream {:04x}) in {st:?}", t.sid)),
+            },
+            SUB_ERDY => {
+                if !valid(t.sid) {
+                    self.flag(Rule::StreamId, t0, format!("ERDY with Stream ID {:04x} on stream OUT endpoint {e}", t.sid));
+                } else if t.nump == 0 || st != Spo::Idle {
+                    self.flag(Rule::StreamOutState, t0, format!("ERDY(Stream {}, NumP {}) in {st:?}", t.sid, t.nump));
+                } else {
+                    self.so[e] = Spo::Start(t.sid);
+                }
+            }
+            SUB_ACK => match st {
+                Spo::Move(c) if t.sid == c => {
+                    let Some(&(seq, pp)) = self.so_q[e].first() else {
+                        self.flag(Rule::StreamOutState, t0, "ACK TP in Move Data with no data packet to acknowledge".into());
+                        return;
+                    };
+                    self.so_q[e].remove(0);
+                    if t.rty {
+                        // the host shall send the packet again (a retry never exits Move Data: NumP > 0)
+                        if t.nump == 0 || t.seq != seq {
+                            self.flag(Rule::StreamOutFields, t0, format!("ACK with Retry, NumP {} and sequence number {} for a packet with sequence number {seq}", t.nump, t.seq));
+                        }
+                        if t.nump == 0 {
+                            self.so[e] = Spo::Idle;
+                        }
+                    } else {
+                        if t.seq != (seq + 1) & 31 {
+                            self.flag(Rule::StreamOutFields, t0, format!("ACK sequence number {} after a packet with sequence number {seq}", t.seq));
+                        }
+                        if t.nump == 0 || !pp {
+                            self.so[e] = Spo::Idle;
+                        }
+                    }
+                }
+                Spo::Move(_) => self.flag(Rule::StreamOutState, t0, format!("ACK(Stream {:04x}) in {st:?}: all packets of Move Data carry CStream", t.sid)),
+                // a payload error in DP(Prime) / DP(NoStream): ACK with Retry and NumP > 0, the state does not change (8.12.1.4.3.1, .5)
+                _ if t.rty && t.nump > 0 && (t.sid == SID_PRIME || t.sid == SID_NOSTREAM) => {}
+                _ => self.flag(Rule::StreamOutState, t0, format!("ACK(Stream {:04x}) in {st:?}", t.sid)),
+            },
+            _ => {}
+        }
+    }
+
     /// Isochronous and stream rules for a data packet.
     fn iso_stream_dp(&mut self, dir: usize, t0: u64, d: &Dph) {
         let e = (d.ep & 15) as usize;
@@ -1922,6 +2059,9 @@ impl Checker {
             }
             self.iso_out_open[e] = if d.eob { None } else { Some((d.seq + 1) & 31) };
             return;
+        }
+        if dir == 0 && !d.dir_in && !d.setup && self.cfg.stream_out_eps >> e & 1 == 1 {
+            return self.stream_out_dp(t0, d);
         }
         if dir != 1 || !d.dir_in {
             return;

@@ -203,6 +203,16 @@ module usb3_dev_pipe #(
   logic [2:0] sp_ready;
   logic [4:0] sp_seq;
   logic       sp_erdy_due, iso_more, iso_two;
+  // bulk OUT stream endpoint 5 (device OUT Stream Protocol State Machine, 8.12.1.4.3: 0 Disabled, 1 Idle, 2 Start Stream, 3 Move Data): Ready streams, expected sequence number,
+  // ERDY due, packets accepted in the current grant, report (packets, byte sum), the one injected retry done, deferred headers seen
+  integer     so_state, so_cs, so_n;
+  logic [2:0] so_ready;
+  logic [4:0] so_seq;
+  logic       so_erdy_due, so_retry_done;
+  logic [3:0] so_run;
+  logic [31:0] so_pk, so_sum;
+  logic       q_df [0:7];
+  integer     k_i;
   integer     in_inflight_len, in_inflight_off;
   logic       fault1_done, fault2_done, fault3_done, fault4_done, fault5_done;
   logic [3:0] o_pd;
@@ -319,13 +329,16 @@ module usb3_dev_pipe #(
       crc5_field = f;
     end
   endfunction
-  localparam integer CFG_NEP = 5;
+  localparam integer CFG_NEP = 6;
   localparam [15:0] CFG_TOTAL = 9 + 9 + 13 * CFG_NEP;
   function automatic [7:0] desc_byte(input integer which, input integer i);
     integer epn, epj;
     begin
       desc_byte = 8'h00;
-      if (which == 3) begin
+      if (which == 4) begin
+        // vendor request C0h 54h: the OUT stream report, packets accepted and byte sum, little endian
+        desc_byte = (i < 4) ? so_pk[8 * (i & 3) +: 8] : so_sum[8 * (i & 3) +: 8];
+      end else if (which == 3) begin
         // vendor request C0h 52h: the isochronous OUT report, packets accepted and byte sum, little endian
         desc_byte = (i < 4) ? io_pk[8 * (i & 3) +: 8] : io_sum[8 * (i & 3) +: 8];
       end else if (which == 1) begin
@@ -353,16 +366,16 @@ module usb3_dev_pipe #(
           epn = (i - 18) / 13; epj = (i - 18) % 13;
           case (epj)
             0: desc_byte = 7; 1: desc_byte = 5;
-            2: desc_byte = (epn == 0) ? 8'h01 : (epn == 1) ? 8'h81 : (epn == 2) ? 8'h82 : (epn == 3) ? 8'h83 : 8'h04;
-            3: desc_byte = (epn >= 3) ? 8'd1 : 8'd2;
-            4: desc_byte = (epn >= 3) ? 8'd64 : 8'h00;
-            5: desc_byte = (epn >= 3) ? 8'h00 : 8'h04;
-            6: desc_byte = (epn >= 3) ? 8'd1 : 8'd0;
+            2: desc_byte = (epn == 0) ? 8'h01 : (epn == 1) ? 8'h81 : (epn == 2) ? 8'h82 : (epn == 3) ? 8'h83 : (epn == 4) ? 8'h04 : 8'h05;
+            3: desc_byte = (epn == 3 || epn == 4) ? 8'd1 : 8'd2;
+            4: desc_byte = (epn == 3 || epn == 4) ? 8'd64 : 8'h00;
+            5: desc_byte = (epn == 3 || epn == 4) ? 8'h00 : 8'h04;
+            6: desc_byte = (epn == 3 || epn == 4) ? 8'd1 : 8'd0;
             7: desc_byte = 6;
             8: desc_byte = (fault == 6'd54 && epn == 1) ? 8'h31 : 8'h30;
-            9: desc_byte = (epn >= 3) ? 8'd1 : 8'd0;
-            10: desc_byte = (epn == 2) ? 8'd2 : 8'd0;
-            11: desc_byte = (epn >= 3) ? 8'd104 : 8'd0;
+            9: desc_byte = (epn == 3 || epn == 4) ? 8'd1 : 8'd0;
+            10: desc_byte = (epn == 2 || epn == 5) ? 8'd2 : 8'd0;
+            11: desc_byte = (epn == 3 || epn == 4) ? 8'd104 : 8'd0;
             default: desc_byte = 0;
           endcase
         end
@@ -940,6 +953,88 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // bulk OUT stream endpoint 5, device OUT Stream Protocol State Machine (8.12.1.4.3, Figures 8-41, 8-42): a data packet header of the host (df: deferred, no payload).
+  // so_state 0 Disabled, 1 Idle, 2 Start Stream, 3 Move Data. Defined here: two packets per grant (so_run), one payload error reported on the second packet of stream 2
+  // (an ACK with Retry although the copy was good, README 7.12). Fault 56: the first burst-end ACK (NumP 0) has the Retry bit set (U3-S5).
+  logic so_f56;
+  task automatic so_ack(input [15:0] sid, input [4:0] nump, input [4:0] seq, input rty);
+    begin
+      queue_tp(4'd1, 5, 0, nump, seq, rty);
+      out_dw2[15:0] = sid;
+    end
+  endtask
+  task automatic so_out_dp(input [31:0] d1, input [31:0] d2, input bad, input df);
+    logic [15:0] sid;
+    integer k, n;
+    begin
+      sid = d2[15:0]; n = d1[31:16];
+      if (df) begin
+        // DPH(Deferred): Deferred Prime Pipe / exit from Move Data -> Idle; every Active stream is Ready; no handshake
+        so_ready = (so_n == 1) ? 3'b001 : (so_n == 2) ? 3'b011 : 3'b111;
+        so_state = 1; so_erdy_due = 1;
+      end else if (sid == 16'hfffe && so_state != 3) begin
+        if (bad || n != 0) so_ack(sid, 5'd1, d1[4:0], 1'b1);
+        else begin
+          // Prime Pipe: every Active stream is Ready; NRDY(Prime) -> Idle, then a stream is proposed with an ERDY
+          so_ready = (so_n == 1) ? 3'b001 : (so_n == 2) ? 3'b011 : 3'b111;
+          so_state = 1; so_erdy_due = 1;
+          queue_tp(4'd2, 5, 0, 0, 0, 0);
+          out_dw2[15:0] = 16'hfffe;
+        end
+      end else if (sid == 16'hffff) begin
+        if (so_state == 2) begin
+          if (bad || n != 0) so_ack(sid, 5'd1, d1[4:0], 1'b1);
+          else begin
+            // Start Stream End: the proposal was rejected, the stream is Not Ready; NRDY(NoStream) -> Idle
+            so_ready[so_cs - 1] = 0; so_state = 1; so_erdy_due = 1;
+            queue_tp(4'd2, 5, 0, 0, 0, 0);
+            out_dw2[15:0] = 16'hffff;
+          end
+        end
+      end else if (sid >= 1 && sid <= so_n) begin
+        if (so_state == 1 || so_state == 2) begin
+          // accepted proposal, host initiated Move Data, or crossing messages: Move Data with CStream = the stream of the packet
+          so_state = 3; so_cs = sid; so_ready[sid - 1] = 1; so_run = 0;
+        end
+        if (so_state == 3 && sid == so_cs) begin
+          if (bad || d1[4:0] != so_seq) so_ack(sid, 5'd1, so_seq, 1'b1);
+          else if (!so_retry_done && sid == 16'd2 && so_run == 1) begin
+            so_retry_done = 1;
+            so_ack(sid, 5'd1, so_seq, 1'b1);
+          end else begin
+            so_pk = so_pk + 32'd1;
+            for (k = 0; k < n; k = k + 1) so_sum = so_sum + {24'h0, rx_dpp[k]};
+            so_seq = so_seq + 5'd1;
+            so_run = so_run + 4'd1;
+            if (!d2[27]) begin
+              // OUTMvData Host Terminate: the host sent its last packet; ACK NumP > 0 -> Idle, the stream is Not Ready
+              so_ready[so_cs - 1] = 0; so_state = 1; so_erdy_due = 1;
+              so_ack(sid, 5'd1, so_seq, 1'b0);
+            end else if (so_run >= 4'd2) begin
+              // OUTMvData Device: no more buffer space: ACK NumP 0 ends the burst (Idle), the stream stays Ready
+              so_state = 1; so_erdy_due = 1;
+              so_ack(sid, 5'd0, so_seq, fault == 6'd56 && !so_f56);
+              if (fault == 6'd56) so_f56 = 1;
+            end else so_ack(sid, 5'd1, so_seq, 1'b0);
+          end
+        end
+      end
+    end
+  endtask
+
+  // ERDY(Stream n, NumP 1) for the first Ready OUT stream (Idle -> Start Stream); fault 55 sends it in the Disabled state (U3-S4)
+  task automatic so_propose();
+    begin
+      so_erdy_due = 0;
+      if (so_ready[0] || so_ready[1] || so_ready[2]) begin
+        so_cs = so_ready[0] ? 1 : so_ready[1] ? 2 : 3;
+        if (fault != 6'd55 || so_state != 0) so_state = 2;
+        queue_tp(4'd3, 5, 0, 5'd1, 0, 0);
+        out_dw2[15:0] = so_cs;
+      end
+    end
+  endtask
+
   // handle the head of the receive queue (its payload, if any, is complete)
   task automatic proto_one();
     logic [31:0] d0, d1, d2;
@@ -1010,13 +1105,20 @@ module usb3_dev_pipe #(
               // vendor request C0h 52h (defined here): the isochronous OUT report
               ctl_which = 3; ctl_len = 8;
               if (ctl_len > wlen) ctl_len = wlen;
+            end else if (rx_dpp[0] == 8'hc0 && req == 8'h54) begin
+              // vendor request C0h 54h (defined here): the OUT stream report
+              ctl_which = 4; ctl_len = 8;
+              if (ctl_len > wlen) ctl_len = wlen;
+            end else if (rx_dpp[0] == 8'h40 && req == 8'h53 && wval >= 16'd1 && wval <= 16'd3) begin
+              // vendor request 53h (defined here): the Active streams 1..wValue of the OUT stream endpoint 5 (the report restarts; the sequence number continues)
+              so_n = wval; so_ready = (fault == 6'd55) ? 3'b001 : 3'b000; so_state = 0; so_erdy_due = (fault == 6'd55); so_pk = 0; so_sum = 0;
             end else if (rx_dpp[0] == 8'h40 && req == 8'h51 && wval >= 16'd1 && wval <= 16'd3) begin
               // vendor request 51h (defined here): the Active streams 1..wValue of endpoint 2
               sp_n = wval; sp_ready = 0; sp_state = 0; sp_erdy_due = 0;
             end else if (rx_dpp[0] == 8'h00 && req == 8'd5) begin
               addr_pending = 1; new_addr = wval[6:0];
             end else if (rx_dpp[0] == 8'h00 && req == 8'd9) begin
-              configured = (wval[7:0] != 0); sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
+              configured = (wval[7:0] != 0); so_state = 0; so_seq = 0; so_pk = 0; so_sum = 0; so_erdy_due = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
               out_expect = 0; in_next = 0; in_inflight = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; out_nrdy = 0; in_nrdy = 0;
             end else if (rx_dpp[0] == 8'h00 && (req == 8'h30 || req == 8'h31)) begin
             end else if (rx_dpp[0] == 8'h00 && req == 8'd3 && (wval == 16'd48 || wval == 16'd49)) begin
@@ -1043,6 +1145,8 @@ module usb3_dev_pipe #(
           bulk_out(d1, bad);
         end else if (ep == 4 && !dir && configured) begin
           iso_out_dp(d1, bad);
+        end else if (ep == 5 && !dir && configured) begin
+          so_out_dp(d1, d2, bad, q_df[q_rd]);
         end
       end
       q_rd = (q_rd + 1) & 7;
@@ -1134,8 +1238,10 @@ module usb3_dev_pipe #(
           q0[q_wr] = {rxh[3], rxh[2], rxh[1], rxh[0]};
           q1[q_wr] = {rxh[7], rxh[6], rxh[5], rxh[4]};
           q2[q_wr] = {rxh[11], rxh[10], rxh[9], rxh[8]};
-          q_dp[q_wr] = (rxh[0][4:0] == 5'b01000);
-          q_ready[q_wr] = !(rxh[0][4:0] == 5'b01000);
+          // a data packet header with the Deferred bit (LCW bit 10) has no payload (8.12.1.4.3)
+          q_df[q_wr] = (rxh[0][4:0] == 5'b01000) && w[10];
+          q_dp[q_wr] = (rxh[0][4:0] == 5'b01000) && !w[10];
+          q_ready[q_wr] = !((rxh[0][4:0] == 5'b01000) && !w[10]);
           q_bad[q_wr] = 0;
           q_cls[q_wr] = cls;
           q_wr = (q_wr + 1) & 7;
@@ -1171,7 +1277,7 @@ module usb3_dev_pipe #(
         lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0;
       end
       configured = 0; ctl_stage = 0; out_expect = 0; in_next = 0; in_inflight = 0; out_nrdy = 0;
-      func_wake_en = 0; wake_notif_pend = 0; u1_en = 0; u2_en = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
+      func_wake_en = 0; wake_notif_pend = 0; u1_en = 0; u2_en = 0; so_state = 0; so_seq = 0; so_pk = 0; so_sum = 0; so_erdy_due = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
     end
   endtask
 
@@ -1551,6 +1657,8 @@ module usb3_dev_pipe #(
           iso_make_dp(1);
         end else if (sp_erdy_due && sp_state == 1 && !tx_pend && !out_valid && got_adv && remote_credit > 0) begin
           stream_propose();
+        end else if (so_erdy_due && (so_state == 1 || (fault == 6'd55 && so_state == 0)) && !tx_pend && !out_valid && got_adv && remote_credit > 0) begin
+          so_propose();
         end else if (nb_left > 0 && got_adv && !out_valid && !tx_pend && (remote_credit > 0 || fault == 6'd36)) begin
           // NOTIFY_BURST: the next Device Notification header packet is sent without waiting for the acknowledgement of the previous one (fault 36: nor for a credit)
           sq = tx_seq;
@@ -1858,6 +1966,8 @@ module usb3_dev_pipe #(
     dev_addr = 0; new_addr = 0; addr_pending = 0; configured = 0; ctl_stage = 0; ctl_which = 0; ctl_len = 0;
     out_expect = 0; in_next = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; in_inflight = 0; out_nrdy = 0; in_nrdy = 0;
     in_inflight_seq = 0; in_inflight_len = 0; in_inflight_off = 0;
+    so_state = 0; so_cs = 0; so_n = 0; so_ready = 0; so_seq = 0; so_erdy_due = 0; so_run = 0; so_pk = 0; so_sum = 0; so_retry_done = 0; so_f56 = 0;
+    for (k_i = 0; k_i < 8; k_i = k_i + 1) q_df[k_i] = 0;
     io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0; sp_state = 0; sp_cs = 0; sp_n = 0; iso_n = 0; iso_cur = 0; sp_ready = 0; sp_seq = 0; sp_erdy_due = 0; iso_more = 0; iso_two = 0;
     fault1_done = 0; fault2_done = 0; fault3_done = 0; fault4_done = 0; fault5_done = 0; ever_u0 = 0;
     tx_linkfn = 0; tx_ts_bad = 0; tx_dpp_len = 0; tx_dpp_crc = 0; lcq_n = 0; ux_kind = 0; n_ts2 = 0;

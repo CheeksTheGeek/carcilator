@@ -42,6 +42,7 @@ FUNCTION_WAKE without enable `U3-X8` (with `+USB3_NOWAKE_ENABLE`), LGO_U1 with a
 `iso` configuration (`-G ISO=1`, `quick` scaling): after the bulk loopback the host runs bulk IN streams on endpoint 2 (three streams started by the device, then two streams with the first proposal rejected and that stream started by the host) and six isochronous IN service
 intervals on endpoint 3 (PING, PING_RESPONSE, ACK TP, two data packets; paced by the host's ITPs). PASS counters `streams iso_intervals`. RTL faults `+FAULT=15..19`: PING_RESPONSE with the wrong endpoint (`U3-I1`), the second isochronous packet with sequence number 2 (`U3-I3`), the
 last packet without LPF (`U3-I4`), a stream data packet with Stream ID 0 (`U3-S1`), a stream data packet in Idle (`U3-S2`); host faults `+USB3_ISOFAULT` (the ACK TP without a PING, `U3-I2`) and `+USB3_STREAMFAULT` (ACK(Prime) with NumP 0, `U3-S3`).
+The program ends with bulk OUT streams on endpoint 5 (README 7.12: three streams with a burst end and one retry, then two streams with a rejected proposal and a deferred Prime). PASS counters `streams_out so_retries so_bursts`. RTL faults `+FAULT=55` (an ERDY in the Disabled state, `U3-S4`) and `+FAULT=56` (the burst-end ACK with Retry, `U3-S5`); host fault `+USB3_NOHUB` (the checker is told there is no hub although the Prime is a deferred header, `U3-S6`). `+FAULT=51..54` (any configuration) corrupt the configuration descriptor (`U3-D1..D4`, README 7.11).
 
 
 ## SuperSpeedPlus (Gen 2x1) runs

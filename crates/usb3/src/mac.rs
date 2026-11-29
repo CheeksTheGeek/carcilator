@@ -338,6 +338,8 @@ pub struct RxPkt {
     /// Payload of a data packet: bytes and whether the payload is bad (CRC-32 error, aborted, missing, length mismatch).
     pub dpp: Option<(Vec<u8>, bool)>,
     pub dl: bool,
+    /// The Deferred bit of the link control word (8.3.1: set only by a hub; a deferred data packet header has no payload, 8.12.1.4.3).
+    pub df: bool,
 }
 
 /// Counters the testbenches print.
@@ -376,6 +378,8 @@ struct Slot {
     sent_u0: bool,
     /// Credit class: 0 = Type 1 (TP, ITP, LMP, periodic DP; the only class in SuperSpeed), 1 = Type 2 (asynchronous DP).
     class: u8,
+    /// Sent as a deferred header packet (DF = 1, hub depth 1, no data packet payload): the stand-in for a hub's deferred packet (`Mac::df_next`).
+    df: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -511,6 +515,8 @@ pub struct Mac {
     pub rx_hold: bool,
     /// Test knob (defined here): when the first device notification arrives, stop consuming received packets (no Rx buffer is released, no credit returned) for this many ticks.
     pub dn_hold: u64,
+    /// The next header packet sent for the first time carries DF = 1 (hub depth 1) and, if it is a data packet header, no payload (stand-in for a hub, README 7.12).
+    pub df_next: bool,
     hold_until: u64,
     dn_hold_used: bool,
     want_warm: bool,
@@ -626,6 +632,7 @@ impl Mac {
             n_dpp: 0,
             rx_hold: false,
             dn_hold: 0,
+            df_next: false,
             hold_until: 0,
             dn_hold_used: false,
             want_warm: false,
@@ -738,7 +745,7 @@ impl Mac {
         }
         let p = self.rx_q.front()?;
         if let Pkt::Dp(_) = p.pkt {
-            if p.dpp.is_none() {
+            if p.dpp.is_none() && !p.df {
                 return None;
             }
         }
@@ -1206,8 +1213,8 @@ impl Mac {
                     self.rx_hold = true;
                     self.hold_until = self.now + self.dn_hold;
                 }
-                self.rx_q.push_back(RxPkt { pkt, class: class as u8, dpp: None, dl: p.lcw.dl });
-                if is_dp {
+                self.rx_q.push_back(RxPkt { pkt, class: class as u8, dpp: None, dl: p.lcw.dl, df: p.lcw.df });
+                if is_dp && !p.lcw.df {
                     self.awaiting_dpp = Some((pkt, true));
                 } else if let Pkt::Lmp(_) | Pkt::Itp { .. } = pkt {
                     // consumed at once
@@ -2068,7 +2075,8 @@ impl Mac {
             if self.fault == Fault::SeqSkip(self.n_hp) {
                 seq = (seq + 1) & self.smask;
             }
-            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp, resent: false, sent_u0: false, class });
+            let df = std::mem::take(&mut self.df_next);
+            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp: if df { None } else { dpp }, resent: false, sent_u0: false, class, df });
             self.tx_seq = (seq + 1) & self.smask;
         }
         let i = self.next_tx_idx;
@@ -2086,7 +2094,7 @@ impl Mac {
         self.txbuf[i].sent_u0 = true;
         self.next_tx_idx += 1;
         let s = self.txbuf[i].clone();
-        let lcw = Lcw { seq: s.seq, hub: 0, dl: s.resent, df: false };
+        let lcw = Lcw { seq: s.seq, hub: u8::from(s.df), dl: s.resent, df: s.df };
         let mut b = if self.cfg.gen2 { hp_bytes_ssp(s.dw, lcw) } else { hp_bytes(s.dw, lcw) };
         if !s.resent {
             if self.fault == Fault::BadCrc16(self.n_hp) {
@@ -2097,7 +2105,7 @@ impl Mac {
                 b[15] ^= 0x80;
             }
         }
-        if s.dw[0] & 31 == TYPE_DP {
+        if s.dw[0] & 31 == TYPE_DP && !s.df {
             self.tx.dph(&b, (s.dw[1] >> 16) as u16);
         } else {
             self.tx.hp(&b);

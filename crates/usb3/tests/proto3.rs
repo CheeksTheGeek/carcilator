@@ -13,8 +13,15 @@ fn bench(gen2: bool) -> Bench {
 }
 
 pub fn check(b: &Bench, gen2: bool) -> Checker {
+    check_hub(b, gen2, false)
+}
+
+/// The checker is told whether the topology has a hub (the Deferred stand-in of `Mac::df_next`).
+pub fn check_hub(b: &Bench, gen2: bool, hub: bool) -> Checker {
     let mut cfg = if gen2 { CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() } } else { CheckCfg { tseq_sets: 40, ..Default::default() } };
     cfg.stream_eps = 1 << EP_STREAM;
+    cfg.stream_out_eps = 1 << EP_STREAM_OUT;
+    cfg.hub = hub;
     cfg.iso_eps = 1 << EP_ISO;
     cfg.iso_out_eps = 1 << EP_ISO_OUT;
     cfg.iso_mps = ISO_MPS as u16;
@@ -53,6 +60,71 @@ fn streams_gen1() {
 #[test]
 fn streams_gen2() {
     streams(true);
+}
+
+/// Bulk OUT streams (Device OUT Stream Protocol, 8.12.1.4.3): three streams with a burst end and a retry, then two with a rejected proposal (NoStream, HIMD) and a deferred Prime.
+fn streams_out(gen2: bool) {
+    for (n, reject, defer) in [(1u16, false, false), (3, false, false), (2, true, false), (2, true, true)] {
+        let mut b = bench(gen2);
+        b.host.job_timeout = if gen2 { us2(20_000) } else { us(20_000) };
+        b.host.enumerate_and_loopback(&[], 5, 1);
+        b.host.streams_out_program(n, reject, defer);
+        assert!(b.run_to_done(30_000_000), "n {n} reject {reject} defer {defer}: {:?} host {:?}", b.host.stats.failed, b.host.mac.st);
+        assert_eq!(b.host.stats.failed, None);
+        assert_eq!(b.host.stats.streams_out, n as u32, "every stream delivered once");
+        assert_eq!(b.host.stats.mismatches, 0);
+        if n == 3 {
+            assert_eq!(b.host.stats.so_retries, 1, "the device's injected payload error");
+            assert!(b.host.stats.so_bursts >= 1, "the burst ends before the last packet of a long stream");
+        }
+        assert_eq!(b.dev.so_deferred, u32::from(defer));
+        let c = check_hub(&b, gen2, defer);
+        for v in c.v.iter().take(10) {
+            eprintln!("{} {} t={}", v.rule.id(), v.msg, v.t);
+        }
+        assert!(c.v.is_empty(), "n {n} reject {reject} defer {defer}: {} violations", c.v.len());
+    }
+}
+
+#[test]
+fn streams_out_gen1() {
+    streams_out(false);
+}
+
+#[test]
+fn streams_out_gen2() {
+    streams_out(true);
+}
+
+#[test]
+fn a_deferred_header_without_a_hub_is_reported_by_s6_alone() {
+    let mut b = bench(false);
+    b.host.job_timeout = us(20_000);
+    b.host.enumerate_and_loopback(&[], 5, 1);
+    b.host.streams_out_program(1, false, true);
+    assert!(b.run_to_done(30_000_000), "{:?}", b.host.stats.failed);
+    let c = check_hub(&b, false, false);
+    let mut ids: Vec<&str> = c.v.iter().map(|v| v.rule.id()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids, vec!["U3-S6"]);
+}
+
+#[test]
+fn device_stream_out_defects_are_reported_by_their_own_rule() {
+    for (fault, want) in [(1u8, "U3-S4"), (2, "U3-S5")] {
+        let mut b = bench(false);
+        b.host.job_timeout = us(20_000);
+        b.dev.fault_so = fault;
+        b.host.enumerate_and_loopback(&[], 5, 1);
+        b.host.streams_out_program(3, false, false);
+        let _ = b.run_to_done(30_000_000);
+        let c = check_hub(&b, false, false);
+        let mut ids: Vec<&str> = c.v.iter().map(|v| v.rule.id()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids, vec![want], "fault {fault}");
+    }
 }
 
 fn iso(gen2: bool) {

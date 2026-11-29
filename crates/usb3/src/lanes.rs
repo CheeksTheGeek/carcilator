@@ -54,11 +54,18 @@ pub struct LaneTx {
     scr: Option<[LaneScr; 2]>,
     /// Lane ticks produced.
     pub ticks: u64,
+    /// Fault injection (the live fault runs): the `n`th SKP ordered set is sent one lane tick later on lane 1 than on lane 0 (rule `U3-W2`; both lanes still carry legal symbol streams, so no LFSR is disturbed), and the
+    /// lane 1 symbol of the `n`th all-idle lane tick has a bit flipped after scrambling, so the lane's LFSR stays in step but one idle symbol is not scrambled zero (rule `U3-W3`).
+    pub skp_lane1: Option<u32>,
+    pub idle_flip: Option<u32>,
+    skp_syms: u32,
+    idle_ticks: u32,
+    skew_os: u8,
 }
 
 impl LaneTx {
     pub fn new() -> LaneTx {
-        LaneTx { b: SymTx::default(), q: VecDeque::new(), scr: Some([LaneScr::new(0), LaneScr::new(1)]), ticks: 0 }
+        LaneTx { b: SymTx::default(), q: VecDeque::new(), scr: Some([LaneScr::new(0), LaneScr::new(1)]), ticks: 0, skp_lane1: None, idle_flip: None, skp_syms: 0, idle_ticks: 0, skew_os: 0 }
     }
     fn flush(&mut self, dup: bool) {
         for (s, sc) in self.b.drain_raw() {
@@ -104,6 +111,14 @@ impl LaneTx {
     pub fn is_empty(&self) -> bool {
         self.q.is_empty()
     }
+    /// Drop the queued symbols (the scramblers keep their state, as `SymTx::clear`).
+    pub fn clear(&mut self) {
+        self.q.clear();
+    }
+    /// `pop` when something is queued.
+    pub fn pop2(&mut self) -> Option<[Sym; 2]> {
+        if self.q.is_empty() { None } else { Some(self.pop()) }
+    }
     /// Symbols (striped or duplicated) still queued.
     pub fn len(&self) -> usize {
         self.q.len()
@@ -120,8 +135,29 @@ impl LaneTx {
         self.ticks += 1;
         let idle = (Sym::d(0), true);
         let scr = self.scr.as_mut().expect("lane scramblers");
+        if self.skew_os == 1 {
+            // second symbol of the faulted SKP ordered set: still taken from the queue, lane 1 sends its first one now
+            self.skew_os = 2;
+            self.q.pop_front();
+            self.skp_syms += 1;
+            return [Sym::k(SKP), Sym::k(SKP)];
+        }
+        if self.skew_os == 2 {
+            self.skew_os = 0;
+            let o0 = scr[0].step(0, false, true);
+            return [Sym::d(o0), Sym::k(SKP)];
+        }
         match self.q.pop_front() {
             Some((s, sc, true)) => {
+                if s.k && s.d == SKP {
+                    self.skp_syms += 1;
+                    // the faulted ordered set: lane 1 sends it one lane tick late (idle, SKP, SKP against SKP, SKP, idle on lane 0), three lane ticks instead of two
+                    if self.skp_lane1.is_some_and(|n| self.skp_syms == 2 * n - 1) {
+                        let o1 = scr[1].step(0, false, true);
+                        self.skew_os = 1;
+                        return [Sym::k(SKP), Sym::d(o1)];
+                    }
+                }
                 let o0 = scr[0].step(s.d, s.k, sc && !s.k);
                 let o1 = scr[1].step(s.d, s.k, sc && !s.k);
                 [Sym { d: o0, k: s.k }, Sym { d: o1, k: s.k }]
@@ -135,7 +171,13 @@ impl LaneTx {
                     _ => idle,
                 };
                 let o0 = scr[0].step(a.d, a.k, sa && !a.k);
-                let o1 = scr[1].step(b.d, b.k, sb && !b.k);
+                let mut o1 = scr[1].step(b.d, b.k, sb && !b.k);
+                if !a.k && a.d == 0 && sa && !b.k && b.d == 0 && sb {
+                    self.idle_ticks += 1;
+                    if self.idle_flip == Some(self.idle_ticks) {
+                        o1 ^= 0x20;
+                    }
+                }
                 [Sym { d: o0, k: a.k }, Sym { d: o1, k: b.k }]
             }
             None => {
@@ -172,11 +214,14 @@ pub struct LaneRx {
     pub lane_ev: Vec<LaneEv>,
     /// Symbols fed to the parser.
     pub merged: u64,
+    /// Divisor from the time base of `push` to the parser's: the parser sees `t / div + lane`, so a striped pair of one lane tick lands on two consecutive parser times when
+    /// `push` takes picoseconds and `div` is half a lane tick (the checker), and plain lane ticks keep their value (the MAC, `div` 1).
+    pub div: u64,
 }
 
 impl Default for LaneRx {
     fn default() -> Self {
-        LaneRx { fifo: [VecDeque::new(), VecDeque::new()], scr: [LaneScr::new(0), LaneScr::new(1)], aligned: false, in_os: false, rx: SymRx::default(), lane_ev: Vec::new(), merged: 0 }
+        LaneRx { fifo: [VecDeque::new(), VecDeque::new()], scr: [LaneScr::new(0), LaneScr::new(1)], aligned: false, in_os: false, rx: SymRx::default(), lane_ev: Vec::new(), merged: 0, div: 1 }
     }
 }
 
@@ -187,7 +232,8 @@ fn os_start(s: Sym) -> bool {
 impl LaneRx {
     /// Forget the alignment and the descramblers (link down, Recovery).
     pub fn reset(&mut self) {
-        *self = LaneRx::default();
+        let div = self.div;
+        *self = LaneRx { div, ..LaneRx::default() };
     }
     pub fn aligned(&self) -> bool {
         self.aligned
@@ -223,7 +269,7 @@ impl LaneRx {
                 self.in_os = self.rx.in_ordered_set();
             } else {
                 self.feed(a, da, ta, 0);
-                self.feed(b, db, tb, 1);
+                self.feed(b, db, ta, 1);
             }
             self.in_os = self.in_os && self.rx.in_ordered_set();
         }
@@ -231,7 +277,7 @@ impl LaneRx {
     fn feed(&mut self, s: Sym, dv: u8, t: u64, lane: usize) {
         self.merged += 1;
         let n = self.rx.out.len();
-        self.rx.push_descrambled(s, dv, t);
+        self.rx.push_descrambled(s, dv, t / self.div + lane as u64);
         if self.rx.out.iter().skip(n).any(|e| matches!(e.ev, RxEv::Err(RxErr::Data))) {
             self.lane_ev.push(LaneEv::BadData { lane });
         }
@@ -252,6 +298,19 @@ impl LaneRx {
         self.aligned = true;
         self.in_os = false;
         true
+    }
+}
+
+/// The rule a lane-layer finding is, with its message; `unit_ps` converts the finding's time units (the parser's ticks) to picoseconds.
+pub fn lane_violation(e: &LaneEv, unit_ps: u64) -> Option<(Rule, String)> {
+    match e {
+        LaneEv::Skew(d) if d.unsigned_abs() * unit_ps > MAX_SKEW_PS => {
+            Some((Rule::LaneSkew, format!("lane-to-lane skew {} ps (limit {MAX_SKEW_PS} ps at the receiver input)", d * unit_ps as i64)))
+        }
+        LaneEv::Skew(_) | LaneEv::Polarity { .. } => None,
+        LaneEv::OsMismatch { a, b } => Some((Rule::OsLanes, format!("ordered set symbol {a:?} on lane 0, {b:?} on lane 1"))),
+        LaneEv::Misaligned => Some((Rule::OsLanes, "an ordered set starts on one lane only".into())),
+        LaneEv::BadData { lane } => Some((Rule::LaneSeed, format!("lane {lane}: a data symbol that is not scrambled idle (seed {:04X}h)", SEED[*lane]))),
     }
 }
 
@@ -285,15 +344,8 @@ impl LaneCheck {
             let e = self.rx.lane_ev[self.seen].clone();
             self.seen += 1;
             let t = self.last_t;
-            match e {
-                LaneEv::Skew(d) if d.unsigned_abs() > MAX_SKEW_PS => {
-                    self.v.push(Violation { rule: Rule::LaneSkew, t, msg: format!("lane-to-lane skew {d} ps (limit {MAX_SKEW_PS} ps at the receiver input)") })
-                }
-                LaneEv::Skew(_) => {}
-                LaneEv::OsMismatch { a, b } => self.v.push(Violation { rule: Rule::OsLanes, t, msg: format!("ordered set symbol {a:?} on lane 0, {b:?} on lane 1") }),
-                LaneEv::Misaligned => self.v.push(Violation { rule: Rule::OsLanes, t, msg: "an ordered set starts on one lane only".into() }),
-                LaneEv::BadData { lane } => self.v.push(Violation { rule: Rule::LaneSeed, t, msg: format!("lane {lane}: a data symbol that is not scrambled idle (seed {:04X}h)", SEED[lane]) }),
-                LaneEv::Polarity { .. } => {}
+            if let Some((rule, msg)) = lane_violation(&e, 1) {
+                self.v.push(Violation { rule, t, msg });
             }
         }
     }

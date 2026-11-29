@@ -354,6 +354,8 @@ impl Phy {
                         self.lock = false;
                     }
                 }
+                // the single-lane PHY sees lane 0 of a dual-lane line only through `Phy2`
+                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth => {}
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;

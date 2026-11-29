@@ -75,10 +75,11 @@ impl LineDec {
                 self.free = true;
                 Item::Idle
             }
-            LineItem::Lfps => {
+            LineItem::Lfps | LineItem::Lfps1 | LineItem::LfpsBoth => {
                 self.free = true;
                 Item::Lfps
             }
+            LineItem::Code2(_) => Item::Idle,
             LineItem::Sym2(s) => {
                 self.free = true;
                 Item::Sym(s)

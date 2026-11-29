@@ -7,6 +7,7 @@
 use crate::code::*;
 use crate::comp::{self, Cp0, NPAT};
 use crate::hdr::*;
+use crate::lanes::LaneEv;
 use crate::mac::{G2_TICK_PS, Item, RxAny, TICK_PS, ms, us};
 use crate::neg::*;
 use crate::rules::Rule;
@@ -22,6 +23,11 @@ pub enum LineItem {
     Code(u16),
     /// Gen 2: one symbol of a 128b/132b block stream (`k` = symbol of a control block).
     Sym2(Sym),
+    /// Gen 1x2: the 10-bit code groups of lane 0 and lane 1 of one lane tick.
+    Code2([u16; 2]),
+    /// An LFPS burst on lane 1 only, and on both lanes (the Configuration Lane is lane 0, rule `U3-W4`).
+    Lfps1,
+    LfpsBoth,
 }
 
 /// 8b/10b encoder with running disparity: turns the MAC-domain items into line items.
@@ -29,19 +35,31 @@ pub enum LineItem {
 pub struct Encoder {
     rd: Rd,
     gen2: bool,
+    /// Gen 1x2: the running disparity of each lane.
+    rd2: [Rd; 2],
 }
 
 impl Encoder {
     /// An encoder for a Gen 2 line (no 8b/10b: symbols pass through as block-stream symbols).
     pub fn new_gen2() -> Encoder {
-        Encoder { rd: Rd::Minus, gen2: true }
+        Encoder { rd: Rd::Minus, gen2: true, rd2: [Rd::Minus; 2] }
     }
 
     pub fn enc(&mut self, it: Item) -> LineItem {
         match it {
             Item::Idle => LineItem::Idle,
             Item::Lfps => LineItem::Lfps,
+            Item::Lfps2 => LineItem::LfpsBoth,
             Item::Sym(s) if self.gen2 => LineItem::Sym2(s),
+            Item::Sym2(a, b) => {
+                let mut g = [0u16; 2];
+                for (l, s) in [a, b].into_iter().enumerate() {
+                    let (c, rd) = encode(s.d, s.k, self.rd2[l]).unwrap_or((0, self.rd2[l]));
+                    self.rd2[l] = rd;
+                    g[l] = c;
+                }
+                LineItem::Code2(g)
+            }
             Item::Sym(s) => {
                 let (g, rd) = encode(s.d, s.k, self.rd).unwrap_or((0, self.rd));
                 self.rd = rd;
@@ -84,6 +102,9 @@ pub struct CheckCfg {
     pub iso_out_eps: u16,
     pub iso_eps: u16,
     pub iso_mps: u16,
+    /// Gen 1x2 line (two lanes, 8b/10b): the checker's tick is half a lane tick (1000 ps, one tick per striped symbol), the lane layer destripes, de-skews and descrambles per lane and
+    /// reports the lane rules `U3-W1..W4`; `skp_limit` counts lane ticks (= symbols per lane).
+    pub x2: bool,
     /// tPollingLFPSTimeout (Table 7-12) in ticks of this configuration's rate; rule `U3-T5` allows 1.5 times (the timer's tolerance is 0..+50 %). Scaled runs lower it.
     pub poll_timeout: u64,
     /// The partner of the upstream port is a compliance tester (no host MAC): after the upstream port's Polling.LFPS timeout its symbols are Gen 1 compliance patterns and the downstream
@@ -97,11 +118,17 @@ impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
     }
 }
 
 impl CheckCfg {
+    /// A Gen 1x2 line: the Gen 1 limits with the SKP interval counted per lane (2 x 354 symbols plus half a maximum data packet, 1258 lane ticks, defined here; the
+    /// specification states only the transmitter algorithm Y / 354 per lane, README 8).
+    pub fn gen1x2() -> CheckCfg {
+        CheckCfg { x2: true, skp_limit: 1258, ..CheckCfg::default() }
+    }
+
     /// A checker that infers Gen 1 vs Gen 2 from the SCD / LBPM it observes. `gen1` and `gen2` carry the run's scaled limits of each rate.
     pub fn auto(gen1: CheckCfg, gen2: CheckCfg) -> CheckCfg {
         CheckCfg { gen2: false, auto: true, alt: Some(Box::new(CheckCfg { gen2: true, auto: true, alt: None, ..gen2 })), ..gen1 }
@@ -110,7 +137,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
     }
 }
 
@@ -162,6 +189,9 @@ struct Req {
 struct Dir {
     rd: Rd,
     rd_free: bool,
+    /// Gen 1x2: running disparity of each lane and whether the next code group of the lane may use either (after electrical idle).
+    rd2: [Rd; 2],
+    rd2_free: [bool; 2],
     rx: RxAny,
     phase: Ph,
     prev_code: bool,
@@ -218,11 +248,15 @@ struct Dir {
 }
 
 impl Dir {
-    fn new(gen2: bool) -> Dir {
+    fn new(gen2: bool, x2: bool) -> Dir {
+        let mut rx = RxAny::with_lanes(gen2, x2);
+        rx.lr.div = 1;
         Dir {
             rd: Rd::Minus,
+            rd2: [Rd::Minus; 2],
             rd_free: true,
-            rx: RxAny::new(gen2),
+            rd2_free: [true; 2],
+            rx,
             phase: Ph::Quiet,
             prev_code: false,
             lfps_start: None,
@@ -370,8 +404,8 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
-        let g = cfg.gen2;
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
+        let (g, x2) = (cfg.gen2, cfg.x2);
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -387,7 +421,13 @@ impl Checker {
     }
 
     fn tick_ps(&self) -> u64 {
-        if self.cfg.gen2 { G2_TICK_PS } else { TICK_PS }
+        if self.cfg.gen2 {
+            G2_TICK_PS
+        } else if self.cfg.x2 {
+            TICK_PS / 2
+        } else {
+            TICK_PS
+        }
     }
 
     /// A time given in Gen 1 symbol times (2000 ps), converted to this line's ticks.
@@ -417,7 +457,7 @@ impl Checker {
 
     /// Feed one tick of direction `dir`.
     pub fn feed(&mut self, dir: usize, t: u64, it: LineItem) {
-        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_)) {
+        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_)) {
             let t_ps = t * self.tick_ps();
             return self.feed_ps(dir, t_ps, it);
         }
@@ -425,7 +465,13 @@ impl Checker {
     }
 
     fn feed_inner(&mut self, dir: usize, t: u64, it: LineItem) {
-        if !matches!(it, LineItem::Code(_) | LineItem::Sym2(_)) {
+        let it = if it == LineItem::LfpsBoth {
+            self.flag(Rule::ConfigLane, t, format!("LFPS on lane 1 of the {} port: the Configuration Lane is lane 0", ["downstream", "upstream"][dir]));
+            LineItem::Lfps
+        } else {
+            it
+        };
+        if !matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_)) {
             self.neg[dir].sym_ps = None;
         }
         if t >= self.next_adv {
@@ -521,6 +567,66 @@ impl Checker {
                     self.on_ev(dir, e);
                 }
             }
+            LineItem::Code2(g) => {
+                self.symbols[dir] += 1;
+                self.poll_done[dir] = self.poll0[dir].take();
+                if self.d[dir].lfps_start.is_some() {
+                    self.end_burst(dir, t);
+                }
+                if let Some(t0) = self.silent_after {
+                    if t > t0 + 50 && self.ux.is_some() {
+                        self.flag(Rule::UxSilence, t, format!("symbol on the {} line after LPMA, before any LFPS exit", ["downstream", "upstream"][dir]));
+                        self.silent_after = None;
+                    }
+                }
+                self.d[dir].prev_code = true;
+                let mut syms = [Sym::d(0); 2];
+                for lane in 0..2 {
+                    let (mut dec, mut rd) = decode(g[lane], self.d[dir].rd2[lane]);
+                    if self.d[dir].rd2_free[lane] {
+                        if !matches!(dec, Dec::Ok { .. }) {
+                            let other = if self.d[dir].rd2[lane] == Rd::Minus { Rd::Plus } else { Rd::Minus };
+                            let (d2, r2) = decode(g[lane], other);
+                            if matches!(d2, Dec::Ok { .. }) {
+                                dec = d2;
+                                rd = r2;
+                            }
+                        }
+                        self.d[dir].rd2_free[lane] = false;
+                    }
+                    self.d[dir].rd2[lane] = rd;
+                    syms[lane] = match dec {
+                        Dec::Ok { d, k } => Sym { d, k },
+                        Dec::Disp { d, k } => {
+                            self.flag(Rule::DecodeError, t, format!("lane {lane}: running disparity error on code group {:010b}", g[lane]));
+                            Sym { d, k }
+                        }
+                        Dec::Invalid => {
+                            self.flag(Rule::DecodeError, t, format!("lane {lane}: invalid code group {:010b}", g[lane]));
+                            Sym { d: SUB, k: true }
+                        }
+                    };
+                }
+                if self.d[dir].phase == Ph::Quiet {
+                    self.d[dir].phase = Ph::Train;
+                }
+                if self.d[dir].phase != Ph::Tseq && !(syms[0].k && syms[0].d == SKP) {
+                    self.d[dir].y += 1;
+                    if self.d[dir].y > self.cfg.skp_limit && !self.d[dir].y_flagged {
+                        self.d[dir].y_flagged = true;
+                        self.flag(Rule::SkpInterval, t, format!("{} lane ticks without a SKP ordered set", self.d[dir].y));
+                    }
+                }
+                self.d[dir].rx.push2(syms[0], syms[1], t);
+                while let Some(e) = self.d[dir].rx.pop_ev() {
+                    self.on_ev(dir, e);
+                }
+                self.lane_events(dir, t);
+            }
+            LineItem::LfpsBoth => unreachable!("mapped to Lfps above"),
+            LineItem::Lfps1 => {
+                self.flag(Rule::ConfigLane, t, format!("LFPS on lane 1 of the {} port: the Configuration Lane is lane 0", ["downstream", "upstream"][dir]));
+            }
             LineItem::Lfps => {
                 if was_code {
                     self.leave_active(dir, t);
@@ -542,6 +648,16 @@ impl Checker {
                 }
                 self.d[dir].prev_code = false;
                 self.d[dir].rx.reset();
+            }
+        }
+    }
+
+    /// The lane layer's findings of direction `dir` as rules (`U3-W1..W3`; the parser's own "not idle" report is replaced by `U3-W3`, which names the lane).
+    fn lane_events(&mut self, dir: usize, t: u64) {
+        let evs: Vec<LaneEv> = std::mem::take(&mut self.d[dir].rx.lr.lane_ev);
+        for e in evs {
+            if let Some((r, m)) = crate::lanes::lane_violation(&e, self.tick_ps()) {
+                self.flag(r, t, format!("{} port: {m}", ["downstream", "upstream"][dir]));
             }
         }
     }
@@ -1187,6 +1303,7 @@ impl Checker {
             RxEv::Err(er) => match er {
                 RxErr::Framing => self.flag(Rule::FramingSet, t0, "malformed framing ordered set".into()),
                 RxErr::PacketK => self.flag(Rule::HeaderLength, t0, "K symbol inside a packet body".into()),
+                RxErr::Data if self.cfg.x2 => {} // reported with its lane as U3-W3 by the lane layer
                 RxErr::Data => {
                     self.flag(Rule::IdleScramble, t0, "data symbol that is not scrambled idle outside a packet".into());
                 }
@@ -2177,7 +2294,7 @@ impl Checker {
 
     /// Feed one item of direction `dir` observed at `t_ps` picoseconds (the checker's time base is the picosecond; its working unit is the tick of the line rate it currently believes in).
     pub fn feed_ps(&mut self, dir: usize, t_ps: u64, it: LineItem) {
-        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_)) {
+        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_)) {
             self.pre_symbol(t_ps);
             self.neg[dir].lbpm = false;
             self.neg[dir].prev_start = None;
@@ -2208,7 +2325,7 @@ impl Checker {
         next.alt = Some(Box::new(std::mem::take(&mut self.cfg)));
         self.cfg = *next;
         self.cfg.gen2 = gen2;
-        self.d = [Dir::new(gen2), Dir::new(gen2)];
+        self.d = [Dir::new(gen2, self.cfg.x2), Dir::new(gen2, self.cfg.x2)];
         self.ux = None;
         self.silent_after = None;
         self.lpma_t = None;
@@ -2248,7 +2365,7 @@ impl Checker {
         ev.sort_by_key(|e| e.0);
         let mut enc = [Encoder::default(), Encoder::default()];
         for (t, dir, it) in ev {
-            if matches!(it, Some(Item::Sym(_))) {
+            if matches!(it, Some(Item::Sym(_) | Item::Sym2(..))) {
                 self.pre_symbol(t);
             }
             let e = &mut enc[dir];

@@ -28,6 +28,11 @@ AceManager x N  (cache, AR/AW/W/R/B, AC/CR/CD, RACK/WACK)      ace_lite_dma (RTL
   returns it through ReadOnce / ReadShared / ReadUnique and snoop data (CD), the caching managers keep it with their lines and write it back, and the golden
   line carries a mask too, so a line is only right when value and mask match everywhere it is compared. The RTL DMA reads back with `!==`. The monitor counts the
   beats with unknown bits per channel (`x_beats(w,r,cd)` on the CLEAN line, all three must be non-zero in `run_coh.sh`).
+* Exclusive accesses (`+ACE_EXCL=n`, `ARLOCK` / `AWLOCK` are pins now): the caching managers run Exclusive sequences on n percent of their operations: an Exclusive Load (ReadClean / ReadShared with
+  `ARLOCK`) of a line they do not hold sets the Manager exclusive monitor on EXOKAY; the Exclusive Store is local when the line is Unique and the monitor set, else a CleanUnique with `ARLOCK`
+  that passes (EXOKAY, others invalidated) or fails (OKAY, nothing propagated: the sequence restarts); the monitor is reset by a snoop to Invalid, an eviction, or an OKAY. The interconnect
+  keeps the minimum PoS exclusive monitor of H D9.3.1 (registered per port at receipt of an Exclusive Load / Store; a pass resets every other registration). Rules EXC-1, EXC-2 (the checker
+  keeps the same monitor from the bus); faults 6 (no registration), 7 (EXOKAY without ARLOCK). CLEAN line: `excl=pass/fail`.
 * Faults (`+AMBA_FAULT=n`, armed at cycle 2000): 1 stale data (interconnect answers from memory over dirty snoop data) caught by the data
   scoreboard, 2 illegal state (manager installs UniqueClean after a shared ReadShared) ST-6, 3 missing snoop single-writer scoreboard / ST-10,
   4 missing RACK ACK-4 at the end-of-run check, 5 lost unknown bits (the interconnect hands a line with unknown bits back as known: the `X-MASK MISMATCH`

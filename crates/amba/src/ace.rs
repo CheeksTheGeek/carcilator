@@ -34,6 +34,8 @@ pub enum Rule {
     RespBurstConst,
     NoDataSingleBeat,
     ExokayKind,
+    ExokayNeedsLock,
+    PosMonitor,
     RackTiming,
     WackTiming,
     AckUnexpected,
@@ -86,6 +88,8 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::RespBurstConst, "RSP-2", "H D3.2.1; E C3.2.1"),
     (Rule::NoDataSingleBeat, "RSP-3", "H D3.2.1; E C3.2.1"),
     (Rule::ExokayKind, "RSP-4", "H D3.2.1, D3.4; E C3.2, C3.4"),
+    (Rule::ExokayNeedsLock, "EXC-1", "H A7.2.3, D9.2.1, D9.3; E C9.3"),
+    (Rule::PosMonitor, "EXC-2", "H D9.3.1, D9.3.4; E C9.3.1"),
     (Rule::RackTiming, "ACK-1", "H D3.3 Table D3-16; E C3.3"),
     (Rule::WackTiming, "ACK-2", "H D3.5 Table D3-17; E C3.5"),
     (Rule::AckUnexpected, "ACK-3", "H D3.3, D3.5, D6.2.1; E C6.2.1"),
@@ -721,6 +725,9 @@ pub fn write_ends(kind: Kind, from: St, sf: bool, shareable: bool) -> Set {
 
 #[derive(Clone, Debug)]
 struct Txn {
+    /// `AxLOCK`, and for an Exclusive CleanUnique whether the PoS exclusive monitor makes it pass.
+    lock: bool,
+    xexpect: Option<bool>,
     id: u32,
     kind: Kind,
     line: u64,
@@ -768,6 +775,8 @@ pub struct Checker {
     possible: HashMap<(usize, u64), Set>,
     reported: HashMap<(usize, u64), St>,
     seq: u64,
+    /// The minimum PoS exclusive monitor (H D9.3.1): per Manager, a registered Exclusive sequence.
+    pos_reg: Vec<bool>,
     pub violations: Vec<Violation>,
     /// Number of events accepted per kind (for coverage assertions).
     pub counts: HashMap<&'static str, u64>,
@@ -776,7 +785,7 @@ pub struct Checker {
 impl Checker {
     pub fn new(cfg: AceCfg) -> Self {
         let n = cfg.classes.len();
-        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: HashMap::new(), reported: HashMap::new(), seq: 0, violations: Vec::new(), counts: HashMap::new() }
+        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: HashMap::new(), reported: HashMap::new(), seq: 0, pos_reg: vec![false; n], violations: Vec::new(), counts: HashMap::new() }
     }
     pub fn cfg(&self) -> &AceCfg {
         &self.cfg
@@ -988,7 +997,26 @@ impl Checker {
             _ => {}
         }
 
-        let txn = Txn { id: r.id, kind, line, shareable: r.domain == 1 || r.domain == 2, first_resp: None, started: false, done: false };
+        let mut txn = Txn { lock: r.lock, xexpect: None, id: r.id, kind, line, shareable: r.domain == 1 || r.domain == 2, first_resp: None, started: false, done: false };
+        // the PoS exclusive monitor (H D9.3.1): an Exclusive Load registers the Manager, an Exclusive Store passes iff it is registered and then resets every
+        // other Manager's registration; a failed attempt is registered
+        if !r.write && r.lock && self.cfg.classes[mgr] == Class::Ace {
+            match kind {
+                Kind::ReadClean | Kind::ReadShared => self.pos_reg[mgr] = true,
+                Kind::CleanUnique => {
+                    let pass = self.pos_reg[mgr];
+                    txn.xexpect = Some(pass);
+                    if pass {
+                        for (o, reg) in self.pos_reg.iter_mut().enumerate() {
+                            *reg = o == mgr;
+                        }
+                    } else {
+                        self.pos_reg[mgr] = true;
+                    }
+                }
+                _ => {}
+            }
+        }
         if r.write {
             self.m[mgr].wr.push(txn);
         } else {
@@ -1025,9 +1053,9 @@ impl Checker {
     fn on_r(&mut self, mgr: usize, id: u32, last: bool, resp: u8) {
         let class = self.cfg.classes[mgr];
         let Some(pos) = self.m[mgr].rd.iter().position(|t| t.id == id && !t.done) else { return };
-        let (kind, line, started, first) = {
+        let (kind, line, started, first, lock, xexpect) = {
             let t = &self.m[mgr].rd[pos];
-            (t.kind, t.line, t.started, t.first_resp)
+            (t.kind, t.line, t.started, t.first_resp, t.lock, t.xexpect)
         };
         let is_shared = resp & 8 != 0;
         let pass_dirty = resp & 4 != 0;
@@ -1041,6 +1069,14 @@ impl Checker {
             }
             if resp & 3 == 1 && !matches!(kind, Kind::ReadNoSnoop | Kind::ReadClean | Kind::ReadShared | Kind::CleanUnique) {
                 self.viol(Rule::ExokayKind, Some(mgr), format!("EXOKAY for {kind:?}"));
+            }
+            if resp & 3 == 1 && !lock {
+                self.viol(Rule::ExokayNeedsLock, Some(mgr), format!("EXOKAY for {kind:?} with ARLOCK deasserted"));
+            }
+            if let Some(pass) = xexpect
+                && (resp & 3 == 1) != pass
+            {
+                self.viol(Rule::PosMonitor, Some(mgr), format!("Exclusive CleanUnique of line {line:#x}: the PoS exclusive monitor says {} but the response is {}", if pass { "pass" } else { "fail" }, if resp & 3 == 1 { "EXOKAY" } else { "OKAY" }));
             }
             self.m[mgr].rd[pos].first_resp = Some(resp);
         } else if let Some(f) = first
@@ -1086,13 +1122,16 @@ impl Checker {
     fn on_b(&mut self, mgr: usize, id: u32, resp: u8) {
         let class = self.cfg.classes[mgr];
         let Some(pos) = self.m[mgr].wr.iter().position(|t| t.id == id && !t.done) else { return };
-        let (kind, line, shareable) = {
+        let (kind, line, shareable, lock) = {
             let t = &self.m[mgr].wr[pos];
-            (t.kind, t.line, t.shareable)
+            (t.kind, t.line, t.shareable, t.lock)
         };
         self.start_response(mgr, kind, line, true);
         if resp & 3 == 1 && kind != Kind::WriteNoSnoop {
             self.viol(Rule::ExokayKind, Some(mgr), format!("EXOKAY for {kind:?}"));
+        }
+        if resp & 3 == 1 && !lock {
+            self.viol(Rule::ExokayNeedsLock, Some(mgr), format!("EXOKAY for {kind:?} with AWLOCK deasserted"));
         }
         if class == Class::Ace {
             self.finish_response(mgr, true);

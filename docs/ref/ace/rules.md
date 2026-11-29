@@ -29,6 +29,8 @@ simulation-only defects.
 | RSP-2 | RespBurstConst | ACE | bus | H D3.2.1; E C3.2.1 | `RRESP[3:2]` is the same in every transfer of a burst |
 | RSP-3 | NoDataSingleBeat | all | bus | H D3.2.1; E C3.2.1 | CleanUnique, MakeUnique, CleanShared, CleanInvalid, MakeInvalid, barrier and DVM complete in one R transfer with `RLAST` |
 | RSP-4 | ExokayKind | all | bus | H D3.2.1, D3.4; E C3.2, C3.4 | `EXOKAY` is returned only for ReadNoSnoop, ReadClean, ReadShared, CleanUnique reads and WriteNoSnoop writes |
+| EXC-1 | ExokayNeedsLock | ACE | bus | H A7.2.3, D9.2.1, D9.3; E C9.3 | an `EXOKAY` response (`RRESP[1:0]` / `BRESP`) is only given to a transaction with `ARLOCK` / `AWLOCK` asserted |
+| EXC-2 | PosMonitor | ACE | bus | H D9.3.1, D9.3.4; E C9.3.1 | the Exclusive CleanUnique (`ARLOCK`) of a Manager passes (EXOKAY) iff its Exclusive sequence is registered at the minimum PoS exclusive monitor and no other Manager's Exclusive Store passed since; an Exclusive Load (ReadClean / ReadShared with `ARLOCK`) registers the Manager, a failed attempt registers it too, a pass resets every other registration |
 | ACK-1 | RackTiming | ACE | bus | H D3.3 Table D3-16; E C3.3 | `RACK` is not asserted before the cycle after the handshake of the last read data transfer |
 | ACK-2 | WackTiming | ACE | bus | H D3.5 Table D3-17; E C3.5 | `WACK` is not asserted before the cycle after the write response handshake |
 | ACK-3 | AckUnexpected | ACE | bus | H D3.3, D3.5, D6.2.1; E C6.2.1 | `RACK` / `WACK` with no completed read / write awaiting acknowledge |
@@ -71,7 +73,7 @@ simulation-only defects.
 | NC-2 | a manager with a snoop in progress must not wait for its own WriteUnique / WriteLineUnique | H D5.2.5; E C5.2.5 | a liveness property of the manager; seen as a timeout, not as a pin rule |
 | NC-3 | a store after CleanUnique completes atomically with the response | H D4.6.1 | internal action of the manager |
 | NC-4 | DVM message formats, Sync / Complete pairing, DVMv7 / DVMv8 conversion | H D13; E C12 | gap: only the DVM encodings of REQ-1 are checked, no DVM message payload model |
-| NC-5 | exclusive access monitoring and `EXOKAY` pairing for CleanUnique / ReadClean / ReadShared | H D9 | gap: the AXI exclusive checker covers WriteNoSnoop / ReadNoSnoop; the coherent exclusive pairing is not modelled |
+| NC-5 | the Manager exclusive monitor, the address-comparing PoS monitors, a PoS monitor that delays registration until outstanding Exclusive Stores are acknowledged, exclusive WriteNoSnoop / ReadNoSnoop (the AXI exclusive checker) | H D9.2, D9.3.2 | EXC-2 encodes the minimum PoS monitor of D9.3.1 (registration at receipt): an interconnect that holds registrations back may fail a store the rule expects to pass; the Manager monitor lives in the Manager, its effect is visible as which stores are issued |
 | NC-6 | external snoop filter allocation / eviction notification (Evict is mandatory for clean drops) | H D10 | the filter lives in the interconnect; with `snoop_filter` set, ST-6 / ST-8 enforce that clean lines are not dropped silently |
 | NC-7 | after a barrier, later transactions are not issued before both barrier responses | H D8.4.1 | needs the manager's program order; BAR-1..3 check the pair mechanics |
 | NC-8 | the snoop actually used is one of the permitted alternatives of the initiating transaction (Table D6-1) | H D6.3 | needs the initiator-snoop association inside the interconnect |

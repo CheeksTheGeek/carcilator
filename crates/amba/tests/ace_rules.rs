@@ -275,6 +275,37 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         t.rd(0, Kind::ReadUnique, A, 1, if m { 1 } else { 0 });
         t.done()
     }));
+    // Exclusive accesses (H D9): EXOKAY needs ARLOCK; the PoS exclusive monitor passes an Exclusive Store of a registered Manager
+    v.push((ExokayNeedsLock, |m| {
+        let mut t = Tb::new();
+        let mut r = areq(0, Kind::ReadShared, A, 1);
+        r.lock = !m;
+        t.req(r);
+        for b in 0..4 {
+            t.ev(Ev::R { mgr: 0, id: 1, last: b == 3, resp: 1 });
+        }
+        t.ev(Ev::Rack { mgr: 0 });
+        t.done()
+    }));
+    v.push((PosMonitor, |m| {
+        let mut t = Tb::new();
+        let lock = |mut r: AReq| {
+            r.lock = true;
+            r
+        };
+        if !m {
+            // the Exclusive Load registers Manager 0
+            t.req(lock(areq(0, Kind::ReadClean, A, 1)));
+            for b in 0..4 {
+                t.ev(Ev::R { mgr: 0, id: 1, last: b == 3, resp: 1 | 8 });
+            }
+            t.ev(Ev::Rack { mgr: 0 });
+        }
+        t.req(lock(areq(0, Kind::CleanUnique, A, 2)));
+        t.ev(Ev::R { mgr: 0, id: 2, last: true, resp: 1 });
+        t.ev(Ev::Rack { mgr: 0 });
+        t.done()
+    }));
     v.push((RackTiming, |m| {
         let mut t = Tb::new();
         t.rd_open(0, Kind::ReadShared, A, 1, 0);

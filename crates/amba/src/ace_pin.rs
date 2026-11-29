@@ -82,6 +82,7 @@ pub struct AceM {
     pub awsnoop: u8,
     pub awbar: u8,
     pub awunique: bool,
+    pub awlock: bool,
     pub wvalid: bool,
     pub wdata: [u8; DB],
     /// Per-bit unknown mask of `wdata` (and `cddata` below).
@@ -99,6 +100,7 @@ pub struct AceM {
     pub ardomain: u8,
     pub arsnoop: u8,
     pub arbar: u8,
+    pub arlock: bool,
     pub rready: bool,
     pub rack: bool,
     pub wack: bool,
@@ -144,6 +146,10 @@ pub enum PinFault {
     MissingSnoop,
     /// A manager never sends `RACK` for one read.
     MissingRack,
+    /// The interconnect never registers an Exclusive Load at its PoS exclusive monitor (and so fails the Exclusive Store that follows).
+    ExclNoSet,
+    /// The interconnect answers a ReadShared without `ARLOCK` with EXOKAY.
+    ExclOkayNoLock,
     /// The interconnect returns a line with unknown bits as known (the unknown mask is dropped once).
     XLost,
 }
@@ -166,6 +172,8 @@ pub struct World {
     pub errors: Vec<String>,
     pub done: Vec<bool>,
     pub ops: Vec<u64>,
+    /// Exclusive Stores that passed / failed.
+    pub excl: [u64; 2],
     touched: Vec<usize>,
 }
 
@@ -185,6 +193,7 @@ impl World {
             errors: Vec::new(),
             done: vec![false; n_ports],
             ops: vec![0; n_ports],
+            excl: [0; 2],
             touched: Vec::new(),
         }))
     }
@@ -252,6 +261,8 @@ pub struct PinMgrCfg {
     pub n_ops: u64,
     pub fault: Option<PinFault>,
     pub fault_at: u64,
+    /// Percent of the operations that are steps of an exclusive sequence (H D9.2).
+    pub excl_pct: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,6 +290,9 @@ struct Op {
     start: St,
     unique: bool,
     acked: bool,
+    /// ARLOCK of an Exclusive Load / Store, and whether the response was EXOKAY.
+    lock: bool,
+    exok: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,13 +331,16 @@ pub struct AceMgr {
     pub ops_done: u64,
     token: u64,
     pub stats: [u64; 4],
+    /// The Manager exclusive monitor: the line of the Exclusive sequence in progress; the next request is an Exclusive one.
+    lmon: Option<usize>,
+    pending_lock: bool,
 }
 
 impl AceMgr {
     pub fn new(cfg: PinMgrCfg, w: Shared) -> Self {
         let rng = Rng::new(cfg.seed);
         let token = 0x2000_0000 + ((cfg.idx as u64) << 40);
-        AceMgr { cfg, w, rng, cyc: 0, sig: AceM::default(), op: None, snp: None, retry: None, next_id: 0, armed: false, ops_done: 0, token, stats: [0; 4] }
+        AceMgr { cfg, w, rng, cyc: 0, sig: AceM::default(), op: None, snp: None, retry: None, next_id: 0, armed: false, ops_done: 0, token, stats: [0; 4], lmon: None, pending_lock: false }
     }
 
     pub fn done(&self) -> bool {
@@ -390,6 +407,7 @@ impl AceMgr {
                     m.ardomain = 2;
                     m.arsnoop = sn;
                     m.arbar = u8::from(bar0);
+                    m.arlock = op.lock;
                 }
                 (Ph::Addr, true) => {
                     m.awvalid = true;
@@ -466,6 +484,7 @@ impl AceMgr {
                     }
                     op.beat += 1;
                     if s.rlast || op.beat >= n {
+                        op.exok = s.rresp & 3 == 1;
                         op.is = s.rresp & 8 != 0;
                         op.pd = s.rresp & 4 != 0;
                         self.install(&mut op);
@@ -559,10 +578,63 @@ impl AceMgr {
             Kind::WriteBack => start == St::UD && self.rng.pct(70),
             _ => false,
         };
-        self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_BYTES], buf_x: [0; LINE_BYTES], is: false, pd: false, wb_data, wb_x, start, unique, acked: false });
+        if self.lmon == Some(line) && (kind.is_write() || kind == Kind::Evict) {
+            self.lmon = None;
+        }
+        let lock = std::mem::take(&mut self.pending_lock);
+        self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_BYTES], buf_x: [0; LINE_BYTES], is: false, pd: false, wb_data, wb_x, start, unique, acked: false, lock, exok: false });
+    }
+
+    /// One step of an Exclusive sequence (H D9.2): an Exclusive Load (ReadClean / ReadShared with ARLOCK) of a line this manager does not hold, then the Exclusive Store:
+    /// locally when the line is Unique and the Manager exclusive monitor is set, with a CleanUnique with ARLOCK when it is Shared.
+    fn excl_step(&mut self) -> bool {
+        let m = self.cfg.idx;
+        let w = self.w.clone();
+        if let Some(line) = self.lmon {
+            let st = lock(&w).st[m][line];
+            let mask = if self.rng.pct(30) { 0xFF } else { self.rand_mask() };
+            let vals = self.tokens(mask);
+            match st {
+                St::UC | St::UD => {
+                    self.lmon = None;
+                    let mut g = lock(&w);
+                    self.apply_store(&mut g, line, mask, vals);
+                    g.excl[0] += 1;
+                    drop(g);
+                    self.ops_done += 1;
+                    lock(&self.w).ops[m] = self.ops_done;
+                    return true;
+                }
+                St::SC | St::SD => {
+                    self.pending_lock = true;
+                    self.start(Kind::CleanUnique, line, Some((mask, vals)));
+                    return true;
+                }
+                _ => {
+                    self.lmon = None;
+                    lock(&w).excl[1] += 1;
+                    return false;
+                }
+            }
+        }
+        let lines: Vec<usize> = {
+            let g = lock(&w);
+            (0..self.cfg.store_lines.min(self.cfg.n_lines)).filter(|&l| g.st[m][l] == St::I).collect()
+        };
+        if lines.is_empty() {
+            return false;
+        }
+        let line = lines[self.rng.below(lines.len() as u64) as usize];
+        self.pending_lock = true;
+        let kind = if self.rng.pct(50) { Kind::ReadClean } else { Kind::ReadShared };
+        self.start(kind, line, None);
+        true
     }
 
     fn issue(&mut self) {
+        if self.cfg.excl_pct > 0 && self.rng.pct(self.cfg.excl_pct) && self.excl_step() {
+            return;
+        }
         let n = self.cfg.n_lines;
         let line = self.rng.below(n as u64) as usize;
         let w = self.w.clone();
@@ -679,6 +751,10 @@ impl AceMgr {
                 }
                 g.data[m][line] = out;
                 g.xd[m][line] = out_x;
+                if op.lock {
+                    // an Exclusive Load: EXOKAY sets the Manager exclusive monitor
+                    self.lmon = op.exok.then_some(line);
+                }
                 g.st[m][line] = e;
                 self.report(&mut g, Ev::Trans { mgr: m, addr: a, from: cur, to: e, why: Why::Read { kind, is_shared: is, pass_dirty: pd } });
                 if let Some((mask, vals)) = op.store {
@@ -700,13 +776,27 @@ impl AceMgr {
                 self.report(&mut g, Ev::Trans { mgr: m, addr: a, from: cur, to: St::UD, why: Why::Read { kind, is_shared: false, pass_dirty: false } });
                 self.stats[1] += 1;
             }
+            CleanUnique if op.lock && !op.exok => {
+                // OKAY: the Exclusive Store transaction failed and was not propagated; the sequence restarts (H D9.2.3)
+                self.lmon = None;
+                g.excl[1] += 1;
+            }
             CleanUnique => {
                 let (mask, vals) = op.store.unwrap();
                 if cur.valid() {
                     let e = if cur.dirty() { St::UD } else { St::UC };
                     g.st[m][line] = e;
                     self.report(&mut g, Ev::Trans { mgr: m, addr: a, from: cur, to: e, why: Why::Read { kind, is_shared: false, pass_dirty: false } });
-                    self.apply_store(&mut g, line, mask, vals);
+                    if op.lock && self.lmon != Some(line) {
+                        // the monitor was reset while the transaction was in progress: the line is Unique but the Exclusive Store fails
+                        g.excl[1] += 1;
+                    } else {
+                        if op.lock {
+                            self.lmon = None;
+                            g.excl[0] += 1;
+                        }
+                        self.apply_store(&mut g, line, mask, vals);
+                    }
                 } else {
                     // the copy was invalidated while the request waited: stay Invalid and obtain it again (H Table D4-14)
                     let again = if mask == 0xFF { MakeUnique } else { ReadUnique };
@@ -795,6 +885,9 @@ impl AceMgr {
                     let mut g = lock(&w);
                     let from = g.st[m][line];
                     g.st[m][line] = to;
+                    if to == St::I && self.lmon == Some(line) {
+                        self.lmon = None;
+                    }
                     if from != to {
                         self.report(&mut g, Ev::Trans { mgr: m, addr: line_addr(line), from, to, why: Why::Snoop { kind, resp } });
                     }
@@ -1141,6 +1234,10 @@ struct Job {
     wgot: usize,
     cd_buf: [u8; LINE_BYTES],
     cd_xbuf: [u8; LINE_BYTES],
+    /// ARLOCK of the request; an Exclusive CleanUnique the PoS exclusive monitor fails; the response carries EXOKAY.
+    lock: bool,
+    xfail: bool,
+    exok: bool,
     cr_dt: bool,
     cr_pd: bool,
     locked: bool,
@@ -1158,6 +1255,8 @@ pub struct AceIc {
     mem: Vec<Line>,
     mem_x: Vec<Line>,
     sf: Vec<u32>,
+    /// The minimum PoS exclusive monitor (H D9.3.1): per port, a registered Exclusive sequence.
+    pos_reg: Vec<bool>,
     lock: Vec<Option<usize>>,
     queue: Vec<VecDeque<usize>>,
     jobs: BTreeMap<usize, Job>,
@@ -1183,6 +1282,7 @@ impl AceIc {
             mem: (0..cfg.n_lines).map(init_line).collect(),
             mem_x: vec![[0; WORDS]; cfg.n_lines],
             sf: vec![0; cfg.n_lines],
+            pos_reg: vec![false; n],
             lock: vec![None; cfg.n_lines],
             queue: vec![VecDeque::new(); cfg.n_lines],
             jobs: BTreeMap::new(),
@@ -1263,7 +1363,7 @@ impl AceIc {
         let jid = self.next_job;
         self.next_job += 1;
         let direct = matches!(kind, Kind::WriteClean | Kind::WriteBack | Kind::WriteEvict | Kind::Evict);
-        let job = Job {
+        let mut job = Job {
             port: p,
             kind,
             line,
@@ -1291,6 +1391,9 @@ impl AceIc {
             wgot: 0,
             cd_buf: [0; LINE_BYTES],
             cd_xbuf: [0; LINE_BYTES],
+            lock: !write && m.arlock,
+            xfail: false,
+            exok: false,
             cr_dt: false,
             cr_pd: false,
             locked: false,
@@ -1301,6 +1404,24 @@ impl AceIc {
             self.wr_job[p] = Some(jid);
         } else {
             self.rd_job[p] = Some(jid);
+        }
+        // the PoS exclusive monitor sees the transaction when it is received
+        if !write && m.arlock && self.cfg.classes[p] == Class::Ace {
+            match kind {
+                Kind::ReadClean | Kind::ReadShared => self.pos_reg[p] = self.cfg.fault != Some(PinFault::ExclNoSet),
+                Kind::CleanUnique => {
+                    let pass = self.pos_reg[p];
+                    if pass {
+                        for (o, reg) in self.pos_reg.iter_mut().enumerate() {
+                            *reg = o == p;
+                        }
+                    } else {
+                        self.pos_reg[p] = self.cfg.fault != Some(PinFault::ExclNoSet);
+                    }
+                    job.xfail = !pass;
+                }
+                _ => {}
+            }
         }
         if !direct {
             self.queue[line].push_back(jid);
@@ -1488,7 +1609,8 @@ impl AceIc {
         self.lock[line] = Some(id);
         self.queue[line].pop_front();
         let n = self.cfg.classes.len();
-        let mut targets: Vec<usize> = (0..n).filter(|&t| t != port && self.sf[line] & bit(t) != 0).collect();
+        let xfail = self.jobs[&id].xfail;
+        let mut targets: Vec<usize> = (0..n).filter(|&t| t != port && !xfail && self.sf[line] & bit(t) != 0).collect();
         for i in (1..targets.len()).rev() {
             let k = self.rng.below(i as u64 + 1) as usize;
             targets.swap(i, k);
@@ -1656,6 +1778,11 @@ impl AceIc {
         let n = if kind.single_beat() { 1 } else if kind.is_write() { 0 } else { BEATS };
         let d = self.rng.range(1, 3);
         let j = self.jobs.get_mut(&id).unwrap();
+        // EXOKAY: an Exclusive Load (the Manager's sequence is registered), a passing Exclusive Store; a ReadShared without ARLOCK with the fault
+        j.exok = (j.lock && matches!(kind, ReadClean | ReadShared | CleanUnique) && !j.xfail) || (!j.lock && kind == ReadShared && self.cfg.fault == Some(PinFault::ExclOkayNoLock) && self.armed && {
+            self.armed = false;
+            true
+        });
         j.out = out;
         j.out_x = out_x;
         j.is = is;
@@ -1674,7 +1801,7 @@ impl AceIc {
             let j = &self.jobs[&id];
             (j.line, j.port)
         };
-        if self.cfg.classes[port] == Class::Ace && matches!(kind, Kind::ReadClean | Kind::ReadNotSharedDirty | Kind::ReadShared | Kind::ReadUnique | Kind::CleanUnique | Kind::MakeUnique) {
+        if self.cfg.classes[port] == Class::Ace && !self.jobs[&id].xfail && matches!(kind, Kind::ReadClean | Kind::ReadNotSharedDirty | Kind::ReadShared | Kind::ReadUnique | Kind::CleanUnique | Kind::MakeUnique) {
             self.sf[line] |= bit(port);
         }
     }
@@ -1707,7 +1834,7 @@ impl AceIc {
                     s[p].rvalid = true;
                     s[p].rid = j.id;
                     s[p].rlast = beat + 1 == j.n_beats;
-                    s[p].rresp = if lite { 0 } else { u8::from(j.is) << 3 | u8::from(j.pd) << 2 };
+                    s[p].rresp = if lite { 0 } else { u8::from(j.is) << 3 | u8::from(j.pd) << 2 | u8::from(j.exok) };
                     if !j.kind.single_beat() {
                         let b = line_to_bytes(&j.out);
                         s[p].rdata.copy_from_slice(&b[beat * DB..(beat + 1) * DB]);
@@ -1809,10 +1936,10 @@ impl AceMon {
                 self.rtl_ops[p] += 1;
             }
             if m.awvalid && s.awready {
-                ev.push(Ev::Req(AReq { mgr: p, write: true, id: m.awid, addr: m.awaddr, len: m.awlen, size: m.awsize, burst: m.awburst, lock: false, cache: m.awcache, prot: 0, domain: m.awdomain, bar: m.awbar, snoop: m.awsnoop, unique: m.awunique }));
+                ev.push(Ev::Req(AReq { mgr: p, write: true, id: m.awid, addr: m.awaddr, len: m.awlen, size: m.awsize, burst: m.awburst, lock: m.awlock, cache: m.awcache, prot: 0, domain: m.awdomain, bar: m.awbar, snoop: m.awsnoop, unique: m.awunique }));
             }
             if m.arvalid && s.arready {
-                ev.push(Ev::Req(AReq { mgr: p, write: false, id: m.arid, addr: m.araddr, len: m.arlen, size: m.arsize, burst: m.arburst, lock: false, cache: m.arcache, prot: 0, domain: m.ardomain, bar: m.arbar, snoop: m.arsnoop, unique: false }));
+                ev.push(Ev::Req(AReq { mgr: p, write: false, id: m.arid, addr: m.araddr, len: m.arlen, size: m.arsize, burst: m.arburst, lock: m.arlock, cache: m.arcache, prot: 0, domain: m.ardomain, bar: m.arbar, snoop: m.arsnoop, unique: false }));
             }
             for e in ev {
                 self.n_events += 1;
@@ -1859,7 +1986,7 @@ impl AceBench {
         classes.extend(vec![Class::Lite; n_lite]);
         let mgr_fault = matches!(fault, Some(PinFault::IllegalState | PinFault::MissingRack));
         let mgrs = (0..n_cached)
-            .map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 + i as u64, issue_pct, n_ops, fault: if mgr_fault && i == 0 { fault } else { None }, fault_at: 2000 }, w.clone()))
+            .map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 + i as u64, issue_pct, n_ops, fault: if mgr_fault && i == 0 { fault } else { None }, fault_at: 2000, excl_pct: 0 }, w.clone()))
             .collect();
         let lites = (0..n_lite)
             .map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lines, own_stride: n_lite, own_off: i, seed: seed * 77 + i as u64, issue_pct, n_ops, xdata: false }, w.clone()))
@@ -1902,6 +2029,14 @@ impl AceBench {
     pub fn with_xdata(mut self) -> Self {
         for l in &mut self.lites {
             l.cfg.xdata = true;
+        }
+        self
+    }
+
+    /// Every caching manager runs Exclusive sequences (H D9) on `pct` percent of its operations.
+    pub fn with_excl(mut self, pct: u32) -> Self {
+        for m in &mut self.mgrs {
+            m.cfg.excl_pct = pct;
         }
         self
     }

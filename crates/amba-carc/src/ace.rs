@@ -19,7 +19,7 @@ use crate::pins::{param, rd, rd_bytes_x, wr, wr_bytes_x};
 /// The ACE signals: (name, driver 'm' manager / 's' interconnect, width in bits).
 pub const SIGS: &[(&str, char, u32)] = &[
     ("awvalid", 'm', 1), ("awready", 's', 1), ("awid", 'm', 8), ("awaddr", 'm', 32), ("awlen", 'm', 8), ("awsize", 'm', 3), ("awburst", 'm', 2),
-    ("awcache", 'm', 4), ("awdomain", 'm', 2), ("awsnoop", 'm', 3), ("awbar", 'm', 2), ("awunique", 'm', 1),
+    ("awcache", 'm', 4), ("awdomain", 'm', 2), ("awsnoop", 'm', 3), ("awbar", 'm', 2), ("awunique", 'm', 1), ("awlock", 'm', 1), ("arlock", 'm', 1),
     ("wvalid", 'm', 1), ("wready", 's', 1), ("wdata", 'm', 128), ("wstrb", 'm', 16), ("wlast", 'm', 1),
     ("bvalid", 's', 1), ("bready", 'm', 1), ("bid", 's', 8), ("bresp", 's', 2),
     ("arvalid", 'm', 1), ("arready", 's', 1), ("arid", 'm', 8), ("araddr", 'm', 32), ("arlen", 'm', 8), ("arsize", 'm', 3), ("arburst", 'm', 2),
@@ -80,7 +80,7 @@ impl Ports {
         let ((wdata, wxd), (cddata, cdxd)) = (self.bytes16(io, "wdata"), self.bytes16(io, "cddata"));
         AceM {
             awvalid: b("awvalid"), awid: u("awid") as u32, awaddr: u("awaddr"), awlen: u("awlen") as u8, awsize: u("awsize") as u8, awburst: u("awburst") as u8,
-            awcache: u("awcache") as u8, awdomain: u("awdomain") as u8, awsnoop: u("awsnoop") as u8, awbar: u("awbar") as u8, awunique: b("awunique"),
+            awcache: u("awcache") as u8, awdomain: u("awdomain") as u8, awsnoop: u("awsnoop") as u8, awbar: u("awbar") as u8, awunique: b("awunique"), awlock: b("awlock"), arlock: b("arlock"),
             wvalid: b("wvalid"), wdata, wxd, wstrb: u("wstrb") as u16, wlast: b("wlast"), bready: b("bready"),
             arvalid: b("arvalid"), arid: u("arid") as u32, araddr: u("araddr"), arlen: u("arlen") as u8, arsize: u("arsize") as u8, arburst: u("arburst") as u8,
             arcache: u("arcache") as u8, ardomain: u("ardomain") as u8, arsnoop: u("arsnoop") as u8, arbar: u("arbar") as u8, rready: b("rready"), rack: b("rack"), wack: b("wack"),
@@ -104,9 +104,9 @@ impl Ports {
     fn xscan(&self, io: &Io<'_>) -> (Vec<String>, Vec<&'static str>) {
         const READY: &[&str] = &["awready", "wready", "bready", "arready", "rready", "acready", "crready", "cdready", "rack", "wack"];
         const CH: &[(&str, &[&str])] = &[
-            ("awvalid", &["awid", "awaddr", "awlen", "awsize", "awburst", "awcache", "awdomain", "awsnoop", "awbar", "awunique"]),
+            ("awvalid", &["awid", "awaddr", "awlen", "awsize", "awburst", "awcache", "awdomain", "awsnoop", "awbar", "awunique", "awlock"]),
             ("wvalid", &["wstrb", "wlast"]),
-            ("arvalid", &["arid", "araddr", "arlen", "arsize", "arburst", "arcache", "ardomain", "arsnoop", "arbar"]),
+            ("arvalid", &["arid", "araddr", "arlen", "arsize", "arburst", "arcache", "ardomain", "arsnoop", "arbar", "arlock"]),
             ("bvalid", &["bid", "bresp"]),
             ("rvalid", &["rid", "rresp", "rlast"]),
             ("acvalid", &["acaddr", "acsnoop", "acprot"]),
@@ -149,6 +149,8 @@ impl Ports {
         w("awsnoop", m.awsnoop.into());
         w("awbar", m.awbar.into());
         w("awunique", m.awunique.into());
+        w("awlock", m.awlock.into());
+        w("arlock", m.arlock.into());
         w("wvalid", m.wvalid.into());
         w("wstrb", m.wstrb.into());
         w("wlast", m.wlast.into());
@@ -221,6 +223,8 @@ fn fault_of(code: i64) -> Option<PinFault> {
         3 => Some(PinFault::MissingSnoop),
         4 => Some(PinFault::MissingRack),
         5 => Some(PinFault::XLost),
+        6 => Some(PinFault::ExclNoSet),
+        7 => Some(PinFault::ExclOkayNoLock),
         _ => None,
     }
 }
@@ -256,6 +260,7 @@ impl Foreign for AceManager {
             n_ops: init.plusarg("AMBA_TXNS=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(param(init, "N_OPS", 2000) as u64),
             fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::IllegalState | PinFault::MissingRack) && param(init, "IDX", 0) == 0),
             fault_at: param(init, "FAULT_AT", 2000) as u64,
+            excl_pct: init.plusarg("ACE_EXCL=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(param(init, "EXCL_PCT", 0) as u32).min(100),
         };
         AceManager { p: Ports::resolve(init, "", Side::Mgr), m: AceMgr::new(cfg, world(init)), aresetn: port_in(init, "aresetn"), done: init.output_index("done") }
     }
@@ -336,7 +341,7 @@ impl Foreign for AceInterconnect {
     fn new(init: &Init<'_>) -> Self {
         let cl = classes(init);
         let ports = (0..cl.len()).map(|i| Ports::resolve(init, &format!("p{i}_"), Side::Ic)).collect();
-        let cfg = IcCfg { classes: cl, n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init), fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::StaleData | PinFault::MissingSnoop | PinFault::XLost)), fault_at: param(init, "FAULT_AT", 2000) as u64 };
+        let cfg = IcCfg { classes: cl, n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init), fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::StaleData | PinFault::MissingSnoop | PinFault::XLost | PinFault::ExclNoSet | PinFault::ExclOkayNoLock)), fault_at: param(init, "FAULT_AT", 2000) as u64 };
         AceInterconnect { ports, ic: AceIc::new(cfg, world(init)), aresetn: port_in(init, "aresetn") }
     }
 
@@ -531,7 +536,7 @@ impl Foreign for AceMonitor {
                 io.print(&format!("AMBA-ACE {}: UNCHECKED an RTL DMA compared no read-back line (rtl_checked per DMA {rtl_checked:?})\n", self.name));
             }
             if self.mon.ck.violations.is_empty() && g.errors.is_empty() && self.stuck.is_none() && !rtl_err && !unchecked {
-                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} x_beats(w,r,cd)={:?} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, self.mon.x_beats, {
+                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} x_beats(w,r,cd)={:?} excl={}/{} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, self.mon.x_beats, g.excl[0], g.excl[1], {
                     let mut c: Vec<_> = self.mon.ck.counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
                     c.sort();
                     c.join(",")

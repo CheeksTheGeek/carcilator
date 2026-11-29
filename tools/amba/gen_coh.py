@@ -7,7 +7,9 @@ crates/amba-carc/src/ace.rs (`SIGS`), so the shell and the foreign modules canno
 acesys    N_CACHED ACE caching manager models + N_LITE RTL ACE-Lite DMAs (rtl/amba_ref/ace_lite_dma.sv) -> interconnect model (snoop filter,
           memory) ; one monitor model (pin-to-event adapter, ACE checker, coherence scoreboard) on every port.
 acemodel  the same with the Rust ACE-Lite manager model instead of the RTL DMA.
---bug N:  1 stale data (interconnect), 2 illegal state (manager 0), 3 missing snoop (interconnect), 4 missing RACK (manager 0), 5 lost unknown bits (interconnect).
+--bug N:  1 stale data (interconnect), 2 illegal state (manager 0), 3 missing snoop (interconnect), 4 missing RACK (manager 0), 5 lost unknown bits (interconnect),
+          6 the PoS exclusive monitor never registers an Exclusive Load (EXC-2), 7 EXOKAY for a ReadShared without ARLOCK (EXC-1). The runs choose the fault with +AMBA_FAULT=n;
+          +ACE_EXCL=n makes the caching managers run Exclusive sequences on n percent of their operations.
 --xdata:  the ACE-Lite managers write data with unknown bits (they must read back unchanged through memory, caches and snoop data).
 """
 import os
@@ -39,7 +41,7 @@ def ace_gen(a, topo, G):
     if own < nl:
         raise SystemExit(f'gen_shell: --n-lines {nlines} - --store-lines {a.store_lines} owned lines for {nl} ACE-Lite managers')
     S = []
-    S.append(G.foreign('amba_ace_mgr', 'AceManager', {**common, 'IDX': 0, 'STORE_LINES': a.store_lines, 'N_OPS': a.n_ops, 'ISSUE_PCT': a.issue_pct, 'SEED': 1, 'FAULT': 0}, s_out, m_out + [('done', 1)]))
+    S.append(G.foreign('amba_ace_mgr', 'AceManager', {**common, 'IDX': 0, 'STORE_LINES': a.store_lines, 'N_OPS': a.n_ops, 'ISSUE_PCT': a.issue_pct, 'SEED': 1, 'FAULT': 0, 'EXCL_PCT': 0}, s_out, m_out + [('done', 1)]))
     S.append(G.foreign('amba_ace_lite', 'AceLiteManager', {**common, 'IDX': 0, 'OWN_LO': a.store_lines, 'OWN_STRIDE': nl, 'OWN_OFF': 0, 'N_OPS': a.n_ops, 'ISSUE_PCT': a.issue_pct, 'SEED': 1, 'XDATA': int(a.xdata)}, s_out, m_out + [('done', 1)]))
     ic_in = [(f'p{i}_{s}', w) for i in range(n) for s, w in m_out]
     ic_out = [(f'p{i}_{s}', w) for i in range(n) for s, w in s_out]
@@ -58,10 +60,10 @@ def ace_gen(a, topo, G):
     if not rtl:
         parts.append(f"  assign rtl_done = 1'b0;\n  assign rtl_err = 1'b0;\n  assign rtl_checked = {32 * nrtl}'d0;")
     bug = a.bug
-    ic_p = {'SEED': 5, 'FAULT': bug if bug in (1, 3, 5) else 0}
+    ic_p = {'SEED': 5, 'FAULT': bug if bug in (1, 3, 5, 6, 7) else 0}
     ic_p.update(G.kv(a, 'ic'))
     for i in range(nc):
-        mp = {'IDX': i, 'STORE_LINES': a.store_lines, 'N_OPS': a.n_ops, 'ISSUE_PCT': a.issue_pct, 'SEED': 11 + 7 * i, 'FAULT': bug if (bug in (2, 4) and i == 0) else 0}
+        mp = {'IDX': i, 'STORE_LINES': a.store_lines, 'N_OPS': a.n_ops, 'ISSUE_PCT': a.issue_pct, 'SEED': 11 + 7 * i, 'FAULT': bug if (bug in (2, 4) and i == 0) else 0, 'EXCL_PCT': 0}
         mp.update(G.kv(a, f'mgr{i}'))
         pre = f'p{i}_'
         parts.append(f'  amba_ace_mgr {G.inst_params(mp)} u_mgr{i} (.aclk(aclk), .aresetn(aresetn),\n' + ',\n'.join(f'    .{s}({pre}{s})' for s, w in s_out + m_out) + f',\n    .done());')

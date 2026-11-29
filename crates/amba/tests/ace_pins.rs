@@ -134,6 +134,44 @@ fn lost_unknown_bits_are_caught_by_the_data_scoreboard() {
     assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("X-MASK MISMATCH")), "{}", report(&bad));
 }
 
+fn xl_bench(seed: u64, fault: Option<PinFault>, ops: u64, reverse: bool) -> AceBench {
+    let mut b = AceBench::new(3, 2, 8, 5, seed, ops, 40, fault).with_excl(30);
+    b.reverse = reverse;
+    b.run(ops * 400 + 50_000);
+    b
+}
+
+/// Exclusive accesses (H D9): Exclusive Loads (ReadClean / ReadShared with ARLOCK) set the Manager exclusive monitor and register at the PoS exclusive monitor,
+/// Exclusive Stores are local (Unique) or CleanUnique with ARLOCK (Shared) that pass with EXOKAY or fail with OKAY; the checker follows the minimum PoS monitor.
+#[test]
+fn exclusive_sequences_pass_and_fail_cleanly() {
+    let (mut pass, mut fail) = (0, 0);
+    for seed in 0..8u64 {
+        let b = xl_bench(seed, None, 4000, false);
+        assert!(b.all_done(), "seed {seed}: {}", report(&b));
+        assert_eq!(b.mon.violations(), 0, "seed {seed}: {}", report(&b));
+        let w = b.w.lock().unwrap();
+        (pass, fail) = (pass + w.excl[0], fail + w.excl[1]);
+        let r = xl_bench(seed, None, 4000, true);
+        assert_eq!((b.cycle, b.mon.n_events), (r.cycle, r.mon.n_events), "seed {seed}: evaluation order");
+    }
+    assert!(pass > 50 && fail > 5, "exclusive stores that passed / failed: {pass} / {fail}");
+}
+
+#[test]
+fn an_unregistered_exclusive_store_is_caught_by_the_pos_monitor_rule() {
+    let (bad, good) = (xl_bench(2, Some(PinFault::ExclNoSet), 3000, false), xl_bench(2, None, 3000, false));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.mon.ck.fired(Rule::PosMonitor), "{}", report(&bad));
+}
+
+#[test]
+fn exokay_without_arlock_is_caught_by_exc1() {
+    let (bad, good) = (xl_bench(3, Some(PinFault::ExclOkayNoLock), 3000, false), xl_bench(3, None, 3000, false));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.mon.ck.fired(Rule::ExokayNeedsLock), "{}", report(&bad));
+}
+
 /// The models of one edge evaluated in the opposite order (as another simulator may): same verdicts, clean and faulty.
 #[test]
 fn evaluation_order_does_not_matter() {

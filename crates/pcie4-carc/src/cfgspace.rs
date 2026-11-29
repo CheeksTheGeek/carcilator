@@ -23,6 +23,8 @@ pub const DSN_CAP: u32 = 0x100;
 pub const CFG_WORDS: usize = 1024;
 /// Words of configuration space mirrored into the shell each step (0x00..0x100).
 pub const SNAPSHOT_WORDS: usize = 64;
+/// Words mirrored when the core has several functions: up to the end of the SR-IOV capability of PF0 (0x180).
+pub const SNAPSHOT_WORDS_MULTI: usize = 96;
 
 /// Register offsets inside the PCI Express capability.
 pub const DEV_CTL: u32 = PCIE_CAP + 0x08;
@@ -46,7 +48,7 @@ pub const LNKSTA2_EQ_DONE: u32 = 0x1e;
 pub const DEVCTL_FLR: u32 = 1 << 15;
 
 /// (offset, value, read-only mask) of every seeded word.
-pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
+fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     let mut v = Vec::new();
     let mut w = |o: u32, val: u32, ro: u32| v.push((o, val, ro));
     w(0x00, u32::from(c.device_id) << 16 | u32::from(c.vendor_id), 0xffff_ffff);
@@ -130,6 +132,80 @@ pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
         w(DSN_CAP + 8, 0, 0xffff_ffff);
     }
     v
+}
+
+/// Extended capabilities of a multi-function core after the optional DSN: ARI (8 bytes) then SR-IOV (0x40 bytes).
+pub fn ari_cap(c: &CoreCfg) -> u32 {
+    if c.dsn_enabled { DSN_CAP + 12 } else { DSN_CAP }
+}
+
+pub fn sriov_cap(c: &CoreCfg) -> u32 {
+    ari_cap(c) + 8
+}
+
+/// SR-IOV capability registers (offsets from [`sriov_cap`]).
+pub const SRIOV_CONTROL: u32 = 0x08;
+pub const SRIOV_NUMVFS: u32 = 0x10;
+pub const SRIOV_VF_BAR: u32 = 0x24;
+/// Control bits: VF Enable, VF Memory Space Enable.
+pub const SRIOV_VF_ENABLE: u32 = 1;
+pub const SRIOV_VF_MSE: u32 = 1 << 3;
+
+/// The image of the configuration space of PF `pf` of a core with several functions (a plain `image` for a single function): the same
+/// header and capabilities with the device ID of that PF, the Device Serial Number capability linked to an ARI capability (next function
+/// number = the next PF) linked to an SR-IOV capability when the PF has VFs.
+pub fn image_pf(c: &CoreCfg, pf: usize) -> Vec<(u32, u32, u32)> {
+    let Some(m) = &c.multi else { return image_base(c) };
+    let mut cc = c.clone();
+    cc.device_id = c.device_id.wrapping_add(0x100 * pf as u16);
+    let mut v = image_base(&cc);
+    let (ari, sr) = (ari_cap(c), sriov_cap(c));
+    let has_sr = m.vfs[pf] != 0;
+    if let Some(d) = v.iter_mut().find(|w| w.0 == DSN_CAP) {
+        d.1 = 0x0001_0003 | ari << 20;
+    }
+    let all = 0xffff_ffff;
+    let next = if has_sr { sr } else { 0 };
+    v.push((ari, 0x0001_000e | next << 20, all));
+    let nf = if pf + 1 < m.pfs as usize { pf as u32 + 1 } else { 0 };
+    v.push((ari + 4, nf << 8, all)); // ARI capability: next function number [15:8]; control read-only 0
+    if has_sr {
+        let n = u32::from(m.vfs[pf]);
+        v.push((sr, 0x0001_0010, all));
+        v.push((sr + 4, 0, all)); // SR-IOV capabilities
+        v.push((sr + SRIOV_CONTROL, 0, !(SRIOV_VF_ENABLE | SRIOV_VF_MSE | 1 << 4))); // control writable, status read-only
+        v.push((sr + 0x0c, n | n << 16, all)); // InitialVFs, TotalVFs
+        v.push((sr + SRIOV_NUMVFS, (pf as u32) << 16, !0xffff)); // NumVFs writable; function dependency link = the PF
+        v.push((sr + 0x14, m.first_vf_offset(pf) as u32 | 1 << 16, all)); // First VF Offset, VF Stride 1
+        v.push((sr + 0x18, u32::from(m.vf_device_id.wrapping_add(0x100 * pf as u16)) << 16, all));
+        v.push((sr + 0x1c, 0x553, all)); // supported page sizes
+        v.push((sr + 0x20, 1, !0xffff_ffff)); // system page size
+        let mut i = 0usize;
+        while i < 6 {
+            let b = m.vf_bars[i];
+            let off = sr + SRIOV_VF_BAR + 4 * i as u32;
+            if b.size == 0 {
+                v.push((off, 0, all));
+                i += 1;
+            } else if b.is64 {
+                let lo = if b.size >= 1 << 32 { all } else { (b.size - 1) as u32 };
+                let hi = if b.size > 1 << 32 { ((b.size >> 32) - 1) as u32 } else { 0 };
+                v.push((off, 0x4 | u32::from(b.prefetch) << 3, lo));
+                v.push((off + 4, 0, hi));
+                i += 2;
+            } else {
+                v.push((off, u32::from(b.prefetch) << 3, (b.size - 1) as u32));
+                i += 1;
+            }
+        }
+        v.push((sr + 0x3c, 0, all));
+    }
+    v
+}
+
+/// The image of function 0 (and of every single-function core).
+pub fn image(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
+    image_pf(c, 0)
 }
 
 /// The DSN capability's two data words for `dsn` (`cfg_dsn`: [31:0] at offset 4, [63:32] at offset 8).

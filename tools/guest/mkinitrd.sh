@@ -27,6 +27,16 @@ if [ -f "$XB/xdma/xdma.ko" ]; then
   cp "$HERE/xdma_guest.sh" "$R/bin/xdma_guest.sh"; chmod +x "$R/bin/xdma_guest.sh"
   for a in head tail wc grep cmp dd; do ln -sf busybox "$R/bin/$a"; done
 fi
+# AMD's dma_ip_drivers QDMA PF driver, dma-ctl and the dma-to-device / dma-from-device tools, built by tools/qdma/build_driver.sh
+# (optional: carc_test="qdma ...")
+QB=${QDMA_BUILD:-/mnt/bulk/carc-scratch-models/qdmi/drvbuild}
+if [ -f "$QB/qdma-pf.ko" ]; then
+  cp "$QB/qdma-pf.ko" "$R/lib/modules/"
+  [ -f "$QB/qdma-vf.ko" ] && cp "$QB/qdma-vf.ko" "$R/lib/modules/"
+  for t in dma-ctl dma-to-device dma-from-device; do cp "$QB/$t" "$R/bin/"; done
+  cp "$HERE/qdma_guest.sh" "$R/bin/qdma_guest.sh"; chmod +x "$R/bin/qdma_guest.sh"
+  for a in head tail wc grep cmp dd cat printf rm dmesg; do ln -sf busybox "$R/bin/$a"; done
+fi
 cat > "$R/init" <<'EOF'
 #!/bin/sh
 mount -t proc proc /proc
@@ -40,6 +50,7 @@ echo "GUEST: running: $t"
 case "$t" in
   drv*) insmod /lib/modules/carc_ref_drv.ko $(echo "$t" | cut -s -d' ' -f2-) ;;
   xdma*) /bin/sh /bin/xdma_guest.sh $(echo "$t" | cut -s -d' ' -f2-) ;;
+  qdma*) /bin/sh /bin/qdma_guest.sh $(echo "$t" | cut -s -d' ' -f2-) ;;
   *) /bin/$t ;;
 esac
 echo "GUEST: done"

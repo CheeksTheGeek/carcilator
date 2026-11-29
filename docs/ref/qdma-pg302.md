@@ -113,9 +113,39 @@ what is allocated to the function ... is canceled and an error is logged". PF di
   PF space = the same at 0x22400 + {0,4,8,0xC,0x10,0x14}, ack bits 0x22420..0x2243C (256 functions), FLR control 0x22500, incoming 0x22C00, outgoing 0x23000. VF -> its PF: fill the outbox, write msg_send; the PF sees `i_msg_status` and `cur_src_fn` (status `[11:4]`) at the top of its event queue, reads the PF *incoming* memory
   [I] (the guide says the PF reads its "incoming mailbox memory" for messages from functions, and for VF targets writes the VF's inbox through the target-function register), then writes msg_rcv: hardware clears the sender's o_msg_status and sets the PF ack bit for the sender [I]. PF -> VF: PF sets `target_fn_id`, writes its outbox, msg_send: the model copies the PF's outbox
   into the VF's inbox, sets the VF's i_msg_status; the VF's msg_rcv sets the PF ack bit of the VF and clears the PF's o_msg_status for it. Interrupts: `int_en` and the 5-bit vector of the function (VF: its own MSI-X vector number). The message format is the driver's, not the IP's ("The communication API must be defined by the driver", p. 98).
-* **FLR** (Table 98, `Flr_status` 0x22500): a PF writes 1 to start the FLR of the *associated function*; held until the reset finishes. The core's own FLR (`cfg_flr_in_process` / `cfg_flr_done`, PG213) resets the function: queues disabled, contexts cleared ([I]), mailbox cleared, FMAP entry kept ([I]).
+* **FLR** (PG302 "Function Level Reset" p. 103-104, Table 36, Table 98, Table 70; the p. 103 text resolves what was [I] here). Three steps, all driver-run on the PF:
+  (1) **pre-FLR**: software writes 1 to bit 0 of the function's FLR Control/Status register at `MB_base + 0x100` (PF 0x22500, Table 98; VF 0x5100, Table 36 says "PF and VF have different MB_base"); the hardware "resets all QDMA context structure, mailbox, and user logic of the target function", keeps the bit set during the process and clears it when done; software polls it back to 0. The user logic is told through `usr_flr_fnc[7:0]` + `usr_flr_set` (one-cycle pulse, Table 70) and answers with `usr_flr_done_fnc` + `usr_flr_done_vld` (one cycle); the bit clears on the answer ([I]: PG302 does not say the clear waits for the user's done; the model does, which is the only reading that gives the user logic a role). `usr_flr_clr` was removed in this release (revision table). "When a PF is reset, all resources of the PF, including that of its associated VFs, are reset": pre-FLR of a PF raises `usr_flr_set` for the PF and each of its VFs.
+  (2) **quiesce**: software polls the PCIe Device Status Transaction Pending bit (PCIe configuration space, not the QDMA).
+  (3) **PCIe-FLR**: Initiate FLR (bit 15 of Device Control) of the function; the core's `cfg_flr_in_process` / `cfg_flr_done` (PG213). PG302 gives no QDMA effect of step 3 beyond the core's, so the model resets the function again (idempotent) on it.
+  Still [I]: the FMAP entry survives pre-FLR (the guide only says the FMAP "must also be programmed in the Mailbox IP ... needed for the FLR procedure", i.e. the hardware walks the function's queue range to clear its contexts, so the entry has to outlive the reset).
 
 ## 8. Features the model does not implement (gaps, all ledgered in `docs/design/qdma-shell.md`)
 
-SR-IOV config-space VF discovery inside the PCIe core (see the design doc), VirtIO and the `s_axis_c2h_cmpt_ctrl_*` virtio extensions, ATS / PASID, CRC and ECC/parity sideband checks, the `h2c_byp_out` 64 B two-beat descriptor format beyond 32 B, port-ID filtering and host profile effects beyond acceptance, performance counters (the registers read 0),
+VirtIO and the `s_axis_c2h_cmpt_ctrl_*` virtio extensions, ATS / PASID, CRC and ECC/parity sideband checks, the `h2c_byp_out` 64 B two-beat descriptor format beyond 32 B, port-ID filtering and host profile effects beyond acceptance, performance counters (the registers read 0),
 the AXI4-Lite CSR slave (`s_axil_csr_*`, bit 15 selects bridge / DMA registers, Table 112), the AXI bridge master / slave (`m_axib_*` / `s_axib_*`), VDM, tandem/PR, the second MM engine (accepted, executes as MM0), RAM ECC error injection.
+
+## 9. Linux driver probe path (audit against `eqdma_soft_access.c`, commit a918c5196a09)
+
+`qdma_fetch_version_details` takes ip_type 1 and 2 of a soft device as `EQDMA_SOFT_IP` (the model reports 2 in `GLBL2_MISC_CAP` 0x134 [31:20]
+and in the VF version word 0x5014 [7:4]), so the driver uses `eqdma_soft_access.c` and `eqdma_soft_reg.h`. Context word layouts of the model
+(`ctx.rs`) were compared field by field with the `*_CTXT_DATA_W<n>_*_MASK` defines of `eqdma_soft_reg.h`: software descriptor context (PIDX,
+IRQ_ARM, FNC, QEN .. IS_MM, DSC_BASE, VEC, INT_AGGR), hardware context (CIDX, CRD_USE, DSC_PND, IDL_STP_B, EVT_PND, FETCH_PND), credit
+context, prefetch context (BYPASS, BUF_SZ_IDX, PORT_ID, ERR, PFCH_EN, PFCH, SW_CRDT split over W0/W1, VALID W1[13]), completion context (words
+W0-W5: trigger mode .. QSIZE_IX, the 58-bit BADDR4 split over W1/W2, DESC_SIZE, PIDX split W2/W3, CIDX, VALID, ERR, USER_TRIG_PEND, W4 flags and
+VEC, DIR_C2H, W5 PORT_ID), interrupt-ring context (VALID, VEC, INT_ST, COLOR, BADDR_4K split W0/W1/W2, PAGE_SIZE, PIDX, FUNC) and the function-map
+context (QID base 11 bits, QID_MAX 12 bits): every position the model uses is the driver's (the unmodelled fields: PASID, host ID, virtio, shared
+completion, are read back as written).
+
+What the probe reads that the model used to return 0 for (all [I]: not in the PG302 register map CSV, taken from the driver):
+* `0x12C` `QDMA_GLBL2_CHANNEL_FUNC_RET`: the accessing function's own number (`qdma_get_function_number`); returned 0 for every function.
+* `0x10C` `GLBL2_PF_BARLITE_EXT`: `eqdma_get_user_bar` takes bits `[6 f + 5 : 6 f]` of it as the one-hot AXI4-Lite master BAR of PF `f`
+  (0 = "not found", the driver then silently uses BAR 0 as the user BAR): BAR2 (value 4) per PF; the VF reads `0x5018` (`EQDMA_OFFSET_VF_USER_BAR`)
+  shifted by its parent PF the same way.
+* `0x104` `GLBL2_PF_BARLITE_INT`: `eqdma_get_device_attributes` counts the PFs from the non-zero 6-bit fields (BAR0 per PF).
+* `0x134` `GLBL2_MISC_CAP`: bit 0 mailbox_en, bit 1 flr_present (the driver's `dev_cap`), [3:2] desc_eng_mode 0.
+* The C2H stream completion entry the driver parses (`qdma_st_c2h.c`, `qdma_regs.h`): [0] format (0), [1] color, [2] error, [3] desc_used,
+  [19:4] length; the DMA stamps color / error at the positions of `QDMA_C2H_CMPT_FORMAT_0` = Vivado `c2h_stream_cpl_col_bit_pos0 = 1`, `err_bit_pos0 = 2`
+  (bit offsets, not 1-based: the driver's constants are the same). The model's default format 0 is (color 1, error 2); it was (0, 1).
+* The driver loads and probes unmodified on the 7.0.6-2-pve kernel (module `qdma-pf.ko`, `qdma-vf.ko`; no patch); it needs RDTSCP in the guest CPU
+  (`rdtsc_gettime` in its interrupt handler, `-cpu max` under QEMU TCG).
+

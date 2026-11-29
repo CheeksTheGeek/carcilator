@@ -213,7 +213,8 @@ module qdma_user #(
   assign s_axis_c2h_ctrl_port_id  = 3'd0;
 
   assign s_axis_c2h_cmpt_tvalid                = (sst == S_CMPT);
-  assign s_axis_c2h_cmpt_tdata                 = {448'd0, 16'd0, plen[31:0], 16'd0};
+  // 8-byte completion entry in the format the Linux driver parses: [0] format 0, [1] color and [2] error stamped by the DMA, [3] desc_used, [19:4] length
+  assign s_axis_c2h_cmpt_tdata                 = {448'd0, 44'd0, plen[15:0], 4'b1000};
   assign s_axis_c2h_cmpt_size                  = 2'd0;
   assign s_axis_c2h_cmpt_ctrl_qid              = pqid;
   assign s_axis_c2h_cmpt_ctrl_cmpt_type        = 2'd3;      // HAS_PLD

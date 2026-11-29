@@ -101,6 +101,66 @@ pub struct CoreCfg {
     /// FLR guard (`+PCIE4_FLR_TIMEOUT=<cycles>`, `FLR_TIMEOUT`): `user_clk` cycles the application may keep `cfg_flr_in_process`
     /// high without pulsing `cfg_flr_done` before the run fails with the reason; 0 = unbounded. Default [`DEFAULT_FLR_TIMEOUT`].
     pub flr_timeout: u64,
+    /// Several physical functions and / or SR-IOV virtual functions (ARI numbering): `None` = the single function of every other
+    /// configuration, whose behaviour is unchanged.
+    pub multi: Option<MultiCfg>,
+}
+
+/// The multi-function part of the IP configuration (`pcie4_uscale_plus` / QDMA: up to 4 PFs with ARI, SR-IOV VFs).
+///
+/// Function numbers are the ARI function numbers of the routing ID: PF `p` is function `p` (four PF slots whatever `pfs` is, as the
+/// four PFs of the QDMA); VF `k` of PF `p` is function `4 + vfs[0] + .. + vfs[p-1] + k`, i.e. the SR-IOV capability of PF `p` has `First VF Offset` = that number - `p` and `VF Stride` 1
+/// (the flat numbering `qdma_carc::QdmaCfg::vf_func` uses). PFs 1.. repeat PF0's header (device ID + 0x100 x p), BARs and capabilities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiCfg {
+    /// Physical functions, 1..=4.
+    pub pfs: u8,
+    /// `TotalVFs` of each PF (0 = no SR-IOV capability in that PF).
+    pub vfs: [u16; 4],
+    /// Device ID of the VFs of PF `p`: `vf_device_id + 0x100 p`.
+    pub vf_device_id: u16,
+    /// The VF BARs (the same for every VF; BAR n of VF k is at `VF BAR n` + k x size).
+    pub vf_bars: [BarCfg; 6],
+    /// The VFs' MSI-X capability: table size in vectors, byte offsets of the table and the PBA in VF BAR0.
+    pub vf_msix_table_size: u32,
+    pub vf_msix_table_off: u32,
+    pub vf_msix_pba_off: u32,
+}
+
+/// Function numbers 0..4 are the PF slots.
+pub const PF_SLOTS: usize = 4;
+
+impl MultiCfg {
+    pub fn total_vfs(&self) -> usize {
+        self.vfs.iter().map(|v| *v as usize).sum()
+    }
+
+    /// Function numbers: PFs then VFs.
+    pub fn functions(&self) -> usize {
+        PF_SLOTS + self.total_vfs()
+    }
+
+    /// The function number of VF `k` (0-based) of PF `pf`.
+    pub fn vf_func(&self, pf: usize, k: usize) -> usize {
+        PF_SLOTS + self.vfs[..pf].iter().map(|v| *v as usize).sum::<usize>() + k
+    }
+
+    /// `First VF Offset` of PF `pf`.
+    pub fn first_vf_offset(&self, pf: usize) -> usize {
+        self.vf_func(pf, 0) - pf
+    }
+
+    /// (PF, VF index) of a function number, `None` for a PF number or one beyond the last VF.
+    pub fn vf_of(&self, f: usize) -> Option<(usize, usize)> {
+        let mut n = f.checked_sub(PF_SLOTS)?;
+        for pf in 0..self.pfs as usize {
+            if n < self.vfs[pf] as usize {
+                return Some((pf, n));
+            }
+            n -= self.vfs[pf] as usize;
+        }
+        None
+    }
 }
 
 /// 100 000 `user_clk` cycles (400 us at 250 MHz): far above any application's FLR (the reference endpoint takes 8), below the
@@ -156,6 +216,7 @@ impl Default for CoreCfg {
             ext_tag: true,
             straddle: 0,
             flr_timeout: DEFAULT_FLR_TIMEOUT,
+            multi: None,
         }
     }
 }
@@ -234,6 +295,19 @@ pub mod param {
     pub const RQ_ALIGN_ADDR: &str = "RQ_ALIGN_ADDR";
     pub const STRADDLE: &str = "STRADDLE";
     pub const FLR_TIMEOUT: &str = "FLR_TIMEOUT";
+    /// Multi-function (`FUNCS` > 1 or any `VF_COUNT_<p>` > 0): physical functions, per-PF SR-IOV VF counts, the VFs' device ID and
+    /// `VF_BAR<n>_SIZE` / `VF_BAR<n>_FLAGS` (flags as `BAR<n>_FLAGS`).
+    pub const FUNCS: &str = "FUNCS";
+    pub const VF_DEVICE_ID: &str = "VF_DEVICE_ID";
+    pub fn vf_count(pf: usize) -> String {
+        format!("VF_COUNT_{pf}")
+    }
+    pub fn vf_bar_size(n: usize) -> String {
+        format!("VF_BAR{n}_SIZE")
+    }
+    pub fn vf_bar_flags(n: usize) -> String {
+        format!("VF_BAR{n}_FLAGS")
+    }
     pub const LINK_WIDTH: &str = "LINK_WIDTH";
     pub const LINK_GEN: &str = "LINK_GEN";
     pub const RC_LINK_GEN: &str = "RC_LINK_GEN";
@@ -334,7 +408,27 @@ impl CoreCfg {
             ext_tag: g(param::EXT_TAG, 1) != 0,
             straddle: g(param::STRADDLE, 0) as u8,
             flr_timeout: g(param::FLR_TIMEOUT, DEFAULT_FLR_TIMEOUT as i64) as u64,
+            multi: None,
         };
+        let mut c = c;
+        let vfs = [0, 1, 2, 3].map(|i| g(&param::vf_count(i), 0) as u16);
+        let funcs = g(param::FUNCS, 1) as u8;
+        if funcs > 1 || vfs.iter().any(|v| *v != 0) {
+            let mut vf_bars = [BarCfg::default(); 6];
+            for (i, b) in vf_bars.iter_mut().enumerate() {
+                let fl = g(&param::vf_bar_flags(i), 0);
+                *b = BarCfg { size: g(&param::vf_bar_size(i), 0) as u64, is64: fl & 1 != 0, prefetch: fl & 2 != 0, io: false };
+            }
+            c.multi = Some(MultiCfg {
+                pfs: funcs.max(1),
+                vfs,
+                vf_device_id: g(param::VF_DEVICE_ID, 0xa03f) as u16,
+                vf_bars,
+                vf_msix_table_size: g("VF_MSIX_TABLE_SIZE", 32) as u32,
+                vf_msix_table_off: g("VF_MSIX_TABLE_OFFSET", 0x4000) as u32,
+                vf_msix_pba_off: g("VF_MSIX_PBA_OFFSET", 0x4800) as u32,
+            });
+        }
         c.validate()?;
         Ok(c)
     }
@@ -442,6 +536,24 @@ impl CoreCfg {
                 }
             }
             i += if b.is64 { 2 } else { 1 };
+        }
+        if let Some(m) = &self.multi {
+            if !(1..=4).contains(&m.pfs) {
+                return e(format!("FUNCS {} is not 1..4 physical functions", m.pfs));
+            }
+            if m.functions() > 64 {
+                return e(format!("{} functions: at most 64 are modelled", m.functions()));
+            }
+            for pf in m.pfs as usize..4 {
+                if m.vfs[pf] != 0 {
+                    return e(format!("VF_COUNT_{pf} of a PF that does not exist"));
+                }
+            }
+            for (i, b) in m.vf_bars.iter().enumerate() {
+                if b.size != 0 && !b.size.is_power_of_two() {
+                    return e(format!("VF BAR{i} size {} is not a power of two", b.size));
+                }
+            }
         }
         Ok(())
     }

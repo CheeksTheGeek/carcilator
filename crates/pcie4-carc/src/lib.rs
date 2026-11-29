@@ -14,6 +14,7 @@ pub mod core;
 pub mod ep;
 pub mod fast;
 pub mod host;
+pub mod multifn;
 pub mod programs;
 pub mod vfio;
 
@@ -534,6 +535,8 @@ impl Foreign for Pcie4Core {
             msix_addr: i.msix_addr.map_or(0, |p| io.input_u64(p)),
             msix_data: i.msix_data.map_or(0, |p| io.input_u64(p) as u32),
             flr_done: (io.input_u64(i.flr_done) & 0xf) as u8,
+            msix_func: 0,
+            flr_done_mask: 0,
             dsn: io.input_u64(i.dsn),
             x_cc: sx(io, &i.cc),
             x_rq: sx(io, &i.rq),

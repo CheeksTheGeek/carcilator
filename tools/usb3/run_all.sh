@@ -41,6 +41,7 @@ CONFIGS=(
   "x2neg1|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G LANES=2"
   "x2neg2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=1 -G LANES=2"
   "x2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G X2=1 -G LANES=2"
+  "x2f|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G X2=1 -G LANES=2"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -159,6 +160,12 @@ RUNS=(
   "x2neg1|PASS|+USB3_SIZES=64,300|$NEED1"
   "x2neg2|PASS|+USB3_SIZES=64,300|$NEED1"
   "x2|PASS|+USB3_SIZES=64,300|$NEED1,x2"
+  "x2f|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,neg,gen1,x2"
+  "x2f|PASS|+FAULT=62 +USB3_SIZES=64|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,neg,gen1,x2"
+  "x2f|FAIL:U3-W1|+FAULT=58 +USB3_SIZES=64"
+  "x2f|FAIL:U3-W2|+FAULT=59 +USB3_SIZES=64"
+  "x2f|FAIL:U3-W3|+FAULT=60 +USB3_SIZES=64"
+  "x2f|FAIL:U3-W4|+FAULT=61 +USB3_SIZES=64"
 )
 
 want=("$@")

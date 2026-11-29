@@ -687,6 +687,7 @@ impl Checker {
         d.lbad_t = None;
         d.reqs.clear();
         d.rd_free = true;
+        d.rd2_free = [true; 2];
         let _ = t;
     }
 

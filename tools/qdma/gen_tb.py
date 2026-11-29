@@ -5,7 +5,8 @@ qdma_user_byp.sv when the shell has the descriptor-bypass ports). The user desig
 (128 / 256 / 512 bit) and with HAS_MM / HAS_ST = whether the shell has the AXI-MM / AXI-Stream ports; the user's ports the shell does
 not have (the other interface of an MM-only or ST-only variant) are declared as wires, inputs tied 0, outputs left open.
 
-Usage: gen_tb.py <shell.sv> <out.sv> [--limit-ns N]
+Usage: gen_tb.py <shell.sv> <out.sv> [--limit-ns N] [--serial]
+--serial instantiates the user design with SERIAL=1 (one burst / one packet at a time): the negative control of the concurrency gates.
 
 The port list is read back from the generated shell, so the testbench always matches it. `qdma_user` uses
 the IP's own port names, so it is connected by name. Every other input is tied 0, other outputs are left open. A simulated-time limit
@@ -51,6 +52,9 @@ def user_ports(path, w):
 def main():
     a = sys.argv[1:]
     limit_ns = 5_000_000
+    serial = '--serial' in a
+    if serial:
+        a.remove('--serial')
     if '--limit-ns' in a:
         k = a.index('--limit-ns')
         limit_ns = int(a[k + 1])
@@ -92,7 +96,7 @@ def main():
         if di == 'input':
             L.append(f"  assign {n} = {wd}'d0;")
     conn = ', '.join(f'.{p}({p})' for p in up)
-    user.append(f'  qdma_user #(.W({dw}), .HAS_MM({int(has_mm)}), .HAS_ST({int(has_st)})) user ({conn});')
+    user.append(f'  qdma_user #(.W({dw}), .HAS_MM({int(has_mm)}), .HAS_ST({int(has_st)}), .SERIAL({int(serial)})) user ({conn});')
     used |= {p for p in up if p in d}
     if byp:
         sig = ['dsc', 'st_mm', 'qid', 'error', 'func', 'cidx', 'port_id', 'vld', 'rdy']

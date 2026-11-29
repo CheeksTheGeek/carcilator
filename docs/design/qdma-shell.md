@@ -94,6 +94,34 @@ reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at b
   `case PCI_EXT_CAP_ID_ARI: /* XXX Needs next function virtualization */` -> the trace and a drop; the 11.0.0 source was not re-read), so a guest
   cannot enable VFs of a vfio-user device and PFs 1.. / VFs are not exposed to it: the multi-function core is exercised by the host programs.
 
+## Reference user design (`rtl/qdma_ref`)
+
+`qdma_user.sv` (parameters `W` = 128 / 256 / 512, `HAS_MM`, `HAS_ST`, `HAS_AXIL`, `SERIAL`) is the user logic every Carcilator run uses; `gen_tb.py` instantiates
+it from the generated shell's ports. What it does with what the shell offers:
+* **AXI4 memory (64 KB), several bursts at once.** Up to 4 write addresses are accepted ahead of their data (W follows AW order); a finished write
+  burst waits in a pool of 4 and its B response is handed out for the *newest* answerable burst, held back while another burst's data is still
+  coming, so two bursts with different ids are answered in the opposite order of their addresses (out of order across ids; bursts of one id keep
+  their order, as the shell splits one transfer into several bursts of the same id). Up to 4 read bursts are open; their data beats are
+  interleaved across ids from a rotating pointer (AXI4 allows read data interleaving, the shell queues beats per id), so bursts finish in an
+  order other than the one requested.
+* **Stream loopback holding packets.** H2C packets are stored in a 64 KB beat buffer behind a queue of 8 packet descriptors and sent back to the DMA on
+  the C2H stream of their own queue, back to back (the first beat of the next packet follows the last beat of the previous one), with the
+  completion entries in a queue of their own (`cmpt` channel, `wait_pld_pkt_id` = the packet count), so the DMA carries several C2H packets at
+  once: the Carcilator run `qdma_axil` shows 4 C2H packets in flight (`PCIE4: qdma engine concurrency: ... 4 C2H packets in flight`) and the
+  run script gates on >= 2.
+* **BAR2, AXI4-Lite register block** (`m_axil_*`, `HAS_AXIL`): `0x000` ID (RO `0x0d3a0001`), `0x004` CFG (RO: bit 31 AXI-ST, bit 30 AXI-MM, width in
+  bits [15:0]), `0x010..0x02c` 8 scratch words (RW, byte strobes), `0x040` ST_PKTS, `0x044` ST_QMAX (the most packets held at once), `0x050` WR_BURSTS,
+  `0x054` WR_MAX (most write bursts open), `0x058` WR_OOO (write responses given out of order), `0x05c` RD_BURSTS, `0x060` RD_MAX, `0x064` RD_OOO,
+  `0x068` RD_ILV (read beats that interleave two bursts), `0x07c` CLEAR (WO; bit 0 clears the counters). Unmapped addresses and writes to read-only
+  registers answer SLVERR (a read of an unmapped address becomes a Completer Abort completion). The host program `qdma_axil` checks the block, runs
+  `qdma_multi` plus a stream pipeline (`st_pipe`: 6 packets on each of 2 queues behind one doorbell) and asserts the counters.
+* **`SERIAL=1`** (`gen_tb.py --serial`, `TB_ARGS=--serial`): one burst / one packet at a time; the negative control of the concurrency counters and the
+  C2H gate (they must fail).
+* **Descriptor bypass user design** `qdma_user_byp.sv`: a queue of 4 descriptors per direction returned in order with `sdi`; the bypass ports do not depend
+  on the AXI width, so `qdma_mm_st{128,256,512}_byp` all run it with `qdma_byp`.
+* Self-check: `rtl/qdma_ref/tb_qdma_user.sv` (iverilog, `-P tb_qdma_user.W=128|256|512`): 4 write bursts answered with reordering, 4 read bursts + two bursts of
+  one id (in order, not interleaved), 3 packets sent back to back with their completions, the register block.
+
 ## Decisions (engines)
 * **D1** Function-relative queue numbers in VF space, absolute in PF space, both checked against the FMAP entry; a violating access is dropped and
   logged (`QDMA_GLBL_TRQ_ERR_STS` bit 1).
@@ -130,11 +158,11 @@ reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at b
 * Concurrency (Q4) is at the granularity of descriptors / packets: a single MM descriptor's host read, AXI write and status update do not overlap
   with each other inside that descriptor (reads of the next descriptor and of the next fetch batch are issued ahead); the C2H stream accepts
   4 packets before the first is reported; the H2C stream carries one packet at a time (atomic packets, no interleaving of queues' beats).
-  The reference RTL user design (`rtl/qdma_ref`) is itself serial (one AXI burst per channel, a one-packet loopback), so Carcilator runs show
-  the shell's concurrency through the engine peaks only (6 jobs / 10 requests with `qdma_multi`); several C2H packets in flight (and requests of different queues outstanding together) are
-  exercised by the Rust twin user (`tests/shell.rs`: `c2h_burst_*`, 4 packets) and the engine tests (`tests/concurrent.rs`); the twin also serves one AXI burst at a time, so out-of-order AXI responses across ids are not exercised.
-* The AXI4-Lite master (BAR2, `m_axil_*`) is wired but no user block of `rtl/qdma_ref` serves it; the descriptor-bypass user design
-  (`qdma_user_byp.sv`) exists for 512 bit only.
+  The reference user design (`rtl/qdma_ref`, section "Reference user design") overlaps what the shell lets it: 2 write bursts open at once
+  at most in the Carcilator runs (`wr_max` 2), 4 read bursts, 4 C2H packets in flight; the Rust twin user (`tests/shell.rs`) still serves one
+  AXI burst at a time.
+* The reference user design has no descriptor-bypass stream side (`h2c_byp_in_st_*` / `c2h_byp_in_st_csh_*` are tied 0): the bypass design
+  (`qdma_user_byp.sv`) serves the memory-mapped queues, at 128 / 256 / 512 bit.
 * PF MSI-X table: 64 vectors (the engines' `MSIX_VECS`; the real table has up to 2K); VF 32.
 * Multi-function: configuration accesses to functions other than 0 are not TLPs (Q3); the SR-IOV `First VF Offset` / `Stride` follow the flat
   numbering [I]; ATS / PASID / VF migration / ACS are absent; MPS / MRRS of all functions follow PF0's Device Control.
@@ -186,3 +214,23 @@ reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at b
 * Guest, AMD's unmodified QDMA PF driver, `tools/qdma/run_guest.sh multi` (4 MM + 2 ST queues, one `dma-to-device` / `dma-from-device`
   process per queue in parallel): `GUEST: PASS (qdma: multi, 4096 bytes x 1)` and 16384 B x 2 (peak 8 jobs, 13 outstanding requests, 4 C2H
   packets in flight; `PCIE4: PASS (vfio_user: 9555 checks)`, `CHK-TL: PASS`); `both` at 16384 B x 2 still passes.
+
+## Results (2026-11-29, reference user design with concurrent bursts / packets, AXI4-Lite block, bypass at 128 / 256)
+* Carcilator (`tools/qdma/run_all.sh`, CPUS=3, every run `PCIE4: PASS` and `CHK-TL: PASS, 0 violations`): `mm_st512`, `mm_st256`, `mm_st128` {regs, mm, st, st_aggr, multi, axil},
+  `mm512` {regs, mm, multi_mm, axil}, `st512` {regs, st, st_aggr, multi_st, axil}, `mm_st{512,256,128}_byp` {byp, 4 checks}, `mm_st512_sriov` {regs, mm, st, sriov (25 checks)}.
+  `qdma_axil` (62 checks on mm_st, 32 on mm512, 42 on st512) counters read back through BAR2 (RTL's own view of what the DMA made it do):
+  `mm_st512`: write bursts 20, up to 3 open at once, 11 answered out of order; read bursts 20, 4 open, 12 finished out of order, 497 interleaved beats; 14 packets, up to 3 held;
+  `mm_st256`: 4 / 11 / 4 / 12 / 1021, 14 packets, 4 held; `mm_st128`: 4 / 13 / 4 / 12 / 1955, 4 held (`wr_max / wr_ooo / rd_max / rd_ooo / rd_ilv`);
+  engine peak `6 jobs, 10 outstanding requests, 4 C2H packets in flight` on every config with a stream side (the run script gates on >= 2 C2H packets).
+* Same-id order: the first version of the user design interleaved the bursts of one transfer (the shell gives every burst of a transfer the same AXI id):
+  `qdma_mm` (8205 / 60000 bytes) and `qdma_multi` failed. A burst is now servable / answerable only when no older burst of its id is waiting; `tb_qdma_user.sv` has the
+  two-bursts-one-id case (data checked per beat against the written pattern).
+* Negative control (`TB_ARGS=--serial`, `SERIAL=1`, `mm_st512`): `PCIE4: FAIL (qdma_axil: 4 error(s))` - "the stream loopback held 1 packets at once", "several bursts open at once: 1 writes,
+  1 reads", "write responses out of order: 0", "interleaved read beats: 0" (counters `wr_max 1 / rd_max 1 / st_qmax 1 / rd_ilv 0`). The engine's own gate (`4 C2H packets in flight`)
+  still passes there: the DMA keeps packets in flight while it writes them to the host even when the user sends one at a time, so that gate shows the shell's concurrency,
+  the BAR2 counters show the user design's.
+* The first matrix run (write answers handed out after a random delay) failed `qdma_axil` on `mm_st128` (`wr_ooo` 0): the reorder was timing dependent. The final policy
+  (newest answerable burst first; a lone finished burst waits up to 400 cycles for a second) gives 11 - 13 out-of-order answers on every width.
+* `rtl/qdma_ref/tb_qdma_user.sv` (iverilog) PASS at W = 128, 256, 512.
+* `tools/qdma/test.sh` (CPUS=3): engines 28 + concurrency 6 + shell 15 unchanged, clippy `-D warnings` clean on `qdma-carc` (all targets). Guest (`tools/qdma/run_guest.sh both multi`, AMD's
+  unmodified driver, 4096 B): `GUEST: PASS` for both, `PCIE4: PASS (vfio_user: 9188 / 9504 checks)`, `CHK-TL: PASS, 0 violations` with the new user design.

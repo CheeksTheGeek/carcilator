@@ -53,3 +53,17 @@ register's Interrupt Disable bit gates it as on the hardware), FLR is `flr_rcvd_
 * `tools/ptile/run_all.sh`: `rtl/ptile_ref` (PIO + DMA requester + MSI/MSI-X/INTx, the register map of `rtl/pcie4_ref_ep`) under Carcilator with the
   host programs `pio_smoke`, `dma_e2e`, `msix_pba` on both modes, both paths, RX readyLatency 27 and 0, TX ready jitter, checker clean; fault runs
   (`tools/ptile/faults.py`) each end with their own rule ID.
+
+## Status and known gaps (2026-11-29)
+
+* `tools/ptile/run_all.sh` (x16 and x8, composed and fast, RX readyLatency 27 and 0, TX ready jitter): 26 runs of `pio_smoke`, `dma_e2e`, `msix_pba`
+  PASS with `PTILE-CHK: PASS`; 8 fault / guard runs end with their own rule (PT-FR-12 X on tx_st_valid_i, PT-FR-07, PT-RD-01, PT-RD-02, PT-ID-03,
+  PT-ID-02, PT-ID-01) or the FLR guard. `irq_check` (a 4-vector Xilinx-layout program) and `intx_disable` are not run: not adapted to the reference.
+* **Guest run not achieved**: `tools/ptile/run_guest.sh x8` (QEMU vfio-user guest with `tools/guest/carc_ref_drv.c`) enumerated the device in the
+  simulation but QEMU's first configuration read timed out; the simulation reported `timeout ... waiting for read completion tag 0x1a` with 1
+  TLP from the application. Not debugged (the host-initiated read that got no completion is the first thing to look at: `rtl/ptile_ref` read
+  completions for unusual request shapes, or the vfio bridge's request mix).
+* The R-tile has documents only. 2x8 / 4x4 multi-port, SR-IOV, 10-bit tags, prefixes, RX flow control interface, CII, hot plug, PRS, hard-IP reconfiguration
+  are not modelled. The LTSSM output is coarse. Link-up is reported 128 cycles after the inner link (an `[I]` choice).
+* The `rtl/pcie4_ref_ep` MSI-X / INTx / FLR behaviours were rebuilt, not shared; `ptile_ref` waits 48 cycles (a tl_cfg sweep and a half) before it looks
+  at the MSI/MSI-X enable and mask bits, because `tl_cfg` is time-multiplexed.

@@ -137,6 +137,13 @@ fn dmt_flow(bad: u8) -> Checker {
     let mut t = Tb::up();
     t.put_hn(rq(READ_SHARED, RN, 5, A));
     let ret_txn = if bad == 1 { 6 } else { 5 };
+    if bad == 4 {
+        // the request is an Exclusive read: its data must not come directly (E.b 6.3.1)
+        t = Tb::up();
+        let mut f = rq(READ_SHARED, RN, 5, A);
+        f.excl = true;
+        t.put_hn(f);
+    }
     t.on_link(1, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn: 100, opcode: READ_NO_SNP, addr: A, size: 6, allow_retry: true, mem_attr: 0b0101, ret_nid: RN, ret_txn, ..Default::default() });
     for id in [0u8, 2] {
         let src = if bad == 2 { SN + 1 } else { SN };
@@ -199,6 +206,19 @@ fn dwt_flow(bad: u8) -> Checker {
     }
     t.on_link(1, Dir::BtoA, Flit { ch: Ch::Rsp, src: SN, tgt: HN, txn: 100, opcode: COMP, dbid: 3, ..Default::default() });
     t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 5, opcode: COMP, dbid: 3, ..Default::default() });
+    t.done()
+}
+
+/// An Exclusive ReadShared answered by the Home. `bad`: 0 clean (Exclusive Okay), 1 the request has no Excl but the data says Exclusive Okay (EXC-1).
+fn excl_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    let mut f = rq(READ_SHARED, RN, 5, A);
+    f.excl = bad == 0;
+    t.put_hn(f);
+    for id in [0u8, 2] {
+        t.put_rn(Flit { ch: Ch::Dat, src: HN, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b010, dbid: 7, home_nid: HN, data_id: id, resp_err: 1, ..Default::default() });
+    }
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 7, opcode: COMP_ACK, ..Default::default() });
     t.done()
 }
 
@@ -572,6 +592,9 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
     v.push((RetFields, |m| dmt_flow(u8::from(m))));
     v.push((DirectIds, |m| dmt_flow(if m { 2 } else { 0 })));
     v.push((CompAckTarget, |m| dmt_flow(if m { 3 } else { 0 })));
+    // ----- exclusive accesses ----------------------------------------------------------------------------------------------------
+    v.push((ExclOkay, |m| excl_flow(u8::from(m))));
+    v.push((ExclDirect, |m| dmt_flow(if m { 4 } else { 0 })));
     // ----- direct write-data transfer -------------------------------------------------------------------------------------------
     v.push((DwtResponses, |m| dwt_flow(u8::from(m))));
     v.push((WriteDataTarget, |m| dwt_flow(if m { 2 } else { 0 })));

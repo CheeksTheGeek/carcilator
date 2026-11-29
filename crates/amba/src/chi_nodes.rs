@@ -17,7 +17,7 @@
 //! Link layout: link `i < n_rn` joins RN `i` (end `A`: sends REQ) to the Home (end `B`); the last link joins the Home (end `A`, sends REQ)
 //! to the SN-F (end `B`). RN-F `i` has id `1 + i`; the Home is [`HN`], the SN-F [`SN`].
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::chi::op::*;
 use crate::chi::*;
@@ -59,6 +59,12 @@ pub mod fault {
     pub const DCT_DATA_IDS: u32 = 12;
     /// SN-F: a DoDWT write is answered with CompDBIDResp to the ReturnNID instead of DBIDResp (rule DWT-1).
     pub const DWT_COMP_DBID: u32 = 13;
+    /// Home: a read without Excl is answered with Exclusive Okay (rule EXC-1).
+    pub const EXCL_OKAY: u32 = 14;
+    /// Home: the data of an Exclusive read comes straight from the Subordinate (rule EXC-2).
+    pub const EXCL_DMT: u32 = 15;
+    /// Home: an Exclusive Load is answered Exclusive Okay but sets no reservation (the exclusive scoreboard).
+    pub const EXCL_NO_SET: u32 = 16;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -258,6 +264,8 @@ struct RTx {
     /// `HomeNID` and `SrcID` of the data received (the target of the `CompAck`).
     home: u16,
     dsrc: u16,
+    /// `RespErr` of the data.
+    resp_err: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -271,6 +279,10 @@ pub struct RnFCfg {
     pub seed: u64,
     /// `+AMBA_FAULT` code (only the faults of RN-F 0 matter here).
     pub fault: u32,
+    /// Percent of the operations that are steps of an exclusive sequence / atomics / DVM operations.
+    pub excl_pct: u32,
+    pub atomic_pct: u32,
+    pub dvm_pct: u32,
 }
 
 pub struct RnF {
@@ -287,6 +299,10 @@ pub struct RnF {
     token: u64,
     armed: bool,
     epi: bool,
+    /// The local exclusive monitor: the line of the exclusive sequence in progress.
+    lmon: Option<usize>,
+    /// The next request carries `Excl`.
+    pending_excl: bool,
     pub out: LinkOut,
 }
 
@@ -309,6 +325,8 @@ impl RnF {
             token: 0x2000_0000 + ((cfg.idx as u64 + 1) << 36),
             armed: false,
             epi: false,
+            lmon: None,
+            pending_excl: false,
             out: LinkOut::default(),
             cfg,
         }
@@ -377,11 +395,12 @@ impl RnF {
         let txn = self.txn_ctr;
         self.txn_ctr = (txn + 1) & 0x3FF;
         let mut flit = self.mkreq(op, line, txn);
+        flit.excl = std::mem::take(&mut self.pending_excl);
         if self.fault(fault::RET_ON_REQ) {
             flit.ret_nid = SN;
             flit.ret_txn = 0x2a5;
         }
-        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0, xdat: [0; WORDS], home: HN, dsrc: HN });
+        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0, xdat: [0; WORDS], home: HN, dsrc: HN, resp_err: 0 });
         self.ep.send(flit);
     }
 
@@ -413,7 +432,50 @@ impl RnF {
         w.touched.push(line);
     }
 
+    /// One step of an exclusive sequence (E.b 6.3.3): an Exclusive Load of a line this node does not hold, then the Exclusive Store: a local store when the line
+    /// is Unique and the local monitor is set, a `CleanUnique` with `Excl` when it is Shared. Returns whether it issued something.
+    fn rn_excl(&mut self, w: &mut CWorld) -> bool {
+        let i = self.cfg.idx;
+        if let Some(line) = self.lmon {
+            let (full, st) = (self.rng.pct(30), w.st[i][line]);
+            let mask = if full { 0xFF } else { self.rand_mask() };
+            let vals = self.tokens(mask);
+            match st {
+                St::UC | St::UD => {
+                    self.lmon = None;
+                    self.apply_store(w, line, mask, vals);
+                    w.stats.excl_pass += 1;
+                    w.op(self.cyc);
+                    return true;
+                }
+                St::SC | St::SD => {
+                    self.pending_excl = true;
+                    self.rn_start(CLEAN_UNIQUE, line, Some((mask, vals)));
+                    return true;
+                }
+                _ => {
+                    // the copy was lost: the monitor is reset, the Exclusive Store fails without a transaction
+                    self.lmon = None;
+                    w.stats.excl_fail += 1;
+                    return false;
+                }
+            }
+        }
+        let lines: Vec<usize> = (0..self.cfg.store_lines.min(self.cfg.n_lines)).filter(|&l| w.st[i][l] == St::I).collect();
+        if lines.is_empty() {
+            return false;
+        }
+        let line = lines[self.rng.below(lines.len() as u64) as usize];
+        let op = [READ_SHARED, READ_CLEAN, READ_NOT_SHARED_DIRTY][self.rng.below(3) as usize];
+        self.pending_excl = true;
+        self.rn_start(op, line, None);
+        true
+    }
+
     fn rn_issue(&mut self, w: &mut CWorld) {
+        if self.cfg.excl_pct > 0 && self.rng.pct(self.cfg.excl_pct) && self.rn_excl(w) {
+            return;
+        }
         let i = self.cfg.idx;
         let line = self.rng.below(self.cfg.n_lines as u64) as usize;
         let st = w.st[i][line];
@@ -459,6 +521,9 @@ impl RnF {
                 }
                 _ => EVICT,
             };
+            if self.lmon == Some(line) {
+                self.lmon = None;
+            }
             if op == EVICT {
                 // Evict announces a line that is already gone (E.b Table 4-10: start state I)
                 self.rn_state(w, line, St::I, Why::Req { opc: EVICT, resp: 0 });
@@ -584,6 +649,7 @@ impl RnF {
         t.dbid = Some(f.dbid);
         t.home = f.home_nid;
         t.dsrc = f.src;
+        t.resp_err = f.resp_err;
         if t.beats == 0b11 {
             self.rn_read_done(w);
         }
@@ -608,6 +674,10 @@ impl RnF {
         }
         w.data[self.cfg.idx][line] = t.data;
         w.xd[self.cfg.idx][line] = t.xdat;
+        if t.flit.excl {
+            // Exclusive Okay: the sequence goes on with the local monitor set; Normal Okay: it restarts
+            self.lmon = (t.resp_err == 1).then_some(line);
+        }
         self.rn_state(w, line, e, Why::Req { opc: op, resp });
         if let Some((mask, vals)) = t.store {
             if e.unique() {
@@ -640,6 +710,12 @@ impl RnF {
         let cur = w.st[self.cfg.idx][line];
         let resp = f.resp & 7;
         match op {
+            CLEAN_UNIQUE if t.flit.excl && f.resp_err & 3 != 1 => {
+                // Normal Okay: the Exclusive Store failed and has not propagated; the sequence restarts (E.b 6.3.3)
+                self.lmon = None;
+                w.stats.excl_fail += 1;
+                w.op(self.cyc);
+            }
             CLEAN_UNIQUE => {
                 let e = if cur == St::I {
                     St::UCE
@@ -654,6 +730,20 @@ impl RnF {
                 }
                 self.rn_state(w, line, e, Why::Req { opc: op, resp });
                 let (mask, vals) = t.store.unwrap();
+                if t.flit.excl && self.lmon != Some(line) {
+                    // the monitor was reset while the transaction was in progress: the line is Unique now but the Exclusive Store fails (E.b 6.3.3)
+                    w.stats.excl_fail += 1;
+                    w.op(self.cyc);
+                    if t.flit.exp_ack {
+                        self.rn_send_ack(f.dbid, HN);
+                    }
+                    self.tx.as_mut().unwrap().stage = RS::Done;
+                    return;
+                }
+                if t.flit.excl {
+                    self.lmon = None;
+                    w.stats.excl_pass += 1;
+                }
                 if e == St::UCE && mask != 0xFF {
                     // no valid data to merge with: obtain the line again
                     self.follow = Some((line, t.store));
@@ -763,6 +853,9 @@ impl RnF {
             (SNP_CLEAN_SHARED, St::SC | St::SD) => pick(&mut self.rng, &[St::SC, St::I]),
             _ => St::I,
         };
+        if to == St::I && self.lmon == Some(line) {
+            self.lmon = None;
+        }
         // Resp encoding: bit 2 PassDirty; low bits the final state (UC and UD share 0b010)
         let sbits = match to {
             St::I => 0b000,
@@ -880,6 +973,10 @@ struct HTx {
     snp_x: Line,
     /// The `DBID` given to the Requester: the value its `CompAck` carries as `TxnID`.
     ack_id: Option<u16>,
+    /// Excl attribute of the request; `RespErr` of its response (1 = Exclusive Okay); an Exclusive CleanUnique that failed.
+    excl: bool,
+    resp_err: u8,
+    xfail: bool,
     /// The snooped RN-F forwarded the data (DCT): the `FwdState` of its response.
     fwded: Option<u8>,
     /// Direct Write-data Transfer: the `DBID` the Subordinate handed the Requester (its write data is routed by it).
@@ -922,6 +1019,8 @@ pub struct HnF {
     snp_ctr: Vec<u16>,
     sn_map: HashMap<u16, usize>,
     sn_ctr: u16,
+    /// The PoC exclusive monitor: per line, the Request Nodes (bit = link) whose Exclusive Load reservation is intact.
+    xmon: Vec<u8>,
     wb_pending: Vec<u32>,
     bg: HashMap<u16, (Line, Line)>,
     cyc: u64,
@@ -953,6 +1052,7 @@ impl HnF {
             sn_map: HashMap::new(),
             // Home TxnIDs towards the Subordinate start above the tracker indexes, which are the DBIDs of the Home-mediated flows
             sn_ctr: TRACKERS as u16,
+            xmon: vec![0; total],
             wb_pending: vec![0; total],
             bg: HashMap::new(),
             cyc: 0,
@@ -1113,6 +1213,9 @@ impl HnF {
             snp_partial: HashMap::new(),
             snp_x: [0; WORDS],
             ack_id: None,
+            excl: f.excl,
+            resp_err: 0,
+            xfail: false,
             fwded: None,
             dwt: false,
             dwt_dbid: None,
@@ -1122,12 +1225,14 @@ impl HnF {
         match f.opcode {
             WRITE_BACK_FULL | WRITE_CLEAN_FULL | WRITE_EVICT_FULL => {
                 // copy-backs need no snoops and bypass the line lock
+                self.xmon[line] &= !bit(l);
                 self.wb_pending[line] += 1;
                 let t = self.htx[id].as_mut().unwrap();
                 t.phase = Ph::CbData;
                 self.send_rn(l, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn: f.txn, opcode: COMP_DBID_RESP, dbid: id as u16, ..Default::default() });
             }
             EVICT => {
+                self.xmon[line] &= !bit(l);
                 self.dir[line] &= !bit(l);
                 self.send_rn(l, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn: f.txn, opcode: COMP, dbid: id as u16, ..Default::default() });
                 self.htx[id] = None;
@@ -1161,7 +1266,29 @@ impl HnF {
             (t.line, t.op, t.link, t.txn, t.exp_ack)
         };
         let mut targets: Vec<usize> = Vec::new();
-        let snoop = self.snoop_for(op);
+        // the PoC exclusive monitor (E.b 6.2): an Exclusive Load sets the reservation of its Requester, an Exclusive CleanUnique passes while it is intact,
+        // any other store or ownership request resets every reservation of the line
+        let excl = self.htx[id].as_ref().unwrap().excl;
+        match op {
+            READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED if excl => {
+                if self.cfg.fault != fault::EXCL_NO_SET {
+                    self.xmon[line] |= bit(link);
+                }
+                self.htx[id].as_mut().unwrap().resp_err = 1;
+            }
+            CLEAN_UNIQUE if excl => {
+                let pass = self.xmon[line] & bit(link) != 0;
+                let t = self.htx[id].as_mut().unwrap();
+                t.resp_err = u8::from(pass);
+                t.xfail = !pass;
+                if pass {
+                    self.xmon[line] = 0;
+                }
+            }
+            READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE | WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL | CLEAN_INVALID | MAKE_INVALID => self.xmon[line] = 0,
+            _ => {}
+        }
+        let snoop = if self.htx[id].as_ref().unwrap().xfail { None } else { self.snoop_for(op) };
         if snoop.is_some() {
             targets = (0..self.cfg.n_rnf).filter(|&r| r != link && self.dir[line] & bit(r) != 0).collect();
             for k in (1..targets.len()).rev() {
@@ -1179,6 +1306,7 @@ impl HnF {
             && targets.len() == 1
             && matches!(op, READ_SHARED | READ_UNIQUE)
             && exp_ack
+            && !excl
             && link < self.cfg.n_rnf
             && self.cfg.fwd_mask >> targets[0] & 1 != 0
             && self.cfg.dct_pct > 0
@@ -1276,12 +1404,14 @@ impl HnF {
             // (the data of a DMT is always UC, E.b 4.7.1), so no other copy may remain
             let (link, exp_ack) = (t.link, t.exp_ack);
             let others = self.dir[line] & !bit(link) != 0;
-            let eligible = exp_ack && match op {
+            let excl = self.htx[id].as_ref().unwrap().excl;
+            let forced = excl && self.fault(fault::EXCL_DMT);
+            let eligible = (exp_ack && (!excl || forced)) && match op {
                 READ_UNIQUE => true,
                 READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED => !others,
                 _ => false,
             };
-            if eligible && self.cfg.dmt_pct > 0 && self.rng.pct(self.cfg.dmt_pct) {
+            if eligible && (forced || (self.cfg.dmt_pct > 0 && self.rng.pct(self.cfg.dmt_pct))) {
                 self.hn_dmt_read(w, id);
             } else {
                 self.sn_read(id, line);
@@ -1443,7 +1573,13 @@ impl HnF {
             let t = self.htx[id].as_ref().unwrap();
             (t.mem.unwrap_or([0; WORDS]), t.mem_x)
         };
+        let xfail = self.htx[id].as_ref().unwrap().xfail;
+        let mut resp_err = self.htx[id].as_ref().unwrap().resp_err;
+        if resp_err == 0 && !self.htx[id].as_ref().unwrap().excl && matches!(op, READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED) && self.fault(fault::EXCL_OKAY) {
+            resp_err = 1;
+        }
         let resp: u8 = match op {
+            CLEAN_UNIQUE if xfail => 0b000,
             READ_ONCE | READ_NO_SNP => 0b000,
             READ_CLEAN => {
                 if others {
@@ -1479,7 +1615,7 @@ impl HnF {
             _ => 0b000,
         };
         // the requester's copy is tracked from now on
-        if matches!(op, READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE) && link < self.cfg.n_rnf {
+        if matches!(op, READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE) && link < self.cfg.n_rnf && !xfail {
             self.dir[line] |= bit(link);
         }
         let dbid = id as u16;
@@ -1487,10 +1623,11 @@ impl HnF {
             w.snaps.insert((link, txn), snap);
             for mut f in data_flits(HN, rid, txn, COMP_DATA, resp, dbid, &data, &xdata, &[0, 2], 0) {
                 f.home_nid = HN;
+                f.resp_err = resp_err;
                 self.send_rn(link, f);
             }
         } else {
-            self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: COMP, resp, dbid, ..Default::default() });
+            self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: COMP, resp, dbid, resp_err, ..Default::default() });
         }
         if exp_ack {
             let t = self.htx[id].as_mut().unwrap();
@@ -1937,6 +2074,10 @@ pub struct ChiMon {
     pub phase: Phase,
     last_flit: u64,
     reads: HashMap<(usize, u16), (u8, Line)>,
+    /// The exclusive-access scoreboard: requests by (link, TxnID) -> (opcode, line, Excl, answered), and the reservations an Exclusive Load took that nothing has
+    /// reset yet (link, line). It is built from the pins alone and is independent of the Home's monitor.
+    xreqs: HashMap<(usize, u16), (u8, usize, bool, bool)>,
+    xres: HashSet<(usize, usize)>,
     done_at: u64,
     x_at: Option<u64>,
     ops: u64,
@@ -1953,6 +2094,8 @@ impl ChiMon {
             phase: Phase::Run,
             last_flit: 0,
             reads: HashMap::new(),
+            xreqs: HashMap::new(),
+            xres: HashSet::new(),
             done_at: 0,
             x_at: None,
             ops: 0,
@@ -1963,6 +2106,55 @@ impl ChiMon {
 
     pub fn done(&self) -> bool {
         self.phase == Phase::Done
+    }
+
+    /// A request crossing the pins: remember it; an eviction ends the reservation of its sender.
+    fn xs_request(&mut self, l: usize, f: &Flit) {
+        if f.opcode == DVM_OP || f.addr < BASE {
+            return;
+        }
+        let line = line_of(f.addr);
+        self.xreqs.insert((l, f.txn), (f.opcode, line, f.excl, false));
+        if matches!(f.opcode, EVICT | WRITE_BACK_FULL | WRITE_CLEAN_FULL | WRITE_EVICT_FULL) {
+            self.xres.remove(&(l, line));
+        }
+    }
+
+    /// The first response to a request at the pins is its ordering point (the Home holds the line until the transaction is over, so the order of first responses
+    /// is the order the Home processed them in): an Exclusive Load takes a reservation, a store or ownership request of anybody resets the reservations of its
+    /// line, and an Exclusive CleanUnique passes exactly when its reservation is intact (E.b 6.2, 6.3).
+    fn xs_response(&mut self, w: &mut CWorld, c: u64, l: usize, f: &Flit) {
+        if f.ch == Ch::Rsp && matches!(f.opcode, RETRY_ACK | PCRD_GRANT) {
+            return;
+        }
+        let Some(e) = self.xreqs.get_mut(&(l, f.txn)) else { return };
+        if e.3 {
+            return;
+        }
+        e.3 = true;
+        let (opc, line, excl) = (e.0, e.1, e.2);
+        match opc {
+            READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED if excl => {
+                if f.resp_err & 3 == 1 {
+                    self.xres.insert((l, line));
+                } else {
+                    w.error(c, format!("exclusive monitor: link {l} Exclusive {} of line {line} answered with Normal Okay, the system supports exclusive access", req_name(opc)));
+                }
+            }
+            CLEAN_UNIQUE if excl => {
+                let (expect, got) = (self.xres.contains(&(l, line)), f.resp_err & 3 == 1);
+                if expect != got {
+                    w.error(c, format!("exclusive monitor: link {l} Exclusive CleanUnique of line {line}: the reservation is {} but the response is {}", if expect { "intact" } else { "gone" }, if got { "Exclusive Okay" } else { "Normal Okay" }));
+                }
+                if got {
+                    self.xres.retain(|(_, ln)| *ln != line);
+                }
+            }
+            READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE | WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL | CLEAN_INVALID | MAKE_INVALID | 0x28..=0x39 => {
+                self.xres.retain(|(_, ln)| *ln != line);
+            }
+            _ => {}
+        }
     }
 
     pub fn flits(&self) -> u64 {
@@ -2003,6 +2195,18 @@ impl ChiMon {
                     self.last_flit = c;
                 }
                 self.ck.event(c, e);
+            }
+            if l < n_rn {
+                let rq = &a.tx[Ch::Req as usize];
+                if rq.v && rq.flit.opcode != 0 {
+                    self.xs_request(l, &rq.flit);
+                }
+                for ch in [Ch::Rsp, Ch::Dat] {
+                    let d = &b.tx[ch as usize];
+                    if d.v && d.flit.opcode != 0 {
+                        self.xs_response(w, c, l, &d.flit);
+                    }
+                }
             }
             // the data scoreboard at the pins: what the Home sent a requester is the golden snapshot of its read
             let d = &b.tx[Ch::Dat as usize];

@@ -63,6 +63,8 @@ pub enum Rule {
     FwdRespRow,
     DwtResponses,
     WriteDataTarget,
+    ExclOkay,
+    ExclDirect,
 }
 
 /// (rule, catalogue ID, citation)
@@ -115,6 +117,8 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::FwdDataIds, "DCT-2", "E.b 2.6.1 Figure 2-25, Table 3-1"),
     (Rule::DwtResponses, "DWT-1", "E.b 2.3.2 (Immediate Write, DWT), 13.10.24 Table 13-21, Table 3-1"),
     (Rule::WriteDataTarget, "DWT-2", "E.b Table 3-1 (WriteData), 2.6.2"),
+    (Rule::ExclOkay, "EXC-1", "E.b 6.3.1, 13.10.47"),
+    (Rule::ExclDirect, "EXC-2", "E.b 6.3.1"),
     (Rule::FwdRespRow, "DCT-3", "E.b 4.5.3 Tables 4-29, 4-31, 4.8.3 Tables 4-53, 4-54, 13.10.45"),
 ];
 
@@ -537,6 +541,8 @@ pub struct Flit {
     pub fwd_txn: u16,
     /// RSP `FwdState` (3 bits) / DAT `FwdState` (4 bits, E.b 13.10.45). In a REQ flit the `SnpAttr` bit is `DoDWT` for a write from Home to Subordinate (E.b 13.10.24).
     pub fwd_state: u8,
+    /// RSP / DAT `RespErr` (0 Normal Okay, 1 Exclusive Okay, 2 Data Error, 3 Non-data Error; E.b 13.10.47).
+    pub resp_err: u8,
 }
 
 /// Why a cache line changed state (cause of an [`Ev::State`]).
@@ -959,6 +965,10 @@ impl Checker {
         }
         let home = f.ret_nid == f.src && f.ret_txn == f.txn;
         let requester = self.active.iter().any(|(k, t)| k.0 != link && k.1 == f.ret_nid && k.2 == f.ret_txn && matches!(t.class, RClass::Read | RClass::WriteNcb));
+        let excl_req = !home && self.active.iter().any(|(k, t)| k.0 != link && k.1 == f.ret_nid && k.2 == f.ret_txn && t.flit.excl);
+        if excl_req {
+            self.viol(Rule::ExclDirect, Some(link), format!("{}: the data of an Exclusive read goes straight from the Subordinate (ReturnNID {})", req_name(o), f.ret_nid));
+        }
         if !home && !requester {
             self.viol(Rule::RetFields, Some(link), format!("{}: ReturnNID {} / ReturnTxnID {:#x} name neither the Home nor an outstanding Requester", req_name(o), f.ret_nid, f.ret_txn));
         }
@@ -1027,6 +1037,10 @@ impl Checker {
             return;
         };
         let name = req_name(tx.flit.opcode);
+        // EXC-1: Exclusive Okay is only given to a transaction that has the Excl attribute set (E.b 6.3.1)
+        if f.resp_err & 3 == 1 && !tx.flit.excl {
+            self.viol(Rule::ExclOkay, Some(link), format!("{name} without Excl answered with Exclusive Okay (opcode {:#x})", f.opcode));
+        }
         if direct.is_some() {
             self.check_direct(link, &tx, &f);
         }
@@ -1117,7 +1131,8 @@ impl Checker {
         if is_comp {
             tx.comp = true;
             let ok = match tx.flit.opcode {
-                CLEAN_UNIQUE => matches!(f.resp & 7, 0b010 | 0b110),
+                // an Exclusive CleanUnique that failed (Normal Okay) changes no state: any Resp (E.b 6.3.3)
+                CLEAN_UNIQUE => (tx.flit.excl && f.resp_err & 3 != 1) || matches!(f.resp & 7, 0b010 | 0b110),
                 MAKE_UNIQUE => f.resp & 7 == 0b110,
                 _ => f.resp & 7 == 0 || class == RClass::Dataless && !matches!(tx.flit.opcode, EVICT),
             };
@@ -1361,7 +1376,7 @@ impl Checker {
                 None => self.viol(Rule::FwdSnoopFields, Some(link), format!("{}: FwdNID {} / FwdTxnID {:#x} name no outstanding read", snp_name(f.opcode), f.fwd_nid, f.fwd_txn)),
                 Some((k, excl)) => {
                     if excl {
-                        self.viol(Rule::FwdSnoopFields, Some(link), format!("{} for an exclusive read", snp_name(f.opcode)));
+                        self.viol(Rule::ExclDirect, Some(link), format!("{} for an Exclusive read (E.b 6.3.1: no DCT when it passes)", snp_name(f.opcode)));
                     }
                     if !self.fwd_seen.insert(k) {
                         self.viol(Rule::FwdSnoopFields, Some(link), format!("second Forwarding snoop for the read of node {} txn {:#x}", k.1, k.2));

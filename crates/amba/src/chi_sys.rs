@@ -73,6 +73,11 @@ pub struct ChiStats {
     pub dmt: u64,
     pub dct: u64,
     pub dwt: u64,
+    /// Exclusive Stores that passed / failed, atomics executed (near, far), DVM operations completed.
+    pub excl_pass: u64,
+    pub excl_fail: u64,
+    pub atomics: u64,
+    pub dvm: u64,
     pub flits: u64,
     pub cycles: u64,
 }

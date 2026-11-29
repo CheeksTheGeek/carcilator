@@ -111,7 +111,7 @@ pub fn pack(f: &Flit) -> Vec<u64> {
             b.put(7, f.src.into());
             b.put(12, f.txn.into());
             b.put(5, f.opcode.into());
-            b.skip(2); // RespErr
+            b.put(2, f.resp_err.into()); // RespErr
             b.put(3, f.resp.into());
             b.put(3, f.fwd_state.into()); // FwdState
             b.skip(3); // CBusy
@@ -139,7 +139,7 @@ pub fn pack(f: &Flit) -> Vec<u64> {
             b.put(12, f.txn.into());
             b.put(7, f.home_nid.into()); // HomeNID
             b.put(4, f.opcode.into());
-            b.skip(2); // RespErr
+            b.put(2, f.resp_err.into()); // RespErr
             b.put(3, f.resp.into());
             b.put(4, f.fwd_state.into()); // FwdState / DataPull / DataSource
             b.skip(3); // CBusy
@@ -189,7 +189,7 @@ pub fn unpack(ch: Ch, w: &[u64]) -> Flit {
             f.src = r.get(7) as u16;
             f.txn = r.get(12) as u16;
             f.opcode = r.get(5) as u8;
-            r.skip(2);
+            f.resp_err = r.get(2) as u8;
             f.resp = r.get(3) as u8;
             f.fwd_state = r.get(3) as u8;
             r.skip(3);
@@ -215,7 +215,7 @@ pub fn unpack(ch: Ch, w: &[u64]) -> Flit {
             f.txn = r.get(12) as u16;
             f.home_nid = r.get(7) as u16;
             f.opcode = r.get(4) as u8;
-            r.skip(2);
+            f.resp_err = r.get(2) as u8;
             f.resp = r.get(3) as u8;
             f.fwd_state = r.get(4) as u8;
             r.skip(3);
@@ -263,6 +263,7 @@ mod tests {
                 f.dbid = r.below(4096) as u16;
                 f.pcrd = r.below(16) as u8;
                 f.fwd_state = r.below(8) as u8;
+                f.resp_err = r.below(4) as u8;
             }
             Ch::Snp => {
                 f.opcode = r.below(32) as u8;
@@ -281,6 +282,7 @@ mod tests {
                 f.be = r.next_u64() & 0xFFFF_FFFF;
                 f.home_nid = r.below(128) as u16;
                 f.fwd_state = r.below(16) as u8;
+                f.resp_err = r.below(4) as u8;
                 f.data = [r.next_u64(), r.next_u64(), r.next_u64(), r.next_u64()];
             }
         }
@@ -327,6 +329,8 @@ mod tests {
         let rsp = pack(&Flit { ch: Ch::Rsp, tgt: 3, src: 4, txn: 5, opcode: op::COMP_DBID_RESP, resp: 6, dbid: 0x123, ..Flit::default() });
         assert_eq!(bit(&rsp, 30, 5), u64::from(op::COMP_DBID_RESP));
         assert_eq!(bit(&rsp, 37, 3), 6); // Resp after RespErr 2
+        assert_eq!(bit(&pack(&Flit { ch: Ch::Rsp, resp_err: 1, ..Flit::default() }), 35, 2), 1); // RespErr after the 5-bit opcode
+        assert_eq!(bit(&pack(&Flit { ch: Ch::Dat, resp_err: 1, ..Flit::default() }), 41, 2), 1); // RespErr after the 4-bit opcode
         assert_eq!(bit(&rsp, 46, 12), 0x123); // DBID after FwdState 3, CBusy 3
         assert_eq!(bit(&pack(&Flit { ch: Ch::Rsp, fwd_state: 6, ..Flit::default() }), 40, 3), 6); // FwdState after Resp
         let snp = pack(&Flit { ch: Ch::Snp, src: 9, txn: 0x777, opcode: op::SNP_UNIQUE, addr: 0x4000_0040, dngsd: true, ..Flit::default() });

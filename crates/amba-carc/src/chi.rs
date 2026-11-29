@@ -241,6 +241,9 @@ impl Foreign for ChiRnfF {
             issue_pct: param(init, "ISSUE_PCT", 20) as u32,
             seed: seed_of(init) + 17 * idx as u64,
             fault: fault_code(init),
+            excl_pct: pct_arg(init, "CHI_EXCL=", "EXCL_PCT"),
+            atomic_pct: pct_arg(init, "CHI_ATOMIC=", "ATOMIC_PCT"),
+            dvm_pct: pct_arg(init, "CHI_DVM=", "DVM_PCT"),
         };
         ChiRnfF { w: world(init), n: RnF::new(cfg), end: End::resolve(init, "", &[Ch::Req, Ch::Rsp, Ch::Dat], &[Ch::Rsp, Ch::Dat, Ch::Snp]), aresetn: port_in(init, "aresetn") }
     }
@@ -632,7 +635,7 @@ impl Foreign for ChiMonitorF {
             if !fail {
                 let st = &w.stats;
                 io.print(&format!(
-                    "AMBA-CHI {}: CLEAN cycles={} rnf_ops={} snoops={} retries={} dmt={} dct={} dwt={} rtl_ops={rtl_ops:?} rtl_checked={rtl_checked:?} flits={}\n",
+                    "AMBA-CHI {}: CLEAN cycles={} rnf_ops={} snoops={} retries={} dmt={} dct={} dwt={} rtl_ops={rtl_ops:?} rtl_checked={rtl_checked:?} flits={} excl={}/{} atm={} dvm={}\n",
                     self.name,
                     self.mon.cyc,
                     st.ops,
@@ -641,7 +644,11 @@ impl Foreign for ChiMonitorF {
                     st.dmt,
                     st.dct,
                     st.dwt,
-                    self.mon.flits()
+                    self.mon.flits(),
+                    st.excl_pass,
+                    st.excl_fail,
+                    st.atomics,
+                    st.dvm
                 ));
             }
         }

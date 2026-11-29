@@ -65,6 +65,17 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
   channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
   back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data bits are carried like CHI's (`chi_xdata`, `ace_xdata` runs).
 
+### Exclusive accesses (`+CHI_EXCL=n`)
+
+* A Rust RN-F runs exclusive sequences (n percent of its operations): an Exclusive Load (`ReadClean` / `ReadNotSharedDirty` / `ReadShared` with `Excl`) of a line it does not hold,
+  then the Exclusive Store: a local store when the line is Unique and its local monitor is set, a `CleanUnique` with `Excl` when it is Shared; losing the line (snoop to I,
+  eviction) resets the local monitor, and a monitor that was reset while the transaction was in progress fails the store (E.b 6.3.3). The Home keeps a PoC monitor per line (bit per
+  RN-F: set by an Exclusive Load, reset by an eviction of its owner and by any other store / ownership request): the Exclusive Load is answered `RespErr` = Exclusive Okay
+  (never by DMT / DCT, EXC-2), an Exclusive CleanUnique passes (Exclusive Okay, others invalidated) iff the bit is set, else Normal Okay and no state change.
+  EXC-1 (Exclusive Okay only for `Excl`), EXC-2; the pass / fail itself is checked by the exclusive scoreboard of `ChiMon` (golden reservations rebuilt from the first response of every
+  request at the pins; `exclusive monitor:` scoreboard lines). Faults 14 (Exclusive Okay without Excl), 15 (DMT for an Exclusive read), 16 (the Home never sets the reservation).
+  CLEAN line: `excl=pass/fail`.
+
 ### Direct Write-data Transfer (`+CHI_DWT=n`)
 
 * A full-line `WriteUniqueFull` / `WriteNoSnpFull` without `ExpCompAck` (the RN-I) is passed to the SN-F as `WriteNoSnpFull` with `DoDWT` = 1 (the `SnpAttr` bit) and
@@ -96,7 +107,7 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
 
 ## Gaps (honest list)
 
-* Atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins (DMT, DCT and DWT are, see below).
+* Atomics, stash, DVM, ACE5 / barriers are not modelled at the pins (DMT, DCT, DWT and snoopable exclusives are, see below).
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
 * Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
   configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

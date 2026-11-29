@@ -61,6 +61,8 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | DCT-3 | FwdRespRow | pre-E | flit | E.b 4.5.3 Tables 4-29, 4-31, 4.8.3 Tables 4-53, 4-54, 13.10.45 | a `SnpResp*Fwded` / `SnpRespData*Fwded` answers a Forwarding snoop only, its (`Resp`, `FwdState`) is a row of the tables for that snoop, and its `FwdState` equals the `Resp` (state and PassDirty) of the `CompData` the snoopee forwarded |
 | DWT-1 | DwtResponses | pre-E | flit | E.b 2.3.2 (Immediate Write, DWT), 13.10.24 Table 13-21, Table 3-1 | a write with `DoDWT` = 1 (the `SnpAttr` bit of a Home to Subordinate `WriteNoSnp*`) names the Home or the original Requester in `ReturnNID` / `ReturnTxnID` and is answered with a `DBIDResp` to them and a separate `Comp` to the Home, never with a `CompDBIDResp` |
 | DWT-2 | WriteDataTarget | pre-E | flit | E.b Table 3-1 (WriteData), 2.6.2 | write data is sent to the node that sent the `DBIDResp` / `CompDBIDResp` (its `SrcID`): the Subordinate in a Direct Write-data Transfer, the Home otherwise |
+| EXC-1 | ExclOkay | pre-E | flit | E.b 6.3.1, 13.10.47 | `RespErr` Exclusive Okay is only given in a response to a request with `Excl` set |
+| EXC-2 | ExclDirect | pre-E | flit | E.b 6.3.1 | the data of an Exclusive read that does not fail is not sent directly: no DMT (the Subordinate answering the Requester) and no DCT (a Forwarding snoop) |
 | SYS-1 | OutstandingAtEnd | pre-E | flit | hygiene | at `finish()` a request, snoop, write-data or credit-return is still outstanding |
 
 ## Not passively checkable (or not checked)
@@ -69,7 +71,7 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 |----|-----------|--------|-----------------|
 | NC-1 | transaction ordering between requests of one Requester (Order, ReadReceipt, request order endpoint order), `DBIDRespOrd` | E.b 2.8 | gap: needs per-address completion order semantics; the models do not reorder requests with Order set |
 | NC-2 | hazard handling at the Requester (snoop between request and completion, 4.11, 5.6) | E.b 4.11 | behavioural; the cache-state reports (REQ-9, SNP-3, ST-3) catch the resulting illegal states |
-| NC-3 | exclusive accesses, monitors, `Excl` pairing | E.b 6 | gap: not modelled |
+| NC-3 | exclusive access monitors and the pairing of an Exclusive Load with its Exclusive Store, the LP exclusive monitor, `ReadNoSnp` / `WriteNoSnp` / `MakeReadUnique` / `ReadPreferUnique` exclusives | E.b 6 | the pass / fail of an Exclusive CleanUnique depends on the Home's monitor state: it is checked by the exclusive scoreboard in the monitor (reservations rebuilt from the first response of every request at the pins, `exclusive monitor:` lines), not by a checker rule; the non-snoopable and E-only exclusives are not modelled |
 | NC-4 | cache stashing, DataPull, StashOnce, Write*Stash | E.b 5.5, 7 | gap: not modelled |
 | NC-5 | DVM operations, SnpDVMOp, DVMOp payload and Sync | E.b 8 | gap: not modelled; DVM opcodes are decoded by OPC-1 only |
 | NC-6 | Combined Writes with `DoDWT`, `DoDWT` with `TagOp`, DWT of partial writes (the Home merges them itself); forwarding snoops other than `SnpSharedFwd` / `SnpUniqueFwd` (`SnpCleanFwd`, `SnpNotSharedDirtyFwd`, `SnpOnceFwd` are accepted and their responses only partly checked) | E.b 2.5.3, 2.5.4, 4.8.3, 5 | gap: DMT is checked by DMT-1 .. DMT-3, DCT by DCT-1 .. DCT-3, full-line DWT by DWT-1, DWT-2 |

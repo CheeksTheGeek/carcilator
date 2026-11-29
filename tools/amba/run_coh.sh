@@ -26,6 +26,7 @@ ACE_XNEED='rtl_ops=[1-9][0-9]*.*rtl_checked=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*x_b
 CHI_NEED_DMT='dmt=[1-9][0-9]* dct=[0-9]+ dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 CHI_NEED_DCT='dmt=[0-9]+ dct=[1-9][0-9]* dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 CHI_NEED_DWT='dmt=[0-9]+ dct=[0-9]+ dwt=[1-9][0-9]* rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
+CHI_NEED_EXCL="$CHI_NEED.*excl=[1-9][0-9]*/[1-9][0-9]*"
 CHI_RTL="--topology chisys --n-cached 3 --n-lines 9 --store-lines 6 --n-ops 3000"
 CHI_2="--topology chisys --n-cached 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set hn.SEED=5 --set rni.SEED=11"
 CHI_X="--topology chisys --n-cached 2 --n-lines 8 --store-lines 5 --n-ops 2500 --xdata"
@@ -76,6 +77,10 @@ CONFIGS=(
   "chi_dwt;PASS;$CHI_NEED_DWT;twin:chi_rni_rtl;+CHI_DWT=60 +CHI_DMT=30 +CHI_DCT=30"
   "bug_chi_dwt_resp;FAIL:VIOLATION CHI DWT-1;;twin:chi_rni_rtl;+CHI_DWT=60 +AMBA_FAULT=13"
   "bug_chi_dwt_target;FAIL:VIOLATION CHI DWT-2;;twin:chi_rni_rtl;+CHI_DWT=60 +RNI_FAULT=3"
+  "chi_excl;PASS;$CHI_NEED_EXCL;twin:chi_rni_rtl;+CHI_EXCL=30 +CHI_DMT=40 +CHI_DCT=40"
+  "bug_chi_excl_okay;FAIL:VIOLATION CHI EXC-1;;twin:chi_rni_rtl;+CHI_EXCL=30 +AMBA_FAULT=14"
+  "bug_chi_excl_direct;FAIL:VIOLATION CHI EXC-2;;twin:chi_rni_rtl;+CHI_EXCL=30 +AMBA_FAULT=15"
+  "bug_chi_excl_monitor;FAIL:SCOREBOARD.*exclusive monitor;;twin:chi_rni_rtl;+CHI_EXCL=30 +AMBA_FAULT=16"
 )
 
 rc=0

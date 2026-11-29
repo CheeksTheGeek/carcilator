@@ -52,13 +52,19 @@ fn build_x(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64,
 /// `direct` = (DMT, DCT, DWT) percentages of the Home.
 #[allow(clippy::too_many_arguments)]
 fn build_d(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64, xdata: bool, direct: (u32, u32, u32)) -> Bench {
+    build_w(seed, fault, ops, rni_fault, rev, x_at, xdata, direct, (0, 0, 0))
+}
+
+/// `work` = (exclusive sequences, atomics, DVM operations) percentages of the RN-Fs.
+#[allow(clippy::too_many_arguments)]
+fn build_w(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64, xdata: bool, direct: (u32, u32, u32), work: (u32, u32, u32)) -> Bench {
     let n_rnf = 2 + (seed % 2) as usize;
     let n_lines = 6 + (seed / 2 % 4) as usize;
     let own_lo = n_lines * 2 / 3;
     let n_rn = n_rnf + 1;
     let issue = 15 + (seed % 4) as u32 * 10;
     let w = CWorld::new(n_rnf, n_lines);
-    let rnfs = (0..n_rnf).map(|i| RnF::new(RnFCfg { idx: i, n_lines, store_lines: own_lo, issue_pct: issue, seed: seed * 101 + i as u64, fault })).collect();
+    let rnfs = (0..n_rnf).map(|i| RnF::new(RnFCfg { idx: i, n_lines, store_lines: own_lo, issue_pct: issue, seed: seed * 101 + i as u64, fault, excl_pct: work.0, atomic_pct: work.1, dvm_pct: work.2 })).collect();
     let rni = ChiRni::new(RniCfg { id: 1 + n_rnf as u16, n_lines, own_lo, n_ops: ops, seed: seed * 31 + 7, issue_pct: 30, fault: rni_fault, xdata });
     let hn = HnF::new(HnFCfg { n_rn, n_rnf, n_lines, retry_pct: 4, dmt_pct: direct.0, dct_pct: direct.1, dwt_pct: direct.2, fwd_mask: (1 << n_rnf) - 1, seed: seed * 7919 + 13, fault });
     let sn = SnF::new(SnFCfg { n_lines, seed: seed + 5, fault });
@@ -308,6 +314,45 @@ fn write_data_sent_to_the_home_instead_of_the_dbidresp_source_is_caught_by_dwt2(
     assert!(good.clean(), "{}", good.report());
     assert!(bad.fired(Rule::WriteDataTarget), "{}", bad.report());
     assert!(bad.mon.stalled.is_none(), "{}", bad.report());
+}
+
+fn bench_w(seed: u64, fault: u32, ops: u64, work: (u32, u32, u32)) -> Bench {
+    run(build_w(seed, fault, ops, 0, false, 0, false, (0, 0, 0), work), ops)
+}
+
+/// Exclusive sequences (E.b 6.3.3): Exclusive Load, then a local store (Unique) or `CleanUnique` with `Excl` (Shared) that passes or fails with the PoC monitor.
+#[test]
+fn exclusive_sequences_are_clean_and_pass_and_fail() {
+    let (mut pass, mut fail) = (0, 0);
+    for seed in 0..10u64 {
+        let b = bench_w(seed, 0, 3000, (30, 0, 0));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        (pass, fail) = (pass + b.w.stats.excl_pass, fail + b.w.stats.excl_fail);
+        let c = run(build_w(seed, 0, 3000, 0, false, 0, false, (40, 40, 0), (30, 0, 0)), 3000);
+        assert!(c.clean(), "seed {seed} (with DMT / DCT): {}", c.report());
+    }
+    assert!(pass > 50 && fail > 20, "exclusive stores that passed / failed: {pass} / {fail}");
+}
+
+#[test]
+fn exclusive_okay_without_excl_is_caught_by_exc1() {
+    let (bad, good) = (bench_w(3, fault::EXCL_OKAY, 3000, (30, 0, 0)), bench_w(3, 0, 3000, (30, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::ExclOkay), "{}", bad.report());
+}
+
+#[test]
+fn direct_data_for_an_exclusive_read_is_caught_by_exc2() {
+    let (bad, good) = (bench_w(4, fault::EXCL_DMT, 3000, (30, 0, 0)), bench_w(4, 0, 3000, (30, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::ExclDirect), "{}", bad.report());
+}
+
+#[test]
+fn a_monitor_that_forgets_reservations_is_caught_by_the_exclusive_scoreboard() {
+    let (bad, good) = (bench_w(5, fault::EXCL_NO_SET, 3000, (30, 0, 0)), bench_w(5, 0, 3000, (30, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("exclusive monitor")), "{}", bad.report());
 }
 
 #[test]

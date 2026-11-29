@@ -19,7 +19,9 @@ Faults, chosen at run time (one binary, a fault run is the clean run plus a flag
                        7 ReturnNID on a request (RN-F 0, DMT-1), 8 wrong SrcID on direct data (SN-F, DMT-2),
                        9 CompAck to the data's SrcID (RN-F 0, DMT-3), 10 wrong FwdTxnID in a forwarding snoop (Home, DCT-1),
                        11 FwdState that disagrees with the forwarded data (RN-F 0, DCT-3), 12 wrong HomeNID in forwarded data (RN-F 0, DCT-2),
-                       13 CompDBIDResp for a DoDWT write (SN-F, DWT-1)
+                       13 CompDBIDResp for a DoDWT write (SN-F, DWT-1), 14 Exclusive Okay without Excl (Home, EXC-1), 15 DMT for an Exclusive read (Home, EXC-2),
+                       16 the Home never sets an Exclusive Load's reservation (the exclusive scoreboard)
+        +CHI_EXCL=n / +CHI_ATOMIC=n / +CHI_DVM=n   percent of the RN-F models' operations that are exclusive sequence steps / atomics / DVM operations (default 0)
         +CHI_DMT=n / +CHI_DCT=n / +CHI_DWT=n   percent of the eligible reads / writes the Home completes with Direct Memory / Cache / Write-data Transfer (default 0)
         +RNI_FAULT=n   1 the RTL RN-I sends a request flit without an L-credit (LNK-1), 2 it drives X on FLITV (X-1), 3 it sends the data of a direct write to the Home (DWT-2)
         +RNF_FAULT=n   faults of the RTL RN-F (see chi_rnf.sv)

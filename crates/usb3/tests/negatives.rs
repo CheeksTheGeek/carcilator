@@ -3,6 +3,8 @@
 //! `Rule`, so a rule without a negative test cannot exist.
 
 mod common;
+mod gen2neg;
+mod negneg;
 
 use common::*;
 use usb3::code::*;
@@ -17,6 +19,42 @@ fn tp(sub: u8, ep: u8, dir_in: bool) -> Pkt {
 
 fn dph(ep: u8, seq: u8, len: u16) -> Dph {
     Dph { addr: 1, ep, seq, len, ..Default::default() }
+}
+
+/// The checker knows the device's stream endpoint (2) and isochronous endpoint (3, MaxPacketSize 64).
+fn iso_stream_cfg(w: &mut W) {
+    w.c.cfg.stream_eps = 1 << 2;
+    w.c.cfg.iso_eps = 1 << 3;
+    w.c.cfg.iso_mps = 64;
+}
+
+/// ACK(Prime, NumP `nump`, PP 0) of the host on the stream endpoint; when `nump` > 0 the device answers NRDY(Prime).
+fn prime(w: &mut W, nump: u8, no_answer: bool) {
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, nump, sid: SID_PRIME, ..Default::default() }));
+    w.ack(0, s);
+    if !no_answer {
+        let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_NRDY, addr: 1, ep: 2, dir_in: true, sid: SID_PRIME, ..Default::default() }));
+        w.ack(1, s);
+    }
+    w.flush();
+}
+
+/// One isochronous IN service interval of endpoint 3: PING, PING_RESPONSE (when `ping`), ACK TP for two packets, two data packets with the given sequence numbers; `last` = (LPF of the
+/// second packet, LPF of the first).
+fn iso_interval(w: &mut W, ping: bool, seqs: (u8, u8), last: (bool, bool)) {
+    if ping {
+        let s = w.hp(0, tp(SUB_PING, 3, true));
+        w.ack(0, s);
+        let s = w.hp(1, tp(SUB_PINGRESP, 3, true));
+        w.ack(1, s);
+    }
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 3, dir_in: true, nump: 2, seq: 0, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.dp(1, Dph { addr: 1, ep: 3, dir_in: true, seq: seqs.0, eob: last.1, len: 64, ..Default::default() }, &[7; 64]);
+    w.ack(1, s);
+    let s = w.dp(1, Dph { addr: 1, ep: 3, dir_in: true, seq: seqs.1, eob: last.0, len: 40, ..Default::default() }, &[8; 40]);
+    w.ack(1, s);
+    w.flush();
 }
 
 fn k(d: u8) -> (Sym, bool) {
@@ -88,6 +126,36 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             v.extend(TSEQ_BODY.iter().enumerate().map(|(i, &b)| raw(if i == 4 { b ^ 1 } else { b })));
             v.extend((0..16).map(|_| raw(D10_2)));
             w.raw(0, &v);
+            w.end()
+        }
+        Rule::HotResetEntry => {
+            w.to_u0();
+            for _ in 0..5 {
+                w.tx[0].ts(true, 1);
+            }
+            w.tx[0].ts(true, 0);
+            w.end()
+        }
+        Rule::StaleAddress => {
+            w.to_u0();
+            // a clean Hot Reset (18 TS2 with Reset, then 6 without, idle) ...
+            for d in 0..2 {
+                for _ in 0..18 {
+                    w.tx[d].ts(true, 1);
+                }
+                for _ in 0..6 {
+                    w.tx[d].ts(true, 0);
+                }
+                for _ in 0..24 {
+                    w.tx[d].idle();
+                }
+            }
+            w.flush();
+            w.seq = [0; 2];
+            w.advertise();
+            // ... after which the device still answers with its old address (1; the reset device has address 0)
+            let s = w.hp(1, tp(SUB_ACK, 1, true));
+            w.ack(1, s);
             w.end()
         }
         Rule::TseqCount => {
@@ -253,7 +321,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::LfpsExit => {
             w.to_u0();
             w.enter_u1();
-            w.t += 200;
+            w.t += 2000;
             w.burst(0, 200);
             w.end()
         }
@@ -267,9 +335,135 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::ExitResponse => {
             w.to_u0();
             w.enter_u1();
-            w.t += 200;
+            w.t += 2000;
             w.burst(0, 600);
             w.c.advance(w.t + 1_100_000);
+            w.end()
+        }
+        Rule::U3Entry => {
+            w.to_u0();
+            // an upstream port requests U3 (the rest of the handshake is clean)
+            w.lc(1, Lc::GoU3);
+            w.flush();
+            w.lc(0, Lc::Lau);
+            w.flush();
+            w.fill = [false; 2];
+            w.lc(1, Lc::Lpma);
+            w.flush();
+            w.end()
+        }
+        Rule::U1MinResidency => {
+            w.to_u0();
+            w.enter_u1();
+            w.t += 100;
+            w.burst(0, 600);
+            w.t += 600;
+            w.burst(1, 600);
+            w.end()
+        }
+        Rule::FunctionWake => {
+            w.to_u0();
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_DEVNOTIF, addr: 1, ntype: NOTIF_FUNCTION_WAKE, ..Default::default() }));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::WarmResetLfps => {
+            // scaled limits (defined here): class 1000 ticks, tReset 2000..3000 ticks, detection 500 ticks
+            w.c.cfg.warm_class = 1000;
+            w.c.cfg.treset = (2000, 3000);
+            w.c.cfg.treset_delay = (1100, 1300);
+            w.to_u0();
+            w.flush();
+            w.fill = [false; 2];
+            // the downstream burst (1500 ticks) is too short; the upstream port answers in time (at 1200 ticks) and ends with it
+            w.force_lfps[0] = true;
+            w.run(1200);
+            w.force_lfps[1] = true;
+            w.run(300);
+            w.force_lfps[0] = false;
+            w.run(2);
+            w.force_lfps[1] = false;
+            w.run(10);
+            w.end()
+        }
+        Rule::WarmResetDetect => {
+            w.c.cfg.warm_class = 1000;
+            w.c.cfg.treset = (2000, 3000);
+            w.c.cfg.treset_delay = (1100, 1300);
+            w.to_u0();
+            w.flush();
+            // the downstream port signals a Warm Reset of the right length, the upstream port never declares its detection
+            w.fill = [false; 2];
+            w.force_lfps[0] = true;
+            w.run(2500);
+            w.force_lfps[0] = false;
+            w.run(10);
+            w.end()
+        }
+        Rule::UxEnable => {
+            // the device requests U1 on its own although the host never set U1_ENABLE; the rest of the handshake is clean
+            w.to_u0();
+            w.lc(1, Lc::GoU1);
+            w.flush();
+            w.lc(0, Lc::Lau);
+            w.flush();
+            w.fill = [false; 2];
+            w.lc(1, Lc::Lpma);
+            w.flush();
+            w.end()
+        }
+        Rule::PingResponse => {
+            // the device answers a PING of endpoint 3 with a PING_RESPONSE that names endpoint 2
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            let s = w.hp(0, tp(SUB_PING, 3, true));
+            w.ack(0, s);
+            let s = w.hp(1, tp(SUB_PINGRESP, 2, true));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::PingBeforeIso => {
+            // an isochronous ACK TP without a PING / PING_RESPONSE before it; the interval itself is clean
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_interval(&mut w, false, (0, 1), (true, false));
+            w.end()
+        }
+        Rule::IsoSeq => {
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_interval(&mut w, true, (0, 2), (true, false));
+            w.end()
+        }
+        Rule::IsoLpf => {
+            // the last data packet of the interval has LPF 0 (and is short)
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_interval(&mut w, true, (0, 1), (false, false));
+            w.end()
+        }
+        Rule::StreamId => {
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            prime(&mut w, 1, false);
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ERDY, addr: 1, ep: 2, dir_in: true, nump: 1, sid: 0, ..Default::default() }));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::StreamState => {
+            // a data packet of Stream 1 although no stream was started
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            prime(&mut w, 1, false);
+            let s = w.dp(1, Dph { addr: 1, ep: 2, dir_in: true, seq: 0, eob: true, len: 4, sid: 1, ..Default::default() }, &[1, 2, 3, 4]);
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::PrimeAck => {
+            // ACK(Prime) with NumP 0
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            prime(&mut w, 0, true);
             w.end()
         }
         Rule::UxSilence => {
@@ -323,6 +517,16 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.ack(1, s);
             w.end()
         }
+        Rule::RetryAfterNrdy => {
+            w.to_u0();
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_NRDY, addr: 1, ep: 1, dir_in: true, ..Default::default() }));
+            w.ack(1, s);
+            w.flush();
+            // the host retries although the endpoint answered NRDY
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 1, dir_in: true, nump: 1, seq: 0, rty: true, ..Default::default() }));
+            w.ack(0, s);
+            w.end()
+        }
         Rule::ItpInterval => {
             w.to_u0();
             let s = w.hp(0, Pkt::Itp { ts: 1, corr: 0 });
@@ -334,6 +538,8 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.end()
         }
         Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
+        Rule::ScdFormat | Rule::ScdEnd | Rule::ScdOrder | Rule::LbpmFormat | Rule::LbpmFields | Rule::CapMatch | Rule::NegRate => return (negneg::neg_rule(rule), w),
+        Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq => return (gen2neg::neg2(rule), w),
     };
     (ids, w)
 }
@@ -400,4 +606,15 @@ fn a_clean_stream_reports_nothing() {
     w.run_alive(3000);
     assert_eq!(w.end(), Vec::<&str>::new());
     let _ = LineItem::Idle;
+}
+
+#[test]
+fn a_clean_negotiation_reports_nothing_and_is_read_as_gen2() {
+    let (n, end) = negneg::Plan::healthy().build();
+    let (ids, c) = n.run(end);
+    for v in &c.v {
+        eprintln!("  {} {} t={}", v.rule.id(), v.msg, v.t);
+    }
+    assert_eq!(ids, Vec::<&str>::new());
+    assert!(c.is_gen2());
 }

@@ -6,7 +6,9 @@
 
 use crate::code::*;
 use crate::hdr::*;
+use crate::neg::*;
 use crate::sym::*;
+use crate::sym2::{SymRx2, SymTx2};
 use std::collections::VecDeque;
 
 /// Symbol time: 10 bits at 5 Gb/s (ps).
@@ -17,6 +19,92 @@ pub const fn us(n: u64) -> u64 {
 }
 pub const fn ms(n: u64) -> u64 {
     n * 500_000
+}
+
+/// Gen 2 symbol time (ps): 132 bits per 16-symbol block at 10 Gb/s (README section 8, defined here).
+pub const G2_TICK_PS: u64 = 825;
+pub const fn us2(n: u64) -> u64 {
+    n * 1_000_000 / G2_TICK_PS
+}
+pub const fn ms2(n: u64) -> u64 {
+    n * 1_000_000_000 / G2_TICK_PS
+}
+
+/// The transmit serializer of either generation behind one interface.
+pub struct TxAny {
+    pub g1: SymTx,
+    pub g2: SymTx2,
+    pub gen2: bool,
+}
+
+impl TxAny {
+    fn new(gen2: bool) -> TxAny {
+        TxAny { g1: SymTx::default(), g2: SymTx2::default(), gen2 }
+    }
+    pub fn is_empty(&self) -> bool {
+        if self.gen2 { self.g2.is_empty() } else { self.g1.is_empty() }
+    }
+    pub fn clear(&mut self) {
+        if self.gen2 {
+            self.g2.clear()
+        } else {
+            self.g1.clear()
+        }
+    }
+    pub fn ts(&mut self, two: bool, linkfn: u8) {
+        if self.gen2 { self.g2.ts(two, linkfn) } else { self.g1.ts(two, linkfn) }
+    }
+    pub fn tseq(&mut self) {
+        if self.gen2 { self.g2.tseq() } else { self.g1.tseq() }
+    }
+    pub fn skp(&mut self) {
+        if self.gen2 { self.g2.skp() } else { self.g1.skp() }
+    }
+    pub fn idle(&mut self) {
+        if self.gen2 { self.g2.idle() } else { self.g1.idle() }
+    }
+    pub fn hp(&mut self, b: &[u8; 16]) {
+        if self.gen2 { self.g2.hp(b) } else { self.g1.hp(b) }
+    }
+    /// A data packet header (Gen 2: DPHSTART and the length replica).
+    pub fn dph(&mut self, b: &[u8; 16], len: u16) {
+        if self.gen2 { self.g2.dph(b, len) } else { self.g1.hp(b) }
+    }
+    pub fn lc(&mut self, w: u16) {
+        if self.gen2 { self.g2.lc(w) } else { self.g1.lc(w) }
+    }
+    pub fn dpp(&mut self, d: &[u8], crc: u32, abort: bool) {
+        if self.gen2 { self.g2.dpp(d, crc, abort) } else { self.g1.dpp(d, crc, abort) }
+    }
+    pub fn pop(&mut self) -> Option<Sym> {
+        if self.gen2 { self.g2.pop() } else { self.g1.pop() }
+    }
+    /// The symbol popped last belongs to a SKP ordered set.
+    pub fn last_skp(&self, s: Sym) -> bool {
+        if self.gen2 { self.g2.last_skp } else { s.k && s.d == SKP }
+    }
+}
+
+/// The receive parser of either generation behind one interface.
+pub struct RxAny {
+    pub g1: SymRx,
+    pub g2: SymRx2,
+    pub gen2: bool,
+}
+
+impl RxAny {
+    pub fn new(gen2: bool) -> RxAny {
+        RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2 }
+    }
+    pub fn reset(&mut self) {
+        if self.gen2 { self.g2.reset() } else { self.g1.reset() }
+    }
+    pub fn push(&mut self, s: Sym, now: u64) {
+        if self.gen2 { self.g2.push(s, now) } else { self.g1.push(s, now) }
+    }
+    pub fn pop_ev(&mut self) -> Option<Ev> {
+        if self.gen2 { self.g2.out.pop_front() } else { self.g1.out.pop_front() }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +128,13 @@ pub enum L {
     Inactive,
     RxDetectQuiet,
     RxDetectActive,
+    /// A downstream port signalling Warm Reset: LFPS for tReset (6.9.3, Table 6-30).
+    WarmReset,
     PollLfps,
+    /// Polling.LFPSPlus (7.5.4.4), Polling.PortMatch (7.5.4.5), Polling.PortConfig (7.5.4.6): SuperSpeedPlus ports only.
+    PollLfpsPlus,
+    PollPortMatch,
+    PollPortConfig,
     PollRxEq,
     PollActive,
     PollConfig,
@@ -90,6 +184,9 @@ pub struct Timing {
     pub u3_no_lfps_resp: u64,
     /// U1 -> U2 inactivity timeout (0 = disabled).
     pub u2_inactivity: u64,
+    /// tReset: the LFPS a downstream port sends as Warm Reset (80..120 ms, typical 100 ms) and the time an upstream port needs to detect it (tResetDelay 18..50 ms).
+    pub t_reset: u64,
+    pub warm_detect: u64,
     pub ping_repeat: u64,
     pub u1_ping_timeout: u64,
     pub polling_burst: u64,
@@ -97,6 +194,72 @@ pub struct Timing {
     pub u1_exit_burst: u64,
     pub u2_exit_burst: u64,
     pub skp_interval: u32,
+    /// SuperSpeedPlus Gen 2x1 operation (128b/132b, 4-bit sequence numbers, Type 1 / Type 2 credits).
+    pub gen2: bool,
+    /// Symbol time of this MAC (ps): 2000 (Gen 1) or 825 (Gen 2).
+    pub tick_ps: u64,
+    /// SuperSpeedPlus capable port: Polling runs the capability negotiation (SCD1, Polling.LFPSPlus with SCD2, Polling.PortMatch / PortConfig with LBPM, 7.5.4) at the Gen 1
+    /// tick and switches to the matched rate at Polling.RxEQ (README 8.11). `cap_gen2` is its highest PHY capability (Gen 2x1; false = Gen 1x1), `alt` the Gen 2 timing it
+    /// switches to (`Timing::gen2()` with the run's scaled values).
+    pub ssp: bool,
+    pub cap_gen2: bool,
+    pub alt: Option<Box<Timing>>,
+}
+
+impl Timing {
+    /// `n` nanoseconds in ticks (rounded).
+    pub fn ns(&self, n: u64) -> u64 {
+        (n * 1000 + self.tick_ps / 2) / self.tick_ps
+    }
+
+    /// The specification timer values of Gen 2x1 operation (Tables 6-30, 7-7, 7-8, 7-12) in 825 ps ticks; the SKP interval is 40 blocks = 640 symbols (6.4.3.3).
+    pub fn gen2() -> Timing {
+        Timing {
+            rxdetect_quiet: ms2(12),
+            polling_lfps_timeout: ms2(360),
+            tseq_sets: 524_288,
+            active_timeout: ms2(12),
+            config_timeout: ms2(12),
+            idle_timeout: ms2(2),
+            rec_active_timeout: ms2(12),
+            rec_config_timeout: ms2(6),
+            rec_idle_timeout: ms2(2),
+            hot_active_timeout: ms2(12),
+            hot_exit_timeout: ms2(2),
+            u0_recovery: ms2(1),
+            u0l: us2(10),
+            pending_hp: us2(10),
+            credit_hp: us2(5000),
+            pm_lc: us2(4),
+            pm_entry: us2(8),
+            u1_min_residency: us2(3),
+            ux_exit: us2(6000),
+            no_lfps_resp: ms2(2),
+            u3_no_lfps_resp: ms2(10),
+            u2_inactivity: 0,
+            t_reset: ms2(100),
+            warm_detect: ms2(30),
+            ping_repeat: ms2(200),
+            u1_ping_timeout: ms2(300),
+            polling_burst: us2(1),
+            polling_repeat: us2(10),
+            u1_exit_burst: us2(1),
+            u2_exit_burst: us2(81),
+            skp_interval: 640,
+            gen2: true,
+            tick_ps: G2_TICK_PS,
+            ssp: false,
+            cap_gen2: true,
+            alt: None,
+        }
+    }
+}
+
+impl Timing {
+    /// A SuperSpeedPlus capable port (highest PHY capability Gen 2x1 when `cap_gen2`, else Gen 1x1) with the specification values at both rates.
+    pub fn ssp(cap_gen2: bool) -> Timing {
+        Timing { ssp: true, cap_gen2, alt: Some(Box::new(Timing::gen2())), ..Timing::default() }
+    }
 }
 
 impl Default for Timing {
@@ -124,6 +287,8 @@ impl Default for Timing {
             no_lfps_resp: ms(2),
             u3_no_lfps_resp: ms(10),
             u2_inactivity: 0,
+            t_reset: ms(100),
+            warm_detect: ms(30),
             ping_repeat: ms(200),
             u1_ping_timeout: ms(300),
             polling_burst: 500,
@@ -131,6 +296,11 @@ impl Default for Timing {
             u1_exit_burst: 480,
             u2_exit_burst: 40_500,
             skp_interval: 354,
+            gen2: false,
+            tick_ps: TICK_PS,
+            ssp: false,
+            cap_gen2: false,
+            alt: None,
         }
     }
 }
@@ -164,6 +334,7 @@ pub enum Fault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RxPkt {
     pub pkt: Pkt,
+    pub class: u8,
     /// Payload of a data packet: bytes and whether the payload is bad (CRC-32 error, aborted, missing, length mismatch).
     pub dpp: Option<(Vec<u8>, bool)>,
     pub dl: bool,
@@ -184,6 +355,16 @@ pub struct Stats {
     pub ux_exits: u32,
     pub lup_ldn_tx: u32,
     pub skp_tx: u32,
+    pub sync_tx: u32,
+    pub sds_tx: u32,
+    /// LGO_Ux link commands this port sent (low power entries it initiated).
+    pub lgo_tx: u32,
+    /// LFPS exit / wakeup handshakes this port initiated.
+    pub exits_initiated: u32,
+    /// Entries to Hot Reset.Active (either role).
+    pub hot_resets: u32,
+    /// Warm Resets signalled (downstream) or detected (upstream).
+    pub warm_resets: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -193,6 +374,8 @@ struct Slot {
     dpp: Option<Vec<u8>>,
     resent: bool,
     sent_u0: bool,
+    /// Credit class: 0 = Type 1 (TP, ITP, LMP, periodic DP; the only class in SuperSpeed), 1 = Type 2 (asynchronous DP).
+    class: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,8 +406,8 @@ pub struct Mac {
     pub st: L,
     pub now: u64,
     t_st: u64,
-    tx: SymTx,
-    rx: SymRx,
+    pub tx: TxAny,
+    rx: RxAny,
     pub stats: Stats,
     pub term_on: bool,
     // training
@@ -235,6 +418,9 @@ pub struct Mac {
     first_seen: bool,
     after_first: u32,
     sent_units: u32,
+    ts_since_sync: u32,
+    tseq_since_sync: u32,
+    sds_sent: bool,
     tseq_sent: u32,
     idle_consec: u32,
     hot_reset_attempt: bool,
@@ -247,6 +433,32 @@ pub struct Mac {
     lfps_rx_prev: bool,
     lfps_sent_at_first_rx: u32,
     burst_phase: u64,
+    // SuperSpeedPlus negotiation (Polling.LFPS with SCD, LFPSPlus, PortMatch, PortConfig)
+    neg: bool,
+    alt: Option<Box<Timing>>,
+    script: Script,
+    poll_start: u64,
+    lfps_rx_start: u64,
+    lfps_idle_len: u64,
+    scd_rx: ScdRx,
+    lbpm_rx: LbpmRx,
+    /// SCD1 / SCD2 / plain bursts sent in the current substate, SCD seen, first SCD received after this many SCD1 sent.
+    scd_tx_units: u32,
+    scd_tx_after_rx: u32,
+    scd2_tx_after_rx: u32,
+    plain_mode: bool,
+    plain_tx: u32,
+    scd_bit: usize,
+    end_scd_due: bool,
+    lbpm_open: bool,
+    lbpm_t0: u64,
+    cap_gen2: bool,
+    pm_rx_match: u32,
+    pm_tx_after: u32,
+    cfg_rx_run: u32,
+    cfg_tx_after: u32,
+    cfg_extra: u32,
+    hold_since: Option<u64>,
     lf: Lf,
     ux_entry_t: u64,
     ping_next: u64,
@@ -262,12 +474,14 @@ pub struct Mac {
     tx_seq: u8,
     ack_seq: u8,
     rx_seq: u8,
-    remote_credit: u8,
-    tx_cred_idx: u8,
-    rx_cred_idx: u8,
-    local_free: u8,
+    remote_credit: [u8; 2],
+    tx_cred_idx: [u8; 2],
+    rx_cred_idx: [u8; 2],
+    local_free: [u8; 2],
     got_adv: bool,
-    got_cred: bool,
+    got_cred: [bool; 2],
+    /// Header sequence number mask (7 SuperSpeed, 15 SuperSpeedPlus).
+    smask: u8,
     rx_q: VecDeque<RxPkt>,
     pre_u0: VecDeque<Ev>,
     awaiting_dpp: Option<(Pkt, bool)>,
@@ -280,7 +494,7 @@ pub struct Mac {
     force_pm_accept: bool,
     pend_deadline: Option<u64>,
     pend_fail: u32,
-    cred_deadline: Option<u64>,
+    cred_deadline: [Option<u64>; 2],
     rx_activity: u64,
     last_tx_unit: u64,
     pub last_traffic: u64,
@@ -293,12 +507,17 @@ pub struct Mac {
     n_ts: u32,
     n_dpp: u32,
     pub rx_hold: bool,
+    want_warm: bool,
+    warm_armed: bool,
     pub log: Vec<String>,
     pub verbose: bool,
 }
 
 impl Mac {
-    pub fn new(role: Role, cfg: Timing) -> Mac {
+    pub fn new(role: Role, mut cfg: Timing) -> Mac {
+        let gen2 = cfg.gen2;
+        let alt = cfg.alt.take();
+        let (neg, cap_gen2) = (cfg.ssp && !gen2, cfg.cap_gen2);
         let mut m = Mac {
             role,
             cfg,
@@ -306,8 +525,8 @@ impl Mac {
             st: L::RxDetectQuiet,
             now: 0,
             t_st: 0,
-            tx: SymTx::default(),
-            rx: SymRx::default(),
+            tx: TxAny::new(gen2),
+            rx: RxAny::new(gen2),
             stats: Stats::default(),
             term_on: true,
             tx_linkfn: 0,
@@ -317,6 +536,9 @@ impl Mac {
             first_seen: false,
             after_first: 0,
             sent_units: 0,
+            ts_since_sync: 32,
+            tseq_since_sync: 16384,
+            sds_sent: false,
             tseq_sent: 0,
             idle_consec: 0,
             hot_reset_attempt: false,
@@ -328,6 +550,30 @@ impl Mac {
             lfps_rx_prev: false,
             lfps_sent_at_first_rx: 0,
             burst_phase: 0,
+            neg: false,
+            alt: None,
+            script: Script::default(),
+            poll_start: 0,
+            lfps_rx_start: 0,
+            lfps_idle_len: 0,
+            scd_rx: ScdRx::default(),
+            lbpm_rx: LbpmRx::default(),
+            scd_tx_units: 0,
+            scd_tx_after_rx: 0,
+            scd2_tx_after_rx: 0,
+            plain_mode: false,
+            plain_tx: 0,
+            scd_bit: 0,
+            end_scd_due: false,
+            lbpm_open: false,
+            lbpm_t0: 0,
+            cap_gen2: false,
+            pm_rx_match: 0,
+            pm_tx_after: 0,
+            cfg_rx_run: 0,
+            cfg_tx_after: 0,
+            cfg_extra: 0,
+            hold_since: None,
             lf: Lf::None,
             ux_entry_t: 0,
             ping_next: 0,
@@ -341,12 +587,13 @@ impl Mac {
             tx_seq: 0,
             ack_seq: 0,
             rx_seq: 0,
-            remote_credit: 0,
-            tx_cred_idx: 0,
-            rx_cred_idx: 0,
-            local_free: 4,
+            remote_credit: [0; 2],
+            tx_cred_idx: [0; 2],
+            rx_cred_idx: [0; 2],
+            local_free: [4; 2],
             got_adv: false,
-            got_cred: false,
+            got_cred: [false; 2],
+            smask: if gen2 { 15 } else { 7 },
             rx_q: VecDeque::new(),
             pre_u0: VecDeque::new(),
             awaiting_dpp: None,
@@ -359,7 +606,7 @@ impl Mac {
             force_pm_accept: false,
             pend_deadline: None,
             pend_fail: 0,
-            cred_deadline: None,
+            cred_deadline: [None; 2],
             rx_activity: 0,
             last_tx_unit: 0,
             last_traffic: 0,
@@ -371,14 +618,43 @@ impl Mac {
             n_ts: 0,
             n_dpp: 0,
             rx_hold: false,
+            want_warm: false,
+            warm_armed: true,
             log: Vec::new(),
             verbose: false,
         };
+        m.neg = neg;
+        m.alt = alt;
+        m.cap_gen2 = cap_gen2 && m.alt.is_some();
         m.set(L::RxDetectQuiet);
         m
     }
 
+    /// Operate at the other rate (SuperSpeedPlus ports only): the timing set, the serializer and the parser are exchanged, the tick counters are rescaled to the new tick.
+    fn switch_rate(&mut self, gen2: bool) {
+        if self.cfg.gen2 == gen2 {
+            return;
+        }
+        let Some(mut other) = self.alt.take() else { return };
+        let old = self.cfg.tick_ps;
+        std::mem::swap(&mut self.cfg, &mut *other);
+        self.alt = Some(other);
+        let new = self.cfg.tick_ps;
+        self.now = self.now * old / new;
+        self.t_st = self.t_st * old / new;
+        self.tx = TxAny::new(gen2);
+        self.rx = RxAny::new(gen2);
+        self.smask = if gen2 { 15 } else { 7 };
+        self.lfps_rx_len = 0;
+        self.lfps_rx_prev = false;
+        self.lfps_idle_len = 0;
+        self.script.clear();
+    }
+
     fn set(&mut self, s: L) {
+        if self.neg && matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
+            self.switch_rate(false);
+        }
         if self.verbose {
             self.log.push(format!("t={} {:?} {:?} -> {:?}", self.now, self.role, self.st, s));
         }
@@ -389,8 +665,12 @@ impl Mac {
         self.first_seen = false;
         self.after_first = 0;
         self.sent_units = 0;
+        self.ts_since_sync = 32;
+        self.tseq_since_sync = 16384;
+        self.sds_sent = false;
         self.idle_consec = 0;
         self.tx.clear();
+        self.script.clear();
         self.lf = Lf::None;
     }
 
@@ -404,12 +684,37 @@ impl Mac {
     }
 
     /// Queue a header packet (and a payload for a data packet header). `false` when the queue is full.
-    pub fn send(&mut self, p: Pkt, dpp: Option<Vec<u8>>) -> bool {
+    pub fn send(&mut self, mut p: Pkt, dpp: Option<Vec<u8>>) -> bool {
         if self.tx_pending.len() >= 8 {
             return false;
         }
+        if self.cfg.gen2 {
+            // SuperSpeedPlus: the transfer type field of ACK TPs and data packet headers (Tables 8-13, 8-25); control endpoint = control, else bulk
+            match &mut p {
+                Pkt::Dp(d) if d.tt == 0 => d.tt = if d.ep == 0 { TT_CONTROL } else { TT_BULK },
+                Pkt::Tp(t) if t.sub == SUB_ACK && t.tt == 0 => t.tt = if t.ep == 0 { TT_CONTROL } else { TT_BULK },
+                _ => {}
+            }
+        }
         self.tx_pending.push_back((p, dpp));
         true
+    }
+
+    /// The number of credit classes in use (2 in SuperSpeedPlus: Type 1 and Type 2).
+    fn ncls(&self) -> usize {
+        if self.cfg.gen2 { 2 } else { 1 }
+    }
+
+    /// Credit class of a header packet: Type 2 = asynchronous (control / bulk) data packets; Type 1 = everything else (7.2.4.1).
+    pub fn class_of(&self, p: &Pkt) -> u8 {
+        match p {
+            Pkt::Dp(d) if self.cfg.gen2 && d.tt != TT_ISO && d.tt != TT_INT => 1,
+            _ => 0,
+        }
+    }
+
+    fn lcrd(&self, class: usize, x: u8) -> Lc {
+        if class == 0 { Lc::Lcrd(x) } else { Lc::Lcrd2(x) }
     }
 
     pub fn tx_backlog(&self) -> usize {
@@ -428,26 +733,64 @@ impl Mac {
             }
         }
         let p = self.rx_q.pop_front()?;
-        self.local_free += 1;
-        let mut x = self.tx_cred_idx;
+        let c = p.class as usize;
+        self.local_free[c] += 1;
+        let mut x = self.tx_cred_idx[c];
         if self.fault == Fault::LcrdSkip(self.n_cred + 1) {
             x = (x + 1) & 3;
-            self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+            self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) & 3;
         }
         self.n_cred += 1;
-        self.lc_q.push_back(Lc::Lcrd(x));
-        self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+        let l = self.lcrd(c, x);
+        self.lc_q.push_back(l);
+        self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) & 3;
         if self.fault == Fault::ExtraLcrd(self.n_cred) {
             // one more credit than there are buffers, in the right letter order: the partner's credit count would exceed four
-            self.lc_q.push_back(Lc::Lcrd(self.tx_cred_idx));
-            self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+            let l = self.lcrd(c, self.tx_cred_idx[c]);
+            self.lc_q.push_back(l);
+            self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) & 3;
         }
         Some(p)
     }
 
     /// Ask for a low-power link state; done when the entry conditions hold (7.2.4.2.2).
     pub fn request_ux(&mut self, u: Ux) {
+        // only a downstream port can initiate U3 entry (7.2.4.2.4)
+        if u == Ux::U3 && self.role == Role::Up {
+            return;
+        }
         self.pm_req = Some(u);
+    }
+
+    /// Ticks since this port entered its present link state.
+    pub fn state_age(&self) -> u64 {
+        self.now - self.t_st
+    }
+
+    /// Direct a downstream port to issue a Warm Reset (any state but eSS.Disabled): LFPS for tReset, then Rx.Detect (7.4.2).
+    pub fn warm_reset(&mut self) {
+        if self.role == Role::Down {
+            self.want_warm = true;
+        }
+    }
+
+    /// Everything a Warm Reset throws away on either port: link state, flow control, queues, error counters (7.4.2).
+    fn warm_reset_port(&mut self) {
+        self.stats.warm_resets += 1;
+        self.link_errors = 0;
+        self.tx_pending.clear();
+        self.txbuf.clear();
+        self.rx_q.clear();
+        self.lc_q.clear();
+        self.pre_u0.clear();
+        self.awaiting_dpp = None;
+        self.pm = Pm::Idle;
+        self.pm_req = None;
+        self.pm_pending_go = None;
+        self.hot_reset_attempt = false;
+        self.want_recovery = None;
+        self.poll_timeout_count = 0;
+        self.set(L::RxDetectQuiet);
     }
 
     /// Direct the port to Recovery (and to a Hot Reset attempt when `hot`).
@@ -462,10 +805,10 @@ impl Mac {
             && self.tx_pending.is_empty()
             && self.rx_q.is_empty()
             && self.lc_q.is_empty()
-            && self.local_free == 4
-            && self.remote_credit == 4
+            && self.local_free[..self.ncls()].iter().all(|&x| x == 4)
+            && self.remote_credit[..self.ncls()].iter().all(|&x| x == 4)
             && self.got_adv
-            && self.got_cred
+            && self.got_cred[..self.ncls()].iter().all(|&x| x)
             && self.awaiting_dpp.is_none()
             && self.tx.is_empty()
     }
@@ -483,6 +826,7 @@ impl Mac {
     pub fn request_exit(&mut self) {
         if self.ux_state().is_some() && self.lf == Lf::None {
             let (min, _) = self.exit_params();
+            self.stats.exits_initiated += 1;
             self.lf = Lf::Init { start: self.now, min };
         }
     }
@@ -522,30 +866,33 @@ impl Mac {
             self.txbuf.clear();
             self.rx_q.clear();
             self.awaiting_dpp = None;
-            self.local_free = 4;
+            self.local_free = [4; 2];
         }
         self.next_tx_idx = 0;
         for s in &mut self.txbuf {
             s.sent_u0 = false;
             s.resent = true;
         }
-        self.tx_cred_idx = 0;
-        self.rx_cred_idx = 0;
-        self.remote_credit = 0;
+        self.tx_cred_idx = [0; 2];
+        self.rx_cred_idx = [0; 2];
+        self.remote_credit = [0; 2];
         self.got_adv = false;
-        self.got_cred = false;
+        self.got_cred = [false; 2];
         self.rx_bad = false;
         self.hp_fail = 0;
         self.pm = Pm::Idle;
         self.pm_pending_go = None;
         self.lc_q.clear();
-        self.lc_q.push_back(Lc::Good(self.rx_seq.wrapping_sub(1) & 7));
-        for i in 0..self.local_free {
-            self.lc_q.push_back(Lc::Lcrd(i));
+        self.lc_q.push_back(Lc::Good(self.rx_seq.wrapping_sub(1) & self.smask));
+        for c in 0..self.ncls() {
+            for i in 0..self.local_free[c] {
+                let l = self.lcrd(c, i);
+                self.lc_q.push_back(l);
+            }
+            self.tx_cred_idx[c] = self.local_free[c] & 3;
         }
-        self.tx_cred_idx = self.local_free & 3;
         self.pend_deadline = Some(self.now + self.cfg.pending_hp);
-        self.cred_deadline = Some(self.now + self.cfg.credit_hp);
+        self.cred_deadline = [Some(self.now + self.cfg.credit_hp), if self.cfg.gen2 { Some(self.now + self.cfg.credit_hp) } else { None }];
         self.hot_reset_attempt = false;
         self.pend_fail = 0;
         self.poll_timeout_count = 0;
@@ -570,29 +917,105 @@ impl Mac {
                 self.rx.reset();
             }
         }
-        while let Some(e) = self.rx.out.pop_front() {
+        while let Some(e) = self.rx.pop_ev() {
             self.on_ev(e);
         }
-        self.run(far_term)
+        // an upstream port detects a Warm Reset in every state but eSS.Disabled: LFPS of at least tResetDelay (6.9.3)
+        if self.role == Role::Up && self.st != L::Disabled {
+            if !self.lfps_rx_prev {
+                self.warm_armed = true;
+            } else if self.warm_armed && self.lfps_rx_len >= self.cfg.warm_detect {
+                self.warm_armed = false;
+                self.warm_reset_port();
+                // the upstream port keeps asserting the Warm Reset LFPS until it no longer receives LFPS from the downstream port (6.9.3)
+                self.set(L::WarmReset);
+                return Item::Lfps;
+            }
+        }
+        if self.role == Role::Down && self.want_warm && self.st != L::Disabled {
+            self.want_warm = false;
+            self.tx.clear();
+            self.warm_reset_port();
+            self.stats.warm_resets -= 1;
+            self.set(L::WarmReset);
+        }
+        let out = self.run(far_term);
+        if self.cfg.gen2 && !matches!(out, Item::Sym(_)) && self.tx.is_empty() {
+            // electrical idle / LFPS: the block alignment starts afresh with the next symbol
+            self.tx.g2.restart();
+        }
+        out
     }
 
     fn lfps_rx_note(&mut self, on: bool) {
         if on {
-            self.lfps_rx_len += 1;
-        } else if self.lfps_rx_prev {
-            // a burst ended
-            if self.st == L::PollLfps && (us(0) + 100..=us(3)).contains(&self.lfps_rx_len) {
-                if self.lfps_rx_bursts == 0 {
-                    self.lfps_sent_at_first_rx = self.lfps_tx_burst;
-                }
-                self.lfps_rx_bursts += 1;
+            if !self.lfps_rx_prev {
+                self.lfps_rx_start = self.now;
             }
-            self.lfps_rx_len = 0;
+            self.lfps_rx_len += 1;
+            self.lfps_idle_len = 0;
+        } else {
+            self.lfps_idle_len += 1;
+            if self.lfps_rx_prev {
+                // a burst ended
+                if matches!(self.st, L::PollLfps | L::PollLfpsPlus) && (self.cfg.ns(200)..=self.cfg.ns(3000)).contains(&self.lfps_rx_len) {
+                    if self.lfps_rx_bursts == 0 {
+                        self.lfps_sent_at_first_rx = self.lfps_tx_burst;
+                    }
+                    self.lfps_rx_bursts += 1;
+                }
+                if self.neg {
+                    self.on_neg_burst(self.lfps_rx_start, self.lfps_rx_len);
+                }
+                self.lfps_rx_len = 0;
+            }
         }
         if !on && !self.lfps_rx_prev {
             self.lfps_rx_len = 0;
         }
         self.lfps_rx_prev = on;
+    }
+
+    /// A received LFPS burst (start tick, length in ticks) of a negotiating port: SCD trains in Polling.LFPS / LFPSPlus, LBPM in PortMatch / PortConfig.
+    fn on_neg_burst(&mut self, start: u64, len: u64) {
+        let (sp, lp) = (start * self.cfg.tick_ps, len * self.cfg.tick_ps);
+        match self.st {
+            L::PollLfps | L::PollLfpsPlus => {
+                if let Some(k) = self.scd_rx.burst(sp, lp) {
+                    if self.verbose {
+                        self.log.push(format!("t={} {:?} SCD{k} received", self.now, self.role));
+                    }
+                }
+            }
+            L::PollPortMatch | L::PollPortConfig => {
+                if let Some(b) = self.lbpm_rx.burst(lp) {
+                    self.on_lbpm(b);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_lbpm(&mut self, b: u8) {
+        match (self.st, decode_lbpm(b)) {
+            (L::PollPortMatch, Lbpm::Cap { gen2, x2: false }) => {
+                if gen2 == self.cap_gen2 {
+                    self.pm_rx_match += 1;
+                } else {
+                    // the port with the higher capability adjusts to the partner's (7.5.4.5.2)
+                    if self.cap_gen2 && !gen2 {
+                        self.cap_gen2 = false;
+                        self.pm_tx_after = 0;
+                    }
+                    self.pm_rx_match = 0;
+                }
+            }
+            (L::PollPortMatch, Lbpm::Ready) => self.pm_rx_match += 1,
+            (L::PollPortConfig, Lbpm::Ready) => self.cfg_rx_run += 1,
+            (L::PollPortMatch, _) => self.pm_rx_match = 0,
+            (L::PollPortConfig, _) => self.cfg_rx_run = 0,
+            _ => {}
+        }
     }
 
     // ---------------- receive events ----------------
@@ -669,16 +1092,22 @@ impl Mac {
     fn on_u0_ev(&mut self, e: Ev) {
         let skip_missing = matches!(e.ev, RxEv::Dpp { .. } | RxEv::Err(_) | RxEv::Hp(_));
         match e.ev {
-            RxEv::Ts { .. } | RxEv::Tseq { .. } => {
+            RxEv::Ts { .. } | RxEv::Tseq { .. } | RxEv::Sync { .. } | RxEv::Sds { .. } => {
                 if self.want_recovery.is_none() {
                     self.want_recovery = Some("TS1 received in U0");
                 }
             }
             RxEv::Lc { w0, w1 } => {
-                if w0 != w1 {
+                let ssp = self.cfg.gen2;
+                // SuperSpeed: both words equal and good; SuperSpeedPlus: one good word is enough (7.3.5)
+                let c = if ssp {
+                    Lc::from_word_gen(w0, true).or_else(|_| Lc::from_word_gen(w1, true))
+                } else if w0 == w1 {
+                    Lc::from_word(w0)
+                } else {
                     return;
-                }
-                if let Ok(c) = Lc::from_word(w0) {
+                };
+                if let Ok(c) = c {
                     self.rx_activity = self.now;
                     self.on_lc(c);
                 }
@@ -745,19 +1174,20 @@ impl Mac {
             self.want_recovery = Some("Rx header sequence number mismatch");
             return;
         }
-        if self.local_free == 0 {
+        let class = Pkt::from_dw(p.dw).map(|k| self.class_of(&k)).unwrap_or(0) as usize;
+        if self.local_free[class] == 0 {
             self.want_recovery = Some("no Rx header buffer");
             return;
         }
         self.hp_fail = 0;
         self.last_traffic = self.now;
         self.lc_q.push_back(Lc::Good(self.rx_seq));
-        self.rx_seq = (self.rx_seq + 1) & 7;
-        self.local_free -= 1;
+        self.rx_seq = (self.rx_seq + 1) & self.smask;
+        self.local_free[class] -= 1;
         match Pkt::from_dw(p.dw) {
             Ok(pkt) => {
                 let is_dp = matches!(pkt, Pkt::Dp(_));
-                self.rx_q.push_back(RxPkt { pkt, dpp: None, dl: p.lcw.dl });
+                self.rx_q.push_back(RxPkt { pkt, class: class as u8, dpp: None, dl: p.lcw.dl });
                 if is_dp {
                     self.awaiting_dpp = Some((pkt, true));
                 } else if let Pkt::Lmp(_) | Pkt::Itp { .. } = pkt {
@@ -766,16 +1196,25 @@ impl Mac {
             }
             Err(_) => {
                 // reserved type / sub-type: acknowledge, drop, return the credit (8.3.1.1)
-                self.local_free += 1;
-                self.lc_q.push_back(Lc::Lcrd(self.tx_cred_idx));
-                self.tx_cred_idx = (self.tx_cred_idx + 1) & 3;
+                self.local_free[class] += 1;
+                let l = self.lcrd(class, self.tx_cred_idx[class]);
+                self.lc_q.push_back(l);
+                self.tx_cred_idx[class] = (self.tx_cred_idx[class] + 1) & 3;
             }
         }
     }
 
     fn pm_conditions(&self) -> bool {
-        self.got_adv && self.got_cred && self.remote_credit == 4 && self.txbuf.is_empty() && self.tx_pending.is_empty() && self.local_free == 4 && self.rx_q.is_empty() && self.awaiting_dpp.is_none()
-            && self.lc_q.iter().all(|c| !matches!(c, Lc::Good(_) | Lc::Lcrd(_) | Lc::Lbad | Lc::Lrty))
+        let n = self.ncls();
+        self.got_adv
+            && self.got_cred[..n].iter().all(|&x| x)
+            && self.remote_credit[..n].iter().all(|&x| x == 4)
+            && self.txbuf.is_empty()
+            && self.tx_pending.is_empty()
+            && self.local_free[..n].iter().all(|&x| x == 4)
+            && self.rx_q.is_empty()
+            && self.awaiting_dpp.is_none()
+            && self.lc_q.iter().all(|c| !matches!(c, Lc::Good(_) | Lc::Lcrd(_) | Lc::Lcrd2(_) | Lc::Lbad | Lc::Lrty))
     }
 
     fn on_lc(&mut self, c: Lc) {
@@ -786,13 +1225,13 @@ impl Mac {
                     // Header Sequence Number Advertisement
                     self.got_adv = true;
                     let oldest = self.txbuf.front().map(|s| s.seq).unwrap_or(self.tx_seq);
-                    let cnt = (n.wrapping_add(1).wrapping_sub(oldest) & 7) as usize;
+                    let cnt = (n.wrapping_add(1).wrapping_sub(oldest) & self.smask) as usize;
                     if cnt <= self.txbuf.len() {
                         for _ in 0..cnt {
                             self.txbuf.pop_front();
                         }
                     }
-                    self.ack_seq = (n + 1) & 7;
+                    self.ack_seq = (n + 1) & self.smask;
                     self.next_tx_idx = 0;
                     self.pend_deadline = if self.txbuf.is_empty() { None } else { Some(self.now + self.cfg.pending_hp) };
                     self.pend_fail = 0;
@@ -801,21 +1240,22 @@ impl Mac {
                 } else {
                     self.txbuf.pop_front();
                     self.next_tx_idx = self.next_tx_idx.saturating_sub(1);
-                    self.ack_seq = (self.ack_seq + 1) & 7;
+                    self.ack_seq = (self.ack_seq + 1) & self.smask;
                     self.pend_fail = 0;
                     self.pend_deadline = if self.txbuf.is_empty() { None } else { Some(self.now + self.cfg.pending_hp) };
                 }
             }
-            Lc::Lcrd(x) => {
+            Lc::Lcrd(x) | Lc::Lcrd2(x) => {
+                let c = matches!(c, Lc::Lcrd2(_)) as usize;
                 if !self.got_adv {
                     self.want_recovery = Some("LCRD before advertisement");
-                } else if x != self.rx_cred_idx {
+                } else if x != self.rx_cred_idx[c] {
                     self.want_recovery = Some("LCRD out of order");
                 } else {
-                    self.rx_cred_idx = (x + 1) & 3;
-                    self.got_cred = true;
-                    self.remote_credit = (self.remote_credit + 1).min(4);
-                    self.cred_deadline = if self.remote_credit < 4 { Some(self.now + self.cfg.credit_hp) } else { None };
+                    self.rx_cred_idx[c] = (x + 1) & 3;
+                    self.got_cred[c] = true;
+                    self.remote_credit[c] = (self.remote_credit[c] + 1).min(4);
+                    self.cred_deadline[c] = if self.remote_credit[c] < 4 { Some(self.now + self.cfg.credit_hp) } else { None };
                 }
             }
             Lc::Lbad => {
@@ -920,25 +1360,54 @@ impl Mac {
                 }
                 Item::Idle
             }
+            L::WarmReset => {
+                if self.role == Role::Up {
+                    if !self.lfps_rx_prev {
+                        self.set(L::RxDetectQuiet);
+                        return Item::Idle;
+                    }
+                    return Item::Lfps;
+                }
+                if age >= self.cfg.t_reset {
+                    self.stats.warm_resets += 1;
+                    self.set(L::RxDetectQuiet);
+                    return Item::Idle;
+                }
+                Item::Lfps
+            }
             L::RxDetectActive => {
                 if far_term {
                     self.lfps_tx_burst = 0;
                     self.lfps_rx_bursts = 0;
                     self.lfps_sent_at_first_rx = 0;
                     self.burst_phase = 0;
+                    self.poll_enter();
                     self.set(L::PollLfps);
                 } else {
                     self.set(L::RxDetectQuiet);
                 }
                 Item::Idle
             }
+            L::PollLfps if self.neg => self.run_poll_ssp(age),
             L::PollLfps => self.run_poll_lfps(age),
+            L::PollLfpsPlus => self.run_lfps_plus(),
+            L::PollPortMatch => self.run_port_match(),
+            L::PollPortConfig => self.run_port_config(),
             L::PollRxEq => {
                 if self.tx.is_empty() {
                     if self.tseq_sent >= self.cfg.tseq_sets {
                         self.set(L::PollActive);
                         self.skp_y = 0;
                         return self.run(far_term);
+                    }
+                    if self.cfg.gen2 {
+                        // a SYNC ordered set opens the TSEQ stream and follows every 16384 TSEQ (6.4.1.2.1); no SKP ordered set is sent in Polling.RxEQ (optional, ECN)
+                        if self.tseq_since_sync >= 16384 {
+                            self.tx.g2.sync();
+                            self.stats.sync_tx += 1;
+                            self.tseq_since_sync = 0;
+                        }
+                        self.tseq_since_sync += 1;
                     }
                     self.tx.tseq();
                     self.tseq_sent += 1;
@@ -1034,6 +1503,237 @@ impl Mac {
         }
     }
 
+    fn poll_enter(&mut self) {
+        self.poll_start = self.now;
+        self.scd_rx = ScdRx::default();
+        self.lbpm_rx = LbpmRx::default();
+        self.scd_tx_units = 0;
+        self.scd_tx_after_rx = 0;
+        self.scd2_tx_after_rx = 0;
+        self.plain_mode = false;
+        self.plain_tx = 0;
+        self.scd_bit = 0;
+        self.end_scd_due = false;
+        self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
+        self.hold_since = None;
+    }
+
+    /// One tick of the script (or electrical idle when it is empty), counting the segments it starts.
+    fn script_tick(&mut self) -> Item {
+        match self.script.tick() {
+            None => Item::Idle,
+            Some((on, tag)) => {
+                match tag {
+                    Tag::Plain => self.lfps_tx_burst += 1,
+                    Tag::ScdLast => {
+                        self.scd_tx_units += 1;
+                        if self.st == L::PollLfps && self.scd_rx.scd1 + self.scd_rx.scd2 > 0 {
+                            self.scd_tx_after_rx += 1;
+                        }
+                        if self.st == L::PollLfpsPlus && self.scd_rx.scd2 > 0 {
+                            self.scd2_tx_after_rx += 1;
+                        }
+                    }
+                    Tag::LbpmEnd => {
+                        if self.st == L::PollPortMatch && self.pm_rx_match >= 2 {
+                            self.pm_tx_after += 1;
+                        }
+                        if self.st == L::PollPortConfig {
+                            if self.cfg_rx_run >= 2 {
+                                self.cfg_tx_after += 1;
+                            }
+                            if self.hold_since.is_some() || self.cfg_extra > 0 {
+                                self.cfg_extra = self.cfg_extra.saturating_sub(1);
+                            }
+                        }
+                    }
+                    Tag::None => {}
+                }
+                if on { Item::Lfps } else { Item::Idle }
+            }
+        }
+    }
+
+    /// The 4 logic values of one SCD as bursts (6.9.4.2): the last burst of the unit is tagged.
+    fn push_scd(&mut self, kind2: bool) {
+        let bits = if kind2 { SCD2 } else { SCD1 };
+        for (i, &b) in bits.iter().enumerate() {
+            let rep = self.cfg.ns(repeat_ps(b) / 1000);
+            let burst = self.cfg.polling_burst;
+            self.script.push(true, burst, if i == 3 { Tag::ScdLast } else { Tag::None });
+            self.script.push(false, rep.saturating_sub(burst), Tag::None);
+        }
+    }
+
+    fn push_plain(&mut self) {
+        self.script.push(true, self.cfg.polling_burst, Tag::Plain);
+        self.script.push(false, self.cfg.polling_repeat - self.cfg.polling_burst, Tag::None);
+    }
+
+    fn push_end_scd(&mut self) {
+        self.script.push(true, self.cfg.ns(END_SCD_BURST_PS / 1000), Tag::None);
+        self.script.push(false, self.cfg.ns(END_SCD_IDLE_PS / 1000), Tag::None);
+    }
+
+    /// Polling.LFPS of a SuperSpeedPlus port (7.5.4.3): SCD1 trains; leaves to Polling.LFPSPlus after two SCD1 sent following one SCD received, or to Polling.RxEQ at Gen 1
+    /// when the partner turns out to be SuperSpeed (no SCD, four SCD1 sent, partner's bursts seen, then 16 bursts without varying tRepeat or 60 us without LFPS).
+    fn run_poll_ssp(&mut self, _age: u64) -> Item {
+        let quiet60 = self.cfg.ns(60_000);
+        if self.now - self.poll_start >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        let scd_seen = self.scd_rx.scd1 + self.scd_rx.scd2 > 0;
+        if scd_seen && self.scd_tx_after_rx >= 2 && self.script.is_empty() {
+            self.end_scd_due = true;
+            self.set(L::PollLfpsPlus);
+            return Item::Idle;
+        }
+        if !scd_seen && self.plain_mode {
+            // SuperSpeed fallback: sixteen bursts with non-varying tRepeat, or the partner already sends TSEQ (no LFPS for 60 us)
+            if (self.plain_tx >= 16 || self.lfps_idle_len >= quiet60) && self.script.is_empty() && self.lfps_rx_bursts >= 2 {
+                self.tseq_sent = 0;
+                self.set(L::PollRxEq);
+                return Item::Idle;
+            }
+        } else if !scd_seen && self.scd_tx_units >= 4 && self.lfps_rx_bursts >= 2 && self.script.is_empty() {
+            self.plain_mode = true;
+            self.plain_tx = 0;
+        }
+        if self.script.is_empty() {
+            if self.plain_mode && !scd_seen {
+                self.plain_tx += 1;
+                self.push_plain();
+            } else {
+                self.plain_mode = false;
+                self.push_scd(false);
+            }
+        }
+        self.script_tick()
+    }
+
+    /// Polling.LFPSPlus (7.5.4.4): SCD2 trains behind an end-of-SCD marker; Polling.PortMatch after two SCD2 sent following one SCD2 received.
+    fn run_lfps_plus(&mut self) -> Item {
+        let quiet60 = self.cfg.ns(60_000);
+        if self.now - self.poll_start >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        if self.end_scd_due {
+            self.end_scd_due = false;
+            self.push_end_scd();
+        }
+        if self.scd_rx.scd2 > 0 && self.scd2_tx_after_rx >= 2 && self.script.is_empty() {
+            self.end_scd_due = true;
+            self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
+            self.pm_rx_match = 0;
+            self.pm_tx_after = 0;
+            self.lbpm_t0 = self.now;
+            self.lbpm_rx.reset();
+            self.lbpm_open = false;
+            self.set(L::PollPortMatch);
+            return Item::Idle;
+        }
+        if self.scd_rx.scd2 == 0 {
+            // SCD2 not found in 64 consecutive bursts: ordinary bursts instead, twenty of them, or the partner (SuperSpeed) already sends TSEQ (no LFPS for 60 us)
+            if self.plain_mode && (self.plain_tx >= 20 || self.lfps_idle_len >= quiet60) && self.script.is_empty() {
+                self.tseq_sent = 0;
+                self.set(L::PollRxEq);
+                return Item::Idle;
+            }
+            if !self.plain_mode && self.lfps_rx_bursts >= 64 && self.script.is_empty() {
+                self.plain_mode = true;
+                self.plain_tx = 0;
+            }
+        }
+        if self.script.is_empty() {
+            if self.plain_mode && self.scd_rx.scd2 == 0 {
+                self.plain_tx += 1;
+                self.push_plain();
+            } else {
+                self.plain_mode = false;
+                self.push_scd(true);
+            }
+        }
+        self.script_tick()
+    }
+
+    /// One LBPM byte as segments (LSb first, 6.9.5.2); the shared delimiter opens the stream.
+    fn push_lbpm(&mut self, byte: u8) {
+        let t = |m: &Mac, ps: u64| m.cfg.ns(ps / 1000);
+        let pwm = t(self, PWM_PS);
+        if !self.lbpm_open {
+            self.lbpm_open = true;
+            self.script.push(true, pwm, Tag::None);
+            self.script.push(false, pwm, Tag::None);
+        }
+        for i in 0..8 {
+            let lb = if byte >> i & 1 == 1 { Lb::One } else { Lb::Zero };
+            let on = t(self, lbps_burst_ps(lb));
+            self.script.push(true, on, if i == 7 { Tag::LbpmEnd } else { Tag::None });
+            self.script.push(false, pwm.saturating_sub(on), Tag::None);
+        }
+        self.script.push(true, pwm, Tag::None);
+        self.script.push(false, pwm, Tag::None);
+    }
+
+    /// Polling.PortMatch (7.5.4.5): PHY Capability LBPMs announce the highest capability and adjust down to the partner's; Polling.PortConfig after four matched capability
+    /// LBPMs sent following two matched ones (or Ready LBPMs) received.
+    fn run_port_match(&mut self) -> Item {
+        if self.now - self.lbpm_t0 >= self.cfg.ns(12_000_000) || self.now - self.poll_start >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        if self.end_scd_due {
+            self.end_scd_due = false;
+            self.push_end_scd();
+        }
+        if self.pm_rx_match >= 2 && self.pm_tx_after >= 4 && self.script.is_empty() {
+            self.cfg_rx_run = 0;
+            self.cfg_tx_after = 0;
+            self.cfg_extra = 0;
+            self.hold_since = None;
+            self.lbpm_open = false;
+            self.set(L::PollPortConfig);
+            return Item::Idle;
+        }
+        if self.script.is_empty() {
+            self.push_lbpm(cap_byte(self.cap_gen2));
+        }
+        self.script_tick()
+    }
+
+    /// Polling.PortConfig (7.5.4.6): PHY Ready LBPMs; the handshake is four identical ones sent after two received. The port then sends four more (defined here: it covers a
+    /// partner that finishes later), goes quiet, and starts Polling.RxEQ at the matched rate once the line has been quiet for 60 us both ways (defined here: both ports start
+    /// their first TSEQ symbol within one Gen 1 tick of each other, which the block alignment of a Gen 2 receiver relies on, README 8.11).
+    fn run_port_config(&mut self) -> Item {
+        if self.now - self.lbpm_t0 >= self.cfg.ns(12_000_000) || self.now - self.poll_start >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        if self.hold_since.is_none() && self.cfg_rx_run >= 2 && self.cfg_tx_after >= 4 {
+            self.hold_since = Some(self.now);
+            self.cfg_extra = 4;
+        }
+        if let Some(h) = self.hold_since {
+            if self.cfg_extra == 0 && self.script.is_empty() {
+                let q = self.cfg.ns(60_000);
+                if self.now - h >= q && self.lfps_idle_len >= q {
+                    self.tseq_sent = 0;
+                    let g2 = self.cap_gen2;
+                    self.switch_rate(g2);
+                    self.set(L::PollRxEq);
+                    return Item::Idle;
+                }
+                return Item::Idle;
+            }
+        }
+        if self.script.is_empty() {
+            self.push_lbpm(READY_BYTE);
+        }
+        self.script_tick()
+    }
+
     fn poll_fail(&mut self) {
         self.poll_timeout_count += 1;
         let c = self.poll_timeout_count;
@@ -1079,7 +1779,7 @@ impl Mac {
         }
         if self.tx.is_empty() {
             let reset = match self.role {
-                Role::Down => self.reset_clean_seen == 0,
+                Role::Down => self.reset_sent < 16 || self.reset_clean_seen == 0,
                 Role::Up => self.reset_sent < 16 + 2,
             };
             if reset {
@@ -1087,7 +1787,7 @@ impl Mac {
             } else if self.reset_clean_seen > 0 || self.role == Role::Up {
                 self.after_first += (self.reset_clean_seen > 0) as u32;
             }
-            self.tx.ts(true, if reset { 1 } else { 0 });
+            self.send_ts(true, if reset { 1 } else { 0 });
             self.skp_after_unit(false);
         }
         self.tx_pop()
@@ -1104,10 +1804,9 @@ impl Mac {
         }
         if wrong {
             // a TS2 whose identifier symbols are TS1's D10.2
-            self.tx.ts(false, self.tx_linkfn);
-            // overwrite: simplest is to push a malformed set: change nothing else
+            self.send_ts(false, self.tx_linkfn);
         } else {
-            self.tx.ts(two, self.tx_linkfn);
+            self.send_ts(two, self.tx_linkfn);
         }
         if self.first_seen {
             self.after_first += 1;
@@ -1116,8 +1815,28 @@ impl Mac {
         self.skp_after_unit(false);
     }
 
+    /// One TS1 / TS2 ordered set; in Gen 2 a SYNC ordered set precedes the first one and every 32nd (6.4.1.2.1 rules 3, 4).
+    fn send_ts(&mut self, two: bool, linkfn: u8) {
+        if self.cfg.gen2 {
+            if self.ts_since_sync >= 32 {
+                self.tx.g2.sync();
+                self.stats.sync_tx += 1;
+                self.ts_since_sync = 0;
+            }
+            self.ts_since_sync += 1;
+        }
+        self.tx.ts(two, linkfn);
+    }
+
     fn idle_tx(&mut self) {
         if !self.tx.is_empty() {
+            return;
+        }
+        if self.cfg.gen2 && !self.sds_sent {
+            // a single SDS ordered set before the first data block of the idle stream (7.5.4.10.1, 7.5.10.5.1)
+            self.sds_sent = true;
+            self.tx.g2.sds();
+            self.stats.sds_tx += 1;
             return;
         }
         self.tx.idle();
@@ -1136,12 +1855,14 @@ impl Mac {
                 return true;
             }
             if lf & 1 == 1 && self.role == Role::Up {
+                self.stats.hot_resets += 1;
                 self.set(L::HotActive);
                 self.reset_sent = 0;
                 self.reset_clean_seen = 0;
                 return true;
             }
             if from_rec && self.hot_reset_attempt && self.role == Role::Down {
+                self.stats.hot_resets += 1;
                 self.set(L::HotActive);
                 self.reset_sent = 0;
                 self.reset_clean_seen = 0;
@@ -1177,7 +1898,7 @@ impl Mac {
     fn tx_pop(&mut self) -> Item {
         match self.tx.pop() {
             Some(s) => {
-                if !(s.k && s.d == SKP) {
+                if !self.tx.last_skp(s) {
                     self.skp_y += 1;
                 }
                 Item::Sym(s)
@@ -1205,10 +1926,12 @@ impl Mac {
                     return Item::Idle;
                 }
             }
-            if let Some(d) = self.cred_deadline {
-                if self.now > d {
-                    self.recovery("CREDIT_HP_TIMER");
-                    return Item::Idle;
+            for c in 0..self.ncls() {
+                if let Some(d) = self.cred_deadline[c] {
+                    if self.now > d {
+                        self.recovery("CREDIT_HP_TIMER");
+                        return Item::Idle;
+                    }
                 }
             }
             if let Pm::Requested(_, d) = self.pm {
@@ -1268,7 +1991,8 @@ impl Mac {
         if let Some(ux) = self.pm_req {
             if self.pm == Pm::Idle && self.pm_conditions() && self.lc_q.is_empty() {
                 self.pm_req = None;
-                self.pm = Pm::Requested(ux, self.now + self.cfg.pm_lc + 20);
+                self.stats.lgo_tx += 1;
+                self.pm = Pm::Requested(ux, self.now + self.cfg.pm_lc + self.cfg.ns(40));
                 self.push_lc(match ux {
                     Ux::U1 => Lc::GoU1,
                     Ux::U2 => Lc::GoU2,
@@ -1304,34 +2028,43 @@ impl Mac {
         }
         // a slot to (re)send
         if self.next_tx_idx >= self.txbuf.len() {
-            if self.txbuf.len() >= 4 {
-                return false;
+            // the first pending packet whose credit class has a free Tx header buffer (four unacknowledged per class)
+            let mut pick = None;
+            for (i, (pkt, _)) in self.tx_pending.iter().enumerate() {
+                let c = self.class_of(pkt) as usize;
+                if self.txbuf.iter().filter(|s| s.class as usize == c).count() < 4 {
+                    pick = Some(i);
+                    break;
+                }
             }
-            let Some((pkt, dpp)) = self.tx_pending.pop_front() else { return false };
+            let Some(i) = pick else { return false };
+            let (pkt, dpp) = self.tx_pending.remove(i).unwrap();
+            let class = self.class_of(&pkt);
             let mut seq = self.tx_seq;
             self.n_hp += 1;
             if self.fault == Fault::SeqSkip(self.n_hp) {
-                seq = (seq + 1) & 7;
+                seq = (seq + 1) & self.smask;
             }
-            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp, resent: false, sent_u0: false });
-            self.tx_seq = (seq + 1) & 7;
+            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp, resent: false, sent_u0: false, class });
+            self.tx_seq = (seq + 1) & self.smask;
         }
         let i = self.next_tx_idx;
+        let c = self.txbuf[i].class as usize;
         let need_credit = !self.txbuf[i].sent_u0;
-        if need_credit && self.remote_credit == 0 && self.fault != Fault::NoCredit(self.n_hp) {
+        if need_credit && self.remote_credit[c] == 0 && self.fault != Fault::NoCredit(self.n_hp) {
             return false;
         }
-        if need_credit && self.remote_credit > 0 {
-            self.remote_credit -= 1;
-            if self.cred_deadline.is_none() {
-                self.cred_deadline = Some(self.now + self.cfg.credit_hp);
+        if need_credit && self.remote_credit[c] > 0 {
+            self.remote_credit[c] -= 1;
+            if self.cred_deadline[c].is_none() {
+                self.cred_deadline[c] = Some(self.now + self.cfg.credit_hp);
             }
         }
         self.txbuf[i].sent_u0 = true;
         self.next_tx_idx += 1;
         let s = self.txbuf[i].clone();
         let lcw = Lcw { seq: s.seq, hub: 0, dl: s.resent, df: false };
-        let mut b = hp_bytes(s.dw, lcw);
+        let mut b = if self.cfg.gen2 { hp_bytes_ssp(s.dw, lcw) } else { hp_bytes(s.dw, lcw) };
         if !s.resent {
             if self.fault == Fault::BadCrc16(self.n_hp) {
                 b[12] ^= 0xff;
@@ -1341,7 +2074,11 @@ impl Mac {
                 b[15] ^= 0x80;
             }
         }
-        self.tx.hp(&b);
+        if s.dw[0] & 31 == TYPE_DP {
+            self.tx.dph(&b, (s.dw[1] >> 16) as u16);
+        } else {
+            self.tx.hp(&b);
+        }
         if let Some(d) = &s.dpp {
             self.n_dpp += 1;
             let mut crc = crc32(d);
@@ -1371,8 +2108,8 @@ impl Mac {
         match self.lf {
             Lf::None => {
                 // receive: LFPS longer than 300 ns (150 ticks) = exit; shorter = Ping (U1)
-                if self.lfps_rx_prev && self.lfps_rx_len >= 150 {
-                    self.lf = Lf::Resp { start: self.now, min: min.max(if ux == Ux::U1 { 600 } else { min }) };
+                if self.lfps_rx_prev && self.lfps_rx_len >= self.cfg.ns(300) {
+                    self.lf = Lf::Resp { start: self.now, min: min.max(if ux == Ux::U1 { self.cfg.ns(1200) } else { min }) };
                     return Item::Lfps;
                 }
                 // U1: the upstream port sends Ping.LFPS, the downstream port expects it (7.5.7.1)
@@ -1384,7 +2121,7 @@ impl Mac {
                         }
                         if self.now >= self.ping_next {
                             self.ping_next = self.now + self.cfg.ping_repeat;
-                            self.ping_left = 60;
+                            self.ping_left = self.cfg.ns(120);
                         }
                     } else {
                         if self.lfps_rx_prev && self.lfps_rx_len == 1 {
@@ -1406,7 +2143,7 @@ impl Mac {
             Lf::Init { start, min } => {
                 let len = self.now - start;
                 let rx_on = self.lfps_rx_prev;
-                if len >= min && rx_on && self.lfps_rx_len >= 60 {
+                if len >= min && rx_on && self.lfps_rx_len >= self.cfg.ns(120) {
                     self.stats.ux_exits += 1;
                     self.recover_from_ux();
                     return Item::Idle;

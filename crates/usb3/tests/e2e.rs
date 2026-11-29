@@ -3,7 +3,7 @@
 
 use usb3::bench::Bench;
 use usb3::mac::*;
-use usb3::proto::Job;
+use usb3::proto::{CONFIG_LEN, Job};
 
 fn bench() -> Bench {
     let t = Timing { rxdetect_quiet: 50, tseq_sets: 40, ..Timing::default() };
@@ -17,7 +17,7 @@ fn enumerate_and_bulk_loopback() {
     assert!(b.run_to_done(5_000_000), "host program did not finish: {:?} host {:?} dev {:?}", b.host.stats.failed, b.host.mac.st, b.dev.mac.st);
     assert_eq!(b.host.stats.failed, None);
     assert_eq!(b.host.stats.controls, 6);
-    assert_eq!(b.host.stats.got_descriptor.len(), 44);
+    assert_eq!(b.host.stats.got_descriptor.len(), CONFIG_LEN as usize);
     assert_eq!(b.dev.stats.address, 5);
     assert!(b.dev.stats.configured);
     assert_eq!(b.host.stats.mismatches, 0);
@@ -53,7 +53,7 @@ fn delayed_echo_gives_nrdy_then_erdy() {
 
 fn check(b: &Bench) -> usb3::checker::Checker {
     let mut c = usb3::checker::Checker::new(usb3::checker::CheckCfg { tseq_sets: 40, ..Default::default() });
-    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    c.feed_taps(&b.down, &b.up, b.t);
     c
 }
 

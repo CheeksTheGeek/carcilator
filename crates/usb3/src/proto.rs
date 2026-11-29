@@ -23,7 +23,32 @@ pub fn config_descriptor() -> Vec<u8> {
     v.extend_from_slice(&[6, 0x30, 0, 0, 0, 0]);
     v.extend_from_slice(&[7, 5, 0x81, 2, 0x00, 0x04, 0]);
     v.extend_from_slice(&[6, 0x30, 0, 0, 0, 0]);
+    // endpoint 2 IN: bulk with streams (companion bmAttributes MaxStreams = 2, 8.12.1.4), endpoint 3 IN: isochronous, 64 byte packets, bMaxBurst 1, 104 bytes per interval
+    v.extend_from_slice(&[7, 5, 0x82, 2, 0x00, 0x04, 0]);
+    v.extend_from_slice(&[6, 0x30, 0, 2, 0, 0]);
+    v.extend_from_slice(&[7, 5, 0x83, 1, 64, 0, 1]);
+    v.extend_from_slice(&[6, 0x30, 1, 0, 104, 0]);
     v
+}
+
+/// Length of the configuration descriptor set (wTotalLength).
+pub const CONFIG_LEN: u16 = 70;
+/// Streams and isochronous endpoints of the device function.
+pub const EP_STREAM: u8 = 2;
+pub const EP_ISO: u8 = 3;
+/// Isochronous IN packet sizes of one service interval: a full packet of 64 bytes (MaxPacketSize) and a last packet of 40 bytes.
+pub const ISO_MPS: usize = 64;
+pub const ISO_LAST: usize = 40;
+
+/// The Function Data of stream `sid`: 16 + 8 x sid bytes (the host checks what it receives).
+pub fn stream_data(sid: u16) -> Vec<u8> {
+    (0..16 + 8 * sid as usize).map(|i| (sid as usize * 31 + i * 7) as u8).collect()
+}
+
+/// Isochronous IN data of service interval `n`, packet `p` (0 = full packet, 1 = last packet).
+pub fn iso_data(n: u32, p: u8) -> Vec<u8> {
+    let len = if p == 0 { ISO_MPS } else { ISO_LAST };
+    (0..len).map(|j| (n as u8).wrapping_mul(13).wrapping_add(j as u8).wrapping_add(p << 7)).collect()
 }
 
 fn ack(addr: u8, ep: u8, dir_in: bool, seq: u8, nump: u8) -> Pkt {
@@ -41,6 +66,28 @@ pub struct DevStats {
     pub retries_requested: u32,
     pub address: u8,
     pub configured: bool,
+    /// Device notification TPs sent.
+    pub notifications: u32,
+    /// FUNCTION_SUSPEND with function remote wake enabled has been set.
+    pub func_wake_enabled: bool,
+    /// U1_ENABLE / U2_ENABLE set by the host (9.4.9): the device may initiate that entry. Cleared by ClearFeature and by a reset.
+    pub ux_enabled: [bool; 2],
+    /// PING_RESPONSE TPs sent, isochronous data packets sent, stream data packets sent, streams started by the device (ERDY with a stream ID).
+    pub ping_responses: u32,
+    pub iso_dps: u32,
+    pub stream_dps: u32,
+    pub stream_erdys: u32,
+}
+
+/// The device side of the bulk IN stream protocol state machine (DISPSM, 8.12.1.4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sp {
+    Disabled,
+    Idle,
+    /// The device proposed this stream with an ERDY.
+    Start(u16),
+    /// Move Data with CStream.
+    Move(u16),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,6 +122,20 @@ pub struct Device {
     pub echo_delay: u64,
     /// Optional device-initiated low power entry after this many idle ticks.
     pub auto_ux: Option<(u64, Ux)>,
+    /// Remote wakeup: this many ticks after the link entered U3 the device wakes it (LFPS) and sends a FUNCTION_WAKE notification (needs function remote wake enabled).
+    pub remote_wake: Option<u64>,
+    wake_sent: bool,
+    hot_seen: u32,
+    warm_seen: u32,
+    cap_due: bool,
+    sp: Sp,
+    /// Active streams (1..=n) and which of them are Ready (data available).
+    sp_ready: Vec<bool>,
+    sp_seq: u8,
+    sp_erdy_due: bool,
+    iso_n: u32,
+    /// Fault injection for the model-to-model negatives: the nth Function Data DP uses a wrong stream ID, the ping response copies the wrong endpoint.
+    pub fault_stream_sid: bool,
 }
 
 impl Device {
@@ -99,6 +160,17 @@ impl Device {
             fifo_cap: 4,
             echo_delay: 0,
             auto_ux: None,
+            remote_wake: None,
+            wake_sent: false,
+            hot_seen: 0,
+            warm_seen: 0,
+            cap_due: false,
+            sp: Sp::Disabled,
+            sp_ready: Vec::new(),
+            sp_seq: 0,
+            sp_erdy_due: false,
+            iso_n: 0,
+            fault_stream_sid: false,
         }
     }
 
@@ -106,8 +178,9 @@ impl Device {
         let out = self.mac.tick(rx, far);
         if self.mac.stats.u0_entries != self.u0_seen {
             self.u0_seen = self.mac.stats.u0_entries;
-            if self.u0_seen == 1 {
-                self.mac.send(Pkt::Lmp(Lmp::port_cap(2, 0)), None);
+            if self.u0_seen == 1 || self.cap_due {
+                self.cap_due = false;
+                self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(2, 0, self.mac.cfg.gen2)), None);
             }
         }
         while let Some(p) = self.mac.poll_rx() {
@@ -116,9 +189,52 @@ impl Device {
         if self.in_nrdy || self.out_nrdy {
             self.try_erdy();
         }
+        if self.mac.stats.hot_resets != self.hot_seen || self.mac.stats.warm_resets != self.warm_seen {
+            // a Hot Reset resets the device: default state, address 0, unconfigured, endpoint state cleared, remote wake disabled (7.4.2; port configuration is kept);
+            // a Warm Reset also resets the port configuration (the Port Capability / Configuration exchange happens again)
+            self.hot_seen = self.mac.stats.hot_resets;
+            if self.mac.stats.warm_resets != self.warm_seen {
+                self.warm_seen = self.mac.stats.warm_resets;
+                self.cap_due = true;
+            }
+            self.addr = 0;
+            self.stats.address = 0;
+            self.stats.configured = false;
+            self.stats.func_wake_enabled = false;
+            self.stats.ux_enabled = [false; 2];
+            self.sp = Sp::Disabled;
+            self.sp_ready.clear();
+            self.sp_seq = 0;
+            self.sp_erdy_due = false;
+            self.stage = Stage::Idle;
+            self.pending_addr = None;
+            self.cfg = 0;
+            self.fifo.clear();
+            self.out_expect = 0;
+            self.in_next = 0;
+            self.inflight = None;
+            self.out_nrdy = false;
+            self.in_nrdy = false;
+            self.wake_sent = false;
+        }
+        if self.sp_erdy_due && self.sp == Sp::Idle && self.mac.in_u0() && self.mac.tx_backlog() == 0 {
+            self.stream_erdy();
+        }
         if let Some((idle, ux)) = self.auto_ux {
-            if self.mac.in_u0() && self.mac.idle_for() > idle && self.mac.quiescent() {
+            if self.mac.in_u0() && self.mac.idle_for() > idle && self.mac.quiescent() && (ux == Ux::U3 || self.stats.ux_enabled[usize::from(ux == Ux::U2)]) {
                 self.mac.request_ux(ux);
+            }
+        }
+        if let Some(delay) = self.remote_wake {
+            // a suspended function with remote wakeup enabled: wake the link (the queued packet makes the MAC start the LFPS wakeup), then say which function (9.2.5.4, 8.5.6.1)
+            if self.mac.st == L::U3 && self.stats.func_wake_enabled && !self.wake_sent && self.mac.state_age() >= delay {
+                self.wake_sent = true;
+                self.stats.notifications += 1;
+                self.send(Pkt::Tp(Tp { sub: SUB_DEVNOTIF, addr: self.addr, ntype: NOTIF_FUNCTION_WAKE, dnp: 0, ..Default::default() }));
+            }
+            if self.wake_sent && self.mac.in_u0() && self.mac.tx_backlog() == 0 && self.mac.state_age() > 100 {
+                self.wake_sent = false;
+                self.remote_wake = None;
             }
         }
         out
@@ -142,8 +258,13 @@ impl Device {
                 match t.sub {
                     SUB_ACK if t.ep == 0 => self.ctl_in_request(t),
                     SUB_ACK if t.ep == 1 && t.dir_in => self.bulk_in_request(t),
+                    SUB_ACK if t.ep == EP_STREAM && t.dir_in => self.stream_ack(t),
+                    SUB_ACK if t.ep == EP_ISO && t.dir_in => self.iso_request(t),
                     SUB_STATUS if t.ep == 0 => self.status(),
-                    SUB_PING => self.send(Pkt::Tp(Tp { sub: SUB_PINGRESP, addr: self.addr, ep: t.ep, dir_in: t.dir_in, ..Default::default() })),
+                    SUB_PING => {
+                        self.stats.ping_responses += 1;
+                        self.send(Pkt::Tp(Tp { sub: SUB_PINGRESP, addr: self.addr, ep: t.ep, dir_in: t.dir_in, ..Default::default() }))
+                    }
                     _ => {}
                 }
             }
@@ -203,6 +324,11 @@ impl Device {
                     None => ok = false,
                 }
             }
+            // vendor request 51h (defined here): the host names the Active Stream IDs 1..=wValue of the stream endpoint (the out-of-band mechanism of 8.12.1.4)
+            (0x40, 0x51) if (1..=3).contains(&wval) => {
+                self.sp_ready = vec![false; wval as usize];
+                self.sp = Sp::Disabled;
+            }
             (0x00, 5) => self.pending_addr = Some((wval & 0x7f) as u8),
             (0x00, 9) => {
                 self.cfg = wval as u8;
@@ -211,8 +337,23 @@ impl Device {
                 self.in_next = 0;
                 self.inflight = None;
                 self.fifo.clear();
+                self.sp = Sp::Disabled;
+                self.sp_seq = 0;
+                self.iso_n = 0;
             }
             (0x00, 0x31) | (0x00, 0x30) => {}
+            // SET_FEATURE(U1_ENABLE / U2_ENABLE / LTM_ENABLE), device recipient (9.4.9): accepted (U1 / U2 enable lets the device initiate the entry)
+            (0x00, 3) if matches!(wval, 48..=50) => {
+                if wval != 50 {
+                    self.stats.ux_enabled[usize::from(wval == 49)] = true;
+                }
+            }
+            (0x00, 1) if matches!(wval, 48 | 49) => self.stats.ux_enabled[usize::from(wval == 49)] = false,
+            // SET_FEATURE(FUNCTION_SUSPEND): wIndex bit 8 = function suspend, bit 9 = function remote wake enable (9.2.5.4, Table 9-7)
+            (0x01, 3) if wval == 0 => {
+                let idx = u16::from_le_bytes([data[4], data[5]]);
+                self.stats.func_wake_enabled = idx & 0x200 != 0;
+            }
             _ => ok = false,
         }
         if !ok {
@@ -231,6 +372,82 @@ impl Device {
     }
 
     fn out_ep_reset(&mut self, _cfg: bool) {}
+
+    /// ERDY(Stream n, NumP 1) for the first Ready stream: Idle -> Start Stream (8.12.1.4.2.4).
+    fn stream_erdy(&mut self) {
+        self.sp_erdy_due = false;
+        if let Some(i) = self.sp_ready.iter().position(|&r| r) {
+            let sid = i as u16 + 1;
+            self.sp = Sp::Start(sid);
+            self.stats.stream_erdys += 1;
+            self.send(Pkt::Tp(Tp { sub: SUB_ERDY, addr: self.addr, ep: EP_STREAM, dir_in: true, nump: 1, sid, ..Default::default() }));
+        }
+    }
+
+    /// An ACK TP of the host on the stream endpoint (8.12.1.4.2).
+    fn stream_ack(&mut self, t: Tp) {
+        let addr = self.addr;
+        if self.cfg == 0 {
+            return;
+        }
+        if t.sid == SID_PRIME && t.nump > 0 && !t.pp {
+            // Disabled / Idle / Start Stream -> Prime Pipe: all Active streams are Ready; NRDY(Prime) -> Idle; then the device starts a stream with an ERDY
+            for r in self.sp_ready.iter_mut() {
+                *r = true;
+            }
+            self.sp = Sp::Idle;
+            self.sp_erdy_due = true;
+            self.send(Pkt::Tp(Tp { sub: SUB_NRDY, addr, ep: EP_STREAM, dir_in: true, sid: SID_PRIME, ..Default::default() }));
+            return;
+        }
+        match self.sp {
+            Sp::Move(c) if t.sid == c && t.nump == 0 && !t.rty => {
+                // the terminating ACK: the Function Data of the stream is exhausted -> Not Ready, Idle; the next Ready stream is proposed
+                self.sp_ready[c as usize - 1] = false;
+                self.sp_seq = t.seq & 31;
+                self.sp = Sp::Idle;
+                self.sp_erdy_due = true;
+            }
+            Sp::Start(_) if t.sid == SID_NOSTREAM && t.nump == 0 && !t.pp => {
+                // the host rejected the proposal: the stream is Not Ready
+                if let Sp::Start(n) = self.sp {
+                    self.sp_ready[n as usize - 1] = false;
+                }
+                self.sp = Sp::Idle;
+                self.sp_erdy_due = true;
+            }
+            Sp::Idle | Sp::Start(_) if (1..=self.sp_ready.len() as u16).contains(&t.sid) && t.nump > 0 => {
+                // the host accepted the proposal (or started the stream itself, a HIMD, or the messages crossed): Move Data with CStream = the stream of the ACK
+                let sid = t.sid;
+                self.sp_ready[sid as usize - 1] = true;
+                self.sp = Sp::Move(sid);
+                let data = stream_data(sid);
+                let wire_sid = if self.fault_stream_sid { 0 } else { sid };
+                let d = Dph { addr, seq: self.sp_seq, ep: EP_STREAM, dir_in: true, eob: true, len: data.len() as u16, sid: wire_sid, ..Default::default() };
+                self.stats.stream_dps += 1;
+                self.mac.send(Pkt::Dp(d), Some(data));
+            }
+            _ => {}
+        }
+    }
+
+    /// An isochronous IN ACK TP: the data packets of one service interval, sequence numbers 0..N-1, LPF on the last (8.12.6.1, Table 8-33).
+    fn iso_request(&mut self, t: Tp) {
+        if self.cfg == 0 || t.nump == 0 || t.seq != 0 || t.rty {
+            return;
+        }
+        let n = self.iso_n;
+        self.iso_n += 1;
+        let two = t.nump >= 2;
+        let tt = if self.mac.cfg.gen2 { TT_ISO } else { 0 };
+        for p in 0..if two { 2u8 } else { 1 } {
+            let data = if two { iso_data(n, p) } else { iso_data(n, 0) };
+            let last = !two || p == 1;
+            let d = Dph { addr: self.addr, seq: p, ep: EP_ISO, dir_in: true, eob: last, len: data.len() as u16, tt, ..Default::default() };
+            self.stats.iso_dps += 1;
+            self.mac.send(Pkt::Dp(d), Some(data));
+        }
+    }
 
     fn ctl_in_request(&mut self, t: Tp) {
         if t.nump == 0 {
@@ -366,6 +583,25 @@ pub enum Job {
     GoUx(Ux),
     /// Idle for this many ticks.
     Delay(u64),
+    /// Wait until the link is in this state (entered at the device's request, for example).
+    WaitLink(L),
+    /// Wait until the link is in U0 and idle again (the device woke it).
+    WaitU0,
+    /// Wait for a device notification of this type.
+    WaitNotification(u8),
+    /// Direct a Hot Reset and wait until the link is back in U0; the host forgets the device address and the endpoint sequence numbers.
+    HotReset,
+    /// Direct a Warm Reset (LFPS for tReset, then the whole link bring-up again, the port configuration exchange included) and wait until the link is in U0.
+    WarmReset,
+    /// Bulk IN streams on the stream endpoint (8.12.1.4): Prime the pipe, let the device start each of the `n` Active streams (ERDY with the stream ID), accept it (ACK with
+    /// the stream ID), receive its Function Data and send the terminating ACK; `reject_first`: reject the first proposal (ACK NoStream) and start that stream itself (HIMD).
+    StreamsIn { n: u16, reject_first: bool },
+    /// `intervals` isochronous IN service intervals (8.12.6.1): after each ITP a PING, the PING_RESPONSE, an ACK TP for two packets, the two data packets.
+    IsoIn { intervals: u32 },
+    /// Bulk IN as `BulkIn`, but when the device answers NRDY the host abandons the transfer and issues a Hot Reset (as `Job::HotReset`).
+    BulkInHotReset { expect: Vec<u8> },
+    /// Bulk IN as `BulkIn`, but when the device answers NRDY the host puts the link into this low power state and waits for the device's ERDY (which wakes the link).
+    BulkInUx { expect: Vec<u8>, ux: Ux },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -381,15 +617,45 @@ pub struct HostStats {
     pub done: bool,
     pub failed: Option<String>,
     pub got_descriptor: Vec<u8>,
+    /// Device notifications received: (type, payload).
+    pub notifications: Vec<(u8, u16)>,
+    pub hot_resets: u32,
+    pub warm_resets: u32,
+    /// Streams delivered (bulk IN stream job) and isochronous service intervals completed.
+    pub streams: u32,
+    pub iso_intervals: u32,
 }
 
 #[derive(Clone, Debug)]
 enum Cur {
     Ctl { setup: [u8; 8], out: Vec<u8>, st: CtlSt, rx: Vec<u8>, seq: u8 },
-    Out { data: Vec<u8>, off: usize, seq: u8, inflight: bool, waiting_erdy: bool },
-    In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool },
+    Out { data: Vec<u8>, off: usize, seq: u8, inflight: bool, waiting_erdy: bool, sent_off: usize },
+    In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool, ux_nrdy: Option<Ux>, reset_nrdy: bool },
     Ux(Ux),
     Delay(u64),
+    HotReset(u32),
+    WarmReset(u32),
+    WaitLink(L),
+    WaitU0,
+    WaitNotification(u8),
+    Streams { n: u16, reject_first: bool, ph: StPh, done: Vec<u16>, rejected: Option<u16>, seq: u8 },
+    Iso { left: u32, n: u32, ph: IsoPh, itps: u32, got: Vec<Vec<u8>>, lpf: bool },
+}
+
+/// Host side of a stream IN job: waiting for NRDY(Prime), for an ERDY, for the data packet of the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StPh {
+    Prime,
+    Erdy,
+    Data(u16),
+}
+
+/// Isochronous IN service interval: wait for the ITP, PING sent, ACK TP sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IsoPh {
+    Itp,
+    Ping,
+    Data,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -410,15 +676,26 @@ pub struct Host {
     itp_next: u64,
     bus_interval: u32,
     peer_cap: bool,
+    warm_seen: u32,
+    cap_due: bool,
     bulk_out_seq: u8,
     bulk_in_seq: u8,
+    /// Data packet sequence number of the stream endpoint (continues over stream jobs until the endpoint is reset).
+    stream_seq: u8,
     pub send_itps: bool,
+    /// Host defect for fault runs: answer an NRDY of a bulk IN endpoint with another ACK TP that has the Retry bit set (rule U3-X10).
+    pub fault_retry_nrdy: bool,
+    /// Host defect for fault runs: the isochronous service interval starts with the ACK TP without a PING (rule U3-I2).
+    pub fault_skip_ping: bool,
+    /// Host defect for fault runs: ACK(Prime) with NumP 0 (rule U3-S3).
+    pub fault_prime_nump0: bool,
     /// Give up on a job after this many ticks without progress.
     pub job_timeout: u64,
 }
 
 impl Host {
     pub fn new(cfg: Timing) -> Host {
+        let cfg_tick = cfg.tick_ps;
         Host {
             mac: Mac::new(Role::Down, cfg),
             addr: 0,
@@ -430,10 +707,16 @@ impl Host {
             itp_next: 0,
             bus_interval: 0,
             peer_cap: false,
+            warm_seen: 0,
+            cap_due: false,
             bulk_out_seq: 0,
             bulk_in_seq: 0,
+            stream_seq: 0,
             send_itps: true,
-            job_timeout: ms(30),
+            fault_retry_nrdy: false,
+            fault_skip_ping: false,
+            fault_prime_nump0: false,
+            job_timeout: ms(30) * 2000 / cfg_tick,
         }
     }
 
@@ -450,7 +733,7 @@ impl Host {
         self.jobs.push_back(ctl(0x00, 5, addr as u16, 0, 0));
         self.jobs.push_back(ctl(0x80, 6, 0x0100, 0, 18));
         self.jobs.push_back(ctl(0x80, 6, 0x0200, 0, 9));
-        self.jobs.push_back(ctl(0x80, 6, 0x0200, 0, 44));
+        self.jobs.push_back(ctl(0x80, 6, 0x0200, 0, CONFIG_LEN));
         self.jobs.push_back(ctl(0x00, 9, 1, 0, 0));
         let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         for &n in sizes {
@@ -467,19 +750,33 @@ impl Host {
         }
     }
 
+    /// The out-of-band vendor request that names the Active streams 1..=n (defined here), then the stream job.
+    pub fn streams_program(&mut self, n: u16, reject_first: bool) {
+        let mut s = [0x40, 0x51, 0, 0, 0, 0, 0, 0];
+        s[2..4].copy_from_slice(&n.to_le_bytes());
+        self.jobs.push_back(Job::Control { setup: s, out: Vec::new() });
+        self.jobs.push_back(Job::StreamsIn { n, reject_first });
+    }
+
     pub fn tick(&mut self, rx: Item, far: bool) -> Item {
         let out = self.mac.tick(rx, far);
         let now = self.mac.now;
+        if self.mac.stats.warm_resets != self.warm_seen {
+            self.warm_seen = self.mac.stats.warm_resets;
+            self.peer_cap = false;
+            self.cap_due = true;
+        }
         if self.mac.stats.u0_entries != self.u0_seen {
             self.u0_seen = self.mac.stats.u0_entries;
-            if self.u0_seen == 1 {
-                self.mac.send(Pkt::Lmp(Lmp::port_cap(1, 0)), None);
-                self.itp_next = now + us(5);
+            if self.u0_seen == 1 || self.cap_due {
+                self.cap_due = false;
+                self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(1, 0, self.mac.cfg.gen2)), None);
+                self.itp_next = now + self.mac.cfg.ns(10_000);
             }
         }
         // ITPs: one per 125 us bus interval while in U0
         if self.send_itps && self.mac.in_u0() && now >= self.itp_next && self.mac.tx_backlog() < 3 {
-            self.itp_next = now + us(125);
+            self.itp_next = now + self.mac.cfg.ns(125_000);
             self.bus_interval = (self.bus_interval + 1) & 0x3fff;
             self.stats.itps += 1;
             self.mac.send(Pkt::Itp { ts: self.bus_interval, corr: 0 }, None);
@@ -503,7 +800,7 @@ impl Host {
             Pkt::Lmp(l) => {
                 if l.sub == LMP_PORT_CAP && !self.peer_cap {
                     self.peer_cap = true;
-                    self.mac.send(Pkt::Lmp(Lmp::port_cfg()), None);
+                    self.mac.send(Pkt::Lmp(Lmp::port_cfg_gen(self.mac.cfg.gen2)), None);
                 }
             }
             Pkt::Tp(t) => self.on_tp(t),
@@ -514,8 +811,10 @@ impl Host {
     }
 
     fn on_tp(&mut self, t: Tp) {
-        let now = self.mac.now;
-        let _ = now;
+        if t.sub == SUB_DEVNOTIF {
+            self.stats.notifications.push((t.ntype, t.dnp));
+            return;
+        }
         let addr = self.addr;
         match self.cur.as_mut() {
             Some(Cur::Ctl { st, setup, out, seq, rx }) => match (t.sub, *st) {
@@ -566,10 +865,12 @@ impl Host {
                 }
                 _ => {}
             },
-            Some(Cur::Out { waiting_erdy, inflight, .. }) => match t.sub {
+            Some(Cur::Out { waiting_erdy, inflight, off, sent_off, .. }) => match t.sub {
                 SUB_ACK if t.ep == 1 && !t.dir_in => {
                     if t.rty {
+                        // the device asks for the packet again (a payload error): send it again from the start of the packet (8.12.1.3)
                         self.stats.retries += 1;
+                        *off = *sent_off;
                     }
                     *inflight = false;
                     self.bulk_out_seq = t.seq;
@@ -581,6 +882,8 @@ impl Host {
                     self.stats.nrdy += 1;
                     *waiting_erdy = true;
                     *inflight = false;
+                    // the packet was not accepted: it is sent again after the ERDY
+                    *off = *sent_off;
                 }
                 SUB_ERDY if t.ep == 1 && !t.dir_in => {
                     self.stats.erdy += 1;
@@ -588,11 +891,42 @@ impl Host {
                 }
                 _ => {}
             },
-            Some(Cur::In { waiting_erdy, requested, .. }) => match t.sub {
+            Some(Cur::Streams { n, reject_first, ph, done, rejected, seq }) if t.ep == EP_STREAM && t.dir_in => match (t.sub, *ph) {
+                (SUB_NRDY, StPh::Prime) if t.sid == SID_PRIME => *ph = StPh::Erdy,
+                (SUB_ERDY, StPh::Erdy) if t.nump > 0 && (1..=*n).contains(&t.sid) => {
+                    self.stats.erdy += 1;
+                    if *reject_first && rejected.is_none() {
+                        // reject the proposal (ACK NoStream); the host starts that stream itself (a host initiated Move Data) once the other streams are done (`step`)
+                        *rejected = Some(t.sid);
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: *seq, nump: 0, sid: SID_NOSTREAM, ..Default::default() }), None);
+                    } else if !done.contains(&t.sid) {
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: *seq, nump: 1, pp: true, sid: t.sid, ..Default::default() }), None);
+                        *ph = StPh::Data(t.sid);
+                    }
+                }
+                _ => {}
+            },
+            Some(Cur::Iso { ph, .. }) if t.sub == SUB_PINGRESP && t.ep == EP_ISO && *ph == IsoPh::Ping => {
+                *ph = IsoPh::Data;
+                let tt = if self.mac.cfg.gen2 { TT_ISO } else { 0 };
+                self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: 0, nump: 2, tt, ..Default::default() }), None);
+            }
+            Some(Cur::In { waiting_erdy, requested, ux_nrdy, reset_nrdy, seq, .. }) => match t.sub {
                 SUB_NRDY if t.ep == 1 && t.dir_in => {
                     self.stats.nrdy += 1;
                     *waiting_erdy = true;
                     *requested = false;
+                    if self.fault_retry_nrdy {
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: 1, dir_in: true, seq: *seq, nump: 1, rty: true, ..Default::default() }), None);
+                    }
+                    if let Some(u) = ux_nrdy.take() {
+                        self.mac.request_ux(u);
+                    }
+                    if *reset_nrdy {
+                        // abandon the transfer and reset the device
+                        self.cur = Some(Cur::HotReset(self.mac.stats.hot_resets));
+                        self.mac.request_recovery(true);
+                    }
                 }
                 SUB_ERDY if t.ep == 1 && t.dir_in => {
                     self.stats.erdy += 1;
@@ -627,6 +961,54 @@ impl Host {
                     self.mac.send(Pkt::Tp(Tp { sub: SUB_STATUS, addr, ep: 0, ..Default::default() }), None);
                 } else {
                     self.mac.send(ack(addr, 0, false, *seq, 1), None);
+                }
+            }
+            Some(Cur::Streams { n, ph: StPh::Data(c), done, seq, .. }) if d.ep == EP_STREAM && d.dir_in => {
+                let c = *c;
+                if bad || d.sid != c || data != stream_data(c) || d.seq != *seq {
+                    self.stats.mismatches += 1;
+                    self.fail(format!("stream {c}: bad data packet (sid {} seq {} len {} bad {bad})", d.sid, d.seq, data.len()));
+                    return;
+                }
+                // the terminating ACK (NumP 0, no Retry): the Function Data of the stream was complete (8.12.1.4.4.6)
+                *seq = (*seq + 1) & 31;
+                done.push(c);
+                self.stats.streams += 1;
+                let finished = done.len() as u16 == *n;
+                let sq = *seq;
+                self.stream_seq = sq;
+                self.stats.bulk_in_bytes += data.len() as u64;
+                self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: *seq, nump: 0, sid: c, ..Default::default() }), None);
+                if finished {
+                    self.cur = None;
+                } else if let Some(Cur::Streams { ph, .. }) = self.cur.as_mut() {
+                    *ph = StPh::Erdy;
+                }
+            }
+            Some(Cur::Iso { ph: IsoPh::Data, n, got, lpf, .. }) if d.ep == EP_ISO && d.dir_in => {
+                let p = got.len() as u8;
+                if bad || d.seq != p || data != iso_data(*n, p) || (d.eob != (p == 1)) {
+                    self.stats.mismatches += 1;
+                    let msg = format!("isochronous interval {n}: bad data packet (seq {} lpf {} len {} bad {bad})", d.seq, d.eob, data.len());
+                    self.fail(msg);
+                    return;
+                }
+                got.push(data);
+                *lpf = d.eob;
+                self.stats.bulk_in_bytes += d.len as u64;
+                if d.eob {
+                    // the interval is complete: wait for the next ITP
+                    if let Some(Cur::Iso { left, n, ph, got, itps, .. }) = self.cur.as_mut() {
+                        *left -= 1;
+                        *n += 1;
+                        self.stats.iso_intervals += 1;
+                        got.clear();
+                        *ph = IsoPh::Itp;
+                        *itps = self.stats.itps;
+                        if *left == 0 {
+                            self.cur = None;
+                        }
+                    }
                 }
             }
             Some(Cur::In { expect, got, seq, requested, done, .. }) if d.ep == 1 && d.dir_in => {
@@ -687,11 +1069,37 @@ impl Host {
                 }
                 Job::BulkOut(data) => {
                     self.stats.bulk_out_bytes += data.len() as u64;
-                    self.cur = Some(Cur::Out { data, off: 0, seq: self.bulk_out_seq, inflight: false, waiting_erdy: false });
+                    self.cur = Some(Cur::Out { data, off: 0, seq: self.bulk_out_seq, inflight: false, waiting_erdy: false, sent_off: 0 });
                 }
                 Job::BulkIn { expect } => {
-                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false });
+                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: None, reset_nrdy: false });
                 }
+                Job::BulkInHotReset { expect } => {
+                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: None, reset_nrdy: true });
+                }
+                Job::WarmReset => {
+                    self.cur = Some(Cur::WarmReset(self.mac.stats.warm_resets));
+                    self.mac.warm_reset();
+                }
+                Job::HotReset => {
+                    self.cur = Some(Cur::HotReset(self.mac.stats.hot_resets));
+                    self.mac.request_recovery(true);
+                }
+                Job::BulkInUx { expect, ux } => {
+                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: Some(ux), reset_nrdy: false });
+                }
+                Job::StreamsIn { n, reject_first } => {
+                    // ACK(Prime, NumP 1, PP 0): Disabled -> Prime Pipe (8.12.1.4.4.2)
+                    self.cur = Some(Cur::Streams { n, reject_first, ph: StPh::Prime, done: Vec::new(), rejected: None, seq: self.stream_seq });
+                    let nump = if self.fault_prime_nump0 { 0 } else { 1 };
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr: self.addr, ep: EP_STREAM, dir_in: true, nump, sid: SID_PRIME, ..Default::default() }), None);
+                }
+                Job::IsoIn { intervals } => {
+                    self.cur = Some(Cur::Iso { left: intervals, n: 0, ph: IsoPh::Itp, itps: self.stats.itps, got: Vec::new(), lpf: false });
+                }
+                Job::WaitLink(l) => self.cur = Some(Cur::WaitLink(l)),
+                Job::WaitU0 => self.cur = Some(Cur::WaitU0),
+                Job::WaitNotification(n) => self.cur = Some(Cur::WaitNotification(n)),
                 Job::GoUx(u) => {
                     self.mac.request_ux(u);
                     self.cur = Some(Cur::Ux(u));
@@ -706,7 +1114,7 @@ impl Host {
         }
         let addr = self.addr;
         match self.cur.as_mut().unwrap() {
-            Cur::Out { data, off, seq, inflight, waiting_erdy } => {
+            Cur::Out { data, off, seq, inflight, waiting_erdy, sent_off } => {
                 if *inflight || *waiting_erdy || self.mac.tx_backlog() > 1 {
                     return;
                 }
@@ -722,6 +1130,7 @@ impl Host {
                 let d = Dph { addr, seq: *seq, ep: 1, dir_in: false, len: n as u16, pp: *off + n < total, ..Default::default() };
                 let payload = data[*off..*off + n].to_vec();
                 // wait for the ACK before sending the next (burst size 1); the next call sees `inflight` clear and the ACK's sequence number
+                *sent_off = *off;
                 *off += if n == 0 { 1 } else { n };
                 *inflight = true;
                 self.mac.send(Pkt::Dp(d), Some(payload));
@@ -735,6 +1144,29 @@ impl Host {
                 let s = *seq;
                 self.mac.send(ack(addr, 1, true, s, 1), None);
             }
+            Cur::Iso { ph, itps, .. } => {
+                // the service interval starts with the ITP that opens the bus interval; the host pings the endpoint, waits for the PING_RESPONSE, then asks for the data
+                if *ph == IsoPh::Itp && self.stats.itps != *itps && self.mac.tx_backlog() == 0 {
+                    if self.fault_skip_ping {
+                        *ph = IsoPh::Data;
+                        let tt = if self.mac.cfg.gen2 { TT_ISO } else { 0 };
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: 0, nump: 2, tt, ..Default::default() }), None);
+                    } else {
+                        *ph = IsoPh::Ping;
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_PING, addr, ep: EP_ISO, dir_in: true, ..Default::default() }), None);
+                    }
+                    self.cur_since = now;
+                }
+            }
+            Cur::Streams { n, ph, done, rejected, seq, .. } => {
+                // HIMD of the rejected stream: nothing else is Ready any more (every other stream is done) and the pipe is Idle
+                if let Some(r) = *rejected {
+                    if *ph == StPh::Erdy && done.len() as u16 + 1 == *n && !done.contains(&r) && self.mac.tx_backlog() == 0 {
+                        *ph = StPh::Data(r);
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: *seq, nump: 1, pp: true, sid: r, ..Default::default() }), None);
+                    }
+                }
+            }
             Cur::Ux(u) => {
                 let st = match u {
                     Ux::U1 => L::U1,
@@ -747,6 +1179,41 @@ impl Host {
             }
             Cur::Delay(t) => {
                 if now >= *t {
+                    self.cur = None;
+                }
+            }
+            Cur::HotReset(n) => {
+                if self.mac.stats.hot_resets > *n && self.mac.in_u0() && self.mac.quiescent() {
+                    self.stats.hot_resets += 1;
+                    self.addr = 0;
+                    self.bulk_out_seq = 0;
+                    self.bulk_in_seq = 0;
+                    self.stream_seq = 0;
+                    self.cur = None;
+                }
+            }
+            Cur::WarmReset(n) => {
+                if self.mac.stats.warm_resets > *n && self.mac.in_u0() && self.mac.quiescent() && self.peer_cap {
+                    self.stats.warm_resets += 1;
+                    self.addr = 0;
+                    self.bulk_out_seq = 0;
+                    self.bulk_in_seq = 0;
+                    self.stream_seq = 0;
+                    self.cur = None;
+                }
+            }
+            Cur::WaitLink(l) => {
+                if self.mac.st == *l {
+                    self.cur = None;
+                }
+            }
+            Cur::WaitU0 => {
+                if self.mac.in_u0() && self.mac.quiescent() {
+                    self.cur = None;
+                }
+            }
+            Cur::WaitNotification(n) => {
+                if self.stats.notifications.iter().any(|x| x.0 == *n) {
                     self.cur = None;
                 }
             }

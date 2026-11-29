@@ -26,4 +26,21 @@ The fault runs end by themselves `USB3_SETTLE` cycles after the first violation 
 own rule: `FAULT=1` bad CRC-16 on a header packet (`U3-K1`), `2` one LCRD too many (`U3-L5`), `3` a data packet header with a skipped sequence number (`U3-L1`), `4` a 400 ns LFPS answer
 to a U1 exit (`U3-P4`), `5` a TS2 with a TS1 identifier symbol (`U3-T1`).
 
-Not modelled: see `docs/ref/usb3/README.md` section 9 (no Gen 2 / x2, Hot Reset, Warm Reset, Loopback, Compliance, hubs, streams, isochronous; the RTL never initiates U1 / U2 entry or exit).
+`dpm` configuration (`-G PM=1 -G DEV_PM_IDLE=20000 -G ECHO_DELAY=40000 -G DEV_WAKE=1 -G U3_WAKE=30000 -G UX=0`): the host enables function remote wake (SET_FEATURE FUNCTION_SUSPEND), the RTL requests
+U1 itself after an idle period, leaves U1 and U2 by LFPS when the echo of a flow-controlled bulk IN is ready (ERDY follows), and wakes the link from a U3 suspend and sends FUNCTION_WAKE. PASS counters
+`u3_entries dev_ux_entries dev_exits notifs` must be positive. RTL faults `+FAULT=6..10` (device requests U3 `U3-P8`, leaves U1 without the minimum residency `U3-P9`, 40 us U3 wakeup `U3-P4`,
+FUNCTION_WAKE without enable `U3-X8` (with `+USB3_NOWAKE_ENABLE`), LGO_U1 with an unacknowledged packet `U3-P2`). Outside the `dpm` configuration the RTL never initiates U1 / U2 entry or exit.
+
+`rst` configuration (`-G PM=3 -G ECHO_DELAY=40000 -G WARM=25000 -G WARM_DET=5000 -G UX=0`): a Hot Reset in the middle of a flow-controlled bulk IN (device back to address 0, enumerated again), then a Warm Reset
+(scaled: LFPS 25000 cycles instead of 100 ms, detection after 5000 cycles instead of 18..50 ms; the checker limits scale with `WARM`), enumerated again. PASS counters `hot_resets warm_resets`. RTL faults
+`+FAULT=11..13`: the device keeps its address and a pending ERDY over the Hot Reset (`U3-X9`), Reset TS2 only four times (`U3-T4`), Warm Reset detected 8 times too late (`U3-P11`).
+
+`rstu` configuration (`-G WARM=400000 -G WARM_DET=150000`, otherwise as `rst`): the host suspends the link to U3 before the Warm Reset (`+USB3_WARMUX=3`; 1 / 2 for U1 / U2). The RTL answers the LFPS as an exit handshake (81 us), then declares the Warm Reset at `WARM_DET`; scaled so that handshake answer < tResetDelay < tReset. Fault runs: `+FAULT=13` (Warm Reset detected 8 times too late, `U3-P11`), `+USB3_WARMSHORT` (`U3-P10`).
+
+`+FAULT=14` (dpm): the device requests U2 although only U1_ENABLE was set (`U3-P12`). The fault input is 6 bits wide.
+
+`iso` configuration (`-G ISO=1`, `quick` scaling): after the bulk loopback the host runs bulk IN streams on endpoint 2 (three streams started by the device, then two streams with the first proposal rejected and that stream started by the host) and six isochronous IN service
+intervals on endpoint 3 (PING, PING_RESPONSE, ACK TP, two data packets; paced by the host's ITPs). PASS counters `streams iso_intervals`. RTL faults `+FAULT=15..19`: PING_RESPONSE with the wrong endpoint (`U3-I1`), the second isochronous packet with sequence number 2 (`U3-I3`), the
+last packet without LPF (`U3-I4`), a stream data packet with Stream ID 0 (`U3-S1`), a stream data packet in Idle (`U3-S2`); host faults `+USB3_ISOFAULT` (the ACK TP without a PING, `U3-I2`) and `+USB3_STREAMFAULT` (ACK(Prime) with NumP 0, `U3-S3`).
+
+Not modelled: see `docs/ref/usb3/README.md` section 9 (no Gen 2 / x2 on the PHY / RTL, Hot Reset, Warm Reset, Loopback, Compliance, hubs, streams, isochronous).

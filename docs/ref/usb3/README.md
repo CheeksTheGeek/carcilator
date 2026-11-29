@@ -296,8 +296,8 @@ handshake response from the Warm Reset echo while the link is in U3 (gap).
 
 ## 9. Not modelled / gaps
 Not done in this work (time ran out; each needs the spec text read and a model + rule + negative + fault run): Gen 1x2 / Gen 2x2 lane bonding (lane-to-lane skew, striping, 6.13, the Gen 1x2 SKP rule of the ECN), the Gen 2
-PHY / PIPE block mode (TxStartBlock, TxSyncHeader, TxDataValid, Rate) and the Gen 2 RTL / Carcilator run (so rules `U3-G6..G9` and the Gen 2 forms of the link rules have negatives and model-to-model runs but no Carcilator fault
-run), Compliance Mode (7.5.5, patterns CP0..CP16), Loopback and BERT (7.5.11, 6.8.4, ECN passthrough loopback), isochronous transfers (8.12.6; only the host's ITPs and their `U3-X7` timing exist), stream protocol (8.12.1.4:
+RTL / Carcilator run (the PHY model has the PIPE 10 GT/s block mode, rules `U3-PIPE-9..11`, but no MAC or RTL drives it end to end, so rules `U3-G6..G9` and the Gen 2 forms of the link rules have negatives and
+model-to-model runs but no Carcilator fault run), Compliance Mode (7.5.5, patterns CP0..CP16), Loopback and BERT (7.5.11, 6.8.4, ECN passthrough loopback), isochronous transfers (8.12.6; only the host's ITPs and their `U3-X7` timing exist), stream protocol (8.12.1.4:
 Stream ID fields are encoded and carried, no SPSM / stream NRDY / ERDY), PTM / LDM / LTM, Warm Reset out of U3 / Ux (Figure 6-34: the checker cannot tell the exit handshake response from the Warm Reset echo there), the `U3-X10` rule
 has no Carcilator fault run through the RTL (the host model injects it, `+USB3_HOSTFAULT`), LFPSPlus, PortMatch, PortConfig, SCD / LBPM signalling, Gen 2 scrambling disable, hubs (route string, deferred, DL propagation),
 device notifications other than FUNCTION_WAKE (LTM, BUS_INTERVAL_ADJUSTMENT, HOST_ROLE_REQUEST, SUBLINK_SPEED are only validated, no behaviour), USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
@@ -308,7 +308,9 @@ configuration lane. The Gen 2 scrambler has no specification known-answer sequen
   `proto` (host controller + device with bulk loopback, power management, resets), `checker` (57 rules; Gen 1x1 and Gen 2x1), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
   `sim` / `bench` (model-to-model benches). `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`, Gen 2 forms in `tests/negatives2.rs`), model-to-model link and e2e
   tests (`link.rs`, `link2.rs`, `e2e.rs`, `e2e2.rs`, `pm.rs`, `reset.rs`, `proto2.rs`), live fault tests.
-* `crates/usb3-pipe`: PIPE USB-mode PHY and 8-rule PIPE checker (`pipe_rules.md`), one negative per rule.
+* `crates/usb3-pipe`: PIPE USB-mode PHY (5 GT/s 8b/10b and 10 GT/s 128b/132b block mode: `Rate`, `TxStartBlock`, `TxSyncHeader`, `TxDataValid`, `RxStartBlock`, `RxSyncHeader`, `RxDataValid`; one byte per PCLK,
+  "defined here": PCLK = the 825 ps symbol time, so no `TxDataValid` throttling is needed; a rate change takes 8 cycles and one PhyStatus pulse) and 11-rule PIPE checker (`pipe_rules.md`), one negative per rule, a
+  two-PHY round trip of a Gen 2 stream (SYNC, TSEQ, TS1, SDS, idle blocks, SKP ordered set) in `tests/phy.rs`.
 * `crates/usb3-pipe-carc`, `rtl/usb3_ref`, `tools/usb3`: the Carcilator end-to-end (our RTL device controller behind PIPE enumerated by the host model through the PHY, bulk
   loopback, U1 and U2 entry / exit, fault runs each reported by exactly its own rule ID: five in `quick`, six in `dpm` (device-initiated power management, remote wakeup), three in `rst` (Hot / Warm Reset);
   `tools/usb3/run_all.sh`, README in `crates/usb3-pipe-carc`).

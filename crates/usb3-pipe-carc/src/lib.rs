@@ -251,6 +251,7 @@ impl Foreign for Usb3PipeHost {
             rx_termination: !io.input_has_x(p.rx_termination) && io.input_u64(p.rx_termination) & 1 != 0,
             rx_polarity: !io.input_has_x(p.rx_polarity) && io.input_u64(p.rx_polarity) & 1 != 0,
             rx_eidetect_disable: false,
+            ..Default::default()
         };
         let _ = x;
         self.cyc += 1;

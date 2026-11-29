@@ -7,11 +7,13 @@
 //!   `writeresponsevalid` / `response` are produced when the interface has them (SLVERR / DECERR map to response 2 / 3).
 //! * [`AxiToAvm`]: an AXI4 Subordinate that is an Avalon-MM Host (the scripted interface of [`crate::mm::Host`]): INCR bursts of
 //!   full-width aligned beats become Avalon bursts (split at the interface's longest burst); `WSTRB` becomes `byteenable`.
-//!   FIXED / WRAP bursts, narrow and unaligned transfers are not bridged (listed in the README).
+//!   Every AXI burst type is bridged: FIXED beats are single Avalon transfers, a WRAP burst is one line-wrapped Avalon burst on a `linewrapBursts`
+//!   interface (cut at the wrap point otherwise), narrow and unaligned beats keep their byte lanes (`WSTRB` becomes `byteenable`, reads fetch the whole word).
 
 use std::collections::VecDeque;
 
-use amba::types::{BResp, DECERR, INCR, MgrSig, RBeat, Req, SLVERR, SubSig, WBeat};
+use amba::addr::beat_addrs;
+use amba::types::{BResp, DECERR, INCR, MgrSig, RBeat, Req, SLVERR, SubSig, WBeat, WRAP};
 
 use crate::mm::*;
 
@@ -228,6 +230,42 @@ struct Txn {
     resp: u8,
 }
 
+/// Cut the beats of one AXI burst (their Avalon word addresses `words`) into Avalon bursts `(first beat, beats)`. A run is consecutive words, at
+/// most `max` long; a beat marked `single` is a run of its own. On a `linewrapBursts` interface (AV 3.5.5.3) every burst of a power-of-two length
+/// wraps inside its own line, so an incrementing run is cut into line-aligned power-of-two bursts, and a full-width AXI WRAP burst (whose length
+/// is a power of two and whose beats walk exactly such a line) is ONE Avalon burst starting at the requested word.
+fn plan_runs(words: &[u64], single: &[bool], max: usize, c: &AvmCfg, true_wrap: bool) -> Vec<(usize, usize)> {
+    let n = words.len();
+    if c.linewrap && true_wrap && n.is_power_of_two() && n > 1 && n <= max && !single.iter().any(|&s| s) {
+        return vec![(0, n)];
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let mut j = i + 1;
+        if !single[i] {
+            while j < n && !single[j] && words[j] == words[j - 1] + 1 && j - i < max {
+                j += 1;
+            }
+        }
+        if c.linewrap {
+            let mut f = i;
+            while f < j {
+                let mut k = 1;
+                while k * 2 <= j - f && k * 2 <= max && words[f].is_multiple_of(k as u64 * 2) {
+                    k *= 2;
+                }
+                out.push((f, k));
+                f += k;
+            }
+        } else {
+            out.push((i, j - i));
+        }
+        i = j;
+    }
+    out
+}
+
 pub struct AxiToAvm {
     /// the AXI-side drive
     pub axi: SubSig,
@@ -315,65 +353,43 @@ impl AxiToAvm {
             }
         }
         if self.busy.is_none() {
-            let wr_ready = self.awq.as_ref().is_some_and(|a| self.wq.len() > a.len as usize);
             let max = c.max_burst() as usize;
+            let wr_ready = self.awq.as_ref().is_some_and(|a| self.wq.len() > a.len as usize);
             if wr_ready {
                 let a = self.awq.take().expect("aw");
                 let n = a.len as usize + 1;
                 let nb = c.data_bytes as u64;
-                let words: Vec<(Vec<u8>, u128)> = (0..n)
-                    .map(|_| {
-                        let b = self.wq.pop_front().expect("w beat");
-                        (b.data, b.strb)
-                    })
-                    .collect();
+                let beats: Vec<WBeat> = (0..n).map(|_| self.wq.pop_front().expect("w beat")).collect();
+                let words: Vec<u64> = beat_addrs(a.addr, a.size, a.beats(), a.burst).iter().map(|x| x / nb).collect();
                 // a beat whose strobes are not adjacent (Avalon requires adjacent byteenable lanes) is written as one Avalon write per run
+                let single: Vec<bool> = beats.iter().map(|b| b.strb != 0 && ((b.strb >> b.strb.trailing_zeros()) & ((b.strb >> b.strb.trailing_zeros()) + 1)) != 0).collect();
                 let mut chunks = 0;
-                let mut burst: Vec<(Vec<u8>, u128)> = Vec::new();
-                let mut start = a.addr / nb;
-                let flush = |host: &mut Host, burst: &mut Vec<(Vec<u8>, u128)>, start: u64, chunks: &mut usize| {
-                    if !burst.is_empty() {
-                        host.push(AvOp::Write { addr: start, beats: std::mem::take(burst), tag: 0 });
-                        *chunks += 1;
-                    }
-                };
-                for (word, (d, be)) in (start..).zip(words) {
-                    let tz = be.trailing_zeros();
-                    let contiguous = be == 0 || ((be >> tz) & ((be >> tz) + 1)) == 0;
-                    if contiguous {
-                        if burst.len() == max {
-                            flush(&mut self.host, &mut burst, start, &mut chunks);
-                            start = word;
-                        }
-                        if burst.is_empty() {
-                            start = word;
-                        }
-                        burst.push((d, be));
-                    } else {
-                        flush(&mut self.host, &mut burst, start, &mut chunks);
-                        let mut rest = be;
+                for (i, len) in plan_runs(&words, &single, max, &c, a.burst == WRAP && a.bytes_per_beat() == nb) {
+                    if single[i] {
+                        let mut rest = beats[i].strb;
                         while rest != 0 {
                             let tz = rest.trailing_zeros();
                             let run = (rest >> tz).trailing_ones();
                             let m = ((1u128 << run) - 1) << tz;
-                            self.host.push(AvOp::Write { addr: word, beats: vec![(d.clone(), m)], tag: 0 });
+                            self.host.push(AvOp::Write { addr: words[i], beats: vec![(beats[i].data.clone(), m)], tag: 0 });
                             chunks += 1;
                             rest &= !m;
                         }
+                    } else {
+                        self.host.push(AvOp::Write { addr: words[i], beats: beats[i..i + len].iter().map(|b| (b.data.clone(), b.strb)).collect(), tag: 0 });
+                        chunks += 1;
                     }
                 }
-                flush(&mut self.host, &mut burst, start, &mut chunks);
                 self.busy = Some(Txn { write: true, id: a.id, beats: n, chunks_left: chunks, data: Vec::new(), resp: 0 });
             } else if let Some(a) = self.arq.take() {
                 let n = a.len as usize + 1;
                 let nb = c.data_bytes as u64;
-                let mut chunks = 0;
-                let mut done = 0;
-                while done < n {
-                    let k = (n - done).min(max);
-                    self.host.push(AvOp::Read { addr: a.addr / nb + done as u64, n: k as u32, be: c.be_mask(), tag: 0 });
-                    chunks += 1;
-                    done += k;
+                // every beat reads its whole word: the lanes a narrow beat does not use are not looked at
+                let words: Vec<u64> = beat_addrs(a.addr, a.size, a.beats(), a.burst).iter().map(|x| x / nb).collect();
+                let runs = plan_runs(&words, &vec![false; n], max, &c, a.burst == WRAP && a.bytes_per_beat() == nb);
+                let chunks = runs.len();
+                for (i, len) in runs {
+                    self.host.push(AvOp::Read { addr: words[i], n: len as u32, be: c.be_mask(), tag: 0 });
                 }
                 self.busy = Some(Txn { write: false, id: a.id, beats: n, chunks_left: chunks, data: Vec::new(), resp: 0 });
             }

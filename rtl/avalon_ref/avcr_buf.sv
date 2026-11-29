@@ -7,7 +7,8 @@
 //   * Downstream (ST source): the head of the FIFO is moved into an output register, `out_valid` is held until `out_ready` (readyLatency 0), and the credit of
 //     an entry is released when it enters the output register.
 // BUG: 1 MAX_CREDIT + 1 credits are handed out after reset (CR-2: more credit outstanding than maxCredit), 2 the credit of an end-of-packet beat is never handed
-// back (it leaks: after MAX_CREDIT packets the Source holds none and starves: CSYS-1).
+// back (it leaks: after MAX_CREDIT packets the Source holds none and starves: CSYS-1), 3 `out_credit` is X in every update (CR-6), 4 an empty update (credit 0)
+// is sent every cycle until the first beat has arrived, so the first data cycle carries an update while all MAX_CREDIT credits are outstanding (CR-3).
 module avcr_buf #(
   parameter int SYMBOLS    = 4,
   parameter int MAX_CREDIT = 8,
@@ -36,6 +37,7 @@ module avcr_buf #(
   logic [W-1:0] fifo [0:MAX_CREDIT-1];
   int wp, rp, count;
   int pending;   // credit freed and not yet handed out
+  logic seen;    // a beat has arrived (BUG 4)
 
   wire head_v   = (count > 0);
   wire load_out = head_v && (!out_valid || out_ready);       // FIFO head moves into the output register
@@ -46,11 +48,12 @@ module avcr_buf #(
 
   always_ff @(posedge clk) begin
     if (!reset_n) begin
-      wp <= 0; rp <= 0; count <= 0;
+      wp <= 0; rp <= 0; count <= 0; seen <= 1'b0;
       pending <= (BUG == 1) ? MAX_CREDIT + 1 : MAX_CREDIT;
       out_update <= 1'b0; out_credit <= '0; out_valid <= 1'b0;
       out_data <= '0; out_sop <= 1'b0; out_eop <= 1'b0; out_empty <= '0;
     end else begin
+      if (in_valid) seen <= 1'b1;
       if (in_valid) begin
         fifo[wp] <= {in_empty, in_eop, in_sop, in_data};
         wp <= (wp + 1) % MAX_CREDIT;
@@ -66,10 +69,11 @@ module avcr_buf #(
       // hand the freed credit back
       if (pend_n > 0) begin
         out_update <= 1'b1;
-        out_credit <= CB'(pend_n);
+        out_credit <= (BUG == 3) ? 'x : CB'(pend_n);
         pending    <= 0;
       end else begin
-        out_update <= 1'b0;
+        out_update <= (BUG == 4 && !seen && !in_valid);
+        out_credit <= '0;
         pending    <= int'(pend_n);
       end
     end

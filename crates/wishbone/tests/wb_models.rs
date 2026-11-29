@@ -224,6 +224,8 @@ fn wb_master_through_wb2axi_into_an_axi_subordinate() {
         assert!(ack.violations.is_empty(), "{:?}", ack.violations);
         assert!(mst.errors.is_empty(), "{:?}", mst.errors);
         assert!(br.transfers > 300);
+        // standard mode with CTI merges the Wishbone bursts into AXI bursts; pipelined mode does not
+        assert!(pipelined == (br.merged == 0), "pipelined={pipelined}: merged AXI bursts {}", br.merged);
         // the AXI memory holds what the Wishbone Master's shadow holds
         for a in 0..0x400u64 * 4 {
             assert_eq!(sub.mem.read_byte(a), mst.shadow().read_byte(a), "byte {a:#x}");

@@ -26,7 +26,7 @@ memory) and `avst_fifo.sv` (Avalon-ST FIFO), `tools/avalon/` (`gen_shell.py`, `b
 
 * Fixed wait states without `waitrequest`, line-wrapped bursts, byte addressing / symbol burst units, Avalon-ST credit interfaces, `beatsPerCycle` > 1, clock and
   reset interfaces, conduits (no protocol): rules.md NC rows.
-* `rtl/avalon_ref/avm_mem.sv` serializes commands (one command in its response phase at a time); the PIPELINED RTL agent is `avm_pipe.sv` (`mm_pipe` topology: several reads
+* `rtl/avalon_ref/avm_mem.sv` (with `LINEWRAP` for line-wrapped bursts) serializes commands (one command in its response phase at a time); the PIPELINED RTL agent is `avm_pipe.sv` (`mm_pipe` topology: several reads
   outstanding, `waitrequestAllowance`, fixed read latency). The interrupt models have no Carcilator foreign module (model-level tests only); the bridges are `AxiToAvmF` / `AvmToAxiF`
   (`tools/bridges/`: `axi2av`, `av2axi`).
-* `AxiToAvm` does not bridge FIXED / WRAP bursts, narrow or unaligned transfers or atomics.
+* `AxiToAvm` bridges every AXI burst type (FIXED, WRAP -- one line-wrapped Avalon burst on a `linewrapBursts` interface --, narrow and unaligned beats) but not atomics; `avm_mem.sv` has `LINEWRAP` (`axi2av_lw*` runs).

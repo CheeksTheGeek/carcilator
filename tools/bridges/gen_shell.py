@@ -121,7 +121,7 @@ def wb_side(a):
 
 def av_side(a):
     ns = argparse.Namespace(data_bytes=a.data_bytes, addr_bits=a.adr_bits, burst_bits=6, waitrequest=True, allowance=0, rdv=True, read_latency=1, wrv=True, response=True, byteenable=True,
-                            lock=False, beginburst=False, constant_burst=False, burst_boundary=False, min_resp_latency=1, max_pending_reads=4, max_pending_writes=0, linewrap=False)
+                            lock=False, beginburst=False, constant_burst=False, burst_boundary=False, min_resp_latency=1, max_pending_reads=4, max_pending_writes=0, linewrap=a.linewrap)
     return Side('av', avg.mm_ports(ns), avg.mm_params(ns), 'avalon_carc', 'AvmMonitor', 'AvmHost')
 
 
@@ -143,6 +143,7 @@ def main():
     ap.add_argument('--wait-max', type=int, default=0, help='RTL wait states (wb_mem WAIT_MAX, tl_mem WAIT_MAX)')
     ap.add_argument('--depth', type=int, default=4, help='wb_mem pipelined request FIFO depth')
     ap.add_argument('--mem-aw', type=int, default=12, help='RTL memory: 2**N words of the data width (axi4_bram: bytes = words * data bytes)')
+    ap.add_argument('--linewrap', action='store_true', help='Avalon linewrapBursts (axi2av: avm_mem LINEWRAP)')
     ap.add_argument('--bug', type=int, default=0, help='defect injected into the RTL')
     ap.add_argument('--limit-ns', type=int, default=20_000_000)
     ap.add_argument('--set', action='append', metavar='INST.NAME=VALUE')
@@ -168,7 +169,7 @@ def main():
     S = []
     # the master model (on the master side)
     if axi_first:
-        feats = 15 if topo == 'axi2wb' else 0
+        feats = 15 if topo in ('axi2wb', 'axi2av', 'axi2tl') else 0
         mprm = with_extra(a, 'mst', dict(ax.params, SEED=1, N_TXNS=300, ADDR_LO=0, ADDR_HI=mem_bytes, MEM_SIZE=mem_bytes, FEATURES=feats, EXPECT_EXCL=0, MAX_LEN=16, ERR_LO=0, ERR_HI=0))
         S.append(foreign('amba_carc', 'amba_mgr', 'AxiManager', 'axi', mprm, ax.s_out, ax.m_out + [('done', 1), ('fail', 1)]))
     else:
@@ -215,7 +216,7 @@ def main():
         what = f'AXI4 Manager model -> AxiToWb bridge -> RTL wb_mem (BUG={a.bug}, wait<={a.wait_max})'
     elif topo == 'axi2av':
         T.append(f'  avm_mem #(.DATA_W({8 * db}), .ADDR_W({a.adr_bits}), .MEM_AW({a.mem_aw}), .BURST_W(6), .WRV(1), .RESPONSE(1), .WAIT_PCT(6), .LAT_MAX(3), .GAP_PCT(3), '
-                 f'.ERR_LO(0), .ERR_HI(0), .ERR_RESP(2), .BUG({a.bug})) u_dut (.clk(clk), .reset_n(rst_l), .address(address), .read(read), .write(write), .writedata(writedata), '
+                 f'.ERR_LO(0), .ERR_HI(0), .ERR_RESP(2), .LINEWRAP({int(a.linewrap)}), .BUG({a.bug})) u_dut (.clk(clk), .reset_n(rst_l), .address(address), .read(read), .write(write), .writedata(writedata), '
                  '.byteenable(byteenable), .burstcount(burstcount), .readdata(readdata), .readdatavalid(readdatavalid), .writeresponsevalid(writeresponsevalid), '
                  '.response(response), .waitrequest(waitrequest));')
         what = f'AXI4 Manager model -> AxiToAvm bridge -> RTL avm_mem (BUG={a.bug})'

@@ -2,13 +2,14 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the SV shell and the end-to-end testbench of a multi-master Wishbone interconnect (crates/wishbone-carc/src/ic.rs).
 
-Usage: gen_ic.py --topology {ic_shared,ic_xbar,ic_shared_rtl} --out-dir DIR [options]
+Usage: gen_ic.py --topology {ic_shared,ic_xbar,ic_shared_rtl,ic_xbar_rtl} --out-dir DIR [options]
 
-Three WbMaster models (each with its own address range and `LOCK_O`) -> arbiter + router -> two RTL wb_mem slaves, a link checker on every master and
+Four topologies of WbMaster models (each with its own address range and `LOCK_O`) -> arbiter + router -> two RTL wb_mem slaves, a link checker on every master and
 slave link and the interconnect checker (WbIcMonitor, which reads the grant `gnt` of the arbiter under test):
   ic_shared      shared bus (one grant for the whole bus), arbiter = WbIcArb model, router = WbIcRoute model
   ic_xbar        crossbar (one grant per slave: masters on different slaves run in parallel), same models
   ic_shared_rtl  shared bus with the RTL arbiter rtl/wishbone_ref/wb_arb.sv (priority / round robin / time slice, LOCK) and the router model
+  ic_xbar_rtl    crossbar as ONE RTL module, rtl/wishbone_ref/wb_xbar.sv (a grant per slave, arbiter and multiplexers), checked by the same interconnect monitor
 Address map (word addresses): slave 0 = [0x000, 0x400), slave 1 = [0x400, 0x800); master 0 -> slave 0 [0x000, 0x200), master 2 -> slave 0
 [0x200, 0x3f0), master 1 -> slave 1 [0x400, 0x600). Outcome lines: "WB IC E2E PASS" / "WB IC E2E FAIL", "WB-IC-MON ...: VIOLATION WB <rule>" (per link and
 interconnect), "WB-MST ...: SCOREBOARD".
@@ -72,7 +73,7 @@ def with_extra(a, inst, base):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--topology', required=True, choices=['ic_shared', 'ic_xbar', 'ic_shared_rtl'])
+    ap.add_argument('--topology', required=True, choices=['ic_shared', 'ic_xbar', 'ic_shared_rtl', 'ic_xbar_rtl'])
     ap.add_argument('--out-dir', required=True)
     ap.add_argument('--data-bytes', type=int, default=4, choices=[1, 2, 4, 8])
     ap.add_argument('--adr-bits', type=int, default=16)
@@ -86,7 +87,7 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
     db, ab = a.data_bytes, a.adr_bits
-    shared = a.topology != 'ic_xbar'
+    shared = a.topology not in ('ic_xbar', 'ic_xbar_rtl')
     wa = argparse.Namespace(data_bytes=db, adr_bits=ab, pipelined=False, err=True, rty=False, cti=True, tga=0, tgd=0, tgc=0)
     wports = wbg.wb_ports(wa) + [('lock', 'm', 1)]
     m_out = [(n, w) for n, s, w in wports if s == 'm']
@@ -147,12 +148,18 @@ def main():
         T.append(f'  wb_arb #(.N({N}), .M({M}), .ADR_W({ab}), .W0_LO({WINDOWS[0][0]}), .W0_HI({WINDOWS[0][1]}), .W1_LO({WINDOWS[1][0]}), .W1_HI({WINDOWS[1][1]}), .RR({int(a.rr)}), .SLICE({a.slice}), .BUG({a.bug})) u_arb '
                  '(.clk_i(clk_i), .rst_i(rst_i), .m_cyc(m_cyc), .m_stb(m_stb), .m_adr(m_adr), .m_cti(m_cti), .m_lock(m_lock), .s_ack(s_ack), .s_err(s_err), .gnt(gnt));')
         what = f'RTL wb_arb shared bus (BUG={a.bug})'
+    elif a.topology == 'ic_xbar_rtl':
+        ports = ', '.join(f'.{n}({n})' for n, _ in M_DRV + M_SEE + S_SEE + S_DRV + GNT)
+        T.append(f'  wb_xbar #(.N({N}), .M({M}), .ADR_W({ab}), .DATA_W({8 * db}), .W0_LO({WINDOWS[0][0]}), .W0_HI({WINDOWS[0][1]}), .W1_LO({WINDOWS[1][0]}), .W1_HI({WINDOWS[1][1]}), '
+                 f'.RR({int(a.rr)}), .SLICE({a.slice}), .BUG({a.bug})) u_xbar (.clk_i(clk_i), .rst_i(rst_i), {ports});')
+        what = f'RTL wb_xbar crossbar (BUG={a.bug})'
     else:
         T.append(f'  ic_arb u_arb (.clk_i(clk_i), .rst_i(rst_i), {arb_in}, .gnt(gnt));')
         what = 'arbiter model, ' + ('shared bus' if shared else 'crossbar')
-    route_in = ', '.join(f'.{n}({n})' for n, _ in M_DRV + GNT + S_DRV)
-    route_out = ', '.join(f'.{n}({n})' for n, _ in M_SEE + S_SEE)
-    T.append(f'  ic_route u_route ({route_in}, {route_out});')
+    if a.topology != 'ic_xbar_rtl':
+        route_in = ', '.join(f'.{n}({n})' for n, _ in M_DRV + GNT + S_DRV)
+        route_out = ', '.join(f'.{n}({n})' for n, _ in M_SEE + S_SEE)
+        T.append(f'  ic_route u_route ({route_in}, {route_out});')
     mon_in = ', '.join(f'.{n}({n})' for n, _ in M_DRV + M_SEE + S_SEE + S_DRV + GNT)
     T.append(f'  ic_mon u_mon (.clk_i(clk_i), .rst_i(rst_i), {mon_in}, .flush(flush), .violations(viol));')
     T.append('  wire [31:0] viol;')

@@ -23,6 +23,7 @@ DENY="--deny-lo 1024 --deny-hi 1280 --corrupt-lo 2048 --corrupt-hi 2304"
 COH="--topology coh_model --n-cached 3 --n-lines 4 --data-bytes 16 --n-ops 300"
 COH_RTL="--topology coh_rtl --n-cached 2 --n-rtl 1 --n-lines 4 --data-bytes 16 --n-ops 300"
 NEED_COH='probes=[1-9][0-9]* probe_ack_data=[1-9][0-9]*'
+NEED_XBU='matched\(A,B,C,D,E\)=\[[1-9][0-9]*, 0, 0, [1-9][0-9]*, 0\] decode_errors=[1-9]'
 NEED_XB='matched\(A,B,C,D,E\)=\[[1-9][0-9]*, 0, 0, [1-9]'
 NEED_HIER='matched\(A,B,C,D,E\)=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9]'
 NEED_UNC='accesses=[1-9][0-9]* probed_for_access=[1-9][0-9]* forwards=[1-9]'
@@ -42,6 +43,7 @@ CONFIGS=(
   "coh_rtl2;PASS;$NEED_COH;--topology coh_rtl --n-cached 1 --n-rtl 2 --n-lines 4 --data-bytes 64 --n-ops 300;"
   "xbar_ul32;PASS;$NEED_XB;--topology xbar_ul --data-bytes 4 --n-masters 2 --n-slaves 2 --n-ops 300;"
   "xbar_uh64;PASS;$NEED_XB;--topology xbar_uh --data-bytes 8 --n-masters 3 --n-slaves 3 --n-ops 300;"
+  "xbar_unmapped;PASS;$NEED_XBU;--topology xbar_uh --data-bytes 8 --n-masters 3 --n-slaves 2 --n-ops 300 --unmapped --seed 3;"
   "xbar_uh128;PASS;$NEED_XB;--topology xbar_uh --data-bytes 16 --n-masters 4 --n-slaves 2 --n-ops 300 --seed 5;"
   "hier_c;PASS;$NEED_HIER;--topology coh_hier --data-bytes 16 --n-cached 3 --n-uncached 0 --n-hubs 2 --n-lines 2 --n-ops 300;"
   "hier_cu;PASS;$NEED_UNC;--topology coh_hier --data-bytes 8 --n-cached 2 --n-uncached 2 --n-hubs 2 --n-lines 3 --fwd-pct 60 --n-ops 300;"
@@ -77,6 +79,8 @@ CONFIGS=(
   "bug_xbar_source;FAIL:TL-NET.*VIOLATION TL N-2;;twin:xbar_uh64;+TL_XFAULT=2"
   "bug_xbar_altered;FAIL:TL-NET.*VIOLATION TL N-3;;twin:xbar_uh64;+TL_XFAULT=3"
   "bug_xbar_resp;FAIL:TL-NET.*VIOLATION TL N-4;;twin:xbar_uh64;+TL_XFAULT=4"
+  "bug_xbar_decode_routed;FAIL:TL-NET.*VIOLATION TL N-7;;twin:xbar_unmapped;+TL_XFAULT=7"
+  "bug_xbar_decode_not_denied;FAIL:TL-NET.*VIOLATION TL N-7;;twin:xbar_unmapped;+TL_XFAULT=8"
   "bug_xbar_sink;FAIL:TL-NET.*VIOLATION TL N-5;;twin:hier_c;+TL_XFAULT=5"
   "bug_xbar_probe;FAIL:TL-NET.*VIOLATION TL N-6;;twin:hier_c;+TL_XFAULT=6"
   "bug_hub_uncached_write;FAIL:SCOREBOARD.*golden;;twin:coh_unc_probe;+TL_HFAULT=4"

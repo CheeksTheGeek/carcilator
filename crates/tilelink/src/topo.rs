@@ -50,11 +50,13 @@ pub struct XbarSysCfg {
     pub n_ops: u32,
     pub fault: Option<XbarFault>,
     pub warm: u64,
+    /// every master also accesses a window past the last slave that no crossbar window covers (expected: decode-error responses, rule N-7)
+    pub unmapped: bool,
 }
 
 impl XbarSysCfg {
     pub fn new(level: Level, data_bytes: usize, n_masters: usize, n_slaves: usize, seed: u64) -> Self {
-        XbarSysCfg { level, data_bytes, n_masters, n_slaves, seed, n_ops: 300, fault: None, warm: 300 }
+        XbarSysCfg { level, data_bytes, n_masters, n_slaves, seed, n_ops: 300, fault: None, warm: 300, unmapped: false }
     }
     /// The slaves own `SLAVE_SPAN` bytes each from 0; master `i` owns `MASTER_SPAN` bytes of every slave.
     pub const SLAVE_SPAN: u64 = 0x1000;
@@ -89,6 +91,12 @@ impl XbarSystem {
                 m.n_ops = cfg.n_ops;
                 m.max_size = 4.min(inner.max_size);
                 m.ranges = (0..cfg.n_slaves).map(|k| Win { lo: k as u64 * XbarSysCfg::SLAVE_SPAN + i as u64 * XbarSysCfg::MASTER_SPAN, hi: k as u64 * XbarSysCfg::SLAVE_SPAN + (i as u64 + 1) * XbarSysCfg::MASTER_SPAN }).collect();
+                if cfg.unmapped {
+                    // the hole past the last slave: this master's window in it, and the whole hole answered denied
+                    let hole = cfg.n_slaves as u64 * XbarSysCfg::SLAVE_SPAN;
+                    m.ranges.push(Win { lo: hole + i as u64 * XbarSysCfg::MASTER_SPAN, hi: hole + (i as u64 + 1) * XbarSysCfg::MASTER_SPAN });
+                    m.denied = vec![Win { lo: hole, hi: hole + XbarSysCfg::SLAVE_SPAN }];
+                }
                 Master::new(m)
             })
             .collect();
@@ -168,6 +176,9 @@ impl XbarSystem {
             for (i, m) in self.masters.iter().enumerate() {
                 for w in &m.cfg.ranges {
                     let k = (w.lo / XbarSysCfg::SLAVE_SPAN) as usize;
+                    if k >= self.slaves.len() {
+                        continue; // the unmapped hole: nothing is stored there
+                    }
                     if let Some(a) = (w.lo..w.hi).find(|&a| self.slaves[k].mem.read_byte(a) != m.shadow().read_byte(a)) {
                         sb.push(format!("master {i}: byte {a:#x} is {:#04x} in slave {k}, shadow {:#04x}", self.slaves[k].mem.read_byte(a), m.shadow().read_byte(a)));
                         break;

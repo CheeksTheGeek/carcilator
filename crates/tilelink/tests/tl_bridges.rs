@@ -107,6 +107,10 @@ fn tl_uh_to_axi4_with_bursts() {
 
 /// AXI manager model -> AxiToTl -> TileLink slave model.
 fn axi_to_tl(level: Level, w: usize, lite: bool, seed: u64) {
+    axi_to_tl_kinds(level, w, lite, seed, false);
+}
+
+fn axi_to_tl_kinds(level: Level, w: usize, lite: bool, seed: u64, all_kinds: bool) {
     let cfg = TlCfg::new(level, w);
     let mut ac = if lite { AxiCfg::lite(w) } else { AxiCfg::axi4(w) };
     if !lite {
@@ -115,10 +119,10 @@ fn axi_to_tl(level: Level, w: usize, lite: bool, seed: u64) {
     let mut mc = MgrCfg::new(ac.clone());
     mc.seed = seed;
     mc.n_txns = 300;
-    mc.fixed = false;
-    mc.wrap = false;
-    mc.narrow = false;
-    mc.unaligned = false;
+    mc.fixed = all_kinds;
+    mc.wrap = all_kinds;
+    mc.narrow = all_kinds;
+    mc.unaligned = all_kinds;
     mc.excl_pct = 0;
     mc.expect_excl = false;
     mc.max_len = 16;
@@ -153,6 +157,9 @@ fn axi_to_tl(level: Level, w: usize, lite: bool, seed: u64) {
     assert!(ack.violations.is_empty(), "{what}: {:?}", ack.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
     assert!(mgr.errors.is_empty(), "{what}: {:?}", mgr.errors.iter().take(4).collect::<Vec<_>>());
     assert!(br.writes > 20 && br.reads > 20, "{what}");
+    if all_kinds {
+        assert!(mgr.stats.narrow > 10 && mgr.stats.unaligned > 10 && mgr.stats.bursts[0] > 5 && mgr.stats.bursts[2] > 5, "{what}: {:?}", mgr.stats);
+    }
 }
 
 #[test]
@@ -166,4 +173,13 @@ fn axi4_to_tl_uh_bursts_split_into_aligned_operations() {
     axi_to_tl(Level::Uh, 4, false, 13);
     axi_to_tl(Level::Uh, 8, false, 14);
     axi_to_tl(Level::Uh, 16, false, 15);
+}
+
+/// FIXED / WRAP bursts, narrow and unaligned transfers through AxiToTl (TL-UL and TL-UH).
+#[test]
+fn axi4_all_burst_kinds_to_tl() {
+    axi_to_tl_kinds(Level::Uh, 4, false, 31, true);
+    axi_to_tl_kinds(Level::Uh, 8, false, 32, true);
+    axi_to_tl_kinds(Level::Uh, 16, false, 33, true);
+    axi_to_tl_kinds(Level::Ul, 4, false, 34, true);
 }

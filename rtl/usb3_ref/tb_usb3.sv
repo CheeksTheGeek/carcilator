@@ -5,7 +5,8 @@
 // PIPE checker the PIPE pins.
 //   +FAULT=n         RTL fault (see usb3_dev_pipe.sv): 1 bad CRC-16 header, 2 extra LCRD, 3 skipped header sequence number, 4 short U1 exit LFPS answer, 5 wrong TS2,
 //                    6..10 device-initiated power management faults (LGO_U3, no U1 residency, short U3 wakeup, FUNCTION_WAKE not enabled, LGO with unacknowledged packet),
-//                    11..13 inband reset faults (device keeps its address after a Hot Reset, Hot Reset with only four Reset TS2, Warm Reset detected too late)
+//                    11..13 inband reset faults (device keeps its address after a Hot Reset, Hot Reset with only four Reset TS2, Warm Reset detected too late),
+//                    14 LGO_U2 although only U1_ENABLE was set
 //   +USB3_SIZES=a,b  bulk loopback sizes   +USB3_SEED=n   +USB3_QUIET   +USB3_NOUX   +USB3_SETTLE=n
 // Output: "USB3 E2E PASS" or "USB3 E2E FAIL ..." (printed by the foreign module, which then calls $finish), "USB3 RULES" (the set of violated rule IDs), and a watchdog
 // failure if nothing ends the run.
@@ -28,11 +29,11 @@ module tb;
   logic pclk = 1'b0;
   always #1000 pclk = ~pclk;   // 500 MHz class PCLK: one symbol per cycle
 
-  logic [3:0] fault;
+  logic [5:0] fault;
   integer fv;
   initial begin
-    fault = 4'd0;
-    if ($value$plusargs("FAULT=%d", fv)) fault = fv[3:0];
+    fault = 6'd0;
+    if ($value$plusargs("FAULT=%d", fv)) fault = fv[5:0];
   end
 
   wire reset_n, tx_data_k, tx_elec_idle, tx_detect_rx, rx_termination, rx_polarity;

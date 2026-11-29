@@ -363,6 +363,18 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.run(10);
             w.end()
         }
+        Rule::UxEnable => {
+            // the device requests U1 on its own although the host never set U1_ENABLE; the rest of the handshake is clean
+            w.to_u0();
+            w.lc(1, Lc::GoU1);
+            w.flush();
+            w.lc(0, Lc::Lau);
+            w.flush();
+            w.fill = [false; 2];
+            w.lc(1, Lc::Lpma);
+            w.flush();
+            w.end()
+        }
         Rule::UxSilence => {
             w.to_u0();
             w.enter_u1();

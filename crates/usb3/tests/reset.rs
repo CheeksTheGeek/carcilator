@@ -95,3 +95,48 @@ fn warm_reset_retrains_and_resets_the_port_configuration_gen1() {
 fn warm_reset_retrains_and_resets_the_port_configuration_gen2() {
     warm_reset(true);
 }
+
+/// Warm Reset out of a low power state (Figure 6-34): the downstream port's LFPS is first an exit handshake (the upstream port answers within the exit response time), then
+/// the Warm Reset the upstream port declares 18..50 ms (scaled here) after the start.
+fn warm_reset_from(ux: Ux, gen2: bool) {
+    let mut t = if gen2 { Timing { rxdetect_quiet: 50, tseq_sets: 40, ..Timing::gen2() } } else { Timing { rxdetect_quiet: 50, tseq_sets: 40, ..Timing::default() } };
+    // scaled so that the order of the specification holds: handshake response (80 us minimum burst = 40,000 ticks Gen 1) < tResetDelay < tReset
+    t.t_reset = 400_000;
+    t.warm_detect = 150_000;
+    let mut b = Bench::new(t.clone(), t);
+    b.host.job_timeout = 100_000_000;
+    b.host.enumerate_and_loopback(&[64], 5, 1);
+    b.host.jobs.push_back(Job::GoUx(ux));
+    b.host.jobs.push_back(Job::Delay(1_000));
+    b.host.jobs.push_back(Job::WarmReset);
+    b.host.enumerate_and_loopback(&[], 6, 2);
+    assert!(b.run_to_done(200_000_000), "{:?} host {:?} dev {:?}", b.host.stats.failed, b.host.mac.st, b.dev.mac.st);
+    assert_eq!(b.host.stats.failed, None);
+    assert_eq!((b.host.mac.stats.warm_resets, b.dev.mac.stats.warm_resets), (1, 1));
+    assert_eq!(b.dev.stats.address, 6);
+    let mut cfg = if gen2 { CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() } } else { CheckCfg { tseq_sets: 40, ..Default::default() } };
+    cfg.warm_class = 100_000;
+    cfg.treset = (320_000, 480_000);
+    cfg.treset_delay = (100_000, 200_000);
+    cfg.treset_end_slack = 100;
+    let mut c = Checker::new(cfg);
+    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    for v in c.v.iter().take(10) {
+        eprintln!("{} {} t={}", v.rule.id(), v.msg, v.t);
+    }
+    assert!(c.v.is_empty(), "{} violations", c.v.len());
+}
+
+#[test]
+fn warm_reset_out_of_u1_u2_u3_gen1() {
+    for u in [Ux::U1, Ux::U2, Ux::U3] {
+        warm_reset_from(u, false);
+    }
+}
+
+#[test]
+fn warm_reset_out_of_u1_u2_u3_gen2() {
+    for u in [Ux::U1, Ux::U2, Ux::U3] {
+        warm_reset_from(u, true);
+    }
+}

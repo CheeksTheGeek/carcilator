@@ -35,4 +35,8 @@ FUNCTION_WAKE without enable `U3-X8` (with `+USB3_NOWAKE_ENABLE`), LGO_U1 with a
 (scaled: LFPS 25000 cycles instead of 100 ms, detection after 5000 cycles instead of 18..50 ms; the checker limits scale with `WARM`), enumerated again. PASS counters `hot_resets warm_resets`. RTL faults
 `+FAULT=11..13`: the device keeps its address and a pending ERDY over the Hot Reset (`U3-X9`), Reset TS2 only four times (`U3-T4`), Warm Reset detected 8 times too late (`U3-P11`).
 
+`rstu` configuration (`-G WARM=400000 -G WARM_DET=150000`, otherwise as `rst`): the host suspends the link to U3 before the Warm Reset (`+USB3_WARMUX=3`; 1 / 2 for U1 / U2). The RTL answers the LFPS as an exit handshake (81 us), then declares the Warm Reset at `WARM_DET`; scaled so that handshake answer < tResetDelay < tReset. Fault runs: `+FAULT=13` (Warm Reset detected 8 times too late, `U3-P11`), `+USB3_WARMSHORT` (`U3-P10`).
+
+`+FAULT=14` (dpm): the device requests U2 although only U1_ENABLE was set (`U3-P12`). The fault input is 6 bits wide.
+
 Not modelled: see `docs/ref/usb3/README.md` section 9 (no Gen 2 / x2 on the PHY / RTL, Hot Reset, Warm Reset, Loopback, Compliance, hubs, streams, isochronous).

@@ -157,6 +157,15 @@ impl Foreign for Usb3PipeHost {
             host.jobs.push_back(Job::BulkOut(data.clone()));
             host.jobs.push_back(Job::BulkInHotReset { expect: data });
             host.enumerate_and_loopback(&[64], init.param_int("ADDR").unwrap_or(5) as u8 + 4, seed ^ 5);
+            if let Some(u) = init.plusarg("USB3_WARMUX=").and_then(|v| v.parse::<u8>().ok()) {
+                // Warm Reset out of a low power state (Figure 6-34): the upstream port first answers the LFPS as an exit handshake, then declares the Warm Reset
+                host.jobs.push_back(Job::GoUx(match u {
+                    1 => Ux::U1,
+                    2 => Ux::U2,
+                    _ => Ux::U3,
+                }));
+                host.jobs.push_back(Job::Delay(5000));
+            }
             host.jobs.push_back(Job::WarmReset);
             host.enumerate_and_loopback(&[64], init.param_int("ADDR").unwrap_or(5) as u8 + 8, seed ^ 9);
             host.job_timeout = 500_000_000;

@@ -255,8 +255,8 @@ tick = 825 ps; negatives of the Gen 2 forms are in `tests/negatives2.rs`, the Ge
 `P8` only a downstream port requests U3 and an upstream port never answers LGO_U3 with LXU (7.2.4.2.4), `P9` U1 exit no earlier than U1_MIN_RESIDENCY_TIMER (3 us) after the LPMA (7.2.4.2.7),
 `X8` device notification types 1..5, FUNCTION_WAKE only after SET_FEATURE(FUNCTION_SUSPEND) with function remote wake enabled (interface recipient, bmRequestType 01h, wValue = selector 0, wIndex MSB bit 1 =
 Function Remote Wake Enable, i.e. wIndex bit 9, LSB = the first interface; 9.4.9, Table 9-9; DEVICE_REMOTE_WAKEUP is ignored by Enhanced SuperSpeed devices, 9.2.5.4; the RTL device accepts it only when
-configured, which the host program ensures). The RTL device initiates U1 / U2 entry only after SET_FEATURE(U1_ENABLE / U2_ENABLE) (device recipient, selectors 48 / 49, 9.4.9); no rule checks that
-the enable preceded an LGO from a device (gap). Device-initiated U1 / U2 entry (the device sends LGO_Ux; concurrent requests resolved as in 7.2.4.2.5), device-initiated exit (an ERDY after a flow-controlled IN wakes the link) and
+configured, which the host program ensures). The RTL device initiates U1 / U2 entry only after SET_FEATURE(U1_ENABLE / U2_ENABLE) (device recipient, selectors 48 / 49, 9.4.9); rule `P12` checks it: a device-sent
+LGO_U1 / LGO_U2 needs the matching enable (U1 and U2 separately) set since the last reset (ClearFeature, Hot Reset and Warm Reset clear it; the Rust device and the RTL honour it, the RTL fault `+FAULT=14` requests U2 with only U1 enabled). Device-initiated U1 / U2 entry (the device sends LGO_Ux; concurrent requests resolved as in 7.2.4.2.5), device-initiated exit (an ERDY after a flow-controlled IN wakes the link) and
 U3 suspend with remote wakeup (device LFPS wakeup >= 80 us, FUNCTION_WAKE notification after U0) run in the Rust models (`Device::auto_ux`, `echo_delay`, `remote_wake`; host jobs `WaitLink`,
 `WaitU0`, `WaitNotification`, `BulkInUx`; `tests/pm.rs`, Gen 1x1 and Gen 2x1) and in the RTL / Carcilator `dpm` configuration (`crates/usb3-pipe-carc/README.md`).
 
@@ -270,8 +270,11 @@ after an NRDY rewinds to the start of the packet (`tests/proto2.rs`, Gen 1x1 and
 asserting LFPS itself and keeps asserting it until the downstream LFPS ends (6.9.3: "shall continue to assert the Warm Reset until it no longer receives any LFPS"; the 2 us slack is defined here).
 Models: `Job::HotReset`, `Job::BulkInHotReset`, `Job::WarmReset` (host), the device returns to the default state on either reset and redoes the Port Capability exchange after a Warm Reset
 (`tests/reset.rs`, Gen 1x1 and Gen 2x1; Warm Reset with scaled `Timing::t_reset` / `warm_detect` and checker `warm_class` / `treset` / `treset_delay`, all defined here). The Hot Reset downstream port
-sends at least 16 Reset TS2 even if the partner de-asserts early (7.5.12.3.2 condition 1). Warm Reset out of a low power state (Figure 6-34) is not covered: the checker cannot yet tell the exit
-handshake response from the Warm Reset echo while the link is in U3 (gap).
+sends at least 16 Reset TS2 even if the partner de-asserts early (7.5.12.3.2 condition 1). Warm Reset out of a low power state (Figure 6-34, 6.9.2 note): the upstream port first answers the LFPS as an exit handshake (burst of the exit minimum, then Recovery) and declares the Warm Reset
+only at tResetDelay by asserting LFPS again until the downstream LFPS ends. The checker tells the two bursts apart by their start time (an upstream burst that starts less than the Warm Reset class after the downstream burst is the handshake answer
+and is exempt from the Ux exit-initiation rules, `P9` included; one that starts later is the echo, `P11`), and clears the low power state at the end of a Warm Reset. `tests/negatives3.rs` has the clean Ux forms and
+the `P11` negatives, `tests/reset.rs` the model runs out of U1 / U2 / U3, the Carcilator `rstu` configuration (`WARM=400000`, `WARM_DET=150000`, scaled so that handshake answer < tResetDelay < tReset as in the specification) the RTL run out of U3 with
+fault runs for `P11` and `P10`. Not covered: a Warm Reset detection that the checker cannot time because the answer burst is still asserted when tResetDelay elapses (the shortest legal answer is 80 us, the scaled tResetDelay must exceed it).
 
 ## 8. "Defined here" choices
 1. One symbol per tick (PCLK 500 MHz class, 8-bit PIPE, `Rate` 0): not a data-width generic like `pcie-pipe`; the symbol time is 2000 ps.
@@ -302,14 +305,14 @@ handshake response from the Warm Reset echo while the link is in U3 (gap).
 Not done in this work (time ran out; each needs the spec text read and a model + rule + negative + fault run): Gen 1x2 / Gen 2x2 lane bonding (lane-to-lane skew, striping, 6.13, the Gen 1x2 SKP rule of the ECN), the Gen 2
 RTL / Carcilator run (the PHY model has the PIPE 10 GT/s block mode, rules `U3-PIPE-9..11`, but no MAC or RTL drives it end to end, so rules `U3-G6..G9` and the Gen 2 forms of the link rules have negatives and
 model-to-model runs but no Carcilator fault run), Compliance Mode (7.5.5, patterns CP0..CP16), Loopback and BERT (7.5.11, 6.8.4, ECN passthrough loopback), isochronous transfers (8.12.6; only the host's ITPs and their `U3-X7` timing exist), stream protocol (8.12.1.4:
-Stream ID fields are encoded and carried, no SPSM / stream NRDY / ERDY), PTM / LDM / LTM, Warm Reset out of U3 / Ux (Figure 6-34: the checker cannot tell the exit handshake response from the Warm Reset echo there), the `U3-X10` rule
+Stream ID fields are encoded and carried, no SPSM / stream NRDY / ERDY), PTM / LDM / LTM, the `U3-X10` rule
 and `U3-P10` have Carcilator fault runs injected by the host model (`+USB3_HOSTFAULT`, `+USB3_WARMSHORT`), `U3-PIPE-9..11` have no Carcilator run (only the PHY model implements the 10 GT/s signals), LFPSPlus, PortMatch, PortConfig, SCD / LBPM signalling, Gen 2 scrambling disable, hubs (route string, deferred, DL propagation),
 device notifications other than FUNCTION_WAKE (LTM, BUS_INTERVAL_ADJUSTMENT, HOST_ROLE_REQUEST, SUBLINK_SPEED are only validated, no behaviour), USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
 configuration lane. The Gen 2 scrambler has no specification known-answer sequence (2.2).
 
 ## 10. Where the models and gates are
 * `crates/usb3`: `code` (8b/10b, Gen 1 scrambler, CRCs), `hdr` (header packets, link control word, link commands), `sym` (symbol serializer / parser), `mac` (Gen 1x1 LTSSM + link layer),
-  `proto` (host controller + device with bulk loopback, power management, resets), `checker` (58 rules; Gen 1x1 and Gen 2x1), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
+  `proto` (host controller + device with bulk loopback, power management, resets), `checker` (59 rules; Gen 1x1 and Gen 2x1), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
   `sim` / `bench` (model-to-model benches). `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`, Gen 2 forms in `tests/negatives2.rs`), model-to-model link and e2e
   tests (`link.rs`, `link2.rs`, `e2e.rs`, `e2e2.rs`, `pm.rs`, `reset.rs`, `proto2.rs`), live fault tests.
 * `crates/usb3-pipe`: PIPE USB-mode PHY (5 GT/s 8b/10b and 10 GT/s 128b/132b block mode: `Rate`, `TxStartBlock`, `TxSyncHeader`, `TxDataValid`, `RxStartBlock`, `RxSyncHeader`, `RxDataValid`; one byte per PCLK,

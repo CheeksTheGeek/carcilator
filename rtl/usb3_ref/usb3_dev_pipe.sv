@@ -30,6 +30,7 @@
 //  11 a Hot Reset leaves the device address and a pending ERDY untouched               U3-X9
 //  12 the Hot Reset TS2 ordered sets carry the Reset bit only four times               U3-T4
 //  13 a Warm Reset is detected 8 times too late (never within the reset)               U3-P11  (needs WARM_DET)
+//  14 LGO_U2 requested although only U1_ENABLE was set                                  U3-P12  (needs DEV_PM_IDLE, DEV_PM_UX=1)
 `timescale 1ps/1ps
 
 module usb3_dev_pipe #(
@@ -60,7 +61,7 @@ module usb3_dev_pipe #(
   input  logic        rx_data_k,
   input  logic        rx_elec_idle,
   input  logic [2:0]  rx_status,
-  input  logic [3:0]  fault
+  input  logic [5:0]  fault
 );
   // ---- constants ----
   localparam [7:0] K_COM = 8'hBC, K_SKP = 8'h3C, K_SDP = 8'h5C, K_EDB = 8'h7C, K_SHP = 8'hFB, K_END = 8'hFD, K_SLC = 8'hFE, K_EPF = 8'hF7;
@@ -114,7 +115,7 @@ module usb3_dev_pipe #(
   integer rx_act_t, last_tx_t, pend_t;
   integer pm_state, pm_ux, pm_t;
   integer traffic_t, lb_ready_t, pend_go_ux;
-  logic   pend_go, func_wake_en, wake_init, exit_peer_seen, wake_notif_pend, dev_pm_done, dev_pm_armed;
+  logic   pend_go, func_wake_en, wake_init, exit_peer_seen, wake_notif_pend, dev_pm_done, u1_en, u2_en;
   logic   fault6_done, fault7_done, fault8_done, fault9_done, fault10_done;
   integer hot_sent, hot_clean_seen, hot_clean_sent;
   logic   warm_armed;
@@ -568,7 +569,7 @@ module usb3_dev_pipe #(
             end else if (rx_dpp[0] == 8'h00 && (req == 8'h30 || req == 8'h31)) begin
             end else if (rx_dpp[0] == 8'h00 && req == 8'd3 && (wval == 16'd48 || wval == 16'd49)) begin
               // SET_FEATURE(U1_ENABLE / U2_ENABLE): the device may initiate U1 / U2 entry (9.4.9)
-              dev_pm_armed = 1;
+              if (wval == 16'd48) u1_en = 1; else u2_en = 1;
             end else if (rx_dpp[0] == 8'h01 && req == 8'd3 && wval == 16'h0) begin
               // SET_FEATURE(FUNCTION_SUSPEND): wIndex bit 9 = function remote wake enable
               func_wake_en = rx_dpp[5][1];
@@ -595,7 +596,7 @@ module usb3_dev_pipe #(
       local_free = local_free + 1;
       push_lc(LC_LCRD0 | tx_cred_idx);
       tx_cred_idx = tx_cred_idx + 2'd1;
-      if (fault == 4'd2 && !fault2_done && configured) begin
+      if (fault == 6'd2 && !fault2_done && configured) begin
         fault2_done = 1;
         push_lc(LC_LCRD0 | tx_cred_idx);
         tx_cred_idx = tx_cred_idx + 2'd1;
@@ -687,12 +688,12 @@ module usb3_dev_pipe #(
   // the function returns to the default state (Hot Reset, Warm Reset); fault 11 forgets the address and a pending ERDY
   task automatic reset_function();
     begin
-      if (fault != 4'd11) begin
+      if (fault != 6'd11) begin
         dev_addr = 0; new_addr = 0; addr_pending = 0; in_nrdy = 0;
         lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0;
       end
       configured = 0; ctl_stage = 0; out_expect = 0; in_next = 0; in_inflight = 0; out_nrdy = 0;
-      func_wake_en = 0; wake_notif_pend = 0;
+      func_wake_en = 0; wake_notif_pend = 0; u1_en = 0; u2_en = 0;
     end
   endtask
 
@@ -889,20 +890,20 @@ module usb3_dev_pipe #(
           nxt = U_IDLE;
         end else if (pm_state == 1) begin
           if (cyc - pm_t > 4000) pm_state = 3;   // PM_ENTRY_TIMER: LPMA lost, enter anyway
-        end else if (pm_state == 0 && dev_pm_armed && !dev_pm_done && DEV_PM_IDLE != 0 && configured
+        end else if (pm_state == 0 && (((DEV_PM_UX == 2) ? u2_en : u1_en) || fault == 6'd14) && !dev_pm_done && DEV_PM_IDLE != 0 && configured
                      && ((q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && local_free == 4 && remote_credit == 4 && got_adv && got_cred && cyc - traffic_t >= DEV_PM_IDLE)
-                         || (fault == 4'd10 && !fault10_done && out_valid && got_adv && lcq_n == 0))) begin
+                         || (fault == 6'd10 && !fault10_done && out_valid && got_adv && lcq_n == 0))) begin
           // device-initiated low power entry request (7.2.4.2.2); fault 10 asks while a header packet is still unacknowledged, fault 6 asks for U3
-          if (fault == 4'd10) fault10_done = 1;
+          if (fault == 6'd10) fault10_done = 1;
           dev_pm_done = 1;
-          pm_ux = (fault == 4'd6) ? 3 : (fault == 4'd10) ? 1 : DEV_PM_UX;
+          pm_ux = (fault == 6'd6) ? 3 : (fault == 6'd10) ? 1 : (fault == 6'd14) ? 2 : DEV_PM_UX;
           push_lc(LC_GO1 + pm_ux - 1);
           pm_state = 4; pm_t = cyc;
         end else if (pm_state == 4) begin
           if (cyc - pm_t > 3000) want_rec = 1;   // PM_LC_TIMER
         end else if (got_adv && !out_valid && tx_pend && (remote_credit > 0)) begin
           sq = tx_seq;
-          if (fault == 4'd3 && !fault3_done && configured && out_dw0[4:0] == 5'b01000) begin
+          if (fault == 6'd3 && !fault3_done && configured && out_dw0[4:0] == 5'b01000) begin
             sq = sq + 3'd1;
             fault3_done = 1;
           end
@@ -911,7 +912,7 @@ module usb3_dev_pipe #(
           out_valid = 1; out_resent = 0; out_taken = 1;
           remote_credit = remote_credit - 1;
           tx_pend = 0;
-          bad = (fault == 4'd1 && !fault1_done && configured && out_dw0[4:0] == 5'b01000 && out_dw1[7]);
+          bad = (fault == 6'd1 && !fault1_done && configured && out_dw0[4:0] == 5'b01000 && out_dw1[7]);
           if (bad) fault1_done = 1;
           build_hp(out_dw0, out_dw1, out_dw2, sq, 1'b0, bad);
           nxt = U_HP;
@@ -951,7 +952,7 @@ module usb3_dev_pipe #(
     remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;
-    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; dev_pm_armed = 0;
+    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0;
     fault6_done = 0; fault7_done = 0; fault8_done = 0; fault9_done = 0; fault10_done = 0;
     hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0; warm_armed = 1;
   end
@@ -978,13 +979,13 @@ module usb3_dev_pipe #(
     else rp_st = 0;
     if (ev_dpp) on_dpp_event();
     if (!lfps_now) warm_armed = 1;
-    else if (WARM_DET != 0 && warm_armed && lf_rx_len >= ((fault == 4'd13) ? WARM_DET * 8 : WARM_DET)
+    else if (WARM_DET != 0 && warm_armed && lf_rx_len >= ((fault == 6'd13) ? WARM_DET * 8 : WARM_DET)
              && (st == S_POLL_LFPS || st == S_POLL_EQ || st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE || st == S_U0
                  || st == S_REC_ACT || st == S_REC_CFG || st == S_REC_IDLE || st == S_HOT_ACT || st == S_HOT_EXIT)) begin
       // Warm Reset detected: reset the function and the port configuration, answer with LFPS (P0), then Rx.Detect
       warm_armed = 0;
       reset_function();
-      ever_u0 = 0; dev_pm_done = 0; dev_pm_armed = 0; pm_state = 0; want_rec = 0;
+      ever_u0 = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0; pm_state = 0; want_rec = 0;
       st = S_WARM; t_st = cyc; u_len = 0; u_idx = 0; pd_wait = 0;
     end
     tx_data <= 8'h00;
@@ -1060,7 +1061,7 @@ module usb3_dev_pipe #(
         else begin
           if (u_idx >= u_len) begin
             n_ts2 = n_ts2 + 1;
-            tx_ts_bad = (fault == 4'd5 && n_ts2 == 2 && !fault5_done);
+            tx_ts_bad = (fault == 6'd5 && n_ts2 == 2 && !fault5_done);
             if (tx_ts_bad) fault5_done = 1;
             if (first_seen) after_first = after_first + 1;
           end
@@ -1100,7 +1101,7 @@ module usb3_dev_pipe #(
         else begin
           if (u_idx >= u_len) begin
             // TS2 ordered sets with the Reset bit while the reset is performed, then without (fault 12: only four with)
-            tx_linkfn = (hot_sent < ((fault == 4'd12) ? 4 : 18)) ? 8'h01 : 8'h00;
+            tx_linkfn = (hot_sent < ((fault == 6'd12) ? 4 : 18)) ? 8'h01 : 8'h00;
             hot_sent = hot_sent + 1;
             if (hot_clean_seen > 0 && tx_linkfn == 8'h00) hot_clean_sent = hot_clean_sent + 1;
           end
@@ -1201,8 +1202,8 @@ module usb3_dev_pipe #(
           pd_wait = 0;
           if (o_pd == 4'd0) begin
             st = S_UX_EXIT; t_st = cyc; exit_peer_seen = 0;
-            ux_exit_len = (ux_kind == 1) ? ((fault == 4'd4 && !fault4_done) ? 200 : 600) : (wake_init && fault == 4'd8) ? 20000 : 40500;
-            if (ux_kind == 1 && fault == 4'd4) fault4_done = 1;
+            ux_exit_len = (ux_kind == 1) ? ((fault == 6'd4 && !fault4_done) ? 200 : 600) : (wake_init && fault == 6'd8) ? 20000 : 40500;
+            if (ux_kind == 1 && fault == 6'd4) fault4_done = 1;
           end
         end
         if (U2_TIMEOUT != 0 && ux_kind == 1 && cyc - ux_t >= U2_TIMEOUT && !pd_wait && !lfps_now) begin
@@ -1211,10 +1212,10 @@ module usb3_dev_pipe #(
         // device-initiated exit / wakeup: P0 first, then the LFPS handshake as initiator (7.2.4.2.7)
         if (!pd_wait && !lfps_now && !wake_init && o_pd != 4'd0) begin
           if ((DEV_WAKE != 0 && ux_kind != 3 && in_nrdy && lb_cnt != 0 && cyc >= lb_ready_t && (ux_kind != 1 || cyc - ux_t >= 1500))
-              || (fault == 4'd7 && !fault7_done && DEV_WAKE != 0 && ux_kind == 1)) begin
-            if (fault == 4'd7) fault7_done = 1;
+              || (fault == 6'd7 && !fault7_done && DEV_WAKE != 0 && ux_kind == 1)) begin
+            if (fault == 6'd7) fault7_done = 1;
             o_pd = 4'd0; pd_wait = 1; wake_init = 1;
-          end else if (U3_WAKE != 0 && ux_kind == 3 && (func_wake_en || fault == 4'd9) && cyc - ux_t >= U3_WAKE) begin
+          end else if (U3_WAKE != 0 && ux_kind == 3 && (func_wake_en || fault == 6'd9) && cyc - ux_t >= U3_WAKE) begin
             o_pd = 4'd0; pd_wait = 1; wake_init = 1; wake_notif_pend = 1;
           end
         end

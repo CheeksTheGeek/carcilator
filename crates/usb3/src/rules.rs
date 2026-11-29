@@ -54,6 +54,7 @@ rule_enum! {
         U1MinResidency => ("U3-P9", "USB3 7.2.4.2.1, 7.2.4.2.7 (U1_MIN_RESIDENCY_TIMER)", "a U1 exit LFPS burst starts no earlier than 3 us after the LPMA that entered U1"),
         WarmResetLfps => ("U3-P10", "USB3 6.9.3, Table 6-30 (tReset), 7.4.2", "a Warm Reset is an LFPS burst of 80..120 ms from the downstream port (bursts longer than the longest exit burst, 10 ms, are read as a Warm Reset)"),
         WarmResetDetect => ("U3-P11", "USB3 6.9.3 (tResetDelay), 7.4.2", "an upstream port declares the detection of a Warm Reset 18..50 ms after its start by asserting LFPS itself, and keeps asserting it until the downstream LFPS ends (de-assertion within 2 us of it, defined here)"),
+        UxEnable => ("U3-P12", "USB3 9.4.9 (U1/U2_ENABLE), 7.2.4.2", "a device (upstream port) sends LGO_U1 / LGO_U2 on its own only after the host set the U1_ENABLE / U2_ENABLE feature (SET_FEATURE, device recipient, selector 48 / 49) since the last reset; answering a host-initiated entry (LAU / LXU) needs no enable"),
         UxSilence => ("U3-P7", "USB3 7.5.7..7.5.9, 6.9", "in U1, U2 and U3 the line carries only LFPS: no symbol is sent after LPMA until an LFPS exit handshake has started"),
         // ---- X: protocol layer ----------------------------------------------------------------------------------------
         LmpFormat => ("U3-X1", "USB3 8.4.1, 8.4.5, Table 8-7", "a Port Capability LMP reports (Gen 1x1) speed bit 0 only and four header packet buffers, (otherwise) zero speed and zero buffers (reserved), and at least one direction bit"),

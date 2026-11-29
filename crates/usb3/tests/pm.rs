@@ -38,6 +38,11 @@ fn set_feature_function_suspend(index: u16) -> Job {
     Job::Control { setup: s, out: Vec::new() }
 }
 
+/// SET_FEATURE(U1_ENABLE / U2_ENABLE): device recipient, selector 48 / 49 (9.4.9).
+fn set_feature_ux_enable(ux: Ux) -> Job {
+    Job::Control { setup: [0x00, 3, if ux == Ux::U1 { 48 } else { 49 }, 0, 0, 0, 0, 0], out: Vec::new() }
+}
+
 fn device_initiated_entry(gen2: bool) {
     for ux in [Ux::U1, Ux::U2] {
         let mut b = bench(gen2);
@@ -46,6 +51,7 @@ fn device_initiated_entry(gen2: bool) {
         b.dev.auto_ux = Some((us_(gen2, 40), ux));
         let data: Vec<u8> = (0..100u32).map(|i| i as u8).collect();
         b.host.enumerate_and_loopback(&[], 5, 1);
+        b.host.jobs.push_back(set_feature_ux_enable(ux));
         b.host.jobs.push_back(Job::WaitLink(if ux == Ux::U1 { L::U1 } else { L::U2 }));
         b.host.jobs.push_back(Job::Delay(us_(gen2, 20)));
         b.host.jobs.push_back(Job::BulkOut(data.clone()));
@@ -61,6 +67,27 @@ fn device_initiated_entry(gen2: bool) {
         }
         silent(&b, gen2);
     }
+}
+
+/// Without SET_FEATURE(U1_ENABLE / U2_ENABLE) the device never requests U1 / U2 on its own (9.4.9); the checker (rule U3-P12) stays silent.
+fn no_entry_without_enable(gen2: bool) {
+    let mut b = bench(gen2);
+    b.dev.auto_ux = Some((us_(gen2, 40), Ux::U1));
+    b.host.enumerate_and_loopback(&[], 5, 1);
+    b.host.jobs.push_back(Job::Delay(us_(gen2, 400)));
+    assert!(b.run_to_done(30_000_000), "{:?}", b.host.stats.failed);
+    assert_eq!(b.dev.mac.stats.lgo_tx, 0);
+    silent(&b, gen2);
+}
+
+#[test]
+fn device_does_not_request_u1_without_the_enable_gen1() {
+    no_entry_without_enable(false);
+}
+
+#[test]
+fn device_does_not_request_u1_without_the_enable_gen2() {
+    no_entry_without_enable(true);
 }
 
 #[test]

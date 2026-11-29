@@ -110,6 +110,8 @@ struct Dir {
     phase: Ph,
     prev_code: bool,
     lfps_start: Option<u64>,
+    /// The burst started while the other direction's LFPS was already on: an answer to it (exit handshake response), not an exit initiation.
+    lfps_resp: bool,
     lfps_last_start: Option<u64>,
     ping_last_start: Option<u64>,
     tseq_n: u32,
@@ -163,6 +165,7 @@ impl Dir {
             phase: Ph::Quiet,
             prev_code: false,
             lfps_start: None,
+            lfps_resp: false,
             lfps_last_start: None,
             ping_last_start: None,
             tseq_n: 0,
@@ -213,6 +216,8 @@ pub struct Checker {
     silent_after: Option<u64>,
     lpma_t: Option<u64>,
     func_wake_en: bool,
+    /// U1_ENABLE / U2_ENABLE set by the host (SET_FEATURE selector 48 / 49, device recipient; cleared by ClearFeature and by a reset).
+    ux_en: [bool; 2],
     post_reset: bool,
     allowed_addr: Vec<u8>,
     /// IN endpoints (index = ep) in flow control after an NRDY (ECN NRDY ERDY Behavior).
@@ -237,7 +242,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, post_reset: false, allowed_addr: Vec::new(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
+        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -376,6 +381,7 @@ impl Checker {
                 self.d[dir].prev_code = false;
                 if self.d[dir].lfps_start.is_none() {
                     self.d[dir].lfps_start = Some(t);
+                    self.d[dir].lfps_resp = self.d[1 - dir].lfps_start.is_some();
                     self.begin_burst(dir, t);
                 }
                 self.d[dir].rx.reset();
@@ -447,6 +453,9 @@ impl Checker {
                 self.flag(Rule::WarmResetLfps, s, format!("Warm Reset LFPS of {} us", len * self.tick_ps() / 1_000_000));
             }
             self.warm = Some((s, Some(t)));
+            // a Warm Reset takes the link out of any low power state (the upstream port proceeds with the exit handshake and then detects the reset, 6.9.2 note, 6.9.3)
+            self.ux = None;
+            self.lpma_t = None;
             let (dmin, dmax) = self.cfg.treset_delay;
             match self.warm_echo {
                 None => self.flag(Rule::WarmResetDetect, t, "the upstream port did not declare the detection of the Warm Reset".into()),
@@ -521,7 +530,7 @@ impl Checker {
                     if len < min || len > max {
                         self.flag(Rule::LfpsExit, s, format!("{ux:?} exit LFPS burst of {} ns", len * self.tick_ps() / 1000));
                     }
-                    if ux == UxK::U1 {
+                    if ux == UxK::U1 && !self.d[dir].lfps_resp {
                         if let Some(l) = self.lpma_t {
                             if s < l + self.k(us(3)) {
                                 self.flag(Rule::U1MinResidency, s, format!("U1 exit LFPS {} ns after the LPMA", (s - l) * self.tick_ps() / 1000));
@@ -720,6 +729,7 @@ impl Checker {
             d.y = 0;
             if fresh {
                 self.func_wake_en = false;
+                self.ux_en = [false; 2];
                 d.seen_ok = [false; 16];
                 d.next_seq = 0;
                 d.unacked.clear();
@@ -984,6 +994,10 @@ impl Checker {
                 if k == UxK::U3 && dir == 1 {
                     self.flag(Rule::U3Entry, t0, "LGO_U3 sent by the upstream port".into());
                 }
+                // a device-initiated entry needs the enable; any LGO from the device is its own request (a rejection of the host's request is the LXU)
+                if dir == 1 && k != UxK::U3 && !self.ux_en[usize::from(k == UxK::U2)] {
+                    self.flag(Rule::UxEnable, t0, format!("device sent LGO_{k:?} without {k:?}_ENABLE"));
+                }
                 let n = self.ncls();
                 let ok = self.d[dir].unacked.is_empty()
                     && self.d[o].unacked.is_empty()
@@ -1124,6 +1138,10 @@ impl Checker {
                 }
                 if d.setup && dir == 0 {
                     if let Some(sd) = &dpp {
+                        if sd.len() == 8 && sd[0] == 0x00 && (sd[1] == 3 || sd[1] == 1) && sd[3] == 0 && (sd[2] == 48 || sd[2] == 49) {
+                            // SET_FEATURE / CLEAR_FEATURE(U1_ENABLE / U2_ENABLE), device recipient (9.4.1, 9.4.9)
+                            self.ux_en[usize::from(sd[2] == 49)] = sd[1] == 3;
+                        }
                         if sd.len() == 8 && sd[0] == 0x00 && sd[1] == 5 {
                             self.allowed_addr.push(sd[2] & 0x7f);
                         }

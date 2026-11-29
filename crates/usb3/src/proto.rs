@@ -45,6 +45,8 @@ pub struct DevStats {
     pub notifications: u32,
     /// FUNCTION_SUSPEND with function remote wake enabled has been set.
     pub func_wake_enabled: bool,
+    /// U1_ENABLE / U2_ENABLE set by the host (9.4.9): the device may initiate that entry. Cleared by ClearFeature and by a reset.
+    pub ux_enabled: [bool; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -144,6 +146,7 @@ impl Device {
             self.stats.address = 0;
             self.stats.configured = false;
             self.stats.func_wake_enabled = false;
+            self.stats.ux_enabled = [false; 2];
             self.stage = Stage::Idle;
             self.pending_addr = None;
             self.cfg = 0;
@@ -156,7 +159,7 @@ impl Device {
             self.wake_sent = false;
         }
         if let Some((idle, ux)) = self.auto_ux {
-            if self.mac.in_u0() && self.mac.idle_for() > idle && self.mac.quiescent() {
+            if self.mac.in_u0() && self.mac.idle_for() > idle && self.mac.quiescent() && (ux == Ux::U3 || self.stats.ux_enabled[usize::from(ux == Ux::U2)]) {
                 self.mac.request_ux(ux);
             }
         }
@@ -265,7 +268,12 @@ impl Device {
             }
             (0x00, 0x31) | (0x00, 0x30) => {}
             // SET_FEATURE(U1_ENABLE / U2_ENABLE / LTM_ENABLE), device recipient (9.4.9): accepted (U1 / U2 enable lets the device initiate the entry)
-            (0x00, 3) if matches!(wval, 48..=50) => {}
+            (0x00, 3) if matches!(wval, 48..=50) => {
+                if wval != 50 {
+                    self.stats.ux_enabled[usize::from(wval == 49)] = true;
+                }
+            }
+            (0x00, 1) if matches!(wval, 48 | 49) => self.stats.ux_enabled[usize::from(wval == 49)] = false,
             // SET_FEATURE(FUNCTION_SUSPEND): wIndex bit 8 = function suspend, bit 9 = function remote wake enable (9.2.5.4, Table 9-7)
             (0x01, 3) if wval == 0 => {
                 let idx = u16::from_le_bytes([data[4], data[5]]);

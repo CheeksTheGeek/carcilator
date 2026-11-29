@@ -26,7 +26,7 @@ flow-control or serialization definitions rather than a literal sentence; "hygie
 | B-1 | BSizeRange | C | TL 5.3, 8.3.3 | `b_size` does not exceed the link maximum |
 | B-2 | BParam | C | TL 8.3.3, 8.3.4 | a Probe carries a Cap parameter (toT, toB, toN); other B parameters are in their opcode's range as on channel A |
 | B-3 | BAlign | C | TL 4.6, 8.3.3 | `b_address` is aligned to `b_size` |
-| B-4 | BMask | C | TL 4.6, 8.3.3 | `b_mask` covers exactly the active lanes of a Probe (contiguous) and has no bit outside them |
+| B-4 | BMask | C | TL 4.6, 8.3.3, 8.4 | `b_mask` has no bit outside the active lanes of the message and, except for PutPartialData (8.4.3, any subset), covers all of them |
 | B-5 | BProbeInflight | C | TL 5.4 | the pair (`b_source`, `b_address`) is unique among inflight Probes |
 | B-6 | BCorruptReserved | C | TL 8.3.3, 8.3.4 | `b_corrupt` is LOW on messages without data |
 | C-1 | COpcode | C | TL 5.2 Table 5.3, 8.2 | channel C carries AccessAck(Data), HintAck, ProbeAck(Data), Release(Data) |
@@ -44,8 +44,10 @@ flow-control or serialization definitions rather than a literal sentence; "hygie
 | D-6 | DeniedNeedsCorrupt | all | TL 4.5, 6.2.5 | a denied response that carries data marks every beat corrupt |
 | D-7 | SinkInflight | C | TL 5.4 | a Grant's `d_sink` is not in use by another Grant that has not been acknowledged on channel E |
 | D-8 | GrantInsufficient | C | TL 8.3.7, 8.3.8 | a Grant that is not denied gives at least the permissions the Acquire asked for (toB for NtoB, toT otherwise) |
-| P-1 | AcquireFromState | C | TL 8.1.4 Table 8.3, 8.3.1 | the "from" permission of an Acquire's Grow parameter equals the permission the link has granted the master on the block (not evaluated while a Probe of the block is unanswered: A and C are unordered) |
+| P-1 | AcquireFromState | C | TL 8.1.4 Table 8.3, 8.3.1 | the "from" permission of an Acquire's Grow parameter equals the permission the link has granted the master on the block (not evaluated while a Probe of the block is unanswered: A and C are unordered; behind a network, `agent_shift` set, a ProbeAck or Release may also have overtaken the Acquire: only an Acquire that assumes less than the tracked permission is reported) |
 | E-1 | GrantAckMismatch | C | TL 5.4 Table 5.4, 8.3.9 | a GrantAck carries the `e_sink` of a Grant that is waiting for it |
+| U-1 | UpdateRespOpcode | C | TL 8.4.1 - 8.4.9, 8.3.5, 5.2 Table 5.3 | the channel C response to a request on B has the opcode of that request: Get / ArithmeticData / LogicalData: AccessAckData; PutFullData / PutPartialData: AccessAck; Intent: HintAck; ProbeBlock / ProbePerm: ProbeAck or ProbeAckData |
+| U-2 | UpdateRespSize | C | TL 8.4.4, 8.4.5, 8.4.9, 8.3.5 | `c_size` of the response equals the `b_size` of the request it answers (the size of the data accessed or hinted about, or probed) |
 | X-1 | XValid | all | TL 4.1 (derived) | `valid` is never X/Z |
 | X-2 | XPayload | all | TL 4.1 (derived) | the control and data signals are not X/Z while `valid` is HIGH |
 | X-3 | XReady | all | TL 4.1 (derived) | `ready` is never X/Z |
@@ -68,5 +70,5 @@ flow-control or serialization definitions rather than a literal sentence; "hygie
 | NC-10 | operation ordering: a response is sent only when the effect is complete; all agents agree on one order of the operations of an address | TL 5.5 | memory-ordering semantics; checked by the data scoreboards (`tilelink::master`, `tilelink::sys`) |
 | NC-11 | concurrency limits of 8.2 (no Acquire with a pending Grant, no Grant with a pending ProbeAck, no ProbeAck while a Release is unacknowledged, ...) | TL 8.2 | written as "should not" / agent responsibilities; the Cache and Hub models obey them and the system run shows no deadlock; no passive link rule is stated |
 | NC-12 | the coherence policy (which permissions a Grant gives beyond the request, when to Probe) | TL 8 intro | implementation defined; the single-writer / golden scoreboard of `tilelink::sys` checks the outcome |
-| NC-13 | TL-UL / TL-UH messages on channels B and C (update protocol) | TL 8.4 | gap: the checker accepts them (opcodes, masks, response matching) but no model generates them |
-| NC-14 | one caching agent behind a link: permissions are tracked per block, not per source | TL 5.4 | a limitation of C-5 / P-1: a link with several caching agents needs a source-to-agent map |
+| NC-13 | whether a forwarded TL-UL / TL-UH message on B was performed by the target (the data and effect of the update protocol) | TL 8.4 | the opcode and size pairing is U-1 / U-2; the effect is memory content, judged by the golden scoreboard of `tilelink::sys` (the hub forwards to a Trunk owner, which executes on its copy) |
+| NC-14 | the grouping of the sources of a link into caching agents | TL 5.4 | an implementation choice of the network: C-5 / P-1 track permissions per (agent, block) with `TlCfg::agent_shift` (agent = `source >> agent_shift`); the default is one agent per link |

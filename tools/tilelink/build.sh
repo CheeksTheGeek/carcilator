@@ -22,8 +22,8 @@ RTL="$HERE/rtl/tilelink_ref"
 case " $* " in
   *" ul_mem "*|*" uh_mem "*)  FILES="$RTL/tl_mem.sv $RTL/tl_mem_q.sv" ;;
   *" coh_rtl "*)               FILES="$RTL/tl_c_cache.sv" ;;
-  *" ul_model "*|*" uh_model "*|*" coh_model "*) FILES="" ;;
-  *) echo "gen_shell.py options must contain --topology ul_mem|uh_mem|ul_model|uh_model|coh_model|coh_rtl"; exit 1 ;;
+  *" ul_model "*|*" uh_model "*|*" coh_model "*|*" xbar_ul "*|*" xbar_uh "*|*" coh_hier "*) FILES="" ;;
+  *) echo "gen_shell.py options must contain --topology ul_mem|uh_mem|ul_model|uh_model|coh_model|coh_rtl|xbar_ul|xbar_uh|coh_hier"; exit 1 ;;
 esac
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native CARGO_BUILD_JOBS=1
 # one target dir per testbench: a dir shared by different designs handed back another design's binary (the pcie4 lesson)

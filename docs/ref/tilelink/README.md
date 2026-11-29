@@ -20,12 +20,13 @@ The SiFive original is not downloaded from sifive.com.
 | File | Content |
 |------|---------|
 | [rules.md](rules.md) | **the rule catalogue**: one stable ID per rule, each a named `tilelink::check::Rule` (checked by a test) or listed as not passively checkable |
+| [net-rules.md](net-rules.md) | the crossbar monitor's rules N-1 .. N-6 (what a forwarding agent must do between its links: address routing, source / sink remapping, response and probe routing) |
 | [messages.md](messages.md) | channels, signals, opcodes, parameters, message flows, permissions |
 
 ## Scope
 
 In scope: TL-UL (Get, PutFullData, PutPartialData), TL-UH (bursts, ArithmeticData, LogicalData, Intent / HintAck), TL-C (AcquireBlock, AcquirePerm,
 Probe, ProbeAck(Data), Release(Data), ReleaseAck, Grant(Data), GrantAck; permissions N / B / T; channels A-E; source and sink identifiers; denied and
-corrupt), the link protocol rules above, a coherent system model with a golden scoreboard, bridges to AXI4-Lite and AXI4. Out of scope (gaps, also
-listed in `crates/tilelink/README.md`): TL-UL / TL-UH messages on channels B and C (update protocol), coherent access by uncached masters (Get / Put to a
-cacheable block through the hub), multi-agent topologies (crossbars, hierarchical caches), corrupt data on Put requests, TileLink-to-legacy timeouts.
+corrupt), the link protocol rules above, a coherent system model with a golden scoreboard, bridges to AXI4-Lite and AXI4. TL-UL / TL-UH messages on channels B and C (TL 8.4, rules U-1 / U-2), coherent access by uncached masters through the hub, and crossbar / hierarchical topologies with
+source and sink remapping (rules N-1 .. N-6, [net-rules.md](net-rules.md)). Out of scope (gaps, also listed in `crates/tilelink/README.md`): corrupt data on Put requests,
+TileLink-to-legacy timeouts, cache-above-cache hierarchies.

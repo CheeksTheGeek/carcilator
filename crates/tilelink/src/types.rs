@@ -155,12 +155,19 @@ pub struct TlCfg {
     pub block_log2: u8,
     /// Watchdog in cycles (0 = off), rule SYS-1.
     pub timeout: u32,
+    /// A link may carry several caching agents (behind a crossbar, TL 5.4): the agent of a source identifier is `source >> agent_shift`
+    /// (32 or more: one agent per link). Permissions are tracked per (agent, block).
+    pub agent_shift: u32,
 }
 
 impl TlCfg {
     pub fn new(level: Level, data_bytes: usize) -> Self {
         let log2w = data_bytes.trailing_zeros() as u8;
-        TlCfg { level, data_bytes, addr_bits: 32, source_bits: 4, sink_bits: 3, max_size: if level == Level::Ul { log2w } else { 6.max(log2w) }, block_log2: 6, timeout: 0 }
+        TlCfg { level, data_bytes, addr_bits: 32, source_bits: 4, sink_bits: 3, max_size: if level == Level::Ul { log2w } else { 6.max(log2w) }, block_log2: 6, timeout: 0, agent_shift: 32 }
+    }
+    /// The caching agent behind the link that owns `source`.
+    pub fn agent(&self, source: u32) -> u32 {
+        if self.agent_shift >= 32 { 0 } else { source >> self.agent_shift }
     }
     pub fn log2w(&self) -> u8 {
         self.data_bytes.trailing_zeros() as u8

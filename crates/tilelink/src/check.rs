@@ -6,7 +6,7 @@
 //! its last. Requests are registered when their first beat is accepted (a response may be presented in the same cycle, not before).
 //! Permissions (TL-C) are tracked per cache block from the messages on the link, whose master side is one caching agent.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::types::*;
@@ -49,6 +49,8 @@ pub enum Rule {
     GrantInsufficient,
     AcquireFromState,
     GrantAckMismatch,
+    UpdateRespOpcode,
+    UpdateRespSize,
     XValid,
     XPayload,
     XReady,
@@ -93,6 +95,8 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::GrantInsufficient, "D-8", "TL 8.3.7, 8.3.8"),
     (Rule::AcquireFromState, "P-1", "TL 8.1.4 Table 8.3, 8.3.1"),
     (Rule::GrantAckMismatch, "E-1", "TL 5.4 Table 5.4, 8.3.9"),
+    (Rule::UpdateRespOpcode, "U-1", "TL 8.4.1 - 8.4.9, 8.3.5, 5.2 Table 5.3"),
+    (Rule::UpdateRespSize, "U-2", "TL 8.4.4, 8.4.5, 8.4.9, 8.3.5"),
     (Rule::XValid, "X-1", "TL 4.1 (derived)"),
     (Rule::XPayload, "X-2", "TL 4.1 (derived)"),
     (Rule::XReady, "X-3", "TL 4.1 (derived)"),
@@ -174,10 +178,12 @@ pub struct Checker {
     burst: [Option<BurstSt>; 5],
     a_inflight: HashMap<u32, Req>,
     c_inflight: HashMap<u32, Req>,
-    b_inflight: HashSet<(u32, u64)>,
+    /// Probes and update requests sent on B and not yet answered on C: (source, address) -> (opcode, size)
+    b_inflight: HashMap<(u32, u64), (u8, u8)>,
     /// Grants sent and not yet acknowledged: sink -> (source, block)
     grants: HashMap<u32, u32>,
-    perm: HashMap<u64, Perm>,
+    /// permissions per (caching agent, block)
+    perm: HashMap<(u32, u64), Perm>,
     seq: u64,
     next_resp_seq: u64,
     stall: u32,
@@ -189,7 +195,7 @@ fn block(cfg: &TlCfg, a: u64) -> u64 {
 
 impl Checker {
     pub fn new(cfg: TlCfg) -> Self {
-        Checker { cfg, violations: Vec::new(), stats: TlStats::default(), cycle: 0, rst_samples: 0, in_reset: true, seen_reset: false, burst: [None, None, None, None, None], a_inflight: HashMap::new(), c_inflight: HashMap::new(), b_inflight: HashSet::new(), grants: HashMap::new(), perm: HashMap::new(), seq: 0, next_resp_seq: 0, stall: 0 }
+        Checker { cfg, violations: Vec::new(), stats: TlStats::default(), cycle: 0, rst_samples: 0, in_reset: true, seen_reset: false, burst: [None, None, None, None, None], a_inflight: HashMap::new(), c_inflight: HashMap::new(), b_inflight: HashMap::new(), grants: HashMap::new(), perm: HashMap::new(), seq: 0, next_resp_seq: 0, stall: 0 }
     }
 
     pub fn cfg(&self) -> &TlCfg {
@@ -206,7 +212,12 @@ impl Checker {
 
     /// The tracked permissions of the master on the block of `addr` (TL-C).
     pub fn perm_of(&self, addr: u64) -> Perm {
-        self.perm.get(&block(&self.cfg, addr)).copied().unwrap_or(Perm::N)
+        self.perm_of_agent(0, addr)
+    }
+
+    /// The tracked permissions of caching agent `agent` (`TlCfg::agent`) on the block of `addr`.
+    pub fn perm_of_agent(&self, agent: u32, addr: u64) -> Perm {
+        self.perm.get(&(agent, block(&self.cfg, addr))).copied().unwrap_or(Perm::N)
     }
 
     pub fn inflight(&self) -> usize {
@@ -461,7 +472,7 @@ impl Checker {
             if b.mask & !active != 0 {
                 self.v(inactive, format!("mask {:#x} has bits outside the active lanes {:#x}", b.mask, active));
             }
-            let partial = c == Chan::A && b.opcode == A_PUT_PARTIAL;
+            let partial = b.opcode == A_PUT_PARTIAL;
             if !partial && b.mask & active != active {
                 self.v(active_rule, format!("mask {:#x} does not cover the active lanes {:#x} (opcode {})", b.mask, active, b.opcode));
             }
@@ -487,10 +498,13 @@ impl Checker {
                     A_INTENT => self.stats.hints += 1,
                     A_ACQUIRE_BLOCK | A_ACQUIRE_PERM => {
                         if let Some((from, _)) = Perm::grow(b.param) {
-                            let have = self.perm_of(b.address);
+                            let ag = self.cfg.agent(b.source);
+                            let have = self.perm_of_agent(ag, b.address);
                             // a Probe of the block still unanswered on C may already have changed the master's state (A and C are unordered)
-                            let probing = self.b_inflight.iter().any(|(_, a)| block(&self.cfg, *a) == block(&self.cfg, b.address));
-                            if from != have && !probing {
+                            let probing = self.b_inflight.keys().any(|(s, a)| self.cfg.agent(*s) == ag && block(&self.cfg, *a) == block(&self.cfg, b.address));
+                            // behind a network (`agent_shift` set) a ProbeAck or Release of the agent may overtake its Acquire: the block may be held less than the Acquire assumed
+                            let behind_network = self.cfg.agent_shift < 32;
+                            if (from != have && !(behind_network && from > have)) && !probing {
                                 self.v(Rule::AcquireFromState, format!("Acquire {} assumes the block is {from:?}, it is {have:?}", b.param));
                             }
                         }
@@ -499,15 +513,29 @@ impl Checker {
                 }
             }
             Chan::B => {
-                if !self.b_inflight.insert((b.source, b.address)) {
+                if self.b_inflight.insert((b.source, b.address), (b.opcode, b.size)).is_some() {
                     self.v(Rule::BProbeInflight, format!("a Probe of source {} address {:#x} is already inflight", b.source, b.address));
                 }
                 self.stats.probes += 1;
             }
             Chan::C => match b.opcode {
                 C_PROBE_ACK | C_PROBE_ACK_DATA | C_ACCESS_ACK | C_ACCESS_ACK_DATA | C_HINT_ACK => {
-                    if !self.b_inflight.remove(&(b.source, b.address)) {
-                        self.v(Rule::ProbeAckMatch, format!("response opcode {} for source {} address {:#x} without a Probe", b.opcode, b.source, b.address));
+                    match self.b_inflight.remove(&(b.source, b.address)) {
+                        None => self.v(Rule::ProbeAckMatch, format!("response opcode {} for source {} address {:#x} without a Probe", b.opcode, b.source, b.address)),
+                        Some((req_op, req_size)) => {
+                            let want: &[u8] = match req_op {
+                                B_PROBE_BLOCK | B_PROBE_PERM => &[C_PROBE_ACK, C_PROBE_ACK_DATA],
+                                A_PUT_FULL | A_PUT_PARTIAL => &[C_ACCESS_ACK],
+                                A_ARITH | A_LOGIC | A_GET => &[C_ACCESS_ACK_DATA],
+                                _ => &[C_HINT_ACK],
+                            };
+                            if !want.contains(&b.opcode) {
+                                self.v(Rule::UpdateRespOpcode, format!("C opcode {} answers the B request opcode {}: expected one of {want:?}", b.opcode, req_op));
+                            }
+                            if b.size != req_size {
+                                self.v(Rule::UpdateRespSize, format!("C size {} does not match the B request size {req_size}", b.size));
+                            }
+                        }
                     }
                     if matches!(b.opcode, C_PROBE_ACK | C_PROBE_ACK_DATA) {
                         self.transition(b);
@@ -550,15 +578,16 @@ impl Checker {
     /// Permission change of a ProbeAck / Release: the "from" state must be what the link has granted.
     fn transition(&mut self, b: &Beat) {
         let Some((from, to)) = Perm::shrink_or_report(b.param) else { return };
-        let have = self.perm_of(b.address);
+        let ag = self.cfg.agent(b.source);
+        let have = self.perm_of_agent(ag, b.address);
         if from != have {
             self.v(Rule::PermTransition, format!("param {} reports the block as {from:?}, the link has it as {have:?}", b.param));
         }
-        let blk = block(&self.cfg, b.address);
+        let key = (ag, block(&self.cfg, b.address));
         if to == Perm::N {
-            self.perm.remove(&blk);
+            self.perm.remove(&key);
         } else {
-            self.perm.insert(blk, to);
+            self.perm.insert(key, to);
         }
     }
 
@@ -576,11 +605,11 @@ impl Checker {
                 if !b.denied
                     && let Some(p) = Perm::cap(b.param)
                 {
-                    let blk = block(&self.cfg, r.address);
+                    let key = (self.cfg.agent(b.source), block(&self.cfg, r.address));
                     if p == Perm::N {
-                        self.perm.remove(&blk);
+                        self.perm.remove(&key);
                     } else {
-                        self.perm.insert(blk, p);
+                        self.perm.insert(key, p);
                     }
                 }
             }

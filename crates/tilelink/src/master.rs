@@ -81,13 +81,20 @@ pub struct MasterCfg {
     pub denied: Vec<Win>,
     pub corrupt: Vec<Win>,
     pub max_cycles: u64,
+    /// When not empty the operations use these (private, read-write) windows instead of `addr_lo..addr_hi`; picked uniformly. Every window must
+    /// be larger than the largest operation.
+    pub ranges: Vec<Win>,
+    /// Windows other agents write: Gets only (percent `ro_pct` of the operations), the data returned is not compared (the agent that owns
+    /// the bytes, e.g. the coherent hub, checks it).
+    pub ro: Vec<Win>,
+    pub ro_pct: u32,
 }
 
 impl MasterCfg {
     pub fn new(cfg: TlCfg) -> Self {
         let uh = cfg.level != Level::Ul;
         let max_size = cfg.max_size.min(6);
-        MasterCfg { cfg, seed: 1, n_ops: 300, addr_lo: 0, addr_hi: 0x2000, put_full_pct: 25, put_partial_pct: 15, arith_pct: if uh { 8 } else { 0 }, logic_pct: if uh { 8 } else { 0 }, intent_pct: if uh { 5 } else { 0 }, max_size, max_out: 6, valid_pct: 80, d_ready_pct: 75, denied: Vec::new(), corrupt: Vec::new(), max_cycles: 2_000_000 }
+        MasterCfg { cfg, seed: 1, n_ops: 300, addr_lo: 0, addr_hi: 0x2000, put_full_pct: 25, put_partial_pct: 15, arith_pct: if uh { 8 } else { 0 }, logic_pct: if uh { 8 } else { 0 }, intent_pct: if uh { 5 } else { 0 }, max_size, max_out: 6, valid_pct: 80, d_ready_pct: 75, denied: Vec::new(), corrupt: Vec::new(), max_cycles: 2_000_000, ranges: Vec::new(), ro: Vec::new(), ro_pct: 0 }
     }
 }
 
@@ -104,6 +111,7 @@ pub struct MasterStats {
     pub corrupt: u64,
     pub max_inflight: usize,
     pub out_of_order: u64,
+    pub ro_gets: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -148,6 +156,15 @@ impl Master {
         Master { out: MOut::default(), cfg, rng, shadow: Memory::new(), issued: 0, inflight: HashMap::new(), cur: None, errors: Vec::new(), stats: MasterStats::default(), cycle: 0, seq: 0, last_resp_seq: 0 }
     }
 
+    /// Preset the private windows of `ranges` to the initial memory content `f` (the shadow starts zeroed otherwise).
+    pub fn preload(&mut self, f: &dyn Fn(u64) -> u8) {
+        for w in &self.cfg.ranges {
+            for a in w.lo..w.hi {
+                self.shadow.write_byte(a, f(a));
+            }
+        }
+    }
+
     pub fn shadow(&self) -> &Memory {
         &self.shadow
     }
@@ -173,7 +190,10 @@ impl Master {
         let m = &self.cfg;
         let roll = self.rng.below(100) as u32;
         let (pf, pp, ar, lg, it) = (m.put_full_pct, m.put_partial_pct, m.arith_pct, m.logic_pct, m.intent_pct);
-        let opcode = if roll < pf {
+        let ro_get = !m.ro.is_empty() && self.rng.pct(m.ro_pct);
+        let opcode = if ro_get {
+            A_GET
+        } else if roll < pf {
             A_PUT_FULL
         } else if roll < pf + pp {
             A_PUT_PARTIAL
@@ -189,8 +209,17 @@ impl Master {
         let atomic_op = matches!(opcode, A_ARITH | A_LOGIC);
         let max_size = if atomic_op { m.max_size.min(c.log2w()).min(3) } else { m.max_size };
         let size = self.rng.below(u64::from(max_size) + 1) as u8;
-        let span = m.addr_hi - m.addr_lo;
-        let addr = m.addr_lo + (self.rng.below(span - (1u64 << size)) & !((1u64 << size) - 1));
+        let (lo, hi) = if ro_get {
+            let w = &m.ro[self.rng.below(m.ro.len() as u64) as usize];
+            (w.lo, w.hi)
+        } else if !m.ranges.is_empty() {
+            let w = &m.ranges[self.rng.below(m.ranges.len() as u64) as usize];
+            (w.lo, w.hi)
+        } else {
+            (m.addr_lo, m.addr_hi)
+        };
+        let span = hi - lo;
+        let addr = lo + (self.rng.below((span - (1u64 << size)).max(1)) & !((1u64 << size) - 1));
         let read_only = matches!(opcode, A_GET | A_INTENT);
         if self.overlaps(addr, size, read_only) {
             return None;
@@ -263,9 +292,12 @@ impl Master {
                     let d: Vec<u8> = (0..w).map(|l| self.shadow.read_byte(lane_addr(&c, addr, size, i, l))).collect();
                     op.exp_data.push(d);
                 }
-                op.exp_mask = active;
+                op.exp_mask = if ro_get { 0 } else { active };
                 op.beats.push((vec![0; w], active));
                 self.stats.gets += 1;
+                if ro_get {
+                    self.stats.ro_gets += 1;
+                }
             }
         }
         if nb > 1 {

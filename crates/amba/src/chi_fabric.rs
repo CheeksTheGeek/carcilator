@@ -259,7 +259,12 @@ impl ChiRni {
                     && !o.wdata_sent
                     && let Some(d) = o.dbid
                 {
-                    let s = o.dbid_src;
+                    let mut s = o.dbid_src;
+                    // fault 3: the write data of a Direct Write-data Transfer goes to the Home instead of the node that sent the DBIDResp (DWT-2)
+                    if self.cfg.fault == 3 && !self.fault_done && self.ops_done >= 20 && s != HN {
+                        self.fault_done = true;
+                        s = HN;
+                    }
                     self.data_flits(d, s);
                 }
             }

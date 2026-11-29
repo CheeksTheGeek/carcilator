@@ -34,6 +34,13 @@ pub enum Rule {
     RespBurstConst,
     NoDataSingleBeat,
     ExokayKind,
+    ExokayNeedsLock,
+    PosMonitor,
+    DvmFields,
+    DvmTwoPart,
+    DvmDistribution,
+    DvmCollect,
+    DvmSyncComplete,
     RackTiming,
     WackTiming,
     AckUnexpected,
@@ -86,6 +93,13 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::RespBurstConst, "RSP-2", "H D3.2.1; E C3.2.1"),
     (Rule::NoDataSingleBeat, "RSP-3", "H D3.2.1; E C3.2.1"),
     (Rule::ExokayKind, "RSP-4", "H D3.2.1, D3.4; E C3.2, C3.4"),
+    (Rule::ExokayNeedsLock, "EXC-1", "H A7.2.3, D9.2.1, D9.3; E C9.3"),
+    (Rule::PosMonitor, "EXC-2", "H D9.3.1, D9.3.4; E C9.3.1"),
+    (Rule::DvmFields, "DVM-1", "H D13.2.3 Table D13-2, D13.3.5 Table D13-10; E C12.2.3"),
+    (Rule::DvmTwoPart, "DVM-2", "H D13.2.1 (two-part messages), D13.2.4; E C12.2.1"),
+    (Rule::DvmDistribution, "DVM-3", "H D13.2.1 steps 2-3, D13.2.2 step 2; E C12.2.1"),
+    (Rule::DvmCollect, "DVM-4", "H D13.2.1 steps 4-5, D13.2.5; E C12.2.1"),
+    (Rule::DvmSyncComplete, "DVM-5", "H D13.2.2 steps 5-7; E C12.2.2"),
     (Rule::RackTiming, "ACK-1", "H D3.3 Table D3-16; E C3.3"),
     (Rule::WackTiming, "ACK-2", "H D3.5 Table D3-17; E C3.5"),
     (Rule::AckUnexpected, "ACK-3", "H D3.3, D3.5, D6.2.1; E C6.2.1"),
@@ -721,6 +735,9 @@ pub fn write_ends(kind: Kind, from: St, sf: bool, shareable: bool) -> Set {
 
 #[derive(Clone, Debug)]
 struct Txn {
+    /// `AxLOCK`, and for an Exclusive CleanUnique whether the PoS exclusive monitor makes it pass.
+    lock: bool,
+    xexpect: Option<bool>,
     id: u32,
     kind: Kind,
     line: u64,
@@ -728,6 +745,29 @@ struct Txn {
     first_resp: Option<u8>,
     started: bool,
     done: bool,
+}
+
+/// A DVM message transaction in flight: where it came from, its payload, the recipients (ACE managers but the originator), the ones that saw the AC / answered the CR.
+#[derive(Clone, Debug)]
+struct DvmRec {
+    seq: u64,
+    origin: usize,
+    id: u32,
+    addr: u64,
+    sync: bool,
+    targets: u32,
+    acs: u32,
+    crs: u32,
+    done: bool,
+}
+
+/// A DVM Sync that was answered: the recipients, the ones that saw it on AC, the ones that issued their DVM Complete.
+#[derive(Clone, Debug)]
+struct SyncRec {
+    origin: usize,
+    recips: u32,
+    acs: u32,
+    completes: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -745,6 +785,8 @@ struct Snp {
     cr: Option<u8>,
     cd_beats: u32,
     cd_done: bool,
+    /// The DVM message transaction this snoop distributes.
+    dvm: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -768,6 +810,13 @@ pub struct Checker {
     possible: HashMap<(usize, u64), Set>,
     reported: HashMap<(usize, u64), St>,
     seq: u64,
+    /// The minimum PoS exclusive monitor (H D9.3.1): per Manager, a registered Exclusive sequence.
+    pos_reg: Vec<bool>,
+    /// DVM: the next AR request of a Manager must be the second part of this message (ID); the DVM message transactions in flight; the Syncs waiting for Completes.
+    dvm_part2: Vec<Option<u32>>,
+    dvm: Vec<DvmRec>,
+    dvm_syncs: Vec<SyncRec>,
+    dvm_seq: u64,
     pub violations: Vec<Violation>,
     /// Number of events accepted per kind (for coverage assertions).
     pub counts: HashMap<&'static str, u64>,
@@ -776,7 +825,7 @@ pub struct Checker {
 impl Checker {
     pub fn new(cfg: AceCfg) -> Self {
         let n = cfg.classes.len();
-        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: HashMap::new(), reported: HashMap::new(), seq: 0, violations: Vec::new(), counts: HashMap::new() }
+        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: HashMap::new(), reported: HashMap::new(), seq: 0, pos_reg: vec![false; n], dvm_part2: vec![None; n], dvm: Vec::new(), dvm_syncs: Vec::new(), dvm_seq: 0, violations: Vec::new(), counts: HashMap::new() }
     }
     pub fn cfg(&self) -> &AceCfg {
         &self.cfg
@@ -823,6 +872,124 @@ impl Checker {
         }
     }
 
+    /// DVM-1: a DVM request is a single INCR beat of the bus width, Modifiable Non-cacheable, normal access (`ARLOCK` / `ARBAR[0]` 0), and a DVM Complete has address 0; a
+    /// message has a defined type in `ARADDR[14:12]` (H D13.2.3 Table D13-2, D13.3.5 Table D13-10).
+    fn check_dvm_fields(&mut self, mgr: usize, r: &AReq, kind: Kind, second: bool) {
+        let mut bad = Vec::new();
+        if r.burst != INCR || r.len != 0 || (1usize << r.size) != self.cfg.data_bytes {
+            bad.push(format!("burst {} len {} size {}", r.burst, r.len, r.size));
+        }
+        if r.cache != 0b0010 {
+            bad.push(format!("ARCACHE {:#x}, must be Modifiable Non-cacheable (0b0010)", r.cache));
+        }
+        if r.lock || r.bar & 1 != 0 {
+            bad.push("ARLOCK / ARBAR[0] set".to_string());
+        }
+        if kind == Kind::DvmComplete && r.addr != 0 {
+            bad.push(format!("DVM Complete with ARADDR {:#x}", r.addr));
+        }
+        // the second part of a two-part message carries address bits, not a type (Table D13-11)
+        if kind == Kind::DvmMessage && !second && matches!((r.addr >> 12) & 7, 5 | 7) {
+            bad.push(format!("reserved message type {}", (r.addr >> 12) & 7));
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::DvmFields, Some(mgr), format!("{kind:?}: {}", bad.join("; ")));
+        }
+    }
+
+    /// The request side of DVM: DVM-1, the two-part rule (DVM-2), the distribution record, the DVM Complete of a recipient of a Sync (DVM-5).
+    fn dvm_on_req(&mut self, mgr: usize, r: &AReq, kind: Kind) {
+        let is_dvm = matches!(kind, Kind::DvmMessage | Kind::DvmComplete);
+        let expect = self.dvm_part2[mgr].take();
+        let mut second = false;
+        if let Some(id) = expect {
+            if kind == Kind::DvmMessage && r.id == id {
+                second = true;
+            } else {
+                self.viol(Rule::DvmTwoPart, Some(mgr), format!("the second part of a DVM message (ID {id:#x}) must follow its first part, got {kind:?} ID {:#x}", r.id));
+            }
+        }
+        if !is_dvm {
+            return;
+        }
+        self.check_dvm_fields(mgr, r, kind, second);
+        match kind {
+            Kind::DvmMessage => {
+                if !second && r.addr & 1 != 0 {
+                    self.dvm_part2[mgr] = Some(r.id);
+                }
+                let targets = (0..self.m.len()).filter(|&o| o != mgr && self.cfg.classes[o] == Class::Ace).fold(0u32, |m, o| m | 1 << o);
+                self.dvm_seq += 1;
+                let sync = !second && (r.addr >> 12) & 7 == 4;
+                self.dvm.push(DvmRec { seq: self.dvm_seq, origin: mgr, id: r.id, addr: r.addr, sync, targets, acs: 0, crs: 0, done: false });
+            }
+            _ => {
+                // DVM-5: the DVM Complete of a recipient follows the Sync's AC handshake at that Manager
+                let hit = self.dvm_syncs.iter_mut().find(|s| s.recips >> mgr & 1 != 0 && s.completes >> mgr & 1 == 0);
+                match hit {
+                    Some(s) if s.acs >> mgr & 1 != 0 => s.completes |= 1 << mgr,
+                    Some(_) => {
+                        self.viol(Rule::DvmSyncComplete, Some(mgr), "DVM Complete before the Sync's AC handshake at this Manager".to_string());
+                    }
+                    None => self.viol(Rule::DvmSyncComplete, Some(mgr), format!("DVM Complete with no DVM Sync to complete {:?}", self.dvm_syncs)),
+                }
+            }
+        }
+    }
+
+    /// DVM-3: a DVM message on AC belongs to a request of another Manager, carries its payload, goes to a recipient once.
+    fn dvm_on_ac(&mut self, mgr: usize, addr: u64) -> Option<u64> {
+        let hit = self.dvm.iter().position(|r| !r.done && r.targets >> mgr & 1 != 0 && r.acs >> mgr & 1 == 0 && r.addr == addr);
+        if let Some(i) = hit {
+            self.dvm[i].acs |= 1 << mgr;
+            if self.dvm[i].sync {
+                let (origin, recips) = (self.dvm[i].origin, self.dvm[i].targets);
+                let id = self.dvm[i].seq;
+                if let Some(s) = self.dvm_syncs.iter_mut().find(|s| s.origin == origin && s.recips == recips && s.acs >> mgr & 1 == 0 && id > 0) {
+                    s.acs |= 1 << mgr;
+                } else {
+                    self.dvm_syncs.push(SyncRec { origin, recips, acs: 1 << mgr, completes: 0 });
+                }
+            }
+            return Some(self.dvm[i].seq);
+        }
+        let why = if self.dvm.iter().any(|r| !r.done && r.origin == mgr && r.addr == addr) {
+            "sent back to the Manager that issued it"
+        } else if self.dvm.iter().any(|r| !r.done && r.targets >> mgr & 1 != 0 && r.acs >> mgr & 1 == 0) {
+            "its payload differs from the request it distributes"
+        } else {
+            "it distributes no DVM request"
+        };
+        self.viol(Rule::DvmDistribution, Some(mgr), format!("DVM message on AC (ACADDR {addr:#x}): {why}"));
+        None
+    }
+
+    /// DVM-5: the DVM Complete on the AC channel of the initiating Manager follows a DVM Complete of every recipient of its Sync.
+    fn dvm_on_complete_ac(&mut self, mgr: usize, addr: u64) {
+        if addr != 0 {
+            self.viol(Rule::DvmFields, Some(mgr), format!("DVM Complete on AC with ACADDR {addr:#x}"));
+        }
+        match self.dvm_syncs.iter().position(|s| s.origin == mgr) {
+            Some(i) => {
+                let s = self.dvm_syncs.remove(i);
+                if s.completes != s.recips {
+                    self.viol(Rule::DvmSyncComplete, Some(mgr), format!("DVM Complete to the initiator with Completes {:#b} of recipients {:#b}", s.completes, s.recips));
+                }
+            }
+            None => self.viol(Rule::DvmSyncComplete, Some(mgr), "DVM Complete on AC for no DVM Sync".to_string()),
+        }
+    }
+
+    /// DVM-4: the R response of a DVM message is given after every recipient saw it on AC and answered on CR.
+    fn dvm_on_r(&mut self, mgr: usize, id: u32) {
+        let Some(i) = self.dvm.iter().position(|r| !r.done && r.origin == mgr && r.id == id) else { return };
+        let (acs, crs, targets) = (self.dvm[i].acs, self.dvm[i].crs, self.dvm[i].targets);
+        if acs != targets || crs != targets {
+            self.viol(Rule::DvmCollect, Some(mgr), format!("DVM response before the AC / CR of every recipient (recipients {targets:#b}, AC {acs:#b}, CR {crs:#b})"));
+        }
+        self.dvm[i].done = true;
+    }
+
     fn on_req(&mut self, r: AReq) {
         let mgr = r.mgr;
         let class = self.cfg.classes[mgr];
@@ -834,6 +1001,7 @@ impl Checker {
             return;
         };
         self.bump(kind_name(kind));
+        self.dvm_on_req(mgr, &r, kind);
         let bus = self.cfg.data_bytes as u64;
         let line_bytes = self.cfg.line_bytes as u64;
         let beats = u64::from(r.len) + 1;
@@ -988,7 +1156,26 @@ impl Checker {
             _ => {}
         }
 
-        let txn = Txn { id: r.id, kind, line, shareable: r.domain == 1 || r.domain == 2, first_resp: None, started: false, done: false };
+        let mut txn = Txn { lock: r.lock, xexpect: None, id: r.id, kind, line, shareable: r.domain == 1 || r.domain == 2, first_resp: None, started: false, done: false };
+        // the PoS exclusive monitor (H D9.3.1): an Exclusive Load registers the Manager, an Exclusive Store passes iff it is registered and then resets every
+        // other Manager's registration; a failed attempt is registered
+        if !r.write && r.lock && self.cfg.classes[mgr] == Class::Ace {
+            match kind {
+                Kind::ReadClean | Kind::ReadShared => self.pos_reg[mgr] = true,
+                Kind::CleanUnique => {
+                    let pass = self.pos_reg[mgr];
+                    txn.xexpect = Some(pass);
+                    if pass {
+                        for (o, reg) in self.pos_reg.iter_mut().enumerate() {
+                            *reg = o == mgr;
+                        }
+                    } else {
+                        self.pos_reg[mgr] = true;
+                    }
+                }
+                _ => {}
+            }
+        }
         if r.write {
             self.m[mgr].wr.push(txn);
         } else {
@@ -1025,15 +1212,18 @@ impl Checker {
     fn on_r(&mut self, mgr: usize, id: u32, last: bool, resp: u8) {
         let class = self.cfg.classes[mgr];
         let Some(pos) = self.m[mgr].rd.iter().position(|t| t.id == id && !t.done) else { return };
-        let (kind, line, started, first) = {
+        let (kind, line, started, first, lock, xexpect) = {
             let t = &self.m[mgr].rd[pos];
-            (t.kind, t.line, t.started, t.first_resp)
+            (t.kind, t.line, t.started, t.first_resp, t.lock, t.xexpect)
         };
         let is_shared = resp & 8 != 0;
         let pass_dirty = resp & 4 != 0;
         if !started {
             self.start_response(mgr, kind, line, false);
             self.m[mgr].rd[pos].started = true;
+            if kind == Kind::DvmMessage {
+                self.dvm_on_r(mgr, id);
+            }
             if class != Class::Ace && (is_shared || pass_dirty) {
                 self.viol(Rule::LiteRespBits, Some(mgr), format!("RRESP={resp:#x} on an ACE-Lite interface"));
             } else if class == Class::Ace && !resp_ok(kind, is_shared, pass_dirty) {
@@ -1041,6 +1231,14 @@ impl Checker {
             }
             if resp & 3 == 1 && !matches!(kind, Kind::ReadNoSnoop | Kind::ReadClean | Kind::ReadShared | Kind::CleanUnique) {
                 self.viol(Rule::ExokayKind, Some(mgr), format!("EXOKAY for {kind:?}"));
+            }
+            if resp & 3 == 1 && !lock {
+                self.viol(Rule::ExokayNeedsLock, Some(mgr), format!("EXOKAY for {kind:?} with ARLOCK deasserted"));
+            }
+            if let Some(pass) = xexpect
+                && (resp & 3 == 1) != pass
+            {
+                self.viol(Rule::PosMonitor, Some(mgr), format!("Exclusive CleanUnique of line {line:#x}: the PoS exclusive monitor says {} but the response is {}", if pass { "pass" } else { "fail" }, if resp & 3 == 1 { "EXOKAY" } else { "OKAY" }));
             }
             self.m[mgr].rd[pos].first_resp = Some(resp);
         } else if let Some(f) = first
@@ -1086,13 +1284,16 @@ impl Checker {
     fn on_b(&mut self, mgr: usize, id: u32, resp: u8) {
         let class = self.cfg.classes[mgr];
         let Some(pos) = self.m[mgr].wr.iter().position(|t| t.id == id && !t.done) else { return };
-        let (kind, line, shareable) = {
+        let (kind, line, shareable, lock) = {
             let t = &self.m[mgr].wr[pos];
-            (t.kind, t.line, t.shareable)
+            (t.kind, t.line, t.shareable, t.lock)
         };
         self.start_response(mgr, kind, line, true);
         if resp & 3 == 1 && kind != Kind::WriteNoSnoop {
             self.viol(Rule::ExokayKind, Some(mgr), format!("EXOKAY for {kind:?}"));
+        }
+        if resp & 3 == 1 && !lock {
+            self.viol(Rule::ExokayNeedsLock, Some(mgr), format!("EXOKAY for {kind:?} with AWLOCK deasserted"));
         }
         if class == Class::Ace {
             self.finish_response(mgr, true);
@@ -1141,7 +1342,13 @@ impl Checker {
         if clash {
             self.viol(Rule::SnoopBeforeAck, Some(mgr), format!("snoop on line {line:#x} between a response and its acknowledge"));
         }
-        self.m[mgr].snoops.push_back(Snp { line, kind, cr: None, cd_beats: 0, cd_done: false });
+        let mut dvm = None;
+        if kind == Some(Kind::DvmMessage) {
+            dvm = self.dvm_on_ac(mgr, addr);
+        } else if kind == Some(Kind::DvmComplete) {
+            self.dvm_on_complete_ac(mgr, addr);
+        }
+        self.m[mgr].snoops.push_back(Snp { line, kind, cr: None, cd_beats: 0, cd_done: false, dvm });
     }
 
     fn on_cr(&mut self, mgr: usize, resp: u8) {
@@ -1149,11 +1356,16 @@ impl Checker {
             self.viol(Rule::CrUnexpected, Some(mgr), "CRRESP with no outstanding snoop".to_string());
             return;
         };
-        let (kind, line, cd_beats) = {
+        let (kind, line, cd_beats, dvm) = {
             let s = &mut self.m[mgr].snoops[pos];
             s.cr = Some(resp);
-            (s.kind, s.line, s.cd_beats)
+            (s.kind, s.line, s.cd_beats, s.dvm)
         };
+        if let Some(sq) = dvm
+            && let Some(r) = self.dvm.iter_mut().find(|r| r.seq == sq)
+        {
+            r.crs |= 1 << mgr;
+        }
         let dt = resp & 1 != 0;
         let pd = resp & 4 != 0;
         let is = resp & 8 != 0;

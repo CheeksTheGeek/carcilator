@@ -68,6 +68,16 @@ pub struct ChiStats {
     pub evicts: u64,
     pub snoops: u64,
     pub retries: u64,
+    /// Direct Memory Transfers (data sent by the Subordinate to the Requester), Direct Cache Transfers (data forwarded by a snooped RN-F),
+    /// Direct Write-data Transfers (write data sent by the Requester to the Subordinate).
+    pub dmt: u64,
+    pub dct: u64,
+    pub dwt: u64,
+    /// Exclusive Stores that passed / failed, atomics executed (near, far), DVM operations completed.
+    pub excl_pass: u64,
+    pub excl_fail: u64,
+    pub atomics: u64,
+    pub dvm: u64,
     pub flits: u64,
     pub cycles: u64,
 }
@@ -264,7 +274,7 @@ impl ChiSystem {
             })
             .collect();
         let leak = (cfg.fault == Some(ChiFault::CreditLeak)).then_some((0usize, 0usize, ci(Ch::Rsp)));
-        let mut cks: Vec<LinkCfg> = (0..=n_rn).map(|_| LinkCfg { req_dir: Dir::AtoB }).collect();
+        let mut cks: Vec<LinkCfg> = (0..=n_rn).map(|i| LinkCfg { req_dir: Dir::AtoB, sn_link: i == n_rn }).collect();
         cks.truncate(n_rn + 1);
         ChiSystem {
             golden: mem.clone(),
@@ -1485,7 +1495,7 @@ impl ChiSystem {
     fn sn_read(&mut self, id: usize, line: usize) {
         let txn = self.sn_txn(id);
         let addr = self.addr(line);
-        self.put(self.n_rn, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: READ_NO_SNP, addr, size: 6, allow_retry: true, mem_attr: 0b0101, ..Default::default() });
+        self.put(self.n_rn, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: READ_NO_SNP, addr, size: 6, allow_retry: true, mem_attr: 0b0101, ret_nid: HN, ret_txn: txn, ..Default::default() });
     }
 
     fn sn_write(&mut self, id: usize, line: usize, data: Line) {
@@ -1604,7 +1614,7 @@ impl ChiSystem {
                 let h = usize::from(d >> 1) * 4;
                 let mut dd = [0u64; 4];
                 dd.copy_from_slice(&data[h..h + 4]);
-                self.send_rn(link, Flit { ch: Ch::Dat, src: HN, tgt: rid, txn, opcode: COMP_DATA, resp, dbid, data_id: d, data: dd, ..Default::default() });
+                self.send_rn(link, Flit { ch: Ch::Dat, src: HN, tgt: rid, txn, opcode: COMP_DATA, resp, dbid, home_nid: HN, data_id: d, data: dd, ..Default::default() });
             }
         } else {
             self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: COMP, resp, dbid, ..Default::default() });

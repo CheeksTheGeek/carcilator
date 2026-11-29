@@ -15,8 +15,18 @@ Nets: link i has two directions, `a` (the end that sends REQ drives it) and `b`;
         by the receiving end), `l{i}{a|b}_{lareq,laack,sact}`. Link order: RN-F models, RTL RN-Fs, the RN-I, then the Home-to-memory link.
 Faults, chosen at run time (one binary, a fault run is the clean run plus a flag):
         +AMBA_FAULT=n  1 stale data (Home), 2 illegal state (RN-F 0), 3 missing snoop (Home), 4 credit leak (RN-F 0 transmitter),
-                       5 missing CompAck (RN-F 0, after the run), 6 FLITV without FLITPEND (Home, RN-F 0 link)
-        +RNI_FAULT=n   1 the RTL RN-I sends a request flit without an L-credit (LNK-1), 2 it drives X on FLITV (X-1)
+                       5 missing CompAck (RN-F 0, after the run), 6 FLITV without FLITPEND (Home, RN-F 0 link),
+                       7 ReturnNID on a request (RN-F 0, DMT-1), 8 wrong SrcID on direct data (SN-F, DMT-2),
+                       9 CompAck to the data's SrcID (RN-F 0, DMT-3), 10 wrong FwdTxnID in a forwarding snoop (Home, DCT-1),
+                       11 FwdState that disagrees with the forwarded data (RN-F 0, DCT-3), 12 wrong HomeNID in forwarded data (RN-F 0, DCT-2),
+                       13 CompDBIDResp for a DoDWT write (SN-F, DWT-1), 14 Exclusive Okay without Excl (Home, EXC-1), 15 DMT for an Exclusive read (Home, EXC-2),
+                       16 the Home never sets an Exclusive Load's reservation (the exclusive scoreboard), 17 misaligned atomic (RN-F 0, ATM-1),
+                       18 cached state in atomic CompData (Home, ATM-2), 19 byte enable outside the atomic's window (RN-F 0, ATM-3), 20 an atomic changes nothing (Home / SN-F),
+                       21 wrong value returned by an atomic (Home / SN-F), 22 DVMOp with Addr[3] set (RN-F 0, DVM-1), 23 wrong payload in SnpDVMOp part 2 (Home, DVM-2),
+                       24 SnpResp after part 1 only (RN-F 0, DVM-3), 25 DVMOp(Sync) with an earlier DVMOp outstanding (RN-F 0, DVM-4), 26 early Comp of a Sync (Home, DVM-5)
+        +CHI_EXCL=n / +CHI_ATOMIC=n / +CHI_DVM=n   percent of the RN-F models' operations that are exclusive sequence steps / atomics / DVM operations (default 0)
+        +CHI_DMT=n / +CHI_DCT=n / +CHI_DWT=n   percent of the eligible reads / writes the Home completes with Direct Memory / Cache / Write-data Transfer (default 0)
+        +RNI_FAULT=n   1 the RTL RN-I sends a request flit without an L-credit (LNK-1), 2 it drives X on FLITV (X-1), 3 it sends the data of a direct write to the Home (DWT-2)
         +RNF_FAULT=n   faults of the RTL RN-F (see chi_rnf.sv)
 Options: --n-cached = RN-F models, --n-rtl-rnf = RTL RN-Fs, --n-lines, --store-lines (the RN-Fs store only below it; the RN-I owns the lines above and the
         two non-snoopable lines), --n-ops, --issue-pct, --xdata (the RN-I writes data words with unknown bits: they must come back unchanged),
@@ -96,7 +106,7 @@ def chi_gen(a, topo, G):
     ins, outs = end_ports(f'l{sn_link}_', ['req', 'dat'], ['rsp', 'dat'])
     hn_in += ins
     hn_out += outs
-    S.append(G.foreign('amba_chi_hn', 'ChiHnF', {**common, 'N_RN': n_rn, 'RETRY_PCT': 4, 'SEED': 1, 'FAULT': 0}, hn_in, hn_out))
+    S.append(G.foreign('amba_chi_hn', 'ChiHnF', {**common, 'N_RN': n_rn, 'RETRY_PCT': 4, 'DMT_PCT': 0, 'DCT_PCT': 0, 'DWT_PCT': 0, 'FWD_MASK': 0, 'SEED': 1, 'FAULT': 0}, hn_in, hn_out))
     sn_in, sn_out = end_ports('', ['rsp', 'dat'], ['req', 'dat'])
     S.append(G.foreign('amba_chi_sn', 'ChiSnF', {**common, 'SEED': 1}, sn_in, sn_out))
     mon_in = []
@@ -139,7 +149,7 @@ def chi_gen(a, topo, G):
     parts.append(f'  chi_rni {G.inst_params(rp)} u_rni (.aclk(aclk), .aresetn(aresetn),\n' + conn_text(pairs) +
                  ',\n    .done(rtl_done[0]), .err(rtl_err[0]), .checked(rtl_checked[0 +: 32]), .ops(rtl_ops[0 +: 32]));')
     # the Home
-    hp = {**common, 'N_RN': n_rn, 'RETRY_PCT': 4, 'SEED': 1, 'FAULT': 0}
+    hp = {**common, 'N_RN': n_rn, 'RETRY_PCT': 4, 'DMT_PCT': 0, 'DCT_PCT': 0, 'DWT_PCT': 0, 'FWD_MASK': (1 << nm) - 1, 'SEED': 1, 'FAULT': 0}
     hp.update(G.kv(a, 'hn'))
     pairs = []
     for l in range(n_rn):

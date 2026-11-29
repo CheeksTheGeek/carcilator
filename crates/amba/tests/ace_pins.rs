@@ -95,6 +95,164 @@ fn missing_rack_is_caught_by_ack4() {
     assert!(bad.mon.ck.fired(Rule::AckMissing), "{}", report(&bad));
 }
 
+fn xbench(seed: u64, fault: Option<PinFault>, ops: u64, reverse: bool) -> AceBench {
+    let mut b = AceBench::new(3, 2, 8, 5, seed, ops, 40, fault).with_xdata();
+    b.reverse = reverse;
+    b.run(ops * 400 + 50_000);
+    b
+}
+
+/// Unknown data bits written by the ACE-Lite managers travel through the interconnect and the caching managers' caches (ReadShared fills,
+/// snoop data) and come back to the writer unchanged; the golden line carries the mask too.
+#[test]
+fn unknown_data_bits_are_carried() {
+    let mut cached_x = 0;
+    let mut b_x = [0u64; 3];
+    for seed in 0..6u64 {
+        let b = xbench(seed, None, 4000, false);
+        assert!(b.all_done(), "seed {seed}: {}", report(&b));
+        assert_eq!(b.mon.violations(), 0, "seed {seed}: {}", report(&b));
+        assert!(b.lites.iter().all(|l| l.checked > 0 && l.errors.is_empty()));
+        let w = b.w.lock().unwrap();
+        assert!(w.golden_x.iter().any(|l| l.iter().any(|x| *x != 0)), "seed {seed}: no unknown bits reached the golden lines");
+        for (acc, n) in b_x.iter_mut().zip(b.mon.x_beats) {
+            *acc += n;
+        }
+        cached_x += w.xd.iter().flatten().filter(|l| l.iter().any(|x| *x != 0)).count();
+        // order independence with unknown data
+        let r = xbench(seed, None, 4000, true);
+        assert_eq!((b.cycle, b.mon.n_events), (r.cycle, r.mon.n_events), "seed {seed}");
+    }
+    assert!(b_x.iter().all(|n| *n > 0), "unknown data beats (w, r, cd) {b_x:?}");
+    assert!(cached_x > 0, "no caching manager ever held a line with unknown bits");
+}
+
+#[test]
+fn lost_unknown_bits_are_caught_by_the_data_scoreboard() {
+    let (bad, good) = (xbench(3, Some(PinFault::XLost), 3000, false), xbench(3, None, 3000, false));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("X-MASK MISMATCH")), "{}", report(&bad));
+}
+
+fn dvm_bench(seed: u64, fault: Option<PinFault>, ops: u64) -> AceBench {
+    dvm_bench_pct(seed, fault, ops, 20)
+}
+
+fn dvm_bench_pct(seed: u64, fault: Option<PinFault>, ops: u64, pct: u32) -> AceBench {
+    let mut b = AceBench::new(3, 1, 8, 5, seed, ops, 40, fault).with_dvm(pct);
+    b.run(ops * 400 + 50_000);
+    b
+}
+
+/// DVM (H D13): messages (one or two parts) and Syncs on AR, distributed on AC to every other ACE manager, answered on CR, completed on R; the recipients of a Sync issue
+/// DVM Complete on AR and the initiator gets a DVM Complete on AC. Every rule of the family stays quiet and the model keeps its data coherent meanwhile.
+#[test]
+fn dvm_messages_and_syncs_are_clean_and_used() {
+    let (mut msgs, mut syncs) = (0, 0);
+    for seed in 0..8u64 {
+        let b = dvm_bench(seed, None, 3000);
+        assert!(b.all_done(), "seed {seed}: {}", report(&b));
+        assert_eq!(b.mon.violations(), 0, "seed {seed}: {}", report(&b));
+        let w = b.w.lock().unwrap();
+        (msgs, syncs) = (msgs + w.dvm[0], syncs + w.dvm[1]);
+        drop(w);
+        let mut r = AceBench::new(3, 1, 8, 5, seed, 3000, 40, None).with_dvm(20);
+        r.reverse = true;
+        r.run(3000 * 400 + 50_000);
+        assert_eq!((b.cycle, b.mon.n_events), (r.cycle, r.mon.n_events), "seed {seed}: evaluation order");
+    }
+    assert!(msgs > 200 && syncs > 30, "DVM messages / Syncs: {msgs} / {syncs}");
+}
+
+#[test]
+fn dvm_faults_are_caught_each_by_its_rule() {
+    for (f, rule) in [
+        (PinFault::DvmBadCache, Rule::DvmFields),
+        (PinFault::DvmSplitId, Rule::DvmTwoPart),
+        (PinFault::DvmBadPayload, Rule::DvmDistribution),
+        (PinFault::DvmShortRound, Rule::DvmCollect),
+        (PinFault::DvmEarlyComplete, Rule::DvmSyncComplete),
+    ] {
+        for seed in 0..6u64 {
+            let (bad, good) = (dvm_bench_pct(seed, Some(f), 3000, 4), dvm_bench_pct(seed, None, 3000, 4));
+            assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+            assert!(bad.mon.ck.fired(rule), "{f:?} seed {seed}: {}", report(&bad));
+        }
+    }
+}
+
+fn bar_bench(seed: u64, bar_fault: u8, ops: u64) -> AceBench {
+    let mut b = AceBench::new(2, 2, 8, 5, seed, ops, 40, None).with_barriers(25, bar_fault);
+    b.run(ops * 400 + 50_000);
+    b
+}
+
+/// Barrier pairs (H D8): the ACE-Lite managers issue a read barrier on AR and a write barrier on AW with one ID, the interconnect answers each without data or
+/// snoops once the earlier transactions of the port are done; BAR-1 .. BAR-3 and RSP-3 / ACK rules stay clean.
+#[test]
+fn barrier_pairs_are_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..8u64 {
+        let b = bar_bench(seed, 0, 3000);
+        assert!(b.all_done(), "seed {seed}: {}", report(&b));
+        assert_eq!(b.mon.violations(), 0, "seed {seed}: {}", report(&b));
+        n += b.w.lock().unwrap().bars;
+    }
+    assert!(n > 100, "too few barrier pairs: {n}");
+}
+
+#[test]
+fn barrier_pair_with_two_domains_is_caught_by_bar2() {
+    let (bad, good) = (bar_bench(2, 1, 3000), bar_bench(2, 0, 3000));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.mon.ck.fired(Rule::PairFields), "{}", report(&bad));
+}
+
+#[test]
+fn barrier_id_of_a_transaction_in_flight_is_caught_by_bar3() {
+    let (bad, good) = (bar_bench(3, 2, 3000), bar_bench(3, 0, 3000));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.mon.ck.fired(Rule::IdReuse), "{}", report(&bad));
+}
+
+fn xl_bench(seed: u64, fault: Option<PinFault>, ops: u64, reverse: bool) -> AceBench {
+    let mut b = AceBench::new(3, 2, 8, 5, seed, ops, 40, fault).with_excl(30);
+    b.reverse = reverse;
+    b.run(ops * 400 + 50_000);
+    b
+}
+
+/// Exclusive accesses (H D9): Exclusive Loads (ReadClean / ReadShared with ARLOCK) set the Manager exclusive monitor and register at the PoS exclusive monitor,
+/// Exclusive Stores are local (Unique) or CleanUnique with ARLOCK (Shared) that pass with EXOKAY or fail with OKAY; the checker follows the minimum PoS monitor.
+#[test]
+fn exclusive_sequences_pass_and_fail_cleanly() {
+    let (mut pass, mut fail) = (0, 0);
+    for seed in 0..8u64 {
+        let b = xl_bench(seed, None, 4000, false);
+        assert!(b.all_done(), "seed {seed}: {}", report(&b));
+        assert_eq!(b.mon.violations(), 0, "seed {seed}: {}", report(&b));
+        let w = b.w.lock().unwrap();
+        (pass, fail) = (pass + w.excl[0], fail + w.excl[1]);
+        let r = xl_bench(seed, None, 4000, true);
+        assert_eq!((b.cycle, b.mon.n_events), (r.cycle, r.mon.n_events), "seed {seed}: evaluation order");
+    }
+    assert!(pass > 50 && fail > 5, "exclusive stores that passed / failed: {pass} / {fail}");
+}
+
+#[test]
+fn an_unregistered_exclusive_store_is_caught_by_the_pos_monitor_rule() {
+    let (bad, good) = (xl_bench(2, Some(PinFault::ExclNoSet), 3000, false), xl_bench(2, None, 3000, false));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.mon.ck.fired(Rule::PosMonitor), "{}", report(&bad));
+}
+
+#[test]
+fn exokay_without_arlock_is_caught_by_exc1() {
+    let (bad, good) = (xl_bench(3, Some(PinFault::ExclOkayNoLock), 3000, false), xl_bench(3, None, 3000, false));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.mon.ck.fired(Rule::ExokayNeedsLock), "{}", report(&bad));
+}
+
 /// The models of one edge evaluated in the opposite order (as another simulator may): same verdicts, clean and faulty.
 #[test]
 fn evaluation_order_does_not_matter() {

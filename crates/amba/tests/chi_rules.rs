@@ -11,11 +11,12 @@ use amba::chi::*;
 const RN: u16 = 1;
 const RN2: u16 = 2;
 const HN: u16 = 10;
+const SN: u16 = 20;
 const A: u64 = 0x1000;
 const B: u64 = 0x2000;
 const FULL: u64 = 0xFFFF_FFFF;
 
-/// Link 0: RN (A side) to HN (B side), REQ flows A to B; link 1: HN to SN.
+/// Link 0: RN (A side) to HN (B side), REQ flows A to B; link 1: HN to SN; link 2: RN2 to HN (the snooped RN-F of a Direct Cache Transfer).
 struct Tb {
     ck: Checker,
     c: u64,
@@ -29,7 +30,7 @@ impl Tb {
     /// Links in RUN with no credits.
     fn up() -> Tb {
         let mut t = Tb::raw();
-        for l in 0..2 {
+        for l in 0..3 {
             for d in [Dir::AtoB, Dir::BtoA] {
                 t.ev(Ev::Active { link: l, dir: d, req: true, ack: false });
                 t.ev(Ev::Active { link: l, dir: d, req: true, ack: true });
@@ -38,7 +39,7 @@ impl Tb {
         t
     }
     fn raw() -> Tb {
-        Tb { ck: Checker::new(ChiCfg::new(vec![LinkCfg { req_dir: req_dir() }, LinkCfg { req_dir: req_dir() }], 32)), c: 0 }
+        Tb { ck: Checker::new(ChiCfg::new(vec![LinkCfg { req_dir: req_dir(), sn_link: false }, LinkCfg { req_dir: req_dir(), sn_link: true }, LinkCfg { req_dir: req_dir(), sn_link: false }], 32)), c: 0 }
     }
     fn ev(&mut self, e: Ev) {
         self.c += 1;
@@ -51,6 +52,11 @@ impl Tb {
     fn send(&mut self, dir: Dir, f: Flit) {
         self.ev(Ev::Lcrd { link: 0, dir, ch: f.ch });
         self.ev(Ev::Flit { link: 0, dir, flit: f });
+    }
+    /// A flit on link `link` with its own fresh L-credit.
+    fn on_link(&mut self, link: usize, dir: Dir, f: Flit) {
+        self.ev(Ev::Lcrd { link, dir, ch: f.ch });
+        self.ev(Ev::Flit { link, dir, flit: f });
     }
     fn put_hn(&mut self, f: Flit) {
         self.send(Dir::AtoB, f);
@@ -77,7 +83,7 @@ impl Tb {
     }
     fn data(&mut self, tgt: u16, txn: u16, dbid: u16, opcode: u8, resp: u8, ids: [u8; 2]) {
         for id in ids {
-            self.put_rn(Flit { ch: Ch::Dat, src: HN, tgt, txn, opcode, resp, dbid, data_id: id, ..Default::default() });
+            self.put_rn(Flit { ch: Ch::Dat, src: HN, tgt, txn, opcode, resp, dbid, home_nid: HN, data_id: id, ..Default::default() });
         }
     }
     fn dataless(&mut self, f: Flit, dbid: u16, resp: u8) {
@@ -123,6 +129,149 @@ fn rq(opc: u8, src: u16, txn: u16, addr: u64) -> Flit {
         exp_ack: need_ack,
         ..Default::default()
     }
+}
+
+/// A ReadShared of RN answered by Direct Memory Transfer (the Subordinate sends the data to the Requester, the Home routes it). `bad`: 0 clean,
+/// 1 `ReturnTxnID` names no request (DMT-1), 2 the Subordinate's data carries a wrong SrcID (DMT-2), 3 the CompAck goes to the data's SrcID (DMT-3).
+fn dmt_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 5, A));
+    let ret_txn = if bad == 1 { 6 } else { 5 };
+    if bad == 4 {
+        // the request is an Exclusive read: its data must not come directly (E.b 6.3.1)
+        t = Tb::up();
+        let mut f = rq(READ_SHARED, RN, 5, A);
+        f.excl = true;
+        t.put_hn(f);
+    }
+    t.on_link(1, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn: 100, opcode: READ_NO_SNP, addr: A, size: 6, allow_retry: true, mem_attr: 0b0101, ret_nid: RN, ret_txn, ..Default::default() });
+    for id in [0u8, 2] {
+        let src = if bad == 2 { SN + 1 } else { SN };
+        t.on_link(1, Dir::BtoA, Flit { ch: Ch::Dat, src, tgt: RN, txn: ret_txn, opcode: COMP_DATA, resp: 0b010, dbid: 100, home_nid: HN, data_id: id, ..Default::default() });
+    }
+    for id in [0u8, 2] {
+        t.put_rn(Flit { ch: Ch::Dat, src: SN, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b010, dbid: 100, home_nid: HN, data_id: id, ..Default::default() });
+    }
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: if bad == 3 { SN } else { HN }, txn: 100, opcode: COMP_ACK, ..Default::default() });
+    t.done()
+}
+
+/// RN's ReadShared answered by Direct Cache Transfer: the Home snoops RN2 with SnpSharedFwd, RN2 sends CompData to RN and SnpResp_SC_Fwded_SC to the Home.
+/// `bad`: 0 clean, 1 the snoop's FwdTxnID names no read (DCT-1), 2 the forwarded data has a wrong HomeNID (DCT-2), 3 FwdState disagrees with the data (DCT-3).
+fn dct_flow(bad: u8, data_first: bool) -> Checker {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 5, A));
+    let fwd_txn = if bad == 1 { 6 } else { 5 };
+    t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 30, opcode: SNP_SHARED_FWD, addr: A, fwd_nid: RN, fwd_txn, ..Default::default() });
+    let home_nid = if bad == 2 { HN + 1 } else { HN };
+    let fwd_state = if bad == 3 { 0b010 } else { 0b001 };
+    let (fwd_data, resp) = (
+        |t: &mut Tb, home_nid: u16| {
+            for id in [0u8, 2] {
+                t.on_link(2, Dir::AtoB, Flit { ch: Ch::Dat, src: RN2, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b001, dbid: 30, home_nid, data_id: id, ..Default::default() });
+            }
+        },
+        |t: &mut Tb, fwd_state: u8| t.on_link(2, Dir::AtoB, Flit { ch: Ch::Rsp, src: RN2, tgt: HN, txn: 30, opcode: SNP_RESP_FWDED, resp: 0b001, fwd_state, ..Default::default() }),
+    );
+    if data_first {
+        fwd_data(&mut t, home_nid);
+        resp(&mut t, fwd_state);
+    } else {
+        resp(&mut t, fwd_state);
+        fwd_data(&mut t, home_nid);
+    }
+    for id in [0u8, 2] {
+        t.put_rn(Flit { ch: Ch::Dat, src: RN2, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b001, dbid: 30, home_nid, data_id: id, ..Default::default() });
+    }
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: home_nid, txn: 30, opcode: COMP_ACK, ..Default::default() });
+    t.done()
+}
+
+/// An RN-I WriteUniqueFull completed by Direct Write-data Transfer (DoDWT = 1): the Subordinate hands the Requester a DBIDResp, the Requester's data goes to the
+/// Subordinate, the Subordinate answers the Home with Comp. `bad`: 0 clean, 1 the Subordinate answers with CompDBIDResp (DWT-1), 2 the data goes to the Home (DWT-2).
+fn dwt_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    let mut f = rq(WRITE_UNIQUE_FULL, RN, 5, A);
+    f.exp_ack = false;
+    t.put_hn(f);
+    t.on_link(1, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn: 100, opcode: WRITE_NO_SNP_FULL, addr: A, size: 6, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ret_nid: RN, ret_txn: 5, ..Default::default() });
+    let opcode = if bad == 1 { COMP_DBID_RESP } else { DBID_RESP };
+    let dbidresp = Flit { ch: Ch::Rsp, src: SN, tgt: RN, txn: 5, opcode, dbid: 3, ..Default::default() };
+    t.on_link(1, Dir::BtoA, dbidresp.clone());
+    t.put_rn(dbidresp);
+    for id in [0u8, 2] {
+        let d = Flit { ch: Ch::Dat, src: RN, tgt: if bad == 2 { HN } else { SN }, txn: 3, opcode: NON_COPY_BACK_WR_DATA, data_id: id, be: FULL, ..Default::default() };
+        t.put_hn(d.clone());
+        t.on_link(1, Dir::AtoB, d);
+    }
+    t.on_link(1, Dir::BtoA, Flit { ch: Ch::Rsp, src: SN, tgt: HN, txn: 100, opcode: COMP, dbid: 3, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 5, opcode: COMP, dbid: 3, ..Default::default() });
+    t.done()
+}
+
+/// An Exclusive ReadShared answered by the Home. `bad`: 0 clean (Exclusive Okay), 1 the request has no Excl but the data says Exclusive Okay (EXC-1).
+fn excl_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    let mut f = rq(READ_SHARED, RN, 5, A);
+    f.excl = bad == 0;
+    t.put_hn(f);
+    for id in [0u8, 2] {
+        t.put_rn(Flit { ch: Ch::Dat, src: HN, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b010, dbid: 7, home_nid: HN, data_id: id, resp_err: 1, ..Default::default() });
+    }
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 7, opcode: COMP_ACK, ..Default::default() });
+    t.done()
+}
+
+/// An AtomicLoad (ADD, 8 bytes at +8) completed by the Home. `bad`: 0 clean, 1 misaligned address (ATM-1), 2 CompData with a cached state (ATM-2), 3 byte enables outside
+/// the window of the operand (ATM-3).
+fn atomic_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    let addr = A + if bad == 1 { 9 } else { 8 };
+    t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 5, opcode: ATOMIC_LOAD_ADD, addr, size: 3, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 5, opcode: DBID_RESP, dbid: 3, ..Default::default() });
+    let be = if bad == 3 { 0x1_FF00u64 } else { 0xFF00 };
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 3, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be, ..Default::default() });
+    let resp = if bad == 2 { 0b010 } else { 0 };
+    t.put_rn(Flit { ch: Ch::Dat, src: HN, tgt: RN, txn: 5, opcode: COMP_DATA, resp, dbid: 3, home_nid: HN, data_id: 0, be: 0xFF00, ..Default::default() });
+    t.done()
+}
+
+const ATOMIC_LOAD_ADD: u8 = 0x30;
+
+/// A DVMOp(Sync) of RN with its payload, broadcast by the Miscellaneous Node to RN2 (link 2) as two SnpDVMOp parts, answered, completed. `bad`: 0 clean, 1 Addr[3] set (DVM-1),
+/// 2 part 2 carries another payload (DVM-2), 3 RN2 answers after part 1 (DVM-3), 4 the Sync is sent while an earlier DVMOp has no Comp (DVM-4), 5 Comp before the SnpResp (DVM-5).
+fn dvm_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    t.ck.set_dvm_links(0b100);
+    let payload: u64 = 0x1234_5678_9AB0;
+    let mut addr: u64 = 0x4_0000_0000 | (4 << 11) | (0x15 << 4);
+    if bad == 1 {
+        addr |= 8;
+    }
+    let dvm = |txn: u16, addr: u64| Flit { ch: Ch::Req, src: RN, tgt: HN, txn, opcode: DVM_OP, addr, size: 3, allow_retry: true, snp_attr: true, ..Default::default() };
+    if bad == 4 {
+        t.put_hn(dvm(0x401, 0x4_0000_0000 | (0x12 << 4)));
+    }
+    t.put_hn(dvm(0x400, addr));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: DBID_RESP, dbid: 0x800, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 0x800, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [payload, 0, 0, 0], ..Default::default() });
+    let p1 = Flit { ch: Ch::Snp, src: HN, txn: 40, opcode: SNP_DVM_OP, addr: addr & !0xF, ..Default::default() };
+    let p2a = (payload & 0xFFFF_FFFF_FFF0) | 8;
+    let p2 = Flit { addr: if bad == 2 { p2a ^ (1 << 20) } else { p2a }, ..p1.clone() };
+    let resp = Flit { ch: Ch::Rsp, src: RN2, tgt: HN, txn: 40, opcode: SNP_RESP, ..Default::default() };
+    t.on_link(2, Dir::BtoA, p1);
+    if bad == 3 {
+        t.on_link(2, Dir::AtoB, resp.clone());
+    }
+    t.on_link(2, Dir::BtoA, p2);
+    if bad != 3 && bad != 5 {
+        t.on_link(2, Dir::AtoB, resp.clone());
+    }
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: COMP, dbid: 0x800, ..Default::default() });
+    if bad == 5 {
+        t.on_link(2, Dir::AtoB, resp);
+    }
+    t.done()
 }
 
 fn lflit(ch: Ch) -> Flit {
@@ -491,7 +640,74 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         }
         t.done()
     }));
+    // ----- direct memory transfer ----------------------------------------------------------------------------------------------
+    v.push((RetFields, |m| dmt_flow(u8::from(m))));
+    v.push((DirectIds, |m| dmt_flow(if m { 2 } else { 0 })));
+    v.push((CompAckTarget, |m| dmt_flow(if m { 3 } else { 0 })));
+    // ----- DVM -----------------------------------------------------------------------------------------------------------------
+    v.push((DvmReq, |m| dvm_flow(u8::from(m))));
+    v.push((DvmSnoop, |m| dvm_flow(if m { 2 } else { 0 })));
+    v.push((DvmSnoopResp, |m| dvm_flow(if m { 3 } else { 0 })));
+    v.push((DvmSyncOrder, |m| dvm_flow(if m { 4 } else { 0 })));
+    v.push((DvmCompOrder, |m| dvm_flow(if m { 5 } else { 0 })));
+    // ----- atomics ------------------------------------------------------------------------------------------------------------
+    v.push((AtomicReq, |m| atomic_flow(u8::from(m))));
+    v.push((AtomicResp, |m| atomic_flow(if m { 2 } else { 0 })));
+    v.push((AtomicData, |m| atomic_flow(if m { 3 } else { 0 })));
+    // ----- exclusive accesses ----------------------------------------------------------------------------------------------------
+    v.push((ExclOkay, |m| excl_flow(u8::from(m))));
+    v.push((ExclDirect, |m| dmt_flow(if m { 4 } else { 0 })));
+    // ----- direct write-data transfer -------------------------------------------------------------------------------------------
+    v.push((DwtResponses, |m| dwt_flow(u8::from(m))));
+    v.push((WriteDataTarget, |m| dwt_flow(if m { 2 } else { 0 })));
+    // ----- direct cache transfer -------------------------------------------------------------------------------------------------
+    v.push((FwdSnoopFields, |m| dct_flow(u8::from(m), true)));
+    v.push((FwdDataIds, |m| dct_flow(if m { 2 } else { 0 }, false)));
+    v.push((FwdRespRow, |m| dct_flow(if m { 3 } else { 0 }, true)));
     v
+}
+
+/// DCT-1, the other halves: a non-forwarding snoop has no FwdNID, SnpUniqueFwd has RetToSrc 0, a request gets one Forwarding snoop (E.b 4.3, 4.8.3).
+#[test]
+fn forwarding_snoop_fields_have_more_than_one_way_to_be_wrong() {
+    let snoop = |op: u8, nid: u16, rts: bool| {
+        let mut t = Tb::up();
+        t.put_hn(rq(READ_UNIQUE, RN, 5, A));
+        t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 30, opcode: op, addr: A, fwd_nid: nid, fwd_txn: if nid != 0 { 5 } else { 0 }, ret_to_src: rts, ..Default::default() });
+        t
+    };
+    assert!(!snoop(SNP_UNIQUE_FWD, RN, false).ck.fired(Rule::FwdSnoopFields));
+    assert!(!snoop(SNP_UNIQUE, 0, true).ck.fired(Rule::FwdSnoopFields));
+    assert!(snoop(SNP_UNIQUE_FWD, RN, true).ck.fired(Rule::FwdSnoopFields), "RetToSrc on SnpUniqueFwd");
+    assert!(snoop(SNP_UNIQUE, RN, false).ck.fired(Rule::FwdSnoopFields), "FwdNID on a non-forwarding snoop");
+    let mut t = snoop(SNP_SHARED_FWD, RN, false);
+    t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 31, opcode: SNP_SHARED_FWD, addr: A, fwd_nid: RN, fwd_txn: 5, ..Default::default() });
+    assert!(t.ck.fired(Rule::FwdSnoopFields), "two Forwarding snoops for one read");
+    // a forwarded response to a snoop that does not forward
+    let mut t = snoop(SNP_UNIQUE, 0, false);
+    t.on_link(2, Dir::AtoB, Flit { ch: Ch::Rsp, src: RN2, tgt: HN, txn: 30, opcode: SNP_RESP_FWDED, fwd_state: 0b010, ..Default::default() });
+    assert!(t.ck.fired(Rule::FwdRespRow));
+    // a row of Table 4-31 that does not exist (data to the Home with SD and FwdState UC)
+    assert!(!amba::chi::fwd_row_ok(SNP_SHARED_FWD, true, 0b011, 0b010));
+    assert!(amba::chi::fwd_row_ok(SNP_SHARED_FWD, true, 0b101, 0b001));
+    assert!(dct_flow(0, true).violations.is_empty() && dct_flow(0, false).violations.is_empty());
+}
+
+/// DMT-1, the other half: `ReturnNID` / `ReturnTxnID` are zero in a Requester's request and in every Home to Subordinate request that does
+/// not use them (E.b 2.5.3, 2.5.4).
+#[test]
+fn return_fields_are_zero_where_inapplicable() {
+    let mut t = Tb::up();
+    let mut f = rq(READ_SHARED, RN, 5, A);
+    f.ret_nid = SN;
+    t.put_hn(f);
+    assert!(t.ck.fired(Rule::RetFields));
+    let mut t = Tb::up();
+    let mut f = rq(READ_ONCE, RN, 5, A);
+    f.ret_txn = 3;
+    t.on_link(1, Dir::AtoB, Flit { src: HN, tgt: SN, ..f });
+    assert!(t.ck.fired(Rule::RetFields), "ReadOnce is not a request that uses ReturnNID");
+    assert!(dmt_flow(0).violations.is_empty());
 }
 
 #[test]

@@ -46,17 +46,29 @@ fn build(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64) -
 }
 
 fn build_x(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64, xdata: bool) -> Bench {
+    build_d(seed, fault, ops, rni_fault, rev, x_at, xdata, (0, 0, 0))
+}
+
+/// `direct` = (DMT, DCT, DWT) percentages of the Home.
+#[allow(clippy::too_many_arguments)]
+fn build_d(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64, xdata: bool, direct: (u32, u32, u32)) -> Bench {
+    build_w(seed, fault, ops, rni_fault, rev, x_at, xdata, direct, (0, 0, 0))
+}
+
+/// `work` = (exclusive sequences, atomics, DVM operations) percentages of the RN-Fs.
+#[allow(clippy::too_many_arguments)]
+fn build_w(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64, xdata: bool, direct: (u32, u32, u32), work: (u32, u32, u32)) -> Bench {
     let n_rnf = 2 + (seed % 2) as usize;
     let n_lines = 6 + (seed / 2 % 4) as usize;
     let own_lo = n_lines * 2 / 3;
     let n_rn = n_rnf + 1;
     let issue = 15 + (seed % 4) as u32 * 10;
     let w = CWorld::new(n_rnf, n_lines);
-    let rnfs = (0..n_rnf).map(|i| RnF::new(RnFCfg { idx: i, n_lines, store_lines: own_lo, issue_pct: issue, seed: seed * 101 + i as u64, fault })).collect();
+    let rnfs = (0..n_rnf).map(|i| RnF::new(RnFCfg { idx: i, n_lines, store_lines: own_lo, issue_pct: issue, seed: seed * 101 + i as u64, fault, excl_pct: work.0, atomic_pct: work.1, dvm_pct: work.2 })).collect();
     let rni = ChiRni::new(RniCfg { id: 1 + n_rnf as u16, n_lines, own_lo, n_ops: ops, seed: seed * 31 + 7, issue_pct: 30, fault: rni_fault, xdata });
-    let hn = HnF::new(HnFCfg { n_rn, n_rnf, n_lines, retry_pct: 4, seed: seed * 7919 + 13, fault });
-    let sn = SnF::new(SnFCfg { n_lines, seed: seed + 5 });
-    let mon = ChiMon::new(MonCfg { n_links: n_rn + 1, ops_target: ops, quiet: 100, max_cycles: ops * 3000 + 300_000, fault });
+    let hn = HnF::new(HnFCfg { n_rn, n_rnf, n_lines, retry_pct: 4, dmt_pct: direct.0, dct_pct: direct.1, dwt_pct: direct.2, fwd_mask: (1 << n_rnf) - 1, seed: seed * 7919 + 13, fault });
+    let sn = SnF::new(SnFCfg { n_lines, seed: seed + 5, fault });
+    let mon = ChiMon::new(MonCfg { n_links: n_rn + 1, ops_target: ops, quiet: 100, max_cycles: ops * 3000 + 300_000, fault, dvm_links: (1 << n_rnf) - 1 });
     Bench { w, rnfs, rni, hn, sn, mon, cycle: 0, rev, x_at }
 }
 
@@ -87,7 +99,7 @@ impl Bench {
                 k if k < n_rnf => self.rnfs[k].clock(&mut self.w, true, &LinkIn::from_peer(&hn_out[k])),
                 k if k == n_rnf => self.rni.clock(true, &LinkIn::from_peer(&hn_out[n_rnf])),
                 k if k == n_rn => self.hn.clock(&mut self.w, true, &ins),
-                k if k == n_rn + 1 => self.sn.clock(&self.w, true, &LinkIn::from_peer(&hn_out[n_rn])),
+                k if k == n_rn + 1 => self.sn.clock(&mut self.w, true, &LinkIn::from_peer(&hn_out[n_rn])),
                 _ => {
                     let rtl_done = self.rni.done();
                     let x = if self.cycle == self.x_at { vec![amba::chi::Ev::Unknown { link: 0, what: "l0a req flitv".into() }] } else { Vec::new() };
@@ -212,6 +224,254 @@ fn unknown_control_value_is_reported_as_x1_and_the_run_ends_by_the_monitor() {
     assert!(bad.cycle < 5100, "the run ends within a few cycles of the report: {}", bad.cycle);
     let good = bench(3, 0, 3000, 0, false);
     assert!(good.clean() && !good.fired(Rule::UnknownCtl), "{}", good.report());
+}
+
+fn bench_d(seed: u64, fault: u32, ops: u64, direct: (u32, u32, u32)) -> Bench {
+    run(build_d(seed, fault, ops, 0, false, 0, false, direct), ops)
+}
+
+/// Direct Memory Transfer: the Subordinate sends the data of a read to the Requester, the Home routes the flit and waits for the CompAck.
+#[test]
+fn direct_memory_transfer_is_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..10u64 {
+        let b = bench_d(seed, 0, 3000, (60, 0, 0));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        n += b.w.stats.dmt;
+    }
+    assert!(n > 100, "too few direct memory transfers: {n}");
+}
+
+#[test]
+fn direct_memory_transfer_does_not_depend_on_the_evaluation_order() {
+    // the seeds of `evaluation_order_does_not_matter` (other seeds differ by a few cycles with or without direct transfers: the run order of the nodes
+    // changes the pre-existing Home-mediated flow already, see the notes in docs/design/coherent-pins.md)
+    for seed in [2u64, 9, 1, 3] {
+        same_traffic(seed, (60, 0, 0));
+    }
+}
+
+/// Direct Cache Transfer: a snooped RN-F sends the data to the Requester (`SnpSharedFwd` / `SnpUniqueFwd`), the Home routes it.
+#[test]
+fn direct_cache_transfer_is_clean_and_used() {
+    let (mut n, mut order) = (0, 0);
+    for seed in 0..10u64 {
+        let b = bench_d(seed, 0, 3000, (0, 60, 0));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        n += b.w.stats.dct;
+        let c = bench_d(seed, 0, 3000, (40, 40, 0));
+        assert!(c.clean(), "seed {seed} (DMT + DCT): {}", c.report());
+        order += c.w.stats.dct + c.w.stats.dmt;
+    }
+    for seed in [2u64, 9, 1, 3] {
+        same_traffic(seed, (0, 60, 0));
+    }
+    assert!(n > 100 && order > 200, "too few direct cache transfers: {n} / {order}");
+}
+
+/// The traffic phase of two runs whose nodes are evaluated in opposite orders is cycle for cycle the same (flits, operations, direct transfers). The run end (quiesce,
+/// link shutdown) is left out: a few seeds of the Home-mediated flow already differ by a cycle there (seeds 3 and 7 with `direct` = 0).
+fn same_traffic(seed: u64, direct: (u32, u32, u32)) {
+    let mut a = build_d(seed, 0, 1500, 0, false, 0, false, direct);
+    let mut b = build_d(seed, 0, 1500, 0, true, 0, false, direct);
+    for c in 0..25_000 {
+        a.step();
+        b.step();
+        let (x, y) = ((a.mon.flits(), a.w.stats.ops, a.w.stats.dmt, a.w.stats.dct, a.w.stats.dwt), (b.mon.flits(), b.w.stats.ops, b.w.stats.dmt, b.w.stats.dct, b.w.stats.dwt));
+        assert_eq!(x, y, "seed {seed} {direct:?}: the evaluation order changes the traffic at cycle {c}");
+    }
+    assert!(a.mon.violations(&a.w) == 0 && b.mon.violations(&b.w) == 0, "{} / {}", a.report(), b.report());
+}
+
+/// Direct Write-data Transfer: the Requester's data goes straight to the Subordinate, which orders it and answers the Home.
+#[test]
+fn direct_write_data_transfer_is_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..10u64 {
+        let b = bench_d(seed, 0, 3000, (0, 0, 60));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        assert!(b.rni.checked > 0);
+        n += b.w.stats.dwt;
+        let c = bench_d(seed, 0, 3000, (40, 40, 60));
+        assert!(c.clean(), "seed {seed} (DMT + DCT + DWT): {}", c.report());
+    }
+    for seed in [2u64, 9, 1, 3] {
+        same_traffic(seed, (0, 0, 60));
+    }
+    assert!(n > 50, "too few direct write-data transfers: {n}");
+}
+
+#[test]
+fn compdbidresp_for_a_dodwt_write_is_caught_by_dwt1() {
+    let (bad, good) = (bench_d(3, fault::DWT_COMP_DBID, 3000, (0, 0, 60)), bench_d(3, 0, 3000, (0, 0, 60)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::DwtResponses), "{}", bad.report());
+}
+
+#[test]
+fn write_data_sent_to_the_home_instead_of_the_dbidresp_source_is_caught_by_dwt2() {
+    let (bad, good) = (run(build_d(4, 0, 3000, 3, false, 0, false, (0, 0, 60)), 3000), bench_d(4, 0, 3000, (0, 0, 60)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::WriteDataTarget), "{}", bad.report());
+    assert!(bad.mon.stalled.is_none(), "{}", bad.report());
+}
+
+fn bench_w(seed: u64, fault: u32, ops: u64, work: (u32, u32, u32)) -> Bench {
+    run(build_w(seed, fault, ops, 0, false, 0, false, (0, 0, 0), work), ops)
+}
+
+/// Exclusive sequences (E.b 6.3.3): Exclusive Load, then a local store (Unique) or `CleanUnique` with `Excl` (Shared) that passes or fails with the PoC monitor.
+#[test]
+fn exclusive_sequences_are_clean_and_pass_and_fail() {
+    let (mut pass, mut fail) = (0, 0);
+    for seed in 0..10u64 {
+        let b = bench_w(seed, 0, 3000, (30, 0, 0));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        (pass, fail) = (pass + b.w.stats.excl_pass, fail + b.w.stats.excl_fail);
+        let c = run(build_w(seed, 0, 3000, 0, false, 0, false, (40, 40, 0), (30, 0, 0)), 3000);
+        assert!(c.clean(), "seed {seed} (with DMT / DCT): {}", c.report());
+    }
+    assert!(pass > 50 && fail > 20, "exclusive stores that passed / failed: {pass} / {fail}");
+}
+
+/// Atomics (E.b 4.2.5), near (the Home executes on its copy) and far (the Subordinate executes): every returned value and every memory update is compared with the
+/// golden model, and the checker follows the flows.
+#[test]
+fn atomics_are_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..10u64 {
+        let b = bench_w(seed, 0, 3000, (0, 30, 0));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        n += b.w.stats.atomics;
+        let c = run(build_w(seed, 0, 3000, 0, false, 0, false, (40, 40, 40), (15, 25, 0)), 3000);
+        assert!(c.clean(), "seed {seed} (all transfers, exclusives, atomics): {}", c.report());
+    }
+    assert!(n > 300, "too few atomics: {n}");
+}
+
+/// DVM operations (E.b chapter 8): DVMOp (non-Sync and Sync) as an 8-byte write to the Miscellaneous Node, SnpDVMOp in two parts to every other RN-F, one SnpResp each,
+/// Comp to the Requester.
+#[test]
+fn dvm_operations_are_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..10u64 {
+        let b = bench_w(seed, 0, 3000, (0, 0, 30));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        n += b.w.stats.dvm;
+        let c = run(build_w(seed, 0, 3000, 0, false, 0, false, (40, 40, 40), (15, 15, 20)), 3000);
+        assert!(c.clean(), "seed {seed} (everything): {}", c.report());
+    }
+    assert!(n > 200, "too few DVM operations: {n}");
+}
+
+#[test]
+fn dvm_faults_are_caught_each_by_its_rule() {
+    for (code, rule) in [(fault::DVM_REQ, Rule::DvmReq), (fault::DVM_PAYLOAD, Rule::DvmSnoop), (fault::DVM_RESP_EARLY, Rule::DvmSnoopResp), (fault::DVM_SYNC_EARLY, Rule::DvmSyncOrder), (fault::DVM_COMP_EARLY, Rule::DvmCompOrder)] {
+        let (bad, good) = (bench_w(3, code, 3000, (0, 0, 40)), bench_w(3, 0, 3000, (0, 0, 40)));
+        assert!(good.clean(), "{}", good.report());
+        assert!(bad.fired(rule), "fault {code}: {}", bad.report());
+        assert!(bad.mon.stalled.is_none(), "fault {code} must end by the controller: {}", bad.report());
+    }
+}
+
+#[test]
+fn misaligned_atomic_is_caught_by_atm1() {
+    let (bad, good) = (bench_w(3, fault::ATM_ALIGN, 3000, (0, 30, 0)), bench_w(3, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::AtomicReq), "{}", bad.report());
+}
+
+#[test]
+fn cached_state_in_atomic_data_is_caught_by_atm2() {
+    let (bad, good) = (bench_w(4, fault::ATM_RESP, 3000, (0, 30, 0)), bench_w(4, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::AtomicResp), "{}", bad.report());
+}
+
+#[test]
+fn byte_enable_outside_the_atomic_window_is_caught_by_atm3() {
+    let (bad, good) = (bench_w(5, fault::ATM_BE, 3000, (0, 30, 0)), bench_w(5, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::AtomicData), "{}", bad.report());
+}
+
+#[test]
+fn a_wrong_atomic_result_is_caught_by_the_data_scoreboard() {
+    let (bad, good) = (bench_w(6, fault::ATM_WRONG, 3000, (0, 30, 0)), bench_w(6, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("stale") || e.contains("atomic") || e.contains("holds")), "{}", bad.report());
+}
+
+#[test]
+fn a_wrong_atomic_return_value_is_caught_by_the_returned_value_scoreboard() {
+    let (bad, good) = (bench_w(7, fault::ATM_BAD_RETURN, 3000, (0, 30, 0)), bench_w(7, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("atomic returned value")), "{}", bad.report());
+}
+
+#[test]
+fn exclusive_okay_without_excl_is_caught_by_exc1() {
+    let (bad, good) = (bench_w(3, fault::EXCL_OKAY, 3000, (30, 0, 0)), bench_w(3, 0, 3000, (30, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::ExclOkay), "{}", bad.report());
+}
+
+#[test]
+fn direct_data_for_an_exclusive_read_is_caught_by_exc2() {
+    let (bad, good) = (bench_w(4, fault::EXCL_DMT, 3000, (30, 0, 0)), bench_w(4, 0, 3000, (30, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::ExclDirect), "{}", bad.report());
+}
+
+#[test]
+fn a_monitor_that_forgets_reservations_is_caught_by_the_exclusive_scoreboard() {
+    let (bad, good) = (bench_w(5, fault::EXCL_NO_SET, 3000, (30, 0, 0)), bench_w(5, 0, 3000, (30, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("exclusive monitor")), "{}", bad.report());
+}
+
+#[test]
+fn forwarding_snoop_ids_are_caught_by_dct1() {
+    let (bad, good) = (bench_d(3, fault::DCT_FWD_IDS, 3000, (0, 60, 0)), bench_d(3, 0, 3000, (0, 60, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::FwdSnoopFields), "{}", bad.report());
+}
+
+#[test]
+fn wrong_homenid_on_forwarded_data_is_caught_by_dct2() {
+    let (bad, good) = (bench_d(4, fault::DCT_DATA_IDS, 3000, (0, 60, 0)), bench_d(4, 0, 3000, (0, 60, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::FwdDataIds), "{}", bad.report());
+}
+
+#[test]
+fn fwdstate_that_disagrees_with_the_forwarded_data_is_caught_by_dct3() {
+    let (bad, good) = (bench_d(5, fault::DCT_RESP_STATE, 3000, (0, 60, 0)), bench_d(5, 0, 3000, (0, 60, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::FwdRespRow), "{}", bad.report());
+    assert!(bad.mon.stalled.is_none(), "{}", bad.report());
+}
+
+#[test]
+fn return_fields_on_a_request_are_caught_by_dmt1() {
+    let (bad, good) = (bench_d(3, fault::RET_ON_REQ, 3000, (60, 0, 0)), bench_d(3, 0, 3000, (60, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::RetFields), "{}", bad.report());
+}
+
+#[test]
+fn wrong_srcid_on_direct_data_is_caught_by_dmt2() {
+    let (bad, good) = (bench_d(4, fault::DIRECT_SRC, 3000, (60, 0, 0)), bench_d(4, 0, 3000, (60, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::DirectIds), "{}", bad.report());
+}
+
+#[test]
+fn compack_to_the_data_srcid_is_caught_by_dmt3() {
+    let (bad, good) = (bench_d(5, fault::ACK_TO_SRC, 3000, (60, 0, 0)), bench_d(5, 0, 3000, (60, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::CompAckTarget), "{}", bad.report());
+    assert!(bad.mon.stalled.is_none(), "{}", bad.report());
 }
 
 #[test]

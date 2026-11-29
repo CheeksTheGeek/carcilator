@@ -14,12 +14,12 @@ use amba::ace::Class;
 use amba::ace_pin::{AceIc, AceLiteMgr, AceM, AceMgr, AceMon, AceS, IcCfg, LiteCfg, PinFault, PinMgrCfg, Shared, World};
 use carcilator_rt::foreign::{Foreign, Init, Io};
 
-use crate::pins::{param, rd, wr, wr_bytes};
+use crate::pins::{param, rd, rd_bytes_x, wr, wr_bytes_x};
 
 /// The ACE signals: (name, driver 'm' manager / 's' interconnect, width in bits).
 pub const SIGS: &[(&str, char, u32)] = &[
     ("awvalid", 'm', 1), ("awready", 's', 1), ("awid", 'm', 8), ("awaddr", 'm', 32), ("awlen", 'm', 8), ("awsize", 'm', 3), ("awburst", 'm', 2),
-    ("awcache", 'm', 4), ("awdomain", 'm', 2), ("awsnoop", 'm', 3), ("awbar", 'm', 2), ("awunique", 'm', 1),
+    ("awcache", 'm', 4), ("awdomain", 'm', 2), ("awsnoop", 'm', 3), ("awbar", 'm', 2), ("awunique", 'm', 1), ("awlock", 'm', 1), ("arlock", 'm', 1),
     ("wvalid", 'm', 1), ("wready", 's', 1), ("wdata", 'm', 128), ("wstrb", 'm', 16), ("wlast", 'm', 1),
     ("bvalid", 's', 1), ("bready", 'm', 1), ("bid", 's', 8), ("bresp", 's', 2),
     ("arvalid", 'm', 1), ("arready", 's', 1), ("arid", 'm', 8), ("araddr", 'm', 32), ("arlen", 'm', 8), ("arsize", 'm', 3), ("arburst", 'm', 2),
@@ -68,30 +68,33 @@ impl Ports {
         rd(io, self.g(n)) & 1 != 0
     }
 
-    fn bytes16(&self, io: &Io<'_>, n: &str) -> [u8; 16] {
-        let (v, _) = crate::pins::rd_bytes(io, self.g(n), 16);
-        v.try_into().unwrap()
+    /// The 16 data bytes of a data signal and the per-bit mask of its unknown bits (carried, not an error).
+    fn bytes16(&self, io: &Io<'_>, n: &str) -> ([u8; 16], [u8; 16]) {
+        let (v, x) = rd_bytes_x(io, self.g(n), 16);
+        (v.try_into().unwrap(), x.try_into().unwrap())
     }
 
     fn read_m(&self, io: &Io<'_>) -> AceM {
         let b = |n| self.bit(io, n);
         let u = |n| rd(io, self.g(n));
+        let ((wdata, wxd), (cddata, cdxd)) = (self.bytes16(io, "wdata"), self.bytes16(io, "cddata"));
         AceM {
             awvalid: b("awvalid"), awid: u("awid") as u32, awaddr: u("awaddr"), awlen: u("awlen") as u8, awsize: u("awsize") as u8, awburst: u("awburst") as u8,
-            awcache: u("awcache") as u8, awdomain: u("awdomain") as u8, awsnoop: u("awsnoop") as u8, awbar: u("awbar") as u8, awunique: b("awunique"),
-            wvalid: b("wvalid"), wdata: self.bytes16(io, "wdata"), wstrb: u("wstrb") as u16, wlast: b("wlast"), bready: b("bready"),
+            awcache: u("awcache") as u8, awdomain: u("awdomain") as u8, awsnoop: u("awsnoop") as u8, awbar: u("awbar") as u8, awunique: b("awunique"), awlock: b("awlock"), arlock: b("arlock"),
+            wvalid: b("wvalid"), wdata, wxd, wstrb: u("wstrb") as u16, wlast: b("wlast"), bready: b("bready"),
             arvalid: b("arvalid"), arid: u("arid") as u32, araddr: u("araddr"), arlen: u("arlen") as u8, arsize: u("arsize") as u8, arburst: u("arburst") as u8,
             arcache: u("arcache") as u8, ardomain: u("ardomain") as u8, arsnoop: u("arsnoop") as u8, arbar: u("arbar") as u8, rready: b("rready"), rack: b("rack"), wack: b("wack"),
-            acready: b("acready"), crvalid: b("crvalid"), crresp: u("crresp") as u8, cdvalid: b("cdvalid"), cddata: self.bytes16(io, "cddata"), cdlast: b("cdlast"),
+            acready: b("acready"), crvalid: b("crvalid"), crresp: u("crresp") as u8, cdvalid: b("cdvalid"), cddata, cdxd, cdlast: b("cdlast"),
         }
     }
 
     fn read_s(&self, io: &Io<'_>) -> AceS {
         let b = |n| self.bit(io, n);
         let u = |n| rd(io, self.g(n));
+        let (rdata, rxd) = self.bytes16(io, "rdata");
         AceS {
             awready: b("awready"), wready: b("wready"), bvalid: b("bvalid"), bid: u("bid") as u32, bresp: u("bresp") as u8, arready: b("arready"),
-            rvalid: b("rvalid"), rid: u("rid") as u32, rdata: self.bytes16(io, "rdata"), rresp: u("rresp") as u8, rlast: b("rlast"),
+            rvalid: b("rvalid"), rid: u("rid") as u32, rdata, rxd, rresp: u("rresp") as u8, rlast: b("rlast"),
             acvalid: b("acvalid"), acaddr: u("acaddr"), acsnoop: u("acsnoop") as u8, acprot: u("acprot") as u8, crready: b("crready"), cdready: b("cdready"),
         }
     }
@@ -101,9 +104,9 @@ impl Ports {
     fn xscan(&self, io: &Io<'_>) -> (Vec<String>, Vec<&'static str>) {
         const READY: &[&str] = &["awready", "wready", "bready", "arready", "rready", "acready", "crready", "cdready", "rack", "wack"];
         const CH: &[(&str, &[&str])] = &[
-            ("awvalid", &["awid", "awaddr", "awlen", "awsize", "awburst", "awcache", "awdomain", "awsnoop", "awbar", "awunique"]),
+            ("awvalid", &["awid", "awaddr", "awlen", "awsize", "awburst", "awcache", "awdomain", "awsnoop", "awbar", "awunique", "awlock"]),
             ("wvalid", &["wstrb", "wlast"]),
-            ("arvalid", &["arid", "araddr", "arlen", "arsize", "arburst", "arcache", "ardomain", "arsnoop", "arbar"]),
+            ("arvalid", &["arid", "araddr", "arlen", "arsize", "arburst", "arcache", "ardomain", "arsnoop", "arbar", "arlock"]),
             ("bvalid", &["bid", "bresp"]),
             ("rvalid", &["rid", "rresp", "rlast"]),
             ("acvalid", &["acaddr", "acsnoop", "acprot"]),
@@ -146,6 +149,8 @@ impl Ports {
         w("awsnoop", m.awsnoop.into());
         w("awbar", m.awbar.into());
         w("awunique", m.awunique.into());
+        w("awlock", m.awlock.into());
+        w("arlock", m.arlock.into());
         w("wvalid", m.wvalid.into());
         w("wstrb", m.wstrb.into());
         w("wlast", m.wlast.into());
@@ -168,8 +173,8 @@ impl Ports {
         w("crresp", m.crresp.into());
         w("cdvalid", m.cdvalid.into());
         w("cdlast", m.cdlast.into());
-        wr_bytes(io, self.g("wdata"), &m.wdata);
-        wr_bytes(io, self.g("cddata"), &m.cddata);
+        wr_bytes_x(io, self.g("wdata"), &m.wdata, &m.wxd);
+        wr_bytes_x(io, self.g("cddata"), &m.cddata, &m.cdxd);
     }
 
     fn drive_s(&self, io: &mut Io<'_>, s: &AceS) {
@@ -190,7 +195,7 @@ impl Ports {
         w("acprot", s.acprot.into());
         w("crready", s.crready.into());
         w("cdready", s.cdready.into());
-        wr_bytes(io, self.g("rdata"), &s.rdata);
+        wr_bytes_x(io, self.g("rdata"), &s.rdata, &s.rxd);
     }
 }
 
@@ -217,6 +222,14 @@ fn fault_of(code: i64) -> Option<PinFault> {
         2 => Some(PinFault::IllegalState),
         3 => Some(PinFault::MissingSnoop),
         4 => Some(PinFault::MissingRack),
+        5 => Some(PinFault::XLost),
+        6 => Some(PinFault::ExclNoSet),
+        7 => Some(PinFault::ExclOkayNoLock),
+        8 => Some(PinFault::DvmBadCache),
+        9 => Some(PinFault::DvmSplitId),
+        10 => Some(PinFault::DvmBadPayload),
+        11 => Some(PinFault::DvmShortRound),
+        12 => Some(PinFault::DvmEarlyComplete),
         _ => None,
     }
 }
@@ -250,8 +263,10 @@ impl Foreign for AceManager {
             seed: seed_of(init),
             issue_pct: param(init, "ISSUE_PCT", 30) as u32,
             n_ops: init.plusarg("AMBA_TXNS=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(param(init, "N_OPS", 2000) as u64),
-            fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::IllegalState | PinFault::MissingRack) && param(init, "IDX", 0) == 0),
+            fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::IllegalState | PinFault::MissingRack | PinFault::DvmBadCache | PinFault::DvmSplitId) && param(init, "IDX", 0) == 0),
             fault_at: param(init, "FAULT_AT", 2000) as u64,
+            excl_pct: init.plusarg("ACE_EXCL=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(param(init, "EXCL_PCT", 0) as u32).min(100),
+            dvm_pct: init.plusarg("ACE_DVM=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(100),
         };
         AceManager { p: Ports::resolve(init, "", Side::Mgr), m: AceMgr::new(cfg, world(init)), aresetn: port_in(init, "aresetn"), done: init.output_index("done") }
     }
@@ -292,6 +307,9 @@ impl Foreign for AceLiteManager {
             seed: seed_of(init),
             issue_pct: param(init, "ISSUE_PCT", 30) as u32,
             n_ops: init.plusarg("AMBA_TXNS=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(param(init, "N_OPS", 2000) as u64),
+            xdata: param(init, "XDATA", 0) != 0,
+            barrier_pct: init.plusarg("ACE_BAR=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(100),
+            bar_fault: init.plusarg("ACE_BARFAULT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0),
         };
         AceLiteManager { p: Ports::resolve(init, "", Side::Mgr), m: AceLiteMgr::new(cfg, world(init)), aresetn: port_in(init, "aresetn"), done: init.output_index("done") }
     }
@@ -331,7 +349,7 @@ impl Foreign for AceInterconnect {
     fn new(init: &Init<'_>) -> Self {
         let cl = classes(init);
         let ports = (0..cl.len()).map(|i| Ports::resolve(init, &format!("p{i}_"), Side::Ic)).collect();
-        let cfg = IcCfg { classes: cl, n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init), fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::StaleData | PinFault::MissingSnoop)), fault_at: param(init, "FAULT_AT", 2000) as u64 };
+        let cfg = IcCfg { classes: cl, n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init), fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::StaleData | PinFault::MissingSnoop | PinFault::XLost | PinFault::ExclNoSet | PinFault::ExclOkayNoLock | PinFault::DvmBadPayload | PinFault::DvmShortRound | PinFault::DvmEarlyComplete)), fault_at: param(init, "FAULT_AT", 2000) as u64 };
         AceInterconnect { ports, ic: AceIc::new(cfg, world(init)), aresetn: port_in(init, "aresetn") }
     }
 
@@ -526,7 +544,7 @@ impl Foreign for AceMonitor {
                 io.print(&format!("AMBA-ACE {}: UNCHECKED an RTL DMA compared no read-back line (rtl_checked per DMA {rtl_checked:?})\n", self.name));
             }
             if self.mon.ck.violations.is_empty() && g.errors.is_empty() && self.stuck.is_none() && !rtl_err && !unchecked {
-                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, {
+                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} x_beats(w,r,cd)={:?} excl={}/{} bar={} dvm={}/{} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, self.mon.x_beats, g.excl[0], g.excl[1], g.bars, g.dvm[0], g.dvm[1], {
                     let mut c: Vec<_> = self.mon.ck.counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
                     c.sort();
                     c.join(",")

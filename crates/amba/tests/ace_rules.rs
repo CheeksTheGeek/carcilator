@@ -46,6 +46,69 @@ fn areq(mgr: usize, kind: Kind, addr: u64, id: u32) -> AReq {
     }
 }
 
+/// A DVM request of `mgr`: Modifiable Non-cacheable, one beat, the payload in the address (H D13.2.3).
+fn dvm_req(mgr: usize, kind: Kind, addr: u64, id: u32, cache: u8) -> AReq {
+    let mut r = areq(mgr, kind, addr, id);
+    r.addr = addr;
+    r.len = 0;
+    r.cache = cache;
+    r
+}
+
+const SYNC: u64 = (1 << 15) | (4 << 12);
+
+/// Manager 0 sends a DVM Sync, manager 1 receives it on AC, answers, manager 0 gets the R response, manager 1 issues its DVM Complete and manager 0 gets the DVM Complete on AC.
+/// `bad`: 0 clean, 1 the Sync has a cacheable ARCACHE (DVM-1), 3 the AC carries another payload (DVM-3), 4 R before the CR (DVM-4), 5 the DVM Complete reaches the initiator
+/// before the recipient's (DVM-5).
+fn dvm_flow(bad: u8) -> Checker {
+    let mut t = Tb::new();
+    t.req(dvm_req(0, Kind::DvmMessage, SYNC, 5, if bad == 1 { 0b1111 } else { 0b0010 }));
+    t.ev(Ev::Ac { mgr: 1, addr: if bad == 3 { SYNC | 0x40 } else { SYNC }, snoop: 0b1111 });
+    if bad != 4 {
+        t.ev(Ev::Cr { mgr: 1, resp: 0 });
+    }
+    t.ev(Ev::R { mgr: 0, id: 5, last: true, resp: 0 });
+    t.ev(Ev::Rack { mgr: 0 });
+    if bad == 4 {
+        t.ev(Ev::Cr { mgr: 1, resp: 0 });
+    }
+    if bad == 5 {
+        t.ev(Ev::Ac { mgr: 0, addr: 0, snoop: 0b1110 });
+        t.ev(Ev::Cr { mgr: 0, resp: 0 });
+    }
+    t.req(dvm_req(1, Kind::DvmComplete, 0, 9, 0b0010));
+    t.ev(Ev::R { mgr: 1, id: 9, last: true, resp: 0 });
+    t.ev(Ev::Rack { mgr: 1 });
+    if bad != 5 {
+        t.ev(Ev::Ac { mgr: 0, addr: 0, snoop: 0b1110 });
+        t.ev(Ev::Cr { mgr: 0, resp: 0 });
+    }
+    t.done()
+}
+
+/// A two-part DVM message of manager 0 (first part with ARADDR[0] set): the second part must follow with the same ID and nothing in between; `bad` 1: another read comes
+/// between, 2: the second part has another ID (DVM-2).
+fn dvm_two_part(bad: u8) -> Checker {
+    let mut t = Tb::new();
+    let first = (3 << 12) | 1;
+    t.req(dvm_req(0, Kind::DvmMessage, first, 5, 0b0010));
+    t.ev(Ev::Ac { mgr: 1, addr: first, snoop: 0b1111 });
+    t.ev(Ev::Cr { mgr: 1, resp: 0 });
+    t.ev(Ev::R { mgr: 0, id: 5, last: true, resp: 0 });
+    t.ev(Ev::Rack { mgr: 0 });
+    if bad == 1 {
+        t.req(areq(0, Kind::ReadShared, A, 1));
+        return t.done();
+    }
+    let id = if bad == 2 { 6 } else { 5 };
+    t.req(dvm_req(0, Kind::DvmMessage, 0x1230, id, 0b0010));
+    t.ev(Ev::Ac { mgr: 1, addr: 0x1230, snoop: 0b1111 });
+    t.ev(Ev::Cr { mgr: 1, resp: 0 });
+    t.ev(Ev::R { mgr: 0, id, last: true, resp: 0 });
+    t.ev(Ev::Rack { mgr: 0 });
+    t.done()
+}
+
 impl Tb {
     fn new() -> Tb {
         Tb::with(cfg(true))
@@ -275,6 +338,43 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         t.rd(0, Kind::ReadUnique, A, 1, if m { 1 } else { 0 });
         t.done()
     }));
+    // Exclusive accesses (H D9): EXOKAY needs ARLOCK; the PoS exclusive monitor passes an Exclusive Store of a registered Manager
+    v.push((ExokayNeedsLock, |m| {
+        let mut t = Tb::new();
+        let mut r = areq(0, Kind::ReadShared, A, 1);
+        r.lock = !m;
+        t.req(r);
+        for b in 0..4 {
+            t.ev(Ev::R { mgr: 0, id: 1, last: b == 3, resp: 1 });
+        }
+        t.ev(Ev::Rack { mgr: 0 });
+        t.done()
+    }));
+    v.push((PosMonitor, |m| {
+        let mut t = Tb::new();
+        let lock = |mut r: AReq| {
+            r.lock = true;
+            r
+        };
+        if !m {
+            // the Exclusive Load registers Manager 0
+            t.req(lock(areq(0, Kind::ReadClean, A, 1)));
+            for b in 0..4 {
+                t.ev(Ev::R { mgr: 0, id: 1, last: b == 3, resp: 1 | 8 });
+            }
+            t.ev(Ev::Rack { mgr: 0 });
+        }
+        t.req(lock(areq(0, Kind::CleanUnique, A, 2)));
+        t.ev(Ev::R { mgr: 0, id: 2, last: true, resp: 1 });
+        t.ev(Ev::Rack { mgr: 0 });
+        t.done()
+    }));
+    // DVM (H D13)
+    v.push((DvmFields, |m| dvm_flow(u8::from(m))));
+    v.push((DvmTwoPart, |m| dvm_two_part(if m { 2 } else { 0 })));
+    v.push((DvmDistribution, |m| dvm_flow(if m { 3 } else { 0 })));
+    v.push((DvmCollect, |m| dvm_flow(if m { 4 } else { 0 })));
+    v.push((DvmSyncComplete, |m| dvm_flow(if m { 5 } else { 0 })));
     v.push((RackTiming, |m| {
         let mut t = Tb::new();
         t.rd_open(0, Kind::ReadShared, A, 1, 0);
@@ -626,6 +726,13 @@ pub fn parse_catalogue(path: &str) -> (Vec<(String, String)>, Vec<(String, usize
         }
     }
     (rows, nc)
+}
+
+/// DVM-2, the other half: another transaction between the two parts of a DVM message.
+#[test]
+fn nothing_may_come_between_the_parts_of_a_dvm_message() {
+    assert!(dvm_two_part(0).violations.is_empty());
+    assert!(dvm_two_part(1).fired(Rule::DvmTwoPart));
 }
 
 #[test]

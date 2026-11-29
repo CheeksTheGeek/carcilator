@@ -15,6 +15,8 @@
 // FAULT = 2 (+RNI_FAULT=2): once, after 20 operations, FLITV of a request flit is driven as X (the model rule X-1 of the pin monitor).
 // XDATA = 1: byte 0 of word 2 of every payload written carries unknown bits (4'bx): the read-back comparison is 4-state exact (!==), so the
 // line only reads back clean when the unknown bits travelled through Home and memory unchanged.
+// FAULT = 3 (+RNI_FAULT=3): once, after 20 operations, the write data of a Direct Write-data Transfer (DBIDResp from the Subordinate) is sent to the Home instead
+// of the node that sent the DBIDResp (rule DWT-2 of the pin monitor).
 // done: all N_OPS operations finished; err: sticky read-back mismatch; checked: owned-line read-backs compared.
 module chi_rni #(
   parameter int ID = 3,
@@ -125,6 +127,9 @@ module chi_rni #(
       for (int w = 0; w < 8; w++) exp_mem[l*8 + w] = 64'h1000_0000 + l*8 + w;
   end
 
+  logic        dwtf_done;
+  wire         dwtf_now = (fault_arg == 3) && !dwtf_done && (n_done >= 20) && (dbid_src != 7'(HN_ID));
+  wire [6:0]   wtgt = dwtf_now ? 7'(HN_ID) : dbid_src;
   assign done = (n_done >= N_OPS) && (state == S_IDLE);
   assign err = sticky_err;
   assign checked = n_checked;
@@ -153,6 +158,7 @@ module chi_rni #(
       txrspflitv <= 1'b0; txrspflitpend <= 1'b0; txrspflit <= '0; txrspv_i <= 1'b0; txrsp_i <= '0;
       txdatflitv <= 1'b0; txdatflitpend <= 1'b0; txdatflit <= '0; txdatv_i <= 1'b0; txdat_i <= '0;
       xfault_done <= 1'b0;
+      dwtf_done <= 1'b0;
       rxrsplcrdv <= 1'b0; rxdatlcrdv <= 1'b0;
       txlinkactivereq <= 1'b0; rxlinkactiveack <= 1'b0;
       lfsr <= 32'h2545_f491 ^ SEED;
@@ -295,12 +301,12 @@ module chi_rni #(
         S_DATA: if (cr_dat != 5'd0) begin
           logic [1:0] did;
           did = r_ptl ? r_id0 : (dbeat == 2'd0 ? 2'd0 : 2'd2);
-          txdat_i <= dat_flit(dbid_src, dbid, 12'd0, did, r_be,
+          txdat_i <= dat_flit(wtgt, dbid, 12'd0, did, r_be,
                                 {r_pay[(did >> 1) * 4 + 3], r_pay[(did >> 1) * 4 + 2], r_pay[(did >> 1) * 4 + 1], r_pay[(did >> 1) * 4 + 0]});
           // NonCopyBackWrData is opcode 3: dat_flit sets it
           txdatv_i <= 1'b1; txdatflitpend <= 1'b1;
           send_dat = 1'b1;
-          if (dbeat + 2'd1 >= r_nbeats) begin dsent <= 1'b1; state <= S_WAIT; end
+          if (dbeat + 2'd1 >= r_nbeats) begin dsent <= 1'b1; state <= S_WAIT; if (dwtf_now) dwtf_done <= 1'b1; end
           else dbeat <= dbeat + 2'd1;
         end
         default: state <= S_IDLE;

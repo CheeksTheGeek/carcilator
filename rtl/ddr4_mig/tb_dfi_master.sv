@@ -6,7 +6,7 @@
 //
 //   * the controller issues one command per memory clock; the adapter groups the commands of four consecutive memory clocks into one DFI
 //     cycle (phase p = the clock's position), driving them one DFI cycle later (a uniform 4 memory clocks of extra command latency);
-//   * a WRITE at DFI slot g gets `dfi_wrdata_en` for BL/2 memory clocks from slot g + tphy_wrlat (= WL), two beats per clock, byte index
+//   * a WRITE at DFI slot g gets `dfi_wrdata_en` for BL/2 memory clocks from slot g + tphy_wrlat (= WL - 1), two beats per clock, byte index
 //     beat * 9 + lane; a READ gets `dfi_rddata_en` from slot g + trddata_en (= RL); read data returns with `dfi_rddata_valid`, tphy_rdlat (8)
 //     after the enable, and is handed back to the controller as one burst;
 //   * `dfi_init_start` is held from time 0, the controller waits (200 us reset) far longer than `dfi_init_complete` takes.
@@ -23,7 +23,7 @@ module tb;
   parameter int RESET_PS = 2000000;
   parameter int CKE_PS = 2000000;
   localparam int LANES = 8;
-  localparam int WLAT = P_CWL + P_AL;
+  localparam int WLAT = P_CWL + P_AL - 1;      // tphy_wrlat of the model: the PHY delays the write waveform by one clock
   localparam int RLAT = P_CL + P_AL;
   localparam int HI = P_TCK_PS - P_TCK_PS / 2;
   localparam int LO = P_TCK_PS / 2;

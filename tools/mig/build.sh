@@ -35,8 +35,8 @@ CW=8; CG=DDR4-2666U; CT=750
 case "$CFG" in
   mig_x64_x16part) CW=16; DEFS+=(-DX16 -DBGW=1) ;;
   mig_x64_se) DEFS+=(-DSECLK) ;;
-  mig_x64_dual|mig_x72_rdimm) CG=DDR4-1866M; CT=1071 ;;
-  mig_x72_quad) CG=DDR4-1866M; CT=1071 ;;
+  mig_x64_dual|mig_x72_rdimm) CG=DDR4-1866M; CT=1071; DEFS+=(-DDFI_NR=2) ;;   # the DFI bundle's rank width must be known before ddr4_mig_cores.sv is read
+  mig_x72_quad) CG=DDR4-1866M; CT=1071; DEFS+=(-DDFI_NR=4) ;;
 esac
 CD=4; [ "$CFG" = mig_x72_quad ] && CD=16
 python3 -I "$HERE/tools/ddr4/gen_shell.py" $CW $CD $CG --tck $CT --name ddr4_comp -o "$OUT/comp.sv"

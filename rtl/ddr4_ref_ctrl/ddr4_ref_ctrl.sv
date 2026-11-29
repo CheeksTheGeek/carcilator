@@ -19,7 +19,7 @@
 // tREFI / ranks; the other ranks keep running during tRFC), the banks / tRRD / tFAW / tCCD / tWTR / tRFC state is per rank, and between
 // ranks only the DQ / DQS drive windows matter (JESD79-4C has no rank-to-rank command spacing: the spacing follows from tRPRE = 1 tCK,
 // tRPST = 0.5 tCK, tWPRE = 1 tCK, tWPST = 0.5 tCK: a rank may not start driving DQS while another still drives it, a write
-// burst to another rank needs its own preamble): RD->RD 6, WR->WR 5, WR->RD max(1, WL - RL + 6) clocks (vacuous when CL - CWL >= 5); RD->WR is the
+// burst to another rank needs its own preamble): RD->RD 6, WR->WR 5, WR->RD max(1, WL - RL + 6) clocks (vacuous when CL - CWL >= 5; the SV PHY has no per-lane write delay); RD->WR is the
 // same-rank rule plus one clock (the ODT pulse the read gave the written rank must have ended). While a
 // command to rank t is in flight the other ranks get ODT: for a WRITE at the command's clock (DODTLon = WL - 2 brings RTT_NOM up with
 // the data), for a READ RL - WL clocks later, ODTH8 = 6 clocks each.

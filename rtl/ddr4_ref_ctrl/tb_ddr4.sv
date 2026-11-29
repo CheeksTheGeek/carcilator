@@ -143,12 +143,15 @@ module tb;
   // bus monitor: two ranks (or a rank and the controller's write driver) driving the data strobes / data at the same time
   logic bus_pending = 0;
   logic park_done = 0;
-  always @(drv or phy.oe) begin
+  // the controller's write driver keeps DQS driven for the 0.5 tCK postamble after its last beat
+  logic phy_post = 0;
+  always @(negedge phy.oe) begin phy_post = 1; #(P_TCK_PS / 2); phy_post = 0; end
+  always @(drv or phy.oe or phy_post) begin
     if (!bus_pending) begin
       bus_pending = 1;
       #1;
       bus_pending = 0;
-      if (($countones(drv) + (phy.oe === 1'b1 ? 1 : 0)) > 1) begin
+      if (($countones(drv) + ((phy.oe === 1'b1 || phy_post) ? 1 : 0)) > 1) begin
         n_bus_bad = n_bus_bad + 1;
         if (n_bus_bad <= 10) begin
           $display("DDR4 RANK_BUS violated: at %0t drivers: ranks %b, controller %b (two drivers on DQS/DQ)", $time, drv, phy.oe);
@@ -170,6 +173,10 @@ module tb;
   logic hist_rd  [0:NR-1][0:HN-1];
   logic hist_wr  [0:NR-1][0:HN-1];
   int skip_until = 0;
+  // requirement: while rank t bursts, every other rank that is not itself in a burst window terminates with RTT_NOM (checked mid burst)
+  int rq_due [0:63];
+  int rq_rk [0:63];
+  int rq_n = 0;
   initial for (int r = 0; r < NR; r++) for (int i = 0; i < HN; i++) begin hist_odt[r][i] = 0; hist_rd[r][i] = 0; hist_wr[r][i] = 0; end
   always @(posedge ck) begin : odt_mon
     ecyc = ecyc + 1;
@@ -183,6 +190,9 @@ module tb;
       for (int r = 0; r < NR; r++)
         if (cs_n[r] === 1'b0 && act_n === 1'b1 && (a[16:14] === 3'b100 || a[16:14] === 3'b101)) begin
           // BC4 (OTF with A12 low, or fixed): the windows are 4 clocks long (ODTLcwn4 = ODTLcnw + 4, RODTLon4 = RODTLoff + 4)
+          rq_due[rq_n % 64] = ecyc + ((a[16:14] === 3'b101) ? P_CL + P_AL : P_CWL + P_AL) + 1;
+          rq_rk[rq_n % 64] = r;
+          rq_n = rq_n + 1;
           for (int k = 0; k < (((P_BL_MODE == 2) || (P_BL_MODE == 1 && a[12] === 1'b0)) ? 4 : 6); k++) begin
             if (a[16:14] === 3'b101) hist_rd[r][(ecyc + P_CL + P_AL - 2 + k) % HN] = 1;
             else hist_wr[r][(ecyc + P_CWL + P_AL - 2 + k) % HN] = 1;
@@ -203,6 +213,16 @@ module tb;
         end
       end
       if (ecyc > skip_until && ecyc > 100) begin
+        for (int i = (rq_n > 48 ? rq_n - 48 : 0); i < rq_n; i++)
+          if (rq_due[i % 64] == ecyc)
+            for (int r = 0; r < NR; r++)
+              if (r != rq_rk[i % 64] && !hist_rd[r][ecyc % HN] && !hist_wr[r][ecyc % HN]) begin
+                n_odt_chk = n_odt_chk + 1;
+                if (int'(odt_stv[81 * r +: 16]) !== NOM_OHM) begin
+                  n_odt_bad = n_odt_bad + 1;
+                  if (n_odt_bad <= 10) $display("DDR4 RANK_ODT violated: at %0t clock %0d rank %0d is not terminated (%0d ohm, RTT_NOM %0d expected) during the burst of rank %0d", $time, ecyc, r, int'(odt_stv[81 * r +: 16]), NOM_OHM, rq_rk[i % 64]);
+                end
+              end
         for (int r = 0; r < NR; r++) begin
           int got, exp_v;
           got = int'(odt_stv[81 * r +: 16]);

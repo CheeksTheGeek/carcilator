@@ -180,19 +180,26 @@ module tb;
       assign drv[r] = |any_l;
     end
     logic pend = 0;
-    always @(drv or dut.phy.dq_oe or dut.phy.dqs_oe) if (!pend) begin
+    wire phy_drv = |dut.phy.dqs_oe;
+    logic phy_post = 0;
+    always @(negedge phy_drv) begin phy_post = 1; #(TCK_PS / 2); phy_post = 0; end
+    always @(drv or phy_drv or phy_post) if (!pend) begin
       pend = 1;
       #1;
       pend = 0;
-      if (($countones(drv) + ((dut.phy.dqs_oe === 1'b1) ? 1 : 0)) > 1) begin
+      // (calibration is excluded: write leveling has the device answer on DQ while the PHY drives DQS, MPR reads have the device drive both)
+      if (calib === 1'b1 && ($countones(drv) + ((phy_drv === 1'b1 || phy_post) ? 1 : 0)) > 1) begin
         n_bus_bad++;
-        if (n_bus_bad <= 10) $display("DDR4 RANK_BUS violated: at %0t drivers: ranks %b, controller %b (two drivers on DQS/DQ)", $time, drv, dut.phy.dqs_oe);
+        if (n_bus_bad <= 10) $display("DDR4 RANK_BUS violated: at %0t drivers: ranks %b, controller %b (two drivers on DQS/DQ)", $time, drv, phy_drv);
       end
     end
     // the pins as the devices sample them: the rank monitor reads the shell's pins before every rising CK edge
     localparam int HN = 256;
     int PARK_OHM [0:3] = '{60, 120, 40, 80};
     int ecyc = 0, skip_until = 0;
+    int rq_due [0:63];
+    int rq_rk [0:63];
+    int rq_n = 0;
     logic h_odt [0:NR-1][0:HN-1];
     logic h_rd [0:NR-1][0:HN-1];
     logic h_wr [0:NR-1][0:HN-1];
@@ -208,6 +215,9 @@ module tb;
       if (cke[0] !== 1'b1) skip_until = ecyc + 200;
       for (int r = 0; r < NR; r++)
         if (cs_n[r] === 1'b0 && act_n === 1'b1 && (adr[16:14] === 3'b100 || adr[16:14] === 3'b101)) begin
+          rq_due[rq_n % 64] = ecyc + ((adr[16:14] === 3'b101) ? CLV : CWLV) + 1;
+          rq_rk[rq_n % 64] = r;
+          rq_n++;
           if (r != last_rank_cas) n_rank_cas++;
           last_rank_cas = r;
           for (int k = 0; k < 6; k++) begin
@@ -227,6 +237,17 @@ module tb;
           end
         end
       end
+      if (ecyc > skip_until)
+        for (int i = (rq_n > 48 ? rq_n - 48 : 0); i < rq_n; i++)
+          if (rq_due[i % 64] == ecyc)
+            for (int r = 0; r < NR; r++)
+              if (r != rq_rk[i % 64] && !h_rd[r][ecyc % HN] && !h_wr[r][ecyc % HN]) begin
+                n_odt_chk++;
+                if (int'(odt_st[r][0][15:0]) !== 60) begin
+                  n_odt_bad++;
+                  if (n_odt_bad <= 10) $display("DDR4 RANK_ODT violated: at %0t clock %0d rank %0d is not terminated (%0d ohm, RTT_NOM 60 expected) during the burst of rank %0d", $time, ecyc, r, int'(odt_st[r][0][15:0]), rq_rk[i % 64]);
+                end
+              end
       if (ecyc > skip_until)
         for (int r = 0; r < NR; r++) begin
           int got, exp_v;

@@ -18,7 +18,7 @@
 //!   REF goes to one rank at a time (the ranks are staggered by tREFI / ranks, so each rank's tRFC overlaps the others' traffic), ZQCS
 //!   goes to all ranks in parallel (PG150, user interface chapter), every rank is initialised with its own mode registers (RTT_NOM, RTT_WR,
 //!   a different RTT_PARK per rank). Between ranks JESD79-4C has no spacing rule; the DQS / DQ drive windows (tRPRE 1 tCK, tRPST 0.5 tCK,
-//!   a write burst needs its own preamble) give RD->RD 6 (the 0.5 tCK postamble and the 1 tCK preamble of the next rank may not overlap), WR->WR 5 (a fresh preamble for the next rank) and WR->RD `WL - RL + 6` clocks. The other ranks' ODT pins are pulsed
+//!   a write burst needs its own preamble) give RD->RD 6 (the 0.5 tCK postamble and the 1 tCK preamble of the next rank may not overlap), WR->WR 5 (a fresh preamble for the next rank) and WR->RD `WL - RL + 7` clocks (6 + one for the PHY's trained write delay of up to three quarter clocks). The other ranks' ODT pins are pulsed
 //!   (ODTH8 = 6) so RTT_NOM spans every burst: for a write from the command's clock, for a read `RL - WL` clocks later.
 
 use crate::app::{AddrMap, AppIn, AppOut, CMD_READ, CMD_WR_BYTES, WORD};
@@ -322,7 +322,7 @@ impl Controller {
         let (wl, rl) = (self.p.wl() as i64, self.p.rl() as i64);
         let bg = q.bg as usize;
         // another rank: only the DQS / DQ drive windows matter (see the module comment)
-        let (rr, wr_wr, wr_rd) = (6 - (self.cfg.neg == 11) as i64, 5, (wl - rl + 6).max(1) - (self.cfg.neg == 12) as i64);
+        let (rr, wr_wr, wr_rd) = (6 - (self.cfg.neg == 11) as i64, 5, (wl - rl + 7).max(1) - (self.cfg.neg == 12) as i64);
         let others = (0..self.nr).filter(|&r| r != rk);
         if q.write {
             g >= self.last_wr_bg[rk][bg] + self.p.tccd_l as i64

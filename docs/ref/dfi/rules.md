@@ -19,12 +19,14 @@ the PDF. `Side`: who must obey the rule (`C` controller, `P` PHY). The table is 
 | DFI-WR-1 | C | `dfi_wrdata_en` must start exactly `tphy_wrlat` memory clocks after a WRITE command | DFI write data interface |
 | DFI-WR-2 | C | `dfi_wrdata_en` must not be asserted when no WRITE command is pending for it | DFI write data interface |
 | DFI-WR-3 | C | the enable of one write must last exactly BL/2 memory clocks (BL8: 4) | DFI write data interface |
-| DFI-WR-4 | C | `dfi_wrdata_cs_n` must select, during the enable, the rank of the WRITE command | DFI write data interface [verify] |
+| DFI-WR-4 | C | `dfi_wrdata_cs_n` must select a rank during the enable | DFI write data interface [verify] |
+| DFI-WR-5 | C | with more than one rank `dfi_wrdata_cs_n` must select, during the enable, the rank of the WRITE command | DFI write data interface [verify] |
 | DFI-RD-1 | C | `dfi_rddata_en` must start exactly `trddata_en` memory clocks after a READ command | DFI read data interface |
 | DFI-RD-2 | C | `dfi_rddata_en` must not be asserted when no READ command is pending for it | DFI read data interface |
 | DFI-RD-3 | C | the enable of one read must last exactly BL/2 memory clocks | DFI read data interface |
 | DFI-RD-4 | P | `dfi_rddata_valid` must arrive no later than `tphy_rdlat` after the matching `dfi_rddata_en` phase | DFI read data interface |
 | DFI-RD-5 | P | `dfi_rddata_valid` must not be asserted without a matching `dfi_rddata_en` | DFI read data interface |
+| DFI-RD-6 | C | `dfi_rddata_cs_n` must select, during the enable, the rank of the READ command | DFI read data interface [verify] |
 | DFI-UPD-1 | C | `dfi_ctrlupd_req` must stay asserted until `dfi_ctrlupd_ack` is asserted | DFI update interface |
 | DFI-UPD-2 | P | `dfi_ctrlupd_ack` must not be asserted without `dfi_ctrlupd_req` | DFI update interface |
 | DFI-UPD-3 | C | `dfi_ctrlupd_req` must be asserted for at least `tctrlupd_min` DFI clocks | DFI update interface [verify] |
@@ -41,4 +43,4 @@ the PDF. `Side`: who must obey the rule (`C` controller, `P` PHY). The table is 
 | DFI-TRN-5 | C | at most one of `dfi_wrlvl_en`, `dfi_rdlvl_en`, `dfi_rdlvl_gate_en` asserted at a time | DFI training interface [verify] |
 | DFI-X-1 | C | no unknown (X or Z) bit on a DFI control signal (command, enable, status or update signals) in a cycle: the model never reads an X as 0 (PLAN.md D4) | model rule, not in the DFI spec |
 
-31 rules.
+33 rules.

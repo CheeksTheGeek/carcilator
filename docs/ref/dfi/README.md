@@ -110,10 +110,10 @@ convention of the specification for the phase of `dfi_wrdata_en` relative to the
 | parameter | meaning | model value (4:1, CL/CWL of the part) |
 |---|---|---|
 | `tctrl_delay` | command: DFI control bus to DRAM pins (PHY command latency) | `R` phases (one DFI clock), `TCTRL_PH` |
-| `tphy_wrlat` | write command to `dfi_wrdata_en` | `WL + tctrl_delay - tphy_wrdata_path` phases, `WL = CWL + AL` |
+| `tphy_wrlat` | write command to `dfi_wrdata_en` | `WL + tctrl_delay - tphy_wrdata_path` phases, `WL = CWL + AL`; the model's PHY delays the write waveform of every lane by one memory clock (leveling moves each lane's DQS and data from there), so `tphy_wrdata_path = max(R, 2) + 1` and `tphy_wrlat = WL - 1` for R >= 2 |
 | `tphy_wrdata` | `dfi_wrdata_en` to `dfi_wrdata` valid | 0 (data valid in the enabled phase) |
 | `trddata_en` | read command to `dfi_rddata_en` | `RL + tctrl_delay - PIN_AHEAD` phases, `RL = CL + AL` |
-| `tphy_rdlat` | `dfi_rddata_en` to `dfi_rddata_valid` (max) | `PIN_AHEAD + 1 + R` phases (capture of the 2 beats, then one DFI-cycle alignment register) |
+| `tphy_rdlat` | `dfi_rddata_en` to `dfi_rddata_valid` (max) | `3R` phases: the capture of the 2 beats, which read training may move up to three quarter clocks later per lane, then two DFI-cycle alignment registers |
 | `tphy_paritylat` | extra command latency with CA parity | 0 (parity carried, not retimed) |
 | `tctrlupd_min/max`, `tphyupd_resp`, `tphyupd_type0..3`, `tlp_resp`, `tlp_wakeup`, `tinit_start`, `tinit_complete` | update/status/low power windows | configurable (`DfiTiming`) |
 

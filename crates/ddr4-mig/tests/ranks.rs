@@ -52,9 +52,14 @@ fn multi_rank_fast_path_passes() {
 #[test]
 fn rank_turnaround_and_odt_negatives() {
     let mut misses = Vec::new();
-    // WR->RD between ranks is WL - RL + 6 clocks: only a grade with CL - CWL < 4 makes it more than the one clock between two commands
+    // WR->RD between ranks is WL - RL + 7 clocks (the write DQS of a trained lane is up to three quarter clocks late): only a grade with CL - CWL < 6 makes it
+    // more than the one clock between two commands, and the overlap exists only on a board whose training moved the write DQS (the trained bench)
     for (neg, what, grade) in [(11u32, "RD->RD", ("DDR4-2666U", 750u32)), (12, "WR->RD", ("DDR4-1600K", 1250))] {
-        let o = composed(Opts { neg, ranks: 2, grade, ..Opts::new(1500, 44, 300_000) });
+        let o = if neg == 12 {
+            composed_trained(Opts { neg, ranks: 2, grade, ..Opts::new(1500, 44, 300_000) }, ddr4_dfi::tb::Board::flyby(8, 150, 6, 250, 12)).0
+        } else {
+            composed(Opts { neg, ranks: 2, grade, ..Opts::new(1500, 44, 300_000) })
+        };
         let hit = !o.log.bus_conflicts.is_empty() || !o.log.device_violations.is_empty() || o.errors > 0;
         eprintln!("NEG {neg} {what}: bus conflicts {} device violations {} errors {}", o.log.bus_conflicts.len(), o.log.device_violations.len(), o.errors);
         misses.push((neg, hit));

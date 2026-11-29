@@ -12,6 +12,11 @@ use std::collections::{HashMap, VecDeque};
 
 type Beat = ([u8; LANES], [u8; LANES]);
 
+/// Column of beat `j` of a sequential BL8 burst that starts at column `c` (JESD79-4C 4.3 Table 7: the start column's A2 / A1:A0 give the order).
+fn burst_col(c: u32, j: u32) -> u32 {
+    (c & !7) | (((c & 4) ^ (j & 4)) | ((c + j) & 3))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
     rk: u8,
@@ -141,7 +146,7 @@ impl DfiMem {
                 DramCmd::Ref => self.stats.refreshes += 1,
                 DramCmd::Wr { bg, ba, col, ap } => {
                     match self.open[rk][bg as usize & 3][ba as usize & 3] {
-                        Some(row) => self.wr_q.push_back((rk as u8, bg, ba, row, col & !7)),
+                        Some(row) => self.wr_q.push_back((rk as u8, bg, ba, row, col)),
                         None => self.stats.state_errors += 1,
                     }
                     self.stats.writes += 1;
@@ -155,7 +160,7 @@ impl DfiMem {
                             .map(|i| {
                                 let mut d = Data::default();
                                 for b in 0..2 {
-                                    let k = Key { rk: rk as u8, bg, ba, row, col: (col & !7) + 2 * i + b };
+                                    let k = Key { rk: rk as u8, bg, ba, row, col: burst_col(col, 2 * i + b) };
                                     let (v, x) = self.fetch(k);
                                     for l in 0..LANES {
                                         d.v[Data::idx(b as usize, l)] = v[l];
@@ -184,7 +189,7 @@ impl DfiMem {
                 }
                 if let Some((rk, bg, ba, row, col, i)) = self.wr_cur {
                     for b in 0..2u32 {
-                        let k = Key { rk, bg, ba, row, col: col + 2 * i + b };
+                        let k = Key { rk, bg, ba, row, col: burst_col(col, 2 * i + b) };
                         let (mut v, mut x) = self.fetch(k);
                         for l in 0..self.cfg.lanes {
                             let ix = Data::idx(b as usize, l);

@@ -35,7 +35,7 @@ Both are selected at run time by `+DDR4_PATH=fast`: the same DFI bundle, the sam
 
 ## DFI timing convention of the model (docs/ref/dfi/README.md; the DFI PDF is login-gated, see there)
 
-`tctrl_delay = R` memory clocks, `tphy_wrlat = CWL + AL`, `tphy_wrdata = 0`, `trddata_en = CL + AL`, `tphy_rdlat = 2R`.
+`tctrl_delay = R` memory clocks, `tphy_wrlat = CWL + AL - 1` (the PHY delays every lane's write waveform by one clock so write leveling can move it either way), `tphy_wrdata = 0`, `trddata_en = CL + AL`, `tphy_rdlat = 3R`.
 Cycle semantics: the controller's signals of cycle n are latched by the PHY mid-cycle; the PHY's signals of cycle n are
 what the pins delivered up to the start of cycle n and are registered on the falling `dfi_clk` edge so the controller
 samples them at the end of the cycle (no zero-delay race between clocked foreign modules).
@@ -79,20 +79,90 @@ cycle; unknown `s_axi_wdata` bits are carried (to the DRAM pins as X, read back 
 E2E: `tb_mig_axi.sv` `+MISUSE=1..5` (fault runs) and `+XDATA=1` (carry). Never-written cells read X on both paths
 (`+DDR4_UNINIT=x|zero|<hex>`, default X, applies to the devices and to the fast path alike).
 
+## Ranks (PG150: "one cs_n, cke, odt and one ck pair per rank")
+
+Rank options are the DIMM configurations of the IP (Vivado 2025.2, `tools/mig/configs.tcl`): `mig_x64_dual` (two UDIMM slots: cs_n / cke / odt / ck pair x2),
+`mig_x72_rdimm` (dual-rank RDIMM, ECC: cs_n / cke / odt x2, one ck pair, plus the RDIMM `c0_ddr4_parity` output, tied low) and `mig_x72_quad` (two LRDIMM
+slots: cs_n / cke / odt x4, two ck pairs). `app_addr` carries the rank above the row (PG150 Table 4-10). The DFI bundle widens `dfi_cs_n`, `dfi_odt`,
+`dfi_wrdata_cs_n` and `dfi_rddata_cs_n` to 4 x ranks bits (bit `phase * ranks + rank`, `[verify]`); CKE stays one bit per phase (all ranks), replicated on the pins.
+The DIMM parts are modelled with x8 components (4 Gb; 16 Gb for the quad LRDIMM so that the port table's `app_addr` width holds), one per byte lane and rank on shared data nets.
+
+* **Controller** (`crates/ddr4-mig`): bank, tRRD, tFAW, tCCD, tWTR and tRFC state per rank; every rank initialised with its own mode registers (`DramParams::mr_rank`:
+  RTT_NOM RZQ/4, RTT_WR RZQ/2, a different RTT_PARK per rank); REF to one rank at a time, staggered by tREFI / ranks, so a rank's tRFC overlaps the other ranks' traffic;
+  a user refresh request refreshes every rank in series (tRFC / 2 apart, PG150), ZQCS goes to all ranks in parallel after the open banks of every rank are closed.
+  JESD79-4C specifies no rank-to-rank command spacing; the spacing follows from the DQS / DQ drive windows (tRPRE 1 tCK, tRPST 0.5 tCK, a fresh preamble per
+  rank): RD->RD 6 clocks, WR->WR 5, WR->RD `WL - RL + 6` (vacuous when CL - CWL >= 5), RD->WR the same-rank rule (+1 across ranks, the ODT pulse of the read must have ended).
+  The other ranks' ODT pins are pulsed (ODTH8 = 6; a write: from the command's clock, a read: `RL - WL` later) so RTT_NOM spans each burst; a rank that is written
+  while its own pin is high keeps it high ODTH8 from the command (device rule `ODTH`).
+* **Device shells**: `tools/ddr4/gen_shell.py --ranks R --lanes L --ranks-inc F` writes the rank generate block (R x components on shared DQ / DQS nets, CS_n[r] / ODT[r],
+  fly-by skew per component, `DRV_STATE` per component) to be included in a testbench (Carcilator does not take inouts through a wrapper module).
+* **Checks**: `RANK_BUS` (two ranks or a rank and the PHY driving DQS / DQ together; half a clock of read postamble is held), `RANK_ODT` (a shadow of JESD79-4C 5 per
+  rank and clock: 0 in a read's disable window, RTT_WR in a write's window, RTT_NOM when the pin was sampled high WL - 2 clocks earlier, else the rank's RTT_PARK) in
+  `tb_ddr4.sv` and `tb_mig_native.sv`; `DFI-WR-5` / `DFI-RD-6` (data enable rank equals the command's rank) in the DFI checker.
+* **Negative runs** (one step): `+NEG=18` RD->RD, `+NEG=19` WR->RD (DDR4-1600), `+NEG=21` no ODT on the other ranks (`tools/ddr4/run_all.sh`), `+MIG_NEG=11 / 12 / 14` on the MIG
+  shell (`tools/mig/run_all.sh`), `cargo test -p ddr4-mig --test ranks`. WR->WR between ranks (5 clocks) is not observable by anything in the device model and has no negative.
+
+## Training (the PHY's calibration engine, `crates/ddr4-dfi/src/train.rs`)
+
+`init_calib_complete` rises only after the controller's three leveling handshakes (`dfi_wrlvl_en`, `dfi_rdlvl_gate_en`, `dfi_rdlvl_en`) were answered, and with the
+pin-level PHY the answers come from the DDR4 devices on the pins (PHY-initiated training: the engine drives the pins itself while the controller waits; DFI 5.x
+"PHY-independent" in spirit, the DFI specification itself is still not on disk):
+
+1. **Write leveling** (4.7): MR1 A7 (RTT_WR cleared first), eight DQS pulses one quarter clock apart, the device's CK-sample feedback on DQ (0, X inside tWLS / tWLH, 1);
+   each byte lane's DQS and data are placed at the 0 -> X -> 1 transition nearest the nominal position. Nothing found: `WL-RANGE lane L`.
+2. **Read gate**: MR3 A2 with the staggered MPR format (a different pattern on every DQ, unique over 8 beats), four READs, one per capture shift 0..3 quarter clocks;
+   the passing window per lane is recorded. Nothing passes: `RD-GATE lane L` (the lane's data arrives outside the training range).
+3. **Read centring**: the capture of each lane is placed in the middle of its window.
+
+Resolution is the PHY's event grid, a quarter clock, per byte lane. The PHY delays every lane's write waveform by one clock nominally (ring of 16 events,
+`wr_n` 0..7, nominal 4) and may delay its capture 0..3 quarters (so `tphy_rdlat` is 3R, `tphy_wrlat` WL - 1). The trained delays are printed
+(`DDR4 CAL write leveling lane L: ...`, `read gate`, `read centring`); a failed stage prints `DDR4 CAL FAIL: <reason>` and ends the run (`io.fatal`), it does not hang.
+The board is in the testbench: fly-by skew of CK / command per component (`FLYBY_BASE`, `FLYBY_STEP`), read data trailing DQS (`DQSQ_BASE`, `DQSQ_STEP`) and `BAD_LANE`
+(untrainable). `cargo test -p ddr4-dfi --test train` and `cargo test -p ddr4-mig --test native` run the same engine against the device models with a board model
+(`PinBench::set_board`): trained traffic passes with 0 violations, the same board untrained fails, a late-data lane and an open-DQ lane fail by name.
+
+## Gates
+
+| gate | command |
+|---|---|
+| DFI catalogue + negatives (33 rules) | `cargo test -p ddr4-dfi --test catalogue` |
+| composed vs fast differential | `cargo test -p ddr4-dfi --test diff` |
+| training against a board | `cargo test -p ddr4-dfi --test train`, `cargo test -p ddr4-mig --test native` |
+| controller on both paths, ECC, AXI, ranks, injected bugs | `cargo test -p ddr4-mig --release` |
+| ports of the nine generated shells | `tools/mig/check_ports.py` (run by `tools/mig/run_all.sh`) |
+| Carcilator E2E | `tools/mig/run_all.sh <scratch>` |
+
+## ECC read-modify-write
+
+`wr_bytes` does not serialize the interface: PG150 (Read-Modify-Write Flow) says the RMW "ties up a group machine" and `app_rdy` is not asserted only when all group FSMs
+are occupied. Up to four RMWs are in flight (`RMW_MAX`), each with its own internal read; a younger request to the same burst address waits for the merged write (queued ahead
+of it), everything else passes. `MigStats::max_rmw`; test `wr_bytes_read_modify_writes_overlap`.
+
+## Results of the runs of 2026-11-28 (Carcilator, `taskset -c 2-3`)
+
+| run | result |
+|---|---|
+| `tb_ddr4` x8 DDR4-2400R, 1 rank, all 19 directed feature tests | `DDR4: PASS (719 reads checked, 1106 writes, 2 refreshes, 19 feature tests, 2046 feature checks)`, `DDR4 VIOLATIONS: 0`, detected CRC 3 / parity 16 = injected |
+| `tb_ddr4` x8 DDR4-1600K, 2 ranks | `DDR4: PASS`, 617 CAS commands changed rank, 37501 ODT checks (0 failed), 0 bus conflicts, 0 violations |
+| `tb_ddr4` x8 DDR4-2400R, 4 ranks | `DDR4: PASS`, 605 rank changes, 55993 ODT checks (0 failed), 0 bus conflicts, 0 violations |
+| rank negatives (DDR4-1600K, 2 ranks) | `+NEG=18`: 10 x `RANK_BUS` only; `+NEG=19`: `RANK_BUS` only; `+NEG=21`: `RANK_ODT` only |
+| MIG native x64 (single rank, trained), 4000 transactions | `MIG: PASS (2018 reads checked, 1982 writes, 10860 ui cycles)`, DDR4 / DFI / MIG violations 0; write leveling DQS delay 5 quarter clocks (+187 ps), read capture 2 (+375 ps), lane 7: 3 (+562 ps) |
+| MIG x72 ECC, x64 AXI4, x64 x16 parts, x64 single-ended clock | all PASS, 0 / 0 / 0 violations, trained (x16: four x16 components, one bank group bit; `se`: `c0_sys_clk_i`) |
+| MIG dual rank UDIMM x64 (2 CK pairs, DDR4-1866) | `MIG: PASS (986 reads checked, 1014 writes)`, 676 rank changes, 25866 ODT checks (0 failed), 0 bus conflicts; `+MIG_NEG=11 / 12`: `RANK_BUS` only, `14`: `RANK_ODT` only |
+| MIG dual rank RDIMM x72 ECC | `MIG: PASS (274 reads checked, 326 writes)`, 8037 ODT checks (0 failed), 0 bus conflicts |
+| untrainable board (`BAD_LANE=5`, 1500 ps late read data) | `DDR4 CAL FAIL: RD-GATE lane 5: ...`, `DDR4 CAL: calibration failed ...`, the run ends with 0 reads / 0 writes (no hang) |
+| independent DFI master (`tb_dfi_master.sv`), composed and fast | `DFIM: PASS (286 reads checked, 314 writes, ...)`, DDR4 and DFI violations 0 (4509 DFI cycles, 1271 commands monitored); faults 1..4: `DFI-WR-1`, `DFI-RD-3`, `DFI-WR-4`, `DFI-X-1` reported |
+| `cargo test -p ddr4-dfi` / `-p ddr4-mig --release` | catalogue 5, diff 3, train 4, native 8, axi 4, ranks 4, app_rules 3, refzq 1: all pass; trained traffic: 0 violations, the same board untrained: 195 of 195 reads wrong |
+
 ## Known gaps
 
-* **DFI spec not on disk**: the DFI PDF is login-gated (ddr-phy.org account); nothing could be downloaded. docs/ref/dfi/ has no
-  section citations, its rule set (31) is written from public DFI 4.0/5.x knowledge and marked `[verify]`; the owner must supply the PDF
-  at `/mnt/ssd/carc-models-specs/dfi/` to close it. Single rank, no 3DS, no DBI/CRC/parity movement, instant-success training only
-  (no real leveling at the pins).
-* PG150: read from the public v7.1 PDF (2015) at `/mnt/ssd/carc-models-specs/pg150/`; the current 1.4 guide on docs.amd.com could
-  not be read (JavaScript site). The AXI4 slave details and the ECC / AXI4-Lite control registers are `[verify]`/`[newer?]` rows; the
-  control port is a stub. `app_autoprecharge` (a Vivado option, absent in the generated configurations) is not modelled.
-* ECC `wr_bytes` read-modify-write serializes the interface while it runs (`app_rdy` low). AXI writes with partial strobes on the x72
-  channel become `wr_bytes`.
-* `MIG-X-2` gating ("the channel is treated as idle for the cycle") lives in the Carcilator glue (`ddr4-mig-carc`); the Rust tests assert the
-  report and the carry of `s_axi_wdata` unknowns through `AxiAdapter`, the Carcilator runs (`+MISUSE=1..5`) assert the report, but nothing
-  asserts the channel really stays idle (a run that loses a handshake to an X ends by the testbench's own misuse timer, not by a check).
-* The x16-part (`mig_x64_x16part`) and single-ended-clock (`mig_x64_se`) configurations are port-checked but not simulated with x16
-  devices.
-* `ddr4_dfi_phy` (the attach-at-DFI shell) is exercised only through our own controller; no third-party controller has driven it.
+* **DFI spec not on disk**: the DFI PDF is login-gated; docs/ref/dfi/ has no section citations, its rule set (33) is written from public DFI 4.0/5.x knowledge and
+  marked `[verify]`, including the rank layout of the widened bundle and the PHY-initiated training handshake. No 3DS, no DBI/CRC/parity movement.
+* **Training is partial**: write leveling, read gate and read centring are real, at quarter-clock resolution and per byte lane, against rank 0 only (the other ranks use rank 0's
+  delays). Not done: per-bit deskew, per-bit write DQ-to-DQS and read DQS centring at tap resolution (the device model has no DQ-to-DQS setup / hold window to search), VrefDQ
+  training, per-rank delays, periodic re-calibration. The independent DFI master (`tb_dfi_master.sv`) does not run the leveling handshakes.
+* PG150: read from the public v7.1 PDF (2015); the current 1.4 guide could not be read. The AXI4 slave details and the ECC / AXI4-Lite control registers are `[verify]`/`[newer?]`
+  rows; the control port is a stub. `app_autoprecharge` is not modelled. DIMM options other than the three above (RDIMM parity, LRDIMM logical ranks / `C` bits, mirroring) are not modelled.
+* `MIG-X-2` gating ("the channel is treated as idle for the cycle") lives in the Carcilator glue (`ddr4-mig-carc`); the Rust tests assert the report and the carry of
+  `s_axi_wdata` unknowns through `AxiAdapter`, the Carcilator runs (`+MISUSE=1..5`) assert the report, but nothing asserts the channel really stays idle.
+* CKE is shared by the ranks (one bit per phase in the DFI bundle); power-down / self refresh are all-rank.

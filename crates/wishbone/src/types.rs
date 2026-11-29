@@ -58,6 +58,8 @@ pub struct WbM {
     pub tga: u64,
     pub tgd: u64,
     pub tgc: u64,
+    /// `LOCK_O`: the bus cycle is uninterruptible (B4 2.2)
+    pub lock: bool,
 }
 
 /// The signals the Slave drives.

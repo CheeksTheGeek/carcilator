@@ -298,6 +298,56 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         t.ck.finish();
         t.ck
     }));
+    v.push((LockWithoutCyc, |m| {
+        let mut t = Tb::new(c4());
+        t.m.lock = true;
+        t.m.cyc = true;
+        t.m.stb = false;
+        t.tick();
+        if m {
+            t.m.cyc = false;
+            t.tick();
+        }
+        t.ck
+    }));
+    v.push((LockInterrupted, |m| {
+        // master 0 holds LOCK_O in a started cycle; master 1 waits. The grant stays with master 0 (clean) or moves to master 1 (mutation).
+        let mut ck = Checker::new(c4());
+        let req = |lock: bool| WbM { cyc: true, stb: true, adr: 0x10, sel: 0xf, lock, ..Default::default() };
+        let waiting = WbM { cyc: true, stb: true, adr: 0x20, sel: 0xf, ..Default::default() };
+        let ms = [req(true), waiting.clone()];
+        let idle = [WbS::default(), WbS::default()];
+        for step in 0..3 {
+            let g: u32 = if m && step == 2 { 0b10 } else { 0b01 };
+            let sl = if g == 0b01 { ms[0].clone() } else { ms[1].clone() };
+            ck.sample_ic(&IcSample { masters: &ms, to_masters: &idle, slaves: &[sl], grant: &[g], shared: true });
+        }
+        ck
+    }));
+    v.push((TermToNonOwner, |m| {
+        let mut ck = Checker::new(c4());
+        let ms = [WbM { cyc: true, stb: true, adr: 0x10, sel: 0xf, ..Default::default() }, WbM { cyc: true, stb: true, adr: 0x20, sel: 0xf, ..Default::default() }];
+        let to = [WbS { ack: true, ..Default::default() }, WbS { ack: m, ..Default::default() }];
+        ck.sample_ic(&IcSample { masters: &ms, to_masters: &to, slaves: &[ms[0].clone()], grant: &[0b01], shared: true });
+        ck
+    }));
+    v.push((RouteMismatch, |m| {
+        let mut ck = Checker::new(c4());
+        let ms = [WbM { cyc: true, stb: true, we: true, adr: 0x10, sel: 0xf, dat: 7, ..Default::default() }, WbM::default()];
+        let mut sl = ms[0].clone();
+        if m {
+            sl.adr ^= 1;
+        }
+        ck.sample_ic(&IcSample { masters: &ms, to_masters: &[WbS::default(), WbS::default()], slaves: &[sl], grant: &[0b01], shared: true });
+        ck
+    }));
+    v.push((GrantNotExclusive, |m| {
+        let mut ck = Checker::new(c4());
+        let ms = [WbM { cyc: true, stb: true, adr: 0x10, sel: 0xf, ..Default::default() }, WbM { cyc: true, stb: true, adr: 0x20, sel: 0xf, ..Default::default() }];
+        let g = if m { 0b11 } else { 0b01 };
+        ck.sample_ic(&IcSample { masters: &ms, to_masters: &[WbS::default(), WbS::default()], slaves: &[ms[0].clone()], grant: &[g], shared: true });
+        ck
+    }));
     v
 }
 

@@ -41,6 +41,11 @@ pub enum Rule {
     XStall,
     Timeout,
     OutstandingAtEnd,
+    LockWithoutCyc,
+    LockInterrupted,
+    TermToNonOwner,
+    RouteMismatch,
+    GrantNotExclusive,
 }
 
 /// (rule, catalogue ID, citation)
@@ -70,6 +75,11 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::XStall, "X-5", "B4 RULE 3.57, 3.58"),
     (Rule::Timeout, "SYS-1", "hygiene"),
     (Rule::OutstandingAtEnd, "SYS-2", "hygiene"),
+    (Rule::LockWithoutCyc, "LCK-1", "B4 2.2 LOCK_O, CYC_O (derived)"),
+    (Rule::LockInterrupted, "ARB-1", "B4 2.2 LOCK_O, LOCK_I"),
+    (Rule::TermToNonOwner, "ARB-2", "B4 8.2.3, 8.2.4 (derived)"),
+    (Rule::RouteMismatch, "ARB-3", "B4 8.2.3, 8.2.4 (derived)"),
+    (Rule::GrantNotExclusive, "ARB-4", "B4 8.2.3, 8.2.4"),
 ];
 
 impl Rule {
@@ -118,6 +128,17 @@ pub struct WbStats {
     pub max_outstanding: u64,
 }
 
+/// One interconnect sample for [`Checker::sample_ic`]: the masters' drives, what each master sees back, what each slave sees, and the grant
+/// of each slave as a bit mask over the masters (a shared bus has one owner: the same mask for every slave).
+pub struct IcSample<'a> {
+    pub masters: &'a [WbM],
+    pub to_masters: &'a [WbS],
+    pub slaves: &'a [WbM],
+    pub grant: &'a [u32],
+    /// shared bus (one master on the bus at a time) instead of a crossbar
+    pub shared: bool,
+}
+
 pub struct Checker {
     cfg: WbCfg,
     pub violations: Vec<Violation>,
@@ -135,11 +156,13 @@ pub struct Checker {
     last: Option<WbM>,
     stall: u32,
     cfg_checked: bool,
+    /// per slave: the master that held a locked, started cycle at the previous interconnect sample
+    ic_lock: Vec<Option<usize>>,
 }
 
 impl Checker {
     pub fn new(cfg: WbCfg) -> Self {
-        Checker { cfg, violations: Vec::new(), stats: WbStats::default(), cycle: 0, in_reset: true, seen_reset: false, reset_samples: 0, prev: None, held: false, outq: VecDeque::new(), last: None, stall: 0, cfg_checked: false }
+        Checker { cfg, violations: Vec::new(), stats: WbStats::default(), cycle: 0, in_reset: true, seen_reset: false, reset_samples: 0, prev: None, held: false, outq: VecDeque::new(), last: None, stall: 0, cfg_checked: false, ic_lock: Vec::new() }
     }
 
     pub fn cfg(&self) -> &WbCfg {
@@ -169,6 +192,56 @@ impl Checker {
         self.stall = 0;
     }
 
+    /// One clock edge of a multi-master interconnect (shared bus or crossbar), checked on a dedicated `Checker` instance (its cycle counter
+    /// counts these samples). See [`IcSample`].
+    pub fn sample_ic(&mut self, s: &IcSample<'_>) {
+        self.cycle += 1;
+        let n = s.masters.len();
+        if self.ic_lock.len() != s.grant.len() {
+            self.ic_lock = vec![None; s.grant.len()];
+        }
+        // ARB-4: one master per slave (and, on a shared bus, one master on the whole bus)
+        for (j, &g) in s.grant.iter().enumerate() {
+            if g.count_ones() > 1 {
+                self.v(Rule::GrantNotExclusive, format!("slave {j}: masters {g:#b} are granted at the same time"));
+            }
+        }
+        if s.shared && s.grant.iter().any(|&g| g != s.grant[0]) {
+            self.v(Rule::GrantNotExclusive, format!("shared bus: different masters granted to different slaves ({:?})", s.grant));
+        }
+        for (j, sl) in s.slaves.iter().enumerate() {
+            let owner = (0..n).find(|&i| s.grant[j] >> i & 1 != 0);
+            // ARB-3: a request reaches a slave only from its granted master, unchanged
+            if sl.cyc {
+                match owner {
+                    None => self.v(Rule::RouteMismatch, format!("slave {j} sees CYC without a granted master")),
+                    Some(o) => {
+                        let m = &s.masters[o];
+                        if sl.stb && (!m.cyc || !m.stb || sl.we != m.we || sl.adr != m.adr || sl.sel != m.sel || (sl.we && sl.dat != m.dat)) {
+                            self.v(Rule::RouteMismatch, format!("slave {j}: request differs from granted master {o}'s (adr {:#x} vs {:#x}, we {} vs {})", sl.adr, m.adr, sl.we, m.we));
+                        }
+                    }
+                }
+            }
+            // ARB-1: a locked cycle that has started keeps its grant until LOCK or CYC is negated
+            if let Some(o) = self.ic_lock[j]
+                && s.masters[o].cyc
+                && s.masters[o].lock
+                && owner != Some(o)
+            {
+                self.v(Rule::LockInterrupted, format!("slave {j}: master {o} holds LOCK_O in its cycle but the grant moved to {owner:?}"));
+            }
+            self.ic_lock[j] = owner.filter(|&o| s.masters[o].cyc && s.masters[o].lock && s.masters[o].stb);
+        }
+        // ARB-2: a termination reaches only a granted master
+        for i in 0..n {
+            let granted = s.grant.iter().any(|g| g >> i & 1 != 0);
+            if s.to_masters[i].term() && s.masters[i].cyc && !granted {
+                self.v(Rule::TermToNonOwner, format!("master {i} receives ACK/ERR/RTY without a grant"));
+            }
+        }
+    }
+
     /// One clock edge. `rst` is `RST_I` as sampled (HIGH = reset).
     pub fn sample(&mut self, rst: bool, m: &WbM, s: &WbS, x: &WbXf) {
         self.cycle += 1;
@@ -195,6 +268,9 @@ impl Checker {
         }
         self.in_reset = false;
         self.reset_samples = 0;
+        if m.lock && !m.cyc {
+            self.v(Rule::LockWithoutCyc, "LOCK_O asserted while CYC_O is negated");
+        }
         let pipelined = self.cfg.pipelined;
         let (cyc, stb) = (m.cyc, m.stb);
         let req = cyc && stb;

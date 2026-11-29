@@ -86,12 +86,14 @@ pub struct MasterCfg {
     /// restarts of one bus cycle on `RTY` before the Master gives up
     pub max_retry: u32,
     pub max_cycles: u64,
+    /// percent of BLOCK cycles that assert `LOCK_O` (RMW cycles always do when this is non-zero); 0 = `LOCK_O` is never driven
+    pub lock_pct: u32,
 }
 
 impl MasterCfg {
     pub fn new(cfg: WbCfg) -> Self {
         let burst = if cfg.cti { 25 } else { 0 };
-        MasterCfg { cfg, seed: 1, n_cycles: 200, adr_lo: 0, adr_hi: 0x400, write_pct: 50, block_pct: 15, rmw_pct: 10, burst_pct: burst, max_block: 5, stb_gap_pct: 20, idle_max: 2, max_out: 4, err: Vec::new(), max_retry: 50, max_cycles: 2_000_000 }
+        MasterCfg { cfg, seed: 1, n_cycles: 200, adr_lo: 0, adr_hi: 0x400, write_pct: 50, block_pct: 15, rmw_pct: 10, burst_pct: burst, max_block: 5, stb_gap_pct: 20, idle_max: 2, max_out: 4, err: Vec::new(), max_retry: 50, max_cycles: 2_000_000, lock_pct: 0 }
     }
 }
 
@@ -275,6 +277,10 @@ impl Master {
         self.completed = 0;
         self.outq.clear();
         self.sig.cyc = true;
+        if self.cfg.lock_pct > 0 {
+            let kind = self.cur.as_ref().map(|k| k.kind.clone());
+            self.sig.lock = kind == Some(Kind::Rmw) || (kind == Some(Kind::Block) && self.rng.pct(self.cfg.lock_pct));
+        }
         let cb = self.cfg.cfg.tgc_bits;
         self.sig.tgc = if cb == 0 { 0 } else { self.rng.next_u64() & (u64::MAX >> (64 - cb.min(64))) };
         self.idle = 0;
@@ -285,6 +291,7 @@ impl Master {
         self.cur = None;
         self.sig.cyc = false;
         self.sig.stb = false;
+        self.sig.lock = false;
         self.outq.clear();
         self.idle = self.rng.below(u64::from(self.cfg.idle_max) + 1) as u32;
     }

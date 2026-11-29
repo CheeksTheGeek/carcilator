@@ -14,7 +14,7 @@ lane_in = set(re.findall(r'\bi\("(\w+)"\)', SRC))
 lane_out = set(re.findall(r'\bo\("(\w+)"\)', SRC))
 common_in = {'reset_n'}
 common_out = {'chk_violations', 'chk_edges'}
-assert len(lane_in) == 14 and len(lane_out) == 10, (lane_in, lane_out)
+assert len(lane_in) == 15 and len(lane_out) == 10, (lane_in, lane_out)
 bad = 0
 for lanes in (1, 4, 8, 16):
     for width in (8, 16, 32):

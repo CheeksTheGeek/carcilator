@@ -3,7 +3,8 @@
 # (rtl/pipe_ref/pipe_mac.sv) and the testbench, with crates/pcie-pipe-carc as the foreign module.
 # Usage: tools/pipe/build.sh <out dir> <max rate 0|1> <pclk mode in|out> [extra carcilator args...]
 # Run:   <out dir>/obj/Vtb [+PIPE_MAC_FAULT=<n>] [+PIPE_PHY_FAULT=<name>] [+PIPE_SKP_ADJUST=<-1|1>]
-# Env: PIPE_WIDTH (PHY data path 8|16|32, default 8: at 16 / 32 bits rtl/pipe_ref/pipe_width_adapter.sv packs the 8-bit MAC's symbols into words),
+# Env: PIPE_LANES (1|4|8, default 1: the SystemVerilog MAC and the shell with that many lanes), PIPE_SKPINT (the MAC's SKP interval, default 1180),
+#      PIPE_WIDTH (PHY data path 8|16|32, default 8: at 16 / 32 bits rtl/pipe_ref/pipe_width_adapter.sv packs the 8-bit symbols of each lane into words),
 #      CARC (carcilator binary), CARC_SRC (the Carcilator source tree it was built from: its crates/carcilator-rt is the runtime the
 #      generated model links, and pcie-pipe-carc must name the same one), CPUS, PIPE_TARGET_ROOT, TMPDIR.
 set -eu
@@ -16,8 +17,8 @@ CPUS=${CPUS:-2-3}
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie-pipe-carc/Cargo.toml.in" > "$HERE/crates/pcie-pipe-carc/Cargo.toml"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-python3 -I "$HERE/tools/pipe/gen_shell.py" --lanes 1 --width "${PIPE_WIDTH:-8}" --pclk-mode "$MODE" --max-rate "$MAXR" "$OUT/pipe_phy.sv"
-DEFS="+define+MAXR=$MAXR +define+WIDTH=${PIPE_WIDTH:-8}"
+python3 -I "$HERE/tools/pipe/gen_shell.py" --lanes "${PIPE_LANES:-1}" --width "${PIPE_WIDTH:-8}" --pclk-mode "$MODE" --max-rate "$MAXR" "$OUT/pipe_phy.sv"
+DEFS="+define+MAXR=$MAXR +define+WIDTH=${PIPE_WIDTH:-8} +define+LANES=${PIPE_LANES:-1} +define+SKPINT=${PIPE_SKPINT:-1180}"
 [ "$MODE" = out ] && DEFS="$DEFS +define+PCLK_OUT"
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${PIPE_TARGET_ROOT:-/mnt/bulk/carc-target/pipe-e2e}/$(basename "$OUT")}

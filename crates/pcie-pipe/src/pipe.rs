@@ -44,6 +44,8 @@ pub struct MacSigs {
     pub m2p: u8,
     /// PCLK-as-PHY-input mode: the MAC's acknowledge of PclkChangeOk (Table 6-7).
     pub pclk_change_ack: bool,
+    /// AsyncPowerChangeAck (Table 6-7): the MAC's acknowledge of a power change between two states without PCLK.
+    pub async_power_change_ack: bool,
 }
 
 impl Default for MacSigs {
@@ -67,6 +69,7 @@ impl Default for MacSigs {
             tx_sync_header: 0,
             m2p: 0,
             pclk_change_ack: false,
+            async_power_change_ack: false,
         }
     }
 }

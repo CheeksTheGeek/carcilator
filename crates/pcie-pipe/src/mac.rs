@@ -14,6 +14,10 @@ use crate::pipe::*;
 use pcievhost::codec::{pci_crc, BITREV8};
 use std::collections::VecDeque;
 
+/// The lane-to-lane skew the MAC's de-skew stage accepts, in symbols of queue behind a waiting COM (the base specification's receiver
+/// skew is 20 ns at 2.5 GT/s and 8 ns at 5.0 GT/s, five and four symbols; the training sequences here are 16 symbols long, so a window
+/// of 13 or more could not tell a skewed COM from the next sequence's).
+const MAX_SKEW: usize = 12;
 const NOLINK: u8 = 0xff; // PAD in a link/lane number field
 const TS1: u8 = 0x4a;
 const TS2: u8 = 0x45;
@@ -49,6 +53,10 @@ pub struct MacFaults {
     pub compliance_in_p1: bool,
     /// A second power-change request while the first is pending (PWR-02).
     pub power_while_pending: bool,
+    /// Rate driven differently on this lane for a few cycles (LNK-01).
+    pub lane_rate: Option<usize>,
+    /// Width driven differently on this lane for a few cycles (LNK-01).
+    pub lane_width: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -64,11 +72,16 @@ pub struct MacCfg {
     pub mb_test: bool,
     /// Width encoding (0: 8 bit, 1: 16 bit, 2: 32 bit data path).
     pub width: u8,
+    /// Symbol times between SKP ordered sets (1180: the shortest interval of the base specification; a smaller value is a stress knob).
+    pub skp_interval: u32,
+    /// Enter loopback (TxDetectRx/Loopback with TxElecIdle low) for a while when the data link comes up, then leave it and resume
+    /// with a SKP ordered set; the memory test follows.
+    pub loopback_test: bool,
 }
 
 impl MacCfg {
     pub fn new(lanes: usize, max_rate: u8) -> Self {
-        MacCfg { lanes, pclk_mhz: 500, max_rate, faults: MacFaults::default(), mem_test: true, mb_test: true, width: 0 }
+        MacCfg { lanes, pclk_mhz: 500, max_rate, faults: MacFaults::default(), mem_test: true, mb_test: true, width: 0, skp_interval: 1180, loopback_test: false }
     }
 
     /// The same MAC on a 16-bit (`width` 1) or 32-bit (2) data path at `pclk_mhz`.
@@ -167,6 +180,29 @@ pub struct RefMac {
     rx_scr: Scr,
     rx: Vec<RxLane>,
     cols: VecDeque<Vec<(u8, bool)>>,
+    /// De-skew stage: the symbols each lane delivered, not yet formed into rows (section 10: the MAC de-skews on COM).
+    lq: Vec<VecDeque<(u8, bool)>>,
+    /// After the first SKP of a SKP ordered set a lane drops the SKPs that follow (one lane's elastic buffer may have added or
+    /// removed one): every lane's ordered set becomes COM, SKP.
+    drop_skp: Vec<bool>,
+    prev_sym: Vec<(u8, bool)>,
+    /// PCLK of the first received symbol of each lane (the line skew shows as the difference).
+    pub lane_first_rx: Vec<Option<u64>>,
+    /// Rows that had to wait for a lane (lane-to-lane skew absorbed by the de-skew stage), and rows formed.
+    pub deskew_waits: u64,
+    /// Symbols dropped to bring the lanes' COMs into one row.
+    pub deskew_drops: u64,
+    pub rows: u64,
+    /// Inverted training sequences seen per lane, and the RxPolarity writes (per lane message bus) the MAC made.
+    pol_seen: Vec<bool>,
+    pol_state: Vec<u8>,
+    pub pol_written: Vec<bool>,
+    lane_mb: Vec<crate::mbus::Sender>,
+    lane_dec: Vec<crate::mbus::Decoder>,
+    // loopback test
+    lb_state: u8,
+    lb_wait: u32,
+    pub lb_done: bool,
     /// The symbols of the word being built, per lane (`w()` rows), and the position of the next row inside its word.
     cur_rows: Vec<Vec<(u8, bool)>>,
     /// PCLK of the last TxDataValid pulse, and a request to re-anchor the strobe cadence after a rate change.
@@ -237,6 +273,21 @@ impl RefMac {
             rx_scr: Scr { lfsr: 0xffff },
             rx: vec![RxLane::default(); l],
             cols: VecDeque::new(),
+            lq: vec![VecDeque::new(); l],
+            drop_skp: vec![false; l],
+            prev_sym: vec![(0, false); l],
+            lane_first_rx: vec![None; l],
+            deskew_waits: 0,
+            deskew_drops: 0,
+            rows: 0,
+            pol_seen: vec![false; l],
+            pol_state: vec![0; l],
+            pol_written: vec![false; l],
+            lane_mb: vec![Default::default(); l],
+            lane_dec: vec![Default::default(); l],
+            lb_state: 0,
+            lb_wait: 0,
+            lb_done: false,
             cur_rows: vec![vec![(0, false); 4]; l],
             last_valid_cycle: 0,
             reanchor: false,
@@ -335,12 +386,19 @@ impl RefMac {
             self.mb_log.push(m);
         }
         let n = self.n();
-        if (n == 1 || p0.rx_data_valid) && p0.rx_valid {
-            // one column per symbol of the word, symbol 0 in the low byte (RxDataK bit i is byte i)
-            for i in 0..self.w() {
-                self.cols.push_back((0..lanes).map(|l| ((phy[l].rx_data >> (8 * i)) as u8, phy[l].rx_data_k >> i & 1 != 0)).collect());
+        for l in 0..lanes {
+            if (n == 1 || phy[l].rx_data_valid) && phy[l].rx_valid {
+                // one symbol per byte of the word, symbol 0 in the low byte (RxDataK bit i is byte i)
+                if self.lane_first_rx[l].is_none() {
+                    self.lane_first_rx[l] = Some(self.cycle);
+                }
+                for i in 0..self.w() {
+                    self.lq[l].push_back(((phy[l].rx_data >> (8 * i)) as u8, phy[l].rx_data_k >> i & 1 != 0));
+                }
             }
         }
+        self.deskew();
+        self.pol_step(phy);
         let strobe = self.cad % n == 0;
         self.cad = self.cad.wrapping_add(1);
         let ps_edge = p0.phy_status && !self.ps_prev;
@@ -388,6 +446,15 @@ impl RefMac {
         let mut out = Vec::with_capacity(lanes);
         for l in 0..lanes {
             let mut s = self.sigs;
+            if self.lane_mb[l].busy() {
+                s.m2p = self.lane_mb[l].next();
+            }
+            if f.lane_rate == Some(l) && self.st == St::PollActive && self.cycle % 97 < 2 {
+                s.rate = 1;
+            }
+            if f.lane_width == Some(l) && self.st == St::PollActive && self.cycle % 97 < 2 {
+                s.width = 1;
+            }
             s.tx_data = (0..self.w()).fold(0u32, |a, i| a | u32::from(self.cur_rows[l][i].0) << (8 * i));
             s.tx_data_k = (0..self.w()).fold(0u8, |a, i| a | u8::from(self.cur_rows[l][i].1) << i);
             out.push(s);
@@ -491,7 +558,102 @@ impl RefMac {
                 }
             }
             St::RecSpeed => self.ctl_speed(phy, ps_edge, strobe),
+            St::L0 if self.cfg.loopback_test => self.ctl_loopback(),
             _ => {}
+        }
+    }
+
+    /// Loopback (section 8.16): TxDetectRx/Loopback with TxElecIdle low makes the PHY send back what it receives; the MAC leaves it
+    /// again by deasserting TxDetectRx/Loopback, and resumes with a SKP ordered set (it resets the scrambler of the partner, which
+    /// descrambled its own looped stream meanwhile).
+    fn ctl_loopback(&mut self) {
+        match self.lb_state {
+            0 if self.dll_active && self.mem_state == 0 => {
+                self.sigs.tx_detect_rx = true;
+                self.lb_state = 1;
+                self.lb_wait = 0;
+                self.lg("loopback entered".into());
+            }
+            1 => {
+                self.lb_wait += 1;
+                if self.lb_wait > 400 {
+                    self.sigs.tx_detect_rx = false;
+                    self.skp_timer = self.cfg.skp_interval;
+                    self.lb_state = 2;
+                    self.lb_done = true;
+                    self.lg("loopback left".into());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// RxPolarity (section 8.17): a lane whose training sequences arrive inverted (D21.5 / D26.5 for D10.2 / D5.2) is fixed by a write
+    /// to that lane's message bus (register 3h bit 1) once the common message-bus exercise is over.
+    fn pol_step(&mut self, phy: &[PhySigs]) {
+        for l in 0..self.cfg.lanes {
+            if let Dec::Msg(Msg::WriteAck) = self.lane_dec[l].push(phy[l].p2m) {
+                if self.pol_state[l] == 1 {
+                    self.pol_state[l] = 2;
+                    self.pol_written[l] = true;
+                    self.lg(format!("RxPolarity written on lane {l}"));
+                }
+            }
+            let free = (self.mb_state >= 3 || !self.cfg.mb_test) && !self.mb.busy();
+            if self.pol_seen[l] && self.pol_state[l] == 0 && free && !self.lane_mb[l].busy() && matches!(self.st, St::PollActive | St::PollConfig) {
+                self.lane_mb[l].send(Msg::WriteC { addr: 0x3, data: 0x02 });
+                self.pol_state[l] = 1;
+            }
+        }
+    }
+
+    /// The de-skew stage: rows of one symbol per lane, formed when every lane has one; a row with COM on some lanes waits for COM on all
+    /// of them (lanes that are behind catch up), and the extra SKPs of a lane whose elastic buffer added one are dropped.
+    fn deskew(&mut self) {
+        let lanes = self.cfg.lanes;
+        loop {
+            for l in 0..lanes {
+                while self.drop_skp[l] {
+                    match self.lq[l].front() {
+                        Some(&(b, true)) if b == k::SKP => {
+                            self.lq[l].pop_front();
+                        }
+                        Some(_) => self.drop_skp[l] = false,
+                        None => break,
+                    }
+                }
+            }
+            if self.lq.iter().any(VecDeque::is_empty) {
+                // a lane without a symbol yet: the others wait (the skew of the line)
+                if self.lq.iter().any(|q| !q.is_empty()) {
+                    self.deskew_waits += 1;
+                }
+                return;
+            }
+            let ncom = self.lq.iter().filter(|q| q.front() == Some(&(k::COM, true))).count();
+            if ncom != 0 && ncom != lanes {
+                // COM on some lanes only: the lanes that have not reached theirs yet are behind; their symbols before it belong to no
+                // row (this is how the first alignment is found, and how a lane that lost the row structure finds it again)
+                // a lane whose COM has waited longer than the skew the MAC accepts holds a COM the others will never match
+                for q in self.lq.iter_mut() {
+                    if q.front() != Some(&(k::COM, true)) || q.len() > MAX_SKEW {
+                        q.pop_front();
+                        self.deskew_drops += 1;
+                    }
+                }
+                continue;
+            }
+            let mut row = Vec::with_capacity(lanes);
+            for l in 0..lanes {
+                let sym = self.lq[l].pop_front().unwrap();
+                if sym == (k::SKP, true) && self.prev_sym[l] == (k::COM, true) {
+                    self.drop_skp[l] = true;
+                }
+                self.prev_sym[l] = sym;
+                row.push(sym);
+            }
+            self.rows += 1;
+            self.cols.push_back(row);
         }
     }
 
@@ -555,6 +717,11 @@ impl RefMac {
                         *r = RxLane::default();
                     }
                     self.cols.clear();
+                    // whatever the lanes still held of the electrical idle ordered set (it ends at different times on skewed lanes) is
+                    // not part of the new stream
+                    self.lq.iter_mut().for_each(VecDeque::clear);
+                    self.drop_skp.iter_mut().for_each(|d| *d = false);
+                    self.prev_sym.iter_mut().for_each(|p| *p = (0, false));
                     self.speed_change = false;
                     self.goto(St::RecLock);
                 }
@@ -578,7 +745,8 @@ impl RefMac {
             St::CfgLwStart => t.id == TS1 && t.link == 0 && t.lane == NOLINK,
             St::CfgLwAccept => t.id == TS1 && t.link == 0 && t.lane == l as u8,
             St::CfgComplete => t.id == TS2 && t.link == 0 && t.lane == l as u8,
-            St::RecLock => t.id == TS1 && t.link == 0 && t.lane == l as u8,
+            // Recovery.RcvrLock leaves on eight consecutive TS1 or TS2 (a partner that was faster has already moved on to TS2)
+            St::RecLock => (t.id == TS1 || t.id == TS2) && t.link == 0 && t.lane == l as u8,
             St::RecCfg => t.id == TS2 && t.link == 0 && t.lane == l as u8,
             _ => false,
         }
@@ -606,7 +774,8 @@ impl RefMac {
                         rl.ts_left = 15;
                     } else {
                         rl.os = if kk && b == k::SKP { 1 } else if kk && b == k::IDL { 2 } else { 3 };
-                        rl.os_left = 2;
+                        // a SKP ordered set reaches here as COM, SKP (the de-skew stage dropped the other SKPs)
+                        rl.os_left = if rl.os == 1 { 0 } else { 2 };
                         if rl.os == 1 && l == 0 {
                             self.dll.skps += 1;
                         }
@@ -633,6 +802,9 @@ impl RefMac {
                         if id == TS1 || id == TS2 {
                             self.rx_ts[l] = Some(t);
                             self.ts_new[l] = true;
+                        } else if id == 0xb5 || id == 0xba {
+                            // TS1 / TS2 with every bit of the identifier inverted: the lane's polarity is swapped
+                            self.pol_seen[l] = true;
                         }
                     }
                     continue;
@@ -924,7 +1096,6 @@ impl RefMac {
     }
 
     fn transitions(&mut self) {
-        let t1_8 = self.all(&self.tcnt1, 8);
         let t2_8 = self.all(&self.tcnt2, 8);
         match self.st {
             St::PollActive => {
@@ -969,7 +1140,7 @@ impl RefMac {
                 if self.peer_speed && self.cfg.max_rate >= 1 && self.rate < 1 {
                     self.speed_change = true;
                 }
-                if t1_8 {
+                if self.any_ts() {
                     self.goto_keep_speed(St::RecCfg);
                 }
             }
@@ -1076,7 +1247,7 @@ impl RefMac {
             self.enq_pkt(v);
             return;
         }
-        if self.skp_timer >= 1180 {
+        if self.skp_timer >= self.cfg.skp_interval {
             self.skp_timer = 0;
             self.enq_skp();
             return;
@@ -1098,7 +1269,7 @@ impl RefMac {
             }
             return;
         }
-        if self.cfg.mem_test && self.rate >= self.cfg.max_rate.min(1) {
+        if self.cfg.mem_test && self.rate >= self.cfg.max_rate.min(1) && (!self.cfg.loopback_test || self.lb_state == 2) {
             self.mem_wait += 1;
             match self.mem_state {
                 0 if self.mem_wait > 40 => {

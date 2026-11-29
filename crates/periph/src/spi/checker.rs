@@ -22,12 +22,14 @@ rule_enum! {
         Tshsl => ("SPI-T4", "W25Q128JV 9.6 tSHSL1 (10 ns, reads) / tSHSL2 (50 ns, erase, program, write)", "chip select stays HIGH at least tSHSL between transfers"),
         Tdvch => ("SPI-T5", "W25Q128JV 9.6 tDVCH (1 ns)", "a controller-driven lane is stable at least tDVCH before the sample edge"),
         Tchdx => ("SPI-T6", "W25Q128JV 9.6 tCHDX (2 ns)", "a controller-driven lane does not change within tCHDX after the sample edge"),
-        Tclqv => ("SPI-T7", "W25Q128JV 9.6 tCLQV (6 ns)", "a target-driven lane changes only within tCLQV after the shift edge"),
+        Tclqv => ("SPI-T7", "W25Q128JV 9.6 tCLQV (6 ns)", "a target-driven lane changes only within tCLQV after the shift edge (after /HOLD returns HIGH, from that edge: defined here, revision F gives no /HOLD timing)"),
         Tshqz => ("SPI-T8", "W25Q128JV 9.6 tSHQZ (7 ns), 4.1", "the target releases its lanes within tSHQZ after chip select rises"),
         MinPeriod => ("SPI-T9", "W25Q128JV 9.6 FR (133 MHz)", "the SCLK period is at least 1 / FR"),
         Duty => ("SPI-T10", "W25Q128JV 9.6 tCLH, tCLL (45 % of the period)", "SCLK HIGH and LOW times are each at least 45 % of the period"),
         Tshch => ("SPI-T11", "W25Q128JV 9.6 tSHCH (3 ns), reading defined here", "an SCLK edge follows the chip-select rise by at least tSHCH (read as the setup of the deselect against the clock; a later edge while deselected is SPI-S3)"),
         Tclqx => ("SPI-T12", "W25Q128JV 9.6 tCLQX (1.5 ns)", "a target-driven lane does not change earlier than tCLQX after the shift edge (output hold); disabled with tCLQX = 0"),
+        Twhsl => ("SPI-T13", "W25Q128JV 9.6 tWHSL (20 ns), note 3; 9.9", "with SRP = 1 (`srp`), /WP (IO2, driven by the controller) is stable from at least tWHSL before chip select falls through a Write Status Register instruction (01h, 31h, 11h)"),
+        Tshwl => ("SPI-T14", "W25Q128JV 9.6 tSHWL (100 ns), note 3; 9.9", "with SRP = 1 (`srp`), /WP does not change within tSHWL after the chip-select rise that ended a Write Status Register instruction"),
         Contention => ("SPI-X1", "defined here (W25Q128JV 4.2)", "the controller and the target do not drive the same lane at the same time"),
     }
 }
@@ -55,6 +57,12 @@ pub struct CheckerCfg {
     /// Minimum duty in percent of the period (high and low each).
     pub duty_pct: u64,
     pub whole_bytes: bool,
+    /// tWHSL: /WP setup before chip select falls (0 disables SPI-T13).
+    pub twhsl: Ps,
+    /// tSHWL: /WP hold after chip select rises (0 disables SPI-T14).
+    pub tshwl: Ps,
+    /// SRP = 1 in the target: the datasheet's note 3 applies tWHSL / tSHWL only then, so a checker told `srp = false` does not assert SPI-T13 / T14.
+    pub srp: bool,
     /// Classify the opcode (first 8 bits on IO0, MSB first) to choose tSHSL1 or tSHSL2 (W25Q instruction set).
     pub flash_aware: bool,
 }
@@ -78,6 +86,9 @@ impl CheckerCfg {
             min_period: 7_519,
             duty_pct: 45,
             whole_bytes: false,
+            twhsl: 20 * NS,
+            tshwl: 100 * NS,
+            srp: false,
             flash_aware: true,
         }
     }
@@ -86,6 +97,11 @@ impl CheckerCfg {
 /// Opcodes of the W25Q instruction set that program, erase or write a register (tSHSL2 applies after them).
 fn is_write_class(op: u8) -> bool {
     matches!(op, 0x02 | 0x32 | 0x20 | 0x52 | 0xD8 | 0xC7 | 0x60 | 0x01 | 0x31 | 0x11 | 0x42 | 0x44)
+}
+
+/// Write Status Register (01h, 31h, 11h): the instructions tWHSL / tSHWL constrain.
+fn is_wrsr(op: u8) -> bool {
+    matches!(op, 0x01 | 0x31 | 0x11)
 }
 
 #[derive(Debug)]
@@ -107,6 +123,14 @@ pub struct Checker {
     op: u8,
     op_bits: u32,
     prev_write_class: bool,
+    /// the time a chip-select rise ended a Write Status Register instruction
+    wrsr_rise: Option<Ps>,
+    /// the last time /WP (IO2) changed while the controller drove it before and after
+    wp_change: Option<Ps>,
+    prev_c_oe: u8,
+    wp_checked: bool,
+    /// the instant /HOLD last returned HIGH (the held output bit reappears at once: no clock-to-output timing applies to that change)
+    hold_rel: Option<Ps>,
     shqz_reported: bool,
     contention: bool,
     init: bool,
@@ -133,6 +157,11 @@ impl Checker {
             op: 0,
             op_bits: 0,
             prev_write_class: false,
+            wrsr_rise: None,
+            wp_change: None,
+            prev_c_oe: 0,
+            wp_checked: false,
+            hold_rel: None,
             shqz_reported: false,
             contention: false,
             init: false,
@@ -176,6 +205,27 @@ impl Checker {
         if !p.cs_n && pins.cs_n {
             self.cs_rise_event(t, pins);
         }
+        // a /WP level change: the lane changes while the controller drives it, before and after (starting or stopping to drive is not a change)
+        if (pins.io ^ p.io) & 0b0100 != 0
+            && self.c_oe & 0b0100 != 0
+            && self.prev_c_oe & 0b0100 != 0
+            && (pins.cs_n || self.op_bits < 8 || is_wrsr(self.op))
+        {
+            self.wp_change = Some(t);
+            if pins.cs_n
+                && self.cfg.srp
+                && self.cfg.tshwl > 0
+                && let Some(r) = self.wrsr_rise
+                && t.saturating_sub(r) < self.cfg.tshwl
+            {
+                self.v(Rule::Tshwl, t, format!("/WP changed {} ps after a Write Status Register instruction ended < min {} ps", t - r, self.cfg.tshwl));
+            }
+        }
+        // /HOLD (IO3, driven by the controller) returning HIGH while selected: the held output bit reappears, timed from that edge
+        if pins.io & 8 != 0 && p.io & 8 == 0 && !pins.cs_n && c_oe & 8 != 0 {
+            self.last_shift = Some(t);
+            self.hold_rel = Some(t);
+        }
         if pins.io != p.io {
             for l in 0..4 {
                 if (pins.io ^ p.io) >> l & 1 != 0 {
@@ -203,6 +253,7 @@ impl Checker {
             }
         }
         self.prev = *pins;
+        self.prev_c_oe = c_oe;
     }
 
     fn cs_fall_event(&mut self, t: Ps) {
@@ -223,6 +274,7 @@ impl Checker {
         self.last_rise = None;
         self.last_fall = None;
         self.contention = false;
+        self.wp_checked = false;
     }
 
     fn cs_rise_event(&mut self, t: Ps, pins: &Pins) {
@@ -235,6 +287,7 @@ impl Checker {
             self.v(Rule::WholeBytes, t, format!("{} SCLK cycles in the transfer", self.clocks));
         }
         self.prev_write_class = is_write_class(self.op);
+        self.wrsr_rise = (self.op_bits == 8 && is_wrsr(self.op)).then_some(t);
         self.cs_rise = Some(t);
         self.shqz_reported = false;
     }
@@ -297,13 +350,24 @@ impl Checker {
         if self.op_bits < 8 {
             self.op = (self.op << 1) | (pins.io & 1);
             self.op_bits += 1;
+            if self.op_bits == 8 && is_wrsr(self.op) && self.cfg.srp && self.cfg.twhsl > 0 && !self.wp_checked {
+                // the instruction is known now: /WP must have been stable since tWHSL before chip select fell
+                self.wp_checked = true;
+                if let (Some(ch), Some(fall)) = (self.wp_change, self.cs_fall)
+                    && ch + self.cfg.twhsl > fall
+                {
+                    self.v(Rule::Twhsl, t, format!("/WP changed {} ps before chip select fell (or after it) < min {} ps", fall.saturating_sub(ch), self.cfg.twhsl));
+                }
+            }
         }
         self.last_sample = Some(t);
     }
 
     fn lane_event(&mut self, t: Ps, l: u32, pins: &Pins) {
         let cfg = self.cfg;
+        let resumed = self.hold_rel == Some(t);
         if !pins.cs_n
+            && !resumed
             && self.t_oe >> l & 1 != 0
             && let Some(s) = self.last_shift
             && t.saturating_sub(s) > cfg.tclqv
@@ -311,6 +375,7 @@ impl Checker {
             self.v(Rule::Tclqv, t, format!("lane {l} changed {} ps after the shift edge > max {} ps", t - s, cfg.tclqv));
         }
         if !pins.cs_n
+            && !resumed
             && cfg.tclqx > 0
             && self.t_oe >> l & 1 != 0
             && let Some(s) = self.last_shift

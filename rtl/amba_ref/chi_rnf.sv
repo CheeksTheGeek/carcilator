@@ -17,8 +17,15 @@
 //   rep_kind 0 store (golden line updated for rep_mask), 1 request completion (rep_opc, rep_resp), 2 snoop (rep_opc = snoop opcode, rep_txn, rep_dat, rep_dngsd)
 //   rep_from / rep_to: 0 I, 1 UC, 2 UD, 3 SC, 4 SD, 5 UCE; rep_data: the 512-bit line after the event.
 // Memory line l starts with the 64-bit words 0x10000000 + 8 l + w. done: N_OPS operations finished.
+// Forwarding snoops (SnpSharedFwd 0x11, SnpUniqueFwd 0x17; the other Fwd opcodes act as their non-forwarding twins): a snoop of a held line is answered by
+// Direct Cache Transfer in 85 % of the cases: CompData (two beats) straight to the Requester (FwdNID / FwdTxnID, HomeNID = the Home, DBID = the snoop's TxnID,
+// Resp = the state passed), then SnpRespFwded (RSP, FwdState = that state) or SnpRespDataFwded (DAT, when the dirty data or RetToSrc asks for a copy at the Home),
+// the rows of E.b Tables 4-29, 4-31, 4-53, 4-54. SnpDVMOp (two parts with one TxnID) is answered with one SnpResp (Resp I) after the second part (E.b 8.1.3).
+// rep_kind 3 reports a completed DVM snoop; a forwarded snoop reports rep_resp bit 3 (data forwarded) and bit 4 (dirty ownership went to the Requester)
+// with rep_fnid / rep_ftxn.
 // FAULT (or +RNF_FAULT=n), once after 20 operations: 1 a ReadShared answered SC is installed UC (ST-3); 2 a snoop that needs the dirty data is answered
-// without it (SNP-3); 3 the second beat of a CopyBackWrData carries DataID 1 (RSP-14); 4 a CompAck is sent twice (RSP-1).
+// without it (SNP-3); 3 the second beat of a CopyBackWrData carries DataID 1 (RSP-14); 4 a CompAck is sent twice (RSP-1); 5 a forwarded CompData carries a wrong HomeNID (DCT-2); 6 the FwdState of the response to a forwarding snoop disagrees
+// with the Resp of its CompData (DCT-3); 7 every SnpDVMOp is answered after its first part (DVM-3).
 module chi_rnf #(
   parameter int ID = 1,
   parameter int HN_ID = 10,
@@ -72,12 +79,14 @@ module chi_rnf #(
   output logic [2:0]   rep_from,
   output logic [2:0]   rep_to,
   output logic [6:0]   rep_opc,
-  output logic [2:0]   rep_resp,
+  output logic [4:0]   rep_resp,
   output logic         rep_dat,
   output logic         rep_dngsd,
   output logic [11:0]  rep_txn,
   output logic [7:0]   rep_mask,
-  output logic [511:0] rep_data
+  output logic [511:0] rep_data,
+  output logic [6:0]   rep_fnid,
+  output logic [11:0]  rep_ftxn
 );
   localparam int CAP = 4;
   // cache states
@@ -127,6 +136,8 @@ module chi_rnf #(
   logic [47:0] sq_addr [0:3];
   logic        sq_dn   [0:3];
   logic        sq_rts  [0:3];
+  logic [6:0]  sq_fnid [0:3];
+  logic [11:0] sq_ftxn [0:3];
   logic [1:0]  sq_head, sq_tail;
   logic [2:0]  sq_cnt;
 
@@ -139,6 +150,24 @@ module chi_rnf #(
   logic [31:0] db_be;
   logic        db_bad_id;
   logic [63:0] db_buf [0:7];
+  logic [6:0]  db_tgt, db_home;
+  logic [3:0]  db_fst;
+  // a second burst queued behind the first (SnpRespDataFwded behind the forwarded CompData), and the RSP flit of a forwarding snoop that sends no data to the Home
+  logic        db2_act;
+  logic [3:0]  db2_opc;
+  logic [2:0]  db2_resp;
+  logic [11:0] db2_txn;
+  logic [6:0]  db2_tgt, db2_home;
+  logic [3:0]  db2_fst;
+  logic [63:0] db2_buf [0:7];
+  logic        pr_v;
+  logic [11:0] pr_txn;
+  logic [2:0]  pr_resp, pr_fst;
+  // SnpDVMOp parts seen: per TxnID the parts (bit 0 / 1) and whether the response already went out (fault 7)
+  logic        dv_v [0:7];
+  logic [11:0] dv_t [0:7];
+  logic [1:0]  dv_m [0:7];
+  logic        dv_e [0:7];
 
   function automatic logic [31:0] step(input logic [31:0] x);
     logic [31:0] y;
@@ -159,7 +188,7 @@ module chi_rnf #(
     if ($value$plusargs("RNF_FAULT=%d", fault_arg)) ;
   end
 
-  assign done = (n_done >= N_OPS) && (state == S_IDLE) && !db_act;
+  assign done = (n_done >= N_OPS) && (state == S_IDLE) && !db_act && !db2_act && !pr_v;
   assign err = 1'b0;
   assign ops = n_done;
   assign txsactive = 1'b1;
@@ -176,10 +205,29 @@ module chi_rnf #(
     return {1'b0, 2'b0, 4'b0, 12'b0, 3'b0, 3'b0, resp, 2'b0, opc, txn, 7'(ID), 7'(HN_ID), 4'b0};
   endfunction
 
+  // SnpRespFwded (opcode 9): the FwdState field
+  function automatic logic [64:0] rsp_flit_f(input logic [4:0] opc, input logic [11:0] txn, input logic [2:0] resp, input logic [2:0] fst);
+    return {1'b0, 2'b0, 4'b0, 12'b0, 3'b0, fst, resp, 2'b0, opc, txn, 7'(ID), 7'(HN_ID), 4'b0};
+  endfunction
+
   // the DAT flit (Table 13-9): CopyBackWrData (2), SnpRespData (1)
+  // (the DAT flit also carries CompData to the Requester of a forwarding snoop, opcode 4, and SnpRespDataFwded, opcode 6)
   function automatic logic [369:0] dat_flit(input logic [3:0] opc, input logic [11:0] txn, input logic [2:0] resp, input logic [1:0] dataid,
-                                            input logic [31:0] be, input logic [255:0] data);
-    return {data, be, 1'b0, 2'b0, 8'b0, 2'b0, dataid, 2'b0, 12'b0, 3'b0, 4'b0, resp, 2'b0, opc, 7'b0, txn, 7'(ID), 7'(HN_ID), 4'b0};
+                                            input logic [31:0] be, input logic [255:0] data, input logic [6:0] tgt, input logic [6:0] home,
+                                            input logic [3:0] fst, input logic [11:0] dbid);
+    return {data, be, 1'b0, 2'b0, 8'b0, 2'b0, dataid, 2'b0, dbid, 3'b0, fst, resp, 2'b0, opc, home, txn, 7'(ID), tgt, 4'b0};
+  endfunction
+
+  // the cache-state-preserving twin of a snoop opcode (a Forwarding snoop changes the state like its non-forwarding twin, E.b 4.8.3)
+  function automatic logic [4:0] snp_base(input logic [4:0] o);
+    case (o)
+      5'h11: return 5'h01;
+      5'h12: return 5'h02;
+      5'h13: return 5'h03;
+      5'h14: return 5'h04;
+      5'h17: return 5'h07;
+      default: return o;
+    endcase
   endfunction
 
   function automatic logic [2:0] sbits(input logic [2:0] s);
@@ -251,9 +299,13 @@ module chi_rnf #(
       comp <= 1'b0; dbid_v <= 1'b0; retry_v <= 1'b0; beats_got <= 2'b0;
       sq_head <= 2'd0; sq_tail <= 2'd0; sq_cnt <= 3'd0;
       db_act <= 1'b0; db_n <= 1'b0; db_opc <= 4'd0; db_resp <= 3'd0; db_txn <= 12'd0; db_dbid <= 12'd0; db_be <= 32'd0; db_bad_id <= 1'b0;
+      db_tgt <= 7'(HN_ID); db_home <= 7'd0; db_fst <= 4'd0; db2_act <= 1'b0; db2_opc <= 4'd0; db2_resp <= 3'd0; db2_txn <= 12'd0; db2_tgt <= 7'd0; db2_home <= 7'd0; db2_fst <= 4'd0;
+      pr_v <= 1'b0; pr_txn <= 12'd0; pr_resp <= 3'd0; pr_fst <= 3'd0;
+      for (int k = 0; k < 8; k++) begin dv_v[k] <= 1'b0; dv_t[k] <= 12'd0; dv_m[k] <= 2'd0; dv_e[k] <= 1'b0; end
+      rep_fnid <= 7'd0; rep_ftxn <= 12'd0;
       r_op <= 7'd0; r_line <= 8'd0; r_txn <= 12'd0; r_store <= 1'b0; r_exp_ack <= 1'b0; r_allow_retry <= 1'b1; r_pcrd <= 4'd0; rresp <= 3'd0; dbid <= 12'd0;
       retry_p <= 4'd0;
-      rep_v <= 1'b0; rep_kind <= 2'd0; rep_line <= 8'd0; rep_from <= 3'd0; rep_to <= 3'd0; rep_opc <= 7'd0; rep_resp <= 3'd0;
+      rep_v <= 1'b0; rep_kind <= 2'd0; rep_line <= 8'd0; rep_from <= 3'd0; rep_to <= 3'd0; rep_opc <= 7'd0; rep_resp <= 5'd0;
       rep_dat <= 1'b0; rep_dngsd <= 1'b0; rep_txn <= 12'd0; rep_mask <= 8'd0; rep_data <= '0;
       for (int i = 0; i < 16; i++) grants[i] <= 4'd0;
       for (int l = 0; l < N_LINES; l++) cst[l] <= ST_I;
@@ -273,6 +325,11 @@ module chi_rnf #(
       logic [2:0]  cnt;
       logic [63:0] nl [0:7];
       logic        bad_fault, busy, do_snoop;
+      logic [4:0]  bopc;
+      logic        isdvm, fwd_t, wd_home, pd_home, pd_req, dvm_resp, dvm_early;
+      logic [2:0]  fstate, fresp, fs_out;
+      logic [1:0]  dmask;
+      int          dvi, dfree;
       cyc <= cyc + 32'd1;
       n_req = cr_req + 5'(txreqlcrdv);
       n_rsp = cr_rsp + 5'(txrsplcrdv);
@@ -337,6 +394,8 @@ module chi_rnf #(
         sq_addr[sq_tail] <= {rxsnpflit[91:47], 3'b000};
         sq_dn[sq_tail]   <= rxsnpflit[93];
         sq_rts[sq_tail]  <= rxsnpflit[94];
+        sq_fnid[sq_tail] <= rxsnpflit[29:23];
+        sq_ftxn[sq_tail] <= rxsnpflit[41:30];
         sq_tail <= sq_tail + 2'd1;
         cnt = cnt + 3'd1;
       end
@@ -347,32 +406,73 @@ module chi_rnf #(
         did = db_n ? 2'd2 : 2'd0;
         if (db_bad_id && db_n) did = 2'd1;
         txdat_i <= dat_flit(db_opc, db_txn, db_resp, did, db_be,
-                            {db_buf[(did[1]) * 4 + 3], db_buf[(did[1]) * 4 + 2], db_buf[(did[1]) * 4 + 1], db_buf[(did[1]) * 4 + 0]});
+                            {db_buf[(did[1]) * 4 + 3], db_buf[(did[1]) * 4 + 2], db_buf[(did[1]) * 4 + 1], db_buf[(did[1]) * 4 + 0]},
+                            db_tgt, db_home, db_fst, db_dbid);
         txdatv_i <= 1'b1; txdatflitpend <= 1'b1;
         send_dat = 1'b1;
-        if (db_n) db_act <= 1'b0;
+        if (db_n) begin
+          if (db2_act) begin
+            // the queued burst follows without a gap
+            db_opc <= db2_opc; db_resp <= db2_resp; db_txn <= db2_txn; db_dbid <= 12'd0; db_be <= 32'hFFFF_FFFF; db_bad_id <= 1'b0;
+            db_tgt <= db2_tgt; db_home <= db2_home; db_fst <= db2_fst;
+            for (int w = 0; w < 8; w++) db_buf[w] <= db2_buf[w];
+            db2_act <= 1'b0;
+          end else db_act <= 1'b0;
+        end
         db_n <= ~db_n;
       end
 
       // ---- snoop processing: one snoop per cycle, once the own request flit has left the pins; not in the cycles that complete a transaction
       busy = 1'b0; snoop_ok = 1'b0;
       ln = 8'd0; sopc = 5'd0; rnd = r[3];
+      isdvm = 1'b0; fwd_t = 1'b0; wd_home = 1'b0; pd_home = 1'b0; pd_req = 1'b0; dvm_resp = 1'b0; dvm_early = 1'b0;
+      fstate = 3'b000; fresp = 3'b000; fs_out = 3'b000; dmask = 2'b00; dvi = -1; dfree = -1; bopc = 5'd0;
       if (sq_cnt != 3'd0 && !txreqv_i && !txreqflitv && (state == S_IDLE || state == S_WAIT) && tx_run && rx_run) begin
         logic [47:0] a;
         a = sq_addr[hd];
-        ln = 8'((a - BASE) >> 6);
         sopc = sq_opc[hd];
+        isdvm = (sopc == 5'h0D);
+        bopc = snp_base(sopc);
+        ln = isdvm ? 8'd0 : 8'((a - BASE) >> 6);
         cur = cst[ln];
-        nxt = snp_to(sopc, cur, sq_dn[hd], r[4]);
+        nxt = snp_to(bopc, cur, sq_dn[hd], r[4]);
         dirty_c = is_dirty(cur);
-        pd = dirty_c && !is_dirty(nxt) && sopc != 5'h0A;
-        wdata = dirty_c && sopc != 5'h0A;
-        optional = !dirty_c && (cur == ST_UC || cur == ST_SC) && sopc != 5'h0A && sopc != 5'h09 && sopc != 5'h08 && ((r[5] % 100) < 60 || (cur == ST_SC && sq_rts[hd]));
+        pd = dirty_c && !is_dirty(nxt) && bopc != 5'h0A;
+        wdata = dirty_c && bopc != 5'h0A;
+        optional = !dirty_c && (cur == ST_UC || cur == ST_SC) && bopc != 5'h0A && bopc != 5'h09 && bopc != 5'h08 && ((r[5] % 100) < 60 || (cur == ST_SC && sq_rts[hd]));
         sdat = wdata || optional;
         sresp = sbits(nxt) | (pd ? 3'b100 : 3'b000);
         bad_fault = (fault_arg == 2) && !fault_done && n_done >= 20 && wdata;
         if (bad_fault) begin sdat = 1'b0; nxt = ST_I; sresp = 3'b000; end
-        snoop_ok = sdat ? (!db_act && cr_dat != 5'd0) : (cr_rsp != 5'd0 && state != S_ACK);
+        // Direct Cache Transfer: the rows of E.b Tables 4-53 / 4-54 (the same choices as wishbone-free chi_nodes.rs rn_snoop)
+        fwd_t = !isdvm && (sopc == 5'h11 || sopc == 5'h17) && (cur == ST_UC || cur == ST_SC || cur == ST_UD || cur == ST_SD) && ((r[6] % 100) < 85);
+        if (fwd_t) begin
+          if (sopc == 5'h17) begin
+            fstate = dirty_c ? 3'b110 : 3'b010; pd_home = 1'b0; pd_req = dirty_c; wd_home = 1'b0;
+          end else if (!dirty_c || nxt == ST_SD) begin
+            fstate = 3'b001; pd_home = 1'b0; pd_req = 1'b0; wd_home = sq_rts[hd];
+          end else if ((r[7] % 100) < 50) begin
+            fstate = 3'b001; pd_home = 1'b1; pd_req = 1'b0; wd_home = 1'b1;
+          end else begin
+            fstate = 3'b111; pd_home = 1'b0; pd_req = 1'b1; wd_home = sq_rts[hd];
+          end
+          fresp = sbits(nxt) | (pd_home ? 3'b100 : 3'b000);
+          fs_out = fstate;
+          if (fault_arg == 6 && !fault_done && n_done >= 20) fs_out = fstate ^ 3'b011;
+        end
+        // SnpDVMOp: one response after both parts
+        if (isdvm) begin
+          for (int k = 0; k < 8; k++) begin
+            if (dv_v[k] && dv_t[k] == sq_txn[hd]) dvi = k;
+            if (!dv_v[k] && dfree < 0) dfree = k;
+          end
+          dmask = ((dvi >= 0) ? dv_m[dvi] : 2'b00) | (a[3] ? 2'b10 : 2'b01);
+          dvm_early = (fault_arg == 7) && n_done >= 20 && dvi < 0 && dmask != 2'b11;   // every SnpDVMOp from then on: the second part usually has not arrived yet
+          dvm_resp = ((dmask == 2'b11) && !(dvi >= 0 && dv_e[dvi])) || dvm_early;
+        end
+        if (isdvm)      snoop_ok = dvm_resp ? (cr_rsp != 5'd0 && state != S_ACK && !pr_v) : 1'b1;
+        else if (fwd_t) snoop_ok = !db_act && !db2_act && !pr_v && cr_dat != 5'd0;
+        else            snoop_ok = sdat ? (!db_act && !db2_act && !pr_v && cr_dat != 5'd0) : (cr_rsp != 5'd0 && state != S_ACK && !pr_v);
       end
       // ---- the state machine
       case (state)
@@ -403,7 +503,7 @@ module chi_rnf #(
               if (st == ST_UC || st == ST_UD) begin
                 for (int w = 0; w < 8; w++) cdat[line * 8 + w] <= tok + 64'(w) + 64'd1;
                 cst[line] <= ST_UD;
-                rep_v <= 1'b1; rep_kind <= 2'd0; rep_line <= line; rep_from <= st; rep_to <= ST_UD; rep_opc <= 7'd0; rep_resp <= 3'd0; rep_dat <= 1'b0;
+                rep_v <= 1'b1; rep_kind <= 2'd0; rep_line <= line; rep_from <= st; rep_to <= ST_UD; rep_opc <= 7'd0; rep_resp <= 5'd0; rep_dat <= 1'b0;
                 rep_dngsd <= 1'b0; rep_txn <= 12'd0; rep_mask <= 8'hFF;
                 for (int w = 0; w < 8; w++) img[64*w +: 64] = tok + 64'(w) + 64'd1;
                 rep_data <= img;
@@ -420,7 +520,7 @@ module chi_rnf #(
                 // Evict: the node reports the line Invalid when it announces the eviction
                 r_op <= 7'h0D; n_issued <= n_issued + 32'd1; state <= S_REQ;
                 cst[line] <= ST_I;
-                rep_v <= 1'b1; rep_kind <= 2'd1; rep_line <= line; rep_from <= st; rep_to <= ST_I; rep_opc <= 7'h0D; rep_resp <= 3'd0; rep_dat <= 1'b0;
+                rep_v <= 1'b1; rep_kind <= 2'd1; rep_line <= line; rep_from <= st; rep_to <= ST_I; rep_opc <= 7'h0D; rep_resp <= 5'd0; rep_dat <= 1'b0;
                 rep_dngsd <= 1'b0; rep_txn <= 12'd0; rep_mask <= 8'd0;
                 for (int w = 0; w < 8; w++) img[64*w +: 64] = cdat[line * 8 + w];
                 rep_data <= img;
@@ -463,11 +563,12 @@ module chi_rnf #(
             endcase
             for (int w = 0; w < 8; w++) db_buf[w] <= (rs == 3'b000) ? 64'd0 : cdat[r_line * 8 + w];
             db_act <= 1'b1; db_n <= 1'b0; db_opc <= 4'd2; db_resp <= rs; db_txn <= dbid; db_be <= (rs == 3'b000) ? 32'd0 : 32'hFFFF_FFFF;
+            db_tgt <= 7'(HN_ID); db_home <= 7'd0; db_fst <= 4'd0; db_dbid <= 12'd0;
             db_bad_id <= (fault_arg == 3) && !fault_done && n_done >= 20;
             if (fault_arg == 3 && !fault_done && n_done >= 20) fault_done <= 1'b1;
             if (c2 != ST_I) begin
               cst[r_line] <= ST_I;
-              rep_v <= 1'b1; rep_kind <= 2'd1; rep_line <= r_line; rep_from <= c2; rep_to <= ST_I; rep_opc <= r_op; rep_resp <= rs; rep_dat <= 1'b0;
+              rep_v <= 1'b1; rep_kind <= 2'd1; rep_line <= r_line; rep_from <= c2; rep_to <= ST_I; rep_opc <= r_op; rep_resp <= 5'(rs); rep_dat <= 1'b0;
               rep_dngsd <= 1'b0; rep_txn <= 12'd0; rep_mask <= 8'd0;
               for (int w = 0; w < 8; w++) img[64*w +: 64] = cdat[r_line * 8 + w];
               rep_data <= img;
@@ -497,7 +598,7 @@ module chi_rnf #(
           end
           for (int w = 0; w < 8; w++) cdat[r_line * 8 + w] <= img[64*w +: 64];
           cst[r_line] <= e;
-          rep_v <= 1'b1; rep_kind <= 2'd1; rep_line <= r_line; rep_from <= cur; rep_to <= e; rep_opc <= r_op; rep_resp <= (r_op == 7'h0B) ? rresp : rresp; rep_dat <= 1'b0;
+          rep_v <= 1'b1; rep_kind <= 2'd1; rep_line <= r_line; rep_from <= cur; rep_to <= e; rep_opc <= r_op; rep_resp <= 5'(rresp); rep_dat <= 1'b0;
           rep_dngsd <= 1'b0; rep_txn <= 12'd0; rep_mask <= 8'd0;
           rep_data <= img;
           if (r_store) state <= S_C2;
@@ -510,7 +611,7 @@ module chi_rnf #(
           for (int w = 0; w < 8; w++) begin cdat[r_line * 8 + w] <= r_pay[w]; img[64*w +: 64] = r_pay[w]; end
           cst[r_line] <= ST_UD;
           tok <= tok + 64'd9;
-          rep_v <= 1'b1; rep_kind <= 2'd0; rep_line <= r_line; rep_from <= cur; rep_to <= ST_UD; rep_opc <= 7'd0; rep_resp <= 3'd0; rep_dat <= 1'b0;
+          rep_v <= 1'b1; rep_kind <= 2'd0; rep_line <= r_line; rep_from <= cur; rep_to <= ST_UD; rep_opc <= 7'd0; rep_resp <= 5'd0; rep_dat <= 1'b0;
           rep_dngsd <= 1'b0; rep_txn <= 12'd0; rep_mask <= 8'hFF;
           rep_data <= img;
           n_done <= n_done + 32'd1;
@@ -533,29 +634,73 @@ module chi_rnf #(
         // the report of this snoop; the response and the state change
         logic [2:0] cur2;
         cur2 = cst[ln];
-        cst[ln] <= nxt;
         sq_head <= sq_head + 2'd1;
         cnt = cnt - 3'd1;
         n_psnp = n_psnp + 5'd1;
-        if (sdat) begin
-          for (int w = 0; w < 8; w++) db_buf[w] <= cdat[ln * 8 + w];
-          db_act <= 1'b1; db_n <= 1'b0; db_opc <= 4'd1; db_resp <= sresp; db_txn <= sq_txn[hd]; db_be <= 32'hFFFF_FFFF; db_bad_id <= 1'b0;
+        if (isdvm) begin
+          // a part of a SnpDVMOp: remember it; after the second part (or the first, fault 7) one SnpResp with Resp I
+          if (dvm_resp) begin
+            txrsp_i <= rsp_flit(5'd1, sq_txn[hd], 3'b000);
+            txrspv_i <= 1'b1; txrspflitpend <= 1'b1;
+            send_rsp = 1'b1;
+            if (dvm_early) begin
+              dv_v[dfree] <= 1'b1; dv_t[dfree] <= sq_txn[hd]; dv_m[dfree] <= dmask; dv_e[dfree] <= 1'b1;
+            end else if (dvi >= 0) begin
+              dv_v[dvi] <= 1'b0; dv_e[dvi] <= 1'b0;
+            end
+            rep_v <= 1'b1; rep_kind <= 2'd3; rep_line <= 8'd0; rep_from <= 3'd0; rep_to <= 3'd0; rep_opc <= 7'(sopc); rep_resp <= 5'd0; rep_dat <= 1'b0;
+            rep_dngsd <= 1'b0; rep_txn <= sq_txn[hd]; rep_mask <= 8'd0; rep_data <= '0; rep_fnid <= 7'd0; rep_ftxn <= 12'd0;
+          end else if (dvi >= 0) begin
+            // the second part of an answered-early snoop: dropped
+            dv_v[dvi] <= 1'b0; dv_e[dvi] <= 1'b0;
+          end else begin
+            dv_v[dfree] <= 1'b1; dv_t[dfree] <= sq_txn[hd]; dv_m[dfree] <= dmask; dv_e[dfree] <= 1'b0;
+          end
         end else begin
-          txrsp_i <= rsp_flit(5'd1, sq_txn[hd], sresp);
-          txrspv_i <= 1'b1; txrspflitpend <= 1'b1;
-          send_rsp = 1'b1;
+          cst[ln] <= nxt;
+          if (fwd_t) begin
+            // CompData to the Requester (two beats), then the response to the Home
+            for (int w = 0; w < 8; w++) db_buf[w] <= cdat[ln * 8 + w];
+            db_act <= 1'b1; db_n <= 1'b0; db_opc <= 4'd4; db_resp <= fstate; db_txn <= sq_ftxn[hd]; db_dbid <= sq_txn[hd]; db_be <= 32'hFFFF_FFFF; db_bad_id <= 1'b0;
+            db_tgt <= sq_fnid[hd]; db_home <= 7'(HN_ID); db_fst <= 4'd0;
+            if (fault_arg == 5 && !fault_done && n_done >= 20) begin db_home <= 7'(HN_ID + 1); fault_done <= 1'b1; end
+            if (fault_arg == 6 && !fault_done && n_done >= 20) fault_done <= 1'b1;
+            if (wd_home) begin
+              for (int w = 0; w < 8; w++) db2_buf[w] <= cdat[ln * 8 + w];
+              db2_act <= 1'b1; db2_opc <= 4'd6; db2_resp <= fresp; db2_txn <= sq_txn[hd]; db2_tgt <= 7'(HN_ID); db2_home <= 7'd0; db2_fst <= {1'b0, fs_out};
+            end else begin
+              pr_v <= 1'b1; pr_txn <= sq_txn[hd]; pr_resp <= fresp; pr_fst <= fs_out;
+            end
+          end else if (sdat) begin
+            for (int w = 0; w < 8; w++) db_buf[w] <= cdat[ln * 8 + w];
+            db_act <= 1'b1; db_n <= 1'b0; db_opc <= 4'd1; db_resp <= sresp; db_txn <= sq_txn[hd]; db_be <= 32'hFFFF_FFFF; db_bad_id <= 1'b0;
+            db_tgt <= 7'(HN_ID); db_home <= 7'd0; db_fst <= 4'd0; db_dbid <= 12'd0;
+          end else begin
+            txrsp_i <= rsp_flit(5'd1, sq_txn[hd], sresp);
+            txrspv_i <= 1'b1; txrspflitpend <= 1'b1;
+            send_rsp = 1'b1;
+          end
+          if (bad_fault) fault_done <= 1'b1;
+          rep_v <= 1'b1; rep_kind <= 2'd2; rep_line <= ln; rep_from <= cur2; rep_to <= nxt; rep_opc <= 7'(sopc);
+          rep_resp <= fwd_t ? {pd_req, 1'b1, fresp} : {2'b00, sresp};
+          rep_dat <= fwd_t ? wd_home : sdat;
+          rep_dngsd <= sq_dn[hd]; rep_txn <= sq_txn[hd]; rep_mask <= 8'd0; rep_fnid <= sq_fnid[hd]; rep_ftxn <= sq_ftxn[hd];
+          for (int w = 0; w < 8; w++) img[64*w +: 64] = cdat[ln * 8 + w];
+          rep_data <= img;
         end
-        if (bad_fault) fault_done <= 1'b1;
-        rep_v <= 1'b1; rep_kind <= 2'd2; rep_line <= ln; rep_from <= cur2; rep_to <= nxt; rep_opc <= 7'(sopc); rep_resp <= sresp; rep_dat <= sdat;
-        rep_dngsd <= sq_dn[hd]; rep_txn <= sq_txn[hd]; rep_mask <= 8'd0;
-        for (int w = 0; w < 8; w++) img[64*w +: 64] = cdat[ln * 8 + w];
-        rep_data <= img;
+      end
+      // the SnpRespFwded of a forwarding snoop that sent no data to the Home goes out after its CompData left
+      if (pr_v && !db_act && !db2_act && cr_rsp != 5'd0 && !send_rsp && state != S_ACK) begin
+        txrsp_i <= rsp_flit_f(5'h9, pr_txn, pr_resp, pr_fst);
+        txrspv_i <= 1'b1; txrspflitpend <= 1'b1;
+        send_rsp = 1'b1;
+        pr_v <= 1'b0;
       end
       sq_cnt <= cnt;
 
       // ---- shutdown: once the whole system is done and the Home has closed its direction (no snoop can come any more), return every credit with
       // link flits, then drop the request
-      if (n_done >= N_OPS && state == S_IDLE && !db_act && tx_run && rx_seen && !rx_run && !rxlinkactivereq && !deact) deact <= 1'b1;
+      if (n_done >= N_OPS && state == S_IDLE && !db_act && !db2_act && !pr_v && tx_run && rx_seen && !rx_run && !rxlinkactivereq && !deact) deact <= 1'b1;
       if (deact) begin
         if (n_req != 5'd0 && !send_req && !txreqv_i) begin txreq_i <= '0; txreqv_i <= 1'b1; txreqflitpend <= 1'b1; send_req = 1'b1; end
         if (n_rsp != 5'd0 && !send_rsp && !txrspv_i) begin txrsp_i <= '0; txrspv_i <= 1'b1; txrspflitpend <= 1'b1; send_rsp = 1'b1; end

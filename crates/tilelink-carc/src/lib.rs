@@ -625,7 +625,8 @@ fn link_set(init: &Init<'_>, prefix: &str, n: usize) -> Vec<LinkPins> {
 
 /// The crossbar: inner links `_i<k>` (it is the slave there), outer links `_o<k>` (it is the master there). Fault (`FAULT` or `+TL_XFAULT=n`, armed
 /// after `WARM` cycles): 1 requests to the next slave (N-1), 2 no master prefix in the outer source (N-2), 3 forwarded address altered (N-3), 4 responses to
-/// the next master (N-4), 5 no slave prefix in the inner sink of a Grant (N-5), 6 probes to the next master (N-6).
+/// the next master (N-4), 5 no slave prefix in the inner sink of a Grant (N-5), 6 probes to the next master (N-6), 7 a request to an unmapped address
+/// forwarded to outer link 0 instead of answered denied (N-7), 8 the decode-error response is not denied (N-7).
 pub struct TlXbar {
     ins: Vec<LinkPins>,
     outs: Vec<LinkPins>,
@@ -649,6 +650,8 @@ impl Foreign for TlXbar {
             4 => Some(XbarFault::RespWrongMaster),
             5 => Some(XbarFault::SinkNoPrefix),
             6 => Some(XbarFault::ProbeWrongMaster),
+            7 => Some(XbarFault::DecodeRouted),
+            8 => Some(XbarFault::DecodeNotDenied),
             _ => None,
         };
         TlXbar { ins: link_set(init, "i", c.n_in), outs: link_set(init, "o", c.n_out), x: Xbar::new(c), rst: port_in(init, "reset"), cycle: 0, warm: param(init, "WARM", 600) as u64, fault }
@@ -724,7 +727,7 @@ impl Foreign for TlXbarMon {
         {
             self.flushed = true;
             if self.mon.violations.is_empty() {
-                io.print(&format!("TL-NET {}: CLEAN matched(A,B,C,D,E)={:?}\n", self.name, self.mon.stats.matched));
+                io.print(&format!("TL-NET {}: CLEAN matched(A,B,C,D,E)={:?} decode_errors={}\n", self.name, self.mon.stats.matched, self.mon.stats.decode));
             }
         }
         for v in &self.mon.violations[self.reported..] {

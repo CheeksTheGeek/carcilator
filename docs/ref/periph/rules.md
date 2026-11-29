@@ -46,12 +46,14 @@ SPI checker (`periph::spi::Rule`). SPI has no standard: every row is `defined he
 | SPI-T4 | Tshsl | W25Q128JV 9.6 tSHSL1 (10 ns, reads) / tSHSL2 (50 ns, erase, program, write) | chip select stays HIGH at least tSHSL between transfers |
 | SPI-T5 | Tdvch | W25Q128JV 9.6 tDVCH (1 ns) | a controller-driven lane is stable at least tDVCH before the sample edge |
 | SPI-T6 | Tchdx | W25Q128JV 9.6 tCHDX (2 ns) | a controller-driven lane does not change within tCHDX after the sample edge |
-| SPI-T7 | Tclqv | W25Q128JV 9.6 tCLQV (6 ns) | a target-driven lane changes only within tCLQV after the shift edge |
+| SPI-T7 | Tclqv | W25Q128JV 9.6 tCLQV (6 ns) | a target-driven lane changes only within tCLQV after the shift edge (after /HOLD returns HIGH, from that edge: defined here, revision F gives no /HOLD timing) |
 | SPI-T8 | Tshqz | W25Q128JV 9.6 tSHQZ (7 ns), 4.1 | the target releases its lanes within tSHQZ after chip select rises |
 | SPI-T9 | MinPeriod | W25Q128JV 9.6 FR (133 MHz) | the SCLK period is at least 1 / FR |
 | SPI-T10 | Duty | W25Q128JV 9.6 tCLH, tCLL (45 % of the period) | SCLK HIGH and LOW times are each at least 45 % of the period |
 | SPI-T11 | Tshch | W25Q128JV 9.6 tSHCH (3 ns), reading defined here | an SCLK edge follows the chip-select rise by at least tSHCH (read as the setup of the deselect against the clock; a later edge while deselected is SPI-S3) |
 | SPI-T12 | Tclqx | W25Q128JV 9.6 tCLQX (1.5 ns) | a target-driven lane does not change earlier than tCLQX after the shift edge (output hold); disabled with tCLQX = 0 |
+| SPI-T13 | Twhsl | W25Q128JV 9.6 tWHSL (20 ns), note 3; 9.9 | with SRP = 1 (`srp`), /WP (IO2, driven by the controller) is stable from at least tWHSL before chip select falls through a Write Status Register instruction (01h, 31h, 11h) |
+| SPI-T14 | Tshwl | W25Q128JV 9.6 tSHWL (100 ns), note 3; 9.9 | with SRP = 1 (`srp`), /WP does not change within tSHWL after the chip-select rise that ended a Write Status Register instruction |
 | SPI-X1 | Contention | defined here (W25Q128JV 4.2) | the controller and the target do not drive the same lane at the same time |
 
 ## UART

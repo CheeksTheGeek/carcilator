@@ -292,6 +292,9 @@ def gen_xbar(a, hdr):
     mst = dict(cp_in, SEED=1, N_OPS=a.n_ops, MAX_OUT=6, OP_SIZE=4 if level else a.data_bytes.bit_length() - 1, ATOMICS=int(not a.no_atomics), FAULT=0, NR=M)
     for k in range(M):
         mst[f'R{k}_LO'] = mst[f'R{k}_HI'] = 0
+    if a.unmapped:
+        mst[f'R{M}_LO'] = mst[f'R{M}_HI'] = 0
+        mst['DENY_LO'] = mst['DENY_HI'] = 0
     slv = dict(cp_out, SEED=1, A_READY_PCT=75, LAT_LO=1, LAT_HI=6, REORDER=1)
     xb = dict(cp_in, N_IN=N, N_OUT=M, SEED=7, WARM=600, FAULT=0, **xbar_map_params(ranges))
     nm = dict(cp_in, N_IN=N, N_OUT=M, **xbar_map_params(ranges))
@@ -326,6 +329,9 @@ def gen_xbar(a, hdr):
         for k in range(M):
             over[f'R{k}_LO'] = k * span + i * mspan
             over[f'R{k}_HI'] = k * span + (i + 1) * mspan
+        if a.unmapped:
+            # a window in the hole past the last slave (no crossbar window covers it): the crossbar answers it denied, the master expects that
+            over.update({'NR': M + 1, f'R{M}_LO': M * span + i * mspan, f'R{M}_HI': M * span + (i + 1) * mspan, 'DENY_LO': M * span, 'DENY_HI': (M + 1) * span})
         T.append(f'  wire m{i}_done, m{i}_fail;')
         T.append(f'  tl_mst{inst_params(a, f"mst{i}", over)} u_mst{i} (.clock(clock), .reset(reset),\n' + conn(pin(i), strip=f'_i{i}') + f',\n    .done(m{i}_done), .fail(m{i}_fail));')
         done_terms.append(f'm{i}_done')
@@ -450,6 +456,7 @@ def main():
     ap.add_argument('--fwd-pct', type=int, default=0, help='percent of uncached accesses to a Trunk-held block the hub forwards on channel B')
     ap.add_argument('--n-masters', type=int, default=3, help='xbar_*: masters')
     ap.add_argument('--n-slaves', type=int, default=3, help='xbar_*: slaves')
+    ap.add_argument('--unmapped', action='store_true', help='xbar_*: every master also accesses an address window no crossbar window covers (decode-error responses, rule N-7)')
     ap.add_argument('--n-hubs', type=int, default=2, help='coh_hier: coherent hubs (coherence domains)')
     ap.add_argument('--n-lines', type=int, default=4, help='coherent topologies: blocks (per hub for coh_hier)')
     ap.add_argument('--n-ops', type=int, default=300)

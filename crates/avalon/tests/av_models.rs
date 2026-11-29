@@ -317,16 +317,23 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
     }
 }
 
-#[test]
-fn axi_manager_through_axi2avm_into_an_avalon_agent() {
-    for (bytes, burst_bits, seed) in [(4usize, 5u32, 91u64), (8, 3, 92)] {
+fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
+    for &(bytes, burst_bits, seed) in cases {
         let mut c = bursting(bytes);
+        c.linewrap = linewrap;
         c.burst_bits = burst_bits;
         c.beginburst = true;
         c.constant_burst = seed % 2 == 0;
         let mut ac = AxiCfg::axi4(bytes);
         ac.id_bits = 4;
-        let mut mgr = Manager::new(axi_mgr_cfg(&ac, seed, 250));
+        let mut mc = axi_mgr_cfg(&ac, seed, 250);
+        if all_kinds {
+            mc.fixed = true;
+            mc.wrap = true;
+            mc.narrow = true;
+            mc.unaligned = true;
+        }
+        let mut mgr = Manager::new(mc);
         let mut br = AxiToAvm::new(c.clone(), seed);
         let mut ag = Agent::new(AgentCfg::new(c.clone()));
         let mut vck = Checker::new(c.clone());
@@ -352,7 +359,21 @@ fn axi_manager_through_axi2avm_into_an_avalon_agent() {
         assert!(mgr.errors.is_empty(), "{:?}", mgr.errors.iter().take(5).collect::<Vec<_>>());
         assert!(br.host.errors.is_empty(), "{:?}", br.host.errors.iter().take(5).collect::<Vec<_>>());
         assert!(br.writes > 20 && br.reads > 20);
+        if all_kinds {
+            assert!(mgr.stats.narrow > 10 && mgr.stats.unaligned > 10 && mgr.stats.bursts[0] > 5 && mgr.stats.bursts[2] > 5, "{:?}", mgr.stats);
+        }
     }
+}
+#[test]
+fn axi_manager_through_axi2avm_into_an_avalon_agent() {
+    axi2avm_run(&[(4, 5, 91), (8, 3, 92)], false, false);
+}
+
+/// FIXED / WRAP bursts, narrow and unaligned transfers through the bridge, on an interface with and without `linewrapBursts`.
+#[test]
+fn axi_manager_all_burst_kinds_through_axi2avm() {
+    axi2avm_run(&[(4, 5, 93), (8, 4, 94), (2, 5, 95)], true, false);
+    axi2avm_run(&[(4, 5, 96), (8, 4, 97), (2, 5, 98)], true, true);
 }
 
 /// Line-wrapped bursts (AV 3.5.5.3): the spec's example, a 64-byte line read at 0xC, returns 0xC, 0x10, .. 0x3C, 0x0, 0x4, 0x8.

@@ -48,17 +48,19 @@ struct X {
     high: Ps,
     cs_tail: Ps,
     n: u32,
+    /// the controller also drives /WP (IO2) during and between transfers
+    wp: bool,
 }
 
 impl X {
     fn new(cfg: CheckerCfg) -> X {
-        X { cs_lead: cfg.tslch, period: 20 * NS, high: 10 * NS, cs_tail: cfg.tchsh, n: 8 }
+        X { cs_lead: cfg.tslch, period: 20 * NS, high: 10 * NS, cs_tail: cfg.tchsh, n: 8, wp: false }
     }
 }
 
 /// Run a mode-0 transfer on `g`: lane 0 carries the bits of `op` (MSB first), changing at the falling (shift) edge.
 fn xfer(g: &mut G, x: &X, op: u8) {
-    g.coe = 0b0001;
+    g.coe = if x.wp { 0b0101 } else { 0b0001 };
     g.cs(0, false);
     let low = x.period - x.high;
     g.lane0(0, op & 0x80 != 0);
@@ -70,7 +72,7 @@ fn xfer(g: &mut G, x: &X, op: u8) {
         }
     }
     g.cs(x.cs_tail, true);
-    g.coe = 0;
+    g.coe = if x.wp { 0b0100 } else { 0 };
 }
 
 fn rules(g: &mut G) -> Vec<Rule> {
@@ -256,6 +258,33 @@ fn scen(rule: Rule, m: bool) -> Vec<Rule> {
             xfer(&mut g, &x, 0x03);
             rules(&mut g)
         }
+        Rule::Twhsl => {
+            // SRP = 1: /WP goes LOW (driven), then a Write Status Register instruction starts exactly tWHSL later (or 1 ps earlier)
+            cfg.srp = true;
+            let mut g = G::new(cfg);
+            g.coe = 0b0100;
+            g.pins.io = 0b0100;
+            g.at(0, |_| {});
+            g.at(500 * NS, |g| g.pins.io &= !0b0100);
+            let mut x = X::new(cfg);
+            x.wp = true;
+            g.at(if m { cfg.twhsl - 1 } else { cfg.twhsl }, |_| {});
+            xfer(&mut g, &x, 0x01);
+            rules(&mut g)
+        }
+        Rule::Tshwl => {
+            // SRP = 1: a Write Status Register instruction ends, /WP goes HIGH tSHWL (or 1 ps less) after chip select rose
+            cfg.srp = true;
+            let mut g = G::new(cfg);
+            g.coe = 0b0100;
+            g.pins.io = 0;
+            g.at(0, |_| {});
+            let mut x = X::new(cfg);
+            x.wp = true;
+            xfer(&mut g, &x, 0x01);
+            g.at(if m { cfg.tshwl - 1 } else { cfg.tshwl }, |g| g.pins.io |= 0b0100);
+            rules(&mut g)
+        }
         Rule::Contention => {
             let mut g = G::new(cfg);
             g.coe = 0b0011;
@@ -324,5 +353,30 @@ fn clean_waveforms_in_every_clock_mode() {
         // lane changes at the shift edge relative to the sample edge are >= 10 ns away in every mode
         let v: Vec<_> = g.ck.take_violations();
         assert!(v.is_empty(), "mode {mi}: {v:?}");
+    }
+}
+
+/// The two /WP rules apply to Write Status Register instructions with SRP = 1 only (W25Q128JV 9.6 note 3): the same /WP movements around a read or with
+/// `srp` off give nothing.
+#[test]
+fn wp_rules_are_for_write_status_register_with_srp_only() {
+    for (op, srp, expect) in [(0x01u8, true, true), (0x31, true, true), (0x11, true, true), (0x03, true, false), (0x02, true, false), (0x01, false, false)] {
+        let mut cfg = CheckerCfg::w25q(Mode::M0);
+        cfg.srp = srp;
+        let mut g = G::new(cfg);
+        g.coe = 0b0100;
+        g.pins.io = 0b0100;
+        g.at(0, |_| {});
+        g.at(500 * NS, |g| g.pins.io &= !0b0100);
+        let mut x = X::new(cfg);
+        x.wp = true;
+        g.at(NS, |_| {}); // 1 ns before the instruction: far less than tWHSL
+        xfer(&mut g, &x, op);
+        g.at(NS, |g| g.pins.io |= 0b0100); // and 1 ns after it: far less than tSHWL
+        let v = rules(&mut g);
+        assert_eq!(!v.is_empty(), expect, "op {op:#04x} srp {srp}: {v:?}");
+        if expect {
+            assert!(v.contains(&Rule::Twhsl) && v.contains(&Rule::Tshwl), "{v:?}");
+        }
     }
 }

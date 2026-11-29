@@ -21,10 +21,12 @@ SUMMARY="$OUT_ROOT/summary.txt"
 
 # the AXI manager must have used every burst kind and narrow / unaligned transfers; both monitors must have seen the traffic
 NEED_ALL='AMBA-MGR.*narrow=[1-9][0-9]* unaligned=[1-9][0-9]* bursts\[F/I/W\]=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*\]@@WB-MON.*CLEAN.*burst_beats=[1-9]@@AMBA-MON.*CLEAN'
-NEED_WB='WB-MST.*PASS.*burst_beats=[1-9][0-9]*@@WB-MON.*CLEAN@@AMBA-MON.*CLEAN'
+NEED_WB='WB-MST.*PASS.*wrap=[1-9][0-9]* burst_beats=[1-9][0-9]*@@WB-MON.*CLEAN@@AMBA-MON.*CLEAN'
 NEED_AV='AMBA-MGR.*PASS.*writes=[1-9][0-9]* reads=[1-9][0-9]*@@AV-MON.*CLEAN@@AMBA-MON.*CLEAN'
+NEED_AVALL='AMBA-MGR.*narrow=[1-9][0-9]* unaligned=[1-9][0-9]* bursts\[F/I/W\]=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*\]@@AV-MON.*CLEAN@@AMBA-MON.*CLEAN'
 NEED_AVH='AV-HOST.*PASS.*read_bursts=[1-9][0-9]*@@AV-MON.*CLEAN@@AMBA-MON.*CLEAN'
 NEED_TLA='AMBA-MGR.*PASS.*writes=[1-9][0-9]* reads=[1-9][0-9]*@@TL-MON.*CLEAN@@AMBA-MON.*CLEAN'
+NEED_TLALL='AMBA-MGR.*narrow=[1-9][0-9]* unaligned=[1-9][0-9]* bursts\[F/I/W\]=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*\]@@TL-MON.*CLEAN@@AMBA-MON.*CLEAN'
 NEED_TL='TL-MST.*PASS@@TL-MON.*CLEAN@@AMBA-MON.*CLEAN'
 
 # name ; PASS or FAIL:<extended regex of the defect's own signature> ; NEED patterns ; gen_shell.py options (or twin:<name>) ; plusargs
@@ -40,13 +42,15 @@ CONFIGS=(
   "wb2axi64;PASS;$NEED_WB;--topology wb2axi --data-bytes 8 --set mst.SEED=9;"
   "wb2axi_pipe;PASS;$NEED_WB;--topology wb2axi --pipelined --set mst.SEED=3;"
   "wb2axi_nocti;PASS;WB-MST.*PASS@@AMBA-MON.*CLEAN;--topology wb2axi --no-cti --set mst.SEED=5;"
-  "axi2av32;PASS;$NEED_AV;--topology axi2av;"
-  "axi2av64;PASS;$NEED_AV;--topology axi2av --data-bytes 8 --set mst.SEED=3;"
+  "axi2av32;PASS;$NEED_AVALL;--topology axi2av;"
+  "axi2av64;PASS;$NEED_AVALL;--topology axi2av --data-bytes 8 --set mst.SEED=3;"
+  "axi2av_lw32;PASS;$NEED_AVALL;--topology axi2av --linewrap --set mst.SEED=5;"
+  "axi2av_lw64;PASS;$NEED_AVALL;--topology axi2av --linewrap --data-bytes 8 --set mst.SEED=6;"
   "av2axi32;PASS;$NEED_AVH;--topology av2axi;"
   "av2axi64;PASS;$NEED_AVH;--topology av2axi --data-bytes 8 --set mst.SEED=3;"
   "axil2tl32;PASS;$NEED_TLA;--topology axil2tl;"
-  "axi2tl32;PASS;$NEED_TLA;--topology axi2tl;"
-  "axi2tl64;PASS;$NEED_TLA;--topology axi2tl --data-bytes 8 --set mst.SEED=3;"
+  "axi2tl32;PASS;$NEED_TLALL;--topology axi2tl;"
+  "axi2tl64;PASS;$NEED_TLALL;--topology axi2tl --data-bytes 8 --set mst.SEED=3;"
   "tl2axil32;PASS;$NEED_TL;--topology tl2axil;"
   "tl2axi32;PASS;$NEED_TL;--topology tl2axi;"
   "tl2axi64;PASS;$NEED_TL;--topology tl2axi --data-bytes 8 --set mst.SEED=3;"
@@ -56,8 +60,10 @@ CONFIGS=(
   "bug_axi2wb_rlast;FAIL:AMBA-MON.*VIOLATION AXI R-2;;twin:axi2wb32;+BR_FAULT=3"
   "bug_wb2axi_strobe;FAIL:WB-MST.*SCOREBOARD.*read adr;;twin:wb2axi32;+BR_FAULT=1"
   "bug_wb2axi_awlen;FAIL:AMBA-MON.*VIOLATION AXI W-1;;twin:wb2axi32;+BR_FAULT=2"
+  "bug_wb2axi_wrap;FAIL:WB-MST.*SCOREBOARD.*read adr;;twin:wb2axi32;+BR_FAULT=3"
   "bug_axi2av_be;FAIL:AMBA-MGR.*SCOREBOARD read id;;twin:axi2av32;+BR_FAULT=1"
   "bug_axi2av_rlast;FAIL:AMBA-MON.*VIOLATION AXI R-2;;twin:axi2av32;+BR_FAULT=2"
+  "bug_axi2av_rtl_nowrap;FAIL:AMBA-MGR.*SCOREBOARD read id;;--topology axi2av --linewrap --bug 6 --set mst.SEED=5;"
   "bug_av2axi_strobe;FAIL:AV-HOST.*SCOREBOARD;;twin:av2axi32;+BR_FAULT=1"
   "bug_av2axi_awlen;FAIL:AMBA-MON.*VIOLATION AXI W-1;;twin:av2axi32;+BR_FAULT=2"
   "bug_axi2tl_rlast;FAIL:AMBA-MON.*VIOLATION AXI R-2;;twin:axi2tl32;+BR_FAULT=1"

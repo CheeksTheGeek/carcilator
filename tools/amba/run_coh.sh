@@ -34,10 +34,13 @@ CHI_2="--topology chisys --n-cached 2 --n-lines 6 --store-lines 4 --n-ops 2500 -
 CHI_X="--topology chisys --n-cached 2 --n-lines 8 --store-lines 5 --n-ops 2500 --xdata"
 CHI_RNF="--topology chisys --n-cached 2 --n-rtl-rnf 1 --n-lines 8 --store-lines 5 --n-ops 2500"
 CHI_RNF2="--topology chisys --n-cached 1 --n-rtl-rnf 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set hn.SEED=5"
+CHI_RNF_FWD="--topology chisys --n-cached 2 --n-rtl-rnf 1 --n-lines 8 --store-lines 5 --n-ops 2500 --rtl-fwd"
 CHI_NEED='rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 CHI_NEED_EXCL="$CHI_NEED.*excl=[1-9][0-9]*/[1-9][0-9]*"
 CHI_NEED_ATM="$CHI_NEED.*atm=[1-9][0-9]*"
 CHI_NEED_DVM="$CHI_NEED.*dvm=[1-9][0-9]*"
+CHI_NEED_RDCT="$CHI_NEED.*rtl_dct=[1-9][0-9]*"
+CHI_NEED_RDVM="$CHI_NEED.*rtl_dvm=[1-9][0-9]*"
 
 # name ; PASS or FAIL:<extended regex of the defect's own signature that must be in the log> ; NEED regex of a PASS log ;
 #   gen_shell.py options (or twin:<name>, the binary of that clean run) ; plusargs of the run
@@ -111,6 +114,11 @@ CONFIGS=(
   "bug_chi_dvm_resp;FAIL:VIOLATION CHI DVM-3;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=24"
   "bug_chi_dvm_sync;FAIL:VIOLATION CHI DVM-4;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=25"
   "bug_chi_dvm_comp;FAIL:VIOLATION CHI DVM-5;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=26"
+  "chi_dct_rtl_fwd;PASS;$CHI_NEED_RDCT;$CHI_RNF_FWD;+CHI_DCT=60 +CHI_DMT=20"
+  "chi_dvm_rtl_fwd;PASS;$CHI_NEED_RDVM;twin:chi_dct_rtl_fwd;+CHI_DVM=30 +CHI_DCT=40"
+  "bug_chi_rnf_dct_homenid;FAIL:VIOLATION CHI DCT-2;;twin:chi_dct_rtl_fwd;+CHI_DCT=60 +RNF_FAULT=5"
+  "bug_chi_rnf_dct_resp;FAIL:VIOLATION CHI DCT-3;;twin:chi_dct_rtl_fwd;+CHI_DCT=60 +RNF_FAULT=6"
+  "bug_chi_rnf_dvm_early;FAIL:VIOLATION CHI DVM-3;;twin:chi_dct_rtl_fwd;+CHI_DVM=40 +RNF_FAULT=7"
 )
 
 rc=0

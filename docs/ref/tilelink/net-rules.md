@@ -21,6 +21,7 @@ slave `j` with sink `k` is `(j << b) | k` (`b` the sink width of the outer links
 | N-4 | ResponseRoute | TL 5.4 Table 5.4 | a response (D) delivered to master `i` with source `s` is one an outer link delivered with outer source `(i << w) \| s`, unchanged in opcode, param, size and denied |
 | N-5 | SinkRemap | TL 5.4 Table 5.4 | a Grant is delivered with the inner sink `(slave << b) \| sink`, and a GrantAck leaves on the outer link and with the outer sink that its inner sink names |
 | N-6 | ProbeRoute | TL 5.4 Table 5.4, 8.3.3 | a B request (Probe, or a forwarded access) delivered to master `i` with source `s` is one an outer link delivered with outer source `(i << w) \| s`, unchanged |
+| N-7 | DecodeError | TL 4.5, 6.2.5, 5.4 | a request (Get, Put, atomic, Intent) accepted on an inner link whose address no window covers is not forwarded: the crossbar answers it on that inner link with the response of its opcode (AccessAckData, AccessAck, HintAck) marked `denied` (and `corrupt` on every data beat, D-6) |
 
 ## Not checked
 
@@ -28,4 +29,4 @@ slave `j` with sink `k` is `(j << b) | k` (`b` the sink width of the outer links
 |----|-----------|--------|-----------------|
 | NC-15 | the data and mask beats of a forwarded message equal those of the original | TL 4.1 | the monitor pairs first beats; a corrupted payload is found by the data scoreboards |
 | NC-16 | the agent graph of the network is a DAG | TL 4.2.3 | a property of the topology: the topologies here are trees by construction |
-| NC-17 | requests whose address no window covers | TL 4.5 | the topologies generate only mapped addresses; the model sends an unmapped request to outer link 0 and counts it |
+| NC-17 | a TL-C Acquire whose address no window covers | TL 4.5, 8.3 | the decode error of N-7 covers the UL / UH requests; an unmapped Acquire would need a denied Grant and a GrantAck sink that the crossbar does not own, the model sends it to outer link 0 and counts it |

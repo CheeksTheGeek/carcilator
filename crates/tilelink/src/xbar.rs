@@ -7,6 +7,9 @@
 //!   collide on an outer link (TL 5.4). A response (D) and a probe request (B) carry the outer source back; the crossbar strips the prefix and
 //!   delivers to the master it names.
 //! * Sink identifiers: the inner sink of a Grant is `(slave << b) | sink` (`b` the outer sink width), so a GrantAck (E) finds its slave again.
+//! * A request whose address no window covers is not forwarded: the crossbar answers it itself on the inner link it came from, with a denied response
+//!   (AccessAck / HintAck denied, AccessAckData denied and corrupt on every beat; TL 4.5, 5.4), rule N-7. A TL-C Acquire to an unmapped address is still
+//!   routed to outer link 0 (the Grant / GrantAck exchange needs a sink the crossbar does not own).
 //! * Every channel has a FIFO per input port; every output port serves one message at a time (a burst is never interleaved, TL 4.1) and
 //!   arbitrates round-robin among the inputs that address it. Beats are held while not accepted. `ready` depends on registered state only.
 //!
@@ -43,6 +46,10 @@ pub enum XbarFault {
     SinkNoPrefix,
     /// Probes (and forwarded requests) on B go to the next master: rule N-6.
     ProbeWrongMaster,
+    /// A request to an unmapped address is forwarded to outer link 0 instead of answered with a denied response: rule N-7.
+    DecodeRouted,
+    /// The decode-error response is not marked denied: rule N-7.
+    DecodeNotDenied,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +65,8 @@ pub struct XbarCfg {
     /// beats a per-input FIFO holds before `ready` drops
     pub depth: usize,
     pub fault: Option<XbarFault>,
+    /// answer a request to an unmapped address with a denied response (else it goes to outer link 0, the behaviour of the first versions)
+    pub decode_error: bool,
 }
 
 fn clog2(n: usize) -> u32 {
@@ -66,7 +75,7 @@ fn clog2(n: usize) -> u32 {
 
 impl XbarCfg {
     pub fn new(inner: TlCfg, n_in: usize, n_out: usize, map: Vec<AddrRange>) -> Self {
-        XbarCfg { inner, n_in, n_out, map, seed: 7, valid_pct: 85, ready_pct: 85, depth: 10, fault: None }
+        XbarCfg { inner, n_in, n_out, map, seed: 7, valid_pct: 85, ready_pct: 85, depth: 10, fault: None, decode_error: true }
     }
     pub fn src_prefix_bits(&self) -> u32 {
         clog2(self.n_in)
@@ -123,8 +132,10 @@ struct OutCh {
 #[derive(Clone, Debug, Default)]
 pub struct XbarStats {
     pub routed: [u64; 5],
-    /// requests whose address no window covers (sent to outer link 0)
+    /// requests whose address no window covers and that were sent to outer link 0 (a TL-C Acquire, or every request without `decode_error`)
     pub unmapped: u64,
+    /// requests answered by the crossbar with a decode-error response
+    pub decode_errors: u64,
 }
 
 pub struct Xbar {
@@ -139,6 +150,8 @@ pub struct Xbar {
     qe: Vec<VecDeque<Qe>>,
     rx_a: Vec<Option<(usize, u32)>>,
     rx_c: Vec<Option<(usize, u32)>>,
+    /// beats left of the unmapped request being accepted on each inner link
+    rx_dec: Vec<Option<u32>>,
     // per outer port
     qd: Vec<VecDeque<Qe>>,
     qb: Vec<VecDeque<Qe>>,
@@ -151,6 +164,17 @@ pub struct Xbar {
     o_b: Vec<OutCh>,
     armed: bool,
     pub fault_done: bool,
+}
+
+/// The response of a crossbar to a request nobody serves: AccessAckData (every beat corrupt) for Get and the atomics, HintAck for Intent, AccessAck for
+/// Put, all denied (TL 4.5, 6.2.5).
+fn decode_response(c: &TlCfg, a: &Beat, denied: bool) -> Vec<Beat> {
+    let (opcode, n) = match a.opcode {
+        A_GET | A_ARITH | A_LOGIC => (D_ACCESS_ACK_DATA, c.beats(a.size, true)),
+        A_INTENT => (D_HINT_ACK, 1),
+        _ => (D_ACCESS_ACK, 1),
+    };
+    (0..n).map(|_| Beat { opcode, size: a.size, source: a.source, denied, corrupt: denied && opcode == D_ACCESS_ACK_DATA, data: vec![0; c.data_bytes], ..Default::default() }).collect()
 }
 
 fn dq(n: usize) -> Vec<VecDeque<Qe>> {
@@ -174,7 +198,9 @@ impl Xbar {
             qe: dq(ni),
             rx_a: vec![None; ni],
             rx_c: vec![None; ni],
-            qd: dq(no),
+            rx_dec: vec![None; ni],
+            // the extra queue (index `no`) holds the decode-error responses of the crossbar itself
+            qd: dq(no + 1),
             qb: dq(no),
             rx_d: vec![None; no],
             rx_b: vec![None; no],
@@ -259,21 +285,46 @@ impl Xbar {
         for i in 0..ni {
             let (m, o) = (&ms[i], &self.ins[i]);
             if m.a.valid && o.a_ready {
-                let cfg = &self.cfg;
-                let mut unm = 0;
-                Self::accept(&mut self.qa[i], &mut self.rx_a[i], &c, &m.a.beat, Chan::A, |b| {
-                    let d = cfg.route(b.address).unwrap_or_else(|| {
-                        unm += 1;
-                        0
-                    });
-                    if fault == Some(XbarFault::Misroute) {
-                        hit = true;
-                        (d + 1) % cfg.n_out
-                    } else {
-                        d
+                let cfg = self.cfg.clone();
+                let b = &m.a.beat;
+                let acquire = matches!(b.opcode, A_ACQUIRE_BLOCK | A_ACQUIRE_PERM);
+                let dec_on = cfg.decode_error && fault != Some(XbarFault::DecodeRouted);
+                if self.rx_dec[i].is_some() || (dec_on && !acquire && cfg.route(b.address).is_none()) {
+                    // an unmapped request: consumed here, answered by the crossbar itself once its last beat is in
+                    let first = self.rx_dec[i].is_none();
+                    let left = self.rx_dec[i].unwrap_or_else(|| c.beats(b.size, has_data(Chan::A, b.opcode))) - 1;
+                    self.rx_dec[i] = if left == 0 { None } else { Some(left) };
+                    if first {
+                        self.stats.decode_errors += 1;
                     }
-                });
-                self.stats.unmapped += unm;
+                    if left == 0 {
+                        let denied = fault != Some(XbarFault::DecodeNotDenied);
+                        hit |= !denied;
+                        let resp = decode_response(&c, b, denied);
+                        let n = resp.len();
+                        for (k, r) in resp.into_iter().enumerate() {
+                            self.qd[no].push_back(Qe { beat: r, dest: i, first: k == 0, last: k + 1 == n });
+                        }
+                    }
+                } else {
+                    let mut unm = 0;
+                    Self::accept(&mut self.qa[i], &mut self.rx_a[i], &c, b, Chan::A, |b| {
+                        let d = cfg.route(b.address).unwrap_or_else(|| {
+                            unm += 1;
+                            if fault == Some(XbarFault::DecodeRouted) {
+                                hit = true;
+                            }
+                            0
+                        });
+                        if fault == Some(XbarFault::Misroute) {
+                            hit = true;
+                            (d + 1) % cfg.n_out
+                        } else {
+                            d
+                        }
+                    });
+                    self.stats.unmapped += unm;
+                }
                 self.stats.routed[0] += 1;
             }
             if m.c.valid && o.c_ready {

@@ -21,6 +21,7 @@ pub enum NetRule {
     ResponseRoute,
     SinkRemap,
     ProbeRoute,
+    DecodeError,
 }
 
 const TABLE: &[(NetRule, &str, &str)] = &[
@@ -30,6 +31,7 @@ const TABLE: &[(NetRule, &str, &str)] = &[
     (NetRule::ResponseRoute, "N-4", "TL 5.4 Table 5.4 (D is routed by d source)"),
     (NetRule::SinkRemap, "N-5", "TL 5.4 Table 5.4 (d sink is provided for use as e sink), 5.4 (sink identifiers)"),
     (NetRule::ProbeRoute, "N-6", "TL 5.4 Table 5.4 (B is routed by b source), 8.3.3"),
+    (NetRule::DecodeError, "N-7", "TL 4.5, 6.2.5 (a request nobody serves is answered denied), 5.4"),
 ];
 
 impl NetRule {
@@ -93,6 +95,8 @@ struct Resp {
 pub struct NetStats {
     /// first beats matched: forwarded A, C, E; returned D, B
     pub matched: [u64; 5],
+    /// decode-error responses matched to an unmapped request
+    pub decode: u64,
 }
 
 pub struct NetMon {
@@ -110,6 +114,8 @@ pub struct NetMon {
     out_c: Vec<Option<u32>>,
     pend_a: Vec<Req>,
     pend_c: Vec<Req>,
+    /// requests accepted on an inner link whose address no window covers: (master, source, opcode, size)
+    pend_dec: Vec<(usize, u32, u8, u8)>,
     /// GrantAcks accepted on an inner link: (master, inner sink)
     pend_e: Vec<(usize, u32)>,
     resp: Vec<Resp>,
@@ -153,6 +159,7 @@ impl NetMon {
             out_c: vec![None; no],
             pend_a: Vec::new(),
             pend_c: Vec::new(),
+            pend_dec: Vec::new(),
             pend_e: Vec::new(),
             resp: Vec::new(),
             probes: Vec::new(),
@@ -188,7 +195,11 @@ impl NetMon {
         // may match it at the same edge
         for (i, l) in ins.iter().enumerate() {
             if let Some(b) = first_beat(&c, &mut self.in_a[i], &l.a, Chan::A) {
-                self.pend_a.push(Req { master: i, source: b.source, key: Key::of(&b) });
+                if self.cfg.route(b.address).is_none() && !matches!(b.opcode, A_ACQUIRE_BLOCK | A_ACQUIRE_PERM) {
+                    self.pend_dec.push((i, b.source, b.opcode, b.size));
+                } else {
+                    self.pend_a.push(Req { master: i, source: b.source, key: Key::of(&b) });
+                }
             }
             if let Some(b) = first_beat(&c, &mut self.in_c[i], &l.c, Chan::C) {
                 self.pend_c.push(Req { master: i, source: b.source, key: Key::of(&b) });
@@ -228,6 +239,10 @@ impl NetMon {
 
     /// A request first beat accepted on outer link `j`.
     fn forward(&mut self, chan: Chan, j: usize, b: &Beat) {
+        if self.cfg.route(b.address).is_none() && !matches!(b.opcode, A_ACQUIRE_BLOCK | A_ACQUIRE_PERM) {
+            self.v(NetRule::DecodeError, format!("{chan:?} request opcode {} at the unmapped address {:#x} was forwarded to outer link {j} instead of answered denied", b.opcode, b.address));
+            return;
+        }
         let key = Key::of(b);
         let list = if chan == Chan::A { &self.pend_a } else { &self.pend_c };
         let cands: Vec<usize> = (0..list.len()).filter(|&p| list[p].key == key).collect();
@@ -270,6 +285,20 @@ impl NetMon {
 
     /// A response first beat accepted on inner link `i`.
     fn response(&mut self, i: usize, b: &Beat) {
+        if let Some(p) = self.pend_dec.iter().position(|d| d.0 == i && d.1 == b.source) {
+            let (_, _, op, size) = self.pend_dec.remove(p);
+            let want = match op {
+                A_GET | A_ARITH | A_LOGIC => D_ACCESS_ACK_DATA,
+                A_INTENT => D_HINT_ACK,
+                _ => D_ACCESS_ACK,
+            };
+            if b.opcode != want || b.size != size || !b.denied {
+                self.v(NetRule::DecodeError, format!("response to the unmapped request (opcode {op}, size {size}, source {}) of master {i}: opcode {} size {} denied {}, expected opcode {want} denied", b.source, b.opcode, b.size, b.denied));
+            } else {
+                self.stats.decode += 1;
+            }
+            return;
+        }
         let want_src = self.cfg.remap_source(i, b.source);
         let pos = self.resp.iter().position(|r| r.source == want_src && r.opcode == b.opcode && r.size == b.size && r.param == b.param && r.denied == b.denied);
         match pos {

@@ -15,11 +15,13 @@
 //!     between the read and the write (AXI4 has no lock; exclusive access is optional and the reference memory answers it OKAY).
 //! * [`AxiToTl`]: an AXI4 / AXI4-Lite subordinate that is a TileLink master ([`ScriptMaster`]). An INCR burst of full-width aligned beats is
 //!   split greedily into naturally aligned power-of-two TileLink operations (Get, PutFullData, PutPartialData), one at a time, TL-UL: one bus
-//!   word per operation. FIXED / WRAP bursts, narrow and unaligned transfers are not bridged (listed in the README).
+//!   word per operation. Every other AXI beat sequence (FIXED, WRAP, narrow beats, an unaligned start) is bridged beat by beat: one bus-word
+//!   Get / Put per AXI beat at the beat's word address, in the beat's order, with the beat's `WSTRB` as the TileLink `mask` (a Get reads the whole word: its mask
+//!   covers every active lane, A-6), so the wrap order and a fixed address are carried by the sequence of operations.
 
 use std::collections::VecDeque;
 
-use amba::addr::{AtomicOp, Atop, encode_atop};
+use amba::addr::{AtomicOp, Atop, beat_addrs, encode_atop};
 use amba::types::{BResp, DECERR, INCR, MgrSig, RBeat, Req, SLVERR, SubSig, WBeat};
 
 use crate::types::*;
@@ -454,6 +456,11 @@ struct Txn {
     resp: u8,
 }
 
+/// An INCR burst of full-width beats from a bus-word aligned address: the case that is merged into large aligned TileLink operations.
+fn plain(a: &Req, c: &TlCfg) -> bool {
+    a.burst == INCR && a.size == c.log2w() && a.addr.is_multiple_of(c.data_bytes as u64)
+}
+
 pub struct AxiToTl {
     /// the AXI-side drive
     pub axi: SubSig,
@@ -525,6 +532,29 @@ impl AxiToTl {
         chunks
     }
 
+    /// One TileLink operation of bus-word size per AXI beat (FIXED, WRAP, narrow or unaligned bursts); returns the operation count.
+    fn push_beat_ops(&mut self, write: bool, a: &Req, words: &[(Vec<u8>, u128)]) -> usize {
+        let c = self.cfg.clone();
+        let w = c.data_bytes as u64;
+        let sz = c.log2w();
+        let addrs = beat_addrs(a.addr, a.size, a.beats(), a.burst);
+        for (i, &ad) in addrs.iter().enumerate() {
+            let word = ad & !(w - 1);
+            let act = c.active(word, sz);
+            if write {
+                let (d, m) = words[i].clone();
+                let mask = m & act;
+                let opcode = if mask == act { A_PUT_FULL } else { A_PUT_PARTIAL };
+                self.master.push(ScriptOp { n_resp: 1, beats: vec![Beat { opcode, size: sz, source: 0, address: word, mask, data: d, ..Default::default() }] });
+            } else {
+                // a Get's mask covers every active lane (A-6): the whole word is read, the manager uses its beat's lanes
+                self.master.push(ScriptOp { n_resp: 1, beats: vec![Beat { opcode: A_GET, size: sz, source: 0, address: word, mask: act, data: vec![0; c.data_bytes], ..Default::default() }] });
+            }
+            self.ops += 1;
+        }
+        addrs.len()
+    }
+
     pub fn clock(&mut self, rst: bool, m: &MgrSig, s: &SOut) {
         let c = self.cfg.clone();
         if rst {
@@ -591,11 +621,11 @@ impl AxiToTl {
                         (b.data, b.strb)
                     })
                     .collect();
-                let chunks = self.push_ops(true, a.addr, n as u64 * w, &words);
+                let chunks = if plain(&a, &c) { self.push_ops(true, a.addr, n as u64 * w, &words) } else { self.push_beat_ops(true, &a, &words) };
                 self.busy = Some(Txn { write: true, id: a.id, beats: n, chunks_left: chunks, data: Vec::new(), resp: 0 });
             } else if let Some(a) = self.arq.take() {
                 let n = a.len as usize + 1;
-                let chunks = self.push_ops(false, a.addr, n as u64 * w, &[]);
+                let chunks = if plain(&a, &c) { self.push_ops(false, a.addr, n as u64 * w, &[]) } else { self.push_beat_ops(false, &a, &[]) };
                 self.busy = Some(Txn { write: false, id: a.id, beats: n, chunks_left: chunks, data: Vec::new(), resp: 0 });
             }
         }

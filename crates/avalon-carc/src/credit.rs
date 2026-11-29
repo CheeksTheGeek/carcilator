@@ -7,7 +7,8 @@
 //! `UPDATE_PCT` (Sink), `TIMEOUT` (Monitor), `FAULT` or `+CR_FAULT=n`.
 //!
 //! Source faults: 1 `valid` asserted with a repeated beat while the Source holds no credit (CR-1), 2 `return_credit` while it holds none (CR-4).
-//! Sink fault: 3 the first `update` carries `maxCredit + 1` (CR-5, and CR-2).
+//! Sink faults: 3 the first `update` carries `maxCredit + 1` (CR-5, and CR-2), 4 after the first `update` and until the first beat arrives the Sink
+//! sends an empty `update` (credit 0) every cycle, so the first data cycle carries an `update` while maxCredit credits are outstanding (CR-3).
 
 use avalon::credit::{self, CrCfg, CrSnk, CrSrc, CrXf, SinkCfg, SourceCfg};
 use carcilator_rt::foreign::{Foreign, Init, Io};
@@ -187,6 +188,15 @@ impl Foreign for AvcrSink {
             self.updates += 1;
             if self.updates == 1 {
                 o.credit = self.k.cfg.cr.max_credit + 1;
+            }
+        }
+        if self.fault == 4 && rn {
+            if o.update {
+                self.updates += 1;
+            }
+            if self.updates >= 1 && self.k.received == 0 && !o.update {
+                o.update = true;
+                o.credit = 0;
             }
         }
         self.pins.drive_snk(io, &o);

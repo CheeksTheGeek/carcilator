@@ -13,6 +13,7 @@
 //! Hs-mode (UM10204 5.3): parameter `HS` of the controller and of the monitor (0 none, 1 Hs-mode at 100 pF / 3.4 MHz, 2 at 400 pF /
 //! 1.7 MHz; `HSHZ` overrides the SCLH frequency): every second transaction of the register script is run as `S code A Sr ... P`
 //! (the code at the F/S speed of `MODE` / `HZ`, the rest at Hs timing, back to F/S at the STOP) and the monitor is a dual checker.
+//! `HSBASE` (0, or 4 for the second controller of a two-controller bus): the controller codes used are `HSBASE + 0..3`, so the two never send the same code.
 //! Hs faults: `+I2C_FAULT=hsratio` (SCLH HIGH = LOW instead of 1:2: I2C-T11), `hscode2` (a second controller code after the Sr:
 //! I2C-P8), `hsstay` (Hs timing is kept after the STOP: the next F/S transfer breaks the F/S rules, I2C-T3).
 
@@ -209,7 +210,8 @@ impl Foreign for I2cController {
                     for (i, t) in txns.iter_mut().enumerate() {
                         // every second transaction in Hs-mode (not the general call: its second byte is a command)
                         if i % 2 == 0 && t.cmds.get(1) != Some(&Cmd::Write(0)) {
-                            *t = t.clone().into_hs((i / 2) as u8);
+                            // two controllers on one bus use disjoint code ranges (UM10204 5.3.1: every controller has its own code, XXX, to arbitrate on)
+                            *t = t.clone().into_hs(param(init, "HSBASE", 0) as u8 + ((i / 2) & 3) as u8);
                             if code2 {
                                 t.cmds.splice(3..3, [Cmd::HsCode(0x0A), Cmd::Start]);
                             }

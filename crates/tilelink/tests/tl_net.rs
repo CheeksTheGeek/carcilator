@@ -80,6 +80,46 @@ fn xfault(f: XbarFault, level: Level, seed: u64) -> (NetReport, XbarSystem) {
     (r, s)
 }
 
+/// Requests to an address no crossbar window covers get a denied response from the crossbar itself (TL 4.5), nothing reaches a slave, the monitor
+/// (N-7) and the masters' scoreboards (denied / corrupt expected there) are clean.
+#[test]
+fn unmapped_requests_are_answered_denied_by_the_crossbar() {
+    for (level, w, nm, ns, seed) in [(Level::Ul, 4usize, 2usize, 2usize, 41u64), (Level::Uh, 8, 3, 3, 42), (Level::Uh, 16, 2, 2, 43)] {
+        let mut cfg = XbarSysCfg::new(level, w, nm, ns, seed);
+        cfg.unmapped = true;
+        cfg.n_ops = 400;
+        let (r, s) = xrun(cfg);
+        assert!(r.clean(), "{level:?} {w}B: {}", r.show());
+        assert!(s.xbar.stats.decode_errors > 20, "{level:?}: only {} decode errors", s.xbar.stats.decode_errors);
+        assert_eq!(s.xbar.stats.unmapped, 0, "an unmapped request was forwarded");
+        assert_eq!(s.net.stats.decode, s.xbar.stats.decode_errors, "the monitor matched {} of {} decode errors", s.net.stats.decode, s.xbar.stats.decode_errors);
+        assert!(s.masters.iter().all(|m| m.stats.denied > 5), "{level:?}: denied responses seen: {:?}", s.masters.iter().map(|m| m.stats.denied).collect::<Vec<_>>());
+    }
+}
+
+fn unmapped_fault(f: XbarFault, seed: u64) -> NetReport {
+    let mut cfg = XbarSysCfg::new(Level::Uh, 8, 3, 3, seed);
+    cfg.unmapped = true;
+    cfg.fault = Some(f);
+    cfg.n_ops = 500;
+    cfg.warm = 600;
+    let (r, s) = xrun(cfg);
+    assert!(s.xbar.fault_done, "{f:?}: the fault was never exercised");
+    r
+}
+
+#[test]
+fn fault_unmapped_request_forwarded_is_rule_n7() {
+    let r = unmapped_fault(XbarFault::DecodeRouted, 44);
+    assert!(r.net.iter().any(|v| v.rule == NetRule::DecodeError), "{}", r.show());
+}
+
+#[test]
+fn fault_decode_error_not_denied_is_rule_n7() {
+    let r = unmapped_fault(XbarFault::DecodeNotDenied, 45);
+    assert!(r.net.iter().any(|v| v.rule == NetRule::DecodeError), "{}", r.show());
+}
+
 #[test]
 fn fault_misroute_is_rule_n1() {
     let (r, _) = xfault(XbarFault::Misroute, Level::Uh, 11);
@@ -233,6 +273,17 @@ fn scenarios() -> Vec<(NetRule, Scenario)> {
         let mut ins = links(2);
         // outer source 16 is master 1 source 0
         ins[if m { 0 } else { 1 }].b = fire(probe(0));
+        n.sample(false, &ins, &links(2));
+        n
+    }));
+    v.push((NetRule::DecodeError, |m| {
+        let mut n = NetMon::new(xcfg());
+        let mut ins = links(2);
+        // a Get at 0x5000: no window covers it (slaves own 0 .. 0x2000)
+        ins[0].a = fire(get(4, 0x5000));
+        n.sample(false, &ins, &links(2));
+        let mut ins = links(2);
+        ins[0].d = fire(Beat { opcode: D_ACCESS_ACK_DATA, size: 3, source: 4, denied: !m, corrupt: true, data: vec![0; 8], ..Default::default() });
         n.sample(false, &ins, &links(2));
         n
     }));

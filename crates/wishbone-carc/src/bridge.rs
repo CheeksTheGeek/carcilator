@@ -4,7 +4,8 @@
 //! * [`AxiToWbF`]: AXI4 Subordinate pins (`aw*`, `w*`, `b*`, `ar*`, `r*`; the shell declares the AXI4 interface of `amba-carc`) and
 //!   Wishbone Master pins (`cyc`, `stb`, ..., `dat_w`, `dat_r`, ...). Any AXI4 burst (INCR, FIXED, WRAP, narrow, unaligned) becomes one
 //!   Wishbone bus cycle.
-//! * [`WbToAxiF`]: Wishbone Slave pins and AXI4 Manager pins; one single-beat AXI transfer per Wishbone beat.
+//! * [`WbToAxiF`]: Wishbone Slave pins and AXI4 Manager pins; pipelined or CTI-less: one single-beat AXI transfer per Wishbone beat, standard
+//!   mode with CTI: Wishbone bursts merged into AXI INCR / FIXED / WRAP bursts (see `wishbone::bridge`).
 //!
 //! One clock (`clk_i`) and one reset (`rst_i`, active HIGH, Wishbone convention; a testbench drives `aresetn = ~rst_i` for the AXI
 //! monitors). Parameters: those of `wb_cfg` (`DATA_BYTES`, `ADR_BITS`, `PIPELINED`, `ERR`, `RTY`, `CTI`, tags) and of
@@ -14,7 +15,7 @@
 //! Faults, `AxiToWbF`: 1 `SEL` of every write beat forced full (a narrow or partial write overwrites its neighbours), 2 the
 //! end-of-burst beat of an incrementing burst keeps `CTI` = 010 when its word address is a multiple of 3 (CTI-4), 3 `RLAST` negated
 //! on the last beat of every read burst. `WbToAxiF`: 1 `WSTRB` lane 0 cleared, 2 `AWLEN` + 1 when bit 3:2 of the address are 3 (the
-//! AXI checker counts the `WLAST`).
+//! AXI checker counts the `WLAST`), 3 `AWBURST` WRAP sent as INCR (a merged wrap burst lands at the wrong addresses: read-back scoreboard).
 
 use amba::{MgrSig, SubSig};
 use amba_carc::pins::{Axi, Role, axi_cfg};
@@ -108,6 +109,7 @@ impl Foreign for WbToAxiF {
             match self.fault {
                 1 if a.wvalid => a.w.strb &= !1,
                 2 if a.awvalid && (a.aw.addr >> 2) & 3 == 3 => a.aw.len += 1,
+                3 if a.awvalid && a.aw.burst == amba::types::WRAP => a.aw.burst = amba::types::INCR,
                 _ => {}
             }
         }

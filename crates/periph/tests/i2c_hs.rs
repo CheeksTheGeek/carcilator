@@ -198,3 +198,41 @@ fn hs_cadence_independence() {
         }
     }
 }
+
+/// Two Hs-mode controllers on one bus (UM10204 5.3, 3.1.8, 3.1.9, 5.3.1): both start at the same time at F/S speed; their controller codes differ, so
+/// the bus arbitrates inside the code (the loser drops out when it sends a 1 and sees a 0 and retries after the STOP), and the clocks of the two are
+/// synchronised by the wired-AND SCL while the code is sent (here the two F/S clocks have different periods). Only the winner enters Hs-mode; the
+/// loser's transfer follows, with its own controller code, once the bus is free. The dual checker stays clean throughout, and both transfers reach
+/// the target.
+#[test]
+fn two_hs_controllers_arbitrate_in_the_controller_code_and_the_loser_retries() {
+    for (code_a, code_b, slow_b) in [(1u8, 2u8, false), (2, 1, false), (1, 2, true), (5, 3, true)] {
+        let mut b = Bench::new();
+        let a = b.add(Controller::new(ControllerCfg::fast().with_hs(Mode::Hs100, 3_400_000)));
+        let mut cb = if slow_b { ControllerCfg::new(Mode::Fast, 250_000) } else { ControllerCfg::fast() };
+        cb = cb.with_hs(Mode::Hs100, 3_400_000);
+        let bb = b.add(Controller::new(cb));
+        let t = b.add(Target::new(TargetCfg::seven(0x2A), RegBlock::new()));
+        let ck = b.add(Checker::new_dual(Timing::for_mode(Mode::Fast), Timing::for_mode(Mode::Hs100)));
+        b.get::<Controller>(a).push(Txn::hs_write(code_a, 0x2A, &[0x04, 0x11, 0x12]));
+        b.get::<Controller>(bb).push(Txn::hs_write(code_b, 0x2A, &[0x04, 0x21, 0x22]));
+        b.run(500 * MS, |b| b.get::<Controller>(a).idle() && b.get::<Controller>(bb).idle());
+        assert!(b.get::<Controller>(a).idle() && b.get::<Controller>(bb).idle(), "{code_a} {code_b}: a controller did not finish");
+        let (ra, rb) = (b.get::<Controller>(a).results[0].clone(), b.get::<Controller>(bb).results[0].clone());
+        // each transfer finished in Hs-mode (after the retry for the loser), all of its bytes acknowledged
+        for (n, r) in [("a", &ra), ("b", &rb)] {
+            assert!(!r.hs_code_acked && r.hs_switch_at.is_some(), "{code_a} {code_b} {n}: no Hs switch");
+            assert_eq!(r.acks, vec![true; 4], "{code_a} {code_b} {n}: address, pointer and two data bytes acknowledged");
+        }
+        assert_eq!(ra.arb_lost + rb.arb_lost, 1, "{code_a} {code_b}: exactly one controller loses the arbitration inside the code");
+        // the lower code (0 bits before the other's 1) wins: it never retries
+        let (win, lose) = if code_a < code_b { (&ra, &rb) } else { (&rb, &ra) };
+        assert_eq!((win.arb_lost, lose.arb_lost), (0, 1), "{code_a} {code_b}: the lower controller code wins");
+        assert_eq!(b.get::<Target<RegBlock>>(t).beh.regs[1], 4, "four data bytes reached the target");
+        let ckr = b.get::<Checker>(ck);
+        assert!(ckr.violations.is_empty(), "{code_a} {code_b}: {:?}", ckr.violations);
+        // two entries into Hs-mode and two returns to F/S, in alternation
+        let sw: Vec<bool> = ckr.hs_switches.iter().map(|s| s.1).collect();
+        assert_eq!(sw, vec![true, false, true, false], "{code_a} {code_b}");
+    }
+}

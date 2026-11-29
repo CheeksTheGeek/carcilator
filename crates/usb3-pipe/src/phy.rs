@@ -197,6 +197,12 @@ impl Phy {
                     self.lfps_rx_n += 1;
                     r.rx_elec_idle = self.fault == PhyFault::LfpsRxLate && self.lfps_rx_n <= 200;
                 }
+                LineItem::Sym2(_) => {
+                    // a 128b/132b symbol arriving at a PHY running at 5.0 GT/s (Rate 0): not decodable, the receiver sees activity but no valid symbol
+                    self.lfps_rx_n = 0;
+                    r.rx_elec_idle = false;
+                    self.lock = false;
+                }
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;

@@ -3,6 +3,7 @@
 //! `Rule`, so a rule without a negative test cannot exist.
 
 mod common;
+mod gen2neg;
 
 use common::*;
 use usb3::code::*;
@@ -334,6 +335,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.end()
         }
         Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
+        Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq => return (gen2neg::neg2(rule), w),
     };
     (ids, w)
 }

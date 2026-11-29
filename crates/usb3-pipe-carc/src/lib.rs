@@ -68,6 +68,10 @@ impl LineDec {
                 self.free = true;
                 Item::Lfps
             }
+            LineItem::Sym2(s) => {
+                self.free = true;
+                Item::Sym(s)
+            }
             LineItem::Code(g) => {
                 let (mut d, mut rd) = decode(g, self.rd);
                 if self.free && !matches!(d, Dec::Ok { .. }) {

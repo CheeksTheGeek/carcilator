@@ -107,7 +107,7 @@ impl Device {
         if self.mac.stats.u0_entries != self.u0_seen {
             self.u0_seen = self.mac.stats.u0_entries;
             if self.u0_seen == 1 {
-                self.mac.send(Pkt::Lmp(Lmp::port_cap(2, 0)), None);
+                self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(2, 0, self.mac.cfg.gen2)), None);
             }
         }
         while let Some(p) = self.mac.poll_rx() {
@@ -419,6 +419,7 @@ pub struct Host {
 
 impl Host {
     pub fn new(cfg: Timing) -> Host {
+        let cfg_tick = cfg.tick_ps;
         Host {
             mac: Mac::new(Role::Down, cfg),
             addr: 0,
@@ -433,7 +434,7 @@ impl Host {
             bulk_out_seq: 0,
             bulk_in_seq: 0,
             send_itps: true,
-            job_timeout: ms(30),
+            job_timeout: ms(30) * 2000 / cfg_tick,
         }
     }
 
@@ -473,13 +474,13 @@ impl Host {
         if self.mac.stats.u0_entries != self.u0_seen {
             self.u0_seen = self.mac.stats.u0_entries;
             if self.u0_seen == 1 {
-                self.mac.send(Pkt::Lmp(Lmp::port_cap(1, 0)), None);
-                self.itp_next = now + us(5);
+                self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(1, 0, self.mac.cfg.gen2)), None);
+                self.itp_next = now + self.mac.cfg.ns(10_000);
             }
         }
         // ITPs: one per 125 us bus interval while in U0
         if self.send_itps && self.mac.in_u0() && now >= self.itp_next && self.mac.tx_backlog() < 3 {
-            self.itp_next = now + us(125);
+            self.itp_next = now + self.mac.cfg.ns(125_000);
             self.bus_interval = (self.bus_interval + 1) & 0x3fff;
             self.stats.itps += 1;
             self.mac.send(Pkt::Itp { ts: self.bus_interval, corr: 0 }, None);

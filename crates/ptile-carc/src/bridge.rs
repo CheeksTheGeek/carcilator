@@ -68,6 +68,8 @@ pub struct Bridge {
     /// T9/T8 of the 10-bit tag in flight per low-8-bit tag (bit 1 = T9, bit 0 = T8).
     tag_hi: [u8; 256],
     pub trace: bool,
+    /// Device Serial Number (`cfg_dsn` of the inner core), served when the DSN capability is enabled.
+    pub dsn: u64,
     pub tag: &'static str,
     /// TLPs with a prefix accepted (the prefix is dropped).
     pub prefixes: u64,
@@ -100,6 +102,7 @@ impl Bridge {
             seq: 0,
             tag_hi: [0; 256],
             trace: false,
+            dsn: 0,
             tag: "TRACE",
             prefixes: 0,
             wide_tags: 0,
@@ -232,6 +235,7 @@ impl Bridge {
             cc: stream(self.cc_q.front(), self.words, self.uwords[0]),
             rq: stream(self.rq_q.front(), self.words, self.uwords[1]),
             intx_int: u8::from(intx),
+            dsn: self.dsn,
             flr_done: u8::from(flr_done),
             ..Default::default()
         };

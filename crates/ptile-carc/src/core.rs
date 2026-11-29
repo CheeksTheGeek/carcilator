@@ -182,6 +182,7 @@ impl PtileCore {
             cfg,
         };
         p.br.trace = p.cfg.trace;
+        p.br.dsn = p.cfg.dsn;
         p.br.tag = "PTILE-TRACE";
         Ok(p)
     }

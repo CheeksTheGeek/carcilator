@@ -195,6 +195,7 @@ impl RtileCore {
             cfg,
         };
         p.br.trace = p.cfg.trace;
+        p.br.dsn = p.cfg.dsn;
         p.br.tag = "RTILE-TRACE";
         Ok(p)
     }

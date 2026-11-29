@@ -16,6 +16,10 @@ use ptile_axis::credit::CdtsModel;
 use ptile_axis::{Cycle, Mode, Packer, Tlp};
 use std::collections::VecDeque;
 
+/// `coreclkout_hip` cycles between the inner link coming up and the shell reporting `link_up_o` / `dl_up_o` (flow-control initialisation: the
+/// credit limits are meaningful from then on; the guide does not say how long after link-up they are, `[I]`).
+pub const LINK_UP_DELAY: u64 = 128;
+
 /// Shell configuration.
 #[derive(Clone, Debug)]
 pub struct PtileCfg {
@@ -159,6 +163,8 @@ pub struct PtileCore {
     flr_done_hold: u8,
     dl_obs: (u8, u8, u8),
     release: Option<u64>,
+    /// `user_clk` cycle at which the inner core's link came up (the shell reports link-up a little later: flow-control initialisation).
+    up_since: Option<u64>,
     seq: u8,
     /// Violations seen (for the summary).
     pub violations: usize,
@@ -178,6 +184,8 @@ impl PtileCore {
         ck.bars = c.bars.iter().enumerate().fold(0u8, |m, (i, b)| if b.size != 0 { m | 1 << i } else { m });
         ck.funcs = 1;
         ck.credit_slack = [16, 1024];
+        // the root-complex engine advertises finite Completion credits to the endpoint (a property of the partner, not of the IP)
+        ck.infinite_cpl = false;
         let mut p = PtileCore {
             core,
             check: cfg.check.then(|| Checker::new(ck)),
@@ -186,7 +194,7 @@ impl PtileCore {
             ccp: CcPacker::new(c.axi(Interface::Cc)).map_err(e)?,
             rqp: RqPacker::new(c.axi(Interface::Rq)).map_err(e)?,
             rx_q: VecDeque::new(),
-            tx_unpack: ptile_axis::Unpacker { tx: true, ..Default::default() },
+            tx_unpack: ptile_axis::Unpacker::tx(),
             packer: Packer::new(cfg.mode),
             cc_q: VecDeque::new(),
             rq_q: VecDeque::new(),
@@ -202,6 +210,7 @@ impl PtileCore {
             flr_done_hold: 0,
             dl_obs: (0, 0, 0),
             release: None,
+            up_since: None,
             seq: 0,
             violations: 0,
             tx_tlps: 0,
@@ -288,9 +297,10 @@ impl PtileCore {
                 rx_ready: i.rx_ready,
                 tx: i.tx.clone(),
                 tx_ready: l.tx_ready,
-                x_tx_ctl: i.x_tx_ctl,
-                x_rx_ctl: i.x_rx_ctl,
-                x_err: i.x_err,
+                // unknowns matter once the link is up (before that the application is still in reset)
+                x_tx_ctl: i.x_tx_ctl && l.link_up,
+                x_rx_ctl: i.x_rx_ctl && l.link_up,
+                x_err: i.x_err && l.link_up,
                 cdts_limit: l.cdts_limit,
                 cdts_idx: l.cdts_idx,
                 rx_buf_limit: 0,
@@ -395,7 +405,15 @@ impl PtileCore {
         };
         let prev = std::mem::replace(&mut self.next_in, inp);
         self.core_out = self.core.tick(&prev);
-        let o = self.core_out.clone();
+        let mut o = self.core_out.clone();
+        // the link is reported up once flow-control initialisation has certainly finished (LINK_UP_DELAY cycles after the engine's)
+        if o.lnk_up {
+            self.up_since.get_or_insert(self.cyc);
+        } else {
+            self.up_since = None;
+        }
+        let reported_up = self.up_since.is_some_and(|u| self.cyc - u >= LINK_UP_DELAY);
+        o.lnk_up = reported_up;
         log.extend(o.log.iter().cloned());
         if let Some(f) = &o.fatal {
             fatal.get_or_insert(f.clone());

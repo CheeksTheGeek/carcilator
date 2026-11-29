@@ -193,6 +193,11 @@ pub struct Unpacker {
 }
 
 impl Unpacker {
+    /// An unpacker for the TX interface (no `empty`).
+    pub fn tx() -> Unpacker {
+        Unpacker { open: None, tx: true }
+    }
+
     pub fn push(&mut self, c: &Cycle) -> Vec<Tlp> {
         let mut out = Vec::new();
         for s in c.0.iter().filter(|s| s.valid) {

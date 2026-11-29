@@ -1,0 +1,72 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Run the P-tile shell with rtl/ptile_ref under Carcilator: pio_smoke, dma_e2e and the interrupt programs (msix_pba, irq_check is a
+# 4-vector Xilinx-reference program and is not run), the Avalon-ST checker on (+PTILE_CHECK), RX readyLatency at both extremes (0 and 27),
+# TX ready jitter, both modes, the composed and the fast path; then the fault runs, each of which must end with `PTILE-CHK <rule>`.
+# Prints each run's result lines and exits non-zero if any run did not PASS (or a fault run did not fail with its rule).
+# Usage: tools/ptile/run_all.sh <scratch dir> [x16] [x8]      (default: x16 x8)
+# Env: CPUS (default 3), PTILE_BUILD_TARGET (Carcilator target dir prefix), FAULTS=0 skips the fault runs.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+S=$1; shift
+mkdir -p "$S"
+MODES=${*:-x16 x8}
+CPUS=${CPUS:-3}
+fail=0
+declare -A DIR
+build() {  # tag cfg [TB_ARGS]
+  local tag=$1 cfg=$2 args=${3:-}
+  local d=$S/$tag
+  if [ -n "${DIR[$tag]:-}" ]; then return 0; fi
+  if ! TB_ARGS="$args" CARCILATOR_TARGET_DIR=${PTILE_BUILD_TARGET:-/mnt/bulk/carc-target/ptl}-$tag timeout 3000 "$HERE/tools/ptile/build.sh" "$cfg" "$d" > "$d.build.log" 2>&1; then
+    echo "[$tag] BUILD FAILED (see $d.build.log)"; fail=1; return 1
+  fi
+  DIR[$tag]=$d
+}
+run() {  # label tag host plusargs... ; prints result lines, sets rc
+  local label=$1 tag=$2 host=$3; shift 3
+  local d=${DIR[$tag]:-}
+  [ -n "$d" ] || { echo "[$label] no binary"; fail=1; return 1; }
+  local log=$S/$label.run.log
+  (cd "$d" && timeout 1800 taskset -c "$CPUS" ./obj/Vtb +PCIE4_HOST=$host +PTILE_CHECK "$@" > "$log" 2>&1)
+  rc=$?
+  echo "[$label] exit $rc"
+  grep -E '^(PCIE4: (PASS|FAIL)|PTILE-CHK)|X/Z|enumerated' "$log" | head -8 | sed 's/^/    /'
+  return 0
+}
+expect_pass() {
+  local log=$S/$1.run.log
+  grep -q '^PCIE4: PASS' "$log" && grep -q '^PTILE-CHK: PASS' "$log" && [ "$rc" -eq 0 ] || fail=1
+}
+expect_fail() {  # label rule-regex
+  local log=$S/$1.run.log
+  if [ "$rc" -ne 0 ] && grep -q "^PCIE4: FAIL.*$2" "$log" && ! grep -q '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
+  else echo "    (expected a failure naming '$2': NOT seen)"; fail=1; fi
+}
+for m in $MODES; do
+  cfg=$HERE/tools/ptile/samples/ptile_$m.json
+  build "$m" "$cfg" || continue
+  for path in composed fast; do
+    for prog in pio_smoke dma_e2e msix_pba; do
+      for lat in 27 0; do
+        l="$m-$prog-$path-lat$lat"
+        run "$l" "$m" "$prog" +PCIE4_PATH=$path +PTILE_RX_LAT=$lat; expect_pass "$l"
+      done
+    done
+    l="$m-dma_e2e-$path-stall"
+    run "$l" "$m" dma_e2e +PCIE4_PATH=$path +PTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+done
+if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
+  cfg=$HERE/tools/ptile/samples/ptile_x8.json
+  # TL7: X on the application's tx_st_valid_i
+  build xvalid "$cfg" "--x-tx-valid-ns 20000" && { run xvalid xvalid dma_e2e; expect_fail xvalid 'PTILE-CHK PT-FR-12'; }
+  # FLR guard: an application that never answers the FLR
+  build noflr "$cfg" "--no-flr-done" && { run noflr noflr flr_only +PCIE4_FLR_TIMEOUT=5000; expect_fail noflr 'within 5000'; }
+  # protocol faults of the application: each ends with its own rule ID (the reference application's +PTILE_FAULT=<n>, tools/ptile/faults.py; the x8 binary)
+  for f in $(python3 -I "$HERE/tools/ptile/faults.py" --list); do
+    tag=fault-$f
+    { run "$tag" x8 dma_e2e $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")"; }
+  done
+fi
+exit $fail

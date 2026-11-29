@@ -1,0 +1,55 @@
+# Intel P-tile Avalon-ST shell (PLAN.md section 5.2, sibling of `pcie-tl-shell.md`)
+
+Proprietary (owner rule: everything from public documentation; no vendor simulation model, example design or IP file is used or read).
+
+## What it is for
+
+A user's Agilex 7 / Stratix 10 DX design instantiates Intel's P-tile Avalon Streaming IP for PCI Express (`p0_rx_st_*`, `p0_tx_st_*`,
+`tl_cfg`, credits, FLR, ...). RTL simulation needs the vendor's encrypted model, which Carcilator cannot run. This shell is a drop-in: the
+IP's module name (from the user's configuration), its port list for the configured mode, the Avalon-ST rules; behind it the pcie4
+transaction core (endpoint engine + root complex + the existing host programs), so driver-level tests of the user's RTL run in Carcilator.
+
+## Sources (what each decision rests on)
+
+* Intel/Altera 683059 "P-Tile Avalon Streaming IP for PCI Express User Guide" v26.1.1 (2026-10-07): every port, width, rule
+  (`docs/ref/intel_ptile_ports.md`, `docs/ref/intel_ptile_rules.md`). Read from the HTML topics of docs.altera.com; figures were rendered
+  from their SVG. The PDF was not obtainable. Open points are `[I]` everywhere.
+* Intel/Altera 683501 "R-Tile Avalon Streaming IP for PCI Express User Guide" v26.1.1 (2026-10-23): `docs/ref/intel_rtile_ports.md` and the
+  "R-tile deltas" of the rule document. **No R-tile shell**: its shape differs (four segments with separate header/data/prefix valids, an
+  init/ack/update credit handshake instead of a cumulative limit bus, RX ready tied high, no `tl_cfg`).
+
+## Decisions
+
+**PS1. The seam.** The shell does not reimplement the link, the root complex or the host programs: `PtileCore` wraps `pcie4_carc::Core`
+(as `xdma-carc` does) and converts between the P-tile's Avalon-ST interface and the PG213 CQ/CC/RQ/RC streams of an inner core configured
+Dword-aligned, no straddle, client tags (so the application owns tags, as on the P-tile). pcie4-carc received three additive accessors
+only (`Core::tx_fc`, `Core::cfg_word`, `Core::cpl_id`, plus the `EpMail::tx_fc` counters they read): single-function behaviour is unchanged.
+
+**PS2. Segments.** x16: two 256-bit segments, x8: one (guide Tbl 51). TLP data fills segments in index order then segment 0 of the next cycle;
+`sop[1]` only when the TLP in progress ends in segment 0 (PT-FR-03/04). RX is laid out by `ptile_axis::Packer`; TX is parsed by the
+checker's state machine (the TX interface has no `empty`: the Length field says where the data ends).
+
+**PS3. Ready.** TX readyLatency 3: the application may drive valid in cycle t only if `tx_st_ready_o` was high at t-3 (PT-RD-01); RX
+readyLatency/allowance 27: the model sends in a cycle only if `rx_st_ready_i` was high `+PTILE_RX_LAT` (default 27, any 0..27) cycles earlier.
+
+**PS4. Credits.** `tx_cdts_limit_o` is the endpoint engine's absolute transmit flow-control limit per counter (the partner's UpdateFC counts) in
+the TDM order of Tbl 57 (header counters mod 2^12, data mod 2^16, infinite Completion credits as 0xFFF/0xFFFF plus consumed). The IP reports
+link-up 128 cycles after the inner link so the limits are initialised (PT-CR-01 holds from the first value). The application's RX buffer is
+unlimited (the interface is optional and off by default).
+
+**PS5. Configuration and interrupts.** `tl_cfg_ctl/add/func` serve Tbl 74 for PF0 from the endpoint's configuration space; there are no MSI/MSI-X request
+ports: the application builds the MWr from `tl_cfg` (the reference does), INTx is `app_int_i[0]` -> the inner core's INTx logic (the Command
+register's Interrupt Disable bit gates it as on the hardware), FLR is `flr_rcvd_pf_o[0]` held until `flr_completed_pf_i[0]`.
+
+**PS6. Checker.** `+PTILE_CHECK` runs `ptile-axis`'s checker every edge on the whole interface (43 rules). A violation stops the run at once with
+`PCIE4: FAIL (PTILE-CHK <rule> ...)` so a fault is never a timeout; findings on `[I]` rules stop the run too unless `+PTILE_INFER_WARN`.
+
+## Gates
+
+* `crates/ptile-axis/tests/rules_gate.rs`: rule IDs of the document = `RULES` = negative tests (counts printed), clean baseline in both modes,
+  every negative fires its own rule, the gate fails on a blind checker.
+* `tools/ptile/test.sh`: port table document freshness, generator output re-checked against the table with 14 mutations (dropped/changed/flipped
+  ports, dropped/duplicated ties, swapped ports, header lists) caught, ptile-axis and ptile-carc tests, clippy -D warnings.
+* `tools/ptile/run_all.sh`: `rtl/ptile_ref` (PIO + DMA requester + MSI/MSI-X/INTx, the register map of `rtl/pcie4_ref_ep`) under Carcilator with the
+  host programs `pio_smoke`, `dma_e2e`, `msix_pba` on both modes, both paths, RX readyLatency 27 and 0, TX ready jitter, checker clean; fault runs
+  (`tools/ptile/faults.py`) each end with their own rule ID.

@@ -59,6 +59,10 @@ module ptile_ref #(
   input  wire [7:0]  flr_rcvd_pf,
   output reg  [7:0]  flr_completed_pf
 );
+  // fault injection for the checker tests (+PTILE_FAULT=<n>, tools/ptile/faults.py); 0 = a correct application
+  integer FAULT;
+  initial if (!$value$plusargs("PTILE_FAULT=%d", FAULT)) FAULT = 0;
+
   assign tx_st_err = {NSEG{1'b0}};
   assign tx_st_tlp_prfx = {NSEG*32{1'b0}};
 
@@ -195,13 +199,13 @@ module ptile_ref #(
   reg [10:0] tg_rem [0:31];
   reg [31:0] tg_act;
 
-  reg [1:0]  r_kind;
-  reg        r_open;
-  reg [63:0] r_addr;
-  reg [10:0] r_len, r_dwi;
-  reg [3:0]  r_fbe, r_lbe;
-  reg [4:0]  r_tag;
-  reg [11:0] r_bc;
+  reg [1:0]  x_kind;
+  reg        x_open;
+  reg [63:0] x_addr;
+  reg [10:0] x_len, x_dwi;
+  reg [3:0]  x_fbe, x_lbe;
+  reg [4:0]  x_tag;
+  reg [11:0] x_bc;
 
   reg        go_pulse, clr_done, clr_err, clr_msifail, clr_irq;
   reg        err_set;
@@ -225,37 +229,37 @@ module ptile_ref #(
   wire [1:0]   h_kind = (h_type == 5'b00000 && cur_bar == 3'd0) ? (h_fmt[1] ? K_MWR : K_MRD) :
                         (h_type == 5'b01010) ? K_CPL : K_IGN;
   // effective view of the TLP this slot belongs to (the header is only in the sop slot)
-  wire [1:0]   e_kind = cur_sop ? h_kind : r_kind;
-  wire [63:0]  e_addr = cur_sop ? h_addr : r_addr;
-  wire [10:0]  e_len  = cur_sop ? h_len : r_len;
-  wire [10:0]  e_dwi  = cur_sop ? 11'd0 : r_dwi;
-  wire [3:0]   e_fbe  = cur_sop ? cur_hdr[67:64] : r_fbe;
-  wire [3:0]   e_lbe  = cur_sop ? cur_hdr[71:68] : r_lbe;
-  wire [4:0]   e_tag  = cur_sop ? cur_hdr[44:40] : r_tag;
+  wire [1:0]   e_kind = cur_sop ? h_kind : x_kind;
+  wire [63:0]  e_addr = cur_sop ? h_addr : x_addr;
+  wire [10:0]  e_len  = cur_sop ? h_len : x_len;
+  wire [10:0]  e_dwi  = cur_sop ? 11'd0 : x_dwi;
+  wire [3:0]   e_fbe  = cur_sop ? cur_hdr[67:64] : x_fbe;
+  wire [3:0]   e_lbe  = cur_sop ? cur_hdr[71:68] : x_lbe;
+  wire [4:0]   e_tag  = cur_sop ? cur_hdr[44:40] : x_tag;
   wire         has_slot = (f_cnt != 9'd0);
   wire         take = has_slot && !(cur_sop && h_kind == K_MRD && !h_fmt[1] && !q_room);
   wire [10:0]  nvalid = cur_eop ? (11'd8 - {8'd0, cur_empty}) : 11'd8;
-  wire         has_data = (e_kind == K_MWR) || (e_kind == K_CPL && (cur_sop ? h_fmt[1] : (r_open)));
+  wire         has_data = (e_kind == K_MWR) || (e_kind == K_CPL && (cur_sop ? h_fmt[1] : (x_open)));
 
   integer k;
   reg [13:0] widx;
+  reg [13:0] idx_v;
   reg [3:0]  wbe;
   reg [31:0] dwv;
   reg [13:0] ptr_v;
   reg [10:0] rem_v;
-  reg [10:0] idx_v;
 
   always @(posedge clk) begin
     go_pulse <= 1'b0; clr_done <= 1'b0; clr_err <= 1'b0; clr_msifail <= 1'b0; clr_irq <= 1'b0;
     err_set <= 1'b0; cpl_end <= 1'b0;
     if (rst) begin
-      f_rp <= 9'd0; r_open <= 1'b0; q_wp <= 4'd0; r_kind <= K_IGN;
+      f_rp <= 9'd0; x_open <= 1'b0; q_wp <= 4'd0; x_kind <= K_IGN;
     end else if (take) begin
       f_rp <= f_rp + 9'd1;
       if (cur_sop) begin
-        r_kind <= h_kind; r_addr <= h_addr; r_len <= h_len; r_fbe <= cur_hdr[67:64]; r_lbe <= cur_hdr[71:68];
-        r_tag <= cur_hdr[44:40]; r_bc <= cur_hdr[75:64];
-        r_open <= !cur_eop; r_dwi <= 11'd0;
+        x_kind <= h_kind; x_addr <= h_addr; x_len <= h_len; x_fbe <= cur_hdr[67:64]; x_lbe <= cur_hdr[71:68];
+        x_tag <= cur_hdr[44:40]; x_bc <= cur_hdr[75:64];
+        x_open <= !cur_eop; x_dwi <= 11'd0;
         if (h_kind == K_MRD) begin
           q_addr[q_wp[2:0]] <= h_addr; q_ndw[q_wp[2:0]] <= h_len;
           q_fbe[q_wp[2:0]] <= cur_hdr[67:64]; q_lbe[q_wp[2:0]] <= cur_hdr[71:68];
@@ -267,16 +271,16 @@ module ptile_ref #(
           else if (cur_hdr[79:77] != 3'b000) begin err_set <= 1'b1; err_code <= 4'h1; end
         end
       end else begin
-        r_open <= !cur_eop;
+        x_open <= !cur_eop;
       end
-      r_dwi <= e_dwi + nvalid;
+      x_dwi <= e_dwi + nvalid;
       // ---- data DWs of this slot
       if (e_kind == K_MWR) begin
         for (k = 0; k < 8; k = k + 1) begin
           if (k < nvalid) begin
-            idx_v = e_dwi + k;
-            widx = e_addr[15:2] + idx_v[13:0];
-            wbe = (idx_v == 11'd0) ? e_fbe : ((idx_v + 11'd1 == e_len) ? e_lbe : 4'hf);
+            idx_v = {3'b0, e_dwi} + k[13:0];
+            widx = e_addr[15:2] + idx_v;
+            wbe = (idx_v == 14'd0) ? e_fbe : ((idx_v + 14'd1 == {3'b0, e_len}) ? e_lbe : 4'hf);
             dwv = cur_data[32*k +: 32];
             if (widx >= REG0 && widx < REG0 + 14'd16) begin
               if (wbe != 4'h0) begin
@@ -300,7 +304,7 @@ module ptile_ref #(
           end
         end
       end
-      if (e_kind == K_CPL && tg_act[e_tag] && (cur_sop ? (h_fmt[1] && cur_hdr[79:77] == 3'b000) : r_open)) begin
+      if (e_kind == K_CPL && tg_act[e_tag] && (cur_sop ? (h_fmt[1] && cur_hdr[79:77] == 3'b000) : x_open)) begin
         // completion data of a DMA read goes to the tag's running pointer
         ptr_v = tg_ptr[e_tag];
         rem_v = tg_rem[e_tag];
@@ -318,7 +322,7 @@ module ptile_ref #(
         tg_rem[e_tag] <= rem_v;
       end
       if (e_kind == K_CPL && cur_eop) begin
-        cpl_end <= 1'b1; cpl_end_tag <= e_tag; cpl_end_bc <= cur_sop ? cur_hdr[75:64] : r_bc; cpl_end_len <= e_len;
+        cpl_end <= 1'b1; cpl_end_tag <= e_tag; cpl_end_bc <= cur_sop ? cur_hdr[75:64] : x_bc; cpl_end_len <= e_len;
       end
     end
   end
@@ -382,6 +386,7 @@ module ptile_ref #(
         h[127:96] = dw0(3'b010, 5'b01010, c_ndw[9:0]);
         h[95:64]  = {16'h0, 3'b000, 1'b0, cg_rem[11:0]};
         h[63:32]  = {cg_rid, cg_tag, 1'b0, cg_addr[6:0]};
+        if (FAULT == 9) h[82:80] = 3'd1;   // FAULT 9: a function that does not exist
         push(2'd3, h, cg_addr[15:2], c_ndw[10:0], 32'h0);
         cg_addr <= cg_addr + {51'd0, c_bytes};
         cg_rem <= cg_rem - c_bytes;
@@ -405,6 +410,7 @@ module ptile_ref #(
           if (d_rem != 32'h0 && !d_err) begin
             d_tag_ok = 1'b0; d_tag = 5'd0;
             for (t = 31; t >= 0; t = t - 1) if (!tg_act[t]) begin d_tag_ok = 1'b1; d_tag = t[4:0]; end
+            if (FAULT == 5) begin d_tag_ok = 1'b1; d_tag = 5'd0; end   // FAULT 5: tag 0 for every read
             if (d_tag_ok && o_room && !pushed) begin
               d_chunk = (d_rem < {19'd0, mrrs_b}) ? d_rem : {19'd0, mrrs_b};
               if (d_chunk > 32'd4096 - {20'd0, d_addr[11:0]}) d_chunk = 32'd4096 - {20'd0, d_addr[11:0]};
@@ -426,6 +432,7 @@ module ptile_ref #(
           if (d_wrem != 32'h0) begin
             if (o_room && !pushed) begin
               d_chunk = (d_wrem < {19'd0, mps_b}) ? d_wrem : {19'd0, mps_b};
+              if (FAULT == 4 && d_wrem > {18'd0, mps_b, 1'b0}) d_chunk = {18'd0, mps_b, 1'b0};   // FAULT 4: a write above Max Payload Size
               if (d_chunk > 32'd4096 - {20'd0, d_waddr[11:0]}) d_chunk = 32'd4096 - {20'd0, d_waddr[11:0]};
               h = 128'h0;
               h[127:96] = dw0((|d_waddr[63:32]) ? 3'b011 : 3'b010, 5'b00000, d_chunk[11:2]);
@@ -508,6 +515,8 @@ module ptile_ref #(
   reg [31:0]  cm_v;
   reg [255:0] sd;
   reg [13:0]  xi;
+  reg         gap_t;
+  initial gap_t = 1'b0;
 
   always @(posedge clk) begin
     rdy_sh <= {rdy_sh[1:0], tx_st_ready};
@@ -516,18 +525,21 @@ module ptile_ref #(
       rdy_sh <= 3'b0;
     end else begin
       tx_st_valid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
-      if (rdy_sh[1]) begin
+      if (rdy_sh[1] || FAULT == 2) begin   // FAULT 2: valid in cycles that are not ready cycles
         rp_v = o_rp; cv_v = cur_v; ck_v = cur_kind; ch_v = cur_h; ci_v = cur_idx; cn_v = cur_ndw; cd_v = cur_done; cm_v = cur_imm; sp_v = cur_sopp;
         for (sg = 0; sg < NSEG; sg = sg + 1) begin
           if (!cv_v && (o_wp != rp_v)) begin
             cv_v = 1'b1; ck_v = o_kind[rp_v[4:0]]; ch_v = o_hdr[rp_v[4:0]]; ci_v = o_idx[rp_v[4:0]]; cn_v = o_ndw[rp_v[4:0]]; cm_v = o_imm[rp_v[4:0]];
             cd_v = 11'd0; sp_v = 1'b1; rp_v = rp_v + 6'd1;
           end
-          if (cv_v) begin
+          if (cv_v && FAULT == 3 && !sp_v && gap_t == 1'b0 && cd_v != 11'd0) begin gap_t = 1'b1; end   // FAULT 3: a pause inside a TLP
+          else if (cv_v) begin
+            gap_t = 1'b0;
             left = (ck_v == 2'd0) ? 11'd0 : (cn_v - cd_v);
+            if (FAULT == 1 && ck_v == 2'd1) left = left + 11'd8;   // FAULT 1: one data cycle too many
             sd = 256'h0;
             for (kk = 0; kk < 8; kk = kk + 1) begin
-              xi = ci_v + cd_v[13:0] + kk[13:0];
+              xi = ci_v + {3'b0, cd_v} + kk[13:0];
               if (kk < left && ck_v == 2'd1) sd[32*kk +: 32] = ram[xi];
               if (kk < left && ck_v == 2'd3) sd[32*kk +: 32] = pio_view(xi);
             end

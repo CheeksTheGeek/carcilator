@@ -303,6 +303,8 @@ impl Checker {
         let cyc = if rx { &s.rx } else { &s.tx };
         let pfx = if rx { "rx" } else { "tx" };
         let n = cyc.0.len();
+        // the IP pauses inside a TLP only as a consequence of backpressure within the last 28 cycles (readyAllowance 27)
+        let rx_all_ready = rx && self.rx_ready_hist.len() >= 28 && self.rx_ready_hist.iter().take(28).all(|&r| r);
         let mut state = std::mem::take(if rx { &mut self.rx } else { &mut self.tx });
         // RX: valid is allowed unless ready has been low for the last 28 cycles (readyAllowance 27); TX: valid only in ready cycles
         let rx_stalled = rx && self.rx_ready_hist.iter().take(28).count() >= 28 && !self.rx_ready_hist.iter().take(28).any(|&r| r);
@@ -322,7 +324,7 @@ impl Checker {
                     // a gap inside a TLP: legal only under backpressure
                     if !rx && tx_ready_cycle {
                         self.v("PT-RD-02", format!("tx_st_valid_i[{k}] low inside a TLP in a ready cycle"));
-                    } else if rx && !rx_stalled && s.rx_ready {
+                    } else if rx && rx_all_ready {
                         self.v("PT-FR-05", format!("rx_st_valid_o[{k}] low inside a TLP while rx_st_ready_i is high"));
                     }
                 }
@@ -556,6 +558,12 @@ impl Checker {
     }
 
     fn credits(&mut self, s: &Sample) {
+        // the limits mean something only while the link is up; a new link restarts the cumulative counters
+        if !s.link_up {
+            self.last_limit = [None; 6];
+            self.first_limit_seen = [false; 6];
+            return;
+        }
         // TX limit stream
         match credit::counter_of_idx(s.cdts_idx) {
             None => self.v("PT-CR-02", format!("tx_cdts_limit_tdm_idx_o = {:#05b} is reserved", s.cdts_idx)),

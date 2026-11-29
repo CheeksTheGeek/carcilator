@@ -204,6 +204,31 @@ fn scen(rule: Rule, m: bool) -> Vec<Rule> {
             g.cs(cfg.tchsh, true);
             rules(&mut g)
         }
+        Rule::Tshch => {
+            let mut g = G::new(cfg);
+            let x = X::new(cfg);
+            xfer(&mut g, &x, 0x03);
+            if m {
+                // a glitch on SCLK closer to the chip-select rise than tSHCH
+                g.edge(cfg.tshch - 2, true);
+                g.edge(1, false);
+            }
+            rules(&mut g)
+        }
+        Rule::Tclqx => {
+            let mut g = G::new(cfg);
+            g.toe = 0b0010;
+            g.cs(0, false);
+            g.edge(cfg.tslch, true);
+            g.edge(10 * NS, false); // shift edge
+            let d = if m { cfg.tclqx - 1 } else { cfg.tclqx };
+            g.at(d, |g| g.pins.io |= 0b0010);
+            g.edge(10 * NS - d, true);
+            g.edge(10 * NS, false);
+            g.toe = 0;
+            g.cs(cfg.tchsh, true);
+            rules(&mut g)
+        }
         Rule::Tshqz => {
             let mut g = G::new(cfg);
             let x = X::new(cfg);

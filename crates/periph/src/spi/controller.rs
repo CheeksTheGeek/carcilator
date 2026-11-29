@@ -61,11 +61,14 @@ pub struct ControllerCfg {
     /// CS high time between transfers.
     pub cs_idle: Ps,
     pub drive_wp_hold: bool,
+    /// The level the controller drives on /WP (IO2) in single and dual phases when `drive_wp_hold` (HIGH = writes to the status
+    /// registers allowed; /HOLD, IO3, is always driven HIGH).
+    pub wp_n: bool,
 }
 
 impl ControllerCfg {
     pub fn new(mode: Mode, half: Ps) -> ControllerCfg {
-        ControllerCfg { mode, lsb_first: false, half, cs_setup: 2 * half, cs_hold: 2 * half, cs_idle: 4 * half, drive_wp_hold: true }
+        ControllerCfg { mode, lsb_first: false, half, cs_setup: 2 * half, cs_hold: 2 * half, cs_idle: 4 * half, drive_wp_hold: true, wp_n: true }
     }
 }
 
@@ -167,20 +170,26 @@ impl Controller {
         }
     }
 
+    /// IO2 / IO3 value bits driven in single- and dual-lane phases (their output enables are `0b1100`).
+    fn hi(&self) -> u8 {
+        if self.cfg.drive_wp_hold { 0b1000 | if self.cfg.wp_n { 0b0100 } else { 0 } } else { 0 }
+    }
+
     /// Drive for slot `k` (the data the target samples or the lanes released for it to drive).
     fn present(&mut self, k: usize) {
-        let hi = if self.cfg.drive_wp_hold { 0b1100 } else { 0 };
+        let hi = self.hi();
+        let ehi = if self.cfg.drive_wp_hold { 0b1100 } else { 0 };
         self.lanes = match self.slots.get(k) {
             Some(Slot::Out(v, w)) => {
                 let m = w.mask(false);
                 let (val, oe) = match w {
                     Width::Quad => (*v, 0b1111),
-                    _ => (*v | hi, m | hi),
+                    _ => (*v | hi, m | ehi),
                 };
                 Lanes { val, oe }
             }
-            Some(Slot::In(_, Width::Single)) | Some(Slot::Dummy(Width::Single)) => Lanes { val: hi, oe: 0b0001 | hi },
-            Some(Slot::In(_, Width::Dual)) | Some(Slot::Dummy(Width::Dual)) => Lanes { val: hi, oe: hi },
+            Some(Slot::In(_, Width::Single)) | Some(Slot::Dummy(Width::Single)) => Lanes { val: hi, oe: 0b0001 | ehi },
+            Some(Slot::In(_, Width::Dual)) | Some(Slot::Dummy(Width::Dual)) => Lanes { val: hi, oe: ehi },
             Some(Slot::In(_, Width::Quad)) | Some(Slot::Dummy(Width::Quad)) => Lanes { val: 0, oe: 0 },
             None => self.lanes,
         };
@@ -230,8 +239,8 @@ impl Controller {
                     if !c.mode.cpha {
                         self.present(0);
                     } else {
-                        let hi = if c.drive_wp_hold { 0b1100 } else { 0 };
-                        self.lanes = Lanes { val: hi, oe: hi };
+                        let hi = self.hi();
+                        self.lanes = Lanes { val: hi, oe: if c.drive_wp_hold { 0b1100 } else { 0 } };
                     }
                     self.ph = if self.slots.is_empty() { Ph::CsHold { at: t + c.cs_hold } } else { Ph::CsSetup { at: t + c.cs_setup } };
                 }

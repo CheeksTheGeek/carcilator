@@ -49,7 +49,7 @@ MODULES = {
             [('input', 'wake', 1), ('input', 'io', 4), ('output', 'sclk', 1), ('output', 'cs_n', 1), ('output', 'io_o', 4),
              ('output', 'io_oe', 4), ('output', 'done', 1), ('output', 'fail', 1)]),
         'periph_spi_flash': ('SpiFlash',
-            {'MODE': 0, 'SIZE_LOG2': 20, 'DIV': 200},
+            {'MODE': 0, 'SIZE_LOG2': 20, 'DIV': 200, 'TCO_PS': 3000},
             [('input', 'wake', 1), ('input', 'sclk', 1), ('input', 'cs_n', 1), ('input', 'io', 4), ('output', 'io_o', 4), ('output', 'io_oe', 4)]),
         'periph_spi_mon': ('SpiMonitor',
             {'MODE': 0, 'FLASH': 0, 'MIN_PERIOD_PS': 7519},

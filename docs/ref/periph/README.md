@@ -68,11 +68,39 @@ SPI
 * An SCLK edge is processed before a lane change at the same instant.
 * Chip select: SCLK idle at CS fall and rise (the datasheet states it for modes 0 and 3), no edges while deselected; the number of clocks
   being a multiple of 8 is an optional rule (`whole_bytes`, single-lane transfers only: the flash applies it to program/erase/write).
-* Flash: the SFDP content is defined here (a valid JESD216 header and the density in the first basic-table words; the datasheet defers to an
-  application note). Status bits are all volatile. WEL is cleared when a program/erase/status write is accepted; an ignored instruction
+* Flash: the SFDP content is defined here (a valid JESD216 header and the density in the first basic-table words): the datasheet only
+  says "refer to the Winbond Application Note for SFDP Definition Table" and prints no table, so there is no real content to copy.
+  WEL is cleared when a program/erase/status write is accepted (the datasheet clears it when the cycle ends); an ignored instruction
   leaves WEL set. Program/erase times are the typical column of 9.6 divided by a scale factor (`FlashTiming::scaled`); the maximum column is
-  available. Suspend/resume, security registers, individual block locks, /HOLD and /WP are not implemented (gaps).
-* The checker does not check tCLQX (output hold, 1.5 ns), tSHCH (covered by SPI-S3) or the 3.0-3.6 V versus 2.7-3.0 V frequency split;
+  available. The array effect of an erase / program / non-volatile status write happens at the END of its cycle (BUSY is set at once), which
+  is what makes suspend observable; time advances at instruction boundaries, so a cycle completes lazily at the next select.
+  * Non-volatile status bits: SR1 SRP SEC TB BP, SR2 SRL QE LB1-3 CMP, SR3 WPS DRV have a non-volatile copy (`sr_nv`); 06h + 01h/31h/11h writes
+    both copies after tW, 50h + 01h writes the working copy only (no BUSY, WEL stays 0); 99h and a power cycle restore the working copy from
+    `sr_nv`. LB1-3 and SRL cannot be cleared by a write; SRL is also cleared by a power cycle (the power supply lock-down). The OTP variants
+    (AAh 55h prefix) are not modelled. `Flash::image()` / `Flash::from_image()` are the persistence image (array, `sr_nv`, the three security
+    registers; an image taken during a cycle completes it first: power loss in the middle of a cycle is not modelled); the Carcilator flash
+    reads and writes it with `+SPI_IMAGE=<file>`, so a second simulation starts from what the first one left.
+  * Suspend 75h (accepted only for a sector / block erase or page program, not within tSUS after a Resume), Resume 7Ah (SUS = 1 and BUSY = 0),
+    SUS in SR2 bit 7, BUSY clears tSUS (20 us, not scaled) after the Suspend. The instructions the datasheet forbids during a suspend (Write
+    Status Register, chip erase, the kind that was suspended) and any erase / program overlapping the suspended region are ignored; the
+    suspended region reads its old content.
+  * Security registers 1-3 (44h, 42h, 48h), erased state FFh, addressed by A15-12 = 1..3 with A23-16 = 0 and A11-8 = 0 (anything else is
+    ignored), 256 bytes, the address wraps inside the register; LB1-3 lock a register for good.
+  * Individual locks (36h, 39h, 3Dh, 7Eh, 98h): 32 sector bits for the first and last 64 KB block, one bit per other 64 KB block (the array
+    scales with `with_size`), all set after a reset; the instructions need WPS = 1 (ignored otherwise: defined here) and WEL, and leave WEL set
+    (they are not in the list of instructions that clear it); 3Dh repeats the lock bit. WPS = 1 replaces the SEC / TB / BP / CMP protection.
+  * /WP: Write Status Register is refused when SRP = 1, QE = 0 (with QE = 1 the pin is IO2) and /WP was LOW at any time while chip select was
+    LOW; SRL = 1 refuses it until a power cycle. tWHSL / tSHWL are not checked.
+  * /HOLD (target engine): with QE = 0, IO3 LOW while chip select is LOW releases the lanes and makes the engine ignore SCLK edges (also an edge at
+    the instant /HOLD changes: defined here, the datasheet revision F gives no /HOLD timing); the output resumes when /HOLD returns HIGH.
+  * Clock-to-output delay (`TargetCfg::tco`): the flash model answers `tco` after the shift edge (3 ns in the Carcilator runs, between tCLQX
+    1.5 ns and tCLQV 6 ns). The Carcilator flash gets a 500 MHz wake clock so that it is at most 1 ns late; a caller coarser than
+    `tCLQV - tco` makes the model violate tCLQV by itself.
+  Not implemented: Set Burst with Wrap 77h, the second-source commands 92h / 94h, reset timing, power-up timing (tVSL, tPUW), SPI /HOLD or
+  /WP runs under Carcilator (unit tests only).
+* The checker checks tCLQX (SPI-T12, only with a target that has a clock-to-output delay: disabled by `tclqx = 0`, as for the zero-delay RTL
+  memory target) and tSHCH (SPI-T11: an SCLK edge closer than tSHCH to the chip-select rise; a later edge while deselected stays SPI-S3, so the
+  two rules do not overlap: this reading of tSHCH is defined here). It does not check the 3.0-3.6 V versus 2.7-3.0 V frequency split;
   FR = 133 MHz.
 
 UART

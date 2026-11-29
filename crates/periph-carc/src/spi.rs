@@ -8,7 +8,9 @@
 //!
 //! Controller parameters: `MODE` (0-3), `LSB`, `HALF_PS` (half SCLK period), `SCRIPT` 0 (the RTL memory target of
 //! `rtl/periph_ref/spi_target.sv`: ID 9Fh, write 02h, read 03h, dual read 3Bh, quad read 6Bh), 1 (the W25Q flash: ID, QE, page
-//! program, sector erase with busy polling, reads 03h 0Bh 3Bh 6Bh BBh EBh), `N`, `SEED`. Plusargs: `+SPI_FAULT=<tslch|tchsh|tshsl|cpol>`
+//! program, sector erase with busy polling, reads 03h 0Bh 3Bh 6Bh BBh EBh), 2 (the flash features: non-volatile and volatile status
+//! bits, security registers, individual block locks, erase suspend / resume; `+SPI_PHASE=1` writes the persistence image
+//! state, `+SPI_PHASE=2` (a later simulation, with the same `+SPI_IMAGE=<file>` given to the flash) checks it), `N`, `SEED`. Plusargs: `+SPI_FAULT=<tslch|tchsh|tshsl|cpol>`
 //! (controller side faults the monitor must catch), `+SPI_SEED=n`, `+SPI_N=n`.
 
 use crate::common::{Reporter, TimeBase, bit, idx_in, idx_out, param, val};
@@ -147,6 +149,104 @@ impl SpiController {
         steps
     }
 
+    /// The flash feature script (W25Q128JV 7.1, 8.2.2, 8.2.5, 8.2.19 - 8.2.20, 8.2.29 - 8.2.36) with hand-computed answers.
+    /// Phase 0: everything that needs no image; phase 1 leaves non-volatile state; phase 2 (a later simulation) checks it.
+    fn features_script(phase: u32) -> VecDeque<Step> {
+        let mut st = VecDeque::new();
+        let x = |v: Vec<u8>| Step::X(Xfer::out(&v), None);
+        let rd = |op: u8, n: usize, want: Vec<u8>| Step::X(Xfer::out_in(&[op], n), Some(want));
+        let read = |a: u32, n: usize, want: Vec<u8>| Step::X(Xfer::out_in(&with_addr(0x03, a), n), Some(want));
+        let sec = |a: u32, n: usize, want: Vec<u8>| {
+            Step::X(Xfer { phases: vec![Phase::Out(with_addr(0x48, a), Width::Single), Phase::Dummy(8, Width::Single), Phase::In(n, Width::Single)] }, Some(want))
+        };
+        let lock = |a: u32, want: u8| Step::X(Xfer::out_in(&with_addr(0x3D, a), 1), Some(vec![want]));
+        let prog = |st: &mut VecDeque<Step>, op: u8, a: u32, d: &[u8]| {
+            st.push_back(Step::X(Xfer::out(&[0x06]), None));
+            let mut v = with_addr(op, a);
+            v.extend(d);
+            st.push_back(Step::X(Xfer::out(&v), None));
+            st.push_back(Step::Poll);
+        };
+        let wsr = |st: &mut VecDeque<Step>, op: u8, v: u8| {
+            st.push_back(Step::X(Xfer::out(&[0x06]), None));
+            st.push_back(Step::X(Xfer::out(&[op, v]), None));
+            st.push_back(Step::Poll);
+        };
+        st.push_back(Step::X(Xfer::out_in(&[0x9F], 3), Some(vec![0xEF, 0x40, 0x18])));
+        match phase {
+            1 => {
+                prog(&mut st, 0x02, 0x1234, &[0xDE, 0xAD]);
+                prog(&mut st, 0x42, 0x2000, &[0x3C]);
+                wsr(&mut st, 0x01, 0x28); // BP bits, non-volatile
+                wsr(&mut st, 0x31, 0x09); // LB1 (OTP) and SRL (lost at the next power-up)
+                st.push_back(rd(0x05, 1, vec![0x28]));
+                st.push_back(rd(0x35, 1, vec![0x09]));
+            }
+            2 => {
+                st.push_back(rd(0x05, 1, vec![0x28]));
+                st.push_back(rd(0x35, 1, vec![0x08]));
+                st.push_back(read(0x1234, 2, vec![0xDE, 0xAD]));
+                st.push_back(sec(0x2000, 2, vec![0x3C, 0xFF]));
+                // register 1 is locked by LB1: the program is ignored
+                prog(&mut st, 0x42, 0x1000, &[0x00]);
+                st.push_back(sec(0x1000, 1, vec![0xFF]));
+                // the block protection restored from the image is in force: a program of the protected bottom range is ignored
+                prog(&mut st, 0x02, 0x1300, &[0x00]);
+                st.push_back(read(0x1300, 1, vec![0xFF]));
+            }
+            _ => {
+                // volatile and non-volatile status bits
+                wsr(&mut st, 0x01, 0x14);
+                st.push_back(rd(0x05, 1, vec![0x14]));
+                st.push_back(x(vec![0x50]));
+                st.push_back(x(vec![0x01, 0x00]));
+                st.push_back(rd(0x05, 1, vec![0x00]));
+                st.push_back(x(vec![0x66]));
+                st.push_back(x(vec![0x99]));
+                st.push_back(rd(0x05, 1, vec![0x14]));
+                wsr(&mut st, 0x01, 0x00);
+                st.push_back(rd(0x05, 1, vec![0x00]));
+                // security registers: program, read with the wrap, erase
+                prog(&mut st, 0x42, 0x3000, &[0xA5, 0x5A]);
+                st.push_back(sec(0x30FF, 3, vec![0xFF, 0xA5, 0x5A]));
+                st.push_back(sec(0x3000, 2, vec![0xA5, 0x5A]));
+                st.push_back(x(vec![0x06]));
+                st.push_back(x(with_addr(0x44, 0x3000)));
+                st.push_back(Step::Poll);
+                st.push_back(sec(0x3000, 2, vec![0xFF, 0xFF]));
+                // individual locks (WPS = 1): everything locked, unlock one 64 KB block, program in it, not in the next
+                wsr(&mut st, 0x11, 0x04);
+                st.push_back(lock(0x20000, 1));
+                st.push_back(x(vec![0x06]));
+                st.push_back(x(with_addr(0x39, 0x2ABCD)));
+                st.push_back(lock(0x20000, 0));
+                st.push_back(lock(0x30000, 1));
+                prog(&mut st, 0x02, 0x20010, &[0x12]);
+                st.push_back(read(0x20010, 1, vec![0x12]));
+                prog(&mut st, 0x02, 0x30010, &[0x34]);
+                st.push_back(read(0x30010, 1, vec![0xFF]));
+                wsr(&mut st, 0x11, 0x00);
+                // erase suspend: program elsewhere while suspended, resume
+                prog(&mut st, 0x02, 0x1000, &[0x11]);
+                st.push_back(x(vec![0x06]));
+                st.push_back(x(with_addr(0x20, 0x1000)));
+                st.push_back(x(vec![0x75]));
+                st.push_back(Step::Poll);
+                st.push_back(rd(0x35, 1, vec![0x80]));
+                st.push_back(read(0x1000, 1, vec![0x11]));
+                prog(&mut st, 0x02, 0x3000, &[0x77]);
+                st.push_back(read(0x3000, 1, vec![0x77]));
+                st.push_back(x(vec![0x7A]));
+                st.push_back(rd(0x05, 1, vec![0x01]));
+                st.push_back(Step::Poll);
+                st.push_back(rd(0x35, 1, vec![0x00]));
+                st.push_back(read(0x1000, 1, vec![0xFF]));
+                st.push_back(read(0x3000, 1, vec![0x77]));
+            }
+        }
+        st
+    }
+
     fn next_step(&mut self) {
         match self.steps.pop_front() {
             Some(Step::X(x, e)) => {
@@ -203,6 +303,8 @@ impl Foreign for SpiController {
                     mode.cpol = !mode.cpol;
                     cfg.mode = mode;
                 }
+                // faults of the flash model (tclqx) and of the testbench (tshch): nothing for the controller
+                "tclqx" | "tshch" => {}
                 other => panic!("spi: unknown +SPI_FAULT={other}"),
             }
         }
@@ -212,6 +314,7 @@ impl Foreign for SpiController {
         let steps = match param(init, "SCRIPT", 0) {
             0 => SpiController::mem_script(&mut rng, n),
             1 => SpiController::flash_script(&mut rng, n, 1usize << param(init, "SIZE_LOG2", 20)),
+            2 => SpiController::features_script(init.plusarg("SPI_PHASE=").and_then(|v| v.parse().ok()).unwrap_or(0)),
             s => panic!("spi: SCRIPT {s}"),
         };
         let total = steps.len();
@@ -285,6 +388,7 @@ impl Foreign for SpiController {
 
 pub struct SpiFlash {
     t: Target<Flash>,
+    image: Option<String>,
     tb: TimeBase,
     wake: usize,
     sclk: usize,
@@ -299,10 +403,17 @@ impl Foreign for SpiFlash {
 
     fn new(init: &Init<'_>) -> Self {
         let mode = Mode::from_index(param(init, "MODE", 0) as u8);
-        let mut f = Flash::with_size(1usize << param(init, "SIZE_LOG2", 20));
+        let image = init.plusarg("SPI_IMAGE=").map(str::to_string);
+        // a device powered up from its persistence image when there is one (a previous simulation's `Drop` wrote it)
+        let loaded = image.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| Flash::from_image(&b).ok());
+        let mut f = loaded.unwrap_or_else(|| Flash::with_size(1usize << param(init, "SIZE_LOG2", 20)));
         f.timing = FlashTiming::scaled(param(init, "DIV", 200).max(1) as u64);
+        // clock-to-output delay: between tCLQX (1.5 ns) and tCLQV (6 ns); +SPI_FAULT=tclqx removes it (the output changes with the edge)
+        let mut tc = TargetCfg::new(mode, false);
+        tc.tco = if init.plusarg("SPI_FAULT=") == Some("tclqx") { 0 } else { param(init, "TCO_PS", 3000) as Ps };
         SpiFlash {
-            t: Target::new(TargetCfg { mode, lsb_first: false }, f),
+            image,
+            t: Target::new(tc, f),
             tb: TimeBase::new(init),
             wake: idx_in(init, "wake"),
             sclk: idx_in(init, "sclk"),
@@ -326,6 +437,16 @@ impl Foreign for SpiFlash {
         let l = self.t.eval(t, &pins);
         io.set_output(self.o_io, u64::from(l.val));
         io.set_output(self.o_oe, u64::from(l.oe));
+    }
+}
+
+impl Drop for SpiFlash {
+    fn drop(&mut self) {
+        if let Some(p) = &self.image
+            && let Err(e) = std::fs::write(p, self.t.slave.image())
+        {
+            eprintln!("SPI flash: cannot write the persistence image {p}: {e}");
+        }
     }
 }
 
@@ -353,6 +474,10 @@ impl Foreign for SpiMonitor {
         let mut cfg = CheckerCfg::w25q(mode);
         cfg.flash_aware = param(init, "FLASH", 0) != 0;
         cfg.min_period = param(init, "MIN_PERIOD_PS", 7519) as Ps;
+        // tCLQX needs a target with a clock-to-output delay: only the flash model has one (the RTL memory target is zero-delay)
+        if !cfg.flash_aware {
+            cfg.tclqx = 0;
+        }
         cfg.whole_bytes = false;
         LIVE_MON.fetch_add(1, Ordering::SeqCst);
         SpiMonitor {

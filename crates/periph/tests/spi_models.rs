@@ -54,7 +54,8 @@ fn every_mode_order_and_width_round_trips() {
                 let slave = Inv { n: data.len(), w, got: vec![], i: 0, deselects: vec![] };
                 let mut ck = CheckerCfg::w25q(mode);
                 ck.flash_aware = false;
-                let mut rig = Rig::new(Controller::new(cc), Target::new(TargetCfg { mode, lsb_first: lsb }, slave), Checker::new(ck));
+                ck.tclqx = 0; // the test slave answers at the edge
+                let mut rig = Rig::new(Controller::new(cc), Target::new(TargetCfg::new(mode, lsb), slave), Checker::new(ck));
                 rig.ctrl.push(Xfer { phases: vec![Phase::Out(data.to_vec(), w), Phase::In(data.len(), w)] });
                 rig.run(10 * MS);
                 let r = &rig.ctrl.results[0];
@@ -76,7 +77,9 @@ fn flash_rig(mode: Mode, half: Ps) -> Rig<Flash> {
     cc.cs_idle = 100 * NS; // tSHSL2 is 50 ns after program / erase / write
     let mut ck = CheckerCfg::w25q(mode);
     ck.min_period = 0;
-    Rig::new(Controller::new(cc), Target::new(TargetCfg { mode, lsb_first: false }, fl), Checker::new(ck))
+    let mut tc = TargetCfg::new(mode, false);
+    tc.tco = 3 * NS; // tCLQX 1.5 ns .. tCLQV 6 ns
+    Rig::new(Controller::new(cc), Target::new(tc, fl), Checker::new(ck))
 }
 
 fn run(r: &mut Rig<Flash>, x: Xfer) -> Vec<u8> {
@@ -280,7 +283,8 @@ fn reset_and_power_down() {
 #[test]
 fn cadence_independence() {
     let mut base: Option<Vec<u8>> = None;
-    for q in [0u64, 1, 3 * NS, 7 * NS] {
+    // the flash answers 3 ns after the shift edge (tCLQX 1.5 .. tCLQV 6 ns): a caller coarser than 3 ns would make it late by itself
+    for q in [0u64, 1, NS, 2 * NS] {
         let mut r = flash_rig(Mode::M0, 20 * NS);
         r.quantum = q;
         program(&mut r, 0x10, &[1, 2, 3, 4, 5]);

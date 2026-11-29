@@ -49,7 +49,11 @@ impl<S: Slave> Rig<S> {
             if self.ctrl.idle() {
                 return;
             }
-            let Some(w) = self.ctrl.wake() else { return };
+            let w = match (self.ctrl.wake(), self.tgt.wake()) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => return,
+            };
             let mut n = w.max(self.t + 1);
             if self.quantum > 0 {
                 n = n.div_ceil(self.quantum) * self.quantum;

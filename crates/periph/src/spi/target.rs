@@ -17,6 +17,15 @@ pub enum SlavePhase {
 }
 
 pub trait Slave {
+    /// The pins as the engine sees them at every evaluation (before any select / byte / deselect of that evaluation): `io` is IO3..IO0,
+    /// so bit 2 is /WP and bit 3 is /HOLD of a part in standard or dual mode.
+    fn pins(&mut self, _t: Ps, _io: u8) {}
+    /// Is IO3 the /HOLD pin (a flash with QE = 0)? While /HOLD is LOW and chip select is LOW the engine ignores SCLK and releases the
+    /// lanes (W25Q128JV 4.4); an SCLK edge at the instant /HOLD changes is ignored too (defined here: the datasheet revision F gives
+    /// no /HOLD timing).
+    fn hold_enabled(&self) -> bool {
+        false
+    }
     /// Chip select fell.
     fn select(&mut self, t: Ps);
     /// Chip select rose after `bits` data bits (the lanes of every sample edge added up; a dummy clock counts one) since it fell.
@@ -35,6 +44,15 @@ pub trait Slave {
 pub struct TargetCfg {
     pub mode: Mode,
     pub lsb_first: bool,
+    /// Clock-to-output delay: the lanes change this long after the shift edge (0: at the edge). The W25Q128JV allows 1.5 ns (tCLQX
+    /// hold) to 6 ns (tCLQV); a target with `tco > 0` needs evaluations at `wake()`.
+    pub tco: Ps,
+}
+
+impl TargetCfg {
+    pub fn new(mode: Mode, lsb_first: bool) -> TargetCfg {
+        TargetCfg { mode, lsb_first, tco: 0 }
+    }
 }
 
 pub struct Target<S: Slave> {
@@ -50,6 +68,9 @@ pub struct Target<S: Slave> {
     out_c: u32,
     bits: u64,
     lanes: Lanes,
+    /// A lane change that takes effect at the given time (`tco`).
+    pending: Option<(Ps, Lanes)>,
+    held: bool,
 }
 
 impl<S: Slave> Target<S> {
@@ -67,20 +88,34 @@ impl<S: Slave> Target<S> {
             out_c: 0,
             bits: 0,
             lanes: Lanes::default(),
+            pending: None,
+            held: false,
         }
     }
 
     pub fn wake(&self) -> Option<Ps> {
-        None
+        self.pending.map(|p| p.0)
     }
 
     pub fn eval(&mut self, t: Ps, pins: &Pins) -> Lanes {
         let p = self.prev;
         self.prev = *pins;
+        if let Some((at, l)) = self.pending
+            && t >= at
+        {
+            self.pending = None;
+            self.lanes = l;
+        }
+        if !p.cs_n && !pins.cs_n {
+            // only during a transfer: at the chip-select edges the lanes of a controller move at the same instant
+            self.slave.pins(t, pins.io);
+        }
         if p.cs_n && !pins.cs_n {
             self.select(t);
         }
-        if pins.sclk != p.sclk && self.selected {
+        let was_held = self.held;
+        self.held = self.selected && !pins.cs_n && self.slave.hold_enabled() && pins.io & 8 == 0;
+        if pins.sclk != p.sclk && self.selected && !was_held && !self.held {
             let rising = pins.sclk;
             if rising == self.cfg.mode.sample_on_rising() {
                 self.sample(t, pins);
@@ -90,10 +125,12 @@ impl<S: Slave> Target<S> {
         }
         if !p.cs_n && pins.cs_n {
             self.selected = false;
+            self.held = false;
+            self.pending = None;
             self.slave.deselect(t, self.bits);
             self.lanes = Lanes::default();
         }
-        self.lanes
+        if self.held { Lanes::default() } else { self.lanes }
     }
 
     fn select(&mut self, t: Ps) {
@@ -157,11 +194,16 @@ impl<S: Slave> Target<S> {
                 self.out_byte = self.slave.byte_out(t);
             }
             let v = chunk(self.out_byte, w, self.out_c, self.cfg.lsb_first);
-            self.lanes = match w {
+            let l = match w {
                 Width::Single => Lanes { val: (v & 1) << 1, oe: 0b0010 },
                 Width::Dual => Lanes { val: v & 3, oe: 0b0011 },
                 Width::Quad => Lanes { val: v & 15, oe: 0b1111 },
             };
+            if self.cfg.tco == 0 {
+                self.lanes = l;
+            } else {
+                self.pending = Some((t + self.cfg.tco, l));
+            }
             self.out_c += 1;
             if self.out_c == w.clocks_per_byte() {
                 self.out_c = 0;

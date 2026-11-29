@@ -14,7 +14,7 @@ rule_enum! {
     pub enum Rule {
         IdleAtCsFall => ("SPI-S1", "defined here (W25Q128JV 6.1 for modes 0 and 3)", "SCLK is at its idle level (CPOL) when chip select falls"),
         IdleAtCsRise => ("SPI-S2", "defined here (W25Q128JV 6.1 for modes 0 and 3)", "SCLK is at its idle level (CPOL) when chip select rises"),
-        ClockWhileDeselected => ("SPI-S3", "defined here (W25Q128JV 4.1, 9.6 tSHCH)", "SCLK does not toggle while chip select is HIGH"),
+        ClockWhileDeselected => ("SPI-S3", "defined here (W25Q128JV 4.1)", "SCLK does not toggle while chip select is HIGH (an edge closer than tSHCH to the chip-select rise is SPI-T11)"),
         WholeBytes => ("SPI-S4", "defined here (W25Q128JV 8: writes must end on a byte boundary), enabled by `whole_bytes`", "a single-lane transfer contains a multiple of 8 SCLK cycles (counts cycles, so only meaningful when every phase is single-lane)"),
         Tslch => ("SPI-T1", "W25Q128JV 9.6 tSLCH (3 ns)", "the first SCLK edge follows the chip-select fall by at least tSLCH"),
         Tchsl => ("SPI-T2", "W25Q128JV 9.6 tCHSL (3 ns)", "chip select falls at least tCHSL after the previous SCLK edge"),
@@ -26,6 +26,8 @@ rule_enum! {
         Tshqz => ("SPI-T8", "W25Q128JV 9.6 tSHQZ (7 ns), 4.1", "the target releases its lanes within tSHQZ after chip select rises"),
         MinPeriod => ("SPI-T9", "W25Q128JV 9.6 FR (133 MHz)", "the SCLK period is at least 1 / FR"),
         Duty => ("SPI-T10", "W25Q128JV 9.6 tCLH, tCLL (45 % of the period)", "SCLK HIGH and LOW times are each at least 45 % of the period"),
+        Tshch => ("SPI-T11", "W25Q128JV 9.6 tSHCH (3 ns), reading defined here", "an SCLK edge follows the chip-select rise by at least tSHCH (read as the setup of the deselect against the clock; a later edge while deselected is SPI-S3)"),
+        Tclqx => ("SPI-T12", "W25Q128JV 9.6 tCLQX (1.5 ns)", "a target-driven lane does not change earlier than tCLQX after the shift edge (output hold); disabled with tCLQX = 0"),
         Contention => ("SPI-X1", "defined here (W25Q128JV 4.2)", "the controller and the target do not drive the same lane at the same time"),
     }
 }
@@ -36,6 +38,10 @@ pub struct CheckerCfg {
     pub tslch: Ps,
     pub tchsl: Ps,
     pub tchsh: Ps,
+    /// tSHCH: chip-select rise to the next SCLK edge (0 disables SPI-T11).
+    pub tshch: Ps,
+    /// tCLQX: output hold after the shift edge (0 disables SPI-T12: a zero-delay model would violate it).
+    pub tclqx: Ps,
     /// CS high time for every transfer, or for read transfers when `flash_aware`.
     pub tshsl1: Ps,
     /// CS high time after an erase, program or write transfer (only with `flash_aware`).
@@ -61,6 +67,8 @@ impl CheckerCfg {
             tslch: 3 * NS,
             tchsl: 3 * NS,
             tchsh: 3 * NS,
+            tshch: 3 * NS,
+            tclqx: 1_500,
             tshsl1: 10 * NS,
             tshsl2: 50 * NS,
             tdvch: NS,
@@ -234,7 +242,12 @@ impl Checker {
     fn sclk_event(&mut self, t: Ps, pins: &Pins) {
         let cfg = self.cfg;
         if pins.cs_n {
-            self.v(Rule::ClockWhileDeselected, t, "SCLK edge while chip select is HIGH".into());
+            match self.cs_rise {
+                Some(r) if cfg.tshch > 0 && t.saturating_sub(r) < cfg.tshch => {
+                    self.v(Rule::Tshch, t, format!("SCLK edge {} ps after chip select rose < min {} ps", t - r, cfg.tshch));
+                }
+                _ => self.v(Rule::ClockWhileDeselected, t, "SCLK edge while chip select is HIGH".into()),
+            }
             self.last_sclk_edge = Some(t);
             return;
         }
@@ -296,6 +309,14 @@ impl Checker {
             && t.saturating_sub(s) > cfg.tclqv
         {
             self.v(Rule::Tclqv, t, format!("lane {l} changed {} ps after the shift edge > max {} ps", t - s, cfg.tclqv));
+        }
+        if !pins.cs_n
+            && cfg.tclqx > 0
+            && self.t_oe >> l & 1 != 0
+            && let Some(s) = self.last_shift
+            && t.saturating_sub(s) < cfg.tclqx
+        {
+            self.v(Rule::Tclqx, t, format!("lane {l} changed {} ps after the shift edge < min {} ps", t - s, cfg.tclqx));
         }
         if !pins.cs_n
             && self.c_oe >> l & 1 != 0

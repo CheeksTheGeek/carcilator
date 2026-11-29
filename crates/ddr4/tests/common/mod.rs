@@ -92,6 +92,12 @@ pub struct WriteOpts {
     pub dm_n: Option<Vec<u32>>,
     /// Make beat `i`'s DQ X.
     pub x_beat: Option<usize>,
+    /// Per DQ bit: every transition of the bit comes this many ps later (negative: earlier) than the nominal eye centre.
+    pub bit_skew: Vec<(usize, i64)>,
+    /// The skew applies to the transitions of beats `from` and later only.
+    pub bit_skew_from: usize,
+    /// The same for DM_n (lane 0).
+    pub dm_skew: Option<i64>,
 }
 
 pub struct Harness {
@@ -796,17 +802,31 @@ impl Harness {
                 edge[i] - tck / 4
             };
             let unk = if o.x_beat == Some(i) { dqmask } else { 0 };
+            let skew_on = i >= o.bit_skew_from;
+            let skewed: u32 = if skew_on { o.bit_skew.iter().fold(0, |m, (b, _)| m | (1 << b)) & dqmask } else { 0 };
             self.schedule(
                 at as u64,
                 Ev::Dq {
                     val: d,
                     unk,
-                    mask: dqmask,
+                    mask: dqmask & !skewed,
                 },
             );
+            for &(b, s) in o.bit_skew.iter().filter(|_| skew_on) {
+                if (dqmask >> b) & 1 == 1 {
+                    self.schedule(
+                        (at + s) as u64,
+                        Ev::Dq {
+                            val: d,
+                            unk,
+                            mask: 1 << b,
+                        },
+                    );
+                }
+            }
             let dm = o.dm_n.as_ref().map_or(dmmask, |v| v[i]);
             self.schedule(
-                at as u64,
+                (at + o.dm_skew.unwrap_or(0)) as u64,
                 Ev::Dm {
                     val: dm,
                     unk: 0,

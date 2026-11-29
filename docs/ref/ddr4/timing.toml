@@ -5931,6 +5931,277 @@ notes = [39]
 src = "JESD79-4C 13.4 Table 170 (p.242)"
 
 [[param]]
+id = "TdIVW.DDR4-1600"
+name = "TdIVW"
+desc = "Rx mask timing window (total input valid window around Vcent_DQ after VrefDQ training)"
+group = "dq"
+grade = "DDR4-1600"
+max = { value = 0.2 }
+unit = "UI"
+notes = [1, 2, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIVW.DDR4-1866"
+name = "TdIVW"
+desc = "Rx mask timing window (total input valid window around Vcent_DQ after VrefDQ training)"
+group = "dq"
+grade = "DDR4-1866"
+max = { value = 0.2 }
+unit = "UI"
+notes = [1, 2, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIVW.DDR4-2133"
+name = "TdIVW"
+desc = "Rx mask timing window (total input valid window around Vcent_DQ after VrefDQ training)"
+group = "dq"
+grade = "DDR4-2133"
+max = { value = 0.2 }
+unit = "UI"
+notes = [1, 2, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIVW.DDR4-2400"
+name = "TdIVW"
+desc = "Rx mask timing window (total input valid window around Vcent_DQ after VrefDQ training)"
+group = "dq"
+grade = "DDR4-2400"
+max = { value = 0.2 }
+unit = "UI"
+notes = [1, 2, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIVW.DDR4-2666"
+name = "TdIVW"
+desc = "Rx mask timing window (total input valid window around Vcent_DQ after VrefDQ training)"
+group = "dq"
+grade = "DDR4-2666"
+max = { value = 0.22 }
+unit = "UI"
+notes = [1, 2, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIVW.DDR4-2933"
+name = "TdIVW"
+desc = "Rx mask timing window (total input valid window around Vcent_DQ after VrefDQ training)"
+group = "dq"
+grade = "DDR4-2933"
+max = { value = 0.23 }
+unit = "UI"
+notes = [1, 2, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIVW.DDR4-3200"
+name = "TdIVW"
+desc = "Rx mask timing window (total input valid window around Vcent_DQ after VrefDQ training)"
+group = "dq"
+grade = "DDR4-3200"
+max = { value = 0.23 }
+unit = "UI"
+notes = [1, 2, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIPW.DDR4-1600"
+name = "TdIPW"
+desc = "DQ input pulse width at Vcent_DQ"
+group = "dq"
+grade = "DDR4-1600"
+min = { value = 0.58 }
+unit = "UI"
+notes = [5, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIPW.DDR4-1866"
+name = "TdIPW"
+desc = "DQ input pulse width at Vcent_DQ"
+group = "dq"
+grade = "DDR4-1866"
+min = { value = 0.58 }
+unit = "UI"
+notes = [5, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIPW.DDR4-2133"
+name = "TdIPW"
+desc = "DQ input pulse width at Vcent_DQ"
+group = "dq"
+grade = "DDR4-2133"
+min = { value = 0.58 }
+unit = "UI"
+notes = [5, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIPW.DDR4-2400"
+name = "TdIPW"
+desc = "DQ input pulse width at Vcent_DQ"
+group = "dq"
+grade = "DDR4-2400"
+min = { value = 0.58 }
+unit = "UI"
+notes = [5, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIPW.DDR4-2666"
+name = "TdIPW"
+desc = "DQ input pulse width at Vcent_DQ"
+group = "dq"
+grade = "DDR4-2666"
+min = { value = 0.58 }
+unit = "UI"
+notes = [5, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIPW.DDR4-2933"
+name = "TdIPW"
+desc = "DQ input pulse width at Vcent_DQ"
+group = "dq"
+grade = "DDR4-2933"
+min = { value = 0.58 }
+unit = "UI"
+notes = [5, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "TdIPW.DDR4-3200"
+name = "TdIPW"
+desc = "DQ input pulse width at Vcent_DQ"
+group = "dq"
+grade = "DDR4-3200"
+min = { value = 0.58 }
+unit = "UI"
+notes = [5, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQS2DQ.DDR4-1600"
+name = "tDQS2DQ"
+desc = "Rx mask DQS to DQ offset (per DRAM, per bit)"
+group = "dq"
+grade = "DDR4-1600"
+min = { value = -0.17 }
+max = { value = 0.17 }
+unit = "UI"
+notes = [6, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQS2DQ.DDR4-1866"
+name = "tDQS2DQ"
+desc = "Rx mask DQS to DQ offset (per DRAM, per bit)"
+group = "dq"
+grade = "DDR4-1866"
+min = { value = -0.17 }
+max = { value = 0.17 }
+unit = "UI"
+notes = [6, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQS2DQ.DDR4-2133"
+name = "tDQS2DQ"
+desc = "Rx mask DQS to DQ offset (per DRAM, per bit)"
+group = "dq"
+grade = "DDR4-2133"
+min = { value = -0.17 }
+max = { value = 0.17 }
+unit = "UI"
+notes = [6, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQS2DQ.DDR4-2400"
+name = "tDQS2DQ"
+desc = "Rx mask DQS to DQ offset (per DRAM, per bit)"
+group = "dq"
+grade = "DDR4-2400"
+min = { value = -0.17 }
+max = { value = 0.17 }
+unit = "UI"
+notes = [6, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQS2DQ.DDR4-2666"
+name = "tDQS2DQ"
+desc = "Rx mask DQS to DQ offset (per DRAM, per bit)"
+group = "dq"
+grade = "DDR4-2666"
+min = { value = -0.19 }
+max = { value = 0.19 }
+unit = "UI"
+notes = [6, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQS2DQ.DDR4-2933"
+name = "tDQS2DQ"
+desc = "Rx mask DQS to DQ offset (per DRAM, per bit)"
+group = "dq"
+grade = "DDR4-2933"
+min = { value = -0.22 }
+max = { value = 0.22 }
+unit = "UI"
+notes = [6, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQS2DQ.DDR4-3200"
+name = "tDQS2DQ"
+desc = "Rx mask DQS to DQ offset (per DRAM, per bit)"
+group = "dq"
+grade = "DDR4-3200"
+min = { value = -0.22 }
+max = { value = 0.22 }
+unit = "UI"
+notes = [6, 10]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQ2DQ.DDR4-2666"
+name = "tDQ2DQ"
+desc = "Rx mask DQ to DQ offset within a nibble / word (tbd up to DDR4-2400)"
+group = "dq"
+grade = "DDR4-2666"
+max = { value = 0.105 }
+unit = "UI"
+notes = [7]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQ2DQ.DDR4-2933"
+name = "tDQ2DQ"
+desc = "Rx mask DQ to DQ offset within a nibble / word (tbd up to DDR4-2400)"
+group = "dq"
+grade = "DDR4-2933"
+max = { value = 0.115 }
+unit = "UI"
+notes = [7]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
+id = "tDQ2DQ.DDR4-3200"
+name = "tDQ2DQ"
+desc = "Rx mask DQ to DQ offset within a nibble / word (tbd up to DDR4-2400)"
+group = "dq"
+grade = "DDR4-3200"
+max = { value = 0.125 }
+unit = "UI"
+notes = [7]
+src = "JESD79-4C 13.6 Table 171 (p.251)"
+
+[[param]]
 id = "tRPRE.DDR4-1600"
 name = "tRPRE"
 desc = "Read preamble, 1 clock (MR4:A11=0)"

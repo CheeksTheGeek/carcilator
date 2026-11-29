@@ -313,3 +313,23 @@ fn bank_and_rank_states() {
     h.des(30);
     h.assert_clean();
 }
+
+/// The DQ eye (`ddr4::eye`) is a public part of the API: install it, write through it, read the mask back. (Also the test
+/// the mutation runner uses to see that the eye limits are consulted at all.)
+#[test]
+fn eye_api_smoke() {
+    let mut h = Harness::new(cfg(CheckMode::Report));
+    h.init(&MrSetup::default());
+    let e = ddr4::EyeCfg { vcent_pct_x100: h.dev.effective_vref_pct_x100(), ..ddr4::EyeCfg::default() };
+    h.dev.set_eye(e.clone()).unwrap();
+    assert_eq!(h.dev.eye(), Some(&e));
+    let rx = h.dev.rx(true).unwrap();
+    assert!(rx.half_mask_fs > 0 && rx.half_band_fs > 0 && rx.min_pulse_fs > 0);
+    assert_eq!(rx.shift_fs, 0);
+    let a = h.tick(Cmd::Act { bg: 0, ba: 0, row: 1 });
+    let t = h.dev.timings().core.trcd.nck as u64;
+    h.until(a + t);
+    h.write(Cmd::Wr { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) }, &[1, 2, 3, 4, 5, 6, 7, 8], &WriteOpts::default());
+    h.des(30);
+    h.assert_clean();
+}

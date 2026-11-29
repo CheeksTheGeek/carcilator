@@ -47,7 +47,7 @@ fn generated_tables_match_toml() {
         );
     }
     // Row counts as stated in docs/ref/ddr4/README.md.
-    assert_eq!(TIMING_ROWS.len(), 1117);
+    assert_eq!(TIMING_ROWS.len(), 1141);
     assert_eq!(SPEED_BINS.len(), 24);
     assert_eq!(ddr4::generated::COMMAND_ROWS.len(), 27);
     assert_eq!(ddr4::generated::CKE_ROWS.len(), 11);

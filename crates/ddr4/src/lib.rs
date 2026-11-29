@@ -7,6 +7,7 @@ pub mod command;
 pub mod config;
 pub mod datapath;
 pub mod device;
+pub mod eye;
 pub mod feature;
 pub mod features;
 #[rustfmt::skip]
@@ -27,6 +28,7 @@ pub use config::{
     Wpre2Cwl,
 };
 pub use device::{BankState, Device, RankState};
+pub use eye::EyeCfg;
 pub use memory::Addr;
 pub use mr::ModeRegisters;
 pub use pins::{Bits, PinsIn, PinsOut};

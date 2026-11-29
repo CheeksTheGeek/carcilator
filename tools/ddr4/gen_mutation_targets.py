@@ -36,6 +36,8 @@ rows = {
     "tCK(abs)": ["tJIT(per)_tot"], "tCH(abs)": ["tCH(abs)"], "tCL(abs)": ["tCL(abs)"], "tIS": ["tIS(Vref)"],
     "tIH": ["tIH(Vref)"], "tIPW": ["tIPW"], "tDQSS": ["tDQSS", "tDQSS2"], "tDSS": ["tDSS"], "tDSH": ["tDSH"],
     "tDQSH": ["tDQSH"], "tDQSL": ["tDQSL"], "tWPRE": ["tWPRE", "tWPRE2"], "tWPST": ["tWPST"], "PL": ["PL"],
+    # the DQ data eye (crates/ddr4/src/eye.rs): the Rx mask rows, the offset limits of EyeCfg and the read skew limits
+    "TdIVW": ["TdIVW"], "TdIPW": ["TdIPW"], "tDQS2DQ": ["tDQS2DQ"], "tDQ2DQ": ["tDQ2DQ"], "tDQSQ": ["tDQSQ"], "tQH": ["tQH"],
 }
 for lab, ps in rows.items():
     for p in ps:
@@ -51,6 +53,7 @@ for lab, s, k in [
     ("INIT(RESET_n to CKE)", "min", "init.reset_to_cke"), ("INIT(clock stable)", "min", "init.clock_cycles"),
     ("INIT(clock stable)", "min", "init.clock_ps"),
     ("tVREFDQE", "min", "tVREFDQE"), ("tVREFDQX", "min", "tVREFDQX"), ("Vref_time", "min", "Vref_time"),
+    ("Rx mask VdIVW", "max", "eye_vdivw_mv"), ("Rx mask slew", "min", "eye_slew"),
     ("tCT_Enable", "min", "tCT_Enable"), ("tMPX_LH", "min", "tMPX_LH.min"),
     ("tMPX_LH", "max", "tMPX_LH.max_slack"), ("tMPX_HH", "min", "tMPX_HH"), ("tPGM", "min", "tPGM"),
     ("tPGM_Exit", "min", "tPGM_Exit"), ("tPGMPST", "min", "tPGMPST"), ("PPR(sequence) tREFI/4", "min", "ppr.trefi4"),

@@ -48,7 +48,7 @@ the model.
 | `rules` | `Rule` (85 core + 54 feature-owned, each with `name()`, `src()`, `owner()`), `Violation { rule, t_ps, cycle, command, bank, detail, src }` (Display: `DDR4 tRCD violated at <t> ps (cycle n) by RDS8 to BG1 BA2: ... [JESD79-4C §...]`), `classify_param(name)` (every `timing.toml` parameter -> rule / latency / device output / clock statistic / refresh interval). |
 | `feature` | `Feature` trait, `Ctx`, `FrameAction`, `CommandAction`, `WriteAction` (see Extension points). |
 | `datapath` | `ReadBurst`, `WriteBurst`, `Beat` (the burst descriptors features can rewrite). |
-| `spec`, `generated` | The raw generated rows (`TIMING_ROWS` 1117, `SPEED_BINS` 24, `CWL_BANDS`, `COMMAND_ROWS` 27, `CKE_ROWS` 11, `MODE_REGISTER_ROWS` 7, `SOURCE_HASHES`). |
+| `spec`, `generated` | The raw generated rows (`TIMING_ROWS` 1141, `SPEED_BINS` 24, `CWL_BANDS`, `COMMAND_ROWS` 27, `CKE_ROWS` 11, `MODE_REGISTER_ROWS` 7, `SOURCE_HASHES`). |
 
 ## The `eval` contract (for `ddr4-carc`)
 
@@ -95,6 +95,13 @@ the model.
 * Clock and pins: tCK(abs), tCH(abs), tCL(abs), tIS, tIH, tIPW.
 * Write strobe/data: tDQSS (tDQSS2 with a 2 tCK preamble), tDSS, tDSH, tDQSH, tDQSL, tWPRE (tWPRE2), tWPST,
   WR(strobe) (missing/extra DQS edges), DQ(setup/hold) (DQ/DM changing at its DQS edge).
+* DQ data eye (opt-in, `Device::set_eye`, `src/eye.rs`; JESD79-4C §13.6 Table 171, Figure 229): **TdIVW** (a DQ / DM_n transition inside the
+  Rx mask `TdIVW` around `DQS edge + tDQS2DQ(bit)` stores X in that bit of that beat) and **TdIPW** (a pulse of a bit narrower than 0.58 UI).
+  `tDQS2DQ` / `tDQ2DQ` limit the per-bit offsets of `EyeCfg` (`set_eye` returns an error beyond them; `tDQ2DQ` is "tbd" in the standard up
+  to DDR4-2400 and unchecked there), `tDQSQ` / `tQH` limit the read skews. VrefDQ is not simulated electrically: **defined here** (module doc
+  of `eye.rs`) a DQ transition is a constant-slew ramp (default: the Table 171 minimum slew of the grade), the mask band is `Vref +- VdIVW/2`
+  at the *effective VrefDQ of MR6* (trained through §4.13) and the board's `Vcent_DQ` is a parameter, so a VrefDQ error moves rising and
+  falling edges in opposite directions and shrinks the passing window of the DQ delay. Without `set_eye` the model is unchanged.
 
 Spacing rules count CK rising edges against the §13.5-rounded nCK; tCK-fraction rules compare in exact integer
 arithmetic (`ps * 10^6` vs `micro * tCK`), so "at the limit passes, one ps less fails" is well defined.
@@ -269,7 +276,7 @@ bits (no encoding in the spec), asynchronous ODT in DLL-off (ODT set).
 * Temperature is a configuration option (`Options::hot`), not derived from MR2 LP ASR or MR4 TCR.
 * Self-refresh-exit extra REF and FGR "recommended" SR-entry counts (§4.9.5) are not checked beyond SRX(extra REF).
 * Performance: `Timings::hot` (the rows read per clock edge, command and pin change) and a hash index for `Timings::param` replace the string scans of
-  the 1117 timing rows; the device model is about 9% of an E2E run of the generated simulator (the rest is the simulator kernel), see
+  the 1141 timing rows; the device model is about 9% of an E2E run of the generated simulator (the rest is the simulator kernel), see
   `crates/ddr4-carc/README.md`. The 77 name lookups of the feature modules (mostly in mode-dependent paths) still go through `Timings::t(name)`,
   now a hash lookup.
 

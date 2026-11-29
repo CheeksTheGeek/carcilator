@@ -6,14 +6,14 @@ use crate::spec::*;
 
 /// FNV-1a 64 of each source TOML at generation time (checked by the `generated_tables_match_toml` test).
 pub const SOURCE_HASHES: &[(&str, u64)] = &[
-    ("timing.toml", 0xc358e8d15291e176),
+    ("timing.toml", 0x1a2cba26aaec4b41),
     ("speed_bins.toml", 0xc185abb8828f9412),
     ("commands.toml", 0xfc96496c94fcc179),
     ("mode_registers.toml", 0x3575e861b0f49d71),
 ];
 
 /// FNV-1a 64 of everything after the BODY marker line (checked by `generated_body_is_unmodified`).
-pub const BODY_HASH: u64 = 0x39584a26fd07630a;
+pub const BODY_HASH: u64 = 0x277945bb6e2b3124;
 // ---- BODY (hashed) ----
 
 pub static TIMING_ROWS: &[TimingRow] = &[
@@ -507,6 +507,30 @@ pub static TIMING_ROWS: &[TimingRow] = &[
     TimingRow { id: "tHZ(DQ).DDR4-2666", name: "tHZ(DQ)", group: "dq", grade: Some(4), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 170000, exclusive: false }, unit: Unit::Ps, notes: &[39], src: "JESD79-4C 13.4 Table 170 (p.242)" },
     TimingRow { id: "tHZ(DQ).DDR4-2933", name: "tHZ(DQ)", group: "dq", grade: Some(5), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 165000, exclusive: false }, unit: Unit::Ps, notes: &[39], src: "JESD79-4C 13.4 Table 170 (p.242)" },
     TimingRow { id: "tHZ(DQ).DDR4-3200", name: "tHZ(DQ)", group: "dq", grade: Some(6), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 160000, exclusive: false }, unit: Unit::Ps, notes: &[39], src: "JESD79-4C 13.4 Table 170 (p.242)" },
+    TimingRow { id: "TdIVW.DDR4-1600", name: "TdIVW", group: "dq", grade: Some(0), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 200, exclusive: false }, unit: Unit::Ui, notes: &[1, 2, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIVW.DDR4-1866", name: "TdIVW", group: "dq", grade: Some(1), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 200, exclusive: false }, unit: Unit::Ui, notes: &[1, 2, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIVW.DDR4-2133", name: "TdIVW", group: "dq", grade: Some(2), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 200, exclusive: false }, unit: Unit::Ui, notes: &[1, 2, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIVW.DDR4-2400", name: "TdIVW", group: "dq", grade: Some(3), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 200, exclusive: false }, unit: Unit::Ui, notes: &[1, 2, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIVW.DDR4-2666", name: "TdIVW", group: "dq", grade: Some(4), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 220, exclusive: false }, unit: Unit::Ui, notes: &[1, 2, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIVW.DDR4-2933", name: "TdIVW", group: "dq", grade: Some(5), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 230, exclusive: false }, unit: Unit::Ui, notes: &[1, 2, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIVW.DDR4-3200", name: "TdIVW", group: "dq", grade: Some(6), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 230, exclusive: false }, unit: Unit::Ui, notes: &[1, 2, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIPW.DDR4-1600", name: "TdIPW", group: "dq", grade: Some(0), variant: Variant::None, min: Lim::Value { milli: 580, exclusive: false }, max: Lim::Absent, unit: Unit::Ui, notes: &[5, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIPW.DDR4-1866", name: "TdIPW", group: "dq", grade: Some(1), variant: Variant::None, min: Lim::Value { milli: 580, exclusive: false }, max: Lim::Absent, unit: Unit::Ui, notes: &[5, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIPW.DDR4-2133", name: "TdIPW", group: "dq", grade: Some(2), variant: Variant::None, min: Lim::Value { milli: 580, exclusive: false }, max: Lim::Absent, unit: Unit::Ui, notes: &[5, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIPW.DDR4-2400", name: "TdIPW", group: "dq", grade: Some(3), variant: Variant::None, min: Lim::Value { milli: 580, exclusive: false }, max: Lim::Absent, unit: Unit::Ui, notes: &[5, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIPW.DDR4-2666", name: "TdIPW", group: "dq", grade: Some(4), variant: Variant::None, min: Lim::Value { milli: 580, exclusive: false }, max: Lim::Absent, unit: Unit::Ui, notes: &[5, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIPW.DDR4-2933", name: "TdIPW", group: "dq", grade: Some(5), variant: Variant::None, min: Lim::Value { milli: 580, exclusive: false }, max: Lim::Absent, unit: Unit::Ui, notes: &[5, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "TdIPW.DDR4-3200", name: "TdIPW", group: "dq", grade: Some(6), variant: Variant::None, min: Lim::Value { milli: 580, exclusive: false }, max: Lim::Absent, unit: Unit::Ui, notes: &[5, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQS2DQ.DDR4-1600", name: "tDQS2DQ", group: "dq", grade: Some(0), variant: Variant::None, min: Lim::Value { milli: -170, exclusive: false }, max: Lim::Value { milli: 170, exclusive: false }, unit: Unit::Ui, notes: &[6, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQS2DQ.DDR4-1866", name: "tDQS2DQ", group: "dq", grade: Some(1), variant: Variant::None, min: Lim::Value { milli: -170, exclusive: false }, max: Lim::Value { milli: 170, exclusive: false }, unit: Unit::Ui, notes: &[6, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQS2DQ.DDR4-2133", name: "tDQS2DQ", group: "dq", grade: Some(2), variant: Variant::None, min: Lim::Value { milli: -170, exclusive: false }, max: Lim::Value { milli: 170, exclusive: false }, unit: Unit::Ui, notes: &[6, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQS2DQ.DDR4-2400", name: "tDQS2DQ", group: "dq", grade: Some(3), variant: Variant::None, min: Lim::Value { milli: -170, exclusive: false }, max: Lim::Value { milli: 170, exclusive: false }, unit: Unit::Ui, notes: &[6, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQS2DQ.DDR4-2666", name: "tDQS2DQ", group: "dq", grade: Some(4), variant: Variant::None, min: Lim::Value { milli: -190, exclusive: false }, max: Lim::Value { milli: 190, exclusive: false }, unit: Unit::Ui, notes: &[6, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQS2DQ.DDR4-2933", name: "tDQS2DQ", group: "dq", grade: Some(5), variant: Variant::None, min: Lim::Value { milli: -220, exclusive: false }, max: Lim::Value { milli: 220, exclusive: false }, unit: Unit::Ui, notes: &[6, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQS2DQ.DDR4-3200", name: "tDQS2DQ", group: "dq", grade: Some(6), variant: Variant::None, min: Lim::Value { milli: -220, exclusive: false }, max: Lim::Value { milli: 220, exclusive: false }, unit: Unit::Ui, notes: &[6, 10], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQ2DQ.DDR4-2666", name: "tDQ2DQ", group: "dq", grade: Some(4), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 105, exclusive: false }, unit: Unit::Ui, notes: &[7], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQ2DQ.DDR4-2933", name: "tDQ2DQ", group: "dq", grade: Some(5), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 115, exclusive: false }, unit: Unit::Ui, notes: &[7], src: "JESD79-4C 13.6 Table 171 (p.251)" },
+    TimingRow { id: "tDQ2DQ.DDR4-3200", name: "tDQ2DQ", group: "dq", grade: Some(6), variant: Variant::None, min: Lim::Absent, max: Lim::Value { milli: 125, exclusive: false }, unit: Unit::Ui, notes: &[7], src: "JESD79-4C 13.6 Table 171 (p.251)" },
     TimingRow { id: "tRPRE.DDR4-1600", name: "tRPRE", group: "ds", grade: Some(0), variant: Variant::None, min: Lim::Value { milli: 900, exclusive: false }, max: Lim::SeeNote(44), unit: Unit::Tck, notes: &[40], src: "JESD79-4C 13.4 Table 169 (p.237)" },
     TimingRow { id: "tRPRE.DDR4-1866", name: "tRPRE", group: "ds", grade: Some(1), variant: Variant::None, min: Lim::Value { milli: 900, exclusive: false }, max: Lim::SeeNote(44), unit: Unit::Tck, notes: &[40], src: "JESD79-4C 13.4 Table 169 (p.237)" },
     TimingRow { id: "tRPRE.DDR4-2133", name: "tRPRE", group: "ds", grade: Some(2), variant: Variant::None, min: Lim::Value { milli: 900, exclusive: false }, max: Lim::SeeNote(44), unit: Unit::Tck, notes: &[40], src: "JESD79-4C 13.4 Table 169 (p.237)" },

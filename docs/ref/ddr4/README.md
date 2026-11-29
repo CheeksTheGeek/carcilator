@@ -10,7 +10,7 @@ Source: JEDEC JESD79-4C (licensed; neither the PDF nor its full text is in this 
 ## Files
 | File | Covers |
 |---|---|
-| timing.toml | §13.4 Tables 169/170 (all speed grades 1600-3200): 1117 `[[param]]` rows (one per name/grade/width/page-size variant), 52 notes, tRFC1/2/4 per density, tREFI per mode/temperature, §13.5 rounding rules (correction 0.025, integer form), §13.3 clock definitions |
+| timing.toml | §13.4 Tables 169/170 and §13.6 Table 171 (Rx mask: TdIVW, TdIPW, tDQS2DQ, tDQ2DQ; all speed grades 1600-3200): 1141 `[[param]]` rows (one per name/grade/width/page-size variant), 52 notes, tRFC1/2/4 per density, tREFI per mode/temperature, §13.5 rounding rules (correction 0.025, integer form), §13.3 clock definitions |
 | speed_bins.toml | §10 Tables 144-150: 24 speed bins, 372 per-CL rows (tCK range, CWL set, DBI CL), 13 CWL rules, 17 notes |
 | commands.md / commands.toml | §4.1 Table 35 (27 rows, 26 distinct commands, 12 notes), §4.2 CKE truth table (11 rows, 18 notes) |
 | mode_registers.md / .toml | §3.4 access rules, §3.5 MR0-MR6 (78 fields incl. common BG/select rows), MR6 VrefDQ table (51 rows per range), 4 MPR pages and formats |

@@ -6,6 +6,7 @@ use crate::burst::{read_order, write_order};
 use crate::command::{self, BurstSel, CaFrame, Command, DecodeCtx};
 use crate::config::{CheckMode, Config, Geometry, Width};
 use crate::datapath::{Beat, ReadBurst, WriteBurst};
+use crate::eye::{EyeCfg, EyeState, Rx, Tr, dm_index};
 use crate::feature::{CommandAction, Ctx, Feature, FrameAction, Request, Requests, WriteAction};
 use crate::memory::{Addr, Memory};
 use crate::mr::{BurstMode, Fgr, ModeRegisters};
@@ -233,6 +234,9 @@ struct Lane {
     last_edge_t: Option<u64>,
     last_capture: Option<(u64, usize)>,
     last_dq_change: Option<u64>,
+    /// The last captured beats of this lane (burst id, beat index, DQS edge time): the Rx mask of `crate::eye` is checked against
+    /// DQ transitions that happen after the edge.
+    edges: VecDeque<(u64, usize, u64)>,
     /// End time of the last captured beat of any previous burst (fresh-preamble detection).
     last_burst_edge_t: Option<u64>,
     /// (burst cmd cycle, time of the last beat's falling edge) awaiting the postamble end.
@@ -325,6 +329,8 @@ pub struct Device {
     pending_mrs: Option<(u32, u32, bool, u64)>,
     /// Debug trace of decoded commands, committed writes and scheduled reads (`enable_trace`), drained by `take_trace`.
     trace: Option<Vec<String>>,
+    /// The DQ data eye (`set_eye`); None = the zero-width setup / hold rule only.
+    eye: Option<EyeState>,
 }
 
 /// A literal limit of the checker; with the `mutation` feature `DDR4_MUTATE=lit:<key>:+-1` offsets it by one.
@@ -424,6 +430,7 @@ impl Device {
             dormant: false,
             pending_mrs: None,
             trace: None,
+            eye: None,
             cfg,
         }
     }
@@ -1115,6 +1122,10 @@ impl Device {
         if self.out.dq_oe != 0 {
             return;
         }
+        if self.eye.is_some() {
+            self.eye_transitions(t, p);
+            return;
+        }
         for l in 0..self.lanes.len() {
             let ch = p.dq.diff(&self.pins.dq, self.lane_dq_mask(l))
                 | p.dm_n.diff(&self.pins.dm_n, self.lane_dm_mask(l));
@@ -1130,6 +1141,259 @@ impl Device {
                 b.setup_hold = true;
                 let detail = format!("DQ/DM lane {l} changed at the DQS edge of beat {i} (hold)");
                 self.report(Rule::dq_setup_hold, None, detail);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ DQ data eye (crate::eye)
+
+    /// Install the DQ data eye (`crate::eye`): the Rx mask of every DQ bit and DM_n at its tDQS2DQ offset, the board's `Vcent_DQ`
+    /// and the read skews. Rejects offsets beyond the grade's tDQS2DQ / tDQ2DQ and read skews beyond tDQSQ(max) / tQH(min).
+    pub fn set_eye(&mut self, eye: EyeCfg) -> Result<(), String> {
+        let tck = self.eye_grade_tck();
+        let fs = |micro: i64| micro as i128 * tck as i128 / 1000;
+        let (_, d2d) = self.tm.frac("tDQS2DQ");
+        let (_, dq2dq) = self.tm.frac("tDQ2DQ");
+        let (_, dqsq) = self.tm.frac("tDQSQ");
+        let (qh, _) = self.tm.frac("tQH");
+        let nb = self.geo.dq_bits as usize;
+        for (b, o) in eye.rx_offset_ps.iter().enumerate() {
+            if b >= nb && b < 16 {
+                continue;
+            }
+            if let Some(m) = d2d
+                && (*o as i128 * 1000).abs() > fs(m)
+            {
+                return Err(format!("tDQS2DQ of bit {b}: {o} ps beyond +-{} fs (JESD79-4C Table 171)", fs(m)));
+            }
+        }
+        if let Some(m) = dq2dq {
+            let (lo, hi) = eye.rx_offset_ps[..nb].iter().fold((i32::MAX, i32::MIN), |a, o| (a.0.min(*o), a.1.max(*o)));
+            if nb > 0 && (hi - lo) as i128 * 1000 > fs(m) {
+                return Err(format!("tDQ2DQ: offsets span {} ps > {} fs (JESD79-4C Table 171)", hi - lo, fs(m)));
+            }
+        }
+        for b in 0..nb {
+            if let Some(m) = dqsq
+                && eye.rd_late_ps[b] as i128 * 1000 > fs(m)
+            {
+                return Err(format!("tDQSQ of bit {b}: {} ps > {} fs (JESD79-4C Table 169/170)", eye.rd_late_ps[b], fs(m)));
+            }
+            if eye.rd_hold_ps[b] != 0
+                && let Some(m) = qh
+                && (eye.rd_hold_ps[b] as i128 * 1000) < fs(m)
+            {
+                return Err(format!("tQH of bit {b}: {} ps < {} fs (JESD79-4C Table 169/170)", eye.rd_hold_ps[b], fs(m)));
+            }
+        }
+        if eye.vcent_pct_x100 > 10000 {
+            return Err("vcent_pct_x100 above 100 %".into());
+        }
+        self.eye = Some(EyeState::new(eye));
+        Ok(())
+    }
+
+    /// The installed eye configuration.
+    pub fn eye(&self) -> Option<&EyeCfg> {
+        self.eye.as_ref().map(|e| &e.cfg)
+    }
+
+    /// tCK(avg)min of the AC column: Table 171's UI is half of it.
+    fn eye_grade_tck(&self) -> i64 {
+        self.cfg.ac_column().tck_range_ps().0
+    }
+
+    /// The effective VrefDQ (percent x 100 of VDDQ) the receiver uses now.
+    pub fn effective_vref_pct_x100(&self) -> u32 {
+        let (r2, code) = match self.feature::<crate::features::FeatureSet>() {
+            Some(f) => f.vref.effective_or_mr(&self.mr),
+            None => (self.mr.vref_range2(), self.mr.vref_value() as u8),
+        };
+        crate::features::vrefdq::vref_percent_x100(r2, code as u32)
+    }
+
+    /// The resolved Rx mask now. `pristine` ignores a mutated limit (tests derive their boundaries from it).
+    pub fn rx(&self, pristine: bool) -> Option<Rx> {
+        let e = &self.eye.as_ref()?.cfg;
+        #[cfg(feature = "mutation")]
+        let tm = if pristine { &self.tm_true } else { &self.tm };
+        #[cfg(not(feature = "mutation"))]
+        let tm = &self.tm;
+        let g = self.cfg.ac_column().index();
+        let l = |k: &str, v: i64| if pristine { v } else { lit(k, v) };
+        let vdivw = l("eye_vdivw_mv", crate::eye::VDIVW_MV[g] as i64);
+        let slew = if e.slew_mv_per_ns == 0 {
+            l("eye_slew", crate::eye::SLEW_MIN_MV_NS[g] as i64)
+        } else {
+            e.slew_mv_per_ns as i64
+        };
+        let vref = self.effective_vref_pct_x100() as i64;
+        let tdivw = tm.hot.f_tdivw().1.unwrap_or(0);
+        let tdipw = tm.hot.f_tdipw().0.unwrap_or(0);
+        Some(Rx::new(tdivw, tdipw, self.eye_grade_tck(), vdivw, slew, vref, e.vcent_pct_x100 as i64, e.vddq_mv as i64))
+    }
+
+    fn eye_bit_name(b: usize) -> String {
+        if b < 16 { format!("DQ{b}") } else { format!("DM_n{}", b - 16) }
+    }
+
+    /// The DQ bit mask of lane `l` and its DM_n (eye index, pin bit).
+    fn eye_lane_bits(&self, l: usize) -> (u32, Option<(usize, u32)>) {
+        let dmm = self.lane_dm_mask(l);
+        let pos = dmm.trailing_zeros();
+        (self.lane_dq_mask(l), (dmm != 0).then_some((dm_index(pos as usize), pos)))
+    }
+
+    /// DQ / DM_n transitions seen at `t` (the pins before are `self.pins`): the TdIPW pulse width, the Rx mask against the
+    /// beats captured earlier, and the record the next DQS edge looks at.
+    fn eye_transitions(&mut self, t: u64, p: &PinsIn) {
+        let Some(rx) = self.rx(false) else { return };
+        for l in 0..self.lanes.len() {
+            let (dqm, dm) = self.eye_lane_bits(l);
+            // (eye bit, new level, was unknown): a bit going unknown (driver off) is no transition of the data
+            let mut tr: Vec<(usize, bool, bool)> = Vec::new();
+            for b in 0..16usize {
+                if (dqm >> b) & 1 == 1
+                    && let Some(n) = p.dq.get(b as u32)
+                {
+                    match self.pins.dq.get(b as u32) {
+                        Some(o) if o != n => tr.push((b, n, false)),
+                        None => tr.push((b, n, true)),
+                        _ => {}
+                    }
+                }
+            }
+            if let Some((ix, pos)) = dm
+                && let Some(n) = p.dm_n.get(pos)
+            {
+                match self.pins.dm_n.get(pos) {
+                    Some(o) if o != n => tr.push((ix, n, false)),
+                    None => tr.push((ix, n, true)),
+                    _ => {}
+                }
+            }
+            for (b, rising, from_x) in tr {
+                self.lanes[l].last_dq_change = Some(t);
+                let prev = self.eye.as_ref().and_then(|e| e.last[b]);
+                let off_fs = self.eye.as_ref().map_or(0, |e| e.cfg.rx_offset_ps[b] as i64 * 1000);
+                let mut pulse_bad = false;
+                if let Some(pv) = prev
+                    && !from_x
+                    && pv.rising != rising
+                    && ((t - pv.t) as i64) * 1000 < rx.min_pulse_fs
+                {
+                    pulse_bad = true;
+                    self.report(
+                        Rule::TdIPW,
+                        None,
+                        format!(
+                            "{} pulse {} ps < TdIPW {} fs (lane {l})",
+                            Self::eye_bit_name(b),
+                            t - pv.t,
+                            rx.min_pulse_fs
+                        ),
+                    );
+                }
+                // the beats captured before: this transition may lie in their mask (hold side), or before it (new value)
+                let edges: Vec<(u64, usize, u64)> = self.lanes[l].edges.iter().copied().collect();
+                for (id, i, te) in edges {
+                    let k = (t as i64 - te as i64) * 1000;
+                    let place = rx.place(k, off_fs, rising);
+                    let in_pulse = pulse_bad
+                        && prev.is_some_and(|pv| {
+                            let s = te as i64 * 1000 + off_fs;
+                            pv.t as i64 * 1000 <= s && s <= t as i64 * 1000
+                        });
+                    let mut newly = false;
+                    if let Some(w) = self.writes.iter_mut().find(|w| w.cmd_cycle == id)
+                        && let Some(Some(beat)) = w.beats[l].get_mut(i)
+                    {
+                        if place == 0 || in_pulse {
+                            if b < 16 {
+                                newly = (beat.x_dq >> b) & 1 == 0;
+                                beat.x_dq |= 1 << b;
+                            } else {
+                                newly = !beat.x_dm;
+                                beat.x_dm = true;
+                            }
+                        } else if place < 0 && k > 0 && b < 16 {
+                            // the receiver latched after the transition: the new value
+                            beat.dq.val = (beat.dq.val & !(1 << b)) | ((rising as u32) << b);
+                            beat.dq.unk &= !(1 << b);
+                        }
+                    }
+                    if newly && place == 0 {
+                        let (lo, hi) = rx.bad_k_fs(off_fs, rising);
+                        self.report(
+                            Rule::TdIVW,
+                            None,
+                            format!(
+                                "{} transition ({}) {} ps after the DQS edge of beat {i} (lane {l}) is inside the Rx mask ({lo} fs < k < {hi} fs around DQS + tDQS2DQ {} ps, VrefDQ {} %)",
+                                Self::eye_bit_name(b),
+                                if rising { "rising" } else { "falling" },
+                                t as i64 - te as i64,
+                                off_fs / 1000,
+                                self.effective_vref_pct_x100() as f64 / 100.0
+                            ),
+                        );
+                    }
+                }
+                if let Some(e) = self.eye.as_mut() {
+                    e.last[b] = Some(Tr { t, rising, from_x });
+                }
+            }
+        }
+    }
+
+    /// The beat of lane `l` captured at DQS edge `t`: the bits whose last transition lies inside the mask are unknown, those whose
+    /// transition lies entirely after the mask (a negative tDQS2DQ) keep the value before it.
+    fn eye_pre_edge(&mut self, l: usize, beat_i: usize, t: u64, beat: &mut Beat) {
+        let Some(rx) = self.rx(false) else { return };
+        let (dqm, dm) = self.eye_lane_bits(l);
+        let mut bits: Vec<(usize, u32)> = (0..16usize).filter(|b| (dqm >> b) & 1 == 1).map(|b| (b, b as u32)).collect();
+        if let Some(x) = dm {
+            bits.push(x);
+        }
+        for (b, pos) in bits {
+            let Some(tr) = self.eye.as_ref().and_then(|e| e.last[b]) else { continue };
+            let off_fs = self.eye.as_ref().map_or(0, |e| e.cfg.rx_offset_ps[b] as i64 * 1000);
+            let k = (tr.t as i64 - t as i64) * 1000;
+            match rx.place(k, off_fs, tr.rising) {
+                0 => {
+                    if b < 16 {
+                        beat.x_dq |= 1 << b;
+                    } else {
+                        beat.x_dm = true;
+                    }
+                    let (lo, hi) = rx.bad_k_fs(off_fs, tr.rising);
+                    self.report(
+                        Rule::TdIVW,
+                        None,
+                        format!(
+                            "{} transition ({}) {} ps before the DQS edge of beat {beat_i} (lane {l}) is inside the Rx mask ({lo} fs < k < {hi} fs around DQS + tDQS2DQ {} ps, VrefDQ {} %)",
+                            Self::eye_bit_name(b),
+                            if tr.rising { "rising" } else { "falling" },
+                            t as i64 - tr.t as i64,
+                            off_fs / 1000,
+                            self.effective_vref_pct_x100() as f64 / 100.0
+                        ),
+                    );
+                }
+                1 => {
+                    // after the mask: the receiver latched the value before the transition (unknown if the driver was off)
+                    if tr.from_x {
+                        if b < 16 {
+                            beat.x_dq |= 1 << b;
+                        } else {
+                            beat.x_dm = true;
+                        }
+                    } else if b < 16 {
+                        beat.dq.val ^= 1 << b;
+                    } else {
+                        beat.dm_n.val ^= 1 << pos;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -2924,7 +3188,7 @@ impl Device {
                 );
                 return;
             }
-            let setup_hold = self.lanes[l].last_dq_change == Some(t);
+            let setup_hold = self.eye.is_none() && self.lanes[l].last_dq_change == Some(t);
             if setup_hold {
                 self.report(
                     Rule::dq_setup_hold,
@@ -2934,13 +3198,24 @@ impl Device {
             }
             let dq = self.pins.dq.masked(self.lane_dq_mask(l));
             let dm_n = self.pins.dm_n.masked(self.lane_dm_mask(l));
-            self.writes[wi].beats[l][i] = Some(Beat {
+            let id = self.writes[wi].cmd_cycle;
+            let mut beat = Beat {
                 dq,
                 dm_n,
                 t_ps: t,
                 setup_hold,
-            });
-            let id = self.writes[wi].cmd_cycle;
+                x_dq: 0,
+                x_dm: false,
+            };
+            if self.eye.is_some() {
+                self.eye_pre_edge(l, i, t, &mut beat);
+                let e = &mut self.lanes[l].edges;
+                e.push_back((id, i, t));
+                while e.len() > 4 {
+                    e.pop_front();
+                }
+            }
+            self.writes[wi].beats[l][i] = Some(beat);
             if i == 0 {
                 // Write preamble: DQS driven for >= tWPRE before the first data edge (fresh preamble only).
                 let fresh = self.lanes[l]
@@ -3155,10 +3430,15 @@ impl Device {
                         word.unk |= dqm;
                         mask |= dqm;
                     }
-                    Some(b) => {
+                    Some(mut b) => {
                         let mut d = b.dq.masked(dqm);
                         if b.setup_hold || whole_x {
                             d = Bits { val: 0, unk: dqm };
+                        }
+                        d.unk |= b.x_dq & dqm;
+                        d.val &= !d.unk;
+                        if b.x_dm {
+                            b.dm_n = Bits { val: 0, unk: dmm };
                         }
                         let mut write_lane = true;
                         if dmm != 0 && (dm_en || dbi_en) {

@@ -65,6 +65,8 @@ pub struct CWorld {
     /// Real cache state and data of every RN-F, per line (single-writer / stale-copy scoreboard).
     pub st: Vec<Vec<St>>,
     pub data: Vec<Vec<Line>>,
+    /// Unknown planes of the RN-F cache data (data bits that arrived as X / Z travel on unchanged).
+    pub xd: Vec<Vec<Line>>,
     pub touched: Vec<usize>,
     reports: Vec<Report>,
     seq: u64,
@@ -93,6 +95,7 @@ impl CWorld {
             snoop_snaps: HashMap::new(),
             st: vec![vec![St::I; total]; n_rnf],
             data: vec![vec![[0; WORDS]; total]; n_rnf],
+            xd: vec![vec![[0; WORDS]; total]; n_rnf],
             touched: Vec::new(),
             reports: Vec::new(),
             seq: 0,
@@ -237,6 +240,7 @@ struct RTx {
     beats: u8,
     data: Line,
     resp: u8,
+    xdat: Line,
 }
 
 #[derive(Clone, Debug)]
@@ -356,7 +360,7 @@ impl RnF {
         let txn = self.txn_ctr;
         self.txn_ctr = (txn + 1) & 0x3FF;
         let flit = self.mkreq(op, line, txn);
-        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0 });
+        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0, xdat: [0; WORDS] });
         self.ep.send(flit);
     }
 
@@ -366,6 +370,7 @@ impl RnF {
         for k in 0..WORDS {
             if mask >> k & 1 != 0 {
                 w.data[i][line][k] = vals[k];
+                w.xd[i][line][k] = 0;
                 w.golden[line][k] = vals[k];
             }
         }
@@ -552,6 +557,7 @@ impl RnF {
         let Some(t) = self.tx.as_mut() else { return };
         let half = usize::from(f.data_id >> 1) * 4;
         t.data[half..half + 4].copy_from_slice(&f.data);
+        t.xdat[half..half + 4].copy_from_slice(&f.xd);
         t.beats |= 1 << (f.data_id >> 1);
         t.resp = f.resp;
         t.dbid = Some(f.dbid);
@@ -578,6 +584,7 @@ impl RnF {
             e = St::UC;
         }
         w.data[self.cfg.idx][line] = t.data;
+        w.xd[self.cfg.idx][line] = t.xdat;
         self.rn_state(w, line, e, Why::Req { opc: op, resp });
         if let Some((mask, vals)) = t.store {
             if e.unique() {
@@ -618,6 +625,7 @@ impl RnF {
                 };
                 if cur == St::I {
                     w.data[self.cfg.idx][line] = [0; WORDS];
+                    w.xd[self.cfg.idx][line] = [0; WORDS];
                 }
                 self.rn_state(w, line, e, Why::Req { opc: op, resp });
                 let (mask, vals) = t.store.unwrap();
@@ -637,6 +645,7 @@ impl RnF {
             MAKE_UNIQUE => {
                 let (_, vals) = t.store.unwrap();
                 w.data[self.cfg.idx][line] = vals;
+                w.xd[self.cfg.idx][line] = [0; WORDS];
                 w.golden[line] = vals;
                 self.rn_state(w, line, St::UD, Why::Req { opc: op, resp });
                 w.stats.stores += 1;
@@ -678,7 +687,8 @@ impl RnF {
             _ => (0b000, St::I),
         };
         let payload = if resp == 0 { [0; WORDS] } else { data };
-        for f in data_flits(self.id, HN, dbid, COPY_BACK_WR_DATA, resp, 0, &payload, &[0; WORDS], &[0, 2], FULLBE) {
+        let xpay = if resp == 0 { [0; WORDS] } else { w.xd[i][line] };
+        for f in data_flits(self.id, HN, dbid, COPY_BACK_WR_DATA, resp, 0, &payload, &xpay, &[0, 2], FULLBE) {
             self.ep.send(f);
         }
         // CopyBackWrData_I: a snoop took the dirty data (or the line is clean now); the requester ends Invalid
@@ -695,6 +705,7 @@ impl RnF {
         let line = line_of(f.addr);
         let st = w.st[i][line];
         let data = w.data[i][line];
+        let xdata = w.xd[i][line];
         let opc = f.opcode;
         let pick = |rng: &mut Rng, v: &[St]| v[rng.below(v.len() as u64) as usize];
         let to = match (opc, st) {
@@ -734,7 +745,7 @@ impl RnF {
         w.stats.snoops += 1;
         w.snoop_snaps.insert((i, f.txn), w.golden[line]);
         if with_data {
-            for fl in data_flits(self.id, HN, f.txn, SNP_RESP_DATA, resp, 0, &data, &[0; WORDS], &[0, 2], FULLBE) {
+            for fl in data_flits(self.id, HN, f.txn, SNP_RESP_DATA, resp, 0, &data, &xdata, &[0, 2], FULLBE) {
                 self.ep.send(fl);
             }
         } else {
@@ -787,7 +798,9 @@ struct HTx {
     wbeats: u8,
     combined: bool,
     sent_dbid: bool,
-    snp_partial: HashMap<(usize, u16), (u8, Line)>,
+    snp_partial: HashMap<(usize, u16), (u8, Line, Line)>,
+    /// Unknown plane of the dirty / clean data a snoop returned.
+    snp_x: Line,
 }
 
 #[derive(Clone, Debug)]
@@ -816,7 +829,7 @@ pub struct HnF {
     sn_map: HashMap<u16, usize>,
     sn_ctr: u16,
     wb_pending: Vec<u32>,
-    bg: HashMap<u16, Line>,
+    bg: HashMap<u16, (Line, Line)>,
     cyc: u64,
     armed: bool,
     /// What the Home drives on each link (RN links, then the SN link).
@@ -1003,6 +1016,7 @@ impl HnF {
             combined: false,
             sent_dbid: false,
             snp_partial: HashMap::new(),
+            snp_x: [0; WORDS],
         };
         self.htx[id] = Some(t);
         match f.opcode {
@@ -1135,6 +1149,7 @@ impl HnF {
             return;
         }
         t.mem = have;
+        t.mem_x = t.snp_x;
         self.hn_data_ready(w, id);
     }
 
@@ -1177,7 +1192,8 @@ impl HnF {
                     let t = self.htx[id].as_mut().unwrap();
                     t.pending_pd_write = true;
                     t.phase = Ph::SnWr;
-                    self.sn_write(id, line, d, [0; WORDS]);
+                    let x = self.htx[id].as_ref().unwrap().snp_x;
+                    self.sn_write(id, line, d, x);
                     return;
                 }
                 self.hn_reply(w, id, pass);
@@ -1187,7 +1203,8 @@ impl HnF {
                     let t = self.htx[id].as_mut().unwrap();
                     t.pending_pd_write = true;
                     t.phase = Ph::SnWr;
-                    self.sn_write(id, line, d, [0; WORDS]);
+                    let x = self.htx[id].as_ref().unwrap().snp_x;
+                    self.sn_write(id, line, d, x);
                     return;
                 }
                 self.hn_reply(w, id, false);
@@ -1303,12 +1320,14 @@ impl HnF {
                 let key = (l, f.txn);
                 let Some(&id) = self.snp_map.get(&key) else { return };
                 let t = self.htx[id].as_mut().unwrap();
-                let e = t.snp_partial.entry(key).or_insert((0, [0; WORDS]));
+                let e = t.snp_partial.entry(key).or_insert((0, [0; WORDS], [0; WORDS]));
                 let h = usize::from(f.data_id >> 1) * 4;
                 e.1[h..h + 4].copy_from_slice(&f.data);
+                e.2[h..h + 4].copy_from_slice(&f.xd);
                 e.0 |= 1 << (f.data_id >> 1);
                 if e.0 == 0b11 {
-                    let (_, data) = t.snp_partial.remove(&key).unwrap();
+                    let (_, data, xdata) = t.snp_partial.remove(&key).unwrap();
+                    t.snp_x = xdata;
                     // Dirty data of a request that never hands the line on goes to memory at once: the snoopee may keep a Unique copy and
                     // write newer data back before this request finishes, which must reach memory after this older data
                     let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID);
@@ -1319,7 +1338,7 @@ impl HnF {
                         t.any = Some(data);
                     }
                     if write_now {
-                        self.hn_background_write(line, data);
+                        self.hn_background_write(line, data, xdata);
                     }
                     self.hn_snoop_resp(w, l, f);
                 }
@@ -1360,16 +1379,16 @@ impl HnF {
         }
         if resp & 4 != 0 {
             // PassDirty: the dirty data goes to memory
-            self.hn_background_write(t.line, t.wdata);
+            self.hn_background_write(t.line, t.wdata, t.wdata_x);
         }
     }
 
     /// A write to the SN that no request is waiting for (copy-back data).
-    fn hn_background_write(&mut self, line: usize, data: Line) {
+    fn hn_background_write(&mut self, line: usize, data: Line, x: Line) {
         let txn = self.sn_ctr;
         self.sn_ctr = (txn + 1) & 0x3FF;
         self.sn_map.insert(txn, usize::MAX);
-        self.bg.insert(txn, data);
+        self.bg.insert(txn, (data, x));
         self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: WRITE_NO_SNP_FULL, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ..Default::default() });
     }
 
@@ -1412,9 +1431,9 @@ impl HnF {
         }
         let Some(&id) = self.sn_map.get(&f.txn) else { return };
         if id == usize::MAX {
-            let data = self.bg.remove(&f.txn).unwrap();
+            let (data, x) = self.bg.remove(&f.txn).unwrap();
             self.sn_map.remove(&f.txn);
-            self.sn_send_data(f.dbid, data, [0; WORDS]);
+            self.sn_send_data(f.dbid, data, x);
             return;
         }
         self.sn_map.remove(&f.txn);

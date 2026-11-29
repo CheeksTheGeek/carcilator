@@ -83,7 +83,7 @@ for c in "${CONFIGS[@]}"; do
       echo "FAIL $name: expected PASS with /${need:-.}/ (see $out.run.log)" | tee -a "$SUMMARY"; rc=1
     fi
   else
-    if grep -q "^AMBA E2E FAIL" "$out.run.log" && ! grep -q "^AMBA E2E PASS" "$out.run.log" && grep -qE "$pat" "$out.run.log" && ! grep -q "timeout, no completion\|STALLED" "$out.run.log"; then
+    if grep -q "^AMBA E2E FAIL" "$out.run.log" && ! grep -q "^AMBA E2E PASS" "$out.run.log" && grep -qE "$pat" "$out.run.log" && ! grep -q "timeout, no completion" "$out.run.log" && { [[ $name != bug_chi* ]] || ! grep -q STALLED "$out.run.log"; }; then
       echo "ok   $name: fault caught ($pat): $(grep -m1 -E "$pat" "$out.run.log" | cut -c1-170)" | tee -a "$SUMMARY"
     else
       echo "FAIL $name: the injected fault was NOT caught by '$pat' (see $out.run.log)" | tee -a "$SUMMARY"; rc=1

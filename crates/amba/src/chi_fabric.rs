@@ -22,6 +22,8 @@ pub struct RniCfg {
     pub issue_pct: u32,
     /// 1: once, after 20 operations, a request flit is sent without an L-credit (LNK-1 at the pins).
     pub fault: u8,
+    /// Byte 0 of word 2 of every payload written carries unknown bits (they must read back unchanged).
+    pub xdata: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +39,7 @@ struct ROp {
     wdata_sent: bool,
     beats: u8,
     data: Line,
+    xd: Line,
     retry: Option<u8>,
 }
 
@@ -50,6 +53,7 @@ pub struct ChiRni {
     txn_ctr: u16,
     grants: [u32; 16],
     exp: Vec<Line>,
+    exp_x: Vec<Line>,
     token: u64,
     pub ops_done: u64,
     pub checked: u64,
@@ -71,6 +75,7 @@ impl ChiRni {
             .collect();
         let token = 0x7000_0000 + (u64::from(cfg.id) << 36);
         let cfg_fault = cfg.fault;
+        let n_total = cfg.n_lines + 2;
         ChiRni {
             rng: Rng::new(cfg.seed),
             cfg,
@@ -86,6 +91,7 @@ impl ChiRni {
             op: None,
             txn_ctr: 0,
             grants: [0; 16],
+            exp_x: vec![[0; 8]; n_total],
             exp,
             token,
             ops_done: 0,
@@ -150,7 +156,7 @@ impl ChiRni {
             flit.addr += if mask & 0xF0 != 0 { 0x20 } else { 0 };
         }
         self.ep.send(flit.clone());
-        self.op = Some(ROp { op, line, txn, flit, store, dbid: None, dbid_src: HN, comp: false, wdata_sent: false, beats: 0, data: [0; 8], retry: None });
+        self.op = Some(ROp { op, line, txn, flit, store, dbid: None, dbid_src: HN, comp: false, wdata_sent: false, beats: 0, data: [0; 8], xd: [0; 8], retry: None });
     }
 
     fn issue(&mut self) {
@@ -188,7 +194,8 @@ impl ChiRni {
     fn exp_write(&mut self, line: usize, mask: u8, vals: &Line) {
         for w in 0..8 {
             if mask >> w & 1 != 0 {
-                self.exp[line][w] = vals[w];
+                self.exp[line][w] = if self.cfg.xdata && w == 2 { vals[w] & !0xFF } else { vals[w] };
+                self.exp_x[line][w] = if self.cfg.xdata && w == 2 { 0xFF } else { 0 };
             }
         }
     }
@@ -219,7 +226,14 @@ impl ChiRni {
             let h = usize::from(d >> 1) * 4;
             let mut data = [0u64; 4];
             data.copy_from_slice(&payload[h..h + 4]);
-            self.ep.send(Flit { ch: Ch::Dat, src: self.cfg.id, tgt, txn: dbid, opcode: NON_COPY_BACK_WR_DATA, data_id: d, be, data, ..Flit::default() });
+            let mut xd = [0u64; 4];
+            if self.cfg.xdata && h == 0 && mask >> 2 & 1 != 0 {
+                xd[2] = 0xFF;
+            }
+            if xd[2] != 0 {
+                data[2] &= !0xFF;
+            }
+            self.ep.send(Flit { ch: Ch::Dat, src: self.cfg.id, tgt, txn: dbid, opcode: NON_COPY_BACK_WR_DATA, data_id: d, be, data, xd, ..Flit::default() });
         }
         self.op.as_mut().unwrap().wdata_sent = true;
     }
@@ -260,12 +274,13 @@ impl ChiRni {
         let Some(o) = self.op.as_mut() else { return };
         let half = usize::from(f.data_id >> 1) * 4;
         o.data[half..half + 4].copy_from_slice(&f.data);
+        o.xd[half..half + 4].copy_from_slice(&f.xd);
         o.beats |= 1 << (f.data_id >> 1);
         if o.beats == 0b11 {
-            let (line, data, op) = (o.line, o.data, o.op);
+            let (line, data, op, xd) = (o.line, o.data, o.op, o.xd);
             if self.own(line) || line >= self.cfg.n_lines {
                 self.checked += 1;
-                if data != self.exp[line] {
+                if data != self.exp[line] || xd != self.exp_x[line] {
                     self.errors.push(format!("rn-i {op:#x} read of own line {line}: {data:x?}, expected {:x?}", self.exp[line]));
                 }
             }

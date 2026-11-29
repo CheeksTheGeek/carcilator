@@ -4,6 +4,7 @@
 
 mod common;
 mod gen2neg;
+mod negneg;
 
 use common::*;
 use usb3::code::*;
@@ -537,6 +538,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.end()
         }
         Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
+        Rule::ScdFormat | Rule::ScdEnd | Rule::ScdOrder | Rule::LbpmFormat | Rule::LbpmFields | Rule::CapMatch | Rule::NegRate => return (negneg::neg_rule(rule), w),
         Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq => return (gen2neg::neg2(rule), w),
     };
     (ids, w)
@@ -604,4 +606,15 @@ fn a_clean_stream_reports_nothing() {
     w.run_alive(3000);
     assert_eq!(w.end(), Vec::<&str>::new());
     let _ = LineItem::Idle;
+}
+
+#[test]
+fn a_clean_negotiation_reports_nothing_and_is_read_as_gen2() {
+    let (n, end) = negneg::Plan::healthy().build();
+    let (ids, c) = n.run(end);
+    for v in &c.v {
+        eprintln!("  {} {} t={}", v.rule.id(), v.msg, v.t);
+    }
+    assert_eq!(ids, Vec::<&str>::new());
+    assert!(c.is_gen2());
 }

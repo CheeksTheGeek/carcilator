@@ -6,6 +6,7 @@
 
 use crate::code::*;
 use crate::hdr::*;
+use crate::neg::*;
 use crate::sym::*;
 use crate::sym2::{SymRx2, SymTx2};
 use std::collections::VecDeque;
@@ -130,6 +131,10 @@ pub enum L {
     /// A downstream port signalling Warm Reset: LFPS for tReset (6.9.3, Table 6-30).
     WarmReset,
     PollLfps,
+    /// Polling.LFPSPlus (7.5.4.4), Polling.PortMatch (7.5.4.5), Polling.PortConfig (7.5.4.6): SuperSpeedPlus ports only.
+    PollLfpsPlus,
+    PollPortMatch,
+    PollPortConfig,
     PollRxEq,
     PollActive,
     PollConfig,
@@ -193,6 +198,12 @@ pub struct Timing {
     pub gen2: bool,
     /// Symbol time of this MAC (ps): 2000 (Gen 1) or 825 (Gen 2).
     pub tick_ps: u64,
+    /// SuperSpeedPlus capable port: Polling runs the capability negotiation (SCD1, Polling.LFPSPlus with SCD2, Polling.PortMatch / PortConfig with LBPM, 7.5.4) at the Gen 1
+    /// tick and switches to the matched rate at Polling.RxEQ (README 8.11). `cap_gen2` is its highest PHY capability (Gen 2x1; false = Gen 1x1), `alt` the Gen 2 timing it
+    /// switches to (`Timing::gen2()` with the run's scaled values).
+    pub ssp: bool,
+    pub cap_gen2: bool,
+    pub alt: Option<Box<Timing>>,
 }
 
 impl Timing {
@@ -237,7 +248,17 @@ impl Timing {
             skp_interval: 640,
             gen2: true,
             tick_ps: G2_TICK_PS,
+            ssp: false,
+            cap_gen2: true,
+            alt: None,
         }
+    }
+}
+
+impl Timing {
+    /// A SuperSpeedPlus capable port (highest PHY capability Gen 2x1 when `cap_gen2`, else Gen 1x1) with the specification values at both rates.
+    pub fn ssp(cap_gen2: bool) -> Timing {
+        Timing { ssp: true, cap_gen2, alt: Some(Box::new(Timing::gen2())), ..Timing::default() }
     }
 }
 
@@ -277,6 +298,9 @@ impl Default for Timing {
             skp_interval: 354,
             gen2: false,
             tick_ps: TICK_PS,
+            ssp: false,
+            cap_gen2: false,
+            alt: None,
         }
     }
 }
@@ -409,6 +433,32 @@ pub struct Mac {
     lfps_rx_prev: bool,
     lfps_sent_at_first_rx: u32,
     burst_phase: u64,
+    // SuperSpeedPlus negotiation (Polling.LFPS with SCD, LFPSPlus, PortMatch, PortConfig)
+    neg: bool,
+    alt: Option<Box<Timing>>,
+    script: Script,
+    poll_start: u64,
+    lfps_rx_start: u64,
+    lfps_idle_len: u64,
+    scd_rx: ScdRx,
+    lbpm_rx: LbpmRx,
+    /// SCD1 / SCD2 / plain bursts sent in the current substate, SCD seen, first SCD received after this many SCD1 sent.
+    scd_tx_units: u32,
+    scd_tx_after_rx: u32,
+    scd2_tx_after_rx: u32,
+    plain_mode: bool,
+    plain_tx: u32,
+    scd_bit: usize,
+    end_scd_due: bool,
+    lbpm_open: bool,
+    lbpm_t0: u64,
+    cap_gen2: bool,
+    pm_rx_match: u32,
+    pm_tx_after: u32,
+    cfg_rx_run: u32,
+    cfg_tx_after: u32,
+    cfg_extra: u32,
+    hold_since: Option<u64>,
     lf: Lf,
     ux_entry_t: u64,
     ping_next: u64,
@@ -464,8 +514,10 @@ pub struct Mac {
 }
 
 impl Mac {
-    pub fn new(role: Role, cfg: Timing) -> Mac {
+    pub fn new(role: Role, mut cfg: Timing) -> Mac {
         let gen2 = cfg.gen2;
+        let alt = cfg.alt.take();
+        let (neg, cap_gen2) = (cfg.ssp && !gen2, cfg.cap_gen2);
         let mut m = Mac {
             role,
             cfg,
@@ -498,6 +550,30 @@ impl Mac {
             lfps_rx_prev: false,
             lfps_sent_at_first_rx: 0,
             burst_phase: 0,
+            neg: false,
+            alt: None,
+            script: Script::default(),
+            poll_start: 0,
+            lfps_rx_start: 0,
+            lfps_idle_len: 0,
+            scd_rx: ScdRx::default(),
+            lbpm_rx: LbpmRx::default(),
+            scd_tx_units: 0,
+            scd_tx_after_rx: 0,
+            scd2_tx_after_rx: 0,
+            plain_mode: false,
+            plain_tx: 0,
+            scd_bit: 0,
+            end_scd_due: false,
+            lbpm_open: false,
+            lbpm_t0: 0,
+            cap_gen2: false,
+            pm_rx_match: 0,
+            pm_tx_after: 0,
+            cfg_rx_run: 0,
+            cfg_tx_after: 0,
+            cfg_extra: 0,
+            hold_since: None,
             lf: Lf::None,
             ux_entry_t: 0,
             ping_next: 0,
@@ -547,11 +623,38 @@ impl Mac {
             log: Vec::new(),
             verbose: false,
         };
+        m.neg = neg;
+        m.alt = alt;
+        m.cap_gen2 = cap_gen2 && m.alt.is_some();
         m.set(L::RxDetectQuiet);
         m
     }
 
+    /// Operate at the other rate (SuperSpeedPlus ports only): the timing set, the serializer and the parser are exchanged, the tick counters are rescaled to the new tick.
+    fn switch_rate(&mut self, gen2: bool) {
+        if self.cfg.gen2 == gen2 {
+            return;
+        }
+        let Some(mut other) = self.alt.take() else { return };
+        let old = self.cfg.tick_ps;
+        std::mem::swap(&mut self.cfg, &mut *other);
+        self.alt = Some(other);
+        let new = self.cfg.tick_ps;
+        self.now = self.now * old / new;
+        self.t_st = self.t_st * old / new;
+        self.tx = TxAny::new(gen2);
+        self.rx = RxAny::new(gen2);
+        self.smask = if gen2 { 15 } else { 7 };
+        self.lfps_rx_len = 0;
+        self.lfps_rx_prev = false;
+        self.lfps_idle_len = 0;
+        self.script.clear();
+    }
+
     fn set(&mut self, s: L) {
+        if self.neg && matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
+            self.switch_rate(false);
+        }
         if self.verbose {
             self.log.push(format!("t={} {:?} {:?} -> {:?}", self.now, self.role, self.st, s));
         }
@@ -567,6 +670,7 @@ impl Mac {
         self.sds_sent = false;
         self.idle_consec = 0;
         self.tx.clear();
+        self.script.clear();
         self.lf = Lf::None;
     }
 
@@ -845,21 +949,73 @@ impl Mac {
 
     fn lfps_rx_note(&mut self, on: bool) {
         if on {
-            self.lfps_rx_len += 1;
-        } else if self.lfps_rx_prev {
-            // a burst ended
-            if self.st == L::PollLfps && (self.cfg.ns(200)..=self.cfg.ns(3000)).contains(&self.lfps_rx_len) {
-                if self.lfps_rx_bursts == 0 {
-                    self.lfps_sent_at_first_rx = self.lfps_tx_burst;
-                }
-                self.lfps_rx_bursts += 1;
+            if !self.lfps_rx_prev {
+                self.lfps_rx_start = self.now;
             }
-            self.lfps_rx_len = 0;
+            self.lfps_rx_len += 1;
+            self.lfps_idle_len = 0;
+        } else {
+            self.lfps_idle_len += 1;
+            if self.lfps_rx_prev {
+                // a burst ended
+                if matches!(self.st, L::PollLfps | L::PollLfpsPlus) && (self.cfg.ns(200)..=self.cfg.ns(3000)).contains(&self.lfps_rx_len) {
+                    if self.lfps_rx_bursts == 0 {
+                        self.lfps_sent_at_first_rx = self.lfps_tx_burst;
+                    }
+                    self.lfps_rx_bursts += 1;
+                }
+                if self.neg {
+                    self.on_neg_burst(self.lfps_rx_start, self.lfps_rx_len);
+                }
+                self.lfps_rx_len = 0;
+            }
         }
         if !on && !self.lfps_rx_prev {
             self.lfps_rx_len = 0;
         }
         self.lfps_rx_prev = on;
+    }
+
+    /// A received LFPS burst (start tick, length in ticks) of a negotiating port: SCD trains in Polling.LFPS / LFPSPlus, LBPM in PortMatch / PortConfig.
+    fn on_neg_burst(&mut self, start: u64, len: u64) {
+        let (sp, lp) = (start * self.cfg.tick_ps, len * self.cfg.tick_ps);
+        match self.st {
+            L::PollLfps | L::PollLfpsPlus => {
+                if let Some(k) = self.scd_rx.burst(sp, lp) {
+                    if self.verbose {
+                        self.log.push(format!("t={} {:?} SCD{k} received", self.now, self.role));
+                    }
+                }
+            }
+            L::PollPortMatch | L::PollPortConfig => {
+                if let Some(b) = self.lbpm_rx.burst(lp) {
+                    self.on_lbpm(b);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_lbpm(&mut self, b: u8) {
+        match (self.st, decode_lbpm(b)) {
+            (L::PollPortMatch, Lbpm::Cap { gen2, x2: false }) => {
+                if gen2 == self.cap_gen2 {
+                    self.pm_rx_match += 1;
+                } else {
+                    // the port with the higher capability adjusts to the partner's (7.5.4.5.2)
+                    if self.cap_gen2 && !gen2 {
+                        self.cap_gen2 = false;
+                        self.pm_tx_after = 0;
+                    }
+                    self.pm_rx_match = 0;
+                }
+            }
+            (L::PollPortMatch, Lbpm::Ready) => self.pm_rx_match += 1,
+            (L::PollPortConfig, Lbpm::Ready) => self.cfg_rx_run += 1,
+            (L::PollPortMatch, _) => self.pm_rx_match = 0,
+            (L::PollPortConfig, _) => self.cfg_rx_run = 0,
+            _ => {}
+        }
     }
 
     // ---------------- receive events ----------------
@@ -1225,13 +1381,18 @@ impl Mac {
                     self.lfps_rx_bursts = 0;
                     self.lfps_sent_at_first_rx = 0;
                     self.burst_phase = 0;
+                    self.poll_enter();
                     self.set(L::PollLfps);
                 } else {
                     self.set(L::RxDetectQuiet);
                 }
                 Item::Idle
             }
+            L::PollLfps if self.neg => self.run_poll_ssp(age),
             L::PollLfps => self.run_poll_lfps(age),
+            L::PollLfpsPlus => self.run_lfps_plus(),
+            L::PollPortMatch => self.run_port_match(),
+            L::PollPortConfig => self.run_port_config(),
             L::PollRxEq => {
                 if self.tx.is_empty() {
                     if self.tseq_sent >= self.cfg.tseq_sets {
@@ -1340,6 +1501,237 @@ impl Mac {
             L::U0 => self.run_u0(),
             L::U1 | L::U2 | L::U3 => self.run_ux(),
         }
+    }
+
+    fn poll_enter(&mut self) {
+        self.poll_start = self.now;
+        self.scd_rx = ScdRx::default();
+        self.lbpm_rx = LbpmRx::default();
+        self.scd_tx_units = 0;
+        self.scd_tx_after_rx = 0;
+        self.scd2_tx_after_rx = 0;
+        self.plain_mode = false;
+        self.plain_tx = 0;
+        self.scd_bit = 0;
+        self.end_scd_due = false;
+        self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
+        self.hold_since = None;
+    }
+
+    /// One tick of the script (or electrical idle when it is empty), counting the segments it starts.
+    fn script_tick(&mut self) -> Item {
+        match self.script.tick() {
+            None => Item::Idle,
+            Some((on, tag)) => {
+                match tag {
+                    Tag::Plain => self.lfps_tx_burst += 1,
+                    Tag::ScdLast => {
+                        self.scd_tx_units += 1;
+                        if self.st == L::PollLfps && self.scd_rx.scd1 + self.scd_rx.scd2 > 0 {
+                            self.scd_tx_after_rx += 1;
+                        }
+                        if self.st == L::PollLfpsPlus && self.scd_rx.scd2 > 0 {
+                            self.scd2_tx_after_rx += 1;
+                        }
+                    }
+                    Tag::LbpmEnd => {
+                        if self.st == L::PollPortMatch && self.pm_rx_match >= 2 {
+                            self.pm_tx_after += 1;
+                        }
+                        if self.st == L::PollPortConfig {
+                            if self.cfg_rx_run >= 2 {
+                                self.cfg_tx_after += 1;
+                            }
+                            if self.hold_since.is_some() || self.cfg_extra > 0 {
+                                self.cfg_extra = self.cfg_extra.saturating_sub(1);
+                            }
+                        }
+                    }
+                    Tag::None => {}
+                }
+                if on { Item::Lfps } else { Item::Idle }
+            }
+        }
+    }
+
+    /// The 4 logic values of one SCD as bursts (6.9.4.2): the last burst of the unit is tagged.
+    fn push_scd(&mut self, kind2: bool) {
+        let bits = if kind2 { SCD2 } else { SCD1 };
+        for (i, &b) in bits.iter().enumerate() {
+            let rep = self.cfg.ns(repeat_ps(b) / 1000);
+            let burst = self.cfg.polling_burst;
+            self.script.push(true, burst, if i == 3 { Tag::ScdLast } else { Tag::None });
+            self.script.push(false, rep.saturating_sub(burst), Tag::None);
+        }
+    }
+
+    fn push_plain(&mut self) {
+        self.script.push(true, self.cfg.polling_burst, Tag::Plain);
+        self.script.push(false, self.cfg.polling_repeat - self.cfg.polling_burst, Tag::None);
+    }
+
+    fn push_end_scd(&mut self) {
+        self.script.push(true, self.cfg.ns(END_SCD_BURST_PS / 1000), Tag::None);
+        self.script.push(false, self.cfg.ns(END_SCD_IDLE_PS / 1000), Tag::None);
+    }
+
+    /// Polling.LFPS of a SuperSpeedPlus port (7.5.4.3): SCD1 trains; leaves to Polling.LFPSPlus after two SCD1 sent following one SCD received, or to Polling.RxEQ at Gen 1
+    /// when the partner turns out to be SuperSpeed (no SCD, four SCD1 sent, partner's bursts seen, then 16 bursts without varying tRepeat or 60 us without LFPS).
+    fn run_poll_ssp(&mut self, _age: u64) -> Item {
+        let quiet60 = self.cfg.ns(60_000);
+        if self.now - self.poll_start >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        let scd_seen = self.scd_rx.scd1 + self.scd_rx.scd2 > 0;
+        if scd_seen && self.scd_tx_after_rx >= 2 && self.script.is_empty() {
+            self.end_scd_due = true;
+            self.set(L::PollLfpsPlus);
+            return Item::Idle;
+        }
+        if !scd_seen && self.plain_mode {
+            // SuperSpeed fallback: sixteen bursts with non-varying tRepeat, or the partner already sends TSEQ (no LFPS for 60 us)
+            if (self.plain_tx >= 16 || self.lfps_idle_len >= quiet60) && self.script.is_empty() && self.lfps_rx_bursts >= 2 {
+                self.tseq_sent = 0;
+                self.set(L::PollRxEq);
+                return Item::Idle;
+            }
+        } else if !scd_seen && self.scd_tx_units >= 4 && self.lfps_rx_bursts >= 2 && self.script.is_empty() {
+            self.plain_mode = true;
+            self.plain_tx = 0;
+        }
+        if self.script.is_empty() {
+            if self.plain_mode && !scd_seen {
+                self.plain_tx += 1;
+                self.push_plain();
+            } else {
+                self.plain_mode = false;
+                self.push_scd(false);
+            }
+        }
+        self.script_tick()
+    }
+
+    /// Polling.LFPSPlus (7.5.4.4): SCD2 trains behind an end-of-SCD marker; Polling.PortMatch after two SCD2 sent following one SCD2 received.
+    fn run_lfps_plus(&mut self) -> Item {
+        let quiet60 = self.cfg.ns(60_000);
+        if self.now - self.poll_start >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        if self.end_scd_due {
+            self.end_scd_due = false;
+            self.push_end_scd();
+        }
+        if self.scd_rx.scd2 > 0 && self.scd2_tx_after_rx >= 2 && self.script.is_empty() {
+            self.end_scd_due = true;
+            self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
+            self.pm_rx_match = 0;
+            self.pm_tx_after = 0;
+            self.lbpm_t0 = self.now;
+            self.lbpm_rx.reset();
+            self.lbpm_open = false;
+            self.set(L::PollPortMatch);
+            return Item::Idle;
+        }
+        if self.scd_rx.scd2 == 0 {
+            // SCD2 not found in 64 consecutive bursts: ordinary bursts instead, twenty of them, or the partner (SuperSpeed) already sends TSEQ (no LFPS for 60 us)
+            if self.plain_mode && (self.plain_tx >= 20 || self.lfps_idle_len >= quiet60) && self.script.is_empty() {
+                self.tseq_sent = 0;
+                self.set(L::PollRxEq);
+                return Item::Idle;
+            }
+            if !self.plain_mode && self.lfps_rx_bursts >= 64 && self.script.is_empty() {
+                self.plain_mode = true;
+                self.plain_tx = 0;
+            }
+        }
+        if self.script.is_empty() {
+            if self.plain_mode && self.scd_rx.scd2 == 0 {
+                self.plain_tx += 1;
+                self.push_plain();
+            } else {
+                self.plain_mode = false;
+                self.push_scd(true);
+            }
+        }
+        self.script_tick()
+    }
+
+    /// One LBPM byte as segments (LSb first, 6.9.5.2); the shared delimiter opens the stream.
+    fn push_lbpm(&mut self, byte: u8) {
+        let t = |m: &Mac, ps: u64| m.cfg.ns(ps / 1000);
+        let pwm = t(self, PWM_PS);
+        if !self.lbpm_open {
+            self.lbpm_open = true;
+            self.script.push(true, pwm, Tag::None);
+            self.script.push(false, pwm, Tag::None);
+        }
+        for i in 0..8 {
+            let lb = if byte >> i & 1 == 1 { Lb::One } else { Lb::Zero };
+            let on = t(self, lbps_burst_ps(lb));
+            self.script.push(true, on, if i == 7 { Tag::LbpmEnd } else { Tag::None });
+            self.script.push(false, pwm.saturating_sub(on), Tag::None);
+        }
+        self.script.push(true, pwm, Tag::None);
+        self.script.push(false, pwm, Tag::None);
+    }
+
+    /// Polling.PortMatch (7.5.4.5): PHY Capability LBPMs announce the highest capability and adjust down to the partner's; Polling.PortConfig after four matched capability
+    /// LBPMs sent following two matched ones (or Ready LBPMs) received.
+    fn run_port_match(&mut self) -> Item {
+        if self.now - self.lbpm_t0 >= self.cfg.ns(12_000_000) || self.now - self.poll_start >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        if self.end_scd_due {
+            self.end_scd_due = false;
+            self.push_end_scd();
+        }
+        if self.pm_rx_match >= 2 && self.pm_tx_after >= 4 && self.script.is_empty() {
+            self.cfg_rx_run = 0;
+            self.cfg_tx_after = 0;
+            self.cfg_extra = 0;
+            self.hold_since = None;
+            self.lbpm_open = false;
+            self.set(L::PollPortConfig);
+            return Item::Idle;
+        }
+        if self.script.is_empty() {
+            self.push_lbpm(cap_byte(self.cap_gen2));
+        }
+        self.script_tick()
+    }
+
+    /// Polling.PortConfig (7.5.4.6): PHY Ready LBPMs; the handshake is four identical ones sent after two received. The port then sends four more (defined here: it covers a
+    /// partner that finishes later), goes quiet, and starts Polling.RxEQ at the matched rate once the line has been quiet for 60 us both ways (defined here: both ports start
+    /// their first TSEQ symbol within one Gen 1 tick of each other, which the block alignment of a Gen 2 receiver relies on, README 8.11).
+    fn run_port_config(&mut self) -> Item {
+        if self.now - self.lbpm_t0 >= self.cfg.ns(12_000_000) || self.now - self.poll_start >= self.cfg.polling_lfps_timeout {
+            self.poll_fail();
+            return Item::Idle;
+        }
+        if self.hold_since.is_none() && self.cfg_rx_run >= 2 && self.cfg_tx_after >= 4 {
+            self.hold_since = Some(self.now);
+            self.cfg_extra = 4;
+        }
+        if let Some(h) = self.hold_since {
+            if self.cfg_extra == 0 && self.script.is_empty() {
+                let q = self.cfg.ns(60_000);
+                if self.now - h >= q && self.lfps_idle_len >= q {
+                    self.tseq_sent = 0;
+                    let g2 = self.cap_gen2;
+                    self.switch_rate(g2);
+                    self.set(L::PollRxEq);
+                    return Item::Idle;
+                }
+                return Item::Idle;
+            }
+        }
+        if self.script.is_empty() {
+            self.push_lbpm(READY_BYTE);
+        }
+        self.script_tick()
     }
 
     fn poll_fail(&mut self) {

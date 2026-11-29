@@ -23,6 +23,7 @@
 pub mod code;
 pub mod hdr;
 pub mod mac;
+pub mod neg;
 pub mod sym;
 pub mod sym2;
 pub mod sim;

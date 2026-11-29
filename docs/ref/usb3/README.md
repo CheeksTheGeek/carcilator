@@ -243,7 +243,7 @@ receiver detect, power states) <-> **line** (one 10-bit code group, electrical i
 their serialized 12 bytes so a resend is byte-identical except DL / CRC-5.
 
 ## 7. Rule catalogue
-`rules.md` (generated). `U3-C*` coding / scrambling / SKP, `U3-F*` framing, `U3-K*` packet integrity, `U3-L*` link flow control, `U3-P*` power / LFPS timing / training,
+`rules.md` (generated). `U3-C*` coding / scrambling / SKP, `U3-F*` framing, `U3-K*` packet integrity, `U3-L*` link flow control, `U3-N*` SuperSpeedPlus negotiation, `U3-P*` power / LFPS timing / training,
 `U3-X*` protocol layer, `U3-G*` Gen 2 block stream, `U3-PIPE-*` PIPE USB mode. Every rule has a negative test that must report exactly that ID.
 
 ### 7.1 Gen 2x1 additions (`U3-G6`..`U3-G9`, generalised wording of `C3 C4 K5 L1 L3 L4 L5 L8 X1`)
@@ -291,6 +291,16 @@ The device function has two more endpoints (configuration descriptor of 70 bytes
   put the pipe in: NRDY(Prime) answers ACK(Prime), ERDY only in Idle with NumP > 0, DP only in Move Data with CStream, ACK(NoStream) only rejects a proposal), `S3` NumP / PP of ACK(Prime) (NumP>0, PP=0), ACK(NoStream) (0, 0), ACK(Stream) (NumP>0, PP=1).
   Only the device IN protocol (8.12.1.4.2) is modelled; bursts longer than one packet, Deferred (DF) Prime, retries inside Move Data (INMvData Burst End) and the OUT stream protocol are not.
 
+### 7.6 SuperSpeedPlus capability negotiation (`U3-N1`..`U3-N7`)
+Read from 6.9.4, 6.9.5, 7.5.4.3..7.5.4.7 (Tables 6-32, 6-33, 7-13, 7-14, 7-15). A port with `Timing::ssp` runs, at the Gen 1 tick (2000 ps), Polling.LFPS with **SCD1** (0010b LSb first: logic values 0, 1, 0, 0; each value is a 1 us burst
+whose distance to the next burst start is 7.5 us for 0 (band 6..9) and 12.5 us for 1 (band 11..14); the 9..11 us guard band is where ordinary Polling.LFPS at 10 us lies, so a SuperSpeed port is never misread), leaves for **Polling.LFPSPlus** after two SCD1 are sent
+following one SCD received (an **end-of-SCD** burst of 30 us and 30 us of idle ends the train, Figure 6-36 (c)), sends **SCD2** (1101b: 1, 0, 1, 1), leaves for **Polling.PortMatch** after two SCD2 sent following one received, announces its PHY capability with
+**LBPM** (tPWM 2.2 us: delimiter = 2.2 us LFPS + 2.2 us idle, logic 0 = 0.73 us LFPS, logic 1 = 1.47 us, byte LSb first, delimiter shared by consecutive messages; PHY Capability 00h Gen 1x1 / 04h Gen 2x1, PHY Ready 01h), adjusts down to the partner's capability,
+and leaves for **Polling.PortConfig** (Ready LBPMs, four sent after two received) and then Polling.RxEQ at the matched rate. Against a SuperSpeed partner (no SCD seen, bursts seen, four SCD1 sent) it sends sixteen ordinary bursts (or sees 60 us of silence: the
+partner is in RxEQ) and trains at Gen 1; if no SCD2 comes in 64 bursts of LFPSPlus it sends twenty ordinary bursts. The models take x2 out: bit 6 of a capability LBPM (dual lane) is decoded and never announced. Rules: `N1` an SCD train is whole SCD1 / SCD2 units,
+`N2` the end-of-SCD burst is > 28 us and followed by >= 28 us of idle, `N3` SCD2 only after the partner's SCD, `N4` LBPM structure (burst lengths, tPWM pitch, eight values between delimiters), `N5` LBPM fields (type, speed, reserved bits), `N6` the first PHY Ready
+only after announcing the Table 7-14 match of the two initial announcements, `N7` the symbol spacing after the handshake is the negotiated rate's (2000 / 825 ps; a link with no LBPM runs Gen 1).
+
 ## 8. "Defined here" choices
 1. One symbol per tick (PCLK 500 MHz class, 8-bit PIPE, `Rate` 0): not a data-width generic like `pcie-pipe`; the symbol time is 2000 ps.
 2. The line carries the LFPS **burst envelope** (on/off per tick); `tPeriod`, amplitude, duty cycle and common mode are not modelled. A receiver detect is an instantaneous
@@ -308,11 +318,15 @@ The device function has two more endpoints (configuration descriptor of 70 bytes
 10. Gen 2x1 symbol time is 825 ps (132 bits per 16-symbol block at 10 Gb/s); one symbol per tick; `Item::Sym{d,k}` with `k` = the symbol is in a control block (header 1100b). Ordered sets
     start on a block boundary: a unit that ends mid-block is padded with idle symbols (5Ah) to the boundary before a SYNC / SDS / SKP / training set (the specification states only that ordered
     sets are blocks; packets may start at any symbol and cross blocks, 7.2.1.3). The SKP interval is Y/40 with Y counted in symbols / 16.
-11. Gen 2 training shortcut: both ports are Gen 2 capable, so SCD1/SCD2, Polling.LFPSPlus, PortMatch and PortConfig (LBPM) are skipped: Polling.LFPS -> Polling.RxEQ (SYNC then 524,288 TSEQ, SYNC
-    every 16384) -> Active -> Configuration (a SYNC every 32 TS1/TS2) -> Idle (one SDS, then idle symbols) -> U0. Receivers do not check TS symbols 14 / 15 (ECN); the checker's G3 still checks
+11. Gen 2 training: **negotiated** (a port built with `Timing::ssp(cap_gen2)`: section 7.6) or the **shortcut** (a port built with `Timing::gen2()`, both ports known to be Gen 2: Polling.LFPS -> Polling.RxEQ with no SCD / LBPM, every existing Gen 2 test and Carcilator run).
+    Either way Polling.RxEQ sends SYNC then 524,288 TSEQ (SYNC every 16384) -> Active -> Configuration (a SYNC every 32 TS1/TS2) -> Idle (one SDS, then idle symbols) -> U0. Receivers do not check TS symbols 14 / 15 (ECN); the checker's G3 still checks
     transmitters. Port Capability LMPs of a Gen 2 port carry zero speed and zero buffers, and the Port Configuration LMP a zero link speed (Tables 8-7, 8-9 reserve them when not at Gen 1x1). Appendix D Figure D-4 (read) confirms the Gen 2 DPH layout
     (DPHP x3 EPF, 12 header bytes, CRC-16, link control word, four length field replica bytes, SDP x3 EPF directly after) and idle symbols between packets; the idle padding up to a block boundary before an ordered set is not shown there
-    and stays "defined here".
+    and stays "defined here". **Time base**: a negotiated port ticks at 2000 ps until Polling.RxEQ and then at its matched rate (`Mac::cfg.tick_ps`; its timing set and serializer / parser are exchanged at that instant and back at Rx.Detect, Warm Reset included); `sim::Link` / `bench::Bench`
+    schedule each port at its own period and a receiver samples the wire at its own instants (LFPS and idle are levels valid for the sender's tick; symbols are delivered in order and none is lost, standing in for the PHY's symbol lock, which has no block-start signal in `Item`). Taps record picoseconds
+    and each sender's period; the checker takes picoseconds (`feed_ps`, `feed_taps`) and, with `CheckCfg::auto`, believes Gen 1 until the first symbol after a PHY Ready exchange and then adopts the matched capability. Two further choices: after its Ready handshake a port sends four
+    more PHY Ready LBPMs, goes quiet, and starts Polling.RxEQ when the line has been quiet for 60 us in both directions, so that both ports' first TSEQ symbols are within one Gen 1 tick (a Gen 2 receiver's block alignment has no other source); the MAC's Warm Reset detector (tResetDelay) must be longer than
+    the 30 us end-of-SCD burst in scaled runs. The checker's rate inference does not follow a Warm Reset back to Gen 1 (it is applied once per checker).
 12. Gen 2 data packet payloads end at the length given by the header (7.2.4.1.6, 7.2.1.2.2), found from the header, or from the replica when both copies agree and the header is bad; DPPABORT after
     the full length is a partially nullified DPP (invalid CRC-32 required, ECN).
 
@@ -320,14 +334,12 @@ The device function has two more endpoints (configuration descriptor of 70 bytes
 Done since the first USB 3 work: Warm Reset out of U1 / U2 / U3 (7.3), the U1 / U2_ENABLE rule (7.2), isochronous IN and bulk IN streams on the Rust models, the checker and the RTL, with Carcilator fault runs (7.5). **Not done**, each needs the
 specification text read and a model, a rule, a negative and a Carcilator fault run (a rule without a Carcilator fault run is not counted as delivered):
 
-* **Gen 2 end to end under Carcilator** (the largest gap). What exists: the Rust MAC / host / device and the checker at Gen 2x1 (`Timing::gen2()`, `CheckCfg::gen2()`), the PHY model's PIPE 10 GT/s block-mode signals and rules `U3-PIPE-9..11`. What is missing, in the order it
-  has to be done: (a) *negotiation*: SCD1 / SCD2 (6.9.4: LFPS bursts whose `tRepeat` is 6..9 us for 0 and 11..14 us for 1, SCD1 = 0010b, SCD2 = 1101b, LSb first, ended by a > 28 us burst and 2 x 14 us of idle), Polling.LFPSPlus (7.5.4.4), Polling.PortMatch /
-  PortConfig with LBPM (6.9.5: tPWM 2.2 us, logic 0 = 1/3 LFPS, logic 1 = 2/3 LFPS, Tables 7-13..7-15 rank Gen 2x2 > 2x1 > 1x2 > 1x1), the SSP-vs-SS fallback after four SCD1 and `tPollingSCDLFPSTimeout`. The models fix the operating mode at construction
-  (`Timing::gen2` selects the tick time 2000 / 825 ps, `TxAny` / `RxAny`, the sequence number mask and every timer; `CheckCfg::gen2` the checker's `Dir`), so negotiation cannot be added as a state: the tick time changes at Polling.RxEQ, the two ports leave the LFPS-only
-  phase at different instants, and the checker's time base is the tick. The design that fits is a ps-based time base (each `Mac` carries its own `tick_ps`, the bench samples the partner's output at its own instants, the checker takes picoseconds), the LFPS-only phase
-  at 2000 ps ticks, and the checker inferring the operating mode from the SCD / LBPM it saw instead of a constructor flag. (b) *RTL*: block-mode ports (`TxStartBlock`, `TxSyncHeader`, `RxStartBlock`, `RxSyncHeader`, `Rate`) in `gen_shell.py`, the testbench and the foreign module;
+* **Gen 2 end to end under Carcilator** (the largest gap). Done: (a) the picosecond time base and the **negotiation** in the Rust models and the checker: SCD1 / SCD2, Polling.LFPSPlus, PortMatch / PortConfig with LBPM, the SSP-vs-SS and Gen 1x1-vs-Gen 2x1 fallbacks,
+  rules `U3-N1..N7` with negatives, model-to-model tests (`tests/neg.rs`), the rate inferred by the checker. Not done: (b) *RTL*: block-mode ports (`TxStartBlock`, `TxSyncHeader`, `RxStartBlock`, `RxSyncHeader`, `Rate`) in `gen_shell.py`, the testbench and the foreign module;
   in `usb3_dev_pipe.sv` a Gen 2 symbol layer (23-bit scrambler, SYNC cadence, SDS, SKP ordered sets, symbol 14 / 15 DC balance because `U3-G3` checks transmitters, block padding, DPH length replica, 4-bit sequence numbers, Type 1 / Type 2 credits) under a `GEN`
-  parameter, keeping the LTSSM, link layer and function shared. (c) fault runs for `U3-G6..G9` (`G7` needs DPPABORT, which the RTL lacks: inject it from the host model or add a fault-only path), `U3-PIPE-9..11` (on MAC-driven pins: RTL injection) and the Gen 2 forms of the link rules.
+  parameter, keeping the LTSSM, link layer and function shared, plus the SCD / LBPM transmitter and receiver in the RTL LTSSM; DPPABORT in the RTL; (c) Carcilator fault runs for `U3-G6..G9` (`G7` needs DPPABORT), `U3-PIPE-9..11` (on MAC-driven pins: RTL injection), the Gen 2 forms of the link
+  rules and `U3-N1..N7` (the PIPE PHY model also needs to carry the LFPS-only phase at the 2000 ps pitch and the rate change at Polling.RxEQ with the checker's picosecond time base; `usb3-pipe-carc` still feeds the checker in ticks of the Gen 1 clock). The rules `N1..N7` have model
+  negatives only, so by the README's own definition they are not yet "delivered" until they have Carcilator fault runs.
 * **x2 lane bonding** (Gen 1x2, Gen 2x2: lane polarity and skew, data striping, SKP per lane, configuration lane, 6.13, the Gen 1x2 SKP rule of the ECN): needs the `Mac` to drive two lanes, the PHY model two lanes, and a Carcilator PIPE with two lanes; not started.
 * **Loopback and BERT** (7.5.11, 6.8.4: BRST, BDAT, BERC, BCNT; ECN passthrough loopback) and **Compliance Mode** (7.5.5, Table 6-14: CP0..CP8 at Gen 1, CP9..CP16 at Gen 2; the pattern advances on Ping.LFPS, the upstream port enters it when the first Polling.LFPS fails
   after 360 ms): not started. CP7 / CP8 (50..250 ones and zeros) are not 8b/10b symbols: they need the PIPE `TxOnesZeros` control (PHY Tx Control register 401h bit 0), which the line model does not carry; the compliance tester is a different foreign-module program (no host `Mac`).
@@ -338,7 +350,7 @@ specification text read and a model, a rule, a negative and a Carcilator fault r
 
 ## 10. Where the models and gates are
 * `crates/usb3`: `code` (8b/10b, Gen 1 scrambler, CRCs), `hdr` (header packets, link control word, link commands), `sym` (symbol serializer / parser), `mac` (Gen 1x1 LTSSM + link layer),
-  `proto` (host controller + device with bulk loopback, power management, resets), `checker` (66 rules; Gen 1x1 and Gen 2x1), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
+  `proto` (host controller + device with bulk loopback, power management, resets), `checker` (73 rules; Gen 1x1 and Gen 2x1, the line rate fixed by `CheckCfg::gen2` or inferred from the SCD / LBPM with `CheckCfg::auto`), `neg` (SCD / LBPM encoders and decoders shared by the MAC and the checker), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
   `sim` / `bench` (model-to-model benches). `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`, Gen 2 forms in `tests/negatives2.rs`), model-to-model link and e2e
   tests (`link.rs`, `link2.rs`, `e2e.rs`, `e2e2.rs`, `pm.rs`, `reset.rs`, `proto2.rs`, `proto3.rs`; Ux-state and U1/U2_ENABLE forms of the rules in `negatives3.rs`), live fault tests.
 * `crates/usb3-pipe`: PIPE USB-mode PHY (5 GT/s 8b/10b and 10 GT/s 128b/132b block mode: `Rate`, `TxStartBlock`, `TxSyncHeader`, `TxDataValid`, `RxStartBlock`, `RxSyncHeader`, `RxDataValid`; one byte per PCLK,

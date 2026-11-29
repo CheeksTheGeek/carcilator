@@ -7,6 +7,7 @@
 use crate::code::*;
 use crate::hdr::*;
 use crate::mac::{G2_TICK_PS, Item, RxAny, TICK_PS, ms, us};
+use crate::neg::*;
 use crate::rules::Rule;
 use crate::sym::*;
 use periph::Violation;
@@ -62,6 +63,8 @@ pub struct CheckCfg {
     /// The configuration of the other line rate, adopted when the checker infers a rate change from the SCD / LBPM it observed (see `Checker::set_gen2`); `None` = the rate
     /// is fixed by `gen2` (the Gen 2 shortcut runs, which carry no negotiation).
     pub alt: Option<Box<CheckCfg>>,
+    /// The line rate is inferred from the SCD / LBPM observed (starts as Gen 1; at the first symbol after a PHY Ready LBPM exchange the matched capability decides).
+    pub auto: bool,
     /// Warm Reset (ticks): bursts of at least `warm_class` from the downstream port are Warm Resets; their length must be in `treset` (80..120 ms); the upstream port stops
     /// transmitting within `treset_delay` (50 ms) of the start. Scaled runs (documented per run) lower them; the defaults are the specification values.
     pub warm_class: u64,
@@ -80,13 +83,20 @@ impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
+    }
+}
+
+impl CheckCfg {
+    /// A checker that infers Gen 1 vs Gen 2 from the SCD / LBPM it observes. `gen1` and `gen2` carry the run's scaled limits of each rate.
+    pub fn auto(gen1: CheckCfg, gen2: CheckCfg) -> CheckCfg {
+        CheckCfg { gen2: false, auto: true, alt: Some(Box::new(CheckCfg { gen2: true, auto: true, alt: None, ..gen2 })), ..gen1 }
     }
 }
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
     }
 }
 
@@ -230,7 +240,31 @@ impl Dir {
     }
 }
 
+/// Per-direction state of the SuperSpeedPlus negotiation decoder (it lives across a rate change).
+#[derive(Default)]
+struct NegDir {
+    prev_start: Option<u64>,
+    prev_kind: Option<Lb>,
+    /// Logic values of the current SCD train.
+    train: Vec<bool>,
+    end_t: Option<u64>,
+    lbpm: bool,
+    nbits: u8,
+    lbpm_rx: LbpmRx,
+    scd_units: u32,
+    scd2_seen: bool,
+    first_cap: Option<(bool, bool)>,
+    last_cap: Option<(bool, bool)>,
+    ready: bool,
+    sym_ps: Option<u64>,
+    rate_flagged: bool,
+}
+
 pub struct Checker {
+    neg: [NegDir; 2],
+    /// The matched capability (`true` = Gen 2x1) once the PHY Ready handshake started, and whether the checker has applied it.
+    negotiated: Option<bool>,
+    applied: bool,
     pub cfg: CheckCfg,
     pub v: Vec<Violation<Rule>>,
     d: [Dir; 2],
@@ -270,7 +304,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -316,6 +350,17 @@ impl Checker {
 
     /// Feed one tick of direction `dir`.
     pub fn feed(&mut self, dir: usize, t: u64, it: LineItem) {
+        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_)) {
+            let t_ps = t * self.tick_ps();
+            return self.feed_ps(dir, t_ps, it);
+        }
+        self.feed_inner(dir, t, it)
+    }
+
+    fn feed_inner(&mut self, dir: usize, t: u64, it: LineItem) {
+        if !matches!(it, LineItem::Code(_) | LineItem::Sym2(_)) {
+            self.neg[dir].sym_ps = None;
+        }
         if t >= self.next_adv {
             self.advance(t);
             self.next_adv = t + 64;
@@ -444,6 +489,189 @@ impl Checker {
         let _ = t;
     }
 
+    // ---------------- SuperSpeedPlus negotiation ----------------
+    /// Close the SCD train of `dir` at a boundary (end-of-SCD burst or an interval that is not a logic value) and check it (U3-N1).
+    fn eval_train(&mut self, dir: usize, s_ps: u64) {
+        let train = std::mem::take(&mut self.neg[dir].train);
+        if train.is_empty() {
+            return;
+        }
+        let ok = train.len() % 4 == 0 && train.chunks(4).all(|c| c == SCD1 || c == SCD2);
+        if !ok {
+            let txt: String = train.iter().map(|&b| if b { '1' } else { '0' }).collect();
+            self.flag_ps(Rule::ScdFormat, s_ps, format!("SCD train of {} logic values ({txt}) is not made of whole SCD1 / SCD2 units", train.len()));
+        }
+    }
+
+    /// An LFPS burst in the Polling.LFPS phase of `dir`; returns whether the negotiation decoder consumed it (the Polling.LFPS burst / repeat limits do not apply to it).
+    fn neg_burst(&mut self, dir: usize, s_ps: u64, len_ps: u64) -> bool {
+        if let Some(e) = self.neg[dir].end_t.take() {
+            if s_ps < e + END_SCD_MIN_PS {
+                self.flag_ps(Rule::ScdEnd, s_ps, format!("LFPS {} ns after an end-of-SCD burst (at least 28 us of idle required)", (s_ps - e) / 1000));
+            }
+        }
+        if self.neg[dir].lbpm {
+            if self.neg[dir].prev_start.is_some_and(|p| s_ps - p > 100_000_000) {
+                // a new Polling attempt: the LBPM phase is over
+                self.neg[dir].lbpm = false;
+                self.neg[dir].prev_start = None;
+            } else {
+                self.lbpm_burst(dir, s_ps, len_ps);
+                return true;
+            }
+        }
+        if len_ps > END_SCD_MIN_PS {
+            // end-of-SCD: the interval up to this burst is the last logic value
+            if let Some(p) = self.neg[dir].prev_start {
+                if let Some(b) = bit_of_repeat_ps(s_ps - p) {
+                    self.neg[dir].train.push(b);
+                    self.scd_units(dir, s_ps);
+                }
+            }
+            self.eval_train(dir, s_ps);
+            self.neg[dir].end_t = Some(s_ps + len_ps);
+            self.neg[dir].prev_start = None;
+            return true;
+        }
+        if (1_950_000..=2_600_000).contains(&len_ps) {
+            // an LBPM delimiter: the LBPM phase starts
+            self.eval_train(dir, s_ps);
+            self.neg[dir].lbpm = true;
+            self.neg[dir].nbits = 0;
+            self.neg[dir].lbpm_rx.reset();
+            self.neg[dir].prev_start = None;
+            self.lbpm_burst(dir, s_ps, len_ps);
+            return true;
+        }
+        if (600_000..=1_400_000).contains(&len_ps) {
+            if let Some(p) = self.neg[dir].prev_start {
+                match bit_of_repeat_ps(s_ps - p) {
+                    Some(b) => {
+                        self.neg[dir].train.push(b);
+                        self.scd_units(dir, s_ps);
+                    }
+                    None => self.eval_train(dir, s_ps),
+                }
+            }
+            self.neg[dir].prev_start = Some(s_ps);
+        }
+        false
+    }
+
+    /// Count a completed SCD unit and check that the first SCD2 follows an SCD received from the partner (U3-N3).
+    fn scd_units(&mut self, dir: usize, t_ps: u64) {
+        let n = self.neg[dir].train.len();
+        if n % 4 != 0 {
+            return;
+        }
+        if self.neg[dir].train[n - 4..] == SCD2 && !self.neg[dir].scd2_seen {
+            self.neg[dir].scd2_seen = true;
+            if self.neg[1 - dir].scd_units == 0 {
+                self.flag_ps(Rule::ScdOrder, t_ps, "SCD2 sent before any SCD of the partner was received".into());
+            }
+        }
+        self.neg[dir].scd_units += 1;
+    }
+
+    fn lbpm_burst(&mut self, dir: usize, s_ps: u64, len_ps: u64) {
+        let kind = lb_of_burst_ps(len_ps);
+        let (prev, pk) = (self.neg[dir].prev_start, self.neg[dir].prev_kind);
+        match kind {
+            None => {
+                self.flag_ps(Rule::LbpmFormat, s_ps, format!("LBPS burst of {} ns", len_ps / 1000));
+                self.neg[dir].lbpm_rx.reset();
+                self.neg[dir].nbits = 0;
+            }
+            Some(k) => {
+                if let Some(p) = prev {
+                    let gap = s_ps - p;
+                    if gap < 10_000_000 {
+                        let ok = if pk == Some(Lb::Delim) { (4_000_000..=4_800_000).contains(&gap) } else { (2_000_000..=2_400_000).contains(&gap) };
+                        if !ok {
+                            self.flag_ps(Rule::LbpmFormat, s_ps, format!("LBPS burst {} ns after the previous one (tPWM 2.0..2.4 us, a delimiter 2 x tPWM)", gap / 1000));
+                        }
+                    } else {
+                        self.neg[dir].lbpm_rx.reset();
+                        self.neg[dir].nbits = 0;
+                    }
+                }
+                if k == Lb::Delim {
+                    let n = self.neg[dir].nbits;
+                    if n != 0 && n != 8 {
+                        self.flag_ps(Rule::LbpmFormat, s_ps, format!("an LBPM of {n} logic values"));
+                    }
+                    self.neg[dir].nbits = 0;
+                } else {
+                    self.neg[dir].nbits += 1;
+                    if self.neg[dir].nbits > 8 {
+                        self.flag_ps(Rule::LbpmFormat, s_ps, "an LBPM of more than eight logic values".into());
+                        self.neg[dir].nbits = 0;
+                    }
+                }
+                if let Some(b) = self.neg[dir].lbpm_rx.burst(len_ps) {
+                    self.lbpm_msg(dir, s_ps, b);
+                }
+            }
+        }
+        self.neg[dir].prev_start = Some(s_ps);
+        self.neg[dir].prev_kind = kind;
+    }
+
+    fn lbpm_msg(&mut self, dir: usize, t_ps: u64, b: u8) {
+        match decode_lbpm(b) {
+            Lbpm::Bad => self.flag_ps(Rule::LbpmFields, t_ps, format!("LBPM {b:02x} is not a defined PHY Capability / PHY Ready LBPM")),
+            Lbpm::Cap { gen2, x2 } => {
+                let n = &mut self.neg[dir];
+                n.first_cap.get_or_insert((gen2, x2));
+                n.last_cap = Some((gen2, x2));
+            }
+            Lbpm::Ready => {
+                if !self.neg[dir].ready {
+                    self.neg[dir].ready = true;
+                    if let (Some(a), Some(b)) = (self.neg[0].first_cap, self.neg[1].first_cap) {
+                        let want = startup_match(a, b);
+                        if self.neg[dir].last_cap != Some(want) {
+                            self.flag_ps(Rule::CapMatch, t_ps, format!("PHY Ready after announcing {:?}, the start-up match of {a:?} and {b:?} is {want:?}", self.neg[dir].last_cap));
+                        }
+                        if self.negotiated.is_none() {
+                            self.negotiated = Some(want.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Before the first symbol of the run after the negotiation: adopt the matched rate (auto mode).
+    fn pre_symbol(&mut self, t_ps: u64) {
+        if self.cfg.auto && !self.applied {
+            self.applied = true;
+            if let Some(g) = self.negotiated {
+                self.set_gen2(g, t_ps);
+            }
+        }
+    }
+
+    /// The symbols of a direction come at the matched rate (U3-N7).
+    fn sym_spacing(&mut self, dir: usize, t_ps: u64) {
+        if !self.cfg.auto {
+            return;
+        }
+        let want = if self.negotiated == Some(true) { G2_TICK_PS } else { TICK_PS };
+        if let Some(p) = self.neg[dir].sym_ps {
+            let d = t_ps - p;
+            if d != want && d < 4 * TICK_PS && !self.neg[dir].rate_flagged {
+                self.neg[dir].rate_flagged = true;
+                self.flag_ps(Rule::NegRate, t_ps, format!("symbols {d} ps apart, the negotiated rate is one per {want} ps"));
+            }
+        }
+        self.neg[dir].sym_ps = Some(t_ps);
+    }
+
+    fn flag_ps(&mut self, r: Rule, t_ps: u64, msg: String) {
+        self.v.push(Violation { rule: r, t: t_ps, msg });
+    }
+
     // ---------------- LFPS ----------------
     fn begin_burst(&mut self, dir: usize, t: u64) {
         if dir == 1 {
@@ -522,6 +750,10 @@ impl Checker {
         match self.ux {
             None => {
                 // Polling.LFPS (Table 6-30): 0.6..1.4 us bursts, repeat 6..14 us
+                let tp = self.tick_ps();
+                if self.neg_burst(dir, s * tp, len * tp) {
+                    return;
+                }
                 if !(self.k(300)..=self.k(700)).contains(&len) {
                     self.flag(Rule::LfpsPolling, s, format!("Polling.LFPS burst of {} ns (direction {dir})", len * 2));
                 }
@@ -1448,8 +1680,14 @@ impl Checker {
 
     /// Feed one item of direction `dir` observed at `t_ps` picoseconds (the checker's time base is the picosecond; its working unit is the tick of the line rate it currently believes in).
     pub fn feed_ps(&mut self, dir: usize, t_ps: u64, it: LineItem) {
+        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_)) {
+            self.pre_symbol(t_ps);
+            self.neg[dir].lbpm = false;
+            self.neg[dir].prev_start = None;
+            self.sym_spacing(dir, t_ps);
+        }
         let t = t_ps / self.tick_ps();
-        self.feed(dir, t, it);
+        self.feed_inner(dir, t, it);
     }
 
     /// End of run at `t_ps`.
@@ -1512,6 +1750,9 @@ impl Checker {
         ev.sort_by_key(|e| e.0);
         let mut enc = [Encoder::default(), Encoder::default()];
         for (t, dir, it) in ev {
+            if matches!(it, Some(Item::Sym(_))) {
+                self.pre_symbol(t);
+            }
             let e = &mut enc[dir];
             e.gen2 = self.cfg.gen2;
             let li = match it {

@@ -3,37 +3,41 @@
 
 use crate::mac::*;
 
-/// One direction of the line in picoseconds: the last item a sender put on it, valid for the sender's own tick period. A receiver samples at its own
-/// instants; a symbol is consumed by the first sample (a faster receiver does not see it twice), LFPS and idle are levels.
-#[derive(Clone, Copy)]
+/// One direction of the line in picoseconds. LFPS and electrical idle are levels: the item a sender put on the wire is valid for the sender's tick period. Symbols are
+/// delivered in order, one per receiver sample, and none is lost: a receiver that starts sampling after the sender (the PHY's symbol lock, which the model has no
+/// block-start signal for) still gets the first symbol first.
+#[derive(Clone, Default)]
 pub struct Wire {
-    item: Item,
+    item: Option<Item>,
     start: u64,
     period: u64,
-}
-
-impl Default for Wire {
-    fn default() -> Self {
-        Wire { item: Item::Idle, start: 0, period: 1 }
-    }
+    syms: std::collections::VecDeque<(u64, Item)>,
 }
 
 impl Wire {
     /// The sender produced `item` at its tick at `start` (ps); it is on the line for `period` ps after that.
     pub fn put(&mut self, item: Item, start: u64, period: u64) {
-        *self = Wire { item, start, period };
+        if matches!(item, Item::Sym(_)) {
+            self.item = None;
+            self.syms.push_back((start, item));
+        } else {
+            self.item = Some(item);
+            self.start = start;
+            self.period = period;
+        }
     }
 
-    /// What a receiver sampling at `t` (ps) sees: the item whose interval `(start, start + period]` holds `t`, else electrical idle.
+    /// What a receiver sampling at `t` (ps) sees: the oldest symbol put before `t`, else the level whose interval `(start, start + period]` holds `t`, else electrical idle.
     pub fn sample(&mut self, t: u64) -> Item {
-        if t > self.start && t <= self.start + self.period {
-            let it = self.item;
-            if matches!(it, Item::Sym(_)) {
-                self.item = Item::Idle;
+        if let Some(&(s, it)) = self.syms.front() {
+            if s < t {
+                self.syms.pop_front();
+                return it;
             }
-            it
-        } else {
-            Item::Idle
+        }
+        match self.item {
+            Some(it) if t > self.start && t <= self.start + self.period => it,
+            _ => Item::Idle,
         }
     }
 }
@@ -87,7 +91,7 @@ impl Link {
         if let Some(rx) = hin {
             let to_dev = self.host.tick(rx, dterm);
             self.h2d.put(to_dev, t, hp);
-            self.next[0] = t + hp;
+            self.next[0] = t + self.host.cfg.tick_ps;
             if self.record && to_dev != Item::Idle {
                 self.down.push(t, to_dev, hp);
             }
@@ -95,7 +99,7 @@ impl Link {
         if let Some(rx) = din {
             let to_host = self.dev.tick(rx, hterm);
             self.d2h.put(to_host, t, dp);
-            self.next[1] = t + dp;
+            self.next[1] = t + self.dev.cfg.tick_ps;
             if self.record && to_host != Item::Idle {
                 self.up.push(t, to_host, dp);
             }

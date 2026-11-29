@@ -60,7 +60,7 @@ done
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
   cfg=$HERE/tools/ptile/samples/ptile_x8.json
   # TL7: X on the application's tx_st_valid_i
-  build xvalid "$cfg" "--x-tx-valid-ns 20000" && { run xvalid xvalid dma_e2e; expect_fail xvalid 'PTILE-CHK PT-FR-12'; }
+  build xvalid "$cfg" "--x-tx-valid-ns 8000" && { run xvalid xvalid dma_e2e; expect_fail xvalid 'PTILE-CHK PT-FR-12'; }
   # FLR guard: an application that never answers the FLR
   build noflr "$cfg" "--no-flr-done" && { run noflr noflr flr_only +PCIE4_FLR_TIMEOUT=5000; expect_fail noflr 'within 5000'; }
   # protocol faults of the application: each ends with its own rule ID (the reference application's +PTILE_FAULT=<n>, tools/ptile/faults.py; the x8 binary)

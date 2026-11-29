@@ -336,7 +336,7 @@ module ptile_ref #(
   reg [12:0] c_bytes, c_to_bound, c_ndw;
   reg [127:0] h;
 
-  localparam [2:0] D_IDLE = 3'd0, D_READ = 3'd1, D_DRAIN = 3'd2, D_WRITE = 3'd3, D_IRQ = 3'd4;
+  localparam [2:0] D_IDLE = 3'd0, D_READ = 3'd1, D_DRAIN = 3'd2, D_WRITE = 3'd3, D_IRQ = 3'd4, D_IRQW = 3'd5;
   reg [2:0]  d_state;
   reg [63:0] d_addr, d_waddr;
   reg [31:0] d_rem, d_off, d_wrem, d_woff, d_chunk;
@@ -345,6 +345,7 @@ module ptile_ref #(
   reg        d_tag_ok;
   integer    t;
   reg        irq_go;
+  reg [6:0]  irq_wait;
   reg [8:0]  scan;
   reg [31:0] tb_lo, tb_hi, tb_data, tb_ctl;
 
@@ -399,7 +400,7 @@ module ptile_ref #(
           st_done <= 1'b0; st_err <= 1'b0; st_msifail <= 1'b0; st_ec <= 4'h0; irq_status <= 1'b0; d_err <= 1'b0;
           st_busy <= 1'b1;
           if (r_len == 32'h0 || r_len[1:0] != 2'b00 || r_src_lo[1:0] != 2'b00 || r_dst[1:0] != 2'b00 || (r_dst + r_len) > 32'h10000 || !bus_master) begin
-            st_err <= 1'b1; st_ec <= 4'hD; d_err <= 1'b1; d_state <= D_IRQ;
+            st_err <= 1'b1; st_ec <= 4'hD; d_err <= 1'b1; irq_wait <= 7'd48; d_state <= D_IRQW;
           end else begin
             d_addr <= {r_src_hi, r_src_lo}; d_rem <= r_len; d_off <= 32'h0;
             d_waddr <= {r_src_hi, r_src_lo} + {32'd0, r_len}; d_wrem <= r_len; d_woff <= 32'h0;
@@ -427,7 +428,7 @@ module ptile_ref #(
             end
           end else d_state <= D_DRAIN;
         end
-        D_DRAIN: if (tg_act == 32'h0 && !cpl_end) d_state <= d_err ? D_IRQ : D_WRITE;
+        D_DRAIN: if (tg_act == 32'h0 && !cpl_end) begin irq_wait <= 7'd48; d_state <= d_err ? D_IRQW : D_WRITE; end
         D_WRITE: begin
           if (d_wrem != 32'h0) begin
             if (o_room && !pushed) begin
@@ -442,7 +443,11 @@ module ptile_ref #(
               push(2'd1, h, r_dst[15:2] + d_woff[15:2], d_chunk[12:2], 32'h0);
               d_waddr <= d_waddr + {32'd0, d_chunk}; d_wrem <= d_wrem - d_chunk; d_woff <= d_woff + d_chunk;
             end
-          end else d_state <= D_IRQ;
+          end else begin irq_wait <= 7'd48; d_state <= D_IRQW; end
+        end
+        D_IRQW: begin
+          // tl_cfg is time-multiplexed: wait one and a half sweeps (32 addresses) so the enable / mask bits seen below are current
+          if (irq_wait == 7'd0) d_state <= D_IRQ; else irq_wait <= irq_wait - 7'd1;
         end
         D_IRQ: begin
           st_done <= 1'b1; st_busy <= 1'b0; irq_status <= 1'b1;

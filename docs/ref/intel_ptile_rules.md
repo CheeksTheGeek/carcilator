@@ -19,7 +19,7 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-FR-02 | A+M | `sop[s]` is asserted for exactly one cycle per TLP and the segment holding the TLP's first data DW (or its header, for a TLP without data); `hdr`/`tlp_prfx` of segment `s` are valid with `sop[s]` | Tbl 52, Tbl 56 |
 | PT-FR-03 | A+M | a TLP's data fills segments in index order within a cycle, then segment 0 of the next cycle; `eop[s]` is in the segment holding its last data DW | 4.4.2 Fig. 17, 4.4.5 Fig. 23 |
 | PT-FR-04 | A+M | x16: `sop[1]` (a TLP starting in the upper segment) is allowed only in a cycle where the TLP in progress ends in segment 0 (`eop[0]`), or no TLP is in progress; a TLP never starts in the upper segment while another continues into it | 4.4.5 ("two TLPs ... when an end-of-packet occurs in the lower 256 bits"), 4.4.2 Tbl 52 `rx_st_data_o` |
-| PT-FR-05 | A+M | between `sop` and `eop` of a TLP no cycle in which its segment is idle (`valid` low) unless the sink backpressured (TX: `tx_st_ready_o` low that cycle) | 4.4.5 Tbl 56 note, 4.4.6 |
+| PT-FR-05 | A+M | between `sop` and `eop` of a TLP no cycle in which its segment is idle (`valid` low) unless the sink backpressured (TX: `tx_st_ready_o` low that cycle, reported as PT-RD-02 in a ready cycle; RX: `rx_st_ready_i` low at some point in the last 28 cycles, readyAllowance 27) | 4.4.5 Tbl 56 note, 4.4.6 |
 | PT-FR-06 | A+M | `empty[s]` (3 bits per segment) is valid only with `eop[s]` and counts the DWs of segment `s` that are ignored, from the most significant end; `8 - empty` is the number of valid DWs of the last data cycle | 4.4.2 Tbl 52 |
 | PT-FR-07 | A+M | the number of data DWs of a TLP equals the Length field of its header (no payload for a TLP type without data; Length 0 = 1024 DW); a mismatch is fatal: "results in the TX interface hanging" | 4.4.5 Tbl 56 `tx_st_data_i`, PCIe Base Spec |
 | PT-FR-08 | A+M | `tlp_prfx` carries the first end-to-end/local prefix (Fmt in [31:29], Type in [28:24]) and is all zero when the TLP has no prefix | Tbl 52, Tbl 56 |
@@ -58,9 +58,9 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 
 | ID | who | rule | source |
 |---|---|---|---|
-| PT-CR-01 | M | `tx_cdts_limit_o` for a given type (`tx_cdts_limit_tdm_idx_o`) only ever increments (modulo 2^16, header types modulo 2^12) | 4.4.7 Tbl 57 |
+| PT-CR-01 | M | while the link is up, `tx_cdts_limit_o` for a given type (`tx_cdts_limit_tdm_idx_o`) only ever increments (modulo 2^16, header types modulo 2^12); a new link restarts the counters | 4.4.7 Tbl 57 |
 | PT-CR-02 | M | for header types only the low 12 bits of `tx_cdts_limit_o` are valid; encodings 011 and 111 of `tx_cdts_limit_tdm_idx_o` are reserved and never driven | Tbl 57 |
-| PT-CR-03 | M | infinite Completion credits are advertised as a Completion header value 0xFFF and Completion data 0xFFFF in the initial limit | Tbl 57 |
+| PT-CR-03 | M | when the partner advertises infinite Completion credits (configurable in the checker: the Rust root-complex engine advertises finite ones), the initial limit is the infinite encoding: infinite Completion credits are advertised as a Completion header value 0xFFF and Completion data 0xFFFF in the initial limit | Tbl 57 |
 | PT-CR-04 | M | every type is reported at least once per TDM round while the link is up (the TDM visits all of 000,001,010,100,101,110) | 4.4.7 Fig. 27 [I: the period is not given] |
 | PT-CR-05 | A | the application never lets `credits consumed` (the credit units of the TLPs it sent, plus the IP's own TLPs) exceed the advertised limit by more than the IP's TX FIFO can absorb: the hard IP stalls with `tx_st_ready_o` low; a TLP accepted without credits is a model bug | 4.4.5 Tbl 56, Tbl 57 |
 | PT-CR-06 | A | `rx_buffer_limit_i` (when the RX flow control interface is used) only increments modulo 4096 and its initial value is at most 2048; `rx_buffer_limit_tdm_idx_i` never uses 11 | 4.4.4 Tbl 55 |

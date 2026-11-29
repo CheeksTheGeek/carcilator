@@ -170,6 +170,8 @@ pub struct Checker {
     last_limit: [Option<u32>; 6],
     seen_cdts: [u64; 6],
     first_limit_seen: [bool; 6],
+    /// First limit seen per counter (a limit of half the counter range or more is an effectively infinite grant: not overdraw-checked).
+    first_val: [Option<u32>; 6],
     rxbuf_last: [Option<u32>; 3],
     rxbuf_first: [bool; 3],
     outstanding: HashMap<u16, (u32, u8)>,
@@ -220,6 +222,7 @@ impl Checker {
             last_limit: [None; 6],
             seen_cdts: [0; 6],
             first_limit_seen: [false; 6],
+            first_val: [None; 6],
             rxbuf_last: [None; 3],
             rxbuf_first: [false; 3],
             outstanding: HashMap::new(),
@@ -507,7 +510,7 @@ impl Checker {
     }
 
     fn infinite(&self, k: usize) -> bool {
-        self.cfg.infinite_cpl && (k == credit::CPLH || k == credit::CPLD)
+        (self.cfg.infinite_cpl && (k == credit::CPLH || k == credit::CPLD)) || self.first_val[k].is_some_and(|v| v >= credit::modulus(k) / 2)
     }
 
     fn check_msi(&mut self, t: &Tlp) {
@@ -562,6 +565,7 @@ impl Checker {
         if !s.link_up {
             self.last_limit = [None; 6];
             self.first_limit_seen = [false; 6];
+            self.first_val = [None; 6];
             return;
         }
         // TX limit stream
@@ -582,6 +586,7 @@ impl Checker {
                     }
                 }
                 self.first_limit_seen[k] |= s.link_up;
+                self.first_val[k].get_or_insert(val);
                 self.last_limit[k] = Some(val);
                 self.seen_cdts[k] = self.cycle;
                 self.app.observe(s.cdts_limit, s.cdts_idx);

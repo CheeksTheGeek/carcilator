@@ -213,7 +213,7 @@ eSS.Inactive for a downstream port; a peripheral goes to eSS.Disabled).
 * **Control** (8.12.2): SETUP DP (8 bytes, seq 0), data stage (DP with direction 0 in the Direction field always, seq starts at 0, all INs or all OUTs, burst 1), then STATUS TP
   (host) answered by ACK (NumP 0) / STALL / NRDY. A protocol STALL lasts until the next SETUP. Variable-length data stage ends at a short packet or a zero-length DP.
 * Interrupt: as bulk with host-scheduled service interval. Isochronous (8.12.6): no handshakes, burst of DPs per service interval, LPF marks the last, PING /
-  PING_RESPONSE (400 ns) wake the path first (`tPingTimeout` 2 service intervals); not modelled.
+  PING_RESPONSE (400 ns) wake the path first (`tPingTimeout` 2 service intervals): modelled for one IN endpoint, section 7.5.
 * Timing (Table 8-36): `tPortConfiguration` 20 ms, `tPingResponse` / `tNRDYorSTALLResponse` / `tDPResponse` / `tACKResponse` 400 ns (last framing symbol received to first framing
   symbol sent), `tHostACKResponse` 3 us, `tERDYTimeout` 500 ms, `tNotification` 2500 ms, `tMaxBurstInterval` 100 ns (Gen 1), `tGen2MaxBurstInterval` 50 ns, `tTimestampWindow` 0..8 us,
   `tIsochronousTimestampStart` 250 us, `tHostTransactionTimeout` max 25 ms (the lower bound printed in the table is unreadable in the text: **defined here** 2 ms is not enforced),
@@ -276,6 +276,21 @@ and is exempt from the Ux exit-initiation rules, `P9` included; one that starts 
 the `P11` negatives, `tests/reset.rs` the model runs out of U1 / U2 / U3, the Carcilator `rstu` configuration (`WARM=400000`, `WARM_DET=150000`, scaled so that handshake answer < tResetDelay < tReset as in the specification) the RTL run out of U3 with
 fault runs for `P11` and `P10`. Not covered: a Warm Reset detection that the checker cannot time because the answer burst is still asserted when tResetDelay elapses (the shortest legal answer is 80 us, the scaled tResetDelay must exceed it).
 
+### 7.5 Isochronous IN and bulk IN streams (`U3-I1`..`U3-I4`, `U3-S1`..`U3-S3`)
+The device function has two more endpoints (configuration descriptor of 70 bytes, in the Rust device and the RTL): **endpoint 2 IN**, bulk with streams (SuperSpeed endpoint companion bmAttributes MaxStreams = 2), and **endpoint 3 IN**, isochronous
+(wMaxPacketSize 64, bMaxBurst 1, bInterval 1, 104 bytes per interval). The checker is told which endpoints those are (`CheckCfg::stream_eps`, `iso_eps`, `iso_mps`: **defined here**, it does not parse descriptors).
+* **Isochronous IN** (8.12.6.1, 8.12.6.5, Table 8-33): per bus interval, after the host's ITP, the host sends a PING (8.5.7), receives the PING_RESPONSE (the device copies D and Ept Num, 400 ns, `U3-X6` times it), sends an ACK TP (Seq 0, NumP 2, TT
+  isochronous at Gen 2) and the device answers one or two data packets: Seq 0..N-1, LPF 1 on the last, all but the last exactly MaxPacketSize bytes (here 64 + 40); the host sends no handshake. Rules: `I1` PING_RESPONSE copies the endpoint of its PING and follows a PING,
+  `I2` a PING and its PING_RESPONSE precede every isochronous ACK TP (8.12.6.1.1: "a host is always required to send a PING and wait for a PING_RESPONSE before servicing an isochronous endpoint before the start of each service interval"), `I3` sequence
+  numbers of an interval (first 0, then +1; the ACK TP carries 0), `I4` LPF / length (an interval left open is found by the next ACK TP). The checker's `U3-X3` and `U3-X6` host-ACK expectations do not apply to isochronous endpoints (they have no handshake).
+  Service interval = one bus interval (bInterval 1, "defined here"); LDM / PTM / ITP delta correction are not modelled, the ITP only paces the host's intervals (`U3-X7` times the ITPs themselves).
+* **Streams** (8.12.1.4): Active Stream IDs are named out of band (**defined here**: vendor request 51h, wValue = n, streams 1..n; stream k carries 16 + 8k bytes). Device IN SPSM (Figure 8-39): Disabled -> `ACK(Prime, NumP>0, PP=0)` -> Prime Pipe -> `NRDY(Prime)`
+  -> Idle -> `ERDY(Stream n, NumP>0)` -> Start Stream -> `ACK(Stream n, NumP>0, PP=1)` -> Move Data (`DP(CStream, EOB=1)`) -> terminating `ACK(CStream, NumP=0)` -> Idle; a rejected proposal is `ACK(NoStream, NumP=0, PP=0)` (stream Not Ready), and a host
+  initiated Move Data (HIMD) is an `ACK(Stream x)` in Idle. The host and device models run all three paths (`Job::StreamsIn`, `Host::streams_program`; the rejected stream is started by the host once every other stream is done, which avoids the
+  crossing-messages race of 8.12.1.4.2.5 that a line checker cannot order). Rules: `S1` Stream ID values by packet type (valid 1..FFFDh, Prime FFFEh, NoStream FFFFh, 0 on endpoints without streams), `S2` the SPSM (packet legal in the state the line
+  put the pipe in: NRDY(Prime) answers ACK(Prime), ERDY only in Idle with NumP > 0, DP only in Move Data with CStream, ACK(NoStream) only rejects a proposal), `S3` NumP / PP of ACK(Prime) (NumP>0, PP=0), ACK(NoStream) (0, 0), ACK(Stream) (NumP>0, PP=1).
+  Only the device IN protocol (8.12.1.4.2) is modelled; bursts longer than one packet, Deferred (DF) Prime, retries inside Move Data (INMvData Burst End) and the OUT stream protocol are not.
+
 ## 8. "Defined here" choices
 1. One symbol per tick (PCLK 500 MHz class, 8-bit PIPE, `Rate` 0): not a data-width generic like `pcie-pipe`; the symbol time is 2000 ps.
 2. The line carries the LFPS **burst envelope** (on/off per tick); `tPeriod`, amplitude, duty cycle and common mode are not modelled. A receiver detect is an instantaneous
@@ -302,24 +317,35 @@ fault runs for `P11` and `P10`. Not covered: a Warm Reset detection that the che
     the full length is a partially nullified DPP (invalid CRC-32 required, ECN).
 
 ## 9. Not modelled / gaps
-Not done in this work (time ran out; each needs the spec text read and a model + rule + negative + fault run): Gen 1x2 / Gen 2x2 lane bonding (lane-to-lane skew, striping, 6.13, the Gen 1x2 SKP rule of the ECN), the Gen 2
-RTL / Carcilator run (the PHY model has the PIPE 10 GT/s block mode, rules `U3-PIPE-9..11`, but no MAC or RTL drives it end to end, so rules `U3-G6..G9` and the Gen 2 forms of the link rules have negatives and
-model-to-model runs but no Carcilator fault run), Compliance Mode (7.5.5, patterns CP0..CP16), Loopback and BERT (7.5.11, 6.8.4, ECN passthrough loopback), isochronous transfers (8.12.6; only the host's ITPs and their `U3-X7` timing exist), stream protocol (8.12.1.4:
-Stream ID fields are encoded and carried, no SPSM / stream NRDY / ERDY), PTM / LDM / LTM, the `U3-X10` rule
-and `U3-P10` have Carcilator fault runs injected by the host model (`+USB3_HOSTFAULT`, `+USB3_WARMSHORT`), `U3-PIPE-9..11` have no Carcilator run (only the PHY model implements the 10 GT/s signals), LFPSPlus, PortMatch, PortConfig, SCD / LBPM signalling, Gen 2 scrambling disable, hubs (route string, deferred, DL propagation),
-device notifications other than FUNCTION_WAKE (LTM, BUS_INTERVAL_ADJUSTMENT, HOST_ROLE_REQUEST, SUBLINK_SPEED are only validated, no behaviour), USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback, electrical parameters (chapter 6.5-6.8, 6.10), Type-C
-configuration lane. The Gen 2 scrambler has no specification known-answer sequence (2.2).
+Done since the first USB 3 work: Warm Reset out of U1 / U2 / U3 (7.3), the U1 / U2_ENABLE rule (7.2), isochronous IN and bulk IN streams on the Rust models, the checker and the RTL, with Carcilator fault runs (7.5). **Not done**, each needs the
+specification text read and a model, a rule, a negative and a Carcilator fault run (a rule without a Carcilator fault run is not counted as delivered):
+
+* **Gen 2 end to end under Carcilator** (the largest gap). What exists: the Rust MAC / host / device and the checker at Gen 2x1 (`Timing::gen2()`, `CheckCfg::gen2()`), the PHY model's PIPE 10 GT/s block-mode signals and rules `U3-PIPE-9..11`. What is missing, in the order it
+  has to be done: (a) *negotiation*: SCD1 / SCD2 (6.9.4: LFPS bursts whose `tRepeat` is 6..9 us for 0 and 11..14 us for 1, SCD1 = 0010b, SCD2 = 1101b, LSb first, ended by a > 28 us burst and 2 x 14 us of idle), Polling.LFPSPlus (7.5.4.4), Polling.PortMatch /
+  PortConfig with LBPM (6.9.5: tPWM 2.2 us, logic 0 = 1/3 LFPS, logic 1 = 2/3 LFPS, Tables 7-13..7-15 rank Gen 2x2 > 2x1 > 1x2 > 1x1), the SSP-vs-SS fallback after four SCD1 and `tPollingSCDLFPSTimeout`. The models fix the operating mode at construction
+  (`Timing::gen2` selects the tick time 2000 / 825 ps, `TxAny` / `RxAny`, the sequence number mask and every timer; `CheckCfg::gen2` the checker's `Dir`), so negotiation cannot be added as a state: the tick time changes at Polling.RxEQ, the two ports leave the LFPS-only
+  phase at different instants, and the checker's time base is the tick. The design that fits is a ps-based time base (each `Mac` carries its own `tick_ps`, the bench samples the partner's output at its own instants, the checker takes picoseconds), the LFPS-only phase
+  at 2000 ps ticks, and the checker inferring the operating mode from the SCD / LBPM it saw instead of a constructor flag. (b) *RTL*: block-mode ports (`TxStartBlock`, `TxSyncHeader`, `RxStartBlock`, `RxSyncHeader`, `Rate`) in `gen_shell.py`, the testbench and the foreign module;
+  in `usb3_dev_pipe.sv` a Gen 2 symbol layer (23-bit scrambler, SYNC cadence, SDS, SKP ordered sets, symbol 14 / 15 DC balance because `U3-G3` checks transmitters, block padding, DPH length replica, 4-bit sequence numbers, Type 1 / Type 2 credits) under a `GEN`
+  parameter, keeping the LTSSM, link layer and function shared. (c) fault runs for `U3-G6..G9` (`G7` needs DPPABORT, which the RTL lacks: inject it from the host model or add a fault-only path), `U3-PIPE-9..11` (on MAC-driven pins: RTL injection) and the Gen 2 forms of the link rules.
+* **x2 lane bonding** (Gen 1x2, Gen 2x2: lane polarity and skew, data striping, SKP per lane, configuration lane, 6.13, the Gen 1x2 SKP rule of the ECN): needs the `Mac` to drive two lanes, the PHY model two lanes, and a Carcilator PIPE with two lanes; not started.
+* **Loopback and BERT** (7.5.11, 6.8.4: BRST, BDAT, BERC, BCNT; ECN passthrough loopback) and **Compliance Mode** (7.5.5, Table 6-14: CP0..CP8 at Gen 1, CP9..CP16 at Gen 2; the pattern advances on Ping.LFPS, the upstream port enters it when the first Polling.LFPS fails
+  after 360 ms): not started. CP7 / CP8 (50..250 ones and zeros) are not 8b/10b symbols: they need the PIPE `TxOnesZeros` control (PHY Tx Control register 401h bit 0), which the line model does not carry; the compliance tester is a different foreign-module program (no host `Mac`).
+* Isochronous OUT and IN with more than two packets, ITP-derived timestamps and delta correction, stream OUT, and the Deferred / burst-end / retry states of the stream protocol (7.5 is the covered subset), PTM / LDM / LTM (the PTM LMPs, sub-type 7, are only validated).
+* Gen 2 scrambling disable, hubs (route string, deferred, DL propagation), device notifications other than FUNCTION_WAKE (LTM, BUS_INTERVAL_ADJUSTMENT, HOST_ROLE_REQUEST, SUBLINK_SPEED are only validated, no behaviour), USB 3.2 chapter 9 beyond what the enumeration needs, USB 2.0 fallback,
+  electrical parameters (6.5-6.8, 6.10), Type-C configuration lane. The Gen 2 scrambler has no specification known-answer sequence (2.2).
+* Carcilator fault runs that exist because the *host model* injects the defect: `U3-X10` (`+USB3_HOSTFAULT`), `U3-P10` (`+USB3_WARMSHORT`), `U3-I2` (`+USB3_ISOFAULT`), `U3-S3` (`+USB3_STREAMFAULT`).
 
 ## 10. Where the models and gates are
 * `crates/usb3`: `code` (8b/10b, Gen 1 scrambler, CRCs), `hdr` (header packets, link control word, link commands), `sym` (symbol serializer / parser), `mac` (Gen 1x1 LTSSM + link layer),
-  `proto` (host controller + device with bulk loopback, power management, resets), `checker` (59 rules; Gen 1x1 and Gen 2x1), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
+  `proto` (host controller + device with bulk loopback, power management, resets), `checker` (66 rules; Gen 1x1 and Gen 2x1), `sym2` (Gen 2 symbol layer), `gen2` (Gen 2 codecs + 5-rule block-stream checker),
   `sim` / `bench` (model-to-model benches). `cargo test -p usb3`: KATs (`tests/kats.rs`), catalogue gate, one negative per rule (`tests/negatives.rs`, Gen 2 forms in `tests/negatives2.rs`), model-to-model link and e2e
-  tests (`link.rs`, `link2.rs`, `e2e.rs`, `e2e2.rs`, `pm.rs`, `reset.rs`, `proto2.rs`), live fault tests.
+  tests (`link.rs`, `link2.rs`, `e2e.rs`, `e2e2.rs`, `pm.rs`, `reset.rs`, `proto2.rs`, `proto3.rs`; Ux-state and U1/U2_ENABLE forms of the rules in `negatives3.rs`), live fault tests.
 * `crates/usb3-pipe`: PIPE USB-mode PHY (5 GT/s 8b/10b and 10 GT/s 128b/132b block mode: `Rate`, `TxStartBlock`, `TxSyncHeader`, `TxDataValid`, `RxStartBlock`, `RxSyncHeader`, `RxDataValid`; one byte per PCLK,
   "defined here": PCLK = the 825 ps symbol time, so no `TxDataValid` throttling is needed; a rate change takes 8 cycles and one PhyStatus pulse) and 11-rule PIPE checker (`pipe_rules.md`), one negative per rule, a
   two-PHY round trip of a Gen 2 stream (SYNC, TSEQ, TS1, SDS, idle blocks, SKP ordered set) in `tests/phy.rs`.
 * `crates/usb3-pipe-carc`, `rtl/usb3_ref`, `tools/usb3`: the Carcilator end-to-end (our RTL device controller behind PIPE enumerated by the host model through the PHY, bulk
-  loopback, U1 and U2 entry / exit, fault runs each reported by exactly its own rule ID: five in `quick`, six in `dpm` (device-initiated power management, remote wakeup), three in `rst` (Hot / Warm Reset);
+  loopback, U1 and U2 entry / exit, fault runs each reported by exactly its own rule ID: five in `quick`, seven in `dpm` (device-initiated power management, remote wakeup, U1/U2_ENABLE), three in `rst` (Hot / Warm Reset), two in `rstu` (Warm Reset out of U3), seven in `iso` (isochronous, PING, streams);
   `tools/usb3/run_all.sh`, README in `crates/usb3-pipe-carc`).
 * Additional "defined here" choices of the RTL / bench: the `quick` Carcilator configuration scales Rx.Detect.Quiet (12 ms -> 100 cycles) and the TSEQ count (65536 -> 64) on the host
   model, the RTL and the checker; the `spec` configuration runs the specification values; PCLK is generated by the testbench; a fault run ends 20000 cycles after its first violation.

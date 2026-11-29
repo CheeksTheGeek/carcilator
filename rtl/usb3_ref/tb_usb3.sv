@@ -6,7 +6,7 @@
 //   +FAULT=n         RTL fault (see usb3_dev_pipe.sv): 1 bad CRC-16 header, 2 extra LCRD, 3 skipped header sequence number, 4 short U1 exit LFPS answer, 5 wrong TS2,
 //                    6..10 device-initiated power management faults (LGO_U3, no U1 residency, short U3 wakeup, FUNCTION_WAKE not enabled, LGO with unacknowledged packet),
 //                    11..13 inband reset faults (device keeps its address after a Hot Reset, Hot Reset with only four Reset TS2, Warm Reset detected too late),
-//                    14 LGO_U2 although only U1_ENABLE was set
+//                    14 LGO_U2 although only U1_ENABLE was set, 15..19 isochronous / stream faults (wrong PING_RESPONSE endpoint, iso seq, iso LPF, stream ID 0, data in Idle)
 //   +USB3_SIZES=a,b  bulk loopback sizes   +USB3_SEED=n   +USB3_QUIET   +USB3_NOUX   +USB3_SETTLE=n
 // Output: "USB3 E2E PASS" or "USB3 E2E FAIL ..." (printed by the foreign module, which then calls $finish), "USB3 RULES" (the set of violated rule IDs), and a watchdog
 // failure if nothing ends the run.
@@ -23,6 +23,7 @@ module tb;
   parameter integer DEV_WAKE  = 0;
   parameter integer U3_WAKE   = 0;
   parameter integer WARM      = 0;         // host: Warm Reset LFPS length in cycles (0: not used; specification 100 ms = 50,000,000)
+  parameter integer ISO       = 0;         // host program: bulk IN streams and isochronous IN service intervals
   parameter integer WARM_DET  = 0;         // RTL: Warm Reset detection time in cycles
   parameter longint WATCH_CYC = 400000000; // watchdog, PCLK cycles
 
@@ -43,7 +44,7 @@ module tb;
   wire [7:0] rx_data;
   wire [2:0] rx_status;
 
-  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM)) host (
+  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM), .ISO(ISO)) host (
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .phy_status(phy_status), .rx_valid(rx_valid), .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(rx_status));

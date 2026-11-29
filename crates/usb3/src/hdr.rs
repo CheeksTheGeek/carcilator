@@ -112,6 +112,11 @@ pub struct Dph {
     pub tt: u8,
 }
 
+/// Stream IDs (8.12.1.4.1): NoStream, Prime, the last valid stream number.
+pub const SID_NOSTREAM: u16 = 0xffff;
+pub const SID_PRIME: u16 = 0xfffe;
+pub const SID_MAX: u16 = 0xfffd;
+
 /// Transfer type encodings (SuperSpeedPlus, Tables 8-13, 8-25).
 pub const TT_CONTROL: u8 = 4;
 pub const TT_ISO: u8 = 5;

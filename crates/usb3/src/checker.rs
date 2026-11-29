@@ -66,20 +66,36 @@ pub struct CheckCfg {
     /// tResetDelay: the upstream port's detection time window (18..50 ms) and the slack of its de-assertion after the downstream LFPS ended (2 us, defined here).
     pub treset_delay: (u64, u64),
     pub treset_end_slack: u64,
+    /// Endpoint numbers (bit n) of bulk IN endpoints with streams and of isochronous IN endpoints (the device's endpoint descriptors; defined here: the harness tells the checker),
+    /// and the MaxPacketSize of the isochronous endpoints.
+    pub stream_eps: u16,
+    pub iso_eps: u16,
+    pub iso_mps: u16,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)) }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
     }
 }
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2) }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
     }
+}
+
+/// The checker's view of the device IN Stream Protocol State Machine of one endpoint (8.12.1.4.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sps {
+    Disabled,
+    /// ACK(Prime) seen, NRDY(Prime) due.
+    Prime,
+    Idle,
+    Start(u16),
+    Move(u16),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -151,6 +167,8 @@ struct Dir {
     // X
     out_next: [Option<u8>; 16],
     in_expect: [Option<u8>; 16],
+    /// Data packets still requested by the last ACK TP (NumP) of each IN endpoint.
+    in_left: [u8; 16],
     last_itp: Option<u64>,
     itp_flagged: bool,
     reqs: VecDeque<Req>,
@@ -201,6 +219,7 @@ impl Dir {
             done_silent: false,
             out_next: [None; 16],
             in_expect: [None; 16],
+            in_left: [0; 16],
             last_itp: None,
             itp_flagged: false,
             reqs: VecDeque::new(),
@@ -220,6 +239,12 @@ pub struct Checker {
     ux_en: [bool; 2],
     post_reset: bool,
     allowed_addr: Vec<u8>,
+    /// Stream Protocol State Machine of each stream IN endpoint, isochronous interval state (next expected sequence number of an open interval), PINGs answered since the
+    /// last isochronous ACK TP, the PING waiting for its response.
+    sp: [Sps; 16],
+    iso_open: [Option<u8>; 16],
+    iso_pinged: [bool; 16],
+    ping_pend: Option<(u8, bool)>,
     /// IN endpoints (index = ep) in flow control after an NRDY (ECN NRDY ERDY Behavior).
     in_fc: [bool; 16],
     /// The warm reset LFPS of the downstream port in progress or just ended: (start, end).
@@ -242,7 +267,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
+        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -730,6 +755,10 @@ impl Checker {
             if fresh {
                 self.func_wake_en = false;
                 self.ux_en = [false; 2];
+                self.sp = [Sps::Disabled; 16];
+                self.iso_open = [None; 16];
+                self.iso_pinged = [false; 16];
+                self.ping_pend = None;
                 d.seen_ok = [false; 16];
                 d.next_seq = 0;
                 d.unacked.clear();
@@ -738,6 +767,7 @@ impl Checker {
                 d.portcap_flagged = false;
                 d.out_next = [None; 16];
                 d.in_expect = [None; 16];
+                d.in_left = [0; 16];
                 d.tseq_seen = false;
                 d.hot_seen = false;
             }
@@ -994,7 +1024,7 @@ impl Checker {
                 if k == UxK::U3 && dir == 1 {
                     self.flag(Rule::U3Entry, t0, "LGO_U3 sent by the upstream port".into());
                 }
-                // a device-initiated entry needs the enable; any LGO from the device is its own request (a rejection of the host's request is the LXU)
+                // a device-initiated entry needs the enable; an LGO that answers a host LGO_Ux (concurrent requests) is the rejection LXU, not an LGO, so any LGO from the device is its own request
                 if dir == 1 && k != UxK::U3 && !self.ux_en[usize::from(k == UxK::U2)] {
                     self.flag(Rule::UxEnable, t0, format!("device sent LGO_{k:?} without {k:?}_ENABLE"));
                 }
@@ -1092,6 +1122,7 @@ impl Checker {
                 if self.post_reset && dir == 1 && !self.allowed_addr.contains(&t.addr) {
                     self.flag(Rule::StaleAddress, t0, format!("device packet to address {} after a Hot Reset", t.addr));
                 }
+                self.iso_stream_tp(dir, t0, &t);
                 let host_only = matches!(t.sub, SUB_STATUS | SUB_PING);
                 let dev_only = matches!(t.sub, SUB_NRDY | SUB_ERDY | SUB_STALL | SUB_PINGRESP | SUB_DEVNOTIF);
                 if (host_only && dir == 1) || (dev_only && dir == 0) || (t.ep == 0 && t.dir_in && matches!(t.sub, SUB_ACK | SUB_STATUS | SUB_NRDY | SUB_ERDY | SUB_STALL)) {
@@ -1110,7 +1141,10 @@ impl Checker {
                 }
                 if dir == 0 {
                     if t.sub == SUB_ACK && t.nump > 0 {
-                        self.d[0].in_expect[e] = Some(t.seq);
+                        if self.cfg.iso_eps >> e & 1 == 0 {
+                            self.d[0].in_expect[e] = Some(t.seq);
+                            self.d[0].in_left[e] = t.nump;
+                        }
                         self.d[0].reqs.push_back(Req { t1, start: t0 });
                     } else if t.sub == SUB_STATUS || t.sub == SUB_PING {
                         self.d[0].reqs.push_back(Req { t1, start: t0 });
@@ -1148,6 +1182,7 @@ impl Checker {
                     }
                 }
                 let e = (d.ep & 15) as usize;
+                self.iso_stream_dp(dir, t0, &d);
                 if d.setup {
                     if dir == 1 {
                         self.flag(Rule::TpDirection, t0, "Setup bit set by a device".into());
@@ -1181,16 +1216,155 @@ impl Checker {
                     self.d[0].reqs.push_back(Req { t1, start: t0 });
                 } else {
                     self.in_fc[e] = false;
+                    if self.cfg.iso_eps >> e & 1 == 1 {
+                        // isochronous: no handshake follows the data packets, the sequence numbers are rule U3-I3's
+                        self.respond(t0, SUB_ACK + 100);
+                        return;
+                    }
                     match self.d[0].in_expect[e] {
                         Some(x) if x == d.seq => {}
                         Some(x) => self.flag(Rule::DataSeq, t0, format!("IN data packet seq {} on ep {e}, requested {x}", d.seq)),
                         None => self.flag(Rule::DataSeq, t0, format!("IN data packet seq {} on ep {e} without a request", d.seq)),
                     }
-                    self.d[0].in_expect[e] = None;
+                    // a burst of NumP packets answers one ACK TP: the next packet is expected until NumP were received
+                    self.d[0].in_left[e] = self.d[0].in_left[e].saturating_sub(1);
+                    self.d[0].in_expect[e] = if self.d[0].in_left[e] > 0 { Some((d.seq + 1) & 31) } else { None };
                     self.respond(t0, SUB_ACK + 100);
                     self.d[1].reqs.push_back(Req { t1, start: t0 });
                 }
             }
+        }
+    }
+
+    /// Isochronous and stream rules for a transaction packet (`dir` 0 = host, 1 = device).
+    fn iso_stream_tp(&mut self, dir: usize, t0: u64, t: &Tp) {
+        let e = (t.ep & 15) as usize;
+        let is_stream = self.cfg.stream_eps >> e & 1 == 1;
+        let is_iso = self.cfg.iso_eps >> e & 1 == 1;
+        if dir == 0 && t.sub == SUB_PING {
+            self.ping_pend = Some((t.ep, t.dir_in));
+        }
+        if dir == 1 && t.sub == SUB_PINGRESP {
+            match self.ping_pend.take() {
+                None => self.flag(Rule::PingResponse, t0, "PING_RESPONSE without a PING".into()),
+                Some((ep, d)) => {
+                    if ep != t.ep || d != t.dir_in {
+                        self.flag(Rule::PingResponse, t0, format!("PING_RESPONSE ep {} dir {} answers a PING of ep {ep} dir {d}", t.ep, t.dir_in));
+                    }
+                    self.iso_pinged[(ep & 15) as usize] = true;
+                }
+            }
+        }
+        if dir == 0 && t.sub == SUB_ACK && t.dir_in && is_iso && t.nump > 0 {
+            if !self.iso_pinged[e] {
+                self.flag(Rule::PingBeforeIso, t0, format!("isochronous ACK TP to ep {e} without a PING and PING_RESPONSE before it"));
+            }
+            self.iso_pinged[e] = false;
+            if self.iso_open[e].take().is_some() {
+                self.flag(Rule::IsoLpf, t0, format!("the previous service interval of ep {e} was not closed by a data packet with LPF 1"));
+            }
+            if t.seq != 0 {
+                self.flag(Rule::IsoSeq, t0, format!("isochronous ACK TP with sequence number {}", t.seq));
+            }
+        }
+        if !t.dir_in || !matches!(t.sub, SUB_ACK | SUB_NRDY | SUB_ERDY) {
+            return;
+        }
+        if !is_stream {
+            if t.sid != 0 {
+                self.flag(Rule::StreamId, t0, format!("Stream ID {:04x} on ep {e}, an endpoint without streams", t.sid));
+            }
+            return;
+        }
+        let valid = |s: u16| (1..=SID_MAX).contains(&s);
+        let st = self.sp[e];
+        match (dir, t.sub) {
+            (0, SUB_ACK) => {
+                if t.sid == SID_PRIME {
+                    if t.nump == 0 || t.pp {
+                        self.flag(Rule::PrimeAck, t0, format!("ACK(Prime) with NumP {} PP {}", t.nump, t.pp));
+                    }
+                    self.sp[e] = Sps::Prime;
+                } else if t.sid == SID_NOSTREAM {
+                    if t.nump != 0 || t.pp {
+                        self.flag(Rule::PrimeAck, t0, format!("ACK(NoStream) with NumP {} PP {}", t.nump, t.pp));
+                    }
+                    match st {
+                        Sps::Start(_) => self.sp[e] = Sps::Idle,
+                        _ => self.flag(Rule::StreamState, t0, format!("ACK(NoStream) in {st:?}: it rejects only a proposal")),
+                    }
+                } else if !valid(t.sid) {
+                    self.flag(Rule::StreamId, t0, format!("ACK TP with Stream ID {:04x}", t.sid));
+                } else if t.nump > 0 {
+                    if !t.pp {
+                        self.flag(Rule::PrimeAck, t0, format!("ACK(Stream {}) with NumP {} and PP 0", t.sid, t.nump));
+                    }
+                    match st {
+                        Sps::Idle | Sps::Start(_) => self.sp[e] = Sps::Move(t.sid),
+                        Sps::Move(c) if c == t.sid => {}
+                        _ => self.flag(Rule::StreamState, t0, format!("ACK(Stream {}) in {st:?}", t.sid)),
+                    }
+                } else {
+                    // NumP 0: the terminating ACK of the current stream (a burst end carries PP 1 and stays in Move Data)
+                    match st {
+                        Sps::Move(c) if c == t.sid => {
+                            if !t.pp {
+                                self.sp[e] = Sps::Idle;
+                            }
+                        }
+                        _ => self.flag(Rule::StreamState, t0, format!("ACK(Stream {}, NumP 0) in {st:?}", t.sid)),
+                    }
+                }
+            }
+            (1, SUB_NRDY) => match (st, t.sid) {
+                (Sps::Prime, SID_PRIME) => self.sp[e] = Sps::Idle,
+                (Sps::Move(c), s) if s == c => self.sp[e] = Sps::Idle,
+                (_, s) if s != SID_PRIME && !valid(s) => self.flag(Rule::StreamId, t0, format!("NRDY with Stream ID {s:04x}")),
+                _ => self.flag(Rule::StreamState, t0, format!("NRDY(Stream {:04x}) in {st:?}", t.sid)),
+            },
+            (1, SUB_ERDY) => {
+                if !valid(t.sid) {
+                    self.flag(Rule::StreamId, t0, format!("ERDY with Stream ID {:04x}", t.sid));
+                } else if t.nump == 0 || st != Sps::Idle {
+                    self.flag(Rule::StreamState, t0, format!("ERDY(Stream {}, NumP {}) in {st:?}", t.sid, t.nump));
+                } else {
+                    self.sp[e] = Sps::Start(t.sid);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Isochronous and stream rules for a data packet.
+    fn iso_stream_dp(&mut self, dir: usize, t0: u64, d: &Dph) {
+        let e = (d.ep & 15) as usize;
+        if dir != 1 || !d.dir_in {
+            return;
+        }
+        if self.cfg.iso_eps >> e & 1 == 1 {
+            let want = self.iso_open[e].unwrap_or(0);
+            if d.seq != want {
+                self.flag(Rule::IsoSeq, t0, format!("isochronous data packet with sequence number {}, expected {want}", d.seq));
+            }
+            let mps = self.cfg.iso_mps;
+            if d.len > mps || (!d.eob && d.len != mps) {
+                self.flag(Rule::IsoLpf, t0, format!("isochronous data packet of {} bytes with LPF {} (MaxPacketSize {mps})", d.len, d.eob));
+            }
+            self.iso_open[e] = if d.eob { None } else { Some((d.seq + 1) & 31) };
+            return;
+        }
+        if self.cfg.stream_eps >> e & 1 == 1 {
+            let valid = (1..=SID_MAX).contains(&d.sid);
+            if !valid {
+                self.flag(Rule::StreamId, t0, format!("data packet with Stream ID {:04x} on stream endpoint {e}", d.sid));
+            } else {
+                match self.sp[e] {
+                    Sps::Move(c) if c == d.sid => {}
+                    st => self.flag(Rule::StreamState, t0, format!("data packet of Stream {} in {st:?}", d.sid)),
+                }
+            }
+        } else if d.sid != 0 {
+            self.flag(Rule::StreamId, t0, format!("Stream ID {:04x} in a data packet of ep {e}, an endpoint without streams", d.sid));
         }
     }
 

@@ -19,7 +19,7 @@ use usb3::checker::{CheckCfg, Checker, Encoder, LineItem};
 use usb3::code::{Dec, Rd, SUB, decode};
 use usb3::hdr::NOTIF_FUNCTION_WAKE;
 use usb3::mac::{Item, L, Timing, Ux};
-use usb3::proto::{Host, Job};
+use usb3::proto::{EP_ISO, EP_STREAM, Host, ISO_MPS, Job};
 use usb3::sym::Sym;
 use usb3_pipe::checker::PipeChecker;
 use usb3_pipe::phy::{Phy, PhyTiming};
@@ -150,6 +150,15 @@ impl Foreign for Usb3PipeHost {
             }
         }
         host.fault_retry_nrdy = init.test_plusarg("USB3_HOSTFAULT");
+        host.fault_skip_ping = init.test_plusarg("USB3_ISOFAULT");
+        host.fault_prime_nump0 = init.test_plusarg("USB3_STREAMFAULT");
+        let iso = init.param_int("ISO").unwrap_or(0) != 0;
+        if iso {
+            // bulk IN streams (device-started streams, then a rejected proposal followed by a host initiated Move Data) and isochronous IN service intervals (PING first)
+            host.streams_program(3, false);
+            host.streams_program(2, true);
+            host.jobs.push_back(Job::IsoIn { intervals: 6 });
+        }
         let pm = init.param_int("PM").unwrap_or(0);
         if pm == 3 {
             // inband reset scenario: a Hot Reset in the middle of a flow-controlled IN, the device enumerated again, a Warm Reset, enumerated again
@@ -223,7 +232,7 @@ impl Foreign for Usb3PipeHost {
             phy: Phy::new(PhyTiming::default()),
             pchk: PipeChecker::default(),
             lchk: Checker::new({
-                let mut c = CheckCfg { tseq_sets: tseq, ..Default::default() };
+                let mut c = CheckCfg { tseq_sets: tseq, stream_eps: 1 << EP_STREAM, iso_eps: 1 << EP_ISO, iso_mps: ISO_MPS as u16, ..Default::default() };
                 if warm != 0 {
                     // scaled Warm Reset limits (defined here): tReset 0.8..1.2 x WARM, the upstream declares the detection within 0.1..0.5 x WARM, bursts of at least WARM / 12 are read as Warm Reset
                     c.warm_class = warm / 12;
@@ -342,9 +351,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

@@ -20,6 +20,42 @@ fn dph(ep: u8, seq: u8, len: u16) -> Dph {
     Dph { addr: 1, ep, seq, len, ..Default::default() }
 }
 
+/// The checker knows the device's stream endpoint (2) and isochronous endpoint (3, MaxPacketSize 64).
+fn iso_stream_cfg(w: &mut W) {
+    w.c.cfg.stream_eps = 1 << 2;
+    w.c.cfg.iso_eps = 1 << 3;
+    w.c.cfg.iso_mps = 64;
+}
+
+/// ACK(Prime, NumP `nump`, PP 0) of the host on the stream endpoint; when `nump` > 0 the device answers NRDY(Prime).
+fn prime(w: &mut W, nump: u8, no_answer: bool) {
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, nump, sid: SID_PRIME, ..Default::default() }));
+    w.ack(0, s);
+    if !no_answer {
+        let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_NRDY, addr: 1, ep: 2, dir_in: true, sid: SID_PRIME, ..Default::default() }));
+        w.ack(1, s);
+    }
+    w.flush();
+}
+
+/// One isochronous IN service interval of endpoint 3: PING, PING_RESPONSE (when `ping`), ACK TP for two packets, two data packets with the given sequence numbers; `last` = (LPF of the
+/// second packet, LPF of the first).
+fn iso_interval(w: &mut W, ping: bool, seqs: (u8, u8), last: (bool, bool)) {
+    if ping {
+        let s = w.hp(0, tp(SUB_PING, 3, true));
+        w.ack(0, s);
+        let s = w.hp(1, tp(SUB_PINGRESP, 3, true));
+        w.ack(1, s);
+    }
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 3, dir_in: true, nump: 2, seq: 0, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.dp(1, Dph { addr: 1, ep: 3, dir_in: true, seq: seqs.0, eob: last.1, len: 64, ..Default::default() }, &[7; 64]);
+    w.ack(1, s);
+    let s = w.dp(1, Dph { addr: 1, ep: 3, dir_in: true, seq: seqs.1, eob: last.0, len: 40, ..Default::default() }, &[8; 40]);
+    w.ack(1, s);
+    w.flush();
+}
+
 fn k(d: u8) -> (Sym, bool) {
     (Sym::k(d), false)
 }
@@ -373,6 +409,60 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.fill = [false; 2];
             w.lc(1, Lc::Lpma);
             w.flush();
+            w.end()
+        }
+        Rule::PingResponse => {
+            // the device answers a PING of endpoint 3 with a PING_RESPONSE that names endpoint 2
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            let s = w.hp(0, tp(SUB_PING, 3, true));
+            w.ack(0, s);
+            let s = w.hp(1, tp(SUB_PINGRESP, 2, true));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::PingBeforeIso => {
+            // an isochronous ACK TP without a PING / PING_RESPONSE before it; the interval itself is clean
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_interval(&mut w, false, (0, 1), (true, false));
+            w.end()
+        }
+        Rule::IsoSeq => {
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_interval(&mut w, true, (0, 2), (true, false));
+            w.end()
+        }
+        Rule::IsoLpf => {
+            // the last data packet of the interval has LPF 0 (and is short)
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_interval(&mut w, true, (0, 1), (false, false));
+            w.end()
+        }
+        Rule::StreamId => {
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            prime(&mut w, 1, false);
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ERDY, addr: 1, ep: 2, dir_in: true, nump: 1, sid: 0, ..Default::default() }));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::StreamState => {
+            // a data packet of Stream 1 although no stream was started
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            prime(&mut w, 1, false);
+            let s = w.dp(1, Dph { addr: 1, ep: 2, dir_in: true, seq: 0, eob: true, len: 4, sid: 1, ..Default::default() }, &[1, 2, 3, 4]);
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::PrimeAck => {
+            // ACK(Prime) with NumP 0
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            prime(&mut w, 0, true);
             w.end()
         }
         Rule::UxSilence => {

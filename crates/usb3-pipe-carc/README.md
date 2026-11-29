@@ -39,4 +39,8 @@ FUNCTION_WAKE without enable `U3-X8` (with `+USB3_NOWAKE_ENABLE`), LGO_U1 with a
 
 `+FAULT=14` (dpm): the device requests U2 although only U1_ENABLE was set (`U3-P12`). The fault input is 6 bits wide.
 
+`iso` configuration (`-G ISO=1`, `quick` scaling): after the bulk loopback the host runs bulk IN streams on endpoint 2 (three streams started by the device, then two streams with the first proposal rejected and that stream started by the host) and six isochronous IN service
+intervals on endpoint 3 (PING, PING_RESPONSE, ACK TP, two data packets; paced by the host's ITPs). PASS counters `streams iso_intervals`. RTL faults `+FAULT=15..19`: PING_RESPONSE with the wrong endpoint (`U3-I1`), the second isochronous packet with sequence number 2 (`U3-I3`), the
+last packet without LPF (`U3-I4`), a stream data packet with Stream ID 0 (`U3-S1`), a stream data packet in Idle (`U3-S2`); host faults `+USB3_ISOFAULT` (the ACK TP without a PING, `U3-I2`) and `+USB3_STREAMFAULT` (ACK(Prime) with NumP 0, `U3-S3`).
+
 Not modelled: see `docs/ref/usb3/README.md` section 9 (no Gen 2 / x2 on the PHY / RTL, Hot Reset, Warm Reset, Loopback, Compliance, hubs, streams, isochronous).

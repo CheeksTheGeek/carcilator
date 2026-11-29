@@ -59,6 +59,9 @@ pub struct CheckCfg {
     /// SuperSpeedPlus Gen 2x1 line (128b/132b, 825 ps symbol time, 4-bit sequence numbers, Type 1 / Type 2 credits); `tseq_sets` 524,288 and
     /// `skp_limit` 2352 symbols (2 x 40 blocks plus one maximum data packet, defined here) apply.
     pub gen2: bool,
+    /// The configuration of the other line rate, adopted when the checker infers a rate change from the SCD / LBPM it observed (see `Checker::set_gen2`); `None` = the rate
+    /// is fixed by `gen2` (the Gen 2 shortcut runs, which carry no negotiation).
+    pub alt: Option<Box<CheckCfg>>,
     /// Warm Reset (ticks): bursts of at least `warm_class` from the downstream port are Warm Resets; their length must be in `treset` (80..120 ms); the upstream port stops
     /// transmitting within `treset_delay` (50 ms) of the start. Scaled runs (documented per run) lower them; the defaults are the specification values.
     pub warm_class: u64,
@@ -77,13 +80,13 @@ impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
     }
 }
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
     }
 }
 
@@ -1443,27 +1446,80 @@ impl Checker {
         self.advance(t);
     }
 
-    /// Feed both recorded taps (downstream, upstream) through the encoder in time order; electrical idle is inserted where a tap has a gap.
-    pub fn feed_taps(&mut self, down: &[(u64, Item)], up: &[(u64, Item)], end: u64) {
-        let mut ev: Vec<(u64, usize, LineItem)> = Vec::with_capacity(down.len() + up.len() + 1024);
-        for (dir, items) in [(0usize, down), (1usize, up)] {
-            let mut enc = if self.cfg.gen2 { Encoder::new_gen2() } else { Encoder::default() };
-            let mut last_t = 0u64;
-            let mut last_idle = true;
-            for &(t, it) in items {
-                if t > last_t + 1 && !last_idle {
-                    ev.push((last_t + 1, dir, LineItem::Idle));
+    /// Feed one item of direction `dir` observed at `t_ps` picoseconds (the checker's time base is the picosecond; its working unit is the tick of the line rate it currently believes in).
+    pub fn feed_ps(&mut self, dir: usize, t_ps: u64, it: LineItem) {
+        let t = t_ps / self.tick_ps();
+        self.feed(dir, t, it);
+    }
+
+    /// End of run at `t_ps`.
+    pub fn finish_ps(&mut self, t_ps: u64) {
+        let t = t_ps / self.tick_ps();
+        self.finish(t);
+    }
+
+    /// The line rate the checker currently believes in (`true` = Gen 2x1).
+    pub fn is_gen2(&self) -> bool {
+        self.cfg.gen2
+    }
+
+    /// Change the believed line rate at `t_ps`: the configuration of the other rate (`CheckCfg::alt`) is adopted whole, so scaled limits of a run survive and nothing is
+    /// converted. Both directions' state restarts (the ports leave the LFPS-only phase together, README 8.11); violations and counters are kept.
+    pub fn set_gen2(&mut self, gen2: bool, t_ps: u64) {
+        if self.cfg.gen2 == gen2 {
+            return;
+        }
+        let Some(mut next) = self.cfg.alt.take() else { return };
+        next.alt = Some(Box::new(std::mem::take(&mut self.cfg)));
+        self.cfg = *next;
+        self.cfg.gen2 = gen2;
+        self.d = [Dir::new(gen2), Dir::new(gen2)];
+        self.ux = None;
+        self.silent_after = None;
+        self.lpma_t = None;
+        self.warm = None;
+        self.warm_echo = None;
+        self.warm_echo_end = None;
+        self.exit_t10 = None;
+        self.ping_pend = None;
+        self.sp = [Sps::Disabled; 16];
+        self.iso_open = [None; 16];
+        self.iso_pinged = [false; 16];
+        self.in_fc = [false; 16];
+        self.now = t_ps / self.tick_ps();
+        self.next_adv = self.now;
+    }
+
+    /// Feed both recorded taps (`(ps, item)` at each sender's own instants) through the encoder in time order; electrical idle is inserted where a tap has a gap
+    /// (more than the sender's tick period after its last item). The encoder follows the checker's current line rate, so an inferred switch applies to later items.
+    pub fn feed_taps(&mut self, down: &crate::sim::Tap, up: &crate::sim::Tap, end_ps: u64) {
+        let mut ev: Vec<(u64, usize, Option<Item>)> = Vec::with_capacity(down.items.len() + up.items.len() + 1024);
+        for (dir, tap) in [(0usize, down), (1usize, up)] {
+            let mut last: Option<(u64, u64)> = None;
+            for (i, &(t, it)) in tap.items.iter().enumerate() {
+                if let Some((lt, lp)) = last {
+                    if t > lt + lp {
+                        ev.push((lt + lp, dir, None));
+                    }
                 }
-                last_idle = false;
-                ev.push((t, dir, enc.enc(it)));
-                last_t = t;
+                ev.push((t, dir, Some(it)));
+                last = Some((t, tap.periods[i]));
             }
-            ev.push((last_t + 1, dir, LineItem::Idle));
+            if let Some((lt, lp)) = last {
+                ev.push((lt + lp, dir, None));
+            }
         }
         ev.sort_by_key(|e| e.0);
-        for (t, dir, li) in ev {
-            self.feed(dir, t, li);
+        let mut enc = [Encoder::default(), Encoder::default()];
+        for (t, dir, it) in ev {
+            let e = &mut enc[dir];
+            e.gen2 = self.cfg.gen2;
+            let li = match it {
+                Some(it) => e.enc(it),
+                None => LineItem::Idle,
+            };
+            self.feed_ps(dir, t, li);
         }
-        self.finish(end);
+        self.finish_ps(end_ps);
     }
 }

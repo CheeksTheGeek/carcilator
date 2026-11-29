@@ -53,7 +53,7 @@ fn delayed_echo_gives_nrdy_then_erdy() {
 
 fn check(b: &Bench) -> usb3::checker::Checker {
     let mut c = usb3::checker::Checker::new(usb3::checker::CheckCfg { tseq_sets: 40, ..Default::default() });
-    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    c.feed_taps(&b.down, &b.up, b.t);
     c
 }
 

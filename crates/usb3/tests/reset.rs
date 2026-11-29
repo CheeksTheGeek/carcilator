@@ -15,7 +15,7 @@ fn bench(gen2: bool) -> Bench {
 fn silent(b: &Bench, gen2: bool) {
     let cfg = if gen2 { CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() } } else { CheckCfg { tseq_sets: 40, ..Default::default() } };
     let mut c = Checker::new(cfg);
-    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    c.feed_taps(&b.down, &b.up, b.t);
     for v in c.v.iter().take(10) {
         eprintln!("{} {} t={}", v.rule.id(), v.msg, v.t);
     }
@@ -79,7 +79,7 @@ fn warm_reset(gen2: bool) {
     cfg.treset_delay = (6_000, 20_000);
     cfg.treset_end_slack = 100;
     let mut c = Checker::new(cfg);
-    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    c.feed_taps(&b.down, &b.up, b.t);
     for v in c.v.iter().take(10) {
         eprintln!("{} {} t={}", v.rule.id(), v.msg, v.t);
     }
@@ -120,7 +120,7 @@ fn warm_reset_from(ux: Ux, gen2: bool) {
     cfg.treset_delay = (100_000, 200_000);
     cfg.treset_end_slack = 100;
     let mut c = Checker::new(cfg);
-    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    c.feed_taps(&b.down, &b.up, b.t);
     for v in c.v.iter().take(10) {
         eprintln!("{} {} t={}", v.rule.id(), v.msg, v.t);
     }

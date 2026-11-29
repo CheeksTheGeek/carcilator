@@ -16,7 +16,7 @@ fn bench2() -> Bench {
 
 fn check(b: &Bench) -> Checker {
     let mut c = Checker::new(CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() });
-    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    c.feed_taps(&b.down, &b.up, b.t);
     c
 }
 

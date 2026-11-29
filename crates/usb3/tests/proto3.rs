@@ -18,7 +18,7 @@ pub fn check(b: &Bench, gen2: bool) -> Checker {
     cfg.iso_eps = 1 << EP_ISO;
     cfg.iso_mps = ISO_MPS as u16;
     let mut c = Checker::new(cfg);
-    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    c.feed_taps(&b.down, &b.up, b.t);
     c
 }
 

@@ -15,7 +15,7 @@ fn run(gen2: bool, n: u32) -> (Bench, Vec<&'static str>) {
     assert!(b.run_to_done(60_000_000), "n={n}: {:?}", b.host.stats.failed);
     let cfg = if gen2 { CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() } } else { CheckCfg { tseq_sets: 40, ..Default::default() } };
     let mut c = Checker::new(cfg);
-    c.feed_taps(&b.down.items, &b.up.items, b.t);
+    c.feed_taps(&b.down, &b.up, b.t);
     for v in c.v.iter().take(5) {
         eprintln!("  {} {} t={}", v.rule.id(), v.msg, v.t);
     }

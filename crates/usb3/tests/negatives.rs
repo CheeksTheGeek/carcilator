@@ -662,6 +662,17 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             cfg_read(&mut w, 255, &d);
             w.end()
         }
+        Rule::DescEpSize => {
+            // an isochronous endpoint with wMaxPacketSize 64 and bMaxBurst 1 (Table 9-24 wants 1024), the set otherwise consistent
+            w.to_u0();
+            let mut d = cfg_set(1);
+            d[18 + 3] = 1;
+            d[18 + 4] = 64;
+            d[18 + 5] = 0;
+            d[18 + 9] = 1;
+            cfg_read(&mut w, 255, &d);
+            w.end()
+        }
         Rule::SetupPacket => {
             w.to_u0();
             let s = w.dp(0, Dph { setup: true, ..dph(0, 0, 4) }, &[1, 2, 3, 4]);

@@ -1933,6 +1933,13 @@ impl Checker {
             if ty(descs[i]) == 0x30 && ty(descs[i - 1]) != 5 {
                 self.flag(Rule::DescCompanion, t0, format!("Endpoint Companion descriptor {i} does not follow an endpoint descriptor"));
             }
+            if ty(descs[i]) == 5 && descs[i].len() >= 7 {
+                if let Some(c) = descs.get(i + 1).filter(|n| ty(n) == 0x30 && n.len() == 6) {
+                    if let Some(why) = ep_size_fault(descs[i], c) {
+                        self.flag(Rule::DescEpSize, t0, format!("endpoint descriptor {i} (address {:02x}): {why}", descs[i][2]));
+                    }
+                }
+            }
         }
     }
 
@@ -2253,5 +2260,35 @@ impl Checker {
             self.feed_ps(dir, t, li);
         }
         self.finish_ps(end_ps);
+    }
+}
+
+/// Rule `U3-D5` on one endpoint descriptor `e` (Table 9-24) and its companion `c` (Table 9-28): the first illegal combination, if any.
+fn ep_size_fault(e: &[u8], c: &[u8]) -> Option<String> {
+    let (ty, mps) = (e[3] & 3, u16::from_le_bytes([e[4], e[5]]));
+    let (burst, attr) = (c[2], c[3]);
+    if burst > 15 {
+        return Some(format!("bMaxBurst {burst} above 15"));
+    }
+    match ty {
+        0 if mps != 512 || burst != 0 => Some(format!("control endpoint with wMaxPacketSize {mps} / bMaxBurst {burst}")),
+        2 if mps != 1024 => Some(format!("bulk endpoint with wMaxPacketSize {mps}")),
+        2 if attr & 0xe0 != 0 || attr & 0x1f > 16 => Some(format!("bulk bmAttributes {attr:02x} (MaxStreams above 16 or reserved bits set)")),
+        1 | 3 if burst > 0 && mps != 1024 => Some(format!("bMaxBurst {burst} with wMaxPacketSize {mps} (must be 1024)")),
+        1 | 3 if mps > 1024 || (ty == 3 && mps == 0) => Some(format!("wMaxPacketSize {mps} out of range")),
+        1 => {
+            let (mult, bpi) = (u32::from(attr & 3), u32::from(u16::from_le_bytes([c[4], c[5]])));
+            if attr & 0x7c != 0 {
+                Some(format!("isochronous bmAttributes {attr:02x} has reserved bits set"))
+            } else if mult > 2 || (burst == 0 && mult != 0) {
+                Some(format!("Mult {mult} with bMaxBurst {burst}"))
+            } else if attr & 0x80 == 0 && bpi > u32::from(mps) * (u32::from(burst) + 1) * (mult + 1) {
+                Some(format!("wBytesPerInterval {bpi} exceeds {mps} x {} x {}", burst + 1, mult + 1))
+            } else {
+                None
+            }
+        }
+        3 if attr != 0 => Some(format!("interrupt bmAttributes {attr:02x} not zero")),
+        _ => None,
     }
 }

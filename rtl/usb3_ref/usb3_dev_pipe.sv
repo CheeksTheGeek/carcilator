@@ -15,7 +15,7 @@
 // Hot Reset.Exit (idle symbols) to U0 with the function reset (address 0, unconfigured, endpoint state cleared); WARM_DET (cycles, 0 = off) detects a Warm Reset (LFPS this long),
 // answers it with LFPS until the downstream LFPS ends, resets the port configuration and starts again at Rx.Detect.
 // Endpoint 2 IN (bulk with streams, active streams named by vendor request 51h, device IN Stream Protocol State Machine of 8.12.1.4.2) and endpoint 3 IN
-// (isochronous, 64 byte packets, PING / PING_RESPONSE, one or two data packets per service interval) are implemented; the Rust host drives them.
+// (isochronous, 1024 byte packets, PING / PING_RESPONSE, one or two data packets per service interval) are implemented; the Rust host drives them.
 // SuperSpeedPlus (NEG = 1): Polling.LFPS with SCD1, Polling.LFPSPlus with SCD2, Polling.PortMatch / PortConfig with PHY Capability / PHY Ready LBPMs (7.5.4), then the matched rate:
 // Gen 2x1 (CAP2 = 1 and a Gen 2 partner) switches the PHY to 10 GT/s (PIPE Rate, TxStartBlock / TxSyncHeader, one byte per PCLK of 825 ps) and uses the 128b/132b symbol layer: the
 // 23-bit scrambler, SYNC / TSEQ / TS1 / TS2 / SDS / SKP ordered sets on block boundaries with the DC-balance symbols, idle symbols 5Ah, DPHSTART with the length replica, DPPABORT
@@ -46,6 +46,7 @@
 //  52 bNumInterfaces says 2 although one interface follows                                U3-D2
 //  53 bNumEndpoints says 4 although five endpoint descriptors follow                      U3-D3
 //  54 the companion descriptor of endpoint 1 IN has the wrong type                         U3-D4
+//  57 the isochronous IN endpoint declares wMaxPacketSize 64 with bMaxBurst 1              U3-D5
 //  19 a stream data packet is sent in Idle instead of the ERDY proposing a stream        U3-S2   (stream program)
 //  20 one LCRD letter is skipped                                                          U3-L3
 //  22 the Gen 1 form of the Port Capability LMP (speed bit, four buffers) at Gen 2        U3-X1   (NEG, Gen 2)
@@ -362,20 +363,21 @@ module usb3_dev_pipe #(
             default: desc_byte = 0;
           endcase
         end else begin
-          // endpoint n at offset 18 + 13 n: 1 OUT bulk, 1 IN bulk, 2 IN bulk with streams (MaxStreams 2), 3 IN isochronous (64 bytes, bMaxBurst 1, 104 bytes per interval), 4 OUT isochronous (same)
+          // endpoint n at offset 18 + 13 n: 1 OUT bulk, 1 IN bulk, 2 IN bulk with streams (MaxStreams 2), 3 IN isochronous (1024 bytes, bMaxBurst 1, 1064 bytes per interval), 4 OUT isochronous (same)
           epn = (i - 18) / 13; epj = (i - 18) % 13;
           case (epj)
             0: desc_byte = 7; 1: desc_byte = 5;
             2: desc_byte = (epn == 0) ? 8'h01 : (epn == 1) ? 8'h81 : (epn == 2) ? 8'h82 : (epn == 3) ? 8'h83 : (epn == 4) ? 8'h04 : 8'h05;
             3: desc_byte = (epn == 3 || epn == 4) ? 8'd1 : 8'd2;
-            4: desc_byte = (epn == 3 || epn == 4) ? 8'd64 : 8'h00;
-            5: desc_byte = (epn == 3 || epn == 4) ? 8'h00 : 8'h04;
+            4: desc_byte = (fault == 6'd57 && epn == 3) ? 8'd64 : 8'h00;
+            5: desc_byte = (fault == 6'd57 && epn == 3) ? 8'h00 : 8'h04;
             6: desc_byte = (epn == 3 || epn == 4) ? 8'd1 : 8'd0;
             7: desc_byte = 6;
             8: desc_byte = (fault == 6'd54 && epn == 1) ? 8'h31 : 8'h30;
             9: desc_byte = (epn == 3 || epn == 4) ? 8'd1 : 8'd0;
             10: desc_byte = (epn == 2 || epn == 5) ? 8'd2 : 8'd0;
-            11: desc_byte = (epn == 3 || epn == 4) ? 8'd104 : 8'd0;
+            11: desc_byte = (epn == 3 || epn == 4) ? 8'h28 : 8'd0;
+            12: desc_byte = (epn == 3 || epn == 4) ? 8'h04 : 8'd0;
             default: desc_byte = 0;
           endcase
         end
@@ -879,13 +881,13 @@ module usb3_dev_pipe #(
     end
   endtask
 
-  // one isochronous data packet: packet p of the interval iso_cur (a 64 byte packet and a 40 byte last packet, or one 64 byte last packet)
+  // one isochronous data packet: packet p of the interval iso_cur (a 1024 byte packet and a 40 byte last packet, or one 1024 byte last packet)
   task automatic iso_make_dp(input integer p);
     integer k, n;
     logic last;
     begin
       last = !iso_two || p == 1;
-      n = (iso_two && p == 1) ? 40 : 64;
+      n = (iso_two && p == 1) ? 40 : 1024;
       for (k = 0; k < n; k = k + 1) tx_dpp[k] = iso_cur * 13 + k + (p << 7);
       queue_dp((fault == 6'd16 && p == 1) ? 5'd2 : p[4:0], 3, 1, n, (fault == 6'd17 && last) ? 1'b0 : last);
       finish_dpp_crc();

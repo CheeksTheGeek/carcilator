@@ -24,14 +24,14 @@ pub fn config_descriptor() -> Vec<u8> {
     v.extend_from_slice(&[6, 0x30, 0, 0, 0, 0]);
     v.extend_from_slice(&[7, 5, 0x81, 2, 0x00, 0x04, 0]);
     v.extend_from_slice(&[6, 0x30, 0, 0, 0, 0]);
-    // endpoint 2 IN: bulk with streams (companion bmAttributes MaxStreams = 2, 8.12.1.4), endpoint 3 IN: isochronous, 64 byte packets, bMaxBurst 1, 104 bytes per interval
+    // endpoint 2 IN: bulk with streams (companion bmAttributes MaxStreams = 2, 8.12.1.4), endpoint 3 IN: isochronous, 1024 byte packets, bMaxBurst 1 (Table 9-24), 1064 bytes per interval
     v.extend_from_slice(&[7, 5, 0x82, 2, 0x00, 0x04, 0]);
     v.extend_from_slice(&[6, 0x30, 0, 2, 0, 0]);
-    v.extend_from_slice(&[7, 5, 0x83, 1, 64, 0, 1]);
-    v.extend_from_slice(&[6, 0x30, 1, 0, 104, 0]);
-    // endpoint 4 OUT: isochronous, 64 byte packets, bMaxBurst 1, 104 bytes per interval
-    v.extend_from_slice(&[7, 5, 0x04, 1, 64, 0, 1]);
-    v.extend_from_slice(&[6, 0x30, 1, 0, 104, 0]);
+    v.extend_from_slice(&[7, 5, 0x83, 1, 0x00, 0x04, 1]);
+    v.extend_from_slice(&[6, 0x30, 1, 0, 0x28, 0x04]);
+    // endpoint 4 OUT: isochronous, 1024 byte packets, bMaxBurst 1 (Table 9-24), 1064 bytes per interval
+    v.extend_from_slice(&[7, 5, 0x04, 1, 0x00, 0x04, 1]);
+    v.extend_from_slice(&[6, 0x30, 1, 0, 0x28, 0x04]);
     // endpoint 5 OUT: bulk with streams (companion bmAttributes MaxStreams = 2, 8.12.1.4.3)
     v.extend_from_slice(&[7, 5, 0x05, 2, 0x00, 0x04, 0]);
     v.extend_from_slice(&[6, 0x30, 0, 2, 0, 0]);
@@ -80,10 +80,10 @@ pub fn sout_report(n: u16) -> Vec<u8> {
 /// Streams and isochronous endpoints of the device function.
 pub const EP_STREAM: u8 = 2;
 pub const EP_ISO: u8 = 3;
-/// Isochronous OUT endpoint (the host sends two packets of 64 and 40 bytes per service interval; the device never answers).
+/// Isochronous OUT endpoint (the host sends two packets of 1024 and 40 bytes per service interval; the device never answers).
 pub const EP_ISO_OUT: u8 = 4;
-/// Isochronous IN packet sizes of one service interval: a full packet of 64 bytes (MaxPacketSize) and a last packet of 40 bytes.
-pub const ISO_MPS: usize = 64;
+/// Isochronous IN packet sizes of one service interval: a full packet of 1024 bytes (MaxPacketSize) and a last packet of 40 bytes.
+pub const ISO_MPS: usize = 1024;
 pub const ISO_LAST: usize = 40;
 
 /// The Function Data of stream `sid`: 16 + 8 x sid bytes (the host checks what it receives).

@@ -57,6 +57,7 @@ RUNS=(
   "quick|FAIL:U3-D2|+FAULT=52"
   "quick|FAIL:U3-D3|+FAULT=53"
   "quick|FAIL:U3-D4|+FAULT=54"
+  "quick|FAIL:U3-D5|+FAULT=57"
   "spec|PASS||$NEED"
   "dpm|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,u1_entries,u2_entries,u3_entries,dev_ux_entries,dev_exits,notifs"
   "dpm|FAIL:U3-P8|+FAULT=6 +USB3_SIZES=64"

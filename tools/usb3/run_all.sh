@@ -90,7 +90,7 @@ RUNS=(
   "g2|FAIL:U3-N6|+FAULT=35 +USB3_SIZES=64"
   "g2|FAIL:U3-N7|+PCLK_FIXED +USB3_SIZES=64"
   "g1f|PASS|+USB3_SIZES=64,300|$NEED1"
-  "g2rst|PASS|+USB3_SIZES=64|$NEED2,hot_resets,warm_resets"
+  "g2rst|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,neg,gen2,hot_resets,warm_resets"
 )
 
 want=("$@")

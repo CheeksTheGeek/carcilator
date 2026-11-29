@@ -1,0 +1,91 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run every TileLink end-to-end testbench under Carcilator and check the outcome lines.
+# Usage: tools/tilelink/run_all.sh [name ...]      (default: all)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/obus/tl-out), CPUS (default 3, also used for the run), RUN_TIMEOUT,
+#      OBUS_TARGET_ROOT / OBUS_TARGET_PREFIX / TMPDIR / CARC / CARC_SRC (see build.sh).
+# A clean run passes when "TL E2E PASS" is present, no VIOLATION / SCOREBOARD / "TL E2E FAIL" line is, and the NEED pattern (the monitor's
+# CLEAN line shows the traffic the configuration is meant to exercise) is. A fault run passes only when "TL E2E FAIL" is present,
+# "TL E2E PASS" is absent AND the defect's own rule ID / scoreboard line is in the log; a timeout line is never a catch. A fault run is
+# either its clean twin built again with --bug N (RTL defects), or the twin's binary plus +AV_FAULT=n (Master / hub / client pin faults).
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/obus/tl-out}
+RUN_TIMEOUT=${RUN_TIMEOUT:-300}
+CPUS=${CPUS:-3}
+export OBUS_TARGET_PREFIX=${OBUS_TARGET_PREFIX:-obus-tl}
+export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/obus/tmp}
+mkdir -p "$OUT_ROOT" "$TMPDIR"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+DENY="--deny-lo 1024 --deny-hi 1280 --corrupt-lo 2048 --corrupt-hi 2304"
+COH="--topology coh_model --n-cached 3 --n-lines 4 --data-bytes 16 --n-ops 300"
+COH_RTL="--topology coh_rtl --n-cached 2 --n-rtl 1 --n-lines 4 --data-bytes 16 --n-ops 300"
+NEED_COH='probes=[1-9][0-9]* probe_ack_data=[1-9][0-9]*'
+
+# name ; PASS or FAIL:<extended regex of the defect's own signature> ; NEED regex of a PASS log ; gen_shell.py options (or twin:<name>) ; plusargs
+CONFIGS=(
+  "ul_mem32;PASS;gets=[1-9][0-9]* put_full=[1-9];--topology ul_mem --data-bytes 4 --wait-max 3 --set mst.N_OPS=300;"
+  "ul_mem64;PASS;gets=[1-9][0-9]* put_full=[1-9];--topology ul_mem --data-bytes 8 --wait-max 2 --set mst.N_OPS=300 --set mst.SEED=5;"
+  "uh_mem64;PASS;arith=[1-9][0-9]* logic=[1-9][0-9]* intents=[1-9][0-9]* bursts=[1-9][0-9]*;--topology uh_mem --data-bytes 8 --wait-max 3 --set mst.N_OPS=400;"
+  "uh_mem16;PASS;bursts=[1-9][0-9]*;--topology uh_mem --data-bytes 16 --wait-max 1 --set mst.N_OPS=400 --set mst.SEED=9;"
+  "ul_model;PASS;out_of_order=[1-9][0-9]*;--topology ul_model --data-bytes 4 --set mst.N_OPS=500 --set mst.MAX_OUT=12;"
+  "uh_model;PASS;denied=[1-9][0-9]* corrupt=[1-9][0-9]*;--topology uh_model --data-bytes 8 $DENY --set mst.N_OPS=600 --set mst.MAX_OUT=12;"
+  "coh_model3;PASS;$NEED_COH;$COH;"
+  "coh_model_hot;PASS;$NEED_COH;--topology coh_model --n-cached 4 --n-lines 2 --data-bytes 32 --n-ops 400 --set cache.ISSUE_PCT=80;"
+  "coh_rtl1;PASS;$NEED_COH;$COH_RTL;"
+  "coh_rtl2;PASS;$NEED_COH;--topology coh_rtl --n-cached 1 --n-rtl 2 --n-lines 4 --data-bytes 64 --n-ops 300;"
+  "bug_tl_source;FAIL:TL-MON.*VIOLATION TL D-3;;--topology uh_mem --bug 1 --data-bytes 8 --set mst.N_OPS=300;"
+  "bug_tl_size;FAIL:TL-MON.*VIOLATION TL D-4;;--topology uh_mem --bug 2 --data-bytes 8 --set mst.N_OPS=300;"
+  "bug_tl_get_ack;FAIL:TL-MON.*VIOLATION TL D-4;;--topology uh_mem --bug 3 --data-bytes 8 --set mst.N_OPS=300;"
+  "bug_tl_corrupt_ack;FAIL:TL-MON.*VIOLATION TL D-5;;--topology uh_mem --bug 4 --data-bytes 8 --set mst.N_OPS=300;"
+  "bug_tl_partial;FAIL:TL-MST.*SCOREBOARD;;--topology uh_mem --bug 5 --data-bytes 8 --set mst.N_OPS=300;"
+  "bug_tl_add;FAIL:TL-MST.*SCOREBOARD;;--topology uh_mem --bug 6 --data-bytes 8 --set mst.N_OPS=400;"
+  "bug_tl_misaligned;FAIL:TL-MON.*VIOLATION TL A-3;;twin:uh_mem64;+TL_FAULT=1"
+  "bug_tl_mask;FAIL:TL-MON.*VIOLATION TL A-5;;twin:uh_mem64;+TL_FAULT=2"
+  "bug_tl_burst_ctl;FAIL:TL-MON.*VIOLATION TL H-3;;twin:uh_mem64;+TL_FAULT=3"
+  "bug_tl_param;FAIL:TL-MON.*VIOLATION TL A-2;;twin:uh_mem64;+TL_FAULT=4"
+  "bug_hub_stale;FAIL:SCOREBOARD.*(golden|stale);;twin:coh_model3;+TL_HFAULT=1"
+  "bug_hub_missing_probe;FAIL:SCOREBOARD.*(single-writer|golden);;twin:coh_model3;+TL_HFAULT=2"
+  "bug_hub_weak_grant;FAIL:TL-MON.*VIOLATION TL D-8;;twin:coh_model3;+TL_HFAULT=3"
+  "bug_cache_probeack;FAIL:TL-MON.*VIOLATION TL C-5;;twin:coh_model3;+TL_CFAULT=1"
+  "bug_cache_acksink;FAIL:TL-MON.*VIOLATION TL E-1;;twin:coh_model3;+TL_CFAULT=2"
+  "bug_rtlc_probeack;FAIL:TL-MON.*VIOLATION TL C-5;;$COH_RTL --bug 1;"
+  "bug_rtlc_acksink;FAIL:TL-MON.*VIOLATION TL E-1;;$COH_RTL --bug 2;"
+  "bug_rtlc_lost_probe_data;FAIL:SCOREBOARD;;$COH_RTL --bug 3;"
+  "bug_rtlc_lost_release_data;FAIL:SCOREBOARD;;$COH_RTL --bug 4;"
+)
+
+rc=0
+for c in "${CONFIGS[@]}"; do
+  IFS=';' read -r name expect need opts plus <<< "$c"
+  if [ $# -gt 0 ]; then case " $* " in *" $name "*) ;; *) continue ;; esac; fi
+  out="$OUT_ROOT/$name"
+  case "$opts" in
+    twin:*) twin=${opts#twin:}; exe="$OUT_ROOT/$twin/obj/Vtb"
+            [ -x "$exe" ] || { echo "FAIL $name: its twin $twin is not built (list it first)" | tee -a "$SUMMARY"; rc=1; continue; } ;;
+    *) # shellcheck disable=SC2086
+       if ! "$HERE/tools/tilelink/build.sh" "$name" "$out" $opts > "$out.build.log" 2>&1; then
+         echo "BUILD FAILED  $name (see $out.build.log)" | tee -a "$SUMMARY"; rc=1; continue
+       fi
+       exe="$out/obj/Vtb" ;;
+  esac
+  # shellcheck disable=SC2086
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$exe" $plus > "$out.run.log" 2>&1
+  if [ "$expect" = PASS ]; then
+    if grep -q "^TL E2E PASS" "$out.run.log" && ! grep -q "VIOLATION\|SCOREBOARD\|TL E2E FAIL" "$out.run.log" && grep -qE "$need" "$out.run.log"; then
+      echo "ok   $name: $(grep -m1 -E 'TL-(MON|MST|HUB).*(CLEAN|PASS)' "$out.run.log" | cut -c1-200)" | tee -a "$SUMMARY"
+    else
+      echo "FAIL $name: expected PASS with /$need/ (see $out.run.log)" | tee -a "$SUMMARY"; rc=1
+    fi
+  else
+    pat=${expect#FAIL:}
+    if grep -q "^TL E2E FAIL" "$out.run.log" && ! grep -q "^TL E2E PASS" "$out.run.log" && grep -qE "$pat" "$out.run.log" && ! grep -q "timeout, no completion" "$out.run.log"; then
+      echo "ok   $name: fault caught ($pat): $(grep -m1 -E "$pat" "$out.run.log" | cut -c1-170)" | tee -a "$SUMMARY"
+    else
+      echo "FAIL $name: the injected fault was NOT caught by '$pat' (see $out.run.log)" | tee -a "$SUMMARY"; rc=1
+    fi
+  fi
+done
+exit $rc

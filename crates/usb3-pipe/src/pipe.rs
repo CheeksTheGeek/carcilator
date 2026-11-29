@@ -41,12 +41,15 @@ pub struct MacSigs {
     pub tx_start_block: bool,
     pub tx_sync_header: u8,
     pub tx_data_valid: bool,
+    /// `TxOnesZeros` (PHY Tx Control1 register 401h bit 0, a level; 8b/10b modes only): the transmitter sends alternating runs of ones and zeros (compliance patterns CP7 / CP8)
+    /// whatever TxData says.
+    pub tx_ones_zeros: bool,
 }
 
 impl Default for MacSigs {
     /// What a MAC drives during reset (section 8.2): P2, electrical idle, no detect.
     fn default() -> Self {
-        MacSigs { reset_n: false, power_down: pd::P2, tx_data: 0, tx_data_k: false, tx_elec_idle: true, tx_detect_rx: false, rx_termination: false, rx_polarity: false, rx_eidetect_disable: false, rate: 0, tx_start_block: false, tx_sync_header: 0, tx_data_valid: true }
+        MacSigs { reset_n: false, power_down: pd::P2, tx_data: 0, tx_data_k: false, tx_elec_idle: true, tx_detect_rx: false, rx_termination: false, rx_polarity: false, rx_eidetect_disable: false, rate: 0, tx_start_block: false, tx_sync_header: 0, tx_data_valid: true, tx_ones_zeros: false }
     }
 }
 

@@ -1,0 +1,195 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(dead_code)]
+//! Compliance Mode and Polling.LFPS timeout streams for the checker (`U3-T5`, `U3-Q1..Q3`): a writer that plays the upstream port's Polling.LFPS bursts and Gen 1 compliance
+//! patterns and the compliance tester's Ping.LFPS, in ticks of 2 ns. The healthy stream is shared by `tests/comp.rs`; the negatives change one thing in it.
+
+use usb3::checker::*;
+use usb3::code::*;
+use usb3::comp::*;
+use usb3::mac::Item;
+use usb3::sym::Sym;
+
+/// tPollingLFPSTimeout of these streams: 20,000 ticks (40 us, scaled, defined here).
+pub const TO: u64 = 20_000;
+
+pub fn checker(compliance: bool) -> Checker {
+    Checker::new(CheckCfg { tseq_sets: 3, poll_timeout: TO, compliance, ..Default::default() })
+}
+
+pub struct Gen {
+    pub c: Checker,
+    pub t: u64,
+    enc: Encoder,
+    cp0: Cp0,
+}
+
+impl Gen {
+    pub fn new(compliance: bool) -> Gen {
+        Gen { c: checker(compliance), t: 100, enc: Encoder::default(), cp0: Cp0::default() }
+    }
+
+    fn burst(&mut self, dir: usize, len: u64) {
+        self.c.feed(dir, self.t, LineItem::Lfps);
+        self.c.feed(dir, self.t + len, LineItem::Idle);
+    }
+
+    /// Polling.LFPS bursts of the upstream port (1 us every 10 us) until `self.t` reaches `until`.
+    pub fn polling_until(&mut self, until: u64) {
+        while self.t < until {
+            self.burst(1, 500);
+            self.t += 5000;
+        }
+    }
+
+    fn put(&mut self, it: LineItem) {
+        self.c.feed(1, self.t, it);
+        self.t += 1;
+    }
+
+    pub fn sym(&mut self, d: u8, k: bool) {
+        let it = self.enc.enc(Item::Sym(Sym { d, k }));
+        self.put(it);
+    }
+
+    pub fn group(&mut self, g: u16) {
+        self.put(LineItem::Code(g));
+    }
+
+    /// A Ping.LFPS of the tester (60 ticks = 120 ns), then a pause that lets the previous pattern drain (1 us) before the next pattern starts.
+    pub fn ping(&mut self) {
+        self.burst(0, 60);
+        self.t += 60 + 10;
+    }
+
+    /// `n` symbols of pattern `idx` (CP4: two LFPS bursts).
+    pub fn pattern(&mut self, idx: usize, n: usize) {
+        match idx {
+            0 => {
+                self.cp0.restart();
+                for _ in 0..n {
+                    let d = self.cp0.next_sym();
+                    self.sym(d, false);
+                }
+            }
+            1 => (0..n).for_each(|_| self.sym(D10_2, false)),
+            2 => (0..n).for_each(|_| self.sym(D24_3, false)),
+            3 => (0..n).for_each(|_| self.sym(COM, true)),
+            4 => {
+                self.enc.enc(Item::Idle);
+                for _ in 0..2 {
+                    self.burst(1, 500);
+                    self.t += 5000;
+                }
+            }
+            5 | 6 => (0..n).for_each(|_| self.sym(BRST, true)),
+            _ => {
+                for i in 0..6 {
+                    for _ in 0..ONES_RUN {
+                        self.group(if i % 2 == 0 { GROUP_ONES } else { GROUP_ZEROS });
+                    }
+                }
+                self.enc.enc(Item::Idle);
+            }
+        }
+    }
+
+    /// Polling.LFPS until the timer has expired, then the nine patterns CP0..CP8 (a Ping.LFPS before each but the first) and a Ping.LFPS back to CP0.
+    pub fn healthy(&mut self) {
+        self.polling_until(TO + 200);
+        self.t = TO + 400;
+        for idx in 0..NPAT {
+            if idx > 0 {
+                self.ping();
+            }
+            self.pattern(idx, 60);
+        }
+        self.ping();
+        self.pattern(0, 60);
+    }
+
+    pub fn end(&mut self) -> Vec<&'static str> {
+        self.c.feed(0, self.t, LineItem::Idle);
+        self.c.feed(1, self.t, LineItem::Idle);
+        self.c.finish(self.t + 1);
+        self.c.rule_set()
+    }
+}
+
+/// `U3-T5`: Polling.LFPS bursts that go on for 1.5 x the timer and 20 us.
+pub fn poll_timeout() -> Vec<&'static str> {
+    let mut g = Gen::new(false);
+    g.polling_until(TO * 3 / 2 + 10_000 + 6000);
+    g.end()
+}
+
+/// `U3-Q1`: a SKP ordered set symbol in CP1.
+pub fn comp_pattern() -> Vec<&'static str> {
+    let mut g = Gen::new(true);
+    g.polling_until(TO + 200);
+    g.t = TO + 400;
+    g.pattern(0, 60);
+    g.ping();
+    g.pattern(1, 20);
+    g.sym(SKP, true);
+    g.pattern(1, 20);
+    g.end()
+}
+
+/// `U3-Q2`: after one Ping.LFPS the port sends K28.5 (CP3) instead of CP1.
+pub fn comp_sequence() -> Vec<&'static str> {
+    let mut g = Gen::new(true);
+    g.polling_until(TO + 200);
+    g.t = TO + 400;
+    g.pattern(0, 60);
+    g.ping();
+    g.pattern(3, 60);
+    g.end()
+}
+
+/// `U3-Q3`: compliance patterns after a quarter of the timer.
+pub fn comp_entry() -> Vec<&'static str> {
+    let mut g = Gen::new(true);
+    g.polling_until(TO / 4);
+    g.t = TO / 4 + 100;
+    g.pattern(0, 60);
+    g.end()
+}
+
+/// A TS1 train (with the SKP ordered sets of 6.4.3.1) of `n` ordered sets of the upstream port, optionally followed by a TS2.
+fn ts1_train(n: usize, then_ts2: bool) -> Vec<&'static str> {
+    use usb3::sym::SymTx;
+    let mut c = Checker::new(CheckCfg { tseq_sets: 3, act_timeout: 5000, ..Default::default() });
+    let mut tx = SymTx::default();
+    let mut enc = Encoder::default();
+    let mut t = 100;
+    for i in 0..n {
+        if i % 20 == 0 {
+            tx.skp();
+        }
+        tx.ts(false, 0);
+        while let Some(s) = tx.pop() {
+            c.feed(1, t, enc.enc(Item::Sym(s)));
+            t += 1;
+        }
+    }
+    if then_ts2 {
+        tx.ts(true, 0);
+        while let Some(s) = tx.pop() {
+            c.feed(1, t, enc.enc(Item::Sym(s)));
+            t += 1;
+        }
+    }
+    c.feed(1, t, LineItem::Idle);
+    c.finish(t + 1);
+    c.rule_set()
+}
+
+/// `U3-T6`: TS1 ordered sets for more than 1.5 x the (scaled) timer and 20 us.
+pub fn active_timeout() -> Vec<&'static str> {
+    ts1_train(1300, false)
+}
+
+/// A TS1 train that ends in time with a TS2 reports nothing.
+pub fn active_in_time() -> Vec<&'static str> {
+    ts1_train(300, true)
+}

@@ -5,6 +5,7 @@
 //! Times are ticks of 2000 ps (one symbol time).
 
 use crate::code::*;
+use crate::comp::{self, Cp0, NPAT};
 use crate::hdr::*;
 use crate::mac::{G2_TICK_PS, Item, RxAny, TICK_PS, ms, us};
 use crate::neg::*;
@@ -77,13 +78,20 @@ pub struct CheckCfg {
     pub stream_eps: u16,
     pub iso_eps: u16,
     pub iso_mps: u16,
+    /// tPollingLFPSTimeout (Table 7-12) in ticks of this configuration's rate; rule `U3-T5` allows 1.5 times (the timer's tolerance is 0..+50 %). Scaled runs lower it.
+    pub poll_timeout: u64,
+    /// The partner of the upstream port is a compliance tester (no host MAC): after the upstream port's Polling.LFPS timeout its symbols are Gen 1 compliance patterns and the downstream
+    /// port's short LFPS bursts are Ping.LFPS (7.5.5, 6.4.4); rules `U3-Q1..Q3` apply to them.
+    pub compliance: bool,
+    /// tPollingActiveTimeout (12 ms, Table 7-12) in ticks of this configuration's rate; rule `U3-T6` allows 1.5 times. Scaled runs lower it.
+    pub act_timeout: u64,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
     }
 }
 
@@ -96,7 +104,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
     }
 }
 
@@ -144,6 +152,9 @@ struct Dir {
     lfps_last_start: Option<u64>,
     ping_last_start: Option<u64>,
     tseq_n: u32,
+    /// Start (ps) of the TS1 train of the current Polling.Active / Recovery.Active attempt and whether `U3-T6` was reported for it.
+    act0: Option<u64>,
+    act_flagged: bool,
     tseq_seen: bool,
     hot_seen: bool,
     y: u32,
@@ -200,6 +211,8 @@ impl Dir {
             lfps_last_start: None,
             ping_last_start: None,
             tseq_n: 0,
+            act0: None,
+            act_flagged: false,
             tseq_seen: false,
             hot_seen: false,
             y: 0,
@@ -292,9 +305,36 @@ pub struct Checker {
     now: u64,
     /// Number of 10-bit codes seen per direction.
     pub symbols: [u64; 2],
+    /// Training attempts (a TS1 train after TSEQ ordered sets) seen per direction.
+    pub attempts: [u32; 2],
     pub u0_entries: u32,
     pub hp: [u32; 2],
     next_adv: u64,
+    /// Polling.LFPS attempt of each direction: start of its first burst, start of its last burst, whether `U3-T5` was reported, the start of the attempt that a symbol ended.
+    poll0: [Option<u64>; 2],
+    poll_last: [Option<u64>; 2],
+    poll_flagged: [bool; 2],
+    poll_done: [Option<u64>; 2],
+    comp: CompSt,
+}
+
+/// Compliance Mode state of the checker (`CheckCfg::compliance`).
+#[derive(Default)]
+struct CompSt {
+    entered: bool,
+    /// Ping.LFPS seen since the entry; the current pattern is `pings mod 9`.
+    pings: u32,
+    ping_end: u64,
+    cp0: Cp0,
+    cp0_locked: bool,
+    rd: Rd,
+    rd_free: bool,
+    /// Current run of all-ones / all-zeros groups (CP7, CP8): (ones, length in groups, first run of the pattern).
+    run: Option<(bool, usize, bool)>,
+    /// A violation of the rule index (0: Q1, 1: Q2) was reported in the ping epoch (the value is the epoch).
+    flagged: [Option<u32>; 2],
+    /// Patterns whose symbols (CP4: bursts) were seen as expected.
+    seen: u16,
 }
 
 fn ps_of(t: u64, tick_ps: u64) -> u64 {
@@ -304,7 +344,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -370,11 +410,13 @@ impl Checker {
         match it {
             LineItem::Sym2(sym) => {
                 self.symbols[dir] += 1;
+                self.poll_done[dir] = self.poll0[dir].take();
                 if self.d[dir].lfps_start.is_some() {
                     self.end_burst(dir, t);
                 }
                 if let Some(t0) = self.silent_after {
-                    if t > t0 + self.k(50) && self.ux.is_some() {
+                    // Gen 2: 150 ns (the block padding of the last unit and the PHY pipeline at 10 GT/s add up to about 100 ns, defined here; Gen 1: 100 ns)
+                    if t > t0 + self.k(75) && self.ux.is_some() {
                         self.flag(Rule::UxSilence, t, format!("symbol on the {} line after LPMA, before any LFPS exit", ["downstream", "upstream"][dir]));
                         self.silent_after = None;
                     }
@@ -397,6 +439,7 @@ impl Checker {
             }
             LineItem::Code(g) => {
                 self.symbols[dir] += 1;
+                self.poll_done[dir] = self.poll0[dir].take();
                 if self.d[dir].lfps_start.is_some() {
                     self.end_burst(dir, t);
                 }
@@ -407,6 +450,10 @@ impl Checker {
                     }
                 }
                 self.d[dir].prev_code = true;
+                if self.cfg.compliance && dir == 1 {
+                    self.comp_code(t, g);
+                    return;
+                }
                 let (mut dec, mut rd) = decode(g, self.d[dir].rd);
                 if self.d[dir].rd_free {
                     // the first group after electrical idle may use either disparity (6.3.1.2 rule 1)
@@ -481,6 +528,8 @@ impl Checker {
     fn leave_active(&mut self, dir: usize, t: u64) {
         let d = &mut self.d[dir];
         d.phase = Ph::Quiet;
+        d.act0 = None;
+        d.act_flagged = false;
         d.ack_q.clear();
         d.expect_dpp = None;
         d.lbad_t = None;
@@ -559,6 +608,11 @@ impl Checker {
     }
 
     /// Count a completed SCD unit and check that the first SCD2 follows an SCD received from the partner (U3-N3).
+    /// Whole SCD1 / SCD2 units seen so far in direction `dir` (0 host to device, 1 device to host).
+    pub fn scd_count(&self, dir: usize) -> u32 {
+        self.neg[dir].scd_units
+    }
+
     fn scd_units(&mut self, dir: usize, t_ps: u64) {
         let n = self.neg[dir].train.len();
         if n % 4 != 0 {
@@ -674,6 +728,7 @@ impl Checker {
 
     // ---------------- LFPS ----------------
     fn begin_burst(&mut self, dir: usize, t: u64) {
+        self.poll_note(dir, t);
         if dir == 1 {
             if let Some(s0) = self.d[0].lfps_start {
                 if t - s0 >= self.cfg.warm_class {
@@ -724,9 +779,145 @@ impl Checker {
         }
     }
 
+    /// `U3-T5`: Polling.LFPS bursts of one direction that go on past 1.5 x tPollingLFPSTimeout. Bursts at most 64 us apart belong to one attempt (the end-of-SCD idle is 30 us); a longer
+    /// break, a symbol, Compliance Mode or a low power state ends it.
+    fn poll_note(&mut self, dir: usize, t: u64) {
+        if self.comp.entered || self.ux.is_some() {
+            self.poll0[dir] = None;
+            self.poll_last[dir] = None;
+            return;
+        }
+        // the attempt times are kept in picoseconds: the line rate (and with it the tick) can change under an inferring checker
+        let tp = self.tick_ps();
+        let now = t * tp;
+        if self.poll_last[dir].is_some_and(|l| now > l + self.k(us(64)) * tp) {
+            self.poll0[dir] = None;
+            self.poll_flagged[dir] = false;
+        }
+        self.poll_last[dir] = Some(now);
+        let t0 = *self.poll0[dir].get_or_insert(now);
+        let lim = (self.cfg.poll_timeout * 3 / 2 + self.k(us(20))) * tp;
+        if !self.poll_flagged[dir] && now.saturating_sub(t0) > lim {
+            self.poll_flagged[dir] = true;
+            self.flag(Rule::PollTimeout, t, format!("Polling.LFPS of the {} port still going on {} us after its start (limit 1.5 x tPollingLFPSTimeout)", ["downstream", "upstream"][dir], (now - t0) / 1_000_000));
+        }
+    }
+
+    /// Compliance Mode: a code group of the upstream port. The pattern is `pings mod 9`; for a short time after a Ping.LFPS the previous pattern may still be on the line.
+    fn comp_code(&mut self, t: u64, g: u16) {
+        if !self.comp.entered {
+            self.comp.entered = true;
+            self.comp.rd_free = true;
+            self.comp.pings = 0;
+            let tp = self.tick_ps();
+            let ok = self.poll_done[1].is_some_and(|t0| (t + self.k(us(2))) * tp >= t0 + self.cfg.poll_timeout * tp);
+            if !ok {
+                self.flag(Rule::CompEntry, t, "compliance patterns before the 360 ms Polling.LFPS timer expired (or without a Polling.LFPS attempt)".into());
+            }
+        }
+        let dec = if g == comp::GROUP_ONES || g == comp::GROUP_ZEROS {
+            self.comp.rd_free = true;
+            None
+        } else {
+            let (mut dec, mut rd) = decode(g, self.comp.rd);
+            if self.comp.rd_free && !matches!(dec, Dec::Ok { .. }) {
+                let other = if self.comp.rd == Rd::Minus { Rd::Plus } else { Rd::Minus };
+                let (d2, r2) = decode(g, other);
+                if matches!(d2, Dec::Ok { .. }) {
+                    dec = d2;
+                    rd = r2;
+                }
+            }
+            self.comp.rd_free = false;
+            self.comp.rd = rd;
+            match dec {
+                Dec::Ok { d, k } => Some((d, k)),
+                _ => None,
+            }
+        };
+        let idx = (self.comp.pings % NPAT as u32) as usize;
+        let prev = (idx + NPAT - 1) % NPAT;
+        let grace = t <= self.comp.ping_end + self.k(us(1));
+        let mask = comp::classify(g, dec);
+        let mut cur_ok = mask & (1 << idx) != 0;
+        if cur_ok && idx == 0 {
+            if !self.comp.cp0_locked {
+                self.comp.cp0.restart();
+                self.comp.cp0_locked = true;
+            }
+            cur_ok = dec.is_some_and(|(d, _)| d == self.comp.cp0.next_sym());
+        }
+        if cur_ok {
+            self.comp.seen |= 1 << idx;
+            if idx == 7 || idx == 8 {
+                let ones = g == comp::GROUP_ONES;
+                match self.comp.run {
+                    Some((o, n, first)) if o == ones => self.comp.run = Some((o, n + 1, first)),
+                    Some((_, n, first)) => {
+                        if !first && !(5..=25).contains(&n) {
+                            self.comp_flag(Rule::CompPattern, t, format!("a run of {} ones / zeros groups ({} bits; 50..250 bits allowed)", n, n * 10));
+                        }
+                        self.comp.run = Some((ones, 1, false));
+                    }
+                    None => self.comp.run = Some((ones, 1, true)),
+                }
+            }
+        } else if grace && mask & (1 << prev) != 0 {
+            // the previous pattern's symbols still on the line right after the Ping.LFPS
+        } else if mask & (1 << idx) != 0 || mask == 0 {
+            self.comp_flag(Rule::CompPattern, t, format!("symbol {:?} is not part of compliance pattern CP{idx}", dec));
+        } else {
+            self.comp_flag(Rule::CompSequence, t, format!("symbols of another compliance pattern (mask {mask:03x}) while CP{idx} is due after {} Ping.LFPS", self.comp.pings));
+        }
+    }
+
+    fn comp_flag(&mut self, r: Rule, t: u64, msg: String) {
+        let i = usize::from(r == Rule::CompSequence);
+        if self.comp.flagged[i] != Some(self.comp.pings) {
+            self.comp.flagged[i] = Some(self.comp.pings);
+            self.flag(r, t, msg);
+        }
+    }
+
+    /// Compliance Mode: an LFPS burst. The downstream port's short bursts are Ping.LFPS (40..200 ns, 6.9.1) and advance the pattern; the upstream port's bursts belong to CP4 (and to
+    /// the Polling.LFPS before the entry, which the normal path checks). Returns whether the burst was consumed.
+    fn comp_burst(&mut self, dir: usize, s: u64, len: u64) -> bool {
+        if dir == 0 {
+            if self.comp.entered && (self.k(20)..=self.k(100)).contains(&len) {
+                self.comp.pings += 1;
+                self.comp.ping_end = s + len;
+                self.comp.cp0_locked = false;
+                self.comp.run = None;
+                return true;
+            }
+            return self.comp.entered;
+        }
+        if !self.comp.entered {
+            return false;
+        }
+        // after electrical idle / LFPS the transmitter's running disparity starts afresh
+        self.comp.rd_free = true;
+        let idx = (self.comp.pings % NPAT as u32) as usize;
+        let prev = (idx + NPAT - 1) % NPAT;
+        if idx == 4 {
+            self.comp.seen |= 1 << 4;
+        } else if !(s <= self.comp.ping_end + self.k(us(1)) && prev == 4) {
+            self.comp_flag(Rule::CompSequence, s, format!("LFPS burst (compliance pattern CP4) while CP{idx} is due after {} Ping.LFPS", self.comp.pings));
+        }
+        true
+    }
+
+    /// Number of different compliance patterns seen so far (CP0..CP8).
+    pub fn comp_patterns(&self) -> u32 {
+        self.comp.seen.count_ones()
+    }
+
     fn end_burst(&mut self, dir: usize, t: u64) {
         let Some(s) = self.d[dir].lfps_start.take() else { return };
         let len = t - s;
+        if self.cfg.compliance && self.comp_burst(dir, s, len) {
+            return;
+        }
         if dir == 0 && len >= self.cfg.warm_class {
             // Warm Reset (6.9.3): the length is tReset; the upstream port answers by asserting LFPS itself 18..50 ms after the start
             let (lo, hi) = self.cfg.treset;
@@ -865,6 +1056,20 @@ impl Checker {
                     self.after_ctl(dir, t0);
                 }
                 self.on_training(dir, t0);
+                // U3-T6: the TS1 train of one attempt (Polling.Active, Recovery.Active) ends with the first TS2 within 1.5 x the 12 ms timer
+                let tp = self.tick_ps();
+                if two {
+                    self.d[dir].act0 = None;
+                    self.d[dir].act_flagged = false;
+                } else {
+                    let now = t0 * tp;
+                    let a0 = *self.d[dir].act0.get_or_insert(now);
+                    let lim = (self.cfg.act_timeout * 3 / 2 + self.k(us(20))) * tp;
+                    if !self.d[dir].act_flagged && now - a0 > lim {
+                        self.d[dir].act_flagged = true;
+                        self.flag(Rule::ActiveTimeout, t0, format!("TS1 ordered sets of the {} port for {} us without a TS2 (limit 1.5 x tPollingActiveTimeout)", ["downstream", "upstream"][dir], (now - a0) / 1_000_000));
+                    }
+                }
                 if !ok || linkfn & 0b1100_0010 != 0 || (linkfn & 1 == 1 && linkfn & 4 == 4) {
                     self.flag(Rule::TsFormat, t0, format!("malformed {} (link function {linkfn:02x})", if two { "TS2" } else { "TS1" }));
                 }
@@ -972,6 +1177,7 @@ impl Checker {
             let n = d.tseq_n;
             d.phase = Ph::Train;
             d.y = 0;
+            self.attempts[dir] += 1;
             if n != want {
                 self.flag(Rule::TseqCount, t0, format!("{n} TSEQ ordered sets before the first TS1, want {want}"));
             }

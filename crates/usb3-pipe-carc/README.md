@@ -60,3 +60,18 @@ first announcement `U3-N6`; testbench / PHY model: `+PCLK_FIXED` (PCLK stays at 
 type; the checker's descrambler then loses the symbol count and `C2 / C4 / F1 / G4 / L8` follow, so there is no exact-ID run for `U3-G8` (README section 9). `+USB3_TRACE` prints the host's state changes and its internal log, `+DBG` the RTL's.
 
 Not modelled: see `docs/ref/usb3/README.md` section 9 (x2 lanes, Loopback, Compliance, hubs).
+
+## Configurations added since (see `docs/ref/usb3/README.md` 7.8 .. 7.10)
+
+| Config | What | Parameters (`-G`) |
+|--------|------|-------------------|
+| `g2full` | Gen 2 with the specification TSEQ count (524,288): 141 s | `TSEQ_SETS=524288 NEG=1` |
+| `nb`, `g2nb` | RTL `NOTIFY_BURST=6`: six header packets back to back; `+USB3_DNHOLD=3000` makes the host hold its Rx buffers; `+FAULT=36` ignores the credits (`U3-L4`) | `NOTIFY_BURST=6` (`NEG=1` for `g2nb`) |
+| `g2dpm`, `g2iso` | the `dpm` and `iso` programs and fault runs at 10 GT/s | `NEG=1` plus the `dpm` / `iso` parameters |
+| `ssfb` | plain SuperSpeed host (`HNEG=0`) against the SuperSpeedPlus RTL: SCD1, then the SuperSpeed fallback to Gen 1 (`scd_dev` > 0, `gen2=0`) | `NEG=1 HNEG=0` |
+| `comp`, `g2comp` | Compliance Mode: `+USB3_COMPLIANCE` (tester, `+USB3_DWELL=cycles`), RTL faults 40 `U3-T5`, 42 `U3-Q3`, 43 `U3-Q1`, 44 / 45 `U3-Q2`; PASS needs `comp_pats >= 9` | `POLL_TO=100000 QUIET=40000` |
+| `acto`, `g2acto` | Polling.Active timeout: `+FAULT=47` one deaf attempt (PASS, `train_dev >= 2`), `+FAULT=48` no timer (`U3-T6`) | `ACT_TO=120000 QUIET=40000` |
+
+Parameters of the testbench / RTL since: `POLL_TO` (tPollingLFPSTimeout in cycles, default 180,000,000), `ACT_TO` (tPollingActiveTimeout, default 6,000,000), `NOTIFY_BURST`, `HNEG` (host negotiation, -1 = as `NEG`). New output ports: `tx_ones_zeros` (PIPE TxOnesZeros). New PASS counters:
+`scd_dev` (SCD units the checker counted from the device), `comp_pats` (compliance patterns seen), `train_dev` (device TS1 trains seen). `run_all.sh` accepts `counter>=N` in a run's counter list.
+

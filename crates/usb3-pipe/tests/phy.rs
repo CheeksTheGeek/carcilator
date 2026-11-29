@@ -451,3 +451,47 @@ fn block_mode_round_trip_at_10gt() {
     assert!(got.iter().any(|g| g.2 && g.3 == 0b1100) && got.iter().any(|g| g.2 && g.3 == 0b0011));
     assert!(ca.v.is_empty() && cb.v.is_empty(), "{:?} {:?}", ca.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>(), cb.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
 }
+
+/// The PHY model with TxOnesZeros set sends alternating runs of ten ones and ten zeros groups and ignores TxData (PIPE 7.1.12).
+#[test]
+fn the_phy_sends_runs_of_ones_and_zeros_when_tx_ones_zeros_is_set() {
+    let mut phy = Phy::new(Default::default());
+    let m = MacSigs { reset_n: true, power_down: pd::P0, tx_elec_idle: false, rx_termination: true, tx_ones_zeros: true, tx_data: 0x4a, ..Default::default() };
+    let mut line = Vec::new();
+    for _ in 0..200 {
+        let (_, l) = phy.tick(&m, LineItem::Idle, true);
+        line.push(l);
+    }
+    let ones_zeros: Vec<LineItem> = line.into_iter().filter(|l| matches!(l, LineItem::Code(_))).collect();
+    assert!(ones_zeros.len() >= 60, "{}", ones_zeros.len());
+    let mut runs: Vec<(u16, usize)> = Vec::new();
+    for l in ones_zeros {
+        let LineItem::Code(g) = l else { unreachable!() };
+        match runs.last_mut() {
+            Some((x, n)) if *x == g => *n += 1,
+            _ => runs.push((g, 1)),
+        }
+    }
+    assert!(runs.len() >= 4);
+    for (g, n) in &runs[1..runs.len() - 1] {
+        assert!(*g == usb3::comp::GROUP_ONES || *g == usb3::comp::GROUP_ZEROS, "{g:x}");
+        assert_eq!(*n, usb3::comp::ONES_RUN);
+    }
+    assert_ne!(runs[1].0, runs[2].0);
+}
+
+/// A Ping.LFPS reaches the MAC while the transmitter sends symbols in P0 (Compliance Mode): RxElecIdle drops for the burst.
+#[test]
+fn an_lfps_burst_is_reflected_while_the_transmitter_sends_in_p0() {
+    let mut phy = Phy::new(Default::default());
+    let m = MacSigs { reset_n: true, power_down: pd::P0, tx_elec_idle: false, rx_termination: true, tx_data: 0x4a, ..Default::default() };
+    let mut low = 0;
+    for i in 0..400 {
+        let li = if (100..160).contains(&i) { LineItem::Lfps } else { LineItem::Idle };
+        let (o, _) = phy.tick(&m, li, true);
+        if !o.rx_elec_idle && !o.rx_valid {
+            low += 1;
+        }
+    }
+    assert!((40..=80).contains(&low), "{low}");
+}

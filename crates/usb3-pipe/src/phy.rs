@@ -82,6 +82,9 @@ pub struct Phy {
     rx2: VecDeque<Sym>,
     tx_data_syms: u64,
     tx_ctl_syms: u64,
+    /// TxOnesZeros: groups sent in the current run and whether the run is ones.
+    oz_n: usize,
+    oz_ones: bool,
 }
 
 impl Phy {
@@ -112,6 +115,8 @@ impl Phy {
             rx2: VecDeque::new(),
             tx_data_syms: 0,
             tx_ctl_syms: 0,
+            oz_n: 0,
+            oz_ones: true,
         };
         p.reset_queues();
         p
@@ -287,6 +292,15 @@ impl Phy {
                 } else {
                     LineItem::Idle
                 }
+            }
+            pd::P0 if m.tx_ones_zeros && !m.tx_elec_idle && !m.tx_detect_rx => {
+                // TxOnesZeros (PIPE 7.1.12): alternating runs of ones and zeros, `ONES_RUN` ten-bit groups (100 bits, defined here; 50..250 allowed) each, data ignored
+                if self.oz_n >= usb3::comp::ONES_RUN {
+                    self.oz_n = 0;
+                    self.oz_ones = !self.oz_ones;
+                }
+                self.oz_n += 1;
+                LineItem::Code(if self.oz_ones { usb3::comp::GROUP_ONES } else { usb3::comp::GROUP_ZEROS })
             }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx => {
                 let (g, rd) = encode(m.tx_data, m.tx_data_k, self.rd_tx).unwrap_or((0, self.rd_tx));

@@ -26,14 +26,15 @@ ACE_XNEED='rtl_ops=[1-9][0-9]*.*rtl_checked=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*x_b
 CHI_NEED_DMT='dmt=[1-9][0-9]* dct=[0-9]+ dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 CHI_NEED_DCT='dmt=[0-9]+ dct=[1-9][0-9]* dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 CHI_NEED_DWT='dmt=[0-9]+ dct=[0-9]+ dwt=[1-9][0-9]* rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
-CHI_NEED_EXCL="$CHI_NEED.*excl=[1-9][0-9]*/[1-9][0-9]*"
-CHI_NEED_ATM="$CHI_NEED.*atm=[1-9][0-9]*"
 CHI_RTL="--topology chisys --n-cached 3 --n-lines 9 --store-lines 6 --n-ops 3000"
 CHI_2="--topology chisys --n-cached 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set hn.SEED=5 --set rni.SEED=11"
 CHI_X="--topology chisys --n-cached 2 --n-lines 8 --store-lines 5 --n-ops 2500 --xdata"
 CHI_RNF="--topology chisys --n-cached 2 --n-rtl-rnf 1 --n-lines 8 --store-lines 5 --n-ops 2500"
 CHI_RNF2="--topology chisys --n-cached 1 --n-rtl-rnf 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set hn.SEED=5"
 CHI_NEED='rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
+CHI_NEED_EXCL="$CHI_NEED.*excl=[1-9][0-9]*/[1-9][0-9]*"
+CHI_NEED_ATM="$CHI_NEED.*atm=[1-9][0-9]*"
+CHI_NEED_DVM="$CHI_NEED.*dvm=[1-9][0-9]*"
 
 # name ; PASS or FAIL:<extended regex of the defect's own signature that must be in the log> ; NEED regex of a PASS log ;
 #   gen_shell.py options (or twin:<name>, the binary of that clean run) ; plusargs of the run
@@ -88,6 +89,13 @@ CONFIGS=(
   "bug_chi_atm_be;FAIL:VIOLATION CHI ATM-3;;twin:chi_rni_rtl;+CHI_ATOMIC=30 +AMBA_FAULT=19"
   "bug_chi_atm_wrong;FAIL:SCOREBOARD;;twin:chi_rni_rtl;+CHI_ATOMIC=30 +AMBA_FAULT=20"
   "bug_chi_atm_return;FAIL:SCOREBOARD.*atomic returned value;;twin:chi_rni_rtl;+CHI_ATOMIC=30 +AMBA_FAULT=21"
+  "chi_dvm;PASS;$CHI_NEED_DVM;twin:chi_rni_rtl;+CHI_DVM=30 +CHI_ATOMIC=15 +CHI_EXCL=15 +CHI_DMT=40 +CHI_DCT=40 +CHI_DWT=40"
+  "chi_dvm_rtl_rnf;PASS;$CHI_NEED_DVM;twin:chi_rnf_rtl;+CHI_DVM=30"
+  "bug_chi_dvm_req;FAIL:VIOLATION CHI DVM-1;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=22"
+  "bug_chi_dvm_payload;FAIL:VIOLATION CHI DVM-2;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=23"
+  "bug_chi_dvm_resp;FAIL:VIOLATION CHI DVM-3;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=24"
+  "bug_chi_dvm_sync;FAIL:VIOLATION CHI DVM-4;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=25"
+  "bug_chi_dvm_comp;FAIL:VIOLATION CHI DVM-5;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=26"
 )
 
 rc=0

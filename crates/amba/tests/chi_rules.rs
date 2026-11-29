@@ -238,6 +238,42 @@ fn atomic_flow(bad: u8) -> Checker {
 
 const ATOMIC_LOAD_ADD: u8 = 0x30;
 
+/// A DVMOp(Sync) of RN with its payload, broadcast by the Miscellaneous Node to RN2 (link 2) as two SnpDVMOp parts, answered, completed. `bad`: 0 clean, 1 Addr[3] set (DVM-1),
+/// 2 part 2 carries another payload (DVM-2), 3 RN2 answers after part 1 (DVM-3), 4 the Sync is sent while an earlier DVMOp has no Comp (DVM-4), 5 Comp before the SnpResp (DVM-5).
+fn dvm_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    t.ck.set_dvm_links(0b100);
+    let payload: u64 = 0x1234_5678_9AB0;
+    let mut addr: u64 = 0x4_0000_0000 | (4 << 11) | (0x15 << 4);
+    if bad == 1 {
+        addr |= 8;
+    }
+    let dvm = |txn: u16, addr: u64| Flit { ch: Ch::Req, src: RN, tgt: HN, txn, opcode: DVM_OP, addr, size: 3, allow_retry: true, snp_attr: true, ..Default::default() };
+    if bad == 4 {
+        t.put_hn(dvm(0x401, 0x4_0000_0000 | (0x12 << 4)));
+    }
+    t.put_hn(dvm(0x400, addr));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: DBID_RESP, dbid: 0x800, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 0x800, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [payload, 0, 0, 0], ..Default::default() });
+    let p1 = Flit { ch: Ch::Snp, src: HN, txn: 40, opcode: SNP_DVM_OP, addr: addr & !0xF, ..Default::default() };
+    let p2a = (payload & 0xFFFF_FFFF_FFF0) | 8;
+    let p2 = Flit { addr: if bad == 2 { p2a ^ (1 << 20) } else { p2a }, ..p1.clone() };
+    let resp = Flit { ch: Ch::Rsp, src: RN2, tgt: HN, txn: 40, opcode: SNP_RESP, ..Default::default() };
+    t.on_link(2, Dir::BtoA, p1);
+    if bad == 3 {
+        t.on_link(2, Dir::AtoB, resp.clone());
+    }
+    t.on_link(2, Dir::BtoA, p2);
+    if bad != 3 && bad != 5 {
+        t.on_link(2, Dir::AtoB, resp.clone());
+    }
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: COMP, dbid: 0x800, ..Default::default() });
+    if bad == 5 {
+        t.on_link(2, Dir::AtoB, resp);
+    }
+    t.done()
+}
+
 fn lflit(ch: Ch) -> Flit {
     Flit { ch, opcode: 0, ..Default::default() }
 }
@@ -608,6 +644,12 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
     v.push((RetFields, |m| dmt_flow(u8::from(m))));
     v.push((DirectIds, |m| dmt_flow(if m { 2 } else { 0 })));
     v.push((CompAckTarget, |m| dmt_flow(if m { 3 } else { 0 })));
+    // ----- DVM -----------------------------------------------------------------------------------------------------------------
+    v.push((DvmReq, |m| dvm_flow(u8::from(m))));
+    v.push((DvmSnoop, |m| dvm_flow(if m { 2 } else { 0 })));
+    v.push((DvmSnoopResp, |m| dvm_flow(if m { 3 } else { 0 })));
+    v.push((DvmSyncOrder, |m| dvm_flow(if m { 4 } else { 0 })));
+    v.push((DvmCompOrder, |m| dvm_flow(if m { 5 } else { 0 })));
     // ----- atomics ------------------------------------------------------------------------------------------------------------
     v.push((AtomicReq, |m| atomic_flow(u8::from(m))));
     v.push((AtomicResp, |m| atomic_flow(if m { 2 } else { 0 })));

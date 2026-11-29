@@ -65,6 +65,15 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
   channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
   back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data bits are carried like CHI's (`chi_xdata`, `ace_xdata` runs).
 
+### DVM operations (`+CHI_DVM=n`)
+
+* A Rust RN-F issues DVMOp requests (types TLBI, BPI, PICI, VICI, and Sync only when none of its DVMOps is outstanding, TxnIDs from 0x400, up to two outstanding, in parallel to its
+  coherent operations): 8-byte write semantics, `DBIDResp` from the Home as Miscellaneous Node (DBIDs from 0x800), the payload as `NonCopyBackWrData` (DataID 0, BE[7:0]). The MN
+  broadcasts the payload as two `SnpDVMOp` parts (flit address bit 3 = `Addr[0]`: part 1 carries the request's address, part 2 the data bits; same TxnID; either order) to every
+  other Rust RN-F (`FWD_MASK`: the RTL RN-F does not understand them), each answers with one `SnpResp_I` after both parts, and the MN sends `Comp` after the last response. Rules DVM-1 ..
+  DVM-5 (the completeness of the snoop round is checked against `dvm_links` of the monitor); faults 22 .. 26 (RN-F 0: `Addr[3]`, answer after part 1, early Sync; Home: wrong part 2
+  payload, early `Comp` of a Sync). CLEAN line: `dvm=` (DVMOps completed).
+
 ### Atomics (`+CHI_ATOMIC=n`)
 
 * A Rust RN-F issues AtomicStore / AtomicLoad (any of the eight operators) / AtomicSwap / AtomicCompare of 1 .. 8 bytes (Compare: 2 .. 16) on a line it does not hold. The Home snoops every
@@ -118,7 +127,7 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
 
 ## Gaps (honest list)
 
-* Stash, DVM, ACE5 / barriers are not modelled at the pins (DMT, DCT, DWT, snoopable exclusives and atomics are, see below).
+* Stash, ACE5 / barriers are not modelled at the pins (DMT, DCT, DWT, snoopable exclusives, atomics and DVM are, see below).
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
 * Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
   configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

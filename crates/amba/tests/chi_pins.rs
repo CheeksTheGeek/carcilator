@@ -68,7 +68,7 @@ fn build_w(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64,
     let rni = ChiRni::new(RniCfg { id: 1 + n_rnf as u16, n_lines, own_lo, n_ops: ops, seed: seed * 31 + 7, issue_pct: 30, fault: rni_fault, xdata });
     let hn = HnF::new(HnFCfg { n_rn, n_rnf, n_lines, retry_pct: 4, dmt_pct: direct.0, dct_pct: direct.1, dwt_pct: direct.2, fwd_mask: (1 << n_rnf) - 1, seed: seed * 7919 + 13, fault });
     let sn = SnF::new(SnFCfg { n_lines, seed: seed + 5, fault });
-    let mon = ChiMon::new(MonCfg { n_links: n_rn + 1, ops_target: ops, quiet: 100, max_cycles: ops * 3000 + 300_000, fault });
+    let mon = ChiMon::new(MonCfg { n_links: n_rn + 1, ops_target: ops, quiet: 100, max_cycles: ops * 3000 + 300_000, fault, dvm_links: (1 << n_rnf) - 1 });
     Bench { w, rnfs, rni, hn, sn, mon, cycle: 0, rev, x_at }
 }
 
@@ -347,6 +347,31 @@ fn atomics_are_clean_and_used() {
         assert!(c.clean(), "seed {seed} (all transfers, exclusives, atomics): {}", c.report());
     }
     assert!(n > 300, "too few atomics: {n}");
+}
+
+/// DVM operations (E.b chapter 8): DVMOp (non-Sync and Sync) as an 8-byte write to the Miscellaneous Node, SnpDVMOp in two parts to every other RN-F, one SnpResp each,
+/// Comp to the Requester.
+#[test]
+fn dvm_operations_are_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..10u64 {
+        let b = bench_w(seed, 0, 3000, (0, 0, 30));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        n += b.w.stats.dvm;
+        let c = run(build_w(seed, 0, 3000, 0, false, 0, false, (40, 40, 40), (15, 15, 20)), 3000);
+        assert!(c.clean(), "seed {seed} (everything): {}", c.report());
+    }
+    assert!(n > 200, "too few DVM operations: {n}");
+}
+
+#[test]
+fn dvm_faults_are_caught_each_by_its_rule() {
+    for (code, rule) in [(fault::DVM_REQ, Rule::DvmReq), (fault::DVM_PAYLOAD, Rule::DvmSnoop), (fault::DVM_RESP_EARLY, Rule::DvmSnoopResp), (fault::DVM_SYNC_EARLY, Rule::DvmSyncOrder), (fault::DVM_COMP_EARLY, Rule::DvmCompOrder)] {
+        let (bad, good) = (bench_w(3, code, 3000, (0, 0, 40)), bench_w(3, 0, 3000, (0, 0, 40)));
+        assert!(good.clean(), "{}", good.report());
+        assert!(bad.fired(rule), "fault {code}: {}", bad.report());
+        assert!(bad.mon.stalled.is_none(), "fault {code} must end by the controller: {}", bad.report());
+    }
 }
 
 #[test]

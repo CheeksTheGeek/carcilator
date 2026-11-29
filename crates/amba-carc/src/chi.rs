@@ -487,6 +487,7 @@ impl Foreign for ChiMonitorF {
             quiet: param(init, "QUIET", 100) as u64,
             max_cycles: param(init, "MAX_CYCLES", 3_000_000) as u64,
             fault: fault_code(init),
+            dvm_links: (1u32 << n_model.min(31)) - 1,
         };
         let mut cfg = cfg;
         if n_model == 0 {

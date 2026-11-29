@@ -68,6 +68,11 @@ pub enum Rule {
     AtomicReq,
     AtomicResp,
     AtomicData,
+    DvmReq,
+    DvmSnoop,
+    DvmSnoopResp,
+    DvmSyncOrder,
+    DvmCompOrder,
 }
 
 /// (rule, catalogue ID, citation)
@@ -125,6 +130,11 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::AtomicReq, "ATM-1", "E.b 2.10.5 Table 2-16, 4.2.5"),
     (Rule::AtomicResp, "ATM-2", "E.b 2.3.3, 4.2.5, 4.7.4 Table 4-40"),
     (Rule::AtomicData, "ATM-3", "E.b 2.10.5, 4.2.5"),
+    (Rule::DvmReq, "DVM-1", "E.b 8.1, Tables 8-1, 8-2, 8.2.2 Table 8-8"),
+    (Rule::DvmSnoop, "DVM-2", "E.b 8.1.1, 8.1.3, Table 8-3, 8.2.2 Table 8-8"),
+    (Rule::DvmSnoopResp, "DVM-3", "E.b 8.1.1, 8.1.3, Table 8-5"),
+    (Rule::DvmSyncOrder, "DVM-4", "E.b 8.1.2"),
+    (Rule::DvmCompOrder, "DVM-5", "E.b 8.1.1, 8.1.2"),
     (Rule::FwdRespRow, "DCT-3", "E.b 4.5.3 Tables 4-29, 4-31, 4.8.3 Tables 4-53, 4-54, 13.10.45"),
 ];
 
@@ -228,6 +238,8 @@ pub enum RClass {
     Ext,
     /// AtomicStore / Load / Swap / Compare (E.b 4.2.5).
     Atomic,
+    /// DVMOp (E.b chapter 8): written like a Non-copy-back write with an 8-byte payload, answered by the Miscellaneous Node after the SnpDVMOp round.
+    Dvm,
     PCrdReturn,
     Prefetch,
 }
@@ -245,7 +257,8 @@ pub fn req_class(opc: u8) -> Option<RClass> {
         0x08..=0x0D | 0x13 | 0x27 => Dataless,
         0x05 => PCrdReturn,
         0x28..=0x39 => Atomic,
-        0x14 | 0x20..=0x23 => Ext,
+        0x14 => Dvm,
+        0x20..=0x23 => Ext,
         0x15 | 0x17 | 0x1A | 0x1B => WriteCb,
         0x18 | 0x19 | 0x1C | 0x1D => WriteNcb,
         0x3A => Prefetch,
@@ -274,6 +287,7 @@ pub fn atomic_geom(opc: u8, addr: u64, size: u8) -> (usize, usize, (usize, usize
 /// Name of a REQ opcode (coverage reports).
 pub fn req_name(opc: u8) -> &'static str {
     match opc {
+        0x14 => "DVMOp",
         0x28..=0x2F => "AtomicStore",
         0x30..=0x37 => "AtomicLoad",
         0x38 => "AtomicSwap",
@@ -328,6 +342,7 @@ fn snp_name(opc: u8) -> &'static str {
         0x13 => "SnpOnceFwd",
         0x14 => "SnpNotSharedDirtyFwd",
         0x17 => "SnpUniqueFwd",
+        0x0D => "SnpDVMOp",
         _ => "SnpOther",
     }
 }
@@ -618,13 +633,15 @@ pub struct LinkCfg {
 #[derive(Clone, Debug)]
 pub struct ChiCfg {
     pub links: Vec<LinkCfg>,
+    /// Request Node links that receive `SnpDVMOp` (RN-F / RN-D); 0 = unknown (the completeness of the snoop round is not checked, DVM-5).
+    pub dvm_links: u32,
     /// Data channel width in bytes (32 = 256 bit: a line is two beats).
     pub data_bytes: usize,
 }
 
 impl ChiCfg {
     pub fn new(links: Vec<LinkCfg>, data_bytes: usize) -> Self {
-        ChiCfg { links, data_bytes }
+        ChiCfg { links, data_bytes, dvm_links: 0 }
     }
 }
 
@@ -702,6 +719,8 @@ struct Tx {
     home: Option<u16>,
     /// `SrcID` of the `DBIDResp` / `CompDBIDResp`: the target of the write data.
     dbid_src: Option<u16>,
+    /// The 8-byte payload of a DVMOp (its write data).
+    dvm_payload: Option<u64>,
     /// The key the `DBID` of a write response was registered under (the Requester is its target, which is not the SrcID of a request the Home sent for it).
     dbid_key: Option<TKey>,
 }
@@ -721,6 +740,9 @@ struct Snp {
     src: u16,
     /// `FwdNID` / `FwdTxnID` of a forwarding snoop.
     fwd: Option<(u16, u16)>,
+    /// SnpDVMOp: the parts seen (bit 0 = Addr[0] clear, bit 1 = set) and the DVMOp request they carry.
+    dvm_mask: u8,
+    dvm_key: Option<TKey>,
     /// The data the snoopee forwarded to the Requester: beats seen, `Resp`, complete.
     fdata_mask: u8,
     fdata_resp: Option<u8>,
@@ -747,6 +769,8 @@ pub struct Checker {
     ret_index: HashMap<TKey, TKey>,
     /// Requests that already got a Forwarding snoop (one RN-F only, E.b 4.3).
     fwd_seen: HashSet<TKey>,
+    /// The snoops of each DVMOp request: (link, TxnID, answered).
+    dvm_snoops: HashMap<TKey, Vec<(usize, u16, bool)>>,
     saw_state: bool,
     saw_pend: bool,
     pub violations: Vec<Violation>,
@@ -769,11 +793,16 @@ impl Checker {
             reported: HashMap::new(),
             ret_index: HashMap::new(),
             fwd_seen: HashSet::new(),
+            dvm_snoops: HashMap::new(),
             saw_state: false,
             saw_pend: false,
             violations: Vec::new(),
             counts: HashMap::new(),
         }
+    }
+    /// The Request Node links that receive SnpDVMOp (bit per link); enables the completeness check of DVM-5.
+    pub fn set_dvm_links(&mut self, mask: u32) {
+        self.cfg.dvm_links = mask;
     }
     pub fn fired(&self, r: Rule) -> bool {
         self.violations.iter().any(|v| v.rule == r)
@@ -927,6 +956,9 @@ impl Checker {
         if class == RClass::Atomic {
             self.check_atomic_req(link, &f);
         }
+        if class == RClass::Dvm {
+            self.check_dvm_req(link, &f);
+        }
 
         // retry protocol
         if !f.allow_retry {
@@ -973,6 +1005,7 @@ impl Checker {
         if self.active.contains_key(&key) {
             self.viol(Rule::TxnIdBusy, Some(link), format!("TxnID {:#x} of node {} reused while outstanding", f.txn, f.src));
         }
+        self.dvm_snoops.remove(&key);
         let n = self.active.keys().filter(|k| k.0 == link && k.1 == f.src).count();
         if n >= 1024 {
             self.viol(Rule::MaxOutstanding, Some(link), format!("{} outstanding transactions", n + 1));
@@ -981,7 +1014,7 @@ impl Checker {
         if self.cfg.links[link].sn_link && f.ret_nid != f.src && (matches!(f.opcode, op::READ_NO_SNP) || dwt) {
             self.ret_index.insert((link, f.ret_nid, f.ret_txn), key);
         }
-        self.active.insert(key, Tx { flit: f, class, comp: false, dbid: None, dbid_resp: false, data_mask: 0, data_resp: None, wdata_mask: 0, wdata_done: false, acked: false, home: None, dbid_src: None, dbid_key: None });
+        self.active.insert(key, Tx { flit: f, class, comp: false, dbid: None, dbid_resp: false, data_mask: 0, data_resp: None, wdata_mask: 0, wdata_done: false, acked: false, home: None, dbid_src: None, dbid_key: None, dvm_payload: None });
     }
 
     /// DMT-1: `ReturnNID` / `ReturnTxnID` are zero except in the Home to Subordinate requests that use them, where they name the Home
@@ -1038,9 +1071,37 @@ impl Checker {
         }
     }
 
+    /// DVM-1 (request) and DVM-4: a DVMOp is 8 bytes, has Addr[3] = 0, a defined type in Addr[13:11], no ExpCompAck / Excl, cacheable attributes of zero; a Sync
+    /// is only sent after every earlier DVMOp of the Requester got its Comp (E.b 8.1, Table 8-1, 8.1.2, Table 8-8).
+    fn check_dvm_req(&mut self, link: usize, f: &Flit) {
+        let mut bad = Vec::new();
+        let ty = (f.addr >> 11) & 7;
+        if f.size != 3 {
+            bad.push(format!("Size {}", f.size));
+        }
+        if f.addr >> 3 & 1 != 0 {
+            bad.push("Addr[3] set".to_string());
+        }
+        if ty > 4 {
+            bad.push(format!("DVMOp type {ty} is reserved"));
+        }
+        if f.exp_ack || f.excl || f.mem_attr != 0 {
+            bad.push("ExpCompAck / Excl / MemAttr not zero".to_string());
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::DvmReq, Some(link), format!("DVMOp: {}", bad.join("; ")));
+        }
+        if ty == 4 && self.active.iter().any(|(k, t)| k.0 == link && k.1 == f.src && t.class == RClass::Dvm) {
+            self.viol(Rule::DvmSyncOrder, Some(link), format!("DVMOp(Sync) from node {} while an earlier DVMOp has no Comp yet", f.src));
+        }
+    }
+
     fn check_req_fields(&mut self, link: usize, f: &Flit) {
         use op::*;
         let o = f.opcode;
+        if o == DVM_OP {
+            return;
+        }
         let atomic = is_atomic(o);
         let line_sized = !atomic && !matches!(o, READ_NO_SNP | WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL | WRITE_BACK_PTL | 0x11);
         if f.size > 6 || (line_sized && f.size != 6) {
@@ -1151,6 +1212,28 @@ impl Checker {
         }
     }
 
+    /// DVM-5: the Comp of a Sync DVMOp is sent after every recipient of its SnpDVMOp answered (and, when the recipients are known, after all of them were
+    /// snooped), E.b 8.1.1 / 8.1.2.
+    fn check_dvm_comp(&mut self, link: usize, tx: &Tx) {
+        if (tx.flit.addr >> 11) & 7 != 4 {
+            return;
+        }
+        let key = (link, tx.flit.src, tx.flit.txn);
+        let snooped = self.dvm_snoops.get(&key).cloned().unwrap_or_default();
+        let mut bad = Vec::new();
+        if snooped.iter().any(|s| !s.2) {
+            bad.push("a SnpDVMOp of it is still unanswered".to_string());
+        }
+        let want = self.cfg.dvm_links & !(1u32 << link);
+        let have = snooped.iter().fold(0u32, |m, s| m | 1 << s.0);
+        if want != 0 && have & want != want {
+            bad.push(format!("Request Nodes {:#b} were not snooped", want & !have));
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::DvmCompOrder, Some(link), format!("Comp of DVMOp(Sync) of node {}: {}", tx.flit.src, bad.join("; ")));
+        }
+    }
+
     /// ATM-2: the data of AtomicLoad / Swap / Compare: CompData_I (the value is not cached), one packet carrying the original value, byte enables on exactly that
     /// value at the position the address gives it (E.b 2.10.5, 4.2.5, 4.7.4 Table 4-40).
     fn on_atomic_data(&mut self, link: usize, tx: &mut Tx, f: &Flit, name: &str) {
@@ -1210,8 +1293,8 @@ impl Checker {
         let is_comp = matches!(f.opcode, COMP | COMP_DBID_RESP);
         let has_dbid = matches!(f.opcode, DBID_RESP | DBID_RESP_ORD | COMP_DBID_RESP);
         let ok_class = match f.opcode {
-            COMP => matches!(class, RClass::Dataless | RClass::WriteNcb | RClass::Atomic),
-            _ => matches!(class, RClass::WriteNcb | RClass::WriteCb | RClass::Atomic),
+            COMP => matches!(class, RClass::Dataless | RClass::WriteNcb | RClass::Atomic | RClass::Dvm),
+            _ => matches!(class, RClass::WriteNcb | RClass::WriteCb | RClass::Atomic | RClass::Dvm),
         };
         // ATM-2: AtomicStore completes with Comp, the other atomics with CompData (E.b 2.3.3)
         if class == RClass::Atomic && is_comp && !is_atomic_store(tx.flit.opcode) {
@@ -1231,6 +1314,9 @@ impl Checker {
         }
         if is_comp {
             tx.comp = true;
+            if class == RClass::Dvm {
+                self.check_dvm_comp(link, tx);
+            }
             let ok = match tx.flit.opcode {
                 // an Exclusive CleanUnique that failed (Normal Okay) changes no state: any Resp (E.b 6.3.3)
                 CLEAN_UNIQUE => (tx.flit.excl && f.resp_err & 3 != 1) || matches!(f.resp & 7, 0b010 | 0b110),
@@ -1377,7 +1463,7 @@ impl Checker {
         use op::*;
         let o = tx.flit.opcode;
         let cb = tx.class == RClass::WriteCb;
-        let ok_op = if cb { f.opcode == COPY_BACK_WR_DATA } else if tx.class == RClass::Atomic { f.opcode == NON_COPY_BACK_WR_DATA } else { tx.class == RClass::WriteNcb && matches!(f.opcode, NON_COPY_BACK_WR_DATA | WRITE_DATA_CANCEL | NCB_WR_DATA_COMP_ACK) };
+        let ok_op = if cb { f.opcode == COPY_BACK_WR_DATA } else if matches!(tx.class, RClass::Atomic | RClass::Dvm) { f.opcode == NON_COPY_BACK_WR_DATA } else { tx.class == RClass::WriteNcb && matches!(f.opcode, NON_COPY_BACK_WR_DATA | WRITE_DATA_CANCEL | NCB_WR_DATA_COMP_ACK) };
         if !ok_op {
             self.viol(Rule::RespNotForReq, Some(link), format!("write data opcode {:#x} for {name}", f.opcode));
             return;
@@ -1410,6 +1496,13 @@ impl Checker {
         if !state_ok {
             self.viol(Rule::WriteDataState, Some(link), format!("{name}: {:#x} with Resp {:#b}", f.opcode, f.resp));
         }
+        // DVM-1: the payload of a DVMOp is 8 bytes: DataID 0 and only BE[7:0] (E.b Table 8-2)
+        if tx.class == RClass::Dvm {
+            if f.be != 0xFF || f.data_id != 0 {
+                self.viol(Rule::DvmReq, Some(link), format!("{name}: payload DataID {} BE {:#x}, expected DataID 0 BE 0xff", f.data_id, f.be));
+            }
+            tx.dvm_payload = Some(f.data[0]);
+        }
         // ATM-3: the byte enables of an atomic's data are exactly its outbound window (all valid data, E.b 2.10.5, 4.2.5)
         if tx.class == RClass::Atomic {
             let (_, n_out, _, (beat, lane)) = atomic_geom(o, tx.flit.addr, tx.flit.size);
@@ -1431,7 +1524,7 @@ impl Checker {
             self.viol(Rule::ByteEnables, Some(link), format!("{name}: byte enables {:#x} on {:#x}", f.be, f.opcode));
         }
         // E.b 2.10.3: byte enables outside the data window of Addr and Size (the Size-aligned container of Addr) must be deasserted
-        if f.opcode != COPY_BACK_WR_DATA && tx.flit.size < 6 {
+        if f.opcode != COPY_BACK_WR_DATA && tx.flit.size < 6 && tx.class != RClass::Dvm {
             let (sz, db) = (1u64 << tx.flit.size, self.cfg.data_bytes as u64);
             let (lo, beat) = (tx.flit.addr & !(sz - 1), (tx.flit.addr & !63) + u64::from(f.data_id >> 1) * db);
             let bad = (0..db.min(64)).any(|k| f.be >> k & 1 != 0 && !(lo..lo + sz).contains(&(beat + k)));
@@ -1440,7 +1533,8 @@ impl Checker {
             }
         }
         let (mut mask, mut resp) = (tx.wdata_mask, None);
-        if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size, Some(tx.flit.addr)) {
+        let addr = if tx.class == RClass::Dvm { None } else { Some(tx.flit.addr) };
+        if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size, addr) {
             tx.wdata_mask = mask;
             if done {
                 tx.wdata_done = true;
@@ -1463,10 +1557,12 @@ impl Checker {
             RClass::WriteNcb => tx.comp && tx.dbid_resp && tx.wdata_done && (!tx.flit.exp_ack || tx.acked),
             RClass::WriteCb => tx.comp && tx.wdata_done,
             RClass::Atomic => tx.comp && tx.dbid_resp && tx.wdata_done,
+            RClass::Dvm => tx.comp && tx.dbid_resp && tx.wdata_done,
             _ => false,
         };
         if done {
             self.ret_index.retain(|_, v| *v != key);
+            self.dvm_snoops.remove(&key);
             self.fwd_seen.remove(&key);
             if let Some(k) = tx.dbid_key {
                 self.dbids.remove(&k);
@@ -1480,8 +1576,70 @@ impl Checker {
 
     // ----- snoops ---------------------------------------------------------------------------------------------------------------
 
+    /// One part of a SnpDVMOp (E.b 8.1.1, 8.1.3, Table 8-8): both parts carry the same TxnID, Addr[0] (flit bit 3) tells them apart, the payload of both is the
+    /// request's (part 1: its Addr, part 2: its data), RetToSrc / DoNotGoToSD are zero (DVM-2).
+    fn on_dvm_snoop(&mut self, link: usize, f: Flit) {
+        let part = ((f.addr >> 3) & 1) as u8;
+        let mut bad = Vec::new();
+        if f.ret_to_src || f.dngsd {
+            bad.push("RetToSrc / DoNotGoToSD set".to_string());
+        }
+        let mut s = self.snoops.remove(&(link, f.txn)).unwrap_or(Snp { opc: f.opcode, data_mask: 0, src: f.src, fwd: None, dvm_mask: 0, dvm_key: None, fdata_mask: 0, fdata_resp: None, fdata_done: false, resp_done: false, fwd_state: None });
+        if s.opc != f.opcode {
+            bad.push(format!("TxnID {:#x} already used by another snoop", f.txn));
+        }
+        if s.dvm_mask & (1 << part) != 0 {
+            bad.push(format!("part {} sent twice", part + 1));
+        }
+        s.dvm_mask |= 1 << part;
+        // the request this part belongs to
+        if s.dvm_key.is_none() {
+            let hit = self.active.iter().find(|(k, t)| {
+                t.class == RClass::Dvm && k.0 != link && t.dvm_payload.is_some() && if part == 0 { t.flit.addr & !0xF == f.addr & !0xF } else { (t.dvm_payload.unwrap() >> 4) == (f.addr >> 4) & 0x0FFF_FFFF_FFFF }
+            });
+            s.dvm_key = hit.map(|(k, _)| *k);
+            match s.dvm_key {
+                Some(k) => self.dvm_snoops.entry(k).or_default().push((link, f.txn, false)),
+                None => bad.push("its payload matches no DVMOp whose data the Miscellaneous Node holds".to_string()),
+            }
+        } else if let Some(k) = s.dvm_key {
+            let ok = self.active.get(&k).is_some_and(|t| if part == 0 { t.flit.addr & !0xF == f.addr & !0xF } else { t.dvm_payload.is_some_and(|p| (p >> 4) == (f.addr >> 4) & 0x0FFF_FFFF_FFFF) });
+            if !ok {
+                bad.push(format!("part {} does not carry the payload of its DVMOp", part + 1));
+            }
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::DvmSnoop, Some(link), format!("SnpDVMOp part {}: {}", part + 1, bad.join("; ")));
+        }
+        self.snoops.insert((link, f.txn), s);
+    }
+
+    /// DVM-3: the answer to a SnpDVMOp is one `SnpResp` (RSP, Resp I) per transaction, sent after both parts arrived (E.b 8.1.1, 8.1.3, Table 8-5).
+    fn on_dvm_snoop_resp(&mut self, link: usize, f: &Flit, s: &Snp) {
+        let mut bad = Vec::new();
+        if f.ch != Ch::Rsp || f.opcode != op::SNP_RESP || f.resp != 0 {
+            bad.push(format!("{:?} opcode {:#x} Resp {:#b}: a SnpDVMOp is answered with SnpResp_I", f.ch, f.opcode, f.resp));
+        }
+        if s.dvm_mask != 0b11 {
+            bad.push(format!("answered after part mask {:#b}: both parts must arrive first", s.dvm_mask));
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::DvmSnoopResp, Some(link), bad.join("; "));
+        }
+        if let Some(k) = s.dvm_key
+            && let Some(v) = self.dvm_snoops.get_mut(&k)
+            && let Some(e) = v.iter_mut().find(|e| e.0 == link && e.1 == f.txn)
+        {
+            e.2 = true;
+        }
+        self.snoops.remove(&(link, f.txn));
+    }
+
     fn on_snp(&mut self, link: usize, f: Flit) {
         self.bump(snp_name(f.opcode));
+        if f.opcode == op::SNP_DVM_OP {
+            return self.on_dvm_snoop(link, f);
+        }
         if self.snoops.contains_key(&(link, f.txn)) {
             self.viol(Rule::SnpTxnIdBusy, Some(link), format!("snoop TxnID {:#x} reused while unanswered", f.txn));
         }
@@ -1506,7 +1664,7 @@ impl Checker {
         } else if f.fwd_nid != 0 || f.fwd_txn != 0 {
             self.viol(Rule::FwdSnoopFields, Some(link), format!("{} carries FwdNID {} / FwdTxnID {:#x}", snp_name(f.opcode), f.fwd_nid, f.fwd_txn));
         }
-        let s = Snp { opc: f.opcode, data_mask: 0, src: f.src, fwd: fwd_op.then_some((f.fwd_nid, f.fwd_txn)), fdata_mask: 0, fdata_resp: None, fdata_done: false, resp_done: false, fwd_state: None };
+        let s = Snp { opc: f.opcode, data_mask: 0, src: f.src, fwd: fwd_op.then_some((f.fwd_nid, f.fwd_txn)), dvm_mask: 0, dvm_key: None, fdata_mask: 0, fdata_resp: None, fdata_done: false, resp_done: false, fwd_state: None };
         self.snoops.insert((link, f.txn), s);
     }
 
@@ -1559,6 +1717,9 @@ impl Checker {
             self.viol(Rule::SnpRespUnexpected, Some(link), format!("{:?} opcode {:#x} answers no snoop (TxnID {:#x})", f.ch, f.opcode, f.txn));
             return;
         };
+        if s.opc == op::SNP_DVM_OP {
+            return self.on_dvm_snoop_resp(link, &f, &s);
+        }
         let dat = f.ch == Ch::Dat;
         let fwded = (f.ch == Ch::Rsp && f.opcode == SNP_RESP_FWDED) || (dat && f.opcode == SNP_RESP_DATA_FWDED);
         if fwded && s.fwd.is_none() {

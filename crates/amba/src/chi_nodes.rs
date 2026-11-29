@@ -123,6 +123,16 @@ pub mod fault {
     pub const ATM_WRONG: u32 = 20;
     /// Home / SN-F: an atomic returns the original value with a bit flipped (the returned-value scoreboard).
     pub const ATM_BAD_RETURN: u32 = 21;
+    /// RN-F 0: a DVMOp request has Addr[3] set (rule DVM-1).
+    pub const DVM_REQ: u32 = 22;
+    /// Home (MN): the second part of a SnpDVMOp carries another payload than the DVMOp's data (rule DVM-2).
+    pub const DVM_PAYLOAD: u32 = 23;
+    /// RN-F 0: answers a SnpDVMOp after its first part (rule DVM-3).
+    pub const DVM_RESP_EARLY: u32 = 24;
+    /// RN-F 0: sends a DVMOp(Sync) while an earlier DVMOp has no Comp (rule DVM-4).
+    pub const DVM_SYNC_EARLY: u32 = 25;
+    /// Home (MN): completes a DVMOp(Sync) before its snoop responses are in (rule DVM-5).
+    pub const DVM_COMP_EARLY: u32 = 26;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -376,6 +386,13 @@ struct RTx {
     atm_sent: bool,
 }
 
+/// A DVMOp of an RN-F (E.b chapter 8): the request `addr`, the 8-byte payload sent with the data, the DBID the MN gave.
+#[derive(Clone, Debug)]
+struct DvmTx {
+    txn: u16,
+    payload: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct RnFCfg {
     /// Link index (0-based); the node id is `1 + idx`.
@@ -411,6 +428,10 @@ pub struct RnF {
     lmon: Option<usize>,
     /// Address of the next atomic.
     atomic_addr: u64,
+    /// DVM operations in flight (TxnIDs from 0x400) and the parts of the SnpDVMOps received per TxnID.
+    dvm: Vec<DvmTx>,
+    dvm_ctr: u16,
+    dvm_parts: HashMap<u16, u8>,
     /// The next request carries `Excl`.
     pending_excl: bool,
     /// The next request is this atomic: (Size encoding, outbound window payload).
@@ -439,6 +460,9 @@ impl RnF {
             epi: false,
             lmon: None,
             atomic_addr: 0,
+            dvm: Vec::new(),
+            dvm_ctr: 0,
+            dvm_parts: HashMap::new(),
             pending_excl: false,
             pending_atomic: None,
             out: LinkOut::default(),
@@ -457,7 +481,7 @@ impl RnF {
 
     /// Nothing in flight at this node.
     pub fn idle(&self) -> bool {
-        self.tx.is_none() && self.follow.is_none() && self.snp_q.is_empty() && self.ep.quiet()
+        self.dvm.is_empty() && self.tx.is_none() && self.follow.is_none() && self.snp_q.is_empty() && self.ep.quiet()
     }
 
     fn fresh(&mut self) -> u64 {
@@ -655,7 +679,64 @@ impl RnF {
         self.ep.send(fl);
     }
 
+    /// A DVM operation (TLB / branch predictor / instruction cache invalidate, or a Synchronization when none is outstanding), E.b 8.1.
+    fn rn_dvm(&mut self) -> bool {
+        let sync = self.rng.pct(30);
+        let early = sync && self.dvm.len() == 1 && self.fault(fault::DVM_SYNC_EARLY);
+        if self.dvm.len() >= 2 || (sync && !self.dvm.is_empty() && !early) {
+            return false;
+        }
+        let ty = if sync { 4 } else { self.rng.below(4) };
+        let mut addr = (self.rng.next_u64() & 0xFFFF_FFFF_C000) | (ty << 11) | (self.rng.below(0x80) << 4);
+        if self.fault(fault::DVM_REQ) {
+            addr |= 8;
+        }
+        let payload = self.rng.next_u64() & 0xFFFF_FFFF_FFF0;
+        let txn = 0x400 + (self.dvm_ctr & 0xFF);
+        self.dvm_ctr = self.dvm_ctr.wrapping_add(1);
+        self.dvm.push(DvmTx { txn, payload });
+        self.ep.send(Flit { ch: Ch::Req, src: self.id, tgt: HN, txn, opcode: DVM_OP, addr, size: 3, allow_retry: true, snp_attr: true, ..Default::default() });
+        true
+    }
+
+    fn rn_dvm_rsp(&mut self, w: &mut CWorld, f: Flit) {
+        let Some(k) = self.dvm.iter().position(|d| d.txn == f.txn) else { return };
+        if f.opcode != COMP {
+            let p = self.dvm[k].payload;
+            self.ep.send(Flit { ch: Ch::Dat, src: self.id, tgt: f.src, txn: f.dbid, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [p, 0, 0, 0], ..Default::default() });
+        }
+        if f.opcode != DBID_RESP {
+            self.dvm.remove(k);
+            w.op(self.cyc);
+        }
+    }
+
+    /// A SnpDVMOp part: the answer (SnpResp_I) goes out once both parts are in (E.b 8.1.3).
+    fn rn_dvm_snoop(&mut self, f: &Flit) {
+        let part = ((f.addr >> 3) & 1) as u8;
+        let m = *self.dvm_parts.get(&f.txn).unwrap_or(&0);
+        if m == 0xFF {
+            // answered after the first part (fault): the second part is dropped
+            self.dvm_parts.remove(&f.txn);
+            return;
+        }
+        let m = m | (1 << part);
+        let early = m != 3 && self.cfg.idx == 0 && self.cfg.fault == fault::DVM_RESP_EARLY && self.armed;
+        if m == 3 || early {
+            self.dvm_parts.insert(f.txn, if early { 0xFF } else { 3 });
+            if !early {
+                self.dvm_parts.remove(&f.txn);
+            }
+            self.ep.send(Flit { ch: Ch::Rsp, src: self.id, tgt: HN, txn: f.txn, opcode: SNP_RESP, ..Default::default() });
+        } else {
+            self.dvm_parts.insert(f.txn, m);
+        }
+    }
+
     fn rn_issue(&mut self, w: &mut CWorld) {
+        if self.cfg.dvm_pct > 0 && self.rng.pct(self.cfg.dvm_pct) && self.rn_dvm() {
+            return;
+        }
         if self.cfg.atomic_pct > 0 && self.rng.pct(self.cfg.atomic_pct) && self.rn_atomic(w) {
             return;
         }
@@ -795,6 +876,9 @@ impl RnF {
     }
 
     fn rn_rsp(&mut self, w: &mut CWorld, f: Flit) {
+        if f.txn >= 0x400 && matches!(f.opcode, DBID_RESP | COMP | COMP_DBID_RESP) {
+            return self.rn_dvm_rsp(w, f);
+        }
         match f.opcode {
             PCRD_GRANT => self.grants[usize::from(f.pcrd)] += 1,
             RETRY_ACK => {
@@ -1021,6 +1105,9 @@ impl RnF {
     }
 
     fn rn_snoop(&mut self, w: &mut CWorld, f: Flit) {
+        if f.opcode == SNP_DVM_OP {
+            return self.rn_dvm_snoop(&f);
+        }
         let i = self.cfg.idx;
         let line = line_of(f.addr);
         let st = w.st[i][line];
@@ -1197,6 +1284,18 @@ struct HTx {
 }
 
 #[derive(Clone, Debug)]
+struct DvmOp {
+    link: usize,
+    txn: u16,
+    addr: u64,
+    sync: bool,
+    /// Links that still owe a SnpResp.
+    pending: u32,
+    comp_sent: bool,
+    data: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct HnFCfg {
     /// Links to Request Nodes: the first `n_rnf` are RN-Fs (snooped), the rest RN-Is.
     pub n_rn: usize,
@@ -1231,6 +1330,12 @@ pub struct HnF {
     sn_ctr: u16,
     /// The PoC exclusive monitor: per line, the Request Nodes (bit = link) whose Exclusive Load reservation is intact.
     xmon: Vec<u8>,
+    /// The Miscellaneous Node: DVMOps in flight by DBID (from 0x800), the snoops of their rounds by (link, TxnID) -> DBID.
+    dvm: HashMap<u16, DvmOp>,
+    dvm_ctr: u16,
+    dvm_snp: HashMap<(usize, u16), u16>,
+    /// Second parts of SnpDVMOps waiting to be sent: (cycle, link, flit).
+    dvm_late: Vec<(u64, usize, Flit)>,
     wb_pending: Vec<u32>,
     bg: HashMap<u16, (Line, Line)>,
     cyc: u64,
@@ -1263,6 +1368,10 @@ impl HnF {
             // Home TxnIDs towards the Subordinate start above the tracker indexes, which are the DBIDs of the Home-mediated flows
             sn_ctr: TRACKERS as u16,
             xmon: vec![0; total],
+            dvm: HashMap::new(),
+            dvm_ctr: 0,
+            dvm_snp: HashMap::new(),
+            dvm_late: Vec::new(),
             wb_pending: vec![0; total],
             bg: HashMap::new(),
             cyc: 0,
@@ -1283,7 +1392,7 @@ impl HnF {
 
     /// Nothing in flight at the Home (the trackers, the queues, the links).
     pub fn idle(&self) -> bool {
-        self.htx.iter().all(Option::is_none) && self.waiters.is_empty() && self.reserved == 0 && self.eps.iter().all(Ep::quiet) && self.bg.is_empty()
+        self.dvm.is_empty() && self.dvm_late.is_empty() && self.htx.iter().all(Option::is_none) && self.waiters.is_empty() && self.reserved == 0 && self.eps.iter().all(Ep::quiet) && self.bg.is_empty()
     }
 
     fn rid(&self, l: usize) -> u16 {
@@ -1322,6 +1431,12 @@ impl HnF {
     }
 
     fn step(&mut self, w: &mut CWorld) {
+        let now = self.cyc;
+        let due: Vec<(u64, usize, Flit)> = self.dvm_late.iter().filter(|d| d.0 <= now).cloned().collect();
+        self.dvm_late.retain(|d| d.0 > now);
+        for (_, r, f) in due {
+            self.send_rn(r, f);
+        }
         // PCrdGrant for waiting requesters when a slot is free
         while !self.waiters.is_empty() && self.hn_used() + (self.reserved as usize) < TRACKERS {
             let (l, p) = self.waiters.pop_front().unwrap();
@@ -1378,6 +1493,9 @@ impl HnF {
         if f.opcode == PCRD_RETURN {
             self.reserved = self.reserved.saturating_sub(1);
             return;
+        }
+        if f.opcode == DVM_OP {
+            return self.hn_dvm_req(l, f);
         }
         let rid = self.rid(l);
         let full = self.hn_used() + (self.reserved as usize) >= TRACKERS;
@@ -1985,6 +2103,7 @@ impl HnF {
 
     fn hn_rsp(&mut self, w: &mut CWorld, l: usize, f: Flit) {
         match f.opcode {
+            SNP_RESP if self.dvm_snp.contains_key(&(l, f.txn)) => self.hn_dvm_resp(w, l, f.txn),
             SNP_RESP => self.hn_snoop_resp(w, l, f),
             SNP_RESP_FWDED => {
                 if let Some(&id) = self.snp_map.get(&(l, f.txn)) {
@@ -2009,7 +2128,79 @@ impl HnF {
         }
     }
 
+    /// A DVMOp reaches the Miscellaneous Node (the Home): written like a Non-copy-back write, it gets a DBIDResp of its own range, then its payload.
+    fn hn_dvm_req(&mut self, l: usize, f: Flit) {
+        self.dvm_ctr = (self.dvm_ctr + 1) & 0x7FF;
+        let dbid = 0x800 + self.dvm_ctr;
+        let sync = (f.addr >> 11) & 7 == 4;
+        self.dvm.insert(dbid, DvmOp { link: l, txn: f.txn, addr: f.addr, sync, pending: 0, comp_sent: false, data: false });
+        let rid = self.rid(l);
+        self.send_rn(l, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn: f.txn, opcode: DBID_RESP, dbid, ..Default::default() });
+    }
+
+    /// The payload of a DVMOp is in: broadcast it as two SnpDVMOp parts (same TxnID) to every other RN-F; the Comp follows the last SnpResp.
+    fn hn_dvm_data(&mut self, w: &mut CWorld, f: Flit) {
+        let dbid = f.txn;
+        let Some(op) = self.dvm.get_mut(&dbid) else { return };
+        op.data = true;
+        let (link, addr, sync) = (op.link, op.addr, op.sync);
+        let payload = f.data[0];
+        let targets: Vec<usize> = (0..self.cfg.n_rnf).filter(|&r| r != link && self.cfg.fwd_mask >> r & 1 != 0).collect();
+        for &r in &targets {
+            let txn = self.snp_ctr[r];
+            self.snp_ctr[r] = (txn + 1) & 0xFFF;
+            let rid = self.rid(r);
+            let p1 = addr & !0xF;
+            let mut p2 = (payload & 0xFFFF_FFFF_FFF0) | 8;
+            if self.fault(fault::DVM_PAYLOAD) {
+                p2 ^= 1 << 20;
+            }
+            let mut parts = [p1, p2];
+            if self.rng.pct(50) {
+                parts.swap(0, 1);
+            }
+            // the second part follows after a few cycles (the two parts of a SnpDVMOp are independent flits, E.b 8.1.3)
+            let late = self.cyc + 1 + self.rng.below(10);
+            self.send_rn(r, Flit { ch: Ch::Snp, src: HN, tgt: rid, txn, opcode: SNP_DVM_OP, addr: parts[0], ..Default::default() });
+            self.dvm_late.push((late, r, Flit { ch: Ch::Snp, src: HN, tgt: rid, txn, opcode: SNP_DVM_OP, addr: parts[1], ..Default::default() }));
+            self.dvm_snp.insert((r, txn), dbid);
+            self.dvm.get_mut(&dbid).unwrap().pending |= 1 << r;
+        }
+        if sync && !targets.is_empty() && self.fault(fault::DVM_COMP_EARLY) {
+            self.hn_dvm_comp(w, dbid, true);
+        } else if targets.is_empty() {
+            self.hn_dvm_comp(w, dbid, false);
+        }
+    }
+
+    fn hn_dvm_resp(&mut self, w: &mut CWorld, l: usize, txn: u16) {
+        let Some(dbid) = self.dvm_snp.remove(&(l, txn)) else { return };
+        let Some(op) = self.dvm.get_mut(&dbid) else { return };
+        op.pending &= !(1 << l);
+        if op.pending == 0 {
+            self.hn_dvm_comp(w, dbid, false);
+        }
+    }
+
+    /// Comp to the Requester (`early`: before the snoop responses, the injected fault); the operation ends with its last SnpResp.
+    fn hn_dvm_comp(&mut self, w: &mut CWorld, dbid: u16, early: bool) {
+        let Some(op) = self.dvm.get_mut(&dbid) else { return };
+        let (link, txn, sent) = (op.link, op.txn, op.comp_sent);
+        if !sent {
+            op.comp_sent = true;
+            let rid = self.rid(link);
+            self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: COMP, dbid, ..Default::default() });
+            w.stats.dvm += 1;
+        }
+        if !early {
+            self.dvm.remove(&dbid);
+        }
+    }
+
     fn hn_dat(&mut self, w: &mut CWorld, l: usize, f: Flit) {
+        if f.opcode == NON_COPY_BACK_WR_DATA && f.txn >= 0x800 {
+            return self.hn_dvm_data(w, f);
+        }
         // Direct Write-data Transfer: the Requester's data for the Subordinate (TgtID = the DBIDResp's SrcID) is only routed by the Home
         if f.opcode == NON_COPY_BACK_WR_DATA && (f.tgt == SN || self.htx.iter().flatten().any(|t| t.dwt && t.link == l && t.dwt_dbid == Some(f.txn))) {
             self.send_sn(f);
@@ -2485,6 +2676,8 @@ pub struct MonCfg {
     /// Safety net: the run is declared failed after this many cycles.
     pub max_cycles: u64,
     pub fault: u32,
+    /// Request Node links that receive SnpDVMOp (bit per link).
+    pub dvm_links: u32,
 }
 
 /// One monitor on every link's pins: the single [`Checker`], the data scoreboard on the CompData seen at the pins, the single-writer
@@ -2510,8 +2703,10 @@ pub struct ChiMon {
 impl ChiMon {
     pub fn new(cfg: MonCfg) -> ChiMon {
         let links = (0..cfg.n_links).map(|l| LinkCfg { req_dir: Dir::AtoB, sn_link: l + 1 == cfg.n_links }).collect();
+        let mut ck = Checker::new(ChiCfg::new(links, 32));
+        ck.set_dvm_links(cfg.dvm_links);
         ChiMon {
-            ck: Checker::new(ChiCfg::new(links, 32)),
+            ck,
             pm: vec![PinMon::default(); cfg.n_links],
             cyc: 0,
             phase: Phase::Run,

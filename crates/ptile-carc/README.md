@@ -22,10 +22,11 @@ vendor model; `tools/ptile/gen_shell.py` writes the shell module with the IP's n
 
 ## Gaps
 
-* 8-bit tags only (a non-posted request with tag >= 256 stops the run with a message); one physical function, no SR-IOV; no TLP prefixes;
-  messages from the application other than what an RQ descriptor can carry are refused; the RX flow control interface
-  (`rx_buffer_limit_i`) is taken as an unlimited application buffer; hard-IP reconfiguration, completion timeout, hot plug, CII, PRS,
-  power-management and error interfaces are tied off (see the header of a generated shell).
-* The LTSSM output is `S_L0` (0x11) once the link is up and a coarse code before; TLPs are delivered with TD/EP bits of the CQ
-  descriptor (not carried by it) cleared.
+* One physical function, no SR-IOV; TLP prefixes are accepted and dropped; 10-bit tags are stripped and restored by the bridge (`src/bridge.rs`, shared with
+  `rtile-carc`); messages from the application other than what an RQ descriptor can carry are refused; the RX flow control interface (`rx_buffer_limit_i`)
+  is taken as an unlimited application buffer; hard-IP reconfiguration, completion timeout, hot plug, CII, PRS, power-management and error interfaces are tied
+  off (see the header of a generated shell).
+* The LTSSM output is `S_L0` (0x11) once the link is up and a coarse code before; TLPs are delivered with TD/EP bits of the CQ descriptor (not carried by it) cleared.
 * Requests are delivered one TLP per segment slot sequence; the `empty` value of a TLP without payload is 7 (`[I]`).
+* `+PTILE_TRACE` logs every TLP at the Avalon-ST boundary (cycle, CQ/RC item or TX TLP, header, data) and the FLR handshake; `src/programs.rs` has the host programs
+  `ptile_intx`, `ptile_flr`, `ptile_msi`, `ptile_msi_off`, `ptile_msix_vec`, `ptile_tag10` (also used by `rtile-carc`).

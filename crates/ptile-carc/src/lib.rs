@@ -205,6 +205,7 @@ impl Foreign for PtileCore {
             cfg.tx_stall = (a.parse().expect("period"), b.parse().expect("low"));
         }
         cfg.check = init.plusarg("PTILE_CHECK").is_some_and(|v| v != "=0");
+        cfg.trace = init.plusarg("PTILE_TRACE").is_some_and(|v| v != "=0");
         cfg.infer_warn = init.plusarg("PTILE_INFER_WARN").is_some_and(|v| v != "=0");
         let shell = Shell::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance));
         let i = |n: &str| idx(init, false, n);

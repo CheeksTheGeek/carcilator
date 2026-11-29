@@ -347,6 +347,7 @@ module ptile_ref #(
   reg        irq_go;
   reg [6:0]  irq_wait;
   reg [8:0]  scan;
+  reg        flr_prev;
   reg [31:0] tb_lo, tb_hi, tb_data, tb_ctl;
 
   always @(posedge clk) begin
@@ -356,7 +357,7 @@ module ptile_ref #(
       st_done <= 1'b0; st_err <= 1'b0; st_busy <= 1'b0; st_msifail <= 1'b0; st_ec <= 4'h0;
       r_src_lo <= 32'h0; r_src_hi <= 32'h0; r_len <= 32'h0; r_dst <= 32'h0; r_irq_ctrl <= 32'h0;
       irq_status <= 1'b0; pba_bits <= 256'h0; app_int <= 8'h0; irq_go <= 1'b0; scan <= 9'd0;
-      flr_completed_pf <= 8'h0;
+      flr_completed_pf <= 8'h0; flr_prev <= 1'b0;
     end else begin
       if (clr_done) st_done <= 1'b0;
       if (clr_err) begin st_err <= 1'b0; st_ec <= 4'h0; end
@@ -492,7 +493,8 @@ module ptile_ref #(
 
       // ---- function-level reset: forget the DMA, answer the next cycle
       flr_completed_pf <= 8'h0;
-      if (flr_rcvd_pf[0]) begin
+      flr_prev <= flr_rcvd_pf[0];
+      if (flr_rcvd_pf[0] && !flr_prev) begin   // one reset and one completed pulse per FLR, on the rising edge of flr_rcvd_pf_o
         d_state <= D_IDLE; st_busy <= 1'b0; tg_act <= 32'h0; cg_busy <= 1'b0; q_rp <= q_wp;
         irq_status <= 1'b0; app_int <= 8'h0; pba_bits <= 256'h0; irq_go <= 1'b0;
         flr_completed_pf <= 8'h1;

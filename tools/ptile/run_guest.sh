@@ -12,6 +12,7 @@ HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=${S:-/mnt/bulk/carc-scratch-models/ptl/guest}
 CPUS=${CPUS:-3}
 M=${1:-x8}
+export SIM_ARGS=${SIM_ARGS:-}
 mkdir -p "$S/tmp"
 export GUESTMOD=$S/guestmod BUILD=$S/guestmod TMPDIR=$S/tmp
 G=$S/guest
@@ -28,7 +29,7 @@ W=$S/run_$M; mkdir -p "$W"; cp "$G"/initrd.cpio.gz "$G"/vmlinuz "$W"/
 start=$(date +%s)
 CARC_TEST="drv $ids dma_timeout_s=${DMA_TIMEOUT:-600} ${DRV_ARGS:-}" QEMU_TIMEOUT=${QEMU_TIMEOUT:-3600} SOCK_WAIT=${SOCK_WAIT:-30} SERVER_GRACE=60 \
   "$HERE/tools/guest/run_bar_test.sh" "$W" -- \
-  bash -c 'cd "$0" && exec taskset -c "$1" timeout "$2" ./obj/Vtb +PCIE4_HOST=vfio_user +PTILE_CHECK +PCIE4_VFIO_SOCK=$3' \
+  bash -c 'cd "$0" && exec taskset -c "$1" timeout "$2" ./obj/Vtb +PCIE4_HOST=vfio_user +PTILE_CHECK $SIM_ARGS +PCIE4_VFIO_SOCK=$3' \
   "$d" "$CPUS" "${SIM_TIMEOUT:-3500}" > "$W/result.txt" 2>&1
 rc=$?
 echo "[$M] guest exit $rc, $(( $(date +%s) - start )) s wall"

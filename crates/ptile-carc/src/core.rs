@@ -37,6 +37,8 @@ pub struct PtileCfg {
     pub infer_warn: bool,
     /// Beats of CC/RQ the shell queues before `tx_st_ready_o` drops.
     pub tx_backlog: usize,
+    /// `+PTILE_TRACE`: log every TLP at the Avalon-ST boundary (cycle, direction, header, data DWs).
+    pub trace: bool,
 }
 
 impl PtileCfg {
@@ -49,7 +51,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48 }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false }
     }
 }
 
@@ -138,6 +140,11 @@ fn stream(b: Option<&Beat>, words: usize, uw: usize) -> StreamIn {
     }
 }
 
+fn trace_line(cyc: u64, what: &str, t: &Tlp, desc: &[u32]) -> String {
+    let d: Vec<String> = t.data.iter().take(4).map(|x| format!("{x:08x}")).collect();
+    format!("PTILE-TRACE: cyc {cyc} {what} hdr {:08x?} data[{}]({}) bar {} desc {:08x?}", t.hdr, t.data.len(), d.join(" "), t.bar, desc)
+}
+
 pub struct PtileCore {
     pub cfg: PtileCfg,
     core: Core,
@@ -160,6 +167,7 @@ pub struct PtileCore {
     rx_hist: VecDeque<bool>,
     last: PtileOut,
     flr_latch: bool,
+    flr_acked: bool,
     flr_done_hold: u8,
     dl_obs: (u8, u8, u8),
     release: Option<u64>,
@@ -207,6 +215,7 @@ impl PtileCore {
             rx_hist: VecDeque::new(),
             last: PtileOut::idle(cfg.mode),
             flr_latch: false,
+            flr_acked: false,
             flr_done_hold: 0,
             dl_obs: (0, 0, 0),
             release: None,
@@ -340,6 +349,9 @@ impl PtileCore {
         };
         for t in sent {
             self.tx_tlps += 1;
+            if self.cfg.trace {
+                log.push(trace_line(self.cyc, "TX app", &t, &[]));
+            }
             if t.err {
                 log.push("ptile: a TLP with tx_st_err_i was nullified".to_string());
                 continue;
@@ -355,7 +367,12 @@ impl PtileCore {
                 Ok(items) => {
                     for it in items {
                         match conv::tlp_from_cq(&it) {
-                            Ok(t) => self.rx_q.push_back(t),
+                            Ok(t) => {
+                                if self.cfg.trace {
+                                    log.push(trace_line(self.cyc, "CQ->RX", &t, &it.desc));
+                                }
+                                self.rx_q.push_back(t)
+                            }
                             Err(e) => log.push(format!("ptile: dropped a CQ item: {e}")),
                         }
                     }
@@ -367,7 +384,15 @@ impl PtileCore {
         }
         if let (Some(b), true) = (out.rc.as_ref(), self.next_in.rc_tready) {
             match self.rcu.push_all(b) {
-                Ok(items) => self.rx_q.extend(items.iter().map(conv::tlp_from_rc)),
+                Ok(items) => {
+                    for it in &items {
+                        let t = conv::tlp_from_rc(it);
+                        if self.cfg.trace {
+                            log.push(trace_line(self.cyc, "RC->RX", &t, &it.desc));
+                        }
+                        self.rx_q.push_back(t);
+                    }
+                }
                 Err(e) => {
                     fatal.get_or_insert(format!("ptile: RC beat: {e}"));
                 }
@@ -379,16 +404,20 @@ impl PtileCore {
         if self.next_in.cc.tvalid && out.cc_tready {
             self.cc_q.pop_front();
         }
-        // ---- FLR: flr_rcvd_pf_o stays high until the application pulses flr_completed_pf_i (guide Tbl 49)
-        if out.flr_in_process {
+        // ---- FLR: flr_rcvd_pf_o stays high until the application pulses flr_completed_pf_i (guide Tbl 49). Only the first pulse of an FLR
+        // counts: an application that holds flr_completed_pf_i high (the guide does not say how long the pulse is, [I]) must not keep the
+        // handshake open; once the inner core has finished (`flr_in_process` low) the output drops and later pulses are ignored.
+        if out.flr_in_process && !self.flr_latch {
             self.flr_latch = true;
+            self.flr_acked = false;
         }
-        if i.flr_completed_pf & 1 != 0 && self.flr_latch {
+        if i.flr_completed_pf & 1 != 0 && self.flr_latch && !self.flr_acked {
+            self.flr_acked = true;
             self.flr_done_hold = 2;
         }
         let flr_done = self.flr_done_hold > 0;
         self.flr_done_hold = self.flr_done_hold.saturating_sub(1);
-        if !out.flr_in_process && self.flr_latch && !flr_done && self.flr_done_hold == 0 {
+        if !out.flr_in_process && self.flr_latch && self.flr_acked && !flr_done {
             self.flr_latch = false;
         }
         // ---- inputs for the next core edge
@@ -496,6 +525,19 @@ impl PtileCore {
                 ));
                 if n != 0 {
                     res.fatal.get_or_insert("PTILE-CHK: violations".to_string());
+                }
+            }
+        }
+        if self.cfg.trace {
+            if res.flr_rcvd_pf != self.last.flr_rcvd_pf {
+                res.log.push(format!("PTILE-TRACE: cyc {} flr_rcvd_pf_o -> {}", self.cyc, res.flr_rcvd_pf));
+            }
+            if i.flr_completed_pf != 0 {
+                res.log.push(format!("PTILE-TRACE: cyc {} flr_completed_pf_i = {:#x}", self.cyc, i.flr_completed_pf));
+            }
+            for (s, g) in res.rx.0.iter().enumerate() {
+                if g.valid && g.sop {
+                    res.log.push(format!("PTILE-TRACE: cyc {} rx_st seg {s} sop hdr {:08x?}", self.cyc, g.hdr));
                 }
             }
         }

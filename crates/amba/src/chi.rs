@@ -55,6 +55,9 @@ pub enum Rule {
     TwoDirtyOwners,
     ReqEndState,
     OutstandingAtEnd,
+    RetFields,
+    DirectIds,
+    CompAckTarget,
 }
 
 /// (rule, catalogue ID, citation)
@@ -100,6 +103,9 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::TwoDirtyOwners, "ST-2", "E.b 4.1"),
     (Rule::ReqEndState, "ST-3", "E.b 4.2 Tables 4-5, 4-11"),
     (Rule::OutstandingAtEnd, "SYS-1", "hygiene"),
+    (Rule::RetFields, "DMT-1", "E.b 2.5.3, 2.5.4"),
+    (Rule::DirectIds, "DMT-2", "E.b 2.6.1 Figure 2-23, Table 3-1, 4.7.1 (Table 4-33 note)"),
+    (Rule::CompAckTarget, "DMT-3", "E.b 2.6.1, Table 3-1"),
 ];
 
 impl Rule {
@@ -173,6 +179,11 @@ pub mod op {
     pub const SNP_STASH_UNIQUE: u8 = 0x0B;
     pub const SNP_STASH_SHARED: u8 = 0x0C;
     pub const SNP_DVM_OP: u8 = 0x0D;
+    pub const SNP_SHARED_FWD: u8 = 0x11;
+    pub const SNP_CLEAN_FWD: u8 = 0x12;
+    pub const SNP_ONCE_FWD: u8 = 0x13;
+    pub const SNP_NOT_SHARED_DIRTY_FWD: u8 = 0x14;
+    pub const SNP_UNIQUE_FWD: u8 = 0x17;
     pub const SNP_QUERY: u8 = 0x10;
     // DAT channel
     pub const SNP_RESP_DATA: u8 = 0x1;
@@ -470,6 +481,16 @@ pub struct Flit {
     /// Unknown plane of `data` (bit set = that data bit is X / Z at the pins; the value bit reads 0). Not part of the flit layout: the
     /// foreign-module glue carries it beside the packed flit so unknown data passes through the nodes unchanged.
     pub xd: [u64; 4],
+    /// REQ `ReturnNID` / `ReturnTxnID` (E.b 2.5.3, 2.5.4; Home to Subordinate only, zero elsewhere).
+    pub ret_nid: u16,
+    pub ret_txn: u16,
+    /// DAT `HomeNID` (applicable in `CompData` / `DataSepResp`, E.b 2.5.5).
+    pub home_nid: u16,
+    /// SNP `FwdNID` / `FwdTxnID` (forwarding snoops, E.b 2.6.1).
+    pub fwd_nid: u16,
+    pub fwd_txn: u16,
+    /// RSP `FwdState` (3 bits) / DAT `FwdState` (4 bits, E.b 13.10.45). In a REQ flit the `SnpAttr` bit is `DoDWT` for a write from Home to Subordinate (E.b 13.10.24).
+    pub fwd_state: u8,
 }
 
 /// Why a cache line changed state (cause of an [`Ev::State`]).
@@ -506,6 +527,8 @@ pub enum Ev {
 pub struct LinkCfg {
     /// Direction that carries the REQ channel (the Requester end is the source).
     pub req_dir: Dir,
+    /// The link joins the Home to a Subordinate (REQ flits carry `ReturnNID` / `DoDWT`, E.b 2.5.3, 13.10.24).
+    pub sn_link: bool,
 }
 
 /// Checker configuration.
@@ -592,6 +615,8 @@ struct Tx {
     wdata_mask: u8,
     wdata_done: bool,
     acked: bool,
+    /// `HomeNID` of the data the transaction received (the target of its `CompAck`).
+    home: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -620,6 +645,8 @@ pub struct Checker {
     grants: HashMap<TKey, u32>,
     snoops: HashMap<(usize, u16), Snp>,
     reported: HashMap<(u16, u64), St>,
+    /// Direct responses of a Subordinate: (link, `ReturnNID`, `ReturnTxnID`) of a Home to Subordinate request -> that request.
+    ret_index: HashMap<TKey, TKey>,
     saw_state: bool,
     saw_pend: bool,
     pub violations: Vec<Violation>,
@@ -640,6 +667,7 @@ impl Checker {
             grants: HashMap::new(),
             snoops: HashMap::new(),
             reported: HashMap::new(),
+            ret_index: HashMap::new(),
             saw_state: false,
             saw_pend: false,
             violations: Vec::new(),
@@ -794,6 +822,7 @@ impl Checker {
             return;
         }
         self.check_req_fields(link, &f);
+        self.check_return_fields(link, &f);
 
         // retry protocol
         if !f.allow_retry {
@@ -844,7 +873,30 @@ impl Checker {
         if n >= 1024 {
             self.viol(Rule::MaxOutstanding, Some(link), format!("{} outstanding transactions", n + 1));
         }
-        self.active.insert(key, Tx { flit: f, class, comp: false, dbid: None, dbid_resp: false, data_mask: 0, data_resp: None, wdata_mask: 0, wdata_done: false, acked: false });
+        if self.cfg.links[link].sn_link && f.ret_nid != f.src && matches!(f.opcode, op::READ_NO_SNP) {
+            self.ret_index.insert((link, f.ret_nid, f.ret_txn), key);
+        }
+        self.active.insert(key, Tx { flit: f, class, comp: false, dbid: None, dbid_resp: false, data_mask: 0, data_resp: None, wdata_mask: 0, wdata_done: false, acked: false, home: None });
+    }
+
+    /// DMT-1: `ReturnNID` / `ReturnTxnID` are zero except in the Home to Subordinate requests that use them, where they name the Home
+    /// (this request's SrcID / TxnID) or the original Requester (a request that is outstanding at another link).
+    fn check_return_fields(&mut self, link: usize, f: &Flit) {
+        use op::*;
+        let o = f.opcode;
+        let sn = self.cfg.links[link].sn_link;
+        let applicable = sn && matches!(o, READ_NO_SNP | 0x11);
+        if !applicable {
+            if f.ret_nid != 0 || f.ret_txn != 0 {
+                self.viol(Rule::RetFields, Some(link), format!("{} with ReturnNID {} / ReturnTxnID {:#x}: inapplicable, must be zero", req_name(o), f.ret_nid, f.ret_txn));
+            }
+            return;
+        }
+        let home = f.ret_nid == f.src && f.ret_txn == f.txn;
+        let requester = self.active.iter().any(|(k, t)| k.0 != link && k.1 == f.ret_nid && k.2 == f.ret_txn && t.class == RClass::Read);
+        if !home && !requester {
+            self.viol(Rule::RetFields, Some(link), format!("{}: ReturnNID {} / ReturnTxnID {:#x} name neither the Home nor an outstanding Requester", req_name(o), f.ret_nid, f.ret_txn));
+        }
     }
 
     fn check_req_fields(&mut self, link: usize, f: &Flit) {
@@ -898,12 +950,19 @@ impl Checker {
         if f.ch == Ch::Rsp && matches!(f.opcode, SNP_RESP | SNP_RESP_FWDED) {
             return;
         }
-        let key = (link, f.tgt, f.txn);
+        let mut key = (link, f.tgt, f.txn);
+        let direct = self.ret_index.get(&key).copied();
+        if let Some(k) = direct {
+            key = k;
+        }
         let Some(mut tx) = self.active.remove(&key) else {
             self.viol(Rule::UnexpectedResp, Some(link), format!("{:?} opcode {:#x} for unknown transaction (tgt {}, txn {:#x})", f.ch, f.opcode, f.tgt, f.txn));
             return;
         };
         let name = req_name(tx.flit.opcode);
+        if direct.is_some() {
+            self.check_direct(link, &tx, &f);
+        }
         let mut keep = true;
         match (f.ch, f.opcode) {
             (Ch::Rsp, RETRY_ACK) => {
@@ -936,6 +995,30 @@ impl Checker {
         }
         if keep {
             self.settle(key, tx);
+        }
+    }
+
+    /// DMT-2: a response the Subordinate sends to the node named by `ReturnNID`: SrcID is the request's target, `HomeNID` / `DBID` are the
+    /// request's SrcID / TxnID, and the data carries UC (E.b 2.6.1 Figure 2-23, Table 3-1, 4.7.1).
+    fn check_direct(&mut self, link: usize, tx: &Tx, f: &Flit) {
+        use op::*;
+        let mut bad = Vec::new();
+        if f.src != tx.flit.tgt {
+            bad.push(format!("SrcID {} is not the Subordinate {} the request went to", f.src, tx.flit.tgt));
+        }
+        if f.ch == Ch::Dat && matches!(f.opcode, COMP_DATA | DATA_SEP_RESP) {
+            if f.home_nid != tx.flit.src {
+                bad.push(format!("HomeNID {} is not the request's SrcID {}", f.home_nid, tx.flit.src));
+            }
+            if f.dbid != tx.flit.txn {
+                bad.push(format!("DBID {:#x} is not the request's TxnID {:#x}", f.dbid, tx.flit.txn));
+            }
+            if f.resp & 7 != 0b010 {
+                bad.push(format!("direct data carries Resp {:#b}, not UC", f.resp));
+            }
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::DirectIds, Some(link), format!("{}: {}", req_name(tx.flit.opcode), bad.join("; ")));
         }
     }
 
@@ -1034,6 +1117,7 @@ impl Checker {
             self.viol(Rule::ReadRespState, Some(link), format!("{name} answered with Resp {:#b}", f.resp));
         }
         if f.ch == Ch::Dat {
+            tx.home = Some(f.home_nid);
             let (mut mask, mut resp) = (tx.data_mask, tx.data_resp);
             if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size, Some(tx.flit.addr)) {
                 tx.data_mask = mask;
@@ -1077,6 +1161,11 @@ impl Checker {
                     self.viol(Rule::CompAckUnexpected, Some(link), format!("CompAck for {name} with ExpCompAck=0"));
                 } else if tx.acked {
                     self.viol(Rule::DuplicateResp, Some(link), format!("second CompAck for {name}"));
+                }
+                if let Some(h) = tx.home
+                    && f.tgt != h
+                {
+                    self.viol(Rule::CompAckTarget, Some(link), format!("CompAck for {name} sent to node {} but the data's HomeNID is {h}", f.tgt));
                 }
                 tx.acked = true;
             }
@@ -1161,6 +1250,7 @@ impl Checker {
             _ => false,
         };
         if done {
+            self.ret_index.retain(|_, v| *v != key);
             if let Some(d) = tx.dbid {
                 self.dbids.remove(&(key.0, tx.flit.src, d));
             }

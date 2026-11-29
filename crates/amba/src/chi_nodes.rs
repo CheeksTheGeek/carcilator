@@ -45,6 +45,12 @@ pub mod fault {
     pub const MISSING_COMPACK: u32 = 5;
     /// Home: drives one DAT flit to RN-F 0 without `FLITPEND` in the cycle before.
     pub const NO_FLITPEND: u32 = 6;
+    /// RN-F 0: a request to the Home carries a `ReturnNID` (rule DMT-1).
+    pub const RET_ON_REQ: u32 = 7;
+    /// SN-F: a direct (DMT) data response carries a wrong `SrcID` (rule DMT-2).
+    pub const DIRECT_SRC: u32 = 8;
+    /// RN-F 0: the `CompAck` of a read whose data came directly is sent to the data's `SrcID`, not its `HomeNID` (rule DMT-3).
+    pub const ACK_TO_SRC: u32 = 9;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -241,6 +247,9 @@ struct RTx {
     data: Line,
     resp: u8,
     xdat: Line,
+    /// `HomeNID` and `SrcID` of the data received (the target of the `CompAck`).
+    home: u16,
+    dsrc: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -359,8 +368,12 @@ impl RnF {
     fn rn_start(&mut self, op: u8, line: usize, store: Option<(u8, Line)>) {
         let txn = self.txn_ctr;
         self.txn_ctr = (txn + 1) & 0x3FF;
-        let flit = self.mkreq(op, line, txn);
-        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0, xdat: [0; WORDS] });
+        let mut flit = self.mkreq(op, line, txn);
+        if self.fault(fault::RET_ON_REQ) {
+            flit.ret_nid = SN;
+            flit.ret_txn = 0x2a5;
+        }
+        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0, xdat: [0; WORDS], home: HN, dsrc: HN });
         self.ep.send(flit);
     }
 
@@ -561,13 +574,15 @@ impl RnF {
         t.beats |= 1 << (f.data_id >> 1);
         t.resp = f.resp;
         t.dbid = Some(f.dbid);
+        t.home = f.home_nid;
+        t.dsrc = f.src;
         if t.beats == 0b11 {
             self.rn_read_done(w);
         }
     }
 
-    fn rn_send_ack(&mut self, dbid: u16) {
-        self.ep.send(Flit { ch: Ch::Rsp, src: self.id, tgt: HN, txn: dbid, opcode: COMP_ACK, ..Default::default() });
+    fn rn_send_ack(&mut self, dbid: u16, tgt: u16) {
+        self.ep.send(Flit { ch: Ch::Rsp, src: self.id, tgt, txn: dbid, opcode: COMP_ACK, ..Default::default() });
     }
 
     fn rn_read_done(&mut self, w: &mut CWorld) {
@@ -601,7 +616,9 @@ impl RnF {
             // the fault run's epilogue read: the CompAck is never sent
             w.epilogue_done_at = self.cyc;
         } else {
-            self.rn_send_ack(t.dbid.unwrap_or(0));
+            // the CompAck goes to the HomeNID of the data (E.b Table 3-1), also when the data came straight from a Subordinate or a snooped RN-F
+            let tgt = if t.dsrc != t.home && self.fault(fault::ACK_TO_SRC) { t.dsrc } else { t.home };
+            self.rn_send_ack(t.dbid.unwrap_or(0), tgt);
         }
         self.tx.as_mut().unwrap().stage = RS::Done;
     }
@@ -632,7 +649,7 @@ impl RnF {
                 if e == St::UCE && mask != 0xFF {
                     // no valid data to merge with: obtain the line again
                     self.follow = Some((line, t.store));
-                    self.rn_send_ack(f.dbid);
+                    self.rn_send_ack(f.dbid, HN);
                     self.tx.as_mut().unwrap().stage = RS::Done;
                     return;
                 }
@@ -661,7 +678,7 @@ impl RnF {
             }
         }
         if t.flit.exp_ack {
-            self.rn_send_ack(f.dbid);
+            self.rn_send_ack(f.dbid, HN);
         }
         self.tx.as_mut().unwrap().stage = RS::Done;
     }
@@ -801,6 +818,8 @@ struct HTx {
     snp_partial: HashMap<(usize, u16), (u8, Line, Line)>,
     /// Unknown plane of the dirty / clean data a snoop returned.
     snp_x: Line,
+    /// The `DBID` given to the Requester: the value its `CompAck` carries as `TxnID`.
+    ack_id: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -810,6 +829,14 @@ pub struct HnFCfg {
     pub n_rnf: usize,
     pub n_lines: usize,
     pub retry_pct: u32,
+    /// Percent of the eligible reads that use Direct Memory Transfer (the Subordinate sends the data to the Requester).
+    pub dmt_pct: u32,
+    /// Percent of the eligible reads that use Direct Cache Transfer (a forwarding snoop; the snooped RN-F sends the data).
+    pub dct_pct: u32,
+    /// Percent of the eligible writes that use Direct Write-data Transfer (the Requester sends the data to the Subordinate).
+    pub dwt_pct: u32,
+    /// Request Node links whose RN-F understands forwarding snoops (the Rust RN-F models).
+    pub fwd_mask: u32,
     pub seed: u64,
     pub fault: u32,
 }
@@ -857,7 +884,8 @@ impl HnF {
             snp_map: HashMap::new(),
             snp_ctr: vec![0; cfg.n_rn],
             sn_map: HashMap::new(),
-            sn_ctr: 0,
+            // Home TxnIDs towards the Subordinate start above the tracker indexes, which are the DBIDs of the Home-mediated flows
+            sn_ctr: TRACKERS as u16,
             wb_pending: vec![0; total],
             bg: HashMap::new(),
             cyc: 0,
@@ -1017,6 +1045,7 @@ impl HnF {
             sent_dbid: false,
             snp_partial: HashMap::new(),
             snp_x: [0; WORDS],
+            ack_id: None,
         };
         self.htx[id] = Some(t);
         match f.opcode {
@@ -1145,7 +1174,20 @@ impl HnF {
         };
         if needs_sn_read {
             t.phase = Ph::SnRd;
-            self.sn_read(id, line);
+            // Direct Memory Transfer: the Subordinate answers a read that completes with a CompAck and ends Unique Clean at the Requester
+            // (the data of a DMT is always UC, E.b 4.7.1), so no other copy may remain
+            let (link, exp_ack) = (t.link, t.exp_ack);
+            let others = self.dir[line] & !bit(link) != 0;
+            let eligible = exp_ack && match op {
+                READ_UNIQUE => true,
+                READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED => !others,
+                _ => false,
+            };
+            if eligible && self.cfg.dmt_pct > 0 && self.rng.pct(self.cfg.dmt_pct) {
+                self.hn_dmt_read(w, id);
+            } else {
+                self.sn_read(id, line);
+            }
             return;
         }
         t.mem = have;
@@ -1153,16 +1195,41 @@ impl HnF {
         self.hn_data_ready(w, id);
     }
 
-    fn sn_txn(&mut self, id: usize) -> u16 {
+    /// The next TxnID of a Home request to the Subordinate (above the tracker indexes, so a DBID names one thing).
+    fn next_sn_txn(&mut self) -> u16 {
         let txn = self.sn_ctr;
-        self.sn_ctr = (txn + 1) & 0x3FF;
+        self.sn_ctr = if txn >= 0x3FF { TRACKERS as u16 } else { txn + 1 };
+        txn
+    }
+
+    fn sn_txn(&mut self, id: usize) -> u16 {
+        let txn = self.next_sn_txn();
         self.sn_map.insert(txn, id);
         txn
     }
 
     fn sn_read(&mut self, id: usize, line: usize) {
         let txn = self.sn_txn(id);
-        self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: READ_NO_SNP, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ..Default::default() });
+        self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: READ_NO_SNP, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ret_nid: HN, ret_txn: txn, ..Default::default() });
+    }
+
+    /// Direct Memory Transfer: `ReadNoSnp` with the Requester's NodeID / TxnID as `ReturnNID` / `ReturnTxnID` (E.b 2.5.3, 2.5.4). The Subordinate
+    /// answers the Requester; the Home waits for its `CompAck` (E.b Table 2-6, Figure 5-1).
+    fn hn_dmt_read(&mut self, w: &mut CWorld, id: usize) {
+        let (line, link, txn) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.line, t.link, t.txn)
+        };
+        let s = self.next_sn_txn();
+        if link < self.cfg.n_rnf {
+            self.dir[line] |= bit(link);
+        }
+        let rid = self.rid(link);
+        let t = self.htx[id].as_mut().unwrap();
+        t.phase = Ph::WaitAck;
+        t.ack_id = Some(s);
+        self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn: s, opcode: READ_NO_SNP, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ret_nid: rid, ret_txn: txn, ..Default::default() });
+        w.stats.dmt += 1;
     }
 
     fn sn_write(&mut self, id: usize, line: usize, data: Line, x: Line) {
@@ -1281,14 +1348,17 @@ impl HnF {
         let dbid = id as u16;
         if matches!(op, READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | READ_NO_SNP) {
             w.snaps.insert((link, txn), snap);
-            for f in data_flits(HN, rid, txn, COMP_DATA, resp, dbid, &data, &xdata, &[0, 2], 0) {
+            for mut f in data_flits(HN, rid, txn, COMP_DATA, resp, dbid, &data, &xdata, &[0, 2], 0) {
+                f.home_nid = HN;
                 self.send_rn(link, f);
             }
         } else {
             self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: COMP, resp, dbid, ..Default::default() });
         }
         if exp_ack {
-            self.htx[id].as_mut().unwrap().phase = Ph::WaitAck;
+            let t = self.htx[id].as_mut().unwrap();
+            t.phase = Ph::WaitAck;
+            t.ack_id = Some(dbid);
         } else {
             self.hn_done(id);
         }
@@ -1305,8 +1375,9 @@ impl HnF {
         match f.opcode {
             SNP_RESP => self.hn_snoop_resp(w, l, f),
             COMP_ACK => {
-                let id = usize::from(f.txn);
-                if id < TRACKERS && self.htx[id].as_ref().is_some_and(|t| t.phase == Ph::WaitAck && t.link == l) {
+                // the CompAck's TxnID is the DBID the Requester was given (a tracker index, or the TxnID of the Home's request to the Subordinate)
+                let found = self.htx.iter().position(|t| t.as_ref().is_some_and(|t| t.phase == Ph::WaitAck && t.link == l && t.ack_id == Some(f.txn)));
+                if let Some(id) = found {
                     self.hn_done(id);
                 }
             }
@@ -1385,8 +1456,7 @@ impl HnF {
 
     /// A write to the SN that no request is waiting for (copy-back data).
     fn hn_background_write(&mut self, line: usize, data: Line, x: Line) {
-        let txn = self.sn_ctr;
-        self.sn_ctr = (txn + 1) & 0x3FF;
+        let txn = self.next_sn_txn();
         self.sn_map.insert(txn, usize::MAX);
         self.bg.insert(txn, (data, x));
         self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: WRITE_NO_SNP_FULL, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ..Default::default() });
@@ -1467,6 +1537,18 @@ impl HnF {
         if f.opcode != COMP_DATA {
             return;
         }
+        if f.tgt != HN {
+            // Direct Memory Transfer: the Home only routes the Subordinate's data to the Request Node it names (the scoreboard keeps the Home's
+            // snapshot of the line for the data the Requester receives)
+            let l = usize::from(f.tgt).wrapping_sub(1);
+            if l < self.cfg.n_rn {
+                if let Some(snap) = self.htx.iter().flatten().find(|t| t.ack_id == Some(f.dbid) && t.link == l).map(|t| t.snap) {
+                    w.snaps.entry((l, f.txn)).or_insert(snap);
+                }
+                self.send_rn(l, f);
+            }
+            return;
+        }
         let Some(&id) = self.sn_map.get(&f.txn) else { return };
         let t = self.htx[id].as_mut().unwrap();
         let mem = t.mem.get_or_insert([0; WORDS]);
@@ -1494,12 +1576,17 @@ struct SnTx {
     data: Line,
     x: Line,
     delay: u64,
+    /// `SrcID`, `ReturnNID`, `ReturnTxnID` of the request: where the data goes (E.b Table 3-1).
+    from: u16,
+    ret_nid: u16,
+    ret_txn: u16,
 }
 
 #[derive(Clone, Debug)]
 pub struct SnFCfg {
     pub n_lines: usize,
     pub seed: u64,
+    pub fault: u32,
 }
 
 pub struct SnF {
@@ -1511,6 +1598,7 @@ pub struct SnF {
     tx: Vec<Option<SnTx>>,
     pending_w: Vec<u32>,
     cyc: u64,
+    armed: bool,
     pub out: LinkOut,
 }
 
@@ -1525,6 +1613,7 @@ impl SnF {
             tx: vec![None; 16],
             pending_w: vec![0; total],
             cyc: 0,
+            armed: false,
             out: LinkOut::default(),
             cfg,
         }
@@ -1540,6 +1629,9 @@ impl SnF {
             return;
         }
         self.cyc += 1;
+        if self.cyc == FAULT_AT {
+            self.armed = true;
+        }
         self.ep.clock(inp, w.deact_at <= self.cyc);
         // requests
         if let Some(f) = self.ep.pop(Ch::Req) {
@@ -1551,7 +1643,7 @@ impl SnF {
                 self.ep.send(Flit { ch: Ch::Rsp, src: SN, tgt: HN, txn: f.txn, opcode: COMP_DBID_RESP, dbid: slot as u16, ..Default::default() });
             }
             let delay = self.cyc + 1 + self.rng.below(4);
-            self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORDS], x: [0; WORDS], delay });
+            self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORDS], x: [0; WORDS], delay, from: f.src, ret_nid: f.ret_nid, ret_txn: f.ret_txn });
         }
         if let Some(f) = self.ep.pop(Ch::Dat) {
             let slot = usize::from(f.txn);
@@ -1573,7 +1665,18 @@ impl SnF {
         for slot in 0..self.tx.len() {
             let Some(t) = self.tx[slot].clone() else { continue };
             if t.kind == READ_NO_SNP && self.cyc >= t.delay && self.pending_w[t.line] == 0 {
-                for f in data_flits(SN, HN, t.src_txn, COMP_DATA, 0, 0, &self.mem[t.line], &self.mem_x[t.line], &[0, 2], 0) {
+                // the data goes to the node ReturnNID names (the Requester in a DMT, the Home otherwise) with the Home's TxnID as DBID
+                let direct = t.ret_nid != t.from;
+                let (tgt, txn) = if direct { (t.ret_nid, t.ret_txn) } else { (t.from, t.src_txn) };
+                let resp = if direct { 0b010 } else { 0 };
+                let src = if direct && self.cfg.fault == fault::DIRECT_SRC && self.armed {
+                    self.armed = false;
+                    SN + 1
+                } else {
+                    SN
+                };
+                for mut f in data_flits(src, tgt, txn, COMP_DATA, resp, t.src_txn, &self.mem[t.line], &self.mem_x[t.line], &[0, 2], 0) {
+                    f.home_nid = t.from;
                     self.ep.send(f);
                 }
                 self.tx[slot] = None;
@@ -1630,7 +1733,7 @@ pub struct ChiMon {
 
 impl ChiMon {
     pub fn new(cfg: MonCfg) -> ChiMon {
-        let links = (0..cfg.n_links).map(|_| LinkCfg { req_dir: Dir::AtoB }).collect();
+        let links = (0..cfg.n_links).map(|l| LinkCfg { req_dir: Dir::AtoB, sn_link: l + 1 == cfg.n_links }).collect();
         ChiMon {
             ck: Checker::new(ChiCfg::new(links, 32)),
             pm: vec![PinMon::default(); cfg.n_links],

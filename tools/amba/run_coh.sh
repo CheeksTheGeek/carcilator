@@ -23,6 +23,7 @@ ACE_MODEL="--topology acemodel --n-cached 3 --n-lite 2 --n-lines 8 --store-lines
 ACE_HOT="--topology acesys --n-cached 4 --n-lite 1 --n-lines 5 --store-lines 3 --n-ops 3000 --issue-pct 60 --set mgr0.SEED=99"
 ACE_X="--topology acesys --n-cached 3 --n-lite 2 --n-lines 8 --store-lines 5 --n-ops 3000 --xdata"
 ACE_XNEED='rtl_ops=[1-9][0-9]*.*rtl_checked=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*x_beats\(w,r,cd\)=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*\]'
+CHI_NEED_DMT='dmt=[1-9][0-9]* dct=[0-9]+ dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 CHI_RTL="--topology chisys --n-cached 3 --n-lines 9 --store-lines 6 --n-ops 3000"
 CHI_2="--topology chisys --n-cached 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set hn.SEED=5 --set rni.SEED=11"
 CHI_X="--topology chisys --n-cached 2 --n-lines 8 --store-lines 5 --n-ops 2500 --xdata"
@@ -60,6 +61,11 @@ CONFIGS=(
   "bug_chi_rnf_snpdata;FAIL:VIOLATION CHI SNP-3;;twin:chi_rnf_rtl;+RNF_FAULT=2"
   "bug_chi_rnf_dataid;FAIL:VIOLATION CHI RSP-14;;twin:chi_rnf_rtl;+RNF_FAULT=3"
   "bug_chi_rnf_dupack;FAIL:VIOLATION CHI RSP-1;;twin:chi_rnf_rtl;+RNF_FAULT=4"
+  "chi_dmt;PASS;$CHI_NEED_DMT;twin:chi_rni_rtl;+CHI_DMT=60"
+  "chi_dmt_rtl_rnf;PASS;$CHI_NEED_DMT;twin:chi_rnf_rtl;+CHI_DMT=60"
+  "bug_chi_dmt_retfields;FAIL:VIOLATION CHI DMT-1;;twin:chi_rni_rtl;+CHI_DMT=60 +AMBA_FAULT=7"
+  "bug_chi_dmt_srcid;FAIL:VIOLATION CHI DMT-2;;twin:chi_rni_rtl;+CHI_DMT=60 +AMBA_FAULT=8"
+  "bug_chi_dmt_ackto;FAIL:VIOLATION CHI DMT-3;;twin:chi_rni_rtl;+CHI_DMT=60 +AMBA_FAULT=9"
 )
 
 rc=0

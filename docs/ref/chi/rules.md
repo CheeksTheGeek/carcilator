@@ -53,6 +53,9 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | ST-1 | UniqueNotExclusive | pre-E | report | E.b 4.1 | a line in a Unique state is in no other cache; a line in several caches is Shared in all |
 | ST-2 | TwoDirtyOwners | pre-E | report | E.b 4.1 | at most one cache holds a line in a Dirty state (SD or UD, UDP) |
 | ST-3 | ReqEndState | pre-E | report | E.b 4.2 Tables 4-5, 4-11 | at completion of a transaction the requester's reported state is a permitted final state of the request, given the response |
+| DMT-1 | RetFields | pre-E | flit | E.b 2.5.3, 2.5.4 | `ReturnNID` / `ReturnTxnID` are zero in every request except `ReadNoSnp` (and the other requests that use them) from Home to Subordinate; there they name the Home (the request's own SrcID / TxnID) or an original Requester whose request is outstanding at another link |
+| DMT-2 | DirectIds | pre-E | flit | E.b 2.6.1 Figure 2-23, Table 3-1, 4.7.1 (Table 4-33 note) | a response the Subordinate sends to the `ReturnNID` of a request (Direct Memory Transfer): SrcID is the Subordinate the request went to, `HomeNID` is the request's SrcID, `DBID` is the request's TxnID, and `CompData` carries `Resp` UC |
+| DMT-3 | CompAckTarget | pre-E | flit | E.b 2.6.1, Table 3-1 | the `CompAck` of a read is sent to the `HomeNID` of the data it acknowledges (also when the data came directly from the Subordinate) |
 | SYS-1 | OutstandingAtEnd | pre-E | flit | hygiene | at `finish()` a request, snoop, write-data or credit-return is still outstanding |
 
 ## Not passively checkable (or not checked)
@@ -64,7 +67,7 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | NC-3 | exclusive accesses, monitors, `Excl` pairing | E.b 6 | gap: not modelled |
 | NC-4 | cache stashing, DataPull, StashOnce, Write*Stash | E.b 5.5, 7 | gap: not modelled |
 | NC-5 | DVM operations, SnpDVMOp, DVMOp payload and Sync | E.b 8 | gap: not modelled; DVM opcodes are decoded by OPC-1 only |
-| NC-6 | direct transfers (DCT forwarding snoops, DMT, DWT) and the FwdState / ReturnNID / ReturnTxnID rules | E.b 2.5.3, 2.5.4, 4.8.3, 5 | gap: the models use the Home-mediated flow; Forwarding snoop opcodes are accepted by OPC-1 only |
+| NC-6 | Direct Cache Transfer (forwarding snoops, FwdNID / FwdTxnID / FwdState) and Direct Write-data Transfer (`DoDWT`) | E.b 2.5.3, 2.5.4, 4.8.3, 5 | gap (this issue's remaining work): Direct Memory Transfer is checked by DMT-1 .. DMT-3; forwarding snoop opcodes are accepted by OPC-1 only |
 | NC-7 | errors, poison, data check, parity (`RespErr`, `Poison`, `DataCheck`) | E.b 9 | gap: not modelled |
 | NC-8 | QoS value use, MPAM, trace tag, CBusy, SLC replacement hint | E.b 10, 11 | implementation defined or performance only |
 | NC-9 | memory tagging (`TagOp`, `TagMatch`, TagGroupID) | E.b 12 | gap: E-only feature, not modelled |

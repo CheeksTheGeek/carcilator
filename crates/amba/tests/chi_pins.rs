@@ -46,6 +46,12 @@ fn build(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64) -
 }
 
 fn build_x(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64, xdata: bool) -> Bench {
+    build_d(seed, fault, ops, rni_fault, rev, x_at, xdata, (0, 0, 0))
+}
+
+/// `direct` = (DMT, DCT, DWT) percentages of the Home.
+#[allow(clippy::too_many_arguments)]
+fn build_d(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64, xdata: bool, direct: (u32, u32, u32)) -> Bench {
     let n_rnf = 2 + (seed % 2) as usize;
     let n_lines = 6 + (seed / 2 % 4) as usize;
     let own_lo = n_lines * 2 / 3;
@@ -54,8 +60,8 @@ fn build_x(seed: u64, fault: u32, ops: u64, rni_fault: u8, rev: bool, x_at: u64,
     let w = CWorld::new(n_rnf, n_lines);
     let rnfs = (0..n_rnf).map(|i| RnF::new(RnFCfg { idx: i, n_lines, store_lines: own_lo, issue_pct: issue, seed: seed * 101 + i as u64, fault })).collect();
     let rni = ChiRni::new(RniCfg { id: 1 + n_rnf as u16, n_lines, own_lo, n_ops: ops, seed: seed * 31 + 7, issue_pct: 30, fault: rni_fault, xdata });
-    let hn = HnF::new(HnFCfg { n_rn, n_rnf, n_lines, retry_pct: 4, seed: seed * 7919 + 13, fault });
-    let sn = SnF::new(SnFCfg { n_lines, seed: seed + 5 });
+    let hn = HnF::new(HnFCfg { n_rn, n_rnf, n_lines, retry_pct: 4, dmt_pct: direct.0, dct_pct: direct.1, dwt_pct: direct.2, fwd_mask: (1 << n_rnf) - 1, seed: seed * 7919 + 13, fault });
+    let sn = SnF::new(SnFCfg { n_lines, seed: seed + 5, fault });
     let mon = ChiMon::new(MonCfg { n_links: n_rn + 1, ops_target: ops, quiet: 100, max_cycles: ops * 3000 + 300_000, fault });
     Bench { w, rnfs, rni, hn, sn, mon, cycle: 0, rev, x_at }
 }
@@ -212,6 +218,55 @@ fn unknown_control_value_is_reported_as_x1_and_the_run_ends_by_the_monitor() {
     assert!(bad.cycle < 5100, "the run ends within a few cycles of the report: {}", bad.cycle);
     let good = bench(3, 0, 3000, 0, false);
     assert!(good.clean() && !good.fired(Rule::UnknownCtl), "{}", good.report());
+}
+
+fn bench_d(seed: u64, fault: u32, ops: u64, direct: (u32, u32, u32)) -> Bench {
+    run(build_d(seed, fault, ops, 0, false, 0, false, direct), ops)
+}
+
+/// Direct Memory Transfer: the Subordinate sends the data of a read to the Requester, the Home routes the flit and waits for the CompAck.
+#[test]
+fn direct_memory_transfer_is_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..10u64 {
+        let b = bench_d(seed, 0, 3000, (60, 0, 0));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        n += b.w.stats.dmt;
+    }
+    assert!(n > 100, "too few direct memory transfers: {n}");
+}
+
+#[test]
+fn direct_memory_transfer_does_not_depend_on_the_evaluation_order() {
+    // the seeds of `evaluation_order_does_not_matter` (other seeds differ by a few cycles with or without direct transfers: the run order of the nodes
+    // changes the pre-existing Home-mediated flow already, see the notes in docs/design/coherent-pins.md)
+    for seed in [2u64, 9] {
+        let (a, b) = (bench_d(seed, 0, 1500, (60, 0, 0)), run(build_d(seed, 0, 1500, 0, true, 0, false, (60, 0, 0)), 1500));
+        assert!(a.clean() && b.clean(), "{} / {}", a.report(), b.report());
+        assert_eq!((a.cycle, a.mon.flits(), a.w.stats.dmt), (b.cycle, b.mon.flits(), b.w.stats.dmt), "seed {seed}");
+    }
+}
+
+#[test]
+fn return_fields_on_a_request_are_caught_by_dmt1() {
+    let (bad, good) = (bench_d(3, fault::RET_ON_REQ, 3000, (60, 0, 0)), bench_d(3, 0, 3000, (60, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::RetFields), "{}", bad.report());
+}
+
+#[test]
+fn wrong_srcid_on_direct_data_is_caught_by_dmt2() {
+    let (bad, good) = (bench_d(4, fault::DIRECT_SRC, 3000, (60, 0, 0)), bench_d(4, 0, 3000, (60, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::DirectIds), "{}", bad.report());
+}
+
+#[test]
+fn compack_to_the_data_srcid_is_caught_by_dmt3() {
+    let (bad, good) = (bench_d(5, fault::ACK_TO_SRC, 3000, (60, 0, 0)), bench_d(5, 0, 3000, (60, 0, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::CompAckTarget), "{}", bad.report());
+    assert!(bad.mon.stalled.is_none(), "{}", bad.report());
 }
 
 #[test]

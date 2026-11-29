@@ -65,9 +65,19 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
   channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
   back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data bits are carried like CHI's (`chi_xdata`, `ace_xdata` runs).
 
+### Direct Memory Transfer (`+CHI_DMT=n`)
+
+* The Home may answer a read that completes with a `CompAck` and ends Unique Clean at the Requester (ReadShared / ReadClean / ReadNotSharedDirty with no other copy, ReadUnique)
+  by sending `ReadNoSnp` with `ReturnNID` / `ReturnTxnID` of the Requester (E.b 2.5.3, 2.5.4). The SN-F answers the Requester (`CompData_UC`, `HomeNID` = the Home,
+  `DBID` = the Home's TxnID, E.b 2.6.1); the Home (the interconnect: the nodes are a star) routes the flit by `TgtID` and waits for the `CompAck`, whose `TxnID` is that
+  `DBID` (the Home's TxnIDs towards the SN-F start above the tracker indexes, so a DBID names one thing). Rules DMT-1 (return fields), DMT-2 (the direct response), DMT-3
+  (`CompAck` to the data's `HomeNID`); faults 7, 8, 9 (RN-F 0 / SN-F). Counts on the CLEAN line: `dmt= dct= dwt=` (`run_coh.sh` requires dmt > 0 for the DMT rows).
+* Known: the node evaluation order changes a few cycles of a run for some seeds (3 and 7 of `chi_pins.rs`) with or without direct transfers (`evaluation_order_does_not_matter`
+  checks seeds 2 and 9 only); not caused by this work, not investigated.
+
 ## Gaps (honest list)
 
-* DCT / DMT / DWT, atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins.
+* DCT / DWT, atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins (DMT is, see below).
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
 * Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
   configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

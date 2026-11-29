@@ -11,6 +11,7 @@ use amba::chi::*;
 const RN: u16 = 1;
 const RN2: u16 = 2;
 const HN: u16 = 10;
+const SN: u16 = 20;
 const A: u64 = 0x1000;
 const B: u64 = 0x2000;
 const FULL: u64 = 0xFFFF_FFFF;
@@ -38,7 +39,7 @@ impl Tb {
         t
     }
     fn raw() -> Tb {
-        Tb { ck: Checker::new(ChiCfg::new(vec![LinkCfg { req_dir: req_dir() }, LinkCfg { req_dir: req_dir() }], 32)), c: 0 }
+        Tb { ck: Checker::new(ChiCfg::new(vec![LinkCfg { req_dir: req_dir(), sn_link: false }, LinkCfg { req_dir: req_dir(), sn_link: true }], 32)), c: 0 }
     }
     fn ev(&mut self, e: Ev) {
         self.c += 1;
@@ -51,6 +52,11 @@ impl Tb {
     fn send(&mut self, dir: Dir, f: Flit) {
         self.ev(Ev::Lcrd { link: 0, dir, ch: f.ch });
         self.ev(Ev::Flit { link: 0, dir, flit: f });
+    }
+    /// A flit on link `link` with its own fresh L-credit.
+    fn on_link(&mut self, link: usize, dir: Dir, f: Flit) {
+        self.ev(Ev::Lcrd { link, dir, ch: f.ch });
+        self.ev(Ev::Flit { link, dir, flit: f });
     }
     fn put_hn(&mut self, f: Flit) {
         self.send(Dir::AtoB, f);
@@ -77,7 +83,7 @@ impl Tb {
     }
     fn data(&mut self, tgt: u16, txn: u16, dbid: u16, opcode: u8, resp: u8, ids: [u8; 2]) {
         for id in ids {
-            self.put_rn(Flit { ch: Ch::Dat, src: HN, tgt, txn, opcode, resp, dbid, data_id: id, ..Default::default() });
+            self.put_rn(Flit { ch: Ch::Dat, src: HN, tgt, txn, opcode, resp, dbid, home_nid: HN, data_id: id, ..Default::default() });
         }
     }
     fn dataless(&mut self, f: Flit, dbid: u16, resp: u8) {
@@ -123,6 +129,24 @@ fn rq(opc: u8, src: u16, txn: u16, addr: u64) -> Flit {
         exp_ack: need_ack,
         ..Default::default()
     }
+}
+
+/// A ReadShared of RN answered by Direct Memory Transfer (the Subordinate sends the data to the Requester, the Home routes it). `bad`: 0 clean,
+/// 1 `ReturnTxnID` names no request (DMT-1), 2 the Subordinate's data carries a wrong SrcID (DMT-2), 3 the CompAck goes to the data's SrcID (DMT-3).
+fn dmt_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 5, A));
+    let ret_txn = if bad == 1 { 6 } else { 5 };
+    t.on_link(1, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn: 100, opcode: READ_NO_SNP, addr: A, size: 6, allow_retry: true, mem_attr: 0b0101, ret_nid: RN, ret_txn, ..Default::default() });
+    for id in [0u8, 2] {
+        let src = if bad == 2 { SN + 1 } else { SN };
+        t.on_link(1, Dir::BtoA, Flit { ch: Ch::Dat, src, tgt: RN, txn: ret_txn, opcode: COMP_DATA, resp: 0b010, dbid: 100, home_nid: HN, data_id: id, ..Default::default() });
+    }
+    for id in [0u8, 2] {
+        t.put_rn(Flit { ch: Ch::Dat, src: SN, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b010, dbid: 100, home_nid: HN, data_id: id, ..Default::default() });
+    }
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: if bad == 3 { SN } else { HN }, txn: 100, opcode: COMP_ACK, ..Default::default() });
+    t.done()
 }
 
 fn lflit(ch: Ch) -> Flit {
@@ -491,7 +515,28 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         }
         t.done()
     }));
+    // ----- direct memory transfer ----------------------------------------------------------------------------------------------
+    v.push((RetFields, |m| dmt_flow(u8::from(m))));
+    v.push((DirectIds, |m| dmt_flow(if m { 2 } else { 0 })));
+    v.push((CompAckTarget, |m| dmt_flow(if m { 3 } else { 0 })));
     v
+}
+
+/// DMT-1, the other half: `ReturnNID` / `ReturnTxnID` are zero in a Requester's request and in every Home to Subordinate request that does
+/// not use them (E.b 2.5.3, 2.5.4).
+#[test]
+fn return_fields_are_zero_where_inapplicable() {
+    let mut t = Tb::up();
+    let mut f = rq(READ_SHARED, RN, 5, A);
+    f.ret_nid = SN;
+    t.put_hn(f);
+    assert!(t.ck.fired(Rule::RetFields));
+    let mut t = Tb::up();
+    let mut f = rq(READ_ONCE, RN, 5, A);
+    f.ret_txn = 3;
+    t.on_link(1, Dir::AtoB, Flit { src: HN, tgt: SN, ..f });
+    assert!(t.ck.fired(Rule::RetFields), "ReadOnce is not a request that uses ReturnNID");
+    assert!(dmt_flow(0).violations.is_empty());
 }
 
 #[test]

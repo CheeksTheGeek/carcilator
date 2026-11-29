@@ -217,6 +217,11 @@ impl End {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // RN-F
 
+/// A percentage given as a plusarg (`+CHI_DMT=50`) or as a module parameter.
+fn pct_arg(init: &Init<'_>, plus: &str, param_name: &str) -> u32 {
+    init.plusarg(plus).and_then(|v| v.parse::<u32>().ok()).unwrap_or(param(init, param_name, 0) as u32).min(100)
+}
+
 pub struct ChiRnfF {
     w: Shared,
     n: RnF,
@@ -273,6 +278,10 @@ impl Foreign for ChiHnF {
             n_rnf: param(init, "N_RNF", 1) as usize,
             n_lines: param(init, "N_LINES", 8) as usize,
             retry_pct: param(init, "RETRY_PCT", 4) as u32,
+            dmt_pct: pct_arg(init, "CHI_DMT=", "DMT_PCT"),
+            dct_pct: pct_arg(init, "CHI_DCT=", "DCT_PCT"),
+            dwt_pct: pct_arg(init, "CHI_DWT=", "DWT_PCT"),
+            fwd_mask: param(init, "FWD_MASK", 0) as u32,
             seed: seed_of(init) + 1000,
             fault: fault_code(init),
         };
@@ -313,7 +322,7 @@ impl Foreign for ChiSnF {
     const CLOCKED: bool = true;
 
     fn new(init: &Init<'_>) -> Self {
-        let cfg = SnFCfg { n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init) + 2000 };
+        let cfg = SnFCfg { n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init) + 2000, fault: fault_code(init) };
         ChiSnF { w: world(init), n: SnF::new(cfg), end: End::resolve(init, "", &[Ch::Rsp, Ch::Dat], &[Ch::Req, Ch::Dat]), aresetn: port_in(init, "aresetn") }
     }
 
@@ -623,12 +632,15 @@ impl Foreign for ChiMonitorF {
             if !fail {
                 let st = &w.stats;
                 io.print(&format!(
-                    "AMBA-CHI {}: CLEAN cycles={} rnf_ops={} snoops={} retries={} rtl_ops={rtl_ops:?} rtl_checked={rtl_checked:?} flits={}\n",
+                    "AMBA-CHI {}: CLEAN cycles={} rnf_ops={} snoops={} retries={} dmt={} dct={} dwt={} rtl_ops={rtl_ops:?} rtl_checked={rtl_checked:?} flits={}\n",
                     self.name,
                     self.mon.cyc,
                     st.ops,
                     st.snoops,
                     st.retries,
+                    st.dmt,
+                    st.dct,
+                    st.dwt,
                     self.mon.flits()
                 ));
             }

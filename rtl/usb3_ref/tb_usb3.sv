@@ -61,7 +61,7 @@ module tb;
   wire [3:0] rate, tx_sync_header, rx_sync_header;
   wire tx_start_block, tx_data_valid, rx_start_block, rx_data_valid, tx_ones_zeros;
 
-  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM), .ISO(ISO), .NEG((HNEG < 0) ? NEG : HNEG), .HCAP2(HCAP2), .POLL_TO(POLL_TO)) host (
+  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM), .ISO(ISO), .NEG((HNEG < 0) ? NEG : HNEG), .HCAP2(HCAP2), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO)) host (
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .rate(rate), .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header), .tx_data_valid(tx_data_valid), .tx_ones_zeros(tx_ones_zeros),

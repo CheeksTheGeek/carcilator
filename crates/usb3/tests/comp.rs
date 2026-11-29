@@ -22,3 +22,8 @@ fn a_polling_run_that_ends_in_time_reports_nothing() {
     g.polling_until(compneg::TO + 200);
     assert_eq!(g.end(), Vec::<&str>::new());
 }
+
+#[test]
+fn a_ts1_train_that_ends_in_a_ts2_in_time_reports_nothing() {
+    assert_eq!(compneg::active_in_time(), Vec::<&str>::new());
+}

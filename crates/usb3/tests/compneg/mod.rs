@@ -154,3 +154,42 @@ pub fn comp_entry() -> Vec<&'static str> {
     g.pattern(0, 60);
     g.end()
 }
+
+/// A TS1 train (with the SKP ordered sets of 6.4.3.1) of `n` ordered sets of the upstream port, optionally followed by a TS2.
+fn ts1_train(n: usize, then_ts2: bool) -> Vec<&'static str> {
+    use usb3::sym::SymTx;
+    let mut c = Checker::new(CheckCfg { tseq_sets: 3, act_timeout: 5000, ..Default::default() });
+    let mut tx = SymTx::default();
+    let mut enc = Encoder::default();
+    let mut t = 100;
+    for i in 0..n {
+        if i % 20 == 0 {
+            tx.skp();
+        }
+        tx.ts(false, 0);
+        while let Some(s) = tx.pop() {
+            c.feed(1, t, enc.enc(Item::Sym(s)));
+            t += 1;
+        }
+    }
+    if then_ts2 {
+        tx.ts(true, 0);
+        while let Some(s) = tx.pop() {
+            c.feed(1, t, enc.enc(Item::Sym(s)));
+            t += 1;
+        }
+    }
+    c.feed(1, t, LineItem::Idle);
+    c.finish(t + 1);
+    c.rule_set()
+}
+
+/// `U3-T6`: TS1 ordered sets for more than 1.5 x the (scaled) timer and 20 us.
+pub fn active_timeout() -> Vec<&'static str> {
+    ts1_train(1300, false)
+}
+
+/// A TS1 train that ends in time with a TS2 reports nothing.
+pub fn active_in_time() -> Vec<&'static str> {
+    ts1_train(300, true)
+}

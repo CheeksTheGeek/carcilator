@@ -207,6 +207,16 @@ impl Foreign for Usb3PipeHost {
             alt.polling_lfps_timeout = poll_to * TICK_PS / G2_TICK_PS;
         }
         let compliance = init.test_plusarg("USB3_COMPLIANCE");
+        // ACT_TO: tPollingActiveTimeout / tPollingConfigurationTimeout in cycles (specification 12 ms = 6,000,000), Polling.Idle a sixth of it (2 ms)
+        let act_to = init.param_int("ACT_TO").unwrap_or(6_000_000) as u64;
+        timing.active_timeout = act_to;
+        timing.config_timeout = act_to;
+        timing.idle_timeout = act_to / 6;
+        if let Some(alt) = timing.alt.as_mut() {
+            alt.active_timeout = act_to * TICK_PS / G2_TICK_PS;
+            alt.config_timeout = alt.active_timeout;
+            alt.idle_timeout = alt.active_timeout / 6;
+        }
         timing.tseq_sets = tseq;
         if let Some(alt) = timing.alt.as_mut() {
             alt.tseq_sets = tseq;
@@ -352,6 +362,7 @@ impl Foreign for Usb3PipeHost {
                     c.iso_mps = ISO_MPS as u16;
                     c.poll_timeout = poll_to * TICK_PS / ticks_ps;
                     c.compliance = compliance;
+                    c.act_timeout = act_to * TICK_PS / ticks_ps;
                     if warm != 0 {
                         // scaled Warm Reset limits (defined here): tReset 0.8..1.2 x WARM, the upstream declares the detection within 0.1..0.5 x WARM, bursts of at least WARM / 12 are read as Warm Reset
                         let w = warm * TICK_PS / ticks_ps;
@@ -583,9 +594,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} neg={} gen2={} gen1={} scd_dev={} comp_pats={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} neg={} gen2={} gen1={} scd_dev={} comp_pats={} train_dev={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

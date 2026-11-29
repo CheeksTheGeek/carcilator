@@ -83,13 +83,15 @@ pub struct CheckCfg {
     /// The partner of the upstream port is a compliance tester (no host MAC): after the upstream port's Polling.LFPS timeout its symbols are Gen 1 compliance patterns and the downstream
     /// port's short LFPS bursts are Ping.LFPS (7.5.5, 6.4.4); rules `U3-Q1..Q3` apply to them.
     pub compliance: bool,
+    /// tPollingActiveTimeout (12 ms, Table 7-12) in ticks of this configuration's rate; rule `U3-T6` allows 1.5 times. Scaled runs lower it.
+    pub act_timeout: u64,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64, poll_timeout: k(ms(360)), compliance: false }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
     }
 }
 
@@ -102,7 +104,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64, poll_timeout: ms(360), compliance: false }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
     }
 }
 
@@ -150,6 +152,9 @@ struct Dir {
     lfps_last_start: Option<u64>,
     ping_last_start: Option<u64>,
     tseq_n: u32,
+    /// Start (ps) of the TS1 train of the current Polling.Active / Recovery.Active attempt and whether `U3-T6` was reported for it.
+    act0: Option<u64>,
+    act_flagged: bool,
     tseq_seen: bool,
     hot_seen: bool,
     y: u32,
@@ -206,6 +211,8 @@ impl Dir {
             lfps_last_start: None,
             ping_last_start: None,
             tseq_n: 0,
+            act0: None,
+            act_flagged: false,
             tseq_seen: false,
             hot_seen: false,
             y: 0,
@@ -298,6 +305,8 @@ pub struct Checker {
     now: u64,
     /// Number of 10-bit codes seen per direction.
     pub symbols: [u64; 2],
+    /// Training attempts (a TS1 train after TSEQ ordered sets) seen per direction.
+    pub attempts: [u32; 2],
     pub u0_entries: u32,
     pub hp: [u32; 2],
     next_adv: u64,
@@ -335,7 +344,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -519,6 +528,8 @@ impl Checker {
     fn leave_active(&mut self, dir: usize, t: u64) {
         let d = &mut self.d[dir];
         d.phase = Ph::Quiet;
+        d.act0 = None;
+        d.act_flagged = false;
         d.ack_q.clear();
         d.expect_dpp = None;
         d.lbad_t = None;
@@ -1045,6 +1056,20 @@ impl Checker {
                     self.after_ctl(dir, t0);
                 }
                 self.on_training(dir, t0);
+                // U3-T6: the TS1 train of one attempt (Polling.Active, Recovery.Active) ends with the first TS2 within 1.5 x the 12 ms timer
+                let tp = self.tick_ps();
+                if two {
+                    self.d[dir].act0 = None;
+                    self.d[dir].act_flagged = false;
+                } else {
+                    let now = t0 * tp;
+                    let a0 = *self.d[dir].act0.get_or_insert(now);
+                    let lim = (self.cfg.act_timeout * 3 / 2 + self.k(us(20))) * tp;
+                    if !self.d[dir].act_flagged && now - a0 > lim {
+                        self.d[dir].act_flagged = true;
+                        self.flag(Rule::ActiveTimeout, t0, format!("TS1 ordered sets of the {} port for {} us without a TS2 (limit 1.5 x tPollingActiveTimeout)", ["downstream", "upstream"][dir], (now - a0) / 1_000_000));
+                    }
+                }
                 if !ok || linkfn & 0b1100_0010 != 0 || (linkfn & 1 == 1 && linkfn & 4 == 4) {
                     self.flag(Rule::TsFormat, t0, format!("malformed {} (link function {linkfn:02x})", if two { "TS2" } else { "TS1" }));
                 }
@@ -1152,6 +1177,7 @@ impl Checker {
             let n = d.tseq_n;
             d.phase = Ph::Train;
             d.y = 0;
+            self.attempts[dir] += 1;
             if n != want {
                 self.flag(Rule::TseqCount, t0, format!("{n} TSEQ ordered sets before the first TS1, want {want}"));
             }

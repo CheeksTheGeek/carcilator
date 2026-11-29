@@ -1868,7 +1868,7 @@ module usb3_dev_pipe #(
     // out enters Compliance Mode (7.5.4.3.2, Gen 1 only); every other timeout returns to Rx.Detect. Faults: 40 no Polling.LFPS timeout, 42 Compliance Mode after a quarter of the timer.
     to_hit = 1'b0;
     if ((st == S_POLL_LFPS || st == S_PNEG) && fault != 6'd40 && cyc - t_st >= ((fault == 6'd42 && !ever_poll_ok) ? POLL_TO / 4 : POLL_TO)) to_hit = 1'b1;
-    if ((st == S_POLL_ACT || st == S_POLL_CFG) && cyc - t_st >= ACT_TO) to_hit = 1'b1;
+    if ((st == S_POLL_ACT || st == S_POLL_CFG) && cyc - t_st >= ACT_TO && fault != 6'd48) to_hit = 1'b1;   // fault 48: no Polling.Active timer (and the port stays deaf, below)
     if (st == S_POLL_IDLE && cyc - t_st >= ACT_TO / 6) to_hit = 1'b1;
     if (to_hit) begin
       n_timeouts = n_timeouts + 1;
@@ -1918,7 +1918,9 @@ module usb3_dev_pipe #(
         // a polling timer expired: back to Rx.Detect (P2; at 10 GT/s the rate returns to 5 GT/s first, as after a Warm Reset)
         o_txei = 1; o_txdet = 0;
         if (to_ph == 0) begin
-          if (g2) begin o_rate = 4'd0; rate_wait = 1; to_ph = 1; end
+          // P2 only when the receiver is idle too (PIPE rule U3-PIPE-3): the partner's training sets end with its own timer
+          if (!rx_elec_idle) begin end
+          else if (g2) begin o_rate = 4'd0; rate_wait = 1; to_ph = 1; end
           else begin o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
         end else if (to_ph == 1) begin
           if (rate_wait && phy_status) begin rate_wait = 0; g2 = 0; skp_int = 354; smask = 7; o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
@@ -1983,7 +1985,7 @@ module usb3_dev_pipe #(
       S_POLL_ACT: begin
         o_txei = 0; o_txdet = 0;
         tx_linkfn = 0;
-        if (u_idx >= u_len && ts_consec >= 8) begin
+        if (u_idx >= u_len && ts_consec >= 8 && !((fault == 6'd47 && n_timeouts == 0) || fault == 6'd48)) begin   // faults 47 / 48: the port does not see the partner's TS1 (the first attempt / always)
           go_state(S_POLL_CFG);
           emit(U_TS2);
         end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end

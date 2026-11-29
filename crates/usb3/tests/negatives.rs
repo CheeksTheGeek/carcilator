@@ -315,6 +315,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.enter_u1();
             w.end()
         }
+        Rule::ActiveTimeout => return (compneg::active_timeout(), w),
         Rule::PollTimeout => return (compneg::poll_timeout(), w),
         Rule::CompPattern => return (compneg::comp_pattern(), w),
         Rule::CompSequence => return (compneg::comp_sequence(), w),

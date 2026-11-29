@@ -74,6 +74,7 @@ impl QdmaDev {
         let mut run = lnk;
         if out.flr_in_process {
             if !self.flr_in {
+                self.abort_reads();
                 self.cmdq.push_back((Cmd::Flr(0), Origin::None));
                 self.cq_q.clear();
             }
@@ -102,7 +103,9 @@ impl QdmaDev {
             }
             // FLR of the functions other than 0: the core raises their bit, the application (this model) resets them and reports done
             let active = out.flr_fn & !1;
-            for f in (1..64).filter(|f| (active & !self.fn_flr_done) >> f & 1 != 0) {
+            let fresh = active & !self.fn_flr_done;
+            for f in (1..64).filter(|f| fresh >> f & 1 != 0) {
+                self.abort_reads();
                 self.cmdq.push_back((Cmd::Flr(f as u16), Origin::None));
             }
             self.fn_flr_done = active;

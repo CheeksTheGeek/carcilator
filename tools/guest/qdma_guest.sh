@@ -63,6 +63,7 @@ case "$mode" in
   st) run_st || fail=1 ;;
   *) run_mm || fail=1; run_st || fail=1 ;;
 esac
-echo "GUEST: qdma interrupts:"; grep -i -E "qdma|msi" /proc/interrupts
+echo "GUEST: qdma driver log:"; dmesg | grep -i -E "qdma|bar|msi|mbox" | head -40
+echo "GUEST: qdma interrupts:"; grep -i -E "qdma|msi" /proc/interrupts | head -8
 [ $fail -eq 0 ] || { echo "GUEST: FAIL (qdma $mode)"; exit 1; }
 echo "GUEST: PASS (qdma: $mode, $size bytes x $count, every byte compared)"

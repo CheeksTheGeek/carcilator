@@ -794,6 +794,8 @@ impl Host {
     /// enabled, then memory space, I/O space (if any I/O BAR) and bus master.
     pub async fn enumerate(&mut self) -> Result<Enumerated, String> {
         self.cfg_fn = 0;
+        // function 0 starts the address allocation over (as it always did); `enumerate_fn` / `sriov_enable` continue after it
+        self.alloc = (0x8000_0000, 0x1_0000_0000, 0x1000);
         self.enumerate_inner().await
     }
 

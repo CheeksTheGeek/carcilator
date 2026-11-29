@@ -751,6 +751,27 @@ fn pre_flr_through_the_mailbox_register_waits_for_the_user_logic() {
 }
 
 #[test]
+fn a_pf_flr_resets_its_vfs_too() {
+    let mut r = Rig::new(2);
+    let vf = r.d.cfg.vf_func(0, 1);
+    for (f, q) in [(0u32, 3u32), (vf as u32, 40)] {
+        let mut qq = mm_queue(q, false, 0x10000);
+        qq.func = f;
+        qq.enable(&mut r.p());
+    }
+    assert_eq!((r.d.sw[0][3].get(sw::QEN), r.d.sw[0][40].get(sw::QEN)), (1, 1));
+    r.d.flr_family(vf);
+    assert_eq!((r.d.sw[0][3].get(sw::QEN), r.d.sw[0][40].get(sw::QEN)), (1, 0), "a VF's FLR leaves its PF alone");
+    r.d.flr_family(0);
+    assert_eq!(r.d.sw[0][3].get(sw::QEN), 0, "the PF's FLR cleared its own queue");
+    let mut q = mm_queue(40, false, 0x10000);
+    q.func = vf as u32;
+    q.enable(&mut r.p());
+    r.d.flr_family(0);
+    assert_eq!(r.d.sw[0][40].get(sw::QEN), 0, "... and its VF's");
+}
+
+#[test]
 fn int_cidx_of_a_pf_ring_written_by_a_vf_is_dropped() {
     let mut r = Rig::new(2);
     let vf = r.d.cfg.vf_func(0, 0);

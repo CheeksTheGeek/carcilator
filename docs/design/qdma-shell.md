@@ -74,8 +74,9 @@ reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at b
 * Per function the core reports command bits, MSI-X enable / mask, existence and FLR (`Outputs::fn_*`, `flr_fn`); the application answers FLR
   with `Inputs::flr_done_mask` and issues MSI-X with `msix_func`. FLR of a VF resets its space, of a PF also its VFs; a PF0 FLR is the engine's.
 * Single-function configurations are unchanged: `multi = None` takes none of the new paths (every `pcie4` / `xdma` test passes).
-* vfio-user / QEMU: one socket is one PCI function and `vfio-user-pci` drops the SR-IOV and ARI extended capabilities (QEMU 11.0.0 trace point
-  `vfio_add_ext_cap_dropped`, `hw/vfio/pci.c` `vfio_add_ext_cap`: "Read-only VF BARs confuse OVMF" / "XXX Needs next function support"), so a guest
+* vfio-user / QEMU: one socket is one PCI function and `vfio-user-pci` drops the SR-IOV and ARI extended capabilities (the QEMU 11.0.0 binary has the trace point
+  `vfio_add_ext_cap_dropped`; `hw/vfio/pci.c` `vfio_add_ext_cap` of QEMU v10.0.0, lines 2365-2367, reads `case PCI_EXT_CAP_ID_SRIOV: /* Read-only VF BARs confuse OVMF */`
+  `case PCI_EXT_CAP_ID_ARI: /* XXX Needs next function virtualization */` -> the trace and a drop; the 11.0.0 source was not re-read), so a guest
   cannot enable VFs of a vfio-user device and PFs 1.. / VFs are not exposed to it: the multi-function core is exercised by the host programs.
 
 ## Decisions (engines)
@@ -91,11 +92,11 @@ reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at b
 * **D6** MM engine 1 is accepted but the model runs MM0 only; queues run only while the engine's `run` bit is set.
 
 ## Tests and gates
-* Engines (`tools/qdma/test.sh`, `cargo test` in `crates/qdma-carc`, CPUS=1 JOBS=1): 27 transaction-level tests: MM H2C/C2H with writeback, ring wrap over
+* Engines (`tools/qdma/test.sh`, `cargo test` in `crates/qdma-carc`, CPUS=1 JOBS=1): 28 transaction-level tests: MM H2C/C2H with writeback, ring wrap over
   200 rounds, writeback interval + armed interrupt, H2C stream with metadata and zero-length, C2H stream with color / multi-buffer / drop /
   ring-full invalidation, five trigger modes, wait-for-payload and markers, interrupt aggregation order, MSI-X masking + PBA + user interrupts, FMAP
   isolation, mailbox VF<->PF with interrupts, fetch credits and `qinv`, error invalidation, descriptor-fetch error, bus-master-enable, MM / H2C-ST /
-  C2H-ST descriptor bypass, context read-back and FLR, pre-FLR through the FLR control/status register (PG302 p. 103), INTR-OWN from PF1 and from a VF
+  C2H-ST descriptor bypass, context read-back and FLR, a PF FLR takes its VFs along, pre-FLR through the FLR control/status register (PG302 p. 103), INTR-OWN from PF1 and from a VF
   to a PF0 ring (both dropped, the owner accepted), the registers the Linux driver reads while it probes.
 * Shell, Rust level (`crates/qdma-carc/tests/shell.rs`, host programs through the real endpoint core on the composed path and, with
   `PCIE4_TEST_PATH=fast`, the fast path; the user side is the Rust twin of `rtl/qdma_ref` with jittered ready / valid and AXI burst-rule assertions):

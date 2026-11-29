@@ -475,6 +475,17 @@ impl QdmaDev {
         }
     }
 
+    /// A function-level reset while the engines wait for host reads: answer them with an error so they unwind through their own error path
+    /// (the completions still in flight are collected and dropped by the requester) instead of waiting across the reset.
+    fn abort_reads(&mut self) {
+        let Some(cur) = self.cur.as_mut() else { return };
+        let Wait::Reads(chunks) = &cur.wait else { return };
+        let n = chunks.iter().map(|c| c.2).sum();
+        cur.wait = Wait::None;
+        let up = self.task.resume(Down::Read { data: vec![0; n], ok: false });
+        self.handle_up(up);
+    }
+
     fn violations_log(&mut self, l: String) {
         self.last_log.push(l);
     }

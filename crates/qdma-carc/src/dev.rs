@@ -743,16 +743,28 @@ impl Qdma {
     /// logic (`usr_flr_set`: one `Event::FlrSet` per function); the FLR control/status bit stays 1 until [`Self::usr_flr_done`] for the
     /// function. A PF's FLR resets its VFs too ("all resources of the PF, including that of its associated VFs").
     pub fn pre_flr(&mut self, func: u16) {
-        let mut funcs = vec![func];
-        if !QdmaCfg::is_vf(func) {
-            funcs.extend((0..self.cfg.vfs.get(func as usize).copied().unwrap_or(0)).map(|k| self.cfg.vf_func(func, k)));
-        }
-        for f in funcs {
+        for f in self.function_family(func) {
             self.flr(f);
             if let Some(m) = self.mbox.get_mut(f as usize) {
                 m.flr = true;
             }
             self.events.push_back(Event::FlrSet { func: f });
+        }
+    }
+
+    /// A function and, for a PF, its VFs (what an FLR of the PF resets).
+    pub fn function_family(&self, func: u16) -> Vec<u16> {
+        let mut funcs = vec![func];
+        if !QdmaCfg::is_vf(func) {
+            funcs.extend((0..self.cfg.vfs.get(func as usize).copied().unwrap_or(0)).map(|k| self.cfg.vf_func(func, k)));
+        }
+        funcs
+    }
+
+    /// The PCIe-FLR of a function (PG302 step 3): the function and, for a PF, its VFs are reset.
+    pub fn flr_family(&mut self, func: u16) {
+        for f in self.function_family(func) {
+            self.flr(f);
         }
     }
 

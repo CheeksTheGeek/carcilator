@@ -129,7 +129,7 @@ impl User for EUser {
 /// The two ends of the lock-step channel. `Down` answers go through one sender shared by the host and user halves of the engine thread.
 pub struct Task {
     cmd: Option<Sender<Cmd>>,
-    down: Sender<Down>,
+    down: Option<Sender<Down>>,
     up: Receiver<Up>,
     th: Option<JoinHandle<Qdma>>,
     /// The command in flight (its `Done` has not come yet).
@@ -179,7 +179,7 @@ fn serve(mut q: Qdma, cmds: Receiver<Cmd>, up: Sender<Up>, down: Receiver<Down>)
                 q.set_bme(func, bme);
                 q.set_msix_state(func, msix, fmask);
             }
-            Cmd::Flr(f) => q.flr(f),
+            Cmd::Flr(f) => q.flr_family(f),
             Cmd::FlrDone(f) => q.usr_flr_done(f),
         }
         q.run(&mut host, &mut user);
@@ -201,7 +201,7 @@ impl Task {
         let (up_tx, up_rx) = channel();
         let (down_tx, down_rx) = channel();
         let th = std::thread::Builder::new().name("qdma-engine".into()).spawn(move || serve(q, cmd_rx, up_tx, down_rx)).expect("spawn the engine thread");
-        Task { cmd: Some(cmd_tx), down: down_tx, up: up_rx, th: Some(th), busy: false }
+        Task { cmd: Some(cmd_tx), down: Some(down_tx), up: up_rx, th: Some(th), busy: false }
     }
 
     /// Hand the engines a command; returns what they need first. Call only when not `busy`.
@@ -214,7 +214,7 @@ impl Task {
 
     /// Answer the request the engines are waiting for; returns what they need next.
     pub fn resume(&mut self, d: Down) -> Up {
-        self.down.send(d).expect("engine thread alive");
+        self.down.as_ref().expect("task alive").send(d).expect("engine thread alive");
         self.recv()
     }
 
@@ -234,7 +234,10 @@ impl Task {
 
 impl Drop for Task {
     fn drop(&mut self) {
-        self.cmd = None; // closes the command channel: the engine thread leaves its loop
+        // close both channels: an engine thread waiting for the wires (a host read, an AXI answer) gets an error, unwinds through its
+        // own error path and finds the command channel closed; joining first would wait for an answer that never comes
+        self.cmd = None;
+        self.down = None;
         if let Some(h) = self.th.take() {
             let _ = h.join();
         }

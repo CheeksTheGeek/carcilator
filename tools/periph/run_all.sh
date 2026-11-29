@@ -6,6 +6,9 @@
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs (RTL and model fault
 # selection are plusargs, so a fault run needs no rebuild). Outcomes:
 #   PASS            the final "<P> E2E PASS" line, no VIOLATION line, no "E2E FAIL"
+#   PASSARB         as PASS, and a controller's PASS line reports arb_lost >= 1: an arbitration test must prove that an arbitration was lost
+#                   (a run in which no controller ever lost one passes the protocol checks vacuously and FAILS this gate)
+#   PASSNOARB       negative control of PASSARB: a PASS whose line reports arb_lost=0, which the PASSARB gate must reject
 #   PASSV:<RULE-ID> as PASS, and the stimulus-line monitor (tb.mon_in) reported that rule (the injected, expected defect)
 #   FAIL:<RULE-ID>  "<P> E2E FAIL" and a "VIOLATION [..] <RULE-ID>" line: the checker caught the injected fault by that rule
 #   FAILSB          "<P> E2E FAIL [" a scoreboard mismatch (the model compared the RTL against its reference and disagreed)
@@ -85,8 +88,9 @@ RUNS=(
   "i2c_hs|FAIL:I2C-P8|+I2C_FAULT=hscode2"
   "i2c_hs|FAIL:I2C-T3|+I2C_FAULT=hsstay"
   "i2c_hs400|PASS|"
-  "i2c_hs_multi|PASS|"
-  "i2c_hs_multi|PASS|+I2C_SEED=5"
+  "i2c_hs_multi|PASSARB|"
+  "i2c_hs_multi|PASSARB|+I2C_SEED=5"
+  "i2c_hs|PASSNOARB|"
   "i2c_hs_multi|FAIL:I2C-T11|+I2C_FAULT=hsratio"
   "i2c_hs_multi|FAIL:I2C-P8|+I2C_FAULT=hscode2"
   "i2c_hs_model|PASS|"
@@ -149,6 +153,10 @@ RUNS=(
   "jtag_2|PASS|"
 )
 
+# arb_lost of the PASS lines of a log, the largest over the controllers (empty when there is no PASS line); gate_arb succeeds iff it is >= 1
+arb_lost_of() { grep 'E2E PASS \[' "$1" | sed -n 's/.* arb_lost=\([0-9][0-9]*\) .*/\1/p' | sort -n | tail -1; }
+gate_arb() { local n; n=$(arb_lost_of "$1"); [ -n "$n" ] && [ "$n" -ge 1 ]; }
+
 declare -A BUILT
 rc=0
 want() { # does the filter select config $1 / run $2 ?
@@ -195,6 +203,14 @@ for r in "${RUNS[@]}"; do
       if grep -q "E2E PASS$" "$log" && ! grep -v "tb.mon_in" "$log" | grep -q "VIOLATION \[\|E2E FAIL"; then
         echo "ok   $tag [$args]: $(grep -m1 'E2E PASS \[' "$log" | cut -c1-120)" | tee -a "$SUMMARY"
       else echo "FAIL $tag [$args]: expected PASS (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+    PASSARB)
+      if grep -q "E2E PASS$" "$log" && ! grep -v "tb.mon_in" "$log" | grep -q "VIOLATION \[\|E2E FAIL" && gate_arb "$log"; then
+        echo "ok   $tag [$args]: PASS, a controller lost an arbitration (arb_lost=$(arb_lost_of "$log"))" | tee -a "$SUMMARY"
+      else echo "FAIL $tag [$args]: expected PASS with arb_lost >= 1, got arb_lost='$(arb_lost_of "$log")' (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+    PASSNOARB)
+      if grep -q "E2E PASS$" "$log" && ! grep -v "tb.mon_in" "$log" | grep -q "VIOLATION \[\|E2E FAIL" && ! gate_arb "$log" && [ -n "$(arb_lost_of "$log")" ]; then
+        echo "ok   $tag [$args]: PASS with arb_lost=$(arb_lost_of "$log"): the arbitration gate rejects this run (negative control)" | tee -a "$SUMMARY"
+      else echo "FAIL $tag [$args]: negative control expected a PASS with arb_lost=0 (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
     PASSV:*)
       rule=${expect#PASSV:}
       if grep -q "E2E PASS$" "$log" && ! grep -v "tb.mon_in" "$log" | grep -q "VIOLATION \[\|E2E FAIL" && grep -q "VIOLATION \[tb.mon_in\] $rule " "$log"; then

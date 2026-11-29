@@ -124,3 +124,31 @@ reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at b
   exercised by the host programs against the PF model.
 * `usr_flr_*` is driven by the pre-FLR of the mailbox register (`Event::FlrSet`); the PCIe-FLR (step 3) resets the function's contexts again and
   reports `cfg_flr_done`, but PG302 does not say the user logic is told of it.
+
+## Results (2026-11-28)
+* `tools/qdma/test.sh` (CPUS=1 JOBS=1, `PCIE4_TEST_PATH=fast` for the second run of the shell tests): engines 28, shell 9 on both core paths;
+  `tools/pcie4/test.sh` and `tools/xdma/test.sh` (composed and fast path, 28 tests) pass unchanged on the final tree. clippy `-D warnings` is clean on the
+  workspace and, separately, on `pcie4-carc`, `qdma-carc` and `xdma-carc` (the three generated-manifest crates are not workspace members).
+* Carcilator (`tools/qdma/run_all.sh`): `mm_st512` regs 7 / mm 10 / st 14 / st_aggr 20 checks, `mm_st512_byp` qdma_byp 4 checks, `mm_st512_sriov` regs, mm,
+  st and `qdma_sriov` 25 checks (PF1 enumeration, VF BARs, queues of PF1 and two VFs, mailbox both ways, VF1 FLR and re-use, INTR-OWN): every run
+  `PCIE4: PASS`, `CHK-TL: PASS, 0 violations`. INTR-OWN negative test: with the ownership check disabled (`let ok = true;`) `qdma_sriov` fails on
+  "the VF's INT_CIDX write to a PF0 ring was dropped"; restored.
+* Guest, AMD's unmodified QDMA PF driver (`dma_ip_drivers` a918c5196a09, "Xilinx QDMA PF Reference Driver v2025.2.0.0") under QEMU 11.0.0 TCG `-cpu max` with
+  `vfio-user-pci`, 24 s wall (`tools/qdma/run_guest.sh both`, 4096 B x 2): `GUEST: PASS (qdma: both, 4096 bytes x 2, every byte compared)`,
+  `PCIE4: PASS (vfio_user: 9204 checks)`, `CHK-TL: PASS, 0 violations in 165216 cycles`; also 32768 B x 3 with 31 MSI-X, 417 DMA reads, 282 writes. Driver log:
+  ```
+  qdma_pf:qdma_mod_init: Xilinx QDMA PF Reference Driver v2025.2.0.0.
+  qdma_pf:probe_one: Configuring '00:01:0' as master pf
+  qdma_pf:qdma_device_open: qdma-pf, 00:01.00, pdev 0x..., 0x10ee:0x903f.
+  IP Type: EQDMA5.0 Soft IP
+  qdma_pf:qdma_device_attributes_get: qdma00010-p0000:00:01.0: num_pfs:1, num_qs:511, flr_present:1, st_en:1, mm_en:1, mm_cmpt_en:0, mailbox_en:1, mm_channel_max:1, ...
+  qdma_pf:xdev_identify_bars: AXI Master Lite BAR 2.
+  qdma00010	0000:00:01.0	max QP: 16, 0~15
+  qdma00010-MM-0 H2C added.   qdma00010-MM-0 C2H added.   qdma00010-ST-1 H2C added.   qdma00010-ST-1 C2H added.
+  GUEST: qdma MM: 4096 bytes x 2 compared      GUEST: qdma ST: 4096 bytes x 2 compared
+   24: PCI-MSIX qdma00010-p0000:00:01.0-mbox    25: ...-user    26: ...-error    27: 8  ...-data
+  ```
+  The first run crashed the guest in the driver's interrupt handler (`rdtsc_gettime`: RDTSCP is `#UD` on the default qemu64 TCG CPU): not a model bug,
+  `-cpu max` fixes it. The probe audit (`docs/ref/qdma-pg302.md` section 9) found the registers that `qdma_get_function_number`, `eqdma_get_user_bar`,
+  `eqdma_get_device_attributes` and the completion parser read; "AXI Master Lite BAR 2" and `num_pfs:1 ... mailbox_en:1 flr_present:1` above are those fixes
+  seen by the driver.

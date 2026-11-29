@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! PIPE 7.1 USB-mode rule catalogue (`U3-PIPE-*`). "PIPE n" is the Intel PHY Interface for PCI Express, SATA, USB, DisplayPort and USB4 Architectures,
+//! Revision 7.1 (ref. 643108); "defined here" marks a choice the specification leaves open (`docs/ref/usb3/README.md` sections 5, 8).
+
+use periph::rule_enum;
+
+rule_enum! {
+    /// A PIPE USB-mode protocol rule.
+    pub enum PipeRule {
+        PowerMove => ("U3-PIPE-1", "PIPE 8.3.2 (legal transitions)", "PowerDown moves only P0->P1, P0->P2, P0->P3, P1->P0, P1->P2, P2->P0, P2->P3, P3->P0, P3->P2 (and only to the states P0..P3)"),
+        PowerWait => ("U3-PIPE-2", "PIPE 8.3.2, 8.7", "after a PowerDown change or a receiver detect request the MAC changes PowerDown again, requests another detect or drops TxDetectRx only after the PHY's PhyStatus"),
+        IdleOnMove => ("U3-PIPE-3", "PIPE 8.3.2, 8.9; defined here (P1 entry)", "TxElecIdle is asserted when PowerDown leaves P0 or P1, and before P1 -> P0 (the MAC asserts TxElecIdle before transitioning to P0); P2 is entered only when the receiver is idle too"),
+        NoDataLowPower => ("U3-PIPE-4", "PIPE Table 8-6", "in P2 and P3 TxElecIdle is asserted at all times (transmitting is not allowed)"),
+        DetectHandshake => ("U3-PIPE-5", "PIPE 8.7", "receiver detection (TxDetectRx with TxElecIdle) is requested only in P2 or P3 (P0 uses TxDetectRx with TxElecIdle for LFPS), is held until PhyStatus, and TxDetectRx is dropped before the next detect, power change or LFPS"),
+        ResetState => ("U3-PIPE-6", "PIPE 8.2 (reset values); defined here (checked pins)", "while Reset# is asserted the MAC drives PowerDown = P2, TxElecIdle = 1, TxDetectRx = 0 and RxTermination as it intends; operation starts after the PHY's PhyStatus"),
+        LfpsLatency => ("U3-PIPE-7", "PIPE 8.3.2 (Figure 8-11), 8.9, 8.12", "the PHY reflects LFPS on RxElecIdle within 120 ns (P0..P2; 10 us in P3), starts LFPS on the line within 100 ns of the MAC's request, and finishes a whole LFPS period"),
+        DetectResult => ("U3-PIPE-8", "PIPE 8.7, Table 6-8", "a receiver detect is answered by one PhyStatus pulse (held in P3 until TxDetectRx drops) with RxStatus 011b when a receiver termination is present and 000b when not"),
+    }
+}

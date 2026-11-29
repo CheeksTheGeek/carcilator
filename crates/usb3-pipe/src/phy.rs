@@ -1,0 +1,240 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The PIPE USB PHY model (Gen 1, 8-bit, one symbol per PCLK): 8b/10b, LFPS envelope, receiver detect, power states P0..P3, polarity inversion, symbol lock. The line side
+//! is [`LineItem`] per symbol time (idle / LFPS / 10-bit code group) plus the far end's receiver-termination state for receiver detect.
+//! Choices not fixed by PIPE are marked "defined here": symbol lock = first COM after electrical idle (symbols before it are dropped with RxValid low), no elastic
+//! buffer (both ends run one clock), PhyStatus is high during reset and drops `reset_cycles` after Reset# is released, fixed latencies in PCLK cycles below.
+
+use crate::pipe::*;
+use std::collections::VecDeque;
+use usb3::checker::LineItem;
+use usb3::code::*;
+
+/// Fixed latencies in PCLK cycles (1 cycle = 2 ns). All are well inside the PIPE limits (LFPS reflect 120 ns = 60 cycles, P1 -> P0 300 ns, LFPS transmit 100 ns).
+#[derive(Clone, Copy, Debug)]
+pub struct PhyTiming {
+    pub reset_cycles: u32,
+    pub power_change: u32,
+    pub p3_change: u32,
+    pub detect: u32,
+    /// Receive pipeline depth (reflection of LFPS on RxElecIdle and of data on RxData).
+    pub rx_latency: usize,
+    /// Transmit pipeline depth (LFPS or data on the line after the MAC's request).
+    pub tx_latency: usize,
+}
+
+impl Default for PhyTiming {
+    fn default() -> Self {
+        PhyTiming { reset_cycles: 8, power_change: 6, p3_change: 24, detect: 20, rx_latency: 6, tx_latency: 2 }
+    }
+}
+
+/// Defects the model can be told to have (for the checker's negative tests).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PhyFault {
+    #[default]
+    None,
+    /// RxElecIdle reflects LFPS only after 200 cycles.
+    LfpsRxLate,
+    /// The LFPS transmit path starts 100 cycles late.
+    LfpsTxLate,
+    /// Receiver detect reports "present" whatever the far end does.
+    DetectAlwaysPresent,
+    /// Receiver detect never raises PhyStatus.
+    DetectNoStatus,
+}
+
+pub struct Phy {
+    pub t: PhyTiming,
+    pub fault: PhyFault,
+    reset_cnt: u32,
+    pd: u8,
+    pending: Option<(u8, u32)>,
+    detect_left: Option<u32>,
+    detect_done: bool,
+    detect_code: u8,
+    // tx
+    txq: VecDeque<LineItem>,
+    rd_tx: Rd,
+    // rx
+    rxq: VecDeque<PhySigs>,
+    rd_rx: Rd,
+    rd_free: bool,
+    lock: bool,
+    lfps_rx_n: u32,
+    pub term_out: bool,
+}
+
+impl Phy {
+    pub fn new(t: PhyTiming) -> Phy {
+        let mut p = Phy {
+            t,
+            fault: PhyFault::None,
+            reset_cnt: 0,
+            pd: pd::P2,
+            pending: None,
+            detect_left: None,
+            detect_done: false,
+            detect_code: 0,
+            txq: VecDeque::new(),
+            rd_tx: Rd::Minus,
+            rxq: VecDeque::new(),
+            rd_rx: Rd::Minus,
+            rd_free: true,
+            lock: false,
+            lfps_rx_n: 0,
+            term_out: false,
+        };
+        p.reset_queues();
+        p
+    }
+
+    fn reset_queues(&mut self) {
+        self.txq = vec![LineItem::Idle; self.t.tx_latency].into();
+        self.rxq = vec![PhySigs { rx_elec_idle: true, ..Default::default() }; self.t.rx_latency].into();
+    }
+
+    pub fn power_state(&self) -> u8 {
+        self.pd
+    }
+
+    /// One PCLK: the MAC's signals and the line input (and the far end's termination) in, the PHY's signals and the line output out.
+    pub fn tick(&mut self, m: &MacSigs, line_in: LineItem, far_term: bool) -> (PhySigs, LineItem) {
+        let mut status = false;
+        let mut rx_status_now = rxs::OK;
+        if !m.reset_n {
+            self.reset_cnt = 0;
+            self.pd = m.power_down & 3;
+            self.pending = None;
+            self.detect_left = None;
+            self.detect_done = false;
+            self.lock = false;
+            self.rd_free = true;
+            self.reset_queues();
+            self.term_out = m.rx_termination;
+            let out = PhySigs { phy_status: true, rx_elec_idle: true, ..Default::default() };
+            return (out, LineItem::Idle);
+        }
+        if self.reset_cnt < self.t.reset_cycles {
+            self.reset_cnt += 1;
+            let out = PhySigs { phy_status: true, rx_elec_idle: true, ..Default::default() };
+            return (out, LineItem::Idle);
+        }
+        self.term_out = m.rx_termination;
+        // power state changes
+        let target = m.power_down & 3;
+        if let Some((tg, left)) = self.pending {
+            if tg != target {
+                self.pending = Some((target, self.t.power_change));
+            } else if left <= 1 {
+                self.pd = tg;
+                self.pending = None;
+                status = true;
+            } else {
+                self.pending = Some((tg, left - 1));
+            }
+        } else if target != self.pd {
+            let lat = if target == pd::P3 || self.pd == pd::P3 { self.t.p3_change } else { self.t.power_change };
+            self.pending = Some((target, lat));
+        }
+        // receiver detection (P2 / P3, TxElecIdle and TxDetectRx asserted)
+        let detect_req = m.tx_detect_rx && m.tx_elec_idle && (self.pd == pd::P2 || self.pd == pd::P3) && self.pending.is_none();
+        if detect_req {
+            if !self.detect_done && self.detect_left.is_none() {
+                self.detect_left = Some(self.t.detect);
+            }
+            if let Some(n) = self.detect_left {
+                if n <= 1 {
+                    self.detect_left = None;
+                    self.detect_done = true;
+                    let present = far_term || self.fault == PhyFault::DetectAlwaysPresent;
+                    self.detect_code = if present { rxs::DETECTED } else { rxs::OK };
+                    if self.fault != PhyFault::DetectNoStatus {
+                        status = true;
+                    }
+                    rx_status_now = self.detect_code;
+                } else {
+                    self.detect_left = Some(n - 1);
+                }
+            }
+            if self.detect_done && self.pd == pd::P3 && self.fault != PhyFault::DetectNoStatus {
+                // in P3 PhyStatus and the result stay until TxDetectRx is dropped (8.7)
+                status = true;
+                rx_status_now = self.detect_code;
+            }
+        } else if !m.tx_detect_rx {
+            self.detect_left = None;
+            self.detect_done = false;
+        }
+        // transmit
+        let tx_item = match self.pd {
+            pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx => {
+                let (g, rd) = encode(m.tx_data, m.tx_data_k, self.rd_tx).unwrap_or((0, self.rd_tx));
+                self.rd_tx = rd;
+                LineItem::Code(g)
+            }
+            pd::P0 if m.tx_elec_idle && m.tx_detect_rx => LineItem::Lfps,
+            pd::P1 if !m.tx_elec_idle => LineItem::Lfps,
+            _ => LineItem::Idle,
+        };
+        let tx_item = if tx_item == LineItem::Lfps && self.fault == PhyFault::LfpsTxLate { LineItem::Idle } else { tx_item };
+        if matches!(tx_item, LineItem::Idle | LineItem::Lfps) {
+            self.rd_tx = Rd::Minus;
+        }
+        self.txq.push_back(tx_item);
+        let line_out = self.txq.pop_front().unwrap_or(LineItem::Idle);
+        // receive
+        let mut r = PhySigs { rx_elec_idle: true, ..Default::default() };
+        if !m.rx_eidetect_disable {
+            match line_in {
+                LineItem::Idle => {
+                    self.lock = false;
+                    self.rd_free = true;
+                    self.lfps_rx_n = 0;
+                }
+                LineItem::Lfps => {
+                    self.lock = false;
+                    self.rd_free = true;
+                    self.lfps_rx_n += 1;
+                    r.rx_elec_idle = self.fault == PhyFault::LfpsRxLate && self.lfps_rx_n <= 200;
+                }
+                LineItem::Code(g) => {
+                    self.lfps_rx_n = 0;
+                    r.rx_elec_idle = false;
+                    let g = if m.rx_polarity { !g & 0x3ff } else { g };
+                    let (mut dec, mut rd) = decode(g, self.rd_rx);
+                    if self.rd_free && !matches!(dec, Dec::Ok { .. }) {
+                        let other = if self.rd_rx == Rd::Minus { Rd::Plus } else { Rd::Minus };
+                        let (d2, r2) = decode(g, other);
+                        if matches!(d2, Dec::Ok { .. }) {
+                            dec = d2;
+                            rd = r2;
+                        }
+                    }
+                    self.rd_free = false;
+                    self.rd_rx = rd;
+                    let (d, k, st) = match dec {
+                        Dec::Ok { d, k } => (d, k, rxs::OK),
+                        Dec::Disp { d, k } => (d, k, rxs::DISP_ERR),
+                        Dec::Invalid => (SUB, true, rxs::DECODE_ERR),
+                    };
+                    if !self.lock && k && d == COM {
+                        self.lock = true;
+                    }
+                    if self.lock {
+                        r.rx_valid = true;
+                        r.rx_data = d;
+                        r.rx_data_k = k;
+                        r.rx_status = st;
+                    }
+                }
+            }
+        }
+        self.rxq.push_back(r);
+        let mut out = self.rxq.pop_front().unwrap_or_default();
+        out.phy_status = status;
+        if status && rx_status_now != rxs::OK {
+            out.rx_status = rx_status_now;
+        }
+        (out, line_out)
+    }
+}

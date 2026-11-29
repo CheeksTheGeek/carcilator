@@ -38,6 +38,9 @@ CONFIGS=(
   "g2acto|-G TSEQ_SETS=64 -G QUIET=40000 -G ACT_TO=120000 -G NEG=1"
   "g2dpm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=1 -G DEV_PM_IDLE=20000 -G ECHO_DELAY=40000 -G DEV_WAKE=1 -G U3_WAKE=30000 -G NEG=1"
   "g2iso|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G NEG=1"
+  "x2neg1|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G LANES=2"
+  "x2neg2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=1 -G LANES=2"
+  "x2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G X2=1 -G LANES=2"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -153,6 +156,9 @@ RUNS=(
   "g2nb|PASS|+USB3_DNHOLD=3000 +USB3_SIZES=64|$NEED2,notifs"
   "g2nb|FAIL:U3-L4|+FAULT=36 +USB3_DNHOLD=3000 +USB3_SIZES=64"
   "g2rst|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,neg,gen2,hot_resets,warm_resets"
+  "x2neg1|PASS|+USB3_SIZES=64,300|$NEED1"
+  "x2neg2|PASS|+USB3_SIZES=64,300|$NEED1"
+  "x2|PASS|+USB3_SIZES=64,300|$NEED1,x2"
 )
 
 want=("$@")

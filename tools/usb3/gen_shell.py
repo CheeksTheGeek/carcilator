@@ -9,7 +9,7 @@ read by the Rust side with Init::param_int). Port names are exactly the ones the
 """
 import argparse
 
-PARAMS = {'ADDR': 5, 'SEED': 1, 'TSEQ_SETS': 65536, 'QUIET': 6000000, 'UX': 1, 'PM': 0, 'WARM': 0, 'ISO': 0, 'NEG': 0, 'HCAP2': 1, 'POLL_TO': 180000000, 'ACT_TO': 6000000}
+PARAMS = {'ADDR': 5, 'SEED': 1, 'TSEQ_SETS': 65536, 'QUIET': 6000000, 'UX': 1, 'PM': 0, 'WARM': 0, 'ISO': 0, 'NEG': 0, 'HCAP2': 1, 'HX2': 0, 'LANES': 1, 'POLL_TO': 180000000, 'ACT_TO': 6000000}
 
 # (direction, name, width): MAC to PHY are inputs of the foreign module, PHY to MAC outputs
 PORTS = [
@@ -18,6 +18,10 @@ PORTS = [
     ('input', 'rate', 4), ('input', 'tx_start_block', 1), ('input', 'tx_sync_header', 4), ('input', 'tx_data_valid', 1), ('input', 'tx_ones_zeros', 1),
     ('output', 'phy_status', 1), ('output', 'rx_valid', 1), ('output', 'rx_data', 8), ('output', 'rx_data_k', 1), ('output', 'rx_elec_idle', 1),
     ('output', 'rx_status', 3), ('output', 'rx_start_block', 1), ('output', 'rx_sync_header', 4), ('output', 'rx_data_valid', 1),
+    # lane 1 of a dual-lane PHY (Table 10-1 per-lane signals; Rate, Reset# and TxDataValid are shared and taken from lane 0)
+    ('input', 'power_down1', 4), ('input', 'tx_data1', 8), ('input', 'tx_data_k1', 1), ('input', 'tx_elec_idle1', 1), ('input', 'tx_detect_rx1', 1),
+    ('input', 'rx_termination1', 1), ('input', 'rx_polarity1', 1),
+    ('output', 'phy_status1', 1), ('output', 'rx_valid1', 1), ('output', 'rx_data1', 8), ('output', 'rx_data_k1', 1), ('output', 'rx_elec_idle1', 1), ('output', 'rx_status1', 3),
     # model only: the PHY's effective signalling rate (the testbench's PCLK generator follows it: 825 ps at 10 GT/s, 2000 ps at 5 GT/s)
     ('output', 'phy_g2', 1),
 ]

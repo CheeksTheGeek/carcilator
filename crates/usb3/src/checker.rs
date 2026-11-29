@@ -439,7 +439,14 @@ impl Checker {
 
     /// tDHPResponse in ticks: 2540 ns at Gen 1x1 (Table 7-7), 1610 ns at Gen 2x1; the checker allows the latter plus the same 0.4 us settling margin.
     fn t_dhp(&self) -> u64 {
-        if self.cfg.gen2 { self.k(1270) * 1610 / 2540 } else { 1270 }
+        if self.cfg.gen2 {
+            self.k(1270) * 1610 / 2540
+        } else if self.cfg.x2 {
+            // Gen 1x2: tDHPResponse 2270 ns (USB3 7.5.6.1), counted in the checker's 1000 ps ticks
+            2270
+        } else {
+            1270
+        }
     }
 
     fn smask(&self) -> u8 {

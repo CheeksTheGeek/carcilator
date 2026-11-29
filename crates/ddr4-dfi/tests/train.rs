@@ -40,7 +40,7 @@ fn train(p: &DramParams, board: Board) -> Run {
     let mut step = 0u8;
     let mut cnt = 0u32;
     let mut log = Vec::new();
-    let cycles = start + 4000;
+    let cycles = start + 14000;
     pb.run_with(cycles, &mut |n, rsp: &PhyCycle| {
         let mut c: CtlCycle = player.cycle(rsp);
         if n >= start {
@@ -48,7 +48,7 @@ fn train(p: &DramParams, board: Board) -> Run {
             c.wrlvl_en = w;
             c.rdlvl_gate_en = g;
             c.rdlvl_en = r;
-            let done = (w && rsp.wrlvl_resp == mask) || ((g || r) && rsp.rdlvl_resp == mask);
+            let done = cnt >= 1 && ((w && rsp.wrlvl_resp == mask) || ((g || r) && rsp.rdlvl_resp == mask));
             cnt += 1;
             if done && step < 3 {
                 log.push(format!("step {step} done after {cnt} cycles"));
@@ -101,7 +101,8 @@ fn trains_a_flyby_board() {
     for l in 0..8usize {
         let a = 156 + 6 * l as i64 + 215 + 12 * l as i64;
         let (lo, hi) = r.rd_window[l].expect("window");
-        let r_c = r.rd_r[l] as i64;
+        // (the per bit stages move every lane's capture one quarter clock later: the delay lines move the bits back)
+        let r_c = r.rd_r[l] as i64 - 1;
         let centre_err = ((1 + r_c) * q - (a + q)).abs();
         assert!(centre_err <= q, "lane {l}: capture {r_c} (window {lo}..{hi}) vs data at {a} ps: sample {} ps, ideal {}", (1 + r_c) * q, a + q);
     }

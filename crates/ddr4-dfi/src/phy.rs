@@ -54,10 +54,46 @@ pub struct PinDrive {
     /// DQS level and output enable per byte lane.
     pub dqs: [bool; LANES],
     pub dqs_oe: [bool; LANES],
+    /// The write waveform of DQ / DM_n one event (a quarter clock) earlier than `dq` / `dq_oe` / `dm_n`: with `bit_wr` the board applies
+    /// `wr_dly_ps` per bit to this waveform instead of using the classic one (the same position at the default taps).
+    pub dq_e: Bus,
+    pub dq_oe_e: [bool; LANES],
+    pub dm_n_e: [bool; LANES],
+    /// Per bit write delay in ps (DQ0..7, DM_n) of the rank being written; meaningful with `bit_wr`.
+    pub wr_dly_ps: [[u16; WBITS]; LANES],
+    /// Some write tap of the active rank is not the default: the per-bit path is in use.
+    pub bit_wr: bool,
+    /// Per bit read data delay in ps of the rank being read (the capture sees the data this much later).
+    pub rd_dly_ps: [[u16; 8]; LANES],
 }
 
 /// Nominal write delay of a lane in quarter clocks (the ideal waveform is one clock early).
 pub const WR_NOMINAL: u8 = 4;
+/// Taps of a per-bit delay line (0..NTAP-1). One tap is [`tap_ps`] picoseconds; the nominal write tap [`WR_TAP_MID`] puts DQ in the middle
+/// of the data eye, a read data delay of 0 taps leaves the data where the capture event finds it.
+pub const NTAP: usize = 48;
+/// The write tap that leaves a DQ bit where the classic (untrained) waveform has it: centred on its DQS edge.
+pub const WR_TAP_MID: u8 = 24;
+/// Bits of a lane that have a write delay line: DQ0..DQ7 and DM_n.
+pub const WBITS: usize = 9;
+
+/// Picoseconds of one tap at clock period `tck_ps`: a quarter clock is `WR_TAP_MID` taps (rounded down).
+pub fn tap_ps(tck_ps: u32) -> u32 {
+    (tck_ps / 4) / WR_TAP_MID as u32
+}
+
+/// Per-bit tap tables of one rank: write (DQ0..7, DM_n) and read (DQ0..7) delay of every byte lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taps {
+    pub wr: [[u8; WBITS]; LANES],
+    pub rd: [[u8; 8]; LANES],
+}
+
+impl Default for Taps {
+    fn default() -> Taps {
+        Taps { wr: [[WR_TAP_MID; WBITS]; LANES], rd: [[0; 8]; LANES] }
+    }
+}
 /// Ring of waveform samples: events kept (a multiple of 4, at least the write delay range + 1).
 const RING: usize = 16;
 
@@ -65,6 +101,8 @@ const RING: usize = 16;
 struct Slot {
     cmd: Option<Cmd>,
     wr: Option<(Data, u32)>,
+    wr_rank: u8,
+    rd_rank: u8,
     rd: bool,
     /// Capture this clock's beats without returning them (training reads).
     cap: bool,
@@ -112,6 +150,11 @@ pub struct DfiPhy {
     train: Option<Trainer>,
     /// The leveling enables of the previous DFI cycle (training starts on a rising edge).
     lvl_prev: (bool, bool, bool),
+    /// Per rank per bit delay taps, the rank of the burst on the data pins now, the clock period (for the tap size).
+    taps: Vec<Taps>,
+    wr_rank_now: usize,
+    rd_rank_now: usize,
+    tck_ps: u32,
     pub stats: PhyStats,
 }
 
@@ -140,6 +183,12 @@ impl DfiPhy {
                 dm_n: [true; LANES],
                 dqs: [false; LANES],
                 dqs_oe: [false; LANES],
+                dq_e: Bus::default(),
+                dq_oe_e: [false; LANES],
+                dm_n_e: [true; LANES],
+                wr_dly_ps: [[0; WBITS]; LANES],
+                bit_wr: false,
+                rd_dly_ps: [[0; 8]; LANES],
             },
             cur: Wave::default(),
             ring: [Wave::default(); RING],
@@ -149,14 +198,33 @@ impl DfiPhy {
             pending_rsp: HashMap::new(),
             train: None,
             lvl_prev: (false, false, false),
+            taps: vec![Taps::default(); cfg.ranks],
+            wr_rank_now: 0,
+            rd_rank_now: 0,
+            tck_ps: 0,
             stats: PhyStats::default(),
         }
+    }
+
+    /// The clock period (ps): the size of a delay tap and the quarter clock of the nominal write delay follow from it.
+    pub fn set_tck_ps(&mut self, tck_ps: u32) {
+        self.tck_ps = tck_ps;
+    }
+
+    /// Per bit delay taps of a rank.
+    pub fn taps(&self, rank: usize) -> &Taps {
+        &self.taps[rank]
+    }
+
+    pub fn taps_mut(&mut self, rank: usize) -> &mut Taps {
+        &mut self.taps[rank]
     }
 
     /// A PHY that trains: the leveling enables of the DFI start the calibration engine of [`crate::train`], which drives the pins
     /// itself (mode registers, DQS pulses, MPR reads) and answers `dfi_wrlvl_resp` / `dfi_rdlvl_resp` from what the device returned.
     pub fn with_training(cfg: DfiCfg, tcfg: TrainCfg) -> DfiPhy {
         let mut p = DfiPhy::new(cfg);
+        p.tck_ps = tcfg.tck_ps;
         p.train = Some(Trainer::new(tcfg, cfg));
         p
     }
@@ -244,10 +312,14 @@ impl DfiPhy {
             if ph.wrdata_en {
                 // the ideal waveform is generated one clock early (every lane is delayed by WR_NOMINAL quarters = one clock)
                 let dclk = g + t.wr_path as u64 + t.tphy_wrdata as u64 - 1;
+                let rk = (ph.wrdata_cs.trailing_zeros().min(3)) as u8;
                 self.slot(dclk).wr = Some((ph.wrdata, ph.wrdata_mask));
+                self.slot(dclk).wr_rank = rk;
                 self.stats.write_clocks += 1;
             }
             if ph.rddata_en {
+                let rk = (ph.rddata_cs.trailing_zeros().min(3)) as u8;
+                self.slot(g + t.tctrl_delay as u64).rd_rank = rk;
                 self.slot(g + t.tctrl_delay as u64).rd = true;
                 self.stats.read_clocks += 1;
             }
@@ -263,10 +335,7 @@ impl DfiPhy {
                 tr.start_read_gate(start);
             }
             if lv.2 && !self.lvl_prev.2 {
-                let (w, rr) = (self.wr_n, self.rd_r);
-                let (nw, nr) = tr.start_read_centre(w, rr);
-                self.wr_n = nw;
-                self.rd_r = nr;
+                self.rd_r = tr.start_read_centre(start, self.rd_r);
             }
         }
         self.lvl_prev = lv;
@@ -288,6 +357,16 @@ impl DfiPhy {
                 self.cur.dqs_oe = oe;
                 self.cur.dq_oe = oe;
                 self.cur.dqs = d;
+                if d {
+                    self.wr_rank_now = (self.slots.get(&(m as u64)).map_or(0, |s| s.wr_rank) as usize).min(self.taps.len() - 1);
+                } else if oe {
+                    self.wr_rank_now = (self.slots.get(&((m + 1) as u64)).map_or(0, |s| s.wr_rank) as usize).min(self.taps.len() - 1);
+                }
+                if let Some(s) = self.slots.get(&(m.max(0) as u64))
+                    && (s.rd || s.cap)
+                {
+                    self.rd_rank_now = (s.rd_rank as usize).min(self.taps.len() - 1);
+                }
                 if !oe {
                     self.cur.dm_n = [true; LANES];
                 }
@@ -341,7 +420,15 @@ impl DfiPhy {
             self.drive.dq.dq[l] = w.dq[l];
             self.drive.dq.dq_x[l] = w.dq_x[l];
             self.drive.dm_n[l] = w.dm_n[l];
+            // the same waveform one event earlier (a quarter clock): the per-bit delay lines add to it
+            let eb = back.saturating_sub(1);
+            let we = &self.ring[((self.ev + RING as u64 - eb) % RING as u64) as usize];
+            self.drive.dq_oe_e[l] = we.dq_oe;
+            self.drive.dq_e.dq[l] = we.dq[l];
+            self.drive.dq_e.dq_x[l] = we.dq_x[l];
+            self.drive.dm_n_e[l] = we.dm_n[l];
         }
+        self.drive_taps();
         // captures that were moved to this event
         let ev = self.ev;
         if self.caps.iter().any(|c| c.0 == ev) {
@@ -357,6 +444,23 @@ impl DfiPhy {
         }
         self.ev += 1;
         self.drive
+    }
+
+    /// The per-bit delays of the ranks on the data pins now.
+    fn drive_taps(&mut self) {
+        let q = (self.tck_ps / 4) as i64;
+        let tp = tap_ps(self.tck_ps) as i64;
+        let wt = self.taps[self.wr_rank_now].wr;
+        self.drive.bit_wr = self.tck_ps != 0 && wt.iter().any(|l| l.iter().any(|t| *t != WR_TAP_MID));
+        for l in 0..LANES {
+            for b in 0..WBITS {
+                let d = q + (wt[l][b] as i64 - WR_TAP_MID as i64) * tp;
+                self.drive.wr_dly_ps[l][b] = d.clamp(0, u16::MAX as i64) as u16;
+            }
+            for b in 0..8 {
+                self.drive.rd_dly_ps[l][b] = (self.taps[self.rd_rank_now].rd[l][b] as i64 * tp) as u16;
+            }
+        }
     }
 
     fn set_dq(&mut self, d: &Data, mask: u32, beat: usize) {
@@ -418,6 +522,19 @@ impl DfiPhy {
                     }
                 }
                 Act::Capture(clk) => self.slot(clk).cap = true,
+                Act::CaptureRank(clk, rank) => {
+                    let s = self.slot(clk);
+                    s.cap = true;
+                    s.rd_rank = rank;
+                }
+                Act::WrData { clk, data, mask, rank } => {
+                    let s = self.slot(clk);
+                    s.wr = Some((data, mask));
+                    s.wr_rank = rank;
+                }
+                Act::WrTaps(rank, t) => self.taps[rank as usize].wr = t,
+                Act::RdTaps(rank, t) => self.taps[rank as usize].rd = t,
+                Act::LaneRd(r) => self.rd_r = r,
                 Act::Sample(tag) => {
                     if let Some(t) = self.train.as_mut() {
                         t.record_sample(tag, *bus);

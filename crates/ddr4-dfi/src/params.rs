@@ -176,6 +176,16 @@ impl DramParams {
             mr1: self.mr_rank(1, 0, ranks),
             mr2: self.mr_rank(2, 0, ranks),
             mr3: self.mr_rank(3, 0, ranks),
+            mr6: self.mr_rank(6, 0, ranks),
+            trcd: self.trcd,
+            trp: self.trp,
+            tras: self.tras,
+            twr: self.wr,
+            trtp: self.rtp,
+            twtr_l: self.twtr_l,
+            tccd_l: self.tccd_l,
+            trfc: self.trfc,
+            bit_stages: true,
         }
     }
 

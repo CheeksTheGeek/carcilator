@@ -1152,7 +1152,7 @@ impl Device {
     pub fn set_eye(&mut self, eye: EyeCfg) -> Result<(), String> {
         let tck = self.eye_grade_tck();
         let fs = |micro: i64| micro as i128 * tck as i128 / 1000;
-        let (_, d2d) = self.tm.frac("tDQS2DQ");
+        let (d2d_min, d2d) = self.tm.frac("tDQS2DQ");
         let (_, dq2dq) = self.tm.frac("tDQ2DQ");
         let (_, dqsq) = self.tm.frac("tDQSQ");
         let (qh, _) = self.tm.frac("tQH");
@@ -1162,9 +1162,14 @@ impl Device {
                 continue;
             }
             if let Some(m) = d2d
-                && (*o as i128 * 1000).abs() > fs(m)
+                && *o as i128 * 1000 > fs(m)
             {
-                return Err(format!("tDQS2DQ of bit {b}: {o} ps beyond +-{} fs (JESD79-4C Table 171)", fs(m)));
+                return Err(format!("tDQS2DQ of bit {b}: {o} ps beyond +{} fs (JESD79-4C Table 171)", fs(m)));
+            }
+            if let Some(m) = d2d_min
+                && (*o as i128 * 1000) < fs(m)
+            {
+                return Err(format!("tDQS2DQ of bit {b}: {o} ps beyond {} fs (JESD79-4C Table 171)", fs(m)));
             }
         }
         if let Some(m) = dq2dq {

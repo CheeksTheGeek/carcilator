@@ -21,7 +21,7 @@ Source: JEDEC JESD79-4C (licensed; neither the PDF nor its full text is in this 
 | pinout.md | §2 pins, addressing, DDP summary |
 | function_matrix.md | §13.8 Tables 176/177 |
 
-Electrical/analog chapters (6, 7, 8, 9, 11, 12, 13.1, 13.6, 13.7, IDD) are summarised only in features.md; the digital model does not simulate them.
+Electrical/analog chapters (6, 7, 8, 9, 11, 12, 13.1, 13.7, IDD) are summarised only in features.md; the digital model does not simulate them. 13.6 (the DQ Rx mask, Table 171) is modelled as timing (`crates/ddr4/src/eye.rs`, docs/design/ddr4.md DD9): its voltage axis is mapped into the time window by a documented definition, nothing is simulated electrically.
 
 ## Resolved note
 Write-DBI: the DRAM inverts a received byte when DBI_n is sampled low (§4.11 p.56); the zero-count threshold (>4 zeros => invert, DBI_n low) is stated for reads only, so the host side of writes is not specified there. features.md part-1 UNRESOLVED item 2 is therefore a spec silence, not an extraction gap.

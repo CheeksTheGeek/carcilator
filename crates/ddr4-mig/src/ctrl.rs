@@ -791,7 +791,8 @@ impl Controller {
             c.wrlvl_strobe = en_w && cnt >= 2;
             c.rdlvl_gate_en = en_g;
             c.rdlvl_en = en_r;
-            let done = (en_w && rsp.wrlvl_resp == mask) || ((en_g || en_r) && rsp.rdlvl_resp == mask);
+            // (the response of the cycle in which an enable rises still belongs to the previous enable: a PHY answers an enable from the next cycle on)
+            let done = cnt >= 1 && ((en_w && rsp.wrlvl_resp == mask) || ((en_g || en_r) && rsp.rdlvl_resp == mask));
             self.phase = if done {
                 if step == 2 { Phase::Run } else { Phase::Train(step + 1, 0) }
             } else {

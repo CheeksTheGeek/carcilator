@@ -149,7 +149,9 @@ module ddr4_ref_ctrl #(
   int   ref_cnt [0:NRANK-1];
   logic ref_due [0:NRANK-1];
   logic ref_due_any = 0;
-  int   ev_rk = 0;                        // rank of the refresh / precharge-all in progress
+  // JESD79-4C 4.27: one extra REF after SRX before the next SRE, per rank (the staggered post-SRX refresh can leave a rank without one)
+  logic ref_since_srx [0:NRANK-1];
+  int   ev_rk = 0;                      // rank of the refresh / precharge-all in progress
   logic [63:0] odt_at [0:NRANK-1];        // ODT pin level wanted at controller cycle (index mod 64)
   logic [NRANK-1:0] odt_prev = '0;        // ODT pins of the previous cycle
   initial begin
@@ -157,6 +159,7 @@ module ddr4_ref_ctrl #(
     for (int i = 0; i < 4 * NRANK; i++) begin last_act_bg[i] = NEVER; last_cas_bg[i] = NEVER; last_wr_bg[i] = NEVER; faw[i] = NEVER; end
     for (int i = 0; i < NRANK; i++) begin
       last_rd_rk[i] = NEVER; last_wr_rk[i] = NEVER; faw_i[i] = 0; ref_end[i] = 0; ref_cnt[i] = 0; ref_due[i] = 0; odt_at[i] = 0;
+      ref_since_srx[i] = 1;
     end
   end
 
@@ -505,6 +508,9 @@ module ddr4_ref_ctrl #(
         end
 
         // ---- events (power-down, self-refresh) and refresh
+        // a self-refresh entry is due: first give every rank that has had no REF since the last SRX its extra REF (4.27)
+        if (ev == E_NONE && q_n == 0 && SR_EVERY != 0 && gen_n == ev_sr_at && gen_n < ntxn + 1)
+          for (int i = 0; i < NRANK; i++) if (!ref_since_srx[i]) begin ref_due[i] = 1; ref_due_any = 1; end
         if (ev == E_NONE && !ref_due_any && q_n == 0 && ((PD_EVERY != 0 && gen_n == ev_pd_at && gen_n < ntxn + 1) ||
                                                         (SR_EVERY != 0 && gen_n == ev_sr_at && gen_n < ntxn + 1))) begin
           ev = E_DRAIN;
@@ -539,6 +545,7 @@ module ddr4_ref_ctrl #(
                 for (int i = 0; i < NB; i++) if (bk_act_ok[ev_rk * NB + i] < ref_end[ev_rk]) bk_act_ok[ev_rk * NB + i] = ref_end[ev_rk];
                 ref_cnt[ev_rk] = ref_cnt[ev_rk] - P_TREFI;
                 ref_due[ev_rk] = 0;
+                ref_since_srx[ev_rk] = 1;
                 n_refs = n_refs + 1;
                 ev = E_NONE;
                 issued = 1;
@@ -590,7 +597,7 @@ module ddr4_ref_ctrl #(
           E_SRX: begin
             if (cyc >= hold_until) begin
               ev = E_NONE;
-              for (int i = 0; i < NRANK; i++) begin ref_cnt[i] = -(i * P_TREFI / NRANK); ref_due[i] = 0; end
+              for (int i = 0; i < NRANK; i++) begin ref_cnt[i] = -(i * P_TREFI / NRANK); ref_due[i] = 0; ref_since_srx[i] = 0; end
               for (int i = 0; i < NK; i++) if (bk_act_ok[i] < cyc) bk_act_ok[i] = cyc;
               ev_sr_at = ev_sr_at + SR_EVERY;
               if (ev_pd_at == ev_sr_at) ev_sr_at = ev_sr_at + 1;

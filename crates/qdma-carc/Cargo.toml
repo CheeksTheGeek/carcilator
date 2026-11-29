@@ -1,8 +1,0 @@
-# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-[package]
-name = "qdma-carc"
-description = "qdma (PG302)-shaped queue DMA engines: contexts, function map, MM and ST queues, completions, interrupt aggregation, mailbox, descriptor bypass"
-license = "LicenseRef-Proprietary"
-publish = false
-edition.workspace = true
-version.workspace = true

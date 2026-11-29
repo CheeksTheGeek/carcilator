@@ -56,7 +56,7 @@ module tb_qdma_user;
     end
     if (cm_valid && cm_ready) begin
       id_log[cmpts] <= cm_id;
-      expect_eq({480'd0, cm_data[47:16]}, {496'd0, len_log[cmpts][15:0]} , "cmpt length");
+      expect_eq({496'd0, cm_data[19:4]}, {496'd0, len_log[cmpts][15:0]} , "cmpt length");
       cmpts <= cmpts + 1;
     end
   end

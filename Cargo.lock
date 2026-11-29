@@ -60,10 +60,6 @@ name = "periph"
 version = "0.1.0"
 
 [[package]]
-name = "qdma-carc"
-version = "0.1.0"
-
-[[package]]
 name = "usb"
 version = "0.1.0"
 dependencies = [

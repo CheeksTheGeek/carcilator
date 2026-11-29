@@ -67,6 +67,10 @@ pub struct Inputs {
     pub msix_data: u32,
     /// `cfg_flr_done` (bit 0: PF0).
     pub flr_done: u8,
+    /// Multi-function core: the function a `msix_int` request belongs to (`cfg_interrupt_msix_function`), and `cfg_flr_done` / VF
+    /// FLR done as one bit per function number.
+    pub msix_func: u8,
+    pub flr_done_mask: u64,
     /// `cfg_dsn`.
     pub dsn: u64,
     /// Unknown (X/Z) bits seen on the inputs, for the CHK-TL checker (the glue fills these).
@@ -110,6 +114,13 @@ pub struct Outputs {
     pub msix_mask: bool,
     /// `cfg_flr_in_process` bit 0.
     pub flr_in_process: bool,
+    /// Multi-function core (empty otherwise): per function number the command bits as `function_status`, the MSI-X enable and
+    /// function mask, whether the function exists (PFs, enabled VFs); and the functions in FLR as a bit mask (bit 0 = PF0).
+    pub fn_status: Vec<u16>,
+    pub fn_msix_enable: Vec<bool>,
+    pub fn_msix_mask: Vec<bool>,
+    pub fn_present: Vec<bool>,
+    pub flr_fn: u64,
     /// Lines to print (host program output, core diagnostics).
     pub log: Vec<String>,
     /// The host program ended: `Some(pass)`.
@@ -141,7 +152,7 @@ pub const END_DRAIN: u64 = 512;
 #[derive(Clone, Copy, Debug)]
 enum Irq {
     Msi(u32),
-    Msix { addr: u64, data: u32 },
+    Msix { addr: u64, data: u32, func: u8 },
     Intx { assert: bool, pin: u8 },
 }
 
@@ -249,6 +260,10 @@ pub struct Core {
     flr_restoring: Option<u64>,
     /// `user_clk` cycles the current FLR has been in process (the guard of [`CoreCfg::flr_timeout`]).
     flr_cycles: u64,
+    /// Multi-function core: the functions (other than 0) in FLR, one bit per function number.
+    multi: Option<Rc<RefCell<crate::multifn::MultiFn>>>,
+    fn_flr: u64,
+    flr_pf0_seen: bool,
     /// Command register Interrupt Disable seen last tick, and how many times it toggled while the application held a line high
     /// (each toggle changes the level the engine acts on: a Deassert / Assert_INTx the application did not ask for).
     intx_dis_prev: bool,
@@ -335,6 +350,11 @@ impl Core {
         }
         let ep = Rc::new(RefCell::new(EpMail::default()));
         let hm = Rc::new(RefCell::new(HostMail::default()));
+        let multi = cfg.multi.as_ref().map(|_| Rc::new(RefCell::new(crate::multifn::MultiFn::new(&cfg))));
+        if multi.is_some() {
+            ep.borrow_mut().snap_words = cfgspace::SNAPSHOT_WORDS_MULTI;
+            hm.borrow_mut().multi = multi.clone();
+        }
         let vfio = if host == "vfio_user" {
             let path = crate::host::vfio_sock().ok_or("the vfio_user program needs +PCIE4_VFIO_SOCK=<socket path>")?;
             let b = Rc::new(RefCell::new(crate::vfio::Bridge::new(&path, &cfg)?));
@@ -428,6 +448,9 @@ impl Core {
             flr_active: false,
             flr_restoring: None,
             flr_cycles: 0,
+            multi,
+            fn_flr: 0,
+            flr_pf0_seen: false,
             intx_dis_prev: false,
             intx_gated: 0,
             dsn_prev: None,
@@ -847,6 +870,9 @@ impl Core {
             return o;
         }
         self.check_edge(i);
+        if let Some(m) = &self.multi {
+            m.borrow_mut().sync_pf0(&self.ep.borrow().cfg);
+        }
         let mut fatal: Option<String> = None;
         if let Some(e) = self.pump_vfio() {
             fatal.get_or_insert(e);
@@ -959,7 +985,7 @@ impl Core {
             }
         }
         if i.msix_int && !self.msix_prev {
-            self.irq_q.push_back(Irq::Msix { addr: i.msix_addr, data: i.msix_data });
+            self.irq_q.push_back(Irq::Msix { addr: i.msix_addr, data: i.msix_data, func: i.msix_func });
         }
         self.msix_prev = i.msix_int;
         let intx_dis = self.cfg_word(cfgspace::COMMAND) & cfgspace::CMD_INTX_DISABLE != 0;
@@ -1033,7 +1059,7 @@ impl Core {
         if !self.irq_inflight && !o.msi_sent && !o.intx_sent && let Some(q) = self.irq_q.pop_front() {
             let t = match q {
                 Irq::Msi(v) => self.msi_tlp(v),
-                Irq::Msix { addr, data } => self.msix_tlp(addr, data),
+                Irq::Msix { addr, data, func } => self.msix_tlp(addr, data, func),
                 Irq::Intx { assert, pin } => Some(self.intx_tlp(assert, pin)),
             };
             match t {
@@ -1071,6 +1097,24 @@ impl Core {
                 _ => {}
             }
         }
+        // multi-function core: the functions other than 0 run the same sequence (Device Control FLR written -> cfg_flr_in_process
+        // bit -> the application pulses its done bit -> the function's registers return to their reset values); an FLR of PF0
+        // takes its VFs along
+        if let Some(m) = self.multi.clone() {
+            while let Some(f) = m.borrow_mut().take_flr() {
+                self.fn_flr |= 1 << f;
+                self.irq_q.clear();
+            }
+            let done = i.flr_done_mask & self.fn_flr & !1;
+            for f in (1..64).filter(|f| done >> f & 1 != 0) {
+                m.borrow_mut().reset_function(f);
+                self.fn_flr &= !(1 << f);
+            }
+            if !self.flr_active && self.flr_pf0_seen {
+                m.borrow_mut().reset_vfs(0);
+            }
+            self.flr_pf0_seen = self.flr_active;
+        }
         // FLR guard: the application must pulse cfg_flr_done; a function that never does would hold the reset (and the host
         // waiting on it) forever, so the run stops with the reason after `flr_timeout` cycles (0 = unbounded)
         if self.flr_active {
@@ -1086,6 +1130,7 @@ impl Core {
             self.flr_cycles = 0;
         }
         o.flr_in_process = self.flr_active;
+        o.flr_fn = self.fn_flr | u64::from(self.flr_active);
         if !self.ext_tags_added && devctl >> 8 & 1 != 0 {
             self.ext_tags_added = true;
             self.free_tags.extend(32..=255u8);
@@ -1180,6 +1225,16 @@ impl Core {
             let mc = self.cfg_word(cfgspace::MSIX_CAP) >> 16;
             o.msix_enable = mc >> 15 & 1 != 0;
             o.msix_mask = mc >> 14 & 1 != 0;
+        }
+        if let Some(m) = &self.multi {
+            let m = m.borrow();
+            for f in 0..m.functions() {
+                let st = m.state(f);
+                o.fn_status.push(u16::from(st.io_en) | u16::from(st.mem_en) << 1 | u16::from(st.bme) << 2 | u16::from(st.intx_dis) << 3);
+                o.fn_msix_enable.push(st.msix_enable);
+                o.fn_msix_mask.push(st.msix_mask);
+                o.fn_present.push(m.exists(f));
+            }
         }
         let host_done = {
             let mut h = self.host.borrow_mut();
@@ -1297,11 +1352,14 @@ impl Core {
                 let hit = match rt {
                     Some(r) if r.has_address() => {
                         let cfg = self.ep.borrow().cfg.clone();
-                        bar_decode(&self.cfg, &cfg, f.address, io)
+                        match bar_decode(&self.cfg, &cfg, f.address, io) {
+                            Some((b, a)) => Some((0u8, b, a)),
+                            None => self.multi.as_ref().and_then(|m| m.borrow().decode(f.address, io)),
+                        }
                     }
                     _ => None,
                 };
-                let Some((bar, aperture)) = hit else {
+                let Some((func, bar, aperture)) = hit else {
                     self.log.push(format!(
                         "pcie4: request {:08x?} hits no enabled BAR: {}",
                         t.hdr,
@@ -1318,7 +1376,7 @@ impl Core {
                     }
                     return Ok(());
                 };
-                let desc = cq_descriptor_from_tlp(&t.hdr, bar, aperture, 0).map_err(|e| format!("pcie4: CQ descriptor: {e}"))?;
+                let desc = cq_descriptor_from_tlp(&t.hdr, bar, aperture, func).map_err(|e| format!("pcie4: CQ descriptor: {e}"))?;
                 let item = CqItem {
                     desc,
                     payload: wire(&t.payload),
@@ -1540,11 +1598,17 @@ impl Core {
 
     /// The MSI-X memory write the application asked for (`cfg_interrupt_msix_*`: the table is in its memory); `None` if MSI-X
     /// is disabled (`cfg_interrupt_msi_fail`).
-    fn msix_tlp(&self, addr: u64, data: u32) -> Option<TxReq> {
-        if !self.cfg.msix_enabled || self.cfg_word(cfgspace::MSIX_CAP) >> 31 == 0 {
+    fn msix_tlp(&self, addr: u64, data: u32, func: u8) -> Option<TxReq> {
+        // function 0 (and a single-function core): the engine's capability; other functions: their own (multifn.rs), with their
+        // ARI routing ID as the requester
+        let (enabled, rid) = match (&self.multi, func) {
+            (Some(m), f) if f != 0 => (m.borrow().state(usize::from(f)).msix_enable, (self.cpl_id() & 0xff00) | u16::from(f)),
+            _ => (self.cfg_word(cfgspace::MSIX_CAP) >> 31 != 0, self.cpl_id()),
+        };
+        if !self.cfg.msix_enabled || !enabled {
             return None;
         }
-        let dw1 = u32::from(self.cpl_id()) << 16 | 0xf;
+        let dw1 = u32::from(rid) << 16 | 0xf;
         let (hi, lo) = ((addr >> 32) as u32, addr as u32 & !3);
         let hdr = if hi != 0 { vec![0x6000_0001, dw1, hi, lo] } else { vec![0x4000_0001, dw1, lo] };
         Some(TxReq { hdr, payload: vec![data.swap_bytes()], kind: TxKind::Msi })

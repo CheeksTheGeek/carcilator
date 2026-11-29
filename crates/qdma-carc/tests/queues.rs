@@ -276,7 +276,7 @@ fn c2h_stream_packets_use_buffers_and_complete_with_color() {
     assert_eq!(c.r.h.get(0x70_3000, 100), &p2[..]);
     // CMPT ring: 8 B entries, color bit 0 = 1 on the first pass, length in bytes 2..6
     let e0 = c.r.h.u64_at(c.cmpt);
-    assert_eq!(e0 & 1, 1, "color");
+    assert_eq!(e0 >> 1 & 1, 1, "color (bit 1, the position the Linux driver parses)");
     assert_eq!(e0 >> 16 & 0xffff_ffff, 1300);
     assert_eq!(c.r.h.u64_at(c.cmpt + 8) >> 16 & 0xffff_ffff, 100);
     let cm = c.r.d.cmpt[4];
@@ -727,6 +727,85 @@ fn contexts_read_back_and_flr_resets_the_function() {
     assert_eq!(ctx_read(&mut r.p(), sel::SW_H2C, 3).get(sw::QEN), 0);
     assert_eq!(r.p().rd(0x120), 511, "queue capability: 512 queues - 1");
     assert_eq!(r.p().rd(0x100) >> 8, 0x1fd700);
+}
+
+#[test]
+fn pre_flr_through_the_mailbox_register_waits_for_the_user_logic() {
+    let mut r = Rig::new(1);
+    let vf = r.d.cfg.vf_func(0, 0);
+    mm_queue(3, false, 0x10000).enable(&mut r.p());
+    assert_eq!(r.d.sw[0][3].get(sw::QEN), 1);
+    r.d.mmio_write(0, 0x2_2500, 1);
+    assert_eq!(r.d.sw[0][3].get(sw::QEN), 0, "pre-FLR cleared the queue context");
+    assert_eq!(r.d.mmio_read(0, 0x2_2500), 1, "held until the user logic is done");
+    let sets: Vec<_> = r.d.events.iter().filter(|e| matches!(e, Event::FlrSet { .. })).collect();
+    assert_eq!(sets.len(), 2, "PF0 and its VF");
+    assert!(r.d.events.contains(&Event::FlrSet { func: 0 }) && r.d.events.contains(&Event::FlrSet { func: vf }));
+    r.d.mmio_write(0, 0x2_2500, 0);
+    assert_eq!(r.d.mmio_read(0, 0x2_2500), 1, "software cannot clear it");
+    r.d.usr_flr_done(0);
+    assert_eq!(r.d.mmio_read(0, 0x2_2500), 0);
+    assert_eq!(r.d.mmio_read(vf, 0x5100), 1, "the VF's own FLR register (MB_base + 0x100)");
+    r.d.usr_flr_done(vf);
+    assert_eq!(r.d.mmio_read(vf, 0x5100), 0);
+}
+
+#[test]
+fn a_pf_flr_resets_its_vfs_too() {
+    let mut r = Rig::new(2);
+    let vf = r.d.cfg.vf_func(0, 1);
+    for (f, q) in [(0u32, 3u32), (vf as u32, 40)] {
+        let mut qq = mm_queue(q, false, 0x10000);
+        qq.func = f;
+        qq.enable(&mut r.p());
+    }
+    assert_eq!((r.d.sw[0][3].get(sw::QEN), r.d.sw[0][40].get(sw::QEN)), (1, 1));
+    r.d.flr_family(vf);
+    assert_eq!((r.d.sw[0][3].get(sw::QEN), r.d.sw[0][40].get(sw::QEN)), (1, 0), "a VF's FLR leaves its PF alone");
+    r.d.flr_family(0);
+    assert_eq!(r.d.sw[0][3].get(sw::QEN), 0, "the PF's FLR cleared its own queue");
+    let mut q = mm_queue(40, false, 0x10000);
+    q.func = vf as u32;
+    q.enable(&mut r.p());
+    r.d.flr_family(0);
+    assert_eq!(r.d.sw[0][40].get(sw::QEN), 0, "... and its VF's");
+}
+
+#[test]
+fn int_cidx_of_a_pf_ring_written_by_a_vf_is_dropped() {
+    let mut r = Rig::new(2);
+    let vf = r.d.cfg.vf_func(0, 0);
+    intr_ring(&mut r.p(), 1, 0, 0x6_0000, 6, 0); // ring 1 owned by PF0 with an interrupt pending
+    r.d.intr[1].set(intr::INT_ST, 1);
+    let mut v = Direct { d: &mut r.d, func: vf };
+    int_cidx(&mut v, Q_BASE_VF, 0, 1, 1);
+    assert_eq!(r.d.intr[1].get(intr::INT_ST), 1, "ISR state untouched by the VF");
+    assert!(r.d.log.iter().any(|l| l.contains("INTR-OWN") && l.contains(&format!("function {vf}"))));
+    assert_eq!(r.d.mmio_read(0, 0x264) >> 5 & 1, 1);
+    // a ring owned by the VF itself, and its PF's right over it
+    r.d.intr[2] = r.d.intr[1];
+    r.d.intr[2].set(intr::FUNC, u64::from(vf));
+    r.d.intr[2].set(intr::PIDX, 1);
+    let mut v = Direct { d: &mut r.d, func: vf };
+    int_cidx(&mut v, Q_BASE_VF, 0, 2, 1);
+    assert_eq!(r.d.intr[2].get(intr::INT_ST), 0, "the owning VF may");
+}
+
+/// What `qdma_device_open` of the Linux driver (eqdma_soft_access.c) reads while it probes the PF and the VF.
+#[test]
+fn probe_registers_the_driver_reads() {
+    let mut r = Rig::new(2);
+    let user_bar = r.d.mmio_read(0, 0x10c);
+    for pf in 0..4 {
+        assert_eq!(user_bar >> (6 * pf) & 0x3f, 4, "PF{pf}: the AXI4-Lite master BAR is BAR2");
+        assert_eq!(r.d.mmio_read(0, 0x104) >> (6 * pf) & 0x3f, 1, "PF{pf} counted by eqdma_get_device_attributes");
+    }
+    assert_eq!((r.d.mmio_read(0, 0x12c), r.d.mmio_read(2, 0x12c)), (0, 2), "qdma_get_function_number");
+    let misc = r.d.mmio_read(0, 0x134);
+    assert_eq!((misc >> 20 & 0xf, misc & 3), (2, 3), "ip type 2 -> EQDMA_SOFT_IP, mailbox_en + flr_present");
+    let vf = r.d.cfg.vf_func(1, 0);
+    assert_eq!(r.d.mmio_read(vf, 0x5018), 4 << 6, "VF user BAR register, shifted by the parent PF");
+    assert_eq!(r.d.mmio_read(vf, 0x5014) >> 4 & 0xf, 2, "VF version word: ip type 2");
 }
 
 #[test]

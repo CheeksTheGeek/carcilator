@@ -89,6 +89,8 @@ pub struct EpMail {
     /// Fast path: Type-0 configuration requests for the endpoint's configuration space, and the completions it made.
     pub cfg_req: VecDeque<TlTlp>,
     pub cfg_cpl: VecDeque<TlTlp>,
+    /// Words of configuration space mirrored into `cfg` (a multi-function core mirrors up to the SR-IOV capability).
+    pub snap_words: usize,
     /// Differential harness: every TLP the endpoint transmitted (header, payload), when `Some`.
     pub trace_tx: Option<Vec<(Vec<u32>, Vec<u32>)>>,
     /// The engine symbol clock the core is at (shared with the core; the engines run inside it).
@@ -317,8 +319,9 @@ fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, 
         e.consume_credits(t, h, d);
     }
     mgmt_access(e, &mut mb);
-    mb.cfg.resize(cfgspace::SNAPSHOT_WORDS, 0);
-    for i in 0..cfgspace::SNAPSHOT_WORDS {
+    let n = mb.snap_words.max(cfgspace::SNAPSHOT_WORDS);
+    mb.cfg.resize(n, 0);
+    for i in 0..n {
         mb.cfg[i] = e.read_config_space(4 * i as u32);
     }
     mb.cpl_id = e.cpl_id as u16;
@@ -341,8 +344,9 @@ pub fn is_cfg0(t: &TlTlp) -> bool {
 }
 
 fn snapshot(e: &mut Engine, mb: &mut EpMail) {
-    mb.cfg.resize(cfgspace::SNAPSHOT_WORDS, 0);
-    for i in 0..cfgspace::SNAPSHOT_WORDS {
+    let n = mb.snap_words.max(cfgspace::SNAPSHOT_WORDS);
+    mb.cfg.resize(n, 0);
+    for i in 0..n {
         mb.cfg[i] = e.read_config_space(4 * i as u32);
     }
     mb.cpl_id = e.cpl_id as u16;

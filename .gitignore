@@ -29,3 +29,6 @@ crates/usb-carc/Cargo.lock
 crates/pcie-pipe-carc/Cargo.toml
 crates/pcie-pipe-carc/Cargo.lock
 tools/pipe/__pycache__/
+crates/qdma-carc/Cargo.toml
+crates/qdma-carc/Cargo.lock
+tools/qdma/__pycache__/

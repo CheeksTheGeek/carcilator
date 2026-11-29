@@ -86,6 +86,9 @@ pub struct Ddr4Device {
     strict: bool,
     quiet: bool,
     stats: bool,
+    /// `+DDR4_TRACE=<from_ps>,<to_ps>`: print the device's debug trace inside this window.
+    trace: Option<(u64, u64)>,
+    print_per_rule: u64,
     dump: Option<String>,
     last_in: Option<PinsIn>,
     last_out: Option<PinsOut>,
@@ -203,6 +206,16 @@ impl Foreign for Ddr4Device {
             image::load(dev.memory_mut(), &p, width.dq_bits())
                 .unwrap_or_else(|e| panic!("ddr4: {inst}: +DDR4_LOAD {p}: {e}"));
         }
+        let trace_window = init.plusarg("DDR4_TRACE=").map(|s| {
+            let mut it = s.split(',').map(|x| x.trim().parse::<u64>());
+            match (it.next(), it.next()) {
+                (Some(Ok(a)), Some(Ok(b))) => (a, b),
+                _ => panic!("ddr4: {inst}: +DDR4_TRACE=<from_ps>,<to_ps>, got `{s}`"),
+            }
+        });
+        if trace_window.is_some() {
+            dev.enable_trace();
+        }
         LIVE.fetch_add(1, Ordering::SeqCst);
         Ddr4Device {
             dev,
@@ -237,6 +250,11 @@ impl Foreign for Ddr4Device {
             strict: init.test_plusarg("DDR4_STRICT"),
             quiet: init.test_plusarg("DDR4_QUIET"),
             stats: init.test_plusarg("DDR4_STATS"),
+            trace: trace_window,
+            print_per_rule: init
+                .plusarg("DDR4_PRINT_PER_RULE=")
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(PRINT_PER_RULE),
             dump: init.plusarg("DDR4_DUMP=").map(|a| image_path(a, &inst)),
             name: inst,
             last_in: None,
@@ -334,6 +352,13 @@ impl Foreign for Ddr4Device {
         }
         self.dev_evals += 1;
         let out = self.dev.eval(t_ps, &pins);
+        if let Some((from, to)) = self.trace {
+            for l in self.dev.take_trace() {
+                if t_ps >= from && t_ps <= to {
+                    io.print(&format!("DDR4 TRACE [{}] {}\n", self.name, l));
+                }
+            }
+        }
         let vs = self.dev.take_violations();
         if !vs.is_empty() {
             self.report(io, &vs);
@@ -362,7 +387,7 @@ impl Ddr4Device {
             self.violations += 1;
             let e = self.by_rule.entry(format!("{:?}", v.rule)).or_insert((0, 0));
             e.0 += 1;
-            if !self.quiet && self.printed < PRINT_LIMIT && e.1 < PRINT_PER_RULE {
+            if !self.quiet && self.printed < PRINT_LIMIT && e.1 < self.print_per_rule {
                 e.1 += 1;
                 self.printed += 1;
                 io.print(&format!("DDR4 VIOLATION [{}] {}\n", self.name, v));

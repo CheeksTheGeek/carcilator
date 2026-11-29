@@ -278,7 +278,7 @@ Carcilator: ~16 ms of simulated time at ~1.2 s per us), `+FAST_CAL` = JEDEC init
 same CSRs (write delay 80 taps, read bitslip 4 / delay 256) + traffic, `+INIT_ONLY` = init + 40 us of hardware control.
 The bench holds RESET_n/CKE low (board pull-downs) until the driver has put RESET_n high with CKE low (`dram_pwr`), see V1-V4.
 
-Findings against our DDR4 model (counts from one `+FAST_CAL` run of 239 us; the reporter prints the first 3 per rule and a count table):
+Findings against our DDR4 model (classification of the V rows; counts of the PASSing `+FAST_CAL` run below; the reporter prints the first 3 per rule (`+DDR4_PRINT_PER_RULE=<n>`) and a count table):
 
 | # | rule (model) | count | what the controller does | verdict, JESD79-4C |
 |---|---|---|---|---|
@@ -287,8 +287,13 @@ Findings against our DDR4 model (counts from one `+FAST_CAL` run of 239 us; the 
 | V5 | `mr_tccd_l` | 1 | MR6 written with tCCD_L code 0 (4 nCK) | LiteDRAM: DDR4-1600 needs tCCD_L >= 5 nCK (§3.5 Table 32) |
 | V6 | `odt_mrs`, `odt_low` | 48, 1023 | DFII control keeps ODT high during MRS to MR0/MR1 (RTT_NOM/DLL change) and during ZQCL | LiteDRAM: ODT must be low DODTLoff+1 before such an MRS and during ZQ (§3.4.1, §4.12 Fig 27) |
 | V7 | `tREFI_postpone` | 1 | software control (leveling) runs ~70 us without REF (the BIOS flow takes milliseconds) | LiteDRAM: more than 8 postponed refreshes (§4.26 Fig 158); harmless for training data |
-| V8 | `tRFC` | 837 | the controller issues NOP (CS_n low) after REF; the model counts a NOP as a command inside tRFC (device.rs `common_checks`: "only DES until tRFC") | UNRESOLVED: JESD79-4C Table 35 defines NOP as a valid command, Fig 157 shows DES; needs the owner's spec reading (not changed) |
-| V9 | `x_cmd` | 2043 | NOP with X address bits in hardware control | simulation artifact (X from the PHY's comb outputs), see F8 for the related init bug |
+| V8 | `tRFC` (RESOLVED, model changed) | 837 before, 0 now | the controller issues NOP (CS_n low) after REF; the model counted a NOP as a command inside tRFC | JESD79-4C Table 35 defines NOP as a command encoding and note 10 says it "should be used" in Gear Down and Max Power Saving exit; Fig 157 draws DES in tRFC but nothing forbids NOP there. A NOP is therefore no longer a command for tRFC, tMOD, tXS/tXP, init completion, tCMD_GEAR, tPGMPST or tMOD_tCAL (`device.rs`, `features/{gear_down,ppr,cal}.rs`; tests `crates/ddr4/tests/f_nop.rs`, chk case `NOP(use)`) |
+| V8b | `nop_use` (NEW rule `NOP(use)`) | 17 193 | LiteDRAM idles with NOP, not DES, outside gear-down | reported apart from every spacing rule: Table 35 note 10 (NOP should be used in Gear Down / MPSM exit) and Table 36 note 12 (SRX with NOP only for those two modes). "Should" makes it a controller-quality finding, not a timing violation; it is still counted in `DDR4 VIOLATIONS` so the gate sees it |
+| V9 | `x_cmd` | 2045 (the iverilog pin monitor with `ddr4_mini` counted 2 043 X-address NOPs and 0 on ACT/RD/WR/PRE/REF/MRS; the other 2 of the model's count are not identified) | NOP with X address bits in hardware control | classified: a VIOLATION by the truth table. Table 35 shows `V` in the BG, BA, C and A12/A13/A10/A0-A9 cells of the NOP row, and note 4 defines V as "H or L (but a defined logic level)". The X is produced by the PHY/bench (unisim ODELAYE3 outputs X until EN_VTC is cleared, F8), i.e. a controller/bench finding, not a model bug; the model keeps reporting it (test `nop_with_an_undefined_address_is_still_an_x_cmd_violation`) |
+| W1 | `mr_combination` (full flow only) | 2 (once per write-leveling entry) | write leveling is entered with MR2 A11:A9 = RTT_WR 120 ohm (LiteDRAM's init writes MR2 0x200 and its BIOS never clears it) | LiteDRAM: §4.7.1 Table 39 note 2, dynamic ODT must be 000 before write leveling. Controller finding |
+| W2 | `tWLMRD` (full flow only) | 2 | first DQS 31 ns after the write-leveling MRS (< 40 nCK = 50 ns): the testbench's `wlevel_en` CSR write follows the MRS by one Wishbone write | bench timing: the BIOS's CPU needs longer between the two writes; not modelled (a wait between `mode_register_write` and `wlevel_en` fixes it; not done, would need a rebuild + a rerun of the whole flow) |
+| W3 | `tWLDQSEN` (full flow only) | 2 | `wlevel_en` raises ODT and enables DQS 0.4 ns apart; the DRAM needs DODTLon + tADC after ODT before DQS | LiteDRAM PHY (§4.7.2 NOTE 8); the BIOS has the same ordering |
+| W4 | `tDQSL`, `tDQSH` (full flow only) | 2 + 2 | the write-leveling DQS pulse is 556 ps low / 443 ps high, below the model's tDQSL / tDQSH minimum (Table 169/170) | PHY pulse shaping through ODELAYE3 / stand-in OSERDES (rise/fall delays differ by 70-180 ps); the model correctly reports pulses narrower than a regular write strobe (§4.7.2 NOTE 6); source not isolated |
 | M1 | (model bug, FIXED) `mr_combination` at MR2 | 1 per init | JEDEC init order loads MR2 (RTT_WR) before MR1; the model treated an unwritten MR1 as "DLL off" | model bug: `crates/ddr4/src/features/odt.rs` now requires MR1 written; test `rtt_wr_in_mr2_before_mr1_is_not_a_dll_off_violation` (fails without the fix) |
 | M2 | (ddr4-carc bug, FIXED) `PinsIn.alert_n` missing | build | lead's `ddr4-carc` lib.rs predates the `alert_n` field; superseded by lead's own fix, merged | |
 
@@ -299,11 +304,50 @@ No tMRD/tMOD/tXPR/tZQinit violations: the DFII CSR spacing (120 ns between MRS =
   over 8 banks, native port, refresh on). The full calibration under xsim (vendor SecureIP) printed `CALIBRATION: PASS` (WL tap 80, MPR m0/m1 bitslip 4
   delay 256, write latency 0), then traffic failed only because the then mini model dropped overlapping writes (fixed afterwards; FAST_CAL
   re-verified, the full flow was not re-run with the final mini model/core).
-* Our DDR4 model under Carcilator, full CSR flow (partial, stopped after write leveling for time): `tCK equivalent taps: 312`, write leveling against the
-  REAL model finds the DQS/CK transition at tap 128 on both modules (1-window of 5 probes = 80 taps; the debug model gave 80), so the model's write-leveling
-  mode (MR1[7], DQ feedback) answers. `+FAST_CAL` (training values of the debug model, with +WDLY=128 for the write delay) still reads X on every beat
-  (`LITEDRAM: FAIL (ok=0 bad=4096)`; `CALIBRATION: PASS` there is only the driver's flag): the read side (MPR / read leveling against the real model,
-  ~5 h of Carcilator time) was NOT run, so it is undiagnosed whether the X comes from untrained read taps or from a gap in the model's read path.
+* Our DDR4 model under Carcilator, `+FAST_CAL +WDLY=128` (taps of the debug model for read bitslip 4 / delay 256, write delay 128 = the transition
+  the real model's write leveling found): **`LITEDRAM: PASS (4096 bytes checked)`** after the shell fix below (before it: `FAIL (ok=0 bad=4096)`, every beat X).
+  Violations of that run (264 us simulated, 20 311 counted): `NOP(use)` 17 193, `X(command/address)` 2 045, `ODT(low)` 1 023, `ODT(MRS)` 48, `MR(tCCD_L)` 1,
+  `tREFI(postpone)` 1; no tRFC, no write/read-timing, no INIT rule (the `dram_pwr` gate removes V1-V3).
+
+**Root cause of the X reads (F9, evidence in order; a bench/shell defect, NOT the device model).**
+1. `+DDR4_TRACE` (new, `ddr4-carc`: decoded commands, committed write bursts with captured DQ/DM_n, read bursts with the beats it schedules) around the first
+   traffic: every WR was captured by both lanes with the right data, no `poisoned`/`strobe_bad`/`duplicate`; every RD had `bad=false` and scheduled the exact
+   expected beats (`0000 5a5a ca6b dfb1 94d6 518d 5f41 cb99` for word 0, all `unk` = 0). A `+DDR4_DUMP` of the memory image agrees (rows 1/2 of 16 banks hold
+   known data in columns 0..63, the rest is the uninitialised X). So the model stored and returned the right data.
+2. An iverilog run with `ddr4_mini` and a pin monitor (`/mnt/bulk/carc-scratch-models/ldx/mon.sv`) found 0 of 256 WR and 0 of 256 RD with an X address bit
+   (only the NOPs, 2 043 of 17 041): the controller's commands were not the problem.
+3. The pin tracer (`tb_litedram_ddr4.sv`, `+PINTRACE_FROM/_TO` in ns, `+define+PINDBG` adds the model's `dq_oe`/`dq_o` and the PHY's `dq_t`) of one read:
+   the model's `dq_oe` = all ones and `dq_o` = the 8 beats from 248 780 ps (RL = 11 clocks after the RD at 248 766 ps), but the pad `dq` stayed
+   `zzzzzzzzzzzzzzzz`, later only `zz0zzzzzzzzzz0zz` / `zz01zzzzzz0zz0zz` (bits that happened to hold one value for >= 3 beats), and `dqs_p`/`dqs_n` never left `zz`.
+4. Cause: the shell drove the pads with `assign #(tDQSCK_PS) PIN = oe ? v : 1'bz;` and this bench sets `tDQSCK_PS` = `BOARD_RT_PS` = 2000 ps (finding F7) against
+   beats 625 ps apart. IEEE 1800 10.3.3: a continuous-assignment delay is inertial (a new value deschedules the pending one), so every pulse shorter than
+   2000 ps is rejected: DQS never appears, a DQ bit appears only when it holds its value for 2000 ps. Reduced in `tools/litedram/repro/f9_inertial_assign_delay.sv`:
+   iverilog and Carcilator both give 0 changes for `assign #2000` on an inout with another driver and 16 (2000 ps late) for the non-blocking form. Write
+   leveling worked because its DQ feedback is static. `tools/ddr4/run_all.sh` never hit it (its board skews are all below a beat).
+5. Fix: `tools/ddr4/gen_shell.py` now delays the output enable and the value with non-blocking assignments (transport) and muxes with a delay-free assign
+   (plain `assign` when the delay is 0, so the run_all shells are unchanged in structure). No model change was needed or made for this.
+Ruled out on evidence: untrained read taps (the stand-in's taps work with the real model once the pads carry data), a read-path gap in the model (trace), X
+addresses on RD/WR (monitor), IDELAYE3 mishandling a 625 ps stream under Carcilator (`tools/litedram/repro/f10_idelaye3_stream.sv`: MATCH in both). Side finding:
+the `gen_wb` core of the build recipe is stale (generated before the F6/F8 patches of `gen.sh`: zero-delay loop at 9.17 us under both simulators); `build_e2e.sh` now defaults to
+`$S/gen_f7` = `gen.sh tools/litedram/x16_usp_wb.yml $S/gen_f7` (refresh on, F6/F8 patched); regenerate `gen_wb` the same way (the `tb_wb_idle` recipe above should use the same core).
+Carcilator finding F9b (`tools/litedram/repro/f9b_assign_delay_plain_wire.sv`): `assign #2000` on a plain single-driver wire is a TRANSPORT delay in Carcilator (16 changes) but inertial in iverilog and
+the LRM (0); on an inout port with a second driver Carcilator is inertial (F9). The two cases disagree inside one tool.
+
+**Full CSR flow against the real model (one bounded background run, measured; `tb_litedram_ddr4.sv` without `+FAST_CAL`, Carcilator, one core, `+DDR4_FAST_INIT=500000,20000000`).**
+Scan density is unchanged from the debug-model runs (tap stride TS = 16, 16 fast / 32 deep write-leveling loops, 3 seeds per read-leveling probe); nothing was shortened beyond the
+documented BIOS deviations of `cal_driver.svh`, because the scans' cost is per probe and the cheap way to cut them (TS = 32) was not needed to start the run. Measured on a
+quiet core (about 1 wall-second per simulated microsecond in this phase):
+
+| phase | simulated | wall | result against the real model |
+|---|---|---|---|
+| power-up + `init_sequence` (MR3,6,5,4,2,1,0, ZQCL) | 0 - 129 us | about 4 min | JEDEC init clean (V5-V7 below only) |
+| write leveling (`wl m0/m1`: 27 probes at TS 16, validate 16 probes at step 4) | 129 - 1343 us (1.21 ms) | about 50 min | DQS/CK transition at tap 128 on both modules (window of 5 probes), validated 120; `tCK equivalent taps: 312` |
+| MPR read leveling, module 0 | from 1343 us | about 95 min | candidates at bitslips 2-5 (one group), windows of 3 / 9 / 10 / 10 probes, best `b4`, delay 256 +- 64 taps: exactly what `ddr4_mini` gave, i.e. the PHY finds the same operating point against the real model |
+| MPR read leveling, module 1 | | about 95 min (projected, same scan) | candidates at bitslips 2-5 (one group) |
+| write latency calibration, final read leveling, traffic | | not reached within this session | the runs continue in the background (logs `/mnt/bulk/carc-scratch-models/ldx/full2/full2.log`, `.../full3/full3.log`); only `+FAST_CAL` has a PASS so far |
+
+The expensive step is `center_module` (two sweeps of 32 probes, each probe = 3 write/read seeds through the DFII) and the read-window scans: the full flow is projected at
+7-9 hours of one core, so it does not fit one session. Two runs were left in the background (one with a 25 000 s bound that will most likely be cut before the final read leveling, one with 15 h); their logs are the result. A TS = 32 stride (a testbench variable, no model change) roughly halves the scans.
 
 Pins for the optional CPU variant (not generated here): `pythondata-cpu-serv 111947d7ab652c28642d7ff0a528dae293ca4601`,
 `pythondata-software-picolibc 6a13ccce7c575b32c102dd9dc52178505b81fe39`,

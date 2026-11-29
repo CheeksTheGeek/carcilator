@@ -72,6 +72,20 @@ fn entered() -> (Harness, u64, u64) {
     (h, m, s)
 }
 
+/// NOP is the gear-down sync pulse (Table 35 note 10): it is not a `NOP(use)` finding there, while the same NOP outside Gear Down
+/// mode is (tests/f_nop.rs); the NOP is not a command for the tCMD_GEAR spacing either.
+#[test]
+fn nop_in_gear_down_is_not_a_nop_use_finding() {
+    let (mut h, _m, s) = entered();
+    assert!(!h.rules().contains(&Rule::nop_use), "{}", h.fmt_viol());
+    let tcmd = nck(&h, "tCMD_GEAR");
+    // a NOP inside tCMD_GEAR after the sync pulse is no spacing violation either
+    cmd2n(&mut h, s, Cmd::Nop);
+    h.until(s + tcmd + 8);
+    assert!(!h.rules().contains(&Rule::nop_use), "{}", h.fmt_viol());
+    assert!(!h.rules().contains(&Rule::tCMD_GEAR), "{}", h.fmt_viol());
+}
+
 #[test]
 fn gear_down_entry_and_2n_operation() {
     let (mut h, _m, s) = entered();

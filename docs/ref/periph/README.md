@@ -68,8 +68,20 @@ UART
 * Line checker tolerances: an edge may be off its bit boundary by `tol_ppm` (3 %) of the elapsed time plus one 16x tick; the next start
   bit may come early by the same tolerance of the frame time plus one tick; a LOW line longer than a character time plus that slack is a
   break (exactly one character time of zeros with a LOW stop bit is a framing error of 0x00).
-* 16550: the exact timing of the THRE interrupt (the datasheet's one-character delay rule) is not modelled; the baud clock is ideal
-  (`divisor * 16 * clk_ps`); auto flow control is not implemented (it is not part of the 16550).
+* 16550: the THRE interrupt one-character-delay rule (TL16C550D, FIFO interrupt mode operation, transmitter rule 2) is modelled: in FIFO
+  mode the interrupt is delayed by one character time minus the last stop bit time unless two bytes were in the transmit FIFO at once
+  since it was last empty, and the first one after FCR0 changes is immediate. Defined here: the FIFO "becomes empty" when its last
+  byte moves into the shift register; "the last stop bit time" is one bit time (also for 1.5 / 2 stop bits); a second write within
+  one bit time of a write to an idle transmitter counts as "two bytes at once" (the datasheet's td15 is 8-24 16x-clock cycles); enabling
+  IER1 with an empty FIFO raises the interrupt at once and counts as the first one after an FCR0 change; a transmit-FIFO reset (FCR1)
+  raises it at once; a write to the THR cancels a pending delayed interrupt. The baud clock is ideal (`divisor * 16 * clk_ps`); auto flow
+  control is not implemented (it is not part of the 16550).
+* 16550 under Carcilator (`rtl/periph_ref/uart16550.sv` against `U16550Host`): the bus is synchronous (strobes for one clock, `rdata`
+  registered, the host changes outputs on the falling clock edge); modem pins are logical (HIGH = asserted); time comparisons between
+  the RTL and the model (INTRPT rise and fall, the modem output pins) have a tolerance of two bit times (`Mirror16550`), register values
+  are compared exactly, so the script reads status only at quiescent points; UART-S4 fires when INTRPT rises while the model holds the
+  THRE interrupt back by more than the tolerance, UART-S5 when a due THRE interrupt is missing for more than the tolerance, UART-S6 for
+  every other INTRPT / IIR disagreement, UART-S7 for LSR / MSR disagreements.
 
 JTAG
 * All numeric timing (set-up / hold of TMS and TDI, tCO, TCK high and low) is defined here: the public primer states only the edges.

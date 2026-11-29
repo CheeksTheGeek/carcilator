@@ -23,6 +23,14 @@ MODULES = {
             {'BIT_PS': 1000000, 'DATA_BITS': 8, 'PARITY': 0, 'STOP': 1, 'ALLOW_BREAK': 0},
             [('input', 'wake', 1), ('input', 'line', 1), ('output', 'viol', 32)]),
     },
+    'u16550': {
+        'periph_u16550_host': ('U16550Host',
+            {'DIV': 2, 'CLK_PS': 10000, 'N': 12, 'SEED': 1, 'START_PS': 2000000},
+            [('input', 'wake', 1), ('input', 'rdata', 8), ('input', 'intr', 1), ('input', 'sout', 1), ('input', 'rts', 1), ('input', 'dtr', 1),
+             ('input', 'out1', 1), ('input', 'out2', 1), ('output', 'addr', 3), ('output', 'wr', 1), ('output', 'rd', 1), ('output', 'wdata', 8),
+             ('output', 'sin', 1), ('output', 'cts', 1), ('output', 'dsr', 1), ('output', 'ri', 1), ('output', 'dcd', 1), ('output', 'done', 1),
+             ('output', 'fail', 1)]),
+    },
     'jtag': {
         'periph_jtag_drv': ('JtagDriver',
             {'DEVICES': 1, 'ID0': 480837963, 'ID1': 727003255, 'BSR_IN': 166, 'HALF_PS': 50000, 'N': 8, 'SEED': 1, 'START_PS': 2000000},

@@ -8,7 +8,7 @@ Simulator-independent models of the low-speed peripheral protocols. Sources, the
 |--------|------|
 | `i2c` | `Controller` (7/10-bit addressing, repeated START, clock synchronisation and stretching, arbitration and retry, NACK handling, general call), `Target` engine with `RegBlock` and `Eeprom` (24Cxx) behaviours, `Checker` (UM10204 timing and protocol rules), `Bench` |
 | `spi` | `Controller` (modes 0-3, MSB/LSB first, single/dual/quad phases, CS timing), `Target` engine, `Flash` (W25Q128JV: 03h 0Bh 3Bh 6Bh BBh EBh 02h 32h 20h 52h D8h C7h 05h 35h 15h 01h 31h 11h 06h 04h 50h 9Fh 90h ABh B9h 66h/99h 5Ah 4Bh, busy timing, protection), `Checker`, `Rig` |
-| `uart` | `Tx` (5-8 data bits, parity none/odd/even/mark/space, 1/1.5/2 stop, break, baud error, per-character faults), `Rx` (16x oversampling), `Checker`, `U16550` register model |
+| `uart` | `Tx` (5-8 data bits, parity none/odd/even/mark/space, 1/1.5/2 stop, break, baud error, per-character faults), `Rx` (16x oversampling), `Checker`, `U16550` register model (with the THRE interrupt delay rule), `Mirror16550` (the model in lock step with an RTL 16550 as a checker) |
 | `jtag` | `State` (16-state TAP), `Tap` (IR/DR, BYPASS, IDCODE, EXTEST, SAMPLE/PRELOAD, user register, TRST), `Driver` (resets, IR/DR scans, chains), `Checker`, `Rig` |
 
 Every checker is a set of named, cited `Rule`s (`I2C-T1`..., `SPI-T4`..., `UART-R1`..., `JTAG-S2`...). Tests (`cargo test -p periph`):

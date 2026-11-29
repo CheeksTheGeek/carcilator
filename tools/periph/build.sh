@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build one periph end-to-end testbench with Carcilator: generate the foreign-module declarations (gen_shell.py), compile them with
 # the reference RTL (rtl/periph_ref) and crates/periph-carc as the foreign-module crate.
-# Usage: tools/periph/build.sh <i2c|spi|uart|jtag> <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
+# Usage: tools/periph/build.sh <i2c|spi|uart|u16550|jtag> <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
 # Run:   taskset -c 1-2 timeout N <out dir>/obj/Vtb [+PLUSARGS]
 # Env: PERIPH_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target), CARC (carcilator binary),
 #      CARC_SRC (Carcilator source tree the binary was built from: its crates/carcilator-rt is the runtime the generated model links,
@@ -31,12 +31,13 @@ case "$PROTO" in
   i2c)  FILES="$RTL/i2c_target_regs.sv"; TB="$RTL/tb_i2c.sv" ;;
   spi)  FILES="$RTL/spi_target.sv"; TB="$RTL/tb_spi.sv" ;;
   uart) FILES="$RTL/uart_loop_fifo.sv"; TB="$RTL/tb_uart.sv" ;;
+  u16550) FILES="$RTL/uart16550.sv"; TB="$RTL/tb_u16550.sv" ;;
   jtag) FILES="$RTL/jtag_tap.sv"; TB="$RTL/tb_jtag.sv" ;;
-  *) echo "protocol must be i2c|spi|uart|jtag"; exit 1 ;;
+  *) echo "protocol must be i2c|spi|uart|u16550|jtag"; exit 1 ;;
 esac
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
 # one target dir per testbench: a dir shared by different designs handed back another design's binary (the pcie4 lesson)
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${PERIPH_TARGET_ROOT:-/mnt/bulk/carc-target}/periph-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${PERIPH_TARGET_ROOT:-/mnt/bulk/carc-target}/${PERIPH_TARGET_PFX:-periph-}$NAME}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/periph/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"

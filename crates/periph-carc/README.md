@@ -11,9 +11,10 @@ input on a free-running clock for the models' own timers (a model is at most one
 | I2C | `I2cController` (register-block / EEPROM scripts with a scoreboard), `I2cTarget` (register block, 24C02, 24C256), `I2cMonitor` | `i2c_target_regs.sv` (16 registers, general call, clock stretching), `tb_i2c.sv` |
 | SPI | `SpiController` (memory / flash scripts), `SpiFlash` (W25Q128JV), `SpiMonitor` | `spi_target.sv` (all four modes, ID / single / dual / quad read, write), `tb_spi.sv` |
 | UART | `UartLink` (stimulus + scoreboard), `UartMonitor` | `uart_loop_fifo.sv` (16x receiver, FIFO, transmitter), `tb_uart.sv` |
+| 16550 | `U16550Host` (register-bus master with a scripted test, the `Mirror16550` checker, a 16550 model as serial peer, defect injection) | `uart16550.sv` (16550-compatible UART with FIFOs, IIR priorities, modem, loopback, THRE delay), `tb_u16550.sv` |
 | JTAG | `JtagDriver` (scan script + scoreboard), `JtagTap` (model TAP, second device of a chain), `JtagMonitor` | `jtag_tap.sv` (IDCODE, BYPASS, SAMPLE/PRELOAD, EXTEST, user register), `tb_jtag.sv` |
 
-Build one testbench: `tools/periph/build.sh <i2c|spi|uart|jtag> <name> <out dir> [-G PARAM=VAL ...]`; run the whole gate:
+Build one testbench: `tools/periph/build.sh <i2c|spi|uart|u16550|jtag> <name> <out dir> [-G PARAM=VAL ...]`; run the whole gate:
 `tools/periph/run_all.sh` (fault runs are selected by plusargs and must show the expected rule ID; see the header of `run_all.sh`).
 Unit tests and clippy: `tools/periph/test.sh`.
 

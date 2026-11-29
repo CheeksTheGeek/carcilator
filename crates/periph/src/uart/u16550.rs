@@ -12,8 +12,15 @@
 //!
 //! Not implemented (gaps): auto-RTS / auto-CTS flow control (an extension of the TL16C550D, not of the 16550), the RXRDY / TXRDY
 //! DMA pins, the clock-domain details (the baud clock is `divisor * 16 * clk_ps`, ideal), master reset timing (use `new`).
-//! "Defined here": the exact timing of the THRE interrupt (the datasheet's one-character-time delay rule is not modelled: the
-//! interrupt is raised when the transmit FIFO or THR empties), the receiver resynchronisation after a framing error (rx.rs).
+//! THRE interrupt delay (FIFO mode, "FIFO interrupt mode operation" rule 2): the interrupt is delayed one character time minus the
+//! last stop bit time when there have not been at least two bytes in the transmit FIFO at the same time since the FIFO was last empty;
+//! the first transmitter interrupt after FCR0 changes is immediate. 16450 mode (FCR0 = 0) has no delay.
+//!
+//! "Defined here": the moment the FIFO "becomes empty" is the transfer of its last byte into the shift register; the "last stop bit
+//! time" is one bit time (also for 1.5 and 2 stop bits); the transfer THR -> shift register takes no time except that a second write
+//! within one bit time of a write to an idle transmitter counts as "two bytes at the same time" (the datasheet's td15 is 8-24 cycles of
+//! the 16x clock); a transmit-FIFO reset (FCR1 = 1) raises the THRE interrupt at once; the receiver resynchronisation after a framing
+//! error (rx.rs).
 
 use super::checker::Rule;
 use super::rx::{Rx, RxCfg};
@@ -87,6 +94,14 @@ pub struct U16550 {
     txq: VecDeque<u8>,
     thre_int: bool,
     prev_empty: bool,
+    /// The delayed THRE interrupt becomes pending at this time.
+    thre_due: Option<Ps>,
+    /// At least two bytes were in the transmit FIFO at once since it was last empty.
+    two_seen: bool,
+    /// FCR0 changed and no transmitter interrupt has happened since: the next one is not delayed.
+    first_after_fcr: bool,
+    /// Time of the last write to an idle transmitter (the byte is still "in the FIFO" for one bit time).
+    last_idle_write: Option<Ps>,
     cur_cfg: (Format, Ps),
     // modem
     pins: Pins16550,
@@ -133,6 +148,10 @@ impl U16550 {
             txq: VecDeque::new(),
             thre_int: false,
             prev_empty: true,
+            thre_due: None,
+            two_seen: false,
+            first_after_fcr: false,
+            last_idle_write: None,
             cur_cfg: (f, 0),
             pins: Pins16550::default(),
             msr_delta: 0,
@@ -231,6 +250,26 @@ impl U16550 {
         v
     }
 
+    /// The IIR value without side effects (observation by checkers).
+    pub fn iir_peek(&self, t: Ps) -> u8 {
+        self.iir_now(t)
+    }
+
+    /// The LSR value without side effects.
+    pub fn lsr_peek(&self, t: Ps) -> u8 {
+        self.lsr_now(t)
+    }
+
+    /// When the delayed THRE interrupt becomes pending, if one is waiting (TL16C550D, FIFO interrupt mode operation rule 2).
+    pub fn thre_due(&self) -> Option<Ps> {
+        self.thre_due
+    }
+
+    /// One character time (ps) at the current format and divisor.
+    pub fn char_ps(&self) -> Ps {
+        self.format().char_ps(self.bit_ps())
+    }
+
     fn iir_now(&self, t: Ps) -> u8 {
         let fifo = if self.fcr_fifo { 0xC0 } else { 0 };
         let lsr = self.lsr_now(t);
@@ -313,6 +352,14 @@ impl U16550 {
             }
             (0, false) => {
                 let cap = if self.fcr_fifo { 16 } else { 1 };
+                if self.fcr_fifo {
+                    let near = self.last_idle_write.is_some_and(|w| t < w + self.bit_ps());
+                    if !self.txq.is_empty() || near {
+                        self.two_seen = true;
+                    } else if !self.tx.busy(t) {
+                        self.last_idle_write = Some(t);
+                    }
+                }
                 if self.txq.len() >= cap {
                     self.v(Rule::ThrOverflow, "THR written while the holding register / transmit FIFO is full");
                     if !self.fcr_fifo {
@@ -324,12 +371,16 @@ impl U16550 {
                     self.txq.push_back(v);
                 }
                 self.thre_int = false;
+                self.thre_due = None;
+                self.prev_empty = false;
             }
             (1, false) => {
                 let was = self.ier & 0x02;
                 self.ier = v & 0x0F;
                 if was == 0 && self.ier & 0x02 != 0 && self.thr_empty() {
+                    // enabling the interrupt with an empty THR / FIFO is itself the first transmitter interrupt
                     self.thre_int = true;
+                    self.first_after_fcr = false;
                 }
             }
             (2, _) => {
@@ -339,14 +390,21 @@ impl U16550 {
                     self.rxq.clear();
                     self.txq.clear();
                     self.timeout_int = false;
+                    self.first_after_fcr = true;
+                    self.two_seen = false;
+                    self.thre_due = None;
+                    self.last_idle_write = None;
                 }
                 if en {
                     if v & 0x02 != 0 {
                         self.rxq.clear();
                         self.timeout_int = false;
                     }
-                    if v & 0x04 != 0 {
+                    if v & 0x04 != 0 && !self.txq.is_empty() {
                         self.txq.clear();
+                        self.thre_due = Some(t);
+                        self.two_seen = false;
+                        self.prev_empty = true;
                     }
                     self.trigger = [1, 4, 8, 14][usize::from(v >> 6)];
                 }
@@ -395,6 +453,9 @@ impl U16550 {
             let d = self.last_rx_event.max(self.last_read) + 4 * self.format().char_ps(self.bit_ps());
             w = Some(w.map_or(d, |x| x.min(d)));
         }
+        if let Some(d) = self.thre_due {
+            w = Some(w.map_or(d, |x| x.min(d)));
+        }
         w
     }
 
@@ -419,10 +480,24 @@ impl U16550 {
         let tx_level = self.tx.eval(t);
         let empty = self.txq.is_empty();
         if empty && !self.prev_empty {
-            // the holding register / FIFO has just emptied: the THRE interrupt condition (cleared by an IIR read or a THR write)
-            self.thre_int = true;
+            // the holding register / FIFO has just emptied: the THRE interrupt condition (cleared by an IIR read or a THR write);
+            // in FIFO mode it is delayed by one character time minus the last stop bit time unless two bytes were in the FIFO at once
+            let delay = if self.fcr_fifo && !self.two_seen && !self.first_after_fcr {
+                self.format().char_ps(self.bit_ps()).saturating_sub(self.bit_ps())
+            } else {
+                0
+            };
+            self.first_after_fcr = false;
+            self.two_seen = false;
+            self.thre_due = Some(t + delay);
         }
         self.prev_empty = empty;
+        if let Some(d) = self.thre_due
+            && t >= d
+        {
+            self.thre_due = None;
+            self.thre_int = true;
+        }
         // receiver
         let line = if self.loopback() { tx_level } else { self.pins.sin };
         if self.divisor() != 0 {

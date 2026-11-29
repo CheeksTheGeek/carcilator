@@ -8,11 +8,13 @@
 //! there (receiver tolerance, checker tolerances) is "defined here".
 
 pub mod checker;
+pub mod mirror;
 pub mod rx;
 pub mod tx;
 pub mod u16550;
 
 pub use checker::{Checker, CheckerCfg, Rule};
+pub use mirror::Mirror16550;
 pub use rx::{Rx, RxChar, RxCfg};
 pub use tx::{Tx, TxCfg};
 pub use u16550::{Pins16550, U16550};

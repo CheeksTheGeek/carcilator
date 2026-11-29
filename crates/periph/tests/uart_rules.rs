@@ -4,7 +4,8 @@
 
 use periph::uart::checker::{Checker, CheckerCfg, Rule};
 use periph::uart::tx::{CharFault, Item, Tx, TxCfg};
-use periph::uart::u16550::U16550;
+use periph::uart::mirror::Mirror16550;
+use periph::uart::u16550::{Pins16550, U16550};
 use periph::uart::{Format, Parity, Stop};
 use periph::{NS, Ps, US};
 
@@ -37,6 +38,59 @@ fn run_line(fmt: Format, ppm: i64, items: &[Item], allow_break: bool, tail: Ps) 
     // let the checker see the idle line for a while (stop-bit and break judgement)
     ck.eval(t + tail, level);
     ck.take_violations().into_iter().map(|v| v.rule).collect()
+}
+
+/// The mirror against a "device" that is a second model instance, with one mutation of the device's observable behaviour:
+/// ThreEarly = INTRPT raised at once instead of after the one-character delay; ThreLate = INTRPT never raised;
+/// IntrIdentification = a wrong IIR value; StatusRegisters = a wrong LSR value.
+fn mirror_scene(rule: Rule, m: bool) -> Vec<Rule> {
+    const CLK: Ps = 10_000;
+    let bit: Ps = 2 * 16 * CLK;
+    let mut mi = Mirror16550::new(CLK, 2 * bit);
+    let mut dut = U16550::new(CLK);
+    let mut t: Ps = 0;
+    for (a, v) in [(3u8, 0x83u8), (0, 2), (1, 0), (3, 0x03), (2, 0x01), (1, 0x02)] {
+        t += 1_000;
+        mi.write(t, a, v);
+        dut.write(t, a, v);
+    }
+    // the IIR read clears the interrupt that enabling THRE with an empty FIFO raised
+    t += 1_000;
+    let e = mi.read_begin(t, 2);
+    let d = dut.read(t, 2);
+    mi.read_end(t, e, d);
+    let t0 = t + 10 * bit;
+    let pins = Pins16550::default();
+    let mut now = t;
+    while now < t0 {
+        now += bit / 4;
+        let o = dut.eval(now, pins);
+        mi.observe(now, pins, o.intr, o);
+    }
+    mi.write(t0, 0, 0x55);
+    dut.write(t0, 0, 0x55);
+    let end = t0 + 20 * bit;
+    while now < end {
+        now += bit / 16;
+        let o = dut.eval(now, pins);
+        let intr = match (rule, m) {
+            (Rule::ThreEarly, true) => now > t0,
+            (Rule::ThreLate, true) => false,
+            _ => o.intr,
+        };
+        mi.observe(now, pins, intr, o);
+    }
+    let (a, flip) = match rule {
+        Rule::IntrIdentification => (2, if m { 0x04 } else { 0 }),
+        Rule::StatusRegisters => (5, if m { 0x01 } else { 0 }),
+        _ => (7, 0),
+    };
+    let e = mi.read_begin(now, a);
+    let d = dut.read(now, a) ^ flip;
+    mi.read_end(now, e, d);
+    let (v, mism) = mi.take();
+    assert!(mism.is_empty(), "{mism:?}");
+    v.into_iter().map(|v| v.rule).collect()
 }
 
 fn scen(rule: Rule, m: bool) -> Vec<Rule> {
@@ -83,6 +137,7 @@ fn scen(rule: Rule, m: bool) -> Vec<Rule> {
             }
             u.take_violations().into_iter().map(|v| v.rule).collect()
         }
+        Rule::ThreEarly | Rule::ThreLate | Rule::IntrIdentification | Rule::StatusRegisters => mirror_scene(rule, m),
         Rule::DivisorZero => {
             let mut u = U16550::new(542_535);
             if !m {

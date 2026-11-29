@@ -64,6 +64,10 @@ UART line checker (`periph::uart::Rule`, R rules) and 16550 software-interface r
 | UART-S1 | ThrOverflow | TL16C550D 3 (THR / transmit FIFO), LSR bit 5 | a byte is not written to the transmitter holding register / FIFO while it is full |
 | UART-S2 | RbrUnderrun | TL16C550D LSR bit 0 (data ready) | the receiver buffer is not read while LSR bit 0 (data ready) is clear |
 | UART-S3 | DivisorZero | TL16C550D divisor latches (baud rate generator) | a character is not transmitted or received with a baud divisor of zero |
+| UART-S4 | ThreEarly | TL16C550D FIFO interrupt mode operation (transmitter, rule 2) | in FIFO mode the THRE interrupt is not raised earlier than one character time minus the last stop bit time after the transmit FIFO emptied, unless two bytes were in the FIFO at once or it is the first one after FCR0 changed (observed against `Mirror16550`, tolerance `tol`) |
+| UART-S5 | ThreLate | TL16C550D FIFO interrupt mode operation (transmitter, rule 1), tolerance defined here | the THRE interrupt that is due is raised within the tolerance of its due time |
+| UART-S6 | IntrIdentification | TL16C550D Table 5 (interrupt control), FIFO interrupt mode operation | INTRPT and the IIR report the highest-priority enabled pending condition (line status, received data available at the trigger level, character time-out, THRE, modem status), within the tolerance |
+| UART-S7 | StatusRegisters | TL16C550D LSR and MSR descriptions | LSR (DR OE PE FE BI THRE TEMT, FIFO error) and MSR (levels, delta bits, trailing-edge RI) report what the 16550 model reports for the same bus operations and serial input |
 
 ## JTAG
 

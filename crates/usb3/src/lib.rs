@@ -21,6 +21,7 @@
 )]
 
 pub mod code;
+pub mod comp;
 pub mod hdr;
 pub mod mac;
 pub mod neg;

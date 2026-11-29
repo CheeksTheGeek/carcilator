@@ -4,7 +4,7 @@
 # Usage: tools/usb3/run_all.sh [config-name ...]        (default: all configs and all their runs)
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usb3/out), CPUS (default 2: strictly one core), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1.
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
-#   PASS            the final "USB3 E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line
+#   PASS            the final "USB3 E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
 #   FAIL:<IDS>      "USB3 E2E FAIL" and the line "USB3 RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
 #                   rule and by nothing else; a watchdog line is never a pass of a fault run
 # Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count.
@@ -32,6 +32,8 @@ CONFIGS=(
   "nb|-G TSEQ_SETS=64 -G QUIET=100 -G NOTIFY_BURST=6"
   "g2nb|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G NOTIFY_BURST=6"
   "ssfb|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HNEG=0"
+  "comp|-G TSEQ_SETS=64 -G QUIET=40000 -G POLL_TO=100000"
+  "g2comp|-G TSEQ_SETS=64 -G QUIET=40000 -G POLL_TO=100000 -G NEG=1"
   "g2dpm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=1 -G DEV_PM_IDLE=20000 -G ECHO_DELAY=40000 -G DEV_WAKE=1 -G U3_WAKE=30000 -G NEG=1"
   "g2iso|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G NEG=1"
 )
@@ -96,6 +98,14 @@ RUNS=(
   "g2|FAIL:U3-N6|+FAULT=35 +USB3_SIZES=64"
   "g2|FAIL:U3-N7|+PCLK_FIXED +USB3_SIZES=64"
   "g1f|PASS|+USB3_SIZES=64,300|$NEED1"
+  "comp|PASS|+USB3_COMPLIANCE|comp_pats>=9"
+  "comp|FAIL:U3-T5|+USB3_COMPLIANCE +FAULT=40"
+  "comp|FAIL:U3-Q3|+USB3_COMPLIANCE +FAULT=42"
+  "comp|FAIL:U3-Q1|+USB3_COMPLIANCE +FAULT=43"
+  "comp|FAIL:U3-Q2|+USB3_COMPLIANCE +FAULT=44"
+  "comp|FAIL:U3-Q2|+USB3_COMPLIANCE +FAULT=45"
+  "g2comp|PASS|+USB3_COMPLIANCE|comp_pats>=9"
+  "g2comp|FAIL:U3-T5|+USB3_COMPLIANCE +FAULT=40"
   "ssfb|PASS|+USB3_SIZES=64,300|$NEED,scd_dev"
   "g2dpm|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,u1_entries,u2_entries,u3_entries,dev_ux_entries,dev_exits,notifs,neg,gen2"
   "g2dpm|FAIL:U3-P8|+FAULT=6 +USB3_SIZES=64"
@@ -150,8 +160,10 @@ for c in "${CONFIGS[@]}"; do
         if [ "$pass" = 1 ] && [ "$fail" = 0 ] && ! grep -q 'VIOLATION' "$log"; then
           res="match"
           for k in $(echo "$need" | tr ',' ' '); do
+            min=1
+            case "$k" in *'>='*) min=${k#*>=}; k=${k%%>=*} ;; esac
             v=$(grep -m1 '^USB3 E2E PASS' "$log" | grep -o " $k=[0-9]*" | head -1 | cut -d= -f2)
-            if [ -z "$v" ] || [ "$v" -le 0 ]; then res="MISMATCH (counter $k='$v', must be > 0)"; break; fi
+            if [ -z "$v" ] || [ "$v" -lt "$min" ]; then res="MISMATCH (counter $k='$v', must be >= $min)"; break; fi
           done
         else res="MISMATCH (expected PASS: pass=$pass fail=$fail rules='$rules')"; fi ;;
       FAIL:*)

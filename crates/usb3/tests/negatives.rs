@@ -3,6 +3,7 @@
 //! `Rule`, so a rule without a negative test cannot exist.
 
 mod common;
+mod compneg;
 mod gen2neg;
 mod negneg;
 
@@ -314,6 +315,10 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.enter_u1();
             w.end()
         }
+        Rule::PollTimeout => return (compneg::poll_timeout(), w),
+        Rule::CompPattern => return (compneg::comp_pattern(), w),
+        Rule::CompSequence => return (compneg::comp_sequence(), w),
+        Rule::CompEntry => return (compneg::comp_entry(), w),
         Rule::LfpsPolling => {
             w.burst(0, 100);
             w.end()

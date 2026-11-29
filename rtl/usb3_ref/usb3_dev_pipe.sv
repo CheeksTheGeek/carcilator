@@ -69,6 +69,8 @@ module usb3_dev_pipe #(
   parameter integer U3_WAKE = 0,           // remote wakeup from U3 after this many cycles (0 = off)
   parameter integer WARM_DET = 0,          // Warm Reset detection time in cycles (0 = no detection)
   parameter integer NEG      = 0,          // 1: SuperSpeedPlus port: Polling runs SCD1 / SCD2 / LBPM (7.5.4) and trains at the matched rate; 0: Gen 1x1 only, plain Polling.LFPS
+  parameter integer POLL_TO  = 180000000,  // tPollingLFPSTimeout in PCLK cycles (360 ms); Polling.LFPS ends at this time: Compliance Mode (first attempt after power-on) or Rx.Detect
+  parameter integer ACT_TO   = 6000000,    // tPollingActiveTimeout / tPollingConfigurationTimeout in PCLK cycles (12 ms); tPollingIdleTimeout is a sixth of it (2 ms)
   parameter integer NOTIFY_BURST = 0,      // after SET_CONFIGURATION send this many Device Notification (BUS_INTERVAL_ADJUSTMENT) header packets back to back: that many header packets are outstanding, bounded by the host's credits
   parameter integer CAP2     = 1           // with NEG: highest PHY capability is Gen 2x1 (0: Gen 1x1, falls back to Gen 1)
 ) (
@@ -86,6 +88,7 @@ module usb3_dev_pipe #(
   output logic        tx_start_block,
   output logic [3:0]  tx_sync_header,
   output logic        tx_data_valid,
+  output logic        tx_ones_zeros,
   // PIPE: PHY to MAC
   input  logic        phy_status,
   input  logic        rx_valid,
@@ -102,7 +105,7 @@ module usb3_dev_pipe #(
   localparam [7:0] K_COM = 8'hBC, K_SKP = 8'h3C, K_SDP = 8'h5C, K_EDB = 8'h7C, K_SHP = 8'hFB, K_END = 8'hFD, K_SLC = 8'hFE, K_EPF = 8'hF7;
   localparam integer S_RST = 0, S_RXD_Q = 1, S_RXD_A = 2, S_POLL_LFPS = 4, S_POLL_EQ = 5, S_POLL_ACT = 6, S_POLL_CFG = 7, S_POLL_IDLE = 8, S_U0 = 9,
                      S_UX = 10, S_REC_ACT = 11, S_REC_CFG = 12, S_REC_IDLE = 13, S_INACT = 14, S_UX_ENTER = 15, S_UX_EXIT = 17,
-                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21;
+                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21, S_TO = 22, S_COMP = 23;
   localparam integer U_NONE = 0, U_IDLE = 1, U_TS1 = 2, U_TS2 = 3, U_TSEQ = 4, U_SKP = 5, U_LC = 6, U_HP = 7, U_DPP = 8,
                      U_SYNC = 9, U_SDS = 10, U_PAD = 11, U_DPH = 12;   // Gen 2 units
   // Gen 2 symbol modes (scrambler handling of one symbol): scrambled, bypass, bypass + advance, TS symbol 14 / 15, last SYNC symbol (reseed), SKP seed symbols
@@ -148,6 +151,8 @@ module usb3_dev_pipe #(
   logic [31:0] out_dw0, out_dw1, out_dw2;
   integer nb_left, nb_inflight, nb_ack;           // NOTIFY_BURST: packets still to send, header packets sent and not yet acknowledged, the sequence number the next LGOOD must carry
   logic   nb_started;
+  logic   ever_poll_ok, comp_ping, o_toz, to_hit, fault44_done;   // the first Polling.LFPS handshake after power-on succeeded; Ping.LFPS received; TxOnesZeros; a polling timer expired
+  integer comp_idx, comp_n, to_ph, n_timeouts;                 // Compliance Mode: current pattern CP0..CP8, cycles in it; polling timeout sequencing; timeouts taken
   logic   plain_mode;                              // NEG: the partner is a SuperSpeed port (no SCD seen): ordinary Polling.LFPS bursts, then Polling.RxEQ at Gen 1 (7.5.4.3.2)
   integer plain_tx, neg_rxb, n_fallbacks;          // ordinary bursts sent, LFPS bursts received since Polling.LFPS began, SuperSpeed fallbacks taken (reported once)
   integer fault_poll_done;
@@ -699,6 +704,7 @@ module usb3_dev_pipe #(
     begin
       st = s;
       t_st = cyc;
+      if (s == S_POLL_EQ) ever_poll_ok = 1;
       u_len = 0; u_idx = 0;
       u_ch0 = U_NONE; u_ch1 = U_NONE; ts_since_sync = 32; tseq_since_sync = 16384; sds_sent = 0;
       ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0; ts_seen_any = 0;
@@ -1802,6 +1808,7 @@ module usb3_dev_pipe #(
     tx_linkfn = 0; tx_ts_bad = 0; tx_dpp_len = 0; tx_dpp_crc = 0; lcq_n = 0; ux_kind = 0; n_ts2 = 0;
     ev_hp = 0; ev_lc = 0; ev_dpp = 0; rx_dpp_end_ok = 0; ts_seen_any = 0; ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0;
     lf_ph = 0; lf_tx_n = 0; lf_rx_n = 0; lf_rx_len = 0; lf_sent_at_first = 0; lf_rx_prev = 0; tseq_n = 0; ux_exit_len = 0; ux_t = 0; lfps_now = 0;
+    ever_poll_ok = 0; comp_ping = 0; o_toz = 0; to_hit = 0; fault44_done = 0; comp_idx = 0; comp_n = 0; to_ph = 0; n_timeouts = 0; tx_ones_zeros = 1'b0;
     tx_seq = 0; rx_seq = 0; nb_inflight = 0; nb_left = 0; nb_ack = 0; nb_started = 0; plain_mode = 0; plain_tx = 0; neg_rxb = 0; n_fallbacks = 0; fault_poll_done = 0; out_seq = 0; out_valid = 0; out_has_dpp = 0; out_resent = 0; out_taken = 0; need_tx = 0; dpp_follow = 0; tx_pend = 0;
     remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
@@ -1837,6 +1844,8 @@ module usb3_dev_pipe #(
         lf_rx_n = lf_rx_n + 1;
       end
       if (lf_rx_prev && st == S_PNEG) neg_burst(lf_rx_start, lf_rx_len);
+      if (dbg && lf_rx_prev && st == S_COMP) $display("DBG cyc=%0d compliance burst of %0d cycles (pattern %0d)", cyc, lf_rx_len, comp_idx);
+      if (lf_rx_prev && st == S_COMP && lf_rx_len >= 10 && lf_rx_len <= 150) comp_ping = 1;   // Ping.LFPS (40..200 ns = 20..100 cycles; margins for the PHY's reflection)
       lf_rx_len = 0;
     end
     lf_rx_prev = lfps_now;
@@ -1847,7 +1856,7 @@ module usb3_dev_pipe #(
     if (ev_dpp) on_dpp_event();
     if (!lfps_now) warm_armed = 1;
     else if (WARM_DET != 0 && warm_armed && lf_rx_len >= ((fault == 6'd13) ? WARM_DET * 8 : WARM_DET)
-             && (st == S_POLL_LFPS || st == S_POLL_EQ || st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE || st == S_U0
+             && (st == S_POLL_LFPS || st == S_COMP || st == S_POLL_EQ || st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE || st == S_U0
                  || st == S_REC_ACT || st == S_REC_CFG || st == S_REC_IDLE || st == S_HOT_ACT || st == S_HOT_EXIT)) begin
       // Warm Reset detected: reset the function and the port configuration, answer with LFPS (P0), then Rx.Detect
       warm_armed = 0;
@@ -1855,6 +1864,22 @@ module usb3_dev_pipe #(
       ever_u0 = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0; pm_state = 0; want_rec = 0;
       st = S_WARM; t_st = cyc; u_len = 0; u_idx = 0; pd_wait = 0; warm_ph = 0; rate_wait = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
     end
+    // Polling timeouts (7.5.4, Table 7-12): Polling.LFPS 360 ms, Polling.Active / Configuration 12 ms, Polling.Idle 2 ms. The very first Polling.LFPS attempt after power-on that times
+    // out enters Compliance Mode (7.5.4.3.2, Gen 1 only); every other timeout returns to Rx.Detect. Faults: 40 no Polling.LFPS timeout, 42 Compliance Mode after a quarter of the timer.
+    to_hit = 1'b0;
+    if ((st == S_POLL_LFPS || st == S_PNEG) && fault != 6'd40 && cyc - t_st >= ((fault == 6'd42 && !ever_poll_ok) ? POLL_TO / 4 : POLL_TO)) to_hit = 1'b1;
+    if ((st == S_POLL_ACT || st == S_POLL_CFG) && cyc - t_st >= ACT_TO) to_hit = 1'b1;
+    if (st == S_POLL_IDLE && cyc - t_st >= ACT_TO / 6) to_hit = 1'b1;
+    if (to_hit) begin
+      n_timeouts = n_timeouts + 1;
+      u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE; pd_wait = 0; rate_wait = 0; warm_ph = 0; to_ph = 0;
+      if ((st == S_POLL_LFPS || st == S_PNEG) && !ever_poll_ok && !g2) begin
+        st = S_COMP; t_st = cyc; comp_idx = 0; comp_n = 0; comp_ping = 0; t_lfsr = 16'hffff; sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0;
+      end else begin
+        st = S_TO; t_st = cyc;
+      end
+    end
+    o_toz = 1'b0;
     tx_data <= 8'h00;
     tx_data_k <= 1'b0;
     tx_start_block <= 1'b0;
@@ -1889,6 +1914,43 @@ module usb3_dev_pipe #(
         endcase
       end
       S_PNEG: neg_cycle();
+      S_TO: begin
+        // a polling timer expired: back to Rx.Detect (P2; at 10 GT/s the rate returns to 5 GT/s first, as after a Warm Reset)
+        o_txei = 1; o_txdet = 0;
+        if (to_ph == 0) begin
+          if (g2) begin o_rate = 4'd0; rate_wait = 1; to_ph = 1; end
+          else begin o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
+        end else if (to_ph == 1) begin
+          if (rate_wait && phy_status) begin rate_wait = 0; g2 = 0; skp_int = 354; smask = 7; o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
+        end else if (pd_wait && phy_status) begin
+          pd_wait = 0; to_ph = 0;
+          st = S_RXD_Q; t_st = cyc;
+        end
+      end
+      S_COMP: begin
+        // Compliance Mode (7.5.5): the Gen 1 compliance patterns CP0..CP8 of Table 6-14, the next one upon each Ping.LFPS (6.4.4); no SKP ordered sets. Faults: 43 a SKP in CP1
+        // (U3-Q1), 44 the pattern skips CP2 on a Ping (U3-Q2), 45 the pattern advances by itself (U3-Q2)
+        o_txei = 0; o_txdet = 0;
+        if (comp_ping || (fault == 6'd45 && comp_idx == 1 && comp_n == 5000)) begin
+          comp_ping = 0;
+          if (fault == 6'd44 && !fault44_done && comp_idx == 1) begin fault44_done = 1; comp_idx = comp_idx + 2; end
+          else comp_idx = (comp_idx == 8) ? 0 : comp_idx + 1;
+          comp_n = 0; t_lfsr = 16'hffff;
+        end
+        case (comp_idx)
+          0: begin tx_data <= 8'h00 ^ lfsr_mask(t_lfsr); t_lfsr = lfsr_adv(t_lfsr); end
+          1: begin
+            if (fault == 6'd43 && comp_n == 100) begin tx_data <= K_SKP; tx_data_k <= 1'b1; end
+            else tx_data <= 8'h4A;
+          end
+          2: tx_data <= 8'h78;
+          3: begin tx_data <= K_COM; tx_data_k <= 1'b1; end
+          4: begin o_txei = 1; o_txdet = ((comp_n % 5000) < 500); end
+          5, 6: begin tx_data <= 8'hFC; tx_data_k <= 1'b1; end
+          default: begin o_toz = 1'b1; tx_data <= 8'h00; end
+        endcase
+        comp_n = comp_n + 1;
+      end
       S_POLL_LFPS: begin
         o_txei = 1;
         o_txdet = (lf_ph < 500);
@@ -2124,6 +2186,7 @@ module usb3_dev_pipe #(
     reset_n <= o_rst;
     power_down <= o_pd;
     tx_elec_idle <= o_txei;
+    tx_ones_zeros <= o_toz;
     tx_detect_rx <= o_txdet;
     rx_termination <= o_term;
     rx_polarity <= 1'b0;

@@ -344,10 +344,10 @@ quiet core (about 1 wall-second per simulated microsecond in this phase):
 | write leveling (`wl m0/m1`: 27 probes at TS 16, validate 16 probes at step 4) | 129 - 1343 us (1.21 ms) | about 50 min | DQS/CK transition at tap 128 on both modules (window of 5 probes), validated 120; `tCK equivalent taps: 312` |
 | MPR read leveling, module 0 | from 1343 us | about 95 min | candidates at bitslips 2-5 (one group), windows of 3 / 9 / 10 / 10 probes, best `b4`, delay 256 +- 64 taps: exactly what `ddr4_mini` gave, i.e. the PHY finds the same operating point against the real model |
 | MPR read leveling, module 1 | | about 95 min (projected, same scan) | candidates at bitslips 2-5 (one group) |
-| write latency calibration, final read leveling, traffic | | not reached within this session | see "State" below |
+| write latency calibration, final read leveling, traffic | | not reached within this session | the runs continue in the background (logs `/mnt/bulk/carc-scratch-models/ldx/full2/full2.log`, `.../full3/full3.log`); only `+FAST_CAL` has a PASS so far |
 
 The expensive step is `center_module` (two sweeps of 32 probes, each probe = 3 write/read seeds through the DFII) and the read-window scans: the full flow is projected at
-7-9 hours of one core, so it does not fit one session. The run is left in the background with a 15 h bound; its log is the result.
+7-9 hours of one core, so it does not fit one session. Two runs were left in the background (one with a 25 000 s bound that will most likely be cut before the final read leveling, one with 15 h); their logs are the result. A TS = 32 stride (a testbench variable, no model change) roughly halves the scans.
 
 Pins for the optional CPU variant (not generated here): `pythondata-cpu-serv 111947d7ab652c28642d7ff0a528dae293ca4601`,
 `pythondata-software-picolibc 6a13ccce7c575b32c102dd9dc52178505b81fe39`,

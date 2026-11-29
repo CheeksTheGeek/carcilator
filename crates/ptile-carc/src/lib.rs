@@ -88,6 +88,7 @@ const SD: usize = 256;
 const SH: usize = 128;
 const SP: usize = 32;
 
+#[allow(clippy::too_many_arguments)]
 fn cycle_from_planes(mode: Mode, data: &[u64], hdr: &[u64], prfx: &[u64], sop: u64, eop: u64, valid: u64, err: u64) -> Cycle {
     let mut c = Cycle::idle(mode);
     for (s, g) in c.0.iter_mut().enumerate() {

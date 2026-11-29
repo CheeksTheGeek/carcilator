@@ -249,7 +249,7 @@ impl PtileCore {
                 bit(cmd, 1) << 15 | bit(cmd, 6) << 13 | bit(cmd, 8) << 12 | bit(devctl, 2) << 11 | bit(devctl, 1) << 10 | bit(devctl, 0) << 9
                     | bit(devctl, 3) << 8 | bit(cmd, 2) << 7 | bit(devctl, 8) << 6 | ((devctl >> 12 & 7) as u16) << 3 | (devctl >> 5 & 7) as u16
             }
-            0x01 => bit(devctl, 11) << 14 | bit(devctl, 4) << 13 | u16::from(self.core.cpl_id() >> 3 & 0x1f) << 8 | (o.bus_number as u16),
+            0x01 => bit(devctl, 11) << 14 | bit(devctl, 4) << 13 | (self.core.cpl_id() >> 3 & 0x1f) << 8 | (o.bus_number as u16),
             0x02 => bit(cmd, 10) << 13 | bit(w(0x60 + 0x10), 3) << 14,
             0x05 => (1u16 << o.speed.min(3)) << 12,
             0x06 => w(0x4c) as u16,

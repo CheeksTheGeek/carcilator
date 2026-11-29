@@ -124,7 +124,7 @@ fn cdts_model_reports_the_engine_limits_and_infinite_completions_as_0xfff() {
         let (v, idx) = m.step();
         seen[credit::counter_of_idx(idx).unwrap()] = Some(u32::from(v));
     }
-    assert_eq!(seen, [Some(32), Some(32), Some(0xfff + 5 & 0xfff), Some(128), Some(96), Some(0xffff_u32 + 20 & 0xffff)]);
+    assert_eq!(seen, [Some(32), Some(32), Some((0xfff + 5) & 0xfff), Some(128), Some(96), Some((0xffff_u32 + 20) & 0xffff)]);
     // the limit follows the partner's updates (absolute counts, modulo the counter width)
     m.set_engine([[0x1010, 3, 0x10_0100, 12], [32, 0, 96, 0], [0, 5, 0, 20]]);
     assert_eq!(m.value(credit::PH), 0x010);

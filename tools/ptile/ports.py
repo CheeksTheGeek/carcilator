@@ -88,7 +88,7 @@ S = f'{G} 4.4.7 Tbl 57'
 row('p0_tx_cdts_limit_o', 'output', 16, 'credit', S, '', 'cumulative link-partner credit limit, rolls over; header types use the low 12 bits')
 row('p0_tx_cdts_limit_tdm_idx_o', 'output', 3, 'credit', S, '', '000 PH 001 NPH 010 CPLH 011 rsv 100 PD 101 NPD 110 CPLD 111 rsv')
 # ---- tags (4.4.8 Tbl 58)
-row('p0_10bits_tag_req_en_o', 'output', 8, 'tag', f'{G} 4.4.8 Tbl 58', '', 'per PF; x16 core only (always-on 10-bit tags on Port 0)')
+row('p0_10bits_tag_req_en_o', 'output', 8, 'tag', f'{G} 4.4.8 Tbl 58', '', 'per PF; x16 core only (always-on 10-bit tags on Port 0); the shell drives bit 0 from Device Control 2 bit 12 of PF0')
 # ---- hard IP status (4.5 Tbl 61)
 S = f'{G} 4.5 Tbl 61'
 row('p0_link_up_o', 'output', 1, 'status', S)

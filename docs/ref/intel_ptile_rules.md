@@ -88,12 +88,17 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-IN-01 | A | `app_int_i[f]` is held for at least 8 `coreclkout_hip` cycles; a rising edge is an Assert_INTx, a falling edge a Deassert_INTx of PF `f` | 4.6.1 Tbl 62 |
 | PT-IN-02 | A | MSI and legacy interrupts are mutually exclusive: the application issues an MSI MWr only when `tl_cfg` MSI enable (0x0C bit 0) is set and the vector is within Multiple Message Enable; INTx only with MSI disabled | 4.6, 4.6.2 |
 | PT-IN-03 | A | an MSI-X or MSI memory write is a single-DW MWr, 3-DW header when the upper address is 0, else 4-DW | 4.6.2, 4.6.3.1 |
+| PT-IN-04 | A | an MSI write's data equals the base data (`tl_cfg` 0x0D) outside the low Multiple Message Enable bits (`tl_cfg` 0x0C [4:2]); the vector in those bits is below 2^MME | 4.6.2, PCI Local Bus MSI |
+| PT-ID-05 | M | a completion delivered for a 10-bit tag request carries the T9/T8 bits of its request (the low 8 bits alone do not identify it) | 4.4.8 |
+| PT-ID-06 | A | `[I]` T9/T8 of a request are set only while `p0_10bits_tag_req_en_o[0]` is high (Device Control 2 bit 12); valid 10-bit tags are 256..767 | 4.4.8 Tbl 58 |
 | PT-CF-01 | M | `tl_cfg_func_o` steps through the enabled PFs; `tl_cfg_ctl_o` carries the register selected by `tl_cfg_add_o` (Tbl 74) for that function, and the full set 0x00..0x1D of one PF is driven before the next | 4.10 Tbl 73/74, Fig. 40 [I: order and period] |
 | PT-CF-02 | M | `tl_cfg` values are valid encodings: Max Payload / Max Read Request <= 5 (4096 B), link speed one-hot Gen1..4 (0x05), link width 1/2/4/8/16 (0x1C); they reflect the configuration space (checked against the model's own configuration space by the shell test, not by the checker) | 4.10 Tbl 74 |
 | PT-ST-01 | M | `link_up_o` implies `dl_up_o` implies LTSSM state S_L0 (0x11) or a recovery state; `reset_status_n` is low until `pin_perst_n` is released | 4.5 Tbl 61, 4.2.2.1 Tbl 48 [I for the implication of link_up] |
 | PT-ST-02 | M | `dl_timer_update_o` pulses when link speed, link width or Max Payload Size changes | 4.10 Tbl 75 |
 | PT-FL-01 | A | after `flr_rcvd_pf_o[f]` the application asserts `flr_completed_pf_i[f]` within 100 ms | 4.2.2.2 Tbl 49 |
 | PT-FL-02 | M | `flr_rcvd_pf_o[f]` stays high until `flr_completed_pf_i[f]` | Tbl 49 |
+| PT-FL-03 | A | `flr_completed_pf_i[f]` is a one-cycle pulse | 4.2.2.2 Tbl 49 ("A one-cycle pulse on any bit") |
+| PT-FL-04 | M | `flr_rcvd_pf_o[f]` falls within 1024 cycles after the `flr_completed_pf_i[f]` pulse; the guide says it stays high "until" the pulse and gives no figure [I] | Tbl 49 |
 | PT-ER-01 | A | `app_err_hdr_i` carries header DW0..3 then the prefix in the four cycles after `app_err_valid_i`; the cycle of `app_err_valid_i` has `app_err_info_i` and `app_err_func_num_i` valid | 4.7 Tbl 67 |
 
 ## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape

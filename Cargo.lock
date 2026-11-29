@@ -67,6 +67,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtile-axis"
+version = "0.1.0"
+dependencies = [
+ "pcie4-axis",
+ "ptile-axis",
+]
+
+[[package]]
 name = "usb"
 version = "0.1.0"
 dependencies = [

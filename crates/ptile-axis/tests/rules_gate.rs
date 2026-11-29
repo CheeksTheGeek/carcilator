@@ -181,6 +181,22 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             t.bar = 0;
             place(s, 120, true, &[t], M);
         }),
+        ("PT-ID-05", |s, _| {
+            for x in s.iter_mut() {
+                x.tag10_en = true;
+            }
+            let mut r = mrd(0x1000, 4, 6);
+            r.hdr[0] |= 1 << 19; // tag 0x106
+            place(s, 150, false, &[r], M);
+            let mut c = cpld(6, 4);
+            c.bar = 0;
+            place(s, 250, true, &[c], M); // the completion has T8 = 0
+        }),
+        ("PT-ID-06", |s, _| {
+            let mut r = mrd(0x1000, 4, 6);
+            r.hdr[0] |= 1 << 19;
+            place(s, 150, false, &[r], M); // 10-bit tag with p0_10bits_tag_req_en_o low
+        }),
         ("PT-TE-01", |s, _| {
             let mut g = seg_of(&mwr(0x4000, 24), false, 0);
             g.err = true;
@@ -205,6 +221,20 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             t.hdr = vec![dw0(3, 0, 1), 0xf, 0, 0xFEE0_0000];
             place(s, 110, false, &[t], M);
         }),
+        ("PT-IN-04", |s, _| {
+            // MME = 0 (one vector): the data must be the base data; a vector bit in it is a vector beyond the enabled ones
+            for x in s.iter_mut() {
+                if x.tl_add == 0x0c {
+                    x.tl_ctl |= 1;
+                }
+                if x.tl_add == 0x0d {
+                    x.tl_ctl = 0x4000;
+                }
+            }
+            let mut t = mwr(0xFEE0_0000, 1);
+            t.data = vec![0x4003];
+            place(s, 100, false, &[t], M);
+        }),
         ("PT-CF-01", |s, _| s[100].tl_add = 0x1d),
         ("PT-CF-02", |s, _| {
             for x in s.iter_mut().filter(|x| x.tl_add == 0x05) {
@@ -227,6 +257,19 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             for x in s[100..110].iter_mut() {
                 x.flr_rcvd_pf = 1;
             }
+        }),
+        ("PT-FL-03", |s, _| {
+            s[100].flr_rcvd_pf = 1;
+            s[101].flr_rcvd_pf = 1;
+            s[101].flr_completed_pf = 1;
+            s[102].flr_completed_pf = 1;
+        }),
+        ("PT-FL-04", |s, c| {
+            c.flr_drop_limit = 10;
+            for x in s[100..200].iter_mut() {
+                x.flr_rcvd_pf = 1;
+            }
+            s[102].flr_completed_pf = 1;
         }),
         ("PT-ER-01", |s, _| {
             s[100].err_valid = true;

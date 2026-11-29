@@ -1,0 +1,277 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The catalogue gate: the rule IDs of `docs/ref/intel_rtile_rules.md`, the checker's `RULES` and the negative tests below are the same set,
+//! the baseline scenario is clean, and every negative makes its own rule fire. Prints the counts.
+
+mod common;
+use common::*;
+use rtile_axis::check::{CheckCfg, Checker, Sample, INFERRED, RULES};
+use rtile_axis::{tlp_slots, Seg};
+use std::collections::BTreeSet;
+
+type Neg = fn(&mut Vec<Sample>, &mut CheckCfg);
+
+fn negatives() -> Vec<(&'static str, Neg)> {
+    vec![
+        ("RT-FR-01", |s, _| s[5].rx.0[0].sop = true),
+        ("RT-FR-02", |s, _| s[300].tx.0[1].dvalid = true),
+        ("RT-FR-03", |s, _| {
+            let mut g = tlp_slots(&mrd(0x1000, 16, 6)).remove(0);
+            g.dvalid = false;
+            s[100].tx.0[1] = g;
+        }),
+        ("RT-FR-04", |s, _| s[100].tx.0[0] = Seg { hvalid: true, ..Default::default() }),
+        ("RT-FR-05", |s, _| {
+            let mut t = mwr(0x2000, 1);
+            t.prfx = 0x1234_5678;
+            place_tx(s, 150, &t);
+        }),
+        ("RT-FR-06", |s, _| {
+            let t = mwr(0x4000, 16);
+            let mut g = tlp_slots(&t).remove(0);
+            g.eop = true; // Length 16, one 8-DW slot
+            s[150].tx.0[0] = g;
+        }),
+        ("RT-FR-07", |s, _| {
+            place_rx(s, 220, &[{
+                let mut t = mwr(0xA000, 4);
+                t.bar = 0;
+                t
+            }]);
+            s[220].rx.0[0].empty = 0;
+        }),
+        ("RT-FR-08", |s, _| s[100].x_tx_ctl = true),
+        ("RT-FR-09", |s, _| {
+            for k in 0..4 {
+                s[250].rx.0[k] = tlp_slots(&mrd(0x1000, 1, k as u8)).remove(0);
+                s[250].rx.0[k].dvalid = false;
+            }
+        }),
+        ("RT-FR-10", |s, _| {
+            let sl = tlp_slots(&mwr(0x5000, 16));
+            let mut a = sl[0].clone();
+            a.eop = false;
+            s[150].tx.0[0] = a;
+            s[152].tx.0[0] = sl[1].clone();
+        }),
+        ("RT-RD-01", |s, _| {
+            for x in s[100..130].iter_mut() {
+                x.tx_ready = false;
+            }
+            place_tx(s, 125, &mrd(0x1000, 1, 9));
+        }),
+        ("RT-RD-02", |s, _| s[3].tx_ready = true),
+        ("RT-RD-03", |s, _| s[50].rx_ready = false),
+        ("RT-RX-01", |s, _| {
+            let sl = tlp_slots(&{
+                let mut t = mwr(0xA000, 24);
+                t.bar = 0;
+                t
+            });
+            s[230].rx.0[0] = sl[0].clone();
+            s[230].rx.0[2] = sl[1].clone();
+            s[230].rx.0[3] = sl[2].clone();
+        }),
+        ("RT-RX-02", |s, _| {
+            let mut g = tlp_slots(&mwr(0xA000, 24)).remove(0);
+            g.eop = false;
+            s[230].rx.0[0] = g;
+        }),
+        ("RT-CR-01", |s, _| s[2].rx_ack[0] = true),
+        ("RT-CR-02", |s, _| s[5].rx_update[0] = true),
+        ("RT-CR-03", |s, _| s[21].rx_init[0] = false),
+        ("RT-CR-04", |s, _| {
+            for x in s.iter_mut() {
+                x.rx_cnt[0] = 1;
+            }
+        }),
+        ("RT-CR-05", |s, _| {
+            for k in 0..4 {
+                place_rx(s, 240 + 20 * k, &[mwr(0xA000, 64)]);
+            }
+            for x in s.iter_mut().filter(|x| x.rx_update[3]) {
+                x.rx_cnt[3] = 1; // 12 data credits granted: four 64-DW writes need 64
+            }
+        }),
+        ("RT-CR-06", |s, _| place_rx(s, 12, &[mwr(0xA000, 1)])),
+        ("RT-CR-07", |s, _| s[11].tx_update[0] = true),
+        ("RT-CR-08", |s, _| s[26].tx_init[0] = false),
+        ("RT-CR-09", |s, _| s[3].tx_ack[0] = true),
+        ("RT-CR-10", |s, _| {
+            let mut at = 140;
+            for _ in 0..13 {
+                at = place_tx(s, at, &mwr(0x6000, 64)); // 16 data credits each: 208 > 180
+            }
+        }),
+        ("RT-ID-01", |s, _| {
+            let mut t = mwr(0x2000, 1);
+            t.hdr[1] |= 1 << 16;
+            place_tx(s, 150, &t);
+        }),
+        ("RT-ID-02", |s, _| {
+            place_tx(s, 150, &mrd(0x1000, 4, 5)); // tag 5 is still outstanding
+        }),
+        ("RT-ID-03", |s, _| {
+            place_tx(s, 150, &mwr(0x7000, 80)); // 320 bytes > MPS 256
+        }),
+        ("RT-ID-04", |s, _| {
+            let mut t = mrd(0x1000, 4, 6);
+            t.hdr[0] |= 1 << 19; // T8 with 10-bit tags not enabled
+            place_tx(s, 150, &t);
+        }),
+        ("RT-ID-05", |s, _| {
+            for x in s.iter_mut() {
+                x.cfg.ten_bit_tag_en = true;
+            }
+            let mut t = mrd(0x1000, 4, 6);
+            t.hdr[0] |= 1 << 19;
+            place_tx(s, 150, &t); // tag 0x106
+            place_rx(s, 260, &[cpld(6, 4)]); // completion with T8 = 0
+        }),
+        ("RT-IN-01", |s, _| {
+            for x in s[100..110].iter_mut() {
+                x.app_int_ready = 0;
+            }
+            s[100].app_int = 1;
+            for x in s[101..110].iter_mut() {
+                x.app_int = 0;
+            }
+            for x in s[100..101].iter_mut() {
+                x.app_int = 1;
+            }
+        }),
+        ("RT-IN-02", |s, _| {
+            for x in s[90..].iter_mut() {
+                x.cfg.msi_en = true;
+            }
+            s[100].app_int = 1;
+        }),
+        ("RT-IN-03", |s, _| {
+            msi_cfg(s, true, 0);
+            let t = Tlp4::msi(0x4000);
+            place_tx(s, 150, &t);
+        }),
+        ("RT-IN-04", |s, _| {
+            msi_cfg(s, true, 0);
+            let mut t = mwr(0xFEE0_0000, 1);
+            t.data = vec![0x4003];
+            place_tx(s, 150, &t);
+        }),
+        ("RT-IN-05", |s, _| {
+            msi_cfg(s, false, 0);
+            let mut t = mwr(0xFEE0_0000, 1);
+            t.data = vec![0x4000];
+            place_tx(s, 150, &t);
+        }),
+        ("RT-RC-01", |s, _| {
+            s[100].rc_read = true;
+            s[100].rc_wait = true;
+        }),
+        ("RT-RC-02", |s, _| {
+            s[100].rc_read = true;
+            s[102].rc_read = true;
+        }),
+        ("RT-RC-03", |s, _| s[100].rc_valid = true),
+        ("RT-FL-01", |s, c| {
+            c.flr_limit = 10;
+            s[100].flr_rcvd = 1;
+        }),
+        ("RT-FL-02", |s, _| {
+            for x in s[100..120].iter_mut() {
+                x.flr_rcvd = 1;
+            }
+        }),
+        ("RT-FL-03", |s, _| {
+            s[100].flr_rcvd = 1;
+            for x in s[101..104].iter_mut() {
+                x.flr_completed = 1;
+            }
+        }),
+        ("RT-FL-04", |s, _| s[100].flr_completed = 1),
+    ]
+}
+
+use rtile_axis::Tlp;
+
+struct Tlp4;
+impl Tlp4 {
+    /// An MSI write with a 4-DW header although the upper address is zero.
+    fn msi(data: u32) -> Tlp {
+        Tlp { hdr: vec![dw0(3, 0, 1), 0xf, 0, 0xFEE0_0000], data: vec![data], ..Default::default() }
+    }
+}
+
+/// MSI configuration of the endpoint for all samples: address 0xFEE00000, base data 0x4000, `mme`.
+fn msi_cfg(s: &mut [Sample], en: bool, mme: u8) {
+    for x in s.iter_mut() {
+        x.cfg.msi_en = en;
+        x.cfg.mme = mme;
+        x.cfg.msi_addr = 0xFEE0_0000;
+        x.cfg.msi_data = 0x4000;
+    }
+}
+
+fn doc_ids() -> BTreeSet<String> {
+    let t = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/intel_rtile_rules.md")).expect("rules.md");
+    t.lines().filter_map(|l| l.strip_prefix("| ").and_then(|r| r.split(' ').next()).filter(|id| id.starts_with("RT-")).map(String::from)).collect()
+}
+
+/// RT-FR-10, second half: a segment skipped inside a TLP (slot 0 in segment 0, slot 1 in segment 2).
+#[test]
+fn a_skipped_segment_inside_a_tlp_is_a_gap() {
+    let (mut s, cfg) = baseline();
+    let sl = tlp_slots(&mwr(0x5000, 16));
+    s[150].tx.0[0] = {
+        let mut a = sl[0].clone();
+        a.eop = false;
+        a
+    };
+    s[150].tx.0[2] = sl[1].clone();
+    let c = run(&s, cfg);
+    assert!(fired(&c, "RT-FR-10"), "{:?}", c.violations());
+}
+
+#[test]
+fn baseline_is_clean() {
+    let (s, cfg) = baseline();
+    let c = run(&s, cfg);
+    assert!(c.violations().is_empty(), "{:#?}", c.violations());
+}
+
+#[test]
+fn catalogue_is_the_document_is_the_negatives() {
+    let doc = doc_ids();
+    let cat: BTreeSet<String> = RULES.iter().map(|r| r.0.to_string()).collect();
+    let neg: BTreeSet<String> = negatives().iter().map(|n| n.0.to_string()).collect();
+    assert_eq!(RULES.len(), cat.len(), "duplicate IDs in RULES");
+    assert_eq!(negatives().len(), neg.len(), "duplicate negatives");
+    assert_eq!(doc, cat, "docs/ref/intel_rtile_rules.md vs RULES");
+    assert_eq!(cat, neg, "RULES vs negative tests");
+    for i in INFERRED {
+        assert!(cat.contains(*i), "INFERRED names unknown rule {i}");
+    }
+    println!("RULES-GATE: {} rules in the document, {} in the catalogue, {} negatives ({} inferred [I])", doc.len(), cat.len(), neg.len(), INFERRED.len());
+}
+
+#[test]
+fn every_negative_fires_its_rule() {
+    let mut bad = Vec::new();
+    for (id, f) in negatives() {
+        let (mut s, mut cfg) = baseline();
+        f(&mut s, &mut cfg);
+        let c = run(&s, cfg);
+        if !fired(&c, id) {
+            bad.push(format!("{id}: not detected (got {:?})", c.violations().iter().map(|v| v.rule).collect::<BTreeSet<_>>()));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    println!("RULES-GATE: all {} negatives fire their rule", negatives().len());
+}
+
+/// The gate itself must be able to fail: a checker that reports nothing makes every negative fail.
+#[test]
+fn the_gate_detects_a_blind_checker() {
+    let (mut s, mut cfg) = baseline();
+    (negatives()[3].1)(&mut s, &mut cfg);
+    let blind = Checker::new(cfg);
+    assert!(!fired(&blind, "RT-FR-04"), "an unused checker has no violations");
+}

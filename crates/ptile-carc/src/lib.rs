@@ -8,7 +8,9 @@
 //! of the model, default 27), `+PTILE_TX_STALL=<period>,<low>` (`tx_st_ready_o` low for `low` cycles of every `period`).
 
 pub mod conv;
+pub mod bridge;
 pub mod core;
+pub mod programs;
 
 use crate::core::{PtileCfg, PtileCore as Shell, PtileIn, PtileOut};
 use carcilator_rt::foreign::{Foreign, Init, Io};
@@ -59,6 +61,7 @@ struct Ports {
     pm_state: usize,
     pm_dstate: usize,
     flr_rcvd: usize,
+    tag10: usize,
 }
 
 pub struct PtileCore {
@@ -183,6 +186,7 @@ impl PtileCore {
         io.set_output(p.pm_state, u64::from(o.pm_state));
         io.set_output(p.pm_dstate, u64::from(o.pm_dstate));
         io.set_output(p.flr_rcvd, u64::from(o.flr_rcvd_pf));
+        io.set_output(p.tag10, u64::from(o.tag10_en));
     }
 }
 
@@ -190,6 +194,7 @@ impl Foreign for PtileCore {
     const CLOCKED: bool = true;
 
     fn new(init: &Init<'_>) -> Self {
+        programs::register_all();
         let mode = if init.param_int("X16").unwrap_or(1) != 0 { Mode::X16 } else { Mode::X8 };
         let base = CoreCfg::from_params(&|n| init.param_int(n))
             .unwrap_or_else(|e| panic!("ptile: {}: unsupported IP configuration: {}", init.instance, e.0));
@@ -204,7 +209,9 @@ impl Foreign for PtileCore {
             let (a, b) = v.split_once(',').unwrap_or_else(|| panic!("ptile: {}: +PTILE_TX_STALL={v}: want <period>,<low>", init.instance));
             cfg.tx_stall = (a.parse().expect("period"), b.parse().expect("low"));
         }
+        cfg.dsn = (init.param_int("DSN_DW2").unwrap_or(0) as u64 & 0xffff_ffff) << 32 | (init.param_int("DSN_DW1").unwrap_or(0) as u64 & 0xffff_ffff);
         cfg.check = init.plusarg("PTILE_CHECK").is_some_and(|v| v != "=0");
+        cfg.trace = init.plusarg("PTILE_TRACE").is_some_and(|v| v != "=0");
         cfg.infer_warn = init.plusarg("PTILE_INFER_WARN").is_some_and(|v| v != "=0");
         let shell = Shell::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance));
         let i = |n: &str| idx(init, false, n);
@@ -248,6 +255,7 @@ impl Foreign for PtileCore {
             pm_state: o("p0_pm_state_o"),
             pm_dstate: o("p0_pm_dstate_o"),
             flr_rcvd: o("p0_flr_rcvd_pf_o"),
+            tag10: o("p0_10bits_tag_req_en_o"),
         };
         PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false }
     }

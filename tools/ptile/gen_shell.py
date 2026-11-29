@@ -23,11 +23,10 @@ CORE_OUT = ['p0_rx_st_data_o', 'p0_rx_st_hdr_o', 'p0_rx_st_tlp_prfx_o', 'p0_rx_s
             'p0_rx_st_empty_o', 'p0_rx_st_bar_range_o', 'p0_rx_st_func_num_o', 'p0_rx_st_vf_active_o', 'p0_rx_st_vf_num_o',
             'p0_tx_st_ready_o', 'p0_tx_cdts_limit_o', 'p0_tx_cdts_limit_tdm_idx_o', 'p0_link_up_o', 'p0_dl_up_o', 'p0_ltssm_state_o',
             'p0_reset_status_n', 'p0_tl_cfg_ctl_o', 'p0_tl_cfg_add_o', 'p0_tl_cfg_func_o', 'p0_dl_timer_update_o', 'p0_pm_state_o',
-            'p0_pm_dstate_o', 'p0_flr_rcvd_pf_o']
+            'p0_pm_dstate_o', 'p0_flr_rcvd_pf_o', 'p0_10bits_tag_req_en_o']
 SV_OUT = {'coreclkout_hip': 'free-running at coreclkout_mhz', 'p0_pin_perst_n': 'the pin_perst_n input, passed through'}
 TIED = {
     'tx_p_out': 'the link is inside the core (two engines exchanging lanes in Rust)', 'tx_n_out': 'the link is inside the core',
-    'p0_10bits_tag_req_en_o': 'the shell supports 8-bit tags only (tags 256..767 are refused with a message)',
     'p0_surprise_down_err_o': 'surprise down is not modelled',
     'p0_serr_out_o': 'error signalling is not modelled', 'p0_hip_enter_err_mode_o': 'no internal RAM errors',
     'p0_cpl_timeout_o': 'completion timeouts are not modelled', 'p0_cpl_timeout_avmm_readdata_o': 'completion timeout FIFO not modelled',
@@ -87,6 +86,8 @@ def params(c):
         'MSIX_PBA_BIR': num(c.get('msix_pba_bir'), 0), 'MSIX_PBA_OFFSET': num(c.get('msix_pba_offset'), 0),
         'INTX_PIN': {'INTA': 1, 'INTB': 2, 'INTC': 3, 'INTD': 4}.get(str(c.get('interrupt_pin', 'NONE')).upper(), 0),
         'DSN_ENABLE': 1 if truthy(c.get('dsn_enabled', 'false')) else 0,
+        # guide 5.2.3.10 Tbl 99: the serial number is a static parameter pair (DW1 = lower 32 bits, DW2 = upper); the runtime-update port is not modelled
+        'DSN_DW1': num(c.get('dsn_dw1'), 0), 'DSN_DW2': num(c.get('dsn_dw2'), 0),
         'MAX_PAYLOAD_CAP': {128: 0, 256: 1, 512: 2, 1024: 3}.get(num(c.get('max_payload_bytes'), 512), 2),
         'EXT_TAG': 1, 'FLR_TIMEOUT': num(c.get('FLR_TIMEOUT'), 100000),
     }

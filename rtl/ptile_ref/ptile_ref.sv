@@ -8,7 +8,8 @@
 // register window overlays 0xF000..0xF03F (PIO sees the registers, the DMA sees the RAM beneath):
 //   0xF000 SRC_LO  0xF004 SRC_HI  0xF008 LEN  0xF00C DST_OFFSET (RW, ignored while BUSY)
 //   0xF010 CTRL (W, bit0 GO)      0xF014 STATUS (bit0 DONE, bit1 ERROR, bit2 BUSY, bit3 MSI_FAIL, [7:4] error code; W1C bit0/1/3)
-//   0xF018 IRQ_CTRL (bit0 MSI-X with vector in [15:8], bit1 INTx, both 0 = MSI vector 0)   0xF01C IRQ_STATUS (bit0, W1C)
+//   0xF018 IRQ_CTRL (bit0 MSI-X with vector in [15:8], bit1 INTx, both 0 = MSI with vector [23:16], 0 by default; a vector beyond the
+//          enabled ones (Multiple Message Enable) sets MSI_FAIL; the MSI data is the base data with the vector in its low MME bits)   0xF01C IRQ_STATUS (bit0, W1C)
 // DMA: read LEN bytes from host SRC into BAR0 RAM at DST_OFFSET (memory reads, tags 0..31, split at Max Read Request Size and
 // 4 KiB), write them back to host SRC+LEN (memory writes split at Max Payload Size and 4 KiB), then raise the interrupt.
 // MSI-X: table at MSIX_TBL_OFF in BAR0 RAM, PBA at MSIX_PBA_OFF (external, as the Xilinx reference).
@@ -44,7 +45,7 @@ module ptile_ref #(
   // TX (to the IP)
   output reg  [NSEG*256-1:0] tx_st_data,
   output reg  [NSEG*128-1:0] tx_st_hdr,
-  output wire [NSEG*32-1:0]  tx_st_tlp_prfx,
+  output reg  [NSEG*32-1:0]  tx_st_tlp_prfx,
   output reg  [NSEG-1:0]     tx_st_sop,
   output reg  [NSEG-1:0]     tx_st_eop,
   output reg  [NSEG-1:0]     tx_st_valid,
@@ -64,7 +65,14 @@ module ptile_ref #(
   initial if (!$value$plusargs("PTILE_FAULT=%d", FAULT)) FAULT = 0;
 
   assign tx_st_err = {NSEG{1'b0}};
-  assign tx_st_tlp_prfx = {NSEG*32{1'b0}};
+  // +PTILE_WIDE_TAGS=1: the DMA's read requests use 10-bit tags (T8 = 1: tags 256..287); =2: T9 = 1 (512..543). The completions must come back
+  // with the same T9/T8 (error code 7 otherwise). +PTILE_PREFIX=1: the DMA write-back carries a PASID TLP prefix (Fmt 100, Type 1_0001).
+  integer WIDE, PREFIX;
+  initial begin
+    if (!$value$plusargs("PTILE_WIDE_TAGS=%d", WIDE)) WIDE = 0;
+    if (!$value$plusargs("PTILE_PREFIX=%d", PREFIX)) PREFIX = 0;
+    tx_st_tlp_prfx = {NSEG*32{1'b0}};
+  end
 
   wire rst = ~reset_status_n | ~link_up;
 
@@ -87,6 +95,8 @@ module ptile_ref #(
   wire        msix_fmask = cfgv[12][6];
   wire [31:0] msi_lo = {cfgv[7], cfgv[6]};
   wire [31:0] msi_hi = {cfgv[9], cfgv[8]};
+  wire [2:0]  msi_mme = cfgv[12][4:2];
+  wire [15:0] msi_vmask = (16'h1 << msi_mme) - 16'h1;
 
   localparam [13:0] REG0 = 14'h3C00;     // dword index of 0xF000
   localparam [13:0] PBA0 = MSIX_PBA_OFF / 4;
@@ -268,6 +278,7 @@ module ptile_ref #(
         end
         if (h_kind == K_CPL) begin
           if (!tg_act[cur_hdr[44:40]]) begin err_set <= 1'b1; err_code <= 4'h6; end
+          else if ((WIDE == 1 && !cur_hdr[115]) || (WIDE == 2 && !cur_hdr[119])) begin err_set <= 1'b1; err_code <= 4'h7; end
           else if (cur_hdr[79:77] != 3'b000) begin err_set <= 1'b1; err_code <= 4'h1; end
         end
       end else begin
@@ -345,8 +356,14 @@ module ptile_ref #(
   reg        d_tag_ok;
   integer    t;
   reg        irq_go;
+  reg [7:0]  irq_vec;
+  reg [3:0]  int_cnt;
+  reg        flr_ext;
+  reg        flr_flush;
+  reg        flr_flush_done;
   reg [6:0]  irq_wait;
   reg [8:0]  scan;
+  reg        flr_prev;
   reg [31:0] tb_lo, tb_hi, tb_data, tb_ctl;
 
   always @(posedge clk) begin
@@ -356,7 +373,7 @@ module ptile_ref #(
       st_done <= 1'b0; st_err <= 1'b0; st_busy <= 1'b0; st_msifail <= 1'b0; st_ec <= 4'h0;
       r_src_lo <= 32'h0; r_src_hi <= 32'h0; r_len <= 32'h0; r_dst <= 32'h0; r_irq_ctrl <= 32'h0;
       irq_status <= 1'b0; pba_bits <= 256'h0; app_int <= 8'h0; irq_go <= 1'b0; scan <= 9'd0;
-      flr_completed_pf <= 8'h0;
+      flr_completed_pf <= 8'h0; flr_prev <= 1'b0; flr_flush <= 1'b0;
     end else begin
       if (clr_done) st_done <= 1'b0;
       if (clr_err) begin st_err <= 1'b0; st_ec <= 4'h0; end
@@ -418,6 +435,8 @@ module ptile_ref #(
               h = 128'h0;
               h[127:96] = dw0((|d_addr[63:32]) ? 3'b001 : 3'b000, 5'b00000, d_chunk[11:2]);
               h[95:64]  = {16'h0, 3'b000, d_tag, (d_chunk == 32'd4) ? 4'h0 : 4'hf, 4'hf};
+              if (WIDE == 1 || FAULT == 16) h[115] = 1'b1;
+              if (WIDE == 2) h[119] = 1'b1;
               if (|d_addr[63:32]) begin h[63:32] = d_addr[63:32]; h[31:0] = d_addr[31:0]; end
               else begin h[63:32] = d_addr[31:0]; end
               push(2'd0, h, 14'h0, 11'd0, 32'h0);
@@ -451,11 +470,17 @@ module ptile_ref #(
         end
         D_IRQ: begin
           st_done <= 1'b1; st_busy <= 1'b0; irq_status <= 1'b1;
-          if (r_irq_ctrl[1]) app_int[0] <= 1'b1;
+          if (FAULT == 12) app_int[0] <= 1'b1;   // FAULT 12: legacy INTx on top of the MSI (MSI enabled)
+          if (r_irq_ctrl[1]) begin app_int[0] <= 1'b1; int_cnt <= 4'd0; end
           else if (r_irq_ctrl[0]) begin
             if (!msix_en || r_irq_ctrl[15:8] >= MSIX_NV) st_msifail <= 1'b1;
             else pba_bits[r_irq_ctrl[15:8]] <= 1'b1;
-          end else irq_go <= 1'b1;
+          end else begin
+            // the refusal is decided here, with DONE (a host that reads STATUS right after DONE must see MSI_FAIL too)
+            irq_vec <= r_irq_ctrl[23:16];
+            if ((!msi_en && FAULT != 15) || ({8'h0, r_irq_ctrl[23:16]} > {1'b0, msi_vmask[14:0]} && FAULT != 13)) st_msifail <= 1'b1;   // FAULT 15: an MSI while MSI is disabled; FAULT 13: a vector beyond the enabled ones
+            else irq_go <= 1'b1;
+          end
           d_state <= D_IDLE;
         end
         default: d_state <= D_IDLE;
@@ -463,14 +488,13 @@ module ptile_ref #(
 
       // ---- MSI write (vector 0), built from the configuration output; it goes behind everything the DMA queued
       if (irq_go && !pushed && o_room) begin
-        if (!msi_en) st_msifail <= 1'b1;
-        else begin
+        begin
           h = 128'h0;
           h[127:96] = dw0((|msi_hi) ? 3'b011 : 3'b010, 5'b00000, 10'd1);
           h[95:64]  = {16'h0, 8'h0, 4'h0, 4'hf};
           if (|msi_hi) begin h[63:32] = msi_hi; h[31:0] = msi_lo & 32'hfffffffc; end
           else h[63:32] = msi_lo & 32'hfffffffc;
-          push(2'd2, h, 14'h0, 11'd1, {16'h0, cfgv[13]});
+          push(2'd2, h, 14'h0, 11'd1, {16'h0, (FAULT == 13) ? (cfgv[13] | 16'h3) : ((cfgv[13] & ~msi_vmask) | ({8'h0, irq_vec} & msi_vmask))});
         end
         irq_go <= 1'b0;
       end
@@ -490,11 +514,23 @@ module ptile_ref #(
         end
       end
 
+      // FAULT 11: the INTx level is dropped after 3 cycles (the guide: hold at least 8)
+      if (FAULT == 11 && app_int[0]) begin
+        int_cnt <= int_cnt + 4'd1;
+        if (int_cnt == 4'd2) app_int[0] <= 1'b0;
+      end
       // ---- function-level reset: forget the DMA, answer the next cycle
       flr_completed_pf <= 8'h0;
-      if (flr_rcvd_pf[0]) begin
+      flr_ext <= 1'b0;
+      if (FAULT == 14 && flr_completed_pf[0] && !flr_ext) begin flr_completed_pf <= 8'h1; flr_ext <= 1'b1; end   // FAULT 14: the completion held for two cycles
+      flr_prev <= flr_rcvd_pf[0];
+      if (flr_rcvd_pf[0] && !flr_prev) flr_flush <= 1'b1;   // queued TLPs of the dropped function are not sent (the one in progress finishes)
+      if (flr_flush && flr_flush_done) flr_flush <= 1'b0;
+      if (flr_rcvd_pf[0] && !flr_prev) begin   // one reset and one completed pulse per FLR, on the rising edge of flr_rcvd_pf_o
         d_state <= D_IDLE; st_busy <= 1'b0; tg_act <= 32'h0; cg_busy <= 1'b0; q_rp <= q_wp;
         irq_status <= 1'b0; app_int <= 8'h0; pba_bits <= 256'h0; irq_go <= 1'b0;
+        r_src_lo <= 32'h0; r_src_hi <= 32'h0; r_len <= 32'h0; r_dst <= 32'h0; r_irq_ctrl <= 32'h0;   // every register; the RAM (memory) is kept
+        st_done <= 1'b0; st_err <= 1'b0; st_msifail <= 1'b0; st_ec <= 4'h0; d_err <= 1'b0;
         flr_completed_pf <= 8'h1;
       end
     end
@@ -527,11 +563,13 @@ module ptile_ref #(
     rdy_sh <= {rdy_sh[1:0], tx_st_ready};
     if (rst) begin
       o_rp <= 6'd0; cur_v <= 1'b0; tx_st_valid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
-      rdy_sh <= 3'b0;
+      rdy_sh <= 3'b0; flr_flush_done <= 1'b0;
     end else begin
-      tx_st_valid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
+      tx_st_valid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}}; tx_st_tlp_prfx <= {NSEG*32{1'b0}};
       if (rdy_sh[1] || FAULT == 2) begin   // FAULT 2: valid in cycles that are not ready cycles
         rp_v = o_rp; cv_v = cur_v; ck_v = cur_kind; ch_v = cur_h; ci_v = cur_idx; cn_v = cur_ndw; cd_v = cur_done; cm_v = cur_imm; sp_v = cur_sopp;
+        flr_flush_done <= 1'b0;
+        if (flr_flush && !cur_v) begin rp_v = o_wp; flr_flush_done <= 1'b1; end
         for (sg = 0; sg < NSEG; sg = sg + 1) begin
           if (!cv_v && (o_wp != rp_v)) begin
             cv_v = 1'b1; ck_v = o_kind[rp_v[4:0]]; ch_v = o_hdr[rp_v[4:0]]; ci_v = o_idx[rp_v[4:0]]; cn_v = o_ndw[rp_v[4:0]]; cm_v = o_imm[rp_v[4:0]];
@@ -550,6 +588,7 @@ module ptile_ref #(
             end
             if (ck_v == 2'd2) sd[31:0] = cm_v;
             tx_st_data[sg*256 +: 256] <= sd;
+            tx_st_tlp_prfx[sg*32 +: 32] <= (sp_v && PREFIX != 0 && ck_v == 2'd1) ? ((PREFIX == 2) ? 32'h1234_5678 : (32'h9100_0000 | 32'h000a_bcde)) : 32'h0;   // PREFIX 2: not a prefix (Fmt 000)
             tx_st_valid[sg] <= 1'b1;
             tx_st_sop[sg] <= sp_v;
             tx_st_hdr[sg*128 +: 128] <= sp_v ? ch_v : 128'h0;

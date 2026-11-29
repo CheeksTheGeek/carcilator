@@ -17,5 +17,8 @@
   "msix_table_offset": "0xE000",
   "msix_pba_offset": "0xF800",
   "interrupt_pin": "INTA",
-  "max_payload_bytes": 512
+  "max_payload_bytes": 512,
+  "dsn_enabled": "true",
+  "dsn_dw1": "0x89ABCDEF",
+  "dsn_dw2": "0x01234567"
 }

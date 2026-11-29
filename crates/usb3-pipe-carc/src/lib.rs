@@ -306,6 +306,10 @@ impl Foreign for Usb3PipeHost {
                 host.jobs.push_back(Job::BulkIn { expect: data });
             }
         }
+        // +USB3_LANESKEW=n (two-lane runs): the host's lane 1 trails lane 0 by n lane ticks of 2000 ps; 3 is within Table 6-34 (the RTL de-skews), 4 is not (U3-W1)
+        if let Some(n) = init.plusarg("USB3_LANESKEW=").and_then(|v| v.parse::<u32>().ok()) {
+            host.mac.fault = usb3::mac::Fault::LaneSkew(n);
+        }
         host.fault_retry_nrdy = init.test_plusarg("USB3_HOSTFAULT");
         host.fault_skip_ping = init.test_plusarg("USB3_ISOFAULT");
         host.fault_prime_nump0 = init.test_plusarg("USB3_STREAMFAULT");

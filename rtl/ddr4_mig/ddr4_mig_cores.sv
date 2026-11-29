@@ -58,7 +58,10 @@ module ddr4_dfi_phy_core #(
   input ck, input ck90, input ui_clk, input [71:0] dq_i,
   `DFI_C2P(input), `DFI_P2C(output),
   output ck_o, output reset_n_o, output [RANKS-1:0] cke_o, output [RANKS-1:0] cs_n_o, output act_n_o, output [17:0] a_o, output [1:0] bg_o, output [1:0] ba_o,
-  output [RANKS-1:0] odt_o, output [71:0] dq_o, output [8:0] dq_oe, output [8:0] dm_o, output [8:0] dqs_o, output [8:0] dqs_oe
+  output [RANKS-1:0] odt_o, output [71:0] dq_o, output [8:0] dq_oe, output [8:0] dm_o, output [8:0] dqs_o, output [8:0] dqs_oe,
+  // the per bit write path (docs/design/ddr4-mig.md, training): the waveform one quarter clock earlier than dq_o / dm_o, used with the delays
+  // wr_dly_o (16 bits per (lane, bit), bit 8 = DM_n, ps) while bit_wr_o is high, and the per bit read data delays rd_dly_o
+  output [71:0] dq_e_o, output [8:0] dq_oe_e, output [8:0] dm_e_o, output bit_wr_o, output [1295:0] wr_dly_o, output [1151:0] rd_dly_o
 );
 endmodule
 
@@ -125,7 +128,12 @@ module ddr4_dfi_phy #(
   wire c_init_complete, c_ctrlupd_ack, c_phyupd_req, c_lp_ack, c_err;
   wire [1:0] c_phyupd_type;
   wire [8:0] c_wrlvl_resp, c_rdlvl_resp;
-  wire [71:0] dq_i = {{(72 - 8 * LANES){1'b0}}, ddr4_dq};
+  wire [71:0] dq_i;
+  wire [71:0] dq_e_o;
+  wire [8:0] dq_oe_e, dm_e_o;
+  wire bit_wr_o;
+  wire [1295:0] wr_dly_o;
+  wire [1151:0] rd_dly_o;
 
   ddr4_dfi_phy_core #(.GRADE(GRADE), .TCK_PS(TCK_PS), .WIDTH(WIDTH), .DENSITY_GB(DENSITY_GB), .LANES(LANES), .ECC(ECC), .DM(DM), .RANKS(RANKS)) core (
     .ck(ck), .ck90(ck90), .ui_clk(ui), .dq_i(dq_i),
@@ -137,7 +145,8 @@ module ddr4_dfi_phy #(
     .dfi_ctrlupd_ack(c_ctrlupd_ack), .dfi_phyupd_req(c_phyupd_req), .dfi_phyupd_type(c_phyupd_type), .dfi_lp_ack(c_lp_ack),
     .dfi_wrlvl_resp(c_wrlvl_resp), .dfi_rdlvl_resp(c_rdlvl_resp), .dfi_err(c_err),
     .ck_o(ck_o), .reset_n_o(reset_n_o), .cke_o(cke_o), .cs_n_o(cs_n_o), .act_n_o(act_n_o), .a_o(a_o), .bg_o(bg_o), .ba_o(ba_o),
-    .odt_o(odt_o), .dq_o(dq_o), .dq_oe(dq_oe), .dm_o(dm_o), .dqs_o(dqs_o), .dqs_oe(dqs_oe));
+    .odt_o(odt_o), .dq_o(dq_o), .dq_oe(dq_oe), .dm_o(dm_o), .dqs_o(dqs_o), .dqs_oe(dqs_oe),
+    .dq_e_o(dq_e_o), .dq_oe_e(dq_oe_e), .dm_e_o(dm_e_o), .bit_wr_o(bit_wr_o), .wr_dly_o(wr_dly_o), .rd_dly_o(rd_dly_o));
 
   // PHY-to-controller signals: registered on the falling edge of the DFI clock
   always @(negedge ui) begin
@@ -183,10 +192,29 @@ module ddr4_dfi_phy #(
   assign ddr4_ba = ba_o;
   assign ddr4_odt = odt_o;
   // per byte lane: write leveling moves a lane's DQS and data (the PHY's calibration engine, crates/ddr4-dfi/src/train.rs)
+  // The classic waveform drives the pins until the training has given a bit a delay of its own (bit_wr_o): then DQ0..7 and DM_n are driven from
+  // the early waveform through a transport delay per bit (wr_dly_o: the quarter clock the waveform was advanced by plus the bit's tap offset); the
+  // read data comes back through the delay line of its bit (rd_dly_o), a delay of 0 is the net itself.
   generate for (genvar l = 0; l < LANES; l = l + 1) begin : g_lane
-    assign ddr4_dq[8 * l +: 8] = dq_oe[l] ? dq_o[8 * l +: 8] : 8'bz;
     assign ddr4_dqs_t[l] = dqs_oe[l] ? dqs_o[l] : 1'bz;
     assign ddr4_dqs_c[l] = dqs_oe[l] ? ~dqs_o[l] : 1'bz;
-    assign ddr4_dm_dbi_n[l] = dq_oe[l] ? dm_o[l] : 1'bz;
+    for (genvar b = 0; b < 8; b = b + 1) begin : g_bit
+      wire [15:0] wd = wr_dly_o[(l * 9 + b) * 16 +: 16];
+      wire [15:0] rd = rd_dly_o[(l * 8 + b) * 16 +: 16];
+      reg oe_q = 1'b0, v_q = 1'b0, r_q = 1'b0;
+      always @(*) begin oe_q <= #(wd) dq_oe_e[l]; v_q <= #(wd) dq_e_o[8 * l + b]; end
+      assign ddr4_dq[8 * l + b] = bit_wr_o ? (oe_q ? v_q : 1'bz) : (dq_oe[l] ? dq_o[8 * l + b] : 1'bz);
+      always @(*) r_q <= #(rd) ddr4_dq[8 * l + b];
+      assign dq_i[8 * l + b] = (rd == 16'd0) ? ddr4_dq[8 * l + b] : r_q;
+    end
+    begin : g_dm
+      wire [15:0] wd = wr_dly_o[(l * 9 + 8) * 16 +: 16];
+      reg oe_q = 1'b0, v_q = 1'b0;
+      always @(*) begin oe_q <= #(wd) dq_oe_e[l]; v_q <= #(wd) dm_e_o[l]; end
+      assign ddr4_dm_dbi_n[l] = bit_wr_o ? (oe_q ? v_q : 1'bz) : (dq_oe[l] ? dm_o[l] : 1'bz);
+    end
+  end endgenerate
+  generate for (genvar k = 8 * LANES; k < 72; k = k + 1) begin : g_pad
+    assign dq_i[k] = 1'b0;
   end endgenerate
 endmodule

@@ -113,14 +113,43 @@ pin-level PHY the answers come from the DDR4 devices on the pins (PHY-initiated 
    each byte lane's DQS and data are placed at the 0 -> X -> 1 transition nearest the nominal position. Nothing found: `WL-RANGE lane L`.
 2. **Read gate**: MR3 A2 with the staggered MPR format (a different pattern on every DQ, unique over 8 beats), four READs, one per capture shift 0..3 quarter clocks;
    the passing window per lane is recorded. Nothing passes: `RD-GATE lane L` (the lane's data arrives outside the training range).
-3. **Read centring**: the capture of each lane is placed in the middle of its window.
+3. **Read centring**: the capture of each lane is placed in the middle of its window; the lane's capture then moves one more quarter clock later (the delay lines
+   below only delay: the baseline is the late end of the lane's window).
+4. **Per bit stages, rank by rank** (all inside the third handshake: `dfi_rdlvl_resp` answers only after the last rank was verified, DFI-TRN rules unchanged):
+   * **Read DQ deskew** (`RD-DESKEW rank R lane L bit B`): MPR serial format, location 0 (0x55 on every DQ: every bit toggles every beat); one READ per tap value
+     0..47 of a per bit read data delay line (`tap_ps` = tCK / 4 / 24: 8 ps at DDR4-2400, 6 ps at DDR4-3200), all bits stepping together; the longest run of passing taps of
+     a bit is its window, the tap in the middle is kept (a window under 4 taps: `RD-DESKEW`).
+   * **VrefDQ start**: MR6 VrefDQ training mode (4.13: entry MRS with A7 / range, value MRS after tVREFDQE, exit MRS after Vref_time, tVREFDQX) sets code 25 of range 1
+     (76.25 %), the middle of the range.
+   * **Write DQ deskew** (`WR-DESKEW`): per tap value 0..47 of a per bit write delay line (tap 24 = the classic position, centred on DQS; the PHY's waveform for DQ / DM_n
+     is generated a quarter clock early and the line adds `Q + (tap - 24) x tap_ps`) an alternating 0xff / 0x00 BL8 burst is written to a scratch row and read back through
+     the trained read path; the passing taps of every bit give its window, as above. **DM_n** follows (`WR-DM`): the DQ taps are fixed, DM_n is swept with a mask pattern
+     whose masked beats must keep a prefilled value (DM_n sampled in the wrong beat or inside the mask corrupts the read-back).
+   * **VrefDQ** (`VREF-RANGE` / `VREF-COMMON`): in training mode a write / read-back experiment for every code of range 1 (range 2 too when the passing run reaches an end of
+     range 1), each after Vref_time (150 ns); a code passes when every bit of every byte lane reads back; the middle of the longest passing run is committed (MR6 is common to the
+     components of a rank, one value for all lanes, no PDA): no passing code on all lanes while one lane passes alone is `VREF-COMMON`. The write DQ deskew then runs again at
+     the trained VrefDQ (the eye is widest there; the centres follow it).
+   * **Verify** (`VERIFY`): a data dependent pattern written and read back with everything trained, then the scratch cells are zeroed, the row precharged and the rank refreshed
+     (a REF follows every stage: a 30 us calibration must not leave the device owing refreshes).
+   Per rank: every rank has its own tables (`Taps` in the PHY: the data enables select by `dfi_wrdata_cs_n` / `dfi_rddata_cs_n`), trained against its own components (rank 1's
+   receivers 24 ps apart from rank 0's give delays 3 taps apart, `crates/ddr4-dfi/tests/eye_train.rs`). The trained delays and VrefDQ are printed (`DDR4 CAL read DQ deskew rank R lane L: delay taps
+   (window) per DQ: ...`, `write DQ deskew`, `write DM_n deskew`, `VrefDQ rank R: range 1 code N = P % of VDDQ (passing codes a..b = x % .. y %)`) and kept in `TrainReport`.
 
-Resolution is the PHY's event grid, a quarter clock, per byte lane. The PHY delays every lane's write waveform by one clock nominally (ring of 16 events,
-`wr_n` 0..7, nominal 4) and may delay its capture 0..3 quarters (so `tphy_rdlat` is 3R, `tphy_wrlat` WL - 1). The trained delays are printed
+Resolution of the lane stages is the PHY's event grid, a quarter clock, per byte lane. The PHY delays every lane's write waveform by one clock nominally (ring of 16 events,
+`wr_n` 0..7, nominal 4) and may delay its capture 0..4 quarters (so `tphy_rdlat` is 3R, `tphy_wrlat` WL - 1); the per bit stages work in taps (see above); the pins carry the early
+waveform and the delays of the active rank (`PinDrive::dq_e`, `wr_dly_ps`, `rd_dly_ps`), the board / the shell applies them (`PinBench`; `ddr4_dfi_phy` as transport delays). The trained delays are printed
 (`DDR4 CAL write leveling lane L: ...`, `read gate`, `read centring`); a failed stage prints `DDR4 CAL FAIL: <reason>` and ends the run (`io.fatal`), it does not hang.
 The board is in the testbench: fly-by skew of CK / command per component (`FLYBY_BASE`, `FLYBY_STEP`), read data trailing DQS (`DQSQ_BASE`, `DQSQ_STEP`) and `BAD_LANE`
 (untrainable). `cargo test -p ddr4-dfi --test train` and `cargo test -p ddr4-mig --test native` run the same engine against the device models with a board model
 (`PinBench::set_board`): trained traffic passes with 0 violations, the same board untrained fails, a late-data lane and an open-DQ lane fail by name.
+
+**The data eye and the per bit board.** The device model has the DQ data eye (docs/design/ddr4.md DD9: Rx mask TdIVW around DQS + tDQS2DQ per bit, VrefDQ mapped into the window, TdIPW,
+per bit read window tDQSQ .. tQH). The board has per bit skew: `Board::wr_bit_sk` / `rd_bit_sk` / `rd_stuck` in `PinBench` and, in the Carcilator testbench `tb_mig_native.sv`
+with `-D EYEBRD` (component shell from `gen_shell.py --eye`: parameters `EYE_*`, `WR_SK_*`, `RD_SK_STEP`, input `CALIB_DONE`), the same pattern: DQ b of lane l reaches its component
+WSB + WSS x ((5 b + 3 l) mod 8) ps after DQS (20 + 19 k at DDR4-2400, 15 + 12 k at DDR4-3200), the PHY RSS x ((3 b + l) mod 8) ps after the lane's read data, the receivers sit up to
++-16 ps from their strobe, read data of bit b is final 5 b (2 b) ps after the strobe and valid for 0.8 UI. Rx mask hits of the sweeps themselves (a delay beyond a window is a probe,
+not a violation) are counted apart before `init_calib_complete` (`DDR4 EYE-SWEEP-HITS`), exactly like the write leveling sweeps (`WL-SWEEP-EDGES`). `+DDR4_NOBIT` runs the lane stages only
+(the untrained negative run). Delay lines are transport delays on the pins of `ddr4_dfi_phy` (an `#(wd)` NBA per bit with a run-time delay).
 
 ## Gates
 
@@ -155,13 +184,34 @@ of it), everything else passes. `MigStats::max_rmw`; test `wr_bytes_read_modify_
 | independent DFI master (`tb_dfi_master.sv`), composed and fast | `DFIM: PASS (286 reads checked, 314 writes, ...)`, DDR4 and DFI violations 0 (4509 DFI cycles, 1271 commands monitored); faults 1..4: `DFI-WR-1`, `DFI-RD-3`, `DFI-WR-4`, `DFI-X-1` reported |
 | `cargo test -p ddr4-dfi` / `-p ddr4-mig --release` | catalogue 5, diff 3, train 4, native 8, axi 4, ranks 4, app_rules 3, refzq 1: all pass; trained traffic: 0 violations, the same board untrained: 195 of 195 reads wrong |
 
+## Results of the runs of 2026-11-29 (per bit training and the DQ data eye; Carcilator, `taskset -c 1`)
+
+| run | result |
+|---|---|
+| `tools/mig/run_all.sh` (all configurations, negatives, faults) | `ALL PASS`; every composed / fast pair passes with `DDR4 / DFI / MIG VIOLATIONS: 0` (n64 15051 reads, e72 ECC, a64 AXI, x16 parts, se, dual UDIMM, dual RDIMM); the composed run only differs from the fast one by the calibration time in ui cycles (n24: 28066 vs 21046) |
+| eye testbench DDR4-2400 (`n24`, `-D EYEBRD -D TCKPS=833 -D G2400`), composed | `MIG: PASS (4975 reads checked, 5025 writes)`, `DDR4 VIOLATIONS: 0`, `DFI VIOLATIONS: 0`, `DDR4 EYE-SWEEP-HITS: 26317` (the probes of the sweeps); VrefDQ range 1 code 16 = 70.40 % (passing codes 1..31 = 60.65 % .. 80.15 %); lane 0 write taps 19 11 19 9 13 17 10 16 (8 ps per tap, windows e.g. 6..33), read taps 26 22 18 23 19 17 21 17 |
+| eye testbench DDR4-3200 (`n32`), composed | `MIG: PASS (4975 reads, 5025 writes)`, 0 / 0 / 0 violations, `EYE-SWEEP-HITS: 31782`; VrefDQ code 16 = 70.40 % (codes 5..27 = 63.25 % .. 77.55 %); lane 0 write taps 19 12 20 9 15 17 11 18 (6 ps per tap), DM_n tap 25 (window 23..28), read taps 34 33 31 33 32 31 33 32 (windows cut by the end of the 48 taps at 47) |
+| the same two benches untrained (`+DDR4_NOBIT`: lane stages only) | `MIG: FAIL` (986 reads wrong / unknown), `DDR4 VIOLATIONS: 129516` (2400) / `140657` (3200), `DDR4 TdIVW violated` |
+| the same two benches on the fast path | `MIG: PASS`, identical read / write counts (4975 / 5025) |
+| `tools/ddr4/run_all.sh` (x8 / x16 at DDR4-1600K / 2400R / 3200AA, 19 directed feature tests, x4, 2133->3200, hot, two ranks, hand-typed timings, 10 + 6 + 1 negatives, rank negatives) | all `DDR4: PASS`, `DDR4 VIOLATIONS: 0`, detected errors == injected; negatives name exactly their rule |
+| `cargo test -p ddr4` (with and without `--features mutation`) | 239 passed each; `-p ddr4-dfi` 18, `-p ddr4-mig` 22 passed; `cargo clippy --all-targets -D warnings` clean (also with `--features mutation`) |
+| `crates/ddr4-dfi/tests/eye_train.rs` | untrained: 4074 (2400) / 4991 (3200) device violations, 25 / 100 of 100 read clocks wrong; trained: 0 violations, reads identical to the fast path; two ranks 24 ps apart trained 3 taps apart; named failures `WR-DESKEW rank 0 lane 5 bit 3`, `RD-DESKEW rank 0 lane 2 bit 7` |
+
 ## Known gaps
 
 * **DFI spec not on disk**: the DFI PDF is login-gated; docs/ref/dfi/ has no section citations, its rule set (33) is written from public DFI 4.0/5.x knowledge and
   marked `[verify]`, including the rank layout of the widened bundle and the PHY-initiated training handshake. No 3DS, no DBI/CRC/parity movement.
-* **Training is partial**: write leveling, read gate and read centring are real, at quarter-clock resolution and per byte lane, against rank 0 only (the other ranks use rank 0's
-  delays). Not done: per-bit deskew, per-bit write DQ-to-DQS and read DQS centring at tap resolution (the device model has no DQ-to-DQS setup / hold window to search), VrefDQ
-  training, per-rank delays, periodic re-calibration. The independent DFI master (`tb_dfi_master.sv`) does not run the leveling handshakes.
+* **Training**: write leveling, read gate and centring (per byte lane, quarter clock), per bit read and write DQ deskew and DM_n deskew (taps), VrefDQ and per rank tables are real
+  and verified against the device models' data eye. Not done / limits: write leveling and the read gate are measured on rank 0 and used for every rank (the lane delays `wr_n` /
+  `rd_r` are not per rank; only the per bit taps and VrefDQ are); VrefDQ is one value per rank (no per-DRAM addressability: lanes with different eye centres share a code, `VREF-COMMON`,
+  which the passing window of the DDR4-2400 / 3200 eye leaves no room to provoke, so that reason has no negative test, and `VREF-RANGE`, `WR-DM` and `VERIFY` have none either);
+  the start of the write deskew is a fixed VrefDQ (range 1 code 25, 76.25 %), so a board whose eye centre is more than about 8 % of VDDQ from it fails the first pass (`WR-DESKEW`)
+  before VrefDQ is ever swept; a bit can only be advanced by about a quarter clock minus half its data window by the write delay line (24 taps) and delayed by 23 more;
+  the scratch row (bank group 0, bank 0, row 0x1ff0, column 0) is left zeroed (the fast path reads X there under `+DDR4_UNINIT=x`; no traffic of the testbenches touches it); no periodic
+  re-calibration; a back-to-back read of another rank within a quarter clock of a shifted capture sees the new rank's read delays. The independent DFI master (`tb_dfi_master.sv`)
+  does not run the leveling handshakes. The eye shell (`gen_shell.py --eye`) is x8 only; the multi-rank Carcilator configurations train every rank against devices without an eye
+  (ranks with different receivers are tested in `crates/ddr4-dfi/tests/eye_train.rs`). The read data window of the device (`tDQSQ` .. `tQH`) is applied pessimistically: a bit is
+  unknown outside it even when two consecutive beats carry the same value.
 * The four-rank MIG option (`mig_x72_quad`, x4 LRDIMM) is port-checked only. PG150: read from the public v7.1 PDF (2015); the current 1.4 guide could not be read. The AXI4 slave details and the ECC / AXI4-Lite control registers are `[verify]`/`[newer?]`
   rows; the control port is a stub. `app_autoprecharge` is not modelled. DIMM options other than the three above (RDIMM parity, LRDIMM logical ranks / `C` bits, mirroring) are not modelled.
 * `MIG-X-2` gating ("the channel is treated as idle for the cycle") lives in the Carcilator glue (`ddr4-mig-carc`); the Rust tests assert the report and the carry of

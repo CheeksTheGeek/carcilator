@@ -58,6 +58,13 @@ backdoor load/dump API (D8: images, snapshots).
 **DD8. Configuration.** `tools/ddr4/gen_shell.py <width> <density> <speed grade> [--3ds n]` emits the component module
 (JEDEC Table 3 pin names, widths per configuration and density from §2.8 Tables 4-7), with the foreign core's parameters.
 
+**DD9. DQ data eye.** The Rx mask of JESD79-4C §13.6 Table 171 (TdIVW, VdIVW, TdIPW, tDQS2DQ, tDQ2DQ) per speed grade and the read
+skew limits tDQSQ / tQH are part of the model (crate `ddr4`, `eye.rs`): per-bit receiver offsets, a write whose DQ / DM_n bit transitions
+inside the mask around its DQS edge is a named violation (`TdIVW`) and the bit is stored X, a pulse narrower than `TdIPW` is `TdIPW`. The
+specification gives the mask in time and voltage; voltage is not simulated: the mapping of the effective VrefDQ (MR6, §4.13) into the time
+window is *defined here* (a constant-slew ramp, `Vref +- VdIVW/2` band against the board's `Vcent_DQ`), documented in `eye.rs`. Opt-in
+(`Device::set_eye`); without it the zero-width setup/hold rule is the only DQ check.
+
 ## Gates
 
 * KAT-DDR4: every table in docs/ref/ddr4 is checked by a test (timing resolution per speed grade incl. rounding; MR

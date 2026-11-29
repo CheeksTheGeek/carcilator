@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static LIVE: AtomicU64 = AtomicU64::new(0);
 static TOTAL_VIOLATIONS: AtomicU64 = AtomicU64::new(0);
 static TOTAL_WL_SWEEP: AtomicU64 = AtomicU64::new(0);
+static TOTAL_EYE_SWEEP: AtomicU64 = AtomicU64::new(0);
 static TOTAL_DET_CRC: AtomicU64 = AtomicU64::new(0);
 static TOTAL_DET_PAR: AtomicU64 = AtomicU64::new(0);
 static TOTAL_EVALS: AtomicU64 = AtomicU64::new(0);
@@ -60,6 +61,8 @@ struct InPorts {
     dm_n: usize,
     alert_n: usize,
     temp_c: usize,
+    /// `calib_done`: absent in the declarations of older shells (always done).
+    calib_done: Option<usize>,
 }
 
 /// The outputs are packed into two two-state ports (every output of a foreign module costs a BitVec allocation and clone
@@ -99,6 +102,9 @@ pub struct Ddr4Device {
     violations: u64,
     /// tWLS / tWLH reports: a write-leveling DQS sweep crosses the CK edge by design (JESD79-4C 4.7); counted apart.
     wl_sweep: u64,
+    /// Rx mask hits (TdIVW / TdIPW) before `calib_done`: the probes of the PHY's delay and VrefDQ sweeps, counted apart.
+    eye_sweep: u64,
+    calib_done: bool,
     det_crc: u64,
     det_par: u64,
     temp_c: Option<i64>,
@@ -201,6 +207,30 @@ impl Foreign for Ddr4Device {
         // the whole feature set (re-timers first: CAL, gear-down; then CRC/parity/MPR/WL/VrefDQ/PDA/ODT; then MPSM, CT, PPR,
         // DLL off, frequency change, temperature, read preamble training, equalization, TDQS)
         ddr4::features::install(&mut dev);
+        // the DQ data eye (crates/ddr4/src/eye.rs): per bit receiver offsets (tDQS2DQ), the board's Vcent_DQ and the read skews of the
+        // pattern the testbench's board uses (bit b of lane `EYE_LANE`: offset ((7b + 3 lane) mod 5 - 2) x EYE_OFF_STEP ps, read data final
+        // b x EYE_LATE_STEP ps after the strobe edge, valid until EYE_HOLD ps after it)
+        if init.param_int("EYE").unwrap_or(0) != 0 {
+            let lane = init.param_int("EYE_LANE").unwrap_or(0).max(0) as usize;
+            let step = init.param_int("EYE_OFF_STEP").unwrap_or(0) as i32;
+            let late = init.param_int("EYE_LATE_STEP").unwrap_or(0).max(0) as u32;
+            let hold = init.param_int("EYE_HOLD").unwrap_or(0).max(0) as u32;
+            let mut e = ddr4::EyeCfg::default();
+            for b in 0..width.dq_bits().min(16) as usize {
+                e.rx_offset_ps[b] = (((7 * b + 3 * lane) % 5) as i32 - 2) * step;
+                e.rd_late_ps[b] = late * b as u32;
+                e.rd_hold_ps[b] = hold;
+            }
+            if width == Width::X8 {
+                e.rx_offset_ps[16] = step;
+            }
+            let v = init.param_int("EYE_VCENT").unwrap_or(0);
+            if v > 0 {
+                e.vcent_pct_x100 = v as u32;
+            }
+            e.slew_mv_per_ns = init.param_int("EYE_SLEW").unwrap_or(0).max(0) as u32;
+            dev.set_eye(e).unwrap_or_else(|m| panic!("ddr4: {inst}: eye configuration: {m}"));
+        }
         if let Some(a) = init.plusarg("DDR4_LOAD=") {
             let p = image_path(a, &inst);
             image::load(dev.memory_mut(), &p, width.dq_bits())
@@ -239,6 +269,7 @@ impl Foreign for Ddr4Device {
                 dm_n: idx_in(init, "dm_n"),
                 alert_n: idx_in(init, "alert_n"),
                 temp_c: idx_in(init, "temp_c"),
+                calib_done: init.input_index("calib_done"),
             },
             o: OutPorts {
                 po: idx_out(init, "po"),
@@ -264,6 +295,8 @@ impl Foreign for Ddr4Device {
             prev_ck: None,
             violations: 0,
             wl_sweep: 0,
+            eye_sweep: 0,
+            calib_done: true,
             det_crc: 0,
             det_par: 0,
             temp_c: None,
@@ -319,6 +352,17 @@ impl Foreign for Ddr4Device {
             return;
         }
         self.last_in = Some(pins);
+        {
+            // an undriven / unknown calib_done (a testbench that does not connect it) counts as done
+            self.calib_done = match self.i.calib_done {
+                Some(ix) => {
+                    let c = io.input(ix);
+                    let (v, u) = (c.val_plane().first().copied().unwrap_or(1), c.unk_plane().first().copied().unwrap_or(0));
+                    u & 1 == 1 || v & 1 == 1
+                }
+                None => true,
+            };
+        }
         // Simulation time in ps: the design's time unit is TIME_UNIT_FS (the global precision), checked against the clock.
         let t_units = io.time();
         let t_ps = if self.unit_fs == 1000 {
@@ -374,6 +418,11 @@ impl Ddr4Device {
                 self.wl_sweep += 1;
                 continue;
             }
+            // the probes of the PHY's delay / VrefDQ sweeps (a delay beyond the window of a bit is inside the Rx mask by design)
+            if matches!(v.rule, Rule::TdIVW | Rule::TdIPW) && !self.calib_done {
+                self.eye_sweep += 1;
+                continue;
+            }
             // errors the DRAM is SUPPOSED to detect when a test injects them (a CRC mismatch on a write, a CA parity error): counted
             // apart and compared by the gate with the number of errors the directed tests injected
             if matches!(v.rule, Rule::crc_error | Rule::ca_parity_error) {
@@ -396,6 +445,7 @@ impl Ddr4Device {
         if self.strict
             && let Some(v) = self.dev.fatal()
             && !matches!(v.rule, Rule::tWLS | Rule::tWLH | Rule::crc_error | Rule::ca_parity_error)
+            && !(matches!(v.rule, Rule::TdIVW | Rule::TdIPW) && !self.calib_done)
         {
             io.fatal(&format!("DDR4 FATAL [{}] (+DDR4_STRICT) {}", self.name, v));
         }
@@ -447,6 +497,7 @@ impl Drop for Ddr4Device {
         }
         TOTAL_VIOLATIONS.fetch_add(self.violations, Ordering::SeqCst);
         TOTAL_WL_SWEEP.fetch_add(self.wl_sweep, Ordering::SeqCst);
+        TOTAL_EYE_SWEEP.fetch_add(self.eye_sweep, Ordering::SeqCst);
         TOTAL_DET_CRC.fetch_add(self.det_crc, Ordering::SeqCst);
         TOTAL_DET_PAR.fetch_add(self.det_par, Ordering::SeqCst);
         TOTAL_EVALS.fetch_add(self.evals, Ordering::SeqCst);
@@ -467,6 +518,7 @@ impl Drop for Ddr4Device {
             }
             println!("DDR4 DEVICE-DETECTED: CRC(error) {} PARITY(error) {}", TOTAL_DET_CRC.load(Ordering::SeqCst), TOTAL_DET_PAR.load(Ordering::SeqCst));
             println!("DDR4 WL-SWEEP-EDGES: {} (tWLS/tWLH inside the DQS delay sweeps of write leveling, not violations)", TOTAL_WL_SWEEP.load(Ordering::SeqCst));
+            println!("DDR4 EYE-SWEEP-HITS: {} (Rx mask hits of the PHY's delay and VrefDQ sweeps before init_calib_complete, not violations)", TOTAL_EYE_SWEEP.load(Ordering::SeqCst));
             println!("DDR4 VIOLATIONS: {}", TOTAL_VIOLATIONS.load(Ordering::SeqCst));
         }
     }

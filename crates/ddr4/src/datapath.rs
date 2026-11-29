@@ -34,6 +34,10 @@ pub struct Beat {
     pub t_ps: u64,
     /// DQ/DM changed at the capturing DQS edge (setup/hold, stored X).
     pub setup_hold: bool,
+    /// DQ bits (lane bit positions as in `PinsIn::dq`) that violated the Rx mask / TdIPW at this beat (stored X, `crate::eye`).
+    pub x_dq: u32,
+    /// DM_n / DBI_n violated the Rx mask at this beat.
+    pub x_dm: bool,
 }
 
 /// A write burst being captured (and, at completion, committed).

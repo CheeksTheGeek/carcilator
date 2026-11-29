@@ -5,7 +5,7 @@
 
 mod common;
 use common::*;
-use ddr4::{Bits, Config, Density, Options, Owner, Rule, Width};
+use ddr4::{Bits, Config, Density, EyeCfg, Options, Owner, Rule, Width};
 use std::collections::BTreeSet;
 
 type Case = (Rule, &'static [Rule], Box<dyn Fn(bool) -> Harness>);
@@ -1223,6 +1223,47 @@ fn cases() -> Vec<Case> {
             },
         );
         h.des(30);
+        h
+    });
+    // The DQ Rx mask (JESD79-4C 13.6 Table 171; crate::eye): bit 0's transition after the DQS edge of beat 0 (hold side) and before the DQS
+    // edge of beat 1 (setup side), at the first ps outside the mask (positive) / the last ps inside (negative), at three slews (the fraction
+    // of a ps of the boundary differs: a +-1 ps error of the mask width is seen by one of them) and with the default slew of the grade.
+    case!(Rule::TdIVW, &[], |bad| {
+        let (mut h, _) = opened(&d(), 0, 0);
+        let tck = h.tck as i64;
+        for slew in [0u32, 1300, 1700] {
+            for (rising, hold) in [(true, true), (false, true), (true, false), (false, false)] {
+                let e = EyeCfg { vcent_pct_x100: h.dev.effective_vref_pct_x100(), slew_mv_per_ns: slew, ..EyeCfg::default() };
+                h.dev.set_eye(e).unwrap();
+                let (lo, hi) = h.dev.rx(true).unwrap().bad_k_fs(0, rising);
+                let skew = if hold {
+                    let k = -((-hi).div_euclid(1000)) - bad as i64;
+                    k - (tck / 2 - tck / 4)
+                } else {
+                    let k = lo.div_euclid(1000) + bad as i64;
+                    k + tck / 4
+                };
+                let data: [u32; 8] = if rising { [0, 1, 1, 1, 1, 1, 1, 1] } else { [1, 0, 0, 0, 0, 0, 0, 0] };
+                h.write(wr(0, 0), &data, &WriteOpts { bit_skew: vec![(0, skew)], bit_skew_from: 1, ..WriteOpts::default() });
+                h.des(30);
+            }
+        }
+        h
+    });
+    // TdIPW: bit 0 high for the minimum pulse width (clean) / one ps less (reported).
+    case!(Rule::TdIPW, &[], |bad| {
+        let (mut h, _) = opened(&d(), 0, 0);
+        let e = EyeCfg { vcent_pct_x100: h.dev.effective_vref_pct_x100(), ..EyeCfg::default() };
+        h.dev.set_eye(e).unwrap();
+        let w = -((-h.dev.rx(true).unwrap().min_pulse_fs).div_euclid(1000)) - bad as i64;
+        let mut t = h.t + 20_000;
+        for (dt, v) in [(0u64, 1u32), (w as u64, 0)] {
+            t += dt;
+            let mut p = h.pins;
+            p.dq = Bits::new(v, 0);
+            h.dev.eval(t, &p);
+            h.pins = p;
+        }
         h
     });
     case!(Rule::dq_setup_hold, &[], |bad| {

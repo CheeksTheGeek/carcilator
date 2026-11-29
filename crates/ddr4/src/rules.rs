@@ -133,6 +133,8 @@ rules! {
     tWPRE => ("tWPRE", Core, "JESD79-4C §4.20.1 Fig 75, §4.25.3; §13.4 Table 169/170 (tWPRE / tWPRE2)"),
     tWPST => ("tWPST", Core, "JESD79-4C §4.21.2, §4.25.4; §13.4 Table 169/170 (tWPST)"),
     wr_strobe => ("WR(strobe)", Core, "JESD79-4C §4.25.7 (DQS edges of a write burst missing or extra)"),
+    TdIVW => ("TdIVW", Core, "JESD79-4C §13.6 Table 171 and Figure 229 (DQ Rx mask: no DQ / DM_n transition inside TdIVW x VdIVW around DQS + tDQS2DQ; VrefDQ per §4.13 maps into the window as defined in crate::eye)"),
+    TdIPW => ("TdIPW", Core, "JESD79-4C §13.6 Table 171 (DQ input pulse width at Vcent_DQ, 0.58 UI)"),
     dq_setup_hold => ("DQ(setup/hold)", Core, "JESD79-4C §13.6 Rx mask (TdiVW), §4.25.7 (DQ/DM changes at its DQS edge)"),
     // ---- feature-owned rules without a timing.toml parameter (modules crc, ca_parity, mpr, vrefdq, odt)
     crc_error => ("CRC(error)", Feature, "JESD79-4C §4.16.1 (polynomial), §4.16.6 (a write whose received CRC differs from the CRC of the received data)"),
@@ -245,7 +247,7 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tCK(avg)" | "tCH(avg)" | "tCL(avg)" | "tJIT(per)_tot" | "tJIT(per)_dj"
         | "tJIT(per,lck)" | "tJIT(cc)" | "tJIT(cc,lck)" | "tERR(nper)" => Some(ClockStatistic),
         n if n.starts_with("tERR(") => Some(ClockStatistic),
-        "tDQSQ" | "tQH" | "tDVWd" | "tDVWp" | "tLZ(DQ)" | "tHZ(DQ)" | "tRPRE" | "tRPRE2"
+        "tDQS2DQ" | "tDQ2DQ" | "tDQSQ" | "tQH" | "tDVWd" | "tDVWp" | "tLZ(DQ)" | "tHZ(DQ)" | "tRPRE" | "tRPRE2"
         | "tRPST" | "tQSH" | "tQSL" | "tLZ(DQS)" | "tHZ(DQS)" => Some(DeviceOutput),
         n if n.starts_with("tDQSCK") => Some(DeviceOutput),
         n => Rule::by_name(n).map(ParamUse::Rule),

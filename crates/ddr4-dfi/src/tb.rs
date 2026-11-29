@@ -7,10 +7,10 @@ use crate::checker::DfiChecker;
 use crate::dfi::{Cmd, CtlCycle, Data, DfiCfg, LANES, MAX_PH, PhyCycle};
 use crate::fastmem::DfiMem;
 use crate::params::DramParams;
-use crate::phy::{Bus, DfiPhy, Edge, PinDrive};
+use crate::phy::{Bus, DfiPhy, Edge, PinDrive, WBITS};
 use crate::train::TrainCfg;
 use crate::rules::Violation;
-use ddr4::{Bits, Config, Device, Options, PinsIn, Uninit};
+use ddr4::{Bits, Config, Device, EyeCfg, Options, PinsIn, Uninit};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A scripted controller action at a memory clock.
@@ -70,8 +70,9 @@ pub struct Player {
     n: u64,
     wl: u64,
     rl: u64,
-    pending_wr: BTreeMap<u64, (Data, u32)>,
-    pending_rd: BTreeSet<u64>,
+    /// Pending data enables with the rank mask of their command (`Cmd::cs`).
+    pending_wr: BTreeMap<u64, (Data, u32, u8)>,
+    pending_rd: BTreeMap<u64, u8>,
     /// dfi_init_start asserted from this DFI cycle on.
     pub init_start_at: u64,
 }
@@ -86,31 +87,31 @@ impl Player {
             wl: t.tphy_wrlat as u64,
             rl: t.trddata_en as u64,
             pending_wr: BTreeMap::new(),
-            pending_rd: BTreeSet::new(),
+            pending_rd: BTreeMap::new(),
             init_start_at: 0,
         };
         let ops: Vec<(u64, Op)> = p.script.ops.iter().map(|(k, v)| (*k, v.clone())).collect();
         let bc = cfg.burst_clocks() as u64;
         for (g, op) in ops {
             match op {
-                Op::Wr(_, data) => {
+                Op::Wr(cmd, data) => {
                     for (i, d) in data.into_iter().enumerate().take(bc as usize) {
-                        p.pending_wr.insert(g + p.wl + i as u64, d);
+                        p.pending_wr.insert(g + p.wl + i as u64, (d.0, d.1, cmd.cs));
                     }
                 }
-                Op::Rd(_) => {
+                Op::Rd(cmd) => {
                     for i in 0..bc {
-                        p.pending_rd.insert(g + p.rl + i);
+                        p.pending_rd.insert(g + p.rl + i, cmd.cs);
                     }
                 }
                 Op::Cmd(_) => {}
             }
         }
         for (k, v) in p.script.wr_en.clone() {
-            p.pending_wr.insert(k, v);
+            p.pending_wr.insert(k, (v.0, v.1, 1));
         }
         for k in p.script.rd_en.clone() {
-            p.pending_rd.insert(k);
+            p.pending_rd.insert(k, 1);
         }
         p
     }
@@ -131,15 +132,15 @@ impl Player {
                 }
                 None => {}
             }
-            if let Some((d, m)) = self.pending_wr.remove(&g) {
+            if let Some((d, m, cs)) = self.pending_wr.remove(&g) {
                 ph.wrdata_en = true;
-                ph.wrdata_cs = 1;
+                ph.wrdata_cs = cs;
                 ph.wrdata = d;
                 ph.wrdata_mask = m;
             }
-            if self.pending_rd.remove(&g) {
+            if let Some(cs) = self.pending_rd.remove(&g) {
                 ph.rddata_en = true;
-                ph.rddata_cs = 1;
+                ph.rddata_cs = cs;
             }
         }
         for p in self.cfg.nph..MAX_PH {
@@ -179,27 +180,47 @@ pub fn device_config(p: &DramParams, reset_ps: u64, cke_ps: u64) -> Config {
 
 /// The board between the PHY and the components of a [`PinBench`] (picoseconds; all zero = an ideal board with no flight time):
 /// per byte lane the delay of CK and the command / address bus to the component (the fly-by topology: the clock reaches the far
-/// components later; DQS and DQ are routed point to point and are not delayed) and the delay of the component's read data
-/// (DQ trails DQS by tDQSQ, plus the flight back to the PHY).
+/// components later; DQS is routed point to point and is not delayed) and the delay of the component's read data
+/// (DQ trails DQS by tDQSQ, plus the flight back to the PHY). Per bit: `wr_bit_sk` is how much later DQ0..DQ7 and DM_n (index 8) of a lane reach
+/// the component than its DQS (the write path), `rd_bit_sk` how much later DQ0..DQ7 reach the PHY than the lane's `rd_sk` (the read path).
 #[derive(Clone, Debug, Default)]
 pub struct Board {
     pub ck_sk: Vec<u64>,
     pub rd_sk: Vec<u64>,
+    pub wr_bit_sk: Vec<[u64; WBITS]>,
+    pub rd_bit_sk: Vec<[u64; 8]>,
     /// Lanes whose DQ pins are not connected (read as X).
     pub open_dq: u16,
+    /// Per lane: DQ bits that read as a constant 0 at the PHY whatever the component drives (a broken trace: no delay passes them).
+    pub rd_stuck: Vec<u8>,
 }
 
 impl Board {
     pub fn is_zero(&self) -> bool {
-        self.ck_sk.iter().chain(self.rd_sk.iter()).all(|x| *x == 0) && self.open_dq == 0
+        self.ck_sk.iter().chain(self.rd_sk.iter()).all(|x| *x == 0)
+            && self.wr_bit_sk.iter().all(|l| l.iter().all(|x| *x == 0))
+            && self.rd_bit_sk.iter().all(|l| l.iter().all(|x| *x == 0))
+            && self.open_dq == 0
+            && self.rd_stuck.iter().all(|x| *x == 0)
     }
     /// The board of tb_ddr4.sv / tb_mig_native.sv: clock skew `base + step * lane`, read data `rd_base + rd_step * lane` late.
     pub fn flyby(lanes: usize, base: u64, step: u64, rd_base: u64, rd_step: u64) -> Board {
         Board {
             ck_sk: (0..lanes as u64).map(|l| base + step * l).collect(),
             rd_sk: (0..lanes as u64).map(|l| rd_base + rd_step * l).collect(),
+            wr_bit_sk: vec![[0; WBITS]; lanes],
+            rd_bit_sk: vec![[0; 8]; lanes],
             open_dq: 0,
+            rd_stuck: vec![0; lanes],
         }
+    }
+    /// The same board with a per bit skew pattern: DQ `b` of lane `l` reaches the component `wr(l, b)` ps later than DQS (DM_n: b = 8) and
+    /// reaches the PHY `rd(l, b)` ps later than the lane's read data.
+    pub fn with_bit_skew(mut self, wr: impl Fn(usize, usize) -> u64, rd: impl Fn(usize, usize) -> u64) -> Board {
+        let lanes = self.ck_sk.len().max(self.rd_sk.len());
+        self.wr_bit_sk = (0..lanes).map(|l| std::array::from_fn(|b| wr(l, b))).collect();
+        self.rd_bit_sk = (0..lanes).map(|l| std::array::from_fn(|b| rd(l, b))).collect();
+        self
     }
 }
 
@@ -209,6 +230,8 @@ struct OutSample {
     oe: u8,
     val: u8,
     unk: u8,
+    /// The component drives DQS (a read burst: the per bit data window applies; write leveling feedback is a level on DQ with DQS an input).
+    strobe: bool,
 }
 
 /// The composed path: DFI PHY driving one DDR4 component per byte lane at pin level.
@@ -273,7 +296,7 @@ impl PinBench {
     }
 
     fn settle_to(&mut self, t: u64) {
-        if !self.board.is_zero() {
+        if self.skewed() {
             self.settle(t);
         }
     }
@@ -285,32 +308,67 @@ impl PinBench {
         }
     }
 
-    /// One component evaluated at time `t` with CK / command pins from `ca` and DQ / DQS pins from `dq`.
+    /// Is the board / PHY path with flight times, per bit delays and per rank history in use (a board with skew, or a training PHY)?
+    fn skewed(&self) -> bool {
+        !self.board.is_zero() || self.phy.trainer().is_some()
+    }
+
+    /// Install the DQ data eye (`ddr4::eye`) of every component: `f(rank, lane)`.
+    pub fn set_eye(&mut self, f: impl Fn(usize, usize) -> EyeCfg) {
+        let lanes = self.lanes;
+        for (di, d) in self.devs.iter_mut().enumerate() {
+            d.set_eye(f(di / lanes, di % lanes)).expect("eye configuration");
+        }
+    }
+
+    /// The delay (ps) of every write bit of lane `l` between the PHY's waveform and the component: board flight plus the PHY's delay line.
+    fn wr_delays(&self, l: usize) -> [u64; WBITS] {
+        let d = self.phy.pins();
+        let sk = self.board.wr_bit_sk.get(l).copied().unwrap_or([0; WBITS]);
+        std::array::from_fn(|b| sk[b] + if d.bit_wr { d.wr_dly_ps[l][b] as u64 } else { 0 })
+    }
+
+    /// One component evaluated at time `t` with CK / command pins from `ca`, DQS from `dq` and DQ bit `b` from the PHY's drive `delay[b]` earlier.
     #[allow(clippy::field_reassign_with_default)]
-    fn eval_one(&mut self, di: usize, t: u64, ca: &PinDrive, dq: &PinDrive) -> OutSample {
-        let l = di % self.lanes;
+    #[allow(clippy::needless_range_loop)]
+    fn eval_one(&mut self, di: usize, t: u64, ca: &PinDrive, dq: &PinDrive, bits: &[PinDrive; WBITS], bit_wr: bool) -> OutSample {
+        let (l, rk) = (di % self.lanes, di / self.lanes);
         let c = ca.cmd;
         let mut pi = PinsIn::default();
         pi.ck_t = Bits::bit(ca.ck);
         pi.ck_c = Bits::bit(!ca.ck);
         pi.cke = Bits::bit(c.cke);
-        pi.cs_n = Bits::bit(c.cs & 1 == 0);
+        pi.cs_n = Bits::bit((c.cs >> rk) & 1 == 0);
         pi.act_n = Bits::bit(c.act_n);
         pi.a = Bits::known(c.address & 0x3ffff);
         pi.bg = Bits::known(c.bg as u32 & 3);
         pi.ba = Bits::known(c.ba as u32 & 3);
         pi.c = Bits::known(0);
         pi.par = Bits::known(0);
-        pi.odt = Bits::bit(c.odt & 1 == 1);
+        pi.odt = Bits::bit((c.odt >> rk) & 1 == 1);
         pi.reset_n = Bits::bit(c.reset_n);
         pi.ten = Bits::known(0);
-        if dq.dq_oe[l] {
-            pi.dq = Bits::new(dq.dq.dq[l] as u32, dq.dq.dq_x[l] as u32);
-            pi.dm_n = Bits::bit(dq.dm_n[l]);
-        } else {
-            pi.dq = Bits::x(8);
-            pi.dm_n = Bits::x(1);
+        // DQ and DM_n bit by bit: each from the waveform `delay` ago
+        let mut v = 0u32;
+        let mut u = 0u32;
+        for b in 0..8 {
+            let src = &bits[b];
+            let (oe, val, x) = if bit_wr {
+                (src.dq_oe_e[l], src.dq_e.dq[l], src.dq_e.dq_x[l])
+            } else {
+                (src.dq_oe[l], src.dq.dq[l], src.dq.dq_x[l])
+            };
+            if oe {
+                v |= (((val >> b) & 1) as u32) << b;
+                u |= (((x >> b) & 1) as u32) << b;
+            } else {
+                u |= 1 << b;
+            }
         }
+        pi.dq = Bits::new(v, u);
+        let src = &bits[8];
+        let (oe, dm) = if bit_wr { (src.dq_oe_e[l], src.dm_n_e[l]) } else { (src.dq_oe[l], src.dm_n[l]) };
+        pi.dm_n = if oe { Bits::bit(dm) } else { Bits::x(1) };
         if dq.dqs_oe[l] {
             pi.dqs_t = Bits::bit(dq.dqs[l]);
             pi.dqs_c = Bits::bit(!dq.dqs[l]);
@@ -319,59 +377,110 @@ impl PinBench {
             pi.dqs_c = Bits::x(1);
         }
         let o = self.devs[di].eval(t, &pi);
-        OutSample { oe: (o.dq_oe & 0xff) as u8, val: (o.dq.val & 0xff) as u8, unk: (o.dq.unk & 0xff) as u8 }
+        OutSample { oe: (o.dq_oe & 0xff) as u8, val: (o.dq.val & 0xff) as u8, unk: (o.dq.unk & 0xff) as u8, strobe: o.dqs_oe & 1 != 0 }
     }
 
-    /// The evaluation of an event on a board with flight times (one rank): a component's pins change at the event's time for DQ and
-    /// DQS and `ck_sk` later for CK and the command bus, so it is evaluated at both times; the read data reaches the PHY `rd_sk` late.
+    /// The evaluation of an event on a board with flight times and per bit delays: a component's DQS changes at the event's time, DQ bit `b` `wr_delays` later
+    /// and CK and the command bus `ck_sk` later, so it is evaluated at all these times; the read data reaches the PHY `rd_sk` (+ per bit) late.
     fn eval_skewed(&mut self, t: u64) {
         let d = self.phy.pins();
         self.hist.push((t, d));
-        if self.hist.len() > 512 {
-            self.hist.drain(..256);
+        if self.hist.len() > 1024 {
+            self.hist.drain(..512);
         }
         for l in 0..self.lanes {
             let sk = self.board.ck_sk.get(l).copied().unwrap_or(0);
-            self.sched[l].insert(t);
-            if sk > 0 {
-                self.sched[l].insert(t + sk);
+            let dl = self.wr_delays(l);
+            for rk in 0..self.devs.len() / self.lanes {
+                let di = rk * self.lanes + l;
+                self.sched[di].insert(t);
+                if sk > 0 {
+                    self.sched[di].insert(t + sk);
+                }
+                for x in dl {
+                    if x > 0 {
+                        self.sched[di].insert(t + x);
+                    }
+                }
             }
         }
         self.settle(t + 1);
     }
 
     /// Evaluate every component up to (not including) time `t` and refresh the bus the PHY sees at `t`.
+    #[allow(clippy::needless_range_loop)]
     fn settle(&mut self, t: u64) {
+        let nr = self.devs.len() / self.lanes;
         for l in 0..self.lanes {
             let sk = self.board.ck_sk.get(l).copied().unwrap_or(0);
-            while let Some(&tt) = self.sched[l].iter().next() {
-                if tt >= t {
-                    break;
-                }
-                self.sched[l].remove(&tt);
-                let ca = self.drive_at(tt.saturating_sub(sk));
-                let dq = self.drive_at(tt);
-                let o = self.eval_one(l, tt, &ca, &dq);
-                self.out_hist[l].push((tt, o));
-                if self.out_hist[l].len() > 256 {
-                    self.out_hist[l].drain(..128);
+            let dl = self.wr_delays(l);
+            let bit_wr = self.phy.pins().bit_wr;
+            for rk in 0..nr {
+                let di = rk * self.lanes + l;
+                while let Some(&tt) = self.sched[di].iter().next() {
+                    if tt >= t {
+                        break;
+                    }
+                    self.sched[di].remove(&tt);
+                    let ca = self.drive_at(tt.saturating_sub(sk));
+                    let dq = self.drive_at(tt);
+                    let bits: [PinDrive; WBITS] = std::array::from_fn(|b| self.drive_at(tt.saturating_sub(dl[b])));
+                    let o = self.eval_one(di, tt, &ca, &dq, &bits, bit_wr);
+                    self.out_hist[di].push((tt, o));
+                    if self.out_hist[di].len() > 256 {
+                        self.out_hist[di].drain(..128);
+                    }
                 }
             }
         }
         let t = t.saturating_sub(1);
+        let phy_pins = self.phy.pins();
+        let half = (self.tck / 2) as i64;
         for l in 0..self.lanes.min(LANES) {
-            let want = t.saturating_sub(self.board.rd_sk.get(l).copied().unwrap_or(0));
-            let h = &self.out_hist[l];
-            let o = match h.partition_point(|e| e.0 <= want) {
-                0 => OutSample::default(),
-                i => h[i - 1].1,
-            };
-            self.bus.dq[l] = o.val & o.oe;
-            self.bus.dq_x[l] = (o.unk & o.oe) | !o.oe;
+            let flight = self.board.rd_sk.get(l).copied().unwrap_or(0);
+            let bsk = self.board.rd_bit_sk.get(l).copied().unwrap_or([0; 8]);
+            let ck = self.board.ck_sk.get(l).copied().unwrap_or(0) as i64;
+            let (mut val, mut unk, mut driven) = (0u8, 0u8, 0u8);
+            for b in 0..8usize {
+                let want = t.saturating_sub(flight + bsk[b] + phy_pins.rd_dly_ps[l][b] as u64);
+                for rk in 0..nr {
+                    let di = rk * self.lanes + l;
+                    let h = &self.out_hist[di];
+                    let o = match h.partition_point(|e| e.0 <= want) {
+                        0 => OutSample::default(),
+                        i => h[i - 1].1,
+                    };
+                    if (o.oe >> b) & 1 == 0 {
+                        continue;
+                    }
+                    let mut x = (o.unk >> b) & 1;
+                    // the per bit read window of the component's eye: unknown outside [tDQSQ, tQH] of the beat
+                    if let Some(e) = self.devs[di].eye().filter(|_| o.strobe) {
+                        // the CK edges reach the component at m * tCK + ck_sk (rising) and m * tCK + tCK / 2 + ck_sk (falling): the age is the time since the edge
+                        let ph = (want as i64 - ck).rem_euclid(self.tck as i64);
+                        let age = if ph >= half { ph - half } else { ph };
+                        if !e.read_bit_valid(b, age, half) {
+                            x = 1;
+                        }
+                    }
+                    let v = (o.val >> b) & 1;
+                    if (driven >> b) & 1 == 1 && (((val >> b) & 1) != v || ((unk >> b) & 1) != x) {
+                        x = 1;
+                    }
+                    val = (val & !(1 << b)) | (v << b);
+                    unk = (unk & !(1 << b)) | (x << b);
+                    driven |= 1 << b;
+                }
+            }
+            self.bus.dq[l] = val & driven & !unk;
+            self.bus.dq_x[l] = unk | !driven;
             if (self.board.open_dq >> l) & 1 == 1 {
                 self.bus.dq[l] = 0;
                 self.bus.dq_x[l] = 0xff;
             }
+            let stuck = self.board.rd_stuck.get(l).copied().unwrap_or(0);
+            self.bus.dq[l] &= !stuck;
+            self.bus.dq_x[l] &= !stuck;
         }
     }
 
@@ -382,7 +491,7 @@ impl PinBench {
 
     #[allow(clippy::field_reassign_with_default)]
     fn eval(&mut self, t: u64) {
-        if !self.board.is_zero() {
+        if self.skewed() {
             return self.eval_skewed(t);
         }
         let d: PinDrive = self.phy.pins();

@@ -24,7 +24,7 @@ PG = {  # (page in table169, page in table170)
     "clock": (235, 240), "ca": (235, 241), "ca2": (236, 241), "dq": (236, 242), "dq2": (237, 242),
     "ds": (237, 242), "mpsm": (237, 242), "zq": (237, 243), "rst": (238, 243), "pd": (238, 243),
     "odt": (238, 243), "wl": (239, 244), "par": (239, 244), "crc": (239, 244), "gear": (None, 244),
-    "rfc": (239, 244),
+    "rfc": (239, 244), "rx": (251, 251),
 }
 
 rows = []
@@ -173,6 +173,18 @@ LZ = (-450, -390, -360, -330, -310, -280, -250)
 HZ = (225, 195, 180, 175, 170, 165, 160)
 P("tLZ(DQ)", "dq", "dq2", "ps", [v(x) for x in LZ], [v(x) for x in HZ], ([39], [39]), desc="DQ low-impedance time from CK")
 P("tHZ(DQ)", "dq", "dq2", "ps", None, [v(x) for x in HZ], ([39], [39]), desc="DQ high-impedance time from CK")
+
+# ------------------------------------------------------------ DQ receiver mask (13.6 Table 171; UI = tCK(avg)min / 2 of the grade, 1600-2133 share one column)
+_n0 = len(rows)
+P("TdIVW", "dq", "rx", "UI", None, [v(x) for x in (0.2, 0.2, 0.2, 0.2, 0.22, 0.23, 0.23)], ([1, 2, 10], [1, 2, 10]),
+  desc="Rx mask timing window (total input valid window around Vcent_DQ after VrefDQ training)")
+P("TdIPW", "dq", "rx", "UI", [v(0.58)] * 7, None, ([5, 10], [5, 10]), desc="DQ input pulse width at Vcent_DQ")
+a, b = symrow((0.17, 0.17, 0.17, 0.17, 0.19, 0.22, 0.22))
+P("tDQS2DQ", "dq", "rx", "UI", a, b, ([6, 10], [6, 10]), desc="Rx mask DQS to DQ offset (per DRAM, per bit)")
+P("tDQ2DQ", "dq", "rx", "UI", None, [None] * 4 + [v(x) for x in (0.105, 0.115, 0.125)], ([7], [7]), grades=range(4, 7),
+  desc="Rx mask DQ to DQ offset within a nibble / word (tbd up to DDR4-2400)")
+for _r in rows[_n0:]:
+    _r["src"] = "JESD79-4C 13.6 Table 171 (p.251)"
 
 # ------------------------------------------------------------ data strobe
 P("tRPRE", "ds", "dq2", "tCK", v(0.9), note(44), ([40], [39, 40]), desc="Read preamble, 1 clock (MR4:A11=0)")

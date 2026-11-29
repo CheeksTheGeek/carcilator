@@ -143,7 +143,7 @@ hot_rows! {
     frac: [
         f_tcl_abs => "tCL(abs)", f_tch_abs => "tCH(abs)", f_twpst => "tWPST", f_twpre => "tWPRE", f_twpre2 => "tWPRE2",
         f_tdqss => "tDQSS", f_tdqss2 => "tDQSS2", f_tdss => "tDSS", f_tdsh => "tDSH", f_tdqsh => "tDQSH",
-        f_tdqsl => "tDQSL",
+        f_tdqsl => "tDQSL", f_tdivw => "TdIVW", f_tdipw => "TdIPW",
     ]
 }
 

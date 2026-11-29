@@ -55,7 +55,7 @@ if [ -n "$HAND" ]; then python3 -I "$HERE/tools/ddr4/apply_hand.py" "$OUT/ddr4_p
 python3 -I "$HERE/tools/ddr4/gen_shell.py" "$W" "$DENS" "$GRADE" --tck "$TCK" --name ddr4_comp --ranks "$RANKS" --ranks-inc "$OUT/ddr4_ranks.svh" -o "$OUT/shell.sv"
 unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/ddr4carc-$(basename "$OUT")}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/${CARC_TAG:-ddr4carc}-$(basename "$OUT")}
 SP=(--no-self-profile)
 [ "${DDR4_SELF_PROFILE:-0}" = 1 ] && SP=()
 cd "$OUT"

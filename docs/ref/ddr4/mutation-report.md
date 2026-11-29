@@ -47,6 +47,7 @@ fails, it **survives** when everything passes.
 | first run, before any new test | 538 | 233 | | 71 | 234 |
 | final, rule-level (+ODT limits) | 578 | 308 | 42 | 0 | 228 |
 | **merged tree** (Hot cache + three checker fixes), rule-level | 586 | 312 | 42 | 0 | 232 |
+| **with the DQ data eye** (631 targets, rule-level + per-use + per-site, section below) | 1262 | 593 | 139 | 0 | 530 |
 | merged tree, per-site (row x source line) | 316 | 130 | 46 | 0 | 140 |
 | final, per-use (shared rows by feature file) | 308 | 121 | 49 | 0 | 138 |
 
@@ -401,6 +402,32 @@ which bypass `Timings::param` and so the mutation hook, and this work changed th
   equivalent mutants listed above; the survivor set equals the previous final set (canonical, ignoring line numbers) minus the
   two S3 mutants. Rule-level 312 killed / 42 equivalent / 0 unexplained; per-use 121 / 49 / 0; per-site 130 / 46 / 0. No new
   survivor, no new test needed for the hot cache.
+
+## DQ data eye rows (2026-11-29)
+
+The DQ data eye (`crates/ddr4/src/eye.rs`, docs/design/ddr4.md DD9) added six `timing.toml` rows (Table 171: TdIVW, TdIPW, tDQS2DQ, tDQ2DQ, and the existing tDQSQ / tQH now
+consulted by `Device::set_eye`) and two literals (`lit:eye_vdivw_mv`, `lit:eye_slew`, the Table 171 VdIVW / slew minimum of the grade); `tools/ddr4/gen_mutation_targets.py`
+lists them (631 targets, 1262 mutants; the per-site `@device.rs:<line>` targets were regenerated, the lines moved). Full re-run on core 1 (`tools/ddr4/mutate.sh` with `CARGO_BUILD_JOBS=1`,
+29 min): **428 killed in stage 1, 165 in stage 2, 530 n/a, 139 survived**, of which 137 are the equivalent mutants of the earlier run (same targets, same reasons E1..E11, unchanged)
+and 2 are new and equivalent. The new rows:
+
+| row | limit(s) | result | killed by |
+|---|---|---|---|
+| TdIVW (Rx mask width) | `param:TdIVW:max` (a +1 ps error of the mask width; the `min` side does not exist) | killed 2/2 | `chk::chk_every_core_rule` (case `TdIVW`: three slews x four polarity / side pairs, first ps outside = clean, last ps inside = reported), `f_eye::rx_mask_*_side_at_the_limit_and_one_ps_inside` (+ per-bit offsets, VrefDQ shifts) |
+| TdIPW (pulse width) | `param:TdIPW:min` | killed 2/2 | `chk::chk_every_core_rule` (case `TdIPW`: pulse of ceil(0.58 UI) clean, one ps less reported) |
+| tDQS2DQ | `param:tDQS2DQ:min`, `:max` (per-bit offset limit of `set_eye`) | killed 4/4 | `f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration` (at +lim and -lim accepted, one ps beyond either rejected, DDR4-2400 / 2666 / 3200) |
+| tDQ2DQ | `param:tDQ2DQ:max` (`min` has no cell; "tbd" up to DDR4-2400 is not checked) | killed 2/2 (`api::eye_api_smoke` sets an eye at DDR4-3200 so the runner sees the row applied) | same test (spread at the limit accepted, one ps more rejected, DDR4-2666 / 3200) |
+| tDQSQ | `param:tDQSQ:max` | killed 2/2 | `f_eye::tdqsq_and_tqh_limits_of_the_read_skews` |
+| tQH | `param:tQH:min` | killed 2/2 | same test |
+| VdIVW | `lit:eye_vdivw_mv` | killed 2/2 | the mask tests above (default VdIVW of the grade) |
+| slew | `lit:eye_slew` | **equivalent 2/2 (E12)** | see below |
+| per-site (device.rs, one lookup each of the above) | 14 applicable (the tDQ2DQ site re-run included) | killed 14/14 | as above |
+
+The `n/a` of the other cells is "no such cell in the table" (TdIVW min, TdIPW max, tDQ2DQ min, tDQSQ min, tQH max).
+
+**E12, `lit:eye_slew:+-1`**: the default slew of the grade (1000 / 1250 mV/ns) enters the mask only through the half band `VdIVW / 2 / SR` (VdIVW 110..136 mV: 52 000 fs at DDR4-2400); a +-1 mV/ns error moves a
+boundary by at most 0.07 ps, and the device is evaluated at whole picoseconds, so a verdict changes only when a boundary sits within 0.07 ps of a whole ps: none of the grades of
+the tests does (`f_eye` and the CHK case run every boundary at three slews, the default among them; the explicit slews 1300 / 1700 pin the formula itself). Same lattice argument as E1.
 
 ## Reproduce
 

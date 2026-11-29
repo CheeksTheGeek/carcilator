@@ -1,0 +1,353 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Host / Agent and Source / Sink model-to-model runs under the checkers, interrupts, and the AXI4 bridges against the `amba` checker and models.
+
+use amba::check::Checker as AxiChecker;
+use amba::mgr::{Manager, MgrCfg};
+use amba::sub::{SubCfg, Subordinate};
+use amba::types::{Cfg as AxiCfg, Xf};
+use avalon::bridge::{AvmToAxi, AxiToAvm};
+use avalon::irq;
+use avalon::mm::harness::{Pair, Report};
+use avalon::mm::*;
+use avalon::st;
+
+fn run(cfg: AvmCfg, seed: u64, f: impl FnOnce(&mut HostCfg, &mut AgentCfg)) -> (Report, Pair) {
+    let mut h = HostCfg::new(cfg.clone());
+    let mut a = AgentCfg::new(cfg);
+    h.seed = seed;
+    a.seed = seed ^ 0x77;
+    f(&mut h, &mut a);
+    let mut p = Pair::new(h, a);
+    let r = p.run(3, 600_000);
+    (r, p)
+}
+
+fn assert_clean(r: &Report, what: &str) {
+    assert!(r.clean(), "{what}: finished={} violations={:?} scoreboard={:?} mem={:?}", r.finished, r.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>(), r.scoreboard.iter().take(5).collect::<Vec<_>>(), r.memory_mismatch);
+}
+
+fn bursting(bytes: usize) -> AvmCfg {
+    let mut c = AvmCfg::new(bytes);
+    c.burst_bits = 5;
+    c.wrv = true;
+    c.response = true;
+    c.max_pending_reads = 6;
+    c.max_pending_writes = 4;
+    c
+}
+
+#[test]
+fn single_beat_pipelined_clean_over_widths() {
+    for (bytes, seed) in [(1usize, 1u64), (4, 2), (8, 3), (16, 4), (64, 5)] {
+        let (r, p) = run(AvmCfg::new(bytes), seed, |h, _| h.n_ops = 400);
+        assert_clean(&r, &format!("{bytes}B"));
+        assert!(p.ck.stats.max_pending_reads >= 2 || bytes == 64, "no read pipelining: {:?}", p.ck.stats);
+    }
+}
+
+#[test]
+fn bursts_with_responses_clean() {
+    for (constant, boundary, seed) in [(false, false, 11u64), (true, false, 12), (false, true, 13), (true, true, 14)] {
+        let mut c = bursting(4);
+        c.constant_burst = constant;
+        c.burst_boundary = boundary;
+        c.beginburst = true;
+        let (r, p) = run(c, seed, |h, _| h.n_ops = 500);
+        assert_clean(&r, &format!("bursts constant={constant} boundary={boundary}"));
+        let st = &p.ck.stats;
+        assert!(st.bursts > 50 && st.read_beats > 200 && st.write_responses > 50, "{st:?}");
+        assert!(p.host.stats.paused_beats > 0 && p.host.stats.read_bursts > 0 && p.host.stats.write_bursts > 0);
+    }
+}
+
+#[test]
+fn fixed_latency_reads_clean() {
+    for lat in [1u32, 2, 4] {
+        let mut c = AvmCfg::new(4);
+        c.rdv = false;
+        c.read_latency = lat;
+        let (r, _) = run(c, 20 + u64::from(lat), |h, a| {
+            h.n_ops = 300;
+            a.wait_pct = 40;
+        });
+        assert_clean(&r, &format!("fixed latency {lat}"));
+    }
+}
+
+#[test]
+fn waitrequest_allowance_clean() {
+    for (n, seed) in [(1u32, 31u64), (2, 32), (3, 33)] {
+        let mut c = bursting(4);
+        c.allowance = n;
+        let (r, p) = run(c, seed, |h, a| {
+            h.n_ops = 500;
+            h.valid_pct = 100;
+            h.pause_pct = 0;
+            a.wait_pct = 40;
+        });
+        assert_clean(&r, &format!("allowance {n}"));
+        assert!(p.host.stats.allowance_beats > 20 && p.ck.stats.allowance_transfers > 20, "{:?}", p.ck.stats);
+    }
+}
+
+#[test]
+fn allowance_with_fixed_latency_and_no_bursts() {
+    let mut c = AvmCfg::new(8);
+    c.allowance = 2;
+    let (r, p) = run(c, 36, |h, a| {
+        h.n_ops = 300;
+        h.valid_pct = 100;
+        a.wait_pct = 50;
+    });
+    assert_clean(&r, "allowance, single beats");
+    assert!(p.ck.stats.allowance_transfers > 10);
+}
+
+#[test]
+fn minimum_response_latency_and_pending_limits() {
+    for (lat, pend) in [(1u32, 1u32), (2, 3), (3, 8)] {
+        let mut c = bursting(8);
+        c.min_resp_latency = lat;
+        c.max_pending_reads = pend;
+        let (r, p) = run(c, 40 + u64::from(lat), |h, _| h.n_ops = 300);
+        assert_clean(&r, &format!("latency {lat} pending {pend}"));
+        assert!(p.ck.stats.max_pending_reads <= u64::from(pend));
+    }
+}
+
+#[test]
+fn error_responses_from_windows() {
+    let mut c = bursting(4);
+    c.beginburst = true;
+    let (r, p) = run(c, 51, |h, a| {
+        h.n_ops = 500;
+        let w = vec![ErrWin { lo: 0x40, hi: 0x60, resp: RESP_SLVERR }, ErrWin { lo: 0x100, hi: 0x110, resp: RESP_DECODEERROR }];
+        h.err = w.clone();
+        a.err = w;
+    });
+    assert_clean(&r, "errors");
+    assert!(p.host.stats.errors > 5, "{:?}", p.host.stats);
+}
+
+#[test]
+fn lock_sequences() {
+    let mut c = bursting(4);
+    c.lock = true;
+    c.burst_bits = 0;
+    c.max_pending_reads = 2;
+    let (r, p) = run(c, 61, |h, _| {
+        h.n_ops = 300;
+        h.rmw_pct = 30;
+    });
+    assert_clean(&r, "lock");
+    assert!(p.host.stats.rmw > 20 && p.ck.stats.locked_cmds > 20, "{:?} {:?}", p.host.stats, p.ck.stats);
+}
+
+#[test]
+fn no_byteenable_no_waitrequest_behaviour() {
+    let mut c = AvmCfg::new(4);
+    c.byteenable = false;
+    c.waitrequest = false;
+    c.rdv = false;
+    c.read_latency = 2;
+    let (r, _) = run(c, 71, |h, _| h.n_ops = 200);
+    assert_clean(&r, "no byteenable, no waitrequest");
+}
+
+#[test]
+fn scoreboard_catches_a_corrupted_agent_memory() {
+    let mut c = bursting(4);
+    c.max_pending_reads = 2;
+    let mut h = HostCfg::new(c.clone());
+    h.addr_hi = 0x40;
+    h.n_ops = 300;
+    let mut p = Pair::new(h, AgentCfg::new(c));
+    for _ in 0..3 {
+        p.step(false);
+    }
+    for i in 0..4000 {
+        p.step(true);
+        if i == 300 {
+            for a in 0..0x400 {
+                p.agent.mem.write_byte(a, 0xaa);
+            }
+        }
+    }
+    assert!(!p.host.errors.is_empty(), "the corruption went unnoticed");
+    assert!(p.ck.violations.is_empty(), "{:?}", p.ck.violations);
+}
+
+// ---- Avalon-ST
+
+fn st_run(cfg: st::StCfg, seed: u64, ready_pct: u32, valid_pct: u32, n: u32) -> (bool, Vec<st::Violation>, Vec<String>, st::Pair) {
+    let mut s = st::SourceCfg::new(cfg.clone());
+    s.gen_cfg = st::GenCfg { seed, n_packets: n, len: (1, 37) };
+    s.valid_pct = valid_pct;
+    s.seed = seed ^ 3;
+    let mut k = st::SinkCfg::new(cfg);
+    k.gen_cfg = s.gen_cfg.clone();
+    k.ready_pct = ready_pct;
+    k.seed = seed ^ 9;
+    let mut p = st::Pair::new(s, k);
+    let (f, v, e) = p.run(500_000);
+    (f, v, e, p)
+}
+
+#[test]
+fn st_packets_over_latency_and_allowance() {
+    for (sym, rl, ra, seed) in [(1usize, 0u32, 0u32, 1u64), (4, 0, 0, 2), (4, 0, 2, 3), (8, 1, 1, 4), (8, 2, 2, 5), (4, 3, 5, 6), (16, 8, 8, 7)] {
+        let mut c = st::StCfg::new(sym);
+        c.ready_latency = rl;
+        c.ready_allowance = ra;
+        c.max_channel = 5;
+        c.channel_bits = 3;
+        c.error_bits = 3;
+        let (fin, v, e, p) = st_run(c, seed, 55, 75, 150);
+        assert!(fin && v.is_empty() && e.is_empty(), "sym {sym} rl {rl} ra {ra}: finished={fin} {:?} {:?}", v.iter().take(3).map(|x| x.to_string()).collect::<Vec<_>>(), e.iter().take(3).collect::<Vec<_>>());
+        assert_eq!(p.ck.stats.packets, 150);
+        if sym > 1 {
+            assert!(p.ck.stats.empty_beats > 0);
+        }
+    }
+}
+
+#[test]
+fn st_without_backpressure_and_without_packets() {
+    let mut c = st::StCfg::new(4);
+    c.ready = false;
+    let (fin, v, e, _) = st_run(c, 11, 100, 80, 100);
+    assert!(fin && v.is_empty() && e.is_empty(), "{v:?} {e:?}");
+    let mut c = st::StCfg::new(4);
+    c.packets = false;
+    c.ready_latency = 2;
+    c.ready_allowance = 3;
+    let (fin, v, e, _) = st_run(c, 12, 50, 90, 100);
+    assert!(fin && v.is_empty() && e.is_empty(), "{v:?} {e:?}");
+}
+
+#[test]
+fn st_allowance_is_exercised() {
+    let mut c = st::StCfg::new(4);
+    c.ready_allowance = 2;
+    let (fin, v, e, p) = st_run(c, 21, 40, 100, 200);
+    assert!(fin && v.is_empty() && e.is_empty());
+    assert!(p.ck.stats.allowance_transfers > 10, "{:?}", p.ck.stats);
+}
+
+// ---- interrupts
+
+#[test]
+fn irq_sender_receiver_clean() {
+    let mut s = irq::Sender::new(8, 5, 8);
+    let mut r = irq::Receiver::new(8, 6);
+    let mut ck = irq::Checker::new(8);
+    let mut ack = 0u64;
+    for cyc in 0..5000 {
+        let rst = cyc >= 3;
+        ck.sample(rst, s.irq, ack, false);
+        s.clock(rst, ack);
+        ack = r.clock(rst, s.irq);
+    }
+    assert!(ck.violations.is_empty(), "{:?}", ck.violations);
+    assert!(ck.raised > 40 && ck.cleared > 30 && r.serviced > 40, "{} {} {}", ck.raised, ck.cleared, r.serviced);
+}
+
+// ---- bridges
+
+fn axi_mgr_cfg(c: &AxiCfg, seed: u64, n: u32) -> MgrCfg {
+    let mut m = MgrCfg::new(c.clone());
+    m.seed = seed;
+    m.n_txns = n;
+    m.fixed = false;
+    m.wrap = false;
+    m.narrow = false;
+    m.unaligned = false;
+    m.excl_pct = 0;
+    m.expect_excl = false;
+    m.max_len = 24;
+    m.addr_hi = 0x4000;
+    m.max_out_r = 2;
+    m.max_out_w = 2;
+    m
+}
+
+#[test]
+fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
+    for (bytes, seed) in [(4usize, 81u64), (8, 82)] {
+        let mut c = bursting(bytes);
+        c.beginburst = true;
+        c.max_pending_reads = 1;
+        c.max_pending_writes = 1;
+        let mut ac = AxiCfg::axi4(bytes);
+        ac.id_bits = 4;
+        let mut hc = HostCfg::new(c.clone());
+        hc.seed = seed;
+        hc.n_ops = 300;
+        let mut host = Host::new(hc);
+        let mut br = AvmToAxi::new(c.clone());
+        let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
+        let mut vck = Checker::new(c.clone());
+        let mut ack = AxiChecker::new(ac);
+        for cyc in 0..3_000_000u64 {
+            let rst = cyc >= 3;
+            let (m, s, a, b) = (host.sig.clone(), br.avs.clone(), br.axi.clone(), sub.sig.clone());
+            vck.sample(rst, &m, &s, &AvXf::default());
+            ack.sample(rst, &a, &b, &Xf::default());
+            host.clock(rst, &s);
+            br.clock(rst, &m, &b);
+            sub.clock(rst, &a);
+            if rst && host.done() && br.idle() && sub.idle() {
+                break;
+            }
+        }
+        vck.finish();
+        ack.finish();
+        assert!(ack.violations.is_empty(), "axi: {:?}", ack.violations.iter().take(3).map(|v| v.to_string()).collect::<Vec<_>>());
+        assert!(host.done(), "{bytes}B: not finished: host {:?} avs {:?} axi aw{} w{} ar{} b{} r{} idle={} stats {:?} bridge {}", host.sig, br.avs, br.axi.awvalid, br.axi.wvalid, br.axi.arvalid, br.axi.bready, br.axi.rready, br.idle(), host.stats, br.describe());
+        assert!(vck.violations.is_empty(), "{:?}", vck.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
+        assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
+        assert!(host.errors.is_empty(), "{:?}", host.errors.iter().take(5).collect::<Vec<_>>());
+        assert!(br.transfers > 200);
+        for a in 0..0x440 * bytes as u64 {
+            assert_eq!(sub.mem.read_byte(a), host.shadow().read_byte(a), "byte {a:#x}");
+        }
+    }
+}
+
+#[test]
+fn axi_manager_through_axi2avm_into_an_avalon_agent() {
+    for (bytes, burst_bits, seed) in [(4usize, 5u32, 91u64), (8, 3, 92)] {
+        let mut c = bursting(bytes);
+        c.burst_bits = burst_bits;
+        c.beginburst = true;
+        c.constant_burst = seed % 2 == 0;
+        let mut ac = AxiCfg::axi4(bytes);
+        ac.id_bits = 4;
+        let mut mgr = Manager::new(axi_mgr_cfg(&ac, seed, 250));
+        let mut br = AxiToAvm::new(c.clone(), seed);
+        let mut ag = Agent::new(AgentCfg::new(c.clone()));
+        let mut vck = Checker::new(c.clone());
+        let mut ack = AxiChecker::new(ac);
+        for cyc in 0..3_000_000u64 {
+            let rst = cyc >= 3;
+            let (a, b) = (mgr.sig.clone(), br.axi.clone());
+            let (m, s) = (br.host.sig.clone(), ag.sig.clone());
+            ack.sample(rst, &a, &b, &Xf::default());
+            vck.sample(rst, &m, &s, &AvXf::default());
+            mgr.clock(rst, &b);
+            br.clock(rst, &a, &s);
+            ag.clock(rst, &m);
+            if rst && mgr.done() && br.idle() && ag.idle() {
+                break;
+            }
+        }
+        vck.finish();
+        ack.finish();
+        assert!(mgr.done(), "{bytes}B: AXI manager not finished");
+        assert!(vck.violations.is_empty(), "{:?}", vck.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
+        assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
+        assert!(mgr.errors.is_empty(), "{:?}", mgr.errors.iter().take(5).collect::<Vec<_>>());
+        assert!(br.host.errors.is_empty(), "{:?}", br.host.errors.iter().take(5).collect::<Vec<_>>());
+        assert!(br.writes > 20 && br.reads > 20);
+    }
+}

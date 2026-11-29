@@ -41,3 +41,12 @@ tools/rtile/__pycache__/
 tools/ptile/__pycache__/
 crates/usb3-pipe-carc/Cargo.toml
 crates/usb3-pipe-carc/Cargo.lock
+crates/wishbone-carc/Cargo.toml
+crates/wishbone-carc/Cargo.lock
+tools/wishbone/__pycache__/
+crates/avalon-carc/Cargo.toml
+crates/avalon-carc/Cargo.lock
+tools/avalon/__pycache__/
+crates/tilelink-carc/Cargo.toml
+crates/tilelink-carc/Cargo.lock
+tools/tilelink/__pycache__/

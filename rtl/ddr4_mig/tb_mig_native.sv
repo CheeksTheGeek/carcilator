@@ -170,6 +170,8 @@ module tb;
   localparam int CLV = (TCK_PS == 1071) ? 13 : 17;
   localparam int CWLV = (TCK_PS == 1071) ? 10 : 12;
   int n_bus_bad = 0, n_odt_chk = 0, n_odt_bad = 0, n_rank_cas = 0, last_rank_cas = 0;
+  bit fastp;                                   // +DDR4_PATH=fast: no pins, the rank monitors have nothing to watch
+  initial fastp = $test$plusargs("DDR4_PATH=fast");
   generate if (NR > 1) begin : g_rankmon
     wire [NR-1:0] drv;
     for (genvar r = 0; r < NR; r++) begin : g_d
@@ -388,7 +390,7 @@ module tb;
     if (issued == ntxn && !cur_v && !wd_v && !wd_pend && eq_h == eq_t && !done && misuse == 0) begin
       done = 1;
       if (NR > 1) $display("MIG: ranks %0d: %0d CAS commands changed rank, %0d ODT checks (%0d failed), %0d bus conflicts", NR, n_rank_cas, n_odt_chk, n_odt_bad, n_bus_bad);
-      if (errs == 0 && n_reads > 0 && n_writes > 0 && n_bus_bad == 0 && n_odt_bad == 0 && (NR == 1 || (n_rank_cas > 0 && n_odt_chk > 0)))
+      if (errs == 0 && n_reads > 0 && n_writes > 0 && n_bus_bad == 0 && n_odt_bad == 0 && (NR == 1 || fastp || (n_rank_cas > 0 && n_odt_chk > 0)))
         $display("MIG: PASS (%0d reads checked, %0d writes, %0d ui cycles)", n_reads, n_writes, ui_cycles);
       else
         $display("MIG: FAIL (%0d errors, %0d reads, %0d writes)", errs, n_reads, n_writes);

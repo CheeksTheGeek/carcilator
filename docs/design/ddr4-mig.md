@@ -83,7 +83,7 @@ E2E: `tb_mig_axi.sv` `+MISUSE=1..5` (fault runs) and `+XDATA=1` (carry). Never-w
 
 Rank options are the DIMM configurations of the IP (Vivado 2025.2, `tools/mig/configs.tcl`): `mig_x64_dual` (two UDIMM slots: cs_n / cke / odt / ck pair x2),
 `mig_x72_rdimm` (dual-rank RDIMM, ECC: cs_n / cke / odt x2, one ck pair, plus the RDIMM `c0_ddr4_parity` output, tied low) and `mig_x72_quad` (two LRDIMM
-slots: cs_n / cke / odt x4, two ck pairs). `app_addr` carries the rank above the row (PG150 Table 4-10). The DFI bundle widens `dfi_cs_n`, `dfi_odt`,
+slots: cs_n / cke / odt x4, two ck pairs; x4 devices, 18 strobes, no DM: port-checked only, the PHY has nine x8 byte lanes). `app_addr` carries the rank above the row (PG150 Table 4-10). The DFI bundle widens `dfi_cs_n`, `dfi_odt`,
 `dfi_wrdata_cs_n` and `dfi_rddata_cs_n` to 4 x ranks bits (bit `phase * ranks + rank`, `[verify]`); CKE stays one bit per phase (all ranks), replicated on the pins.
 The DIMM parts are modelled with x8 components (4 Gb; 16 Gb for the quad LRDIMM so that the port table's `app_addr` width holds), one per byte lane and rank on shared data nets.
 
@@ -99,6 +99,7 @@ The DIMM parts are modelled with x8 components (4 Gb; 16 Gb for the quad LRDIMM 
 * **Checks**: `RANK_BUS` (two ranks or a rank and the PHY driving DQS / DQ together; half a clock of read postamble is held), `RANK_ODT` (a shadow of JESD79-4C 5 per
   rank and clock: 0 in a read's disable window, RTT_WR in a write's window, RTT_NOM when the pin was sampled high WL - 2 clocks earlier, else the rank's RTT_PARK) in
   `tb_ddr4.sv` and `tb_mig_native.sv`; `DFI-WR-5` / `DFI-RD-6` (data enable rank equals the command's rank) in the DFI checker.
+* Four ranks are simulated at the pins (`tb_ddr4` -R 4: 605 rank changes, 55993 ODT checks, 0 failed) and in the Rust benches (`quad_rank_composed_is_clean`); the 4-rank MIG shell is the x4 LRDIMM option and is not.
 * **Negative runs** (one step): `+NEG=18` RD->RD, `+NEG=19` WR->RD (DDR4-1600), `+NEG=21` no ODT on the other ranks (`tools/ddr4/run_all.sh`), `+MIG_NEG=11 / 12 / 14` on the MIG
   shell (`tools/mig/run_all.sh`), `cargo test -p ddr4-mig --test ranks`. WR->WR between ranks (5 clocks) is not observable by anything in the device model and has no negative.
 
@@ -161,7 +162,7 @@ of it), everything else passes. `MigStats::max_rmw`; test `wr_bytes_read_modify_
 * **Training is partial**: write leveling, read gate and read centring are real, at quarter-clock resolution and per byte lane, against rank 0 only (the other ranks use rank 0's
   delays). Not done: per-bit deskew, per-bit write DQ-to-DQS and read DQS centring at tap resolution (the device model has no DQ-to-DQS setup / hold window to search), VrefDQ
   training, per-rank delays, periodic re-calibration. The independent DFI master (`tb_dfi_master.sv`) does not run the leveling handshakes.
-* PG150: read from the public v7.1 PDF (2015); the current 1.4 guide could not be read. The AXI4 slave details and the ECC / AXI4-Lite control registers are `[verify]`/`[newer?]`
+* The four-rank MIG option (`mig_x72_quad`, x4 LRDIMM) is port-checked only. PG150: read from the public v7.1 PDF (2015); the current 1.4 guide could not be read. The AXI4 slave details and the ECC / AXI4-Lite control registers are `[verify]`/`[newer?]`
   rows; the control port is a stub. `app_autoprecharge` is not modelled. DIMM options other than the three above (RDIMM parity, LRDIMM logical ranks / `C` bits, mirroring) are not modelled.
 * `MIG-X-2` gating ("the channel is treated as idle for the cycle") lives in the Carcilator glue (`ddr4-mig-carc`); the Rust tests assert the report and the carry of
   `s_axi_wdata` unknowns through `AxiAdapter`, the Carcilator runs (`+MISUSE=1..5`) assert the report, but nothing asserts the channel really stays idle.

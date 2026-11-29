@@ -1,12 +1,16 @@
 #!/bin/bash
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # E2E gate of the MIG-shaped DDR4 shell under Carcilator.
-#   1. port re-check of the six generated shells against docs/ref/mig_ddr4_ports.json
-#   2. build native x64, native x72 (ECC) and AXI x64 testbenches (tools/mig/build.sh)
-#   3. each run composed (pins + the DDR4 device models, timing checker on) and fast (+DDR4_PATH=fast): PASS, 0 device / DFI / MIG
-#      violations; composed and fast must report the same traffic and the same number of ui cycles; wall times
+#   1. port re-check of the nine generated shells (x64, x72 ECC, AXI, x16 parts, single-ended clock, dual UDIMM, dual RDIMM, quad LRDIMM) against
+#      docs/ref/mig_ddr4_ports.json
+#   2. build the testbenches (tools/mig/build.sh): native x64 / x72 ECC / AXI x64 / x16 parts / single-ended clock / two ranks / two ranks ECC, an
+#      untrainable board, and the attach-at-DFI shell with an independent DFI master (tools/mig/build_dfim.sh)
+#   3. each run composed (pins + the DDR4 device models, timing checker on, the PHY calibrates first) and fast (+DDR4_PATH=fast): PASS, 0 device / DFI / MIG
+#      violations; composed and fast must report the same traffic and the same number of ui cycles up to the calibration time; wall times
 #   4. controller timing bugs +MIG_NEG=1..10: the device checker must report exactly that rule
 #   5. application protocol misuse +MISUSE=1..5: the MIG-* rule must be reported
+#   6. training (the PHY calibrates against the board of the testbench before init_calib_complete; an untrainable board fails by a named reason),
+#      rank negatives (+MIG_NEG=11 / 12 / 14), the independent DFI master with its fault runs
 # Usage: tools/mig/run_all.sh <scratch dir>      Env: NTXN (default 30000, native), NOPS (default 3000, AXI), CPUS (default 3)
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -33,10 +37,11 @@ build mig_x64_native native "$S/n64bad" -- -GBAD_LANE=5
 # x16 components (four x16 parts, one bank group bit) and the single-ended system clock: simulated end to end
 build mig_x64_x16part native "$S/x16"
 build mig_x64_se native "$S/se"
-# ranks (PG150: one cs_n / cke / odt per rank): two UDIMM slots, a dual-rank RDIMM with ECC, two LRDIMM slots = four ranks with ECC (DDR4-1866, 1071 ps)
+# ranks (PG150: one cs_n / cke / odt per rank): two UDIMM slots, a dual-rank RDIMM with ECC (DDR4-1866, 1071 ps); the four-rank option of the IP
+# (mig_x72_quad, two LRDIMM slots) is x4 devices with 18 strobes and no data mask: port-checked only, our PHY has nine x8 byte lanes; four ranks are
+# simulated at the pins (tools/ddr4/run_all.sh -R 4) and in the Rust benches
 build mig_x64_dual native "$S/d64" -D NRANK=2 -D CKW=2 -D TCKPS=1071
 build mig_x72_rdimm native "$S/r72" -D ECC -D NRANK=2 -D CKW=1 -D TCKPS=1071
-build mig_x72_quad native "$S/q72" -D ECC -D NRANK=4 -D CKW=2 -D TCKPS=1071
 
 run() { # <label> <dir> <expected PASS prefix> <args...> ; prints the summary and sets $LAST_WALL / $LAST_CYC
   local label=$1 d=$2 pass=$3; shift 3
@@ -47,7 +52,7 @@ run() { # <label> <dir> <expected PASS prefix> <args...> ; prints the summary an
   LAST_WALL=$(echo "$t1 - $t0" | bc)
   LAST_CYC=$(grep -m1 -o "[0-9]* ui cycles" "$d.run.log")
   local p dv fv mv
-  p=$(grep -m1 "^$pass" "$d.run.log"); dv=$(grep -m1 '^DDR4 VIOLATIONS:' "$d.run.log"); fv=$(grep -m1 '^DFI VIOLATIONS:' "$d.run.log"); mv=$(grep -m1 '^MIG VIOLATIONS:' "$d.run.log")
+  p=$(grep -m1 "^$pass PASS" "$d.run.log"); dv=$(grep -m1 '^DDR4 VIOLATIONS:' "$d.run.log"); fv=$(grep -m1 '^DFI VIOLATIONS:' "$d.run.log"); mv=$(grep -m1 '^MIG VIOLATIONS:' "$d.run.log")
   if [ -n "$p" ] && [ "$dv" = "DDR4 VIOLATIONS: 0" ] && [ "$fv" = "DFI VIOLATIONS: 0" ] && [ "$mv" = "MIG VIOLATIONS: 0" ]; then
     # the DFI monitor must have seen real traffic (a monitor that never ran would also print 0 violations)
     local st cm we re
@@ -64,18 +69,21 @@ run() { # <label> <dir> <expected PASS prefix> <args...> ; prints the summary an
 }
 
 say "== traffic"
-for pair in "n64 MIG: +NTXN=$NTXN" "e72 MIG: +NTXN=$((NTXN / 3))" "a64 AXI: +NOPS=$NOPS +DDR4_UNINIT=zero" "x16 MIG: +NTXN=$((NTXN / 3)) +DDR4_UNINIT=zero" "se MIG: +NTXN=$((NTXN / 3))" "d64 MIG: +NTXN=$((NTXN / 3)) +DDR4_UNINIT=zero" "r72 MIG: +NTXN=$((NTXN / 6)) +DDR4_UNINIT=zero" "q72 MIG: +NTXN=$((NTXN / 6)) +DDR4_UNINIT=zero"; do
+for pair in "n64 MIG: +NTXN=$NTXN" "e72 MIG: +NTXN=$((NTXN / 3))" "a64 AXI: +NOPS=$NOPS +DDR4_UNINIT=zero" "x16 MIG: +NTXN=$((NTXN / 3)) +DDR4_UNINIT=zero" "se MIG: +NTXN=$((NTXN / 3))" "d64 MIG: +NTXN=$((NTXN / 3)) +DDR4_UNINIT=zero" "r72 MIG: +NTXN=$((NTXN / 6)) +DDR4_UNINIT=zero"; do
   set -- $pair; d=$S/$1; pass=$2; shift 2
   [ -x "$d/obj/Vtb" ] || continue
   run "$(basename $d) composed" "$d" "$pass" "$@"; wc=$LAST_WALL; cc=$LAST_CYC
   cp "$d.run.log" "$d.composed.log"
   run "$(basename $d) fast    " "$d" "$pass" "$@" +DDR4_PATH=fast; wf=$LAST_WALL; cf=$LAST_CYC
-  [ "$cc" = "$cf" ] || { say "  composed ($cc) and fast ($cf) disagree on the cycle count"; fail=1; }
+  # the pin-level PHY calibrates (a few hundred memory clocks of write leveling and MPR reads) before init_calib_complete, the DFI-level memory answers
+  # the leveling enables at once: the traffic itself takes the same number of ui cycles, the composed run only starts later
+  ncc=${cc%% *}; ncf=${cf%% *}
+  [ -n "$ncc" ] && [ -n "$ncf" ] && [ $((ncc - ncf)) -ge 0 ] && [ $((ncc - ncf)) -le 400 ] || { say "  composed ($cc) and fast ($cf) disagree on the cycle count by more than the calibration time"; fail=1; }
   say "  speed: composed ${wc}s, fast ${wf}s, ratio $(echo "scale=1; $wc / $wf" | bc)x"
 done
 
 say "== training: the PHY's calibration engine against the board of the testbench (fly-by skew, read data trailing DQS); init_calib_complete only after it"
-for d in n64 e72 x16 se d64 r72 q72; do
+for d in n64 e72 x16 se d64 r72; do
   [ -f "$S/$d.composed.log" ] || continue
   nw=$(grep -c '^DDR4 CAL write leveling lane' "$S/$d.composed.log"); nr=$(grep -c '^DDR4 CAL read centring lane' "$S/$d.composed.log")
   if [ "$nw" -ge 8 ] && [ "$nr" -ge 8 ]; then say "$d: trained $nw write leveling / $nr read centring lines: $(grep -m1 '^DDR4 CAL write leveling lane 0' "$S/$d.composed.log" | cut -c1-150); $(grep -m1 '^DDR4 CAL read centring lane 0' "$S/$d.composed.log" | cut -c1-150)"; else say "$d: NO training lines ($nw / $nr)"; fail=1; fi
@@ -147,7 +155,8 @@ if [ -x "$S/dfim/obj/Vtb" ]; then
   done
   for pair in "1 DFI-WR-1" "2 DFI-RD-3" "3 DFI-WR-4" "4 DFI-X-1"; do
     set -- $pair
-    timeout 3000 taskset -c "$CPUS" "$S/dfim/obj/Vtb" +DDR4_PATH=fast +NTXN=600 +FAULT=$1 > "$S/dfim.fault$1.log" 2>&1
+    # (a fault run may leave the controller waiting for data that never comes: the monitor has named the rule long before the bound)
+    timeout 120 taskset -c "$CPUS" "$S/dfim/obj/Vtb" +DDR4_PATH=fast +NTXN=600 +FAULT=$1 > "$S/dfim.fault$1.log" 2>&1
     if grep -q "DFI VIOLATION .* $2 violated" "$S/dfim.fault$1.log"; then say "DFI master FAULT $1: $2 reported ($(grep -c 'DFI VIOLATION' "$S/dfim.fault$1.log") lines)"; else say "DFI master FAULT $1: $2 NOT reported"; fail=1; fi
   done
 fi

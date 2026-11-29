@@ -7,6 +7,13 @@ name = "amba"
 version = "0.1.0"
 
 [[package]]
+name = "avalon"
+version = "0.1.0"
+dependencies = [
+ "amba",
+]
+
+[[package]]
 name = "ddr4"
 version = "0.1.0"
 
@@ -75,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tilelink"
+version = "0.1.0"
+dependencies = [
+ "amba",
+]
+
+[[package]]
 name = "usb"
 version = "0.1.0"
 dependencies = [
@@ -84,3 +98,10 @@ dependencies = [
 [[package]]
 name = "vfio-user"
 version = "0.1.0"
+
+[[package]]
+name = "wishbone"
+version = "0.1.0"
+dependencies = [
+ "amba",
+]

@@ -27,6 +27,8 @@ I2C bus checker (`periph::i2c::Rule`). Timing rules are UM10204 rev 7.0 Tables 1
 | I2C-P5 | TenBitReadHeader | UM10204 3.1.11 | a 10-bit read header 1111 0XX1 follows a repeated START after the same XX was addressed for write |
 | I2C-P6 | GcSecondZero | UM10204 3.1.13 | the second byte after the general call address is not 0000 0000 |
 | I2C-P7 | NackContinue | UM10204 3.1.6 | after a not-acknowledge the controller generates a STOP or repeated START, not another clock pulse |
+| I2C-P8 | HsCodeInHs | UM10204 5.3.2 | the first byte after the repeated START that follows an Hs-mode controller code is a target address, not another controller code 0000 1XXX (needs the dual checker) |
+| I2C-T11 | HsRatio | UM10204 5.3.1 (SCLH HIGH to LOW ratio of 1 to 2), tolerance defined here | in Hs-mode (between the controller code's repeated START and the STOP) each SCL HIGH period is at most 5/8 of the LOW period that follows it (needs the dual checker) |
 
 ## SPI
 

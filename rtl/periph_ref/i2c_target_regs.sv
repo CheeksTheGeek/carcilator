@@ -15,11 +15,18 @@
 //   1  the fourth data byte accepted since reset is NACKed (a protocol/scoreboard error)
 //   2  a read of register 5 returns bit 0 inverted (a data error)
 //   3  every acknowledge is driven 1 us (100 clk) after the SCL fall (UM10204 Table 11 tVD;ACK: 0.9 us max in Fast-mode)
+//   4  in Hs-mode every acknowledge is driven 80 ns (8 clk) after the SCL fall (UM10204 Table 13 tHD;DAT: 70 ns max at 100 pF)
+//   5  the Hs-mode controller code 0000 1XXX is acknowledged (UM10204 5.3.2: no device may acknowledge it)
+//
+// Hs-mode (UM10204 5.3, HS_EN): the target recognises S 0000 1XXX (not acknowledged, not an address), enters Hs-mode at the next
+// repeated START and leaves it at the STOP (hs_o shows the mode). Hs-mode targets differ from F/S targets only in speed: this
+// one needs no mode-dependent circuit but its acknowledge timing is the part a fault can break (faults 4 and 5).
 
 module i2c_target_regs #(
   parameter logic [6:0] ADDR = 7'h2A,
   parameter int STRETCH_CYC = 0,
-  parameter bit GC_EN = 1'b1
+  parameter bit GC_EN = 1'b1,
+  parameter bit HS_EN = 1'b1
 ) (
   input  logic       clk,
   input  logic       rst_n,
@@ -27,6 +34,7 @@ module i2c_target_regs #(
   input  logic       sda_i,
   output logic       scl_lo,
   output logic       sda_lo,
+  output logic       hs_o,
   input  logic [3:0] fault
 );
   typedef enum logic [3:0] {IDLE, ADDRS, ACK_PRE, ACK_DLY, ACK_HOLD, WDATA, RDATA, RACK, WAITSTOP} st_t;
@@ -51,7 +59,8 @@ module i2c_target_regs #(
   logic [3:0] cnt;
   logic [7:0] sh, rdata, wcount;
   logic [3:0] ptr;
-  logic got_ptr, is_gc, ackv, mack;
+  logic got_ptr, is_gc, ackv, mack, hs_pend, hs;
+  assign hs_o = hs;
   logic [7:0] regs [16];
   logic [7:0] dly;
   int unsigned str_cnt;
@@ -73,6 +82,8 @@ module i2c_target_regs #(
       is_gc <= 1'b0;
       ackv <= 1'b0;
       mack <= 1'b0;
+      hs <= 1'b0;
+      hs_pend <= 1'b0;
       sda_lo <= 1'b0;
       scl_lo <= 1'b0;
       dly <= 8'd0;
@@ -85,10 +96,16 @@ module i2c_target_regs #(
         if (str_cnt == 1) scl_lo <= 1'b0;
       end
       if (stop_c) begin
+        hs <= 1'b0;
+        hs_pend <= 1'b0;
         st <= IDLE;
         sda_lo <= 1'b0;
         cnt <= 4'd0;
       end else if (start_c) begin
+        if (hs_pend) begin
+          hs <= 1'b1;
+          hs_pend <= 1'b0;
+        end
         st <= ADDRS;
         cnt <= 4'd0;
         sda_lo <= 1'b0;
@@ -105,6 +122,11 @@ module i2c_target_regs #(
                 nxt <= WDATA;
                 is_gc <= 1'b1;
                 got_ptr <= 1'b1;
+              end else if (HS_EN && byte_in[7:3] == 5'b00001) begin
+                // an Hs-mode controller code: not an address, not acknowledged (fault 5 acknowledges it)
+                ackv <= (fault == 4'd5);
+                nxt <= WAITSTOP;
+                hs_pend <= 1'b1;
               end else if (byte_in[7:1] == ADDR) begin
                 ackv <= 1'b1;
                 nxt <= byte_in[0] ? RDATA : WDATA;
@@ -118,6 +140,9 @@ module i2c_target_regs #(
           ACK_PRE: if (scl_fall) begin
             if (fault == 4'd3) begin
               dly <= 8'd100;
+              st <= ACK_DLY;
+            end else if (fault == 4'd4 && hs) begin
+              dly <= 8'd8;
               st <= ACK_DLY;
             end else begin
               sda_lo <= ackv;

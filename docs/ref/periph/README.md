@@ -35,14 +35,27 @@ I2C
   START/STOP at tSU = 0, together with an SCL fall a data change at tHD;DAT = 0).
 * Table 11's tHD;DAT minimum is 0 and cannot fail; the testable rules are tHD;DAT max of Hs-mode (Table 13) and tVD;DAT / tVD;ACK max of
   Table 11 (which apply only when the LOW period is not stretched: the checker assumes no stretching unless `assume_no_stretch` is cleared).
-* Hs-mode: only the Table 13 timing set is implemented (both capacitance columns). The controller-code sequence (0000 1XXX at F/S speed,
-  the switch of SCLH, the current-source pull-up) is not generated; the checker does flag an acknowledged controller code (5.3.2).
+* Hs-mode (5.3): the Table 13 timing set (both capacitance columns) and the full entry / exit sequence. The controller (`Cmd::HsCode`,
+  `Txn::hs_write` ...) sends S, the code 0000 1XXX at F/S speed, reads the not-acknowledge, and switches to Hs timing when SCL is seen
+  HIGH before the repeated START (tH); the LOW before that Sr and its SCL rise are F/S, its tSU;STA / tHD;STA and everything up to the
+  STOP are Hs; the STOP (tFS) returns to F/S timing (tBUF is the F/S one). Further Sr stay in Hs-mode (5.3.2). The SCLH current source
+  is modelled as timing only: a flag (`Controller::current_source`, log `cs_log`) enabled at tH and whenever SCL is seen HIGH in Hs-mode,
+  disabled after the Sr, after each acknowledge bit and at the STOP (no rise time is simulated). Defined here: SCLH HIGH:LOW is 1:2 (5.3.1),
+  SDA changes 20 ns after the SCL fall in Hs-mode; an acknowledged code ends the transaction with a STOP and no Hs-mode.
+  The dual checker (`Checker::new_dual`) switches its timing set at the Sr after a not-acknowledged code and back at the STOP; I2C-T11
+  (HIGH at most 5/8 of the following LOW: the tolerance is defined here) and I2C-P8 (no second controller code after that Sr) exist only
+  there, and the existing I2C-P4 flags an acknowledged code. An Hs-mode target differs from an F/S target only in speed (5.3.1): the RTL
+  target recognises the code, enters Hs-mode at the Sr and leaves it at the STOP (`hs_o`), and only its acknowledge timing can break.
+  Arbitration and clock synchronisation during the Hs part are not performed (5.3.1) and two controllers with Hs are not simulated.
 * Controller defaults: SDA data changes 100 ns (Hs: 20 ns) after the SCL fall; the bus-free wait is tBUF (Hs: tHIGH); LOW = tLOW min, HIGH
   = the rest of the period; a lost arbitration releases both lines, waits for the winner's STOP and restarts the transaction.
 * Joining a START within tHD;STA of another controller's START (3.1.8) is modelled; the "undefined" combinations of 3.1.8 are not.
 * NackContinue (I2C-P7) is judged at the SCL fall of the extra pulse (an SCL rise followed by START/STOP is the Sr/STOP preamble).
 * EEPROM (24Cxx): page write wraps inside the page, the write starts at the STOP (a repeated START abandons the data), the device NACKs
   its address during tWC (acknowledge polling), 24C04/08/16 carry memory address bits in the device address, `WP` NACKs data bytes.
+  Against RTL (`rtl/periph_ref/i2c_ctrl_eeprom.sv`, Fast-mode timing at 100 MHz): page writes of 1 to PAGE+2 bytes (wrapping), acknowledge
+  polling (a round must see at least one NACKed poll, otherwise no write cycle was seen), and the sequential read of the whole page against
+  a shadow memory the controller keeps with the same wrap rule.
 * Register block target (`RegBlock`, the model of `rtl/periph_ref/i2c_target_regs.sv`): the register map is defined here.
 
 SPI

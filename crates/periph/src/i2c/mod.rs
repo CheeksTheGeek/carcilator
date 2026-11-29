@@ -10,7 +10,7 @@ pub mod timing;
 
 pub use bench::{Bench, Dev};
 pub use checker::{Checker, Event, Rule};
-pub use controller::{Bus, Cmd, Controller, ControllerCfg, Drive, Txn, TxnResult};
+pub use controller::{Bus, Cmd, Controller, ControllerCfg, Drive, HsParams, Txn, TxnResult};
 pub use devices::{Eeprom, RegBlock};
 pub use target::{Behavior, Target, TargetCfg};
 pub use timing::{Mode, Timing};

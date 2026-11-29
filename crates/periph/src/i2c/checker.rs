@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The I2C bus checker: UM10204 rev 7.0 timing rules (Tables 11 and 13) and protocol rules (section 3.1) as named [`Rule`]s.
 //!
+//! Hs-mode (UM10204 5.3): [`Checker::new_dual`] knows both the F/S and the Hs timing set. It follows the sequence `S 0000 1XXX A`
+//! (controller code, not acknowledged, judged with the F/S timing), then switches to the Hs timing set at the repeated START (the
+//! SCL LOW before it is still F/S) and back to the F/S set at the STOP; between them it also applies the 1:2 HIGH:LOW rule and
+//! forbids a second controller code after the Sr.
+//!
 //! The checker is a passive observer of the resolved SDA / SCL levels. Call [`Checker::eval`] with the simulation time whenever
 //! either level may have changed (calls with unchanged levels are no-ops). Defined here: when SCL and SDA change in the same
 //! evaluation the SCL edge is processed first, then the SDA edge against the new SCL level (so SDA changing together with an SCL
@@ -29,6 +34,8 @@ rule_enum! {
         TenBitReadHeader => ("I2C-P5", "UM10204 3.1.11", "a 10-bit read header 1111 0XX1 follows a repeated START after the same XX was addressed for write"),
         GcSecondZero => ("I2C-P6", "UM10204 3.1.13", "the second byte after the general call address is not 0000 0000"),
         NackContinue => ("I2C-P7", "UM10204 3.1.6", "after a not-acknowledge the controller generates a STOP or repeated START, not another clock pulse"),
+        HsCodeInHs => ("I2C-P8", "UM10204 5.3.2", "the first byte after the repeated START that follows an Hs-mode controller code is a target address, not another controller code 0000 1XXX (needs the dual checker)"),
+        HsRatio => ("I2C-T11", "UM10204 5.3.1 (SCLH HIGH to LOW ratio of 1 to 2), tolerance defined here", "in Hs-mode (between the controller code's repeated START and the STOP) each SCL HIGH period is at most 5/8 of the LOW period that follows it (needs the dual checker)"),
     }
 }
 
@@ -48,6 +55,16 @@ pub type Violations = Vec<Violation<Rule>>;
 #[derive(Debug)]
 pub struct Checker {
     t: Timing,
+    /// The F/S timing set of a dual checker (restored at the STOP) and its Hs set.
+    fs_t: Timing,
+    hs_t: Option<Timing>,
+    /// `S 0000 1XXX A` seen: the next repeated START enters Hs timing.
+    hs_pending: bool,
+    hs_active: bool,
+    /// Instants of the switches: (time, true = into Hs, false = back to F/S).
+    pub hs_switches: Vec<(Ps, bool)>,
+    /// The length of the last SCL HIGH period that held no START (for the ratio rule).
+    last_high: Option<Ps>,
     /// F/S/Fm+: apply tVD;DAT / tVD;ACK (the low phase is assumed not to be stretched).
     pub assume_no_stretch: bool,
     scl: bool,
@@ -75,6 +92,12 @@ impl Checker {
     pub fn new(t: Timing) -> Checker {
         Checker {
             t,
+            fs_t: t,
+            hs_t: None,
+            hs_pending: false,
+            hs_active: false,
+            hs_switches: Vec::new(),
+            last_high: None,
             assume_no_stretch: true,
             scl: true,
             sda: true,
@@ -97,8 +120,22 @@ impl Checker {
         }
     }
 
+    /// A checker for a bus with Hs-mode controllers: `fs` is the timing of F/S transfers and of the controller code, `hs` the
+    /// Hs-mode column used between the repeated START after the code and the STOP.
+    pub fn new_dual(fs: Timing, hs: Timing) -> Checker {
+        let mut c = Checker::new(fs);
+        c.hs_t = Some(hs);
+        c
+    }
+
+    /// The timing set in force.
     pub fn timing(&self) -> &Timing {
         &self.t
+    }
+
+    /// In Hs timing (a dual checker between the Sr after a controller code and the STOP).
+    pub fn hs_active(&self) -> bool {
+        self.hs_active
     }
 
     fn v(&mut self, rule: Rule, t: Ps, msg: String) {
@@ -141,6 +178,14 @@ impl Checker {
     fn scl_rise(&mut self, t: Ps) {
         let tm = self.t;
         self.min_gap(Rule::Tlow, t, self.last_fall, tm.tlow, "SCL LOW period");
+        if self.hs_active
+            && let (Some(h), Some(f)) = (self.last_high, self.last_fall)
+        {
+            let low = t.saturating_sub(f);
+            if h * 8 > low * 5 {
+                self.v(Rule::HsRatio, t, format!("Hs-mode SCL HIGH {h} ps against the LOW {low} ps that follows: more than 5/8"));
+            }
+        }
         if self.in_txn {
             self.min_gap(Rule::TsuDat, t, self.last_data_change.filter(|d| self.last_fall.is_none_or(|f| *d >= f)), tm.tsu_dat, "SDA data set-up");
             self.pulses += 1;
@@ -153,7 +198,9 @@ impl Checker {
         let tm = self.t;
         if !self.start_in_phase {
             self.min_gap(Rule::Thigh, t, self.last_rise, tm.thigh, "SCL HIGH period");
+            self.last_high = self.last_rise.map(|r| t.saturating_sub(r));
         } else {
+            self.last_high = None;
             self.min_gap(Rule::ThdSta, t, self.start_t, tm.thd_sta, "START hold");
         }
         if self.in_txn && self.pulses > 0 && !self.start_in_phase {
@@ -205,6 +252,13 @@ impl Checker {
         if value >> 3 == 0x01 && ack {
             self.v(Rule::HsCodeAcked, t, format!("Hs controller code {value:#04x} acknowledged"));
         }
+        if value >> 3 == 0x01 {
+            if self.hs_active {
+                self.v(Rule::HsCodeInHs, t, format!("controller code {value:#04x} after the repeated START of an Hs-mode transfer"));
+            } else if !ack && self.hs_t.is_some() {
+                self.hs_pending = true;
+            }
+        }
         if value >> 3 == 0b11110 {
             let xx = (value >> 1) & 3;
             if value & 1 == 0 {
@@ -222,6 +276,15 @@ impl Checker {
     }
 
     fn start(&mut self, t: Ps) {
+        if self.hs_pending {
+            // the repeated START after the not-acknowledged controller code: Hs timing from here (tH was before it)
+            self.hs_pending = false;
+            if let Some(h) = self.hs_t {
+                self.t = h;
+                self.hs_active = true;
+                self.hs_switches.push((t, true));
+            }
+        }
         let tm = self.t;
         if self.in_txn {
             let done = self.completed_pulses();
@@ -254,6 +317,13 @@ impl Checker {
             }
             self.min_gap(Rule::TsuSto, t, self.last_rise, tm.tsu_sto, "STOP set-up");
             self.events.push(Event::Stop);
+        }
+        self.hs_pending = false;
+        if self.hs_active {
+            // the STOP of an Hs-mode transfer brings the bus back to F/S-mode (UM10204 5.3.3: tFS)
+            self.hs_active = false;
+            self.t = self.fs_t;
+            self.hs_switches.push((t, false));
         }
         self.in_txn = false;
         self.last_stop = Some(t);

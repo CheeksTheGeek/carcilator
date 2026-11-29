@@ -39,6 +39,21 @@ impl Gen {
         let p = P::at_min(mode);
         Gen { t: 1_000 * NS, ck: Checker::new(p.tm), p }
     }
+    /// A dual checker (F/S timing, then the Hs column after `S code A Sr`, back at the STOP).
+    fn dual(fs: Mode, hs: Mode) -> Gen {
+        let p = P::at_min(fs);
+        Gen { t: 1_000 * NS, ck: Checker::new_dual(p.tm, Timing::for_mode(hs)), p }
+    }
+    /// The repeated START after a controller code: the LOW before it and its SCL rise are F/S, the START itself and everything
+    /// after use the Hs parameters `hs`.
+    fn sr_to_hs(&mut self, hs: P) {
+        let p = self.p;
+        self.at(p.hd, false, true);
+        self.at(p.low - p.hd, true, true);
+        self.at(hs.su_sta, true, false);
+        self.at(hs.hd_sta, false, false);
+        self.p = hs;
+    }
     fn at(&mut self, dt: Ps, scl: bool, sda: bool) {
         self.t += dt;
         self.ck.eval(self.t, scl, sda);
@@ -249,6 +264,26 @@ fn run(rule: Rule, mutate: bool, mode: Mode) -> Vec<Rule> {
             if m {
                 g.byte(0x55, true);
             }
+            g.stop();
+        }
+        Rule::HsCodeInHs => {
+            g = Gen::dual(Mode::Fast, Mode::Hs100);
+            g.start();
+            g.byte(0x08, false);
+            g.sr_to_hs(P::at_min(Mode::Hs100));
+            g.byte(if m { 0x0A } else { 0x50 }, !m);
+            g.stop();
+        }
+        Rule::HsRatio => {
+            g = Gen::dual(Mode::Fast, Mode::Hs100);
+            g.start();
+            g.byte(0x08, false);
+            let mut hs = P::at_min(Mode::Hs100);
+            if m {
+                hs.high = hs.low; // 1:1 instead of 1:2
+            }
+            g.sr_to_hs(hs);
+            g.byte(0x50, true);
             g.stop();
         }
     }

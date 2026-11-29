@@ -58,14 +58,14 @@ MODULES = {
     },
     'i2c': {
         'periph_i2c_ctrl': ('I2cController',
-            {'MODE': 1, 'HZ': 400000, 'SCRIPT': 0, 'N': 40, 'SEED': 1, 'ADDR': 42, 'REG_LO': 0, 'REG_HI': 15, 'GC': 0, 'BIG': 0, 'START_PS': 2000000},
+            {'MODE': 1, 'HZ': 400000, 'SCRIPT': 0, 'N': 40, 'SEED': 1, 'ADDR': 42, 'REG_LO': 0, 'REG_HI': 15, 'GC': 0, 'BIG': 0, 'HS': 0, 'HSHZ': 0, 'START_PS': 2000000},
             [('input', 'wake', 1), ('input', 'scl', 1), ('input', 'sda', 1),
              ('output', 'scl_lo', 1), ('output', 'sda_lo', 1), ('output', 'done', 1), ('output', 'fail', 1)]),
         'periph_i2c_tgt': ('I2cTarget',
             {'KIND': 0, 'ADDR': 42, 'GC': 0, 'STRETCH_PS': 0, 'SDA_DELAY_PS': 0, 'TWC_PS': 200000000},
             [('input', 'wake', 1), ('input', 'scl', 1), ('input', 'sda', 1), ('output', 'scl_lo', 1), ('output', 'sda_lo', 1)]),
         'periph_i2c_mon': ('I2cMonitor',
-            {'MODE': 1, 'ASSUME_NO_STRETCH': 1},
+            {'MODE': 1, 'ASSUME_NO_STRETCH': 1, 'HS': 0},
             [('input', 'wake', 1), ('input', 'scl', 1), ('input', 'sda', 1), ('output', 'viol', 32)]),
     },
 }

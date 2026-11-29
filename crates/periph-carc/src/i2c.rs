@@ -9,10 +9,16 @@
 //! block (`ADDR`, registers `REG_LO..=REG_HI`, `GC` general calls, `N` transactions, `SEED`), 1 EEPROM (24C02 or 24C256 by `BIG`),
 //! `START_PS`, `WAKE_PS`, `TIME_UNIT_FS`. Plusargs: `+I2C_FAULT=<tlow|thigh|thdsta|tsusta|tsusto|tbuf|tsudat|thddat>` (move one
 //! controller timing to its minimum minus 1 ps), `+I2C_SEED=n`, `+I2C_N=n`.
+//!
+//! Hs-mode (UM10204 5.3): parameter `HS` of the controller and of the monitor (0 none, 1 Hs-mode at 100 pF / 3.4 MHz, 2 at 400 pF /
+//! 1.7 MHz; `HSHZ` overrides the SCLH frequency): every second transaction of the register script is run as `S code A Sr ... P`
+//! (the code at the F/S speed of `MODE` / `HZ`, the rest at Hs timing, back to F/S at the STOP) and the monitor is a dual checker.
+//! Hs faults: `+I2C_FAULT=hsratio` (SCLH HIGH = LOW instead of 1:2: I2C-T11), `hscode2` (a second controller code after the Sr:
+//! I2C-P8), `hsstay` (Hs timing is kept after the STOP: the next F/S transfer breaks the F/S rules, I2C-T3).
 
 use crate::common::{Reporter, TimeBase, bit, idx_in, idx_out, param};
 use carcilator_rt::foreign::{Foreign, Init, Io};
-use periph::i2c::controller::{Bus, Controller, ControllerCfg, Txn, TxnResult};
+use periph::i2c::controller::{Bus, Cmd, Controller, ControllerCfg, Txn, TxnResult};
 use periph::i2c::target::{Behavior, Target, TargetCfg};
 use periph::i2c::{Checker, Eeprom, Mode, RegBlock, Timing};
 use periph::{Ps, Rng};
@@ -41,8 +47,8 @@ struct Expect {
 }
 
 enum Script {
-    /// Register-block traffic, expectations precomputed against the reference model.
-    Regs { exp: Vec<Expect> },
+    /// Register-block traffic, expectations precomputed against the reference model; `hs[i]`: transaction i runs in Hs-mode.
+    Regs { exp: Vec<Expect>, hs: Vec<bool> },
     Eeprom(EepromScript),
 }
 
@@ -105,6 +111,14 @@ fn apply_fault(cfg: &mut ControllerCfg, name: &str, m: Ps) {
             cfg.su_dat = 0;
         }
         "thddat" => cfg.hd_dat = t.thd_dat_max.or(t.tvd_dat_max).map_or(cfg.hd_dat, |x| x + m),
+        "hsratio" => {
+            if let Some(h) = cfg.hs.as_mut() {
+                h.scl_high = h.scl_low;
+            }
+        }
+        "hsstay" => cfg.hs_sticky = true,
+        // a script fault: handled where the Hs transactions are built
+        "hscode2" => {}
         other => panic!("i2c: unknown +I2C_FAULT={other}"),
     }
 }
@@ -175,6 +189,12 @@ impl Foreign for I2cController {
         let mode = mode_of(param(init, "MODE", 1));
         let hz = param(init, "HZ", 400_000) as u64;
         let mut cfg = ControllerCfg::new(mode, hz);
+        let hs = param(init, "HS", 0);
+        if hs != 0 {
+            let (hm, dhz) = if hs == 2 { (Mode::Hs400, 1_700_000) } else { (Mode::Hs100, 3_400_000) };
+            let hshz = param(init, "HSHZ", 0);
+            cfg = cfg.with_hs(hm, if hshz > 0 { hshz as u64 } else { dhz });
+        }
         if let Some(f) = init.plusarg("I2C_FAULT=") {
             apply_fault(&mut cfg, f, 2 * param(init, "WAKE_PS", 1).max(1) as Ps);
         }
@@ -182,9 +202,23 @@ impl Foreign for I2cController {
         let mut initial = Vec::new();
         let script = match param(init, "SCRIPT", 0) {
             0 => {
-                let (txns, exp) = I2cController::regs_script(init, addr);
+                let (mut txns, exp) = I2cController::regs_script(init, addr);
+                let mut hs_flags = vec![false; txns.len()];
+                if hs != 0 {
+                    let code2 = init.plusarg("I2C_FAULT=") == Some("hscode2");
+                    for (i, t) in txns.iter_mut().enumerate() {
+                        // every second transaction in Hs-mode (not the general call: its second byte is a command)
+                        if i % 2 == 0 && t.cmds.get(1) != Some(&Cmd::Write(0)) {
+                            *t = t.clone().into_hs((i / 2) as u8);
+                            if code2 {
+                                t.cmds.splice(3..3, [Cmd::HsCode(0x0A), Cmd::Start]);
+                            }
+                            hs_flags[i] = true;
+                        }
+                    }
+                }
                 initial = txns;
-                Script::Regs { exp }
+                Script::Regs { exp, hs: hs_flags }
             }
             1 => {
                 let big = param(init, "BIG", 0) != 0;
@@ -279,7 +313,7 @@ impl Foreign for I2cController {
 impl I2cController {
     fn script_done(&self) -> bool {
         match &self.script {
-            Script::Regs { exp } => self.processed >= exp.len(),
+            Script::Regs { exp, .. } => self.processed >= exp.len(),
             Script::Eeprom(e) => e.ops_left == 0 && e.state == EState::Start,
         }
     }
@@ -294,8 +328,11 @@ impl I2cController {
             let idx = self.processed;
             self.processed += 1;
             match &mut self.script {
-                Script::Regs { exp } => {
+                Script::Regs { exp, hs } => {
                     let e = exp[idx].clone();
+                    if hs[idx] && (r.hs_code_acked || r.hs_switch_at.is_none()) {
+                        self.fails.push(format!("txn {idx}: the Hs-mode switch did not happen (code acknowledged: {})", r.hs_code_acked));
+                    }
                     if r.acks != e.acks {
                         self.fail(format!("txn {idx}: acks {:?}, expected {:?}", r.acks, e.acks));
                     } else if r.data != e.data {
@@ -480,7 +517,11 @@ impl Foreign for I2cMonitor {
     const CLOCKED: bool = false;
 
     fn new(init: &Init<'_>) -> Self {
-        let mut ck = Checker::new(Timing::for_mode(mode_of(param(init, "MODE", 1))));
+        let fs = Timing::for_mode(mode_of(param(init, "MODE", 1)));
+        let mut ck = match param(init, "HS", 0) {
+            0 => Checker::new(fs),
+            h => Checker::new_dual(fs, Timing::for_mode(if h == 2 { Mode::Hs400 } else { Mode::Hs100 })),
+        };
         ck.assume_no_stretch = param(init, "ASSUME_NO_STRETCH", 1) != 0;
         LIVE_MON.fetch_add(1, Ordering::SeqCst);
         I2cMonitor {

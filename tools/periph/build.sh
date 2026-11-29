@@ -28,7 +28,7 @@ OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/periph/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/periph_ref"
 case "$PROTO" in
-  i2c)  FILES="$RTL/i2c_target_regs.sv"; TB="$RTL/tb_i2c.sv" ;;
+  i2c)  FILES="$RTL/i2c_target_regs.sv $RTL/i2c_ctrl_eeprom.sv"; TB="$RTL/tb_i2c.sv" ;;
   spi)  FILES="$RTL/spi_target.sv"; TB="$RTL/tb_spi.sv" ;;
   uart) FILES="$RTL/uart_loop_fifo.sv"; TB="$RTL/tb_uart.sv" ;;
   u16550) FILES="$RTL/uart16550.sv"; TB="$RTL/tb_u16550.sv" ;;

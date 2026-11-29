@@ -64,3 +64,5 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
 * DCT / DMT / DWT, atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins.
 * ACE data X is not carried through the interconnect (only CHI carries it).
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
+* Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
+  configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

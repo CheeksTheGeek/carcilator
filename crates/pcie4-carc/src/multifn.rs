@@ -119,8 +119,7 @@ impl MultiFn {
     fn vf_space(&self, pf: usize) -> Space {
         let c = &self.cfg;
         let all = 0xffff_ffff;
-        let mut img: Vec<(u32, u32, u32)> = Vec::new();
-        img.push((0x00, u32::from(self.m.vf_device_id.wrapping_add(0x100 * pf as u16)) << 16 | 0xffff, all));
+        let mut img: Vec<(u32, u32, u32)> = vec![(0x00, u32::from(self.m.vf_device_id.wrapping_add(0x100 * pf as u16)) << 16 | 0xffff, all)];
         img.push((0x04, 0x0010 << 16, !0x0404)); // bus master and INTx disable writable (memory space follows the PF's VF MSE)
         img.push((0x08, c.class_code << 8 | u32::from(c.revision_id), all));
         img.push((0x2c, u32::from(c.subsys_id) << 16 | u32::from(c.subsys_vendor_id), all));

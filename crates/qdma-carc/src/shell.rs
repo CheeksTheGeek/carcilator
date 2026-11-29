@@ -231,7 +231,7 @@ impl QdmaDev {
         }
         if bar == self.cfg.dma_bar {
             if is_write {
-                let ops = (0..dc).filter_map(|k| (Self::be_of(&it, k, dc) != 0).then(|| (off as u32 + 4 * k as u32, Some((it.payload[k], Self::be_of(&it, k, dc)))))).collect();
+                let ops = (0..dc).filter(|k| Self::be_of(&it, *k, dc) != 0).map(|k| (off as u32 + 4 * k as u32, Some((it.payload[k], Self::be_of(&it, k, dc))))).collect();
                 self.cmdq.push_back((Cmd::Mmio { func: u16::from(func), ops }, Origin::None));
             } else {
                 let ops = (0..dc).map(|k| (off as u32 + 4 * k as u32, None)).collect();
@@ -371,19 +371,19 @@ impl QdmaDev {
             match up {
                 Up::HostWrite { func, addr, data } => {
                     self.req.write(func as u8, addr, &data);
-                    up = self.task.next();
+                    up = self.task.proceed();
                 }
                 Up::Msix { func, addr, data } => {
                     self.msix_out.push_back((func as u8, addr, data));
-                    up = self.task.next();
+                    up = self.task.proceed();
                 }
                 Up::Intx { level, .. } => {
                     self.intx = level;
-                    up = self.task.next();
+                    up = self.task.proceed();
                 }
                 Up::H2c(p) => {
                     self.push_h2c(p);
-                    up = self.task.next();
+                    up = self.task.proceed();
                 }
                 Up::HostRead { func, addr, len } => {
                     let mut chunks = Vec::new();

@@ -366,7 +366,7 @@ async fn pio_smoke(h: &mut Host) -> Result<(), String> {
 async fn intx_disable(h: &mut Host) -> Result<(), String> {
     h.enumerate().await?;
     let cmd = h.cfg_read(0x04).await? & 0xffff;
-    h.wait_until("Assert_INTx", |h| h.intx_log.len() >= 1).await?;
+    h.wait_until("Assert_INTx", |h| !h.intx_log.is_empty()).await?;
     h.check(h.intx_log == [(true, 0)], &format!("INTx messages {:?}", h.intx_log));
     h.cfg_write(0x04, cmd | 0x400, 0x3).await?;
     h.wait_until("Deassert_INTx after Interrupt Disable", |h| h.intx_log.len() >= 2).await?;

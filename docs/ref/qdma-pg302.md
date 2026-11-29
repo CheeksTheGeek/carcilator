@@ -121,5 +121,31 @@ what is allocated to the function ... is canceled and an error is logged". PF di
 
 ## 8. Features the model does not implement (gaps, all ledgered in `docs/design/qdma-shell.md`)
 
-SR-IOV config-space VF discovery inside the PCIe core (see the design doc), VirtIO and the `s_axis_c2h_cmpt_ctrl_*` virtio extensions, ATS / PASID, CRC and ECC/parity sideband checks, the `h2c_byp_out` 64 B two-beat descriptor format beyond 32 B, port-ID filtering and host profile effects beyond acceptance, performance counters (the registers read 0),
+VirtIO and the `s_axis_c2h_cmpt_ctrl_*` virtio extensions, ATS / PASID, CRC and ECC/parity sideband checks, the `h2c_byp_out` 64 B two-beat descriptor format beyond 32 B, port-ID filtering and host profile effects beyond acceptance, performance counters (the registers read 0),
 the AXI4-Lite CSR slave (`s_axil_csr_*`, bit 15 selects bridge / DMA registers, Table 112), the AXI bridge master / slave (`m_axib_*` / `s_axib_*`), VDM, tandem/PR, the second MM engine (accepted, executes as MM0), RAM ECC error injection.
+
+## 9. Linux driver probe path (audit against `eqdma_soft_access.c`, commit a918c5196a09)
+
+`qdma_fetch_version_details` takes ip_type 1 and 2 of a soft device as `EQDMA_SOFT_IP` (the model reports 2 in `GLBL2_MISC_CAP` 0x134 [31:20]
+and in the VF version word 0x5014 [7:4]), so the driver uses `eqdma_soft_access.c` and `eqdma_soft_reg.h`. Context word layouts of the model
+(`ctx.rs`) were compared field by field with the `*_CTXT_DATA_W<n>_*_MASK` defines of `eqdma_soft_reg.h`: software descriptor context (PIDX,
+IRQ_ARM, FNC, QEN .. IS_MM, DSC_BASE, VEC, INT_AGGR), hardware context (CIDX, CRD_USE, DSC_PND, IDL_STP_B, EVT_PND, FETCH_PND), credit
+context, prefetch context (BYPASS, BUF_SZ_IDX, PORT_ID, ERR, PFCH_EN, PFCH, SW_CRDT split over W0/W1, VALID W1[13]), completion context (words
+W0-W5: trigger mode .. QSIZE_IX, the 58-bit BADDR4 split over W1/W2, DESC_SIZE, PIDX split W2/W3, CIDX, VALID, ERR, USER_TRIG_PEND, W4 flags and
+VEC, DIR_C2H, W5 PORT_ID), interrupt-ring context (VALID, VEC, INT_ST, COLOR, BADDR_4K split W0/W1/W2, PAGE_SIZE, PIDX, FUNC) and the function-map
+context (QID base 11 bits, QID_MAX 12 bits): every position the model uses is the driver's (the unmodelled fields: PASID, host ID, virtio, shared
+completion, are read back as written).
+
+What the probe reads that the model used to return 0 for (all [I]: not in the PG302 register map CSV, taken from the driver):
+* `0x12C` `QDMA_GLBL2_CHANNEL_FUNC_RET`: the accessing function's own number (`qdma_get_function_number`); returned 0 for every function.
+* `0x10C` `GLBL2_PF_BARLITE_EXT`: `eqdma_get_user_bar` takes bits `[6 f + 5 : 6 f]` of it as the one-hot AXI4-Lite master BAR of PF `f`
+  (0 = "not found", the driver then silently uses BAR 0 as the user BAR): BAR2 (value 4) per PF; the VF reads `0x5018` (`EQDMA_OFFSET_VF_USER_BAR`)
+  shifted by its parent PF the same way.
+* `0x104` `GLBL2_PF_BARLITE_INT`: `eqdma_get_device_attributes` counts the PFs from the non-zero 6-bit fields (BAR0 per PF).
+* `0x134` `GLBL2_MISC_CAP`: bit 0 mailbox_en, bit 1 flr_present (the driver's `dev_cap`), [3:2] desc_eng_mode 0.
+* The C2H stream completion entry the driver parses (`qdma_st_c2h.c`, `qdma_regs.h`): [0] format (0), [1] color, [2] error, [3] desc_used,
+  [19:4] length; the DMA stamps color / error at the positions of `QDMA_C2H_CMPT_FORMAT_0` = Vivado `c2h_stream_cpl_col_bit_pos0 = 1`, `err_bit_pos0 = 2`
+  (bit offsets, not 1-based: the driver's constants are the same). The model's default format 0 is (color 1, error 2); it was (0, 1).
+* The driver loads and probes unmodified on the 7.0.6-2-pve kernel (module `qdma-pf.ko`, `qdma-vf.ko`; no patch); it needs RDTSCP in the guest CPU
+  (`rdtsc_gettime` in its interrupt handler, `-cpu max` under QEMU TCG).
+

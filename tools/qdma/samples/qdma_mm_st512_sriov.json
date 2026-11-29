@@ -1,0 +1,17 @@
+{
+ "Component_Name": "qdma_sriov_0",
+ "mode_selection": "Advanced",
+ "axi_data_width": "512_bit",
+ "dma_intf_sel_qdma": "AXI_MM_and_AXI_Stream_with_Completion",
+ "SRIOV_CAP_ENABLE": "true",
+ "PF0_SRIOV_CAP_INITIAL_VF": "2",
+ "PF1_SRIOV_CAP_INITIAL_VF": "0",
+ "num_pfs": "2",
+ "pl_link_cap_max_link_speed": "8.0_GT/s",
+ "pl_link_cap_max_link_width": "X4",
+ "axisten_freq": "250",
+ "num_queues": "512",
+ "vendor_id": "10EE",
+ "pf0_device_id": "903F",
+ "pf0_class_code": "058000"
+}

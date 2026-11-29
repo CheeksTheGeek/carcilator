@@ -218,8 +218,8 @@ impl Task {
         self.recv()
     }
 
-    /// The next message: after `HostWrite` / `Msix` / `Intx` / `H2c` the engines have already moved on, ask again with [`Self::next`].
-    pub fn next(&mut self) -> Up {
+    /// The next message: after `HostWrite` / `Msix` / `Intx` / `H2c` the engines have already moved on, ask again with [`Self::proceed`].
+    pub fn proceed(&mut self) -> Up {
         self.recv()
     }
 

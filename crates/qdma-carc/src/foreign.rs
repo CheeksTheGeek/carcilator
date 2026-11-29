@@ -4,7 +4,7 @@
 //! the module looks them up by name, so a configuration that lacks a group (no streams, no bypass, no SR-IOV) simply has no ports of
 //! that group. Behind the ports: `pcie4_carc::core::Core` and [`QdmaDev`].
 
-use crate::axi::{Ar, Aw, LiteMIn, MmIn, MmOut, W};
+use crate::axi::{LiteMIn, MmIn, MmOut};
 use crate::cfg::ShellCfg;
 use crate::env::*;
 use crate::ports::*;
@@ -298,20 +298,20 @@ impl QdmaCore {
 
     fn drive_mm(&self, io: &mut Io<'_>, o: &MmOut) {
         let p = &self.pins;
-        let aw = o.aw.clone().unwrap_or(Aw::default());
+        let aw = o.aw.clone().unwrap_or_default();
         p.set(io, "m_axi_awvalid", u64::from(o.aw.is_some()));
         p.set(io, "m_axi_awid", u64::from(aw.id));
         p.set(io, "m_axi_awaddr", aw.addr);
         p.set(io, "m_axi_awlen", u64::from(aw.len));
         p.set(io, "m_axi_awsize", u64::from(aw.size));
         p.set(io, "m_axi_awburst", u64::from(aw.burst));
-        let w = o.w.clone().unwrap_or(W::default());
+        let w = o.w.clone().unwrap_or_default();
         p.set_bytes(io, "m_axi_wdata", &w.data);
         p.set(io, "m_axi_wstrb", w.strb);
         p.set(io, "m_axi_wlast", u64::from(w.last));
         p.set(io, "m_axi_wvalid", u64::from(o.w.is_some()));
         p.set(io, "m_axi_bready", u64::from(o.b_ready));
-        let ar = o.ar.clone().unwrap_or(Ar::default());
+        let ar = o.ar.clone().unwrap_or_default();
         p.set(io, "m_axi_arvalid", u64::from(o.ar.is_some()));
         p.set(io, "m_axi_arid", u64::from(ar.id));
         p.set(io, "m_axi_araddr", ar.addr);

@@ -9,7 +9,8 @@ acesys    N_CACHED ACE caching manager models + N_LITE RTL ACE-Lite DMAs (rtl/am
 acemodel  the same with the Rust ACE-Lite manager model instead of the RTL DMA.
 --bug N:  1 stale data (interconnect), 2 illegal state (manager 0), 3 missing snoop (interconnect), 4 missing RACK (manager 0), 5 lost unknown bits (interconnect),
           6 the PoS exclusive monitor never registers an Exclusive Load (EXC-2), 7 EXOKAY for a ReadShared without ARLOCK (EXC-1). The runs choose the fault with +AMBA_FAULT=n;
-          +ACE_EXCL=n makes the caching managers run Exclusive sequences on n percent of their operations.
+          +ACE_EXCL=n makes the caching managers run Exclusive sequences on n percent of their operations, +ACE_DVM=n issue DVM messages / Syncs, +ACE_BAR=n (acemodel) makes the
+          ACE-Lite twin issue barrier pairs; --bug / +AMBA_FAULT 8 .. 12 are the DVM faults (cacheable ARCACHE, split ID, flipped AC payload, short round, DVM Complete to a Manager that sent no Sync).
 --xdata:  the ACE-Lite managers write data with unknown bits (they must read back unchanged through memory, caches and snoop data).
 """
 import os

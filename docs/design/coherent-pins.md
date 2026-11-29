@@ -37,6 +37,11 @@ AceManager x N  (cache, AR/AW/W/R/B, AC/CR/CD, RACK/WACK)      ace_lite_dma (RTL
   protection, `ARBAR` / `AWBAR` bit 0, address 0, one beat, `ARCACHE` 0b0010) on n percent of the cycles in which none is in flight, also while one of its own transactions is outstanding; the
   interconnect answers each barrier (one `R` beat without data, one `B`) when no earlier job of the same port and channel is left, with `RACK` / `WACK` for ACE ports (H D8.4.3). BAR-1 .. BAR-3
   and the response-shape rules check the pairs at the pins (`+ACE_BARFAULT=1` a pair with two domains: BAR-2; `2` a pair that takes the ID of the write in flight: BAR-3). CLEAN line: `bar=`.
+* DVM (`+ACE_DVM=n`): the caching managers issue DVM messages on AR (n percent of their operations: type TLBI / BPI / PICI / VICI, a first part with `ARADDR[0]` set followed at once by a second
+  part with the same ID, or a Sync with the completion bit), the interconnect distributes each on AC to every other ACE manager (no line job, payload in `ACADDR`), collects the `CRRESP` 0
+  answers and gives `R`; a Sync's recipients issue a DVM Complete on AR after the Sync's AC handshake, the interconnect answers each at once and sends the DVM Complete on AC to the initiator when all
+  arrived. Rules DVM-1 .. DVM-5; faults 8 (cacheable `ARCACHE`), 9 (second part with another ID), 10 (flipped payload bit on AC), 11 (round ends after the first recipient), 12 (the DVM
+  Complete of a Sync goes to a Manager with no Sync in progress; used with `+ACE_DVM=4`, because the Complete of overlapping Syncs of one initiator cannot be told apart). CLEAN line: `dvm=messages/syncs`.
 * Faults (`+AMBA_FAULT=n`, armed at cycle 2000): 1 stale data (interconnect answers from memory over dirty snoop data) caught by the data
   scoreboard, 2 illegal state (manager installs UniqueClean after a shared ReadShared) ST-6, 3 missing snoop single-writer scoreboard / ST-10,
   4 missing RACK ACK-4 at the end-of-run check, 5 lost unknown bits (the interconnect hands a line with unknown bits back as known: the `X-MASK MISMATCH`
@@ -136,7 +141,6 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
 
 ## Gaps (honest list)
 
-* Stash, ACE5 / barriers are not modelled at the pins (DMT, DCT, DWT, snoopable exclusives, atomics and DVM are, see below).
+* Stash and the rest of ACE5 are not modelled at the pins. Modelled and checked: CHI DMT / DCT / DWT, exclusives, atomics, DVM; ACE X data, exclusives (minimum PoS monitor), barrier pairs, DVM (messages, Sync / Complete). Not modelled: ACE DVM field semantics (payloads are carried, compared and never interpreted), ACE-Lite DVM, Hint messages, the unsupported-DVM `CRRESP` / `RRESP` path.
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
-* Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
-  configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).
+* Regression (`CPUS=2`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh`: every row ok (63 rows before the ACE DVM rows, run on the tip before them; the six ACE DVM rows, ACE exclusive and barrier rows re-run on the tip); `run_all.sh` (`bram64`, `bug_strobe`) and `run_apb_ahb.sh` (`apb4_regs`, `ahb_sram32`) re-run for a sample: those paths are untouched.

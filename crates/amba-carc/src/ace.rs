@@ -225,6 +225,11 @@ fn fault_of(code: i64) -> Option<PinFault> {
         5 => Some(PinFault::XLost),
         6 => Some(PinFault::ExclNoSet),
         7 => Some(PinFault::ExclOkayNoLock),
+        8 => Some(PinFault::DvmBadCache),
+        9 => Some(PinFault::DvmSplitId),
+        10 => Some(PinFault::DvmBadPayload),
+        11 => Some(PinFault::DvmShortRound),
+        12 => Some(PinFault::DvmEarlyComplete),
         _ => None,
     }
 }
@@ -258,9 +263,10 @@ impl Foreign for AceManager {
             seed: seed_of(init),
             issue_pct: param(init, "ISSUE_PCT", 30) as u32,
             n_ops: init.plusarg("AMBA_TXNS=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(param(init, "N_OPS", 2000) as u64),
-            fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::IllegalState | PinFault::MissingRack) && param(init, "IDX", 0) == 0),
+            fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::IllegalState | PinFault::MissingRack | PinFault::DvmBadCache | PinFault::DvmSplitId) && param(init, "IDX", 0) == 0),
             fault_at: param(init, "FAULT_AT", 2000) as u64,
             excl_pct: init.plusarg("ACE_EXCL=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(param(init, "EXCL_PCT", 0) as u32).min(100),
+            dvm_pct: init.plusarg("ACE_DVM=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(100),
         };
         AceManager { p: Ports::resolve(init, "", Side::Mgr), m: AceMgr::new(cfg, world(init)), aresetn: port_in(init, "aresetn"), done: init.output_index("done") }
     }
@@ -343,7 +349,7 @@ impl Foreign for AceInterconnect {
     fn new(init: &Init<'_>) -> Self {
         let cl = classes(init);
         let ports = (0..cl.len()).map(|i| Ports::resolve(init, &format!("p{i}_"), Side::Ic)).collect();
-        let cfg = IcCfg { classes: cl, n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init), fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::StaleData | PinFault::MissingSnoop | PinFault::XLost | PinFault::ExclNoSet | PinFault::ExclOkayNoLock)), fault_at: param(init, "FAULT_AT", 2000) as u64 };
+        let cfg = IcCfg { classes: cl, n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init), fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::StaleData | PinFault::MissingSnoop | PinFault::XLost | PinFault::ExclNoSet | PinFault::ExclOkayNoLock | PinFault::DvmBadPayload | PinFault::DvmShortRound | PinFault::DvmEarlyComplete)), fault_at: param(init, "FAULT_AT", 2000) as u64 };
         AceInterconnect { ports, ic: AceIc::new(cfg, world(init)), aresetn: port_in(init, "aresetn") }
     }
 
@@ -538,7 +544,7 @@ impl Foreign for AceMonitor {
                 io.print(&format!("AMBA-ACE {}: UNCHECKED an RTL DMA compared no read-back line (rtl_checked per DMA {rtl_checked:?})\n", self.name));
             }
             if self.mon.ck.violations.is_empty() && g.errors.is_empty() && self.stuck.is_none() && !rtl_err && !unchecked {
-                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} x_beats(w,r,cd)={:?} excl={}/{} bar={} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, self.mon.x_beats, g.excl[0], g.excl[1], g.bars, {
+                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} x_beats(w,r,cd)={:?} excl={}/{} bar={} dvm={}/{} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, self.mon.x_beats, g.excl[0], g.excl[1], g.bars, g.dvm[0], g.dvm[1], {
                     let mut c: Vec<_> = self.mon.ck.counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
                     c.sort();
                     c.join(",")

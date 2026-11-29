@@ -134,6 +134,53 @@ fn lost_unknown_bits_are_caught_by_the_data_scoreboard() {
     assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("X-MASK MISMATCH")), "{}", report(&bad));
 }
 
+fn dvm_bench(seed: u64, fault: Option<PinFault>, ops: u64) -> AceBench {
+    dvm_bench_pct(seed, fault, ops, 20)
+}
+
+fn dvm_bench_pct(seed: u64, fault: Option<PinFault>, ops: u64, pct: u32) -> AceBench {
+    let mut b = AceBench::new(3, 1, 8, 5, seed, ops, 40, fault).with_dvm(pct);
+    b.run(ops * 400 + 50_000);
+    b
+}
+
+/// DVM (H D13): messages (one or two parts) and Syncs on AR, distributed on AC to every other ACE manager, answered on CR, completed on R; the recipients of a Sync issue
+/// DVM Complete on AR and the initiator gets a DVM Complete on AC. Every rule of the family stays quiet and the model keeps its data coherent meanwhile.
+#[test]
+fn dvm_messages_and_syncs_are_clean_and_used() {
+    let (mut msgs, mut syncs) = (0, 0);
+    for seed in 0..8u64 {
+        let b = dvm_bench(seed, None, 3000);
+        assert!(b.all_done(), "seed {seed}: {}", report(&b));
+        assert_eq!(b.mon.violations(), 0, "seed {seed}: {}", report(&b));
+        let w = b.w.lock().unwrap();
+        (msgs, syncs) = (msgs + w.dvm[0], syncs + w.dvm[1]);
+        drop(w);
+        let mut r = AceBench::new(3, 1, 8, 5, seed, 3000, 40, None).with_dvm(20);
+        r.reverse = true;
+        r.run(3000 * 400 + 50_000);
+        assert_eq!((b.cycle, b.mon.n_events), (r.cycle, r.mon.n_events), "seed {seed}: evaluation order");
+    }
+    assert!(msgs > 200 && syncs > 30, "DVM messages / Syncs: {msgs} / {syncs}");
+}
+
+#[test]
+fn dvm_faults_are_caught_each_by_its_rule() {
+    for (f, rule) in [
+        (PinFault::DvmBadCache, Rule::DvmFields),
+        (PinFault::DvmSplitId, Rule::DvmTwoPart),
+        (PinFault::DvmBadPayload, Rule::DvmDistribution),
+        (PinFault::DvmShortRound, Rule::DvmCollect),
+        (PinFault::DvmEarlyComplete, Rule::DvmSyncComplete),
+    ] {
+        for seed in 0..6u64 {
+            let (bad, good) = (dvm_bench_pct(seed, Some(f), 3000, 4), dvm_bench_pct(seed, None, 3000, 4));
+            assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+            assert!(bad.mon.ck.fired(rule), "{f:?} seed {seed}: {}", report(&bad));
+        }
+    }
+}
+
 fn bar_bench(seed: u64, bar_fault: u8, ops: u64) -> AceBench {
     let mut b = AceBench::new(2, 2, 8, 5, seed, ops, 40, None).with_barriers(25, bar_fault);
     b.run(ops * 400 + 50_000);

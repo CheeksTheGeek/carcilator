@@ -150,6 +150,16 @@ pub enum PinFault {
     ExclNoSet,
     /// The interconnect answers a ReadShared without `ARLOCK` with EXOKAY.
     ExclOkayNoLock,
+    /// A manager issues a DVM message with a cacheable `ARCACHE` (DVM-1).
+    DvmBadCache,
+    /// A manager's second DVM message part has another ID than the first (DVM-2).
+    DvmSplitId,
+    /// The interconnect distributes a DVM message with a flipped payload bit (DVM-3).
+    DvmBadPayload,
+    /// The interconnect answers a DVM message after the first recipient only (DVM-4).
+    DvmShortRound,
+    /// The interconnect sends the DVM Complete of a Sync to a Manager that initiated no Sync (DVM-5).
+    DvmEarlyComplete,
     /// The interconnect returns a line with unknown bits as known (the unknown mask is dropped once).
     XLost,
 }
@@ -175,6 +185,8 @@ pub struct World {
     /// Exclusive Stores that passed / failed; barrier pairs completed.
     pub excl: [u64; 2],
     pub bars: u64,
+    /// DVM message transactions answered, DVM Syncs completed.
+    pub dvm: [u64; 2],
     touched: Vec<usize>,
 }
 
@@ -196,6 +208,7 @@ impl World {
             ops: vec![0; n_ports],
             excl: [0; 2],
             bars: 0,
+            dvm: [0; 2],
             touched: Vec::new(),
         }))
     }
@@ -265,6 +278,8 @@ pub struct PinMgrCfg {
     pub fault_at: u64,
     /// Percent of the operations that are steps of an exclusive sequence (H D9.2).
     pub excl_pct: u32,
+    /// Percent of the operations that are DVM messages (one or two parts, Syncs).
+    pub dvm_pct: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,6 +310,8 @@ struct Op {
     /// ARLOCK of an Exclusive Load / Store, and whether the response was EXOKAY.
     lock: bool,
     exok: bool,
+    /// DVM: ARADDR of the message (None for other operations).
+    dvm: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,6 +331,8 @@ struct Snp {
     data: Option<Line>,
     xdata: Line,
     beat: usize,
+    /// A DVM message / Complete on AC: answered without data; a Sync owes a DVM Complete afterwards.
+    dvm: bool,
 }
 
 /// A request to send again after the previous attempt could not be completed: (kind, line, store intent).
@@ -336,17 +355,41 @@ pub struct AceMgr {
     /// The Manager exclusive monitor: the line of the Exclusive sequence in progress; the next request is an Exclusive one.
     lmon: Option<usize>,
     pending_lock: bool,
+    /// DVM: the payload of the next DVM request (and its ID, second part pending), a DVM Complete owed after a Sync arrived on AC.
+    pending_dvm: Option<u64>,
+    dvm_part2: Option<(u32, u64)>,
+    complete_due: u32,
+    /// The next DVM message on AC is the second part of a two-part message.
+    dvm_ac_second: bool,
 }
 
 impl AceMgr {
     pub fn new(cfg: PinMgrCfg, w: Shared) -> Self {
         let rng = Rng::new(cfg.seed);
         let token = 0x2000_0000 + ((cfg.idx as u64) << 40);
-        AceMgr { cfg, w, rng, cyc: 0, sig: AceM::default(), op: None, snp: None, retry: None, next_id: 0, armed: false, ops_done: 0, token, stats: [0; 4], lmon: None, pending_lock: false }
+        AceMgr { cfg, w, rng, cyc: 0, sig: AceM::default(), op: None, snp: None, retry: None, next_id: 0, armed: false, ops_done: 0, token, stats: [0; 4], lmon: None, pending_lock: false, pending_dvm: None, dvm_part2: None, complete_due: 0, dvm_ac_second: false }
     }
 
     pub fn done(&self) -> bool {
-        self.ops_done >= self.cfg.n_ops && self.op.is_none() && self.snp.is_none() && self.retry.is_none()
+        self.ops_done >= self.cfg.n_ops && self.op.is_none() && self.snp.is_none() && self.retry.is_none() && self.dvm_part2.is_none() && self.complete_due == 0
+    }
+
+    /// A DVM message (one part, two parts, or a Sync) or a DVM Complete on AR (H D13.2): the payload in `ARADDR[31:0]` (type [14:12], completion [15], two-part [0]).
+    fn start_dvm(&mut self, kind: Kind, addr: u64, id: Option<u32>) {
+        self.pending_dvm = Some(addr);
+        self.start(kind, 0, None);
+        if let (Some(i), Some(op)) = (id, self.op.as_mut()) {
+            op.id = i;
+        }
+    }
+
+    fn issue_dvm(&mut self) {
+        let r = self.rng.next_u64();
+        let ty = self.rng.below(5);
+        let (ty, two) = if ty == 4 { (4, false) } else { (ty, self.rng.pct(50)) };
+        let sync = ty == 4;
+        let addr = (r & 0x7FFF_0000) | (ty << 12) | (u64::from(sync) << 15) | ((r >> 40) & 0xF0) | u64::from(two);
+        self.start_dvm(Kind::DvmMessage, addr, None);
     }
 
     fn fresh(&mut self) -> u64 {
@@ -380,7 +423,12 @@ impl AceMgr {
         self.snoop_clock(&prev, s);
         self.op_clock(&prev, s);
         if self.op.is_none() && self.snp.is_none() && !snooping {
-            if let Some((k, l, st)) = self.retry.take() {
+            if let Some((id, a)) = self.dvm_part2.take() {
+                self.start_dvm(Kind::DvmMessage, a, Some(id));
+            } else if self.complete_due > 0 {
+                self.complete_due -= 1;
+                self.start_dvm(Kind::DvmComplete, 0, None);
+            } else if let Some((k, l, st)) = self.retry.take() {
                 self.start(k, l, st);
             } else if self.ops_done < self.cfg.n_ops && self.rng.pct(self.cfg.issue_pct) {
                 self.issue();
@@ -410,6 +458,13 @@ impl AceMgr {
                     m.arsnoop = sn;
                     m.arbar = u8::from(bar0);
                     m.arlock = op.lock;
+                    if let Some(a) = op.dvm {
+                        // a DVM message / Complete: address payload, Modifiable Non-cacheable, one beat (H D13.2.3)
+                        m.araddr = a;
+                        m.arlen = 0;
+                        m.arcache = if self.cfg.fault == Some(PinFault::DvmBadCache) && self.armed { 0b1111 } else { 0b0010 };
+                        m.arid = op.id;
+                    }
                 }
                 (Ph::Addr, true) => {
                     m.awvalid = true;
@@ -584,7 +639,8 @@ impl AceMgr {
             self.lmon = None;
         }
         let lock = std::mem::take(&mut self.pending_lock);
-        self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_BYTES], buf_x: [0; LINE_BYTES], is: false, pd: false, wb_data, wb_x, start, unique, acked: false, lock, exok: false });
+        let dvm = self.pending_dvm.take();
+        self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_BYTES], buf_x: [0; LINE_BYTES], is: false, pd: false, wb_data, wb_x, start, unique, acked: false, lock, exok: false, dvm });
     }
 
     /// One step of an Exclusive sequence (H D9.2): an Exclusive Load (ReadClean / ReadShared with ARLOCK) of a line this manager does not hold, then the Exclusive Store:
@@ -634,6 +690,9 @@ impl AceMgr {
     }
 
     fn issue(&mut self) {
+        if self.cfg.dvm_pct > 0 && self.rng.pct(self.cfg.dvm_pct) {
+            return self.issue_dvm();
+        }
         if self.cfg.excl_pct > 0 && self.rng.pct(self.cfg.excl_pct) && self.excl_step() {
             return;
         }
@@ -724,6 +783,22 @@ impl AceMgr {
     /// The initiating manager installs the response (the expected end state of H D4.5 .. D4.8; written separately from the checker's table).
     fn install(&mut self, op: &mut Op) {
         use Kind::*;
+        if op.dvm.is_some() {
+            // a DVM message / Complete changes no cache state; the second part of a two-part message follows at once
+            if let Some(a) = op.dvm
+                && op.kind == DvmMessage
+                && a & 1 != 0
+            {
+                let mut id = op.id;
+                if self.cfg.fault == Some(PinFault::DvmSplitId) && self.armed {
+                    self.armed = false;
+                    id = (id + 77) & 0xFF;
+                }
+                self.dvm_part2 = Some((id, self.rng.next_u64() & 0x7FFF_FFF8));
+            }
+            lock(&self.w).dvm[0] += u64::from(op.kind == DvmMessage);
+            return;
+        }
         let (m, line, kind, is, pd) = (self.cfg.idx, op.line, op.kind, op.is, op.pd);
         let out = bytes_to_line(&op.buf);
         let out_x = bytes_to_line(&op.buf_x);
@@ -852,12 +927,26 @@ impl AceMgr {
         if self.snp.is_none() {
             if prev.acready && s.acvalid {
                 let kind = decode_snoop(s.acsnoop).expect("snoop encoding");
-                self.snp = Some(Snp { line: addr_line(s.acaddr), kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: None, xdata: [0; WORDS], beat: 0 });
+                let dvm = matches!(kind, Kind::DvmMessage | Kind::DvmComplete);
+                if kind == Kind::DvmMessage {
+                    let second = std::mem::replace(&mut self.dvm_ac_second, false);
+                    if !second && s.acaddr & 1 != 0 {
+                        self.dvm_ac_second = true;
+                    }
+                    if !second && (s.acaddr >> 12) & 7 == 4 {
+                        self.complete_due += 1;
+                    }
+                }
+                let line = if dvm { 0 } else { addr_line(s.acaddr) };
+                self.snp = Some(Snp { line, kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: None, xdata: [0; WORDS], beat: 0, dvm });
             }
             return;
         }
         let sp = self.snp.as_mut().unwrap();
         match sp.ph {
+            SnpPh::Hold if sp.dvm => {
+                sp.ph = SnpPh::Cr;
+            }
             SnpPh::Hold => {
                 // a WriteBack / Evict of this line in progress is answered first (H D5.2.3)
                 if self.op.as_ref().is_some_and(|o| o.kind.is_write() && o.line == sp.line) {
@@ -880,7 +969,9 @@ impl AceMgr {
                 self.stats[2] += 0;
             }
             SnpPh::Cr => {
-                if prev.crvalid && s.crready {
+                if prev.crvalid && s.crready && sp.dvm {
+                    self.snp = None;
+                } else if prev.crvalid && s.crready {
                     let (line, kind, to, resp) = (sp.line, sp.kind, sp.to, sp.resp);
                     let has_data = sp.data.is_some();
                     let w = self.w.clone();
@@ -1322,6 +1413,12 @@ struct Job {
     wgot: usize,
     cd_buf: [u8; LINE_BYTES],
     cd_xbuf: [u8; LINE_BYTES],
+    /// A DVM message / Complete job: its ARADDR payload (also what is distributed on AC), and whether it is the interconnect's own DVM Complete to a Sync's initiator.
+    dvm: bool,
+    dvm_addr: u64,
+    dvm_second: bool,
+    dvm_first: bool,
+    synthetic: bool,
     /// ARLOCK of the request; an Exclusive CleanUnique the PoS exclusive monitor fails; the response carries EXOKAY.
     lock: bool,
     xfail: bool,
@@ -1345,6 +1442,12 @@ pub struct AceIc {
     sf: Vec<u32>,
     /// The minimum PoS exclusive monitor (H D9.3.1): per port, a registered Exclusive sequence.
     pos_reg: Vec<bool>,
+    /// DVM Syncs answered: (initiating port, recipients, Completes received, a copy of the Sync job to build the DVM Complete from).
+    syncs: Vec<(usize, u32, u32, Box<Job>)>,
+    /// Per port: the next DVM message is the second part of a two-part message.
+    dvm_second: Vec<bool>,
+    /// The port in the middle of a two-part DVM message: no other DVM message goes out on AC until its second part was answered.
+    dvm_owner: Option<usize>,
     lock: Vec<Option<usize>>,
     queue: Vec<VecDeque<usize>>,
     jobs: BTreeMap<usize, Job>,
@@ -1371,6 +1474,9 @@ impl AceIc {
             mem_x: vec![[0; WORDS]; cfg.n_lines],
             sf: vec![0; cfg.n_lines],
             pos_reg: vec![false; n],
+            syncs: Vec::new(),
+            dvm_second: vec![false; n],
+            dvm_owner: None,
             lock: vec![None; cfg.n_lines],
             queue: vec![VecDeque::new(); cfg.n_lines],
             jobs: BTreeMap::new(),
@@ -1436,6 +1542,36 @@ impl AceIc {
         for id in ids {
             self.advance(id, &prev, m);
         }
+        // the DVM Complete to the initiator of a Sync once every recipient's Complete is in (H D13.2.2 step 7)
+        let (ready, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.syncs).into_iter().partition(|s| s.1 == s.2);
+        self.syncs = rest;
+        for (origin, _, _, tmpl) in ready {
+            let jid = self.next_job;
+            self.next_job += 1;
+            let mut j = *tmpl;
+            j.synthetic = true;
+            j.kind = Kind::DvmComplete;
+            j.snoop_kind = Kind::DvmComplete;
+            j.dvm_addr = 0;
+            j.port = origin;
+            let mut origin = origin;
+            if self.cfg.fault == Some(PinFault::DvmEarlyComplete) && self.armed {
+                // the fault: the DVM Complete goes to a Manager that has no Sync in progress (the checker can tell then)
+                let busy = |t: usize, me: &Self| me.syncs.iter().any(|s| s.0 == t) || me.jobs.values().any(|x| x.port == t && matches!(x.kind, Kind::DvmMessage | Kind::DvmComplete));
+                let n = self.cfg.classes.len();
+                if let Some(w) = (0..n).find(|&t| t != origin && self.cfg.classes[t] == Class::Ace && !busy(t, self)) {
+                    self.armed = false;
+                    origin = w;
+                    j.port = w;
+                }
+            }
+            j.targets = vec![origin];
+            j.ti = 0;
+            j.stage = Stage::SnAc;
+            j.wake = self.cyc + 1;
+            j.locked = false;
+            self.jobs.insert(jid, j);
+        }
         self.drive();
     }
 
@@ -1447,8 +1583,8 @@ impl AceIc {
             lock(&self.w).error(c, format!("interconnect: undecodable request from port {p}: snoop {snoop:#x} domain {domain}"));
             return;
         };
-        let barrier = kind.is_barrier();
-        let line = if barrier { 0 } else { addr_line(addr) };
+        let barrier = kind.is_barrier() || kind == Kind::DvmComplete;
+        let line = if barrier || kind == Kind::DvmMessage { 0 } else { addr_line(addr) };
         let jid = self.next_job;
         self.next_job += 1;
         let direct = matches!(kind, Kind::WriteClean | Kind::WriteBack | Kind::WriteEvict | Kind::Evict);
@@ -1457,7 +1593,7 @@ impl AceIc {
             kind,
             line,
             id,
-            stage: if direct { Stage::WbData } else if barrier { Stage::Barrier } else { Stage::Queued },
+            stage: if direct { Stage::WbData } else if barrier { Stage::Barrier } else if kind == Kind::DvmMessage { Stage::SnAc } else { Stage::Queued },
             wake: self.cyc + self.rng.range(1, 3),
             targets: Vec::new(),
             ti: 0,
@@ -1480,6 +1616,11 @@ impl AceIc {
             wgot: 0,
             cd_buf: [0; LINE_BYTES],
             cd_xbuf: [0; LINE_BYTES],
+            dvm: matches!(kind, Kind::DvmMessage | Kind::DvmComplete),
+            dvm_addr: if write { 0 } else { m.araddr },
+            dvm_second: false,
+            dvm_first: false,
+            synthetic: false,
             lock: !write && m.arlock,
             xfail: false,
             exok: false,
@@ -1512,7 +1653,24 @@ impl AceIc {
                 _ => {}
             }
         }
-        if !direct && !barrier {
+        if kind == Kind::DvmMessage {
+            job.dvm_second = std::mem::replace(&mut self.dvm_second[p], false);
+            if !job.dvm_second && m.araddr & 1 != 0 {
+                self.dvm_second[p] = true;
+                job.dvm_first = true;
+            }
+            // distributed to every other ACE manager (H D13.2.1); a fault flips a payload bit once
+            job.targets = (0..self.cfg.classes.len()).filter(|&t| t != p && self.cfg.classes[t] == Class::Ace).collect();
+            job.snoop_kind = Kind::DvmMessage;
+            if self.cfg.fault == Some(PinFault::DvmBadPayload) && self.armed {
+                self.armed = false;
+                job.dvm_addr ^= 0x20;
+            }
+            if job.targets.is_empty() {
+                job.stage = Stage::Respond;
+            }
+        }
+        if !direct && !barrier && kind != Kind::DvmMessage {
             self.queue[line].push_back(jid);
         }
         self.jobs.insert(jid, job);
@@ -1522,6 +1680,9 @@ impl AceIc {
         let j = self.jobs.remove(&id).unwrap();
         if self.lock[j.line] == Some(id) {
             self.lock[j.line] = None;
+        }
+        if j.synthetic {
+            return;
         }
         if kind_is_write(j.kind) {
             self.wr_job[j.port] = None;
@@ -1541,6 +1702,12 @@ impl AceIc {
             Stage::SnAc => {
                 let t = self.jobs[&id].targets[self.jobs[&id].ti];
                 if self.snoop_port[t] != Some(id) {
+                    if self.jobs[&id].kind == Kind::DvmMessage && self.dvm_owner.is_some_and(|o| o != self.jobs[&id].port) {
+                        return;
+                    }
+                    if self.jobs[&id].dvm_first {
+                        self.dvm_owner = Some(self.jobs[&id].port);
+                    }
                     if self.snoop_port[t].is_some() {
                         return;
                     }
@@ -1560,8 +1727,13 @@ impl AceIc {
                 if prev[t].crready && m[t].crvalid {
                     let resp = m[t].crresp;
                     let (dt, pd, is, wu) = (resp & 1 != 0, resp & 4 != 0, resp & 8 != 0, resp & 16 != 0);
-                    if !is {
+                    if !is && !self.jobs[&id].dvm {
                         self.sf[line] &= !bit(t);
+                    }
+                    if self.jobs[&id].dvm && !self.jobs[&id].synthetic && self.jobs[&id].targets.len() > 1 && self.fault(PinFault::DvmShortRound) {
+                        // the round ends after the first recipient (DVM-4)
+                        let j = self.jobs.get_mut(&id).unwrap();
+                        j.ti = j.targets.len().saturating_sub(1);
                     }
                     self.snoops += 1;
                     let (gold, gold_x) = {
@@ -1791,6 +1963,18 @@ impl AceIc {
     /// All snoops done: decide data, memory update and the response bits (H D6.3, D6.4).
     fn respond(&mut self, id: usize) {
         use Kind::*;
+        if self.jobs[&id].synthetic {
+            // the interconnect's own DVM Complete to the initiator of a Sync: nothing to answer
+            return self.finish(id);
+        }
+        if self.jobs[&id].dvm {
+            let d = self.rng.range(1, 3);
+            let j = self.jobs.get_mut(&id).unwrap();
+            j.n_beats = 1;
+            j.wake = self.cyc + d;
+            j.stage = Stage::RBeat { beat: 0 };
+            return;
+        }
         let (line, req, kind, retained, pd_data, any_data, wgot) = {
             let j = &self.jobs[&id];
             (j.line, j.port, j.kind, j.retained, j.pd_data, j.any_data, j.wgot)
@@ -1904,6 +2088,21 @@ impl AceIc {
             let j = &self.jobs[&id];
             (j.line, j.port)
         };
+        if kind == Kind::DvmMessage && self.jobs[&id].dvm_second {
+            self.dvm_owner = None;
+        }
+        if kind == Kind::DvmMessage && !self.jobs[&id].dvm_second && (self.jobs[&id].dvm_addr >> 12) & 7 == 4 {
+            // a Sync was answered: its recipients owe a DVM Complete each; the initiator gets one when all arrived
+            let j = self.jobs[&id].clone();
+            let recips = j.targets.iter().fold(0u32, |m, t| m | 1 << t);
+            self.syncs.push((port, recips, 0, Box::new(j)));
+            lock(&self.w).dvm[1] += 1;
+        }
+        if kind == Kind::DvmComplete
+            && let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> port & 1 == 0)
+        {
+            s.2 |= 1 << port;
+        }
         if self.cfg.classes[port] == Class::Ace && !self.jobs[&id].xfail && matches!(kind, Kind::ReadClean | Kind::ReadNotSharedDirty | Kind::ReadShared | Kind::ReadUnique | Kind::CleanUnique | Kind::MakeUnique) {
             self.sf[line] |= bit(port);
         }
@@ -1926,7 +2125,7 @@ impl AceIc {
                     let t = j.targets[j.ti];
                     if self.snoop_port[t] == Some(*jid) {
                         s[t].acvalid = true;
-                        s[t].acaddr = line_addr(j.line);
+                        s[t].acaddr = if j.dvm { j.dvm_addr } else { line_addr(j.line) };
                         s[t].acsnoop = encode_snoop(j.snoop_kind);
                     }
                 }
@@ -2087,9 +2286,9 @@ impl AceBench {
         let w = World::new(n, n_lines);
         let mut classes = vec![Class::Ace; n_cached];
         classes.extend(vec![Class::Lite; n_lite]);
-        let mgr_fault = matches!(fault, Some(PinFault::IllegalState | PinFault::MissingRack));
+        let mgr_fault = matches!(fault, Some(PinFault::IllegalState | PinFault::MissingRack | PinFault::DvmBadCache | PinFault::DvmSplitId));
         let mgrs = (0..n_cached)
-            .map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 + i as u64, issue_pct, n_ops, fault: if mgr_fault && i == 0 { fault } else { None }, fault_at: 2000, excl_pct: 0 }, w.clone()))
+            .map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 + i as u64, issue_pct, n_ops, fault: if mgr_fault && i == 0 { fault } else { None }, fault_at: 2000, excl_pct: 0, dvm_pct: 0 }, w.clone()))
             .collect();
         let lites = (0..n_lite)
             .map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lines, own_stride: n_lite, own_off: i, seed: seed * 77 + i as u64, issue_pct, n_ops, xdata: false, barrier_pct: 0, bar_fault: 0 }, w.clone()))
@@ -2141,6 +2340,14 @@ impl AceBench {
         for l in &mut self.lites {
             l.cfg.barrier_pct = pct;
             l.cfg.bar_fault = fault;
+        }
+        self
+    }
+
+    /// Every caching manager issues DVM messages / Syncs on `pct` percent of its operations (H D13).
+    pub fn with_dvm(mut self, pct: u32) -> Self {
+        for m in &mut self.mgrs {
+            m.cfg.dvm_pct = pct;
         }
         self
     }

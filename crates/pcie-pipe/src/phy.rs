@@ -324,6 +324,8 @@ pub struct Phy {
     pub eb_overflow: u64,
     pub eb_underflow: u64,
     pub drift_more: u64,
+    /// Byte position of COM in the words that carried an SKP added / removed status (the SKP ordered set sits inside the word).
+    pub eb_com_pos: [u64; 4],
     pub drift_less: u64,
     /// Cycles lane l spent with a beacon being transmitted (P2 and TxElecIdle=0, section 8.8).
     pub beacon_tx_cycles: Vec<u64>,
@@ -378,6 +380,7 @@ impl Phy {
             eb_overflow: 0,
             eb_underflow: 0,
             drift_more: 0,
+            eb_com_pos: [0; 4],
             drift_less: 0,
             beacon_tx_cycles: vec![0; lanes],
             beacon_rx_cycles: vec![0; lanes],
@@ -957,6 +960,11 @@ impl Phy {
                 }
                 if rl.q.is_empty() {
                     rl.flushing = false;
+                }
+                if st == rxs::SKP_ADDED || st == rxs::SKP_REMOVED {
+                    if let Some(i) = (0..w).find(|&i| (d >> (8 * i)) as u8 == k::COM && kk >> i & 1 != 0) {
+                        self.eb_com_pos[i] += 1;
+                    }
                 }
                 res.push((d, kk, st, true));
             } else if eb_active && rl.primed && !rl.flushing && rl.locked {

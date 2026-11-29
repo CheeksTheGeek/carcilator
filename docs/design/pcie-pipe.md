@@ -111,3 +111,8 @@ the model's), which is not built here (gap list below).
    BCN-01 (end the beacon before leaving P2) and BCN-02 (RxValid stays low in P2).
 11. (done) PHY-specific PCLK-less states for L1 substates (PowerDown 4 = L1.1, 5 = L1.2, defined here; section 8.3.1 leaves 4..15 to the PHY) with the
    AsyncPowerChangeAck handshake (port `async_power_change_ack_L`), rules ASY-01 / ASY-02. Not in the SystemVerilog MAC (Rust bench and rig tests only).
+12. Carcilator runs of items 8-9: `tools/pipe/run_elastic.sh` (x1, 16-bit PCLK-in and 32-bit PCLK-out: +-300 ppm for 250000 PCLK in L0 with the checker clean,
+   SKP add / remove knobs, overflow and underflow with their status codes and no rule violation, loopback and a memory round trip after it, a decode
+   error in a SKP). Fault matrix rows EB-02, EB-03, EB-04, LPB-01 and LPB-02 in `tools/pipe/run_faults.sh`. Known limit: at 16 / 32 bits the width adapter
+   re-times TxElecIdle and TxDataValid, so three pin-level MAC faults (rate change with TxElecIdle low, detect without TxElecIdle, TxElecIdle toggle
+   without TxDataValid) are only exercised on the 8-bit builds.

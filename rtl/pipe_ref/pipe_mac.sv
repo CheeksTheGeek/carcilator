@@ -53,6 +53,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
   input      [NL-1:0]  pclk_change_ok,
   input      [7:0]     fault,
   input      [7:0]     fault_lane,
+  input                cfg_loopback,         // enter loopback (Rev 7.1 8.16) once the data link is up, leave it with a SKP ordered set
   output reg           done,
   output reg           l0_seen,
   output reg [7:0]     final_rate,
@@ -179,6 +180,8 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
   reg [7:0]  row_d [0:NL-1];
   reg        row_k [0:NL-1];
   reg        row_v, aligned_once;
+  reg [1:0]  lb_state;
+  reg [15:0] lb_wait;
   // data link layer
   reg [2:0]  fc1_rx, fc2_rx;
   reg [3:0]  fc_sent1, fc_sent2;
@@ -227,7 +230,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
     new_rate = 0; rp_active = 0; rp_tlp = 0; rb_len = 0; rxcrc32 = 0; rxcrc16 = 0; ack_pend = 0; ack_seq = 0;
     fc1_rx = 0; fc2_rx = 0; fc_sent1 = 0; fc_sent2 = 0; dll_active = 0; next_seq = 0; skp_timer = 0; mem_wait = 0; mem_state = 0;
     ack_seen = 0; cpl_seen = 0; cpl_data = 0; mb_len = 0; mb_pos = 0; mb_state = 0; mb_ack = 0; mb_cpl = 0; mb_cpl_data = 0;
-    cycle = 0; prev_idle = 1; row_v = 0; aligned_once = 0; bcast = 0;
+    cycle = 0; prev_idle = 1; row_v = 0; aligned_once = 0; bcast = 0; lb_state = 0; lb_wait = 0;
     for (i = 0; i < NL; i = i + 1) begin
       tcnt1[i] = 0; tcnt2[i] = 0; r_prev_com[i] = 0; r_ts_on[i] = 0; r_os_on[i] = 0; r_ts_idx[i] = 0; r_link[i] = 0; r_lane[i] = 0;
       r_rate[i] = 0; r_id[i] = 0; r_os_left[i] = 0; pol_seen[i] = 0; pol_state[i] = 0; pol_idx[i] = 0;
@@ -313,7 +316,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
             end else begin
               send_initfc(8'h40 + 8'h10 * (fc_sent1 % 3)); fc_sent1 = fc_sent1 + 1;
             end
-          end else if (mem_state == 0 && mem_wait > 40 && (MAX_RATE == 0 || rate_cur)) begin
+          end else if (mem_state == 0 && mem_wait > 40 && (MAX_RATE == 0 || rate_cur) && (!cfg_loopback || lb_state == 2)) begin
             // MWr 1 DW to 0x100: seq, header (fmt/type 40h, length 1, requester 0001, tag 0, BE 0f, address), data deadbeef
             pb[0] = {4'h0, next_seq[11:8]}; pb[1] = next_seq[7:0];
             pb[2] = 8'h40; pb[3] = 0; pb[4] = 0; pb[5] = 1; pb[6] = 0; pb[7] = 1; pb[8] = 0; pb[9] = 8'h0f;
@@ -610,6 +613,21 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
         f_rate = (fault == 15 && (cycle % 97) < 2) ? 4'd1 : s_rate;
         f_width = (fault == 16 && (cycle % 97) < 2) ? 3'd1 : ((WSYM == 1) ? 3'd0 : (WSYM == 2) ? 3'd1 : 3'd2);
       end
+      S_L0: if (cfg_loopback) begin
+        // loopback: TxDetectRx/Loopback with TxElecIdle low; the PHY sends back what it receives (the MAC's own symbols are ignored)
+        case (lb_state)
+          0: if (dll_active && mem_state == 0 && mem_wait > 60) begin w_detect(1);   // after the last DLLP has left the pipeline
+             lb_state = 1; lb_wait = 0; end
+          1: begin
+            lb_wait = lb_wait + 1;
+            if (fault == 17 && lb_wait >= 300 && strobe) f_idle = 1;             // TxElecIdle while loopback is still asserted
+            if (lb_wait > 400) begin
+              w_detect(0); f_idle = s_idle; skp_timer = SKP_INT; lb_state = 2;   // resume with a SKP ordered set (the partner's scrambler)
+            end
+          end
+          default: ;
+        endcase
+      end
       S_RSPD: begin
         case (sub)
           0: if (u_kind == U_NONE && strobe) begin w_idle(1); s_standby = 1; sub = 1; waitc = 0; end
@@ -765,4 +783,5 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
   //   5 TxElecIdle low in P1  6 illegal power step  7 detect without TxElecIdle  8 TxDetectRx dropped early  9 wrong TxDataValid cadence
   //   10 TxElecIdle toggles without TxDataValid  11 wrong reset values  12 operate before PhyStatus  13 TxCompliance in P1
   //   14 second power request while one is pending  15 Rate differs on the lane  16 Width differs on the lane
+  //   17 TxElecIdle asserted while loopback is still asserted (needs +LOOPBACK=1)
 endmodule

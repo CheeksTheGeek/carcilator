@@ -75,5 +75,11 @@ run phy_rxvalid_in_idle PIPE-RX-02 +PIPE_PHY_FAULT=rxvalid_in_idle $LP
 run phy_standby_status_stuck PIPE-RX-03 +PIPE_PHY_FAULT=standby_status_stuck $LP
 run phy_no_write_ack PIPE-MB-07 +PIPE_PHY_FAULT=no_write_ack $LP
 run phy_spurious_write_ack PIPE-MB-08 +PIPE_PHY_FAULT=spurious_write_ack $LP
+# elastic buffer, loopback (needs +LOOPBACK=1: the MAC enters loopback once the data link is up)
+run phy_skp_status_off_com PIPE-EB-02 +PIPE_PHY_FAULT=skp_status_off_com $LP
+run phy_decode_err_without_edb PIPE-EB-03 +PIPE_PHY_FAULT=decode_err_no_edb +PIPE_LINE_ERR_SKP=${FL:-0}:2 $LP
+run phy_error_status_without_rxvalid PIPE-EB-04 +PIPE_PHY_FAULT=error_status_without_rxvalid $LP
+run phy_loopback_drops_rxvalid PIPE-LPB-01 +PIPE_PHY_FAULT=loopback_drops_rxvalid +LOOPBACK=1 $LP
+run mac_idle_while_loopback PIPE-LPB-02 +PIPE_MAC_FAULT=17 +LOOPBACK=1 $LM
 echo "fault matrix: $fail failure(s)"
 exit $((fail > 0))

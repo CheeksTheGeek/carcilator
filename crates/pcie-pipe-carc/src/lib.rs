@@ -331,7 +331,7 @@ impl Drop for PipePhyCore {
             // symbols carried per byte position of the data-path word (all lanes): a byte position above 0 that stays 0 never carried one
             let (p, _) = (&self.phy, ());
             eprintln!(
-                "pcie-pipe: eb added={} removed={} overflow={} underflow={} drift_more={} drift_less={} loop_sent={} loop_tail={} beacon_tx={:?} beacon_rx={:?}",
+                "pcie-pipe: eb added={} removed={} overflow={} underflow={} drift_more={} drift_less={} loop_sent={} loop_tail={} beacon_tx={:?} beacon_rx={:?} com_pos={:?}",
                 self.phy.eb_added,
                 self.phy.eb_removed,
                 self.phy.eb_overflow,
@@ -341,7 +341,8 @@ impl Drop for PipePhyCore {
                 self.phy.loop_sent,
                 self.phy.loop_tail_sent,
                 self.phy.beacon_tx_cycles,
-                self.phy.beacon_rx_cycles
+                self.phy.beacon_rx_cycles,
+                self.phy.eb_com_pos
             );
             eprintln!("pcie-pipe: bytes tx_sym={:?} tx_k={:?} rx_sym={:?} rx_k={:?}", p.tx_sym, p.tx_k, p.rx_sym, p.rx_k);
         }

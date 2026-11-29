@@ -45,6 +45,7 @@ impl AppBfm {
         let pool_addrs = (0..pool)
             .map(|_| {
                 map.encode(DramAddr {
+                    rank: rng.below(1 << map.rank_bits) as u8,
                     bg: rng.below(n_bg) as u8,
                     ba: rng.below(4) as u8,
                     row: rng.below(4) as u32,

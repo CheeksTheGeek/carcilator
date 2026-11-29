@@ -8,13 +8,41 @@
 // Plusargs: +NTXN=<n>, +SEED=<n>, +MIG_NEG=<1..10> (controller timing bug), +MISUSE=<1..5> (application protocol misuse, PG150 rules
 //   of docs/ref/mig_ddr4_ports.md: 1 reserved app_cmd MIG-CMD-2, 2 request withdrawn MIG-CMD-1, 3 write data without app_wdf_end
 //   MIG-WR-1, 4 write data 8 clocks after its command MIG-WR-2, 5 unknown app_addr MIG-X-1).
+// Ranks: -D NRANK=<1|2|4> -D CKW=<CK pairs> -D TCKPS=<tCK>: the shell has one cs_n / cke / odt per rank (the DIMM configurations), the components
+// are NRANK x LANES, the application address carries the rank above the row (PG150 Table 4-10).
 `timescale 1ps/1ps
+`ifndef NRANK
+`define NRANK 1
+`endif
+`ifndef CKW
+`define CKW 1
+`endif
+`ifndef TCKPS
+`define TCKPS 750
+`endif
+// -D X16: four x16 components per rank (mig_x64_x16part: one bank group bit); -D BGW=<bank group bits>; -D SECLK: the single-ended system clock (c0_sys_clk_i)
+`ifndef BGW
+`define BGW 2
+`endif
 module tb;
   parameter int NTXN = 2000;
   parameter int SEED = 1;
   parameter int RESET_PS = 2000000;
   parameter int CKE_PS = 2000000;
-  parameter int TCK_PS = 750;
+  parameter int TCK_PS = `TCKPS;
+  localparam int NR = `NRANK;
+  localparam int CKW = `CKW;
+  localparam int RB = (NR == 4) ? 2 : (NR == 2) ? 1 : 0;
+  localparam int BGW = `BGW;
+  // the board (the PHY's calibration engine trains against it, crates/ddr4-dfi/src/train.rs): the clock and the command bus reach component k of a
+  // rank FLYBY_BASE + FLYBY_STEP * lane ps late (fly-by routing), its read data trails DQS by DQSQ_BASE + DQSQ_STEP * lane ps; BAD_LANE: a lane whose
+  // read data is 1500 ps late (an untrainable board: the capture cannot reach it)
+  parameter int FLYBY_BASE = 150;
+  parameter int FLYBY_STEP = 6;
+  parameter int DQSQ_BASE = 100;
+  parameter int DQSQ_STEP = 12;
+  parameter int BAD_LANE = -1;
+  localparam string GRADE_S = (TCK_PS == 1071) ? "DDR4-1866M" : "DDR4-2666U";
   parameter int MAXUI = 2000000;
 `ifdef ECC
   localparam int LANES = 9;
@@ -30,14 +58,17 @@ module tb;
   initial begin #200000 sys_rst = 0; end
 
   wire [16:0] adr;
-  wire [1:0] ba, bg;
-  wire cke, cs_n, odt, reset_n, act_n, ck_c, ck_t;
+  wire [1:0] ba;
+  wire [`BGW-1:0] bg;
+  wire [NR-1:0] cke, cs_n, odt;
+  wire [CKW-1:0] ck_c, ck_t;
+  wire reset_n, act_n;
   wire [LANES-1:0] dm, dqs_c, dqs_t;
   wire [8*LANES-1:0] dq;
   wire ui, ui_rst, calib;
   logic app_en = 0, app_hi_pri = 0, wdf_wren = 0, wdf_end = 0;
   logic [2:0] app_cmd = 0;
-  logic [28:0] app_addr = 0;
+  logic [28+RB:0] app_addr = 0;
   logic [511:0] wdf_data = 0;
   logic [63:0] wdf_mask = 0;
   wire app_rdy, wdf_rdy, rd_valid, rd_end;
@@ -47,12 +78,19 @@ module tb;
 `endif
 
   ddr4_0 #(.RESET_PS(RESET_PS), .CKE_PS(CKE_PS), .TCK_PS(TCK_PS)) dut (
+`ifdef SECLK
+    .c0_init_calib_complete(calib), .dbg_clk(), .c0_sys_clk_i(sys_clk_p), .dbg_bus(),
+`else
     .c0_init_calib_complete(calib), .dbg_clk(), .c0_sys_clk_p(sys_clk_p), .c0_sys_clk_n(sys_clk_n), .dbg_bus(),
+`endif
     .c0_ddr4_adr(adr), .c0_ddr4_ba(ba), .c0_ddr4_cke(cke), .c0_ddr4_cs_n(cs_n), .c0_ddr4_dm_dbi_n(dm), .c0_ddr4_dq(dq),
     .c0_ddr4_dqs_c(dqs_c), .c0_ddr4_dqs_t(dqs_t), .c0_ddr4_odt(odt), .c0_ddr4_bg(bg), .c0_ddr4_reset_n(reset_n),
     .c0_ddr4_act_n(act_n), .c0_ddr4_ck_c(ck_c), .c0_ddr4_ck_t(ck_t), .c0_ddr4_ui_clk(ui), .c0_ddr4_ui_clk_sync_rst(ui_rst),
     .c0_ddr4_app_en(app_en), .c0_ddr4_app_hi_pri(app_hi_pri), .c0_ddr4_app_wdf_end(wdf_end), .c0_ddr4_app_wdf_wren(wdf_wren),
     .c0_ddr4_app_rd_data_end(rd_end), .c0_ddr4_app_rd_data_valid(rd_valid), .c0_ddr4_app_rdy(app_rdy),
+`ifdef X16
+    .c0_ddr4_app_ref_req(1'b0), .c0_ddr4_app_ref_ack(), .c0_ddr4_app_zq_req(1'b0), .c0_ddr4_app_zq_ack(),
+`endif
     .c0_ddr4_app_wdf_rdy(wdf_rdy), .c0_ddr4_app_addr(app_addr), .c0_ddr4_app_cmd(app_cmd), .c0_ddr4_app_wdf_data(wdf_data),
 `ifdef ECC
     .c0_ddr4_app_wdf_mask(wdf_mask), .c0_ddr4_app_rd_data(rd_data), .sys_rst(sys_rst),
@@ -62,20 +100,149 @@ module tb;
     .c0_ddr4_app_wdf_mask(wdf_mask), .c0_ddr4_app_rd_data(rd_data), .sys_rst(sys_rst));
 `endif
 
-  // the DRAM components: one x8 per byte lane
+  // the DRAM components: one x8 per byte lane and rank; the data nets are shared by the ranks
   wire alert_bus;
-  genvar c;
+  wire [80:0] odt_st [0:NR-1][0:LANES-1];
+  wire [1:0] drv_c [0:NR-1][0:LANES-1];
+  genvar c, rk;
   generate
-    for (c = 0; c < LANES; c++) begin : g_dev
-      wire tdqs_c_nc;
-      ddr4_comp #(.GRADE("DDR4-2666U"), .TCK_PS(TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS)) dev (
-        .CK_t(ck_t), .CK_c(ck_c), .CKE(cke), .CS_n(cs_n), .ODT(odt), .ACT_n(act_n),
-        .RAS_n_A16(adr[16]), .CAS_n_A15(adr[15]), .WE_n_A14(adr[14]), .BG(bg), .BA(ba),
-        .A({adr[13], adr[11], adr[9:0]}), .A10_AP(adr[10]), .A12_BC_n(adr[12]), .RESET_n(reset_n),
-        .DQ(dq[8*c+7:8*c]), .DQS_t(dqs_t[c]), .DQS_c(dqs_c[c]), .DM_n_DBI_n_TDQS_t(dm[c]), .TDQS_c(tdqs_c_nc),
-        .PAR(1'b0), .ALERT_n(alert_bus), .TEN(1'b0), .TEMP_C(8'd255), .ODT_STATE());
+    for (rk = 0; rk < NR; rk++) begin : g_rank
+`ifdef X16
+      for (c = 0; c < LANES / 2; c++) begin : g_dev
+        localparam int LANE = 2 * c;
+        localparam int SK = FLYBY_BASE + FLYBY_STEP * LANE;
+        localparam int DQSQ = (LANE == BAD_LANE) ? 1500 : DQSQ_BASE + DQSQ_STEP * LANE;
+        wire d_ck_t, d_ck_c, d_cke, d_cs_n, d_odt, d_act_n;
+        wire [16:0] d_adr;
+        wire [BGW-1:0] d_bg;
+        wire [1:0] d_ba;
+        assign #(SK) d_ck_t = ck_t[rk * CKW / NR];
+        assign #(SK) d_ck_c = ck_c[rk * CKW / NR];
+        assign #(SK) d_cke = cke[rk];
+        assign #(SK) d_cs_n = cs_n[rk];
+        assign #(SK) d_odt = odt[rk];
+        assign #(SK) d_act_n = act_n;
+        assign #(SK) d_adr = adr;
+        assign #(SK) d_bg = bg;
+        assign #(SK) d_ba = ba;
+        ddr4_comp #(.GRADE(GRADE_S), .TCK_PS(TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .tDQSQ_PS(DQSQ)) dev (
+          .CK_t(d_ck_t), .CK_c(d_ck_c), .CKE(d_cke), .CS_n(d_cs_n), .ODT(d_odt), .ACT_n(d_act_n),
+          .RAS_n_A16(d_adr[16]), .CAS_n_A15(d_adr[15]), .WE_n_A14(d_adr[14]), .BG(d_bg[0]), .BA(d_ba),
+          .A({d_adr[13], d_adr[11], d_adr[9:0]}), .A10_AP(d_adr[10]), .A12_BC_n(d_adr[12]), .RESET_n(reset_n),
+          .DQ(dq[16*c+15:16*c]), .DQSL_t(dqs_t[2*c]), .DQSL_c(dqs_c[2*c]), .DQSU_t(dqs_t[2*c+1]), .DQSU_c(dqs_c[2*c+1]),
+          .DML_n_DBIL_n(dm[2*c]), .DMU_n_DBIU_n(dm[2*c+1]),
+          .PAR(1'b0), .ALERT_n(alert_bus), .TEN(1'b0), .TEMP_C(8'd255), .ODT_STATE(odt_st[rk][c]), .DRV_STATE(drv_c[rk][c]));
+      end
+`else
+      for (c = 0; c < LANES; c++) begin : g_dev
+        localparam int LANE = c;
+        localparam int SK = FLYBY_BASE + FLYBY_STEP * LANE;
+        localparam int DQSQ = (LANE == BAD_LANE) ? 1500 : DQSQ_BASE + DQSQ_STEP * LANE;
+        wire tdqs_c_nc;
+        wire d_ck_t, d_ck_c, d_cke, d_cs_n, d_odt, d_act_n;
+        wire [16:0] d_adr;
+        wire [BGW-1:0] d_bg;
+        wire [1:0] d_ba;
+        assign #(SK) d_ck_t = ck_t[rk * CKW / NR];
+        assign #(SK) d_ck_c = ck_c[rk * CKW / NR];
+        assign #(SK) d_cke = cke[rk];
+        assign #(SK) d_cs_n = cs_n[rk];
+        assign #(SK) d_odt = odt[rk];
+        assign #(SK) d_act_n = act_n;
+        assign #(SK) d_adr = adr;
+        assign #(SK) d_bg = bg;
+        assign #(SK) d_ba = ba;
+        ddr4_comp #(.GRADE(GRADE_S), .TCK_PS(TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .tDQSQ_PS(DQSQ)) dev (
+          .CK_t(d_ck_t), .CK_c(d_ck_c), .CKE(d_cke), .CS_n(d_cs_n), .ODT(d_odt), .ACT_n(d_act_n),
+          .RAS_n_A16(d_adr[16]), .CAS_n_A15(d_adr[15]), .WE_n_A14(d_adr[14]), .BG(d_bg), .BA(d_ba),
+          .A({d_adr[13], d_adr[11], d_adr[9:0]}), .A10_AP(d_adr[10]), .A12_BC_n(d_adr[12]), .RESET_n(reset_n),
+          .DQ(dq[8*c+7:8*c]), .DQS_t(dqs_t[c]), .DQS_c(dqs_c[c]), .DM_n_DBI_n_TDQS_t(dm[c]), .TDQS_c(tdqs_c_nc),
+          .PAR(1'b0), .ALERT_n(alert_bus), .TEN(1'b0), .TEMP_C(8'd255), .ODT_STATE(odt_st[rk][c]), .DRV_STATE(drv_c[rk][c]));
+      end
+`endif
     end
   endgenerate
+
+  // ---------------------------------------------------------------- rank monitors (NR > 1)
+  // RANK_BUS: two ranks, or a rank and the controller's PHY, driving DQS / DQ together. RANK_ODT: the termination of every rank at every clock
+  // (JESD79-4C 5, see rtl/ddr4_ref_ctrl/tb_ddr4.sv): 0 inside a read's disable window, RTT_WR inside a write's window, RTT_NOM when the ODT pin
+  // was sampled high WL - 2 clocks earlier, else the rank's own RTT_PARK (60 / 120 / 40 / 80 ohm for rank 0..3).
+  localparam int CLV = (TCK_PS == 1071) ? 13 : 17;
+  localparam int CWLV = (TCK_PS == 1071) ? 10 : 12;
+  int n_bus_bad = 0, n_odt_chk = 0, n_odt_bad = 0, n_rank_cas = 0, last_rank_cas = 0;
+  generate if (NR > 1) begin : g_rankmon
+    wire [NR-1:0] drv;
+    for (genvar r = 0; r < NR; r++) begin : g_d
+      wire [LANES-1:0] any_l;
+      for (genvar l = 0; l < LANES; l++) begin : g_l
+        assign any_l[l] = |drv_c[r][l];
+      end
+      assign drv[r] = |any_l;
+    end
+    logic pend = 0;
+    always @(drv or dut.phy.dq_oe or dut.phy.dqs_oe) if (!pend) begin
+      pend = 1;
+      #1;
+      pend = 0;
+      if (($countones(drv) + ((dut.phy.dqs_oe === 1'b1) ? 1 : 0)) > 1) begin
+        n_bus_bad++;
+        if (n_bus_bad <= 10) $display("DDR4 RANK_BUS violated: at %0t drivers: ranks %b, controller %b (two drivers on DQS/DQ)", $time, drv, dut.phy.dqs_oe);
+      end
+    end
+    // the pins as the devices sample them: the rank monitor reads the shell's pins before every rising CK edge
+    localparam int HN = 256;
+    int PARK_OHM [0:3] = '{60, 120, 40, 80};
+    int ecyc = 0, skip_until = 0;
+    logic h_odt [0:NR-1][0:HN-1];
+    logic h_rd [0:NR-1][0:HN-1];
+    logic h_wr [0:NR-1][0:HN-1];
+    logic parked = 0;
+    initial for (int r = 0; r < NR; r++) for (int i = 0; i < HN; i++) begin h_odt[r][i] = 0; h_rd[r][i] = 0; h_wr[r][i] = 0; end
+    always @(posedge ck_t[0]) begin
+      ecyc++;
+      for (int r = 0; r < NR; r++) begin
+        h_odt[r][ecyc % HN] = (odt[r] === 1'b1);
+        h_rd[r][(ecyc + HN / 2) % HN] = 0;
+        h_wr[r][(ecyc + HN / 2) % HN] = 0;
+      end
+      if (cke[0] !== 1'b1) skip_until = ecyc + 200;
+      for (int r = 0; r < NR; r++)
+        if (cs_n[r] === 1'b0 && act_n === 1'b1 && (adr[16:14] === 3'b100 || adr[16:14] === 3'b101)) begin
+          if (r != last_rank_cas) n_rank_cas++;
+          last_rank_cas = r;
+          for (int k = 0; k < 6; k++) begin
+            if (adr[16:14] === 3'b101) h_rd[r][(ecyc + CLV - 2 + k) % HN] = 1;
+            else h_wr[r][(ecyc + CWLV - 2 + k) % HN] = 1;
+          end
+        end
+    end
+    always @(negedge ck_t[0]) if (calib && ecyc > 100) begin
+      if (!parked) begin
+        parked = 1;
+        for (int r = 0; r < NR; r++) begin
+          n_odt_chk++;
+          if (int'(odt_st[r][0][15:0]) !== PARK_OHM[r]) begin
+            n_odt_bad++;
+            $display("DDR4 RANK_ODT violated: at %0t rank %0d idle RTT_DQ %0d ohm, expected its RTT_PARK %0d", $time, r, int'(odt_st[r][0][15:0]), PARK_OHM[r]);
+          end
+        end
+      end
+      if (ecyc > skip_until)
+        for (int r = 0; r < NR; r++) begin
+          int got, exp_v;
+          got = int'(odt_st[r][0][15:0]);
+          if (h_rd[r][ecyc % HN]) exp_v = 0;
+          else if (h_wr[r][ecyc % HN]) exp_v = 120;
+          else if (h_odt[r][(ecyc - (CWLV - 2) + HN) % HN]) exp_v = 60;
+          else exp_v = PARK_OHM[r];
+          n_odt_chk++;
+          if (got !== exp_v) begin
+            n_odt_bad++;
+            if (n_odt_bad <= 10) $display("DDR4 RANK_ODT violated: at %0t clock %0d rank %0d RTT_DQ %0d ohm, expected %0d", $time, ecyc, r, got, exp_v);
+          end
+        end
+    end
+  end endgenerate
 
   // ---------------------------------------------------------------- user logic
   logic [31:0] xs = 32'h2545f491 ^ SEED;
@@ -86,7 +253,7 @@ module tb;
 
   int ntxn = NTXN;
   int misuse = 0, neg_dummy;
-  logic [28:0] pool [0:NP-1];
+  logic [28+RB:0] pool [0:NP-1];
   logic pool_valid [0:NP-1];
   logic [511:0] model [0:NP-1];
   logic [511:0] wq_d [0:63];
@@ -114,7 +281,7 @@ module tb;
       logic [31:0] r1, r2;
       r1 = rnd(); r2 = rnd();
       // row (low 2 bits of 15) | column block | bank | bank group: addr = {row[14:0], col[9:3], ba[1:0], bg[1:0], col[2:0]}
-      pool[i] = {13'b0, r2[1:0], r1[6:0], r1[8:7], r1[10:9], 3'b000};
+      pool[i] = {(r2[3:2] & 2'((1 << RB) - 1)), {(15 - BGW){1'b0}}, r2[1:0], r1[6:0], r1[8:7], r1[8 + BGW:9], 3'b000};
     end
   end
 
@@ -199,7 +366,8 @@ module tb;
     // finish
     if (issued == ntxn && !cur_v && !wd_v && !wd_pend && eq_h == eq_t && !done && misuse == 0) begin
       done = 1;
-      if (errs == 0 && n_reads > 0 && n_writes > 0)
+      if (NR > 1) $display("MIG: ranks %0d: %0d CAS commands changed rank, %0d ODT checks (%0d failed), %0d bus conflicts", NR, n_rank_cas, n_odt_chk, n_odt_bad, n_bus_bad);
+      if (errs == 0 && n_reads > 0 && n_writes > 0 && n_bus_bad == 0 && n_odt_bad == 0 && (NR == 1 || (n_rank_cas > 0 && n_odt_chk > 0)))
         $display("MIG: PASS (%0d reads checked, %0d writes, %0d ui cycles)", n_reads, n_writes, ui_cycles);
       else
         $display("MIG: FAIL (%0d errors, %0d reads, %0d writes)", errs, n_reads, n_writes);

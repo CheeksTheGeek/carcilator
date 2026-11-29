@@ -96,6 +96,8 @@ pub const CMD_WR_BYTES: u8 = 3;
 /// `{row, col[col_bits-1:3], ba[1:0], bg, col[2:0]}`, LSB last. So consecutive bursts walk the bank groups first.
 #[derive(Clone, Copy, Debug)]
 pub struct AddrMap {
+    /// Rank address bits above the row (PG150 Table 4-10: `app_addr[BG+BANK+COL+ROW +: RANK_WIDTH]`); 0 for one rank.
+    pub rank_bits: u32,
     pub bg_bits: u32,
     pub row_bits: u32,
     pub col_bits: u32,
@@ -103,6 +105,7 @@ pub struct AddrMap {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DramAddr {
+    pub rank: u8,
     pub bg: u8,
     pub ba: u8,
     pub row: u32,
@@ -113,13 +116,19 @@ pub struct DramAddr {
 impl AddrMap {
     pub fn new(bank_groups: u32, row_bits: u32, col_bits: u32) -> AddrMap {
         AddrMap {
+            rank_bits: 0,
             bg_bits: bank_groups.trailing_zeros(),
             row_bits,
             col_bits,
         }
     }
+    /// The same map with `ranks` (1, 2 or 4) ranks.
+    pub fn with_ranks(mut self, ranks: usize) -> AddrMap {
+        self.rank_bits = (ranks as u32).trailing_zeros();
+        self
+    }
     pub fn app_bits(&self) -> u32 {
-        self.col_bits + self.bg_bits + 2 + self.row_bits
+        self.col_bits + self.bg_bits + 2 + self.row_bits + self.rank_bits
     }
     pub fn decode(&self, a: u64) -> DramAddr {
         let bgb = self.bg_bits;
@@ -127,7 +136,9 @@ impl AddrMap {
         let ba = ((a >> (3 + bgb)) & 3) as u8;
         let ch = (a >> (5 + bgb)) & ((1 << (self.col_bits - 3)) - 1);
         let row = ((a >> (5 + bgb + self.col_bits - 3)) & ((1 << self.row_bits) - 1)) as u32;
+        let rank = ((a >> (5 + bgb + self.col_bits - 3 + self.row_bits)) & ((1 << self.rank_bits) - 1)) as u8;
         DramAddr {
+            rank,
             bg,
             ba,
             row,
@@ -140,6 +151,7 @@ impl AddrMap {
             | (d.ba as u64) << (3 + bgb)
             | ((d.col >> 3) as u64) << (5 + bgb)
             | (d.row as u64) << (5 + bgb + self.col_bits - 3)
+            | (d.rank as u64) << (5 + bgb + self.col_bits - 3 + self.row_bits)
     }
 }
 

@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use ddr4::{Density, Uninit, Width};
-use ddr4_dfi::tb::{FastBench, PinBench, RunLog};
+use ddr4_dfi::tb::{Board, FastBench, PinBench, RunLog};
 use ddr4_dfi::{CtlCycle, DfiCfg, DramParams, PhyCycle};
 use ddr4_mig::app::{AddrMap, AppChecker, AppIn};
 use ddr4_mig::bfm::AppBfm;
@@ -25,6 +25,9 @@ pub struct Out {
 #[derive(Clone, Copy)]
 pub struct Opts {
     pub neg: u32,
+    pub ranks: usize,
+    /// Speed grade and tCK of the devices (default DDR4-2666U / 750 ps).
+    pub grade: (&'static str, u32),
     pub ecc: bool,
     pub ntxn: u64,
     pub seed: u64,
@@ -37,6 +40,8 @@ impl Opts {
     pub fn new(ntxn: u64, seed: u64, cycles: u64) -> Opts {
         Opts {
             neg: 0,
+            ranks: 1,
+            grade: ("DDR4-2666U", 750),
             ecc: false,
             ntxn,
             seed,
@@ -47,9 +52,9 @@ impl Opts {
 }
 
 pub fn setup(o: &Opts) -> (MigCfg, AddrMap) {
-    let p = DramParams::new(Width::X8, Density::Gb4, "DDR4-2666U", 750, !o.ecc).unwrap();
-    let dfi = DfiCfg::new(4, if o.ecc { 9 } else { 8 }, p.wl(), p.rl());
-    let map = AddrMap::new(p.bank_groups, p.row_bits, p.col_bits);
+    let p = DramParams::new(Width::X8, Density::Gb4, o.grade.0, o.grade.1, !o.ecc).unwrap();
+    let dfi = DfiCfg::new(4, if o.ecc { 9 } else { 8 }, p.wl(), p.rl()).with_ranks(o.ranks);
+    let map = AddrMap::new(p.bank_groups, p.row_bits, p.col_bits).with_ranks(o.ranks);
     let cfg = MigCfg {
         p,
         dfi,
@@ -105,6 +110,37 @@ fn pack(log: RunLog, mc: &Controller, bfm: &AppBfm, viol: usize, done_cycle: Opt
 pub fn composed(o: Opts) -> Out {
     let (cfg, map) = setup(&o);
     let mut pb = PinBench::new(cfg.dfi, &cfg.p, 2_000_000, 2_000_000);
+    let (mc, bfm, viol, d) = {
+        let pbr = &mut pb;
+        let mut f = |c: u64, ctl: &mut dyn FnMut(u64, &PhyCycle) -> CtlCycle| pbr.run_with(c, ctl);
+        drive(&cfg, map, &o, &mut f)
+    };
+    pack(pb.log, &mc, &bfm, viol, d)
+}
+
+/// The composed path with a PHY that trains against `board` (the calibration engine drives the pins when the controller raises its leveling
+/// enables): the output, the trained (write delays, read shifts) and the engine's failure, if any.
+pub fn composed_trained(o: Opts, board: Board) -> (Out, Vec<u8>, Vec<u8>, Option<String>) {
+    let (cfg, map) = setup(&o);
+    let mut pb = PinBench::with_training(cfg.dfi, &cfg.p, cfg.p.train_cfg(cfg.dfi.ranks), 2_000_000, 2_000_000);
+    pb.set_board(board);
+    let (mc, bfm, viol, d) = {
+        let pbr = &mut pb;
+        let mut f = |c: u64, ctl: &mut dyn FnMut(u64, &PhyCycle) -> CtlCycle| pbr.run_with(c, ctl);
+        drive(&cfg, map, &o, &mut f)
+    };
+    let t = pb.phy.trainer().unwrap();
+    let (wr, rd, fail) = (t.report.wr_n.clone(), t.report.rd_r.clone(), t.failure().map(|s| s.to_string()));
+    // tWLS / tWLH hits are the write-leveling sweep crossing the clock edge, not violations (the shell reports them as WL-SWEEP-EDGES)
+    pb.log.device_violations.retain(|v| !v.contains("tWLS") && !v.contains("tWLH"));
+    (pack(pb.log, &mc, &bfm, viol, d), wr, rd, fail)
+}
+
+/// The composed path on a board with flight times and a PHY that does NOT train (the instant-success PHY).
+pub fn composed_untrained(o: Opts, board: Board) -> Out {
+    let (cfg, map) = setup(&o);
+    let mut pb = PinBench::new(cfg.dfi, &cfg.p, 2_000_000, 2_000_000);
+    pb.set_board(board);
     let (mc, bfm, viol, d) = {
         let pbr = &mut pb;
         let mut f = |c: u64, ctl: &mut dyn FnMut(u64, &PhyCycle) -> CtlCycle| pbr.run_with(c, ctl);

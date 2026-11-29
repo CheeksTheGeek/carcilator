@@ -60,7 +60,8 @@ fn configs(init: &Init<'_>) -> (MigCfg, DfiCfg) {
     let ecc = init.param_int("ECC").unwrap_or(0) != 0;
     let dm = init.param_int("DM").unwrap_or(if ecc { 0 } else { 1 }) != 0;
     let p = DramParams::new(width, density, &grade, tck, dm).unwrap_or_else(|e| panic!("{inst}: {e}"));
-    let dfi = DfiCfg::new(4, lanes, p.wl(), p.rl());
+    let ranks = init.param_int("RANKS").unwrap_or(1) as usize;
+    let dfi = DfiCfg::new(4, lanes, p.wl(), p.rl()).with_ranks(ranks);
     let reset_ps = init.param_int("RESET_PS").unwrap_or(2_000_000) as u64;
     let cke_ps = init.param_int("CKE_PS").unwrap_or(2_000_000) as u64;
     let cfg = MigCfg {
@@ -489,6 +490,7 @@ struct PinOutPorts {
 pub struct DfiPhyF {
     back: Back,
     lanes: usize,
+    ranks: usize,
     ck: usize,
     ck90: usize,
     ui: usize,
@@ -505,7 +507,8 @@ impl Foreign for DfiPhyF {
     const CLOCKED: bool = false;
 
     fn new(init: &Init<'_>) -> Self {
-        let (_, dfi) = configs(init);
+        let (mcfg, dfi) = configs(init);
+        let train = mcfg.p.train_cfg(dfi.ranks);
         let fast = init.plusarg("DDR4_PATH=") == Some("fast");
         let uninit = match init.plusarg("DDR4_UNINIT=") {
             Some("x") | Some("X") => Uninit::X,
@@ -515,8 +518,9 @@ impl Foreign for DfiPhyF {
             None => Uninit::X,
         };
         DfiPhyF {
-            back: if fast { Back::Fast(Box::new(DfiMem::new(dfi, uninit))) } else { Back::Pins(Box::new(DfiPhy::new(dfi))) },
+            back: if fast { Back::Fast(Box::new(DfiMem::new(dfi, uninit))) } else { Back::Pins(Box::new(DfiPhy::with_training(dfi, train))) },
             lanes: dfi.lanes,
+            ranks: dfi.ranks,
             ck: pin(init, "ck"),
             ck90: pin(init, "ck90"),
             ui: pin(init, "ui_clk"),
@@ -603,6 +607,17 @@ impl Foreign for DfiPhyF {
             }
         }
         self.prev = (ck, ck90, ui);
+        // the calibration engine's results (the trained delays) and its failure (a named reason: the run ends, it does not hang)
+        if let Back::Pins(phy) = &mut self.back
+            && let Some(t) = phy.trainer_mut()
+        {
+            for l in t.take_log() {
+                io.print(&format!("{l}\n"));
+            }
+            if t.failed() {
+                io.fatal("DDR4 CAL: calibration failed (see the reason above); init_calib_complete stays low");
+            }
+        }
         let d = match &self.back {
             Back::Pins(phy) => Some(phy.pins()),
             Back::Fast(_) => None,
@@ -619,8 +634,8 @@ impl DfiPhyF {
             Some(d) => {
                 io.set_output(o.ck, d.ck as u64);
                 io.set_output(o.reset_n, d.cmd.reset_n as u64);
-                io.set_output(o.cke, d.cmd.cke as u64);
-                io.set_output(o.cs_n, d.cmd.cs_n as u64);
+                io.set_output(o.cke, if d.cmd.cke { (1u64 << self.ranks) - 1 } else { 0 });
+                io.set_output(o.cs_n, !(d.cmd.cs as u64) & ((1u64 << self.ranks) - 1));
                 io.set_output(o.act_n, d.cmd.act_n as u64);
                 io.set_output(o.a, d.cmd.address as u64 & 0x3ffff);
                 io.set_output(o.bg, d.cmd.bg as u64 & 3);
@@ -635,17 +650,18 @@ impl DfiPhyF {
                     dm |= (d.dm_n[l] as u64) << l;
                 }
                 io.set_output_planes(o.dq, &v, &u);
-                io.set_output(o.dq_oe, d.dq_oe as u64);
+                let lanes_of = |a: &[bool]| a.iter().enumerate().fold(0u64, |m, (l, b)| m | ((*b as u64) << l));
+                io.set_output(o.dq_oe, lanes_of(&d.dq_oe));
                 io.set_output(o.dm, dm);
-                io.set_output(o.dqs, d.dqs as u64);
-                io.set_output(o.dqs_oe, d.dqs_oe as u64);
+                io.set_output(o.dqs, lanes_of(&d.dqs));
+                io.set_output(o.dqs_oe, lanes_of(&d.dqs_oe));
             }
             None => {
                 // power-on / fast path: the pins are idle (RESET_n low, CKE low), nothing driven on the data bus
                 io.set_output(o.ck, 0);
                 io.set_output(o.reset_n, 0);
                 io.set_output(o.cke, 0);
-                io.set_output(o.cs_n, 1);
+                io.set_output(o.cs_n, (1u64 << self.ranks) - 1);
                 io.set_output(o.act_n, 1);
                 io.set_output(o.a, 0x1c000);
                 io.set_output(o.bg, 0);
@@ -759,11 +775,11 @@ impl Fault {
                     let cur = c.ph[p];
                     let had = prev.take();
                     let (en, cs, data, mask) = match had {
-                        Some(h) if h.wrdata_en => (true, h.wrdata_cs_n, h.wrdata, h.wrdata_mask),
-                        _ => (false, true, cur.wrdata, 0),
+                        Some(h) if h.wrdata_en => (true, h.wrdata_cs, h.wrdata, h.wrdata_mask),
+                        _ => (false, 0, cur.wrdata, 0),
                     };
                     c.ph[p].wrdata_en = en;
-                    c.ph[p].wrdata_cs_n = cs;
+                    c.ph[p].wrdata_cs = cs;
                     c.ph[p].wrdata = data;
                     c.ph[p].wrdata_mask = mask;
                     prev = Some(cur);

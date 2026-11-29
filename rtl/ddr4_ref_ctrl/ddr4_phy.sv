@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 // Simple DDR4 PHY at the pins for the reference controller (docs/design/ddr4.md E2E-DDR4): a 64-bit channel of eight byte
-// lanes (x8: eight components, x16: four), 1N command timing, 1 tCK preambles, no DM/DBI/CRC/parity, no ODT.
+// lanes (x8: eight components, x16: four), 1N command timing, 1 tCK preambles, no DM/DBI/CRC/parity; ODT is the controller's per-rank pin.
 //
+//  * One CS_n and one ODT per rank (NRANK); the data path is shared by all ranks (only the selected rank drives or captures).
 //  * Commands/addresses are registered by the controller on CK rising edges and launched on the following CK falling edge,
 //    so the device samples them a half clock after they changed (tIS = tIH = tCK/2). The device samples at the controller's
 //    edge n+1 for a command the controller issued at edge n.
@@ -19,14 +20,16 @@ module ddr4_phy #(
   parameter int WL = 12,
   parameter int RL = 16,
   parameter int WD = 0,              // board delay of the write path (DQS, DQ): the coarse answer of write leveling (ps)
-  parameter int QR = 0               // read capture delay after the device's DQS edge (0 = tCK/4)
+  parameter int QR = 0,              // read capture delay after the device's DQS edge (0 = tCK/4)
+  parameter int NRANK = 1            // ranks: CS_n and ODT per rank, everything else shared
 ) (
   input  logic        ck,
   input  logic        dm_drv,     // 1: drive DM_n high (no DM / DBI); 0: release the pins (the directed tests own them)
   // controller side (registered on CK rising edges)
   input  logic        c_reset_n,
   input  logic        c_cke,
-  input  logic        c_cs_n,
+  input  logic [NRANK-1:0] c_cs_n,
+  input  logic [NRANK-1:0] c_odt,
   input  logic        c_act_n,
   input  logic [17:0] c_a,        // A17..A0; [16:14] = RAS_n/CAS_n/WE_n
   input  logic [1:0]  c_bg,
@@ -45,12 +48,12 @@ module ddr4_phy #(
   output wire         ck_c,
   output logic        reset_n,
   output logic        cke,
-  output logic        cs_n,
+  output logic [NRANK-1:0] cs_n,
   output logic        act_n,
   output logic [17:0] a,
   output logic [1:0]  bg,
   output logic [1:0]  ba,
-  output wire         odt,
+  output logic [NRANK-1:0] odt,
   output wire         par,
   output wire         ten,
   inout  wire [63:0]  dq,
@@ -63,14 +66,13 @@ module ddr4_phy #(
 
   assign ck_t = ck;
   assign ck_c = ~ck;
-  assign odt = 1'b0;
   assign par = 1'b0;
   assign ten = 1'b0;
   assign dm_n = dm_drv ? 8'hff : 8'bz;
 
   // power-on pin state (known from t = 0)
   initial begin
-    reset_n = 1'b0; cke = 1'b0; cs_n = 1'b1; act_n = 1'b1; a = 18'h1c000; bg = 2'b00; ba = 2'b00;
+    reset_n = 1'b0; cke = 1'b0; cs_n = '1; odt = '0; act_n = 1'b1; a = 18'h1c000; bg = 2'b00; ba = 2'b00;
   end
 
   // commands launched on the falling edge
@@ -78,6 +80,7 @@ module ddr4_phy #(
     reset_n <= c_reset_n;
     cke     <= c_cke;
     cs_n    <= c_cs_n;
+    odt     <= c_odt;
     act_n   <= c_act_n;
     a       <= c_a;
     bg      <= c_bg;

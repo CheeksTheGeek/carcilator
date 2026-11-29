@@ -5,7 +5,7 @@
 # training, VrefDQ training, DM / write DBI / read DBI, write CRC with injected errors, CA parity with an injected error, ODT, CAL, PDA, MPSM,
 # temperature controlled refresh, TDQS, sPPR, gear-down, DLL off, frequency change). Every run must print `DDR4: PASS (...)` and
 # `DDR4 VIOLATIONS: 0`, and the errors the devices detected (CRC / parity: injected on purpose) must equal the number the tests injected.
-# Then the extra configurations (x4 components, the frequency-change operating points, the hand-typed timing mode) and the negative runs:
+# Then the extra configurations (two and four ranks, x4 components, the frequency-change operating points, the hand-typed timing mode) and the negative runs:
 # one deliberate one-step violation per rule (+NEG=<n> of one already built model) must report exactly its rule.
 # Usage: tools/ddr4/run_all.sh <scratch dir> [widths...] (default: 8 16)
 # Env: GRADES (default "DDR4-1600K DDR4-2400R DDR4-3200AA"), NTXN (random transactions, default 3000), PD_EVERY, SR_EVERY, TESTS (hex mask of the
@@ -83,6 +83,13 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     # random traffic would be too slow for them, so the run is short)
     d=$S/x8_2400R_hot
     if build "$d" 8 DDR4-2400R -G HOT=1; then run_pass "x8 DDR4-2400R hot devices" "$d" 2000 "+NTXN=300"; else echo "x8 hot: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    # ranks (build.sh -R): two and four ranks of components on one channel, CS_n and ODT per rank, per-rank mode registers (RTT_NOM, RTT_WR, a
+    # different RTT_PARK per rank) and refresh, rank-to-rank turnaround; tb_ddr4.sv checks the shared bus (RANK_BUS) and every rank's termination
+    # (RANK_ODT); the directed feature tests run on rank 0 only, so these runs are the random traffic with refresh / power-down / self refresh
+    d=$S/x8_1600K_r2
+    if build "$d" 8 DDR4-1600K -R 2; then run_pass "x8 DDR4-1600K 2 ranks" "$d" 0 "+NTXN=3000"; else echo "x8 2 ranks: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    d=$S/x8_2400R_r4
+    if build "$d" 8 DDR4-2400R -R 4; then run_pass "x8 DDR4-2400R 4 ranks" "$d" 0 "+NTXN=3000"; else echo "x8 4 ranks: BUILD FAILED (see $d.build.log)"; fail=1; fi
     # the controller with timing values typed in by hand from the spec for DDR4-2400R x8
     d=$S/x8_2400R_hand
     if build "$d" 8 DDR4-2400R -H "$HERE/tools/ddr4/hand_DDR4-2400R_x8.svh"; then
@@ -101,6 +108,12 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
     n=${r%%:*}; rest=${r#*:}; rule=${rest%%:*}; mask=${rest##*:}
     run_neg "feature" "$d" "$n" "$rule" "$mask" 0
   done
+  # rank negatives: one clock too little between the commands of two ranks (18 RD->RD, 19 WR->RD: DDR4-1600 has CL - CWL < 5) and no termination
+  # of the other rank (21): the bus / ODT monitors must name exactly that rule
+  d=$S/x8_1600K_r2
+  if [ -x "$d/obj/Vtb" ] || build "$d" 8 DDR4-1600K -R 2; then
+    for r in 18:RANK_BUS 19:RANK_BUS 21:RANK_ODT; do n=${r%%:*}; rule=${r##*:}; run_neg "rank" "$d" "$n" "$rule" 0 3000; done
+  else echo "rank negative runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
   d=$S/x16_3200AA
   if build "$d" 16 DDR4-3200AA; then
     for r in $GEAR_NEG_RULES; do

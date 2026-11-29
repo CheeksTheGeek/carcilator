@@ -11,10 +11,12 @@ pub mod rules;
 pub mod status;
 pub mod tb;
 pub mod traffic;
+pub mod train;
 
 pub use checker::DfiChecker;
 pub use dfi::{Cmd, CtlCycle, Data, DfiCfg, DfiTiming, DramCmd, PhaseCtl, PhaseRsp, PhyCycle};
 pub use fastmem::DfiMem;
 pub use params::DramParams;
+pub use train::{TrainCfg, TrainReport, Trainer};
 pub use phy::{DfiPhy, Edge, PinDrive};
 pub use rules::{RULES, Violation};

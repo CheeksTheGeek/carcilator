@@ -54,6 +54,8 @@ pub struct DramParams {
     pub tzqinit: u32,
     pub tzqcs: u32,
     pub tdllk: u32,
+    pub twlmrd: u32,
+    pub twldqsen: u32,
     pub trfc_ps: i64,
     pub trefi_ps: i64,
     /// MR0..MR6 opcodes in initialization order of the array index.
@@ -137,10 +139,44 @@ impl DramParams {
             tzqinit: t("tZQinit"),
             tzqcs: t("tZQCS"),
             tdllk: t("tDLLK"),
+            twlmrd: t("tWLMRD"),
+            twldqsen: t("tWLDQSEN"),
             trfc_ps: tm.t("tRFC1(min)").ps,
             trefi_ps: tm.trefi(1).ps,
             mr: op,
         })
+    }
+
+    /// The opcode of MR `mri` for rank `rank` of `ranks`. One rank: the plain opcode. More than one rank: termination is on, as a
+    /// board with several ranks on the data bus needs: RTT_NOM = RZQ/4 (MR1, the ODT pin of the ranks not being accessed),
+    /// RTT_WR = RZQ/2 (MR2, dynamic ODT of the rank being written) and a different RTT_PARK per rank (MR5: RZQ/4, RZQ/2, RZQ/6, RZQ/3).
+    pub fn mr_rank(&self, mri: usize, rank: usize, ranks: usize) -> u32 {
+        let op = self.mr[mri];
+        if ranks <= 1 {
+            return op;
+        }
+        match mri {
+            1 => set(op, 1, "RTT_NOM", 0b001),
+            2 => set(op, 2, "RTT_WR", 0b001),
+            5 => set(op, 5, "RTT_PARK", [0b001, 0b010, 0b011, 0b110][rank & 3]),
+            _ => op,
+        }
+    }
+
+    /// The parameters of the PHY's calibration engine (rank 0's mode registers as the controller programs them).
+    pub fn train_cfg(&self, ranks: usize) -> crate::train::TrainCfg {
+        crate::train::TrainCfg {
+            tck_ps: self.tck_ps,
+            rl: self.rl(),
+            wl: self.wl(),
+            tmod: self.tmod.max(24),
+            tmrd: self.tmrd,
+            twlmrd: self.twlmrd,
+            twldqsen: self.twldqsen,
+            mr1: self.mr_rank(1, 0, ranks),
+            mr2: self.mr_rank(2, 0, ranks),
+            mr3: self.mr_rank(3, 0, ranks),
+        }
     }
 
     /// Write latency in memory clocks (`CWL + AL`).

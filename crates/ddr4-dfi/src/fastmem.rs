@@ -12,8 +12,14 @@ use std::collections::{HashMap, VecDeque};
 
 type Beat = ([u8; LANES], [u8; LANES]);
 
+/// Column of beat `j` of a sequential BL8 burst that starts at column `c` (JESD79-4C 4.3 Table 7: the start column's A2 / A1:A0 give the order).
+fn burst_col(c: u32, j: u32) -> u32 {
+    (c & !7) | (((c & 4) ^ (j & 4)) | ((c + j) & 3))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
+    rk: u8,
     bg: u8,
     ba: u8,
     row: u32,
@@ -35,10 +41,11 @@ pub struct DfiMem {
     status: Status,
     uninit: Uninit,
     store: HashMap<Key, Beat>,
-    open: [[Option<u32>; 4]; 4],
-    /// Writes waiting for their data enable: (bg, ba, row, col).
-    wr_q: VecDeque<(u8, u8, u32, u32)>,
-    wr_cur: Option<(u8, u8, u32, u32, u32)>,
+    /// Open rows per rank.
+    open: Vec<[[Option<u32>; 4]; 4]>,
+    /// Writes waiting for their data enable: (rank, bg, ba, row, col).
+    wr_q: VecDeque<(u8, u8, u8, u32, u32)>,
+    wr_cur: Option<(u8, u8, u8, u32, u32, u32)>,
     /// Read bursts waiting for enables, each a list of clocks (2 beats).
     rd_q: VecDeque<Vec<Data>>,
     rd_cur: Option<(Vec<Data>, usize)>,
@@ -58,7 +65,7 @@ impl DfiMem {
             status: Status::new(cfg.timing, cfg.lanes),
             uninit,
             store: HashMap::new(),
-            open: [[None; 4]; 4],
+            open: vec![[[None; 4]; 4]; cfg.ranks],
             wr_q: VecDeque::new(),
             wr_cur: None,
             rd_q: VecDeque::new(),
@@ -117,31 +124,43 @@ impl DfiMem {
         for p in 0..self.cfg.nph.min(MAX_PH) {
             let g = self.n * r + p as u64;
             let ph = &c.ph[p];
+            let cs = ph.cmd.cs;
+            let rk = ph.cmd.rank().min(self.cfg.ranks - 1);
             match ph.cmd.decode() {
                 DramCmd::Act { bg, ba, row } => {
-                    self.open[bg as usize & 3][ba as usize & 3] = Some(row);
-                    self.stats.activates += 1;
+                    for r in (0..self.cfg.ranks).filter(|r| (cs >> r) & 1 == 1) {
+                        self.open[r][bg as usize & 3][ba as usize & 3] = Some(row);
+                        self.stats.activates += 1;
+                    }
                 }
-                DramCmd::Pre { bg, ba } => self.open[bg as usize & 3][ba as usize & 3] = None,
-                DramCmd::Prea => self.open = [[None; 4]; 4],
+                DramCmd::Pre { bg, ba } => {
+                    for r in (0..self.cfg.ranks).filter(|r| (cs >> r) & 1 == 1) {
+                        self.open[r][bg as usize & 3][ba as usize & 3] = None;
+                    }
+                }
+                DramCmd::Prea => {
+                    for r in (0..self.cfg.ranks).filter(|r| (cs >> r) & 1 == 1) {
+                        self.open[r] = [[None; 4]; 4];
+                    }
+                }
                 DramCmd::Ref => self.stats.refreshes += 1,
                 DramCmd::Wr { bg, ba, col, ap } => {
-                    match self.open[bg as usize & 3][ba as usize & 3] {
-                        Some(row) => self.wr_q.push_back((bg, ba, row, col & !7)),
+                    match self.open[rk][bg as usize & 3][ba as usize & 3] {
+                        Some(row) => self.wr_q.push_back((rk as u8, bg, ba, row, col)),
                         None => self.stats.state_errors += 1,
                     }
                     self.stats.writes += 1;
                     if ap {
-                        self.open[bg as usize & 3][ba as usize & 3] = None;
+                        self.open[rk][bg as usize & 3][ba as usize & 3] = None;
                     }
                 }
                 DramCmd::Rd { bg, ba, col, ap } => {
-                    let burst = match self.open[bg as usize & 3][ba as usize & 3] {
+                    let burst = match self.open[rk][bg as usize & 3][ba as usize & 3] {
                         Some(row) => (0..self.cfg.burst_clocks())
                             .map(|i| {
                                 let mut d = Data::default();
                                 for b in 0..2 {
-                                    let k = Key { bg, ba, row, col: (col & !7) + 2 * i + b };
+                                    let k = Key { rk: rk as u8, bg, ba, row, col: burst_col(col, 2 * i + b) };
                                     let (v, x) = self.fetch(k);
                                     for l in 0..LANES {
                                         d.v[Data::idx(b as usize, l)] = v[l];
@@ -159,18 +178,18 @@ impl DfiMem {
                     self.rd_q.push_back(burst);
                     self.stats.reads += 1;
                     if ap {
-                        self.open[bg as usize & 3][ba as usize & 3] = None;
+                        self.open[rk][bg as usize & 3][ba as usize & 3] = None;
                     }
                 }
                 _ => {}
             }
             if ph.wrdata_en {
                 if self.wr_cur.is_none() {
-                    self.wr_cur = self.wr_q.pop_front().map(|(bg, ba, row, col)| (bg, ba, row, col, 0));
+                    self.wr_cur = self.wr_q.pop_front().map(|(rk, bg, ba, row, col)| (rk, bg, ba, row, col, 0));
                 }
-                if let Some((bg, ba, row, col, i)) = self.wr_cur {
+                if let Some((rk, bg, ba, row, col, i)) = self.wr_cur {
                     for b in 0..2u32 {
-                        let k = Key { bg, ba, row, col: col + 2 * i + b };
+                        let k = Key { rk, bg, ba, row, col: burst_col(col, 2 * i + b) };
                         let (mut v, mut x) = self.fetch(k);
                         for l in 0..self.cfg.lanes {
                             let ix = Data::idx(b as usize, l);
@@ -181,7 +200,7 @@ impl DfiMem {
                         }
                         self.store.insert(k, (v, x));
                     }
-                    self.wr_cur = if i + 1 >= self.cfg.burst_clocks() { None } else { Some((bg, ba, row, col, i + 1)) };
+                    self.wr_cur = if i + 1 >= self.cfg.burst_clocks() { None } else { Some((rk, bg, ba, row, col, i + 1)) };
                 }
             }
             if ph.rddata_en {
@@ -208,6 +227,11 @@ impl DfiMem {
 
     /// Backdoor: the stored beat (lane bytes, unknown mask) at a DRAM address.
     pub fn peek(&self, bg: u8, ba: u8, row: u32, col: u32) -> ([u8; LANES], [u8; LANES]) {
-        self.fetch(Key { bg, ba, row, col })
+        self.peek_rank(0, bg, ba, row, col)
+    }
+
+    /// The same on rank `rk`.
+    pub fn peek_rank(&self, rk: u8, bg: u8, ba: u8, row: u32, col: u32) -> ([u8; LANES], [u8; LANES]) {
+        self.fetch(Key { rk, bg, ba, row, col })
     }
 }

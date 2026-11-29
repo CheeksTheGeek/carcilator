@@ -108,6 +108,13 @@ pub struct DfiChecker {
     wr: Stream,
     rd: Stream,
     rd_deadlines: VecDeque<(u64, bool)>,
+    /// Rank masks of the WRITE / READ commands whose data enables are still to come, and of the burst in progress.
+    wr_ranks: VecDeque<u8>,
+    rd_ranks: VecDeque<u8>,
+    wr_burst_rank: Option<u8>,
+    rd_burst_rank: Option<u8>,
+    wr_burst_pos: u64,
+    rd_burst_pos: u64,
     ctrlupd_prev: bool,
     ctrlupd_len: u32,
     ctrlupd_acked: bool,
@@ -134,6 +141,12 @@ impl DfiChecker {
             wr: Stream::new("write data", "DFI-WR-1", "DFI-WR-2", "DFI-WR-3"),
             rd: Stream::new("read data", "DFI-RD-1", "DFI-RD-2", "DFI-RD-3"),
             rd_deadlines: VecDeque::new(),
+            wr_ranks: VecDeque::new(),
+            rd_ranks: VecDeque::new(),
+            wr_burst_rank: None,
+            rd_burst_rank: None,
+            wr_burst_pos: 0,
+            rd_burst_pos: 0,
             ctrlupd_prev: false,
             ctrlupd_len: 0,
             ctrlupd_acked: false,
@@ -279,17 +292,50 @@ impl DfiChecker {
                 out.push(v("DFI-TRN-4", p, "data enable while a leveling enable is asserted".into()));
             }
             match dec {
-                DramCmd::Wr { .. } => self.wr.expect(g + t.tphy_wrlat as u64 + t.tphy_wrdata as u64, bc),
-                DramCmd::Rd { .. } => self.rd.expect(g + t.trddata_en as u64, bc),
+                DramCmd::Wr { .. } => {
+                    self.wr_ranks.push_back(ph.cmd.cs);
+                    self.wr.expect(g + t.tphy_wrlat as u64 + t.tphy_wrdata as u64, bc)
+                }
+                DramCmd::Rd { .. } => {
+                    self.rd_ranks.push_back(ph.cmd.cs);
+                    self.rd.expect(g + t.trddata_en as u64, bc)
+                }
                 _ => {}
             }
             if ph.wrdata_en {
-                if ph.wrdata_cs_n {
+                if ph.wrdata_cs == 0 {
                     out.push(v("DFI-WR-4", p, "dfi_wrdata_cs_n high during dfi_wrdata_en".into()));
+                }
+                if self.cfg.ranks > 1 {
+                    if self.wr_burst_pos == 0 {
+                        self.wr_burst_rank = self.wr_ranks.pop_front();
+                    }
+                    if let Some(want) = self.wr_burst_rank
+                        && ph.wrdata_cs != 0
+                        && ph.wrdata_cs != want
+                    {
+                        out.push(v("DFI-WR-5", p, format!("dfi_wrdata_cs selects ranks {:#x}, the WRITE selected {:#x}", ph.wrdata_cs, want)));
+                    }
+                    self.wr_burst_pos = (self.wr_burst_pos + 1) % bc;
                 }
                 self.wr.on_en(g, n, p, &mut out);
             }
             if ph.rddata_en {
+                if ph.rddata_cs == 0 {
+                    out.push(v("DFI-RD-6", p, "dfi_rddata_cs_n high during dfi_rddata_en".into()));
+                }
+                if self.cfg.ranks > 1 {
+                    if self.rd_burst_pos == 0 {
+                        self.rd_burst_rank = self.rd_ranks.pop_front();
+                    }
+                    if let Some(want) = self.rd_burst_rank
+                        && ph.rddata_cs != 0
+                        && ph.rddata_cs != want
+                    {
+                        out.push(v("DFI-RD-6", p, format!("dfi_rddata_cs selects ranks {:#x}, the READ selected {:#x}", ph.rddata_cs, want)));
+                    }
+                    self.rd_burst_pos = (self.rd_burst_pos + 1) % bc;
+                }
                 self.rd.on_en(g, n, p, &mut out);
                 self.rd_deadlines.push_back((g + t.tphy_rdlat as u64, false));
             }

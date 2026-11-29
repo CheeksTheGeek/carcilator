@@ -4,6 +4,7 @@
 
 mod common;
 use common::*;
+use ddr4_dfi::tb::Board;
 
 #[test]
 fn fast_path_passes() {
@@ -66,4 +67,52 @@ fn ecc_channel_clean_and_with_injected_errors() {
     let o = fast(Opts { ecc: true, corrupt_at: Some((3500, 2, 0x11)), ..Opts::new(1500, 33, 300_000) });
     report("ecc double-bit", &o);
     assert!(o.stats.ecc_uncorrectable > 0 && o.errors > 0, "double-bit errors must be flagged");
+}
+
+/// PG150 (Read-Modify-Write Flow): an RMW ties up a group machine, not the whole interface; `app_rdy` is not held low for it.
+#[test]
+fn wr_bytes_read_modify_writes_overlap() {
+    for path in ["composed", "fast"] {
+        let o = Opts { ecc: true, ..Opts::new(1500, 33, 250_000) };
+        let r = if path == "composed" { composed(o) } else { fast(o) };
+        report(path, &r);
+        assert!(r.done && r.errors == 0 && r.log.dfi_violations.is_empty() && r.log.device_violations.is_empty(), "{path}");
+        assert!(r.stats.max_rmw >= 2, "{path}: RMWs never overlapped (max {})", r.stats.max_rmw);
+    }
+}
+
+/// The PHY trains before `init_calib_complete`: write leveling and read centring against the devices on a board with fly-by clock skew
+/// and read flight times, then the random traffic passes with zero device violations. Without training the same board fails.
+#[test]
+fn trained_board_traffic_passes() {
+    let o = Opts::new(1500, 51, 300_000);
+    let (r, wr, rd, fail) = composed_trained(o, Board::flyby(8, 150, 6, 250, 12));
+    report("trained", &r);
+    eprintln!("write delays {wr:?} read shifts {rd:?}");
+    assert!(fail.is_none(), "{fail:?}");
+    assert!(r.done && r.errors == 0 && r.log.dfi_violations.is_empty() && r.log.device_violations.is_empty(), "traffic on the trained board");
+    // the clock reaches the components 150..192 ps late: DQS is placed one quarter clock after the PHY's nominal position (4 -> 5)
+    assert!(wr.iter().take(8).all(|&n| n == 5), "{wr:?}");
+    assert!(rd.iter().take(8).any(|&n| n >= 1));
+}
+
+/// An untrainable board: calibration fails by a named reason and `init_calib_complete` never rises (no application traffic is accepted).
+#[test]
+fn untrainable_board_fails_calibration_by_name() {
+    let mut b = Board::flyby(8, 150, 6, 250, 12);
+    b.rd_sk[5] = 1600;
+    let (r, _, _, fail) = composed_trained(Opts::new(300, 52, 40_000), b);
+    let f = fail.expect("calibration must fail");
+    eprintln!("{f}");
+    assert!(f.starts_with("RD-GATE lane 5"), "{f}");
+    assert_eq!(r.reads + r.writes, 0, "no traffic before calibration");
+}
+
+/// The same board without training is not usable: the untrained PHY writes with DQS at the clock edge of the PHY and captures at the nominal
+/// points, so the devices report violations and the data comes back wrong. (That is what the calibration is for.)
+#[test]
+fn board_needs_training() {
+    let r = composed_untrained(Opts::new(400, 53, 60_000), Board::flyby(8, 150, 6, 250, 12));
+    report("untrained", &r);
+    assert!(r.errors > 0 || !r.log.device_violations.is_empty(), "an untrained PHY must not pass on this board");
 }

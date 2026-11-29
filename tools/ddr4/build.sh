@@ -4,6 +4,7 @@
 # include (ddr4_params), then compile rtl/ddr4_ref_ctrl + the shell with crates/ddr4-carc as the foreign device model.
 # Usage: tools/ddr4/build.sh <width 4|8|16> <grade e.g. DDR4-2400R> <out dir> [-b <bl mode 0 BL8 | 1 OTF | 2 BC4>] [-d <density Gb>]
 #                            [-t <tCK ps>] [-t2 <tCK ps of a second operating point>]
+#                            [-R <ranks 1|2|4: ranks of components on the channel, CS_n and ODT per rank>]
 #                            [-H <hand-typed timing header, tools/ddr4/hand_DDR4-2400R_x8.svh>] [-G NAME=VAL ...]
 #                            [-- extra carcilator args]
 # Run:   <out dir>/obj/Vtb [+DDR4_STRICT] [+NTXN=..] ...    (under `timeout`)
@@ -16,7 +17,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 W=$1; GRADE=$2; OUT=$3; shift 3
-BL=1; DENS=8; TCK=""; TCK2=""; HAND=""; GARGS=()
+BL=1; DENS=8; TCK=""; TCK2=""; HAND=""; RANKS=1; GARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -b) BL=$2; shift 2 ;;
@@ -24,6 +25,7 @@ while [ $# -gt 0 ]; do
     -t) TCK=$2; shift 2 ;;
     -t2) TCK2=$2; shift 2 ;;
     -H) HAND=$2; shift 2 ;;
+    -R) RANKS=$2; shift 2 ;;
     -G) GARGS+=("-G$2"); shift 2 ;;
     --) shift; break ;;
     *) echo "unknown option $1"; exit 2 ;;
@@ -48,8 +50,9 @@ sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/ddr4-carc/Cargo.
 export CARGO_TARGET_DIR=${DDR4_CARGO_TARGET:-/mnt/bulk/carc-target/ddr4carc-cargo}
 (cd "$HERE/crates/ddr4-carc" && taskset -c "$CPUS" cargo build --release --bin ddr4_params 2>&1 | tail -3)
 "$CARGO_TARGET_DIR/release/ddr4_params" "$W" "$DENS" "$GRADE" "$TCK" "$BL" 0 $TCK2 > "$OUT/ddr4_params.svh"
+echo "localparam int P_RANKS = $RANKS;" >> "$OUT/ddr4_params.svh"
 if [ -n "$HAND" ]; then python3 -I "$HERE/tools/ddr4/apply_hand.py" "$OUT/ddr4_params.svh" "$HAND" | tee "$OUT/hand.txt"; fi
-python3 -I "$HERE/tools/ddr4/gen_shell.py" "$W" "$DENS" "$GRADE" --tck "$TCK" --name ddr4_comp -o "$OUT/shell.sv"
+python3 -I "$HERE/tools/ddr4/gen_shell.py" "$W" "$DENS" "$GRADE" --tck "$TCK" --name ddr4_comp --ranks "$RANKS" --ranks-inc "$OUT/ddr4_ranks.svh" -o "$OUT/shell.sv"
 unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/ddr4carc-$(basename "$OUT")}

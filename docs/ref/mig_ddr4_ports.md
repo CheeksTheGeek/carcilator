@@ -9,132 +9,133 @@ public PG150 and is summarised after the table; rules there have stable IDs `MIG
 
 ## Configurations
 
-| key | mig_x64_native | mig_x72_native | mig_x64_axi | mig_x72_axi | mig_x64_x16part | mig_x64_se |
-|---|---|---|---|---|---|---|
-| `C0.DDR4_MemoryPart` | MT40A512M8RH-075E | MT40A512M8RH-075E | MT40A512M8RH-075E | MT40A512M8RH-075E | MT40A256M16GE-075E | MT40A512M8RH-075E |
-| `C0.DDR4_DataWidth` | 64 | 72 | 64 | 72 | 64 | 64 |
-| `C0.DDR4_Ecc` | false | true | false | true | false | false |
-| `C0.DDR4_AxiSelection` | false | false | true | true | false | false |
-| `C0.DDR4_AxiDataWidth` | 64 | 64 | 512 | 512 | 64 | 64 |
-| `C0.DDR4_AxiAddressWidth` | 32 | 32 | 32 | 32 | 32 | 32 |
-| `C0.DDR4_AxiIDWidth` | 4 | 4 | 4 | 4 | 4 | 4 |
-| `C0.DDR4_PhyClockRatio` | 4:1 | 4:1 | 4:1 | 4:1 | 4:1 | 4:1 |
-| `C0.DDR4_TimePeriod` | 750 | 750 | 750 | 750 | 750 | 750 |
-| `C0.DDR4_CasLatency` | 18 | 18 | 18 | 18 | 18 | 18 |
-| `C0.DDR4_CasWriteLatency` | 14 | 14 | 14 | 14 | 14 | 14 |
-| `C0.DDR4_UserRefresh_ZQCS` | false | false | false | false | true | false |
-| `C0.DDR4_Capacity` | 512 | 512 | 512 | 512 | 512 | 512 |
-| `C0.DDR4_Mem_Add_Map` | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK |
-| `C0.DDR4_DataMask` | DM_NO_DBI | NO_DM_NO_DBI | DM_NO_DBI | NO_DM_NO_DBI | DM_NO_DBI | DM_NO_DBI |
-| `C0.DDR4_Ordering` | Normal | Normal | Normal | Normal | Normal | Normal |
-| `C0.DDR4_AxiArbitrationScheme` | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG |
-| `System_Clock` | Differential | Differential | Differential | Differential | Differential | No_Buffer |
-| `C0.DDR4_InputClockPeriod` | 14251 | 14251 | 14251 | 14251 | 14251 | 14251 |
-| `C0.DDR4_CKE_SKEW_0` | 0 | 0 | 0 | 0 | 0 | 0 |
+| key | mig_x64_native | mig_x72_native | mig_x64_axi | mig_x72_axi | mig_x64_x16part | mig_x64_se | mig_x64_dual | mig_x72_rdimm | mig_x72_quad |
+|---|---|---|---|---|---|---|---|---|---|
+| `C0.DDR4_MemoryPart` | MT40A512M8RH-075E | MT40A512M8RH-075E | MT40A512M8RH-075E | MT40A512M8RH-075E | MT40A256M16GE-075E | MT40A512M8RH-075E | MTA8ATF51264AZ-2G1 | MTA18ASF1G72PDZ-2G1 | MTA36ASF4G72LZ-2G3 |
+| `C0.DDR4_DataWidth` | 64 | 72 | 64 | 72 | 64 | 64 | 64 | 72 | 72 |
+| `C0.DDR4_Ecc` | false | true | false | true | false | false | false | true | true |
+| `C0.DDR4_AxiSelection` | false | false | true | true | false | false | false | false | false |
+| `C0.DDR4_AxiDataWidth` | 64 | 64 | 512 | 512 | 64 | 64 | 64 | 64 | 64 |
+| `C0.DDR4_AxiAddressWidth` | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 32 |
+| `C0.DDR4_AxiIDWidth` | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
+| `C0.DDR4_PhyClockRatio` | 4:1 | 4:1 | 4:1 | 4:1 | 4:1 | 4:1 | 4:1 | 4:1 | 4:1 |
+| `C0.DDR4_TimePeriod` | 750 | 750 | 750 | 750 | 750 | 750 | 1071 | 1071 | 1071 |
+| `C0.DDR4_CasLatency` | 18 | 18 | 18 | 18 | 18 | 18 | 13 | 13 | 13 |
+| `C0.DDR4_CasWriteLatency` | 14 | 14 | 14 | 14 | 14 | 14 | 10 | 10 | 10 |
+| `C0.DDR4_UserRefresh_ZQCS` | false | false | false | false | true | false | false | false | false |
+| `C0.DDR4_Capacity` | 512 | 512 | 512 | 512 | 512 | 512 | 512 | 512 | 512 |
+| `C0.DDR4_Mem_Add_Map` | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK | ROW_COLUMN_BANK |
+| `C0.DDR4_DataMask` | DM_NO_DBI | NO_DM_NO_DBI | DM_NO_DBI | NO_DM_NO_DBI | DM_NO_DBI | DM_NO_DBI | DM_NO_DBI | NO_DM_NO_DBI | NONE |
+| `C0.DDR4_Ordering` | Normal | Normal | Normal | Normal | Normal | Normal | Normal | Normal | Normal |
+| `C0.DDR4_AxiArbitrationScheme` | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG | RD_PRI_REG |
+| `System_Clock` | Differential | Differential | Differential | Differential | Differential | No_Buffer | Differential | Differential | Differential |
+| `C0.DDR4_InputClockPeriod` | 14251 | 14251 | 14251 | 14251 | 14251 | 14251 | 9996 | 9996 | 9996 |
+| `C0.DDR4_CKE_SKEW_0` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
-## Ports (99 distinct names; `-` = absent in that configuration)
+## Ports (100 distinct names; `-` = absent in that configuration)
 
-| port | dir | mig_x64_native | mig_x72_native | mig_x64_axi | mig_x72_axi | mig_x64_x16part | mig_x64_se |
-|---|---|---|---|---|---|---|---|
-| `c0_init_calib_complete` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `dbg_clk` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_sys_clk_p` | input | 1 | 1 | 1 | 1 | 1 | - |
-| `c0_sys_clk_n` | input | 1 | 1 | 1 | 1 | 1 | - |
-| `dbg_bus` | output | 512 | 512 | 512 | 512 | 512 | 512 |
-| `c0_ddr4_adr` | output | 17 | 17 | 17 | 17 | 17 | 17 |
-| `c0_ddr4_ba` | output | 2 | 2 | 2 | 2 | 2 | 2 |
-| `c0_ddr4_cke` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_cs_n` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_dm_dbi_n` | inout | 8 | 9 | 8 | 9 | 8 | 8 |
-| `c0_ddr4_dq` | inout | 64 | 72 | 64 | 72 | 64 | 64 |
-| `c0_ddr4_dqs_c` | inout | 8 | 9 | 8 | 9 | 8 | 8 |
-| `c0_ddr4_dqs_t` | inout | 8 | 9 | 8 | 9 | 8 | 8 |
-| `c0_ddr4_odt` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_bg` | output | 2 | 2 | 2 | 2 | 1 | 2 |
-| `c0_ddr4_reset_n` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_act_n` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_ck_c` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_ck_t` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_ui_clk` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_ui_clk_sync_rst` | output | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_app_en` | input | 1 | 1 | - | - | 1 | 1 |
-| `c0_ddr4_app_hi_pri` | input | 1 | 1 | - | - | 1 | 1 |
-| `c0_ddr4_app_wdf_end` | input | 1 | 1 | - | - | 1 | 1 |
-| `c0_ddr4_app_wdf_wren` | input | 1 | 1 | - | - | 1 | 1 |
-| `c0_ddr4_app_rd_data_end` | output | 1 | 1 | - | - | 1 | 1 |
-| `c0_ddr4_app_rd_data_valid` | output | 1 | 1 | - | - | 1 | 1 |
-| `c0_ddr4_app_rdy` | output | 1 | 1 | - | - | 1 | 1 |
-| `c0_ddr4_app_wdf_rdy` | output | 1 | 1 | - | - | 1 | 1 |
-| `c0_ddr4_app_addr` | input | 29 | 29 | - | - | 28 | 29 |
-| `c0_ddr4_app_cmd` | input | 3 | 3 | - | - | 3 | 3 |
-| `c0_ddr4_app_wdf_data` | input | 512 | 512 | - | - | 512 | 512 |
-| `c0_ddr4_app_wdf_mask` | input | 64 | 64 | - | - | 64 | 64 |
-| `c0_ddr4_app_rd_data` | output | 512 | 512 | - | - | 512 | 512 |
-| `sys_rst` | input | 1 | 1 | 1 | 1 | 1 | 1 |
-| `c0_ddr4_ecc_err_addr` | output | - | 52 | - | - | - | - |
-| `c0_ddr4_ecc_single` | output | - | 8 | - | - | - | - |
-| `c0_ddr4_ecc_multiple` | output | - | 8 | - | - | - | - |
-| `c0_ddr4_app_correct_en_i` | input | - | 1 | - | - | - | - |
-| `c0_ddr4_aresetn` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_awid` | input | - | - | 4 | 4 | - | - |
-| `c0_ddr4_s_axi_awaddr` | input | - | - | 32 | 32 | - | - |
-| `c0_ddr4_s_axi_awlen` | input | - | - | 8 | 8 | - | - |
-| `c0_ddr4_s_axi_awsize` | input | - | - | 3 | 3 | - | - |
-| `c0_ddr4_s_axi_awburst` | input | - | - | 2 | 2 | - | - |
-| `c0_ddr4_s_axi_awlock` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_awcache` | input | - | - | 4 | 4 | - | - |
-| `c0_ddr4_s_axi_awprot` | input | - | - | 3 | 3 | - | - |
-| `c0_ddr4_s_axi_awqos` | input | - | - | 4 | 4 | - | - |
-| `c0_ddr4_s_axi_awvalid` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_awready` | output | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_wdata` | input | - | - | 512 | 512 | - | - |
-| `c0_ddr4_s_axi_wstrb` | input | - | - | 64 | 64 | - | - |
-| `c0_ddr4_s_axi_wlast` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_wvalid` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_wready` | output | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_bready` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_bid` | output | - | - | 4 | 4 | - | - |
-| `c0_ddr4_s_axi_bresp` | output | - | - | 2 | 2 | - | - |
-| `c0_ddr4_s_axi_bvalid` | output | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_arid` | input | - | - | 4 | 4 | - | - |
-| `c0_ddr4_s_axi_araddr` | input | - | - | 32 | 32 | - | - |
-| `c0_ddr4_s_axi_arlen` | input | - | - | 8 | 8 | - | - |
-| `c0_ddr4_s_axi_arsize` | input | - | - | 3 | 3 | - | - |
-| `c0_ddr4_s_axi_arburst` | input | - | - | 2 | 2 | - | - |
-| `c0_ddr4_s_axi_arlock` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_arcache` | input | - | - | 4 | 4 | - | - |
-| `c0_ddr4_s_axi_arprot` | input | - | - | 3 | 3 | - | - |
-| `c0_ddr4_s_axi_arqos` | input | - | - | 4 | 4 | - | - |
-| `c0_ddr4_s_axi_arvalid` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_arready` | output | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_rready` | input | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_rlast` | output | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_rvalid` | output | - | - | 1 | 1 | - | - |
-| `c0_ddr4_s_axi_rresp` | output | - | - | 2 | 2 | - | - |
-| `c0_ddr4_s_axi_rid` | output | - | - | 4 | 4 | - | - |
-| `c0_ddr4_s_axi_rdata` | output | - | - | 512 | 512 | - | - |
-| `c0_ddr4_s_axi_ctrl_awvalid` | input | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_awready` | output | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_awaddr` | input | - | - | - | 32 | - | - |
-| `c0_ddr4_s_axi_ctrl_wvalid` | input | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_wready` | output | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_wdata` | input | - | - | - | 32 | - | - |
-| `c0_ddr4_s_axi_ctrl_bvalid` | output | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_bready` | input | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_bresp` | output | - | - | - | 2 | - | - |
-| `c0_ddr4_s_axi_ctrl_arvalid` | input | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_arready` | output | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_araddr` | input | - | - | - | 32 | - | - |
-| `c0_ddr4_s_axi_ctrl_rvalid` | output | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_rready` | input | - | - | - | 1 | - | - |
-| `c0_ddr4_s_axi_ctrl_rdata` | output | - | - | - | 32 | - | - |
-| `c0_ddr4_s_axi_ctrl_rresp` | output | - | - | - | 2 | - | - |
-| `c0_ddr4_interrupt` | output | - | - | - | 1 | - | - |
-| `c0_ddr4_app_ref_req` | input | - | - | - | - | 1 | - |
-| `c0_ddr4_app_ref_ack` | output | - | - | - | - | 1 | - |
-| `c0_ddr4_app_zq_req` | input | - | - | - | - | 1 | - |
-| `c0_ddr4_app_zq_ack` | output | - | - | - | - | 1 | - |
-| `c0_sys_clk_i` | input | - | - | - | - | - | 1 |
+| port | dir | mig_x64_native | mig_x72_native | mig_x64_axi | mig_x72_axi | mig_x64_x16part | mig_x64_se | mig_x64_dual | mig_x72_rdimm | mig_x72_quad |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `c0_init_calib_complete` | output | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| `dbg_clk` | output | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| `c0_sys_clk_p` | input | 1 | 1 | 1 | 1 | 1 | - | 1 | 1 | 1 |
+| `c0_sys_clk_n` | input | 1 | 1 | 1 | 1 | 1 | - | 1 | 1 | 1 |
+| `dbg_bus` | output | 512 | 512 | 512 | 512 | 512 | 512 | 512 | 512 | 512 |
+| `c0_ddr4_adr` | output | 17 | 17 | 17 | 17 | 17 | 17 | 17 | 17 | 17 |
+| `c0_ddr4_ba` | output | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
+| `c0_ddr4_cke` | output | 1 | 1 | 1 | 1 | 1 | 1 | 2 | 2 | 4 |
+| `c0_ddr4_cs_n` | output | 1 | 1 | 1 | 1 | 1 | 1 | 2 | 2 | 4 |
+| `c0_ddr4_dm_dbi_n` | inout | 8 | 9 | 8 | 9 | 8 | 8 | 8 | 9 | - |
+| `c0_ddr4_dq` | inout | 64 | 72 | 64 | 72 | 64 | 64 | 64 | 72 | 72 |
+| `c0_ddr4_dqs_c` | inout | 8 | 9 | 8 | 9 | 8 | 8 | 8 | 9 | 18 |
+| `c0_ddr4_dqs_t` | inout | 8 | 9 | 8 | 9 | 8 | 8 | 8 | 9 | 18 |
+| `c0_ddr4_odt` | output | 1 | 1 | 1 | 1 | 1 | 1 | 2 | 2 | 4 |
+| `c0_ddr4_bg` | output | 2 | 2 | 2 | 2 | 1 | 2 | 2 | 2 | 2 |
+| `c0_ddr4_reset_n` | output | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_act_n` | output | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_ck_c` | output | 1 | 1 | 1 | 1 | 1 | 1 | 2 | 1 | 2 |
+| `c0_ddr4_ck_t` | output | 1 | 1 | 1 | 1 | 1 | 1 | 2 | 1 | 2 |
+| `c0_ddr4_ui_clk` | output | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_ui_clk_sync_rst` | output | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_en` | input | 1 | 1 | - | - | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_hi_pri` | input | 1 | 1 | - | - | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_wdf_end` | input | 1 | 1 | - | - | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_wdf_wren` | input | 1 | 1 | - | - | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_rd_data_end` | output | 1 | 1 | - | - | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_rd_data_valid` | output | 1 | 1 | - | - | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_rdy` | output | 1 | 1 | - | - | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_wdf_rdy` | output | 1 | 1 | - | - | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_app_addr` | input | 29 | 29 | - | - | 28 | 29 | 30 | 30 | 33 |
+| `c0_ddr4_app_cmd` | input | 3 | 3 | - | - | 3 | 3 | 3 | 3 | 3 |
+| `c0_ddr4_app_wdf_data` | input | 512 | 512 | - | - | 512 | 512 | 512 | 512 | 512 |
+| `c0_ddr4_app_wdf_mask` | input | 64 | 64 | - | - | 64 | 64 | 64 | 64 | 64 |
+| `c0_ddr4_app_rd_data` | output | 512 | 512 | - | - | 512 | 512 | 512 | 512 | 512 |
+| `sys_rst` | input | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| `c0_ddr4_ecc_err_addr` | output | - | 52 | - | - | - | - | - | 52 | 52 |
+| `c0_ddr4_ecc_single` | output | - | 8 | - | - | - | - | - | 8 | 8 |
+| `c0_ddr4_ecc_multiple` | output | - | 8 | - | - | - | - | - | 8 | 8 |
+| `c0_ddr4_app_correct_en_i` | input | - | 1 | - | - | - | - | - | 1 | 1 |
+| `c0_ddr4_aresetn` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awid` | input | - | - | 4 | 4 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awaddr` | input | - | - | 32 | 32 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awlen` | input | - | - | 8 | 8 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awsize` | input | - | - | 3 | 3 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awburst` | input | - | - | 2 | 2 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awlock` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awcache` | input | - | - | 4 | 4 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awprot` | input | - | - | 3 | 3 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awqos` | input | - | - | 4 | 4 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awvalid` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_awready` | output | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_wdata` | input | - | - | 512 | 512 | - | - | - | - | - |
+| `c0_ddr4_s_axi_wstrb` | input | - | - | 64 | 64 | - | - | - | - | - |
+| `c0_ddr4_s_axi_wlast` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_wvalid` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_wready` | output | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_bready` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_bid` | output | - | - | 4 | 4 | - | - | - | - | - |
+| `c0_ddr4_s_axi_bresp` | output | - | - | 2 | 2 | - | - | - | - | - |
+| `c0_ddr4_s_axi_bvalid` | output | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arid` | input | - | - | 4 | 4 | - | - | - | - | - |
+| `c0_ddr4_s_axi_araddr` | input | - | - | 32 | 32 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arlen` | input | - | - | 8 | 8 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arsize` | input | - | - | 3 | 3 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arburst` | input | - | - | 2 | 2 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arlock` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arcache` | input | - | - | 4 | 4 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arprot` | input | - | - | 3 | 3 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arqos` | input | - | - | 4 | 4 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arvalid` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_arready` | output | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_rready` | input | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_rlast` | output | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_rvalid` | output | - | - | 1 | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_rresp` | output | - | - | 2 | 2 | - | - | - | - | - |
+| `c0_ddr4_s_axi_rid` | output | - | - | 4 | 4 | - | - | - | - | - |
+| `c0_ddr4_s_axi_rdata` | output | - | - | 512 | 512 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_awvalid` | input | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_awready` | output | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_awaddr` | input | - | - | - | 32 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_wvalid` | input | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_wready` | output | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_wdata` | input | - | - | - | 32 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_bvalid` | output | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_bready` | input | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_bresp` | output | - | - | - | 2 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_arvalid` | input | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_arready` | output | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_araddr` | input | - | - | - | 32 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_rvalid` | output | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_rready` | input | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_rdata` | output | - | - | - | 32 | - | - | - | - | - |
+| `c0_ddr4_s_axi_ctrl_rresp` | output | - | - | - | 2 | - | - | - | - | - |
+| `c0_ddr4_interrupt` | output | - | - | - | 1 | - | - | - | - | - |
+| `c0_ddr4_app_ref_req` | input | - | - | - | - | 1 | - | - | - | - |
+| `c0_ddr4_app_ref_ack` | output | - | - | - | - | 1 | - | - | - | - |
+| `c0_ddr4_app_zq_req` | input | - | - | - | - | 1 | - | - | - | - |
+| `c0_ddr4_app_zq_ack` | output | - | - | - | - | 1 | - | - | - | - |
+| `c0_sys_clk_i` | input | - | - | - | - | - | 1 | - | - | - |
+| `c0_ddr4_parity` | output | - | - | - | - | - | - | - | 1 | 1 |
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
 
 ## Application-interface protocol (PG150, public)

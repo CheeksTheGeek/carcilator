@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 UNUSED_INPUTS = {'c0_sys_clk_p', 'c0_sys_clk_n', 'c0_sys_clk_i', 'c0_ddr4_app_hi_pri'}
 # AXI sideband (lock / cache / prot / qos) and the AXI4-Lite control stub's register data are not modelled
 UNUSED_RE = re.compile(r'c0_ddr4_s_axi_(aw|ar)(lock|cache|prot|qos)|c0_ddr4_s_axi_ctrl_(awaddr|wdata|araddr)')
-ALLOWED_TIED = {'dbg_bus', 'c0_ddr4_interrupt'}
+ALLOWED_TIED = {'dbg_bus', 'c0_ddr4_interrupt', 'c0_ddr4_parity'}
 TIED_RE = re.compile(r'c0_ddr4_s_axi_ctrl_(awready|wready|arready|bresp|rresp|rdata)')
 
 

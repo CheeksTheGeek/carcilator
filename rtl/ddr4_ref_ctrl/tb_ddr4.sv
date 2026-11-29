@@ -6,6 +6,12 @@
 //   DDR4: PASS (<n> reads checked, <m> writes, <k> refreshes, <t> feature tests, <c> feature checks)
 // or DDR4: FAIL ...; the devices print `DDR4 VIOLATIONS: <n>` (all components) when the simulation ends.
 //
+// Ranks (P_RANKS from the params include, build.sh -R): R ranks of components on one channel (gen_shell.py --ranks): CS_n[r] and ODT[r]
+// per rank, everything else shared. The directed feature tests (ddr4_bfm.sv) own rank BFM_RANK only. Checks of this testbench: a bus monitor
+// (a rank driving DQS/DQ while another rank or the controller still does: `DDR4 RANK_BUS violated`) and an ODT monitor (during every
+// burst the other ranks terminate with RTT_NOM, the written rank with RTT_WR, the read rank not at all; each rank's idle RTT_PARK is its
+// own: `DDR4 RANK_ODT violated`).
+//
 // Board model: component c sees CK, the command/address pins and ODT SKEW_BASE + FLYBY_PS * lane(c) ps late (a fly-by topology: the
 // write-leveling training has a per-lane answer), and its read DQ trails its DQS by DQSQ_BASE + DQSQ_STEP * lane(c) ps (the read
 // capture training has a per-lane answer).
@@ -27,9 +33,10 @@ module tb;
   parameter int HOT = 0;
   parameter int TRACE = 0;
   parameter int MAXCYC = 60000000;
+  parameter int BFM_RANK = 0;      // the rank the directed feature tests run on
 
-  parameter int NCOMP_USED = 0;    // debug: instantiate only this many components (0 = all)
-  localparam int NCOMP = NCOMP_USED != 0 ? NCOMP_USED : (P_DQ_BITS == 16) ? 4 : (P_DQ_BITS == 4) ? 16 : 8;
+  localparam int NR = P_RANKS;
+  localparam int NCOMP = (P_DQ_BITS == 16) ? 4 : (P_DQ_BITS == 4) ? 16 : 8;
   localparam int SKB = (SKEW_BASE != 0) ? SKEW_BASE : P_TCK_PS * 3 / 16;
   localparam int HI = P_TCK_PS - P_TCK_PS / 2;
   localparam int LO = P_TCK_PS / 2;
@@ -41,7 +48,8 @@ module tb;
     forever begin ck = 1; #(bfm_hi); ck = 0; #(bfm_lo); end
   end
 
-  logic reset_n_c, cke_c, cs_n_c, act_n_c;
+  logic reset_n_c, cke_c, act_n_c;
+  logic [NR-1:0] cs_n_c;
   logic [17:0] a_c;
   logic [1:0] bg_c, ba_c;
   logic wr_c, wr_n4_c, rd_c, rd_n4_c;
@@ -54,45 +62,56 @@ module tb;
   // the pins: the PHY (random traffic) until the controller is done, then the directed tests
   logic bfm_en = 0;
   wire ck_t, ck_c;
-  wire phy_reset_n, phy_cke, phy_cs_n, phy_act_n, phy_odt, phy_par, phy_ten;
+  wire phy_reset_n, phy_cke, phy_act_n, phy_par, phy_ten;
+  wire [NR-1:0] phy_cs_n, phy_odt;
   wire [17:0] phy_a;
   wire [1:0] phy_bg, phy_ba;
-  wire reset_n, cke, cs_n, act_n, odt, par, ten;
+  wire reset_n, cke, act_n, par, ten;
+  wire [NR-1:0] cs_n, odt;
   wire [17:0] a;
   wire [1:0] bg, ba;
   wire [63:0] dq;
   wire [7:0] dqs_t, dqs_c, dm_n;
   wire alert_bus;
   logic b_reset_n, b_cke, b_cs_n, b_act_n, b_odt, b_par, b_ten;
+  int n_rank_sw, n_bus_bad = 0, n_odt_chk = 0, n_odt_bad = 0;
   logic [17:0] b_a;
   logic [1:0] b_bg, b_ba;
   logic [7:0] temp_c;
   logic bfm_done;
   int b_checks, b_fail, b_tests, b_wr, b_rd, b_wls;
   logic [80:0] odt_st0;
+  wire [81*NR-1:0] odt_stv;
+  wire [NR-1:0] drv;
+  wire [NR-1:0] b_cs_v, b_odt_v;
+  generate for (genvar i = 0; i < NR; i++) begin : g_bsel
+    assign b_cs_v[i] = (i == BFM_RANK) ? b_cs_n : 1'b1;
+    assign b_odt_v[i] = (i == BFM_RANK) ? b_odt : 1'b0;
+  end endgenerate
 
   assign reset_n = bfm_en ? b_reset_n : phy_reset_n;
   assign cke = bfm_en ? b_cke : phy_cke;
-  assign cs_n = bfm_en ? b_cs_n : phy_cs_n;
+  assign cs_n = bfm_en ? b_cs_v : phy_cs_n;
   assign act_n = bfm_en ? b_act_n : phy_act_n;
   assign a = bfm_en ? b_a : phy_a;
   assign bg = bfm_en ? b_bg : phy_bg;
   assign ba = bfm_en ? b_ba : phy_ba;
-  assign odt = bfm_en ? b_odt : phy_odt;
+  assign odt = bfm_en ? b_odt_v : phy_odt;
   assign par = bfm_en ? b_par : phy_par;
   assign ten = bfm_en ? b_ten : phy_ten;
 
   ddr4_ref_ctrl #(.NTXN(NTXN), .SEED(SEED), .PD_EVERY(PD_EVERY), .SR_EVERY(SR_EVERY), .NEG(NEG), .RESET_PS(RESET_PS),
-                  .CKE_PS(CKE_PS), .TRACE(TRACE), .MAXCYC(MAXCYC)) ctrl (
+                  .CKE_PS(CKE_PS), .TRACE(TRACE), .MAXCYC(MAXCYC), .NRANK(NR)) ctrl (
     .ck(ck), .reset_n(reset_n_c), .cke(cke_c), .cs_n(cs_n_c), .act_n(act_n_c), .a(a_c), .bg(bg_c), .ba(ba_c),
     .wr(wr_c), .wr_n4(wr_n4_c), .wr_data(wr_data_c), .rd(rd_c), .rd_n4(rd_n4_c),
     .rd_valid(rd_valid), .rd_n4_i(rd_n4_i), .rd_data(rd_data), .done(done),
     .n_reads(n_reads), .n_beats(n_beats), .n_writes(n_writes), .n_refs(n_refs), .n_pd(n_pd), .n_sr(n_sr), .n_mism(n_mism),
-    .n_ap(n_ap), .n_hit(n_hit), .n_miss(n_miss), .n_bc4(n_bc4));
+    .n_ap(n_ap), .n_hit(n_hit), .n_miss(n_miss), .n_bc4(n_bc4), .n_rank_sw(n_rank_sw), .odt(ctl_odt));
 
-  ddr4_phy #(.TCK_PS(P_TCK_PS), .WL(P_CWL + P_AL), .RL(P_CL + P_AL), .WD(SKB), .QR(P_TCK_PS * 3 / 20)) phy (
+  wire [NR-1:0] ctl_odt;
+  ddr4_phy #(.TCK_PS(P_TCK_PS), .WL(P_CWL + P_AL), .RL(P_CL + P_AL), .WD(SKB), .QR(P_TCK_PS * 3 / 20), .NRANK(NR)) phy (
     .ck(ck), .dm_drv(!bfm_en),
-    .c_reset_n(reset_n_c), .c_cke(cke_c), .c_cs_n(cs_n_c), .c_act_n(act_n_c), .c_a(a_c), .c_bg(bg_c), .c_ba(ba_c),
+    .c_reset_n(reset_n_c), .c_cke(cke_c), .c_cs_n(cs_n_c), .c_odt(ctl_odt), .c_act_n(act_n_c), .c_a(a_c), .c_bg(bg_c), .c_ba(ba_c),
     .c_wr(wr_c), .c_wr_n4(wr_n4_c), .c_wr_data(wr_data_c), .c_rd(rd_c), .c_rd_n4(rd_n4_c),
     .rd_valid(rd_valid), .rd_n4(rd_n4_i), .rd_data(rd_data), .err_count(phy_err),
     .ck_t(ck_t), .ck_c(ck_c), .reset_n(phy_reset_n), .cke(phy_cke), .cs_n(phy_cs_n), .act_n(phy_act_n), .a(phy_a), .bg(phy_bg),
@@ -106,58 +125,120 @@ module tb;
     .ten(b_ten), .dq(dq), .dqs_t(dqs_t), .dqs_c(dqs_c), .dm_n(dm_n), .alert_bus(alert_bus), .odt_st(odt_st0), .temp_c(temp_c),
     .ck_hi(bfm_hi), .ck_lo(bfm_lo));
 
-  // pins of the components: the clock and the command bus arrive late by the component's fly-by delay
-  genvar c;
-  generate
-    for (c = 0; c < NCOMP; c++) begin : g_dev
-      localparam int LANE = (P_DQ_BITS == 4) ? c / 2 : (P_DQ_BITS == 16) ? 2 * c : c;
-      localparam int SK = SKB + FLYBY_PS * LANE;
-      localparam int DQSQ = DQSQ_BASE + DQSQ_STEP * LANE;
-      wire [28:0] in_b = {ck_t, ck_c, cke, cs_n, odt, act_n, a[16:0], bg, ba, par, ten};
-      wire [28:0] in_d;
-      assign #(SK) in_d = in_b;
-      wire d_ck_t = in_d[28], d_ck_c = in_d[27], d_cke = in_d[26], d_cs_n = in_d[25], d_odt = in_d[24], d_act_n = in_d[23];
-      wire [16:0] d_a = in_d[22:6];
-      wire [1:0] d_bg = in_d[5:4], d_ba = in_d[3:2];
-      wire d_par = in_d[1], d_ten = in_d[0];
-      wire [80:0] odt_st;
-      if (c == 0) begin : g_o
-        assign odt_st0 = odt_st;
+  // the components of all ranks (tools/ddr4/gen_shell.py --ranks): the clock and the command bus arrive late by the component's fly-by delay
+  assign odt_st0 = odt_stv[80:0];
+`include "ddr4_ranks.svh"
+
+  // ------------------------------------------------------------------ rank monitors
+  // the last CAS commands seen on the pins (printed with a bus conflict)
+  string cas_log [0:7];
+  int cas_n = 0;
+  always @(posedge ck) begin
+    for (int r = 0; r < NR; r++)
+      if (cs_n[r] === 1'b0 && act_n === 1'b1 && (a[16:14] === 3'b100 || a[16:14] === 3'b101)) begin
+        cas_log[cas_n % 8] = $sformatf("t=%0t %s rank %0d bc4=%b", $time, a[16:14] === 3'b100 ? "WR" : "RD", r, a[12] === 1'b0);
+        cas_n = cas_n + 1;
       end
-      if (P_DQ_BITS == 8) begin : x8
-        localparam int L8 = 8 * c;
-        wire tdqs_c_nc;
-        ddr4_comp #(.GRADE(P_GRADE), .TCK_PS(P_TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .HOT(HOT),
-                    .tDQSCK_PS(TDQSCK_PS), .tDQSQ_PS(DQSQ)) dev (
-          .CK_t(d_ck_t), .CK_c(d_ck_c), .CKE(d_cke), .CS_n(d_cs_n), .ODT(d_odt), .ACT_n(d_act_n),
-          .RAS_n_A16(d_a[16]), .CAS_n_A15(d_a[15]), .WE_n_A14(d_a[14]), .BG(d_bg), .BA(d_ba),
-          .A({d_a[13], d_a[11], d_a[9:0]}), .A10_AP(d_a[10]), .A12_BC_n(d_a[12]), .RESET_n(reset_n),
-          .DQ(dq[L8+7:L8]), .DQS_t(dqs_t[c]), .DQS_c(dqs_c[c]), .DM_n_DBI_n_TDQS_t(dm_n[c]), .TDQS_c(tdqs_c_nc),
-          .PAR(d_par), .ALERT_n(alert_bus), .TEN(d_ten), .TEMP_C(temp_c), .ODT_STATE(odt_st));
-      end else if (P_DQ_BITS == 4) begin : x4
-        localparam int L4 = 4 * c;
-        ddr4_comp #(.GRADE(P_GRADE), .TCK_PS(P_TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .HOT(HOT),
-                    .tDQSCK_PS(TDQSCK_PS), .tDQSQ_PS(DQSQ)) dev (
-          .CK_t(d_ck_t), .CK_c(d_ck_c), .CKE(d_cke), .CS_n(d_cs_n), .ODT(d_odt), .ACT_n(d_act_n),
-          .RAS_n_A16(d_a[16]), .CAS_n_A15(d_a[15]), .WE_n_A14(d_a[14]), .BG(d_bg), .BA(d_ba),
-          .A({d_a[13], d_a[11], d_a[9:0]}), .A10_AP(d_a[10]), .A12_BC_n(d_a[12]), .RESET_n(reset_n),
-          .DQ(dq[L4+3:L4]), .DQS_t(dqs_t[c/2]), .DQS_c(dqs_c[c/2]),
-          .PAR(d_par), .ALERT_n(alert_bus), .TEN(d_ten), .TEMP_C(temp_c), .ODT_STATE(odt_st));
-      end else begin : x16
-        localparam int L16 = 16 * c;
-        localparam int B0 = 2 * c;
-        localparam int B1 = 2 * c + 1;
-        ddr4_comp #(.GRADE(P_GRADE), .TCK_PS(P_TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .HOT(HOT),
-                    .tDQSCK_PS(TDQSCK_PS), .tDQSQ_PS(DQSQ)) dev (
-          .CK_t(d_ck_t), .CK_c(d_ck_c), .CKE(d_cke), .CS_n(d_cs_n), .ODT(d_odt), .ACT_n(d_act_n),
-          .RAS_n_A16(d_a[16]), .CAS_n_A15(d_a[15]), .WE_n_A14(d_a[14]), .BG(d_bg[0]), .BA(d_ba),
-          .A({d_a[13], d_a[11], d_a[9:0]}), .A10_AP(d_a[10]), .A12_BC_n(d_a[12]), .RESET_n(reset_n),
-          .DQ(dq[L16+15:L16]), .DQSL_t(dqs_t[B0]), .DQSL_c(dqs_c[B0]), .DQSU_t(dqs_t[B1]), .DQSU_c(dqs_c[B1]),
-          .DML_n_DBIL_n(dm_n[B0]), .DMU_n_DBIU_n(dm_n[B1]),
-          .PAR(d_par), .ALERT_n(alert_bus), .TEN(d_ten), .TEMP_C(temp_c), .ODT_STATE(odt_st));
+  end
+  // bus monitor: two ranks (or a rank and the controller's write driver) driving the data strobes / data at the same time
+  logic bus_pending = 0;
+  logic park_done = 0;
+  // the controller's write driver keeps DQS driven for the 0.5 tCK postamble after its last beat
+  logic phy_post = 0;
+  always @(negedge phy.oe) begin phy_post = 1; #(P_TCK_PS / 2); phy_post = 0; end
+  always @(drv or phy.oe or phy_post) begin
+    if (!bus_pending) begin
+      bus_pending = 1;
+      #1;
+      bus_pending = 0;
+      if (($countones(drv) + ((phy.oe === 1'b1 || phy_post) ? 1 : 0)) > 1) begin
+        n_bus_bad = n_bus_bad + 1;
+        if (n_bus_bad <= 10) begin
+          $display("DDR4 RANK_BUS violated: at %0t drivers: ranks %b, controller %b (two drivers on DQS/DQ)", $time, drv, phy.oe);
+          if (TRACE >= 1) for (int i = 0; i < 8; i++) if (cas_n > i) $display("    %s", cas_log[(cas_n - 1 - i) % 8]);
+        end
       end
     end
-  endgenerate
+  end
+
+  // ODT monitor: a shadow of JESD79-4C 5 from the pins the controller drives (sampled before every CK rising edge, which is what the devices
+  // sample a skew later): rank r's DQ termination at clock T is 0 inside a read's disable window [RL - 2, RL + 4) after a READ of r, RTT_WR
+  // (120) inside a write's window [WL - 2, WL + 4) after a WRITE of r, else RTT_NOM (60) when its ODT pin was sampled high WL - 2 clocks
+  // earlier (DODTLon = DODTLoff = WL - 2), else its own RTT_PARK. Checked at every clock of the run phase (not near CKE low, self refresh).
+  localparam int NOM_OHM = 60, WR_OHM = 120;
+  int PARK_OHM [0:3] = '{60, 120, 40, 80};
+  localparam int HN = 256;
+  int ecyc = 0;
+  logic hist_odt [0:NR-1][0:HN-1];
+  logic hist_rd  [0:NR-1][0:HN-1];
+  logic hist_wr  [0:NR-1][0:HN-1];
+  int skip_until = 0;
+  // requirement: while rank t bursts, every other rank that is not itself in a burst window terminates with RTT_NOM (checked mid burst)
+  int rq_due [0:63];
+  int rq_rk [0:63];
+  int rq_n = 0;
+  initial for (int r = 0; r < NR; r++) for (int i = 0; i < HN; i++) begin hist_odt[r][i] = 0; hist_rd[r][i] = 0; hist_wr[r][i] = 0; end
+  always @(posedge ck) begin : odt_mon
+    ecyc = ecyc + 1;
+    if (NR > 1 && !bfm_en) begin
+      for (int r = 0; r < NR; r++) begin
+        hist_odt[r][ecyc % HN] = (odt[r] === 1'b1);
+        hist_rd[r][(ecyc + 4 * HN / 8) % HN] = 0;     // (the window flags of this slot belong to the past)
+        hist_wr[r][(ecyc + 4 * HN / 8) % HN] = 0;
+      end
+      if (cke !== 1'b1) skip_until = ecyc + 200;
+      for (int r = 0; r < NR; r++)
+        if (cs_n[r] === 1'b0 && act_n === 1'b1 && (a[16:14] === 3'b100 || a[16:14] === 3'b101)) begin
+          // BC4 (OTF with A12 low, or fixed): the windows are 4 clocks long (ODTLcwn4 = ODTLcnw + 4, RODTLon4 = RODTLoff + 4)
+          rq_due[rq_n % 64] = ecyc + ((a[16:14] === 3'b101) ? P_CL + P_AL : P_CWL + P_AL) + 1;
+          rq_rk[rq_n % 64] = r;
+          rq_n = rq_n + 1;
+          for (int k = 0; k < (((P_BL_MODE == 2) || (P_BL_MODE == 1 && a[12] === 1'b0)) ? 4 : 6); k++) begin
+            if (a[16:14] === 3'b101) hist_rd[r][(ecyc + P_CL + P_AL - 2 + k) % HN] = 1;
+            else hist_wr[r][(ecyc + P_CWL + P_AL - 2 + k) % HN] = 1;
+          end
+        end
+    end
+  end
+  always @(negedge ck) begin : odt_chk
+    if (NR > 1 && !bfm_en && int'(ctrl.ph) == 8) begin     // S_RUN
+      if (!park_done) begin
+        park_done = 1;
+        for (int r = 0; r < NR; r++) begin
+          n_odt_chk = n_odt_chk + 1;
+          if (int'(odt_stv[81 * r +: 16]) !== PARK_OHM[r]) begin
+            n_odt_bad = n_odt_bad + 1;
+            $display("DDR4 RANK_ODT violated: at %0t rank %0d idle RTT_DQ %0d ohm, expected its RTT_PARK %0d", $time, r, int'(odt_stv[81 * r +: 16]), PARK_OHM[r]);
+          end
+        end
+      end
+      if (ecyc > skip_until && ecyc > 100) begin
+        for (int i = (rq_n > 48 ? rq_n - 48 : 0); i < rq_n; i++)
+          if (rq_due[i % 64] == ecyc)
+            for (int r = 0; r < NR; r++)
+              if (r != rq_rk[i % 64] && !hist_rd[r][ecyc % HN] && !hist_wr[r][ecyc % HN]) begin
+                n_odt_chk = n_odt_chk + 1;
+                if (int'(odt_stv[81 * r +: 16]) !== NOM_OHM) begin
+                  n_odt_bad = n_odt_bad + 1;
+                  if (n_odt_bad <= 10) $display("DDR4 RANK_ODT violated: at %0t clock %0d rank %0d is not terminated (%0d ohm, RTT_NOM %0d expected) during the burst of rank %0d", $time, ecyc, r, int'(odt_stv[81 * r +: 16]), NOM_OHM, rq_rk[i % 64]);
+                end
+              end
+        for (int r = 0; r < NR; r++) begin
+          int got, exp_v;
+          got = int'(odt_stv[81 * r +: 16]);
+          if (hist_rd[r][ecyc % HN]) exp_v = 0;
+          else if (hist_wr[r][ecyc % HN]) exp_v = WR_OHM;
+          else if (hist_odt[r][(ecyc - (P_CWL + P_AL - 2) + HN) % HN]) exp_v = NOM_OHM;
+          else exp_v = PARK_OHM[r];
+          n_odt_chk = n_odt_chk + 1;
+          if (got !== exp_v) begin
+            n_odt_bad = n_odt_bad + 1;
+            if (n_odt_bad <= 10) $display("DDR4 RANK_ODT violated: at %0t clock %0d rank %0d RTT_DQ %0d ohm, expected %0d", $time, ecyc, r, got, exp_v);
+          end
+        end
+      end
+    end
+  end
 
   int dbg_n = 0;
   logic dbg_on = 0;
@@ -177,12 +258,14 @@ module tb;
     end
     if (bfm_en && bfm_done && !finished) begin
       finished = 1;
-      if (n_mism == 0 && phy_err == 0 && b_fail == 0 && n_reads + b_rd > 0 && n_writes + b_wr > 0)
+      if (n_mism == 0 && phy_err == 0 && b_fail == 0 && n_reads + b_rd > 0 && n_writes + b_wr > 0 && n_bus_bad == 0 && n_odt_bad == 0 &&
+          (NR == 1 || (n_rank_sw > 0 && n_odt_chk > 0)))
         $display("DDR4: PASS (%0d reads checked, %0d writes, %0d refreshes, %0d feature tests, %0d feature checks)",
                  n_reads + b_rd, n_writes + b_wr, n_refs, b_tests, b_checks);
       else
         $display("DDR4: FAIL (%0d reads checked, %0d writes, %0d refreshes, %0d mismatching bursts, %0d phy errors, %0d feature check failures)",
                  n_reads + b_rd, n_writes + b_wr, n_refs, n_mism, phy_err, b_fail);
+      if (NR > 1) $display("DDR4: ranks %0d: %0d CAS commands changed rank, %0d ODT checks (%0d failed), %0d bus conflicts", NR, n_rank_sw, n_odt_chk, n_odt_bad, n_bus_bad);
       $display("DDR4: stats x%0d %s tCK %0d ps: %0d read beats, %0d bc4 bursts, %0d auto-precharges, %0d page misses, %0d power-downs, %0d self-refreshes, %0d write-leveling sweep steps, %0t simulated",
                P_DQ_BITS, P_GRADE, P_TCK_PS, n_beats, n_bc4, n_ap, n_miss, n_pd, n_sr, b_wls, $time);
       $finish;

@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 
 const WL: u32 = 12;
 const RL: u32 = 18;
+/// tphy_wrlat of the 1:4 link: WL + tctrl_delay - wr_path = WL - 1
+const TW: usize = 11;
 
 fn cfg() -> DfiCfg {
     DfiCfg::new(4, 8, WL, RL)
@@ -22,7 +24,10 @@ struct Seq {
 
 impl Seq {
     fn new(n: usize) -> Seq {
-        let cfg = cfg();
+        Seq::with_ranks(n, 1)
+    }
+    fn with_ranks(n: usize, ranks: usize) -> Seq {
+        let cfg = cfg().with_ranks(ranks);
         let mut s = Seq {
             cfg,
             c: vec![CtlCycle::idle(true, true); n],
@@ -40,12 +45,17 @@ impl Seq {
     fn wr_en(&mut self, g: usize) {
         let p = &mut self.c[g / 4].ph[g % 4];
         p.wrdata_en = true;
-        p.wrdata_cs_n = false;
+        p.wrdata_cs = 1;
     }
     fn rd_en(&mut self, g: usize) {
         let p = &mut self.c[g / 4].ph[g % 4];
         p.rddata_en = true;
-        p.rddata_cs_n = false;
+        p.rddata_cs = 1;
+    }
+    fn rd_en_on(&mut self, g: usize, cs: u8) {
+        let p = &mut self.c[g / 4].ph[g % 4];
+        p.rddata_en = true;
+        p.rddata_cs = cs;
     }
     fn valid(&mut self, g: usize) {
         self.r[g / 4].ph[g % 4].rddata_valid = true;
@@ -54,7 +64,7 @@ impl Seq {
     fn write(&mut self, g: usize) {
         self.cmd(g, Cmd::wr(0, 0, 8, false));
         for i in 0..4 {
-            self.wr_en(g + WL as usize + i);
+            self.wr_en(g + TW + i);
         }
     }
     fn read(&mut self, g: usize) {
@@ -82,7 +92,7 @@ fn set(ids: &[&'static str]) -> BTreeSet<&'static str> {
 
 fn reserved() -> Cmd {
     Cmd {
-        cs_n: false,
+        cs: 1,
         act_n: true,
         address: 0b011 << 14,
         ..Cmd::idle(true, true)
@@ -139,7 +149,7 @@ fn negatives() -> Vec<(&'static str, BTreeSet<&'static str>, Seq)> {
     let mut s = Seq::new(40);
     s.cmd(8, Cmd::wr(0, 0, 8, false));
     for i in 0..4 {
-        s.wr_en(8 + WL as usize - 2 + i);
+        s.wr_en(8 + TW - 2 + i);
     }
     add("DFI-WR-1", &[], s);
     let mut s = Seq::new(40);
@@ -150,44 +160,58 @@ fn negatives() -> Vec<(&'static str, BTreeSet<&'static str>, Seq)> {
     let mut s = Seq::new(40);
     s.cmd(8, Cmd::wr(0, 0, 8, false));
     for i in 0..3 {
-        s.wr_en(8 + WL as usize + i);
+        s.wr_en(8 + TW + i);
     }
     add("DFI-WR-3", &[], s);
     let mut s = Seq::new(40);
     s.write(8);
-    s.c[(8 + WL as usize + 1) / 4].ph[(8 + WL as usize + 1) % 4].wrdata_cs_n = true;
+    s.c[(8 + TW + 1) / 4].ph[(8 + TW + 1) % 4].wrdata_cs = 0;
     add("DFI-WR-4", &[], s);
     // read data
     let mut s = Seq::new(50);
     s.cmd(8, Cmd::rd(0, 0, 8, false));
     for i in 0..4 {
         s.rd_en(8 + RL as usize - 2 + i);
-        s.valid(8 + RL as usize - 2 + i + 8);
+        s.valid(8 + RL as usize - 2 + i + s.cfg.timing.tphy_rdlat as usize);
     }
     add("DFI-RD-1", &[], s);
     let mut s = Seq::new(50);
     for i in 0..4 {
         s.rd_en(20 + i);
-        s.valid(20 + i + 8);
+        s.valid(20 + i + s.cfg.timing.tphy_rdlat as usize);
     }
     add("DFI-RD-2", &[], s);
     let mut s = Seq::new(50);
     s.cmd(8, Cmd::rd(0, 0, 8, false));
     for i in 0..3 {
         s.rd_en(8 + RL as usize + i);
-        s.valid(8 + RL as usize + i + 8);
+        s.valid(8 + RL as usize + i + s.cfg.timing.tphy_rdlat as usize);
     }
     add("DFI-RD-3", &[], s);
     let mut s = Seq::new(60);
     s.cmd(8, Cmd::rd(0, 0, 8, false));
     for i in 0..4 {
         s.rd_en(8 + RL as usize + i);
-        s.valid(8 + RL as usize + i + 8 + 3);
+        s.valid(8 + RL as usize + i + s.cfg.timing.tphy_rdlat as usize + 3);
     }
     add("DFI-RD-4", &[], s);
     let mut s = Seq::new(50);
     s.valid(30);
     add("DFI-RD-5", &[], s);
+    // two ranks: the data enable names another rank than the command
+    let mut s = Seq::with_ranks(40, 2);
+    s.cmd(8, Cmd::wr(0, 0, 8, false).on(2));
+    for i in 0..4 {
+        s.wr_en(8 + TW + i);
+    }
+    add("DFI-WR-5", &[], s);
+    let mut s = Seq::with_ranks(50, 2);
+    s.cmd(8, Cmd::rd(0, 0, 8, false).on(1));
+    for i in 0..4 {
+        s.rd_en_on(8 + RL as usize + i, 2);
+        s.valid(8 + RL as usize + i + s.cfg.timing.tphy_rdlat as usize);
+    }
+    add("DFI-RD-6", &[], s);
     // update
     let mut s = Seq::new(40);
     for i in 10..15 {
@@ -247,7 +271,7 @@ fn negatives() -> Vec<(&'static str, BTreeSet<&'static str>, Seq)> {
     let mut s = Seq::new(40);
     s.c[20].rdlvl_en = true;
     s.c[20].ph[1].wrdata_en = true;
-    s.c[20].ph[1].wrdata_cs_n = false;
+    s.c[20].ph[1].wrdata_cs = 1;
     add("DFI-TRN-4", &["DFI-WR-2"], s);
     let mut s = Seq::new(40);
     s.c[20].wrlvl_en = true;
@@ -331,4 +355,26 @@ fn legal_traffic_is_clean() {
     let got = s.run();
     assert!(got.is_empty(), "{got:?}");
     let _ = MAX_PH;
+}
+
+#[test]
+fn two_rank_traffic_is_clean() {
+    // writes and reads on both ranks with the matching data-enable rank
+    let mut s = Seq::with_ranks(120, 2);
+    for (k, rk) in [(8usize, 1u8), (24, 2), (40, 1)] {
+        s.cmd(k, Cmd::wr(0, 0, 8, false).on(rk));
+        for i in 0..4 {
+            let p = &mut s.c[(k + TW + i) / 4].ph[(k + TW + i) % 4];
+            p.wrdata_en = true;
+            p.wrdata_cs = rk;
+        }
+    }
+    for (k, rk) in [(60usize, 2u8), (76, 1)] {
+        s.cmd(k, Cmd::rd(0, 0, 8, false).on(rk));
+        for i in 0..4 {
+            s.rd_en_on(k + RL as usize + i, rk);
+            s.valid(k + RL as usize + i + s.cfg.timing.tphy_rdlat as usize);
+        }
+    }
+    assert!(s.run().is_empty(), "{:?}", s.run());
 }

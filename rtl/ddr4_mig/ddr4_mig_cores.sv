@@ -7,8 +7,8 @@
 //  * `dfi_clk` is generated here (memory clock / 4). Controller-to-PHY signals are sampled at the FALLING edge of dfi_clk (the
 //    controller changes them after the rising edge); PHY-to-controller signals change at the falling edge of dfi_clk, half a
 //    cycle before the rising edge a controller samples them on.
-//  * DFI timing (1:4): tctrl_delay = 4 memory clocks, tphy_wrlat = CWL + AL, tphy_wrdata = 0, trddata_en = CL + AL,
-//    tphy_rdlat = 8 memory clocks; docs/ref/dfi/README.md.
+//  * DFI timing (1:4): tctrl_delay = 4 memory clocks, tphy_wrlat = CWL + AL - 1, tphy_wrdata = 0, trddata_en = CL + AL,
+//    tphy_rdlat = 12 memory clocks (3R); docs/ref/dfi/README.md.
 //  * The DFI protocol checker (crates/ddr4-dfi, docs/ref/dfi/rules.md) watches the bundle when MONITOR = 1.
 `timescale 1ps/1ps
 `include "ddr4_dfi.svh"
@@ -18,7 +18,7 @@
 module ddr4_mig_mc #(
   parameter string GRADE = "DDR4-2666U", parameter int TCK_PS = 750, parameter int WIDTH = 8, parameter int DENSITY_GB = 4,
   parameter int LANES = 8, parameter int ECC = 0, parameter int DM = 1, parameter int RESET_PS = 2000000, parameter int CKE_PS = 2000000,
-  parameter int NEG = 0, parameter int ZQ_EVERY = 3
+  parameter int NEG = 0, parameter int ZQ_EVERY = 3, parameter int RANKS = 1
 ) (
   input ui_clk, input sys_rst,
   input app_en, input app_hi_pri, input [2:0] app_cmd, input [31:0] app_addr, input app_wdf_wren, input app_wdf_end,
@@ -34,7 +34,7 @@ endmodule
 module ddr4_mig_axi_mc #(
   parameter string GRADE = "DDR4-2666U", parameter int TCK_PS = 750, parameter int WIDTH = 8, parameter int DENSITY_GB = 4,
   parameter int LANES = 8, parameter int ECC = 0, parameter int DM = 1, parameter int RESET_PS = 2000000, parameter int CKE_PS = 2000000,
-  parameter int NEG = 0, parameter int ZQ_EVERY = 3
+  parameter int NEG = 0, parameter int ZQ_EVERY = 3, parameter int RANKS = 1
 ) (
   input ui_clk, input sys_rst,
   input [3:0] s_axi_awid, input [31:0] s_axi_awaddr, input [7:0] s_axi_awlen, input [2:0] s_axi_awsize, input [1:0] s_axi_awburst,
@@ -53,19 +53,19 @@ endmodule
 (* carc_foreign = "ddr4_mig_carc::DfiPhyF" *)
 module ddr4_dfi_phy_core #(
   parameter string GRADE = "DDR4-2666U", parameter int TCK_PS = 750, parameter int WIDTH = 8, parameter int DENSITY_GB = 4,
-  parameter int LANES = 8, parameter int ECC = 0, parameter int DM = 1
+  parameter int LANES = 8, parameter int ECC = 0, parameter int DM = 1, parameter int RANKS = 1
 ) (
   input ck, input ck90, input ui_clk, input [71:0] dq_i,
   `DFI_C2P(input), `DFI_P2C(output),
-  output ck_o, output reset_n_o, output cke_o, output cs_n_o, output act_n_o, output [17:0] a_o, output [1:0] bg_o, output [1:0] ba_o,
-  output odt_o, output [71:0] dq_o, output dq_oe, output [8:0] dm_o, output dqs_o, output dqs_oe
+  output ck_o, output reset_n_o, output [RANKS-1:0] cke_o, output [RANKS-1:0] cs_n_o, output act_n_o, output [17:0] a_o, output [1:0] bg_o, output [1:0] ba_o,
+  output [RANKS-1:0] odt_o, output [71:0] dq_o, output [8:0] dq_oe, output [8:0] dm_o, output [8:0] dqs_o, output [8:0] dqs_oe
 );
 endmodule
 
 (* carc_foreign = "ddr4_mig_carc::DfiMon", carc_clock = "clk_n" *)
 module ddr4_dfi_mon #(
   parameter string GRADE = "DDR4-2666U", parameter int TCK_PS = 750, parameter int WIDTH = 8, parameter int DENSITY_GB = 4,
-  parameter int LANES = 8, parameter int ECC = 0, parameter int DM = 1
+  parameter int LANES = 8, parameter int ECC = 0, parameter int DM = 1, parameter int RANKS = 1
 ) (
   input clk_n,
   `DFI_C2P(input), `DFI_P2C(input)
@@ -75,14 +75,14 @@ endmodule
 // ---------------------------------------------------------------------------------------------------------------- the PHY shell
 module ddr4_dfi_phy #(
   parameter string GRADE = "DDR4-2666U", parameter int TCK_PS = 750, parameter int WIDTH = 8, parameter int DENSITY_GB = 4,
-  parameter int LANES = 8, parameter int ECC = 0, parameter int DM = 1, parameter int MONITOR = 1
+  parameter int LANES = 8, parameter int ECC = 0, parameter int DM = 1, parameter int MONITOR = 1, parameter int RANKS = 1
 ) (
   output logic dfi_clk,
   `DFI_C2P(input),
   `DFI_P2C(output logic),
   // DRAM pins (JESD79-4C names, one byte lane per component for x8; x16 components take two lanes)
-  output ddr4_ck_t, output ddr4_ck_c, output ddr4_reset_n, output ddr4_cke, output ddr4_cs_n, output ddr4_act_n,
-  output [16:0] ddr4_adr, output [1:0] ddr4_bg, output [1:0] ddr4_ba, output ddr4_odt,
+  output ddr4_ck_t, output ddr4_ck_c, output ddr4_reset_n, output [RANKS-1:0] ddr4_cke, output [RANKS-1:0] ddr4_cs_n, output ddr4_act_n,
+  output [16:0] ddr4_adr, output [1:0] ddr4_bg, output [1:0] ddr4_ba, output [RANKS-1:0] ddr4_odt,
   inout [8*LANES-1:0] ddr4_dq, inout [LANES-1:0] ddr4_dqs_t, inout [LANES-1:0] ddr4_dqs_c, inout [LANES-1:0] ddr4_dm_dbi_n
 );
   localparam int HI = TCK_PS / 2;
@@ -113,7 +113,9 @@ module ddr4_dfi_phy #(
   end
   assign dfi_clk = ui;
 
-  wire ck_o, reset_n_o, cke_o, cs_n_o, act_n_o, odt_o, dq_oe, dqs_o, dqs_oe;
+  wire ck_o, reset_n_o, act_n_o;
+  wire [8:0] dq_oe, dqs_o, dqs_oe;
+  wire [RANKS-1:0] cke_o, cs_n_o, odt_o;
   wire [17:0] a_o;
   wire [1:0] bg_o, ba_o;
   wire [71:0] dq_o;
@@ -125,7 +127,7 @@ module ddr4_dfi_phy #(
   wire [8:0] c_wrlvl_resp, c_rdlvl_resp;
   wire [71:0] dq_i = {{(72 - 8 * LANES){1'b0}}, ddr4_dq};
 
-  ddr4_dfi_phy_core #(.GRADE(GRADE), .TCK_PS(TCK_PS), .WIDTH(WIDTH), .DENSITY_GB(DENSITY_GB), .LANES(LANES), .ECC(ECC), .DM(DM)) core (
+  ddr4_dfi_phy_core #(.GRADE(GRADE), .TCK_PS(TCK_PS), .WIDTH(WIDTH), .DENSITY_GB(DENSITY_GB), .LANES(LANES), .ECC(ECC), .DM(DM), .RANKS(RANKS)) core (
     .ck(ck), .ck90(ck90), .ui_clk(ui), .dq_i(dq_i),
     .dfi_address, .dfi_bank, .dfi_bg, .dfi_act_n, .dfi_cs_n, .dfi_cke, .dfi_odt, .dfi_reset_n, .dfi_cid, .dfi_parity_in,
     .dfi_dram_clk_disable, .dfi_wrdata_en, .dfi_wrdata_cs_n, .dfi_wrdata, .dfi_wrdata_mask, .dfi_rddata_en, .dfi_rddata_cs_n,
@@ -158,7 +160,7 @@ module ddr4_dfi_phy #(
 
   if (MONITOR != 0) begin : g_mon
     wire clk_n = ~ui;
-    ddr4_dfi_mon #(.GRADE(GRADE), .TCK_PS(TCK_PS), .WIDTH(WIDTH), .DENSITY_GB(DENSITY_GB), .LANES(LANES), .ECC(ECC), .DM(DM)) mon (
+    ddr4_dfi_mon #(.GRADE(GRADE), .TCK_PS(TCK_PS), .WIDTH(WIDTH), .DENSITY_GB(DENSITY_GB), .LANES(LANES), .ECC(ECC), .DM(DM), .RANKS(RANKS)) mon (
       .clk_n(clk_n),
       .dfi_address, .dfi_bank, .dfi_bg, .dfi_act_n, .dfi_cs_n, .dfi_cke, .dfi_odt, .dfi_reset_n, .dfi_cid, .dfi_parity_in,
       .dfi_dram_clk_disable, .dfi_wrdata_en, .dfi_wrdata_cs_n, .dfi_wrdata, .dfi_wrdata_mask, .dfi_rddata_en, .dfi_rddata_cs_n,
@@ -180,8 +182,11 @@ module ddr4_dfi_phy #(
   assign ddr4_bg = bg_o;
   assign ddr4_ba = ba_o;
   assign ddr4_odt = odt_o;
-  assign ddr4_dq = dq_oe ? dq_o[8*LANES-1:0] : {(8 * LANES){1'bz}};
-  assign ddr4_dqs_t = dqs_oe ? {LANES{dqs_o}} : {LANES{1'bz}};
-  assign ddr4_dqs_c = dqs_oe ? {LANES{~dqs_o}} : {LANES{1'bz}};
-  assign ddr4_dm_dbi_n = dq_oe ? dm_o[LANES-1:0] : {LANES{1'bz}};
+  // per byte lane: write leveling moves a lane's DQS and data (the PHY's calibration engine, crates/ddr4-dfi/src/train.rs)
+  generate for (genvar l = 0; l < LANES; l = l + 1) begin : g_lane
+    assign ddr4_dq[8 * l +: 8] = dq_oe[l] ? dq_o[8 * l +: 8] : 8'bz;
+    assign ddr4_dqs_t[l] = dqs_oe[l] ? dqs_o[l] : 1'bz;
+    assign ddr4_dqs_c[l] = dqs_oe[l] ? ~dqs_o[l] : 1'bz;
+    assign ddr4_dm_dbi_n[l] = dq_oe[l] ? dm_o[l] : 1'bz;
+  end endgenerate
 endmodule

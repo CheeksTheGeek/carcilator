@@ -2,7 +2,8 @@
 //! DFI types: the signal groups of one DFI clock cycle (docs/ref/dfi/README.md) and the timing parameters.
 //!
 //! One [`CtlCycle`] is everything the controller drives during one DFI clock, one [`PhyCycle`] everything the PHY drives.
-//! With frequency ratio `R` (`DfiCfg::nph`), phase `p` of DFI cycle `n` is memory clock `R*n + p`. Single rank.
+//! With frequency ratio `R` (`DfiCfg::nph`), phase `p` of DFI cycle `n` is memory clock `R*n + p`. One to four ranks: `dfi_cs_n`, `dfi_odt`, `dfi_wrdata_cs_n` and `dfi_rddata_cs_n`
+//! are per rank, held here as masks of the SELECTED ranks (bit r set = `cs_n[r]` low); CKE and RESET_n are shared by all ranks.
 
 /// Largest supported frequency ratio (1:4).
 pub const MAX_PH: usize = 4;
@@ -43,18 +44,20 @@ impl Data {
     }
 }
 
-/// The command pins of one phase (one rank): the DFI control interface.
+/// The command pins of one phase: the DFI control interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cmd {
     pub reset_n: bool,
     pub cke: bool,
-    pub cs_n: bool,
+    /// Selected ranks (bit r = `dfi_cs_n[r]` low); 0 = deselected.
+    pub cs: u8,
     pub act_n: bool,
     /// A17..A0 (bits 16/15/14 = RAS_n/CAS_n/WE_n when `act_n` is high).
     pub address: u32,
     pub bg: u8,
     pub ba: u8,
-    pub odt: bool,
+    /// ODT pin per rank (bit r = `dfi_odt[r]` high).
+    pub odt: u8,
     pub cid: u8,
     pub parity: bool,
 }
@@ -65,12 +68,12 @@ impl Cmd {
         Cmd {
             reset_n,
             cke,
-            cs_n: true,
+            cs: 0,
             act_n: true,
             address: 0x1c000,
             bg: 0,
             ba: 0,
-            odt: false,
+            odt: 0,
             cid: 0,
             parity: false,
         }
@@ -82,12 +85,13 @@ impl Cmd {
 pub struct PhaseCtl {
     pub cmd: Cmd,
     pub wrdata_en: bool,
-    pub wrdata_cs_n: bool,
+    /// Rank mask of the data enable (bit r = `dfi_wrdata_cs_n[r]` low).
+    pub wrdata_cs: u8,
     pub wrdata: Data,
     /// One bit per (beat, lane): index `beat * LANES + lane`, 1 = byte masked (DM_n low).
     pub wrdata_mask: u32,
     pub rddata_en: bool,
-    pub rddata_cs_n: bool,
+    pub rddata_cs: u8,
     pub dram_clk_disable: bool,
 }
 
@@ -96,11 +100,11 @@ impl PhaseCtl {
         PhaseCtl {
             cmd: Cmd::idle(reset_n, cke),
             wrdata_en: false,
-            wrdata_cs_n: true,
+            wrdata_cs: 0,
             wrdata: Data::default(),
             wrdata_mask: 0,
             rddata_en: false,
-            rddata_cs_n: true,
+            rddata_cs: 0,
             dram_clk_disable: false,
         }
     }
@@ -217,6 +221,8 @@ pub struct DfiTiming {
 pub struct DfiCfg {
     /// Phases per DFI clock: 1, 2 or 4 (frequency ratio 1:1, 1:2, 1:4).
     pub nph: usize,
+    /// Ranks (1, 2 or 4).
+    pub ranks: usize,
     /// Byte lanes in use (8, or 9 with ECC).
     pub lanes: usize,
     /// Burst length in beats (8).
@@ -226,22 +232,23 @@ pub struct DfiCfg {
 
 impl DfiCfg {
     /// The model's timing for ratio `r`, write latency `wl = CWL + AL` and read latency `rl = CL + AL` (memory clocks):
-    /// `tctrl_delay = R`, `tphy_wrlat = WL + tctrl_delay - wr_path` (= WL for R >= 2), `trddata_en = RL`, `tphy_rdlat = 2R` (see README).
+    /// `tctrl_delay = R`, `tphy_wrlat = WL + tctrl_delay - wr_path` (= WL - 1 for R >= 2: the PHY delays the write waveform of every lane by one clock, see phy.rs), `trddata_en = RL`, `tphy_rdlat = 3R` (see README).
     pub fn new(nph: usize, lanes: usize, wl: u32, rl: u32) -> DfiCfg {
         assert!(matches!(nph, 1 | 2 | 4), "DFI frequency ratio 1:{nph}");
         assert!(lanes == 8 || lanes == 9);
         let r = nph as u32;
         DfiCfg {
             nph,
+            ranks: 1,
             lanes,
             bl: 8,
             timing: DfiTiming {
                 tctrl_delay: r,
-                wr_path: r.max(2),
-                tphy_wrlat: wl + r - r.max(2),
+                wr_path: r.max(2) + 1,
+                tphy_wrlat: wl + r - (r.max(2) + 1),
                 tphy_wrdata: 0,
                 trddata_en: rl,
-                tphy_rdlat: 2 * r,
+                tphy_rdlat: 3 * r,
                 tinit_complete: 8,
                 tctrlupd_min: 4,
                 tctrlupd_max: 64,
@@ -250,6 +257,12 @@ impl DfiCfg {
                 tphy_lvl_resp: 4,
             },
         }
+    }
+    /// The same link with `ranks` ranks (1, 2 or 4).
+    pub fn with_ranks(mut self, ranks: usize) -> DfiCfg {
+        assert!(matches!(ranks, 1 | 2 | 4), "{ranks} ranks");
+        self.ranks = ranks;
+        self
     }
     /// Memory clocks one burst's data enable lasts (BL/2).
     pub fn burst_clocks(&self) -> u32 {
@@ -277,7 +290,7 @@ pub enum DramCmd {
 impl Cmd {
     /// Decode this phase's command pins.
     pub fn decode(&self) -> DramCmd {
-        if self.cs_n {
+        if self.cs == 0 {
             return DramCmd::Des;
         }
         if !self.act_n {
@@ -325,10 +338,20 @@ impl Cmd {
         }
     }
 
+    /// The same command on rank mask `cs` (bit r = rank r selected).
+    pub fn on(mut self, cs: u8) -> Cmd {
+        self.cs = cs;
+        self
+    }
+    /// Lowest selected rank (0 when deselected).
+    pub fn rank(&self) -> usize {
+        self.cs.trailing_zeros().min(7) as usize
+    }
+
     /// Build the pins of an ACT.
     pub fn act(bg: u8, ba: u8, row: u32) -> Cmd {
         Cmd {
-            cs_n: false,
+            cs: 1,
             act_n: false,
             address: row & 0x3ffff,
             bg,
@@ -338,7 +361,7 @@ impl Cmd {
     }
     fn cas(rcw: u32, bg: u8, ba: u8, a: u32) -> Cmd {
         Cmd {
-            cs_n: false,
+            cs: 1,
             act_n: true,
             address: (rcw << 14) | a,
             bg,
@@ -367,7 +390,7 @@ impl Cmd {
     }
     pub fn mrs(mr: u32, op: u32) -> Cmd {
         Cmd {
-            cs_n: false,
+            cs: 1,
             act_n: true,
             address: op & 0x3ffff & !(7 << 14),
             bg: ((mr >> 2) & 1) as u8,

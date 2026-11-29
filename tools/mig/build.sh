@@ -30,7 +30,16 @@ OUT=$(cd "$OUT" && pwd)
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/ddr4-carc/Cargo.toml.in" > "$HERE/crates/ddr4-carc/Cargo.toml"
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/ddr4-mig-carc/Cargo.toml.in" > "$HERE/crates/ddr4-mig-carc/Cargo.toml"
 python3 -I "$HERE/tools/mig/gen_shell.py" "$CFG" --name ddr4_0 -o "$OUT/ddr4_0.sv"
-python3 -I "$HERE/tools/ddr4/gen_shell.py" 8 4 DDR4-2666U --tck 750 --name ddr4_comp -o "$OUT/comp.sv"
+# the DRAM components of the configuration: x16 parts for mig_x64_x16part, DIMM configurations at 1071 ps (DDR4-1866M), else x8 4 Gb DDR4-2666U
+CW=8; CG=DDR4-2666U; CT=750
+case "$CFG" in
+  mig_x64_x16part) CW=16; DEFS+=(-DX16 -DBGW=1) ;;
+  mig_x64_se) DEFS+=(-DSECLK) ;;
+  mig_x64_dual|mig_x72_rdimm) CG=DDR4-1866M; CT=1071; DEFS+=(-DDFI_NR=2) ;;   # the DFI bundle's rank width must be known before ddr4_mig_cores.sv is read
+  mig_x72_quad) CG=DDR4-1866M; CT=1071; DEFS+=(-DDFI_NR=4) ;;
+esac
+CD=4; [ "$CFG" = mig_x72_quad ] && CD=16
+python3 -I "$HERE/tools/ddr4/gen_shell.py" $CW $CD $CG --tck $CT --name ddr4_comp -o "$OUT/comp.sv"
 export CARCILATOR_CODEGEN=native
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/dfi-$(basename "$OUT")}
 cd "$OUT"

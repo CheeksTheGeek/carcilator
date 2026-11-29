@@ -332,4 +332,10 @@ fn eye_api_smoke() {
     h.write(Cmd::Wr { bg: 0, ba: 0, col: 0, ap: false, bc4: Some(false) }, &[1, 2, 3, 4, 5, 6, 7, 8], &WriteOpts::default());
     h.des(30);
     h.assert_clean();
+    // DDR4-3200: tDQ2DQ is defined from DDR4-2666 on ("tbd" below), the configuration limits are consulted
+    let mut h = Harness::fast(Width::X8, Density::Gb8, "DDR4-3200AA");
+    h.init(&MrSetup::default());
+    let mut e = ddr4::EyeCfg::default();
+    e.rx_offset_ps[0] = 10;
+    h.dev.set_eye(e).unwrap();
 }

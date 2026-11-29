@@ -20,7 +20,7 @@
 // Gen 2x1 (CAP2 = 1 and a Gen 2 partner) switches the PHY to 10 GT/s (PIPE Rate, TxStartBlock / TxSyncHeader, one byte per PCLK of 825 ps) and uses the 128b/132b symbol layer: the
 // 23-bit scrambler, SYNC / TSEQ / TS1 / TS2 / SDS / SKP ordered sets on block boundaries with the DC-balance symbols, idle symbols 5Ah, DPHSTART with the length replica, DPPABORT
 // framing (END -> EDB), 4-bit header sequence numbers, Type 1 / Type 2 header buffer credits (LCRD1_x / LCRD2_x). The LTSSM, the link layer and the function are shared with Gen 1.
-// Not implemented: Loopback, Compliance, isochronous OUT, stream OUT, a SuperSpeed (non-SSP) partner in NEG mode, Gen 2 isochronous / streams.
+// Endpoint 4 OUT (isochronous OUT, never answered, report by vendor request C0h 52h) is implemented. Not implemented: Loopback, stream OUT, a SuperSpeed (non-SSP) partner in NEG mode, Gen 2 isochronous / streams.
 //
 // fault[3:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh):
 //   1 the first bulk IN data packet header carries a wrong CRC-16        U3-K1
@@ -41,6 +41,7 @@
 //  16 the second isochronous data packet has sequence number 2                         U3-I3
 //  17 the last isochronous data packet of a service interval has LPF 0                  U3-I4
 //  18 a stream data packet carries Stream ID 0                                          U3-S1   (stream program)
+//  50 the device answers an isochronous OUT data packet with an ACK TP                  U3-I7   (isochronous program)
 //  19 a stream data packet is sent in Idle instead of the ERDY proposing a stream        U3-S2   (stream program)
 //  20 one LCRD letter is skipped                                                          U3-L3
 //  22 the Gen 1 form of the Port Capability LMP (speed bit, four buffers) at Gen 2        U3-X1   (NEG, Gen 2)
@@ -191,6 +192,10 @@ module usb3_dev_pipe #(
   logic       in_inflight, out_nrdy, in_nrdy;
   // stream endpoint 2 (device IN Stream Protocol State Machine: 0 Disabled, 1 Idle, 2 Start Stream, 3 Move Data) and isochronous endpoint 3
   integer     sp_state, sp_cs, sp_n, iso_n, iso_cur;
+  // isochronous OUT endpoint 4 (Table 8-35): next expected sequence number, discard the rest of the interval, packets accepted, byte sum
+  logic [4:0] io_expect;
+  logic       io_skip;
+  logic [31:0] io_pk, io_sum;
   logic [2:0] sp_ready;
   logic [4:0] sp_seq;
   logic       sp_erdy_due, iso_more, iso_two;
@@ -313,7 +318,10 @@ module usb3_dev_pipe #(
   function automatic [7:0] desc_byte(input integer which, input integer i);
     begin
       desc_byte = 8'h00;
-      if (which == 1) begin
+      if (which == 3) begin
+        // vendor request C0h 52h: the isochronous OUT report, packets accepted and byte sum, little endian
+        desc_byte = (i < 4) ? io_pk[8 * (i & 3) +: 8] : io_sum[8 * (i & 3) +: 8];
+      end else if (which == 1) begin
         case (i)
           0: desc_byte = 18;  1: desc_byte = 1;  2: desc_byte = 8'h00; 3: desc_byte = 8'h03; 4: desc_byte = 8'hff; 5: desc_byte = 8'hff; 6: desc_byte = 8'hff;
           7: desc_byte = 9;   8: desc_byte = 8'h34; 9: desc_byte = 8'h12; 10: desc_byte = 8'h78; 11: desc_byte = 8'h56; 12: desc_byte = 8'h00; 13: desc_byte = 8'h01;
@@ -322,7 +330,7 @@ module usb3_dev_pipe #(
         endcase
       end else begin
         case (i)
-          0: desc_byte = 9; 1: desc_byte = 2; 2: desc_byte = 70; 4: desc_byte = 1; 5: desc_byte = 1; 7: desc_byte = 8'hc0; 8: desc_byte = 8'h32;
+          0: desc_byte = 9; 1: desc_byte = 2; 2: desc_byte = 83; 4: desc_byte = 1; 5: desc_byte = 1; 7: desc_byte = 8'hc0; 8: desc_byte = 8'h32;
           9: desc_byte = 9; 10: desc_byte = 4; 13: desc_byte = 2; 14: desc_byte = 8'hff;
           18: desc_byte = 7; 19: desc_byte = 5; 20: desc_byte = 8'h01; 21: desc_byte = 2; 23: desc_byte = 8'h04;
           25: desc_byte = 6; 26: desc_byte = 8'h30;
@@ -333,6 +341,9 @@ module usb3_dev_pipe #(
           51: desc_byte = 6; 52: desc_byte = 8'h30; 54: desc_byte = 2;
           57: desc_byte = 7; 58: desc_byte = 5; 59: desc_byte = 8'h83; 60: desc_byte = 1; 61: desc_byte = 64; 63: desc_byte = 1;
           64: desc_byte = 6; 65: desc_byte = 8'h30; 66: desc_byte = 1; 68: desc_byte = 104;
+          // endpoint 4 OUT: isochronous, 64 bytes, bMaxBurst 1, 104 bytes per interval
+          70: desc_byte = 7; 71: desc_byte = 5; 72: desc_byte = 8'h04; 73: desc_byte = 1; 74: desc_byte = 64; 76: desc_byte = 1;
+          77: desc_byte = 6; 78: desc_byte = 8'h30; 79: desc_byte = 1; 81: desc_byte = 104;
           default: desc_byte = 0;
         endcase
       end
@@ -893,6 +904,22 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // an isochronous OUT data packet (8.12.6.7, Table 8-35): never answered. An error (CRC, length) discards it; the expected sequence number accepts it; another number discards it
+  // and the rest of the service interval. The last packet (LPF) ends the interval. Fault 50: an ACK TP for it (U3-I7).
+  task automatic iso_out_dp(input [31:0] d1, input bad);
+    integer k, n;
+    begin
+      n = d1[31:16];
+      if (!bad && !io_skip && d1[4:0] == io_expect) begin
+        io_pk = io_pk + 32'd1;
+        for (k = 0; k < n; k = k + 1) io_sum = io_sum + {24'h0, rx_dpp[k]};
+        io_expect = d1[4:0] + 5'd1;
+      end else if (!bad && d1[4:0] != io_expect) io_skip = 1;
+      if (d1[6]) begin io_expect = 0; io_skip = 0; end
+      if (fault == 6'd50) queue_tp(4'd1, 4, 0, 1, d1[4:0] + 5'd1, 0);
+    end
+  endtask
+
   // handle the head of the receive queue (its payload, if any, is complete)
   task automatic proto_one();
     logic [31:0] d0, d1, d2;
@@ -956,8 +983,12 @@ module usb3_dev_pipe #(
             ctl_len = 0; ctl_which = 0;
             if (rx_dpp[0] == 8'h80 && req == 8'd6) begin
               if (wval[15:8] == 8'd1) begin ctl_which = 1; ctl_len = 18; end
-              else if (wval[15:8] == 8'd2) begin ctl_which = 2; ctl_len = 70; end
+              else if (wval[15:8] == 8'd2) begin ctl_which = 2; ctl_len = 83; end
               else ok = 0;
+              if (ctl_len > wlen) ctl_len = wlen;
+            end else if (rx_dpp[0] == 8'hc0 && req == 8'h52) begin
+              // vendor request C0h 52h (defined here): the isochronous OUT report
+              ctl_which = 3; ctl_len = 8;
               if (ctl_len > wlen) ctl_len = wlen;
             end else if (rx_dpp[0] == 8'h40 && req == 8'h51 && wval >= 16'd1 && wval <= 16'd3) begin
               // vendor request 51h (defined here): the Active streams 1..wValue of endpoint 2
@@ -965,7 +996,7 @@ module usb3_dev_pipe #(
             end else if (rx_dpp[0] == 8'h00 && req == 8'd5) begin
               addr_pending = 1; new_addr = wval[6:0];
             end else if (rx_dpp[0] == 8'h00 && req == 8'd9) begin
-              configured = (wval[7:0] != 0); sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0;
+              configured = (wval[7:0] != 0); sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
               out_expect = 0; in_next = 0; in_inflight = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; out_nrdy = 0; in_nrdy = 0;
             end else if (rx_dpp[0] == 8'h00 && (req == 8'h30 || req == 8'h31)) begin
             end else if (rx_dpp[0] == 8'h00 && req == 8'd3 && (wval == 16'd48 || wval == 16'd49)) begin
@@ -990,6 +1021,8 @@ module usb3_dev_pipe #(
           else queue_tp(4'd1, 0, 0, 1, d1[4:0] + 5'd1, 0);
         end else if (ep == 1 && !dir && configured) begin
           bulk_out(d1, bad);
+        end else if (ep == 4 && !dir && configured) begin
+          iso_out_dp(d1, bad);
         end
       end
       q_rd = (q_rd + 1) & 7;
@@ -1118,7 +1151,7 @@ module usb3_dev_pipe #(
         lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0;
       end
       configured = 0; ctl_stage = 0; out_expect = 0; in_next = 0; in_inflight = 0; out_nrdy = 0;
-      func_wake_en = 0; wake_notif_pend = 0; u1_en = 0; u2_en = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0;
+      func_wake_en = 0; wake_notif_pend = 0; u1_en = 0; u2_en = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
     end
   endtask
 
@@ -1805,7 +1838,7 @@ module usb3_dev_pipe #(
     dev_addr = 0; new_addr = 0; addr_pending = 0; configured = 0; ctl_stage = 0; ctl_which = 0; ctl_len = 0;
     out_expect = 0; in_next = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; in_inflight = 0; out_nrdy = 0; in_nrdy = 0;
     in_inflight_seq = 0; in_inflight_len = 0; in_inflight_off = 0;
-    sp_state = 0; sp_cs = 0; sp_n = 0; iso_n = 0; iso_cur = 0; sp_ready = 0; sp_seq = 0; sp_erdy_due = 0; iso_more = 0; iso_two = 0;
+    io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0; sp_state = 0; sp_cs = 0; sp_n = 0; iso_n = 0; iso_cur = 0; sp_ready = 0; sp_seq = 0; sp_erdy_due = 0; iso_more = 0; iso_two = 0;
     fault1_done = 0; fault2_done = 0; fault3_done = 0; fault4_done = 0; fault5_done = 0; ever_u0 = 0;
     tx_linkfn = 0; tx_ts_bad = 0; tx_dpp_len = 0; tx_dpp_crc = 0; lcq_n = 0; ux_kind = 0; n_ts2 = 0;
     ev_hp = 0; ev_lc = 0; ev_dpp = 0; rx_dpp_end_ok = 0; ts_seen_any = 0; ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0;

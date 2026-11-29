@@ -1,0 +1,138 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The TileLink <-> AXI bridges against the TileLink link checker, the `amba` AXI checker, the `amba` Manager / Subordinate models and
+//! the TileLink Master / Slave models.
+
+use amba::check::Checker as AxiChecker;
+use amba::mgr::{Manager, MgrCfg};
+use amba::sub::{SubCfg, Subordinate};
+use amba::types::{Cfg as AxiCfg, Xf};
+use tilelink::bridge::{AxiToTl, TlToAxi};
+use tilelink::check::Checker;
+use tilelink::master::{Master, MasterCfg};
+use tilelink::slave::{Slave, SlaveCfg};
+use tilelink::*;
+
+fn tl_master_cfg(cfg: &TlCfg, seed: u64, n: u32) -> MasterCfg {
+    let mut m = MasterCfg::new(cfg.clone());
+    m.seed = seed;
+    m.n_ops = n;
+    m.arith_pct = 0;
+    m.logic_pct = 0;
+    m.addr_hi = 0x1000;
+    m
+}
+
+/// TileLink master -> TlToAxi -> AXI subordinate model.
+fn tl_to_axi(level: Level, w: usize, lite: bool, seed: u64) {
+    let cfg = TlCfg::new(level, w);
+    let mut ac = if lite { AxiCfg::lite(w) } else { AxiCfg::axi4(w) };
+    if !lite {
+        ac.id_bits = 4;
+    }
+    let mut mst = Master::new(tl_master_cfg(&cfg, seed, 400));
+    let mut br = TlToAxi::new(cfg.clone(), lite);
+    let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
+    let mut lc = cfg.clone();
+    lc.timeout = 5000;
+    let mut tck = Checker::new(lc);
+    let mut ack = AxiChecker::new(ac);
+    for cyc in 0..3_000_000u64 {
+        let rst = cyc < 100;
+        let (m, s, a, b) = (mst.out.clone(), br.out.clone(), br.axi.clone(), sub.sig.clone());
+        tck.sample(rst, &Link::of(&m, &s), &TlXf::default());
+        ack.sample(!rst, &a, &b, &Xf::default());
+        mst.clock(rst, &s);
+        br.clock(rst, &m, &b);
+        sub.clock(!rst, &a);
+        if !rst && mst.done() && br.idle() && sub.idle() {
+            break;
+        }
+    }
+    tck.finish();
+    ack.finish();
+    let what = format!("{level:?} {w}B lite={lite}");
+    assert!(mst.done(), "{what}: not finished");
+    assert!(tck.violations.is_empty(), "{what}: {:?}", tck.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
+    assert!(ack.violations.is_empty(), "{what}: {:?}", ack.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
+    assert!(mst.errors.is_empty(), "{what}: {:?}", mst.errors.iter().take(4).collect::<Vec<_>>());
+    assert!(br.transfers > 300, "{what}: {}", br.transfers);
+    for a in 0..0x1000u64 {
+        assert_eq!(sub.mem.read_byte(a), mst.shadow().read_byte(a), "{what}: byte {a:#x}");
+    }
+}
+
+#[test]
+fn tl_ul_to_axi4_lite() {
+    tl_to_axi(Level::Ul, 4, true, 1);
+    tl_to_axi(Level::Ul, 8, true, 2);
+}
+
+#[test]
+fn tl_uh_to_axi4_with_bursts() {
+    tl_to_axi(Level::Uh, 4, false, 3);
+    tl_to_axi(Level::Uh, 8, false, 4);
+    tl_to_axi(Level::Uh, 16, false, 5);
+}
+
+/// AXI manager model -> AxiToTl -> TileLink slave model.
+fn axi_to_tl(level: Level, w: usize, lite: bool, seed: u64) {
+    let cfg = TlCfg::new(level, w);
+    let mut ac = if lite { AxiCfg::lite(w) } else { AxiCfg::axi4(w) };
+    if !lite {
+        ac.id_bits = 4;
+    }
+    let mut mc = MgrCfg::new(ac.clone());
+    mc.seed = seed;
+    mc.n_txns = 300;
+    mc.fixed = false;
+    mc.wrap = false;
+    mc.narrow = false;
+    mc.unaligned = false;
+    mc.excl_pct = 0;
+    mc.expect_excl = false;
+    mc.max_len = 16;
+    mc.addr_hi = 0x4000;
+    mc.max_out_r = 2;
+    mc.max_out_w = 2;
+    let mut mgr = Manager::new(mc);
+    let mut br = AxiToTl::new(cfg.clone(), lite);
+    let mut sl = Slave::new(SlaveCfg::new(cfg.clone()));
+    let mut lc = cfg.clone();
+    lc.timeout = 5000;
+    let mut tck = Checker::new(lc);
+    let mut ack = AxiChecker::new(ac);
+    for cyc in 0..3_000_000u64 {
+        let rst = cyc < 100;
+        let (a, b) = (mgr.sig.clone(), br.axi.clone());
+        let (m, s) = (br.master.out.clone(), sl.out.clone());
+        ack.sample(!rst, &a, &b, &Xf::default());
+        tck.sample(rst, &Link::of(&m, &s), &TlXf::default());
+        mgr.clock(!rst, &b);
+        br.clock(rst, &a, &s);
+        sl.clock(rst, &m);
+        if !rst && mgr.done() && br.idle() && sl.idle() {
+            break;
+        }
+    }
+    tck.finish();
+    ack.finish();
+    let what = format!("{level:?} {w}B lite={lite}");
+    assert!(mgr.done(), "{what}: AXI manager not finished");
+    assert!(tck.violations.is_empty(), "{what}: {:?}", tck.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
+    assert!(ack.violations.is_empty(), "{what}: {:?}", ack.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
+    assert!(mgr.errors.is_empty(), "{what}: {:?}", mgr.errors.iter().take(4).collect::<Vec<_>>());
+    assert!(br.writes > 20 && br.reads > 20, "{what}");
+}
+
+#[test]
+fn axi4_lite_to_tl_ul() {
+    axi_to_tl(Level::Ul, 4, true, 11);
+    axi_to_tl(Level::Ul, 8, true, 12);
+}
+
+#[test]
+fn axi4_to_tl_uh_bursts_split_into_aligned_operations() {
+    axi_to_tl(Level::Uh, 4, false, 13);
+    axi_to_tl(Level::Uh, 8, false, 14);
+    axi_to_tl(Level::Uh, 16, false, 15);
+}

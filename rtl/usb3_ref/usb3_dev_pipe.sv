@@ -11,7 +11,10 @@
 // Device-initiated power management (build-time parameters, all off by default): DEV_PM_IDLE (one LGO_U1 / LGO_U2 request after this many idle cycles once the host
 // enabled function remote wake), ECHO_DELAY (loopback echo available this many cycles after its OUT packet), DEV_WAKE (leave U1 / U2 by LFPS when the echo is ready, the
 // ERDY then follows in U0), U3_WAKE (remote wakeup from U3 after this many cycles: LFPS wakeup, then a FUNCTION_WAKE device notification).
-// Not implemented: Hot Reset, Warm Reset, Loopback, Compliance, streams, isochronous, DPP abort.
+// Inband reset: a TS2 with the Reset bit in Polling / Recovery.Configuration makes the upstream port go through Hot Reset.Active (TS2 with Reset, at least 16, then de-asserted) and
+// Hot Reset.Exit (idle symbols) to U0 with the function reset (address 0, unconfigured, endpoint state cleared); WARM_DET (cycles, 0 = off) detects a Warm Reset (LFPS this long),
+// answers it with LFPS until the downstream LFPS ends, resets the port configuration and starts again at Rx.Detect.
+// Not implemented: Loopback, Compliance, streams, isochronous, DPP abort.
 //
 // fault[3:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh):
 //   1 the first bulk IN data packet header carries a wrong CRC-16        U3-K1
@@ -24,6 +27,9 @@
 //   8 the U3 wakeup LFPS lasts 40 us instead of 81 us                                  U3-P4   (needs U3_WAKE)
 //   9 a FUNCTION_WAKE notification although function remote wake is not enabled        U3-X8   (needs U3_WAKE)
 //  10 LGO_U1 requested while a header packet is not yet acknowledged                   U3-P2   (needs DEV_PM_IDLE)
+//  11 a Hot Reset leaves the device address and a pending ERDY untouched               U3-X9
+//  12 the Hot Reset TS2 ordered sets carry the Reset bit only four times               U3-T4
+//  13 a Warm Reset is detected 8 times too late (never within the reset)               U3-P11  (needs WARM_DET)
 `timescale 1ps/1ps
 
 module usb3_dev_pipe #(
@@ -34,7 +40,8 @@ module usb3_dev_pipe #(
   parameter integer DEV_PM_UX = 1,         // 1: LGO_U1, 2: LGO_U2
   parameter integer ECHO_DELAY = 0,        // cycles from a stored OUT packet to its echo being available on IN
   parameter integer DEV_WAKE = 0,          // leave U1 / U2 by LFPS when the echo is ready
-  parameter integer U3_WAKE = 0            // remote wakeup from U3 after this many cycles (0 = off)
+  parameter integer U3_WAKE = 0,           // remote wakeup from U3 after this many cycles (0 = off)
+  parameter integer WARM_DET = 0           // Warm Reset detection time in cycles (0 = no detection)
 ) (
   input  logic        pclk,
   // PIPE: MAC to PHY
@@ -58,7 +65,8 @@ module usb3_dev_pipe #(
   // ---- constants ----
   localparam [7:0] K_COM = 8'hBC, K_SKP = 8'h3C, K_SDP = 8'h5C, K_EDB = 8'h7C, K_SHP = 8'hFB, K_END = 8'hFD, K_SLC = 8'hFE, K_EPF = 8'hF7;
   localparam integer S_RST = 0, S_RXD_Q = 1, S_RXD_A = 2, S_POLL_LFPS = 4, S_POLL_EQ = 5, S_POLL_ACT = 6, S_POLL_CFG = 7, S_POLL_IDLE = 8, S_U0 = 9,
-                     S_UX = 10, S_REC_ACT = 11, S_REC_CFG = 12, S_REC_IDLE = 13, S_INACT = 14, S_UX_ENTER = 15, S_UX_EXIT = 17;
+                     S_UX = 10, S_REC_ACT = 11, S_REC_CFG = 12, S_REC_IDLE = 13, S_INACT = 14, S_UX_ENTER = 15, S_UX_EXIT = 17,
+                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20;
   localparam integer U_NONE = 0, U_IDLE = 1, U_TS1 = 2, U_TS2 = 3, U_TSEQ = 4, U_SKP = 5, U_LC = 6, U_HP = 7, U_DPP = 8;
   localparam [10:0] LC_GO1 = 11'h201, LC_LPMA = 11'h380;
   localparam [10:0] LC_GOOD0 = 11'h000, LC_LCRD0 = 11'h080, LC_LRTY = 11'h100, LC_LBAD = 11'h180, LC_LAU = 11'h280, LC_LXU = 11'h300, LC_LUP = 11'h400;
@@ -108,6 +116,8 @@ module usb3_dev_pipe #(
   integer traffic_t, lb_ready_t, pend_go_ux;
   logic   pend_go, func_wake_en, wake_init, exit_peer_seen, wake_notif_pend, dev_pm_done, dev_pm_armed;
   logic   fault6_done, fault7_done, fault8_done, fault9_done, fault10_done;
+  integer hot_sent, hot_clean_seen, hot_clean_sent;
+  logic   warm_armed;
   logic [10:0] lc_info;
   logic [15:0] lcw_w;
   // rx header queue
@@ -672,6 +682,18 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // the function returns to the default state (Hot Reset, Warm Reset); fault 11 forgets the address and a pending ERDY
+  task automatic reset_function();
+    begin
+      if (fault != 4'd11) begin
+        dev_addr = 0; new_addr = 0; addr_pending = 0; in_nrdy = 0;
+        lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0;
+      end
+      configured = 0; ctl_stage = 0; out_expect = 0; in_next = 0; in_inflight = 0; out_nrdy = 0;
+      func_wake_en = 0; wake_notif_pend = 0;
+    end
+  endtask
+
   // answer an LGO_U1 / LGO_U2 / LGO_U3 of the host: LAU when every packet is acknowledged and nothing is pending, else LXU (7.2.4.2.2, 7.2.4.2.4)
   task automatic answer_go(input [1:0] ux);
     begin
@@ -773,6 +795,10 @@ module usb3_dev_pipe #(
         if (ts_seen_any && ts_last_lf == tsr[5][7:0] && (act_state || ts_last_two == is_ts2)) ts_consec = ts_consec + 1;
         else begin ts_consec = 1; first_seen = 1; after_first = 0; end
         if ((st == S_POLL_CFG || st == S_REC_CFG) && !is_ts2) begin ts_consec = 0; first_seen = 0; end
+        if (st == S_HOT_ACT && is_ts2) begin
+          if (tsr[5][0] == 1'b0) hot_clean_seen = hot_clean_seen + 1;
+          else hot_clean_seen = 0;
+        end
         ts_seen_any = 1; ts_last_lf = tsr[5][7:0]; ts_last_two = is_ts2;
         idle_consec = 0;
         if (st == S_U0) want_rec = 1;
@@ -781,7 +807,7 @@ module usb3_dev_pipe #(
         0: begin
           if (k) begin
             if (d == K_SHP || d == K_SLC || d == K_SDP) begin rp_st = 1; rp_cnt = 1; rp_kind = d; end
-          end else if (dv == 8'h00 && (st == S_POLL_IDLE || st == S_REC_IDLE)) begin
+          end else if (dv == 8'h00 && (st == S_POLL_IDLE || st == S_REC_IDLE || st == S_HOT_EXIT)) begin
             idle_consec = idle_consec + 1;
             if (idle_consec == 1) begin first_seen = 1; after_first = 0; end
           end
@@ -925,6 +951,7 @@ module usb3_dev_pipe #(
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;
     traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; dev_pm_armed = 0;
     fault6_done = 0; fault7_done = 0; fault8_done = 0; fault9_done = 0; fault10_done = 0;
+    hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0; warm_armed = 1;
   end
 
   // ---- main sequential logic ----
@@ -948,6 +975,16 @@ module usb3_dev_pipe #(
     if (rx_valid) rx_symbol(rx_data_k, rx_data);
     else rp_st = 0;
     if (ev_dpp) on_dpp_event();
+    if (!lfps_now) warm_armed = 1;
+    else if (WARM_DET != 0 && warm_armed && lf_rx_len >= ((fault == 4'd13) ? WARM_DET * 8 : WARM_DET)
+             && (st == S_POLL_LFPS || st == S_POLL_EQ || st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE || st == S_U0
+                 || st == S_REC_ACT || st == S_REC_CFG || st == S_REC_IDLE || st == S_HOT_ACT || st == S_HOT_EXIT)) begin
+      // Warm Reset detected: reset the function and the port configuration, answer with LFPS (P0), then Rx.Detect
+      warm_armed = 0;
+      reset_function();
+      ever_u0 = 0; dev_pm_done = 0; dev_pm_armed = 0; pm_state = 0; want_rec = 0;
+      st = S_WARM; t_st = cyc; u_len = 0; u_idx = 0; pd_wait = 0;
+    end
     tx_data <= 8'h00;
     tx_data_k <= 1'b0;
     case (st)
@@ -1028,15 +1065,55 @@ module usb3_dev_pipe #(
           emit(U_TS2);
         end
       end
-      S_POLL_IDLE, S_REC_IDLE: begin
+      S_POLL_IDLE, S_REC_IDLE, S_HOT_EXIT: begin
         o_txei = 0;
         if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16) begin
-          enter_u0(st == S_REC_IDLE);
-          emit_u0();
+          if (st == S_HOT_EXIT) begin
+            reset_function();
+            enter_u0(0);
+            emit_u0();
+          end else if (ts_last_lf[0] && ever_u0) begin
+            // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
+            hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
+            go_state(S_HOT_ACT);
+            tx_linkfn = 8'h01;
+            emit(U_TS2);
+            hot_sent = 1;
+          end else begin
+            enter_u0(st == S_REC_IDLE);
+            emit_u0();
+          end
         end else if (u_idx >= u_len && skp_y >= 354) begin skp_y = skp_y - 354; emit(U_SKP); end
         else begin
           if (u_idx >= u_len && first_seen) after_first = after_first + 1;
           emit(U_IDLE);
+        end
+      end
+      S_HOT_ACT: begin
+        o_txei = 0; o_txdet = 0;
+        if (u_idx >= u_len && hot_sent >= 16 && hot_clean_seen >= 2 && hot_clean_sent >= 4) begin
+          go_state(S_HOT_EXIT);
+          emit(U_IDLE);
+        end else if (u_idx >= u_len && skp_y >= 354) begin skp_y = skp_y - 354; emit(U_SKP); end
+        else begin
+          if (u_idx >= u_len) begin
+            // TS2 ordered sets with the Reset bit while the reset is performed, then without (fault 12: only four with)
+            tx_linkfn = (hot_sent < ((fault == 4'd12) ? 4 : 18)) ? 8'h01 : 8'h00;
+            hot_sent = hot_sent + 1;
+            if (hot_clean_seen > 0 && tx_linkfn == 8'h00) hot_clean_sent = hot_clean_sent + 1;
+          end
+          emit(U_TS2);
+        end
+      end
+      S_WARM: begin
+        // Warm Reset: keep asserting LFPS until the downstream LFPS ends, then Rx.Detect (6.9.3)
+        o_txei = 1; o_txdet = !pd_wait;
+        if (!pd_wait && !lfps_now && cyc - t_st > 8) begin
+          o_txdet = 0; o_pd = 4'd2; pd_wait = 1;
+        end
+        if (pd_wait && phy_status) begin
+          pd_wait = 0;
+          st = S_RXD_Q; t_st = cyc;
         end
       end
       S_REC_ACT: begin

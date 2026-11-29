@@ -121,7 +121,12 @@ impl Foreign for Usb3PipeHost {
     fn new(init: &Init<'_>) -> Self {
         let tseq = init.param_int("TSEQ_SETS").unwrap_or(65536) as u32;
         let quiet_cycles = init.param_int("QUIET").unwrap_or(6_000_000) as u64;
-        let timing = Timing { rxdetect_quiet: quiet_cycles, tseq_sets: tseq, ..Timing::default() };
+        let warm = init.param_int("WARM").unwrap_or(0) as u64;
+        let mut timing = Timing { rxdetect_quiet: quiet_cycles, tseq_sets: tseq, ..Timing::default() };
+        if warm != 0 {
+            // scaled Warm Reset (defined here, README): tReset = WARM cycles instead of 100 ms; the checker limits scale with it
+            timing.t_reset = warm;
+        }
         let mut host = Host::new(timing);
         let seed = init.plusarg("USB3_SEED=").and_then(|v| v.parse().ok()).unwrap_or(init.param_int("SEED").unwrap_or(1) as u64);
         let mut sizes = vec![1usize, 64, 1023, 1024, 1025, 3000, 0];
@@ -144,7 +149,16 @@ impl Foreign for Usb3PipeHost {
             }
         }
         let pm = init.param_int("PM").unwrap_or(0);
-        if pm != 0 {
+        if pm == 3 {
+            // inband reset scenario: a Hot Reset in the middle of a flow-controlled IN, the device enumerated again, a Warm Reset, enumerated again
+            let data: Vec<u8> = (0..300u32).map(|i| (i * 3) as u8).collect();
+            host.jobs.push_back(Job::BulkOut(data.clone()));
+            host.jobs.push_back(Job::BulkInHotReset { expect: data });
+            host.enumerate_and_loopback(&[64], init.param_int("ADDR").unwrap_or(5) as u8 + 4, seed ^ 5);
+            host.jobs.push_back(Job::WarmReset);
+            host.enumerate_and_loopback(&[64], init.param_int("ADDR").unwrap_or(5) as u8 + 8, seed ^ 9);
+            host.job_timeout = 500_000_000;
+        } else if pm != 0 {
             // device-initiated power management scenario (the RTL needs DEV_PM_IDLE / ECHO_DELAY / DEV_WAKE / U3_WAKE): enable function remote wake, let the device request U1,
             // leave U1 / U2 by the device's ERDY, suspend to U3 and let the device wake the link and send FUNCTION_WAKE. PM 2 (or +USB3_NOWAKE_ENABLE) does not enable remote wake.
             let nowake = pm == 2 || init.test_plusarg("USB3_NOWAKE_ENABLE");
@@ -193,7 +207,16 @@ impl Foreign for Usb3PipeHost {
             host,
             phy: Phy::new(PhyTiming::default()),
             pchk: PipeChecker::default(),
-            lchk: Checker::new(CheckCfg { tseq_sets: tseq, ..Default::default() }),
+            lchk: Checker::new({
+                let mut c = CheckCfg { tseq_sets: tseq, ..Default::default() };
+                if warm != 0 {
+                    // scaled Warm Reset limits (defined here): tReset 0.8..1.2 x WARM, the upstream declares the detection within 0.1..0.5 x WARM, bursts of at least WARM / 12 are read as Warm Reset
+                    c.warm_class = warm / 12;
+                    c.treset = (warm * 8 / 10, warm * 12 / 10);
+                    c.treset_delay = (warm / 10, warm / 2);
+                }
+                c
+            }),
             enc: Encoder::default(),
             dec: LineDec { rd: Rd::Minus, free: true },
             line_to_phy: LineItem::Idle,
@@ -303,9 +326,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

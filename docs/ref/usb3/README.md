@@ -258,6 +258,15 @@ devices, 9.2.5.4). Device-initiated U1 / U2 entry (the device sends LGO_Ux; conc
 U3 suspend with remote wakeup (device LFPS wakeup >= 80 us, FUNCTION_WAKE notification after U0) run in the Rust models (`Device::auto_ux`, `echo_delay`, `remote_wake`; host jobs `WaitLink`,
 `WaitU0`, `WaitNotification`, `BulkInUx`; `tests/pm.rs`, Gen 1x1 and Gen 2x1) and in the RTL / Carcilator `dpm` configuration (`crates/usb3-pipe-carc/README.md`).
 
+### 7.3 Inband reset additions (`U3-T4`, `U3-X9`, `U3-P10`, `U3-P11`)
+`T4` each port sends at least 16 TS2 with the Reset bit before de-asserting it (7.5.12.3.1), `X9` after a Hot Reset a device sends packets only to address 0 or to the address of a later SET_ADDRESS,
+`P10` a Warm Reset is an LFPS burst of 80..120 ms from the downstream port (bursts above 10 ms are read as Warm Reset), `P11` the upstream port declares the detection 18..50 ms after the start by
+asserting LFPS itself and keeps asserting it until the downstream LFPS ends (6.9.3: "shall continue to assert the Warm Reset until it no longer receives any LFPS"; the 2 us slack is defined here).
+Models: `Job::HotReset`, `Job::BulkInHotReset`, `Job::WarmReset` (host), the device returns to the default state on either reset and redoes the Port Capability exchange after a Warm Reset
+(`tests/reset.rs`, Gen 1x1 and Gen 2x1; Warm Reset with scaled `Timing::t_reset` / `warm_detect` and checker `warm_class` / `treset` / `treset_delay`, all defined here). The Hot Reset downstream port
+sends at least 16 Reset TS2 even if the partner de-asserts early (7.5.12.3.2 condition 1). Warm Reset out of a low power state (Figure 6-34) is not covered: the checker cannot yet tell the exit
+handshake response from the Warm Reset echo while the link is in U3 (gap).
+
 ## 8. "Defined here" choices
 1. One symbol per tick (PCLK 500 MHz class, 8-bit PIPE, `Rate` 0): not a data-width generic like `pcie-pipe`; the symbol time is 2000 ps.
 2. The line carries the LFPS **burst envelope** (on/off per tick); `tPeriod`, amplitude, duty cycle and common mode are not modelled. A receiver detect is an instantaneous

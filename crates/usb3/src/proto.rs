@@ -82,6 +82,9 @@ pub struct Device {
     /// Remote wakeup: this many ticks after the link entered U3 the device wakes it (LFPS) and sends a FUNCTION_WAKE notification (needs function remote wake enabled).
     pub remote_wake: Option<u64>,
     wake_sent: bool,
+    hot_seen: u32,
+    warm_seen: u32,
+    cap_due: bool,
 }
 
 impl Device {
@@ -108,6 +111,9 @@ impl Device {
             auto_ux: None,
             remote_wake: None,
             wake_sent: false,
+            hot_seen: 0,
+            warm_seen: 0,
+            cap_due: false,
         }
     }
 
@@ -115,7 +121,8 @@ impl Device {
         let out = self.mac.tick(rx, far);
         if self.mac.stats.u0_entries != self.u0_seen {
             self.u0_seen = self.mac.stats.u0_entries;
-            if self.u0_seen == 1 {
+            if self.u0_seen == 1 || self.cap_due {
+                self.cap_due = false;
                 self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(2, 0, self.mac.cfg.gen2)), None);
             }
         }
@@ -124,6 +131,29 @@ impl Device {
         }
         if self.in_nrdy || self.out_nrdy {
             self.try_erdy();
+        }
+        if self.mac.stats.hot_resets != self.hot_seen || self.mac.stats.warm_resets != self.warm_seen {
+            // a Hot Reset resets the device: default state, address 0, unconfigured, endpoint state cleared, remote wake disabled (7.4.2; port configuration is kept);
+            // a Warm Reset also resets the port configuration (the Port Capability / Configuration exchange happens again)
+            self.hot_seen = self.mac.stats.hot_resets;
+            if self.mac.stats.warm_resets != self.warm_seen {
+                self.warm_seen = self.mac.stats.warm_resets;
+                self.cap_due = true;
+            }
+            self.addr = 0;
+            self.stats.address = 0;
+            self.stats.configured = false;
+            self.stats.func_wake_enabled = false;
+            self.stage = Stage::Idle;
+            self.pending_addr = None;
+            self.cfg = 0;
+            self.fifo.clear();
+            self.out_expect = 0;
+            self.in_next = 0;
+            self.inflight = None;
+            self.out_nrdy = false;
+            self.in_nrdy = false;
+            self.wake_sent = false;
         }
         if let Some((idle, ux)) = self.auto_ux {
             if self.mac.in_u0() && self.mac.idle_for() > idle && self.mac.quiescent() {
@@ -398,6 +428,12 @@ pub enum Job {
     WaitU0,
     /// Wait for a device notification of this type.
     WaitNotification(u8),
+    /// Direct a Hot Reset and wait until the link is back in U0; the host forgets the device address and the endpoint sequence numbers.
+    HotReset,
+    /// Direct a Warm Reset (LFPS for tReset, then the whole link bring-up again, the port configuration exchange included) and wait until the link is in U0.
+    WarmReset,
+    /// Bulk IN as `BulkIn`, but when the device answers NRDY the host abandons the transfer and issues a Hot Reset (as `Job::HotReset`).
+    BulkInHotReset { expect: Vec<u8> },
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host puts the link into this low power state and waits for the device's ERDY (which wakes the link).
     BulkInUx { expect: Vec<u8>, ux: Ux },
 }
@@ -417,15 +453,19 @@ pub struct HostStats {
     pub got_descriptor: Vec<u8>,
     /// Device notifications received: (type, payload).
     pub notifications: Vec<(u8, u16)>,
+    pub hot_resets: u32,
+    pub warm_resets: u32,
 }
 
 #[derive(Clone, Debug)]
 enum Cur {
     Ctl { setup: [u8; 8], out: Vec<u8>, st: CtlSt, rx: Vec<u8>, seq: u8 },
     Out { data: Vec<u8>, off: usize, seq: u8, inflight: bool, waiting_erdy: bool },
-    In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool, ux_nrdy: Option<Ux> },
+    In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool, ux_nrdy: Option<Ux>, reset_nrdy: bool },
     Ux(Ux),
     Delay(u64),
+    HotReset(u32),
+    WarmReset(u32),
     WaitLink(L),
     WaitU0,
     WaitNotification(u8),
@@ -449,6 +489,8 @@ pub struct Host {
     itp_next: u64,
     bus_interval: u32,
     peer_cap: bool,
+    warm_seen: u32,
+    cap_due: bool,
     bulk_out_seq: u8,
     bulk_in_seq: u8,
     pub send_itps: bool,
@@ -470,6 +512,8 @@ impl Host {
             itp_next: 0,
             bus_interval: 0,
             peer_cap: false,
+            warm_seen: 0,
+            cap_due: false,
             bulk_out_seq: 0,
             bulk_in_seq: 0,
             send_itps: true,
@@ -510,9 +554,15 @@ impl Host {
     pub fn tick(&mut self, rx: Item, far: bool) -> Item {
         let out = self.mac.tick(rx, far);
         let now = self.mac.now;
+        if self.mac.stats.warm_resets != self.warm_seen {
+            self.warm_seen = self.mac.stats.warm_resets;
+            self.peer_cap = false;
+            self.cap_due = true;
+        }
         if self.mac.stats.u0_entries != self.u0_seen {
             self.u0_seen = self.mac.stats.u0_entries;
-            if self.u0_seen == 1 {
+            if self.u0_seen == 1 || self.cap_due {
+                self.cap_due = false;
                 self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(1, 0, self.mac.cfg.gen2)), None);
                 self.itp_next = now + self.mac.cfg.ns(10_000);
             }
@@ -630,13 +680,18 @@ impl Host {
                 }
                 _ => {}
             },
-            Some(Cur::In { waiting_erdy, requested, ux_nrdy, .. }) => match t.sub {
+            Some(Cur::In { waiting_erdy, requested, ux_nrdy, reset_nrdy, .. }) => match t.sub {
                 SUB_NRDY if t.ep == 1 && t.dir_in => {
                     self.stats.nrdy += 1;
                     *waiting_erdy = true;
                     *requested = false;
                     if let Some(u) = ux_nrdy.take() {
                         self.mac.request_ux(u);
+                    }
+                    if *reset_nrdy {
+                        // abandon the transfer and reset the device
+                        self.cur = Some(Cur::HotReset(self.mac.stats.hot_resets));
+                        self.mac.request_recovery(true);
                     }
                 }
                 SUB_ERDY if t.ep == 1 && t.dir_in => {
@@ -735,10 +790,21 @@ impl Host {
                     self.cur = Some(Cur::Out { data, off: 0, seq: self.bulk_out_seq, inflight: false, waiting_erdy: false });
                 }
                 Job::BulkIn { expect } => {
-                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: None });
+                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: None, reset_nrdy: false });
+                }
+                Job::BulkInHotReset { expect } => {
+                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: None, reset_nrdy: true });
+                }
+                Job::WarmReset => {
+                    self.cur = Some(Cur::WarmReset(self.mac.stats.warm_resets));
+                    self.mac.warm_reset();
+                }
+                Job::HotReset => {
+                    self.cur = Some(Cur::HotReset(self.mac.stats.hot_resets));
+                    self.mac.request_recovery(true);
                 }
                 Job::BulkInUx { expect, ux } => {
-                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: Some(ux) });
+                    self.cur = Some(Cur::In { expect, got: Vec::new(), seq: self.bulk_in_seq, requested: false, waiting_erdy: false, done: false, ux_nrdy: Some(ux), reset_nrdy: false });
                 }
                 Job::WaitLink(l) => self.cur = Some(Cur::WaitLink(l)),
                 Job::WaitU0 => self.cur = Some(Cur::WaitU0),
@@ -798,6 +864,24 @@ impl Host {
             }
             Cur::Delay(t) => {
                 if now >= *t {
+                    self.cur = None;
+                }
+            }
+            Cur::HotReset(n) => {
+                if self.mac.stats.hot_resets > *n && self.mac.in_u0() && self.mac.quiescent() {
+                    self.stats.hot_resets += 1;
+                    self.addr = 0;
+                    self.bulk_out_seq = 0;
+                    self.bulk_in_seq = 0;
+                    self.cur = None;
+                }
+            }
+            Cur::WarmReset(n) => {
+                if self.mac.stats.warm_resets > *n && self.mac.in_u0() && self.mac.quiescent() && self.peer_cap {
+                    self.stats.warm_resets += 1;
+                    self.addr = 0;
+                    self.bulk_out_seq = 0;
+                    self.bulk_in_seq = 0;
                     self.cur = None;
                 }
             }

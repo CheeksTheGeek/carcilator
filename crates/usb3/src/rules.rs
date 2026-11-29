@@ -19,6 +19,7 @@ rule_enum! {
         // ---- T: training ----------------------------------------------------------------------------------------------
         TsFormat => ("U3-T1", "USB3 Tables 6-4, 6-5, 6-6", "a Gen 1 TS1 / TS2 ordered set is COM x4, D0.0, a link function symbol (bits 1, 6, 7 zero; bits 0 and 2 not both set) and ten D10.2 (TS1) or D5.2 (TS2) symbols"),
         TseqFormat => ("U3-T2", "USB3 Table 6-3", "a TSEQ ordered set is COM, the fifteen symbols FFh 17h C0h 14h B2h E7h 02h 82h 72h 6Eh 28h A6h BEh 6Dh BFh and sixteen D10.2"),
+        HotResetEntry => ("U3-T4", "USB3 7.5.12.3.1", "on Hot Reset each port sends at least 16 TS2 ordered sets with the Reset bit asserted before it sends one with the bit de-asserted"),
         TseqCount => ("U3-T3", "USB3 6.4.1.1.3, 7.5.4.7.2", "Polling.RxEQ sends exactly 65,536 consecutive TSEQ ordered sets before the first TS1"),
         // ---- F: framing -----------------------------------------------------------------------------------------------
         FramingSet => ("U3-F1", "USB3 7.2.1.1.1, 7.2.1.2.1, 7.2.2.1, Tables 7-9, 7-10", "a framing ordered set is exactly three equal framing symbols (SHP, SDP, END, EDB or SLC) followed by EPF as transmitted"),
@@ -51,6 +52,8 @@ rule_enum! {
         ExitResponse => ("U3-P6", "USB3 6.9.2, Table 6-31 (tNoLFPSResponseTimeout)", "the partner answers an LFPS exit burst with its own LFPS within 2 ms (U1, U2) or 10 ms (U3)"),
         U3Entry => ("U3-P8", "USB3 7.2.4.2.4", "only a downstream port sends LGO_U3, and an upstream port answers it with LAU, never LXU"),
         U1MinResidency => ("U3-P9", "USB3 7.2.4.2.1, 7.2.4.2.7 (U1_MIN_RESIDENCY_TIMER)", "a U1 exit LFPS burst starts no earlier than 3 us after the LPMA that entered U1"),
+        WarmResetLfps => ("U3-P10", "USB3 6.9.3, Table 6-30 (tReset), 7.4.2", "a Warm Reset is an LFPS burst of 80..120 ms from the downstream port (bursts longer than the longest exit burst, 10 ms, are read as a Warm Reset)"),
+        WarmResetDetect => ("U3-P11", "USB3 6.9.3 (tResetDelay), 7.4.2", "an upstream port declares the detection of a Warm Reset 18..50 ms after its start by asserting LFPS itself, and keeps asserting it until the downstream LFPS ends (de-assertion within 2 us of it, defined here)"),
         UxSilence => ("U3-P7", "USB3 7.5.7..7.5.9, 6.9", "in U1, U2 and U3 the line carries only LFPS: no symbol is sent after LPMA until an LFPS exit handshake has started"),
         // ---- X: protocol layer ----------------------------------------------------------------------------------------
         LmpFormat => ("U3-X1", "USB3 8.4.1, 8.4.5, Table 8-7", "a Port Capability LMP reports (Gen 1x1) speed bit 0 only and four header packet buffers, (otherwise) zero speed and zero buffers (reserved), and at least one direction bit"),
@@ -60,6 +63,7 @@ rule_enum! {
         SetupPacket => ("U3-X5", "USB3 8.11.4, 8.12.2", "a SETUP data packet is addressed to a control endpoint with sequence number 0 and data length 8"),
         ResponseTime => ("U3-X6", "USB3 Table 8-36 (tDPResponse, tACKResponse, tNRDYorSTALLResponse 400 ns; tHostACKResponse 3 us)", "a device answers an ACK TP, a data packet or a STATUS TP within 400 ns of its last symbol (the host answers a data packet within 3 us)"),
         FunctionWake => ("U3-X8", "USB3 8.5.6, 8.5.6.1, 9.2.5.4, Table 9-7", "a device notification has type 1..5; FUNCTION_WAKE carries only the interface number and is sent only after the host enabled function remote wake (SET_FEATURE FUNCTION_SUSPEND with wIndex bit 9)"),
+        StaleAddress => ("U3-X9", "USB3 7.4.2, 8.5, 9.4.6", "after a Hot Reset a device sends packets addressed only to address 0, or to the address assigned by a SET_ADDRESS since the reset"),
         ItpInterval => ("U3-X7", "USB3 8.7, Table 8-36 (tTimestampWindow, tIsochronousTimestampStart)", "the host sends an isochronous timestamp packet every 125 us bus interval (+-8 us) once the link is in U0, the first within 250 us"),
         // ---- G: Gen 2 block stream ------------------------------------------------------------------------------------
         BlockHeader => ("U3-G1", "USB3 6.3.2.2", "a 128b/132b block header is 0011b (data block) or 1100b (control block)"),

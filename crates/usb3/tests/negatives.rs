@@ -91,6 +91,36 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.raw(0, &v);
             w.end()
         }
+        Rule::HotResetEntry => {
+            w.to_u0();
+            for _ in 0..5 {
+                w.tx[0].ts(true, 1);
+            }
+            w.tx[0].ts(true, 0);
+            w.end()
+        }
+        Rule::StaleAddress => {
+            w.to_u0();
+            // a clean Hot Reset (18 TS2 with Reset, then 6 without, idle) ...
+            for d in 0..2 {
+                for _ in 0..18 {
+                    w.tx[d].ts(true, 1);
+                }
+                for _ in 0..6 {
+                    w.tx[d].ts(true, 0);
+                }
+                for _ in 0..24 {
+                    w.tx[d].idle();
+                }
+            }
+            w.flush();
+            w.seq = [0; 2];
+            w.advertise();
+            // ... after which the device still answers with its old address (1; the reset device has address 0)
+            let s = w.hp(1, tp(SUB_ACK, 1, true));
+            w.ack(1, s);
+            w.end()
+        }
         Rule::TseqCount => {
             w.tx[0].tseq();
             w.tx[0].tseq();
@@ -298,6 +328,39 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.to_u0();
             let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_DEVNOTIF, addr: 1, ntype: NOTIF_FUNCTION_WAKE, ..Default::default() }));
             w.ack(1, s);
+            w.end()
+        }
+        Rule::WarmResetLfps => {
+            // scaled limits (defined here): class 1000 ticks, tReset 2000..3000 ticks, detection 500 ticks
+            w.c.cfg.warm_class = 1000;
+            w.c.cfg.treset = (2000, 3000);
+            w.c.cfg.treset_delay = (1100, 1300);
+            w.to_u0();
+            w.flush();
+            w.fill = [false; 2];
+            // the downstream burst (1500 ticks) is too short; the upstream port answers in time (at 1200 ticks) and ends with it
+            w.force_lfps[0] = true;
+            w.run(1200);
+            w.force_lfps[1] = true;
+            w.run(300);
+            w.force_lfps[0] = false;
+            w.run(2);
+            w.force_lfps[1] = false;
+            w.run(10);
+            w.end()
+        }
+        Rule::WarmResetDetect => {
+            w.c.cfg.warm_class = 1000;
+            w.c.cfg.treset = (2000, 3000);
+            w.c.cfg.treset_delay = (1100, 1300);
+            w.to_u0();
+            w.flush();
+            // the downstream port signals a Warm Reset of the right length, the upstream port never declares its detection
+            w.fill = [false; 2];
+            w.force_lfps[0] = true;
+            w.run(2500);
+            w.force_lfps[0] = false;
+            w.run(10);
             w.end()
         }
         Rule::UxSilence => {

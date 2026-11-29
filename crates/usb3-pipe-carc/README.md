@@ -31,4 +31,8 @@ U1 itself after an idle period, leaves U1 and U2 by LFPS when the echo of a flow
 `u3_entries dev_ux_entries dev_exits notifs` must be positive. RTL faults `+FAULT=6..10` (device requests U3 `U3-P8`, leaves U1 without the minimum residency `U3-P9`, 40 us U3 wakeup `U3-P4`,
 FUNCTION_WAKE without enable `U3-X8` (with `+USB3_NOWAKE_ENABLE`), LGO_U1 with an unacknowledged packet `U3-P2`). Outside the `dpm` configuration the RTL never initiates U1 / U2 entry or exit.
 
+`rst` configuration (`-G PM=3 -G ECHO_DELAY=40000 -G WARM=25000 -G WARM_DET=5000 -G UX=0`): a Hot Reset in the middle of a flow-controlled bulk IN (device back to address 0, enumerated again), then a Warm Reset
+(scaled: LFPS 25000 cycles instead of 100 ms, detection after 5000 cycles instead of 18..50 ms; the checker limits scale with `WARM`), enumerated again. PASS counters `hot_resets warm_resets`. RTL faults
+`+FAULT=11..13`: the device keeps its address and a pending ERDY over the Hot Reset (`U3-X9`), Reset TS2 only four times (`U3-T4`), Warm Reset detected 8 times too late (`U3-P11`).
+
 Not modelled: see `docs/ref/usb3/README.md` section 9 (no Gen 2 / x2 on the PHY / RTL, Hot Reset, Warm Reset, Loopback, Compliance, hubs, streams, isochronous).

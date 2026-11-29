@@ -59,18 +59,26 @@ pub struct CheckCfg {
     /// SuperSpeedPlus Gen 2x1 line (128b/132b, 825 ps symbol time, 4-bit sequence numbers, Type 1 / Type 2 credits); `tseq_sets` 524,288 and
     /// `skp_limit` 2352 symbols (2 x 40 blocks plus one maximum data packet, defined here) apply.
     pub gen2: bool,
+    /// Warm Reset (ticks): bursts of at least `warm_class` from the downstream port are Warm Resets; their length must be in `treset` (80..120 ms); the upstream port stops
+    /// transmitting within `treset_delay` (50 ms) of the start. Scaled runs (documented per run) lower them; the defaults are the specification values.
+    pub warm_class: u64,
+    pub treset: (u64, u64),
+    /// tResetDelay: the upstream port's detection time window (18..50 ms) and the slack of its de-assertion after the downstream LFPS ended (2 us, defined here).
+    pub treset_delay: (u64, u64),
+    pub treset_end_slack: u64,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, portcap_timeout: ms(20) * TICK_PS / G2_TICK_PS, gen2: true }
+        let k = |v: u64| v * TICK_PS / G2_TICK_PS;
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)) }
     }
 }
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, portcap_timeout: ms(20), gen2: false }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2) }
     }
 }
 
@@ -124,6 +132,7 @@ struct Dir {
     tseq_since_skp: u32,
     after_sds: bool,
     saw_sds: bool,
+    reset_run: u32,
     last_good: Option<u8>,
     lbad_t: Option<u64>,
     bad_t: Option<u64>,
@@ -174,6 +183,7 @@ impl Dir {
             tseq_since_skp: 0,
             after_sds: false,
             saw_sds: false,
+            reset_run: 0,
             last_good: None,
             lbad_t: None,
             bad_t: None,
@@ -203,6 +213,12 @@ pub struct Checker {
     silent_after: Option<u64>,
     lpma_t: Option<u64>,
     func_wake_en: bool,
+    post_reset: bool,
+    allowed_addr: Vec<u8>,
+    /// The warm reset LFPS of the downstream port in progress or just ended: (start, end).
+    warm: Option<(u64, Option<u64>)>,
+    warm_echo: Option<u64>,
+    warm_echo_end: Option<u64>,
     exit_t10: Option<(usize, u64)>,
     now: u64,
     /// Number of 10-bit codes seen per direction.
@@ -219,7 +235,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
+        Checker { cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, post_reset: false, allowed_addr: Vec::new(), warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -394,6 +410,15 @@ impl Checker {
 
     // ---------------- LFPS ----------------
     fn begin_burst(&mut self, dir: usize, t: u64) {
+        if dir == 1 {
+            if let Some(s0) = self.d[0].lfps_start {
+                if t - s0 >= self.cfg.warm_class {
+                    self.warm_echo = Some(t);
+                    self.warm_echo_end = None;
+                    return;
+                }
+            }
+        }
         if self.ux.is_some() {
             self.silent_after = None;
             if self.exit_t10.is_none() {
@@ -413,11 +438,53 @@ impl Checker {
     fn end_burst(&mut self, dir: usize, t: u64) {
         let Some(s) = self.d[dir].lfps_start.take() else { return };
         let len = t - s;
+        if dir == 0 && len >= self.cfg.warm_class {
+            // Warm Reset (6.9.3): the length is tReset; the upstream port answers by asserting LFPS itself 18..50 ms after the start
+            let (lo, hi) = self.cfg.treset;
+            if len < lo || len > hi {
+                self.flag(Rule::WarmResetLfps, s, format!("Warm Reset LFPS of {} us", len * self.tick_ps() / 1_000_000));
+            }
+            self.warm = Some((s, Some(t)));
+            let (dmin, dmax) = self.cfg.treset_delay;
+            match self.warm_echo {
+                None => self.flag(Rule::WarmResetDetect, t, "the upstream port did not declare the detection of the Warm Reset".into()),
+                Some(e) => {
+                    if e < s + dmin || e > s + dmax {
+                        self.flag(Rule::WarmResetDetect, e, format!("the upstream port declared the Warm Reset {} us after its start (18..50 ms allowed)", (e.saturating_sub(s)) * self.tick_ps() / 1_000_000));
+                    }
+                    if let Some(te) = self.warm_echo_end.take() {
+                        // the upstream port stopped asserting before the downstream LFPS ended
+                        if te + self.cfg.treset_end_slack < t {
+                            self.flag(Rule::WarmResetDetect, te, "the upstream port stopped asserting the Warm Reset before the downstream LFPS ended".into());
+                        }
+                        self.warm_echo = None;
+                    }
+                }
+            }
+            self.exit_t10 = None;
+            self.silent_after = None;
+            return;
+        }
+        if dir == 1 && self.warm_echo == Some(s) {
+            // the upstream burst that answers a Warm Reset
+            if self.d[0].lfps_start.is_some() {
+                self.warm_echo_end = Some(t);
+            } else {
+                if let Some((_, Some(we))) = self.warm {
+                    if t > we + self.cfg.treset_end_slack {
+                        self.flag(Rule::WarmResetDetect, t, "the upstream port's Warm Reset LFPS ends after the downstream LFPS".into());
+                    }
+                }
+                self.warm_echo = None;
+                self.warm = None;
+            }
+            return;
+        }
         match self.ux {
             None => {
                 // Polling.LFPS (Table 6-30): 0.6..1.4 us bursts, repeat 6..14 us
                 if !(self.k(300)..=self.k(700)).contains(&len) {
-                    self.flag(Rule::LfpsPolling, s, format!("Polling.LFPS burst of {} ns", len * 2));
+                    self.flag(Rule::LfpsPolling, s, format!("Polling.LFPS burst of {} ns (direction {dir})", len * 2));
                 }
                 if let Some(p) = self.d[dir].lfps_last_start {
                     let rep = s - p;
@@ -506,6 +573,13 @@ impl Checker {
                 }
                 if two && linkfn & 1 == 1 {
                     self.d[dir].hot_seen = true;
+                    self.d[dir].reset_run += 1;
+                } else if two && self.d[dir].reset_run > 0 {
+                    let n = self.d[dir].reset_run;
+                    self.d[dir].reset_run = 0;
+                    if n < 16 {
+                        self.flag(Rule::HotResetEntry, t0, format!("{n} TS2 ordered sets with the Reset bit before it was de-asserted"));
+                    }
                 }
             }
             RxEv::Tseq { ok } => {
@@ -617,6 +691,10 @@ impl Checker {
         }
         self.u0_entries += 1;
         let fresh = self.d[0].tseq_seen || self.d[1].tseq_seen || self.d[0].hot_seen || self.d[1].hot_seen;
+        if self.d[0].hot_seen || self.d[1].hot_seen {
+            self.post_reset = true;
+            self.allowed_addr = vec![0];
+        }
         self.ux = None;
         self.silent_after = None;
         self.exit_t10 = None;
@@ -995,6 +1073,9 @@ impl Checker {
                         self.flag(Rule::FunctionWake, t0, "FUNCTION_WAKE although function remote wake was not enabled".into());
                     }
                 }
+                if self.post_reset && dir == 1 && !self.allowed_addr.contains(&t.addr) {
+                    self.flag(Rule::StaleAddress, t0, format!("device packet to address {} after a Hot Reset", t.addr));
+                }
                 let host_only = matches!(t.sub, SUB_STATUS | SUB_PING);
                 let dev_only = matches!(t.sub, SUB_NRDY | SUB_ERDY | SUB_STALL | SUB_PINGRESP | SUB_DEVNOTIF);
                 if (host_only && dir == 1) || (dev_only && dir == 0) || (t.ep == 0 && t.dir_in && matches!(t.sub, SUB_ACK | SUB_STATUS | SUB_NRDY | SUB_ERDY | SUB_STALL)) {
@@ -1026,6 +1107,16 @@ impl Checker {
                 }
             }
             Pkt::Dp(d) => {
+                if self.post_reset && dir == 1 && !self.allowed_addr.contains(&d.addr) {
+                    self.flag(Rule::StaleAddress, t0, format!("device data packet to address {} after a Hot Reset", d.addr));
+                }
+                if d.setup && dir == 0 {
+                    if let Some(sd) = &dpp {
+                        if sd.len() == 8 && sd[0] == 0x00 && sd[1] == 5 {
+                            self.allowed_addr.push(sd[2] & 0x7f);
+                        }
+                    }
+                }
                 let e = (d.ep & 15) as usize;
                 if d.setup {
                     if dir == 1 {

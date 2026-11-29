@@ -127,6 +127,8 @@ pub enum L {
     Inactive,
     RxDetectQuiet,
     RxDetectActive,
+    /// A downstream port signalling Warm Reset: LFPS for tReset (6.9.3, Table 6-30).
+    WarmReset,
     PollLfps,
     PollRxEq,
     PollActive,
@@ -177,6 +179,9 @@ pub struct Timing {
     pub u3_no_lfps_resp: u64,
     /// U1 -> U2 inactivity timeout (0 = disabled).
     pub u2_inactivity: u64,
+    /// tReset: the LFPS a downstream port sends as Warm Reset (80..120 ms, typical 100 ms) and the time an upstream port needs to detect it (tResetDelay 18..50 ms).
+    pub t_reset: u64,
+    pub warm_detect: u64,
     pub ping_repeat: u64,
     pub u1_ping_timeout: u64,
     pub polling_burst: u64,
@@ -221,6 +226,8 @@ impl Timing {
             no_lfps_resp: ms2(2),
             u3_no_lfps_resp: ms2(10),
             u2_inactivity: 0,
+            t_reset: ms2(100),
+            warm_detect: ms2(30),
             ping_repeat: ms2(200),
             u1_ping_timeout: ms2(300),
             polling_burst: us2(1),
@@ -259,6 +266,8 @@ impl Default for Timing {
             no_lfps_resp: ms(2),
             u3_no_lfps_resp: ms(10),
             u2_inactivity: 0,
+            t_reset: ms(100),
+            warm_detect: ms(30),
             ping_repeat: ms(200),
             u1_ping_timeout: ms(300),
             polling_burst: 500,
@@ -328,6 +337,10 @@ pub struct Stats {
     pub lgo_tx: u32,
     /// LFPS exit / wakeup handshakes this port initiated.
     pub exits_initiated: u32,
+    /// Entries to Hot Reset.Active (either role).
+    pub hot_resets: u32,
+    /// Warm Resets signalled (downstream) or detected (upstream).
+    pub warm_resets: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -444,6 +457,8 @@ pub struct Mac {
     n_ts: u32,
     n_dpp: u32,
     pub rx_hold: bool,
+    want_warm: bool,
+    warm_armed: bool,
     pub log: Vec<String>,
     pub verbose: bool,
 }
@@ -527,6 +542,8 @@ impl Mac {
             n_ts: 0,
             n_dpp: 0,
             rx_hold: false,
+            want_warm: false,
+            warm_armed: true,
             log: Vec::new(),
             verbose: false,
         };
@@ -644,6 +661,32 @@ impl Mac {
     /// Ticks since this port entered its present link state.
     pub fn state_age(&self) -> u64 {
         self.now - self.t_st
+    }
+
+    /// Direct a downstream port to issue a Warm Reset (any state but eSS.Disabled): LFPS for tReset, then Rx.Detect (7.4.2).
+    pub fn warm_reset(&mut self) {
+        if self.role == Role::Down {
+            self.want_warm = true;
+        }
+    }
+
+    /// Everything a Warm Reset throws away on either port: link state, flow control, queues, error counters (7.4.2).
+    fn warm_reset_port(&mut self) {
+        self.stats.warm_resets += 1;
+        self.link_errors = 0;
+        self.tx_pending.clear();
+        self.txbuf.clear();
+        self.rx_q.clear();
+        self.lc_q.clear();
+        self.pre_u0.clear();
+        self.awaiting_dpp = None;
+        self.pm = Pm::Idle;
+        self.pm_req = None;
+        self.pm_pending_go = None;
+        self.hot_reset_attempt = false;
+        self.want_recovery = None;
+        self.poll_timeout_count = 0;
+        self.set(L::RxDetectQuiet);
     }
 
     /// Direct the port to Recovery (and to a Hot Reset attempt when `hot`).
@@ -772,6 +815,25 @@ impl Mac {
         }
         while let Some(e) = self.rx.pop_ev() {
             self.on_ev(e);
+        }
+        // an upstream port detects a Warm Reset in every state but eSS.Disabled: LFPS of at least tResetDelay (6.9.3)
+        if self.role == Role::Up && self.st != L::Disabled {
+            if !self.lfps_rx_prev {
+                self.warm_armed = true;
+            } else if self.warm_armed && self.lfps_rx_len >= self.cfg.warm_detect {
+                self.warm_armed = false;
+                self.warm_reset_port();
+                // the upstream port keeps asserting the Warm Reset LFPS until it no longer receives LFPS from the downstream port (6.9.3)
+                self.set(L::WarmReset);
+                return Item::Lfps;
+            }
+        }
+        if self.role == Role::Down && self.want_warm && self.st != L::Disabled {
+            self.want_warm = false;
+            self.tx.clear();
+            self.warm_reset_port();
+            self.stats.warm_resets -= 1;
+            self.set(L::WarmReset);
         }
         let out = self.run(far_term);
         if self.cfg.gen2 && !matches!(out, Item::Sym(_)) && self.tx.is_empty() {
@@ -1142,6 +1204,21 @@ impl Mac {
                 }
                 Item::Idle
             }
+            L::WarmReset => {
+                if self.role == Role::Up {
+                    if !self.lfps_rx_prev {
+                        self.set(L::RxDetectQuiet);
+                        return Item::Idle;
+                    }
+                    return Item::Lfps;
+                }
+                if age >= self.cfg.t_reset {
+                    self.stats.warm_resets += 1;
+                    self.set(L::RxDetectQuiet);
+                    return Item::Idle;
+                }
+                Item::Lfps
+            }
             L::RxDetectActive => {
                 if far_term {
                     self.lfps_tx_burst = 0;
@@ -1310,7 +1387,7 @@ impl Mac {
         }
         if self.tx.is_empty() {
             let reset = match self.role {
-                Role::Down => self.reset_clean_seen == 0,
+                Role::Down => self.reset_sent < 16 || self.reset_clean_seen == 0,
                 Role::Up => self.reset_sent < 16 + 2,
             };
             if reset {
@@ -1386,12 +1463,14 @@ impl Mac {
                 return true;
             }
             if lf & 1 == 1 && self.role == Role::Up {
+                self.stats.hot_resets += 1;
                 self.set(L::HotActive);
                 self.reset_sent = 0;
                 self.reset_clean_seen = 0;
                 return true;
             }
             if from_rec && self.hot_reset_attempt && self.role == Role::Down {
+                self.stats.hot_resets += 1;
                 self.set(L::HotActive);
                 self.reset_sent = 0;
                 self.reset_clean_seen = 0;

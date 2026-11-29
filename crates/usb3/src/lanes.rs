@@ -202,6 +202,10 @@ pub enum LaneEv {
     BadData { lane: usize },
     /// A lane's polarity was found inverted by its TSEQ ordered set.
     Polarity { lane: usize },
+    /// Gen 2x2: the control block of lane 0 and lane 1 differ in their descrambled content (the text says how).
+    OsDiffers(String),
+    /// Gen 2x2: BH0 and BH1 are valid but different (7.3.13: the port goes to Recovery).
+    HeaderMismatch,
 }
 
 /// The receive side: per-lane descrambling, de-skew on COM / SKP, merge into one logical symbol stream for `SymRx`.
@@ -310,7 +314,9 @@ pub fn lane_violation(e: &LaneEv, unit_ps: u64) -> Option<(Rule, String)> {
         LaneEv::Skew(_) | LaneEv::Polarity { .. } => None,
         LaneEv::OsMismatch { a, b } => Some((Rule::OsLanes, format!("ordered set symbol {a:?} on lane 0, {b:?} on lane 1"))),
         LaneEv::Misaligned => Some((Rule::OsLanes, "an ordered set starts on one lane only".into())),
-        LaneEv::BadData { lane } => Some((Rule::LaneSeed, format!("lane {lane}: a data symbol that is not scrambled idle (seed {:04X}h)", SEED[*lane]))),
+        LaneEv::BadData { lane } => Some((Rule::LaneSeed, format!("lane {lane}: a data symbol that is not scrambled idle (seed {:04X}h / {:06X}h)", SEED[*lane], crate::lanes2::SEEDS[*lane]))),
+        LaneEv::OsDiffers(m) => Some((Rule::OsLanes, format!("ordered sets differ between the lanes: {m}"))),
+        LaneEv::HeaderMismatch => Some((Rule::LaneHeader, "block header BH0 differs from BH1".into())),
     }
 }
 

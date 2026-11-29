@@ -20,8 +20,9 @@ PORTS = [
     ('output', 'rx_status', 3), ('output', 'rx_start_block', 1), ('output', 'rx_sync_header', 4), ('output', 'rx_data_valid', 1),
     # lane 1 of a dual-lane PHY (Table 10-1 per-lane signals; Rate, Reset# and TxDataValid are shared and taken from lane 0)
     ('input', 'power_down1', 4), ('input', 'tx_data1', 8), ('input', 'tx_data_k1', 1), ('input', 'tx_elec_idle1', 1), ('input', 'tx_detect_rx1', 1),
-    ('input', 'rx_termination1', 1), ('input', 'rx_polarity1', 1),
+    ('input', 'rx_termination1', 1), ('input', 'rx_polarity1', 1), ('input', 'tx_start_block1', 1), ('input', 'tx_sync_header1', 4),
     ('output', 'phy_status1', 1), ('output', 'rx_valid1', 1), ('output', 'rx_data1', 8), ('output', 'rx_data_k1', 1), ('output', 'rx_elec_idle1', 1), ('output', 'rx_status1', 3),
+    ('output', 'rx_start_block1', 1), ('output', 'rx_sync_header1', 4), ('output', 'rx_data_valid1', 1),
     # model only: the PHY's effective signalling rate (the testbench's PCLK generator follows it: 825 ps at 10 GT/s, 2000 ps at 5 GT/s)
     ('output', 'phy_g2', 1),
 ]

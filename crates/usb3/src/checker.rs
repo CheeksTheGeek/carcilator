@@ -28,6 +28,10 @@ pub enum LineItem {
     /// An LFPS burst on lane 1 only, and on both lanes (the Configuration Lane is lane 0, rule `U3-W4`).
     Lfps1,
     LfpsBoth,
+    /// Gen 2x2: one symbol of each lane's 128b/132b block stream in one lane tick (`k` = symbol of a control block).
+    Sym22(Sym, Sym),
+    /// Gen 2x2: one lane carries a symbol, the other is in electrical idle (skewed lane start / end).
+    Sym22One(u8, Sym),
 }
 
 /// 8b/10b encoder with running disparity: turns the MAC-domain items into line items.
@@ -51,6 +55,9 @@ impl Encoder {
             Item::Lfps => LineItem::Lfps,
             Item::Lfps2 => LineItem::LfpsBoth,
             Item::Sym(s) if self.gen2 => LineItem::Sym2(s),
+            Item::Sym2(a, b) if self.gen2 => LineItem::Sym22(a, b),
+            Item::Sym2One(l, s) if self.gen2 => LineItem::Sym22One(l, s),
+            Item::Sym2One(..) => LineItem::Idle,
             Item::Sym2(a, b) => {
                 let mut g = [0u16; 2];
                 for (l, s) in [a, b].into_iter().enumerate() {
@@ -127,6 +134,12 @@ impl CheckCfg {
     /// specification states only the transmitter algorithm Y / 354 per lane, README 8).
     pub fn gen1x2() -> CheckCfg {
         CheckCfg { x2: true, skp_limit: 1258, ..CheckCfg::default() }
+    }
+
+    /// A Gen 2x2 line: the Gen 2 limits counted in 825 ps lane ticks (one tick carries one symbol of each lane). The SKP limit stays 2352 lane ticks (2 x 40 blocks plus one maximum
+    /// data packet, which takes only 512 lane ticks on two lanes: the limit is the Gen 2x1 value, defined here); Table 7-12 gives the Polling.Active timeout as 24 ms in x2 operation.
+    pub fn gen2x2() -> CheckCfg {
+        CheckCfg { x2: true, ..CheckCfg::gen2() }
     }
 
     /// A checker that infers Gen 1 vs Gen 2 from the SCD / LBPM it observes. `gen1` and `gen2` carry the run's scaled limits of each rate.
@@ -439,7 +452,10 @@ impl Checker {
 
     /// tDHPResponse in ticks: 2540 ns at Gen 1x1 (Table 7-7), 1610 ns at Gen 2x1; the checker allows the latter plus the same 0.4 us settling margin.
     fn t_dhp(&self) -> u64 {
-        if self.cfg.gen2 {
+        if self.cfg.gen2 && self.cfg.x2 {
+            // Gen 2x2: tDHPResponse 1355 ns (USB3 7.5.6.1), counted in 825 ps lane ticks
+            1_355_000 / G2_TICK_PS
+        } else if self.cfg.gen2 {
             self.k(1270) * 1610 / 2540
         } else if self.cfg.x2 {
             // Gen 1x2: tDHPResponse 2270 ns (USB3 7.5.6.1), counted in the checker's 1000 ps ticks
@@ -457,6 +473,16 @@ impl Checker {
         if self.cfg.gen2 { 2 } else { 1 }
     }
 
+    /// Header buffer credits per class: four, seven in Gen 2x2 (LCRD1_A..G, LCRD2_A..G, 7.2.4.1.2, Table 7-5).
+    fn ncred(&self) -> i32 {
+        if self.cfg.gen2 && self.cfg.x2 { 7 } else { 4 }
+    }
+
+    /// 7.2.4.2.1 / Table 7-8: PM_LC_TIMER is 4 us (x1) and 8 us (x2); the checker allows the timer plus the settling margin it always had.
+    fn pm_factor(&self) -> u64 {
+        if self.cfg.x2 { 2 } else { 1 }
+    }
+
     fn class_of(&self, p: &Result<Pkt, BadHdr>) -> usize {
         match p {
             Ok(Pkt::Dp(d)) if self.cfg.gen2 && d.tt != TT_ISO && d.tt != TT_INT => 1,
@@ -466,7 +492,7 @@ impl Checker {
 
     /// Feed one tick of direction `dir`.
     pub fn feed(&mut self, dir: usize, t: u64, it: LineItem) {
-        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_)) {
+        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_) | LineItem::Sym22(..) | LineItem::Sym22One(..)) {
             let t_ps = t * self.tick_ps();
             return self.feed_ps(dir, t_ps, it);
         }
@@ -480,7 +506,7 @@ impl Checker {
         } else {
             it
         };
-        if !matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_)) {
+        if !matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_) | LineItem::Sym22(..) | LineItem::Sym22One(..)) {
             self.neg[dir].sym_ps = None;
         }
         if t >= self.next_adv {
@@ -632,6 +658,16 @@ impl Checker {
                 }
                 self.lane_events(dir, t);
             }
+            LineItem::Sym22(a, b) => {
+                self.sym22_common(dir, t);
+                self.d[dir].rx.push2(a, b, t);
+                self.sym22_events(dir, t);
+            }
+            LineItem::Sym22One(l, s) => {
+                self.sym22_common(dir, t);
+                self.d[dir].rx.push_lane(l as usize, s, t);
+                self.sym22_events(dir, t);
+            }
             LineItem::LfpsBoth => unreachable!("mapped to Lfps above"),
             LineItem::Lfps1 => {
                 self.flag(Rule::ConfigLane, t, format!("LFPS on lane 1 of the {} port: the Configuration Lane is lane 0", ["downstream", "upstream"][dir]));
@@ -661,9 +697,42 @@ impl Checker {
         }
     }
 
-    /// The lane layer's findings of direction `dir` as rules (`U3-W1..W3`; the parser's own "not idle" report is replaced by `U3-W3`, which names the lane).
+    /// What every Gen 2x2 lane tick does before the symbols reach the lane layer: the symbol counters, the end of an LFPS burst, the silence after LPMA, the SKP interval.
+    fn sym22_common(&mut self, dir: usize, t: u64) {
+        self.symbols[dir] += 1;
+        self.poll_done[dir] = self.poll0[dir].take();
+        if self.d[dir].lfps_start.is_some() {
+            self.end_burst(dir, t);
+        }
+        if let Some(t0) = self.silent_after {
+            if t > t0 + self.k(75) && self.ux.is_some() {
+                self.flag(Rule::UxSilence, t, format!("symbol on the {} line after LPMA, before any LFPS exit", ["downstream", "upstream"][dir]));
+                self.silent_after = None;
+            }
+        }
+        self.d[dir].prev_code = true;
+        if self.d[dir].phase == Ph::Quiet {
+            self.d[dir].phase = Ph::Train;
+        }
+        if self.d[dir].phase != Ph::Tseq {
+            self.d[dir].y += 1;
+            if self.d[dir].y > self.cfg.skp_limit && !self.d[dir].y_flagged {
+                self.d[dir].y_flagged = true;
+                self.flag(Rule::SkpInterval, t, format!("{} lane ticks without a SKP ordered set", self.d[dir].y));
+            }
+        }
+    }
+
+    fn sym22_events(&mut self, dir: usize, t: u64) {
+        while let Some(e) = self.d[dir].rx.pop_ev() {
+            self.on_ev(dir, e);
+        }
+        self.lane_events(dir, t);
+    }
+
+    /// The lane layer's findings of direction `dir` as rules (`U3-W1..W5`; the parser's own "not idle" report is replaced by `U3-W3`, which names the lane).
     fn lane_events(&mut self, dir: usize, t: u64) {
-        let evs: Vec<LaneEv> = std::mem::take(&mut self.d[dir].rx.lr.lane_ev);
+        let evs: Vec<LaneEv> = if self.cfg.gen2 { std::mem::take(&mut self.d[dir].rx.lr2.lane_ev) } else { std::mem::take(&mut self.d[dir].rx.lr.lane_ev) };
         for e in evs {
             if let Some((r, m)) = crate::lanes::lane_violation(&e, self.tick_ps()) {
                 self.flag(r, t, format!("{} port: {m}", ["downstream", "upstream"][dir]));
@@ -1234,7 +1303,8 @@ impl Checker {
                 } else {
                     let now = t0 * tp;
                     let a0 = *self.d[dir].act0.get_or_insert(now);
-                    let lim = (self.cfg.act_timeout * 3 / 2 + self.k(us(20))) * tp;
+                    // Table 7-12: tPollingActiveTimeout is 12 ms (x1) and 24 ms (x2); the checker applies the Polling value to Recovery.Active too (an upper bound)
+                    let lim = (self.cfg.act_timeout * self.pm_factor() * 3 / 2 + self.k(us(20))) * tp;
                     if !self.d[dir].act_flagged && now - a0 > lim {
                         self.d[dir].act_flagged = true;
                         self.flag(Rule::ActiveTimeout, t0, format!("TS1 ordered sets of the {} port for {} us without a TS2 (limit 1.5 x tPollingActiveTimeout)", ["downstream", "upstream"][dir], (now - a0) / 1_000_000));
@@ -1562,7 +1632,8 @@ impl Checker {
         if w0 != w1 {
             self.flag(Rule::LcWords, t0, "link command words differ".into());
         }
-        let (r0, r1) = (Lc::from_word_gen(w0, self.cfg.gen2), Lc::from_word_gen(w1, self.cfg.gen2));
+        let x22 = self.cfg.gen2 && self.cfg.x2;
+        let (r0, r1) = (Lc::from_word_x(w0, self.cfg.gen2, x22), Lc::from_word_x(w1, self.cfg.gen2, x22));
         for r in [r0, r1] {
             match r {
                 Err(false) => self.flag(Rule::Crc5Lc, t0, "link command CRC-5".into()),
@@ -1638,11 +1709,11 @@ impl Checker {
                 if x != self.d[dir].cred_next[c] {
                     self.flag(Rule::CreditIndex, t0, format!("LCRD{}_{} where LCRD{0}_{} was due", c + 1, (b'A' + x) as char, (b'A' + self.d[dir].cred_next[c]) as char));
                 }
-                self.d[dir].cred_next[c] = (x + 1) & 3;
+                self.d[dir].cred_next[c] = ((x as i32 + 1) % self.ncred()) as u8;
                 self.d[o].credits[c] += 1;
-                if self.d[o].credits[c] > 4 {
-                    self.d[o].credits[c] = 4;
-                    self.flag(Rule::CreditOverflow, t0, "more than four header buffer credits returned".into());
+                if self.d[o].credits[c] > self.ncred() {
+                    self.d[o].credits[c] = self.ncred();
+                    self.flag(Rule::CreditOverflow, t0, format!("more than {} header buffer credits returned", self.ncred()));
                 }
             }
             Lc::Lbad => {
@@ -1678,8 +1749,8 @@ impl Checker {
                 let n = self.ncls();
                 let ok = self.d[dir].unacked.is_empty()
                     && self.d[o].unacked.is_empty()
-                    && self.d[dir].credits[..n].iter().all(|&c| c == 4)
-                    && self.d[o].credits[..n].iter().all(|&c| c == 4)
+                    && self.d[dir].credits[..n].iter().all(|&c| c == self.ncred())
+                    && self.d[o].credits[..n].iter().all(|&c| c == self.ncred())
                     && self.d[dir].adv_sent
                     && self.d[o].adv_sent;
                 if !ok {
@@ -1690,7 +1761,7 @@ impl Checker {
             Lc::Lau => {
                 match self.d[o].go {
                     Some((_, tg)) => {
-                        if t0 - tg > self.k(2000) {
+                        if t0 - tg > self.k(2000 * self.pm_factor()) {
                             self.flag(Rule::PmHandshake, t0, format!("LAU {} ns after LGO_Ux", (t0 - tg) * 2));
                         }
                     }
@@ -1704,7 +1775,7 @@ impl Checker {
                         if k == UxK::U3 && dir == 1 {
                             self.flag(Rule::U3Entry, t0, "LXU in answer to LGO_U3 (an upstream port does not reject U3)".into());
                         }
-                        if t0 - tg > self.k(2000) {
+                        if t0 - tg > self.k(2000 * self.pm_factor()) {
                             self.flag(Rule::PmHandshake, t0, format!("LXU {} ns after LGO_Ux", (t0 - tg) * 2));
                         }
                     }
@@ -2264,7 +2335,7 @@ impl Checker {
                     self.flag(Rule::PortConfigTime, t, "no Port Capability LMP within 20 ms of entering U0".into());
                 }
                 if let Some((_, tg)) = self.d[dir].go {
-                    if t > tg + self.k(2400) {
+                    if t > tg + self.k(2400 * self.pm_factor()) {
                         self.d[dir].go = None;
                         self.flag(Rule::PmHandshake, t, "no LAU / LXU within PM_LC_TIMER".into());
                     }
@@ -2310,7 +2381,7 @@ impl Checker {
 
     /// Feed one item of direction `dir` observed at `t_ps` picoseconds (the checker's time base is the picosecond; its working unit is the tick of the line rate it currently believes in).
     pub fn feed_ps(&mut self, dir: usize, t_ps: u64, it: LineItem) {
-        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_)) {
+        if matches!(it, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_) | LineItem::Sym22(..) | LineItem::Sym22One(..)) {
             self.pre_symbol(t_ps);
             self.neg[dir].lbpm = false;
             self.neg[dir].prev_start = None;

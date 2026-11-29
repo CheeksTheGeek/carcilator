@@ -355,7 +355,7 @@ impl Phy {
                     }
                 }
                 // the single-lane PHY sees lane 0 of a dual-lane line only through `Phy2`
-                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth => {}
+                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) => {}
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;
@@ -402,6 +402,9 @@ impl Phy {
 pub fn split_lanes(li: LineItem) -> [LineItem; 2] {
     match li {
         LineItem::Code2([a, b]) => [LineItem::Code(a), LineItem::Code(b)],
+        LineItem::Sym22(a, b) => [LineItem::Sym2(a), LineItem::Sym2(b)],
+        LineItem::Sym22One(0, s) => [LineItem::Sym2(s), LineItem::Idle],
+        LineItem::Sym22One(_, s) => [LineItem::Idle, LineItem::Sym2(s)],
         LineItem::Lfps1 => [LineItem::Idle, LineItem::Lfps],
         LineItem::LfpsBoth => [LineItem::Lfps, LineItem::Lfps],
         other => [other, LineItem::Idle],
@@ -412,6 +415,9 @@ pub fn split_lanes(li: LineItem) -> [LineItem; 2] {
 pub fn merge_lanes(a: LineItem, b: LineItem) -> LineItem {
     match (a, b) {
         (LineItem::Code(a), LineItem::Code(b)) => LineItem::Code2([a, b]),
+        (LineItem::Sym2(a), LineItem::Sym2(b)) => LineItem::Sym22(a, b),
+        (LineItem::Sym2(a), LineItem::Idle) => LineItem::Sym22One(0, a),
+        (LineItem::Idle, LineItem::Sym2(b)) => LineItem::Sym22One(1, b),
         (LineItem::Lfps, LineItem::Lfps) => LineItem::LfpsBoth,
         (LineItem::Idle, LineItem::Lfps) => LineItem::Lfps1,
         (a, _) => a,
@@ -434,7 +440,9 @@ impl Phy2 {
     /// One PCLK of both lanes: `m[l]` is lane `l`'s pins (`rate`, `reset_n` and `tx_data_valid` of lane 1 are taken from lane 0), `line_in` the two lanes' receive item.
     pub fn tick(&mut self, m: &[MacSigs; 2], line_in: LineItem, far_term: bool) -> ([PhySigs; 2], LineItem) {
         let li = split_lanes(line_in);
-        let m1 = MacSigs { rate: m[0].rate, reset_n: m[0].reset_n, tx_data_valid: m[0].tx_data_valid, tx_start_block: m[0].tx_start_block, tx_sync_header: m[0].tx_sync_header, ..m[1] };
+        // 128b/132b: TxStartBlock and TxSyncHeader are per lane as well (defined here: the two lanes' blocks are the same type at the same time, but a lane-to-lane skew or a block header
+        // defect of one lane needs its own pins); `Rate`, `Reset#` and `TxDataValid` are shared
+        let m1 = MacSigs { rate: m[0].rate, reset_n: m[0].reset_n, tx_data_valid: m[0].tx_data_valid, ..m[1] };
         let (p0, o0) = self.lane[0].tick(&m[0], li[0], far_term);
         let (p1, o1) = self.lane[1].tick(&m1, li[1], far_term);
         ([p0, p1], merge_lanes(o0, o1))

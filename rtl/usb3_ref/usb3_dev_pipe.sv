@@ -106,6 +106,11 @@ module usb3_dev_pipe #(
   input  logic        rx_data_k1,
   input  logic        rx_elec_idle1,
   input  logic [2:0]  rx_status1,
+  output logic        tx_start_block1,
+  output logic [3:0]  tx_sync_header1,
+  input  logic        rx_start_block1,
+  input  logic [3:0]  rx_sync_header1,
+  input  logic        rx_data_valid1,
   output logic        tx_start_block,
   output logic [3:0]  tx_sync_header,
   output logic        tx_data_valid,
@@ -131,7 +136,7 @@ module usb3_dev_pipe #(
                      U_SYNC = 9, U_SDS = 10, U_PAD = 11, U_DPH = 12;   // Gen 2 units
   // Gen 2 symbol modes (scrambler handling of one symbol): scrambled, bypass, bypass + advance, TS symbol 14 / 15, last SYNC symbol (reseed), SKP seed symbols
   localparam integer M_DATA = 0, M_RAW = 1, M_RAWADV = 2, M_TS14 = 3, M_TS15 = 4, M_SYNCLAST = 5, M_SEED0 = 6, M_SEED1 = 7, M_SEED2 = 8;
-  localparam [22:0] G2_SEED = 23'h1DBFBC;
+  localparam [22:0] G2_SEED = 23'h1DBFBC, G2_SEED1 = 23'h0607BB;
   localparam [10:0] LC_GO1 = 11'h201, LC_LPMA = 11'h380;
   localparam [10:0] LC_GOOD0 = 11'h000, LC_LCRD0 = 11'h080, LC_LRTY = 11'h100, LC_LBAD = 11'h180, LC_LAU = 11'h280, LC_LXU = 11'h300, LC_LUP = 11'h400;
 
@@ -168,8 +173,14 @@ module usb3_dev_pipe #(
   integer      rf0_n, rf1_n, rf0_r, rf1_r, rf0_w, rf1_w, os_cnt, os_len, skp_nth, idle_nth, lf1_n, dsel, di;
   logic [7:0]  x_d1;
   logic        x_k1;
-  logic [9:0]  dl1 [0:7];
-  logic [9:0]  dl_use;
+  logic [14:0] dl1 [0:7];   // lane 1 delay line (fault 58 / 62): {TxSyncHeader, TxStartBlock, TxElecIdle, TxDataK, TxData}
+  logic [14:0] dl_use;
+  // Gen 2x2: lane 1 scrambler / DC balance (seed 0607BBh), receive descrambler and block state, header fault bookkeeping
+  logic [22:0] t_scr1, r_scr1;
+  integer      tx_dc1, tx_bal1, rg_idx1, hb_n, hdr_left;
+  logic        rg_ctl1, x_sb1;
+  logic [7:0]  rg_kind1;
+  logic [3:0]  x_sh1;
   logic [3:0]  o_pd1;
   logic        o_txei1, o_txdet1;
   integer rp_st, rp_cnt;
@@ -192,7 +203,8 @@ module usb3_dev_pipe #(
   integer fault_poll_done;
   integer remote_credit, local_free, hp_fail;      // credit class 0 (Gen 1: the only class; Gen 2: Type 1)
   integer remote_credit1, local_free1;             // Gen 2: Type 2 (asynchronous data packets)
-  logic [1:0] tx_cred_idx, rx_cred_idx, tx_cred_idx1, rx_cred_idx1;
+  logic [2:0] tx_cred_idx, rx_cred_idx, tx_cred_idx1, rx_cred_idx1;
+  integer     ncred;                               // Rx header buffers / credit letters per class: 4 (A..D), 7 (A..G) in Gen 2x2 (7.2.4.1.2, Table 7-5)
   logic   got_adv, got_cred, got_cred1, rx_bad, want_rec, ever_u0;
   integer lcq_n;
   logic [10:0] lcq [0:15];
@@ -539,7 +551,19 @@ module usb3_dev_pipe #(
   // all credit classes in use are fully returned / all buffers free (power management preconditions)
   function automatic cred_full(input integer dummy);
     begin
-      cred_full = (local_free == 4 && remote_credit == 4 && got_cred) && (!g2 || (local_free1 == 4 && remote_credit1 == 4 && got_cred1));
+      cred_full = (local_free == ncred && remote_credit == ncred && got_cred) && (!g2 || (local_free1 == ncred && remote_credit1 == ncred && got_cred1));
+    end
+  endfunction
+
+  function automatic [2:0] cnext(input [2:0] i);
+    begin
+      cnext = (i + 3'd1 >= ncred) ? 3'd0 : (i + 3'd1);
+    end
+  endfunction
+  // the type-2 series flag of LCRD1_x / LCRD2_x: b2 in x1 operation, b3 in Gen 2x2 (Table 7-5)
+  function automatic [10:0] lc_c1(input integer dummy);
+    begin
+      lc_c1 = (g2 && x2_on) ? 11'h8 : 11'h4;
     end
   endfunction
 
@@ -824,9 +848,121 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // one symbol of lane `lane` of a Gen 2 stream: scrambler, SKP LFSR-state symbols and DC balance of that lane (6.13.5: seed 1DBFBCh lane 0, 0607BBh lane 1)
+  task automatic g2_proc(input integer lane, input [12:0] sy, input integer idx, input integer ut, output [7:0] w);
+    logic [22:0] sc;
+    integer dc, bal, md;
+    logic [7:0] d;
+    begin
+      sc = lane ? t_scr1 : t_scr; dc = lane ? tx_dc1 : tx_dc; bal = lane ? tx_bal1 : tx_bal;
+      md = sy[11:8]; d = sy[7:0];
+      if (ut == U_SDS && idx == 0) dc = 0;
+      w = d;
+      case (md)
+        M_DATA: begin w = d ^ scr2_mask(sc); sc = scr2_adv8(sc); end
+        M_RAW: w = d;
+        M_RAWADV: begin w = d; sc = scr2_adv8(sc); end
+        M_TS14: begin
+          if (bal > 31) begin w = 8'h20; sc = scr2_adv8(sc); end
+          else if (bal < -31) begin w = 8'hdf; sc = scr2_adv8(sc); end
+          else begin w = d ^ scr2_mask(sc); sc = scr2_adv8(sc); end
+        end
+        M_TS15: begin
+          if (bal > 15) begin w = 8'h08; sc = scr2_adv8(sc); end
+          else if (bal < -15) begin w = 8'hf7; sc = scr2_adv8(sc); end
+          else begin w = d ^ scr2_mask(sc); sc = scr2_adv8(sc); end
+        end
+        M_SYNCLAST: begin w = d; sc = lane ? G2_SEED1 : G2_SEED; end
+        M_SEED0: w = {~sc[22], sc[22:16]};
+        M_SEED1: w = sc[15:8];
+        M_SEED2: w = sc[7:0];
+        default: w = d;
+      endcase
+      if (ut == U_TS1 || ut == U_TS2 || ut == U_TSEQ) begin
+        dc = dc + omz(w);
+        if (dc > 511) dc = 511;
+        if (dc < -511) dc = -511;
+        if (idx == 11) bal = dc;
+      end
+      if (lane) begin t_scr1 = sc; tx_dc1 = dc; tx_bal1 = bal; end
+      else begin t_scr = sc; tx_dc = dc; tx_bal = bal; end
+    end
+  endtask
+
+  // one lane tick of Gen 2x2 (USB 3.2 6.13.4, 6.13.6): ordered sets (control blocks) go out on both lanes at once, every other unit is striped (symbol 2n on lane 0, 2n + 1 on lane 1;
+  // an odd unit is padded by an idle symbol), a data block is 16 ticks long on each lane, so idle pairs pad a unit to the block boundary before an ordered set. Faults: 59 the third SKP
+  // ordered set carries CDh where lane 0 has the SKP symbol CCh (lane 1 only; the block structure the PHY frames by stays intact), 60 one bit of a lane 1 idle symbol is flipped after scrambling, 63 the block header of one lane 1 data
+  // block reads "control" while lane 0 sends "data" (U3-W5)
+  task automatic emit2x2(input integer next);
+    logic [12:0] sy, sy1;
+    logic [7:0] w, w1;
+    logic ctl, sb;
+    integer nx, first, second;
+    logic need_sync;
+    begin
+      if (u_idx >= u_len) begin
+        nx = next;
+        need_sync = 1'b0;
+        if (nx == U_TS1 || nx == U_TS2) begin
+          if (ts_since_sync >= 32) begin need_sync = 1'b1; ts_since_sync = 0; end
+          ts_since_sync = ts_since_sync + 1;
+        end else if (nx == U_TSEQ) begin
+          if (tseq_since_sync >= 16384) begin need_sync = 1'b1; tseq_since_sync = 0; end
+          tseq_since_sync = tseq_since_sync + 1;
+        end
+        first = need_sync ? U_SYNC : nx;
+        second = need_sync ? nx : U_NONE;
+        if (is_os(first) && blk_pos != 0) begin
+          u_ch0 = first; u_ch1 = second;
+          u_type = U_PAD;
+        end else begin
+          u_ch0 = second; u_ch1 = U_NONE;
+          u_type = first;
+        end
+        u_idx = 0;
+        u_len = unit_len2(u_type);
+        if (u_type == U_SKP && fault == 6'd59) skp_nth = skp_nth + 1;
+      end
+      sy = unit_sym2(u_type, u_idx);
+      ctl = sy[12];
+      if (ctl || u_type == U_PAD) sy1 = sy;
+      else if (u_idx + 1 < u_len) sy1 = unit_sym2(u_type, u_idx + 1);
+      else sy1 = {1'b0, M_DATA[3:0], 8'h5a};
+      g2_proc(0, sy, u_idx, u_type, w);
+      g2_proc(1, sy1, u_idx, u_type, w1);
+      if (fault == 6'd59 && u_type == U_SKP && skp_nth == 3 && u_idx == 2) w1 = 8'hcd;
+      if (fault == 6'd60 && u_type == U_IDLE) begin
+        idle_nth = idle_nth + 1;
+        if (idle_nth == 40) w1 = w1 ^ 8'h20;
+      end
+      sb = ctl ? (u_idx == 0) : (blk_pos == 0);
+      if (!ctl && blk_pos == 0 && st == S_U0) begin
+        hb_n = hb_n + 1;
+        if (fault == 6'd63 && hb_n == 40) hdr_left = 16;
+      end
+      x_sh1 = (ctl || hdr_left > 0) ? 4'b1100 : 4'b0011;
+      if (!ctl && hdr_left > 0) hdr_left = hdr_left - 1;
+      if (!ctl) blk_pos = (blk_pos + 1) % 16;
+      tx_data <= w;
+      tx_data_k <= 1'b0;
+      tx_start_block <= sb;
+      tx_sync_header <= ctl ? 4'b1100 : 4'b0011;
+      x_d1 = w1;
+      x_k1 = 1'b0;
+      x_sb1 = sb;
+      if (u_type != U_SKP) skp_y = skp_y + 1;
+      u_idx = u_idx + ((ctl || u_type == U_PAD) ? 1 : 2);
+      if (u_idx >= u_len && u_ch0 != U_NONE) begin
+        u_type = u_ch0; u_ch0 = u_ch1; u_ch1 = U_NONE;
+        u_idx = 0;
+        u_len = unit_len2(u_type);
+      end
+    end
+  endtask
+
   task automatic emit(input integer next);
     begin
-      if (g2) emit2(next); else if (x2_on) emit1x2(next); else emit1(next);
+      if (g2 && x2_on) emit2x2(next); else if (g2) emit2(next); else if (x2_on) emit1x2(next); else emit1(next);
     end
   endtask
 
@@ -1239,21 +1375,21 @@ module usb3_dev_pipe #(
       q_n = q_n - 1;
       if (cl) begin
         local_free1 = local_free1 + 1;
-        push_lc(LC_LCRD0 | 11'h4 | tx_cred_idx1);
-        tx_cred_idx1 = tx_cred_idx1 + 2'd1;
+        push_lc(LC_LCRD0 | lc_c1(0) | tx_cred_idx1);
+        tx_cred_idx1 = cnext(tx_cred_idx1);
       end else begin
         local_free = local_free + 1;
         if (fault == 6'd20 && !fault20_done && configured) begin
           // defect: an LCRD letter is skipped (the credit index is not in the order A, B, C, D)
           fault20_done = 1;
-          tx_cred_idx = tx_cred_idx + 2'd1;
+          tx_cred_idx = cnext(tx_cred_idx);
         end
         push_lc(LC_LCRD0 | tx_cred_idx);
-        tx_cred_idx = tx_cred_idx + 2'd1;
+        tx_cred_idx = cnext(tx_cred_idx);
         if (fault == 6'd2 && !fault2_done && configured) begin
           fault2_done = 1;
           push_lc(LC_LCRD0 | tx_cred_idx);
-          tx_cred_idx = tx_cred_idx + 2'd1;
+          tx_cred_idx = cnext(tx_cred_idx);
         end
       end
     end
@@ -1269,8 +1405,9 @@ module usb3_dev_pipe #(
       u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
       rx_act_t = cyc; last_tx_t = cyc; pend_t = cyc; traffic_t = cyc;
       pend_go = 0; wake_init = 0; nb_inflight = 0;
+      ncred = (g2 && x2_on) ? 7 : 4;
       if (!rec) begin
-        tx_seq = 0; rx_seq = 0; nb_inflight = 0; out_valid = 0; q_rd = 0; q_wr = 0; q_n = 0; local_free = 4; local_free1 = 4; ctl_stage = 0; in_inflight = 0; tx_pend = 0; need_tx = 0;
+        tx_seq = 0; rx_seq = 0; nb_inflight = 0; out_valid = 0; q_rd = 0; q_wr = 0; q_n = 0; local_free = ncred; local_free1 = ncred; ctl_stage = 0; in_inflight = 0; tx_pend = 0; need_tx = 0;
       end
       remote_credit = 0; remote_credit1 = 0; tx_cred_idx = 0; rx_cred_idx = 0; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_adv = 0; got_cred = 0; got_cred1 = 0;
       rx_bad = 0; hp_fail = 0; pm_state = 0; want_rec = 0;
@@ -1279,10 +1416,10 @@ module usb3_dev_pipe #(
       lg = (rx_seq - 4'd1) & smask[3:0];
       push_lc(LC_GOOD0 | {7'h00, lg});
       for (k = 0; k < local_free; k = k + 1) push_lc(LC_LCRD0 | k);
-      tx_cred_idx = local_free;
+      tx_cred_idx = (local_free >= ncred) ? 0 : local_free;
       if (g2) begin
-        for (k = 0; k < local_free1; k = k + 1) push_lc(LC_LCRD0 | 11'h4 | k);
-        tx_cred_idx1 = local_free1;
+        for (k = 0; k < local_free1; k = k + 1) push_lc(LC_LCRD0 | lc_c1(0) | k);
+        tx_cred_idx1 = (local_free1 >= ncred) ? 0 : local_free1;
       end
       if (!ever_u0) begin
         // Port Capability: Gen 1x1: speed bit 0 and four header buffers; otherwise both reserved (zero) (Table 8-7); upstream-capable only. Fault 22: the Gen 1 form at Gen 2.
@@ -1412,17 +1549,17 @@ module usb3_dev_pipe #(
             out_valid = 0;
           end else want_rec = 1;
         end else if (cls == 0 && ty == 1) begin
-          rcls = g2 && info[2];
+          rcls = g2 && ((g2 && x2_on) ? info[3] : info[2]);
           if (!got_adv) want_rec = 1;
-          else if (info[1:0] != (rcls ? rx_cred_idx1 : rx_cred_idx)) want_rec = 1;
+          else if (((g2 && x2_on) ? info[2:0] : {1'b0, info[1:0]}) != (rcls ? rx_cred_idx1 : rx_cred_idx)) want_rec = 1;
           else if (rcls) begin
-            rx_cred_idx1 = rx_cred_idx1 + 2'd1;
+            rx_cred_idx1 = cnext(rx_cred_idx1);
             got_cred1 = 1;
-            if (remote_credit1 < 4) remote_credit1 = remote_credit1 + 1;
+            if (remote_credit1 < ncred) remote_credit1 = remote_credit1 + 1;
           end else begin
-            rx_cred_idx = rx_cred_idx + 2'd1;
+            rx_cred_idx = cnext(rx_cred_idx);
             got_cred = 1;
-            if (remote_credit < 4) remote_credit = remote_credit + 1;
+            if (remote_credit < ncred) remote_credit = remote_credit + 1;
           end
         end else if (cls == 0 && ty == 2) begin
           rx_bad = 0;
@@ -1759,6 +1896,89 @@ module usb3_dev_pipe #(
             rx_core(b[16], b[15:8], b[7:0]);
           end
         end
+      end
+    end
+  endtask
+
+  // ---- dual-lane Gen 2 receive: the two lanes' symbols with their block pins go through the same FIFOs, are aligned on the first control block start of each lane and merged tick by tick
+  // (lane 0 symbol, then lane 1 symbol); lane 0 is the full receiver (`rx_symbol2`), lane 1 keeps its own descrambler and block state (`rx_symbol2_l1`) and feeds the packet parser ----
+  function automatic os_start2(input [16:0] e);
+    os_start2 = e[8] && e[12:9] == 4'b1100;
+  endfunction
+
+  task automatic lane_push2(input integer lane, input sb, input [3:0] sh, input [7:0] d);
+    logic [16:0] e;
+    begin
+      e = {4'b0000, sh, sb, d};
+      if (lane == 0) begin
+        if (rf0_n >= 16) begin rf0_r = (rf0_r + 1) % 16; rf0_n = rf0_n - 1; end
+        rf0[rf0_w] = e; rf0_w = (rf0_w + 1) % 16; rf0_n = rf0_n + 1;
+      end else begin
+        if (rf1_n >= 16) begin rf1_r = (rf1_r + 1) % 16; rf1_n = rf1_n - 1; end
+        rf1[rf1_w] = e; rf1_w = (rf1_w + 1) % 16; rf1_n = rf1_n + 1;
+      end
+    end
+  endtask
+
+  task automatic rx_symbol2_l1(input [7:0] d, input sb, input [3:0] sh);
+    logic [7:0] dv;
+    begin
+      if (sb) begin rg_ctl1 = (sh == 4'b1100); rg_idx1 = 0; end
+      if (rg_ctl1) begin
+        if (rg_idx1 == 0) rg_kind1 = d;
+        if (rg_kind1 == 8'h1e || rg_kind1 == 8'h2d || rg_kind1 == 8'h87) begin
+          if (rg_idx1 < 16) r_scr1 = scr2_adv8(r_scr1);
+        end else if (rg_kind1 == 8'h00) begin
+          if (rg_idx1 == 15) r_scr1 = G2_SEED1;
+        end else if (rg_kind1 == 8'he1) r_scr1 = scr2_adv8(r_scr1);
+        rg_idx1 = rg_idx1 + 1;
+      end else begin
+        dv = d ^ scr2_mask(r_scr1);
+        r_scr1 = scr2_adv8(r_scr1);
+        parse2(dv);
+      end
+    end
+  endtask
+
+  task automatic lane_step2();
+    integer i, p0, p1;
+    logic [16:0] a, b;
+    begin
+      if (!rx_aligned) begin
+        p0 = -1; p1 = -1;
+        for (i = rf0_n - 1; i >= 0; i = i - 1) if (os_start2(rf0[(rf0_r + i) % 16])) p0 = i;
+        for (i = rf1_n - 1; i >= 0; i = i - 1) if (os_start2(rf1[(rf1_r + i) % 16])) p1 = i;
+        if (p0 >= 0 && p1 >= 0) begin
+          rf0_r = (rf0_r + p0) % 16; rf0_n = rf0_n - p0;
+          rf1_r = (rf1_r + p1) % 16; rf1_n = rf1_n - p1;
+          rx_aligned = 1;
+        end
+      end
+      if (rx_aligned) begin
+        while (rf0_n > 0 && rf1_n > 0) begin
+          a = rf0[rf0_r]; rf0_r = (rf0_r + 1) % 16; rf0_n = rf0_n - 1;
+          b = rf1[rf1_r]; rf1_r = (rf1_r + 1) % 16; rf1_n = rf1_n - 1;
+          // BH0 and BH1 valid but different (7.3.13): Recovery; lane 0's header is used for both lanes from then on (no cascade through the descramblers)
+          if (a[8] && b[8] && a[12:9] != b[12:9]) begin
+            if (st == S_U0) want_rec = 1;
+            b[12:9] = a[12:9];
+          end
+          rx_symbol2(a[7:0], a[8], a[12:9]);
+          rx_symbol2_l1(b[7:0], b[8], b[12:9]);
+        end
+      end
+    end
+  endtask
+
+  task automatic x2g2_rx_cycle();
+    begin
+      if (!rx_valid && !rx_valid1) begin
+        rp_st = 0;
+        rf0_n = 0; rf1_n = 0; rf0_r = 0; rf1_r = 0; rf0_w = 0; rf1_w = 0; rx_aligned = 0;
+      end else begin
+        if (rx_valid) lane_push2(0, rx_start_block, rx_sync_header, rx_data);
+        if (rx_valid1) lane_push2(1, rx_start_block1, rx_sync_header1, rx_data1);
+        lane_step2();
       end
     end
   endtask
@@ -2125,7 +2345,10 @@ module usb3_dev_pipe #(
           if (phy_status && rate_wait) begin
             rate_wait = 0;
             g2 = 1; skp_int = 640; smask = 15;
+            x2_on = cap_x2;
+            x2_rx_reset();
             t_scr = G2_SEED; tx_dc = 0; tx_bal = 0; blk_pos = 0;
+            t_scr1 = G2_SEED1; tx_dc1 = 0; tx_bal1 = 0; r_scr1 = G2_SEED1; rg_ctl1 = 0; rg_idx1 = 0; hb_n = 0; hdr_left = 0;
             go_state(S_POLL_EQ);
             tseq_n = 1;
             o_txei = 0;
@@ -2154,7 +2377,7 @@ module usb3_dev_pipe #(
     lf_ph = 0; lf_tx_n = 0; lf_rx_n = 0; lf_rx_len = 0; lf_sent_at_first = 0; lf_rx_prev = 0; tseq_n = 0; ux_exit_len = 0; ux_t = 0; lfps_now = 0;
     ever_poll_ok = 0; comp_ping = 0; o_toz = 0; to_hit = 0; fault44_done = 0; comp_idx = 0; comp_n = 0; to_ph = 0; n_timeouts = 0; tx_ones_zeros = 1'b0;
     tx_seq = 0; rx_seq = 0; nb_inflight = 0; nb_left = 0; nb_ack = 0; nb_started = 0; plain_mode = 0; plain_tx = 0; neg_rxb = 0; n_fallbacks = 0; fault_poll_done = 0; out_seq = 0; out_valid = 0; out_has_dpp = 0; out_resent = 0; out_taken = 0; need_tx = 0; dpp_follow = 0; tx_pend = 0;
-    remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
+    ncred = 4; remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;
     traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0;
@@ -2166,9 +2389,10 @@ module usb3_dev_pipe #(
     neg_msgs = 0; hold_t = 0; ph_pend = 0; sg_cur_on = 0; end_scd_due = 0; lbpm_open = 0; cap_g2 = 0; cap_x2 = 0; hold_on = 0; own_q_on = 0; rate_wait = 0; warm_ph = 0; sc_win = 0; sc_n = 0; sc_since = 0; sc_prev = -1;
     scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0;
     remote_credit1 = 0; local_free1 = 4; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_cred1 = 0;
+    t_scr1 = G2_SEED1; r_scr1 = G2_SEED1; tx_dc1 = 0; tx_bal1 = 0; rg_ctl1 = 0; rg_idx1 = 0; rg_kind1 = 0; hb_n = 0; hdr_left = 0; x_sb1 = 0; x_sh1 = 4'b0011;
     x2_on = 0; x2_pwr = 0; rx_aligned = 0; rx_in_os = 0; w2_unit = 0; o_txdet_prev = 0; t_lfsr1 = 16'h8000; skp_nth = 0; idle_nth = 0; lf1_n = 0; x_d1 = 0; x_k1 = 0; o_pd1 = 4'd2; o_txei1 = 1; o_txdet1 = 0;
     x2_rx_reset();
-    for (k_i = 0; k_i < 8; k_i = k_i + 1) dl1[k_i] = 10'h200;
+    for (k_i = 0; k_i < 8; k_i = k_i + 1) dl1[k_i] = 15'h0200;
     fault25_done = 0; fault26_done = 0; fault27_done = 0; fault30_done = 0; fault31_done = 0; fault33_done = 0; fault34_done = 0; fault35_done = 0; fault20_done = 0; fault23_done = 0; fault24_done = 0; fault28_done = 0;
   end
 
@@ -2196,7 +2420,8 @@ module usb3_dev_pipe #(
       lf_rx_len = 0;
     end
     lf_rx_prev = lfps_now;
-    if (x2_on && !g2) x2_rx_cycle();
+    if (x2_on && g2) x2g2_rx_cycle();
+    else if (x2_on) x2_rx_cycle();
     else if (rx_valid) begin
       if (g2) rx_symbol2(rx_data, rx_start_block, rx_sync_header);
       else rx_symbol(rx_data_k, rx_data);
@@ -2232,6 +2457,8 @@ module usb3_dev_pipe #(
     tx_data_k <= 1'b0;
     x_d1 = 8'h00;
     x_k1 = 1'b0;
+    x_sb1 = 1'b0;
+    x_sh1 = 4'b0011;
     tx_start_block <= 1'b0;
     tx_sync_header <= 4'b0011;
     tx_data_valid <= 1'b1;
@@ -2554,9 +2781,9 @@ module usb3_dev_pipe #(
     if (fault == 6'd61 && o_pd == 4'd0 && lf1_n >= 1 && lf1_n <= 3 && !x2_on) begin o_txei1 = o_txei; o_txdet1 = o_txdet; end
     // fault 58 / 62: lane 1 trails lane 0 by four / three lane ticks (8000 ps / 6000 ps against the 6400 ps of Table 6-34; U3-W1 for the first, a legal run for the second)
     for (di = 7; di > 0; di = di - 1) dl1[di] = dl1[di - 1];
-    dl1[0] = {o_txei1, x_k1, x_d1};
+    dl1[0] = {x_sh1, x_sb1, o_txei1, x_k1, x_d1};
     dsel = (fault == 6'd58) ? 4 : (fault == 6'd62) ? 3 : 0;
     dl_use = dl1[dsel];
-    power_down1 <= o_pd1; tx_data1 <= dl_use[7:0]; tx_data_k1 <= dl_use[8]; tx_elec_idle1 <= dl_use[9]; tx_detect_rx1 <= o_txdet1; rx_termination1 <= o_term; rx_polarity1 <= 1'b0;
+    power_down1 <= o_pd1; tx_data1 <= dl_use[7:0]; tx_data_k1 <= dl_use[8]; tx_elec_idle1 <= dl_use[9]; tx_start_block1 <= dl_use[10]; tx_sync_header1 <= dl_use[14:11]; tx_detect_rx1 <= o_txdet1; rx_termination1 <= o_term; rx_polarity1 <= 1'b0;
   end
 endmodule

@@ -74,6 +74,12 @@ struct Ports {
     rx_data_k1: usize,
     rx_elec_idle1: usize,
     rx_status1: usize,
+    /// 128b/132b block pins of lane 1 (per lane: defined here, see `Phy2`).
+    tx_start_block1: usize,
+    tx_sync_header1: usize,
+    rx_start_block1: usize,
+    rx_sync_header1: usize,
+    rx_data_valid1: usize,
 }
 
 /// Decoder of the host's receive side (8b/10b with the free first disparity after idle).
@@ -128,6 +134,14 @@ impl LineDec {
                 self.free = true;
                 Item::Sym(s)
             }
+            LineItem::Sym22(a, b) => {
+                self.free = true;
+                Item::Sym2(a, b)
+            }
+            LineItem::Sym22One(l, s) => {
+                self.free = true;
+                Item::Sym2One(l, s)
+            }
             LineItem::Code(g) => {
                 let (mut d, mut rd) = decode(g, self.rd);
                 if self.free && !matches!(d, Dec::Ok { .. }) {
@@ -162,7 +176,7 @@ struct LWire {
 
 impl LWire {
     fn put(&mut self, item: LineItem, start: u64, period: u64) {
-        if matches!(item, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_)) {
+        if matches!(item, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_) | LineItem::Sym22(..) | LineItem::Sym22One(..)) {
             self.item = None;
             self.syms.push_back((start, item));
         } else {
@@ -418,6 +432,11 @@ impl Foreign for Usb3PipeHost {
                 rx_data_k1: idx_out(init, "rx_data_k1"),
                 rx_elec_idle1: idx_out(init, "rx_elec_idle1"),
                 rx_status1: idx_out(init, "rx_status1"),
+                tx_start_block1: idx_in(init, "tx_start_block1"),
+                tx_sync_header1: idx_in(init, "tx_sync_header1"),
+                rx_start_block1: idx_out(init, "rx_start_block1"),
+                rx_sync_header1: idx_out(init, "rx_sync_header1"),
+                rx_data_valid1: idx_out(init, "rx_data_valid1"),
             },
             name: init.instance.to_string(),
             host,
@@ -522,6 +541,8 @@ impl Foreign for Usb3PipeHost {
             tx_detect_rx: !io.input_has_x(p.tx_detect_rx1) && io.input_u64(p.tx_detect_rx1) & 1 != 0,
             rx_termination: !io.input_has_x(p.rx_termination1) && io.input_u64(p.rx_termination1) & 1 != 0,
             rx_polarity: !io.input_has_x(p.rx_polarity1) && io.input_u64(p.rx_polarity1) & 1 != 0,
+            tx_start_block: !io.input_has_x(p.tx_start_block1) && io.input_u64(p.tx_start_block1) & 1 != 0,
+            tx_sync_header: if io.input_has_x(p.tx_sync_header1) { 0 } else { (io.input_u64(p.tx_sync_header1) & 15) as u8 },
             ..m
         };
         self.cyc += 1;
@@ -655,6 +676,9 @@ impl Usb3PipeHost {
         io.set_output(self.p.rx_data_k1, u64::from(o1.rx_data_k));
         io.set_output(self.p.rx_elec_idle1, u64::from(o1.rx_elec_idle));
         io.set_output(self.p.rx_status1, u64::from(o1.rx_status));
+        io.set_output(self.p.rx_start_block1, u64::from(o1.rx_start_block));
+        io.set_output(self.p.rx_sync_header1, u64::from(o1.rx_sync_header));
+        io.set_output(self.p.rx_data_valid1, u64::from(o1.rx_data_valid));
         let o = &self.out;
         io.set_output(self.p.phy_status, u64::from(o.phy_status));
         io.set_output(self.p.rx_valid, u64::from(o.rx_valid));

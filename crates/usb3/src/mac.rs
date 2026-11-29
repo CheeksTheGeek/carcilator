@@ -9,6 +9,7 @@ use crate::hdr::*;
 use crate::neg::*;
 use crate::sym::*;
 use crate::lanes::{LaneRx, LaneTx};
+use crate::lanes2::{LaneRx2, LaneTx2};
 use crate::sym2::{SymRx2, SymTx2};
 use std::collections::VecDeque;
 
@@ -36,17 +37,20 @@ pub struct TxAny {
     pub g1: SymTx,
     pub g2: SymTx2,
     pub gen2: bool,
-    /// Dual-lane operation (Gen 1x2): the units go through the lane layer, `pop2` takes the two lane symbols of a tick.
+    /// Dual-lane operation (Gen 1x2, Gen 2x2): the units go through the lane layer, `pop2` takes the two lane symbols of a tick.
     pub x2: bool,
     pub lt: LaneTx,
+    pub lt2: LaneTx2,
 }
 
 impl TxAny {
     pub fn with_lanes(gen2: bool, x2: bool) -> TxAny {
-        TxAny { g1: SymTx::default(), g2: SymTx2::default(), gen2, x2, lt: LaneTx::new() }
+        TxAny { g1: SymTx::default(), g2: SymTx2::default(), gen2, x2, lt: LaneTx::new(), lt2: LaneTx2::new() }
     }
     pub fn is_empty(&self) -> bool {
-        if self.x2 {
+        if self.x2 && self.gen2 {
+            self.lt2.is_empty()
+        } else if self.x2 {
             self.lt.is_empty()
         } else if self.gen2 {
             self.g2.is_empty()
@@ -55,7 +59,9 @@ impl TxAny {
         }
     }
     pub fn clear(&mut self) {
-        if self.x2 {
+        if self.x2 && self.gen2 {
+            self.lt2.clear()
+        } else if self.x2 {
             self.lt.clear()
         } else if self.gen2 {
             self.g2.clear()
@@ -64,40 +70,52 @@ impl TxAny {
         }
     }
     pub fn ts(&mut self, two: bool, linkfn: u8) {
-        if self.x2 { self.lt.ts(two, linkfn) } else if self.gen2 { self.g2.ts(two, linkfn) } else { self.g1.ts(two, linkfn) }
+        if self.x2 && self.gen2 { self.lt2.ts(two, linkfn) } else if self.x2 { self.lt.ts(two, linkfn) } else if self.gen2 { self.g2.ts(two, linkfn) } else { self.g1.ts(two, linkfn) }
     }
     pub fn tseq(&mut self) {
-        if self.x2 { self.lt.tseq() } else if self.gen2 { self.g2.tseq() } else { self.g1.tseq() }
+        if self.x2 && self.gen2 { self.lt2.tseq() } else if self.x2 { self.lt.tseq() } else if self.gen2 { self.g2.tseq() } else { self.g1.tseq() }
     }
     pub fn skp(&mut self) {
-        if self.x2 { self.lt.skp() } else if self.gen2 { self.g2.skp() } else { self.g1.skp() }
+        if self.x2 && self.gen2 { self.lt2.skp() } else if self.x2 { self.lt.skp() } else if self.gen2 { self.g2.skp() } else { self.g1.skp() }
     }
     pub fn idle(&mut self) {
-        if self.x2 { self.lt.idle() } else if self.gen2 { self.g2.idle() } else { self.g1.idle() }
+        if self.x2 && self.gen2 { self.lt2.idle() } else if self.x2 { self.lt.idle() } else if self.gen2 { self.g2.idle() } else { self.g1.idle() }
     }
     pub fn hp(&mut self, b: &[u8; 16]) {
-        if self.x2 { self.lt.hp(b) } else if self.gen2 { self.g2.hp(b) } else { self.g1.hp(b) }
+        if self.x2 && self.gen2 { self.lt2.hp(b) } else if self.x2 { self.lt.hp(b) } else if self.gen2 { self.g2.hp(b) } else { self.g1.hp(b) }
     }
     /// A data packet header (Gen 2: DPHSTART and the length replica).
     pub fn dph(&mut self, b: &[u8; 16], len: u16) {
-        if self.x2 { self.lt.hp(b) } else if self.gen2 { self.g2.dph(b, len) } else { self.g1.hp(b) }
+        if self.x2 && self.gen2 { self.lt2.dph(b, len) } else if self.x2 { self.lt.hp(b) } else if self.gen2 { self.g2.dph(b, len) } else { self.g1.hp(b) }
     }
     pub fn lc(&mut self, w: u16) {
-        if self.x2 { self.lt.lc(w) } else if self.gen2 { self.g2.lc(w) } else { self.g1.lc(w) }
+        if self.x2 && self.gen2 { self.lt2.lc(w) } else if self.x2 { self.lt.lc(w) } else if self.gen2 { self.g2.lc(w) } else { self.g1.lc(w) }
     }
     pub fn dpp(&mut self, d: &[u8], crc: u32, abort: bool) {
-        if self.x2 { self.lt.dpp(d, crc, abort) } else if self.gen2 { self.g2.dpp(d, crc, abort) } else { self.g1.dpp(d, crc, abort) }
+        if self.x2 && self.gen2 { self.lt2.dpp(d, crc, abort) } else if self.x2 { self.lt.dpp(d, crc, abort) } else if self.gen2 { self.g2.dpp(d, crc, abort) } else { self.g1.dpp(d, crc, abort) }
+    }
+    /// A SYNC ordered set (Gen 2 only).
+    pub fn sync(&mut self) {
+        if self.x2 { self.lt2.sync() } else { self.g2.sync() }
+    }
+    /// An SDS ordered set (Gen 2 only).
+    pub fn sds(&mut self) {
+        if self.x2 { self.lt2.sds() } else { self.g2.sds() }
+    }
+    /// The line was idle: the Gen 2 block alignment starts afresh with the next symbol.
+    pub fn restart(&mut self) {
+        if self.x2 { self.lt2.restart() } else { self.g2.restart() }
     }
     pub fn pop(&mut self) -> Option<Sym> {
         if self.gen2 { self.g2.pop() } else { self.g1.pop() }
     }
-    /// The two lane symbols of the next lane tick (Gen 1x2).
+    /// The two lane symbols of the next lane tick (Gen 1x2, Gen 2x2).
     pub fn pop2(&mut self) -> Option<[Sym; 2]> {
-        self.lt.pop2()
+        if self.gen2 { self.lt2.pop2() } else { self.lt.pop2() }
     }
     /// The symbol popped last belongs to a SKP ordered set.
     pub fn last_skp(&self, s: Sym) -> bool {
-        if self.gen2 { self.g2.last_skp } else { s.k && s.d == SKP }
+        if self.x2 && self.gen2 { self.lt2.last_skp } else if self.gen2 { self.g2.last_skp } else { s.k && s.d == SKP }
     }
 }
 
@@ -106,9 +124,10 @@ pub struct RxAny {
     pub g1: SymRx,
     pub g2: SymRx2,
     pub gen2: bool,
-    /// Dual-lane operation (Gen 1x2): both lanes are de-skewed, descrambled and merged by the lane layer.
+    /// Dual-lane operation (Gen 1x2, Gen 2x2): both lanes are de-skewed, descrambled and merged by the lane layer.
     pub x2: bool,
     pub lr: LaneRx,
+    pub lr2: LaneRx2,
 }
 
 impl RxAny {
@@ -116,10 +135,12 @@ impl RxAny {
         RxAny::with_lanes(gen2, false)
     }
     pub fn with_lanes(gen2: bool, x2: bool) -> RxAny {
-        RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2, x2, lr: LaneRx::default() }
+        RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2, x2, lr: LaneRx::default(), lr2: LaneRx2::new() }
     }
     pub fn reset(&mut self) {
-        if self.x2 {
+        if self.x2 && self.gen2 {
+            self.lr2.reset()
+        } else if self.x2 {
             self.lr.reset()
         } else if self.gen2 {
             self.g2.reset()
@@ -132,12 +153,30 @@ impl RxAny {
     }
     /// One lane tick of a dual-lane line at time `t` (the parser sees `t` on lane 0 and `t` on lane 1: `LaneRx::div` is 1).
     pub fn push2(&mut self, a: Sym, b: Sym, t: u64) {
-        self.lr.push(0, a, t);
-        self.lr.push(1, b, t);
-        self.lr.step();
+        if self.gen2 {
+            self.lr2.push(0, a, t);
+            self.lr2.push(1, b, t);
+            self.lr2.step();
+        } else {
+            self.lr.push(0, a, t);
+            self.lr.push(1, b, t);
+            self.lr.step();
+        }
+    }
+    /// A symbol on one lane only (the other lane is in electrical idle: Gen 2x2 lane skew at the start or end of a stream).
+    pub fn push_lane(&mut self, lane: usize, s: Sym, t: u64) {
+        if self.gen2 {
+            self.lr2.push(lane, s, t);
+            self.lr2.step();
+        } else {
+            self.lr.push(lane, s, t);
+            self.lr.step();
+        }
     }
     pub fn pop_ev(&mut self) -> Option<Ev> {
-        if self.x2 {
+        if self.x2 && self.gen2 {
+            self.lr2.pop_ev()
+        } else if self.x2 {
             self.lr.rx.out.pop_front()
         } else if self.gen2 {
             self.g2.out.pop_front()
@@ -163,6 +202,8 @@ pub enum Item {
     Sym2(Sym, Sym),
     /// LFPS on both lanes: a defect of the transmitter (rule `U3-W4`); a receiver sees LFPS.
     Lfps2,
+    /// Gen 2x2: one lane carries a symbol, the other is in electrical idle (the head and the tail of a stream whose lanes are skewed, or the other lane's PHY still in P2).
+    Sym2One(u8, Sym),
 }
 
 /// Link states (7.5). Substates of Polling / Recovery / Hot Reset are separate variants.
@@ -395,6 +436,8 @@ pub enum Fault {
     LaneIdle(u32),
     /// Gen 1x2: the `n`th LFPS burst is also driven on lane 1 (rule `U3-W4`).
     LaneLfps(u32),
+    /// Gen 2x2: the header of the `n`th data block of lane 1 reads "control" while lane 0 sends "data" (rule `U3-W5`).
+    LaneHeader(u32),
 }
 
 /// A packet received from the link partner.
@@ -558,6 +601,8 @@ pub struct Mac {
     tx_cred_idx: [u8; 2],
     rx_cred_idx: [u8; 2],
     local_free: [u8; 2],
+    /// Rx buffers per credit class and the credit letters in use: 4 (A..D), 7 (A..G) in Gen 2x2 (7.2.4.1, Table 7-5).
+    ncred: u8,
     got_adv: bool,
     got_cred: [bool; 2],
     /// Header sequence number mask (7 SuperSpeed, 15 SuperSpeedPlus).
@@ -684,6 +729,7 @@ impl Mac {
             tx_cred_idx: [0; 2],
             rx_cred_idx: [0; 2],
             local_free: [4; 2],
+            ncred: 4,
             got_adv: false,
             got_cred: [false; 2],
             smask: if gen2 { 15 } else { 7 },
@@ -723,9 +769,20 @@ impl Mac {
         m.neg = neg;
         m.alt = alt;
         m.cap_gen2 = cap_gen2 && m.alt.is_some();
-        assert!(!(m.cap_gen2 && m.cfg.cap_x2), "Gen 2x2 is not modelled yet");
+        m.ncred = if m.cfg.gen2 && x2 { 7 } else { 4 };
+        m.local_free = [m.ncred; 2];
         m.set(L::RxDetectQuiet);
         m
+    }
+
+    /// Dual-lane operation doubles the link flow control timers PM_LC_TIMER (4 -> 8 us) and PM_ENTRY_TIMER (8 -> 16 us, Table 7-8) and the Polling.Active / Polling.Configuration
+    /// timeouts (12 -> 24 ms, Table 7-12, 7.5.4.8.1, 7.5.4.9.1); the other values are those of x1 operation.
+    fn x2f(&self) -> u64 {
+        if self.x2_on { 2 } else { 1 }
+    }
+    /// The factor the x2 timers carry (2 on two lanes).
+    pub fn x2_timer_scale(&self) -> u64 {
+        self.x2f()
     }
 
     /// Operate at the other rate (SuperSpeedPlus ports only): the timing set, the serializer and the parser are exchanged, the tick counters are rescaled to the new tick.
@@ -746,6 +803,8 @@ impl Mac {
         self.tx = TxAny::with_lanes(gen2, x2);
         self.rx = RxAny::with_lanes(gen2, x2);
         self.smask = if gen2 { 15 } else { 7 };
+        self.ncred = if gen2 && x2 { 7 } else { 4 };
+        self.local_free = [self.ncred; 2];
         self.lfps_rx_len = 0;
         self.lfps_rx_prev = false;
         self.lfps_idle_len = 0;
@@ -775,7 +834,12 @@ impl Mac {
         self.lf = Lf::None;
     }
 
-    /// The port operates on two lanes (Gen 1x2).
+    /// The remote Rx header buffer credit counts of the two classes (Type 1, Type 2) and the number of Rx header buffers per class (4; 7 in Gen 2x2).
+    pub fn credit_state(&self) -> ([u8; 2], u8) {
+        (self.remote_credit, self.ncred)
+    }
+
+    /// The port operates on two lanes (Gen 1x2, Gen 2x2).
     pub fn x2_on(&self) -> bool {
         self.x2_on
     }
@@ -843,18 +907,18 @@ impl Mac {
         self.local_free[c] += 1;
         let mut x = self.tx_cred_idx[c];
         if self.fault == Fault::LcrdSkip(self.n_cred + 1) {
-            x = (x + 1) & 3;
-            self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) & 3;
+            x = (x + 1) % self.ncred;
+            self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) % self.ncred;
         }
         self.n_cred += 1;
         let l = self.lcrd(c, x);
         self.lc_q.push_back(l);
-        self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) & 3;
+        self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) % self.ncred;
         if self.fault == Fault::ExtraLcrd(self.n_cred) {
             // one more credit than there are buffers, in the right letter order: the partner's credit count would exceed four
             let l = self.lcrd(c, self.tx_cred_idx[c]);
             self.lc_q.push_back(l);
-            self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) & 3;
+            self.tx_cred_idx[c] = (self.tx_cred_idx[c] + 1) % self.ncred;
         }
         Some(p)
     }
@@ -911,8 +975,8 @@ impl Mac {
             && self.tx_pending.is_empty()
             && self.rx_q.is_empty()
             && self.lc_q.is_empty()
-            && self.local_free[..self.ncls()].iter().all(|&x| x == 4)
-            && self.remote_credit[..self.ncls()].iter().all(|&x| x == 4)
+            && self.local_free[..self.ncls()].iter().all(|&x| x == self.ncred)
+            && self.remote_credit[..self.ncls()].iter().all(|&x| x == self.ncred)
             && self.got_adv
             && self.got_cred[..self.ncls()].iter().all(|&x| x)
             && self.awaiting_dpp.is_none()
@@ -972,7 +1036,7 @@ impl Mac {
             self.txbuf.clear();
             self.rx_q.clear();
             self.awaiting_dpp = None;
-            self.local_free = [4; 2];
+            self.local_free = [self.ncred; 2];
         }
         self.next_tx_idx = 0;
         for s in &mut self.txbuf {
@@ -995,7 +1059,7 @@ impl Mac {
                 let l = self.lcrd(c, i);
                 self.lc_q.push_back(l);
             }
-            self.tx_cred_idx[c] = self.local_free[c] & 3;
+            self.tx_cred_idx[c] = self.local_free[c] % self.ncred;
         }
         self.pend_deadline = Some(self.now + self.cfg.pending_hp);
         self.cred_deadline = [Some(self.now + self.cfg.credit_hp), if self.cfg.gen2 { Some(self.now + self.cfg.credit_hp) } else { None }];
@@ -1022,6 +1086,10 @@ impl Mac {
                 self.lfps_rx_note(false);
                 self.rx.push2(a, b, self.now);
             }
+            Item::Sym2One(l, s) => {
+                self.lfps_rx_note(false);
+                self.rx.push_lane(l as usize, s, self.now);
+            }
             Item::Lfps | Item::Lfps2 => {
                 self.lfps_rx_note(true);
                 self.rx.reset();
@@ -1033,6 +1101,14 @@ impl Mac {
         }
         while let Some(e) = self.rx.pop_ev() {
             self.on_ev(e);
+        }
+        if self.rx.x2 && self.rx.gen2 && !self.rx.lr2.lane_ev.is_empty() {
+            // 7.3.13: two valid block headers that differ (BH0 != BH1) take the port to Recovery; the other lane findings are the checker's business
+            let bad = self.rx.lr2.lane_ev.iter().any(|e| matches!(e, crate::lanes::LaneEv::HeaderMismatch));
+            self.rx.lr2.lane_ev.clear();
+            if bad && self.st == L::U0 && self.want_recovery.is_none() {
+                self.want_recovery = Some("BH0 != BH1");
+            }
         }
         // an upstream port detects a Warm Reset in every state but eSS.Disabled: LFPS of at least tResetDelay (6.9.3)
         if self.role == Role::Up && self.st != L::Disabled {
@@ -1055,9 +1131,9 @@ impl Mac {
         }
         let mut out = self.run(far_term);
         out = self.lane_faults(out);
-        if self.cfg.gen2 && !matches!(out, Item::Sym(_) | Item::Sym2(..)) && self.tx.is_empty() {
+        if self.cfg.gen2 && !matches!(out, Item::Sym(_) | Item::Sym2(..) | Item::Sym2One(..)) && self.tx.is_empty() {
             // electrical idle / LFPS: the block alignment starts afresh with the next symbol
-            self.tx.g2.restart();
+            self.tx.restart();
         }
         out
     }
@@ -1217,9 +1293,10 @@ impl Mac {
             }
             RxEv::Lc { w0, w1 } => {
                 let ssp = self.cfg.gen2;
+                let x22 = self.cfg.gen2 && self.x2_on;
                 // SuperSpeed: both words equal and good; SuperSpeedPlus: one good word is enough (7.3.5)
                 let c = if ssp {
-                    Lc::from_word_gen(w0, true).or_else(|_| Lc::from_word_gen(w1, true))
+                    Lc::from_word_x(w0, true, x22).or_else(|_| Lc::from_word_x(w1, true, x22))
                 } else if w0 == w1 {
                     Lc::from_word(w0)
                 } else {
@@ -1322,7 +1399,7 @@ impl Mac {
                 self.local_free[class] += 1;
                 let l = self.lcrd(class, self.tx_cred_idx[class]);
                 self.lc_q.push_back(l);
-                self.tx_cred_idx[class] = (self.tx_cred_idx[class] + 1) & 3;
+                self.tx_cred_idx[class] = (self.tx_cred_idx[class] + 1) % self.ncred;
             }
         }
     }
@@ -1331,10 +1408,10 @@ impl Mac {
         let n = self.ncls();
         self.got_adv
             && self.got_cred[..n].iter().all(|&x| x)
-            && self.remote_credit[..n].iter().all(|&x| x == 4)
+            && self.remote_credit[..n].iter().all(|&x| x == self.ncred)
             && self.txbuf.is_empty()
             && self.tx_pending.is_empty()
-            && self.local_free[..n].iter().all(|&x| x == 4)
+            && self.local_free[..n].iter().all(|&x| x == self.ncred)
             && self.rx_q.is_empty()
             && self.awaiting_dpp.is_none()
             && self.lc_q.iter().all(|c| !matches!(c, Lc::Good(_) | Lc::Lcrd(_) | Lc::Lcrd2(_) | Lc::Lbad | Lc::Lrty))
@@ -1375,10 +1452,10 @@ impl Mac {
                 } else if x != self.rx_cred_idx[c] {
                     self.want_recovery = Some("LCRD out of order");
                 } else {
-                    self.rx_cred_idx[c] = (x + 1) & 3;
+                    self.rx_cred_idx[c] = (x + 1) % self.ncred;
                     self.got_cred[c] = true;
-                    self.remote_credit[c] = (self.remote_credit[c] + 1).min(4);
-                    self.cred_deadline[c] = if self.remote_credit[c] < 4 { Some(self.now + self.cfg.credit_hp) } else { None };
+                    self.remote_credit[c] = (self.remote_credit[c] + 1).min(self.ncred);
+                    self.cred_deadline[c] = if self.remote_credit[c] < self.ncred { Some(self.now + self.cfg.credit_hp) } else { None };
                 }
             }
             Lc::Lbad => {
@@ -1441,7 +1518,7 @@ impl Mac {
         if can {
             self.lc_q.clear();
             self.lc_q.push_back(Lc::Lau);
-            self.pm = Pm::Accepted(ux, self.now + self.cfg.pm_entry);
+            self.pm = Pm::Accepted(ux, self.now + self.cfg.pm_entry * self.x2f());
         } else {
             self.lc_q.push_back(Lc::Lxu);
         }
@@ -1526,7 +1603,7 @@ impl Mac {
                     if self.cfg.gen2 {
                         // a SYNC ordered set opens the TSEQ stream and follows every 16384 TSEQ (6.4.1.2.1); no SKP ordered set is sent in Polling.RxEQ (optional, ECN)
                         if self.tseq_since_sync >= 16384 {
-                            self.tx.g2.sync();
+                            self.tx.sync();
                             self.stats.sync_tx += 1;
                             self.tseq_since_sync = 0;
                         }
@@ -1543,7 +1620,7 @@ impl Mac {
                     self.set(L::PollConfig);
                     return self.run(far_term);
                 }
-                if age >= self.cfg.active_timeout {
+                if age >= self.cfg.active_timeout * self.x2f() {
                     self.poll_fail();
                     return Item::Idle;
                 }
@@ -1556,7 +1633,7 @@ impl Mac {
                     self.set(L::PollIdle);
                     return self.run(far_term);
                 }
-                if age >= self.cfg.config_timeout {
+                if age >= self.cfg.config_timeout * self.x2f() {
                     self.poll_fail();
                     return Item::Idle;
                 }
@@ -1948,7 +2025,7 @@ impl Mac {
     fn send_ts(&mut self, two: bool, linkfn: u8) {
         if self.cfg.gen2 {
             if self.ts_since_sync >= 32 {
-                self.tx.g2.sync();
+                self.tx.sync();
                 self.stats.sync_tx += 1;
                 self.ts_since_sync = 0;
             }
@@ -1964,7 +2041,7 @@ impl Mac {
         if self.cfg.gen2 && !self.sds_sent {
             // a single SDS ordered set before the first data block of the idle stream (7.5.4.10.1, 7.5.10.5.1)
             self.sds_sent = true;
-            self.tx.g2.sds();
+            self.tx.sds();
             self.stats.sds_tx += 1;
             return;
         }
@@ -2028,6 +2105,9 @@ impl Mac {
     fn lane_faults(&mut self, out: Item) -> Item {
         self.tx.lt.skp_lane1 = if let Fault::LaneSkp(n) = self.fault { Some(n) } else { None };
         self.tx.lt.idle_flip = if let Fault::LaneIdle(n) = self.fault { Some(n) } else { None };
+        self.tx.lt2.skp_lane1 = self.tx.lt.skp_lane1;
+        self.tx.lt2.idle_flip = self.tx.lt.idle_flip;
+        self.tx.lt2.hdr_lane1 = if let Fault::LaneHeader(n) = self.fault { Some(n) } else { None };
         let was_lfps = self.lfps_out;
         self.lfps_out = out == Item::Lfps;
         if let Fault::LaneLfps(n) = self.fault {
@@ -2041,12 +2121,21 @@ impl Mac {
             }
         }
         if let Fault::LaneSkew(k) = self.fault {
+            let g2 = self.cfg.gen2;
             return match out {
                 Item::Sym2(a, b) => {
                     self.lane_delay.push_back(b);
-                    let late = if self.lane_delay.len() > k as usize { self.lane_delay.pop_front().unwrap() } else { Sym::d(0) };
-                    Item::Sym2(a, late)
+                    if self.lane_delay.len() > k as usize {
+                        Item::Sym2(a, self.lane_delay.pop_front().unwrap())
+                    } else if g2 {
+                        // a 128b/132b lane has no filler symbol: lane 1 is silent until its delayed stream starts
+                        Item::Sym2One(0, a)
+                    } else {
+                        Item::Sym2(a, Sym::d(0))
+                    }
                 }
+                // Gen 2x2: the delayed tail of lane 1 goes out while lane 0 is already idle
+                Item::Idle if g2 && !self.lane_delay.is_empty() => Item::Sym2One(1, self.lane_delay.pop_front().unwrap()),
                 other => {
                     self.lane_delay.clear();
                     other
@@ -2060,7 +2149,7 @@ impl Mac {
         if self.tx.x2 {
             return match self.tx.pop2() {
                 Some([a, b]) => {
-                    if !(a.k && a.d == SKP) {
+                    if !self.tx.last_skp(a) {
                         self.skp_y += 1;
                     }
                     Item::Sym2(a, b)
@@ -2164,7 +2253,7 @@ impl Mac {
             if self.pm == Pm::Idle && self.pm_conditions() && self.lc_q.is_empty() {
                 self.pm_req = None;
                 self.stats.lgo_tx += 1;
-                self.pm = Pm::Requested(ux, self.now + self.cfg.pm_lc + self.cfg.ns(40));
+                self.pm = Pm::Requested(ux, self.now + self.cfg.pm_lc * self.x2f() + self.cfg.ns(40));
                 self.push_lc(match ux {
                     Ux::U1 => Lc::GoU1,
                     Ux::U2 => Lc::GoU2,
@@ -2185,7 +2274,7 @@ impl Mac {
     fn skp_after_idle(&mut self) {}
 
     fn push_lc(&mut self, c: Lc) {
-        let mut w = c.word();
+        let mut w = c.word_x(self.cfg.gen2 && self.x2_on);
         self.n_lcw += 1;
         if self.fault == Fault::BadCrc5Lcw(self.n_lcw) {
             w ^= 0x8000;
@@ -2204,7 +2293,7 @@ impl Mac {
             let mut pick = None;
             for (i, (pkt, _)) in self.tx_pending.iter().enumerate() {
                 let c = self.class_of(pkt) as usize;
-                if self.txbuf.iter().filter(|s| s.class as usize == c).count() < 4 {
+                if self.txbuf.iter().filter(|s| s.class as usize == c).count() < self.ncred as usize {
                     pick = Some(i);
                     break;
                 }

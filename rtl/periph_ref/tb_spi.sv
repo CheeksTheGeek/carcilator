@@ -16,6 +16,7 @@ module tb;
   parameter int TGT = 0;             // 0 RTL memory target, 1 model W25Q128JV
   parameter int SCRIPT = 0;          // 0 memory script, 1 flash script (use with TGT = 1)
   parameter int N = 40;
+  parameter int SRP = 0;             // 1: the monitor applies tWHSL / tSHWL (SRP = 1 in the flash: SCRIPT 3)
   parameter longint WATCH_US = 60000;
 
   logic clk = 1'b0;
@@ -63,7 +64,7 @@ module tb;
   end
 
   // the monitor's mode is the mode the target is wired for: +SPI_FAULT=cpol makes the controller disagree (rule SPI-S1)
-  periph_spi_mon #(.MODE(MODE), .FLASH(TGT == 1), .WAKE_PS(10000))
+  periph_spi_mon #(.MODE(MODE), .FLASH(TGT == 1), .SRP(SRP), .WAKE_PS(10000))
     mon (.wake(clk), .sclk(sclk_m), .cs_n(cs_n), .io(io), .c_oe(c_oe), .t_oe(t_oe), .viol(viol));
 
   initial begin

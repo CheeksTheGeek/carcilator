@@ -18,6 +18,9 @@ pub enum Phase {
     In(usize, Width),
     /// Clock this many cycles with nothing driven or sampled.
     Dummy(u32, Width),
+    /// Pull /HOLD (IO3) LOW and clock this many junk pulses (IO0 HIGH) while it is LOW, then release it: the target must ignore the pulses
+    /// (W25Q128JV 4.4). Needs `drive_wp_hold`; place it between bytes of a single-lane phase.
+    Hold(u32),
 }
 
 /// One chip-select assertion.
@@ -64,11 +67,16 @@ pub struct ControllerCfg {
     /// The level the controller drives on /WP (IO2) in single and dual phases when `drive_wp_hold` (HIGH = writes to the status
     /// registers allowed; /HOLD, IO3, is always driven HIGH).
     pub wp_n: bool,
+    /// Keep driving /WP (IO2) while chip select is HIGH (a board pin), starting 10 ns after the chip-select rise (the target may still drive the lane
+    /// for tSHQZ = 7 ns after it); needed to give /WP its own timing against chip select ([`Controller::set_wp`]).
+    pub wp_idle: bool,
+    /// A [`Phase::Hold`] drives /HOLD LOW (false: a defective controller that clocks the junk pulses with /HOLD HIGH, for fault runs).
+    pub hold_low: bool,
 }
 
 impl ControllerCfg {
     pub fn new(mode: Mode, half: Ps) -> ControllerCfg {
-        ControllerCfg { mode, lsb_first: false, half, cs_setup: 2 * half, cs_hold: 2 * half, cs_idle: 4 * half, drive_wp_hold: true, wp_n: true }
+        ControllerCfg { mode, lsb_first: false, half, cs_setup: 2 * half, cs_hold: 2 * half, cs_idle: 4 * half, drive_wp_hold: true, wp_n: true, wp_idle: false, hold_low: true }
     }
 }
 
@@ -78,6 +86,8 @@ enum Slot {
     /// Lane chunk index within the byte, last chunk of the byte.
     In(u32, Width),
     Dummy(Width),
+    /// A junk pulse inside a /HOLD period.
+    Hold,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +115,17 @@ pub struct Controller {
     free_at: Ps,
     active: bool,
     pub transfers: u64,
+    /// the time chip select last rose, and whether /WP is being driven in the idle time since
+    rise_at: Ps,
+    idle_drive: bool,
+    /// a /WP level change scheduled at a time: (time, level, setup before the next chip-select fall)
+    wp_pending: Option<(Ps, bool, Ps)>,
+    /// lanes to apply at a time inside the clock-low period (/HOLD going LOW or HIGH must not coincide with an SCLK edge)
+    side: Option<(Ps, Lanes)>,
 }
+
+/// How long after the chip-select rise the idle /WP drive starts (> tSHQZ = 7 ns, so the lane is not driven by both sides).
+const WP_IDLE_DELAY: Ps = 10_000;
 
 impl Controller {
     pub fn new(cfg: ControllerCfg) -> Controller {
@@ -124,6 +144,10 @@ impl Controller {
             free_at: 0,
             active: false,
             transfers: 0,
+            rise_at: 0,
+            idle_drive: false,
+            wp_pending: None,
+            side: None,
         }
     }
 
@@ -131,16 +155,27 @@ impl Controller {
         self.queue.push_back(x);
     }
 
+    /// Change the /WP level (needs `wp_idle`): `after` after the last chip-select rise (or now, if later), and the next transfer starts no earlier than
+    /// `setup` after the change. Call it between transfers (the controller idle); the W25Q128JV wants `after` >= tSHWL (100 ns) and `setup` >= tWHSL (20 ns).
+    pub fn set_wp(&mut self, now: Ps, level: bool, after: Ps, setup: Ps) {
+        self.wp_pending = Some(((self.rise_at + after).max(now), level, setup));
+    }
+
     pub fn idle(&self) -> bool {
-        self.queue.is_empty() && self.ph == Ph::Idle
+        self.queue.is_empty() && self.ph == Ph::Idle && self.wp_pending.is_none()
     }
 
     pub fn wake(&self) -> Option<Ps> {
-        match self.ph {
-            Ph::Idle if !self.queue.is_empty() => Some(self.free_at),
+        let ph = match self.ph {
+            Ph::Idle if !self.queue.is_empty() && self.wp_pending.is_none() => Some(self.free_at),
             Ph::Idle => None,
             Ph::CsSetup { at } | Ph::Lead { at } | Ph::Trail { at } | Ph::CsHold { at } => Some(at),
+        };
+        let mut w = [ph, self.side.map(|s| s.0)];
+        if self.ph == Ph::Idle {
+            w[0] = [ph, self.wp_pending.map(|p| p.0), (self.cfg.wp_idle && !self.idle_drive).then_some(self.rise_at + WP_IDLE_DELAY)].into_iter().flatten().min();
         }
+        w.into_iter().flatten().min()
     }
 
     fn expand(&mut self, x: &Xfer) {
@@ -166,6 +201,11 @@ impl Controller {
                         self.slots.push(Slot::Dummy(*w));
                     }
                 }
+                Phase::Hold(n) => {
+                    for _ in 0..*n {
+                        self.slots.push(Slot::Hold);
+                    }
+                }
             }
         }
     }
@@ -177,9 +217,13 @@ impl Controller {
 
     /// Drive for slot `k` (the data the target samples or the lanes released for it to drive).
     fn present(&mut self, k: usize) {
+        self.lanes = self.lanes_for(k);
+    }
+
+    fn lanes_for(&self, k: usize) -> Lanes {
         let hi = self.hi();
         let ehi = if self.cfg.drive_wp_hold { 0b1100 } else { 0 };
-        self.lanes = match self.slots.get(k) {
+        match self.slots.get(k) {
             Some(Slot::Out(v, w)) => {
                 let m = w.mask(false);
                 let (val, oe) = match w {
@@ -191,8 +235,10 @@ impl Controller {
             Some(Slot::In(_, Width::Single)) | Some(Slot::Dummy(Width::Single)) => Lanes { val: hi, oe: 0b0001 | ehi },
             Some(Slot::In(_, Width::Dual)) | Some(Slot::Dummy(Width::Dual)) => Lanes { val: hi, oe: ehi },
             Some(Slot::In(_, Width::Quad)) | Some(Slot::Dummy(Width::Quad)) => Lanes { val: 0, oe: 0 },
+            // /HOLD LOW, IO0 HIGH (junk), /WP as usual
+            Some(Slot::Hold) => Lanes { val: (if self.cfg.hold_low { hi & !0b1000 } else { hi }) | 0b0001, oe: 0b0001 | ehi },
             None => self.lanes,
-        };
+        }
     }
 
     fn sample(&mut self, pins: &Pins) {
@@ -224,11 +270,33 @@ impl Controller {
 
     fn step(&mut self, t: Ps, pins: &Pins) {
         let c = self.cfg;
+        if let Some((at, l)) = self.side
+            && t >= at
+        {
+            self.lanes = l;
+            self.side = None;
+        }
         match self.ph {
             Ph::Idle => {
+                if c.wp_idle && !self.idle_drive && t >= self.rise_at + WP_IDLE_DELAY {
+                    self.idle_drive = true;
+                    self.lanes = Lanes { val: if c.wp_n { 0b0100 } else { 0 }, oe: 0b0100 };
+                }
+                if let Some((at, level, setup)) = self.wp_pending
+                    && t >= at
+                {
+                    self.cfg.wp_n = level;
+                    self.wp_pending = None;
+                    self.free_at = self.free_at.max(t + setup);
+                    if self.idle_drive {
+                        self.lanes = Lanes { val: if level { 0b0100 } else { 0 }, oe: 0b0100 };
+                    }
+                }
                 if t >= self.free_at
+                    && self.wp_pending.is_none()
                     && let Some(x) = self.queue.pop_front()
                 {
+                    self.idle_drive = false;
                     self.expand(&x);
                     self.k = 0;
                     self.rx.clear();
@@ -267,7 +335,13 @@ impl Controller {
                     if c.mode.cpha {
                         self.sample(pins);
                     } else {
-                        self.present(self.k + 1);
+                        // /HOLD is pulled LOW / released in the middle of the clock-low period (W25Q128JV 4.4: while the clock is low), not on an edge
+                        let (cur_hold, next_hold) = (matches!(self.slots.get(self.k), Some(Slot::Hold)), matches!(self.slots.get(self.k + 1), Some(Slot::Hold)));
+                        if cur_hold != next_hold {
+                            self.side = Some((t + c.half / 2, self.lanes_for(self.k + 1)));
+                        } else {
+                            self.present(self.k + 1);
+                        }
                     }
                     self.k += 1;
                     self.ph = if self.k >= self.slots.len() { Ph::CsHold { at: t + c.cs_hold } } else { Ph::Lead { at: t + c.half } };
@@ -280,6 +354,8 @@ impl Controller {
                     self.results.push(XferResult { rx: std::mem::take(&mut self.rx), done_at: t, clocks: self.slots.len() as u64 });
                     self.transfers += 1;
                     self.free_at = t + c.cs_idle;
+                    self.rise_at = t;
+                    self.idle_drive = false;
                     self.active = false;
                     self.ph = Ph::Idle;
                 }

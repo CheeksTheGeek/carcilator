@@ -11,7 +11,9 @@
 //! program, sector erase with busy polling, reads 03h 0Bh 3Bh 6Bh BBh EBh), 2 (the flash features: non-volatile and volatile status
 //! bits, security registers, individual block locks, erase suspend / resume; `+SPI_PHASE=1` writes the persistence image
 //! state, `+SPI_PHASE=2` (a later simulation, with the same `+SPI_IMAGE=<file>` given to the flash) checks it), `N`, `SEED`. Plusargs: `+SPI_FAULT=<tslch|tchsh|tshsl|cpol>`
-//! (controller side faults the monitor must catch), `+SPI_SEED=n`, `+SPI_N=n`.
+//! (controller side faults the monitor must catch: `wp_hold` SPI-T14, `wp_setup` SPI-T13; `nohold` the /HOLD script's scoreboard), `+SPI_SEED=n`, `+SPI_N=n`.
+//! `SCRIPT` 3: /WP with SRP = 1 (`Step::Wp` moves /WP straight after a Write Status Register instruction and between the Write Enable and it; the monitor's `SRP`
+//! parameter enables SPI-T13 / T14), 4: /HOLD periods with junk pulses inside a page program and a read.
 
 use crate::common::{Reporter, TimeBase, bit, idx_in, idx_out, param, val};
 use carcilator_rt::foreign::{Foreign, Init, Io};
@@ -30,6 +32,8 @@ enum Step {
     X(Xfer, Option<Vec<u8>>),
     /// Poll status register 1 until BUSY clears.
     Poll,
+    /// Change the /WP level (the controller drives /WP between transfers too), with the datasheet's guard times (or the fault's).
+    Wp(bool),
 }
 
 pub struct SpiController {
@@ -55,6 +59,10 @@ pub struct SpiController {
     o_fail: usize,
     last: (bool, bool, Lanes),
     total: usize,
+    now: Ps,
+    /// /WP change timing: after the chip-select rise, and before the next chip-select fall
+    wp_after: Ps,
+    wp_setup: Ps,
 }
 
 fn with_addr(op: u8, a: u32) -> Vec<u8> {
@@ -147,6 +155,90 @@ impl SpiController {
             ));
         }
         steps
+    }
+
+    /// The /WP script (W25Q128JV 4.3, 7.1.1, 9.6 tWHSL / tSHWL, 9.9): SRP = 1 with /WP moved straight after a Write Status Register instruction (SPI-T14's
+    /// case) and between the Write Enable and the Write Status Register instruction (SPI-T13's case); a write with /WP LOW is refused, with /WP HIGH it goes through.
+    fn wp_script(n: u32) -> VecDeque<Step> {
+        let mut st = VecDeque::new();
+        let x = |v: Vec<u8>| Step::X(Xfer::out(&v), None);
+        let rd = |op: u8, want: u8| Step::X(Xfer::out_in(&[op], 1), Some(vec![want]));
+        st.push_back(Step::X(Xfer::out_in(&[0x9F], 3), Some(vec![0xEF, 0x40, 0x18])));
+        for _ in 0..n {
+            // SRP = 1 with BP = 7, then /WP LOW straight after the write
+            st.push_back(x(vec![0x06]));
+            st.push_back(x(vec![0x01, 0x9C]));
+            st.push_back(Step::Wp(false));
+            st.push_back(Step::Poll);
+            st.push_back(rd(0x05, 0x9C));
+            // /WP LOW and SRP = 1: the write is refused; /WP HIGH again straight after it
+            st.push_back(x(vec![0x06]));
+            st.push_back(x(vec![0x01, 0x00]));
+            st.push_back(Step::Wp(true));
+            st.push_back(Step::Poll);
+            st.push_back(x(vec![0x04]));
+            st.push_back(rd(0x05, 0x9C));
+            // /WP LOW between the Write Enable and the (refused) write
+            st.push_back(x(vec![0x06]));
+            st.push_back(Step::Wp(false));
+            st.push_back(x(vec![0x01, 0x00]));
+            st.push_back(Step::Poll);
+            st.push_back(x(vec![0x04]));
+            st.push_back(rd(0x05, 0x9C));
+            // /WP HIGH between the Write Enable and the write: it goes through (SRP is cleared)
+            st.push_back(x(vec![0x06]));
+            st.push_back(Step::Wp(true));
+            st.push_back(x(vec![0x01, 0x00]));
+            st.push_back(Step::Poll);
+            st.push_back(rd(0x05, 0x00));
+        }
+        st
+    }
+
+    /// The /HOLD script (W25Q128JV 4.4): a page program whose data is interrupted by /HOLD periods with junk pulses, read back with the same, and compared.
+    fn hold_script(rng: &mut Rng, n: u32, size: usize) -> VecDeque<Step> {
+        let mut st = VecDeque::new();
+        let x = |v: Vec<u8>| Step::X(Xfer::out(&v), None);
+        st.push_back(Step::X(Xfer::out_in(&[0x9F], 3), Some(vec![0xEF, 0x40, 0x18])));
+        for i in 0..n {
+            let sector = (rng.below((size / 4096) as u64) as usize) * 4096;
+            st.push_back(x(vec![0x06]));
+            st.push_back(x(with_addr(0x20, sector as u32)));
+            st.push_back(Step::Poll);
+            let a = sector + 0x100 * (i as usize % 8);
+            let data: Vec<u8> = (0..24).map(|_| rng.byte()).collect();
+            let (k1, k2) = (1 + rng.below(8) as usize, 9 + rng.below(8) as usize);
+            st.push_back(x(vec![0x06]));
+            st.push_back(Step::X(
+                Xfer {
+                    phases: vec![
+                        Phase::Out(with_addr(0x02, a as u32), Width::Single),
+                        Phase::Out(data[..k1].to_vec(), Width::Single),
+                        Phase::Hold(1 + rng.below(9) as u32),
+                        Phase::Out(data[k1..k2].to_vec(), Width::Single),
+                        Phase::Hold(1 + rng.below(9) as u32),
+                        Phase::Out(data[k2..].to_vec(), Width::Single),
+                    ],
+                },
+                None,
+            ));
+            st.push_back(Step::Poll);
+            let (r1, r2) = (1 + rng.below(8) as usize, 9 + rng.below(8) as usize);
+            st.push_back(Step::X(
+                Xfer {
+                    phases: vec![
+                        Phase::Out(with_addr(0x03, a as u32), Width::Single),
+                        Phase::In(r1, Width::Single),
+                        Phase::Hold(1 + rng.below(9) as u32),
+                        Phase::In(r2 - r1, Width::Single),
+                        Phase::Hold(1 + rng.below(9) as u32),
+                        Phase::In(data.len() - r2, Width::Single),
+                    ],
+                },
+                Some(data),
+            ));
+        }
+        st
     }
 
     /// The flash feature script (W25Q128JV 7.1, 8.2.2, 8.2.5, 8.2.19 - 8.2.20, 8.2.29 - 8.2.36) with hand-computed answers.
@@ -258,6 +350,11 @@ impl SpiController {
                 self.ctrl.push(Xfer::out_in(&[0x05], 1));
                 self.expect.push_back(None);
             }
+            Some(Step::Wp(level)) => {
+                let (now, a, su) = (self.now, self.wp_after, self.wp_setup);
+                self.ctrl.set_wp(now, level, a, su);
+                self.next_step();
+            }
             None => {}
         }
     }
@@ -294,6 +391,11 @@ impl Foreign for SpiController {
         let half = param(init, "HALF_PS", 50_000) as Ps;
         let mut cfg = ControllerCfg::new(mode, half);
         cfg.lsb_first = param(init, "LSB", 0) != 0;
+        let script = param(init, "SCRIPT", 0);
+        cfg.wp_idle = script == 3;
+        // /WP guard times of a well-behaved board: tSHWL = 100 ns and tWHSL = 20 ns, each with 20 ns margin
+        let (mut wp_after, mut wp_setup) = (120 * NS, 40 * NS);
+        let mut nohold = false;
         if let Some(f) = init.plusarg("SPI_FAULT=") {
             match f {
                 "tslch" => cfg.cs_setup = 0,
@@ -305,6 +407,11 @@ impl Foreign for SpiController {
                 }
                 // faults of the flash model (tclqx) and of the testbench (tshch): nothing for the controller
                 "tclqx" | "tshch" => {}
+                // /WP moved 20 ns after a Write Status Register instruction (SPI-T14) or 5 ns before the next one starts (SPI-T13)
+                "wp_hold" => wp_after = 20 * NS,
+                "wp_setup" => wp_setup = 5 * NS,
+                // the /HOLD periods are clocked with /HOLD HIGH: the junk pulses reach the flash and corrupt the transfer
+                "nohold" => nohold = true,
                 other => panic!("spi: unknown +SPI_FAULT={other}"),
             }
         }
@@ -315,9 +422,12 @@ impl Foreign for SpiController {
             0 => SpiController::mem_script(&mut rng, n),
             1 => SpiController::flash_script(&mut rng, n, 1usize << param(init, "SIZE_LOG2", 20)),
             2 => SpiController::features_script(init.plusarg("SPI_PHASE=").and_then(|v| v.parse().ok()).unwrap_or(0)),
+            3 => SpiController::wp_script(n),
+            4 => SpiController::hold_script(&mut rng, n, 1usize << param(init, "SIZE_LOG2", 20)),
             s => panic!("spi: SCRIPT {s}"),
         };
         let total = steps.len();
+        cfg.hold_low = !nohold;
         SpiController {
             ctrl: Controller::new(cfg),
             tb: TimeBase::new(init),
@@ -341,6 +451,9 @@ impl Foreign for SpiController {
             o_fail: idx_out(init, "fail"),
             last: (cfg.mode.cpol, true, Lanes::default()),
             total,
+            now: 0,
+            wp_after,
+            wp_setup,
         }
     }
 
@@ -363,6 +476,7 @@ impl Foreign for SpiController {
                 self.next_step();
             }
             let pins = Pins { sclk: self.last.0, cs_n: self.last.1, io: (val(io, self.io) & 0xf) as u8 };
+            self.now = t;
             self.last = self.ctrl.eval(t, &pins);
             self.consume();
         }
@@ -479,6 +593,8 @@ impl Foreign for SpiMonitor {
             cfg.tclqx = 0;
         }
         cfg.whole_bytes = false;
+        // tWHSL / tSHWL apply only with SRP = 1 (the /WP script sets it in the flash from its first write on)
+        cfg.srp = param(init, "SRP", 0) != 0;
         LIVE_MON.fetch_add(1, Ordering::SeqCst);
         SpiMonitor {
             ck: Checker::new(cfg),

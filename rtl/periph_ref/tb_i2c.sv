@@ -61,7 +61,7 @@ module tb;
   end
 
   if (NCTRL > 1) begin : g_c1
-    periph_i2c_ctrl #(.MODE(MODE), .HZ(HZ), .SCRIPT(SCRIPT), .N(N), .SEED(7), .ADDR(TADDR), .REG_LO(8), .REG_HI(15), .GC(0), .HS(HS),
+    periph_i2c_ctrl #(.MODE(MODE), .HZ(HZ), .SCRIPT(SCRIPT), .N(N), .SEED(7), .ADDR(TADDR), .REG_LO(8), .REG_HI(15), .GC(0), .HS(HS), .HSBASE(4),
                       .START_PS(2000000), .WAKE_PS(10000))
       ctrl1 (.wake(clk), .scl(scl), .sda(sda), .scl_lo(c1_scl_lo), .sda_lo(c1_sda_lo), .done(done1), .fail(fail1));
   end else begin : g_nc1

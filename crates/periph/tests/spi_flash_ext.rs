@@ -5,6 +5,7 @@
 use periph::spi::controller::{Controller, ControllerCfg, Phase, Xfer};
 use periph::spi::flash::{Flash, FlashTiming};
 use periph::spi::target::{Target, TargetCfg};
+use periph::spi::checker::Rule;
 use periph::spi::{Checker, CheckerCfg, Mode, Pins, Rig, Width};
 use periph::{MS, NS, Ps, US};
 
@@ -619,4 +620,67 @@ fn hold_is_not_a_pin_with_qe_set() {
     let first = h.byte(&mut t, 0);
     h.set(&mut t, |p| p.io &= !8);
     assert_eq!(h.read_bytes(&mut t, first, 1, None), vec![0xF0]);
+}
+
+// ------------------------------------------------------------------------------------------------------------- the controller's /HOLD and /WP
+
+/// A read whose output is paused by /HOLD pulses driven by the controller, and a program whose data is interrupted the same way, give the bytes of
+/// the uninterrupted transfers.
+#[test]
+fn controller_hold_phases_are_ignored_by_the_flash() {
+    // 20 ns half period: /HOLD returns HIGH 10 ns after the falling edge, later than tCLQV, so the checker must time the resumed output from /HOLD
+    let mut cc = ControllerCfg::new(Mode::M0, 20 * NS);
+    cc.cs_idle = 100 * NS;
+    let mut ck = CheckerCfg::w25q(Mode::M0);
+    ck.min_period = 0;
+    let mut tc = TargetCfg::new(Mode::M0, false);
+    tc.tco = 3 * NS;
+    let mut r = Rig::new(Controller::new(cc), Target::new(tc, flash()), Checker::new(ck));
+    let data: Vec<u8> = (0..24u8).map(|i| i.wrapping_mul(37).wrapping_add(5)).collect();
+    wren(&mut r);
+    let mut prog = vec![0x02, 0x00, 0x10, 0x00];
+    prog.extend_from_slice(&data[..10]);
+    run(&mut r, Xfer { phases: vec![Phase::Out(prog, Width::Single), Phase::Hold(7), Phase::Out(data[10..].to_vec(), Width::Single)] });
+    wait_idle(&mut r);
+    let got = run(
+        &mut r,
+        Xfer { phases: vec![Phase::Out(vec![0x03, 0x00, 0x10, 0x00], Width::Single), Phase::In(5, Width::Single), Phase::Hold(9), Phase::In(11, Width::Single), Phase::Hold(2), Phase::In(8, Width::Single)] },
+    );
+    assert_eq!(got, data);
+    assert!(r.chk.violations.is_empty(), "{:?}", r.chk.violations);
+}
+
+/// A /WP change after a Write Status Register instruction and one before it, with the guard times of the datasheet: no violation with SRP = 1, and
+/// the same changes made closer than tSHWL / tWHSL are caught.
+#[test]
+fn controller_wp_changes_are_checked_against_chip_select() {
+    for (after, setup, rule) in [(120 * NS, 40 * NS, None), (20 * NS, 40 * NS, Some(Rule::Tshwl)), (120 * NS, 5 * NS, Some(Rule::Twhsl))] {
+        let mode = Mode::M0;
+        let mut cc = ControllerCfg::new(mode, 10 * NS);
+        cc.cs_idle = 100 * NS;
+        cc.wp_idle = true;
+        let mut ck = CheckerCfg::w25q(mode);
+        ck.min_period = 0;
+        ck.srp = true;
+        let mut tc = TargetCfg::new(mode, false);
+        tc.tco = 3 * NS;
+        let mut r = Rig::new(Controller::new(cc), Target::new(tc, flash()), Checker::new(ck));
+        // SRP = 1 with /WP HIGH, then /WP LOW straight after the write (a), then the write that is refused with /WP LOW (b: /WP raised between the WREN and it)
+        wren(&mut r);
+        run(&mut r, Xfer::out(&[0x01, 0x9C]));
+        r.ctrl.set_wp(r.t, false, after, setup);
+        r.run(r.t + MS);
+        wait_idle(&mut r);
+        assert_eq!(sr1(&mut r) & 0x9C, 0x9C);
+        wren(&mut r);
+        r.ctrl.set_wp(r.t, true, after, setup);
+        run(&mut r, Xfer::out(&[0x01, 0x00]));
+        wait_idle(&mut r);
+        assert_eq!(sr1(&mut r) & 0x9C, 0, "/WP HIGH: the write went through");
+        let got: Vec<Rule> = r.chk.violations.iter().map(|v| v.rule).collect();
+        match rule {
+            None => assert!(got.is_empty(), "{:?}", r.chk.violations),
+            Some(rule) => assert!(got.contains(&rule), "{rule:?} not reported: {:?}", r.chk.violations),
+        }
+    }
 }

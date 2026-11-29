@@ -42,6 +42,10 @@ build mig_x64_se native "$S/se"
 # simulated at the pins (tools/ddr4/run_all.sh -R 4) and in the Rust benches
 build mig_x64_dual native "$S/d64" -D NRANK=2 -D CKW=2 -D TCKPS=1071
 build mig_x72_rdimm native "$S/r72" -D ECC -D NRANK=2 -D CKW=1 -D TCKPS=1071
+# the DQ data eye (docs/design/ddr4-mig.md, training): x8 components with the Rx mask / read window of crates/ddr4/src/eye.rs on a board with per bit skew,
+# DDR4-2400 and DDR4-3200; the PHY trains every bit (+DDR4_NOBIT: the lane level stages only, the negative run)
+build mig_x64_native native "$S/n24" -D EYEBRD -D TCKPS=833 -D G2400
+build mig_x64_native native "$S/n32" -D EYEBRD -D TCKPS=625 -D G3200
 
 run() { # <label> <dir> <expected PASS prefix> <args...> ; prints the summary and sets $LAST_WALL / $LAST_CYC
   local label=$1 d=$2 pass=$3; shift 3
@@ -69,7 +73,7 @@ run() { # <label> <dir> <expected PASS prefix> <args...> ; prints the summary an
 }
 
 say "== traffic"
-for pair in "n64 MIG: +NTXN=$NTXN" "e72 MIG: +NTXN=$((NTXN / 3))" "a64 AXI: +NOPS=$NOPS +DDR4_UNINIT=zero" "x16 MIG: +NTXN=$((NTXN / 3)) +DDR4_UNINIT=zero" "se MIG: +NTXN=$((NTXN / 3))" "d64 MIG: +NTXN=$((NTXN / 3)) +DDR4_UNINIT=zero" "r72 MIG: +NTXN=$((NTXN / 6)) +DDR4_UNINIT=zero"; do
+for pair in "n24 MIG: +NTXN=$((NTXN / 3))" "n32 MIG: +NTXN=$((NTXN / 3))" "n64 MIG: +NTXN=$NTXN" "e72 MIG: +NTXN=$((NTXN / 3))" "a64 AXI: +NOPS=$NOPS +DDR4_UNINIT=zero" "x16 MIG: +NTXN=$((NTXN / 3)) +DDR4_UNINIT=zero" "se MIG: +NTXN=$((NTXN / 3))" "d64 MIG: +NTXN=$((NTXN / 3)) +DDR4_UNINIT=zero" "r72 MIG: +NTXN=$((NTXN / 6)) +DDR4_UNINIT=zero"; do
   set -- $pair; d=$S/$1; pass=$2; shift 2
   [ -x "$d/obj/Vtb" ] || continue
   run "$(basename $d) composed" "$d" "$pass" "$@"; wc=$LAST_WALL; cc=$LAST_CYC
@@ -78,15 +82,34 @@ for pair in "n64 MIG: +NTXN=$NTXN" "e72 MIG: +NTXN=$((NTXN / 3))" "a64 AXI: +NOP
   # the pin-level PHY calibrates (a few hundred memory clocks of write leveling and MPR reads) before init_calib_complete, the DFI-level memory answers
   # the leveling enables at once: the traffic itself takes the same number of ui cycles, the composed run only starts later
   ncc=${cc%% *}; ncf=${cf%% *}
-  [ -n "$ncc" ] && [ -n "$ncf" ] && [ $((ncc - ncf)) -ge 0 ] && [ $((ncc - ncf)) -le 400 ] || { say "  composed ($cc) and fast ($cf) disagree on the cycle count by more than the calibration time"; fail=1; }
+  [ -n "$ncc" ] && [ -n "$ncf" ] && [ $((ncc - ncf)) -ge 0 ] && [ $((ncc - ncf)) -le 40000 ] || { say "  composed ($cc) and fast ($cf) disagree on the cycle count by more than the calibration time"; fail=1; }
   say "  speed: composed ${wc}s, fast ${wf}s, ratio $(echo "scale=1; $wc / $wf" | bc)x"
 done
 
 say "== training: the PHY's calibration engine against the board of the testbench (fly-by skew, read data trailing DQS); init_calib_complete only after it"
-for d in n64 e72 x16 se d64 r72; do
+for d in n24 n32 n64 e72 x16 se d64 r72; do
   [ -f "$S/$d.composed.log" ] || continue
   nw=$(grep -c '^DDR4 CAL write leveling lane' "$S/$d.composed.log"); nr=$(grep -c '^DDR4 CAL read centring lane' "$S/$d.composed.log")
   if [ "$nw" -ge 8 ] && [ "$nr" -ge 8 ]; then say "$d: trained $nw write leveling / $nr read centring lines: $(grep -m1 '^DDR4 CAL write leveling lane 0' "$S/$d.composed.log" | cut -c1-150); $(grep -m1 '^DDR4 CAL read centring lane 0' "$S/$d.composed.log" | cut -c1-150)"; else say "$d: NO training lines ($nw / $nr)"; fail=1; fi
+done
+say "== per bit training: the trained delays and VrefDQ of the eye testbenches (DDR4-2400 / DDR4-3200), untrained negatives (+DDR4_NOBIT)"
+for d in n24 n32; do
+  [ -f "$S/$d.composed.log" ] || continue
+  rd=$(grep -c '^DDR4 CAL read DQ deskew rank 0 lane' "$S/$d.composed.log"); wr=$(grep -c '^DDR4 CAL write DQ deskew (at the trained VrefDQ) rank 0 lane' "$S/$d.composed.log"); dm=$(grep -c '^DDR4 CAL write DM_n deskew rank 0 lane' "$S/$d.composed.log")
+  vr=$(grep -m1 '^DDR4 CAL VrefDQ rank 0' "$S/$d.composed.log"); sw=$(grep -m1 '^DDR4 EYE-SWEEP-HITS' "$S/$d.composed.log" | sed 's/ (.*//')
+  if [ "$rd" -ge 8 ] && [ "$wr" -ge 8 ] && [ "$dm" -ge 8 ] && [ -n "$vr" ] && grep -q '^DDR4 CAL rank 0: trained and verified' "$S/$d.composed.log"; then
+    say "$d: per bit trained ($rd read / $wr write / $dm DM_n lines), $vr; $sw"
+    say "  $(grep -m1 '^DDR4 CAL read DQ deskew rank 0 lane 0' "$S/$d.composed.log" | cut -c1-230)"
+    say "  $(grep -m1 '^DDR4 CAL write DQ deskew (at the trained VrefDQ) rank 0 lane 0' "$S/$d.composed.log" | cut -c1-230)"
+    [ "${sw#DDR4 EYE-SWEEP-HITS: }" -gt 0 ] || { say "$d: the sweeps probed nothing beyond the windows?"; fail=1; }
+  else say "$d: per bit training lines MISSING ($rd / $wr / $dm)"; fail=1; fi
+  if [ -x "$S/$d/obj/Vtb" ]; then
+    timeout 3000 taskset -c "$CPUS" "$S/$d/obj/Vtb" +NTXN=2000 +DDR4_NOBIT > "$S/$d.nobit.log" 2>&1
+    nv=$(grep -c 'DDR4 TdIVW violated' "$S/$d.nobit.log"); vl=$(grep -m1 '^DDR4 VIOLATIONS:' "$S/$d.nobit.log")
+    if grep -q '^MIG: FAIL' "$S/$d.nobit.log" && ! grep -q '^MIG: PASS' "$S/$d.nobit.log" && [ "$nv" -gt 0 ]; then
+      say "$d untrained (+DDR4_NOBIT): $(grep -m1 '^MIG: FAIL' "$S/$d.nobit.log" | cut -c1-120); $vl, TdIVW lines printed: $nv"
+    else say "$d untrained: did not fail as it must ($(grep -m1 '^MIG:' "$S/$d.nobit.log"); $vl; TdIVW lines $nv; see $S/$d.nobit.log)"; fail=1; fi
+  fi
 done
 if [ -x "$S/n64bad/obj/Vtb" ]; then
   timeout 900 taskset -c "$CPUS" "$S/n64bad/obj/Vtb" +NTXN=500 > "$S/n64bad.run.log" 2>&1

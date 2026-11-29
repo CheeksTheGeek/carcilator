@@ -24,6 +24,15 @@
 `ifndef BGW
 `define BGW 2
 `endif
+// -D EYEBRD: the DRAM components carry the DQ data eye and the per bit board of docs/design/ddr4-mig.md (training): needs a component shell generated
+// with `gen_shell.py --eye` (tools/mig/build.sh does that for -D EYEBRD); -D G2400 / G3200: the speed grade of the shell and the components
+`ifdef EYEBRD
+`define EYEP , .EYE(1), .EYE_LANE(LANE), .EYE_OFF_STEP(8), .EYE_LATE_STEP(LATE_STEP), .EYE_HOLD(HOLD_PS), .WR_SK_BASE(WSB), .WR_SK_STEP(WSS), .RD_SK_STEP(RSS)
+`define EYEPORT , .CALIB_DONE(calib)
+`else
+`define EYEP
+`define EYEPORT
+`endif
 module tb;
   parameter int NTXN = 2000;
   parameter int SEED = 1;
@@ -42,7 +51,15 @@ module tb;
   parameter int DQSQ_BASE = 100;
   parameter int DQSQ_STEP = 12;
   parameter int BAD_LANE = -1;
-  localparam string GRADE_S = (TCK_PS == 1071) ? "DDR4-1866M" : "DDR4-2666U";
+  localparam string GRADE_S = (TCK_PS == 1071) ? "DDR4-1866M" : (TCK_PS == 833) ? "DDR4-2400R" : (TCK_PS == 625) ? "DDR4-3200AA" : "DDR4-2666U";
+  // the board of an EYEBRD run (the same pattern as crates/ddr4-dfi/tests/eye_train.rs): DQ b of lane l reaches the component WSB + WSS * ((5 b + 3 l) mod 8)
+  // ps after its DQS and the PHY RSS * ((3 b + l) mod 8) ps after the lane's read data; the components' receivers sit +-16 ps off their strobe (tDQS2DQ),
+  // read data is final LATE_STEP * b ps after the strobe edge and valid until HOLD_PS (0.8 UI)
+  localparam int WSB = (TCK_PS > 700) ? 20 : 15;
+  localparam int WSS = (TCK_PS > 700) ? 19 : 12;
+  localparam int RSS = (TCK_PS > 700) ? 11 : 5;
+  localparam int LATE_STEP = (TCK_PS > 700) ? 5 : 2;
+  localparam int HOLD_PS = TCK_PS * 4 / 10;
   parameter int MAXUI = 2000000;
 `ifdef ECC
   localparam int LANES = 9;
@@ -77,7 +94,14 @@ module tb;
   wire [51:0] ecc_err_addr; wire [7:0] ecc_single, ecc_multiple;
 `endif
 
-  ddr4_0 #(.RESET_PS(RESET_PS), .CKE_PS(CKE_PS), .TCK_PS(TCK_PS)) dut (
+  ddr4_0 #(
+`ifdef G2400
+    .GRADE("DDR4-2400R"),
+`endif
+`ifdef G3200
+    .GRADE("DDR4-3200AA"),
+`endif
+    .RESET_PS(RESET_PS), .CKE_PS(CKE_PS), .TCK_PS(TCK_PS)) dut (
 `ifdef SECLK
     .c0_init_calib_complete(calib), .dbg_clk(), .c0_sys_clk_i(sys_clk_p), .dbg_bus(),
 `else
@@ -125,13 +149,13 @@ module tb;
         assign #(SK) d_adr = adr;
         assign #(SK) d_bg = bg;
         assign #(SK) d_ba = ba;
-        ddr4_comp #(.GRADE(GRADE_S), .TCK_PS(TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .tDQSQ_PS(DQSQ)) dev (
+        ddr4_comp #(.GRADE(GRADE_S), .TCK_PS(TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .tDQSQ_PS(DQSQ) `EYEP) dev (
           .CK_t(d_ck_t), .CK_c(d_ck_c), .CKE(d_cke), .CS_n(d_cs_n), .ODT(d_odt), .ACT_n(d_act_n),
           .RAS_n_A16(d_adr[16]), .CAS_n_A15(d_adr[15]), .WE_n_A14(d_adr[14]), .BG(d_bg[0]), .BA(d_ba),
           .A({d_adr[13], d_adr[11], d_adr[9:0]}), .A10_AP(d_adr[10]), .A12_BC_n(d_adr[12]), .RESET_n(reset_n),
           .DQ(dq[16*c+15:16*c]), .DQSL_t(dqs_t[2*c]), .DQSL_c(dqs_c[2*c]), .DQSU_t(dqs_t[2*c+1]), .DQSU_c(dqs_c[2*c+1]),
           .DML_n_DBIL_n(dm[2*c]), .DMU_n_DBIU_n(dm[2*c+1]),
-          .PAR(1'b0), .ALERT_n(alert_bus), .TEN(1'b0), .TEMP_C(8'd255), .ODT_STATE(odt_st[rk][c]), .DRV_STATE(drv_c[rk][c]));
+          .PAR(1'b0), .ALERT_n(alert_bus), .TEN(1'b0), .TEMP_C(8'd255), .ODT_STATE(odt_st[rk][c]), .DRV_STATE(drv_c[rk][c]) `EYEPORT);
       end
 `else
       for (c = 0; c < LANES; c++) begin : g_dev
@@ -152,12 +176,12 @@ module tb;
         assign #(SK) d_adr = adr;
         assign #(SK) d_bg = bg;
         assign #(SK) d_ba = ba;
-        ddr4_comp #(.GRADE(GRADE_S), .TCK_PS(TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .tDQSQ_PS(DQSQ)) dev (
+        ddr4_comp #(.GRADE(GRADE_S), .TCK_PS(TCK_PS), .FAST_RESET_PS(RESET_PS), .FAST_CKE_PS(CKE_PS), .tDQSQ_PS(DQSQ) `EYEP) dev (
           .CK_t(d_ck_t), .CK_c(d_ck_c), .CKE(d_cke), .CS_n(d_cs_n), .ODT(d_odt), .ACT_n(d_act_n),
           .RAS_n_A16(d_adr[16]), .CAS_n_A15(d_adr[15]), .WE_n_A14(d_adr[14]), .BG(d_bg), .BA(d_ba),
           .A({d_adr[13], d_adr[11], d_adr[9:0]}), .A10_AP(d_adr[10]), .A12_BC_n(d_adr[12]), .RESET_n(reset_n),
           .DQ(dq[8*c+7:8*c]), .DQS_t(dqs_t[c]), .DQS_c(dqs_c[c]), .DM_n_DBI_n_TDQS_t(dm[c]), .TDQS_c(tdqs_c_nc),
-          .PAR(1'b0), .ALERT_n(alert_bus), .TEN(1'b0), .TEMP_C(8'd255), .ODT_STATE(odt_st[rk][c]), .DRV_STATE(drv_c[rk][c]));
+          .PAR(1'b0), .ALERT_n(alert_bus), .TEN(1'b0), .TEMP_C(8'd255), .ODT_STATE(odt_st[rk][c]), .DRV_STATE(drv_c[rk][c]) `EYEPORT);
       end
 `endif
     end

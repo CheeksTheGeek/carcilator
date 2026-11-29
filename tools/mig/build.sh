@@ -7,7 +7,7 @@
 #   <config>: mig_x64_native | mig_x72_native (needs -D ECC) | mig_x64_axi | mig_x72_axi | mig_x64_x16part | mig_x64_se
 # Run:   <out dir>/obj/Vtb [+DDR4_PATH=fast] [+NTXN=..] [+SEED=..] [+MIG_NEG=n] [+MISUSE=n]     (under `timeout`)
 # Env: CARC (carcilator binary), CARC_SRC (the Carcilator source tree it was built from), CPUS (taskset list, default 3),
-#      CARCILATOR_TARGET_DIR, TMPDIR.
+#      CARCILATOR_TARGET_DIR (default /mnt/bulk/carc-target/${CARC_TAG:-dfi}-<out dir name>), TMPDIR.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 CFG=$1; TB=$2; OUT=$3; shift 3
@@ -39,9 +39,18 @@ case "$CFG" in
   mig_x72_quad) CG=DDR4-1866M; CT=1071; DEFS+=(-DDFI_NR=4) ;;
 esac
 CD=4; [ "$CFG" = mig_x72_quad ] && CD=16
-python3 -I "$HERE/tools/ddr4/gen_shell.py" $CW $CD $CG --tck $CT --name ddr4_comp -o "$OUT/comp.sv"
+# the DQ data eye and the per bit board (-D EYEBRD, x8 components; the grade follows -D TCKPS=833 / 625)
+EYEOPT=()
+for d in "${DEFS[@]}"; do
+  case "$d" in
+    -DEYEBRD) EYEOPT=(--eye) ;;
+    -DTCKPS=833) CG=DDR4-2400R; CT=833 ;;
+    -DTCKPS=625) CG=DDR4-3200AA; CT=625 ;;
+  esac
+done
+python3 -I "$HERE/tools/ddr4/gen_shell.py" $CW $CD $CG --tck $CT --name ddr4_comp "${EYEOPT[@]}" -o "$OUT/comp.sv"
 export CARCILATOR_CODEGEN=native
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/dfi-$(basename "$OUT")}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/${CARC_TAG:-dfi}-$(basename "$OUT")}
 cd "$OUT"
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
   -I"$HERE/rtl/ddr4_mig" "${DEFS[@]}" "$@" \

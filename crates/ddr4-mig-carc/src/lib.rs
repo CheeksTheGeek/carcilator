@@ -68,8 +68,10 @@ fn configs(init: &Init<'_>) -> (MigCfg, DfiCfg) {
         p,
         dfi,
         ecc,
-        reset_clks: reset_ps.div_ceil(tck as u64),
-        cke_clks: cke_ps.div_ceil(tck as u64),
+        // (two clocks of margin: RESET_n and CKE change at different phases of the DFI cycle, a clock period that does not divide the wait
+        // exactly (DDR4-2400: 833 ps) otherwise ends up a fraction of a clock short of the device's minimum)
+        reset_clks: reset_ps.div_ceil(tck as u64) + 2,
+        cke_clks: cke_ps.div_ceil(tck as u64) + 2,
         neg: init
             .plusarg("MIG_NEG=")
             .and_then(|s| s.parse().ok())
@@ -484,6 +486,14 @@ struct PinOutPorts {
     dm: usize,
     dqs: usize,
     dqs_oe: usize,
+    /// The per bit write path: the early waveform, the flag that the per bit delays are in use, the delays (16 bits per (lane, bit): DQ0..7 and
+    /// DM_n of lane l at (l * 9 + b)) and the read data delays (l * 8 + b), picoseconds.
+    dq_e: usize,
+    dq_oe_e: usize,
+    dm_e: usize,
+    bit_wr: usize,
+    wr_dly: usize,
+    rd_dly: usize,
 }
 
 /// The DFI PHY (pin-level) or, with `+DDR4_PATH=fast`, the DFI-level memory.
@@ -508,7 +518,9 @@ impl Foreign for DfiPhyF {
 
     fn new(init: &Init<'_>) -> Self {
         let (mcfg, dfi) = configs(init);
-        let train = mcfg.p.train_cfg(dfi.ranks);
+        let mut train = mcfg.p.train_cfg(dfi.ranks);
+        // +DDR4_NOBIT: the lane level stages only (write leveling, read gate, read centring): the negative run of the per bit training
+        train.bit_stages = !init.test_plusarg("DDR4_NOBIT");
         let fast = init.plusarg("DDR4_PATH=") == Some("fast");
         let uninit = match init.plusarg("DDR4_UNINIT=") {
             Some("x") | Some("X") => Uninit::X,
@@ -542,6 +554,12 @@ impl Foreign for DfiPhyF {
                 dm: pout(init, "dm_o"),
                 dqs: pout(init, "dqs_o"),
                 dqs_oe: pout(init, "dqs_oe"),
+                dq_e: pout(init, "dq_e_o"),
+                dq_oe_e: pout(init, "dq_oe_e"),
+                dm_e: pout(init, "dm_e_o"),
+                bit_wr: pout(init, "bit_wr_o"),
+                wr_dly: pout(init, "wr_dly_o"),
+                rd_dly: pout(init, "rd_dly_o"),
             },
             prev: (false, false, false),
             rsp: PhyCycle::default(),
@@ -655,6 +673,33 @@ impl DfiPhyF {
                 io.set_output(o.dm, dm);
                 io.set_output(o.dqs, lanes_of(&d.dqs));
                 io.set_output(o.dqs_oe, lanes_of(&d.dqs_oe));
+                // the per bit write waveform and delays
+                let mut ev = [0u64; 2];
+                let mut eu = [0u64; 2];
+                let mut dme = 0u64;
+                for l in 0..9 {
+                    ev[(8 * l) / 64] |= (d.dq_e.dq[l] as u64) << ((8 * l) % 64);
+                    eu[(8 * l) / 64] |= (d.dq_e.dq_x[l] as u64) << ((8 * l) % 64);
+                    dme |= (d.dm_n_e[l] as u64) << l;
+                }
+                io.set_output_planes(o.dq_e, &ev, &eu);
+                io.set_output(o.dq_oe_e, lanes_of(&d.dq_oe_e));
+                io.set_output(o.dm_e, dme);
+                io.set_output(o.bit_wr, d.bit_wr as u64);
+                let mut wd = [0u64; 21];
+                let mut rdw = [0u64; 18];
+                for l in 0..9 {
+                    for b in 0..9 {
+                        let k = (l * 9 + b) * 16;
+                        wd[k / 64] |= (d.wr_dly_ps[l][b] as u64) << (k % 64);
+                    }
+                    for b in 0..8 {
+                        let k = (l * 8 + b) * 16;
+                        rdw[k / 64] |= (d.rd_dly_ps[l][b] as u64) << (k % 64);
+                    }
+                }
+                io.set_output_planes(o.wr_dly, &wd, &[0u64; 21]);
+                io.set_output_planes(o.rd_dly, &rdw, &[0u64; 18]);
             }
             None => {
                 // power-on / fast path: the pins are idle (RESET_n low, CKE low), nothing driven on the data bus
@@ -672,6 +717,12 @@ impl DfiPhyF {
                 io.set_output(o.dm, 0x1ff);
                 io.set_output(o.dqs, 0);
                 io.set_output(o.dqs_oe, 0);
+                io.set_output_planes(o.dq_e, &[0, 0], &[0, 0]);
+                io.set_output(o.dq_oe_e, 0);
+                io.set_output(o.dm_e, 0x1ff);
+                io.set_output(o.bit_wr, 0);
+                io.set_output_planes(o.wr_dly, &[0u64; 21], &[0u64; 21]);
+                io.set_output_planes(o.rd_dly, &[0u64; 18], &[0u64; 18]);
             }
         }
     }

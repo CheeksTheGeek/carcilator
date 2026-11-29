@@ -188,9 +188,17 @@ of it), everything else passes. `MigStats::max_rmw`; test `wr_bytes_read_modify_
 
 * **DFI spec not on disk**: the DFI PDF is login-gated; docs/ref/dfi/ has no section citations, its rule set (33) is written from public DFI 4.0/5.x knowledge and
   marked `[verify]`, including the rank layout of the widened bundle and the PHY-initiated training handshake. No 3DS, no DBI/CRC/parity movement.
-* **Training is partial**: write leveling, read gate and read centring are real, at quarter-clock resolution and per byte lane, against rank 0 only (the other ranks use rank 0's
-  delays). Not done: per-bit deskew, per-bit write DQ-to-DQS and read DQS centring at tap resolution (the device model has no DQ-to-DQS setup / hold window to search), VrefDQ
-  training, per-rank delays, periodic re-calibration. The independent DFI master (`tb_dfi_master.sv`) does not run the leveling handshakes.
+* **Training**: write leveling, read gate and centring (per byte lane, quarter clock), per bit read and write DQ deskew and DM_n deskew (taps), VrefDQ and per rank tables are real
+  and verified against the device models' data eye. Not done / limits: write leveling and the read gate are measured on rank 0 and used for every rank (the lane delays `wr_n` /
+  `rd_r` are not per rank; only the per bit taps and VrefDQ are); VrefDQ is one value per rank (no per-DRAM addressability: lanes with different eye centres share a code, `VREF-COMMON`,
+  which the passing window of the DDR4-2400 / 3200 eye leaves no room to provoke, so that reason has no negative test, and `VREF-RANGE`, `WR-DM` and `VERIFY` have none either);
+  the start of the write deskew is a fixed VrefDQ (range 1 code 25, 76.25 %), so a board whose eye centre is more than about 8 % of VDDQ from it fails the first pass (`WR-DESKEW`)
+  before VrefDQ is ever swept; a bit can only be advanced by about a quarter clock minus half its data window by the write delay line (24 taps) and delayed by 23 more;
+  the scratch row (bank group 0, bank 0, row 0x1ff0, column 0) is left zeroed (the fast path reads X there under `+DDR4_UNINIT=x`; no traffic of the testbenches touches it); no periodic
+  re-calibration; a back-to-back read of another rank within a quarter clock of a shifted capture sees the new rank's read delays. The independent DFI master (`tb_dfi_master.sv`)
+  does not run the leveling handshakes. The eye shell (`gen_shell.py --eye`) is x8 only; the multi-rank Carcilator configurations train every rank against devices without an eye
+  (ranks with different receivers are tested in `crates/ddr4-dfi/tests/eye_train.rs`). The read data window of the device (`tDQSQ` .. `tQH`) is applied pessimistically: a bit is
+  unknown outside it even when two consecutive beats carry the same value.
 * The four-rank MIG option (`mig_x72_quad`, x4 LRDIMM) is port-checked only. PG150: read from the public v7.1 PDF (2015); the current 1.4 guide could not be read. The AXI4 slave details and the ECC / AXI4-Lite control registers are `[verify]`/`[newer?]`
   rows; the control port is a stub. `app_autoprecharge` is not modelled. DIMM options other than the three above (RDIMM parity, LRDIMM logical ranks / `C` bits, mirroring) are not modelled.
 * `MIG-X-2` gating ("the channel is treated as idle for the cycle") lives in the Carcilator glue (`ddr4-mig-carc`); the Rust tests assert the report and the carry of

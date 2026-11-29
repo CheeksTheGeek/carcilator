@@ -186,6 +186,7 @@ impl DramParams {
             tccd_l: self.tccd_l,
             trfc: self.trfc,
             bit_stages: true,
+            dm: (self.mr[5] >> 10) & 1 == 1,
         }
     }
 

@@ -2,7 +2,7 @@
 //! The DQ data eye (JESD79-4C §13.6 Table 171, §13.4 tDQSQ / tQH; `ddr4::eye`): the Rx mask around DQS + tDQS2DQ per bit, the
 //! effect of the trained VrefDQ, TdIPW, the per-bit read window and the limits of the configuration. Every boundary is derived
 //! from the PRISTINE mask (`Device::rx(true)`), so a wrong limit inside the checker disagrees with the test.
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default)]
 
 mod common;
 use common::feat::*;
@@ -273,17 +273,21 @@ fn tdqs2dq_and_tdq2dq_limits_of_the_configuration() {
         let ui = tck as f64 / 2.0;
         // the largest whole ps within tDQS2DQ(max), and one more
         let lim = (d2d_max * ui).floor() as i32;
+        // (all bits at the same offset: the spread of the word stays legal for the at-limit checks)
         let mut e = EyeCfg::default();
-        e.rx_offset_ps[3] = lim;
-        if dq2dq_max.is_some() {
-            // keep the spread of the nibble / word legal for the at-limit check
-            e.rx_offset_ps[3] = lim.min((dq2dq_max.unwrap() * ui).floor() as i32);
-        }
+        e.rx_offset_ps[..8].fill(lim);
         assert!(dev.set_eye(e).is_ok(), "{grade} +{lim}");
+        let mut e = EyeCfg::default();
+        e.rx_offset_ps[..8].fill(-lim);
+        assert!(dev.set_eye(e).is_ok(), "{grade} -{lim}");
         let mut e = EyeCfg::default();
         e.rx_offset_ps[2] = -(lim + 1);
         let r = dev.set_eye(e);
         assert!(r.is_err() && r.unwrap_err().contains("tDQS2DQ"), "{grade}: -{} ps is beyond tDQS2DQ", lim + 1);
+        let mut e = EyeCfg::default();
+        e.rx_offset_ps[4] = lim + 1;
+        let r = dev.set_eye(e);
+        assert!(r.is_err() && r.unwrap_err().contains("tDQS2DQ"), "{grade}: +{} ps is beyond tDQS2DQ", lim + 1);
         if let Some(m) = dq2dq_max {
             let s = (m * ui).floor() as i32;
             let mut e = EyeCfg::default();

@@ -65,6 +65,8 @@ pub struct TrainCfg {
     pub trtp: u32,
     pub twtr_l: u32,
     pub tccd_l: u32,
+    /// The data mask is enabled (MR5 A10): the DM_n deskew needs it (an ECC DIMM without data mask skips that stage).
+    pub dm: bool,
     /// Run the per bit stages (read / write DQ deskew, VrefDQ, verification) in the third handshake; false: the lane level stages only (the
     /// untrained negative run of the testbenches).
     pub bit_stages: bool,
@@ -125,6 +127,9 @@ pub enum Act {
     Finish(Stage),
 }
 
+/// The windows of passing taps of the bits of the lanes of a rank (first, last), per lane.
+pub type BitWindows<const N: usize> = Vec<[Option<(u8, u8)>; N]>;
+
 /// What training found.
 #[derive(Clone, Debug, Default)]
 pub struct TrainReport {
@@ -142,10 +147,10 @@ pub struct TrainReport {
     pub centre_done: bool,
     /// Per rank, per lane: the read delay tap of every DQ bit and the window of passing taps (first, last).
     pub rd_tap: Vec<Vec<[u8; 8]>>,
-    pub rd_tap_win: Vec<Vec<[Option<(u8, u8)>; 8]>>,
+    pub rd_tap_win: Vec<BitWindows<8>>,
     /// Per rank, per lane: the write delay tap of every DQ bit and DM_n (index 8) and the windows.
     pub wr_tap: Vec<Vec<[u8; WBITS]>>,
-    pub wr_tap_win: Vec<Vec<[Option<(u8, u8)>; WBITS]>>,
+    pub wr_tap_win: Vec<BitWindows<WBITS>>,
     /// Per rank: the trained VrefDQ (range 2?, code A5:A0), its window of passing codes in that range, the percent x 100 of VDDQ.
     pub vref: Vec<Option<(bool, u8)>>,
     pub vref_win: Vec<Option<(u8, u8)>>,
@@ -330,7 +335,9 @@ impl Trainer {
     /// REF on `rank` at `t` (all banks idle) and the end of the stage after tRFC: a long calibration must not leave the device owing
     /// refreshes (JESD79-4C 4.26: at most 8 postponed).
     fn end_with_refresh(&mut self, rank: usize, t: u64, stage: Stage) {
-        self.cmd_rank(t, rank, Cmd::refresh());
+        // (all ranks: the others owe refreshes as well, and their banks are idle)
+        self.cmd_at(t, Cmd::refresh().on(((1u16 << self.ranks) - 1) as u8));
+        let _ = rank;
         self.at(t + self.cfg.trfc as u64 + 8, 0, Act::Finish(stage));
     }
 
@@ -596,10 +603,10 @@ impl Trainer {
             return rd;
         }
         // per bit: the capture of every lane one quarter clock later; the delay lines move the bits back from there
-        for l in 0..self.lanes {
-            rd[l] += 1;
-            self.report.rd_r[l] = rd[l];
+        for r in rd.iter_mut().take(self.lanes) {
+            *r += 1;
         }
+        self.report.rd_r[..self.lanes].copy_from_slice(&rd[..self.lanes]);
         self.lane_rd = rd;
         self.start_rd_dq(0, start + 4);
         rd
@@ -837,8 +844,11 @@ impl Trainer {
         }
         if refine {
             self.start_verify(rank, now + 8);
-        } else {
+        } else if self.cfg.dm {
             self.start_wr_sweep(rank, now + 8, true);
+        } else {
+            // no data mask on this interface: DM_n carries no data, nothing to deskew
+            self.start_vref_sweep(rank, now + 8, false);
         }
     }
 

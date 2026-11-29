@@ -24,7 +24,7 @@ export CARGO_TARGET_DIR=${DDR4_CARGO_TARGET:-/mnt/bulk/carc-target/ddr4carc-carg
 python3 -I "$HERE/tools/ddr4/gen_shell.py" 8 4 DDR4-2666U --tck 750 --name ddr4_comp -o "$OUT/comp.sv"
 unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/dfi-$(basename "$OUT")}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/${CARC_TAG:-dfi}-$(basename "$OUT")}
 cd "$OUT"
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal -Wno-MULTIDRIVEN \
   -I"$HERE/rtl/ddr4_mig" -I"$OUT" -I"$HERE/rtl/ddr4_ref_ctrl" "$@" \

@@ -4,6 +4,8 @@
 //! the other ranks. The same board and eye without training fail (unknown bits, wrong data, Rx mask violations); with training the traffic
 //! is clean and identical to the DFI-level memory (the fast path). At DDR4-2400 and DDR4-3200.
 
+#![allow(clippy::field_reassign_with_default)]
+
 use ddr4::{Density, EyeCfg, Uninit, Width};
 use ddr4_dfi::dfi::{CtlCycle, DfiCfg, PhyCycle};
 use ddr4_dfi::tb::{Board, FastBench, Op, PinBench, Player, Script};
@@ -138,7 +140,7 @@ fn run_to(p: &DramParams, train: bool, board: Board, e: &dyn Fn(usize, usize) ->
             c.wrlvl_en = w;
             c.rdlvl_gate_en = g;
             c.rdlvl_en = r;
-            let done = cnt >= 1 && ((w && rsp.wrlvl_resp == mask) || ((g || r) && rsp.rdlvl_resp == mask));
+            let done = cnt >= 2 && ((w && rsp.wrlvl_resp == mask) || ((g || r) && rsp.rdlvl_resp == mask));
             cnt += 1;
             if done && step < 3 {
                 step += 1;

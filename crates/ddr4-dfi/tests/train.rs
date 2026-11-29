@@ -48,7 +48,7 @@ fn train(p: &DramParams, board: Board) -> Run {
             c.wrlvl_en = w;
             c.rdlvl_gate_en = g;
             c.rdlvl_en = r;
-            let done = cnt >= 1 && ((w && rsp.wrlvl_resp == mask) || ((g || r) && rsp.rdlvl_resp == mask));
+            let done = cnt >= 2 && ((w && rsp.wrlvl_resp == mask) || ((g || r) && rsp.rdlvl_resp == mask));
             cnt += 1;
             if done && step < 3 {
                 log.push(format!("step {step} done after {cnt} cycles"));

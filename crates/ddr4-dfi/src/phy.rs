@@ -447,6 +447,7 @@ impl DfiPhy {
     }
 
     /// The per-bit delays of the ranks on the data pins now.
+    #[allow(clippy::needless_range_loop)]
     fn drive_taps(&mut self) {
         let q = (self.tck_ps / 4) as i64;
         let tp = tap_ps(self.tck_ps) as i64;

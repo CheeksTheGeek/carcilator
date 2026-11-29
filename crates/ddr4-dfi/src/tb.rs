@@ -330,6 +330,7 @@ impl PinBench {
 
     /// One component evaluated at time `t` with CK / command pins from `ca`, DQS from `dq` and DQ bit `b` from the PHY's drive `delay[b]` earlier.
     #[allow(clippy::field_reassign_with_default)]
+    #[allow(clippy::needless_range_loop)]
     fn eval_one(&mut self, di: usize, t: u64, ca: &PinDrive, dq: &PinDrive, bits: &[PinDrive; WBITS], bit_wr: bool) -> OutSample {
         let (l, rk) = (di % self.lanes, di / self.lanes);
         let c = ca.cmd;
@@ -407,6 +408,7 @@ impl PinBench {
     }
 
     /// Evaluate every component up to (not including) time `t` and refresh the bus the PHY sees at `t`.
+    #[allow(clippy::needless_range_loop)]
     fn settle(&mut self, t: u64) {
         let nr = self.devs.len() / self.lanes;
         for l in 0..self.lanes {

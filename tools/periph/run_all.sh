@@ -124,6 +124,8 @@ RUNS=(
   "u16550|FAIL:UART-S6|+FAULT=8"
   "u16550|FAIL:UART-R4|+FAULT=9"
   "u16550|FAIL:UART-R3|+FAULT=10"
+  "u16550|FAIL:UART-S5|+FAULT=11"
+  "u16550|FAIL:UART-S4|+FAULT=12"
   "u16550_d3|PASS|"
   "u16550_d3|PASS|+UART_SEED=9"
   "jtag_1|PASS|"
@@ -171,6 +173,8 @@ for r in "${RUNS[@]}"; do
   want "$name" "$tag" || continue
   if ! build "$name"; then rc=1; continue; fi
   log="$OUT_ROOT/$tag.run.log"
+  # the persistence image of the flash feature script starts from nothing in phase 1 (a stale image would make phases 1 and 2 pass vacuously)
+  case "$args" in *SPI_PHASE=1*) rm -f "$OUT_ROOT/flash_ext.img" ;; esac
   # shellcheck disable=SC2086
   (cd "$OUT_ROOT/$name" && taskset -c "$CPUS" timeout "$RUN_TIMEOUT" ./obj/Vtb $args) > "$log" 2>&1
   case "$expect" in

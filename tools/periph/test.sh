@@ -12,7 +12,7 @@ export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bul
 mkdir -p "$TMPDIR"
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/periph-carc/Cargo.toml.in" > "$HERE/crates/periph-carc/Cargo.toml"
 cd "$HERE/crates/periph"
-taskset -c "$CPUS" cargo test -j"${JOBS:-1}" --release "$@"
-taskset -c "$CPUS" cargo clippy -j"${JOBS:-1}" --release --all-targets -- -D warnings
+taskset -c "$CPUS" cargo test -j"${JOBS:-2}" --release "$@"
+taskset -c "$CPUS" cargo clippy -j"${JOBS:-2}" --release --all-targets -- -D warnings
 cd "$HERE/crates/periph-carc"
-taskset -c "$CPUS" cargo clippy -j"${JOBS:-1}" --release --all-targets -- -D warnings
+taskset -c "$CPUS" cargo clippy -j"${JOBS:-2}" --release --all-targets -- -D warnings

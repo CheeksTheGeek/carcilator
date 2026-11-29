@@ -119,7 +119,8 @@ UART
   control is not implemented (it is not part of the 16550).
 * 16550 under Carcilator (`rtl/periph_ref/uart16550.sv` against `U16550Host`): the bus is synchronous (strobes for one clock, `rdata`
   registered, the host changes outputs on the falling clock edge); modem pins are logical (HIGH = asserted); time comparisons between
-  the RTL and the model (INTRPT rise and fall, the modem output pins) have a tolerance of two bit times (`Mirror16550`), register values
+  the RTL and the model (INTRPT rise and fall, the modem output pins) have a tolerance of half a bit time (`Mirror16550`: tighter than the one
+  bit that separates the THRE delay of one character minus the last stop bit from a whole character), register values
   are compared exactly, so the script reads status only at quiescent points; UART-S4 fires when INTRPT rises while the model holds the
   THRE interrupt back by more than the tolerance, UART-S5 when a due THRE interrupt is missing for more than the tolerance, UART-S6 for
   every other INTRPT / IIR disagreement, UART-S7 for LSR / MSR disagreements.

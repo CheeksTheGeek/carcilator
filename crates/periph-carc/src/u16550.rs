@@ -571,7 +571,7 @@ impl Foreign for U16550Host {
             ops: script(div, clk_ps, n, seed).into(),
             wait_until: 0,
             peer: U16550::new(clk_ps),
-            mirror: Mirror16550::new(clk_ps, 2 * bit_ps),
+            mirror: Mirror16550::new(clk_ps, bit_ps / 2),
             inj: Tx::new(TxCfg::new(bit_ps, Format::N81)),
             inj_cfg: (Format::N81, bit_ps),
             ck: Checker::new(CheckerCfg::new(bit_ps, Format::N81)),

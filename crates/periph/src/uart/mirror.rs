@@ -3,7 +3,8 @@
 //! same serial and modem inputs, as a checker for the software-visible behaviour: register reads, the INTRPT pin and its timing.
 //!
 //! The mirror is not a clock-accurate reference: the device and the model may differ by a few ticks of the 16x clock, so every
-//! comparison of a *time* has the tolerance `tol` ("defined here"; the testbench passes two bit times). What it checks:
+//! comparison of a *time* has the tolerance `tol` ("defined here"; the Carcilator host passes half a bit time, which is below the one
+//! bit time that separates "one character minus the last stop bit" from "one character"). What it checks:
 //! the value of every register read (IIR, LSR and MSR are rules; the others, RBR included, are plain mismatches reported through
 //! [`Mirror16550::mismatches`]), the modem output pins, and the INTRPT pin against the model: a rise earlier than the model allows
 //! while it holds a THRE interrupt back (the one-character-delay rule) is UART-S4, a pending interrupt that does not come within the

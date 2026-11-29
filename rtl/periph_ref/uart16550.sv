@@ -25,6 +25,8 @@
 //   8  no character time-out interrupt (UART-S6)
 //   9  the transmitter's last stop bit is half a bit short (line checker UART-R4)
 //   10 the transmitter's bit time is one extra clock per tick (line checker UART-R3)
+//   11 the THRE interrupt is delayed by a whole character time instead of one character minus the last stop bit (UART-S5: one bit late)
+//   12 the THRE interrupt is delayed by one character time minus two bit times (UART-S4: one bit early)
 
 module uart16550 (
   input  logic       clk,
@@ -233,6 +235,8 @@ module uart16550 (
             if (fifo_en && !two_n && !first_n && fault != 4'd1) begin
               dly = {2'd0, frame_ticks} - 12'd16;
               if (fault == 4'd2) dly = dly * 12'd8;
+              if (fault == 4'd11) dly = dly + 12'd16;
+              if (fault == 4'd12) dly = dly - 12'd16;
               pend_n = 1'b1;
               thc_n = dly;
             end else thre_n = 1'b1;

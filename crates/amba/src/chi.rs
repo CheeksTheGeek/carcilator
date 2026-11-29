@@ -21,6 +21,8 @@ pub enum Rule {
     CreditInactive,
     CreditLeak,
     LinkStateSeq,
+    FlitPend,
+    UnknownCtl,
     ReservedOpcode,
     ReqSize,
     ReqAttrs,
@@ -64,6 +66,8 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::CreditInactive, "LNK-5", "E.b 14.5.1 Table 14-2"),
     (Rule::CreditLeak, "LNK-6", "E.b 14.5.1 Table 14-2, 14.2"),
     (Rule::LinkStateSeq, "LNK-7", "E.b 14.5.1 Fig 14-3, 14.1.3"),
+    (Rule::FlitPend, "LNK-8", "E.b 14.4"),
+    (Rule::UnknownCtl, "X-1", "PLAN.md D4 (defined here); E.b 14.2, 14.5"),
     (Rule::ReservedOpcode, "OPC-1", "E.b Tables 13-12 .. 13-16"),
     (Rule::ReqSize, "REQ-1", "E.b Tables 4-1, 4-7, 4-13"),
     (Rule::ReqAttrs, "REQ-2", "E.b Tables 4-1, 4-7, 4-13"),
@@ -463,6 +467,9 @@ pub struct Flit {
     pub dngsd: bool,
     /// Data payload of this beat (32 bytes as four words); not interpreted by the checker.
     pub data: [u64; 4],
+    /// Unknown plane of `data` (bit set = that data bit is X / Z at the pins; the value bit reads 0). Not part of the flit layout: the
+    /// foreign-module glue carries it beside the packed flit so unknown data passes through the nodes unchanged.
+    pub xd: [u64; 4],
 }
 
 /// Why a cache line changed state (cause of an [`Ev::State`]).
@@ -484,6 +491,12 @@ pub enum Ev {
     Lcrd { link: usize, dir: Dir, ch: Ch },
     /// `LINKACTIVEREQ` / `LINKACTIVEACK` of direction `dir` after a change.
     Active { link: usize, dir: Dir, req: bool, ack: bool },
+    /// `FLITPEND` of channel `ch` of direction `dir` was high in this cycle (optional: a trace that never reports it is not checked for
+    /// [`Rule::FlitPend`]).
+    Pend { link: usize, dir: Dir, ch: Ch },
+    /// An unknown (X / Z) bit on a link control signal (`FLITV`, `FLITPEND`, `LCRDV`, `LINKACTIVEREQ` / `ACK`) or on a field of a flit whose
+    /// `FLITV` is set ([`Rule::UnknownCtl`]); `what` names the signal.
+    Unknown { link: usize, what: String },
     /// Cache state report of Request Node `node` (optional).
     State { node: u16, addr: u64, from: St, to: St, why: Why },
 }
@@ -531,6 +544,19 @@ impl fmt::Display for Violation {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // the checker
 
+#[derive(Clone, Debug)]
+struct Pend {
+    /// The last two cycles in which `FLITPEND` was reported high (`u64::MAX` = never).
+    cur: u64,
+    prev: u64,
+}
+
+impl Default for Pend {
+    fn default() -> Self {
+        Pend { cur: u64::MAX, prev: u64::MAX }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct Credit {
     held: u32,
@@ -544,6 +570,7 @@ struct LinkDir {
     req: bool,
     ack: bool,
     credits: [Credit; 4],
+    pend: [Pend; 4],
 }
 
 
@@ -594,6 +621,7 @@ pub struct Checker {
     snoops: HashMap<(usize, u16), Snp>,
     reported: HashMap<(u16, u64), St>,
     saw_state: bool,
+    saw_pend: bool,
     pub violations: Vec<Violation>,
     /// Event counts per request / snoop name (coverage assertions).
     pub counts: HashMap<&'static str, u64>,
@@ -613,6 +641,7 @@ impl Checker {
             snoops: HashMap::new(),
             reported: HashMap::new(),
             saw_state: false,
+            saw_pend: false,
             violations: Vec::new(),
             counts: HashMap::new(),
         }
@@ -637,6 +666,8 @@ impl Checker {
             Ev::Lcrd { link, dir, ch } => self.on_lcrd(link, dir, ch),
             Ev::Active { link, dir, req, ack } => self.on_active(link, dir, req, ack),
             Ev::Flit { link, dir, flit } => self.on_flit(link, dir, flit),
+            Ev::Pend { link, dir, ch } => self.on_pend(link, dir, ch),
+            Ev::Unknown { link, what } => self.viol(Rule::UnknownCtl, Some(link), format!("unknown value on {what}")),
             Ev::State { node, addr, from, to, why } => self.on_state(node, addr, from, to, why),
         }
     }
@@ -678,8 +709,26 @@ impl Checker {
         }
     }
 
+    fn on_pend(&mut self, link: usize, dir: Dir, ch: Ch) {
+        self.saw_pend = true;
+        let cycle = self.cycle;
+        let p = &mut self.dirs[link][dir.idx()].pend[ch.idx()];
+        if p.cur != cycle {
+            p.prev = p.cur;
+            p.cur = cycle;
+        }
+    }
+
     fn on_flit(&mut self, link: usize, dir: Dir, f: Flit) {
         let cycle = self.cycle;
+        if self.saw_pend {
+            // E.b 14.4: FLITPEND is asserted exactly one cycle before a flit is sent
+            let p = &self.dirs[link][dir.idx()].pend[f.ch.idx()];
+            let ok = p.cur.wrapping_add(1) == cycle || (p.cur == cycle && p.prev.wrapping_add(1) == cycle);
+            if !ok {
+                self.viol(Rule::FlitPend, Some(link), format!("{:?} flit without FLITPEND in the cycle before", f.ch));
+            }
+        }
         // link layer
         let d = &mut self.dirs[link][dir.idx()];
         let running = d.running();
@@ -945,11 +994,15 @@ impl Checker {
     }
 
     /// Track one data beat; returns `Some(complete)` or `None` on a beat error.
-    fn data_beat(&mut self, link: usize, mask: &mut u8, resp: &mut Option<u8>, f: &Flit, size: u8) -> Option<bool> {
+    fn data_beat(&mut self, link: usize, mask: &mut u8, resp: &mut Option<u8>, f: &Flit, size: u8, addr: Option<u64>) -> Option<bool> {
         let bytes = 1usize << size.min(6);
         let nbeats = (bytes / self.cfg.data_bytes).max(1);
         let id_ok = match nbeats {
-            1 => f.data_id == 0 || f.data_id == 2,
+            // a transfer of one packet: DataID is Addr[5:4] of the packet's lowest byte (E.b 2.10.4, Table 2-15)
+            1 => match addr {
+                Some(a) => usize::from(f.data_id) == ((a as usize >> 4) & 3) & !(self.cfg.data_bytes / 16 - 1),
+                None => f.data_id == 0 || f.data_id == 2,
+            },
             _ => f.data_id & 1 == 0 && usize::from(f.data_id >> 1) < nbeats,
         };
         let bit = 1u8 << (f.data_id >> 1).min(7);
@@ -982,7 +1035,7 @@ impl Checker {
         }
         if f.ch == Ch::Dat {
             let (mut mask, mut resp) = (tx.data_mask, tx.data_resp);
-            if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size) {
+            if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size, Some(tx.flit.addr)) {
                 tx.data_mask = mask;
                 tx.data_resp = resp;
                 if done {
@@ -1080,8 +1133,17 @@ impl Checker {
         if !be_ok {
             self.viol(Rule::ByteEnables, Some(link), format!("{name}: byte enables {:#x} on {:#x}", f.be, f.opcode));
         }
+        // E.b 2.10.3: byte enables outside the data window of Addr and Size (the Size-aligned container of Addr) must be deasserted
+        if f.opcode != COPY_BACK_WR_DATA && tx.flit.size < 6 {
+            let (sz, db) = (1u64 << tx.flit.size, self.cfg.data_bytes as u64);
+            let (lo, beat) = (tx.flit.addr & !(sz - 1), (tx.flit.addr & !63) + u64::from(f.data_id >> 1) * db);
+            let bad = (0..db.min(64)).any(|k| f.be >> k & 1 != 0 && !(lo..lo + sz).contains(&(beat + k)));
+            if bad {
+                self.viol(Rule::ByteEnables, Some(link), format!("{name}: byte enables {:#x} outside the window of Addr {:#x} Size {}", f.be, tx.flit.addr, tx.flit.size));
+            }
+        }
         let (mut mask, mut resp) = (tx.wdata_mask, None);
-        if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size) {
+        if let Some(done) = self.data_beat(link, &mut mask, &mut resp, f, tx.flit.size, Some(tx.flit.addr)) {
             tx.wdata_mask = mask;
             if done {
                 tx.wdata_done = true;
@@ -1145,7 +1207,7 @@ impl Checker {
         if dat {
             let mut mask = s.data_mask;
             let mut resp = None;
-            let done = self.data_beat(link, &mut mask, &mut resp, &f, 6);
+            let done = self.data_beat(link, &mut mask, &mut resp, &f, 6, None);
             if done == Some(false) {
                 if let Some(e) = self.snoops.get_mut(&(link, f.txn)) {
                     e.data_mask = mask;

@@ -96,6 +96,43 @@ impl Ports {
         }
     }
 
+    /// Unknown (X / Z) values on the control signals of this port, as (names, valid signals to read as idle for the cycle): a `*valid` or ready /
+    /// acknowledge bit, or a control field of a channel whose valid is set (data fields are carried, not an error).
+    fn xscan(&self, io: &Io<'_>) -> (Vec<String>, Vec<&'static str>) {
+        const READY: &[&str] = &["awready", "wready", "bready", "arready", "rready", "acready", "crready", "cdready", "rack", "wack"];
+        const CH: &[(&str, &[&str])] = &[
+            ("awvalid", &["awid", "awaddr", "awlen", "awsize", "awburst", "awcache", "awdomain", "awsnoop", "awbar", "awunique"]),
+            ("wvalid", &["wstrb", "wlast"]),
+            ("arvalid", &["arid", "araddr", "arlen", "arsize", "arburst", "arcache", "ardomain", "arsnoop", "arbar"]),
+            ("bvalid", &["bid", "bresp"]),
+            ("rvalid", &["rid", "rresp", "rlast"]),
+            ("acvalid", &["acaddr", "acsnoop", "acprot"]),
+            ("crvalid", &["crresp"]),
+            ("cdvalid", &["cdlast"]),
+        ];
+        let x = |n: &str| self.g(n).is_some_and(|i| io.input_has_x(i));
+        let (mut what, mut idle) = (Vec::new(), Vec::new());
+        for r in READY {
+            if x(r) {
+                what.push((*r).to_string());
+            }
+        }
+        for (v, fields) in CH {
+            if x(v) {
+                what.push((*v).to_string());
+                idle.push(*v);
+            } else if self.bit(io, v) {
+                for f in *fields {
+                    if x(f) {
+                        what.push(format!("{f} (field of a channel with {v} set)"));
+                        idle.push(*v);
+                    }
+                }
+            }
+        }
+        (what, idle)
+    }
+
     fn drive_m(&self, io: &mut Io<'_>, m: &AceM) {
         let mut w = |n: &str, v: u64| wr(io, self.g(n), v);
         w("awvalid", m.awvalid.into());
@@ -324,6 +361,7 @@ pub struct AceMonitor {
     flush: Option<usize>,
     rtl_done: Option<usize>,
     rtl_err: Option<usize>,
+    rtl_checked: Option<usize>,
     rtl_ports: Vec<usize>,
     out_viol: Option<usize>,
     out_done: Option<usize>,
@@ -337,6 +375,7 @@ pub struct AceMonitor {
     idle: u64,
     last_events: u64,
     drain: u64,
+    x_wait: u64,
     stuck: Option<&'static str>,
     flushed: bool,
 }
@@ -357,6 +396,7 @@ impl Foreign for AceMonitor {
             flush: init.input_index("flush"),
             rtl_done: init.input_index("rtl_done"),
             rtl_err: init.input_index("rtl_err"),
+            rtl_checked: init.input_index("rtl_checked"),
             rtl_ports: (0..cl.len()).filter(|i| mask >> i & 1 != 0).collect(),
             out_viol: init.output_index("violations"),
             out_done: init.output_index("done"),
@@ -370,6 +410,7 @@ impl Foreign for AceMonitor {
             idle: 0,
             last_events: 0,
             drain: 0,
+            x_wait: 0,
             stuck: None,
             flushed: false,
         }
@@ -388,9 +429,31 @@ impl Foreign for AceMonitor {
             return;
         }
         self.cyc += 1;
-        let m: Vec<AceM> = self.ports.iter().map(|p| p.read_m(io)).collect();
-        let s: Vec<AceS> = self.ports.iter().map(|p| p.read_s(io)).collect();
+        let mut m: Vec<AceM> = self.ports.iter().map(|p| p.read_m(io)).collect();
+        let mut s: Vec<AceS> = self.ports.iter().map(|p| p.read_s(io)).collect();
+        // D4: an unknown bit on a valid / ready / acknowledge (or on a control field of a channel whose valid is set) is reported as X-1 and the
+        // channel is idle for the cycle; it is never read as 0 data. Unknown data bits are not an error.
+        let mut xs = Vec::new();
+        for (p, port) in self.ports.iter().enumerate() {
+            let (what, idle) = port.xscan(io);
+            for v in idle {
+                match v {
+                    "awvalid" => m[p].awvalid = false,
+                    "wvalid" => m[p].wvalid = false,
+                    "arvalid" => m[p].arvalid = false,
+                    "bvalid" => s[p].bvalid = false,
+                    "rvalid" => s[p].rvalid = false,
+                    "acvalid" => s[p].acvalid = false,
+                    "crvalid" => m[p].crvalid = false,
+                    _ => m[p].cdvalid = false,
+                }
+            }
+            xs.extend(what.into_iter().map(|w| (p, format!("p{p} {w}"))));
+        }
         self.mon.clock(true, &m, &s);
+        for (p, w) in xs {
+            self.mon.unknown(p, w);
+        }
         // the RTL managers' own completion / error flags (bit k = k-th RTL port)
         let (rdone, rerr) = (rd(io, self.rtl_done), rd(io, self.rtl_err));
         let mut rtl_err = false;
@@ -429,8 +492,20 @@ impl Foreign for AceMonitor {
                 self.stuck = Some("cycle limit reached with managers not done");
             }
         }
-        let fin = self.drain > 30 || self.stuck.is_some();
-        let fail = self.stuck.is_some() || self.mon.violations() > 0 || rtl_err;
+        // an unknown control value wedges the handshake (the receiver saw an idle channel): the run ends a few cycles after the report
+        if self.mon.n_unknown > 0 {
+            self.x_wait += 1;
+        }
+        let fin = self.drain > 30 || self.stuck.is_some() || self.x_wait > 20;
+        // read-backs each RTL DMA compared (`checked`, 32 bits per RTL port): a DMA that compared none proved nothing about the lines it owns
+        let rtl_checked: Vec<u64> = (0..self.rtl_ports.len())
+            .map(|k| {
+                let v = self.rtl_checked.map(|i| io.input(i).val_plane().to_vec()).unwrap_or_default();
+                v.get(k / 2).copied().unwrap_or(0) >> (32 * (k % 2)) & 0xFFFF_FFFF
+            })
+            .collect();
+        let unchecked = fin && self.stuck.is_none() && rtl_checked.contains(&0);
+        let fail = self.stuck.is_some() || self.mon.violations() > 0 || rtl_err || unchecked;
         if let Some(f) = self.flush
             && rd(io, Some(f)) & 1 != 0
             && !io.input_has_x(f)
@@ -447,8 +522,11 @@ impl Foreign for AceMonitor {
             if let Some(why) = self.stuck {
                 io.print(&format!("AMBA-ACE {}: STALLED {why} at cycle {} (ops per port {:?})\n", self.name, self.cyc, g.ops));
             }
-            if self.mon.ck.violations.is_empty() && g.errors.is_empty() && self.stuck.is_none() && !rtl_err {
-                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, {
+            if unchecked {
+                io.print(&format!("AMBA-ACE {}: UNCHECKED an RTL DMA compared no read-back line (rtl_checked per DMA {rtl_checked:?})\n", self.name));
+            }
+            if self.mon.ck.violations.is_empty() && g.errors.is_empty() && self.stuck.is_none() && !rtl_err && !unchecked {
+                io.print(&format!("AMBA-ACE {}: CLEAN cycles={} events={} ops_per_port={:?} rtl_ops={} rtl_checked={:?} coverage={:?}\n", self.name, self.cyc, self.mon.n_events, g.ops, rtl_ops, rtl_checked, {
                     let mut c: Vec<_> = self.mon.ck.counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
                     c.sort();
                     c.join(",")

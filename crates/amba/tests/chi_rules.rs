@@ -397,6 +397,24 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
         t.write_cb(rq(WRITE_BACK_FULL, RN, 1, A), 5, if m { 0b011 } else { 0b110 });
         t.done()
     }));
+    v.push((FlitPend, |m| {
+        let mut t = Tb::up();
+        t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+        t.ev(Ev::Pend { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+        if m {
+            // FLITPEND of another channel only, then the request flit one cycle later than its own FLITPEND
+            t.ev(Ev::Pend { link: 0, dir: Dir::AtoB, ch: Ch::Rsp });
+        }
+        t.ev(Ev::Flit { link: 0, dir: Dir::AtoB, flit: lflit(Ch::Req) });
+        t.done()
+    }));
+    v.push((UnknownCtl, |m| {
+        let mut t = Tb::up();
+        if m {
+            t.ev(Ev::Unknown { link: 0, what: "txreqflitv".into() });
+        }
+        t.done()
+    }));
     v.push((ByteEnables, |m| {
         let mut t = Tb::up();
         t.put_hn(rq(WRITE_UNIQUE_FULL, RN, 1, A));
@@ -546,4 +564,31 @@ fn catalogue_matches_checker() {
         assert!(*len >= 8, "{id}: a not-checkable row needs its statement and the reason");
     }
     eprintln!("chi catalogue: {} checked rules matched against {} Rule variants, {} not-checkable rows", rows.len(), Rule::all().count(), nc.len());
+}
+
+/// WriteUniquePtl packetization (E.b 2.10.3 / 2.10.4): the single packet's DataID is Addr[5:4] of its lowest byte and the byte enables
+/// stay inside the Size window of Addr. The upper half of a line is a 32-byte write addressed at +0x20, not DataID 2 at the line base.
+fn ptl(addr: u64, size: u8, id: u8, be: u64) -> Checker {
+    let mut t = Tb::up();
+    let mut f = rq(WRITE_UNIQUE_PTL, RN, 1, addr);
+    f.size = size;
+    t.put_hn(f);
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP_DBID_RESP, dbid: 5, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 5, opcode: NON_COPY_BACK_WR_DATA, data_id: id, be, ..Default::default() });
+    t.done()
+}
+
+#[test]
+fn write_unique_ptl_packetization_follows_addr_and_size() {
+    for (addr, size, id, be) in [(A, 5, 0, FULL), (A + 0x20, 5, 2, FULL), (A + 0x20, 5, 2, 0xFF), (A + 0x10, 4, 0, 0xFFFF_0000), (A + 0x30, 4, 2, 0xFFFF_0000)] {
+        let ck = ptl(addr, size, id, be);
+        assert!(ck.violations.is_empty(), "{addr:#x} size {size} id {id} be {be:#x}: {:?}", ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    }
+    // the old form: the upper half at the line base with DataID 2 (DataID is not Addr[5:4])
+    assert!(ptl(A, 5, 2, FULL).fired(Rule::DataBeats));
+    // DataID 0 for an address in the upper half
+    assert!(ptl(A + 0x20, 5, 0, FULL).fired(Rule::DataBeats));
+    // byte enables of another 16-byte container of the line
+    assert!(ptl(A + 0x10, 4, 0, FULL).fired(Rule::ByteEnables));
+    assert!(ptl(A, 4, 0, 0xFFFF_0000).fired(Rule::ByteEnables));
 }

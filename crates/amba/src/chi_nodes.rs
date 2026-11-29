@@ -1,0 +1,1761 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! CHI coherent system as separate nodes on real flit pins: [`RnF`] (fully coherent caching Request Node), [`HnF`] (Home with a directory /
+//! snoop filter, a tracker table, Request Retry and `PCrdGrant`), [`SnF`] (memory) and the pin monitor / run controller [`ChiMon`].
+//!
+//! Every node owns one [`Ep`](crate::chi_link::Ep) per link end (the link layer of `chi_link`: `FLITPEND` / `FLITV` / `LCRDV` /
+//! `LINKACTIVE`) and sees the rest of the system only through the pins of those ends; REQ, RSP, SNP and DAT flits (snoops included) are
+//! packed to the bit layout of `chi_pin` when they cross a foreign-module boundary. The only off-pin channel is [`CWorld`]: the golden
+//! data scoreboard (golden memory, the snapshot the Home took for every read and every snoop, the RN-F cache states and data for the
+//! single-writer scoreboard) and the cycle-stamped cache-state reports that feed [`Checker`]'s state rules. Neither the Home nor any other
+//! node *reads* the golden memory to compute a flit.
+//!
+//! Evaluation order within one clock edge never changes the result: a node reads only its pin inputs (the values of the cycle that ends at
+//! the edge) and registers its outputs, and the monitor feeds the checker the reports of cycle `c - 1` before the pin events of cycle `c`
+//! (a report is stamped with the edge that made it; the flit it answers crossed the pins at least one cycle earlier). The same
+//! subset as `chi_sys`: Home-mediated flow, 64 B lines, 256-bit data (two beats), pre-E opcodes.
+//!
+//! Link layout: link `i < n_rn` joins RN `i` (end `A`: sends REQ) to the Home (end `B`); the last link joins the Home (end `A`, sends REQ)
+//! to the SN-F (end `B`). RN-F `i` has id `1 + i`; the Home is [`HN`], the SN-F [`SN`].
+
+use std::collections::{HashMap, VecDeque};
+
+use crate::chi::op::*;
+use crate::chi::*;
+use crate::chi_link::*;
+use crate::chi_sys::{BASE, ChiStats, HN, SN, WORDS};
+use crate::types::Rng;
+
+pub type Line = [u64; WORDS];
+const TRACKERS: usize = 8;
+const FULLBE: u64 = 0xFFFF_FFFF;
+/// Cycle (after reset) at which an injected fault is armed.
+pub const FAULT_AT: u64 = 2000;
+
+/// The fault codes of `+AMBA_FAULT` (all injected once, after [`FAULT_AT`]).
+pub mod fault {
+    /// Home: ignores dirty snoop data for a ReadUnique / ReadShared and returns stale memory.
+    pub const STALE_DATA: u32 = 1;
+    /// RN-F 0: installs UniqueClean after a `CompData_SC`.
+    pub const ILLEGAL_STATE: u32 = 2;
+    /// Home: skips a holder on a ReadUnique (no SNP flit crosses the pins).
+    pub const MISSING_SNOOP: u32 = 3;
+    /// RN-F 0 transmitter: loses one L-credit of its RSP channel.
+    pub const CREDIT_LEAK: u32 = 4;
+    /// RN-F 0: after the run, reads one line and never sends its `CompAck`.
+    pub const MISSING_COMPACK: u32 = 5;
+    /// Home: drives one DAT flit to RN-F 0 without `FLITPEND` in the cycle before.
+    pub const NO_FLITPEND: u32 = 6;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the off-pin channel
+
+/// A cache-state report on its way to the checker: (producer cycle, node id, sequence, event).
+type Report = (u64, u16, u64, Ev);
+
+/// Golden data scoreboard and state reports shared by the nodes of one system (never a protocol signal).
+pub struct CWorld {
+    pub n_rnf: usize,
+    pub n_lines: usize,
+    pub golden: Vec<Line>,
+    /// What the Home sent a requester, by (link, txn): the golden line at the time of the read (or the owner's line at its snoop).
+    pub snaps: HashMap<(usize, u16), Line>,
+    /// The golden line when RN-F `(link)` answered the snoop `(link, txn)`.
+    pub snoop_snaps: HashMap<(usize, u16), Line>,
+    /// Real cache state and data of every RN-F, per line (single-writer / stale-copy scoreboard).
+    pub st: Vec<Vec<St>>,
+    pub data: Vec<Vec<Line>>,
+    /// Unknown planes of the RN-F cache data (data bits that arrived as X / Z travel on unchanged).
+    pub xd: Vec<Vec<Line>>,
+    pub touched: Vec<usize>,
+    reports: Vec<Report>,
+    seq: u64,
+    pub errors: Vec<String>,
+    pub stats: ChiStats,
+    /// Operations completed by the Rust RN-Fs (the controller waits for the target).
+    ops_log: Vec<u64>,
+    /// First edge at which the run controller's decision is visible to the nodes (`u64::MAX` = not taken): a node never sees a decision in
+    /// the edge that made it, whichever node is evaluated first.
+    pub quiesce_at: u64,
+    pub epilogue_at: u64,
+    pub deact_at: u64,
+    /// Edge at which the fault run's epilogue read completed.
+    pub epilogue_done_at: u64,
+}
+
+impl CWorld {
+    pub fn new(n_rnf: usize, n_lines: usize) -> CWorld {
+        let total = n_lines + 2;
+        let golden: Vec<Line> = (0..total).map(init_line).collect();
+        CWorld {
+            n_rnf,
+            n_lines,
+            golden,
+            snaps: HashMap::new(),
+            snoop_snaps: HashMap::new(),
+            st: vec![vec![St::I; total]; n_rnf],
+            data: vec![vec![[0; WORDS]; total]; n_rnf],
+            xd: vec![vec![[0; WORDS]; total]; n_rnf],
+            touched: Vec::new(),
+            reports: Vec::new(),
+            seq: 0,
+            errors: Vec::new(),
+            stats: ChiStats::default(),
+            ops_log: Vec::new(),
+            quiesce_at: u64::MAX,
+            epilogue_at: u64::MAX,
+            deact_at: u64::MAX,
+            epilogue_done_at: u64::MAX,
+        }
+    }
+
+    /// An RN-F operation completed at edge `cycle`.
+    pub fn op(&mut self, cycle: u64) {
+        self.stats.ops += 1;
+        self.ops_log.push(cycle);
+    }
+
+    /// Number of RN-F operations completed at edges up to `upto`, removed from the log.
+    pub fn take_ops(&mut self, upto: u64) -> u64 {
+        let n = self.ops_log.iter().filter(|c| **c <= upto).count();
+        self.ops_log.retain(|c| *c > upto);
+        n as u64
+    }
+
+    pub fn error(&mut self, cycle: u64, msg: String) {
+        if self.errors.len() < 50 {
+            self.errors.push(format!("cycle {cycle}: {msg}"));
+        }
+    }
+
+    /// A cache-state report of node `node`, produced at edge `cycle`.
+    pub fn report(&mut self, cycle: u64, node: u16, ev: Ev) {
+        self.seq += 1;
+        self.reports.push((cycle, node, self.seq, ev));
+    }
+
+    /// The reports of edges up to `upto` in a fixed order (cycle, node, sequence), removed from the channel.
+    pub fn take_reports(&mut self, upto: u64) -> Vec<Ev> {
+        let mut out: Vec<Report> = Vec::new();
+        self.reports.retain(|r| {
+            if r.0 <= upto {
+                out.push(r.clone());
+                false
+            } else {
+                true
+            }
+        });
+        out.sort_by_key(|r| (r.0, r.1, r.2));
+        out.into_iter().map(|r| r.3).collect()
+    }
+
+    /// Check the lines touched since the last call: every valid copy is the golden line, at most one writer, at most one dirty owner.
+    pub fn check_touched(&mut self, cycle: u64) {
+        if self.touched.is_empty() {
+            return;
+        }
+        let mut lines = std::mem::take(&mut self.touched);
+        lines.sort_unstable();
+        lines.dedup();
+        for line in lines {
+            let (mut uniq, mut valid, mut dirty) = (0, 0, 0);
+            for i in 0..self.n_rnf {
+                let s = self.st[i][line];
+                if s.valid() {
+                    valid += 1;
+                    if s != St::UCE && self.data[i][line] != self.golden[line] {
+                        let (g, d) = (self.golden[line], self.data[i][line]);
+                        self.error(cycle, format!("rn {i} holds stale copy of line {line} in {s:?}: {d:x?} vs golden {g:x?}"));
+                    }
+                }
+                uniq += usize::from(s.unique());
+                dirty += usize::from(s.dirty());
+            }
+            if uniq > 1 || (uniq == 1 && valid > 1) {
+                let v: Vec<St> = (0..self.n_rnf).map(|i| self.st[i][line]).collect();
+                self.error(cycle, format!("single-writer violation on line {line}: {v:?}"));
+            }
+            if dirty > 1 {
+                self.error(cycle, format!("two dirty owners of line {line}"));
+            }
+        }
+    }
+}
+
+/// Memory content of line `l` at reset.
+pub fn init_line(l: usize) -> Line {
+    let mut v = [0u64; WORDS];
+    for (w, x) in v.iter_mut().enumerate() {
+        *x = 0x1000_0000 + (l * WORDS + w) as u64;
+    }
+    v
+}
+
+pub fn addr_of(line: usize) -> u64 {
+    BASE + (line * 64) as u64
+}
+
+pub fn line_of(addr: u64) -> usize {
+    ((addr - BASE) / 64) as usize
+}
+
+fn bit(i: usize) -> u8 {
+    1 << i
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn data_flits(src: u16, tgt: u16, txn: u16, opcode: u8, resp: u8, dbid: u16, line: &Line, x: &Line, ids: &[u8], be: u64) -> Vec<Flit> {
+    ids.iter()
+        .map(|&d| {
+            let h = usize::from(d >> 1) * 4;
+            let mut data = [0u64; 4];
+            data.copy_from_slice(&line[h..h + 4]);
+            let mut xd = [0u64; 4];
+            xd.copy_from_slice(&x[h..h + 4]);
+            Flit { ch: Ch::Dat, src, tgt, txn, opcode, resp, dbid, data_id: d, be, data, xd, ..Default::default() }
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// RN-F
+
+#[derive(Clone, Debug, PartialEq)]
+enum RS {
+    Wait,
+    Retry(u8),
+    Done,
+}
+
+#[derive(Clone, Debug)]
+struct RTx {
+    op: u8,
+    line: usize,
+    txn: u16,
+    flit: Flit,
+    store: Option<(u8, Line)>,
+    stage: RS,
+    dbid: Option<u16>,
+    comp: bool,
+    beats: u8,
+    data: Line,
+    resp: u8,
+    xdat: Line,
+}
+
+#[derive(Clone, Debug)]
+pub struct RnFCfg {
+    /// Link index (0-based); the node id is `1 + idx`.
+    pub idx: usize,
+    pub n_lines: usize,
+    /// The RN-F stores only to lines `0..store_lines`; the other lines are written by the RN-I.
+    pub store_lines: usize,
+    pub issue_pct: u32,
+    pub seed: u64,
+    /// `+AMBA_FAULT` code (only the faults of RN-F 0 matter here).
+    pub fault: u32,
+}
+
+pub struct RnF {
+    cfg: RnFCfg,
+    pub id: u16,
+    ep: Ep,
+    rng: Rng,
+    tx: Option<RTx>,
+    txn_ctr: u16,
+    grants: [u32; 16],
+    snp_q: VecDeque<Flit>,
+    follow: Option<(usize, Option<(u8, Line)>)>,
+    cyc: u64,
+    token: u64,
+    armed: bool,
+    epi: bool,
+    pub out: LinkOut,
+}
+
+impl RnF {
+    pub fn new(cfg: RnFCfg) -> RnF {
+        let mut ep = Ep::new(&[Ch::Req, Ch::Rsp, Ch::Dat], &[Ch::Rsp, Ch::Dat, Ch::Snp], 2);
+        if cfg.idx == 0 && cfg.fault == fault::CREDIT_LEAK {
+            ep.fault = Some(EpFault::LoseCredit(Ch::Rsp));
+        }
+        RnF {
+            id: 1 + cfg.idx as u16,
+            ep,
+            rng: Rng::new(cfg.seed),
+            tx: None,
+            txn_ctr: 0,
+            grants: [0; 16],
+            snp_q: VecDeque::new(),
+            follow: None,
+            cyc: 0,
+            token: 0x2000_0000 + ((cfg.idx as u64 + 1) << 36),
+            armed: false,
+            epi: false,
+            out: LinkOut::default(),
+            cfg,
+        }
+    }
+
+    fn fault(&mut self, code: u32) -> bool {
+        if self.cfg.idx == 0 && self.cfg.fault == code && self.armed {
+            self.armed = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Nothing in flight at this node.
+    pub fn idle(&self) -> bool {
+        self.tx.is_none() && self.follow.is_none() && self.snp_q.is_empty() && self.ep.quiet()
+    }
+
+    fn fresh(&mut self) -> u64 {
+        self.token += 1;
+        self.token
+    }
+
+    fn tokens(&mut self, mask: u8) -> Line {
+        let mut v = [0u64; WORDS];
+        for (w, x) in v.iter_mut().enumerate() {
+            if mask >> w & 1 != 0 {
+                *x = self.fresh();
+            }
+        }
+        v
+    }
+
+    fn rand_mask(&mut self) -> u8 {
+        loop {
+            let m = self.rng.below(256) as u8 & self.rng.below(256) as u8;
+            if m != 0 && m != 0xFF {
+                return m;
+            }
+        }
+    }
+
+    /// One clock edge. `inp` = the pins of the cycle that ended.
+    pub fn clock(&mut self, w: &mut CWorld, reset_n: bool, inp: &LinkIn) {
+        if !reset_n {
+            *self = RnF::new(self.cfg.clone());
+            return;
+        }
+        self.cyc += 1;
+        if self.cyc == FAULT_AT {
+            self.armed = true;
+            self.ep.armed = true;
+        }
+        self.ep.clock(inp, w.deact_at <= self.cyc);
+        self.step(w);
+        self.out = self.ep.out.clone();
+    }
+
+    fn mkreq(&self, op: u8, line: usize, txn: u16) -> Flit {
+        let need_ack = matches!(op, READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE);
+        Flit { ch: Ch::Req, src: self.id, tgt: HN, txn, opcode: op, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, snp_attr: true, exp_ack: need_ack, ..Default::default() }
+    }
+
+    fn rn_start(&mut self, op: u8, line: usize, store: Option<(u8, Line)>) {
+        let txn = self.txn_ctr;
+        self.txn_ctr = (txn + 1) & 0x3FF;
+        let flit = self.mkreq(op, line, txn);
+        self.tx = Some(RTx { op, line, txn, flit: flit.clone(), store, stage: RS::Wait, dbid: None, comp: false, beats: 0, data: [0; WORDS], resp: 0, xdat: [0; WORDS] });
+        self.ep.send(flit);
+    }
+
+    fn apply_store(&mut self, w: &mut CWorld, line: usize, mask: u8, vals: Line) {
+        let i = self.cfg.idx;
+        let from = w.st[i][line];
+        for k in 0..WORDS {
+            if mask >> k & 1 != 0 {
+                w.data[i][line][k] = vals[k];
+                w.xd[i][line][k] = 0;
+                w.golden[line][k] = vals[k];
+            }
+        }
+        w.st[i][line] = St::UD;
+        if from != St::UD {
+            w.report(self.cyc, self.id, Ev::State { node: self.id, addr: addr_of(line), from, to: St::UD, why: Why::Store });
+        }
+        w.touched.push(line);
+        w.stats.stores += 1;
+    }
+
+    fn rn_state(&mut self, w: &mut CWorld, line: usize, to: St, why: Why) {
+        let i = self.cfg.idx;
+        let from = w.st[i][line];
+        w.st[i][line] = to;
+        if from != to {
+            w.report(self.cyc, self.id, Ev::State { node: self.id, addr: addr_of(line), from, to, why });
+        }
+        w.touched.push(line);
+    }
+
+    fn rn_issue(&mut self, w: &mut CWorld) {
+        let i = self.cfg.idx;
+        let line = self.rng.below(self.cfg.n_lines as u64) as usize;
+        let st = w.st[i][line];
+        let r = self.rng.below(100);
+        if r < 38 || (line >= self.cfg.store_lines && r < 74) {
+            return self.rn_load(w, line);
+        }
+        if r < 74 {
+            let full = r >= 62;
+            let mask = if full { 0xFF } else { self.rand_mask() };
+            let vals = self.tokens(mask);
+            if st.unique() && st != St::UCE {
+                self.apply_store(w, line, mask, vals);
+                w.op(self.cyc);
+                return;
+            }
+            let op = match (st, full) {
+                (St::SD, _) => CLEAN_UNIQUE,
+                (St::SC, _) if self.rng.pct(40) => CLEAN_UNIQUE,
+                (_, true) => MAKE_UNIQUE,
+                _ => READ_UNIQUE,
+            };
+            return self.rn_start(op, line, Some((mask, vals)));
+        }
+        if r < 92 {
+            if st == St::I {
+                return self.rn_load(w, line);
+            }
+            let op = match st {
+                St::UD | St::SD => {
+                    if self.rng.pct(30) {
+                        WRITE_CLEAN_FULL
+                    } else {
+                        WRITE_BACK_FULL
+                    }
+                }
+                St::UC => {
+                    if self.rng.pct(40) {
+                        WRITE_EVICT_FULL
+                    } else {
+                        EVICT
+                    }
+                }
+                _ => EVICT,
+            };
+            if op == EVICT {
+                // Evict announces a line that is already gone (E.b Table 4-10: start state I)
+                self.rn_state(w, line, St::I, Why::Req { opc: EVICT, resp: 0 });
+            }
+            return self.rn_start(op, line, None);
+        }
+        match (r, st) {
+            (92..=96, St::I | St::UC | St::SC) => self.rn_start(CLEAN_SHARED, line, None),
+            (_, St::I) => self.rn_start(CLEAN_INVALID, line, None),
+            _ => self.rn_load(w, line),
+        }
+    }
+
+    fn rn_load(&mut self, w: &mut CWorld, line: usize) {
+        let i = self.cfg.idx;
+        if w.st[i][line].valid() && w.st[i][line] != St::UCE {
+            let d = w.data[i][line];
+            if d != w.golden[line] {
+                let g = w.golden[line];
+                w.error(self.cyc, format!("rn {i} load hit on line {line} returned {d:x?}, golden {g:x?}"));
+            }
+            w.stats.loads += 1;
+            w.op(self.cyc);
+            return;
+        }
+        let op = [READ_SHARED, READ_CLEAN, READ_NOT_SHARED_DIRTY][self.rng.below(3) as usize];
+        self.rn_start(op, line, None);
+    }
+
+    fn step(&mut self, w: &mut CWorld) {
+        // follow-up request after a lost CleanUnique, the fault run's epilogue read, new work
+        if self.tx.is_none() && self.ep.up() {
+            if let Some((line, st)) = self.follow.take() {
+                self.rn_start(READ_UNIQUE, line, st);
+            } else if w.epilogue_at <= self.cyc && self.cfg.idx == 0 && self.cfg.fault == fault::MISSING_COMPACK && !self.epi {
+                // after the run: read one line the node does not hold and never acknowledge it
+                if let Some(line) = (0..self.cfg.n_lines).find(|&l| w.st[0][l] == St::I) {
+                    self.epi = true;
+                    self.rn_start(READ_SHARED, line, None);
+                }
+            } else if w.quiesce_at > self.cyc && !self.epi && self.rng.pct(self.cfg.issue_pct) {
+                self.rn_issue(w);
+            }
+        }
+        // retry: resend when a credit is available
+        let retry = match &self.tx {
+            Some(RTx { stage: RS::Retry(p), .. }) => Some(*p),
+            _ => None,
+        };
+        if let Some(p) = retry
+            && self.grants[usize::from(p)] > 0
+        {
+            self.grants[usize::from(p)] -= 1;
+            let txn = self.txn_ctr;
+            self.txn_ctr = (txn + 1) & 0x3FF;
+            let t = self.tx.as_mut().unwrap();
+            t.txn = txn;
+            t.flit.txn = txn;
+            t.flit.allow_retry = false;
+            t.flit.pcrd = p;
+            t.stage = RS::Wait;
+            let f = t.flit.clone();
+            self.ep.send(f);
+        }
+        // receive
+        if let Some(f) = self.ep.pop(Ch::Rsp) {
+            self.rn_rsp(w, f);
+        }
+        if let Some(f) = self.ep.pop(Ch::Dat) {
+            self.rn_dat(w, f);
+        }
+        if let Some(f) = self.ep.pop(Ch::Snp) {
+            self.snp_q.push_back(f);
+        }
+        // a snoop is processed once the node's own request flit has crossed the pins (the request start state is then the reported one)
+        if !self.snp_q.is_empty() && self.ep.drained(Ch::Req) {
+            let f = self.snp_q.pop_front().unwrap();
+            self.rn_snoop(w, f);
+        }
+        if self.tx.as_ref().is_some_and(|t| t.stage == RS::Done) {
+            self.tx = None;
+        }
+    }
+
+    fn rn_rsp(&mut self, w: &mut CWorld, f: Flit) {
+        match f.opcode {
+            PCRD_GRANT => self.grants[usize::from(f.pcrd)] += 1,
+            RETRY_ACK => {
+                if let Some(t) = self.tx.as_mut() {
+                    t.stage = RS::Retry(f.pcrd);
+                }
+                w.stats.retries += 1;
+            }
+            COMP | COMP_DBID_RESP | DBID_RESP => {
+                let Some(t) = self.tx.as_mut() else { return };
+                let op = t.op;
+                if f.opcode != COMP {
+                    t.dbid = Some(f.dbid);
+                }
+                if f.opcode != DBID_RESP {
+                    t.comp = true;
+                    t.resp = f.resp;
+                }
+                match op {
+                    WRITE_BACK_FULL | WRITE_CLEAN_FULL | WRITE_EVICT_FULL => self.rn_copyback(w),
+                    _ => self.rn_dataless_done(w, f),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn rn_dat(&mut self, w: &mut CWorld, f: Flit) {
+        if f.opcode != COMP_DATA {
+            return;
+        }
+        let Some(t) = self.tx.as_mut() else { return };
+        let half = usize::from(f.data_id >> 1) * 4;
+        t.data[half..half + 4].copy_from_slice(&f.data);
+        t.xdat[half..half + 4].copy_from_slice(&f.xd);
+        t.beats |= 1 << (f.data_id >> 1);
+        t.resp = f.resp;
+        t.dbid = Some(f.dbid);
+        if t.beats == 0b11 {
+            self.rn_read_done(w);
+        }
+    }
+
+    fn rn_send_ack(&mut self, dbid: u16) {
+        self.ep.send(Flit { ch: Ch::Rsp, src: self.id, tgt: HN, txn: dbid, opcode: COMP_ACK, ..Default::default() });
+    }
+
+    fn rn_read_done(&mut self, w: &mut CWorld) {
+        let t = self.tx.clone().unwrap();
+        let (op, line, resp) = (t.op, t.line, t.resp & 7);
+        let mut e = match resp {
+            0b001 => St::SC,
+            0b010 => St::UC,
+            0b110 => St::UD,
+            0b111 => St::SD,
+            _ => St::I,
+        };
+        if op == READ_SHARED && resp == 0b001 && self.fault(fault::ILLEGAL_STATE) {
+            e = St::UC;
+        }
+        w.data[self.cfg.idx][line] = t.data;
+        w.xd[self.cfg.idx][line] = t.xdat;
+        self.rn_state(w, line, e, Why::Req { opc: op, resp });
+        if let Some((mask, vals)) = t.store {
+            if e.unique() {
+                self.apply_store(w, line, mask, vals);
+                w.op(self.cyc);
+            } else {
+                let i = self.cfg.idx;
+                w.error(self.cyc, format!("rn {i} {} granted non-unique {e:?} for a store", req_name(op)));
+            }
+        } else if !self.epi {
+            w.op(self.cyc);
+        }
+        if self.epi {
+            // the fault run's epilogue read: the CompAck is never sent
+            w.epilogue_done_at = self.cyc;
+        } else {
+            self.rn_send_ack(t.dbid.unwrap_or(0));
+        }
+        self.tx.as_mut().unwrap().stage = RS::Done;
+    }
+
+    fn rn_dataless_done(&mut self, w: &mut CWorld, f: Flit) {
+        let t = self.tx.clone().unwrap();
+        let (op, line) = (t.op, t.line);
+        if matches!(op, WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL | WRITE_NO_SNP_FULL) {
+            return;
+        }
+        let cur = w.st[self.cfg.idx][line];
+        let resp = f.resp & 7;
+        match op {
+            CLEAN_UNIQUE => {
+                let e = if cur == St::I {
+                    St::UCE
+                } else if cur.dirty() {
+                    St::UD
+                } else {
+                    St::UC
+                };
+                if cur == St::I {
+                    w.data[self.cfg.idx][line] = [0; WORDS];
+                    w.xd[self.cfg.idx][line] = [0; WORDS];
+                }
+                self.rn_state(w, line, e, Why::Req { opc: op, resp });
+                let (mask, vals) = t.store.unwrap();
+                if e == St::UCE && mask != 0xFF {
+                    // no valid data to merge with: obtain the line again
+                    self.follow = Some((line, t.store));
+                    self.rn_send_ack(f.dbid);
+                    self.tx.as_mut().unwrap().stage = RS::Done;
+                    return;
+                }
+                if e == St::UCE {
+                    w.data[self.cfg.idx][line] = [0; WORDS];
+                }
+                self.apply_store(w, line, mask, vals);
+                w.op(self.cyc);
+            }
+            MAKE_UNIQUE => {
+                let (_, vals) = t.store.unwrap();
+                w.data[self.cfg.idx][line] = vals;
+                w.xd[self.cfg.idx][line] = [0; WORDS];
+                w.golden[line] = vals;
+                self.rn_state(w, line, St::UD, Why::Req { opc: op, resp });
+                w.stats.stores += 1;
+                w.op(self.cyc);
+            }
+            EVICT => {
+                self.rn_state(w, line, St::I, Why::Req { opc: op, resp });
+                w.stats.evicts += 1;
+                w.op(self.cyc);
+            }
+            _ => {
+                w.op(self.cyc);
+            }
+        }
+        if t.flit.exp_ack {
+            self.rn_send_ack(f.dbid);
+        }
+        self.tx.as_mut().unwrap().stage = RS::Done;
+    }
+
+    fn rn_copyback(&mut self, w: &mut CWorld) {
+        let t = self.tx.clone().unwrap();
+        let (op, line) = (t.op, t.line);
+        let i = self.cfg.idx;
+        let cur = w.st[i][line];
+        let data = w.data[i][line];
+        let dbid = t.dbid.unwrap();
+        let (resp, to) = match (op, cur) {
+            (WRITE_BACK_FULL, St::UD) => (0b110, St::I),
+            (WRITE_BACK_FULL, St::SD) => (0b111, St::I),
+            (WRITE_CLEAN_FULL, St::UD) => (0b110, if self.rng.pct(70) { St::UC } else { St::SC }),
+            (WRITE_CLEAN_FULL, St::SD) => (0b111, St::SC),
+            (WRITE_EVICT_FULL, St::UC) => (0b010, St::I),
+            // a snoop kept a clean copy: the data goes with the state it has now (Table 4-27 `_UC` / `_SC`)
+            (WRITE_BACK_FULL | WRITE_EVICT_FULL, St::SC) => (0b001, St::I),
+            (WRITE_BACK_FULL, St::UC) => (0b010, St::I),
+            (WRITE_CLEAN_FULL, St::UC) => (0b010, St::UC),
+            (WRITE_CLEAN_FULL, St::SC) => (0b001, St::SC),
+            _ => (0b000, St::I),
+        };
+        let payload = if resp == 0 { [0; WORDS] } else { data };
+        let xpay = if resp == 0 { [0; WORDS] } else { w.xd[i][line] };
+        for f in data_flits(self.id, HN, dbid, COPY_BACK_WR_DATA, resp, 0, &payload, &xpay, &[0, 2], FULLBE) {
+            self.ep.send(f);
+        }
+        // CopyBackWrData_I: a snoop took the dirty data (or the line is clean now); the requester ends Invalid
+        if cur != St::I {
+            self.rn_state(w, line, to, Why::Req { opc: op, resp });
+        }
+        w.stats.evicts += 1;
+        w.op(self.cyc);
+        self.tx.as_mut().unwrap().stage = RS::Done;
+    }
+
+    fn rn_snoop(&mut self, w: &mut CWorld, f: Flit) {
+        let i = self.cfg.idx;
+        let line = line_of(f.addr);
+        let st = w.st[i][line];
+        let data = w.data[i][line];
+        let xdata = w.xd[i][line];
+        let opc = f.opcode;
+        let pick = |rng: &mut Rng, v: &[St]| v[rng.below(v.len() as u64) as usize];
+        let to = match (opc, st) {
+            (_, St::I) => St::I,
+            (_, St::UCE | St::UDP) => St::I,
+            (SNP_ONCE, St::UC) => pick(&mut self.rng, &[St::UC, St::SC, St::I]),
+            (SNP_ONCE, St::UD) => pick(&mut self.rng, &[St::UD, St::SD, St::SC, St::I]),
+            (SNP_ONCE, St::SC) => pick(&mut self.rng, &[St::SC, St::I]),
+            (SNP_ONCE, St::SD) => pick(&mut self.rng, &[St::SD, St::SC, St::I]),
+            (SNP_CLEAN | SNP_SHARED | SNP_NOT_SHARED_DIRTY, St::UC) => pick(&mut self.rng, &[St::SC, St::I]),
+            (SNP_CLEAN | SNP_SHARED | SNP_NOT_SHARED_DIRTY, St::UD | St::SD) => {
+                if f.dngsd {
+                    pick(&mut self.rng, &[St::SC, St::I])
+                } else {
+                    pick(&mut self.rng, &[St::SD, St::SC, St::I])
+                }
+            }
+            (SNP_CLEAN | SNP_SHARED | SNP_NOT_SHARED_DIRTY, St::SC) => pick(&mut self.rng, &[St::SC, St::I]),
+            (SNP_CLEAN_SHARED, St::UC) => pick(&mut self.rng, &[St::UC, St::SC, St::I]),
+            (SNP_CLEAN_SHARED, St::UD) => pick(&mut self.rng, &[St::UC, St::SC, St::I]),
+            (SNP_CLEAN_SHARED, St::SC | St::SD) => pick(&mut self.rng, &[St::SC, St::I]),
+            _ => St::I,
+        };
+        let dirty = st.dirty();
+        let pd = dirty && !to.dirty() && opc != SNP_MAKE_INVALID;
+        let need_data = dirty && opc != SNP_MAKE_INVALID;
+        let optional = !dirty && matches!(st, St::UC | St::SC) && !matches!(opc, SNP_MAKE_INVALID | SNP_CLEAN_INVALID | SNP_CLEAN_SHARED) && (self.rng.pct(60) || (st == St::SC && f.ret_to_src));
+        let with_data = need_data || optional;
+        // Resp encoding: bit 2 PassDirty; low bits the final state (UC and UD share 0b010)
+        let sbits = match to {
+            St::I => 0b000,
+            St::SC => 0b001,
+            St::UC | St::UCE | St::UD | St::UDP => 0b010,
+            St::SD => 0b011,
+        };
+        let resp = sbits | if pd { 0b100 } else { 0 };
+        w.stats.snoops += 1;
+        w.snoop_snaps.insert((i, f.txn), w.golden[line]);
+        if with_data {
+            for fl in data_flits(self.id, HN, f.txn, SNP_RESP_DATA, resp, 0, &data, &xdata, &[0, 2], FULLBE) {
+                self.ep.send(fl);
+            }
+        } else {
+            self.ep.send(Flit { ch: Ch::Rsp, src: self.id, tgt: HN, txn: f.txn, opcode: SNP_RESP, resp, ..Default::default() });
+        }
+        if st != to {
+            w.st[i][line] = to;
+            w.report(self.cyc, self.id, Ev::State { node: self.id, addr: addr_of(line), from: st, to, why: Why::Snoop { opc, dat: with_data, resp, dngsd: f.dngsd } });
+            w.touched.push(line);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// HN-F
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ph {
+    Queued,
+    Snoop,
+    WaitWb,
+    SnRd,
+    SnWr,
+    WaitAck,
+    WaitData,
+    CbData,
+}
+
+#[derive(Clone, Debug)]
+struct HTx {
+    link: usize,
+    txn: u16,
+    op: u8,
+    line: usize,
+    exp_ack: bool,
+    phase: Ph,
+    targets: Vec<usize>,
+    snp_out: u32,
+    pd: Option<Line>,
+    any: Option<Line>,
+    retained: bool,
+    snap: Line,
+    mem: Option<Line>,
+    mem_beats: u8,
+    pending_pd_write: bool,
+    wdata: Line,
+    wdata_x: Line,
+    mem_x: Line,
+    wmask: u8,
+    wbeats: u8,
+    combined: bool,
+    sent_dbid: bool,
+    snp_partial: HashMap<(usize, u16), (u8, Line, Line)>,
+    /// Unknown plane of the dirty / clean data a snoop returned.
+    snp_x: Line,
+}
+
+#[derive(Clone, Debug)]
+pub struct HnFCfg {
+    /// Links to Request Nodes: the first `n_rnf` are RN-Fs (snooped), the rest RN-Is.
+    pub n_rn: usize,
+    pub n_rnf: usize,
+    pub n_lines: usize,
+    pub retry_pct: u32,
+    pub seed: u64,
+    pub fault: u32,
+}
+
+pub struct HnF {
+    cfg: HnFCfg,
+    eps: Vec<Ep>,
+    rng: Rng,
+    dir: Vec<u8>,
+    lock: Vec<Option<usize>>,
+    queue: Vec<VecDeque<usize>>,
+    htx: Vec<Option<HTx>>,
+    reserved: u32,
+    waiters: VecDeque<(usize, u8)>,
+    snp_map: HashMap<(usize, u16), usize>,
+    snp_ctr: Vec<u16>,
+    sn_map: HashMap<u16, usize>,
+    sn_ctr: u16,
+    wb_pending: Vec<u32>,
+    bg: HashMap<u16, (Line, Line)>,
+    cyc: u64,
+    armed: bool,
+    /// What the Home drives on each link (RN links, then the SN link).
+    pub out: Vec<LinkOut>,
+}
+
+impl HnF {
+    pub fn new(cfg: HnFCfg) -> HnF {
+        let total = cfg.n_lines + 2;
+        let mut eps: Vec<Ep> = (0..cfg.n_rn).map(|_| Ep::new(&[Ch::Rsp, Ch::Dat, Ch::Snp], &[Ch::Req, Ch::Rsp, Ch::Dat], 4)).collect();
+        eps.push(Ep::new(&[Ch::Req, Ch::Dat], &[Ch::Rsp, Ch::Dat], 4));
+        if cfg.fault == fault::NO_FLITPEND && cfg.n_rn > 0 {
+            eps[0].fault = Some(EpFault::NoPend(Ch::Dat));
+        }
+        let n = eps.len();
+        HnF {
+            eps,
+            rng: Rng::new(cfg.seed),
+            dir: vec![0; total],
+            lock: vec![None; total],
+            queue: vec![VecDeque::new(); total],
+            htx: vec![None; TRACKERS],
+            reserved: 0,
+            waiters: VecDeque::new(),
+            snp_map: HashMap::new(),
+            snp_ctr: vec![0; cfg.n_rn],
+            sn_map: HashMap::new(),
+            sn_ctr: 0,
+            wb_pending: vec![0; total],
+            bg: HashMap::new(),
+            cyc: 0,
+            armed: false,
+            out: vec![LinkOut::default(); n],
+            cfg,
+        }
+    }
+
+    fn fault(&mut self, code: u32) -> bool {
+        if self.cfg.fault == code && self.armed {
+            self.armed = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Nothing in flight at the Home (the trackers, the queues, the links).
+    pub fn idle(&self) -> bool {
+        self.htx.iter().all(Option::is_none) && self.waiters.is_empty() && self.reserved == 0 && self.eps.iter().all(Ep::quiet) && self.bg.is_empty()
+    }
+
+    fn rid(&self, l: usize) -> u16 {
+        1 + l as u16
+    }
+
+    /// `ins[l]`: the pins of link `l` as the Home end sees them.
+    pub fn clock(&mut self, w: &mut CWorld, reset_n: bool, ins: &[LinkIn]) {
+        if !reset_n {
+            *self = HnF::new(self.cfg.clone());
+            return;
+        }
+        self.cyc += 1;
+        if self.cyc == FAULT_AT {
+            self.armed = true;
+            for e in &mut self.eps {
+                e.armed = true;
+            }
+        }
+        for (l, e) in self.eps.iter_mut().enumerate() {
+            e.clock(&ins[l], w.deact_at <= self.cyc);
+        }
+        self.step(w);
+        for (l, e) in self.eps.iter().enumerate() {
+            self.out[l] = e.out.clone();
+        }
+    }
+
+    fn send_rn(&mut self, l: usize, f: Flit) {
+        self.eps[l].send(f);
+    }
+
+    fn send_sn(&mut self, f: Flit) {
+        let n = self.cfg.n_rn;
+        self.eps[n].send(f);
+    }
+
+    fn step(&mut self, w: &mut CWorld) {
+        // PCrdGrant for waiting requesters when a slot is free
+        while !self.waiters.is_empty() && self.hn_used() + (self.reserved as usize) < TRACKERS {
+            let (l, p) = self.waiters.pop_front().unwrap();
+            self.reserved += 1;
+            let id = self.rid(l);
+            self.send_rn(l, Flit { ch: Ch::Rsp, src: HN, tgt: id, opcode: PCRD_GRANT, pcrd: p, ..Default::default() });
+        }
+        // start queued jobs
+        for line in 0..self.queue.len() {
+            if self.lock[line].is_none()
+                && let Some(&id) = self.queue[line].front()
+            {
+                self.queue[line].pop_front();
+                self.lock[line] = Some(id);
+                self.hn_begin(w, id);
+            }
+        }
+        // jobs waiting for pending copy-backs
+        for id in 0..TRACKERS {
+            if self.htx[id].as_ref().is_some_and(|t| t.phase == Ph::WaitWb) && self.wb_pending[self.htx[id].as_ref().unwrap().line] == 0 {
+                self.hn_after_snoops(w, id);
+            }
+        }
+        // receive: requests, responses, data from every RN, and from the SN
+        for l in 0..self.cfg.n_rn {
+            if let Some(f) = self.eps[l].pop(Ch::Req) {
+                self.hn_req(w, l, f);
+            }
+            if let Some(f) = self.eps[l].pop(Ch::Rsp) {
+                self.hn_rsp(w, l, f);
+            }
+            if let Some(f) = self.eps[l].pop(Ch::Dat) {
+                self.hn_dat(w, l, f);
+            }
+        }
+        let sl = self.cfg.n_rn;
+        if let Some(f) = self.eps[sl].pop(Ch::Rsp) {
+            self.hn_sn_rsp(w, f);
+        }
+        if let Some(f) = self.eps[sl].pop(Ch::Dat) {
+            self.hn_sn_dat(w, f);
+        }
+    }
+
+    fn hn_used(&self) -> usize {
+        self.htx.iter().filter(|t| t.is_some()).count()
+    }
+
+    fn alloc(&self) -> Option<usize> {
+        self.htx.iter().position(Option::is_none)
+    }
+
+    fn hn_req(&mut self, w: &mut CWorld, l: usize, f: Flit) {
+        if f.opcode == PCRD_RETURN {
+            self.reserved = self.reserved.saturating_sub(1);
+            return;
+        }
+        let rid = self.rid(l);
+        let full = self.hn_used() + (self.reserved as usize) >= TRACKERS;
+        if f.allow_retry {
+            if full || self.rng.pct(self.cfg.retry_pct) {
+                let p = self.rng.below(3) as u8;
+                self.send_rn(l, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn: f.txn, opcode: RETRY_ACK, pcrd: p, ..Default::default() });
+                self.waiters.push_back((l, p));
+                return;
+            }
+        } else {
+            self.reserved = self.reserved.saturating_sub(1);
+        }
+        let Some(id) = self.alloc() else {
+            // cannot happen: a granted credit has a reserved slot
+            w.error(self.cyc, "home tracker overflow".to_string());
+            return;
+        };
+        let line = line_of(f.addr);
+        let t = HTx {
+            link: l,
+            txn: f.txn,
+            op: f.opcode,
+            line,
+            exp_ack: f.exp_ack,
+            phase: Ph::Queued,
+            targets: Vec::new(),
+            snp_out: 0,
+            pd: None,
+            any: None,
+            retained: false,
+            snap: [0; WORDS],
+            mem: None,
+            mem_beats: 0,
+            pending_pd_write: false,
+            wdata: [0; WORDS],
+            wdata_x: [0; WORDS],
+            mem_x: [0; WORDS],
+            wmask: 0,
+            wbeats: 0,
+            combined: false,
+            sent_dbid: false,
+            snp_partial: HashMap::new(),
+            snp_x: [0; WORDS],
+        };
+        self.htx[id] = Some(t);
+        match f.opcode {
+            WRITE_BACK_FULL | WRITE_CLEAN_FULL | WRITE_EVICT_FULL => {
+                // copy-backs need no snoops and bypass the line lock
+                self.wb_pending[line] += 1;
+                let t = self.htx[id].as_mut().unwrap();
+                t.phase = Ph::CbData;
+                self.send_rn(l, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn: f.txn, opcode: COMP_DBID_RESP, dbid: id as u16, ..Default::default() });
+            }
+            EVICT => {
+                self.dir[line] &= !bit(l);
+                self.send_rn(l, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn: f.txn, opcode: COMP, dbid: id as u16, ..Default::default() });
+                self.htx[id] = None;
+            }
+            _ => self.queue[line].push_back(id),
+        }
+    }
+
+    fn snoop_for(&mut self, op: u8) -> Option<(u8, bool)> {
+        let alt = self.rng.pct(30);
+        let pick = |rng: &mut Rng, v: &[u8]| v[rng.below(v.len() as u64) as usize];
+        Some(match op {
+            READ_ONCE => (if alt { pick(&mut self.rng, &[SNP_CLEAN, SNP_NOT_SHARED_DIRTY, SNP_SHARED]) } else { SNP_ONCE }, false),
+            READ_CLEAN => (if alt { pick(&mut self.rng, &[SNP_NOT_SHARED_DIRTY, SNP_SHARED]) } else { SNP_CLEAN }, true),
+            READ_NOT_SHARED_DIRTY => (if alt { pick(&mut self.rng, &[SNP_CLEAN, SNP_SHARED]) } else { SNP_NOT_SHARED_DIRTY }, true),
+            READ_SHARED => (if alt { pick(&mut self.rng, &[SNP_CLEAN, SNP_NOT_SHARED_DIRTY]) } else { SNP_SHARED }, false),
+            READ_UNIQUE => (if alt { SNP_CLEAN_INVALID } else { SNP_UNIQUE }, false),
+            CLEAN_UNIQUE => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
+            MAKE_UNIQUE | MAKE_INVALID => (if alt { pick(&mut self.rng, &[SNP_UNIQUE, SNP_CLEAN_INVALID]) } else { SNP_MAKE_INVALID }, false),
+            CLEAN_SHARED => (SNP_CLEAN_SHARED, false),
+            CLEAN_INVALID => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
+            WRITE_UNIQUE_FULL => (if alt { pick(&mut self.rng, &[SNP_UNIQUE, SNP_CLEAN_INVALID]) } else { SNP_MAKE_INVALID }, false),
+            WRITE_UNIQUE_PTL => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
+            _ => return None,
+        })
+    }
+
+    fn hn_begin(&mut self, w: &mut CWorld, id: usize) {
+        let (line, op, link) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.line, t.op, t.link)
+        };
+        let mut targets: Vec<usize> = Vec::new();
+        let snoop = self.snoop_for(op);
+        if snoop.is_some() {
+            targets = (0..self.cfg.n_rnf).filter(|&r| r != link && self.dir[line] & bit(r) != 0).collect();
+            for k in (1..targets.len()).rev() {
+                let j = self.rng.below(k as u64 + 1) as usize;
+                targets.swap(k, j);
+            }
+            if op == READ_UNIQUE && !targets.is_empty() && self.fault(fault::MISSING_SNOOP) {
+                targets.remove(0);
+            }
+        }
+        let (so, dngsd) = snoop.unwrap_or((0, false));
+        let rts = self.rng.pct(20);
+        // scoreboard snapshot of the line as the request starts (replaced by the owner's line when a snoop answers)
+        let snap = w.golden[line];
+        for &r in &targets {
+            let txn = self.snp_ctr[r];
+            self.snp_ctr[r] = (txn + 1) & 0xFFF;
+            let rid = self.rid(r);
+            self.snp_map.insert((r, txn), id);
+            self.send_rn(r, Flit { ch: Ch::Snp, src: HN, tgt: rid, txn, opcode: so, addr: addr_of(line), ret_to_src: rts, dngsd, ..Default::default() });
+        }
+        let t = self.htx[id].as_mut().unwrap();
+        t.snap = snap;
+        t.snp_out = targets.len() as u32;
+        t.targets = targets;
+        t.phase = Ph::Snoop;
+        if t.snp_out == 0 {
+            self.hn_snoops_done(w, id);
+        }
+    }
+
+    fn hn_snoop_resp(&mut self, w: &mut CWorld, l: usize, f: Flit) {
+        // `f` is a complete snoop response (RSP) or the last data beat (DAT)
+        let Some(id) = self.snp_map.remove(&(l, f.txn)) else {
+            w.error(self.cyc, "snoop response for an unknown snoop".to_string());
+            return;
+        };
+        let state = f.resp & 3;
+        let retained = state != 0;
+        let snap = w.snoop_snaps.remove(&(l, f.txn));
+        let t = self.htx[id].as_mut().unwrap();
+        t.retained |= retained;
+        if let Some(s) = snap {
+            t.snap = s;
+        }
+        t.snp_out -= 1;
+        if !retained {
+            self.dir[t.line] &= !bit(l);
+        }
+        if t.snp_out == 0 {
+            self.hn_snoops_done(w, id);
+        }
+    }
+
+    fn hn_snoops_done(&mut self, w: &mut CWorld, id: usize) {
+        let t = self.htx[id].as_mut().unwrap();
+        t.phase = Ph::WaitWb;
+        if self.wb_pending[t.line] == 0 {
+            self.hn_after_snoops(w, id);
+        }
+    }
+
+    /// Snoops done and no copy-back in flight: obtain the data, write back dirty data, answer.
+    fn hn_after_snoops(&mut self, w: &mut CWorld, id: usize) {
+        let (line, op) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.line, t.op)
+        };
+        // stale-data fault: the dirty snoop data is dropped
+        if matches!(op, READ_UNIQUE | READ_SHARED) && self.htx[id].as_ref().unwrap().pd.is_some() && self.fault(fault::STALE_DATA) {
+            let t = self.htx[id].as_mut().unwrap();
+            t.pd = None;
+            t.any = None;
+        }
+        let t = self.htx[id].as_mut().unwrap();
+        let have = t.pd.or(t.any);
+        let needs_sn_read = match op {
+            READ_NO_SNP => true,
+            READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | WRITE_UNIQUE_PTL => have.is_none(),
+            _ => false,
+        };
+        if needs_sn_read {
+            t.phase = Ph::SnRd;
+            self.sn_read(id, line);
+            return;
+        }
+        t.mem = have;
+        t.mem_x = t.snp_x;
+        self.hn_data_ready(w, id);
+    }
+
+    fn sn_txn(&mut self, id: usize) -> u16 {
+        let txn = self.sn_ctr;
+        self.sn_ctr = (txn + 1) & 0x3FF;
+        self.sn_map.insert(txn, id);
+        txn
+    }
+
+    fn sn_read(&mut self, id: usize, line: usize) {
+        let txn = self.sn_txn(id);
+        self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: READ_NO_SNP, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ..Default::default() });
+    }
+
+    fn sn_write(&mut self, id: usize, line: usize, data: Line, x: Line) {
+        let txn = self.sn_txn(id);
+        self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: WRITE_NO_SNP_FULL, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ..Default::default() });
+        // the data follows the SN's CompDBIDResp; remember it
+        let t = self.htx[id].as_mut().unwrap();
+        t.wdata = data;
+        t.wdata_x = x;
+    }
+
+    /// Have the line data (from the snoops or the SN): finish the request.
+    fn hn_data_ready(&mut self, w: &mut CWorld, id: usize) {
+        let (op, line, link) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.op, t.line, t.link)
+        };
+        let t = self.htx[id].as_mut().unwrap();
+        let retained = t.retained;
+        let pd = t.pd;
+        let others = self.dir[line] & !bit(link) != 0;
+        match op {
+            READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | READ_NO_SNP => {
+                // does the requester take the dirty line?
+                let pass = pd.is_some() && self.rng.pct(60) && matches!(op, READ_SHARED | READ_UNIQUE | READ_NOT_SHARED_DIRTY) && !(op == READ_NOT_SHARED_DIRTY && (others || retained));
+                if let (Some(d), false) = (pd, pass) {
+                    let t = self.htx[id].as_mut().unwrap();
+                    t.pending_pd_write = true;
+                    t.phase = Ph::SnWr;
+                    let x = self.htx[id].as_ref().unwrap().snp_x;
+                    self.sn_write(id, line, d, x);
+                    return;
+                }
+                self.hn_reply(w, id, pass);
+            }
+            CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID => {
+                if let Some(d) = pd {
+                    let t = self.htx[id].as_mut().unwrap();
+                    t.pending_pd_write = true;
+                    t.phase = Ph::SnWr;
+                    let x = self.htx[id].as_ref().unwrap().snp_x;
+                    self.sn_write(id, line, d, x);
+                    return;
+                }
+                self.hn_reply(w, id, false);
+            }
+            MAKE_UNIQUE | MAKE_INVALID => self.hn_reply(w, id, false),
+            WRITE_UNIQUE_FULL | WRITE_UNIQUE_PTL | WRITE_NO_SNP_FULL | WRITE_NO_SNP_PTL => {
+                let comb = self.rng.pct(50);
+                let t = self.htx[id].as_mut().unwrap();
+                if !t.sent_dbid {
+                    t.sent_dbid = true;
+                    t.combined = comb;
+                    let (txn, comb) = (t.txn, t.combined);
+                    let opc = if comb { COMP_DBID_RESP } else { DBID_RESP };
+                    t.phase = Ph::WaitData;
+                    let rid = self.rid(link);
+                    self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: opc, dbid: id as u16, ..Default::default() });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Send the response of a read / dataless request. `pass` = the requester receives the dirty line.
+    fn hn_reply(&mut self, w: &mut CWorld, id: usize, pass: bool) {
+        let (op, line, link, txn, snap, exp_ack) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.op, t.line, t.link, t.txn, t.snap, t.exp_ack)
+        };
+        let rid = self.rid(link);
+        let others = self.dir[line] & !bit(link) != 0;
+        let (data, xdata) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.mem.unwrap_or([0; WORDS]), t.mem_x)
+        };
+        let resp: u8 = match op {
+            READ_ONCE | READ_NO_SNP => 0b000,
+            READ_CLEAN => {
+                if others {
+                    0b001
+                } else {
+                    0b010
+                }
+            }
+            READ_NOT_SHARED_DIRTY => {
+                if pass {
+                    0b110
+                } else if others {
+                    0b001
+                } else {
+                    0b010
+                }
+            }
+            READ_SHARED => match (pass, others) {
+                (true, true) => 0b111,
+                (true, false) => 0b110,
+                (false, true) => 0b001,
+                (false, false) => 0b010,
+            },
+            READ_UNIQUE => {
+                if pass {
+                    0b110
+                } else {
+                    0b010
+                }
+            }
+            CLEAN_UNIQUE => 0b010,
+            MAKE_UNIQUE => 0b110,
+            _ => 0b000,
+        };
+        // the requester's copy is tracked from now on
+        if matches!(op, READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE) && link < self.cfg.n_rnf {
+            self.dir[line] |= bit(link);
+        }
+        let dbid = id as u16;
+        if matches!(op, READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | READ_NO_SNP) {
+            w.snaps.insert((link, txn), snap);
+            for f in data_flits(HN, rid, txn, COMP_DATA, resp, dbid, &data, &xdata, &[0, 2], 0) {
+                self.send_rn(link, f);
+            }
+        } else {
+            self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: COMP, resp, dbid, ..Default::default() });
+        }
+        if exp_ack {
+            self.htx[id].as_mut().unwrap().phase = Ph::WaitAck;
+        } else {
+            self.hn_done(id);
+        }
+    }
+
+    fn hn_done(&mut self, id: usize) {
+        let t = self.htx[id].take().unwrap();
+        if self.lock[t.line] == Some(id) {
+            self.lock[t.line] = None;
+        }
+    }
+
+    fn hn_rsp(&mut self, w: &mut CWorld, l: usize, f: Flit) {
+        match f.opcode {
+            SNP_RESP => self.hn_snoop_resp(w, l, f),
+            COMP_ACK => {
+                let id = usize::from(f.txn);
+                if id < TRACKERS && self.htx[id].as_ref().is_some_and(|t| t.phase == Ph::WaitAck && t.link == l) {
+                    self.hn_done(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn hn_dat(&mut self, w: &mut CWorld, l: usize, f: Flit) {
+        match f.opcode {
+            SNP_RESP_DATA => {
+                let key = (l, f.txn);
+                let Some(&id) = self.snp_map.get(&key) else { return };
+                let t = self.htx[id].as_mut().unwrap();
+                let e = t.snp_partial.entry(key).or_insert((0, [0; WORDS], [0; WORDS]));
+                let h = usize::from(f.data_id >> 1) * 4;
+                e.1[h..h + 4].copy_from_slice(&f.data);
+                e.2[h..h + 4].copy_from_slice(&f.xd);
+                e.0 |= 1 << (f.data_id >> 1);
+                if e.0 == 0b11 {
+                    let (_, data, xdata) = t.snp_partial.remove(&key).unwrap();
+                    t.snp_x = xdata;
+                    // Dirty data of a request that never hands the line on goes to memory at once: the snoopee may keep a Unique copy and
+                    // write newer data back before this request finishes, which must reach memory after this older data
+                    let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID);
+                    let line = t.line;
+                    if f.resp & 4 != 0 && !write_now {
+                        t.pd = Some(data);
+                    } else {
+                        t.any = Some(data);
+                    }
+                    if write_now {
+                        self.hn_background_write(line, data, xdata);
+                    }
+                    self.hn_snoop_resp(w, l, f);
+                }
+            }
+            COPY_BACK_WR_DATA | NON_COPY_BACK_WR_DATA => {
+                let id = usize::from(f.txn);
+                if id >= TRACKERS || self.htx[id].is_none() {
+                    return;
+                }
+                let t = self.htx[id].as_mut().unwrap();
+                let h = usize::from(f.data_id >> 1) * 4;
+                t.wdata[h..h + 4].copy_from_slice(&f.data);
+                t.wdata_x[h..h + 4].copy_from_slice(&f.xd);
+                t.wbeats |= 1 << (f.data_id >> 1);
+                t.wmask |= (0..4).fold(0u8, |m, k| if f.be >> (k * 8) & 0xFF != 0 { m | 1 << (k + h) } else { m });
+                let need = if t.op == WRITE_UNIQUE_PTL || t.op == WRITE_NO_SNP_PTL { 1 } else { 2 };
+                if t.wbeats.count_ones() == need {
+                    if f.opcode == COPY_BACK_WR_DATA {
+                        self.hn_copyback_done(id, f.resp & 7);
+                    } else {
+                        self.hn_write_done(w, id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn hn_copyback_done(&mut self, id: usize, resp: u8) {
+        let t = self.htx[id].take().unwrap();
+        self.wb_pending[t.line] -= 1;
+        let l = t.link;
+        if resp == 0 || t.op != WRITE_CLEAN_FULL {
+            self.dir[t.line] &= !bit(l);
+        }
+        if resp == 0 {
+            return;
+        }
+        if resp & 4 != 0 {
+            // PassDirty: the dirty data goes to memory
+            self.hn_background_write(t.line, t.wdata, t.wdata_x);
+        }
+    }
+
+    /// A write to the SN that no request is waiting for (copy-back data).
+    fn hn_background_write(&mut self, line: usize, data: Line, x: Line) {
+        let txn = self.sn_ctr;
+        self.sn_ctr = (txn + 1) & 0x3FF;
+        self.sn_map.insert(txn, usize::MAX);
+        self.bg.insert(txn, (data, x));
+        self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: WRITE_NO_SNP_FULL, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ..Default::default() });
+    }
+
+    fn hn_write_done(&mut self, w: &mut CWorld, id: usize) {
+        // data of a WriteUnique / WriteNoSnp from an RN-I is complete: merge with the line read before, order, write to the SN
+        let (op, line, link, base) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.op, t.line, t.link, t.mem.or(t.pd).or(t.any))
+        };
+        let t = self.htx[id].as_ref().unwrap();
+        let mut merged = match op {
+            WRITE_UNIQUE_PTL => base.unwrap_or([0; WORDS]),
+            _ => [0; WORDS],
+        };
+        let mut merged_x = if op == WRITE_UNIQUE_PTL { t.mem_x } else { [0; WORDS] };
+        for k in 0..WORDS {
+            if t.wmask >> k & 1 != 0 || matches!(op, WRITE_UNIQUE_FULL | WRITE_NO_SNP_FULL) {
+                merged[k] = t.wdata[k];
+                merged_x[k] = t.wdata_x[k];
+                // the scoreboard sees the write when the Home accepts its data
+                w.golden[line][k] = t.wdata[k];
+            }
+        }
+        let (combined, ttxn) = (t.combined, t.txn);
+        let rid = self.rid(link);
+        if !combined {
+            self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn: ttxn, opcode: COMP, dbid: id as u16, ..Default::default() });
+        }
+        let tm = self.htx[id].as_mut().unwrap();
+        tm.phase = Ph::SnWr;
+        tm.pending_pd_write = false;
+        self.sn_write(id, line, merged, merged_x);
+    }
+
+    // ----- responses from the SN ---------------------------------------------------------------------------------------------------
+
+    fn hn_sn_rsp(&mut self, w: &mut CWorld, f: Flit) {
+        if f.opcode != COMP_DBID_RESP {
+            return;
+        }
+        let Some(&id) = self.sn_map.get(&f.txn) else { return };
+        if id == usize::MAX {
+            let (data, x) = self.bg.remove(&f.txn).unwrap();
+            self.sn_map.remove(&f.txn);
+            self.sn_send_data(f.dbid, data, x);
+            return;
+        }
+        self.sn_map.remove(&f.txn);
+        let (data, x) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.wdata, t.wdata_x)
+        };
+        self.sn_send_data(f.dbid, data, x);
+        // the write is on its way: continue
+        let (op, pending) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.op, t.pending_pd_write)
+        };
+        if pending {
+            self.htx[id].as_mut().unwrap().pending_pd_write = false;
+            self.htx[id].as_mut().unwrap().pd = None;
+            // the write of the dirty data is on its way: the Home answers the requester
+            self.hn_reply(w, id, false);
+        } else if matches!(op, WRITE_UNIQUE_FULL | WRITE_UNIQUE_PTL | WRITE_NO_SNP_FULL | WRITE_NO_SNP_PTL) {
+            self.hn_done(id);
+        }
+    }
+
+    fn sn_send_data(&mut self, dbid: u16, data: Line, x: Line) {
+        for f in data_flits(HN, SN, dbid, NON_COPY_BACK_WR_DATA, 0, 0, &data, &x, &[0, 2], FULLBE) {
+            self.send_sn(f);
+        }
+    }
+
+    fn hn_sn_dat(&mut self, w: &mut CWorld, f: Flit) {
+        if f.opcode != COMP_DATA {
+            return;
+        }
+        let Some(&id) = self.sn_map.get(&f.txn) else { return };
+        let t = self.htx[id].as_mut().unwrap();
+        let mem = t.mem.get_or_insert([0; WORDS]);
+        let h = usize::from(f.data_id >> 1) * 4;
+        mem[h..h + 4].copy_from_slice(&f.data);
+        t.mem_x[h..h + 4].copy_from_slice(&f.xd);
+        t.mem_beats |= 1 << (f.data_id >> 1);
+        if t.mem_beats == 0b11 {
+            t.mem_beats = 0;
+            self.sn_map.remove(&f.txn);
+            self.hn_data_ready(w, id);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// SN-F
+
+#[derive(Clone, Debug)]
+struct SnTx {
+    kind: u8,
+    line: usize,
+    src_txn: u16,
+    beats: u8,
+    data: Line,
+    x: Line,
+    delay: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct SnFCfg {
+    pub n_lines: usize,
+    pub seed: u64,
+}
+
+pub struct SnF {
+    cfg: SnFCfg,
+    ep: Ep,
+    rng: Rng,
+    mem: Vec<Line>,
+    mem_x: Vec<Line>,
+    tx: Vec<Option<SnTx>>,
+    pending_w: Vec<u32>,
+    cyc: u64,
+    pub out: LinkOut,
+}
+
+impl SnF {
+    pub fn new(cfg: SnFCfg) -> SnF {
+        let total = cfg.n_lines + 2;
+        SnF {
+            ep: Ep::new(&[Ch::Rsp, Ch::Dat], &[Ch::Req, Ch::Dat], 4),
+            rng: Rng::new(cfg.seed),
+            mem: (0..total).map(init_line).collect(),
+            mem_x: vec![[0; WORDS]; total],
+            tx: vec![None; 16],
+            pending_w: vec![0; total],
+            cyc: 0,
+            out: LinkOut::default(),
+            cfg,
+        }
+    }
+
+    pub fn idle(&self) -> bool {
+        self.tx.iter().all(Option::is_none) && self.ep.quiet()
+    }
+
+    pub fn clock(&mut self, w: &CWorld, reset_n: bool, inp: &LinkIn) {
+        if !reset_n {
+            *self = SnF::new(self.cfg.clone());
+            return;
+        }
+        self.cyc += 1;
+        self.ep.clock(inp, w.deact_at <= self.cyc);
+        // requests
+        if let Some(f) = self.ep.pop(Ch::Req) {
+            let line = line_of(f.addr);
+            let slot = self.tx.iter().position(Option::is_none).expect("SN tracker");
+            let kind = f.opcode;
+            if kind == WRITE_NO_SNP_FULL {
+                self.pending_w[line] += 1;
+                self.ep.send(Flit { ch: Ch::Rsp, src: SN, tgt: HN, txn: f.txn, opcode: COMP_DBID_RESP, dbid: slot as u16, ..Default::default() });
+            }
+            let delay = self.cyc + 1 + self.rng.below(4);
+            self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORDS], x: [0; WORDS], delay });
+        }
+        if let Some(f) = self.ep.pop(Ch::Dat) {
+            let slot = usize::from(f.txn);
+            if let Some(t) = self.tx.get_mut(slot).and_then(Option::as_mut) {
+                let h = usize::from(f.data_id >> 1) * 4;
+                t.data[h..h + 4].copy_from_slice(&f.data);
+                t.x[h..h + 4].copy_from_slice(&f.xd);
+                t.beats |= 1 << (f.data_id >> 1);
+                if t.beats == 0b11 {
+                    let (line, data, x) = (t.line, t.data, t.x);
+                    self.mem[line] = data;
+                    self.mem_x[line] = x;
+                    self.pending_w[line] -= 1;
+                    self.tx[slot] = None;
+                }
+            }
+        }
+        // reads (wait for older writes to the line)
+        for slot in 0..self.tx.len() {
+            let Some(t) = self.tx[slot].clone() else { continue };
+            if t.kind == READ_NO_SNP && self.cyc >= t.delay && self.pending_w[t.line] == 0 {
+                for f in data_flits(SN, HN, t.src_txn, COMP_DATA, 0, 0, &self.mem[t.line], &self.mem_x[t.line], &[0, 2], 0) {
+                    self.ep.send(f);
+                }
+                self.tx[slot] = None;
+            }
+        }
+        self.out = self.ep.out.clone();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the monitor and run controller
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Traffic.
+    Run,
+    /// Quiesced: no new operations; waits for the pins to go quiet.
+    Quiet,
+    /// The fault run's extra read (see [`fault::MISSING_COMPACK`]).
+    Epilogue,
+    /// Link shutdown in progress.
+    Deact,
+    Done,
+}
+
+#[derive(Clone, Debug)]
+pub struct MonCfg {
+    /// Number of links (RN links and the SN link).
+    pub n_links: usize,
+    /// The Rust RN-Fs must complete this many operations (0 when every RN-F is RTL).
+    pub ops_target: u64,
+    /// Cycles without a protocol flit on any link that count as "the system is idle".
+    pub quiet: u64,
+    /// Safety net: the run is declared failed after this many cycles.
+    pub max_cycles: u64,
+    pub fault: u32,
+}
+
+/// One monitor on every link's pins: the single [`Checker`], the data scoreboard on the CompData seen at the pins, the single-writer
+/// scoreboard on the shared cache states and the run controller (traffic, quiesce, link shutdown, `finish`).
+pub struct ChiMon {
+    cfg: MonCfg,
+    pub ck: Checker,
+    pm: Vec<PinMon>,
+    pub cyc: u64,
+    pub phase: Phase,
+    last_flit: u64,
+    reads: HashMap<(usize, u16), (u8, Line)>,
+    done_at: u64,
+    x_at: Option<u64>,
+    ops: u64,
+    pub stalled: Option<String>,
+}
+
+impl ChiMon {
+    pub fn new(cfg: MonCfg) -> ChiMon {
+        let links = (0..cfg.n_links).map(|_| LinkCfg { req_dir: Dir::AtoB }).collect();
+        ChiMon {
+            ck: Checker::new(ChiCfg::new(links, 32)),
+            pm: vec![PinMon::default(); cfg.n_links],
+            cyc: 0,
+            phase: Phase::Run,
+            last_flit: 0,
+            reads: HashMap::new(),
+            done_at: 0,
+            x_at: None,
+            ops: 0,
+            stalled: None,
+            cfg,
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        self.phase == Phase::Done
+    }
+
+    pub fn flits(&self) -> u64 {
+        self.pm.iter().map(|p| p.flits).sum()
+    }
+
+    /// Scoreboard errors plus checker violations.
+    pub fn violations(&self, w: &CWorld) -> usize {
+        self.ck.violations.len() + w.errors.len()
+    }
+
+    /// One clock edge. `ends[l]` = (end A, end B) pins of link `l`; `x`: unknown-value events found by the pin adapter; `rtl_done`: every RTL
+    /// requester finished its operations.
+    pub fn clock(&mut self, w: &mut CWorld, reset_n: bool, ends: &[(LinkOut, LinkOut)], x: Vec<Ev>, rtl_done: bool) {
+        if !reset_n {
+            let cfg = self.cfg.clone();
+            *self = ChiMon::new(cfg);
+            return;
+        }
+        self.cyc += 1;
+        let c = self.cyc;
+        // the reports of the edges before this one, then the pins of the cycle that ended
+        for e in w.take_reports(c - 1) {
+            self.ck.event(c, e);
+        }
+        if !x.is_empty() && self.x_at.is_none() {
+            self.x_at = Some(c);
+        }
+        for e in x {
+            self.ck.event(c, e);
+        }
+        let n_rn = self.cfg.n_links - 1;
+        for (l, (a, b)) in ends.iter().enumerate() {
+            for e in self.pm[l].events(l, a, b) {
+                if let Ev::Flit { flit, .. } = &e
+                    && flit.opcode != 0
+                {
+                    self.last_flit = c;
+                }
+                self.ck.event(c, e);
+            }
+            // the data scoreboard at the pins: what the Home sent a requester is the golden snapshot of its read
+            let d = &b.tx[Ch::Dat as usize];
+            if l < n_rn && d.v && d.flit.opcode == COMP_DATA {
+                let e = self.reads.entry((l, d.flit.txn)).or_insert((0, [0; WORDS]));
+                let half = usize::from(d.flit.data_id >> 1) * 4;
+                e.1[half..half + 4].copy_from_slice(&d.flit.data);
+                e.0 |= 1 << (d.flit.data_id >> 1);
+                if e.0 == 0b11 {
+                    let (txn, data) = (d.flit.txn, e.1);
+                    self.reads.remove(&(l, txn));
+                    match w.snaps.remove(&(l, txn)) {
+                        Some(snap) if snap != data => w.error(c, format!("link {l} read txn {txn} received stale data {data:x?}, golden {snap:x?}")),
+                        None => w.error(c, format!("link {l} data for txn {txn} without a Home snapshot")),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        w.check_touched(c);
+        self.ops += w.take_ops(c - 1);
+        // ----- the run
+        let quiet_for = c - self.last_flit;
+        match self.phase {
+            Phase::Run => {
+                if self.ops >= self.cfg.ops_target && rtl_done {
+                    w.quiesce_at = c + 1;
+                    self.phase = Phase::Quiet;
+                }
+            }
+            Phase::Quiet => {
+                if quiet_for >= self.cfg.quiet {
+                    if self.cfg.fault == fault::MISSING_COMPACK && w.epilogue_at == u64::MAX {
+                        w.epilogue_at = c + 1;
+                        self.phase = Phase::Epilogue;
+                        self.last_flit = c;
+                    } else {
+                        w.deact_at = c + 1;
+                        self.phase = Phase::Deact;
+                    }
+                }
+            }
+            Phase::Epilogue => {
+                if (w.epilogue_done_at < c && quiet_for >= self.cfg.quiet) || quiet_for >= 4 * self.cfg.quiet {
+                    w.deact_at = c + 1;
+                    self.phase = Phase::Deact;
+                }
+            }
+            Phase::Deact => {
+                if self.pm.iter().all(PinMon::stopped_after_run) {
+                    self.done_at += 1;
+                    if self.done_at > 8 {
+                        self.ck.finish();
+                        self.phase = Phase::Done;
+                    }
+                }
+            }
+            Phase::Done => {}
+        }
+        // an unknown value on a control signal wedges the link (the channel is idle for its receiver): the run ends shortly after the report
+        if self.phase != Phase::Done && self.x_at.is_some_and(|t| c >= t + 20) {
+            self.ck.finish();
+            self.phase = Phase::Done;
+        }
+        if self.phase != Phase::Done && c > self.cfg.max_cycles {
+            self.stalled = Some(format!("cycle limit reached in phase {:?} (RN-F ops {})", self.phase, self.ops));
+            self.ck.finish();
+            self.phase = Phase::Done;
+        }
+    }
+}

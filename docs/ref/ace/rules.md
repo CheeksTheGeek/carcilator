@@ -60,6 +60,7 @@ simulation-only defects.
 | A5L-1 | InnerDeprecated | 5L | bus | H F5.1 Table F5-1 | an ACE5 / ACE5-Lite interface does not use `AxDOMAIN` Inner Shareable (`01`) |
 | A5L-2 | BarrierNotSupported | 5L | bus | H F5.2; L Barrier_Transactions | an ACE5 / ACE5-Lite interface without `Barrier_Transactions` issues no barrier |
 | A5L-3 | StashShape | 5L | bus | H E1.2.2 Table E1-4; L A7.2 | stash transactions use the permitted `AWSNOOP` / domain: WriteUnique*Stash 01 or 10, StashOnce* 00, 01, 10, `AWBAR[0]=0`, `AWCACHE[1]=1`, full / StashOnce are cache-line sized |
+| X-1 | UnknownCtl | all | bus | PLAN.md D4 (defined here); H A3.2.1 | an X or Z on a `*VALID` / `*READY` / `RACK` / `WACK` signal, or on a control field of a channel whose valid is set (data fields are carried, not an error): the monitor reports it and treats the channel as idle for the cycle, never as 0 |
 | SYS-1 | OutstandingAtEnd | all | bus | hygiene | at `finish()` a request, snoop, or barrier is still outstanding |
 
 ## Not passively checkable (or not checked)

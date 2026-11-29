@@ -28,6 +28,8 @@ pub mod apb;
 pub mod bridge;
 pub mod chi;
 pub mod chi_fabric;
+pub mod chi_link;
+pub mod chi_nodes;
 pub mod chi_pin;
 pub mod chi_sys;
 pub mod check;

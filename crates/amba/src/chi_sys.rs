@@ -744,7 +744,12 @@ impl ChiSystem {
     fn rn_start(&mut self, i: usize, op: u8, line: usize, store: Option<(u8, Line)>) {
         let txn = self.rns[i].txn_ctr;
         self.rns[i].txn_ctr = (txn + 1) & 0x3FF;
-        let flit = self.mkreq(i, op, line, txn);
+        let mut flit = self.mkreq(i, op, line, txn);
+        if let (WRITE_UNIQUE_PTL, Some((mask, _))) = (op, store) {
+            // E.b 2.10.4: the packet's DataID is Addr[5:4] of its lowest byte, and byte enables outside the Size window must be 0: a 32-byte
+            // write of the upper half of the line is addressed at +0x20
+            flit.addr += if mask & 0xF0 != 0 { 0x20 } else { 0 };
+        }
         self.rns[i].tx = Some(RTx {
             op,
             line,

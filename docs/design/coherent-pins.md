@@ -28,31 +28,41 @@ AceManager x N  (cache, AR/AW/W/R/B, AC/CR/CD, RACK/WACK)      ace_lite_dma (RTL
   4 missing RACK ACK-4 at the end-of-run check; the run ends through the monitor's stall detector (no bus activity for `STALL` cycles with
   managers not done) or its cycle limit, then `flush` runs `Checker::finish`, so the verdict never depends on a testbench timeout.
 
-## CHI (`amba::chi_pin`, `amba::chi_fabric`, `amba-carc/src/chi.rs`, `rtl/amba_ref/chi_rni.sv`)
+## CHI (`amba::chi_link`, `amba::chi_nodes`, `amba::chi_pin`, `amba-carc/src/chi.rs`, `rtl/amba_ref/chi_rni.sv`, `chi_rnf.sv`)
 
-* `chi_pin`: flit packing / unpacking bit-exact to IHI0050 E.b Tables 13-6 .. 13-9 for `NodeID_Width` 7, `Req_Addr_Width` 48, 256-bit data:
-  REQ 135, RSP 65, SNP 96, DAT 370 bits (the table minimums). Known-answer tests of the field positions and a random round trip.
-* `chi_fabric`: the RN-I of `chi_sys` is brought out to a real link: REQ / RSP / DAT `FLITV` + flit, `LCRDV` credit pulses, `LINKACTIVEREQ` /
-  `ACK` handshakes, link flits (opcode 0) returning credits at shutdown. `PinMon` turns the pins into `chi::Ev` (`LINKACTIVE` changes, `LCRDV`
-  pulses, flits in causal order), `ChiFabric` sequences the run (bring-up, traffic, drain, credit return, STOP, `finish`) and has a stall
-  detector (a lost `CompAck` leaves the Home waiting for ever: the run ends by the model, `RSP-6` fires in `finish`).
-* `ChiLinkMonitor`: an independent monitor on the same pins with its own checker.
-* RTL: `chi_rni.sv` (ReadOnce, WriteUniquePtl / Full, ReadNoSnp, WriteNoSnpFull, Request Retry, L-credit counters both ways, link bring-up
-  and shutdown); `chi_pin` + `ChiRni` are its Rust twin, tested in `tests/chi_pins.rs`.
-* Faults: `+AMBA_FAULT=1..5` stale data, illegal state (ST-3), missing snoop (single-writer / ST-1), credit leak (LNK-6), missing CompAck
-  (RSP-6); `+RNI_FAULT=1` the RTL sends one link flit more than its credits (LNK-1 at the pins).
+```
+RN-F model x N   RTL RN-F x K   RTL RN-I      (each link: REQ/RSP/DAT out, RSP/DAT/SNP in; FLITPEND FLITV FLIT LCRDV; LINKACTIVEREQ/ACK)
+        \               |              /
+         `------- HN-F (directory / snoop filter, trackers, Request Retry) ------- SN-F (memory)
+ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + single-writer scoreboard + run controller
+```
+
+* `chi_pin`: flit packing bit-exact to IHI0050 E.b Tables 13-6 .. 13-9 (REQ 135, RSP 65, SNP 96, DAT 370 bits).
+* `chi_link::Ep`: the link layer of one link end, shared by every node: L-credits, `LINKACTIVE` handshakes, credit return with link flits at shutdown, and
+  `FLITPEND` one cycle before `FLITV` (a flit is chosen and its credit spent one cycle early). `PinMon` turns the pins of a link into checker events
+  (`Active`, `Lcrd`, `Pend`, `Flit`). New rule LNK-8 (E.b 14.4), opt-in per trace: checked once a `Pend` event has been seen.
+* `chi_nodes`: `RnF`, `HnF`, `SnF`, `ChiMon`. The nodes see each other only through the pins; SNP flits cross them. The off-pin `CWorld` holds only the
+  golden scoreboard (golden memory, the Home's snapshot per read and per snoop, RN-F states and data) and the cycle-stamped state reports; no node reads the
+  golden memory to build a flit. Order independence: registered outputs, reports delivered one cycle after the edge that made them, run-controller
+  decisions effective from the next edge (`tests/chi_pins.rs::evaluation_order_does_not_matter` compares whole runs in both node orders).
+* Run end: the monitor quiesces the RN-Fs, waits for `QUIET` cycles without a protocol flit, shuts every link down (credit return, `LINKACTIVE` low) and calls
+  `finish()`. There is no stall detector: a missing `CompAck` is injected as an extra read after the run (RN-F 0 never acknowledges it) and found by RSP-6 at
+  `finish`; an unknown control value ends the run 20 cycles after its X-1 report; `MAX_CYCLES` is a safety net that prints STALLED.
+* RTL: `chi_rni.sv` (RN-I: ReadOnce, WriteUniquePtl / Full, ReadNoSnp, WriteNoSnpFull, Retry, FLITPEND early) and `chi_rnf.sv` (RN-F with a small cache: ReadShared,
+  ReadUnique, CleanUnique, WriteBackFull, Evict, snoop answers in any state of its own transaction; a `rep_*` observability port carries its cache-state
+  reports to the monitor). `ChiRni` (Rust) is the twin of `chi_rni.sv`.
+* WriteUniquePtl packetization (E.b 2.10.3 / 2.10.4): the upper half of a line is a 32-byte write addressed at line + 0x20 (DataID = Addr[5:4]); the checker
+  flags a DataID that is not Addr[5:4] and byte enables outside the Size window (RSP-14 / RSP-13).
+* Faults (`+AMBA_FAULT`): 1 stale data (Home), 2 illegal state (RN-F 0), 3 missing snoop (Home), 4 credit leak (RN-F 0 transmitter), 5 missing CompAck,
+  6 FLITV without FLITPEND (Home); `+RNI_FAULT` 1 no credit (LNK-1), 2 X on FLITV (X-1); `+RNF_FAULT` (RTL RN-F) 1 ST-3, 2 SNP-3, 3 RSP-14, 4 RSP-1.
+* Four state: an X / Z on `FLITV`, `FLITPEND`, `LCRDV`, `LINKACTIVE*` or a field of a valid flit is rule X-1 (CHI and ACE; model rule of PLAN.md D4): the
+  channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
+  back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data is read as 0 (gap).
 
 ## Gaps (honest list)
 
-* CHI RN-F / HN-F / SN-F are not separate foreign modules: they are the `chi_sys` nodes behind one `ChiFabricF`; only the RN-I link is at the
-  pins (RN-F <-> HN-F and HN-F <-> SN-F are modelled flit queues with the same credit machinery). DCT / DMT / DWT, atomics, stash,
-  exclusives, DVM, ACE5 / barriers are not modelled at the pins either.
-* No four-state handling on the ACE / CHI pins: an X on a control input reads as 0 (the DDR4 MIG AXI slave has `MIG-X-2`; there is no
-  equivalent for these two protocols yet).
-* SNP flits are packed / unpacked and unit-tested but never cross a pin (no RN-F is at the pins); of the six CHI fault runs only
-  `+RNI_FAULT=1` (LNK-1) is injected at the pins, the five `+AMBA_FAULT` ones are injected and caught inside the fabric (the pin monitor
-  and the link monitor stay clean for them, as they should).
-* Part-B follow-ups: the ACE DMA's `checked` output is not wired to the verdict (the ACE PASS line proves RTL operations completed and the
-  RTL compared lines only through `err`), and `FLITPEND` is driven in the same cycle as `FLITV` (no checker rule looks at it).
-* Regression with the extended `amba-carc` (`CPUS=2-3`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings`
-  for `amba` and `amba-carc`), `tools/amba/run_all.sh` 12 of 12, `tools/amba/run_apb_ahb.sh` 18 of 18, `tools/amba/run_coh.sh` 16 of 16.
+* DCT / DMT / DWT, atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins.
+* ACE data X is not carried through the interconnect (only CHI carries it).
+* The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
+* Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
+  configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

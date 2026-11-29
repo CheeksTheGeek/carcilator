@@ -22,26 +22,40 @@ ACE_RTL="--topology acesys --n-cached 3 --n-lite 2 --n-lines 8 --store-lines 5 -
 ACE_MODEL="--topology acemodel --n-cached 3 --n-lite 2 --n-lines 8 --store-lines 5 --n-ops 3000"
 ACE_HOT="--topology acesys --n-cached 4 --n-lite 1 --n-lines 5 --store-lines 3 --n-ops 3000 --issue-pct 60 --set mgr0.SEED=99"
 CHI_RTL="--topology chisys --n-cached 3 --n-lines 9 --store-lines 6 --n-ops 3000"
-CHI_2="--topology chisys --n-cached 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set fab.SEED=5 --set rni.SEED=11"
+CHI_2="--topology chisys --n-cached 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set hn.SEED=5 --set rni.SEED=11"
+CHI_X="--topology chisys --n-cached 2 --n-lines 8 --store-lines 5 --n-ops 2500 --xdata"
+CHI_RNF="--topology chisys --n-cached 2 --n-rtl-rnf 1 --n-lines 8 --store-lines 5 --n-ops 2500"
+CHI_RNF2="--topology chisys --n-cached 1 --n-rtl-rnf 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set hn.SEED=5"
+CHI_NEED='rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 
 # name ; PASS or FAIL:<extended regex of the defect's own signature that must be in the log> ; NEED regex of a PASS log ;
 #   gen_shell.py options (or twin:<name>, the binary of that clean run) ; plusargs of the run
 CONFIGS=(
-  "ace_rtl_dma;PASS;rtl_ops=[1-9][0-9]*;$ACE_RTL;"
-  "ace_rtl_dma_hot;PASS;rtl_ops=[1-9][0-9]*;$ACE_HOT;"
+  "ace_rtl_dma;PASS;rtl_ops=[1-9][0-9]*.*rtl_checked=\\[[1-9][0-9]*(, [1-9][0-9]*)*\\];$ACE_RTL;"
+  "ace_rtl_dma_hot;PASS;rtl_ops=[1-9][0-9]*.*rtl_checked=\\[[1-9][0-9]*(, [1-9][0-9]*)*\\];$ACE_HOT;"
   "ace_model_lite;PASS;events=[1-9][0-9]*;$ACE_MODEL;"
   "bug_ace_stale;FAIL:SCOREBOARD.*stale;;twin:ace_rtl_dma;+AMBA_FAULT=1"
   "bug_ace_illegal_state;FAIL:VIOLATION ACE ST-6;;twin:ace_rtl_dma;+AMBA_FAULT=2"
   "bug_ace_missing_snoop;FAIL:SCOREBOARD.*single-writer|VIOLATION ACE ST-10;;twin:ace_rtl_dma;+AMBA_FAULT=3"
   "bug_ace_missing_rack;FAIL:VIOLATION ACE ACK-4;;twin:ace_rtl_dma;+AMBA_FAULT=4"
-  "chi_rni_rtl;PASS;rtl_ops=[1-9][0-9]*;$CHI_RTL;"
-  "chi_rni_rtl_2rnf;PASS;rtl_ops=[1-9][0-9]*;$CHI_2;"
+  "bug_ace_x;FAIL:VIOLATION ACE X-1;;twin:ace_rtl_dma;+DMA_FAULT=1"
+  "chi_rni_rtl;PASS;$CHI_NEED;$CHI_RTL;"
+  "chi_rni_rtl_2rnf;PASS;$CHI_NEED;$CHI_2;"
+  "chi_xdata;PASS;$CHI_NEED;$CHI_X;"
+  "chi_rnf_rtl;PASS;$CHI_NEED;$CHI_RNF;"
+  "chi_rnf_rtl_2;PASS;$CHI_NEED;$CHI_RNF2;"
   "bug_chi_stale;FAIL:SCOREBOARD.*stale;;twin:chi_rni_rtl;+AMBA_FAULT=1"
   "bug_chi_illegal_state;FAIL:VIOLATION CHI ST-3;;twin:chi_rni_rtl;+AMBA_FAULT=2"
-  "bug_chi_missing_snoop;FAIL:SCOREBOARD.*single-writer|VIOLATION CHI ST-1;;twin:chi_rni_rtl;+AMBA_FAULT=3"
+  "bug_chi_missing_snoop;FAIL:VIOLATION CHI ST-1;;twin:chi_rni_rtl;+AMBA_FAULT=3"
   "bug_chi_credit_leak;FAIL:VIOLATION CHI LNK-6;;twin:chi_rni_rtl;+AMBA_FAULT=4"
   "bug_chi_missing_compack;FAIL:VIOLATION CHI RSP-6;;twin:chi_rni_rtl;+AMBA_FAULT=5"
+  "bug_chi_flitpend;FAIL:VIOLATION CHI LNK-8;;twin:chi_rni_rtl;+AMBA_FAULT=6"
   "bug_chi_rni_nocredit;FAIL:VIOLATION CHI LNK-1;;twin:chi_rni_rtl;+RNI_FAULT=1"
+  "bug_chi_rni_x;FAIL:VIOLATION CHI X-1;;twin:chi_rni_rtl;+RNI_FAULT=2"
+  "bug_chi_rnf_state;FAIL:VIOLATION CHI ST-3;;twin:chi_rnf_rtl;+RNF_FAULT=1"
+  "bug_chi_rnf_snpdata;FAIL:VIOLATION CHI SNP-3;;twin:chi_rnf_rtl;+RNF_FAULT=2"
+  "bug_chi_rnf_dataid;FAIL:VIOLATION CHI RSP-14;;twin:chi_rnf_rtl;+RNF_FAULT=3"
+  "bug_chi_rnf_dupack;FAIL:VIOLATION CHI RSP-1;;twin:chi_rnf_rtl;+RNF_FAULT=4"
 )
 
 rc=0
@@ -64,12 +78,12 @@ for c in "${CONFIGS[@]}"; do
   taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$bin" $runargs > "$out.run.log" 2>&1
   if [ "$expect" = PASS ]; then
     if grep -q "^AMBA E2E PASS" "$out.run.log" && ! grep -q "VIOLATION\|SCOREBOARD\|AMBA E2E FAIL\|STALLED" "$out.run.log" && grep -qE "${need:-.}" "$out.run.log"; then
-      echo "ok   $name: $(grep '^AMBA E2E PASS' "$out.run.log" | cut -c1-90); $(grep -m1 -o 'CLEAN cycles=[0-9]*' "$out.run.log"); $(grep -m1 -o 'rtl_ops=[0-9]*' "$out.run.log")" | tee -a "$SUMMARY"
+      echo "ok   $name: PASS; $(grep -m1 'CLEAN cycles' "$out.run.log" | sed 's/^.*CLEAN //' | cut -c1-150)" | tee -a "$SUMMARY"
     else
       echo "FAIL $name: expected PASS with /${need:-.}/ (see $out.run.log)" | tee -a "$SUMMARY"; rc=1
     fi
   else
-    if grep -q "^AMBA E2E FAIL" "$out.run.log" && ! grep -q "^AMBA E2E PASS" "$out.run.log" && grep -qE "$pat" "$out.run.log" && ! grep -q "timeout, no completion" "$out.run.log"; then
+    if grep -q "^AMBA E2E FAIL" "$out.run.log" && ! grep -q "^AMBA E2E PASS" "$out.run.log" && grep -qE "$pat" "$out.run.log" && ! grep -q "timeout, no completion" "$out.run.log" && { [[ $name != bug_chi* ]] || ! grep -q STALLED "$out.run.log"; }; then
       echo "ok   $name: fault caught ($pat): $(grep -m1 -E "$pat" "$out.run.log" | cut -c1-170)" | tee -a "$SUMMARY"
     else
       echo "FAIL $name: the injected fault was NOT caught by '$pat' (see $out.run.log)" | tee -a "$SUMMARY"; rc=1

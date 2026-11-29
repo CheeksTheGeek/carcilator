@@ -46,16 +46,16 @@ def ace_gen(a, topo, G):
     mon_in = [(f'p{i}_{s}', w) for i in range(n) for s, d, w in sigs]
     nrtl = nl if rtl else 1
     S.append(G.foreign('amba_ace_mon', 'AceMonitor', {**common, 'RTL_MASK': ((1 << nl) - 1) << nc if rtl else 0, 'MAX_CYCLES': 1_000_000, 'STALL': 6000},
-                       mon_in + [('flush', 1), ('rtl_done', nrtl), ('rtl_err', nrtl)], [('violations', 32), ('done', 1), ('fail', 1)]))
+                       mon_in + [('flush', 1), ('rtl_done', nrtl), ('rtl_err', nrtl), ('rtl_checked', 32 * nrtl)], [('violations', 32), ('done', 1), ('fail', 1)]))
     shell = '\n'.join(S)
 
     parts = []
     for i in range(n):
         parts.append('\n'.join(f'  wire {"[%d:0] " % (w - 1) if w > 1 else ""}p{i}_{s};' for s, d, w in sigs))
     parts.append('  wire [31:0] viol;\n  wire mon_done, mon_fail;')
-    parts.append(f'  wire [{nrtl - 1}:0] rtl_done, rtl_err;')
+    parts.append(f'  wire [{nrtl - 1}:0] rtl_done, rtl_err;\n  wire [{32 * nrtl - 1}:0] rtl_checked;')
     if not rtl:
-        parts.append("  assign rtl_done = 1'b0;\n  assign rtl_err = 1'b0;")
+        parts.append(f"  assign rtl_done = 1'b0;\n  assign rtl_err = 1'b0;\n  assign rtl_checked = {32 * nrtl}'d0;")
     bug = a.bug
     ic_p = {'SEED': 5, 'FAULT': bug if bug in (1, 3) else 0}
     ic_p.update(G.kv(a, 'ic'))
@@ -74,7 +74,7 @@ def ace_gen(a, topo, G):
                     'awvalid', 'awready', 'awid', 'awaddr', 'awlen', 'awsize', 'awburst', 'awcache', 'awdomain', 'awsnoop', 'awbar', 'wvalid', 'wready', 'wdata', 'wstrb', 'wlast',
                     'bvalid', 'bready', 'bid', 'bresp']
             parts.append(f'  ace_lite_dma {G.inst_params(dp)} u_dma{k} (.aclk(aclk), .aresetn(aresetn),\n' + ',\n'.join(f'    .{s}({pre}{s})' for s in used) +
-                         f',\n    .done(rtl_done[{k}]), .err(rtl_err[{k}]), .checked(), .ops());')
+                         f',\n    .done(rtl_done[{k}]), .err(rtl_err[{k}]), .checked(rtl_checked[{32 * k} +: 32]), .ops());')
             unused = [(s, w) for s, w in m_out if s not in used]
             parts.append('\n'.join(f"  assign {pre}{s} = {w}'d0;" for s, w in unused))
         else:
@@ -84,7 +84,7 @@ def ace_gen(a, topo, G):
     parts.append(f'  amba_ace_ic {G.inst_params(ic_p)} u_ic (.aclk(aclk), .aresetn(aresetn),\n' + ',\n'.join(f'    .p{i}_{s}(p{i}_{s})' for i in range(n) for s, w in m_out + s_out) + ');')
     mon_p = G.kv(a, 'mon')
     parts.append(f'  amba_ace_mon {G.inst_params(mon_p)} u_mon (.aclk(aclk), .aresetn(aresetn),\n' + ',\n'.join(f'    .p{i}_{s}(p{i}_{s})' for i in range(n) for s, d, w in sigs) +
-                 ',\n    .flush(flush), .rtl_done(rtl_done), .rtl_err(rtl_err), .violations(viol), .done(mon_done), .fail(mon_fail));')
+                 ',\n    .flush(flush), .rtl_done(rtl_done), .rtl_err(rtl_err), .rtl_checked(rtl_checked), .violations(viol), .done(mon_done), .fail(mon_fail));')
     what = 'RTL ace_lite_dma' if rtl else 'ACE-Lite manager model'
     label = f'{nc} ACE caching managers + {nl} {what} -> snoop-filter interconnect (BUG={bug}), ACE checker + coherence scoreboard'
     tb = G.tb_text(a, topo, [], parts, ['viol'], 'mon_done', 'mon_fail', label, a.limit_ns)

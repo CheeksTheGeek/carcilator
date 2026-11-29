@@ -32,7 +32,7 @@ case " $* " in
   *" ahbapbmodel "*) FILES="$RTL/ahb2apb.sv" ;;
   *" acesys "*)     FILES="$RTL/ace_lite_dma.sv" ;;
   *" acemodel "*)   FILES="" ;;
-  *" chisys "*)     FILES="$RTL/chi_rni.sv" ;;
+  *" chisys "*)     FILES="$RTL/chi_rni.sv"; case " $* " in *" --n-rtl-rnf "*) FILES="$FILES $RTL/chi_rnf.sv" ;; esac ;;
   *" stream "*)    FILES="$RTL/amba_slice.sv" ;;
   *) echo "gen_shell.py options must contain --topology bram|passthru|lite|litemodel|stream|apbreg|ahbsram|ahbmodel|ahbapb|ahbapbmodel|acesys|acemodel|chisys"; exit 1 ;;
 esac

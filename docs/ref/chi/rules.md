@@ -20,6 +20,8 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | LNK-5 | CreditInactive | pre-E | flit | E.b 14.5.1 Table 14-2 | an L-credit is sent while the link direction is in STOP or ACTIVATE |
 | LNK-6 | CreditLeak | pre-E | flit | E.b 14.5.1 Table 14-2, 14.2 | when a direction reaches STOP (and at `finish()` of a stopped link) the Receiver holds all its credits: every credit it issued came back by use or by a link flit |
 | LNK-7 | LinkStateSeq | pre-E | flit | E.b 14.5.1 Fig 14-3, 14.1.3 | `LINKACTIVEREQ` / `LINKACTIVEACK` follow STOP -> ACTIVATE -> RUN -> DEACTIVATE -> STOP, `ACK` never leads `REQ` in activation, both low during reset |
+| LNK-8 | FlitPend | E | flit | E.b 14.4 | a flit is sent in a cycle whose previous cycle did not have the channel's `FLITPEND` asserted ("asserted exactly one cycle before a flit is sent"); checked once a trace reports `FLITPEND` (`Ev::Pend`) |
+| X-1 | UnknownCtl | defined here | flit | PLAN.md D4 (defined here); E.b 14.2, 14.5 | an X or Z on a link control signal (`FLITV`, `FLITPEND`, `LCRDV`, `LINKACTIVEREQ` / `ACK`) or on a field of a flit whose `FLITV` is set; the monitor reports it (`Ev::Unknown`), treats the channel as idle for the cycle and never reads the X as 0. Unknown data bits of a valid flit are carried, not an error |
 | OPC-1 | ReservedOpcode | pre-E | flit | E.b Tables 13-12 .. 13-16 | a flit carries a Reserved opcode of its channel |
 | REQ-1 | ReqSize | pre-E | flit | E.b Tables 4-1, 4-7, 4-13 | `Size` is 64 B for line-sized requests and at most 64 B for the partial forms |
 | REQ-2 | ReqAttrs | pre-E | flit | E.b Tables 4-1, 4-7, 4-13 | `SnpAttr`, Cacheable `MemAttr`, `Order`, `ExpCompAck`, `Excl` are in the permitted set for the request opcode |
@@ -42,8 +44,8 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | RSP-10 | DbidUnique | pre-E | flit | E.b 2.5.9 | a Completer hands the same DBID to one Requester for two live write transactions |
 | RSP-11 | CompDbidSame | pre-E | flit | E.b 2.5.9 | a `Comp` sent separately from `DBIDResp` for a write carries a different DBID |
 | RSP-12 | WriteDataState | pre-E | flit | E.b 4.5.2 Table 4-27, Table 4-16 | the `Resp` of the write data is a row of Table 4-27 permitted for the request: WriteBackFull / WriteCleanFull `_I`, `_SC`, `_UC`, `_UD_PD`, `_SD_PD`; WriteEvictFull `_I`, `_SC`, `_UC`; non-copy-back `0b000` |
-| RSP-13 | ByteEnables | pre-E | flit | E.b 4.2.3, 4.5.2 | `*Full` writes assert all byte enables (except `CopyBackWrData_I`) and `WriteDataCancel` none |
-| RSP-14 | DataBeats | pre-E | flit | E.b 2.10.4 Table 2-15 | the data beats of a transfer have distinct, complete `DataID`s (two beats on a 256-bit channel) and one `Resp`, `TxnID`, `DBID` |
+| RSP-13 | ByteEnables | pre-E | flit | E.b 4.2.3, 4.5.2 | `*Full` writes assert all byte enables (except `CopyBackWrData_I`) and `WriteDataCancel` none; no byte enable outside the data window of `Addr` and `Size` is set (E.b 2.10.3) |
+| RSP-14 | DataBeats | pre-E | flit | E.b 2.10.4 Table 2-15 | the data beats of a transfer have distinct, complete `DataID`s (two beats on a 256-bit channel; a one-packet transfer has `DataID` = `Addr[5:4]` of its lowest byte) and one `Resp`, `TxnID`, `DBID` |
 | SNP-1 | SnpRespUnexpected | pre-E | flit | E.b 4.5.3 | a `SnpResp*` (RSP or DAT) with no outstanding snoop of that `TxnID` |
 | SNP-2 | SnpRespKind | pre-E | flit | E.b 4.3, 4.5.3 Tables 4-28 .. 4-31, 4.8 Tables 4-41 .. 4-45 | the snoop response form and `Resp` fit the snoop: PassDirty only with data, no data for SnpMakeInvalid / stash / SnpQuery, final state is I for the invalidating snoops, never Unique for SnpClean / SnpShared / SnpNotSharedDirty, never Dirty for SnpCleanShared |
 | SNP-3 | SnpTransition | pre-E | report | E.b 4.8 Tables 4-41 .. 4-44 | the snoopee's (initial state, snoop, final state, response opcode) is a row of the table, with data for every Dirty line (except SnpMakeInvalid) |

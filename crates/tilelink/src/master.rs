@@ -358,10 +358,15 @@ impl Master {
         if self.out.a.valid && s.a_ready
             && let Some(src) = self.cur
         {
-            let op = self.inflight.get_mut(&src).expect("op");
-            op.sent += 1;
-            let n = self.cfg.cfg.beats(op.size, has_data(Chan::A, op.opcode)) as usize;
-            if op.sent == n {
+            // a response that names the source of a request still being sent (a defective slave) has already retired it
+            if let Some(op) = self.inflight.get_mut(&src) {
+                op.sent += 1;
+                let n = self.cfg.cfg.beats(op.size, has_data(Chan::A, op.opcode)) as usize;
+                if op.sent == n {
+                    self.cur = None;
+                }
+            } else {
+                self.errors.push(format!("cycle {}: the request of source {src} was answered before its last beat was accepted", self.cycle));
                 self.cur = None;
             }
         }

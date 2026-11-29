@@ -23,6 +23,7 @@
 pub mod code;
 pub mod comp;
 pub mod hdr;
+pub mod lanes;
 pub mod mac;
 pub mod neg;
 pub mod sym;

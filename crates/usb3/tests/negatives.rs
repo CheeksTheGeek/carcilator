@@ -5,6 +5,7 @@
 mod common;
 mod compneg;
 mod gen2neg;
+mod lanesneg;
 mod negneg;
 
 use common::*;
@@ -25,10 +26,47 @@ fn dph(ep: u8, seq: u8, len: u16) -> Dph {
 /// The checker knows the device's stream endpoint (2) and isochronous endpoint (3, MaxPacketSize 64).
 fn iso_stream_cfg(w: &mut W) {
     w.c.cfg.stream_eps = 1 << 2;
+    w.c.cfg.stream_out_eps = 1 << 5;
     w.c.cfg.iso_eps = 1 << 3;
+    w.c.cfg.iso_out_eps = 1 << 4;
     w.c.cfg.iso_mps = 64;
 }
 
+
+/// A host data packet of the OUT stream endpoint 5 (`len` payload bytes of value 3).
+fn so_dp(w: &mut W, seq: u8, sid: u16, len: usize, pp: bool) {
+    let s = w.dp(0, Dph { addr: 1, ep: 5, seq, len: len as u16, pp, sid, ..Default::default() }, &vec![3; len]);
+    w.ack(0, s);
+    w.flush();
+}
+
+/// A device TP on the OUT stream endpoint 5.
+fn so_tp(w: &mut W, sub: u8, sid: u16, seq: u8, nump: u8, rty: bool) {
+    let s = w.hp(1, Pkt::Tp(Tp { sub, addr: 1, ep: 5, dir_in: false, seq, nump, rty, sid, ..Default::default() }));
+    w.ack(1, s);
+    w.flush();
+}
+
+/// A deferred data packet header of the host (DF 1, hub depth 1, no payload).
+fn so_deferred(w: &mut W) {
+    let s = w.seq[0];
+    w.seq[0] = (s + 1) & 7;
+    let d = Dph { addr: 1, ep: 5, seq: 0, len: 0, sid: SID_PRIME, ..Default::default() };
+    w.tx[0].hp(&hp_bytes(Pkt::Dp(d).to_dw(), Lcw { seq: s, hub: 1, df: true, ..Default::default() }));
+    w.ack(0, s);
+    w.flush();
+}
+
+/// Prime, NRDY(Prime), ERDY(stream 1), DP(1) with two packets, ACKs: the clean stream OUT exchange, ending in Idle.
+fn so_clean(w: &mut W) {
+    so_dp(w, 0, SID_PRIME, 0, false);
+    so_tp(w, SUB_NRDY, SID_PRIME, 0, 0, false);
+    so_tp(w, SUB_ERDY, 1, 0, 1, false);
+    so_dp(w, 0, 1, 8, true);
+    so_tp(w, SUB_ACK, 1, 1, 1, false);
+    so_dp(w, 1, 1, 8, false);
+    so_tp(w, SUB_ACK, 1, 2, 1, false);
+}
 /// ACK(Prime, NumP `nump`, PP 0) of the host on the stream endpoint; when `nump` > 0 the device answers NRDY(Prime).
 fn prime(w: &mut W, nump: u8, no_answer: bool) {
     let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, nump, sid: SID_PRIME, ..Default::default() }));
@@ -58,6 +96,15 @@ fn iso_interval(w: &mut W, ping: bool, seqs: (u8, u8), last: (bool, bool)) {
     w.flush();
 }
 
+/// One isochronous OUT service interval of endpoint 4: two data packets (64 and 40 bytes) with the given sequence numbers; `last_lpf` = LPF of the second packet.
+fn iso_out_interval(w: &mut W, seqs: (u8, u8), last_lpf: bool) {
+    let s = w.dp(0, Dph { addr: 1, ep: 4, dir_in: false, seq: seqs.0, eob: false, len: 64, ..Default::default() }, &[7; 64]);
+    w.ack(0, s);
+    let s = w.dp(0, Dph { addr: 1, ep: 4, dir_in: false, seq: seqs.1, eob: last_lpf, len: 40, ..Default::default() }, &[8; 40]);
+    w.ack(0, s);
+    w.flush();
+}
+
 fn k(d: u8) -> (Sym, bool) {
     (Sym::k(d), false)
 }
@@ -72,6 +119,38 @@ fn raw(d: u8) -> (Sym, bool) {
 
 fn framing(s: u8) -> Vec<(Sym, bool)> {
     vec![k(s), k(s), k(s), k(EPF)]
+}
+
+/// A GET_DESCRIPTOR(Configuration) control read of `wlen` bytes whose data stage returns `data` (SETUP, ACK, ACK TP, data packet, host ACK, STATUS, device ACK), one clean transfer.
+fn cfg_read(w: &mut W, wlen: u16, data: &[u8]) {
+    let mut st = [0x80u8, 6, 0, 2, 0, 0, 0, 0];
+    st[6..8].copy_from_slice(&wlen.to_le_bytes());
+    let s = w.dp(0, Dph { setup: true, ..dph(0, 0, 8) }, &st);
+    w.ack(0, s);
+    let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }));
+    w.ack(1, s);
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 0, nump: 1, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.dp(1, dph(0, 0, data.len() as u16), data);
+    w.ack(1, s);
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.hp(0, tp(SUB_STATUS, 0, false));
+    w.ack(0, s);
+    let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, ..Default::default() }));
+    w.ack(1, s);
+    w.flush();
+}
+
+/// A well-formed configuration descriptor set: one interface, `eps` bulk endpoints each with a companion.
+fn cfg_set(eps: u8) -> Vec<u8> {
+    let mut v = vec![9, 2, 0, 0, 1, 1, 0, 0xc0, 0x32, 9, 4, 0, 0, eps, 0xff, 0, 0, 0];
+    for i in 0..eps {
+        v.extend_from_slice(&[7, 5, 0x81 + i, 2, 0, 4, 0, 6, 0x30, 0, 0, 0, 0]);
+    }
+    let n = v.len() as u16;
+    v[2..4].copy_from_slice(&n.to_le_bytes());
+    v
 }
 
 /// Run the negative for `rule`; returns the rule IDs the checker reported.
@@ -448,6 +527,28 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             iso_interval(&mut w, true, (0, 1), (false, false));
             w.end()
         }
+        Rule::IsoOutSeq => {
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_out_interval(&mut w, (0, 2), true);
+            w.end()
+        }
+        Rule::IsoOutLpf => {
+            // the last data packet of the interval has LPF 0 (and is short)
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_out_interval(&mut w, (0, 1), false);
+            w.end()
+        }
+        Rule::IsoOutNoHandshake => {
+            // a clean interval, then an ACK TP of the device for the isochronous OUT endpoint
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_out_interval(&mut w, (0, 1), true);
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 4, dir_in: false, seq: 2, nump: 1, ..Default::default() }));
+            w.ack(1, s);
+            w.end()
+        }
         Rule::StreamId => {
             iso_stream_cfg(&mut w);
             w.to_u0();
@@ -470,6 +571,28 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             iso_stream_cfg(&mut w);
             w.to_u0();
             prime(&mut w, 0, true);
+            w.end()
+        }
+        Rule::StreamOutState => {
+            // an ERDY proposing a stream although the pipe was never primed (Disabled)
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            so_tp(&mut w, SUB_ERDY, 1, 0, 1, false);
+            w.end()
+        }
+        Rule::StreamOutFields => {
+            // DP(Prime) with a payload and PP 1; the device answers NRDY(Prime) as it should
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            so_dp(&mut w, 0, SID_PRIME, 4, true);
+            so_tp(&mut w, SUB_NRDY, SID_PRIME, 0, 0, false);
+            w.end()
+        }
+        Rule::DeferredBit => {
+            // a deferred header in a topology without a hub
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            so_deferred(&mut w);
             w.end()
         }
         Rule::UxSilence => {
@@ -505,6 +628,38 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.to_u0();
             let s = w.hp(1, tp(SUB_STATUS, 0, false));
             w.ack(1, s);
+            w.end()
+        }
+        Rule::DescTotalLength => {
+            // wTotalLength says 44 although the device returns the whole 61 byte set for a read of 255 bytes
+            w.to_u0();
+            let mut d = cfg_set(3);
+            d[2] = 44;
+            cfg_read(&mut w, 255, &d);
+            w.end()
+        }
+        Rule::DescNumInterfaces => {
+            w.to_u0();
+            let mut d = cfg_set(2);
+            d[4] = 2;
+            cfg_read(&mut w, 255, &d);
+            w.end()
+        }
+        Rule::DescNumEndpoints => {
+            w.to_u0();
+            let mut d = cfg_set(3);
+            d[13] = 2;
+            cfg_read(&mut w, 255, &d);
+            w.end()
+        }
+        Rule::DescCompanion => {
+            // the second endpoint descriptor is followed by the next endpoint descriptor instead of a companion (the set stays self-consistent otherwise)
+            w.to_u0();
+            let mut d = cfg_set(3);
+            d.drain(18 + 13 + 7..18 + 26);
+            let n = d.len() as u16;
+            d[2..4].copy_from_slice(&n.to_le_bytes());
+            cfg_read(&mut w, 255, &d);
             w.end()
         }
         Rule::SetupPacket => {
@@ -546,6 +701,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
         Rule::ScdFormat | Rule::ScdEnd | Rule::ScdOrder | Rule::LbpmFormat | Rule::LbpmFields | Rule::CapMatch | Rule::NegRate => return (negneg::neg_rule(rule), w),
         Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq => return (gen2neg::neg2(rule), w),
+        Rule::LaneSkew | Rule::OsLanes | Rule::LaneSeed | Rule::ConfigLane => return (lanesneg::neg_rule(rule), w),
     };
     (ids, w)
 }
@@ -600,6 +756,54 @@ fn every_rule_has_a_negative_that_reports_exactly_its_own_id() {
     }
     eprintln!("{n} negative tests, every rule reported by its own ID alone");
     assert_eq!(n, Rule::ALL.len());
+}
+
+#[test]
+fn clean_configuration_reads_report_nothing() {
+    // the host's first look at the 9 byte header, then the whole set (wLength larger than the set, and equal to it)
+    let full = cfg_set(3).len();
+    for (wlen, n) in [(9u16, 9usize), (255, full), (full as u16, full)] {
+        let mut w = W::new();
+        w.to_u0();
+        let d = cfg_set(3);
+        cfg_read(&mut w, wlen, &d[..n]);
+        assert_eq!(w.end(), Vec::<&str>::new(), "wLength {wlen}");
+    }
+}
+
+#[test]
+fn clean_stream_out_exchanges_report_nothing() {
+    // Prime / ERDY / two packets / terminating ACK, then a deferred header (hub present) returning the pipe to Idle, a second stream whose burst ends with ACK NumP 0 and
+    // resumes at the next ERDY, a retry, and a rejected proposal (NoStream)
+    let mut w = W::new();
+    iso_stream_cfg(&mut w);
+    w.c.cfg.hub = true;
+    w.to_u0();
+    so_clean(&mut w);
+    so_deferred(&mut w);
+    so_tp(&mut w, SUB_ERDY, 2, 0, 1, false);
+    so_dp(&mut w, 2, 2, 8, true);
+    so_tp(&mut w, SUB_ACK, 2, 2, 1, true); // retry: the same packet again
+    so_dp(&mut w, 2, 2, 8, true);
+    so_tp(&mut w, SUB_ACK, 2, 3, 1, false);
+    so_dp(&mut w, 3, 2, 8, true);
+    so_tp(&mut w, SUB_ACK, 2, 4, 0, false); // the device's buffer is full: burst end, Idle
+    so_tp(&mut w, SUB_ERDY, 2, 0, 1, false);
+    so_dp(&mut w, 4, 2, 8, false);
+    so_tp(&mut w, SUB_ACK, 2, 5, 1, false);
+    so_tp(&mut w, SUB_ERDY, 3, 0, 1, false);
+    so_dp(&mut w, 5, SID_NOSTREAM, 0, false);
+    so_tp(&mut w, SUB_NRDY, SID_NOSTREAM, 0, 0, false);
+    w.run_alive(100);
+    assert_eq!(w.end(), Vec::<&str>::new());
+}
+
+#[test]
+fn the_rust_device_descriptor_is_self_consistent() {
+    let d = usb3::proto::config_descriptor();
+    assert_eq!(u16::from_le_bytes([d[2], d[3]]) as usize, d.len());
+    assert_eq!(d.len(), usb3::proto::CONFIG_LEN as usize);
+    assert_eq!(d[13], 6, "bNumEndpoints: bulk OUT 1, bulk IN 1, stream IN 2, iso IN 3, iso OUT 4, stream OUT 5");
 }
 
 #[test]

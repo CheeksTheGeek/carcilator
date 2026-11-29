@@ -122,6 +122,10 @@ impl SymTx {
     pub fn push_raw(&mut self, s: Sym, scramble: bool) {
         self.q.push_back((s, scramble));
     }
+    /// Take every queued (symbol, scramble) pair unscrambled (the lane layer scrambles per lane, `lanes.rs`).
+    pub fn drain_raw(&mut self) -> Vec<(Sym, bool)> {
+        self.q.drain(..).collect()
+    }
     /// Take the next symbol, applying the scrambler.
     pub fn pop(&mut self) -> Option<Sym> {
         let (s, sc) = self.q.pop_front()?;
@@ -228,6 +232,16 @@ impl SymRx {
 
     fn emit(&mut self, t0: u64, t1: u64, ev: RxEv) {
         self.out.push_back(Ev { t0, t1, ev });
+    }
+
+    /// Feed a symbol with its descrambled value `dv` (the lane layer descrambles per lane, `lanes.rs`).
+    pub fn push_descrambled(&mut self, s: Sym, dv: u8, now: u64) {
+        self.step(s, dv, now);
+    }
+
+    /// The parser is inside a TS1 / TS2 / TSEQ or between the two symbols of a SKP ordered set.
+    pub fn in_ordered_set(&self) -> bool {
+        matches!(self.st, St::Ts { .. } | St::SkpHalf(_))
     }
 
     /// Feed one received symbol at time `now`.

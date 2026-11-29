@@ -17,8 +17,9 @@ pub fn device_descriptor() -> Vec<u8> {
 
 /// Configuration descriptor set: configuration, interface, bulk OUT 1 + SuperSpeed companion, bulk IN 1 + companion.
 pub fn config_descriptor() -> Vec<u8> {
-    let mut v = vec![9, 2, 44, 0, 1, 1, 0, 0xc0, 0x32];
-    v.extend_from_slice(&[9, 4, 0, 0, 2, 0xff, 0, 0, 0]);
+    // wTotalLength (offsets 2..4) and bNumEndpoints (offset 13) are computed from the descriptors below (9.6.3, 9.6.5); patched at the end
+    let mut v = vec![9, 2, 0, 0, 1, 1, 0, 0xc0, 0x32];
+    v.extend_from_slice(&[9, 4, 0, 0, 0, 0xff, 0, 0, 0]);
     v.extend_from_slice(&[7, 5, 0x01, 2, 0x00, 0x04, 0]);
     v.extend_from_slice(&[6, 0x30, 0, 0, 0, 0]);
     v.extend_from_slice(&[7, 5, 0x81, 2, 0x00, 0x04, 0]);
@@ -28,14 +29,59 @@ pub fn config_descriptor() -> Vec<u8> {
     v.extend_from_slice(&[6, 0x30, 0, 2, 0, 0]);
     v.extend_from_slice(&[7, 5, 0x83, 1, 64, 0, 1]);
     v.extend_from_slice(&[6, 0x30, 1, 0, 104, 0]);
+    // endpoint 4 OUT: isochronous, 64 byte packets, bMaxBurst 1, 104 bytes per interval
+    v.extend_from_slice(&[7, 5, 0x04, 1, 64, 0, 1]);
+    v.extend_from_slice(&[6, 0x30, 1, 0, 104, 0]);
+    // endpoint 5 OUT: bulk with streams (companion bmAttributes MaxStreams = 2, 8.12.1.4.3)
+    v.extend_from_slice(&[7, 5, 0x05, 2, 0x00, 0x04, 0]);
+    v.extend_from_slice(&[6, 0x30, 0, 2, 0, 0]);
+    // walk the set by bLength: the interface's bNumEndpoints counts the endpoint descriptors, wTotalLength is the sum of all lengths
+    let (mut pos, mut eps) = (0usize, 0u8);
+    while pos < v.len() {
+        eps += u8::from(v[pos + 1] == 5);
+        pos += v[pos] as usize;
+    }
+    v[13] = eps;
+    let total = v.len() as u16;
+    v[2..4].copy_from_slice(&total.to_le_bytes());
     v
 }
 
-/// Length of the configuration descriptor set (wTotalLength).
-pub const CONFIG_LEN: u16 = 70;
+/// Length of the configuration descriptor set (wTotalLength; a unit test checks it against `config_descriptor()`).
+pub const CONFIG_LEN: u16 = 96;
+/// Bulk OUT endpoint with streams (README 7.12): the host sends the Function Buffer data of stream `n` (1..=3) as `n + 1` packets, `n` of 1024 bytes and a last one of `40 + n`
+/// bytes (**defined here**; the device accepts two packets per grant, so streams 2 and 3 end a burst before their last packet).
+pub const EP_STREAM_OUT: u8 = 5;
+/// Length of packet `p` of the data of OUT stream `sid`.
+pub fn sout_len(sid: u16, p: usize) -> usize {
+    if p < sid as usize { MPS_BULK } else { 40 + sid as usize }
+}
+/// Packets of the data of OUT stream `sid`.
+pub fn sout_pkts(sid: u16) -> usize {
+    sid as usize + 1
+}
+/// Data of packet `p` of OUT stream `sid`.
+pub fn sout_data(sid: u16, p: usize) -> Vec<u8> {
+    (0..sout_len(sid, p)).map(|j| (sid as usize * 37 + p * 11 + j * 3) as u8).collect()
+}
+/// What the device function reports for the OUT streams 1..=n (vendor request C0h 54h, 8 bytes): packets accepted and the byte sum of their data, little endian.
+pub fn sout_report(n: u16) -> Vec<u8> {
+    let (mut pk, mut sum) = (0u32, 0u32);
+    for s in 1..=n {
+        for p in 0..sout_pkts(s) {
+            pk += 1;
+            sum = sum.wrapping_add(sout_data(s, p).iter().map(|&b| b as u32).sum::<u32>());
+        }
+    }
+    let mut v = pk.to_le_bytes().to_vec();
+    v.extend_from_slice(&sum.to_le_bytes());
+    v
+}
 /// Streams and isochronous endpoints of the device function.
 pub const EP_STREAM: u8 = 2;
 pub const EP_ISO: u8 = 3;
+/// Isochronous OUT endpoint (the host sends two packets of 64 and 40 bytes per service interval; the device never answers).
+pub const EP_ISO_OUT: u8 = 4;
 /// Isochronous IN packet sizes of one service interval: a full packet of 64 bytes (MaxPacketSize) and a last packet of 40 bytes.
 pub const ISO_MPS: usize = 64;
 pub const ISO_LAST: usize = 40;
@@ -49,6 +95,32 @@ pub fn stream_data(sid: u16) -> Vec<u8> {
 pub fn iso_data(n: u32, p: u8) -> Vec<u8> {
     let len = if p == 0 { ISO_MPS } else { ISO_LAST };
     (0..len).map(|j| (n as u8).wrapping_mul(13).wrapping_add(j as u8).wrapping_add(p << 7)).collect()
+}
+
+/// Isochronous OUT data of service interval `n`, packet `p` (0 = full packet, 1 = last packet).
+pub fn iso_out_data(n: u32, p: u8) -> Vec<u8> {
+    let len = if p == 0 { ISO_MPS } else { ISO_LAST };
+    (0..len).map(|j| (n as u8).wrapping_mul(29).wrapping_add(j as u8).wrapping_add(p << 6).wrapping_add(3)).collect()
+}
+
+/// What the device function reports for the isochronous OUT endpoint (vendor request C0h 52h, 8 bytes): packets accepted and the byte sum of their data, little endian.
+pub fn iso_out_report(intervals: u32) -> Vec<u8> {
+    let (mut pk, mut sum) = (0u32, 0u32);
+    for n in 0..intervals {
+        for p in 0..2u8 {
+            pk += 1;
+            sum = sum.wrapping_add(iso_out_data(n, p).iter().map(|&b| b as u32).sum::<u32>());
+        }
+    }
+    let mut v = pk.to_le_bytes().to_vec();
+    v.extend_from_slice(&sum.to_le_bytes());
+    v
+}
+
+/// DP of packet `p` of OUT stream `c` with its data (PP 0 on the last packet).
+fn so_dp(addr: u8, seq: u8, c: u16, p: usize) -> (Pkt, Vec<u8>) {
+    let last = p + 1 == sout_pkts(c);
+    (Pkt::Dp(Dph { addr, seq, ep: EP_STREAM_OUT, dir_in: false, len: sout_len(c, p) as u16, pp: !last, sid: c, ..Default::default() }), sout_data(c, p))
 }
 
 fn ack(addr: u8, ep: u8, dir_in: bool, seq: u8, nump: u8) -> Pkt {
@@ -77,6 +149,9 @@ pub struct DevStats {
     pub iso_dps: u32,
     pub stream_dps: u32,
     pub stream_erdys: u32,
+    /// Isochronous OUT data packets accepted and discarded (Table 8-35).
+    pub iso_out_accepted: u32,
+    pub iso_out_discarded: u32,
 }
 
 /// The device side of the bulk IN stream protocol state machine (DISPSM, 8.12.1.4.2).
@@ -134,8 +209,41 @@ pub struct Device {
     sp_seq: u8,
     sp_erdy_due: bool,
     iso_n: u32,
+    /// Isochronous OUT: next expected sequence number, discard the rest of the interval, packets accepted and their byte sum.
+    iso_out_expect: u8,
+    iso_out_skip: bool,
+    iso_out_sum: (u32, u32),
     /// Fault injection for the model-to-model negatives: the nth Function Data DP uses a wrong stream ID, the ping response copies the wrong endpoint.
     pub fault_stream_sid: bool,
+    /// Bulk OUT streams (device OUT stream protocol, 8.12.1.4.3): state, streams still with data to come (Ready), the next expected data packet sequence number, an ERDY is due
+    /// in Idle, packets accepted in the current grant, packets accepted and byte sum (the report), whether the retry was injected.
+    so: So,
+    so_ready: Vec<bool>,
+    so_seq: u8,
+    so_erdy_due: bool,
+    so_run: u8,
+    so_sum: (u32, u32),
+    so_retry_done: bool,
+    /// Packets the device accepts per grant before it ends the burst with ACK(NumP 0) (defined here: 2).
+    pub so_cap: u8,
+    /// The device reports a payload error once on the second packet of stream 2 (ACK with Retry) although the copy was good (a defect injected into the function, defined here):
+    /// the host resends it (8.12.1.4.3.8: "the host shall continue the current burst until all retries are exhausted").
+    pub so_retry: bool,
+    /// Deferred data packet headers received.
+    pub so_deferred: u32,
+    /// Fault injection: the device ACKs with Retry and NumP 0 (U3-S5) / sends an ERDY in the Disabled state (U3-S4).
+    pub fault_so: u8,
+}
+
+/// The device side of the bulk OUT stream protocol state machine (DOSPSM, 8.12.1.4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum So {
+    Disabled,
+    Idle,
+    /// The device proposed this stream with an ERDY.
+    Start(u16),
+    /// Move Data with CStream.
+    Move(u16),
 }
 
 impl Device {
@@ -170,12 +278,39 @@ impl Device {
             sp_seq: 0,
             sp_erdy_due: false,
             iso_n: 0,
+            iso_out_expect: 0,
+            iso_out_skip: false,
+            iso_out_sum: (0, 0),
             fault_stream_sid: false,
+            so: So::Disabled,
+            so_ready: Vec::new(),
+            so_seq: 0,
+            so_erdy_due: false,
+            so_run: 0,
+            so_sum: (0, 0),
+            so_retry_done: false,
+            so_cap: 2,
+            so_retry: true,
+            so_deferred: 0,
+            fault_so: 0,
         }
     }
 
     pub fn tick(&mut self, rx: Item, far: bool) -> Item {
         let out = self.mac.tick(rx, far);
+        if self.fault_so == 1 && self.so == So::Disabled && !self.so_ready.is_empty() && self.mac.in_u0() && self.mac.tx_backlog() == 0 {
+            // defect: an ERDY proposing a stream in the Disabled state (U3-S4)
+            self.fault_so = 0;
+            self.send(Pkt::Tp(Tp { sub: SUB_ERDY, addr: self.addr, ep: EP_STREAM_OUT, dir_in: false, nump: 1, sid: 1, ..Default::default() }));
+        }
+        if self.so_erdy_due && self.so == So::Idle && self.mac.in_u0() && self.mac.tx_backlog() == 0 {
+            self.so_erdy_due = false;
+            if let Some(i) = self.so_ready.iter().position(|&r| r) {
+                let sid = i as u16 + 1;
+                self.so = So::Start(sid);
+                self.send(Pkt::Tp(Tp { sub: SUB_ERDY, addr: self.addr, ep: EP_STREAM_OUT, dir_in: false, nump: 1, sid, ..Default::default() }));
+            }
+        }
         if self.mac.stats.u0_entries != self.u0_seen {
             self.u0_seen = self.mac.stats.u0_entries;
             if self.u0_seen == 1 || self.cap_due {
@@ -286,6 +421,10 @@ impl Device {
                     }
                 } else if d.ep == 1 && !d.dir_in {
                     self.bulk_out(d, data, bad);
+                } else if d.ep == EP_ISO_OUT && !d.dir_in {
+                    self.iso_out(d, data, bad);
+                } else if d.ep == EP_STREAM_OUT && !d.dir_in {
+                    self.stream_out_dp(d, data, bad, p.df);
                 }
             }
             Pkt::Itp { .. } => {}
@@ -329,6 +468,27 @@ impl Device {
                 self.sp_ready = vec![false; wval as usize];
                 self.sp = Sp::Disabled;
             }
+            // vendor request 53h (defined here): the host names the Active Stream IDs 1..=wValue of the OUT stream endpoint
+            (0x40, 0x53) if (1..=3).contains(&wval) => {
+                self.so_ready = vec![false; wval as usize];
+                self.so = So::Disabled;
+                self.so_seq = 0;
+                self.so_sum = (0, 0);
+            }
+            // vendor request C0h 54h (defined here): the OUT stream report (packets accepted, byte sum)
+            (0xc0, 0x54) => {
+                let mut v = self.so_sum.0.to_le_bytes().to_vec();
+                v.extend_from_slice(&self.so_sum.1.to_le_bytes());
+                v.truncate(wlen as usize);
+                self.ctl_data = v;
+            }
+            // vendor request C0h 52h (defined here): the isochronous OUT report (packets accepted, byte sum)
+            (0xc0, 0x52) => {
+                let mut v = self.iso_out_sum.0.to_le_bytes().to_vec();
+                v.extend_from_slice(&self.iso_out_sum.1.to_le_bytes());
+                v.truncate(wlen as usize);
+                self.ctl_data = v;
+            }
             (0x00, 5) => self.pending_addr = Some((wval & 0x7f) as u8),
             (0x00, 9) => {
                 self.cfg = wval as u8;
@@ -339,7 +499,13 @@ impl Device {
                 self.fifo.clear();
                 self.sp = Sp::Disabled;
                 self.sp_seq = 0;
+                self.so = So::Disabled;
+                self.so_seq = 0;
+                self.so_sum = (0, 0);
                 self.iso_n = 0;
+                self.iso_out_expect = 0;
+                self.iso_out_skip = false;
+                self.iso_out_sum = (0, 0);
             }
             (0x00, 0x31) | (0x00, 0x30) => {}
             // SET_FEATURE(U1_ENABLE / U2_ENABLE / LTM_ENABLE), device recipient (9.4.9): accepted (U1 / U2 enable lets the device initiate the entry)
@@ -431,6 +597,101 @@ impl Device {
         }
     }
 
+    /// A data packet of the bulk OUT stream endpoint (Device OUT Stream Protocol, 8.12.1.4.3, Figures 8-41, 8-42). `df`: a deferred header (no payload).
+    fn stream_out_dp(&mut self, d: Dph, data: Vec<u8>, bad: bool, df: bool) {
+        let addr = self.addr;
+        let ep = EP_STREAM_OUT;
+        let tp = |sub: u8, seq: u8, nump: u8, rty: bool, sid: u16| Pkt::Tp(Tp { sub, addr, ep, dir_in: false, seq, nump, rty, sid, ..Default::default() });
+        if self.cfg == 0 {
+            return;
+        }
+        if df {
+            // DPH(Deferred) in Disabled, Idle or Start Stream: (Deferred Prime Pipe,) Idle; in Move Data: exit to Idle; no payload, no handshake. All Active streams are Ready.
+            self.so_deferred += 1;
+            for r in self.so_ready.iter_mut() {
+                *r = true;
+            }
+            self.so = So::Idle;
+            self.so_erdy_due = true;
+            return;
+        }
+        if d.sid == SID_PRIME && matches!(self.so, So::Disabled | So::Idle | So::Start(_)) {
+            if bad || !data.is_empty() {
+                self.send(tp(SUB_ACK, d.seq, 1, true, SID_PRIME));
+                return;
+            }
+            // Prime Pipe: every Active stream is Ready; NRDY(Prime) -> Idle; the device then starts a stream with an ERDY
+            for r in self.so_ready.iter_mut() {
+                *r = true;
+            }
+            self.so = So::Idle;
+            self.so_erdy_due = true;
+            self.send(tp(SUB_NRDY, 0, 0, false, SID_PRIME));
+            return;
+        }
+        if d.sid == SID_NOSTREAM {
+            if let So::Start(n) = self.so {
+                if bad || !data.is_empty() {
+                    self.send(tp(SUB_ACK, d.seq, 1, true, SID_NOSTREAM));
+                    return;
+                }
+                // Start Stream End: the proposal was rejected, the stream is Not Ready; NRDY(NoStream) -> Idle
+                self.so_ready[n as usize - 1] = false;
+                self.so = So::Idle;
+                self.so_erdy_due = true;
+                self.send(tp(SUB_NRDY, 0, 0, false, SID_NOSTREAM));
+            }
+            return;
+        }
+        if !(1..=self.so_ready.len() as u16).contains(&d.sid) {
+            return;
+        }
+        match self.so {
+            So::Idle | So::Start(_) => {
+                // accepted proposal, host initiated Move Data, or crossing messages: Move Data with CStream = the stream of the packet
+                self.so = So::Move(d.sid);
+                self.so_ready[d.sid as usize - 1] = true;
+                self.so_run = 0;
+            }
+            So::Move(c) if c == d.sid => {}
+            _ => return,
+        }
+        let c = d.sid;
+        if bad || d.seq != self.so_seq {
+            // OUTMvData: payload error -> ACK with Retry and the sequence number to resend (the DOMDSM stays in Move Data)
+            self.send(tp(SUB_ACK, self.so_seq, 1, true, c));
+            return;
+        }
+        if self.so_retry && !self.so_retry_done && c == 2 && self.so_run == 1 {
+            self.so_retry_done = true;
+            self.stats.retries_requested += 1;
+            self.send(tp(SUB_ACK, self.so_seq, 1, true, c));
+            return;
+        }
+        self.so_sum.0 += 1;
+        self.so_sum.1 = self.so_sum.1.wrapping_add(data.iter().map(|&b| b as u32).sum::<u32>());
+        self.so_seq = (self.so_seq + 1) & 31;
+        self.so_run += 1;
+        if !d.pp {
+            // OUTMvData Host Terminate: the host has sent the last packet; ACK with NumP > 0 -> Idle, the stream is Not Ready
+            self.so_ready[c as usize - 1] = false;
+            self.so = So::Idle;
+            self.so_erdy_due = true;
+            self.send(tp(SUB_ACK, self.so_seq, 1, false, c));
+        } else if self.so_run >= self.so_cap {
+            // OUTMvData Device: no more buffer space for CStream: ACK with NumP 0 ends the burst (Idle); the stream stays Ready
+            self.so = So::Idle;
+            self.so_erdy_due = true;
+            let rty = self.fault_so == 2;
+            if rty {
+                self.fault_so = 0;
+            }
+            self.send(tp(SUB_ACK, self.so_seq, 0, rty, c));
+        } else {
+            self.send(tp(SUB_ACK, self.so_seq, 1, false, c));
+        }
+    }
+
     /// An isochronous IN ACK TP: the data packets of one service interval, sequence numbers 0..N-1, LPF on the last (8.12.6.1, Table 8-33).
     fn iso_request(&mut self, t: Tp) {
         if self.cfg == 0 || t.nump == 0 || t.seq != 0 || t.rty {
@@ -446,6 +707,27 @@ impl Device {
             let d = Dph { addr: self.addr, seq: p, ep: EP_ISO, dir_in: true, eob: last, len: data.len() as u16, tt, ..Default::default() };
             self.stats.iso_dps += 1;
             self.mac.send(Pkt::Dp(d), Some(data));
+        }
+    }
+
+    /// An isochronous OUT data packet (8.12.6.7, Table 8-35): a device never answers. A packet with an error (CRC, length, abort) is discarded; a packet with the expected
+    /// sequence number is accepted; one with another number is discarded together with the rest of the service interval. The last packet (LPF) ends the interval.
+    fn iso_out(&mut self, d: Dph, data: Vec<u8>, bad: bool) {
+        let err = bad || data.len() != d.len as usize;
+        if err || self.iso_out_skip || d.seq != self.iso_out_expect || self.cfg == 0 {
+            self.stats.iso_out_discarded += 1;
+            if !err && d.seq != self.iso_out_expect {
+                self.iso_out_skip = true;
+            }
+        } else {
+            self.stats.iso_out_accepted += 1;
+            self.iso_out_sum.0 += 1;
+            self.iso_out_sum.1 = self.iso_out_sum.1.wrapping_add(data.iter().map(|&b| b as u32).sum::<u32>());
+            self.iso_out_expect = (d.seq + 1) & 31;
+        }
+        if d.eob {
+            self.iso_out_expect = 0;
+            self.iso_out_skip = false;
         }
     }
 
@@ -596,8 +878,18 @@ pub enum Job {
     /// Bulk IN streams on the stream endpoint (8.12.1.4): Prime the pipe, let the device start each of the `n` Active streams (ERDY with the stream ID), accept it (ACK with
     /// the stream ID), receive its Function Data and send the terminating ACK; `reject_first`: reject the first proposal (ACK NoStream) and start that stream itself (HIMD).
     StreamsIn { n: u16, reject_first: bool },
+    /// Bulk OUT streams on the OUT stream endpoint (8.12.1.4.3): Prime the pipe with DP(Prime), let the device start each of the `n` Active streams (ERDY with the stream ID), accept it
+    /// (DP of the stream), send the packets of its data (`sout_data`; the device acks each, ends a burst with ACK NumP 0 and the host resumes at the next ERDY; the last packet has PP 0)
+    /// and reach Idle again. `reject_first`: reject the first proposal (DP NoStream) and start that stream itself (HIMD) once the others are done. `defer`: the Prime is a deferred data
+    /// packet header (DF 1, hub depth 1, no payload: the stand-in for a hub, README 7.12).
+    StreamsOut { n: u16, reject_first: bool, defer: bool },
     /// `intervals` isochronous IN service intervals (8.12.6.1): after each ITP a PING, the PING_RESPONSE, an ACK TP for two packets, the two data packets.
     IsoIn { intervals: u32 },
+    /// `intervals` isochronous OUT service intervals (8.12.6.1, Figure 8-61): after each ITP two data packets (64 and 40 bytes, sequence numbers 0 and 1, LPF on the last), no
+    /// PING, no handshake from the device.
+    IsoOut { intervals: u32 },
+    /// The data of the last control IN transfer (`HostStats::got_descriptor`) must equal this (a mismatch is counted and fails the program).
+    ExpectIn(Vec<u8>),
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host abandons the transfer and issues a Hot Reset (as `Job::HotReset`).
     BulkInHotReset { expect: Vec<u8> },
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host puts the link into this low power state and waits for the device's ERDY (which wakes the link).
@@ -624,6 +916,37 @@ pub struct HostStats {
     /// Streams delivered (bulk IN stream job) and isochronous service intervals completed.
     pub streams: u32,
     pub iso_intervals: u32,
+    /// Isochronous OUT service intervals sent.
+    pub iso_out_intervals: u32,
+    /// OUT streams delivered, packets the device asked to be resent (ACK with Retry) and bursts the device ended (ACK NumP 0 before the last packet).
+    pub streams_out: u32,
+    pub so_retries: u32,
+    pub so_bursts: u32,
+}
+
+/// Host side of a stream OUT job (Host OUT Stream Protocol, 8.12.1.4.6 read as far as the device's view needs it).
+#[derive(Clone, Debug)]
+struct SoJob {
+    n: u16,
+    reject_first: bool,
+    ph: SoPh,
+    done: Vec<u16>,
+    rejected: Option<u16>,
+    /// The stream in Move Data, the packet in flight, and the next packet to send of each stream.
+    cs: u16,
+    p: usize,
+    progress: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SoPh {
+    /// DP(Prime) sent, NRDY(Prime) due.
+    PrimeNrdy,
+    /// Idle: waiting for the device's ERDY.
+    Erdy,
+    /// DP(NoStream) sent, NRDY(NoStream) due.
+    NoStreamNrdy,
+    Move,
 }
 
 #[derive(Clone, Debug)]
@@ -640,6 +963,8 @@ enum Cur {
     WaitNotification(u8),
     Streams { n: u16, reject_first: bool, ph: StPh, done: Vec<u16>, rejected: Option<u16>, seq: u8 },
     Iso { left: u32, n: u32, ph: IsoPh, itps: u32, got: Vec<Vec<u8>>, lpf: bool },
+    IsoOut { left: u32, n: u32, itps: u32 },
+    StreamsOut(SoJob),
 }
 
 /// Host side of a stream IN job: waiting for NRDY(Prime), for an ERDY, for the data packet of the stream.
@@ -682,11 +1007,15 @@ pub struct Host {
     bulk_in_seq: u8,
     /// Data packet sequence number of the stream endpoint (continues over stream jobs until the endpoint is reset).
     stream_seq: u8,
+    /// Data packet sequence number of the OUT stream endpoint.
+    sout_seq: u8,
     pub send_itps: bool,
     /// Host defect for fault runs: answer an NRDY of a bulk IN endpoint with another ACK TP that has the Retry bit set (rule U3-X10).
     pub fault_retry_nrdy: bool,
     /// Host defect for fault runs: the isochronous service interval starts with the ACK TP without a PING (rule U3-I2).
     pub fault_skip_ping: bool,
+    /// Host defect for fault runs: 1 = the second isochronous OUT packet has sequence number 2 (rule U3-I5), 2 = the last one has LPF 0 (U3-I6).
+    pub fault_iso_out: u8,
     /// Host defect for fault runs: ACK(Prime) with NumP 0 (rule U3-S3).
     pub fault_prime_nump0: bool,
     /// Give up on a job after this many ticks without progress.
@@ -712,9 +1041,11 @@ impl Host {
             bulk_out_seq: 0,
             bulk_in_seq: 0,
             stream_seq: 0,
+            sout_seq: 0,
             send_itps: true,
             fault_retry_nrdy: false,
             fault_skip_ping: false,
+            fault_iso_out: 0,
             fault_prime_nump0: false,
             job_timeout: ms(30) * 2000 / cfg_tick,
         }
@@ -750,12 +1081,99 @@ impl Host {
         }
     }
 
+    /// `intervals` isochronous OUT service intervals, then the device's report (vendor request C0h 52h) which must show every packet accepted (`iso_out_report`).
+    pub fn iso_out_program(&mut self, intervals: u32) {
+        self.jobs.push_back(Job::IsoOut { intervals });
+        self.jobs.push_back(Job::Delay(self.mac.cfg.ns(20_000)));
+        self.jobs.push_back(Job::Control { setup: [0xc0, 0x52, 0, 0, 0, 0, 8, 0], out: Vec::new() });
+        self.jobs.push_back(Job::ExpectIn(iso_out_report(intervals)));
+    }
+
     /// The out-of-band vendor request that names the Active streams 1..=n (defined here), then the stream job.
     pub fn streams_program(&mut self, n: u16, reject_first: bool) {
         let mut s = [0x40, 0x51, 0, 0, 0, 0, 0, 0];
         s[2..4].copy_from_slice(&n.to_le_bytes());
         self.jobs.push_back(Job::Control { setup: s, out: Vec::new() });
         self.jobs.push_back(Job::StreamsIn { n, reject_first });
+    }
+
+    /// The out-of-band vendor request that names the Active OUT streams 1..=n (defined here), the stream job, a pause, and the device's report (packets accepted, byte sum).
+    pub fn streams_out_program(&mut self, n: u16, reject_first: bool, defer: bool) {
+        let mut s = [0x40, 0x53, 0, 0, 0, 0, 0, 0];
+        s[2..4].copy_from_slice(&n.to_le_bytes());
+        self.jobs.push_back(Job::Control { setup: s, out: Vec::new() });
+        self.jobs.push_back(Job::StreamsOut { n, reject_first, defer });
+        self.jobs.push_back(Job::Delay(self.mac.cfg.ns(5_000)));
+        self.jobs.push_back(Job::Control { setup: [0xc0, 0x54, 0, 0, 0, 0, 8, 0], out: Vec::new() });
+        self.jobs.push_back(Job::ExpectIn(sout_report(n)));
+    }
+
+    /// DP of packet `p` of OUT stream `c` (PP 0 on the last one), sequence number `sout_seq`.
+    fn so_send(&mut self, c: u16, p: usize) {
+        let (pk, data) = so_dp(self.addr, self.sout_seq, c, p);
+        self.mac.send(pk, Some(data));
+    }
+
+    /// DP(Prime) or DP(NoStream): a zero-length data packet that names no stream data.
+    fn so_ctl_dp(&mut self, sid: u16, deferred: bool) {
+        let d = Dph { addr: self.addr, seq: self.sout_seq, ep: EP_STREAM_OUT, dir_in: false, len: 0, pp: false, sid, ..Default::default() };
+        if deferred {
+            self.mac.df_next = true;
+            self.mac.send(Pkt::Dp(d), None);
+        } else {
+            self.mac.send(Pkt::Dp(d), Some(Vec::new()));
+        }
+    }
+
+    /// A TP of the device for the OUT stream job.
+    fn so_tp(&mut self, t: Tp) {
+        let Some(Cur::StreamsOut(j)) = self.cur.take() else { return };
+        let mut j = j;
+        match (t.sub, j.ph) {
+            (SUB_NRDY, SoPh::PrimeNrdy) if t.sid == SID_PRIME => j.ph = SoPh::Erdy,
+            (SUB_NRDY, SoPh::NoStreamNrdy) if t.sid == SID_NOSTREAM => j.ph = SoPh::Erdy,
+            (SUB_ERDY, SoPh::Erdy) if t.nump > 0 && (1..=j.n).contains(&t.sid) => {
+                self.stats.erdy += 1;
+                if j.reject_first && j.rejected.is_none() {
+                    j.rejected = Some(t.sid);
+                    j.ph = SoPh::NoStreamNrdy;
+                    self.so_ctl_dp(SID_NOSTREAM, false);
+                } else if !j.done.contains(&t.sid) {
+                    j.cs = t.sid;
+                    j.p = j.progress[t.sid as usize - 1];
+                    j.ph = SoPh::Move;
+                    self.so_send(j.cs, j.p);
+                }
+            }
+            (SUB_ACK, SoPh::Move) if t.sid == j.cs => {
+                self.sout_seq = t.seq;
+                if t.rty {
+                    // the device asks for the packet again: the same packet, the sequence number of the ACK
+                    self.stats.so_retries += 1;
+                    self.so_send(j.cs, j.p);
+                } else {
+                    j.progress[j.cs as usize - 1] = j.p + 1;
+                    if j.p + 1 == sout_pkts(j.cs) {
+                        j.done.push(j.cs);
+                        self.stats.streams_out += 1;
+                        self.stats.bulk_out_bytes += (0..sout_pkts(j.cs)).map(|p| sout_len(j.cs, p) as u64).sum::<u64>();
+                        j.ph = SoPh::Erdy;
+                    } else if t.nump > 0 {
+                        j.p += 1;
+                        self.so_send(j.cs, j.p);
+                    } else {
+                        // the device has no buffer space left: the burst ends, the stream is resumed at its next ERDY
+                        self.stats.so_bursts += 1;
+                        j.ph = SoPh::Erdy;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if j.done.len() as u16 == j.n {
+            return;
+        }
+        self.cur = Some(Cur::StreamsOut(j));
     }
 
     pub fn tick(&mut self, rx: Item, far: bool) -> Item {
@@ -816,6 +1234,10 @@ impl Host {
             return;
         }
         let addr = self.addr;
+        if t.ep == EP_STREAM_OUT && !t.dir_in && matches!(self.cur, Some(Cur::StreamsOut(_))) {
+            self.so_tp(t);
+            return;
+        }
         match self.cur.as_mut() {
             Some(Cur::Ctl { st, setup, out, seq, rx }) => match (t.sub, *st) {
                 (SUB_ACK, CtlSt::SetupAck) if t.ep == 0 => {
@@ -851,7 +1273,7 @@ impl Host {
                 (SUB_ACK, CtlSt::Status) => {
                     let (s, req) = (*setup, setup[1]);
                     let rxd = std::mem::take(rx);
-                    if s[0] == 0x80 && req == 6 {
+                    if (s[0] == 0x80 && req == 6) || (s[0] == 0xc0 && (req == 0x52 || req == 0x54)) {
                         self.stats.got_descriptor = rxd;
                     }
                     if s[0] == 0x00 && req == 5 {
@@ -1094,6 +1516,22 @@ impl Host {
                     let nump = if self.fault_prime_nump0 { 0 } else { 1 };
                     self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr: self.addr, ep: EP_STREAM, dir_in: true, nump, sid: SID_PRIME, ..Default::default() }), None);
                 }
+                Job::StreamsOut { n, reject_first, defer } => {
+                    let ph = if defer { SoPh::Erdy } else { SoPh::PrimeNrdy };
+                    self.cur = Some(Cur::StreamsOut(SoJob { n, reject_first, ph, done: Vec::new(), rejected: None, cs: 0, p: 0, progress: vec![0; n as usize] }));
+                    // Disabled -> Prime Pipe: DP(Prime, PP 0) with a zero-length payload (a deferred header without payload when `defer`: the device goes to Idle by itself)
+                    self.so_ctl_dp(SID_PRIME, defer);
+                }
+                Job::IsoOut { intervals } => {
+                    self.cur = Some(Cur::IsoOut { left: intervals, n: 0, itps: self.stats.itps });
+                }
+                Job::ExpectIn(v) => {
+                    if self.stats.got_descriptor != v {
+                        self.stats.mismatches += 1;
+                        let got = self.stats.got_descriptor.clone();
+                        self.fail(format!("control IN data {got:02x?}, expected {v:02x?}"));
+                    }
+                }
                 Job::IsoIn { intervals } => {
                     self.cur = Some(Cur::Iso { left: intervals, n: 0, ph: IsoPh::Itp, itps: self.stats.itps, got: Vec::new(), lpf: false });
                 }
@@ -1109,7 +1547,7 @@ impl Host {
             return;
         }
         if now.saturating_sub(self.cur_since) > self.job_timeout {
-            self.fail(format!("job timeout in {:?}", self.cur.as_ref().map(|c| format!("{c:?}").chars().take(60).collect::<String>())));
+            self.fail(format!("job timeout in {:?}", self.cur.as_ref().map(|c| format!("{c:?}").chars().take(160).collect::<String>())));
             return;
         }
         let addr = self.addr;
@@ -1158,12 +1596,45 @@ impl Host {
                     self.cur_since = now;
                 }
             }
+            Cur::IsoOut { left, n, itps } => {
+                // after the ITP that opens the bus interval the host sends the service interval's data packets (no PING, no handshake, 8.12.6.1)
+                if self.stats.itps != *itps && self.mac.tx_backlog() == 0 {
+                    *itps = self.stats.itps;
+                    let tt = if self.mac.cfg.gen2 { TT_ISO } else { 0 };
+                    for p in 0..2u8 {
+                        let data = iso_out_data(*n, p);
+                        let seq = if self.fault_iso_out == 1 && p == 1 { 2 } else { p };
+                        let eob = if self.fault_iso_out == 2 { false } else { p == 1 };
+                        let d = Dph { addr, seq, ep: EP_ISO_OUT, dir_in: false, eob, len: data.len() as u16, tt, ..Default::default() };
+                        self.mac.send(Pkt::Dp(d), Some(data));
+                    }
+                    *n += 1;
+                    *left -= 1;
+                    self.stats.iso_out_intervals += 1;
+                    self.cur_since = now;
+                    if *left == 0 {
+                        self.cur = None;
+                    }
+                }
+            }
             Cur::Streams { n, ph, done, rejected, seq, .. } => {
                 // HIMD of the rejected stream: nothing else is Ready any more (every other stream is done) and the pipe is Idle
                 if let Some(r) = *rejected {
                     if *ph == StPh::Erdy && done.len() as u16 + 1 == *n && !done.contains(&r) && self.mac.tx_backlog() == 0 {
                         *ph = StPh::Data(r);
                         self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: *seq, nump: 1, pp: true, sid: r, ..Default::default() }), None);
+                    }
+                }
+            }
+            Cur::StreamsOut(j) => {
+                // HIMD of the rejected stream: nothing else is Ready any more (every other stream is done) and the pipe is Idle
+                if let Some(r) = j.rejected {
+                    if j.ph == SoPh::Erdy && j.done.len() as u16 + 1 == j.n && !j.done.contains(&r) && self.mac.tx_backlog() == 0 {
+                        j.cs = r;
+                        j.p = j.progress[r as usize - 1];
+                        j.ph = SoPh::Move;
+                        let (pk, data) = so_dp(addr, self.sout_seq, r, j.p);
+                        self.mac.send(pk, Some(data));
                     }
                 }
             }
@@ -1189,6 +1660,7 @@ impl Host {
                     self.bulk_out_seq = 0;
                     self.bulk_in_seq = 0;
                     self.stream_seq = 0;
+                    self.sout_seq = 0;
                     self.cur = None;
                 }
             }
@@ -1199,6 +1671,7 @@ impl Host {
                     self.bulk_out_seq = 0;
                     self.bulk_in_seq = 0;
                     self.stream_seq = 0;
+                    self.sout_seq = 0;
                     self.cur = None;
                 }
             }

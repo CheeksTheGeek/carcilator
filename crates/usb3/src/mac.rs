@@ -42,9 +42,6 @@ pub struct TxAny {
 }
 
 impl TxAny {
-    fn new(gen2: bool) -> TxAny {
-        TxAny::with_lanes(gen2, false)
-    }
     pub fn with_lanes(gen2: bool, x2: bool) -> TxAny {
         TxAny { g1: SymTx::default(), g2: SymTx2::default(), gen2, x2, lt: LaneTx::new() }
     }
@@ -250,6 +247,9 @@ pub struct Timing {
     /// switches to (`Timing::gen2()` with the run's scaled values).
     pub ssp: bool,
     pub cap_gen2: bool,
+    /// The port's highest PHY capability is dual-lane (Table 7-13 b6): with `cap_gen2` false that is Gen 1x2. Gen 2x2 (both set) is operated by the Gen 2 block striping of
+    /// `lanes2`; until that exists a port with both set panics in `Mac::new`.
+    pub cap_x2: bool,
     pub alt: Option<Box<Timing>>,
     /// Dual-lane (x2) operation from the start (Gen 1x2: the lane layer of `lanes.rs`, one lane tick = one `Item::Sym2`, LFPS on lane 0 only). Without `ssp` this is a fixed
     /// configuration of the model-to-model benches; with `ssp` the width is negotiated (`cap_x2`).
@@ -300,6 +300,7 @@ impl Timing {
             tick_ps: G2_TICK_PS,
             ssp: false,
             cap_gen2: true,
+            cap_x2: false,
             alt: None,
             x2: false,
         }
@@ -310,6 +311,11 @@ impl Timing {
     /// A SuperSpeedPlus capable port (highest PHY capability Gen 2x1 when `cap_gen2`, else Gen 1x1) with the specification values at both rates.
     pub fn ssp(cap_gen2: bool) -> Timing {
         Timing { ssp: true, cap_gen2, alt: Some(Box::new(Timing::gen2())), ..Timing::default() }
+    }
+
+    /// A SuperSpeedPlus port with the given highest PHY capability (Table 7-13: Gen 1x1 / Gen 1x2 / Gen 2x1; Gen 2x2 needs `lanes2`).
+    pub fn ssp_cap(gen2: bool, x2: bool) -> Timing {
+        Timing { cap_x2: x2, ..Timing::ssp(gen2) }
     }
 }
 
@@ -351,6 +357,7 @@ impl Default for Timing {
             tick_ps: TICK_PS,
             ssp: false,
             cap_gen2: false,
+            cap_x2: false,
             alt: None,
             x2: false,
         }
@@ -517,6 +524,9 @@ pub struct Mac {
     lbpm_open: bool,
     lbpm_t0: u64,
     cap_gen2: bool,
+    /// Highest / current announced PHY capability is dual-lane, and the operating width (Gen 1x2 in force).
+    cap_x2: bool,
+    x2_on: bool,
     /// Fault bookkeeping of Gen 1x2: was the last item LFPS, LFPS bursts so far, lane 1 delay line.
     lfps_out: bool,
     lfps_bursts: u32,
@@ -645,6 +655,8 @@ impl Mac {
             lbpm_open: false,
             lbpm_t0: 0,
             cap_gen2: false,
+            cap_x2: false,
+            x2_on: x2,
             pm_rx_match: 0,
             lfps_out: false,
             lfps_bursts: 0,
@@ -711,24 +723,28 @@ impl Mac {
         m.neg = neg;
         m.alt = alt;
         m.cap_gen2 = cap_gen2 && m.alt.is_some();
+        assert!(!(m.cap_gen2 && m.cfg.cap_x2), "Gen 2x2 is not modelled yet");
         m.set(L::RxDetectQuiet);
         m
     }
 
     /// Operate at the other rate (SuperSpeedPlus ports only): the timing set, the serializer and the parser are exchanged, the tick counters are rescaled to the new tick.
-    fn switch_rate(&mut self, gen2: bool) {
-        if self.cfg.gen2 == gen2 {
+    fn switch_rate(&mut self, gen2: bool, x2: bool) {
+        if self.cfg.gen2 == gen2 && self.x2_on == x2 {
             return;
         }
-        let Some(mut other) = self.alt.take() else { return };
-        let old = self.cfg.tick_ps;
-        std::mem::swap(&mut self.cfg, &mut *other);
-        self.alt = Some(other);
-        let new = self.cfg.tick_ps;
-        self.now = self.now * old / new;
-        self.t_st = self.t_st * old / new;
-        self.tx = TxAny::new(gen2);
-        self.rx = RxAny::new(gen2);
+        if self.cfg.gen2 != gen2 {
+            let Some(mut other) = self.alt.take() else { return };
+            let old = self.cfg.tick_ps;
+            std::mem::swap(&mut self.cfg, &mut *other);
+            self.alt = Some(other);
+            let new = self.cfg.tick_ps;
+            self.now = self.now * old / new;
+            self.t_st = self.t_st * old / new;
+        }
+        self.x2_on = x2;
+        self.tx = TxAny::with_lanes(gen2, x2);
+        self.rx = RxAny::with_lanes(gen2, x2);
         self.smask = if gen2 { 15 } else { 7 };
         self.lfps_rx_len = 0;
         self.lfps_rx_prev = false;
@@ -738,7 +754,7 @@ impl Mac {
 
     fn set(&mut self, s: L) {
         if self.neg && matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
-            self.switch_rate(false);
+            self.switch_rate(false, false);
         }
         if self.verbose {
             self.log.push(format!("t={} {:?} {:?} -> {:?}", self.now, self.role, self.st, s));
@@ -757,6 +773,11 @@ impl Mac {
         self.tx.clear();
         self.script.clear();
         self.lf = Lf::None;
+    }
+
+    /// The port operates on two lanes (Gen 1x2).
+    pub fn x2_on(&self) -> bool {
+        self.x2_on
     }
 
     pub fn in_u0(&self) -> bool {
@@ -1092,13 +1113,16 @@ impl Mac {
 
     fn on_lbpm(&mut self, b: u8) {
         match (self.st, decode_lbpm(b)) {
-            (L::PollPortMatch, Lbpm::Cap { gen2, x2: false }) => {
-                if gen2 == self.cap_gen2 {
+            (L::PollPortMatch, Lbpm::Cap { gen2, x2 }) => {
+                let own = (self.cap_gen2, self.cap_x2);
+                if (gen2, x2) == own {
                     self.pm_rx_match += 1;
                 } else {
-                    // the port with the higher capability adjusts to the partner's (7.5.4.5.2)
-                    if self.cap_gen2 && !gen2 {
-                        self.cap_gen2 = false;
+                    // the port with the higher capability adjusts to the partner's (7.5.4.5.2): the common capability of Table 7-14 (per component the lower speed and the lower
+                    // lane count); the partner, now lower than the announcement it receives, matches it in turn
+                    let common = startup_match(own, (gen2, x2));
+                    if common != own {
+                        (self.cap_gen2, self.cap_x2) = common;
                         self.pm_tx_after = 0;
                     }
                     self.pm_rx_match = 0;
@@ -1614,6 +1638,7 @@ impl Mac {
         self.scd_bit = 0;
         self.end_scd_due = false;
         self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
+        self.cap_x2 = self.cfg.cap_x2;
         self.hold_since = None;
         self.own_quiet = None;
     }
@@ -1726,6 +1751,7 @@ impl Mac {
         if self.scd_rx.scd2 > 0 && self.scd2_tx_after_rx >= 2 && self.script.is_empty() {
             self.end_scd_due = true;
             self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
+            self.cap_x2 = self.cfg.cap_x2;
             self.pm_rx_match = 0;
             self.pm_tx_after = 0;
             self.lbpm_t0 = self.now;
@@ -1799,7 +1825,7 @@ impl Mac {
             return Item::Idle;
         }
         if self.script.is_empty() {
-            self.push_lbpm(cap_byte(self.cap_gen2));
+            self.push_lbpm(cap_byte2(self.cap_gen2, self.cap_x2));
         }
         self.script_tick()
     }
@@ -1823,8 +1849,8 @@ impl Mac {
                 let _ = h;
                 if self.now - own >= q && self.lfps_idle_len >= q {
                     self.tseq_sent = 0;
-                    let g2 = self.cap_gen2;
-                    self.switch_rate(g2);
+                    let (g2, x2) = (self.cap_gen2, self.cap_x2);
+                    self.switch_rate(g2, x2);
                     self.set(L::PollRxEq);
                     return Item::Idle;
                 }

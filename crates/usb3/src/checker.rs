@@ -330,6 +330,8 @@ pub struct Checker {
     neg: [NegDir; 2],
     /// The matched capability (`true` = Gen 2x1) once the PHY Ready handshake started, and whether the checker has applied it.
     negotiated: Option<bool>,
+    /// The negotiated width is two lanes (Table 7-14).
+    negotiated_x2: bool,
     applied: bool,
     pub cfg: CheckCfg,
     pub v: Vec<Violation<Rule>>,
@@ -405,7 +407,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -832,6 +834,7 @@ impl Checker {
                         }
                         if self.negotiated.is_none() {
                             self.negotiated = Some(want.0);
+                            self.negotiated_x2 = want.1;
                         }
                     }
                 }
@@ -845,6 +848,9 @@ impl Checker {
             self.applied = true;
             if let Some(g) = self.negotiated {
                 self.set_gen2(g, t_ps);
+                if self.negotiated_x2 {
+                    self.set_x2(true, t_ps);
+                }
             }
         }
     }
@@ -907,10 +913,12 @@ impl Checker {
         let old = self.tick_ps();
         let keep = (self.warm, self.warm_echo, self.warm_echo_end, [self.d[0].lfps_start, self.d[1].lfps_start]);
         self.negotiated = None;
+        self.negotiated_x2 = false;
         self.applied = false;
         self.neg = [NegDir::default(), NegDir::default()];
-        if self.cfg.gen2 {
+        if self.cfg.gen2 || self.cfg.x2 {
             self.set_gen2(false, t * old);
+            self.set_x2(false, t * old);
             let new = self.tick_ps();
             let cv = |v: u64| v * old / new;
             self.warm = keep.0.map(|(a, b)| (cv(a), b.map(cv)));
@@ -2310,6 +2318,11 @@ impl Checker {
         self.finish(t);
     }
 
+    /// The line width the checker currently believes in (`true` = two lanes).
+    pub fn is_x2(&self) -> bool {
+        self.cfg.x2
+    }
+
     /// The line rate the checker currently believes in (`true` = Gen 2x1).
     pub fn is_gen2(&self) -> bool {
         self.cfg.gen2
@@ -2325,6 +2338,11 @@ impl Checker {
         next.alt = Some(Box::new(std::mem::take(&mut self.cfg)));
         self.cfg = *next;
         self.cfg.gen2 = gen2;
+        self.restart(gen2, t_ps);
+    }
+
+    /// Both directions' state restarts at `t_ps` after a change of line rate or width (violations and counters are kept).
+    fn restart(&mut self, gen2: bool, t_ps: u64) {
         self.d = [Dir::new(gen2, self.cfg.x2), Dir::new(gen2, self.cfg.x2)];
         self.ux = None;
         self.silent_after = None;
@@ -2341,6 +2359,19 @@ impl Checker {
         self.in_fc = [false; 16];
         self.now = t_ps / self.tick_ps();
         self.next_adv = self.now;
+    }
+
+    /// Change the believed line width at `t_ps` (Gen 1 only: Gen 2x2 comes with its own striping): the checker's tick is half a lane tick on two lanes, the SKP limit counts lane ticks.
+    pub fn set_x2(&mut self, x2: bool, t_ps: u64) {
+        if self.cfg.x2 == x2 {
+            return;
+        }
+        self.cfg.x2 = x2;
+        if !self.cfg.gen2 {
+            self.cfg.skp_limit = if x2 { 1258 } else { 1808 };
+        }
+        let g = self.cfg.gen2;
+        self.restart(g, t_ps);
     }
 
     /// Feed both recorded taps (`(ps, item)` at each sender's own instants) through the encoder in time order; electrical idle is inserted where a tap has a gap

@@ -350,6 +350,14 @@ Read from 7.5.4.3.2 (the 360 ms timer: an upstream port whose very first Polling
   Scaled runs (`-G POLL_TO=100000 -G QUIET=40000`: Rx.Detect.Quiet must exceed the checker's 64 us attempt gap): `comp` (plain Polling.LFPS) and `g2comp` (`NEG=1`: the SuperSpeedPlus RTL times out in Polling.LFPS with its SCD1 trains and enters Compliance Mode at Gen 1).
   Fault runs: `+FAULT=40` the RTL has no Polling.LFPS timer `U3-T5` (both configs), `42` Compliance Mode after a quarter of the timer `U3-Q3`, `43` a SKP symbol in CP1 `U3-Q1`, `44` CP2 is skipped on a Ping `U3-Q2`, `45` the pattern advances by itself `U3-Q2`.
 
+### 7.11 Configuration descriptor consistency (`U3-D1`..`U3-D4`)
+**Bug fixed**: the Rust device's configuration descriptor header said wTotalLength 44 (the first two endpoints) while the set had grown to 83 bytes, and bNumEndpoints said 2 for five endpoint descriptors (the RTL ROM had 83 but also bNumEndpoints 2). `proto::config_descriptor()` now computes both
+from the descriptors it builds, and the RTL derives wTotalLength (`CFG_TOTAL`) and bNumEndpoints from one endpoint count (`CFG_NEP`) and an endpoint table. Rules, evaluated by the checker at the end of every GET_DESCRIPTOR(Configuration) data stage (it follows the SETUP, the device's control data packets in sequence and the STATUS TP):
+`D1` wTotalLength = the bytes returned = min(wLength, wTotalLength) (9.4.3, 9.6.3, Table 9-23; the task text says "Table 9-21", the table of this edition is 9-23) and the bLength fields add up to exactly that (a read shorter than the set, such as the host's first 9 byte look, is judged only on its length);
+`D2` bNumInterfaces = the distinct interfaces described (9.6.3, 9.6.5), `D3` each interface's bNumEndpoints = the endpoint descriptors that follow it (9.6.5, Table 9-25), `D4` every endpoint descriptor is immediately followed by a SuperSpeed Endpoint Companion descriptor (type 30h, bLength 6) and a companion follows nothing else (9.6.7, Table 9-28).
+Structural rules `D2`..`D4` are judged only on a complete read (wLength >= wTotalLength and the length rule satisfied). Not checked (gap): wMaxPacketSize / bMaxBurst / bmAttributes legality of each endpoint (9.6.6, 9.6.7: for example an SuperSpeed isochronous endpoint with bMaxBurst > 0 must declare wMaxPacketSize 1024, which the isochronous endpoints of this device
+(64 byte packets, defined here) do not), string descriptors, BOS. Negatives in `tests/negatives.rs`; Carcilator: `quick` `+FAULT=51..54` (`D1`..`D4`) and `g2` `+FAULT=51` (`D1`).
+
 ## 8. "Defined here" choices
 1. One symbol per tick (PCLK 500 MHz class, 8-bit PIPE, `Rate` 0): not a data-width generic like `pcie-pipe`; the symbol time is 2000 ps.
 2. The line carries the LFPS **burst envelope** (on/off per tick); `tPeriod`, amplitude, duty cycle and common mode are not modelled. A receiver detect is an instantaneous

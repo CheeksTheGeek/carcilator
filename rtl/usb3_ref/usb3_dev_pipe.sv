@@ -42,6 +42,10 @@
 //  17 the last isochronous data packet of a service interval has LPF 0                  U3-I4
 //  18 a stream data packet carries Stream ID 0                                          U3-S1   (stream program)
 //  50 the device answers an isochronous OUT data packet with an ACK TP                  U3-I7   (isochronous program)
+//  51 wTotalLength of the configuration descriptor says 44 although 83 bytes follow        U3-D1
+//  52 bNumInterfaces says 2 although one interface follows                                U3-D2
+//  53 bNumEndpoints says 4 although five endpoint descriptors follow                      U3-D3
+//  54 the companion descriptor of endpoint 1 IN has the wrong type                         U3-D4
 //  19 a stream data packet is sent in Idle instead of the ERDY proposing a stream        U3-S2   (stream program)
 //  20 one LCRD letter is skipped                                                          U3-L3
 //  22 the Gen 1 form of the Port Capability LMP (speed bit, four buffers) at Gen 2        U3-X1   (NEG, Gen 2)
@@ -315,7 +319,10 @@ module usb3_dev_pipe #(
       crc5_field = f;
     end
   endfunction
+  localparam integer CFG_NEP = 5;
+  localparam [15:0] CFG_TOTAL = 9 + 9 + 13 * CFG_NEP;
   function automatic [7:0] desc_byte(input integer which, input integer i);
+    integer epn, epj;
     begin
       desc_byte = 8'h00;
       if (which == 3) begin
@@ -329,23 +336,36 @@ module usb3_dev_pipe #(
           default: desc_byte = 0;
         endcase
       end else begin
-        case (i)
-          0: desc_byte = 9; 1: desc_byte = 2; 2: desc_byte = 83; 4: desc_byte = 1; 5: desc_byte = 1; 7: desc_byte = 8'hc0; 8: desc_byte = 8'h32;
-          9: desc_byte = 9; 10: desc_byte = 4; 13: desc_byte = 2; 14: desc_byte = 8'hff;
-          18: desc_byte = 7; 19: desc_byte = 5; 20: desc_byte = 8'h01; 21: desc_byte = 2; 23: desc_byte = 8'h04;
-          25: desc_byte = 6; 26: desc_byte = 8'h30;
-          31: desc_byte = 7; 32: desc_byte = 5; 33: desc_byte = 8'h81; 34: desc_byte = 2; 36: desc_byte = 8'h04;
-          38: desc_byte = 6; 39: desc_byte = 8'h30;
-          // endpoint 2 IN: bulk with streams (companion bmAttributes MaxStreams = 2); endpoint 3 IN: isochronous, 64 bytes, bMaxBurst 1, 104 bytes per interval
-          44: desc_byte = 7; 45: desc_byte = 5; 46: desc_byte = 8'h82; 47: desc_byte = 2; 49: desc_byte = 8'h04;
-          51: desc_byte = 6; 52: desc_byte = 8'h30; 54: desc_byte = 2;
-          57: desc_byte = 7; 58: desc_byte = 5; 59: desc_byte = 8'h83; 60: desc_byte = 1; 61: desc_byte = 64; 63: desc_byte = 1;
-          64: desc_byte = 6; 65: desc_byte = 8'h30; 66: desc_byte = 1; 68: desc_byte = 104;
-          // endpoint 4 OUT: isochronous, 64 bytes, bMaxBurst 1, 104 bytes per interval
-          70: desc_byte = 7; 71: desc_byte = 5; 72: desc_byte = 8'h04; 73: desc_byte = 1; 74: desc_byte = 64; 76: desc_byte = 1;
-          77: desc_byte = 6; 78: desc_byte = 8'h30; 79: desc_byte = 1; 81: desc_byte = 104;
-          default: desc_byte = 0;
-        endcase
+        // configuration descriptor set: configuration (9) + interface (9) + CFG_NEP x (endpoint 7 + companion 6); wTotalLength and bNumEndpoints are computed from CFG_NEP (9.6.3, 9.6.5)
+        if (i < 9) begin
+          case (i)
+            0: desc_byte = 9; 1: desc_byte = 2; 2: desc_byte = (fault == 6'd51) ? 8'd44 : CFG_TOTAL[7:0]; 3: desc_byte = CFG_TOTAL[15:8];
+            4: desc_byte = (fault == 6'd52) ? 8'd2 : 8'd1; 5: desc_byte = 1; 7: desc_byte = 8'hc0; 8: desc_byte = 8'h32;
+            default: desc_byte = 0;
+          endcase
+        end else if (i < 18) begin
+          case (i)
+            9: desc_byte = 9; 10: desc_byte = 4; 13: desc_byte = (fault == 6'd53) ? (CFG_NEP - 1) : CFG_NEP; 14: desc_byte = 8'hff;
+            default: desc_byte = 0;
+          endcase
+        end else begin
+          // endpoint n at offset 18 + 13 n: 1 OUT bulk, 1 IN bulk, 2 IN bulk with streams (MaxStreams 2), 3 IN isochronous (64 bytes, bMaxBurst 1, 104 bytes per interval), 4 OUT isochronous (same)
+          epn = (i - 18) / 13; epj = (i - 18) % 13;
+          case (epj)
+            0: desc_byte = 7; 1: desc_byte = 5;
+            2: desc_byte = (epn == 0) ? 8'h01 : (epn == 1) ? 8'h81 : (epn == 2) ? 8'h82 : (epn == 3) ? 8'h83 : 8'h04;
+            3: desc_byte = (epn >= 3) ? 8'd1 : 8'd2;
+            4: desc_byte = (epn >= 3) ? 8'd64 : 8'h00;
+            5: desc_byte = (epn >= 3) ? 8'h00 : 8'h04;
+            6: desc_byte = (epn >= 3) ? 8'd1 : 8'd0;
+            7: desc_byte = 6;
+            8: desc_byte = (fault == 6'd54 && epn == 1) ? 8'h31 : 8'h30;
+            9: desc_byte = (epn >= 3) ? 8'd1 : 8'd0;
+            10: desc_byte = (epn == 2) ? 8'd2 : 8'd0;
+            11: desc_byte = (epn >= 3) ? 8'd104 : 8'd0;
+            default: desc_byte = 0;
+          endcase
+        end
       end
     end
   endfunction
@@ -983,7 +1003,7 @@ module usb3_dev_pipe #(
             ctl_len = 0; ctl_which = 0;
             if (rx_dpp[0] == 8'h80 && req == 8'd6) begin
               if (wval[15:8] == 8'd1) begin ctl_which = 1; ctl_len = 18; end
-              else if (wval[15:8] == 8'd2) begin ctl_which = 2; ctl_len = 83; end
+              else if (wval[15:8] == 8'd2) begin ctl_which = 2; ctl_len = CFG_TOTAL; end
               else ok = 0;
               if (ctl_len > wlen) ctl_len = wlen;
             end else if (rx_dpp[0] == 8'hc0 && req == 8'h52) begin

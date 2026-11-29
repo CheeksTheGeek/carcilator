@@ -17,8 +17,9 @@ pub fn device_descriptor() -> Vec<u8> {
 
 /// Configuration descriptor set: configuration, interface, bulk OUT 1 + SuperSpeed companion, bulk IN 1 + companion.
 pub fn config_descriptor() -> Vec<u8> {
-    let mut v = vec![9, 2, 44, 0, 1, 1, 0, 0xc0, 0x32];
-    v.extend_from_slice(&[9, 4, 0, 0, 2, 0xff, 0, 0, 0]);
+    // wTotalLength (offsets 2..4) and bNumEndpoints (offset 13) are computed from the descriptors below (9.6.3, 9.6.5); patched at the end
+    let mut v = vec![9, 2, 0, 0, 1, 1, 0, 0xc0, 0x32];
+    v.extend_from_slice(&[9, 4, 0, 0, 0, 0xff, 0, 0, 0]);
     v.extend_from_slice(&[7, 5, 0x01, 2, 0x00, 0x04, 0]);
     v.extend_from_slice(&[6, 0x30, 0, 0, 0, 0]);
     v.extend_from_slice(&[7, 5, 0x81, 2, 0x00, 0x04, 0]);
@@ -31,10 +32,19 @@ pub fn config_descriptor() -> Vec<u8> {
     // endpoint 4 OUT: isochronous, 64 byte packets, bMaxBurst 1, 104 bytes per interval
     v.extend_from_slice(&[7, 5, 0x04, 1, 64, 0, 1]);
     v.extend_from_slice(&[6, 0x30, 1, 0, 104, 0]);
+    // walk the set by bLength: the interface's bNumEndpoints counts the endpoint descriptors, wTotalLength is the sum of all lengths
+    let (mut pos, mut eps) = (0usize, 0u8);
+    while pos < v.len() {
+        eps += u8::from(v[pos + 1] == 5);
+        pos += v[pos] as usize;
+    }
+    v[13] = eps;
+    let total = v.len() as u16;
+    v[2..4].copy_from_slice(&total.to_le_bytes());
     v
 }
 
-/// Length of the configuration descriptor set (wTotalLength).
+/// Length of the configuration descriptor set (wTotalLength; a unit test checks it against `config_descriptor()`).
 pub const CONFIG_LEN: u16 = 83;
 /// Streams and isochronous endpoints of the device function.
 pub const EP_STREAM: u8 = 2;

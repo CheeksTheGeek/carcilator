@@ -85,6 +85,38 @@ fn framing(s: u8) -> Vec<(Sym, bool)> {
     vec![k(s), k(s), k(s), k(EPF)]
 }
 
+/// A GET_DESCRIPTOR(Configuration) control read of `wlen` bytes whose data stage returns `data` (SETUP, ACK, ACK TP, data packet, host ACK, STATUS, device ACK), one clean transfer.
+fn cfg_read(w: &mut W, wlen: u16, data: &[u8]) {
+    let mut st = [0x80u8, 6, 0, 2, 0, 0, 0, 0];
+    st[6..8].copy_from_slice(&wlen.to_le_bytes());
+    let s = w.dp(0, Dph { setup: true, ..dph(0, 0, 8) }, &st);
+    w.ack(0, s);
+    let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }));
+    w.ack(1, s);
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 0, nump: 1, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.dp(1, dph(0, 0, data.len() as u16), data);
+    w.ack(1, s);
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.hp(0, tp(SUB_STATUS, 0, false));
+    w.ack(0, s);
+    let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, ..Default::default() }));
+    w.ack(1, s);
+    w.flush();
+}
+
+/// A well-formed configuration descriptor set: one interface, `eps` bulk endpoints each with a companion.
+fn cfg_set(eps: u8) -> Vec<u8> {
+    let mut v = vec![9, 2, 0, 0, 1, 1, 0, 0xc0, 0x32, 9, 4, 0, 0, eps, 0xff, 0, 0, 0];
+    for i in 0..eps {
+        v.extend_from_slice(&[7, 5, 0x81 + i, 2, 0, 4, 0, 6, 0x30, 0, 0, 0, 0]);
+    }
+    let n = v.len() as u16;
+    v[2..4].copy_from_slice(&n.to_le_bytes());
+    v
+}
+
 /// Run the negative for `rule`; returns the rule IDs the checker reported.
 fn neg(rule: Rule) -> (Vec<&'static str>, W) {
     let mut w = W::new();
@@ -540,6 +572,38 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.ack(1, s);
             w.end()
         }
+        Rule::DescTotalLength => {
+            // wTotalLength says 44 although the device returns the whole 61 byte set for a read of 255 bytes
+            w.to_u0();
+            let mut d = cfg_set(3);
+            d[2] = 44;
+            cfg_read(&mut w, 255, &d);
+            w.end()
+        }
+        Rule::DescNumInterfaces => {
+            w.to_u0();
+            let mut d = cfg_set(2);
+            d[4] = 2;
+            cfg_read(&mut w, 255, &d);
+            w.end()
+        }
+        Rule::DescNumEndpoints => {
+            w.to_u0();
+            let mut d = cfg_set(3);
+            d[13] = 2;
+            cfg_read(&mut w, 255, &d);
+            w.end()
+        }
+        Rule::DescCompanion => {
+            // the second endpoint descriptor is followed by the next endpoint descriptor instead of a companion (the set stays self-consistent otherwise)
+            w.to_u0();
+            let mut d = cfg_set(3);
+            d.drain(18 + 13 + 7..18 + 26);
+            let n = d.len() as u16;
+            d[2..4].copy_from_slice(&n.to_le_bytes());
+            cfg_read(&mut w, 255, &d);
+            w.end()
+        }
         Rule::SetupPacket => {
             w.to_u0();
             let s = w.dp(0, Dph { setup: true, ..dph(0, 0, 4) }, &[1, 2, 3, 4]);
@@ -634,6 +698,27 @@ fn every_rule_has_a_negative_that_reports_exactly_its_own_id() {
     }
     eprintln!("{n} negative tests, every rule reported by its own ID alone");
     assert_eq!(n, Rule::ALL.len());
+}
+
+#[test]
+fn clean_configuration_reads_report_nothing() {
+    // the host's first look at the 9 byte header, then the whole set (wLength larger than the set, and equal to it)
+    let full = cfg_set(3).len();
+    for (wlen, n) in [(9u16, 9usize), (255, full), (full as u16, full)] {
+        let mut w = W::new();
+        w.to_u0();
+        let d = cfg_set(3);
+        cfg_read(&mut w, wlen, &d[..n]);
+        assert_eq!(w.end(), Vec::<&str>::new(), "wLength {wlen}");
+    }
+}
+
+#[test]
+fn the_rust_device_descriptor_is_self_consistent() {
+    let d = usb3::proto::config_descriptor();
+    assert_eq!(u16::from_le_bytes([d[2], d[3]]) as usize, d.len());
+    assert_eq!(d.len(), usb3::proto::CONFIG_LEN as usize);
+    assert_eq!(d[13], 5, "bNumEndpoints: bulk OUT 1, bulk IN 1, stream IN 2, iso IN 3, iso OUT 4");
 }
 
 #[test]

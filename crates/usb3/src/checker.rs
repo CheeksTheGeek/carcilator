@@ -287,6 +287,8 @@ pub struct Checker {
     silent_after: Option<u64>,
     lpma_t: Option<u64>,
     func_wake_en: bool,
+    /// A GET_DESCRIPTOR(Configuration) control transfer in progress: wLength, the data returned so far, the next IN sequence number expected.
+    cfg_get: Option<(u16, Vec<u8>, u8)>,
     /// U1_ENABLE / U2_ENABLE set by the host (SET_FEATURE selector 48 / 49, device recipient; cleared by ClearFeature and by a reset).
     ux_en: [bool; 2],
     post_reset: bool,
@@ -348,7 +350,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1236,6 +1238,7 @@ impl Checker {
             d.y = 0;
             if fresh {
                 self.func_wake_en = false;
+                self.cfg_get = None;
                 self.ux_en = [false; 2];
                 self.sp = [Sps::Disabled; 16];
                 self.iso_open = [None; 16];
@@ -1621,6 +1624,9 @@ impl Checker {
                 if dir == 0 && t.sub == SUB_ACK && t.dir_in && t.rty && self.in_fc[e] {
                     self.flag(Rule::RetryAfterNrdy, t0, format!("ACK TP with Retry to IN endpoint {e} after its NRDY"));
                 }
+                if dir == 0 && t.sub == SUB_STATUS && t.ep == 0 {
+                    self.end_cfg_get(t0);
+                }
                 if dir == 0 {
                     if t.sub == SUB_ACK && t.nump > 0 {
                         if self.cfg.iso_eps >> e & 1 == 0 {
@@ -1651,6 +1657,23 @@ impl Checker {
             Pkt::Dp(d) => {
                 if self.post_reset && dir == 1 && !self.allowed_addr.contains(&d.addr) {
                     self.flag(Rule::StaleAddress, t0, format!("device data packet to address {} after a Hot Reset", d.addr));
+                }
+                if d.setup && dir == 0 {
+                    self.end_cfg_get(t0);
+                    if let Some(sd) = &dpp {
+                        if sd.len() == 8 && sd[0] == 0x80 && sd[1] == 6 && sd[3] == 2 {
+                            self.cfg_get = Some((u16::from_le_bytes([sd[6], sd[7]]), Vec::new(), 0));
+                        }
+                    }
+                }
+                if dir == 1 && d.ep == 0 && !d.setup {
+                    // data stage of a control read: the device sends it, in sequence (a repeated packet is not counted twice)
+                    if let (Some((_, buf, next)), Some(data)) = (self.cfg_get.as_mut(), &dpp) {
+                        if d.seq == *next {
+                            buf.extend_from_slice(data);
+                            *next = (*next + 1) & 31;
+                        }
+                    }
                 }
                 if d.setup && dir == 0 {
                     if let Some(sd) = &dpp {
@@ -1821,6 +1844,63 @@ impl Checker {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// End of a GET_DESCRIPTOR(Configuration) data stage: rules `U3-D1`..`U3-D4` on the bytes the device returned (9.4.3: the device returns min(wLength, size of the descriptor set)).
+    fn end_cfg_get(&mut self, t0: u64) {
+        let Some((wlen, data, _)) = self.cfg_get.take() else { return };
+        if data.len() < 4 {
+            return;
+        }
+        let total = u16::from_le_bytes([data[2], data[3]]);
+        let want = wlen.min(total) as usize;
+        if data.len() != want {
+            self.flag(Rule::DescTotalLength, t0, format!("wTotalLength {total} but the device returned {} bytes for wLength {wlen}", data.len()));
+            return;
+        }
+        if wlen < total {
+            return; // a partial read (the host's first look at the 9 byte header): the structure is not complete
+        }
+        // walk the descriptors by bLength: the lengths add up to wTotalLength exactly
+        let mut descs: Vec<&[u8]> = Vec::new();
+        let mut pos = 0usize;
+        while pos < data.len() {
+            let l = data[pos] as usize;
+            if l < 2 || pos + l > data.len() {
+                self.flag(Rule::DescTotalLength, t0, format!("descriptor at offset {pos} has bLength {l} (set of {} bytes)", data.len()));
+                return;
+            }
+            descs.push(&data[pos..pos + l]);
+            pos += l;
+        }
+        let ty = |d: &[u8]| d.get(1).copied().unwrap_or(0);
+        if descs.first().map(|d| ty(d)) != Some(2) || descs[0].len() < 9 {
+            return;
+        }
+        let mut ifs: Vec<u8> = Vec::new();
+        for d in descs.iter().filter(|d| ty(d) == 4 && d.len() >= 9) {
+            if !ifs.contains(&d[2]) {
+                ifs.push(d[2]);
+            }
+        }
+        if ifs.len() != descs[0][4] as usize {
+            self.flag(Rule::DescNumInterfaces, t0, format!("bNumInterfaces {} but {} interfaces are described", descs[0][4], ifs.len()));
+        }
+        for i in 1..descs.len() {
+            if ty(descs[i]) == 4 && descs[i].len() >= 9 {
+                let want = descs[i][4] as usize;
+                let n = descs[i + 1..].iter().take_while(|d| ty(d) != 4).filter(|d| ty(d) == 5).count();
+                if n != want {
+                    self.flag(Rule::DescNumEndpoints, t0, format!("interface {} alternate {}: bNumEndpoints {want} but {n} endpoint descriptors follow", descs[i][2], descs[i][3]));
+                }
+            }
+            if ty(descs[i]) == 5 && !descs.get(i + 1).is_some_and(|n| ty(n) == 0x30 && n.len() == 6) {
+                self.flag(Rule::DescCompanion, t0, format!("endpoint descriptor {i} (address {:02x}) is not followed by an Endpoint Companion descriptor", descs[i].get(2).copied().unwrap_or(0)));
+            }
+            if ty(descs[i]) == 0x30 && ty(descs[i - 1]) != 5 {
+                self.flag(Rule::DescCompanion, t0, format!("Endpoint Companion descriptor {i} does not follow an endpoint descriptor"));
+            }
         }
     }
 

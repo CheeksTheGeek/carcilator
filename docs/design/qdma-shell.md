@@ -38,26 +38,41 @@ owns one `pcie4_carc::core::Core` (the endpoint pass-through TL core of `pcie-tl
   32 client tags, completions reassembled; writes are split at MPS and 4 KB; in a multi-function core every request carries its function's
   routing ID (RQ descriptor Requester ID Enable, bus from the core, ARI function number).
 * User ports: AXI4 master (`m_axi_*`, INCR bursts <= 256 beats not crossing 4 KB, first / last beat strobes), H2C stream out, C2H stream
-  in (one packet at a time; `tready` low while its command runs), completion in, `tm_dsc_sts`, `qsts_out`, `axis_c2h_status`, credits,
+  in (up to 4 packets in flight, reported in arrival order), completion in, `tm_dsc_sts`, `qsts_out`, `axis_c2h_status`, credits,
   the descriptor-bypass in / out groups, `usr_irq_in_*` / `usr_irq_out_*`, and with SR-IOV `usr_flr_*`. X / Z on a control input stops the
   simulation naming the port (X8 of the xdma shell).
 * Interrupts: MSI-X only (the QDMA has none else): the engines' message (function, address and data from the function's table in
   `Qdma::msix`) goes to the core's `cfg_interrupt_msix_*` path after the RQ FIFO has drained, so it cannot overtake the data it announces;
   INTx is a level of the PF's pin.
 
-**Q4. Engines as a lock-step task (`task.rs`).** `engine.rs` is straight-line code against the synchronous `Host` / `User` traits (the 27
-unit tests are its oracle), but on the wires a host read takes many cycles. Instead of rewriting the engines as state machines (a second
-engine to keep equal to the first), they run unchanged on their own thread and the shell hands control over one command at a time over
-channels: the shell sends a `Cmd` (MMIO of a function, CMPT beat, C2H packet, credit, bypass-in, timer tick, function state, FLR), the
-engines run until they need something only the wires give (a host read: the shell issues MRd TLPs and answers with the reassembled data;
-an AXI read / write: the shell issues bursts and answers with the response) or finish (`Done` carries the register reads, `tm_dsc_sts` /
-`qsts_out` / status events, bypass-out descriptors and log). Exactly one thread runs at any time, so the simulation is deterministic and the
-engines see the same call sequence as in the unit tests. Posted effects (host writes, MSI-X, H2C packets) do not wait for the wires: they
-are queued for the requester / the stream and the engines continue, which keeps every ordering of `engine.rs` (payload, then completion
-entry, then aggregation-ring entry; MSI-X after the RQ FIFO drained). Consequence: one command runs at a time, so a doorbell write waits
-behind a running transfer and MM / ST traffic of different queues is serialised (a performance, not a behaviour, limit of the model; the
-user-side AXI has up to 4 bursts open). Late completions of a request whose queue was invalidated are not a problem because the engines
-never run past a read they wait for.
+**Q4. Engines as concurrent jobs (`sched.rs`, `jobs.rs`).** `engine.rs` keeps the synchronous parts (contexts, status / interrupt / completion
+logic, bypass-in queues); the flows that wait for the wires are `async` code in `jobs.rs`, run by a single-threaded executor inside the
+`Qdma` (no thread, no channel). A job reaches the device only through short `Shared::with` closures (they cannot contain an `.await`, so no
+reference into the device lives across a suspension) and parks on a *ticket* for what only the wires give: a host read, an AXI read / write,
+room on the H2C stream. Everything a job does to the outside is one ordered outbox (`Out`): posted effects (host write, MSI-X, INTx) and
+requests (`Out::Req(ticket, Io)`); the environment answers a request with `Qdma::complete(ticket, Resp)`. The shell
+(`QdmaDev::pump_engine`) serves the outbox in order: effects become RQ writes / MSI-X messages, a host read becomes MRd TLPs (up to 32 tags,
+reassembled by the requester), an AXI request takes one of 16 AXI ids per direction (write responses / read data come back per id, so
+several transfers are on the user's AXI at once), an H2C packet waits until the stream consumed the previous one. The unit tests'
+synchronous `Host` / `User` answer every request at once (`Qdma::run`, `c2h_packet`), so the 28 transaction-level tests are still the oracle
+of the same code.
+* **Jobs.** One per (direction, queue): bypass-in descriptors, descriptor fetch with read-ahead, execution. One per C2H stream packet. Queues
+  of both directions, MM and stream, run in parallel; register accesses (including doorbells and context programming), credits, bypass-in,
+  CMPT beats and timer ticks are applied at once, never queued behind a transfer.
+* **Pipeline.** The fetch of descriptor batch k+1 (`GLBL_DSC_CFG.Max_dsc_fetch` descriptors per request, credits permitting) is issued before
+  the data of batch k moves; inside a batch the host read of descriptor i+1 (H2C) or the AXI read (C2H MM) is issued before descriptor i is
+  finished (its AXI write, stream hand-off and status update), so descriptor fetch, data and status writeback overlap on the wires. The
+  consumer index `hw::CIDX` still advances per executed descriptor (the status writeback and the error paths report the same indices as before).
+* **H2C stream.** Packets are atomic on the stream; a job waits for the user logic (`m_axis_h2c_tready`) before it continues, so a stalled
+  stream backpressures its queues and nobody else.
+* **C2H stream.** Up to 4 packets are accepted before the first is reported (`s_axis_c2h_tready` falls above that). A packet claims its
+  buffers (ring descriptors or the user's bypass list, `hw::CIDX` advanced) in arrival order, reads the ring descriptors and writes its payload
+  concurrently with other packets, and is *reported* (`axis_c2h_status`, `axis_c2h_dmawr_cmp`, `tm_dsc_sts`, the packet count that releases
+  completions waiting for it) strictly in arrival order, so a completion that waits for its payload packet is written after the payload.
+* **Errors / FLR.** A failing transfer invalidates only its queue. A function-level reset first answers the host reads in flight with an
+  error (the jobs unwind through their own error paths), then resets the function once no job is in flight.
+* Order of effects per queue is that of `engine.rs` (payload before completion entry before aggregation-ring entry; MSI-X after the RQ FIFO
+  drained). Late completions of a request whose queue was invalidated are collected by the requester and dropped.
 
 **Q3. Multi-function core (`crates/pcie4-carc`: `cfg.rs` `MultiCfg`, `cfgspace.rs` `image_pf`, `multifn.rs`, `host.rs`).** A core with
 `CoreCfg::multi = Some(..)` (parameters `FUNCS`, `VF_COUNT_<p>`, `VF_BAR<n>_*`, `VF_DEVICE_ID`, `VF_MSIX_*`) models four PF slots and the SR-IOV VFs
@@ -112,11 +127,14 @@ reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at b
   32768 B x 3, `PCIE4: PASS`, `CHK-TL: PASS, 0 violations`.
 
 ## Gaps
-* Only one command runs in the engines at a time (Q4): throughput of concurrent queues is serialised; the shell has no backpressure on the H2C stream
-  (packets queue unboundedly toward the user) and one C2H packet is in flight.
-* The Carcilator user design is 512 bit AXI-MM + AXI-ST (`rtl/qdma_ref`); the 128 / 256 bit ports and MM-only / ST-only variants are covered by
-  `gen_shell.py` and the Rust-level tests (128 / 256) but have no Carcilator run; the AXI4-Lite master (BAR2, `m_axil_*`) is wired but no user block
-  of `rtl/qdma_ref` serves it.
+* Concurrency (Q4) is at the granularity of descriptors / packets: a single MM descriptor's host read, AXI write and status update do not overlap
+  with each other inside that descriptor (reads of the next descriptor and of the next fetch batch are issued ahead); the C2H stream accepts
+  4 packets before the first is reported; the H2C stream carries one packet at a time (atomic packets, no interleaving of queues' beats).
+  The reference RTL user design (`rtl/qdma_ref`) is itself serial (one AXI burst per channel, a one-packet loopback), so Carcilator runs show
+  the shell's concurrency through the engine peaks only (6 jobs / 10 requests with `qdma_multi`); several C2H packets in flight (and requests of different queues outstanding together) are
+  exercised by the Rust twin user (`tests/shell.rs`: `c2h_burst_*`, 4 packets) and the engine tests (`tests/concurrent.rs`); the twin also serves one AXI burst at a time, so out-of-order AXI responses across ids are not exercised.
+* The AXI4-Lite master (BAR2, `m_axil_*`) is wired but no user block of `rtl/qdma_ref` serves it; the descriptor-bypass user design
+  (`qdma_user_byp.sv`) exists for 512 bit only.
 * PF MSI-X table: 64 vectors (the engines' `MSIX_VECS`; the real table has up to 2K); VF 32.
 * Multi-function: configuration accesses to functions other than 0 are not TLPs (Q3); the SR-IOV `First VF Offset` / `Stride` follow the flat
   numbering [I]; ATS / PASID / VF migration / ACS are absent; MPS / MRRS of all functions follow PF0's Device Control.
@@ -152,3 +170,19 @@ reads 0xFFFF, the BARs read 0 (the PF's VF BAR registers place them: VF `k` at b
   `-cpu max` fixes it. The probe audit (`docs/ref/qdma-pg302.md` section 9) found the registers that `qdma_get_function_number`, `eqdma_get_user_bar`,
   `eqdma_get_device_attributes` and the completion parser read; "AXI Master Lite BAR 2" and `num_pfs:1 ... mailbox_en:1 flr_present:1` above are those fixes
   seen by the driver.
+
+## Results (2026-11-29, concurrent engines; CPUS=3 single core)
+* `tools/qdma/test.sh`, composed and fast core paths: engines 28 (unchanged oracle), concurrency 6 (`tests/concurrent.rs`: 15 queues of both
+  directions / MM and stream with random answer order and delays over 7 seeds with golden data and status writeback checks, in-order answers,
+  next fetch batch issued with the first, 24 C2H packets over 4 queues in flight reported in arrival order with payload before completion
+  entry, a stalled H2C stream backpressuring stream queues but not MM, an AXI error killing one queue only), shell 15 (adds `multi_512`,
+  `multi_128_jitter`, `multi_mm_only_256_jitter`, `multi_st_only_128`, `c2h_burst_512`, `c2h_burst_128_jitter`). `tools/pcie4/test.sh` and
+  `tools/xdma/test.sh` green; `crates/pcie4-carc` and `crates/pcievhost` untouched. clippy `-D warnings` clean on `qdma-carc` (lib + tests).
+* Carcilator (`tools/qdma/run_all.sh`, every run `PCIE4: PASS` and `CHK-TL: PASS, 0 violations`; build + all runs of a config 1.8 - 3.3 min,
+  max RSS 0.68 - 0.91 GB, byp 5.7 min / 0.91 GB): `mm_st512` {regs, mm, st, st_aggr, multi}, `mm_st256` and `mm_st128` the same five,
+  `mm512` {regs, mm, multi_mm}, `st512` {regs, st, st_aggr, multi_st}, `mm_st512_byp` {byp}, `mm_st512_sriov` {regs, mm, st, sriov}.
+  `rtl/qdma_ref/qdma_user.sv` is parametric (`W` = 128 / 256 / 512, `HAS_MM`, `HAS_ST`), `gen_tb.py` instantiates it from the generated shell's
+  ports. `qdma_multi`: 4 H2C MM queues x 3 descriptors + 2 stream queues started with back-to-back doorbells, then 4 C2H MM queues at once.
+* Guest, AMD's unmodified QDMA PF driver, `tools/qdma/run_guest.sh multi` (4 MM + 2 ST queues, one `dma-to-device` / `dma-from-device`
+  process per queue in parallel): `GUEST: PASS (qdma: multi, 4096 bytes x 1)` and 16384 B x 2 (peak 8 jobs, 13 outstanding requests, 4 C2H
+  packets in flight; `PCIE4: PASS (vfio_user: 9555 checks)`, `CHK-TL: PASS`); `both` at 16384 B x 2 still passes.

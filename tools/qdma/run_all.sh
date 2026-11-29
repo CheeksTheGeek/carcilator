@@ -3,7 +3,9 @@
 # qdma under Carcilator: build each configuration (shell + rtl/qdma_ref user design) and run the host programs on it, printing the
 # PCIE4 result lines and exiting non-zero unless every run passed.
 # Usage: tools/qdma/run_all.sh <scratch dir> [configs...]   (default: mm_st512 mm_st512_byp)
-# A config name is tools/qdma/samples/qdma_<name>.json. Programs: mm_st512 -> qdma_regs qdma_mm qdma_st qdma_st_aggr; *_byp -> qdma_byp.
+# A config name is tools/qdma/samples/qdma_<name>.json (mm_st512 / mm_st256 / mm_st128 = AXI-MM + AXI-ST at 512 / 256 / 128 bit, mm512, st512, *_byp,
+# *_sriov). Programs: mm_st* -> qdma_regs qdma_mm qdma_st qdma_st_aggr qdma_multi; mm512 -> qdma_regs qdma_mm qdma_multi_mm;
+# st512 -> qdma_regs qdma_st qdma_st_aggr qdma_multi_st; *_byp -> qdma_byp.
 # Env: CPUS (default 1), PCIE4_PATH=fast|composed, EXTRA_RUN (more plusargs), BUILD_ARGS (extra build.sh / carcilator args).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -19,7 +21,9 @@ for c in $CFGS; do
   case $c in
     *_byp) progs="qdma_byp" ;;
     *_sriov) progs="qdma_regs qdma_mm qdma_st qdma_sriov" ;;
-    *) progs="qdma_regs qdma_mm qdma_st qdma_st_aggr" ;;
+    mm512) progs="qdma_regs qdma_mm qdma_multi_mm" ;;
+    st512) progs="qdma_regs qdma_st qdma_st_aggr qdma_multi_st" ;;
+    *) progs="qdma_regs qdma_mm qdma_st qdma_st_aggr qdma_multi" ;;
   esac
   for p in $progs; do
     (cd "$d" && timeout 1800 taskset -c "${CPUS:-1}" ./obj/Vtb +PCIE4_HOST=$p +PCIE4_CHECK +PCIE4_PATH=${PCIE4_PATH:-composed} ${EXTRA_RUN:-} > run_$p.log 2>&1)

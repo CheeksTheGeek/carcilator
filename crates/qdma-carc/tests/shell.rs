@@ -438,6 +438,23 @@ fn c2h_burst_512() {
     assert!(peak.c2h_packets >= 2, "one C2H packet at a time: {peak:?}");
 }
 
+/// The MM-only and stream-only variants run their half of the program.
+#[test]
+fn multi_mm_only_256_jitter() {
+    let mut c = mk_cfg(256, false);
+    c.q.st = false;
+    let (_, peak) = run_cfg_peak(c, "qdma_multi_mm", true, 120_000_000);
+    assert!(peak.jobs >= 4, "{peak:?}");
+}
+
+#[test]
+fn multi_st_only_128() {
+    let mut c = mk_cfg(128, false);
+    c.q.mm = false;
+    let (_, peak) = run_cfg_peak(c, "qdma_multi_st", false, 120_000_000);
+    assert!(peak.jobs >= 2, "{peak:?}");
+}
+
 #[test]
 fn c2h_burst_128_jitter() {
     let (_, peak) = run_cfg_peak(mk_cfg(128, true), "qdma_c2h_burst", true, 120_000_000);

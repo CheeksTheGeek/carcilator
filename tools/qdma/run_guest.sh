@@ -6,7 +6,7 @@
 # (H2C) and back (C2H); the card is rtl/qdma_ref under Carcilator inside the generated qdma shell, the simulation's root complex
 # runs the `vfio_user` host program, so the guest's config / BAR accesses become TLPs and the DMA engine's reads, writes and MSI-X
 # go to the guest's memory and interrupt controller.
-# Usage: tools/qdma/run_guest.sh [mode...]   mode = mm, st or both (default: both), run on the config mm_st512.
+# Usage: tools/qdma/run_guest.sh [mode...]   mode = mm, st, both (default) or multi (4 MM + 2 ST queues transferring in parallel), run on the config mm_st512.
 # Env: S (scratch, default /mnt/bulk/carc-scratch-models/qdmi/d8), CPUS (default 1: the simulation AND QEMU), SIZE (bytes per transfer,
 #      default 4096), COUNT (default 1), QEMU_TIMEOUT (default 3600), SIM_TIMEOUT (default 3500), GUEST_ARGS (qdma-pf.ko module
 #      parameters, e.g. mode=1), SIM_ARGS (extra plusargs), REBUILD=1, CFG (config name, default mm_st512), QEMU_EXTRA (default "-cpu max":

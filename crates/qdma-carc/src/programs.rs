@@ -31,7 +31,13 @@ fn byp_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_byp(h))
 }
 fn multi_entry(h: &mut Host) -> Fut<'_> {
-    Box::pin(qdma_multi(h))
+    Box::pin(qdma_multi(h, true, true))
+}
+fn multi_mm_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(qdma_multi(h, true, false))
+}
+fn multi_st_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(qdma_multi(h, false, true))
 }
 fn burst_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_c2h_burst(h))
@@ -39,12 +45,12 @@ fn burst_entry(h: &mut Host) -> Fut<'_> {
 
 /// Register the qdma host programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
-    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_sriov", sriov_entry), ("qdma_multi", multi_entry), ("qdma_c2h_burst", burst_entry)] {
+    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_sriov", sriov_entry), ("qdma_multi", multi_entry), ("qdma_multi_mm", multi_mm_entry), ("qdma_multi_st", multi_st_entry), ("qdma_c2h_burst", burst_entry)] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_sriov", "qdma_multi", "qdma_c2h_burst"];
+pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_sriov", "qdma_multi", "qdma_multi_mm", "qdma_multi_st", "qdma_c2h_burst"];
 
 /// A recording register port: the driver sequences write into it, the program replays them through PCIe.
 #[derive(Default)]
@@ -289,10 +295,12 @@ async fn qdma_byp(h: &mut Host) -> Result<(), String> {
 /// Queues in parallel: four MM queues in each direction and two stream queues, every doorbell rung before any transfer is waited for.
 /// Phase 1: 4 x 3 H2C MM descriptors (6000, 2500 and 77 bytes each, odd host and AXI offsets) and one packet on each of two stream
 /// queues (loopback: the user logic returns it on the C2H stream of the same queue with a completion entry) move at once; phase 2:
-/// the four C2H MM queues read the user memory back at once. Every byte is compared.
-async fn qdma_multi(h: &mut Host) -> Result<(), String> {
+/// the four C2H MM queues read the user memory back at once. Every byte is compared. `mm` / `st` select the interfaces the instance has
+/// (an MM-only or ST-only IP runs only its half).
+async fn qdma_multi(h: &mut Host, mm: bool, st: bool) -> Result<(), String> {
     let q = Qd::setup(h).await?;
-    const NMM: u32 = 4;
+    let nmm: u32 = if mm { 4 } else { 0 };
+    let nst: u32 = if st { 2 } else { 0 };
     let lens = [6000usize, 2500, 77];
     let uoff = [0u64, 0x1800, 0x2200];
     let h2c_ring = |k: u32| 0x10_0000u64 + 0x1000 * u64::from(k);
@@ -306,11 +314,11 @@ async fn qdma_multi(h: &mut Host) -> Result<(), String> {
     for v in 8..16u32 {
         msix_entry(&mut r, MSIX_PF, v, MSI_ADDR, u32::from(MSI_DATA) | v);
     }
-    for k in 0..NMM {
+    for k in 0..nmm {
         mm_queue(k, false, h2c_ring(k), true, u64::from(1 + k)).enable(&mut r); // vectors 1..4
         mm_queue(k, true, c2h_ring(k), true, u64::from(8 + k)).enable(&mut r); // vectors 8..11
     }
-    for j in 0..2u32 {
+    for j in 0..nst {
         let qid = 8 + j;
         Queue { qid, func: 0, c2h: false, mm: false, ring_idx: 0, ring_base: st_h2c_ring(j), dsc_sz: 1, wbk: true, wbi_chk: true, ..Default::default() }.enable(&mut r);
         Queue { qid, func: 0, c2h: true, mm: false, ring_idx: 0, ring_base: st_c2h_ring(j), dsc_sz: 0, fcrd: false, ..Default::default() }.enable(&mut r);
@@ -318,20 +326,20 @@ async fn qdma_multi(h: &mut Host) -> Result<(), String> {
         c2h_st_extras(&mut r, qid, 3, &cc);
     }
     q.apply(h, &r).await?;
-    for j in 0..2u32 {
+    for j in 0..nst {
         for i in 0..16u64 {
             h.host_mem_write(st_c2h_ring(j) + 8 * i, &st_buf(j, i).to_le_bytes());
         }
     }
     let mut r = Rec::default();
-    for j in 0..2u32 {
+    for j in 0..nst {
         c2h_pidx(&mut r, Q_BASE_PF, 8 + j, 16, false);
         cmpt_cidx(&mut r, Q_BASE_PF, 8 + j, 0, true, true, 1, 0, 0);
     }
     q.apply(h, &r).await?;
     // phase 1 data and descriptors
     let mut want = Vec::new();
-    for k in 0..NMM {
+    for k in 0..nmm {
         for (i, len) in lens.iter().enumerate() {
             let src = 0x40_0000 + 0x1_0000 * u64::from(k) + 0x4000 * i as u64 + 1 + 2 * i as u64;
             let uaddr = 0x4000 * u64::from(k) + uoff[i] + 3 * i as u64;
@@ -342,7 +350,7 @@ async fn qdma_multi(h: &mut Host) -> Result<(), String> {
         }
     }
     let mut st_want = Vec::new();
-    for j in 0..2u32 {
+    for j in 0..nst {
         let len = st_lens[j as usize];
         let data = pattern(500 + u64::from(j), len);
         let src = 0x50_0000 + 0x1_0000 * u64::from(j);
@@ -356,19 +364,19 @@ async fn qdma_multi(h: &mut Host) -> Result<(), String> {
     }
     // every doorbell back to back
     let mut r = Rec::default();
-    for k in 0..NMM {
+    for k in 0..nmm {
         h2c_pidx(&mut r, Q_BASE_PF, k, 3, true);
     }
-    for j in 0..2u32 {
+    for j in 0..nst {
         h2c_pidx(&mut r, Q_BASE_PF, 8 + j, 1, false);
     }
     q.apply(h, &r).await?;
-    for k in 0..NMM {
+    for k in 0..nmm {
         h.wait_msi(1 + k, TIMEOUT).await?;
         let wb = u64::from_le_bytes(h.host_mem_read(h2c_ring(k) + 32 * u64::from(RING - 1), 8).try_into().unwrap());
         h.check(wb >> 16 & 0xffff == 3 && wb & 3 == 0, &format!("H2C queue {k}: status writeback {wb:#x}"));
     }
-    for j in 0..2u32 {
+    for j in 0..nst {
         h.wait_msi(5 + j, TIMEOUT).await?;
         let len = st_lens[j as usize];
         let ent = u64::from_le_bytes(h.host_mem_read(st_cmpt_ring(j), 8).try_into().unwrap());
@@ -379,9 +387,12 @@ async fn qdma_multi(h: &mut Host) -> Result<(), String> {
         }
         h.check(got == st_want[j as usize], &format!("stream queue {}: {len} bytes through the loopback", 8 + j));
     }
+    if !mm {
+        return Ok(());
+    }
     // phase 2: all four C2H MM queues at once, from the user memory the H2C queues filled
     let mut r = Rec::default();
-    for k in 0..NMM {
+    for k in 0..nmm {
         for (i, len) in lens.iter().enumerate() {
             let uaddr = 0x4000 * u64::from(k) + uoff[i] + 3 * i as u64;
             let dst = 0x80_0000 + 0x1_0000 * u64::from(k) + 0x4000 * i as u64 + 5;
@@ -390,7 +401,7 @@ async fn qdma_multi(h: &mut Host) -> Result<(), String> {
         c2h_pidx(&mut r, Q_BASE_PF, k, 3, true);
     }
     q.apply(h, &r).await?;
-    for k in 0..NMM {
+    for k in 0..nmm {
         h.wait_msi(8 + k, TIMEOUT).await?;
     }
     for (k, i, _, data) in &want {

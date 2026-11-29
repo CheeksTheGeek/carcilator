@@ -493,6 +493,7 @@ impl Feature for Ppr {
         }
         if let Seq::Exited { until } = self.seq
             && !cmd.is_des()
+            && !matches!(cmd, Command::Nop) // NOP is not a command for a spacing rule
             && !matches!(cmd, Command::Pde | Command::Pdx)
         {
             if ctx.t_ps < until {

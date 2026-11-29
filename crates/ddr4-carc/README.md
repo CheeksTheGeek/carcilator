@@ -21,7 +21,7 @@ DDR4 component, COMBINATIONAL (no `carc_clock`): Carcilator evaluates it on ever
 
 `WIDTH` 4/8/16, `DENSITY_GB`, `GRADE` (a speed bin as printed in section 10, `DDR4-2400R`), `TCK_PS`, `TIME_UNIT_FS`, `FAST_RESET_PS` /
 `FAST_CKE_PS` (shortened power-up waits for simulation, 0 = 200 us / 500 us), `HOT`, `OPTIONAL_BIN`, `DBI_ADDS_TDBI`, `TRFC_OPTION`. The shell
-adds `tDQSCK_PS` / `tDQSQ_PS`, `#` delays on the read outputs (DQS and DQ from the clock edge; DQ/DM further from DQS).
+adds `tDQSCK_PS` / `tDQSQ_PS`, transport delays on the read outputs (DQS and DQ from the clock edge; DQ/DM further from DQS). They are NOT `assign #d`: that delay is inertial (IEEE 1800 10.3.3) and removes every pulse shorter than the delay, which made all LiteDRAM reads X with a 2000 ps board round trip; the shell delays the enable and the value with non-blocking assignments instead.
 
 ## Time unit
 
@@ -33,7 +33,7 @@ time precision"). Verified: the same design under `1ns/1fs` reports times 1000x 
 
 `+DDR4_STRICT` (first violation fatal), `+DDR4_FAST_INIT=<reset_ps>,<cke_ps>` (overrides the parameters), `+DDR4_UNINIT=x|zero|<hex>`,
 `+DDR4_LOAD=<file>` / `+DDR4_DUMP=<file>` (the instance name is appended as `<file>.<instance>`, or replaces `%m` in the argument),
-`+DDR4_STATS` (evaluation counters), `+DDR4_QUIET` (count violations, do not print each; at most 40 per instance are printed anyway).
+`+DDR4_STATS` (evaluation counters), `+DDR4_QUIET` (count violations, do not print each; at most 400 per instance are printed anyway, 3 per rule unless `+DDR4_PRINT_PER_RULE=<n>`), `+DDR4_TRACE=<from_ps>,<to_ps>` (debug trace of decoded commands except NOP, committed write bursts with the captured DQ/DM_n, and read bursts with the beats scheduled, as `DDR4 TRACE [<instance>] t=.. cyc=.. ...`; the diagnosis aid that located the LiteDRAM X reads in the shell, docs/ref/litedram-ddr4.md F9).
 
 ## Foreign-module facts learned here
 
@@ -105,15 +105,15 @@ tWLS/tWLH reports inside a write-leveling sweep (`DDR4 WL-SWEEP-EDGES`, they are
   `DDR4 VIOLATIONS: 0`, see the gate lines.
 
 
-### Last run of `tools/ddr4/run_all.sh` (the log of one run over a matrix directory: every model was built from this branch, the x8 and x16 ones before the final commits that only touch the controller's negative-run bookkeeping, the x4 CRC status check, per-edge accessors and docs; the x8 DDR4-2400R line was rebuilt at the final commit as a check, see below)
+### Last run of `tools/ddr4/run_all.sh` (2026-11-28, every model built from the commit that made NOP a non-command and the shell delays transport; nothing else changed: 0 violations, every negative run reports exactly its rule)
 
 ```
 x8 DDR4-1600K: DDR4: PASS (1282 reads checked, 2042 writes, 5 refreshes, 19 feature tests, 2028 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 16)
 x8 DDR4-2400R: DDR4: PASS (1283 reads checked, 2042 writes, 5 refreshes, 19 feature tests, 2046 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 16)
-x8 DDR4-3200AA: DDR4: PASS (1288 reads checked, 2046 writes, 5 refreshes, 19 feature tests, 2027 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 2 PARITY(error) 16)
+x8 DDR4-3200AA: DDR4: PASS (1291 reads checked, 2050 writes, 5 refreshes, 19 feature tests, 2103 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 16)
 x16 DDR4-1600K: DDR4: PASS (1297 reads checked, 2021 writes, 6 refreshes, 19 feature tests, 1969 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 8)
 x16 DDR4-2400R: DDR4: PASS (1298 reads checked, 2021 writes, 5 refreshes, 19 feature tests, 1987 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 8)
-x16 DDR4-3200AA: DDR4: PASS (1303 reads checked, 2025 writes, 5 refreshes, 19 feature tests, 1968 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 2 PARITY(error) 8)
+x16 DDR4-3200AA: DDR4: PASS (1306 reads checked, 2029 writes, 5 refreshes, 19 feature tests, 2044 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 8)
 x4 DDR4-2400R: DDR4: PASS (1271 reads checked, 2029 writes, 5 refreshes, 18 feature tests, 1914 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 2 PARITY(error) 32)
 x8 DDR4-3200AA 2133->3200: DDR4: PASS (1285 reads checked, 2045 writes, 5 refreshes, 19 feature tests, 2050 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 3 PARITY(error) 16)
 x8 DDR4-2400R hot devices: DDR4: PASS (104 reads checked, 206 writes, 0 refreshes, 1 feature tests, 41 feature checks); DDR4 VIOLATIONS: 0; detected errors == injected (CRC(error) 0 PARITY(error) 0)
@@ -129,7 +129,7 @@ negative controller NEG=7 tRFC: reported exactly tRFC (device): DDR4 VIOLATION [
 negative controller NEG=8 tFAW: reported exactly tFAW (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tFAW violated at 5322610 ps (cycle 6390) by ACT to BG0 BA0: fifth ACT within tFAW: 35 nCK < 36 nCK [JESD79-4C §13.4 Table 169/170 (tFAW); §4.19 Fig 72]
 negative controller NEG=9 tWR: reported exactly tWR (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tWR violated at 5495041 ps (cycle 6597) by PRE to BG1 BA1: write data end to PRE: 17 nCK < 18 nCK [JESD79-4C §13.4 Table 169/170 (tWR, note 1); §4.25.5
 negative controller NEG=10 tRTP: reported exactly tRTP (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tRTP violated at 5460888 ps (cycle 6556) by PRE to BG0 BA0: RD to PRE (AL + tRTP): 8 nCK < 9 nCK [JESD79-4C §13.4 Table 169/170 (tRTP); §4.24.3]
-negative feature NEG=11 tWR_CRC_DM: reported exactly tWR_CRC_DM (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tWR_CRC_DM violated at 18760566 ps (cycle 22522) by PRE to BG0 BA1: write data end to PRE 22 nCK < tWR_CRC_DM 23 nCK [JESD79-4C §13.4 Table 169/170]
+negative feature NEG=11 tWR_CRC_DM: reported exactly tWR_CRC_DM (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tWR_CRC_DM violated at 18658107 ps (cycle 22399) by PRE to BG0 BA1: write data end to PRE 22 nCK < tWR_CRC_DM 23 nCK [JESD79-4C §13.4 Table 169/170]
 negative feature NEG=12 tPAR_ALERT_RSP: reported exactly tPAR_ALERT_RSP (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tPAR_ALERT_RSP violated at 12690495 ps (cycle 15235): command 54145 ps after ALERT_n went low (> tPAR_ALERT_RSP 53312 ps): the controller must send DES [
 negative feature NEG=13 ODTH: reported exactly ODTH (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 ODTH violated at 11359361 ps (cycle 13637): ODT high for 3 nCK < ODTH 4 nCK [JESD79-4C §5.2.2 Table 109 (ODT high for at least ODTH4/ODTH8)]
 negative feature NEG=14 tMOD_tCAL: reported exactly tMOD_tCAL (device): DDR4 VIOLATION [tb.g_dev[0].x16.dev.core] DDR4 tMOD_tCAL violated at 11202757 ps (cycle 13449) by ACT to BG0 BA1: ACT 28 nCK after an MRS < tMOD_CAL = tMOD + tCAL = 29 nCK [JESD79-4C §13.4 Table 169/
@@ -156,6 +156,11 @@ Model / spec findings of the feature runs (each in a test of the directory above
    They are counted apart (`DDR4 WL-SWEEP-EDGES`, `DDR4 DEVICE-DETECTED`) and the gate compares the detected errors with the number injected.
 6. tPDA_S / tPDA_H are exact: 0.25 tCK = 208.25 ps at 833 ps, so a DQ0 level changed at tCK/4 trips them by a quarter of a picosecond (the model compares exactly); the PDA
    test holds DQ0 from a clock before the first strobe edge to half a clock after the last.
+7. **NOP is not a command for any spacing rule** (model change, tests `crates/ddr4/tests/f_nop.rs` + CHK case `NOP(use)`): LiteDRAM idles with NOP (CS_n low, RAS/CAS/WE high) after REF and everywhere else, and the
+   model counted that as a command inside tRFC (837 `tRFC` reports per run). JESD79-4C Table 35 defines NOP as an encoding and note 10 says it "should be used" in Gear Down and Max Power Saving exit;
+   Fig 157 draws DES in tRFC, but nothing forbids NOP there, so it no longer counts for tRFC, tMOD, tXS/tXP, init completion, tCMD_GEAR, tPGMPST or tMOD_tCAL. Its use outside Gear Down /
+   MPSM exit / SRX-with-NOP (Table 36 note 12) is reported as the separate rule `NOP(use)` (still counted in `DDR4 VIOLATIONS`). A NOP with an undefined BG/BA/A level stays `X(command/address)`:
+   the NOP row of Table 35 has `V` in those cells and note 4 defines V as a defined level.
 
 ### Gaps
 

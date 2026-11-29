@@ -116,7 +116,9 @@ impl Feature for Cal {
         let Some(l) = self.last_mrs else {
             return CommandAction::Core;
         };
-        if cmd.is_des() || matches!(cmd, Command::Pde | Command::Pdx | Command::Srx { .. }) {
+        if cmd.is_des()
+            || matches!(cmd, Command::Nop | Command::Pde | Command::Pdx | Command::Srx { .. })
+        {
             return CommandAction::Core;
         }
         // The MRS being processed right now registered itself in `on_mrs` (after this hook); a command at the same

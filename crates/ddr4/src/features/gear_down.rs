@@ -335,6 +335,7 @@ impl Feature for GearDown {
         }
         if let Mode::TwoN { sync } = self.mode
             && !cmd.is_des()
+            && !matches!(cmd, Command::Nop) // NOP is not a command for a spacing rule
             && !matches!(cmd, Command::Pde | Command::Pdx | Command::Srx { .. })
         {
             let need = tmin_or(ctx.timings, "tCMD_GEAR", ctx.timings.t("tMOD").nck).nck;

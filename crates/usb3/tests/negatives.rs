@@ -27,6 +27,7 @@ fn dph(ep: u8, seq: u8, len: u16) -> Dph {
 fn iso_stream_cfg(w: &mut W) {
     w.c.cfg.stream_eps = 1 << 2;
     w.c.cfg.iso_eps = 1 << 3;
+    w.c.cfg.iso_out_eps = 1 << 4;
     w.c.cfg.iso_mps = 64;
 }
 
@@ -56,6 +57,15 @@ fn iso_interval(w: &mut W, ping: bool, seqs: (u8, u8), last: (bool, bool)) {
     w.ack(1, s);
     let s = w.dp(1, Dph { addr: 1, ep: 3, dir_in: true, seq: seqs.1, eob: last.0, len: 40, ..Default::default() }, &[8; 40]);
     w.ack(1, s);
+    w.flush();
+}
+
+/// One isochronous OUT service interval of endpoint 4: two data packets (64 and 40 bytes) with the given sequence numbers; `last_lpf` = LPF of the second packet.
+fn iso_out_interval(w: &mut W, seqs: (u8, u8), last_lpf: bool) {
+    let s = w.dp(0, Dph { addr: 1, ep: 4, dir_in: false, seq: seqs.0, eob: false, len: 64, ..Default::default() }, &[7; 64]);
+    w.ack(0, s);
+    let s = w.dp(0, Dph { addr: 1, ep: 4, dir_in: false, seq: seqs.1, eob: last_lpf, len: 40, ..Default::default() }, &[8; 40]);
+    w.ack(0, s);
     w.flush();
 }
 
@@ -447,6 +457,28 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             iso_stream_cfg(&mut w);
             w.to_u0();
             iso_interval(&mut w, true, (0, 1), (false, false));
+            w.end()
+        }
+        Rule::IsoOutSeq => {
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_out_interval(&mut w, (0, 2), true);
+            w.end()
+        }
+        Rule::IsoOutLpf => {
+            // the last data packet of the interval has LPF 0 (and is short)
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_out_interval(&mut w, (0, 1), false);
+            w.end()
+        }
+        Rule::IsoOutNoHandshake => {
+            // a clean interval, then an ACK TP of the device for the isochronous OUT endpoint
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            iso_out_interval(&mut w, (0, 1), true);
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 4, dir_in: false, seq: 2, nump: 1, ..Default::default() }));
+            w.ack(1, s);
             w.end()
         }
         Rule::StreamId => {

@@ -76,6 +76,8 @@ pub struct CheckCfg {
     /// Endpoint numbers (bit n) of bulk IN endpoints with streams and of isochronous IN endpoints (the device's endpoint descriptors; defined here: the harness tells the checker),
     /// and the MaxPacketSize of the isochronous endpoints.
     pub stream_eps: u16,
+    /// Endpoint numbers (bit n) of isochronous OUT endpoints (defined here, as `iso_eps`).
+    pub iso_out_eps: u16,
     pub iso_eps: u16,
     pub iso_mps: u16,
     /// tPollingLFPSTimeout (Table 7-12) in ticks of this configuration's rate; rule `U3-T5` allows 1.5 times (the timer's tolerance is 0..+50 %). Scaled runs lower it.
@@ -91,7 +93,7 @@ impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_mps: 64, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
     }
 }
 
@@ -104,7 +106,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_mps: 64, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
     }
 }
 
@@ -293,6 +295,8 @@ pub struct Checker {
     /// last isochronous ACK TP, the PING waiting for its response.
     sp: [Sps; 16],
     iso_open: [Option<u8>; 16],
+    /// Isochronous OUT endpoints: next expected sequence number of an open service interval.
+    iso_out_open: [Option<u8>; 16],
     iso_pinged: [bool; 16],
     ping_pend: Option<(u8, bool)>,
     /// IN endpoints (index = ep) in flow control after an NRDY (ECN NRDY ERDY Behavior).
@@ -344,7 +348,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let g = cfg.gen2;
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, applied: false, cfg, v: Vec::new(), d: [Dir::new(g), Dir::new(g)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1681,6 +1685,10 @@ impl Checker {
                         }
                     }
                 }
+                if dir == 0 && !d.setup && !d.dir_in && self.cfg.iso_out_eps >> e & 1 == 1 {
+                    // isochronous OUT: no handshake follows (8.12.6.7), the sequence numbers are rule U3-I5's
+                    return;
+                }
                 if dir == 0 && !d.setup {
                     let exp = self.d[0].out_next[e];
                     if let Some(x) = exp {
@@ -1719,6 +1727,9 @@ impl Checker {
         let e = (t.ep & 15) as usize;
         let is_stream = self.cfg.stream_eps >> e & 1 == 1;
         let is_iso = self.cfg.iso_eps >> e & 1 == 1;
+        if dir == 1 && !t.dir_in && self.cfg.iso_out_eps >> e & 1 == 1 && matches!(t.sub, SUB_ACK | SUB_NRDY | SUB_STALL) {
+            self.flag(Rule::IsoOutNoHandshake, t0, format!("device TP sub-type {} for isochronous OUT endpoint {e}: isochronous transactions have no handshake", t.sub));
+        }
         if dir == 0 && t.sub == SUB_PING {
             self.ping_pend = Some((t.ep, t.dir_in));
         }
@@ -1816,6 +1827,22 @@ impl Checker {
     /// Isochronous and stream rules for a data packet.
     fn iso_stream_dp(&mut self, dir: usize, t0: u64, d: &Dph) {
         let e = (d.ep & 15) as usize;
+        if dir == 0 && !d.dir_in && !d.setup && self.cfg.iso_out_eps >> e & 1 == 1 {
+            let mut want = self.iso_out_open[e].unwrap_or(0);
+            if d.seq == 0 && self.iso_out_open[e].is_some() {
+                self.flag(Rule::IsoOutLpf, t0, format!("the previous service interval of OUT endpoint {e} was not closed by a data packet with LPF 1"));
+                want = 0;
+            }
+            if d.seq != want {
+                self.flag(Rule::IsoOutSeq, t0, format!("isochronous OUT data packet with sequence number {}, expected {want}", d.seq));
+            }
+            let mps = self.cfg.iso_mps;
+            if d.len > mps || (!d.eob && d.len != mps) {
+                self.flag(Rule::IsoOutLpf, t0, format!("isochronous OUT data packet of {} bytes with LPF {} (MaxPacketSize {mps})", d.len, d.eob));
+            }
+            self.iso_out_open[e] = if d.eob { None } else { Some((d.seq + 1) & 31) };
+            return;
+        }
         if dir != 1 || !d.dir_in {
             return;
         }
@@ -1965,6 +1992,7 @@ impl Checker {
         self.ping_pend = None;
         self.sp = [Sps::Disabled; 16];
         self.iso_open = [None; 16];
+        self.iso_out_open = [None; 16];
         self.iso_pinged = [false; 16];
         self.in_fc = [false; 16];
         self.now = t_ps / self.tick_ps();

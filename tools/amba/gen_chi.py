@@ -17,7 +17,8 @@ Faults, chosen at run time (one binary, a fault run is the clean run plus a flag
         +AMBA_FAULT=n  1 stale data (Home), 2 illegal state (RN-F 0), 3 missing snoop (Home), 4 credit leak (RN-F 0 transmitter),
                        5 missing CompAck (RN-F 0, after the run), 6 FLITV without FLITPEND (Home, RN-F 0 link),
                        7 ReturnNID on a request (RN-F 0, DMT-1), 8 wrong SrcID on direct data (SN-F, DMT-2),
-                       9 CompAck to the data's SrcID (RN-F 0, DMT-3)
+                       9 CompAck to the data's SrcID (RN-F 0, DMT-3), 10 wrong FwdTxnID in a forwarding snoop (Home, DCT-1),
+                       11 FwdState that disagrees with the forwarded data (RN-F 0, DCT-3), 12 wrong HomeNID in forwarded data (RN-F 0, DCT-2)
         +CHI_DMT=n / +CHI_DCT=n / +CHI_DWT=n   percent of the eligible reads / writes the Home completes with Direct Memory / Cache / Write-data Transfer (default 0)
         +RNI_FAULT=n   1 the RTL RN-I sends a request flit without an L-credit (LNK-1), 2 it drives X on FLITV (X-1)
         +RNF_FAULT=n   faults of the RTL RN-F (see chi_rnf.sv)

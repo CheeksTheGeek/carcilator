@@ -8,7 +8,7 @@
 //!
 //! `E.b` = IHI0050 Issue E.b. Section and table numbers are that issue's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// One protocol rule. IDs, issues and sources are in `docs/ref/chi/rules.md`.
@@ -58,6 +58,9 @@ pub enum Rule {
     RetFields,
     DirectIds,
     CompAckTarget,
+    FwdSnoopFields,
+    FwdDataIds,
+    FwdRespRow,
 }
 
 /// (rule, catalogue ID, citation)
@@ -106,6 +109,9 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::RetFields, "DMT-1", "E.b 2.5.3, 2.5.4"),
     (Rule::DirectIds, "DMT-2", "E.b 2.6.1 Figure 2-23, Table 3-1, 4.7.1 (Table 4-33 note)"),
     (Rule::CompAckTarget, "DMT-3", "E.b 2.6.1, Table 3-1"),
+    (Rule::FwdSnoopFields, "DCT-1", "E.b 2.6.1 Figure 2-25, 4.3, 4.8.3 (SnpUniqueFwd), Table 4-24"),
+    (Rule::FwdDataIds, "DCT-2", "E.b 2.6.1 Figure 2-25, Table 3-1"),
+    (Rule::FwdRespRow, "DCT-3", "E.b 4.5.3 Tables 4-29, 4-31, 4.8.3 Tables 4-53, 4-54, 13.10.45"),
 ];
 
 impl Rule {
@@ -278,6 +284,11 @@ fn snp_name(opc: u8) -> &'static str {
         0x08 => "SnpCleanShared",
         0x09 => "SnpCleanInvalid",
         0x0A => "SnpMakeInvalid",
+        0x11 => "SnpSharedFwd",
+        0x12 => "SnpCleanFwd",
+        0x13 => "SnpOnceFwd",
+        0x14 => "SnpNotSharedDirtyFwd",
+        0x17 => "SnpUniqueFwd",
         _ => "SnpOther",
     }
 }
@@ -364,9 +375,9 @@ fn state_of_data_resp(resp: u8, s: St) -> bool {
 /// Snoop group for the Table 4-41 .. 4-44 transitions.
 fn snoop_group(opc: u8) -> u8 {
     match opc {
-        op::SNP_ONCE => 0,
-        op::SNP_CLEAN | op::SNP_SHARED | op::SNP_NOT_SHARED_DIRTY => 1,
-        op::SNP_UNIQUE => 2,
+        op::SNP_ONCE | op::SNP_ONCE_FWD => 0,
+        op::SNP_CLEAN | op::SNP_SHARED | op::SNP_NOT_SHARED_DIRTY | op::SNP_SHARED_FWD | op::SNP_CLEAN_FWD | op::SNP_NOT_SHARED_DIRTY_FWD => 1,
+        op::SNP_UNIQUE | op::SNP_UNIQUE_FWD => 2,
         op::SNP_CLEAN_SHARED => 3,
         op::SNP_CLEAN_INVALID | op::SNP_MAKE_INVALID => 4,
         _ => 5, // stash, SnpQuery, DVM
@@ -414,6 +425,37 @@ pub fn snoop_row_ok(opc: u8, from: St, to: St, dat: bool, pd: bool, dngsd: bool)
         return false;
     }
     true
+}
+
+/// Is `(Resp, FwdState)` a Forwarding snoop response permitted for forwarding snoop `opc` (E.b Tables 4-29, 4-31, 4-53, 4-54, 13-36)?
+/// `dat` = `SnpRespData*Fwded` (DAT), otherwise `SnpResp*Fwded` (RSP).
+pub fn fwd_row_ok(opc: u8, dat: bool, resp: u8, fwd: u8) -> bool {
+    let (resp, fwd) = (resp & 7, fwd & 7);
+    match opc {
+        // the snoopee keeps no data for the Home, forwards Unique (Dirty with PassDirty to the Requester) and ends Invalid
+        op::SNP_UNIQUE_FWD => !dat && resp == 0 && matches!(fwd, 0b010 | 0b110),
+        op::SNP_SHARED_FWD | op::SNP_CLEAN_FWD | op::SNP_NOT_SHARED_DIRTY_FWD => {
+            matches!((resp, fwd), (0b000 | 0b001 | 0b011, 0b001) | (0b000 | 0b001, 0b111)) || (dat && matches!((resp, fwd), (0b100 | 0b101, 0b001)))
+        }
+        _ => true,
+    }
+}
+
+/// The Table 4-53 / 4-54 form of [`snoop_row_ok`] for a snoop whose data was forwarded to the Requester: the snoopee's Dirty line is
+/// kept (final SD), passed to the Home (`pd_home`, with data) or passed to the Requester (`pd_req`), exactly one of the three.
+pub fn snoop_row_ok_fwd(opc: u8, from: St, to: St, dat: bool, pd_home: bool, pd_req: bool, dngsd: bool) -> bool {
+    // the end states and DoNotGoToSD are those of the non-forwarding twin; its data / PassDirty rules are replaced below
+    if !snoop_row_ok(opc, from, to, true, from.dirty() && !to.dirty(), dngsd) {
+        return false;
+    }
+    if pd_home && !dat {
+        return false;
+    }
+    if from.dirty() {
+        u8::from(to.dirty()) + u8::from(pd_home) + u8::from(pd_req) == 1
+    } else {
+        !pd_home && !pd_req
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -630,6 +672,17 @@ struct Retry {
 struct Snp {
     opc: u8,
     data_mask: u8,
+    /// SrcID of the snoop (the Home).
+    src: u16,
+    /// `FwdNID` / `FwdTxnID` of a forwarding snoop.
+    fwd: Option<(u16, u16)>,
+    /// The data the snoopee forwarded to the Requester: beats seen, `Resp`, complete.
+    fdata_mask: u8,
+    fdata_resp: Option<u8>,
+    fdata_done: bool,
+    /// The snoop response was a Forwarded one (done, with its `FwdState`).
+    resp_done: bool,
+    fwd_state: Option<u8>,
 }
 
 type TKey = (usize, u16, u16);
@@ -647,6 +700,8 @@ pub struct Checker {
     reported: HashMap<(u16, u64), St>,
     /// Direct responses of a Subordinate: (link, `ReturnNID`, `ReturnTxnID`) of a Home to Subordinate request -> that request.
     ret_index: HashMap<TKey, TKey>,
+    /// Requests that already got a Forwarding snoop (one RN-F only, E.b 4.3).
+    fwd_seen: HashSet<TKey>,
     saw_state: bool,
     saw_pend: bool,
     pub violations: Vec<Violation>,
@@ -668,6 +723,7 @@ impl Checker {
             snoops: HashMap::new(),
             reported: HashMap::new(),
             ret_index: HashMap::new(),
+            fwd_seen: HashSet::new(),
             saw_state: false,
             saw_pend: false,
             violations: Vec::new(),
@@ -1144,6 +1200,10 @@ impl Checker {
             self.on_snp_resp(link, f);
             return;
         }
+        if f.ch == Ch::Dat && f.opcode == COMP_DATA {
+            self.on_fwd_data(link, f);
+            return;
+        }
         if f.ch == Ch::Rsp && f.opcode != COMP_ACK {
             self.viol(Rule::RespNotForReq, Some(link), format!("RSP opcode {:#x} sent by a Requester", f.opcode));
             return;
@@ -1251,6 +1311,7 @@ impl Checker {
         };
         if done {
             self.ret_index.retain(|_, v| *v != key);
+            self.fwd_seen.remove(&key);
             if let Some(d) = tx.dbid {
                 self.dbids.remove(&(key.0, tx.flit.src, d));
             }
@@ -1266,7 +1327,72 @@ impl Checker {
         if self.snoops.contains_key(&(link, f.txn)) {
             self.viol(Rule::SnpTxnIdBusy, Some(link), format!("snoop TxnID {:#x} reused while unanswered", f.txn));
         }
-        self.snoops.insert((link, f.txn), Snp { opc: f.opcode, data_mask: 0 });
+        let fwd_op = matches!(f.opcode, op::SNP_SHARED_FWD | op::SNP_CLEAN_FWD | op::SNP_ONCE_FWD | op::SNP_NOT_SHARED_DIRTY_FWD | op::SNP_UNIQUE_FWD);
+        // DCT-1: FwdNID / FwdTxnID of a Forwarding snoop are the SrcID / TxnID of the read it serves (not exclusive, one snoop per request)
+        if fwd_op {
+            let req = self.active.iter().find(|(k, t)| k.1 == f.fwd_nid && k.2 == f.fwd_txn && k.0 != link && t.class == RClass::Read).map(|(k, t)| (*k, t.flit.excl));
+            match req {
+                None => self.viol(Rule::FwdSnoopFields, Some(link), format!("{}: FwdNID {} / FwdTxnID {:#x} name no outstanding read", snp_name(f.opcode), f.fwd_nid, f.fwd_txn)),
+                Some((k, excl)) => {
+                    if excl {
+                        self.viol(Rule::FwdSnoopFields, Some(link), format!("{} for an exclusive read", snp_name(f.opcode)));
+                    }
+                    if !self.fwd_seen.insert(k) {
+                        self.viol(Rule::FwdSnoopFields, Some(link), format!("second Forwarding snoop for the read of node {} txn {:#x}", k.1, k.2));
+                    }
+                }
+            }
+            if f.opcode == op::SNP_UNIQUE_FWD && f.ret_to_src {
+                self.viol(Rule::FwdSnoopFields, Some(link), "SnpUniqueFwd with RetToSrc set".to_string());
+            }
+        } else if f.fwd_nid != 0 || f.fwd_txn != 0 {
+            self.viol(Rule::FwdSnoopFields, Some(link), format!("{} carries FwdNID {} / FwdTxnID {:#x}", snp_name(f.opcode), f.fwd_nid, f.fwd_txn));
+        }
+        let s = Snp { opc: f.opcode, data_mask: 0, src: f.src, fwd: fwd_op.then_some((f.fwd_nid, f.fwd_txn)), fdata_mask: 0, fdata_resp: None, fdata_done: false, resp_done: false, fwd_state: None };
+        self.snoops.insert((link, f.txn), s);
+    }
+
+    /// DCT-2: `CompData` sent by a snooped RN-F to the Requester: TgtID / TxnID are the snoop's FwdNID / FwdTxnID, `HomeNID` its SrcID, `DBID` its
+    /// TxnID (E.b 2.6.1 Figure 2-25); it matches the `FwdState` of the snoop response (DCT-3).
+    fn on_fwd_data(&mut self, link: usize, f: Flit) {
+        let key = (link, f.dbid);
+        let Some(mut s) = self.snoops.remove(&key) else {
+            self.viol(Rule::FwdDataIds, Some(link), format!("CompData from a Request Node whose DBID {:#x} names no snoop", f.dbid));
+            return;
+        };
+        let Some((nid, txn)) = s.fwd else {
+            self.viol(Rule::FwdDataIds, Some(link), format!("CompData forwarded for a snoop ({}) that is not a Forwarding snoop", snp_name(s.opc)));
+            self.snoops.insert(key, s);
+            return;
+        };
+        let mut bad = Vec::new();
+        if f.tgt != nid || f.txn != txn {
+            bad.push(format!("TgtID {} / TxnID {:#x} are not the snoop's FwdNID {nid} / FwdTxnID {txn:#x}", f.tgt, f.txn));
+        }
+        if f.home_nid != s.src {
+            bad.push(format!("HomeNID {} is not the snoop's SrcID {}", f.home_nid, s.src));
+        }
+        if !bad.is_empty() {
+            self.viol(Rule::FwdDataIds, Some(link), format!("{}: {}", snp_name(s.opc), bad.join("; ")));
+        }
+        let (mut mask, mut resp) = (s.fdata_mask, s.fdata_resp);
+        if let Some(done) = self.data_beat(link, &mut mask, &mut resp, &f, 6, None) {
+            s.fdata_mask = mask;
+            s.fdata_resp = resp;
+            s.fdata_done = done;
+        }
+        self.finish_fwd_snoop(link, f.dbid, s);
+    }
+
+    /// The Forwarding snoop of `(link, txn)` is over once its response and the forwarded data are both seen (in either order).
+    fn finish_fwd_snoop(&mut self, link: usize, txn: u16, s: Snp) {
+        if s.resp_done && s.fdata_done {
+            if s.fdata_resp.map(|r| r & 7) != s.fwd_state {
+                self.viol(Rule::FwdRespRow, Some(link), format!("{}: CompData forwarded with Resp {:?} but the response says FwdState {:?}", snp_name(s.opc), s.fdata_resp, s.fwd_state));
+            }
+        } else {
+            self.snoops.insert((link, txn), s);
+        }
     }
 
     fn on_snp_resp(&mut self, link: usize, f: Flit) {
@@ -1276,6 +1402,12 @@ impl Checker {
             return;
         };
         let dat = f.ch == Ch::Dat;
+        let fwded = (f.ch == Ch::Rsp && f.opcode == SNP_RESP_FWDED) || (dat && f.opcode == SNP_RESP_DATA_FWDED);
+        if fwded && s.fwd.is_none() {
+            self.viol(Rule::FwdRespRow, Some(link), format!("forwarded response to the non-forwarding {}", snp_name(s.opc)));
+        } else if fwded && !fwd_row_ok(s.opc, dat, f.resp, f.fwd_state) {
+            self.viol(Rule::FwdRespRow, Some(link), format!("{}: Resp {:#b} / FwdState {:#b} is no row of Tables 4-29, 4-31, 4-53, 4-54", snp_name(s.opc), f.resp & 7, f.fwd_state & 7));
+        }
         let state = f.resp & 3;
         let pd = f.resp & 4 != 0;
         let mut bad = Vec::new();
@@ -1305,6 +1437,15 @@ impl Checker {
                 return;
             }
         }
+        if fwded && s.fwd.is_some() {
+            // the response is in; the forwarded CompData may follow (or have come before)
+            if let Some(mut e) = self.snoops.remove(&(link, f.txn)) {
+                e.resp_done = true;
+                e.fwd_state = Some(f.fwd_state & 7);
+                self.finish_fwd_snoop(link, f.txn, e);
+            }
+            return;
+        }
         self.snoops.remove(&(link, f.txn));
     }
 
@@ -1320,7 +1461,9 @@ impl Checker {
                 }
             }
             Why::Snoop { opc, dat, resp, dngsd } => {
-                if !snoop_row_ok(opc, from, to, dat, resp & 4 != 0, dngsd) {
+                // bit 3 of the reported `resp`: the data was forwarded to the Requester; bit 4: and its Dirty ownership passed with it
+                let ok = if resp & 8 != 0 { snoop_row_ok_fwd(opc, from, to, dat, resp & 4 != 0, resp & 0x10 != 0, dngsd) } else { snoop_row_ok(opc, from, to, dat, resp & 4 != 0, dngsd) };
+                if !ok {
                     self.viol(Rule::SnpTransition, None, format!("{} {from:?} -> {to:?} (data {dat}, Resp {resp:#b})", snp_name(opc)));
                 }
             }

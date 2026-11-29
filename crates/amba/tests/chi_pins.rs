@@ -247,6 +247,47 @@ fn direct_memory_transfer_does_not_depend_on_the_evaluation_order() {
     }
 }
 
+/// Direct Cache Transfer: a snooped RN-F sends the data to the Requester (`SnpSharedFwd` / `SnpUniqueFwd`), the Home routes it.
+#[test]
+fn direct_cache_transfer_is_clean_and_used() {
+    let (mut n, mut order) = (0, 0);
+    for seed in 0..10u64 {
+        let b = bench_d(seed, 0, 3000, (0, 60, 0));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        n += b.w.stats.dct;
+        let c = bench_d(seed, 0, 3000, (40, 40, 0));
+        assert!(c.clean(), "seed {seed} (DMT + DCT): {}", c.report());
+        order += c.w.stats.dct + c.w.stats.dmt;
+    }
+    for seed in [2u64, 9] {
+        let (a, b) = (bench_d(seed, 0, 1500, (0, 60, 0)), run(build_d(seed, 0, 1500, 0, true, 0, false, (0, 60, 0)), 1500));
+        assert_eq!((a.cycle, a.mon.flits(), a.w.stats.dct), (b.cycle, b.mon.flits(), b.w.stats.dct), "seed {seed}: DCT depends on the evaluation order");
+    }
+    assert!(n > 100 && order > 200, "too few direct cache transfers: {n} / {order}");
+}
+
+#[test]
+fn forwarding_snoop_ids_are_caught_by_dct1() {
+    let (bad, good) = (bench_d(3, fault::DCT_FWD_IDS, 3000, (0, 60, 0)), bench_d(3, 0, 3000, (0, 60, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::FwdSnoopFields), "{}", bad.report());
+}
+
+#[test]
+fn wrong_homenid_on_forwarded_data_is_caught_by_dct2() {
+    let (bad, good) = (bench_d(4, fault::DCT_DATA_IDS, 3000, (0, 60, 0)), bench_d(4, 0, 3000, (0, 60, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::FwdDataIds), "{}", bad.report());
+}
+
+#[test]
+fn fwdstate_that_disagrees_with_the_forwarded_data_is_caught_by_dct3() {
+    let (bad, good) = (bench_d(5, fault::DCT_RESP_STATE, 3000, (0, 60, 0)), bench_d(5, 0, 3000, (0, 60, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::FwdRespRow), "{}", bad.report());
+    assert!(bad.mon.stalled.is_none(), "{}", bad.report());
+}
+
 #[test]
 fn return_fields_on_a_request_are_caught_by_dmt1() {
     let (bad, good) = (bench_d(3, fault::RET_ON_REQ, 3000, (60, 0, 0)), bench_d(3, 0, 3000, (60, 0, 0)));

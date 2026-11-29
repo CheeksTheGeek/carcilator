@@ -16,7 +16,7 @@ const A: u64 = 0x1000;
 const B: u64 = 0x2000;
 const FULL: u64 = 0xFFFF_FFFF;
 
-/// Link 0: RN (A side) to HN (B side), REQ flows A to B; link 1: HN to SN.
+/// Link 0: RN (A side) to HN (B side), REQ flows A to B; link 1: HN to SN; link 2: RN2 to HN (the snooped RN-F of a Direct Cache Transfer).
 struct Tb {
     ck: Checker,
     c: u64,
@@ -30,7 +30,7 @@ impl Tb {
     /// Links in RUN with no credits.
     fn up() -> Tb {
         let mut t = Tb::raw();
-        for l in 0..2 {
+        for l in 0..3 {
             for d in [Dir::AtoB, Dir::BtoA] {
                 t.ev(Ev::Active { link: l, dir: d, req: true, ack: false });
                 t.ev(Ev::Active { link: l, dir: d, req: true, ack: true });
@@ -39,7 +39,7 @@ impl Tb {
         t
     }
     fn raw() -> Tb {
-        Tb { ck: Checker::new(ChiCfg::new(vec![LinkCfg { req_dir: req_dir(), sn_link: false }, LinkCfg { req_dir: req_dir(), sn_link: true }], 32)), c: 0 }
+        Tb { ck: Checker::new(ChiCfg::new(vec![LinkCfg { req_dir: req_dir(), sn_link: false }, LinkCfg { req_dir: req_dir(), sn_link: true }, LinkCfg { req_dir: req_dir(), sn_link: false }], 32)), c: 0 }
     }
     fn ev(&mut self, e: Ev) {
         self.c += 1;
@@ -146,6 +146,37 @@ fn dmt_flow(bad: u8) -> Checker {
         t.put_rn(Flit { ch: Ch::Dat, src: SN, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b010, dbid: 100, home_nid: HN, data_id: id, ..Default::default() });
     }
     t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: if bad == 3 { SN } else { HN }, txn: 100, opcode: COMP_ACK, ..Default::default() });
+    t.done()
+}
+
+/// RN's ReadShared answered by Direct Cache Transfer: the Home snoops RN2 with SnpSharedFwd, RN2 sends CompData to RN and SnpResp_SC_Fwded_SC to the Home.
+/// `bad`: 0 clean, 1 the snoop's FwdTxnID names no read (DCT-1), 2 the forwarded data has a wrong HomeNID (DCT-2), 3 FwdState disagrees with the data (DCT-3).
+fn dct_flow(bad: u8, data_first: bool) -> Checker {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 5, A));
+    let fwd_txn = if bad == 1 { 6 } else { 5 };
+    t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 30, opcode: SNP_SHARED_FWD, addr: A, fwd_nid: RN, fwd_txn, ..Default::default() });
+    let home_nid = if bad == 2 { HN + 1 } else { HN };
+    let fwd_state = if bad == 3 { 0b010 } else { 0b001 };
+    let (fwd_data, resp) = (
+        |t: &mut Tb, home_nid: u16| {
+            for id in [0u8, 2] {
+                t.on_link(2, Dir::AtoB, Flit { ch: Ch::Dat, src: RN2, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b001, dbid: 30, home_nid, data_id: id, ..Default::default() });
+            }
+        },
+        |t: &mut Tb, fwd_state: u8| t.on_link(2, Dir::AtoB, Flit { ch: Ch::Rsp, src: RN2, tgt: HN, txn: 30, opcode: SNP_RESP_FWDED, resp: 0b001, fwd_state, ..Default::default() }),
+    );
+    if data_first {
+        fwd_data(&mut t, home_nid);
+        resp(&mut t, fwd_state);
+    } else {
+        resp(&mut t, fwd_state);
+        fwd_data(&mut t, home_nid);
+    }
+    for id in [0u8, 2] {
+        t.put_rn(Flit { ch: Ch::Dat, src: RN2, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b001, dbid: 30, home_nid, data_id: id, ..Default::default() });
+    }
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: home_nid, txn: 30, opcode: COMP_ACK, ..Default::default() });
     t.done()
 }
 
@@ -519,7 +550,37 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
     v.push((RetFields, |m| dmt_flow(u8::from(m))));
     v.push((DirectIds, |m| dmt_flow(if m { 2 } else { 0 })));
     v.push((CompAckTarget, |m| dmt_flow(if m { 3 } else { 0 })));
+    // ----- direct cache transfer -------------------------------------------------------------------------------------------------
+    v.push((FwdSnoopFields, |m| dct_flow(u8::from(m), true)));
+    v.push((FwdDataIds, |m| dct_flow(if m { 2 } else { 0 }, false)));
+    v.push((FwdRespRow, |m| dct_flow(if m { 3 } else { 0 }, true)));
     v
+}
+
+/// DCT-1, the other halves: a non-forwarding snoop has no FwdNID, SnpUniqueFwd has RetToSrc 0, a request gets one Forwarding snoop (E.b 4.3, 4.8.3).
+#[test]
+fn forwarding_snoop_fields_have_more_than_one_way_to_be_wrong() {
+    let snoop = |op: u8, nid: u16, rts: bool| {
+        let mut t = Tb::up();
+        t.put_hn(rq(READ_UNIQUE, RN, 5, A));
+        t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 30, opcode: op, addr: A, fwd_nid: nid, fwd_txn: if nid != 0 { 5 } else { 0 }, ret_to_src: rts, ..Default::default() });
+        t
+    };
+    assert!(!snoop(SNP_UNIQUE_FWD, RN, false).ck.fired(Rule::FwdSnoopFields));
+    assert!(!snoop(SNP_UNIQUE, 0, true).ck.fired(Rule::FwdSnoopFields));
+    assert!(snoop(SNP_UNIQUE_FWD, RN, true).ck.fired(Rule::FwdSnoopFields), "RetToSrc on SnpUniqueFwd");
+    assert!(snoop(SNP_UNIQUE, RN, false).ck.fired(Rule::FwdSnoopFields), "FwdNID on a non-forwarding snoop");
+    let mut t = snoop(SNP_SHARED_FWD, RN, false);
+    t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 31, opcode: SNP_SHARED_FWD, addr: A, fwd_nid: RN, fwd_txn: 5, ..Default::default() });
+    assert!(t.ck.fired(Rule::FwdSnoopFields), "two Forwarding snoops for one read");
+    // a forwarded response to a snoop that does not forward
+    let mut t = snoop(SNP_UNIQUE, 0, false);
+    t.on_link(2, Dir::AtoB, Flit { ch: Ch::Rsp, src: RN2, tgt: HN, txn: 30, opcode: SNP_RESP_FWDED, fwd_state: 0b010, ..Default::default() });
+    assert!(t.ck.fired(Rule::FwdRespRow));
+    // a row of Table 4-31 that does not exist (data to the Home with SD and FwdState UC)
+    assert!(!amba::chi::fwd_row_ok(SNP_SHARED_FWD, true, 0b011, 0b010));
+    assert!(amba::chi::fwd_row_ok(SNP_SHARED_FWD, true, 0b101, 0b001));
+    assert!(dct_flow(0, true).violations.is_empty() && dct_flow(0, false).violations.is_empty());
 }
 
 /// DMT-1, the other half: `ReturnNID` / `ReturnTxnID` are zero in a Requester's request and in every Home to Subordinate request that does

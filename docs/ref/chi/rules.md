@@ -56,6 +56,9 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | DMT-1 | RetFields | pre-E | flit | E.b 2.5.3, 2.5.4 | `ReturnNID` / `ReturnTxnID` are zero in every request except `ReadNoSnp` (and the other requests that use them) from Home to Subordinate; there they name the Home (the request's own SrcID / TxnID) or an original Requester whose request is outstanding at another link |
 | DMT-2 | DirectIds | pre-E | flit | E.b 2.6.1 Figure 2-23, Table 3-1, 4.7.1 (Table 4-33 note) | a response the Subordinate sends to the `ReturnNID` of a request (Direct Memory Transfer): SrcID is the Subordinate the request went to, `HomeNID` is the request's SrcID, `DBID` is the request's TxnID, and `CompData` carries `Resp` UC |
 | DMT-3 | CompAckTarget | pre-E | flit | E.b 2.6.1, Table 3-1 | the `CompAck` of a read is sent to the `HomeNID` of the data it acknowledges (also when the data came directly from the Subordinate) |
+| DCT-1 | FwdSnoopFields | pre-E | flit | E.b 2.6.1 Figure 2-25, 4.3, 4.8.3 (SnpUniqueFwd), Table 4-24 | a Forwarding snoop names, by `FwdNID` / `FwdTxnID`, an outstanding read of another Request Node (not exclusive) and is the only Forwarding snoop of that read; a non-forwarding snoop has both fields zero; `SnpUniqueFwd` has `RetToSrc` 0 |
+| DCT-2 | FwdDataIds | pre-E | flit | E.b 2.6.1 Figure 2-25, Table 3-1 | the `CompData` a snooped RN-F sends the Requester has `TgtID` / `TxnID` = the snoop's `FwdNID` / `FwdTxnID`, `HomeNID` = the snoop's `SrcID`, `DBID` = the snoop's `TxnID` (the snoop names it), two beats with one `Resp` |
+| DCT-3 | FwdRespRow | pre-E | flit | E.b 4.5.3 Tables 4-29, 4-31, 4.8.3 Tables 4-53, 4-54, 13.10.45 | a `SnpResp*Fwded` / `SnpRespData*Fwded` answers a Forwarding snoop only, its (`Resp`, `FwdState`) is a row of the tables for that snoop, and its `FwdState` equals the `Resp` (state and PassDirty) of the `CompData` the snoopee forwarded |
 | SYS-1 | OutstandingAtEnd | pre-E | flit | hygiene | at `finish()` a request, snoop, write-data or credit-return is still outstanding |
 
 ## Not passively checkable (or not checked)
@@ -67,7 +70,7 @@ The flow rules apply to the transaction subset listed in README.md section 10 (E
 | NC-3 | exclusive accesses, monitors, `Excl` pairing | E.b 6 | gap: not modelled |
 | NC-4 | cache stashing, DataPull, StashOnce, Write*Stash | E.b 5.5, 7 | gap: not modelled |
 | NC-5 | DVM operations, SnpDVMOp, DVMOp payload and Sync | E.b 8 | gap: not modelled; DVM opcodes are decoded by OPC-1 only |
-| NC-6 | Direct Cache Transfer (forwarding snoops, FwdNID / FwdTxnID / FwdState) and Direct Write-data Transfer (`DoDWT`) | E.b 2.5.3, 2.5.4, 4.8.3, 5 | gap (this issue's remaining work): Direct Memory Transfer is checked by DMT-1 .. DMT-3; forwarding snoop opcodes are accepted by OPC-1 only |
+| NC-6 | Direct Write-data Transfer (`DoDWT`); forwarding snoops other than `SnpSharedFwd` / `SnpUniqueFwd` (`SnpCleanFwd`, `SnpNotSharedDirtyFwd`, `SnpOnceFwd` are accepted and their responses only partly checked) | E.b 2.5.3, 2.5.4, 4.8.3, 5 | gap: DMT is checked by DMT-1 .. DMT-3, DCT by DCT-1 .. DCT-3 |
 | NC-7 | errors, poison, data check, parity (`RespErr`, `Poison`, `DataCheck`) | E.b 9 | gap: not modelled |
 | NC-8 | QoS value use, MPAM, trace tag, CBusy, SLC replacement hint | E.b 10, 11 | implementation defined or performance only |
 | NC-9 | memory tagging (`TagOp`, `TagMatch`, TagGroupID) | E.b 12 | gap: E-only feature, not modelled |

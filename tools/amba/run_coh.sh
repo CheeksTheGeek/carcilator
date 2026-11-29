@@ -24,6 +24,7 @@ ACE_HOT="--topology acesys --n-cached 4 --n-lite 1 --n-lines 5 --store-lines 3 -
 ACE_X="--topology acesys --n-cached 3 --n-lite 2 --n-lines 8 --store-lines 5 --n-ops 3000 --xdata"
 ACE_XNEED='rtl_ops=[1-9][0-9]*.*rtl_checked=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*x_beats\(w,r,cd\)=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*\]'
 CHI_NEED_DMT='dmt=[1-9][0-9]* dct=[0-9]+ dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
+CHI_NEED_DCT='dmt=[0-9]+ dct=[1-9][0-9]* dwt=[0-9]+ rtl_ops=\[[1-9][0-9]*(, [1-9][0-9]*)*\].*rtl_checked=\[[1-9][0-9]*'
 CHI_RTL="--topology chisys --n-cached 3 --n-lines 9 --store-lines 6 --n-ops 3000"
 CHI_2="--topology chisys --n-cached 2 --n-lines 6 --store-lines 4 --n-ops 2500 --issue-pct 50 --set hn.SEED=5 --set rni.SEED=11"
 CHI_X="--topology chisys --n-cached 2 --n-lines 8 --store-lines 5 --n-ops 2500 --xdata"
@@ -66,6 +67,11 @@ CONFIGS=(
   "bug_chi_dmt_retfields;FAIL:VIOLATION CHI DMT-1;;twin:chi_rni_rtl;+CHI_DMT=60 +AMBA_FAULT=7"
   "bug_chi_dmt_srcid;FAIL:VIOLATION CHI DMT-2;;twin:chi_rni_rtl;+CHI_DMT=60 +AMBA_FAULT=8"
   "bug_chi_dmt_ackto;FAIL:VIOLATION CHI DMT-3;;twin:chi_rni_rtl;+CHI_DMT=60 +AMBA_FAULT=9"
+  "chi_dct;PASS;$CHI_NEED_DCT;twin:chi_rni_rtl;+CHI_DCT=60 +CHI_DMT=30"
+  "chi_dct_rtl_rnf;PASS;$CHI_NEED_DCT;twin:chi_rnf_rtl;+CHI_DCT=60"
+  "bug_chi_dct_fwdids;FAIL:VIOLATION CHI DCT-1;;twin:chi_rni_rtl;+CHI_DCT=60 +AMBA_FAULT=10"
+  "bug_chi_dct_resp;FAIL:VIOLATION CHI DCT-3;;twin:chi_rni_rtl;+CHI_DCT=60 +AMBA_FAULT=11"
+  "bug_chi_dct_homenid;FAIL:VIOLATION CHI DCT-2;;twin:chi_rni_rtl;+CHI_DCT=60 +AMBA_FAULT=12"
 )
 
 rc=0

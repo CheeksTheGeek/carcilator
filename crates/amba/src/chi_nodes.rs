@@ -51,6 +51,12 @@ pub mod fault {
     pub const DIRECT_SRC: u32 = 8;
     /// RN-F 0: the `CompAck` of a read whose data came directly is sent to the data's `SrcID`, not its `HomeNID` (rule DMT-3).
     pub const ACK_TO_SRC: u32 = 9;
+    /// Home: a Forwarding snoop carries a `FwdTxnID` that is no request's TxnID (rule DCT-1).
+    pub const DCT_FWD_IDS: u32 = 10;
+    /// RN-F 0: the forwarded `CompData` and the `FwdState` of its snoop response disagree (rule DCT-3).
+    pub const DCT_RESP_STATE: u32 = 11;
+    /// RN-F 0: the forwarded `CompData` carries a wrong `HomeNID` (rule DCT-2).
+    pub const DCT_DATA_IDS: u32 = 12;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -724,8 +730,17 @@ impl RnF {
         let data = w.data[i][line];
         let xdata = w.xd[i][line];
         let opc = f.opcode;
+        // a Forwarding snoop changes the state like its non-forwarding twin (E.b 4.8.3)
+        let base = match opc {
+            SNP_SHARED_FWD => SNP_SHARED,
+            SNP_CLEAN_FWD => SNP_CLEAN,
+            SNP_NOT_SHARED_DIRTY_FWD => SNP_NOT_SHARED_DIRTY,
+            SNP_ONCE_FWD => SNP_ONCE,
+            SNP_UNIQUE_FWD => SNP_UNIQUE,
+            o => o,
+        };
         let pick = |rng: &mut Rng, v: &[St]| v[rng.below(v.len() as u64) as usize];
-        let to = match (opc, st) {
+        let to = match (base, st) {
             (_, St::I) => St::I,
             (_, St::UCE | St::UDP) => St::I,
             (SNP_ONCE, St::UC) => pick(&mut self.rng, &[St::UC, St::SC, St::I]),
@@ -746,11 +761,6 @@ impl RnF {
             (SNP_CLEAN_SHARED, St::SC | St::SD) => pick(&mut self.rng, &[St::SC, St::I]),
             _ => St::I,
         };
-        let dirty = st.dirty();
-        let pd = dirty && !to.dirty() && opc != SNP_MAKE_INVALID;
-        let need_data = dirty && opc != SNP_MAKE_INVALID;
-        let optional = !dirty && matches!(st, St::UC | St::SC) && !matches!(opc, SNP_MAKE_INVALID | SNP_CLEAN_INVALID | SNP_CLEAN_SHARED) && (self.rng.pct(60) || (st == St::SC && f.ret_to_src));
-        let with_data = need_data || optional;
         // Resp encoding: bit 2 PassDirty; low bits the final state (UC and UD share 0b010)
         let sbits = match to {
             St::I => 0b000,
@@ -758,9 +768,57 @@ impl RnF {
             St::UC | St::UCE | St::UD | St::UDP => 0b010,
             St::SD => 0b011,
         };
-        let resp = sbits | if pd { 0b100 } else { 0 };
+        let dirty = st.dirty();
         w.stats.snoops += 1;
         w.snoop_snaps.insert((i, f.txn), w.golden[line]);
+        // Direct Cache Transfer (E.b 4.8.3, Tables 4-53, 4-54): the data goes to the Requester named by FwdNID / FwdTxnID
+        let fwd = matches!(opc, SNP_SHARED_FWD | SNP_UNIQUE_FWD) && matches!(st, St::UC | St::SC | St::UD | St::SD) && self.rng.pct(85);
+        if fwd {
+            let req_link = usize::from(f.fwd_nid).wrapping_sub(1);
+            // (state of the CompData at the Requester, Dirty passed to the Home, Dirty passed to the Requester, data also sent to the Home)
+            let (fwd_state, pd_home, pd_req, with_data) = if opc == SNP_UNIQUE_FWD {
+                (if dirty { 0b110 } else { 0b010 }, false, dirty, false)
+            } else if !dirty || to == St::SD {
+                (0b001, false, false, f.ret_to_src)
+            } else if self.rng.pct(50) {
+                (0b001, true, false, true)
+            } else {
+                (0b111, false, true, f.ret_to_src)
+            };
+            let resp = sbits | if pd_home { 0b100 } else { 0 };
+            let mut fs = fwd_state;
+            if self.fault(fault::DCT_RESP_STATE) {
+                fs = 0b010;
+            }
+            let hn = if self.fault(fault::DCT_DATA_IDS) { HN + 1 } else { HN };
+            for mut fl in data_flits(self.id, f.fwd_nid, f.fwd_txn, COMP_DATA, fwd_state, f.txn, &data, &xdata, &[0, 2], 0) {
+                fl.home_nid = hn;
+                self.ep.send(fl);
+            }
+            let g = w.golden[line];
+            w.snaps.entry((req_link, f.fwd_txn)).or_insert(g);
+            if with_data {
+                for mut fl in data_flits(self.id, HN, f.txn, SNP_RESP_DATA_FWDED, resp, 0, &data, &xdata, &[0, 2], FULLBE) {
+                    fl.fwd_state = fs;
+                    self.ep.send(fl);
+                }
+            } else {
+                self.ep.send(Flit { ch: Ch::Rsp, src: self.id, tgt: HN, txn: f.txn, opcode: SNP_RESP_FWDED, resp, fwd_state: fs, ..Default::default() });
+            }
+            if st != to {
+                w.st[i][line] = to;
+                // bit 3: data forwarded to the Requester, bit 4: and its Dirty ownership with it
+                let rep = resp | 0x8 | if pd_req { 0x10 } else { 0 };
+                w.report(self.cyc, self.id, Ev::State { node: self.id, addr: addr_of(line), from: st, to, why: Why::Snoop { opc, dat: with_data, resp: rep, dngsd: f.dngsd } });
+                w.touched.push(line);
+            }
+            return;
+        }
+        let pd = dirty && !to.dirty() && opc != SNP_MAKE_INVALID;
+        let need_data = dirty && opc != SNP_MAKE_INVALID;
+        let optional = !dirty && matches!(st, St::UC | St::SC) && !matches!(opc, SNP_MAKE_INVALID | SNP_CLEAN_INVALID | SNP_CLEAN_SHARED) && (self.rng.pct(60) || (st == St::SC && f.ret_to_src));
+        let with_data = need_data || optional;
+        let resp = sbits | if pd { 0b100 } else { 0 };
         if with_data {
             for fl in data_flits(self.id, HN, f.txn, SNP_RESP_DATA, resp, 0, &data, &xdata, &[0, 2], FULLBE) {
                 self.ep.send(fl);
@@ -820,6 +878,10 @@ struct HTx {
     snp_x: Line,
     /// The `DBID` given to the Requester: the value its `CompAck` carries as `TxnID`.
     ack_id: Option<u16>,
+    /// The snooped RN-F forwarded the data (DCT): the `FwdState` of its response.
+    fwded: Option<u8>,
+    /// The `CompAck` came before the snoop response (they use different channels).
+    acked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1046,6 +1108,8 @@ impl HnF {
             snp_partial: HashMap::new(),
             snp_x: [0; WORDS],
             ack_id: None,
+            fwded: None,
+            acked: false,
         };
         self.htx[id] = Some(t);
         match f.opcode {
@@ -1085,9 +1149,9 @@ impl HnF {
     }
 
     fn hn_begin(&mut self, w: &mut CWorld, id: usize) {
-        let (line, op, link) = {
+        let (line, op, link, rtxn, exp_ack) = {
             let t = self.htx[id].as_ref().unwrap();
-            (t.line, t.op, t.link)
+            (t.line, t.op, t.link, t.txn, t.exp_ack)
         };
         let mut targets: Vec<usize> = Vec::new();
         let snoop = self.snoop_for(op);
@@ -1101,8 +1165,23 @@ impl HnF {
                 targets.remove(0);
             }
         }
-        let (so, dngsd) = snoop.unwrap_or((0, false));
-        let rts = self.rng.pct(20);
+        let (mut so, dngsd) = snoop.unwrap_or((0, false));
+        let mut rts = self.rng.pct(20);
+        // Direct Cache Transfer: one holder and a read that ends Shared or Unique at an RN-F; a Forwarding snoop goes to that RN-F only
+        let dct = snoop.is_some()
+            && targets.len() == 1
+            && matches!(op, READ_SHARED | READ_UNIQUE)
+            && exp_ack
+            && link < self.cfg.n_rnf
+            && self.cfg.fwd_mask >> targets[0] & 1 != 0
+            && self.cfg.dct_pct > 0
+            && self.rng.pct(self.cfg.dct_pct);
+        if dct {
+            so = if op == READ_SHARED { SNP_SHARED_FWD } else { SNP_UNIQUE_FWD };
+            if op == READ_UNIQUE {
+                rts = false;
+            }
+        }
         // scoreboard snapshot of the line as the request starts (replaced by the owner's line when a snoop answers)
         let snap = w.golden[line];
         for &r in &targets {
@@ -1110,7 +1189,16 @@ impl HnF {
             self.snp_ctr[r] = (txn + 1) & 0xFFF;
             let rid = self.rid(r);
             self.snp_map.insert((r, txn), id);
-            self.send_rn(r, Flit { ch: Ch::Snp, src: HN, tgt: rid, txn, opcode: so, addr: addr_of(line), ret_to_src: rts, dngsd, ..Default::default() });
+            let mut fwd_txn = rtxn;
+            if dct && self.fault(fault::DCT_FWD_IDS) {
+                fwd_txn ^= 0x155;
+            }
+            let (fwd_nid, fwd_txn) = if dct { (self.rid(link), fwd_txn) } else { (0, 0) };
+            self.send_rn(r, Flit { ch: Ch::Snp, src: HN, tgt: rid, txn, opcode: so, addr: addr_of(line), ret_to_src: rts, dngsd, fwd_nid, fwd_txn, ..Default::default() });
+            if dct {
+                // the Requester's CompAck carries the snoop's TxnID as DBID (E.b 2.6.1)
+                self.htx[id].as_mut().unwrap().ack_id = Some(txn);
+            }
         }
         let t = self.htx[id].as_mut().unwrap();
         t.snap = snap;
@@ -1159,6 +1247,9 @@ impl HnF {
             let t = self.htx[id].as_ref().unwrap();
             (t.line, t.op)
         };
+        if let Some(fs) = self.htx[id].as_ref().unwrap().fwded {
+            return self.hn_dct_done(w, id, fs);
+        }
         // stale-data fault: the dirty snoop data is dropped
         if matches!(op, READ_UNIQUE | READ_SHARED) && self.htx[id].as_ref().unwrap().pd.is_some() && self.fault(fault::STALE_DATA) {
             let t = self.htx[id].as_mut().unwrap();
@@ -1206,6 +1297,23 @@ impl HnF {
         let txn = self.next_sn_txn();
         self.sn_map.insert(txn, id);
         txn
+    }
+
+    /// The snooped RN-F forwarded the data to the Requester (DCT): track the Requester's copy and wait for its `CompAck`.
+    fn hn_dct_done(&mut self, w: &mut CWorld, id: usize, fs: u8) {
+        let (line, link) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.line, t.link)
+        };
+        if fs & 3 != 0 && link < self.cfg.n_rnf {
+            self.dir[line] |= bit(link);
+        }
+        w.stats.dct += 1;
+        if self.htx[id].as_ref().unwrap().acked {
+            self.hn_done(id);
+        } else {
+            self.htx[id].as_mut().unwrap().phase = Ph::WaitAck;
+        }
     }
 
     fn sn_read(&mut self, id: usize, line: usize) {
@@ -1374,11 +1482,23 @@ impl HnF {
     fn hn_rsp(&mut self, w: &mut CWorld, l: usize, f: Flit) {
         match f.opcode {
             SNP_RESP => self.hn_snoop_resp(w, l, f),
+            SNP_RESP_FWDED => {
+                if let Some(&id) = self.snp_map.get(&(l, f.txn)) {
+                    self.htx[id].as_mut().unwrap().fwded = Some(f.fwd_state & 7);
+                }
+                self.hn_snoop_resp(w, l, f);
+            }
             COMP_ACK => {
                 // the CompAck's TxnID is the DBID the Requester was given (a tracker index, or the TxnID of the Home's request to the Subordinate)
-                let found = self.htx.iter().position(|t| t.as_ref().is_some_and(|t| t.phase == Ph::WaitAck && t.link == l && t.ack_id == Some(f.txn)));
+                let found = self.htx.iter().position(|t| t.as_ref().is_some_and(|t| t.link == l && t.ack_id == Some(f.txn)));
                 if let Some(id) = found {
-                    self.hn_done(id);
+                    let t = self.htx[id].as_mut().unwrap();
+                    if t.phase == Ph::WaitAck {
+                        self.hn_done(id);
+                    } else {
+                        // a Direct Cache Transfer: the CompAck may overtake the snoop response
+                        t.acked = true;
+                    }
                 }
             }
             _ => {}
@@ -1386,8 +1506,16 @@ impl HnF {
     }
 
     fn hn_dat(&mut self, w: &mut CWorld, l: usize, f: Flit) {
+        // Direct Cache Transfer: the snooped RN-F's CompData for the Requester is routed to the Request Node it names (the scoreboard snapshot was taken by the snoopee)
+        if f.opcode == COMP_DATA {
+            let to = usize::from(f.tgt).wrapping_sub(1);
+            if to < self.cfg.n_rn && to != l {
+                self.send_rn(to, f);
+            }
+            return;
+        }
         match f.opcode {
-            SNP_RESP_DATA => {
+            SNP_RESP_DATA | SNP_RESP_DATA_FWDED => {
                 let key = (l, f.txn);
                 let Some(&id) = self.snp_map.get(&key) else { return };
                 let t = self.htx[id].as_mut().unwrap();
@@ -1399,6 +1527,16 @@ impl HnF {
                 if e.0 == 0b11 {
                     let (_, data, xdata) = t.snp_partial.remove(&key).unwrap();
                     t.snp_x = xdata;
+                    if f.opcode == SNP_RESP_DATA_FWDED {
+                        // the data went to the Requester as well: the Home only keeps Dirty data that was passed to it
+                        t.fwded = Some(f.fwd_state & 7);
+                        let line = t.line;
+                        if f.resp & 4 != 0 {
+                            self.hn_background_write(line, data, xdata);
+                        }
+                        self.hn_snoop_resp(w, l, f);
+                        return;
+                    }
                     // Dirty data of a request that never hands the line on goes to memory at once: the snoopee may keep a Unique copy and
                     // write newer data back before this request finishes, which must reach memory after this older data
                     let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID);

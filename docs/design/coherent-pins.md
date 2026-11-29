@@ -65,6 +65,17 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
   channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
   back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data bits are carried like CHI's (`chi_xdata`, `ace_xdata` runs).
 
+### Direct Cache Transfer (`+CHI_DCT=n`)
+
+* A ReadShared / ReadUnique with exactly one other holder (a Rust RN-F: `FWD_MASK`; the RTL RN-F does not understand forwarding snoops) is snooped with `SnpSharedFwd` /
+  `SnpUniqueFwd` (`FwdNID` / `FwdTxnID` = the Requester's SrcID / TxnID, `RetToSrc` 0 for Unique). The snoopee sends `CompData` straight to the Requester (`HomeNID` = the
+  Home, `DBID` = the snoop's TxnID, which is the TxnID the Requester's `CompAck` then carries) and `SnpResp*Fwded_*` (RSP) or `SnpRespData*Fwded_*` (DAT) to the Home
+  (Tables 4-29, 4-31, 4-53: UC / SC -> SC or I forwarding SC, UD / SD -> SD, or SC / I with Dirty passed to the Home (`_PD_Fwded_SC`) or to the Requester
+  (`_Fwded_SD_PD`); Table 4-54 for Unique). The Home routes the data to the Requester, records its copy from `FwdState`, writes back Dirty data passed to it, and finishes
+  when the snoop response and the `CompAck` (either order) are in. An `I` / `UCE` snoopee answers without forwarding (the non-forwarding twin). Rules DCT-1 .. DCT-3; faults
+  10 (Home: `FwdTxnID`), 11 (RN-F 0: `FwdState` disagrees with the forwarded data), 12 (RN-F 0: `HomeNID` of the forwarded data). The state reports of a forwarding snoopee carry
+  bit 3 of `resp` (data forwarded) and bit 4 (Dirty passed to the Requester) for SNP-3.
+
 ### Direct Memory Transfer (`+CHI_DMT=n`)
 
 * The Home may answer a read that completes with a `CompAck` and ends Unique Clean at the Requester (ReadShared / ReadClean / ReadNotSharedDirty with no other copy, ReadUnique)
@@ -77,7 +88,7 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
 
 ## Gaps (honest list)
 
-* DCT / DWT, atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins (DMT is, see below).
+* DWT, atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins (DMT and DCT are, see below).
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
 * Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
   configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

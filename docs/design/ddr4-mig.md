@@ -184,6 +184,19 @@ of it), everything else passes. `MigStats::max_rmw`; test `wr_bytes_read_modify_
 | independent DFI master (`tb_dfi_master.sv`), composed and fast | `DFIM: PASS (286 reads checked, 314 writes, ...)`, DDR4 and DFI violations 0 (4509 DFI cycles, 1271 commands monitored); faults 1..4: `DFI-WR-1`, `DFI-RD-3`, `DFI-WR-4`, `DFI-X-1` reported |
 | `cargo test -p ddr4-dfi` / `-p ddr4-mig --release` | catalogue 5, diff 3, train 4, native 8, axi 4, ranks 4, app_rules 3, refzq 1: all pass; trained traffic: 0 violations, the same board untrained: 195 of 195 reads wrong |
 
+## Results of the runs of 2026-11-29 (per bit training and the DQ data eye; Carcilator, `taskset -c 1`)
+
+| run | result |
+|---|---|
+| `tools/mig/run_all.sh` (all configurations, negatives, faults) | `ALL PASS`; every composed / fast pair passes with `DDR4 / DFI / MIG VIOLATIONS: 0` (n64 15051 reads, e72 ECC, a64 AXI, x16 parts, se, dual UDIMM, dual RDIMM); the composed run only differs from the fast one by the calibration time in ui cycles (n24: 28066 vs 21046) |
+| eye testbench DDR4-2400 (`n24`, `-D EYEBRD -D TCKPS=833 -D G2400`), composed | `MIG: PASS (4975 reads checked, 5025 writes)`, `DDR4 VIOLATIONS: 0`, `DFI VIOLATIONS: 0`, `DDR4 EYE-SWEEP-HITS: 26317` (the probes of the sweeps); VrefDQ range 1 code 16 = 70.40 % (passing codes 1..31 = 60.65 % .. 80.15 %); lane 0 write taps 19 11 19 9 13 17 10 16 (8 ps per tap, windows e.g. 6..33), read taps 26 22 18 23 19 17 21 17 |
+| eye testbench DDR4-3200 (`n32`), composed | `MIG: PASS (4975 reads, 5025 writes)`, 0 / 0 / 0 violations, `EYE-SWEEP-HITS: 31782`; VrefDQ code 16 = 70.40 % (codes 5..27 = 63.25 % .. 77.55 %); lane 0 write taps 19 12 20 9 15 17 11 18 (6 ps per tap), DM_n tap 25 (window 23..28), read taps 34 33 31 33 32 31 33 32 (windows cut by the end of the 48 taps at 47) |
+| the same two benches untrained (`+DDR4_NOBIT`: lane stages only) | `MIG: FAIL` (986 reads wrong / unknown), `DDR4 VIOLATIONS: 129516` (2400) / `140657` (3200), `DDR4 TdIVW violated` |
+| the same two benches on the fast path | `MIG: PASS`, identical read / write counts (4975 / 5025) |
+| `tools/ddr4/run_all.sh` (x8 / x16 at DDR4-1600K / 2400R / 3200AA, 19 directed feature tests, x4, 2133->3200, hot, two ranks, hand-typed timings, 10 + 6 + 1 negatives, rank negatives) | all `DDR4: PASS`, `DDR4 VIOLATIONS: 0`, detected errors == injected; negatives name exactly their rule |
+| `cargo test -p ddr4` (with and without `--features mutation`) | 239 passed each; `-p ddr4-dfi` 18, `-p ddr4-mig` 22 passed; `cargo clippy --all-targets -D warnings` clean (also with `--features mutation`) |
+| `crates/ddr4-dfi/tests/eye_train.rs` | untrained: 4074 (2400) / 4991 (3200) device violations, 25 / 100 of 100 read clocks wrong; trained: 0 violations, reads identical to the fast path; two ranks 24 ps apart trained 3 taps apart; named failures `WR-DESKEW rank 0 lane 5 bit 3`, `RD-DESKEW rank 0 lane 2 bit 7` |
+
 ## Known gaps
 
 * **DFI spec not on disk**: the DFI PDF is login-gated; docs/ref/dfi/ has no section citations, its rule set (33) is written from public DFI 4.0/5.x knowledge and

@@ -9,7 +9,7 @@
 // queued the cycle after the request is processed, loopback depth, descriptor contents, LFPS burst lengths (Polling 1 us / 10 us; exit answer 1.2 us from U1, 81 us from
 // U2 / U3), PHY sequencing (P0 for every LFPS and for training; U1 = P1, U2 = P2, U3 = P3; the host always initiates low power entry and exit).
 // Device-initiated power management (build-time parameters, all off by default): DEV_PM_IDLE (one LGO_U1 / LGO_U2 request after this many idle cycles once the host
-// enabled function remote wake), ECHO_DELAY (loopback echo available this many cycles after its OUT packet), DEV_WAKE (leave U1 / U2 by LFPS when the echo is ready, the
+// set U1_ENABLE / U2_ENABLE), ECHO_DELAY (loopback echo available this many cycles after its OUT packet), DEV_WAKE (leave U1 / U2 by LFPS when the echo is ready, the
 // ERDY then follows in U0), U3_WAKE (remote wakeup from U3 after this many cycles: LFPS wakeup, then a FUNCTION_WAKE device notification).
 // Inband reset: a TS2 with the Reset bit in Polling / Recovery.Configuration makes the upstream port go through Hot Reset.Active (TS2 with Reset, at least 16, then de-asserted) and
 // Hot Reset.Exit (idle symbols) to U0 with the function reset (address 0, unconfigured, endpoint state cleared); WARM_DET (cycles, 0 = off) detects a Warm Reset (LFPS this long),
@@ -566,10 +566,12 @@ module usb3_dev_pipe #(
               configured = (wval[7:0] != 0);
               out_expect = 0; in_next = 0; in_inflight = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; out_nrdy = 0; in_nrdy = 0;
             end else if (rx_dpp[0] == 8'h00 && (req == 8'h30 || req == 8'h31)) begin
+            end else if (rx_dpp[0] == 8'h00 && req == 8'd3 && (wval == 16'd48 || wval == 16'd49)) begin
+              // SET_FEATURE(U1_ENABLE / U2_ENABLE): the device may initiate U1 / U2 entry (9.4.9)
+              dev_pm_armed = 1;
             end else if (rx_dpp[0] == 8'h01 && req == 8'd3 && wval == 16'h0) begin
               // SET_FEATURE(FUNCTION_SUSPEND): wIndex bit 9 = function remote wake enable
               func_wake_en = rx_dpp[5][1];
-              if (func_wake_en) dev_pm_armed = 1;
             end else ok = 0;
             if (!ok) begin
               ctl_stage = 0;

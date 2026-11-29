@@ -264,6 +264,8 @@ impl Device {
                 self.fifo.clear();
             }
             (0x00, 0x31) | (0x00, 0x30) => {}
+            // SET_FEATURE(U1_ENABLE / U2_ENABLE / LTM_ENABLE), device recipient (9.4.9): accepted (U1 / U2 enable lets the device initiate the entry)
+            (0x00, 3) if matches!(wval, 48..=50) => {}
             // SET_FEATURE(FUNCTION_SUSPEND): wIndex bit 8 = function suspend, bit 9 = function remote wake enable (9.2.5.4, Table 9-7)
             (0x01, 3) if wval == 0 => {
                 let idx = u16::from_le_bytes([data[4], data[5]]);
@@ -596,7 +598,7 @@ impl Host {
             Pkt::Lmp(l) => {
                 if l.sub == LMP_PORT_CAP && !self.peer_cap {
                     self.peer_cap = true;
-                    self.mac.send(Pkt::Lmp(Lmp::port_cfg()), None);
+                    self.mac.send(Pkt::Lmp(Lmp::port_cfg_gen(self.mac.cfg.gen2)), None);
                 }
             }
             Pkt::Tp(t) => self.on_tp(t),

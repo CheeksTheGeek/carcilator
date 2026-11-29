@@ -45,6 +45,7 @@ RUNS=(
   "dpm|FAIL:U3-X10|+USB3_HOSTFAULT +USB3_SIZES=64"
   "rst|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,hot_resets,warm_resets"
   "rst|FAIL:U3-X9|+FAULT=11 +USB3_SIZES=64"
+  "rst|FAIL:U3-P10|+USB3_WARMSHORT +USB3_SIZES=64"
   "rst|FAIL:U3-T4|+FAULT=12 +USB3_SIZES=64"
   "rst|FAIL:U3-P11|+FAULT=13 +USB3_SIZES=64"
 )

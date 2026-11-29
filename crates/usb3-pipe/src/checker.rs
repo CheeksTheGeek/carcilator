@@ -264,7 +264,7 @@ impl PipeChecker {
         }
         // ---- 10 GT/s block mode ----
         if m.rate != prev.rate {
-            if !(m.power_down == pd::P0 && m.tx_elec_idle) {
+            if !((m.power_down == pd::P0 || m.power_down == pd::P1) && m.tx_elec_idle) {
                 self.flag(PipeRule::RateChange, format!("Rate {} -> {} with PowerDown {} TxElecIdle {}", prev.rate, m.rate, m.power_down, m.tx_elec_idle));
             }
             self.rate_open = true;

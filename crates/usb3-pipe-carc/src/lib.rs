@@ -125,7 +125,8 @@ impl Foreign for Usb3PipeHost {
         let mut timing = Timing { rxdetect_quiet: quiet_cycles, tseq_sets: tseq, ..Timing::default() };
         if warm != 0 {
             // scaled Warm Reset (defined here, README): tReset = WARM cycles instead of 100 ms; the checker limits scale with it
-            timing.t_reset = warm;
+            // +USB3_WARMSHORT: the Warm Reset LFPS is 0.4 x WARM, below the 0.8 x WARM the checker allows (rule U3-P10)
+            timing.t_reset = if init.test_plusarg("USB3_WARMSHORT") { warm * 4 / 10 } else { warm };
         }
         let mut host = Host::new(timing);
         let seed = init.plusarg("USB3_SEED=").and_then(|v| v.parse().ok()).unwrap_or(init.param_int("SEED").unwrap_or(1) as u64);
@@ -167,6 +168,10 @@ impl Foreign for Usb3PipeHost {
             let idx: u16 = if nowake { 0x0100 } else { 0x0200 };
             let mut s = [0x01u8, 3, 0, 0, 0, 0, 0, 0];
             s[4..6].copy_from_slice(&idx.to_le_bytes());
+            // U1_ENABLE (selector 48, device recipient): lets the device initiate U1 entry (9.4.9)
+            if !nowake {
+                host.jobs.push_back(Job::Control { setup: [0x00, 3, 48, 0, 0, 0, 0, 0], out: Vec::new() });
+            }
             host.jobs.push_back(Job::Control { setup: s, out: Vec::new() });
             if !nowake {
                 host.jobs.push_back(Job::WaitLink(L::U1));

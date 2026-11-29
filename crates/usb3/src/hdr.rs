@@ -142,6 +142,10 @@ impl Lmp {
     pub fn port_cfg() -> Lmp {
         Lmp { sub: LMP_PORT_CFG, w0: 1, dw1: 0, dw2: 0 }
     }
+    /// Port Configuration LMP: the link speed field is reserved (zero) when not operating at Gen 1x1 (Table 8-9).
+    pub fn port_cfg_gen(gen2: bool) -> Lmp {
+        Lmp { sub: LMP_PORT_CFG, w0: if gen2 { 0 } else { 1 }, dw1: 0, dw2: 0 }
+    }
     pub fn port_cfg_resp(accepted: bool) -> Lmp {
         Lmp { sub: LMP_PORT_CFG_RESP, w0: accepted as u32, dw1: 0, dw2: 0 }
     }

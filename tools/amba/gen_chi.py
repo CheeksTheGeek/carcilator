@@ -37,7 +37,7 @@ WIDTH = {'req': 135, 'rsp': 65, 'snp': 96, 'dat': 370}
 CHANS = ['req', 'rsp', 'snp', 'dat']
 # channels each link carries: (direction a: end that sends REQ transmits, direction b)
 KINDS = {'rnf': (['req', 'rsp', 'dat'], ['rsp', 'dat', 'snp']), 'rni': (['req', 'rsp', 'dat'], ['rsp', 'dat']), 'sn': (['req', 'dat'], ['rsp', 'dat'])}
-REP = [('v', 1), ('kind', 2), ('line', 8), ('from', 3), ('to', 3), ('opc', 7), ('resp', 3), ('dat', 1), ('dngsd', 1), ('txn', 12), ('mask', 8), ('data', 512)]
+REP = [('v', 1), ('kind', 2), ('line', 8), ('from', 3), ('to', 3), ('opc', 7), ('resp', 5), ('dat', 1), ('dngsd', 1), ('txn', 12), ('mask', 8), ('data', 512), ('fnid', 7), ('ftxn', 12)]
 
 
 def end_ports(pfx, tx, rx):
@@ -116,7 +116,7 @@ def chi_gen(a, topo, G):
     for k in range(nk):
         mon_in += [(f'rf{k}_rep_{n}', w) for n, w in REP]
     S.append(G.foreign('amba_chi_mon', 'ChiMonitorF', {**common, 'N_LINKS': n_links, 'N_RNF_MODEL': nm, 'N_RTL_RNF': nk, 'N_RTL': n_rtl, 'OPS': a.n_ops, 'QUIET': 100,
-                                                       'MAX_CYCLES': 3_000_000, 'FAULT': 0}, mon_in, [('violations', 32), ('done', 1), ('fail', 1)]))
+                                                       'MAX_CYCLES': 3_000_000, 'FAULT': 0, 'DVM_RTL': 0}, mon_in, [('violations', 32), ('done', 1), ('fail', 1)]))
     shell = '\n'.join(S)
 
     # ----- the testbench
@@ -149,7 +149,7 @@ def chi_gen(a, topo, G):
     parts.append(f'  chi_rni {G.inst_params(rp)} u_rni (.aclk(aclk), .aresetn(aresetn),\n' + conn_text(pairs) +
                  ',\n    .done(rtl_done[0]), .err(rtl_err[0]), .checked(rtl_checked[0 +: 32]), .ops(rtl_ops[0 +: 32]));')
     # the Home
-    hp = {**common, 'N_RN': n_rn, 'RETRY_PCT': 4, 'DMT_PCT': 0, 'DCT_PCT': 0, 'DWT_PCT': 0, 'FWD_MASK': (1 << nm) - 1, 'SEED': 1, 'FAULT': 0}
+    hp = {**common, 'N_RN': n_rn, 'RETRY_PCT': 4, 'DMT_PCT': 0, 'DCT_PCT': 0, 'DWT_PCT': 0, 'FWD_MASK': (1 << (n_rnf if a.rtl_fwd else nm)) - 1, 'SEED': 1, 'FAULT': 0}
     hp.update(G.kv(a, 'hn'))
     pairs = []
     for l in range(n_rn):
@@ -164,7 +164,7 @@ def chi_gen(a, topo, G):
     pairs = end_conn('', sn_link, 'b', ['rsp', 'dat'], ['req', 'dat'])
     parts.append(f'  amba_chi_sn {G.inst_params(sp)} u_sn (.aclk(aclk), .aresetn(aresetn),\n' + conn_text(pairs) + ');')
     # the monitor
-    mp = {**common, 'N_LINKS': n_links, 'N_RNF_MODEL': nm, 'N_RTL_RNF': nk, 'N_RTL': n_rtl, 'OPS': a.n_ops, 'QUIET': 100, 'MAX_CYCLES': 3_000_000, 'FAULT': 0}
+    mp = {**common, 'N_LINKS': n_links, 'N_RNF_MODEL': nm, 'N_RTL_RNF': nk, 'N_RTL': n_rtl, 'OPS': a.n_ops, 'QUIET': 100, 'MAX_CYCLES': 3_000_000, 'FAULT': 0, 'DVM_RTL': int(a.rtl_fwd)}
     mp.update(G.kv(a, 'mon'))
     pairs = [(n, n) for i, k in enumerate(kinds) for n, w in nets(i, k)]
     pairs += [('flush', 'flush'), ('rtl_done', 'rtl_done'), ('rtl_err', 'rtl_err'), ('rtl_ops', 'rtl_ops'), ('rtl_checked', 'rtl_checked')]

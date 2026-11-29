@@ -433,6 +433,8 @@ struct RepPort {
     txn: usize,
     mask: usize,
     data: usize,
+    fnid: usize,
+    ftxn: usize,
 }
 
 fn st_of(c: u64) -> St {
@@ -466,6 +468,9 @@ pub struct ChiMonitorF {
     printed_e: usize,
     announced: bool,
     flushed: bool,
+    /// forwarding snoops (DCT) and SnpDVMOp the RTL RN-Fs answered, as they reported them
+    rtl_dct: u64,
+    rtl_dvm: u64,
 }
 
 fn word32(io: &Io<'_>, p: Option<usize>, k: usize) -> u64 {
@@ -487,7 +492,8 @@ impl Foreign for ChiMonitorF {
             quiet: param(init, "QUIET", 100) as u64,
             max_cycles: param(init, "MAX_CYCLES", 3_000_000) as u64,
             fault: fault_code(init),
-            dvm_links: (1u32 << n_model.min(31)) - 1,
+            // the links that receive SnpDVMOp: the RN-F models, and the RTL RN-Fs when the Home is told to send them to those too
+            dvm_links: ((1u32 << n_model.min(31)) - 1) | if param(init, "DVM_RTL", 0) != 0 { ((1u32 << n_rtl_rnf.min(31)) - 1) << n_model.min(31) } else { 0 },
         };
         let mut cfg = cfg;
         if n_model == 0 {
@@ -510,6 +516,8 @@ impl Foreign for ChiMonitorF {
                     txn: g("txn"),
                     mask: g("mask"),
                     data: g("data"),
+                    fnid: g("fnid"),
+                    ftxn: g("ftxn"),
                 }
             })
             .collect();
@@ -533,6 +541,8 @@ impl Foreign for ChiMonitorF {
             printed_e: 0,
             announced: false,
             flushed: false,
+            rtl_dct: 0,
+            rtl_dvm: 0,
         }
     }
 
@@ -583,6 +593,11 @@ impl Foreign for ChiMonitorF {
                 let v = io.input(r.data).val_plane().to_vec();
                 *d = v.get(k).copied().unwrap_or(0);
             }
+            if kind == 3 {
+                // a SnpDVMOp answered: no cache event
+                self.rtl_dvm += 1;
+                continue;
+            }
             if line >= w.golden.len() {
                 continue;
             }
@@ -595,6 +610,12 @@ impl Foreign for ChiMonitorF {
                 let txn = rd(io, Some(r.txn)) as u16;
                 let g = w.golden[line];
                 w.snoop_snaps.insert((r.link, txn), g);
+                if resp & 8 != 0 {
+                    // Direct Cache Transfer: the line also went to the Requester named by FwdNID / FwdTxnID; its CompData is checked against this snapshot
+                    let (fnid, ftxn) = (rd(io, Some(r.fnid)) as usize, rd(io, Some(r.ftxn)) as u16);
+                    w.snaps.entry((fnid.wrapping_sub(1), ftxn)).or_insert(g);
+                    self.rtl_dct += 1;
+                }
             }
             if kind == 0 {
                 let mask = rd(io, Some(r.mask)) as u8;
@@ -636,7 +657,7 @@ impl Foreign for ChiMonitorF {
             if !fail {
                 let st = &w.stats;
                 io.print(&format!(
-                    "AMBA-CHI {}: CLEAN cycles={} rnf_ops={} snoops={} retries={} dmt={} dct={} dwt={} rtl_ops={rtl_ops:?} rtl_checked={rtl_checked:?} flits={} excl={}/{} atm={} dvm={}\n",
+                    "AMBA-CHI {}: CLEAN cycles={} rnf_ops={} snoops={} retries={} dmt={} dct={} dwt={} rtl_ops={rtl_ops:?} rtl_checked={rtl_checked:?} flits={} excl={}/{} atm={} dvm={} rtl_dct={} rtl_dvm={}\n",
                     self.name,
                     self.mon.cyc,
                     st.ops,
@@ -649,7 +670,9 @@ impl Foreign for ChiMonitorF {
                     st.excl_pass,
                     st.excl_fail,
                     st.atomics,
-                    st.dvm
+                    st.dvm,
+                    self.rtl_dct,
+                    self.rtl_dvm
                 ));
             }
         }

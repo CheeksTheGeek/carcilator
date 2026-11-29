@@ -503,6 +503,7 @@ def main():
     ap.add_argument('--n-ops', type=int, default=3000, help='operations per manager')
     ap.add_argument('--issue-pct', type=int, default=30)
     ap.add_argument('--n-rtl-rnf', type=int, default=0, help='chisys: RTL RN-F (rtl/amba_ref/chi_rnf.sv) instances next to the --n-cached RN-F models')
+    ap.add_argument('--rtl-fwd', action='store_true', help='chisys: the Home also sends Forwarding snoops (DCT) and SnpDVMOp to the RTL RN-Fs, which answer them')
     ap.add_argument('--xdata', action='store_true', help='chisys / acesys / acemodel: the RTL RN-I / ACE-Lite DMA writes data with unknown bits (they must come back unchanged)')
     # stream
     ap.add_argument('--dest-bits', type=int, default=4)

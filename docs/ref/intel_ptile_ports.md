@@ -57,7 +57,7 @@ multi-port (2x8, 4x4) shells are not generated (gap).
 | `p0_tx_st_err_i` | input | 2 | 1 | tx | 683059 v26.1.1 4.4.5 Tbl 56 | with eop: nullify the packet |
 | `p0_tx_cdts_limit_o` | output | 16 | 16 | credit | 683059 v26.1.1 4.4.7 Tbl 57 | cumulative link-partner credit limit, rolls over; header types use the low 12 bits |
 | `p0_tx_cdts_limit_tdm_idx_o` | output | 3 | 3 | credit | 683059 v26.1.1 4.4.7 Tbl 57 | 000 PH 001 NPH 010 CPLH 011 rsv 100 PD 101 NPD 110 CPLD 111 rsv |
-| `p0_10bits_tag_req_en_o` | output | 8 | 8 | tag | 683059 v26.1.1 4.4.8 Tbl 58 | per PF; x16 core only (always-on 10-bit tags on Port 0) |
+| `p0_10bits_tag_req_en_o` | output | 8 | 8 | tag | 683059 v26.1.1 4.4.8 Tbl 58 | per PF; x16 core only (always-on 10-bit tags on Port 0); the shell drives bit 0 from Device Control 2 bit 12 of PF0 |
 | `p0_link_up_o` | output | 1 | 1 | status | 683059 v26.1.1 4.5 Tbl 61 |  |
 | `p0_dl_up_o` | output | 1 | 1 | status | 683059 v26.1.1 4.5 Tbl 61 |  |
 | `p0_ltssm_state_o` | output | 6 | 6 | status | 683059 v26.1.1 4.5 Tbl 61 | 6'h11 = S_L0 (encoding in Tbl 61) |

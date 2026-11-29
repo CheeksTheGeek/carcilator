@@ -45,7 +45,7 @@ module ptile_ref #(
   // TX (to the IP)
   output reg  [NSEG*256-1:0] tx_st_data,
   output reg  [NSEG*128-1:0] tx_st_hdr,
-  output wire [NSEG*32-1:0]  tx_st_tlp_prfx,
+  output reg  [NSEG*32-1:0]  tx_st_tlp_prfx,
   output reg  [NSEG-1:0]     tx_st_sop,
   output reg  [NSEG-1:0]     tx_st_eop,
   output reg  [NSEG-1:0]     tx_st_valid,
@@ -65,7 +65,14 @@ module ptile_ref #(
   initial if (!$value$plusargs("PTILE_FAULT=%d", FAULT)) FAULT = 0;
 
   assign tx_st_err = {NSEG{1'b0}};
-  assign tx_st_tlp_prfx = {NSEG*32{1'b0}};
+  // +PTILE_WIDE_TAGS=1: the DMA's read requests use 10-bit tags (T8 = 1: tags 256..287); =2: T9 = 1 (512..543). The completions must come back
+  // with the same T9/T8 (error code 7 otherwise). +PTILE_PREFIX=1: the DMA write-back carries a PASID TLP prefix (Fmt 100, Type 1_0001).
+  integer WIDE, PREFIX;
+  initial begin
+    if (!$value$plusargs("PTILE_WIDE_TAGS=%d", WIDE)) WIDE = 0;
+    if (!$value$plusargs("PTILE_PREFIX=%d", PREFIX)) PREFIX = 0;
+    tx_st_tlp_prfx = {NSEG*32{1'b0}};
+  end
 
   wire rst = ~reset_status_n | ~link_up;
 
@@ -271,6 +278,7 @@ module ptile_ref #(
         end
         if (h_kind == K_CPL) begin
           if (!tg_act[cur_hdr[44:40]]) begin err_set <= 1'b1; err_code <= 4'h6; end
+          else if ((WIDE == 1 && !cur_hdr[115]) || (WIDE == 2 && !cur_hdr[119])) begin err_set <= 1'b1; err_code <= 4'h7; end
           else if (cur_hdr[79:77] != 3'b000) begin err_set <= 1'b1; err_code <= 4'h1; end
         end
       end else begin
@@ -427,6 +435,8 @@ module ptile_ref #(
               h = 128'h0;
               h[127:96] = dw0((|d_addr[63:32]) ? 3'b001 : 3'b000, 5'b00000, d_chunk[11:2]);
               h[95:64]  = {16'h0, 3'b000, d_tag, (d_chunk == 32'd4) ? 4'h0 : 4'hf, 4'hf};
+              if (WIDE == 1 || FAULT == 16) h[115] = 1'b1;
+              if (WIDE == 2) h[119] = 1'b1;
               if (|d_addr[63:32]) begin h[63:32] = d_addr[63:32]; h[31:0] = d_addr[31:0]; end
               else begin h[63:32] = d_addr[31:0]; end
               push(2'd0, h, 14'h0, 11'd0, 32'h0);
@@ -551,7 +561,7 @@ module ptile_ref #(
       o_rp <= 6'd0; cur_v <= 1'b0; tx_st_valid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
       rdy_sh <= 3'b0; flr_flush_done <= 1'b0;
     end else begin
-      tx_st_valid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
+      tx_st_valid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}}; tx_st_tlp_prfx <= {NSEG*32{1'b0}};
       if (rdy_sh[1] || FAULT == 2) begin   // FAULT 2: valid in cycles that are not ready cycles
         rp_v = o_rp; cv_v = cur_v; ck_v = cur_kind; ch_v = cur_h; ci_v = cur_idx; cn_v = cur_ndw; cd_v = cur_done; cm_v = cur_imm; sp_v = cur_sopp;
         flr_flush_done <= 1'b0;
@@ -574,6 +584,7 @@ module ptile_ref #(
             end
             if (ck_v == 2'd2) sd[31:0] = cm_v;
             tx_st_data[sg*256 +: 256] <= sd;
+            tx_st_tlp_prfx[sg*32 +: 32] <= (sp_v && PREFIX != 0 && ck_v == 2'd1) ? ((PREFIX == 2) ? 32'h1234_5678 : (32'h9100_0000 | 32'h000a_bcde)) : 32'h0;   // PREFIX 2: not a prefix (Fmt 000)
             tx_st_valid[sg] <= 1'b1;
             tx_st_sop[sg] <= sp_v;
             tx_st_hdr[sg*128 +: 128] <= sp_v ? ch_v : 128'h0;

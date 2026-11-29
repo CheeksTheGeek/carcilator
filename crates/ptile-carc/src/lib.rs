@@ -8,6 +8,7 @@
 //! of the model, default 27), `+PTILE_TX_STALL=<period>,<low>` (`tx_st_ready_o` low for `low` cycles of every `period`).
 
 pub mod conv;
+pub mod bridge;
 pub mod core;
 pub mod programs;
 
@@ -60,6 +61,7 @@ struct Ports {
     pm_state: usize,
     pm_dstate: usize,
     flr_rcvd: usize,
+    tag10: usize,
 }
 
 pub struct PtileCore {
@@ -184,6 +186,7 @@ impl PtileCore {
         io.set_output(p.pm_state, u64::from(o.pm_state));
         io.set_output(p.pm_dstate, u64::from(o.pm_dstate));
         io.set_output(p.flr_rcvd, u64::from(o.flr_rcvd_pf));
+        io.set_output(p.tag10, u64::from(o.tag10_en));
     }
 }
 
@@ -252,6 +255,7 @@ impl Foreign for PtileCore {
             pm_state: o("p0_pm_state_o"),
             pm_dstate: o("p0_pm_dstate_o"),
             flr_rcvd: o("p0_flr_rcvd_pf_o"),
+            tag10: o("p0_10bits_tag_req_en_o"),
         };
         PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false }
     }

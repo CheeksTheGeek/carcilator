@@ -181,6 +181,22 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             t.bar = 0;
             place(s, 120, true, &[t], M);
         }),
+        ("PT-ID-05", |s, _| {
+            for x in s.iter_mut() {
+                x.tag10_en = true;
+            }
+            let mut r = mrd(0x1000, 4, 6);
+            r.hdr[0] |= 1 << 19; // tag 0x106
+            place(s, 150, false, &[r], M);
+            let mut c = cpld(6, 4);
+            c.bar = 0;
+            place(s, 250, true, &[c], M); // the completion has T8 = 0
+        }),
+        ("PT-ID-06", |s, _| {
+            let mut r = mrd(0x1000, 4, 6);
+            r.hdr[0] |= 1 << 19;
+            place(s, 150, false, &[r], M); // 10-bit tag with p0_10bits_tag_req_en_o low
+        }),
         ("PT-TE-01", |s, _| {
             let mut g = seg_of(&mwr(0x4000, 24), false, 0);
             g.err = true;

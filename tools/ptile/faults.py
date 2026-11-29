@@ -17,6 +17,8 @@ FAULTS = {
     'intx-with-msi': (12, 'PT-IN-02', '', 'dma_e2e'),
     'msi-vector-beyond-mme': (13, 'PT-IN-04', '', 'dma_e2e'),
     'flr-completed-held': (14, 'PT-FL-03', '', 'flr_only'),
+    'tag10-not-enabled': (16, 'PT-ID-06', '', 'dma_e2e'),
+    'bad-prefix': (17, 'PT-FR-08', '+PTILE_PREFIX=2', 'dma_e2e'),
     'msi-while-disabled': (15, 'PT-IN-02', '', 'ptile_msi_off'),
 }
 

@@ -15,7 +15,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-RD-01", "A"), ("PT-RD-02", "A"), ("PT-RD-03", "M"), ("PT-RD-04", "M"), ("PT-RD-05", "M"), ("PT-RD-06", "M"),
     ("PT-RX-01", "M"), ("PT-RX-02", "M"), ("PT-RX-03", "M"), ("PT-RX-04", "M"),
     ("PT-CR-01", "M"), ("PT-CR-02", "M"), ("PT-CR-03", "M"), ("PT-CR-04", "M"), ("PT-CR-05", "A"), ("PT-CR-06", "A"), ("PT-CR-07", "A"),
-    ("PT-ID-01", "A"), ("PT-ID-02", "A"), ("PT-ID-03", "A"), ("PT-ID-04", "M"),
+    ("PT-ID-01", "A"), ("PT-ID-02", "A"), ("PT-ID-03", "A"), ("PT-ID-04", "M"), ("PT-ID-05", "M"), ("PT-ID-06", "A"),
     ("PT-TE-01", "A"),
     ("PT-IN-01", "A"), ("PT-IN-02", "A"), ("PT-IN-03", "A"), ("PT-IN-04", "A"),
     ("PT-CF-01", "M"), ("PT-CF-02", "M"), ("PT-ST-01", "M"), ("PT-ST-02", "M"),
@@ -23,7 +23,7 @@ pub const RULES: &[(&str, &str)] = &[
 ];
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-CF-01", "PT-ST-01", "PT-FL-04"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -68,6 +68,8 @@ pub struct Sample {
     pub flr_rcvd_pf: u8,
     pub flr_completed_pf: u8,
     pub err_valid: bool,
+    /// `p0_10bits_tag_req_en_o[0]`: the 10-bit tag request field of Device Control 2 is enabled.
+    pub tag10_en: bool,
 }
 
 impl Sample {
@@ -97,6 +99,7 @@ impl Sample {
             flr_rcvd_pf: 0,
             flr_completed_pf: 0,
             err_valid: false,
+            tag10_en: false,
         }
     }
 }
@@ -178,6 +181,7 @@ pub struct Checker {
     rxbuf_last: [Option<u32>; 3],
     rxbuf_first: [bool; 3],
     outstanding: HashMap<u16, (u32, u8)>,
+    tag10_en: bool,
     np_hdr_out: u32,
     tl: HashMap<(u8, u8), u16>,
     prev_add: Option<(u8, u8)>,
@@ -231,6 +235,7 @@ impl Checker {
             rxbuf_last: [None; 3],
             rxbuf_first: [false; 3],
             outstanding: HashMap::new(),
+            tag10_en: false,
             np_hdr_out: 0,
             tl: HashMap::new(),
             prev_add: None,
@@ -279,6 +284,7 @@ impl Checker {
     /// One edge.
     pub fn edge(&mut self, s: &Sample) {
         self.cycle += 1;
+        self.tag10_en = s.tag10_en;
         self.tx_done.clear();
         self.rx_done.clear();
         // ready history (index 0 = this cycle after the push)
@@ -443,7 +449,12 @@ impl Checker {
         // completions: match an outstanding tag (the application owns the table; the IP delivers unexpected ones too, so [I])
         if tlp::typ(t.hdr[0]) == 0b01010 && t.hdr.len() >= 3 {
             let tag = (t.hdr[2] >> 8 & 0xff) as u16;
-            let key = tag;
+            let dw0 = t.hdr[0];
+            let key = if bit(dw0, 23) || bit(dw0, 19) { u16::from(bit(dw0, 23)) << 9 | u16::from(bit(dw0, 19)) << 8 | tag } else { tag };
+            if !self.outstanding.contains_key(&key) && self.outstanding.keys().any(|&o| o & 0xff == tag) {
+                self.v("PT-ID-05", format!("a completion with tag {key:#x}: the request in flight has the same low 8 bits but other T9/T8 bits"));
+                return;
+            }
             match self.outstanding.get(&key).copied() {
                 None => self.v("PT-ID-04", format!("a completion for tag {tag:#x} that no request of the application is waiting for")),
                 Some((_, _)) => {
@@ -499,6 +510,9 @@ impl Checker {
         if np && ty != 0b00100 {
             let t8 = (t.hdr[1] >> 8 & 0xff) as u16;
             let t10 = if bit(dw0, 23) || bit(dw0, 19) { u16::from(bit(dw0, 23)) << 9 | u16::from(bit(dw0, 19)) << 8 | t8 } else { t8 };
+            if t10 >= 256 && !self.tag10_en {
+                self.v("PT-ID-06", format!("tag {t10:#x} uses the 10-bit tag bits while p0_10bits_tag_req_en_o is low"));
+            }
             if t10 > 767 {
                 self.v("PT-ID-02", format!("tag {t10:#x} is outside 0..255 / 256..767"));
             }

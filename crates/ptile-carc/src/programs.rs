@@ -30,8 +30,9 @@ entry!(flr_entry, ptile_flr);
 entry!(msi_entry, ptile_msi);
 entry!(msi_off_entry, ptile_msi_off);
 entry!(msix_vec_entry, ptile_msix_vec);
+entry!(tag10_entry, ptile_tag10);
 
-pub const NAMES: &[&str] = &["ptile_intx", "ptile_flr", "ptile_msi", "ptile_msi_off", "ptile_msix_vec"];
+pub const NAMES: &[&str] = &["ptile_intx", "ptile_flr", "ptile_msi", "ptile_msi_off", "ptile_msix_vec", "ptile_tag10"];
 
 /// Register the programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
@@ -41,6 +42,7 @@ pub fn register_all() {
         ("ptile_msi", msi_entry),
         ("ptile_msi_off", msi_off_entry),
         ("ptile_msix_vec", msix_vec_entry),
+        ("ptile_tag10", tag10_entry),
     ] {
         register(n, f);
     }
@@ -245,5 +247,26 @@ async fn ptile_msix_vec(h: &mut Host) -> Result<(), String> {
         h.wait_until(&format!("the message of vector {v}"), move |h| h.host_mem_read(a, 4) == d.to_le_bytes()).await?;
     }
     h.print(&format!("PCIE4: ptile_msix_vec: {n} vectors, each with its own message"));
+    Ok(())
+}
+
+/// 10-bit tags and TLP prefixes (run the reference with `+PTILE_WIDE_TAGS=1|2` and/or `+PTILE_PREFIX=1`): the host enables the 10-bit tag
+/// requester (Device Control 2 bit 12), a 4 KiB DMA reads the source with tags 256.. / 512.. and writes it back, byte for byte; the shell
+/// restores T9/T8 on the completions and drops the prefix of the write-back (the inner link carries none).
+async fn ptile_tag10(h: &mut Host) -> Result<(), String> {
+    let (bar, en) = setup(h).await?;
+    let pc = en.pcie_cap.ok_or("the endpoint has no PCI Express capability")?;
+    h.cfg_write(pc + 0x28, 1 << 12, 0b0011).await?;
+    let dc2 = h.cfg_read(pc + 0x28).await?;
+    h.check(dc2 >> 12 & 1 == 1, &format!("Device Control 2 {dc2:#x}: the 10-bit tag requester enable did not stick"));
+    h.idle(200).await; // the application sees p0_10bits_tag_req_en_o
+    let st = dma(h, bar, 4096, 0, 0).await?;
+    h.check(st & 0xb == 1, &format!("STATUS {st:#x} (want DONE only)"));
+    h.wait_msi(0, 4_000_000).await?;
+    let (src, wb) = (h.host_mem_read(SRC, 4096), h.host_mem_read(SRC + 4096, 4096));
+    h.check(src == wb, "write-back of the 4 KiB read with 10-bit tags");
+    let got = h.mem_read(bar, 4096).await?;
+    h.check(got == src, "BAR0 contents after the read with 10-bit tags");
+    h.print("PCIE4: ptile_tag10: 4 KiB DMA with the 10-bit tag requester enabled, data checked in BAR0 and in the write-back");
     Ok(())
 }

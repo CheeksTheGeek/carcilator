@@ -699,6 +699,31 @@ impl Checker {
         }
     }
 
+
+    /// A Warm Reset returns both ports to Rx.Detect at Gen 1 (the MACs drop to the Gen 1 rate and negotiate again): an inferring checker believes Gen 1 again and forgets the
+    /// negotiation, so the next SCD / LBPM exchange decides the rate afresh. Times of the Warm Reset in progress (the upstream echo may still be on) are converted to the new tick.
+    fn follow_warm_reset(&mut self, t: u64) {
+        if !self.cfg.auto {
+            return;
+        }
+        let old = self.tick_ps();
+        let keep = (self.warm, self.warm_echo, self.warm_echo_end, [self.d[0].lfps_start, self.d[1].lfps_start]);
+        self.negotiated = None;
+        self.applied = false;
+        self.neg = [NegDir::default(), NegDir::default()];
+        if self.cfg.gen2 {
+            self.set_gen2(false, t * old);
+            let new = self.tick_ps();
+            let cv = |v: u64| v * old / new;
+            self.warm = keep.0.map(|(a, b)| (cv(a), b.map(cv)));
+            self.warm_echo = keep.1.map(cv);
+            self.warm_echo_end = keep.2.map(cv);
+            for dir in 0..2 {
+                self.d[dir].lfps_start = keep.3[dir].map(cv);
+            }
+        }
+    }
+
     fn end_burst(&mut self, dir: usize, t: u64) {
         let Some(s) = self.d[dir].lfps_start.take() else { return };
         let len = t - s;
@@ -730,6 +755,7 @@ impl Checker {
             }
             self.exit_t10 = None;
             self.silent_after = None;
+            self.follow_warm_reset(t);
             return;
         }
         if dir == 1 && self.warm_echo == Some(s) {

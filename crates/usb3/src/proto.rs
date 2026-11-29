@@ -1108,7 +1108,7 @@ impl Host {
             }
             return;
         }
-        if now - self.cur_since > self.job_timeout {
+        if now.saturating_sub(self.cur_since) > self.job_timeout {
             self.fail(format!("job timeout in {:?}", self.cur.as_ref().map(|c| format!("{c:?}").chars().take(60).collect::<String>())));
             return;
         }

@@ -3,8 +3,8 @@
 
 The `usb3` host controller behind the `usb3-pipe` PHY as a Carcilator foreign module (`Cargo.toml` is generated from `Cargo.toml.in` by `tools/usb3/build.sh`; the crate is
 not a workspace member). `usb3_pipe_host` is **clocked** (`carc_clock = "pclk"`): on each rising edge of PCLK it takes the MAC's PIPE signals, steps the PHY model, decodes
-the PHY's line output for the host, steps the host and encodes its output for the PHY. The user's device-controller RTL talks PIPE (USB mode, 5 GT/s, 8-bit, one symbol per
-PCLK) exactly as to a PHY; the host trains the link, enumerates it, runs bulk loopback traffic, drives U1 and U2 entry / exit, sends ITPs; the USB 3 link / protocol checker
+the PHY's line output for the host, steps the host and encodes its output for the PHY. The user's device-controller RTL talks PIPE (USB mode, 5 GT/s 8-bit and, after the SuperSpeedPlus negotiation, 10 GT/s block mode with `Rate`, `TxStartBlock` / `TxSyncHeader` / `TxDataValid` and
+`RxStartBlock` / `RxSyncHeader` / `RxDataValid`, one byte per PCLK) exactly as to a PHY; the host trains the link, enumerates it, runs bulk loopback traffic, drives U1 and U2 entry / exit, sends ITPs; the USB 3 link / protocol checker
 watches the line and the PIPE checker the PIPE pins.
 
 | Item | Where |
@@ -43,4 +43,20 @@ FUNCTION_WAKE without enable `U3-X8` (with `+USB3_NOWAKE_ENABLE`), LGO_U1 with a
 intervals on endpoint 3 (PING, PING_RESPONSE, ACK TP, two data packets; paced by the host's ITPs). PASS counters `streams iso_intervals`. RTL faults `+FAULT=15..19`: PING_RESPONSE with the wrong endpoint (`U3-I1`), the second isochronous packet with sequence number 2 (`U3-I3`), the
 last packet without LPF (`U3-I4`), a stream data packet with Stream ID 0 (`U3-S1`), a stream data packet in Idle (`U3-S2`); host faults `+USB3_ISOFAULT` (the ACK TP without a PING, `U3-I2`) and `+USB3_STREAMFAULT` (ACK(Prime) with NumP 0, `U3-S3`).
 
-Not modelled: see `docs/ref/usb3/README.md` section 9 (no Gen 2 / x2 on the PHY / RTL, Hot Reset, Warm Reset, Loopback, Compliance, hubs, streams, isochronous).
+
+## SuperSpeedPlus (Gen 2x1) runs
+
+Parameters `NEG` (the host is a SuperSpeedPlus port that negotiates: SCD1 / SCD2, LBPM) and `HCAP2` (the host is Gen 2x1 capable, default 1); RTL parameters `NEG`, `CAP2` (default 1: Gen 2x1 capable). The foreign module has the extra
+ports `rate[3:0]`, `tx_start_block`, `tx_sync_header[3:0]`, `tx_data_valid` (in), `rx_start_block`, `rx_sync_header[3:0]`, `rx_data_valid` (out) and `phy_g2` (out, model only: the testbench's PCLK generator follows it, 825 ps at 10 GT/s,
+2000 ps at 5 GT/s). The host `Mac` runs at its own tick (2000 ps, 825 ps once negotiated), the PHY at PCLK; both directions of the line are `LWire`s in picoseconds (`Io::time()`), and the link checker is `CheckCfg::auto` fed with
+`feed_ps`: it believes Gen 1 until the PHY Ready handshake says otherwise, follows a Warm Reset back to Gen 1 and adopts the next negotiation's rate.
+
+Configurations of `tools/usb3/run_all.sh`: `g2` (`-G NEG=1`, quick scaling): negotiated Gen 2x1, enumeration + bulk loopback + U1 / U2 (PASS counters `neg gen2`); `g1f` (`-G CAP2=0`): the RTL is Gen 1x1 only, both ports fall back to Gen 1 (`neg gen1`);
+`g2rst` (`-G PM=3 -G WARM=400000 -G WARM_DET=250000 -G NEG=1`): Hot Reset and Warm Reset at Gen 2, renegotiation from Gen 1. Fault runs of `g2` (`+FAULT=n`, each ends with exactly the rule given):
+`1 / 2 / 3 / 4 / 5` `U3-K1 / L5 / L1 / P4 / T1`, `20` skipped LCRD letter `U3-L3`, `22` Gen 1 Port Capability LMP at Gen 2 `U3-X1`, `23` wrong DPH length replica `U3-G6`, `24` DPPABORT after the full length with a valid CRC-32 `U3-G7`,
+`26` two SKP ordered sets within 128 TSEQ `U3-G9`, `27` extra TxStartBlock `U3-PIPE-9`, `28` TxElecIdle low before the PhyStatus of the rate change `U3-PIPE-10`, `30` SCD1 unit of three values `U3-N1`, `31` 10 us idle after the end-of-SCD burst
+`U3-N2`, `32` SCD2 before any SCD of the partner (with `+USB3_HOSTDELAY=60000`: the host stays silent for that many cycles) `U3-N3`, `33` LBPM logic 0 burst of 0.3 us `U3-N4`, `34` reserved bit in the PHY Capability LBPM `U3-N5`, `35` last announcement Gen 1 after a Gen 2
+first announcement `U3-N6`; testbench / PHY model: `+PCLK_FIXED` (PCLK stays at 2000 ps at 10 GT/s) `U3-N7`, `+USB3_PHYFAULT=1` (bad RxSyncHeader) `U3-PIPE-11`. `+USB3_PHYFAULT=3 / 4` put one symbol of a data / control block on the line with the wrong
+type; the checker's descrambler then loses the symbol count and `C2 / C4 / F1 / G4 / L8` follow, so there is no exact-ID run for `U3-G8` (README section 9). `+USB3_TRACE` prints the host's state changes and its internal log, `+DBG` the RTL's.
+
+Not modelled: see `docs/ref/usb3/README.md` section 9 (x2 lanes, Loopback, Compliance, hubs).

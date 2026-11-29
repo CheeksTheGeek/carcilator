@@ -95,6 +95,45 @@ fn missing_rack_is_caught_by_ack4() {
     assert!(bad.mon.ck.fired(Rule::AckMissing), "{}", report(&bad));
 }
 
+fn xbench(seed: u64, fault: Option<PinFault>, ops: u64, reverse: bool) -> AceBench {
+    let mut b = AceBench::new(3, 2, 8, 5, seed, ops, 40, fault).with_xdata();
+    b.reverse = reverse;
+    b.run(ops * 400 + 50_000);
+    b
+}
+
+/// Unknown data bits written by the ACE-Lite managers travel through the interconnect and the caching managers' caches (ReadShared fills,
+/// snoop data) and come back to the writer unchanged; the golden line carries the mask too.
+#[test]
+fn unknown_data_bits_are_carried() {
+    let mut cached_x = 0;
+    let mut b_x = [0u64; 3];
+    for seed in 0..6u64 {
+        let b = xbench(seed, None, 4000, false);
+        assert!(b.all_done(), "seed {seed}: {}", report(&b));
+        assert_eq!(b.mon.violations(), 0, "seed {seed}: {}", report(&b));
+        assert!(b.lites.iter().all(|l| l.checked > 0 && l.errors.is_empty()));
+        let w = b.w.lock().unwrap();
+        assert!(w.golden_x.iter().any(|l| l.iter().any(|x| *x != 0)), "seed {seed}: no unknown bits reached the golden lines");
+        for (acc, n) in b_x.iter_mut().zip(b.mon.x_beats) {
+            *acc += n;
+        }
+        cached_x += w.xd.iter().flatten().filter(|l| l.iter().any(|x| *x != 0)).count();
+        // order independence with unknown data
+        let r = xbench(seed, None, 4000, true);
+        assert_eq!((b.cycle, b.mon.n_events), (r.cycle, r.mon.n_events), "seed {seed}");
+    }
+    assert!(b_x.iter().all(|n| *n > 0), "unknown data beats (w, r, cd) {b_x:?}");
+    assert!(cached_x > 0, "no caching manager ever held a line with unknown bits");
+}
+
+#[test]
+fn lost_unknown_bits_are_caught_by_the_data_scoreboard() {
+    let (bad, good) = (xbench(3, Some(PinFault::XLost), 3000, false), xbench(3, None, 3000, false));
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("X-MASK MISMATCH")), "{}", report(&bad));
+}
+
 /// The models of one edge evaluated in the opposite order (as another simulator may): same verdicts, clean and faulty.
 #[test]
 fn evaluation_order_does_not_matter() {

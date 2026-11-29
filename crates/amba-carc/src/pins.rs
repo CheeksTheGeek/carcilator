@@ -78,6 +78,35 @@ pub fn rd_bytes(io: &Io<'_>, p: Option<usize>, n: usize) -> (Vec<u8>, bool) {
     (out, x)
 }
 
+/// An input as `n` little-endian bytes: (value bytes with unknown bits as 0, per-bit unknown masks).
+pub fn rd_bytes_x(io: &Io<'_>, p: Option<usize>, n: usize) -> (Vec<u8>, Vec<u8>) {
+    let (mut out, mut xm) = (vec![0u8; n], vec![0u8; n]);
+    let Some(i) = p else { return (out, xm) };
+    let b = io.input(i);
+    let (v, u) = (b.val_plane(), b.unk_plane());
+    for k in 0..n {
+        let (w, sh) = (k / 8, 8 * (k % 8));
+        let unk = (u.get(w).copied().unwrap_or(0) >> sh) as u8;
+        xm[k] = unk;
+        out[k] = ((v.get(w).copied().unwrap_or(0) >> sh) as u8) & !unk;
+    }
+    (out, xm)
+}
+
+/// Drive bytes whose bits set in `xmask` are unknown (X).
+pub fn wr_bytes_x(io: &mut Io<'_>, p: Option<usize>, bytes: &[u8], xmask: &[u8]) {
+    if let Some(i) = p {
+        let words = bytes.len().div_ceil(8);
+        let (mut v, mut u) = (vec![0u64; words], vec![0u64; words]);
+        for (k, &b) in bytes.iter().enumerate() {
+            let x = xmask.get(k).copied().unwrap_or(0);
+            v[k / 8] |= u64::from(b & !x) << (8 * (k % 8));
+            u[k / 8] |= u64::from(x) << (8 * (k % 8));
+        }
+        io.set_output_planes(i, &v, &u);
+    }
+}
+
 pub fn wr(io: &mut Io<'_>, p: Option<usize>, v: u64) {
     if let Some(i) = p {
         io.set_output(i, v);

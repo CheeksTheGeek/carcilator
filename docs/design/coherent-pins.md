@@ -23,9 +23,15 @@ AceManager x N  (cache, AR/AW/W/R/B, AC/CR/CD, RACK/WACK)      ace_lite_dma (RTL
 * Scoreboard split: caching managers own the lines `0..store_lines` (stores, write-backs); the I/O managers own the lines above them (several
   of them interleave: line `own_lo + k * stride + off`) and read back what they wrote (the RTL DMA does that byte by byte in SV); caching
   managers load the I/O managers' lines, so a WriteUnique that fails to invalidate a copy is a stale load.
+* Unknown data bits (`--xdata`: the ACE-Lite DMA writes byte 16 of every line with a low nibble of `4'bx`): `AceM::wxd` / `cdxd` and `AceS::rxd` carry a per-bit
+  mask beside every data beat (`wr_bytes_x` / `rd_bytes_x` in `amba-carc`), the interconnect keeps it with its memory, merges it with WriteUnique's byte strobes,
+  returns it through ReadOnce / ReadShared / ReadUnique and snoop data (CD), the caching managers keep it with their lines and write it back, and the golden
+  line carries a mask too, so a line is only right when value and mask match everywhere it is compared. The RTL DMA reads back with `!==`. The monitor counts the
+  beats with unknown bits per channel (`x_beats(w,r,cd)` on the CLEAN line, all three must be non-zero in `run_coh.sh`).
 * Faults (`+AMBA_FAULT=n`, armed at cycle 2000): 1 stale data (interconnect answers from memory over dirty snoop data) caught by the data
   scoreboard, 2 illegal state (manager installs UniqueClean after a shared ReadShared) ST-6, 3 missing snoop single-writer scoreboard / ST-10,
-  4 missing RACK ACK-4 at the end-of-run check; the run ends through the monitor's stall detector (no bus activity for `STALL` cycles with
+  4 missing RACK ACK-4 at the end-of-run check, 5 lost unknown bits (the interconnect hands a line with unknown bits back as known: the `X-MASK MISMATCH`
+  scoreboard line); the run ends through the monitor's stall detector (no bus activity for `STALL` cycles with
   managers not done) or its cycle limit, then `flush` runs `Checker::finish`, so the verdict never depends on a testbench timeout.
 
 ## CHI (`amba::chi_link`, `amba::chi_nodes`, `amba::chi_pin`, `amba-carc/src/chi.rs`, `rtl/amba_ref/chi_rni.sv`, `chi_rnf.sv`)
@@ -57,12 +63,11 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
   6 FLITV without FLITPEND (Home); `+RNI_FAULT` 1 no credit (LNK-1), 2 X on FLITV (X-1); `+RNF_FAULT` (RTL RN-F) 1 ST-3, 2 SNP-3, 3 RSP-14, 4 RSP-1.
 * Four state: an X / Z on `FLITV`, `FLITPEND`, `LCRDV`, `LINKACTIVE*` or a field of a valid flit is rule X-1 (CHI and ACE; model rule of PLAN.md D4): the
   channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
-  back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data is read as 0 (gap).
+  back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data bits are carried like CHI's (`chi_xdata`, `ace_xdata` runs).
 
 ## Gaps (honest list)
 
 * DCT / DMT / DWT, atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins.
-* ACE data X is not carried through the interconnect (only CHI carries it).
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
 * Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
   configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

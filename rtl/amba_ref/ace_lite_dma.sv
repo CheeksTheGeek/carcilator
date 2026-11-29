@@ -9,6 +9,8 @@
 // caching managers of the system never store to owned lines, so a read-back mismatch is a real coherence or data-path fault.
 // Memory line l starts with the 64-bit words 0x10000000 + 8 l + w (the interconnect's initial memory pattern).
 // done: all N_OPS operations finished; err: sticky, a read-back mismatch; checked: number of owned-line read-backs compared.
+// XDATA = 1: byte 16 of every line written (beat 1, byte 0) is always strobed and its low nibble is unknown (4'bx): the read-back comparison is
+// 4-state exact (!==), so a line only reads back clean when the unknown bits travelled through the interconnect (memory, caches, snoop data) unchanged.
 // +DMA_FAULT=1: once, after 20 operations, ARVALID is driven as X in the first cycle of an address phase (the pin monitor reports rule X-1).
 module ace_lite_dma #(
   parameter int N_LINES = 8,
@@ -18,6 +20,7 @@ module ace_lite_dma #(
   parameter int N_OPS = 2000,
   parameter int SEED = 1,
   parameter int ISSUE_PCT = 30,
+  parameter int XDATA = 0,
   parameter logic [31:0] BASE = 32'h8000_0000
 ) (
   input  logic         aclk,
@@ -186,6 +189,10 @@ module ace_lite_dma #(
               for (int bt = 0; bt < 4; bt++) begin
                 t_wd[bt] = {r[4 + bt], r[4 + (bt + 1) % 4], r[8 + bt], r[8 + (bt + 1) % 4]};
                 t_sb[bt] = (kind == 2'd3) ? 16'hffff : 16'((r[4 + bt] ^ (r[8 + bt] >> 7)) & (r[8 + (bt + 2) % 4] | r[4 + (bt + 1) % 4]));
+              end
+              if (XDATA != 0) begin
+                t_sb[1] = t_sb[1] | 16'h0001;
+                t_wd[1][7:0] = {t_wd[1][7:4], 4'bx};
               end
               // WriteUnique: at least one byte strobe in the first beat
               if (kind == 2'd2) t_sb[0] = t_sb[0] | 16'h0001;

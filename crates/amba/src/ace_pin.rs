@@ -14,6 +14,10 @@
 //!   of cycle `c - 1` before the bus events of cycle `c`, so the result does not depend on the order in which the models are evaluated
 //!   within an edge, and a report always follows the bus event that caused it.
 //!
+//! Unknown (X) data bits: `AceM::wxd` / `cdxd` and `AceS::rxd` carry a per-bit mask of the unknown bits of a data beat (the value bits there are 0).
+//! The interconnect keeps the mask with its memory, merges it with WriteUnique, hands it on through snoop data, and the caching managers keep it
+//! with their lines; the golden line has a mask too (`World::golden_x`), so a line is only correct when value and mask both match.
+//!
 //! Faults (one-shot, armed at a cycle): `StaleData` / `MissingSnoop` in the interconnect, `IllegalState` / `MissingRack` in a manager.
 
 use crate::ace::*;
@@ -51,6 +55,11 @@ pub fn init_line(l: usize) -> Line {
     v
 }
 
+/// Prefix of a scoreboard message whose value planes agree and only the unknown-bit masks differ (unknown bits lost or invented).
+fn xonly(a: &Line, b: &Line) -> &'static str {
+    if a == b { "X-MASK MISMATCH: " } else { "" }
+}
+
 pub fn line_addr(line: usize) -> u64 {
     BASE + (line * LINE_BYTES) as u64
 }
@@ -75,6 +84,8 @@ pub struct AceM {
     pub awunique: bool,
     pub wvalid: bool,
     pub wdata: [u8; DB],
+    /// Per-bit unknown mask of `wdata` (and `cddata` below).
+    pub wxd: [u8; DB],
     pub wstrb: u16,
     pub wlast: bool,
     pub bready: bool,
@@ -96,6 +107,7 @@ pub struct AceM {
     pub crresp: u8,
     pub cdvalid: bool,
     pub cddata: [u8; DB],
+    pub cdxd: [u8; DB],
     pub cdlast: bool,
 }
 
@@ -111,6 +123,7 @@ pub struct AceS {
     pub rvalid: bool,
     pub rid: u32,
     pub rdata: [u8; DB],
+    pub rxd: [u8; DB],
     pub rresp: u8,
     pub rlast: bool,
     pub acvalid: bool,
@@ -131,6 +144,8 @@ pub enum PinFault {
     MissingSnoop,
     /// A manager never sends `RACK` for one read.
     MissingRack,
+    /// The interconnect returns a line with unknown bits as known (the unknown mask is dropped once).
+    XLost,
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -140,8 +155,12 @@ pub struct World {
     pub n_ports: usize,
     pub n_lines: usize,
     pub golden: Vec<Line>,
+    /// Unknown-bit mask of the golden line (bitwise per word; the value bits there are 0).
+    pub golden_x: Vec<Line>,
     pub st: Vec<Vec<St>>,
     pub data: Vec<Vec<Line>>,
+    /// Unknown-bit masks of the managers' cached lines.
+    pub xd: Vec<Vec<Line>>,
     /// Cache-state reports (manager cycle, event) waiting for the monitor.
     pub reports: VecDeque<(u64, Ev)>,
     pub errors: Vec<String>,
@@ -158,8 +177,10 @@ impl World {
             n_ports,
             n_lines,
             golden: (0..n_lines).map(init_line).collect(),
+            golden_x: vec![[0; WORDS]; n_lines],
             st: vec![vec![St::I; n_lines]; n_ports],
             data: vec![vec![[0; WORDS]; n_lines]; n_ports],
+            xd: vec![vec![[0; WORDS]; n_lines]; n_ports],
             reports: VecDeque::new(),
             errors: Vec::new(),
             done: vec![false; n_ports],
@@ -189,9 +210,9 @@ impl World {
                 let s = self.st[m][line];
                 if s.valid() {
                     valid += 1;
-                    if self.data[m][line] != self.golden[line] {
-                        let (g, d) = (self.golden[line], self.data[m][line]);
-                        self.error(cyc, format!("mgr {m} holds stale copy of line {line} in {s:?}: {d:x?} vs golden {g:x?}"));
+                    if self.data[m][line] != self.golden[line] || self.xd[m][line] != self.golden_x[line] {
+                        let (g, d, gx, dx) = (self.golden[line], self.data[m][line], self.golden_x[line], self.xd[m][line]);
+                        self.error(cyc, format!("{}mgr {m} holds stale copy of line {line} in {s:?}: {d:x?} (unknown bits {dx:x?}) vs golden {g:x?} (unknown bits {gx:x?})", xonly(&d, &g)));
                     }
                 }
                 uniq += usize::from(s.unique());
@@ -250,9 +271,11 @@ struct Op {
     ph: Ph,
     beat: usize,
     buf: [u8; LINE_BYTES],
+    buf_x: [u8; LINE_BYTES],
     is: bool,
     pd: bool,
     wb_data: Line,
+    wb_x: Line,
     start: St,
     unique: bool,
     acked: bool,
@@ -273,6 +296,7 @@ struct Snp {
     to: St,
     resp: u8,
     data: Option<Line>,
+    xdata: Line,
     beat: usize,
 }
 
@@ -384,6 +408,7 @@ impl AceMgr {
                     let b = line_to_bytes(&op.wb_data);
                     m.wvalid = true;
                     m.wdata.copy_from_slice(&b[op.beat * DB..(op.beat + 1) * DB]);
+                    m.wxd.copy_from_slice(&line_to_bytes(&op.wb_x)[op.beat * DB..(op.beat + 1) * DB]);
                     m.wstrb = 0xFFFF;
                     m.wlast = op.beat + 1 == BEATS;
                 }
@@ -404,6 +429,7 @@ impl AceMgr {
                     let b = line_to_bytes(&sp.data.unwrap());
                     m.cdvalid = true;
                     m.cddata.copy_from_slice(&b[sp.beat * DB..(sp.beat + 1) * DB]);
+                    m.cdxd.copy_from_slice(&line_to_bytes(&sp.xdata)[sp.beat * DB..(sp.beat + 1) * DB]);
                     m.cdlast = sp.beat + 1 == BEATS;
                 }
             }
@@ -436,6 +462,7 @@ impl AceMgr {
                     let n = if op.kind.single_beat() { 1 } else { BEATS };
                     if op.beat < BEATS {
                         op.buf[op.beat * DB..(op.beat + 1) * DB].copy_from_slice(&s.rdata);
+                        op.buf_x[op.beat * DB..(op.beat + 1) * DB].copy_from_slice(&s.rxd);
                     }
                     op.beat += 1;
                     if s.rlast || op.beat >= n {
@@ -487,6 +514,8 @@ impl AceMgr {
             if mask >> i & 1 != 0 {
                 w.data[m][line][i] = vals[i];
                 w.golden[line][i] = vals[i];
+                w.xd[m][line][i] = 0;
+                w.golden_x[line][i] = 0;
             }
         }
         w.st[m][line] = St::UD;
@@ -523,13 +552,14 @@ impl AceMgr {
         let g = lock(&w);
         let start = g.st[self.cfg.idx][line];
         let wb_data = g.data[self.cfg.idx][line];
+        let wb_x = g.xd[self.cfg.idx][line];
         drop(g);
         let unique = match kind {
             Kind::WriteEvict => true,
             Kind::WriteBack => start == St::UD && self.rng.pct(70),
             _ => false,
         };
-        self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_BYTES], is: false, pd: false, wb_data, start, unique, acked: false });
+        self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_BYTES], buf_x: [0; LINE_BYTES], is: false, pd: false, wb_data, wb_x, start, unique, acked: false });
     }
 
     fn issue(&mut self) {
@@ -601,10 +631,10 @@ impl AceMgr {
         let w = self.w.clone();
         let mut g = lock(&w);
         if g.st[m][line].valid() {
-            let (d, gold) = (g.data[m][line], g.golden[line]);
-            if d != gold {
+            let (d, gold, dx, gx) = (g.data[m][line], g.golden[line], g.xd[m][line], g.golden_x[line]);
+            if d != gold || dx != gx {
                 let c = self.cyc;
-                g.error(c, format!("mgr {m} load hit on line {line} returned {d:x?}, golden {gold:x?}"));
+                g.error(c, format!("{}mgr {m} load hit on line {line} returned {d:x?} (unknown bits {dx:x?}), golden {gold:x?} (unknown bits {gx:x?})", xonly(&d, &gold)));
             }
             drop(g);
             self.stats[0] += 1;
@@ -622,16 +652,17 @@ impl AceMgr {
         use Kind::*;
         let (m, line, kind, is, pd) = (self.cfg.idx, op.line, op.kind, op.is, op.pd);
         let out = bytes_to_line(&op.buf);
+        let out_x = bytes_to_line(&op.buf_x);
         let w = self.w.clone();
         let mut g = lock(&w);
         let cur = g.st[m][line];
         let a = line_addr(line);
         match kind {
             ReadClean | ReadNotSharedDirty | ReadShared | ReadUnique => {
-                if out != g.golden[line] {
+                if out != g.golden[line] || out_x != g.golden_x[line] {
                     let c = self.cyc;
-                    let gold = g.golden[line];
-                    g.error(c, format!("mgr {m} {kind:?} line {line} received stale data {out:x?}, golden {gold:x?}"));
+                    let (gold, gx) = (g.golden[line], g.golden_x[line]);
+                    g.error(c, format!("{}mgr {m} {kind:?} line {line} received stale data {out:x?} (unknown bits {out_x:x?}), golden {gold:x?} (unknown bits {gx:x?})", xonly(&out, &gold)));
                 }
                 let mut e = if cur.dirty() {
                     if is { St::SD } else { St::UD }
@@ -647,6 +678,7 @@ impl AceMgr {
                     e = St::UC;
                 }
                 g.data[m][line] = out;
+                g.xd[m][line] = out_x;
                 g.st[m][line] = e;
                 self.report(&mut g, Ev::Trans { mgr: m, addr: a, from: cur, to: e, why: Why::Read { kind, is_shared: is, pass_dirty: pd } });
                 if let Some((mask, vals)) = op.store {
@@ -661,8 +693,10 @@ impl AceMgr {
             MakeUnique => {
                 let (_, vals) = op.store.unwrap();
                 g.data[m][line] = vals;
+                g.xd[m][line] = [0; WORDS];
                 g.st[m][line] = St::UD;
                 g.golden[line] = vals;
+                g.golden_x[line] = [0; WORDS];
                 self.report(&mut g, Ev::Trans { mgr: m, addr: a, from: cur, to: St::UD, why: Why::Read { kind, is_shared: false, pass_dirty: false } });
                 self.stats[1] += 1;
             }
@@ -726,7 +760,7 @@ impl AceMgr {
         if self.snp.is_none() {
             if prev.acready && s.acvalid {
                 let kind = decode_snoop(s.acsnoop).expect("snoop encoding");
-                self.snp = Some(Snp { line: addr_line(s.acaddr), kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: None, beat: 0 });
+                self.snp = Some(Snp { line: addr_line(s.acaddr), kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: None, xdata: [0; WORDS], beat: 0 });
             }
             return;
         }
@@ -742,12 +776,14 @@ impl AceMgr {
                 let g = lock(&w);
                 let st = g.st[m][line];
                 let data = g.data[m][line];
+                let xdata = g.xd[m][line];
                 drop(g);
                 let (to, resp, dt) = self.snoop_answer(kind, st);
                 let sp = self.snp.as_mut().unwrap();
                 sp.to = to;
                 sp.resp = resp;
                 sp.data = dt.then_some(data);
+                sp.xdata = xdata;
                 sp.ph = SnpPh::Cr;
                 self.stats[2] += 0;
             }
@@ -841,6 +877,8 @@ pub struct LiteCfg {
     pub seed: u64,
     pub issue_pct: u32,
     pub n_ops: u64,
+    /// Every write carries unknown bits (the low nibble of byte 16 of the line): they must read back unchanged.
+    pub xdata: bool,
 }
 
 pub struct AceLiteMgr {
@@ -852,6 +890,7 @@ pub struct AceLiteMgr {
     pub ops_done: u64,
     pub checked: u64,
     exp: Vec<Line>,
+    exp_x: Vec<Line>,
     next_id: u32,
     pub errors: Vec<String>,
 }
@@ -864,15 +903,18 @@ struct LOp {
     ph: Ph,
     beat: usize,
     data: [u8; LINE_BYTES],
+    xd: [u8; LINE_BYTES],
     strb: [u16; BEATS],
     buf: [u8; LINE_BYTES],
+    buf_x: [u8; LINE_BYTES],
 }
 
 impl AceLiteMgr {
     pub fn new(cfg: LiteCfg, w: Shared) -> Self {
         let exp = (0..cfg.n_lines).map(init_line).collect();
         let rng = Rng::new(cfg.seed);
-        AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 0, exp, next_id: 0, errors: Vec::new() }
+        let exp_x = vec![[0; WORDS]; cfg.n_lines];
+        AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 0, exp, exp_x, next_id: 0, errors: Vec::new() }
     }
 
     pub fn done(&self) -> bool {
@@ -909,6 +951,7 @@ impl AceLiteMgr {
                 Ph::Resp if !op.write => {
                     if s.rvalid && prev.rready {
                         op.buf[op.beat * DB..(op.beat + 1) * DB].copy_from_slice(&s.rdata);
+                        op.buf_x[op.beat * DB..(op.beat + 1) * DB].copy_from_slice(&s.rxd);
                         op.beat += 1;
                         if s.rlast || op.beat == BEATS {
                             self.read_done(&op);
@@ -966,6 +1009,7 @@ impl AceLiteMgr {
                 (Ph::WData, _) => {
                     m.wvalid = true;
                     m.wdata.copy_from_slice(&op.data[op.beat * DB..(op.beat + 1) * DB]);
+                    m.wxd.copy_from_slice(&op.xd[op.beat * DB..(op.beat + 1) * DB]);
                     m.wstrb = op.strb[op.beat];
                     m.wlast = op.beat + 1 == BEATS;
                 }
@@ -993,9 +1037,10 @@ impl AceLiteMgr {
         } else {
             (true, Kind::WriteLineUnique, own)
         };
-        let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_BYTES], strb: [0; BEATS], buf: [0; LINE_BYTES] };
+        let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_BYTES], xd: [0; LINE_BYTES], strb: [0; BEATS], buf: [0; LINE_BYTES], buf_x: [0; LINE_BYTES] };
         if write {
             let mut e = line_to_bytes(&self.exp[line]);
+            let mut ex = line_to_bytes(&self.exp_x[line]);
             for i in 0..LINE_BYTES {
                 let on = kind == Kind::WriteLineUnique || self.rng.pct(40);
                 if on {
@@ -1003,14 +1048,25 @@ impl AceLiteMgr {
                     op.data[i] = v;
                     op.strb[i / DB] |= 1 << (i % DB);
                     e[i] = v;
+                    ex[i] = 0;
                 }
             }
             if op.strb.iter().all(|s| *s == 0) {
                 op.strb[0] = 1;
                 op.data[0] = 0x5a;
                 e[0] = 0x5a;
+                ex[0] = 0;
+            }
+            if self.cfg.xdata {
+                // byte 16 (word 2, beat 1) is always written and its low nibble is unknown
+                op.strb[1] |= 1;
+                op.data[16] &= 0xF0;
+                op.xd[16] = 0x0F;
+                e[16] = op.data[16];
+                ex[16] = 0x0F;
             }
             self.exp[line] = bytes_to_line(&e);
+            self.exp_x[line] = bytes_to_line(&ex);
         }
         self.op = Some(op);
     }
@@ -1018,10 +1074,10 @@ impl AceLiteMgr {
     fn read_done(&mut self, op: &LOp) {
         if self.owns(op.line) {
             self.checked += 1;
-            let got = bytes_to_line(&op.buf);
-            if got != self.exp[op.line] {
+            let (got, got_x) = (bytes_to_line(&op.buf), bytes_to_line(&op.buf_x));
+            if got != self.exp[op.line] || got_x != self.exp_x[op.line] {
                 let c = self.ops_done;
-                let msg = format!("lite mgr {} ReadOnce of own line {} returned {got:x?}, expected {:x?} (op {c})", self.cfg.idx, op.line, self.exp[op.line]);
+                let msg = format!("{}lite mgr {} ReadOnce of own line {} returned {got:x?} (unknown bits {got_x:x?}), expected {:x?} (unknown bits {:x?}) (op {c})", xonly(&got, &self.exp[op.line]), self.cfg.idx, op.line, self.exp[op.line], self.exp_x[op.line]);
                 self.errors.push(msg.clone());
                 lock(&self.w).error(0, msg);
             }
@@ -1069,22 +1125,28 @@ struct Job {
     stop_early: bool,
     snoop_kind: Kind,
     pd_data: Option<Line>,
+    pd_xd: Line,
     any_data: Option<Line>,
+    any_xd: Line,
     retained: bool,
     wu: bool,
     out: Line,
+    out_x: Line,
     is: bool,
     pd: bool,
     n_beats: usize,
     wbuf: [u8; LINE_BYTES],
+    wxbuf: [u8; LINE_BYTES],
     wmask: [bool; LINE_BYTES],
     wgot: usize,
     cd_buf: [u8; LINE_BYTES],
+    cd_xbuf: [u8; LINE_BYTES],
     cr_dt: bool,
     cr_pd: bool,
     locked: bool,
     /// The golden line when the last snoop answered: what the data the interconnect returns must equal.
     snap: Line,
+    snap_x: Line,
 }
 
 pub struct AceIc {
@@ -1094,6 +1156,7 @@ pub struct AceIc {
     pub cyc: u64,
     pub sig: Vec<AceS>,
     mem: Vec<Line>,
+    mem_x: Vec<Line>,
     sf: Vec<u32>,
     lock: Vec<Option<usize>>,
     queue: Vec<VecDeque<usize>>,
@@ -1118,6 +1181,7 @@ impl AceIc {
             cyc: 0,
             sig: vec![AceS::default(); n],
             mem: (0..cfg.n_lines).map(init_line).collect(),
+            mem_x: vec![[0; WORDS]; cfg.n_lines],
             sf: vec![0; cfg.n_lines],
             lock: vec![None; cfg.n_lines],
             queue: vec![VecDeque::new(); cfg.n_lines],
@@ -1172,6 +1236,7 @@ impl AceIc {
                 let b = j.wgot;
                 if b < BEATS {
                     j.wbuf[b * DB..(b + 1) * DB].copy_from_slice(&m[p].wdata);
+                    j.wxbuf[b * DB..(b + 1) * DB].copy_from_slice(&m[p].wxd);
                     for i in 0..DB {
                         j.wmask[b * DB + i] = m[p].wstrb >> i & 1 != 0;
                     }
@@ -1210,21 +1275,27 @@ impl AceIc {
             stop_early: false,
             snoop_kind: Kind::ReadUnique,
             pd_data: None,
+            pd_xd: [0; WORDS],
             any_data: None,
+            any_xd: [0; WORDS],
             retained: false,
             wu: false,
             out: [0; WORDS],
+            out_x: [0; WORDS],
             is: false,
             pd: false,
             n_beats: 0,
             wbuf: [0; LINE_BYTES],
+            wxbuf: [0; LINE_BYTES],
             wmask: [false; LINE_BYTES],
             wgot: 0,
             cd_buf: [0; LINE_BYTES],
+            cd_xbuf: [0; LINE_BYTES],
             cr_dt: false,
             cr_pd: false,
             locked: false,
             snap: [0; WORDS],
+            snap_x: [0; WORDS],
         };
         if write {
             self.wr_job[p] = Some(jid);
@@ -1283,9 +1354,13 @@ impl AceIc {
                         self.sf[line] &= !bit(t);
                     }
                     self.snoops += 1;
-                    let gold = lock(&self.w).golden[line];
+                    let (gold, gold_x) = {
+                        let g = lock(&self.w);
+                        (g.golden[line], g.golden_x[line])
+                    };
                     let j = self.jobs.get_mut(&id).unwrap();
                     j.snap = gold;
+                    j.snap_x = gold_x;
                     j.retained |= is;
                     j.wu |= wu;
                     j.cr_dt = dt;
@@ -1308,11 +1383,14 @@ impl AceIc {
                 if prev[t].cdready && m[t].cdvalid {
                     let j = self.jobs.get_mut(&id).unwrap();
                     j.cd_buf[beat * DB..(beat + 1) * DB].copy_from_slice(&m[t].cddata);
+                    j.cd_xbuf[beat * DB..(beat + 1) * DB].copy_from_slice(&m[t].cdxd);
                     if beat + 1 == BEATS {
-                        let d = bytes_to_line(&j.cd_buf);
+                        let (d, dx) = (bytes_to_line(&j.cd_buf), bytes_to_line(&j.cd_xbuf));
                         j.any_data = Some(d);
+                        j.any_xd = dx;
                         if j.cr_pd {
                             j.pd_data = Some(d);
+                            j.pd_xd = dx;
                         }
                         j.ti += 1;
                         j.stage = Stage::SnAc;
@@ -1360,6 +1438,7 @@ impl AceIc {
                     };
                     if matches!(kind, Kind::WriteBack | Kind::WriteClean) {
                         self.mem[line] = d;
+                        self.mem_x[line] = bytes_to_line(&self.jobs[&id].wxbuf);
                     }
                     self.jobs.get_mut(&id).unwrap().stage = Stage::BDrive;
                 }
@@ -1420,9 +1499,13 @@ impl AceIc {
         let reads = matches!(kind, Kind::ReadOnce | Kind::ReadClean | Kind::ReadNotSharedDirty | Kind::ReadShared);
         let stop_early = reads && self.rng.pct(50);
         let sk = self.pick_snoop_kind(kind);
-        let gold = lock(&self.w).golden[line];
+        let (gold, gold_x) = {
+            let g = lock(&self.w);
+            (g.golden[line], g.golden_x[line])
+        };
         let j = self.jobs.get_mut(&id).unwrap();
         j.snap = gold;
+        j.snap_x = gold_x;
         j.locked = true;
         j.targets = targets;
         j.stop_early = stop_early;
@@ -1490,10 +1573,18 @@ impl AceIc {
         if kind.is_write() && wgot < BEATS {
             return;
         }
-        let mem = self.mem[line];
+        let (mem, mem_x) = (self.mem[line], self.mem_x[line]);
         let others = self.sf[line] & !bit(req) != 0;
         let stale = matches!(kind, ReadUnique | ReadShared) && pd_data.is_some() && self.fault(PinFault::StaleData);
-        let src = if stale { mem } else { pd_data.or(any_data).unwrap_or(mem) };
+        let (src, src_x) = if stale {
+            (mem, mem_x)
+        } else if let Some(d) = pd_data {
+            (d, self.jobs[&id].pd_xd)
+        } else if let Some(d) = any_data {
+            (d, self.jobs[&id].any_xd)
+        } else {
+            (mem, mem_x)
+        };
         let takes_pd = match kind {
             ReadShared | ReadUnique => true,
             ReadNotSharedDirty => !others && !retained,
@@ -1506,6 +1597,7 @@ impl AceIc {
             && !stale
         {
             self.mem[line] = d;
+            self.mem_x[line] = self.jobs[&id].pd_xd;
         }
         let (is, pd) = match kind {
             ReadOnce | ReadClean | CleanShared => (others, false),
@@ -1520,34 +1612,52 @@ impl AceIc {
             ReadUnique => (false, pd_data.is_some() && !stale),
             _ => (false, false),
         };
-        let mut out = src;
+        let (mut out, mut out_x) = (src, src_x);
+        if matches!(kind, ReadOnce | ReadShared | ReadClean | ReadNotSharedDirty) && out_x != [0; WORDS] && self.fault(PinFault::XLost) {
+            out_x = [0; WORDS];
+        }
         let cyc = self.cyc;
         if matches!(kind, WriteUnique | WriteLineUnique) {
             // merge the written bytes: memory and the golden value change at this ordering point
-            let mut base = if kind == WriteUnique { line_to_bytes(&pd_data.unwrap_or(self.mem[line])) } else { line_to_bytes(&self.mem[line]) };
-            let mut gold = line_to_bytes(&lock(&self.w).golden[line]);
+            let (mut base, mut base_x) = match pd_data {
+                Some(d) if kind == WriteUnique => (line_to_bytes(&d), line_to_bytes(&self.jobs[&id].pd_xd)),
+                _ => (line_to_bytes(&self.mem[line]), line_to_bytes(&self.mem_x[line])),
+            };
+            let (mut gold, mut gold_x) = {
+                let g = lock(&self.w);
+                (line_to_bytes(&g.golden[line]), line_to_bytes(&g.golden_x[line]))
+            };
             let j = &self.jobs[&id];
             for i in 0..LINE_BYTES {
                 if j.wmask[i] {
                     base[i] = j.wbuf[i];
+                    base_x[i] = j.wxbuf[i];
                     gold[i] = j.wbuf[i];
+                    gold_x[i] = j.wxbuf[i];
                 }
             }
-            lock(&self.w).golden[line] = bytes_to_line(&gold);
+            {
+                let mut g = lock(&self.w);
+                g.golden[line] = bytes_to_line(&gold);
+                g.golden_x[line] = bytes_to_line(&gold_x);
+            }
             self.mem[line] = bytes_to_line(&base);
+            self.mem_x[line] = bytes_to_line(&base_x);
             out = self.mem[line];
+            out_x = self.mem_x[line];
         } else if kind == ReadOnce {
-            let gold = self.jobs[&id].snap;
-            if out != gold {
+            let (gold, gold_x) = (self.jobs[&id].snap, self.jobs[&id].snap_x);
+            if out != gold || out_x != gold_x {
                 let j = &self.jobs[&id];
                 let (tg, pd, an, sfv, stv) = (j.targets.clone(), j.pd_data.is_some(), j.any_data.is_some(), self.sf[line], (0..self.cfg.classes.len()).map(|m| lock(&self.w).st[m][line]).collect::<Vec<_>>());
-                lock(&self.w).error(cyc, format!("interconnect: ReadOnce of line {line} for port {req} returns {out:x?}, golden {gold:x?} (stale) targets {tg:?} pd {pd} any {an} sf {sfv:b} states {stv:?}"));
+                lock(&self.w).error(cyc, format!("{}interconnect: ReadOnce of line {line} for port {req} returns {out:x?} (unknown bits {out_x:x?}), golden {gold:x?} (unknown bits {gold_x:x?}) (stale) targets {tg:?} pd {pd} any {an} sf {sfv:b} states {stv:?}", xonly(&out, &gold)));
             }
         }
         let n = if kind.single_beat() { 1 } else if kind.is_write() { 0 } else { BEATS };
         let d = self.rng.range(1, 3);
         let j = self.jobs.get_mut(&id).unwrap();
         j.out = out;
+        j.out_x = out_x;
         j.is = is;
         j.pd = pd;
         j.n_beats = n;
@@ -1601,6 +1711,7 @@ impl AceIc {
                     if !j.kind.single_beat() {
                         let b = line_to_bytes(&j.out);
                         s[p].rdata.copy_from_slice(&b[beat * DB..(beat + 1) * DB]);
+                        s[p].rxd.copy_from_slice(&line_to_bytes(&j.out_x)[beat * DB..(beat + 1) * DB]);
                     }
                 }
                 Stage::BDrive if self.cyc >= j.wake => {
@@ -1630,6 +1741,8 @@ pub struct AceMon {
     pub n_events: u64,
     /// Unknown values reported so far.
     pub n_unknown: u64,
+    /// Data beats that crossed the pins with at least one unknown bit: write data, read data, snoop data.
+    pub x_beats: [u64; 3],
 }
 
 impl AceMon {
@@ -1637,7 +1750,7 @@ impl AceMon {
         let mut c = AceCfg::new(classes.clone(), DB, LINE_BYTES);
         c.snoop_filter = true;
         let n = classes.len();
-        AceMon { ck: Checker::new(c), w, cyc: 0, classes, rtl_ops: vec![0; n], n_events: 0, n_unknown: 0 }
+        AceMon { ck: Checker::new(c), w, cyc: 0, classes, rtl_ops: vec![0; n], n_events: 0, n_unknown: 0, x_beats: [0; 3] }
     }
 
     pub fn clock(&mut self, reset_n: bool, m: &[AceM], s: &[AceS]) {
@@ -1669,6 +1782,15 @@ impl AceMon {
             }
             if s.acvalid && m.acready {
                 ev.push(Ev::Ac { mgr: p, addr: s.acaddr, snoop: s.acsnoop });
+            }
+            if s.rvalid && m.rready && s.rxd != [0; DB] {
+                self.x_beats[1] += 1;
+            }
+            if m.wvalid && s.wready && m.wxd != [0; DB] {
+                self.x_beats[0] += 1;
+            }
+            if m.cdvalid && s.cdready && m.cdxd != [0; DB] {
+                self.x_beats[2] += 1;
             }
             if m.crvalid && s.crready {
                 ev.push(Ev::Cr { mgr: p, resp: m.crresp });
@@ -1740,7 +1862,7 @@ impl AceBench {
             .map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 + i as u64, issue_pct, n_ops, fault: if mgr_fault && i == 0 { fault } else { None }, fault_at: 2000 }, w.clone()))
             .collect();
         let lites = (0..n_lite)
-            .map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lines, own_stride: n_lite, own_off: i, seed: seed * 77 + i as u64, issue_pct, n_ops }, w.clone()))
+            .map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lines, own_stride: n_lite, own_off: i, seed: seed * 77 + i as u64, issue_pct, n_ops, xdata: false }, w.clone()))
             .collect();
         let ic = AceIc::new(IcCfg { classes: classes.clone(), n_lines, seed: seed * 13 + 5, fault: if mgr_fault { None } else { fault }, fault_at: 2000 }, w.clone());
         let mon = AceMon::new(classes, w.clone());
@@ -1774,6 +1896,14 @@ impl AceBench {
             self.ic.clock(true, &m);
         }
         debug_assert_eq!(n, m.len());
+    }
+
+    /// Every ACE-Lite manager writes data with unknown bits (they must travel through the interconnect and the caches unchanged).
+    pub fn with_xdata(mut self) -> Self {
+        for l in &mut self.lites {
+            l.cfg.xdata = true;
+        }
+        self
     }
 
     pub fn all_done(&self) -> bool {

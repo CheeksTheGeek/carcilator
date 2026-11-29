@@ -12,25 +12,43 @@ use tilelink::master::{Master, MasterCfg};
 use tilelink::slave::{Slave, SlaveCfg};
 use tilelink::*;
 
-fn tl_master_cfg(cfg: &TlCfg, seed: u64, n: u32) -> MasterCfg {
+fn tl_master_cfg(cfg: &TlCfg, seed: u64, n: u32, atomics: bool) -> MasterCfg {
     let mut m = MasterCfg::new(cfg.clone());
     m.seed = seed;
     m.n_ops = n;
-    m.arith_pct = 0;
-    m.logic_pct = 0;
+    if !atomics {
+        m.arith_pct = 0;
+        m.logic_pct = 0;
+    }
     m.addr_hi = 0x1000;
     m
 }
 
 /// TileLink master -> TlToAxi -> AXI subordinate model.
 fn tl_to_axi(level: Level, w: usize, lite: bool, seed: u64) {
+    tl_to_axi_atomics(level, w, lite, seed, Atom::Off);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Atom {
+    Off,
+    /// read-modify-write through an AXI4 subordinate
+    Rmw,
+    /// AXI5 atomic transactions
+    Axi5,
+}
+
+fn tl_to_axi_atomics(level: Level, w: usize, lite: bool, seed: u64, atom: Atom) {
     let cfg = TlCfg::new(level, w);
-    let mut ac = if lite { AxiCfg::lite(w) } else { AxiCfg::axi4(w) };
+    let mut ac = if lite { AxiCfg::lite(w) } else if atom == Atom::Axi5 { AxiCfg::axi5(w) } else { AxiCfg::axi4(w) };
     if !lite {
         ac.id_bits = 4;
     }
-    let mut mst = Master::new(tl_master_cfg(&cfg, seed, 400));
-    let mut br = TlToAxi::new(cfg.clone(), lite);
+    if atom == Atom::Axi5 {
+        ac.atomics = true;
+    }
+    let mut mst = Master::new(tl_master_cfg(&cfg, seed, 400, atom != Atom::Off));
+    let mut br = TlToAxi::new(cfg.clone(), lite).with_axi5_atomics(atom == Atom::Axi5);
     let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
     let mut lc = cfg.clone();
     lc.timeout = 5000;
@@ -56,8 +74,21 @@ fn tl_to_axi(level: Level, w: usize, lite: bool, seed: u64) {
     assert!(ack.violations.is_empty(), "{what}: {:?}", ack.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
     assert!(mst.errors.is_empty(), "{what}: {:?}", mst.errors.iter().take(4).collect::<Vec<_>>());
     assert!(br.transfers > 300, "{what}: {}", br.transfers);
+    if atom != Atom::Off {
+        assert!(br.atomics > 20, "{what}: {atom:?} atomics carried out: {}", br.atomics);
+    }
     for a in 0..0x1000u64 {
         assert_eq!(sub.mem.read_byte(a), mst.shadow().read_byte(a), "{what}: byte {a:#x}");
+    }
+}
+
+/// TL-UH ArithmeticData / LogicalData through the bridge: as AXI5 atomics (Load / Swap) and as read-modify-write on an AXI4 subordinate; the
+/// TileLink Master's scoreboard checks the old values and the final memory, the AXI memory must equal its shadow.
+#[test]
+fn tl_uh_atomics_through_the_bridge() {
+    for (w, seed) in [(4usize, 21u64), (8, 22), (16, 23)] {
+        tl_to_axi_atomics(Level::Uh, w, false, seed, Atom::Rmw);
+        tl_to_axi_atomics(Level::Uh, w, false, seed + 10, Atom::Axi5);
     }
 }
 

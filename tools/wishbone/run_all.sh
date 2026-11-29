@@ -36,6 +36,17 @@ CONFIGS=(
   "model_std;PASS;$NEED_BURST;--topology model --set mst.N_CYCLES=300 --set slv.RTY_PCT=4 --set slv.ERR_LO=64 --set slv.ERR_HI=80 --set mst.ERR_LO=64 --set mst.ERR_HI=80;"
   "model_pipe;PASS;$NEED_PIPE;--topology model --pipelined --set mst.N_CYCLES=300 --set slv.DEPTH=8 --set mst.MAX_OUT=8;"
   "model_tags;PASS;writes=;--topology model --tga 4 --tgd 8 --tgc 2 --set mst.N_CYCLES=200;"
+  "ic_shared;PASS;WB-IC-MON.*CLEAN.*locked_cycles=[1-9][0-9]* handovers=[1-9][0-9]*;--topology ic_shared --slice 1;"
+  "ic_shared_prio;PASS;WB-IC-MON.*CLEAN.*locked_cycles=[1-9][0-9]*;--topology ic_shared --no-rr --slice 1 --set mst0.SEED=9;"
+  "ic_xbar;PASS;WB-IC-MON.*CLEAN.*parallel_cycles=[1-9][0-9]*;--topology ic_xbar --slice 1;"
+  "ic_shared_rtl;PASS;WB-IC-MON.*CLEAN.*locked_cycles=[1-9][0-9]* handovers=[1-9][0-9]*;--topology ic_shared_rtl --slice 1;"
+  "bug_ic_lock_no_cyc;FAIL:WB-IC-MON.*VIOLATION WB LCK-1;;twin:ic_shared;+WB_FAULT=5"
+  "bug_ic_steal_lock;FAIL:WB-IC-MON.*VIOLATION WB ARB-1;;twin:ic_shared;+IC_FAULT=1"
+  "bug_ic_term_to_waiter;FAIL:WB-IC-MON.*VIOLATION WB ARB-2;;twin:ic_shared;+IC_FAULT=2"
+  "bug_ic_route;FAIL:WB-IC-MON.*VIOLATION WB ARB-3;;twin:ic_xbar;+IC_FAULT=3"
+  "bug_ic_double_grant;FAIL:WB-IC-MON.*VIOLATION WB ARB-4;;twin:ic_shared;+IC_FAULT=4"
+  "bug_ic_rtl_steal_lock;FAIL:WB-IC-MON.*VIOLATION WB ARB-1;;--topology ic_shared_rtl --slice 1 --bug 1;"
+  "bug_ic_rtl_double_grant;FAIL:WB-IC-MON.*VIOLATION WB ARB-4;;--topology ic_shared_rtl --slice 1 --bug 2;"
   "bug_ack_no_stb;FAIL:WB-MON.*VIOLATION WB TM-2;;--topology mem --bug 1 --wait-max 3 --no-rty $ERRW --set mst.N_CYCLES=300;"
   "bug_ack_and_err;FAIL:WB-MON.*VIOLATION WB TM-1;;--topology mem --bug 2 --wait-max 3 --no-rty $ERRW --set mst.N_CYCLES=300;"
   "bug_sel_ignored;FAIL:SCOREBOARD.*read adr .* got .* expected;;--topology mem --bug 3 --wait-max 3 --no-rty $ERRW --set mst.N_CYCLES=300;"
@@ -64,14 +75,14 @@ for c in "${CONFIGS[@]}"; do
   # shellcheck disable=SC2086
   taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$exe" $plus > "$out.run.log" 2>&1
   if [ "$expect" = PASS ]; then
-    if grep -q "^WB E2E PASS" "$out.run.log" && ! grep -q "VIOLATION\|SCOREBOARD\|WB E2E FAIL" "$out.run.log" && grep -qE "$need" "$out.run.log"; then
+    if grep -qE "^WB (IC )?E2E PASS" "$out.run.log" && ! grep -qE "VIOLATION|SCOREBOARD|WB (IC )?E2E FAIL" "$out.run.log" && grep -qE "$need" "$out.run.log"; then
       echo "ok   $name: $(grep -m1 'WB-MON.*CLEAN' "$out.run.log" | cut -c1-200)" | tee -a "$SUMMARY"
     else
       echo "FAIL $name: expected PASS with /$need/ (see $out.run.log)" | tee -a "$SUMMARY"; rc=1
     fi
   else
     pat=${expect#FAIL:}
-    if grep -q "^WB E2E FAIL" "$out.run.log" && ! grep -q "^WB E2E PASS" "$out.run.log" && grep -qE "$pat" "$out.run.log" && ! grep -q "timeout, no completion" "$out.run.log"; then
+    if grep -qE "^WB (IC )?E2E FAIL" "$out.run.log" && ! grep -qE "^WB (IC )?E2E PASS" "$out.run.log" && grep -qE "$pat" "$out.run.log" && ! grep -q "timeout, no completion" "$out.run.log"; then
       echo "ok   $name: fault caught ($pat): $(grep -m1 -E "$pat" "$out.run.log" | cut -c1-170)" | tee -a "$SUMMARY"
     else
       echo "FAIL $name: the injected fault was NOT caught by '$pat' (see $out.run.log)" | tee -a "$SUMMARY"; rc=1

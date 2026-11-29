@@ -6,6 +6,11 @@
 //! The shell (`tools/wishbone/gen_shell.py`) declares exactly the ports of the configured interface; a port the interface does not have
 //! reads as its default. Port names are the lower-case Wishbone names; `dat_w` is the master's `DAT_O`, `dat_r` its `DAT_I`.
 
+pub mod bridge;
+pub mod ic;
+pub use ic::{WbIcArb, WbIcMonitor, WbIcRoute};
+pub use bridge::{AxiToWbF, WbToAxiF};
+
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use wishbone::check::Checker;
 use wishbone::master::{ErrWin, Master, MasterCfg};
@@ -72,6 +77,7 @@ pub struct Pins {
     tgd_w: (Option<usize>, Option<usize>),
     tgd_r: (Option<usize>, Option<usize>),
     tgc: (Option<usize>, Option<usize>),
+    lock: (Option<usize>, Option<usize>),
     ack: (Option<usize>, Option<usize>),
     err: (Option<usize>, Option<usize>),
     rty: (Option<usize>, Option<usize>),
@@ -81,11 +87,11 @@ pub struct Pins {
 impl Pins {
     fn resolve(init: &Init<'_>) -> Self {
         let p = |n: &str| (init.input_index(n), init.output_index(n));
-        Pins { cyc: p("cyc"), stb: p("stb"), we: p("we"), adr: p("adr"), sel: p("sel"), dat_w: p("dat_w"), dat_r: p("dat_r"), cti: p("cti"), bte: p("bte"), tga: p("tga"), tgd_w: p("tgd_w"), tgd_r: p("tgd_r"), tgc: p("tgc"), ack: p("ack"), err: p("err"), rty: p("rty"), stall: p("stall") }
+        Pins { cyc: p("cyc"), stb: p("stb"), we: p("we"), adr: p("adr"), sel: p("sel"), dat_w: p("dat_w"), dat_r: p("dat_r"), cti: p("cti"), bte: p("bte"), tga: p("tga"), tgd_w: p("tgd_w"), tgd_r: p("tgd_r"), tgc: p("tgc"), lock: p("lock"), ack: p("ack"), err: p("err"), rty: p("rty"), stall: p("stall") }
     }
 
     fn read_m(&self, io: &Io<'_>) -> WbM {
-        WbM { cyc: rd(io, self.cyc.0) & 1 != 0, stb: rd(io, self.stb.0) & 1 != 0, we: rd(io, self.we.0) & 1 != 0, adr: rd(io, self.adr.0), sel: rd(io, self.sel.0) as u8, dat: rd(io, self.dat_w.0), cti: rd(io, self.cti.0) as u8, bte: rd(io, self.bte.0) as u8, tga: rd(io, self.tga.0), tgd: rd(io, self.tgd_w.0), tgc: rd(io, self.tgc.0) }
+        WbM { cyc: rd(io, self.cyc.0) & 1 != 0, stb: rd(io, self.stb.0) & 1 != 0, we: rd(io, self.we.0) & 1 != 0, adr: rd(io, self.adr.0), sel: rd(io, self.sel.0) as u8, dat: rd(io, self.dat_w.0), cti: rd(io, self.cti.0) as u8, bte: rd(io, self.bte.0) as u8, tga: rd(io, self.tga.0), tgd: rd(io, self.tgd_w.0), tgc: rd(io, self.tgc.0), lock: rd(io, self.lock.0) & 1 != 0 }
     }
 
     fn read_s(&self, io: &Io<'_>) -> WbS {
@@ -104,6 +110,7 @@ impl Pins {
         wr(io, self.tga.1, m.tga);
         wr(io, self.tgd_w.1, m.tgd);
         wr(io, self.tgc.1, m.tgc);
+        wr(io, self.lock.1, u64::from(m.lock));
     }
 
     fn drive_s(&self, io: &mut Io<'_>, s: &WbS) {
@@ -120,7 +127,7 @@ impl Pins {
         WbXf {
             cyc: rd_x(io, self.cyc.0),
             stb: rd_x(io, self.stb.0),
-            ctl: any(&[self.we.0, self.adr.0, self.sel.0, self.cti.0, self.bte.0, self.tga.0, self.tgc.0]),
+            ctl: any(&[self.we.0, self.adr.0, self.sel.0, self.cti.0, self.bte.0, self.tga.0, self.tgc.0, self.lock.0]),
             wdat: m.we && any(&[self.dat_w.0, self.tgd_w.0]),
             term: any(&[self.ack.0, self.err.0, self.rty.0]),
             stall: rd_x(io, self.stall.0),
@@ -133,7 +140,8 @@ impl Pins {
 
 /// Master with optional fault injection (`FAULT` parameter or `+WB_FAULT=n`), applied to the pins only (the model's own state is
 /// untouched, so the run still completes): 1 STB negated for a cycle while a beat waits (STB-1), 2 reserved `CTI` on every 5th request
-/// (CTI-1), 3 the last beat of an incrementing burst has `ADR` + 1 (CTI-3), 4 `ADR` changes for a cycle while a beat waits (STB-2).
+/// (CTI-1), 3 the last beat of an incrementing burst has `ADR` + 1 (CTI-3), 4 `ADR` changes for a cycle while a beat waits (STB-2), 5 `LOCK_O` asserted
+/// in every 4th idle cycle, with `CYC_O` negated (LCK-1; needs the `lock` port: the interconnect topologies).
 pub struct WbMaster {
     pins: Pins,
     m: Master,
@@ -150,12 +158,23 @@ pub struct WbMaster {
     /// CTI of the last terminated request
     last_done: u8,
     faulted: u32,
+    idle_n: u32,
 }
 
 impl WbMaster {
     /// The pins to drive for the coming cycle: the model's drive with the fault applied. `prev` is the drive of the cycle that ends now.
     fn faulted_out(&mut self, prev: &WbM, s: &WbS) -> WbM {
         let mut o = self.m.sig.clone();
+        if self.fault == 5 {
+            if !o.cyc {
+                self.idle_n += 1;
+                if self.idle_n.is_multiple_of(4) {
+                    o.lock = true;
+                    self.faulted += 1;
+                }
+            }
+            return o;
+        }
         let req = o.cyc && o.stb;
         let prev_req = prev.cyc && prev.stb;
         let prev_done = prev_req && (self.m.cfg.cfg.pipelined || s.term());
@@ -214,9 +233,10 @@ impl Foreign for WbMaster {
         c.stb_gap_pct = param(init, "STB_GAP_PCT", 20) as u32;
         c.idle_max = param(init, "IDLE_MAX", 2) as u32;
         c.max_out = param(init, "MAX_OUT", 4) as usize;
+        c.lock_pct = param(init, "LOCK_PCT", 0) as u32;
         c.err = err_win(init);
         let fault = init.plusarg("WB_FAULT=").and_then(|v| v.parse::<i64>().ok()).unwrap_or(param(init, "FAULT", 0));
-        WbMaster { pins: Pins::resolve(init), m: Master::new(c), rst: port_in(init, "rst_i"), done: init.output_index("done"), fail: init.output_index("fail"), name: init.instance.to_string(), reported: false, max_cycles: param(init, "MAX_CYCLES", 2_000_000) as u64, cycle: 0, fault, waiting: 0, nreq: 0, last_done: 0, faulted: 0 }
+        WbMaster { pins: Pins::resolve(init), m: Master::new(c), rst: port_in(init, "rst_i"), done: init.output_index("done"), fail: init.output_index("fail"), name: init.instance.to_string(), reported: false, max_cycles: param(init, "MAX_CYCLES", 2_000_000) as u64, cycle: 0, fault, waiting: 0, nreq: 0, last_done: 0, faulted: 0, idle_n: 0 }
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {

@@ -3,14 +3,23 @@
 //!
 //! * [`TlToAxi`]: a TileLink slave (TL-UL or TL-UH) that is an AXI4 / AXI4-Lite manager. One operation at a time. Get becomes AR (a TL-UH
 //!   burst an INCR burst, a sub-word access a narrow transfer; AXI4-Lite a full-width transfer), Put an AW + W burst (`mask` becomes `WSTRB`),
-//!   `SLVERR` / `DECERR` become `denied` (a Get answered with `corrupt` data). Intent is acknowledged at once; atomics are not bridged and are
-//!   answered `denied`.
+//!   `SLVERR` / `DECERR` become `denied` (a Get answered with `corrupt` data). Intent is acknowledged at once. TL-UH atomics
+//!   (ArithmeticData, LogicalData) are carried out in one of two ways, selected by [`TlToAxi::with_axi5_atomics`]:
+//!   * AXI5 atomics (`AWATOP`): one AtomicLoad (ADD, SMAX, SMIN, UMAX, UMIN, EOR, SET, and CLR with the operand inverted for TL AND) or
+//!     AtomicSwap transaction of one beat (size = the TileLink size); its `R` beat is the old value, answered as AccessAckData. The Subordinate
+//!     must support atomics (`Cfg::atomics`).
+//!   * read-modify-write for an AXI4 Subordinate without atomics: an AR (narrow, the operand's size), the `R` old value, the operation
+//!     applied here, then an AW + W with the operand's lanes and the `B` response. The old value is answered as AccessAckData after `B`. Ordering:
+//!     the bridge handles one TileLink operation at a time, so the read completes before the write is issued and the response is sent after
+//!     the write response; it is atomic with respect to this bridge only, a second AXI Manager on the same Subordinate can intervene
+//!     between the read and the write (AXI4 has no lock; exclusive access is optional and the reference memory answers it OKAY).
 //! * [`AxiToTl`]: an AXI4 / AXI4-Lite subordinate that is a TileLink master ([`ScriptMaster`]). An INCR burst of full-width aligned beats is
 //!   split greedily into naturally aligned power-of-two TileLink operations (Get, PutFullData, PutPartialData), one at a time, TL-UL: one bus
 //!   word per operation. FIXED / WRAP bursts, narrow and unaligned transfers are not bridged (listed in the README).
 
 use std::collections::VecDeque;
 
+use amba::addr::{AtomicOp, Atop, encode_atop};
 use amba::types::{BResp, DECERR, INCR, MgrSig, RBeat, Req, SLVERR, SubSig, WBeat};
 
 use crate::types::*;
@@ -43,11 +52,58 @@ pub struct TlToAxi {
     resp: u8,
     d_q: VecDeque<Beat>,
     pub transfers: u64,
+    /// atomics as AXI5 `AWATOP` transactions (else read-modify-write)
+    axi5: bool,
+    /// the one write beat of an atomic (data, strobes)
+    atom_w: Option<(Vec<u8>, u128)>,
+    /// atomic read-modify-write: the read phase is running
+    atom_reading: bool,
+    /// AXI5 atomic: `B` and `R` seen
+    b_done: bool,
+    r_done: bool,
+    pub atomics: u64,
 }
 
 impl TlToAxi {
     pub fn new(cfg: TlCfg, lite: bool) -> Self {
-        TlToAxi { out: SOut::default(), axi: MgrSig::default(), cfg, lite, st: T2A::Idle, first: Beat::default(), beats: Vec::new(), w_sent: 0, aw_done: false, rdata: Vec::new(), got: 0, resp: 0, d_q: VecDeque::new(), transfers: 0 }
+        TlToAxi { out: SOut::default(), axi: MgrSig::default(), cfg, lite, st: T2A::Idle, first: Beat::default(), beats: Vec::new(), w_sent: 0, aw_done: false, rdata: Vec::new(), got: 0, resp: 0, d_q: VecDeque::new(), transfers: 0, axi5: false, atom_w: None, atom_reading: false, b_done: false, r_done: false, atomics: 0 }
+    }
+
+    /// Carry atomics out as AXI5 atomic transactions (the AXI Subordinate must support them) instead of read-modify-write.
+    pub fn with_axi5_atomics(mut self, on: bool) -> Self {
+        self.axi5 = on;
+        self
+    }
+
+    /// The AXI5 operator of the current atomic and whether the operand must be inverted (TL AND = AXI CLR of the inverted operand).
+    fn atop(&self) -> (Atop, bool) {
+        let f = &self.first;
+        if f.opcode == A_ARITH {
+            let op = match f.param {
+                ARITH_MIN => AtomicOp::Smin,
+                ARITH_MAX => AtomicOp::Smax,
+                ARITH_MINU => AtomicOp::Umin,
+                ARITH_MAXU => AtomicOp::Umax,
+                _ => AtomicOp::Add,
+            };
+            (Atop::Load { op, big: false }, false)
+        } else {
+            match f.param {
+                LOGIC_XOR => (Atop::Load { op: AtomicOp::Eor, big: false }, false),
+                LOGIC_OR => (Atop::Load { op: AtomicOp::Set, big: false }, false),
+                LOGIC_AND => (Atop::Load { op: AtomicOp::Clr, big: false }, true),
+                _ => (Atop::Swap, false),
+            }
+        }
+    }
+
+    /// The lanes the atomic's operand occupies: the TL mask restricted to the active lanes of the operation.
+    fn atom_strb(&self) -> u128 {
+        self.first.mask & self.cfg.active(self.first.address, self.first.size)
+    }
+
+    fn atom_req(&self, atop: u8) -> Req {
+        Req { id: 0, addr: self.first.address, len: 0, size: self.first.size, burst: INCR, atop, ..Default::default() }
     }
 
     pub fn idle(&self) -> bool {
@@ -84,6 +140,15 @@ impl TlToAxi {
             }
             A_PUT_FULL | A_PUT_PARTIAL => self.d_q.push_back(mk(D_ACCESS_ACK)),
             A_INTENT => self.d_q.push_back(mk(D_HINT_ACK)),
+            A_ARITH | A_LOGIC if !(self.lite || self.first.size > self.cfg.log2w() || self.first.size > 3) => {
+                // the old value (AccessAckData); an error is denied and corrupt
+                let mut b = mk(D_ACCESS_ACK_DATA);
+                b.corrupt = denied;
+                if !denied && let Some(d) = self.rdata.first() {
+                    b.data = d.clone();
+                }
+                self.d_q.push_back(b);
+            }
             _ => {
                 let mut b = mk(D_ACCESS_ACK_DATA);
                 b.denied = true;
@@ -117,11 +182,62 @@ impl TlToAxi {
                 self.resp = 0;
                 self.respond();
             }
+            A_ARITH | A_LOGIC if !self.lite && self.first.size <= self.cfg.log2w() && self.first.size <= 3 => self.start_atomic(),
             _ => {
-                self.resp = DECERR; // atomics are not bridged
+                self.resp = DECERR; // an atomic through an AXI4-Lite bridge, or wider than the bus or 8 bytes
                 self.respond();
             }
         }
+    }
+
+    fn start_atomic(&mut self) {
+        self.rdata.clear();
+        self.aw_done = false;
+        self.w_sent = 0;
+        self.b_done = false;
+        self.r_done = false;
+        self.atom_w = None;
+        self.atomics += 1;
+        let strb = self.atom_strb();
+        if self.axi5 {
+            let (atop, inv) = self.atop();
+            let mut data = self.beats[0].0.clone();
+            if inv {
+                let (lo, n) = ((self.first.address & (self.cfg.data_bytes as u64 - 1)) as usize, 1usize << self.first.size);
+                for b in &mut data[lo..lo + n] {
+                    *b = !*b;
+                }
+            }
+            self.atom_w = Some((data, strb));
+            self.axi.awvalid = true;
+            self.axi.aw = self.atom_req(encode_atop(atop));
+            self.axi.bready = true;
+            self.axi.rready = true;
+        } else {
+            // read-modify-write: the read first
+            self.atom_reading = true;
+            self.axi.arvalid = true;
+            self.axi.ar = self.atom_req(0);
+            self.axi.rready = true;
+        }
+        self.st = T2A::Axi;
+    }
+
+    /// The old value arrived (read-modify-write): compute the new value and issue the write.
+    fn atomic_write_phase(&mut self, old_beat: &[u8]) {
+        let c = &self.cfg;
+        let (lo, n) = ((self.first.address & (c.data_bytes as u64 - 1)) as usize, 1usize << self.first.size);
+        let operand = &self.beats[0].0;
+        let new = crate::master::atomic(self.first.opcode == A_ARITH, self.first.param, self.first.size, &old_beat[lo..lo + n], &operand[lo..lo + n]);
+        let mut data = vec![0u8; c.data_bytes];
+        data[lo..lo + n].copy_from_slice(&new);
+        self.atom_w = Some((data, self.atom_strb()));
+        self.atom_reading = false;
+        self.aw_done = false;
+        self.w_sent = 0;
+        self.axi.awvalid = true;
+        self.axi.aw = self.atom_req(0);
+        self.axi.bready = true;
     }
 
     pub fn clock(&mut self, rst: bool, m: &MOut, a: &SubSig) {
@@ -161,7 +277,44 @@ impl TlToAxi {
             }
         }
         if self.st == T2A::Axi {
-            if matches!(self.first.opcode, A_PUT_FULL | A_PUT_PARTIAL) {
+            if matches!(self.first.opcode, A_ARITH | A_LOGIC) {
+                // the read of a read-modify-write, or the R beat of an AXI5 atomic
+                if a.rvalid && self.axi.rready {
+                    self.axi.rready = false;
+                    if a.r.resp >= SLVERR {
+                        self.resp = a.r.resp;
+                    }
+                    self.rdata = vec![a.r.data.clone()];
+                    if self.atom_reading {
+                        if self.resp >= SLVERR {
+                            self.atom_reading = false;
+                            self.transfers += 1;
+                            self.respond();
+                        } else {
+                            let old = a.r.data.clone();
+                            self.atomic_write_phase(&old);
+                        }
+                    } else {
+                        self.r_done = true;
+                    }
+                }
+                if self.st == T2A::Axi && !self.axi.wvalid && self.aw_done && self.w_sent < 1 && let Some((d, strb)) = self.atom_w.clone() {
+                    self.axi.wvalid = true;
+                    self.axi.w = WBeat { id: 0, data: d, strb, last: true, user: 0 };
+                }
+                if self.st == T2A::Axi && a.bvalid && self.axi.bready {
+                    self.axi.bready = false;
+                    if a.b.resp >= SLVERR {
+                        self.resp = a.b.resp;
+                    }
+                    self.b_done = true;
+                }
+                if self.st == T2A::Axi && self.b_done && (self.r_done || !self.axi5) {
+                    self.b_done = false;
+                    self.transfers += 1;
+                    self.respond();
+                }
+            } else if matches!(self.first.opcode, A_PUT_FULL | A_PUT_PARTIAL) {
                 if !self.axi.wvalid && self.aw_done && self.w_sent < self.beats.len() {
                     let (d, mask) = self.beats[self.w_sent].clone();
                     let strb = if self.lite { mask } else { mask & c.active(self.first.address, self.first.size) };

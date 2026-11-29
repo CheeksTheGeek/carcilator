@@ -4,7 +4,7 @@
 One row per rule the checker implements. `ID` is stable; `Name` is the variant of `wishbone::check::Rule`. A test
 (`crates/wishbone/tests/wb_rules.rs`, `catalogue_matches_checker`) parses this file and fails if a row has no `Rule`, a `Rule` has no row,
 or a `Rule` has no negative scenario; it prints the match counts. Mode: `all`, `std` = standard mode only, `pipe` = pipelined mode only,
-`cti` = interface with `CTI` / `BTE`. Source: `B4` = Wishbone B4 (OpenCores 2010), with the specification's own RULE / PERMISSION numbers
+`cti` = interface with `CTI` / `BTE`, `ic` = multi-master interconnect (`Checker::sample_ic`). Source: `B4` = Wishbone B4 (OpenCores 2010), with the specification's own RULE / PERMISSION numbers
 (see [README.md](README.md)). "derived" rows are not literal statements but follow from the handshake definition; "hygiene" rows (SYS-*) catch
 simulation-only defects; the X-* rows are signal-validity rules (a signal qualified by `STB` / a termination is not X/Z when it is used).
 
@@ -37,6 +37,11 @@ simulation-only defects; the X-* rows are signal-validity rules (a signal qualif
 | X-5 | XStall | pipe | B4 RULE 3.57, 3.58 | `STALL_I` is not X/Z while a request is presented |
 | SYS-1 | Timeout | all | hygiene | no request accepted, no termination, for more than `timeout` cycles while one is outstanding |
 | SYS-2 | OutstandingAtEnd | all | hygiene | at `finish()` a request is still outstanding |
+| LCK-1 | LockWithoutCyc | all | B4 2.2 LOCK_O, CYC_O (derived) | `LOCK_O` is asserted only while `CYC_O` is asserted (the lock is a property of the bus cycle) |
+| ARB-1 | LockInterrupted | ic | B4 2.2 LOCK_O, LOCK_I | once a locked cycle has started, the INTERCON keeps the grant with that master until it negates `LOCK_O` or `CYC_O` (`Checker::sample_ic`) |
+| ARB-2 | TermToNonOwner | ic | B4 8.2.3, 8.2.4 (derived) | `ACK` / `ERR` / `RTY` reaches a master only while one of the slaves is granted to it |
+| ARB-3 | RouteMismatch | ic | B4 8.2.3, 8.2.4 (derived) | a slave sees `CYC` only from a granted master, and its request (`WE`, `ADR`, `SEL`, write `DAT`) is that master's request |
+| ARB-4 | GrantNotExclusive | ic | B4 8.2.3, 8.2.4 | one master at a time: a slave is granted to at most one master, and on a shared bus all slaves have the same owner |
 
 ## Not passively checkable (or not checked)
 
@@ -52,7 +57,7 @@ simulation-only defects; the X-* rows are signal-validity rules (a signal qualif
 | NC-8 | a master supporting `CTI` supports at least classic and end of burst; unsupported burst types complete as classic | B4 RULE 4.05, 4.10, 4.25 | a capability statement; a slave answering a burst beat like a classic one is legal |
 | NC-9 | data organisation (byte lane use, big endian order) for 8 / 16 / 32 / 64-bit ports, transfer sequencing | B4 RULE 3.90 - 3.1010, RECOMMENDATION 3.20 | gap: only little-endian lanes are modelled; the lane layout is checked by the scoreboard, not by a named rule |
 | NC-10 | `SEL` / `DAT` of granularities other than byte (nibble, word) | B4 3.5 | gap: not modelled |
-| NC-11 | `LOCK_O` keeps the bus for the cycle (arbitration) | B4 2.x, 3.4 | gap: needs an arbiter; not modelled |
+| NC-11 | the arbitration policy (priority, round robin, time slice) and the interconnect's timing (one idle cycle per handover in `wishbone::intercon`) | B4 8.2.3 | "the type of arbiter is completely defined by the system integrator": the model makes a choice, the rules above hold for any; `LOCK_O` itself is ARB-1 / LCK-1 |
 | NC-12 | design recommendations: registered `STB_O` / `CYC_O`, watchdog in `INTERCON`, synchronous `RST_O` negation | B4 RECOMMENDATION 3.00, 3.10, 3.15 | recommendations, not requirements |
 | NC-13 | `ACK_O` may be tied to `STB_I AND CYC_I`; asynchronous assertion; ACK held asserted on a point-to-point link | B4 PERMISSION 3.10, 3.30, 3.35 | permissions |
 | NC-14 | a master may start a new cycle after an end-of-burst; a classic cycle may be signalled indefinitely; end-of-burst may mark a single access | B4 PERMISSION 4.30, 4.35, 4.40 | permissions; the Master model uses all three |

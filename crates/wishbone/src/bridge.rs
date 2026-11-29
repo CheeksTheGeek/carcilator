@@ -10,7 +10,8 @@
 
 use std::collections::VecDeque;
 
-use amba::types::{BResp, INCR, MgrSig, RBeat, Req, SLVERR, SubSig, WBeat};
+use amba::addr::{beat_addrs, lane_mask, lanes};
+use amba::types::{BResp, INCR, MgrSig, RBeat, Req, SLVERR, SubSig, WBeat, WRAP};
 
 use crate::master::{Beat, Kind, Master, MasterCfg, WbCycle};
 use crate::types::*;
@@ -176,18 +177,75 @@ impl AxiToWb {
         u64::from_le_bytes(v)
     }
 
-    /// The beats of one AXI burst. A Wishbone burst keeps `SEL` constant (RULE 4.40), so a write whose strobes change is split into runs
-    /// of equal `SEL`, each run ending with its own end-of-burst beat, all inside one bus cycle.
-    fn burst_beats(&self, adr: u64, n: usize, write: bool, data: &[(u64, u8)]) -> Vec<Beat> {
+    /// The beats of one AXI burst of any type (INCR, FIXED, WRAP; full width, narrow or unaligned).
+    ///
+    /// Beat `i` addresses the Wishbone word `beat_addrs(..)[i] / data_bytes` and uses the byte lanes `lanes(..)` of the AXI beat
+    /// (`SEL` = the lanes of a read, `WSTRB` of a write). The beats are cut into runs, each one Wishbone burst inside the one bus cycle
+    /// (B4 RULE 4.35 / 4.40: a burst keeps operation and `SEL`, and its address sequence):
+    /// * successive beats on the same word with the same `SEL` (FIXED, narrow beats that share a word and a lane set): constant
+    ///   address burst (`CTI` 001);
+    /// * successive words with the same `SEL` (INCR; a full-width WRAP of 4, 8 or 16 beats): incrementing burst (`CTI` 010), with
+    ///   `BTE` 01 / 10 / 11 for that WRAP (B4 Table 4-3 wraps at 4, 8, 16 words, the AXI wrap window of those lengths);
+    /// * anything else (a changed `SEL`, any other WRAP): a run of one beat, `CTI` 111.
+    ///
+    /// An interface without `CTI` gets every beat as a classic beat of the one cycle.
+    fn burst_beats(&self, r: &Req, write: bool, data: &[(u64, u8)]) -> Vec<Beat> {
+        let db = self.cfg.data_bytes;
+        let n = r.beats() as usize;
+        let addrs = beat_addrs(r.addr, r.size, r.beats(), r.burst);
+        let wadr: Vec<u64> = addrs.iter().map(|a| a / db as u64).collect();
         let full = self.cfg.sel_mask();
-        (0..n)
+        let sel: Vec<u8> = (0..n)
             .map(|i| {
-                let (dat, sel) = if write { data[i] } else { (0, full) };
-                let run_end = i + 1 == n || (write && data[i + 1].1 != sel);
-                let cti = if !self.cfg.cti { CTI_CLASSIC } else if run_end { CTI_EOB } else { CTI_INC };
-                Beat { write, adr: adr + i as u64, dat, sel, cti, bte: 0 }
+                if write {
+                    data[i].1
+                } else {
+                    let (lo, hi) = lanes(r.addr, r.burst, r.size, i as u32 + 1, addrs[i], db);
+                    (lane_mask(lo, hi) as u8) & full
+                }
             })
-            .collect()
+            .collect();
+        let bte: u8 = if r.burst == WRAP && r.bytes_per_beat() == db as u64 && matches!(n, 4 | 8 | 16) { n.trailing_zeros() as u8 - 1 } else { 0 };
+        let mut beats = Vec::with_capacity(n);
+        let mut i = 0;
+        while i < n {
+            let mut e = i + 1;
+            let mut inc = false;
+            if !self.cfg.cti {
+                e = n;
+            } else {
+                let mut kind: Option<bool> = None;
+                while e < n && sel[e] == sel[i] {
+                    let k = if wadr[e] == wadr[e - 1] {
+                        false
+                    } else if wadr[e] == next_adr(wadr[e - 1], bte) {
+                        true
+                    } else {
+                        break;
+                    };
+                    if kind.is_some_and(|x| x != k) {
+                        break;
+                    }
+                    kind = Some(k);
+                    e += 1;
+                }
+                inc = kind == Some(true);
+            }
+            for k in i..e {
+                let cti = if !self.cfg.cti {
+                    CTI_CLASSIC
+                } else if k + 1 == e {
+                    CTI_EOB
+                } else if inc {
+                    CTI_INC
+                } else {
+                    CTI_CONST
+                };
+                beats.push(Beat { write, adr: wadr[k], dat: if write { data[k].0 } else { 0 }, sel: sel[k], cti, bte: if cti == CTI_INC || (cti == CTI_EOB && inc) { bte } else { 0 } });
+            }
+            i = e;
+        }
+        beats
     }
 
     pub fn clock(&mut self, rst: bool, m: &MgrSig, s: &WbS) {
@@ -245,14 +303,13 @@ impl AxiToWb {
                         (self.word(&b.data), b.strb as u8)
                     })
                     .collect();
-                let adr = a.addr / self.cfg.data_bytes as u64;
-                let beats = self.burst_beats(adr, n, true, &data);
+                let beats = self.burst_beats(&a, true, &data);
                 self.next_tag += 1;
                 self.master.push(WbCycle { tag: self.next_tag, kind: if n == 1 { Kind::Single } else { Kind::Block }, beats });
                 self.busy = Some((true, a.id, n));
             } else if let Some(a) = self.arq.take() {
                 let n = a.len as usize + 1;
-                let beats = self.burst_beats(a.addr / self.cfg.data_bytes as u64, n, false, &[]);
+                let beats = self.burst_beats(&a, false, &[]);
                 self.next_tag += 1;
                 self.master.push(WbCycle { tag: self.next_tag, kind: if n == 1 { Kind::Single } else { Kind::Burst }, beats });
                 self.busy = Some((false, a.id, n));

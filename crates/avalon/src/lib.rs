@@ -14,6 +14,7 @@
 //! Addresses on the models' pins are word addresses (`addressUnits = words`, the agent's view).
 
 pub mod bridge;
+pub mod credit;
 pub mod irq;
 pub mod mm;
 pub mod st;

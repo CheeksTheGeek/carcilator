@@ -7,6 +7,7 @@
 
 mod common;
 
+use avalon::credit;
 use avalon::irq;
 use avalon::mm::{self, AvM, AvS, AvXf, AvmCfg};
 use avalon::st::{self, StCfg, StSrc, StXf};
@@ -504,8 +505,94 @@ fn irq_scenarios() -> Vec<(irq::Rule, fn(bool) -> irq::Checker)> {
     v
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Avalon-ST credit interface
+
+fn credit_scenarios() -> Vec<(credit::Rule, fn(bool) -> credit::Checker)> {
+    use credit::{CrCfg, CrSnk, CrSrc, CrXf, Rule::*};
+    fn beat() -> CrSrc {
+        CrSrc { beat: st::StSrc { valid: true, data: vec![0; 4], sop: true, eop: true, ..Default::default() }, return_credit: false }
+    }
+    fn upd(c: u32) -> CrSnk {
+        CrSnk { update: true, credit: c }
+    }
+    let idle = CrSrc { beat: st::StSrc { data: vec![0; 4], ..Default::default() }, return_credit: false };
+    let _ = &idle;
+    let v: Vec<(credit::Rule, fn(bool) -> credit::Checker)> = vec![
+        (ValidWithoutCredit, |m| {
+            let mut ck = credit::Checker::new(CrCfg::new(4, 8));
+            let x = CrXf::default();
+            ck.sample(false, &CrSrc::default(), &CrSnk::default(), &x);
+            // clean: the credit arrives in cycle 1, the beat follows in cycle 2; mutation: the beat is in the cycle of the update
+            ck.sample(true, &if m { beat() } else { CrSrc::default() }, &upd(2), &x);
+            ck.sample(true, &beat(), &CrSnk::default(), &x);
+            ck
+        }),
+        (CreditOverflow, |m| {
+            let mut ck = credit::Checker::new(CrCfg::new(4, 3));
+            let x = CrXf::default();
+            ck.sample(false, &CrSrc::default(), &CrSnk::default(), &x);
+            ck.sample(true, &CrSrc::default(), &upd(3), &x);
+            // a second update with nothing used: 3 + 1 > 3 (mutation) or after one beat (clean)
+            ck.sample(true, &if m { CrSrc::default() } else { beat() }, &CrSnk::default(), &x);
+            ck.sample(true, &CrSrc::default(), &upd(1), &x);
+            ck
+        }),
+        (UpdateWithData, |m| {
+            let mut ck = credit::Checker::new(CrCfg::new(4, 2));
+            let x = CrXf::default();
+            ck.sample(false, &CrSrc::default(), &CrSnk::default(), &x);
+            ck.sample(true, &CrSrc::default(), &upd(2), &x);
+            // all maxCredit credits are outstanding and a beat arrives: an update in that cycle is forbidden (a one-credit update would also
+            // be legal arithmetic, so the rule is the restriction itself)
+            ck.sample(true, &beat(), &if m { upd(1) } else { CrSnk::default() }, &x);
+            ck
+        }),
+        (ReturnWithoutCredit, |m| {
+            let mut ck = credit::Checker::new(CrCfg::new(4, 4));
+            let x = CrXf::default();
+            ck.sample(false, &CrSrc::default(), &CrSnk::default(), &x);
+            if !m {
+                ck.sample(true, &CrSrc::default(), &upd(2), &x);
+            }
+            ck.sample(true, &CrSrc { return_credit: true, ..Default::default() }, &CrSnk::default(), &x);
+            ck
+        }),
+        (CreditRange, |m| {
+            let mut ck = credit::Checker::new(CrCfg::new(4, 8));
+            let x = CrXf::default();
+            ck.sample(false, &CrSrc::default(), &CrSnk::default(), &x);
+            ck.sample(true, &CrSrc::default(), &upd(if m { 9 } else { 8 }), &x);
+            ck
+        }),
+        (XUnknown, |m| {
+            let mut ck = credit::Checker::new(CrCfg::new(4, 8));
+            ck.sample(false, &CrSrc::default(), &CrSnk::default(), &CrXf::default());
+            ck.sample(true, &CrSrc::default(), &CrSnk::default(), &CrXf { update: m, ..Default::default() });
+            ck
+        }),
+        (Timeout, |m| {
+            let mut cfg = CrCfg::new(4, 8);
+            cfg.timeout = 10;
+            let mut ck = credit::Checker::new(cfg);
+            ck.sample(false, &CrSrc::default(), &CrSnk::default(), &CrXf::default());
+            for _ in 0..(if m { 12 } else { 5 }) {
+                ck.sample(true, &CrSrc::default(), &CrSnk::default(), &CrXf::default());
+            }
+            ck
+        }),
+    ];
+    v
+}
+
 #[test]
 fn every_rule_has_a_clean_trace_and_a_triggering_mutation() {
+    for (rule, f) in &credit_scenarios() {
+        let clean = f(false);
+        assert!(clean.violations.is_empty(), "{rule:?}: the unmutated trace is not clean: {}", clean.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" | "));
+        let dirty = f(true);
+        assert!(dirty.fired(*rule), "{rule:?} ({}): mutation did not trigger it; got {:?}", rule.id(), dirty.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    }
     for (rule, f) in &mm_scenarios() {
         let clean = f(false);
         assert!(clean.violations.is_empty(), "{rule:?}: the unmutated trace is not clean: {}", clean.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" | "));
@@ -541,6 +628,10 @@ fn scenario_tables_cover_every_rule_exactly_once() {
     for r in st::Rule::all() {
         assert!(seen.contains(r.id()), "{r:?} has no negative scenario");
     }
+    let ids: Vec<_> = credit_scenarios().iter().map(|(r, _)| r.id()).collect();
+    for r in credit::Rule::all() {
+        assert!(ids.contains(&r.id()), "{r:?} has no negative scenario");
+    }
     let ids: Vec<_> = irq_scenarios().iter().map(|(r, _)| r.id()).collect();
     for r in irq::Rule::all() {
         assert!(ids.contains(&r.id()), "{r:?} has no negative scenario");
@@ -550,7 +641,7 @@ fn scenario_tables_cover_every_rule_exactly_once() {
 #[test]
 fn rule_ids_are_unique_and_cited() {
     let mut ids = std::collections::HashSet::new();
-    let all: Vec<(&str, &str)> = mm::Rule::all().map(|r| (r.id(), r.cite())).chain(st::Rule::all().map(|r| (r.id(), r.cite()))).chain(irq::Rule::all().map(|r| (r.id(), r.cite()))).collect();
+    let all: Vec<(&str, &str)> = mm::Rule::all().map(|r| (r.id(), r.cite())).chain(st::Rule::all().map(|r| (r.id(), r.cite()))).chain(irq::Rule::all().map(|r| (r.id(), r.cite()))).chain(credit::Rule::all().map(|r| (r.id(), r.cite()))).collect();
     for (id, cite) in all {
         assert!(ids.insert(id), "duplicate id {id}");
         assert!(!cite.is_empty() && id != "?");
@@ -561,7 +652,7 @@ fn rule_ids_are_unique_and_cited() {
 fn catalogue_matches_checkers() {
     let (rows, nc) = common::parse_catalogue(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/avalon/rules.md"));
     let mut a = rows.clone();
-    let mut b: Vec<(String, String)> = mm::Rule::all().map(|r| (r.id().to_string(), format!("{r:?}"))).chain(st::Rule::all().map(|r| (r.id().to_string(), format!("{r:?}")))).chain(irq::Rule::all().map(|r| (r.id().to_string(), format!("{r:?}")))).collect();
+    let mut b: Vec<(String, String)> = mm::Rule::all().map(|r| (r.id().to_string(), format!("{r:?}"))).chain(st::Rule::all().map(|r| (r.id().to_string(), format!("{r:?}")))).chain(irq::Rule::all().map(|r| (r.id().to_string(), format!("{r:?}")))).chain(credit::Rule::all().map(|r| (r.id().to_string(), format!("{r:?}")))).collect();
     a.sort();
     b.sort();
     assert_eq!(a, b, "docs/ref/avalon/rules.md and the Rule enums disagree (id, name)");

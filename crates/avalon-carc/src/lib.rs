@@ -7,6 +7,11 @@
 //! reset. The shell (`tools/avalon/gen_shell.py`) declares exactly the ports of the configured interface; a port the interface does not
 //! have reads as its default. Port names are the Avalon signal roles (`address`, `readdatavalid`, `startofpacket` as `sop`, ...).
 
+pub mod bridge;
+pub mod credit;
+pub use credit::{AvcrMonitor, AvcrSink, AvcrSource};
+pub use bridge::{AvmToAxiF, AxiToAvmF};
+
 use avalon::mm::{self, AgentCfg, AvM, AvS, AvXf, AvmCfg, ErrWin, Host, HostCfg};
 use avalon::st::{self, GenCfg, Sink, SinkCfg, Source, SourceCfg, StCfg, StSrc, StXf};
 use carcilator_rt::foreign::{Foreign, Init, Io};
@@ -98,6 +103,7 @@ pub fn avm_cfg(init: &Init<'_>) -> AvmCfg {
     c.min_resp_latency = param(init, "MIN_RESP_LATENCY", 1) as u32;
     c.max_pending_reads = param(init, "MAX_PENDING_READS", 4) as u32;
     c.max_pending_writes = param(init, "MAX_PENDING_WRITES", 0) as u32;
+    c.linewrap = param(init, "LINEWRAP", 0) != 0;
     c
 }
 

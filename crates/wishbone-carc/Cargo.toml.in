@@ -16,6 +16,8 @@ publish = false
 [dependencies]
 carcilator-rt = { path = "@CARC_RT@" }
 wishbone = { path = "../wishbone" }
+amba = { path = "../amba" }
+amba-carc = { path = "../amba-carc" }
 
 [profile.release]
 debug = 1

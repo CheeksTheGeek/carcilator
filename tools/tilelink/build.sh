@@ -14,13 +14,13 @@ CARC=${CARC:-/mnt/bulk/carc-target/models-bin-e97c/release/carcilator}
 CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
 CPUS=${CPUS:-3}
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
-sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/tilelink-carc/Cargo.toml.in" > "$HERE/crates/tilelink-carc/Cargo.toml"
+for c in amba-carc tilelink-carc; do sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/$c/Cargo.toml.in" > "$HERE/crates/$c/Cargo.toml"; done
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/tilelink/gen_shell.py" --out-dir "$OUT" "$@"
 RTL="$HERE/rtl/tilelink_ref"
 case " $* " in
-  *" ul_mem "*|*" uh_mem "*)  FILES="$RTL/tl_mem.sv" ;;
+  *" ul_mem "*|*" uh_mem "*)  FILES="$RTL/tl_mem.sv $RTL/tl_mem_q.sv" ;;
   *" coh_rtl "*)               FILES="$RTL/tl_c_cache.sv" ;;
   *" ul_model "*|*" uh_model "*|*" coh_model "*) FILES="" ;;
   *) echo "gen_shell.py options must contain --topology ul_mem|uh_mem|ul_model|uh_model|coh_model|coh_rtl"; exit 1 ;;

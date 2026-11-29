@@ -11,6 +11,7 @@
 pub mod bridge;
 pub mod check;
 pub mod harness;
+pub mod intercon;
 pub mod master;
 pub mod slave;
 pub mod types;

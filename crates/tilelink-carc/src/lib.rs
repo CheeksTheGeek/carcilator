@@ -7,6 +7,9 @@
 //! The shell (`tools/tilelink/gen_shell.py`) declares exactly the ports of the configured links; the channel signals are named
 //! `<channel>_<signal>` (`a_opcode`, `d_sink`, ...), with a `_<link>` suffix on the hub's ports.
 
+pub mod bridge;
+pub use bridge::{AxiToTlF, TlToAxiF};
+
 use std::sync::{Mutex, OnceLock};
 
 use carcilator_rt::foreign::{Foreign, Init, Io};

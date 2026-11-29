@@ -50,6 +50,9 @@ pub struct AvmCfg {
     pub max_pending_reads: u32,
     /// `maximumPendingWriteTransactions` (0 = unlimited when no write responses).
     pub max_pending_writes: u32,
+    /// `linewrapBursts` (AV 3.5.5.3): a burst that reaches its burst boundary wraps back to the previous boundary, so a burst of `n` words (a power
+    /// of two) starting at word `a` visits `a, a + 1, ..` inside the `n`-word aligned line of `a` and the requested word comes first.
+    pub linewrap: bool,
     /// Watchdog in cycles (0 = off), rule SYS-1.
     pub timeout: u32,
 }
@@ -74,7 +77,17 @@ impl AvmCfg {
             min_resp_latency: 1,
             max_pending_reads: 4,
             max_pending_writes: 0,
+            linewrap: false,
             timeout: 0,
+        }
+    }
+    /// Word address of beat `i` of a burst of `n` words that starts at word `start`.
+    pub fn beat_addr(&self, start: u64, n: u32, i: u64) -> u64 {
+        if self.linewrap && n > 1 && n.is_power_of_two() {
+            let m = u64::from(n) - 1;
+            (start & !m) | ((start + i) & m)
+        } else {
+            start + i
         }
     }
     /// The longest legal burst in words.

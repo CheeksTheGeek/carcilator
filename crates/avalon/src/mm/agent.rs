@@ -138,7 +138,7 @@ impl Agent {
                 if w.resp == RESP_OKAY {
                     for l in 0..nb {
                         if !c.byteenable || m.byteenable >> l & 1 != 0 {
-                            self.mem.write_byte((w.addr + u64::from(w.done)) * nb + l, m.writedata[l as usize]);
+                            self.mem.write_byte(c.beat_addr(w.addr, w.total, u64::from(w.done)) * nb + l, m.writedata[l as usize]);
                         }
                     }
                 }
@@ -156,7 +156,7 @@ impl Agent {
                 if c.rdv {
                     let t0 = (now + self.lat()).max(now + min.saturating_sub(1));
                     for i in 0..u64::from(bc) {
-                        let data = if resp == RESP_OKAY { self.word(m.address + i) } else { self.garbage() };
+                        let data = if resp == RESP_OKAY { self.word(c.beat_addr(m.address, bc, i)) } else { self.garbage() };
                         self.rsp.push_back(Pending { ready_at: t0 + i, r: Rsp::Rd { data, resp }, last: i + 1 == u64::from(bc) });
                     }
                     self.pend_cmds += 1;

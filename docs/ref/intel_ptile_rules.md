@@ -25,8 +25,14 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-FR-08 | A+M | `tlp_prfx` carries the first end-to-end/local prefix (Fmt in [31:29], Type in [28:24]) and is all zero when the TLP has no prefix | Tbl 52, Tbl 56 |
 | PT-FR-09 | A+M | a TLP with no payload (read, non-posted request, Cpl) occupies one segment slot, `sop` and `eop` together; its data DWs are not valid | 4.4.2 Fig. 17 [I: `empty` for such a TLP is not given; we require `eop` in the same cycle as `sop` and do not check `empty`] |
 | PT-FR-10 | A | the 3-DW and 4-DW header forms: DW0 at [127:96] of the segment header bus; Fmt/Type must name a TLP type the IP transmits (Mem, I/O, Cfg per mode, Msg, Cpl, AtomicOp); 3-DW header word [31:0] is not examined | 4.4.1, 4.4.5 Tbl 56 [I for bits 31:0] |
-| PT-FR-11 | M | TLP data bytes: the first byte of a data DW is in bits [7:0] of the DW on the data bus | 4.4.1 |
 | PT-FR-12 | A+M | no `X`/`Z` on `valid`, `sop`, `eop`, `ready` or (while `valid` and `sop`) the header, ever | project rule TL7 |
+
+## Codec facts (known-answer tests in `tests/kat.rs`, not checker rules)
+
+* Data DW byte order: the first byte of a data DW is in bits [7:0] of the DW on the data bus (4.4.1). Header DW order: DW0 in [127:96].
+* Credit cost of a TLP: header credits 1 each (prefix and digest included), data credits ceil(DW/4) (a 16-byte unit); P = MWr/Msg, NP = MRd/IO/Cfg/AtomicOp,
+  CPL = Cpl/CplD (4.4.4 Tbl 53; 683501 4.3.1.2.1 for the units).
+* Header bus placement and `empty` encoding for the TLP shapes the figures show (Fig. 17: 0x7 for a 1-DW tail, 0x1 for a 7-DW tail).
 
 ## Ready, latency, backpressure
 
@@ -35,7 +41,7 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-RD-01 | A | TX, readyLatency 3: a cycle `t` is a *ready cycle* iff `tx_st_ready_o` was high at `t-3`; the application drives `valid` only in ready cycles; after a deassertion at `n` it deasserts `valid` by `n+3` | 4.4.5 Tbl 56 `tx_st_ready_o`, 4.4.6 |
 | PT-RD-02 | A | TX: a TLP in progress is not interrupted: no idle cycle between `sop` and `eop` in ready cycles (an interruption "may cause the transmission of a TLP with an invalid LCRC" [R-tile 4.3.1.4.1]) | 4.4.6, 683501 4.3.1.4.1 |
 | PT-RD-03 | M | RX, readyLatency/readyAllowance 27: after `rx_st_ready_i` falls at `n` the IP may keep sending until `n+27`, and resumes within 27 cycles of reassertion; it does not send at `t` if `rx_st_ready_i` was low throughout `t-27 ..` (the model does not send in a cycle whose ready 27 cycles before was low) | 4.4.2 Tbl 52 `rx_st_ready_i`, 4.4.3 [I: exact edge of the window] |
-| PT-RD-04 | M | RX data is held (not dropped) while the application is not ready; no TLP is lost across a ready drop | 4.4.3 |
+| PT-RD-04 | M | RX data is held (not dropped) while the application is not ready; no TLP is lost across a ready drop: at the end of a run no RX TLP is still open (sop without eop) | 4.4.3 |
 | PT-RD-05 | M | `tx_st_ready_o` is low (a) while the LTSSM is not ready (link not up), (b) when credits do not allow the next TLP, (c) while internally generated TLPs are sent, (d) when the TX FIFO is full | 4.4.5 Tbl 56 `tx_st_ready_o` |
 | PT-RD-06 | M | no TLP is accepted (no ready cycle) before `reset_status_n` is high and the link is up | 4.2.2.1 Tbl 48, 4.5 Tbl 61 [I: link-up vs reset order] |
 
@@ -59,7 +65,6 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-CR-05 | A | the application never lets `credits consumed` (the credit units of the TLPs it sent, plus the IP's own TLPs) exceed the advertised limit by more than the IP's TX FIFO can absorb: the hard IP stalls with `tx_st_ready_o` low; a TLP accepted without credits is a model bug | 4.4.5 Tbl 56, Tbl 57 |
 | PT-CR-06 | A | `rx_buffer_limit_i` (when the RX flow control interface is used) only increments modulo 4096 and its initial value is at most 2048; `rx_buffer_limit_tdm_idx_i` never uses 11 | 4.4.4 Tbl 55 |
 | PT-CR-07 | A | with infinite Completion credits advertised (EP), the application keeps outstanding non-posted requests within the Completion buffer sizes | 4.4.8.1 Tbl 59 [I: a request-side bound, checked as outstanding NP header credits <= Tbl 59 depth] |
-| PT-CR-08 | M | a TLP's credit cost is: header credits 1 each (prefix and digest included), data credits ceil(DW/4) (a 16-byte unit); P = MWr/Msg, NP = MRd/IO/Cfg/AtomicOp, CPL = Cpl/CplD | 4.4.4 Tbl 53, 683501 4.3.1.2.1 |
 
 ## Header, identification and tags
 
@@ -84,7 +89,7 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-IN-02 | A | MSI and legacy interrupts are mutually exclusive: the application issues an MSI MWr only when `tl_cfg` MSI enable (0x0C bit 0) is set and the vector is within Multiple Message Enable; INTx only with MSI disabled | 4.6, 4.6.2 |
 | PT-IN-03 | A | an MSI-X or MSI memory write is a single-DW MWr, 3-DW header when the upper address is 0, else 4-DW | 4.6.2, 4.6.3.1 |
 | PT-CF-01 | M | `tl_cfg_func_o` steps through the enabled PFs; `tl_cfg_ctl_o` carries the register selected by `tl_cfg_add_o` (Tbl 74) for that function, and the full set 0x00..0x1D of one PF is driven before the next | 4.10 Tbl 73/74, Fig. 40 [I: order and period] |
-| PT-CF-02 | M | `tl_cfg` values reflect the configuration space (bus master enable, MPS, MRRS, MSI address/data/mask, negotiated speed/width) after the host's configuration writes | 4.10 Tbl 74 |
+| PT-CF-02 | M | `tl_cfg` values are valid encodings: Max Payload / Max Read Request <= 5 (4096 B), link speed one-hot Gen1..4 (0x05), link width 1/2/4/8/16 (0x1C); they reflect the configuration space (checked against the model's own configuration space by the shell test, not by the checker) | 4.10 Tbl 74 |
 | PT-ST-01 | M | `link_up_o` implies `dl_up_o` implies LTSSM state S_L0 (0x11) or a recovery state; `reset_status_n` is low until `pin_perst_n` is released | 4.5 Tbl 61, 4.2.2.1 Tbl 48 [I for the implication of link_up] |
 | PT-ST-02 | M | `dl_timer_update_o` pulses when link speed, link width or Max Payload Size changes | 4.10 Tbl 75 |
 | PT-FL-01 | A | after `flr_rcvd_pf_o[f]` the application asserts `flr_completed_pf_i[f]` within 100 ms | 4.2.2.2 Tbl 49 |

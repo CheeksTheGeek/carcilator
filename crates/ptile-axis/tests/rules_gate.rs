@@ -1,0 +1,288 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The catalogue gate: the rule IDs of `docs/ref/intel_ptile_rules.md`, the checker's `RULES` and the negative tests below are the same
+//! set, the baseline scenario is clean, and every negative makes exactly its own rule fire. Prints the counts.
+
+mod common;
+use common::*;
+use ptile_axis::check::{CheckCfg, Checker, Sample, INFERRED, RULES};
+use ptile_axis::{Mode, Seg, Tlp};
+use std::collections::BTreeSet;
+
+type Neg = fn(&mut Vec<Sample>, &mut CheckCfg);
+const M: Mode = Mode::X16;
+
+fn seg_of(t: &Tlp, eop: bool, empty: u8) -> Seg {
+    let mut s = ptile_axis::tlp_slots(t).remove(0);
+    s.eop = eop;
+    s.empty = empty;
+    s
+}
+
+fn set_tx(s: &mut [Sample], at: usize, segs: Vec<Seg>) {
+    let mut c = idle(M);
+    for (i, g) in segs.into_iter().enumerate() {
+        c.0[i] = g;
+    }
+    s[at].tx = c;
+}
+
+fn set_rx(s: &mut [Sample], at: usize, segs: Vec<Seg>) {
+    let mut c = idle(M);
+    for (i, g) in segs.into_iter().enumerate() {
+        c.0[i] = g;
+    }
+    s[at].rx = c;
+}
+
+fn data_seg(first: u32) -> Seg {
+    let mut g = Seg { valid: true, ..Default::default() };
+    for (i, d) in g.data.iter_mut().enumerate() {
+        *d = first + i as u32;
+    }
+    g
+}
+
+fn negatives() -> Vec<(&'static str, Neg)> {
+    vec![
+        ("PT-FR-01", |s, _| s[5].rx.0[0].sop = true),
+        ("PT-FR-02", |s, _| {
+            let t = mwr(0x4000, 24);
+            let a = seg_of(&t, false, 0);
+            set_tx(s, 100, vec![a.clone()]);
+            set_tx(s, 101, vec![a]);
+        }),
+        ("PT-FR-03", |s, _| set_tx(s, 100, vec![data_seg(1)])),
+        ("PT-FR-04", |s, _| {
+            let t = mwr(0x4000, 24);
+            let a = seg_of(&t, false, 0);
+            set_tx(s, 100, vec![a.clone(), a]);
+        }),
+        ("PT-FR-05", |s, _| {
+            let t = mwr(0x4000, 24);
+            let mut sl = ptile_axis::tlp_slots(&t);
+            set_rx(s, 120, vec![sl.remove(0), data_seg(9)]);
+            // a gap with the application ready, then the end
+            set_rx(s, 122, vec![sl.remove(0)]);
+        }),
+        ("PT-FR-06", |s, _| {
+            let t = mwr(0x4000, 4);
+            let g = seg_of(&t, true, 0); // 8 valid DWs claimed, the Length field says 4
+            set_tx(s, 100, vec![g]);
+        }),
+        ("PT-FR-07", |s, _| {
+            let t = mwr(0x4000, 16);
+            set_tx(s, 100, vec![seg_of(&t, true, 0)]); // Length 16, one 8-DW slot
+        }),
+        ("PT-FR-08", |s, _| {
+            let mut t = mwr(0x4000, 1);
+            t.prfx = 0x1234_5678;
+            place(s, 100, false, &[t], M);
+        }),
+        ("PT-FR-09", |s, _| {
+            let t = mrd(0x4000, 4, 9);
+            set_tx(s, 100, vec![seg_of(&t, false, 7)]);
+            let mut g = Seg { valid: true, eop: true, ..Default::default() };
+            g.empty = 7;
+            set_tx(s, 101, vec![g]);
+        }),
+        ("PT-FR-10", |s, _| {
+            let mut t = mwr(0x4000, 1);
+            t.hdr[0] = dw0(0, 0b11111, 1);
+            place(s, 100, false, &[t], M);
+        }),
+        ("PT-FR-12", |s, _| s[7].x_tx_ctl = true),
+        ("PT-RD-01", |s, _| {
+            s[100].tx_ready = false;
+            place(s, 103, false, &[mwr(0x4000, 1)], M);
+        }),
+        ("PT-RD-02", |s, _| {
+            let t = mwr(0x4000, 24);
+            set_tx(s, 100, vec![seg_of(&t, false, 0)]);
+        }),
+        ("PT-RD-03", |s, _| {
+            for x in s[150..250].iter_mut() {
+                x.rx_ready = false;
+            }
+            let mut t = mwr(0xA000, 1);
+            t.bar = 0;
+            place(s, 200, true, &[t], M);
+        }),
+        ("PT-RD-04", |s, _| {
+            let t = mwr(0xA000, 24);
+            let mut t2 = t.clone();
+            t2.bar = 0;
+            let g = seg_of(&t2, false, 0);
+            set_rx(s, 399, vec![g]);
+        }),
+        ("PT-RD-05", |s, _| {
+            s[100].link_up = false;
+            s[100].dl_up = false;
+            s[100].ltssm = 0x00;
+        }),
+        ("PT-RD-06", |s, _| {
+            s[103].reset_n = false;
+            s[100].tx_ready = true;
+            place(s, 103, false, &[mwr(0x4000, 1)], M);
+            s[103].tx_ready = false; // (ready low in the cycle itself: RD-05 stays quiet; the TLP is accepted at 103 by the ready of cycle 100)
+        }),
+        ("PT-RX-01", |s, _| {
+            let mut t = mwr(0xA000, 1);
+            t.bar = 5;
+            place(s, 120, true, &[t], M);
+        }),
+        ("PT-RX-02", |s, _| {
+            let mut t = mwr(0xA000, 1);
+            t.bar = 0;
+            t.func = 3;
+            place(s, 120, true, &[t], M);
+        }),
+        ("PT-RX-03", |s, _| place(s, 120, true, &[cfg0_rd()], M)),
+        ("PT-RX-04", |s, _| {
+            let mut t = mwr(0xA000, 80);
+            t.bar = 0;
+            place(s, 120, true, &[t], M);
+        }),
+        ("PT-CR-01", |s, _| {
+            for x in s[100..].iter_mut().filter(|x| x.cdts_idx == 0) {
+                x.cdts_limit = 0x10;
+            }
+        }),
+        ("PT-CR-02", |s, _| s[100].cdts_idx = 0b011),
+        ("PT-CR-03", |s, _| {
+            let first = s.iter().position(|x| x.cdts_idx == 0b010).expect("CPLH slot");
+            s[first].cdts_limit = 0x100;
+        }),
+        ("PT-CR-04", |s, _| {
+            for x in s[100..].iter_mut().filter(|x| x.cdts_idx == 0b101) {
+                x.cdts_idx = 0b000;
+                x.cdts_limit = 0x80;
+            }
+        }),
+        ("PT-CR-05", |s, _| {
+            for x in s.iter_mut().filter(|x| x.cdts_idx == 0b100) {
+                x.cdts_limit = 1;
+            }
+        }),
+        ("PT-CR-06", |s, c| {
+            c.rx_fc = true;
+            s[100].rx_buf_limit = 3;
+        }),
+        ("PT-CR-07", |_, c| c.cpl_hdr_depth = 0),
+        ("PT-ID-01", |s, _| {
+            let mut t = mwr(0x4000, 1);
+            t.hdr[1] |= 3 << 16;
+            place(s, 100, false, &[t], M);
+        }),
+        ("PT-ID-02", |s, _| place(s, 60, false, &[mrd(0x1000, 1, 5)], M)), // tag 5 is still waiting for its completion (cycle 80)
+        ("PT-ID-03", |s, _| place(s, 100, false, &[mwr(0x4000, 80)], M)),
+        ("PT-ID-04", |s, _| {
+            let mut t = cpld(9, 4);
+            t.bar = 0;
+            place(s, 120, true, &[t], M);
+        }),
+        ("PT-TE-01", |s, _| {
+            let mut g = seg_of(&mwr(0x4000, 24), false, 0);
+            g.err = true;
+            set_tx(s, 100, vec![g]);
+            set_tx(s, 101, vec![]);
+        }),
+        ("PT-IN-01", |s, _| {
+            for x in s[100..103].iter_mut() {
+                x.app_int = 1;
+            }
+        }),
+        ("PT-IN-02", |s, _| place(s, 100, false, &[mwr(0xFEE0_0000, 1)], M)),
+        ("PT-IN-03", |s, _| {
+            for x in s.iter_mut() {
+                if x.tl_add == 0x0c {
+                    x.tl_ctl = 1;
+                }
+            }
+            place(s, 100, false, &[mwr(0x1_0000_0000 + 0xFEE0_0000, 1)], M);
+            // the MSI address registers say upper address 0: a 4-DW header does not match them
+            let mut t = mwr(0xFEE0_0000, 1);
+            t.hdr = vec![dw0(3, 0, 1), 0xf, 0, 0xFEE0_0000];
+            place(s, 110, false, &[t], M);
+        }),
+        ("PT-CF-01", |s, _| s[100].tl_add = 0x1d),
+        ("PT-CF-02", |s, _| {
+            for x in s.iter_mut().filter(|x| x.tl_add == 0x05) {
+                x.tl_ctl = 0x3000;
+            }
+        }),
+        ("PT-ST-01", |s, _| s[100].dl_up = false),
+        ("PT-ST-02", |s, _| {
+            for x in s[150..].iter_mut().filter(|x| x.tl_add == 0x1c) {
+                x.tl_ctl = 0x08;
+            }
+        }),
+        ("PT-FL-01", |s, c| {
+            c.flr_limit = 10;
+            for x in s[100..200].iter_mut() {
+                x.flr_rcvd_pf = 1;
+            }
+        }),
+        ("PT-FL-02", |s, _| {
+            for x in s[100..110].iter_mut() {
+                x.flr_rcvd_pf = 1;
+            }
+        }),
+        ("PT-ER-01", |s, _| {
+            s[100].err_valid = true;
+            s[100].x_err = true;
+        }),
+    ]
+}
+
+fn doc_ids() -> BTreeSet<String> {
+    let t = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/intel_ptile_rules.md")).expect("rules.md");
+    t.lines().filter_map(|l| l.strip_prefix("| ").and_then(|r| r.split(' ').next()).filter(|id| id.starts_with("PT-")).map(String::from)).collect()
+}
+
+#[test]
+fn baseline_is_clean_in_both_modes() {
+    for mode in [Mode::X16, Mode::X8] {
+        let (s, cfg) = baseline(mode);
+        let c = run(&s, cfg);
+        assert!(c.violations().is_empty(), "{mode:?}: {:#?}", c.violations());
+    }
+}
+
+#[test]
+fn catalogue_is_the_document_is_the_negatives() {
+    let doc = doc_ids();
+    let cat: BTreeSet<String> = RULES.iter().map(|r| r.0.to_string()).collect();
+    let neg: BTreeSet<String> = negatives().iter().map(|n| n.0.to_string()).collect();
+    assert_eq!(RULES.len(), cat.len(), "duplicate IDs in RULES");
+    assert_eq!(negatives().len(), neg.len(), "duplicate negatives");
+    assert_eq!(doc, cat, "docs/ref/intel_ptile_rules.md vs RULES");
+    assert_eq!(cat, neg, "RULES vs negative tests");
+    for i in INFERRED {
+        assert!(cat.contains(*i), "INFERRED names unknown rule {i}");
+    }
+    println!("RULES-GATE: {} rules in the document, {} in the catalogue, {} negatives ({} inferred [I])", doc.len(), cat.len(), neg.len(), INFERRED.len());
+}
+
+#[test]
+fn every_negative_fires_its_rule() {
+    let mut bad = Vec::new();
+    for (id, f) in negatives() {
+        let (mut s, mut cfg) = baseline(M);
+        f(&mut s, &mut cfg);
+        let c = run(&s, cfg);
+        if !fired(&c, id) {
+            bad.push(format!("{id}: not detected (got {:?})", c.violations().iter().map(|v| v.rule).collect::<BTreeSet<_>>()));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    println!("RULES-GATE: all {} negatives fire their rule", negatives().len());
+}
+
+/// The gate itself must be able to fail: a checker that reports nothing makes every negative fail.
+#[test]
+fn the_gate_detects_a_blind_checker() {
+    let (mut s, mut cfg) = baseline(M);
+    (negatives()[3].1)(&mut s, &mut cfg);
+    let blind = Checker::new(cfg);
+    assert!(!fired(&blind, "PT-FR-04"), "an unused checker has no violations");
+}

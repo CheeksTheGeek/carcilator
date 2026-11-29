@@ -1,0 +1,699 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The protocol checker of the P-tile Avalon-ST interface: every rule of `docs/ref/intel_ptile_rules.md` as an executable assertion,
+//! evaluated once per `coreclkout_hip` edge on a [`Sample`] of the whole user-facing interface. A violation names its rule ID, the
+//! cycle and what was seen; rules flagged `[I]` in the document (the guide leaves a point open) set `Violation::inferred`.
+//! `tests/rules_gate.rs` ties [`RULES`], the document's tables and the negative tests together.
+
+use crate::credit::{self, AppCredits};
+use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp, SEG_DWS};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// (rule ID, who: `A` application, `M` model, `AM` both).
+pub const RULES: &[(&str, &str)] = &[
+    ("PT-FR-01", "AM"), ("PT-FR-02", "AM"), ("PT-FR-03", "AM"), ("PT-FR-04", "AM"), ("PT-FR-05", "AM"), ("PT-FR-06", "AM"),
+    ("PT-FR-07", "AM"), ("PT-FR-08", "AM"), ("PT-FR-09", "AM"), ("PT-FR-10", "A"), ("PT-FR-12", "AM"),
+    ("PT-RD-01", "A"), ("PT-RD-02", "A"), ("PT-RD-03", "M"), ("PT-RD-04", "M"), ("PT-RD-05", "M"), ("PT-RD-06", "M"),
+    ("PT-RX-01", "M"), ("PT-RX-02", "M"), ("PT-RX-03", "M"), ("PT-RX-04", "M"),
+    ("PT-CR-01", "M"), ("PT-CR-02", "M"), ("PT-CR-03", "M"), ("PT-CR-04", "M"), ("PT-CR-05", "A"), ("PT-CR-06", "A"), ("PT-CR-07", "A"),
+    ("PT-ID-01", "A"), ("PT-ID-02", "A"), ("PT-ID-03", "A"), ("PT-ID-04", "M"),
+    ("PT-TE-01", "A"),
+    ("PT-IN-01", "A"), ("PT-IN-02", "A"), ("PT-IN-03", "A"),
+    ("PT-CF-01", "M"), ("PT-CF-02", "M"), ("PT-ST-01", "M"), ("PT-ST-02", "M"),
+    ("PT-FL-01", "A"), ("PT-FL-02", "M"), ("PT-ER-01", "A"),
+];
+
+/// Rules whose statement rests on an `[I]` in the document.
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-CF-01", "PT-ST-01"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Violation {
+    pub rule: &'static str,
+    pub cycle: u64,
+    pub msg: String,
+    /// The rule rests on an open point of the guide (`[I]`).
+    pub inferred: bool,
+}
+
+impl std::fmt::Display for Violation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} at cycle {}: {}{}", self.rule, self.cycle, self.msg, if self.inferred { " [I: the guide leaves this open]" } else { "" })
+    }
+}
+
+/// Everything the checker looks at, sampled at one edge.
+#[derive(Clone, Debug)]
+pub struct Sample {
+    pub rx: Cycle,
+    pub rx_ready: bool,
+    pub tx: Cycle,
+    pub tx_ready: bool,
+    /// X/Z seen on: `valid`/`sop`/`eop`/`ready` or (with sop) hdr of the TX bus; on rx_ready; on the error bus while valid.
+    pub x_tx_ctl: bool,
+    pub x_rx_ctl: bool,
+    pub x_err: bool,
+    pub cdts_limit: u16,
+    pub cdts_idx: u8,
+    pub rx_buf_limit: u16,
+    pub rx_buf_idx: u8,
+    pub link_up: bool,
+    pub dl_up: bool,
+    pub reset_n: bool,
+    pub perst_n: bool,
+    pub ltssm: u8,
+    pub app_int: u8,
+    pub tl_add: u8,
+    pub tl_ctl: u16,
+    pub tl_func: u8,
+    pub dl_timer_update: bool,
+    pub flr_rcvd_pf: u8,
+    pub flr_completed_pf: u8,
+    pub err_valid: bool,
+}
+
+impl Sample {
+    pub fn idle(mode: Mode) -> Sample {
+        Sample {
+            rx: Cycle::idle(mode),
+            rx_ready: true,
+            tx: Cycle::idle(mode),
+            tx_ready: true,
+            x_tx_ctl: false,
+            x_rx_ctl: false,
+            x_err: false,
+            cdts_limit: 0,
+            cdts_idx: 0,
+            rx_buf_limit: 0,
+            rx_buf_idx: 0,
+            link_up: true,
+            dl_up: true,
+            reset_n: true,
+            perst_n: true,
+            ltssm: 0x11,
+            app_int: 0,
+            tl_add: 0,
+            tl_ctl: 0,
+            tl_func: 0,
+            dl_timer_update: false,
+            flr_rcvd_pf: 0,
+            flr_completed_pf: 0,
+            err_valid: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CheckCfg {
+    pub mode: Mode,
+    /// Enabled physical functions.
+    pub funcs: u8,
+    pub sriov: bool,
+    /// BARs enabled (bit i = BAR i); bit 6 = I/O BAR, bit 7 = expansion ROM.
+    pub bars: u8,
+    /// The RX flow control interface is in use (`rx_buffer_limit_i`).
+    pub rx_fc: bool,
+    /// Infinite Completion credits are advertised (EP default).
+    pub infinite_cpl: bool,
+    /// Non-posted header credits of the Completion buffer (Tbl 59: port 0 1144, port 1 572, ports 2/3 286).
+    pub cpl_hdr_depth: u32,
+    /// `coreclkout_hip` cycles of the 100 ms FLR limit.
+    pub flr_limit: u64,
+    /// The TDM must visit every counter within this many cycles (the guide does not give it: `[I]`).
+    pub tdm_period: u64,
+    /// Cycles within which `dl_timer_update_o` must follow a change of speed/width/MPS (`[I]`).
+    pub dl_timer_window: u64,
+    /// Stop reporting after this many violations.
+    pub max_violations: usize,
+}
+
+impl CheckCfg {
+    pub fn new(mode: Mode) -> Self {
+        CheckCfg {
+            mode,
+            funcs: 1,
+            sriov: false,
+            bars: 0x01,
+            rx_fc: false,
+            infinite_cpl: true,
+            cpl_hdr_depth: 1144,
+            flr_limit: 25_000_000,
+            tdm_period: 64,
+            dl_timer_window: 64,
+            max_violations: 100,
+        }
+    }
+}
+
+/// One direction's framing state.
+#[derive(Default)]
+struct Dir {
+    open: Option<Tlp>,
+    /// `data` DWs the open TLP has received; `slots` = segment slots used.
+    slots: usize,
+}
+
+pub struct Checker {
+    cfg: CheckCfg,
+    cycle: u64,
+    out: Vec<Violation>,
+    rx: Dir,
+    tx: Dir,
+    rx_ready_hist: VecDeque<bool>,
+    tx_ready_hist: VecDeque<bool>,
+    app: AppCredits,
+    /// Completed TX TLPs this edge (taken by the shell).
+    pub tx_done: Vec<Tlp>,
+    /// Completed RX TLPs this edge.
+    pub rx_done: Vec<Tlp>,
+    last_limit: [Option<u32>; 6],
+    seen_cdts: [u64; 6],
+    first_limit_seen: [bool; 6],
+    rxbuf_last: [Option<u32>; 3],
+    rxbuf_first: [bool; 3],
+    outstanding: HashMap<u16, (u32, u8)>,
+    np_hdr_out: u32,
+    tl: HashMap<(u8, u8), u16>,
+    prev_add: Option<(u8, u8)>,
+    cfg_obs: (u8, u8, u8),
+    dl_wait: Option<u64>,
+    int_prev: u8,
+    int_since: [u64; 8],
+    flr_wait: [Option<u64>; 8],
+    flr_prev: u8,
+    reported: HashSet<(&'static str, u64)>,
+    link_up_since: Option<u64>,
+}
+
+fn bit(v: u32, i: u32) -> bool {
+    v >> i & 1 != 0
+}
+
+/// (Fmt, Type) pairs the application may send or the IP delivers (header types of the guide, Tbl 53 and the PCIe base specification).
+fn supported(dw0: u32) -> bool {
+    let (f, t) = (tlp::fmt(dw0), tlp::typ(dw0));
+    match t {
+        0b00000 | 0b00001 => f <= 3,
+        0b00010 | 0b00100 | 0b00101 => f == 0 || f == 2,
+        0b01010 | 0b01011 => f == 0 || f == 2,
+        0b01100..=0b01110 => f == 2 || f == 3,
+        t if t >> 3 == 0b10 => f == 1 || f == 3,
+        _ => false,
+    }
+}
+
+impl Checker {
+    pub fn new(cfg: CheckCfg) -> Self {
+        Checker {
+            cfg,
+            cycle: 0,
+            out: Vec::new(),
+            rx: Dir::default(),
+            tx: Dir::default(),
+            rx_ready_hist: VecDeque::new(),
+            tx_ready_hist: VecDeque::new(),
+            app: AppCredits::default(),
+            tx_done: Vec::new(),
+            rx_done: Vec::new(),
+            last_limit: [None; 6],
+            seen_cdts: [0; 6],
+            first_limit_seen: [false; 6],
+            rxbuf_last: [None; 3],
+            rxbuf_first: [false; 3],
+            outstanding: HashMap::new(),
+            np_hdr_out: 0,
+            tl: HashMap::new(),
+            prev_add: None,
+            cfg_obs: (0, 0, 0),
+            dl_wait: None,
+            int_prev: 0,
+            int_since: [0; 8],
+            flr_wait: [None; 8],
+            flr_prev: 0,
+            reported: HashSet::new(),
+            link_up_since: None,
+        }
+    }
+
+    pub fn violations(&self) -> &[Violation] {
+        &self.out
+    }
+
+    pub fn take(&mut self) -> Vec<Violation> {
+        std::mem::take(&mut self.out)
+    }
+
+    fn v(&mut self, rule: &'static str, msg: String) {
+        if self.out.len() >= self.cfg.max_violations || !self.reported.insert((rule, self.cycle)) {
+            return;
+        }
+        self.out.push(Violation { rule, cycle: self.cycle, msg, inferred: INFERRED.contains(&rule) });
+    }
+
+    /// Latest `tl_cfg` value (function, address).
+    fn tlv(&self, f: u8, a: u8) -> Option<u16> {
+        self.tl.get(&(f, a)).copied()
+    }
+
+    fn mps(&self) -> Option<usize> {
+        self.tlv(0, 0).map(|c| 128usize << (c & 7).min(5))
+    }
+
+    fn mrrs(&self) -> Option<usize> {
+        self.tlv(0, 0).map(|c| 128usize << ((c >> 3) & 7).min(5))
+    }
+
+    /// One edge.
+    pub fn edge(&mut self, s: &Sample) {
+        self.cycle += 1;
+        self.tx_done.clear();
+        self.rx_done.clear();
+        // ready history (index 0 = this cycle after the push)
+        self.rx_ready_hist.push_front(s.rx_ready);
+        self.rx_ready_hist.truncate(40);
+        self.tx_ready_hist.push_front(s.tx_ready);
+        self.tx_ready_hist.truncate(8);
+        let tx_ready_cycle = self.tx_ready_hist.get(3).copied().unwrap_or(false);
+        // PT-FR-12: unknowns on control
+        if s.x_tx_ctl || s.x_rx_ctl {
+            self.v("PT-FR-12", "X/Z on a valid/sop/eop/ready or header bit while qualified".into());
+        }
+        self.direction(s, false, tx_ready_cycle);
+        self.direction(s, true, tx_ready_cycle);
+        self.status(s);
+        self.credits(s);
+        self.cfgout(s);
+        self.irq_flr_err(s);
+    }
+
+    /// End of run: a TLP still open on either interface was lost (PT-RD-04 for RX; an unfinished TX TLP is PT-FR-07).
+    pub fn finish(&mut self) {
+        if let Some(t) = self.rx.open.take() {
+            self.v("PT-RD-04", format!("RX TLP {:08x?} never ended: lost or truncated", t.hdr));
+        }
+        if let Some(t) = self.tx.open.take() {
+            self.v("PT-FR-07", format!("TX TLP {:08x?} never ended", t.hdr));
+        }
+    }
+
+    fn direction(&mut self, s: &Sample, rx: bool, tx_ready_cycle: bool) {
+        let cyc = if rx { &s.rx } else { &s.tx };
+        let pfx = if rx { "rx" } else { "tx" };
+        let n = cyc.0.len();
+        let mut state = std::mem::take(if rx { &mut self.rx } else { &mut self.tx });
+        // RX: valid is allowed unless ready has been low for the last 28 cycles (readyAllowance 27); TX: valid only in ready cycles
+        let rx_stalled = rx && self.rx_ready_hist.iter().take(28).count() >= 28 && !self.rx_ready_hist.iter().take(28).any(|&r| r);
+        for (k, sg) in cyc.0.iter().enumerate() {
+            // PT-FR-01
+            if !sg.valid && (sg.sop || sg.eop) {
+                self.v("PT-FR-01", format!("{pfx}_st_{}[{k}] asserted without valid[{k}]", if sg.sop { "sop" } else { "eop" }));
+            }
+            if !rx && sg.valid && !tx_ready_cycle {
+                self.v("PT-RD-01", format!("tx_st_valid_i[{k}] in a cycle that is not a ready cycle (tx_st_ready_o three cycles ago was low)"));
+            }
+            if rx && sg.valid && rx_stalled {
+                self.v("PT-RD-03", "rx_st_valid_o high although rx_st_ready_i was low for the last 28 cycles (readyAllowance 27)".into());
+            }
+            if !sg.valid {
+                if state.open.is_some() {
+                    // a gap inside a TLP: legal only under backpressure
+                    if !rx && tx_ready_cycle {
+                        self.v("PT-RD-02", format!("tx_st_valid_i[{k}] low inside a TLP in a ready cycle"));
+                    } else if rx && !rx_stalled && s.rx_ready {
+                        self.v("PT-FR-05", format!("rx_st_valid_o[{k}] low inside a TLP while rx_st_ready_i is high"));
+                    }
+                }
+                if !rx && sg.err {
+                    self.v("PT-TE-01", format!("tx_st_err_i[{k}] without valid"));
+                }
+                continue;
+            }
+            if sg.sop {
+                if state.open.is_some() {
+                    // a TLP starts while another has not ended: in the upper segment that is the PT-FR-04 case
+                    if k == 1 && n == 2 {
+                        self.v("PT-FR-04", format!("{pfx}: sop[1] while the TLP in progress does not end in segment 0"));
+                    } else {
+                        self.v("PT-FR-02", format!("{pfx}: sop[{k}] while a TLP is still open (no eop)"));
+                    }
+                    state.open = None;
+                }
+                let hdr = bus_to_hdr(&sg.hdr);
+                let dw0 = hdr[0];
+                if !supported(dw0) {
+                    self.v("PT-FR-10", format!("{pfx} header DW0 {dw0:#010x}: Fmt/Type not carried on this interface (header {hdr:08x?})"));
+                }
+                if sg.prfx != 0 && sg.prfx >> 29 != 0b100 {
+                    self.v("PT-FR-08", format!("{pfx}_st_tlp_prfx {:#010x}: nonzero without Fmt 100", sg.prfx));
+                }
+                let t = Tlp { prfx: sg.prfx, hdr, bar: sg.bar, func: sg.func, vf_active: sg.vf_active, vf_num: sg.vf_num, err: sg.err, ..Default::default() };
+                if rx {
+                    self.rx_sop(&t);
+                } else {
+                    self.tx_sop(&t, sg);
+                }
+                state.open = Some(t);
+                state.slots = 0;
+            } else if state.open.is_none() {
+                self.v("PT-FR-03", format!("{pfx}: valid[{k}] data with no TLP open (no sop)"));
+                continue;
+            }
+            let t = state.open.as_mut().expect("open TLP");
+            state.slots += 1;
+            let hd = has_data(t.hdr[0]);
+            if hd {
+                let take = if sg.eop { SEG_DWS - usize::from(sg.empty & 7) } else { SEG_DWS };
+                if sg.eop {
+                    // the valid DWs of the last data cycle are what the Length field leaves after the earlier slots
+                    let rem = usize::from(tlp::length_dw(t.hdr[0])).saturating_sub(t.data.len());
+                    if (1..=SEG_DWS).contains(&rem) && rem != take {
+                        self.v("PT-FR-06", format!("{pfx}: empty {} leaves {take} valid DW(s) in the last data cycle, the Length field leaves {rem}", sg.empty));
+                    }
+                }
+                t.data.extend_from_slice(&sg.data[..take.min(SEG_DWS)]);
+            } else if sg.sop && !sg.eop {
+                self.v("PT-FR-09", format!("{pfx}: a TLP without payload ({:#010x}) must end in its sop segment", t.hdr[0]));
+            }
+            if sg.eop {
+                let t = state.open.take().expect("open TLP");
+                let want = if hd { usize::from(tlp::length_dw(t.hdr[0])) } else { 0 };
+                if t.data.len() != want {
+                    self.v("PT-FR-07", format!("{pfx}: TLP {:08x?} has {} data DW(s), its Length field says {want}", t.hdr, t.data.len()));
+                }
+                if rx {
+                    self.rx_done.push(t.clone());
+                    self.rx_eop(&t);
+                } else {
+                    self.tx_eop(&t, sg);
+                    self.tx_done.push(t);
+                }
+            }
+            if !rx && sg.err && !(sg.eop && sg.valid) {
+                self.v("PT-TE-01", format!("tx_st_err_i[{k}] without eop"));
+            }
+        }
+        *(if rx { &mut self.rx } else { &mut self.tx }) = state;
+    }
+
+    fn rx_sop(&mut self, t: &Tlp) {
+        let dw0 = t.hdr[0];
+        let (f, ty) = (tlp::fmt(dw0), tlp::typ(dw0));
+        if ty == 0b00100 {
+            self.v("PT-RX-03", format!("a configuration request {:08x?} was delivered on the RX interface", t.hdr));
+        }
+        if ty == 0b00000 || ty == 0b00001 || ty == 0b00010 || (0b01100..=0b01110).contains(&ty) {
+            let io = ty == 0b00010;
+            let ok = if io { t.bar == 6 } else { t.bar < 6 || t.bar == 7 };
+            let enabled = self.cfg.bars >> t.bar & 1 != 0;
+            if !ok || !enabled {
+                self.v("PT-RX-01", format!("bar_range {} for {} request {:08x?} (BARs enabled {:#04x})", t.bar, if io { "an I/O" } else { "a memory" }, t.hdr, self.cfg.bars));
+            }
+        }
+        if ty >> 3 != 0b10 && (t.func >= self.cfg.funcs || (t.vf_active && !self.cfg.sriov)) {
+            self.v("PT-RX-02", format!("function {} vf_active {} is not an enabled function", t.func, t.vf_active));
+        }
+        let _ = f;
+    }
+
+    fn rx_eop(&mut self, t: &Tlp) {
+        if let Some(m) = self.mps()
+            && t.data.len() * 4 > m
+            && has_data(t.hdr[0])
+            && tlp::typ(t.hdr[0]) != 0b01010
+        {
+            self.v("PT-RX-04", format!("RX payload {} bytes exceeds Max Payload Size {m}", t.data.len() * 4));
+        }
+        // completions: match an outstanding tag (the application owns the table; the IP delivers unexpected ones too, so [I])
+        if tlp::typ(t.hdr[0]) == 0b01010 && t.hdr.len() >= 3 {
+            let tag = (t.hdr[2] >> 8 & 0xff) as u16;
+            let key = tag;
+            match self.outstanding.get(&key).copied() {
+                None => self.v("PT-ID-04", format!("a completion for tag {tag:#x} that no request of the application is waiting for")),
+                Some((_, _)) => {
+                    let bc = match (t.hdr[1] & 0xfff) as usize { 0 => 4096, n => n };
+                    let lower = (t.hdr[2] & 3) as usize;
+                    if t.data.len() * 4 >= bc + lower || !has_data(t.hdr[0]) {
+                        let (need, _) = self.outstanding.remove(&key).unwrap_or((0, 0));
+                        self.np_hdr_out = self.np_hdr_out.saturating_sub(need);
+                    }
+                }
+            }
+        }
+    }
+
+    fn tx_sop(&mut self, t: &Tlp, sg: &Seg) {
+        // PT-ID-01: function numbers in the ID field of the header bus
+        let id = sg.hdr[2] >> 16;
+        let (vfn, vfa, func) = ((id >> 4) as u16, bit(id, 3), (id & 7) as u8);
+        let _ = vfn;
+        if func >= self.cfg.funcs || (vfa && !self.cfg.sriov) {
+            self.v("PT-ID-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: function {func} vf_active {vfa} (enabled functions {}, SR-IOV {})", self.cfg.funcs, self.cfg.sriov));
+        }
+        let _ = t;
+    }
+
+    fn tx_eop(&mut self, t: &Tlp, sg: &Seg) {
+        let dw0 = t.hdr[0];
+        let ty = tlp::typ(dw0);
+        let len = usize::from(tlp::length_dw(dw0));
+        if has_data(dw0) && let Some(m) = self.mps() && len * 4 > m && ty != 0b01010 {
+            self.v("PT-ID-03", format!("TX payload {} bytes exceeds Max Payload Size {m}", len * 4));
+        }
+        if ty == 0b00000 && !has_data(dw0) && let Some(m) = self.mrrs() && len * 4 > m {
+            self.v("PT-ID-03", format!("read request of {} bytes exceeds Max Read Request Size {m}", len * 4));
+        }
+        // credits
+        if let Some((c, _, _)) = credit::cost(dw0, t.data.len()) {
+            self.app.consume(dw0, t.data.len());
+            for k in [c, credit::PD + c] {
+                if let Some(av) = self.app.avail(k)
+                    && av >= credit::modulus(k) / 2
+                    && !self.infinite(k)
+                {
+                    self.v("PT-CR-05", format!("a TLP {:08x?} was accepted with counter {k} overdrawn (limit {:?}, consumed {})", t.hdr, self.app.limit[k], self.app.consumed[k]));
+                }
+            }
+        }
+        // MSI / interrupt rules
+        self.check_msi(t);
+        // non-posted requests: tag rules and the completion buffer
+        let np = credit::class(dw0) == Some(1);
+        if np && ty != 0b00100 {
+            let t8 = (t.hdr[1] >> 8 & 0xff) as u16;
+            let t10 = if bit(dw0, 23) || bit(dw0, 19) { u16::from(bit(dw0, 23)) << 9 | u16::from(bit(dw0, 19)) << 8 | t8 } else { t8 };
+            if t10 > 767 {
+                self.v("PT-ID-02", format!("tag {t10:#x} is outside 0..255 / 256..767"));
+            }
+            // the most completions a read can come back in: one header credit per 64 bytes (RCB) of the request, at least one
+            let need = if has_data(dw0) { 1 } else { (len as u32 * 4).div_ceil(64).max(1) };
+            if self.outstanding.insert(t10, (need, ty)).is_some() {
+                self.v("PT-ID-02", format!("tag {t10:#x} reused while its request is outstanding"));
+            } else {
+                self.np_hdr_out += need;
+                if self.np_hdr_out > self.cfg.cpl_hdr_depth {
+                    self.v("PT-CR-07", format!("{} outstanding non-posted requests may need more Completion header buffer than {} credits", self.np_hdr_out, self.cfg.cpl_hdr_depth));
+                }
+            }
+        }
+        let _ = sg;
+    }
+
+    fn infinite(&self, k: usize) -> bool {
+        self.cfg.infinite_cpl && (k == credit::CPLH || k == credit::CPLD)
+    }
+
+    fn check_msi(&mut self, t: &Tlp) {
+        let dw0 = t.hdr[0];
+        if tlp::typ(dw0) != 0 || tlp::fmt(dw0) & 2 == 0 || t.data.len() != 1 {
+            return;
+        }
+        let lo = u32::from(self.tlv(0, 6).unwrap_or(0)) | u32::from(self.tlv(0, 7).unwrap_or(0)) << 16;
+        let hi = u32::from(self.tlv(0, 8).unwrap_or(0)) | u32::from(self.tlv(0, 9).unwrap_or(0)) << 16;
+        let addr = if t.hdr.len() == 4 { u64::from(t.hdr[2]) << 32 | u64::from(t.hdr[3]) } else { u64::from(t.hdr[2]) };
+        let want = u64::from(hi) << 32 | u64::from(lo);
+        let en = self.tlv(0, 0x0c).is_some_and(|c| c & 1 != 0);
+        if lo == 0 && hi == 0 || addr != want {
+            return;
+        }
+        if !en {
+            self.v("PT-IN-02", format!("an MSI write to {addr:#x} while MSI is not enabled (tl_cfg 0x0C bit 0)"));
+        }
+        if (hi == 0) != (t.hdr.len() == 3) {
+            self.v("PT-IN-03", format!("an MSI write with a {}-DW header although the upper address is {hi:#x}", t.hdr.len()));
+        }
+    }
+
+    fn status(&mut self, s: &Sample) {
+        // PT-RD-05: ready high without a link
+        if s.tx_ready && !(s.link_up && s.reset_n) {
+            self.v("PT-RD-05", "tx_st_ready_o high while the link is down or the IP is in reset".into());
+        }
+        // PT-RD-06: a TLP accepted without a link
+        let accepted = s.tx.0.iter().any(|g| g.valid) && self.tx_ready_hist.get(3).copied().unwrap_or(false);
+        if accepted && !(s.link_up && s.reset_n) {
+            self.v("PT-RD-06", "a TLP was accepted before reset_status_n was high and the link up".into());
+        }
+        if s.link_up && !s.dl_up {
+            self.v("PT-ST-01", "link_up_o without dl_up_o".into());
+        }
+        if s.link_up && !matches!(s.ltssm, 0x0d..=0x12 | 0x20..=0x23) {
+            self.v("PT-ST-01", format!("link_up_o in LTSSM state {:#04x}", s.ltssm));
+        }
+        if s.reset_n && !s.perst_n {
+            self.v("PT-ST-01", "reset_status_n high while pin_perst_n is asserted".into());
+        }
+        if s.link_up {
+            self.link_up_since.get_or_insert(self.cycle);
+        } else {
+            self.link_up_since = None;
+        }
+    }
+
+    fn credits(&mut self, s: &Sample) {
+        // TX limit stream
+        match credit::counter_of_idx(s.cdts_idx) {
+            None => self.v("PT-CR-02", format!("tx_cdts_limit_tdm_idx_o = {:#05b} is reserved", s.cdts_idx)),
+            Some(k) => {
+                let m = credit::modulus(k);
+                let val = u32::from(s.cdts_limit) % m;
+                if let Some(prev) = self.last_limit[k] {
+                    let behind = prev.wrapping_add(m).wrapping_sub(val) % m;
+                    if behind != 0 && behind < m / 2 {
+                        self.v("PT-CR-01", format!("tx_cdts_limit for counter {k} went from {prev:#x} back to {val:#x}"));
+                    }
+                } else if self.cfg.infinite_cpl && !self.first_limit_seen[k] {
+                    let inf = (k == credit::CPLH && val != 0xfff) || (k == credit::CPLD && val != 0xffff);
+                    if inf && (k == credit::CPLH || k == credit::CPLD) && s.link_up {
+                        self.v("PT-CR-03", format!("initial Completion {} limit {val:#x}, infinite credits are advertised as {}", if k == credit::CPLH { "header" } else { "data" }, if k == credit::CPLH { "0xFFF" } else { "0xFFFF" }));
+                    }
+                }
+                self.first_limit_seen[k] |= s.link_up;
+                self.last_limit[k] = Some(val);
+                self.seen_cdts[k] = self.cycle;
+                self.app.observe(s.cdts_limit, s.cdts_idx);
+            }
+        }
+        if s.link_up && let Some(since) = self.link_up_since {
+            for k in 0..6 {
+                let last = self.seen_cdts[k].max(since);
+                if self.cycle - last > self.cfg.tdm_period && self.cycle.is_multiple_of(self.cfg.tdm_period) {
+                    self.v("PT-CR-04", format!("tx_cdts_limit counter {k} not reported for {} cycles", self.cycle - last));
+                }
+            }
+        }
+        // RX buffer limit (application): only when the interface is in use
+        if self.cfg.rx_fc {
+            let i = usize::from(s.rx_buf_idx);
+            if i == 3 {
+                self.v("PT-CR-06", "rx_buffer_limit_tdm_idx_i = 11 is reserved".into());
+            } else {
+                let val = u32::from(s.rx_buf_limit) & 0xfff;
+                if let Some(prev) = self.rxbuf_last[i] {
+                    let behind = prev.wrapping_add(4096).wrapping_sub(val) % 4096;
+                    if behind != 0 && behind < 2048 {
+                        self.v("PT-CR-06", format!("rx_buffer_limit_i for type {i} went from {prev:#x} back to {val:#x}"));
+                    }
+                } else if val > 2048 && !self.rxbuf_first[i] {
+                    self.v("PT-CR-06", format!("initial rx_buffer_limit_i {val} exceeds 2048 TLPs"));
+                }
+                self.rxbuf_first[i] = true;
+                self.rxbuf_last[i] = Some(val);
+            }
+        }
+    }
+
+    fn cfgout(&mut self, s: &Sample) {
+        let key = (s.tl_func, s.tl_add);
+        if s.tl_func >= self.cfg.funcs {
+            self.v("PT-CF-01", format!("tl_cfg_func_o = {} but {} function(s) are enabled", s.tl_func, self.cfg.funcs));
+        }
+        if let Some(prev) = self.prev_add {
+            let nf = self.cfg.funcs;
+            let next_same = (prev.0, (prev.1 + 1) % 0x1e);
+            let next_func = ((prev.0 + 1) % nf, 0);
+            let wrap = prev.1 + 1 == 0x1e;
+            let ok = key == prev || key == next_same && !wrap || (wrap && key == next_func) || (wrap && nf == 1 && key == (0, 0));
+            if !ok {
+                self.v("PT-CF-01", format!("tl_cfg sequence went from function {} address {:#04x} to function {} address {:#04x}", prev.0, prev.1, key.0, key.1));
+            }
+        }
+        self.prev_add = Some(key);
+        self.tl.insert(key, s.tl_ctl);
+        if s.tl_add == 0x05 {
+            let sp = s.tl_ctl >> 12;
+            if !matches!(sp, 1 | 2 | 4 | 8) {
+                self.v("PT-CF-02", format!("tl_cfg 0x05 link speed field {sp:#x} is not a one-hot Gen1..4 value"));
+            }
+        }
+        if s.tl_add == 0x1c {
+            let w = s.tl_ctl & 0x3f;
+            if !matches!(w, 1 | 2 | 4 | 8 | 16) {
+                self.v("PT-CF-02", format!("tl_cfg 0x1C negotiated link width {w:#x} is not x1/x2/x4/x8/x16"));
+            }
+        }
+        if s.tl_add == 0 && (s.tl_ctl & 7 > 5 || (s.tl_ctl >> 3) & 7 > 5) {
+            self.v("PT-CF-02", format!("tl_cfg 0x00 Max Payload / Max Read Request encoding {:#x} is reserved", s.tl_ctl & 0x3f));
+        }
+        // PT-ST-02: a change of (speed, width, MPS) of function 0 is followed by a dl_timer_update_o pulse
+        if s.tl_func == 0 && matches!(s.tl_add, 0 | 5 | 0x1c) {
+            let obs = (
+                self.tlv(0, 0).map_or(0, |c| (c & 7) as u8),
+                self.tlv(0, 5).map_or(0, |c| (c >> 12) as u8),
+                self.tlv(0, 0x1c).map_or(0, |c| (c & 0x3f) as u8),
+            );
+            if obs != self.cfg_obs && self.tlv(0, 5).is_some() && self.tlv(0, 0x1c).is_some() {
+                if self.cfg_obs != (0, 0, 0) && self.dl_wait.is_none() {
+                    self.dl_wait = Some(self.cycle);
+                }
+                self.cfg_obs = obs;
+            }
+        }
+        if s.dl_timer_update {
+            self.dl_wait = None;
+        }
+        if let Some(c) = self.dl_wait && self.cycle - c > self.cfg.dl_timer_window {
+            self.v("PT-ST-02", format!("link speed/width/MPS changed {} cycles ago without a dl_timer_update_o pulse", self.cycle - c));
+            self.dl_wait = None;
+        }
+    }
+
+    fn irq_flr_err(&mut self, s: &Sample) {
+        // PT-IN-01: app_int_i held >= 8 cycles
+        for f in 0..8 {
+            let (now, was) = (bit(u32::from(s.app_int), f), bit(u32::from(self.int_prev), f));
+            if now != was {
+                if self.int_since[f as usize] != 0 && self.cycle - self.int_since[f as usize] < 8 && self.cycle > 1 {
+                    self.v("PT-IN-01", format!("app_int_i[{f}] changed after {} cycles (< 8)", self.cycle - self.int_since[f as usize]));
+                }
+                self.int_since[f as usize] = self.cycle;
+            }
+            if now && self.tlv(0, 0x0c).is_some_and(|c| c & 1 != 0) && !was {
+                self.v("PT-IN-02", format!("legacy INTx for PF {f} requested while MSI is enabled"));
+            }
+        }
+        self.int_prev = s.app_int;
+        // FLR
+        for f in 0..8u8 {
+            let (rcvd, done) = (bit(u32::from(s.flr_rcvd_pf), u32::from(f)), bit(u32::from(s.flr_completed_pf), u32::from(f)));
+            let was = bit(u32::from(self.flr_prev), u32::from(f));
+            if rcvd && !was {
+                self.flr_wait[usize::from(f)] = Some(self.cycle);
+            }
+            if !rcvd && was && !done && !bit(u32::from(s.flr_completed_pf), u32::from(f)) {
+                // fell without a completion pulse this cycle: the pulse may be a cycle earlier (the IP clears on seeing it)
+                if self.flr_wait[usize::from(f)].is_some() {
+                    self.v("PT-FL-02", format!("flr_rcvd_pf_o[{f}] fell before flr_completed_pf_i[{f}] was pulsed"));
+                }
+            }
+            if done {
+                self.flr_wait[usize::from(f)] = None;
+            }
+            if let Some(c) = self.flr_wait[usize::from(f)] && rcvd && self.cycle - c > self.cfg.flr_limit {
+                self.v("PT-FL-01", format!("PF {f} FLR not completed within {} cycles of flr_rcvd_pf_o", self.cfg.flr_limit));
+                self.flr_wait[usize::from(f)] = None;
+            }
+        }
+        self.flr_prev = s.flr_rcvd_pf;
+        if s.x_err && s.err_valid {
+            self.v("PT-ER-01", "X/Z on app_err_info_i / app_err_func_num_i with app_err_valid_i".into());
+        }
+    }
+}

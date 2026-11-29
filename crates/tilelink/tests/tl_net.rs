@@ -2,6 +2,8 @@
 //! Crossbar and hierarchical topologies (TL-UL / TL-UH masters -> crossbar -> slaves; caching clients and uncached masters -> crossbar -> coherent
 //! hubs, one per coherence domain), the crossbar monitor's rules (`docs/ref/tilelink/net-rules.md`: negative per rule, catalogue gate) and fault runs.
 
+#![allow(clippy::type_complexity)]
+
 mod common;
 
 use tilelink::cache::CacheFault;

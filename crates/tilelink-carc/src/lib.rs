@@ -13,12 +13,14 @@ pub use bridge::{AxiToTlF, TlToAxiF};
 use std::sync::{Mutex, OnceLock};
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
-use tilelink::cache::{Cache, CacheCfg, CacheFault, Golden, WORDS};
+use tilelink::cache::{Cache, CacheCfg, CacheFault, Golden, LINE_BYTES, WORDS, init_byte, line_from_bytes};
 use tilelink::check::Checker;
 use tilelink::hub::{Hub, HubCfg, HubFault};
 use tilelink::master::{Master, MasterCfg, Win};
+use tilelink::net::NetMon;
 use tilelink::slave::{Slave, SlaveCfg};
-use tilelink::{Beat, Chan, ChX, Level, Link, MOut, Out, SOut, TlCfg, TlXf};
+use tilelink::xbar::{AddrRange, Xbar, XbarCfg, XbarFault};
+use tilelink::{Beat, Chan, ChX, Level, Link, MOut, Out, Perm, SOut, TlCfg, TlXf};
 
 pub fn param(init: &Init<'_>, name: &str, default: i64) -> i64 {
     init.param_int(name).unwrap_or(default)
@@ -84,6 +86,7 @@ pub fn tl_cfg(init: &Init<'_>) -> TlCfg {
     c.source_bits = param(init, "SOURCE_BITS", 4) as u32;
     c.sink_bits = param(init, "SINK_BITS", 3) as u32;
     c.max_size = param(init, "MAX_SIZE", i64::from(c.max_size)) as u8;
+    c.agent_shift = param(init, "AGENT_SHIFT", 32) as u32;
     c
 }
 
@@ -223,6 +226,11 @@ fn plus_i64(init: &Init<'_>, name: &str, default: i64) -> i64 {
     init.plusarg(name).and_then(|v| v.parse::<i64>().ok()).unwrap_or(default)
 }
 
+/// `n` windows named `<prefix><k>_LO` / `<prefix><k>_HI`.
+fn window_list(init: &Init<'_>, prefix: &str, n: i64) -> Vec<Win> {
+    (0..n).map(|k| Win { lo: param(init, &format!("{prefix}{k}_LO"), 0) as u64, hi: param(init, &format!("{prefix}{k}_HI"), 0) as u64 }).collect()
+}
+
 fn windows(init: &Init<'_>, lo: &str, hi: &str) -> Vec<Win> {
     let (l, h) = (param(init, lo, 0) as u64, param(init, hi, 0) as u64);
     if h > l { vec![Win { lo: l, hi: h }] } else { Vec::new() }
@@ -270,8 +278,16 @@ impl Foreign for TlMaster {
             c.arith_pct = 0;
             c.logic_pct = 0;
         }
+        // private read-write windows (`NR`, `R<k>_LO/HI`: the master owns those bytes) and read-only shared windows (`NRO`, `RO<k>_LO/HI`, `RO_PCT`)
+        c.ranges = window_list(init, "R", param(init, "NR", 0));
+        c.ro = window_list(init, "RO", param(init, "NRO", 0));
+        c.ro_pct = param(init, "RO_PCT", 0) as u32;
         let fault = plus_i64(init, "TL_FAULT=", param(init, "FAULT", 0));
-        TlMaster { pins: LinkPins::resolve(init, ""), m: Master::new(c), rst: port_in(init, "reset"), done: init.output_index("done"), fail: init.output_index("fail"), name: init.instance.to_string(), reported: false, max_cycles: param(init, "MAX_CYCLES", 2_000_000) as u64, cycle: 0, fault, nops: 0, beat_in_msg: 0, faulted: 0 }
+        let mut m = Master::new(c);
+        if param(init, "PRELOAD", 0) != 0 {
+            m.preload(&|a| init_byte(0x8000_0000, a));
+        }
+        TlMaster { pins: LinkPins::resolve(init, ""), m, rst: port_in(init, "reset"), done: init.output_index("done"), fail: init.output_index("fail"), name: init.instance.to_string(), reported: false, max_cycles: param(init, "MAX_CYCLES", 2_000_000) as u64, cycle: 0, fault, nops: 0, beat_in_msg: 0, faulted: 0 }
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
@@ -342,7 +358,7 @@ impl Foreign for TlMaster {
                 io.print(&format!("TL-MST {}: FAIL ({} scoreboard errors, done={done}, cycle {}, pin faults injected {})\n", self.name, self.m.errors.len(), self.cycle, self.faulted));
             } else {
                 let st = &self.m.stats;
-                io.print(&format!("TL-MST {}: PASS gets={} put_full={} put_partial={} arith={} logic={} intents={} bursts={} denied={} corrupt={} max_inflight={} out_of_order={} cycles={} pin_faults={}\n", self.name, st.gets, st.puts_full, st.puts_partial, st.arith, st.logic, st.intents, st.bursts, st.denied, st.corrupt, st.max_inflight, st.out_of_order, self.cycle, self.faulted));
+                io.print(&format!("TL-MST {}: PASS gets={} put_full={} put_partial={} arith={} logic={} intents={} bursts={} denied={} corrupt={} max_inflight={} out_of_order={} ro_gets={} cycles={} pin_faults={}\n", self.name, st.gets, st.puts_full, st.puts_partial, st.arith, st.logic, st.intents, st.bursts, st.denied, st.corrupt, st.max_inflight, st.out_of_order, st.ro_gets, self.cycle, self.faulted));
             }
         }
     }
@@ -387,6 +403,10 @@ impl Foreign for TlSlave {
 // ---------------------------------------------------------------------------------------------------------------------
 // monitor
 
+/// The link checker. With `TAP_CLIENT` >= 0 it also taps the link of a caching agent that reports nothing itself (an RTL client): the golden learns
+/// the words in `TAP_OWN_LO..TAP_OWN_HI` that agent writes back (ProbeAckData / ReleaseData), every other word it writes back and every word
+/// of every GrantData it receives must equal the golden, and its permissions (as the checker tracks them from the Grant / ProbeAck / Release
+/// messages) are reported to the golden's single-writer check. `N_LINES` blocks at `TAP_BASE`.
 pub struct TlMonitor {
     pins: LinkPins,
     ck: Checker,
@@ -396,6 +416,72 @@ pub struct TlMonitor {
     name: String,
     reported: usize,
     flushed: bool,
+    tap: Option<Tap>,
+}
+
+struct Tap {
+    golden: Golden,
+    client: usize,
+    base: u64,
+    n_lines: usize,
+    own: std::ops::Range<usize>,
+    c_rx: Vec<Beat>,
+    d_rx: Vec<Beat>,
+    perms: Vec<Perm>,
+    errors: Vec<String>,
+    writebacks: u64,
+    grants_checked: u64,
+}
+
+impl Tap {
+    fn line_of(&self, addr: u64) -> Option<usize> {
+        let l = addr.checked_sub(self.base)? as usize / LINE_BYTES;
+        (l < self.n_lines).then_some(l)
+    }
+
+    /// Accumulate the beats of channel `chan` accepted at this edge; returns the complete message when its last beat arrives.
+    fn collect(rx: &mut Vec<Beat>, cfg: &TlCfg, chan: Chan, ch: &tilelink::Ch) -> Option<Vec<Beat>> {
+        if !ch.fire() {
+            return None;
+        }
+        rx.push(ch.beat.clone());
+        let need = cfg.beats(rx[0].size, tilelink::has_data(chan, rx[0].opcode)) as usize;
+        (rx.len() == need).then(|| std::mem::take(rx))
+    }
+
+    fn sample(&mut self, ck: &Checker, link: &Link) {
+        let cfg = ck.cfg().clone();
+        if let Some(m) = Self::collect(&mut self.c_rx, &cfg, Chan::C, &link.c)
+            && matches!(m[0].opcode, tilelink::C_PROBE_ACK_DATA | tilelink::C_RELEASE_DATA)
+            && let Some(line) = self.line_of(m[0].address)
+        {
+            let bytes: Vec<u8> = m.iter().flat_map(|b| b.data.clone()).collect();
+            let data = line_from_bytes(&bytes);
+            let bad = self.golden.observe_writeback(line, &data, self.own.clone());
+            self.writebacks += 1;
+            for w in bad {
+                self.errors.push(format!("client {} wrote back line {line} with word {w} = {:#x}, golden {:#x}", self.client, data[w], self.golden.word(line, w)));
+            }
+        }
+        if let Some(m) = Self::collect(&mut self.d_rx, &cfg, Chan::D, &link.d)
+            && m[0].opcode == tilelink::D_GRANT_DATA
+            && let Some(line) = self.line_of(m[0].address)
+        {
+            let bytes: Vec<u8> = m.iter().flat_map(|b| b.data.clone()).collect();
+            let l = line_from_bytes(&bytes);
+            self.grants_checked += 1;
+            if let Some(w) = (0..WORDS).find(|&w| l[w] != self.golden.word(line, w)) {
+                self.errors.push(format!("GrantData into client {} for line {line} has word {w} = {:#x}, golden {:#x}", self.client, l[w], self.golden.word(line, w)));
+            }
+        }
+        for line in 0..self.n_lines {
+            let p = ck.perm_of(self.base + (line * LINE_BYTES) as u64);
+            if p != self.perms[line] {
+                self.perms[line] = p;
+                self.errors.extend(self.golden.report_perm(self.client, line, p));
+            }
+        }
+    }
 }
 
 impl Foreign for TlMonitor {
@@ -404,7 +490,22 @@ impl Foreign for TlMonitor {
     fn new(init: &Init<'_>) -> Self {
         let mut cfg = tl_cfg(init);
         cfg.timeout = param(init, "TIMEOUT", 20000) as u32;
-        TlMonitor { pins: LinkPins::resolve(init, ""), ck: Checker::new(cfg), rst: port_in(init, "reset"), flush: init.input_index("flush"), violations_out: init.output_index("violations"), name: init.instance.to_string(), reported: 0, flushed: false }
+        let tap_client = param(init, "TAP_CLIENT", -1);
+        let n_lines = param(init, "N_LINES", 4) as usize;
+        let tap = (tap_client >= 0).then(|| Tap {
+            golden: golden(init),
+            client: tap_client as usize,
+            base: param(init, "TAP_BASE", 0x8000_0000) as u64,
+            n_lines,
+            own: param(init, "TAP_OWN_LO", 4) as usize..param(init, "TAP_OWN_HI", 8) as usize,
+            c_rx: Vec::new(),
+            d_rx: Vec::new(),
+            perms: vec![Perm::N; n_lines],
+            errors: Vec::new(),
+            writebacks: 0,
+            grants_checked: 0,
+        });
+        TlMonitor { pins: LinkPins::resolve(init, ""), ck: Checker::new(cfg), rst: port_in(init, "reset"), flush: init.input_index("flush"), violations_out: init.output_index("violations"), name: init.instance.to_string(), reported: 0, flushed: false, tap }
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
@@ -417,6 +518,17 @@ impl Foreign for TlMonitor {
         let link = self.pins.link(io, w);
         let x = self.pins.xflags(io, w);
         self.ck.sample(rst, &link, &x);
+        let mut tap_errors = 0;
+        if let Some(t) = &mut self.tap {
+            if !rst {
+                let before = t.errors.len();
+                t.sample(&self.ck, &link);
+                for e in &t.errors[before..] {
+                    io.print(&format!("TL-TAP {}: SCOREBOARD {e}\n", self.name));
+                }
+            }
+            tap_errors = t.errors.len();
+        }
         if let Some(f) = self.flush
             && rd(io, Some(f)) & 1 != 0
             && !rd_x(io, Some(f))
@@ -426,14 +538,173 @@ impl Foreign for TlMonitor {
             self.ck.finish();
             if self.ck.violations.is_empty() {
                 let st = &self.ck.stats;
-                io.print(&format!("TL-MON {}: CLEAN messages(A,B,C,D,E)={:?} bursts={:?} reordered={} denied={} corrupt_beats={} atomics={} hints={} grants={} probes={} releases={} max_inflight={} samples={}\n", self.name, st.messages, st.bursts, st.reordered, st.denied, st.corrupt_beats, st.atomics, st.hints, st.grants, st.probes, st.releases, st.max_inflight, st.samples));
+                let tap = self.tap.as_ref().map(|t| format!(" tap_writebacks={} tap_grants_checked={}", t.writebacks, t.grants_checked)).unwrap_or_default();
+                io.print(&format!("TL-MON {}: CLEAN messages(A,B,C,D,E)={:?} bursts={:?} reordered={} denied={} corrupt_beats={} atomics={} hints={} grants={} probes={} releases={} max_inflight={} samples={}{tap}\n", self.name, st.messages, st.bursts, st.reordered, st.denied, st.corrupt_beats, st.atomics, st.hints, st.grants, st.probes, st.releases, st.max_inflight, st.samples));
             }
         }
         for v in &self.ck.violations[self.reported..] {
             io.print(&format!("TL-MON {}: VIOLATION {v}\n", self.name));
         }
         self.reported = self.ck.violations.len();
-        wr(io, self.violations_out, self.ck.violations.len() as u64);
+        wr(io, self.violations_out, (self.ck.violations.len() + tap_errors) as u64);
+    }
+}
+
+/// The same monitor under another class name: the generated model identifies a foreign class by its port signature, so a testbench that needs
+/// monitors of links with different widths (the two sides of a crossbar) declares them with different classes.
+macro_rules! alias_foreign {
+    ($(#[$m:meta])* $name:ident => $t:ty) => {
+        $(#[$m])*
+        pub struct $name($t);
+        impl Foreign for $name {
+            const CLOCKED: bool = <$t as Foreign>::CLOCKED;
+            fn new(init: &Init<'_>) -> Self {
+                $name(<$t as Foreign>::new(init))
+            }
+            fn reset(&mut self, io: &mut Io<'_>) {
+                self.0.reset(io)
+            }
+            fn eval(&mut self, io: &mut Io<'_>) {
+                self.0.eval(io)
+            }
+        }
+    };
+}
+
+alias_foreign!(/// [`TlMonitor`] for a second link signature.
+    TlMonitorB => TlMonitor);
+alias_foreign!(/// [`TlMonitor`] for a third link signature.
+    TlMonitorC => TlMonitor);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// crossbar and its monitor
+
+fn xbar_cfg(init: &Init<'_>) -> XbarCfg {
+    let inner = tl_cfg(init);
+    let n_in = param(init, "N_IN", 2) as usize;
+    let n_out = param(init, "N_OUT", 2) as usize;
+    let map = (0..param(init, "NR", 0)).map(|k| AddrRange { lo: param(init, &format!("R{k}_LO"), 0) as u64, hi: param(init, &format!("R{k}_HI"), 0) as u64, out: param(init, &format!("R{k}_OUT"), 0) as usize }).collect();
+    let mut c = XbarCfg::new(inner, n_in, n_out, map);
+    c.seed = param(init, "SEED", 7) as u64;
+    c.depth = param(init, "DEPTH", 10) as usize;
+    c.valid_pct = param(init, "VALID_PCT", 85) as u32;
+    c.ready_pct = param(init, "READY_PCT", 85) as u32;
+    c
+}
+
+fn link_set(init: &Init<'_>, prefix: &str, n: usize) -> Vec<LinkPins> {
+    (0..n).map(|i| LinkPins::resolve(init, &format!("_{prefix}{i}"))).collect()
+}
+
+/// The crossbar: inner links `_i<k>` (it is the slave there), outer links `_o<k>` (it is the master there). Fault (`FAULT` or `+TL_XFAULT=n`, armed
+/// after `WARM` cycles): 1 requests to the next slave (N-1), 2 no master prefix in the outer source (N-2), 3 forwarded address altered (N-3), 4 responses to
+/// the next master (N-4), 5 no slave prefix in the inner sink of a Grant (N-5), 6 probes to the next master (N-6).
+pub struct TlXbar {
+    ins: Vec<LinkPins>,
+    outs: Vec<LinkPins>,
+    x: Xbar,
+    rst: usize,
+    cycle: u64,
+    warm: u64,
+    fault: i64,
+}
+
+impl Foreign for TlXbar {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        let mut c = xbar_cfg(init);
+        let fault = plus_i64(init, "TL_XFAULT=", param(init, "FAULT", 0));
+        c.fault = match fault {
+            1 => Some(XbarFault::Misroute),
+            2 => Some(XbarFault::SourceNoPrefix),
+            3 => Some(XbarFault::AddrAltered),
+            4 => Some(XbarFault::RespWrongMaster),
+            5 => Some(XbarFault::SinkNoPrefix),
+            6 => Some(XbarFault::ProbeWrongMaster),
+            _ => None,
+        };
+        TlXbar { ins: link_set(init, "i", c.n_in), outs: link_set(init, "o", c.n_out), x: Xbar::new(c), rst: port_in(init, "reset"), cycle: 0, warm: param(init, "WARM", 600) as u64, fault }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        let w = self.x.cfg.inner.data_bytes;
+        for p in &self.ins {
+            p.drive_s(io, &SOut::default(), w);
+        }
+        for p in &self.outs {
+            p.drive_m(io, &MOut::default(), w);
+        }
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        let w = self.x.cfg.inner.data_bytes;
+        let rst = reset(io, self.rst);
+        let ms: Vec<MOut> = self.ins.iter().map(|p| p.read_m(io, w)).collect();
+        let ss: Vec<SOut> = self.outs.iter().map(|p| p.read_s(io, w)).collect();
+        self.x.clock(rst, &ms, &ss);
+        for (p, o) in self.ins.iter().zip(&self.x.ins) {
+            p.drive_s(io, o, w);
+        }
+        for (p, o) in self.outs.iter().zip(&self.x.outs) {
+            p.drive_m(io, o, w);
+        }
+        if rst {
+            return;
+        }
+        self.cycle += 1;
+        if self.fault != 0 && self.cycle == self.warm {
+            self.x.arm_fault();
+        }
+    }
+}
+
+/// The crossbar monitor (rules N-1 .. N-6): every port of the crossbar's links as an input.
+pub struct TlXbarMon {
+    ins: Vec<LinkPins>,
+    outs: Vec<LinkPins>,
+    mon: NetMon,
+    rst: usize,
+    flush: Option<usize>,
+    violations_out: Option<usize>,
+    name: String,
+    reported: usize,
+    flushed: bool,
+}
+
+impl Foreign for TlXbarMon {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        let c = xbar_cfg(init);
+        TlXbarMon { ins: link_set(init, "i", c.n_in), outs: link_set(init, "o", c.n_out), mon: NetMon::new(c), rst: port_in(init, "reset"), flush: init.input_index("flush"), violations_out: init.output_index("violations"), name: init.instance.to_string(), reported: 0, flushed: false }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        wr(io, self.violations_out, 0);
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        let w = self.mon.cfg().inner.data_bytes;
+        let rst = reset(io, self.rst);
+        let ins: Vec<Link> = self.ins.iter().map(|p| p.link(io, w)).collect();
+        let outs: Vec<Link> = self.outs.iter().map(|p| p.link(io, w)).collect();
+        self.mon.sample(rst, &ins, &outs);
+        if let Some(f) = self.flush
+            && rd(io, Some(f)) & 1 != 0
+            && !rd_x(io, Some(f))
+            && !self.flushed
+        {
+            self.flushed = true;
+            if self.mon.violations.is_empty() {
+                io.print(&format!("TL-NET {}: CLEAN matched(A,B,C,D,E)={:?}\n", self.name, self.mon.stats.matched));
+            }
+        }
+        for v in &self.mon.violations[self.reported..] {
+            io.print(&format!("TL-NET {}: VIOLATION {v}\n", self.name));
+        }
+        self.reported = self.mon.violations.len();
+        wr(io, self.violations_out, self.mon.violations.len() as u64);
     }
 }
 
@@ -446,11 +717,11 @@ static GOLDEN: OnceLock<Mutex<Option<Golden>>> = OnceLock::new();
 fn golden(init: &Init<'_>) -> Golden {
     let cell = GOLDEN.get_or_init(|| Mutex::new(None));
     let mut g = cell.lock().expect("golden");
-    g.get_or_insert_with(|| Golden::with_words(param(init, "N_LINES", 4) as usize, param(init, "G_CLIENTS", 2) as usize, param(init, "CMP_WORDS", WORDS as i64) as usize)).clone()
+    g.get_or_insert_with(|| Golden::with_words(param(init, "G_LINES", param(init, "N_LINES", 4)) as usize, param(init, "G_CLIENTS", 2) as usize, param(init, "CMP_WORDS", WORDS as i64) as usize)).clone()
 }
 
-/// TL-C caching client. Fault (`FAULT` or `+TL_FAULT=n`, armed after `WARM` cycles): 1 a ProbeAck with a wrong transition (C-5), 2 a GrantAck with
-/// the wrong sink (E-1).
+/// TL-C caching client. Fault (`FAULT` or `+TL_CFAULT=n`, armed after `WARM` cycles): 1 a ProbeAck with a wrong transition (C-5), 2 a GrantAck with
+/// the wrong sink (E-1), 3 a forwarded Get answered with AccessAck (U-1), 4 a forwarded access answered with a smaller size (U-2).
 pub struct TlCacheC {
     pins: LinkPins,
     c: Cache,
@@ -484,6 +755,8 @@ impl Foreign for TlCacheC {
         c.fault = match fault {
             1 => Some(CacheFault::BadProbeAckParam),
             2 => Some(CacheFault::BadGrantAckSink),
+            3 => Some(CacheFault::BadUpdateOpcode),
+            4 => Some(CacheFault::BadUpdateSize),
             _ => None,
         };
         let g = golden(init);
@@ -523,7 +796,7 @@ impl Foreign for TlCacheC {
                 io.print(&format!("TL-CACHE {}: FAIL ({} scoreboard errors, done={done}, cycle {})\n", self.name, self.c.errors.len(), self.cycle));
             } else {
                 let st = &self.c.stats;
-                io.print(&format!("TL-CACHE {}: PASS loads={} stores={} store_lines={} evicts={} acquire_block={} acquire_perm={} btot={} grants={} grant_data={} probes={} probe_ack_data={} releases={} release_data={} deferred_probes={} probes_while_acquiring={} cycles={}\n", self.name, st.loads, st.stores, st.store_lines, st.evicts, st.acquire_block, st.acquire_perm, st.btot, st.grants, st.grant_data, st.probes, st.probe_ack_data, st.releases, st.release_data, st.deferred_probes, st.probes_while_acquiring, self.cycle));
+                io.print(&format!("TL-CACHE {}: PASS loads={} stores={} store_lines={} evicts={} acquire_block={} acquire_perm={} btot={} grants={} grant_data={} probes={} probe_ack_data={} releases={} release_data={} deferred_probes={} probes_while_acquiring={} updates={} updates_not_performed={} cycles={}\n", self.name, st.loads, st.stores, st.store_lines, st.evicts, st.acquire_block, st.acquire_perm, st.btot, st.grants, st.grant_data, st.probes, st.probe_ack_data, st.releases, st.release_data, st.deferred_probes, st.probes_while_acquiring, st.updates, st.updates_not_performed, self.cycle));
             }
         }
     }
@@ -531,7 +804,8 @@ impl Foreign for TlCacheC {
 
 /// The coherent hub on N links (ports suffixed `_<link>`). Fault (`FAULT` or `+TL_FAULT=n`, armed after `WARM` cycles): 1 dirty ProbeAckData
 /// discarded (data scoreboard), 2 a holder not probed (single-writer scoreboard), 3 a Grant for NtoT with cap toB (D-8). At `flush` the hub checks
-/// memory and directory against the golden.
+/// memory and directory against the golden. Faults 4 (uncached writes executed without probing the holders) and 5 (uncached Gets served without
+/// probing a Trunk holder) are caught by the golden. `AGENTS` / `AGENT_SHIFT`: several agents behind each link (a crossbar in front).
 pub struct TlHubC {
     pins: Vec<LinkPins>,
     h: Hub,
@@ -556,14 +830,23 @@ impl Foreign for TlHubC {
         let n = param(init, "N_CLIENTS", 2) as usize;
         let mut c = HubCfg::new(tc, n, param(init, "N_LINES", 4) as usize);
         c.seed = param(init, "SEED", 99) as u64;
+        c.base = param(init, "BASE", 0x8000_0000) as u64;
+        c.line_off = param(init, "LINE_OFF", 0) as usize;
+        c.agents_per_link = param(init, "AGENTS", 1) as usize;
+        c.agent_shift = param(init, "AGENT_SHIFT", 32) as u32;
+        c.fwd_pct = param(init, "FWD_PCT", 0) as u32;
+        c.fault_agent = usize::try_from(param(init, "FAULT_AGENT", -1)).ok();
         let fault = plus_i64(init, "TL_HFAULT=", param(init, "FAULT", 0));
         c.fault = match fault {
             1 => Some(HubFault::StaleData),
             2 => Some(HubFault::MissingProbe),
             3 => Some(HubFault::GrantTooWeak),
+            4 => Some(HubFault::UncachedWriteNoProbe),
+            5 => Some(HubFault::UncachedGetNoProbe),
             _ => None,
         };
-        TlHubC { pins: (0..n).map(|i| LinkPins::resolve(init, &format!("_{i}"))).collect(), h: Hub::new(c), golden: golden(init), rst: port_in(init, "reset"), flush: init.input_index("flush"), fail: init.output_index("fail"), name: init.instance.to_string(), reported: 0, flushed: false, cycle: 0, warm: param(init, "WARM", 400) as u64, fault }
+        let g = golden(init);
+        TlHubC { pins: (0..n).map(|i| LinkPins::resolve(init, &format!("_{i}"))).collect(), h: Hub::new(c).with_golden(g.clone()), golden: g, rst: port_in(init, "reset"), flush: init.input_index("flush"), fail: init.output_index("fail"), name: init.instance.to_string(), reported: 0, flushed: false, cycle: 0, warm: param(init, "WARM", 400) as u64, fault }
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
@@ -596,13 +879,14 @@ impl Foreign for TlHubC {
         {
             self.flushed = true;
             let hub = &self.h;
-            let errs = self.golden.flush_check(hub.cfg.n_lines, &|l| hub.mem_line(l), &|l, c| hub.dir_perm(l, c));
+            let off = hub.cfg.line_off;
+            let errs = self.golden.flush_check_lines(off..off + hub.cfg.n_lines, &|l| hub.mem_line(l - off), &|l, c| hub.dir_perm(l - off, c));
             for e in errs.iter().chain(self.h.errors.iter()) {
                 io.print(&format!("TL-HUB {}: SCOREBOARD flush: {e}\n", self.name));
             }
             if errs.is_empty() && self.h.errors.is_empty() {
                 let st = &self.h.stats;
-                io.print(&format!("TL-HUB {}: CLEAN acquires={} probes={} probe_ack_data={} grants={} grant_data={} release_acks={} exclusive_grants={} max_active={} waits_on_line={} golden_stores={}\n", self.name, st.acquires, st.probes, st.probe_ack_data, st.grants, st.grant_data, st.release_acks, st.exclusive_grants, st.max_active, st.waits_on_line, self.golden.stores()));
+                io.print(&format!("TL-HUB {}: CLEAN acquires={} probes={} probe_ack_data={} grants={} grant_data={} release_acks={} exclusive_grants={} max_active={} waits_on_line={} accesses={} probed_for_access={} forwards={} forward_fallbacks={} hints={} golden_stores={}\n", self.name, st.acquires, st.probes, st.probe_ack_data, st.grants, st.grant_data, st.release_acks, st.exclusive_grants, st.max_active, st.waits_on_line, st.accesses, st.probed_for_access, st.forwards, st.forward_fallbacks, st.hints, self.golden.stores()));
             }
         }
         if self.h.errors.len() > self.reported {

@@ -9,6 +9,7 @@
 //   * Release / ReleaseData (C) TtoN, TtoB, BtoN -> ReleaseAck (D); Probes are held back until the ReleaseAck.
 //   * BUG: 1 a ProbeAck of a Branch copy reports TtoN (C-5), 2 the GrantAck carries the wrong sink (E-1), 3 a dirty block probed down is answered with
 //     ProbeAck, the data is lost (data scoreboard), 4 a dirty block is released with Release, the data is lost (data scoreboard).
+//     5 a written-back block carries a flipped bit in word 0, a word this client does not own (only the golden scoreboard's tap on the link sees it).
 module tl_c_cache #(
   parameter int DATA_W  = 128,
   parameter int ADDR_W  = 32,
@@ -151,7 +152,8 @@ module tl_c_cache #(
   assign c_size    = SIZE_W'(6);
   assign c_source  = c_probe ? pb_src : SRC_W'(8);
   assign c_address = ADDR_W'(BASE) + ADDR_W'((c_probe ? pb_line : ln) * 64);
-  assign c_data    = c_probe ? pb_buf[beat * DATA_W +: DATA_W] : rel_buf[beat * DATA_W +: DATA_W];
+  wire [DATA_W-1:0] c_beat = c_probe ? pb_buf[beat * DATA_W +: DATA_W] : rel_buf[beat * DATA_W +: DATA_W];
+  assign c_data    = (BUG == 5 && beat == 0) ? (c_beat ^ DATA_W'(1)) : c_beat;
   assign c_corrupt = 1'b0;
 
   function automatic logic [2:0] trans(input logic [1:0] f, input logic [1:0] t);

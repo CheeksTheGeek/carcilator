@@ -160,6 +160,10 @@ impl NetMon {
         }
     }
 
+    pub fn cfg(&self) -> &XbarCfg {
+        &self.cfg
+    }
+
     pub fn fired(&self, r: NetRule) -> bool {
         self.violations.iter().any(|v| v.rule == r)
     }

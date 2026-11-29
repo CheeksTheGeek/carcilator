@@ -88,3 +88,21 @@ fn fault_update_response_size_is_rule_u2() {
     let (r, _) = fault_run(Fault::Cache(CacheFault::BadUpdateSize), 90, 54);
     assert!(r.violations.iter().any(|(_, v)| v.rule == Rule::UpdateRespSize), "{}", show(&r));
 }
+
+#[test]
+fn golden_covers_the_words_of_an_agent_that_reports_nothing() {
+    // the tap of an RTL client: its own words are learned from its write-backs, every other word it writes back is compared, its permissions
+    // reach the single-writer check
+    use tilelink::Perm;
+    use tilelink::cache::{Golden, WORDS, init_line};
+    let g = Golden::with_words(2, 2, WORDS);
+    let mut l = init_line(1);
+    assert!(g.observe_writeback(1, &l, 4..5).is_empty());
+    l[4] = 0xdead_beef;
+    assert!(g.observe_writeback(1, &l, 4..5).is_empty());
+    assert_eq!(g.word(1, 4), 0xdead_beef, "the golden learned the client's word");
+    l[0] ^= 1;
+    assert_eq!(g.observe_writeback(1, &l, 4..5), vec![0], "a word the client does not own differs from the golden");
+    assert!(g.report_perm(0, 1, Perm::T).is_empty());
+    assert!(!g.report_perm(1, 1, Perm::B).is_empty(), "a Branch copy next to a Trunk copy violates single-writer");
+}

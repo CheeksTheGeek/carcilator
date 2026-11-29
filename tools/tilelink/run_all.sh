@@ -7,7 +7,7 @@
 # A clean run passes when "TL E2E PASS" is present, no VIOLATION / SCOREBOARD / "TL E2E FAIL" line is, and the NEED pattern (the monitor's
 # CLEAN line shows the traffic the configuration is meant to exercise) is. A fault run passes only when "TL E2E FAIL" is present,
 # "TL E2E PASS" is absent AND the defect's own rule ID / scoreboard line is in the log; a timeout line is never a catch. A fault run is
-# either its clean twin built again with --bug N (RTL defects), or the twin's binary plus +AV_FAULT=n (Master / hub / client pin faults).
+# either its clean twin built again with --bug N (RTL defects), or the twin's binary plus +TL_FAULT=n / +TL_HFAULT=n / +TL_CFAULT=n / +TL_XFAULT=n (Master / hub / client / crossbar faults).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/obus/tl-out}
@@ -23,6 +23,9 @@ DENY="--deny-lo 1024 --deny-hi 1280 --corrupt-lo 2048 --corrupt-hi 2304"
 COH="--topology coh_model --n-cached 3 --n-lines 4 --data-bytes 16 --n-ops 300"
 COH_RTL="--topology coh_rtl --n-cached 2 --n-rtl 1 --n-lines 4 --data-bytes 16 --n-ops 300"
 NEED_COH='probes=[1-9][0-9]* probe_ack_data=[1-9][0-9]*'
+NEED_XB='matched\(A,B,C,D,E\)=\[[1-9][0-9]*, 0, 0, [1-9]'
+NEED_HIER='matched\(A,B,C,D,E\)=\[[1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9][0-9]*, [1-9]'
+NEED_UNC='accesses=[1-9][0-9]* probed_for_access=[1-9][0-9]* forwards=[1-9]'
 
 # name ; PASS or FAIL:<extended regex of the defect's own signature> ; NEED regex of a PASS log ; gen_shell.py options (or twin:<name>) ; plusargs
 CONFIGS=(
@@ -35,7 +38,15 @@ CONFIGS=(
   "coh_model3;PASS;$NEED_COH;$COH;"
   "coh_model_hot;PASS;$NEED_COH;--topology coh_model --n-cached 4 --n-lines 2 --data-bytes 32 --n-ops 400 --set cache.ISSUE_PCT=80;"
   "coh_rtl1;PASS;$NEED_COH;$COH_RTL;"
-  "coh_rtl2;PASS;$NEED_COH;--topology coh_rtl --n-cached 1 --n-rtl 2 --n-lines 4 --data-bytes 64 --n-ops 300;"
+  "coh_rtl2;PASS;tap_writebacks=[1-9][0-9]* tap_grants_checked=[1-9][0-9]*;--topology coh_rtl --n-cached 1 --n-rtl 2 --n-lines 4 --data-bytes 64 --n-ops 300;"
+  "xbar_ul32;PASS;$NEED_XB;--topology xbar_ul --data-bytes 4 --n-masters 2 --n-slaves 2 --n-ops 300;"
+  "xbar_uh64;PASS;$NEED_XB;--topology xbar_uh --data-bytes 8 --n-masters 3 --n-slaves 3 --n-ops 300;"
+  "xbar_uh128;PASS;$NEED_XB;--topology xbar_uh --data-bytes 16 --n-masters 4 --n-slaves 2 --n-ops 300 --seed 5;"
+  "hier_c;PASS;$NEED_HIER;--topology coh_hier --data-bytes 16 --n-cached 3 --n-uncached 0 --n-hubs 2 --n-lines 2 --n-ops 300;"
+  "hier_cu;PASS;$NEED_UNC;--topology coh_hier --data-bytes 8 --n-cached 2 --n-uncached 2 --n-hubs 2 --n-lines 3 --fwd-pct 60 --n-ops 300;"
+  "hier_cu_wide;PASS;$NEED_HIER;--topology coh_hier --data-bytes 32 --n-cached 3 --n-uncached 1 --n-hubs 3 --n-lines 2 --n-ops 300;"
+  "coh_unc_probe;PASS;accesses=[1-9][0-9]* probed_for_access=[1-9][0-9]* forwards=0;--topology coh_model --n-cached 3 --n-uncached 2 --n-lines 4 --data-bytes 16 --n-ops 300;"
+  "coh_unc_fwd;PASS;$NEED_UNC;--topology coh_model --n-cached 3 --n-uncached 2 --n-lines 3 --data-bytes 8 --fwd-pct 70 --n-ops 300;"
   "uh_memq64;PASS;max_inflight=([4-9]|[1-9][0-9]);--topology uh_mem --queue 8 --data-bytes 8 --wait-max 2 --set mst.N_OPS=400 --set mst.MAX_OUT=8;"
   "ul_memq32;PASS;max_inflight=([3-9]|[1-9][0-9]);--topology ul_mem --queue 6 --data-bytes 4 --wait-max 1 --set mst.N_OPS=300 --set mst.MAX_OUT=8 --set mst.SEED=7;"
   "bug_tlq_source;FAIL:TL-MON.*VIOLATION TL D-[34];;--topology uh_mem --queue 8 --bug 1 --data-bytes 8 --set mst.N_OPS=300 --set mst.MAX_OUT=8;"
@@ -59,6 +70,19 @@ CONFIGS=(
   "bug_rtlc_acksink;FAIL:TL-MON.*VIOLATION TL E-1;;$COH_RTL --bug 2;"
   "bug_rtlc_lost_probe_data;FAIL:SCOREBOARD;;$COH_RTL --bug 3;"
   "bug_rtlc_lost_release_data;FAIL:SCOREBOARD;;$COH_RTL --bug 4;"
+  "bug_rtlc_foreign_word;FAIL:TL-TAP.*SCOREBOARD client [0-9]+ wrote back line [0-9]+ with word 0;;$COH_RTL --bug 5;"
+  "bug_hub_stale_rtlword;FAIL:SCOREBOARD.*word [4-7];;$COH_RTL --set hub.FAULT_AGENT=2;+TL_HFAULT=1"
+  "bug_xbar_misroute;FAIL:TL-NET.*VIOLATION TL N-1;;twin:xbar_uh64;+TL_XFAULT=1"
+  "bug_xbar_source;FAIL:TL-NET.*VIOLATION TL N-2;;twin:xbar_uh64;+TL_XFAULT=2"
+  "bug_xbar_altered;FAIL:TL-NET.*VIOLATION TL N-3;;twin:xbar_uh64;+TL_XFAULT=3"
+  "bug_xbar_resp;FAIL:TL-NET.*VIOLATION TL N-4;;twin:xbar_uh64;+TL_XFAULT=4"
+  "bug_xbar_sink;FAIL:TL-NET.*VIOLATION TL N-5;;twin:hier_c;+TL_XFAULT=5"
+  "bug_xbar_probe;FAIL:TL-NET.*VIOLATION TL N-6;;twin:hier_c;+TL_XFAULT=6"
+  "bug_hub_uncached_write;FAIL:SCOREBOARD.*golden;;twin:coh_unc_probe;+TL_HFAULT=4"
+  "bug_hub_uncached_get;FAIL:SCOREBOARD.*golden;;twin:coh_unc_probe;+TL_HFAULT=5"
+  "bug_hier_uncached_write;FAIL:SCOREBOARD.*golden;;twin:hier_cu;+TL_HFAULT=4"
+  "bug_cache_update_opcode;FAIL:TL-MON.*VIOLATION TL U-1;;twin:coh_unc_fwd;+TL_CFAULT=3"
+  "bug_cache_update_size;FAIL:TL-MON.*VIOLATION TL U-2;;twin:coh_unc_fwd;+TL_CFAULT=4"
 )
 
 rc=0

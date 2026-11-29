@@ -7,6 +7,8 @@
 //!   and a Slave (memory, atomics, out-of-order responses, backpressure, denied / corrupt windows).
 //! * [`cache`], [`hub`], [`sys`]: a caching client (Acquire / Probe / Release over A-E), a coherent hub (directory, memory) and a
 //!   coherent system with a golden data / single-writer scoreboard, in the style of `amba::ace_sys` / `amba::chi_sys`.
+//! * [`access`], [`xbar`], [`net`], [`topo`]: the effect of an uncached access on a byte store, a crossbar agent with source / sink remapping, its monitor
+//!   (rules N-1 .. N-6) and the topologies built from them (masters -> crossbar -> slaves; clients and uncached masters -> crossbar -> several hubs).
 //! * [`bridge`]: TL-UL to AXI4-Lite and back, TL-UH to AXI4 and back (`amba` models on the AXI side).
 //!
 //! Cycle contract (as `amba::types`): a model's registered drive for the coming cycle is `model.out`; `model.clock(rst, &other.out)`

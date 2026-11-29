@@ -17,7 +17,7 @@ impl Rd {
     fn idx(self) -> usize {
         self as usize
     }
-    fn flip(self) -> Rd {
+    pub fn flip(self) -> Rd {
         match self {
             Rd::Minus => Rd::Plus,
             Rd::Plus => Rd::Minus,

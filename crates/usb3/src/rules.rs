@@ -89,6 +89,11 @@ rule_enum! {
         LbpmFields => ("U3-N5", "USB3 7.5.4.5.1, Table 7-13", "an LBPM is a PHY Capability LBPM (b1:b0 = 00, speed 00 / 01, reserved bits zero) or a PHY Ready LBPM (b1:b0 = 01, reserved bits zero); nothing else is defined in Polling.PortMatch / PortConfig"),
         CapMatch => ("U3-N6", "USB3 7.5.4.5.1, 7.5.4.5.2, Table 7-14", "a port sends its first PHY Ready LBPM only after it announced the start-up PHY capability match of the two ports' highest capabilities (the lower speed and lane count of the two initial announcements)"),
         NegRate => ("U3-N7", "USB3 7.5.4.6, 7.5.4.7, 6.3", "after the PHY Ready LBPM handshake the symbol stream runs at the matched rate: 2000 ps per symbol (5 GT/s) for Gen 1, 825 ps (10 GT/s, 132 bits per 16 symbols) for Gen 2; a port without any LBPM exchange runs Gen 1"),
+        // ---- W: dual-lane (x2) operation -------------------------------------------------------------------------------
+        LaneSkew => ("U3-W1", "USB3 6.13.8, Table 6-34 (TP4)", "the lane-to-lane skew of the two lanes of an x2 link is at most 6400 ps at the receiver input (the two lanes' COM / SKP of one ordered set arrive within it)"),
+        OsLanes => ("U3-W2", "USB3 6.13.6, 6.4.3.2", "ordered sets (TS1, TS2, TSEQ, SKP) are sent simultaneously on both lanes with the same symbols, an ordered set starts on both lanes at once (an odd striped run is padded with idle symbols before one)"),
+        LaneSeed => ("U3-W3", "USB3 6.13.5, 6.3.1.3", "scrambling operates per lane: the LFSR seed is FFFFh on lane 0 and 8000h on lane 1 (Gen 1x2), so logical idle striped over the lanes descrambles to 00h on each lane with its own seed"),
+        ConfigLane => ("U3-W4", "USB3 6.13.1, 6.13.3", "connect detect and the start-up negotiation (Polling.LFPS, SCD, LBPM, Ping.LFPS, Warm Reset LFPS) are performed on the Configuration Lane, lane 0, only; lane 1 carries no LFPS"),
         // ---- G: Gen 2 block stream ------------------------------------------------------------------------------------
         BlockHeader => ("U3-G1", "USB3 6.3.2.2", "a 128b/132b block header is 0011b (data block) or 1100b (control block)"),
         SyncInterval => ("U3-G2", "USB3 6.4.1.2.1 rules 3, 4", "a SYNC ordered set is sent every 32 TS1/TS2 ordered sets and every 16384 TSEQ ordered sets in Gen 2 training"),

@@ -5,6 +5,7 @@
 mod common;
 mod compneg;
 mod gen2neg;
+mod lanesneg;
 mod negneg;
 
 use common::*;
@@ -546,6 +547,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
         Rule::ScdFormat | Rule::ScdEnd | Rule::ScdOrder | Rule::LbpmFormat | Rule::LbpmFields | Rule::CapMatch | Rule::NegRate => return (negneg::neg_rule(rule), w),
         Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq => return (gen2neg::neg2(rule), w),
+        Rule::LaneSkew | Rule::OsLanes | Rule::LaneSeed | Rule::ConfigLane => return (lanesneg::neg_rule(rule), w),
     };
     (ids, w)
 }

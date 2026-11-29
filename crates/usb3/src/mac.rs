@@ -507,6 +507,10 @@ pub struct Mac {
     n_ts: u32,
     n_dpp: u32,
     pub rx_hold: bool,
+    /// Test knob (defined here): when the first device notification arrives, stop consuming received packets (no Rx buffer is released, no credit returned) for this many ticks.
+    pub dn_hold: u64,
+    hold_until: u64,
+    dn_hold_used: bool,
     want_warm: bool,
     warm_armed: bool,
     pub log: Vec<String>,
@@ -618,6 +622,9 @@ impl Mac {
             n_ts: 0,
             n_dpp: 0,
             rx_hold: false,
+            dn_hold: 0,
+            hold_until: 0,
+            dn_hold_used: false,
             want_warm: false,
             warm_armed: true,
             log: Vec::new(),
@@ -902,6 +909,10 @@ impl Mac {
     /// One tick: consume the item received this tick, produce the item to transmit.
     pub fn tick(&mut self, rx: Item, far_term: bool) -> Item {
         self.now += 1;
+        if self.rx_hold && self.hold_until != 0 && self.now >= self.hold_until {
+            self.rx_hold = false;
+            self.hold_until = 0;
+        }
         // receive side
         match rx {
             Item::Sym(s) => {
@@ -1187,6 +1198,11 @@ impl Mac {
         match Pkt::from_dw(p.dw) {
             Ok(pkt) => {
                 let is_dp = matches!(pkt, Pkt::Dp(_));
+                if self.dn_hold != 0 && !self.dn_hold_used && matches!(pkt, Pkt::Tp(t) if t.sub == SUB_DEVNOTIF) {
+                    self.dn_hold_used = true;
+                    self.rx_hold = true;
+                    self.hold_until = self.now + self.dn_hold;
+                }
                 self.rx_q.push_back(RxPkt { pkt, class: class as u8, dpp: None, dl: p.lcw.dl });
                 if is_dp {
                     self.awaiting_dpp = Some((pkt, true));

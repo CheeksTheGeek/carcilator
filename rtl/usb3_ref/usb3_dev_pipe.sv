@@ -69,6 +69,7 @@ module usb3_dev_pipe #(
   parameter integer U3_WAKE = 0,           // remote wakeup from U3 after this many cycles (0 = off)
   parameter integer WARM_DET = 0,          // Warm Reset detection time in cycles (0 = no detection)
   parameter integer NEG      = 0,          // 1: SuperSpeedPlus port: Polling runs SCD1 / SCD2 / LBPM (7.5.4) and trains at the matched rate; 0: Gen 1x1 only, plain Polling.LFPS
+  parameter integer NOTIFY_BURST = 0,      // after SET_CONFIGURATION send this many Device Notification (BUS_INTERVAL_ADJUSTMENT) header packets back to back: that many header packets are outstanding, bounded by the host's credits
   parameter integer CAP2     = 1           // with NEG: highest PHY capability is Gen 2x1 (0: Gen 1x1, falls back to Gen 1)
 ) (
   input  logic        pclk,
@@ -145,6 +146,11 @@ module usb3_dev_pipe #(
   logic [3:0] tx_seq, rx_seq, out_seq;
   logic   out_valid, out_has_dpp, out_resent, out_taken, need_tx, dpp_follow, tx_pend;
   logic [31:0] out_dw0, out_dw1, out_dw2;
+  integer nb_left, nb_inflight, nb_ack;           // NOTIFY_BURST: packets still to send, header packets sent and not yet acknowledged, the sequence number the next LGOOD must carry
+  logic   nb_started;
+  logic   plain_mode;                              // NEG: the partner is a SuperSpeed port (no SCD seen): ordinary Polling.LFPS bursts, then Polling.RxEQ at Gen 1 (7.5.4.3.2)
+  integer plain_tx, neg_rxb, n_fallbacks;          // ordinary bursts sent, LFPS bursts received since Polling.LFPS began, SuperSpeed fallbacks taken (reported once)
+  integer fault_poll_done;
   integer remote_credit, local_free, hp_fail;      // credit class 0 (Gen 1: the only class; Gen 2: Type 1)
   integer remote_credit1, local_free1;             // Gen 2: Type 2 (asynchronous data packets)
   logic [1:0] tx_cred_idx, rx_cred_idx, tx_cred_idx1, rx_cred_idx1;
@@ -1013,9 +1019,9 @@ module usb3_dev_pipe #(
       t_st = cyc;
       u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
       rx_act_t = cyc; last_tx_t = cyc; pend_t = cyc; traffic_t = cyc;
-      pend_go = 0; wake_init = 0;
+      pend_go = 0; wake_init = 0; nb_inflight = 0;
       if (!rec) begin
-        tx_seq = 0; rx_seq = 0; out_valid = 0; q_rd = 0; q_wr = 0; q_n = 0; local_free = 4; local_free1 = 4; ctl_stage = 0; in_inflight = 0; tx_pend = 0; need_tx = 0;
+        tx_seq = 0; rx_seq = 0; nb_inflight = 0; out_valid = 0; q_rd = 0; q_wr = 0; q_n = 0; local_free = 4; local_free1 = 4; ctl_stage = 0; in_inflight = 0; tx_pend = 0; need_tx = 0;
       end
       remote_credit = 0; remote_credit1 = 0; tx_cred_idx = 0; rx_cred_idx = 0; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_adv = 0; got_cred = 0; got_cred1 = 0;
       rx_bad = 0; hp_fail = 0; pm_state = 0; want_rec = 0;
@@ -1148,6 +1154,9 @@ module usb3_dev_pipe #(
               else begin need_tx = 1; out_resent = 1; end
             end
             pend_t = cyc;
+          end else if (nb_inflight > 0 && n == nb_ack[3:0]) begin
+            nb_ack = (nb_ack + 1) & smask;
+            nb_inflight = nb_inflight - 1;
           end else if (out_valid && n == out_seq) begin
             out_valid = 0;
           end else want_rec = 1;
@@ -1441,6 +1450,9 @@ module usb3_dev_pipe #(
     logic [3:0] sq;
     begin
       nxt = U_IDLE;
+      if (NOTIFY_BURST != 0 && !nb_started && configured && got_adv && q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && pm_state == 0 && cred_full(0)) begin
+        nb_started = 1; nb_left = NOTIFY_BURST;
+      end
       cl = pkt_cls(out_dw0, out_dw1);
       rcc = cl ? remote_credit1 : remote_credit;
       if (u_idx >= u_len) begin
@@ -1480,7 +1492,21 @@ module usb3_dev_pipe #(
           iso_make_dp(1);
         end else if (sp_erdy_due && sp_state == 1 && !tx_pend && !out_valid && got_adv && remote_credit > 0) begin
           stream_propose();
-        end else if (got_adv && !out_valid && tx_pend && (rcc > 0)) begin
+        end else if (nb_left > 0 && got_adv && !out_valid && !tx_pend && (remote_credit > 0 || fault == 6'd36)) begin
+          // NOTIFY_BURST: the next Device Notification header packet is sent without waiting for the acknowledgement of the previous one (fault 36: nor for a credit)
+          sq = tx_seq;
+          if (nb_inflight == 0) nb_ack = sq;
+          tx_seq = (sq + 4'd1) & smask[3:0];
+          nb_left = nb_left - 1; nb_inflight = nb_inflight + 1;
+          if (remote_credit > 0) remote_credit = remote_credit - 1;
+          out_dw0 = {dev_addr, 20'h0, 5'b00100};
+          out_dw1 = 32'h0; out_dw1[3:0] = 4'd6; out_dw1[7:4] = 4'd3;
+          out_dw2 = 32'h0;
+          build_hp(out_dw0, out_dw1, out_dw2, sq, 1'b0, 1'b0);
+          rep_len = 0; tx_abort = 0;
+          nxt = U_HP;
+          last_tx_t = cyc; dpp_follow = 0;
+        end else if (nb_inflight == 0 && got_adv && !out_valid && tx_pend && (rcc > 0)) begin
           sq = tx_seq;
           if (fault == 6'd3 && !fault3_done && configured && out_dw0[4:0] == 5'b01000) begin
             sq = (sq + 4'd1) & smask[3:0];
@@ -1529,6 +1555,7 @@ module usb3_dev_pipe #(
       sc_n = 0; sc_since = 0; sc_prev = -1; sc_win = 4'b0; scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0;
       end_scd_due = 0; lbpm_open = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; cap_g2 = (CAP2 != 0);
       pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0; hold_on = 0; neg_msgs = 0; rate_wait = 0;
+      plain_mode = 0; plain_tx = 0; neg_rxb = 0;
       ng = (fault == 6'd32) ? 1 : 0;   // fault 32: SCD2 (Polling.LFPSPlus) before any SCD of the partner was received
     end
   endtask
@@ -1642,6 +1669,7 @@ module usb3_dev_pipe #(
     integer iv;
     logic bv, known;
     begin
+      neg_rxb = neg_rxb + 1;
       if (ng == 0 || ng == 1) begin
         if (sc_prev >= 0) begin
           iv = start - sc_prev;
@@ -1681,9 +1709,21 @@ module usb3_dev_pipe #(
       case (ng)
         0: begin
           if ((scd1c + scd2c) > 0 && scd_tx_after_rx >= 2 && sg_cnt == 0 && sg_left == 0) begin
-            end_scd_due = 1; ng = 1;
+            end_scd_due = 1; ng = 1; plain_mode = 0;
+          end else if (plain_mode && (scd1c + scd2c) == 0 && (plain_tx >= 16 || lf_idle_len >= 30000) && sg_cnt == 0 && sg_left == 0 && neg_rxb >= 2) begin
+            // SuperSpeed partner: sixteen bursts with a non-varying tRepeat were sent (or the partner is in Polling.RxEQ already, 60 us without LFPS): Polling.RxEQ at Gen 1 (7.5.4.3.2)
+            n_fallbacks = n_fallbacks + 1;
+            skp_int = 354; smask = 7;
+            go_state(S_POLL_EQ);
+            tseq_n = 1;
+            o_txei = 0;
+            emit(U_TSEQ);
           end else begin
-            if (sg_cnt == 0 && sg_left == 0) push_scd(1'b0);
+            if (!plain_mode && (scd1c + scd2c) == 0 && scd_tx_units >= 4 && neg_rxb >= 2 && sg_cnt == 0 && sg_left == 0) begin plain_mode = 1; plain_tx = 0; end
+            if (sg_cnt == 0 && sg_left == 0) begin
+              if (plain_mode && (scd1c + scd2c) == 0) begin plain_tx = plain_tx + 1; sg_push(1'b1, 500, 0); sg_push(1'b0, 4500, 0); end
+              else begin plain_mode = 0; push_scd(1'b0); end
+            end
             sg_play();
           end
         end
@@ -1762,7 +1802,7 @@ module usb3_dev_pipe #(
     tx_linkfn = 0; tx_ts_bad = 0; tx_dpp_len = 0; tx_dpp_crc = 0; lcq_n = 0; ux_kind = 0; n_ts2 = 0;
     ev_hp = 0; ev_lc = 0; ev_dpp = 0; rx_dpp_end_ok = 0; ts_seen_any = 0; ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0;
     lf_ph = 0; lf_tx_n = 0; lf_rx_n = 0; lf_rx_len = 0; lf_sent_at_first = 0; lf_rx_prev = 0; tseq_n = 0; ux_exit_len = 0; ux_t = 0; lfps_now = 0;
-    tx_seq = 0; rx_seq = 0; out_seq = 0; out_valid = 0; out_has_dpp = 0; out_resent = 0; out_taken = 0; need_tx = 0; dpp_follow = 0; tx_pend = 0;
+    tx_seq = 0; rx_seq = 0; nb_inflight = 0; nb_left = 0; nb_ack = 0; nb_started = 0; plain_mode = 0; plain_tx = 0; neg_rxb = 0; n_fallbacks = 0; fault_poll_done = 0; out_seq = 0; out_valid = 0; out_has_dpp = 0; out_resent = 0; out_taken = 0; need_tx = 0; dpp_follow = 0; tx_pend = 0;
     remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;

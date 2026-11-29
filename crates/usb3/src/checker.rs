@@ -374,7 +374,8 @@ impl Checker {
                     self.end_burst(dir, t);
                 }
                 if let Some(t0) = self.silent_after {
-                    if t > t0 + self.k(50) && self.ux.is_some() {
+                    // Gen 2: 150 ns (the block padding of the last unit and the PHY pipeline at 10 GT/s add up to about 100 ns, defined here; Gen 1: 100 ns)
+                    if t > t0 + self.k(75) && self.ux.is_some() {
                         self.flag(Rule::UxSilence, t, format!("symbol on the {} line after LPMA, before any LFPS exit", ["downstream", "upstream"][dir]));
                         self.silent_after = None;
                     }
@@ -559,6 +560,11 @@ impl Checker {
     }
 
     /// Count a completed SCD unit and check that the first SCD2 follows an SCD received from the partner (U3-N3).
+    /// Whole SCD1 / SCD2 units seen so far in direction `dir` (0 host to device, 1 device to host).
+    pub fn scd_count(&self, dir: usize) -> u32 {
+        self.neg[dir].scd_units
+    }
+
     fn scd_units(&mut self, dir: usize, t_ps: u64) {
         let n = self.neg[dir].train.len();
         if n % 4 != 0 {

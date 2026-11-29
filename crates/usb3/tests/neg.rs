@@ -130,3 +130,50 @@ fn a_warm_reset_renegotiates_from_the_gen1_tick() {
     assert!(l.host.cfg.gen2 && l.dev.cfg.gen2, "negotiated Gen 2 again");
     assert_eq!((l.host.stats.warm_resets, l.dev.stats.warm_resets), (1, 1));
 }
+
+/// The checker that infers the rate follows a Warm Reset back to Gen 1 (the ports negotiate again from the Gen 1 tick) and adopts Gen 2 again from the new negotiation.
+#[test]
+fn the_checker_follows_a_warm_reset_back_to_gen1_and_renegotiates() {
+    let mut t = ssp(true);
+    t.warm_detect = 50_000;
+    t.t_reset = 200_000;
+    let mut alt = *t.alt.take().unwrap();
+    alt.warm_detect = 50_000 * TICK_PS / G2_TICK_PS;
+    alt.t_reset = 200_000 * TICK_PS / G2_TICK_PS;
+    t.alt = Some(Box::new(alt));
+    let mk = |mut c: CheckCfg, tick: u64| {
+        let w = 200_000 * TICK_PS / tick;
+        c.tseq_sets = 40;
+        c.warm_class = w / 12;
+        c.treset = (w * 8 / 10, w * 12 / 10);
+        c.treset_delay = (w / 10, w / 2);
+        c
+    };
+    let mut c = Checker::new(CheckCfg::auto(mk(CheckCfg::default(), TICK_PS), mk(CheckCfg::gen2(), G2_TICK_PS)));
+    let mut l = Link::new(t.clone(), t);
+    to_u0(&mut l);
+    assert!(l.host.cfg.gen2);
+    l.host.warm_reset();
+    // the Warm Reset LFPS ends and both ports are back in Rx.Detect at the Gen 1 tick
+    assert!(l.run_until(4_000_000, |l| !l.host.cfg.gen2 && !l.dev.cfg.gen2 && l.host.st == L::RxDetectQuiet && l.dev.st == L::RxDetectQuiet), "host {:?} dev {:?}", l.host.st, l.dev.st);
+    let split = l.t;
+    let part = |tap: &usb3::sim::Tap, from: u64, to: u64| {
+        let mut o = usb3::sim::Tap::default();
+        for (i, &(t, it)) in tap.items.iter().enumerate() {
+            if t >= from && t < to {
+                o.push(t, it, tap.periods[i]);
+            }
+        }
+        o
+    };
+    c.feed_taps(&part(&l.down, 0, split), &part(&l.up, 0, split), split);
+    report(&c);
+    assert!(c.v.is_empty(), "{:?}", c.rule_set());
+    assert!(!c.is_gen2(), "after the Warm Reset the checker believes Gen 1 again");
+    assert!(l.run_until(4_000_000, |l| l.host.in_u0() && l.dev.in_u0() && l.host.quiescent() && l.dev.quiescent()));
+    let end = l.t;
+    c.feed_taps(&part(&l.down, split, end + 1), &part(&l.up, split, end + 1), end);
+    report(&c);
+    assert!(c.v.is_empty(), "{:?}", c.rule_set());
+    assert!(c.is_gen2(), "the second negotiation adopts Gen 2 again");
+}

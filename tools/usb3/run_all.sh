@@ -25,10 +25,16 @@ CONFIGS=(
   "rstu|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=3 -G ECHO_DELAY=40000 -G WARM=400000 -G WARM_DET=150000"
   "iso|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1"
   "dpm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=1 -G DEV_PM_IDLE=20000 -G ECHO_DELAY=40000 -G DEV_WAKE=1 -G U3_WAKE=30000"
+  "g2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1"
+  "g1f|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G CAP2=0"
+  "g2rst|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=3 -G ECHO_DELAY=40000 -G WARM=400000 -G WARM_DET=250000 -G NEG=1"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
 NEED="controls,bulk_out,bulk_in,u1_entries,u2_entries,ux_exits,itps,hp_tx,hp_rx"
+# Gen 2x1 negotiated (neg = the host ran SCD / LBPM, gen2 = the PHY went to 10 GT/s), Gen 1 fallback (RTL capable of Gen 1 only: gen1 = negotiated and never left 5 GT/s)
+NEED2="$NEED,neg,gen2"
+NEED1="$NEED,neg,gen1"
 RUNS=(
   "quick|PASS||$NEED"
   "quick|PASS|+USB3_SEED=7 +USB3_SIZES=3,64,65,128,129,500,2048|$NEED"
@@ -62,6 +68,29 @@ RUNS=(
   "rstu|PASS|+USB3_WARMUX=3 +USB3_SIZES=64|controls,bulk_out,bulk_in,hot_resets,warm_resets,u3_entries"
   "rstu|FAIL:U3-P11|+USB3_WARMUX=3 +FAULT=13 +USB3_SIZES=64"
   "rstu|FAIL:U3-P10|+USB3_WARMUX=3 +USB3_WARMSHORT +USB3_SIZES=64"
+  "g2|PASS|+USB3_SIZES=64,300|$NEED2"
+  "g2|FAIL:U3-K1|+FAULT=1 +USB3_SIZES=64"
+  "g2|FAIL:U3-L5|+FAULT=2 +USB3_SIZES=64"
+  "g2|FAIL:U3-L1|+FAULT=3 +USB3_SIZES=64"
+  "g2|FAIL:U3-P4|+FAULT=4 +USB3_SIZES=64"
+  "g2|FAIL:U3-T1|+FAULT=5 +USB3_SIZES=64"
+  "g2|FAIL:U3-L3|+FAULT=20 +USB3_SIZES=64"
+  "g2|FAIL:U3-X1|+FAULT=22 +USB3_SIZES=64"
+  "g2|FAIL:U3-G6|+FAULT=23 +USB3_SIZES=64"
+  "g2|FAIL:U3-G7|+FAULT=24 +USB3_SIZES=64"
+  "g2|FAIL:U3-G9|+FAULT=26 +USB3_SIZES=64"
+  "g2|FAIL:U3-PIPE-9|+FAULT=27 +USB3_SIZES=64"
+  "g2|FAIL:U3-PIPE-10|+FAULT=28 +USB3_SIZES=64"
+  "g2|FAIL:U3-PIPE-11|+USB3_PHYFAULT=1 +USB3_SIZES=64"
+  "g2|FAIL:U3-N1|+FAULT=30 +USB3_SIZES=64"
+  "g2|FAIL:U3-N2|+FAULT=31 +USB3_SIZES=64"
+  "g2|FAIL:U3-N3|+FAULT=32 +USB3_HOSTDELAY=60000 +USB3_SIZES=64"
+  "g2|FAIL:U3-N4|+FAULT=33 +USB3_SIZES=64"
+  "g2|FAIL:U3-N5|+FAULT=34 +USB3_SIZES=64"
+  "g2|FAIL:U3-N6|+FAULT=35 +USB3_SIZES=64"
+  "g2|FAIL:U3-N7|+PCLK_FIXED +USB3_SIZES=64"
+  "g1f|PASS|+USB3_SIZES=64,300|$NEED1"
+  "g2rst|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,neg,gen2,hot_resets,warm_resets"
 )
 
 want=("$@")

@@ -28,11 +28,11 @@ impl Bench {
         let t = self.next[0].min(self.next[1]);
         self.t = t;
         let (dterm, hterm) = (self.dev.mac.term_on, self.host.mac.term_on);
-        let (hp, dp) = (self.host.mac.cfg.tick_ps, self.dev.mac.cfg.tick_ps);
         let hin = if self.next[0] == t { Some(self.d2h.sample(t)) } else { None };
         let din = if self.next[1] == t { Some(self.h2d.sample(t)) } else { None };
         if let Some(rx) = hin {
             let to_dev = self.host.tick(rx, dterm);
+            let hp = self.host.mac.cfg.tick_ps;
             self.h2d.put(to_dev, t, hp);
             self.next[0] = t + self.host.mac.cfg.tick_ps;
             if to_dev != Item::Idle {
@@ -41,6 +41,7 @@ impl Bench {
         }
         if let Some(rx) = din {
             let to_host = self.dev.tick(rx, hterm);
+            let dp = self.dev.mac.cfg.tick_ps;
             self.d2h.put(to_host, t, dp);
             self.next[1] = t + self.dev.mac.cfg.tick_ps;
             if to_host != Item::Idle {

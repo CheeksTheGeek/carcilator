@@ -333,7 +333,7 @@ impl Foreign for ChiSnF {
     fn eval(&mut self, io: &mut Io<'_>) {
         let rn = reset_n(io, self.aresetn);
         let inp = self.end.read(io);
-        self.n.clock(&lock(&self.w), rn, &inp);
+        self.n.clock(&mut lock(&self.w), rn, &inp);
         let out = if rn { self.n.out.clone() } else { LinkOut::default() };
         self.end.drive(io, &out);
     }

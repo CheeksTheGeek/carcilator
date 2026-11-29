@@ -61,6 +61,8 @@ pub enum Rule {
     FwdSnoopFields,
     FwdDataIds,
     FwdRespRow,
+    DwtResponses,
+    WriteDataTarget,
 }
 
 /// (rule, catalogue ID, citation)
@@ -111,6 +113,8 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::CompAckTarget, "DMT-3", "E.b 2.6.1, Table 3-1"),
     (Rule::FwdSnoopFields, "DCT-1", "E.b 2.6.1 Figure 2-25, 4.3, 4.8.3 (SnpUniqueFwd), Table 4-24"),
     (Rule::FwdDataIds, "DCT-2", "E.b 2.6.1 Figure 2-25, Table 3-1"),
+    (Rule::DwtResponses, "DWT-1", "E.b 2.3.2 (Immediate Write, DWT), 13.10.24 Table 13-21, Table 3-1"),
+    (Rule::WriteDataTarget, "DWT-2", "E.b Table 3-1 (WriteData), 2.6.2"),
     (Rule::FwdRespRow, "DCT-3", "E.b 4.5.3 Tables 4-29, 4-31, 4.8.3 Tables 4-53, 4-54, 13.10.45"),
 ];
 
@@ -659,6 +663,10 @@ struct Tx {
     acked: bool,
     /// `HomeNID` of the data the transaction received (the target of its `CompAck`).
     home: Option<u16>,
+    /// `SrcID` of the `DBIDResp` / `CompDBIDResp`: the target of the write data.
+    dbid_src: Option<u16>,
+    /// The key the `DBID` of a write response was registered under (the Requester is its target, which is not the SrcID of a request the Home sent for it).
+    dbid_key: Option<TKey>,
 }
 
 #[derive(Clone, Debug)]
@@ -929,10 +937,11 @@ impl Checker {
         if n >= 1024 {
             self.viol(Rule::MaxOutstanding, Some(link), format!("{} outstanding transactions", n + 1));
         }
-        if self.cfg.links[link].sn_link && f.ret_nid != f.src && matches!(f.opcode, op::READ_NO_SNP) {
+        let dwt = f.snp_attr && matches!(f.opcode, op::WRITE_NO_SNP_PTL | op::WRITE_NO_SNP_FULL);
+        if self.cfg.links[link].sn_link && f.ret_nid != f.src && (matches!(f.opcode, op::READ_NO_SNP) || dwt) {
             self.ret_index.insert((link, f.ret_nid, f.ret_txn), key);
         }
-        self.active.insert(key, Tx { flit: f, class, comp: false, dbid: None, dbid_resp: false, data_mask: 0, data_resp: None, wdata_mask: 0, wdata_done: false, acked: false, home: None });
+        self.active.insert(key, Tx { flit: f, class, comp: false, dbid: None, dbid_resp: false, data_mask: 0, data_resp: None, wdata_mask: 0, wdata_done: false, acked: false, home: None, dbid_src: None, dbid_key: None });
     }
 
     /// DMT-1: `ReturnNID` / `ReturnTxnID` are zero except in the Home to Subordinate requests that use them, where they name the Home
@@ -941,7 +950,7 @@ impl Checker {
         use op::*;
         let o = f.opcode;
         let sn = self.cfg.links[link].sn_link;
-        let applicable = sn && matches!(o, READ_NO_SNP | 0x11);
+        let applicable = sn && (matches!(o, READ_NO_SNP | 0x11) || (matches!(o, WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL) && f.snp_attr));
         if !applicable {
             if f.ret_nid != 0 || f.ret_txn != 0 {
                 self.viol(Rule::RetFields, Some(link), format!("{} with ReturnNID {} / ReturnTxnID {:#x}: inapplicable, must be zero", req_name(o), f.ret_nid, f.ret_txn));
@@ -949,7 +958,7 @@ impl Checker {
             return;
         }
         let home = f.ret_nid == f.src && f.ret_txn == f.txn;
-        let requester = self.active.iter().any(|(k, t)| k.0 != link && k.1 == f.ret_nid && k.2 == f.ret_txn && t.class == RClass::Read);
+        let requester = self.active.iter().any(|(k, t)| k.0 != link && k.1 == f.ret_nid && k.2 == f.ret_txn && matches!(t.class, RClass::Read | RClass::WriteNcb));
         if !home && !requester {
             self.viol(Rule::RetFields, Some(link), format!("{}: ReturnNID {} / ReturnTxnID {:#x} name neither the Home nor an outstanding Requester", req_name(o), f.ret_nid, f.ret_txn));
         }
@@ -964,7 +973,9 @@ impl Checker {
         }
         let snoopable = !matches!(o, READ_NO_SNP | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL | CLEAN_SHARED | CLEAN_INVALID | MAKE_INVALID | 0x11 | 0x13 | 0x27);
         let mut bad = Vec::new();
-        if matches!(o, READ_NO_SNP | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL) && f.snp_attr {
+        // the SnpAttr bit of a write from Home to Subordinate is DoDWT (E.b 13.10.24)
+        let dodwt = self.cfg.links[link].sn_link && matches!(o, WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL);
+        if matches!(o, READ_NO_SNP | WRITE_NO_SNP_PTL | WRITE_NO_SNP_FULL) && f.snp_attr && !dodwt {
             bad.push("SnpAttr=1 on a non-snoopable request");
         }
         if snoopable && !f.snp_attr {
@@ -1076,6 +1087,10 @@ impl Checker {
         if !bad.is_empty() {
             self.viol(Rule::DirectIds, Some(link), format!("{}: {}", req_name(tx.flit.opcode), bad.join("; ")));
         }
+        // DWT-1: DoDWT = 1 is answered with a DBIDResp to ReturnNID and a separate Comp to the Home, never with a CompDBIDResp
+        if f.ch == Ch::Rsp && f.opcode == COMP_DBID_RESP {
+            self.viol(Rule::DwtResponses, Some(link), format!("{} with DoDWT = 1 answered by CompDBIDResp to the ReturnNID", req_name(tx.flit.opcode)));
+        }
     }
 
     fn on_write_completion(&mut self, link: usize, tx: &mut Tx, f: &Flit, name: &str) {
@@ -1118,6 +1133,11 @@ impl Checker {
                     self.viol(Rule::CompDbidSame, Some(link), format!("DBID {} differs from the other response's DBID {prev}", f.dbid));
                 }
         if has_dbid {
+            if f.opcode == COMP_DBID_RESP && tx.flit.snp_attr && self.cfg.links[link].sn_link && class == RClass::WriteNcb {
+                self.viol(Rule::DwtResponses, Some(link), format!("{name} with DoDWT = 1 answered by CompDBIDResp"));
+            }
+            tx.dbid_src = Some(f.src);
+            tx.dbid_key = Some((link, f.tgt, f.dbid));
             tx.dbid_resp = true;
             tx.dbid = Some(f.dbid);
             if self.dbids.get(&key).is_some_and(|o| *o != me) {
@@ -1252,6 +1272,10 @@ impl Checker {
         }
         if !tx.dbid_resp {
             self.viol(Rule::WriteDataId, Some(link), format!("write data of {name} before DBIDResp"));
+        } else if let Some(s) = tx.dbid_src
+            && f.tgt != s
+        {
+            self.viol(Rule::WriteDataTarget, Some(link), format!("write data of {name} sent to node {} but the DBIDResp came from node {s}", f.tgt));
         }
         if f.opcode == NCB_WR_DATA_COMP_ACK {
             if !tx.flit.exp_ack {
@@ -1312,7 +1336,9 @@ impl Checker {
         if done {
             self.ret_index.retain(|_, v| *v != key);
             self.fwd_seen.remove(&key);
-            if let Some(d) = tx.dbid {
+            if let Some(k) = tx.dbid_key {
+                self.dbids.remove(&k);
+            } else if let Some(d) = tx.dbid {
                 self.dbids.remove(&(key.0, tx.flit.src, d));
             }
         } else {

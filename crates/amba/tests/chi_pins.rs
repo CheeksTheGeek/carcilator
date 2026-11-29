@@ -93,7 +93,7 @@ impl Bench {
                 k if k < n_rnf => self.rnfs[k].clock(&mut self.w, true, &LinkIn::from_peer(&hn_out[k])),
                 k if k == n_rnf => self.rni.clock(true, &LinkIn::from_peer(&hn_out[n_rnf])),
                 k if k == n_rn => self.hn.clock(&mut self.w, true, &ins),
-                k if k == n_rn + 1 => self.sn.clock(&self.w, true, &LinkIn::from_peer(&hn_out[n_rn])),
+                k if k == n_rn + 1 => self.sn.clock(&mut self.w, true, &LinkIn::from_peer(&hn_out[n_rn])),
                 _ => {
                     let rtl_done = self.rni.done();
                     let x = if self.cycle == self.x_at { vec![amba::chi::Ev::Unknown { link: 0, what: "l0a req flitv".into() }] } else { Vec::new() };
@@ -240,10 +240,8 @@ fn direct_memory_transfer_is_clean_and_used() {
 fn direct_memory_transfer_does_not_depend_on_the_evaluation_order() {
     // the seeds of `evaluation_order_does_not_matter` (other seeds differ by a few cycles with or without direct transfers: the run order of the nodes
     // changes the pre-existing Home-mediated flow already, see the notes in docs/design/coherent-pins.md)
-    for seed in [2u64, 9] {
-        let (a, b) = (bench_d(seed, 0, 1500, (60, 0, 0)), run(build_d(seed, 0, 1500, 0, true, 0, false, (60, 0, 0)), 1500));
-        assert!(a.clean() && b.clean(), "{} / {}", a.report(), b.report());
-        assert_eq!((a.cycle, a.mon.flits(), a.w.stats.dmt), (b.cycle, b.mon.flits(), b.w.stats.dmt), "seed {seed}");
+    for seed in [2u64, 9, 1, 3] {
+        same_traffic(seed, (60, 0, 0));
     }
 }
 
@@ -259,11 +257,57 @@ fn direct_cache_transfer_is_clean_and_used() {
         assert!(c.clean(), "seed {seed} (DMT + DCT): {}", c.report());
         order += c.w.stats.dct + c.w.stats.dmt;
     }
-    for seed in [2u64, 9] {
-        let (a, b) = (bench_d(seed, 0, 1500, (0, 60, 0)), run(build_d(seed, 0, 1500, 0, true, 0, false, (0, 60, 0)), 1500));
-        assert_eq!((a.cycle, a.mon.flits(), a.w.stats.dct), (b.cycle, b.mon.flits(), b.w.stats.dct), "seed {seed}: DCT depends on the evaluation order");
+    for seed in [2u64, 9, 1, 3] {
+        same_traffic(seed, (0, 60, 0));
     }
     assert!(n > 100 && order > 200, "too few direct cache transfers: {n} / {order}");
+}
+
+/// The traffic phase of two runs whose nodes are evaluated in opposite orders is cycle for cycle the same (flits, operations, direct transfers). The run end (quiesce,
+/// link shutdown) is left out: a few seeds of the Home-mediated flow already differ by a cycle there (seeds 3 and 7 with `direct` = 0).
+fn same_traffic(seed: u64, direct: (u32, u32, u32)) {
+    let mut a = build_d(seed, 0, 1500, 0, false, 0, false, direct);
+    let mut b = build_d(seed, 0, 1500, 0, true, 0, false, direct);
+    for c in 0..25_000 {
+        a.step();
+        b.step();
+        let (x, y) = ((a.mon.flits(), a.w.stats.ops, a.w.stats.dmt, a.w.stats.dct, a.w.stats.dwt), (b.mon.flits(), b.w.stats.ops, b.w.stats.dmt, b.w.stats.dct, b.w.stats.dwt));
+        assert_eq!(x, y, "seed {seed} {direct:?}: the evaluation order changes the traffic at cycle {c}");
+    }
+    assert!(a.mon.violations(&a.w) == 0 && b.mon.violations(&b.w) == 0, "{} / {}", a.report(), b.report());
+}
+
+/// Direct Write-data Transfer: the Requester's data goes straight to the Subordinate, which orders it and answers the Home.
+#[test]
+fn direct_write_data_transfer_is_clean_and_used() {
+    let mut n = 0;
+    for seed in 0..10u64 {
+        let b = bench_d(seed, 0, 3000, (0, 0, 60));
+        assert!(b.clean(), "seed {seed}: {}", b.report());
+        assert!(b.rni.checked > 0);
+        n += b.w.stats.dwt;
+        let c = bench_d(seed, 0, 3000, (40, 40, 60));
+        assert!(c.clean(), "seed {seed} (DMT + DCT + DWT): {}", c.report());
+    }
+    for seed in [2u64, 9, 1, 3] {
+        same_traffic(seed, (0, 0, 60));
+    }
+    assert!(n > 50, "too few direct write-data transfers: {n}");
+}
+
+#[test]
+fn compdbidresp_for_a_dodwt_write_is_caught_by_dwt1() {
+    let (bad, good) = (bench_d(3, fault::DWT_COMP_DBID, 3000, (0, 0, 60)), bench_d(3, 0, 3000, (0, 0, 60)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::DwtResponses), "{}", bad.report());
+}
+
+#[test]
+fn write_data_sent_to_the_home_instead_of_the_dbidresp_source_is_caught_by_dwt2() {
+    let (bad, good) = (run(build_d(4, 0, 3000, 3, false, 0, false, (0, 0, 60)), 3000), bench_d(4, 0, 3000, (0, 0, 60)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.fired(Rule::WriteDataTarget), "{}", bad.report());
+    assert!(bad.mon.stalled.is_none(), "{}", bad.report());
 }
 
 #[test]

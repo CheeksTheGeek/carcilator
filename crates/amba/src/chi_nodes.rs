@@ -57,6 +57,8 @@ pub mod fault {
     pub const DCT_RESP_STATE: u32 = 11;
     /// RN-F 0: the forwarded `CompData` carries a wrong `HomeNID` (rule DCT-2).
     pub const DCT_DATA_IDS: u32 = 12;
+    /// SN-F: a DoDWT write is answered with CompDBIDResp to the ReturnNID instead of DBIDResp (rule DWT-1).
+    pub const DWT_COMP_DBID: u32 = 13;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -880,6 +882,9 @@ struct HTx {
     ack_id: Option<u16>,
     /// The snooped RN-F forwarded the data (DCT): the `FwdState` of its response.
     fwded: Option<u8>,
+    /// Direct Write-data Transfer: the `DBID` the Subordinate handed the Requester (its write data is routed by it).
+    dwt: bool,
+    dwt_dbid: Option<u16>,
     /// The `CompAck` came before the snoop response (they use different channels).
     acked: bool,
 }
@@ -1109,6 +1114,8 @@ impl HnF {
             snp_x: [0; WORDS],
             ack_id: None,
             fwded: None,
+            dwt: false,
+            dwt_dbid: None,
             acked: false,
         };
         self.htx[id] = Some(t);
@@ -1340,6 +1347,23 @@ impl HnF {
         w.stats.dmt += 1;
     }
 
+    /// Direct Write-data Transfer: `WriteNoSnpFull` with `DoDWT` = 1 and the Requester's NodeID / TxnID as `ReturnNID` / `ReturnTxnID`: the Subordinate hands
+    /// the Requester a `DBIDResp`, the Requester sends the data to the Subordinate, which orders it and answers the Home with `Comp` (E.b 2.3.2).
+    fn hn_dwt_write(&mut self, w: &mut CWorld, id: usize) {
+        let (line, link, txn) = {
+            let t = self.htx[id].as_ref().unwrap();
+            (t.line, t.link, t.txn)
+        };
+        let s = self.sn_txn(id);
+        let rid = self.rid(link);
+        let t = self.htx[id].as_mut().unwrap();
+        t.sent_dbid = true;
+        t.dwt = true;
+        t.phase = Ph::SnWr;
+        self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn: s, opcode: WRITE_NO_SNP_FULL, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ret_nid: rid, ret_txn: txn, ..Default::default() });
+        w.stats.dwt += 1;
+    }
+
     fn sn_write(&mut self, id: usize, line: usize, data: Line, x: Line) {
         let txn = self.sn_txn(id);
         self.send_sn(Flit { ch: Ch::Req, src: HN, tgt: SN, txn, opcode: WRITE_NO_SNP_FULL, addr: addr_of(line), size: 6, allow_retry: true, mem_attr: 0b0101, ..Default::default() });
@@ -1386,6 +1410,11 @@ impl HnF {
             }
             MAKE_UNIQUE | MAKE_INVALID => self.hn_reply(w, id, false),
             WRITE_UNIQUE_FULL | WRITE_UNIQUE_PTL | WRITE_NO_SNP_FULL | WRITE_NO_SNP_PTL => {
+                let t = self.htx[id].as_ref().unwrap();
+                let dwt = matches!(op, WRITE_UNIQUE_FULL | WRITE_NO_SNP_FULL) && !t.exp_ack && !t.sent_dbid && self.cfg.dwt_pct > 0 && self.rng.pct(self.cfg.dwt_pct);
+                if dwt {
+                    return self.hn_dwt_write(w, id);
+                }
                 let comb = self.rng.pct(50);
                 let t = self.htx[id].as_mut().unwrap();
                 if !t.sent_dbid {
@@ -1506,6 +1535,11 @@ impl HnF {
     }
 
     fn hn_dat(&mut self, w: &mut CWorld, l: usize, f: Flit) {
+        // Direct Write-data Transfer: the Requester's data for the Subordinate (TgtID = the DBIDResp's SrcID) is only routed by the Home
+        if f.opcode == NON_COPY_BACK_WR_DATA && (f.tgt == SN || self.htx.iter().flatten().any(|t| t.dwt && t.link == l && t.dwt_dbid == Some(f.txn))) {
+            self.send_sn(f);
+            return;
+        }
         // Direct Cache Transfer: the snooped RN-F's CompData for the Requester is routed to the Request Node it names (the scoreboard snapshot was taken by the snoopee)
         if f.opcode == COMP_DATA {
             let to = usize::from(f.tgt).wrapping_sub(1);
@@ -1634,6 +1668,29 @@ impl HnF {
     // ----- responses from the SN ---------------------------------------------------------------------------------------------------
 
     fn hn_sn_rsp(&mut self, w: &mut CWorld, f: Flit) {
+        // Direct Write-data Transfer: the Subordinate's DBIDResp for the Requester is routed (the Home notes the DBID its data will carry); its Comp ends the write
+        if f.tgt != HN && matches!(f.opcode, DBID_RESP | COMP_DBID_RESP) {
+            let l = usize::from(f.tgt).wrapping_sub(1);
+            if l < self.cfg.n_rn {
+                if let Some(t) = self.htx.iter_mut().flatten().find(|t| t.dwt && t.link == l && t.txn == f.txn) {
+                    t.dwt_dbid = Some(f.dbid);
+                }
+                self.send_rn(l, f);
+            }
+            return;
+        }
+        if f.opcode == COMP {
+            if let Some(id) = self.sn_map.remove(&f.txn).filter(|id| *id != usize::MAX) {
+                let (link, txn, dbid) = {
+                    let t = self.htx[id].as_ref().unwrap();
+                    (t.link, t.txn, t.dwt_dbid.unwrap_or(id as u16))
+                };
+                let rid = self.rid(link);
+                self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn, opcode: COMP, dbid, ..Default::default() });
+                self.hn_done(id);
+            }
+            return;
+        }
         if f.opcode != COMP_DBID_RESP {
             return;
         }
@@ -1718,6 +1775,8 @@ struct SnTx {
     from: u16,
     ret_nid: u16,
     ret_txn: u16,
+    /// DoDWT: the write data comes straight from the Requester and the Subordinate orders it (golden line) and answers the Home with `Comp`.
+    dwt: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1761,7 +1820,7 @@ impl SnF {
         self.tx.iter().all(Option::is_none) && self.ep.quiet()
     }
 
-    pub fn clock(&mut self, w: &CWorld, reset_n: bool, inp: &LinkIn) {
+    pub fn clock(&mut self, w: &mut CWorld, reset_n: bool, inp: &LinkIn) {
         if !reset_n {
             *self = SnF::new(self.cfg.clone());
             return;
@@ -1776,12 +1835,22 @@ impl SnF {
             let line = line_of(f.addr);
             let slot = self.tx.iter().position(Option::is_none).expect("SN tracker");
             let kind = f.opcode;
+            let dwt = kind == WRITE_NO_SNP_FULL && f.snp_attr;
             if kind == WRITE_NO_SNP_FULL {
                 self.pending_w[line] += 1;
-                self.ep.send(Flit { ch: Ch::Rsp, src: SN, tgt: HN, txn: f.txn, opcode: COMP_DBID_RESP, dbid: slot as u16, ..Default::default() });
+                if dwt {
+                    // DoDWT = 1: the DBIDResp goes to the Requester (ReturnNID / ReturnTxnID); the Comp follows the data (E.b 13.10.24)
+                    let opcode = if self.cfg.fault == fault::DWT_COMP_DBID && self.armed { COMP_DBID_RESP } else { DBID_RESP };
+                    if opcode == COMP_DBID_RESP {
+                        self.armed = false;
+                    }
+                    self.ep.send(Flit { ch: Ch::Rsp, src: SN, tgt: f.ret_nid, txn: f.ret_txn, opcode, dbid: slot as u16, ..Flit::default() });
+                } else {
+                    self.ep.send(Flit { ch: Ch::Rsp, src: SN, tgt: HN, txn: f.txn, opcode: COMP_DBID_RESP, dbid: slot as u16, ..Flit::default() });
+                }
             }
             let delay = self.cyc + 1 + self.rng.below(4);
-            self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORDS], x: [0; WORDS], delay, from: f.src, ret_nid: f.ret_nid, ret_txn: f.ret_txn });
+            self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORDS], x: [0; WORDS], delay, from: f.src, ret_nid: f.ret_nid, ret_txn: f.ret_txn, dwt });
         }
         if let Some(f) = self.ep.pop(Ch::Dat) {
             let slot = usize::from(f.txn);
@@ -1791,11 +1860,16 @@ impl SnF {
                 t.x[h..h + 4].copy_from_slice(&f.xd);
                 t.beats |= 1 << (f.data_id >> 1);
                 if t.beats == 0b11 {
-                    let (line, data, x) = (t.line, t.data, t.x);
+                    let (line, data, x, dwt, from, src_txn) = (t.line, t.data, t.x, t.dwt, t.from, t.src_txn);
                     self.mem[line] = data;
                     self.mem_x[line] = x;
                     self.pending_w[line] -= 1;
                     self.tx[slot] = None;
+                    if dwt {
+                        // the write is ordered here: the scoreboard sees it now, the Home is told with Comp
+                        w.golden[line] = data;
+                        self.ep.send(Flit { ch: Ch::Rsp, src: SN, tgt: from, txn: src_txn, opcode: COMP, dbid: slot as u16, ..Flit::default() });
+                    }
                 }
             }
         }

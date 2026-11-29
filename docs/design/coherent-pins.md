@@ -65,6 +65,14 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
   channel is idle for the cycle. Unknown data bits travel with the flit (`Flit::xd`) through Home and memory (`chi_xdata` run: the RTL RN-I reads its X words
   back with `!==`). ACE: control X is reported by the monitor (`+DMA_FAULT=1`); unknown ACE data bits are carried like CHI's (`chi_xdata`, `ace_xdata` runs).
 
+### Direct Write-data Transfer (`+CHI_DWT=n`)
+
+* A full-line `WriteUniqueFull` / `WriteNoSnpFull` without `ExpCompAck` (the RN-I) is passed to the SN-F as `WriteNoSnpFull` with `DoDWT` = 1 (the `SnpAttr` bit) and
+  `ReturnNID` / `ReturnTxnID` of the Requester once the Home's snoops are done. The SN-F sends a `DBIDResp` (E.b Table 13-21) to the Requester, which sends
+  `NonCopyBackWrData` to the node that sent it (TgtID = the SN-F; the Home only routes the flit, by TgtID or by the DBID it saw pass); the SN-F writes memory, updates the golden
+  line at that point (ordering point) and sends `Comp` (same DBID) to the Home, which sends `Comp` to the Requester and releases the line. Rules DWT-1, DWT-2; faults 13 (SN-F:
+  `CompDBIDResp` instead of `DBIDResp`), `+RNI_FAULT=3` (the RTL RN-I sends the data to the Home).
+
 ### Direct Cache Transfer (`+CHI_DCT=n`)
 
 * A ReadShared / ReadUnique with exactly one other holder (a Rust RN-F: `FWD_MASK`; the RTL RN-F does not understand forwarding snoops) is snooped with `SnpSharedFwd` /
@@ -83,12 +91,12 @@ ChiMonitorF on every link: checker + data scoreboard on CompData at the pins + s
   `DBID` = the Home's TxnID, E.b 2.6.1); the Home (the interconnect: the nodes are a star) routes the flit by `TgtID` and waits for the `CompAck`, whose `TxnID` is that
   `DBID` (the Home's TxnIDs towards the SN-F start above the tracker indexes, so a DBID names one thing). Rules DMT-1 (return fields), DMT-2 (the direct response), DMT-3
   (`CompAck` to the data's `HomeNID`); faults 7, 8, 9 (RN-F 0 / SN-F). Counts on the CLEAN line: `dmt= dct= dwt=` (`run_coh.sh` requires dmt > 0 for the DMT rows).
-* Known: the node evaluation order changes a few cycles of a run for some seeds (3 and 7 of `chi_pins.rs`) with or without direct transfers (`evaluation_order_does_not_matter`
-  checks seeds 2 and 9 only); not caused by this work, not investigated.
+* Known: the node evaluation order changes the last cycles of a run (quiesce and link shutdown) for some seeds (3 and 7 of `chi_pins.rs` without direct transfers, seed 2 with DWT);
+  the traffic phase is the same cycle for cycle (`same_traffic` in `chi_pins.rs`; the older `evaluation_order_does_not_matter` checks seeds 2 and 9 only). Not caused by this work, not investigated.
 
 ## Gaps (honest list)
 
-* DWT, atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins (DMT and DCT are, see below).
+* Atomics, stash, exclusives, DVM, ACE5 / barriers are not modelled at the pins (DMT, DCT and DWT are, see below).
 * The RTL RN-F reports its cache events on a side port (the pin monitor cannot see a cache); the checker's state rules check those reports against the pins.
 * Regression (`CPUS=2-3`, `JOBS=1`, own target dirs): `tools/amba/test.sh` green (17 test binaries, clippy `-D warnings` for `amba` and `amba-carc`); `tools/amba/run_coh.sh` 25 of 25 (all
   configurations, built and run in several invocations); `run_all.sh` and `run_apb_ahb.sh` were re-run only for a sample (`bram64`, `bug_strobe`, `apb4_regs`: those paths are untouched).

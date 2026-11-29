@@ -18,9 +18,10 @@ Faults, chosen at run time (one binary, a fault run is the clean run plus a flag
                        5 missing CompAck (RN-F 0, after the run), 6 FLITV without FLITPEND (Home, RN-F 0 link),
                        7 ReturnNID on a request (RN-F 0, DMT-1), 8 wrong SrcID on direct data (SN-F, DMT-2),
                        9 CompAck to the data's SrcID (RN-F 0, DMT-3), 10 wrong FwdTxnID in a forwarding snoop (Home, DCT-1),
-                       11 FwdState that disagrees with the forwarded data (RN-F 0, DCT-3), 12 wrong HomeNID in forwarded data (RN-F 0, DCT-2)
+                       11 FwdState that disagrees with the forwarded data (RN-F 0, DCT-3), 12 wrong HomeNID in forwarded data (RN-F 0, DCT-2),
+                       13 CompDBIDResp for a DoDWT write (SN-F, DWT-1)
         +CHI_DMT=n / +CHI_DCT=n / +CHI_DWT=n   percent of the eligible reads / writes the Home completes with Direct Memory / Cache / Write-data Transfer (default 0)
-        +RNI_FAULT=n   1 the RTL RN-I sends a request flit without an L-credit (LNK-1), 2 it drives X on FLITV (X-1)
+        +RNI_FAULT=n   1 the RTL RN-I sends a request flit without an L-credit (LNK-1), 2 it drives X on FLITV (X-1), 3 it sends the data of a direct write to the Home (DWT-2)
         +RNF_FAULT=n   faults of the RTL RN-F (see chi_rnf.sv)
 Options: --n-cached = RN-F models, --n-rtl-rnf = RTL RN-Fs, --n-lines, --store-lines (the RN-Fs store only below it; the RN-I owns the lines above and the
         two non-snoopable lines), --n-ops, --issue-pct, --xdata (the RN-I writes data words with unknown bits: they must come back unchanged),

@@ -180,6 +180,28 @@ fn dct_flow(bad: u8, data_first: bool) -> Checker {
     t.done()
 }
 
+/// An RN-I WriteUniqueFull completed by Direct Write-data Transfer (DoDWT = 1): the Subordinate hands the Requester a DBIDResp, the Requester's data goes to the
+/// Subordinate, the Subordinate answers the Home with Comp. `bad`: 0 clean, 1 the Subordinate answers with CompDBIDResp (DWT-1), 2 the data goes to the Home (DWT-2).
+fn dwt_flow(bad: u8) -> Checker {
+    let mut t = Tb::up();
+    let mut f = rq(WRITE_UNIQUE_FULL, RN, 5, A);
+    f.exp_ack = false;
+    t.put_hn(f);
+    t.on_link(1, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn: 100, opcode: WRITE_NO_SNP_FULL, addr: A, size: 6, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ret_nid: RN, ret_txn: 5, ..Default::default() });
+    let opcode = if bad == 1 { COMP_DBID_RESP } else { DBID_RESP };
+    let dbidresp = Flit { ch: Ch::Rsp, src: SN, tgt: RN, txn: 5, opcode, dbid: 3, ..Default::default() };
+    t.on_link(1, Dir::BtoA, dbidresp.clone());
+    t.put_rn(dbidresp);
+    for id in [0u8, 2] {
+        let d = Flit { ch: Ch::Dat, src: RN, tgt: if bad == 2 { HN } else { SN }, txn: 3, opcode: NON_COPY_BACK_WR_DATA, data_id: id, be: FULL, ..Default::default() };
+        t.put_hn(d.clone());
+        t.on_link(1, Dir::AtoB, d);
+    }
+    t.on_link(1, Dir::BtoA, Flit { ch: Ch::Rsp, src: SN, tgt: HN, txn: 100, opcode: COMP, dbid: 3, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 5, opcode: COMP, dbid: 3, ..Default::default() });
+    t.done()
+}
+
 fn lflit(ch: Ch) -> Flit {
     Flit { ch, opcode: 0, ..Default::default() }
 }
@@ -550,6 +572,9 @@ fn scenarios() -> Vec<(Rule, Scenario)> {
     v.push((RetFields, |m| dmt_flow(u8::from(m))));
     v.push((DirectIds, |m| dmt_flow(if m { 2 } else { 0 })));
     v.push((CompAckTarget, |m| dmt_flow(if m { 3 } else { 0 })));
+    // ----- direct write-data transfer -------------------------------------------------------------------------------------------
+    v.push((DwtResponses, |m| dwt_flow(u8::from(m))));
+    v.push((WriteDataTarget, |m| dwt_flow(if m { 2 } else { 0 })));
     // ----- direct cache transfer -------------------------------------------------------------------------------------------------
     v.push((FwdSnoopFields, |m| dct_flow(u8::from(m), true)));
     v.push((FwdDataIds, |m| dct_flow(if m { 2 } else { 0 }, false)));

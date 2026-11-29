@@ -80,8 +80,8 @@ pub struct QdmaCore {
 }
 
 // SAFETY: the same argument as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` (the two core engines, their
-// programs and mailboxes) is created by and owned by this one value, and a simulation stays on one thread; the engine thread of
-// `task::Task` owns its own data and runs only while this value waits for it.
+// programs and mailboxes, the engine jobs and their shared state) is created by and owned by this one value, and a simulation stays on
+// one thread.
 unsafe impl Send for QdmaCore {}
 
 const CTL_NAMES: &[&str] = &[

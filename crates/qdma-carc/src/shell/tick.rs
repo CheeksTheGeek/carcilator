@@ -75,7 +75,7 @@ impl QdmaDev {
         if out.flr_in_process {
             if !self.flr_in {
                 self.abort_reads();
-                self.cmdq.push_back((Cmd::Flr(0), Origin::None));
+                self.flr_q.push_back(0);
                 self.cq_q.clear();
             }
             self.flr_in = true;
@@ -98,7 +98,8 @@ impl QdmaDev {
                 let st = (out.fn_status[f] >> 2 & 1 != 0, out.fn_msix_enable[f], out.fn_msix_mask[f]);
                 if st != self.fnc[f] {
                     self.fnc[f] = st;
-                    self.cmdq.push_back((Cmd::SetFn { func: f as u16, bme: st.0, msix: st.1, fmask: st.2 }, Origin::None));
+                    self.eng.set_bme(f as u16, st.0);
+                    self.eng.set_msix_state(f as u16, st.1, st.2);
                 }
             }
             // FLR of the functions other than 0: the core raises their bit, the application (this model) resets them and reports done
@@ -106,14 +107,15 @@ impl QdmaDev {
             let fresh = active & !self.fn_flr_done;
             for f in (1..64).filter(|f| fresh >> f & 1 != 0) {
                 self.abort_reads();
-                self.cmdq.push_back((Cmd::Flr(f as u16), Origin::None));
+                self.flr_q.push_back(f as u16);
             }
             self.fn_flr_done = active;
         } else {
             let fnc = (out.function_status >> 2 & 1 != 0, out.msix_enable, out.msix_mask);
             if self.fnc.first() != Some(&fnc) {
                 self.fnc = vec![fnc];
-                self.cmdq.push_back((Cmd::SetFn { func: 0, bme: fnc.0, msix: fnc.1, fmask: fnc.2 }, Origin::None));
+                self.eng.set_bme(0, fnc.0);
+                self.eng.set_msix_state(0, fnc.1, fnc.2);
             }
         }
         let mut o = UserOut::default();
@@ -123,8 +125,8 @@ impl QdmaDev {
             self.pump_engine();
             self.req.pump();
         }
-        let room = run && self.cmdq.len() < 4;
-        o.c2h_ready = room && !self.c2h_busy;
+        let room = run;
+        o.c2h_ready = room && self.eng.c2h_inflight() < 4;
         o.cmpt_ready = room;
         o.crdt_rdy = room;
         o.byp_in_rdy = [room; 4];
@@ -202,6 +204,10 @@ impl QdmaDev {
         o.log = std::mem::take(&mut self.core_out.log);
         o.log.append(&mut self.last_log);
         o.done = self.core_out.done;
+        if o.done.is_some() && !self.peak_reported {
+            self.peak_reported = true;
+            o.log.push(format!("PCIE4: qdma engine concurrency: peak {} jobs, {} outstanding requests, {} C2H packets in flight", self.peak.jobs, self.peak.requests, self.peak.c2h_packets));
+        }
         o.fatal = self.core_out.fatal.clone();
         if let Some(v) = self.violations.first() {
             o.fatal.get_or_insert_with(|| v.clone());
@@ -221,7 +227,7 @@ impl QdmaDev {
             && !self.irq_pending
             && self.irq_cool == 0
         {
-            self.cmdq.push_back((Cmd::UsrIrq { func, vec }, Origin::None));
+            self.eng.usr_irq(func, vec);
             self.irq_pending = true;
         }
         if self.irq_pending && self.irq_pulse.is_some() {
@@ -229,33 +235,33 @@ impl QdmaDev {
             self.irq_cool = 3;
         }
         if let (Some((c2h, qid, n, fence)), true) = (u.crdt, self.prev_crdt_rdy) {
-            self.cmdq.push_back((Cmd::Credit { c2h, qid, n, fence }, Origin::None));
+            self.eng.dsc_credit(c2h, qid, n, fence);
         }
         if self.prev_byp_rdy[0]
             && let Some(b) = &u.byp.h2c_mm
         {
-            self.cmdq.push_back((Cmd::BypMm { c2h: false, b: b.clone() }, Origin::None));
+            self.eng.h2c_byp_in_mm(b.clone());
         }
         if self.prev_byp_rdy[1]
             && let Some(b) = &u.byp.c2h_mm
         {
-            self.cmdq.push_back((Cmd::BypMm { c2h: true, b: b.clone() }, Origin::None));
+            self.eng.c2h_byp_in_mm(b.clone());
         }
         if self.prev_byp_rdy[2]
             && let Some(b) = &u.byp.h2c_st
         {
-            self.cmdq.push_back((Cmd::BypSt(b.clone()), Origin::None));
+            self.eng.h2c_byp_in_st(b.clone());
         }
         if self.prev_byp_rdy[3]
             && let Some(b) = &u.byp.c2h_st
         {
-            self.cmdq.push_back((Cmd::BypC2h(b.clone()), Origin::None));
+            self.eng.c2h_byp_in_st(b.clone());
         }
         if let (Some(f), true) = (u.flr_done, self.cfg.sriov) {
-            self.cmdq.push_back((Cmd::FlrDone(f), Origin::None));
+            self.eng.usr_flr_done(f);
         }
         if let (Some(b), true) = (&u.cmpt, self.prev_cmpt_rdy) {
-            self.cmdq.push_back((Cmd::Cmpt(b.clone()), Origin::None));
+            self.eng.cmpt_beat(b.clone());
         }
         if let (Some(b), true) = (&u.c2h, self.prev_c2h_rdy) {
             if self.c2h_ctrl.is_none() {
@@ -273,15 +279,14 @@ impl QdmaDev {
                     data.truncate(data.len().saturating_sub(b.mty as usize));
                 }
                 let p = C2hPacket { qid: ctrl.qid, data, has_cmpt: ctrl.has_cmpt, marker: ctrl.marker, port_id: ctrl.port_id };
-                self.cmdq.push_back((Cmd::C2hPacket(p), Origin::C2hPkt));
-                self.c2h_busy = true;
+                self.eng.submit_c2h_packet(p);
             }
         }
-        if self.timers && self.cmdq.is_empty() {
+        if self.timers {
             self.tick_acc += 1;
             if self.tick_acc >= 64 {
                 self.tick_acc = 0;
-                self.cmdq.push_back((Cmd::Tick(64), Origin::None));
+                self.eng.timer_tick(64);
             }
         }
     }

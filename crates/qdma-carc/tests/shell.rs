@@ -11,6 +11,8 @@ use qdma_carc::cfg::ShellCfg;
 use qdma_carc::env::*;
 use qdma_carc::ports::*;
 use qdma_carc::shell::QdmaDev;
+use pcie4_carc::programs::pattern;
+use qdma_carc::programs::{burst_seed, BURST_LENS};
 use qdma_carc::QdmaCfg;
 use std::collections::VecDeque;
 
@@ -53,6 +55,16 @@ struct UserModel {
     pkt_id: u16,
     byp_q: [VecDeque<BypInMm>; 2],
     pub aw_seen: u64,
+    burst: Option<Gen>,
+}
+
+#[derive(Default)]
+struct Gen {
+    started: bool,
+    pending: VecDeque<(u16, Vec<u8>)>,
+    cur: Option<((u16, Vec<u8>), usize)>,
+    cmpts: VecDeque<CmptBeat>,
+    pkt_id: u16,
 }
 
 impl UserModel {
@@ -77,6 +89,7 @@ impl UserModel {
             pkt_id: 0,
             byp_q: [VecDeque::new(), VecDeque::new()],
             aw_seen: 0,
+            burst: None,
         }
     }
 
@@ -152,6 +165,52 @@ impl UserModel {
             self.cur_ar = if um.r_last { None } else { Some((a, k + 1)) };
         }
         u.mm = um;
+        // ---- C2H burst generator (the `qdma_c2h_burst` program): the first H2C packet is the go signal
+        if let Some(g) = self.burst.as_mut() {
+            u.h2c_tready = true;
+            if let Some(b) = &o.h2c
+                && b.last
+                && !g.started
+            {
+                g.started = true;
+                for (k, len) in BURST_LENS.iter().enumerate() {
+                    for qid in 4..8u16 {
+                        g.pending.push_back((qid, pattern(burst_seed(qid, k), *len)));
+                    }
+                }
+            }
+            if g.cur.is_none()
+                && let Some(p) = g.pending.pop_front()
+            {
+                g.cur = Some((p, 0));
+            }
+            if let Some(((qid, data), i)) = g.cur.clone() {
+                let n = data.len().div_ceil(self.beat).max(1);
+                let last = i + 1 == n;
+                let lo = i * self.beat;
+                let mut d: Vec<u8> = data.get(lo..(lo + self.beat).min(data.len())).unwrap_or(&[]).to_vec();
+                let mty = if last { (self.beat - d.len()) as u8 } else { 0 };
+                d.resize(self.beat, 0);
+                u.c2h = Some(C2hBeat { data: d, last, mty, len: data.len() as u16, qid, has_cmpt: true, marker: false, port_id: 0 });
+                if o.c2h_ready {
+                    if last {
+                        g.pkt_id = g.pkt_id.wrapping_add(1);
+                        let mut cd = vec![0u8; 8];
+                        cd.copy_from_slice(&((data.len() as u64) << 4 | 8).to_le_bytes());
+                        g.cmpts.push_back(CmptBeat { data: cd, size: 0, qid, cmpt_type: 3, wait_pld_pkt_id: g.pkt_id, user_trig: true, col_idx: 0, err_idx: 7, ..Default::default() });
+                        g.cur = None;
+                    } else {
+                        g.cur = Some(((qid, data), i + 1));
+                    }
+                }
+            }
+            if let Some(c) = g.cmpts.front() {
+                u.cmpt = Some(c.clone());
+                if o.cmpt_ready {
+                    g.cmpts.pop_front();
+                }
+            }
+        } else {
         // ---- stream loopback (the Rust twin of rtl/qdma_ref)
         u.h2c_tready = matches!(self.lb, Lb::Rx);
         if let (Some(b), Lb::Rx) = (&o.h2c, &self.lb) {
@@ -192,6 +251,7 @@ impl UserModel {
                 self.pkt.clear();
                 self.lb = Lb::Rx;
             }
+        }
         }
         // ---- descriptor bypass echo
         if self.byp {
@@ -269,12 +329,19 @@ fn run(program: &str, bits: usize, jitter: bool, byp: bool, max_cycles: u64) -> 
 }
 
 fn run_cfg(cfg: ShellCfg, program: &str, jitter: bool, max_cycles: u64) -> Vec<String> {
+    run_cfg_peak(cfg, program, jitter, max_cycles).0
+}
+
+fn run_cfg_peak(cfg: ShellCfg, program: &str, jitter: bool, max_cycles: u64) -> (Vec<String>, qdma_carc::shell::Peak) {
     let (bits, byp) = (cfg.beat_bytes() * 8, cfg.dsc_byp);
     qdma_carc::programs::register_all();
     let core = Core::new_path(cfg.core.clone(), program, path_under_test()).expect("core");
     let beat = cfg.beat_bytes();
     let mut dev = QdmaDev::new(cfg, core).expect("qdma");
     let mut user = UserModel::new(beat, jitter, byp);
+    if program == "qdma_c2h_burst" {
+        user.burst = Some(Gen::default());
+    }
     let (mut o, mut lines, mut done) = (UserOut::default(), Vec::new(), None);
     for cyc in 0..max_cycles {
         let u = user.step(&o, cyc > 2);
@@ -296,7 +363,7 @@ fn run_cfg(cfg: ShellCfg, program: &str, jitter: bool, max_cycles: u64) -> Vec<S
     assert_eq!(done, Some(true), "{program} @{bits}: the host program did not finish");
     assert!(lines.iter().any(|l| l.contains("PCIE4: PASS")), "{program} @{bits}: no PASS line: {lines:#?}");
     assert!(user.aw_seen > 0 || program != "qdma_mm", "the user memory saw no write");
-    lines
+    (lines, dev.peak)
 }
 
 #[test]
@@ -342,4 +409,38 @@ fn sriov_two_pfs_and_vfs() {
 #[test]
 fn sriov_jitter_128() {
     run_cfg(mk_cfg_multi(128), "qdma_sriov", true, 80_000_000);
+}
+
+/// Eight queues of both directions, MM and stream, started together: the engines overlap (peak jobs / requests) and every byte is right.
+fn multi(bits: usize, jitter: bool) {
+    let (_, peak) = run_cfg_peak(mk_cfg(bits, false), "qdma_multi", jitter, 120_000_000);
+    println!("peak {peak:?}");
+    assert!(peak.jobs >= 6, "queues were served one at a time: {peak:?}");
+    assert!(peak.requests >= 4, "requests were serialised: {peak:?}");
+}
+
+#[test]
+fn multi_512() {
+    multi(512, false);
+}
+
+#[test]
+fn multi_128_jitter() {
+    multi(128, true);
+}
+
+/// 4 C2H stream queues, 24 packets generated back to back: the engines carry several packets at once and the host sees every byte
+/// in the right buffer with its completion entry, in order per queue.
+#[test]
+fn c2h_burst_512() {
+    let (_, peak) = run_cfg_peak(mk_cfg(512, false), "qdma_c2h_burst", false, 120_000_000);
+    println!("peak {peak:?}");
+    assert!(peak.c2h_packets >= 2, "one C2H packet at a time: {peak:?}");
+}
+
+#[test]
+fn c2h_burst_128_jitter() {
+    let (_, peak) = run_cfg_peak(mk_cfg(128, true), "qdma_c2h_burst", true, 120_000_000);
+    println!("peak {peak:?}");
+    assert!(peak.c2h_packets >= 2, "one C2H packet at a time: {peak:?}");
 }

@@ -9,9 +9,9 @@ use crate::ctx::*;
 use crate::dev::*;
 use crate::env::*;
 
-const DSC_BYTES: [usize; 4] = [8, 16, 32, 64];
+pub(crate) const DSC_BYTES: [usize; 4] = [8, 16, 32, 64];
 
-fn le64(b: &[u8], o: usize) -> u64 {
+pub(crate) fn le64(b: &[u8], o: usize) -> u64 {
     let mut v = 0u64;
     for k in 0..8 {
         v |= u64::from(b.get(o + k).copied().unwrap_or(0)) << (8 * k);
@@ -19,22 +19,14 @@ fn le64(b: &[u8], o: usize) -> u64 {
     v
 }
 
-fn le32(b: &[u8], o: usize) -> u32 {
+pub(crate) fn le32(b: &[u8], o: usize) -> u32 {
     le64(b, o) as u32
 }
 
 impl Qdma {
     // ------------------------------------------------------------------ host access with the function's bus-master enable
 
-    fn hread(&mut self, host: &mut dyn Host, func: u16, addr: u64, buf: &mut [u8]) -> bool {
-        if !self.bme.get(func as usize).copied().unwrap_or(false) {
-            self.log.push(format!("qdma: function {func}: DMA read at {addr:#x} with bus mastering off"));
-            return false;
-        }
-        host.read(func, addr, buf)
-    }
-
-    fn hwrite(&mut self, host: &mut dyn Host, func: u16, addr: u64, data: &[u8]) -> bool {
+    pub(crate) fn hwrite(&mut self, host: &mut dyn Host, func: u16, addr: u64, data: &[u8]) -> bool {
         if !self.bme.get(func as usize).copied().unwrap_or(false) {
             self.log.push(format!("qdma: function {func}: DMA write at {addr:#x} with bus mastering off"));
             return false;
@@ -42,29 +34,8 @@ impl Qdma {
         host.write(func, addr, data)
     }
 
-    // ------------------------------------------------------------------ main loop
-
-    /// Run every engine until nothing is left to do.
-    pub fn run(&mut self, host: &mut dyn Host, user: &mut dyn User) {
-        for _ in 0..1_000_000 {
-            let mut progressed = self.flush_msix(host);
-            let cm: Vec<u16> = std::mem::take(&mut self.cmpt_dirty).into_iter().collect();
-            for q in cm {
-                progressed |= self.cmpt_resume(q, host);
-            }
-            let work: Vec<(bool, u16)> = std::mem::take(&mut self.dirty).into_iter().collect();
-            for (c2h, q) in work {
-                progressed |= self.service(c2h, q, host, user);
-            }
-            if !progressed && self.dirty.is_empty() && self.msix_q.is_empty() && self.usr_q.is_empty() && self.cmpt_dirty.is_empty() {
-                return;
-            }
-        }
-        self.log.push("qdma: run() did not converge".into());
-    }
-
     /// Deliver the queued MSI-X messages and user interrupts.
-    fn flush_msix(&mut self, host: &mut dyn Host) -> bool {
+    pub(crate) fn flush_msix(&mut self, host: &mut dyn Host) -> bool {
         let mut any = false;
         while let Some((f, v)) = self.msix_q.pop_front() {
             self.deliver_msix(f, v, host);
@@ -105,128 +76,10 @@ impl Qdma {
         self.usr_q.push_back((func, vec));
     }
 
-    // ------------------------------------------------------------------ descriptor engine
-
-    fn service(&mut self, c2h: bool, q: u16, host: &mut dyn Host, user: &mut dyn User) -> bool {
-        let d = usize::from(c2h);
-        let s = self.sw[d][q as usize];
-        if !s.flag(sw::QEN) {
-            return false;
-        }
-        let mut progressed = false;
-        if s.flag(sw::IRQ_ARM) && s.flag(sw::IRQ_REQ) {
-            self.sw[d][q as usize].set(sw::IRQ_REQ, 0);
-            self.send_queue_irq(c2h, q, host);
-            progressed = true;
-        }
-        let byp = s.flag(sw::BYPASS);
-        if byp {
-            progressed |= self.process_byp_in(c2h, q, host, user);
-        }
-        if c2h && !s.flag(sw::IS_MM) && !byp {
-            return progressed; // C2H stream, internal mode: descriptors are fetched when a packet arrives
-        }
-        let s = self.sw[d][q as usize];
-        let wrap = self.wrap_of(s.get(sw::RNG_SZ)) as u64;
-        let (pidx, cidx) = (s.get(sw::PIDX), self.hw[d][q as usize].get(hw::CIDX));
-        let avail = (pidx + wrap - cidx) % wrap;
-        if avail == 0 {
-            return progressed;
-        }
-        let mut n = avail;
-        if s.flag(sw::FCRD_EN) {
-            n = n.min(self.cr[d][q as usize].get(cr::CREDT));
-            if n == 0 {
-                return progressed;
-            }
-        }
-        let max = 8u64 << (self.csr[0x250 / 4] >> 3 & 7); // GLBL_DSC_CFG.Max_dsc_fetch: descriptors per fetch request
-        n = n.min(max).min(wrap - cidx);
-        let dsz = DSC_BYTES[s.get(sw::DSC_SZ) as usize];
-        let func = s.get(sw::FNC_ID) as u16;
-        let mut buf = vec![0u8; n as usize * dsz];
-        let base = s.get(sw::DSC_BASE) + cidx * dsz as u64;
-        if !self.hread(host, func, base, &mut buf) {
-            self.queue_error(c2h, q, 1, host);
-            return true;
-        }
-        if s.flag(sw::FCRD_EN) {
-            let c = &mut self.cr[d][q as usize];
-            c.set(cr::CREDT, c.get(cr::CREDT) - n);
-            let h = &mut self.hw[d][q as usize];
-            h.set(hw::CRD_USE, (h.get(hw::CRD_USE) + n) & 0xffff);
-        }
-        for i in 0..n as usize {
-            let dsc = &buf[i * dsz..(i + 1) * dsz];
-            let after = ((cidx + i as u64 + 1) % wrap) as u16;
-            self.hw[d][q as usize].set(hw::CIDX, u64::from(after));
-            if byp {
-                self.byp_out.push_back(BypOut {
-                    c2h,
-                    mm: s.flag(sw::IS_MM),
-                    dsc: dsc.to_vec(),
-                    qid: q,
-                    func,
-                    cidx: after,
-                    port_id: s.get(sw::PORT_ID) as u8,
-                    pfch_tag: self.pfch_tags.iter().position(|x| *x == q).unwrap_or(0) as u8,
-                    error: false,
-                });
-            } else if !self.exec_internal(c2h, q, dsc, after, host, user) {
-                return true;
-            }
-        }
-        // the fetched burst may leave more behind
-        self.dirty.insert((c2h, q));
-        true
-    }
-
-    /// Execute one internal-mode descriptor; false = the queue failed (already invalidated).
-    fn exec_internal(&mut self, c2h: bool, q: u16, dsc: &[u8], after: u16, host: &mut dyn Host, user: &mut dyn User) -> bool {
-        let d = usize::from(c2h);
-        let s = self.sw[d][q as usize];
-        let func = s.get(sw::FNC_ID) as u16;
-        if s.flag(sw::IS_MM) {
-            if !self.mm_run(c2h) {
-                self.log.push(format!("qdma: MM engine ({}) not running: descriptor of queue {q} dropped", if c2h { "C2H" } else { "H2C" }));
-                self.queue_error(c2h, q, 2, host);
-                return false;
-            }
-            let (src, len, dst) = (le64(dsc, 0), (le32(dsc, 8) & 0xffff) as usize, le64(dsc, 16));
-            if len > 0 {
-                let mut data = vec![0u8; len];
-                if c2h {
-                    if user.axi_read(src, &mut data) != 0 || !self.hwrite(host, func, dst, &data) {
-                        self.queue_error(c2h, q, 2, host);
-                        return false;
-                    }
-                    self.stats.c2h_bytes += len as u64;
-                } else {
-                    if !self.hread(host, func, src, &mut data) || user.axi_write(dst, &data) != 0 {
-                        self.queue_error(c2h, q, 2, host);
-                        return false;
-                    }
-                    self.stats.h2c_bytes += len as u64;
-                }
-            }
-        } else {
-            // H2C stream descriptor: metadata [31:0], len [47:32], address [127:64]
-            let (mdata, len, addr) = (le32(dsc, 0), (le32(dsc, 4) & 0xffff) as usize, le64(dsc, 8));
-            let mut data = vec![0u8; len];
-            let ok = len == 0 || self.hread(host, func, addr, &mut data);
-            user.h2c_packet(H2cPacket { qid: q, port_id: s.get(sw::PORT_ID) as u8, data, mdata, err: !ok, zero_byte: len == 0 });
-            if !ok {
-                self.queue_error(c2h, q, 2, host);
-                return false;
-            }
-            self.stats.h2c_bytes += len as u64;
-        }
-        self.after_descriptor(c2h, q, after, false, false, host);
-        true
-    }
+    // ------------------------------------------------------------------ descriptor engine (the flows are in `jobs.rs`)
 
     /// The status-update decision after a descriptor completed (internal mode flags, or the bypass `sdi` / `mrkr_req`).
-    fn after_descriptor(&mut self, c2h: bool, q: u16, cidx: u16, sdi: bool, mrkr: bool, host: &mut dyn Host) {
+    pub(crate) fn after_descriptor(&mut self, c2h: bool, q: u16, cidx: u16, sdi: bool, mrkr: bool, host: &mut dyn Host) {
         let d = usize::from(c2h);
         let s = self.sw[d][q as usize];
         let byp = s.flag(sw::BYPASS);
@@ -295,7 +148,7 @@ impl Qdma {
     }
 
     /// An error on a queue: log the bit, invalidate the queue, one error status / interrupt, `tm_dsc_sts` with qinv and error.
-    fn queue_error(&mut self, c2h: bool, q: u16, bits: u64, host: &mut dyn Host) {
+    pub(crate) fn queue_error(&mut self, c2h: bool, q: u16, bits: u64, host: &mut dyn Host) {
         let d = usize::from(c2h);
         let s = &mut self.sw[d][q as usize];
         s.set(sw::ERR, s.get(sw::ERR) | bits);
@@ -313,7 +166,7 @@ impl Qdma {
     }
 
     /// The interrupt of a descriptor queue: direct MSI-X or an entry in the interrupt aggregation ring.
-    fn send_queue_irq(&mut self, c2h: bool, q: u16, host: &mut dyn Host) {
+    pub(crate) fn send_queue_irq(&mut self, c2h: bool, q: u16, host: &mut dyn Host) {
         let d = usize::from(c2h);
         let s = self.sw[d][q as usize];
         let func = s.get(sw::FNC_ID) as u16;
@@ -407,162 +260,7 @@ impl Qdma {
         self.qstate(true, b.qid).byp_c2h.push_back((b.addr, b.error));
     }
 
-    fn process_byp_in(&mut self, c2h: bool, q: u16, host: &mut dyn Host, user: &mut dyn User) -> bool {
-        let mut any = false;
-        let s = self.sw[usize::from(c2h)][q as usize];
-        let func = s.get(sw::FNC_ID) as u16;
-        loop {
-            if s.flag(sw::IS_MM) {
-                let Some(b) = self.qstate(c2h, q).byp_mm.pop_front() else { break };
-                any = true;
-                if b.error {
-                    self.queue_error(c2h, q, 1, host);
-                    return true;
-                }
-                if !b.no_dma && b.len > 0 {
-                    if !self.mm_run(c2h) {
-                        self.queue_error(c2h, q, 2, host);
-                        return true;
-                    }
-                    let mut data = vec![0u8; b.len as usize & 0xffff];
-                    let ok = if c2h {
-                        user.axi_read(b.radr, &mut data) == 0 && self.hwrite(host, func, b.wadr, &data)
-                    } else {
-                        self.hread(host, func, b.radr, &mut data) && user.axi_write(b.wadr, &data) == 0
-                    };
-                    if !ok {
-                        self.queue_error(c2h, q, 2, host);
-                        return true;
-                    }
-                    if c2h {
-                        self.stats.c2h_bytes += data.len() as u64;
-                    } else {
-                        self.stats.h2c_bytes += data.len() as u64;
-                    }
-                }
-                if !b.no_dma || b.sdi || b.mrkr_req {
-                    self.after_descriptor(c2h, q, b.cidx, b.sdi, b.mrkr_req, host);
-                }
-            } else if !c2h {
-                let Some(b) = self.qstate(false, q).byp_st.pop_front() else { break };
-                any = true;
-                if b.error {
-                    self.queue_error(false, q, 1, host);
-                    return true;
-                }
-                if !b.no_dma {
-                    let mut data = vec![0u8; b.len as usize & 0xffff];
-                    let ok = b.len == 0 || self.hread(host, func, b.addr, &mut data);
-                    let qs = self.qstate(false, q);
-                    qs.pkt.extend_from_slice(&data);
-                    qs.pkt_err |= !ok;
-                    if b.eop {
-                        let (pkt, err) = (std::mem::take(&mut qs.pkt), std::mem::take(&mut qs.pkt_err));
-                        let zero = pkt.is_empty();
-                        self.stats.h2c_bytes += pkt.len() as u64;
-                        user.h2c_packet(H2cPacket { qid: q, port_id: s.get(sw::PORT_ID) as u8, data: pkt, mdata: 0, err, zero_byte: zero });
-                    }
-                } else {
-                    // no_dma: no packet, only the status update below
-                }
-                if b.eop || b.no_dma {
-                    self.after_descriptor(false, q, b.cidx, b.sdi, b.mrkr_req, host);
-                }
-            } else {
-                break;
-            }
-        }
-        any
-    }
-
     // ------------------------------------------------------------------ C2H stream
-
-    /// A C2H stream packet (`s_axis_c2h_*`). Returns the `axis_c2h_status` of the packet.
-    pub fn c2h_packet(&mut self, p: C2hPacket, host: &mut dyn Host, user: &mut dyn User) -> C2hStatus {
-        let _ = user;
-        let q = p.qid;
-        let mut st = C2hStatus { qid: q, drop: true, cmp: false, error: false };
-        self.pkt_count = self.pkt_count.wrapping_add(1);
-        if q >= self.cfg.queues {
-            self.events.push_back(Event::C2h(st.clone()));
-            return st;
-        }
-        let s = self.sw[1][q as usize];
-        let pf = self.pfch[q as usize];
-        if !s.flag(sw::QEN) || s.flag(sw::IS_MM) {
-            self.log.push(format!("qdma: C2H packet for queue {q}: not an enabled C2H stream queue, dropped"));
-            self.stats.dropped_pkts += 1;
-            self.events.push_back(Event::C2h(st.clone()));
-            self.release_held(host);
-            return st;
-        }
-        let func = s.get(sw::FNC_ID) as u16;
-        let bufsz = u64::from(self.buf_size(pf.get(pfch::BUF_SIZE_IDX))).max(1);
-        let len = p.data.len() as u64;
-        let n = if len == 0 { 1 } else { len.div_ceil(bufsz) };
-        if n > 31 {
-            self.log.push(format!("qdma: C2H packet of {len} bytes exceeds 31 x the buffer size {bufsz}: dropped"));
-            self.stats.dropped_pkts += 1;
-            self.events.push_back(Event::C2h(st.clone()));
-            self.release_held(host);
-            return st;
-        }
-        // descriptors: from the user's bypass list or fetched from the ring now
-        let mut addrs: Vec<u64> = Vec::new();
-        let mut err = false;
-        if s.flag(sw::BYPASS) {
-            let qs = self.qstate(true, q);
-            if qs.byp_c2h.len() as u64 >= n {
-                for _ in 0..n {
-                    let (a, e) = qs.byp_c2h.pop_front().unwrap();
-                    addrs.push(a);
-                    err |= e;
-                }
-            }
-        } else {
-            let wrap = self.wrap_of(s.get(sw::RNG_SZ)) as u64;
-            let cidx = self.hw[1][q as usize].get(hw::CIDX);
-            let avail = (s.get(sw::PIDX) + wrap - cidx) % wrap;
-            if avail >= n {
-                let base = s.get(sw::DSC_BASE);
-                for i in 0..n {
-                    let idx = (cidx + i) % wrap;
-                    let mut b = [0u8; 8];
-                    if !self.hread(host, func, base + idx * 8, &mut b) {
-                        err = true;
-                    }
-                    addrs.push(u64::from_le_bytes(b));
-                }
-                self.hw[1][q as usize].set(hw::CIDX, (cidx + n) % wrap);
-            }
-        }
-        if addrs.is_empty() {
-            self.log.push(format!("qdma: C2H packet of {len} bytes on queue {q}: not enough descriptors, dropped"));
-            self.stats.dropped_pkts += 1;
-            self.events.push_back(Event::C2h(st.clone()));
-            self.release_held(host);
-            return st;
-        }
-        st.drop = false;
-        st.cmp = p.has_cmpt;
-        st.error = err;
-        if !p.marker {
-            let mut off = 0usize;
-            for a in &addrs {
-                let chunk = (p.data.len() - off).min(bufsz as usize);
-                if chunk > 0 && !self.hwrite(host, func, *a, &p.data[off..off + chunk]) {
-                    st.error = true;
-                }
-                off += chunk;
-            }
-            self.stats.c2h_bytes += len;
-        }
-        self.events.push_back(Event::C2h(st.clone()));
-        self.events.push_back(Event::C2hWrCmp);
-        self.tm_event(true, q, false, 0);
-        self.release_held(host);
-        st
-    }
 
     // ------------------------------------------------------------------ completion engine
 
@@ -576,7 +274,7 @@ impl Qdma {
         self.write_cmpt(b, host);
     }
 
-    fn release_held(&mut self, host: &mut dyn Host) {
+    pub(crate) fn release_held(&mut self, host: &mut dyn Host) {
         let mut i = 0;
         while i < self.held_cmpt.len() {
             if (self.pkt_count.wrapping_sub(self.held_cmpt[i].wait_pld_pkt_id) as i16) >= 0 {
@@ -740,7 +438,7 @@ impl Qdma {
     }
 
     /// After a CIDX update: fire again if the trigger condition still holds.
-    fn cmpt_resume(&mut self, q: u16, host: &mut dyn Host) -> bool {
+    pub(crate) fn cmpt_resume(&mut self, q: u16, host: &mut dyn Host) -> bool {
         let c = self.cmpt[q as usize];
         if !c.flag(cmpt::VALID) || c.get(cmpt::INT_ST) != 1 {
             return false;

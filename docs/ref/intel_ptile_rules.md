@@ -1,0 +1,112 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# Avalon-ST TLP interface rules: Intel P-tile (and R-tile deltas)
+
+Source: Intel/Altera 683059 "P-Tile Avalon Streaming IP for PCI Express User Guide" v26.1.1 (2026-10-07), cited `683059 <section>
+[Tbl n]`; R-tile deltas from 683501 "R-Tile Avalon Streaming IP for PCI Express User Guide" v26.1.1 (2026-10-23), cited `683501 ...`.
+Ports: `docs/ref/intel_ptile_ports.md`. Executable form: crate `ptile-axis` (`src/check.rs`, catalogue `RULES`); the test
+`tests/rules_gate.rs` requires that the IDs in the tables below, the catalogue and the negative tests are the same set.
+
+Who is checked: **A** = the application (user RTL) must do this, a violation is reported against the user's design; **M** = the
+hard IP (our model) must do this, a violation is a model bug; **I** = the guide leaves the point open: the checker enforces our
+reading and the report says so (an `[I]` finding is a prompt to look, not proof of a user bug). Every rule is evaluated every
+`coreclkout_hip` edge. Segments: x16 = 2 (seg 0 = bits [255:0], seg 1 = [511:256]); x8 = 1.
+
+## Packet framing (both directions; `rx_`/`tx_` apply to the output / input of the IP)
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-FR-01 | A+M | `valid[s]` qualifies segment `s` data, `sop[s]`, `eop[s]`; `sop` and `eop` are meaningful only when `valid[s]` is high | 4.4.2 Tbl 52, 4.4.5 Tbl 56 |
+| PT-FR-02 | A+M | `sop[s]` is asserted for exactly one cycle per TLP and the segment holding the TLP's first data DW (or its header, for a TLP without data); `hdr`/`tlp_prfx` of segment `s` are valid with `sop[s]` | Tbl 52, Tbl 56 |
+| PT-FR-03 | A+M | a TLP's data fills segments in index order within a cycle, then segment 0 of the next cycle; `eop[s]` is in the segment holding its last data DW | 4.4.2 Fig. 17, 4.4.5 Fig. 23 |
+| PT-FR-04 | A+M | x16: `sop[1]` (a TLP starting in the upper segment) is allowed only in a cycle where the TLP in progress ends in segment 0 (`eop[0]`), or no TLP is in progress; a TLP never starts in the upper segment while another continues into it | 4.4.5 ("two TLPs ... when an end-of-packet occurs in the lower 256 bits"), 4.4.2 Tbl 52 `rx_st_data_o` |
+| PT-FR-05 | A+M | between `sop` and `eop` of a TLP no cycle in which its segment is idle (`valid` low) unless the sink backpressured (TX: `tx_st_ready_o` low that cycle) | 4.4.5 Tbl 56 note, 4.4.6 |
+| PT-FR-06 | A+M | `empty[s]` (3 bits per segment) is valid only with `eop[s]` and counts the DWs of segment `s` that are ignored, from the most significant end; `8 - empty` is the number of valid DWs of the last data cycle | 4.4.2 Tbl 52 |
+| PT-FR-07 | A+M | the number of data DWs of a TLP equals the Length field of its header (no payload for a TLP type without data; Length 0 = 1024 DW); a mismatch is fatal: "results in the TX interface hanging" | 4.4.5 Tbl 56 `tx_st_data_i`, PCIe Base Spec |
+| PT-FR-08 | A+M | `tlp_prfx` carries the first end-to-end/local prefix (Fmt in [31:29], Type in [28:24]) and is all zero when the TLP has no prefix | Tbl 52, Tbl 56 |
+| PT-FR-09 | A+M | a TLP with no payload (read, non-posted request, Cpl) occupies one segment slot, `sop` and `eop` together; its data DWs are not valid | 4.4.2 Fig. 17 [I: `empty` for such a TLP is not given; we require `eop` in the same cycle as `sop` and do not check `empty`] |
+| PT-FR-10 | A | the 3-DW and 4-DW header forms: DW0 at [127:96] of the segment header bus; Fmt/Type must name a TLP type the IP transmits (Mem, I/O, Cfg per mode, Msg, Cpl, AtomicOp); 3-DW header word [31:0] is not examined | 4.4.1, 4.4.5 Tbl 56 [I for bits 31:0] |
+| PT-FR-11 | M | TLP data bytes: the first byte of a data DW is in bits [7:0] of the DW on the data bus | 4.4.1 |
+| PT-FR-12 | A+M | no `X`/`Z` on `valid`, `sop`, `eop`, `ready` or (while `valid` and `sop`) the header, ever | project rule TL7 |
+
+## Ready, latency, backpressure
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-RD-01 | A | TX, readyLatency 3: a cycle `t` is a *ready cycle* iff `tx_st_ready_o` was high at `t-3`; the application drives `valid` only in ready cycles; after a deassertion at `n` it deasserts `valid` by `n+3` | 4.4.5 Tbl 56 `tx_st_ready_o`, 4.4.6 |
+| PT-RD-02 | A | TX: a TLP in progress is not interrupted: no idle cycle between `sop` and `eop` in ready cycles (an interruption "may cause the transmission of a TLP with an invalid LCRC" [R-tile 4.3.1.4.1]) | 4.4.6, 683501 4.3.1.4.1 |
+| PT-RD-03 | M | RX, readyLatency/readyAllowance 27: after `rx_st_ready_i` falls at `n` the IP may keep sending until `n+27`, and resumes within 27 cycles of reassertion; it does not send at `t` if `rx_st_ready_i` was low throughout `t-27 ..` (the model does not send in a cycle whose ready 27 cycles before was low) | 4.4.2 Tbl 52 `rx_st_ready_i`, 4.4.3 [I: exact edge of the window] |
+| PT-RD-04 | M | RX data is held (not dropped) while the application is not ready; no TLP is lost across a ready drop | 4.4.3 |
+| PT-RD-05 | M | `tx_st_ready_o` is low (a) while the LTSSM is not ready (link not up), (b) when credits do not allow the next TLP, (c) while internally generated TLPs are sent, (d) when the TX FIFO is full | 4.4.5 Tbl 56 `tx_st_ready_o` |
+| PT-RD-06 | M | no TLP is accepted (no ready cycle) before `reset_status_n` is high and the link is up | 4.2.2.1 Tbl 48, 4.5 Tbl 61 [I: link-up vs reset order] |
+
+## Sideband on the RX interface (EP)
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-RX-01 | M | `bar_range` (3 bits per segment) is valid with `sop & valid`; 000..101 = memory BAR0..5, 110 = I/O BAR, 111 = expansion ROM; a request that matches no BAR is not delivered | Tbl 52 |
+| PT-RX-02 | M | `func_num`, `vf_active`, (`vf_num` with `vf_active`) are valid with `sop`; for a completion they name the requester's function | Tbl 52 |
+| PT-RX-03 | M | a Type-0 configuration request is serviced inside the IP and not delivered (EP, no bypass) | 2.2, 3.3 [I: stated by the guide as architecture, not as a port rule] |
+| PT-RX-04 | M | RX payload length never exceeds the configured Max Payload Size | PCIe Base Spec, `tl_cfg` 0x00 [2:0] |
+
+## Flow control and credits
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-CR-01 | M | `tx_cdts_limit_o` for a given type (`tx_cdts_limit_tdm_idx_o`) only ever increments (modulo 2^16, header types modulo 2^12) | 4.4.7 Tbl 57 |
+| PT-CR-02 | M | for header types only the low 12 bits of `tx_cdts_limit_o` are valid; encodings 011 and 111 of `tx_cdts_limit_tdm_idx_o` are reserved and never driven | Tbl 57 |
+| PT-CR-03 | M | infinite Completion credits are advertised as a Completion header value 0xFFF and Completion data 0xFFFF in the initial limit | Tbl 57 |
+| PT-CR-04 | M | every type is reported at least once per TDM round while the link is up (the TDM visits all of 000,001,010,100,101,110) | 4.4.7 Fig. 27 [I: the period is not given] |
+| PT-CR-05 | A | the application never lets `credits consumed` (the credit units of the TLPs it sent, plus the IP's own TLPs) exceed the advertised limit by more than the IP's TX FIFO can absorb: the hard IP stalls with `tx_st_ready_o` low; a TLP accepted without credits is a model bug | 4.4.5 Tbl 56, Tbl 57 |
+| PT-CR-06 | A | `rx_buffer_limit_i` (when the RX flow control interface is used) only increments modulo 4096 and its initial value is at most 2048; `rx_buffer_limit_tdm_idx_i` never uses 11 | 4.4.4 Tbl 55 |
+| PT-CR-07 | A | with infinite Completion credits advertised (EP), the application keeps outstanding non-posted requests within the Completion buffer sizes | 4.4.8.1 Tbl 59 [I: a request-side bound, checked as outstanding NP header credits <= Tbl 59 depth] |
+| PT-CR-08 | M | a TLP's credit cost is: header credits 1 each (prefix and digest included), data credits ceil(DW/4) (a 16-byte unit); P = MWr/Msg, NP = MRd/IO/Cfg/AtomicOp, CPL = Cpl/CplD | 4.4.4 Tbl 53, 683501 4.3.1.2.1 |
+
+## Header, identification and tags
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-ID-01 | A | `tx_st_hdr_i[82:80]` is a function number of an enabled PF; `[83]` (vf_active) is 0 when SR-IOV is off; the IP replaces the ID field | Tbl 56 `tx_st_hdr_i` |
+| PT-ID-02 | A | non-posted requests use tags unique among the outstanding ones (all PFs and VFs share one tag space); 8-bit tags 0..255 unless the 10-bit tag capability (Port 0) is used with tags 256..767 | 4.4.8 Tbl 58 |
+| PT-ID-03 | A | a TLP's payload does not exceed Max Payload Size (`tl_cfg` 0x00 [2:0]) and a read request does not exceed Max Read Request Size ([5:3]) | PCIe Base Spec, Tbl 74 |
+| PT-ID-04 | M | completions delivered to the application match an outstanding request's tag or are delivered as unexpected (the IP does not track tags: the application owns the Completion table) | 4.4.8 [I] |
+
+## TX error nullification
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-TE-01 | A | `tx_st_err_i[s]` is asserted only together with `eop[s]` and `valid[s]`; the packet is then nullified | Tbl 56 `tx_st_err_i` |
+
+## Interrupts, configuration output, status, reset
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-IN-01 | A | `app_int_i[f]` is held for at least 8 `coreclkout_hip` cycles; a rising edge is an Assert_INTx, a falling edge a Deassert_INTx of PF `f` | 4.6.1 Tbl 62 |
+| PT-IN-02 | A | MSI and legacy interrupts are mutually exclusive: the application issues an MSI MWr only when `tl_cfg` MSI enable (0x0C bit 0) is set and the vector is within Multiple Message Enable; INTx only with MSI disabled | 4.6, 4.6.2 |
+| PT-IN-03 | A | an MSI-X or MSI memory write is a single-DW MWr, 3-DW header when the upper address is 0, else 4-DW | 4.6.2, 4.6.3.1 |
+| PT-CF-01 | M | `tl_cfg_func_o` steps through the enabled PFs; `tl_cfg_ctl_o` carries the register selected by `tl_cfg_add_o` (Tbl 74) for that function, and the full set 0x00..0x1D of one PF is driven before the next | 4.10 Tbl 73/74, Fig. 40 [I: order and period] |
+| PT-CF-02 | M | `tl_cfg` values reflect the configuration space (bus master enable, MPS, MRRS, MSI address/data/mask, negotiated speed/width) after the host's configuration writes | 4.10 Tbl 74 |
+| PT-ST-01 | M | `link_up_o` implies `dl_up_o` implies LTSSM state S_L0 (0x11) or a recovery state; `reset_status_n` is low until `pin_perst_n` is released | 4.5 Tbl 61, 4.2.2.1 Tbl 48 [I for the implication of link_up] |
+| PT-ST-02 | M | `dl_timer_update_o` pulses when link speed, link width or Max Payload Size changes | 4.10 Tbl 75 |
+| PT-FL-01 | A | after `flr_rcvd_pf_o[f]` the application asserts `flr_completed_pf_i[f]` within 100 ms | 4.2.2.2 Tbl 49 |
+| PT-FL-02 | M | `flr_rcvd_pf_o[f]` stays high until `flr_completed_pf_i[f]` | Tbl 49 |
+| PT-ER-01 | A | `app_err_hdr_i` carries header DW0..3 then the prefix in the four cycles after `app_err_valid_i`; the cycle of `app_err_valid_i` has `app_err_info_i` and `app_err_func_num_i` valid | 4.7 Tbl 67 |
+
+## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape
+
+Not implemented as a shell (gap); recorded so a later shell does not guess. All from `4.3.1` unless noted.
+
+* Up to four segments (`pX_rx_stN_*`, `pX_tx_stN_*`, N = 0..3), 256-bit data, 128-bit header, 32-bit prefix each; x16 Gen3..5 double-width
+  mode = 1024-bit data. Per segment separate `hvalid`, `dvalid`, `pvalid` instead of one `valid` ("header valid ORed with data valid is the
+  P-tile compatible valid", 4.3.1.1); a TLP's header may be sent while the previous TLP's data is still going (pipelined hdr/prefix/data).
+* RX `pX_rx_st_ready_i` must be tied high; RX flow control is by the credit interface only. TX ready latency: `valid` must drop within
+  16 cycles of `tx_st_ready_o` falling (4.3.1.4); when it rises with a TLP suspended `valid` returns within 1 cycle.
+* Credits are an init/ack/update handshake per direction and per header/data type (`*_hcrdt_update/_cnt/_init/_init_ack`, `*_dcrdt_*`,
+  4.3.1.2.2-4.3.1.2.5): sink asserts `init`, source acks, sink sends `update` with `cnt` (headers <= 3 per cycle, data <= 15), deasserts
+  `init` at least 2 cycles after the last `update`; infinite = an `update` with count 0 during init. Header credit = header + 1 DW prefix +
+  digest; data credit = 16 bytes. There is no cumulative-limit bus.
+* TX sop only in segment 0 or 2 (x16 double-width, Tbl 59); a TX TLP shorter than a segment ends in the segment where it began. RX can start a
+  TLP in any segment, at most three SOPs per cycle (Tbl 57). TX requester/completer ID: EP: the IP supplies it; RP: must be 0.
+* No `tl_cfg` (4.3.1 note at "Configuration Intercept Interface"): MSI/MSI-X configuration is read through the Hard IP reconfiguration
+  interface or the Configuration Intercept Interface; legacy INTx has `pX_app_int_ready_o`, MSI pending bits have `pX_msi_pnd_ready_o`; interrupt,
+  PM and status ports run on `slow_clk`. Header can be little endian (GUI "PCIe Header format" off, 4.3.1.1).
+* 10-bit tags: Port 0 up to 768 outstanding (256..1023); Ports 1..3 up to 512 (256..768) (4.3.1.5).

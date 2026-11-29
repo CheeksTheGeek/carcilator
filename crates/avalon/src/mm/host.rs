@@ -183,6 +183,8 @@ impl Host {
         let span = self.cfg.addr_hi - self.cfg.addr_lo;
         let burst = c.burst_bits > 0 && self.rng.pct(self.cfg.burst_pct);
         let n = if burst { 2 + self.rng.below(u64::from(c.max_burst() - 1).max(1)) as u32 } else { 1 }.min(c.max_burst());
+        // a line-wrapped burst is a power of two words long (its burst boundary)
+        let n = if c.linewrap && n > 1 { 1 << n.ilog2() } else { n };
         let mut addr = self.cfg.addr_lo + self.rng.below(span - u64::from(c.max_burst()));
         if c.burst_boundary && n > 1 {
             addr -= addr % u64::from(c.max_burst());
@@ -304,7 +306,7 @@ impl Host {
         if n > 1 {
             self.stats.read_bursts += 1;
         }
-        let beats: Vec<(Vec<u8>, u128, bool)> = (0..u64::from(n)).map(|i| (self.word(addr + i), be, resp == RESP_OKAY)).collect();
+        let beats: Vec<(Vec<u8>, u128, bool)> = (0..u64::from(n)).map(|i| (self.word(c.beat_addr(addr, n, i)), be, resp == RESP_OKAY)).collect();
         if c.rdv {
             self.exp_reads.push_back(ExpRead { tag, data: Vec::new(), beats, resp, got: 0 });
             self.stats.max_pending = self.stats.max_pending.max(self.exp_reads.len());
@@ -442,7 +444,7 @@ impl Host {
                     let resp = err_resp(&self.cfg.err, *addr);
                     let (d, be) = beats[cur.beat].clone();
                     if resp == RESP_OKAY {
-                        self.write_word(*addr + cur.beat as u64, &d, be);
+                        self.write_word(self.cfg.cfg.beat_addr(*addr, beats.len() as u32, cur.beat as u64), &d, be);
                     }
                     if cur.beat + 1 == beats.len() {
                         self.stats.writes += 1;

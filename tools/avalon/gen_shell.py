@@ -2,10 +2,10 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the SV shell and the end-to-end testbench of an Avalon configuration (crates/avalon-carc).
 
-Usage: gen_shell.py --topology {mm_mem,mm_model,st_fifo,st_model} --out-dir DIR [options]
+Usage: gen_shell.py --topology {mm_mem,mm_pipe,mm_model,st_fifo,st_model,cr_rtl,cr_model} --out-dir DIR [options]
 
 Writes DIR/shell.sv (the Carcilator foreign-module declarations for the configured interface) and DIR/tb.sv (the testbench).
-Topologies: mm_mem (Avalon-MM Host model -> rtl/avalon_ref/avm_mem.sv, monitor, read-back scoreboard in the Host), mm_model (Host model -> Agent
+Topologies: cr_rtl (Avalon-ST CREDIT interface: credit Source model -> RTL rtl/avalon_ref/avcr_buf.sv (credit sink, ST source) -> ST Sink model, monitors on both sides, scoreboard in the Sink), cr_model (credit Source -> credit Sink model, monitor), mm_pipe (Host model -> the PIPELINED rtl/avalon_ref/avm_pipe.sv: several reads outstanding, waitrequestAllowance, fixed read latency; monitor, read-back scoreboard), mm_mem (Avalon-MM Host model -> rtl/avalon_ref/avm_mem.sv, monitor, read-back scoreboard in the Host), mm_model (Host model -> Agent
 model, monitor), st_fifo (Avalon-ST Source model -> rtl/avalon_ref/avst_fifo.sv -> Sink model, monitors on both sides, scoreboard in the Sink),
 st_model (Source model -> Sink model, monitor). Port lists come from one table per interface (`mm_ports`, `st_ports`), exactly the names
 and widths crates/avalon-carc resolves.
@@ -106,7 +106,7 @@ def mm_params(a):
     return {'DATA_BYTES': a.data_bytes, 'ADDR_BITS': a.addr_bits, 'BURST_BITS': a.burst_bits, 'WAITREQUEST': int(a.waitrequest), 'ALLOWANCE': a.allowance, 'RDV': int(a.rdv),
             'READ_LATENCY': a.read_latency, 'WRV': int(a.wrv), 'RESPONSE': int(a.response), 'BYTEENABLE': int(a.byteenable), 'LOCK': int(a.lock), 'BEGINBURST': int(a.beginburst),
             'CONSTANT_BURST': int(a.constant_burst), 'BURST_BOUNDARY': int(a.burst_boundary), 'MIN_RESP_LATENCY': a.min_resp_latency,
-            'MAX_PENDING_READS': a.max_pending_reads, 'MAX_PENDING_WRITES': a.max_pending_writes}
+            'MAX_PENDING_READS': a.max_pending_reads, 'MAX_PENDING_WRITES': a.max_pending_writes, 'LINEWRAP': int(a.linewrap)}
 
 
 def st_params(a, rl=None, ra=None, ready=None):
@@ -153,6 +153,16 @@ def gen_mm(a, hdr):
                  + ('.response(response), ' if a.response else '.response(), ')
                  + '.waitrequest(waitrequest));')
         what = f'RTL avm_mem (BUG={a.bug}, wait {a.wait_pct}/16, latency<={a.lat_max})'
+    elif a.topology == 'mm_pipe':
+        bw = max(a.burst_bits, 1)
+        lat = a.read_latency if not a.rdv else a.pipe_lat
+        T.append(f'  avm_pipe #(.DATA_W({8 * a.data_bytes}), .ADDR_W({a.addr_bits}), .MEM_AW({a.mem_aw}), .BURST_W({bw}), .ALLOWANCE({a.allowance}), .RDV({int(a.rdv)}), .READ_LAT({lat}), '
+                 f'.WAIT_PCT({a.wait_pct}), .GAP_PCT({a.gap_pct}), .LINEWRAP({int(a.linewrap)}), .BUG({a.bug})) u_dut (.clk(clk), .reset_n(reset_n), '
+                 '.address(address), .read(read), .write(write), .writedata(writedata), '
+                 + ('.byteenable(byteenable), ' if a.byteenable else f".byteenable({{{a.data_bytes}{{1'b1}}}}), ")
+                 + ('.burstcount(burstcount), ' if a.burst_bits else f".burstcount({bw}'d1), ")
+                 + '.readdata(readdata), ' + ('.readdatavalid(readdatavalid), ' if a.rdv else '.readdatavalid(), ') + '.waitrequest(waitrequest));')
+        what = f'RTL avm_pipe (BUG={a.bug}, {"pipelined, response latency " + str(lat) if a.rdv else "fixed read latency " + str(lat)}, allowance {a.allowance})'
     else:
         T.append('  av_agent u_dut (.clk(clk), .reset_n(reset_n),\n' + conn(ports) + ');')
         what = 'Agent model'
@@ -215,9 +225,73 @@ def gen_st(a, hdr):
     return hdr + '\n'.join(S), hdr + '\n'.join(T) + '\n'
 
 
+def cr_ports(a):
+    """[(name, source 's'|'k', width)] of the Avalon-ST credit interface: 's' driven by the Source, 'k' by the Sink."""
+    n = a.symbols
+    p = [('valid', 's', 1), ('data', 's', 8 * n)]
+    if a.packets:
+        p += [('sop', 's', 1), ('eop', 's', 1)]
+        if a.empty_bits:
+            p.append(('empty', 's', a.empty_bits))
+    p += [('return_credit', 's', 1), ('update', 'k', 1), ('credit', 'k', a.max_credit.bit_length())]
+    return p
+
+
+def gen_cr(a, hdr):
+    up = cr_ports(a)
+    s_out = [(n, w) for n, s, w in up if s == 's']
+    k_out = [(n, w) for n, s, w in up if s == 'k']
+    allp = [(n, w) for n, s, w in up]
+    cp = {'SYMBOLS': a.symbols, 'MAX_CREDIT': a.max_credit, 'PACKETS': int(a.packets)}
+    src_d = dict(cp, SEED=1, GEN_SEED=1, N_PACKETS=150, LEN_LO=1, LEN_HI=40, VALID_PCT=80, RETURN_PCT=a.return_pct, FAULT=0)
+    mon_d = dict(cp, TIMEOUT=a.cr_timeout)
+    S = [foreign('avcr_src', 'AvcrSource', with_extra(a, 'src', src_d), k_out, s_out + [('done', 1)]),
+         foreign('avcr_mon', 'AvcrMonitor', with_extra(a, 'mon_u', mon_d), allp + [('flush', 1)], [('violations', 32)])]
+    T = ['`timescale 1ns/1ps', 'module tb;', "  reg clk = 1'b0;", '  always #5 clk = ~clk;', "  reg reset_n = 1'b0;", "  initial #97 reset_n = 1'b1;"]
+    names = [n for n, _, _ in up]
+    if a.topology == 'cr_model':
+        snk_d = dict(cp, SEED=2, GEN_SEED=1, N_PACKETS=150, LEN_LO=1, LEN_HI=40, POP_PCT=a.pop_pct, UPDATE_PCT=70, FAULT=0)
+        S.append(foreign('avcr_snk', 'AvcrSink', with_extra(a, 'snk', snk_d), s_out, k_out + [('done', 1), ('fail', 1)]))
+        T += [wires(up), '  wire src_done, snk_done, snk_fail;', '  wire [31:0] viol_u;',
+              '  avcr_src u_src (.clk(clk), .reset_n(reset_n),\n' + conn(up) + ',\n    .done(src_done));',
+              '  avcr_snk u_snk (.clk(clk), .reset_n(reset_n),\n' + conn(up) + ',\n    .done(snk_done), .fail(snk_fail));',
+              '  avcr_mon u_mon_u (.clk(clk), .reset_n(reset_n),\n' + conn(up) + ',\n    .flush(flush), .violations(viol_u));']
+        viols = ['viol_u']
+        what = 'credit Sink model'
+    else:
+        # downstream: a plain Avalon-ST connection with ready (readyLatency 0), Sink model + monitor
+        sa = argparse.Namespace(**vars(a))
+        sa.ready, sa.ready_latency, sa.ready_allowance, sa.channel_bits, sa.error_bits, sa.max_channel = True, 0, 0, 0, 0, 0
+        dn = st_ports(sa)
+        sp = st_params(sa)
+        snk_d = dict(sp, SEED=2, GEN_SEED=1, N_PACKETS=150, LEN_LO=1, LEN_HI=40, READY_PCT=a.ready_pct)
+        S.append(foreign('avst_snk', 'AvstSink', with_extra(a, 'snk', snk_d), [(n, w) for n, s, w in dn if s == 's'], [(n, w) for n, s, w in dn if s == 'k'] + [('done', 1), ('fail', 1)]))
+        S.append(foreign('avst_mon_d', 'AvstMonitor', with_extra(a, 'mon_d', sp), [(n, w) for n, s, w in dn] + [('flush', 1)], [('violations', 32)]))
+        eb = max(a.empty_bits, 1)
+        T += [wires(up, 'u_'), wires(dn, 'd_'), '  wire src_done, snk_done, snk_fail;', '  wire [31:0] viol_u, viol_d;',
+              '  avcr_src u_src (.clk(clk), .reset_n(reset_n),\n' + conn(up, prefix='u_') + ',\n    .done(src_done));']
+        T.append(f'  avcr_buf #(.SYMBOLS({a.symbols}), .MAX_CREDIT({a.max_credit}), .CB({a.max_credit.bit_length()}), .EMPTY_W({eb}), .BUG({a.bug})) u_dut (.clk(clk), .reset_n(reset_n), '
+                 '.in_valid(u_valid), .in_data(u_data), '
+                 + ('.in_sop(u_sop), .in_eop(u_eop), ' if a.packets else ".in_sop(1'b0), .in_eop(1'b0), ")
+                 + (f'.in_empty(u_empty), ' if a.empty_bits else f".in_empty({eb}'d0), ")
+                 + '.in_return_credit(u_return_credit), .out_update(u_update), .out_credit(u_credit), '
+                 + '.out_valid(d_valid), .out_data(d_data), '
+                 + ('.out_sop(d_sop), .out_eop(d_eop), ' if a.packets else '.out_sop(), .out_eop(), ')
+                 + ('.out_empty(d_empty), ' if a.empty_bits else '.out_empty(), ')
+                 + '.out_ready(d_ready));')
+        T += ['  avst_snk u_snk (.clk(clk), .reset_n(reset_n),\n' + conn(dn, prefix='d_') + ',\n    .done(snk_done), .fail(snk_fail));',
+              '  avcr_mon u_mon_u (.clk(clk), .reset_n(reset_n),\n' + conn(up, prefix='u_') + ',\n    .flush(flush), .violations(viol_u));',
+              '  avst_mon_d u_mon_d (.clk(clk), .reset_n(reset_n),\n' + conn(dn, prefix='d_') + ',\n    .flush(flush), .violations(viol_d));']
+        viols = ['viol_u', 'viol_d']
+        what = f'RTL avcr_buf (BUG={a.bug}, {a.max_credit} credits) -> ST Sink model'
+    label = f'Avalon-ST credit Source model -> {what} ({a.symbols} symbols, maxCredit {a.max_credit}' + (', packets' if a.packets else '') + '), checkers + scoreboard'
+    T += tb_tail(label, 'snk_done', "(snk_fail || viol_u !== 32'd0)", viols, a.limit_ns)
+    return hdr + '\n'.join(S), hdr + '\n'.join(T) + '\n'
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--topology', required=True, choices=['mm_mem', 'mm_model', 'st_fifo', 'st_model'])
+    ap.add_argument('--topology', required=True, choices=['mm_mem', 'mm_pipe', 'mm_model', 'st_fifo', 'st_model', 'cr_rtl', 'cr_model'])
     ap.add_argument('--out-dir', required=True)
     # Avalon-MM
     ap.add_argument('--data-bytes', type=int, default=4)
@@ -230,6 +304,12 @@ def main():
     ap.add_argument('--response', action='store_true')
     ap.add_argument('--no-byteenable', dest='byteenable', action='store_false')
     ap.add_argument('--lock', action='store_true')
+    ap.add_argument('--max-credit', type=int, default=8, help='credit interface: maxCredit (1..256)')
+    ap.add_argument('--return-pct', type=int, default=3, help='credit Source: percent of idle cycles that return a credit')
+    ap.add_argument('--pop-pct', type=int, default=50, help='credit Sink model: percent of cycles that pop one transaction')
+    ap.add_argument('--ready-pct', type=int, default=60, help='RTL credit topology: downstream Sink ready probability')
+    ap.add_argument('--cr-timeout', type=int, default=2000, help='credit monitor watchdog (CSYS-1)')
+    ap.add_argument('--linewrap', action='store_true', help='linewrapBursts (AV 3.5.5.3)')
     ap.add_argument('--beginburst', action='store_true')
     ap.add_argument('--constant-burst', action='store_true')
     ap.add_argument('--burst-boundary', action='store_true')
@@ -239,6 +319,7 @@ def main():
     ap.add_argument('--mem-aw', type=int, default=10)
     ap.add_argument('--wait-pct', type=int, default=6, help='RTL Agent: waitrequest probability in sixteenths')
     ap.add_argument('--lat-max', type=int, default=3)
+    ap.add_argument('--pipe-lat', type=int, default=2, help='avm_pipe: response delay-line stages (mm_pipe with readdatavalid)')
     ap.add_argument('--gap-pct', type=int, default=3, help='RTL Agent: readdatavalid gap probability in sixteenths')
     ap.add_argument('--err-lo', type=int, default=0)
     ap.add_argument('--err-hi', type=int, default=0)
@@ -261,7 +342,7 @@ def main():
     a.empty_bits = (a.symbols - 1).bit_length() if a.symbols > 1 else 0
     os.makedirs(a.out_dir, exist_ok=True)
     hdr = '// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.\n// GENERATED by tools/avalon/gen_shell.py %s: do not edit.\n`timescale 1ns/1ps\n\n' % ' '.join(sys.argv[1:])
-    shell, tb = (gen_mm if a.topology.startswith('mm') else gen_st)(a, hdr)
+    shell, tb = (gen_mm if a.topology.startswith('mm') else gen_cr if a.topology.startswith('cr') else gen_st)(a, hdr)
     with open(os.path.join(a.out_dir, 'shell.sv'), 'w') as f:
         f.write(shell + '\n')
     with open(os.path.join(a.out_dir, 'tb.sv'), 'w') as f:

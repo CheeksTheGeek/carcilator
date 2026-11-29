@@ -11,7 +11,7 @@ JOBS=${JOBS:-1}
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
 export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/obus} TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/obus/tmp}
 mkdir -p "$TMPDIR"
-sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/avalon-carc/Cargo.toml.in" > "$HERE/crates/avalon-carc/Cargo.toml"
+for c in amba-carc avalon-carc; do sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/$c/Cargo.toml.in" > "$HERE/crates/$c/Cargo.toml"; done
 cd "$HERE/crates/avalon"
 taskset -c "$CPUS" cargo test -j"$JOBS" --release "$@"
 taskset -c "$CPUS" cargo clippy -j"$JOBS" --release --all-targets -- -D warnings

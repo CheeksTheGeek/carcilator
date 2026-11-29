@@ -6,6 +6,7 @@ use amba::mgr::{Manager, MgrCfg};
 use amba::sub::{SubCfg, Subordinate};
 use amba::types::{Cfg as AxiCfg, Xf};
 use avalon::bridge::{AvmToAxi, AxiToAvm};
+use avalon::credit;
 use avalon::irq;
 use avalon::mm::harness::{Pair, Report};
 use avalon::mm::*;
@@ -282,7 +283,7 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
         ac.id_bits = 4;
         let mut hc = HostCfg::new(c.clone());
         hc.seed = seed;
-        hc.n_ops = 300;
+        hc.n_ops = if bytes == 8 { 900 } else { 300 };
         let mut host = Host::new(hc);
         let mut br = AvmToAxi::new(c.clone());
         let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
@@ -308,6 +309,8 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
         assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
         assert!(host.errors.is_empty(), "{:?}", host.errors.iter().take(5).collect::<Vec<_>>());
         assert!(br.transfers > 200);
+        // a burst that crosses a 4 KB boundary is split into AXI bursts that do not (AXI REQ-7)
+        assert!(bytes == 4 || br.splits > 0, "{bytes}B: no burst crossed a 4 KB boundary");
         for a in 0..0x440 * bytes as u64 {
             assert_eq!(sub.mem.read_byte(a), host.shadow().read_byte(a), "byte {a:#x}");
         }
@@ -350,4 +353,82 @@ fn axi_manager_through_axi2avm_into_an_avalon_agent() {
         assert!(br.host.errors.is_empty(), "{:?}", br.host.errors.iter().take(5).collect::<Vec<_>>());
         assert!(br.writes > 20 && br.reads > 20);
     }
+}
+
+/// Line-wrapped bursts (AV 3.5.5.3): the spec's example, a 64-byte line read at 0xC, returns 0xC, 0x10, .. 0x3C, 0x0, 0x4, 0x8.
+#[test]
+fn line_wrapped_burst_address_order_known_answer() {
+    let mut c = AvmCfg::new(4);
+    c.linewrap = true;
+    let order: Vec<u64> = (0..16).map(|i| c.beat_addr(3, 16, i)).collect();
+    assert_eq!(order, vec![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2], "word addresses of the 0xC burst");
+    assert_eq!((0..4).map(|i| c.beat_addr(6, 4, i)).collect::<Vec<_>>(), vec![6, 7, 4, 5]);
+    c.linewrap = false;
+    assert_eq!((0..4).map(|i| c.beat_addr(6, 4, i)).collect::<Vec<_>>(), vec![6, 7, 8, 9]);
+}
+
+#[test]
+fn line_wrapped_bursts_clean_and_the_scoreboard_sees_a_missing_wrap() {
+    for (bytes, seed) in [(4usize, 41u64), (8, 42)] {
+        let mut c = bursting(bytes);
+        c.linewrap = true;
+        let (r, _) = run(c, seed, |h, _| {
+            h.n_ops = 400;
+            h.burst_pct = 70;
+        });
+        assert_clean(&r, &format!("linewrap {bytes}B"));
+    }
+    // an Agent that increments instead of wrapping is caught by the Host's read-back scoreboard
+    let mut hc = bursting(4);
+    hc.linewrap = true;
+    let ac = bursting(4);
+    let mut h = HostCfg::new(hc);
+    h.n_ops = 400;
+    h.burst_pct = 70;
+    let a = AgentCfg::new(ac);
+    let mut p = Pair::new(h, a);
+    let r = p.run(3, 600_000);
+    assert!(!r.scoreboard.is_empty() || r.memory_mismatch.is_some(), "a non-wrapping agent was not noticed");
+}
+
+// ---- Avalon-ST credit interface
+
+fn cr_run(symbols: usize, max_credit: u32, seed: u64, f: impl FnOnce(&mut credit::SourceCfg, &mut credit::SinkCfg)) -> (bool, Vec<credit::Violation>, Vec<String>, credit::Pair) {
+    let cfg = credit::CrCfg::new(symbols, max_credit);
+    let mut s = credit::SourceCfg::new(cfg.clone());
+    let mut k = credit::SinkCfg::new(cfg);
+    s.seed = seed;
+    s.gen_cfg.seed = seed;
+    k.gen_cfg.seed = seed;
+    k.seed = seed ^ 0x33;
+    f(&mut s, &mut k);
+    let mut p = credit::Pair::new(s, k);
+    let (done, v, e) = p.run(400_000);
+    (done, v, e, p)
+}
+
+#[test]
+fn credit_interface_clean_over_depths_and_rates() {
+    for (sym, max, seed, valid, pop) in [(4usize, 8u32, 1u64, 90u32, 50u32), (4, 1, 2, 100, 100), (8, 3, 3, 100, 20), (1, 256, 4, 100, 90), (4, 16, 5, 30, 100)] {
+        let (done, v, e, p) = cr_run(sym, max, seed, |s, k| {
+            s.valid_pct = valid;
+            k.pop_pct = pop;
+        });
+        assert!(done && v.is_empty() && e.is_empty(), "sym {sym} max {max}: done={done} violations={:?} scoreboard={:?}", v.iter().take(3).map(|x| x.to_string()).collect::<Vec<_>>(), e.iter().take(3).collect::<Vec<_>>());
+        assert!(p.ck.stats.beats > 100 && p.ck.stats.max_outstanding <= u64::from(max), "{:?}", p.ck.stats);
+    }
+}
+
+#[test]
+fn credit_backpressure_is_exercised_and_returns_happen() {
+    let (done, v, e, p) = cr_run(4, 4, 7, |s, k| {
+        s.valid_pct = 60;
+        s.return_pct = 50;
+        k.pop_pct = 30;
+        k.update_pct = 40;
+    });
+    assert!(done && v.is_empty() && e.is_empty());
+    assert!(p.ck.stats.starved_cycles > 50, "the Source was never out of credit: {:?}", p.ck.stats);
+    assert!(p.src.returned > 5, "no credit was returned: {}", p.src.returned);
+    assert!(p.snk.max_buffered <= 4, "the Sink buffer exceeded maxCredit: {}", p.snk.max_buffered);
 }

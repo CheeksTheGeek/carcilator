@@ -65,6 +65,13 @@ are signal-validity rules. Applicability: `cfg` = only when the interface has th
 |----|------|---------|--------|------|
 | IRQ-1 | IrqDropped | all | AV 4.1 (irq must be asserted until acknowledged on the associated agent) | an `irq` bit does not fall unless an acknowledging access to the agent was accepted since it rose |
 | IRQ-2 | XIrq | all | AV 4.1 (derived) | `irq` is not X/Z |
+| CR-1 | ValidWithoutCredit | credit | AV 6.2 valid, 6.2.2 | `valid` is asserted only while the Source holds credit; credit handed out by `update` can be used from the next cycle, not in the cycle of the `update` |
+| CR-2 | CreditOverflow | credit | AV 6.2.2 (credits are cumulative), Table 21 maxCredit | the credit outstanding (handed out by `update`, neither used by a `valid` cycle nor returned by `return_credit`) never exceeds `maxCredit` |
+| CR-3 | UpdateWithData | credit | AV 6.2.2 | a Sink that has handed out `maxCredit` credits does not send an `update` in the cycle in which it receives data (no combinational loop) |
+| CR-4 | ReturnWithoutCredit | credit | AV 6.2 return_credit, 6.2.3 | `return_credit` (one credit given back) is asserted only while the Source holds credit |
+| CR-5 | CreditRange | credit | AV 6.2 credit, Table 21 maxCredit | the `credit` value of an `update` is at most `maxCredit` (the bus is ceil(log2(maxCredit + 1)) bits wide) |
+| CR-6 | XUnknown | credit | AV 6.2 valid, update, return_credit, credit (derived) | `valid`, `update`, `return_credit`, the `credit` value of an `update` and the payload of a `valid` cycle are not X/Z |
+| CSYS-1 | Timeout | credit | hygiene | no data and no `update` for `timeout` cycles (a Sink that never hands credit back starves the Source) |
 
 ## Not passively checkable (or not checked)
 
@@ -82,7 +89,7 @@ are signal-validity rules. Applicability: `cfg` = only when the interface has th
 | NC-10 | Avalon-ST `beatsPerCycle` > 1, `firstSymbolInHighOrderBits`, `dataBitsPerSymbol` other than 8, `errorDescriptor`, `emptyWithinPacket` | AV 5.4 | gap: byte symbols, one beat per cycle, `empty` valid on the last beat only |
 | NC-11 | the sink checks `empty` only on `endofpacket` cycles; the source may drive any `data` or `valid`-qualified signal when `valid` is LOW | AV 5.11, 5.8 | permissions |
 | NC-12 | readyLatency / readyAllowance adaptation between interfaces with different values | AV 5.9.1 Table 19 | needs both ends of a connection; the models take one configuration |
-| NC-13 | Avalon-ST credit interfaces (`credit`, `data credit`, user signals) | AV chapter 6 | gap: not modelled |
+| NC-13 | Avalon-ST credit interfaces: `error`, `channel`, per-symbol and per-packet user signals; `firstSymbolInHighOrderBits`; the arbitrary-delay credit path of an interconnect | AV 6.2, 6.3 | gap: the credit interface is modelled with data, packets (`startofpacket` / `endofpacket` / `empty`), `update`, `credit`, `return_credit` (rows CR-*); the models register every output, so the path has a one-cycle delay each way |
 | NC-14 | clock and reset interfaces (clock source / sink properties, reset sink / source) | AV chapter 2 | gap: every model takes one clock and one reset; only the reset level is used |
 | NC-15 | conduit and tristate-conduit interfaces carry arbitrary roles; no protocol | AV chapters 7, 8 | nothing to check: roles and widths are user defined, matching is a connection property |
 | NC-16 | interrupt receiver priority (bit 0 first) and the receiver's servicing latency | AV 4.2 | implementation defined; the Receiver model services lowest bit first |

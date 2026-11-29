@@ -2,7 +2,8 @@
 //! Avalon-MM <-> AXI4 bridges (written against the `amba` signal bundles; the AXI side is checked by `amba::check::Checker`).
 //!
 //! * [`AvmToAxi`]: an Avalon-MM Agent that is an AXI4 Manager. One transaction at a time (`waitrequest` HIGH while it is in flight): an
-//!   Avalon write burst becomes one AXI INCR burst (`byteenable` becomes `WSTRB` per beat), a read burst one AR with `len = burstcount - 1`.
+//!   Avalon write burst becomes AXI INCR bursts (`byteenable` becomes `WSTRB` per beat), a read burst AR commands with `len = beats - 1`; a burst that
+//!   would cross a 4 KB boundary (AXI REQ-7, H A3.4.1) is split at the boundary into consecutive AXI bursts.
 //!   `writeresponsevalid` / `response` are produced when the interface has them (SLVERR / DECERR map to response 2 / 3).
 //! * [`AxiToAvm`]: an AXI4 Subordinate that is an Avalon-MM Host (the scripted interface of [`crate::mm::Host`]): INCR bursts of
 //!   full-width aligned beats become Avalon bursts (split at the interface's longest burst); `WSTRB` becomes `byteenable`.
@@ -38,7 +39,29 @@ pub struct AvmToAxi {
     rq: VecDeque<RBeat>,
     got: u32,
     resp_out: Option<u8>,
+    /// the AXI bursts still to issue for the current Avalon burst: (byte address, first beat, beats)
+    chunks: VecDeque<(u64, usize, usize)>,
+    /// write: one past the last beat of the burst being sent
+    chunk_end: usize,
+    /// worst response of the AXI bursts of the current write
+    wresp: u8,
     pub transfers: u64,
+    /// Avalon bursts that were split at a 4 KB boundary
+    pub splits: u64,
+}
+
+/// Split `beats` words of `nb` bytes starting at byte address `addr` at 4 KB boundaries.
+fn split_4k(addr: u64, beats: usize, nb: u64) -> VecDeque<(u64, usize, usize)> {
+    let mut out = VecDeque::new();
+    let mut first = 0;
+    while first < beats {
+        let a = addr + first as u64 * nb;
+        let room = ((4096 - a % 4096) / nb).max(1) as usize;
+        let n = room.min(beats - first);
+        out.push_back((a, first, n));
+        first += n;
+    }
+    out
 }
 
 fn avs_resp(r: u8) -> u8 {
@@ -52,7 +75,7 @@ fn avs_resp(r: u8) -> u8 {
 impl AvmToAxi {
     pub fn new(cfg: AvmCfg) -> Self {
         let avs = AvS { readdata: vec![0; cfg.data_bytes], ..Default::default() };
-        AvmToAxi { avs, axi: MgrSig::default(), cfg, st: A2X::Idle, addr: 0, total: 0, beats: VecDeque::new(), w_sent: 0, aw_done: false, ar_done: false, rq: VecDeque::new(), got: 0, resp_out: None, transfers: 0 }
+        AvmToAxi { avs, axi: MgrSig::default(), cfg, st: A2X::Idle, addr: 0, total: 0, beats: VecDeque::new(), w_sent: 0, aw_done: false, ar_done: false, rq: VecDeque::new(), got: 0, resp_out: None, chunks: VecDeque::new(), chunk_end: 0, wresp: 0, transfers: 0, splits: 0 }
     }
 
     /// State summary for failure messages.
@@ -62,6 +85,26 @@ impl AvmToAxi {
 
     pub fn idle(&self) -> bool {
         self.st == A2X::Idle && self.rq.is_empty() && self.resp_out.is_none()
+    }
+
+    /// Issue the next AXI write burst of the current Avalon burst: AW now, its W beats as the channel allows.
+    fn start_write_chunk(&mut self) {
+        let (addr, first, n) = self.chunks.pop_front().expect("a write chunk");
+        self.axi.awvalid = true;
+        self.axi.aw = Req { id: 0, addr, len: (n - 1) as u8, size: self.size(), burst: INCR, ..Default::default() };
+        self.aw_done = false;
+        self.w_sent = first;
+        self.chunk_end = first + n;
+        self.axi.bready = true;
+    }
+
+    /// Issue the next AXI read burst of the current Avalon burst.
+    fn start_read_chunk(&mut self) {
+        let (addr, _, n) = self.chunks.pop_front().expect("a read chunk");
+        self.axi.arvalid = true;
+        self.axi.ar = Req { id: 0, addr, len: (n - 1) as u8, size: self.size(), burst: INCR, ..Default::default() };
+        self.ar_done = false;
+        self.axi.rready = true;
     }
 
     fn size(&self) -> u8 {
@@ -111,36 +154,39 @@ impl AvmToAxi {
                 let be = if c.byteenable { m.byteenable } else { c.be_mask() };
                 self.beats.push_back((m.writedata.clone(), be));
                 if self.beats.len() as u32 == self.total {
-                    self.axi.awvalid = true;
-                    self.axi.aw = Req { id: 0, addr: self.addr * nb as u64, len: (self.total - 1) as u8, size: self.size(), burst: INCR, ..Default::default() };
-                    self.aw_done = false;
-                    self.w_sent = 0;
-                    self.axi.bready = true;
+                    self.chunks = split_4k(self.addr * nb as u64, self.beats.len(), nb as u64);
+                    self.splits += u64::from(self.chunks.len() > 1);
+                    self.wresp = 0;
+                    self.start_write_chunk();
                     self.st = A2X::WrAxi;
                 }
             } else if self.st == A2X::Idle {
-                self.axi.arvalid = true;
-                self.axi.ar = Req { id: 0, addr: m.address * nb as u64, len: (bc - 1) as u8, size: self.size(), burst: INCR, ..Default::default() };
-                self.ar_done = false;
+                self.chunks = split_4k(m.address * nb as u64, bc as usize, nb as u64);
+                self.splits += u64::from(self.chunks.len() > 1);
                 self.got = 0;
                 self.total = bc;
-                self.axi.rready = true;
+                self.start_read_chunk();
                 self.st = A2X::RdAxi;
             }
         }
         match self.st {
             A2X::WrAxi => {
-                if !self.axi.wvalid && self.w_sent < self.beats.len() {
+                if !self.axi.wvalid && self.w_sent < self.chunk_end {
                     let (d, be) = self.beats[self.w_sent].clone();
                     self.axi.wvalid = true;
-                    self.axi.w = WBeat { id: 0, data: d, strb: be, last: self.w_sent + 1 == self.beats.len(), user: 0 };
+                    self.axi.w = WBeat { id: 0, data: d, strb: be, last: self.w_sent + 1 == self.chunk_end, user: 0 };
                 }
                 if a.bvalid && self.axi.bready {
                     self.axi.bready = false;
-                    self.resp_out = Some(avs_resp(a.b.resp));
-                    self.transfers += 1;
-                    self.st = A2X::Idle;
-                    self.beats.clear();
+                    self.wresp = self.wresp.max(a.b.resp);
+                    if self.chunks.is_empty() {
+                        self.resp_out = Some(avs_resp(self.wresp));
+                        self.transfers += 1;
+                        self.st = A2X::Idle;
+                        self.beats.clear();
+                    } else {
+                        self.start_write_chunk();
+                    }
                 }
             }
             A2X::RdAxi if a.rvalid && self.axi.rready => {
@@ -150,6 +196,8 @@ impl AvmToAxi {
                     self.axi.rready = false;
                     self.transfers += 1;
                     self.st = A2X::Idle;
+                } else if a.r.last {
+                    self.start_read_chunk();
                 }
             }
             _ => {}

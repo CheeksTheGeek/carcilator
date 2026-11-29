@@ -502,7 +502,9 @@ impl Checker {
                             let have = self.perm_of_agent(ag, b.address);
                             // a Probe of the block still unanswered on C may already have changed the master's state (A and C are unordered)
                             let probing = self.b_inflight.keys().any(|(s, a)| self.cfg.agent(*s) == ag && block(&self.cfg, *a) == block(&self.cfg, b.address));
-                            if from != have && !probing {
+                            // behind a network (`agent_shift` set) a ProbeAck or Release of the agent may overtake its Acquire: the block may be held less than the Acquire assumed
+                            let behind_network = self.cfg.agent_shift < 32;
+                            if (from != have && !(behind_network && from > have)) && !probing {
                                 self.v(Rule::AcquireFromState, format!("Acquire {} assumes the block is {from:?}, it is {have:?}", b.param));
                             }
                         }

@@ -23,8 +23,11 @@ pub mod check;
 pub mod harness;
 pub mod hub;
 pub mod master;
+pub mod net;
 pub mod slave;
 pub mod sys;
+pub mod topo;
 pub mod types;
+pub mod xbar;
 
 pub use types::*;

@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The Intel P-tile Avalon-ST IP for PCI Express shell core (docs/ref/intel_ptile_ports.md) as a Carcilator foreign module, built on
+# the pcie4-carc transaction core (link + root complex + host programs). Cargo.toml is GENERATED from this template by
+# tools/ptile/build.sh / tools/ptile/test.sh: @CARC_RT@ becomes the carcilator-rt directory of the Carcilator source tree the carcilator
+# binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "ptile-carc"
+description = "Intel P-tile Avalon-ST shell: the pcie4-carc engines behind the P-tile's Avalon-ST TLP interface"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+pcie4-carc = { path = "../pcie4-carc" }
+pcie4-axis = { path = "../pcie4-axis" }
+ptile-axis = { path = "../ptile-axis" }
+
+[profile.release]
+debug = 1

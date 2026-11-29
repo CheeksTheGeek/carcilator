@@ -115,30 +115,20 @@ fn credit_costs() {
 }
 
 #[test]
-fn cdts_model_is_monotone_and_infinite_completions_are_0xfff() {
+fn cdts_model_reports_the_engine_limits_and_infinite_completions_as_0xfff() {
     let mut m = CdtsModel::default();
-    m.set_engine([(Some(10), Some(40)), (Some(8), Some(16)), (None, None)], [(0, 0); 3]);
-    let mut first = [None; 6];
-    let mut last = [0u32; 6];
-    for _ in 0..12 {
+    // [hdr limit, hdr consumed, data limit, data consumed]; limit 0 = infinite
+    m.set_engine([[32, 3, 128, 12], [32, 0, 96, 0], [0, 5, 0, 20]]);
+    let mut seen = [None; 6];
+    for _ in 0..6 {
         let (v, idx) = m.step();
-        let k = credit::counter_of_idx(idx).unwrap();
-        first[k].get_or_insert(u32::from(v));
-        assert!(u32::from(v) >= last[k]);
-        last[k] = u32::from(v);
+        seen[credit::counter_of_idx(idx).unwrap()] = Some(u32::from(v));
     }
-    assert_eq!(first[credit::PH], Some(10));
-    assert_eq!(first[credit::PD], Some(40));
-    assert_eq!(first[credit::CPLH], Some(0xfff));
-    assert_eq!(first[credit::CPLD], Some(0xffff));
-    // a TLP handed over and still queued does not move the limit; once issued (credits leave `avail`) it still does not
-    m.handed(0, 1, 4);
-    m.set_engine([(Some(10), Some(40)), (Some(8), Some(16)), (None, None)], [(1, 4), (0, 0), (0, 0)]);
-    let (v, _) = (0..6).map(|_| m.step()).find(|x| x.1 == 0).unwrap();
-    assert_eq!(v, 10);
-    m.set_engine([(Some(9), Some(36)), (Some(8), Some(16)), (None, None)], [(0, 0); 3]);
-    let (v, _) = (0..6).map(|_| m.step()).find(|x| x.1 == 0).unwrap();
-    assert_eq!(v, 10);
+    assert_eq!(seen, [Some(32), Some(32), Some(0xfff + 5 & 0xfff), Some(128), Some(96), Some(0xffff_u32 + 20 & 0xffff)]);
+    // the limit follows the partner's updates (absolute counts, modulo the counter width)
+    m.set_engine([[0x1010, 3, 0x10_0100, 12], [32, 0, 96, 0], [0, 5, 0, 20]]);
+    assert_eq!(m.value(credit::PH), 0x010);
+    assert_eq!(m.value(credit::PD), 0x0100);
 }
 
 #[test]

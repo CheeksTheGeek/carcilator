@@ -188,6 +188,8 @@ impl Packer {
 #[derive(Debug, Default)]
 pub struct Unpacker {
     open: Option<Tlp>,
+    /// TX direction: there is no `empty` on the TX interface, the Length field says how many DWs the last data cycle holds.
+    pub tx: bool,
 }
 
 impl Unpacker {
@@ -208,7 +210,8 @@ impl Unpacker {
             }
             let Some(t) = self.open.as_mut() else { continue };
             if has_data(t.hdr[0]) {
-                let n = if s.eop { SEG_DWS - usize::from(s.empty & 7) } else { SEG_DWS };
+                let rem = usize::from(tlp::length_dw(t.hdr[0])).saturating_sub(t.data.len());
+                let n = if self.tx { rem.min(SEG_DWS) } else if s.eop { SEG_DWS - usize::from(s.empty & 7) } else { SEG_DWS };
                 t.data.extend_from_slice(&s.data[..n]);
             }
             if s.eop {

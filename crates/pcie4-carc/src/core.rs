@@ -804,6 +804,12 @@ impl Core {
     }
 
     /// `user_clk` cycles so far.
+    /// The endpoint engine's absolute transmit flow-control counters per class `[P, NP, Cpl]`: `[header limit, header consumed, data
+    /// limit, data consumed]` (limit 0 = infinite).
+    pub fn tx_fc(&self) -> [[u32; 4]; 3] {
+        self.ep.borrow().tx_fc
+    }
+
     pub fn cycle(&self) -> u64 {
         self.cycle
     }
@@ -854,11 +860,12 @@ impl Core {
         None
     }
 
-    fn cpl_id(&self) -> u16 {
+    /// The Requester/Completer ID (bus, device, function 0) the endpoint captured from the host's configuration writes.
+    pub fn cpl_id(&self) -> u16 {
         self.ep.borrow().cpl_id
     }
 
-    fn cfg_word(&self, byte: u32) -> u32 {
+    pub fn cfg_word(&self, byte: u32) -> u32 {
         self.ep.borrow().cfg.get((byte / 4) as usize).copied().unwrap_or(0)
     }
 

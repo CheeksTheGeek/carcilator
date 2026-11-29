@@ -121,6 +121,8 @@ pub struct CheckCfg {
     pub tdm_period: u64,
     /// Cycles within which `dl_timer_update_o` must follow a change of speed/width/MPS (`[I]`).
     pub dl_timer_window: u64,
+    /// Credits (header, data) the IP's TX FIFO lets the application overdraw before `tx_st_ready_o` stops it (the guide gives no size: `[I]`).
+    pub credit_slack: [u32; 2],
     /// Stop reporting after this many violations.
     pub max_violations: usize,
 }
@@ -138,6 +140,7 @@ impl CheckCfg {
             flr_limit: 25_000_000,
             tdm_period: 64,
             dl_timer_window: 64,
+            credit_slack: [0, 0],
             max_violations: 100,
         }
     }
@@ -175,6 +178,7 @@ pub struct Checker {
     prev_add: Option<(u8, u8)>,
     cfg_obs: (u8, u8, u8),
     dl_wait: Option<u64>,
+    last_pulse: Option<u64>,
     int_prev: u8,
     int_since: [u64; 8],
     flr_wait: [Option<u64>; 8],
@@ -224,6 +228,7 @@ impl Checker {
             prev_add: None,
             cfg_obs: (0, 0, 0),
             dl_wait: None,
+            last_pulse: None,
             int_prev: 0,
             int_since: [0; 8],
             flr_wait: [None; 8],
@@ -359,14 +364,16 @@ impl Checker {
             let t = state.open.as_mut().expect("open TLP");
             state.slots += 1;
             let hd = has_data(t.hdr[0]);
+            let want = usize::from(tlp::length_dw(t.hdr[0]));
             if hd {
-                let take = if sg.eop { SEG_DWS - usize::from(sg.empty & 7) } else { SEG_DWS };
-                if sg.eop {
-                    // the valid DWs of the last data cycle are what the Length field leaves after the earlier slots
-                    let rem = usize::from(tlp::length_dw(t.hdr[0])).saturating_sub(t.data.len());
-                    if (1..=SEG_DWS).contains(&rem) && rem != take {
-                        self.v("PT-FR-06", format!("{pfx}: empty {} leaves {take} valid DW(s) in the last data cycle, the Length field leaves {rem}", sg.empty));
-                    }
+                // RX: `empty` says how many DWs of the last data cycle are valid; TX has no `empty` (Tbl 56): the Length field does
+                let rem = want.saturating_sub(t.data.len());
+                if !rx && rem == 0 && !sg.sop {
+                    self.v("PT-FR-07", format!("{pfx}: a data cycle beyond the Length field ({want} DW)"));
+                }
+                let take = if rx && sg.eop { SEG_DWS - usize::from(sg.empty & 7) } else { rem.min(SEG_DWS).max(if rx { SEG_DWS } else { 0 }) };
+                if rx && sg.eop && (1..=SEG_DWS).contains(&rem) && rem != take {
+                    self.v("PT-FR-06", format!("{pfx}: empty {} leaves {take} valid DW(s) in the last data cycle, the Length field leaves {rem}", sg.empty));
                 }
                 t.data.extend_from_slice(&sg.data[..take.min(SEG_DWS)]);
             } else if sg.sop && !sg.eop {
@@ -466,6 +473,7 @@ impl Checker {
             for k in [c, credit::PD + c] {
                 if let Some(av) = self.app.avail(k)
                     && av >= credit::modulus(k) / 2
+                    && credit::modulus(k) - av > self.cfg.credit_slack[usize::from(k >= credit::PD)]
                     && !self.infinite(k)
                 {
                     self.v("PT-CR-05", format!("a TLP {:08x?} was accepted with counter {k} overdrawn (limit {:?}, consumed {})", t.hdr, self.app.limit[k], self.app.consumed[k]));
@@ -640,7 +648,9 @@ impl Checker {
                 self.tlv(0, 0x1c).map_or(0, |c| (c & 0x3f) as u8),
             );
             if obs != self.cfg_obs && self.tlv(0, 5).is_some() && self.tlv(0, 0x1c).is_some() {
-                if self.cfg_obs != (0, 0, 0) && self.dl_wait.is_none() {
+                // the pulse may have come before the (multiplexed) value was observed: accept one within the window before
+                let recent = self.last_pulse.is_some_and(|p| self.cycle - p <= self.cfg.dl_timer_window);
+                if self.cfg_obs != (0, 0, 0) && self.dl_wait.is_none() && !recent {
                     self.dl_wait = Some(self.cycle);
                 }
                 self.cfg_obs = obs;
@@ -648,6 +658,7 @@ impl Checker {
         }
         if s.dl_timer_update {
             self.dl_wait = None;
+            self.last_pulse = Some(self.cycle);
         }
         if let Some(c) = self.dl_wait && self.cycle - c > self.cfg.dl_timer_window {
             self.v("PT-ST-02", format!("link speed/width/MPS changed {} cycles ago without a dl_timer_update_o pulse", self.cycle - c));

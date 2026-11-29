@@ -73,6 +73,9 @@ pub struct EpMail {
     pub mgmt_done: Option<u32>,
     /// Transmit credits [P, NP, Cpl].
     pub tx_credit: [TxCredit; 3],
+    /// The engine's absolute transmit flow-control counters per class [P, NP, Cpl]: `[header limit, header consumed, data limit,
+    /// data consumed]` (limit 0 = infinite). The Intel P-tile shell reports them as `tx_cdts_limit_o`.
+    pub tx_fc: [[u32; 4]; 3],
     /// Engine symbol clocks since reset (the program's view).
     pub clocks: u64,
     /// Function-level reset: the core sets this when the FLR sequence ends (`cfg_flr_done`); the program writes the seeded
@@ -328,6 +331,7 @@ fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, 
     let f = &e.flwcntl;
     for t in 0..3 {
         let (lh, ld) = (f.flow_cntl_hdr_credits[0][t], f.flow_cntl_data_credits[0][t]);
+        mb.tx_fc[t] = [lh, f.tx_hdr_credits[0][t], ld, f.tx_data_credits[0][t]];
         mb.tx_credit[t] = TxCredit {
             hdr: if lh == 0 { None } else { Some(lh.wrapping_sub(f.tx_hdr_credits[0][t]) & 0xff) },
             data: if ld == 0 { None } else { Some(ld.wrapping_sub(f.tx_data_credits[0][t]) & 0xfff) },

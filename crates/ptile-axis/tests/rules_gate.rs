@@ -65,9 +65,10 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             set_rx(s, 122, vec![sl.remove(0)]);
         }),
         ("PT-FR-06", |s, _| {
-            let t = mwr(0x4000, 4);
-            let g = seg_of(&t, true, 0); // 8 valid DWs claimed, the Length field says 4
-            set_tx(s, 100, vec![g]);
+            let mut t = mwr(0xA000, 4);
+            t.bar = 0;
+            let g = seg_of(&t, true, 0); // RX: 8 valid DWs claimed, the Length field says 4
+            set_rx(s, 120, vec![g]);
         }),
         ("PT-FR-07", |s, _| {
             let t = mwr(0x4000, 16);

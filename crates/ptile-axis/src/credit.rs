@@ -59,59 +59,38 @@ pub fn cost(dw0: u32, payload_dws: usize) -> Option<(usize, u32, u32)> {
     class(dw0).map(|c| (c, 1, payload_dws.div_ceil(4) as u32))
 }
 
-/// The TX credit limits the application sees. `limit[c]` is the cumulative limit of counter `c` (mod [`modulus`]).
+/// The TX credit limits the application sees, from the engine's absolute flow-control counters: `limit` is the cumulative credit limit
+/// the link partner granted (0 = infinite, as the engine records it) and `consumed` what the IP has issued, per counter.
 #[derive(Clone, Debug, Default)]
 pub struct CdtsModel {
-    /// Cumulative credits the IP has issued toward the link (all TLPs, application's and its own).
+    limit: [u32; 6],
     consumed: [u32; 6],
-    /// Credits the engine still has available: `None` = infinite.
-    avail: [Option<u32>; 6],
-    last: [Option<u32>; 6],
     tdm: usize,
-    /// Credits of handed-over TLPs the engine has not issued yet (not counted as issued).
-    queued: [u32; 6],
 }
 
 impl CdtsModel {
-    /// The engine's remaining credits `[P, NP, CPL]` as (header, data), `None` = infinite, and the credits of the TLPs still in its
-    /// transmit queue.
-    pub fn set_engine(&mut self, avail: [(Option<u32>, Option<u32>); 3], queued: [(u32, u32); 3]) {
-        for c in 0..3 {
-            self.avail[c] = avail[c].0;
-            self.avail[PD + c] = avail[c].1;
-            self.queued[c] = queued[c].0;
-            self.queued[PD + c] = queued[c].1;
+    /// Raw counters per class `[P, NP, CPL]` as `[hdr limit, hdr consumed, data limit, data consumed]`.
+    pub fn set_engine(&mut self, fc: [[u32; 4]; 3]) {
+        for (c, f) in fc.iter().enumerate() {
+            self.limit[c] = f[0];
+            self.consumed[c] = f[1];
+            self.limit[PD + c] = f[2];
+            self.consumed[PD + c] = f[3];
         }
     }
 
-    /// A TLP was handed to the engine's transmit queue (its credits count as consumed once the engine issues it: the model adds
-    /// the credits of the queued TLPs back so the limit does not move until then).
-    pub fn handed(&mut self, c: usize, h: u32, d: u32) {
-        self.consumed[c] = self.consumed[c].wrapping_add(h);
-        self.consumed[PD + c] = self.consumed[PD + c].wrapping_add(d);
-    }
-
-    /// The limit of counter `k`: issued + available, modulo the counter width; infinite credits are advertised as 0xFFF / 0xFFFF
-    /// plus what has been consumed (guide Tbl 57). Never decreases (modulo arithmetic).
-    fn limit(&mut self, k: usize) -> u32 {
+    /// The value of counter `k` modulo its width. Infinite credits are advertised as 0xFFF / 0xFFFF plus what has been consumed
+    /// (guide Tbl 57: the value keeps incrementing as TLPs are sent).
+    pub fn value(&self, k: usize) -> u32 {
         let m = modulus(k);
-        let issued = self.consumed[k].wrapping_sub(self.queued[k]);
-        let base = self.avail[k].unwrap_or(m - 1);
-        let v = issued.wrapping_add(base) % m;
-        // monotone in modulo arithmetic: never report a value behind the previous one
-        let v = match self.last[k] {
-            Some(l) if l.wrapping_add(m).wrapping_sub(v) % m != 0 && l.wrapping_add(m).wrapping_sub(v) % m < m / 2 => l,
-            _ => v,
-        };
-        self.last[k] = Some(v);
-        v
+        if self.limit[k] == 0 { (m - 1).wrapping_add(self.consumed[k]) % m } else { self.limit[k] % m }
     }
 
     /// One cycle of the TDM stream: (`tx_cdts_limit_o`, `tx_cdts_limit_tdm_idx_o`).
     pub fn step(&mut self) -> (u16, u8) {
         let k = self.tdm;
         self.tdm = (self.tdm + 1) % 6;
-        (self.limit(k) as u16, TDM_IDX[k])
+        (self.value(k) as u16, TDM_IDX[k])
     }
 }
 

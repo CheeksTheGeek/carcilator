@@ -7,7 +7,7 @@ use amba::mgr::{Manager, MgrCfg};
 use amba::sub::{SubCfg, Subordinate};
 use amba::types::{Cfg as AxiCfg, Xf};
 use wishbone::bridge::{AxiToWb, WbToAxi};
-use wishbone::check::{Checker, Rule};
+use wishbone::check::Checker;
 use wishbone::harness::Pair;
 use wishbone::master::{Beat, ErrWin, Kind, MasterCfg, WbCycle};
 use wishbone::slave::SlaveCfg;
@@ -231,43 +231,66 @@ fn wb_master_through_wb2axi_into_an_axi_subordinate() {
     }
 }
 
+fn run_axi2wb(pipelined: bool, cti: bool, seed: u64, all_bursts: bool) -> (u64, u64, u64) {
+    let mut wc = WbCfg::new(4);
+    wc.pipelined = pipelined;
+    wc.cti = cti;
+    wc.adr_bits = 16;
+    let mut ac = AxiCfg::axi4(4);
+    ac.id_bits = 4;
+    let mut mc = axi_mgr_cfg(&ac, seed, 250, 0x4000);
+    if all_bursts {
+        mc.fixed = true;
+        mc.wrap = true;
+        mc.narrow = true;
+        mc.unaligned = true;
+        mc.max_len = 16;
+    }
+    let mut mgr = Manager::new(mc);
+    let mut br = AxiToWb::new(wc.clone(), seed);
+    let mut sl = SlaveCfg::new(wc.clone());
+    sl.seed = seed;
+    let mut sub = wishbone::slave::Slave::new(sl);
+    let mut wck = Checker::new(wc.clone());
+    let mut ack = AxiChecker::new(ac);
+    for cyc in 0..3_000_000u64 {
+        let rst = cyc < 3;
+        let (a, b) = (mgr.sig.clone(), br.axi.clone());
+        let (m, s) = (br.master.sig.clone(), sub.sig.clone());
+        ack.sample(!rst, &a, &b, &Xf::default());
+        wck.sample(rst, &m, &s, &WbXf::default());
+        mgr.clock(!rst, &b);
+        br.clock(rst, &a, &s);
+        sub.clock(rst, &m);
+        if !rst && mgr.done() && br.idle() && sub.idle() {
+            break;
+        }
+    }
+    wck.finish();
+    ack.finish();
+    assert!(mgr.done(), "pipelined={pipelined} cti={cti}: AXI manager not finished: {} in flight {}; wb: {:?} / {:?}", br.describe(), mgr.in_flight(), wck.violations.first().map(|v| v.to_string()), ack.violations.first().map(|v| v.to_string()));
+    assert!(wck.violations.is_empty(), "{:?}", wck.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
+    assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
+    assert!(mgr.errors.is_empty(), "{:?}", mgr.errors);
+    assert!(br.master.errors.is_empty(), "{:?}", br.master.errors);
+    assert!(br.writes > 20 && br.reads > 20);
+    let st = &mgr.stats;
+    (st.narrow, st.unaligned, st.bursts[0] + st.bursts[2])
+}
+
 #[test]
 fn axi_manager_through_axi2wb_into_a_wishbone_slave() {
     for (pipelined, cti, seed) in [(false, true, 71u64), (false, false, 72), (true, true, 73)] {
-        let mut wc = WbCfg::new(4);
-        wc.pipelined = pipelined;
-        wc.cti = cti;
-        wc.adr_bits = 16;
-        let mut ac = AxiCfg::axi4(4);
-        ac.id_bits = 4;
-        let mut mgr = Manager::new(axi_mgr_cfg(&ac, seed, 250, 0x4000));
-        let mut br = AxiToWb::new(wc.clone(), seed);
-        let mut sl = SlaveCfg::new(wc.clone());
-        sl.seed = seed;
-        let mut sub = wishbone::slave::Slave::new(sl);
-        let mut wck = Checker::new(wc.clone());
-        let mut ack = AxiChecker::new(ac);
-        for cyc in 0..3_000_000u64 {
-            let rst = cyc < 3;
-            let (a, b) = (mgr.sig.clone(), br.axi.clone());
-            let (m, s) = (br.master.sig.clone(), sub.sig.clone());
-            ack.sample(!rst, &a, &b, &Xf::default());
-            wck.sample(rst, &m, &s, &WbXf::default());
-            mgr.clock(!rst, &b);
-            br.clock(rst, &a, &s);
-            sub.clock(rst, &m);
-            if !rst && mgr.done() && br.idle() && sub.idle() {
-                break;
-            }
-        }
-        wck.finish();
-        ack.finish();
-        assert!(mgr.done(), "pipelined={pipelined} cti={cti}: AXI manager not finished: {} in flight {}; wb: {:?} / {:?}", br.describe(), mgr.in_flight(), wck.violations.first().map(|v| v.to_string()), ack.violations.first().map(|v| v.to_string()));
-        assert!(wck.violations.is_empty(), "{:?}", wck.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
-        assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
-        assert!(mgr.errors.is_empty(), "{:?}", mgr.errors);
-        assert!(br.master.errors.is_empty(), "{:?}", br.master.errors);
-        assert!(br.writes > 20 && br.reads > 20);
-        let _ = Rule::Timeout;
+        run_axi2wb(pipelined, cti, seed, false);
+    }
+}
+
+/// FIXED, WRAP, narrow and unaligned AXI bursts through the bridge: the Wishbone side stays legal (checker) and every AXI read is
+/// answered with the data of the shadow memory (the AXI Manager scoreboard).
+#[test]
+fn axi_manager_all_burst_kinds_through_axi2wb_into_a_wishbone_slave() {
+    for (pipelined, cti, seed) in [(false, true, 81u64), (false, false, 82), (true, true, 83), (false, true, 84)] {
+        let (narrow, unaligned, fw) = run_axi2wb(pipelined, cti, seed, true);
+        assert!(narrow > 5 && unaligned > 5 && fw > 5, "the run must exercise narrow={narrow} unaligned={unaligned} fixed+wrap={fw}");
     }
 }

@@ -76,6 +76,10 @@ impl Encoder {
     pub fn reset(&mut self) {
         self.st.rd = [-1; 16];
     }
+    /// Continue from running disparity `rd` (+1 / -1), for a transmitter that took over a stream it did not encode.
+    pub fn set_rd(&mut self, rd: i32) {
+        self.st.rd[0] = rd;
+    }
     /// Encode one symbol to its 10-bit code group (bit 0 first on the wire, as the pcieVhost lanes).
     pub fn encode(&mut self, byte: u8, k: bool) -> u16 {
         let v = i32::from(byte) | if k { 0x100 } else { 0 };

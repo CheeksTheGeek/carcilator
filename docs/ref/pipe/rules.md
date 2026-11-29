@@ -38,6 +38,16 @@ the code, a rule in the code has no `checked` row, a rule has no negative test, 
 | PIPE-MB-06 | both | The bus is idle while Reset# is asserted and until Reset# is deasserted and PhyStatus has deasserted (the spec's exception, PHY LocalFS/LF updates, is not modelled and not exempted) | §8.29.1 p.158 | checked |
 | PIPE-MB-07 | PHY | The PHY returns the write_ack of a write_committed (and the completion of a read) within the bound (model bound: default 256 PCLK, datasheet-defined in the specification) | §8.29.1 p.158, Table 6-10 | checked |
 | PIPE-MB-08 | both | write_ack and read completion are only sent in answer to an outstanding write_committed / read | Table 6-10 p.67 | checked |
+| PIPE-EB-02 | PHY | RxStatus 001 / 010 (SKP added / removed) is reported on the word that carries the COM of the SKP ordered set (8b/10b), whichever byte of the word COM is in | §8.14 p.135, Fig 8-25, 8-26 | checked |
+| PIPE-EB-03 | PHY | A decode error (RxStatus 100) and an elastic buffer underflow (110) come with the EDB symbol (K30.7) in the data | §8.15.1 p.137, §8.15.3 p.139 | checked |
+| PIPE-EB-04 | PHY | RxStatus 001, 010 and 100..111 are only given with RxValid (the 011 receiver-detect result and a PhyStatus completion are exempt) | §8.15 p.137, Table 6-8 sheet 2 p.65 | checked |
+| PIPE-LPB-01 | PHY | In loopback (P0, TxDetectRx/Loopback=1, TxElecIdle=0) the PHY keeps presenting received data: RxValid does not stay low for 16 PCLK while RxElecIdle is low (defined here: the 64 PCLK settle and 16 PCLK bounds) | §8.16 p.140 | checked |
+| PIPE-LPB-02 | MAC | Loopback is left by deasserting TxDetectRx/Loopback together with or before asserting TxElecIdle (P0, {1,1} is illegal) | §8.16 p.141, §8.23 Table 8-5 p.153 | checked |
+| PIPE-BCN-01 | MAC | The MAC asserts TxElecIdle (ending the beacon) before it leaves P2; in P2 TxDetectRx/Loopback is a don't care while TxElecIdle is low | §8.8 p.131, §8.23 Table 8-5 p.153 | checked |
+| PIPE-BCN-02 | PHY | In P2 (and the PCLK-less PHY-specific states) a deasserted RxElecIdle means a beacon, not data: RxValid stays low | §8.11 p.133, §8.3.1 p.117 | checked |
+| PIPE-ASY-01 | PHY | PhyStatus of a power change between two states without PCLK (P2 and the PHY-specific L1-substate states) stays asserted until AsyncPowerChangeAck and falls within 4 PCLK of it (defined here: the bound) | §8.3.1 p.117, Table 6-7 AsyncPowerChangeAck p.63 | checked |
+| PIPE-ASY-02 | MAC | The MAC asserts AsyncPowerChangeAck while PhyStatus of such a change is asserted (within the 1024 PCLK model bound) and deasserts it once PhyStatus is low | §8.3.1 p.117, Table 6-7 AsyncPowerChangeAck p.63 | checked |
+| PIPE-LNK-01 | MAC | In a multi-lane link the MAC drives the "per-lane or shared" inputs alike on every lane: Rate, Width, PCLK Rate, TxDataValid and TxDetectRx/Loopback (a link-level rule: the lane that differs from lane 0 is named) | §10 Table 10-1 and the paragraph after it, p.188 | checked |
 | PIPE-TS-01 | PHY | In loopback / compliance: TxCompliance sets negative disparity for one byte only | §8.18 p.142 | extracted |
 | PIPE-EQ-01 | MAC | RxEqEval stays set until the PHY's feedback write unless aborted; cleared before the next evaluation | §8.21 p.145 | extracted |
 | PIPE-EQ-02 | PHY | After an aborted RxEqEval the PHY completes as quickly as possible | §8.21 p.145 | extracted |

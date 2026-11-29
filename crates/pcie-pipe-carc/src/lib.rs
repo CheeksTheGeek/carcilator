@@ -15,7 +15,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use pcie_pipe::partner;
 use pcie_pipe::phy::{Phy, PhyCfg, PhyFaults};
 use pcie_pipe::pipe::{MacSigs, PhySigs};
-use pcie_pipe::rules::{CheckCfg, Checker};
+use pcie_pipe::rules::{CheckCfg, Checker, LinkChecker};
 
 struct LanePorts {
     tx_data: usize,
@@ -32,6 +32,7 @@ struct LanePorts {
     rx_termination: usize,
     m2p: usize,
     pclk_change_ack: usize,
+    async_power_change_ack: usize,
     // outputs
     rx_data: usize,
     rx_data_k: usize,
@@ -48,6 +49,7 @@ struct LanePorts {
 pub struct PipePhyCore {
     phy: Phy,
     chk: Vec<Checker>,
+    link: LinkChecker,
     check: bool,
     stop_on_violation: bool,
     last: Vec<PhySigs>,
@@ -57,6 +59,8 @@ pub struct PipePhyCore {
     lanes: Vec<LanePorts>,
     edges: u64,
     reported: usize,
+    /// Violations already printed, per lane checker and (last) the link checker.
+    cursor: Vec<usize>,
     x_reports: u64,
     stop_at: Option<u64>,
     pub violations: Vec<String>,
@@ -65,6 +69,10 @@ pub struct PipePhyCore {
 // SAFETY: see crates/pcievhost-carc/src/lib.rs: the model owns its whole Rc graph (the partner's Runner) and a simulation runs on
 // one thread for its whole life.
 unsafe impl Send for PipePhyCore {}
+
+fn parse_num(v: &str) -> u64 {
+    v.strip_prefix("0x").map_or_else(|| v.parse().expect("number"), |h| u64::from_str_radix(h, 16).expect("hex number"))
+}
 
 fn idx(init: &Init<'_>, out: bool, name: &str) -> usize {
     let r = if out { init.output_index(name) } else { init.input_index(name) };
@@ -85,6 +93,12 @@ pub fn phy_fault(name: &str, f: &mut PhyFaults) -> bool {
         "standby_status_stuck" => f.standby_status_stuck = true,
         "spurious_write_ack" => f.spurious_write_ack_at = Some(1000),
         "rxdv_wrong_rate" => f.rxdv_wrong_rate = true,
+        "skp_status_off_com" => f.skp_status_off_com = true,
+        "decode_err_no_edb" => f.decode_err_no_edb = true,
+        "error_status_without_rxvalid" => f.error_status_without_rxvalid = true,
+        "loopback_drops_rxvalid" => f.loopback_drops_rxvalid = true,
+        "rxvalid_in_p2" => f.rxvalid_in_p2 = true,
+        "async_ack_ignored" => f.async_ack_ignored = true,
         _ => return false,
     }
     true
@@ -108,6 +122,33 @@ impl Foreign for PipePhyCore {
         if let Some(f) = init.plusarg("PIPE_PHY_FAULT=") {
             assert!(phy_fault(f, &mut cfg.faults), "pcie-pipe-carc: unknown +PIPE_PHY_FAULT={f}");
         }
+        // the lane a PHY fault hits (every lane when absent)
+        if let Some(l) = init.plusarg("PIPE_FAULT_LANE=") {
+            cfg.faults.lane = Some(l.parse().expect("+PIPE_FAULT_LANE=<lane>"));
+        }
+        // line-side stimuli: lane-to-lane skew in symbol times (`1,2,3` per lane), swapped lanes (bit mask), clock offset of the
+        // elastic buffer, a bad code group in the n-th SKP of a lane, a beacon window, the asynchronous power handshake
+        if let Some(v) = init.plusarg("PIPE_LANE_SKEW=") {
+            cfg.lane_skew = v.split(',').map(|x| x.trim().parse().expect("+PIPE_LANE_SKEW=a,b,c")).collect();
+        }
+        if let Some(v) = init.plusarg("PIPE_RX_INVERT=") {
+            cfg.rx_invert = parse_num(v) as u32;
+        }
+        if let Some(v) = init.plusarg("PIPE_EB_PPM=") {
+            cfg.eb.ppm = v.parse().expect("+PIPE_EB_PPM=<ppm>");
+        }
+        if let Some(v) = init.plusarg("PIPE_EB_THRESH=") {
+            cfg.eb.thresh = v.parse().expect("+PIPE_EB_THRESH=<n>");
+        }
+        if let Some(v) = init.plusarg("PIPE_LINE_ERR_SKP=") {
+            let (l, n) = v.split_once(':').expect("+PIPE_LINE_ERR_SKP=<lane>:<n>");
+            cfg.line_error_skp = Some((l.parse().expect("lane"), n.parse().expect("n")));
+        }
+        if let Some(v) = init.plusarg("PIPE_BEACON=") {
+            let (a, b) = v.split_once(':').expect("+PIPE_BEACON=<from>:<to> (PCLK cycles)");
+            cfg.beacon_rx = Some((a.parse().expect("from"), b.parse().expect("to")));
+        }
+        cfg.async_power = init.plusarg("PIPE_ASYNC_POWER=") == Some("1");
         let lp: Vec<LanePorts> = (0..lanes)
             .map(|l| {
                 let i = |n: &str| idx(init, false, &format!("{n}_{l}"));
@@ -127,6 +168,7 @@ impl Foreign for PipePhyCore {
                     rx_termination: i("rx_termination"),
                     m2p: i("m2p_message_bus"),
                     pclk_change_ack: i("pclk_change_ack"),
+                    async_power_change_ack: i("async_power_change_ack"),
                     rx_data: o("rx_data"),
                     rx_data_k: o("rx_data_k"),
                     rx_valid: o("rx_valid"),
@@ -140,10 +182,12 @@ impl Foreign for PipePhyCore {
                 }
             })
             .collect();
+        let cfg_async = cfg.async_power;
         let partner = partner::endpoint(1, lanes as u32, max_rate >= 1);
         PipePhyCore {
             phy: Phy::new(cfg, partner),
-            chk: (0..lanes).map(|l| Checker::new(CheckCfg::new(pclk_mhz, max_rate, l))).collect(),
+            chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
+            link: LinkChecker::new(),
             check: init.plusarg("PIPE_CHECK=") != Some("0"),
             stop_on_violation: init.plusarg("PIPE_STOP_ON_VIOLATION=") != Some("0"),
             last: vec![PhySigs { phy_status: true, rx_elec_idle: true, rx_standby_status: true, ..Default::default() }; lanes],
@@ -153,6 +197,7 @@ impl Foreign for PipePhyCore {
             lanes: lp,
             edges: 0,
             reported: 0,
+            cursor: vec![0; lanes + 1],
             x_reports: 0,
             stop_at: None,
             violations: Vec::new(),
@@ -210,6 +255,7 @@ impl Foreign for PipePhyCore {
                 tx_sync_header: 0,
                 m2p: (io.input_u64(p.m2p) & 0xff) as u8,
                 pclk_change_ack: b(p.pclk_change_ack),
+                async_power_change_ack: b(p.async_power_change_ack),
             });
         }
         if !x_here.is_empty() && self.check {
@@ -225,13 +271,25 @@ impl Foreign for PipePhyCore {
             for (l, c) in self.chk.iter_mut().enumerate() {
                 c.step(&mac[l], &self.last[l]);
             }
-            let total: usize = self.chk.iter().map(|c| c.violations.len()).sum();
-            if total > self.reported {
-                let all: Vec<_> = self.chk.iter().flat_map(|c| c.violations.iter()).collect();
-                for v in all.iter().skip(self.reported) {
+            self.link.step(&mac);
+            // print what is new, per source (lane checkers, then the link checker), so that a violation on a low lane found after
+            // one on a high lane is not lost
+            let mut printed = 0usize;
+            for (i, c) in self.chk.iter().enumerate() {
+                for v in c.violations.iter().skip(self.cursor[i]) {
                     io.print(&format!("{v}\n"));
+                    printed += 1;
                 }
-                self.reported = total;
+                self.cursor[i] = c.violations.len();
+            }
+            let lc = self.chk.len();
+            for v in self.link.violations.iter().skip(self.cursor[lc]) {
+                io.print(&format!("{v}\n"));
+                printed += 1;
+            }
+            self.cursor[lc] = self.link.violations.len();
+            if printed > 0 {
+                self.reported += printed;
                 if self.stop_on_violation && self.stop_at.is_none() {
                     self.stop_at = Some(self.edges + 200);
                 }
@@ -267,11 +325,24 @@ impl PipePhyCore {
 impl Drop for PipePhyCore {
     fn drop(&mut self) {
         if self.check {
-            let n: usize = self.chk.iter().map(|c| c.violations.len()).sum();
+            let n: usize = self.chk.iter().map(|c| c.violations.len()).sum::<usize>() + self.link.violations.len();
             let compl: u64 = self.chk.iter().map(|c| c.completions).sum();
             eprintln!("pcie-pipe: checker: {n} violation(s), {} X report(s), {compl} PhyStatus completions over {} PCLK edges", self.x_reports, self.edges);
             // symbols carried per byte position of the data-path word (all lanes): a byte position above 0 that stays 0 never carried one
             let (p, _) = (&self.phy, ());
+            eprintln!(
+                "pcie-pipe: eb added={} removed={} overflow={} underflow={} drift_more={} drift_less={} loop_sent={} loop_tail={} beacon_tx={:?} beacon_rx={:?}",
+                self.phy.eb_added,
+                self.phy.eb_removed,
+                self.phy.eb_overflow,
+                self.phy.eb_underflow,
+                self.phy.drift_more,
+                self.phy.drift_less,
+                self.phy.loop_sent,
+                self.phy.loop_tail_sent,
+                self.phy.beacon_tx_cycles,
+                self.phy.beacon_rx_cycles
+            );
             eprintln!("pcie-pipe: bytes tx_sym={:?} tx_k={:?} rx_sym={:?} rx_k={:?}", p.tx_sym, p.tx_k, p.rx_sym, p.rx_k);
         }
     }

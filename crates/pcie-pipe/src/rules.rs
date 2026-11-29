@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The PIPE protocol checker: every rule of `docs/ref/pipe/rules.md` marked `checked`, named by its stable ID and cited to Rev 7.1.
-//! One [`Checker`] watches one lane (message-bus rules only on lane 0). Feed it, every PCLK, the MAC's signals of the cycle and
+//! One [`Checker`] watches one lane (every lane has its own message bus); the one rule that compares lanes with each other (PIPE-LNK-01)
+//! is the [`LinkChecker`]'s. Feed a [`Checker`], every PCLK, the MAC's signals of the cycle and
 //! the PHY's signals visible in the same cycle (the PHY's registered outputs of the previous edge).
 
 use crate::mbus::{self, Dec, Msg};
@@ -57,6 +58,16 @@ rules![
     ("PIPE-MB-06", Both, "8.29.1 p.158", "bus idle during reset and until PhyStatus deasserts"),
     ("PIPE-MB-07", Phy, "8.29.1 p.158, Table 6-10", "write_ack / read completion within the bound"),
     ("PIPE-MB-08", Both, "Table 6-10 p.67", "write_ack / read completion only in answer to a request"),
+    ("PIPE-EB-02", Phy, "8.14 p.135", "RxStatus SKP added / removed rides on the word that carries COM of the SKP ordered set"),
+    ("PIPE-EB-03", Phy, "8.15.1, 8.15.3 pp.137-139", "decode error (100) and underflow (110) words carry an EDB symbol"),
+    ("PIPE-EB-04", Phy, "8.15 p.137", "RxStatus 001, 010, 100..111 only with RxValid"),
+    ("PIPE-LPB-01", Phy, "8.16 p.140", "in loopback the PHY keeps presenting received data (RxValid follows an active line)"),
+    ("PIPE-LPB-02", Mac, "8.16 p.141, 8.23 Table 8-5 p.153", "loopback is left by deasserting TxDetectRx/Loopback with or before asserting TxElecIdle"),
+    ("PIPE-BCN-01", Mac, "8.8 p.131", "the MAC asserts TxElecIdle (ends the beacon) before leaving P2"),
+    ("PIPE-BCN-02", Phy, "8.11 p.133, 8.3.1 p.117", "in P2 a deasserted RxElecIdle is a beacon, not data: RxValid stays low"),
+    ("PIPE-ASY-01", Phy, "8.3.1 p.117, Table 6-7 AsyncPowerChangeAck p.63", "PhyStatus of a change between states without PCLK stays up until AsyncPowerChangeAck and falls within 4 PCLK of it"),
+    ("PIPE-ASY-02", Mac, "8.3.1 p.117, Table 6-7 AsyncPowerChangeAck p.63", "AsyncPowerChangeAck follows PhyStatus of such a change (within the bound) and drops once PhyStatus is low"),
+    ("PIPE-LNK-01", Mac, "Rev 7.1 10 Table 10-1, p.188", "Rate, Width, PCLK Rate, TxDataValid and TxDetectRx/Loopback are driven alike on every lane"),
 ];
 
 pub fn rule_index(id: &str) -> usize {
@@ -88,11 +99,13 @@ pub struct CheckCfg {
     /// PIPE-MB-07: PCLKs a write_ack / read completion may take.
     pub mb_bound: u64,
     pub lane: usize,
+    /// The PHY has PCLK-less PHY-specific power states with the AsyncPowerChangeAck handshake (PhyCfg::async_power).
+    pub async_power: bool,
 }
 
 impl CheckCfg {
     pub fn new(pclk_mhz: u32, max_rate: u8, lane: usize) -> Self {
-        CheckCfg { pclk_mhz, max_rate, status_bound: 1024, mb_bound: 256, lane }
+        CheckCfg { pclk_mhz, max_rate, status_bound: 1024, mb_bound: 256, lane, async_power: false }
     }
 }
 
@@ -128,6 +141,13 @@ pub struct Checker {
     rx_valid_run: u32,
     standby_run: u32,
     prev_status: u8,
+    prev_word: (u32, u8),
+    lb_run: u32,
+    rxv_low_run: u32,
+    pend_async: bool,
+    async_open: Option<u64>,
+    ack_seen: Option<u64>,
+    ack_idle: u32,
     m2p: Mon,
     p2m: Mon,
     /// Count of PhyStatus pulses seen and requests made, for statistics.
@@ -152,6 +172,13 @@ impl Checker {
             rx_valid_run: 0,
             standby_run: 0,
             prev_status: 0,
+            prev_word: (0, 0),
+            lb_run: 0,
+            rxv_low_run: 0,
+            pend_async: false,
+            async_open: None,
+            ack_seen: None,
+            ack_idle: 0,
             m2p: Mon::default(),
             p2m: Mon::default(),
             completions: 0,
@@ -227,7 +254,11 @@ impl Checker {
         } else {
             self.ps_run = 0;
         }
-        self.check("PIPE-STA-01", self.ps_run >= 2 && !quiet_phase && !self.in_reset_edge(), || "PhyStatus held for more than one PCLK".into());
+        self.check(
+            "PIPE-STA-01",
+            self.ps_run >= 2 && !quiet_phase && !self.in_reset_edge() && self.async_open.is_none(),
+            || "PhyStatus held for more than one PCLK".into(),
+        );
 
         // ---- requests
         if !quiet_phase {
@@ -239,6 +270,11 @@ impl Checker {
                     self.event("PIPE-PWR-02", format!("PowerDown {} -> {} while a request waits for PhyStatus", pm.power_down, m.power_down));
                 }
                 let (o, n) = (pm.power_down, m.power_down);
+                let pclkless = |x: u8| x == pd::P2 || x > 3;
+                self.pend_async = self.cfg.async_power && pclkless(o) && pclkless(n);
+                if o == pd::P2 && !m.tx_elec_idle {
+                    self.event("PIPE-BCN-01", "PowerDown left P2 while TxElecIdle is deasserted (a beacon is still being transmitted)".into());
+                }
                 let legal = (o == pd::P0 && matches!(n, pd::P0S | pd::P1 | pd::P2)) || (n == pd::P0 && matches!(o, pd::P0S | pd::P1 | pd::P2)) || o > 3 || n > 3;
                 if !legal {
                     self.event("PIPE-PWR-01", format!("illegal PowerDown transition {o} -> {n}"));
@@ -267,7 +303,9 @@ impl Checker {
             if det_rise {
                 let legal_detect = (m.power_down == pd::P1 || m.power_down == pd::P2) && m.tx_elec_idle;
                 let loopback = m.power_down == pd::P0 && !m.tx_elec_idle;
-                if !legal_detect && !loopback {
+                // P2 with TxElecIdle deasserted is a beacon: TxDetectRx/Loopback is a don't care there (Table 8-5)
+                let beacon = m.power_down == pd::P2 && !m.tx_elec_idle;
+                if !legal_detect && !loopback && !beacon {
                     self.event("PIPE-DET-01", format!("TxDetectRx in power state {} with TxElecIdle={}", m.power_down, m.tx_elec_idle as u8));
                 }
                 if legal_detect {
@@ -295,6 +333,10 @@ impl Checker {
                 None => self.event("PIPE-STA-02", "PhyStatus pulse with no request outstanding".into()),
                 Some((kind, _)) => {
                     pend_done = true;
+                    if kind == Pend::Power && std::mem::take(&mut self.pend_async) {
+                        self.async_open = Some(self.cycle);
+                        self.ack_seen = None;
+                    }
                     if kind == Pend::Detect {
                         let ok = p.rx_status == rxs::OK || p.rx_status == rxs::DETECTED;
                         self.check("PIPE-DET-03", !ok, || format!("receiver detect completed with RxStatus {:03b}", p.rx_status));
@@ -321,6 +363,51 @@ impl Checker {
             );
             self.check("PIPE-PWR-04", m.tx_compliance && m.power_down != pd::P0, || format!("TxCompliance in power state {}", m.power_down));
             self.check("PIPE-EI-01", m.tx_elec_idle != pm.tx_elec_idle && !m.tx_data_valid, || "TxElecIdle changed while TxDataValid=0".into());
+        }
+
+        // ---- loopback, beacon, asynchronous power change
+        if !quiet_phase {
+            let lb = m.power_down == pd::P0 && m.tx_detect_rx && !m.tx_elec_idle && !m.rx_standby && self.pend.is_none();
+            self.lb_run = if lb { self.lb_run + 1 } else { 0 };
+            self.rxv_low_run = if !p.rx_valid && !p.rx_elec_idle { self.rxv_low_run + 1 } else { 0 };
+            self.check("PIPE-LPB-01", self.lb_run > 64 && self.rxv_low_run >= 16, || "RxValid low for 16 PCLK in loopback while the line is active".into());
+            self.check(
+                "PIPE-LPB-02",
+                m.power_down == pd::P0 && pm.tx_detect_rx && m.tx_detect_rx && m.tx_elec_idle && !pm.tx_elec_idle,
+                || "TxElecIdle asserted while TxDetectRx/Loopback is still asserted in P0".into(),
+            );
+            self.check(
+                "PIPE-BCN-02",
+                (m.power_down == pd::P2 || m.power_down > 3) && pm.power_down == m.power_down && self.pend.is_none() && p.rx_valid,
+                || "RxValid asserted in P2".into(),
+            );
+            if let Some(t0) = self.async_open {
+                if m.async_power_change_ack && self.ack_seen.is_none() {
+                    self.ack_seen = Some(self.cycle);
+                }
+                match self.ack_seen {
+                    Some(t) if self.cycle - t > 4 && p.phy_status => {
+                        self.event("PIPE-ASY-01", format!("PhyStatus still asserted {} PCLK after AsyncPowerChangeAck", self.cycle - t));
+                        self.async_open = None;
+                    }
+                    None if !p.phy_status => {
+                        self.event("PIPE-ASY-01", "PhyStatus fell before the MAC's AsyncPowerChangeAck".into());
+                        self.async_open = None;
+                    }
+                    _ if !p.phy_status => self.async_open = None,
+                    None if self.cycle - t0 > self.cfg.status_bound => {
+                        self.event("PIPE-ASY-02", format!("no AsyncPowerChangeAck {} PCLK after PhyStatus", self.cycle - t0));
+                        self.async_open = None;
+                    }
+                    _ => {}
+                }
+            }
+            if m.async_power_change_ack && !(p.phy_status && self.async_open.is_some()) {
+                self.ack_idle += 1;
+            } else if !m.async_power_change_ack {
+                self.ack_idle = 0;
+            }
+            self.check("PIPE-ASY-02", self.ack_idle > 2, || "AsyncPowerChangeAck asserted without PhyStatus of an asynchronous power change".into());
         }
 
         // ---- TxDataValid cadence
@@ -369,10 +456,27 @@ impl Checker {
             }
             self.check(
                 "PIPE-RX-01",
-                (p.rx_status == rxs::SKP_ADDED || p.rx_status == rxs::SKP_REMOVED) && self.prev_status == p.rx_status,
+                // a held value is the same status with the same word still on RxData (at N = 1 every PCLK is a new word, and two ordered
+                // sets back to back are two statuses: the check cannot tell identical consecutive words from a held one and passes them)
+                (p.rx_status == rxs::SKP_ADDED || p.rx_status == rxs::SKP_REMOVED) && self.prev_status == p.rx_status && self.prev_word == (p.rx_data, p.rx_data_k),
                 || format!("RxStatus {} held for more than one PCLK", p.rx_status),
             );
+            let wb = width_bytes(m.width).unwrap_or(1) as usize;
+            let has = |b: u8| (0..wb).any(|i| (p.rx_data >> (8 * i)) as u8 == b && p.rx_data_k >> i & 1 != 0);
+            let skp_status = p.rx_status == rxs::SKP_ADDED || p.rx_status == rxs::SKP_REMOVED;
+            self.check("PIPE-EB-02", skp_status && p.rx_valid && !has(crate::enc::k::COM), || "SKP added / removed status on a word without COM".into());
+            self.check(
+                "PIPE-EB-03",
+                (p.rx_status == rxs::DECODE_ERR || p.rx_status == rxs::EB_UNDERFLOW) && p.rx_valid && !has(crate::enc::k::EDB),
+                || format!("RxStatus {:03b} without an EDB in the data", p.rx_status),
+            );
+            self.check(
+                "PIPE-EB-04",
+                !p.rx_valid && !p.phy_status && !m.tx_detect_rx && !matches!(p.rx_status, rxs::OK | rxs::DETECTED),
+                || format!("RxStatus {:03b} while RxValid is low", p.rx_status),
+            );
             self.prev_status = p.rx_status;
+            self.prev_word = (p.rx_data, p.rx_data_k);
             if m.rx_standby == pm.rx_standby {
                 self.standby_run += 1;
             } else {
@@ -385,10 +489,8 @@ impl Checker {
             );
         }
 
-        // ---- message bus (lane 0)
-        if self.cfg.lane == 0 {
-            self.mbus(m, p, quiet_phase);
-        }
+        // ---- message bus (every lane has its own, Table 10-1)
+        self.mbus(m, p, quiet_phase);
 
         self.prev_m = Some(*m);
         self.prev_p = *p;
@@ -484,6 +586,53 @@ impl Checker {
             self.event("PIPE-MB-07", format!("no write_ack / read completion within {bound} PCLK"));
             self.m2p.wc_out = None;
             self.m2p.rd_out = None;
+        }
+    }
+}
+
+
+/// The checks across lanes (Rev 7.1 section 10, Table 10-1 and the paragraph after it, p.188: "A MAC must use all 'Per-Lane Signals
+/// or Shared Signals' that are inputs to the PHY consistently on all lanes in the link"). Those signals are Rate, Width, PCLK Rate,
+/// TxDataValid and TxDetectRx/Loopback (Reset# is one wire in the shells). Lane 0 is the reference; a lane that differs is reported,
+/// once per episode and signal, on its own lane number.
+#[derive(Default)]
+pub struct LinkChecker {
+    pub violations: Vec<Violation>,
+    cycle: u64,
+    latched: Vec<[bool; 5]>,
+}
+
+impl LinkChecker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One PCLK: the MAC's signals of every lane of the cycle.
+    pub fn step(&mut self, m: &[MacSigs]) {
+        self.cycle += 1;
+        if self.latched.len() < m.len() {
+            self.latched.resize(m.len(), [false; 5]);
+        }
+        let Some(r) = m.first() else { return };
+        for (l, x) in m.iter().enumerate().skip(1) {
+            let diffs: [(&str, bool, u32, u32); 5] = [
+                ("Rate", x.rate != r.rate, u32::from(x.rate), u32::from(r.rate)),
+                ("Width", x.width != r.width, u32::from(x.width), u32::from(r.width)),
+                ("PCLK Rate", x.pclk_rate != r.pclk_rate, u32::from(x.pclk_rate), u32::from(r.pclk_rate)),
+                ("TxDataValid", x.tx_data_valid != r.tx_data_valid, u32::from(x.tx_data_valid), u32::from(r.tx_data_valid)),
+                ("TxDetectRx/Loopback", x.tx_detect_rx != r.tx_detect_rx, u32::from(x.tx_detect_rx), u32::from(r.tx_detect_rx)),
+            ];
+            for (i, (name, d, v, v0)) in diffs.into_iter().enumerate() {
+                if d && !self.latched[l][i] {
+                    self.violations.push(Violation {
+                        rule: "PIPE-LNK-01",
+                        cycle: self.cycle,
+                        lane: l,
+                        msg: format!("{name} is {v} on lane {l} and {v0} on lane 0"),
+                    });
+                }
+                self.latched[l][i] = d;
+            }
         }
     }
 }
@@ -612,7 +761,8 @@ mod tests {
         "PIPE-RST-01", "PIPE-RST-02", "PIPE-STA-01", "PIPE-STA-02", "PIPE-STA-03", "PIPE-PWR-01", "PIPE-PWR-02", "PIPE-PWR-03",
         "PIPE-PWR-04", "PIPE-RATE-01", "PIPE-RATE-02", "PIPE-RATE-03", "PIPE-DET-01", "PIPE-DET-02", "PIPE-DET-03", "PIPE-EI-01",
         "PIPE-DV-01", "PIPE-DV-02", "PIPE-DV-03", "PIPE-RX-01", "PIPE-RX-02", "PIPE-RX-03", "PIPE-MB-01", "PIPE-MB-02",
-        "PIPE-MB-03", "PIPE-MB-04", "PIPE-MB-05", "PIPE-MB-06", "PIPE-MB-07", "PIPE-MB-08",
+        "PIPE-MB-03", "PIPE-MB-04", "PIPE-MB-05", "PIPE-MB-06", "PIPE-MB-07", "PIPE-MB-08", "PIPE-LNK-01",
+        "PIPE-EB-02", "PIPE-EB-03", "PIPE-EB-04", "PIPE-LPB-01", "PIPE-LPB-02", "PIPE-BCN-01", "PIPE-BCN-02", "PIPE-ASY-01", "PIPE-ASY-02",
     ];
 
     #[test]
@@ -806,6 +956,10 @@ mod tests {
     fn negative_rx_01() {
         expect("PIPE-RX-01", |t| {
             t.boot();
+            t.p.rx_valid = true;
+            t.p.rx_elec_idle = false;
+            t.p.rx_data = 0xbc; // COM
+            t.p.rx_data_k = 1;
             t.p.rx_status = rxs::SKP_REMOVED;
             t.ticks(3);
         });
@@ -912,6 +1066,206 @@ mod tests {
             t.boot();
             mb_send(t, false, Msg::WriteAck);
         });
+    }
+
+    fn rx_word(t: &mut Tb, d: u32, kk: u8, status: u8) {
+        t.p.rx_valid = true;
+        t.p.rx_elec_idle = false;
+        t.p.rx_data = d;
+        t.p.rx_data_k = kk;
+        t.p.rx_status = status;
+        t.tick();
+        t.p.rx_status = 0;
+    }
+
+    #[test]
+    fn negative_eb_02() {
+        expect("PIPE-EB-02", |t| {
+            t.boot();
+            rx_word(t, 0x00, 0, rxs::SKP_ADDED); // a data word, no COM
+        });
+        // positive: the same status on the word with COM is fine
+        let mut t = Tb::new();
+        t.boot();
+        rx_word(&mut t, 0xbc, 1, rxs::SKP_REMOVED);
+        t.p.rx_valid = false;
+        t.tick();
+        assert!(t.c.violations.is_empty(), "{:?}", t.c.violations);
+    }
+    #[test]
+    fn negative_eb_03() {
+        expect("PIPE-EB-03", |t| {
+            t.boot();
+            rx_word(t, 0xff, 0, rxs::DECODE_ERR); // 0xff is not the EDB K symbol
+        });
+        let mut t = Tb::new();
+        t.boot();
+        rx_word(&mut t, 0xfe, 1, rxs::DECODE_ERR);
+        rx_word(&mut t, 0xfe, 1, rxs::EB_UNDERFLOW);
+        assert!(t.c.violations.is_empty(), "{:?}", t.c.violations);
+    }
+    #[test]
+    fn negative_eb_04() {
+        expect("PIPE-EB-04", |t| {
+            t.boot();
+            t.p.rx_valid = false;
+            t.p.rx_status = rxs::DISP_ERR;
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_lpb_01() {
+        expect("PIPE-LPB-01", |t| {
+            t.boot();
+            t.to_p0();
+            t.p.rx_standby_status = false;
+            t.m.tx_detect_rx = true; // loopback: P0, TxDetectRx/Loopback with TxElecIdle low
+            t.p.rx_elec_idle = false;
+            t.p.rx_valid = false; // the PHY stopped presenting received data
+            t.ticks(120);
+        });
+        // positive: RxValid follows the line
+        let mut t = Tb::new();
+        t.boot();
+        t.to_p0();
+        t.p.rx_standby_status = false;
+        t.m.tx_detect_rx = true;
+        t.p.rx_elec_idle = false;
+        t.p.rx_valid = true;
+        t.ticks(120);
+        assert!(t.c.violations.is_empty(), "{:?}", t.c.violations);
+    }
+    #[test]
+    fn negative_lpb_02() {
+        expect("PIPE-LPB-02", |t| {
+            t.boot();
+            t.to_p0();
+            t.m.tx_detect_rx = true;
+            t.ticks(3);
+            t.align(true);
+            t.m.tx_elec_idle = true; // idle while loopback is still asserted
+            t.tick();
+        });
+    }
+    #[test]
+    fn negative_bcn_01() {
+        expect("PIPE-BCN-01", |t| {
+            t.boot();
+            t.power(pd::P0);
+            t.power(pd::P2);
+            t.align(true);
+            t.m.tx_elec_idle = false; // beacon
+            t.tick();
+            t.ticks(4);
+            // a beacon is legal in P2, and TxDetectRx is a don't care there
+            t.m.tx_detect_rx = true;
+            t.tick();
+            t.m.tx_detect_rx = false;
+            t.tick();
+            t.m.power_down = pd::P0; // leaving P2 with the beacon still on
+            t.tick();
+            t.pulse();
+        });
+    }
+    #[test]
+    fn negative_bcn_02() {
+        expect("PIPE-BCN-02", |t| {
+            t.boot();
+            t.power(pd::P0);
+            t.power(pd::P2);
+            t.ticks(4);
+            t.p.rx_elec_idle = false; // a beacon: RxElecIdle deasserted ...
+            t.tick();
+            t.p.rx_valid = true; // ... must not come with RxValid
+            t.tick();
+        });
+    }
+
+    fn async_tb() -> Tb {
+        let mut t = Tb::new();
+        t.c = Checker::new(CheckCfg { async_power: true, ..CheckCfg::new(500, 1, 0) });
+        t.boot();
+        t.power(pd::P0);
+        t.power(pd::P2);
+        t
+    }
+
+    #[test]
+    fn async_handshake_legal_flow_is_clean() {
+        let mut t = async_tb();
+        t.m.power_down = 4; // P2 -> L1.1 (defined here), both without PCLK
+        t.tick();
+        t.p.phy_status = true;
+        t.ticks(5); // PhyStatus stays up until the acknowledge
+        t.m.async_power_change_ack = true;
+        t.tick();
+        t.p.phy_status = false;
+        t.tick();
+        t.m.async_power_change_ack = false;
+        t.ticks(4);
+        assert!(t.c.violations.is_empty(), "{:?}", t.c.violations);
+        assert!(t.c.completions >= 3);
+    }
+    #[test]
+    fn negative_asy_01() {
+        let mut t = async_tb();
+        t.m.power_down = 4;
+        t.tick();
+        t.p.phy_status = true;
+        t.ticks(3);
+        t.m.async_power_change_ack = true;
+        t.ticks(10); // the PHY keeps PhyStatus up after the acknowledge
+        assert_eq!(t.rules()[0], "PIPE-ASY-01", "{:?}", t.c.violations);
+        // and a PHY that drops PhyStatus before the MAC acknowledged
+        let mut t = async_tb();
+        t.m.power_down = 4;
+        t.tick();
+        t.p.phy_status = true;
+        t.tick();
+        t.p.phy_status = false;
+        t.tick();
+        assert_eq!(t.rules()[0], "PIPE-ASY-01", "{:?}", t.c.violations);
+    }
+    #[test]
+    fn negative_asy_02() {
+        let mut t = async_tb();
+        t.m.async_power_change_ack = true; // an acknowledge nobody asked for
+        t.ticks(5);
+        assert_eq!(t.rules(), vec!["PIPE-ASY-02"], "{:?}", t.c.violations);
+        // and a MAC that never acknowledges
+        let mut t = async_tb();
+        t.m.power_down = 4;
+        t.tick();
+        t.p.phy_status = true;
+        t.ticks(1100);
+        assert!(t.rules().contains(&"PIPE-ASY-02"), "{:?}", t.c.violations);
+    }
+
+    #[test]
+    fn negative_lnk_01() {
+        // a x4 MAC that drives Rate, Width, PCLK Rate, TxDataValid and TxDetectRx differently on lane 2 only: every difference is
+        // reported, on lane 2, once; identical lanes stay silent
+        let mut lc = LinkChecker::new();
+        let base = vec![MacSigs::default(); 4];
+        for _ in 0..3 {
+            lc.step(&base);
+        }
+        assert!(lc.violations.is_empty());
+        let mut bad = base.clone();
+        bad[2].rate = 1;
+        bad[2].width = 1;
+        bad[2].pclk_rate = 3;
+        bad[2].tx_data_valid = false;
+        bad[2].tx_detect_rx = true;
+        for _ in 0..3 {
+            lc.step(&bad);
+        }
+        assert_eq!(lc.violations.len(), 5, "{:?}", lc.violations);
+        assert!(lc.violations.iter().all(|v| v.rule == "PIPE-LNK-01" && v.lane == 2));
+        // the difference ends and comes back: a new episode is reported again
+        lc.step(&base);
+        lc.step(&bad);
+        assert_eq!(lc.violations.len(), 10);
     }
 
     /// The catalogue gate: `docs/ref/pipe/rules.md` and the code agree, every rule has a citation and a negative test.

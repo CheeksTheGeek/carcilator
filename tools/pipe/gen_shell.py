@@ -7,14 +7,15 @@ Usage: gen_shell.py --lanes N --width 8|16|32 --pclk-mode in|out [--pclk-mhz 500
 
 Ports (per lane L, suffix _L; widths for the chosen data width W):
   inputs  tx_data_L[W-1:0] tx_data_k_L[W/8-1:0] tx_data_valid_L tx_elec_idle_L tx_detect_rx_L tx_compliance_L power_down_L[3:0]
-          rate_L[3:0] width_L[2:0] pclk_rate_L[4:0] rx_standby_L rx_termination_L m2p_message_bus_L[7:0] pclk_change_ack_L
+          rate_L[3:0] width_L[2:0] pclk_rate_L[4:0] rx_standby_L rx_termination_L m2p_message_bus_L[7:0] pclk_change_ack_L async_power_change_ack_L
           tx_start_block_L tx_sync_header_L[3:0]                         (the last two: 128b/130b only, accepted and ignored)
   outputs rx_data_L[W-1:0] rx_data_k_L[W/8-1:0] rx_valid_L rx_data_valid_L rx_status_L[2:0] rx_elec_idle_L phy_status_L
           rx_standby_status_L p2m_message_bus_L[7:0] pclk_change_ok_L rx_start_block_L rx_sync_header_L[3:0] (tied 0)
 common:   reset_n; pclk (input in mode `in`: PCLK as PHY input; output in mode `out`: PCLK as PHY output, generated here at
           --pclk-mhz); chk_violations[31:0] (PIPE checker violations so far), chk_edges[31:0].
 Every lane has its own message bus and register file in the model (P2M_L answers M2P_L); Rate, Width, Reset# and the TxDataValid
-qualifier are shared signals read from lane 0, PowerDown / TxDetectRx / TxElecIdle / TxCompliance / RxStandby are served per lane.
+qualifier are shared signals read from lane 0 (a MAC must drive them alike on every lane: rule PIPE-LNK-01), PowerDown / TxDetectRx /
+TxElecIdle / TxCompliance / RxStandby are served per lane.
 """
 import argparse
 
@@ -25,6 +26,7 @@ def lane_ports(l, w):
         (f'tx_data_{l}', w), (f'tx_data_k_{l}', k), (f'tx_data_valid_{l}', 1), (f'tx_elec_idle_{l}', 1), (f'tx_detect_rx_{l}', 1),
         (f'tx_compliance_{l}', 1), (f'power_down_{l}', 4), (f'rate_{l}', 4), (f'width_{l}', 3), (f'pclk_rate_{l}', 5),
         (f'rx_standby_{l}', 1), (f'rx_termination_{l}', 1), (f'm2p_message_bus_{l}', 8), (f'pclk_change_ack_{l}', 1),
+        (f'async_power_change_ack_{l}', 1),
         (f'tx_start_block_{l}', 1), (f'tx_sync_header_{l}', 4),
     ]
     outs = [
@@ -98,9 +100,50 @@ def main():
     L.append('  );')
     L.append('  // tx_start_block / tx_sync_header (128b/130b) are accepted and ignored at the 8b/10b rates')
     L.append('endmodule')
+    L += bus_wrapper(a, ins, outs)
     open(a.out, 'w').write('\n'.join(L) + '\n')
     if a.tie_tb:
         write_tie_tb(a, a.tie_tb)
+
+
+def bus_wrapper(a, ins, outs):
+    """`<name>_bus`: the same shell with every per-lane port a packed vector over the lanes (lane l at [l*W +: W]), for testbenches that
+    generate their lanes in a loop. The 128b/130b ports are tied off / left open as in the shell."""
+    n = a.lanes
+    W = a.width
+    base = {}
+    for name, w in ins + outs:
+        key = name.rsplit('_', 1)[0]
+        base[key] = w
+    L = ['', f'// {a.name}_bus: {a.name} with the per-lane ports as vectors over the {n} lane(s), lane l at [l*W +: W]', f'module {a.name}_bus #(parameter MAX_RATE = {a.max_rate})', '(']
+    ports = ['  ' + ('input pclk' if a.pclk_mode == 'in' else 'output pclk'), '  input reset_n']
+    in_keys = [name.rsplit('_', 1)[0] for name, w in ins if name.endswith('_0') and not name.startswith(('tx_start_block', 'tx_sync_header'))]
+    out_keys = [name.rsplit('_', 1)[0] for name, w in outs if name.endswith('_0')]
+    for k in in_keys:
+        w = base[k]
+        ports.append(f'  input [{w * n - 1}:0] {k}')
+    for k in out_keys:
+        w = base[k]
+        ports.append(f'  output [{w * n - 1}:0] {k}')
+    ports += ['  output [31:0] chk_violations', '  output [31:0] chk_edges']
+    L.append(',\n'.join(ports))
+    L.append(');')
+    conns = ['.pclk(pclk)', '.reset_n(reset_n)']
+    for l in range(n):
+        for k in in_keys:
+            w = base[k]
+            conns.append(f'.{k}_{l}({k}[{l * w} +: {w}])')
+        conns += [f".tx_start_block_{l}(1'b0)", f".tx_sync_header_{l}(4'd0)"]
+        for k in out_keys:
+            w = base[k]
+            conns.append(f'.{k}_{l}({k}[{l * w} +: {w}])')
+        conns += [f'.rx_start_block_{l}()', f'.rx_sync_header_{l}()']
+    conns += ['.chk_violations(chk_violations)', '.chk_edges(chk_edges)']
+    L.append(f'  {a.name} #(.MAX_RATE(MAX_RATE)) shell (')
+    L.append('    ' + ',\n    '.join(conns))
+    L.append('  );')
+    L.append('endmodule')
+    return L
 
 
 def write_tie_tb(a, path):
@@ -121,7 +164,7 @@ def write_tie_tb(a, path):
         conns += [f'.tx_data_{l}({a.width}\'d0)', f'.tx_data_k_{l}({k}\'d0)', f'.tx_data_valid_{l}(valid)', f'.tx_elec_idle_{l}(1\'b1)',
                   f'.tx_detect_rx_{l}(1\'b0)', f'.tx_compliance_{l}(1\'b0)', f'.power_down_{l}(4\'d2)', f'.rate_{l}(4\'d0)',
                   f'.width_{l}(3\'d{width_pin})', f'.pclk_rate_{l}(5\'d0)', f'.rx_standby_{l}(1\'b1)', f'.rx_termination_{l}(1\'b1)',
-                  f'.m2p_message_bus_{l}(8\'d0)', f'.pclk_change_ack_{l}(1\'b0)', f'.tx_start_block_{l}(1\'b0)', f'.tx_sync_header_{l}(4\'d0)',
+                  f'.m2p_message_bus_{l}(8\'d0)', f'.pclk_change_ack_{l}(1\'b0)', f'.async_power_change_ack_{l}(1\'b0)', f'.tx_start_block_{l}(1\'b0)', f'.tx_sync_header_{l}(4\'d0)',
                   f'.rx_data_{l}(rx_data_{l})', f'.rx_data_k_{l}(rx_data_k_{l})', f'.rx_valid_{l}(rx_valid_{l})',
                   f'.rx_data_valid_{l}(rx_data_valid_{l})', f'.rx_status_{l}(rx_status_{l})', f'.rx_elec_idle_{l}(rx_elec_idle_{l})',
                   f'.phy_status_{l}(phy_status_{l})', f'.rx_standby_status_{l}(rx_standby_status_{l})', f'.p2m_message_bus_{l}(p2m_{l})',

@@ -44,6 +44,48 @@ pub struct PhyFaults {
     pub spurious_write_ack_at: Option<u64>,
     /// RxDataValid strobes at half the required rate (DV-03).
     pub rxdv_wrong_rate: bool,
+    /// The SKP added / removed status is reported on a word that carries no COM (EB-02).
+    pub skp_status_off_com: bool,
+    /// A decode error is reported (RxStatus 100) without the EDB symbol in the data (EB-03).
+    pub decode_err_no_edb: bool,
+    /// An error status (RxStatus 100..111) with RxValid low (EB-04).
+    pub error_status_without_rxvalid: bool,
+    /// RxValid drops while the line is active in loopback (LPB-01).
+    pub loopback_drops_rxvalid: bool,
+    /// RxValid asserted in P2 (BCN-02).
+    pub rxvalid_in_p2: bool,
+    /// PhyStatus of an asynchronous power change stays high long after AsyncPowerChangeAck (ASY-01).
+    pub async_ack_ignored: bool,
+    /// The lane the lane-specific faults above hit (`None`: every lane; `rxvalid_in_idle` then hits lane 0).
+    pub lane: Option<usize>,
+}
+
+impl PhyFaults {
+    /// Does a fault apply to lane `l`?
+    pub fn hit(&self, l: usize) -> bool {
+        self.lane.is_none_or(|x| x == l)
+    }
+}
+
+/// The receive elastic buffer's clock-offset model (section 8.14, half-full model). `ppm` is the recovered (partner) symbol clock minus
+/// the local one: the partner is stepped one symbol more (+) or less (-) than the local symbol time whenever the accumulated offset
+/// reaches one symbol, at a SKP ordered set of the MAC's own transmit stream (where the PHY can stretch or shrink the stream towards the
+/// partner by one SKP without disturbing it, standing in for the partner's own elastic buffer, which the pcieVhost does not have).
+#[derive(Clone, Debug)]
+pub struct EbCfg {
+    pub ppm: i32,
+    /// Fill (in symbols, after the word delivery of a slot) the buffer is kept at, and where delivery starts (nominal + one word).
+    pub nominal: usize,
+    /// Capacity in symbols: a symbol arriving into a full buffer is dropped (RxStatus 101).
+    pub depth: usize,
+    /// A SKP is removed when the fill is this many symbols above nominal, added when this many below.
+    pub thresh: i32,
+}
+
+impl Default for EbCfg {
+    fn default() -> Self {
+        EbCfg { ppm: 0, nominal: 6, depth: 18, thresh: 2 }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +106,21 @@ pub struct PhyCfg {
     pub skp_adjust: i8,
     /// PCLK is an input of the PHY: a rate change then runs the PclkChangeOk / PclkChangeAck handshake (section 8.4.1).
     pub pclk_input: bool,
+    /// Receiver-side lane-to-lane skew of the line, in symbol times per lane (missing entries: 0): lane l's symbols reach the
+    /// receiver this many symbols after lane 0's (the MAC de-skews on COM, section 10).
+    pub lane_skew: Vec<u32>,
+    /// Lanes whose differential pair is swapped on the line (bit per lane): the receiver sees inverted code groups until the MAC writes
+    /// RxPolarity (section 8.17).
+    pub rx_invert: u32,
+    /// Clock-offset model of the receive elastic buffer (`ppm` 0 and `skp_adjust` 0: no elastic buffer, symbols pass straight through).
+    pub eb: EbCfg,
+    /// PCLK cycles (half-open) in which a beacon is on the receive line (a stimulus: section 8.11 only says RxElecIdle deasserts in P2).
+    pub beacon_rx: Option<(u64, u64)>,
+    /// A stimulus: the n-th SKP symbol the lane receives is a bad code group (RxStatus 100 with an EDB in its place).
+    pub line_error_skp: Option<(usize, u64)>,
+    /// The PHY has PHY-specific PCLK-less power states (defined here: PowerDown 4 = L1.1, 5 = L1.2; section 8.3.1 leaves 4..15 to the
+    /// PHY) and the AsyncPowerChangeAck handshake for transitions between two states without PCLK (P2 or those).
+    pub async_power: bool,
     pub faults: PhyFaults,
 }
 
@@ -81,6 +138,12 @@ impl PhyCfg {
             mb_ack_latency: 3,
             skp_adjust: 0,
             pclk_input: false,
+            lane_skew: Vec::new(),
+            rx_invert: 0,
+            eb: EbCfg::default(),
+            beacon_rx: None,
+            line_error_skp: None,
+            async_power: false,
             faults: PhyFaults::default(),
         }
     }
@@ -99,23 +162,53 @@ struct TxWord {
     /// TxElecIdle and TxCompliance of each lane at the word's TxDataValid.
     idle: Vec<bool>,
     compliance: Vec<bool>,
+    /// Lane in loopback (P0, TxDetectRx/Loopback=1, TxElecIdle=0) at the word's TxDataValid.
+    loopback: Vec<bool>,
 }
 
 #[derive(Default, Clone)]
 struct RxLane {
     locked: bool,
+    /// Elastic buffer: (byte, k, RxStatus carried by this symbol).
     q: VecDeque<(u8, bool, u8)>,
     idle: bool,
-    adj_done: bool,
-    pend_status: u8,
     /// Electrical idle was entered with symbols still queued: they are delivered (padded) over the next slots, not dropped.
     flushing: bool,
+    /// Delivery has started (the buffer reached its nominal fill).
+    primed: bool,
+    /// Position in a SKP ordered set at the write side: 0 none, 1 after COM, 2 inside the SKPs (one add / remove per ordered set).
+    os: u8,
+    /// A symbol was dropped on overflow: the next symbol in the stream carries RxStatus 101.
+    ovf_pending: bool,
+    /// The line stage: code groups in flight to give the lane its skew.
+    delay: VecDeque<(u16, bool)>,
+    /// SKP symbols received since lock (for the `line_error_skp` stimulus).
+    skp_seen: u64,
+}
+
+impl RxLane {
+    fn new(skew: u32) -> Self {
+        RxLane { idle: true, delay: std::iter::repeat_n((0, true), skew as usize).collect(), ..Default::default() }
+    }
 }
 
 /// Pad a receive queue with logical idle data symbols up to a whole number of `w`-symbol words.
 fn pad_to_word(q: &mut VecDeque<(u8, bool, u8)>, w: usize) {
     while q.len() % w != 0 {
         q.push_back((0, false, 0));
+    }
+}
+
+/// Which of the RxStatus values of a word is reported (section 8.15: decode error, overflow, underflow, disparity, and an error wins
+/// over SKP added / removed on the same cycle).
+pub fn status_rank(st: u8) -> u8 {
+    match st {
+        rxs::DECODE_ERR => 0,
+        rxs::EB_OVERFLOW => 1,
+        rxs::EB_UNDERFLOW => 2,
+        rxs::DISP_ERR => 3,
+        rxs::SKP_ADDED | rxs::SKP_REMOVED => 4,
+        _ => 5,
     }
 }
 
@@ -138,6 +231,10 @@ struct LaneCtl {
     mb_wbuf: Vec<(u16, u8)>,
     mb_acks: VecDeque<(u32, Msg)>,
     regs: HashMap<u16, u8>,
+    /// PhyStatus of an asynchronous power change is held until the MAC's AsyncPowerChangeAck.
+    async_hold: bool,
+    /// After the acknowledge, PhyStatus is still held this many PCLK (the `async_ack_ignored` fault).
+    async_extra: u32,
 }
 
 impl LaneCtl {
@@ -157,6 +254,8 @@ impl LaneCtl {
             mb_wbuf: Vec::new(),
             mb_acks: VecDeque::new(),
             regs: HashMap::new(),
+            async_hold: false,
+            async_extra: 0,
         }
     }
 
@@ -203,6 +302,33 @@ pub struct Phy {
     /// What the PHY last put on each lane's line towards the partner: the 10-bit code group and whether the transmitter was idle
     /// (the last symbol of the last word); for tests of the per-lane controls.
     pub link_tx: Vec<(u16, bool)>,
+    /// Clock-offset accumulator of the elastic buffer model, in ppm x symbols.
+    drift_acc: i64,
+    /// The previous symbol the PHY fed the partner on lane 0 was a SKP (a SKP may only be dropped after another one).
+    prev_skp: bool,
+    /// Loopback state per lane: was the lane looping at the previous word, symbols of the electrical idle ordered set still to loop.
+    lb_prev: Vec<bool>,
+    /// The lane was in loopback (not just finishing the ordered set) at the previous word.
+    lb_was: Vec<bool>,
+    lb_tail: Vec<u32>,
+    lb_rd: Vec<i32>,
+    /// Loopback statistics: symbols the PHY sent while looping (each is the code group the partner sent one symbol time earlier).
+    pub loop_sent: u64,
+    /// Looped-back symbols sent after the MAC left loopback with TxElecIdle asserted (at least 3 bytes of the electrical idle ordered
+    /// set, section 8.16).
+    pub loop_tail_sent: u64,
+    /// Elastic buffer statistics (all lanes): SKPs added / removed, overflows, underflows, symbols dropped / inserted, drift steps of the
+    /// clock-offset model (+1 partner step more, -1 less).
+    pub eb_added: u64,
+    pub eb_removed: u64,
+    pub eb_overflow: u64,
+    pub eb_underflow: u64,
+    pub drift_more: u64,
+    pub drift_less: u64,
+    /// Cycles lane l spent with a beacon being transmitted (P2 and TxElecIdle=0, section 8.8).
+    pub beacon_tx_cycles: Vec<u64>,
+    /// Cycles lane l reported a beacon (P2 with RxElecIdle deasserted, section 8.11).
+    pub beacon_rx_cycles: Vec<u64>,
 }
 
 impl Phy {
@@ -226,7 +352,7 @@ impl Phy {
             tx_q: VecDeque::new(),
             enc: (0..lanes).map(Encoder::new).collect(),
             dec: vec![Decoder::default(); lanes],
-            rx: vec![RxLane { idle: true, ..Default::default() }; lanes],
+            rx: (0..lanes).map(|l| RxLane::new(cfg.lane_skew.get(l).copied().unwrap_or(0))).collect(),
             ln: (0..lanes).map(|_| LaneCtl::new()).collect(),
             skp_hold: 0,
             out: vec![PhySigs { rx_elec_idle: true, phy_status: true, rx_standby_status: true, ..Default::default() }; lanes],
@@ -239,6 +365,22 @@ impl Phy {
             rx_sym: [0; 4],
             rx_k: [0; 4],
             link_tx: vec![(0, true); lanes],
+            drift_acc: 0,
+            prev_skp: false,
+            lb_prev: vec![false; lanes],
+            lb_was: vec![false; lanes],
+            lb_tail: vec![0; lanes],
+            lb_rd: vec![-1; lanes],
+            loop_sent: 0,
+            loop_tail_sent: 0,
+            eb_added: 0,
+            eb_removed: 0,
+            eb_overflow: 0,
+            eb_underflow: 0,
+            drift_more: 0,
+            drift_less: 0,
+            beacon_tx_cycles: vec![0; lanes],
+            beacon_rx_cycles: vec![0; lanes],
             cfg,
         }
     }
@@ -260,9 +402,14 @@ impl Phy {
         for d in &mut self.dec {
             d.reset();
         }
-        for r in &mut self.rx {
-            *r = RxLane { idle: true, ..Default::default() };
+        for (l, r) in self.rx.iter_mut().enumerate() {
+            *r = RxLane::new(self.cfg.lane_skew.get(l).copied().unwrap_or(0));
         }
+        self.drift_acc = 0;
+        self.prev_skp = false;
+        self.lb_prev.iter_mut().for_each(|x| *x = false);
+        self.lb_was.iter_mut().for_each(|x| *x = false);
+        self.lb_tail.iter_mut().for_each(|x| *x = 0);
         for l in &mut self.ln {
             l.reset();
         }
@@ -369,6 +516,10 @@ impl Phy {
                         // the rate change completes on every lane: one PhyStatus pulse each
                         if !self.cfg.faults.no_phystatus_rate {
                             pulse.iter_mut().for_each(|p| *p = true);
+                        } else {
+                            // the lane the fault names (all of them when it names none) never gets the completion
+                            let f = &self.cfg.faults;
+                            pulse.iter_mut().enumerate().for_each(|(l, p)| *p = !f.hit(l));
                         }
                         self.pclk_ok = false;
                     }
@@ -384,11 +535,17 @@ impl Phy {
                         ln.pending.pop_front();
                         match req {
                             Req::Power(p) => {
+                                let old = ln.power;
                                 ln.power = p;
                                 pulse[l] = true;
+                                // a change between two states without PCLK is acknowledged by the MAC (section 8.3.1)
+                                let pclkless = |x: u8| x == pd::P2 || x >= 4;
+                                if self.cfg.async_power && pclkless(old) && pclkless(p) {
+                                    ln.async_hold = true;
+                                }
                             }
                             Req::Detect => {
-                                let bad = self.cfg.faults.detect_bad_rxstatus;
+                                let bad = self.cfg.faults.detect_bad_rxstatus && self.cfg.faults.hit(l);
                                 ln.detect_result = Some(if bad { 5 } else { 3 });
                                 pulse[l] = true;
                             }
@@ -403,11 +560,21 @@ impl Phy {
             for (l, ln) in self.ln.iter_mut().enumerate() {
                 if pulse[l] {
                     ln.phy_status = true;
-                    ln.status_hold = if f.phystatus_two_cycles { 1 } else { 0 };
+                    ln.status_hold = if f.phystatus_two_cycles && f.hit(l) { 1 } else { 0 };
+                } else if ln.async_hold {
+                    // PhyStatus stays asserted until the MAC's AsyncPowerChangeAck, and falls once it is seen
+                    if mac[l].async_power_change_ack {
+                        ln.async_hold = false;
+                        ln.async_extra = if f.async_ack_ignored && f.hit(l) { 8 } else { 0 };
+                    }
+                    ln.phy_status = !mac[l].async_power_change_ack || ln.async_extra > 0;
+                } else if ln.async_extra > 0 {
+                    ln.async_extra -= 1;
+                    ln.phy_status = true;
                 } else if ln.status_hold > 0 {
                     ln.status_hold -= 1;
                     ln.phy_status = true;
-                } else if Some(self.cycle) == f.spurious_phystatus_at {
+                } else if Some(self.cycle) == f.spurious_phystatus_at && f.hit(l) {
                     ln.phy_status = true;
                 } else {
                     ln.phy_status = false;
@@ -434,7 +601,13 @@ impl Phy {
             if self.tx_q.len() >= 8 {
                 self.tx_q.pop_front();
             }
-            self.tx_q.push_back(TxWord { sym, idle: mac.iter().map(|m| m.tx_elec_idle).collect(), compliance: mac.iter().map(|m| m.tx_compliance).collect() });
+            let loopback = (0..lanes).map(|l| mac[l].tx_detect_rx && !mac[l].tx_elec_idle && self.ln[l].power == pd::P0).collect();
+            self.tx_q.push_back(TxWord {
+                sym,
+                idle: mac.iter().map(|m| m.tx_elec_idle).collect(),
+                compliance: mac.iter().map(|m| m.tx_compliance).collect(),
+                loopback,
+            });
         }
 
         // ---- the symbol time base
@@ -447,7 +620,7 @@ impl Phy {
 
         // ---- standby status
         for (l, ln) in self.ln.iter_mut().enumerate() {
-            if !f.standby_status_stuck {
+            if !(f.standby_status_stuck && f.hit(l)) {
                 ln.standby_status = mac[l].rx_standby;
             }
         }
@@ -455,6 +628,7 @@ impl Phy {
         // ---- outputs
         for l in 0..lanes {
             let rx_on = !self.in_reset && self.ln[l].power == pd::P0 && !mac[l].rx_standby;
+            let hit = f.hit(l);
             let o = &mut self.out[l];
             o.phy_status = self.ln[l].phy_status;
             o.pclk_change_ok = self.pclk_ok;
@@ -465,31 +639,58 @@ impl Phy {
                 // RxElecIdle shows in a slot that delivers no word: no RxValid during RxElecIdle (a flushed partial word goes first)
                 o.rx_elec_idle = self.rx[l].idle && !valid;
                 o.rx_valid = rx_on && valid;
+                if f.loopback_drops_rxvalid && hit && self.lb_prev[l] {
+                    o.rx_valid = false;
+                }
                 if o.rx_valid {
                     o.rx_data = d;
                     o.rx_data_k = kk;
                 }
                 o.rx_status = if o.rx_valid { st } else { 0 };
+                if f.skp_status_off_com && hit && o.rx_valid && st == 0 && self.cycle > 300 && self.cycle % 211 == 0 {
+                    let wb = width_bytes(self.width).unwrap_or(1) as usize;
+                    let has_com = (0..wb).any(|i| (d >> (8 * i)) as u8 == k::COM && kk >> i & 1 != 0);
+                    if !has_com {
+                        o.rx_status = rxs::SKP_ADDED;
+                    }
+                }
                 o.rx_data_valid = if n == 1 {
                     true
                 } else {
                     // strobe exactly while the word is fresh; not while RxValid is low
-                    let slow = f.rxdv_wrong_rate && (self.cycle / u64::from(n)) % 2 == 1;
-                    o.rx_valid && !slow || (f.rxdv_without_rxvalid && !o.rx_valid)
+                    let slow = f.rxdv_wrong_rate && hit && (self.cycle / u64::from(n)) % 2 == 1;
+                    o.rx_valid && !slow || (f.rxdv_without_rxvalid && hit && !o.rx_valid)
                 };
             } else {
                 o.rx_data_valid = n == 1;
                 if n > 1 {
                     o.rx_data_valid = false;
                 }
-                o.rx_status = if f.skp_status_two_cycles && (1..=2).contains(&o.rx_status) { o.rx_status } else { 0 };
+                o.rx_status = if f.skp_status_two_cycles && hit && (1..=2).contains(&o.rx_status) { o.rx_status } else { 0 };
+            }
+            if f.error_status_without_rxvalid && hit && self.cycle > 300 && self.cycle % 97 == 0 {
+                o.rx_valid = false;
+                o.rx_status = rxs::DISP_ERR;
             }
             if let Some(r) = self.ln[l].detect_result {
                 o.rx_status = if self.cfg.rx_present >> l & 1 != 0 { r } else { 0 };
             }
-            if f.rxvalid_in_idle && l == 0 && self.cycle > 300 && self.cycle % 50 == 0 {
+            if f.rxvalid_in_idle && l == f.lane.unwrap_or(0) && self.cycle > 300 && self.cycle % 50 == 0 {
                 o.rx_elec_idle = true;
                 o.rx_valid = true;
+            }
+            // P2 and the PCLK-less PHY-specific states: no receive data path; RxElecIdle deasserted means a beacon (section 8.11)
+            let p = self.ln[l].power;
+            if p == pd::P2 || p >= 4 {
+                let beacon = self.cfg.beacon_rx.is_some_and(|(a, b)| (a..b).contains(&self.cycle));
+                o.rx_elec_idle = !beacon;
+                o.rx_valid = f.rxvalid_in_p2 && hit && self.cycle > 300;
+                if beacon {
+                    self.beacon_rx_cycles[l] += 1;
+                }
+                if p == pd::P2 && !mac[l].tx_elec_idle {
+                    self.beacon_tx_cycles[l] += 1;
+                }
             }
         }
         self.skp_hold = if rx_word.is_some() && self.out[0].rx_status != 0 { 1 } else { 0 };
@@ -506,11 +707,24 @@ impl Phy {
         } else {
             self.words_sent += 1;
         }
+        // loopback: a lane in loopback (or finishing the electrical idle ordered set of one) sends what it receives, not the MAC's word
+        let lb_now: Vec<bool> = (0..lanes).map(|l| word.as_ref().is_some_and(|x| x.loopback[l])).collect();
+        for l in 0..lanes {
+            if lb_now[l] {
+                self.lb_tail[l] = 0;
+            } else if self.lb_was[l] && word.as_ref().is_some_and(|x| x.idle[l]) {
+                // the MAC left loopback by asserting TxElecIdle: at least three bytes of the electrical idle ordered set go out first
+                self.lb_tail[l] = 3;
+            } else if self.lb_prev[l] {
+                // left loopback into normal transmission: the running disparity continues from the looped code groups
+                self.enc[l].set_rd(self.lb_rd[l]);
+            }
+        }
         // electrical idle per lane: a lane without a word is idle
         let idle: Vec<bool> = (0..lanes).map(|l| word.as_ref().map(|x| x.idle[l]).unwrap_or(true)).collect();
         if let Some(wd) = &word {
             for l in 0..lanes {
-                if idle[l] {
+                if idle[l] || lb_now[l] {
                     continue;
                 }
                 for i in 0..w {
@@ -519,11 +733,68 @@ impl Phy {
                 }
             }
         }
+        // clock offset of the elastic buffer model (section 8.14): at a SKP in the transmit stream the partner is stepped one symbol
+        // more or less than the local symbol time once the accumulated offset reaches a symbol
+        let mut order: Vec<usize> = (0..w).collect();
+        if self.cfg.eb.ppm != 0 {
+            self.drift_acc += i64::from(self.cfg.eb.ppm) * w as i64;
+            if let Some(wd) = &word {
+                if (0..lanes).all(|l| !idle[l] && !lb_now[l]) {
+                    let skp = |i: usize| (0..lanes).all(|l| wd.sym[l][i] == (k::SKP, true));
+                    let ok_dup = (0..w).find(|&i| skp(i));
+                    let ok_drop = (0..w).find(|&i| skp(i) && (if i == 0 { self.prev_skp } else { skp(i - 1) }));
+                    if self.drift_acc >= 1_000_000 {
+                        if let Some(i) = ok_dup {
+                            order.insert(i, i);
+                            self.drift_acc -= 1_000_000;
+                            self.drift_more += 1;
+                        }
+                    } else if self.drift_acc <= -1_000_000 {
+                        if let Some(i) = ok_drop {
+                            order.remove(i);
+                            self.drift_acc += 1_000_000;
+                            self.drift_less += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(wd) = &word {
+            self.prev_skp = wd.sym[0][w - 1] == (k::SKP, true);
+        }
+        let n_arr = order.len();
         let mut got: Vec<Vec<(u16, bool)>> = vec![Vec::new(); lanes];
-        for i in 0..w {
+        for &i in &order {
             let mut pins = PinsIn { not_reset: m0.reset_n, ..Default::default() };
+            let mut eidle = 0u16;
             for l in 0..lanes {
-                if !idle[l] {
+                let looping = lb_now[l] || self.lb_tail[l] > 0;
+                if looping {
+                    // the code group the partner sent one symbol time ago, and its idle state
+                    let code = self.last_out.link_out[l];
+                    let pidle = self.last_out.elec_idle_out >> l & 1 != 0;
+                    pins.link_in[l] = code;
+                    if pidle {
+                        eidle |= 1 << l;
+                    } else {
+                        let ones = (code & 0x3ff).count_ones();
+                        if ones == 6 {
+                            self.lb_rd[l] = 1;
+                        } else if ones == 4 {
+                            self.lb_rd[l] = -1;
+                        }
+                    }
+                    self.loop_sent += 1;
+                    if !lb_now[l] {
+                        self.loop_tail_sent += 1;
+                        self.lb_tail[l] -= 1;
+                    }
+                    self.link_tx[l] = (code, pidle);
+                    continue;
+                }
+                if idle[l] {
+                    eidle |= 1 << l;
+                } else {
                     let (b, kk) = word.as_ref().unwrap().sym[l][i];
                     if i == 0 && word.as_ref().unwrap().compliance[l] {
                         self.enc[l].set_negative();
@@ -532,7 +803,7 @@ impl Phy {
                 }
                 self.link_tx[l] = (pins.link_in[l], idle[l]);
             }
-            pins.elec_idle_in = (0..lanes).filter(|&l| idle[l]).fold(0u16, |a, l| a | 1 << l);
+            pins.elec_idle_in = eidle;
             let po = self.runner.clock(pins);
             self.last_out = po;
             for l in 0..lanes {
@@ -540,11 +811,22 @@ impl Phy {
                 got[l].push((po.link_out[l], pidle));
             }
         }
+        for l in 0..lanes {
+            self.lb_prev[l] = lb_now[l] || self.lb_tail[l] > 0;
+            self.lb_was[l] = lb_now[l];
+        }
+        let eb_active = self.cfg.skp_adjust != 0 || self.cfg.eb.ppm != 0;
+        let (nominal, depth, thresh) = (self.cfg.eb.nominal, self.cfg.eb.depth, self.cfg.eb.thresh);
         let mut res = Vec::new();
         for l in 0..lanes {
-            let polarity = self.ln[l].polarity;
+            let polarity = self.ln[l].polarity ^ (self.cfg.rx_invert >> l & 1 != 0);
+            let mut pushed = 0usize;
             for &(code, pidle) in &got[l] {
+                // the line stage: lane-to-lane skew
                 let rl = &mut self.rx[l];
+                rl.delay.push_back((code, pidle));
+                let (code, pidle) = rl.delay.pop_front().unwrap_or((code, pidle));
+                pushed += 1;
                 if pidle || code == 0 && !rl.locked && pidle {
                     if !rl.idle && rl.locked {
                         // electrical idle entered in the middle of a word: the symbols already received (the end of an electrical
@@ -556,52 +838,112 @@ impl Phy {
                     }
                     rl.idle = true;
                     rl.locked = false;
+                    rl.primed = false;
+                    rl.os = 0;
+                    rl.ovf_pending = false;
                     self.dec[l].reset();
                     continue;
                 }
                 rl.idle = false;
                 rl.flushing = false;
                 let code = if polarity { code ^ 0x3ff } else { code };
-                match self.dec[l].decode(code) {
+                let mut rx = self.dec[l].decode(code);
+                // a stimulus: the n-th SKP symbol of a lane is a bad code group
+                if let (Rx::Sym { byte, k: true }, Some((el, n))) = (rx, self.cfg.line_error_skp) {
+                    if byte == k::SKP && el == l && rl.locked {
+                        rl.skp_seen += 1;
+                        if rl.skp_seen == n {
+                            rx = Rx::DecodeErr;
+                        }
+                    }
+                }
+                let item = match rx {
                     Rx::Sym { byte, k: kk } => {
                         if !rl.locked && kk && byte == k::COM {
                             rl.locked = true;
                         }
-                        if rl.locked {
-                            rl.q.push_back((byte, kk, 0));
-                        }
+                        Some((byte, kk, 0u8))
                     }
-                    Rx::DispErr { byte, k: kk } => {
-                        if rl.locked {
-                            rl.q.push_back((byte, kk, rxs::DISP_ERR));
-                        }
-                    }
+                    Rx::DispErr { byte, k: kk } => Some((byte, kk, rxs::DISP_ERR)),
                     Rx::DecodeErr => {
-                        if rl.locked {
-                            rl.q.push_back((0xff, false, rxs::DECODE_ERR));
+                        // section 8.15.1: an EDB takes the place of the byte that could not be decoded
+                        Some(if f.decode_err_no_edb && f.hit(l) { (0xff, false, rxs::DECODE_ERR) } else { (k::EDB, true, rxs::DECODE_ERR) })
+                    }
+                };
+                let Some((byte, kk, mut st)) = item else { continue };
+                if !rl.locked {
+                    continue;
+                }
+                let is_plain = st == 0;
+                if is_plain && eb_active {
+                    // write side of the elastic buffer: a SKP ordered set may be stretched or shrunk by one SKP (sections 8.14)
+                    if kk && byte == k::COM {
+                        rl.os = 1;
+                    } else if kk && byte == k::SKP && rl.os == 1 {
+                        rl.os = 2;
+                        let est = rl.q.len() as i32 + 1 + (n_arr - pushed) as i32 - w as i32;
+                        let rel = est - nominal as i32;
+                        let adj = self.cfg.skp_adjust;
+                        let com_at_back = rl.q.back().is_some_and(|e| e.0 == k::COM && e.1);
+                        #[derive(PartialEq)]
+                        enum Act {
+                            No,
+                            Remove,
+                            Add,
                         }
+                        let act = if !com_at_back {
+                            Act::No
+                        } else if adj < 0 {
+                            if est >= 2 { Act::Remove } else { Act::No }
+                        } else if adj > 0 {
+                            if est + 1 + (w as i32) <= depth as i32 { Act::Add } else { Act::No }
+                        } else if rel >= thresh {
+                            Act::Remove
+                        } else if rel <= -thresh {
+                            Act::Add
+                        } else {
+                            Act::No
+                        };
+                        match act {
+                            Act::Remove => {
+                                rl.q.back_mut().unwrap().2 = rxs::SKP_REMOVED;
+                                self.eb_removed += 1;
+                                continue;
+                            }
+                            Act::Add => {
+                                rl.q.back_mut().unwrap().2 = rxs::SKP_ADDED;
+                                rl.q.push_back((k::SKP, true, 0));
+                                self.eb_added += 1;
+                            }
+                            Act::No => {}
+                        }
+                    } else if !(kk && byte == k::SKP) {
+                        rl.os = 0;
+                    }
+                } else if !is_plain {
+                    rl.os = 0;
+                }
+                if eb_active && rl.q.len() >= depth {
+                    // overflow: the symbol is dropped, and RxStatus 101 goes with the symbol that takes its place in the stream
+                    rl.ovf_pending = true;
+                    self.eb_overflow += 1;
+                    continue;
+                }
+                if rl.ovf_pending {
+                    rl.ovf_pending = false;
+                    if st == 0 {
+                        st = rxs::EB_OVERFLOW;
                     }
                 }
+                rl.q.push_back((byte, kk, st));
             }
-            // elastic buffer test knob (one-symbol data path only): once per SKP ordered set
+            // deliver a word (the elastic buffer starts delivering at nominal + one word and keeps that fill)
             let rl = &mut self.rx[l];
-            if !(rl.q.front().is_some_and(|x| x.0 == k::COM && x.1 || x.0 == k::SKP && x.1)) {
-                rl.adj_done = false;
+            if eb_active && !rl.flushing && !rl.primed && rl.q.len() >= nominal + w {
+                rl.primed = true;
             }
-            if self.cfg.skp_adjust != 0 && w == 1 && !rl.adj_done && rl.q.len() >= 2 && rl.q[0].0 == k::COM && rl.q[0].1 && rl.q[1].0 == k::SKP && rl.q[1].1 {
-                if self.cfg.skp_adjust < 0 && rl.q.len() >= 4 {
-                    rl.q.remove(1);
-                    rl.pend_status = rxs::SKP_REMOVED;
-                    rl.adj_done = true;
-                } else if self.cfg.skp_adjust > 0 {
-                    rl.q.insert(1, (k::SKP, true, 0));
-                    rl.pend_status = rxs::SKP_ADDED;
-                    rl.adj_done = true;
-                }
-            }
-            // deliver a word if enough symbols are queued
-            let need = w + if self.cfg.skp_adjust != 0 { 3 } else { 0 };
-            if rl.q.len() >= need {
+            let holding = eb_active && !rl.flushing && !rl.primed;
+            if !holding && rl.q.len() >= w {
                 let (mut d, mut kk, mut st) = (0u32, 0u8, 0u8);
                 for i in 0..w {
                     let (b, k2, s) = rl.q.pop_front().unwrap();
@@ -609,21 +951,29 @@ impl Phy {
                     kk |= u8::from(k2) << i;
                     self.rx_sym[i] += 1;
                     self.rx_k[i] += u64::from(k2);
-                    if st == 0 {
+                    if status_rank(s) < status_rank(st) {
                         st = s;
                     }
-                }
-                if rl.pend_status != 0 && d & 0xff == u32::from(k::COM) && kk & 1 != 0 {
-                    st = rl.pend_status;
-                    rl.pend_status = 0;
                 }
                 if rl.q.is_empty() {
                     rl.flushing = false;
                 }
                 res.push((d, kk, st, true));
+            } else if eb_active && rl.primed && !rl.flushing && rl.locked {
+                // underflow: the symbols that are there, then an EDB for each one missing (section 8.15.3)
+                let (mut d, mut kk) = (0u32, 0u8);
+                for i in 0..w {
+                    let (b, k2) = if let Some((b, k2, _)) = rl.q.pop_front() { (b, k2) } else { (k::EDB, true) };
+                    d |= u32::from(b) << (8 * i);
+                    kk |= u8::from(k2) << i;
+                    self.rx_sym[i] += 1;
+                    self.rx_k[i] += u64::from(k2);
+                }
+                self.eb_underflow += 1;
+                res.push((d, kk, rxs::EB_UNDERFLOW, true));
             } else {
                 if rl.flushing {
-                    // too few symbols left to make a word (the elastic buffer knob wants a look-ahead): nothing to deliver
+                    // too few symbols left to make a word: nothing to deliver
                     rl.q.clear();
                     rl.flushing = false;
                 }
@@ -654,7 +1004,7 @@ impl Phy {
         for m in due {
             ln.mb_tx.send(m);
         }
-        if Some(cycle) == f.spurious_write_ack_at {
+        if Some(cycle) == f.spurious_write_ack_at && f.hit(l) {
             ln.mb_tx.send(Msg::WriteAck);
         }
         match ln.mb_dec.push(m2p) {
@@ -668,7 +1018,7 @@ impl Phy {
                         ln.polarity = d & 2 != 0;
                     }
                 }
-                if !f.no_write_ack {
+                if !(f.no_write_ack && f.hit(l)) {
                     ln.mb_acks.push_back((lat, Msg::WriteAck));
                 }
             }

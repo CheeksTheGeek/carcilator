@@ -109,6 +109,7 @@ and assert zero violations.
 | PHY-RTF-10 | 4.3.6.7 p.578 | A SKP Ordered Set is lengthened or shortened by one step of its coding (one SKP Symbol, four, eight bytes) and by the same on all Lanes |
 | PHY-RTF-12 | 4.3.6.5 pp.573-574, 4.2.6.7 p.447 | A Retimer forwards an EIOS on the lanes the rules name: its own lane while forwarding training sets and in the L0p down-size slot, every forwarding lane for other non-training sets (the L0p exception to "an EIOS on any Lane idles all Lanes") |
 | PHY-RTF-11 | 4.3.6.7 p.577 | The Transmitter Preset of an EQ TS2 is not modified in the Upstream direction |
+| PHY-RTF-13 | 4.3.6.7 p.578, 4.2.8.2 p.534 | A Retimer forwarding a Control SKP OS at 16.0 GT/s or above overwrites the First (Retimer Present was clear in the 2.5 GT/s TS2) or Second Retimer Data Parity bit (symbol 4N+1 bit 6 / 5) with the even parity of the Data Block payload bits it received since the last Control SKP OS (initialised by SDS, a rate change and a Control SKP OS, not a Standard SKP OS), and no other bit |
 
 Scope: 8.0 / 16.0 / 32.0 GT/s rules are `PHY-*`, 64.0 GT/s flit-mode rules are `PHY6-*`. Not covered (gaps): the 8b/10b training sets, Modified TS at
 the lane level, retimer parity, Loopback / Compliance patterns.

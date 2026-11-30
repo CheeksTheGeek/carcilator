@@ -209,6 +209,7 @@ pub const RULES: &[FwdRule] = &[
     FwdRule { id: "PHY-RTF-10", cite: "4.3.6.7 p.578", text: "a SKP Ordered Set is lengthened or shortened by one step of its coding (one SKP Symbol, four, eight bytes) and by the same on all Lanes" },
     FwdRule { id: "PHY-RTF-11", cite: "4.3.6.7 p.577", text: "the Transmitter Preset of an EQ TS2 is not modified in the Upstream direction" },
     FwdRule { id: "PHY-RTF-12", cite: "4.3.6.5 pp.573-574, 4.2.6.7 p.447", text: "an EIOS is forwarded on the lanes the rules name: its own lane (training sets, and the L0p slot of a down-size), every forwarding lane (other non-training sets)" },
+    FwdRule { id: "PHY-RTF-13", cite: "4.3.6.7 p.578, 4.2.8.2 p.534", text: "a Retimer forwarding a Control SKP OS at 16.0 GT/s or above overwrites the First (Retimer Present was clear in the 2.5 GT/s TS2) or Second Retimer Data Parity bit with the even parity of the Data Block payload bits it received since the last Control SKP OS, and no other bit" },
 ];
 
 /// What `check_ts` found: rule ids with a detail.
@@ -314,6 +315,80 @@ pub fn check_skp(before: &[usize], after: &[usize], coding: Coding) -> Found {
     f
 }
 
+/// Which Retimer Data Parity bit of a Control SKP OS a Pseudo Port overwrites (4.3.6.7 p.578): the First when the Retimer Present bit was clear in the most recently
+/// received two consecutive TS2 at 2.5 GT/s, else the Second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RtParity {
+    First,
+    Second,
+}
+
+impl RtParity {
+    pub fn of(retimer_present_rx: bool) -> RtParity {
+        if retimer_present_rx { RtParity::Second } else { RtParity::First }
+    }
+
+    /// The bit in symbol 4N+1 of a 128b/130b Control SKP OS (Table 4-53): bit 6 First Retimer Data Parity, bit 5 Second.
+    fn mask(self) -> u8 {
+        match self {
+            RtParity::First => 0x40,
+            RtParity::Second => 0x20,
+        }
+    }
+}
+
+/// The parity a Retimer's Receiver computes per Lane (4.3.6.7 p.578): even parity of the payload bits of the Data Blocks received since the last Control SKP OS,
+/// before de-scrambling; initialised by a data rate change, an SDS and a Control SKP OS (not by a Standard SKP OS).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RxParity {
+    par: u8,
+}
+
+impl RxParity {
+    pub fn data_block(&mut self, payload: &[u8]) {
+        self.par ^= payload.iter().fold(0u8, |a, &b| a ^ (b.count_ones() & 1) as u8);
+    }
+
+    pub fn sds(&mut self) {
+        self.par = 0;
+    }
+
+    pub fn rate_change(&mut self) {
+        self.par = 0;
+    }
+
+    pub fn current(&self) -> u8 {
+        self.par
+    }
+
+    /// A Control SKP OS was received: its parity, and the parity starts over.
+    pub fn control_skp(&mut self) -> u8 {
+        std::mem::take(&mut self.par)
+    }
+}
+
+/// The symbols of a 128b/130b Control SKP OS (SKP symbols, SKP_END_CTL 78h, three symbols) as a Retimer forwards them: the bit of `which` of symbol 4N+1 is the
+/// parity it received, everything else is as received. `None` when `skp` is not a Control SKP OS.
+pub fn forward_ctl_skp_128(skp: &[u8], rx_parity: u8, which: RtParity) -> Option<Vec<u8>> {
+    let n = skp.len();
+    if n < 8 || (n - 4) % 4 != 0 || skp[n - 4] != 0x78 {
+        return None;
+    }
+    let mut v = skp.to_vec();
+    v[n - 3] = (v[n - 3] & !which.mask()) | if rx_parity & 1 != 0 { which.mask() } else { 0 };
+    Some(v)
+}
+
+/// Rule 13: compare a forwarded Control SKP OS with the one received.
+pub fn check_ctl_skp(rx: &[u8], tx: &[u8], rx_parity: u8, which: RtParity) -> Found {
+    let want = forward_ctl_skp_128(rx, rx_parity, which);
+    if want.as_deref() != Some(tx) {
+        vec![("PHY-RTF-13", format!("Control SKP OS {rx:02x?} forwarded as {tx:02x?} with received parity {rx_parity} ({which:?})"))]
+    } else {
+        vec![]
+    }
+}
+
 /// One direction of a Retimer in Forwarding mode on the lane pins of a 128b/130b Flit Mode Link (4.3.6): every lane's symbols go to the other side after
 /// `delay` symbol times, together with the lane's electrical idle. An EIOS received on a lane is forwarded on that lane (4.3.6.5: in an L0p slot only the
 /// lanes that received it, 4.2.6.7 p.447); the lanes that received the SKP OS keep forwarding the flit stream. Training sets go through unmodified at this
@@ -329,16 +404,80 @@ pub struct FwdLanes {
     dead: u16,
     /// L0p slots forwarded.
     pub l0p_slots: u64,
+    /// Control SKP OS parity rewrite (16.0 GT/s and above, `PHY-RTF-13`): the Retimer Data Parity bit this Pseudo Port overwrites, the SKP symbol of the rate, the Receiver's parity
+    /// per lane, where each lane is in a Control SKP OS (0: not in one, 1: SKP symbols, 2: the symbol 4N+1 is next) and the number of Control SKP OS rewritten. `parity_fault`:
+    /// a Retimer that writes the inverse of what it received.
+    parity: Option<(RtParity, u8)>,
+    rxp: [RxParity; 16],
+    skp_stage: [u8; 16],
+    in_data: [u8; 16],
+    pub ctl_skp_rewritten: u64,
+    pub parity_fault: bool,
 }
 
 impl FwdLanes {
     pub fn new(w: usize, delay: usize) -> FwdLanes {
-        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0 }
+        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0, parity: None, rxp: [RxParity::default(); 16], skp_stage: [0; 16], in_data: [0; 16], ctl_skp_rewritten: 0, parity_fault: false }
+    }
+
+    /// Overwrite the Retimer Data Parity bit `which` of the Control SKP OS this forwarder passes on (`skp`: the SKP symbol of the data rate, AAh at 8.0 / 16.0 GT/s, 99h above).
+    pub fn with_ctl_skp_parity(mut self, which: RtParity, skp: u8) -> FwdLanes {
+        self.parity = Some((which, skp));
+        self
+    }
+
+    /// The Receiver side of the parity rewrite: one row of `lane` in; the row that goes on (the bit of symbol 4N+1 rewritten).
+    fn parity_row(&mut self, l: usize, pin: u16) -> u16 {
+        let Some((which, skp)) = self.parity else { return pin };
+        let (hdr, b) = ((pin >> 8) & 3, pin as u8);
+        // Data Block payload: 16 symbols after a sync header 10b
+        if hdr == 2 {
+            self.in_data[l] = 15;
+            self.rxp[l].data_block(&[b]);
+            return pin;
+        }
+        if self.in_data[l] > 0 && hdr == 0 {
+            self.in_data[l] -= 1;
+            self.rxp[l].data_block(&[b]);
+            return pin;
+        }
+        if hdr == 1 {
+            self.skp_stage[l] = if b == skp { 1 } else { 0 };
+            if b == 0xE1 {
+                self.rxp[l].sds();
+            }
+            return pin;
+        }
+        match self.skp_stage[l] {
+            1 => {
+                if b == 0x78 {
+                    self.skp_stage[l] = 2;
+                } else if b != skp {
+                    self.skp_stage[l] = 0;
+                }
+                pin
+            }
+            2 => {
+                self.skp_stage[l] = 0;
+                let p = self.rxp[l].control_skp() ^ u8::from(self.parity_fault);
+                self.ctl_skp_rewritten += 1;
+                let nb = (b & !which.mask()) | if p & 1 != 0 { which.mask() } else { 0 };
+                (pin & 0xFF00) | u16::from(nb)
+            }
+            _ => pin,
+        }
     }
 
     /// One symbol time in, one out (electrical idle until the delay line is full).
     pub fn clock(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
         let (mut r, mut m) = (*row, mask);
+        if self.parity.is_some() {
+            for l in 0..self.w {
+                if (mask >> l) & 1 == 0 {
+                    r[l] = self.parity_row(l, r[l]);
+                }
+            }
+        }
         // an L0p slot starts in this row: an Ordered Set block (sync 01b) on the lanes, EIOS (66h) on some and a SKP OS (not 66h) on the others
         let hdr = |l: usize| (row[l] >> 8) & 3;
         let live: Vec<usize> = (0..self.w).filter(|&l| (mask >> l) & 1 == 0).collect();
@@ -657,6 +796,123 @@ mod tests {
         // one that forwards only the lane that received it in a plain data stream leaves the others running
         only(check_eios(&[false, true, false, false], &act, false, false, &[false, true, false, false]), "PHY-RTF-12");
         assert!(check_eios(&eios, &act, false, true, &[false, false, true, true]).is_empty());
+    }
+
+    #[test]
+    fn the_rx_parity_follows_4_3_6_7() {
+        let mut p = RxParity::default();
+        p.data_block(&[0x01, 0x03]);
+        assert_eq!(p.current(), 1);
+        p.data_block(&[0x07]);
+        assert_eq!(p.current(), 0);
+        p.data_block(&[0x80]);
+        assert_eq!(p.control_skp(), 1);
+        assert_eq!(p.current(), 0, "a Control SKP OS initialises the parity");
+        p.data_block(&[0x01]);
+        p.rate_change();
+        assert_eq!(p.current(), 0);
+        p.data_block(&[0x01]);
+        p.sds();
+        assert_eq!(p.current(), 0);
+        assert_eq!(RtParity::of(false), RtParity::First);
+        assert_eq!(RtParity::of(true), RtParity::Second);
+    }
+
+    fn ctl_skp(par: u8, r1: u8, r2: u8) -> Vec<u8> {
+        let mut v = vec![0x99u8; 12];
+        v.push(0x78);
+        v.push((par << 7) | (r1 << 6) | (r2 << 5) | 0x0b);
+        v.push(0x00);
+        v.push(0x00);
+        v
+    }
+
+    #[test]
+    fn negative_phy_rtf_13() {
+        let rx = ctl_skp(1, 1, 1);
+        // the First Retimer rewrites bit 6 with the parity it received (0) and nothing else
+        let ok = forward_ctl_skp_128(&rx, 0, RtParity::First).unwrap();
+        assert_eq!(ok[13], (1 << 7) | (0 << 6) | (1 << 5) | 0x0b);
+        assert!(check_ctl_skp(&rx, &ok, 0, RtParity::First).is_empty());
+        let second = forward_ctl_skp_128(&rx, 0, RtParity::Second).unwrap();
+        assert_eq!(second[13], (1 << 7) | (1 << 6) | 0x0b);
+        assert!(check_ctl_skp(&rx, &second, 0, RtParity::Second).is_empty());
+        // forwarded unmodified (a Retimer that copies the Port parity) / wrong value / the other Retimer's bit / the Port's own Data Parity bit / the Margin CRC
+        assert_eq!(check_ctl_skp(&rx, &rx, 0, RtParity::First).len(), 1);
+        let mut bad = ok.clone();
+        bad[13] ^= 0x40;
+        assert_eq!(check_ctl_skp(&rx, &bad, 0, RtParity::First).len(), 1);
+        let mut bad = ok.clone();
+        bad[13] ^= 0x20;
+        assert_eq!(check_ctl_skp(&rx, &bad, 0, RtParity::First).len(), 1);
+        let mut bad = ok.clone();
+        bad[13] ^= 0x80;
+        assert_eq!(check_ctl_skp(&rx, &bad, 0, RtParity::First)[0].0, "PHY-RTF-13");
+        let mut bad = ok;
+        bad[13] ^= 0x01;
+        assert_eq!(check_ctl_skp(&rx, &bad, 0, RtParity::First).len(), 1);
+        // a Standard SKP OS (SKP_END 66h) is not a Control SKP OS
+        assert!(forward_ctl_skp_128(&[0x99, 0x99, 0x99, 0x99, 0x78 ^ 0x1e, 0, 0, 0], 0, RtParity::First).is_none());
+    }
+
+    /// A Control SKP OS forwarded on the pins (`FwdLanes::with_ctl_skp_parity`): SDS, Data Blocks on a lane, the Control SKP OS the Port sent with its own parity in all three
+    /// bits (4.2.8.2 p.534): the Retimer's bit leaves with the parity of the Data Block bits it received since the SDS, the other bits as they were; a Retimer that writes the inverse
+    /// is caught by `PHY-RTF-13`.
+    #[test]
+    fn the_pins_forwarder_rewrites_the_retimer_parity_of_a_control_skp_os() {
+        use crate::specphy::pins;
+        for (fault, which) in [(false, RtParity::First), (false, RtParity::Second), (true, RtParity::First)] {
+            let mut rows: Vec<[u16; 16]> = vec![];
+            let mut push = |sync: u8, bytes: &[u8], off: bool| {
+                for (i, &b) in bytes.iter().enumerate() {
+                    let mut r = [0u16; 16];
+                    for l in 0..2 {
+                        r[l] = pins::pack(if i == 0 { sync } else { 0 }, if off { b.wrapping_add(l as u8) } else { b });
+                    }
+                    rows.push(r);
+                }
+            };
+            let mut sds = vec![0xE1];
+            sds.extend([0x55u8; 15]);
+            push(1, &sds, false);
+            // three Data Blocks: lane 0 carries bytes b, lane 1 b + 1
+            let blocks: Vec<Vec<u8>> = (0..3u8).map(|k| (0..16u8).map(|i| 0x10 * k + i + 1).collect()).collect();
+            for b in &blocks {
+                push(2, b, true);
+            }
+            // the Control SKP OS the Port sent: Data Parity, First and Second Retimer Data Parity all set to the Port's own parity (here 1)
+            let skp = ctl_skp(1, 1, 1);
+            push(1, &skp, false);
+            for _ in 0..40 {
+                rows.push([0; 16]);
+            }
+            let mut fl = FwdLanes::new(2, 24).with_ctl_skp_parity(which, 0x99);
+            fl.parity_fault = fault;
+            let out: Vec<[u16; 16]> = rows.iter().map(|r| fl.clock(r, 0).0).collect();
+            assert_eq!(fl.ctl_skp_rewritten, 2, "one Control SKP OS on each of the two lanes");
+            // find the forwarded symbol 4N+1 of each lane: 24 rows later than it came in
+            let at = rows.iter().position(|r| r[0] as u8 == 0x78).unwrap() + 1;
+            for l in 0..2usize {
+                // the parity the Retimer received on this lane: even parity of the payload bits since the SDS
+                let par = blocks.iter().flatten().fold(0u8, |a, &b| a ^ (b.wrapping_add(l as u8).count_ones() & 1) as u8);
+                let sent = out[at + 24][l] as u8;
+                let rx_sym = rows[at][l] as u8;
+                let want_bit = par ^ u8::from(fault);
+                let (m_which, m_other) = match which {
+                    RtParity::First => (0x40u8, 0x20u8),
+                    RtParity::Second => (0x20u8, 0x40u8),
+                };
+                assert_eq!(u8::from(sent & m_which != 0), want_bit, "lane {l} {which:?} fault {fault}");
+                assert_eq!(sent & !m_which, rx_sym & !m_which, "lane {l}: every other bit (the Port's Data Parity, the other Retimer's, the Margin CRC) is as received");
+                assert_eq!(sent & m_other, rx_sym & m_other);
+                let mut rxs = rows.iter().skip(at - 13).take(16).map(|r| r[l] as u8).collect::<Vec<_>>();
+                let mut txs = out.iter().skip(at - 13 + 24).take(16).map(|r| r[l] as u8).collect::<Vec<_>>();
+                rxs.truncate(16);
+                txs.truncate(16);
+                let f = check_ctl_skp(&rxs, &txs, par, which);
+                assert_eq!(f.is_empty(), !fault, "lane {l} fault {fault}: {f:?}");
+            }
+        }
     }
 
     #[test]

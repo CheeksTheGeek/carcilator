@@ -18,7 +18,13 @@ Generators: `python3 tools/lpddr6/gen_timing.py`, `python3 tools/lpddr6/gen_tabl
 `JESD209-6 Table n`. TBD values are recorded as `tbd = true` / the string TBD, never invented; the catalogue test classifies them as not checkable. Limits chosen by the model that the spec does not give are marked "defined here" in the code and docs.
 
 ## Resolved
-- (none yet beyond the cross-checks the generator prints: nACU, WL A/B and RL tables agree across Tables 49-72, 256, 260, 415, 420.)
+- nACU, WL A/B and RL tables agree across Tables 49-72, 256, 260, 415, 420 (generator cross-checks).
+- MR16: Table 105 positions are leveling OP[2], RDC DQ mode OP[3], CBT/CST enable OP[5:4], select OP[6] (mode_registers.toml regenerated).
+- MR4: Table 78 codes (OP[4:0], RM 8x .. 0.125x); the model reads tREFIe = tREFI / RM (defined here).
+- RDC: pattern bits come from MR32/33/34 (defaults 5A / 3C / 50 as in 4.2.8.1), per-DQ invert / fix-low masks from MR31 (DQ7:0) and MR30 (DQ11:8).
+
+## Gates (see docs/design/lpddr6.md)
+88 named rules, 109 tests (KAT, rule boundary pairs at three rates and both clock parities, literal sweeps, features), E2E under Carcilator at 1600 / 3200 / 6400 Mbps, 26 controller negatives, mutation report (mutation-report.md, mutation-results.tsv).
 
 ## UNRESOLVED
 See the `unresolved` arrays at the end of timing.toml and mode_registers.toml (single source). Highlights: all bands above 10667 Mbps and Table 424 derating, tAAD, BAT, tMRRI, tOSC*, ODTLoff, tPAR_Alert_ON, tABO_PW and ABO_Delay are TBD; the MR16/MR22/VRCG bit positions and Table 16 defaults conflict between tables and prose; Table 381's BL48 different-bank-group entry.

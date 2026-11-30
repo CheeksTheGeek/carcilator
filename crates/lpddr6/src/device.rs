@@ -81,7 +81,26 @@ pub struct Lg {
     pub wck_aon: bool,
     pub wck_expiry: i64,
     pub cas_off_c: i64,
-    pub fifo: Option<[u16; 24]>,
+    pub fifo: Vec<[u16; 24]>,
+    pub fifo_wp: usize,
+    pub fifo_rp: usize,
+    pub mrr_c: i64,
+    pub vrcg_until: i64,
+    pub zqlat_until: i64,
+    pub first_mr_done: bool,
+    pub last_pre_any: i64,
+    pub wff_c: i64,
+    pub rff_c: i64,
+    pub in_fifo_seq: bool,
+    pub rtrrd_ref: i64,
+    pub cas_ws_c: i64,
+    pub osc_c: [i64; 2],
+    pub pdx_checked: bool,
+    pub ref_log: Vec<(u64, u32)>,
+    pub ref_full_t: u64,
+    pub rfm_until: i64,
+    pub nop_c: i64,
+    pub first_cmd_t: Option<u64>,
     pub zq_latch_c: i64,
     pub fsp_busy_until: i64,
     pub prac: HashMap<(u8, u32), u32>,
@@ -155,7 +174,26 @@ impl Lg {
             wck_aon: false,
             wck_expiry: i64::MIN / 2,
             cas_off_c: i64::MIN / 2,
-            fifo: None,
+            fifo: Vec::new(),
+            fifo_wp: 0,
+            fifo_rp: 0,
+            mrr_c: i64::MIN / 2,
+            vrcg_until: i64::MIN / 2,
+            zqlat_until: i64::MIN / 2,
+            first_mr_done: false,
+            last_pre_any: i64::MIN / 2,
+            wff_c: i64::MIN / 2,
+            rff_c: i64::MIN / 2,
+            in_fifo_seq: false,
+            rtrrd_ref: i64::MIN / 2,
+            cas_ws_c: i64::MIN / 2,
+            osc_c: [0; 2],
+            pdx_checked: true,
+            ref_log: Vec::new(),
+            ref_full_t: 0,
+            rfm_until: i64::MIN / 2,
+            nop_c: i64::MIN / 2,
+            first_cmd_t: None,
             zq_latch_c: i64::MIN / 2,
             fsp_busy_until: i64::MIN / 2,
             prac: HashMap::new(),
@@ -433,6 +471,7 @@ impl Device {
         for p in 0..2 {
             self.step_pin(p, &pins.sc[p]);
         }
+        self.expire_bursts();
         self.drive_outputs();
         self.out
     }
@@ -604,7 +643,7 @@ impl Device {
                     f.r1_edge = edge;
                     f.st = FeState::WaitF1;
                 } else if !self.lg[p].pd {
-                    self.flag(Rule::ck_sync, format!("CS{p} high on an odd CK edge (not the start of a command)"));
+                    self.flag(Rule::cmd_gap, format!("CS{p} high on an odd CK edge (commands start on even edges only)"));
                 }
             }
             Some(false) => {}
@@ -689,6 +728,7 @@ impl Device {
         }
         self.lg[lg].pd = false;
         self.lg[lg].pdx_t = t;
+        self.lg[lg].pdx_checked = false;
         self.lg[lg].pd_exit_nop_needed = true;
         self.fe[p].synced = false;
         self.t_trace(format!("sc{p}: PDX"));

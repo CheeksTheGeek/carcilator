@@ -4419,814 +4419,1154 @@ nacu = 21
 src = "JESD209-6 Tables 49-72"
 
 [[wck_sync]]
-dir = "read"; band = 0; table = 256
+dir = "read"
+band = 0
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [7, 7, 8, 0, 0, 1, 2, 0, 5, 7]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 1; table = 256
+dir = "read"
+band = 1
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [9, 10, 11, 2, 3, 4, 2, 0, 5, 7]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 2; table = 256
+dir = "read"
+band = 2
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [12, 13, 14, 4, 5, 6, 2, 0, 6, 8]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 3; table = 256
+dir = "read"
+band = 3
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [15, 17, 18, 5, 7, 8, 3, 0, 7, 10]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 4; table = 256
+dir = "read"
+band = 4
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [17, 19, 21, 7, 9, 11, 3, 0, 7, 10]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 5; table = 256
+dir = "read"
+band = 5
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [20, 22, 24, 9, 11, 13, 4, 0, 7, 11]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 6; table = 256
+dir = "read"
+band = 6
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [23, 25, 28, 10, 12, 15, 4, 0, 9, 13]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 7; table = 256
+dir = "read"
+band = 7
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [26, 28, 31, 12, 14, 17, 5, 0, 9, 14]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 8; table = 256
+dir = "read"
+band = 8
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [30, 32, 35, 15, 17, 20, 6, 0, 9, 15]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 9; table = 256
+dir = "read"
+band = 9
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [34, 37, 41, 17, 20, 24, 6, 2, 9, 17]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 10; table = 256
+dir = "read"
+band = 10
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [40, 44, 48, 21, 25, 29, 7, 2, 10, 19]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 11; table = 256
+dir = "read"
+band = 11
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [46, 50, 54, 26, 30, 34, 8, 2, 10, 20]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 12; table = 256
+dir = "read"
+band = 12
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [52, 56, 62, 29, 33, 39, 9, 2, 12, 23]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 13; table = 256
+dir = "read"
+band = 13
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = [56, 62, 68, 32, 38, 44, 10, 2, 12, 24]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 14; table = 256
+dir = "read"
+band = 14
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 15; table = 256
+dir = "read"
+band = 15
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 16; table = 256
+dir = "read"
+band = 16
+table = 256
 read_link_prot = false
 dvfsl = false
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 0; table = 257
+dir = "read"
+band = 0
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [7, 8, 0, 1, 2, 0, 5, 7]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 1; table = 257
+dir = "read"
+band = 1
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [11, 11, 4, 4, 2, 0, 5, 7]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 2; table = 257
+dir = "read"
+band = 2
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [14, 15, 6, 7, 2, 0, 6, 8]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 3; table = 257
+dir = "read"
+band = 3
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [17, 19, 7, 9, 3, 0, 7, 10]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 4; table = 257
+dir = "read"
+band = 4
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [20, 22, 10, 12, 3, 0, 7, 10]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 5; table = 257
+dir = "read"
+band = 5
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [23, 25, 12, 14, 4, 0, 7, 11]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 6; table = 257
+dir = "read"
+band = 6
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [26, 28, 13, 15, 4, 0, 9, 13]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 7; table = 257
+dir = "read"
+band = 7
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [29, 32, 15, 18, 5, 0, 9, 14]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 8; table = 257
+dir = "read"
+band = 8
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [33, 36, 18, 21, 6, 0, 9, 15]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 9; table = 257
+dir = "read"
+band = 9
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [39, 42, 22, 25, 6, 2, 9, 17]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 10; table = 257
+dir = "read"
+band = 10
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [46, 50, 27, 31, 7, 2, 10, 19]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 11; table = 257
+dir = "read"
+band = 11
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [52, 56, 32, 36, 8, 2, 10, 20]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 12; table = 257
+dir = "read"
+band = 12
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [58, 64, 35, 41, 9, 2, 12, 23]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 13; table = 257
+dir = "read"
+band = 13
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = [64, 70, 40, 46, 10, 2, 12, 24]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 14; table = 257
+dir = "read"
+band = 14
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 15; table = 257
+dir = "read"
+band = 15
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 16; table = 257
+dir = "read"
+band = 16
+table = 257
 read_link_prot = true
 dvfsl = false
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 0; table = 258
+dir = "read"
+band = 0
+table = 258
 read_link_prot = false
 dvfsl = true
 cols = [7, 8, 9, 0, 1, 2, 2, 0, 5, 7]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 1; table = 258
+dir = "read"
+band = 1
+table = 258
 read_link_prot = false
 dvfsl = true
 cols = [10, 11, 12, 3, 4, 5, 2, 0, 5, 7]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 2; table = 258
+dir = "read"
+band = 2
+table = 258
 read_link_prot = false
 dvfsl = true
 cols = [14, 15, 16, 6, 7, 8, 2, 0, 6, 8]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 3; table = 258
+dir = "read"
+band = 3
+table = 258
 read_link_prot = false
 dvfsl = true
 cols = [17, 19, 21, 7, 9, 11, 3, 0, 7, 10]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 4; table = 258
+dir = "read"
+band = 4
+table = 258
 read_link_prot = false
 dvfsl = true
 cols = [20, 22, 24, 10, 12, 14, 3, 0, 7, 10]
 layout = "rl set0,1,2 | tWCKENL_RD set0,1,2 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 0; table = 259
+dir = "read"
+band = 0
+table = 259
 read_link_prot = true
 dvfsl = true
 cols = [8, 9, 1, 2, 2, 0, 5, 7]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 1; table = 259
+dir = "read"
+band = 1
+table = 259
 read_link_prot = true
 dvfsl = true
 cols = [12, 13, 5, 6, 2, 0, 5, 7]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 2; table = 259
+dir = "read"
+band = 2
+table = 259
 read_link_prot = true
 dvfsl = true
 cols = [15, 17, 7, 9, 2, 0, 6, 8]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 3; table = 259
+dir = "read"
+band = 3
+table = 259
 read_link_prot = true
 dvfsl = true
 cols = [19, 21, 9, 11, 3, 0, 7, 10]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "read"; band = 4; table = 259
+dir = "read"
+band = 4
+table = 259
 read_link_prot = true
 dvfsl = true
 cols = [22, 24, 12, 14, 3, 0, 7, 10]
 layout = "rl set0,1 | tWCKENL_RD set0,1 | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 0; table = 260
+dir = "write"
+band = 0
+table = 260
 cols = [4, 5, 0, 1, 2, 0, 2, 4]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 1; table = 260
+dir = "write"
+band = 1
+table = 260
 cols = [6, 7, 2, 3, 2, 0, 2, 4]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 2; table = 260
+dir = "write"
+band = 2
+table = 260
 cols = [8, 10, 4, 6, 2, 0, 2, 4]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 3; table = 260
+dir = "write"
+band = 3
+table = 260
 cols = [8, 13, 2, 7, 3, 0, 3, 6]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 4; table = 260
+dir = "write"
+band = 4
+table = 260
 cols = [10, 15, 4, 9, 3, 0, 3, 6]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 5; table = 260
+dir = "write"
+band = 5
+table = 260
 cols = [12, 18, 5, 11, 4, 0, 3, 7]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 6; table = 260
+dir = "write"
+band = 6
+table = 260
 cols = [12, 21, 5, 14, 4, 0, 3, 7]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 7; table = 260
+dir = "write"
+band = 7
+table = 260
 cols = [14, 24, 6, 16, 5, 0, 3, 8]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 8; table = 260
+dir = "write"
+band = 8
+table = 260
 cols = [16, 28, 7, 19, 6, 0, 3, 9]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 9; table = 260
+dir = "write"
+band = 9
+table = 260
 cols = [18, 32, 7, 21, 6, 2, 3, 11]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 10; table = 260
+dir = "write"
+band = 10
+table = 260
 cols = [20, 38, 7, 25, 7, 2, 4, 13]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 11; table = 260
+dir = "write"
+band = 11
+table = 260
 cols = [22, 44, 8, 30, 8, 2, 4, 14]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 12; table = 260
+dir = "write"
+band = 12
+table = 260
 cols = [24, 50, 9, 35, 9, 2, 4, 15]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 13; table = 260
+dir = "write"
+band = 13
+table = 260
 cols = [26, 54, 10, 38, 10, 2, 4, 16]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 14; table = 260
+dir = "write"
+band = 14
+table = 260
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 15; table = 260
+dir = "write"
+band = 15
+table = 260
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 [[wck_sync]]
-dir = "write"; band = 16; table = 260
+dir = "write"
+band = 16
+table = 260
 cols = ["TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD", "TBD"]
 layout = "WL setA,B | tWCKENL_WR setA,B | static | toggle | total half, full"
 
 # Table 261 CAS WS: tWCKPRE_static(nCK), tWCKENL_FS(nCK) per band (static printed first)
 [[wck_sync]]
-dir = "cas"; band = 0; table = 261
+dir = "cas"
+band = 0
+table = 261
 cols = [0, 2]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 1; table = 261
+dir = "cas"
+band = 1
+table = 261
 cols = [2, 2]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 2; table = 261
+dir = "cas"
+band = 2
+table = 261
 cols = [2, 2]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 3; table = 261
+dir = "cas"
+band = 3
+table = 261
 cols = [4, 3]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 4; table = 261
+dir = "cas"
+band = 4
+table = 261
 cols = [6, 3]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 5; table = 261
+dir = "cas"
+band = 5
+table = 261
 cols = [7, 4]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 6; table = 261
+dir = "cas"
+band = 6
+table = 261
 cols = [7, 4]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 7; table = 261
+dir = "cas"
+band = 7
+table = 261
 cols = [8, 5]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 8; table = 261
+dir = "cas"
+band = 8
+table = 261
 cols = [9, 6]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 9; table = 261
+dir = "cas"
+band = 9
+table = 261
 cols = [9, 6]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 10; table = 261
+dir = "cas"
+band = 10
+table = 261
 cols = [9, 7]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 11; table = 261
+dir = "cas"
+band = 11
+table = 261
 cols = [10, 8]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 12; table = 261
+dir = "cas"
+band = 12
+table = 261
 cols = [11, 9]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 13; table = 261
+dir = "cas"
+band = 13
+table = 261
 cols = [12, 10]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 14; table = 261
+dir = "cas"
+band = 14
+table = 261
 cols = ["TBD", "TBD"]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 15; table = 261
+dir = "cas"
+band = 15
+table = 261
 cols = ["TBD", "TBD"]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[wck_sync]]
-dir = "cas"; band = 16; table = 261
+dir = "cas"
+band = 16
+table = 261
 cols = ["TBD", "TBD"]
 layout = "tWCKPRE_static | tWCKENL_FS"
 
 [[ccd]]
-band = 0; bl24_same_bg = 6; bl48_same_bg = 12
+band = 0
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 1; bl24_same_bg = 6; bl48_same_bg = 12
+band = 1
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 2; bl24_same_bg = 6; bl48_same_bg = 12
+band = 2
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 3; bl24_same_bg = 6; bl48_same_bg = 12
+band = 3
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 4; bl24_same_bg = 6; bl48_same_bg = 12
+band = 4
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 5; bl24_same_bg = 6; bl48_same_bg = 12
+band = 5
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 6; bl24_same_bg = 6; bl48_same_bg = 12
+band = 6
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 7; bl24_same_bg = 6; bl48_same_bg = 12
+band = 7
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 8; bl24_same_bg = 6; bl48_same_bg = 12
+band = 8
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 9; bl24_same_bg = 6; bl48_same_bg = 12
+band = 9
+bl24_same_bg = 6
+bl48_same_bg = 12
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 10; bl24_same_bg = 8; bl48_same_bg = 20
+band = 10
+bl24_same_bg = 8
+bl48_same_bg = 20
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 11; bl24_same_bg = 8; bl48_same_bg = 20
+band = 11
+bl24_same_bg = 8
+bl48_same_bg = 20
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 12; bl24_same_bg = 10; bl48_same_bg = 22
+band = 12
+bl24_same_bg = 10
+bl48_same_bg = 22
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 13; bl24_same_bg = 10; bl48_same_bg = 22
+band = 13
+bl24_same_bg = 10
+bl48_same_bg = 22
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 14; bl24_same_bg = 12; bl48_same_bg = 24
+band = 14
+bl24_same_bg = 12
+bl48_same_bg = 24
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[ccd]]
-band = 15; bl24_same_bg = 12; bl48_same_bg = 24
+band = 15
+bl24_same_bg = 12
+bl48_same_bg = 24
 src = "JESD209-6 Table 382 (BL/n for the same bank group; different BG 6 / 12)"
 
 [[nacu]]
-band = 0; dvfsl = false; value = 6
+band = 0
+dvfsl = false
+value = 6
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 1; dvfsl = false; value = 9
+band = 1
+dvfsl = false
+value = 9
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 2; dvfsl = false; value = 12
+band = 2
+dvfsl = false
+value = 12
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 3; dvfsl = false; value = 16
+band = 3
+dvfsl = false
+value = 16
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 4; dvfsl = false; value = 18
+band = 4
+dvfsl = false
+value = 18
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 5; dvfsl = false; value = 21
+band = 5
+dvfsl = false
+value = 21
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 6; dvfsl = false; value = 24
+band = 6
+dvfsl = false
+value = 24
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 7; dvfsl = false; value = 27
+band = 7
+dvfsl = false
+value = 27
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 8; dvfsl = false; value = 31
+band = 8
+dvfsl = false
+value = 31
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 9; dvfsl = false; value = 36
+band = 9
+dvfsl = false
+value = 36
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 10; dvfsl = false; value = 42
+band = 10
+dvfsl = false
+value = 42
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 11; dvfsl = false; value = 47
+band = 11
+dvfsl = false
+value = 47
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 12; dvfsl = false; value = 53
+band = 12
+dvfsl = false
+value = 53
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 13; dvfsl = false; value = 59
+band = 13
+dvfsl = false
+value = 59
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 14; dvfsl = false; value = "TBD"
+band = 14
+dvfsl = false
+value = "TBD"
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 15; dvfsl = false; value = "TBD"
+band = 15
+dvfsl = false
+value = "TBD"
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 16; dvfsl = false; value = "TBD"
+band = 16
+dvfsl = false
+value = "TBD"
 src = "JESD209-6 Table 415"
 
 [[nacu]]
-band = 0; dvfsl = true; value = 7
+band = 0
+dvfsl = true
+value = 7
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 1; dvfsl = true; value = 11
+band = 1
+dvfsl = true
+value = 11
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 2; dvfsl = true; value = 14
+band = 2
+dvfsl = true
+value = 14
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 3; dvfsl = true; value = 18
+band = 3
+dvfsl = true
+value = 18
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 4; dvfsl = true; value = 21
+band = 4
+dvfsl = true
+value = 21
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 5; dvfsl = true; value = 24
+band = 5
+dvfsl = true
+value = 24
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 6; dvfsl = true; value = 27
+band = 6
+dvfsl = true
+value = 27
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 7; dvfsl = true; value = 31
+band = 7
+dvfsl = true
+value = 31
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 8; dvfsl = true; value = 35
+band = 8
+dvfsl = true
+value = 35
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 9; dvfsl = true; value = 41
+band = 9
+dvfsl = true
+value = 41
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 10; dvfsl = true; value = 48
+band = 10
+dvfsl = true
+value = 48
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 11; dvfsl = true; value = 54
+band = 11
+dvfsl = true
+value = 54
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 12; dvfsl = true; value = 61
+band = 12
+dvfsl = true
+value = 61
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 13; dvfsl = true; value = 68
+band = 13
+dvfsl = true
+value = 68
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 14; dvfsl = true; value = "TBD"
+band = 14
+dvfsl = true
+value = "TBD"
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 15; dvfsl = true; value = "TBD"
+band = 15
+dvfsl = true
+value = "TBD"
 src = "JESD209-6 Table 420"
 
 [[nacu]]
-band = 16; dvfsl = true; value = "TBD"
+band = 16
+dvfsl = true
+value = "TBD"
 src = "JESD209-6 Table 420"
 
 [[clock]]
-ck_mhz = 20; tck_avg_min_ps = 50000; tjit_per_ps = 2800; tjit_cc_ps = 5600
+ck_mhz = 20
+tck_avg_min_ps = 50000
+tjit_per_ps = 2800
+tjit_cc_ps = 5600
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 267; tck_avg_min_ps = 3750; tjit_per_ps = 210; tjit_cc_ps = 420
+ck_mhz = 267
+tck_avg_min_ps = 3750
+tjit_per_ps = 210
+tjit_cc_ps = 420
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 400; tck_avg_min_ps = 2500; tjit_per_ps = 140; tjit_cc_ps = 280
+ck_mhz = 400
+tck_avg_min_ps = 2500
+tjit_per_ps = 140
+tjit_cc_ps = 280
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 533; tck_avg_min_ps = 1875; tjit_per_ps = 110; tjit_cc_ps = 220
+ck_mhz = 533
+tck_avg_min_ps = 1875
+tjit_per_ps = 110
+tjit_cc_ps = 220
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 688; tck_avg_min_ps = 1453; tjit_per_ps = 85; tjit_cc_ps = 170
+ck_mhz = 688
+tck_avg_min_ps = 1453
+tjit_per_ps = 85
+tjit_cc_ps = 170
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 800; tck_avg_min_ps = 1250; tjit_per_ps = 70; tjit_cc_ps = 140
+ck_mhz = 800
+tck_avg_min_ps = 1250
+tjit_per_ps = 70
+tjit_cc_ps = 140
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 938; tck_avg_min_ps = 1066.7; tjit_per_ps = 60; tjit_cc_ps = 120
+ck_mhz = 938
+tck_avg_min_ps = 1066.7
+tjit_per_ps = 60
+tjit_cc_ps = 120
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 1067; tck_avg_min_ps = 937.6; tjit_per_ps = 55; tjit_cc_ps = 110
+ck_mhz = 1067
+tck_avg_min_ps = 937.6
+tjit_per_ps = 55
+tjit_cc_ps = 110
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 1200; tck_avg_min_ps = 833; tjit_per_ps = 50; tjit_cc_ps = 100
+ck_mhz = 1200
+tck_avg_min_ps = 833
+tjit_per_ps = 50
+tjit_cc_ps = 100
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 1375; tck_avg_min_ps = 727; tjit_per_ps = 46; tjit_cc_ps = 92
+ck_mhz = 1375
+tck_avg_min_ps = 727
+tjit_per_ps = 46
+tjit_cc_ps = 92
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 1600; tck_avg_min_ps = 625; tjit_per_ps = 40; tjit_cc_ps = 80
+ck_mhz = 1600
+tck_avg_min_ps = 625
+tjit_per_ps = 40
+tjit_cc_ps = 80
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 1875; tck_avg_min_ps = 533; tjit_per_ps = 34; tjit_cc_ps = 68
+ck_mhz = 1875
+tck_avg_min_ps = 533
+tjit_per_ps = 34
+tjit_cc_ps = 68
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 2133; tck_avg_min_ps = 469; tjit_per_ps = 30; tjit_cc_ps = 60
+ck_mhz = 2133
+tck_avg_min_ps = 469
+tjit_per_ps = 30
+tjit_cc_ps = 60
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 2400; tck_avg_min_ps = 417; tjit_per_ps = 28; tjit_cc_ps = 56
+ck_mhz = 2400
+tck_avg_min_ps = 417
+tjit_per_ps = 28
+tjit_cc_ps = 56
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 2667; tck_avg_min_ps = 375; tjit_per_ps = "TBD"; tjit_cc_ps = "TBD"
+ck_mhz = 2667
+tck_avg_min_ps = 375
+tjit_per_ps = "TBD"
+tjit_cc_ps = "TBD"
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 2933; tck_avg_min_ps = 341; tjit_per_ps = "TBD"; tjit_cc_ps = "TBD"
+ck_mhz = 2933
+tck_avg_min_ps = 341
+tjit_per_ps = "TBD"
+tjit_cc_ps = "TBD"
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 3200; tck_avg_min_ps = 313; tjit_per_ps = "TBD"; tjit_cc_ps = "TBD"
+ck_mhz = 3200
+tck_avg_min_ps = 313
+tjit_per_ps = "TBD"
+tjit_cc_ps = "TBD"
 src = "JESD209-6 Tables 465-471"
 
 [[clock]]
-ck_mhz = 3600; tck_avg_min_ps = 278; tjit_per_ps = "TBD"; tjit_cc_ps = "TBD"
+ck_mhz = 3600
+tck_avg_min_ps = 278
+tjit_per_ps = "TBD"
+tjit_cc_ps = "TBD"
 src = "JESD209-6 Tables 465-471"
 
 [[wck_clock]]
-wck_mhz = 40; tjit_cc_ps = 2800; tjit_per_ps = 1400
+wck_mhz = 40
+tjit_cc_ps = 2800
+tjit_per_ps = 1400
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 533; tjit_cc_ps = 220; tjit_per_ps = 110
+wck_mhz = 533
+tjit_cc_ps = 220
+tjit_per_ps = 110
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 800; tjit_cc_ps = 140; tjit_per_ps = 70
+wck_mhz = 800
+tjit_cc_ps = 140
+tjit_per_ps = 70
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 1067; tjit_cc_ps = 110; tjit_per_ps = 55
+wck_mhz = 1067
+tjit_cc_ps = 110
+tjit_per_ps = 55
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 1375; tjit_cc_ps = 92; tjit_per_ps = 46
+wck_mhz = 1375
+tjit_cc_ps = 92
+tjit_per_ps = 46
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 1600; tjit_cc_ps = 80; tjit_per_ps = 40
+wck_mhz = 1600
+tjit_cc_ps = 80
+tjit_per_ps = 40
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 1875; tjit_cc_ps = 68; tjit_per_ps = 34
+wck_mhz = 1875
+tjit_cc_ps = 68
+tjit_per_ps = 34
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 2133; tjit_cc_ps = 60; tjit_per_ps = 30
+wck_mhz = 2133
+tjit_cc_ps = 60
+tjit_per_ps = 30
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 2400; tjit_cc_ps = 56; tjit_per_ps = 28
+wck_mhz = 2400
+tjit_cc_ps = 56
+tjit_per_ps = 28
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 2750; tjit_cc_ps = 50; tjit_per_ps = 25
+wck_mhz = 2750
+tjit_cc_ps = 50
+tjit_per_ps = 25
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 3200; tjit_cc_ps = 42; tjit_per_ps = 21
+wck_mhz = 3200
+tjit_cc_ps = 42
+tjit_per_ps = 21
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 3750; tjit_cc_ps = 36; tjit_per_ps = 18
+wck_mhz = 3750
+tjit_cc_ps = 36
+tjit_per_ps = 18
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 4267; tjit_cc_ps = 32; tjit_per_ps = 16
+wck_mhz = 4267
+tjit_cc_ps = 32
+tjit_per_ps = 16
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 4800; tjit_cc_ps = 28; tjit_per_ps = 14
+wck_mhz = 4800
+tjit_cc_ps = 28
+tjit_per_ps = 14
 src = "JESD209-6 Tables 472-476"
 
 [[wck_clock]]
-wck_mhz = 5334; tjit_cc_ps = 26; tjit_per_ps = 13
+wck_mhz = 5334
+tjit_cc_ps = 26
+tjit_per_ps = 13
 src = "JESD209-6 Tables 472-476"
 
 [[param]]
@@ -7526,112 +7866,178 @@ unit = "ps"
 kind = "clock"
 
 [[constraint]]
-name = "ACT->RD same bank"; from = "ACT"; to = "RD"; relation = "same_bank"
+name = "ACT->RD same bank"
+from = "ACT"
+to = "RD"
+relation = "same_bank"
 formula = "RU(tRCDr/tCK)"
 src = "JESD209-6 Table 383"
 
 [[constraint]]
-name = "ACT->WR same bank"; from = "ACT"; to = "WR"; relation = "same_bank"
+name = "ACT->WR same bank"
+from = "ACT"
+to = "WR"
+relation = "same_bank"
 formula = "RU(tRCDw/tCK)"
 src = "JESD209-6 Table 383"
 
 [[constraint]]
-name = "ACT->PRE same bank"; from = "ACT"; to = "PRE"; relation = "same_bank"
+name = "ACT->PRE same bank"
+from = "ACT"
+to = "PRE"
+relation = "same_bank"
 formula = "RU(tRAS/tCK)"
 src = "JESD209-6 Table 383"
 
 [[constraint]]
-name = "PRE->ACT same bank"; from = "PRE"; to = "ACT"; relation = "same_bank"
+name = "PRE->ACT same bank"
+from = "PRE"
+to = "ACT"
+relation = "same_bank"
 formula = "RU(tRP/tCK)"
 src = "JESD209-6 Table 383"
 
 [[constraint]]
-name = "ACT->ACT other bank"; from = "ACT"; to = "ACT"; relation = "diff_bank"
+name = "ACT->ACT other bank"
+from = "ACT"
+to = "ACT"
+relation = "diff_bank"
 formula = "RU(tRRD/tCK)"
 src = "JESD209-6 Table 384/385"
 
 [[constraint]]
-name = "ACT x4 window"; from = "ACT"; to = "ACT"; relation = "window4"
+name = "ACT x4 window"
+from = "ACT"
+to = "ACT"
+relation = "window4"
 formula = "RU(tFAW/tCK)"
 src = "JESD209-6 Table (tFAW = 4 tRRD)"
 
 [[constraint]]
-name = "RD->RD"; from = "RD"; to = "RD"; relation = "any"
+name = "RD->RD"
+from = "RD"
+to = "RD"
+relation = "any"
 formula = "BL/n (same BG: Table 382 value above 6400 Mbps; else 6 for BL24, 12 for BL48; different BG 6/12)"
 src = "JESD209-6 Table 381/382/383-385"
 
 [[constraint]]
-name = "RD->WR"; from = "RD"; to = "WR"; relation = "any"
+name = "RD->WR"
+from = "RD"
+to = "WR"
+relation = "any"
 formula = "tRTW (Tables 389/390, ODT dependent)"
 src = "JESD209-6 Table 383-390"
 
 [[constraint]]
-name = "RD->PRE same bank"; from = "RD"; to = "PRE"; relation = "same_bank"
+name = "RD->PRE same bank"
+from = "RD"
+to = "PRE"
+relation = "same_bank"
 formula = "nRTP"
 src = "JESD209-6 Table 383"
 
 [[constraint]]
-name = "WR->WR"; from = "WR"; to = "WR"; relation = "any"
+name = "WR->WR"
+from = "WR"
+to = "WR"
+relation = "any"
 formula = "BL/n"
 src = "JESD209-6 Table 383-385"
 
 [[constraint]]
-name = "WR->RD same BG"; from = "WR"; to = "RD"; relation = "same_bg"
+name = "WR->RD same BG"
+from = "WR"
+to = "RD"
+relation = "same_bg"
 formula = "WL + BL/n_max + RU(tWTR_L/tCK)"
 src = "JESD209-6 Table 383/384"
 
 [[constraint]]
-name = "WR->RD different BG"; from = "WR"; to = "RD"; relation = "diff_bg"
+name = "WR->RD different BG"
+from = "WR"
+to = "RD"
+relation = "diff_bg"
 formula = "WL + BL/n_min + RU(tWTR_S/tCK)"
 src = "JESD209-6 Table 385"
 
 [[constraint]]
-name = "WR->PRE same bank"; from = "WR"; to = "PRE"; relation = "same_bank"
+name = "WR->PRE same bank"
+from = "WR"
+to = "PRE"
+relation = "same_bank"
 formula = "WL + BL/n_max + nWTP"
 src = "JESD209-6 Table 383"
 
 [[constraint]]
-name = "PRE->PRE"; from = "PRE"; to = "PRE"; relation = "same_bank"
+name = "PRE->PRE"
+from = "PRE"
+to = "PRE"
+relation = "same_bank"
 formula = "4 (tPPD)"
 src = "JESD209-6 Table 383"
 
 [[constraint]]
-name = "cmd->cmd even gap"; from = "any"; to = "any"; relation = "any"
+name = "cmd->cmd even gap"
+from = "any"
+to = "any"
+relation = "any"
 formula = "2 nCK (every other cycle command protocol)"
 src = "JESD209-6 Table 384-388 note 2"
 
 [[constraint]]
-name = "RDA->ACT same bank"; from = "RD+AP"; to = "ACT"; relation = "same_bank"
+name = "RDA->ACT same bank"
+from = "RD+AP"
+to = "ACT"
+relation = "same_bank"
 formula = "nRTP + RU(tRPpb/tCK)"
 src = "JESD209-6 Table 391"
 
 [[constraint]]
-name = "WRA->ACT same bank"; from = "WR+AP"; to = "ACT"; relation = "same_bank"
+name = "WRA->ACT same bank"
+from = "WR+AP"
+to = "ACT"
+relation = "same_bank"
 formula = "WL + BL/n_max + nWTP + RU(tRPpb/tCK)"
 src = "JESD209-6 Table 391"
 
 [[constraint]]
-name = "CAS(WS)->RD"; from = "CAS"; to = "RD"; relation = "any"
+name = "CAS(WS)->RD"
+from = "CAS"
+to = "RD"
+relation = "any"
 formula = "2 (WS cycle)"
 src = "JESD209-6 Table 394"
 
 [[constraint]]
-name = "MRR->RD"; from = "MRR"; to = "RD"; relation = "any"
+name = "MRR->RD"
+from = "MRR"
+to = "RD"
+relation = "any"
 formula = "RL + BL/n_max + RD(tWCKPST/tCK) + 1"
 src = "JESD209-6 Table 399"
 
 [[constraint]]
-name = "MRW->MRW"; from = "MRW"; to = "MRW"; relation = "any"
+name = "MRW->MRW"
+from = "MRW"
+to = "MRW"
+relation = "any"
 formula = "tMRD"
 src = "JESD209-6 Table 399"
 
 [[constraint]]
-name = "RFFWFF"; from = "WFF"; to = "RFF"; relation = "any"
+name = "RFFWFF"
+from = "WFF"
+to = "RFF"
+relation = "any"
 formula = "tWRWTR = WL + BL/n_max + Max(RU(7.5ns/tCK), 6nCK)"
 src = "JESD209-6 Table 398"
 
 [[constraint]]
-name = "RDC chain"; from = "RD"; to = "RDC"; relation = "any"
+name = "RDC chain"
+from = "RD"
+to = "RDC"
+relation = "any"
 formula = "tRTRRD = RL + BL/n_max + Max(RU(7.5ns/tCK), 6nCK)"
 src = "JESD209-6 Table 398"
 

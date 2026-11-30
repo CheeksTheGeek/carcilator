@@ -110,7 +110,7 @@ MRS = [
     (13, "R/W", "FSP, VRCG, VRO, thermal offset", False, [("Thermal Offset", 1, 0), ("VRO", 2, 2), ("VRCG", 3, 3), ("FSP-WR", 5, 4), ("FSP-OP", 7, 6)], "Table 97"),
     (14, "R/W", "VREF(DQ)", True, [("VREF(DQ)", 6, 0)], "Table 99; default 1010000B"),
     (15, "R/W", "VREF(CS), OCC", True, [("VREF(CS)", 6, 0), ("OCC", 7, 7)], "Table 102; default 1010000B"),
-    (16, "W", "training select", False, [("WCK2CK Leveling", 0, 0), ("RDC DQ mode", 1, 1), ("CBT/CST Select", 5, 4), ("CBT/CST Mode", 6, 6)], "Table 105 (bit positions as printed in Table 43: CBT/CST Mode OP[6], select OP[5:4], WCK2CK leveling OP[2] in the text of 4.1.1); see UNRESOLVED"),
+    (16, "W", "training select", False, [("WCK2CK Leveling", 2, 2), ("RDC DQ mode", 3, 3), ("CBT/CST Enable (0 normal, 1-3 FSP)", 5, 4), ("CBT/CST Select (0 CBT, 1 CS training)", 6, 6)], "Table 105 (Table 105 bit positions: leveling OP[2], RDC mode OP[3], enable OP[5:4], select OP[6])"),
     (17, "R/W", "CS ODT, SoC ODT", True, [("SoC ODT", 2, 0), ("CS ODT", 5, 3)], "Table 107"),
     (18, "R/W", "CK ODT, CA ODT", True, [("CK ODT", 2, 0), ("CA ODT", 5, 3)], "Table 109"),
     (19, "R/W", "DQ ODT, WCK ODT", True, [("DQ ODT", 2, 0), ("WCK ODT", 5, 3)], "Table 111"),

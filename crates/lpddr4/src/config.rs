@@ -36,8 +36,8 @@ pub struct Options {
     pub t_init1_ps: u64,
     /// CKE low time after RESET_n rises (tINIT3, ps; specification 2 ms).
     pub t_init3_ps: u64,
-    /// Nominal DQ-to-DQS offset at the pins (ps): a write DQ bit is sampled this long after its DQS edge (JESD209-4E §10.6 Table 222
-    /// range 200..800 ps; the middle is defined here).
+    /// A write DQ bit is sampled this long after its DQS edge (ps). Default 0 (defined here): DQ is centre aligned on the DQS edge at
+    /// the pins, so the sampling point is the edge itself (JESD209-4E §4.10, §10.6 Table 222: tDQS2DQ is an internal delay).
     pub tdqs2dq_ps: i64,
     /// Period of the DQS interval oscillator (ps; defined here: the specification gives no value, only the count, §4.33).
     pub dqsosc_ps: u64,
@@ -54,7 +54,7 @@ impl Default for Options {
             uninit: Uninit::X,
             t_init1_ps: 200_000_000,
             t_init3_ps: 2_000_000_000,
-            tdqs2dq_ps: 500,
+            tdqs2dq_ps: 0,
             dqsosc_ps: 1000,
             modified_refresh_only: false,
             rfm: None,

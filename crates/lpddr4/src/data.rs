@@ -4,7 +4,7 @@
 //!
 //! Conventions (docs/ref/lpddr4/features.md, "defined here"): the device drives DQ/DQS/DMI exactly on the CK_t edge (tDQSCK = 0, DQS
 //! is edge aligned with DQ); beat `i` of a read starts at CK_t edge `half(command) + 2 x RL + i`. A write DQ bit is sampled
-//! `min(tDQS2DQ, tCK/4)` after its DQS edge, and DQ must not change within +-TdIVW/2 of that sample point.
+//! at its DQS edge (`Options::tdqs2dq_ps` = 0: the DQ eye is centre aligned on the edge), and DQ must not change within +-TdIVW/2 of it.
 
 use crate::config::Uninit;
 use crate::device::{Chan, Device, LaneCap, NEVER, RdBurst, Sample, WrBurst};
@@ -324,7 +324,7 @@ impl Device {
             }
         }
         // sample point
-        let sd = self.cfg.opts.tdqs2dq_ps.min(tck / 4);
+        let sd = self.cfg.opts.tdqs2dq_ps;
         let ts = t + sd;
         {
             let cap = &mut self.ch[c].wr_q[k].lane[l];

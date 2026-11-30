@@ -71,7 +71,7 @@ impl Bench {
         let mut b = Bench::new(cfg);
         b.power_up();
         b.mrw(2, rl_code_for(cfg.tck_ps));
-        b.idle(100_000);
+        b.idle(100_000.max(12 * cfg.tck_ps as u64));
         b.clear_violations();
         b
     }

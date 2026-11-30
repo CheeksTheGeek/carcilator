@@ -54,16 +54,16 @@ fn cbt_entered(e: &E, mr12_fsp1: Option<u8>) -> (Bench, u64) {
     let mut b = e.bench();
     if let Some(v) = mr12_fsp1 {
         b.mrw(13, 0x40);
-        b.idle(100_000);
+        b.idle(100_000.max(12 * e.tck()));
         b.mrw(12, v);
-        b.idle(400_000);
+        b.idle(400_000.max(12 * e.tck()));
         b.mrw(13, 0x00);
-        b.idle(100_000);
+        b.idle(100_000.max(12 * e.tck()));
     }
     dqs_idle(&mut b);
-    b.idle(50_000);
+    b.idle(50_000.max(12 * e.tck()));
     b.mrw(13, 0x01);
-    b.idle(60_000);
+    b.idle(60_000.max(12 * e.tck()));
     b.quiet(3);
     let f = b.t + b.tck / 8;
     b.advance_to(f);
@@ -81,7 +81,7 @@ fn drive_dq(b: &mut Bench, at: u64, code: u32) {
 fn tdqscke(e: &E, ok: bool) -> Bench {
     let mut b = e.bench();
     b.mrw(13, 0x01);
-    b.idle(60_000);
+    b.idle(60_000.max(12 * e.tck()));
     b.quiet(3);
     let a = b.t + b.tck / 8;
     b.advance_to(a);
@@ -251,7 +251,7 @@ fn txcbt(e: &E, ok: bool, fsp1: Option<u8>, ps: u64) -> Bench {
     drive_dq(&mut b, f + 300_000, 0x5E);
     b.advance_to(f + 310_000);
     dqs_level(&mut b, true);
-    b.advance_to(f + 700_000);
+    b.advance_to(f + 700_000.max(40 * e.tck()));
     b.quiet(1);
     let (u, j) = a2r(e, ps, 6, ok);
     let a = b.next_rise - u;

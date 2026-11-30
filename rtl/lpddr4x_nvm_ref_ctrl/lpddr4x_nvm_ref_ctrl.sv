@@ -384,7 +384,8 @@ module lpddr4x_nvm_ref_ctrl #(
   endtask
 
   task automatic power_down(input int low_clocks);
-    idle(6);
+    // read to CKE low: RL x tCK + tDQSCK(max) + BL/2 x tCK + 1 tCK after the read command (the data capture already waited RL + BL/2)
+    idle(6 + nck(3500));
     n_cke = 0;
     idle(low_clocks);
     n_cke = 1;

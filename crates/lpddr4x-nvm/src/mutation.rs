@@ -37,11 +37,11 @@ pub fn spec() -> Option<&'static Spec> {
 }
 
 /// Write the applied marker (file named by LP4NVM_MUTATE_MARK) once per process: the runner tells a no-op mutation from a survivor by it.
-pub fn hit() {
+pub fn hit(detail: &str) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         if let Ok(p) = std::env::var("LP4NVM_MUTATE_MARK") {
-            let _ = std::fs::write(p, "applied\n");
+            let _ = std::fs::write(p, format!("applied {detail}\n"));
         }
     });
 }
@@ -50,7 +50,7 @@ pub fn hit() {
 pub fn limit(rule: Rule, l: Limit) -> Limit {
     match spec() {
         Some(s) if s.kind == "rule" && s.name == rule.id() => {
-            hit();
+            hit(&format!("limit ps={} nck={}", l.ps, l.nck));
             if s.arm == "ps" { Limit { ps: l.ps + s.delta, nck: l.nck } } else { Limit { ps: l.ps, nck: l.nck + s.delta } }
         }
         _ => l,
@@ -61,7 +61,7 @@ pub fn limit(rule: Rule, l: Limit) -> Limit {
 pub fn lit(key: &str) -> i64 {
     match spec() {
         Some(s) if s.kind == "lit" && s.name == key => {
-            hit();
+            hit("literal");
             s.delta
         }
         _ => 0,

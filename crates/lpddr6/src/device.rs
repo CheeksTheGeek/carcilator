@@ -335,8 +335,6 @@ pub struct Device {
     powered: bool,
     pub(crate) trace: Vec<String>,
     pub(crate) tracing: bool,
-    pub(crate) ps: [u64; 2],
-    pub(crate) pending_out_release: Vec<(usize, u64)>,
     pub(crate) detected_link: u64,
     pub(crate) detected_parity: u64,
 }
@@ -364,8 +362,6 @@ impl Device {
             powered: false,
             trace: Vec::new(),
             tracing: false,
-            ps: [0, 0],
-            pending_out_release: Vec::new(),
             detected_link: 0,
             detected_parity: 0,
         }
@@ -405,9 +401,6 @@ impl Device {
         self.cfg.opt.temp_c = c;
     }
 
-    pub(crate) fn tck(&self) -> i64 {
-        self.cfg.tck_ps as i64
-    }
     pub(crate) fn ui(&self) -> u64 {
         (self.cfg.tck_ps / 4) as u64
     }
@@ -913,10 +906,4 @@ impl Device {
         Addr { sc: lg as u8, bank, row, col }
     }
 
-    pub(crate) fn pin(&self, lg: usize) -> &Fe {
-        &self.fe[self.pin_of(lg)]
-    }
-    pub(crate) fn cyc(&self, lg: usize) -> i64 {
-        self.fe[self.pin_of(lg)].edge
-    }
 }

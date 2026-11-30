@@ -103,7 +103,7 @@ impl Device {
         if cmd == Cmd::Des {
             return;
         }
-        if r1_edge < self.fe[p].cksnc_until {
+        if r1_edge < self.fe[p].cksnc_until && cmd != Cmd::Nop {
             self.flag(Rule::tCKSNC, format!("{cmd:?} {} nCK after the sync NOP, only DES is allowed", self.fe[p].cksnc_until - r1_edge));
             return;
         }
@@ -112,11 +112,7 @@ impl Device {
         }
         self.t_trace(format!("sc{lg}: {cmd:?} c2={c2}"));
         // ---- states that restrict everything
-        if self.lg[lg].pd {
-            self.flag(Rule::pd_cmd, format!("{cmd:?} in power down"));
-            return;
-        }
-        if self.pre_state_checks(p, lg, &cmd, c2, r1_t) {
+        if self.pre_state_checks(lg, &cmd, c2, r1_t) {
             return;
         }
         // ---- ACT-1 .. ACT-2 pairing
@@ -189,7 +185,7 @@ impl Device {
     }
 
     /// Restrictions that come from the device state (self refresh, post-SRX, MRW/MRR/ZQ/FSP/VRCG busy, RFM, PRAC); true = command dropped.
-    fn pre_state_checks(&mut self, p: usize, lg: usize, cmd: &Cmd, c2: i64, r1_t: u64) -> bool {
+    fn pre_state_checks(&mut self, lg: usize, cmd: &Cmd, c2: i64, r1_t: u64) -> bool {
         if *cmd == Cmd::Nop {
             return false;
         }
@@ -200,10 +196,6 @@ impl Device {
             if !ok {
                 self.flag(Rule::sr_cmd, format!("{cmd:?} in self refresh"));
                 return true;
-            }
-            if matches!(cmd, Cmd::Pde) {
-                let (since, n) = (self.lg[lg].sr_c, 2);
-                self.chk(Rule::tESPD, since, n, c2, "SRE to PDE");
             }
         }
         // after SRX
@@ -229,7 +221,7 @@ impl Device {
             self.chk_t(Rule::tXP, pdx, tx, r1_t, "PDX to the first command");
         }
         let (zq, vr, fsp, mrw, mrr, rfm) = (self.lg[lg].zqlat_until, self.lg[lg].vrcg_until, self.lg[lg].fsp_busy_until, self.lg[lg].mrw_done_c, self.lg[lg].mrr_c, self.lg[lg].rfm_until);
-        if c2 < zq {
+        if c2 < zq && !matches!(cmd, Cmd::Pde) {
             self.flag(Rule::tZQLAT, format!("{cmd:?} {} nCK before the ZQ latch completes", zq - c2));
         }
         if c2 < vr && !matches!(cmd, Cmd::Mrw1 { .. } | Cmd::Mrw2 { .. }) {
@@ -239,15 +231,15 @@ impl Device {
             self.flag(Rule::tFC, format!("{cmd:?} {} nCK before the FSP switch completes", fsp - c2));
         }
         if c2 < rfm && !matches!(cmd, Cmd::Pde | Cmd::Sre { .. }) {
-            self.flag(if self.lg[lg].abo.recovery { Rule::tRFMab } else { Rule::tRFMab }, format!("{cmd:?} {} nCK before the RFM completes", rfm - c2));
+            self.flag(Rule::tRFMab, format!("{cmd:?} {} nCK before the RFM completes", rfm - c2));
         }
-        if !matches!(cmd, Cmd::Mrw2 { .. }) && self.lg[lg].mrw_was_mrw {
+        if !matches!(cmd, Cmd::Mrw2 { .. } | Cmd::Pde) && self.lg[lg].mrw_was_mrw {
             let t = self.cfg.max_ns_nck(10.0, 4);
             if !matches!(cmd, Cmd::Mrw1 { .. }) {
                 self.chk(Rule::tMRW, mrw, t, c2, "MRW to the next command");
             }
         }
-        if !matches!(cmd, Cmd::Mrw2 { .. }) {
+        if !matches!(cmd, Cmd::Mrw2 { .. } | Cmd::Pde) {
             let t = 12;
             self.chk(Rule::tMRR, mrr, t, c2, "MRR to the next command");
         }
@@ -303,11 +295,7 @@ impl Device {
         self.chk(Rule::tZQPD, zq, 4, c2, "ZQ latch to PDE");
         let lc = self.lg[lg].last_cmd_c;
         let _ = lc;
-        if !self.lg[lg].sr {
-            self.lg[lg].pd = true;
-        } else {
-            self.lg[lg].pd = true;
-        }
+        self.lg[lg].pd = true;
         self.lg[lg].pde_c = c2;
         self.lg[lg].pde_t = r2_t;
         let pin = self.pin_of(lg);
@@ -446,15 +434,11 @@ impl Device {
         let ps = ((9.0 * 3_906_000.0 * mult) as i64).min(70_200_000);
         self.cfg.ps_to_nck(ps) - tm.lat.nacu
     }
-    /// Refresh multiplier of MR4 OP[2:0] (Table 78/301): 4x, 2x, 1x, 0.5x, 0.25x, 0.25x with derating, ...; the model uses the 1x/2x/4x codes and treats the rest as 1x.
+    /// tREFIe / tREFI for the refresh multiplier RM of MR4 OP[4:0] (Table 78): tREFIe = tREFI / RM (RM 8x .. 0.125x; "defined here" reading of Table 301).
     pub(crate) fn refresh_mult(&self, lg: usize) -> f64 {
-        match self.lg[lg].mr.raw(4, 0) & 7 {
-            1 => 4.0,
-            2 => 2.0,
-            4 => 0.5,
-            5 | 6 => 0.25,
-            _ => 1.0,
-        }
+        const RM: [f64; 16] = [1.0, 8.0, 6.0, 4.0, 3.3, 2.5, 2.0, 1.7, 1.3, 1.0, 0.7, 0.5, 0.25, 0.25, 0.125, 0.125];
+        let c = (self.lg[lg].mr.raw(4, 0) & 0x1f) as usize;
+        1.0 / RM[c.min(15)]
     }
 
     // ---------------------------------------------------------------------------------------------------- refresh
@@ -1047,7 +1031,7 @@ impl Device {
             }
             0x81..=0x84 => {
                 let i = ((op - 0x81) / 2) as usize;
-                if (op - 0x81) % 2 == 0 {
+                if (op - 0x81).is_multiple_of(2) {
                     self.lg[lg].osc_c[i] = c2;
                 } else {
                     let n = (c2 - self.lg[lg].osc_c[i]).clamp(0, 65535) as u16;

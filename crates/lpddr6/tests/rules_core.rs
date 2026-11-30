@@ -6,35 +6,6 @@ use common::*;
 use lpddr6::config;
 use lpddr6::Rule;
 
-/// `limit(tb)` = the rule's limit in nCK between the reference and the probe; `build(tb, base, gap)` schedules both with the probe `gap` cycles
-/// (R2 to R2) after the reference and returns the last cycle used.
-fn check(rule: Rule, limit: impl Fn(&mut Tb) -> i64, build: impl Fn(&mut Tb, u64, u64) -> u64) {
-    check_min(rule, 2, limit, build)
-}
-
-/// As `check`, but the negative run is skipped at rates where the smallest legal command spacing `min_gap` already meets the limit (the rule cannot be violated there).
-fn check_min(rule: Rule, min_gap: u64, limit: impl Fn(&mut Tb) -> i64, build: impl Fn(&mut Tb, u64, u64) -> u64) {
-    for (tck, band) in RATES {
-        for neg in [true, false] {
-            let mut t = Tb::boot(tck, band, 16, Tb::opt());
-            let lim = limit(&mut t);
-            let (lo, hi) = lo_hi(lim);
-            let gap = if neg { lo } else { hi };
-            if neg && lo < min_gap {
-                continue;
-            }
-            let base = (t.cur + 4) & !1;
-            let end = build(&mut t, base, gap);
-            t.run_to(end + 160);
-            if neg {
-                assert!(t.rules().contains(&rule), "{rule:?} at {tck} ps: gap {gap} < limit {lim} not reported: {:?}", t.viol);
-            } else {
-                assert!(t.viol.is_empty(), "{rule:?} at {tck} ps: gap {gap} = limit {lim} flagged: {:?}", t.viol);
-            }
-        }
-    }
-}
-
 fn tm(t: &mut Tb) -> lpddr6::exec::Tm {
     t.dev.tm(0).unwrap()
 }

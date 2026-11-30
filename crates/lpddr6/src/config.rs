@@ -85,7 +85,7 @@ impl Config {
         if ![4, 6, 8, 12, 16, 24, 32, 48, 64].contains(&density_gb) {
             return Err(ConfigError(format!("density {density_gb} Gb is not an LPDDR6 density")));
         }
-        if tck_ps < 4 || tck_ps % 4 != 0 {
+        if tck_ps < 4 || !tck_ps.is_multiple_of(4) {
             return Err(ConfigError(format!("tCK {tck_ps} ps must be a multiple of 4 ps (WCK half period is tCK/4)")));
         }
         Ok(Config { tck_ps, density_gb, opt })

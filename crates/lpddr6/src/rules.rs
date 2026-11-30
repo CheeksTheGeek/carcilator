@@ -73,7 +73,6 @@ rules! {
     // ---- self refresh
     tSR => ("tSR", Core, "JESD209-6 Table 303 (minimum self refresh time)"),
     tXSR => ("tXSR", Core, "JESD209-6 Table 303 (exit self refresh to valid commands)"),
-    tESPD => ("tESPD", Core, "JESD209-6 Table 303 (SRE command to PDE)"),
     tSRX_MR => ("tSRX_MR", Core, "JESD209-6 Table 304 (SRX to MRR/MRW-1/WFF/RFF/RDC/MPC: 2 nCK; MRW-2 illegal)"),
     sr_cmd => ("SR(command)", Core, "JESD209-6 7.6.5 (only PDE, MRR, CAS, DES, SRX, MPC, RFF, WFF, RDC, MRW in self refresh; SRE only when idle)"),
     // ---- power down
@@ -88,7 +87,6 @@ rules! {
     PDE_read => ("PDE(read)", Core, "JESD209-6 Table 307 (READ/MRR/RFF/RDC to PDE: RL + RU(tWCK2DQO(max)/tCK) + BL/n_max + RU(tWCKPST/tCK))"),
     PDE_write => ("PDE(write)", Core, "JESD209-6 Table 307 (WRITE to PDE: WL + RU(tWCK2DQI(max)/tCK) + BL/n_max + nWTP + nACU)"),
     PDE_pre => ("PDE(pre)", Core, "JESD209-6 Table 307 (PRE to PDE: nACU + tCMDPD)"),
-    pd_cmd => ("PD(command)", Core, "JESD209-6 7.7 (no command in power down; PDE only when idle or active without data)"),
     // ---- CK sync and WCK
     tCKSNCPRE => ("tCKSNCPRE", Core, "JESD209-6 Table 255 (CK toggle before the sync NOP)"),
     tCKSNC => ("tCKSNC", Core, "JESD209-6 Table 255 (after NOP only DES for 1 + EVEN(3ns/tCK))"),
@@ -187,13 +185,12 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         },
         "tFC_Long" => Checked(R::tFC),
         "tCKFSPE" | "tCKFSPX" => Checked(R::tFC),
-        "tRFCab" => Checked(R::tRFCab),
-        "tRFCdb" => Checked(R::tRFCdb),
+        "tRFCab" | "tRFCdb" => Input, // per-density values (Table 300) live in generated::TRFC_NS; the [[param]] row is TBD
         "tdbR2dbR_S" => Checked(R::tdbR2dbR_S),
         "tdbR2dbR_L" => Checked(R::tdbR2dbR_L),
         "tdbR2act" => Checked(R::tdbR2act),
         "REF(postpone)" => Checked(R::tREFI_postpone),
-        "tESPD" => Checked(R::tESPD),
+        "tESPD" => Input,
         "tSR" => Checked(R::tSR),
         "tXSR" => Checked(R::tXSR),
         "tSRECK" | "tCKSSR" | "tCSLCK" | "tXPNT" | "tCKRESNC" | "tWCKSTOP" => Analog,
@@ -211,7 +208,7 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "PDE(read)" => Checked(R::PDE_read),
         "PDE(write)" => Checked(R::PDE_write),
         "PDE(pre)" => Checked(R::PDE_pre),
-        "tMRRI" => Checked(R::tMRR),
+        "tMRRI" => Input,
         "tMRR" => Checked(R::tMRR),
         "tMRW" => Checked(R::tMRW),
         "tMRD" => Checked(R::tMRD),

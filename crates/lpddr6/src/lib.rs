@@ -3,6 +3,8 @@
 //! interface: it sees every CK / WCK edge with its time, samples command / address at CK crossings and data at WCK crossings, checks
 //! every named rule of [`rules`] and produces the read data, RDQS and ALERT.
 
+#![allow(clippy::too_many_arguments, clippy::collapsible_if, clippy::needless_range_loop)]
+
 pub mod command;
 pub mod config;
 pub mod device;

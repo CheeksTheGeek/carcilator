@@ -21,6 +21,7 @@ pub struct Tb {
     cs_force: Vec<(u64, u64, bool)>,
     ck_stop: Vec<(u64, u64)>,
     reset_n: Vec<(u64, bool)>,
+    x_ck: Vec<(u64, u64)>,
     pub viol: Vec<Violation>,
     pub reads: BTreeMap<u64, (Bits, u32)>,
     pub alert: BTreeMap<u64, bool>,
@@ -44,6 +45,7 @@ impl Tb {
             cs_force: Vec::new(),
             ck_stop: Vec::new(),
             reset_n: vec![(0, false), (20_000 / (tck as u64 / 4) + 1, true)],
+            x_ck: Vec::new(),
             viol: Vec::new(),
             reads: BTreeMap::new(),
             alert: BTreeMap::new(),
@@ -111,6 +113,15 @@ impl Tb {
     pub fn stop_ck(&mut self, from_ps: u64, to_ps: u64) {
         self.ck_stop.push((from_ps / self.ui, to_ps / self.ui));
     }
+    pub fn x_ck(&mut self, from_ps: u64, to_ps: u64) {
+        self.x_ck.push((from_ps / self.ui, to_ps / self.ui));
+    }
+    pub fn x_cs(&mut self, cycle: u64) {
+        self.rise.insert(cycle, (Bits::x(1), Bits::known(0)));
+    }
+    pub fn clear_reset(&mut self) {
+        self.reset_n.clear();
+    }
     pub fn reset_at(&mut self, t_ps: u64, level: bool) {
         self.reset_n.push((t_ps / self.ui, level));
         self.reset_n.sort();
@@ -129,7 +140,8 @@ impl Tb {
         let mut pins = PinsIn::default();
         let stopped = self.ck_stop.iter().any(|(a, b)| s >= *a && s < *b);
         let ck = ph < 2;
-        let (ckt, ckc) = if stopped { (Bits::known(0), Bits::known(1)) } else { (Bits::known(ck as u32), Bits::known(!ck as u32)) };
+        let xck = self.x_ck.iter().any(|(a, b)| s >= *a && s < *b);
+        let (ckt, ckc) = if xck { (Bits::x(1), Bits::x(1)) } else if stopped { (Bits::known(0), Bits::known(1)) } else { (Bits::known(ck as u32), Bits::known(!ck as u32)) };
         let rn = self.reset_n.iter().rev().find(|(x, _)| *x <= s).map(|x| x.1).unwrap_or(false);
         pins.reset_n = Bits::known(rn as u32);
         let mut cs = Bits::known(0);
@@ -190,7 +202,7 @@ pub fn lo_hi(limit: i64) -> (u64, u64) {
 }
 
 impl Tb {
-    fn tm(&mut self) -> lpddr6::exec::Tm {
+    pub fn tm(&mut self) -> lpddr6::exec::Tm {
         self.dev.tm(0).unwrap()
     }
     /// Read command with its WCK window; `c` is the R1 cycle.
@@ -216,6 +228,48 @@ impl Tb {
         for (k, b) in beats.iter().enumerate() {
             self.dq_beat(d * self.tck + k as u64 * self.ui, Bits::known(*b as u32));
         }
+    }
+    pub fn mrr(&mut self, c: u64, ma: u8) {
+        let tm = self.tm();
+        self.cmd(c, Cmd::Mrr { ws: false, ma, sc: 0 });
+        let d = c + 1 + tm.lat.rl as u64;
+        self.wck_window(d - 2, d + 8);
+    }
+    pub fn rdc(&mut self, c: u64) {
+        let tm = self.tm();
+        self.cmd(c, Cmd::Rdc { ws: false });
+        let d = c + 1 + tm.lat.rl as u64;
+        self.wck_window(d - 2, d + 8);
+    }
+    pub fn rff(&mut self, c: u64) {
+        let tm = self.tm();
+        self.cmd(c, Cmd::Rff { ws: false });
+        let d = c + 1 + tm.lat.rl as u64;
+        self.wck_window(d - 2, d + 8);
+    }
+    pub fn wff(&mut self, c: u64) {
+        let tm = self.tm();
+        self.cmd(c, Cmd::Wff { ws: false, target: true });
+        let d = c + 1 + tm.lat.wl as u64;
+        self.wck_window(d - 2, d + 8);
+        for k in 0..24u64 {
+            self.dq_beat(d * self.tck + k * self.ui, Bits::known((0x5a5 ^ (k as u32 * 37)) & 0xfff));
+        }
+    }
+    /// Schedule `cmd` with the CA parity bit (CA3 at R1, or at R2 for CAS) filled in; `bad` flips it.
+    pub fn cmd_par(&mut self, c: u64, cmd: Cmd, bad: bool) {
+        let mut f = encode(&cmd);
+        let is_cas = matches!(cmd, Cmd::Cas { .. });
+        let p = lpddr6::command::parity_bit(&f, is_cas).unwrap() ^ bad;
+        if is_cas {
+            f.r2 = Bits::known((f.r2.val & 7) | (p as u32) << 3);
+        } else {
+            f.r1 = Bits::known((f.r1.val & 7) | (p as u32) << 3);
+        }
+        self.rise.insert(c, (f.cs1, f.r1));
+        self.fall.insert(c, f.f1);
+        self.rise.insert(c + 1, (f.cs2, f.r2));
+        self.fall.insert(c + 1, f.f2);
     }
     pub fn pre(&mut self, c: u64, bank: u8, ab: bool) {
         self.cmd(c, Cmd::Pre { ab, bank, sc: 0 });
@@ -247,3 +301,33 @@ impl Tb {
         (ready + 1) & !1
     }
 }
+
+/// `limit(tb)` = the rule's limit in nCK between the reference and the probe; `build(tb, base, gap)` schedules both with the probe `gap` cycles
+/// (R2 to R2) after the reference and returns the last cycle used.
+pub fn check(rule: Rule, limit: impl Fn(&mut Tb) -> i64, build: impl Fn(&mut Tb, u64, u64) -> u64) {
+    check_min(rule, 2, limit, build)
+}
+
+/// As `check`, but the negative run is skipped at rates where the smallest legal command spacing `min_gap` already meets the limit (the rule cannot be violated there).
+pub fn check_min(rule: Rule, min_gap: u64, limit: impl Fn(&mut Tb) -> i64, build: impl Fn(&mut Tb, u64, u64) -> u64) {
+    for (tck, band) in RATES {
+        for neg in [true, false] {
+            let mut t = Tb::boot(tck, band, 16, Tb::opt());
+            let lim = limit(&mut t);
+            let (lo, hi) = lo_hi(lim);
+            let gap = if neg { lo } else { hi };
+            if neg && lo < min_gap {
+                continue;
+            }
+            let base = (t.cur + 4) & !1;
+            let end = build(&mut t, base, gap);
+            t.run_to(end + 160);
+            if neg {
+                assert!(t.rules().contains(&rule), "{rule:?} at {tck} ps: gap {gap} < limit {lim} not reported: {:?}", t.viol);
+            } else {
+                assert!(t.viol.is_empty(), "{rule:?} at {tck} ps: gap {gap} = limit {lim} flagged: {:?}", t.viol);
+            }
+        }
+    }
+}
+

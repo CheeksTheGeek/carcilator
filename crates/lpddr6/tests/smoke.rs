@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop)]
 mod common;
 use common::*;
 use lpddr6::packet::{self, Side};

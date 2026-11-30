@@ -160,7 +160,7 @@ pub fn encode_col(c: ColCmd) -> (u8, u8) {
         ColCmd::Mrs { ma, op } => {
             // C0..C2 = L L L; MA4 = C3, OP5 = C4, OP6 = C5, OP7 = C6, MA0 = C7; second: MA1 MA2 MA3 OP0..OP4
             let e0 = (((ma >> 4) & 1) << 3) | (((op >> 5) & 1) << 4) | (((op >> 6) & 1) << 5) | (((op >> 7) & 1) << 6) | ((ma & 1) << 7);
-            let e1 = (((ma >> 1) & 1) as u8) | (((ma >> 2) & 1) << 1) | (((ma >> 3) & 1) << 2) | ((op & 0x1F) << 3);
+            let e1 = ((ma >> 1) & 1) | (((ma >> 2) & 1) << 1) | (((ma >> 3) & 1) << 2) | ((op & 0x1F) << 3);
             (e0, e1)
         }
         ColCmd::Rfu => (0b011, 0),

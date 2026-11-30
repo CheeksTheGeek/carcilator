@@ -202,11 +202,10 @@ pub fn validate(ma: u8, op: u8, lim: &Limits, opts: &Options) -> Vec<(Rule, Stri
                 v.push(res("MR18 OP[7] and OP[0] are RFU".into()));
             }
         }
-        19 => {
-            if op != 0 {
+        19
+            if op != 0 => {
                 v.push(res("MR19 is RFU (00000000)".into()));
             }
-        }
         _ => {}
     }
     v

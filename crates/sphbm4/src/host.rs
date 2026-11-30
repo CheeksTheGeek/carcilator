@@ -137,6 +137,7 @@ impl Host {
             self.slot(ch, tick + 1).0 = encode_row(c);
         }
     }
+    #[allow(clippy::too_many_arguments)] // mirrors the 7 ACTIVATE fields of Table 37 plus the channel
     pub fn act(&mut self, ch: usize, tick: u64, pc: u8, sid: u8, ba: u8, row: u32, drfm: bool) {
         let (p2, p3) = encode_act_tail(row, drfm);
         self.slot(ch, tick).0 = encode_row(RowCmd::ActP1 { pc, sid, ba });
@@ -261,6 +262,7 @@ impl Host {
             ca = Bits::known(if bit == 1 { 0x7FF } else { 0 });
         } else {
             let bytes = self.frame_bytes(tick);
+            #[allow(clippy::needless_range_loop)]
             for l in 0..11 {
                 ca.val |= (((bytes[l] >> k) & 1) as u32) << l;
                 if self.ca_x.contains(&(tick, l)) {
@@ -358,7 +360,7 @@ impl Host {
                     self.eval(q);
                 }
                 1 => {
-                    let rising = self.ui % 2 == 0;
+                    let rising = self.ui.is_multiple_of(2);
                     self.pins.wck_t = Bits::bit(rising);
                     self.pins.wck_c = Bits::bit(!rising);
                     if !self.data_done {

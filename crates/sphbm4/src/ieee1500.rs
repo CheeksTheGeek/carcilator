@@ -4,6 +4,7 @@
 //! The port is independent of the channel cores: it owns the 14-bit WIR, the shift/update stages and the port timing checks, and talks
 //! to the device through [`Wrapped`]. Capture on a rising WRCK edge, shift on rising edges, update on the falling edge (Fig 99).
 
+use crate::mutation;
 use crate::rules::Rule;
 
 /// Instruction codes WIR[7:0] (Table 102).
@@ -108,6 +109,15 @@ pub struct Port {
     last_reset_set_fs: Option<u64>,
     pub tck_min_fs: u64,
     pub tckh_frac_min: f64,
+    pub tckl_frac_min: f64,
+    /// tWRSTL, tRES (tPW_RESET) and tWINIT1 (in tCKTP) of Table 130
+    pub twrstl_fs: u64,
+    pub tres_fs: u64,
+    pub twinit1_cycles: u64,
+}
+
+fn t130(id: &str) -> &'static crate::generated::TimingRow {
+    crate::timing::row(id, "*").unwrap_or_else(|| panic!("timing.toml has no row {id}"))
 }
 
 impl Default for Port {
@@ -137,8 +147,12 @@ impl Port {
             disabled: [false; 4],
             reset_asserted: false,
             last_reset_set_fs: None,
-            tck_min_fs: 20_000_000,
-            tckh_frac_min: 0.45,
+            tck_min_fs: crate::timing::ns_fs(t130("tCKTP").min.unwrap()) as u64,
+            tckh_frac_min: t130("tCKTPH").min.unwrap(),
+            tckl_frac_min: t130("tCKTPL").min.unwrap(),
+            twrstl_fs: crate::timing::ns_fs(t130("tWRSTL").min.unwrap()) as u64,
+            tres_fs: (t130("tRES").min.unwrap() * 1.0e9).round() as u64,
+            twinit1_cycles: t130("tWINIT1").min.unwrap().round() as u64,
         }
     }
 
@@ -190,9 +204,9 @@ impl Port {
             if w && !self.wrst_n {
                 if let Some(l) = self.wrst_low_fs
                     && l != 0
-                    && t_fs - l < 100_000_000
+                    && ((t_fs - l) as i64) < mutation::adjust(Rule::tWRSTL, self.twrstl_fs as i64)
                 {
-                    dev.report(Rule::tWRSTL, format!("WRST_n LOW for {} fs, minimum 100 ns", t_fs - l));
+                    dev.report(Rule::tWRSTL, format!("WRST_n LOW for {} fs, minimum {} fs", t_fs - l, self.twrstl_fs));
                 }
                 self.wrst_rise_fs = Some(t_fs);
             }
@@ -213,17 +227,17 @@ impl Port {
         if clk {
             // rising edge: period, init time after WRST_n, then capture / shift
             if let Some(p) = self.wrck_rise_fs {
-                if t_fs - p < self.tck_min_fs {
-                    dev.report(Rule::tCKTP, format!("WRCK period {} fs, minimum 20 ns", t_fs - p));
+                if ((t_fs - p) as i64) < mutation::adjust(Rule::tCKTP, self.tck_min_fs as i64) {
+                    dev.report(Rule::tCKTP, format!("WRCK period {} fs, minimum {} fs", t_fs - p, self.tck_min_fs));
                 }
                 if let Some(f) = self.wrck_fall_fs {
                     let low = t_fs - f;
                     let per = t_fs - p;
-                    if (low as f64) < self.tckh_frac_min * per as f64 {
+                    if (low as i64) < mutation::adjust(Rule::tCKTPL, (self.tckl_frac_min * per as f64).round() as i64) {
                         dev.report(Rule::tCKTPL, format!("WRCK low {low} fs of period {per}"));
                     }
                     let high = f - p;
-                    if (high as f64) < self.tckh_frac_min * per as f64 && f > p {
+                    if (high as i64) < mutation::adjust(Rule::tCKTPH, (self.tckh_frac_min * per as f64).round() as i64) && f > p {
                         dev.report(Rule::tCKTPH, format!("WRCK high {high} fs of period {per}"));
                     }
                 }
@@ -233,8 +247,9 @@ impl Port {
                 && self.wrst_n
             {
                 // tWINIT1 counted on WRCK cycles after WRST_n HIGH
-                if t_fs - r < 3 * self.tck_min_fs {
-                    dev.report(Rule::tWINIT1, format!("first WRCK edge {} fs after WRST_n HIGH, need 3 x tCKTP", t_fs - r));
+                let need = mutation::adjust(Rule::tWINIT1, (self.twinit1_cycles * self.tck_min_fs) as i64);
+                if ((t_fs - r) as i64) < need {
+                    dev.report(Rule::tWINIT1, format!("first WRCK edge {} fs after WRST_n HIGH, need {need} fs ({} x tCKTP)", t_fs - r, self.twinit1_cycles));
                 }
             }
             self.wrck_rise_fs = Some(t_fs);
@@ -319,9 +334,9 @@ impl Port {
             if on {
                 self.last_reset_set_fs = Some(t_fs);
             } else if let Some(s) = self.last_reset_set_fs.take()
-                && t_fs - s < 1_000_000_000
+                && ((t_fs - s) as i64) < mutation::adjust(Rule::tRES, self.tres_fs as i64)
             {
-                dev.report(Rule::tRES, format!("HBM_RESET active {} fs, minimum tPW_RESET 1 us", t_fs - s));
+                dev.report(Rule::tRES, format!("HBM_RESET active {} fs, minimum {} fs", t_fs - s, self.tres_fs));
             }
             self.reset_asserted = on;
         }
@@ -329,6 +344,7 @@ impl Port {
             if dev.ck_started() {
                 dev.report(Rule::ieee1500_seq, "CHANNEL_DISABLE after the CK clock has started (§13.5.16)".into());
             }
+            #[allow(clippy::needless_range_loop)]
             for k in 0..4 {
                 if sel[k] {
                     self.disabled[k] = true;
@@ -336,6 +352,7 @@ impl Port {
             }
         }
         if self.per_channel(i) {
+            #[allow(clippy::needless_range_loop)]
             for k in 0..4 {
                 if sel[k] {
                     dev.update(i, k, &bits);

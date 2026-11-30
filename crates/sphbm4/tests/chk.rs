@@ -858,7 +858,7 @@ fn bare(at: bool) -> Env {
 /// A pair of failing lanes (xor masks) whose two-symbol error is uncorrectable (detected) in at least one nibble code.
 fn ue_pair() -> (usize, usize, u8, u8) {
     use sphbm4::rs;
-    let data = 0x0123_4567_89AB_CDEF_01u128;
+    let data = 0x0001_2345_6789_ABCD_EF01_u128;
     let good = rs::encode_frame(data);
     for a in 0..11 {
         for b in (a + 1)..11 {
@@ -868,7 +868,7 @@ fn ue_pair() -> (usize, usize, u8, u8) {
             let (_, st) = rs::decode_frame(&x);
             if st == rs::FrameStatus::Ue {
                 // also require the miscorrection-free property for other data: check a second word
-                let g2 = rs::encode_frame(0x5A5A_5A5A_5A5A_5A5A_5Au128);
+                let g2 = rs::encode_frame(0x005A_5A5A_5A5A_5A5A_5A5A_u128);
                 let mut y = g2;
                 y[a] ^= 0xFF;
                 y[b] ^= 0xFF;

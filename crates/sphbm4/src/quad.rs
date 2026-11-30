@@ -162,10 +162,6 @@ pub struct Quad {
     port: Port,
 }
 
-fn fs_of(ns: f64) -> u64 {
-    (ns * 1.0e6) as u64
-}
-
 impl Core {
     fn new(cfg: &Config, opts: &Options) -> Core {
         let chans = [
@@ -388,7 +384,7 @@ impl Core {
                 if (per as i64) < m && !in_sr {
                     self.violate(Rule::tWCK, None, None, format!("WCK period {per} fs, minimum {m} fs"));
                 }
-                let maxp = mutation::adjust(Rule::tWCK, 250_000);
+                let maxp = mutation::adjust_hi(Rule::tWCK, self.init.twck_max_fs);
                 if (per as i64) > maxp && !in_sr {
                     self.violate(Rule::tWCK, None, None, format!("WCK period {per} fs, maximum {maxp} fs"));
                 }
@@ -398,14 +394,14 @@ impl Core {
                 if f > r {
                     let high = f - r;
                     let low = t - f;
-                    // 0.47 .. 0.53 of the period, in thousandths
-                    let hmin = mutation::adjust(Rule::tWCKH, (per * 470 / 1000) as i64);
-                    let hmax = mutation::adjust(Rule::tWCKH, (per * 530 / 1000) as i64);
+                    // Table 89 note 42: 0.47 .. 0.53 of the period (thousandths)
+                    let hmin = mutation::adjust(Rule::tWCKH, (per * self.init.wck_pulse_min_milli / 1000) as i64);
+                    let hmax = mutation::adjust_hi(Rule::tWCKH, (per * self.init.wck_pulse_max_milli / 1000) as i64);
                     if (high as i64) < hmin || (high as i64) > hmax {
                         self.violate(Rule::tWCKH, None, None, format!("WCK high {high} fs of period {per} fs (0.47..0.53)"));
                     }
-                    let lmin = mutation::adjust(Rule::tWCKL, (per * 470 / 1000) as i64);
-                    let lmax = mutation::adjust(Rule::tWCKL, (per * 530 / 1000) as i64);
+                    let lmin = mutation::adjust(Rule::tWCKL, (per * self.init.wck_pulse_min_milli / 1000) as i64);
+                    let lmax = mutation::adjust_hi(Rule::tWCKL, (per * self.init.wck_pulse_max_milli / 1000) as i64);
                     if (low as i64) < lmin || (low as i64) > lmax {
                         self.violate(Rule::tWCKL, None, None, format!("WCK low {low} fs of period {per} fs (0.47..0.53)"));
                     }
@@ -518,7 +514,7 @@ impl Core {
         // arming: the first rising-edge frame that starts tINIT10 after the first WCK rising edge
         let start_fs = self.first_rise_fs.unwrap_or(t) + f * 8 * self.ui_fs();
         if !self.armed {
-            let t10 = mutation::adjust(Rule::tINIT10, fs_of(100.0) as i64);
+            let t10 = mutation::adjust(Rule::tINIT10, self.init.tinit10_fs as i64);
             let early = (start_fs as i64) < self.first_rise_fs.unwrap_or(0) as i64 + t10;
             if early {
                 // a valid PDE frame this early is a violation (WCK tree not up)
@@ -530,7 +526,7 @@ impl Core {
                 }
                 return;
             }
-            if f % 2 != 0 || self.train_ctl[0] & 0xFC != 0 {
+            if !f.is_multiple_of(2) || self.train_ctl[0] & 0xFC != 0 {
                 return;
             }
             self.armed = true;
@@ -568,14 +564,14 @@ impl Core {
                 return;
             }
         }
-        // tCKSRX: the exit frame needs a stable WCK for 5 nCK = 10 frames since the WCK (re)started (counted in frames)
+        // tCKSRX: the exit frame needs a stable WCK for tCKSRX nCK = 2 frames per nCK since the WCK (re)started (counted in frames)
         let in_sr = self.ch.iter().any(|c| c.in_self_refresh());
         if in_sr {
             let any_exit = (0..4).any(|k| self.row_of(d, k) & 0xF == 0xF && self.ch[k].in_self_refresh());
-            if any_exit && f % 2 == 0 {
-                let need = mutation::adjust(Rule::tCKSRX, 10);
+            if any_exit && f.is_multiple_of(2) {
+                let need = mutation::adjust(Rule::tCKSRX, 2 * self.init.tcksrx_ck as i64);
                 if (f as i64) < need {
-                    self.violate(Rule::tCKSRX, None, None, format!("self-refresh exit {f} frames after the WCK restart, need {need} (5 nCK)"));
+                    self.violate(Rule::tCKSRX, None, None, format!("self-refresh exit {f} frames after the WCK restart, need {need} (tCKSRX)"));
                 }
             }
         }
@@ -768,6 +764,7 @@ impl Core {
             ca_ok &= upd(&mut self.train_ca, b);
         }
         let mut grp = [true; 4];
+        #[allow(clippy::needless_range_loop)]
         for g in 0..4usize {
             for l in 0..DQ_LANES {
                 let ts = self.sample_ts(t, self.lane_timing[self.dq_index(g, l)]);
@@ -908,7 +905,7 @@ impl Wrapped for Core {
                 // per PC (2) and SID (4): {valid, type[1:0], bank[5:0], row[13:0], col[4:0]} = 28 bits, 8 entries = 224 > 216: sid 3 omitted
                 for pc in 0..2u8 {
                     for sid in 0..3u8 {
-                        let base = (pc as usize * 3 + sid as usize) * 28 + 0;
+                        let base = (pc as usize * 3 + sid as usize) * 28;
                         if let Some(e) = self.ch[k].ecs_log(pc, sid) {
                             let v: u64 = 1 | ((e.etype as u64) << 1) | ((e.bank as u64 & 0x3F) << 3) | ((e.row as u64 & 0x3FFF) << 9) | ((e.col as u64 & 0x1F) << 23);
                             for b in 0..28 {
@@ -963,6 +960,7 @@ impl Wrapped for Core {
             }
             instr::LANE_TIMING | instr::LANE_OFFSET => {
                 let regs = if i == instr::LANE_TIMING { &mut self.lane_timing } else { &mut self.lane_offset };
+                #[allow(clippy::needless_range_loop)]
                 for n in 0..83usize {
                     let mut b = 0u8;
                     for x in 0..8 {
@@ -1007,6 +1005,7 @@ impl Quad {
         }
         let mut wso = 0u8;
         let sel = port.selected(&core.cfg.channels());
+        #[allow(clippy::needless_range_loop)]
         for k in 0..4 {
             if sel[k] && port.wso {
                 wso |= 1 << k;

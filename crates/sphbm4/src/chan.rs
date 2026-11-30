@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// What the channel asks the PHY to put on / take from the lanes.
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // transient value returned per burst, never stored in bulk
 pub enum Out {
     /// A read burst: 8 beats of 72-bit words (choice M4); `oe` marks the word bits this PC drives (ECC/SEV only when enabled).
     Read { pc: u8, start_tick: u64, val: [u128; 8], unk: [u128; 8], oe: [u128; 8] },
@@ -390,7 +391,7 @@ impl Channel {
     /// One internal CK edge slot. `row` = R[9:0] (bit i = R_i), `col` = C[7:0].
     pub fn edge(&mut self, tick: u64, row: u16, col: u8) {
         self.tick = tick;
-        let rising = tick % 2 == 0;
+        let rising = tick.is_multiple_of(2);
         self.settle_auto_precharges(tick);
         // power states take over the buses
         match self.power {
@@ -401,8 +402,8 @@ impl Channel {
             Power::Run => {}
         }
         // a PDE / SRE spans the rising and the falling edge: the falling edge must repeat it
-        if let Some((is_sre, t0)) = self.pd_pending.take() {
-            if !rising && t0 + 1 == tick {
+        if let Some((is_sre, t0)) = self.pd_pending.take()
+            && !rising && t0 + 1 == tick {
                 let want = if is_sre { decode_row(row) == decode_row(encode_row(RowCmd::Sre { ecs_low: true })) || matches!(decode_row(row), RowCmd::Sre { .. }) } else { decode_row(row) == RowCmd::Pde };
                 if !want {
                     self.violate(Rule::cmd_illegal, Some(if is_sre { "SRE" } else { "PDE" }), None, "PDE/SRE must be driven on both edges of its cycle (Table 37)".into());
@@ -411,15 +412,13 @@ impl Channel {
                 }
                 return;
             }
-        }
         self.row_nop[(tick & 1) as usize] = matches!(decode_row(row), RowCmd::Rnop) && self.act_stage == 0;
         // complete the column command whose rising slot came one tick ago
-        if !rising {
-            if let Some(e0) = self.col_pending.take() {
+        if !rising
+            && let Some(e0) = self.col_pending.take() {
                 let c = decode_col(e0, col);
                 self.exec_col(tick - 1, c);
             }
-        }
         self.exec_row(tick, row, rising);
         if rising {
             // the next slot completes it; CNOP needs no further handling
@@ -432,7 +431,7 @@ impl Channel {
                 _ => self.col_pending = Some(e0),
             }
         }
-        if tick % 1024 == 0 {
+        if tick.is_multiple_of(1024) {
             self.check_ras_max(tick);
         }
     }
@@ -511,14 +510,15 @@ impl Channel {
                 let rel = tick - armed;
                 if r0 == 0 {
                     // tINIT7: R[3:0] = PDE and C[2:0] = CNOP from the first decoded frame for 2 nCK (4 ticks)
-                    if rel < 4 && (row & 0xF != 0b1010 || col & 7 != 7) {
+                    let t7 = mutation::adjust(Rule::tINIT7, 2 * crate::timing::row("tINIT7", "*").unwrap().min.unwrap().round() as i64);
+                    if (rel as i64) < t7 && (row & 0xF != 0b1010 || col & 7 != 7) {
                         self.violate(Rule::tINIT7, None, None, format!("first frames after arming must carry PDE (R[3:0] = LHLH) and CNOP, got R={:#06x} C={:#04x}", row & 0xF, col));
                     }
                 } else if rising && row & 0xF == 0xF {
-                    let need = 20; // tINIT4 = 10 nCK of valid frames before R[3:0] HIGH
+                    let need = 2 * crate::timing::row("tINIT4", "*").unwrap().min.unwrap().round() as i64; // tINIT4 nCK of valid frames before R[3:0] HIGH
                     let m = mutation::adjust(Rule::tINIT4, need);
                     if (rel as i64) < m {
-                        self.violate(Rule::tINIT4, Some("PDX"), None, format!("R[3:0] HIGH {rel} ticks after the first valid frame, need >= {m} (10 nCK)"));
+                        self.violate(Rule::tINIT4, Some("PDX"), None, format!("R[3:0] HIGH {rel} ticks after the first valid frame, need >= {m} (tINIT4)"));
                     }
                     self.power = Power::Run;
                     self.started_run = true;
@@ -646,27 +646,23 @@ impl Channel {
                 };
                 self.need(rule, tick, e.tick, min, cmd, Some(p as u8), "WRITE to entry");
             }
-            if let Some(t) = pcs.banks.iter().filter_map(|b| b.last_act).max() {
-                if !sre {
+            if let Some(t) = pcs.banks.iter().filter_map(|b| b.last_act).max()
+                && !sre {
                     self.need(Rule::tACTPDE, tick, t, 2, cmd, Some(p as u8), "ACTIVATE to entry");
                 }
-            }
-            if let Some((t, falling)) = pcs.last_pre_edge {
-                if !sre {
+            if let Some((t, falling)) = pcs.last_pre_edge
+                && !sre {
                     let (rule, min) = if falling { (Rule::tPRPDEF, 3) } else { (Rule::tPRPDER, 2) };
                     self.need(rule, tick, t, min, cmd, Some(p as u8), "PRECHARGE to entry");
                 }
-            }
-            if let Some(t) = pcs.last_refab {
-                if !sre && pcs.last_refresh_cmd == Some(t) {
+            if let Some(t) = pcs.last_refab
+                && !sre && pcs.last_refresh_cmd == Some(t) {
                     self.need(Rule::tREFPDE, tick, t, 2, cmd, Some(p as u8), "REFRESH to entry");
                 }
-            }
-            if let Some(t) = pcs.last_refpb_cmd {
-                if !sre {
+            if let Some(t) = pcs.last_refpb_cmd
+                && !sre {
                     self.need(Rule::tREFPBPDE, tick, t, 2, cmd, Some(p as u8), "REFpb to entry");
                 }
-            }
             if sre {
                 // all banks precharged with tRP, no refresh in flight
                 for (i, b) in pcs.banks.iter().enumerate() {
@@ -887,16 +883,14 @@ impl Channel {
             let (rule, min) = if g == bg { (Rule::tRRDL, lim.trrdl) } else { (Rule::tRRDS, lim.trrds) };
             self.need(rule, tick, t, min, "ACT", Some(pc), "ACT to ACT, different bank");
         }
-        if let Some((t, rb)) = pcs.last_refpb {
-            if rb as usize != bank {
+        if let Some((t, rb)) = pcs.last_refpb
+            && rb as usize != bank {
                 self.need(Rule::tRREFD, tick, t, lim.trrefd, "ACT", Some(pc), "REFpb to ACT, different bank");
             }
-        }
-        if let Some(t) = pcs.last_refab {
-            if pcs.last_refresh_cmd == Some(t) {
+        if let Some(t) = pcs.last_refab
+            && pcs.last_refresh_cmd == Some(t) {
                 self.need(Rule::tRFCab, tick, t, lim.trfcab, "ACT", Some(pc), "REFab to ACT");
             }
-        }
         if pcs.acts.len() >= 4 {
             let t = pcs.acts[pcs.acts.len() - 4];
             self.need(Rule::tFAW, tick, t, lim.tfaw, "ACT", Some(pc), "fifth ACT/REFpb within tFAW");
@@ -1034,11 +1028,10 @@ impl Channel {
         let lim = self.lim.clone();
         self.all_idle_check(tick, pc, name);
         let pcs = self.pcs[p].clone();
-        if let Some(t) = pcs.last_refab {
-            if pcs.last_refresh_cmd == Some(t) {
+        if let Some(t) = pcs.last_refab
+            && pcs.last_refresh_cmd == Some(t) {
                 self.need(Rule::tRFCab, tick, t, lim.trfcab, name, Some(pc), "REFRESH to REFRESH");
             }
-        }
         if let Some(t) = pcs.last_refpb_cmd {
             self.need(Rule::tRFCpb, tick, t, lim.trfcpb, name, Some(pc), "REFpb to REFab");
         }
@@ -1104,11 +1097,10 @@ impl Channel {
             let (rule, min) = if rb == bank { (Rule::tRFCpb, lim.trfcpb) } else { (Rule::tRREFD, lim.trrefd) };
             self.need(rule, tick, t, min, name, Some(pc), "REFpb to REFpb");
         }
-        if let Some(t) = pcs.last_refab {
-            if pcs.last_refresh_cmd == Some(t) {
+        if let Some(t) = pcs.last_refab
+            && pcs.last_refresh_cmd == Some(t) {
                 self.need(Rule::tRFCab, tick, t, lim.trfcab, name, Some(pc), "REFab to REFpb");
             }
-        }
         if pcs.acts.len() >= 4 {
             let t = pcs.acts[pcs.acts.len() - 4];
             self.need(Rule::tFAW, tick, t, lim.tfaw, name, Some(pc), "fifth ACT/REFpb within tFAW");
@@ -1240,11 +1232,10 @@ impl Channel {
             return;
         }
         let b = self.pcs[p].banks[bank as usize].clone();
-        if let Some(d) = b.drfm_act {
-            if ap {
+        if let Some(d) = b.drfm_act
+            && ap {
                 self.need(Rule::tDRFM2PRE, tick, d, lim.tdrfm2pre, name, Some(pc), "DRFM ACT to RDA");
             }
-        }
         {
             let bk = &mut self.pcs[p].banks[bank as usize];
             bk.last_rd = Some(tick);
@@ -1283,11 +1274,10 @@ impl Channel {
         }
         let lim = self.lim.clone();
         let b = self.pcs[p].banks[bank as usize].clone();
-        if let Some(d) = b.drfm_act {
-            if ap {
+        if let Some(d) = b.drfm_act
+            && ap {
                 self.need(Rule::tDRFM2PRE, tick, d, lim.tdrfm2pre, name, Some(pc), "DRFM ACT to WRA");
             }
-        }
         self.pcs[p].banks[bank as usize].last_wr = Some(tick);
         let wl = self.mr.wl() as u64;
         if ap {
@@ -1306,11 +1296,10 @@ impl Channel {
         if !(self.row_nop[0] && self.row_nop[1]) {
             self.violate(Rule::cmd_illegal, Some("MRS"), None, "MRS needs RNOP on the row bus (§6.3.3.4)".into());
         }
-        if let Some(b) = self.blocked {
-            if tick < b.0 && b.1 != Rule::tXS {
+        if let Some(b) = self.blocked
+            && tick < b.0 && b.1 != Rule::tXS {
                 self.violate(b.1, Some("MRS"), None, "MRS inside the exit window".into());
             }
-        }
         if let Some((until, rule)) = self.mrs_gate {
             if tick < until {
                 self.violate(rule, Some("MRS"), None, "MRS before the post-self-refresh MRS window".into());
@@ -1336,7 +1325,7 @@ impl Channel {
             self.need(Rule::tRDMRS, tick, t, 2 * (rl + pl + 2), "MRS", None, "READ to MRS");
         }
         if let Some((t, _)) = self.last_wr_any {
-            let m = (lim.twr + lim.trp).div_ceil(2).max(pl + 0).max(6);
+            let m = (lim.twr + lim.trp).div_ceil(2).max(pl).max(6);
             let wr_ck = (lim.twr_ck + lim.trp_ck) as u64;
             let _ = m;
             self.need(Rule::tWRMRS, tick, t, 2 * wr_ck.max(pl).max(6), "MRS", None, "WRITE to MRS");
@@ -1370,7 +1359,7 @@ impl Channel {
 
     fn read_burst(&mut self, pc: u8, bank: u32, row: u32, col: u8) -> ([u128; 8], [u128; 8], [u128; 8]) {
         let k = key(pc, bank, row, col);
-        let cell = self.mem.get(&k).copied().unwrap_or_else(|| match self.opts.uninit {
+        let cell = self.mem.get(&k).copied().unwrap_or(match self.opts.uninit {
             Uninit::X => Cell { dq: [0; 8], dq_unk: [u32::MAX; 8], md: [0; 8], md_unk: [3; 8] },
             Uninit::Zero => Cell { dq: [0; 8], dq_unk: [0; 8], md: [0; 8], md_unk: [0; 8] },
             Uninit::Pattern(p) => Cell { dq: [p; 8], dq_unk: [0; 8], md: [(p & 3) as u8; 8], md_unk: [0; 8] },

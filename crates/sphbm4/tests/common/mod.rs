@@ -6,7 +6,6 @@ use sphbm4::cmd::*;
 use sphbm4::host::{Host, Lat, R_PDE};
 use sphbm4::{Config, Die, Height, Options, Quad, Rule, Violation};
 
-pub use sphbm4::host::R_PDE as PDE_ROW;
 
 #[derive(Clone)]
 pub struct Env {
@@ -119,6 +118,7 @@ impl Env {
         self.h.col(ch, t, ColCmd::Rd { pc, sid: (bank / 16) as u8, ba: (bank % 16) as u8, col, ap });
     }
     /// A write with data (all words a pattern of `seed`).
+    #[allow(clippy::too_many_arguments)]
     pub fn wr(&mut self, ch: usize, t: u64, pc: u8, bank: u32, col: u8, ap: bool, seed: u32) {
         self.h.col(ch, t, ColCmd::Wr { pc, sid: (bank / 16) as u8, ba: (bank % 16) as u8, col, ap });
         let dq: [u32; 8] = std::array::from_fn(|i| seed.wrapping_mul(0x0101_0101).wrapping_add(i as u32 * 0x0001_0203));

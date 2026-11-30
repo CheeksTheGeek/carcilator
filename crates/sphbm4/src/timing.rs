@@ -321,6 +321,13 @@ pub struct InitLimits {
     pub tinit5_fs: u64,
     pub tinit10_fs: u64,
     pub tpw_reset_fs: u64,
+    /// tWCK maximum (Table 89), fs
+    pub twck_max_fs: i64,
+    /// tWCKH / tWCKL limits (Table 89 note 42) in thousandths of the period
+    pub wck_pulse_min_milli: u64,
+    pub wck_pulse_max_milli: u64,
+    /// tCKSRX (Table 90), nCK
+    pub tcksrx_ck: u64,
 }
 
 impl InitLimits {
@@ -345,6 +352,10 @@ impl InitLimits {
             tinit5_fs: g("tINIT5", 1.0),
             tinit10_fs: g("tINIT10", 1.0),
             tpw_reset_fs: g("tPW_RESET", s),
+            twck_max_fs: (row("tWCK", bin).unwrap().max.unwrap() * 1000.0).round() as i64,
+            wck_pulse_min_milli: (row("tWCKH", bin).unwrap().min.unwrap() * 1000.0).round() as u64,
+            wck_pulse_max_milli: (row("tWCKH", bin).unwrap().max.unwrap() * 1000.0).round() as u64,
+            tcksrx_ck: row("tCKSRX", bin).unwrap().min.unwrap().round() as u64,
         }
     }
 }

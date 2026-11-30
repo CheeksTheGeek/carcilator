@@ -60,7 +60,35 @@ and assert zero violations.
 | PHY6-TS-03 | 4.2.3.1.2 p.343 | The scrambled symbols of a TS0 use only the NRZ levels 0 and 3 (units 00b and 10b) |
 | PHY6-EQ-01 | Table 4-51 p.489 | At 64.0 GT/s Equalization Control 01b is carried by TS0, not TS1 (phases 0 and 1 use TS0) |
 | PHY6-EQ-02 | 4.2.7.4.2 pp.490-502 | Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s |
+| PHY-WID-01 | 6.0 4.2.5.11 p.441; Base 5.0 4.2.4.11 p.310 | A Link is x1, x2, x4, x8 or x16 wide; x12 (and x32) exist only in Base 5.0 and earlier, so a x12 wire is flagged unless the checker was told it checks a pre-6.0 Link (`allow_x12`; the 64 GT/s checker takes widths 1, 2, 4, 8, 16 only) |
 | PHY6-EI-01 | 4.2.5.3 p.433 | The 1b/1b stream ends with an EIOS before electrical idle |
+| PHY-LBK-01 | 4.2.7.10.1 p.524, Table 4-25 p.414 | A TS1 sent in Loopback.Entry has the Loopback bit (symbol 5 bit 2) asserted |
+| PHY-LBK-02 | 4.2.7.10.1 pp.522-523 | A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle |
+| PHY-LBK-03 | 4.2.7.10.2 p.527, 4.2.7.10.3 p.528 | A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s) |
+| PHY-LBK-04 | 4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528 | After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms |
+| PHY-CMP-01 | 4.2.11 pp.545-546 | Blocks 1..3 of the 128b/130b Compliance Pattern (64 ones and 64 zeros; the two lane / preset tables by Lane number modulo 8) and their sync header 01b |
+| PHY-CMP-02 | 4.2.11 p.545 | Symbol 7 of blocks 2 and 3 of the Compliance Pattern is {P, ~P} with the same preset 0..10 in both blocks |
+| PHY-CMP-03 | 4.2.11 p.546, 4.2.12 p.547 | The block sequence of the 128b/130b Compliance Pattern (36 blocks, 37 at 32.0 GT/s: three blocks, an EIEOSQ, 32 Data Blocks) and Modified Compliance Pattern (EIEOSQ, 256 Data Blocks, 255 x SKP OS + 256 Data Blocks) |
+| PHY-CMP-04 | 4.2.11 p.546 | The Data Blocks of a compliance pattern carry the scrambler output of idle (00h) Symbols, the LFSR initialised by the EIEOS |
+| PHY-CMP-05 | 4.2.12 p.547, Table 4-52 p.533 | A SKP OS of the Modified Compliance Pattern is SKP symbols, SKP_END, then AAh, Error_Status, ~Error_Status |
+| PHY-CMP-06 | 4.2.13 p.548 | The Jitter Measurement Pattern on a Lane is Ordered Set blocks of 16 Symbols 55h |
+| PHY-CMP-07 | 4.2.9 pp.542-543, 4.2.10 pp.543-544 | The 8b/10b Compliance and Modified Compliance Pattern: K28.5 D21.5 K28.5 D10.2 (ERR ERR K28.5 K28.5), every eighth Lane delayed in its slot |
+| PHY-CMP-08 | 4.2.10 p.543 | The two error status Symbols of a Modified Compliance Sequence are identical |
+| PHY6-CMP-01 | 4.2.14 pp.548-549, 4.2.15 p.549 | The 1b/1b Compliance Pattern (137 blocks: level 3, level 0, two toggle blocks, the two per-lane blocks, EIEOS, 64 idle blocks, level 2, level 1, 64 idle blocks) and Modified Compliance Pattern (EIEOS, 256 idle blocks, 255 x SKP OS + 256 idle blocks) |
+| PHY6-CMP-02 | 4.2.16 p.549, 4.2.17 p.550 | The Jitter Measurement Pattern (52 UI) and the High / Low Swing Toggle Pattern on the Lanes they are on |
+| PHY-RT-01 | Table 4-26 pp.419-420 | Retimer Present / Two Retimers Present (TS2 symbol 5 bits 4, 5) are reserved at 8.0 GT/s and above and clear |
+| PHY-RT-02 | 4.2.5.1 p.410, 4.3.7.2 p.588 | Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear in the TS1 of a Downstream or Upstream Port at 16.0 GT/s and above: only a Retimer sets it |
+| PHY-RT-03 | 4.3.6.7 p.578, Table 4-26 p.419 | A Retimer's TS2 at 2.5 GT/s has Retimer Present set, and Two Retimers Present only together with it |
+| PHY-RT-04 | Table 4-26 p.419, 4.3.6.7 p.578 | The TS2 of a Downstream or Upstream Port at 2.5 GT/s has Retimer Present and Two Retimers Present clear: only a Retimer sets them |
+| PHY6-L0P-01 | 4.2.6.7 p.447, 4.2.3.4.5 p.391 | L0p down-size: the lanes being turned off, a contiguous set at the top of the Link, send an EIOS in place of the SKP OS that the other lanes send in the same block time |
+| PHY6-L0P-02 | 4.2.6.7 pp.445-447 | L0p widths are x1, x2, x4, x8, x16 and at least one lane stays active in each direction |
+| PHY6-L0P-03 | 4.2.6.7 pp.445-446 | A lane turned off is in electrical idle (not driven with silent symbols) until it is activated again |
+| PHY6-L0P-04 | 4.2.6.7 p.446, Table 8-7 | A lane that goes to electrical idle for L0p stays idle for at least TTX-IDLE-MIN (20 ns) |
+| PHY6-L0P-05 | 4.2.6.7 p.447 | A lane being activated sends an EIEOS, then TS1, then TS2 (never TS1 after TS2), then the SDS, with its SKP OS in step with the active lanes |
+| PHY6-L0P-06 | 4.2.6.7 p.447, 4.2.3.4.5 p.391 | The SDS of the lanes being activated is immediately followed by the SKP OS across the wider Link; the wider Link is x2, x4, x8 or x16 |
+| PHY6-TS-04 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding |
+| PHY6-TS-05 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear |
+| PHY6-TS-06 | Table 4-28 pp.423-424, 4.2.7.4.4 p.503 | Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear |
 
 Scope: 8.0 / 16.0 / 32.0 GT/s rules are `PHY-*`, 64.0 GT/s flit-mode rules are `PHY6-*`. Not covered (gaps): the 8b/10b training sets, Modified TS at
 the lane level, retimer parity, Loopback / Compliance patterns.

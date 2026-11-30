@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //
-// pipe_blkmac: a PIPE MAC for 8.0 GT/s written in SystemVerilog: the counterpart of the Rust BlockMac (crates/pcie-pipe/src/blockmac.rs), a
+// pipe_blkmac: a PIPE MAC for 8.0 / 16.0 / 32.0 GT/s written in SystemVerilog: the counterpart of the Rust BlockMac (crates/pcie-pipe/src/blockmac.rs), a
 // transliteration of the Downstream Port side of the specification LTSSM of crates/pcievhost/src/specphy/train.rs for one lane on the 32-bit
 // data path (PIPE Rev 7.1, PCIe mode, original architecture, PCLK as PHY output at 500 MHz):
 //   * reset, receiver detect, power-up (sections 8.2, 8.3.1, 8.7),
@@ -11,14 +11,22 @@
 //     Recovery.Equalization phases 1..3 of a Downstream Port (phase 1: EC 01b with FS / LF and the starting preset; phase 2: answer the partner's
 //     preset / coefficient requests with the rules a to d of 4.2.4.1, Reject Coefficient Values for an illegal one; phase 3: request presets and
 //     wait for them to be reflected), RcvrLock, RcvrCfg, Recovery.Idle (SDS, idle Data Blocks), L0,
-//   * the TxDataValid gap of section 8.27: one strobe low after every 16 blocks.
+//   * the TxDataValid gap of section 8.27: one strobe low after every 16 blocks,
+//   * Gen4 / Gen5 (parameter MAX_RATE = 3 / 4): after L0 at 8.0 GT/s the Downstream Port directs the next speed change from a 128b/130b rate
+//     (Recovery.RcvrLock with EIEOS and TS1 carrying speed_change, RcvrCfg with the 128b/130b EQ TS2 of symbol 7, Recovery.Speed with an EIOS
+//     block), equalizes at every new rate (phases 1..3 as at 8.0 GT/s), uses the EIEOS pattern, the SKP symbol (99h at 32.0 GT/s) and the SDS body
+//     (87h at 32.0 GT/s) of the rate, two EIEOS (an EIEOSQ) after a speed change at 32.0 GT/s, and in Recovery.Idle a Control SKP OS before the SDS
+//     (16.0 GT/s and above, non-flit, 4.2.7.4.5). The PCLK of the PHY is PCLK_MHZ (500 up to 16.0 GT/s, 1000 for 32.0 GT/s: Table 3-1 on the
+//     32-bit path), TxDataValid strobes every N PCLKs with N from the rate.
 // Simplifications (defined here): no SKP Ordered Sets are sent (the run stays in L0 for far fewer than 370 blocks), TS DC Balance Symbols are not
 // generated, the coefficients of a preset come from the table of train.rs (not from the PIPE LocalFS / LF / GetLocalPresetCoefficients message-bus
 // flow), idle data at 2.5 GT/s is recognised as "data symbols" without descrambling, one lane.
-// `fault` selects a deliberate violation for the fault runs (0 = none): 1 EC skips phase 1 (PHY-EQ-01), 2 Reject set in an EC 01b TS1 (PHY-TS-03),
+// `fault` selects a deliberate violation for the fault runs (0 = none; 8..11 act at 16.0 GT/s and above): 1 EC skips phase 1 (PHY-EQ-01), 2 Reject set in an EC 01b TS1 (PHY-TS-03),
 // 3 Transmitter Precoding On at 8.0 GT/s (PHY-TS-04), 4 Retimer Equalization Extend at 8.0 GT/s (PHY-TS-05), 5 TxElecIdle without an EIOS after L0
-// (PHY-EI-01), 6 TxStartBlock inside a block (PIPE-BLK-02a), 7 no TxDataValid gap (PIPE-BLK-01).
-module pipe_blkmac (
+// (PHY-EI-01), 6 TxStartBlock inside a block (PIPE-BLK-02a), 7 no TxDataValid gap (PIPE-BLK-01),
+// 8 the SDS without the Control SKP OS before it (PHY-SDS-02), 9 the 8.0 GT/s SDS body 55h at 32.0 GT/s (PHY-SDS-01), 10 the 8.0 GT/s EIEOS
+// pattern at 16.0 / 32.0 GT/s (PHY-OS-01), 11 a Control SKP OS with a wrong Margin CRC (PHY-SKP-05).
+module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   input             pclk,
   output reg        reset_n,
   output reg [31:0] tx_data,
@@ -53,7 +61,7 @@ module pipe_blkmac (
 );
   assign tx_compliance = 1'b0;
   assign width = 3'd2;
-  assign pclk_rate = 5'd3;
+  assign pclk_rate = (PCLK_MHZ >= 1000) ? 5'd4 : 5'd3;
   assign rx_termination = 1'b1;
   assign m2p_message_bus = 8'd0;
   assign pclk_change_ack = 1'b0;
@@ -61,10 +69,37 @@ module pipe_blkmac (
   localparam [7:0] K_COM = 8'hbc, K_IDL = 8'h7c, K_SKP = 8'h1c, PADB = 8'hf7;
   localparam [3:0] P_RSTA = 0, P_RSTW = 1, P_QUIET = 2, P_DETA = 3, P_PWRUP = 4, P_RUN = 5, P_RATEW = 6, P_RATEA = 7;
   localparam [4:0] L_POLLA = 0, L_POLLC = 1, L_LWS = 2, L_LWA = 3, L_LNW = 4, L_LNA = 5, L_CMP = 6, L_CIDLE = 7, L_L0 = 8, L_RLOCK = 9,
-                   L_RCFG = 10, L_SPEED = 11, L_RLOCK2 = 12, L_EQ1 = 13, L_EQ2 = 14, L_EQ3 = 15, L_RLOCK3 = 16, L_RCFG3 = 17, L_RIDLE = 18, L_L03 = 19;
-  localparam [2:0] U_EI = 0, U_TS = 1, U_EIOS = 2, U_IDLE = 3, U_EIEOS = 4, U_SDS = 5;
+                   L_RCFG = 10, L_SPEED = 11, L_RLOCK2 = 12, L_EQ1 = 13, L_EQ2 = 14, L_EQ3 = 15, L_RLOCK3 = 16, L_RCFG3 = 17, L_RIDLE = 18, L_L03 = 19,
+                   L_RLOCKH = 20, L_RCFGH = 21;
+  localparam [2:0] U_EI = 0, U_TS = 1, U_EIOS = 2, U_IDLE = 3, U_EIEOS = 4, U_SDS = 5, U_CSKP = 6, U_EDS = 7;
   localparam [22:0] LFSR_SEED = 23'h1dbfbc;      // lane 0 (Appendix C.2)
 
+  // N of Table 3-1 for the 32-bit path: PCLKs per word (TxDataValid / RxDataValid strobe once every N PCLKs); 4 symbols per word
+  function [4:0] sn_of(input [3:0] r);
+    integer sym;
+    begin
+      case (r) 4'd0: sym = 250; 4'd1: sym = 500; 4'd2: sym = 1000; 4'd3: sym = 2000; default: sym = 4000; endcase
+      sn_of = 5'((PCLK_MHZ * 4 >= sym) ? (PCLK_MHZ * 4 / sym) : 1);
+    end
+  endfunction
+  // Data Rate Identifier (symbol 4) advertising up to rate `r` (Supported Link Speeds, Table 4-25), Flit Mode clear
+  function [7:0] rid_of(input [3:0] r);
+    begin
+      case (r) 4'd0: rid_of = 8'h02; 4'd1: rid_of = 8'h06; 4'd2: rid_of = 8'h0e; 4'd3: rid_of = 8'h1e; default: rid_of = 8'h3e; endcase
+    end
+  endfunction
+  // slots of Recovery.Speed electrical idle after the partner is idle (>= 800 ns of the rate's slot time, 4.2.7.4.3, plus margin)
+  function [15:0] sp_need(input [3:0] r);
+    begin
+      case (r) 4'd0: sp_need = 16'd14; 4'd2: sp_need = 16'd52; 4'd3: sp_need = 16'd104; default: sp_need = 16'd208; endcase
+    end
+  endfunction
+  // the EDS token (Table 4-4: 1Fh 80h 90h 00h), the last DW of the Data Block before an Ordered Set block (4.2.2.3.2)
+  function [7:0] eds_byte(input [1:0] i);
+    begin
+      case (i) 2'd0: eds_byte = 8'h1f; 2'd1: eds_byte = 8'h80; 2'd2: eds_byte = 8'h90; default: eds_byte = 8'h00; endcase
+    end
+  endfunction
   function [15:0] scr_next(input [15:0] l);
     reg [15:0] n;
     begin
@@ -122,7 +157,7 @@ module pipe_blkmac (
   reg [3:0]  cur_rate;
   reg [3:0]  new_rate;
   reg        ps_prev;
-  reg [3:0]  cad, strobe_n;
+  reg [4:0]  cad, strobe_n;
   reg        strobe;
   // transmit unit
   reg [2:0]  u_kind;
@@ -134,13 +169,14 @@ module pipe_blkmac (
   reg [15:0] wsg;
   reg        in_stream;
   reg [7:0]  ts_since_eieos;
-  reg        want_eieos;
+  reg [1:0]  eieos_burst;
   reg [3:0]  rlock2_ts;
   // receive
   reg [22:0] rx_lfsr;
   reg [2:0]  r_w;
   reg        r_open;
   reg [2:0]  r_kind;       // 128b block: 0 none, 1 TS1, 2 TS2, 3 data, 4 EIEOS, 5 SDS, 6 SKP/other, 7 EIOS
+  reg        rx_sync;      // 128b receiver: Block alignment and the scrambler are known once an EIEOS block was received (4.2.2.1.1)
   reg        e_ts2;
   reg [1:0]  s_ts, s_eios, s_idle, s_eieos, s_sds, c_ts, c_eios, c_idle, c_eieos, c_sds;
   reg [7:0]  e_link, e_lane, e_rid, e_b6, e_b7, e_b8, e_b9;
@@ -186,7 +222,8 @@ module pipe_blkmac (
 
   // the pre-scramble symbol j of the unit: {K, byte}
   function [8:0] unit_sym(input [2:0] kind, input ts2, input [4:0] idx, input [3:0] rt,
-                          input [7:0] link, input [7:0] lane, input [7:0] rid, input [7:0] s6, input [7:0] s7, input [7:0] s8, input [7:0] s9);
+                          input [7:0] link, input [7:0] lane, input [7:0] rid, input [7:0] s6, input [7:0] s7, input [7:0] s8, input [7:0] s9,
+                          input [7:0] flt);
     reg [7:0] id;
     begin
       id = ts2 ? 8'h45 : 8'h4a;
@@ -213,16 +250,19 @@ module pipe_blkmac (
               4: unit_sym = {1'b0, rid};
               5: unit_sym = {1'b0, 8'h00};
               6: unit_sym = {1'b0, ts2 ? 8'h00 : s6};
-              7: unit_sym = {1'b0, ts2 ? 8'h45 : s7};
+              7: unit_sym = {1'b0, s7};
               8: unit_sym = {1'b0, ts2 ? 8'h45 : s8};
               9: unit_sym = {1'b0, ts2 ? 8'h45 : ts9(s6, s7, s8, s9)};
               default: unit_sym = {1'b0, id};
             endcase
           end
         end
-        U_EIOS: unit_sym = (idx == 0) ? {1'b1, K_COM} : {1'b1, K_IDL};
-        U_EIEOS: unit_sym = {1'b0, idx[0] ? 8'hff : 8'h00};
-        U_SDS: unit_sym = {1'b0, (idx == 0) ? 8'he1 : 8'h55};
+        U_EIOS: unit_sym = (rt != 0) ? {1'b0, 8'h66} : (idx == 0) ? {1'b1, K_COM} : {1'b1, K_IDL};
+        // EIEOS (Tables 4-35..4-37): 8.0 GT/s 00 FF alternating, 16.0 GT/s 00 00 FF FF, 32.0 GT/s 00 00 00 00 FF FF FF FF
+        U_EIEOS: unit_sym = {1'b0, ((rt == 4'd2 || (flt == 8'd10 && rt >= 4'd3)) ? idx[0] : (rt == 4'd3) ? idx[1] : idx[2]) ? 8'hff : 8'h00};
+        U_SDS: unit_sym = {1'b0, (idx == 0) ? 8'he1 : (rt == 4'd4 && flt != 8'd9) ? 8'h87 : 8'h55};
+        // Control SKP OS (Table 4-53): three groups of SKP symbols, then 78h, {Data Parity, Retimer parities, Margin CRC}, margin bytes (all zero)
+        U_CSKP: unit_sym = {1'b0, (idx < 12) ? ((rt == 4'd4) ? 8'h99 : 8'haa) : (idx == 12) ? 8'h78 : (idx == 13) ? ((flt == 8'd11) ? 8'h01 : 8'h00) : 8'h00};
         default: unit_sym = 9'h000;
       endcase
     end
@@ -232,7 +272,7 @@ module pipe_blkmac (
     // -------------------------------------------------------------------------------------------- PIPE sequencer and cadence
     ps_prev <= phy_status;
     strobe = (cad == 4'd0);
-    cad <= (cad >= strobe_n - 4'd1) ? 4'd0 : cad + 4'd1;
+    cad <= (cad >= strobe_n - 5'd1) ? 5'd0 : cad + 5'd1;
     tx_data_valid <= strobe;               // 1 in N PCLKs (Table 3-1)
     case (ps)
       P_RSTA: begin
@@ -263,16 +303,17 @@ module pipe_blkmac (
         cnt <= cnt + 16'd1;
         if (phy_status && !ps_prev && cnt > 1) begin
           cur_rate <= new_rate;
-          strobe_n <= 4'd2;
-          cad <= 4'd0;
+          strobe_n <= sn_of(new_rate);
+          cad <= 5'd0;
           rx_standby <= 1'b0;
           rate_pend <= 1'b0;
           rx_lfsr <= LFSR_SEED;
           tx_lfsr <= LFSR_SEED;
-          r_open <= 1'b0; r_kind <= 3'd0;
+          r_open <= 1'b0; r_kind <= 3'd0; rx_sync <= 1'b0;
           u_kind <= U_EI; u_w <= 2'd0;
           ls <= L_RLOCK2; units <= 16'd0;
-          want_eieos <= 1'b1; rlock2_ts <= 4'd0; ts_since_eieos <= 8'd0;
+          eieos_burst <= (new_rate == 4'd4) ? 2'd2 : 2'd1; rlock2_ts <= 4'd0; ts_since_eieos <= 8'd0;
+          tx_preset <= 4'd4; tx_pre <= 6'd0; tx_cur <= 6'd24; tx_post <= 6'd0;
           directed <= 1'b0; run <= 8'd0; run2 <= 8'd0;
           wsg <= 16'd0; in_stream <= 1'b0;
           c_ts <= s_ts; c_eios <= s_eios; c_idle <= s_idle; c_eieos <= s_eieos; c_sds <= s_sds;
@@ -306,14 +347,19 @@ module pipe_blkmac (
           lr = lb[30:8];
           wd[8*j +: 8] = lb[7:0];
         end
-        if (rx_start_block) begin
+        if (rx_start_block && !rx_sync) begin
+          // Unaligned: blocks are ignored (and the scrambler stays at its seed) until an EIEOS block shows the alignment
+          r_w <= 3'd1;
+          if (rx_sync_header[1:0] == 2'b01 && rx_data[7:0] == 8'h00) begin r_kind <= 3'd4; s_eieos <= s_eieos + 2'd1; rx_lfsr <= lr; rx_sync <= 1'b1; end
+          else r_kind <= 3'd0;
+        end else if (rx_start_block) begin
           r_w <= 3'd1;
           if (rx_sync_header[1:0] == 2'b10) begin r_kind <= 3'd3; s_idle <= s_idle + 2'd1; rx_lfsr <= lr; end
           else if (rx_data[7:0] == 8'h1e) begin r_kind <= 3'd1; e_link <= rx_data[15:8] ^ wd[15:8]; e_lane <= rx_data[23:16] ^ wd[23:16]; rx_lfsr <= lr; end
           else if (rx_data[7:0] == 8'h2d) begin r_kind <= 3'd2; e_link <= rx_data[15:8] ^ wd[15:8]; e_lane <= rx_data[23:16] ^ wd[23:16]; rx_lfsr <= lr; end
-          else if (rx_data[7:0] == 8'h00 && rx_data[15:8] == 8'hff) begin r_kind <= 3'd4; s_eieos <= s_eieos + 2'd1; rx_lfsr <= lr; end
+          else if (rx_data[7:0] == 8'h00) begin r_kind <= 3'd4; s_eieos <= s_eieos + 2'd1; rx_lfsr <= lr; end
           else if (rx_data[7:0] == 8'he1) begin r_kind <= 3'd5; s_sds <= s_sds + 2'd1; rx_lfsr <= lr; end
-          else if (rx_data[7:0] == 8'haa) r_kind <= 3'd6;
+          else if (rx_data[7:0] == ((cur_rate == 4'd4) ? 8'h99 : 8'haa)) r_kind <= 3'd6;
           else if (rx_data[7:0] == 8'h66) begin r_kind <= 3'd7; s_eios <= s_eios + 2'd1; rx_lfsr <= lr; end
           else begin r_kind <= 3'd6; rx_lfsr <= lr; end
         end else if (r_kind != 3'd0) begin
@@ -356,40 +402,40 @@ module pipe_blkmac (
           case (ls)
             // ------------------------------------------------------------ 2.5 GT/s: Polling, Configuration, L0
             L_POLLA: begin
-              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= PADB; u_lane <= PADB; u_rate_id <= 8'h0e; u_s6 <= 8'h4a;
+              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= PADB; u_lane <= PADB; u_rate_id <= rid_of(MAX_RATE); u_s6 <= 8'h4a;
               tx_cnt <= tx_cnt + 16'd1;
               if (ev_ts) run <= (e_link == PADB && e_lane == PADB) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (tx_cnt >= 1024 && run >= 8) begin ls <= L_POLLC; run <= 8'd0; tx_cnt <= 16'd0; first_rx <= 1'b0; sent_after <= 16'd0; end
             end
             L_POLLC: begin
-              u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= PADB; u_lane <= PADB; u_rate_id <= 8'h0e; u_s6 <= 8'h45;
+              u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= PADB; u_lane <= PADB; u_rate_id <= rid_of(MAX_RATE); u_s6 <= 8'h45;
               if (ev_ts) run <= (ev_ts2 && e_link == PADB && e_lane == PADB) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (ev_ts2 && !first_rx) first_rx <= 1'b1;
               if (first_rx) sent_after <= sent_after + 16'd1;
               if ((g8n || run >= 8) && sent_after >= 16) begin ls <= L_LWS; run <= 8'd0; end
             end
             L_LWS: begin
-              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= PADB; u_rate_id <= 8'h0e; u_s6 <= 8'h4a;
+              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= PADB; u_rate_id <= rid_of(MAX_RATE); u_s6 <= 8'h4a;
               if (ev_ts) run <= (!ev_ts2 && e_link == 8'h00 && e_lane == PADB) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (run >= 2) begin ls <= L_LWA; run <= 8'd0; end
             end
             L_LWA: begin
-              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e; u_s6 <= 8'h4a;
+              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(MAX_RATE); u_s6 <= 8'h4a;
               if (ev_ts) run <= (e_link == 8'h00 && e_lane == 8'h00) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (run >= 2) begin ls <= L_LNW; run <= 8'd0; end
             end
             L_LNW: begin
-              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e; u_s6 <= 8'h4a;
+              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(MAX_RATE); u_s6 <= 8'h4a;
               if (ev_ts) run <= (e_link == 8'h00 && e_lane == 8'h00) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (run >= 2) begin ls <= L_LNA; run <= 8'd0; end
             end
             L_LNA: begin
-              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e; u_s6 <= 8'h4a;
+              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(MAX_RATE); u_s6 <= 8'h4a;
               if (ev_ts) run <= (e_link == 8'h00 && e_lane == 8'h00) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (run >= 2) begin ls <= L_CMP; run <= 8'd0; first_rx <= 1'b0; sent_after <= 16'd0; end
             end
             L_CMP: begin
-              u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e; u_s6 <= 8'h45;
+              u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(MAX_RATE); u_s6 <= 8'h45;
               if (ev_ts) run <= (ev_ts2 && e_link == 8'h00 && e_lane == 8'h00) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (ev_ts2 && !first_rx) first_rx <= 1'b1;
               if (first_rx) sent_after <= sent_after + 16'd1;
@@ -409,13 +455,13 @@ module pipe_blkmac (
             end
             L_RLOCK: begin
               // Recovery.RcvrLock at 2.5 GT/s: TS1 with speed_change advertising 8.0 GT/s
-              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h8e; u_s6 <= 8'h4a;
+              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h80 | rid_of(4'd2); u_s6 <= 8'h4a;
               if (ev_ts) run <= (e_link == 8'h00 && e_lane == 8'h00 && e_rid[7]) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (run >= 8) begin ls <= L_RCFG; run <= 8'd0; run2 <= 8'd0; first_rx <= 1'b0; sent_after <= 16'd0; end
             end
             L_RCFG: begin
               // EQ TS2 (symbol 6 bit 7) with the starting preset P7 for the Upstream Port (4.2.7.4.4)
-              u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h8e; u_s6 <= {1'b1, 4'd7, 3'b000};
+              u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h80 | rid_of(4'd2); u_s6 <= {1'b1, 4'd7, 3'b000};
               if (ev_ts) run <= (ev_ts2 && e_link == 8'h00 && e_lane == 8'h00 && e_rid[7]) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (ev_ts2 && e_rid[7] && !first_rx) first_rx <= 1'b1;
               if (first_rx) sent_after <= sent_after + 16'd1;
@@ -431,23 +477,23 @@ module pipe_blkmac (
                 4'd1: begin
                   u_kind <= U_EI;
                   if (quiet_seen || ev_eios) sp_cnt <= sp_cnt + 16'd1;
-                  if (sp_cnt >= 14) begin rate_pend <= 1'b1; ps <= P_RATEW; cnt <= 16'd0; sp <= 4'd2; end
+                  if (sp_cnt >= sp_need(cur_rate)) begin rate_pend <= 1'b1; ps <= P_RATEW; cnt <= 16'd0; sp <= 4'd2; end
                 end
                 default: u_kind <= U_EI;
               endcase
             end
             // ------------------------------------------------------------ 8.0 GT/s: blocks
             L_RLOCK2: begin
-              if (want_eieos || ts_since_eieos >= 32) begin
-                u_kind <= U_EIEOS; want_eieos <= 1'b0; ts_since_eieos <= 8'd0;
+              if (eieos_burst != 2'd0 || ts_since_eieos >= 32) begin
+                u_kind <= U_EIEOS; eieos_burst <= (eieos_burst != 2'd0) ? eieos_burst - 2'd1 : 2'd0; ts_since_eieos <= 8'd0;
               end else if (rlock2_ts == 0) begin
                 // one TS1 with EC 00b before the equalization (4.2.7.4.1: at most two)
-                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e;
+                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(cur_rate);
                 u_s6 <= {1'b0, tx_preset, 1'b0, 2'b00}; u_s7 <= {2'b0, tx_pre}; u_s8 <= {2'b0, tx_cur}; u_s9 <= {2'b0, tx_post};
                 ts_since_eieos <= ts_since_eieos + 8'd1; rlock2_ts <= 4'd1;
               end else begin
                 ls <= L_EQ1; eq_units <= 16'd0; run <= 8'd0;
-                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e;
+                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(cur_rate);
                 u_s6 <= {1'b0, tx_preset, 1'b0, (fault == 8'd1) ? 2'b10 : 2'b01};
                 u_s7 <= {(fault == 8'd4), (fault == 8'd3), 6'd24};
                 u_s8 <= {2'b0, 6'd8};
@@ -460,7 +506,7 @@ module pipe_blkmac (
               eq_units <= eq_units + 16'd1;
               if (ts_since_eieos >= 32) begin u_kind <= U_EIEOS; ts_since_eieos <= 8'd0; end
               else begin
-                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e;
+                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(cur_rate);
                 u_s6 <= {1'b0, tx_preset, 1'b0, 2'b01}; u_s7 <= {2'b0, 6'd24}; u_s8 <= {2'b0, 6'd8}; u_s9 <= {1'b0, 1'b0, tx_post};
                 ts_since_eieos <= ts_since_eieos + 8'd1;
                 if (ev_ts) run <= (!ev_ts2 && ec_rx == 2'b01) ? run + 8'd1 : 8'd0; else if (ev && !ev_eieos) run <= 8'd0;
@@ -491,7 +537,7 @@ module pipe_blkmac (
               end
               if (ts_since_eieos >= 32) begin u_kind <= U_EIEOS; ts_since_eieos <= 8'd0; end
               else begin
-                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e;
+                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(cur_rate);
                 u_s6 <= {refl_valid & refl_use, refl_valid ? refl_preset : tx_preset, 1'b0, 2'b10};
                 u_s7 <= {2'b0, refl_valid ? refl_pre : tx_pre}; u_s8 <= {2'b0, refl_valid ? refl_cur : tx_cur};
                 u_s9 <= {1'b0, refl_valid & refl_rej, refl_valid ? refl_post : tx_post};
@@ -506,7 +552,7 @@ module pipe_blkmac (
               req_since <= req_since + 16'd1;
               if (ts_since_eieos >= 32) begin u_kind <= U_EIEOS; ts_since_eieos <= 8'd0; end
               else begin
-                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e;
+                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(cur_rate);
                 u_s6 <= {1'b1, req_preset, 1'b0, 2'b11}; u_s7 <= {2'b0, pre_of(req_preset)}; u_s8 <= {2'b0, cur_of(req_preset)}; u_s9 <= {2'b0, post_of(req_preset)};
                 ts_since_eieos <= ts_since_eieos + 8'd1;
               end
@@ -520,7 +566,7 @@ module pipe_blkmac (
               eq_units <= eq_units + 16'd1;
               if (ts_since_eieos >= 32) begin u_kind <= U_EIEOS; ts_since_eieos <= 8'd0; end
               else begin
-                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e;
+                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(cur_rate);
                 u_s6 <= {1'b0, tx_preset, 1'b0, 2'b00}; u_s7 <= {2'b0, tx_pre}; u_s8 <= {2'b0, tx_cur}; u_s9 <= {2'b0, tx_post};
                 ts_since_eieos <= ts_since_eieos + 8'd1;
                 if (ev_ts) run <= (e_link == 8'h00 && e_lane == 8'h00 && !e_rid[7] && (ev_ts2 || ec_rx == 2'b00)) ? run + 8'd1 : 8'd0; else if (ev && !ev_eieos) run <= 8'd0;
@@ -530,7 +576,7 @@ module pipe_blkmac (
             L_RCFG3: begin
               if (ts_since_eieos >= 32) begin u_kind <= U_EIEOS; ts_since_eieos <= 8'd0; end
               else begin
-                u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h0e; u_s6 <= 8'h00;
+                u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(cur_rate); u_s6 <= 8'h00; u_s7 <= 8'h45;
                 ts_since_eieos <= ts_since_eieos + 8'd1;
                 if (ev_ts) run <= (ev_ts2 && e_link == 8'h00 && e_lane == 8'h00 && !e_rid[7]) ? run + 8'd1 : 8'd0; else if (ev && !ev_eieos) run <= 8'd0;
                 if (ev_ts2 && !first_rx) first_rx <= 1'b1;
@@ -539,17 +585,60 @@ module pipe_blkmac (
               end
             end
             L_RIDLE: begin
-              // Recovery.Idle at 8.0 GT/s: one SDS, then idle Data Blocks
+              // Recovery.Idle at 8.0 GT/s: one SDS, then idle Data Blocks; from 16.0 GT/s a Control SKP OS first (4.2.7.4.5)
               idle_tx <= idle_tx + 16'd1;
-              if (idle_tx == 0) u_kind <= U_SDS; else u_kind <= U_IDLE;
+              if (cur_rate >= 4'd3) begin
+                if (idle_tx == 0) u_kind <= (fault == 8'd8) ? U_SDS : U_CSKP;
+                else if (idle_tx == 1) u_kind <= (fault == 8'd8) ? U_IDLE : U_SDS;
+                else u_kind <= U_IDLE;
+              end else begin
+                if (idle_tx == 0) u_kind <= U_SDS; else u_kind <= U_IDLE;
+              end
               if (ev_idle) idle_rx <= idle_rx + 16'd1;
-              if (idle_rx >= 1 && idle_tx >= 2) begin ls <= L_L03; units <= 16'd0; end
+              if (idle_rx >= 1 && idle_tx >= ((cur_rate >= 4'd3) ? 16'd3 : 16'd2)) begin ls <= L_L03; units <= 16'd0; end
             end
             L_L03: begin
               u_kind <= U_IDLE;
-              done <= 1'b1;
-              final_rate <= {4'd0, cur_rate};
-              if (fault == 8'd5 && units > 20) u_kind <= U_EI;
+              l0_seen <= 1'b1;
+              if (cur_rate == MAX_RATE) begin
+                done <= 1'b1;
+                final_rate <= {4'd0, cur_rate};
+                if (fault == 8'd5 && units > 20) u_kind <= U_EI;
+              end else if (units >= 40) begin
+                // the Downstream Port directs the next speed change from L0 at a 128b/130b rate (Recovery.RcvrLock)
+                u_kind <= U_EDS;      // the last Data Block of the stream carries the EDS token
+                directed <= 1'b1; ls <= L_RLOCKH; run <= 8'd0; run2 <= 8'd0; ts_since_eieos <= 8'd0;
+                eieos_burst <= (cur_rate + 4'd1 == 4'd4) ? 2'd2 : 2'd1;
+              end
+            end
+            // ------------------------------------------------------------ directed speed change from a 128b/130b rate
+            L_RLOCKH: begin
+              if (eieos_burst != 2'd0 || ts_since_eieos >= 32) begin
+                u_kind <= U_EIEOS; eieos_burst <= (eieos_burst != 2'd0) ? eieos_burst - 2'd1 : 2'd0; ts_since_eieos <= 8'd0;
+              end else begin
+                // TS1 with speed_change advertising the next rate and the current transmitter setting (EC 00b)
+                u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h80 | rid_of(cur_rate + 4'd1);
+                u_s6 <= {1'b0, tx_preset, 1'b0, 2'b00}; u_s7 <= {2'b0, tx_pre}; u_s8 <= {2'b0, tx_cur}; u_s9 <= {2'b0, tx_post};
+                ts_since_eieos <= ts_since_eieos + 8'd1;
+                if (ev_ts) run <= (e_link == 8'h00 && e_lane == 8'h00 && e_rid[7]) ? run + 8'd1 : 8'd0; else if (ev && !ev_eieos) run <= 8'd0;
+                if (run >= 8) begin ls <= L_RCFGH; run <= 8'd0; first_rx <= 1'b0; sent_after <= 16'd0; end
+              end
+            end
+            L_RCFGH: begin
+              if (ts_since_eieos >= 32) begin u_kind <= U_EIEOS; ts_since_eieos <= 8'd0; end
+              else begin
+                // 128b/130b EQ TS2 (symbol 7 bit 7) with the Upstream Port's starting preset P7 (4.2.7.4.4), speed_change set
+                u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h80 | rid_of(cur_rate + 4'd1);
+                u_s6 <= 8'h00; u_s7 <= {1'b1, 4'd7, 3'b000};
+                ts_since_eieos <= ts_since_eieos + 8'd1;
+                if (ev_ts) run <= (ev_ts2 && e_link == 8'h00 && e_lane == 8'h00 && e_rid[7]) ? run + 8'd1 : 8'd0; else if (ev && !ev_eieos) run <= 8'd0;
+                if (ev_ts2 && e_rid[7] && !first_rx) first_rx <= 1'b1;
+                if (first_rx) sent_after <= sent_after + 16'd1;
+                // eight consecutive TS2 with speed_change and 128 TS2 sent after the first one (the partner may leave first: its EIOS)
+                if ((g8n || run >= 8) && (sent_after >= 128 || ev_eios)) begin
+                  ls <= L_SPEED; sp <= 4'd0; sp_cnt <= 16'd0; quiet_seen <= 1'b0; new_rate <= cur_rate + 4'd1;
+                end
+              end
             end
             default: u_kind <= U_EI;
           endcase
@@ -561,7 +650,7 @@ module pipe_blkmac (
             scr_t = tx_scr;
             for (j = 0; j < 4; j = j + 1) begin
               sidx = {1'b0, u_w, 2'b00} + j[4:0];
-              us = unit_sym(u_kind, u_ts2, (u_kind == U_EIOS) ? j[4:0] : sidx, cur_rate, u_link, u_lane, u_rate_id, u_s6, u_s7, u_s8, u_s9);
+              us = unit_sym(u_kind, u_ts2, (u_kind == U_EIOS) ? j[4:0] : sidx, cur_rate, u_link, u_lane, u_rate_id, u_s6, u_s7, u_s8, u_s9, fault);
               sk = us[8]; sb = us[7:0];
               kb = sb;
               if (u_kind == U_IDLE && !sk) kb = sb ^ bitrev8(scr_t[15:8]);
@@ -574,21 +663,22 @@ module pipe_blkmac (
             lr = tx_lfsr;
             for (j = 0; j < 4; j = j + 1) begin
               sidx = {1'b0, u_w, 2'b00} + j[4:0];
-              us = unit_sym(u_kind, u_ts2, sidx, cur_rate, u_link, u_lane, u_rate_id, u_s6, u_s7, u_s8, u_s9);
+              us = unit_sym(u_kind, u_ts2, sidx, cur_rate, u_link, u_lane, u_rate_id, u_s6, u_s7, u_s8, u_s9, fault);
               lb = lfsr_byte(lr);
               lr = lb[30:8];
               sb = us[7:0];
               if (u_kind == U_IDLE) kb = lb[7:0];
+              else if (u_kind == U_EDS) kb = (sidx >= 5'd12) ? (lb[7:0] ^ eds_byte(sidx[1:0])) : lb[7:0];
               else if (u_kind == U_TS && sidx != 5'd0) kb = sb ^ lb[7:0];
               else kb = sb;
               wd[8*j +: 8] = kb;
             end
-            tx_lfsr <= (u_kind == U_EIEOS && u_w == 2'd3) ? LFSR_SEED : lr;
+            tx_lfsr <= (u_kind == U_EIEOS && u_w == 2'd3) ? LFSR_SEED : (u_kind == U_CSKP) ? tx_lfsr : lr;
           end
           tx_data <= wd; tx_data_k <= wk;
           tx_elec_idle <= (u_kind == U_EI);
           tx_start_block <= (cur_rate != 0) && (u_kind != U_EI) && (u_w == 2'd0 || (fault == 8'd6 && u_w == 2'd1 && units[5:0] == 6'd33));
-          tx_sync_header <= (u_kind == U_IDLE) ? 4'd2 : 4'd1;
+          tx_sync_header <= (u_kind == U_IDLE || u_kind == U_EDS) ? 4'd2 : 4'd1;
           if (u_kind == U_EI) begin in_stream <= 1'b0; wsg <= 16'd0; end
           else begin in_stream <= 1'b1; wsg <= wsg + 16'd1; end
           u_w <= (u_kind == U_EIOS && cur_rate == 0) ? 2'd0 : u_w + 2'd1;
@@ -604,10 +694,10 @@ module pipe_blkmac (
   initial begin
     reset_n = 1'b0; tx_data = 32'h0; tx_data_k = 4'h0; tx_data_valid = 1'b1; tx_elec_idle = 1'b1; tx_detect_rx = 1'b0; power_down = 4'd2; rate = 4'd0;
     rx_standby = 1'b1; tx_start_block = 1'b0; tx_sync_header = 4'd0; done = 1'b0; l0_seen = 1'b0; final_rate = 8'd0;
-    ps = P_RSTA; ls = L_POLLA; cnt = 16'd0; cur_rate = 4'd0; new_rate = 4'd0; ps_prev = 1'b1; cad = 4'd0; strobe_n = 4'd8;
+    ps = P_RSTA; ls = L_POLLA; cnt = 16'd0; cur_rate = 4'd0; new_rate = 4'd0; ps_prev = 1'b1; cad = 5'd0; strobe_n = (PCLK_MHZ >= 1000) ? 5'd16 : 5'd8;
     u_kind = U_EI; u_w = 2'd0; u_ts2 = 1'b0; u_link = PADB; u_lane = PADB; u_rate_id = 8'h0e; u_s6 = 8'h4a; u_s7 = 8'h0; u_s8 = 8'h0; u_s9 = 8'h0;
-    tx_scr = 16'hffff; tx_lfsr = LFSR_SEED; rx_lfsr = LFSR_SEED; wsg = 16'd0; in_stream = 1'b0; ts_since_eieos = 8'd0; want_eieos = 1'b0; rlock2_ts = 4'd0;
-    r_w = 3'd0; r_open = 1'b0; r_kind = 3'd0;
+    tx_scr = 16'hffff; tx_lfsr = LFSR_SEED; rx_lfsr = LFSR_SEED; wsg = 16'd0; in_stream = 1'b0; ts_since_eieos = 8'd0; eieos_burst = 2'd0; rlock2_ts = 4'd0;
+    r_w = 3'd0; r_open = 1'b0; r_kind = 3'd0; rx_sync = 1'b0;
     s_ts = 2'd0; s_eios = 2'd0; s_idle = 2'd0; s_eieos = 2'd0; s_sds = 2'd0; c_ts = 2'd0; c_eios = 2'd0; c_idle = 2'd0; c_eieos = 2'd0; c_sds = 2'd0; e_ts2 = 1'b0; e_link = 8'h0; e_lane = 8'h0; e_rid = 8'h0; e_b6 = 8'h0; e_b7 = 8'h0; e_b8 = 8'h0; e_b9 = 8'h0;
     run = 8'd0; run2 = 8'd0; tx_cnt = 16'd0; sent_after = 16'd0; idle_rx = 16'd0; idle_tx = 16'd0; units = 16'd0; first_rx = 1'b0; directed = 1'b0; quiet_seen = 1'b0;
     sp = 4'd0; sp_cnt = 16'd0; rate_pend = 1'b0; g8 = 1'b0; g8n = 1'b0; ls_q = 5'd0;

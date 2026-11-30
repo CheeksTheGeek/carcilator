@@ -19,6 +19,7 @@
 //! (full swing 24, low frequency 8; every row satisfies the rules a to d of 4.2.4.1).
 #![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
+use super::compl::{self, Pat, Setting};
 use super::os;
 use super::tsx::{ModTs, TsKind, TsMsg};
 
@@ -127,6 +128,10 @@ pub enum TxOs {
     Idle,
     /// Loopback Follower in Loopback.Active / Exit: retransmit the received bits unmodified (4.2.7.10.2). The lane codec does it, not this core.
     Loop,
+    /// One slot (16 symbol times) of the compliance pattern; the lane codec keeps the pattern position. `modified`: the Modified Compliance Pattern
+    /// on every lane; `special`: a Jitter Measurement / Toggle Pattern on lane `n` and `n + 8` (`None` lane: on all lanes) and the Compliance Pattern
+    /// on the others; `preset` is carried in block 2 / 3 of the 128b/130b pattern; `rate` the pattern's rate.
+    Comp { modified: bool, special: Option<(Pat, Option<u8>)>, preset: u8 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +140,7 @@ pub enum St {
     DetectActive,
     PollActive,
     PollConfig,
+    PollCompliance,
     CfgLwStart,
     CfgLwAccept,
     CfgLnWait,
@@ -230,6 +236,9 @@ pub struct Cfg {
     pub mod_noeq: bool,
     /// Be the Loopback Lead once Configuration.Linkwidth.Start is reached (one shot: cleared when Loopback.Exit completes).
     pub loop_lead: Option<LbCfg>,
+    /// Link Control 2 compliance bits and the test apparatus knob (all clear: Polling.Compliance is only entered by the sequence of 4.2.7.2.1 when
+    /// the partner is silent for 24 ms).
+    pub compl: ComplCfg,
     /// A x12 Link (Base 5.0 and earlier only: Base 6.0 4.2.5.11 p.441 lists x1, x2, x4, x8, x16; 5.0 4.2.4.11 p.310 adds x12 and x32). Non-flit,
     /// up to 32.0 GT/s; [`TrainNode`](super::trainnode::TrainNode) refuses 12 lanes without it.
     pub x12: bool,
@@ -255,6 +264,7 @@ impl Cfg {
             mod_bypass: false,
             mod_noeq: false,
             loop_lead: None,
+            compl: ComplCfg::default(),
             x12: false,
         }
     }
@@ -293,6 +303,40 @@ pub const LB_LEAD_EXIT_EIOS: u32 = 8;
 /// Loopback.Entry gives up after this many slots of TS1 exchange (4.2.7.10.1 says "an implementation specific timeout of less than 100 ms":
 /// 60 model milliseconds, defined here).
 pub const LB_ENTRY_TIMEOUT_MS: u32 = 60;
+
+/// The Link Control 2 Register bits that steer Polling.Compliance (4.2.7.2.1 p.457, 4.2.7.2.2 pp.458-462) and the test apparatus knob that enters
+/// the partner into it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComplCfg {
+    /// Enter Compliance (bit 4): Polling.Active goes to Polling.Compliance at once, before any TS1 is sent.
+    pub enter: bool,
+    /// Enter Modified Compliance (with `enter`): the Modified Compliance Pattern.
+    pub modified: bool,
+    /// Target Link Speed (the rate of the pattern when entered by `enter`).
+    pub target: RateIx,
+    /// Compliance Preset / De-emphasis Value (bits 15:12) when `target` is 8.0 GT/s or above; at 5.0 GT/s 1 selects -3.5 dB.
+    pub preset: u8,
+    /// A test apparatus: the TS1 of Polling.Active carry the Compliance Receive bit (and not the Loopback bit), which sends the partner to
+    /// Polling.Compliance with the Modified Compliance Pattern at the highest common rate.
+    pub send_compliance_receive: bool,
+}
+
+/// How Polling.Compliance was entered (selects the exit rules of 4.2.7.2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComplEntry {
+    /// The Enter Compliance bit of Link Control 2.
+    LinkControl2,
+    /// Eight consecutive TS1 with the Compliance Receive bit.
+    Ts1Bits,
+    /// The compliance setting sequence (a load board toggling the Lane, or no Receiver activity within 24 ms).
+    Sequence,
+}
+
+/// Electrical idle between the data rate leaving and the new data rate in Polling.Compliance: "greater than 1 ms but not to exceed 2 ms" (4.2.7.2.2
+/// p.460); 1.5 ms. In picoseconds.
+pub const COMPL_EI_PS: u64 = 1_500_000_000;
+/// Consecutive EIOS before Polling.Compliance's electrical idle when leaving (4.2.7.2.2 p.462).
+pub const COMPL_EXIT_EIOS: u32 = 8;
 
 /// Bookkeeping of the equalization of one Recovery.Equalization visit.
 #[derive(Clone, Debug, Default)]
@@ -341,6 +385,10 @@ pub struct Stats {
     pub lb_active: u32,
     pub lb_rate_changes: u32,
     pub lb_exits: u32,
+    /// Polling.Compliance entered / left, and the number of the last compliance setting used.
+    pub comp_entered: u32,
+    pub comp_exits: u32,
+    pub comp_setting: u32,
 }
 
 const SPEED_EI_OK_PS: u64 = 800_000;
@@ -435,6 +483,20 @@ pub struct Ltssm {
     lb_exit_req: bool,
     lb_rate_done: bool,
     lb_quiet_seen: bool,
+    // ---- Polling.Compliance (4.2.7.2.2)
+    comp_idx: usize,
+    comp_entry: ComplEntry,
+    comp_stage: u8,
+    comp_wait: u64,
+    comp_target: RateIx,
+    comp_eios: u32,
+    comp_modified: bool,
+    comp_special: Option<(Pat, Option<u8>)>,
+    comp_preset: u8,
+    comp_exit_req: bool,
+    ei_exit: bool,
+    ei_exit_seen: bool,
+    pub comp_log: Vec<String>,
 }
 
 impl Ltssm {
@@ -514,6 +576,19 @@ impl Ltssm {
             lb_exit_req: false,
             lb_rate_done: false,
             lb_quiet_seen: false,
+            comp_idx: 0,
+            comp_entry: ComplEntry::Sequence,
+            comp_stage: 0,
+            comp_wait: 0,
+            comp_target: 0,
+            comp_eios: 0,
+            comp_modified: false,
+            comp_special: None,
+            comp_preset: 0,
+            comp_exit_req: false,
+            ei_exit: false,
+            ei_exit_seen: false,
+            comp_log: vec![],
             cfg,
         };
         s.adv_rate = s.cfg.max_rate;
@@ -576,6 +651,36 @@ impl Ltssm {
 
     pub fn in_loopback(&self) -> bool {
         matches!(self.st, St::LoopEntry | St::LoopActive | St::LoopExit)
+    }
+
+    /// Link Control 2: set / clear the Enter Compliance bit (a cleared bit takes Polling.Compliance back to Polling.Active).
+    pub fn set_enter_compliance(&mut self, on: bool) {
+        self.cfg.compl.enter = on;
+    }
+
+    /// "If directed": leave Polling.Compliance for Detect (entry by TS1 Compliance Receive bits).
+    pub fn request_compliance_exit(&mut self) {
+        self.comp_exit_req = true;
+    }
+
+    /// The lane codec saw electrical idle exit on the Receivers (the Lane stopped being idle).
+    pub fn rx_ei_exit(&mut self) {
+        self.ei_exit = true;
+        self.ei_exit_seen = true;
+    }
+
+    /// In Polling.Compliance: what the lanes send now and at which rate (`None` outside).
+    pub fn compliance_pattern(&self) -> Option<(bool, Option<(Pat, Option<u8>)>, u8)> {
+        (self.st == St::PollCompliance && self.comp_stage == 3).then_some((self.comp_modified, self.comp_special, self.comp_preset))
+    }
+
+    /// The pattern a lane checker holds the transmit pins to: the pattern itself and the eight EIOS that end it (stages 3 to 5).
+    pub fn compliance_checking(&self) -> Option<(bool, Option<(Pat, Option<u8>)>, u8)> {
+        (self.st == St::PollCompliance && self.comp_stage >= 3).then_some((self.comp_modified, self.comp_special, self.comp_preset))
+    }
+
+    pub fn in_compliance(&self) -> bool {
+        self.st == St::PollCompliance
     }
 
     /// Direct the Loopback Lead to Loopback.Exit (4.2.7.10.2: "if directed").
@@ -744,13 +849,46 @@ impl Ltssm {
                 self.quiet()
             }
             St::PollActive => {
-                self.runs_from(rx, &|t, _| t.link == PAD && t.lane == PAD && (t.kind != TsKind::Ts0));
+                // Enter Compliance (Link Control 2): immediately, before a TS1 is sent (4.2.7.2.1 p.457)
+                if self.cfg.compl.enter {
+                    return self.enter_compliance(ComplEntry::LinkControl2, rx);
+                }
+                // 4.2.7.2.1: TS1 with PAD numbers and the Compliance Receive bit clear, TS1 with the Loopback bit, or TS2 with PAD numbers
+                self.runs_from(rx, &|t, _| {
+                    t.link == PAD && t.lane == PAD && (t.kind == TsKind::Ts2 || (t.kind == TsKind::Ts1 && (t.ctl & CTL_COMPLIANCE_RX == 0 || t.ctl & CTL_LOOPBACK != 0)))
+                });
+                // eight consecutive TS1 with the Compliance Receive bit and without the Loopback bit (runs3)
+                for l in 0..self.cfg.lanes {
+                    match Self::ts_of(rx, l) {
+                        Some(t) if t.kind == TsKind::Ts1 && t.link == PAD && t.lane == PAD && t.ctl & CTL_COMPLIANCE_RX != 0 && t.ctl & CTL_LOOPBACK == 0 => self.runs3[l] += 1,
+                        Some(_) => self.runs3[l] = 0,
+                        None => {}
+                    }
+                }
+                if rx.iter().any(|r| matches!(r, Some(RxOs::Ts(_)) | Some(RxOs::Eieos) | Some(RxOs::Idle) | Some(RxOs::Data))) {
+                    self.ei_exit_seen = true;
+                }
+                if self.cfg.compl.send_compliance_receive {
+                    // a test apparatus that only drives the Compliance Receive TS1
+                    return self.poll_tx(false);
+                }
                 if self.tx_ts >= 1024 && self.all(&self.runs.clone(), 8) {
                     self.note_remote(rx);
                     self.goto(St::PollConfig);
+                    self.comp_idx = 0;
                     return self.poll_tx(true);
                 }
                 if self.in_st > 24 * MS {
+                    // after the 24 ms timeout (4.2.7.2.1 p.457): Polling.Configuration if a Lane saw eight consecutive qualifying sets (not modelled: the
+                    // 1024 TS1 rule above fires first in a healthy Link), else Polling.Compliance when a Lane saw eight Compliance Receive TS1 or no
+                    // Receiver activity was seen, else Detect
+                    if self.runs3.iter().any(|&x| x >= 8) {
+                        self.note_remote(rx);
+                        return self.enter_compliance(ComplEntry::Ts1Bits, rx);
+                    }
+                    if !self.ei_exit_seen {
+                        return self.enter_compliance(ComplEntry::Sequence, rx);
+                    }
                     self.stats.timeouts += 1;
                     self.goto(St::DetectQuiet);
                     return self.quiet();
@@ -780,6 +918,7 @@ impl Ltssm {
             }
             St::CfgLwStart | St::CfgLwAccept | St::CfgLnWait | St::CfgLnAccept | St::CfgComplete | St::CfgIdle => self.configuration(rx),
             St::L0 => self.l0(rx),
+            St::PollCompliance => self.poll_compliance(rx),
             St::LoopEntry => self.loop_entry(rx),
             St::LoopActive => self.loop_active(rx),
             St::LoopExit => self.loop_exit(rx),
@@ -817,10 +956,14 @@ impl Ltssm {
 
     fn poll_tx(&mut self, ts2: bool) -> Vec<TxOs> {
         let k = if ts2 { TsKind::Ts2 } else { TsKind::Ts1 };
+        let cr = self.cfg.compl.send_compliance_receive && !ts2 && self.st == St::PollActive;
         self.ts_slot(&|s, l| {
             let mut t = s.base_ts(k, l);
             t.link = PAD;
             t.lane = PAD;
+            if cr {
+                t.ctl |= CTL_COMPLIANCE_RX;
+            }
             t
         })
     }
@@ -1140,6 +1283,148 @@ impl Ltssm {
         }
         self.goto(St::RcvrLock);
         self.eieos_first(false);
+    }
+}
+
+// ======================================================================================================================
+// Polling.Compliance (4.2.7.2.2)
+// ======================================================================================================================
+
+impl Ltssm {
+    /// Enter Polling.Compliance. The data rate and the preset come from the entry: Link Control 2 (Target Link Speed, Compliance Preset), the
+    /// highest common rate of the eight Compliance Receive TS1 (Modified Compliance Pattern), or the next setting of Table 4-49.
+    fn enter_compliance(&mut self, how: ComplEntry, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let _ = rx;
+        self.stats.comp_entered += 1;
+        self.comp_entry = how;
+        self.comp_exit_req = false;
+        self.comp_special = None;
+        let max = self.cfg.max_rate;
+        let (rate, preset, modified) = match how {
+            ComplEntry::LinkControl2 => (self.cfg.compl.target.min(max), self.cfg.compl.preset, self.cfg.compl.modified),
+            ComplEntry::Ts1Bits => (self.remote_adv.min(max), 4, true),
+            ComplEntry::Sequence => {
+                let seq: Vec<Setting> = compl::sequence(max);
+                let st = seq[self.comp_idx % seq.len()];
+                self.comp_idx += 1;
+                self.stats.comp_setting = st.number;
+                self.comp_special = st.special;
+                (st.rate, st.preset, false)
+            }
+        };
+        let (rate, rate0) = if max == 0 { (0, true) } else { (rate, rate == 0) };
+        let _ = rate0;
+        // a Port that supports only 2.5 GT/s uses 2.5 GT/s (4.2.7.2.2 p.458)
+        self.comp_target = rate;
+        self.comp_modified = modified;
+        self.comp_preset = preset;
+        self.comp_log.push(format!("{:?} Polling.Compliance via {:?}: rate {} preset {} modified {} special {:?}", self.cfg.role, how, rate, preset, modified, self.comp_special));
+        self.goto(St::PollCompliance);
+        self.comp_wait = 0;
+        self.comp_eios = 0;
+        // TS1 were transmitted in Polling.Active unless the Enter Compliance bit was set before entry (then no EIOS is needed)
+        self.comp_stage = if rate != self.rate { if how == ComplEntry::LinkControl2 && self.tx_ts == 0 { 2 } else { 1 } } else { 3 };
+        if self.comp_stage == 3 {
+            return self.comp_tx();
+        }
+        self.comp_stage_tx()
+    }
+
+    fn comp_tx(&mut self) -> Vec<TxOs> {
+        vec![TxOs::Comp { modified: self.comp_modified, special: self.comp_special, preset: self.comp_preset }; self.cfg.lanes]
+    }
+
+    fn comp_stage_tx(&mut self) -> Vec<TxOs> {
+        match self.comp_stage {
+            1 => vec![TxOs::Eios; self.cfg.lanes],
+            2 | 5 => self.quiet(),
+            4 => vec![TxOs::Eios; self.cfg.lanes],
+            _ => self.comp_tx(),
+        }
+    }
+
+    fn poll_compliance(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let usp = self.cfg.role == Role::Usp;
+        match self.comp_stage {
+            1 => {
+                // one EIOS (two at 5.0 GT/s) before the electrical idle in which the rate changes
+                self.comp_wait += 1;
+                if self.comp_wait >= if self.rate == 1 { 2 } else { 1 } {
+                    self.comp_stage = 2;
+                    self.comp_wait = 0;
+                    self.rx_rate = self.comp_target;
+                }
+                self.comp_stage_tx()
+            }
+            2 => {
+                self.comp_wait += 1;
+                if self.comp_wait >= COMPL_EI_PS.div_ceil(slot_ps(self.rate)) {
+                    self.rate = self.comp_target;
+                    self.rx_rate = self.comp_target;
+                    self.comp_stage = 3;
+                    self.ei_exit_seen = false;
+                    self.eieos_first(true);
+                    return self.comp_tx();
+                }
+                self.quiet()
+            }
+            3 => {
+                // exits (4.2.7.2.2 pp.461-462)
+                let eios = rx.iter().any(|r| matches!(r, Some(RxOs::Eios)));
+                let exit = match self.comp_entry {
+                    ComplEntry::LinkControl2 => !self.cfg.compl.enter || (usp && eios),
+                    ComplEntry::Ts1Bits => self.comp_exit_req,
+                    // an exit of electrical idle at the Receiver of any Lane (a compliance load board's 100 MHz signal)
+                    ComplEntry::Sequence => self.ei_exit,
+                };
+                self.ei_exit = false;
+                if exit {
+                    if usp && eios {
+                        self.cfg.compl.enter = false;
+                    }
+                    if self.comp_entry == ComplEntry::Ts1Bits {
+                        // "Next state is Detect if directed"
+                        self.stats.comp_exits += 1;
+                        self.goto(St::DetectQuiet);
+                        return self.quiet();
+                    }
+                    // eight EIOS and the electrical idle in which the rate returns to 2.5 GT/s, when leaving at another rate or by Link Control 2
+                    if self.rate != 0 || self.comp_entry == ComplEntry::LinkControl2 {
+                        self.comp_stage = 4;
+                        self.comp_wait = 0;
+                        self.comp_eios = 1;
+                        return vec![TxOs::Eios; self.cfg.lanes];
+                    }
+                    return self.comp_leave();
+                }
+                self.comp_tx()
+            }
+            4 => {
+                if self.comp_eios >= COMPL_EXIT_EIOS {
+                    self.comp_stage = 5;
+                    self.comp_wait = 0;
+                    return self.quiet();
+                }
+                self.comp_eios += 1;
+                vec![TxOs::Eios; self.cfg.lanes]
+            }
+            _ => {
+                self.comp_wait += 1;
+                if self.comp_wait >= COMPL_EI_PS.div_ceil(slot_ps(self.rate)) {
+                    self.rate = 0;
+                    self.rx_rate = 0;
+                    return self.comp_leave();
+                }
+                self.quiet()
+            }
+        }
+    }
+
+    fn comp_leave(&mut self) -> Vec<TxOs> {
+        self.stats.comp_exits += 1;
+        self.goto(St::PollActive);
+        self.ei_exit_seen = false;
+        self.poll_tx(false)
     }
 }
 
@@ -2247,7 +2532,7 @@ pub(crate) mod tests {
             TxOs::Sds => RxOs::Sds,
             TxOs::CtlSkp => RxOs::Skp,
             TxOs::Idle => RxOs::Idle,
-            TxOs::Loop => RxOs::Data,
+            TxOs::Loop | TxOs::Comp { .. } => RxOs::Data,
         }
     }
 

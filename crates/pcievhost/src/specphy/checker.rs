@@ -85,6 +85,16 @@ rules![
     ("PHY-LBK-02", "4.2.7.10.1 pp.522-523", "A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle"),
     ("PHY-LBK-03", "4.2.7.10.2 p.527, 4.2.7.10.3 p.528", "A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s)"),
     ("PHY-LBK-04", "4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528", "After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms"),
+    ("PHY-CMP-01", "4.2.11 pp.545-546", "Blocks 1..3 of the 128b/130b Compliance Pattern (64 ones and 64 zeros; the two lane / preset tables by Lane number modulo 8) and their sync header 01b"),
+    ("PHY-CMP-02", "4.2.11 p.545", "Symbol 7 of blocks 2 and 3 of the Compliance Pattern is {P, ~P} with the same preset 0..10 in both blocks"),
+    ("PHY-CMP-03", "4.2.11 p.546, 4.2.12 p.547", "The block sequence of the 128b/130b Compliance Pattern (36 blocks, 37 at 32.0 GT/s: three blocks, an EIEOSQ, 32 Data Blocks) and Modified Compliance Pattern (EIEOSQ, 256 Data Blocks, 255 x SKP OS + 256 Data Blocks)"),
+    ("PHY-CMP-04", "4.2.11 p.546", "The Data Blocks of a compliance pattern carry the scrambler output of idle (00h) Symbols, the LFSR initialised by the EIEOS"),
+    ("PHY-CMP-05", "4.2.12 p.547, Table 4-52 p.533", "A SKP OS of the Modified Compliance Pattern is SKP symbols, SKP_END, then AAh, Error_Status, ~Error_Status"),
+    ("PHY-CMP-06", "4.2.13 p.548", "The Jitter Measurement Pattern on a Lane is Ordered Set blocks of 16 Symbols 55h"),
+    ("PHY-CMP-07", "4.2.9 pp.542-543, 4.2.10 pp.543-544", "The 8b/10b Compliance and Modified Compliance Pattern: K28.5 D21.5 K28.5 D10.2 (ERR ERR K28.5 K28.5), every eighth Lane delayed in its slot"),
+    ("PHY-CMP-08", "4.2.10 p.543", "The two error status Symbols of a Modified Compliance Sequence are identical"),
+    ("PHY6-CMP-01", "4.2.14 pp.548-549, 4.2.15 p.549", "The 1b/1b Compliance Pattern (137 blocks: level 3, level 0, two toggle blocks, the two per-lane blocks, EIEOS, 64 idle blocks, level 2, level 1, 64 idle blocks) and Modified Compliance Pattern (EIEOS, 256 idle blocks, 255 x SKP OS + 256 idle blocks)"),
+    ("PHY6-CMP-02", "4.2.16 p.549, 4.2.17 p.550", "The Jitter Measurement Pattern (52 UI) and the High / Low Swing Toggle Pattern on the Lanes they are on"),
     ("PHY6-TS-04", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding"),
     ("PHY6-TS-05", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear"),
     ("PHY6-TS-06", "Table 4-28 pp.423-424, 4.2.7.4.4 p.503", "Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear"),
@@ -296,6 +306,10 @@ impl LbState {
     }
 }
 
+fn comp128_per(rate_ix: u8) -> u32 {
+    super::compl::comp128_period(rate_ix)
+}
+
 /// The 128b/130b checker.
 pub struct Checker128 {
     w: usize,
@@ -318,10 +332,21 @@ pub struct Checker128 {
     x12_ok: bool,
     width_checked: bool,
     lb: Option<LbState>,
+    cmp: Option<CmpState>,
+    last_eios: bool,
     pub flits: u64,
     pub violations: Vec<Violation>,
     pub blocks: u64,
     pub stats: OsStats,
+}
+
+/// Polling.Compliance state of a checker: the pattern, which lanes send a special pattern, the block index and the preset each lane announced.
+#[derive(Clone, Debug)]
+struct CmpState {
+    modified: bool,
+    special: Option<(super::compl::Pat, Option<u8>)>,
+    i: u32,
+    preset: Vec<Option<u8>>,
 }
 
 impl Checker128 {
@@ -348,11 +373,21 @@ impl Checker128 {
             x12_ok: false,
             width_checked: false,
             lb: None,
+            cmp: None,
+            last_eios: false,
             flits: 0,
             violations: vec![],
             blocks: 0,
             stats: OsStats::default(),
         }
+    }
+
+    /// Check a Polling.Compliance pattern from the first block on (4.2.11 .. 4.2.13): `modified` the Modified Compliance Pattern, `special` the
+    /// Jitter Measurement Pattern lanes (Jitter on lane `n` and `n + 8`, `None`: all lanes).
+    pub fn with_compliance(mut self, modified: bool, special: Option<(super::compl::Pat, Option<u8>)>) -> Self {
+        let w = self.w;
+        self.cmp = Some(CmpState { modified, special, i: 0, preset: vec![None; w] });
+        self
     }
 
     /// Check the transmit pins of a Loopback Lead (`lead`) or the Entry of a Follower: the SDS / EDS / token rules are dropped (4.2.2.6 p.340) and the
@@ -401,6 +436,12 @@ impl Checker128 {
     /// The lane went to electrical idle: a stream that is still open did not end with an EIOS (PHY-EI-01); the next block must start a
     /// new stream.
     pub fn idle(&mut self) {
+        if let Some(c) = self.cmp.as_mut() {
+            c.i = 0;
+            c.preset = vec![None; self.w];
+            self.reset_stream();
+            return;
+        }
         if self.lb.is_some() {
             // symbol time at the rate (UI of 125 / 62.5 / 31.25 ps)
             let sym_ps = match self.rate {
@@ -478,8 +519,117 @@ impl Checker128 {
         }
     }
 
+    /// One block of a compliance-type pattern, lane by lane (the lanes may differ: Jitter Measurement Pattern lanes send Ordered Set blocks while the
+    /// others send Data Blocks), against [`super::compl`] (4.2.11 .. 4.2.13).
+    fn cmp_block(&mut self, b: Vec<(u8, Vec<u8>)>) {
+        use super::compl::{self, Blk128, Pat};
+        let c = self.cmp.clone().unwrap();
+        let rate_ix: u8 = match self.rate {
+            Rate::G3 => 2,
+            Rate::G4 => 3,
+            _ => 4,
+        };
+        let skp = self.rate.skp_symbol();
+        let i = c.i;
+        self.active = true;
+        // the eight EIOS that end Polling.Compliance (4.2.7.2.2 p.462) are not part of the pattern
+        if b.iter().all(|(sy, r)| *sy == 1 && r.len() == 16 && r.iter().all(|&x| x == 0x66)) {
+            self.stats.eios += 1;
+            return;
+        }
+        for l in 0..self.w {
+            let (sync, raw) = (b[l].0, b[l].1.clone());
+            let jit = c.special.is_some_and(|(p, ln)| p == Pat::Jitter && ln.is_none_or(|x| usize::from(x) == l % 8));
+            let p = c.preset[l].unwrap_or(0);
+            let exp = if jit {
+                Blk128::Os(compl::JITTER128)
+            } else if c.modified {
+                compl::mod128_block(i, rate_ix)
+            } else {
+                compl::comp128_block(l, i, rate_ix, p)
+            };
+            match exp {
+                Blk128::Os(e) => {
+                    if sync != 1 {
+                        self.v("PHY-CMP-03", format!("lane {l} block {i}: sync header {sync:02b}, an Ordered Set block is due"));
+                    } else if raw.len() != 16 {
+                        self.v("PHY-CMP-01", format!("lane {l} block {i}: {} symbols", raw.len()));
+                    } else if jit {
+                        if raw[..] != e[..] {
+                            self.v("PHY-CMP-06", format!("lane {l} block {i}: {raw:02x?}"));
+                        }
+                    } else {
+                        // symbol 7 of blocks 2 and 3 is {P, ~P}
+                        if i % comp128_per(rate_ix) == 1 || i % comp128_per(rate_ix) == 2 {
+                            let (hi, lo) = (raw[7] >> 4, raw[7] & 0xF);
+                            let prev = self.cmp.as_ref().and_then(|c| c.preset[l]);
+                            if lo != !hi & 0xF || hi > 10 || (i % comp128_per(rate_ix) == 2 && prev != Some(hi)) {
+                                self.v("PHY-CMP-02", format!("lane {l} block {i}: symbol 7 = {:#04x}", raw[7]));
+                            }
+                            if i % comp128_per(rate_ix) == 1 {
+                                if let Some(cc) = self.cmp.as_mut() {
+                                    cc.preset[l] = Some(hi);
+                                }
+                            }
+                        }
+                        let want = match compl::comp128_block(l, i, rate_ix, self.cmp.as_ref().and_then(|c| c.preset[l]).unwrap_or(p)) {
+                            Blk128::Os(w) => w,
+                            _ => e,
+                        };
+                        let mut diff = false;
+                        for t in 0..16 {
+                            if t != 7 && raw[t] != want[t] {
+                                diff = true;
+                            }
+                        }
+                        if diff {
+                            self.v("PHY-CMP-01", format!("lane {l} block {i}: {raw:02x?}"));
+                        }
+                    }
+                    for _ in 0..16 {
+                        self.lfsr[l].step();
+                    }
+                }
+                Blk128::Eieos => {
+                    if sync != 1 || raw[..] != os::eieos(self.rate)[..] {
+                        self.v("PHY-CMP-03", format!("lane {l} block {i}: an EIEOS is due, got sync {sync:02b} {raw:02x?}"));
+                    }
+                    self.lfsr[l].reset();
+                }
+                Blk128::Idle => {
+                    if sync != 2 {
+                        self.v("PHY-CMP-03", format!("lane {l} block {i}: a Data Block is due, got sync {sync:02b}"));
+                    } else {
+                        let x = self.deprecode(&raw);
+                        let mut bad = false;
+                        for t in 0..x.len().min(16) {
+                            bad |= self.lfsr[l].scramble(x[t]) != 0;
+                        }
+                        if bad {
+                            self.v("PHY-CMP-04", format!("lane {l} block {i}"));
+                        }
+                    }
+                }
+                Blk128::Skp => {
+                    if sync != 1 {
+                        self.v("PHY-CMP-03", format!("lane {l} block {i}: a SKP OS is due, got sync {sync:02b}"));
+                    } else if raw.len() != 16 || raw[..12].iter().any(|&x| x != skp) || raw[12] != os::SKP_END || raw[13] != 0xAA || raw[15] != !raw[14] {
+                        self.v("PHY-CMP-05", format!("lane {l} block {i}: {raw:02x?}"));
+                    }
+                }
+            }
+        }
+        if let Some(cc) = self.cmp.as_mut() {
+            cc.i += 1;
+        }
+    }
+
     fn block(&mut self, b: Vec<(u8, Vec<u8>)>) {
         self.blocks += 1;
+        if self.cmp.is_some() {
+            self.cmp_block(b);
+            return;
+        }
         let sync = b[0].0;
         if b.iter().any(|x| x.0 != sync) {
             self.v("PHY-SYNC-02", "lanes disagree on the sync header".into());
@@ -510,6 +660,7 @@ impl Checker128 {
     }
 
     fn data_block(&mut self, b: &[(u8, Vec<u8>)]) {
+        self.last_eios = false;
         if self.lb.is_some() {
             // Loopback: Data Blocks carry whatever the Lead wants looped back (no SDS, no EDS, no tokens: 4.2.2.6)
             let ids = self.lb.as_mut().map(|l| l.data()).unwrap_or_default();
@@ -624,7 +775,9 @@ impl Checker128 {
         let rate = self.rate;
         let first = b[0].1[0];
         let prev = self.prev;
-        let eios_chain = self.lb.as_ref().is_some_and(|l| l.chain);
+        // consecutive EIOS (Loopback.Exit, Polling.Compliance send eight) are one stream end, not new streams
+        let eios_chain = self.last_eios;
+        self.last_eios = first == 0x66;
         if !self.active && first != 0x00 && !(eios_chain && first == 0x66) {
             self.v("PHY-BLK-01", format!("a stream starts with symbol {first:#04x}, not EIEOS"));
         }
@@ -906,6 +1059,9 @@ pub struct Checker64 {
     last_ec: Option<u8>,
     active: bool,
     lb: Option<LbState>,
+    last_eios: bool,
+    /// Polling.Compliance: (modified, special lanes, block index, UI index of the jitter pattern).
+    cmp: Option<(bool, Option<(super::compl::Pat, Option<u8>)>, u32, u64)>,
     pub violations: Vec<Violation>,
     pub flits: u64,
     pub stats: OsStats,
@@ -936,10 +1092,88 @@ impl Checker64 {
             last_ec: None,
             active: false,
             lb: None,
+            last_eios: false,
+            cmp: None,
             violations: vec![],
             flits: 0,
             stats: OsStats::default(),
         }
+    }
+
+    /// Check a Polling.Compliance pattern from the first block on (4.2.14 .. 4.2.17), see [`Checker128::with_compliance`].
+    pub fn with_compliance(mut self, modified: bool, special: Option<(super::compl::Pat, Option<u8>)>) -> Self {
+        self.cmp = Some((modified, special, 0, 0));
+        self
+    }
+
+    /// One 16-symbol block (a SKP OS is 40) of a compliance-type pattern on every lane, against [`super::compl`].
+    fn cmp_step(&mut self) -> bool {
+        use super::compl::{self, Blk1b, Pat};
+        let Some((modified, special, i, ui)) = self.cmp else { return false };
+        let skp_due = modified && matches!(compl::mod1b_block(i), Blk1b::Skp);
+        let need = if skp_due { 40 } else { 16 };
+        if (0..self.w).any(|l| self.q[l].len() < need) {
+            return false;
+        }
+        // the eight EIOS that end Polling.Compliance (4.2.7.2.2 p.462) are not part of the pattern
+        if (0..self.w).all(|l| self.q[l].iter().take(16).copied().eq(super::flit::eios_1b())) {
+            for l in 0..self.w {
+                self.q[l].drain(..16);
+            }
+            self.stats.eios += 1;
+            return true;
+        }
+        for l in 0..self.w {
+            let raw: Vec<u8> = self.q[l].drain(..need).collect();
+            let sp = special.and_then(|(p, ln)| ln.is_none_or(|x| usize::from(x) == l % 8).then_some(p));
+            let exp = if modified { compl::mod1b_block(i) } else { compl::comp1b_block(l, i) };
+            match (sp, exp) {
+                (Some(Pat::Jitter), _) => {
+                    let want: Vec<u8> = (0..16u64).map(|s| (0..4u64).fold(0u8, |a, k| a | compl::jitter1b_level((ui + s * 4 + k) % 52) << (2 * k))).collect();
+                    if raw != want {
+                        self.v("PHY6-CMP-02", format!("lane {l} block {i}: Jitter Measurement Pattern {raw:02x?}"));
+                    }
+                }
+                (Some(Pat::ToggleHigh), _) | (Some(Pat::ToggleLow), _) => {
+                    let b = compl::toggle1b_byte(sp == Some(Pat::ToggleHigh));
+                    if raw.iter().any(|&x| x != b) {
+                        self.v("PHY6-CMP-02", format!("lane {l} block {i}: Toggle Pattern {raw:02x?}"));
+                    }
+                }
+                (_, Blk1b::Raw(e)) => {
+                    if raw[..] != e[..] {
+                        self.v("PHY6-CMP-01", format!("lane {l} block {i}: {raw:02x?}"));
+                    }
+                }
+                (_, Blk1b::Eieos) => {
+                    if raw[..] != super::flit::eieos_1b()[..] {
+                        self.v("PHY6-CMP-01", format!("lane {l} block {i}: an EIEOS is due, got {raw:02x?}"));
+                    }
+                    if l == 0 {
+                        self.dec.reset_lfsr();
+                    }
+                }
+                (_, Blk1b::Idle) => {
+                    let mut bad = false;
+                    for &b in &raw {
+                        bad |= self.dec.scr_symbol(l, b, false) != 0;
+                    }
+                    if bad {
+                        self.v("PHY6-CMP-01", format!("lane {l} block {i}: not a scrambled idle block"));
+                    }
+                }
+                (_, Blk1b::Skp) => {
+                    if raw[..32] != super::flit::skp_1b([0; 8])[..32] {
+                        self.v("PHY6-CMP-01", format!("lane {l} block {i}: SKP OS {:02x?}", &raw[..8]));
+                    }
+                }
+            }
+        }
+        if let Some(c) = self.cmp.as_mut() {
+            c.2 += 1;
+            c.3 += 64;
+        }
+        true
     }
 
     /// Check the transmit pins of a Loopback Lead / the Entry of a Follower (the PHY-LBK rules; see [`Checker128::with_loopback`]).
@@ -973,6 +1207,15 @@ impl Checker64 {
 
     /// The lane went to electrical idle: an open stream did not end with an EIOS (PHY6-EI-01).
     pub fn idle(&mut self) {
+        if let Some(c) = self.cmp.as_mut() {
+            c.2 = 0;
+            c.3 = 0;
+            for q in &mut self.q {
+                q.clear();
+            }
+            self.dec = LaneDecoder::new(self.w, self.precode);
+            return;
+        }
         if let Some(lb) = self.lb.as_mut() {
             let ids = lb.idle(125);
             self.lbv(ids);
@@ -1002,6 +1245,10 @@ impl Checker64 {
         for l in 0..self.w {
             self.q[l].push_back(row[l] as u8);
         }
+        if self.cmp.is_some() {
+            while self.cmp_step() {}
+            return;
+        }
         loop {
             if !self.step() {
                 break;
@@ -1026,14 +1273,15 @@ impl Checker64 {
         match self.state {
             S6::Hunt => {
                 let Some(h) = self.head(16) else { return false };
-                if self.lb.as_ref().is_some_and(|l| l.chain) && h == super::flit::eios_1b() {
-                    // the next of the consecutive EIOS of Loopback.Exit
+                if self.last_eios && h == super::flit::eios_1b() {
+                    // the next of the consecutive EIOS (Loopback.Exit, Polling.Compliance send eight)
                     self.eat(16, true);
                     self.stats.eios += 1;
                     let ids = self.lb.as_mut().map(|l| l.eios()).unwrap_or_default();
                     self.lbv(ids);
                     return true;
                 }
+                self.last_eios = false;
                 if h == super::flit::eieos_1b() {
                     if let Some(lb) = self.lb.as_mut() {
                         let ids = lb.other_os(false);
@@ -1087,6 +1335,7 @@ impl Checker64 {
                                 self.lbv(ids);
                             }
                             self.reset();
+                            self.last_eios = true;
                             return true;
                         }
                         _ => {}
@@ -1141,6 +1390,7 @@ impl Checker64 {
                             self.lbv(ids);
                         }
                         self.reset();
+                        self.last_eios = true;
                         true
                     }
                     Os1b::Eieos => {
@@ -1467,6 +1717,209 @@ mod tests {
                 assert!(c.blocks > 50 && a.stats.tx_skp > 3);
             }
         }
+    }
+
+    // ---- Polling.Compliance patterns (4.2.9 .. 4.2.17)
+
+    /// A 128b/130b compliance wire of `n` blocks from [`compl`], with the block `at` of lane `lane` replaced by `f(block bytes)` (and its sync header).
+    fn cmp128_wire(rate: Rate, ix: u8, modified: bool, n: u32, defect: &dyn Fn(usize, u32, &mut u8, &mut Vec<u8>)) -> Checker128 {
+        use super::super::compl::{self, Blk128};
+        let w = 2;
+        let mut b = B::new(w, rate);
+        let preset = 4u8;
+        for i in 0..n {
+            let mut blocks: Vec<(u8, Vec<u8>)> = vec![];
+            for l in 0..w {
+                let (mut sync, mut bytes) = match if modified { compl::mod128_block(i, ix) } else { compl::comp128_block(l, i, ix, preset) } {
+                    Blk128::Os(p) => (SYNC_OS, b.lanes[l].os_block(&p)),
+                    Blk128::Eieos => (SYNC_OS, b.lanes[l].os_block(&os::eieos(rate))),
+                    Blk128::Idle => (SYNC_DATA, b.lanes[l].data_block(&[0; 16]).to_vec()),
+                    Blk128::Skp => {
+                        let mut v = os::skp_std(rate, 3, b.lanes[l].lfsr.state, 0, false);
+                        let m = v.len();
+                        v[m - 3..].copy_from_slice(&[0xAA, 0x80, !0x80]);
+                        (SYNC_OS, b.lanes[l].os_block(&v))
+                    }
+                };
+                defect(l, i, &mut sync, &mut bytes);
+                blocks.push((sync, bytes));
+            }
+            // blocks are put lane by lane with their own sync headers
+            let len = blocks.iter().map(|x| x.1.len()).max().unwrap();
+            for t in 0..len {
+                let mut r = [0u16; 16];
+                for l in 0..w {
+                    r[l] = pins::pack(if t == 0 { blocks[l].0 } else { 0 }, blocks[l].1.get(t).copied().unwrap_or(0));
+                }
+                b.rows.push(r);
+            }
+        }
+        let mut c = Checker128::new(w, rate, false).with_compliance(modified, None);
+        for r in &b.rows {
+            c.clock(r);
+        }
+        c
+    }
+
+    #[test]
+    fn neg_phy_cmp_01_to_05_at_128b() {
+        let none = |_: usize, _: u32, _: &mut u8, _: &mut Vec<u8>| {};
+        for (rate, ix) in [(Rate::G3, 2u8), (Rate::G5, 4)] {
+            let per = super::super::compl::comp128_period(ix);
+            let c = cmp128_wire(rate, ix, false, per * 2 + 3, &none);
+            assert!(c.violations.is_empty(), "{rate:?}: {:?}", c.violations);
+            // CMP-01: one byte of block 2 on lane 1
+            let c = cmp128_wire(rate, ix, false, per + 3, &|l, i, _, b| {
+                if l == 1 && i == per + 1 {
+                    b[3] ^= 0x10;
+                }
+            });
+            only(&c, "PHY-CMP-01");
+            // CMP-02: symbol 7 is not {P, ~P}
+            let c = cmp128_wire(rate, ix, false, 4, &|l, i, _, b| {
+                if l == 0 && i == 1 {
+                    b[7] ^= 0x01;
+                }
+            });
+            only(&c, "PHY-CMP-02");
+            // CMP-03: a Data Block (sync 10b) where block 1 is due
+            let c = cmp128_wire(rate, ix, false, per + 1, &|l, i, sync, _| {
+                if l == 0 && i == per {
+                    *sync = SYNC_DATA;
+                }
+            });
+            assert!(c.ids().contains(&"PHY-CMP-03"), "{:?}", c.violations);
+            // CMP-04: a Data Block that does not descramble to idle symbols
+            let c = cmp128_wire(rate, ix, false, 8, &|l, i, _, b| {
+                if l == 1 && i == 6 {
+                    b[5] ^= 0x01;
+                }
+            });
+            only(&c, "PHY-CMP-04");
+        }
+        // Modified Compliance Pattern: the SKP OS carries AAh, Error_Status, ~Error_Status
+        let c = cmp128_wire(Rate::G3, 2, true, 260, &none);
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        let c = cmp128_wire(Rate::G3, 2, true, 260, &|l, i, _, b| {
+            if l == 0 && i == 257 {
+                b[15] ^= 0x01;
+            }
+        });
+        only(&c, "PHY-CMP-05");
+    }
+
+    #[test]
+    fn neg_phy_cmp_06_jitter_pattern_lane() {
+        use super::super::compl::Pat;
+        let w = 2;
+        let mut b = B::new(w, Rate::G4);
+        for i in 0..4u32 {
+            let bytes: Vec<Vec<u8>> = (0..w).map(|l| b.lanes[l].os_block(&if i == 2 && l == 0 { [0x55, 0x55, 0x55, 0x54, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55] } else { [0x55; 16] })).collect();
+            b.put(SYNC_OS, bytes);
+        }
+        let mut c = Checker128::new(w, Rate::G4, false).with_compliance(false, Some((Pat::Jitter, None)));
+        for r in &b.rows {
+            c.clock(r);
+        }
+        only(&c, "PHY-CMP-06");
+    }
+
+    /// 8b/10b: the symbols of lane `l` from [`compl::sym8`] through the encoder, with `f` free to change one symbol.
+    fn cmp8_run(modified: bool, n: u64, f: &dyn Fn(usize, u64, &mut (u8, bool))) -> super::super::checker8::Checker8 {
+        use super::super::compl;
+        use super::super::enc8::Encoder;
+        let w = 3;
+        let mut enc: Vec<Encoder> = (0..w).map(Encoder::new).collect();
+        let mut c = super::super::checker8::Checker8::new(w, 0).with_compliance(modified);
+        for i in 0..n {
+            let mut r = [0u16; 16];
+            for l in 0..w {
+                let mut sy = compl::sym8(l, i, modified, 0x90);
+                f(l, i, &mut sy);
+                r[l] = enc[l].encode(sy.0, sy.1);
+            }
+            c.clock(&r);
+        }
+        c
+    }
+
+    #[test]
+    fn neg_phy_cmp_07_and_08_at_8b10b() {
+        for modified in [false, true] {
+            let c = cmp8_run(modified, 400, &|_, _, _| {});
+            assert!(c.violations.is_empty(), "{modified}: {:?}", c.violations);
+            // CMP-07: a symbol of the sequence is wrong (the D10.2 of lane 1)
+            let c = cmp8_run(modified, 100, &|l, i, s| {
+                if l == 1 && i == 3 {
+                    *s = (0x4B, false);
+                }
+            });
+            assert_eq!(c.ids(), vec!["PHY-CMP-07"], "{modified}: {:?}", c.violations);
+        }
+        // CMP-08: the two error status symbols differ
+        let c = cmp8_run(true, 100, &|l, i, s| {
+            if l == 1 && i == 5 {
+                *s = (0x91, false);
+            }
+        });
+        assert_eq!(c.ids(), vec!["PHY-CMP-08"], "{:?}", c.violations);
+    }
+
+    #[test]
+    fn neg_phy6_cmp_01_and_02_at_64_gts() {
+        use super::super::compl::{self, Blk1b, Pat};
+        let w = 2;
+        let run = |special: Option<(Pat, Option<u8>)>, n: u32, f: &dyn Fn(usize, u32, &mut Vec<u8>)| {
+            let mut enc = LaneEncoder::new(w, false);
+            let mut rows: Vec<Row> = vec![];
+            for i in 0..n {
+                let mut per: Vec<Vec<u8>> = vec![];
+                for l in 0..w {
+                    let sp = special.and_then(|(p, ln)| ln.is_none_or(|x| usize::from(x) == l % 8).then_some(p));
+                    let mut v: Vec<u8> = match (sp, compl::comp1b_block(l, i)) {
+                        (Some(Pat::ToggleHigh), _) => vec![compl::toggle1b_byte(true); 16],
+                        (_, Blk1b::Raw(b)) => b.to_vec(),
+                        (_, Blk1b::Eieos) => {
+                            let v = eieos_1b().to_vec();
+                            let o: Vec<u8> = v.iter().map(|&x| enc.os_symbol(l, x, true)).collect();
+                            enc.reset_lfsr();
+                            o
+                        }
+                        (_, _) => (0..16).map(|_| enc.scr_symbol(l, 0, false)).collect(),
+                    };
+                    f(l, i, &mut v);
+                    per.push(v);
+                }
+                for t in 0..16 {
+                    let mut r = [0u16; 16];
+                    for l in 0..w {
+                        r[l] = per[l][t] as u16;
+                    }
+                    rows.push(r);
+                }
+            }
+            let mut c = Checker64::new(w, false, false).with_compliance(false, special);
+            for r in &rows {
+                c.clock(r);
+            }
+            c
+        };
+        let c = run(None, compl::COMP1B_PERIOD + 4, &|_, _, _| {});
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        // a flipped byte in the per-lane block 5 of lane 1
+        let c = run(None, 10, &|l, i, v| {
+            if l == 1 && i == 4 {
+                v[4] ^= 0x04;
+            }
+        });
+        only64(&c, "PHY6-CMP-01");
+        // a Toggle Pattern block with a wrong symbol
+        let c = run(Some((Pat::ToggleHigh, Some(0))), 3, &|l, i, v| {
+            if l == 0 && i == 1 {
+                v[9] = 0xCD;
+            }
+        });
+        assert!(c.ids().contains(&"PHY6-CMP-02"), "{:?}", c.violations);
     }
 
     fn lb128_run(b: &B, lead: bool, ei_rows: u32, then: Option<&B>) -> Checker128 {

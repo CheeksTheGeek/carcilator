@@ -8,6 +8,8 @@
 
 pub mod block;
 pub mod checker;
+pub mod checker8;
+pub mod compl;
 pub mod enc8;
 pub mod flit;
 pub mod flitio;

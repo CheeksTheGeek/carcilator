@@ -202,7 +202,7 @@ DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of 
 
 ### Lane checker and PIPE
 
-`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 42 rules in [`rules.md`](rules.md), each with a citation and
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 52 rules in [`rules.md`](rules.md), each with a citation and
 a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
 `pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
 `ElecIdle`), `WordChecker` with `PIPE-BLK-02a..d`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
@@ -236,8 +236,24 @@ IDLE flits; a `FlitPort` supplies payload flits), the Follower retransmits the r
 modelled, SKP add / delete not needed since both clocks are the model's); four consecutive EIOS on any Follower lane or "directed" ends it; Exit:
 eight EIOS (one for a 2.5 GT/s-only Port) from the Lead, 2 ms of idle on both, then Detect. Entry from Recovery (LinkUp = 1) and from
 Recovery.Equalization (the 32.0 / 64.0 GT/s "Lane under test" procedures) are not modelled. Lane checker: `Checker128::with_loopback` /
-`Checker64::with_loopback` (SDS / EDS / token rules dropped for the Lead, 4.2.2.6 p.340; PHY-LBK-01..04); 8b/10b Loopback (2.5 / 5.0 GT/s) is
-covered by the follower / lead tests but not lane-checked (no 8b/10b checker, see section 7).
+`Checker64::with_loopback` (SDS / EDS / token rules dropped for the Lead, 4.2.2.6 p.340; PHY-LBK-01..04); 8b/10b Loopback at 2.5 / 5.0 GT/s is lane-checked by `Checker8`
+(its Entry TS1 / EIOS rules only: no 8b/10b framing rules).
+
+Compliance (4.2.7.2.1 / 4.2.7.2.2, `compl.rs`, `ComplCfg`): `Polling.Compliance` is entered (a) by the Enter Compliance bit of Link Control 2 at once
+and without a TS1 (`ComplCfg::enter`, Target Link Speed, Compliance Preset, Enter Modified Compliance), (b) after the 24 ms timeout of Polling.Active when
+a Lane saw eight consecutive TS1 with the Compliance Receive bit set and the Loopback bit clear (a test apparatus: `send_compliance_receive`), the pattern
+being the Modified Compliance Pattern at the highest common rate, (c) by the compliance setting sequence of Table 4-49 (`compl::sequence`, #1 2.5 GT/s,
+#2 / #3 5.0 GT/s, presets 0..10 at each higher rate, Jitter Measurement settings, 64.0 GT/s toggle settings) when no Receiver activity is seen. The rate changes
+inside 1.5 ms of electrical idle after one EIOS (two at 5.0 GT/s); exits: Enter Compliance cleared, an EIOS at an Upstream Port, the electrical idle exit of
+a load board (sequence entry), "if directed" (Ts1Bits entry), through eight EIOS and idle back to Polling.Active at 2.5 GT/s. Patterns, all pure functions of
+(lane, position): 8b/10b Compliance (K28.5 D21.5 K28.5 D10.2, every eighth Lane delayed four symbols in 8-symbol slots) and Modified (error status pair, delay
+of eight K28.5 / K28.7 symbols in 16-symbol slots, Table 4-59), 128b/130b Compliance (36 blocks, 37 at 32.0 GT/s, the two lane / preset tables with {P, ~P}),
+Modified (65792 blocks: EIEOSQ, 256 Data Blocks, 255 x SKP OS carrying AAh, Error_Status, ~Error_Status) and Jitter Measurement, 1b/1b Compliance (137 blocks, the
+per-lane blocks 5 / 6 as raw PAM4 levels: defined here, the text gives them in hex with Symbol 15 first), Modified, Jitter (52 UI) and High / Low Swing Toggle
+Patterns. The Modified Compliance receiver locks (8b/10b: K28.5 D21.5 K28.5 D10.2; 128b/130b and 1b/1b: the EIEOS) and counts receiver errors (decode errors /
+non-idle Data Block symbols; 1b/1b counts no errors), and reports Pattern Lock and the count in the error status of its own transmitted pattern. SRIS Modified
+patterns, the Compliance TS1 (Setting Number in symbol 6) and the polarity-inverted lock are not modelled. Lane checkers: `Checker8` (new, `checker8.rs`: 8b/10b
+Compliance / Modified Compliance, Loopback Entry TS1 / EIOS), `Checker128::with_compliance`, `Checker64::with_compliance` (PHY-CMP-01..08, PHY6-CMP-01, 02).
 
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the

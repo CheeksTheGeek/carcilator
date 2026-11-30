@@ -66,6 +66,16 @@ and assert zero violations.
 | PHY-LBK-02 | 4.2.7.10.1 pp.522-523 | A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle |
 | PHY-LBK-03 | 4.2.7.10.2 p.527, 4.2.7.10.3 p.528 | A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s) |
 | PHY-LBK-04 | 4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528 | After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms |
+| PHY-CMP-01 | 4.2.11 pp.545-546 | Blocks 1..3 of the 128b/130b Compliance Pattern (64 ones and 64 zeros; the two lane / preset tables by Lane number modulo 8) and their sync header 01b |
+| PHY-CMP-02 | 4.2.11 p.545 | Symbol 7 of blocks 2 and 3 of the Compliance Pattern is {P, ~P} with the same preset 0..10 in both blocks |
+| PHY-CMP-03 | 4.2.11 p.546, 4.2.12 p.547 | The block sequence of the 128b/130b Compliance Pattern (36 blocks, 37 at 32.0 GT/s: three blocks, an EIEOSQ, 32 Data Blocks) and Modified Compliance Pattern (EIEOSQ, 256 Data Blocks, 255 x SKP OS + 256 Data Blocks) |
+| PHY-CMP-04 | 4.2.11 p.546 | The Data Blocks of a compliance pattern carry the scrambler output of idle (00h) Symbols, the LFSR initialised by the EIEOS |
+| PHY-CMP-05 | 4.2.12 p.547, Table 4-52 p.533 | A SKP OS of the Modified Compliance Pattern is SKP symbols, SKP_END, then AAh, Error_Status, ~Error_Status |
+| PHY-CMP-06 | 4.2.13 p.548 | The Jitter Measurement Pattern on a Lane is Ordered Set blocks of 16 Symbols 55h |
+| PHY-CMP-07 | 4.2.9 pp.542-543, 4.2.10 pp.543-544 | The 8b/10b Compliance and Modified Compliance Pattern: K28.5 D21.5 K28.5 D10.2 (ERR ERR K28.5 K28.5), every eighth Lane delayed in its slot |
+| PHY-CMP-08 | 4.2.10 p.543 | The two error status Symbols of a Modified Compliance Sequence are identical |
+| PHY6-CMP-01 | 4.2.14 pp.548-549, 4.2.15 p.549 | The 1b/1b Compliance Pattern (137 blocks: level 3, level 0, two toggle blocks, the two per-lane blocks, EIEOS, 64 idle blocks, level 2, level 1, 64 idle blocks) and Modified Compliance Pattern (EIEOS, 256 idle blocks, 255 x SKP OS + 256 idle blocks) |
+| PHY6-CMP-02 | 4.2.16 p.549, 4.2.17 p.550 | The Jitter Measurement Pattern (52 UI) and the High / Low Swing Toggle Pattern on the Lanes they are on |
 | PHY6-TS-04 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding |
 | PHY6-TS-05 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear |
 | PHY6-TS-06 | Table 4-28 pp.423-424, 4.2.7.4.4 p.503 | Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear |

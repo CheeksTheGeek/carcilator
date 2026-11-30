@@ -11,6 +11,8 @@
 #![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use super::checker::{Checker128, Checker64, OsStats, Violation};
+use super::checker8::Checker8;
+use super::compl::{self, Blk128, Blk1b, Pat};
 use super::block::{LaneCfg, LaneRx, LaneTx, SYNC_DATA, SYNC_OS};
 use super::enc8::{k, Decoder, Encoder, Rx as Dx};
 use super::flit::{eieos_1b, eios_1b, infer_os, sds_1b, skp_1b, stripe, unstripe, Os1b, SkpPayload};
@@ -250,6 +252,8 @@ pub struct NodeStats {
     pub rx_ts: u64,
     pub rx_bad: u64,
     pub rx_idle: u64,
+    /// Rows of Polling.Compliance patterns the lane checker examined.
+    pub cmp_rows: u64,
 }
 
 /// What the node's L0 carries when it runs Flit Mode: a Flit Mode Port above the node (the Data Link / Transaction Layer of `crates/pcie-flit`
@@ -306,6 +310,13 @@ pub struct TrainNode {
     /// Loopback Follower: the node retransmits the received pins ([`Ltssm::lb_echo`]); `echo_n` counts the clocks to the next core step.
     was_echo: bool,
     echo_n: u32,
+    /// Polling.Compliance: the pattern position (symbols per lane at 8b/10b, blocks at 128b/130b and 1b/1b, UIs of the jitter pattern) and the
+    /// receive side of the Modified Compliance Pattern (Pattern Lock and Receiver Error Count per lane, 4.2.10).
+    comp_on: bool,
+    comp_n: u64,
+    comp_lock: Vec<bool>,
+    comp_err: Vec<u32>,
+    comp_hist: Vec<[(u8, bool); 4]>,
 }
 
 /// The lane checkers on the node's transmit pins (rebuilt at every rate change, findings kept).
@@ -313,8 +324,10 @@ pub struct TrainNode {
 struct Chk {
     c128: Option<(Rate, bool, Checker128)>,
     c64: Option<(bool, Checker64)>,
-    /// The Loopback mode of the live checkers (`Some(lead)` inside Loopback).
+    /// The Loopback mode of the live checkers (`Some(lead)` inside Loopback) and the compliance pattern they check (modified, special lanes).
     lbm: Option<bool>,
+    cmpm: Option<(bool, Option<(Pat, Option<u8>)>)>,
+    c8: Option<(u8, Checker8)>,
     viol: Vec<Violation>,
     stats: OsStats,
     blocks: u64,
@@ -371,6 +384,11 @@ impl TrainNode {
             flbuf: vec![vec![]; w],
             was_echo: false,
             echo_n: 0,
+            comp_on: false,
+            comp_n: 0,
+            comp_lock: vec![false; w],
+            comp_err: vec![0; w],
+            comp_hist: vec![[(0, false); 4]; w],
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -603,7 +621,7 @@ impl TrainNode {
                 // a flit steps the LFSR per symbol exactly like a scrambled data symbol
                 self.push_1b(v);
             }
-            TxOs::Quiet | TxOs::Loop => {}
+            TxOs::Quiet | TxOs::Loop | TxOs::Comp { .. } => {}
         }
     }
 
@@ -746,6 +764,10 @@ impl TrainNode {
             self.last_quiet = false;
             self.since_skp = 0;
         }
+        if let TxOs::Comp { modified, special, preset } = o {
+            self.emit_comp(modified, special, preset);
+            return;
+        }
         // precoding follows the core's decision for the rate
         if self.rate >= 4 {
             let p = self.core.tx_precode;
@@ -778,6 +800,107 @@ impl TrainNode {
         }
     }
 
+    /// One slot (16 symbol times) of the compliance pattern of 4.2.9 .. 4.2.17 on every lane.
+    fn emit_comp(&mut self, modified: bool, special: Option<(Pat, Option<u8>)>, preset: u8) {
+        if !self.comp_on {
+            self.comp_on = true;
+            self.comp_n = 0;
+            self.comp_lock = vec![false; self.w];
+            self.comp_err = vec![0; self.w];
+            self.comp_hist = vec![[(0, false); 4]; self.w];
+            for l in &mut self.ltx {
+                l.lfsr.reset();
+            }
+            for l in &mut self.l1tx {
+                l.reset();
+            }
+        }
+        let w = self.w;
+        let on = |l: usize| special.is_some_and(|(_, ln)| ln.is_none_or(|x| usize::from(x) == l % 8));
+        let n = self.comp_n;
+        self.stats.tx_slots += 1;
+        match coding(self.rate) {
+            Coding::B8b10b => {
+                let cols: Vec<Vec<u16>> = (0..w)
+                    .map(|l| {
+                        let es = compl::error_status(self.comp_lock[l], self.comp_err[l]);
+                        (0..16u64).map(|i| {
+                            let (b, kk) = compl::sym8(l, n * 16 + i, modified, es);
+                            self.enc[l].encode(b, kk)
+                        }).collect()
+                    })
+                    .collect();
+                self.push_rows(cols, false);
+            }
+            Coding::B128 => {
+                let rate = self.rate;
+                let r = Rate::from_gen(u32::from(rate) + 1).unwrap_or(Rate::G3);
+                let i = n as u32;
+                let mut cols: Vec<Vec<u16>> = Vec::with_capacity(w);
+                for l in 0..w {
+                    let blk = if on(l) && matches!(special, Some((Pat::Jitter, _))) {
+                        Blk128::Os(compl::JITTER128)
+                    } else if modified {
+                        compl::mod128_block(i, rate)
+                    } else {
+                        compl::comp128_block(l, i, rate, preset)
+                    };
+                    let es = compl::error_status(self.comp_lock[l], self.comp_err[l]);
+                    let (sync, bytes) = match blk {
+                        Blk128::Os(b) => (SYNC_OS, self.ltx[l].os_block(&b)),
+                        Blk128::Eieos => (SYNC_OS, self.ltx[l].os_block(&os::eieos(r))),
+                        Blk128::Idle => (SYNC_DATA, self.ltx[l].data_block(&[0u8; 16]).to_vec()),
+                        Blk128::Skp => {
+                            let mut v = os::skp_std(r, 3, self.ltx[l].lfsr.state, 0, false);
+                            let nlen = v.len();
+                            v[nlen - 3..].copy_from_slice(&[0xAA, es, !es]);
+                            (SYNC_OS, self.ltx[l].os_block(&v))
+                        }
+                    };
+                    cols.push(bytes.iter().enumerate().map(|(t, &x)| pins::pack(if t == 0 { sync } else { 0 }, x)).collect());
+                }
+                // blocks of different length (a SKP OS is 16 symbols here): pad nothing, every lane sends 16 symbols
+                self.push_rows(cols, false);
+            }
+            Coding::B1b1b => {
+                let i = n as u32;
+                let blks: Vec<Blk1b> = (0..w)
+                    .map(|l| if modified { compl::mod1b_block(i) } else { compl::comp1b_block(l, i) })
+                    .collect();
+                let mut per: Vec<Vec<u8>> = vec![];
+                for l in 0..w {
+                    let sp = on(l).then(|| special.map(|x| x.0)).flatten();
+                    let v: Vec<u8> = match (sp, blks[l]) {
+                        (Some(Pat::Jitter), _) => (0..16u64).map(|s| (0..4u64).fold(0u8, |a, k| a | compl::jitter1b_level((n * 64 + s * 4 + k) % 52) << (2 * k))).collect(),
+                        (Some(Pat::ToggleHigh), _) => vec![compl::toggle1b_byte(true); 16],
+                        (Some(Pat::ToggleLow), _) => vec![compl::toggle1b_byte(false); 16],
+                        (_, Blk1b::Raw(b)) => b.to_vec(),
+                        (_, Blk1b::Eieos) => {
+                            let v: Vec<u8> = eieos_1b().iter().map(|&b| self.l1tx[l].tx_sym(b, Sym1::Plain)).collect();
+                            self.l1tx[l].reset();
+                            v
+                        }
+                        (_, Blk1b::Idle) => (0..16).map(|_| self.l1tx[l].tx_flit_sym(0)).collect(),
+                        (_, Blk1b::Skp) => {
+                            let p = SkpPayload::lfsr(self.l1tx[l].lfsr.state, self.l1tx[l].par);
+                            self.l1tx[l].par = 0;
+                            skp_1b(p.to_bytes()).iter().map(|&b| pack_levels(self.l1tx[l].tx.symbol(b, false))).collect()
+                        }
+                    };
+                    per.push(v);
+                }
+                // a SKP OS is 40 symbols: lanes that send idle blocks meanwhile are padded with level-0 symbols so that the rows stay square
+                let mx = per.iter().map(Vec::len).max().unwrap_or(16);
+                for v in &mut per {
+                    v.resize(mx, 0);
+                }
+                self.push_1b(per);
+            }
+        }
+        self.comp_n += 1;
+        self.last_data = false;
+    }
+
     // =============================================================================================================
     // receive
     // =============================================================================================================
@@ -787,6 +910,9 @@ impl TrainNode {
             Dx::Sym { byte, k } | Dx::DispErr { byte, k } => (byte, k),
             Dx::DecodeErr => {
                 self.stats.rx_bad += 1;
+                if self.comp_on && self.comp_lock[l] {
+                    self.comp_err[l] += 1;
+                }
                 return;
             }
         };
@@ -795,6 +921,15 @@ impl TrainNode {
             self.scr8rx[l].advance(true);
         } else if !(kk && b == k::SKP) {
             self.scr8rx[l].advance(false);
+        }
+        if self.comp_on {
+            // Modified Compliance Pattern receiver (4.2.7.2.2 p.460): lock on K28.5 D21.5 K28.5 D10.2
+            let h = &mut self.comp_hist[l];
+            h.rotate_left(1);
+            h[3] = (b, kk);
+            if *h == [(k::COM, true), (compl::D21_5, false), (k::COM, true), (compl::D10_2, false)] {
+                self.comp_lock[l] = true;
+            }
         }
         let s = if kk { 0x100 | b as u16 } else { b as u16 };
         let o = &mut self.o8[l];
@@ -849,7 +984,16 @@ impl TrainNode {
     fn rx128(&mut self, l: usize, pin: u16) {
         let skp = self.lrx[l].cfg.rate.skp_symbol();
         for (sync, raw) in self.brx[l].push(pin, skp) {
+            self.lrx[l].compliance = self.comp_on;
             let b = self.lrx[l].block(sync, &raw);
+            if self.comp_on {
+                // Pattern Lock on Block Alignment (EIEOS), then every non-idle Symbol of a Data Block is a receiver error (4.2.7.2.2 p.461)
+                if sync == SYNC_OS && matches!(b.kind, Some(OsKind::Eieos)) {
+                    self.comp_lock[l] = true;
+                } else if sync == SYNC_DATA && self.comp_lock[l] {
+                    self.comp_err[l] += b.symbols.iter().filter(|&&x| x != 0).count() as u32;
+                }
+            }
             if sync == SYNC_DATA {
                 if self.core.flit() {
                     self.flbuf[l].extend_from_slice(&b.symbols);
@@ -929,6 +1073,9 @@ impl TrainNode {
                         }
                         for l in 0..self.w {
                             self.pending[l].push_back(RxOs::Eieos);
+                            if self.comp_on {
+                                self.comp_lock[l] = true;
+                            }
                         }
                         self.r1 = R1::Os;
                     } else {
@@ -1063,6 +1210,7 @@ impl TrainNode {
             self.rx_init(r);
             self.ei_run = 0;
             self.rx_ei_prev = false;
+            self.core.rx_ei_exit();
         }
         if self.rrate >= 4 {
             let p = self.core.rx_precode;
@@ -1106,6 +1254,9 @@ impl TrainNode {
         if let Some((_, k)) = &c.c64 {
             v.extend(k.violations.iter().cloned());
         }
+        if let Some((_, k)) = &c.c8 {
+            v.extend(k.violations.iter().cloned());
+        }
         v
     }
 
@@ -1130,7 +1281,11 @@ impl TrainNode {
         let (rate, w, x12) = (self.rate, self.w, self.x12);
         let (pre, flit) = (self.core.tx_precode, self.core.flit());
         let lbm = self.core.in_loopback().then(|| self.core.lb_is_lead());
+        let cmpm = self.core.compliance_checking().map(|(m, sp, _)| (m, sp));
         let Some(c) = &mut self.chk else { return };
+        if cmpm.is_some() && !ei {
+            self.stats.cmp_rows += 1;
+        }
         if ei {
             if let Some((_, _, k)) = &mut c.c128 {
                 k.idle();
@@ -1138,14 +1293,30 @@ impl TrainNode {
             if let Some((_, k)) = &mut c.c64 {
                 k.idle();
             }
+            if let Some((_, k)) = &mut c.c8 {
+                k.idle();
+            }
             return;
         }
         match coding(rate) {
-            Coding::B8b10b => {}
+            Coding::B8b10b => {
+                if c.c8.as_ref().is_none_or(|(rr, _)| *rr != rate) || c.lbm != lbm || c.cmpm != cmpm {
+                    if let Some((_, old)) = c.c8.take() {
+                        c.viol.extend(old.violations.iter().cloned());
+                    }
+                    let k = Checker8::new(w, rate);
+                    let k = if let Some(lead) = lbm { k.with_loopback(lead) } else { k };
+                    let k = if let Some((m, _)) = cmpm { k.with_compliance(m) } else { k };
+                    c.c8 = Some((rate, k));
+                    c.lbm = lbm;
+                    c.cmpm = cmpm;
+                }
+                c.c8.as_mut().unwrap().1.clock(row);
+            }
             Coding::B128 => {
                 let r = Rate::from_gen(u32::from(rate) + 1).unwrap();
                 let p = pre && rate == 4;
-                if c.c128.as_ref().is_none_or(|(rr, pp, _)| *rr != r || *pp != p) || c.lbm != lbm {
+                if c.c128.as_ref().is_none_or(|(rr, pp, _)| *rr != r || *pp != p) || c.lbm != lbm || c.cmpm != cmpm {
                     if let Some((_, _, old)) = c.c128.take() {
                         c.viol.extend(old.violations.iter().cloned());
                         c.stats.add(&old.stats);
@@ -1154,21 +1325,25 @@ impl TrainNode {
                     }
                     let k = Checker128::new(w, r, p).with_flit(flit);
                     let k = if x12 { k.allow_x12() } else { k };
-                    c.c128 = Some((r, p, if let Some(lead) = lbm { k.with_loopback(lead) } else { k }));
+                    let k = if let Some(lead) = lbm { k.with_loopback(lead) } else { k };
+                    c.c128 = Some((r, p, if let Some((m, sp)) = cmpm { k.with_compliance(m, sp) } else { k }));
                     c.lbm = lbm;
+                    c.cmpm = cmpm;
                 }
                 c.c128.as_mut().unwrap().2.clock(row);
             }
             Coding::B1b1b => {
-                if c.c64.as_ref().is_none_or(|(pp, _)| *pp != pre) || c.lbm != lbm {
+                if c.c64.as_ref().is_none_or(|(pp, _)| *pp != pre) || c.lbm != lbm || c.cmpm != cmpm {
                     if let Some((_, old)) = c.c64.take() {
                         c.viol.extend(old.violations.iter().cloned());
                         c.stats.add(&old.stats);
                         c.flits += old.flits;
                     }
                     let k = Checker64::new(w, pre, false);
-                    c.c64 = Some((pre, if let Some(lead) = lbm { k.with_loopback(lead) } else { k }));
+                    let k = if let Some(lead) = lbm { k.with_loopback(lead) } else { k };
+                    c.c64 = Some((pre, if let Some((m, sp)) = cmpm { k.with_compliance(m, sp) } else { k }));
                     c.lbm = lbm;
+                    c.cmpm = cmpm;
                 }
                 c.c64.as_mut().unwrap().1.clock(row);
             }
@@ -1192,6 +1367,9 @@ impl TrainNode {
                     if let Some((_, k)) = &mut c.c64 {
                         k.restart();
                     }
+                    if let Some((_, k)) = &mut c.c8 {
+                        k.restart();
+                    }
                 }
             }
             self.echo_n += 1;
@@ -1206,6 +1384,12 @@ impl TrainNode {
         if self.was_echo {
             self.was_echo = false;
             self.last_quiet = true;
+        }
+        if self.comp_on && !self.core.in_compliance() {
+            self.comp_on = false;
+        } else if self.comp_on && self.core.compliance_pattern().is_none() && self.txq.is_empty() {
+            // between patterns (EIOS, idle): the pattern restarts at the next one
+            self.comp_on = false;
         }
         if self.txq.is_empty() && self.held.is_none() {
             self.gen_slot();
@@ -1237,7 +1421,7 @@ impl TrainNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::train::{LbCfg, Role, St};
+    use super::super::train::{ComplCfg, LbCfg, Role, St};
 
     pub fn bench(max_rate: RateIx, lanes: usize, target: RateIx, steps: u64) -> (TrainNode, TrainNode, bool) {
         bench_p(max_rate, lanes, target, steps, false, true)
@@ -1379,6 +1563,147 @@ mod tests {
             let v = d.violations();
             assert!(v.is_empty(), "target {target} {comp}: {:?}", v.iter().take(5).collect::<Vec<_>>());
         }
+    }
+
+    /// Two nodes that both enter Polling.Compliance (Link Control 2 or Compliance Receive TS1), `rows` clocks of pattern, then the exit.
+    fn bench_comp(cd: Cfg, cu: Cfg, rows: u64, exit_after_pattern: bool) -> (TrainNode, TrainNode) {
+        let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        d.enable_check();
+        u.enable_check();
+        let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let mut pat_rows = 0u64;
+        let mut asked = false;
+        for _ in 0..30_000_000u64 {
+            let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            dp = a;
+            up = b;
+            if d.core.compliance_pattern().is_some() && u.core.compliance_pattern().is_some() {
+                pat_rows += 1;
+            }
+            if exit_after_pattern && pat_rows == rows && !asked {
+                asked = true;
+                d.core.set_enter_compliance(false);
+                u.core.set_enter_compliance(false);
+            }
+            if asked && d.core.stats.comp_exits >= 1 && u.core.stats.comp_exits >= 1 && d.core.state() == St::PollActive && u.core.state() == St::PollActive {
+                break;
+            }
+            if !exit_after_pattern && pat_rows >= rows {
+                break;
+            }
+        }
+        (d, u)
+    }
+
+    fn lc2(role: Role, target: RateIx, modified: bool, preset: u8) -> Cfg {
+        let mut c = Cfg::new(role, 2, 5);
+        c.compl = ComplCfg { enter: true, modified, target, preset, send_compliance_receive: false };
+        c
+    }
+
+    /// Polling.Compliance entered by the Enter Compliance bit of Link Control 2 (4.2.7.2.1, 4.2.7.2.2): both ports send the Compliance Pattern of
+    /// their rate (8b/10b, 128b/130b, 1b/1b) with the lane checkers watching every row, then the bit is cleared: eight EIOS, idle, Polling.Active
+    /// at 2.5 GT/s again.
+    #[test]
+    fn compliance_pattern_by_link_control_2_at_every_rate() {
+        for target in 0..=5u8 {
+            let rows = 20_000;
+            let (d, u) = bench_comp(lc2(Role::Dsp, target, false, 7), lc2(Role::Usp, target, false, 7), rows, true);
+            for n in [&d, &u] {
+                assert_eq!((n.core.stats.comp_entered, n.core.stats.comp_exits), (1, 1), "rate {target}: {:?}", n.core.comp_log);
+                assert_eq!((n.core.state(), n.core.rate()), (St::PollActive, 0), "rate {target}");
+                let v = n.violations();
+                assert!(v.is_empty(), "rate {target}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+                assert!(n.stats.cmp_rows >= rows - 100, "rate {target}: only {} pattern rows were checked", n.stats.cmp_rows);
+            }
+        }
+    }
+
+    /// The Modified Compliance Pattern: both ports lock onto each other's pattern and report Pattern Lock in their error status symbols (checked by
+    /// the lane checker: a pair of identical error status symbols, PHY-CMP-08); the pattern lock bit is seen in the nodes' transmitted symbols.
+    #[test]
+    fn modified_compliance_pattern_reports_lock() {
+        for target in [0u8, 1, 2, 3, 4, 5] {
+            let (d, u) = bench_comp(lc2(Role::Dsp, target, true, 4), lc2(Role::Usp, target, true, 4), 40_000, false);
+            for n in [&d, &u] {
+                let v = n.violations();
+                assert!(v.is_empty(), "rate {target}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+                if target <= 4 {
+                    assert!(n.comp_lock.iter().all(|&x| x), "rate {target}: no Pattern Lock on every lane {:?}", n.comp_lock);
+                    assert!(n.comp_err.iter().all(|&e| e == 0), "rate {target}: receiver errors {:?}", n.comp_err);
+                }
+            }
+        }
+    }
+
+    /// Eight consecutive TS1 with the Compliance Receive bit (and without the Loopback bit) in Polling.Active send the Port to Polling.Compliance after
+    /// the 24 ms timeout with the Modified Compliance Pattern at the highest common rate (4.2.7.2.1, 4.2.7.2.2); "if directed" it goes on to Detect.
+    #[test]
+    fn compliance_receive_ts1_enter_the_modified_compliance_pattern() {
+        for max in [2u8, 4] {
+            let mut cd = Cfg::new(Role::Dsp, 2, max);
+            cd.compl.send_compliance_receive = true;
+            let cu = Cfg::new(Role::Usp, 2, max);
+            let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+            u.enable_check();
+            let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+            let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+            let mut pat = 0u64;
+            for _ in 0..20_000_000u64 {
+                let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+                let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+                dp = a;
+                up = b;
+                if u.core.compliance_pattern().is_some() {
+                    pat += 1;
+                    if pat == 30_000 {
+                        u.core.request_compliance_exit();
+                    }
+                }
+                if pat >= 30_000 && u.core.stats.comp_exits == 1 {
+                    break;
+                }
+            }
+            assert_eq!(u.core.stats.comp_entered, 1, "max {max}: {:?} {:?}", u.core.comp_log, u.core.log);
+            assert!(u.core.comp_log[0].contains("Ts1Bits") && u.core.comp_log[0].contains(&format!("rate {max}")) && u.core.comp_log[0].contains("modified true"), "{:?}", u.core.comp_log);
+            assert_eq!(u.core.stats.comp_exits, 1);
+            let v = u.violations();
+            assert!(v.is_empty(), "max {max}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+            assert!(u.stats.cmp_rows > 25_000, "{}", u.stats.cmp_rows);
+        }
+    }
+
+    /// With no activity on the Receivers the Port enters Polling.Compliance after 24 ms; each exit (electrical idle exit at the Receiver of a Lane: the
+    /// compliance load board) and re-entry steps through Table 4-49: #1 2.5 GT/s, #2 and #3 5.0 GT/s (-3.5 dB, -6 dB), #4 8.0 GT/s preset 0 ...
+    #[test]
+    fn the_compliance_setting_sequence_steps_on_every_entry() {
+        let mut c = Cfg::new(Role::Dsp, 2, 3);
+        c.compl = ComplCfg::default();
+        let mut d = TrainNode::new(c);
+        d.enable_check();
+        let quiet = PinsIn { link_in: [0; 16], elec_idle_in: 1, rx_detect: 0, not_reset: true };
+        let want = [(1u32, 0u8), (2, 1), (3, 1), (4, 2), (5, 2)];
+        for (setting, rate) in want {
+            let mut pat = 0u64;
+            for _ in 0..30_000_000u64 {
+                d.clock(quiet);
+                if d.core.compliance_pattern().is_some() {
+                    pat += 1;
+                    if pat == 5_000 {
+                        assert_eq!((d.core.stats.comp_setting, d.core.rate()), (setting, rate), "{:?}", d.core.comp_log);
+                        d.core.rx_ei_exit();
+                    }
+                }
+                if pat > 5_000 && d.core.state() == St::PollActive {
+                    break;
+                }
+            }
+            assert!(pat > 5_000, "setting {setting}: no pattern: {:?}", d.core.comp_log);
+        }
+        let v = d.violations();
+        assert!(v.is_empty(), "{:?}", v.iter().take(5).collect::<Vec<_>>());
     }
 
     #[test]

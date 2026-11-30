@@ -25,8 +25,9 @@ import argparse, os, re, shutil, subprocess, sys, threading, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 EMIT_FN = r"(?:viol|flag|flag_ps|v|report|check|event)"
-RULE_TOK = re.compile(r'\b[A-Za-z]*Rule::([A-Za-z0-9_]+)|"([A-Z]{2,5}-[A-Z0-9-]+)"')
-STMT_START = re.compile(r"\b(?:self\.)?" + EMIT_FN + r"\(")
+RULE_TOK = re.compile(r'\b(?:[A-Za-z]*Rule|Class)::([A-Za-z0-9_]+)|"([A-Z]{2,5}-[A-Z0-9-]+)"')
+# `out.push(f(Class::X, ..))` (the pure-function rules of pcie4-axis/src/tlprules.rs) is an emission statement too
+STMT_START = re.compile(r"\b(?:self\.)?" + EMIT_FN + r"\(|\bout\.push\(f\(")
 INT = re.compile(r"(?<!\w)(0x[0-9a-fA-F_]+|\d[\d_]*)((?:u|i)(?:8|16|32|64|128|size))?(?!\w|\.\d)")
 CMP = re.compile(r"(?<![<>=!\-&|])(<=|>=|==|!=| < | > )(?![<>=])")
 LOGIC = re.compile(r"(&&|\|\|)")
@@ -160,7 +161,7 @@ def gen_file(path, text):
         if not ok or lines[s].strip().startswith(("fn ", "pub fn ")): continue
         first = lines[s]
         # the call must be a statement of its own (`self.x(..);`), otherwise only the token mutants apply
-        stmt_only = bool(re.match(r"^\s*(?:self\.)?" + EMIT_FN + r"\(", mask_strings(first))) and mask_strings(lines[e]).rstrip().endswith(";")
+        stmt_only = bool(re.match(r"^\s*(?:(?:self\.)?" + EMIT_FN + r"\(|out\.push\(f\()", mask_strings(first))) and mask_strings(lines[e]).rstrip().endswith(";")
         rules = [rule]
         if stmt_only:
             add(s, e, [" " * indent(first) + "();"], "disable", first.strip(), f"disable {rule}", rules)
@@ -252,6 +253,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--cargo-args", default="")
     ap.add_argument("--region", action="append", default=[], help="file:first-last[:name]: token mutants over a line range (checks not reached through an emit call)")
+    ap.add_argument("--subdir", default="", help="run cargo in this directory of the tree (a crate outside the workspace, e.g. crates/pcie4-carc)")
     ap.add_argument("--filter", default="", help="regex on the mutant id")
     a = ap.parse_args()
     allm = []
@@ -290,7 +292,8 @@ def main():
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
         cmd = ["taskset", "-c", core, "cargo", "test", "-j2", "-p", a.pkg] + a.cargo_args.split()
-        rc, out, _ = run(cmd, d, env, 3600)
+        wd = os.path.join(d, a.subdir)
+        rc, out, _ = run(cmd, wd, env, 3600)
         if rc != 0:
             print(f"worker {w}: baseline FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
         while True:
@@ -303,7 +306,7 @@ def main():
             open(fp, "w").write("\n".join(lines))
             try:
                 t0 = time.time()
-                rc, out, to = run(cmd, d, env, a.timeout)
+                rc, out, to = run(cmd, wd, env, a.timeout)
             finally:
                 open(fp, "w").write(orig)
             if to: st, k = "TIMEOUT", ""

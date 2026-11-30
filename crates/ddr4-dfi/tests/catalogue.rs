@@ -520,6 +520,13 @@ fn registry_matches_catalogue() {
         .collect();
     let reg: Vec<&str> = RULES.iter().map(|r| r.id).collect();
     assert_eq!(doc, reg, "docs/ref/dfi/rules.md and rules::RULES differ");
+    // the last column is the version applicability (docs/ref/dfi/versions.md) and equals the registry's `vers`
+    for r in RULES {
+        let row = md.lines().find(|l| l.starts_with(&format!("| {} |", r.id))).unwrap();
+        let cols: Vec<&str> = row.split('|').map(str::trim).collect();
+        assert_eq!(cols[5], r.vers, "{}: versions column", r.id);
+        assert!(!r.vers.is_empty());
+    }
     let n = md.lines().find(|l| l.ends_with(" rules.")).unwrap();
     assert!(n.starts_with(&format!("{} rules", RULES.len())), "rule count line: {n}");
 }

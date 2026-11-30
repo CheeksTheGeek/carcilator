@@ -6,19 +6,20 @@
 
 The specifications live in `/root/hw-specs/dfi/` (DFI 2.0, 2.1.1, 3.0, 3.1, 4.0, 5.0, 5.1, 5.2, 6.0.1 and Arm DEN003973 Rev 1.7 = DFI 1.0).
 Text extracts (`pdftotext -layout`) are in `/mnt/ssd/carc-models-specs/dfi/`, outside git. Every rule in `rules.md` cites the section / table of the
-DFI 4.0 specification (27 April 2018, 190 pages); `Tn` = Table n, `sX.Y` = section X.Y of that document.
+DFI 4.0 specification (cover date 27 April 2018, 190 pages; its revision table dates "4.0" 04 Aug 2017); `Tn` = Table n, `sX.Y` = section X.Y of that document.
 
 **Version implemented by the DDR4 PHY model and checker: DFI 4.0.** Reasons, from the specifications themselves:
 
 * DFI 3.0 added DDR4 (CRC, CA parity, DBI, leveling); DFI 4.0 completed the DDR4 feature set (3DS, per-slice read leveling, write DQ training, geardown,
   disconnect protocol, frequency indicator, feature matrix T2) and is the last version whose interface set is the one the MIG-shaped shell exposes
   (a single `dfi_lp_ack`, one `dfi_lp_wakeup`, `dfi_error`, one `dfi_phyupd_*` and `dfi_ctrlupd_*` pair; `rtl/ddr4_mig/ddr4_dfi.svh`).
-* DFI 5.0 is the 4.0 text with formatting and content corrections plus DDR5 / LPDDR5 additions and a renumbering (3D stack moves to s4.5, the frequency
-  change protocol to s4.11); 5.1 / 5.2 split the low power interface into independent control and data handshakes (`dfi_lp_ctrl_ack`, `dfi_lp_data_ack`,
-  `dfi_lp_ctrl_wakeup`, `dfi_lp_data_wakeup`, `tlp_ctrl_wakeup`, `tlp_data_wakeup`; `tlp_resp` up to 16 instead of 1..7), add `dfi_freq_fsp`,
-  MC to PHY message interface, 2N mode, WCK control; DFI 6.0 removed DDR1-4 and LPDDR1-4 (its list of memories: DDR5 and RDIMM / LRDIMM / MRDIMM
-  variants, LPDDR5, LPDDR6, HBM4). DDR4 is therefore specified by DFI 3.0 to 5.2; the 5.x deltas that matter to the DDR4 rules were read (low
-  power, status, update) and are listed under "Differences of DFI 5.x" below. The DDR5 / LPDDR generalisation is `crates/dfi` (docs/design/dfi.md).
+* DFI 5.0 is **not** the 4.0 interface with corrections (docs/ref/dfi/versions.md): it already has the independent low power control / data handshakes
+  (`dfi_lp_ctrl_ack`, `dfi_lp_data_ack`, `dfi_lp_ctrl_wakeup`, `dfi_lp_data_wakeup`, `tlp_ctrl_wakeup`, `tlp_data_wakeup`), `dfi_freq_fsp`, WCK control, 2N mode and the
+  MC to PHY message interface, and it has no DFI training interface (the leveling signals of 2.0-4.0 are gone; training is PHY-independent). 5.2 adds separate
+  command / data frequency ratios (`dfi_cmd_freq_ratio`, `dfi_data_freq_ratio`), the PHY managed interface (renamed from PHY master) and `tlp_resp` up to 16; 6.0 removed
+  DDR1-4 and LPDDR1-4 (its list of memories: DDR5 and RDIMM / LRDIMM / MRDIMM variants, LPDDR5, LPDDR6, HBM4). DDR4 is therefore specified by DFI 3.0 to 5.2; the
+  deltas that matter to the DDR4 rules are the `versions` column of `rules.md` and the tables of `versions.md`. The DDR5 / LPDDR generalisation is `crates/dfi`
+  (docs/design/dfi.md).
 * The numeric conventions the model uses (units of the latencies, phases) are stated by s4.9 and the notes of T6, T8 and T11 (see "Frequency ratio and phases" below).
 
 ## Signal names
@@ -103,11 +104,8 @@ DFI 4.0 names, and what the model / RTL calls them. The old catalogue wrote `dfi
 
 ## Differences of DFI 5.x that touch the DDR4 rules
 
-| item | DFI 4.0 (implemented) | DFI 5.1 / 5.2 |
-|---|---|---|
-| low power | `dfi_lp_ctrl_req`, `dfi_lp_data_req`, one `dfi_lp_ack`, one 4-bit `dfi_lp_wakeup`, `tlp_resp` 1..7 | independent control / data interfaces: `dfi_lp_ctrl_ack`, `dfi_lp_data_ack`, `dfi_lp_ctrl_wakeup`, `dfi_lp_data_wakeup` (up to 6 bits, `dfilp_version`), `tlp_resp` up to 16 (5.2 T27) |
-| frequency change | s4.10 | s4.11 (5.0 numbering), optional `dfi_freq_fsp` (5.1) |
-| messages / 2N / WCK | none | MC to PHY message interface, 2N mode, WCK control (5.0 and later) |
+See docs/ref/dfi/versions.md (interface evolution table and the list of rules whose text differs). Short form: low power is split from 5.0 (not 5.1), the
+leveling interface is removed in 5.0, `dfi_freq_fsp` is 5.0, the PHY managed interface name and the two ratio signals are 5.2.
 
 ## Files
 

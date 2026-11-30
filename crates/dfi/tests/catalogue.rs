@@ -18,6 +18,8 @@ fn doc_table_equals_registry() {
         assert_eq!(r[1], reg.id);
         assert_eq!(r[2], if reg.side == Side::Controller { "C" } else { "P" }, "{}", reg.id);
         assert!(r[4].contains("DFI 6.0.1"), "{} is not cited", reg.id);
+        assert_eq!(r[5], reg.vers, "{}: versions column", reg.id);
+        assert!(reg.vers.trim_end_matches('*').ends_with("6.0.1"), "{}: the catalogue is a 6.0.1 one", reg.id);
         assert!(r[4].contains(" T") || r[4].contains(" s"), "{} cites no table or section", reg.id);
     }
     assert!(!d.contains("[verify]"));

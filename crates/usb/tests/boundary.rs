@@ -6,7 +6,7 @@
 
 use usb::checker::CheckerCfg;
 use usb::desc::{Descriptors, EpDesc, EpType, Setup, dtype};
-use usb::line::{Line, Speed, Src, TxOpts, encode};
+use usb::line::{self, Line, Speed, Src, TxOpts, encode};
 use usb::pkt::{Packet, Pid};
 use usb::wire::Wire;
 use usb::{Ps, Rule};
@@ -607,6 +607,7 @@ fn endpoint_descriptor_limits() {
     assert!(ep_read(hs, (INT, m2(683), 4), 0).is_empty());
     assert!(ep_read(hs, (INT, m2(1024), 4), 0).is_empty());
     assert_eq!(ep_read(hs, (INT, m2(682), 4), 0), bad);
+    assert_eq!(ep_read(hs, (INT, m2(1025), 4), 0), bad, "two additional transactions end at 1024");
     assert_eq!(ep_read(hs, (INT, (3 << 11) | 1024, 4), 0), bad, "multiplier 3 is reserved");
     assert_eq!(ep_read(fs, (INT, m1(600), 4), 0), bad, "additional transactions at full speed");
     assert_eq!(ep_read(hs, (BULK, m1(600), 0), 0), bad, "additional transactions on a bulk endpoint");
@@ -629,4 +630,24 @@ fn endpoint_descriptor_limits() {
     assert_eq!(ep_read(fs, (ISO, 8, 1), 0), bad);
     assert!(ep_read(fs, (ISO, 8, 1), 1).is_empty());
     assert!(ep_read(fs, (ISO, 0, 1), 0).is_empty());
+}
+
+/// 7.1.11: the data rate tolerance is inclusive: a bit time exactly `tol` ppm off is clean, anything beyond is a DataRate violation.
+#[test]
+fn data_rate_tolerance_is_inclusive() {
+    for sp in [Speed::Ls, Speed::Fs, Speed::Hs] {
+        let bytes = Packet::Sof { frame: 3 }.to_bytes();
+        let e = encode(sp, 0, &bytes, true, &TxOpts { rate_ppm: 400, ..Default::default() });
+        let m = line::decode(sp, H, &e.edges, None).measured_bit_ps.unwrap();
+        let ppm = (m / sp.bits_ps(1) as f64 - 1.0).abs() * 1e6;
+        let run = |tol: f64| {
+            let mut c = cfg(sp);
+            c.rate_tol_ppm = Some(tol);
+            let mut w = Wire::new(c);
+            w.send_opts(H, &Packet::Sof { frame: 3 }, 100.0, &TxOpts { rate_ppm: 400, ..Default::default() });
+            verdict(w).0
+        };
+        assert!(run(ppm).is_empty(), "{sp:?}: exactly at the tolerance ({ppm} ppm)");
+        assert_eq!(run(ppm - 1.0), vec![Rule::DataRate], "{sp:?}: 1 ppm beyond the tolerance");
+    }
 }

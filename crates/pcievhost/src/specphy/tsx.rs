@@ -245,7 +245,10 @@ impl TsMsg {
             }
             TsKind::Ts2 => {
                 h[0] = 0x39;
-                h[1] = (self.req_eq as u8) << 7 | (self.quiesce as u8) << 6 | (self.req_rate & 7) << 3;
+                let eq0 = (self.req_eq as u8) << 7 | (self.quiesce as u8) << 6 | (self.req_rate & 7) << 3;
+                // Symbol 1 is both the Link Number in Recovery.RcvrCfg and Equalization Byte 0 of a TS2 (Table 4-28 pp.423-424); the two share one
+                // byte, see `LINK_PAD_1B`: PAD marks a Lane that leaves the Link, otherwise the byte is the EQ request (0 = Link 0, no request)
+                h[1] = if self.link == os::PAD && eq0 == 0 { LINK_PAD_1B } else { eq0 };
                 h[2] = (self.eq_ts as u8) | (self.ts2_preset & 0xF) << 3 | (self.precode_req as u8) << 1;
             }
             TsKind::Ts0 => {
@@ -265,6 +268,11 @@ impl TsMsg {
                 h[5] = if phase01 || self.use_preset { nib(self.preset & 0xF) } else { nib(self.cur & 0xF) };
                 h[6] = nib(((self.cur >> 4) & 3) | (self.retimer_ext as u8) << 2);
             }
+        }
+        if self.kind != TsKind::Ts0 {
+            // Data Rate Identifier (symbol 5, bit 0 reserved) and Training Control (symbol 6, bits 3:0): Table 4-28 p.425
+            h[5] = self.rate_id & 0xFE;
+            h[6] = ctl_to_1b(self.ctl);
         }
         let mut o = [0u8; 16];
         for i in 0..8 {
@@ -295,6 +303,10 @@ impl TsMsg {
         } else if parity != h[7] {
             return None;
         }
+        if m.kind != TsKind::Ts0 {
+            m.rate_id = h[5];
+            m.ctl = ctl_from_1b(h[6]);
+        }
         match m.kind {
             TsKind::Ts1 => {
                 m.ec = h[1] & 3;
@@ -315,9 +327,14 @@ impl TsMsg {
                 m.reject = h[3] & 0x80 != 0;
             }
             TsKind::Ts2 => {
-                m.req_eq = h[1] & 0x80 != 0;
-                m.quiesce = h[1] & 0x40 != 0;
-                m.req_rate = (h[1] >> 3) & 7;
+                if h[1] == LINK_PAD_1B {
+                    m.link = os::PAD;
+                } else {
+                    m.link = 0;
+                    m.req_eq = h[1] & 0x80 != 0;
+                    m.quiesce = h[1] & 0x40 != 0;
+                    m.req_rate = (h[1] >> 3) & 7;
+                }
                 m.eq_ts = h[2] & 1 != 0;
                 m.ts2_preset = (h[2] >> 3) & 0xF;
                 m.precode_req = h[2] & 2 != 0;
@@ -346,6 +363,26 @@ impl TsMsg {
         }
         Some(m)
     }
+}
+
+/// Symbol 1 of a 1b/1b TS2 that carries a PAD Link Number (F7h). Table 4-28 (pp.423-424) lists symbol 1 both as "Link Number in
+/// Configuration, Hot Reset, or Recovery.RcvrCfg" and as "Equalization Byte 0 in Recovery for TS2" (bit 7 Request Equalization, bit 6 Quiesce
+/// Guarantee, bits 5:3 Equalization Request Data Rate, bits 2:0 reserved), and 4.2.7.4.4 (p.503) says a Flit Mode TS2 carries the Link number
+/// or PAD (PAD: the Lane leaves the Link in a width change through Configuration). The text extract could not say how both fit one byte;
+/// the page images show them as two bullets of the same cell, so the byte is decoded by value (defined here): F7h is PAD (an EQ byte has
+/// bits 2:0 clear, never F7h), anything else is the EQ byte and the Link number is the one negotiated (a nominal 0; 4.2.5 p.453 says an exact
+/// match is assumed true in 1b/1b states that do not send it).
+pub const LINK_PAD_1B: u8 = 0xF7;
+
+/// Training Control, 128b/130b layout (bit 0 Hot Reset, 1 Disable Link, 2 Loopback, 4 Compliance Receive) to the 1b/1b encoding of
+/// symbol 6 bits 3:0 (Table 4-28 p.425: 0001b Hot Reset, 0010b Disable, 0100b Loopback, 1000b Compliance Receive, 1100b both).
+pub fn ctl_to_1b(ctl: u8) -> u8 {
+    (ctl & 7) | (ctl >> 4 & 1) << 3
+}
+
+/// The inverse of [`ctl_to_1b`] (reserved codes are dropped).
+pub fn ctl_from_1b(b: u8) -> u8 {
+    (b & 7) | (b >> 3 & 1) << 4
 }
 
 /// A 4-bit value `n` placed in the odd bit positions 1, 3, 5, 7 with each even bit below repeating it (TS0 half scrambling).
@@ -492,6 +529,35 @@ mod tests {
         assert_eq!(s[15], (4..15).fold(0u16, |a, i| a ^ s[i]));
         assert_eq!(TsMsg::from_syms_8b10b(&s).unwrap(), t);
     }
+
+    #[test]
+    fn ts_1b1b_carries_rate_identifier_training_control_and_the_ts2_link_number() {
+        for kind in [TsKind::Ts1, TsKind::Ts2] {
+            let mut t = TsMsg::new(kind);
+            t.rate_id = 0x2E | RATE_SC;
+            t.ctl = 0b01_0100 | 1; // Loopback + Hot Reset + Compliance Receive in the 128b layout
+            t.link = 0;
+            let b = t.bytes_1b();
+            assert_eq!((b[5], b[6], b[13], b[14]), (0xAE, 0b1101, 0xAE, 0b1101));
+            let g = TsMsg::from_half_1b(&b[..8].try_into().unwrap()).unwrap();
+            assert_eq!((g.rate_id, g.ctl), (0xAE, 0b01_0101));
+        }
+        // TS2 symbol 1: PAD, a request, or Link 0 without a request
+        let mut t = TsMsg::new(TsKind::Ts2);
+        t.rate_id = 0x2E;
+        assert_eq!(t.bytes_1b()[1], LINK_PAD_1B);
+        assert_eq!(TsMsg::from_half_1b(&t.bytes_1b()[..8].try_into().unwrap()).unwrap().link, os::PAD);
+        t.link = 0;
+        assert_eq!(t.bytes_1b()[1], 0);
+        assert_eq!(TsMsg::from_half_1b(&t.bytes_1b()[..8].try_into().unwrap()).unwrap().link, 0);
+        t.req_eq = true;
+        t.req_rate = 2;
+        t.link = os::PAD;
+        let g = TsMsg::from_half_1b(&t.bytes_1b()[..8].try_into().unwrap()).unwrap();
+        assert_eq!((g.req_eq, g.req_rate, g.link), (true, 2, 0), "a request wins the shared byte");
+    }
+
+    const RATE_SC: u8 = 0x80;
 
     #[test]
     fn ts_1b1b_round_trip_for_ts0_ts1_ts2() {

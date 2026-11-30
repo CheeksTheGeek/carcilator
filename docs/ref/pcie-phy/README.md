@@ -132,6 +132,11 @@ Rate map used by the model: Gen3 = 8.0 GT/s, Gen4 = 16.0, Gen5 = 32.0 (all 128b/
   repeated and sent twice back to back, 16 B aligned (Table 4-43, p.439-440); TS1/TS2 (Table 4-28 pp.423-426): sym 0 and 8 = `1Bh` /
   `39h`, sym 1..6 and 9..14 = the Gen3 TS fields (link#, lane#, eq bytes 0..3, data rate id, training control) replicated in both halves,
   sym 7 / 15 = DC balance symbol (`00h` if balance > +47, `FFh` if < -47) or the scrambled byte-wise even parity of symbols 0-6 / 8-14.
+  Symbol 5 is the Data Rate Identifier (bit 0 reserved) and symbol 6 the Training Control (bits 3:0: 0001b Hot Reset, 0010b Disable, 0100b
+  Loopback, 1000b Compliance Receive, 1100b both; Table 4-28 p.425); `TsMsg::bytes_1b` carries them (`ctl_to_1b`). Symbol 1 of a TS2 is
+  listed both as Link Number in Recovery.RcvrCfg and as Equalization Byte 0 (Tables 4-28 pp.423-424, text of 4.2.7.4.4 p.503: Flit Mode
+  TS2 carries the Link number or PAD for a Lane that leaves the Link); the page images show two bullets of one cell, so the byte is decoded
+  by value (defined here, `tsx::LINK_PAD_1B`): F7h = PAD, otherwise EQ Byte 0 (bits 2:0 clear) and Link 0 (rules PHY6-TS-04..06).
   Control SKP (Table 4-54 p.536): 24 bytes `F0 0F F0 0F ...`, 8 bytes SKP_END `FF F0 00 F0 FF F0 00 F0`, 8 bytes PHY payload
   (type/parity replicated four times, payload twice; Fig 4-57..4-59 are not recoverable from text extraction, see gaps).
 * Scrambling 64 GT/s: see section 1. Then per lane: Gray coding on aligned 2-bit groups of scrambled symbols (`P1 = G1, P0 = G1 xor G0`,
@@ -197,7 +202,7 @@ DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of 
 
 ### Lane checker and PIPE
 
-`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 34 rules in [`rules.md`](rules.md), each with a citation and
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 37 rules in [`rules.md`](rules.md), each with a citation and
 a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
 `pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
 `ElecIdle`), `WordChecker` with `PIPE-BLK-02a..d`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
@@ -233,7 +238,7 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 * `usercodeFlit` under `--spec` (engine path): the engine's legacy TLP / FEC bytes do not fit the spec framing; native flit carriage is provided
   through `TrainNode` + `pcie-flit` instead.
 * 8b/10b training sets are not lane-checked; per-lane independent EQ, retimer rules (4.3.6), L0p, Loopback, compliance patterns, x12 links.
-* The shim's SKP in flit mode on the engine path is Standard-only; 1b/1b TS2 link-number encoding is unresolved from the text extract.
+* The shim's SKP in flit mode on the engine path is Standard-only.
 * A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
 * PIPE: LocalFS / LF / GetLocalPresetCoefficients message-bus flow (7.1) is not modelled; the SV MAC and the PHY use the preset table instead. The
   SV MAC is x1, 32-bit, DSP role, EQ phases 1-3 to Gen3 only (the Rust MAC reaches Gen4 / Gen5).

@@ -80,6 +80,9 @@ rules![
     ("PHY6-EQ-01", "Table 4-51 p.489", "At 64.0 GT/s Equalization Control 01b is carried by TS0, not TS1 (phases 0 and 1 use TS0)"),
     ("PHY6-EQ-02", "4.2.7.4.2 pp.490-502", "Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s"),
     ("PHY6-EI-01", "4.2.5.3 p.433", "The 1b/1b stream ends with an EIOS before electrical idle"),
+    ("PHY6-TS-04", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding"),
+    ("PHY6-TS-05", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear"),
+    ("PHY6-TS-06", "Table 4-28 pp.423-424, 4.2.7.4.4 p.503", "Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear"),
 ];
 
 /// Is `id` a rule of [`RULES`]?
@@ -948,6 +951,18 @@ impl Checker64 {
                 let p = d[8 * h..8 * h + 7].iter().fold(0u8, |a, b| a ^ b);
                 if !cmp(p, d[8 * h + 7]) {
                     self.v("PHY6-TS-02", format!("lane {l} half {h}: parity {:#04x} carried {:#04x}", p, d[8 * h + 7]));
+                }
+            }
+            if !ts0 {
+                let (sp, rid) = ((d[5] >> 1) & 0x1F, d[5]);
+                if rid & 1 != 0 || !matches!(sp, 0b00001 | 0b00011 | 0b00111 | 0b01111 | 0b11111 | 0b10111) {
+                    self.v("PHY6-TS-04", format!("lane {l}: Data Rate Identifier {rid:#04x}"));
+                }
+                if d[6] & 0xF0 != 0 || !matches!(d[6], 0 | 1 | 2 | 4 | 5 | 6 | 8 | 12) {
+                    self.v("PHY6-TS-05", format!("lane {l}: Training Control {:#04x}", d[6]));
+                }
+                if d[0] == 0x39 && d[1] != super::tsx::LINK_PAD_1B && d[1] & 7 != 0 {
+                    self.v("PHY6-TS-06", format!("lane {l}: TS2 symbol 1 {:#04x}", d[1]));
                 }
             }
             if l != 0 {
@@ -1874,6 +1889,7 @@ mod tests {
         let mut t = TsMsg::new(kind);
         t.ec = ec;
         t.preset = 4;
+        t.rate_id = 0x2E; // 2.5 GT/s .. 64.0 GT/s supported (1 0111b)
         t
     }
 
@@ -1930,6 +1946,39 @@ mod tests {
             b.rows.push(r);
         }
         only64(&run64(&b), "PHY6-TS-03");
+    }
+
+    /// A TS1 / TS2 whose logical bytes carry one defect, re-parity-ed so that only the field rule fires.
+    fn field_defect(kind: TsKind, sym: usize, xor: u8) -> Checker64 {
+        let mut b = B6::new(4);
+        b.eieos();
+        let mut x = ts64(kind, 0).bytes_1b();
+        for h in [0, 8] {
+            x[h + sym] ^= xor;
+            x[h + 7] = x[h..h + 7].iter().fold(0, |a, v| a ^ v);
+        }
+        b.ts_bytes(&x);
+        run64(&b)
+    }
+
+    #[test]
+    fn neg_phy6_ts_04_to_06_field_encodings() {
+        only64(&field_defect(TsKind::Ts1, 5, 0x01), "PHY6-TS-04");
+        only64(&field_defect(TsKind::Ts1, 5, 0x0A), "PHY6-TS-04");
+        only64(&field_defect(TsKind::Ts1, 6, 0x10), "PHY6-TS-05");
+        only64(&field_defect(TsKind::Ts2, 6, 0x03), "PHY6-TS-05");
+        only64(&field_defect(TsKind::Ts2, 1, 0x02), "PHY6-TS-06");
+        // the defect-free TS2 with PAD and with an EQ request is clean
+        for (pad, req) in [(true, false), (false, true), (false, false)] {
+            let mut b = B6::new(4);
+            b.eieos();
+            let mut t = ts64(TsKind::Ts2, 0);
+            t.link = if pad { crate::specphy::os::PAD } else { 0 };
+            t.req_eq = req;
+            b.ts(&t);
+            let c = run64(&b);
+            assert!(c.violations.is_empty(), "{pad} {req}: {:?}", c.violations);
+        }
     }
 
     #[test]

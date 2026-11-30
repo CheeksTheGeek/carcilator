@@ -6,7 +6,7 @@
 //! `WAKE_PS`, `TIME_UNIT_FS`. It answers <Give Physical Address> with <Report Physical Address>, <Give OSD Name> with <Set OSD Name>, <Get CEC Version> with
 //! <CEC Version> and <Give Device Vendor ID> with <Device Vendor ID>. Plusarg `+CEC_FAULT=acklow` (acknowledge held low 1.0 ms instead of 1.3 .. 1.7 ms: CEC-T6).
 //!
-//! `HdmiCecMon` ports: `wake`, `cec`, `end` in (rising edge: the testbench's script is done), `viol[31:0]` out. Parameters: `EXPECT_RX` (messages the node(s) must have
+//! `HdmiCecMon` ports: `wake`, `cec`, `script_done` in (rising edge: the testbench's script is done), `viol[31:0]` out. Parameters: `EXPECT_RX` (messages the node(s) must have
 //! received, counted process wide), `EXPECT_FRAMES` (frames the checker must have decoded).
 
 use crate::common::{Reporter, TimeBase, bit, bump, count, finish, idx_in, idx_out, param};
@@ -106,7 +106,7 @@ impl Foreign for HdmiCecMon {
             expect_frames: param(init, "EXPECT_FRAMES", 1) as usize,
             wake: idx_in(init, "wake"),
             line: idx_in(init, "cec"),
-            end: idx_in(init, "end"),
+            end: idx_in(init, "script_done"),
             o_viol: idx_out(init, "viol"),
         }
     }

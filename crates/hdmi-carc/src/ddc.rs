@@ -9,7 +9,7 @@
 //! `EDID_FAULT`, `WAKE_PS`, `TIME_UNIT_FS`. Plusargs: `+HPD_FAULT=5v` (HPD asserted without +5 V), `+HPD_FAULT=pulse` (a pulse of half the specified length),
 //! `+DDC_FAULT=nack` (the sink does not answer on the DDC).
 //!
-//! `EDID_FAULT`: 1 wrong block checksum, 2 EDID version 1.2, 3 CEA extension version 2, 4 no VSDB in an HDMI sink, 5 Max_TMDS_Clock 0 with Deep Color, 6 DC_30bit without
+//! `EDID_FAULT` (parameter, or plusarg `+EDID_FAULT=n`): 1 wrong block checksum, 2 EDID version 1.2, 3 CEA extension version 2, 4 no VSDB in an HDMI sink, 5 Max_TMDS_Clock 0 with Deep Color, 6 DC_30bit without
 //! DC_36bit, 7 YCbCr flags differ.
 
 use crate::common::{Reporter, TimeBase, bit, idx_in, idx_out, param};
@@ -90,7 +90,7 @@ impl Foreign for HdmiDdcSink {
     const CLOCKED: bool = false;
 
     fn new(init: &Init<'_>) -> Self {
-        let (edid_bytes, claims_hdmi) = build_edid(param(init, "KIND", 0), param(init, "PHYS", 0x1000) as u16, param(init, "DC", 0) != 0, param(init, "EDID_FAULT", 0));
+        let (edid_bytes, claims_hdmi) = build_edid(param(init, "KIND", 0), param(init, "PHYS", 0x1000) as u16, param(init, "DC", 0) != 0, init.plusarg("EDID_FAULT=").and_then(|v| v.parse::<i64>().ok()).unwrap_or_else(|| param(init, "EDID_FAULT", 0)));
         let pending_edid = edid::check(&edid_bytes, claims_hdmi).into_iter().map(|v| (v.rule.id().to_string(), format!("{v}"))).collect();
         let pulse = param(init, "HPD_PULSE_PS", 100_000_000_000) as u64;
         let hpd_fault = init.plusarg("HPD_FAULT=");

@@ -5,7 +5,7 @@
 //!
 //! Parameters: `MODE` (checker link mode 0 unknown, 1 HDMI sink, 2 DVI sink), `HACT HFP HSW HBP VACT VFP VSW VBP` (the raster the pattern check assumes), `PR` (pixel
 //! repetition), `FRAMES`, `TMDS_HZ`, `FS` (audio sample rate, 0: no audio), `NOM_N`, `AVI_REQ`, `EXPECT_VIC`, `PIXELS` (1: check the pixel pattern), `MIN_AUDIO`, `EXPECT_VSI`,
-//! `TIME_UNIT_FS`. Plusarg `+HDMI_QUIET` (do not print each violation).
+//! `TIME_UNIT_FS`. Plusargs `+HDMI_QUIET` (do not print each violation), `+HDMI_MODE=n` (overrides `MODE`: the fault runs in which the sink type is not known).
 //!
 //! The pixel pattern is `hdmi::source::default_pixel` masked to 8 bits, the audio words `hdmi::source::default_sample`, the video starts with frame 0 at line 0.
 
@@ -44,7 +44,8 @@ impl Foreign for HdmiLinkSink {
     fn new(init: &Init<'_>) -> Self {
         let tmds_hz = param(init, "TMDS_HZ", 25_200_000) as u64;
         let mut cc = CheckCfg::new(tmds_hz);
-        cc.mode = match param(init, "MODE", 1) {
+        let mode = init.plusarg("HDMI_MODE=").and_then(|v| v.parse::<i64>().ok()).unwrap_or_else(|| param(init, "MODE", 1));
+        cc.mode = match mode {
             0 => LinkMode::Unknown,
             1 => LinkMode::Hdmi,
             _ => LinkMode::Dvi,
@@ -124,9 +125,13 @@ impl HdmiLinkSink {
         let s = &self.sink;
         let mut why: Vec<String> = Vec::new();
         let mut bad_px = 0u64;
+        let mut cmp_px = 0u64;
         let mut first_bad = String::new();
         if self.pixels {
             let rep = self.pr + 1;
+            if s.frames.len() < self.frames_wanted {
+                why.push(format!("only {} frames received, {} wanted", s.frames.len(), self.frames_wanted));
+            }
             for k in 0..self.frames_wanted.min(s.frames.len()) {
                 let f = &s.frames[k];
                 if f.lines.len() != self.vact {
@@ -142,6 +147,7 @@ impl HdmiLinkSink {
                         continue;
                     }
                     for (x, p) in line.iter().enumerate() {
+                        cmp_px += 1;
                         let e = default_pixel(x as u32 / rep, y as u32, k as u32);
                         let want = [e[0] & 0xFF, e[1] & 0xFF, e[2] & 0xFF];
                         if *p != want {
@@ -189,7 +195,7 @@ impl HdmiLinkSink {
             // reported as rules by the checker; counted here for the line
         }
         let counters = format!(
-            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_mismatch={} clocks={}",
+            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_compared={} pix_mismatch={} clocks={}",
             s.frames_done(),
             s.counts.islands,
             s.counts.packets,
@@ -199,6 +205,7 @@ impl HdmiLinkSink {
             s.counts.gcp,
             s.counts.infoframes,
             u8::from(s.hdmi_mode),
+            cmp_px,
             bad_px,
             self.clocks
         );

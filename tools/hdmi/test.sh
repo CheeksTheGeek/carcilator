@@ -12,7 +12,7 @@ export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bul
 mkdir -p "$TMPDIR"
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/hdmi-carc/Cargo.toml.in" > "$HERE/crates/hdmi-carc/Cargo.toml"
 cd "$HERE"
-taskset -c "$CPUS" cargo test -j2 -p hdmi "$@"
-taskset -c "$CPUS" cargo clippy -j2 -p hdmi --all-targets -- -D warnings
+taskset -c "$CPUS" cargo test --release -j4 -p hdmi "$@"
+taskset -c "$CPUS" cargo clippy -j4 -p hdmi --all-targets -- -D warnings
 cd "$HERE/crates/hdmi-carc"
-taskset -c "$CPUS" cargo clippy -j2 --all-targets -- -D warnings
+taskset -c "$CPUS" cargo clippy -j4 --all-targets -- -D warnings

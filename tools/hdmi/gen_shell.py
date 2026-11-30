@@ -27,7 +27,7 @@ MODULES = {
         [('input', 'wake', 1), ('input', 'cec', 1), ('output', 'cec_lo', 1)]),
     'hdmi_cec_mon': ('HdmiCecMon', None,
         {'EXPECT_RX': 0, 'EXPECT_FRAMES': 1},
-        [('input', 'wake', 1), ('input', 'cec', 1), ('input', 'end', 1), ('output', 'viol', 32)]),
+        [('input', 'wake', 1), ('input', 'cec', 1), ('input', 'script_done', 1), ('output', 'viol', 32)]),
 }
 
 

@@ -27,7 +27,7 @@ OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/hdmi/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/hdmi_ref"
 case "$KIND" in
-  link) FILES="$RTL/hdmi_src.sv"; TB="$RTL/tb_hdmi.sv" ;;
+  link) FILES="$RTL/hdmi_src.sv $RTL/ddc_edid_reader.sv"; TB="$RTL/tb_hdmi.sv" ;;
   cec)  FILES="$RTL/cec_src.sv"; TB="$RTL/tb_cec.sv" ;;
   *) echo "kind must be link|cec"; exit 1 ;;
 esac

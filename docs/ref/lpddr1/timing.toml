@@ -1,0 +1,3393 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD209B for internal use; the specification itself is not reproduced.
+unresolved = [
+  "LPDDR333 tRCD/tRP speed bin 3-4-4 prints 30 ns although 4 x 6.0 ns = 24 ns (LPDDR370: 21.6 = 4 x 5.4 and LPDDR400: 20 = 4 x 5.0 are exact). Recorded as printed (Table 14 p.56 note 25); the model takes 30 ns for the LPDDR333 3-4-4 bin.",
+  "LPDDR200 prints one merged 30 ns cell for tRCD and for tRP across the 3-3-3 and 3-4-4 rows; note 25 excludes LPDDR200 from the 3-4-4 bin. Recorded as a single 3-3-3 value of 30 ns (3 x 10 ns); the 3-4-4 bin does not exist for LPDDR200.",
+  "tCK max (100 ns) is printed only in the LPDDR333/370/400 table; the LPDDR200/266 cells are blank. The model uses 100 ns for all grades, defined here (no grade prints a larger value).",
+  "CL = 4 is printed only for LPDDR370 and LPDDR400 (5.4 / 5.0 ns); LPDDR333 prints \"-\" and the LPDDR200/266 tables have no CL = 4 row.",
+  "The LPDDR200/266 tRFC rows list 128/256 Mb, 512 Mb and 1/2 Gb; the LPDDR333/370/400 rows list 64/128/256 Mb. The 64 Mb density takes the 80 ns row.",
+  "tWTR is 1 tCK for LPDDR200/266 and 2 tCK for LPDDR333/370/400.",
+  "tWPST: the maximum (0.6 tCK) is not a device limit (note 22); only the minimum is checked.",
+  "The text of 5.11 and Table 7 note 7 call the self refresh exit time tXS while Table 14 prints tXSR; tSRR is printed tSSR in §3.2.3 text and Figure 9 note 5 (Table 14 prints tSRR).",
+  "Table 14 prints no rounding rule except note 26 (tDAL). Every other ns -> nCK column of this file is defined here: ceil(ps / tCK_ps). The device checks ns rules in picoseconds on the real clock edges.",
+  "tREFI is 15.6 or 7.8 us as printed in Table 2 (64 ms / 4096 = 15.625 us, 64 ms / 8192 = 7.8125 us: the printed, rounded values are used).",
+  "Table 14 prints no tHP/tQH value of its own: tHP = min(tCL, tCH) is a clock-quality definition and tQH = tHP - tQHS (note 11); both are device-output guarantees, not checked limits.",
+  "JESD209B §3 prints \"2 Gb has 1,147,483,648 bits\" (p.10); §2.2 (p.2) and the addressing table give 2,147,483,648.",
+]
+
+[meta]
+source = "JEDEC JESD209B (February 2010), section 7 Table 14 (AC timings), Table 2 (addressing / tREFI), section 3.1 (initialization)"
+grades = ["LPDDR200", "LPDDR266", "LPDDR333", "LPDDR370", "LPDDR400"]
+row_schema = "one [[param]] per (name, grade, variant); keys: name, grade, variant (CL2|CL3|CL4|fast|slow|3-3-3|3-4-4|density group), desc, min, max, unit, notes, src, formula"
+absent_min_max = "a missing min or max key means the cell printed a dash or was blank (no limit)"
+unit_semantics = "ns, us and ms are absolute times; tCK is a fraction of the clock period (tCH, tDQSS, ...) or a clock count (tMRD, tWTR, tCKE, tSRR)"
+rounding = "defined here: ps = round(ns x 1000); nck = ceil(ps / tCK_ps) (integer arithmetic); tDAL: ceil(tWR/tCK) + ceil(tRP/tCK) (Table 14 note 26). [[resolved]] rows give the nominal-clock values"
+nominal_tck_ps = { LPDDR200 = 10000, LPDDR266 = 7500, LPDDR333 = 6000, LPDDR370 = 5400, LPDDR400 = 5000 }
+
+[[param]]
+name = "tAC"
+grade = "LPDDR200"
+desc = "DQ output access time from CK/CK#"
+min = 2.0
+max = 7.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSCK"
+grade = "LPDDR200"
+desc = "DQS output access time from CK/CK#"
+min = 2.0
+max = 7.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tCH"
+grade = "LPDDR200"
+desc = "clock high-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tCL"
+grade = "LPDDR200"
+desc = "clock low-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tHP"
+grade = "LPDDR200"
+desc = "clock half period = min(tCL, tCH); derived clock quality, no limit of its own"
+unit = "ns"
+notes = [10, 11]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR200"
+variant = "CL3"
+desc = "clock cycle time, CL = 3 (the printed max cell is blank for LPDDR200/266)"
+min = 10.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR200"
+variant = "CL2"
+desc = "clock cycle time, CL = 2 (optional)"
+min = 15.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR200"
+variant = "fast"
+desc = "DQ and DM input setup time, input slew rate >= 1.0 V/ns"
+min = 1.1
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR200"
+variant = "fast"
+desc = "DQ and DM input hold time, input slew rate >= 1.0 V/ns"
+min = 1.1
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR200"
+variant = "slow"
+desc = "DQ and DM input setup time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 1.2
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR200"
+variant = "slow"
+desc = "DQ and DM input hold time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 1.2
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDIPW"
+grade = "LPDDR200"
+desc = "DQ and DM input pulse width"
+min = 2.4
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR200"
+variant = "fast"
+desc = "address and control input setup time"
+min = 1.5
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR200"
+variant = "fast"
+desc = "address and control input hold time"
+min = 1.5
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR200"
+variant = "slow"
+desc = "address and control input setup time"
+min = 1.7
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR200"
+variant = "slow"
+desc = "address and control input hold time"
+min = 1.7
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIPW"
+grade = "LPDDR200"
+desc = "address and control input pulse width"
+min = 3.4
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tLZ"
+grade = "LPDDR200"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+min = 1.0
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tHZ"
+grade = "LPDDR200"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+max = 7.0
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSQ"
+grade = "LPDDR200"
+desc = "DQS - DQ skew"
+max = 0.7
+unit = "ns"
+notes = [20]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tQH"
+grade = "LPDDR200"
+desc = "DQ / DQS output hold time from DQS = tHP - tQHS"
+unit = "ns"
+notes = [11]
+formula = "tHP - tQHS"
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tQHS"
+grade = "LPDDR200"
+desc = "data hold skew factor"
+max = 1.0
+unit = "ns"
+notes = [11]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSS"
+grade = "LPDDR200"
+desc = "write command to first DQS latching transition"
+min = 0.75
+max = 1.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSH"
+grade = "LPDDR200"
+desc = "DQS input high-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSL"
+grade = "LPDDR200"
+desc = "DQS input low-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDSS"
+grade = "LPDDR200"
+desc = "DQS falling edge to CK setup time"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDSH"
+grade = "LPDDR200"
+desc = "DQS falling edge hold time from CK"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tMRD"
+grade = "LPDDR200"
+desc = "MODE REGISTER SET command period"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tWPRES"
+grade = "LPDDR200"
+desc = "write preamble setup time"
+min = 0
+unit = "ns"
+notes = [21]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tWPST"
+grade = "LPDDR200"
+desc = "write postamble; the maximum is not a device limit (note 22)"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = [22]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tWPRE"
+grade = "LPDDR200"
+desc = "write preamble"
+min = 0.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR200"
+variant = "CL2"
+desc = "read preamble, CL = 2 (optional)"
+min = 0.5
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR200"
+variant = "CL3"
+desc = "read preamble, CL = 3"
+min = 0.9
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tRPST"
+grade = "LPDDR200"
+desc = "read postamble"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tRAS"
+grade = "LPDDR200"
+desc = "ACTIVE to PRECHARGE command period"
+min = 50
+max = 70000.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRC"
+grade = "LPDDR200"
+desc = "ACTIVE to ACTIVE command period = tRAS + tRP"
+unit = "ns"
+notes = []
+formula = "tRAS + tRP"
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR200"
+variant = "64Mb-256Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period (the LPDDR200/266 table omits the 64 Mb row; the LPDDR333/370/400 table groups it with 128/256 Mb: used for all)"
+min = 80.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR200"
+variant = "512Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 110.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR200"
+variant = "1Gb-2Gb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 140.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR200"
+variant = "3-3-3"
+desc = "ACTIVE to READ or WRITE delay, speed bin (CL-tRCD-tRP) = 3-3-3"
+min = 30.0
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR200"
+variant = "3-3-3"
+desc = "PRECHARGE command period, speed bin 3-3-3"
+min = 30.0
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRRD"
+grade = "LPDDR200"
+desc = "ACTIVE bank A to ACTIVE bank B delay"
+min = 15
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tWR"
+grade = "LPDDR200"
+desc = "write recovery time"
+min = 15.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tDAL"
+grade = "LPDDR200"
+desc = "auto precharge write recovery + precharge time = ceil(tWR/tCK) + ceil(tRP/tCK) (each term rounded up)"
+unit = "tCK"
+notes = [26]
+formula = "ceil(tWR/tCK) + ceil(tRP/tCK)"
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tWTR"
+grade = "LPDDR200"
+desc = "internal write to read command delay"
+min = 1
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tXSR"
+grade = "LPDDR200"
+desc = "self refresh exit to next valid command delay (the text of 5.11 calls it tXS)"
+min = 200.0
+unit = "ns"
+notes = [27]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tXP"
+grade = "LPDDR200"
+desc = "exit power down to next valid command delay"
+min = 25.0
+unit = "ns"
+notes = [28]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCKE"
+grade = "LPDDR200"
+desc = "CKE minimum pulse width (high and low pulse width)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tREF"
+grade = "LPDDR200"
+desc = "refresh period"
+max = 64.0
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tSRR"
+grade = "LPDDR200"
+desc = "MRS for SRR to READ (§3.2.3 text and Figure 9 note 5 call it tSSR)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tSRC"
+grade = "LPDDR200"
+desc = "READ of SRR to next valid command = CL + 1"
+unit = "tCK"
+notes = []
+formula = "CL + 1"
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tTQ"
+grade = "LPDDR200"
+desc = "internal temperature sensor to valid temperature output enable"
+min = 2
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tINIT"
+grade = "LPDDR200"
+desc = "valid clocks with NOP/DESELECT before the first command (initialization step 3; deep power-down exit, §5.13)"
+min = 200
+unit = "us"
+notes = []
+src = "JESD209B §3.1 step 3 (p.10); §5.13 (p.45)"
+
+[[param]]
+name = "tAC"
+grade = "LPDDR266"
+desc = "DQ output access time from CK/CK#"
+min = 2.0
+max = 6.5
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSCK"
+grade = "LPDDR266"
+desc = "DQS output access time from CK/CK#"
+min = 2.0
+max = 6.5
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tCH"
+grade = "LPDDR266"
+desc = "clock high-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tCL"
+grade = "LPDDR266"
+desc = "clock low-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tHP"
+grade = "LPDDR266"
+desc = "clock half period = min(tCL, tCH); derived clock quality, no limit of its own"
+unit = "ns"
+notes = [10, 11]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR266"
+variant = "CL3"
+desc = "clock cycle time, CL = 3 (the printed max cell is blank for LPDDR200/266)"
+min = 7.5
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR266"
+variant = "CL2"
+desc = "clock cycle time, CL = 2 (optional)"
+min = 12.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR266"
+variant = "fast"
+desc = "DQ and DM input setup time, input slew rate >= 1.0 V/ns"
+min = 0.8
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR266"
+variant = "fast"
+desc = "DQ and DM input hold time, input slew rate >= 1.0 V/ns"
+min = 0.8
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR266"
+variant = "slow"
+desc = "DQ and DM input setup time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 0.9
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR266"
+variant = "slow"
+desc = "DQ and DM input hold time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 0.9
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDIPW"
+grade = "LPDDR266"
+desc = "DQ and DM input pulse width"
+min = 1.8
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR266"
+variant = "fast"
+desc = "address and control input setup time"
+min = 1.3
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR266"
+variant = "fast"
+desc = "address and control input hold time"
+min = 1.3
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR266"
+variant = "slow"
+desc = "address and control input setup time"
+min = 1.5
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR266"
+variant = "slow"
+desc = "address and control input hold time"
+min = 1.5
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tIPW"
+grade = "LPDDR266"
+desc = "address and control input pulse width"
+min = 3.0
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tLZ"
+grade = "LPDDR266"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+min = 1.0
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tHZ"
+grade = "LPDDR266"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+max = 6.5
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSQ"
+grade = "LPDDR266"
+desc = "DQS - DQ skew"
+max = 0.6
+unit = "ns"
+notes = [20]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tQH"
+grade = "LPDDR266"
+desc = "DQ / DQS output hold time from DQS = tHP - tQHS"
+unit = "ns"
+notes = [11]
+formula = "tHP - tQHS"
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tQHS"
+grade = "LPDDR266"
+desc = "data hold skew factor"
+max = 0.75
+unit = "ns"
+notes = [11]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSS"
+grade = "LPDDR266"
+desc = "write command to first DQS latching transition"
+min = 0.75
+max = 1.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSH"
+grade = "LPDDR266"
+desc = "DQS input high-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDQSL"
+grade = "LPDDR266"
+desc = "DQS input low-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDSS"
+grade = "LPDDR266"
+desc = "DQS falling edge to CK setup time"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tDSH"
+grade = "LPDDR266"
+desc = "DQS falling edge hold time from CK"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tMRD"
+grade = "LPDDR266"
+desc = "MODE REGISTER SET command period"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tWPRES"
+grade = "LPDDR266"
+desc = "write preamble setup time"
+min = 0
+unit = "ns"
+notes = [21]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tWPST"
+grade = "LPDDR266"
+desc = "write postamble; the maximum is not a device limit (note 22)"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = [22]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tWPRE"
+grade = "LPDDR266"
+desc = "write preamble"
+min = 0.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR266"
+variant = "CL2"
+desc = "read preamble, CL = 2 (optional)"
+min = 0.5
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR266"
+variant = "CL3"
+desc = "read preamble, CL = 3"
+min = 0.9
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tRPST"
+grade = "LPDDR266"
+desc = "read postamble"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.53)"
+
+[[param]]
+name = "tRAS"
+grade = "LPDDR266"
+desc = "ACTIVE to PRECHARGE command period"
+min = 45
+max = 70000.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRC"
+grade = "LPDDR266"
+desc = "ACTIVE to ACTIVE command period = tRAS + tRP"
+unit = "ns"
+notes = []
+formula = "tRAS + tRP"
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR266"
+variant = "64Mb-256Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period (the LPDDR200/266 table omits the 64 Mb row; the LPDDR333/370/400 table groups it with 128/256 Mb: used for all)"
+min = 80.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR266"
+variant = "512Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 110.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR266"
+variant = "1Gb-2Gb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 140.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR266"
+variant = "3-3-3"
+desc = "ACTIVE to READ or WRITE delay, speed bin (CL-tRCD-tRP) = 3-3-3"
+min = 22.5
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR266"
+variant = "3-3-3"
+desc = "PRECHARGE command period, speed bin 3-3-3"
+min = 22.5
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR266"
+variant = "3-4-4"
+desc = "ACTIVE to READ or WRITE delay, speed bin 3-4-4"
+min = 30.0
+unit = "ns"
+notes = [25]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR266"
+variant = "3-4-4"
+desc = "PRECHARGE command period, speed bin 3-4-4"
+min = 30.0
+unit = "ns"
+notes = [25]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tRRD"
+grade = "LPDDR266"
+desc = "ACTIVE bank A to ACTIVE bank B delay"
+min = 15
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tWR"
+grade = "LPDDR266"
+desc = "write recovery time"
+min = 15.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tDAL"
+grade = "LPDDR266"
+desc = "auto precharge write recovery + precharge time = ceil(tWR/tCK) + ceil(tRP/tCK) (each term rounded up)"
+unit = "tCK"
+notes = [26]
+formula = "ceil(tWR/tCK) + ceil(tRP/tCK)"
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tWTR"
+grade = "LPDDR266"
+desc = "internal write to read command delay"
+min = 1
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tXSR"
+grade = "LPDDR266"
+desc = "self refresh exit to next valid command delay (the text of 5.11 calls it tXS)"
+min = 200.0
+unit = "ns"
+notes = [27]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tXP"
+grade = "LPDDR266"
+desc = "exit power down to next valid command delay"
+min = 25.0
+unit = "ns"
+notes = [28]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCKE"
+grade = "LPDDR266"
+desc = "CKE minimum pulse width (high and low pulse width)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tREF"
+grade = "LPDDR266"
+desc = "refresh period"
+max = 64.0
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tSRR"
+grade = "LPDDR266"
+desc = "MRS for SRR to READ (§3.2.3 text and Figure 9 note 5 call it tSSR)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tSRC"
+grade = "LPDDR266"
+desc = "READ of SRR to next valid command = CL + 1"
+unit = "tCK"
+notes = []
+formula = "CL + 1"
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tTQ"
+grade = "LPDDR266"
+desc = "internal temperature sensor to valid temperature output enable"
+min = 2
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tINIT"
+grade = "LPDDR266"
+desc = "valid clocks with NOP/DESELECT before the first command (initialization step 3; deep power-down exit, §5.13)"
+min = 200
+unit = "us"
+notes = []
+src = "JESD209B §3.1 step 3 (p.10); §5.13 (p.45)"
+
+[[param]]
+name = "tAC"
+grade = "LPDDR333"
+desc = "DQ output access time from CK/CK#"
+min = 2.0
+max = 5.5
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tDQSCK"
+grade = "LPDDR333"
+desc = "DQS output access time from CK/CK#"
+min = 2.0
+max = 5.5
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCH"
+grade = "LPDDR333"
+desc = "clock high-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCL"
+grade = "LPDDR333"
+desc = "clock low-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tHP"
+grade = "LPDDR333"
+desc = "clock half period = min(tCL, tCH); derived clock quality, no limit of its own"
+unit = "ns"
+notes = [10, 11]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR333"
+variant = "CL3"
+desc = "clock cycle time, CL = 3"
+min = 6.0
+max = 100.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR333"
+variant = "CL2"
+desc = "clock cycle time, CL = 2 (optional)"
+min = 12.0
+max = 100.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR333"
+variant = "fast"
+desc = "DQ and DM input setup time, input slew rate >= 1.0 V/ns"
+min = 0.6
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR333"
+variant = "fast"
+desc = "DQ and DM input hold time, input slew rate >= 1.0 V/ns"
+min = 0.6
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR333"
+variant = "slow"
+desc = "DQ and DM input setup time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 0.7
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR333"
+variant = "slow"
+desc = "DQ and DM input hold time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 0.7
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDIPW"
+grade = "LPDDR333"
+desc = "DQ and DM input pulse width"
+min = 2.1
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR333"
+variant = "fast"
+desc = "address and control input setup time"
+min = 1.1
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR333"
+variant = "fast"
+desc = "address and control input hold time"
+min = 1.1
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR333"
+variant = "slow"
+desc = "address and control input setup time"
+min = 1.3
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR333"
+variant = "slow"
+desc = "address and control input hold time"
+min = 1.3
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIPW"
+grade = "LPDDR333"
+desc = "address and control input pulse width"
+min = 2.7
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tLZ"
+grade = "LPDDR333"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+min = 1.0
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tHZ"
+grade = "LPDDR333"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+max = 5.5
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSQ"
+grade = "LPDDR333"
+desc = "DQS - DQ skew"
+max = 0.5
+unit = "ns"
+notes = [20]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tQH"
+grade = "LPDDR333"
+desc = "DQ / DQS output hold time from DQS = tHP - tQHS"
+unit = "ns"
+notes = [11]
+formula = "tHP - tQHS"
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tQHS"
+grade = "LPDDR333"
+desc = "data hold skew factor"
+max = 0.65
+unit = "ns"
+notes = [11]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSS"
+grade = "LPDDR333"
+desc = "write command to first DQS latching transition"
+min = 0.75
+max = 1.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSH"
+grade = "LPDDR333"
+desc = "DQS input high-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSL"
+grade = "LPDDR333"
+desc = "DQS input low-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDSS"
+grade = "LPDDR333"
+desc = "DQS falling edge to CK setup time"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDSH"
+grade = "LPDDR333"
+desc = "DQS falling edge hold time from CK"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tMRD"
+grade = "LPDDR333"
+desc = "MODE REGISTER SET command period"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPRES"
+grade = "LPDDR333"
+desc = "write preamble setup time"
+min = 0
+unit = "ns"
+notes = [21]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPST"
+grade = "LPDDR333"
+desc = "write postamble; the maximum is not a device limit (note 22)"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = [22]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPRE"
+grade = "LPDDR333"
+desc = "write preamble"
+min = 0.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR333"
+variant = "CL2"
+desc = "read preamble, CL = 2 (optional)"
+min = 0.5
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR333"
+variant = "CL3"
+desc = "read preamble, CL = 3"
+min = 0.9
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRPST"
+grade = "LPDDR333"
+desc = "read postamble"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRAS"
+grade = "LPDDR333"
+desc = "ACTIVE to PRECHARGE command period"
+min = 42
+max = 70000.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRC"
+grade = "LPDDR333"
+desc = "ACTIVE to ACTIVE command period = tRAS + tRP"
+unit = "ns"
+notes = []
+formula = "tRAS + tRP"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR333"
+variant = "64Mb-256Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period (the LPDDR200/266 table omits the 64 Mb row; the LPDDR333/370/400 table groups it with 128/256 Mb: used for all)"
+min = 80.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR333"
+variant = "512Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 110.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR333"
+variant = "1Gb-2Gb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 140.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR333"
+variant = "3-3-3"
+desc = "ACTIVE to READ or WRITE delay, speed bin (CL-tRCD-tRP) = 3-3-3"
+min = 18.0
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR333"
+variant = "3-3-3"
+desc = "PRECHARGE command period, speed bin 3-3-3"
+min = 18.0
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR333"
+variant = "3-4-4"
+desc = "ACTIVE to READ or WRITE delay, speed bin 3-4-4"
+min = 30.0
+unit = "ns"
+notes = [25]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR333"
+variant = "3-4-4"
+desc = "PRECHARGE command period, speed bin 3-4-4"
+min = 30.0
+unit = "ns"
+notes = [25]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRRD"
+grade = "LPDDR333"
+desc = "ACTIVE bank A to ACTIVE bank B delay"
+min = 12
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tWR"
+grade = "LPDDR333"
+desc = "write recovery time"
+min = 15.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tDAL"
+grade = "LPDDR333"
+desc = "auto precharge write recovery + precharge time = ceil(tWR/tCK) + ceil(tRP/tCK) (each term rounded up)"
+unit = "tCK"
+notes = [26]
+formula = "ceil(tWR/tCK) + ceil(tRP/tCK)"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tWTR"
+grade = "LPDDR333"
+desc = "internal write to read command delay"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tXSR"
+grade = "LPDDR333"
+desc = "self refresh exit to next valid command delay (the text of 5.11 calls it tXS)"
+min = 200.0
+unit = "ns"
+notes = [27]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tXP"
+grade = "LPDDR333"
+desc = "exit power down to next valid command delay"
+min = 25.0
+unit = "ns"
+notes = [28]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tCKE"
+grade = "LPDDR333"
+desc = "CKE minimum pulse width (high and low pulse width)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tREF"
+grade = "LPDDR333"
+desc = "refresh period"
+max = 64.0
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tSRR"
+grade = "LPDDR333"
+desc = "MRS for SRR to READ (§3.2.3 text and Figure 9 note 5 call it tSSR)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tSRC"
+grade = "LPDDR333"
+desc = "READ of SRR to next valid command = CL + 1"
+unit = "tCK"
+notes = []
+formula = "CL + 1"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tTQ"
+grade = "LPDDR333"
+desc = "internal temperature sensor to valid temperature output enable"
+min = 2
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tINIT"
+grade = "LPDDR333"
+desc = "valid clocks with NOP/DESELECT before the first command (initialization step 3; deep power-down exit, §5.13)"
+min = 200
+unit = "us"
+notes = []
+src = "JESD209B §3.1 step 3 (p.10); §5.13 (p.45)"
+
+[[param]]
+name = "tAC"
+grade = "LPDDR370"
+desc = "DQ output access time from CK/CK#"
+min = 2.0
+max = 5.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tDQSCK"
+grade = "LPDDR370"
+desc = "DQS output access time from CK/CK#"
+min = 2.0
+max = 5.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCH"
+grade = "LPDDR370"
+desc = "clock high-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCL"
+grade = "LPDDR370"
+desc = "clock low-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tHP"
+grade = "LPDDR370"
+desc = "clock half period = min(tCL, tCH); derived clock quality, no limit of its own"
+unit = "ns"
+notes = [10, 11]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR370"
+variant = "CL3"
+desc = "clock cycle time, CL = 3"
+min = 5.4
+max = 100.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR370"
+variant = "CL2"
+desc = "clock cycle time, CL = 2 (optional)"
+min = 12.0
+max = 100.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR370"
+variant = "CL4"
+desc = "clock cycle time, CL = 4 (optional)"
+min = 5.4
+max = 100.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR370"
+variant = "fast"
+desc = "DQ and DM input setup time, input slew rate >= 1.0 V/ns"
+min = 0.54
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR370"
+variant = "fast"
+desc = "DQ and DM input hold time, input slew rate >= 1.0 V/ns"
+min = 0.54
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR370"
+variant = "slow"
+desc = "DQ and DM input setup time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 0.64
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR370"
+variant = "slow"
+desc = "DQ and DM input hold time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 0.64
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDIPW"
+grade = "LPDDR370"
+desc = "DQ and DM input pulse width"
+min = 1.9
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR370"
+variant = "fast"
+desc = "address and control input setup time"
+min = 1.0
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR370"
+variant = "fast"
+desc = "address and control input hold time"
+min = 1.0
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR370"
+variant = "slow"
+desc = "address and control input setup time"
+min = 1.2
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR370"
+variant = "slow"
+desc = "address and control input hold time"
+min = 1.2
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIPW"
+grade = "LPDDR370"
+desc = "address and control input pulse width"
+min = 2.5
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tLZ"
+grade = "LPDDR370"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+min = 1.0
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tHZ"
+grade = "LPDDR370"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+max = 5.0
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSQ"
+grade = "LPDDR370"
+desc = "DQS - DQ skew"
+max = 0.45
+unit = "ns"
+notes = [20]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tQH"
+grade = "LPDDR370"
+desc = "DQ / DQS output hold time from DQS = tHP - tQHS"
+unit = "ns"
+notes = [11]
+formula = "tHP - tQHS"
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tQHS"
+grade = "LPDDR370"
+desc = "data hold skew factor"
+max = 0.5
+unit = "ns"
+notes = [11]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSS"
+grade = "LPDDR370"
+desc = "write command to first DQS latching transition"
+min = 0.75
+max = 1.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSH"
+grade = "LPDDR370"
+desc = "DQS input high-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSL"
+grade = "LPDDR370"
+desc = "DQS input low-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDSS"
+grade = "LPDDR370"
+desc = "DQS falling edge to CK setup time"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDSH"
+grade = "LPDDR370"
+desc = "DQS falling edge hold time from CK"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tMRD"
+grade = "LPDDR370"
+desc = "MODE REGISTER SET command period"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPRES"
+grade = "LPDDR370"
+desc = "write preamble setup time"
+min = 0
+unit = "ns"
+notes = [21]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPST"
+grade = "LPDDR370"
+desc = "write postamble; the maximum is not a device limit (note 22)"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = [22]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPRE"
+grade = "LPDDR370"
+desc = "write preamble"
+min = 0.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR370"
+variant = "CL2"
+desc = "read preamble, CL = 2 (optional)"
+min = 0.5
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR370"
+variant = "CL3"
+desc = "read preamble, CL = 3"
+min = 0.9
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR370"
+variant = "CL4"
+desc = "read preamble, CL = 4 (optional)"
+min = 0.9
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRPST"
+grade = "LPDDR370"
+desc = "read postamble"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRAS"
+grade = "LPDDR370"
+desc = "ACTIVE to PRECHARGE command period"
+min = 42
+max = 70000.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRC"
+grade = "LPDDR370"
+desc = "ACTIVE to ACTIVE command period = tRAS + tRP"
+unit = "ns"
+notes = []
+formula = "tRAS + tRP"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR370"
+variant = "64Mb-256Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period (the LPDDR200/266 table omits the 64 Mb row; the LPDDR333/370/400 table groups it with 128/256 Mb: used for all)"
+min = 80.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR370"
+variant = "512Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 110.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR370"
+variant = "1Gb-2Gb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 140.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR370"
+variant = "3-3-3"
+desc = "ACTIVE to READ or WRITE delay, speed bin (CL-tRCD-tRP) = 3-3-3"
+min = 16.2
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR370"
+variant = "3-3-3"
+desc = "PRECHARGE command period, speed bin 3-3-3"
+min = 16.2
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR370"
+variant = "3-4-4"
+desc = "ACTIVE to READ or WRITE delay, speed bin 3-4-4"
+min = 21.6
+unit = "ns"
+notes = [25]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR370"
+variant = "3-4-4"
+desc = "PRECHARGE command period, speed bin 3-4-4"
+min = 21.6
+unit = "ns"
+notes = [25]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRRD"
+grade = "LPDDR370"
+desc = "ACTIVE bank A to ACTIVE bank B delay"
+min = 10.8
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tWR"
+grade = "LPDDR370"
+desc = "write recovery time"
+min = 15.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tDAL"
+grade = "LPDDR370"
+desc = "auto precharge write recovery + precharge time = ceil(tWR/tCK) + ceil(tRP/tCK) (each term rounded up)"
+unit = "tCK"
+notes = [26]
+formula = "ceil(tWR/tCK) + ceil(tRP/tCK)"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tWTR"
+grade = "LPDDR370"
+desc = "internal write to read command delay"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tXSR"
+grade = "LPDDR370"
+desc = "self refresh exit to next valid command delay (the text of 5.11 calls it tXS)"
+min = 200.0
+unit = "ns"
+notes = [27]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tXP"
+grade = "LPDDR370"
+desc = "exit power down to next valid command delay"
+min = 25.0
+unit = "ns"
+notes = [28]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tCKE"
+grade = "LPDDR370"
+desc = "CKE minimum pulse width (high and low pulse width)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tREF"
+grade = "LPDDR370"
+desc = "refresh period"
+max = 64.0
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tSRR"
+grade = "LPDDR370"
+desc = "MRS for SRR to READ (§3.2.3 text and Figure 9 note 5 call it tSSR)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tSRC"
+grade = "LPDDR370"
+desc = "READ of SRR to next valid command = CL + 1"
+unit = "tCK"
+notes = []
+formula = "CL + 1"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tTQ"
+grade = "LPDDR370"
+desc = "internal temperature sensor to valid temperature output enable"
+min = 2
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tINIT"
+grade = "LPDDR370"
+desc = "valid clocks with NOP/DESELECT before the first command (initialization step 3; deep power-down exit, §5.13)"
+min = 200
+unit = "us"
+notes = []
+src = "JESD209B §3.1 step 3 (p.10); §5.13 (p.45)"
+
+[[param]]
+name = "tAC"
+grade = "LPDDR400"
+desc = "DQ output access time from CK/CK#"
+min = 2.0
+max = 5.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tDQSCK"
+grade = "LPDDR400"
+desc = "DQS output access time from CK/CK#"
+min = 2.0
+max = 5.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCH"
+grade = "LPDDR400"
+desc = "clock high-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCL"
+grade = "LPDDR400"
+desc = "clock low-level width"
+min = 0.45
+max = 0.55
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tHP"
+grade = "LPDDR400"
+desc = "clock half period = min(tCL, tCH); derived clock quality, no limit of its own"
+unit = "ns"
+notes = [10, 11]
+src = "JESD209B §7 Table 14 (p.54)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR400"
+variant = "CL3"
+desc = "clock cycle time, CL = 3"
+min = 5.0
+max = 100.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR400"
+variant = "CL2"
+desc = "clock cycle time, CL = 2 (optional)"
+min = 12.0
+max = 100.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tCK"
+grade = "LPDDR400"
+variant = "CL4"
+desc = "clock cycle time, CL = 4 (optional)"
+min = 5.0
+max = 100.0
+unit = "ns"
+notes = [12]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR400"
+variant = "fast"
+desc = "DQ and DM input setup time, input slew rate >= 1.0 V/ns"
+min = 0.48
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR400"
+variant = "fast"
+desc = "DQ and DM input hold time, input slew rate >= 1.0 V/ns"
+min = 0.48
+unit = "ns"
+notes = [13, 14, 15]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDS"
+grade = "LPDDR400"
+variant = "slow"
+desc = "DQ and DM input setup time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 0.58
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDH"
+grade = "LPDDR400"
+variant = "slow"
+desc = "DQ and DM input hold time, input slew rate >= 0.5 V/ns and < 1.0 V/ns"
+min = 0.58
+unit = "ns"
+notes = [13, 14, 16]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDIPW"
+grade = "LPDDR400"
+desc = "DQ and DM input pulse width"
+min = 1.8
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR400"
+variant = "fast"
+desc = "address and control input setup time"
+min = 0.9
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR400"
+variant = "fast"
+desc = "address and control input hold time"
+min = 0.9
+unit = "ns"
+notes = [15, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIS"
+grade = "LPDDR400"
+variant = "slow"
+desc = "address and control input setup time"
+min = 1.1
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIH"
+grade = "LPDDR400"
+variant = "slow"
+desc = "address and control input hold time"
+min = 1.1
+unit = "ns"
+notes = [16, 18]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tIPW"
+grade = "LPDDR400"
+desc = "address and control input pulse width"
+min = 2.3
+unit = "ns"
+notes = [17]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tLZ"
+grade = "LPDDR400"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+min = 1.0
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tHZ"
+grade = "LPDDR400"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+max = 5.0
+unit = "ns"
+notes = [19]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSQ"
+grade = "LPDDR400"
+desc = "DQS - DQ skew"
+max = 0.4
+unit = "ns"
+notes = [20]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tQH"
+grade = "LPDDR400"
+desc = "DQ / DQS output hold time from DQS = tHP - tQHS"
+unit = "ns"
+notes = [11]
+formula = "tHP - tQHS"
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tQHS"
+grade = "LPDDR400"
+desc = "data hold skew factor"
+max = 0.5
+unit = "ns"
+notes = [11]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSS"
+grade = "LPDDR400"
+desc = "write command to first DQS latching transition"
+min = 0.75
+max = 1.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSH"
+grade = "LPDDR400"
+desc = "DQS input high-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDQSL"
+grade = "LPDDR400"
+desc = "DQS input low-level width"
+min = 0.4
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDSS"
+grade = "LPDDR400"
+desc = "DQS falling edge to CK setup time"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tDSH"
+grade = "LPDDR400"
+desc = "DQS falling edge hold time from CK"
+min = 0.2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tMRD"
+grade = "LPDDR400"
+desc = "MODE REGISTER SET command period"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPRES"
+grade = "LPDDR400"
+desc = "write preamble setup time"
+min = 0
+unit = "ns"
+notes = [21]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPST"
+grade = "LPDDR400"
+desc = "write postamble; the maximum is not a device limit (note 22)"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = [22]
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tWPRE"
+grade = "LPDDR400"
+desc = "write preamble"
+min = 0.25
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.55)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR400"
+variant = "CL2"
+desc = "read preamble, CL = 2 (optional)"
+min = 0.5
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR400"
+variant = "CL3"
+desc = "read preamble, CL = 3"
+min = 0.9
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRPRE"
+grade = "LPDDR400"
+variant = "CL4"
+desc = "read preamble, CL = 4 (optional)"
+min = 0.9
+max = 1.1
+unit = "tCK"
+notes = [23]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRPST"
+grade = "LPDDR400"
+desc = "read postamble"
+min = 0.4
+max = 0.6
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRAS"
+grade = "LPDDR400"
+desc = "ACTIVE to PRECHARGE command period"
+min = 40
+max = 70000.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRC"
+grade = "LPDDR400"
+desc = "ACTIVE to ACTIVE command period = tRAS + tRP"
+unit = "ns"
+notes = []
+formula = "tRAS + tRP"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR400"
+variant = "64Mb-256Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period (the LPDDR200/266 table omits the 64 Mb row; the LPDDR333/370/400 table groups it with 128/256 Mb: used for all)"
+min = 80.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR400"
+variant = "512Mb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 110.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRFC"
+grade = "LPDDR400"
+variant = "1Gb-2Gb"
+desc = "AUTO REFRESH to ACTIVE / AUTO REFRESH command period"
+min = 140.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR400"
+variant = "3-3-3"
+desc = "ACTIVE to READ or WRITE delay, speed bin (CL-tRCD-tRP) = 3-3-3"
+min = 15.0
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR400"
+variant = "3-3-3"
+desc = "PRECHARGE command period, speed bin 3-3-3"
+min = 15.0
+unit = "ns"
+notes = [24]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRCD"
+grade = "LPDDR400"
+variant = "3-4-4"
+desc = "ACTIVE to READ or WRITE delay, speed bin 3-4-4"
+min = 20.0
+unit = "ns"
+notes = [25]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRP"
+grade = "LPDDR400"
+variant = "3-4-4"
+desc = "PRECHARGE command period, speed bin 3-4-4"
+min = 20.0
+unit = "ns"
+notes = [25]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tRRD"
+grade = "LPDDR400"
+desc = "ACTIVE bank A to ACTIVE bank B delay"
+min = 10
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tWR"
+grade = "LPDDR400"
+desc = "write recovery time"
+min = 15.0
+unit = "ns"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tDAL"
+grade = "LPDDR400"
+desc = "auto precharge write recovery + precharge time = ceil(tWR/tCK) + ceil(tRP/tCK) (each term rounded up)"
+unit = "tCK"
+notes = [26]
+formula = "ceil(tWR/tCK) + ceil(tRP/tCK)"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tWTR"
+grade = "LPDDR400"
+desc = "internal write to read command delay"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tXSR"
+grade = "LPDDR400"
+desc = "self refresh exit to next valid command delay (the text of 5.11 calls it tXS)"
+min = 200.0
+unit = "ns"
+notes = [27]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tXP"
+grade = "LPDDR400"
+desc = "exit power down to next valid command delay"
+min = 25.0
+unit = "ns"
+notes = [28]
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tCKE"
+grade = "LPDDR400"
+desc = "CKE minimum pulse width (high and low pulse width)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tREF"
+grade = "LPDDR400"
+desc = "refresh period"
+max = 64.0
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tSRR"
+grade = "LPDDR400"
+desc = "MRS for SRR to READ (§3.2.3 text and Figure 9 note 5 call it tSSR)"
+min = 2
+unit = "tCK"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tSRC"
+grade = "LPDDR400"
+desc = "READ of SRR to next valid command = CL + 1"
+unit = "tCK"
+notes = []
+formula = "CL + 1"
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tTQ"
+grade = "LPDDR400"
+desc = "internal temperature sensor to valid temperature output enable"
+min = 2
+unit = "ms"
+notes = []
+src = "JESD209B §7 Table 14 (p.56)"
+
+[[param]]
+name = "tINIT"
+grade = "LPDDR400"
+desc = "valid clocks with NOP/DESELECT before the first command (initialization step 3; deep power-down exit, §5.13)"
+min = 200
+unit = "us"
+notes = []
+src = "JESD209B §3.1 step 3 (p.10); §5.13 (p.45)"
+
+[[refi]]
+density = "64Mb"
+width = 16
+tREFI_us = 15.6
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "128Mb"
+width = 16
+tREFI_us = 15.6
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "256Mb"
+width = 16
+tREFI_us = 7.8
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "512Mb"
+width = 16
+tREFI_us = 7.8
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "1Gb"
+width = 16
+tREFI_us = 7.8
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "2Gb"
+width = 16
+tREFI_us = 7.8
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "64Mb"
+width = 32
+tREFI_us = 15.6
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "128Mb"
+width = 32
+tREFI_us = 15.6
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "256Mb"
+width = 32
+tREFI_us = 15.6
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "512Mb"
+width = 32
+tREFI_us = 7.8
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "1Gb"
+width = 32
+tREFI_us = 7.8
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+[[refi]]
+density = "2Gb"
+width = 32
+tREFI_us = 7.8
+src = "JESD209B §2.2 Table 2 (p.3); Table 14 note 30 (max 8 x tREFI between refresh commands)"
+
+# ---- nCK at the nominal clock of the grade (defined here: ceil(ps / tCK))
+[[resolved]]
+grade = "LPDDR200"
+name = "tRAS"
+tck_ps = 10000
+min_ps = 50000
+min_nck = 5
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tRRD"
+tck_ps = 10000
+min_ps = 15000
+min_nck = 2
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tWR"
+tck_ps = 10000
+min_ps = 15000
+min_nck = 2
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tXSR"
+tck_ps = 10000
+min_ps = 200000
+min_nck = 20
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tXP"
+tck_ps = 10000
+min_ps = 25000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tRCD"
+variant = "3-3-3"
+tck_ps = 10000
+min_ps = 30000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tRP"
+variant = "3-3-3"
+tck_ps = 10000
+min_ps = 30000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tRC"
+variant = "3-3-3"
+tck_ps = 10000
+min_ps = 80000
+min_nck = 8
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tDAL"
+variant = "3-3-3"
+tck_ps = 10000
+min_nck = 5
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tRFC"
+variant = "64Mb-256Mb"
+tck_ps = 10000
+min_ps = 80000
+min_nck = 8
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tRFC"
+variant = "512Mb"
+tck_ps = 10000
+min_ps = 110000
+min_nck = 11
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR200"
+name = "tRFC"
+variant = "1Gb-2Gb"
+tck_ps = 10000
+min_ps = 140000
+min_nck = 14
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRAS"
+tck_ps = 7500
+min_ps = 45000
+min_nck = 6
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRRD"
+tck_ps = 7500
+min_ps = 15000
+min_nck = 2
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tWR"
+tck_ps = 7500
+min_ps = 15000
+min_nck = 2
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tXSR"
+tck_ps = 7500
+min_ps = 200000
+min_nck = 27
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tXP"
+tck_ps = 7500
+min_ps = 25000
+min_nck = 4
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRCD"
+variant = "3-3-3"
+tck_ps = 7500
+min_ps = 22500
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRP"
+variant = "3-3-3"
+tck_ps = 7500
+min_ps = 22500
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRC"
+variant = "3-3-3"
+tck_ps = 7500
+min_ps = 67500
+min_nck = 9
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tDAL"
+variant = "3-3-3"
+tck_ps = 7500
+min_nck = 5
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRCD"
+variant = "3-4-4"
+tck_ps = 7500
+min_ps = 30000
+min_nck = 4
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRP"
+variant = "3-4-4"
+tck_ps = 7500
+min_ps = 30000
+min_nck = 4
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRC"
+variant = "3-4-4"
+tck_ps = 7500
+min_ps = 75000
+min_nck = 10
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tDAL"
+variant = "3-4-4"
+tck_ps = 7500
+min_nck = 6
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRFC"
+variant = "64Mb-256Mb"
+tck_ps = 7500
+min_ps = 80000
+min_nck = 11
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRFC"
+variant = "512Mb"
+tck_ps = 7500
+min_ps = 110000
+min_nck = 15
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR266"
+name = "tRFC"
+variant = "1Gb-2Gb"
+tck_ps = 7500
+min_ps = 140000
+min_nck = 19
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRAS"
+tck_ps = 6000
+min_ps = 42000
+min_nck = 7
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRRD"
+tck_ps = 6000
+min_ps = 12000
+min_nck = 2
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tWR"
+tck_ps = 6000
+min_ps = 15000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tXSR"
+tck_ps = 6000
+min_ps = 200000
+min_nck = 34
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tXP"
+tck_ps = 6000
+min_ps = 25000
+min_nck = 5
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRCD"
+variant = "3-3-3"
+tck_ps = 6000
+min_ps = 18000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRP"
+variant = "3-3-3"
+tck_ps = 6000
+min_ps = 18000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRC"
+variant = "3-3-3"
+tck_ps = 6000
+min_ps = 60000
+min_nck = 10
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tDAL"
+variant = "3-3-3"
+tck_ps = 6000
+min_nck = 6
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRCD"
+variant = "3-4-4"
+tck_ps = 6000
+min_ps = 30000
+min_nck = 5
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRP"
+variant = "3-4-4"
+tck_ps = 6000
+min_ps = 30000
+min_nck = 5
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRC"
+variant = "3-4-4"
+tck_ps = 6000
+min_ps = 72000
+min_nck = 12
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tDAL"
+variant = "3-4-4"
+tck_ps = 6000
+min_nck = 8
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRFC"
+variant = "64Mb-256Mb"
+tck_ps = 6000
+min_ps = 80000
+min_nck = 14
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRFC"
+variant = "512Mb"
+tck_ps = 6000
+min_ps = 110000
+min_nck = 19
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR333"
+name = "tRFC"
+variant = "1Gb-2Gb"
+tck_ps = 6000
+min_ps = 140000
+min_nck = 24
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRAS"
+tck_ps = 5400
+min_ps = 42000
+min_nck = 8
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRRD"
+tck_ps = 5400
+min_ps = 10800
+min_nck = 2
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tWR"
+tck_ps = 5400
+min_ps = 15000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tXSR"
+tck_ps = 5400
+min_ps = 200000
+min_nck = 38
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tXP"
+tck_ps = 5400
+min_ps = 25000
+min_nck = 5
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRCD"
+variant = "3-3-3"
+tck_ps = 5400
+min_ps = 16200
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRP"
+variant = "3-3-3"
+tck_ps = 5400
+min_ps = 16200
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRC"
+variant = "3-3-3"
+tck_ps = 5400
+min_ps = 58200
+min_nck = 11
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tDAL"
+variant = "3-3-3"
+tck_ps = 5400
+min_nck = 6
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRCD"
+variant = "3-4-4"
+tck_ps = 5400
+min_ps = 21600
+min_nck = 4
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRP"
+variant = "3-4-4"
+tck_ps = 5400
+min_ps = 21600
+min_nck = 4
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRC"
+variant = "3-4-4"
+tck_ps = 5400
+min_ps = 63600
+min_nck = 12
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tDAL"
+variant = "3-4-4"
+tck_ps = 5400
+min_nck = 7
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRFC"
+variant = "64Mb-256Mb"
+tck_ps = 5400
+min_ps = 80000
+min_nck = 15
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRFC"
+variant = "512Mb"
+tck_ps = 5400
+min_ps = 110000
+min_nck = 21
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR370"
+name = "tRFC"
+variant = "1Gb-2Gb"
+tck_ps = 5400
+min_ps = 140000
+min_nck = 26
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRAS"
+tck_ps = 5000
+min_ps = 40000
+min_nck = 8
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRRD"
+tck_ps = 5000
+min_ps = 10000
+min_nck = 2
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tWR"
+tck_ps = 5000
+min_ps = 15000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tXSR"
+tck_ps = 5000
+min_ps = 200000
+min_nck = 40
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tXP"
+tck_ps = 5000
+min_ps = 25000
+min_nck = 5
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRCD"
+variant = "3-3-3"
+tck_ps = 5000
+min_ps = 15000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRP"
+variant = "3-3-3"
+tck_ps = 5000
+min_ps = 15000
+min_nck = 3
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRC"
+variant = "3-3-3"
+tck_ps = 5000
+min_ps = 55000
+min_nck = 11
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tDAL"
+variant = "3-3-3"
+tck_ps = 5000
+min_nck = 6
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRCD"
+variant = "3-4-4"
+tck_ps = 5000
+min_ps = 20000
+min_nck = 4
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRP"
+variant = "3-4-4"
+tck_ps = 5000
+min_ps = 20000
+min_nck = 4
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRC"
+variant = "3-4-4"
+tck_ps = 5000
+min_ps = 60000
+min_nck = 12
+src = "defined here (tRC = tRAS + tRP, ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tDAL"
+variant = "3-4-4"
+tck_ps = 5000
+min_nck = 7
+src = "JESD209B §7 Table 14 note 26 (each term rounded up)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRFC"
+variant = "64Mb-256Mb"
+tck_ps = 5000
+min_ps = 80000
+min_nck = 16
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRFC"
+variant = "512Mb"
+tck_ps = 5000
+min_ps = 110000
+min_nck = 22
+src = "defined here (ceil)"
+
+[[resolved]]
+grade = "LPDDR400"
+name = "tRFC"
+variant = "1Gb-2Gb"
+tck_ps = 5000
+min_ps = 140000
+min_nck = 28
+src = "defined here (ceil)"
+

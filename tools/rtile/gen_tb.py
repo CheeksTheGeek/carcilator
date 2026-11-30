@@ -159,7 +159,7 @@ def main():
         elif app == 'ref':
             L.append(f"  rtile_ref #(.NSEG({n}), {msix}) {inst} (")
         else:
-            vfs = ', '.join(f'.V{j}({p.get(f"VF_COUNT_{j}", 0)})' for j in range(4))
+            vfs = ', '.join(f'.V{j}({p.get(f"VF_COUNT_{j}", 0)})' for j in range(8))
             has_cii = pn('p0_cii_req_o', k) in names
             L.append(f"  rtile_ref_sr #(.NSEG({n}), .SDW({4 if cls in ('x4', 'x4w') else 8}), .NPF({p.get('FUNCS', 1)}), {vfs}, {msix}, "
                      f".CII({1 if has_cii else 0}), .VSEC({1 if has_cii else 0}), .PORTID({k}), .BIFW({1 if cls in ('x8w', 'x4w') else 0}), .VFRD({1 if p.get('VF_COUNT_0', 0) else 0})) {inst} (")

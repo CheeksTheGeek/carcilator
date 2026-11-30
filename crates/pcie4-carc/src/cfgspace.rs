@@ -184,7 +184,7 @@ pub fn image_pf(c: &CoreCfg, pf: usize) -> Vec<(u32, u32, u32)> {
     cc.device_id = c.device_id.wrapping_add(0x100 * pf as u16);
     let mut v = image_base(&cc);
     let (ari, sr) = (ari_cap(c), sriov_cap(c));
-    let has_sr = m.vfs[pf] != 0;
+    let has_sr = m.vf_count(pf) != 0;
     if let Some(d) = v.iter_mut().find(|w| w.0 == DSN_CAP) {
         d.1 = 0x0001_0003 | ari << 20;
     }
@@ -194,7 +194,7 @@ pub fn image_pf(c: &CoreCfg, pf: usize) -> Vec<(u32, u32, u32)> {
     let nf = if pf + 1 < m.pfs as usize { pf as u32 + 1 } else { 0 };
     v.push((ari + 4, nf << 8, all)); // ARI capability: next function number [15:8]; control read-only 0
     if has_sr {
-        let n = u32::from(m.vfs[pf]);
+        let n = u32::from(m.vf_count(pf));
         v.push((sr, 0x0001_0010, all));
         v.push((sr + 4, 0, all)); // SR-IOV capabilities
         // control writable, status read-only; ARI Capable Hierarchy (bit 4) is RW in the lowest-numbered PF and hardwired 0 in the
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn a_vf_has_only_bus_master_and_flr_writable() {
-        let c = CoreCfg { multi: Some(crate::cfg::MultiCfg { pfs: 1, vfs: [2, 0, 0, 0], vf_device_id: 0xa03f, vf_bars: Default::default(), vf_msix_table_size: 2, vf_msix_table_off: 0, vf_msix_pba_off: 0x100 }), ..cfg() };
+        let c = CoreCfg { multi: Some(crate::cfg::MultiCfg { pfs: 1, vfs: [2, 0, 0, 0], vfs_hi: [0; 4], vf_device_id: 0xa03f, vf_bars: Default::default(), vf_msix_table_size: 2, vf_msix_table_off: 0, vf_msix_pba_off: 0x100 }), ..cfg() };
         let img = image_vf(&c, 2, 0, 0x100);
         assert_eq!(word(&img, 0).0, 0xffff_ffff, "Vendor ID and Device ID of a VF read FFFFh");
         assert_eq!(!word(&img, 4).1 & 0xffff, 4);

@@ -74,6 +74,8 @@ pub struct Inputs {
     /// FLR done as one bit per function number.
     pub msix_func: u8,
     pub flr_done_mask: u64,
+    /// The same for functions 64..255 (word k = functions 64 (k + 1) ..).
+    pub flr_done_hi: [u64; 3],
     /// `cfg_dsn`.
     pub dsn: u64,
     /// Unknown (X/Z) bits seen on the inputs, for the CHK-TL checker (the glue fills these).
@@ -124,6 +126,8 @@ pub struct Outputs {
     pub fn_msix_mask: Vec<bool>,
     pub fn_present: Vec<bool>,
     pub flr_fn: u64,
+    /// The same for functions 64..255.
+    pub flr_fn_hi: [u64; 3],
     /// Lines to print (host program output, core diagnostics).
     pub log: Vec<String>,
     /// The host program ended: `Some(pass)`.
@@ -298,7 +302,7 @@ pub struct Core {
     flr_cycles: u64,
     /// Multi-function core: the functions (other than 0) in FLR, one bit per function number.
     multi: Option<Rc<RefCell<crate::multifn::MultiFn>>>,
-    fn_flr: u64,
+    fn_flr: [u64; 4],
     flr_pf0_seen: bool,
     /// Command register Interrupt Disable seen last tick, and how many times it toggled while the application held a line high
     /// (each toggle changes the level the engine acts on: a Deassert / Assert_INTx the application did not ask for).
@@ -486,7 +490,7 @@ impl Core {
             flr_restoring: None,
             flr_cycles: 0,
             multi,
-            fn_flr: 0,
+            fn_flr: [0; 4],
             flr_pf0_seen: false,
             intx_dis_prev: false,
             intx_gated: 0,
@@ -1183,13 +1187,16 @@ impl Core {
         // takes its VFs along
         if let Some(m) = self.multi.clone() {
             while let Some(f) = m.borrow_mut().take_flr() {
-                self.fn_flr |= 1 << f;
+                self.fn_flr[f / 64] |= 1 << (f % 64);
                 self.irq_q.clear();
             }
-            let done = i.flr_done_mask & self.fn_flr & !1;
-            for f in (1..64).filter(|f| done >> f & 1 != 0) {
-                m.borrow_mut().reset_function(f);
-                self.fn_flr &= !(1 << f);
+            let nf = m.borrow().functions();
+            for f in 1..nf {
+                let word = if f < 64 { i.flr_done_mask } else { i.flr_done_hi[f / 64 - 1] };
+                if word >> (f % 64) & 1 != 0 && self.fn_flr[f / 64] >> (f % 64) & 1 != 0 {
+                    m.borrow_mut().reset_function(f);
+                    self.fn_flr[f / 64] &= !(1 << (f % 64));
+                }
             }
             if !self.flr_active && self.flr_pf0_seen {
                 m.borrow_mut().reset_vfs(0);
@@ -1211,7 +1218,8 @@ impl Core {
             self.flr_cycles = 0;
         }
         o.flr_in_process = self.flr_active;
-        o.flr_fn = self.fn_flr | u64::from(self.flr_active);
+        o.flr_fn = self.fn_flr[0] | u64::from(self.flr_active);
+        o.flr_fn_hi = [self.fn_flr[1], self.fn_flr[2], self.fn_flr[3]];
         if !self.ext_tags_added && devctl >> 8 & 1 != 0 {
             self.ext_tags_added = true;
             self.free_tags.extend(32..=255u8);

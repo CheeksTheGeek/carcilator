@@ -31,6 +31,10 @@ module rtile_ref_sr #(
   parameter integer V1 = 0,
   parameter integer V2 = 0,
   parameter integer V3 = 0,
+  parameter integer V4 = 0,
+  parameter integer V5 = 0,
+  parameter integer V6 = 0,
+  parameter integer V7 = 0,
   parameter integer MSIX_NV = 16,
   parameter integer MSIX_TBL_OFF = 32'hE000,
   parameter integer MSIX_PBA_OFF = 32'hF800,
@@ -146,7 +150,7 @@ module rtile_ref_sr #(
   reg  [2:0]     tl_cfg_func;
   reg  [15:0]    cfg_sweeps;
 
-  ptile_ref_sr #(.NSEG(1), .SDW(SDW), .NPF(NPF), .V0(V0), .V1(V1), .V2(V2), .V3(V3), .MSIX_NV(MSIX_NV), .MSIX_TBL_OFF(MSIX_TBL_OFF), .MSIX_PBA_OFF(MSIX_PBA_OFF),
+  ptile_ref_sr #(.NSEG(1), .SDW(SDW), .NPF(NPF), .V0(V0), .V1(V1), .V2(V2), .V3(V3), .V4(V4), .V5(V5), .V6(V6), .V7(V7), .MSIX_NV(MSIX_NV), .MSIX_TBL_OFF(MSIX_TBL_OFF), .MSIX_PBA_OFF(MSIX_PBA_OFF),
                  .CII(CII), .VSEC(VSEC), .PORTID(PORTID), .CFGSYNC(1)) dev (
     .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
     .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),

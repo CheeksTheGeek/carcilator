@@ -29,6 +29,10 @@ module ptile_ref_sr #(
   parameter integer V1 = 0,
   parameter integer V2 = 0,
   parameter integer V3 = 0,
+  parameter integer V4 = 0,
+  parameter integer V5 = 0,
+  parameter integer V6 = 0,
+  parameter integer V7 = 0,
   parameter integer MSIX_NV = 16,
   parameter integer MSIX_TBL_OFF = 32'hE000,
   parameter integer MSIX_PBA_OFF = 32'hF800,
@@ -90,7 +94,7 @@ module ptile_ref_sr #(
   // complete reads of every PF's configuration so far (CFGSYNC = 1)
   input  wire [15:0] cfg_sweeps = 16'h0
 );
-  localparam integer NV = V0 + V1 + V2 + V3;
+  localparam integer NV = V0 + V1 + V2 + V3 + V4 + V5 + V6 + V7;
   localparam integer NCTX = NPF + NV;
   localparam integer EW = (SDW == 8) ? 3 : 2;
   localparam integer SW = SDW * 32;
@@ -118,42 +122,43 @@ module ptile_ref_sr #(
   wire rst = ~reset_status_n | ~link_up;
 
   // ------------------------------------------------------------------ function contexts
-  function [7:0] ctx_pf(input [7:0] c);
-    integer k;
+  function integer vcount(input integer p);
+    case (p)
+      0: vcount = V0; 1: vcount = V1; 2: vcount = V2; 3: vcount = V3;
+      4: vcount = V4; 5: vcount = V5; 6: vcount = V6; 7: vcount = V7;
+      default: vcount = 0;
+    endcase
+  endfunction
+  // the first VF context of PF p (the VF contexts follow the PF contexts, PF 0's VFs first)
+  function integer vbase(input integer p);
+    integer q;
     begin
-      if (int'(c) < NPF) ctx_pf = c;
-      else begin
-        k = int'(c) - NPF;
-        if (k < V0) ctx_pf = 8'd0;
-        else if (k < V0 + V1) ctx_pf = 8'd1;
-        else if (k < V0 + V1 + V2) ctx_pf = 8'd2;
-        else ctx_pf = 8'd3;
+      vbase = NPF;
+      for (q = 0; q < p; q = q + 1) vbase = vbase + vcount(q);
+    end
+  endfunction
+  function [7:0] ctx_pf(input [7:0] c);
+    integer p;
+    begin
+      ctx_pf = c;
+      if (int'(c) >= NPF) begin
+        ctx_pf = 8'd0;
+        for (p = 0; p < 8; p = p + 1) if (int'(c) >= vbase(p) && int'(c) < vbase(p) + vcount(p)) ctx_pf = 8'(p);
       end
     end
   endfunction
   function [11:0] ctx_vf(input [7:0] c);
-    integer k;
+    reg [7:0] p;
     begin
-      if (c < NPF) ctx_vf = 12'd0;
-      else begin
-        k = int'(c) - NPF;
-        if (k < V0) ctx_vf = 12'(k);
-        else if (k < V0 + V1) ctx_vf = 12'(k - V0);
-        else if (k < V0 + V1 + V2) ctx_vf = 12'(k - V0 - V1);
-        else ctx_vf = 12'(k - V0 - V1 - V2);
-      end
+      p = ctx_pf(c);
+      ctx_vf = (int'(c) < NPF) ? 12'd0 : 12'(int'(c) - vbase(int'(p)));
     end
   endfunction
   // the context a (PF, vf_active, VF number) names
   function [7:0] ctx_of(input [2:0] pf, input vfa, input [10:0] vf);
     begin
       if (!vfa) ctx_of = {5'b0, pf};
-      else case (pf)
-        3'd0: ctx_of = 8'(NPF + vf);
-        3'd1: ctx_of = 8'(NPF + V0 + vf);
-        3'd2: ctx_of = 8'(NPF + V0 + V1 + vf);
-        default: ctx_of = 8'(NPF + V0 + V1 + V2 + vf);
-      endcase
+      else ctx_of = 8'(vbase(int'(pf)) + int'(vf));
     end
   endfunction
   // tx_st_hdr_i[95:80] of a context: {vf_num[11:0], vf_active, func_num[2:0]}
@@ -508,8 +513,9 @@ module ptile_ref_sr #(
       go_pend <= {NCTX{1'b0}}; dead <= {NCTX{1'b0}}; dead_cnt <= 7'd0; irq_ctx <= 8'd0; cg_ctx <= 8'd0;
       for (fi = 0; fi < NCTX; fi = fi + 1) begin
         st_ec[fi] <= 4'h0; r_src_lo[fi] <= 32'h0; r_src_hi[fi] <= 32'h0; r_len[fi] <= 32'h0; r_dst[fi] <= 32'h0; r_irq[fi] <= 32'h0;
+        pba[fi*256 +: 256] <= 256'h0;
       end
-      pba <= {NCTX*256{1'b0}}; app_int <= 8'h0; irq_go <= 1'b0; scan <= 9'd0; sctx <= 8'd0;
+      app_int <= 8'h0; irq_go <= 1'b0; scan <= 9'd0; sctx <= 8'd0;
       flr_completed_pf <= 8'h0; flr_prev <= 8'h0; flr_completed_vf <= 1'b0; flr_pend_vf <= 1'b0; flr_pend_pf <= 8'h0;
     end else begin
       if (clr_done) st_done[pulse_ctx] <= 1'b0;

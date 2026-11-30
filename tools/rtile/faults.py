@@ -37,6 +37,8 @@ FAULTS = {
     'vf-flr-wrong-vf': (23, 'RT-FL-07', '', 'ptile_vf_flr', 'sr8', 0, 'PTILE_FAULT'),
     # PF INTx of PFs beyond PF0 (app_int_i[1] dropped before app_int_ready_o)
     'pf1-short-intx': (44, 'RT-IN-01', '', 'ptile_intx_pf', 'sr8', 0, 'PTILE_FAULT'),
+    # function counts at scale: the VF FLR answered for the wrong VF on the 8 PF / 240 VF configuration
+    'scale-vf-flr-wrong-vf': (23, 'RT-FL-07', '', 'ptile_sriov_scale', 'sr8x', 0, 'PTILE_FAULT'),
     # the R-tile's interface faults in the function-aware application
     'sr-reconfig-pipelined': (25, 'RT-RC-02', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
     'sr-reconfig-dropped': (24, 'RT-RC-01', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),

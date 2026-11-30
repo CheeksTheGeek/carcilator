@@ -852,6 +852,11 @@ impl Host {
         self.enumerate_inner().await
     }
 
+    /// `TotalVFs` of every PF slot of a multi-function core (all 0 for a single-function core).
+    pub fn vf_counts(&self) -> [u16; 8] {
+        self.mail.borrow().multi.as_ref().map_or([0; 8], |m| m.borrow().multi().vf_counts())
+    }
+
     /// Physical functions of the core (1 for a single-function core).
     pub fn pf_count(&self) -> u8 {
         self.mail.borrow().multi.as_ref().map_or(1, |m| m.borrow().multi().pfs)

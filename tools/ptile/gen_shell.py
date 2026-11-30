@@ -126,16 +126,17 @@ def params(c, port=0):
     # SR-IOV / several PFs (guide 3.2.1): pf_count PFs (the core models up to 4), vf_count_pf<n> VFs of PF n (VF numbers follow the PFs in the
     # order of Tbl 15), the VFs' device ID, BARs and MSI-X capability
     pfs = num(c.get('pf_count'), 1)
-    vfs = [num(c.get(f'vf_count_pf{k}'), 0) for k in range(4)]
-    if not 1 <= pfs <= 4:
-        raise SystemExit(f'gen_shell: pf_count {pfs}: the shell models 1..4 physical functions')
+    vfs = [num(c.get(f'vf_count_pf{k}'), 0) for k in range(8)]
+    if not 1 <= pfs <= 8:
+        raise SystemExit(f'gen_shell: pf_count {pfs}: the shell models 1..8 physical functions')
     if any(vfs[pfs:]):
         raise SystemExit('gen_shell: vf_count_pf<n> of a PF that does not exist')
-    if sum(vfs) > 64 - 4:
-        raise SystemExit(f'gen_shell: {sum(vfs)} VFs: the core models at most 60 virtual functions')
+    slots = 8 if pfs > 4 else 4
+    if sum(vfs) > 256 - slots:
+        raise SystemExit(f'gen_shell: {sum(vfs)} VFs: the core models at most {256 - slots} virtual functions with {pfs} PF(s) (an eight-bit ARI function number: PFs + VFs <= 256; the guide has 2048)')
     if pfs > 1 or sum(vfs):
         p['FUNCS'] = pfs
-        for k in range(4):
+        for k in range(8):
             p[f'VF_COUNT_{k}'] = vfs[k]
         p['VF_DEVICE_ID'] = num(c.get('vf_device_id'), 0xe0f0)
         for i in range(6):
@@ -154,7 +155,7 @@ def is_cii(p):
 
 
 def is_sriov(p):
-    return sum(p.get(f'VF_COUNT_{k}', 0) for k in range(4)) > 0
+    return sum(p.get(f'VF_COUNT_{k}', 0) for k in range(8)) > 0
 
 
 def decl(d, wd):

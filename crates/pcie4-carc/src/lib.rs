@@ -558,6 +558,7 @@ impl Foreign for Pcie4Core {
             flr_done: (io.input_u64(i.flr_done) & 0xf) as u8,
             msix_func: 0,
             flr_done_mask: 0,
+            flr_done_hi: [0; 3],
             dsn: io.input_u64(i.dsn),
             x_cc: sx(io, &i.cc),
             x_rq: sx(io, &i.rq),

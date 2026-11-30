@@ -10,7 +10,6 @@
 
 use crate::conv::{self, FnMap};
 use pcie4_axis::{tuser_width, Beat, CcPacker, CqUnpacker, Interface, RcUnpacker, RqPacker};
-use pcie4_carc::cfg::PF_SLOTS;
 use pcie4_carc::cfg::CoreCfg;
 use pcie4_carc::core::{Core, Inputs, Outputs, StreamIn};
 use ptile_axis::Tlp;
@@ -61,6 +60,22 @@ pub struct FlrIn {
     pub vf: Option<(u8, u16)>,
 }
 
+/// A set of function numbers (256 ARI functions).
+#[derive(Clone, Copy, Default)]
+struct FnBits([u64; 4]);
+
+impl FnBits {
+    fn get(&self, f: u8) -> bool {
+        self.0[usize::from(f) / 64] >> (f % 64) & 1 != 0
+    }
+    fn set(&mut self, f: u8) {
+        self.0[usize::from(f) / 64] |= 1 << (f % 64);
+    }
+    fn clear(&mut self, f: u8) {
+        self.0[usize::from(f) / 64] &= !(1 << (f % 64));
+    }
+}
+
 pub struct Bridge {
     core: Core,
     cqu: CqUnpacker,
@@ -92,8 +107,8 @@ pub struct Bridge {
     /// The function numbering of the core as the interface names functions.
     pub fm: FnMap,
     /// Functions other than 0 whose FLR was notified (bit = ARI function number) and those the application has completed.
-    fn_latch: u64,
-    fn_acked: u64,
+    fn_latch: FnBits,
+    fn_acked: FnBits,
     /// VFs whose notification pulse is still to come, one pulse per two edges.
     vf_q: VecDeque<u8>,
     vf_gap: bool,
@@ -134,8 +149,8 @@ impl Bridge {
             prefixes: 0,
             wide_tags: 0,
             fm: FnMap(c.multi.clone()),
-            fn_latch: 0,
-            fn_acked: 0,
+            fn_latch: FnBits::default(),
+            fn_acked: FnBits::default(),
             vf_q: VecDeque::new(),
             vf_gap: false,
             flr_dropped: 0,
@@ -159,7 +174,7 @@ impl Bridge {
         if f == 0 {
             return self.flr_latch && !self.flr_acked;
         }
-        self.fn_latch >> f & 1 != 0 && self.fn_acked >> f & 1 == 0
+        self.fn_latch.get(f) && !self.fn_acked.get(f)
     }
 
     fn idle_inputs(&self) -> Inputs {
@@ -310,32 +325,35 @@ impl Bridge {
         // ---- the functions other than 0 of a multi-function core: PFs 1.. hold `flr_rcvd_pf_o` until the application's completion pulse (as
         // PF 0); a VF gets a one-cycle `flr_rcvd_vf_o` pulse with its numbers (pulses are spaced by an idle cycle so that two are never one)
         // and the application's `flr_completed_vf_i` names it; the core resets the function when it is told `flr_done_mask`.
-        let mut done_mask = 0u64;
+        let mut done_mask = [0u64; 4];
         let mut flr_vf = None;
-        if self.fm.is_multi() {
-            let fl = out.flr_fn & !1;
-            for f in 1..64u8 {
-                if fl >> f & 1 != 0 && self.fn_latch >> f & 1 == 0 {
-                    self.fn_latch |= 1 << f;
-                    self.fn_acked &= !(1 << f);
-                    if usize::from(f) >= PF_SLOTS {
-                        self.vf_q.push_back(f);
+        if let Some(m) = self.fm.0.clone() {
+            let nf = m.functions().min(256);
+            let slots = m.pf_slots();
+            let fl = |f: usize| if f < 64 { out.flr_fn >> f & 1 != 0 } else { out.flr_fn_hi[f / 64 - 1] >> (f % 64) & 1 != 0 };
+            for f in 1..nf {
+                let fb = f as u8;
+                if fl(f) && !self.fn_latch.get(fb) {
+                    self.fn_latch.set(fb);
+                    self.fn_acked.clear(fb);
+                    if f >= slots {
+                        self.vf_q.push_back(fb);
                     }
                 }
             }
-            for p in 1..PF_SLOTS as u8 {
-                if flr_in.pf >> p & 1 != 0 && self.fn_latch >> p & 1 != 0 && self.fn_acked >> p & 1 == 0 {
-                    self.fn_acked |= 1 << p;
-                    done_mask |= 1 << p;
+            for p in 1..slots as u8 {
+                if flr_in.pf >> p & 1 != 0 && self.fn_latch.get(p) && !self.fn_acked.get(p) {
+                    self.fn_acked.set(p);
+                    done_mask[usize::from(p) / 64] |= 1 << (p % 64);
                 }
             }
             if let Some((pf, vf)) = flr_in.vf
                 && let Some(f) = self.fm.join(pf, true, vf)
-                && self.fn_latch >> f & 1 != 0
-                && self.fn_acked >> f & 1 == 0
+                && self.fn_latch.get(f)
+                && !self.fn_acked.get(f)
             {
-                self.fn_acked |= 1 << f;
-                done_mask |= 1 << f;
+                self.fn_acked.set(f);
+                done_mask[usize::from(f) / 64] |= 1 << (f % 64);
             }
             if !self.vf_gap && let Some(f) = self.vf_q.pop_front() {
                 let (pf, _, vf) = self.fm.split(f);
@@ -344,10 +362,11 @@ impl Bridge {
             } else {
                 self.vf_gap = false;
             }
-            for f in 1..64u8 {
-                if self.fn_acked >> f & 1 != 0 && fl >> f & 1 == 0 && done_mask >> f & 1 == 0 {
-                    self.fn_latch &= !(1 << f);
-                    self.fn_acked &= !(1 << f);
+            for f in 1..nf {
+                let fb = f as u8;
+                if self.fn_acked.get(fb) && !fl(f) && done_mask[f / 64] >> (f % 64) & 1 == 0 {
+                    self.fn_latch.clear(fb);
+                    self.fn_acked.clear(fb);
                 }
             }
         }
@@ -364,7 +383,8 @@ impl Bridge {
             intx_pf: self.intx_pf,
             dsn: self.dsn,
             flr_done: u8::from(flr_done),
-            flr_done_mask: done_mask,
+            flr_done_mask: done_mask[0],
+            flr_done_hi: [done_mask[1], done_mask[2], done_mask[3]],
             ..Default::default()
         };
         let prev = std::mem::replace(&mut self.next_in, inp);
@@ -381,7 +401,8 @@ impl Bridge {
         if let Some(f) = &o.fatal {
             fatal.get_or_insert(f.clone());
         }
-        let flr_pf = u8::from(self.flr_latch) | (self.fn_latch & 0xe) as u8;
+        let slots = self.fm.0.as_ref().map_or(4, |m| m.pf_slots());
+        let flr_pf = u8::from(self.flr_latch) | (1..slots as u8).filter(|p| self.fn_latch.get(*p)).fold(0u8, |a, p| a | 1 << p);
         StepOut { rx: rx_new, out: o, backlog: self.cc_q.len() + self.rq_q.len(), flr_rcvd: self.flr_latch, flr_pf, flr_vf }
     }
 }

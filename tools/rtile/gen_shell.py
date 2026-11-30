@@ -111,7 +111,7 @@ def is_cii(p):
 
 
 def is_sriov(p):
-    return sum(p.get(f'VF_COUNT_{k}', 0) for k in range(4)) > 0
+    return sum(p.get(f'VF_COUNT_{k}', 0) for k in range(8)) > 0
 
 
 def decl(d, wd):

@@ -361,14 +361,15 @@ impl SpecLink {
             TxPhase::Start => {
                 self.os_all(&os::eieos(self.rate));
                 self.eds_prev = false;
+                // non-flit mode at 16.0 GT/s and above: a Control SKP OS and then the SDS start the Data Stream (4.2.7.3.6 / 4.2.7.4.5)
+                self.ph = if self.rate >= Rate::G4 { TxPhase::Ctl } else { TxPhase::Sds };
+            }
+            TxPhase::Ctl => {
+                self.skp_block(true);
                 self.ph = TxPhase::Sds;
             }
             TxPhase::Sds => {
                 self.os_all(&os::sds(self.rate));
-                self.ph = if self.rate >= Rate::G4 { TxPhase::Ctl } else { TxPhase::Data };
-            }
-            TxPhase::Ctl => {
-                self.skp_block(true);
                 self.ph = TxPhase::Data;
             }
             TxPhase::Data => self.gen_data(),

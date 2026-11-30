@@ -11,6 +11,7 @@ use super::flitio::{parse_flit, Dlp, FlitError, LaneDecoder, USAGE_NOP, USAGE_PA
 use super::os::{self, Rate};
 use super::pins;
 use super::scrambler::Lfsr;
+use super::tsx::{TsKind, TsMsg};
 use super::tokens::{self, Token, TokenError};
 
 /// One rule of the checker.
@@ -104,6 +105,61 @@ enum Prev {
     Data { eds: bool },
 }
 
+/// What a checker decoded (so that a silent checker can be told from a checker that saw nothing).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OsStats {
+    /// TS1 (128b/130b) or TS1 / TS0 (1b/1b) by Equalization Control value.
+    pub ts1_ec: [u64; 4],
+    pub ts0_ec: [u64; 4],
+    pub ts2: u64,
+    /// EQ TS2 (symbol 7 bit 7 / 1b/1b EQ byte).
+    pub eq_ts2: u64,
+    pub eieos: u64,
+    pub sds: u64,
+    pub skp_std: u64,
+    pub skp_ctl: u64,
+    pub eios: u64,
+    /// TS1 with Transmitter Precoding On, TS1 with Reject Coefficient Values set, TS2 with speed_change.
+    pub precode_on: u64,
+    pub reject: u64,
+    pub ts2_sc: u64,
+}
+
+impl OsStats {
+    pub fn add(&mut self, o: &OsStats) {
+        for i in 0..4 {
+            self.ts1_ec[i] += o.ts1_ec[i];
+            self.ts0_ec[i] += o.ts0_ec[i];
+        }
+        self.ts2 += o.ts2;
+        self.eq_ts2 += o.eq_ts2;
+        self.eieos += o.eieos;
+        self.sds += o.sds;
+        self.skp_std += o.skp_std;
+        self.skp_ctl += o.skp_ctl;
+        self.eios += o.eios;
+        self.precode_on += o.precode_on;
+        self.reject += o.reject;
+        self.ts2_sc += o.ts2_sc;
+    }
+
+    fn ts(&mut self, t: &TsMsg) {
+        match t.kind {
+            TsKind::Ts1 => {
+                self.ts1_ec[(t.ec & 3) as usize] += 1;
+                self.precode_on += u64::from(t.precode_on);
+                self.reject += u64::from(t.reject);
+            }
+            TsKind::Ts0 => self.ts0_ec[(t.ec & 3) as usize] += 1,
+            TsKind::Ts2 => {
+                self.ts2 += 1;
+                self.eq_ts2 += u64::from(t.eq_ts);
+                self.ts2_sc += u64::from(t.rate_id & 0x80 != 0);
+            }
+        }
+    }
+}
+
 /// The 128b/130b checker.
 pub struct Checker128 {
     w: usize,
@@ -121,6 +177,7 @@ pub struct Checker128 {
     sds_seen: bool,
     pub violations: Vec<Violation>,
     pub blocks: u64,
+    pub stats: OsStats,
 }
 
 impl Checker128 {
@@ -142,6 +199,7 @@ impl Checker128 {
             sds_seen: false,
             violations: vec![],
             blocks: 0,
+            stats: OsStats::default(),
         }
     }
 
@@ -344,6 +402,7 @@ impl Checker128 {
         }
         match kind {
             'E' => {
+                self.stats.eieos += 1;
                 self.active = true;
                 if b.iter().any(|x| x.1[..] != os::eieos(rate)[..]) {
                     self.v("PHY-OS-01", "EIEOS pattern".into());
@@ -357,6 +416,7 @@ impl Checker128 {
                 self.tok = Tok::Start(vec![]);
             }
             'I' => {
+                self.stats.eios += 1;
                 if b.iter().any(|x| x.1.iter().any(|&s| s != 0x66)) {
                     self.v("PHY-OS-03", "EIOS body".into());
                 }
@@ -368,7 +428,9 @@ impl Checker128 {
                 self.prev = Prev::OtherOs;
             }
             'S' => {
-                if !matches!(prev, Prev::Eieos | Prev::Ts) {
+                self.stats.sds += 1;
+                // 16.0 GT/s and above (non-flit): the Control SKP OS comes first and the SDS follows it (4.2.7.4.5)
+                if !matches!(prev, Prev::Eieos | Prev::Ts) && !(matches!(prev, Prev::Skp) && rate >= Rate::G4) {
                     self.v("PHY-BLK-02", "SDS not after EIEOS / TS".into());
                 }
                 if b.iter().any(|x| x.1[..] != os::sds(rate)[..]) {
@@ -409,6 +471,13 @@ impl Checker128 {
             if !ok {
                 self.v("PHY-SKP-01", format!("lane {l}: {len} symbols, {g} SKP symbols, end {end:02x?}"));
                 continue;
+            }
+            if l == 0 {
+                if end == Some(os::SKP_END) {
+                    self.stats.skp_std += 1;
+                } else {
+                    self.stats.skp_ctl += 1;
+                }
             }
             if end == Some(os::SKP_END) {
                 let hi = s[g + 1];
@@ -469,7 +538,13 @@ impl Checker128 {
                 self.lfsr[l].step();
             }
             match os::parse_ts(&s) {
-                Ok(_) => {}
+                Ok(_) => {
+                    if l == 0 {
+                        if let Ok(t) = TsMsg::from_syms_128(&s) {
+                            self.stats.ts(&t);
+                        }
+                    }
+                }
                 Err(os::TsError::Parity) => self.v("PHY-TS-01", format!("lane {l}")),
                 Err(_) => self.v("PHY-TS-02", format!("lane {l}")),
             }
@@ -506,6 +581,7 @@ pub struct Checker64 {
     saw_non_idle: bool,
     pub violations: Vec<Violation>,
     pub flits: u64,
+    pub stats: OsStats,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -530,6 +606,7 @@ impl Checker64 {
             saw_non_idle: false,
             violations: vec![],
             flits: 0,
+            stats: OsStats::default(),
         }
     }
 

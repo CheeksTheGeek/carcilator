@@ -1,0 +1,1921 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A spec-correct LTSSM core for the spec mode (PCI Express Base 6.0 4.2.7: Detect, Polling, Configuration, L0 and the whole of
+//! Recovery: RcvrLock, Equalization phases 0..3, Speed, RcvrCfg, Idle) written at the ordered-set level.
+//!
+//! The core is transport agnostic: one [`Ltssm::step`] is one *slot* (one ordered set of 16 symbol times on every lane: a TS at
+//! 8b/10b, a block at 128b/130b, 16 symbols at 1b/1b). The caller passes what each lane received in the slot ([`RxOs`], `None` = nothing
+//! new) and gets what each lane transmits in the next slot ([`TxOs`]). Bindings: `trainnode.rs` (lane pins), the PIPE MAC of
+//! `crates/pcie-pipe` (PIPE words) and, as the model to transliterate, `rtl/pipe_ref`.
+//!
+//! Time. Timeouts of the specification are in milliseconds; a model that counts slots cannot afford 24 ms at 2.5 GT/s, so they are
+//! scaled: one "model millisecond" is [`MS`] slots (defined here). Counted symbol/OS numbers (1024 TS1, 8 consecutive, 16 TS2 after
+//! receiving one, 128 TS2 with speed_change, 32 TS between EIEOS) are the specification's. Electrical idle times of Recovery.Speed use the
+//! slot duration of the rate being left (800 ns / 6 us from the text).
+//!
+//! Equalization. The evaluation of a link partner's transmitter settings is implementation specific (4.2.7.4.2); here the requester walks
+//! a list of candidate presets, then one coefficient request derived from the best one, and, when `probe_illegal` is set, one request
+//! that breaks rule 4.b of 4.2.4.1 and must come back with Reject Coefficient Values set. The score of a preset is [`score`] (defined
+//! here). The coefficient values of the presets of Chapter 8 are not in the extract this was written from: [`preset_coef`] is defined here
+//! (full swing 24, low frequency 8; every row satisfies the rules a to d of 4.2.4.1).
+
+use super::os;
+use super::tsx::{ModTs, TsKind, TsMsg};
+
+pub const PAD: u8 = os::PAD;
+/// Slots per "model millisecond" (defined here).
+pub const MS: u32 = 600;
+/// Full swing / low frequency advertised in Phase 1 (defined here).
+pub const FS: u8 = 24;
+pub const LF: u8 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Dsp,
+    Usp,
+}
+
+/// Rate index: 0 = 2.5, 1 = 5.0, 2 = 8.0, 3 = 16.0, 4 = 32.0, 5 = 64.0 GT/s.
+pub type RateIx = u8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coding {
+    B8b10b,
+    B128,
+    B1b1b,
+}
+
+pub fn coding(r: RateIx) -> Coding {
+    match r {
+        0 | 1 => Coding::B8b10b,
+        2..=4 => Coding::B128,
+        _ => Coding::B1b1b,
+    }
+}
+
+/// Slot duration in nanoseconds-times-1000 (16 symbol times; 130 bits / 128 for the 128b/130b rates is ignored).
+pub fn slot_ps(r: RateIx) -> u64 {
+    match r {
+        0 => 64_000,
+        1 => 32_000,
+        2 => 16_000,
+        3 => 8_000,
+        4 => 4_000,
+        _ => 2_000,
+    }
+}
+
+/// Supported Link Speeds (Data Rate Identifier bits 5:1, Table 4-25) for a highest rate.
+pub fn speeds_bits(max: RateIx) -> u8 {
+    match max {
+        0 => 0b00001,
+        1 => 0b00011,
+        2 => 0b00111,
+        3 => 0b01111,
+        4 => 0b11111,
+        _ => 0b10111,
+    }
+}
+
+/// The highest rate a Supported Link Speeds field names.
+pub fn max_of_bits(b: u8) -> RateIx {
+    match b & 0x1F {
+        0b10111 => 5,
+        0b11111 => 4,
+        0b01111 => 3,
+        0b00111 => 2,
+        0b00011 => 1,
+        _ => 0,
+    }
+}
+
+/// Highest rate advertised by a Data Rate Identifier symbol.
+pub fn adv_max(rate_id: u8) -> RateIx {
+    max_of_bits(rate_id >> 1)
+}
+
+pub const RATE_SPEED_CHANGE: u8 = 0x80;
+pub const RATE_AUTONOMOUS: u8 = 0x40;
+
+/// What a lane received in a slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RxOs {
+    /// Electrical idle (nothing on the lane).
+    Quiet,
+    Ts(TsMsg),
+    Eieos,
+    Eios,
+    Sds,
+    /// A SKP OS (Standard or Control).
+    Skp,
+    /// Idle data (logical idle symbols in a Data Block / IDL tokens / an IDLE flit).
+    Idle,
+    /// Anything else (a Data Block carrying packets, a flit).
+    Data,
+}
+
+/// What a lane transmits in a slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TxOs {
+    Quiet,
+    Ts(TsMsg),
+    Eieos,
+    Eios,
+    Sds,
+    /// Control SKP OS (before the SDS at 16 GT/s and above, after it in flit mode).
+    CtlSkp,
+    Idle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum St {
+    DetectQuiet,
+    DetectActive,
+    PollActive,
+    PollConfig,
+    CfgLwStart,
+    CfgLwAccept,
+    CfgLnWait,
+    CfgLnAccept,
+    CfgComplete,
+    CfgIdle,
+    L0,
+    RcvrLock,
+    Equalization,
+    Speed,
+    RcvrCfg,
+    RecIdle,
+}
+
+/// Transmitter coefficient setting (magnitudes, 4.2.4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Coef {
+    pub pre: u8,
+    pub pre2: u8,
+    pub cur: u8,
+    pub post: u8,
+}
+
+/// Coefficients of preset P0..P10 / Q0..Q10 (defined here, see the module comment).
+pub fn preset_coef(p: u8) -> Option<Coef> {
+    let t: [(u8, u8, u8); 11] = [(0, 18, 6), (0, 20, 4), (0, 19, 5), (0, 22, 2), (0, 24, 0), (3, 21, 0), (2, 22, 0), (3, 18, 3), (3, 19, 2), (2, 22, 0), (0, 16, 8)];
+    t.get(p as usize).map(|&(pre, cur, post)| Coef { pre, pre2: 0, cur, post })
+}
+
+/// The rules a to d of 4.2.4.1 for a coefficient request against the receiver's own FS / LF.
+pub fn coef_legal(c: Coef, fs: u8, lf: u8) -> bool {
+    let a = c.pre <= fs / 4;
+    let b = u16::from(c.pre) + u16::from(c.pre2) + u16::from(c.cur) + u16::from(c.post) == u16::from(fs);
+    let cc = i16::from(c.cur) - i16::from(c.pre) + i16::from(c.pre2) - i16::from(c.post) >= i16::from(lf);
+    let d = c.pre2 <= fs / 8;
+    a && b && cc && d
+}
+
+/// Receiver evaluation of a transmitter setting (defined here): more cursor is better, preshoot costs less than de-emphasis.
+pub fn score(c: Coef) -> i32 {
+    i32::from(c.cur) * 4 - i32::from(c.pre) * 2 - i32::from(c.post) * 3
+}
+
+/// The Hamming-like check of the model: a request is a preset request or a coefficient request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Req {
+    Preset(u8),
+    Coef(Coef),
+}
+
+/// Alternate protocol / Modified TS configuration of a port (Table 4-27, 4-30).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AltCfg {
+    /// Downstream Port: the request it makes; Upstream Port: the protocol it supports (vendor id, details).
+    pub vendor: u16,
+    pub details: u16,
+    pub info2: [u8; 3],
+}
+
+#[derive(Clone, Debug)]
+pub struct Cfg {
+    pub role: Role,
+    pub lanes: usize,
+    /// Highest rate the port supports.
+    pub max_rate: RateIx,
+    /// Flit Mode Supported (Data Rate Identifier bit 0).
+    pub flit: bool,
+    /// Enhanced Link Behavior Control advertised (training control bits 7:6) while LinkUp = 0 at 32 GT/s and above.
+    pub eq_adv: u8,
+    /// This port's receivers ask the partner's transmitter to precode at 32 / 64 GT/s (Transmitter Precode Request).
+    pub precode_req: bool,
+    /// Downstream: preset the Downstream Port transmitter starts with, per rate (Lane Equalization Control entries).
+    pub dsp_preset: [u8; 6],
+    /// Downstream: preset it asks the Upstream Port to start with, per rate (sent in the EQ TS2).
+    pub usp_preset: [u8; 6],
+    /// Presets the requester evaluates in Phase 2 / 3 (best of them wins).
+    pub cands: Vec<u8>,
+    /// Make one illegal coefficient request per requesting phase (expects Reject Coefficient Values).
+    pub probe_illegal: bool,
+    /// Alternate protocol (Downstream: the request; Upstream: what it supports).
+    pub alt: Option<AltCfg>,
+    /// Target rate (Downstream: the rate it drives the link to once in L0).
+    pub target: RateIx,
+    /// Repeat the equalization of the next hop even if done (Perform Equalization / redo).
+    pub redo_eq: bool,
+    /// SRIS clocking bit (symbol 4 bit 7 in Configuration of a Downstream Port).
+    pub sris: bool,
+}
+
+impl Cfg {
+    pub fn new(role: Role, lanes: usize, max_rate: RateIx) -> Cfg {
+        Cfg {
+            role,
+            lanes,
+            max_rate,
+            flit: max_rate >= 5,
+            eq_adv: 0,
+            precode_req: false,
+            dsp_preset: [4; 6],
+            usp_preset: [7; 6],
+            cands: vec![7, 5, 4],
+            probe_illegal: true,
+            alt: None,
+            target: max_rate,
+            redo_eq: false,
+            sris: false,
+        }
+    }
+}
+
+/// Bookkeeping of the equalization of one Recovery.Equalization visit.
+#[derive(Clone, Debug, Default)]
+struct EqState {
+    phase: u8,
+    /// Transmitter setting in use (what our TX does now) and the preset that produced it.
+    tx_coef: Coef,
+    tx_preset: u8,
+    /// Responder: the last request accepted or rejected (reflected back) and its key.
+    refl: Option<(Req, bool)>,
+    last_key: Option<(bool, u8, Coef)>,
+    /// Requester: requests not yet made, the request on the wire, slots since it started, and the best accepted one.
+    todo: Vec<Req>,
+    cur: Option<Req>,
+    since: u32,
+    best: Option<(Req, Coef, i32)>,
+    /// All requests made and the final one re-made after the search.
+    finishing: bool,
+    done_req: bool,
+    /// Peer's FS / LF from the phase where it advertises them (legality of our requests).
+    peer_fs: u8,
+    peer_lf: u8,
+    rejected: u32,
+    accepted: u32,
+    /// 64 GT/s: the EC = 01b step of Phase 1 and the TS0 -> TS1 switch.
+    p1_ec1: bool,
+    ts1_now: bool,
+    /// Requester search stage (presets, coefficient request, illegal probe, winner).
+    stage: u8,
+}
+
+/// Counters the harnesses and tests read.
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub slots: u64,
+    pub eq_phases: [u32; 4],
+    pub eq_requests: u32,
+    pub eq_rejects: u32,
+    pub speed_changes: u32,
+    pub fallbacks: u32,
+    pub timeouts: u32,
+    pub eieos: u32,
+    pub ts_tx: [u32; 3],
+}
+
+const SPEED_EI_OK_PS: u64 = 800_000;
+const SPEED_EI_BAD_PS: u64 = 6_000_000;
+
+pub struct Ltssm {
+    pub cfg: Cfg,
+    pub st: St,
+    rate: RateIx,
+    /// Rate to receive in (changes to the new rate while in Recovery.Speed).
+    rx_rate: RateIx,
+    slot: u64,
+    in_st: u32,
+    /// Link and lane numbers set after Configuration.
+    link_no: u8,
+    lane_no: Vec<u8>,
+    /// Per-lane run of received TS that meet the state's predicate.
+    runs: Vec<u32>,
+    runs2: Vec<u32>,
+    runs3: Vec<u32>,
+    ei_lane: Vec<bool>,
+    tx_mark: u32,
+    tx_mark_sc: u32,
+    sc_marked: bool,
+    speed_rx: bool,
+    got8: bool,
+    key_run: (Option<(bool, u8, Coef)>, u32),
+    seen_ts: Vec<Option<TsMsg>>,
+    tx_ts: u32,
+    ts_since_eieos: u32,
+    eieos_burst: u8,
+    rx_first_ts2: bool,
+    ts2_after_rx: u32,
+    ts_ctl_after: u32,
+    idle_rx: u32,
+    idle_tx: u32,
+    // ---- Recovery variables (4.2.7.4)
+    directed: bool,
+    changed_speed_recovery: bool,
+    successful: bool,
+    entry_rate: RateIx,
+    new_rate: RateIx,
+    start_eq_w_preset: bool,
+    eq_done: [bool; 6],
+    idle_to_rlock: u8,
+    /// What the partner advertised (last eight consecutive TS2 / Configuration.Complete).
+    pub remote_rate_id: u8,
+    remote_adv: RateIx,
+    remote_eq_adv: u8,
+    /// Highest rate this visit to Recovery advertises.
+    adv_rate: RateIx,
+    pub flit_neg: bool,
+    pub eq_bypass: bool,
+    pub no_eq: bool,
+    /// Presets recorded from the received EQ TS2 (per rate).
+    rx_preset: [Option<u8>; 6],
+    /// Peer asked us to precode at this rate / we precode at this rate.
+    peer_precode_req: [bool; 6],
+    pub tx_precode: bool,
+    pub rx_precode: bool,
+    eq: EqState,
+    entered_from: St,
+    ei_wait: u32,
+    ei_started: bool,
+    eios_sent: u8,
+    /// Persisted settings per rate (4.2.4: stored from the last equalization).
+    pub stored: [Option<(u8, Coef)>; 6],
+    /// Alternate protocol negotiation result.
+    pub alt_result: Option<(u16, u16)>,
+    alt_state: u8,
+    modts_on: bool,
+    pub log: Vec<(u64, St, RateIx)>,
+    pub stats: Stats,
+    /// A speed change the caller (Downstream Port) asked for and that is waiting for L0.
+    want: Option<RateIx>,
+    req_eq_pending: bool,
+    pub linkup: bool,
+    /// Pre-recovery L0 flit state: Flit Mode is only known after Configuration.Complete.
+    pub eq_log: Vec<String>,
+}
+
+impl Ltssm {
+    pub fn new(cfg: Cfg) -> Ltssm {
+        let l = cfg.lanes;
+        let mut s = Ltssm {
+            st: St::DetectQuiet,
+            rate: 0,
+            rx_rate: 0,
+            slot: 0,
+            in_st: 0,
+            link_no: PAD,
+            lane_no: vec![PAD; l],
+            runs: vec![0; l],
+            runs2: vec![0; l],
+            runs3: vec![0; l],
+            ei_lane: vec![false; l],
+            tx_mark: 0,
+            tx_mark_sc: 0,
+            sc_marked: false,
+            speed_rx: false,
+            got8: false,
+            key_run: (None, 0),
+            seen_ts: vec![None; l],
+            tx_ts: 0,
+            ts_since_eieos: 0,
+            eieos_burst: 0,
+            rx_first_ts2: false,
+            ts2_after_rx: 0,
+            ts_ctl_after: 0,
+            idle_rx: 0,
+            idle_tx: 0,
+            directed: false,
+            changed_speed_recovery: false,
+            successful: false,
+            entry_rate: 0,
+            new_rate: 0,
+            start_eq_w_preset: false,
+            eq_done: [false; 6],
+            idle_to_rlock: 0,
+            remote_rate_id: 0,
+            remote_adv: 0,
+            remote_eq_adv: 0,
+            adv_rate: 0,
+            flit_neg: false,
+            eq_bypass: false,
+            no_eq: false,
+            rx_preset: [None; 6],
+            peer_precode_req: [false; 6],
+            tx_precode: false,
+            rx_precode: false,
+            eq: EqState::default(),
+            entered_from: St::L0,
+            ei_wait: 0,
+            ei_started: false,
+            eios_sent: 0,
+            stored: [None; 6],
+            alt_result: None,
+            alt_state: 0,
+            modts_on: false,
+            log: vec![],
+            stats: Stats::default(),
+            want: None,
+            req_eq_pending: false,
+            linkup: false,
+            eq_log: vec![],
+            cfg,
+        };
+        s.adv_rate = s.cfg.max_rate;
+        s
+    }
+
+    pub fn rate(&self) -> RateIx {
+        self.rate
+    }
+
+    /// The rate the receivers must decode in (the new rate from the start of Recovery.Speed).
+    pub fn rx_rate(&self) -> RateIx {
+        self.rx_rate
+    }
+
+    pub fn state(&self) -> St {
+        self.st
+    }
+
+    /// The last TS each lane matched (debug).
+    pub fn dbg_seen(&self) -> Vec<Option<TsMsg>> {
+        self.seen_ts.clone()
+    }
+
+    pub fn lanes(&self) -> usize {
+        self.cfg.lanes
+    }
+
+    pub fn eq_done(&self, r: RateIx) -> bool {
+        self.eq_done[r as usize]
+    }
+
+    pub fn is_l0(&self) -> bool {
+        self.st == St::L0
+    }
+
+    /// Downstream Port: drive the link to `rate` (one equalized hop at a time, 4.2.4); Upstream: ignored.
+    pub fn request_speed(&mut self, rate: RateIx) {
+        self.want = Some(rate);
+    }
+
+    pub fn flit(&self) -> bool {
+        self.flit_neg
+    }
+
+    /// Does this lane count, are all (or any) lanes at `n`?
+    fn all(&self, v: &[u32], n: u32) -> bool {
+        v.iter().all(|&x| x >= n)
+    }
+
+    fn any(&self, v: &[u32], n: u32) -> bool {
+        v.iter().any(|&x| x >= n)
+    }
+
+    fn goto(&mut self, st: St) {
+        self.log.push((self.slot, st, self.rate));
+        self.entered_from = self.st;
+        self.st = st;
+        self.in_st = 0;
+        self.runs.iter_mut().for_each(|r| *r = 0);
+        self.runs2.iter_mut().for_each(|r| *r = 0);
+        self.runs3.iter_mut().for_each(|r| *r = 0);
+        self.ei_lane.iter_mut().for_each(|r| *r = false);
+        self.tx_mark = 0;
+        self.tx_mark_sc = 0;
+        self.sc_marked = false;
+        self.speed_rx = false;
+        self.got8 = false;
+        self.key_run = (None, 0);
+        self.tx_ts = 0;
+        self.rx_first_ts2 = false;
+        self.ts2_after_rx = 0;
+        self.ts_ctl_after = 0;
+        self.idle_rx = 0;
+        self.idle_tx = 0;
+        self.ei_started = false;
+        self.ei_wait = 0;
+        self.eios_sent = 0;
+        for s in &mut self.seen_ts {
+            *s = None;
+        }
+    }
+
+    /// Update the run counters of every lane with `pred` over the TS received this slot.
+    fn runs_from(&mut self, rx: &[Option<RxOs>], pred: &dyn Fn(&TsMsg, usize) -> bool) {
+        for l in 0..self.cfg.lanes {
+            match &rx[l] {
+                Some(RxOs::Ts(t)) => {
+                    let ok = pred(t, l);
+                    if ok {
+                        self.runs[l] += 1;
+                        self.seen_ts[l] = Some(*t);
+                    } else {
+                        self.runs[l] = 0;
+                        self.seen_ts[l] = None;
+                    }
+                }
+                Some(RxOs::Eieos) | Some(RxOs::Skp) | None => {}
+                Some(_) => {
+                    self.runs[l] = 0;
+                    self.seen_ts[l] = None;
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ transmit helpers
+
+    fn rate_id(&self, speed_change: bool) -> u8 {
+        let max = self.adv_rate.min(self.cfg.max_rate);
+        let mut r = speeds_bits(max) << 1;
+        if self.cfg.flit {
+            r |= 1;
+        }
+        if speed_change {
+            r |= RATE_SPEED_CHANGE;
+        }
+        r
+    }
+
+    /// Training control symbol: Enhanced Link Behavior Control only while LinkUp = 0 (Polling, Configuration) at 32 GT/s and above.
+    fn ctl(&self) -> u8 {
+        if !self.linkup && self.cfg.max_rate >= 4 && matches!(self.st, St::PollActive | St::PollConfig | St::CfgLwStart | St::CfgLwAccept | St::CfgLnWait | St::CfgLnAccept | St::CfgComplete) {
+            (self.cfg.eq_adv & 3) << 6
+        } else {
+            0
+        }
+    }
+
+    fn base_ts(&self, kind: TsKind, l: usize) -> TsMsg {
+        let mut t = TsMsg::new(kind);
+        t.link = self.link_no;
+        t.lane = self.lane_no[l];
+        t.n_fts = 64;
+        t.rate_id = self.rate_id(self.directed);
+        t.ctl = self.ctl();
+        t
+    }
+
+    /// One slot of TS: an EIEOS first when one is due.
+    fn ts_slot(&mut self, f: &dyn Fn(&Ltssm, usize) -> TsMsg) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        if self.eieos_due() {
+            self.eieos_burst = self.eieos_burst.saturating_sub(1);
+            self.ts_since_eieos = 0;
+            self.stats.eieos += 1;
+            return vec![TxOs::Eieos; n];
+        }
+        self.ts_since_eieos += 1;
+        self.tx_ts += 1;
+        let v: Vec<TxOs> = (0..n).map(|l| TxOs::Ts(f(self, l))).collect();
+        if let Some(TxOs::Ts(t)) = v.first() {
+            self.stats.ts_tx[match t.kind {
+                TsKind::Ts0 => 0,
+                TsKind::Ts1 => 1,
+                TsKind::Ts2 => 2,
+            }] += 1;
+        }
+        v
+    }
+
+    fn eieos_due(&self) -> bool {
+        // 2.5 GT/s does not use EIEOS (4.2.5.3 starts at 5.0 GT/s)
+        self.rate >= 1 && (self.eieos_burst > 0 || self.ts_since_eieos >= 32)
+    }
+
+    /// Request an EIEOSQ before the next TS: 2 at 32 GT/s, 4 at 64 GT/s on entry from Speed (4.2.5.3), else 1.
+    fn eieos_first(&mut self, from_speed: bool) {
+        if self.rate >= 1 {
+            self.eieos_burst = match self.rate {
+                4 => 2,
+                5 if from_speed => 4,
+                _ => 1,
+            };
+        }
+        self.ts_since_eieos = 0;
+    }
+
+    fn quiet(&self) -> Vec<TxOs> {
+        vec![TxOs::Quiet; self.cfg.lanes]
+    }
+
+    // ------------------------------------------------------------------ step
+
+    /// One slot. `rx[l]`: what lane `l` received (`None`: nothing new); `detected`: a receiver was detected on every lane.
+    pub fn step(&mut self, rx: &[Option<RxOs>], detected: bool) -> Vec<TxOs> {
+        assert_eq!(rx.len(), self.cfg.lanes);
+        self.slot += 1;
+        self.in_st += 1;
+        self.stats.slots += 1;
+        match self.st {
+            St::DetectQuiet => {
+                if self.in_st >= 8 {
+                    self.goto(St::DetectActive);
+                }
+                self.quiet()
+            }
+            St::DetectActive => {
+                if detected {
+                    self.reset_link_vars();
+                    self.goto(St::PollActive);
+                    return self.poll_tx(false);
+                }
+                self.quiet()
+            }
+            St::PollActive => {
+                self.runs_from(rx, &|t, _| t.link == PAD && t.lane == PAD && (t.kind != TsKind::Ts0));
+                if self.tx_ts >= 1024 && self.all(&self.runs.clone(), 8) {
+                    self.note_remote(rx);
+                    self.goto(St::PollConfig);
+                    return self.poll_tx(true);
+                }
+                if self.in_st > 24 * MS {
+                    self.stats.timeouts += 1;
+                    self.goto(St::DetectQuiet);
+                    return self.quiet();
+                }
+                self.poll_tx(false)
+            }
+            St::PollConfig => {
+                self.runs_from(rx, &|t, _| t.kind == TsKind::Ts2 && t.link == PAD && t.lane == PAD);
+                if self.any(&self.runs.clone(), 1) {
+                    self.ts2_after_rx += 1;
+                }
+                if self.all(&self.runs.clone(), 8) && self.ts2_after_rx >= 16 {
+                    self.note_remote(rx);
+                    self.goto(St::CfgLwStart);
+                    return self.cfg_tx();
+                }
+                if self.in_st > 48 * MS {
+                    self.stats.timeouts += 1;
+                    self.goto(St::DetectQuiet);
+                    return self.quiet();
+                }
+                self.poll_tx(true)
+            }
+            St::CfgLwStart | St::CfgLwAccept | St::CfgLnWait | St::CfgLnAccept | St::CfgComplete | St::CfgIdle => self.configuration(rx),
+            St::L0 => self.l0(rx),
+            St::RcvrLock => self.rcvr_lock(rx),
+            St::Equalization => self.equalization(rx),
+            St::Speed => self.speed(rx),
+            St::RcvrCfg => self.rcvr_cfg(rx),
+            St::RecIdle => self.rec_idle(rx),
+        }
+    }
+
+    fn reset_link_vars(&mut self) {
+        self.link_no = PAD;
+        self.lane_no.iter_mut().for_each(|x| *x = PAD);
+        self.rate = 0;
+        self.rx_rate = 0;
+        self.linkup = false;
+        self.directed = false;
+        self.changed_speed_recovery = false;
+        self.successful = false;
+        self.eq_done = [false; 6];
+        self.idle_to_rlock = 0;
+        self.tx_precode = false;
+        self.rx_precode = false;
+        self.adv_rate = self.cfg.max_rate;
+        self.rx_preset = [None; 6];
+        self.peer_precode_req = [false; 6];
+        self.flit_neg = false;
+        self.eq_bypass = false;
+        self.no_eq = false;
+        self.alt_result = None;
+        self.alt_state = 0;
+        self.modts_on = false;
+    }
+
+    fn poll_tx(&mut self, ts2: bool) -> Vec<TxOs> {
+        let k = if ts2 { TsKind::Ts2 } else { TsKind::Ts1 };
+        self.ts_slot(&|s, l| {
+            let mut t = s.base_ts(k, l);
+            t.link = PAD;
+            t.lane = PAD;
+            t
+        })
+    }
+
+    /// Note what the partner advertises (rate identifier, Enhanced Link Behavior Control) from the latest TS.
+    fn note_remote(&mut self, rx: &[Option<RxOs>]) {
+        for r in rx.iter().flatten() {
+            if let RxOs::Ts(t) = r {
+                self.remote_rate_id = t.rate_id;
+                self.remote_adv = adv_max(t.rate_id);
+                if !self.linkup && matches!(self.st, St::PollActive | St::PollConfig | St::CfgLwStart | St::CfgLwAccept | St::CfgLnWait | St::CfgLnAccept | St::CfgComplete) {
+                    self.remote_eq_adv = t.ctl >> 6;
+                }
+                return;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Configuration
+
+    fn cfg_tx(&mut self) -> Vec<TxOs> {
+        let dsp = self.cfg.role == Role::Dsp;
+        let st = self.st;
+        match st {
+            St::CfgLwStart => {
+                self.eieos_first(false);
+                self.ts_slot(&|s, l| {
+                    let mut t = s.base_ts(TsKind::Ts1, l);
+                    t.link = if dsp { 0 } else { PAD };
+                    t.lane = PAD;
+                    t
+                })
+            }
+            St::CfgLwAccept => self.ts_slot(&|s, l| {
+                let mut t = s.base_ts(TsKind::Ts1, l);
+                t.link = s.link_no;
+                t.lane = if dsp { s.lane_no[l] } else { PAD };
+                t
+            }),
+            St::CfgLnWait | St::CfgLnAccept => {
+                let m = self.modts_on;
+                self.ts_slot(&|s, l| {
+                    let t = s.base_ts(TsKind::Ts1, l);
+                    if m { s.attach_modts(t, false) } else { t }
+                })
+            }
+            St::CfgComplete => {
+                let m = self.modts_on;
+                self.ts_slot(&|s, l| {
+                    let t = s.base_ts(TsKind::Ts2, l);
+                    if m { s.attach_modts(t, true) } else { t }
+                })
+            }
+            _ => {
+                self.idle_tx += 1;
+                vec![TxOs::Idle; self.cfg.lanes]
+            }
+        }
+    }
+
+    /// Attach the Modified TS fields (alternate protocol negotiation, Table 4-30) to a TS.
+    fn attach_modts(&self, mut t: TsMsg, ts2: bool) -> TsMsg {
+        let dsp = self.cfg.role == Role::Dsp;
+        let alt = self.cfg.alt;
+        let (usage, vendor, details, info2, status) = match (dsp, alt) {
+            (true, Some(a)) => (2u8, a.vendor, a.details, a.info2, 0u16),
+            (false, Some(a)) if self.alt_state >= 1 => {
+                // the Upstream Port answers: 10b supported (it reflects the request), 01b not supported
+                let sup = self.alt_state == 2;
+                (2, a.vendor, a.details, if sup { a.info2 } else { [0; 3] }, if sup { 2 } else { 1 })
+            }
+            (false, _) => (0, 0, 0, [0; 3], 0),
+            (true, None) => (0, 0, 0, [0; 3], 0),
+        };
+        t.ctl = (t.ctl & 0x3F) | 0xC0;
+        let _ = ts2;
+        t.modts = Some(ModTs { usage, info1: status | details << 2, vendor, info2 });
+        t
+    }
+
+    fn configuration(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let dsp = self.cfg.role == Role::Dsp;
+        let n = self.cfg.lanes;
+        match self.st {
+            St::CfgLwStart => {
+                if dsp {
+                    self.runs_from(rx, &|t, _| t.kind == TsKind::Ts1 && t.link == 0 && t.lane == PAD);
+                } else {
+                    self.runs_from(rx, &|t, _| t.kind == TsKind::Ts1 && t.link != PAD && t.lane == PAD);
+                }
+                if self.any(&self.runs.clone(), 2) {
+                    if dsp {
+                        self.link_no = 0;
+                        for l in 0..n {
+                            self.lane_no[l] = l as u8;
+                        }
+                    } else if let Some(t) = rx.iter().flatten().find_map(|r| if let RxOs::Ts(t) = r { Some(*t) } else { None }) {
+                        self.link_no = t.link;
+                    }
+                    self.note_remote(rx);
+                    self.goto(St::CfgLwAccept);
+                }
+                self.cfg_tx()
+            }
+            St::CfgLwAccept => {
+                if dsp {
+                    self.runs_from(rx, &|t, l| t.kind == TsKind::Ts1 && t.link == 0 && t.lane == l as u8);
+                } else {
+                    self.runs_from(rx, &|t, _| t.kind == TsKind::Ts1 && t.link == 0 && t.lane != PAD);
+                }
+                if self.any(&self.runs.clone(), 2) {
+                    if !dsp {
+                        for l in 0..n {
+                            if let Some(t) = &self.seen_ts[l] {
+                                self.lane_no[l] = t.lane;
+                            }
+                        }
+                    }
+                    self.alt_negotiate_start(rx);
+                    self.goto(St::CfgLnWait);
+                }
+                self.cfg_tx()
+            }
+            St::CfgLnWait => {
+                self.alt_observe(rx);
+                self.runs_from(rx, &|t, l| t.kind == TsKind::Ts1 && t.link == 0 && t.lane != PAD && t.lane == l as u8);
+                if self.all(&self.runs.clone(), 2) {
+                    self.goto(St::CfgLnAccept);
+                }
+                self.cfg_tx()
+            }
+            St::CfgLnAccept => {
+                self.alt_observe(rx);
+                // Lanenum.Accept: move on once the partner's TS2 (or Modified TS2) match
+                self.runs_from(rx, &|t, l| t.link == 0 && t.lane == l as u8 && t.kind != TsKind::Ts0);
+                if self.all(&self.runs.clone(), 2) {
+                    self.goto(St::CfgComplete);
+                }
+                self.cfg_tx()
+            }
+            St::CfgComplete => {
+                self.alt_observe(rx);
+                self.runs_from(rx, &|t, l| t.kind == TsKind::Ts2 && t.link == 0 && t.lane == l as u8);
+                if self.any(&self.runs.clone(), 1) {
+                    self.ts2_after_rx += 1;
+                }
+                if self.all(&self.runs.clone(), 8) && self.ts2_after_rx >= 16 {
+                    self.note_remote(rx);
+                    self.negotiate_after_complete(rx);
+                    self.goto(St::CfgIdle);
+                    return self.cfg_tx();
+                }
+                if self.in_st > 2 * MS * 12 {
+                    self.stats.timeouts += 1;
+                    self.goto(St::DetectQuiet);
+                    return self.quiet();
+                }
+                self.cfg_tx()
+            }
+            St::CfgIdle => {
+                match &rx[0] {
+                    Some(RxOs::Idle) => self.idle_rx += 1,
+                    Some(RxOs::Sds) | Some(RxOs::Skp) | None => {}
+                    Some(RxOs::Ts(_)) | Some(RxOs::Eieos) => self.idle_rx = 0,
+                    Some(_) => {}
+                }
+                if self.idle_rx >= 1 && self.idle_tx >= 4 {
+                    self.linkup = true;
+                    self.goto(St::L0);
+                    return vec![TxOs::Idle; n];
+                }
+                self.cfg_tx()
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Flit Mode, Enhanced Link Behavior Control and speeds as negotiated by Configuration.Complete (4.2.7.3.4, 4.2.4).
+    fn negotiate_after_complete(&mut self, rx: &[Option<RxOs>]) {
+        let _ = rx;
+        self.flit_neg = self.cfg.flit && self.remote_rate_id & 1 != 0;
+        let (a, b) = (self.cfg.eq_adv & 3, self.remote_eq_adv & 3);
+        // 4.2.4: one side NoEq (10b) and the other Bypass (01b) operates as Bypass; Modified TS (11b) options are in the Modified TS
+        let hi = |x: u8| x == 1 || x == 2;
+        self.eq_bypass = self.cfg.max_rate >= 4 && self.remote_adv >= 4 && hi(a) && hi(b);
+        self.no_eq = self.eq_bypass && a == 2 && b == 2;
+    }
+
+    fn alt_negotiate_start(&mut self, rx: &[Option<RxOs>]) {
+        let _ = rx;
+        if self.cfg.eq_adv == 3 && self.remote_eq_adv == 3 {
+            self.modts_on = true;
+        }
+    }
+
+    /// Alternate protocol negotiation (4.2.5.2): the Downstream Port requests, the Upstream Port answers 10b / 01b, both confirm in
+    /// the Modified TS2.
+    fn alt_observe(&mut self, rx: &[Option<RxOs>]) {
+        if !self.modts_on {
+            return;
+        }
+        let dsp = self.cfg.role == Role::Dsp;
+        for r in rx.iter().flatten() {
+            let RxOs::Ts(t) = r else { continue };
+            let Some(m) = t.modts else { continue };
+            if m.usage != 2 {
+                continue;
+            }
+            let status = m.info1 & 3;
+            let details = m.info1 >> 2;
+            if dsp {
+                // answer to our request
+                if let (Some(a), true) = (self.cfg.alt, t.kind == TsKind::Ts1) {
+                    if m.vendor == a.vendor && details == a.details && status == 2 && self.alt_state == 0 {
+                        self.alt_state = 2;
+                        self.alt_result = Some((a.vendor, a.details));
+                    } else if status == 1 {
+                        self.alt_state = 3;
+                    }
+                }
+            } else if self.alt_state == 0 && t.kind == TsKind::Ts1 {
+                // two consecutive Modified TS1 with the request were seen (the run counter is the caller's): evaluate
+                match self.cfg.alt {
+                    Some(a) if a.vendor == m.vendor && a.details == details => {
+                        self.alt_state = 2;
+                        self.alt_result = Some((a.vendor, a.details));
+                    }
+                    _ => self.alt_state = 1,
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ L0
+
+    fn l0(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        // a TS1 / TS2 or an EIEOS on any lane: the partner went to Recovery
+        let enter = rx.iter().flatten().any(|r| matches!(r, RxOs::Ts(_) | RxOs::Eieos));
+        let mut start = false;
+        if self.cfg.role == Role::Dsp {
+            if let Some(w) = self.want {
+                if w > self.rate && self.remote_adv > self.rate {
+                    let hop = self.next_hop(w);
+                    if hop > self.rate {
+                        self.begin_hop(hop);
+                        start = true;
+                    }
+                } else if w <= self.rate {
+                    self.want = None;
+                }
+            }
+        }
+        if enter || start {
+            self.enter_recovery(start);
+            return self.rcvr_lock_tx();
+        }
+        vec![TxOs::Idle; n]
+    }
+
+    /// The next rate the Downstream Port moves to, never advertising more than the rate equalization is needed at (4.2.4).
+    fn next_hop(&self, target: RateIx) -> RateIx {
+        let t = target.min(self.remote_adv).min(self.cfg.max_rate);
+        if self.no_eq {
+            return t;
+        }
+        let eqd = |r: RateIx| self.eq_done[r as usize] && !self.cfg.redo_eq;
+        if self.eq_bypass && self.rate < 2 {
+            // 4.2.4: equalization starts at the highest NRZ rate; 8.0 and 16.0 GT/s are skipped
+            return t.min(4).max(self.rate + 1);
+        }
+        let mut r = self.rate + 1;
+        while r < t && eqd(r) {
+            r += 1;
+        }
+        r.min(t)
+    }
+
+    fn begin_hop(&mut self, hop: RateIx) {
+        self.adv_rate = hop;
+        self.directed = true;
+    }
+
+    fn enter_recovery(&mut self, initiator: bool) {
+        self.entry_rate = self.rate;
+        self.changed_speed_recovery = false;
+        self.successful = false;
+        if !initiator {
+            self.directed = false;
+            self.adv_rate = self.cfg.max_rate;
+        }
+        self.goto(St::RcvrLock);
+        self.eieos_first(false);
+    }
+}
+
+// ======================================================================================================================
+// Recovery
+// ======================================================================================================================
+
+impl Ltssm {
+    fn ts_of(rx: &[Option<RxOs>], l: usize) -> Option<&TsMsg> {
+        match &rx[l] {
+            Some(RxOs::Ts(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    fn any_quiet(rx: &[Option<RxOs>]) -> bool {
+        rx.iter().any(|r| matches!(r, Some(RxOs::Quiet) | Some(RxOs::Eios)))
+    }
+
+    fn rcvr_lock_tx(&mut self) -> Vec<TxOs> {
+        let r = self.rate;
+        let coef = self.eq.tx_coef;
+        let preset = self.eq.tx_preset;
+        let pc = self.tx_precode && r >= 4;
+        self.ts_slot(&|s, l| {
+            let mut t = s.base_ts(TsKind::Ts1, l);
+            if r >= 2 {
+                t.ec = 0;
+                t.preset = preset;
+                t.pre = coef.pre;
+                t.pre2 = coef.pre2;
+                t.cur = coef.cur;
+                t.post = coef.post;
+                t.precode_on = pc;
+            }
+            t
+        })
+    }
+
+    fn rcvr_lock(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        let r = self.rate;
+        let b1 = coding(r) == Coding::B1b1b;
+        // directed_speed_change is set when any lane receives eight consecutive TS1 with speed_change = 1 (4.2.7.4.1 note a)
+        for l in 0..n {
+            match Self::ts_of(rx, l) {
+                Some(t) if t.kind == TsKind::Ts1 && t.rate_id & RATE_SPEED_CHANGE != 0 => self.runs2[l] += 1,
+                Some(_) => self.runs2[l] = 0,
+                None => {}
+            }
+            match Self::ts_of(rx, l) {
+                Some(t) if t.kind == TsKind::Ts1 && t.ec != 0 => self.runs3[l] += 1,
+                Some(_) => self.runs3[l] = 0,
+                None => {}
+            }
+        }
+        if !self.directed && self.runs2.iter().any(|&x| x >= 8) {
+            self.directed = true;
+        }
+        let dir = self.directed;
+        let (lk, ln) = (self.link_no, self.lane_no.clone());
+        let eqrate = r >= 2;
+        self.runs_from(rx, &|t, l| {
+            matches!(t.kind, TsKind::Ts1 | TsKind::Ts2) && (b1 || (t.link == lk && t.lane == ln[l])) && ((t.rate_id & RATE_SPEED_CHANGE != 0) == dir) && (!eqrate || t.kind == TsKind::Ts2 || t.ec == 0)
+        });
+        if eqrate && self.start_eq_w_preset {
+            self.enter_eq();
+            return self.eq_tx();
+        }
+        let usp_redo = self.cfg.role == Role::Usp && eqrate && self.runs3.iter().all(|&x| x >= 8) && self.entered_from != St::RecIdle;
+        if usp_redo {
+            self.enter_eq();
+            return self.eq_tx();
+        }
+        if self.runs.iter().all(|&x| x >= 8) {
+            self.note_remote(rx);
+            self.goto(St::RcvrCfg);
+            self.start_eq_w_preset = false;
+            return self.rcvr_cfg_tx();
+        }
+        if self.in_st > 24 * MS {
+            self.stats.timeouts += 1;
+            self.stats.fallbacks += 1;
+            if self.changed_speed_recovery || self.rate > 0 {
+                return self.enter_speed(false);
+            }
+            self.goto(St::DetectQuiet);
+            return self.quiet();
+        }
+        self.rcvr_lock_tx()
+    }
+
+    // ------------------------------------------------------------------ Recovery.Equalization
+
+    fn enter_eq(&mut self) {
+        let rate = self.rate as usize;
+        let dsp = self.cfg.role == Role::Dsp;
+        self.eq_done[rate] = true;
+        self.start_eq_w_preset = false;
+        let preset = match self.rx_preset[rate] {
+            Some(p) => p,
+            None if dsp => self.cfg.dsp_preset[rate],
+            None => self.cfg.usp_preset[rate],
+        };
+        let tx_coef = preset_coef(preset).unwrap_or(preset_coef(4).unwrap());
+        self.eq = EqState { phase: if dsp { 1 } else { 0 }, tx_preset: preset, tx_coef, peer_fs: FS, peer_lf: LF, ..Default::default() };
+        self.goto(St::Equalization);
+        self.stats.eq_phases[self.eq.phase as usize] += 1;
+        if self.rate == 5 {
+            self.eieos_first(false);
+        }
+        self.eq_log.push(format!("{:?} enters Recovery.Equalization at rate {} phase {} preset P{}", self.cfg.role, self.rate, self.eq.phase, preset));
+    }
+
+    /// The EC value this port transmits in its phase, and whether it is a requester there.
+    fn eq_role(&self) -> (u8, bool) {
+        match (self.cfg.role, self.eq.phase) {
+            (Role::Dsp, 1) => (if self.rate == 5 && !self.eq.p1_ec1 { 0 } else { 1 }, false),
+            (Role::Dsp, 2) => (2, false),
+            (Role::Dsp, _) => (3, true),
+            (Role::Usp, 0) => (0, false),
+            (Role::Usp, 1) => (1, false),
+            (Role::Usp, 2) => (2, true),
+            (Role::Usp, _) => (3, false),
+        }
+    }
+
+    /// Table 4-51: which of TS0 / TS1 each phase transmits at 64.0 GT/s.
+    fn eq_uses_ts0(&self) -> bool {
+        if self.rate != 5 {
+            return false;
+        }
+        match (self.cfg.role, self.eq.phase) {
+            (_, 0) | (_, 1) => true,
+            (Role::Dsp, 2) => !self.eq.ts1_now,
+            (Role::Usp, 2) => true,
+            (Role::Dsp, _) => false,
+            (Role::Usp, _) => !self.eq.ts1_now,
+        }
+    }
+
+    fn eq_msg(&self) -> TsMsg {
+        let (ec, requester) = self.eq_role();
+        let mut t = TsMsg::new(if self.eq_uses_ts0() { TsKind::Ts0 } else { TsKind::Ts1 });
+        t.n_fts = 64;
+        t.rate_id = self.rate_id(false);
+        t.ec = ec;
+        t.precode_on = self.tx_precode && self.rate >= 4;
+        let cur = self.eq.tx_coef;
+        let set = |t: &mut TsMsg, c: Coef| {
+            t.pre = c.pre;
+            t.pre2 = c.pre2;
+            t.cur = c.cur;
+            t.post = c.post;
+        };
+        if ec <= 1 {
+            t.preset = self.eq.tx_preset;
+            set(&mut t, cur);
+            t.fs = FS;
+            t.lf = LF;
+        } else if requester {
+            match self.eq.cur {
+                Some(Req::Preset(p)) => {
+                    t.use_preset = true;
+                    t.preset = p;
+                    set(&mut t, preset_coef(p).unwrap_or_default());
+                }
+                Some(Req::Coef(c)) => {
+                    t.use_preset = false;
+                    t.preset = self.eq.tx_preset;
+                    set(&mut t, c);
+                }
+                None => {
+                    t.preset = self.eq.tx_preset;
+                    set(&mut t, cur);
+                }
+            }
+        } else {
+            match self.eq.refl {
+                Some((Req::Preset(p), ok)) => {
+                    t.use_preset = true;
+                    t.preset = p;
+                    set(&mut t, if ok { cur } else { preset_coef(p).unwrap_or(cur) });
+                    t.reject = !ok;
+                }
+                Some((Req::Coef(c), ok)) => {
+                    t.use_preset = false;
+                    t.preset = self.eq.tx_preset;
+                    set(&mut t, if ok { cur } else { c });
+                    t.reject = !ok;
+                }
+                None => {
+                    t.preset = self.eq.tx_preset;
+                    set(&mut t, cur);
+                }
+            }
+        }
+        t
+    }
+
+    fn eq_tx(&mut self) -> Vec<TxOs> {
+        let m = self.eq_msg();
+        self.ts_slot(&|s, l| {
+            let mut t = m;
+            if coding(s.rate) != Coding::B1b1b {
+                t.link = s.link_no;
+                t.lane = s.lane_no[l];
+            }
+            t
+        })
+    }
+
+    /// Responder side of a phase: two consecutive TS with this phase's EC and the same request change our transmitter (4.2.7.4.2).
+    fn eq_respond(&mut self, ec: u8, t: &TsMsg) {
+        let key = (t.use_preset, if t.use_preset { t.preset } else { 0 }, if t.use_preset { Coef::default() } else { Coef { pre: t.pre, pre2: t.pre2, cur: t.cur, post: t.post } });
+        if t.ec != ec {
+            return;
+        }
+        if self.key_run.0 == Some(key) {
+            self.key_run.1 += 1;
+        } else {
+            self.key_run = (Some(key), 1);
+        }
+        if self.key_run.1 >= 2 && self.eq.last_key != Some(key) {
+            let req = if key.0 { Req::Preset(key.1) } else { Req::Coef(key.2) };
+            let coef = match req {
+                Req::Preset(p) => preset_coef(p),
+                Req::Coef(c) => coef_legal(c, FS, LF).then_some(c),
+            };
+            let ok = coef.is_some();
+            if let Some(c) = coef {
+                self.eq.tx_coef = c;
+                if let Req::Preset(p) = req {
+                    self.eq.tx_preset = p;
+                }
+            }
+            self.eq.refl = Some((req, ok));
+            self.eq.last_key = Some(key);
+            self.eq_log.push(format!("{:?} phase {} answers {:?}: {}", self.cfg.role, self.eq.phase, req, if ok { "accepted" } else { "Reject Coefficient Values" }));
+        }
+    }
+
+    fn eq_min_slots(&self) -> u32 {
+        // a request is held for at least 1 us (4.2.7.4.2.1.3)
+        (1_000_000u64.div_ceil(slot_ps(self.rate))) as u32
+    }
+
+    /// The requester's next request: the candidate presets, then one coefficient request derived from the best accepted setting, then
+    /// (`probe_illegal`) one request that breaks rule a of 4.2.4.1, then the winner again.
+    fn eq_next_request(&mut self) {
+        if self.eq.stage == 0 {
+            self.eq.todo = self.cfg.cands.iter().map(|&p| Req::Preset(p)).collect();
+            self.eq.stage = 1;
+        }
+        if self.eq.stage == 1 {
+            if !self.eq.todo.is_empty() {
+                self.eq.cur = Some(self.eq.todo.remove(0));
+                return;
+            }
+            self.eq.stage = 2;
+        }
+        if self.eq.stage == 2 {
+            self.eq.stage = 3;
+            if let Some((_, b, _)) = self.eq.best {
+                // move one step of post-cursor into the cursor (keeps rule b) if that stays legal for the partner
+                let mut c = b;
+                if c.post > 0 {
+                    c.post -= 1;
+                    c.cur += 1;
+                }
+                if !coef_legal(c, self.eq.peer_fs, self.eq.peer_lf) {
+                    c = b;
+                }
+                self.eq.cur = Some(Req::Coef(c));
+                return;
+            }
+        }
+        if self.eq.stage == 3 {
+            self.eq.stage = 4;
+            if self.cfg.probe_illegal {
+                // |C-1| above Floor(FS/4) while the sum still equals FS
+                self.eq.cur = Some(Req::Coef(Coef { pre: FS / 4 + 2, pre2: 0, cur: FS - (FS / 4 + 2), post: 0 }));
+                return;
+            }
+        }
+        // the winner, held until it is reflected
+        self.eq.finishing = true;
+        self.eq.cur = self.eq.best.map(|(r, _, _)| r).or(Some(Req::Preset(self.eq.tx_preset)));
+    }
+
+    /// Requester side of a phase: hold each request >= 1 us, read the reflection, keep the best accepted setting.
+    fn eq_request(&mut self, ec: u8, t: Option<&TsMsg>) {
+        if self.eq.done_req {
+            return;
+        }
+        if self.eq.cur.is_none() {
+            self.eq_next_request();
+            self.eq.since = 0;
+            self.stats.eq_requests += 1;
+        }
+        self.eq.since += 1;
+        let min = self.eq_min_slots();
+        let Some(cur) = self.eq.cur else { return };
+        let mut resolved = None;
+        if let Some(t) = t {
+            if t.ec == ec && self.eq.since >= 3 {
+                let m = match cur {
+                    Req::Preset(p) => t.preset == p,
+                    Req::Coef(c) => Coef { pre: t.pre, pre2: t.pre2, cur: t.cur, post: t.post } == c,
+                };
+                if m {
+                    resolved = Some((t.reject, Coef { pre: t.pre, pre2: t.pre2, cur: t.cur, post: t.post }));
+                }
+            }
+        }
+        if resolved.is_some() && self.eq.since < min {
+            return;
+        }
+        if resolved.is_none() && self.eq.since < min * 3 {
+            return;
+        }
+        match resolved {
+            Some((true, _)) => {
+                self.eq.rejected += 1;
+                self.stats.eq_rejects += 1;
+                self.eq_log.push(format!("{:?} phase {}: {:?} rejected", self.cfg.role, self.eq.phase, cur));
+            }
+            Some((false, c)) => {
+                self.eq.accepted += 1;
+                let sc = score(c);
+                if !self.eq.finishing && self.eq.best.is_none_or(|(_, _, b)| sc > b) {
+                    self.eq.best = Some((cur, c, sc));
+                }
+                self.eq_log.push(format!("{:?} phase {}: {:?} accepted score {}", self.cfg.role, self.eq.phase, cur, sc));
+            }
+            None => self.eq_log.push(format!("{:?} phase {}: {:?} not reflected", self.cfg.role, self.eq.phase, cur)),
+        }
+        if self.eq.finishing {
+            self.eq.done_req = resolved.is_some_and(|(rej, _)| !rej);
+            self.eq.since = 0;
+            return;
+        }
+        self.eq_next_request();
+        self.eq.since = 0;
+        self.stats.eq_requests += 1;
+    }
+
+    fn eq_phase_to(&mut self, ph: u8) {
+        self.eq.phase = ph;
+        self.eq.cur = None;
+        self.eq.todo.clear();
+        self.eq.refl = None;
+        self.eq.last_key = None;
+        self.eq.done_req = false;
+        self.eq.finishing = false;
+        self.eq.best = None;
+        self.eq.accepted = 0;
+        self.eq.rejected = 0;
+        self.eq.stage = 0;
+        self.key_run = (None, 0);
+        self.runs.iter_mut().for_each(|r| *r = 0);
+        self.runs2.iter_mut().for_each(|r| *r = 0);
+        self.in_st = 0;
+        self.stats.eq_phases[ph as usize] += 1;
+        self.eq_log.push(format!("{:?} -> Phase {} (rate {})", self.cfg.role, ph, self.rate));
+    }
+
+    fn equalization(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let dsp = self.cfg.role == Role::Dsp;
+        let ph = self.eq.phase;
+        let is64 = self.rate == 5;
+        let lim = |ms: u32| ms * MS * if is64 { 2 } else { 1 };
+        if rx.iter().flatten().any(|o| matches!(o, RxOs::Ts(t) if t.reset_eieos)) {
+            self.ts_since_eieos = 0;
+        }
+        let t0 = Self::ts_of(rx, 0).copied();
+        let is_ts = |t: &TsMsg| t.kind != TsKind::Ts2;
+        match (dsp, ph) {
+            (true, 1) => {
+                // 64 GT/s: two consecutive TS0 with EC 00b (Retimer Equalization Extend clear) let the Downstream Port start EC 01b
+                if is64 && !self.eq.p1_ec1 {
+                    for l in 0..self.cfg.lanes {
+                        match Self::ts_of(rx, l) {
+                            Some(t) if t.kind == TsKind::Ts0 && t.ec == 0 && !t.retimer_ext => self.runs2[l] += 1,
+                            Some(_) => self.runs2[l] = 0,
+                            None => {}
+                        }
+                    }
+                    if self.runs2.iter().all(|&x| x >= 2) {
+                        self.eq.p1_ec1 = true;
+                    }
+                }
+                self.runs_from(rx, &|t, _| is_ts(t) && t.ec == 1);
+                if self.runs.iter().all(|&x| x >= 2) {
+                    if let Some(t) = t0 {
+                        self.eq.peer_fs = t.fs;
+                        self.eq.peer_lf = t.lf;
+                    }
+                    self.eq_phase_to(2);
+                } else if self.in_st > lim(12) {
+                    return self.eq_fail();
+                }
+            }
+            (true, 2) => {
+                if let Some(t) = t0.as_ref() {
+                    self.eq_respond(2, t);
+                }
+                if is64 && !self.eq.ts1_now {
+                    for l in 0..self.cfg.lanes {
+                        match Self::ts_of(rx, l) {
+                            Some(t) if t.kind == TsKind::Ts0 && t.ec == 2 => self.runs2[l] += 1,
+                            Some(_) => self.runs2[l] = 0,
+                            None => {}
+                        }
+                    }
+                    if self.runs2.iter().all(|&x| x >= 2) {
+                        self.eq.ts1_now = true;
+                    }
+                }
+                self.runs_from(rx, &|t, _| is_ts(t) && t.ec == 3);
+                if self.runs.iter().all(|&x| x >= 2) {
+                    self.eq_phase_to(3);
+                } else if self.in_st > lim(24) {
+                    return self.eq_fail();
+                }
+            }
+            (true, _) => {
+                self.eq_request(3, t0.as_ref());
+                if self.eq.done_req {
+                    self.eq_finish();
+                    return self.rcvr_lock_tx();
+                }
+                if self.in_st > lim(24) {
+                    return self.eq_fail();
+                }
+            }
+            (false, 0) => {
+                self.runs_from(rx, &|t, _| is_ts(t) && t.ec == 1 && !t.retimer_ext);
+                if self.runs.iter().all(|&x| x >= 2) {
+                    if let Some(t) = t0 {
+                        self.eq.peer_fs = t.fs;
+                        self.eq.peer_lf = t.lf;
+                    }
+                    self.eq_phase_to(1);
+                } else if self.in_st > lim(12) {
+                    return self.eq_fail();
+                }
+            }
+            (false, 1) => {
+                self.runs_from(rx, &|t, _| is_ts(t) && t.ec == 2);
+                for l in 0..self.cfg.lanes {
+                    match Self::ts_of(rx, l) {
+                        Some(t) if is_ts(t) && t.ec == 0 => self.runs2[l] += 1,
+                        Some(_) => self.runs2[l] = 0,
+                        None => {}
+                    }
+                }
+                if self.runs.iter().all(|&x| x >= 2) {
+                    self.eq_phase_to(2);
+                } else if self.runs2.iter().all(|&x| x >= 8) {
+                    // the Downstream Port left the equalization: Recovery.RcvrLock
+                    self.eq_finish();
+                    return self.rcvr_lock_tx();
+                } else if self.in_st > lim(12) {
+                    return self.eq_fail();
+                }
+            }
+            (false, 2) => {
+                self.eq_request(2, t0.as_ref());
+                if self.eq.done_req {
+                    self.eq_phase_to(3);
+                } else if self.in_st > lim(24) {
+                    return self.eq_fail();
+                }
+            }
+            (false, _) => {
+                if let Some(t) = t0.as_ref() {
+                    self.eq_respond(3, t);
+                }
+                if is64 && !self.eq.ts1_now {
+                    for l in 0..self.cfg.lanes {
+                        match Self::ts_of(rx, l) {
+                            Some(t) if t.kind == TsKind::Ts1 && t.ec == 3 => self.runs2[l] += 1,
+                            Some(_) => self.runs2[l] = 0,
+                            None => {}
+                        }
+                    }
+                    if self.runs2.iter().all(|&x| x >= 2) {
+                        self.eq.ts1_now = true;
+                    }
+                }
+                self.runs_from(rx, &|t, _| t.kind == TsKind::Ts1 && t.ec == 0);
+                if self.runs.iter().all(|&x| x >= 2) {
+                    self.eq_finish();
+                    return self.rcvr_lock_tx();
+                } else if self.in_st > lim(24) {
+                    return self.eq_fail();
+                }
+            }
+        }
+        self.eq_tx()
+    }
+
+    fn eq_finish(&mut self) {
+        self.stored[self.rate as usize] = Some((self.eq.tx_preset, self.eq.tx_coef));
+        self.eq_log.push(format!("{:?} equalization at rate {} done: preset P{} coefficients {:?} (accepted {}, rejected {})", self.cfg.role, self.rate, self.eq.tx_preset, self.eq.tx_coef, self.eq.accepted, self.eq.rejected));
+        self.goto(St::RcvrLock);
+        self.eieos_first(false);
+    }
+
+    fn eq_fail(&mut self) -> Vec<TxOs> {
+        self.stats.timeouts += 1;
+        self.eq_log.push(format!("{:?} equalization timeout in phase {}", self.cfg.role, self.eq.phase));
+        self.enter_speed(false)
+    }
+
+    // ------------------------------------------------------------------ Recovery.Speed
+
+    fn enter_speed(&mut self, successful: bool) -> Vec<TxOs> {
+        self.successful = successful;
+        self.goto(St::Speed);
+        self.stats.fallbacks += u32::from(!successful);
+        let none: Vec<Option<RxOs>> = vec![None; self.cfg.lanes];
+        self.speed(&none)
+    }
+
+    fn speed_target(&self) -> RateIx {
+        if self.successful {
+            self.new_rate
+        } else if self.changed_speed_recovery {
+            self.entry_rate
+        } else if coding(self.rate) == Coding::B1b1b {
+            4
+        } else {
+            0
+        }
+    }
+
+    fn speed(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        let need_eios = if self.rate == 1 { 2 } else { 1 };
+        if self.eios_sent < need_eios {
+            self.eios_sent += 1;
+            return vec![TxOs::Eios; n];
+        }
+        for l in 0..n {
+            if matches!(rx[l], Some(RxOs::Quiet) | Some(RxOs::Eios)) {
+                self.ei_lane[l] = true;
+            }
+        }
+        let target = self.speed_target();
+        if !self.ei_started && self.ei_lane.iter().all(|&x| x) {
+            self.ei_started = true;
+            self.ei_wait = 0;
+            self.rx_rate = target;
+        }
+        if self.ei_started {
+            self.ei_wait += 1;
+            let ps = if self.successful { SPEED_EI_OK_PS } else { SPEED_EI_BAD_PS };
+            let need = ps.div_ceil(slot_ps(self.rate)) as u32;
+            if self.ei_wait >= need {
+                return self.speed_done(target);
+            }
+        }
+        if self.in_st > 48 * MS {
+            self.stats.timeouts += 1;
+            self.goto(St::DetectQuiet);
+        }
+        self.quiet()
+    }
+
+    fn speed_done(&mut self, target: RateIx) -> Vec<TxOs> {
+        let old = self.rate;
+        if self.successful {
+            self.changed_speed_recovery = true;
+        } else if self.changed_speed_recovery {
+            self.changed_speed_recovery = false;
+        }
+        self.directed = false;
+        self.rate = target;
+        self.rx_rate = target;
+        if target != old {
+            self.stats.speed_changes += 1;
+        }
+        if target >= 4 {
+            self.tx_precode = self.peer_precode_req[target as usize];
+            self.rx_precode = self.cfg.precode_req;
+        } else {
+            self.tx_precode = false;
+            self.rx_precode = false;
+        }
+        if target >= 2 {
+            let (p, c) = self.stored[target as usize].unwrap_or_else(|| {
+                let p = self.rx_preset[target as usize].unwrap_or(4);
+                (p, preset_coef(p).unwrap_or_default())
+            });
+            self.eq.tx_preset = p;
+            self.eq.tx_coef = c;
+        }
+        self.goto(St::RcvrLock);
+        self.eieos_first(true);
+        self.rcvr_lock_tx()
+    }
+
+    // ------------------------------------------------------------------ Recovery.RcvrCfg
+
+    fn rcvr_cfg_tx(&mut self) -> Vec<TxOs> {
+        let dsp = self.cfg.role == Role::Dsp;
+        let sc = self.directed;
+        let hop = self.adv_rate.min(self.cfg.max_rate);
+        let r = self.rate;
+        let eq_needed = dsp && sc && hop >= 2 && hop > r && !self.no_eq && (!self.eq_done[hop as usize] || self.cfg.redo_eq) && !(self.eq_bypass && hop < 4);
+        let usp_pref = !dsp && sc && hop >= 3 && hop > r && !self.eq_done[hop as usize] && !self.no_eq;
+        let eqts = eq_needed || usp_pref;
+        let preset = if eq_needed { self.cfg.usp_preset[hop as usize] } else { self.cfg.dsp_preset[hop as usize] };
+        let pc = eqts && self.cfg.precode_req && hop >= 4;
+        let req_eq = self.req_eq_pending;
+        self.ts_slot(&|s, l| {
+            let mut t = s.base_ts(TsKind::Ts2, l);
+            t.eq_ts = eqts;
+            t.ts2_preset = if eqts { preset } else { 0 };
+            t.precode_req = pc;
+            if req_eq && r >= 2 {
+                t.req_eq = true;
+                t.req_rate = match r {
+                    2 => 0,
+                    3 => 2,
+                    4 => 1,
+                    _ => 3,
+                };
+            }
+            t
+        })
+    }
+
+    fn rcvr_cfg(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        let r = self.rate;
+        let dsp = self.cfg.role == Role::Dsp;
+        let b1 = coding(r) == Coding::B1b1b;
+        let (lk, ln) = (self.link_no, self.lane_no.clone());
+        let matches_ts2 = move |t: &TsMsg, l: usize| t.kind == TsKind::Ts2 && (b1 || (t.link == lk && t.lane == ln[l]));
+        for l in 0..n {
+            match Self::ts_of(rx, l) {
+                Some(t) if matches_ts2(t, l) => {
+                    self.runs[l] += 1;
+                    if t.rate_id & RATE_SPEED_CHANGE != 0 {
+                        self.runs2[l] += 1;
+                        self.runs3[l] = 0;
+                    } else {
+                        self.runs3[l] += 1;
+                        self.runs2[l] = 0;
+                    }
+                    self.seen_ts[l] = Some(*t);
+                }
+                Some(_) => {
+                    self.runs[l] = 0;
+                    self.runs2[l] = 0;
+                    self.runs3[l] = 0;
+                }
+                None => {}
+            }
+        }
+        let any_ts2 = (0..n).any(|l| Self::ts_of(rx, l).is_some_and(|t| t.kind == TsKind::Ts2));
+        if any_ts2 && !self.rx_first_ts2 {
+            self.rx_first_ts2 = true;
+            self.ts_since_eieos = 0;
+            self.tx_mark = self.tx_ts;
+        }
+        if self.rx_first_ts2 {
+            self.ts2_after_rx = self.tx_ts - self.tx_mark;
+        }
+        let sc_rx = (0..n).any(|l| Self::ts_of(rx, l).is_some_and(|t| t.kind == TsKind::Ts2 && t.rate_id & RATE_SPEED_CHANGE != 0));
+        if sc_rx && !self.sc_marked {
+            self.sc_marked = true;
+            self.tx_mark_sc = self.tx_ts;
+        }
+        if self.runs2.iter().any(|&x| x >= 8) {
+            self.speed_rx = true;
+        }
+        if self.runs3.iter().all(|&x| x >= 8) {
+            self.got8 = true;
+        }
+        // -> Recovery.Speed: eight consecutive TS2 with speed_change on any lane, and 32 (8b/10b) / 128 TS2 sent after receiving one
+        if self.speed_rx {
+            let t = self.seen_ts.iter().flatten().find(|t| t.rate_id & RATE_SPEED_CHANGE != 0).copied();
+            let local = self.adv_rate.min(self.cfg.max_rate);
+            let remote = t.map_or(0, |t| adv_max(t.rate_id));
+            let ok_rate = r > 0 || (local > 0 && remote > 0);
+            let need = if coding(r) == Coding::B8b10b { 32 } else { 128 };
+            let sent = self.tx_ts - self.tx_mark_sc >= need;
+            // a partner that already left (its EIOS reached us before our last TS2 went out) does not hold us (defined here)
+            if ok_rate && (sent || Self::any_quiet(rx)) {
+                if let Some(t) = t {
+                    return self.rcvr_cfg_to_speed(&t, dsp);
+                }
+            }
+        }
+        // -> Recovery.Idle: eight consecutive TS2 with speed_change clear on all lanes and 16 TS2 sent after receiving one
+        if self.got8 && self.ts2_after_rx >= 16 {
+            self.directed = false;
+            self.changed_speed_recovery = false;
+            self.goto(St::RecIdle);
+            return self.rec_idle_tx();
+        }
+        // the partner left (EIOS / idle) before any TS2 arrived: revert (4.2.7.4.4)
+        if !self.rx_first_ts2 && Self::any_quiet(rx) && self.in_st > 2 && (self.changed_speed_recovery || r > 0) {
+            return self.enter_speed(false);
+        }
+        if self.in_st > 48 * MS {
+            self.stats.timeouts += 1;
+            if r <= 1 || self.idle_to_rlock == 0xFF {
+                self.goto(St::DetectQuiet);
+                return self.quiet();
+            }
+            self.directed = false;
+            self.changed_speed_recovery = false;
+            self.goto(St::RecIdle);
+            return self.rec_idle_tx();
+        }
+        self.rcvr_cfg_tx()
+    }
+
+    fn rcvr_cfg_to_speed(&mut self, t: &TsMsg, dsp: bool) -> Vec<TxOs> {
+        let r = self.rate;
+        self.remote_rate_id = t.rate_id;
+        self.remote_adv = adv_max(t.rate_id);
+        let local = self.adv_rate.min(self.cfg.max_rate);
+        let neg = local.min(self.remote_adv);
+        self.new_rate = neg;
+        let nr = neg as usize;
+        if t.req_eq {
+            self.eq_log.push(format!("{:?} saw Request Equalization (rate code {})", self.cfg.role, t.req_rate));
+        }
+        if dsp {
+            self.start_eq_w_preset = neg >= 2 && neg > r && !self.no_eq && !(self.eq_bypass && neg < 4) && (!self.eq_done[nr] || self.cfg.redo_eq);
+            if t.eq_ts && neg >= 3 {
+                self.rx_preset[nr] = Some(t.ts2_preset);
+            }
+        } else if t.eq_ts && neg >= 2 && neg > r && !self.no_eq {
+            self.start_eq_w_preset = true;
+            self.rx_preset[nr] = Some(t.ts2_preset);
+        }
+        if neg >= 4 && t.eq_ts {
+            self.peer_precode_req[nr] = t.precode_req;
+        }
+        self.enter_speed(true)
+    }
+
+    // ------------------------------------------------------------------ Recovery.Idle
+
+    fn rec_idle_tx(&mut self) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        let r = self.rate;
+        let i = self.idle_tx;
+        self.idle_tx += 1;
+        let flit = self.flit_neg;
+        let o = match coding(r) {
+            Coding::B8b10b => TxOs::Idle,
+            // 8.0 GT/s: one SDS, then idle data; 16.0 GT/s and above in non-flit mode: a Control SKP OS, then the SDS (4.2.7.4.5)
+            Coding::B128 if !flit && r == 2 => {
+                if i == 0 {
+                    TxOs::Sds
+                } else {
+                    TxOs::Idle
+                }
+            }
+            Coding::B128 if !flit => match i {
+                0 => TxOs::CtlSkp,
+                1 => TxOs::Sds,
+                _ => TxOs::Idle,
+            },
+            // flit mode and 1b/1b: the SDS first, then a Control SKP OS, then IDLE flits
+            _ => match i {
+                0 => TxOs::Sds,
+                1 => TxOs::CtlSkp,
+                _ => TxOs::Idle,
+            },
+        };
+        vec![o; n]
+    }
+
+    /// Idle slots sent so far (the SDS and the Control SKP OS are not idle data).
+    fn idle_sent(&self) -> u32 {
+        let lead = match coding(self.rate) {
+            Coding::B8b10b => 0,
+            Coding::B128 if !self.flit_neg => {
+                if self.rate == 2 {
+                    1
+                } else {
+                    2
+                }
+            }
+            _ => 2,
+        };
+        self.idle_tx.saturating_sub(lead)
+    }
+
+    fn rec_idle(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let r = self.rate;
+        let flit = self.flit_neg;
+        match &rx[0] {
+            Some(RxOs::Idle) => self.idle_rx += 1,
+            Some(RxOs::Ts(_)) | Some(RxOs::Quiet) | Some(RxOs::Eieos) => self.idle_rx = 0,
+            _ => {}
+        }
+        // 8 symbol times of idle data (one block); in flit mode two IDLE flits received and 4 (8 at 1b/1b) sent
+        let (need_rx, need_tx) = if flit { (2, if coding(r) == Coding::B1b1b { 8 } else { 4 }) } else { (1, 1) };
+        if self.idle_rx >= need_rx && self.idle_sent() >= need_tx {
+            self.idle_to_rlock = 0;
+            self.goto(St::L0);
+            if self.want.is_some_and(|w| w <= self.rate) {
+                self.want = None;
+            }
+            return vec![TxOs::Idle; self.cfg.lanes];
+        }
+        if self.in_st > 2 * MS {
+            self.stats.timeouts += 1;
+            if r >= 2 && self.idle_to_rlock < 0xFF {
+                self.idle_to_rlock += 1;
+            } else {
+                self.goto(St::DetectQuiet);
+                return self.quiet();
+            }
+            self.goto(St::RcvrLock);
+            self.eieos_first(false);
+            return self.rcvr_lock_tx();
+        }
+        self.rec_idle_tx()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub fn to_rx(t: &TxOs) -> RxOs {
+        match t {
+            TxOs::Quiet => RxOs::Quiet,
+            TxOs::Ts(m) => RxOs::Ts(*m),
+            TxOs::Eieos => RxOs::Eieos,
+            TxOs::Eios => RxOs::Eios,
+            TxOs::Sds => RxOs::Sds,
+            TxOs::CtlSkp => RxOs::Skp,
+            TxOs::Idle => RxOs::Idle,
+        }
+    }
+
+    /// Two cores back to back, one slot of latency, until `done` or `max` slots.
+    pub fn run_pair(d: &mut Ltssm, u: &mut Ltssm, max: u64, done: &dyn Fn(&Ltssm, &Ltssm) -> bool) -> u64 {
+        let n = d.cfg.lanes;
+        let mut dtx: Vec<TxOs> = vec![TxOs::Quiet; n];
+        let mut utx: Vec<TxOs> = vec![TxOs::Quiet; n];
+        for s in 0..max {
+            let drx: Vec<Option<RxOs>> = utx.iter().map(|t| Some(to_rx(t))).collect();
+            let urx: Vec<Option<RxOs>> = dtx.iter().map(|t| Some(to_rx(t))).collect();
+            dtx = d.step(&drx, true);
+            utx = u.step(&urx, true);
+            if done(d, u) {
+                return s;
+            }
+        }
+        max
+    }
+
+    pub fn pair(max_rate: RateIx, lanes: usize) -> (Ltssm, Ltssm) {
+        let cd = Cfg::new(Role::Dsp, lanes, max_rate);
+        let cu = Cfg::new(Role::Usp, lanes, max_rate);
+        (Ltssm::new(cd), Ltssm::new(cu))
+    }
+
+    #[test]
+    fn trains_to_gen1_l0() {
+        let (mut d, mut u) = pair(0, 2);
+        let n = run_pair(&mut d, &mut u, 20_000, &|d, u| d.is_l0() && u.is_l0());
+        assert!(n < 20_000, "no L0: {:?} {:?}", d.state(), u.state());
+        assert_eq!((d.rate(), u.rate()), (0, 0));
+        assert_eq!(d.lane_no, vec![0, 1]);
+        assert_eq!(u.lane_no, vec![0, 1]);
+    }
+
+    #[test]
+    fn gen3_equalizes_and_reaches_l0() {
+        let (mut d, mut u) = pair(2, 4);
+        d.request_speed(2);
+        let n = run_pair(&mut d, &mut u, 200_000, &|d, u| d.is_l0() && u.is_l0() && d.rate() == 2 && u.rate() == 2);
+        assert!(n < 200_000, "no Gen3 L0: {:?} {:?} {:?}", d.state(), u.state(), d.log.iter().rev().take(8).collect::<Vec<_>>());
+        assert!(d.eq_done(2) && u.eq_done(2));
+        assert!(d.stats.eq_phases[1..].iter().all(|&p| p >= 1), "{:?}", d.stats.eq_phases);
+        assert!(u.stats.eq_phases.iter().all(|&p| p >= 1), "{:?}", u.stats.eq_phases);
+        assert!(d.stats.eq_rejects >= 1 && u.stats.eq_rejects >= 1, "the illegal probe must be rejected: {:?} {:?}", d.stats, u.stats);
+    }
+}
+
+#[cfg(test)]
+mod tests2 {
+    use super::tests::*;
+
+    #[test]
+    fn ladder_to_each_rate() {
+        for target in 2..=5u8 {
+            let (mut d, mut u) = pair(5, 4);
+            d.cfg.precode_req = true;
+            u.cfg.precode_req = true;
+            d.request_speed(target);
+            let n = run_pair(&mut d, &mut u, 2_000_000, &|d, u| d.is_l0() && u.is_l0() && d.rate() == target && u.rate() == target);
+            assert!(n < 2_000_000, "target {target}: {:?} {:?} rate {} {} log {:?}", d.state(), u.state(), d.rate(), u.rate(), d.log.iter().rev().take(10).collect::<Vec<_>>());
+            for r in 2..=target {
+                assert!(d.eq_done(r) && u.eq_done(r), "eq at {r}");
+            }
+            if std::env::var("T_LOG").is_ok() {
+                for l in d.eq_log.iter().chain(u.eq_log.iter()) {
+                    eprintln!("{l}");
+                }
+                eprintln!("{:?}\n{:?}", d.stats, u.stats);
+            }
+            assert_eq!(d.tx_precode, target >= 4, "tx precode at {target}");
+            assert_eq!(u.tx_precode, target >= 4);
+        }
+    }
+}

@@ -1283,6 +1283,8 @@ mod tests {
                 match cells[5] {
                     "checked" => checked.push(cells[1].to_string()),
                     "extracted" => extracted += 1,
+                    // word-level rules of `specphy::pipeblk` (their negative tests live there)
+                    "derived" => {}
                     s => panic!("{}: status {s}", cells[1]),
                 }
             }

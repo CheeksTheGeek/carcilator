@@ -203,19 +203,37 @@ a negative test that must raise exactly its own id; `SpecNode::enable_check()` r
 `ElecIdle`), `WordChecker` with `PIPE-BLK-02a..d`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
 (`b2b --spec --pipe`).
 
+### Spec LTSSM and trained links (`specphy::train`, `trainnode`, `tsx`)
+
+`train::Ltssm` is the spec-mode link training state machine at slot level (one slot = one ordered set of 16 symbol times; timeouts scaled with
+600 slots per model millisecond, defined here): Detect, Polling, Configuration, Recovery.RcvrLock / RcvrCfg / Speed / Equalization phases 0-3
+(TS1 EQ fields, presets, coefficients, requests held 1 us, Reject of illegal coefficients, legality rules 4.2.4.1 a-d, preset table `preset_coef`
+with FS=24 LF=8, defined here), Recovery.Idle, L0, the rate ladder (no 5.0 GT/s hop on the way to 8.0, EQ bypass, No-EQ negotiation), the TS2
+precode request versus the TS1 "Transmitter Precoding On" bit, Modified TS / alternate protocol negotiation at 32 GT/s, and TS0 / TS1 / TS2 at
+64 GT/s (half scrambling, PAM4 levels, Table 4-51 switch). `trainnode::TrainNode` puts it on lane pins (8b/10b, 128b/130b, 1b/1b codecs); two
+nodes train from Detect through Gen1 L0 to Gen3 / 4 / 5 / 6 L0 with the lane checker watching every training ordered set. `FlitPort` lets a
+flit layer (`crates/pcie-flit-phy::NodePort`, over `pcie-flit`) carry real flits on a trained link: in 128b/130b Flit Mode (Data Blocks, SDS
+then Control SKP order) and in 64 GT/s 1b/1b with the Control SKP PHY payload of Table 4-55 (`flit::SkpPayload`).
+
+PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
+SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the
+spec-mode partner, `PIPE-BLK-01` gap checker), `phy::enable_mac_check` runs the lane checker and word / gap checkers on the MAC's output.
+`rtl/pipe_ref/pipe_blkmac.sv` is an x1 32-bit SystemVerilog MAC (Gen1 training, speed change, Equalization phases 1-3, 128b/130b blocks);
+`tools/pipe/run_blk.sh` runs it under Carcilator against the Rust partner to Gen3 L0 and runs one negative run per new rule
+(PHY-EQ-01, PHY-TS-03/04/05, PHY-EI-01, PIPE-BLK-02a, PIPE-BLK-01).
+
+`--skp 4` timeouts: root cause is idle-row dropping in `SpecLink` (queue backlog over 32 rows) compressing the idle time the engine and
+scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp 8` / `--skp 4` pass and only run longer.
+
 ## 7. Not extracted / gaps
 
-* Recovery.Equalization content, the 8b/10b -> 128b/130b change: the behavioural engine runs the whole equalization TS exchange in 8b/10b
-  and commits 128b/130b afterwards, so spec mode starts at that commit (EIEOS, SDS); a real Recovery.Speed / EQ / RcvrLock / RcvrCfg in
-  blocks is not produced. The engine's single precode flag does not distinguish the TS2 request from the TS1 "Transmitter Precoding On" bit.
-* 1b/1b Control SKP PHY payload bit layout (Fig 4-57..4-59 only render as images; the payload is zero), TS0 NRZ scrambling, Flit Mode
-  at 8/16/32 GT/s (flits inside 128b/130b data blocks): `usercodeFlit` (flit mode at Gen3, engine FEC bytes appended to the TLP, not a DW
-  multiple) fails under `--spec`.
-* Flit mode TLP / DLLP formats of the spec (the tunnel carries the engine's legacy packets), flit replay / Ack / Nak in DLP bytes, TS at
-  64 GT/s from the engine (dropped and counted), SKP interval counted instead of derived from 1b/1b clocking modes.
-* A SKP OS is scheduled every 372 blocks but waits for the packet in flight (no spec "delay by at most one max TLP" bound); extreme SKP
-  rates (`--skp 4`) add enough latency to time the scenarios out (data is identical, `--tap`).
-* PIPE: the reference MAC of `crates/pcie-pipe` still has no Gen3 LTSSM (Recovery.Speed to 8 GT/s with 128b/130b TS blocks, equalization
-  phases) and the PHY model is 8b/10b only; block mode is covered by `pipeblk.rs` and the live-link test, with the engine as the MAC. The
-  SV MAC (`rtl/pipe_ref`) is Gen1/Gen2 only, so no Carcilator Gen3 run.
-* Retimer rules (4.3.6), L0p lane up/down-size, Loopback, compliance patterns, Modified TS1/TS2, x12 links (a flit does not stripe over 12).
+* The behavioural engine still runs its own 8b/10b equalization TS exchange and commits 128b/130b afterwards (default and `--spec` engine path);
+  the spec LTSSM / `TrainNode` path is separate and is what the PIPE and flit tests use. The engine's single precode flag does not
+  distinguish the TS2 request from the TS1 "Transmitter Precoding On" bit.
+* `usercodeFlit` under `--spec` (engine path): the engine's legacy TLP / FEC bytes do not fit the spec framing; native flit carriage is provided
+  through `TrainNode` + `pcie-flit` instead.
+* 8b/10b training sets are not lane-checked; per-lane independent EQ, retimer rules (4.3.6), L0p, Loopback, compliance patterns, x12 links.
+* The shim's SKP in flit mode on the engine path is Standard-only; 1b/1b TS2 link-number encoding is unresolved from the text extract.
+* A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
+* PIPE: LocalFS / LF / GetLocalPresetCoefficients message-bus flow (7.1) is not modelled; the SV MAC and the PHY use the preset table instead. The
+  SV MAC is x1, 32-bit, DSP role, EQ phases 1-3 to Gen3 only (the Rust MAC reaches Gen4 / Gen5).

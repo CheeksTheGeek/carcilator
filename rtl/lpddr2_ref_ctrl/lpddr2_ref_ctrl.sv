@@ -445,7 +445,7 @@ module lpddr2_ref_ctrl #(
 
   // the data of the last read / write has crossed the bus (plus a clock), for commands that need a quiet device (MRW, REFab, ZQ, entries)
   function automatic int data_quiet();
-    return mx(g_rd_c + cur_rl + v_ru_dqsck + g_rd_bl / 2 + 3, g_wr_c + cur_wl + g_wr_bl / 2 + P_TWR + 3);
+    return mx(g_rd_c + cur_rl + v_ru_dqsck + g_rd_bl / 2 + 3, g_wr_c + cur_wl + g_wr_bl / 2 + mx(P_TWR, P_TWTR + 1) + 3);
   endfunction
 
   task automatic c_act(input int b, input int ri);
@@ -472,7 +472,7 @@ module lpddr2_ref_ctrl #(
     bit any;
     any = 0;
     for (int b = 0; b < NB; b++) if (b_open[b]) any = 1;
-    if (any) c_prea();
+    if (any && !P_NVM) c_prea();       // LPDDR2-N has no precharge: open row buffers stay open
     e = mx(g_cmd_ok, data_quiet());
     for (int b = 0; b < NB; b++) e = mx(e, b_pre_done[b]);
     e = mx(e, g_refpb_c + P_TRFCPB);

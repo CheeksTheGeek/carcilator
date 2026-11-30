@@ -34,6 +34,8 @@ fn lfps_exit_answer_window() {
         w.c.feed(0, t0, LineItem::Lfps);
         w.c.feed(0, t0 + 100, LineItem::Idle);
         let other = if third_party { 0 } else { 1 };
+        // a feed a few ticks before the answer keeps the checker's periodic timeout scan (every 64 ticks) from running at the answer: the answer's own check is judged
+        w.c.feed(other, t0 + d - 3, LineItem::Idle);
         w.c.feed(other, t0 + d, LineItem::Lfps);
         has(&w.c, Rule::ExitResponse)
     };
@@ -95,4 +97,21 @@ fn loopback_exit_burst_limits() {
         chk.rule_set().contains(&Rule::LoopExit.id())
     };
     assert!(exit(us(80) - 1) && !exit(us(80)) && !exit(ms(1)));
+}
+
+/// The same burst-length window fed straight to the checker of a link in Loopback (the master's models never hold the exit burst longer than the slave's answer).
+#[test]
+fn loopback_exit_burst_window_at_the_checker() {
+    let exit = |ticks: u64| {
+        let mut w = common::W::new();
+        w.tx[0].ts(true, 0b100);
+        w.flush();
+        w.raw(0, &[(usb3::sym::Sym { d: usb3::code::COM, k: true }, false), (usb3::sym::Sym { d: 0xfc, k: true }, false)]);
+        w.flush();
+        let t = w.t + 10;
+        w.c.feed(0, t, LineItem::Lfps);
+        w.c.feed(0, t + ticks, LineItem::Idle);
+        has(&w.c, Rule::LoopExit)
+    };
+    assert!(exit(us(80) - 1) && !exit(us(80)) && !exit(ms(2)) && exit(ms(2) + 1));
 }

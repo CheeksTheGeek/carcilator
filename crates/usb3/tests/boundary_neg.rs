@@ -32,6 +32,14 @@ fn lbpm_spacing_limits() {
         has(&n.run(100_000_000).0, Rule::LbpmFormat)
     };
     assert!(after_bit(1_998_000) && !after_bit(2_000_000) && !after_bit(2_400_000) && after_bit(2_402_000));
+    // 10 us after the previous burst the message is over: the spacing is not judged (the limit itself is a gap, not a spacing)
+    let gap = |g: u64| {
+        let mut n = N::new();
+        n.burst(0, 1_000_000, PWM_PS);
+        n.burst(0, 1_000_000 + g, lbps_burst_ps(Lb::Zero));
+        has(&n.run(100_000_000).0, Rule::LbpmFormat)
+    };
+    assert!(gap(9_998_000) && !gap(10_000_000));
 }
 
 /// A burst in the LBPM phase that is neither a logic value nor a delimiter, and an LBPM of more than eight logic values.

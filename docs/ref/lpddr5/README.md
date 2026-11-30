@@ -45,3 +45,6 @@ commands.toml: PDE CS pattern; merged-cell columns of the PRE/REF/RFM/DRFM rows 
 mode_registers.toml: encodings of MR9, MR17, MR23, MR25, MR26, MR29, MR30, MR35-MR45, MR57 not extracted; the model keeps them as opaque bytes.
 features: the CBT mode 2 sequence timing, the tRTW notes for enhanced NT-ODT (Tables 350-352), rank-to-rank constraints (Tables 376-380) and
 the CAS constraint cells for WCKSUS are not modelled (single rank, no enhanced WCK-always-on).
+
+## Device model and gates
+The device model is `crates/lpddr5` (design: docs/design/lpddr5.md; 88 rules, CHK gate in `tests/chk.rs`), its Carcilator module `crates/lpddr5-carc`, the E2E gate `tools/lpddr5/run_all.sh` with the controller `rtl/lpddr5_ref_ctrl/tb_lpddr5.sv`, and the mutation run `tools/lpddr5/mutate.sh` (mutation-report.md, mutation-results/).

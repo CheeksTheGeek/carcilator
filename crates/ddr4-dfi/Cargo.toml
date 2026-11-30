@@ -9,3 +9,7 @@ version.workspace = true
 
 [dependencies]
 ddr4 = { path = "../ddr4" }
+
+[features]
+# Test-only limit offsets (src/mutation.rs, tools/dfi/mutate.sh MODE=ddr4). Never enable in a normal build.
+mutation = []

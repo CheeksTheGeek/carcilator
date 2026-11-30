@@ -199,8 +199,9 @@ of it), everything else passes. `MigStats::max_rmw`; test `wr_bytes_read_modify_
 
 ## Known gaps
 
-* **DFI spec not on disk**: the DFI PDF is login-gated; docs/ref/dfi/ has no section citations, its rule set (33) is written from public DFI 4.0/5.x knowledge and
-  marked `[verify]`, including the rank layout of the widened bundle and the PHY-initiated training handshake. No 3DS, no DBI/CRC/parity movement.
+* **DFI**: the specifications are on disk (/root/hw-specs/dfi) and the DFI side (the shell's `ddr4_dfi.svh` bundle, `DfiMon`, the model PHY) implements DFI 4.0 at ratio 1:4;
+  every rule of the checker (`DFI-*`, 63) cites its section / table and lists the DFI revisions that carry it (docs/ref/dfi/rules.md, versions.md). Rank layout of the widened bundle
+  and the PHY-initiated training handshake follow the DFI 4.0 tables (T7, T10, T18). No 3DS, no DBI/CRC/parity movement.
 * **Training**: write leveling, read gate and centring (per byte lane, quarter clock), per bit read and write DQ deskew and DM_n deskew (taps), VrefDQ and per rank tables are real
   and verified against the device models' data eye. Not done / limits: write leveling and the read gate are measured on rank 0 and used for every rank (the lane delays `wr_n` /
   `rd_r` are not per rank; only the per bit taps and VrefDQ are); VrefDQ is one value per rank (no per-DRAM addressability: lanes with different eye centres share a code, `VREF-COMMON`,

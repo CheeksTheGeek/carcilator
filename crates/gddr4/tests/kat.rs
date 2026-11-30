@@ -389,11 +389,12 @@ fn address_multiplexing_table_3() {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // the catalogue gate
 // ---------------------------------------------------------------------------------------------------------------------------------
-const TESTS: [&str; 5] = [
+const TESTS: [&str; 6] = [
     include_str!("chk.rs"),
     include_str!("chk_data.rs"),
     include_str!("chk_power.rs"),
     include_str!("scan.rs"),
+    include_str!("exact.rs"),
     include_str!("scenario.rs"),
 ];
 
@@ -454,6 +455,14 @@ fn every_rule_has_a_test_and_a_citation() {
         let needle = format!("Rule::{r:?}");
         let n: usize = TESTS.iter().map(|t| t.matches(&needle).count()).sum();
         assert!(n >= 1, "rule {r:?} has no test");
+        // a negative case: the rule appears where a test asserts it is reported (the boundary helpers or an `only` / `has` check)
+        let neg: usize = TESTS
+            .iter()
+            .flat_map(|t| t.lines())
+            .filter(|l| l.contains(&needle))
+            .filter(|l| ["bnd", ".only(", ".has(", "assert", "Rule::tS"].iter().any(|k| l.contains(k)))
+            .count();
+        assert!(neg >= 1, "rule {r:?} has no negative case");
     }
     let (mut spec, mut formula, mut defined) = (0, 0, 0);
     for r in Rule::ALL {

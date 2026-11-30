@@ -72,3 +72,4 @@ crates/lpddr4-carc/Cargo.lock
 tools/lpddr4/__pycache__/
 crates/gddr4-carc/Cargo.toml
 crates/gddr4-carc/Cargo.lock
+tools/gddr4/__pycache__/

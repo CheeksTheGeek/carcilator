@@ -128,6 +128,7 @@ pub struct CecNode {
     // receive
     phase: u8,
     rx_fall: Ps,
+    rx_rise: Ps,
     start_fall: Ps,
     first_bit: bool,
     sample_at: Option<Ps>,
@@ -156,6 +157,7 @@ impl CecNode {
             last_fall: None,
             phase: 0,
             rx_fall: 0,
+            rx_rise: 0,
             start_fall: 0,
             first_bit: false,
             sample_at: None,
@@ -194,7 +196,7 @@ impl CecNode {
         w.extend(self.drive_err_until);
         w.extend(self.sample_at);
         if self.phase == 2 {
-            w.push(self.rx_fall + 2_750 * US + 1);
+            w.push(self.rx_rise.max(self.rx_fall) + 2_750 * US + 1);
         }
         w.into_iter().min()
     }
@@ -270,7 +272,7 @@ impl CecNode {
             self.sample_at = None;
             self.push_bit(line);
         }
-        if self.phase == 2 && line && t > self.rx_fall + 2_750 * US {
+        if self.phase == 2 && line && t > self.rx_rise.max(self.rx_fall) + 2_750 * US {
             self.frame_end(t);
         }
         again
@@ -374,7 +376,7 @@ impl CecNode {
                 if self.first_bit {
                     self.first_bit = false;
                     let total = t - self.start_fall;
-                    if total < 4_300 * US || total > 4_700 * US {
+                    if !(4_300 * US..=4_700 * US).contains(&total) {
                         self.phase = 0;
                         return;
                     }
@@ -402,6 +404,7 @@ impl CecNode {
     }
 
     fn rise(&mut self, t: Ps) {
+        self.rx_rise = t;
         if self.phase == 1 {
             let low = t - self.rx_fall;
             if (3_500 * US..=3_900 * US).contains(&low) {
@@ -490,16 +493,18 @@ pub struct CecBus {
     pub line: bool,
     pub quantum: Ps,
     pub trace: Vec<(Ps, bool)>,
+    /// Low pulses forced onto the line by the bench (start, duration), for error injection.
+    pub glitches: Vec<(Ps, Ps)>,
 }
 
 impl CecBus {
     pub fn new(nodes: Vec<CecNode>) -> CecBus {
-        CecBus { nodes, checker: CecChecker::new(), t: 0, line: true, quantum: 20 * US, trace: Vec::new() }
+        CecBus { nodes, checker: CecChecker::new(), t: 0, line: true, quantum: 20 * US, trace: Vec::new(), glitches: Vec::new() }
     }
 
     fn settle(&mut self) {
         for _ in 0..16 {
-            let mut low = false;
+            let mut low = self.glitches.iter().any(|(s, d)| self.t >= *s && self.t < *s + *d);
             for n in &mut self.nodes {
                 low |= n.eval(self.t, self.line);
             }
@@ -527,9 +532,10 @@ impl CecBus {
             } else {
                 idle_since = None;
             }
-            let next = self.nodes.iter().filter_map(|n| n.wake()).map(|w| w.max(self.t + 1)).min().unwrap_or(self.t + self.quantum);
+            let gl = self.glitches.iter().flat_map(|(s, d)| [*s, *s + *d]).filter(|x| *x > self.t);
+            let next = self.nodes.iter().filter_map(|n| n.wake()).map(|w| w.max(self.t + 1)).chain(gl).min().unwrap_or(self.t + self.quantum);
             let step = next.min(self.t + self.quantum);
-            self.t = if self.quantum > 0 { step.div_ceil(1).max(self.t + 1) } else { step };
+            self.t = step.max(self.t + 1);
         }
     }
 }
@@ -540,6 +546,7 @@ pub struct CecChecker {
     pub violations: Vec<Violation<CecRule>>,
     last: bool,
     fall: Option<Ps>,
+    last_rise: Ps,
     prev_fall: Option<Ps>,
     in_frame: bool,
     first_bit_pending: bool,
@@ -568,6 +575,7 @@ impl CecChecker {
             violations: Vec::new(),
             last: true,
             fall: None,
+            last_rise: 0,
             prev_fall: None,
             in_frame: false,
             first_bit_pending: false,
@@ -606,6 +614,10 @@ impl CecChecker {
     /// Observe the line at time `t`.
     pub fn eval(&mut self, t: Ps, line: bool) {
         self.t = t;
+        // the frame ended if the line was high for longer than the latest start of a next bit (judged before this edge is applied)
+        if self.in_frame && self.last && t > self.last_rise + (lim("T3.max", 2750) as u64) * US + 1 {
+            self.end_frame();
+        }
         if line != self.last {
             self.last = line;
             if line {
@@ -613,13 +625,6 @@ impl CecChecker {
             } else {
                 self.fall(t);
             }
-        }
-        if self.in_frame
-            && line
-            && let Some(f) = self.fall
-            && t > f + (lim("T3.max", 2750) as u64) * US + 1
-        {
-            self.end_frame();
         }
     }
 
@@ -650,6 +655,7 @@ impl CecChecker {
     }
 
     fn rise(&mut self, t: Ps) {
+        self.last_rise = t;
         let Some(f) = self.fall else {
             return;
         };
@@ -726,7 +732,9 @@ impl CecChecker {
             self.flag(CecRule::ReservedAddress, format!("header {h:#04x}"));
         }
         let last = *blocks.last().unwrap();
-        if !last.1 {
+        // an unacknowledged block ends the frame early (the initiator gives up, CEC 7.1): that is not a missing EOM
+        let last_ok = if dest == 15 { !last.2 } else { last.2 };
+        if !last.1 && last_ok {
             self.flag(CecRule::EomMissing, "the frame ends after a block without EOM".into());
         } else if let Some(op) = blocks.get(1).map(|b| b.0)
             && let Some(m) = min_operands(op)
@@ -738,7 +746,7 @@ impl CecChecker {
             self.signal_free_check(gap, Some(init) == self.last_init);
         }
         let broadcast = dest == 15;
-        let failed = blocks.iter().any(|b| if broadcast { !b.2 } else { b.2 });
+        let failed = blocks.iter().any(|b| if broadcast { b.2 } else { !b.2 });
         let key: Vec<(u8, bool)> = blocks.iter().map(|b| (b.0, b.1)).collect();
         let rep = match &self.last_msg {
             Some((k, n)) if self.last_failed && *k == key => n + 1,

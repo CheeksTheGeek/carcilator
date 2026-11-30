@@ -203,6 +203,11 @@ impl Source {
         &self.cfg
     }
 
+    /// Change the configuration between frames (fault injection and mode changes in tests).
+    pub fn cfg_mut(&mut self) -> &mut SourceCfg {
+        &mut self.cfg
+    }
+
     /// Characters per line and per frame.
     pub fn line_chars(&self) -> usize {
         let d = self.cfg.depth;
@@ -343,8 +348,8 @@ impl Source {
                 }
             }
             let frags: Vec<Vec<u8>> = comps.iter().map(|c| deepcolor::pack_group(d, c)).collect();
-            for f in 0..d.fragments() {
-                s.v.push([enc[0].encode(frags[0][f]), enc[1].encode(frags[1][f]), enc[2].encode(frags[2][f])]);
+            for (f0, (f1, f2)) in frags[0].iter().zip(frags[1].iter().zip(frags[2].iter())) {
+                s.v.push([enc[0].encode(*f0), enc[1].encode(*f1), enc[2].encode(*f2)]);
             }
         }
         self.stats.video_lines += 1;
@@ -391,7 +396,7 @@ impl Source {
                         }
                         let base = seg0 + c + 8;
                         let sy = |i: usize| self.blank_sync(y, base + i as u32);
-                        let syncs: Vec<(bool, bool)> = (0..(36 + 32 * (pk.len() - 1)) as usize).map(sy).collect();
+                        let syncs: Vec<(bool, bool)> = (0..36 + 32 * (pk.len() - 1)).map(sy).collect();
                         s.island_sync(&pk, |i| syncs[i]);
                         self.stats.islands += 1;
                         self.stats.packets += pk.len() as u64;

@@ -57,6 +57,14 @@ pub fn full_check_cfg() -> CheckCfg {
 
 // ---- hand-built streams for the structure rules ----
 
+/// A 10-bit value that is not a control, TERC4, video or guard character.
+pub fn junk() -> u16 {
+    use hdmi::tmds;
+    (0..1024u16)
+        .find(|&c| !tmds::is_video_char(c) && tmds::decode_control(c).is_none() && tmds::decode_terc4(c).is_none() && c != tmds::ISLAND_GUARD && !tmds::VIDEO_GUARD.contains(&c))
+        .expect("a junk character")
+}
+
 /// A long first control period (not judged: the tracker has not seen a period boundary yet).
 pub fn lead() -> Stream {
     let mut s = Stream::new();

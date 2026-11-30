@@ -151,9 +151,7 @@ impl Sink {
         let mut px = Vec::new();
         for g in chars.chunks_exact(l) {
             let cols: Vec<Vec<u16>> = (0..3).map(|c| deepcolor::unpack_group(d, &g.iter().map(|t| t[c]).collect::<Vec<u8>>())).collect();
-            for i in 0..p {
-                px.push([cols[0][i], cols[1][i], cols[2][i]]);
-            }
+            px.extend((0..p).map(|i| [cols[0][i], cols[1][i], cols[2][i]]));
         }
         self.counts.video_periods += 1;
         self.cur.lines.push(px);

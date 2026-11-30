@@ -55,7 +55,7 @@ impl Behavior for EdidRom {
     fn read(&mut self, t: Ps) -> u8 {
         let before = self.inner.pointer();
         let v = self.inner.read(t);
-        if self.inner.pointer() % 256 == 0 {
+        if self.inner.pointer().is_multiple_of(256) {
             // the pointer wraps inside the 256-byte segment (defined here)
             let seg_base = before - before % 256;
             self.inner.set_pointer(seg_base);
@@ -294,14 +294,14 @@ impl DdcChecker {
         if prev_hpd == Some(true) && !hpd && p5v {
             self.fall_t = Some(t);
         }
-        if prev_hpd == Some(false) && hpd {
-            if let Some(f) = self.fall_t.take()
-                && self.was_high
-                && p5v
-                && (t.saturating_sub(f) as i64) < lim("H2.min_ps", (100 * MS) as i64)
-            {
-                self.flag(DdcRule::HpdPulse, format!("HPD low pulse of {} ps", t - f));
-            }
+        if prev_hpd == Some(false)
+            && hpd
+            && let Some(f) = self.fall_t.take()
+            && self.was_high
+            && p5v
+            && (t.saturating_sub(f) as i64) < lim("H2.min_ps", (100 * MS) as i64)
+        {
+            self.flag(DdcRule::HpdPulse, format!("HPD low pulse of {} ps", t - f));
         }
         if hpd {
             self.was_high = true;
@@ -336,14 +336,10 @@ mod tests {
         let mut t: Ps = 0;
         let quantum = 500 * periph::NS;
         for _ in 0..4_000_000 {
-            let mut scl_lo = false;
-            let mut sda_lo = false;
             for _ in 0..4 {
                 let c = ctrl.eval(t, bus);
                 let s = sink.eval(t, bus);
-                scl_lo = c.scl_lo || s.scl_lo;
-                sda_lo = c.sda_lo || s.sda_lo;
-                bus = Bus { scl: !scl_lo, sda: !sda_lo };
+                bus = Bus { scl: !(c.scl_lo || s.scl_lo), sda: !(c.sda_lo || s.sda_lo) };
             }
             chk.eval(t, bus.scl, bus.sda, true, true);
             if ctrl.idle() && t > 100 * periph::US {

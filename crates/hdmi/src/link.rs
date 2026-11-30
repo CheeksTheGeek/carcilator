@@ -74,6 +74,8 @@ pub struct Rx {
     run_len: u32,
     run_used: bool,
     enc: [VideoEnc; 3],
+    /// Per channel: is the disparity count still known (cleared by a non-video character until the period ends)?
+    bal_ok: [bool; 3],
     vid_chars: u32,
     isl_pos: u32,
     isl_pk: u32,
@@ -103,6 +105,7 @@ impl Rx {
             run_len: 0,
             run_used: false,
             enc: [VideoEnc::new(); 3],
+            bal_ok: [true; 3],
             vid_chars: 0,
             isl_pos: 0,
             isl_pk: 0,
@@ -127,12 +130,14 @@ impl Rx {
                 if t == tmds::VIDEO_GUARD {
                     self.st = St::Video;
                     self.enc = [VideoEnc::new(); 3];
+                    self.bal_ok = [true; 3];
                     self.vid_chars = 0;
                     self.out.push(Ev::VideoGuardEnd);
                 } else {
                     self.out.push(Ev::Fault(Fault::VideoGuardBad));
                     self.st = St::Video;
                     self.enc = [VideoEnc::new(); 3];
+                    self.bal_ok = [true; 3];
                     self.vid_chars = 0;
                     self.video(t);
                 }
@@ -180,10 +185,8 @@ impl Rx {
     }
 
     fn close_run(&mut self) {
-        if self.run_len > 0 && !self.run_used {
-            if self.run_code == tmds::CTL_ISLAND {
-                self.out.push(Ev::Fault(Fault::StrayPreamble));
-            }
+        if self.run_len > 0 && !self.run_used && self.run_code == tmds::CTL_ISLAND {
+            self.out.push(Ev::Fault(Fault::StrayPreamble));
         }
         self.run_len = 0;
     }
@@ -234,6 +237,7 @@ impl Rx {
             self.out.push(Ev::Fault(Fault::VideoNoGuard));
             self.st = St::Video;
             self.enc = [VideoEnc::new(); 3];
+                    self.bal_ok = [true; 3];
             self.vid_chars = 0;
             self.video(t);
         } else {
@@ -267,13 +271,17 @@ impl Rx {
             if tmds::is_video_char(c) {
                 let d = tmds::decode_video(c);
                 px[i] = d;
-                if self.enc[i].encode(d) != c {
+                let e = self.enc[i].encode(d);
+                if self.bal_ok[i] && e != c {
                     bal = true;
+                }
+                if e != c {
                     self.enc[i].cnt = prev + tmds::disparity(c);
                 }
             } else {
+                // the disparity of what should have been sent is unknown: the balance check of this channel is off until the period ends
                 bad = true;
-                self.enc[i].cnt = prev + tmds::disparity(c);
+                self.bal_ok[i] = false;
             }
         }
         if bad {
@@ -289,7 +297,7 @@ impl Rx {
         if tmds::decode_control_triple(t).is_some() {
             // the island ended without a trailing guard band
             self.out.push(Ev::Fault(Fault::IslandTrailGuardBad));
-            if self.isl_pos % 32 != 0 {
+            if !self.isl_pos.is_multiple_of(32) {
                 self.out.push(Ev::Fault(Fault::IslandPartial));
             }
             self.end_island();
@@ -300,7 +308,7 @@ impl Rx {
         if is_guard(t) {
             if pos == 0 {
                 self.out.push(Ev::Fault(Fault::IslandEmpty));
-            } else if pos % 32 != 0 {
+            } else if !pos.is_multiple_of(32) {
                 self.out.push(Ev::Fault(Fault::IslandPartial));
             }
             self.st = St::IGuardTrail { n: 1 };

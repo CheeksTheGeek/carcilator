@@ -334,7 +334,7 @@ impl Checker {
         if rep < 2 || px.is_empty() {
             return;
         }
-        let ok = px.len() % rep == 0 && px.chunks(rep).all(|c| c.iter().all(|p| *p == c[0]));
+        let ok = px.len().is_multiple_of(rep) && px.chunks(rep).all(|c| c.iter().all(|p| *p == c[0]));
         if !ok {
             self.flag(Rule::PixelRepetition, format!("pixels are not repeated {rep} times as the AVI InfoFrame says"));
         }

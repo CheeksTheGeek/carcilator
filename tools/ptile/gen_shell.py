@@ -14,8 +14,12 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import ports as P  # noqa: E402
+import importlib.util  # noqa: E402
+
+# the P-tile port table, loaded by path: tools/rtile/gen_shell.py loads this file next to its own `ports` module
+_spec = importlib.util.spec_from_file_location('ptile_ports', os.path.join(HERE, 'ports.py'))
+P = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(P)
 
 CORE_IN = ['p0_rx_st_ready_i', 'p0_tx_st_data_i', 'p0_tx_st_hdr_i', 'p0_tx_st_tlp_prfx_i', 'p0_tx_st_sop_i', 'p0_tx_st_eop_i',
            'p0_tx_st_valid_i', 'p0_tx_st_err_i', 'p0_app_int_i', 'p0_flr_completed_pf_i', 'p0_app_err_valid_i', 'p0_app_err_info_i',

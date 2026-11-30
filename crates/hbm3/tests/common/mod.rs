@@ -7,6 +7,9 @@ use hbm3::command::{BankAddr, ColCmd, RowCmd, act_beat2, act_beat3, apar_for, en
 use hbm3::{Bits, Channel, Config, PinsIn, PinsOut, Rule, Violation};
 use std::collections::BTreeMap;
 
+mod chk;
+pub use chk::*;
+
 type Mutator = Box<dyn Fn(&mut PinsIn)>;
 
 pub struct Bench {
@@ -28,6 +31,12 @@ pub struct Bench {
     /// Next free rising-edge hc for the high level helpers.
     pub cur: u64,
     pub mr: MrSetup,
+    /// Setup lead of the command/address pins before each CK edge.
+    pub q: u64,
+    /// CK high and low widths (None = half period).
+    pub hi: Option<u64>,
+    pub lo: Option<u64>,
+    pub bad_apar: std::collections::BTreeSet<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +87,10 @@ impl Bench {
             gen_hc: 0,
             cur: 1,
             mr: MrSetup::default(),
+            q: tck / 4,
+            hi: None,
+            lo: None,
+            bad_apar: Default::default(),
         }
     }
 
@@ -128,7 +141,9 @@ impl Bench {
     pub fn edge(&mut self, hc: u64) -> u64 {
         while self.edges.len() as u64 <= hc {
             let last = *self.edges.last().unwrap();
-            let t = last + self.half + std::mem::take(&mut self.gap_next);
+            let n = self.edges.len() as u64;
+            let w = if n % 2 == 1 { self.lo.unwrap_or(self.half) } else { self.hi.unwrap_or(self.half) };
+            let t = last + w + std::mem::take(&mut self.gap_next);
             self.edges.push(t);
         }
         self.edges[hc as usize]
@@ -152,14 +167,14 @@ impl Bench {
     }
 
     pub fn gen_to(&mut self, h: u64) {
-        let q = self.tck / 4;
         while self.gen_hc < h {
             self.gen_hc += 1;
             let hc = self.gen_hc;
             let te = self.edge(hc);
             let r = self.rows.get(&hc).copied().unwrap_or(0b1111);
             let c = self.cols.get(&hc).copied().unwrap_or(0b111);
-            let apar = apar_for(r, c, false);
+            let q = self.q;
+            let apar = apar_for(r, c, false) ^ self.bad_apar.contains(&hc);
             self.at(te - q, move |p| {
                 p.r = Bits::known(r as u64);
                 p.c = Bits::known(c as u64);
@@ -225,32 +240,83 @@ impl Bench {
     }
 
     // ----------------------------------------------------------------------------------------------- init
-    /// RESET_n / CK sequence of §4.1 followed by MR0-MR5 (+MR8, MR9) and the wait for tMOD; leaves `cur` at the first free rising edge.
+    /// RESET_n / CK sequence of §4.1 followed by MR1-MR5, MR0, MR8, MR9 and the wait for tMOD; leaves `cur` at the first free rising edge.
     pub fn init(&mut self) {
+        self.init_with(&InitKnobs::default());
+    }
+
+    pub fn init_with(&mut self, k: &InitKnobs) {
         let m = self.mr.clone();
+        let base = if k.again {
+            self.edges = vec![0];
+            self.gap_next = 0;
+            self.gen_hc = 0;
+            self.rows.clear();
+            self.cols.clear();
+            self.now + 10_000
+        } else {
+            0
+        };
+        self.p.ck_t = Bits::known(0);
+        self.p.ck_c = Bits::known(1);
         self.p.reset_n = Bits::known(0);
         self.p.r = Bits::known(0b1010);
         self.p.c = Bits::known(0b111);
         self.p.apar = Bits::known(0);
         self.p.arfu = Bits::known(0);
-        self.eval_at(0);
-        let t_r = 200_000_000 + 1_000;
+        // CK high until `ck_static_ps` before RESET_n rises (tINIT2)
+        let t_r = base + k.reset_low_ps;
+        if k.ck_static_ps < t_r {
+            self.p.ck_t = Bits::known(1);
+            self.p.ck_c = Bits::known(0);
+            let tl = t_r - k.ck_static_ps.min(t_r);
+            self.at(tl, |p| {
+                p.ck_t = Bits::known(0);
+                p.ck_c = Bits::known(1);
+            });
+        }
+        self.eval_at(base);
         self.at(t_r, |p| p.reset_n = Bits::known(1));
-        self.set_anchor(t_r + 2 * self.tck);
-        for hc in 1..=26 {
+        let first = t_r + k.pattern_ps;
+        self.set_anchor(first - self.half);
+        let e = k.rises * 2 - 1; // hc of the last rising edge (R0 HIGH)
+        for hc in 1..e {
             self.rows.insert(hc, 0b1010);
         }
-        // first six cycles, then a long quiet period (tINIT3), then twelve more cycles
-        self.run_to(12);
-        self.skip(4_000_000_000);
-        self.rows.insert(25, 0b1111);
-        for hc in 26..=40 {
+        for hc in e..e + 60 {
             self.rows.insert(hc, 0b1111);
         }
-        self.run_to(40);
-        let mut h = 40 + 2 * 340 + 1; // tINIT5 = 200 ns after R[3:0] HIGH
-        if h % 2 == 0 {
-            h += 1;
+        let p1 = 2.min(e - 1);
+        self.run_to(p1);
+        // place the edge of hc `e` at t_r + tINIT3
+        let t_e_now = self.edge(p1);
+        let target = t_r + k.tinit3_ps;
+        let naturally = t_e_now + (e - p1) * self.half;
+        if target > naturally {
+            self.skip(target - naturally);
+        }
+        self.run_to(e + 60);
+        if k.mrs_delay_ps == u64::MAX {
+            self.cur = e + 61;
+            if self.cur % 2 == 0 {
+                self.cur += 1;
+            }
+            return;
+        }
+        let t_e = self.edge(e);
+        let mut h = e + 61;
+        if k.mrs_early {
+            h = e + 61;
+            while self.edge(h + 2) < t_e + k.mrs_delay_ps {
+                h += 2;
+            }
+            if h % 2 == 0 {
+                h += 1;
+            }
+        } else {
+            while self.edge(h) < t_e + k.mrs_delay_ps || h % 2 == 0 {
+                h += 1;
+            }
         }
         let mrs = [
             (1u8, (m.pl << 5) | m.wl),
@@ -263,6 +329,9 @@ impl Bench {
             (9, m.mr9),
         ];
         for (ma, op) in mrs {
+            if k.skip_mr.contains(&ma) {
+                continue;
+            }
             self.mrs(h, ma, op);
             h += 2 * 12;
         }
@@ -281,7 +350,7 @@ impl Bench {
 
     // ----------------------------------------------------------------------------------------------- data
     /// Strobe slot time for a burst anchored at `anchor`.
-    fn wdqs_toggle(&mut self, pc: usize, t: u64, level: bool) {
+    pub fn wdqs_toggle(&mut self, pc: usize, t: u64, level: bool) {
         self.at(t, move |p| {
             p.wdqs_t = Bits::new((p.wdqs_t.val & !(1 << pc)) | (level as u64) << pc, p.wdqs_t.unk);
             p.wdqs_c = Bits::new((p.wdqs_c.val & !(1 << pc)) | (!level as u64) << pc, p.wdqs_c.unk);
@@ -307,8 +376,15 @@ impl Bench {
             if w.drop.contains(&s) {
                 continue;
             }
-            let t = (anchor + s as i64 * self.ui as i64) as u64;
+            let pitch = w.pitch.unwrap_or(self.ui) as i64;
+            let t = (anchor + s as i64 * pitch + if s % 2 == 1 { w.fall_delay } else { 0 }) as u64;
             self.wdqs_toggle(pc, t, s % 2 == 0);
+        }
+        if let Some((k, pulse)) = w.glitch {
+            let t = (anchor + (4 + k as i64) * self.ui as i64 - 57) as u64;
+            let v = w.dq[k] & 1 == 1;
+            self.at(t, move |p| p.dq = Bits::new((p.dq.val & !(1 << (32 * pc))) | ((!v) as u64) << (32 * pc), p.dq.unk));
+            self.at(t + pulse, move |p| p.dq = Bits::new((p.dq.val & !(1 << (32 * pc))) | (v as u64) << (32 * pc), p.dq.unk));
         }
         for &e in &w.extra {
             let t = (anchor + e * self.ui as i64) as u64;
@@ -349,6 +425,10 @@ impl Bench {
 
     /// Controller side of a read: WDQS for `slots` slots (20, plus the parity copy).
     pub fn read_strobe(&mut self, pc: usize, h: u64, off: i64, parity: bool) -> u64 {
+        self.read_strobe_x(pc, h, off, parity, &[])
+    }
+
+    pub fn read_strobe_x(&mut self, pc: usize, h: u64, off: i64, parity: bool, drop: &[usize]) -> u64 {
         let rl = self.ch.mode_registers().rl() as u64;
         let pl = self.ch.mode_registers().pl() as u64;
         let t0 = self.edge(h);
@@ -363,6 +443,9 @@ impl Bench {
             }
         }
         for s in slots {
+            if drop.contains(&s) {
+                continue;
+            }
             let t = (anchor + s as i64 * self.ui as i64) as u64;
             self.wdqs_toggle(pc, t, s % 2 == 0);
         }
@@ -420,6 +503,12 @@ pub struct WData {
     pub parity: Option<u8>,
     pub wdbi: bool,
     pub md: bool,
+    /// Strobe slot pitch in ps (None = UI).
+    pub pitch: Option<u64>,
+    /// Delay of every falling WDQS edge (duty cycle error).
+    pub fall_delay: i64,
+    /// (UI, pulse ps): a glitch on DQ0 after the edge of that UI.
+    pub glitch: Option<(usize, u64)>,
 }
 
 impl WData {
@@ -428,7 +517,7 @@ impl WData {
         for (k, d) in dq.iter_mut().enumerate() {
             *d = seed.wrapping_mul(0x9e37_79b9).rotate_left(k as u32 * 5) ^ (k as u32 * 0x0101_0101);
         }
-        WData { dq, dqx: [0; 8], dbi: [0; 8], ecc: [0; 8], off: 0, data_shift: 0, drop: vec![], extra: vec![], parity: None, wdbi: false, md: false }
+        WData { dq, dqx: [0; 8], dbi: [0; 8], ecc: [0; 8], off: 0, data_shift: 0, drop: vec![], extra: vec![], parity: None, wdbi: false, md: false, pitch: None, fall_delay: 0, glitch: None }
     }
 }
 
@@ -443,4 +532,72 @@ pub struct ReadUi {
     pub ecc_oe: bool,
     pub sev: u8,
     pub sev_oe: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct InitKnobs {
+    /// Time RESET_n rises (= how long it was low).
+    pub reset_low_ps: u64,
+    /// CK static LOW for this long before RESET_n rises.
+    pub ck_static_ps: u64,
+    /// R[3:0] = PDE, C[2:0] = CNOP before the first CK toggle.
+    pub pattern_ps: u64,
+    /// Rising CK edges up to and including the one that samples R[3:0] HIGH.
+    pub rises: u64,
+    pub tinit3_ps: u64,
+    /// Delay from R[3:0] HIGH to the first MRS (u64::MAX = no MRS).
+    pub mrs_delay_ps: u64,
+    pub skip_mr: Vec<u8>,
+    /// Place the first MRS on the last rising edge before the delay has elapsed.
+    pub mrs_early: bool,
+    /// A second reset of a running device (stable power).
+    pub again: bool,
+}
+
+impl Default for InitKnobs {
+    fn default() -> Self {
+        InitKnobs { reset_low_ps: 200_001_000, ck_static_ps: 200_001_000, pattern_ps: 2 * 628, rises: 13, tinit3_ps: 4_000_000_000, mrs_delay_ps: 400_000, skip_mr: vec![], mrs_early: false, again: false }
+    }
+}
+
+macro_rules! chk {
+    ($name:ident, $rule:expr, [$($comp:expr),*], $f:expr) => {
+        mod $name {
+            use super::*;
+            #[test]
+            fn negative() {
+                let b: Bench = ($f)(true);
+                verdict($rule, &[], true, &b);
+            }
+            #[test]
+            fn at_limit() {
+                let b: Bench = ($f)(false);
+                verdict($rule, &[$($comp),*], false, &b);
+            }
+        }
+    };
+}
+
+/// A rule whose limit cannot be undershot on the half-cycle lattice: only the at-limit run is checked.
+#[allow(unused_macros)]
+macro_rules! chk_pos {
+    ($name:ident, $rule:expr, [$($comp:expr),*], $f:expr) => {
+        #[test]
+        fn $name() {
+            let b: Bench = ($f)(false);
+            verdict($rule, &[$($comp),*], false, &b);
+        }
+    };
+}
+
+/// A negative-only extra scenario of a rule.
+#[allow(unused_macros)]
+macro_rules! chk_neg {
+    ($name:ident, $rule:expr, $f:expr) => {
+        #[test]
+        fn $name() {
+            let b: Bench = ($f)(true);
+            verdict($rule, &[], true, &b);
+        }
+    };
 }

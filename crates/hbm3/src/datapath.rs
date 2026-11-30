@@ -31,6 +31,8 @@ pub struct Burst {
     pub t0: u64,
     /// Nominal time of strobe slot 0.
     pub anchor: u64,
+    /// End of the strobe grid (time of the slot after the last).
+    pub end: u64,
     /// Slots of one data copy (16 write, 20 read) and the parity shift (None = no parity copy).
     pub base: usize,
     pub par_shift: Option<usize>,
@@ -162,8 +164,8 @@ impl DataPath {
         self.prev_dbi = 0;
     }
     /// A read or write burst has not finished its strobe grid.
-    pub fn busy(&self, _now: u64) -> bool {
-        !self.bursts.is_empty()
+    pub fn busy(&self, now: u64) -> bool {
+        self.bursts.iter().any(|b| now < b.end)
     }
     /// Table 29: the transmitted byte and DBI level for `byte` after `prev` (transmitted) with the previous DBI level.
     pub fn dbi_byte(prev: u8, prev_dbi: bool, byte: u8) -> (u8, bool) {

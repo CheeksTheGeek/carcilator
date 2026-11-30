@@ -337,7 +337,9 @@ impl Channel {
             let sre = rv == 0b0010;
             let ok_r = rk && (pde || (self.mode == Mode::SelfRefresh && sre));
             let ok_c = !rising || (p.c.is_known(7) && p.c.val & 7 == 7);
-            if !ok_r || !ok_c {
+            if !ok_r && self.mode != Mode::PdInit {
+                self.report(Rule::tCPDED, None, None, format!("R[3:0] = {rv:04b} before tCPDED elapsed after the entry command"));
+            } else if !ok_r || !ok_c {
                 self.report(Rule::pd_command, None, None, format!("R[3:0] = {:04b}, C[2:0] = {:03b} during the PDE/CNOP hold (tCPDED / init)", rv, p.c.val & 7));
             }
         }

@@ -3,7 +3,7 @@
 
 use crate::command::{BankAddr, ColCmd, RowCmd, decode_col, decode_col_first, decode_row, ColKind};
 use crate::config::RfmLevel;
-use crate::device::{ActSeq, BankState, Channel, Ctx, Mode};
+use crate::device::{ActSeq, BankState, Channel, Ctx};
 use crate::mr;
 use crate::pins::PinsIn;
 use crate::rules::Rule;

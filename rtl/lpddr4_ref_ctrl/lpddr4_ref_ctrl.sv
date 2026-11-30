@@ -76,6 +76,10 @@ module lpddr4_ref_ctrl #(
   int  ntxn = NTXN;
   int  trace = 0;
   logic [63:0] rng = 64'h9E3779B97F4A7C15 ^ (SEED * 64'h1234567);
+  initial begin   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it); the secondary controller keeps its +7 offset
+    int v;
+    if ($value$plusargs("SEED=%d", v)) rng = 64'h9E3779B97F4A7C15 ^ ((v + (PRIMARY ? 0 : 7)) * 64'h1234567);
+  end
   int  wl_adj = 0;                         // trained write strobe advance (ps)
   int  rl = P_RL, wl = P_WL;
   function automatic int cyc();
